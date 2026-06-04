@@ -1,0 +1,8 @@
+/target
+*.db
+*.db-redb
+test_output.txt
+.DS_Store
+__pycache__/
+*.pyc
+.venv/
