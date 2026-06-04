@@ -25,13 +25,13 @@ PKS-DB:    DSQP JSON → 校验 → B-tree直操作 → 返回
 
 ## 核心特性
 
-- **零 SQL** - DSQP 协议直译执行，没有 SQL 注入风险
-- **纯 Rust** - 编译期内存安全，无 C/C++ 依赖链
-- **嵌入式** - 无需独立服务进程，进程内调用
-- **Python ctypes** - 编译出 dll 后 Python 直接调用，无需 pip/PyO3
-- **指纹缓存** - SHA256 请求级缓存
-- **并发安全** - DashMap + parking_lot
-- **C ABI 导出** - 任何语言都能通过 FFI 调用
+| 特性 | 说明 |
+|---|---|
+| **零 SQL** | DSQP 协议直译执行，没有 SQL 注入风险 |
+| **纯 Rust** | 编译期内存安全，无 C/C++ 依赖链 |
+| **嵌入式** | 无需独立服务进程，进程内调用 |
+| **emdb Bitcask** | mmap + hash index，读 8-25x 快于 B-tree |
+|
 
 ## 快速开始
 

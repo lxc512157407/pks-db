@@ -50,20 +50,8 @@ pub enum PksError {
     PermissionDenied(String),
 }
 
-impl From<redb::StorageError> for PksError {
-    fn from(e: redb::StorageError) -> Self { PksError::StorageError(e.to_string()) }
-}
-impl From<redb::DatabaseError> for PksError {
-    fn from(e: redb::DatabaseError) -> Self { PksError::DatabaseError(e.to_string()) }
-}
-impl From<redb::CommitError> for PksError {
-    fn from(e: redb::CommitError) -> Self { PksError::TransactionError(e.to_string()) }
-}
-impl From<redb::TableError> for PksError {
-    fn from(e: redb::TableError) -> Self { PksError::TableDefinitionError(e.to_string()) }
-}
-impl From<redb::TransactionError> for PksError {
-    fn from(e: redb::TransactionError) -> Self { PksError::TransactionError(e.to_string()) }
+impl From<emdb::Error> for PksError {
+    fn from(e: emdb::Error) -> Self { PksError::StorageError(e.to_string()) }
 }
 impl From<serde_json::Error> for PksError {
     fn from(e: serde_json::Error) -> Self { PksError::JsonError(e.to_string()) }

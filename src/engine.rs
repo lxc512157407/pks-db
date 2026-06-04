@@ -3,20 +3,20 @@ use crate::entity::EntityDef;
 use crate::error::PksResult;
 use crate::executor::DsqpExecutor;
 use crate::protocol::DsqpRequest;
-use crate::storage::redb_backend::{RedbBackend, StorageBackend};
+use crate::storage::emdb_backend::{EmdbBackend, StorageBackend};
 use std::path::Path;
 use std::sync::Arc;
 
 /// PKS-DB 数据库引擎
 pub struct PksDb {
     executor: DsqpExecutor,
-    storage: Arc<RedbBackend>,
+    storage: Arc<EmdbBackend>,
 }
 
 impl PksDb {
     /// 打开/创建数据库
     pub fn open(path: &Path) -> PksResult<Self> {
-        let storage = Arc::new(RedbBackend::new());
+        let storage = Arc::new(EmdbBackend::new());
         storage.open(path)?;
         let executor = DsqpExecutor::new(storage.clone());
         Ok(Self { executor, storage })
@@ -24,8 +24,9 @@ impl PksDb {
 
     /// 创建内存数据库
     pub fn open_memory() -> PksResult<Self> {
-        let dir = tempfile::tempdir()?;
-        Self::open(dir.path())
+        let storage = Arc::new(EmdbBackend::open_memory());
+        let executor = DsqpExecutor::new(storage.clone());
+        Ok(Self { executor, storage })
     }
 
     /// 创建表（注册实体）
