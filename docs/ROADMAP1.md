@@ -2,6 +2,8 @@
 
 > 三角定位：**AI (智能内核) + 性能 (极致吞吐) + DSQP安全 (Agent沙箱)**
 > 三层研究方法论审计：论文覆盖度 + 经典算法使用度 + AI 加速点 + Agent-First 安全
+>
+> **最新更新**: 2026-06-05 — v0.5 DSQP 协议优化（多表过滤、关系自动推导、统一 data/atomic_data），详见 [DSQP_V05_DESIGN.md](./DSQP_V05_DESIGN.md)
 
 ## 零、PKS-DB 核心定位
 
@@ -224,7 +226,19 @@ AWS 实测: **语义缓存降低 LLM 推理成本 86%, 平均延迟降低 88%**
 | 二级索引 (HashMap + BTreeMap) | 等值 O(1) + 范围 O(log n) | 经典 |
 | 惰性物化 + Early Termination | 减少反序列化 | 经典 |
 
-### v0.5 自适应混合索引
+### v0.5 协议层优化 + 自适应混合索引
+
+#### 协议层：DSQP 多表过滤 + 关系自动推导（当前主线）
+
+| 优化 | 技术 | 来源 |
+|------|------|------|
+| **多表 filters**：表名→字段条件，跨表 $or/$and/$not | 引擎自动推导 JOIN 路径 | 2026-06-05 设计 |
+| **删除 joins 字段** | 关系由 entity.relations 自动处理 | DSQP_V05_DESIGN.md |
+| **统一 data/atomic_data** | 合并为 data + 运算符（$set/$inc/$unset） | 对齐 MongoDB |
+| **补齐 $and/$nin/$exists/$regex** | 过滤运算符 | MongoDB 兼容 |
+| **via 消歧** | 多条关系路径时指定 | 可选字段 |
+
+#### 索引层：自适应混合索引
 
 | 优化 | 技术 | 来源 |
 |------|------|------|
@@ -394,6 +408,7 @@ AWS 实测: **语义缓存降低 LLM 推理成本 86%, 平均延迟降低 88%**
 | **Hermes FHE 向量 DB** | 同上，FHE 不适合嵌入式 |
 | **TieredKV** | LSM compaction 优化，emdb Bitcask 不做 compaction |
 | **3.md 的 DSQP EBNF 语法扩展** | 安全不应耦合在查询语法里，改为会话级 |
+| **DSQP joins 字段** | 2026-06-05 决定删除 — MCP 已提供 schema，DSQP 只需执行，关系由引擎自动推导 |
 
 ---
 

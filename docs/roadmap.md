@@ -1,5 +1,7 @@
 # PKS-DB 优化路线图
 
+> **最新更新**: 2026-06-05 — v0.5 DSQP 协议优化（多表过滤、关系自动推导、统一 data/atomic_data），详见 [DSQP_V05_DESIGN.md](./DSQP_V05_DESIGN.md)
+
 ## 项目定位
 
 PKS-DB 是全球首个原生支持 DSQP (Dynamic-Static Query Protocol) 的 AI Agent 嵌入式数据库。零 SQL、纯 Rust、C ABI 导出。
@@ -33,7 +35,20 @@ emdb 采用 Bitcask 架构（mmap + append-only log + 64 分片 hash index），
 **改动**: 替换 `redb_backend.rs` 为 `emdb_backend.rs`，接口不变。
 **工作量**: 1-2 天
 
-### P1 - append-only write path 优化
+### P1 - DSQP 协议优化（当前）⭐
+
+**来源**: 2026-06-05 架构讨论，详见 [DSQP_V05_DESIGN.md](./DSQP_V05_DESIGN.md)
+
+**核心变更**：
+- **多表 filters**：表名→字段条件，跨表支持 `$or`/`$and`/`$not`
+- **删除 joins 字段**：关系由 entity.relations 自动推导，引擎 BFS 找 JOIN 路径
+- **统一 data/atomic_data**：合并为 data + 运算符（`$set`/`$inc`/`$unset`）
+- **补齐过滤运算符**：`$and`/`$nin`/`$exists`/`$regex`
+- **via 消歧**：多条关系路径时可选指定
+
+**改动**: `protocol.rs`（结构变更）、`executor.rs`（新增查询计划生成器）、`entity.rs`（启用 relations）
+
+### P2 - append-only write path 优化
 
 **来源**: Bitcask 论文（Riak 存储引擎）
 
@@ -87,3 +102,16 @@ DSQP 的 `fields` 字段投影天然适合列存：
 - **国家标准**: DSQP 协议提交 GB/T
 - **A2A/MCP 集成**: 作为 Agent 数据后端
 - **自研存储引擎**: 如果 emdb 不够，基于 LSM-tree + 内存索引自研
+
+## 版本路线图
+
+| 版本 | 核心功能 | 论文支撑 |
+|------|----------|----------|
+| **v0.3** | emdb + moka + 批量事务 ✅ | Bitcask WAL |
+| **v0.4** | 三层过滤 + 向量存储 | Ribbon, HNSW |
+| **v0.5** | DSQP 协议优化（多表过滤、关系自动推导）⭐ 当前 | — |
+| **v0.6** | Saga 事务 + AI 算子沙箱 + 范围过滤器 | ATCC, Aeris, Memento |
+| **v0.7** | 工作流 + Agent Memory + 自适应缓存 | YantrikDB, SCION, S3-FIFO |
+| **v0.8** | 语义缓存 + 数据治理 | TinyUFO |
+| **v0.9** | AI 自治优化 + 安全增强 | SCION |
+| **v1.0** | DSQP 安全沙箱 + 完整 AI 原生 | — |

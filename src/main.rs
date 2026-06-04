@@ -64,8 +64,8 @@ fn main() {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "users".into(),
-        filters: HashMap::from([("age".into(), json!({"$gt": 25}))]),
-        fields: vec!["name".into(), "age".into()],
+        filters: HashMap::from([("users".into(), json!({"age": {"$gt": 25}}))]),
+        fields: HashMap::from([("users".into(), vec!["name".into(), "age".into()])]),
         ..Default::default()
     };
     let res = db.execute(&req).expect("查询失败");

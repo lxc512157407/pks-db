@@ -56,6 +56,7 @@ pub extern "C" fn dsqp_execute(input_ptr: *const u8, input_len: usize) -> *const
                     operation: req.operation.to_string(),
                     table: req.table.clone(),
                     error: Some(e.to_string()),
+                    error_code: None,
                 })
                 .unwrap_or_default(),
             },
@@ -67,6 +68,7 @@ pub extern "C" fn dsqp_execute(input_ptr: *const u8, input_len: usize) -> *const
             operation: "unknown".into(),
             table: String::new(),
             error: Some(format!("JSON parse error: {}", e)),
+            error_code: None,
         })
         .unwrap_or_default(),
     };

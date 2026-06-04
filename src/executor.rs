@@ -7,7 +7,9 @@
 use crate::cache;
 use crate::entity::ENTITY_GRAPH;
 use crate::error::{PksError, PksResult};
-use crate::protocol::{validate_request, DsqpBatchTransaction, DsqpOperation, DsqpRequest, DsqpResponse, SortDirection};
+use crate::protocol::{
+    validate_request, DsqpBatchTransaction, DsqpOperation, DsqpRequest, DsqpResponse, SortDirection,
+};
 use crate::storage::emdb_backend::{self, StorageBackend};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -16,6 +18,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 static AUTO_ID: AtomicU64 = AtomicU64::new(1);
+static TXN_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 /// DSQP 执行器 - 通过 Arc<dyn StorageBackend> 共享存储，无需生命周期
 pub struct DsqpExecutor {
@@ -25,7 +28,26 @@ pub struct DsqpExecutor {
 
 impl DsqpExecutor {
     pub fn new(storage: Arc<dyn StorageBackend>) -> Self {
-        Self { storage, max_limit: 1000 }
+        Self {
+            storage,
+            max_limit: 1000,
+        }
+    }
+
+    /// Extract single-table field filters from v0.5 multi-table filter format.
+    /// Input:  { "users": {"age": {"$gt": 25}}, "$or": [...] }
+    /// Output: { "age": {"$gt": 25} }  (field-level filters for the given table)
+    fn extract_table_filters(
+        filters: &HashMap<String, Value>,
+        table: &str,
+    ) -> HashMap<String, Value> {
+        match filters.get(table) {
+            Some(Value::Object(map)) => map
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+            _ => HashMap::new(),
+        }
     }
 
     pub fn execute(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
@@ -33,14 +55,22 @@ impl DsqpExecutor {
 
         // 缓存检查（仅 select）
         if req.operation == DsqpOperation::Select {
-            let fp = cache::fingerprint(&req.operation.to_string(), &req.table, &req.filters, &req.fields);
+            let fp = cache::fingerprint(
+                &req.operation.to_string(),
+                &req.table,
+                &req.filters,
+                &req.fields,
+            );
             if let Some(cached) = cache::get(&fp) {
                 return Ok(cached);
             }
         }
 
         // 事务操作不需要检查表
-        if !matches!(req.operation, DsqpOperation::Begin | DsqpOperation::Commit | DsqpOperation::Rollback) {
+        if !matches!(
+            req.operation,
+            DsqpOperation::Begin | DsqpOperation::Commit | DsqpOperation::Rollback
+        ) {
             if ENTITY_GRAPH.get(&req.table).is_none() {
                 return Err(PksError::TableNotFound(req.table.clone()));
             }
@@ -51,18 +81,35 @@ impl DsqpExecutor {
             DsqpOperation::Insert => self.execute_insert(req)?,
             DsqpOperation::Update => self.execute_update(req)?,
             DsqpOperation::Delete => self.execute_delete(req)?,
+            DsqpOperation::Aggregate => self.execute_aggregate(req)?,
             DsqpOperation::Begin => self.execute_begin(req)?,
             DsqpOperation::Commit => self.execute_commit(req)?,
             DsqpOperation::Rollback => self.execute_rollback(req)?,
             op => DsqpResponse {
-                data: vec![], total: None,
-                operation: op.to_string(), table: req.table.clone(),
+                data: vec![],
+                total: None,
+                operation: op.to_string(),
+                table: req.table.clone(),
                 error: Some(format!("操作 '{}' 尚未实现", op)),
+                error_code: None,
             },
         };
 
+        // 写操作后清除该表的缓存
+        if matches!(
+            req.operation,
+            DsqpOperation::Insert | DsqpOperation::Update | DsqpOperation::Delete
+        ) {
+            cache::invalidate_table(&req.table);
+        }
+
         if req.operation == DsqpOperation::Select {
-            let fp = cache::fingerprint(&req.operation.to_string(), &req.table, &req.filters, &req.fields);
+            let fp = cache::fingerprint(
+                &req.operation.to_string(),
+                &req.table,
+                &req.filters,
+                &req.fields,
+            );
             cache::put(fp, response.clone(), Some(Duration::from_secs(60)));
         }
 
@@ -70,61 +117,78 @@ impl DsqpExecutor {
     }
 
     fn execute_begin(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let txn_id = req.data.get("transaction_id")
+        let txn_id = req
+            .data
+            .get("transaction_id")
             .and_then(|v| v.as_str())
             .ok_or_else(|| PksError::ValidationError("transaction_id 不能为空".into()))?;
-        
+
         self.storage.begin(txn_id)?;
-        
+
         Ok(DsqpResponse {
-            data: vec![HashMap::from([("transaction_id".into(), json!(txn_id)), ("status".into(), json!("active"))])],
+            data: vec![HashMap::from([
+                ("transaction_id".into(), json!(txn_id)),
+                ("status".into(), json!("active")),
+            ])],
             total: Some(1),
             operation: "begin".into(),
             table: req.table.clone(),
             error: None,
+            error_code: None,
         })
     }
 
     fn execute_commit(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let txn_id = req.data.get("transaction_id")
+        let txn_id = req
+            .data
+            .get("transaction_id")
             .and_then(|v| v.as_str())
             .ok_or_else(|| PksError::ValidationError("transaction_id 不能为空".into()))?;
-        
+
         self.storage.commit(txn_id)?;
-        
+
         Ok(DsqpResponse {
-            data: vec![HashMap::from([("transaction_id".into(), json!(txn_id)), ("status".into(), json!("committed"))])],
+            data: vec![HashMap::from([
+                ("transaction_id".into(), json!(txn_id)),
+                ("status".into(), json!("committed")),
+            ])],
             total: Some(1),
             operation: "commit".into(),
             table: req.table.clone(),
             error: None,
+            error_code: None,
         })
     }
 
     fn execute_rollback(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let txn_id = req.data.get("transaction_id")
+        let txn_id = req
+            .data
+            .get("transaction_id")
             .and_then(|v| v.as_str())
             .ok_or_else(|| PksError::ValidationError("transaction_id 不能为空".into()))?;
-        
+
         self.storage.rollback(txn_id)?;
-        
+
         Ok(DsqpResponse {
-            data: vec![HashMap::from([("transaction_id".into(), json!(txn_id)), ("status".into(), json!("rolled_back"))])],
+            data: vec![HashMap::from([
+                ("transaction_id".into(), json!(txn_id)),
+                ("status".into(), json!("rolled_back")),
+            ])],
             total: Some(1),
             operation: "rollback".into(),
             table: req.table.clone(),
             error: None,
+            error_code: None,
         })
     }
 
     fn execute_select(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let mut rows = self.storage.scan(&req.table)?;
 
-        // Layer 1: Min-Max 前置短路（如果有明显的范围过滤，先检查）
-        // TODO: 后续版本加入 Bloom Filter + Min-Max 摘要
-
-        // Layer 3: 内存过滤 + Early Termination
-        rows = emdb_backend::filter_rows(rows, &req.filters);
+        // v0.5: Extract single-table filters from multi-table filter format
+        // filters: { "users": {"age": {"$gt": 25}}, "$or": [...] }
+        let single_table_filters = Self::extract_table_filters(&req.filters, &req.table);
+        rows = emdb_backend::filter_rows(rows, &single_table_filters);
         let total = rows.len() as u64;
 
         // 排序
@@ -136,12 +200,23 @@ impl DsqpExecutor {
                     let vb = b.values.get(&order.field);
                     match (va, vb) {
                         (Some(Value::Number(na)), Some(Value::Number(nb))) => {
-                            let cmp = na.as_f64().unwrap_or(0.0).total_cmp(&nb.as_f64().unwrap_or(0.0));
-                            if desc { cmp.reverse() } else { cmp }
+                            let cmp = na
+                                .as_f64()
+                                .unwrap_or(0.0)
+                                .total_cmp(&nb.as_f64().unwrap_or(0.0));
+                            if desc {
+                                cmp.reverse()
+                            } else {
+                                cmp
+                            }
                         }
                         (Some(Value::String(sa)), Some(Value::String(sb))) => {
                             let cmp = sa.as_str().cmp(sb.as_str());
-                            if desc { cmp.reverse() } else { cmp }
+                            if desc {
+                                cmp.reverse()
+                            } else {
+                                cmp
+                            }
                         }
                         _ => std::cmp::Ordering::Equal,
                     }
@@ -151,52 +226,77 @@ impl DsqpExecutor {
 
         // 分页（Early Termination: skip + take）
         let offset = req.pagination.as_ref().map(|p| p.offset).unwrap_or(0) as usize;
-        let limit = req.pagination.as_ref().map(|p| p.limit).unwrap_or(self.max_limit) as usize;
+        let limit = req
+            .pagination
+            .as_ref()
+            .map(|p| p.limit)
+            .unwrap_or(self.max_limit) as usize;
         rows = rows.into_iter().skip(offset).take(limit).collect();
 
         // 投影
-        rows = emdb_backend::project_fields(rows, &req.fields);
+        rows = emdb_backend::project_fields(rows, &req.fields, &req.table);
+
+        // DISTINCT 去重
+        if req.distinct {
+            let mut seen = std::collections::HashSet::new();
+            rows.retain(|row| {
+                let mut sorted_entries: Vec<(_, _)> = row.values.iter().collect();
+                sorted_entries.sort_by_key(|(k, _)| *k);
+                let fp = serde_json::to_string(&sorted_entries).unwrap_or_default();
+                seen.insert(fp)
+            });
+        }
 
         // 排除敏感字段
         let sensitive: Vec<String> = req.sensitive.clone();
-        let data: Vec<HashMap<String, Value>> = rows.into_iter()
-            .map(|row| row.values.into_iter().filter(|(k, _)| !sensitive.contains(k)).collect())
+        let data: Vec<HashMap<String, Value>> = rows
+            .into_iter()
+            .map(|row| {
+                row.values
+                    .into_iter()
+                    .filter(|(k, _)| !sensitive.contains(k))
+                    .collect()
+            })
             .collect();
 
-        Ok(DsqpResponse { data, total: Some(total), operation: "select".into(), table: req.table.clone(), error: None })
+        Ok(DsqpResponse {
+            data,
+            total: Some(total),
+            operation: "select".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
     }
 
     fn execute_insert(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let mut inserted = Vec::new();
-        let mut batch_rows = Vec::new();
-
+        let key = AUTO_ID.fetch_add(1, Ordering::SeqCst) as i64;
+        let mut values = HashMap::new();
+        values.insert("id".into(), json!(key));
         for (field, val) in req.data.iter() {
-            let key = AUTO_ID.fetch_add(1, Ordering::SeqCst) as i64;
-            let mut values = HashMap::new();
-            values.insert("id".into(), json!(key));
             values.insert(field.clone(), val.clone());
-            batch_rows.push((key, values.clone()));
-            inserted.push(values);
         }
-
-        // 使用 insert_many 批量写入（单次 writer-lock + 单次 pwrite）
-        if batch_rows.len() > 1 {
-            self.storage.insert_many(&req.table, &batch_rows)?;
-        } else if let Some((key, values)) = batch_rows.into_iter().next() {
-            self.storage.insert(&req.table, key, values)?;
-        }
-
-        let total = inserted.len() as u64;
-        Ok(DsqpResponse { data: inserted, total: Some(total), operation: "insert".into(), table: req.table.clone(), error: None })
+        self.storage.insert(&req.table, key, values.clone())?;
+        Ok(DsqpResponse::ok(
+            "insert",
+            &req.table,
+            vec![values],
+            Some(1),
+        ))
     }
 
     fn execute_update(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let mut rows = self.storage.scan(&req.table)?;
-        rows = emdb_backend::filter_rows(rows, &req.filters);
+        let stf = Self::extract_table_filters(&req.filters, &req.table); rows = emdb_backend::filter_rows(rows, &stf);
         let mut updated = Vec::new();
         for row in rows {
-            if !req.atomic_data.is_empty() {
-                self.storage.update_atomic(&req.table, row.key, &req.atomic_data)?;
+            // 检测 data 中是否包含运算符（$set/$inc 等）
+            let has_operators = req
+                .data
+                .values()
+                .any(|v| crate::protocol::parse_update_operation(v).is_some());
+            if has_operators {
+                self.storage.update_atomic(&req.table, row.key, &req.data)?;
             } else {
                 self.storage.update(&req.table, row.key, req.data.clone())?;
             }
@@ -205,58 +305,199 @@ impl DsqpExecutor {
             }
         }
         let total = updated.len() as u64;
-        Ok(DsqpResponse { data: updated, total: Some(total), operation: "update".into(), table: req.table.clone(), error: None })
+        Ok(DsqpResponse {
+            data: updated,
+            total: Some(total),
+            operation: "update".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
     }
 
     fn execute_delete(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let mut rows = self.storage.scan(&req.table)?;
-        rows = emdb_backend::filter_rows(rows, &req.filters);
+        let stf = Self::extract_table_filters(&req.filters, &req.table); rows = emdb_backend::filter_rows(rows, &stf);
         let count = rows.len();
         for row in rows {
             self.storage.delete(&req.table, row.key)?;
         }
-        Ok(DsqpResponse { data: vec![], total: Some(count as u64), operation: "delete".into(), table: req.table.clone(), error: None })
+        Ok(DsqpResponse {
+            data: vec![],
+            total: Some(count as u64),
+            operation: "delete".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    fn execute_aggregate(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        use crate::protocol::AggregateFunction;
+
+        let agg_spec = req.aggregate.as_ref().ok_or_else(|| {
+            PksError::ValidationError("Aggregate 操作必须提供 aggregate 规格".into())
+        })?;
+
+        let mut rows = self.storage.scan(&req.table)?;
+        let stf = Self::extract_table_filters(&req.filters, &req.table); rows = emdb_backend::filter_rows(rows, &stf);
+
+        let group_by = &agg_spec.group_by;
+
+        // GROUP BY 分组
+        let mut groups: HashMap<Vec<(String, Value)>, Vec<&crate::storage::emdb_backend::Row>> =
+            HashMap::new();
+        for row in &rows {
+            let group_key: Vec<(String, Value)> = if group_by.is_empty() {
+                vec![] // 无分组：所有行归为一组
+            } else {
+                group_by
+                    .iter()
+                    .filter_map(|f| row.values.get(f).map(|v| (f.clone(), v.clone())))
+                    .collect()
+            };
+            groups.entry(group_key).or_default().push(row);
+        }
+
+        let mut result_data = Vec::new();
+        for (group_key, group_rows) in &groups {
+            let mut result_row = HashMap::new();
+
+            // 写入 GROUP BY 字段值
+            for (k, v) in group_key {
+                result_row.insert(k.clone(), v.clone());
+            }
+
+            // 计算每个聚合函数
+            for agg_field in &agg_spec.aggregates {
+                let alias = agg_field.alias.clone().unwrap_or_else(|| {
+                    format!(
+                        "{:?}_{}",
+                        agg_field.function,
+                        agg_field.field.as_deref().unwrap_or("*")
+                    )
+                });
+
+                let agg_value = match agg_field.function {
+                    AggregateFunction::Count => {
+                        json!(group_rows.len() as u64)
+                    }
+                    AggregateFunction::Sum => {
+                        let field = agg_field.field.as_deref().unwrap_or("");
+                        let sum: f64 = group_rows
+                            .iter()
+                            .filter_map(|r| r.values.get(field).and_then(|v| v.as_f64()))
+                            .sum();
+                        json!(sum)
+                    }
+                    AggregateFunction::Avg => {
+                        let field = agg_field.field.as_deref().unwrap_or("");
+                        let values: Vec<f64> = group_rows
+                            .iter()
+                            .filter_map(|r| r.values.get(field).and_then(|v| v.as_f64()))
+                            .collect();
+                        if values.is_empty() {
+                            json!(0.0)
+                        } else {
+                            json!(values.iter().sum::<f64>() / values.len() as f64)
+                        }
+                    }
+                    AggregateFunction::Max => {
+                        let field = agg_field.field.as_deref().unwrap_or("");
+                        let max = group_rows
+                            .iter()
+                            .filter_map(|r| r.values.get(field).and_then(|v| v.as_f64()))
+                            .fold(f64::NEG_INFINITY, f64::max);
+                        if max == f64::NEG_INFINITY {
+                            json!(Value::Null)
+                        } else {
+                            json!(max)
+                        }
+                    }
+                    AggregateFunction::Min => {
+                        let field = agg_field.field.as_deref().unwrap_or("");
+                        let min = group_rows
+                            .iter()
+                            .filter_map(|r| r.values.get(field).and_then(|v| v.as_f64()))
+                            .fold(f64::INFINITY, f64::min);
+                        if min == f64::INFINITY {
+                            json!(Value::Null)
+                        } else {
+                            json!(min)
+                        }
+                    }
+                };
+
+                result_row.insert(alias, agg_value);
+            }
+
+            result_data.push(result_row);
+        }
+
+        let total = result_data.len() as u64;
+        Ok(DsqpResponse {
+            data: result_data,
+            total: Some(total),
+            operation: "aggregate".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
     }
 
     pub fn execute_batch(&self, requests: &[DsqpRequest]) -> Vec<DsqpResponse> {
-        requests.iter().map(|req| {
-            self.execute(req).unwrap_or_else(|e| DsqpResponse {
-                data: vec![], total: None,
-                operation: req.operation.to_string(), table: req.table.clone(),
-                error: Some(e.to_string()),
+        requests
+            .iter()
+            .map(|req| {
+                self.execute(req).unwrap_or_else(|e| DsqpResponse {
+                    data: vec![],
+                    total: None,
+                    operation: req.operation.to_string(),
+                    table: req.table.clone(),
+                    error: Some(e.to_string()),
+                    error_code: None,
+                })
             })
-        }).collect()
+            .collect()
     }
 
     /// 执行批量事务（单请求批量模式）
     /// 原子性保证：全部成功则提交，任一失败则回滚
-    pub fn execute_batch_transaction(&self, batch: &DsqpBatchTransaction) -> PksResult<Vec<DsqpResponse>> {
-        // 自动生成事务ID
-        let txn_id = format!("txn-{}", uuid::Uuid::new_v4());
-        
+    pub fn execute_batch_transaction(
+        &self,
+        batch: &DsqpBatchTransaction,
+    ) -> PksResult<Vec<DsqpResponse>> {
+        // 使用 AtomicU64 生成事务ID，不依赖 uuid
+        let txn_id = format!("txn-{}", TXN_ID_COUNTER.fetch_add(1, Ordering::SeqCst));
+
         // 开启事务
         self.storage.begin(&txn_id)?;
-        
+
         let mut results = Vec::new();
-        
+
         for (idx, req) in batch.operations.iter().enumerate() {
             // 跳过事务操作（在批量模式下不需要）
-            if matches!(req.operation, DsqpOperation::Begin | DsqpOperation::Commit | DsqpOperation::Rollback) {
+            if matches!(
+                req.operation,
+                DsqpOperation::Begin | DsqpOperation::Commit | DsqpOperation::Rollback
+            ) {
                 continue;
             }
-            
+
             match self.execute(req) {
                 Ok(res) => results.push(res),
                 Err(e) => {
                     // 任一失败，回滚所有操作
                     let _ = self.storage.rollback(&txn_id);
                     return Err(PksError::TransactionError(format!(
-                        "事务在第 {} 个操作失败: {}", idx + 1, e
+                        "事务在第 {} 个操作失败: {}",
+                        idx + 1,
+                        e
                     )));
                 }
             }
         }
-        
+
         // 全部成功，提交事务
         self.storage.commit(&txn_id)?;
         Ok(results)
@@ -271,57 +512,117 @@ mod tests {
 
     fn setup_test_db() -> Arc<dyn StorageBackend> {
         let backend = EmdbBackend::open_memory();
-        
+
         // users 表
         let user_entity = EntityDef {
             table_name: "users".into(),
             fields: vec![
-                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-                FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
-                FieldDef { name: "age".into(), field_type: FieldType::I64, ..Default::default() },
-                FieldDef { name: "balance".into(), field_type: FieldType::F64, ..Default::default() },
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "name".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "age".into(),
+                    field_type: FieldType::I64,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "balance".into(),
+                    field_type: FieldType::F64,
+                    ..Default::default()
+                },
             ],
             ..Default::default()
         };
         backend.create_table(&user_entity).unwrap();
-        
+
         // accounts 表
         let account_entity = EntityDef {
             table_name: "accounts".into(),
             fields: vec![
-                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-                FieldDef { name: "balance".into(), field_type: FieldType::F64, ..Default::default() },
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "balance".into(),
+                    field_type: FieldType::F64,
+                    ..Default::default()
+                },
             ],
             ..Default::default()
         };
         backend.create_table(&account_entity).unwrap();
-        
+
         // orders 表
         let order_entity = EntityDef {
             table_name: "orders".into(),
             fields: vec![
-                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-                FieldDef { name: "order_id".into(), field_type: FieldType::String, ..Default::default() },
-                FieldDef { name: "user_id".into(), field_type: FieldType::I64, ..Default::default() },
-                FieldDef { name: "total_amount".into(), field_type: FieldType::F64, ..Default::default() },
-                FieldDef { name: "status".into(), field_type: FieldType::String, ..Default::default() },
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "order_id".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "user_id".into(),
+                    field_type: FieldType::I64,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "total_amount".into(),
+                    field_type: FieldType::F64,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "status".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
             ],
             ..Default::default()
         };
         backend.create_table(&order_entity).unwrap();
-        
+
         // products 表
         let product_entity = EntityDef {
             table_name: "products".into(),
             fields: vec![
-                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-                FieldDef { name: "product_id".into(), field_type: FieldType::I64, ..Default::default() },
-                FieldDef { name: "stock".into(), field_type: FieldType::I64, ..Default::default() },
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "product_id".into(),
+                    field_type: FieldType::I64,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "stock".into(),
+                    field_type: FieldType::I64,
+                    ..Default::default()
+                },
             ],
             ..Default::default()
         };
         backend.create_table(&product_entity).unwrap();
-        
+
         Arc::new(backend)
     }
 
@@ -342,8 +643,8 @@ mod tests {
         let req = DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
-            filters: HashMap::from([("name".into(), json!("Alice"))]),
-            fields: vec!["id".into(), "name".into()],
+            filters: HashMap::from([("users".into(), json!({"name": "Alice"}))]),
+            fields: HashMap::from([("users".into(), vec!["id".into(), "name".into()])]),
             ..Default::default()
         };
         let res = executor.execute(&req).unwrap();
@@ -441,8 +742,8 @@ mod tests {
         let update_a = DsqpRequest {
             operation: DsqpOperation::Update,
             table: "accounts".into(),
-            filters: HashMap::from([("id".into(), json!(id_a))]),
-            atomic_data: HashMap::from([("balance".into(), json!({ "$sub": 100.0 }))]),
+            filters: HashMap::from([("accounts".into(), json!({"id": id_a}))]),
+            data: HashMap::from([("balance".into(), json!({ "$sub": 100.0 }))]),
             ..Default::default()
         };
         executor.execute(&update_a).unwrap();
@@ -451,8 +752,8 @@ mod tests {
         let update_b = DsqpRequest {
             operation: DsqpOperation::Update,
             table: "accounts".into(),
-            filters: HashMap::from([("id".into(), json!(id_b))]),
-            atomic_data: HashMap::from([("balance".into(), json!({ "$add": 100.0 }))]),
+            filters: HashMap::from([("accounts".into(), json!({"id": id_b}))]),
+            data: HashMap::from([("balance".into(), json!({ "$add": 100.0 }))]),
             ..Default::default()
         };
         executor.execute(&update_b).unwrap();
@@ -470,7 +771,7 @@ mod tests {
         let check_a = DsqpRequest {
             operation: DsqpOperation::Select,
             table: "accounts".into(),
-            filters: HashMap::from([("id".into(), json!(id_a))]),
+            filters: HashMap::from([("accounts".into(), json!({"id": id_a}))]),
             ..Default::default()
         };
         let res_a = executor.execute(&check_a).unwrap();
@@ -479,7 +780,7 @@ mod tests {
         let check_b = DsqpRequest {
             operation: DsqpOperation::Select,
             table: "accounts".into(),
-            filters: HashMap::from([("id".into(), json!(id_b))]),
+            filters: HashMap::from([("accounts".into(), json!({"id": id_b}))]),
             ..Default::default()
         };
         let res_b = executor.execute(&check_b).unwrap();
@@ -510,16 +811,22 @@ mod tests {
                 DsqpRequest {
                     operation: DsqpOperation::Update,
                     table: "products".into(),
-                    filters: HashMap::from([("product_id".into(), json!(456)), ("stock".into(), json!({ "$gte": 1 }))]),
-                    atomic_data: HashMap::from([("stock".into(), json!({ "$dec": 1 }))]),
+                    filters: HashMap::from([(
+                        "products".into(),
+                        json!({"product_id": 456, "stock": {"$gte": 1}}),
+                    )]),
+                    data: HashMap::from([("stock".into(), json!({ "$dec": 1 }))]),
                     ..Default::default()
                 },
                 // 更新用户余额（扣减）
                 DsqpRequest {
                     operation: DsqpOperation::Update,
                     table: "users".into(),
-                    filters: HashMap::from([("user_id".into(), json!(123)), ("balance".into(), json!({ "$gte": 299.99 }))]),
-                    atomic_data: HashMap::from([("balance".into(), json!({ "$sub": 299.99 }))]),
+                    filters: HashMap::from([(
+                        "users".into(),
+                        json!({"user_id": 123, "balance": {"$gte": 299.99}}),
+                    )]),
+                    data: HashMap::from([("balance".into(), json!({ "$sub": 299.99 }))]),
                     ..Default::default()
                 },
             ],

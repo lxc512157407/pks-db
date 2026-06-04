@@ -1,8 +1,29 @@
-/// 实体定义与关系图谱
+/// Entity definitions, relation graph (adjacency list + BFS), and schema self-storage.
+///
+/// v0.5 changes:
+/// - FieldDef gains `indexed`, `zone_map` attributes for DSQP field index / zone map pruning
+/// - EntityDef gains `mode` (region / legacy) for Region partition strategy
+/// - RelationGraph: adjacency list + on-demand BFS (replaces Floyd-Warshall)
+/// - Schema self-storage: entity defs persist in `__schema` namespace
 use dashmap::DashMap;
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+
+// ========================================================================
+// Field & Type definitions
+// ========================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum FieldType {
+    I64,
+    F64,
+    String,
+    Bool,
+    Bytes,
+    Json,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FieldDef {
@@ -12,19 +33,34 @@ pub struct FieldDef {
     pub nullable: bool,
     pub sensitive: bool,
     pub default: Option<serde_json::Value>,
+    /// Build Roaring Bitmap field index for this field (sealed regions only).
+    /// Only meaningful for high-selectivity fields (status, type, category).
+    #[serde(default)]
+    pub indexed: bool,
+    /// Build Stripe-level Zone Map (min/max) for this field.
+    /// Only meaningful for ordered fields (timestamps, auto-increment IDs, enums).
+    #[serde(default)]
+    pub zone_map: bool,
 }
 
 impl Default for FieldDef {
     fn default() -> Self {
-        Self { name: String::new(), field_type: FieldType::String, primary_key: false, nullable: true, sensitive: false, default: None }
+        Self {
+            name: String::new(),
+            field_type: FieldType::String,
+            primary_key: false,
+            nullable: true,
+            sensitive: false,
+            default: None,
+            indexed: false,
+            zone_map: false,
+        }
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "lowercase")]
-pub enum FieldType {
-    I64, F64, String, Bool, Bytes, Json,
-}
+// ========================================================================
+// Relation & Access
+// ========================================================================
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RelationDef {
@@ -36,24 +72,71 @@ pub struct RelationDef {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
-pub enum AccessLevel { Auto, Explicit, Private }
+pub enum AccessLevel {
+    Auto,
+    Explicit,
+    Private,
+}
+
+// ========================================================================
+// Namespace mode
+// ========================================================================
+
+/// Controls how a table's data is managed internally.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum NamespaceMode {
+    /// Region partitioning + seal-time optimization (Zone Map, Field Index, Dead Map).
+    /// Best for AI Agent query patterns (point filters, multi-condition).
+    #[default]
+    Region,
+    /// Plain emdb Bitcask + SkipMap. Best for range-scan-heavy tables (event logs, time series).
+    Legacy,
+}
+
+// ========================================================================
+// EntityDef
+// ========================================================================
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EntityDef {
     pub table_name: String,
     pub fields: Vec<FieldDef>,
     pub relations: HashMap<String, RelationDef>,
+    /// Storage mode: Region (default) or Legacy.
+    #[serde(default)]
+    pub mode: NamespaceMode,
 }
 
 impl Default for EntityDef {
     fn default() -> Self {
-        Self { table_name: String::new(), fields: Vec::new(), relations: HashMap::new() }
+        Self {
+            table_name: String::new(),
+            fields: Vec::new(),
+            relations: HashMap::new(),
+            mode: NamespaceMode::Region,
+        }
     }
 }
 
 impl EntityDef {
-    pub fn primary_key(&self) -> Option<&FieldDef> { self.fields.iter().find(|f| f.primary_key) }
-    pub fn find_field(&self, name: &str) -> Option<&FieldDef> { self.fields.iter().find(|f| f.name == name) }
+    pub fn primary_key(&self) -> Option<&FieldDef> {
+        self.fields.iter().find(|f| f.primary_key)
+    }
+
+    pub fn find_field(&self, name: &str) -> Option<&FieldDef> {
+        self.fields.iter().find(|f| f.name == name)
+    }
+
+    /// Fields that should have Roaring Bitmap index (sealed regions).
+    pub fn indexed_fields(&self) -> Vec<&FieldDef> {
+        self.fields.iter().filter(|f| f.indexed).collect()
+    }
+
+    /// Fields that should have Stripe-level Zone Map.
+    pub fn zone_map_fields(&self) -> Vec<&FieldDef> {
+        self.fields.iter().filter(|f| f.zone_map).collect()
+    }
 
     pub fn validate_fields(&self, fields: &[String]) -> crate::error::PksResult<()> {
         for f in fields {
@@ -65,9 +148,412 @@ impl EntityDef {
     }
 }
 
+// ========================================================================
+// Global Entity Registry
+// ========================================================================
+
 pub static ENTITY_GRAPH: Lazy<DashMap<String, EntityDef>> = Lazy::new(DashMap::new);
 
-pub fn register_entity(def: EntityDef) { ENTITY_GRAPH.insert(def.table_name.clone(), def); }
-pub fn get_entity(table: &str) -> Option<dashmap::mapref::one::Ref<'_, String, EntityDef>> { ENTITY_GRAPH.get(table) }
-pub fn remove_entity(table: &str) { ENTITY_GRAPH.remove(table); }
-pub fn list_entities() -> Vec<String> { ENTITY_GRAPH.iter().map(|r| r.key().clone()).collect() }
+pub fn register_entity(def: EntityDef) {
+    // Also register edges in the relation graph
+    RELATION_GRAPH.register_entity(&def);
+    ENTITY_GRAPH.insert(def.table_name.clone(), def);
+}
+
+pub fn get_entity(table: &str) -> Option<dashmap::mapref::one::Ref<'_, String, EntityDef>> {
+    ENTITY_GRAPH.get(table)
+}
+
+pub fn remove_entity(table: &str) {
+    ENTITY_GRAPH.remove(table);
+    RELATION_GRAPH.remove_table(table);
+}
+
+pub fn list_entities() -> Vec<String> {
+    ENTITY_GRAPH.iter().map(|r| r.key().clone()).collect()
+}
+
+// ========================================================================
+// Relation Graph — Adjacency List + On-Demand BFS
+// ========================================================================
+
+/// A directed edge in the relation graph.
+#[derive(Debug, Clone)]
+pub struct RelationEdge {
+    pub target_table: String,
+    pub source_key: String,
+    pub target_key: String,
+}
+
+/// Directed adjacency list. Each table maps to its outgoing relation edges.
+///
+/// Why adjacency list + BFS instead of Floyd-Warshall:
+/// - Sparse graph: each table typically relates to 1-3 others → O(E) not O(V²)
+/// - Adding a table is O(1) (add edges), not O(V³) (rebuild matrix)
+/// - BFS per query is O(V+E) with typical V=5-50, E=10-30 → <1μs
+/// - BFS result cached in plan cache → O(1) on repeat queries
+static RELATION_GRAPH: Lazy<RelationGraph> = Lazy::new(RelationGraph::new);
+
+#[derive(Debug, Default)]
+struct RelationGraph {
+    /// table_name → outgoing edges
+    adjacency: parking_lot::RwLock<HashMap<String, Vec<RelationEdge>>>,
+}
+
+impl RelationGraph {
+    fn new() -> Self {
+        Self {
+            adjacency: parking_lot::RwLock::new(HashMap::new()),
+        }
+    }
+
+    /// Register all outgoing edges for a table's relations.
+    fn register_entity(&self, def: &EntityDef) {
+        let mut adj = self.adjacency.write();
+        let edges: Vec<RelationEdge> = def
+            .relations
+            .values()
+            .map(|r| RelationEdge {
+                target_table: r.target_table.clone(),
+                source_key: r.key.clone(),
+                target_key: r.target_key.clone(),
+            })
+            .collect();
+        adj.insert(def.table_name.clone(), edges);
+    }
+
+    fn remove_table(&self, table: &str) {
+        let mut adj = self.adjacency.write();
+        adj.remove(table);
+        // Also remove incoming edges from other tables pointing to this table
+        for edges in adj.values_mut() {
+            edges.retain(|e| e.target_table != table);
+        }
+    }
+
+    /// BFS to find shortest join path from `source` to `target`.
+    /// Returns ordered list of (table, join_key, target_key) or None if unreachable.
+    fn find_path(&self, source: &str, target: &str) -> Option<Vec<JoinHop>> {
+        if source == target {
+            return Some(vec![]);
+        }
+        let adj = self.adjacency.read();
+        let mut visited = std::collections::HashSet::new();
+        visited.insert(source.to_string());
+
+        // BFS queue: (current_table, path_so_far)
+        let mut queue = std::collections::VecDeque::new();
+        if let Some(edges) = adj.get(source) {
+            for e in edges {
+                let path = vec![JoinHop {
+                    table: e.target_table.clone(),
+                    source_key: e.source_key.clone(),
+                    target_key: e.target_key.clone(),
+                }];
+                if e.target_table == target {
+                    return Some(path);
+                }
+                visited.insert(e.target_table.clone());
+                queue.push_back(path);
+            }
+        }
+
+        while let Some(path) = queue.pop_front() {
+            let last_table = &path.last().unwrap().table;
+            if let Some(edges) = adj.get(last_table) {
+                for e in edges {
+                    if visited.contains(&e.target_table) {
+                        continue;
+                    }
+                    let mut new_path = path.clone();
+                    new_path.push(JoinHop {
+                        table: e.target_table.clone(),
+                        source_key: e.source_key.clone(),
+                        target_key: e.target_key.clone(),
+                    });
+                    if e.target_table == target {
+                        return Some(new_path);
+                    }
+                    visited.insert(e.target_table.clone());
+                    queue.push_back(new_path);
+                }
+            }
+        }
+
+        None // unreachable
+    }
+
+    /// Find join paths from `source` to multiple `targets`.
+    /// Returns a map: target_table → join path.
+    fn find_paths(&self, source: &str, targets: &[String]) -> HashMap<String, Vec<JoinHop>> {
+        let mut result = HashMap::new();
+        for target in targets {
+            if target == source {
+                continue;
+            }
+            if let Some(path) = self.find_path(source, target) {
+                result.insert(target.clone(), path);
+            }
+        }
+        result
+    }
+}
+
+/// One hop in a JOIN path.
+#[derive(Debug, Clone)]
+pub struct JoinHop {
+    pub table: String,
+    pub source_key: String,
+    pub target_key: String,
+}
+
+// ========================================================================
+// Public API for Relation Graph
+// ========================================================================
+
+/// Find the shortest JOIN path from `source` table to `target` table.
+/// Result should be cached in the plan cache.
+pub fn find_join_path(source: &str, target: &str) -> Option<Vec<JoinHop>> {
+    RELATION_GRAPH.find_path(source, target)
+}
+
+/// Find JOIN paths from `source` to multiple target tables.
+pub fn find_join_paths(source: &str, targets: &[String]) -> HashMap<String, Vec<JoinHop>> {
+    RELATION_GRAPH.find_paths(source, targets)
+}
+
+// ========================================================================
+// Schema Self-Storage — internal "__schema" namespace
+// ========================================================================
+
+/// Internal namespace name for persisting entity definitions.
+pub const SCHEMA_NAMESPACE: &str = "__schema";
+
+/// Serialize entity for storage in __schema namespace.
+pub fn serialize_entity(def: &EntityDef) -> crate::error::PksResult<Vec<u8>> {
+    Ok(serde_json::to_vec(def)?)
+}
+
+/// Deserialize entity from __schema namespace.
+pub fn deserialize_entity(bytes: &[u8]) -> crate::error::PksResult<EntityDef> {
+    Ok(serde_json::from_slice(bytes)?)
+}
+
+// ========================================================================
+// Tests
+// ========================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn setup_test_entities() {
+        // Clear any previous state
+        ENTITY_GRAPH.clear();
+
+        let users = EntityDef {
+            table_name: "users".into(),
+            fields: vec![
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "status".into(),
+                    field_type: FieldType::String,
+                    indexed: true,
+                    zone_map: false,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "created_at".into(),
+                    field_type: FieldType::I64,
+                    indexed: false,
+                    zone_map: true,
+                    ..Default::default()
+                },
+            ],
+            relations: HashMap::from([
+                ("orders".into(), RelationDef {
+                    target_table: "orders".into(),
+                    key: "id".into(),
+                    target_key: "user_id".into(),
+                    access: AccessLevel::Auto,
+                }),
+                ("roles".into(), RelationDef {
+                    target_table: "roles".into(),
+                    key: "id".into(),
+                    target_key: "user_id".into(),
+                    access: AccessLevel::Auto,
+                }),
+            ]),
+            mode: NamespaceMode::Region,
+        };
+
+        let orders = EntityDef {
+            table_name: "orders".into(),
+            fields: vec![
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "user_id".into(),
+                    field_type: FieldType::I64,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "product_id".into(),
+                    field_type: FieldType::I64,
+                    ..Default::default()
+                },
+            ],
+            relations: HashMap::from([
+                ("products".into(), RelationDef {
+                    target_table: "products".into(),
+                    key: "product_id".into(),
+                    target_key: "id".into(),
+                    access: AccessLevel::Auto,
+                }),
+                ("users".into(), RelationDef {
+                    target_table: "users".into(),
+                    key: "user_id".into(),
+                    target_key: "id".into(),
+                    access: AccessLevel::Auto,
+                }),
+            ]),
+            ..Default::default()
+        };
+
+        let products = EntityDef {
+            table_name: "products".into(),
+            fields: vec![
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+            ],
+            relations: HashMap::new(),
+            ..Default::default()
+        };
+
+        let roles = EntityDef {
+            table_name: "roles".into(),
+            fields: vec![
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+            ],
+            relations: HashMap::new(),
+            ..Default::default()
+        };
+
+        register_entity(users);
+        register_entity(orders);
+        register_entity(products);
+        register_entity(roles);
+    }
+
+    #[test]
+    fn test_field_attributes() {
+        setup_test_entities();
+        let users = get_entity("users").unwrap();
+        let indexed: Vec<&str> = users.indexed_fields().iter().map(|f| f.name.as_str()).collect();
+        let zone_map: Vec<&str> = users.zone_map_fields().iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(indexed, vec!["status"]);
+        assert_eq!(zone_map, vec!["created_at"]);
+    }
+
+    #[test]
+    fn test_direct_join() {
+        setup_test_entities();
+        let path = find_join_path("users", "orders").unwrap();
+        assert_eq!(path.len(), 1);
+        assert_eq!(path[0].table, "orders");
+        assert_eq!(path[0].source_key, "id");
+        assert_eq!(path[0].target_key, "user_id");
+    }
+
+    #[test]
+    fn test_transitive_join() {
+        setup_test_entities();
+        // users → orders → products (2 hops)
+        let path = find_join_path("users", "products").unwrap();
+        assert_eq!(path.len(), 2);
+        assert_eq!(path[0].table, "orders");
+        assert_eq!(path[1].table, "products");
+    }
+
+    #[test]
+    fn test_no_path() {
+        setup_test_entities();
+        // products has no outgoing edges to roles
+        let path = find_join_path("products", "roles");
+        assert!(path.is_none());
+    }
+
+    #[test]
+    fn test_same_table() {
+        setup_test_entities();
+        let path = find_join_path("users", "users").unwrap();
+        assert!(path.is_empty());
+    }
+
+    #[test]
+    fn test_multi_target_paths() {
+        setup_test_entities();
+        let paths = find_join_paths("users", &["orders".into(), "products".into(), "roles".into()]);
+        assert_eq!(paths.len(), 3);
+        assert_eq!(paths["orders"].len(), 1);
+        assert_eq!(paths["products"].len(), 2);
+        assert_eq!(paths["roles"].len(), 1);
+    }
+
+    #[test]
+    fn test_add_remove_entity() {
+        setup_test_entities();
+        // Remove orders → users→products path should break
+        remove_entity("orders");
+        assert!(find_join_path("users", "products").is_none());
+        // Direct path to roles still works
+        assert!(find_join_path("users", "roles").is_some());
+    }
+
+    #[test]
+    fn test_schema_serialization_roundtrip() {
+        let def = EntityDef {
+            table_name: "test".into(),
+            fields: vec![FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                indexed: true,
+                zone_map: true,
+                ..Default::default()
+            }],
+            relations: HashMap::new(),
+            mode: NamespaceMode::Region,
+        };
+        let bytes = serialize_entity(&def).unwrap();
+        let restored = deserialize_entity(&bytes).unwrap();
+        assert_eq!(restored.table_name, "test");
+        assert!(restored.fields[0].indexed);
+        assert!(restored.fields[0].zone_map);
+        assert_eq!(restored.mode, NamespaceMode::Region);
+    }
+
+    #[test]
+    fn test_namespace_mode_default() {
+        let def = EntityDef::default();
+        assert_eq!(def.mode, NamespaceMode::Region);
+    }
+}

@@ -23,8 +23,14 @@ static QUERY_CACHE: once_cell::sync::Lazy<Cache<String, Arc<DsqpResponse>>> =
             .build()
     });
 
-/// 计算请求指纹
-pub fn fingerprint(operation: &str, table: &str, filters: &HashMap<String, Value>, fields: &[String]) -> String {
+/// Compute request fingerprint for plan cache.
+/// Multi-table fields: HashMap<table_name, Vec<field_name>>.
+pub fn fingerprint(
+    operation: &str,
+    table: &str,
+    filters: &HashMap<String, Value>,
+    fields: &HashMap<String, Vec<String>>,
+) -> String {
     let mut hasher = Sha256::new();
     hasher.update(operation.as_bytes());
     hasher.update(table.as_bytes());
@@ -34,8 +40,15 @@ pub fn fingerprint(operation: &str, table: &str, filters: &HashMap<String, Value
         hasher.update(k.as_bytes());
         hasher.update(serde_json::to_string(v).unwrap_or_default().as_bytes());
     }
-    for f in fields {
-        hasher.update(f.as_bytes());
+    let mut field_pairs: Vec<_> = fields.iter().collect();
+    field_pairs.sort_by_key(|(k, _)| *k);
+    for (table_name, field_list) in field_pairs {
+        hasher.update(table_name.as_bytes());
+        let mut sorted = field_list.clone();
+        sorted.sort();
+        for f in &sorted {
+            hasher.update(f.as_bytes());
+        }
     }
     hex_encode(hasher.finalize().as_ref())
 }
@@ -47,6 +60,7 @@ pub fn get(fp: &str) -> Option<DsqpResponse> {
 
 /// 写入缓存
 pub fn put(fp: String, response: DsqpResponse, _ttl: Option<Duration>) {
+    record_table_fp(&response.table, &fp);
     QUERY_CACHE.insert(fp, Arc::new(response));
 }
 
@@ -54,6 +68,33 @@ pub fn put(fp: String, response: DsqpResponse, _ttl: Option<Duration>) {
 pub fn clear() {
     QUERY_CACHE.invalidate_all();
 }
+
+/// 按 table 清除该表相关的缓存条目
+/// 通过维护的 table → fingerprints 映射精确清除
+pub fn invalidate_table(table: &str) {
+    let fps = {
+        let mapping = TABLE_FP_MAPPING.read().unwrap();
+        mapping.get(table).cloned().unwrap_or_default()
+    };
+    for fp in fps {
+        QUERY_CACHE.invalidate(&fp);
+    }
+    TABLE_FP_MAPPING.write().unwrap().remove(table);
+}
+
+/// 记录 table → fingerprint 映射（在 put 时调用）
+pub fn record_table_fp(table: &str, fp: &str) {
+    let mut mapping = TABLE_FP_MAPPING.write().unwrap();
+    mapping.entry(table.to_string())
+        .or_insert_with(Vec::new)
+        .push(fp.to_string());
+}
+
+use std::sync::RwLock as StdRwLock;
+
+/// table → fingerprints 映射，用于 invalidate_table 精确清除
+static TABLE_FP_MAPPING: once_cell::sync::Lazy<StdRwLock<HashMap<String, Vec<String>>>> =
+    once_cell::sync::Lazy::new(|| StdRwLock::new(HashMap::new()));
 
 /// 缓存统计
 pub fn stats() -> CacheStats {
@@ -85,9 +126,12 @@ mod tests {
 
     #[test]
     fn test_fingerprint() {
-        let fp1 = fingerprint("select", "users", &Default::default(), &["id".into()]);
-        let fp2 = fingerprint("select", "users", &Default::default(), &["id".into()]);
-        let fp3 = fingerprint("select", "users", &Default::default(), &["name".into()]);
+        let fields1: HashMap<String, Vec<String>> = HashMap::from([("users".into(), vec!["id".into()])]);
+        let fields2: HashMap<String, Vec<String>> = HashMap::from([("users".into(), vec!["id".into()])]);
+        let fields3: HashMap<String, Vec<String>> = HashMap::from([("users".into(), vec!["name".into()])]);
+        let fp1 = fingerprint("select", "users", &Default::default(), &fields1);
+        let fp2 = fingerprint("select", "users", &Default::default(), &fields2);
+        let fp3 = fingerprint("select", "users", &Default::default(), &fields3);
         assert_eq!(fp1, fp2);
         assert_ne!(fp1, fp3);
     }

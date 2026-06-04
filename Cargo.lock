@@ -303,8 +303,6 @@ checksum = "91622ff5e7162018101f2fea40d6ebf4a78bbe5a49736a2020649edf9693679e"
 [[package]]
 name = "emdb"
 version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e72d3b8041a19513b802cbb34c4db3130c1a116a4c94ed2d4854fb6d0b9036aa"
 dependencies = [
  "crc32fast",
  "crossbeam-skiplist",

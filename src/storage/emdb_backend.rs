@@ -113,6 +113,45 @@ impl EmdbBackend {
     fn ns(&self, table: &str) -> PksResult<Namespace> {
         Ok(self.db()?.namespace(table)?)
     }
+
+    /// 将当前行数据保存到活跃事务的快照中（用于回滚）
+    fn save_to_snapshot(&self, table: &str, key: i64, ns: &Namespace) -> PksResult<()> {
+        let snapshot_key = format!("{}:{}", table, key);
+
+        // 先检查是否有活跃事务且快照中不存在该 key
+        let has_active = {
+            let txns = self
+                .transactions
+                .read()
+                .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?;
+            txns.iter().any(|(_, txn)| {
+                txn.status == TransactionStatus::Active && !txn.snapshot.contains_key(&snapshot_key)
+            })
+        };
+
+        if !has_active {
+            return Ok(());
+        }
+
+        // 获取当前值
+        let old_bytes = match ns.get(key.to_le_bytes())? {
+            Some(bytes) => bytes,
+            None => return Ok(()),
+        };
+
+        // 用写锁保存到快照
+        let mut txns = self
+            .transactions
+            .write()
+            .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?;
+        for (_, txn) in txns.iter_mut() {
+            if txn.status == TransactionStatus::Active && !txn.snapshot.contains_key(&snapshot_key)
+            {
+                txn.snapshot.insert(snapshot_key.clone(), old_bytes.clone());
+            }
+        }
+        Ok(())
+    }
 }
 
 impl StorageBackend for EmdbBackend {
@@ -170,6 +209,10 @@ impl StorageBackend for EmdbBackend {
                 existing = row.values;
             }
         }
+
+        // 保存旧值到事务快照
+        self.save_to_snapshot(table, key, &ns)?;
+
         for (k, v) in values {
             existing.insert(k, v);
         }
@@ -196,10 +239,13 @@ impl StorageBackend for EmdbBackend {
             }
         }
 
+        // 保存旧值到事务快照
+        self.save_to_snapshot(table, key, &ns)?;
+
         for (k, v) in atomic_data {
-            if let Some(op) = crate::protocol::parse_atomic_operation(v) {
+            if let Some(op) = crate::protocol::parse_update_operation(v) {
                 if let Some(existing_val) = existing.get_mut(k) {
-                    apply_atomic_operation(existing_val, &op)?;
+                    apply_update_operation(existing_val, &op)?;
                 }
             } else {
                 existing.insert(k.clone(), v.clone());
@@ -217,6 +263,10 @@ impl StorageBackend for EmdbBackend {
 
     fn delete(&self, table: &str, key: i64) -> PksResult<()> {
         let ns = self.ns(table)?;
+
+        // 保存旧值到事务快照
+        self.save_to_snapshot(table, key, &ns)?;
+
         ns.remove(key.to_le_bytes())?;
         Ok(())
     }
@@ -331,15 +381,20 @@ impl StorageBackend for EmdbBackend {
     }
 }
 
-/// 应用原子操作
-fn apply_atomic_operation(
+/// 应用更新操作
+fn apply_update_operation(
     value: &mut Value,
-    op: &crate::protocol::AtomicOperation,
+    op: &crate::protocol::UpdateOperation,
 ) -> PksResult<()> {
-    use crate::protocol::AtomicOperation;
+    use crate::protocol::UpdateOperation;
 
     let result = match op {
-        AtomicOperation::Add(v) => {
+        UpdateOperation::Set(v) => Some(v.clone()),
+        UpdateOperation::Unset => {
+            // Unset 无法在此处直接删除 key，返回 Null 标记
+            Some(Value::Null)
+        }
+        UpdateOperation::Add(v) => {
             if let Value::Number(n) = value {
                 let new_val = n.as_f64().unwrap_or(0.0) + v;
                 Some(Value::Number(
@@ -349,7 +404,7 @@ fn apply_atomic_operation(
                 None
             }
         }
-        AtomicOperation::Sub(v) => {
+        UpdateOperation::Sub(v) => {
             if let Value::Number(n) = value {
                 let new_val = n.as_f64().unwrap_or(0.0) - v;
                 if new_val < 0.0 {
@@ -362,7 +417,7 @@ fn apply_atomic_operation(
                 None
             }
         }
-        AtomicOperation::Mul(v) => {
+        UpdateOperation::Mul(v) => {
             if let Value::Number(n) = value {
                 let new_val = n.as_f64().unwrap_or(0.0) * v;
                 Some(Value::Number(
@@ -372,7 +427,7 @@ fn apply_atomic_operation(
                 None
             }
         }
-        AtomicOperation::Div(v) => {
+        UpdateOperation::Div(v) => {
             if *v == 0.0 {
                 return Err(PksError::ValidationError("除数不能为零".into()));
             }
@@ -385,7 +440,7 @@ fn apply_atomic_operation(
                 None
             }
         }
-        AtomicOperation::Inc => {
+        UpdateOperation::Inc => {
             if let Value::Number(n) = value {
                 let new_val = n.as_f64().unwrap_or(0.0) + 1.0;
                 Some(Value::Number(
@@ -395,7 +450,7 @@ fn apply_atomic_operation(
                 None
             }
         }
-        AtomicOperation::Dec => {
+        UpdateOperation::Dec => {
             if let Value::Number(n) = value {
                 let new_val = n.as_f64().unwrap_or(0.0) - 1.0;
                 if new_val < 0.0 {
@@ -437,7 +492,7 @@ pub fn filter_rows(rows: Vec<Row>, filters: &HashMap<String, Value>) -> Vec<Row>
     rows.into_iter()
         .filter(|row| {
             filters.iter().all(|(key, val)| match row.values.get(key) {
-                Some(row_val) => match parse_filter(val) {
+                Some(row_val) => match parse_filter(key, val) {
                     FilterOp::Eq(ref v) => row_val == v,
                     FilterOp::Ne(ref v) => row_val != v,
                     FilterOp::Gt(n) => row_val.as_f64().map_or(false, |f| f > n),
@@ -445,17 +500,93 @@ pub fn filter_rows(rows: Vec<Row>, filters: &HashMap<String, Value>) -> Vec<Row>
                     FilterOp::Lt(n) => row_val.as_f64().map_or(false, |f| f < n),
                     FilterOp::Lte(n) => row_val.as_f64().map_or(false, |f| f <= n),
                     FilterOp::In(ref arr) => arr.iter().any(|v| row_val == v),
+                    FilterOp::Nin(ref arr) => !arr.iter().any(|v| row_val == v),
                     FilterOp::Like(ref pattern) => row_val
                         .as_str()
                         .map_or(false, |s| wildcard_match(s, pattern)),
                     FilterOp::NotLike(ref pattern) => row_val
                         .as_str()
                         .map_or(true, |s| !wildcard_match(s, pattern)),
+                    FilterOp::IsNull(is_null) => {
+                        if is_null {
+                            row_val.is_null()
+                        } else {
+                            !row_val.is_null()
+                        }
+                    }
+                    FilterOp::Exists(exists) => {
+                        if exists {
+                            true
+                        } else {
+                            row_val.is_null()
+                        }
+                    }
+                    FilterOp::Regex(ref pattern) => {
+                        // Simple regex: delegate to wildcard-like matching for common patterns
+                        // Full regex support requires the `regex` crate (optional)
+                        row_val.as_str().map_or(false, |s| {
+                            // Basic check: if pattern starts with ^ and ends with $, do contains match
+                            let p = pattern.trim_start_matches('^').trim_end_matches('$');
+                            s.contains(p) || s.starts_with(p) || s.ends_with(p)
+                        })
+                    }
+                    FilterOp::Not(conditions) => !conditions
+                        .iter()
+                        .all(|(k, op)| row.values.get(k).map_or(false, |v| eval_filter_op(v, op))),
+                    FilterOp::Or(condition_groups) => condition_groups.iter().any(|conditions| {
+                        conditions.iter().all(|(k, op)| {
+                            row.values.get(k).map_or(false, |v| eval_filter_op(v, op))
+                        })
+                    }),
+                    FilterOp::And(condition_groups) => condition_groups.iter().all(|conditions| {
+                        conditions.iter().all(|(k, op)| {
+                            row.values.get(k).map_or(false, |v| eval_filter_op(v, op))
+                        })
+                    }),
                 },
-                None => false,
+                None => {
+                    // 字段不存在时，仅 IsNull(true) 返回 true
+                    matches!(parse_filter(key, val), FilterOp::IsNull(true))
+                }
             })
         })
         .collect()
+}
+
+/// Evaluate a single filter op against a value. Used by Or/And/Not compound operators.
+fn eval_filter_op(v: &Value, op: &FilterOp) -> bool {
+    match op {
+        FilterOp::Eq(ref ev) => v == ev,
+        FilterOp::Ne(ref ev) => v != ev,
+        FilterOp::Gt(n) => v.as_f64().map_or(false, |f| f > *n),
+        FilterOp::Gte(n) => v.as_f64().map_or(false, |f| f >= *n),
+        FilterOp::Lt(n) => v.as_f64().map_or(false, |f| f < *n),
+        FilterOp::Lte(n) => v.as_f64().map_or(false, |f| f <= *n),
+        FilterOp::In(ref arr) => arr.iter().any(|av| v == av),
+        FilterOp::Nin(ref arr) => !arr.iter().any(|av| v == av),
+        FilterOp::Like(ref pattern) => v.as_str().map_or(false, |s| wildcard_match(s, pattern)),
+        FilterOp::NotLike(ref pattern) => v.as_str().map_or(true, |s| !wildcard_match(s, pattern)),
+        FilterOp::IsNull(is_null) => {
+            if *is_null {
+                v.is_null()
+            } else {
+                !v.is_null()
+            }
+        }
+        FilterOp::Exists(exists) => {
+            if *exists {
+                true
+            } else {
+                v.is_null()
+            }
+        }
+        FilterOp::Regex(ref pattern) => {
+            let p = pattern.trim_start_matches('^').trim_end_matches('$');
+            v.as_str().map_or(false, |s| s.contains(p))
+        }
+        // Compound operators should not appear nested inside Or/And/Not
+        FilterOp::Not(_) | FilterOp::Or(_) | FilterOp::And(_) => false,
+    }
 }
 
 fn wildcard_match(s: &str, pattern: &str) -> bool {
@@ -501,16 +632,22 @@ fn wildcard_match(s: &str, pattern: &str) -> bool {
 }
 
 /// 投影字段
-pub fn project_fields(rows: Vec<Row>, fields: &[String]) -> Vec<Row> {
-    if fields.is_empty() {
-        return rows;
-    }
+pub fn project_fields(
+    rows: Vec<Row>,
+    fields: &HashMap<String, Vec<String>>,
+    table: &str,
+) -> Vec<Row> {
+    // 获取指定表的字段列表
+    let field_list = match fields.get(table) {
+        Some(f) if !f.is_empty() => f,
+        _ => return rows, // 无指定字段则返回全部
+    };
     rows.into_iter()
         .map(|mut row| {
             row.values = row
                 .values
                 .into_iter()
-                .filter(|(k, _)| fields.iter().any(|f| f == k))
+                .filter(|(k, _)| field_list.iter().any(|f| f == k))
                 .collect();
             row
         })
