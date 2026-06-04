@@ -3,6 +3,47 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 
+/// 批量事务请求（单请求批量模式）
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct DsqpBatchTransaction {
+    /// 事务操作列表
+    #[serde(rename = "transaction")]
+    pub operations: Vec<DsqpRequest>,
+    /// 隔离级别
+    #[serde(default)]
+    pub isolation_level: Option<String>,
+    /// 超时时间（毫秒）
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+}
+
+/// 交互式事务请求（多请求模式）
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct DsqpInteractiveTransaction {
+    /// 事务ID
+    pub transaction_id: String,
+    /// 操作类型
+    pub operation: DsqpOperation,
+    /// 隔离级别
+    #[serde(default)]
+    pub isolation_level: Option<String>,
+    /// 批量操作（execute时使用）
+    #[serde(default)]
+    pub batch: Vec<DsqpRequest>,
+}
+
+/// 原子操作类型
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AtomicOperation {
+    Add(f64),
+    Sub(f64),
+    Mul(f64),
+    Div(f64),
+    Inc,
+    Dec,
+}
+
 /// DSQP 请求
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct DsqpRequest {
@@ -23,6 +64,10 @@ pub struct DsqpRequest {
     /// 写入数据（insert/update 时使用）
     #[serde(default)]
     pub data: HashMap<String, Value>,
+
+    /// 原子操作数据（事务中使用）
+    #[serde(default)]
+    pub atomic_data: HashMap<String, Value>,
 
     /// 分页配置
     #[serde(default)]
@@ -49,11 +94,36 @@ impl Default for DsqpRequest {
             filters: HashMap::new(),
             fields: Vec::new(),
             data: HashMap::new(),
+            atomic_data: HashMap::new(),
             pagination: None,
             order_by: Vec::new(),
             sensitive: Vec::new(),
             response_template: None,
         }
+    }
+}
+
+/// 解析原子操作
+pub fn parse_atomic_operation(value: &Value) -> Option<AtomicOperation> {
+    match value {
+        Value::Object(map) => {
+            if let Some(v) = map.get("$add") {
+                Some(AtomicOperation::Add(v.as_f64()?))
+            } else if let Some(v) = map.get("$sub") {
+                Some(AtomicOperation::Sub(v.as_f64()?))
+            } else if let Some(v) = map.get("$mul") {
+                Some(AtomicOperation::Mul(v.as_f64()?))
+            } else if let Some(v) = map.get("$div") {
+                Some(AtomicOperation::Div(v.as_f64()?))
+            } else if map.contains_key("$inc") {
+                Some(AtomicOperation::Inc)
+            } else if map.contains_key("$dec") {
+                Some(AtomicOperation::Dec)
+            } else {
+                None
+            }
+        }
+        _ => None,
     }
 }
 
@@ -69,6 +139,10 @@ pub enum DsqpOperation {
     Actuate,
     Subscribe,
     Call,
+    /// 事务操作
+    Begin,
+    Commit,
+    Rollback,
 }
 
 impl std::fmt::Display for DsqpOperation {
@@ -82,6 +156,9 @@ impl std::fmt::Display for DsqpOperation {
             Self::Actuate => write!(f, "actuate"),
             Self::Subscribe => write!(f, "subscribe"),
             Self::Call => write!(f, "call"),
+            Self::Begin => write!(f, "begin"),
+            Self::Commit => write!(f, "commit"),
+            Self::Rollback => write!(f, "rollback"),
         }
     }
 }

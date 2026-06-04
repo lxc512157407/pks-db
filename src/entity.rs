@@ -68,6 +68,6 @@ impl EntityDef {
 pub static ENTITY_GRAPH: Lazy<DashMap<String, EntityDef>> = Lazy::new(DashMap::new);
 
 pub fn register_entity(def: EntityDef) { ENTITY_GRAPH.insert(def.table_name.clone(), def); }
-pub fn get_entity(table: &str) -> Option<dashmap::mapref::one::Ref<String, EntityDef>> { ENTITY_GRAPH.get(table) }
+pub fn get_entity(table: &str) -> Option<dashmap::mapref::one::Ref<'_, String, EntityDef>> { ENTITY_GRAPH.get(table) }
 pub fn remove_entity(table: &str) { ENTITY_GRAPH.remove(table); }
 pub fn list_entities() -> Vec<String> { ENTITY_GRAPH.iter().map(|r| r.key().clone()).collect() }

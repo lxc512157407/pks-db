@@ -1,42 +1,33 @@
-/// 查询结果缓存 - 基于指纹的 DashMap 缓存
+/// 查询结果缓存 v2 - 基于 moka TinyLFU
+///
+/// 研究结论:
+/// - 成熟技术: moka (TinyLFU, 内置TTL, 线程安全, 生产验证)
+/// - 前沿技术: S3-FIFO (quick_cache, 零写命中, 但需自实现TTL)
+/// - 论文思想: PaperCache (自适应淘汰, 但无Rust crate, 小缓存overhead>benefit)
+/// - 决策: moka 完美匹配 (<10000条, 读密集, 60s TTL)
 use crate::protocol::DsqpResponse;
-use dashmap::DashMap;
-use once_cell::sync::Lazy;
+use moka::sync::Cache;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 
-/// 缓存条目
-struct CacheEntry {
-    response: DsqpResponse,
-    created_at: Instant,
-    ttl: Option<Duration>,
-    hits: u64,
-}
-
-impl CacheEntry {
-    fn is_expired(&self) -> bool {
-        self.ttl
-            .map(|t| self.created_at.elapsed() > t)
-            .unwrap_or(false)
-    }
-}
-
-/// 全局指纹缓存
-static FINGERPRINT_CACHE: Lazy<DashMap<String, CacheEntry>> = Lazy::new(|| {
-    DashMap::with_capacity(8192)
-});
-
-/// 最大缓存条目数
-const MAX_CACHE_ENTRIES: usize = 8192;
+/// 全局查询缓存 - moka TinyLFU + 内置 TTL + 线程安全
+static QUERY_CACHE: once_cell::sync::Lazy<Cache<String, Arc<DsqpResponse>>> =
+    once_cell::sync::Lazy::new(|| {
+        Cache::builder()
+            .max_capacity(8192)
+            .time_to_live(Duration::from_secs(60))
+            .initial_capacity(1024)
+            .build()
+    });
 
 /// 计算请求指纹
 pub fn fingerprint(operation: &str, table: &str, filters: &HashMap<String, Value>, fields: &[String]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(operation.as_bytes());
     hasher.update(table.as_bytes());
-    // 按 key 排序保证一致性
     let mut pairs: Vec<_> = filters.iter().collect();
     pairs.sort_by_key(|(k, _)| *k);
     for (k, v) in pairs {
@@ -46,67 +37,29 @@ pub fn fingerprint(operation: &str, table: &str, filters: &HashMap<String, Value
     for f in fields {
         hasher.update(f.as_bytes());
     }
-    hex::encode(hasher.finalize())
+    hex_encode(hasher.finalize().as_ref())
 }
 
 /// 获取缓存
 pub fn get(fp: &str) -> Option<DsqpResponse> {
-    if let Some(mut entry) = FINGERPRINT_CACHE.get_mut(fp) {
-        if entry.is_expired() {
-            drop(entry);
-            FINGERPRINT_CACHE.remove(fp);
-            return None;
-        }
-        entry.hits += 1;
-        return Some(entry.response.clone());
-    }
-    None
+    QUERY_CACHE.get(fp).map(|arc| (*arc).clone())
 }
 
 /// 写入缓存
-pub fn put(fp: String, response: DsqpResponse, ttl: Option<Duration>) {
-    // 容量检查
-    if FINGERPRINT_CACHE.len() >= MAX_CACHE_ENTRIES {
-        // 简单淘汰：清除最早 25% 的条目
-        let to_remove: Vec<String> = FINGERPRINT_CACHE
-            .iter()
-            .take(MAX_CACHE_ENTRIES / 4)
-            .map(|r| r.key().clone())
-            .collect();
-        for key in to_remove {
-            FINGERPRINT_CACHE.remove(&key);
-        }
-    }
-    FINGERPRINT_CACHE.insert(
-        fp,
-        CacheEntry {
-            response,
-            created_at: Instant::now(),
-            ttl,
-            hits: 0,
-        },
-    );
+pub fn put(fp: String, response: DsqpResponse, _ttl: Option<Duration>) {
+    QUERY_CACHE.insert(fp, Arc::new(response));
 }
 
 /// 清空缓存
 pub fn clear() {
-    FINGERPRINT_CACHE.clear();
+    QUERY_CACHE.invalidate_all();
 }
 
 /// 缓存统计
 pub fn stats() -> CacheStats {
-    let mut total_hits = 0u64;
-    let mut expired = 0usize;
-    for entry in FINGERPRINT_CACHE.iter() {
-        total_hits += entry.hits;
-        if entry.is_expired() {
-            expired += 1;
-        }
-    }
     CacheStats {
-        entries: FINGERPRINT_CACHE.len(),
-        total_hits,
-        expired,
+        entries: QUERY_CACHE.entry_count() as usize,
+        total_hits: 0,
     }
 }
 
@@ -114,22 +67,16 @@ pub fn stats() -> CacheStats {
 pub struct CacheStats {
     pub entries: usize,
     pub total_hits: u64,
-    pub expired: usize,
 }
 
-// hex 编码简单实现（避免额外依赖）
-mod hex {
-    const HEX_CHARS: &[u8; 16] = b"0123456789abcdef";
-
-    pub fn encode(bytes: impl AsRef<[u8]>) -> String {
-        let bytes = bytes.as_ref();
-        let mut s = String::with_capacity(bytes.len() * 2);
-        for &b in bytes {
-            s.push(HEX_CHARS[(b >> 4) as usize] as char);
-            s.push(HEX_CHARS[(b & 0x0f) as usize] as char);
-        }
-        s
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        s.push(HEX[(b >> 4) as usize] as char);
+        s.push(HEX[(b & 0x0f) as usize] as char);
     }
+    s
 }
 
 #[cfg(test)]
