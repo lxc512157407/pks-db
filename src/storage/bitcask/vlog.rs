@@ -8,13 +8,20 @@
 ///
 /// vLog segment 文件命名：{base}.v{segment_id}.vlog
 /// 格式：[value_len:u32][value:N][padding_to_8byte_alignment]
+///
+/// 性能优化：
+/// - append 时不重建 mmap（只在读取时按需刷新）
+/// - 非活跃 segment 的 mmap 缓存在 HashMap 中，避免重复 File::open
+/// - moka LRU 热值缓存，减少 mmap 读取
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use arc_swap::ArcSwap;
 use memmap2::Mmap;
+use moka::sync::Cache;
 
 /// 大 value 分离阈值（4KB）
 pub const SEPARATION_THRESHOLD: usize = 4096;
@@ -32,6 +39,10 @@ pub struct VLogManager {
     active_segment: Mutex<VLogSegment>,
     /// 下一个 segment id
     next_segment_id: Mutex<u16>,
+    /// 非活跃 segment mmap 缓存（避免每次 File::open + Mmap::map）
+    sealed_mmaps: Mutex<HashMap<u16, Arc<Mmap>>>,
+    /// 热值缓存：(segment_id, offset) → value bytes
+    hot_cache: Cache<(u16, u32), Vec<u8>>,
     /// 最大 segment 文件大小（256MB）
     max_segment_bytes: u64,
     /// 是否内存模式
@@ -87,6 +98,8 @@ impl VLogManager {
             base_path: path.to_path_buf(),
             active_segment: Mutex::new(segment),
             next_segment_id: Mutex::new(segment_id + 1),
+            sealed_mmaps: Mutex::new(HashMap::new()),
+            hot_cache: Cache::new(1024),
             max_segment_bytes: 256 * 1024 * 1024,
             memory: false,
         })
@@ -109,6 +122,8 @@ impl VLogManager {
             base_path: path,
             active_segment: Mutex::new(segment),
             next_segment_id: Mutex::new(1),
+            sealed_mmaps: Mutex::new(HashMap::new()),
+            hot_cache: Cache::new(1024),
             max_segment_bytes: 256 * 1024 * 1024,
             memory: true,
         })
@@ -148,20 +163,41 @@ impl VLogManager {
         })
     }
 
-    /// 根据 VLogRef 读取 value
+    /// 根据 VLogRef 读取 value（带热值缓存 + 非活跃 segment mmap 缓存）
     pub fn read(&self, vlog_ref: &VLogRef) -> std::io::Result<Vec<u8>> {
-        // 先尝试当前活跃 segment
+        let cache_key = (vlog_ref.segment_id, vlog_ref.offset);
+
+        // 1. 查热值缓存
+        if let Some(cached) = self.hot_cache.get(&cache_key) {
+            return Ok(cached);
+        }
+
+        // 2. 尝试当前活跃 segment
         {
             let segment = self.active_segment.lock().unwrap();
             if segment.id == vlog_ref.segment_id {
-                return segment.read(vlog_ref.offset as u64, vlog_ref.value_len as usize);
+                let value = segment.read(vlog_ref.offset as u64, vlog_ref.value_len as usize)?;
+                // 缓存热值
+                self.hot_cache.insert(cache_key, value.clone());
+                return Ok(value);
             }
         }
 
-        // 否则打开对应的 segment 文件读取
-        let segment_path = vlog_segment_path(&self.base_path, vlog_ref.segment_id);
-        let file = File::open(&segment_path)?;
-        let mmap = unsafe { Mmap::map(&file)? };
+        // 3. 非活跃 segment：查 mmap 缓存
+        let mmap = {
+            let mut sealed = self.sealed_mmaps.lock().unwrap();
+            if let Some(mmap) = sealed.get(&vlog_ref.segment_id) {
+                mmap.clone()
+            } else {
+                // 首次访问此 segment，打开并缓存 mmap
+                let segment_path = vlog_segment_path(&self.base_path, vlog_ref.segment_id);
+                let file = File::open(&segment_path)?;
+                let new_mmap = Arc::new(unsafe { Mmap::map(&file)? });
+                sealed.insert(vlog_ref.segment_id, new_mmap.clone());
+                new_mmap
+            }
+        };
+
         let start = vlog_ref.offset as usize;
         let end = start + vlog_ref.value_len as usize;
         if end > mmap.len() {
@@ -170,7 +206,12 @@ impl VLogManager {
                 "vlog read out of bounds",
             ));
         }
-        Ok(mmap[start..end].to_vec())
+        let value = mmap[start..end].to_vec();
+
+        // 缓存热值
+        self.hot_cache.insert(cache_key, value.clone());
+
+        Ok(value)
     }
 
     /// 刷盘
@@ -204,6 +245,9 @@ impl VLogManager {
             VLogSegment::open(&segment_path)?
         };
         *segment = new_segment;
+        // 清除缓存
+        self.sealed_mmaps.lock().unwrap().clear();
+        self.hot_cache.invalidate_all();
         Ok(())
     }
 }
@@ -261,34 +305,37 @@ impl VLogSegment {
         buf.extend_from_slice(value);
         self.file.write_all(&buf)?;
         self.write_pos += buf.len() as u64;
+        // 不在此处重建 mmap — 只在读取时按需刷新（ensure_mmap）
+        Ok(offset)
+    }
 
-        // 刷新 mmap
+    /// 确保 mmap 覆盖到指定偏移
+    fn ensure_mmap(&self, needed_end: usize) -> std::io::Result<()> {
+        let mmap = self.mmap_state.load();
+        if mmap.len() >= needed_end {
+            return Ok(());
+        }
         let new_mmap = unsafe { Mmap::map(&self.file)? };
         self.mmap_state.store(std::sync::Arc::new(new_mmap));
-
-        Ok(offset)
+        Ok(())
     }
 
     fn read(&self, offset: u64, len: usize) -> std::io::Result<Vec<u8>> {
         // offset 指向 entry 起始，跳过 value_len header
-        let mmap = self.mmap_state.load();
         let start = offset as usize + VLOG_ENTRY_HEADER;
         let end = start + len;
 
-        if end <= mmap.len() {
-            return Ok(mmap[start..end].to_vec());
-        }
+        // 确保 mmap 覆盖所需范围
+        self.ensure_mmap(end)?;
 
-        // mmap 可能过时，重新映射
-        let file_len = self.file.metadata()?.len();
-        if end as u64 > file_len {
+        let mmap = self.mmap_state.load();
+        if end > mmap.len() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::UnexpectedEof,
                 "vlog read out of bounds",
             ));
         }
-
-        Ok(Vec::new()) // fallback: 此路径理论上不应该到达
+        Ok(mmap[start..end].to_vec())
     }
 }
 
@@ -331,10 +378,7 @@ fn discover_latest_segment(base_path: &Path) -> u16 {
 }
 
 fn extract_segment_id(path: &Path) -> u16 {
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("");
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
 
     // 匹配 *.v{XXXX}.vlog
     if let Some(stripped) = name.strip_suffix(".vlog") {
