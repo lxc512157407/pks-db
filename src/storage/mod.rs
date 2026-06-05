@@ -4,6 +4,7 @@ pub mod bitcask_backend;
 pub mod pks_backend;
 pub mod field_index;
 pub mod gc_worker;
+pub mod observe;
 pub mod planner;
 pub mod region;
 pub mod storage_strategy;
@@ -13,6 +14,7 @@ pub use bitcask_backend::BitcaskBackend;
 pub use pks_backend::{PksBackend, Row, StorageBackend};
 pub use field_index::{Bitmap, FieldIndex};
 pub use gc_worker::{GcWorker, NoopGcWorker};
+pub use observe::{ChangeBus, ChangeEvent, ChangeObserver, ChangeOp};
 pub use planner::{QueryPlan, QueryPlanner};
 pub use region::{RegionManager, RegionMeta, RegionState, StripeStats, ZoneMapCondition};
 pub use storage_strategy::{
