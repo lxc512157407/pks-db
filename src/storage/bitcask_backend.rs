@@ -1,10 +1,10 @@
 /// 自研 Bitcask 引擎后端 - 实现 StorageBackend trait
 ///
-/// 替代 emdb_backend.rs，使用自研 PksEngine
+/// 替代 pks_backend.rs，使用自研 PksEngine
 use crate::entity::EntityDef;
 use crate::error::{PksError, PksResult};
 use crate::storage::bitcask::engine::PksEngine;
-use crate::storage::emdb_backend::{Row, StorageBackend, Transaction, TransactionStatus};
+use crate::storage::pks_backend::{Row, StorageBackend, Transaction, TransactionStatus};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
@@ -200,7 +200,7 @@ impl StorageBackend for BitcaskBackend {
         for (k, v) in atomic_data {
             if let Some(op) = crate::protocol::parse_update_operation(v) {
                 if let Some(existing_val) = existing.get_mut(k) {
-                    crate::storage::emdb_backend::apply_update_operation_to_value(
+                    crate::storage::pks_backend::apply_update_operation_to_value(
                         existing_val, &op,
                     )?;
                 }

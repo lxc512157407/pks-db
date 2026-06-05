@@ -4,7 +4,7 @@ use crate::error::PksResult;
 use crate::executor::DsqpExecutor;
 use crate::protocol::DsqpRequest;
 use crate::storage::bitcask_backend::BitcaskBackend;
-use crate::storage::emdb_backend::StorageBackend;
+use crate::storage::pks_backend::StorageBackend;
 use std::sync::Arc;
 
 /// PKS-DB 数据库引擎

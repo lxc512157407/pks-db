@@ -1,7 +1,7 @@
 /// 存储后端
 pub mod bitcask;
 pub mod bitcask_backend;
-pub mod emdb_backend;
+pub mod pks_backend;
 pub mod field_index;
 pub mod gc_worker;
 pub mod planner;
@@ -10,7 +10,7 @@ pub mod storage_strategy;
 pub mod value_compress;
 
 pub use bitcask_backend::BitcaskBackend;
-pub use emdb_backend::{Row, StorageBackend};
+pub use pks_backend::{PksBackend, Row, StorageBackend};
 pub use field_index::{Bitmap, FieldIndex};
 pub use gc_worker::{GcWorker, NoopGcWorker};
 pub use planner::{QueryPlan, QueryPlanner};

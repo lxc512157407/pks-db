@@ -1,4 +1,4 @@
-/// emdb 存储后端 v3 - 基于 emdb v1.0 单后端架构
+/// PKS-DB 存储后端（内部使用 emdb 引擎） v3 - 基于 emdb v1.0 单后端架构
 ///
 /// 决策记录: 删除 redb 后端，emdb 开启 enable_range_scans(true) 吸收 redb 有序查询能力
 /// - emdb SkipMap (crossbeam_skiplist) = 无锁并发有序索引，等价于 redb B-tree 的能力
@@ -64,14 +64,14 @@ pub trait StorageBackend: Send + Sync {
 
 use std::sync::RwLock;
 
-/// emdb 存储后端 — Bitcask + SkipMap 有序索引，单后端全场景覆盖
-pub struct EmdbBackend {
+/// PKS-DB 存储后端（内部使用 emdb 引擎） — Bitcask + SkipMap 有序索引，单后端全场景覆盖
+pub struct PksBackend {
     db: Option<Emdb>,
     /// 事务状态存储
     transactions: RwLock<HashMap<String, Transaction>>,
 }
 
-impl EmdbBackend {
+impl PksBackend {
     pub fn new() -> Self {
         Self {
             db: None,
@@ -154,9 +154,9 @@ impl EmdbBackend {
     }
 }
 
-impl StorageBackend for EmdbBackend {
+impl StorageBackend for PksBackend {
     fn open(&self, _path: &Path) -> PksResult<()> {
-        unimplemented!("使用 EmdbBackend::open_path() 或 open_memory()")
+        unimplemented!("使用 PksBackend::open_path() 或 open_memory()")
     }
 
     fn create_table(&self, entity: &EntityDef) -> PksResult<()> {

@@ -10,7 +10,7 @@ use crate::error::{PksError, PksResult};
 use crate::protocol::{
     validate_request, DsqpBatchTransaction, DsqpOperation, DsqpRequest, DsqpResponse, SortDirection,
 };
-use crate::storage::emdb_backend::{self, StorageBackend};
+use crate::storage::pks_backend::{self, StorageBackend};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -188,7 +188,7 @@ impl DsqpExecutor {
         // v0.5: Extract single-table filters from multi-table filter format
         // filters: { "users": {"age": {"$gt": 25}}, "$or": [...] }
         let single_table_filters = Self::extract_table_filters(&req.filters, &req.table);
-        rows = emdb_backend::filter_rows(rows, &single_table_filters);
+        rows = pks_backend::filter_rows(rows, &single_table_filters);
         let total = rows.len() as u64;
 
         // 排序
@@ -234,7 +234,7 @@ impl DsqpExecutor {
         rows = rows.into_iter().skip(offset).take(limit).collect();
 
         // 投影
-        rows = emdb_backend::project_fields(rows, &req.fields, &req.table);
+        rows = pks_backend::project_fields(rows, &req.fields, &req.table);
 
         // DISTINCT 去重
         if req.distinct {
@@ -287,7 +287,7 @@ impl DsqpExecutor {
 
     fn execute_update(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let mut rows = self.storage.scan(&req.table)?;
-        let stf = Self::extract_table_filters(&req.filters, &req.table); rows = emdb_backend::filter_rows(rows, &stf);
+        let stf = Self::extract_table_filters(&req.filters, &req.table); rows = pks_backend::filter_rows(rows, &stf);
         let mut updated = Vec::new();
         for row in rows {
             // 检测 data 中是否包含运算符（$set/$inc 等）
@@ -317,7 +317,7 @@ impl DsqpExecutor {
 
     fn execute_delete(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let mut rows = self.storage.scan(&req.table)?;
-        let stf = Self::extract_table_filters(&req.filters, &req.table); rows = emdb_backend::filter_rows(rows, &stf);
+        let stf = Self::extract_table_filters(&req.filters, &req.table); rows = pks_backend::filter_rows(rows, &stf);
         let count = rows.len();
         for row in rows {
             self.storage.delete(&req.table, row.key)?;
@@ -340,12 +340,12 @@ impl DsqpExecutor {
         })?;
 
         let mut rows = self.storage.scan(&req.table)?;
-        let stf = Self::extract_table_filters(&req.filters, &req.table); rows = emdb_backend::filter_rows(rows, &stf);
+        let stf = Self::extract_table_filters(&req.filters, &req.table); rows = pks_backend::filter_rows(rows, &stf);
 
         let group_by = &agg_spec.group_by;
 
         // GROUP BY 分组
-        let mut groups: HashMap<Vec<(String, Value)>, Vec<&crate::storage::emdb_backend::Row>> =
+        let mut groups: HashMap<Vec<(String, Value)>, Vec<&crate::storage::pks_backend::Row>> =
             HashMap::new();
         for row in &rows {
             let group_key: Vec<(String, Value)> = if group_by.is_empty() {
@@ -508,10 +508,10 @@ impl DsqpExecutor {
 mod tests {
     use super::*;
     use crate::entity::{EntityDef, FieldDef, FieldType};
-    use crate::storage::emdb_backend::EmdbBackend;
+    use crate::storage::pks_backend::PksBackend;
 
     fn setup_test_db() -> Arc<dyn StorageBackend> {
-        let backend = EmdbBackend::open_memory();
+        let backend = PksBackend::open_memory();
 
         // users 表
         let user_entity = EntityDef {
