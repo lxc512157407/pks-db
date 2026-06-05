@@ -120,7 +120,45 @@ fn hex_encode(bytes: &[u8]) -> String {
     s
 }
 
-#[cfg(test)]
+
+
+// ========================================================================
+// Plan Cache - caches query patterns (not values)
+// ========================================================================
+
+/// A simple LRU plan cache for query plans.
+/// Uses moka internally for TTL-based eviction.
+pub struct PlanCache {
+    cache: Cache<String, Arc<serde_json::Value>>,
+}
+
+impl PlanCache {
+    pub fn new(max_capacity: usize) -> Self {
+        Self {
+            cache: Cache::builder()
+                .max_capacity(max_capacity as u64)
+                .time_to_live(Duration::from_secs(300))
+                .initial_capacity(256)
+                .build(),
+        }
+    }
+
+    pub fn insert_plan(&self, fingerprint: String, plan_json: serde_json::Value) {
+        self.cache.insert(fingerprint, Arc::new(plan_json));
+    }
+
+    pub fn get_plan(&self, fingerprint: &str) -> Option<serde_json::Value> {
+        self.cache.get(fingerprint).map(|arc| (*arc).clone())
+    }
+
+    pub fn len(&self) -> usize {
+        self.cache.entry_count() as usize
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}#[cfg(test)]
 mod tests {
     use super::*;
 
