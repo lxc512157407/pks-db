@@ -245,7 +245,7 @@ impl StorageBackend for EmdbBackend {
         for (k, v) in atomic_data {
             if let Some(op) = crate::protocol::parse_update_operation(v) {
                 if let Some(existing_val) = existing.get_mut(k) {
-                    apply_update_operation(existing_val, &op)?;
+                    apply_update_operation_to_value(existing_val, &op)?;
                 }
             } else {
                 existing.insert(k.clone(), v.clone());
@@ -381,8 +381,8 @@ impl StorageBackend for EmdbBackend {
     }
 }
 
-/// 应用更新操作
-fn apply_update_operation(
+/// 应用更新操作（公共函数，供 bitcask_backend 复用）
+pub fn apply_update_operation_to_value(
     value: &mut Value,
     op: &crate::protocol::UpdateOperation,
 ) -> PksResult<()> {

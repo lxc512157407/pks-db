@@ -1021,3 +1021,153 @@ DsqpExecutor
 ---
 
 *增强设计基于 emdb v0.9.6+ 全部 23 个源文件逐行审校 + 12 篇论文/技术方案验证。Tidehunter (2026) 证实 Bitcask 架构的正确性，ByteStore Discard-Based GC (FAST'26) 启发 Stripe 级 GC 设计，GEM (2026) 指明 Agent 记忆演化的未来方向。*
+
+## 24. 实施进度（2026-06-05 更新）
+
+> **核心决策：不直接使用 emdb，而是基于其设计思想自研底层存储引擎 PKS-DB。**
+> emdb 源码（`crates/emdb/`）仅为参考，后续会删除。
+
+### 整体进度
+
+| Phase | 内容 | 状态 | 实际文件 | 测试 |
+|-------|------|------|---------|------|
+| **Phase 1** | Schema 注册层 | ✅ 已完成 | `src/entity.rs` — EntityDef / FieldDef / RelationGraph / BFS JOIN 路径 | 9 |
+| **Phase 2** | Region 管理层 | ✅ 已完成 | `src/storage/bitcask/region.rs` — RegionManager / RegionMeta / RegionState | 5 |
+| **Phase 3** | 字段索引 + Zone Map | ✅ 已完成 | `src/storage/bitcask/field_index.rs` — PostingList + AND/OR/NOT；Zone Map 在 region.rs | 8 + 4 |
+| **Phase 4** | DSQP 执行引擎 | ✅ 已完成 | `src/executor.rs` + `src/protocol.rs` — DSQP v0.5 协议解析 / 事务 / 批量执行 | 7 + 15 |
+| **Phase 5** | KV 分离（WiscKey） | ✅ 已完成 | `src/storage/bitcask/vlog.rs` — VLogManager / VLogSegment / VLogRef（>=4KB 自动分离） | 4 + 9 |
+| **Phase 6** | observe/subscribe | 📋 未开始 | — | — |
+| **Phase 7** | 信创安全增强（SM4-GCM） | 📋 未开始 | — | — |
+
+**5/7 Phase 已完成。**
+
+### 已完成的基础设施
+
+| 模块 | 文件 | 说明 |
+|------|------|------|
+| Bitcask 引擎核心 | `src/storage/bitcask/engine.rs` | PksEngine — CRUD / iter / compact / recovery / 多命名空间 |
+| 记录格式 | `src/storage/bitcask/format.rs` | 紧凑帧格式：PKS 魔数、ns_id u16、key_len u16、4 种 tag（Insert/Remove/Namespace/VLogInsert） |
+| 分片哈希索引 | `src/storage/bitcask/index.rs` | 64 shard seqlock 开放寻址哈希 |
+| WAL + Group Commit | `src/storage/bitcask/journal.rs` | Journal / SyncPolicy / append_batch |
+| StorageBackend trait | `src/storage/bitcask_backend.rs` | 对外统一接口 |
+| DSQP 协议 | `src/protocol.rs` | DSQP v0.5 完整解析（多表 filters、$or/$and/$not/$nin/$exists/$regex） |
+
+### 相对 emdb 的改进
+
+| 维度 | emdb 原始 | PKS-DB 改进 |
+|------|----------|-------------|
+| 命名空间 ID | u32 | **u16**（节省 2 字节/记录） |
+| key 长度 | u32 | **u16**（64KB 足够，节省 2 字节/记录） |
+| Group Commit | 退化为 OnEachFlush | **真正 group commit**（append_batch + 定时 flush） |
+| Region 分区 | 单 journal 文件 | **多 Region 文件**（旋转/封印/独立管理） |
+| 记录指针 | u64 offset | **高 16 bit region_id + 低 48 bit offset**（打包） |
+| 大 value | 全部内联 | **>= 4KB 自动分离到 vLog segment**（WiscKey） |
+| 字段索引 | 无 | **PostingList + AND/OR/NOT 集合查询** |
+| Zone Map | 无 | **key 级 + 字段级 min/max 统计剪枝** |
+| 命名空间元数据 | 仅 name | **name + indexed_fields（JSON 编码持久化）** |
+| 加密预留 | 无 | **tag bit 7 加密标志**（为 SM4-GCM 预留） |
+
+### 测试覆盖
+
+| 测试文件 | 用例数 | 覆盖范围 |
+|---------|--------|---------|
+| `tests/basic_crud.rs` | 7 | 插入/读取/更新/删除/空值/大值/命名空间 |
+| `tests/batch_insert.rs` | 3 | 批量插入/覆盖/大批量 |
+| `tests/compact.rs` | 4 | 压缩保留数据/更新后/多命名空间/压缩后继续写入 |
+| `tests/field_index.rs` | 8 | 等值/AND/OR 查询、更新/删除索引维护、持久化恢复、压缩重建 |
+| `tests/kv_separation.rs` | 9 | 大值分离/小值内联/混合/批量大值/更新/删除/持久化/压缩/迭代 |
+| `tests/namespaces.rs` | 5 | 隔离/查找/计数/删除隔离/ID 分配 |
+| `tests/persistence.rs` | 5 | 基础/多键/更新后/删除后/多命名空间持久化 |
+| `tests/region.rs` | 5 | ptr 打包/追加恢复/批量追加/metas/读取 |
+| `tests/scan_range.rs` | 7 | 全表/单键/范围/边界/负数/删除后/空结果 |
+| `tests/transaction.rs` | 7 | 开始提交/回滚/A2B 转账/重复开始/不存在操作 |
+| `tests/zone_map.rs` | 4 | 构建/剪枝/非数字/恢复 |
+| **合计** | **64 集成 + 66 单元 = 130** | **全部通过，0 失败** |
+
+### 性能基准（v0.3.2 vs emdb）
+
+> 测试环境：Windows x86_64, release 模式（opt-level=3, 无 LTO）, 内存引擎
+
+```
+┌────────────────────┬──────────────────┬──────────────────┬────────┐
+│ 测试项             │ pksdb (µs/op)    │ emdb (µs/op)     │ ratio  │
+├────────────────────┼──────────────────┼──────────┬───────┼────────┤
+│ insert_small_100b  │            0.6   │            3.6   │  0.16  │
+│ insert_8kb         │           20.6   │            9.0   │  2.30  │
+│ get_small          │            0.5   │            0.2   │  2.94  │
+│ get_8kb            │            0.6   │            0.2   │  2.68  │
+│ batch_100          │         1656.1   │        19700.4   │  0.08  │
+│ insert_10k         │            0.6   │            4.4   │  0.14  │
+└────────────────────┴──────────────────┴──────────────────┴────────┘
+ratio = pksdb/emdb, <1.0 表示 pksdb 更快
+```
+
+**ops/s 对照：**
+
+| 测试项 | pksdb ops/s | emdb ops/s | 倍率 |
+|--------|------------|------------|------|
+| insert_small_100b | 1,704,158 | 277,323 | pksdb **6.1x** |
+| insert_8kb | 48,430 | 111,470 | emdb **2.3x** |
+| get_small | 2,129,109 | 6,254,691 | emdb **2.9x** |
+| get_8kb | 1,813,237 | 4,859,086 | emdb **2.7x** |
+| batch_100 | 604 | 51 | pksdb **11.8x** |
+| insert_10k | 1,655,355 | 228,472 | pksdb **7.2x** |
+
+### 待完成工作
+
+| 优先级 | 内容 | 依赖 | 预期收益 |
+|--------|------|------|---------|
+| **高** | 清理 `crates/emdb/` 参考目录 | 无 | 代码整洁 |
+| **高** | **读取优化：zerocopy get** | engine.rs | get 性能 ~3x 提升，追赶 emdb |
+| **高** | **VLog 读取缓存** | vlog.rs | 大 value get 消除 mmap 二次寻址 |
+| 中 | **VLog 批量写入** | vlog.rs, engine.rs | 大 value insert ~2x 提升 |
+| 中 | observe/subscribe 变更流推送（Phase 6） | WAL tail 追踪 | 实时通知 |
+| 中 | SM4-GCM 信创加密（Phase 7） | 加密 tag 已预留 | 安全合规 |
+| 中 | **inline cache：热点 value 内存缓存** | moka | 高频读取零拷贝 |
+| 低 | 查询计划缓存（Planner / PlanCache） | Phase 4 | 重复查询加速 |
+| 低 | Dead Map + Stripe 级 GC | Phase 2 | 空间回收 |
+| 低 | Roaring Bitmap 替换 PostingList 的 HashSet | Phase 3 优化 | 内存压缩 |
+
+### 性能优化详细方案
+
+#### Opt-1: zerocopy get（消除 read_value_at 的 memcpy）
+
+**问题**：`get()` 调用 `read_value_at()` 时，先 `regions.read_at()` 分配 Vec 拷贝 header，再 `read_at()` 拷贝 value。每次 get 至少 2 次小分配 + 2 次 memcpy。
+
+**方案**：在 `RegionManager` 上提供 `mmap_slice(offset, len) -> &[u8]` 方法，直接返回 mmap 切片。`get()` 返回 `ValueRef`（零拷贝引用），类似 emdb 的 `get_zerocopy`。
+
+```rust
+pub struct ValueRef<'a> {
+    inner: &'a [u8],  // 直接指向 mmap 区域
+}
+
+impl PksEngine {
+    pub fn get_zerocopy(&self, ns: &str, key: &[u8]) -> Option<ValueRef<'_>> { ... }
+}
+```
+
+**预期**：get 性能从 0.5µs → ~0.2µs，匹配 emdb。
+
+#### Opt-2: VLog 读取缓存
+
+**问题**：8KB 大 value 读取时，`vlog.read()` 需要打开 vLog segment 文件、seek、read。比 emdb 内联 mmap 多一次文件 I/O 路径。
+
+**方案**：
+1. vLog segment 也用 mmap 映射（而非 std::fs read）
+2. 热点 vLogRef 加 moka 缓存（key → value 直接映射）
+
+#### Opt-3: VLog 批量写入
+
+**问题**：大 value insert 时，每次 `vlog.append()` 独立写一次文件。emdb 内联写入只需一次。
+
+**方案**：vLog 也加 append buffer，攒批写入。与 journal 的 group commit 协同：
+- `insert()` 时 value 写入 Vec<u8> buffer
+- flush 时一次性 write_all + sync
+
+**预期**：8KB insert 从 20.6µs → ~10µs，接近 emdb。
+
+#### Opt-4: inline cache（热点 value 内存缓存）
+
+**方案**：用已有的 moka 依赖，在 `get()` 层加 LRU 缓存。key = (ns_id, key_bytes)，value = Arc<Vec<u8>>。高频读取直接命中内存，不走 mmap。
+
+适用场景：DSQP 的重复查询、字段索引的等值查询。

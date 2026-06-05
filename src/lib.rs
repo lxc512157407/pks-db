@@ -39,8 +39,11 @@ pub extern "C" fn dsqp_init(_path_ptr: *const u8, _path_len: usize) -> i32 {
 }
 
 /// 执行 DSQP 请求（C ABI）
+///
+/// # Safety
+/// `input_ptr` 必须指向长度为 `input_len` 的有效内存，且在函数调用期间保持有效。
 #[no_mangle]
-pub extern "C" fn dsqp_execute(input_ptr: *const u8, input_len: usize) -> *const u8 {
+pub unsafe extern "C" fn dsqp_execute(input_ptr: *const u8, input_len: usize) -> *const u8 {
     if input_ptr.is_null() || input_len == 0 {
         return std::ptr::null();
     }
@@ -84,8 +87,11 @@ pub extern "C" fn dsqp_result_len() -> usize {
 }
 
 /// 创建表（C ABI）
+///
+/// # Safety
+/// `json_ptr` 必须指向长度为 `json_len` 的有效内存，且在函数调用期间保持有效。
 #[no_mangle]
-pub extern "C" fn dsqp_create_table(json_ptr: *const u8, json_len: usize) -> i32 {
+pub unsafe extern "C" fn dsqp_create_table(json_ptr: *const u8, json_len: usize) -> i32 {
     if json_ptr.is_null() || json_len == 0 {
         return -1;
     }

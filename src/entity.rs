@@ -347,9 +347,14 @@ pub fn deserialize_entity(bytes: &[u8]) -> crate::error::PksResult<EntityDef> {
 mod tests {
     use super::*;
 
-    fn setup_test_entities() {
+    /// 全局测试互斥锁，防止并行测试操作 ENTITY_GRAPH 时互相干扰
+    static TEST_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
+    fn setup_test_entities() -> parking_lot::MutexGuard<'static, ()> {
+        let guard = TEST_LOCK.lock();
         // Clear any previous state
         ENTITY_GRAPH.clear();
+        RELATION_GRAPH.adjacency.write().clear();
 
         let users = EntityDef {
             table_name: "users".into(),
@@ -461,11 +466,13 @@ mod tests {
         register_entity(orders);
         register_entity(products);
         register_entity(roles);
+
+        guard
     }
 
     #[test]
     fn test_field_attributes() {
-        setup_test_entities();
+        let _guard = setup_test_entities();
         let users = get_entity("users").unwrap();
         let indexed: Vec<&str> = users.indexed_fields().iter().map(|f| f.name.as_str()).collect();
         let zone_map: Vec<&str> = users.zone_map_fields().iter().map(|f| f.name.as_str()).collect();
@@ -475,7 +482,7 @@ mod tests {
 
     #[test]
     fn test_direct_join() {
-        setup_test_entities();
+        let _guard = setup_test_entities();
         let path = find_join_path("users", "orders").unwrap();
         assert_eq!(path.len(), 1);
         assert_eq!(path[0].table, "orders");
@@ -485,7 +492,7 @@ mod tests {
 
     #[test]
     fn test_transitive_join() {
-        setup_test_entities();
+        let _guard = setup_test_entities();
         // users → orders → products (2 hops)
         let path = find_join_path("users", "products").unwrap();
         assert_eq!(path.len(), 2);
@@ -495,7 +502,7 @@ mod tests {
 
     #[test]
     fn test_no_path() {
-        setup_test_entities();
+        let _guard = setup_test_entities();
         // products has no outgoing edges to roles
         let path = find_join_path("products", "roles");
         assert!(path.is_none());
@@ -503,14 +510,14 @@ mod tests {
 
     #[test]
     fn test_same_table() {
-        setup_test_entities();
+        let _guard = setup_test_entities();
         let path = find_join_path("users", "users").unwrap();
         assert!(path.is_empty());
     }
 
     #[test]
     fn test_multi_target_paths() {
-        setup_test_entities();
+        let _guard = setup_test_entities();
         let paths = find_join_paths("users", &["orders".into(), "products".into(), "roles".into()]);
         assert_eq!(paths.len(), 3);
         assert_eq!(paths["orders"].len(), 1);
@@ -520,7 +527,7 @@ mod tests {
 
     #[test]
     fn test_add_remove_entity() {
-        setup_test_entities();
+        let _guard = setup_test_entities();
         // Remove orders → users→products path should break
         remove_entity("orders");
         assert!(find_join_path("users", "products").is_none());

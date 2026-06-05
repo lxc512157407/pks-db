@@ -1,7 +1,7 @@
 /// PKS-DB 性能基准测试
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
 use pks_db::engine::PksDb;
-use pks_db::entity::{EntityDef, FieldDef, FieldType};
+use pks_db::entity::{EntityDef, FieldDef, FieldType, NamespaceMode};
 use pks_db::protocol::{DsqpOperation, DsqpRequest, SortDirection, OrderBy};
 use serde_json::json;
 use std::collections::HashMap;
@@ -11,12 +11,13 @@ fn setup_db() -> PksDb {
     let users = EntityDef {
         table_name: "users".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, nullable: false, sensitive: false, default: None },
-            FieldDef { name: "name".into(), field_type: FieldType::String, primary_key: false, nullable: false, sensitive: false, default: None },
-            FieldDef { name: "age".into(), field_type: FieldType::I64, primary_key: false, nullable: true, sensitive: false, default: None },
-            FieldDef { name: "status".into(), field_type: FieldType::I64, primary_key: false, nullable: true, sensitive: false, default: None },
+            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
+            FieldDef { name: "name".into(), field_type: FieldType::String, nullable: false, ..Default::default() },
+            FieldDef { name: "age".into(), field_type: FieldType::I64, indexed: true, zone_map: true, ..Default::default() },
+            FieldDef { name: "status".into(), field_type: FieldType::I64, indexed: true, ..Default::default() },
         ],
         relations: HashMap::new(),
+        mode: NamespaceMode::Region,
     };
     db.create_table(users).unwrap();
     db
@@ -63,7 +64,7 @@ fn bench_select_with_filter(c: &mut Criterion) {
                 operation: DsqpOperation::Select,
                 table: "users".into(),
                 filters: HashMap::from([("status".into(), json!(1))]),
-                fields: vec!["name".into(), "age".into()],
+                fields: HashMap::from([("users".into(), vec!["name".into(), "age".into()])]),
                 ..Default::default()
             };
             black_box(db.execute(black_box(&req)).unwrap());
@@ -91,7 +92,7 @@ fn bench_select_cached(c: &mut Criterion) {
         operation: DsqpOperation::Select,
         table: "users".into(),
         filters: HashMap::from([("age".into(), json!({"$gt": 40}))]),
-        fields: vec!["name".into()],
+        fields: HashMap::from([("users".into(), vec!["name".into()])]),
         ..Default::default()
     };
     db.execute(&warmup).unwrap();
@@ -102,7 +103,7 @@ fn bench_select_cached(c: &mut Criterion) {
                 operation: DsqpOperation::Select,
                 table: "users".into(),
                 filters: HashMap::from([("age".into(), json!({"$gt": 40}))]),
-                fields: vec!["name".into()],
+                fields: HashMap::from([("users".into(), vec!["name".into()])]),
                 ..Default::default()
             };
             black_box(db.execute(black_box(&req)).unwrap());

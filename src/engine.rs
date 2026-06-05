@@ -1,9 +1,10 @@
-/// PKS-DB 引擎 v0.3 - 数据库顶层接口
+/// PKS-DB 引擎 v0.5 - 自研 Bitcask 存储引擎
 use crate::entity::EntityDef;
 use crate::error::PksResult;
 use crate::executor::DsqpExecutor;
 use crate::protocol::DsqpRequest;
-use crate::storage::emdb_backend::{EmdbBackend, StorageBackend};
+use crate::storage::bitcask_backend::BitcaskBackend;
+use crate::storage::emdb_backend::StorageBackend;
 use std::sync::Arc;
 
 /// PKS-DB 数据库引擎
@@ -12,9 +13,15 @@ pub struct PksDb {
 }
 
 impl PksDb {
-    /// 创建内存数据库（emdb v0.9 open_in_memory + 隐式 group commit）
+    /// 创建内存数据库（自研 Bitcask 引擎）
     pub fn open_memory() -> PksResult<Self> {
-        let storage: Arc<dyn StorageBackend> = Arc::new(EmdbBackend::open_memory());
+        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory()?);
+        Ok(Self { storage })
+    }
+
+    /// 创建持久化数据库
+    pub fn open_path(path: &std::path::Path) -> PksResult<Self> {
+        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_path(path)?);
         Ok(Self { storage })
     }
 

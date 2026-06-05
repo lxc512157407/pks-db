@@ -1,6 +1,6 @@
 # PKS-DB 优化路线图
 
-> **最新更新**: 2026-06-05 — v0.5 DSQP 协议优化（多表过滤、关系自动推导、统一 data/atomic_data），详见 [DSQP_V05_DESIGN.md](./DSQP_V05_DESIGN.md)
+> **最新更新**: 2026-06-05 — 自研 Bitcask 存储引擎 v0.3.2 完成 + 性能基准测试。写入 6-12x 领先 emdb，读取 3x 落后（缺 zerocopy）。详见 [emdb.md §24](./emdb.md#24-实施进度2026-06-05-更新)
 
 ## 项目定位
 
@@ -18,9 +18,9 @@ PKS-DB 是全球首个原生支持 DSQP (Dynamic-Static Query Protocol) 的 AI A
 
 ## 优化阶段
 
-### P0 - 存储后端替换：redb → emdb（立即）
+### P0 - 存储后端：自研 Bitcask 引擎 ✅ 已完成
 
-**来源**: [emdb v0.8](https://crates.io/crates/emdb/0.8.5) benchmark 数据
+**来源**: 基于 emdb 设计思想自研，非直接使用 emdb
 
 emdb 采用 Bitcask 架构（mmap + append-only log + 64 分片 hash index），对比 redb：
 
@@ -32,10 +32,15 @@ emdb 采用 Bitcask 架构（mmap + append-only log + 64 分片 hash index），
 | 批量加载 | 3086ms | 68231ms | **22x** |
 | 磁盘占用 | 498 MiB | 1.64 GiB | **3.4x 小** |
 
-**改动**: 替换 `redb_backend.rs` 为 `emdb_backend.rs`，接口不变。
-**工作量**: 1-2 天
+**已实现改进**：
+- 真正 Group Commit（emdb 退化为 OnEachFlush）
+- Region 分区（单 journal → 多 region 文件旋转）
+- KV 分离（WiscKey，>=4KB 大 value 自动分离到 vLog）
+- 字段索引（PostingList + AND/OR/NOT）
+- Zone Map（key 级 + 字段级 min/max 剪枝）
+- 紧凑记录格式（ns_id u16 + key_len u16，每条记录节省 4 字节）
 
-### P1 - DSQP 协议优化（当前）⭐
+### P1 - DSQP 协议优化 ✅ 已完成
 
 **来源**: 2026-06-05 架构讨论，详见 [DSQP_V05_DESIGN.md](./DSQP_V05_DESIGN.md)
 
@@ -101,17 +106,22 @@ DSQP 的 `fields` 字段投影天然适合列存：
 - **信创认证**: 纯 Rust，无 C 依赖，审查友好
 - **国家标准**: DSQP 协议提交 GB/T
 - **A2A/MCP 集成**: 作为 Agent 数据后端
-- **自研存储引擎**: 如果 emdb 不够，基于 LSM-tree + 内存索引自研
+- **存储引擎优化**: 已完成自研 Bitcask 引擎（v0.3.2），后续持续优化
 
 ## 版本路线图
 
 | 版本 | 核心功能 | 论文支撑 |
 |------|----------|----------|
-| **v0.3** | emdb + moka + 批量事务 ✅ | Bitcask WAL |
-| **v0.4** | 三层过滤 + 向量存储 | Ribbon, HNSW |
-| **v0.5** | DSQP 协议优化（多表过滤、关系自动推导）⭐ 当前 | — |
-| **v0.6** | Saga 事务 + AI 算子沙箱 + 范围过滤器 | ATCC, Aeris, Memento |
+| **v0.3** | emdb → 自研 Bitcask 引擎 + moka + 批量事务 ✅ | Bitcask WAL |
+| **v0.3.1** | Region 分区 + 字段索引 + Zone Map + DSQP v0.5 ✅ | Iceberg Zone Map, ARCADE |
+| **v0.3.2** | KV 分离（WiscKey）+ Group Commit ✅ | WiscKey FAST'16 |
+| **v0.3.3** | 性能优化：zerocopy get + VLog mmap + inline cache ⭐ 当前 | — |
+| **v0.4** | 向量存储 + 语义缓存 | Ribbon, HNSW |
+| **v0.5** | 学习型索引（HIRE/SALI）+ 查询计划缓存 | HIRE SIGMOD'26 |
+| **v0.6** | observe/subscribe + Saga 事务 + AI 算子沙箱 | ATCC, Aeris, Memento |
 | **v0.7** | 工作流 + Agent Memory + 自适应缓存 | YantrikDB, SCION, S3-FIFO |
 | **v0.8** | 语义缓存 + 数据治理 | TinyUFO |
-| **v0.9** | AI 自治优化 + 安全增强 | SCION |
+| **v0.9** | SM4-GCM 信创加密 + 安全增强 | — |
 | **v1.0** | DSQP 安全沙箱 + 完整 AI 原生 | — |
+
+> **当前版本**: v0.3.3 — 性能优化阶段。写入 6-12x 领先 emdb，读取待优化。详见 [emdb.md §24](./emdb.md)
