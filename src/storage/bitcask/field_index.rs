@@ -89,28 +89,205 @@ impl FieldIndexManager {
             indexed_fields: indexed_fields.iter().cloned().collect(),
         }
     }
+}
 
+/// bincode 1.3 流式读取游标，用于跳过非索引字段
+struct BincodeCursor<'a> {
+    data: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> BincodeCursor<'a> {
+    #[inline]
+    fn read_u64(&mut self) -> Option<u64> {
+        if self.pos + 8 > self.data.len() { return None; }
+        let bytes = &self.data[self.pos..self.pos + 8];
+        self.pos += 8;
+        Some(u64::from_le_bytes(bytes.try_into().unwrap()))
+    }
+
+    #[inline]
+    fn read_u32(&mut self) -> Option<u32> {
+        if self.pos + 4 > self.data.len() { return None; }
+        let bytes = &self.data[self.pos..self.pos + 4];
+        self.pos += 4;
+        Some(u32::from_le_bytes(bytes.try_into().unwrap()))
+    }
+
+    #[inline]
+    fn read_u8(&mut self) -> Option<u8> {
+        if self.pos >= self.data.len() { return None; }
+        let b = self.data[self.pos];
+        self.pos += 1;
+        Some(b)
+    }
+
+    #[inline]
+    fn read_f64(&mut self) -> Option<f64> {
+        if self.pos + 8 > self.data.len() { return None; }
+        let bytes = &self.data[self.pos..self.pos + 8];
+        self.pos += 8;
+        Some(f64::from_le_bytes(bytes.try_into().unwrap()))
+    }
+
+    fn read_string(&mut self) -> Option<String> {
+        let len = self.read_u64()? as usize;
+        if self.pos + len > self.data.len() { return None; }
+        let s = std::str::from_utf8(&self.data[self.pos..self.pos + len]).ok()?;
+        self.pos += len;
+        Some(s.to_string())
+    }
+
+    /// 跳过一个 BincodeValue 的字节（不分配）
+    fn skip_bincode_value(&mut self) -> bool {
+        let Some(variant) = self.read_u32() else { return false; };
+        match variant {
+            0 => true, // Null
+            1 => { self.read_u8().is_some() } // Bool (1 byte)
+            2 => { self.pos += 8; self.pos <= self.data.len() } // I64
+            3 => { self.pos += 8; self.pos <= self.data.len() } // U64
+            4 => { self.pos += 8; self.pos <= self.data.len() } // F64
+            5 => { // String
+                let Some(len) = self.read_u64() else { return false; };
+                self.pos += len as usize;
+                self.pos <= self.data.len()
+            }
+            6 => { // Array
+                let Some(len) = self.read_u64() else { return false; };
+                for _ in 0..len {
+                    if !self.skip_bincode_value() { return false; }
+                }
+                true
+            }
+            7 => { // Object
+                let Some(len) = self.read_u64() else { return false; };
+                for _ in 0..len {
+                    // skip key String
+                    let Some(klen) = self.read_u64() else { return false; };
+                    self.pos += klen as usize;
+                    if self.pos > self.data.len() { return false; }
+                    // skip value BincodeValue
+                    if !self.skip_bincode_value() { return false; }
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// 读取一个 BincodeValue 并直接转为规范化字符串（不分配中间 BincodeValue）
+    fn read_bincode_value_as_string(&mut self) -> Option<String> {
+        let variant = self.read_u32()?;
+        match variant {
+            0 => Some("null".to_string()),
+            1 => Some(if self.read_u8()? != 0 { "true" } else { "false" }.to_string()),
+            2 => {
+                if self.pos + 8 > self.data.len() { return None; }
+                let v = i64::from_le_bytes(self.data[self.pos..self.pos+8].try_into().unwrap());
+                self.pos += 8;
+                Some(v.to_string())
+            }
+            3 => {
+                if self.pos + 8 > self.data.len() { return None; }
+                let v = u64::from_le_bytes(self.data[self.pos..self.pos+8].try_into().unwrap());
+                self.pos += 8;
+                Some(v.to_string())
+            }
+            4 => {
+                let f = self.read_f64()?;
+                Some(format!("{:.15}", f).trim_end_matches('0').trim_end_matches('.').to_string())
+            }
+            5 => self.read_string(),
+            6 | 7 => {
+                // Array/Object → 跳过并返回 "null"
+                if !self.skip_bincode_value_rest(variant) { return None; }
+                Some("null".to_string())
+            }
+            _ => None,
+        }
+    }
+
+    /// 跳过 variant 已读取后的剩余字节（variant tag 已消费）
+    fn skip_bincode_value_rest(&mut self, variant: u32) -> bool {
+        match variant {
+            0 => true,
+            1 => { self.read_u8().is_some() }
+            2 | 3 | 4 => { self.pos += 8; self.pos <= self.data.len() }
+            5 => {
+                let Some(len) = self.read_u64() else { return false; };
+                self.pos += len as usize;
+                self.pos <= self.data.len()
+            }
+            6 => {
+                let Some(len) = self.read_u64() else { return false; };
+                for _ in 0..len {
+                    if !self.skip_bincode_value() { return false; }
+                }
+                true
+            }
+            7 => {
+                let Some(len) = self.read_u64() else { return false; };
+                for _ in 0..len {
+                    let Some(klen) = self.read_u64() else { return false; };
+                    self.pos += klen as usize;
+                    if self.pos > self.data.len() { return false; }
+                    if !self.skip_bincode_value() { return false; }
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+impl FieldIndexManager {
     /// 插入一条记录到所有 indexed 字段索引
     ///
-    /// value_json 是记录的 JSON 值，自动提取 indexed 字段
+    /// bincode 路径：流式扫描，只反序列化 indexed 字段，跳过非索引字段的值字节
+    /// JSON 路径：直接查找 indexed 字段而非遍历全部
     pub fn insert_record(&mut self, value_json: &[u8], record_ptr: u64) {
-        let Ok(value) = serde_json::from_slice::<serde_json::Value>(value_json) else {
+        if value_json.is_empty() || self.indexed_fields.is_empty() {
             return;
-        };
-        let Some(obj) = value.as_object() else {
-            return;
-        };
+        }
 
-        for (field_name, field_val) in obj {
-            if !self.indexed_fields.contains(field_name) {
-                continue;
+        if value_json[0] == 1 {
+            // bincode 格式：流式扫描，跳过非索引字段
+            let data = &value_json[1..];
+            let mut cursor = BincodeCursor { data, pos: 0 };
+            // 跳过 key (i64, 8 bytes)
+            if cursor.pos + 8 > data.len() { return; }
+            cursor.pos += 8;
+            // 读取 values Vec 长度
+            let Some(vec_len) = cursor.read_u64() else { return; };
+            for _ in 0..vec_len {
+                // 读取字段名
+                let Some(field_name) = cursor.read_string() else { return; };
+                let is_indexed = self.indexed_fields.contains(&field_name);
+                if is_indexed {
+                    // 反序列化 BincodeValue 并规范化
+                    let Some(normalized) = cursor.read_bincode_value_as_string() else { return; };
+                    let index = self.indexes.entry(field_name).or_default();
+                    index.insert(&normalized, record_ptr);
+                } else {
+                    // 跳过 BincodeValue 字节
+                    if !cursor.skip_bincode_value() { return; }
+                }
             }
-            let normalized = normalize_field_value(field_val);
-            let index = self
-                .indexes
-                .entry(field_name.clone())
-                .or_default();
-            index.insert(&normalized, record_ptr);
+        } else {
+            // JSON 格式：直接查找 indexed 字段
+            let Ok(value) = serde_json::from_slice::<serde_json::Value>(value_json) else {
+                return;
+            };
+            let Some(obj) = value.as_object() else {
+                return;
+            };
+            for field_name in &self.indexed_fields {
+                if let Some(field_val) = obj.get(field_name.as_str()) {
+                    let normalized = normalize_field_value(field_val);
+                    let index = self.indexes.entry(field_name.clone()).or_default();
+                    index.insert(&normalized, record_ptr);
+                }
+            }
         }
     }
 
@@ -254,6 +431,7 @@ fn normalize_field_value(value: &serde_json::Value) -> String {
         other => other.to_string(),
     }
 }
+
 
 #[cfg(test)]
 mod tests {

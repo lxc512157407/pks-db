@@ -62,7 +62,7 @@ impl DsqpExecutor {
                 &req.fields,
             );
             if let Some(cached) = cache::get(&fp) {
-                return Ok(cached);
+                return Ok((*cached).clone());
             }
         }
 
@@ -110,7 +110,8 @@ impl DsqpExecutor {
                 &req.filters,
                 &req.fields,
             );
-            cache::put(fp, response.clone(), Some(Duration::from_secs(60)));
+            let arc = cache::put(fp, response, Some(Duration::from_secs(60)));
+            return Ok(Arc::try_unwrap(arc).unwrap_or_else(|a| (*a).clone()));
         }
 
         Ok(response)
@@ -183,12 +184,71 @@ impl DsqpExecutor {
     }
 
     fn execute_select(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let mut rows = self.storage.scan(&req.table)?;
-
         // v0.5: Extract single-table filters from multi-table filter format
-        // filters: { "users": {"age": {"$gt": 25}}, "$or": [...] }
         let single_table_filters = Self::extract_table_filters(&req.filters, &req.table);
-        rows = pks_backend::filter_rows(rows, &single_table_filters);
+
+        // P0: 主键点查短路 — 检测主键等值条件，直接调用 storage.get 避免 scan_filtered
+        if !single_table_filters.is_empty()
+            && req.order_by.is_empty()
+            && !req.distinct
+        {
+            if let Some(entity) = crate::entity::get_entity(&req.table) {
+                if let Some(pk) = entity.primary_key() {
+                    if pk.field_type == crate::entity::FieldType::I64 {
+                        if let Some(pk_val) = single_table_filters.get(&pk.name) {
+                            if let Some(key) = pk_val.as_i64() {
+                                // 无额外过滤条件时才走短路
+                                let has_extra = single_table_filters.len() > 1;
+                                if !has_extra {
+                                    let row = self.storage.get(&req.table, key)?;
+                                    let rows: Vec<crate::storage::pks_backend::Row> =
+                                        row.into_iter().collect();
+                                    let total = rows.len() as u64;
+                                    let projected =
+                                        crate::storage::pks_backend::project_fields(
+                                            rows,
+                                            &req.fields,
+                                            &req.table,
+                                        );
+                                    let sensitive: Vec<String> = req.sensitive.clone();
+                                    let data: Vec<HashMap<String, Value>> = projected
+                                        .into_iter()
+                                        .map(|row| {
+                                            row.values
+                                                .into_iter()
+                                                .filter(|(k, _)| !sensitive.contains(k))
+                                                .collect()
+                                        })
+                                        .collect();
+                                    return Ok(DsqpResponse {
+                                        data,
+                                        total: Some(total),
+                                        operation: "select".into(),
+                                        table: req.table.clone(),
+                                        error: None,
+                                        error_code: None,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Use scan_filtered for Field Index optimization; scan_projected for projection optimization
+        let projected_fields = req.fields.get(&req.table).filter(|f| !f.is_empty()).cloned();
+        let used_scan_projected = single_table_filters.is_empty() && projected_fields.is_some();
+        let rows = if single_table_filters.is_empty() {
+            if let Some(ref fields) = projected_fields {
+                self.storage.scan_projected(&req.table, fields)?
+            } else {
+                self.storage.scan(&req.table)?
+            }
+        } else {
+            self.storage.scan_filtered(&req.table, &single_table_filters)?
+        };
+        let mut rows = rows;
         let total = rows.len() as u64;
 
         // 排序
@@ -233,8 +293,10 @@ impl DsqpExecutor {
             .unwrap_or(self.max_limit) as usize;
         rows = rows.into_iter().skip(offset).take(limit).collect();
 
-        // 投影
-        rows = pks_backend::project_fields(rows, &req.fields, &req.table);
+        // 投影（scan_projected 已做过投影则跳过）
+        if !used_scan_projected {
+            rows = pks_backend::project_fields(rows, &req.fields, &req.table);
+        }
 
         // DISTINCT 去重
         if req.distinct {
@@ -286,8 +348,12 @@ impl DsqpExecutor {
     }
 
     fn execute_update(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let mut rows = self.storage.scan(&req.table)?;
-        let stf = Self::extract_table_filters(&req.filters, &req.table); rows = pks_backend::filter_rows(rows, &stf);
+        let stf = Self::extract_table_filters(&req.filters, &req.table);
+        let rows = if stf.is_empty() {
+            self.storage.scan(&req.table)?
+        } else {
+            self.storage.scan_filtered(&req.table, &stf)?
+        };
         let mut updated = Vec::new();
         for row in rows {
             // 检测 data 中是否包含运算符（$set/$inc 等）
@@ -316,8 +382,12 @@ impl DsqpExecutor {
     }
 
     fn execute_delete(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let mut rows = self.storage.scan(&req.table)?;
-        let stf = Self::extract_table_filters(&req.filters, &req.table); rows = pks_backend::filter_rows(rows, &stf);
+        let stf = Self::extract_table_filters(&req.filters, &req.table);
+        let rows = if stf.is_empty() {
+            self.storage.scan(&req.table)?
+        } else {
+            self.storage.scan_filtered(&req.table, &stf)?
+        };
         let count = rows.len();
         for row in rows {
             self.storage.delete(&req.table, row.key)?;
@@ -339,8 +409,37 @@ impl DsqpExecutor {
             PksError::ValidationError("Aggregate 操作必须提供 aggregate 规格".into())
         })?;
 
-        let mut rows = self.storage.scan(&req.table)?;
-        let stf = Self::extract_table_filters(&req.filters, &req.table); rows = pks_backend::filter_rows(rows, &stf);
+        let stf = Self::extract_table_filters(&req.filters, &req.table);
+
+        // MM 快速路径：简单 COUNT(*) 无 GROUP BY 无 filter → O(1) 原子计数器
+        if stf.is_empty()
+            && agg_spec.group_by.is_empty()
+            && agg_spec.aggregates.len() == 1
+        {
+            let agg = &agg_spec.aggregates[0];
+            let is_count_star = agg.function == AggregateFunction::Count
+                && matches!(agg.field.as_deref(), None | Some("*"));
+            if is_count_star {
+                let count = self.storage.count(&req.table)?;
+                let alias = agg.alias.clone().unwrap_or_else(|| "count_*".into());
+                let mut result_row = HashMap::new();
+                result_row.insert(alias, json!(count));
+                return Ok(DsqpResponse {
+                    data: vec![result_row],
+                    total: Some(1),
+                    operation: "aggregate".into(),
+                    table: req.table.clone(),
+                    error: None,
+                    error_code: None,
+                });
+            }
+        }
+
+        let rows = if stf.is_empty() {
+            self.storage.scan(&req.table)?
+        } else {
+            self.storage.scan_filtered(&req.table, &stf)?
+        };
 
         let group_by = &agg_spec.group_by;
 

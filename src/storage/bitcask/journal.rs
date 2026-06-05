@@ -265,6 +265,20 @@ impl Journal {
         Ok(f(&state.mmap[start..end]))
     }
 
+    /// 预取 mmap 数据到 CPU cache（非阻塞，仅提示）
+    #[inline]
+    pub fn prefetch_at(&self, offset: u64) {
+        let state = self.mmap_state.load();
+        let start = offset as usize;
+        if start < state.mmap.len() {
+            let ptr = unsafe { state.mmap.as_ptr().add(start) };
+            #[cfg(target_arch = "x86_64")]
+            unsafe {
+                std::arch::x86_64::_mm_prefetch(ptr as *const i8, std::arch::x86_64::_MM_HINT_T0);
+            }
+        }
+    }
+
     /// 恢复扫描：从文件头遍历所有帧，返回 (payload, payload_offset) 列表
     pub fn recovery_scan(&self) -> std::io::Result<Vec<(Vec<u8>, u64)>> {
         let file = File::open(&self.path)?;

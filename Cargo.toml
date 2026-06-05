@@ -26,6 +26,8 @@ full = ["metrics", "http-server"]
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# 高性能二进制序列化 (替代 JSON 用于内部存储)
+bincode = "1.3"
 # emdb 仅作参考对照，自研引擎完成后移除
 emdb = { path = "crates/emdb", features = ["nested"] }
 moka = { version = "0.12", features = ["sync"] }
@@ -65,6 +67,14 @@ harness = false
 
 [[bench]]
 name = "engine_benchmark"
+harness = false
+
+[[bench]]
+name = "optimization_benchmark"
+harness = false
+
+[[bench]]
+name = "db_comparison"
 harness = false
 
 [profile.release]

@@ -97,6 +97,22 @@ impl FieldZoneMap {
     }
 }
 
+/// 排序索引：按字段值排序的 (value, record_ptr) 数组，支持二分查找
+#[derive(Debug, Clone, Default)]
+pub struct SortedFieldIndex {
+    /// 排序后的条目：(field_value_as_f64, record_ptr)
+    pub entries: Vec<(f64, u64)>,
+}
+
+impl SortedFieldIndex {
+    /// 二分查找范围 [low, high) 内的所有 record_ptr
+    pub fn find_range(&self, low: f64, high: f64) -> Vec<u64> {
+        let start = self.entries.partition_point(|(v, _)| *v < low);
+        let end = self.entries.partition_point(|(v, _)| *v < high);
+        self.entries[start..end].iter().map(|(_, ptr)| *ptr).collect()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct RegionMeta {
     pub id: u16,
@@ -105,6 +121,8 @@ pub struct RegionMeta {
     pub field_zone: FieldZoneMap,
     pub record_count: u64,
     pub file_size: u64,
+    /// 排序索引：per-field 排序数组，封印时构建
+    pub sorted_indexes: HashMap<String, SortedFieldIndex>,
 }
 
 impl RegionMeta {
@@ -116,6 +134,7 @@ impl RegionMeta {
             field_zone: FieldZoneMap::default(),
             record_count: 0,
             file_size,
+            sorted_indexes: HashMap::new(),
         }
     }
 }
@@ -236,6 +255,15 @@ impl RegionManager {
         self.get_region(region_id)?.read_zero_copy(offset, len, f)
     }
 
+    /// 预取 mmap 数据到 CPU cache
+    #[inline]
+    pub fn prefetch_at(&self, record_ptr: u64) {
+        let (region_id, offset) = unpack_record_ptr(record_ptr);
+        if let Some(journal) = self.regions.read().get(&region_id) {
+            journal.prefetch_at(offset);
+        }
+    }
+
     pub fn recovery_scan(&self) -> std::io::Result<Vec<(Vec<u8>, u64)>> {
         let regions = self.regions.read();
         let mut ids: Vec<u16> = regions.keys().copied().collect();
@@ -333,6 +361,9 @@ impl RegionManager {
             return Ok(());
         }
 
+        // 封印前：构建排序索引
+        self.build_sorted_indexes(region_id, journal);
+
         let path = region_path(&self.base_path, next_region);
         let next_journal = Arc::new(Journal::open(&path, self.sync_policy)?);
         regions.insert(next_region, next_journal.clone());
@@ -346,6 +377,50 @@ impl RegionManager {
 
         self.active_region.store(next_region as u64, Ordering::Release);
         Ok(())
+    }
+
+    /// 封印时构建排序索引：扫描所有记录，按字段值排序
+    fn build_sorted_indexes(&self, region_id: u16, journal: &Journal) {
+        use std::collections::HashMap;
+        let mut field_values: HashMap<String, Vec<(f64, u64)>> = HashMap::new();
+
+        // 扫描所有记录，提取数值字段
+        if let Ok(records) = journal.recovery_scan() {
+            for (payload, offset) in records {
+                let record_ptr = pack_record_ptr(region_id, offset);
+                if let Ok(Record::Insert { value, .. }) = format::decode_record(&payload) {
+                    if let Ok(row) = serde_json::from_slice::<serde_json::Value>(value) {
+                        if let Some(obj) = row.as_object() {
+                            for (field, val) in obj {
+                                if let Some(n) = val.as_f64() {
+                                    field_values.entry(field.clone()).or_default().push((n, record_ptr));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 排序每个字段的条目
+        let mut sorted_indexes = HashMap::new();
+        for (field, mut entries) in field_values {
+            entries.sort_unstable_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            sorted_indexes.insert(field, SortedFieldIndex { entries });
+        }
+
+        // 写入 RegionMeta
+        if let Some(meta) = self.metas.write().get_mut(&region_id) {
+            meta.sorted_indexes = sorted_indexes;
+        }
+    }
+
+    /// 在排序索引上做二分范围查找（封印区域专用）
+    pub fn find_range_sorted(&self, region_id: u16, field: &str, low: f64, high: f64) -> Option<Vec<u64>> {
+        let metas = self.metas.read();
+        metas.get(&region_id)
+            .and_then(|meta| meta.sorted_indexes.get(field))
+            .map(|idx| idx.find_range(low, high))
     }
 }
 

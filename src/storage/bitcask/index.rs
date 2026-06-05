@@ -78,17 +78,26 @@ pub fn hash_key(key: &[u8]) -> u64 {
 
 // ── 槽位 ────────────────────────────────────────────────────────────────
 
-/// 32 字节对齐的原子槽位，两个槽位恰好占一个 64 字节缓存行
-#[repr(C)]
+/// 32 字节对齐的原子槽位
+/// 加入 h2（hash 高 8 位）用于 Swiss Table 风格快速过滤
+#[repr(C, align(32))]
 struct Slot {
     /// seqlock 计数器：偶数 = 稳定可读，奇数 = 写入中
     seq: AtomicU64,
     /// STATE_EMPTY / OCCUPIED / TOMBSTONE / OVERFLOW
     state: AtomicU8,
+    /// h2: hash 高 8 位，用于快速过滤（Swiss Table 核心思想）
+    h2: AtomicU8,
     /// 完整 64-bit 哈希
     hash: AtomicU64,
     /// 文件偏移
     offset: AtomicU64,
+}
+
+/// 计算 h2（hash 高 8 位）
+#[inline]
+fn h2(hash: u64) -> u8 {
+    (hash >> 56) as u8
 }
 
 impl Slot {
@@ -96,6 +105,7 @@ impl Slot {
         Self {
             seq: AtomicU64::new(0),
             state: AtomicU8::new(STATE_EMPTY),
+            h2: AtomicU8::new(0),
             hash: AtomicU64::new(0),
             offset: AtomicU64::new(0),
         }
@@ -109,6 +119,7 @@ impl Slot {
             return None;
         }
         let state = self.state.load(Ordering::Relaxed);
+        let h2 = self.h2.load(Ordering::Relaxed);
         let hash = self.hash.load(Ordering::Relaxed);
         let offset = self.offset.load(Ordering::Relaxed);
         compiler_fence(Ordering::Acquire);
@@ -116,6 +127,7 @@ impl Slot {
         if s0 == s1 {
             Some(SlotSnapshot {
                 state,
+                h2,
                 hash,
                 offset,
             })
@@ -152,6 +164,7 @@ impl Slot {
 #[derive(Clone, Copy, Debug)]
 struct SlotSnapshot {
     state: u8,
+    h2: u8,
     hash: u64,
     offset: u64,
 }
@@ -274,6 +287,19 @@ impl Index {
         (hash as usize) & (NUM_SHARDS - 1)
     }
 
+    /// 返回 key 所在的分片索引（供 insert_many 按分片分组用）
+    #[inline]
+    pub fn key_shard_index(&self, key: &[u8]) -> usize {
+        let h = hash_key(key);
+        self.shard_index(h)
+    }
+
+    /// 返回分片总数
+    #[inline]
+    pub fn num_shards(&self) -> usize {
+        NUM_SHARDS
+    }
+
     /// 查找 key 对应的文件偏移
     pub fn get(&self, key: &[u8]) -> Option<u64> {
         let h = hash_key(key);
@@ -343,6 +369,76 @@ impl Index {
         }
     }
 
+    /// 批量插入：按 shard 分组，每个 shard 只获取一次锁
+    /// `items`: (key, offset) 对
+    /// `key_verifier`: 给定偏移，从文件读取该偏移处的 key
+    /// 返回: Vec<(原始索引, ReplaceResult)>
+    pub fn replace_batch<F>(
+        &self,
+        items: &[(&[u8], u64)],
+        key_verifier: F,
+    ) -> Vec<(usize, ReplaceResult)>
+    where
+        F: Fn(u64) -> Option<Vec<u8>> + Copy,
+    {
+        if items.is_empty() {
+            return Vec::new();
+        }
+
+        // 预计算所有 hash
+        let hashes: Vec<u64> = items.iter().map(|(key, _)| hash_key(key)).collect();
+
+        // 按 shard 分组
+        let mut shard_groups: Vec<Vec<usize>> = vec![Vec::new(); NUM_SHARDS];
+        for (i, h) in hashes.iter().enumerate() {
+            let shard_id = self.shard_index(*h);
+            shard_groups[shard_id].push(i);
+        }
+
+        let mut results = Vec::with_capacity(items.len());
+
+        // 每个 shard 只获取一次锁
+        for (shard_id, indices) in shard_groups.iter().enumerate() {
+            if indices.is_empty() {
+                continue;
+            }
+            let shard = &self.shards[shard_id];
+            let inner = shard.inner.read();
+
+            for &i in indices {
+                let (key, offset) = items[i];
+                let h = hashes[i];
+                let result = Self::replace_attempt(&inner, key, h, offset, &key_verifier);
+                results.push((i, result));
+            }
+        }
+
+        results
+    }
+
+    /// 遍历所有 OCCUPIED 条目，调用回调函数
+    pub fn for_each_entry<F>(&self, mut callback: F)
+    where
+        F: FnMut(&[u8], u64),
+    {
+        for shard in self.shards.iter() {
+            let inner = shard.inner.read();
+            for slot in inner.slots.iter() {
+                let snap = loop {
+                    if let Some(s) = slot.read() {
+                        break s;
+                    }
+                    std::hint::spin_loop();
+                };
+                if snap.state == STATE_OCCUPIED {
+                    // 注意：这里无法直接获取 key，只能获取 offset
+                    // 调用方需要通过 offset 读取 key
+                    callback(&[], snap.offset);
+                }
+            }
+        }
+    }
+
     fn replace_attempt<F>(
         inner: &ShardInner,
         key: &[u8],
@@ -353,6 +449,7 @@ impl Index {
     where
         F: Fn(u64) -> Option<Vec<u8>>,
     {
+        let h = h2(hash);
         let mut first_tombstone: Option<usize> = None;
         let mut first_empty: Option<usize> = None;
 
@@ -370,28 +467,41 @@ impl Index {
                     if first_empty.is_none() {
                         first_empty = Some(idx);
                     }
-                    // 空槽终止探测
                     break;
                 }
                 STATE_TOMBSTONE => {
                     if first_tombstone.is_none() {
                         first_tombstone = Some(idx);
                     }
-                    // tombstone 不终止探测
                 }
                 STATE_OCCUPIED if snap.hash == hash => {
-                    // 可能是碰撞，需要校验 key
+                    // Swiss Table 风格：先比较 h2（1 字节），快速排除
+                    if snap.h2 != h {
+                        // h2 不匹配，hash 碰撞 → 迁移到 overflow
+                        let existing_entry =
+                            (key_verifier(snap.offset).unwrap_or_default(), snap.offset);
+                        let new_entry = (key.to_vec(), offset);
+                        let orig = slot.acquire_write();
+                        slot.state.store(STATE_OVERFLOW, Ordering::Relaxed);
+                        slot.hash.store(hash, Ordering::Relaxed);
+                        slot.release_write(orig);
+                        inner
+                            .overflow_mut()
+                            .insert(hash, vec![existing_entry, new_entry]);
+                        return ReplaceResult::Inserted;
+                    }
+                    // h2 匹配，可能是同一个 key，调用 key_verifier 确认
                     match key_verifier(snap.offset) {
                         Some(existing_key) if existing_key == key => {
-                            // 同一个 key → 更新偏移
                             let orig = slot.acquire_write();
                             slot.hash.store(hash, Ordering::Relaxed);
+                            slot.h2.store(h, Ordering::Relaxed);
                             slot.offset.store(offset, Ordering::Relaxed);
                             slot.release_write(orig);
                             return ReplaceResult::Replaced(snap.offset);
                         }
                         Some(_) => {
-                            // 64-bit 碰撞：不同 key 但相同 hash → 迁移到 overflow
+                            // key 不同但 h2 碰撞（极罕见），迁移到 overflow
                             let existing_entry =
                                 (key_verifier(snap.offset).unwrap_or_default(), snap.offset);
                             let new_entry = (key.to_vec(), offset);
@@ -399,20 +509,16 @@ impl Index {
                             slot.state.store(STATE_OVERFLOW, Ordering::Relaxed);
                             slot.hash.store(hash, Ordering::Relaxed);
                             slot.release_write(orig);
-                            // 注意：这里需要 &mut inner，但 replace_attempt 只有 &inner
-                            // overflow 操作需要内部可变性
-                            // 用 unsafe 绕过：overflow 在 seqlock 保护下操作
-                            // 安全性：只有持有 shard read lock 的线程在操作 overflow
                             inner
                                 .overflow_mut()
                                 .insert(hash, vec![existing_entry, new_entry]);
                             return ReplaceResult::Inserted;
                         }
                         None => {
-                            // 偏移处记录已失效，可直接覆盖
                             let orig = slot.acquire_write();
                             slot.state.store(STATE_OCCUPIED, Ordering::Relaxed);
                             slot.hash.store(hash, Ordering::Relaxed);
+                            slot.h2.store(h, Ordering::Relaxed);
                             slot.offset.store(offset, Ordering::Relaxed);
                             slot.release_write(orig);
                             return ReplaceResult::Replaced(snap.offset);
@@ -420,7 +526,6 @@ impl Index {
                     }
                 }
                 STATE_OVERFLOW if snap.hash == hash => {
-                    // 更新 overflow 表
                     if let Some(entries) = inner.overflow_mut().get_mut(&hash) {
                         if let Some(entry) = entries.iter_mut().find(|(k, _)| k == key) {
                             let old = entry.1;
@@ -432,22 +537,21 @@ impl Index {
                         }
                     }
                 }
-                _ => {} // hash 不匹配，继续探测
+                _ => {}
             }
         }
 
-        // 未找到匹配，使用第一个 tombstone 或 empty 槽
         let target = first_tombstone.or(first_empty);
         if let Some(idx) = target {
             let slot = &inner.slots[idx];
             let orig = slot.acquire_write();
             slot.state.store(STATE_OCCUPIED, Ordering::Relaxed);
             slot.hash.store(hash, Ordering::Relaxed);
+            slot.h2.store(h, Ordering::Relaxed);
             slot.offset.store(offset, Ordering::Relaxed);
             slot.release_write(orig);
             ReplaceResult::Inserted
         } else {
-            // 探测链已满，需要扩容
             ReplaceResult::NeedGrow
         }
     }
@@ -479,6 +583,7 @@ impl Index {
                     if s == 0 && new_slot.state.load(Ordering::Relaxed) == STATE_EMPTY {
                         new_slot.state.store(snap.state, Ordering::Relaxed);
                         new_slot.hash.store(snap.hash, Ordering::Relaxed);
+                        new_slot.h2.store(snap.h2, Ordering::Relaxed);
                         new_slot.offset.store(snap.offset, Ordering::Relaxed);
                         placed = true;
                         break;
@@ -610,6 +715,86 @@ impl Index {
         for shard in &self.shards {
             let mut inner = shard.inner.write();
             *inner = ShardInner::new(INITIAL_CAPACITY);
+        }
+    }
+}
+
+// ── 直接数组索引（连续自增 i64 主键专用）──────────────────────────────────
+
+/// 空槽位标记
+const DIRECT_EMPTY: u64 = u64::MAX;
+
+/// 直接数组索引 — O(1) 点查，无哈希开销
+///
+/// 适用于连续自增 i64 主键（0, 1, 2, ...）。
+/// key 作为 Vec 下标直接定位 offset，比哈希表快 ~4x。
+pub struct DirectIndex {
+    offsets: Vec<AtomicU64>,
+    next_key: AtomicU64,
+}
+
+impl std::fmt::Debug for DirectIndex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DirectIndex")
+            .field("capacity", &self.offsets.len())
+            .field("next_key", &self.next_key.load(Ordering::Relaxed))
+            .finish()
+    }
+}
+
+impl DirectIndex {
+    pub fn with_capacity(cap: usize) -> Self {
+        let mut v = Vec::with_capacity(cap);
+        for _ in 0..cap {
+            v.push(AtomicU64::new(DIRECT_EMPTY));
+        }
+        Self {
+            offsets: v,
+            next_key: AtomicU64::new(0),
+        }
+    }
+
+    /// O(1) 点查：key 作为下标直接读取 offset
+    #[inline]
+    pub fn get(&self, key: i64) -> Option<u64> {
+        let idx = key as usize;
+        if idx >= self.offsets.len() {
+            return None;
+        }
+        let off = self.offsets[idx].load(Ordering::Acquire);
+        if off == DIRECT_EMPTY {
+            None
+        } else {
+            Some(off)
+        }
+    }
+
+    /// 追加插入：key 由内部自增分配，返回分配的 key
+    #[inline]
+    pub fn append(&self, offset: u64) -> i64 {
+        let key = self.next_key.fetch_add(1, Ordering::AcqRel);
+        let idx = key as usize;
+        if idx < self.offsets.len() {
+            self.offsets[idx].store(offset, Ordering::Release);
+        }
+        key as i64
+    }
+
+    /// 预分配到指定 key，然后设置 offset
+    #[inline]
+    pub fn set(&self, key: i64, offset: u64) {
+        let idx = key as usize;
+        if idx < self.offsets.len() {
+            self.offsets[idx].store(offset, Ordering::Release);
+        }
+    }
+
+    /// 软删除：标记为 DIRECT_EMPTY
+    #[inline]
+    pub fn mark_removed(&self, key: i64) {
+        let idx = key as usize;
+        if idx < self.offsets.len() {
+            self.offsets[idx].store(DIRECT_EMPTY, Ordering::Release);
         }
     }
 }

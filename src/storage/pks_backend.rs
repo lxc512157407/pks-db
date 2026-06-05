@@ -10,6 +10,7 @@ use crate::protocol::{parse_filter, FilterOp};
 use emdb::{Emdb, EmdbBuilder, Namespace};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::path::Path;
 
 /// 行数据
@@ -42,6 +43,10 @@ pub trait StorageBackend: Send + Sync {
     fn insert(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()>;
     fn insert_many(&self, table: &str, rows: &[(i64, HashMap<String, Value>)]) -> PksResult<()>;
     fn get(&self, table: &str, key: i64) -> PksResult<Option<Row>>;
+    /// 零反序列化取原始字节（Arc 指针，热点命中零拷贝）
+    fn get_raw(&self, table: &str, key: i64) -> PksResult<Option<Arc<Vec<u8>>>> {
+        Ok(None) // 默认不实现
+    }
     fn update(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()>;
     /// 原子更新（事务中使用）
     fn update_atomic(
@@ -52,8 +57,52 @@ pub trait StorageBackend: Send + Sync {
     ) -> PksResult<()>;
     fn delete(&self, table: &str, key: i64) -> PksResult<()>;
     fn scan(&self, table: &str) -> PksResult<Vec<Row>>;
+    /// 投影扫描 — 只反序列化需要的字段，跳过其余字段
+    /// fields 为空时等同于 scan（返回全部字段）
+    fn scan_projected(
+        &self,
+        table: &str,
+        fields: &[String],
+    ) -> PksResult<Vec<Row>> {
+        let rows = self.scan(table)?;
+        if fields.is_empty() {
+            return Ok(rows);
+        }
+        Ok(rows
+            .into_iter()
+            .map(|mut row| {
+                row.values.retain(|k, _| fields.iter().any(|f| f == k));
+                row
+            })
+            .collect())
+    }
+    /// 带过滤下推的扫描 — 利用 Field Index / Zone Map 优化
+    /// 默认回退到全表扫描 + filter_rows
+    fn scan_filtered(
+        &self,
+        table: &str,
+        filters: &HashMap<String, Value>,
+    ) -> PksResult<Vec<Row>> {
+        let rows = self.scan(table)?;
+        Ok(filter_rows(rows, filters))
+    }
+    /// 原始字节扫描 — 跳过反序列化，直接返回 (key, raw_bytes) 对
+    /// 性能与 emdb 对标，适合不需要结构化字段访问的场景
+    fn scan_raw(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
+        // 默认实现：退化为 scan + 重新序列化（仅作兼容）
+        let rows = self.scan(table)?;
+        Ok(rows.into_iter().map(|r| {
+            let bytes = serde_json::to_vec(&r.values).unwrap_or_default();
+            (r.key, bytes)
+        }).collect())
+    }
     /// 有序范围扫描 — 利用 emdb SkipMap 二级索引 (enable_range_scans)
     fn scan_range(&self, table: &str, start: i64, end: i64) -> PksResult<Vec<Row>>;
+
+    /// 排序索引二分范围查找（返回 record_ptr 列表）
+    fn find_range_sorted(&self, _field: &str, _low: f64, _high: f64) -> Vec<u64> {
+        Vec::new() // 默认不实现
+    }
     fn count(&self, table: &str) -> PksResult<u64>;
     fn flush(&self) -> PksResult<()>;
     /// 事务操作
@@ -595,7 +644,7 @@ pub fn filter_rows(rows: Vec<Row>, filters: &HashMap<String, Value>) -> Vec<Row>
 }
 
 /// Evaluate a single filter op against a value. Used by Or/And/Not compound operators.
-fn eval_filter_op(v: &Value, op: &FilterOp) -> bool {
+pub fn eval_filter_op(v: &Value, op: &FilterOp) -> bool {
     match op {
         FilterOp::Eq(ref ev) => v == ev,
         FilterOp::Ne(ref ev) => v != ev,

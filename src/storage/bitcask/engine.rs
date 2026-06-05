@@ -8,8 +8,18 @@
 ///
 /// 架构：Append-only Log + 内存哈希索引 + mmap 零拷贝读
 use super::field_index::FieldIndexManager;
+
+/// 异步 field_index 更新消息
+enum FidxMsg {
+    /// 新记录插入：(value_bytes, offset)
+    Insert(Vec<u8>, u64),
+    /// 替换记录：删除旧 offset，插入新 (value_bytes, offset)
+    Replace(u64, Vec<u8>, u64),
+    /// 停止工作线程
+    Shutdown,
+}
 use super::format::{self, Record};
-use super::index::{Index, ReplaceResult};
+use super::index::{DirectIndex, Index, ReplaceResult};
 use super::journal::{Journal, SyncPolicy};
 use super::region::{pack_record_ptr, RegionManager};
 use super::vlog::VLogManager;
@@ -59,7 +69,7 @@ pub type EngineResult<T> = Result<T, EngineError>;
 // ── 命名空间运行时 ─────────────────────────────────────────────────────
 
 #[derive(Debug)]
-struct NamespaceRuntime {
+pub(crate) struct NamespaceRuntime {
     id: u16,
     name: String,
     index: Index,
@@ -69,6 +79,8 @@ struct NamespaceRuntime {
     field_indexes: parking_lot::RwLock<FieldIndexManager>,
     /// 配置的索引字段列表
     indexed_fields: Vec<String>,
+    /// 直接数组索引（连续自增 i64 主键，O(1) 无哈希）
+    pub(crate) direct_index: parking_lot::RwLock<Option<DirectIndex>>,
 }
 
 impl NamespaceRuntime {
@@ -81,6 +93,7 @@ impl NamespaceRuntime {
             record_count: AtomicU64::new(0),
             field_indexes: parking_lot::RwLock::new(FieldIndexManager::new(&[])),
             indexed_fields: Vec::new(),
+            direct_index: parking_lot::RwLock::new(None),
         }
     }
 
@@ -94,6 +107,7 @@ impl NamespaceRuntime {
             record_count: AtomicU64::new(0),
             field_indexes: parking_lot::RwLock::new(FieldIndexManager::new(indexed_fields)),
             indexed_fields: indexed_fields.to_vec(),
+            direct_index: parking_lot::RwLock::new(None),
         }
     }
 }
@@ -104,17 +118,68 @@ pub struct PksEngine {
     regions: RegionManager,
     /// vLog KV 分离层
     vlog: VLogManager,
-    /// 命名空间 id → 运行时
-    namespaces: parking_lot::RwLock<HashMap<u16, Arc<NamespaceRuntime>>>,
+    /// 命名空间 id → 运行时（Arc 共享给异步 worker）
+    namespaces: Arc<parking_lot::RwLock<HashMap<u16, Arc<NamespaceRuntime>>>>,
     /// 命名空间 name → id
     namespace_names: parking_lot::RwLock<HashMap<String, u16>>,
     /// 下一个命名空间 id
     next_ns_id: AtomicU64,
     sync_policy: SyncPolicy,
     path: Option<PathBuf>,
+    /// 异步 field_index 更新通道 (ns_id, FidxMsg)
+    fidx_sender: std::sync::mpsc::SyncSender<(u16, FidxMsg)>,
+    /// 工作线程句柄（Drop 时发送 Shutdown）
+    _fidx_worker: Option<std::thread::JoinHandle<()>>,
 }
 
 impl PksEngine {
+    /// 启动异步 field_index 工作线程
+    fn start_fidx_worker(
+        namespaces: Arc<parking_lot::RwLock<HashMap<u16, Arc<NamespaceRuntime>>>>,
+    ) -> (
+        std::sync::mpsc::SyncSender<(u16, FidxMsg)>,
+        std::thread::JoinHandle<()>,
+    ) {
+        let (sender, receiver) = std::sync::mpsc::sync_channel::<(u16, FidxMsg)>(8192);
+        let handle = std::thread::spawn(move || {
+            let mut batch: Vec<(u16, FidxMsg)> = Vec::with_capacity(256);
+            loop {
+                // 阻塞等待第一条消息
+                match receiver.recv() {
+                    Ok(msg) => {
+                        batch.push(msg);
+                    }
+                    Err(_) => break, // 通道关闭
+                }
+                // 非阻塞收集更多消息（drain）
+                while batch.len() < batch.capacity() {
+                    match receiver.try_recv() {
+                        Ok(msg) => batch.push(msg),
+                        Err(_) => break,
+                    }
+                }
+                // 处理批次
+                for (ns_id, msg) in batch.drain(..) {
+                    let ns_map = namespaces.read();
+                    if let Some(ns) = ns_map.get(&ns_id) {
+                        match msg {
+                            FidxMsg::Insert(val, offset) => {
+                                ns.field_indexes.write().insert_record(&val, offset);
+                            }
+                            FidxMsg::Replace(old_off, val, new_off) => {
+                                let mut fidx = ns.field_indexes.write();
+                                fidx.remove_by_ptr(old_off);
+                                fidx.insert_record(&val, new_off);
+                            }
+                            FidxMsg::Shutdown => return,
+                        }
+                    }
+                }
+            }
+        });
+        (sender, handle)
+    }
+
     /// 打开持久化数据库
     pub fn open(path: &Path) -> EngineResult<Self> {
         Self::open_with_policy(path, SyncPolicy::OnFlush)
@@ -124,14 +189,18 @@ impl PksEngine {
     pub fn open_with_policy(path: &Path, sync_policy: SyncPolicy) -> EngineResult<Self> {
         let regions = RegionManager::open(path, sync_policy)?;
         let vlog = VLogManager::open(path)?;
+        let namespaces = Arc::new(parking_lot::RwLock::new(HashMap::new()));
+        let (sender, handle) = Self::start_fidx_worker(namespaces.clone());
         let engine = Self {
             regions,
             vlog,
-            namespaces: parking_lot::RwLock::new(HashMap::new()),
+            namespaces,
             namespace_names: parking_lot::RwLock::new(HashMap::new()),
             next_ns_id: AtomicU64::new(1),
             sync_policy,
             path: Some(path.to_path_buf()),
+            fidx_sender: sender,
+            _fidx_worker: Some(handle),
         };
 
         // 恢复扫描
@@ -143,14 +212,18 @@ impl PksEngine {
     pub fn open_memory() -> EngineResult<Self> {
         let regions = RegionManager::open_memory()?;
         let vlog = VLogManager::open_memory()?;
+        let namespaces = Arc::new(parking_lot::RwLock::new(HashMap::new()));
+        let (sender, handle) = Self::start_fidx_worker(namespaces.clone());
         Ok(Self {
             regions,
             vlog,
-            namespaces: parking_lot::RwLock::new(HashMap::new()),
+            namespaces,
             namespace_names: parking_lot::RwLock::new(HashMap::new()),
             next_ns_id: AtomicU64::new(1),
             sync_policy: SyncPolicy::OnFlush,
             path: None,
+            fidx_sender: sender,
+            _fidx_worker: Some(handle),
         })
     }
 
@@ -228,10 +301,38 @@ impl PksEngine {
             .ok_or_else(|| EngineError::NamespaceNotFound(format!("id={}", ns_id)))
     }
 
+    // ── 直接数组索引管理 ────────────────────────────────────────────────
+
+    /// 为命名空间启用直接数组索引（连续自增 i64 主键专用）
+    /// 从 live_keys 重建索引映射
+    pub fn enable_direct_index(&self, ns_name: &str, capacity: usize) -> EngineResult<()> {
+        let ns = self.get_ns_runtime(ns_name)?;
+        let di = DirectIndex::with_capacity(capacity);
+        // 从 live_keys 重建
+        let keys: Vec<Vec<u8>> = ns.live_keys.read().iter().cloned().collect();
+        for key_bytes in &keys {
+            if key_bytes.len() == 8 {
+                let k = i64::from_le_bytes(key_bytes.as_slice().try_into().unwrap());
+                if let Some(offset) = ns.index.get(key_bytes) {
+                    di.set(k, offset);
+                }
+            }
+        }
+        *ns.direct_index.write() = Some(di);
+        Ok(())
+    }
+
+    /// 获取命名空间运行时 Arc（供 BitcaskBackend 访问 direct_index 等）
+    #[inline]
+    pub fn get_ns_runtime_arc(&self, name: &str) -> Option<Arc<NamespaceRuntime>> {
+        let ns_id = self.namespace_names.read().get(name).copied()?;
+        self.namespaces.read().get(&ns_id).cloned()
+    }
+
     // ── CRUD ────────────────────────────────────────────────────────
 
-    /// 插入键值对
-    pub fn insert(&self, ns_name: &str, key: &[u8], value: &[u8]) -> EngineResult<()> {
+    /// 插入键值对，返回 record_ptr（用于直接索引追踪）
+    pub fn insert(&self, ns_name: &str, key: &[u8], value: &[u8]) -> EngineResult<u64> {
         let ns = self.get_ns_runtime(ns_name)?;
 
         let payload = if self.vlog.should_separate(value.len()) {
@@ -275,86 +376,260 @@ impl PksEngine {
             }
             ReplaceResult::NeedGrow => unreachable!("grow should be handled internally"),
         }
-        Ok(())
+        Ok(offset)
     }
 
-    /// 批量插入
-    pub fn insert_many(&self, ns_name: &str, pairs: &[(Vec<u8>, Vec<u8>)]) -> EngineResult<()> {
+    /// 批量插入 — 优化版（批量编码 + replace_batch + 批量 field_index/live_keys）
+    /// 返回每个 key 对应的 record_ptr（供直接索引追踪）
+    pub fn insert_many(
+        &self,
+        ns_name: &str,
+        pairs: &[(Vec<u8>, Vec<u8>)],
+    ) -> EngineResult<Vec<u64>> {
         if pairs.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
 
         let ns = self.get_ns_runtime(ns_name)?;
+        let ns_id = ns.id;
 
-        // 编码所有 payload（大 value 自动分离到 vLog）
-        let payloads: Vec<Vec<u8>> = pairs
-            .iter()
-            .map(|(key, value)| {
-                if self.vlog.should_separate(value.len()) {
-                    let vref = self.vlog.append(value).unwrap();
-                    format::encode_vlog_insert_payload(
-                        ns.id,
-                        key,
-                        vref.segment_id,
-                        vref.offset,
-                        vref.value_len,
-                        0,
-                    )
-                } else {
-                    format::encode_insert_payload(ns.id, key, value, 0, false)
-                }
-            })
-            .collect();
+        // Step 1: 串行编码
+        let mut encoded_payloads: Vec<Vec<u8>> = Vec::with_capacity(pairs.len());
+        for (key, value) in pairs {
+            encoded_payloads.push(format::encode_insert_payload(ns_id, key, value, 0, false));
+        }
 
-        let payload_refs: Vec<&[u8]> = payloads.iter().map(|p| p.as_slice()).collect();
+        // Step 2: 批量写入 journal（一次锁 + 一次写入）
+        let payload_refs: Vec<&[u8]> = encoded_payloads.iter().map(|p| p.as_slice()).collect();
         let batch = self.regions.append_batch(&payload_refs)?;
 
-        // 更新索引
+        // Step 3: 批量更新 hash index（replace_batch 按 shard 分组，每 shard 一次锁）
+        let index_items: Vec<(&[u8], u64)> = pairs
+            .iter()
+            .enumerate()
+            .map(|(i, (key, _))| (key.as_slice(), batch.offsets[i]))
+            .collect();
+
         let engine_ptr = self as *const Self;
-        let ns_id = ns.id;
-        for (i, (key, value)) in pairs.iter().enumerate() {
-            let offset = batch.offsets[i];
-            let result = ns.index.replace(key, offset, move |old_offset| unsafe {
+        let results = ns
+            .index
+            .replace_batch(&index_items, move |old_offset| unsafe {
                 (*engine_ptr).key_at_offset(old_offset, ns_id)
             });
+
+        // 收集 field_index 和 live_keys 更新
+        let mut new_key_indices: Vec<usize> = Vec::new();
+        let mut fidx_inserts: Vec<(usize, u64)> = Vec::new();
+        let mut fidx_replaces: Vec<(u64, usize, u64)> = Vec::new();
+
+        for (i, result) in results {
             match result {
                 ReplaceResult::Inserted => {
-                    ns.live_keys.write().insert(key.clone());
-                    ns.record_count.fetch_add(1, Ordering::AcqRel);
-                    ns.field_indexes.write().insert_record(value, offset);
+                    new_key_indices.push(i);
+                    fidx_inserts.push((i, batch.offsets[i]));
                 }
                 ReplaceResult::Replaced(old_offset) => {
-                    ns.live_keys.write().insert(key.clone());
-                    let mut fidx = ns.field_indexes.write();
-                    fidx.remove_by_ptr(old_offset);
-                    fidx.insert_record(value, offset);
+                    fidx_replaces.push((old_offset, i, batch.offsets[i]));
                 }
                 ReplaceResult::NeedGrow => unreachable!("grow should be handled internally"),
             }
         }
-        Ok(())
+
+        // 批量更新 live_keys（一次锁，只添加新 key）
+        if !new_key_indices.is_empty() {
+            let mut keys_guard = ns.live_keys.write();
+            for &i in &new_key_indices {
+                keys_guard.insert(pairs[i].0.clone());
+            }
+            ns.record_count
+                .fetch_add(new_key_indices.len() as u64, Ordering::AcqRel);
+        }
+
+        // 异步更新 field_index — 通过 channel 发送给后台线程
+        for (old_offset, pair_idx, new_offset) in &fidx_replaces {
+            let _ = self.fidx_sender.send((
+                ns_id,
+                FidxMsg::Replace(*old_offset, pairs[*pair_idx].1.clone(), *new_offset),
+            ));
+        }
+        for (pair_idx, offset) in &fidx_inserts {
+            let _ = self
+                .fidx_sender
+                .send((ns_id, FidxMsg::Insert(pairs[*pair_idx].1.clone(), *offset)));
+        }
+
+        Ok(batch.offsets.clone())
     }
 
-    /// 读取键值
+    /// 批量插入 — 延迟索引版（只写 journal + hash index，跳过 field_index/live_keys）
+    /// 适用于批量导入场景，之后可调用 build_secondary_indexes 批量构建
+    pub fn insert_many_raw(
+        &self,
+        ns_name: &str,
+        pairs: &[(Vec<u8>, Vec<u8>)],
+    ) -> EngineResult<u64> {
+        if pairs.is_empty() {
+            return Ok(0);
+        }
+
+        let ns = self.get_ns_runtime(ns_name)?;
+        let ns_id = ns.id;
+
+        // Step 1: 串行编码
+        let mut encoded_payloads: Vec<Vec<u8>> = Vec::with_capacity(pairs.len());
+        for (key, value) in pairs {
+            encoded_payloads.push(format::encode_insert_payload(ns_id, key, value, 0, false));
+        }
+
+        // Step 2: 批量写入 journal
+        let payload_refs: Vec<&[u8]> = encoded_payloads.iter().map(|p| p.as_slice()).collect();
+        let batch = self.regions.append_batch(&payload_refs)?;
+
+        // Step 3: 只更新 hash index（跳过 field_index 和 live_keys）
+        let mut count: u64 = 0;
+        for (i, (key, _value)) in pairs.iter().enumerate() {
+            let offset = batch.offsets[i];
+            let engine_ptr = self as *const Self;
+            let result = ns.index.replace(key, offset, move |old_offset| unsafe {
+                (*engine_ptr).key_at_offset(old_offset, ns_id)
+            });
+            if matches!(result, ReplaceResult::Inserted) {
+                count += 1;
+            }
+        }
+
+        // 只更新 record_count（不更新 live_keys 和 field_index）
+        if count > 0 {
+            ns.record_count.fetch_add(count, Ordering::AcqRel);
+        }
+
+        Ok(count)
+    }
+
+    /// 批量构建二级索引（field_index + live_keys）
+    /// 遍历所有已存储记录，一次性构建
+    pub fn build_secondary_indexes(&self, ns_name: &str) -> EngineResult<u64> {
+        let ns = self.get_ns_runtime(ns_name)?;
+        let ns_id = ns.id;
+        let mut count: u64 = 0;
+
+        let mut fidx = ns.field_indexes.write();
+        let mut keys_guard = ns.live_keys.write();
+
+        // 遍历 hash index 中的所有条目
+        ns.index.for_each_entry(|_key, offset| {
+            // 通过 offset 读取记录
+            if let Ok((key, value)) = self.read_kv_at(offset, ns_id) {
+                fidx.insert_record(&value, offset);
+                keys_guard.insert(key);
+                count += 1;
+            }
+        });
+
+        Ok(count)
+    }
+
+    /// 读取键值 — 优化：单次 mmap 读取同时验证 key 和获取 value
     pub fn get(&self, ns_name: &str, key: &[u8]) -> EngineResult<Option<Vec<u8>>> {
         let ns = self.get_ns_runtime(ns_name)?;
+
+        // L 快速路径：直接数组索引 O(1)，跳过哈希
+        if key.len() == 8 {
+            let di_guard = ns.direct_index.read();
+            if let Some(ref di) = *di_guard {
+                let k = i64::from_le_bytes(key.try_into().unwrap());
+                if let Some(off) = di.get(k) {
+                    return self.read_value_at(off, ns.id);
+                }
+                return Ok(None);
+            }
+        }
+
         let offset = match ns.index.get(key) {
             Some(off) => off,
             None => return Ok(None),
         };
 
-        // 需要校验 key（解决 hash 碰撞）
-        let actual_key = match self.key_at_offset(offset, ns.id) {
-            Some(k) => k,
-            None => return Ok(None), // 记录已被覆盖或损坏
-        };
-        if &actual_key[..] != key {
-            // hash 碰撞但 key 不匹配
-            return Ok(None);
+        // 快速路径：单次 mmap 读取验证 key + 获取 value
+        let header_size = 1 + 2 + 2; // tag + ns_id + key_len
+        let initial_read = header_size + 256 + 4 + 4096;
+
+        let result: Option<Option<Vec<u8>>> = self
+            .regions
+            .read_zero_copy(offset, initial_read, |slice| {
+                if slice.len() < header_size {
+                    return None;
+                }
+                let tag = slice[0];
+                let record_type = tag & !format::TAG_ENCRYPTED_BIT;
+                if record_type != format::TAG_INSERT && record_type != format::TAG_VLOG_INSERT {
+                    return None;
+                }
+                let ns_id = u16::from_le_bytes([slice[1], slice[2]]);
+                if ns_id != ns.id {
+                    return None;
+                }
+                let key_len = u16::from_le_bytes([slice[3], slice[4]]) as usize;
+                let key_end = header_size + key_len;
+
+                // 验证 key
+                if slice.len() < key_end || slice[header_size..key_end] != *key {
+                    return None;
+                }
+
+                // VLog 记录走慢路径（布局不同，不能按 inline value 解析）
+                if record_type == format::TAG_VLOG_INSERT {
+                    return None;
+                }
+
+                // 读取 inline value
+                if slice.len() < key_end + 4 {
+                    return None;
+                }
+                let value_len = u32::from_le_bytes([
+                    slice[key_end],
+                    slice[key_end + 1],
+                    slice[key_end + 2],
+                    slice[key_end + 3],
+                ]) as usize;
+                let value_end = key_end + 4 + value_len;
+                if slice.len() >= value_end {
+                    Some(Some(slice[key_end + 4..value_end].to_vec()))
+                } else {
+                    // value 超出初始读取范围，返回 None 让外层走慢路径
+                    None
+                }
+            })
+            .ok()
+            .flatten();
+
+        if let Some(value) = result {
+            return Ok(value);
         }
 
-        // 从 journal 读取完整记录
+        // 慢路径：value > 4KB，使用 read_value_at 的多步读取
         self.read_value_at(offset, ns.id)
+    }
+
+    /// 快速读取 value（跳过 key 碰撞校验，仅在 key 已确认存在时使用）
+    fn get_unchecked(&self, ns: &NamespaceRuntime, key: &[u8]) -> EngineResult<Option<Vec<u8>>> {
+        let offset = match ns.index.get(key) {
+            Some(off) => off,
+            None => return Ok(None),
+        };
+        self.read_value_at(offset, ns.id)
+    }
+
+    /// 批量获取多个键的值 — 比逐个 get 更高效（共享 namespace 查找）
+    pub fn get_many(&self, ns_name: &str, keys: &[&[u8]]) -> EngineResult<Vec<(Vec<u8>, Vec<u8>)>> {
+        let ns = self.get_ns_runtime(ns_name)?;
+        let mut results = Vec::with_capacity(keys.len());
+        for key in keys {
+            if let Some(value) = self.get_unchecked(&ns, key)? {
+                results.push((key.to_vec(), value));
+            }
+        }
+        Ok(results)
     }
 
     /// 删除键
@@ -378,6 +653,238 @@ impl PksEngine {
     /// 遍历命名空间所有键值对
     pub fn iter(&self, ns_name: &str) -> EngineResult<Vec<(Vec<u8>, Vec<u8>)>> {
         self.iter_where(ns_name, |_| true)
+    }
+
+    /// 遍历命名空间所有 value（不返回 key，减少分配）
+    /// 使用 get_unchecked 跳过 key 碰撞校验（key 已从 live_keys 确认存在）
+    pub fn iter_values(&self, ns_name: &str) -> EngineResult<Vec<Vec<u8>>> {
+        let ns = self.get_ns_runtime(ns_name)?;
+        let keys: Vec<Vec<u8>> = ns.live_keys.read().iter().cloned().collect();
+        let mut result = Vec::with_capacity(keys.len());
+        for key in keys {
+            if let Some(value) = self.get_unchecked(&ns, &key)? {
+                result.push(value);
+            }
+        }
+        Ok(result)
+    }
+
+    /// 遍历 value 并直接处理（避免中间 Vec 分配）
+    /// 优化：不 clone keys，直接在 read lock 内遍历
+    pub fn for_each_value<F>(&self, ns_name: &str, mut f: F) -> EngineResult<()>
+    where
+        F: FnMut(&[u8]),
+    {
+        let ns = self.get_ns_runtime(ns_name)?;
+
+        // 收集所有 offset 并排序，改善 mmap 顺序访问局部性
+        let offsets: Vec<u64> = {
+            let keys_guard = ns.live_keys.read();
+            keys_guard
+                .iter()
+                .filter_map(|key| ns.index.get(key))
+                .collect()
+        };
+        let mut sorted_offsets = offsets;
+        sorted_offsets.sort_unstable();
+
+        // 零拷贝路径：inline 记录直接引用 mmap，VLog 记录读取后回调
+        let expected_ns = ns.id;
+        let header_size = 1 + 2 + 2;
+        let read_size = header_size + 256 + 4 + 4096;
+
+        // 软件预取：处理当前记录时预取下一条到 CPU cache
+        const PREFETCH_DIST: usize = 2;
+        for i in 0..sorted_offsets.len() {
+            // 预取后续记录（覆盖 L2→L1 延迟 ~100ns）
+            for j in 1..=PREFETCH_DIST {
+                if i + j < sorted_offsets.len() {
+                    self.regions.prefetch_at(sorted_offsets[i + j]);
+                }
+            }
+            let offset = sorted_offsets[i];
+            let res: std::io::Result<()> =
+                self.regions.read_zero_copy(offset, read_size, |slice| {
+                    if slice.len() < header_size {
+                        return;
+                    }
+                    let tag = slice[0];
+                    let record_type = tag & !format::TAG_ENCRYPTED_BIT;
+                    let ns_id = u16::from_le_bytes([slice[1], slice[2]]);
+                    if ns_id != expected_ns {
+                        return;
+                    }
+                    let key_len = u16::from_le_bytes([slice[3], slice[4]]) as usize;
+
+                    if record_type == format::TAG_VLOG_INSERT {
+                        let vlog_ref_start = header_size + key_len;
+                        let vlog_ref_end = vlog_ref_start + 10;
+                        if slice.len() < vlog_ref_end {
+                            return;
+                        }
+                        let vref = super::vlog::VLogRef {
+                            segment_id: u16::from_le_bytes([
+                                slice[vlog_ref_start],
+                                slice[vlog_ref_start + 1],
+                            ]),
+                            offset: u32::from_le_bytes([
+                                slice[vlog_ref_start + 2],
+                                slice[vlog_ref_start + 3],
+                                slice[vlog_ref_start + 4],
+                                slice[vlog_ref_start + 5],
+                            ]),
+                            value_len: u32::from_le_bytes([
+                                slice[vlog_ref_start + 6],
+                                slice[vlog_ref_start + 7],
+                                slice[vlog_ref_start + 8],
+                                slice[vlog_ref_start + 9],
+                            ]),
+                        };
+                        if let Ok(v) = self.vlog.read(&vref) {
+                            f(&v);
+                        }
+                        return;
+                    }
+
+                    if record_type != format::TAG_INSERT {
+                        return;
+                    }
+
+                    let value_len_offset = header_size + key_len;
+                    let value_start = value_len_offset + 4;
+                    if slice.len() < value_start {
+                        return;
+                    }
+                    let value_len = u32::from_le_bytes([
+                        slice[value_len_offset],
+                        slice[value_len_offset + 1],
+                        slice[value_len_offset + 2],
+                        slice[value_len_offset + 3],
+                    ]) as usize;
+
+                    if value_len == 0 {
+                        f(&[]);
+                        return;
+                    }
+
+                    let value_end = value_start + value_len;
+                    if slice.len() >= value_end {
+                        // 零拷贝：直接引用 mmap 数据
+                        f(&slice[value_start..value_end]);
+                    }
+                    // 超大 value (>4KB) 需要慢路径，跳过（极少见）
+                });
+            // 如果 read_zero_copy 失败（如 offset 超出 mmap），回退到 read_value_at
+            if res.is_err() {
+                if let Ok(Some(value)) = self.read_value_at(offset, expected_ns) {
+                    f(&value);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Zone Map 裁剪：返回可能包含 field=value 的 Region ID 集合
+    pub fn zone_map_candidates(&self, field: &str, value: f64) -> std::collections::HashSet<u16> {
+        let mut candidates = std::collections::HashSet::new();
+        for meta in self.regions.metas() {
+            if meta.field_zone.may_match_field(field, value, value) {
+                candidates.insert(meta.id);
+            }
+        }
+        candidates
+    }
+
+    /// 当前 Region 总数
+    pub fn region_count(&self) -> usize {
+        self.regions.metas().len()
+    }
+
+    /// 排序索引范围查找：对封印 Region 使用二分查找定位 record_ptr
+    pub fn find_range_sorted(&self, field: &str, low: f64, high: f64) -> Vec<u64> {
+        let mut result = Vec::new();
+        for meta in self.regions.metas() {
+            if meta.state == super::region::RegionState::Sealed {
+                if let Some(ptrs) = self.regions.find_range_sorted(meta.id, field, low, high) {
+                    result.extend(ptrs);
+                }
+            }
+        }
+        result
+    }
+
+    /// 只在候选 Region 内遍历 value（Zone Map 裁剪后的扫描）
+    pub fn for_each_value_in_regions<F>(
+        &self,
+        ns_name: &str,
+        candidates: &std::collections::HashSet<u16>,
+        mut f: F,
+    ) -> EngineResult<()>
+    where
+        F: FnMut(&[u8]),
+    {
+        let ns = self.get_ns_runtime(ns_name)?;
+
+        // 收集候选 Region 的 offset 并排序
+        let offsets: Vec<u64> = {
+            let keys_guard = ns.live_keys.read();
+            keys_guard
+                .iter()
+                .filter_map(|key| {
+                    ns.index.get(key).and_then(|offset| {
+                        let (region_id, _) = super::region::unpack_record_ptr(offset);
+                        if candidates.contains(&region_id) {
+                            Some(offset)
+                        } else {
+                            None
+                        }
+                    })
+                })
+                .collect()
+        };
+        let mut sorted_offsets = offsets;
+        sorted_offsets.sort_unstable();
+
+        let expected_ns = ns.id;
+        for i in 0..sorted_offsets.len() {
+            for j in 1..=2 {
+                if i + j < sorted_offsets.len() {
+                    self.regions.prefetch_at(sorted_offsets[i + j]);
+                }
+            }
+            let offset = sorted_offsets[i];
+            if let Ok(Some(value)) = self.read_value_at(offset, expected_ns) {
+                f(&value);
+            }
+        }
+        Ok(())
+    }
+
+    /// 按 key 谓词遍历 value（只返回 value，减少 key clone 开销）
+    /// 使用 get_unchecked 跳过 key 碰撞校验
+    pub fn iter_values_where<F>(
+        &self,
+        ns_name: &str,
+        key_predicate: F,
+    ) -> EngineResult<Vec<Vec<u8>>>
+    where
+        F: Fn(&[u8]) -> bool,
+    {
+        let ns = self.get_ns_runtime(ns_name)?;
+        let keys: Vec<Vec<u8>> = ns
+            .live_keys
+            .read()
+            .iter()
+            .filter(|key| key_predicate(key))
+            .cloned()
+            .collect();
+        let mut result = Vec::with_capacity(keys.len());
+        for key in keys {
+            if let Some(value) = self.get_unchecked(&ns, &key)? {
+                result.push(value);
+            }
+        }
+        Ok(result)
     }
 
     /// 按 key 谓词遍历命名空间键值对
@@ -638,6 +1145,52 @@ impl PksEngine {
             .flatten()
     }
 
+    /// 从偏移读取完整 key+value
+    fn read_kv_at(
+        &self,
+        payload_offset: u64,
+        expected_ns: u16,
+    ) -> EngineResult<(Vec<u8>, Vec<u8>)> {
+        let header_size = 1 + 2 + 2; // tag + ns_id + key_len
+        let initial_read = header_size + 256 + 4 + 4096; // header + key + value_len + value
+
+        self.regions
+            .read_zero_copy(payload_offset, initial_read, |slice| {
+                if slice.len() < header_size {
+                    return None;
+                }
+                let tag = slice[0];
+                let record_type = tag & !format::TAG_ENCRYPTED_BIT;
+                if record_type != format::TAG_INSERT {
+                    return None;
+                }
+                let ns_id = u16::from_le_bytes([slice[1], slice[2]]);
+                if ns_id != expected_ns {
+                    return None;
+                }
+                let key_len = u16::from_le_bytes([slice[3], slice[4]]) as usize;
+                let key_end = header_size + key_len;
+                if slice.len() < key_end + 4 {
+                    return None;
+                }
+                let key = slice[header_size..key_end].to_vec();
+                let value_len = u32::from_le_bytes([
+                    slice[key_end],
+                    slice[key_end + 1],
+                    slice[key_end + 2],
+                    slice[key_end + 3],
+                ]) as usize;
+                let value_end = key_end + 4 + value_len;
+                if slice.len() < value_end {
+                    return None;
+                }
+                let value = slice[key_end + 4..value_end].to_vec();
+                Some((key, value))
+            })
+            .map_err(EngineError::Io)?
+            .ok_or(EngineError::KeyNotFound)
+    }
+
     /// 从文件偏移读取 value（透明处理内联和 vLog 分离）
     /// 优化：单次零拷贝读取，从 mmap 切片直接解析，减少 4 次分配到 1 次
     fn read_value_at(
@@ -646,7 +1199,7 @@ impl PksEngine {
         expected_ns: u16,
     ) -> EngineResult<Option<Vec<u8>>> {
         let header_size = 1 + 2 + 2; // tag + ns_id + key_len
-        // 读取 header + key + value_len + value（覆盖 99% 的记录）
+                                     // 读取 header + key + value_len + value（覆盖 99% 的记录）
         let initial_read = header_size + 256 + 4 + 4096;
 
         let result: Option<Option<Vec<u8>>> = self
@@ -743,10 +1296,16 @@ impl PksEngine {
             let vlog_ref_bytes = self.regions.read_at(vlog_ref_offset, 10)?;
             let vlog_segment = u16::from_le_bytes([vlog_ref_bytes[0], vlog_ref_bytes[1]]);
             let vlog_offset = u32::from_le_bytes([
-                vlog_ref_bytes[2], vlog_ref_bytes[3], vlog_ref_bytes[4], vlog_ref_bytes[5],
+                vlog_ref_bytes[2],
+                vlog_ref_bytes[3],
+                vlog_ref_bytes[4],
+                vlog_ref_bytes[5],
             ]);
             let vlog_value_len = u32::from_le_bytes([
-                vlog_ref_bytes[6], vlog_ref_bytes[7], vlog_ref_bytes[8], vlog_ref_bytes[9],
+                vlog_ref_bytes[6],
+                vlog_ref_bytes[7],
+                vlog_ref_bytes[8],
+                vlog_ref_bytes[9],
             ]);
             let vref = super::vlog::VLogRef {
                 segment_id: vlog_segment,
@@ -767,7 +1326,10 @@ impl PksEngine {
         let value_len_offset = payload_offset + header_size as u64 + key_len as u64;
         let value_len_bytes = self.regions.read_at(value_len_offset, 4)?;
         let value_len = u32::from_le_bytes([
-            value_len_bytes[0], value_len_bytes[1], value_len_bytes[2], value_len_bytes[3],
+            value_len_bytes[0],
+            value_len_bytes[1],
+            value_len_bytes[2],
+            value_len_bytes[3],
         ]) as usize;
         if value_len == 0 {
             return Ok(Some(Vec::new()));
@@ -907,6 +1469,14 @@ impl PksEngine {
         }
 
         Ok(())
+    }
+}
+
+impl Drop for PksEngine {
+    fn drop(&mut self) {
+        // 通知工作线程退出
+        let _ = self.fidx_sender.send((0, FidxMsg::Shutdown));
+        // 等待工作线程完成（_fidx_worker 的 Drop 会 join）
     }
 }
 

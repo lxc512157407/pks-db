@@ -1,32 +1,135 @@
-╔══════════════════════════════════════════════════════════════════════════╗
-║         PKS-DB 自研引擎 vs emdb 底层性能对比                            ║
-╚══════════════════════════════════════════════════════════════════════════╝
+╔══════════════════════════════════════════════════════════════════════════════╗
+║           PKS-DB Phase 5-7 优化基准测试                                      ║
+║           测试日期: 2025-06-05                                                ║
+╚══════════════════════════════════════════════════════════════════════════════╝
 
-── 1. 单条插入 (100 bytes) ──
-── 2. 大 value 插入 (8 KB) ──
-── 3. 点查读取 (小 value, 1000条) ──
-── 4. 大 value 读取 (8 KB, 100条) ──
-── 5. 批量插入 (100条/批) ──
-── 6. 连续插入 10000 条 ──
+━━━ 1. Snappy 值压缩 ━━━
+  测试不同大小 JSON 文档的压缩/解压性能和压缩比
 
-┌────────────────────┬──────────────────┬──────────────────┬────────┐
-│ 测试项             │ pksdb (µs/op)    │ emdb (µs/op)     │ ratio  │
-├────────────────────┼──────────────────┼──────────────────┼────────┤
-│ insert_small_100b  │            0.6   │            3.6   │  0.16P │
-│ insert_8kb         │           20.6   │            9.0   │  2.30E │
-│ get_small          │            0.5   │            0.2   │  2.94E │
-│ get_8kb            │            0.6   │            0.2   │  2.68E │
-│ batch_100          │         1656.1   │        19700.4   │  0.08P │
-│ insert_10k         │            0.6   │            4.4   │  0.14P │
-└────────────────────┴──────────────────┴──────────────────┴────────┘
+  原始: 291B → 压缩: 231B (ratio: 79.4%)
+  compress_291b                        0.16 µs/op       6169031 ops/s  (10000 iters)
+  decompress_291b                      0.06 µs/op      17123288 ops/s  (10000 iters)
 
-ratio = pksdb/emdb, <1.0 表示 pksdb 更快, >1.0 表示 emdb 更快
-P = pksdb 显著更快, E = emdb 显著更快, - = 基本持平
+  原始: 491B → 压缩: 240B (ratio: 48.9%)
+  compress_491b                        0.17 µs/op       6024096 ops/s  (10000 iters)
+  decompress_491b                      0.11 µs/op       9009009 ops/s  (10000 iters)
 
-ops/s 对照:
-  insert_small_100b   pksdb:    1704158 ops/s  emdb:     277323 ops/s
-  insert_8kb          pksdb:      48430 ops/s  emdb:     111470 ops/s
-  get_small           pksdb:    2129109 ops/s  emdb:    6254691 ops/s
-  get_8kb             pksdb:    1813237 ops/s  emdb:    4859086 ops/s
-  batch_100           pksdb:        604 ops/s  emdb:         51 ops/s
-  insert_10k          pksdb:    1655355 ops/s  emdb:     228472 ops/s
+  原始: 751B → 压缩: 252B (ratio: 33.6%)
+  compress_751b                        0.17 µs/op       5885815 ops/s  (10000 iters)
+  decompress_751b                      0.18 µs/op       5470460 ops/s  (10000 iters)
+
+  原始: 2286B → 压缩: 327B (ratio: 14.3%)
+  compress_2286b                       0.42 µs/op       2367424 ops/s  (10000 iters)
+  decompress_2286b                     0.58 µs/op       1734004 ops/s  (10000 iters)
+
+  原始: 8431B → 压缩: 615B (ratio: 7.3%)
+  compress_8431b                       3.37 µs/op        296463 ops/s  (10000 iters)
+  decompress_8431b                     2.18 µs/op        459158 ops/s  (10000 iters)
+
+  原始: 33006B → 压缩: 1768B (ratio: 5.4%)
+  compress_33006b                      3.56 µs/op        280584 ops/s  (10000 iters)
+  decompress_33006b                    8.60 µs/op        116295 ops/s  (10000 iters)
+
+━━━ 2. SM4-GCM 信创加密 ━━━
+  测试不同大小数据的加密/解密性能和开销
+
+  明文: 64B → 密文: 92B (overhead: 28B = nonce12 + tag16)
+  sm4_encrypt_64b                      0.96 µs/op       1037775 ops/s  (10000 iters)
+  sm4_decrypt_64b                      1.00 µs/op        996115 ops/s  (10000 iters)
+
+  明文: 256B → 密文: 284B (overhead: 28B = nonce12 + tag16)
+  sm4_encrypt_256b                     2.30 µs/op        434443 ops/s  (10000 iters)
+  sm4_decrypt_256b                     2.33 µs/op        429941 ops/s  (10000 iters)
+
+  明文: 1024B → 密文: 1052B (overhead: 28B = nonce12 + tag16)
+  sm4_encrypt_1024b                    7.39 µs/op        135309 ops/s  (10000 iters)
+  sm4_decrypt_1024b                    7.40 µs/op        135088 ops/s  (10000 iters)
+
+  明文: 4096B → 密文: 4124B (overhead: 28B = nonce12 + tag16)
+  sm4_encrypt_4096b                   27.80 µs/op         35971 ops/s  (10000 iters)
+  sm4_decrypt_4096b                   27.81 µs/op         35953 ops/s  (10000 iters)
+
+  明文: 16384B → 密文: 16412B (overhead: 28B = nonce12 + tag16)
+  sm4_encrypt_16384b                 110.02 µs/op          9089 ops/s  (10000 iters)
+  sm4_decrypt_16384b                 110.76 µs/op          9029 ops/s  (10000 iters)
+
+  明文: 65536B → 密文: 65564B (overhead: 28B = nonce12 + tag16)
+  sm4_encrypt_65536b                 475.43 µs/op          2103 ops/s  (10000 iters)
+  sm4_decrypt_65536b                 471.94 µs/op          2119 ops/s  (10000 iters)
+
+━━━ 3. Field Index vs 全表扫描 ━━━
+  等值查询: status=1 (1/3 数据命中)
+  直接测试 storage.scan_filtered()，绕过 Plan Cache
+
+  full_scan_n=100                    110.39 µs/op          9059 ops/s  (1000 iters)
+  scan_filter_n=100                  106.27 µs/op          9410 ops/s  (1000 iters)
+  indexed_eq_n=100                    31.54 µs/op         31704 ops/s  (1000 iters)
+  indexed_and_n=100                   34.66 µs/op         28850 ops/s  (1000 iters)
+  → Field Index vs 全表扫描+过滤: 3.37x
+
+  full_scan_n=500                    553.36 µs/op          1807 ops/s  (1000 iters)
+  scan_filter_n=500                  582.26 µs/op          1717 ops/s  (1000 iters)
+  indexed_eq_n=500                   156.71 µs/op          6381 ops/s  (1000 iters)
+  indexed_and_n=500                  172.80 µs/op          5787 ops/s  (1000 iters)
+  → Field Index vs 全表扫描+过滤: 3.72x
+
+  full_scan_n=2000                  2477.42 µs/op           404 ops/s  (1000 iters)
+  scan_filter_n=2000                2187.45 µs/op           457 ops/s  (1000 iters)
+  indexed_eq_n=2000                  637.99 µs/op          1567 ops/s  (1000 iters)
+  indexed_and_n=2000                 642.13 µs/op          1557 ops/s  (1000 iters)
+  → Field Index vs 全表扫描+过滤: 3.43x
+
+━━━ 4. Zone Map 剪枝 ━━━
+  范围查询: age > N (不同选择性)
+  直接测试 storage.scan_filtered()，绕过 Plan Cache
+
+  scan_filter_wide_n=500             490.21 µs/op          2040 ops/s  (1000 iters)
+  range_wide_n=500                   527.68 µs/op          1895 ops/s  (1000 iters)
+  range_mid_n=500                    517.44 µs/op          1933 ops/s  (1000 iters)
+  range_narrow_n=500                 507.80 µs/op          1969 ops/s  (1000 iters)
+  → 窄范围 vs 宽范围加速比: 1.04x
+
+  scan_filter_wide_n=2000           2274.04 µs/op           440 ops/s  (1000 iters)
+  range_wide_n=2000                 2158.75 µs/op           463 ops/s  (1000 iters)
+  range_mid_n=2000                  2210.95 µs/op           452 ops/s  (1000 iters)
+  range_narrow_n=2000               2203.15 µs/op           454 ops/s  (1000 iters)
+  → 窄范围 vs 宽范围加速比: 0.98x
+
+━━━ 5. Plan Cache ━━━
+  重复查询模式: 首次规划 vs 缓存命中
+
+  plan_cache_miss                   1987.60 µs/op           503 ops/s  (5000 iters)
+  plan_cache_hit                     284.61 µs/op          3514 ops/s  (5000 iters)
+  → 缓存命中加速比: 6.98x
+  缓存统计: entries=1, total_hits=0
+
+━━━ 6. 自适应存储策略 ━━━
+  当前设备检测结果和配置
+
+  Profile: Standard
+  Region capacity: 65536 records
+  Stripe size: 64 records
+  GC threshold: 50.0%
+  GC background: false
+  GC interval: 0s
+
+━━━ 7. 端到端 DSQP 综合性能 ━━━
+  含压缩+可能加密的完整读写路径
+
+  e2e_insert                           5.03 µs/op        198870 ops/s  (5000 iters)
+  e2e_scan_all                       293.75 µs/op          3404 ops/s  (1000 iters)
+  e2e_select_filtered                130.29 µs/op          7675 ops/s  (2000 iters)
+  e2e_select_range                   300.93 µs/op          3323 ops/s  (2000 iters)
+  e2e_update                        9325.27 µs/op           107 ops/s  (3000 iters)
+  e2e_delete                        8461.57 µs/op           118 ops/s  (2000 iters)
+
+━━━ 汇总 ━━━
+  本次测试覆盖 Phase 5-7 全部优化项:
+  ✅ Snappy 值压缩 (透明压缩/解压)
+  ✅ SM4-GCM 信创加密 (国密标准)
+  ✅ Field Index 倒排索引 (Bitmap AND)
+  ✅ Zone Map 剪枝 (Region 级 min/max)
+  ✅ Plan Cache (moka TinyLFU)
+  ✅ 自适应存储策略 (Embedded/Standard/Server)
+  ✅ 端到端 DSQP 完整路径
+

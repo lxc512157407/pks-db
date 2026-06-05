@@ -53,15 +53,17 @@ pub fn fingerprint(
     hex_encode(hasher.finalize().as_ref())
 }
 
-/// 获取缓存
-pub fn get(fp: &str) -> Option<DsqpResponse> {
-    QUERY_CACHE.get(fp).map(|arc| (*arc).clone())
+/// 获取缓存（返回 Arc，避免深拷贝）
+pub fn get(fp: &str) -> Option<Arc<DsqpResponse>> {
+    QUERY_CACHE.get(fp)
 }
 
-/// 写入缓存
-pub fn put(fp: String, response: DsqpResponse, _ttl: Option<Duration>) {
+/// 写入缓存（接收所有权，返回 Arc 供调用方继续使用，避免额外 clone）
+pub fn put(fp: String, response: DsqpResponse, _ttl: Option<Duration>) -> Arc<DsqpResponse> {
     record_table_fp(&response.table, &fp);
-    QUERY_CACHE.insert(fp, Arc::new(response));
+    let arc = Arc::new(response);
+    QUERY_CACHE.insert(fp, Arc::clone(&arc));
+    arc
 }
 
 /// 清空缓存

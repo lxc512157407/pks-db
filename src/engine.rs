@@ -57,6 +57,11 @@ impl PksDb {
         crate::entity::list_entities()
     }
 
+    /// 获取底层存储后端引用（供基准测试直接测试存储层）
+    pub fn storage(&self) -> Arc<dyn StorageBackend> {
+        Arc::clone(&self.storage)
+    }
+
     /// 手动刷盘
     pub fn flush(&self) -> PksResult<()> {
         self.storage.flush()
