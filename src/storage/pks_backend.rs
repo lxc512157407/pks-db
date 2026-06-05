@@ -64,11 +64,15 @@ pub trait StorageBackend: Send + Sync {
 
 use std::sync::RwLock;
 
+use crate::storage::sm4_encrypt::Sm4Cipher;
+
 /// PKS-DB 存储后端（内部使用 emdb 引擎） — Bitcask + SkipMap 有序索引，单后端全场景覆盖
 pub struct PksBackend {
     db: Option<Emdb>,
     /// 事务状态存储
     transactions: RwLock<HashMap<String, Transaction>>,
+    /// SM4-GCM 信创加密器（环境变量 PKSDB_SM4_KEY 启用）
+    cipher: Option<Sm4Cipher>,
 }
 
 impl PksBackend {
@@ -76,6 +80,7 @@ impl PksBackend {
         Self {
             db: None,
             transactions: RwLock::new(HashMap::new()),
+            cipher: Sm4Cipher::from_env(),
         }
     }
 
@@ -88,6 +93,7 @@ impl PksBackend {
         Self {
             db: Some(db),
             transactions: RwLock::new(HashMap::new()),
+            cipher: Sm4Cipher::from_env(),
         }
     }
 
@@ -100,6 +106,7 @@ impl PksBackend {
         Ok(Self {
             db: Some(db),
             transactions: RwLock::new(HashMap::new()),
+            cipher: Sm4Cipher::from_env(),
         })
     }
 
@@ -112,6 +119,22 @@ impl PksBackend {
     /// 获取表的 Namespace（emdb v1.0 Focus - Arc 共享，Clone 廉价）
     fn ns(&self, table: &str) -> PksResult<Namespace> {
         Ok(self.db()?.namespace(table)?)
+    }
+
+    /// 透明加密（有 cipher 时加密，无 cipher 时透传）
+    fn maybe_encrypt(&self, data: Vec<u8>) -> Vec<u8> {
+        match &self.cipher {
+            Some(c) => c.encrypt(&data),
+            None => data,
+        }
+    }
+
+    /// 透明解密（有 cipher 时解密，无 cipher 时透传）
+    fn maybe_decrypt(&self, data: Vec<u8>) -> Vec<u8> {
+        match &self.cipher {
+            Some(c) => c.decrypt(&data).unwrap_or(data),
+            None => data,
+        }
     }
 
     /// 将当前行数据保存到活跃事务的快照中（用于回滚）
@@ -169,7 +192,8 @@ impl StorageBackend for PksBackend {
         let row = Row { key, values };
         let data = serde_json::to_vec(&row)?;
         let compressed = crate::storage::value_compress::compress(&data);
-        ns.insert(key.to_le_bytes(), compressed)?;
+        let stored = self.maybe_encrypt(compressed);
+        ns.insert(key.to_le_bytes(), stored)?;
         Ok(())
     }
 
@@ -185,7 +209,8 @@ impl StorageBackend for PksBackend {
                 };
                 let data = serde_json::to_vec(&row).unwrap();
                 let compressed = crate::storage::value_compress::compress(&data);
-                (key.to_le_bytes().to_vec(), compressed)
+                let stored = self.maybe_encrypt(compressed);
+                (key.to_le_bytes().to_vec(), stored)
             })
             .collect();
         ns.insert_many(pairs)?;
@@ -196,7 +221,8 @@ impl StorageBackend for PksBackend {
         let ns = self.ns(table)?;
         match ns.get(key.to_le_bytes())? {
             Some(bytes) => {
-                let decompressed = crate::storage::value_compress::decompress(&bytes);
+                let decrypted = self.maybe_decrypt(bytes);
+                let decompressed = crate::storage::value_compress::decompress(&decrypted);
                 let row: Row = serde_json::from_slice(&decompressed)?;
                 Ok(Some(row))
             }
@@ -208,7 +234,8 @@ impl StorageBackend for PksBackend {
         let ns = self.ns(table)?;
         let mut existing = HashMap::new();
         if let Some(bytes) = ns.get(key.to_le_bytes())? {
-            let decompressed = crate::storage::value_compress::decompress(&bytes);
+            let decrypted = self.maybe_decrypt(bytes);
+            let decompressed = crate::storage::value_compress::decompress(&decrypted);
             if let Ok(row) = serde_json::from_slice::<Row>(&decompressed) {
                 existing = row.values;
             }
@@ -226,7 +253,8 @@ impl StorageBackend for PksBackend {
         };
         let data = serde_json::to_vec(&row)?;
         let compressed = crate::storage::value_compress::compress(&data);
-        ns.insert(key.to_le_bytes(), compressed)?;
+        let stored = self.maybe_encrypt(compressed);
+        ns.insert(key.to_le_bytes(), stored)?;
         Ok(())
     }
 
@@ -239,7 +267,8 @@ impl StorageBackend for PksBackend {
         let ns = self.ns(table)?;
         let mut existing = HashMap::new();
         if let Some(bytes) = ns.get(key.to_le_bytes())? {
-            let decompressed = crate::storage::value_compress::decompress(&bytes);
+            let decrypted = self.maybe_decrypt(bytes);
+            let decompressed = crate::storage::value_compress::decompress(&decrypted);
             if let Ok(row) = serde_json::from_slice::<Row>(&decompressed) {
                 existing = row.values;
             }
@@ -264,7 +293,8 @@ impl StorageBackend for PksBackend {
         };
         let data = serde_json::to_vec(&row)?;
         let compressed = crate::storage::value_compress::compress(&data);
-        ns.insert(key.to_le_bytes(), compressed)?;
+        let stored = self.maybe_encrypt(compressed);
+        ns.insert(key.to_le_bytes(), stored)?;
         Ok(())
     }
 
@@ -282,7 +312,8 @@ impl StorageBackend for PksBackend {
         let ns = self.ns(table)?;
         let mut rows = Vec::new();
         for (_key_bytes, value_bytes) in ns.iter()? {
-            let decompressed = crate::storage::value_compress::decompress(&value_bytes);
+            let decrypted = self.maybe_decrypt(value_bytes);
+            let decompressed = crate::storage::value_compress::decompress(&decrypted);
             if let Ok(row) = serde_json::from_slice::<Row>(&decompressed) {
                 rows.push(row);
             }
@@ -297,7 +328,8 @@ impl StorageBackend for PksBackend {
         let range = start.to_le_bytes().to_vec()..end.to_le_bytes().to_vec();
         let mut rows = Vec::new();
         for (_key_bytes, value_bytes) in ns.range_iter(range)? {
-            let decompressed = crate::storage::value_compress::decompress(&value_bytes);
+            let decrypted = self.maybe_decrypt(value_bytes);
+            let decompressed = crate::storage::value_compress::decompress(&decrypted);
             if let Ok(row) = serde_json::from_slice::<Row>(&decompressed) {
                 rows.push(row);
             }

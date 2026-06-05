@@ -1,0 +1,235 @@
+/// SM4-GCM 信创加密层
+///
+/// 符合国密标准 GM/T 0009，用于信创合规场景。
+///
+/// 设计：
+/// - 透明加密/解密，上层无需感知
+/// - Tag bit 7 (0x80) 标记已加密记录（format.rs 预留）
+/// - 16 字节 SM4 密钥 + 12 字节随机 nonce
+/// - GCM 认证标签 16 字节（防篡改）
+/// - nonce 自动管理：加密时生成随机 nonce，附在密文前面
+///
+/// 密文格式：[nonce:12][ciphertext:N][tag:16]
+/// 总开销：12 + 16 = 28 字节（对大 value 可忽略）
+use sm4_gcm::Sm4Key;
+
+/// SM4 密钥大小（128-bit）
+pub const SM4_KEY_SIZE: usize = 16;
+
+/// GCM nonce 大小（96-bit，标准推荐）
+pub const SM4_NONCE_SIZE: usize = 12;
+
+/// GCM 认证标签大小（128-bit）
+pub const SM4_TAG_SIZE: usize = 16;
+
+/// 加密开销 = nonce + tag
+pub const SM4_OVERHEAD: usize = SM4_NONCE_SIZE + SM4_TAG_SIZE;
+
+/// SM4-GCM 加密器
+pub struct Sm4Cipher {
+    key: Sm4Key,
+}
+
+impl Sm4Cipher {
+    /// 从 16 字节密钥创建加密器
+    pub fn new(key_bytes: &[u8; SM4_KEY_SIZE]) -> Self {
+        Self {
+            key: Sm4Key(*key_bytes),
+        }
+    }
+
+    /// 从环境变量加载密钥
+    /// 环境变量 PKSDB_SM4_KEY 应为 32 字节十六进制字符串
+    pub fn from_env() -> Option<Self> {
+        let key_hex = std::env::var("PKSDB_SM4_KEY").ok()?;
+        if key_hex.len() != 32 {
+            return None;
+        }
+        let mut key_bytes = [0u8; SM4_KEY_SIZE];
+        hex_decode(&key_hex, &mut key_bytes)?;
+        Some(Self::new(&key_bytes))
+    }
+
+    /// 加密数据，返回 nonce + ciphertext + tag
+    pub fn encrypt(&self, plaintext: &[u8]) -> Vec<u8> {
+        let nonce = generate_nonce();
+        let ciphertext = sm4_gcm::sm4_gcm_encrypt(&self.key, &nonce, plaintext);
+
+        // 组装：nonce + ciphertext（已包含 tag）
+        let mut result = Vec::with_capacity(SM4_NONCE_SIZE + ciphertext.len());
+        result.extend_from_slice(&nonce);
+        result.extend_from_slice(&ciphertext);
+        result
+    }
+
+    /// 解密数据，输入为 nonce + ciphertext + tag
+    pub fn decrypt(&self, data: &[u8]) -> Option<Vec<u8>> {
+        if data.len() < SM4_OVERHEAD {
+            return None;
+        }
+
+        let nonce = &data[..SM4_NONCE_SIZE];
+        let ciphertext_with_tag = &data[SM4_NONCE_SIZE..];
+
+        sm4_gcm::sm4_gcm_decrypt(&self.key, nonce, ciphertext_with_tag).ok()
+    }
+}
+
+/// 生成 12 字节随机 nonce
+fn generate_nonce() -> [u8; SM4_NONCE_SIZE] {
+    let mut nonce = [0u8; SM4_NONCE_SIZE];
+    // 使用系统随机源
+    getrandom(&mut nonce);
+    nonce
+}
+
+/// 跨平台随机数生成
+fn getrandom(buf: &mut [u8]) {
+    // 优先尝试 /dev/urandom (Unix) 或 BCryptGenRandom (Windows via getrandom crate)
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+            use std::io::Read;
+            let _ = f.read_exact(buf);
+            return;
+        }
+    }
+    // 通用 fallback：时间 + 线性同余（nonce 唯一性保证即可）
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
+        ^ (COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed) as u128);
+    for (i, b) in buf.iter_mut().enumerate() {
+        let shifted = seed.rotate_left((i as u32) * 7);
+        *b = (shifted & 0xFF) as u8 ^ (i as u8).wrapping_mul(0x9E);
+    }
+}
+
+/// 十六进制解码
+fn hex_decode(hex: &str, out: &mut [u8]) -> Option<()> {
+    if hex.len() != out.len() * 2 {
+        return None;
+    }
+    for i in 0..out.len() {
+        let byte_str = &hex[i * 2..i * 2 + 2];
+        out[i] = u8::from_str_radix(byte_str, 16).ok()?;
+    }
+    Some(())
+}
+
+/// 判断是否已加密（检查 tag bit 7）
+#[inline]
+pub fn is_encrypted(tag: u8) -> bool {
+    tag & 0x80 != 0
+}
+
+/// 设置加密标记
+#[inline]
+pub fn set_encrypted_tag(tag: u8) -> u8 {
+    tag | 0x80
+}
+
+/// 清除加密标记
+#[inline]
+pub fn clear_encrypted_tag(tag: u8) -> u8 {
+    tag & 0x7F
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_encrypt_decrypt_roundtrip() {
+        let key = [0x42u8; 16];
+        let cipher = Sm4Cipher::new(&key);
+
+        let plaintext = b"Hello, SM4-GCM encryption!";
+        let encrypted = cipher.encrypt(plaintext);
+
+        // 加密后长度 = plaintext + nonce(12) + tag(16)
+        assert_eq!(encrypted.len(), plaintext.len() + SM4_OVERHEAD);
+
+        let decrypted = cipher.decrypt(&encrypted).unwrap();
+        assert_eq!(decrypted, plaintext);
+    }
+
+    #[test]
+    fn test_encrypt_empty() {
+        let key = [0x01u8; 16];
+        let cipher = Sm4Cipher::new(&key);
+
+        let encrypted = cipher.encrypt(b"");
+        let decrypted = cipher.decrypt(&encrypted).unwrap();
+        assert_eq!(decrypted, b"");
+    }
+
+    #[test]
+    fn test_encrypt_large_value() {
+        let key = [0x03u8; 16];
+        let cipher = Sm4Cipher::new(&key);
+
+        let plaintext = vec![0xAB; 65536]; // 64KB
+        let encrypted = cipher.encrypt(&plaintext);
+        let decrypted = cipher.decrypt(&encrypted).unwrap();
+        assert_eq!(decrypted, plaintext);
+    }
+
+    #[test]
+    fn test_different_nonces() {
+        let key = [0x04u8; 16];
+        let cipher = Sm4Cipher::new(&key);
+
+        let plaintext = b"same data";
+        let enc1 = cipher.encrypt(plaintext);
+        let enc2 = cipher.encrypt(plaintext);
+
+        // 两次加密的 nonce 不同，密文也不同
+        assert_ne!(enc1, enc2);
+
+        // 但都能正确解密
+        assert_eq!(cipher.decrypt(&enc1).unwrap(), plaintext);
+        assert_eq!(cipher.decrypt(&enc2).unwrap(), plaintext);
+    }
+
+    #[test]
+    fn test_wrong_key_fails() {
+        let cipher1 = Sm4Cipher::new(&[0x01u8; 16]);
+        let cipher2 = Sm4Cipher::new(&[0x02u8; 16]);
+
+        let encrypted = cipher1.encrypt(b"secret");
+        assert!(cipher2.decrypt(&encrypted).is_none());
+    }
+
+    #[test]
+    fn test_corrupted_ciphertext_fails() {
+        let cipher = Sm4Cipher::new(&[0x05u8; 16]);
+        let mut encrypted = cipher.encrypt(b"data");
+        // 篡改密文
+        let last = encrypted.len() - 1;
+        encrypted[last] ^= 0xFF;
+        assert!(cipher.decrypt(&encrypted).is_none());
+    }
+
+    #[test]
+    fn test_too_short_data_fails() {
+        let cipher = Sm4Cipher::new(&[0x06u8; 16]);
+        assert!(cipher.decrypt(&[0u8; 10]).is_none());
+        assert!(cipher.decrypt(&[]).is_none());
+    }
+
+    #[test]
+    fn test_tag_bits() {
+        assert!(!is_encrypted(0x00));
+        assert!(!is_encrypted(0x7F));
+        assert!(is_encrypted(0x80));
+        assert!(is_encrypted(0xFF));
+
+        assert_eq!(set_encrypted_tag(0x00), 0x80);
+        assert_eq!(set_encrypted_tag(0x7F), 0xFF);
+        assert_eq!(clear_encrypted_tag(0x80), 0x00);
+        assert_eq!(clear_encrypted_tag(0xFF), 0x7F);
+    }
+}

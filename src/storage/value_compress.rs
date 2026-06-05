@@ -13,7 +13,7 @@
 ///   - Only compress if compression ratio > MIN_RATIO (otherwise it's not worth it)
 ///   - Embedded profile: more aggressive compression (save SD card writes)
 use crate::storage::storage_strategy::global_config;
-use snap::raw::{decompress_len, Decoder, Encoder};
+use snap::raw::{Decoder, Encoder};
 
 /// Magic byte indicating compressed value.
 pub const COMPRESS_MAGIC: u8 = 0xFF;

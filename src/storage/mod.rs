@@ -7,6 +7,7 @@ pub mod gc_worker;
 pub mod observe;
 pub mod planner;
 pub mod region;
+pub mod sm4_encrypt;
 pub mod storage_strategy;
 pub mod value_compress;
 
@@ -17,6 +18,7 @@ pub use gc_worker::{GcWorker, NoopGcWorker};
 pub use observe::{ChangeBus, ChangeEvent, ChangeObserver, ChangeOp};
 pub use planner::{QueryPlan, QueryPlanner};
 pub use region::{RegionManager, RegionMeta, RegionState, StripeStats, ZoneMapCondition};
+pub use sm4_encrypt::{Sm4Cipher, SM4_KEY_SIZE, SM4_OVERHEAD};
 pub use storage_strategy::{
     DeviceCapabilities, FlushStrategy, ResolvedConfig, StorageProfile, StorageType, global_config,
 };

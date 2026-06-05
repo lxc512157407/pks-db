@@ -8,8 +8,8 @@
 /// 5. Plan cache: cache query patterns (not values) for O(1) plan reuse
 use crate::cache::{self, PlanCache};
 use crate::entity::{find_join_paths, get_entity};
-use crate::protocol::{DsqpOperation, DsqpRequest, FilterOp};
-use crate::storage::field_index::{Bitmap, FieldIndex};
+use crate::protocol::{DsqpOperation, DsqpRequest};
+use crate::storage::field_index::Bitmap;
 use crate::storage::region::{RegionManager, ZoneMapCondition};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -115,7 +115,9 @@ impl QueryPlanner {
             &req.filters,
             &req.fields,
         );
-        self.plan_cache.get_plan(&fp).and_then(|v| serde_json::from_value(v).ok())
+        self.plan_cache
+            .get_plan(&fp)
+            .and_then(|v| serde_json::from_value(v).ok())
     }
 
     // ------------------------------------------------------------------
@@ -152,7 +154,10 @@ impl QueryPlanner {
                     if let Value::Object(_) = cond {
                         // Could be a comparison operator ($gt, $lt, etc.) → still fast
                         // But $or/$and/$not → slow
-                        if cond.get("$or").is_some() || cond.get("$and").is_some() || cond.get("$not").is_some() {
+                        if cond.get("$or").is_some()
+                            || cond.get("$and").is_some()
+                            || cond.get("$not").is_some()
+                        {
                             return false;
                         }
                     }
@@ -230,18 +235,26 @@ impl QueryPlanner {
             if let Value::Object(ops) = cond {
                 for (op, val) in ops {
                     let zc = match op.as_str() {
-                        "$gt" => val.as_f64().map(|n| ZoneMapCondition::Gt(Value::Number(
-                            serde_json::Number::from_f64(n).unwrap(),
-                        ))),
-                        "$gte" => val.as_f64().map(|n| ZoneMapCondition::Gte(Value::Number(
-                            serde_json::Number::from_f64(n).unwrap(),
-                        ))),
-                        "$lt" => val.as_f64().map(|n| ZoneMapCondition::Lt(Value::Number(
-                            serde_json::Number::from_f64(n).unwrap(),
-                        ))),
-                        "$lte" => val.as_f64().map(|n| ZoneMapCondition::Lte(Value::Number(
-                            serde_json::Number::from_f64(n).unwrap(),
-                        ))),
+                        "$gt" => val.as_f64().map(|n| {
+                            ZoneMapCondition::Gt(Value::Number(
+                                serde_json::Number::from_f64(n).unwrap(),
+                            ))
+                        }),
+                        "$gte" => val.as_f64().map(|n| {
+                            ZoneMapCondition::Gte(Value::Number(
+                                serde_json::Number::from_f64(n).unwrap(),
+                            ))
+                        }),
+                        "$lt" => val.as_f64().map(|n| {
+                            ZoneMapCondition::Lt(Value::Number(
+                                serde_json::Number::from_f64(n).unwrap(),
+                            ))
+                        }),
+                        "$lte" => val.as_f64().map(|n| {
+                            ZoneMapCondition::Lte(Value::Number(
+                                serde_json::Number::from_f64(n).unwrap(),
+                            ))
+                        }),
                         _ => None,
                     };
                     if let Some(zc) = zc {
@@ -258,8 +271,11 @@ impl QueryPlanner {
         let Some(entity) = get_entity(&req.table) else {
             return vec![];
         };
-        let indexed_names: std::collections::HashSet<String> = entity.indexed_fields()
-            .iter().map(|f| f.name.clone()).collect();
+        let indexed_names: std::collections::HashSet<String> = entity
+            .indexed_fields()
+            .iter()
+            .map(|f| f.name.clone())
+            .collect();
 
         let mut result = Vec::new();
         if let Some(Value::Object(fields)) = req.filters.get(&req.table) {
@@ -286,7 +302,11 @@ mod tests {
         QueryPlanner::new(Arc::new(PlanCache::new(100)))
     }
 
-    fn make_request(op: DsqpOperation, table: &str, filters: HashMap<String, Value>) -> DsqpRequest {
+    fn make_request(
+        op: DsqpOperation,
+        table: &str,
+        filters: HashMap<String, Value>,
+    ) -> DsqpRequest {
         DsqpRequest {
             operation: op,
             table: table.to_string(),

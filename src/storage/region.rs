@@ -245,7 +245,7 @@ impl RegionManager {
     /// Record a dead entry in a specific region.
     pub fn record_dead(&self, region_id: u32) {
         let regions = self.regions.read();
-        if let Some(region) = regions.get(&region_id) {
+        if let Some(_region) = regions.get(&region_id) {
             // We need write access, but RwLock is already read-locked.
             // Use a separate approach: drop read lock, acquire write lock.
             drop(regions);
@@ -423,7 +423,7 @@ mod tests {
 
     #[test]
     fn test_region_meta_basic() {
-        let mut meta = RegionMeta::new(0);
+        let meta = RegionMeta::new(0);
         assert_eq!(meta.state, RegionState::Active);
         assert_eq!(meta.record_count, 0);
         assert!(!meta.should_seal());

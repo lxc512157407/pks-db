@@ -15,7 +15,7 @@
 /// - moka LRU 热值缓存，减少 mmap 读取
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -292,7 +292,7 @@ impl VLogSegment {
     }
 
     fn open_memory(path: &Path) -> std::io::Result<Self> {
-        let mut segment = Self::open(path)?;
+        let segment = Self::open(path)?;
         // 标记为临时文件
         Ok(segment)
     }
