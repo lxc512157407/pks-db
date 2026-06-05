@@ -168,7 +168,8 @@ impl StorageBackend for EmdbBackend {
         let ns = self.ns(table)?;
         let row = Row { key, values };
         let data = serde_json::to_vec(&row)?;
-        ns.insert(key.to_le_bytes(), data)?;
+        let compressed = crate::storage::value_compress::compress(&data);
+        ns.insert(key.to_le_bytes(), compressed)?;
         Ok(())
     }
 
@@ -183,7 +184,8 @@ impl StorageBackend for EmdbBackend {
                     values: values.clone(),
                 };
                 let data = serde_json::to_vec(&row).unwrap();
-                (key.to_le_bytes().to_vec(), data)
+                let compressed = crate::storage::value_compress::compress(&data);
+                (key.to_le_bytes().to_vec(), compressed)
             })
             .collect();
         ns.insert_many(pairs)?;
@@ -194,7 +196,8 @@ impl StorageBackend for EmdbBackend {
         let ns = self.ns(table)?;
         match ns.get(key.to_le_bytes())? {
             Some(bytes) => {
-                let row: Row = serde_json::from_slice(&bytes)?;
+                let decompressed = crate::storage::value_compress::decompress(&bytes);
+                let row: Row = serde_json::from_slice(&decompressed)?;
                 Ok(Some(row))
             }
             None => Ok(None),
@@ -205,7 +208,8 @@ impl StorageBackend for EmdbBackend {
         let ns = self.ns(table)?;
         let mut existing = HashMap::new();
         if let Some(bytes) = ns.get(key.to_le_bytes())? {
-            if let Ok(row) = serde_json::from_slice::<Row>(&bytes) {
+            let decompressed = crate::storage::value_compress::decompress(&bytes);
+            if let Ok(row) = serde_json::from_slice::<Row>(&decompressed) {
                 existing = row.values;
             }
         }
@@ -221,7 +225,8 @@ impl StorageBackend for EmdbBackend {
             values: existing,
         };
         let data = serde_json::to_vec(&row)?;
-        ns.insert(key.to_le_bytes(), data)?;
+        let compressed = crate::storage::value_compress::compress(&data);
+        ns.insert(key.to_le_bytes(), compressed)?;
         Ok(())
     }
 
@@ -234,7 +239,8 @@ impl StorageBackend for EmdbBackend {
         let ns = self.ns(table)?;
         let mut existing = HashMap::new();
         if let Some(bytes) = ns.get(key.to_le_bytes())? {
-            if let Ok(row) = serde_json::from_slice::<Row>(&bytes) {
+            let decompressed = crate::storage::value_compress::decompress(&bytes);
+            if let Ok(row) = serde_json::from_slice::<Row>(&decompressed) {
                 existing = row.values;
             }
         }
@@ -257,7 +263,8 @@ impl StorageBackend for EmdbBackend {
             values: existing,
         };
         let data = serde_json::to_vec(&row)?;
-        ns.insert(key.to_le_bytes(), data)?;
+        let compressed = crate::storage::value_compress::compress(&data);
+        ns.insert(key.to_le_bytes(), compressed)?;
         Ok(())
     }
 
@@ -275,7 +282,8 @@ impl StorageBackend for EmdbBackend {
         let ns = self.ns(table)?;
         let mut rows = Vec::new();
         for (_key_bytes, value_bytes) in ns.iter()? {
-            if let Ok(row) = serde_json::from_slice::<Row>(&value_bytes) {
+            let decompressed = crate::storage::value_compress::decompress(&value_bytes);
+            if let Ok(row) = serde_json::from_slice::<Row>(&decompressed) {
                 rows.push(row);
             }
         }
@@ -289,7 +297,8 @@ impl StorageBackend for EmdbBackend {
         let range = start.to_le_bytes().to_vec()..end.to_le_bytes().to_vec();
         let mut rows = Vec::new();
         for (_key_bytes, value_bytes) in ns.range_iter(range)? {
-            if let Ok(row) = serde_json::from_slice::<Row>(&value_bytes) {
+            let decompressed = crate::storage::value_compress::decompress(&value_bytes);
+            if let Ok(row) = serde_json::from_slice::<Row>(&decompressed) {
                 rows.push(row);
             }
         }

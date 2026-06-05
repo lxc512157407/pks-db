@@ -12,6 +12,7 @@
 /// - Seal: O(Region_size) one-time scan
 /// - Query: Zone Map pruning (skip 60-90% stripes) + Field Index (bitmap intersection)
 /// - GC: Stripe-level granularity, only rewrite high-dead-rate stripes
+use crate::storage::storage_strategy::global_config;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -171,8 +172,10 @@ pub struct RegionManager {
 }
 
 impl RegionManager {
+    /// Create a new RegionManager with auto-detected device settings.
     pub fn new() -> Self {
-        Self::with_config(DEFAULT_REGION_CAPACITY, DEFAULT_STRIPE_SIZE)
+        let config = global_config();
+        Self::with_config(config.region_capacity, config.stripe_size)
     }
 
     pub fn with_config(region_capacity: u32, stripe_size: u32) -> Self {

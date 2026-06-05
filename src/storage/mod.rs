@@ -5,9 +5,14 @@ pub mod emdb_backend;
 pub mod field_index;
 pub mod planner;
 pub mod region;
+pub mod storage_strategy;
+pub mod value_compress;
 
 pub use bitcask_backend::BitcaskBackend;
 pub use emdb_backend::{Row, StorageBackend};
 pub use field_index::{Bitmap, FieldIndex};
 pub use planner::{QueryPlan, QueryPlanner};
 pub use region::{RegionManager, RegionMeta, RegionState, StripeStats, ZoneMapCondition};
+pub use storage_strategy::{
+    DeviceCapabilities, FlushStrategy, ResolvedConfig, StorageProfile, StorageType, global_config,
+};
