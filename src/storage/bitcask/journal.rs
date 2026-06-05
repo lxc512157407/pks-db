@@ -247,20 +247,21 @@ impl Journal {
     }
 
     /// 从 mmap 零拷贝读取（返回切片引用，通过回调避免生命周期问题）
+    /// 如果请求的长度超出文件末尾，传递实际可用的数据给回调
     pub fn read_zero_copy<F, R>(&self, offset: u64, len: usize, f: F) -> std::io::Result<R>
     where
         F: FnOnce(&[u8]) -> R,
     {
-        self.ensure_mmap(offset + len as u64)?;
+        self.ensure_mmap(offset + 1)?; // 至少确保 offset 在范围内
         let state = self.mmap_state.load();
         let start = offset as usize;
-        let end = start + len;
-        if end > state.mmap.len() {
+        if start >= state.mmap.len() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::UnexpectedEof,
                 "mmap read out of bounds",
             ));
         }
+        let end = (start + len).min(state.mmap.len());
         Ok(f(&state.mmap[start..end]))
     }
 

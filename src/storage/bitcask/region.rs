@@ -227,6 +227,15 @@ impl RegionManager {
         self.get_region(region_id)?.read_at(offset, len)
     }
 
+    /// 零拷贝读取：通过回调访问 mmap 切片，避免 Vec<u8> 分配
+    pub fn read_zero_copy<F, R>(&self, record_ptr: u64, len: usize, f: F) -> std::io::Result<R>
+    where
+        F: FnOnce(&[u8]) -> R,
+    {
+        let (region_id, offset) = unpack_record_ptr(record_ptr);
+        self.get_region(region_id)?.read_zero_copy(offset, len, f)
+    }
+
     pub fn recovery_scan(&self) -> std::io::Result<Vec<(Vec<u8>, u64)>> {
         let regions = self.regions.read();
         let mut ids: Vec<u16> = regions.keys().copied().collect();
