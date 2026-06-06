@@ -1,8 +1,13 @@
 /target
 *.db
 *.db-redb
+-db
 test_output.txt
+bench_results.txt
+db_comparison_results.txt
 .DS_Store
 __pycache__/
 *.pyc
 .venv/
+*.log
+benches/output/
