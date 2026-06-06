@@ -411,9 +411,10 @@ impl DsqpExecutor {
 
         let stf = Self::extract_table_filters(&req.filters, &req.table);
 
-        // MM 快速路径：简单 COUNT(*) 无 GROUP BY 无 filter → O(1) 原子计数器
+        // MM 快速路径：简单 COUNT(*) 无 GROUP BY 无 filter 无 HAVING → O(1) 原子计数器
         if stf.is_empty()
             && agg_spec.group_by.is_empty()
+            && agg_spec.having.is_empty()
             && agg_spec.aggregates.len() == 1
         {
             let agg = &agg_spec.aggregates[0];
@@ -528,6 +529,16 @@ impl DsqpExecutor {
                 };
 
                 result_row.insert(alias, agg_value);
+            }
+
+            // HAVING 过滤：对聚合结果进行等值匹配
+            if !agg_spec.having.is_empty() {
+                let matches = agg_spec.having.iter().all(|(k, v)| {
+                    result_row.get(k).map_or(false, |rv| rv == v)
+                });
+                if !matches {
+                    continue;
+                }
             }
 
             result_data.push(result_row);

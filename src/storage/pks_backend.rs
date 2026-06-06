@@ -256,12 +256,13 @@ impl StorageBackend for PksBackend {
                     key: *key,
                     values: values.clone(),
                 };
-                let data = serde_json::to_vec(&row).unwrap();
+                let data = serde_json::to_vec(&row)
+                    .map_err(|e| PksError::StorageError(format!("序列化失败: {}", e)))?;
                 let compressed = crate::storage::value_compress::compress(&data);
                 let stored = self.maybe_encrypt(compressed);
-                (key.to_le_bytes().to_vec(), stored)
+                Ok((key.to_le_bytes().to_vec(), stored))
             })
-            .collect();
+            .collect::<PksResult<Vec<_>>>()?;
         ns.insert_many(pairs)?;
         Ok(())
     }
@@ -478,6 +479,11 @@ pub fn apply_update_operation_to_value(
 ) -> PksResult<()> {
     use crate::protocol::UpdateOperation;
 
+    // f64 → serde_json::Number 安全转换（NaN/Infinity 回退为 0）
+    let safe_number = |v: f64| -> Value {
+        Value::Number(serde_json::Number::from_f64(v).unwrap_or_else(|| serde_json::Number::from(0i64)))
+    };
+
     let result = match op {
         UpdateOperation::Set(v) => Some(v.clone()),
         UpdateOperation::Unset => {
@@ -486,10 +492,7 @@ pub fn apply_update_operation_to_value(
         }
         UpdateOperation::Add(v) => {
             if let Value::Number(n) = value {
-                let new_val = n.as_f64().unwrap_or(0.0) + v;
-                Some(Value::Number(
-                    serde_json::Number::from_f64(new_val).unwrap(),
-                ))
+                Some(safe_number(n.as_f64().unwrap_or(0.0) + v))
             } else {
                 None
             }
@@ -500,19 +503,14 @@ pub fn apply_update_operation_to_value(
                 if new_val < 0.0 {
                     return Err(PksError::ValidationError("数值不能为负".into()));
                 }
-                Some(Value::Number(
-                    serde_json::Number::from_f64(new_val).unwrap(),
-                ))
+                Some(safe_number(new_val))
             } else {
                 None
             }
         }
         UpdateOperation::Mul(v) => {
             if let Value::Number(n) = value {
-                let new_val = n.as_f64().unwrap_or(0.0) * v;
-                Some(Value::Number(
-                    serde_json::Number::from_f64(new_val).unwrap(),
-                ))
+                Some(safe_number(n.as_f64().unwrap_or(0.0) * v))
             } else {
                 None
             }
@@ -522,20 +520,14 @@ pub fn apply_update_operation_to_value(
                 return Err(PksError::ValidationError("除数不能为零".into()));
             }
             if let Value::Number(n) = value {
-                let new_val = n.as_f64().unwrap_or(0.0) / v;
-                Some(Value::Number(
-                    serde_json::Number::from_f64(new_val).unwrap(),
-                ))
+                Some(safe_number(n.as_f64().unwrap_or(0.0) / v))
             } else {
                 None
             }
         }
         UpdateOperation::Inc => {
             if let Value::Number(n) = value {
-                let new_val = n.as_f64().unwrap_or(0.0) + 1.0;
-                Some(Value::Number(
-                    serde_json::Number::from_f64(new_val).unwrap(),
-                ))
+                Some(safe_number(n.as_f64().unwrap_or(0.0) + 1.0))
             } else {
                 None
             }
@@ -546,9 +538,7 @@ pub fn apply_update_operation_to_value(
                 if new_val < 0.0 {
                     return Err(PksError::ValidationError("数值不能为负".into()));
                 }
-                Some(Value::Number(
-                    serde_json::Number::from_f64(new_val).unwrap(),
-                ))
+                Some(safe_number(new_val))
             } else {
                 None
             }
@@ -612,13 +602,13 @@ pub fn filter_rows(rows: Vec<Row>, filters: &HashMap<String, Value>) -> Vec<Row>
                         }
                     }
                     FilterOp::Regex(ref pattern) => {
-                        // Simple regex: delegate to wildcard-like matching for common patterns
-                        // Full regex support requires the `regex` crate (optional)
+                        // 使用 regex crate 进行完整正则匹配
                         row_val.as_str().map_or(false, |s| {
-                            // Basic check: if pattern starts with ^ and ends with $, do contains match
-                            let p = pattern.trim_start_matches('^').trim_end_matches('$');
-                            s.contains(p) || s.starts_with(p) || s.ends_with(p)
+                            regex::Regex::new(pattern).map_or(false, |re| re.is_match(s))
                         })
+                    }
+                    FilterOp::Between(lo, hi) => {
+                        row_val.as_f64().map_or(false, |v| v >= lo && v <= hi)
                     }
                     FilterOp::Not(conditions) => !conditions
                         .iter()
@@ -671,8 +661,12 @@ pub fn eval_filter_op(v: &Value, op: &FilterOp) -> bool {
             }
         }
         FilterOp::Regex(ref pattern) => {
-            let p = pattern.trim_start_matches('^').trim_end_matches('$');
-            v.as_str().map_or(false, |s| s.contains(p))
+            v.as_str().map_or(false, |s| {
+                regex::Regex::new(pattern).map_or(false, |re| re.is_match(s))
+            })
+        }
+        FilterOp::Between(lo, hi) => {
+            v.as_f64().map_or(false, |n| n >= *lo && n <= *hi)
         }
         // Compound operators should not appear nested inside Or/And/Not
         FilterOp::Not(_) | FilterOp::Or(_) | FilterOp::And(_) => false,

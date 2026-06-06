@@ -343,6 +343,7 @@ pub enum FilterOp {
     IsNull(bool),
     Exists(bool),
     Regex(String),
+    Between(f64, f64),
     Not(Vec<(String, FilterOp)>),
     Or(Vec<Vec<(String, FilterOp)>>),
     And(Vec<Vec<(String, FilterOp)>>),
@@ -473,6 +474,10 @@ pub fn parse_filter(key: &str, value: &Value) -> FilterOp {
                 FilterOp::Exists(op.as_bool().unwrap_or(true))
             } else if let Some(op) = map.get("$regex") {
                 FilterOp::Regex(op.as_str().unwrap_or("").to_string())
+            } else if let Some(arr) = map.get("$between").and_then(|v| v.as_array()) {
+                let lo = arr.first().and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let hi = arr.get(1).and_then(|v| v.as_f64()).unwrap_or(f64::MAX);
+                FilterOp::Between(lo, hi)
             } else {
                 FilterOp::Eq(value.clone())
             }
