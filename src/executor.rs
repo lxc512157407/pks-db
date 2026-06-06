@@ -618,6 +618,7 @@ impl DsqpExecutor {
 mod tests {
     use super::*;
     use crate::entity::{EntityDef, FieldDef, FieldType};
+    use crate::protocol::{AggregateSpec, AggregateField, AggregateFunction};
     use crate::storage::pks_backend::PksBackend;
 
     fn setup_test_db() -> Arc<dyn StorageBackend> {
@@ -980,5 +981,134 @@ mod tests {
         let result = executor.execute_batch_transaction(&batch);
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("表不存在"));
+    }
+
+    #[test]
+    fn test_having_filter_on_aggregate() {
+        let backend = setup_test_db();
+        let executor = DsqpExecutor::new(backend);
+
+        // 插入测试数据：不同 user_id 的订单
+        for i in 1..=5 {
+            let req = DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "orders".into(),
+                data: HashMap::from([
+                    ("order_id".into(), json!(format!("ORD-{}", i))),
+                    ("user_id".into(), json!(1i64)),
+                    ("total_amount".into(), json!(100.0 * i as f64)),
+                    ("status".into(), json!("paid")),
+                ]),
+                ..Default::default()
+            };
+            executor.execute(&req).unwrap();
+        }
+        // user_id=2 只有 1 个订单
+        let req = DsqpRequest {
+            operation: DsqpOperation::Insert,
+            table: "orders".into(),
+            data: HashMap::from([
+                ("order_id".into(), json!("ORD-6")),
+                ("user_id".into(), json!(2i64)),
+                ("total_amount".into(), json!(50.0)),
+                ("status".into(), json!("paid")),
+            ]),
+            ..Default::default()
+        };
+        executor.execute(&req).unwrap();
+
+        // HAVING: 只返回订单数 > 3 的分组
+        let req = DsqpRequest {
+            operation: DsqpOperation::Aggregate,
+            table: "orders".into(),
+            aggregate: Some(AggregateSpec {
+                aggregates: vec![AggregateField {
+                    function: AggregateFunction::Count,
+                    field: None,
+                    alias: Some("cnt".into()),
+                }],
+                group_by: vec!["user_id".into()],
+                having: HashMap::from([("cnt".into(), json!(5u64))]),
+            }),
+            ..Default::default()
+        };
+        let res = executor.execute(&req).unwrap();
+        // 只有 user_id=1 有 5 个订单
+        assert_eq!(res.data.len(), 1);
+        assert_eq!(res.data[0]["cnt"], json!(5u64));
+    }
+
+    #[test]
+    fn test_between_filter() {
+        let backend = setup_test_db();
+        let executor = DsqpExecutor::new(backend);
+
+        // 插入不同 age 的用户
+        for (name, age) in [("Alice", 20), ("Bob", 30), ("Charlie", 40), ("Dave", 50)] {
+            let req = DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "users".into(),
+                data: HashMap::from([
+                    ("name".into(), json!(name)),
+                    ("age".into(), json!(age)),
+                    ("balance".into(), json!(1000.0)),
+                ]),
+                ..Default::default()
+            };
+            executor.execute(&req).unwrap();
+        }
+
+        // Between: age 在 [25, 45] 之间
+        let req = DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".into(),
+            filters: HashMap::from([("users".into(), json!({"age": {"$between": [25, 45]}}))]),
+            ..Default::default()
+        };
+        let res = executor.execute(&req).unwrap();
+        assert_eq!(res.data.len(), 2); // Bob(30) 和 Charlie(40)
+        let names: Vec<&str> = res.data.iter().map(|r| r["name"].as_str().unwrap()).collect();
+        assert!(names.contains(&"Bob"));
+        assert!(names.contains(&"Charlie"));
+    }
+
+    #[test]
+    fn test_regex_filter() {
+        let backend = setup_test_db();
+        let executor = DsqpExecutor::new(backend);
+
+        for name in ["Alice", "Bob", "Charlie", "Alex", "David"] {
+            let req = DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "users".into(),
+                data: HashMap::from([
+                    ("name".into(), json!(name)),
+                    ("age".into(), json!(25i64)),
+                    ("balance".into(), json!(1000.0)),
+                ]),
+                ..Default::default()
+            };
+            executor.execute(&req).unwrap();
+        }
+
+        // Regex: 以 A 开头的名字
+        let req = DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".into(),
+            filters: HashMap::from([("users".into(), json!({"name": {"$regex": "^A"}}))]),
+            ..Default::default()
+        };
+        let res = executor.execute(&req).unwrap();
+        assert_eq!(res.data.len(), 2); // Alice, Alex
+
+        // Regex: 包含 "li" 的名字
+        let req = DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".into(),
+            filters: HashMap::from([("users".into(), json!({"name": {"$regex": "li"}}))]),
+            ..Default::default()
+        };
+        let res = executor.execute(&req).unwrap();
+        assert_eq!(res.data.len(), 2); // Alice, Charlie
     }
 }
