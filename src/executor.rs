@@ -50,6 +50,224 @@ impl DsqpExecutor {
         }
     }
 
+    /// 检测 filters/fields 中引用的非主表（需要 JOIN 的表）
+    fn detect_join_tables(req: &DsqpRequest) -> Vec<String> {
+        let mut tables = std::collections::HashSet::new();
+        for key in req.filters.keys() {
+            if key != &req.table && !key.starts_with('$') {
+                tables.insert(key.clone());
+            }
+        }
+        for key in req.fields.keys() {
+            if key != &req.table {
+                tables.insert(key.clone());
+            }
+        }
+        tables.into_iter().collect()
+    }
+
+    /// 带 JOIN 的 SELECT 执行（Hash Join）
+    ///
+    /// 流程:
+    /// 1. BFS 找到主表→各关联表的最短路径
+    /// 2. 扫描主表
+    /// 3. 对每个关联表: 收集 join key → 批量 In 查找 → 构建 hash map → 合并行
+    /// 4. 排序/分页/投影
+    fn execute_select_joined(
+        &self,
+        req: &DsqpRequest,
+        join_tables: &[String],
+    ) -> PksResult<DsqpResponse> {
+        // 1. 找 JOIN 路径
+        let paths = crate::entity::find_join_paths(&req.table, join_tables);
+        for t in join_tables {
+            if !paths.contains_key(t) {
+                return Err(PksError::ValidationError(format!(
+                    "找不到从 {} 到 {} 的关联路径",
+                    req.table, t
+                )));
+            }
+        }
+
+        // 2. 扫描主表
+        let stf = Self::extract_table_filters(&req.filters, &req.table);
+        let main_rows = if stf.is_empty() {
+            self.storage.scan(&req.table)?
+        } else {
+            self.storage.scan_filtered(&req.table, &stf)?
+        };
+
+        // 3. 初始化结果（主表字段不加前缀）
+        // 收集所有 JOIN key，确保它们始终包含在投影中（JOIN 后可能需要移除）
+        let join_keys: std::collections::HashSet<String> = paths
+            .values()
+            .filter_map(|p| p.first())
+            .map(|hop| hop.source_key.clone())
+            .collect();
+        let main_fields = req.fields.get(&req.table).filter(|f| !f.is_empty());
+        let mut result_rows: Vec<HashMap<String, Value>> = main_rows
+            .iter()
+            .map(|r| {
+                if let Some(fields) = main_fields {
+                    r.values
+                        .iter()
+                        .filter(|(k, _)| fields.contains(k) || join_keys.contains(k.as_str()))
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect()
+                } else {
+                    r.values.clone()
+                }
+            })
+            .collect();
+
+        // 4. 对每个关联表执行 Hash Join
+        for target_table in join_tables {
+            let path = match paths.get(target_table) {
+                Some(p) => p,
+                None => continue,
+            };
+
+            // 暂只支持单跳 JOIN
+            if path.len() != 1 {
+                return Err(PksError::ValidationError(format!(
+                    "暂不支持多跳 JOIN: {} → {} (经过 {} 跳)",
+                    req.table,
+                    target_table,
+                    path.len()
+                )));
+            }
+            let hop = &path[0];
+
+            // 收集当前结果中的 join key 值
+            let join_values: Vec<Value> = result_rows
+                .iter()
+                .filter_map(|row| row.get(&hop.source_key).cloned())
+                .collect();
+
+            if join_values.is_empty() {
+                result_rows.clear();
+                break;
+            }
+
+            // 批量查找关联表: In(join_key) + 用户指定的过滤条件
+            let mut target_filters = Self::extract_table_filters(&req.filters, target_table);
+            target_filters.insert(hop.target_key.clone(), json!({"$in": join_values}));
+            let target_rows = self.storage.scan_filtered(target_table, &target_filters)?;
+
+            // 构建 hash map: target_key_value → Vec<filtered_values>
+            let target_fields = req.fields.get(target_table).filter(|f| !f.is_empty());
+            let mut target_map: HashMap<Value, Vec<HashMap<String, Value>>> = HashMap::new();
+            for row in &target_rows {
+                if let Some(val) = row.values.get(&hop.target_key) {
+                    let filtered: HashMap<String, Value> = if let Some(fields) = target_fields {
+                        row.values
+                            .iter()
+                            .filter(|(k, _)| fields.contains(k))
+                            .map(|(k, v)| (k.clone(), v.clone()))
+                            .collect()
+                    } else {
+                        row.values.clone()
+                    };
+                    target_map.entry(val.clone()).or_default().push(filtered);
+                }
+            }
+
+            // 合并行（关联表字段加表名前缀避免冲突）
+            let mut merged = Vec::new();
+            for main_row in &result_rows {
+                if let Some(join_val) = main_row.get(&hop.source_key) {
+                    if let Some(matching) = target_map.get(join_val) {
+                        for target_vals in matching {
+                            let mut new_row = main_row.clone();
+                            for (k, v) in target_vals {
+                                new_row.insert(format!("{}.{}", target_table, k), v.clone());
+                            }
+                            merged.push(new_row);
+                        }
+                    }
+                }
+            }
+            result_rows = merged;
+        }
+
+        // 5. 排序
+        if !req.order_by.is_empty() {
+            for order in &req.order_by {
+                let desc = order.direction == SortDirection::Desc;
+                result_rows.sort_by(|a, b| {
+                    let va = a.get(&order.field);
+                    let vb = b.get(&order.field);
+                    match (va, vb) {
+                        (Some(Value::Number(na)), Some(Value::Number(nb))) => {
+                            let cmp = na
+                                .as_f64()
+                                .unwrap_or(0.0)
+                                .total_cmp(&nb.as_f64().unwrap_or(0.0));
+                            if desc {
+                                cmp.reverse()
+                            } else {
+                                cmp
+                            }
+                        }
+                        (Some(Value::String(sa)), Some(Value::String(sb))) => {
+                            let cmp = sa.as_str().cmp(sb.as_str());
+                            if desc {
+                                cmp.reverse()
+                            } else {
+                                cmp
+                            }
+                        }
+                        _ => std::cmp::Ordering::Equal,
+                    }
+                });
+            }
+        }
+
+        // 6. 分页
+        let total = result_rows.len() as u64;
+        let offset = req.pagination.as_ref().map(|p| p.offset).unwrap_or(0) as usize;
+        let limit = req
+            .pagination
+            .as_ref()
+            .map(|p| p.limit)
+            .unwrap_or(self.max_limit) as usize;
+        result_rows = result_rows.into_iter().skip(offset).take(limit).collect();
+
+        // 7. 排除敏感字段 + 移除未请求的 JOIN key 字段
+        let sensitive: Vec<String> = req.sensitive.clone();
+        let data: Vec<HashMap<String, Value>> = result_rows
+            .into_iter()
+            .map(|row| {
+                row.into_iter()
+                    .filter(|(k, _)| {
+                        // 排除敏感字段
+                        if sensitive.contains(k) {
+                            return false;
+                        }
+                        // 移除未请求的 JOIN key（主表字段，无前缀）
+                        if join_keys.contains(k.as_str()) {
+                            if let Some(fields) = main_fields {
+                                if !fields.contains(k) {
+                                    return false;
+                                }
+                            }
+                        }
+                        true
+                    })
+                    .collect()
+            })
+            .collect();
+
+        Ok(DsqpResponse {
+            data,
+            total: Some(total),
+            operation: "select".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
     pub fn execute(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         validate_request(req, self.max_limit)?;
 
@@ -184,6 +402,12 @@ impl DsqpExecutor {
     }
 
     fn execute_select(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        // JOIN 检测：filters/fields 引用了非主表 → 走 JOIN 路径
+        let join_tables = Self::detect_join_tables(req);
+        if !join_tables.is_empty() {
+            return self.execute_select_joined(req, &join_tables);
+        }
+
         // v0.5: Extract single-table filters from multi-table filter format
         let single_table_filters = Self::extract_table_filters(&req.filters, &req.table);
 
@@ -617,7 +841,7 @@ impl DsqpExecutor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity::{EntityDef, FieldDef, FieldType};
+    use crate::entity::{AccessLevel, EntityDef, FieldDef, FieldType, RelationDef};
     use crate::protocol::{AggregateSpec, AggregateField, AggregateFunction};
     use crate::storage::pks_backend::PksBackend;
 
@@ -650,6 +874,26 @@ mod tests {
                     ..Default::default()
                 },
             ],
+            relations: HashMap::from([
+                (
+                    "orders".into(),
+                    RelationDef {
+                        target_table: "orders".into(),
+                        key: "id".into(),
+                        target_key: "user_id".into(),
+                        access: AccessLevel::Auto,
+                    },
+                ),
+                (
+                    "profiles".into(),
+                    RelationDef {
+                        target_table: "profiles".into(),
+                        key: "id".into(),
+                        target_key: "user_id".into(),
+                        access: AccessLevel::Auto,
+                    },
+                ),
+            ]),
             ..Default::default()
         };
         backend.create_table(&user_entity).unwrap();
@@ -1110,5 +1354,247 @@ mod tests {
         };
         let res = executor.execute(&req).unwrap();
         assert_eq!(res.data.len(), 2); // Alice, Charlie
+    }
+
+    /// 创建带关联关系的测试库（users → orders, users → profiles）
+    fn setup_join_test_db() -> Arc<dyn StorageBackend> {
+        let backend = PksBackend::open_memory();
+
+        // users 表（带关联关系）
+        let user_entity = EntityDef {
+            table_name: "users".into(),
+            fields: vec![
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "name".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "age".into(),
+                    field_type: FieldType::I64,
+                    ..Default::default()
+                },
+            ],
+            relations: HashMap::from([
+                (
+                    "orders".into(),
+                    RelationDef {
+                        target_table: "orders".into(),
+                        key: "id".into(),
+                        target_key: "user_id".into(),
+                        access: AccessLevel::Auto,
+                    },
+                ),
+                (
+                    "profiles".into(),
+                    RelationDef {
+                        target_table: "profiles".into(),
+                        key: "id".into(),
+                        target_key: "user_id".into(),
+                        access: AccessLevel::Auto,
+                    },
+                ),
+            ]),
+            ..Default::default()
+        };
+        backend.create_table(&user_entity).unwrap();
+
+        // orders 表
+        let order_entity = EntityDef {
+            table_name: "orders".into(),
+            fields: vec![
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "user_id".into(),
+                    field_type: FieldType::I64,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "product".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "amount".into(),
+                    field_type: FieldType::F64,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        backend.create_table(&order_entity).unwrap();
+
+        // profiles 表
+        let profile_entity = EntityDef {
+            table_name: "profiles".into(),
+            fields: vec![
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "user_id".into(),
+                    field_type: FieldType::I64,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "bio".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        backend.create_table(&profile_entity).unwrap();
+
+        Arc::new(backend)
+    }
+
+    #[test]
+    fn test_basic_join() {
+        let backend = setup_join_test_db();
+        let executor = DsqpExecutor::new(backend);
+
+        // 插入用户，获取实际 id
+        let mut user_ids = Vec::new();
+        for (name, age) in [("Alice", 25), ("Bob", 30)] {
+            let req = DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "users".into(),
+                data: HashMap::from([("name".into(), json!(name)), ("age".into(), json!(age))]),
+                ..Default::default()
+            };
+            let res = executor.execute(&req).unwrap();
+            user_ids.push(res.data[0]["id"].as_i64().unwrap());
+        }
+
+        // 插入订单 (Alice 2 个, Bob 1 个)
+        for (idx, product, amount) in [(0usize, "Book", 29.99), (0, "Pen", 5.99), (1, "Laptop", 999.99)] {
+            let req = DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "orders".into(),
+                data: HashMap::from([
+                    ("user_id".into(), json!(user_ids[idx])),
+                    ("product".into(), json!(product)),
+                    ("amount".into(), json!(amount)),
+                ]),
+                ..Default::default()
+            };
+            executor.execute(&req).unwrap();
+        }
+
+        // JOIN 查询: users + orders，选择 name 和 product
+        let req = DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".into(),
+            fields: HashMap::from([
+                ("users".into(), vec!["name".into()]),
+                ("orders".into(), vec!["product".into(), "amount".into()]),
+            ]),
+            ..Default::default()
+        };
+        let res = executor.execute(&req).unwrap();
+        // Alice 有 2 个订单, Bob 有 1 个 → 3 行
+        assert_eq!(res.data.len(), 3);
+        assert_eq!(res.total, Some(3));
+
+        // 验证字段名带表名前缀
+        for row in &res.data {
+            assert!(row.contains_key("name")); // 主表字段不加前缀
+            assert!(row.contains_key("orders.product")); // 关联表字段加前缀
+            assert!(row.contains_key("orders.amount"));
+        }
+    }
+
+    #[test]
+    fn test_join_with_filter() {
+        let backend = setup_join_test_db();
+        let executor = DsqpExecutor::new(backend);
+
+        // 插入用户，获取实际 id
+        let mut user_ids = Vec::new();
+        for (name, age) in [("Alice", 25), ("Bob", 30)] {
+            let req = DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "users".into(),
+                data: HashMap::from([("name".into(), json!(name)), ("age".into(), json!(age))]),
+                ..Default::default()
+            };
+            let res = executor.execute(&req).unwrap();
+            user_ids.push(res.data[0]["id"].as_i64().unwrap());
+        }
+
+        // 插入订单
+        for (idx, product, amount) in [(0usize, "Book", 29.99), (0, "Pen", 5.99), (1, "Laptop", 999.99)] {
+            let req = DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "orders".into(),
+                data: HashMap::from([
+                    ("user_id".into(), json!(user_ids[idx])),
+                    ("product".into(), json!(product)),
+                    ("amount".into(), json!(amount)),
+                ]),
+                ..Default::default()
+            };
+            executor.execute(&req).unwrap();
+        }
+
+        // JOIN + 跨表过滤: 只要 orders.amount > 100 的订单
+        let req = DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".into(),
+            fields: HashMap::from([
+                ("users".into(), vec!["name".into()]),
+                ("orders".into(), vec!["product".into(), "amount".into()]),
+            ]),
+            filters: HashMap::from([("orders".into(), json!({"amount": {"$gt": 100}}))]),
+            ..Default::default()
+        };
+        let res = executor.execute(&req).unwrap();
+        // 只有 Bob 的 Laptop (999.99) > 100
+        assert_eq!(res.data.len(), 1);
+        assert_eq!(res.data[0]["name"], json!("Bob"));
+        assert_eq!(res.data[0]["orders.product"], json!("Laptop"));
+    }
+
+    #[test]
+    fn test_join_no_matching_rows() {
+        let backend = setup_join_test_db();
+        let executor = DsqpExecutor::new(backend);
+
+        // 插入用户但没有订单
+        let req = DsqpRequest {
+            operation: DsqpOperation::Insert,
+            table: "users".into(),
+            data: HashMap::from([("name".into(), json!("Alice")), ("age".into(), json!(25))]),
+            ..Default::default()
+        };
+        executor.execute(&req).unwrap();
+
+        // JOIN 查询: 没有关联数据时应返回空
+        let req = DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".into(),
+            fields: HashMap::from([
+                ("users".into(), vec!["name".into()]),
+                ("orders".into(), vec!["product".into()]),
+            ]),
+            ..Default::default()
+        };
+        let res = executor.execute(&req).unwrap();
+        assert_eq!(res.data.len(), 0);
     }
 }
