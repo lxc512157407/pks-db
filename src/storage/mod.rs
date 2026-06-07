@@ -1,10 +1,12 @@
 /// 存储后端
 pub mod adaptive_cache;
+pub mod approximate_query;
 pub mod crdt;
 pub mod bitcask;
 pub mod bitcask_backend;
 pub mod bloom;
 pub mod pks_backend;
+pub mod quotient_filter;
 pub mod field_index;
 pub mod gc_worker;
 pub mod observe;
