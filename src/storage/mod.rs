@@ -1,5 +1,6 @@
 /// 存储后端
 pub mod adaptive_cache;
+pub mod crdt;
 pub mod bitcask;
 pub mod bitcask_backend;
 pub mod bloom;
@@ -22,6 +23,7 @@ pub mod vector;
 pub mod bm25;
 pub mod tokenizer;
 pub mod learned_index;
+pub mod sandbox;
 
 pub use bitcask_backend::BitcaskBackend;
 pub use bloom::{BloomFilter, FieldBloomFilters};
