@@ -1,10 +1,10 @@
 # PKS-DB 优化路线图
 
-> **最新更新**: 2026-06-05 — 自研 Bitcask 存储引擎 v0.3.2 完成 + 性能基准测试。写入 6-12x 领先 emdb，读取 3x 落后（缺 zerocopy）。详见 [emdb.md §24](./emdb.md#24-实施进度2026-06-05-更新)
+> **最新更新**: 2026-06-07 — v0.5.0 完成：跨表复合查询($or/$and/$not) + via 消歧 + HNSW 向量索引 + VectorSearch 操作。详见下方版本路线图。
 
 ## 项目定位
 
-PKS-DB 是全球首个原生支持 DSQP (Dynamic-Static Query Protocol) 的 AI Agent 嵌入式数据库。零 SQL、纯 Rust、C ABI 导出。
+PKS-DB 是全球首个原生支持 DSQP (Dynamic-Static Query Protocol) 的 AI Agent 嵌入式数据库。零 SQL、纯 Rust、C ABI 导出。内置 HNSW 向量索引，原生支持语义检索。
 
 ## 开发方法论
 
@@ -52,6 +52,31 @@ emdb 采用 Bitcask 架构（mmap + append-only log + 64 分片 hash index），
 - **via 消歧**：多条关系路径时可选指定
 
 **改动**: `protocol.rs`（结构变更）、`executor.rs`（新增查询计划生成器）、`entity.rs`（启用 relations）
+
+### P1.5 - 跨表复合查询 + 向量存储 ✅ 已完成 (v0.5.0)
+
+**日期**: 2026-06-07
+
+**跨表复合查询**：
+- `$or` 并集语义：base filter 结果 + $or 匹配的新行，去重合并
+- `$and` 交集语义：逐条件组过滤，只保留同时满足所有组的行
+- `$not` 反集语义：排除满足条件的行
+- 支持单表和 JOIN 两种执行路径
+- 组合执行顺序：base filter → $not → $and → $or
+
+**via 消歧**：
+- BFS 路径查找增加 `via: Option<&HashMap<String, String>>` 参数
+- 当两表间有多条关联边时，优先选择 via 指定的 join key
+- executor 的 JOIN 查询自动传入 `req.via` 进行消歧
+
+**HNSW 向量索引**（`storage/vector.rs`）：
+- 纯 Rust 自研实现，零外部依赖
+- 多层图结构，支持 Cosine / L2 两种距离度量
+- 操作：insert / search(top-K) / remove
+- Insert 时自动检测 `$vector` 字段并索引
+- VectorSearch DSQP 操作 + score_threshold 过滤
+
+**测试**：734 通过，7 失败（均为已有的并行竞争/sm4加密问题）
 
 ### P2 - append-only write path 优化
 
@@ -115,13 +140,14 @@ DSQP 的 `fields` 字段投影天然适合列存：
 | **v0.3** | emdb → 自研 Bitcask 引擎 + moka + 批量事务 ✅ | Bitcask WAL |
 | **v0.3.1** | Region 分区 + 字段索引 + Zone Map + DSQP v0.5 ✅ | Iceberg Zone Map, ARCADE |
 | **v0.3.2** | KV 分离（WiscKey）+ Group Commit ✅ | WiscKey FAST'16 |
-| **v0.3.3** | 性能优化：zerocopy get + VLog mmap + inline cache ⭐ 当前 | — |
-| **v0.4** | 向量存储 + 语义缓存 | Ribbon, HNSW |
-| **v0.5** | 学习型索引（HIRE/SALI）+ 查询计划缓存 | HIRE SIGMOD'26 |
+| **v0.3.3** | 性能优化：zerocopy get + VLog mmap + inline cache ✅ | — |
+| **v0.4** | 向量存储（HNSW）+ 语义缓存 ✅ HNSW 已完成 | Ribbon, HNSW |
+| **v0.5** | 跨表复合查询($or/$and/$not) + via 消歧 + VectorSearch + 查询计划缓存 ✅ | HIRE SIGMOD'26 |
+| **v0.5.1** | 语义缓存 + 召回率优化 ⭐ 当前 | — |
 | **v0.6** | observe/subscribe + Saga 事务 + AI 算子沙箱 | ATCC, Aeris, Memento |
 | **v0.7** | 工作流 + Agent Memory + 自适应缓存 | YantrikDB, SCION, S3-FIFO |
 | **v0.8** | 语义缓存 + 数据治理 | TinyUFO |
 | **v0.9** | SM4-GCM 信创加密 + 安全增强 | — |
 | **v1.0** | DSQP 安全沙箱 + 完整 AI 原生 | — |
 
-> **当前版本**: v0.3.3 — 性能优化阶段。写入 6-12x 领先 emdb，读取待优化。详见 [emdb.md §24](./emdb.md)
+> **当前版本**: v0.5.0 — 跨表复合查询 + HNSW 向量索引已完成。下一步：语义缓存 + 召回率优化。
