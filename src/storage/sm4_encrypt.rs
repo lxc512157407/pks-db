@@ -85,7 +85,32 @@ fn generate_nonce() -> [u8; SM4_NONCE_SIZE] {
 
 /// 跨平台随机数生成
 fn getrandom(buf: &mut [u8]) {
-    // 优先尝试 /dev/urandom (Unix) 或 BCryptGenRandom (Windows via getrandom crate)
+    // Windows: 使用 BCryptGenRandom（系统加密级随机源）
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "bcrypt")]
+        extern "system" {
+            fn BCryptGenRandom(
+                hAlgorithm: *mut std::ffi::c_void,
+                pbBuffer: *mut u8,
+                cbBuffer: u32,
+                dwFlags: u32,
+            ) -> i32;
+        }
+        const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x00000002;
+        let status = unsafe {
+            BCryptGenRandom(
+                std::ptr::null_mut(),
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
+        };
+        if status == 0 {
+            return;
+        }
+    }
+    // Unix: 优先尝试 /dev/urandom
     #[cfg(not(target_os = "windows"))]
     {
         if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
@@ -265,7 +290,7 @@ mod tests {
 
         // 测试从 1 字节到 4096 字节的多种长度
         for len in [1, 2, 7, 15, 16, 17, 31, 32, 63, 64, 128, 256, 1024, 4096] {
-            let plaintext: Vec<u8> = (0..len as u8).cycle().take(len).collect();
+            let plaintext: Vec<u8> = (0..len).map(|i| (i % 256) as u8).collect();
             let encrypted = cipher.encrypt(&plaintext);
             assert_eq!(
                 encrypted.len(),

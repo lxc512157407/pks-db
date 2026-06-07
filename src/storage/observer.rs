@@ -1,0 +1,156 @@
+/// Change event observer system
+///
+/// Architecture:
+///   Write -> dispatch_event() -> iterate observers -> callback notify
+///   Observe -> register_observer() -> register to observer list
+///   Subscribe -> pull_events() -> pull events since timestamp
+///
+/// Two modes:
+///   1. Push (callback): register_observer registers closure, auto-triggered on write
+///   2. Pull (poll): pull_events returns events from buffer since timestamp
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
+
+use crate::protocol::{ChangeEvent, ChangeEventType};
+
+static EVENT_SEQ: AtomicU64 = AtomicU64::new(1);
+
+static EVENT_BUFFER: once_cell::sync::Lazy<RwLock<HashMap<String, Vec<ChangeEvent>>>> =
+    once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
+
+type ObserverCallback = Arc<dyn Fn(&ChangeEvent) + Send + Sync>;
+
+static OBSERVERS: once_cell::sync::Lazy<RwLock<Vec<ObserverEntry>>> =
+    once_cell::sync::Lazy::new(|| RwLock::new(Vec::new()));
+
+struct ObserverEntry {
+    table: String,
+    #[allow(dead_code)]
+    filters: Option<HashMap<String, serde_json::Value>>,
+    callback: ObserverCallback,
+}
+
+/// Register observer (Push mode)
+pub fn register_observer(
+    table: &str,
+    callback: impl Fn(&ChangeEvent) + Send + Sync + 'static,
+) -> u64 {
+    let id = EVENT_SEQ.fetch_add(1, Ordering::Relaxed);
+    let entry = ObserverEntry { table: table.to_string(), filters: None, callback: Arc::new(callback) };
+    OBSERVERS.write().unwrap().push(entry);
+    id
+}
+
+#[allow(dead_code)]
+pub fn register_filtered_observer(
+    table: &str,
+    filters: HashMap<String, serde_json::Value>,
+    callback: impl Fn(&ChangeEvent) + Send + Sync + 'static,
+) -> u64 {
+    let id = EVENT_SEQ.fetch_add(1, Ordering::Relaxed);
+    let entry = ObserverEntry { table: table.to_string(), filters: Some(filters), callback: Arc::new(callback) };
+    OBSERVERS.write().unwrap().push(entry);
+    id
+}
+
+#[allow(dead_code)]
+pub fn unregister_observer(observer_id: u64) { let _ = observer_id; }
+
+/// Dispatch change event (called after write operations)
+pub fn dispatch_event(event: ChangeEvent) {
+    {
+        let mut buffer = EVENT_BUFFER.write().unwrap();
+        buffer.entry(event.table.clone()).or_default().push(event.clone());
+    }
+    let observers = OBSERVERS.read().unwrap();
+    for entry in &*observers {
+        if entry.table == event.table {
+            (entry.callback)(&event);
+        }
+    }
+}
+
+/// Pull events (Pull/Subscribe mode) - returns events since timestamp
+pub fn pull_events(table: &str, since: u64, limit: usize) -> Vec<ChangeEvent> {
+    let buffer = EVENT_BUFFER.read().unwrap();
+    match buffer.get(table) {
+        Some(evts) => evts.iter().filter(|e| e.timestamp > since).take(limit).cloned().collect(),
+        None => vec![],
+    }
+}
+
+/// Get current event sequence number
+pub fn current_timestamp() -> u64 { EVENT_SEQ.load(Ordering::Relaxed) }
+
+#[allow(dead_code)]
+pub fn prune_events(table: &str, keep_last: usize) {
+    let mut buffer = EVENT_BUFFER.write().unwrap();
+    if let Some(evts) = buffer.get_mut(table) {
+        if evts.len() > keep_last { evts.drain(0..evts.len() - keep_last); }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::Arc;
+
+    #[test]
+    fn test_register_and_dispatch() {
+        let count = Arc::new(AtomicUsize::new(0));
+        let cc = count.clone();
+        register_observer("test_table", move |_e| { cc.fetch_add(1, Ordering::Relaxed); });
+        dispatch_event(ChangeEvent { event_type: ChangeEventType::Insert, table: "test_table".into(), id: 1, data: HashMap::new(), timestamp: current_timestamp() });
+        assert_eq!(count.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn test_pull_events() {
+        let ts = current_timestamp();
+        dispatch_event(ChangeEvent { event_type: ChangeEventType::Insert, table: "pull_test".into(), id: 10, data: HashMap::new(), timestamp: ts + 1 });
+        dispatch_event(ChangeEvent { event_type: ChangeEventType::Update, table: "pull_test".into(), id: 11, data: HashMap::new(), timestamp: ts + 2 });
+        let events = pull_events("pull_test", ts, 100);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].id, 10);
+    }
+
+    #[test]
+    fn test_pull_events_since() {
+        let ts = current_timestamp();
+        dispatch_event(ChangeEvent { event_type: ChangeEventType::Insert, table: "since_test".into(), id: 20, data: HashMap::new(), timestamp: ts + 1 });
+        dispatch_event(ChangeEvent { event_type: ChangeEventType::Insert, table: "since_test".into(), id: 21, data: HashMap::new(), timestamp: ts + 2 });
+        let events = pull_events("since_test", ts + 1, 100);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].id, 21);
+    }
+
+    #[test]
+    fn test_pull_events_limit() {
+        for i in 0..10 { dispatch_event(ChangeEvent { event_type: ChangeEventType::Insert, table: "limit_test".into(), id: i, data: HashMap::new(), timestamp: current_timestamp() + i as u64 }); }
+        assert_eq!(pull_events("limit_test", 0, 3).len(), 3);
+    }
+
+    #[test]
+    fn test_pull_events_empty_table() { assert!(pull_events("nonexistent", 0, 100).is_empty()); }
+
+    #[test]
+    fn test_prune_events() {
+        for i in 0..10 { dispatch_event(ChangeEvent { event_type: ChangeEventType::Insert, table: "prune_test".into(), id: i, data: HashMap::new(), timestamp: current_timestamp() + i as u64 }); }
+        prune_events("prune_test", 3);
+        let events = pull_events("prune_test", 0, 100);
+        assert_eq!(events.len(), 3);
+        assert_eq!(events[0].id, 7);
+    }
+
+    #[test]
+    fn test_observer_different_table() {
+        let count = Arc::new(AtomicUsize::new(0));
+        let cc = count.clone();
+        register_observer("table_a", move |_e| { cc.fetch_add(1, Ordering::Relaxed); });
+        dispatch_event(ChangeEvent { event_type: ChangeEventType::Insert, table: "table_b".into(), id: 1, data: HashMap::new(), timestamp: current_timestamp() });
+        assert_eq!(count.load(Ordering::Relaxed), 0);
+    }
+}

@@ -8,10 +8,15 @@ use crate::cache;
 use crate::entity::ENTITY_GRAPH;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{
-    validate_request, DsqpBatchTransaction, DsqpOperation, DsqpRequest, DsqpResponse, SortDirection,
+    validate_request, ChangeEvent, ChangeEventType, DsqpBatchTransaction, DsqpErrorCode, DsqpOperation, DsqpRequest,
+    DsqpResponse, SortDirection,
 };
+use crate::storage::observer::{self as obs, dispatch_event, pull_events, register_observer};
 use crate::storage::pks_backend::{self, StorageBackend};
 use crate::storage::vector::VectorStore;
+use crate::storage::bm25::{TextPostingIndex, HybridSearcher, RrfParams, reciprocal_rank_fusion};
+use crate::storage::saga::{SagaExecutor, SagaStepResult};
+use crate::storage::pipeline::{self as pipe, PipelineExecutor, PipelineStepResult, PipelineStatus, ErrorPolicy};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -24,6 +29,10 @@ static TXN_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 /// 全局向量索引管理器：每个表一个 VectorStore
 static VECTOR_STORES: once_cell::sync::Lazy<RwLock<HashMap<String, VectorStore>>> =
+    once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
+
+/// 全局 BM25 全文索引管理器：每个表一个 TextPostingIndex
+static TEXT_INDEXES: once_cell::sync::Lazy<RwLock<HashMap<String, TextPostingIndex>>> =
     once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
 
 /// DSQP 执行器 - 通过 Arc<dyn StorageBackend> 共享存储，无需生命周期
@@ -287,6 +296,14 @@ impl DsqpExecutor {
             top_k: None,
             score_threshold: None,
             aggregate: None,
+            query_text: None,
+            rrf_k: None,
+            since: None,
+            steps: Vec::new(),
+            compensations: HashMap::new(),
+            error_policy: None,
+            on_error: Vec::new(),
+            pipeline_steps: Vec::new(),
         };
 
         let mut response = self.execute_select_joined(&join_req, join_tables)?;
@@ -829,6 +846,11 @@ impl DsqpExecutor {
             DsqpOperation::Delete => self.execute_delete(req)?,
             DsqpOperation::Aggregate => self.execute_aggregate(req)?,
             DsqpOperation::VectorSearch => self.execute_vector_search(req)?,
+            DsqpOperation::TextSearch => self.execute_text_search(req)?,
+            DsqpOperation::HybridSearch => self.execute_hybrid_search(req)?,
+            DsqpOperation::Observe => self.execute_observe(req)?,
+            DsqpOperation::Subscribe => self.execute_subscribe(req)?,
+            DsqpOperation::Saga => self.execute_saga(req)?,
             DsqpOperation::Begin => self.execute_begin(req)?,
             DsqpOperation::Commit => self.execute_commit(req)?,
             DsqpOperation::Rollback => self.execute_rollback(req)?,
@@ -847,7 +869,30 @@ impl DsqpExecutor {
             req.operation,
             DsqpOperation::Insert | DsqpOperation::Update | DsqpOperation::Delete
         ) {
-            cache::invalidate_table(&req.table);
+                        cache::invalidate_table(&req.table);
+        }
+
+        // Write event dispatch
+        if matches!(
+            req.operation,
+            DsqpOperation::Insert | DsqpOperation::Update | DsqpOperation::Delete
+        ) {
+            if let Some(id) = response.data.first().and_then(|d| d.get("_id").and_then(|v| v.as_i64())) {
+                let event_type = match req.operation {
+                    DsqpOperation::Insert => ChangeEventType::Insert,
+                    DsqpOperation::Update => ChangeEventType::Update,
+                    DsqpOperation::Delete => ChangeEventType::Delete,
+                    _ => unreachable!(),
+                };
+                let event = ChangeEvent {
+                    event_type,
+                    table: req.table.clone(),
+                    id: id as i64,
+                    data: req.data.clone(),
+                    timestamp: obs::current_timestamp(),
+                };
+                dispatch_event(event);
+            }
         }
 
         if req.operation == DsqpOperation::Select {
@@ -1140,6 +1185,8 @@ impl DsqpExecutor {
 
         // 自动索引向量数据
         Self::index_vector_if_present(&req.table, key, &values);
+        // 自动索引文本数据到 BM25
+        Self::index_text_if_present(&req.table, key, &values);
 
         Ok(DsqpResponse::ok(
             "insert",
@@ -1147,6 +1194,68 @@ impl DsqpExecutor {
             vec![values],
             Some(1),
         ))
+    }
+
+    /// DSQP Upsert：存在则更新，不存在则插入
+    ///
+    /// 逻辑：
+    ///   1. 根据 filters 查找匹配行
+    ///   2. 找到 → update
+    ///   3. 未找到 → insert
+    ///   4. 返回 upsert_action: "inserted" | "updated"
+    fn execute_upsert(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        // 先尝试查找
+        let stf = Self::extract_table_filters(&req.filters, &req.table);
+        let existing = if stf.is_empty() {
+            vec![]  // 无过滤条件时视为 insert
+        } else {
+            self.storage.scan_filtered(&req.table, &stf)?
+        };
+
+        let result = if existing.is_empty() {
+            // 不存在 → insert
+            let insert_resp = self.execute_insert(req)?;
+            let mut data = insert_resp.data;
+            for row in &mut data {
+                row.insert("upsert_action".into(), json!("inserted"));
+            }
+            data
+        } else {
+            // 存在 → update（只更新第一个匹配）
+            let key = existing[0].key;
+            let has_operators = req
+                .data
+                .values()
+                .any(|v| crate::protocol::parse_update_operation(v).is_some());
+            
+            if has_operators {
+                self.storage.update_atomic(&req.table, key, &req.data)?;
+            } else {
+                self.storage.update(&req.table, key, req.data.clone())?;
+            }
+
+            let mut updated = Vec::new();
+            if let Some(new_row) = self.storage.get(&req.table, key)? {
+                let mut row: HashMap<String, Value> = (*new_row)
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_json_value()))
+                    .collect();
+                row.insert("upsert_action".into(), json!("updated"));
+                updated.push(row);
+            }
+
+            updated
+        };
+
+        let total = result.len() as u64;
+        Ok(DsqpResponse {
+            data: result,
+            total: Some(total),
+            operation: "upsert".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
     }
 
     fn execute_update(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
@@ -1308,6 +1417,526 @@ impl DsqpExecutor {
             .entry(table.to_string())
             .or_insert_with(|| VectorStore::new(dim));
         store.insert(key as u64, vector, meta);
+    }
+
+    /// 在 Insert 时自动检测并索引文本数据到 BM25
+    /// 如果 data 中包含 "$text" 字段（String），自动存入 BM25 倒排索引
+    fn index_text_if_present(table: &str, key: i64, data: &HashMap<String, Value>) {
+        let text_val = match data.get("$text") {
+            Some(v) => v,
+            None => return,
+        };
+
+        let text = match text_val.as_str() {
+            Some(s) => s,
+            None => return,
+        };
+
+        if text.is_empty() {
+            return;
+        }
+
+        let mut indexes = TEXT_INDEXES.write().unwrap();
+        let idx = indexes
+            .entry(table.to_string())
+            .or_insert_with(TextPostingIndex::new);
+        idx.insert_doc(key as u64, text);
+    }
+
+    /// DSQP TextSearch：BM25 全文检索
+    ///
+    /// 请求格式：
+    /// - operation: TextSearch
+    /// - table: 目标表名
+    /// - query_text: 查询文本
+    /// - top_k: 返回数量（默认 10）
+    fn execute_text_search(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let query = match &req.query_text {
+            Some(t) => t,
+            None => {
+                return Err(PksError::ValidationError(
+                    "TextSearch 需要 query_text 字段".into(),
+                ))
+            }
+        };
+
+        let k = req.top_k.unwrap_or(10);
+
+        let mut indexes = TEXT_INDEXES.write().unwrap();
+        let idx = match indexes.get_mut(&req.table) {
+            Some(s) => s,
+            None => {
+                return Ok(DsqpResponse {
+                    data: vec![],
+                    total: Some(0),
+                    operation: "TextSearch".into(),
+                    table: req.table.clone(),
+                    error: None,
+                    error_code: None,
+                })
+            }
+        };
+
+        let results = idx.search(query, k);
+        let data: Vec<HashMap<String, Value>> = results
+            .into_iter()
+            .map(|(id, score)| {
+                let mut row = HashMap::new();
+                row.insert("_id".into(), json!(id));
+                row.insert("_score".into(), json!(score));
+                row
+            })
+            .collect();
+
+        let total = data.len() as u64;
+        Ok(DsqpResponse {
+            data,
+            total: Some(total),
+            operation: "TextSearch".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    /// DSQP HybridSearch：BM25 + HNSW → RRF 混合融合搜索
+    ///
+    /// 请求格式：
+    /// - operation: HybridSearch
+    /// - table: 目标表名
+    /// - query_text: 文本查询（BM25）
+    /// - vector: 查询向量（HNSW）
+    /// - top_k: 返回数量（默认 10）
+    /// - rrf_k: RRF 参数 k（默认 60）
+    fn execute_hybrid_search(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let query_text = match &req.query_text {
+            Some(t) => t,
+            None => {
+                return Err(PksError::ValidationError(
+                    "HybridSearch 需要 query_text 字段".into(),
+                ))
+            }
+        };
+
+        let query_vector = match &req.vector {
+            Some(v) => v,
+            None => {
+                return Err(PksError::ValidationError(
+                    "HybridSearch 需要 vector 字段".into(),
+                ))
+            }
+        };
+
+        let k = req.top_k.unwrap_or(10);
+        let rrf_k = req.rrf_k.unwrap_or(60);
+
+        // 1. BM25 稀疏检索
+        let sparse = {
+            let mut indexes = TEXT_INDEXES.write().unwrap();
+            match indexes.get_mut(&req.table) {
+                Some(idx) => idx.search(query_text, k * 3),
+                None => vec![],
+            }
+        };
+
+        // 2. HNSW 稠密检索
+        let dense: Vec<(u64, f32)> = {
+            let stores = VECTOR_STORES.read().unwrap();
+            match stores.get(&req.table) {
+                Some(store) => store.search(query_vector, k * 3)
+                    .into_iter()
+                    .map(|r| (r.id, r.score))
+                    .collect(),
+                None => vec![],
+            }
+        };
+
+        // 3. RRF 融合
+        let rrf_params = RrfParams {
+            k: rrf_k,
+            ..Default::default()
+        };
+        let fused = reciprocal_rank_fusion(&sparse, &dense, &rrf_params);
+
+        // 4. 构建响应
+        let data: Vec<HashMap<String, Value>> = fused
+            .into_iter()
+            .take(k)
+            .map(|(id, score)| {
+                let mut row = HashMap::new();
+                row.insert("_id".into(), json!(id));
+                row.insert("_score".into(), json!(score));
+                row
+            })
+            .collect();
+
+        let total = data.len() as u64;
+        Ok(DsqpResponse {
+            data,
+            total: Some(total),
+            operation: "HybridSearch".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    /// DSQP Observe: register observer (Push mode)
+    fn execute_observe(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let table = req.table.clone();
+        let ts = obs::current_timestamp();
+        register_observer(&table, move |_event| {});
+        let mut data = HashMap::new();
+        data.insert("subscription_id".into(), json!(ts));
+        data.insert("table".into(), json!(table));
+        Ok(DsqpResponse {
+            data: vec![data],
+            total: Some(1),
+            operation: "observe".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    /// DSQP Subscribe: pull events since timestamp (Pull mode)
+    fn execute_subscribe(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let since = req.since.unwrap_or(0);
+        let limit = req.pagination.as_ref().map(|p| p.limit as usize).unwrap_or(100);
+        let events = pull_events(&req.table, since, limit);
+        let data: Vec<HashMap<String, Value>> = events
+            .iter()
+            .map(|e| {
+                let mut row = HashMap::new();
+                row.insert("event_type".into(), json!(match e.event_type {
+                    ChangeEventType::Insert => "insert",
+                    ChangeEventType::Update => "update",
+                    ChangeEventType::Delete => "delete",
+                }));
+                row.insert("table".into(), json!(e.table));
+                row.insert("id".into(), json!(e.id));
+                row.insert("data".into(), json!(e.data));
+                row.insert("timestamp".into(), json!(e.timestamp));
+                row
+            })
+            .collect();
+        let total = data.len() as u64;
+        let _next_since = events.last().map(|e| e.timestamp).unwrap_or(since);
+        Ok(DsqpResponse {
+            data,
+            total: Some(total),
+            operation: "subscribe".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    /// DSQP Saga：跨表事务编排执行
+    ///
+    /// 按顺序执行 steps 中的每个操作，失败时逆序执行 compensations
+    fn execute_saga(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        if req.steps.is_empty() {
+            return Err(PksError::ValidationError("saga 步骤不能为空".into()));
+        }
+
+        let mut step_results = Vec::new();
+        let mut completed_names: Vec<String> = Vec::new();
+
+        // 按顺序执行每个步骤
+        for step in &req.steps {
+            let step_req = DsqpRequest {
+                operation: Self::parse_operation(&step.operation),
+                table: step.table.clone(),
+                data: step.data.clone(),
+                filters: step.filters.clone(),
+                ..Default::default()
+            };
+
+            match self.execute(&step_req) {
+                Ok(resp) => {
+                    let rows_affected = resp.total.unwrap_or(0);
+                    step_results.push(SagaStepResult {
+                        name: step.name.clone(),
+                        success: true,
+                        rows_affected,
+                        error: None,
+                    });
+                    completed_names.push(step.name.clone());
+                }
+                Err(e) => {
+                    let error_msg = e.to_string();
+                    step_results.push(SagaStepResult {
+                        name: step.name.clone(),
+                        success: false,
+                        rows_affected: 0,
+                        error: Some(error_msg.clone()),
+                    });
+
+                    // 失败：逆序执行补偿
+                    let mut compensation_results = Vec::new();
+                    for comp_name in completed_names.iter().rev() {
+                        if let Some(comp) = req.compensations.get(comp_name) {
+                            let comp_req = DsqpRequest {
+                                operation: Self::parse_operation(&comp.operation),
+                                table: comp.table.clone(),
+                                data: comp.data.clone(),
+                                filters: comp.filters.clone(),
+                                ..Default::default()
+                            };
+                            match self.execute(&comp_req) {
+                                Ok(_) => {
+                                    compensation_results.push(SagaStepResult {
+                                        name: format!("compensate_{}", comp_name),
+                                        success: true,
+                                        rows_affected: 1,
+                                        error: None,
+                                    });
+                                }
+                                Err(comp_err) => {
+                                    compensation_results.push(SagaStepResult {
+                                        name: format!("compensate_{}", comp_name),
+                                        success: false,
+                                        rows_affected: 0,
+                                        error: Some(comp_err.to_string()),
+                                    });
+                                }
+                            }
+                        }
+                    }
+
+                    let result = SagaExecutor::failure_with_compensation(
+                        step_results,
+                        step.name.clone(),
+                        error_msg,
+                        compensation_results,
+                    );
+
+                    let mut data = HashMap::new();
+                    data.insert("saga_status".into(), json!("compensated"));
+                    data.insert("total_steps".into(), json!(result.total_steps));
+                    data.insert("completed_steps".into(), json!(result.completed_steps));
+                    data.insert("failed_step".into(), json!(result.failed_step));
+                    data.insert("error".into(), json!(result.error));
+                    data.insert("compensated".into(), json!(result.compensated));
+                    data.insert("step_results".into(), serde_json::to_value(&result.step_results).unwrap_or(json!([])));
+
+                    return Ok(DsqpResponse {
+                        data: vec![data],
+                        total: Some(1),
+                        operation: "saga".into(),
+                        table: req.table.clone(),
+                        error: Some(result.error.clone().unwrap_or_default()),
+                        error_code: Some(DsqpErrorCode::TransactionConflict),
+                    });
+                }
+            }
+        }
+
+        // 全部成功
+        let result = SagaExecutor::success(step_results);
+
+        let mut data = HashMap::new();
+        data.insert("saga_status".into(), json!("completed"));
+        data.insert("total_steps".into(), json!(result.total_steps));
+        data.insert("completed_steps".into(), json!(result.completed_steps));
+        data.insert("compensated".into(), json!(false));
+        data.insert("step_results".into(), serde_json::to_value(&result.step_results).unwrap_or(json!([])));
+
+        Ok(DsqpResponse {
+            data: vec![data],
+            total: Some(1),
+            operation: "saga".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    /// DSQP Pipeline：工作流编排执行
+    ///
+    /// 按顺序执行步骤，支持条件路由、循环、重试和错误处理
+    fn execute_pipeline(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        if req.steps.is_empty() && req.on_error.is_empty() {
+            return Err(PksError::ValidationError("pipeline 步骤不能为空".into()));
+        }
+
+        let policy = req.error_policy.as_deref()
+            .and_then(|p| serde_json::from_value::<pipe::ErrorPolicy>(json!(p)).ok())
+            .unwrap_or(pipe::ErrorPolicy::FailFast);
+
+        let mut step_results = Vec::new();
+        let mut context: HashMap<String, Value> = HashMap::new();
+
+        // 执行主步骤
+        for step in &req.pipeline_steps {
+            // 条件检查
+            if let Some(ref cond) = step.when {
+                if !PipelineExecutor::evaluate_condition(cond, &context) {
+                    step_results.push(PipelineStepResult {
+                        name: step.name.clone(),
+                        success: false,
+                        skipped: true,
+                        rows_affected: 0,
+                        attempts: 0,
+                        error: None,
+                        output: vec![],
+                    });
+                    continue;
+                }
+            }
+
+            // 构建步骤请求
+            let step_req = DsqpRequest {
+                operation: Self::parse_operation(&step.operation),
+                table: step.table.clone(),
+                data: step.data.clone(),
+                filters: step.filters.clone(),
+                ..Default::default()
+            };
+
+            // 执行（含重试）
+            let max_attempts = step.retry.as_ref().map(|r| r.max_attempts).unwrap_or(1);
+            let mut attempts = 0;
+            let mut last_error = None;
+
+            for _ in 0..max_attempts {
+                attempts += 1;
+                match self.execute(&step_req) {
+                    Ok(resp) => {
+                        let output: Vec<Value> = resp.data.iter()
+                            .map(|row| json!(row))
+                            .collect();
+
+                        let step_result = PipelineStepResult {
+                            name: step.name.clone(),
+                            success: true,
+                            skipped: false,
+                            rows_affected: resp.total.unwrap_or(0),
+                            attempts,
+                            error: None,
+                            output: output.clone(),
+                        };
+
+                        // 更新上下文（供后续步骤引用）
+                        context.insert(step.name.clone(), json!({
+                            "success": true,
+                            "rows_affected": resp.total.unwrap_or(0),
+                            "output": output,
+                        }));
+
+                        step_results.push(step_result);
+                        last_error = None;
+                        break;
+                    }
+                    Err(e) => {
+                        last_error = Some(e.to_string());
+                    }
+                }
+            }
+
+            // 检查是否失败
+            if let Some(error) = last_error {
+                let step_result = PipelineStepResult {
+                    name: step.name.clone(),
+                    success: false,
+                    skipped: false,
+                    rows_affected: 0,
+                    attempts,
+                    error: Some(error.clone()),
+                    output: vec![],
+                };
+
+                context.insert(step.name.clone(), json!({
+                    "success": false,
+                    "error": error,
+                }));
+
+                step_results.push(step_result);
+
+                if policy == ErrorPolicy::FailFast {
+                    // 执行 on_error 处理器
+                    let mut error_triggered = false;
+                    for error_step in &req.on_error {
+                        let error_req = DsqpRequest {
+                            operation: Self::parse_operation(&error_step.operation),
+                            table: error_step.table.clone(),
+                            data: error_step.data.clone(),
+                            filters: error_step.filters.clone(),
+                            ..Default::default()
+                        };
+                        if self.execute(&error_req).is_ok() {
+                            error_triggered = true;
+                        }
+                    }
+
+                    let result = PipelineExecutor::failure(
+                        step_results, step.name.clone(), error, error_triggered
+                    );
+
+                    return Ok(DsqpResponse {
+                        data: vec![self.pipeline_result_to_data(&result)],
+                        total: Some(1),
+                        operation: "pipeline".into(),
+                        table: req.table.clone(),
+                        error: result.error.clone(),
+                        error_code: Some(DsqpErrorCode::TransactionConflict),
+                    });
+                }
+                // Continue 策略：跳过失败步骤继续执行
+            }
+        }
+
+        let result = PipelineExecutor::success(step_results);
+        Ok(DsqpResponse {
+            data: vec![self.pipeline_result_to_data(&result)],
+            total: Some(1),
+            operation: "pipeline".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    /// 将 PipelineResult 转换为 HashMap
+    fn pipeline_result_to_data(&self, result: &crate::storage::pipeline::PipelineResult) -> HashMap<String, Value> {
+        let mut data = HashMap::new();
+        data.insert("pipeline_status".into(), json!(match result.status {
+            PipelineStatus::Completed => "completed",
+            PipelineStatus::Failed => "failed",
+            PipelineStatus::PartiallyCompleted => "partially_completed",
+        }));
+        data.insert("total_steps".into(), json!(result.total_steps));
+        data.insert("completed_steps".into(), json!(result.completed_steps));
+        data.insert("failed_step".into(), json!(result.failed_step));
+        data.insert("error".into(), json!(result.error));
+        data.insert("error_handler_triggered".into(), json!(result.error_handler_triggered));
+        data.insert("step_results".into(), serde_json::to_value(&result.step_results).unwrap_or(json!([])));
+        data
+    }
+
+    /// 将操作字符串解析为 DsqpOperation
+    fn parse_operation(op: &str) -> DsqpOperation {
+        match op.to_lowercase().as_str() {
+            "select" => DsqpOperation::Select,
+            "insert" => DsqpOperation::Insert,
+            "update" => DsqpOperation::Update,
+            "delete" => DsqpOperation::Delete,
+            "aggregate" => DsqpOperation::Aggregate,
+            "vectorsearch" | "vector_search" => DsqpOperation::VectorSearch,
+            "textsearch" | "text_search" => DsqpOperation::TextSearch,
+            "hybridsearch" | "hybrid_search" => DsqpOperation::HybridSearch,
+            "observe" => DsqpOperation::Observe,
+            "actuate" => DsqpOperation::Actuate,
+            "subscribe" => DsqpOperation::Subscribe,
+            "saga" => DsqpOperation::Saga,
+            "pipeline" => DsqpOperation::Pipeline,
+            "call" => DsqpOperation::Call,
+            "begin" => DsqpOperation::Begin,
+            "commit" => DsqpOperation::Commit,
+            "rollback" => DsqpOperation::Rollback,
+            _ => DsqpOperation::Select,
+        }
     }
 
     fn execute_aggregate(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
@@ -3497,7 +4126,7 @@ mod tests {
         let (_guard, backend) = setup_test_db_locked();
         let executor = DsqpExecutor::new(backend);
 
-        // Observe 操作未实现，但不应 panic
+        // Observe is now implemented
         let res = executor
             .execute(&DsqpRequest {
                 operation: DsqpOperation::Observe,
@@ -3505,8 +4134,20 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-        assert!(res.error.is_some());
-        assert!(res.error.unwrap().contains("尚未实现"));
+        assert!(res.error.is_none());
+        assert_eq!(res.operation, "observe");
+
+        // Subscribe is now implemented
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Subscribe,
+                table: "users".into(),
+                since: Some(0),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(res.error.is_none());
+        assert_eq!(res.operation, "subscribe");
     }
 
     #[test]

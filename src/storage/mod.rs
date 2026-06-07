@@ -6,6 +6,9 @@ pub mod pks_backend;
 pub mod field_index;
 pub mod gc_worker;
 pub mod observe;
+pub mod observer;
+pub mod saga;
+pub mod pipeline;
 pub mod planner;
 pub mod region;
 pub mod secondary_index;
@@ -13,6 +16,8 @@ pub mod sm4_encrypt;
 pub mod storage_strategy;
 pub mod value_compress;
 pub mod vector;
+pub mod bm25;
+pub mod tokenizer;
 
 pub use bitcask_backend::BitcaskBackend;
 pub use bloom::{BloomFilter, FieldBloomFilters};

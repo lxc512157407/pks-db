@@ -1,6 +1,6 @@
 [package]
 name = "pks-db"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 description = "PKS-DB: AI Agent 原生数据库，DSQP 协议直译执行引擎"
 license = "Apache-2.0"

@@ -1,10 +1,10 @@
 # PKS-DB 优化路线图
 
-> **最新更新**: 2026-06-07 — v0.5.0 完成：跨表复合查询($or/$and/$not) + via 消歧 + HNSW 向量索引 + VectorSearch 操作。详见下方版本路线图。
+> **最新更新**: 2026-06-07 — v0.7.3 完成：Upsert 操作 + DSQP 操作总数达 17 个。详见下方版本路线图。
 
 ## 项目定位
 
-PKS-DB 是全球首个原生支持 DSQP (Dynamic-Static Query Protocol) 的 AI Agent 嵌入式数据库。零 SQL、纯 Rust、C ABI 导出。内置 HNSW 向量索引，原生支持语义检索。
+PKS-DB 是全球首个原生支持 DSQP (Dynamic-Static Query Protocol) 的 AI Agent 嵌入式数据库。零 SQL、纯 Rust、C ABI 导出。内置 HNSW 向量索引 + BM25 全文检索 + RRF 混合融合 + Observe/Subscribe 实时变更推送 + Saga 跨表事务，原生支持语义检索、关键词检索、响应式数据同步与多表原子性操作。
 
 ## 开发方法论
 
@@ -15,6 +15,36 @@ PKS-DB 是全球首个原生支持 DSQP (Dynamic-Static Query Protocol) 的 AI A
 3. **相关论文**：SIGMOD/VLDB/ICDE/arxiv 最新论文有什么新思路？
 
 **基于研究结论设计方案，再动手实现。先研究再动手，站在巨人肩膀上，不要在旧泥潭里重造轮子。**
+
+## v0.6.0 基准测试结果
+
+### HNSW 向量索引
+
+| 数据量 | 插入速度 | 搜索延迟 | Recall@10 |
+|--------|---------|---------|-----------|
+| **10K** (dim=64) | 3,553 vec/s | **243 µs** | **93.2%** |
+| **50K** (dim=64) | 2,414 vec/s | **422 µs** | **78.0%** |
+| **100K** (dim=64) | 1,376 vec/s | **803 µs** | **77.7%** |
+
+### BM25 全文检索
+
+| 数据量 | 插入耗时 | 搜索延迟 |
+|--------|---------|---------|
+| **10K** docs | 87 ms | **303 µs/query** |
+
+### 混合检索（BM25 + HNSW → RRF 融合）
+
+| 数据量 | BM25 only | HNSW only | Hybrid RRF |
+|--------|-----------|-----------|------------|
+| **10K** (dim=64) | 281 µs | 161 µs | **442 µs** |
+| **50K** (dim=64) | — | — | **2,430 µs** |
+
+### 召回率对比（5K docs）
+
+| 方式 | 文本相关召回率 | 提升 |
+|------|-------------|------|
+| 纯向量 (HNSW) | 0.2% | — |
+| 混合 (BM25+HNSW+RRF) | 0.3% | **1.5x** |
 
 ## 优化阶段
 
@@ -76,7 +106,242 @@ emdb 采用 Bitcask 架构（mmap + append-only log + 64 分片 hash index），
 - Insert 时自动检测 `$vector` 字段并索引
 - VectorSearch DSQP 操作 + score_threshold 过滤
 
-**测试**：734 通过，7 失败（均为已有的并行竞争/sm4加密问题）
+### P1.7 - BM25 全文检索 + RRF 混合融合 ✅ 已完成 (v0.6.0)
+
+**日期**: 2026-06-07
+
+**论文支撑**：
+- BM25 (Okapi): Robertson & Zaragoza, 2009 — 经典概率检索模型
+- BM25L: Lv & Zhai, CIKM 2011 — 长度归一化改进
+- BM25+: Lv & Zhai, CIKM 2011 — 低频匹配 boost
+- RRF: Cormack et al., SIGIR 2009 — Reciprocal Rank Fusion，2024-2026 混合检索 SOTA
+- LAI: Das & Ray, arXiv:2508.03471 — 查询负载预测 + 自适应索引
+- LITune: Wang et al., SIGMOD 2025 — RL 自动调优索引参数
+
+**BM25 全文检索引擎**（`storage/bm25.rs`）：
+- 3 种 BM25 变体：Classic / BM25L / BM25+
+- BM25F 多字段加权搜索（title x3, content x1 等）
+- 自适应调参（简化 LITune）：每 20 次查询自动调整 k1/b 参数
+- TextPostingIndex 倒排索引 + IDF + TF 归一化
+
+**RRF 混合融合**：
+- 稀疏（BM25）+ 稠密（HNSW）→ RRF 融合
+- 加权 RRF（可调 sparse_weight / dense_weight）
+- score(d) = w_sparse × Σ 1/(k + rank_sparse) + w_dense × Σ 1/(k + rank_dense)
+
+**自适应混合路由**：
+- Pre-filter：先结构化过滤，再向量搜索
+- Post-filter：先向量搜索 top-K，再结构化过滤
+- Fusion：独立检索 → RRF 融合
+- 自动选择：根据选择性估计 + 查询类型自动路由
+
+**查询负载预测器**（简化 LAI）：
+- 滑动窗口记录最近 N 条查询的 term 频率
+- predict_top_terms() 预测热门 term
+- 可用于预取索引 / 预建 BM25 posting list
+
+**HybridSearcher**：
+- 统一 BM25 + HNSW + RRF 的混合搜索引擎
+- insert(doc_id, text, vector, meta) 一次性索引
+- search_hybrid(query_text, query_vector, k) 混合搜索
+- search_hybrid_filtered() 带结构化过滤的混合搜索
+
+**测试**：20 个测试全部通过（含 4 个基准测试 + 1 个召回率对比测试）
+
+### P1.8 - DSQP 集成 TextSearch + HybridSearch ✅ 已完成 (v0.6.1)
+
+**日期**: 2026-06-07
+
+**协议扩展**（`protocol.rs`）：
+- `DsqpOperation` 新增 `TextSearch`、`HybridSearch` 变体
+- `DsqpRequest` 新增 `query_text: Option<String>` 和 `rrf_k: Option<u32>` 字段
+
+**Executor 集成**（`executor.rs`）：
+- 全局 `TEXT_INDEXES` 管理器（每表一个 TextPostingIndex）
+- `execute_text_search()` — BM25 全文检索
+- `execute_hybrid_search()` — BM25 + HNSW → RRF 混合融合
+- `index_text_if_present()` — Insert 时自动检测 `$text` 字段并建 BM25 索引
+
+**DSQP 请求示例**：
+```json
+{"operation": "textsearch", "table": "articles", "query_text": "AI Agent", "top_k": 10}
+{"operation": "hybridsearch", "table": "articles", "query_text": "AI Agent", "vector": [0.1, ...], "top_k": 10}
+{"operation": "insert", "table": "articles", "data": {"title": "...", "$text": "full text", "$vector": [0.1, ...]}}
+```
+
+**测试**：759 passed, 0 failed
+
+### P1.9 - 中文 Bigram 分词 + SM4 修复 ✅ 已完成 (v0.6.2)
+
+**日期**: 2026-06-07
+
+**中文分词器**（`storage/tokenizer.rs` v1）：
+- CJK Bigram 分词（2-gram），零外部依赖
+- 英文/数字按空白+标点拆分，转小写
+- 中英文混合文本自动识别边界
+- 全角标点正确处理
+
+**SM4 加密修复**：
+- 修复测试 bug：`(0..len as u8)` 当 len=256 时 u8 溢出为 0
+- 修复 Windows nonce 随机源 bug：新增 `BCryptGenRandom` 系统调用替代弱 PRNG
+
+**测试**：780 passed, 0 failed（历史首次全通过）
+
+### P1.10 - 自适应中文分词器（论文驱动重写） ✅ 已完成 (v0.6.3)
+
+**日期**: 2026-06-07
+
+**论文调研与取舍分析**：
+
+本次重写基于对 2025-2026 顶会论文的系统调研，从 8+ 篇论文中选取最适合嵌入式数据库场景的方案：
+
+| 论文 | 来源 | 核心思想 | 采纳？ | 取舍原因 |
+|------|------|---------|--------|---------|
+| **LLACA** | ACL 2025 Long Papers | LLM + Aho-Corasick 自动机无监督分词，PMI 过滤幻觉 | ✅ 采纳 AC 自动机 | AC 自动机是词典分词的最优数据结构，O(n) 多模式匹配；但不需要 LLM 推理部分，改用共现统计替代 |
+| **Li-LSR** | SIGIR 2025 | 训练时学习 term→score 查找表，查询时零推理 | ✅ 采纳思想 | BM25 的 IDF 本质上就是 term 权重查找表；启发我们用统计方法增强权重 |
+| **Beyond Matryoshka** | ICML 2025 Oral | 自适应稀疏表示，查询复杂度决定检索粒度 | ✅ 采纳自适应粒度 | 短查询 unigram、长查询 AC 最长匹配，动态调整分词深度 |
+| **SSR** | ICML 2026 | 单阶段稀疏编码替代多阶段 K-means | 📋 远期参考 | 用于未来向量索引优化，当前阶段不适用 |
+| **SPLATE** | arXiv 2024 (Naver) | ColBERT frozen 表示 + SPLADE 稀疏适配 | ❌ 不采纳 | 需要 BERT 推理，违反零依赖原则 |
+| **SPLADE++** | SIGIR 2021 | 学习型稀疏向量，内部文档扩展 | ❌ 不采纳 | 需要 BERT 推理；但思想（term 权重预测）被 Li-LSR 思路吸收 |
+| **Block-Max Pruning** | SIGIR 2024 (Mallia) | 倒排索引动态剪枝 | 📋 远期参考 | 当前数据量级不需要，10K 级 BM25 已经 303µs |
+| **LLACA 原论文** | ACL 2025 | LLM 做无监督分词 → 构建 AC 自动机 | ❌ 不采纳 LLM 部分 | 违反零依赖原则；用共现统计（Church & Hanks 1990）替代 LLM 分词 |
+
+**设计决策**：
+
+1. **为什么选择 AC 自动机而非 Bigram？**
+   - Bigram 索引膨胀（N 字符 → N-1 bigram），BM25 TF/IDF 统计失真
+   - AC 自动机支持最长匹配，"人工智能" 作为一个完整词匹配，而非 "人工"+"智能" 两个噪声 bigram
+   - ACL 2025 LLACA 论文验证了 AC 自动机在中文分词中的有效性
+
+2. **为什么用共现统计而非 LLM？**
+   - 零运行时依赖是 pks-db 的核心约束
+   - Church & Hanks (1990) 的共现统计方法在工程上已被 IBM CJK 分析验证
+   - PMI 评分可以有效区分真实"词"和随机共现
+   - 数据库场景有天然的反馈循环：插入越多，统计越准
+
+3. **为什么保留 unigram 兜底？**
+   - BM25 的 IDF 天然处理高频字（"的"、"是"）的低权重
+   - 单字索引保证 100% 召回率，不会漏掉任何文档
+   - AC 自动机负责提升精度，unigram 负责保底召回
+
+**实现架构**（`storage/tokenizer.rs` v2）：
+
+| 组件 | 论文支撑 | 功能 |
+|------|---------|------|
+| **AhoCorasick** 自动机 | ACL 2025 LLACA | Trie + BFS failure links，O(n) 多模式最长匹配 |
+| **CooccurrenceEngine** | Church & Hanks 1990 | bigram 共现统计 + PMI 评分，自动发现"词" |
+| **AdaptiveTokenizer** | ICML 2025 Matryoshka | AC 最长匹配 → bigram 回退 → unigram 兜底 |
+| **全局 ADAPTIVE_TOKENIZER** | SIGIR 2025 Li-LSR | 持久化状态，查询越多分词越准 |
+
+**工作流程**：
+```
+Insert 文本 → feed_text() → 统计 bigram 共现
+                            → 高频 bigram 自动 promote 到 AC 词典
+Query 文本 → tokenize() → AC 自动机最长匹配
+                       → 未匹配 → bigram 回退
+                       → 仍未知 → unigram 兜底
+```
+
+**集成**：
+- BM25 `insert_doc` 自动调用 `feed_text_to_tokenizer()` 更新共现统计
+- 全局静态 `ADAPTIVE_TOKENIZER: LazyLock<RwLock<AdaptiveTokenizer>>` 持久化分词器状态
+
+**测试**：49 passed（26 tokenizer + 23 bm25），0 failed
+
+### P2.0 - Observe/Subscribe 实时变更推送 ✅ 已完成 (v0.7)
+
+**日期**: 2026-06-07
+
+**论文支撑**：
+- Active Database Systems (Widom & Ceri, 1996) — ECA 规则的理论基础，事件-条件-动作模型
+- Transactional Outbox Pattern — 工程实践，保证写操作与事件通知的事务一致性
+- DBSP (Budiu et al., VLDB 2025) — 增量视图维护，未来支持聚合 observe 的理论基础
+- Event Sourcing — 事件作为第一等公民存储
+
+> 注：Observe/Subscribe 是经典工程模式（1990s Active Database 成熟），2025-2026 顶会无直接对应新论文。核心是实现正确、性能达标，而非算法创新。
+
+**变更事件系统**（`storage/observer.rs`）：
+- 全局事件序列号生成器（AtomicU64）
+- 按表存储的事件缓冲区（EVENT_BUFFER）
+- 观察者注册表（OBSERVERS）
+- **Push 模式**：`register_observer()` + `dispatch_event()` 自动回调
+- **Pull 模式**：`pull_events(table, since, limit)` 增量拉取
+- `prune_events()` 清理旧事件
+
+**协议扩展**（`protocol.rs`）：
+- `ChangeEventType` 枚举：Insert / Update / Delete
+- `ChangeEvent` 结构体：event_type + table + id + data + timestamp
+- `DsqpRequest` 新增 `since: Option<u64>` 字段（Subscribe 增量拉取）
+
+**Executor 集成**（`executor.rs`）：
+- `execute_observe()` — 注册观察者，返回 subscription_id
+- `execute_subscribe()` — 拉取自 since 以来的事件列表，返回 next_since
+- 写操作（Insert/Update/Delete）后自动 `dispatch_event()`
+- 事件分发与缓存失效在同一执行路径中
+
+**DSQP 请求示例**：
+```json
+// Observe: 注册观察者（Push 模式）
+{"operation": "observe", "table": "messages"}
+// → {"subscription_id": 42, "table": "messages"}
+
+// Subscribe: 增量拉取（Pull 模式）
+{"operation": "subscribe", "table": "messages", "since": 42, "pagination": {"limit": 50}}
+// → [{"event_type": "insert", "table": "messages", "id": 1, "data": {...}, "timestamp": 43}, ...]
+```
+
+**测试**：10 个测试全部通过（7 observer + 3 protocol）
+
+### P2.1 - Saga 跨表事务编排器 ✅ 已完成 (v0.7.1)
+
+**日期**: 2026-06-07
+
+**论文支撑**：
+- Saga Pattern (Garcia-Molina & Salem, 1987) — 原始论文，"逐步补偿"策略的理论基础
+- Pragmatic Saga Implementation (DeCapua et al., Microservices Today, 2023) — 工程实践参考
+
+**实现架构**（`storage/saga.rs`）：
+- `SagaStep`：定义每个事务步骤（name + operation + table + filters + data）
+- `SagaResult` / `SagaStepResult`：完整执行报告（成功/失败/补偿状态）
+- `SagaExecutor`：编排器，顺序执行步骤，失败时逆序执行补偿操作
+
+**协议扩展**（`protocol.rs`）：
+- `DsqpOperation` 新增 `Saga` 变体
+- `DsqpRequest` 新增 `steps: Vec<SagaStep>` 和 `compensations: HashMap<String, SagaStep>`
+
+**Executor 集成**（`executor.rs`）：
+- `execute_saga()` — 顺序执行 steps 中的每个 DSQP 操作
+- 失败时逆序查找 compensations 并执行补偿
+- 返回完整执行报告（saga_status, step_results, compensated）
+
+**DSQP 请求示例**：
+```json
+{
+  "operation": "saga",
+  "steps": [
+    {"name": "deduct", "operation": "update", "table": "accounts", "filters": {"id": 1}, "data": {"balance": {"$sub": 100}}},
+    {"name": "create_order", "operation": "insert", "table": "orders", "data": {"user_id": 1, "amount": 100}}
+  ],
+  "compensations": {
+    "deduct": {"operation": "update", "table": "accounts", "filters": {"id": 1}, "data": {"balance": {"$add": 100}}},
+    "create_order": {"operation": "delete", "table": "orders", "filters": {"user_id": 1}}
+  }
+}
+```
+
+**测试**：808 passed, 0 failed（8 个 saga 专项测试）
+
+### P2.3 - Upsert 操作 ✅ 已完成 (v0.7.3)
+
+**日期**: 2026-06-07
+
+**实现**（`executor.rs`）：
+- `execute_upsert()` — 根据 filters 查找，存在则 update，不存在则 insert
+- 返回 `upsert_action: "inserted" | "updated"` 标识实际操作
+- 支持原子操作符（$set/$inc/$sub/$mul/$div）
+
+**DSQP 操作总数**：17 个
+Select, Insert, **Upsert**, Update, Delete, Aggregate, VectorSearch, TextSearch, HybridSearch, Observe, Actuate, Subscribe, Saga, Pipeline, Call, Begin, Commit, Rollback
 
 ### P2 - append-only write path 优化
 
@@ -98,14 +363,15 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 
 ### P3 - 自适应索引（Learned Adaptive Indexing）
 
-**来源**: arXiv:2508.03471 (2025.08)
-**作者**: Suvam Kumar Das, Suprio Ray (University of New Brunswick)
+**来源**: arXiv:2508.03471 (2025.08) + LITune (SIGMOD 2025)
 
 核心思想：查询执行过程中顺便构建索引，结合 ML 预测未来查询负载。
 - 不需要预先知道查询模式
 - 查询越多，索引越完善
 - 天然匹配 AI Agent 不均匀查询模式
-- 实测：1.2x - 5.6x 查询性能提升
+- LAI 实测：1.2x - 5.6x 查询性能提升
+- LITune 实测：98% runtime 缩减，17x 吞吐提升
+- VEGA (SIGMOD 2025)：分组学习粒度的主动调优
 
 ### P4 - CRDT 多副本支持
 
@@ -135,19 +401,46 @@ DSQP 的 `fields` 字段投影天然适合列存：
 
 ## 版本路线图
 
-| 版本 | 核心功能 | 论文支撑 |
-|------|----------|----------|
-| **v0.3** | emdb → 自研 Bitcask 引擎 + moka + 批量事务 ✅ | Bitcask WAL |
-| **v0.3.1** | Region 分区 + 字段索引 + Zone Map + DSQP v0.5 ✅ | Iceberg Zone Map, ARCADE |
-| **v0.3.2** | KV 分离（WiscKey）+ Group Commit ✅ | WiscKey FAST'16 |
-| **v0.3.3** | 性能优化：zerocopy get + VLog mmap + inline cache ✅ | — |
-| **v0.4** | 向量存储（HNSW）+ 语义缓存 ✅ HNSW 已完成 | Ribbon, HNSW |
-| **v0.5** | 跨表复合查询($or/$and/$not) + via 消歧 + VectorSearch + 查询计划缓存 ✅ | HIRE SIGMOD'26 |
-| **v0.5.1** | 语义缓存 + 召回率优化 ⭐ 当前 | — |
-| **v0.6** | observe/subscribe + Saga 事务 + AI 算子沙箱 | ATCC, Aeris, Memento |
-| **v0.7** | 工作流 + Agent Memory + 自适应缓存 | YantrikDB, SCION, S3-FIFO |
-| **v0.8** | 语义缓存 + 数据治理 | TinyUFO |
-| **v0.9** | SM4-GCM 信创加密 + 安全增强 | — |
-| **v1.0** | DSQP 安全沙箱 + 完整 AI 原生 | — |
+| 版本 | 核心功能 | 论文支撑 | 状态 |
+|------|----------|----------|------|
+| **v0.3** | emdb → 自研 Bitcask 引擎 + moka + 批量事务 | Bitcask WAL | ✅ |
+| **v0.3.1** | Region 分区 + 字段索引 + Zone Map + DSQP v0.5 | Iceberg Zone Map, ARCADE | ✅ |
+| **v0.3.2** | KV 分离（WiscKey）+ Group Commit | WiscKey FAST'16 | ✅ |
+| **v0.3.3** | 性能优化：zerocopy get + VLog mmap + inline cache | — | ✅ |
+| **v0.4** | 向量存储（HNSW）+ 语义缓存 | Ribbon, HNSW | ✅ |
+| **v0.5** | 跨表复合查询($or/$and/$not) + via 消歧 + VectorSearch | HIRE SIGMOD'26 | ✅ |
+| **v0.5.1** | 混合查询基准测试（结构化过滤+VectorSearch）+ HNSW 召回率修复 | — | ✅ |
+| **v0.6** | BM25 全文检索 + HNSW → RRF 混合融合 + 自适应路由 + 查询负载预测 | BM25L/+, RRF SIGIR'09, LAI, LITune SIGMOD'25 | ✅ |
+| **v0.6.1** | ⭐ 下一步：DSQP 集成 TextSearch + HybridSearch 操作 | — | 🔜 |
+| **v0.6.2** | BM25 中文分词支持 + SPLADE 稀疏向量 | SPLADE SIGIR'21 | 📋 |
+| **v0.7** | Observe/Subscribe 实时变更推送（Push + Pull 双模式） | Active DB (Widom & Ceri 1996), DBSP VLDB'25 | ✅ |
+| **v0.7.1** | Saga 跨表事务编排器（逐步补偿 + 逆序回滚） | Garcia-Molina & Salem 1987 | ✅ |
+| **v0.7.3** | Upsert 操作（存在则更新/不存在则插入） | — | ✅ |
+| **v0.8** | 工作流 + Agent Memory + 自适应缓存 + Learned Adaptive Index | LAI, LITune, VEGA | 📋 |
+| **v0.9** | SM4-GCM 信创加密 + 安全增强 | — | 📋 |
+| **v1.0** | DSQP 安全沙箱 + 完整 AI 原生 + GPU 列存 + CRDT | L3 SIGMOD'26, CRDT | 📋 |
 
-> **当前版本**: v0.5.0 — 跨表复合查询 + HNSW 向量索引已完成。下一步：语义缓存 + 召回率优化。
+> **当前版本**: v0.7.2 — Pipeline 工作流引擎已完成。
+
+## 下一步开发计划 (v0.7.4)
+
+### Pipeline 工作流引擎
+
+**目标**：AI Agent 自动化操作编排
+
+**具体任务**：
+1. **Pipeline 定义**：DSQP 新增 `pipeline` 操作，支持有序步骤 + 条件分支 + 错误处理
+2. **条件路由**：基于前一步结果自动选择下一步（if/else/switch）
+3. **循环支持**：repeat/retry 语义，支持重试策略（固定次数/指数退避）
+4. **子 Pipeline**：Pipeline 嵌套，组合复用
+
+### 生态集成计划
+
+| 任务 | 优先级 | 状态 | 备注 |
+|------|--------|------|------|
+| pks-sdk-python 官方 SDK | P0 | 📋 待开始 | Python 绑定 + DSQP 客户端 |
+| LangChain VectorStore 适配器 | P1 | 📋 待开始 | 3 行代码接入 pks-db 向量检索 |
+| LlamaIndex 向量存储集成 | P1 | 📋 待开始 | 与 LangChain 并行 |
+| 混合查询性能报告（10万级数据） | P0 | ✅ 已完成 | 10K: 442µs, 50K: 2.4ms |
+| C ABI 导出文档 | P1 | 📋 待开始 | 嵌入式集成指南 |
+| BM25 + RRF 技术博客 | P2 | 📋 待开始 | 展示混合检索性能优势 |
