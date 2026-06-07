@@ -584,12 +584,15 @@ impl DsqpExecutor {
     fn detect_join_tables(req: &DsqpRequest) -> Vec<String> {
         let mut tables = std::collections::HashSet::new();
         for key in req.filters.keys() {
-            if key != &req.table && !key.starts_with('$') {
+            if key != &req.table
+                && !key.starts_with('$')
+                && crate::entity::get_entity(key).is_some()
+            {
                 tables.insert(key.clone());
             }
         }
         for key in req.fields.keys() {
-            if key != &req.table {
+            if key != &req.table && crate::entity::get_entity(key).is_some() {
                 tables.insert(key.clone());
             }
         }
@@ -869,6 +872,8 @@ impl DsqpExecutor {
             DsqpOperation::Remember => self.execute_remember(req)?,
             DsqpOperation::Recall => self.execute_recall(req)?,
             DsqpOperation::Saga => self.execute_saga(req)?,
+            DsqpOperation::Upsert => self.execute_upsert(req)?,
+            DsqpOperation::Pipeline => self.execute_pipeline(req)?,
             DsqpOperation::Begin => self.execute_begin(req)?,
             DsqpOperation::Commit => self.execute_commit(req)?,
             DsqpOperation::Rollback => self.execute_rollback(req)?,
@@ -1341,6 +1346,17 @@ impl DsqpExecutor {
 
     fn execute_delete(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let stf = Self::extract_table_filters(&req.filters, &req.table);
+        // Safety: if user provided filters but we couldn't parse any, refuse to delete all
+        if !req.filters.is_empty() && stf.is_empty() {
+            return Ok(DsqpResponse {
+                data: vec![],
+                total: Some(0),
+                operation: "delete".into(),
+                table: req.table.clone(),
+                error: Some("filters provided but no matching conditions parsed".into()),
+                error_code: None,
+            });
+        }
         let rows = if stf.is_empty() {
             self.storage.scan(&req.table)?
         } else {
@@ -1472,7 +1488,8 @@ impl DsqpExecutor {
     /// 如果 data 中包含 "$text" 字段（String），自动存入 BM25 倒排索引
     fn index_text_if_present(table: &str, key: i64, data: &HashMap<String, Value>) {
         // Check common text field names: $text, content, text, body, description
-        let text_val = data.get("$text")
+        let text_val = data
+            .get("$text")
             .or_else(|| data.get("content"))
             .or_else(|| data.get("text"))
             .or_else(|| data.get("body"))
