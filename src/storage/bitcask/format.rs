@@ -40,6 +40,11 @@ pub const TAG_VLOG_INSERT: u8 = 0x03;
 /// bit 7 = 加密标志
 pub const TAG_ENCRYPTED_BIT: u8 = 0x80;
 
+/// Value 格式标记：bincode 序列化（存于 value 第 1 字节）
+pub const FORMAT_BINCODE: u8 = 0x01;
+/// Value 格式标记：V2 紧凑格式（无字段名 + bitmap，存于 value 第 1 字节）
+pub const FORMAT_V2: u8 = 0x02;
+
 /// payload 起始偏移（帧头之后）
 pub const PAYLOAD_OFFSET: u64 = FRAME_HEADER_SIZE as u64;
 
@@ -452,5 +457,578 @@ mod tests {
         // 相比 emdb 的 Insert 最小 21 字节，我们最小 17 字节
         let payload = encode_insert_payload(0, b"", b"", 0, false);
         assert_eq!(payload.len(), 17); // 1+2+2+0+4+0+8 = 17
+    }
+
+    // ── 新增测试 ──────────────────────────────────────────────────────
+
+    #[test]
+    fn test_encrypted_insert_roundtrip() {
+        let payload = encode_insert_payload(7, b"secret_key", b"secret_val", 99999, true);
+        // 验证 TAG_ENCRYPTED_BIT 被设置
+        assert_ne!(payload[0] & TAG_ENCRYPTED_BIT, 0);
+        assert_eq!(payload[0], TAG_INSERT | TAG_ENCRYPTED_BIT);
+
+        let record = decode_record(&payload).unwrap();
+        match record {
+            Record::Insert {
+                ns_id,
+                key,
+                value,
+                expires_at,
+                encrypted,
+            } => {
+                assert_eq!(ns_id, 7);
+                assert_eq!(key, b"secret_key");
+                assert_eq!(value, b"secret_val");
+                assert_eq!(expires_at, 99999);
+                assert!(encrypted);
+            }
+            _ => panic!("expected encrypted Insert"),
+        }
+    }
+
+    #[test]
+    fn test_vlog_insert_roundtrip() {
+        let payload = encode_vlog_insert_payload(10, b"big_key", 42, 1024, 65536, 50000);
+        let record = decode_record(&payload).unwrap();
+        match record {
+            Record::VLogInsert {
+                ns_id,
+                key,
+                vlog_segment,
+                vlog_offset,
+                vlog_value_len,
+                expires_at,
+            } => {
+                assert_eq!(ns_id, 10);
+                assert_eq!(key, b"big_key");
+                assert_eq!(vlog_segment, 42);
+                assert_eq!(vlog_offset, 1024);
+                assert_eq!(vlog_value_len, 65536);
+                assert_eq!(expires_at, 50000);
+            }
+            _ => panic!("expected VLogInsert"),
+        }
+    }
+
+    #[test]
+    fn test_empty_payload_decode_returns_error() {
+        let result = decode_record(&[]);
+        assert!(result.is_err());
+        let err = result.unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("empty payload"));
+    }
+
+    #[test]
+    fn test_unknown_tag_returns_error() {
+        let payload = vec![0xFE]; // 未知 tag (0xFE 不是 Insert/Remove/Namespace/VLogInsert)
+        let result = decode_record(&payload);
+        assert!(result.is_err());
+        let err = result.unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("unknown tag"));
+    }
+
+    #[test]
+    fn test_multiple_frames_roundtrip() {
+        let mut buf = Vec::new();
+        let payload1 = encode_insert_payload(1, b"k1", b"v1", 100, false);
+        let payload2 = encode_remove_payload(2, b"k2");
+        let payload3 = encode_namespace_payload(3, b"ns3", &[]);
+        encode_frame(&mut buf, &payload1);
+        encode_frame(&mut buf, &payload2);
+        encode_frame(&mut buf, &payload3);
+
+        let mut offset = 0u64;
+        let mut cursor = std::io::Cursor::new(&buf);
+
+        // 读取第 1 帧
+        let (dec1, off1) = read_frame(&mut cursor, &mut offset).unwrap().unwrap();
+        assert_eq!(off1, FRAME_HEADER_SIZE as u64);
+        assert_eq!(dec1, payload1);
+
+        // 读取第 2 帧
+        let expected_off2 =
+            (FRAME_HEADER_SIZE + payload1.len() + FRAME_CRC_SIZE + FRAME_HEADER_SIZE) as u64;
+        let (dec2, off2) = read_frame(&mut cursor, &mut offset).unwrap().unwrap();
+        assert_eq!(off2, expected_off2);
+        assert_eq!(dec2, payload2);
+
+        // 读取第 3 帧
+        let expected_off3 = expected_off2 + payload2.len() as u64 + FRAME_CRC_SIZE as u64
+            + FRAME_HEADER_SIZE as u64;
+        let (dec3, off3) = read_frame(&mut cursor, &mut offset).unwrap().unwrap();
+        assert_eq!(off3, expected_off3);
+        assert_eq!(dec3, payload3);
+
+        // 再读应返回 None
+        assert!(read_frame(&mut cursor, &mut offset).unwrap().is_none());
+    }
+
+    #[test]
+    fn test_crc_corruption_detected() {
+        let payload = encode_insert_payload(1, b"key", b"val", 0, false);
+        let mut buf = Vec::new();
+        encode_frame(&mut buf, &payload);
+
+        // 篡改 payload 区域的 1 个字节
+        let payload_start = FRAME_HEADER_SIZE;
+        buf[payload_start] ^= 0xFF;
+
+        let mut offset = 0u64;
+        let mut cursor = std::io::Cursor::new(&buf);
+        let result = read_frame(&mut cursor, &mut offset);
+        assert!(result.is_err());
+        let err = result.unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("crc mismatch"));
+    }
+
+    #[test]
+    fn test_truncated_frame_returns_eof() {
+        // 只写帧头，不含 payload 和 CRC
+        let payload = encode_insert_payload(1, b"key", b"val", 0, false);
+        let mut buf = Vec::new();
+        encode_frame(&mut buf, &payload);
+        // 截断：只保留帧头 + 部分 payload
+        buf.truncate(FRAME_HEADER_SIZE + 2);
+
+        let mut offset = 0u64;
+        let mut cursor = std::io::Cursor::new(&buf);
+        let result = read_frame(&mut cursor, &mut offset);
+        assert!(result.is_err());
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn test_large_key_value_roundtrip() {
+        // key_len 使用 u16 存储，最大 65535 字节
+        let key = vec![0xABu8; u16::MAX as usize]; // 65535 bytes
+        let value = vec![0xCDu8; 64 * 1024]; // 64KB value
+        let payload = encode_insert_payload(99, &key, &value, 123456, false);
+        let record = decode_record(&payload).unwrap();
+        match record {
+            Record::Insert {
+                ns_id,
+                key: k,
+                value: v,
+                expires_at,
+                encrypted,
+            } => {
+                assert_eq!(ns_id, 99);
+                assert_eq!(k.len(), u16::MAX as usize);
+                assert!(k.iter().all(|&b| b == 0xAB));
+                assert_eq!(v.len(), 64 * 1024);
+                assert!(v.iter().all(|&b| b == 0xCD));
+                assert_eq!(expires_at, 123456);
+                assert!(!encrypted);
+            }
+            _ => panic!("expected Insert"),
+        }
+
+        // 验证大 payload 也能正确帧封装
+        let mut buf = Vec::new();
+        encode_frame(&mut buf, &payload);
+        let mut offset = 0u64;
+        let mut cursor = std::io::Cursor::new(&buf);
+        let (dec, _) = read_frame(&mut cursor, &mut offset).unwrap().unwrap();
+        assert_eq!(dec, payload);
+    }
+
+    #[test]
+    fn test_namespace_with_empty_name() {
+        let payload = encode_namespace_payload(0, b"", &[]);
+        let record = decode_record(&payload).unwrap();
+        match record {
+            Record::Namespace {
+                ns_id,
+                name,
+                indexed_fields,
+            } => {
+                assert_eq!(ns_id, 0);
+                assert_eq!(name, b"");
+                assert!(indexed_fields.is_empty());
+            }
+            _ => panic!("expected Namespace"),
+        }
+    }
+
+    #[test]
+    fn test_vlog_insert_max_values() {
+        let payload =
+            encode_vlog_insert_payload(u16::MAX, b"max", u16::MAX, u32::MAX, u32::MAX, 0);
+        let record = decode_record(&payload).unwrap();
+        match record {
+            Record::VLogInsert {
+                ns_id,
+                key,
+                vlog_segment,
+                vlog_offset,
+                vlog_value_len,
+                expires_at,
+            } => {
+                assert_eq!(ns_id, u16::MAX);
+                assert_eq!(key, b"max");
+                assert_eq!(vlog_segment, u16::MAX);
+                assert_eq!(vlog_offset, u32::MAX);
+                assert_eq!(vlog_value_len, u32::MAX);
+                assert_eq!(expires_at, 0);
+            }
+            _ => panic!("expected VLogInsert"),
+        }
+    }
+
+    #[test]
+    fn test_insert_max_expires_at() {
+        let payload = encode_insert_payload(0, b"k", b"v", u64::MAX, false);
+        let record = decode_record(&payload).unwrap();
+        match record {
+            Record::Insert { expires_at, .. } => {
+                assert_eq!(expires_at, u64::MAX);
+            }
+            _ => panic!("expected Insert"),
+        }
+    }
+
+    #[test]
+    fn test_frame_offset_tracking() {
+        let mut buf = Vec::new();
+        let p1 = encode_insert_payload(1, b"a", b"b", 0, false);
+        let p2 = encode_remove_payload(2, b"c");
+        encode_frame(&mut buf, &p1);
+        encode_frame(&mut buf, &p2);
+
+        let mut file_offset = 0u64;
+        let mut cursor = std::io::Cursor::new(&buf);
+
+        // 第 1 帧
+        let (_, payload_off1) = read_frame(&mut cursor, &mut file_offset).unwrap().unwrap();
+        let frame1_size = FRAME_HEADER_SIZE + p1.len() + FRAME_CRC_SIZE;
+        assert_eq!(payload_off1, FRAME_HEADER_SIZE as u64);
+        assert_eq!(file_offset, frame1_size as u64);
+
+        // 第 2 帧
+        let (_, payload_off2) = read_frame(&mut cursor, &mut file_offset).unwrap().unwrap();
+        let frame2_size = FRAME_HEADER_SIZE + p2.len() + FRAME_CRC_SIZE;
+        assert_eq!(payload_off2, frame1_size as u64 + FRAME_HEADER_SIZE as u64);
+        assert_eq!(file_offset, (frame1_size + frame2_size) as u64);
+    }
+
+    // ── 新增扩展测试 ────────────────────────────────────────────────────
+
+    #[test]
+    fn test_insert_empty_value_roundtrip() {
+        let payload = encode_insert_payload(1, b"key", b"", 100, false);
+        let record = decode_record(&payload).unwrap();
+        match record {
+            Record::Insert { ns_id, key, value, expires_at, encrypted } => {
+                assert_eq!(ns_id, 1);
+                assert_eq!(key, b"key");
+                assert_eq!(value, b"");
+                assert_eq!(expires_at, 100);
+                assert!(!encrypted);
+            }
+            _ => panic!("expected Insert"),
+        }
+    }
+
+    #[test]
+    fn test_insert_empty_key_roundtrip() {
+        let payload = encode_insert_payload(0, b"", b"some_value", 0, false);
+        let record = decode_record(&payload).unwrap();
+        match record {
+            Record::Insert { ns_id, key, value, .. } => {
+                assert_eq!(ns_id, 0);
+                assert_eq!(key, b"");
+                assert_eq!(value, b"some_value");
+            }
+            _ => panic!("expected Insert"),
+        }
+    }
+
+    #[test]
+    fn test_insert_special_chars_in_key_and_value() {
+        // 包含换行、制表符、null 字节、引号等特殊字符
+        let key = b"key\nwith\ttabs\0and\"quotes";
+        let value = b"value\x01\x02\x03\xff\xfe";
+        let payload = encode_insert_payload(10, key, value, 999, false);
+        let record = decode_record(&payload).unwrap();
+        match record {
+            Record::Insert { ns_id, key: k, value: v, expires_at, .. } => {
+                assert_eq!(ns_id, 10);
+                assert_eq!(k, key);
+                assert_eq!(v, value);
+                assert_eq!(expires_at, 999);
+            }
+            _ => panic!("expected Insert"),
+        }
+    }
+
+    #[test]
+    fn test_insert_unicode_key_value_roundtrip() {
+        // 中文 + emoji + 日文 + 韩文 + 阿拉伯文
+        let key = "键名🔑".as_bytes();
+        let value = "值：こんにちは🌍مرحبا한글".as_bytes();
+        let payload = encode_insert_payload(42, key, value, 0, false);
+        let record = decode_record(&payload).unwrap();
+        match record {
+            Record::Insert { ns_id, key: k, value: v, .. } => {
+                assert_eq!(ns_id, 42);
+                assert_eq!(k, key);
+                assert_eq!(v, value);
+            }
+            _ => panic!("expected Insert"),
+        }
+    }
+
+    #[test]
+    fn test_insert_binary_data_roundtrip() {
+        // 全范围二进制数据 0x00..=0xFF
+        let binary_value: Vec<u8> = (0u8..=255).collect();
+        let payload = encode_insert_payload(5, b"bin_key", &binary_value, 42, false);
+        let record = decode_record(&payload).unwrap();
+        match record {
+            Record::Insert { key, value, .. } => {
+                assert_eq!(key, b"bin_key");
+                assert_eq!(value.len(), 256);
+                assert_eq!(value, binary_value.as_slice());
+            }
+            _ => panic!("expected Insert"),
+        }
+    }
+
+    #[test]
+    fn test_insert_max_u16_key_length_boundary() {
+        // key_len 恰好为 u16::MAX
+        let key = vec![0xAAu8; u16::MAX as usize];
+        let value = b"v";
+        let payload = encode_insert_payload(1, &key, value, 0, false);
+        let record = decode_record(&payload).unwrap();
+        match record {
+            Record::Insert { key: k, value: v, .. } => {
+                assert_eq!(k.len(), u16::MAX as usize);
+                assert!(k.iter().all(|&b| b == 0xAA));
+                assert_eq!(v, b"v");
+            }
+            _ => panic!("expected Insert"),
+        }
+    }
+
+    #[test]
+    fn test_remove_with_special_chars_key() {
+        let key = b"path/to/file\0.json\x0a";
+        let payload = encode_remove_payload(255, key);
+        let record = decode_record(&payload).unwrap();
+        match record {
+            Record::Remove { ns_id, key: k } => {
+                assert_eq!(ns_id, 255);
+                assert_eq!(k, key);
+            }
+            _ => panic!("expected Remove"),
+        }
+    }
+
+    #[test]
+    fn test_namespace_many_indexed_fields_roundtrip() {
+        // 大量索引字段
+        let fields: Vec<String> = (0..50).map(|i| format!("field_{:04}", i)).collect();
+        let payload = encode_namespace_payload(200, b"large_ns", &fields);
+        let record = decode_record(&payload).unwrap();
+        match record {
+            Record::Namespace { ns_id, name, indexed_fields } => {
+                assert_eq!(ns_id, 200);
+                assert_eq!(name, b"large_ns");
+                assert_eq!(indexed_fields.len(), 50);
+                assert_eq!(indexed_fields[0], "field_0000");
+                assert_eq!(indexed_fields[49], "field_0049");
+            }
+            _ => panic!("expected Namespace"),
+        }
+    }
+
+    #[test]
+    fn test_namespace_unicode_name_roundtrip() {
+        let name = "用户集合".as_bytes();
+        let fields = vec!["邮箱".to_string(), "手机号".to_string()];
+        let payload = encode_namespace_payload(10, name, &fields);
+        let record = decode_record(&payload).unwrap();
+        match record {
+            Record::Namespace { ns_id, name: n, indexed_fields } => {
+                assert_eq!(ns_id, 10);
+                assert_eq!(n, name);
+                assert_eq!(indexed_fields, vec!["邮箱", "手机号"]);
+            }
+            _ => panic!("expected Namespace"),
+        }
+    }
+
+    #[test]
+    fn test_roundtrip_stress_many_records() {
+        // 序列化/反序列化往返压力测试：1000 条混合记录
+        let mut buf = Vec::new();
+        for i in 0u16..1000 {
+            let key = format!("stress_key_{}", i);
+            let value = format!("value_{}", i);
+            let payload = encode_insert_payload(i, key.as_bytes(), value.as_bytes(), i as u64, i % 2 == 0);
+            encode_frame(&mut buf, &payload);
+        }
+
+        let mut offset = 0u64;
+        let mut cursor = std::io::Cursor::new(&buf);
+        for i in 0u16..1000 {
+            let (dec_payload, _) = read_frame(&mut cursor, &mut offset).unwrap().unwrap();
+            let record = decode_record(&dec_payload).unwrap();
+            match record {
+                Record::Insert { ns_id, key, value, expires_at, encrypted } => {
+                    assert_eq!(ns_id, i);
+                    assert_eq!(key, format!("stress_key_{}", i).as_bytes());
+                    assert_eq!(value, format!("value_{}", i).as_bytes());
+                    assert_eq!(expires_at, i as u64);
+                    assert_eq!(encrypted, i % 2 == 0);
+                }
+                _ => panic!("expected Insert at index {}", i),
+            }
+        }
+        // 确认读完
+        assert!(read_frame(&mut cursor, &mut offset).unwrap().is_none());
+    }
+
+    #[test]
+    fn test_mixed_record_types_frame_roundtrip() {
+        // 4 种记录类型混合帧往返
+        let mut buf = Vec::new();
+
+        let p_insert = encode_insert_payload(1, b"k1", b"v1", 10, false);
+        let p_remove = encode_remove_payload(2, b"k2");
+        let p_ns = encode_namespace_payload(3, b"ns3", &["idx".to_string()]);
+        let p_vlog = encode_vlog_insert_payload(4, b"k4", 1, 100, 200, 300);
+
+        encode_frame(&mut buf, &p_insert);
+        encode_frame(&mut buf, &p_remove);
+        encode_frame(&mut buf, &p_ns);
+        encode_frame(&mut buf, &p_vlog);
+
+        let mut offset = 0u64;
+        let mut cursor = std::io::Cursor::new(&buf);
+
+        // Insert
+        let (dec, _) = read_frame(&mut cursor, &mut offset).unwrap().unwrap();
+        assert!(matches!(decode_record(&dec).unwrap(), Record::Insert { ns_id: 1, .. }));
+
+        // Remove
+        let (dec, _) = read_frame(&mut cursor, &mut offset).unwrap().unwrap();
+        assert!(matches!(decode_record(&dec).unwrap(), Record::Remove { ns_id: 2, .. }));
+
+        // Namespace
+        let (dec, _) = read_frame(&mut cursor, &mut offset).unwrap().unwrap();
+        assert!(matches!(decode_record(&dec).unwrap(), Record::Namespace { ns_id: 3, .. }));
+
+        // VLogInsert
+        let (dec, _) = read_frame(&mut cursor, &mut offset).unwrap().unwrap();
+        assert!(matches!(decode_record(&dec).unwrap(), Record::VLogInsert { ns_id: 4, .. }));
+
+        assert!(read_frame(&mut cursor, &mut offset).unwrap().is_none());
+    }
+
+    #[test]
+    fn test_frame_with_zero_length_payload() {
+        // 空 payload 帧（合法帧，但 decode_record 会报错）
+        let mut buf = Vec::new();
+        encode_frame(&mut buf, &[]);
+
+        let mut offset = 0u64;
+        let mut cursor = std::io::Cursor::new(&buf);
+        let (dec, _) = read_frame(&mut cursor, &mut offset).unwrap().unwrap();
+        assert!(dec.is_empty());
+
+        // decode_record 应返回错误
+        let result = decode_record(&dec);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("empty payload"));
+    }
+
+    #[test]
+    fn test_vlog_insert_special_chars_key() {
+        let key = b"segment/001\x00\x01\xff";
+        let payload = encode_vlog_insert_payload(0, key, 0, 0, 0, u64::MAX);
+        let record = decode_record(&payload).unwrap();
+        match record {
+            Record::VLogInsert { ns_id, key: k, vlog_segment, vlog_offset, vlog_value_len, expires_at } => {
+                assert_eq!(ns_id, 0);
+                assert_eq!(k, key);
+                assert_eq!(vlog_segment, 0);
+                assert_eq!(vlog_offset, 0);
+                assert_eq!(vlog_value_len, 0);
+                assert_eq!(expires_at, u64::MAX);
+            }
+            _ => panic!("expected VLogInsert"),
+        }
+    }
+
+    #[test]
+    fn test_truncated_payload_in_record_decode() {
+        // payload 只有 tag + ns_id，缺少 key_len 等后续字段
+        let mut truncated = vec![TAG_INSERT];
+        truncated.extend_from_slice(&1u16.to_le_bytes());
+        // 缺少 key_len
+        let result = decode_record(&truncated);
+        assert!(result.is_err());
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn test_truncated_namespace_in_indexed_fields() {
+        // Namespace payload 有 meta_len 但 meta 数据被截断
+        let mut payload = Vec::new();
+        payload.push(TAG_NAMESPACE);
+        payload.extend_from_slice(&1u16.to_le_bytes()); // ns_id
+        payload.extend_from_slice(&0u16.to_le_bytes()); // name_len = 0
+        // index_meta_len 声明 10 字节但实际只给 3 字节
+        payload.extend_from_slice(&10u16.to_le_bytes());
+        payload.extend_from_slice(&[0x01, 0x02, 0x03]);
+
+        let record = decode_record(&payload).unwrap();
+        // meta 解析失败时应返回空 indexed_fields
+        match record {
+            Record::Namespace { indexed_fields, .. } => {
+                assert!(indexed_fields.is_empty());
+            }
+            _ => panic!("expected Namespace"),
+        }
+    }
+
+    #[test]
+    fn test_encrypted_flag_preserved_across_types() {
+        // 加密标志仅对 Insert 类型有效，验证位解析正确
+        let payload = encode_insert_payload(1, b"k", b"v", 0, true);
+        assert_eq!(payload[0], TAG_INSERT | TAG_ENCRYPTED_BIT);
+
+        let record = decode_record(&payload).unwrap();
+        match record {
+            Record::Insert { encrypted, .. } => assert!(encrypted),
+            _ => panic!("expected Insert"),
+        }
+
+        // 非加密
+        let payload2 = encode_insert_payload(1, b"k", b"v", 0, false);
+        assert_eq!(payload2[0], TAG_INSERT);
+        assert_eq!(payload2[0] & TAG_ENCRYPTED_BIT, 0);
+    }
+
+    #[test]
+    fn test_frame_header_and_crc_constants() {
+        assert_eq!(FRAME_HEADER_SIZE, 8);
+        assert_eq!(FRAME_CRC_SIZE, 4);
+        assert_eq!(FRAME_OVERHEAD, 12);
+        assert_eq!(PAYLOAD_OFFSET, 8);
+        assert_eq!(MAGIC, 0x504B5301);
+        assert_eq!(TAG_INSERT, 0x00);
+        assert_eq!(TAG_REMOVE, 0x01);
+        assert_eq!(TAG_NAMESPACE, 0x02);
+        assert_eq!(TAG_VLOG_INSERT, 0x03);
+        assert_eq!(TAG_ENCRYPTED_BIT, 0x80);
+        assert_eq!(FORMAT_BINCODE, 0x01);
+        assert_eq!(FORMAT_V2, 0x02);
     }
 }

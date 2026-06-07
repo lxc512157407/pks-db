@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/language-Rust-orange" alt="Rust">
   <img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License">
   <img src="https://img.shields.io/badge/protocol-DSQP%20v1-green" alt="DSQP">
-  <img src="https://img.shields.io/badge/storage-emdb%20Bitcask-purple" alt="emdb">
+  <img src="https://img.shields.io/badge/storage-Bitcask%20(自研)-purple" alt="Bitcask">
   <img src="https://img.shields.io/badge/cache-moka%20TinyLFU-yellow" alt="moka">
 </p>
 
@@ -50,7 +50,7 @@ PKS-DB:    DSQP JSON → 校验 → Bitcask直操作 → 返回
 | **零 SQL** | DSQP 协议直译执行，没有 SQL 注入风险 |
 | **纯 Rust** | 编译期内存安全，无 C/C++ 依赖链 |
 | **嵌入式** | 无需独立服务进程，进程内调用 |
-| **emdb Bitcask** | mmap + hash index，读 8-25x 快于 B-tree |
+| **Bitcask 引擎** | 自研 Bitcask，mmap + hash index，读 8-25x 快于 B-tree |
 | **moka 缓存** | TinyLFU 淘汰算法，内置 TTL |
 | **事务支持** | 批量事务、条件事务、Saga 补偿（规划中） |
 | **AI 原生** | observe/subscribe/call 三大 AI Agent 专用操作 |
@@ -92,16 +92,28 @@ db.create_table(EntityDef {
     fields: vec![
         FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
         FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
+        FieldDef { name: "age".into(), field_type: FieldType::I64, ..Default::default() },
     ],
     ..Default::default()
 })?;
 
-// 查询
+// 插入
+let res = db.execute(&DsqpRequest {
+    operation: DsqpOperation::Insert,
+    table: "users".into(),
+    data: HashMap::from([
+        ("name".into(), json!("Alice")),
+        ("age".into(), json!(28)),
+    ]),
+    ..Default::default()
+})?;
+
+// 查询（v0.5 多表格式：filters key=表名，fields key=表名）
 let res = db.execute(&DsqpRequest {
     operation: DsqpOperation::Select,
     table: "users".into(),
-    filters: HashMap::from([("age".into(), json!({"$gt": 25}))]),
-    fields: vec!["name".into()],
+    filters: HashMap::from([("users".into(), json!({"age": {"$gt": 25}}))]),
+    fields: HashMap::from([("users".into(), vec!["name".into(), "age".into()])]),
     ..Default::default()
 })?;
 ```
@@ -132,12 +144,12 @@ db.execute({
     "data": {"name": "Alice", "age": 28}
 })
 
-# 查询
+# 查询（v0.5 多表格式：filters key=表名，fields key=表名）
 result = db.execute({
     "operation": "select",
     "table": "users",
-    "filters": {"age": {"$gt": 25}},
-    "fields": ["name", "age"]
+    "filters": {"users": {"age": {"$gt": 25}}},
+    "fields": {"users": ["name", "age"]}
 })
 print(result)
 # {"data": [{"name": "Alice", "age": 28}], "total": 1, ...}
@@ -153,8 +165,8 @@ print(result)
 {
   "operation": "select",
   "table": "users",
-  "filters": { "status": 1, "age": { "$gt": 25 } },
-  "fields": ["id", "name"],
+  "filters": { "users": { "status": 1, "age": { "$gt": 25 } } },
+  "fields": { "users": ["id", "name"] },
   "pagination": { "limit": 10, "offset": 0 },
   "order_by": [{ "field": "name", "direction": "asc" }],
   "sensitive": ["email"]
@@ -229,7 +241,7 @@ print(result)
 │                                          │
 │  DSQP JSON → 校验 → 过滤/排序/投影       │
 │       ↓                                  │
-│  emdb Bitcask (纯 Rust, ACID)           │
+│  自研 Bitcask (纯 Rust, ACID)            │
 │       ↓                                  │
 │  moka TinyLFU 缓存                       │
 └──────────────────────────────────────────┘
@@ -251,24 +263,47 @@ pks-db/
 │   └── rules/
 │       └── pks-db-rules.md  # 项目规则
 ├── docs/
-│   ├── ROADMAP.md           # 技术路线图
+│   ├── roadmap.md           # 优化路线图
+│   ├── ROADMAP1.md          # 全阶段技术审计报告
 │   ├── TRANSACTION_DESIGN.md # 事务设计文档
-│   ├── papers-2025-2026.md  # 论文研究
-│   └── storage-comparison.md # 存储对比
+│   ├── DSQP_V05_DESIGN.md   # DSQP v0.5 协议设计
+│   ├── dsqp.md              # DSQP v0.5 协议规范
+│   ├── development-status.md # 开发状态总览
+│   ├── storage-comparison.md # 存储引擎对比分析
+│   ├── emdb.md              # emdb 技术文档（参考）
+│   └── optimization_report.md # 优化报告
 ├── src/
 │   ├── lib.rs              # 库入口 + C ABI 导出
 │   ├── main.rs             # CLI 示例
-│   ├── protocol.rs         # DSQP 协议定义
-│   ├── executor.rs         # DSQP 直译执行器
-│   ├── engine.rs           # 数据库顶层 API
-│   ├── entity.rs           # 实体图谱
-│   ├── cache.rs            # 指纹缓存
+│   ├── protocol.rs         # DSQP v0.5 协议定义
+│   ├── executor.rs         # DSQP 直译执行器（多跳 JOIN）
+│   ├── engine.rs           # PksDb 顶层 API（同步 + 异步）
+│   ├── entity.rs           # 实体图谱 + 关系 BFS
+│   ├── cache.rs            # moka TinyLFU 查询缓存
 │   ├── error.rs            # 错误类型
 │   └── storage/
 │       ├── mod.rs
-│       └── emdb_backend.rs # emdb 存储后端
+│       ├── bitcask/        # 自研 Bitcask 存储引擎
+│       │   ├── engine.rs   # PksEngine 核心（CRUD/compact/recovery）
+│       │   ├── format.rs   # 紧凑帧格式（PKS 魔数 + 4 种 tag）
+│       │   ├── index.rs    # 64-shard seqlock 开放寻址哈希索引
+│       │   ├── journal.rs  # WAL + Group Commit
+│       │   ├── region.rs   # Region 分区管理 + Zone Map
+│       │   ├── vlog.rs     # KV 分离（WiscKey 风格）
+│       │   └── field_index.rs # 字段级 Posting List 索引
+│       ├── bitcask_backend.rs # StorageBackend trait 实现
+│       ├── pks_backend.rs  # emdb 存储后端（参考对照）
+│       ├── field_index.rs  # 字段索引（Bitmap + FieldIndex）
+│       ├── planner.rs      # 查询计划生成器
+│       ├── gc_worker.rs    # GC 后台回收
+│       ├── observe.rs      # 变更事件总线
+│       ├── region.rs       # Region 管理（对外接口）
+│       ├── sm4_encrypt.rs  # SM4-GCM 信创加密
+│       ├── storage_strategy.rs # 存储策略选择
+│       └── value_compress.rs   # 值压缩（Snappy）
 ├── sdk/python/pksdb/       # Python SDK (ctypes)
-├── benches/                # 性能基准测试
+├── tests/                  # 集成测试（11 个文件）
+├── benches/                # 性能基准测试（4 个）
 └── Cargo.toml
 ```
 
@@ -279,11 +314,12 @@ pks-db/
 | 组件 | 技术 | 版本 |
 |---|---|---|
 | 语言 | Rust (Edition 2021) | - |
-| 存储 | emdb (Bitcask + SkipMap) | v1.0 |
+| 存储 | 自研 Bitcask 引擎（参考 emdb 设计） | v0.3 |
 | 缓存 | moka (TinyLFU) | v0.12 |
-| 并发 | DashMap + parking_lot | - |
+| 序列化 | serde_json + bincode（内部存储） | v1 |
+| 并发 | DashMap + parking_lot + tokio | - |
+| 加密 | SM4-GCM（信创） | - |
 | Python 绑定 | ctypes (零依赖) | - |
-| 序列化 | serde_json | v1 |
 
 ---
 
@@ -291,11 +327,14 @@ pks-db/
 
 | 文档 | 说明 |
 |------|------|
-| [ROADMAP.md](docs/ROADMAP.md) | 技术路线图，包含版本规划和论文研究 |
+| [roadmap.md](docs/roadmap.md) | 优化路线图，版本规划和论文研究 |
+| [ROADMAP1.md](docs/ROADMAP1.md) | 全阶段技术审计报告（45+ 篇论文覆盖） |
 | [TRANSACTION_DESIGN.md](docs/TRANSACTION_DESIGN.md) | 事务设计文档，包含四种事务模式 |
-| [papers-2025-2026.md](docs/papers-2025-2026.md) | 2025-2026 年数据库论文研究 |
+| [DSQP_V05_DESIGN.md](docs/DSQP_V05_DESIGN.md) | DSQP v0.5 协议优化设计 |
+| [dsqp.md](docs/dsqp.md) | DSQP v0.5 完整协议规范 |
+| [development-status.md](docs/development-status.md) | 开发状态总览 |
 | [storage-comparison.md](docs/storage-comparison.md) | 存储引擎对比分析 |
-| [DIALOGUE_SUMMARY.md](docs/DIALOGUE_SUMMARY.md) | 项目对话记录，包含所有设计决策和讨论 |
+| [emdb.md](docs/emdb.md) | emdb 技术文档（参考对照） |
 
 ---
 

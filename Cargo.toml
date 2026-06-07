@@ -1,6 +1,6 @@
 [package]
 name = "pks-db"
-version = "0.3.0"
+version = "0.5.0"
 edition = "2021"
 description = "PKS-DB: AI Agent 原生数据库，DSQP 协议直译执行引擎"
 license = "Apache-2.0"
@@ -19,7 +19,7 @@ path = "src/main.rs"
 
 [features]
 default = []
-http-server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:tokio"]
+http-server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util"]
 metrics = ["dep:prometheus"]
 full = ["metrics", "http-server"]
 
@@ -47,21 +47,26 @@ snap = "1"
 regex = "1"
 anyhow = "1"
 thiserror = "2"
+# SmallVec: 行值内联存储，消除 per-row 堆分配
+smallvec = "1"
 tempfile = "3"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# 异步运行时（核心依赖，支持高并发查询）
+tokio = { version = "1", features = ["rt", "sync", "macros"] }
 
 # HTTP 服务器（可选）
 hyper = { version = "1", features = ["server", "http1"], optional = true }
 hyper-util = { version = "0.1", features = ["tokio"], optional = true }
 http-body-util = { version = "0.1", optional = true }
-tokio = { version = "1", features = ["full"], optional = true }
 
 # 可观测性（可选）
 prometheus = { version = "0.13", optional = true }
 
 [dev-dependencies]
 criterion = { version = "0.5", features = ["html_reports"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
 
 [[bench]]
 name = "dsqp_benchmark"

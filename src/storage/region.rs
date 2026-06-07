@@ -12,6 +12,7 @@
 /// - Seal: O(Region_size) one-time scan
 /// - Query: Zone Map pruning (skip 60-90% stripes) + Field Index (bitmap intersection)
 /// - GC: Stripe-level granularity, only rewrite high-dead-rate stripes
+use crate::storage::bloom::FieldBloomFilters;
 use crate::storage::storage_strategy::global_config;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -90,6 +91,9 @@ pub struct RegionMeta {
     pub avg_value_size: u64,
     /// Total bytes written.
     pub total_bytes: u64,
+    /// Per-field Bloom Filters (built at seal time, v0.4).
+    #[serde(default)]
+    pub bloom_filters: FieldBloomFilters,
 }
 
 impl RegionMeta {
@@ -108,6 +112,7 @@ impl RegionMeta {
             dead_count: 0,
             avg_value_size: 0,
             total_bytes: 0,
+            bloom_filters: FieldBloomFilters::default(),
         }
     }
 
@@ -242,6 +247,14 @@ impl RegionManager {
         }
     }
 
+    /// Set Bloom Filters for a sealed region (built from record scan).
+    pub fn set_bloom_filters(&self, region_id: u32, bloom_filters: FieldBloomFilters) {
+        let mut regions = self.regions.write();
+        if let Some(region) = regions.get_mut(&region_id) {
+            region.bloom_filters = bloom_filters;
+        }
+    }
+
     /// Record a dead entry in a specific region.
     pub fn record_dead(&self, region_id: u32) {
         let regions = self.regions.read();
@@ -351,6 +364,30 @@ impl RegionManager {
             }
         }
         false
+    }
+
+    /// Prune regions using Bloom Filters for equality conditions.
+    /// Returns region IDs that might contain the given field=value.
+    /// Active/Sealing regions are always included.
+    pub fn bloom_prune_regions(&self, field: &str, value: &str) -> Vec<u32> {
+        let regions = self.regions.read();
+        let mut result = Vec::new();
+
+        for region in regions.values() {
+            match region.state {
+                RegionState::Active | RegionState::Sealing => {
+                    // Active/Sealing: always include
+                    result.push(region.region_id);
+                }
+                RegionState::Sealed => {
+                    // Check Bloom Filter: if might_contain → include
+                    if region.bloom_filters.might_contain(field, value) {
+                        result.push(region.region_id);
+                    }
+                }
+            }
+        }
+        result
     }
 }
 
@@ -556,5 +593,157 @@ mod tests {
         mgr.record_write(100);
         mgr.record_write(150);
         assert_eq!(mgr.total_record_count(), 3);
+    }
+
+    // ── Bloom Filter 集成测试 ──────────────────────────────────────
+
+    #[test]
+    fn test_bloom_filter_in_region_meta_default() {
+        let meta = RegionMeta::new(0);
+        // 默认 bloom_filters 为空
+        assert!(meta.bloom_filters.fields().is_empty());
+    }
+
+    #[test]
+    fn test_set_bloom_filters() {
+        use crate::storage::bloom::FieldBloomFilters;
+
+        let mgr = RegionManager::with_config(1, 64);
+        mgr.record_write(50);
+        mgr.seal_and_rotate();
+        mgr.complete_seal(0, vec![]);
+
+        // 设置 Bloom Filters
+        let mut bf = FieldBloomFilters::new();
+        bf.insert("status", "active", 100);
+        bf.insert("status", "inactive", 100);
+        bf.insert("category", "electronics", 100);
+        mgr.set_bloom_filters(0, bf);
+
+        // 验证已设置
+        let region = mgr.get_region(0).unwrap();
+        assert!(region.bloom_filters.might_contain("status", "active"));
+        assert!(region.bloom_filters.might_contain("status", "inactive"));
+        assert!(!region.bloom_filters.might_contain("status", "banned"));
+    }
+
+    #[test]
+    fn test_bloom_prune_regions_basic() {
+        use crate::storage::bloom::FieldBloomFilters;
+
+        let mgr = RegionManager::with_config(10, 64);
+
+        // region 0: 写满后封印
+        for _ in 0..10 {
+            mgr.record_write(50);
+        }
+        // record_write 在第 10 次返回 should_seal=true
+        let new_id = mgr.seal_and_rotate(); // region 0 → Sealing, region 1 → Active
+        assert_eq!(new_id, 1);
+
+        let stats = vec![StripeStats {
+            stripe_id: 0,
+            record_count: 10,
+            field_min: HashMap::from([("age".into(), serde_json::json!(20))]),
+            field_max: HashMap::from([("age".into(), serde_json::json!(40))]),
+            field_null_count: HashMap::new(),
+        }];
+        mgr.complete_seal(0, stats);
+
+        // 设置 Bloom Filter: region 0 包含 status=active 和 status=inactive
+        let mut bf = FieldBloomFilters::new();
+        bf.insert("status", "active", 100);
+        bf.insert("status", "inactive", 100);
+        mgr.set_bloom_filters(0, bf);
+
+        // bloom_prune: status=active → region 0 (bloom says maybe) + region 1 (active)
+        let result = mgr.bloom_prune_regions("status", "active");
+        assert!(result.contains(&0));
+        assert!(result.contains(&1));
+
+        // bloom_prune: status=banned → region 0 被裁剪（bloom says no），region 1 保留
+        let result = mgr.bloom_prune_regions("status", "banned");
+        assert!(!result.contains(&0));
+        assert!(result.contains(&1));
+    }
+
+    #[test]
+    fn test_bloom_prune_no_bloom_data() {
+        let mgr = RegionManager::with_config(10, 64);
+        for _ in 0..10 {
+            mgr.record_write(50);
+        }
+        mgr.seal_and_rotate();
+        mgr.complete_seal(0, vec![]);
+        // 未设置 bloom_filters → 保守返回 true（包含所有 region）
+
+        let result = mgr.bloom_prune_regions("status", "active");
+        assert!(result.contains(&0)); // 无 bloom → 保守包含
+        assert!(result.contains(&1)); // active region
+    }
+
+    #[test]
+    fn test_bloom_prune_combined_with_zone_map() {
+        use crate::storage::bloom::FieldBloomFilters;
+
+        let mgr = RegionManager::with_config(10, 64);
+        for _ in 0..10 {
+            mgr.record_write(50);
+        }
+        let new_id = mgr.seal_and_rotate();
+        assert_eq!(new_id, 1);
+
+        let stats = vec![StripeStats {
+            stripe_id: 0,
+            record_count: 10,
+            field_min: HashMap::from([("age".into(), serde_json::json!(20))]),
+            field_max: HashMap::from([("age".into(), serde_json::json!(40))]),
+            field_null_count: HashMap::new(),
+        }];
+        mgr.complete_seal(0, stats);
+
+        // Bloom Filter: region 0 包含 status=active
+        let mut bf = FieldBloomFilters::new();
+        bf.insert("status", "active", 100);
+        mgr.set_bloom_filters(0, bf);
+
+        // Zone Map: age > 50 → region 0 被裁剪（max=40 < 50）
+        let zm_result = mgr.prune_by_zone_map("age", &ZoneMapCondition::Gt(serde_json::json!(50)));
+        assert!(!zm_result.contains(&0));
+        assert!(zm_result.contains(&1));
+
+        // Bloom: status=active → region 0 保留（bloom says maybe）
+        let bloom_result = mgr.bloom_prune_regions("status", "active");
+        assert!(bloom_result.contains(&0));
+        assert!(bloom_result.contains(&1));
+
+        // Bloom: status=banned → region 0 被裁剪
+        let bloom_result = mgr.bloom_prune_regions("status", "banned");
+        assert!(!bloom_result.contains(&0));
+        assert!(bloom_result.contains(&1));
+    }
+
+    #[test]
+    fn test_bloom_filter_serde_roundtrip() {
+        use crate::storage::bloom::FieldBloomFilters;
+
+        let mgr = RegionManager::with_config(1, 64);
+        mgr.record_write(50);
+        mgr.seal_and_rotate();
+        mgr.complete_seal(0, vec![]);
+
+        let mut bf = FieldBloomFilters::new();
+        bf.insert("name", "alice", 50);
+        bf.insert("name", "bob", 50);
+        mgr.set_bloom_filters(0, bf);
+
+        // 序列化 → 反序列化
+        let region = mgr.get_region(0).unwrap();
+        let json = serde_json::to_string(&region).unwrap();
+        let restored: RegionMeta = serde_json::from_str(&json).unwrap();
+
+        assert!(restored.bloom_filters.might_contain("name", "alice"));
+        assert!(restored.bloom_filters.might_contain("name", "bob"));
+        assert!(!restored.bloom_filters.might_contain("name", "charlie"));
     }
 }

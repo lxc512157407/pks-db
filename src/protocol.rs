@@ -188,6 +188,12 @@ pub struct DsqpRequest {
     pub distinct: bool,
     #[serde(default)]
     pub aggregate: Option<AggregateSpec>,
+    #[serde(default)]
+    pub vector: Option<Vec<f32>>,
+    #[serde(default)]
+    pub top_k: Option<usize>,
+    #[serde(default)]
+    pub score_threshold: Option<f32>,
 }
 
 impl Default for DsqpRequest {
@@ -205,6 +211,9 @@ impl Default for DsqpRequest {
             response_template: None,
             distinct: false,
             aggregate: None,
+            vector: None,
+            top_k: None,
+            score_threshold: None,
         }
     }
 }
@@ -226,6 +235,9 @@ pub enum DsqpOperation {
     // 聚合
     Aggregate,
 
+    // 向量搜索
+    VectorSearch,
+
     // IoT / 流式 (保留)
     Observe,
     Actuate,
@@ -246,6 +258,7 @@ impl std::fmt::Display for DsqpOperation {
             Self::Update => write!(f, "update"),
             Self::Delete => write!(f, "delete"),
             Self::Aggregate => write!(f, "aggregate"),
+            Self::VectorSearch => write!(f, "vectorsearch"),
             Self::Observe => write!(f, "observe"),
             Self::Actuate => write!(f, "actuate"),
             Self::Subscribe => write!(f, "subscribe"),

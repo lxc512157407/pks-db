@@ -169,6 +169,12 @@ pub fn remove_entity(table: &str) {
     RELATION_GRAPH.remove_table(table);
 }
 
+/// 清空所有实体定义（测试用）
+pub fn clear_entities() {
+    ENTITY_GRAPH.clear();
+    RELATION_GRAPH.clear();
+}
+
 pub fn list_entities() -> Vec<String> {
     ENTITY_GRAPH.iter().map(|r| r.key().clone()).collect()
 }
@@ -231,9 +237,19 @@ impl RelationGraph {
         }
     }
 
+    fn clear(&self) {
+        self.adjacency.write().clear();
+    }
+
     /// BFS to find shortest join path from `source` to `target`.
+    /// `via`: 可选消歧映射 { table_name → join_key }，多条边可达时优先匹配 via 指定的 key。
     /// Returns ordered list of (table, join_key, target_key) or None if unreachable.
-    fn find_path(&self, source: &str, target: &str) -> Option<Vec<JoinHop>> {
+    fn find_path(
+        &self,
+        source: &str,
+        target: &str,
+        via: Option<&HashMap<String, String>>,
+    ) -> Option<Vec<JoinHop>> {
         if source == target {
             return Some(vec![]);
         }
@@ -241,9 +257,11 @@ impl RelationGraph {
         let mut visited = std::collections::HashSet::new();
         visited.insert(source.to_string());
 
-        // BFS queue: (current_table, path_so_far)
         let mut queue = std::collections::VecDeque::new();
         if let Some(edges) = adj.get(source) {
+            let via_key = via.and_then(|v| v.get(source)).map(|s| s.as_str());
+            let mut preferred = Vec::new();
+            let mut others = Vec::new();
             for e in edges {
                 let path = vec![JoinHop {
                     table: e.target_table.clone(),
@@ -251,16 +269,45 @@ impl RelationGraph {
                     target_key: e.target_key.clone(),
                 }];
                 if e.target_table == target {
+                    if let Some(vk) = via_key {
+                        if e.source_key == vk {
+                            return Some(path);
+                        }
+                        preferred.push(path);
+                        continue;
+                    }
                     return Some(path);
                 }
-                visited.insert(e.target_table.clone());
-                queue.push_back(path);
+                if let Some(vk) = via_key {
+                    if e.source_key == vk {
+                        preferred.push(path);
+                    } else {
+                        others.push(path);
+                    }
+                } else {
+                    others.push(path);
+                }
+            }
+            for p in preferred {
+                visited.insert(p.last().unwrap().table.clone());
+                queue.push_back(p);
+            }
+            for p in others {
+                if !visited.contains(&p.last().unwrap().table) {
+                    visited.insert(p.last().unwrap().table.clone());
+                    queue.push_back(p);
+                }
             }
         }
 
         while let Some(path) = queue.pop_front() {
             let last_table = &path.last().unwrap().table;
             if let Some(edges) = adj.get(last_table) {
+                let via_key = via
+                    .and_then(|v| v.get(last_table.as_str()))
+                    .map(|s| s.as_str());
+                let mut preferred = Vec::new();
+                let mut others = Vec::new();
                 for e in edges {
                     if visited.contains(&e.target_table) {
                         continue;
@@ -272,26 +319,54 @@ impl RelationGraph {
                         target_key: e.target_key.clone(),
                     });
                     if e.target_table == target {
+                        if let Some(vk) = via_key {
+                            if e.source_key == vk {
+                                return Some(new_path);
+                            }
+                            preferred.push(new_path);
+                            continue;
+                        }
                         return Some(new_path);
                     }
-                    visited.insert(e.target_table.clone());
-                    queue.push_back(new_path);
+                    if let Some(vk) = via_key {
+                        if e.source_key == vk {
+                            preferred.push(new_path);
+                        } else {
+                            others.push(new_path);
+                        }
+                    } else {
+                        others.push(new_path);
+                    }
+                }
+                for p in preferred {
+                    visited.insert(p.last().unwrap().table.clone());
+                    queue.push_back(p);
+                }
+                for p in others {
+                    if !visited.contains(&p.last().unwrap().table) {
+                        visited.insert(p.last().unwrap().table.clone());
+                        queue.push_back(p);
+                    }
                 }
             }
         }
 
-        None // unreachable
+        None
     }
 
     /// Find join paths from `source` to multiple `targets`.
-    /// Returns a map: target_table → join path.
-    fn find_paths(&self, source: &str, targets: &[String]) -> HashMap<String, Vec<JoinHop>> {
+    fn find_paths(
+        &self,
+        source: &str,
+        targets: &[String],
+        via: Option<&HashMap<String, String>>,
+    ) -> HashMap<String, Vec<JoinHop>> {
         let mut result = HashMap::new();
         for target in targets {
             if target == source {
                 continue;
             }
-            if let Some(path) = self.find_path(source, target) {
+            if let Some(path) = self.find_path(source, target, via) {
                 result.insert(target.clone(), path);
             }
         }
@@ -312,14 +387,23 @@ pub struct JoinHop {
 // ========================================================================
 
 /// Find the shortest JOIN path from `source` table to `target` table.
-/// Result should be cached in the plan cache.
-pub fn find_join_path(source: &str, target: &str) -> Option<Vec<JoinHop>> {
-    RELATION_GRAPH.find_path(source, target)
+/// `via`: 可选消歧映射 { table_name → join_key }。
+pub fn find_join_path(
+    source: &str,
+    target: &str,
+    via: Option<&HashMap<String, String>>,
+) -> Option<Vec<JoinHop>> {
+    RELATION_GRAPH.find_path(source, target, via)
 }
 
 /// Find JOIN paths from `source` to multiple target tables.
-pub fn find_join_paths(source: &str, targets: &[String]) -> HashMap<String, Vec<JoinHop>> {
-    RELATION_GRAPH.find_paths(source, targets)
+/// `via`: 可选消歧映射。
+pub fn find_join_paths(
+    source: &str,
+    targets: &[String],
+    via: Option<&HashMap<String, String>>,
+) -> HashMap<String, Vec<JoinHop>> {
+    RELATION_GRAPH.find_paths(source, targets, via)
 }
 
 // ========================================================================
@@ -381,18 +465,24 @@ mod tests {
                 },
             ],
             relations: HashMap::from([
-                ("orders".into(), RelationDef {
-                    target_table: "orders".into(),
-                    key: "id".into(),
-                    target_key: "user_id".into(),
-                    access: AccessLevel::Auto,
-                }),
-                ("roles".into(), RelationDef {
-                    target_table: "roles".into(),
-                    key: "id".into(),
-                    target_key: "user_id".into(),
-                    access: AccessLevel::Auto,
-                }),
+                (
+                    "orders".into(),
+                    RelationDef {
+                        target_table: "orders".into(),
+                        key: "id".into(),
+                        target_key: "user_id".into(),
+                        access: AccessLevel::Auto,
+                    },
+                ),
+                (
+                    "roles".into(),
+                    RelationDef {
+                        target_table: "roles".into(),
+                        key: "id".into(),
+                        target_key: "user_id".into(),
+                        access: AccessLevel::Auto,
+                    },
+                ),
             ]),
             mode: NamespaceMode::Region,
         };
@@ -418,46 +508,48 @@ mod tests {
                 },
             ],
             relations: HashMap::from([
-                ("products".into(), RelationDef {
-                    target_table: "products".into(),
-                    key: "product_id".into(),
-                    target_key: "id".into(),
-                    access: AccessLevel::Auto,
-                }),
-                ("users".into(), RelationDef {
-                    target_table: "users".into(),
-                    key: "user_id".into(),
-                    target_key: "id".into(),
-                    access: AccessLevel::Auto,
-                }),
+                (
+                    "products".into(),
+                    RelationDef {
+                        target_table: "products".into(),
+                        key: "product_id".into(),
+                        target_key: "id".into(),
+                        access: AccessLevel::Auto,
+                    },
+                ),
+                (
+                    "users".into(),
+                    RelationDef {
+                        target_table: "users".into(),
+                        key: "user_id".into(),
+                        target_key: "id".into(),
+                        access: AccessLevel::Auto,
+                    },
+                ),
             ]),
             ..Default::default()
         };
 
         let products = EntityDef {
             table_name: "products".into(),
-            fields: vec![
-                FieldDef {
-                    name: "id".into(),
-                    field_type: FieldType::I64,
-                    primary_key: true,
-                    ..Default::default()
-                },
-            ],
+            fields: vec![FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            }],
             relations: HashMap::new(),
             ..Default::default()
         };
 
         let roles = EntityDef {
             table_name: "roles".into(),
-            fields: vec![
-                FieldDef {
-                    name: "id".into(),
-                    field_type: FieldType::I64,
-                    primary_key: true,
-                    ..Default::default()
-                },
-            ],
+            fields: vec![FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            }],
             relations: HashMap::new(),
             ..Default::default()
         };
@@ -474,8 +566,16 @@ mod tests {
     fn test_field_attributes() {
         let _guard = setup_test_entities();
         let users = get_entity("users").unwrap();
-        let indexed: Vec<&str> = users.indexed_fields().iter().map(|f| f.name.as_str()).collect();
-        let zone_map: Vec<&str> = users.zone_map_fields().iter().map(|f| f.name.as_str()).collect();
+        let indexed: Vec<&str> = users
+            .indexed_fields()
+            .iter()
+            .map(|f| f.name.as_str())
+            .collect();
+        let zone_map: Vec<&str> = users
+            .zone_map_fields()
+            .iter()
+            .map(|f| f.name.as_str())
+            .collect();
         assert_eq!(indexed, vec!["status"]);
         assert_eq!(zone_map, vec!["created_at"]);
     }
@@ -483,7 +583,7 @@ mod tests {
     #[test]
     fn test_direct_join() {
         let _guard = setup_test_entities();
-        let path = find_join_path("users", "orders").unwrap();
+        let path = find_join_path("users", "orders", None).unwrap();
         assert_eq!(path.len(), 1);
         assert_eq!(path[0].table, "orders");
         assert_eq!(path[0].source_key, "id");
@@ -494,7 +594,7 @@ mod tests {
     fn test_transitive_join() {
         let _guard = setup_test_entities();
         // users → orders → products (2 hops)
-        let path = find_join_path("users", "products").unwrap();
+        let path = find_join_path("users", "products", None).unwrap();
         assert_eq!(path.len(), 2);
         assert_eq!(path[0].table, "orders");
         assert_eq!(path[1].table, "products");
@@ -504,21 +604,25 @@ mod tests {
     fn test_no_path() {
         let _guard = setup_test_entities();
         // products has no outgoing edges to roles
-        let path = find_join_path("products", "roles");
+        let path = find_join_path("products", "roles", None);
         assert!(path.is_none());
     }
 
     #[test]
     fn test_same_table() {
         let _guard = setup_test_entities();
-        let path = find_join_path("users", "users").unwrap();
+        let path = find_join_path("users", "users", None).unwrap();
         assert!(path.is_empty());
     }
 
     #[test]
     fn test_multi_target_paths() {
         let _guard = setup_test_entities();
-        let paths = find_join_paths("users", &["orders".into(), "products".into(), "roles".into()]);
+        let paths = find_join_paths(
+            "users",
+            &["orders".into(), "products".into(), "roles".into()],
+            None,
+        );
         assert_eq!(paths.len(), 3);
         assert_eq!(paths["orders"].len(), 1);
         assert_eq!(paths["products"].len(), 2);
@@ -530,9 +634,9 @@ mod tests {
         let _guard = setup_test_entities();
         // Remove orders → users→products path should break
         remove_entity("orders");
-        assert!(find_join_path("users", "products").is_none());
+        assert!(find_join_path("users", "products", None).is_none());
         // Direct path to roles still works
-        assert!(find_join_path("users", "roles").is_some());
+        assert!(find_join_path("users", "roles", None).is_some());
     }
 
     #[test]

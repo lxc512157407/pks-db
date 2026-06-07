@@ -3,15 +3,16 @@
 ## 核心原则
 
 ### 1. 禁止重复造轮子
-- ✅ 使用 emdb 提供的存储能力
+- ✅ 使用自研 Bitcask 引擎的存储能力（参考 emdb 设计）
 - ✅ 使用 moka 提供的缓存能力
 - ✅ 使用 DSQP 协议的标准操作
-- ❌ 不要自己实现事务管理器
-- ❌ 不要自己实现 B-tree 或 Hash 索引
+- ❌ 不要自己实现事务管理器（框架已提供批量事务）
+- ❌ 不要修改 DSQP 协议核心结构
+- ❌ 不要引入 C/C++ 依赖（保持纯 Rust）
 
 ### 2. DSQP 协议优先
-- 所有数据库操作必须通过 DSQP 协议
-- 不要直接操作底层存储引擎
+- 所有数据库操作必须通过 DSQP v0.5 协议
+- filters/fields 使用多表格式（key=表名）
 - 保持协议的简洁性和 AI 友好性
 
 ### 3. 性能目标
@@ -65,10 +66,14 @@
 ### 文档结构
 ```
 docs/
-├── ROADMAP.md           # 技术路线图
-├── TRANSACTION_DESIGN.md # 事务设计文档
-├── papers-2025-2026.md  # 论文研究
-└── storage-comparison.md # 存储对比
+├── roadmap.md             # 优化路线图
+├── ROADMAP1.md            # 全阶段技术审计报告
+├── TRANSACTION_DESIGN.md  # 事务设计文档
+├── DSQP_V05_DESIGN.md     # DSQP v0.5 协议设计
+├── dsqp.md                # DSQP v0.5 协议规范
+├── development-status.md  # 开发状态总览
+├── storage-comparison.md  # 存储引擎对比
+└── emdb.md                # emdb 技术文档（参考）
 ```
 
 ### 文档格式

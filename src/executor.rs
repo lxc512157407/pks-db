@@ -11,14 +11,20 @@ use crate::protocol::{
     validate_request, DsqpBatchTransaction, DsqpOperation, DsqpRequest, DsqpResponse, SortDirection,
 };
 use crate::storage::pks_backend::{self, StorageBackend};
+use crate::storage::vector::VectorStore;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::RwLock;
 use std::time::Duration;
 
 static AUTO_ID: AtomicU64 = AtomicU64::new(1);
 static TXN_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+/// 全局向量索引管理器：每个表一个 VectorStore
+static VECTOR_STORES: once_cell::sync::Lazy<RwLock<HashMap<String, VectorStore>>> =
+    once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
 
 /// DSQP 执行器 - 通过 Arc<dyn StorageBackend> 共享存储，无需生命周期
 pub struct DsqpExecutor {
@@ -42,12 +48,503 @@ impl DsqpExecutor {
         table: &str,
     ) -> HashMap<String, Value> {
         match filters.get(table) {
-            Some(Value::Object(map)) => map
-                .iter()
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect(),
+            Some(Value::Object(map)) => map.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
             _ => HashMap::new(),
         }
+    }
+
+    /// 检测 filters 中是否包含跨表复合查询（$or/$and/$not）
+    fn has_compound_filters(filters: &HashMap<String, Value>) -> bool {
+        filters
+            .keys()
+            .any(|k| k == "$or" || k == "$and" || k == "$not")
+    }
+
+    /// 执行跨表复合查询（$or/$and/$not）
+    ///
+    /// 策略：
+    /// 1. 提取所有单表过滤条件，按表分组
+    /// 2. 提取复合条件（$or/$and/$not）
+    /// 3. 对每张表执行 scan_filtered，得到行集合
+    /// 4. 如果有 JOIN 需求，走 JOIN 路径合并
+    /// 5. 应用复合条件进行集合运算（AND=交集, OR=并集, NOT=差集）
+    fn execute_compound_query(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        // 1. 分离单表过滤和复合条件
+        let mut table_filters: HashMap<String, HashMap<String, Value>> = HashMap::new();
+        let mut compound_or: Option<&Value> = None;
+        let mut compound_and: Option<&Value> = None;
+        let mut compound_not: Option<&Value> = None;
+
+        for (key, val) in &req.filters {
+            match key.as_str() {
+                "$or" => compound_or = Some(val),
+                "$and" => compound_and = Some(val),
+                "$not" => compound_not = Some(val),
+                _ => {
+                    if let Value::Object(map) = val {
+                        let filters: HashMap<String, Value> =
+                            map.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+                        table_filters.insert(key.clone(), filters);
+                    }
+                }
+            }
+        }
+
+        // 2. 收集所有涉及的表（主表 + filters/fields 引用的表）
+        let mut all_tables: std::collections::HashSet<String> =
+            std::iter::once(req.table.clone()).collect();
+        for t in table_filters.keys() {
+            all_tables.insert(t.clone());
+        }
+        for t in req.fields.keys() {
+            all_tables.insert(t.clone());
+        }
+
+        // 3. 检测是否需要 JOIN
+        let join_tables: Vec<String> = all_tables
+            .iter()
+            .filter(|t| *t != &req.table)
+            .cloned()
+            .collect();
+
+        if !join_tables.is_empty() {
+            // 有 JOIN 的情况：先执行 JOIN 查询（不带复合条件），然后在结果上应用复合过滤
+            return self.execute_compound_query_with_join(
+                req,
+                &table_filters,
+                compound_or,
+                compound_and,
+                compound_not,
+                &join_tables,
+            );
+        }
+
+        // 4. 单表复合查询
+        self.execute_compound_query_single_table(
+            req,
+            &table_filters,
+            compound_or,
+            compound_and,
+            compound_not,
+        )
+    }
+
+    /// 单表复合查询：在同一张表的结果上应用 $or/$and/$not
+    fn execute_compound_query_single_table(
+        &self,
+        req: &DsqpRequest,
+        table_filters: &HashMap<String, HashMap<String, Value>>,
+        compound_or: Option<&Value>,
+        compound_and: Option<&Value>,
+        compound_not: Option<&Value>,
+    ) -> PksResult<DsqpResponse> {
+        let stf = table_filters.get(&req.table).cloned().unwrap_or_default();
+
+        // 扫描主表
+        let mut rows = if stf.is_empty() {
+            self.storage.scan(&req.table)?
+        } else {
+            self.storage.scan_filtered(&req.table, &stf)?
+        };
+
+        // 使用 Row 的 key 字段作为唯一标识进行集合运算
+        // $not: 排除满足条件的行
+        if let Some(not_val) = compound_not {
+            let not_conditions = Self::parse_compound_conditions(not_val, &req.table);
+            rows.retain(|row| !Self::row_matches_conditions(row, &not_conditions));
+        }
+
+        // $and: 保留同时满足所有条件组的行（取交集语义 → 逐组过滤）
+        if let Some(and_val) = compound_and {
+            if let Some(items) = and_val.as_array() {
+                for item in items {
+                    let conditions = Self::parse_compound_conditions(item, &req.table);
+                    rows.retain(|row| Self::row_matches_conditions(row, &conditions));
+                }
+            }
+        }
+
+        // $or: 并集语义 — 扫描全表，对每个 $or 条件组找匹配行，与已有结果取并集
+        if let Some(or_val) = compound_or {
+            if let Some(items) = or_val.as_array() {
+                let all_rows = self.storage.scan(&req.table)?;
+                let existing_keys: std::collections::HashSet<i64> =
+                    rows.iter().map(|r| r.key).collect();
+                let mut or_matched = Vec::new();
+                for item in items {
+                    let conditions = Self::parse_compound_conditions(item, &req.table);
+                    for row in &all_rows {
+                        if !existing_keys.contains(&row.key)
+                            && Self::row_matches_conditions(row, &conditions)
+                        {
+                            or_matched.push(row.clone());
+                        }
+                    }
+                }
+                rows.extend(or_matched);
+            }
+        }
+
+        // 排序
+        let total = rows.len() as u64;
+        if !req.order_by.is_empty() {
+            for order in &req.order_by {
+                let desc = order.direction == SortDirection::Desc;
+                rows.sort_by(|a, b| {
+                    let va = a.get(&order.field);
+                    let vb = b.get(&order.field);
+                    match (va, vb) {
+                        (Some(a_val), Some(b_val)) => {
+                            if let (Some(na), Some(nb)) = (a_val.as_f64(), b_val.as_f64()) {
+                                let cmp = na.total_cmp(&nb);
+                                return if desc { cmp.reverse() } else { cmp };
+                            }
+                            if let (Some(sa), Some(sb)) = (a_val.as_str(), b_val.as_str()) {
+                                let cmp = sa.cmp(sb);
+                                return if desc { cmp.reverse() } else { cmp };
+                            }
+                            std::cmp::Ordering::Equal
+                        }
+                        _ => std::cmp::Ordering::Equal,
+                    }
+                });
+            }
+        }
+
+        // 分页
+        let offset = req.pagination.as_ref().map(|p| p.offset).unwrap_or(0) as usize;
+        let limit = req
+            .pagination
+            .as_ref()
+            .map(|p| p.limit)
+            .unwrap_or(self.max_limit) as usize;
+        rows = rows.into_iter().skip(offset).take(limit).collect();
+
+        // 投影 + 排除敏感字段
+        let sensitive: Vec<String> = req.sensitive.clone();
+        let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
+        let data: Vec<HashMap<String, Value>> = rows
+            .into_iter()
+            .map(|row| {
+                row.iter()
+                    .filter(|(k, _)| {
+                        if let Some(fl) = field_list {
+                            if !fl.iter().any(|f| f.as_str() == *k) {
+                                return false;
+                            }
+                        }
+                        !sensitive.iter().any(|s| s.as_str() == *k)
+                    })
+                    .map(|(k, v)| (k.to_string(), v.to_json_value()))
+                    .collect()
+            })
+            .collect();
+
+        Ok(DsqpResponse {
+            data,
+            total: Some(total),
+            operation: "select".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    /// 带 JOIN 的复合查询：先执行 JOIN，再在 JOIN 结果上应用复合过滤
+    fn execute_compound_query_with_join(
+        &self,
+        req: &DsqpRequest,
+        table_filters: &HashMap<String, HashMap<String, Value>>,
+        compound_or: Option<&Value>,
+        compound_and: Option<&Value>,
+        compound_not: Option<&Value>,
+        join_tables: &[String],
+    ) -> PksResult<DsqpResponse> {
+        // 构建 JOIN 查询的 filters（不含复合条件）
+        let mut join_filters: HashMap<String, Value> = HashMap::new();
+        for (table, filters) in table_filters {
+            let map: serde_json::Map<String, Value> = filters
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            join_filters.insert(table.clone(), Value::Object(map));
+        }
+
+        // 创建一个不带复合条件的临时请求用于 JOIN
+        let join_req = DsqpRequest {
+            operation: req.operation.clone(),
+            table: req.table.clone(),
+            filters: join_filters,
+            fields: req.fields.clone(),
+            data: req.data.clone(),
+            via: req.via.clone(),
+            pagination: None, // 先不分页，复合过滤后再分页
+            order_by: vec![], // 先不排序，复合过滤后再排序
+            sensitive: vec![],
+            response_template: None,
+            distinct: false,
+            vector: None,
+            top_k: None,
+            score_threshold: None,
+            aggregate: None,
+        };
+
+        let mut response = self.execute_select_joined(&join_req, join_tables)?;
+
+        // 在 JOIN 结果上应用复合过滤
+        // $not: 排除匹配的行
+        if let Some(not_val) = compound_not {
+            let conditions = Self::parse_compound_conditions_from_value(not_val);
+            response
+                .data
+                .retain(|row| !Self::data_row_matches_conditions(row, &conditions));
+        }
+
+        // $and: 保留匹配所有条件组的行
+        if let Some(and_val) = compound_and {
+            if let Some(items) = and_val.as_array() {
+                for item in items {
+                    let conditions = Self::parse_compound_conditions_from_value(item);
+                    response
+                        .data
+                        .retain(|row| Self::data_row_matches_conditions(row, &conditions));
+                }
+            }
+        }
+
+        // $or: 并集语义 — 对每个 $or 条件组重新执行 JOIN，与已有结果取并集
+        if let Some(or_val) = compound_or {
+            if let Some(items) = or_val.as_array() {
+                let existing_fps: std::collections::HashSet<String> = response
+                    .data
+                    .iter()
+                    .map(|row| {
+                        row.iter()
+                            .map(|(k, v)| format!("{}:{:?}", k, v))
+                            .collect::<Vec<_>>()
+                            .join("|")
+                    })
+                    .collect();
+                for item in items {
+                    let conditions = Self::parse_compound_conditions_from_value(item);
+                    if let Ok(or_response) = self.execute_select_joined(&join_req, join_tables) {
+                        for row in or_response.data {
+                            let fp: String = row
+                                .iter()
+                                .map(|(k, v)| format!("{}:{:?}", k, v))
+                                .collect::<Vec<_>>()
+                                .join("|");
+                            if !existing_fps.contains(&fp)
+                                && Self::data_row_matches_conditions(&row, &conditions)
+                            {
+                                response.data.push(row);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let total = response.data.len() as u64;
+
+        // 排序
+        if !req.order_by.is_empty() {
+            for order in &req.order_by {
+                let desc = order.direction == SortDirection::Desc;
+                response.data.sort_by(|a, b| {
+                    let va = a.get(&order.field);
+                    let vb = b.get(&order.field);
+                    match (va, vb) {
+                        (Some(va_val), Some(vb_val)) => {
+                            if let (Some(na), Some(nb)) = (va_val.as_f64(), vb_val.as_f64()) {
+                                let cmp = na.total_cmp(&nb);
+                                return if desc { cmp.reverse() } else { cmp };
+                            }
+                            if let (Some(sa), Some(sb)) = (va_val.as_str(), vb_val.as_str()) {
+                                let cmp = sa.cmp(sb);
+                                return if desc { cmp.reverse() } else { cmp };
+                            }
+                            std::cmp::Ordering::Equal
+                        }
+                        _ => std::cmp::Ordering::Equal,
+                    }
+                });
+            }
+        }
+
+        // 分页
+        let offset = req.pagination.as_ref().map(|p| p.offset).unwrap_or(0) as usize;
+        let limit = req
+            .pagination
+            .as_ref()
+            .map(|p| p.limit)
+            .unwrap_or(self.max_limit) as usize;
+        response.data = response.data.into_iter().skip(offset).take(limit).collect();
+
+        // 排除敏感字段
+        let sensitive: Vec<String> = req.sensitive.clone();
+        response.data = response
+            .data
+            .into_iter()
+            .map(|row| {
+                row.into_iter()
+                    .filter(|(k, _)| !sensitive.contains(k))
+                    .collect()
+            })
+            .collect();
+
+        response.total = Some(total);
+        Ok(response)
+    }
+
+    /// 从复合条件值中解析条件列表（用于 Row 级匹配）
+    /// 输入: {"field": value, ...} 或 {"table.field": value, ...}
+    fn parse_compound_conditions(
+        value: &Value,
+        table: &str,
+    ) -> Vec<(String, crate::protocol::FilterOp)> {
+        let mut conditions = Vec::new();
+        if let Some(obj) = value.as_object() {
+            for (key, val) in obj {
+                // 支持 "table.field" 格式，提取字段名
+                let field_name = if key.contains('.') {
+                    let parts: Vec<&str> = key.splitn(2, '.').collect();
+                    if parts[0] == table {
+                        parts[1].to_string()
+                    } else {
+                        continue; // 跳过其他表的字段
+                    }
+                } else {
+                    key.clone()
+                };
+                conditions.push((field_name, crate::protocol::parse_filter(key, val)));
+            }
+        }
+        conditions
+    }
+
+    /// 从复合条件值中解析条件列表（用于 HashMap<String, Value> 行匹配）
+    /// 支持 "table.field" 格式的 key
+    fn parse_compound_conditions_from_value(
+        value: &Value,
+    ) -> Vec<(String, crate::protocol::FilterOp)> {
+        let mut conditions = Vec::new();
+        if let Some(obj) = value.as_object() {
+            for (key, val) in obj {
+                // 支持 "table.field" 格式，映射到结果行中的 "table.field" key
+                let field_name = key.clone();
+                conditions.push((field_name, crate::protocol::parse_filter(key, val)));
+            }
+        }
+        conditions
+    }
+
+    /// 检查 Row 是否匹配条件列表（AND 语义：全部满足）
+    fn row_matches_conditions(
+        row: &crate::storage::pks_backend::Row,
+        conditions: &[(String, crate::protocol::FilterOp)],
+    ) -> bool {
+        use crate::protocol::FilterOp;
+        conditions.iter().all(|(field, op)| {
+            let val = match row.get(field) {
+                Some(v) => v.to_json_value(),
+                None => return false,
+            };
+            match op {
+                FilterOp::Eq(expected) => &val == expected,
+                FilterOp::Ne(expected) => &val != expected,
+                FilterOp::Gt(n) => val.as_f64().map_or(false, |v| v > *n),
+                FilterOp::Gte(n) => val.as_f64().map_or(false, |v| v >= *n),
+                FilterOp::Lt(n) => val.as_f64().map_or(false, |v| v < *n),
+                FilterOp::Lte(n) => val.as_f64().map_or(false, |v| v <= *n),
+                FilterOp::In(values) => values.contains(&val),
+                FilterOp::Nin(values) => !values.contains(&val),
+                FilterOp::Like(pattern) => {
+                    let s = val.as_str().unwrap_or("");
+                    let regex_pattern = pattern.replace('%', ".*").replace('_', ".");
+                    regex::Regex::new(&format!("^{}$", regex_pattern))
+                        .map_or(false, |re| re.is_match(s))
+                }
+                FilterOp::NotLike(pattern) => {
+                    let s = val.as_str().unwrap_or("");
+                    let regex_pattern = pattern.replace('%', ".*").replace('_', ".");
+                    regex::Regex::new(&format!("^{}$", regex_pattern))
+                        .map_or(true, |re| !re.is_match(s))
+                }
+                FilterOp::IsNull(is_null) => {
+                    if *is_null {
+                        val.is_null()
+                    } else {
+                        !val.is_null()
+                    }
+                }
+                FilterOp::Exists(exists) => {
+                    if *exists {
+                        !val.is_null()
+                    } else {
+                        val.is_null()
+                    }
+                }
+                FilterOp::Regex(pattern) => regex::Regex::new(pattern)
+                    .map_or(false, |re| val.as_str().map_or(false, |s| re.is_match(s))),
+                FilterOp::Between(lo, hi) => val.as_f64().map_or(false, |v| v >= *lo && v <= *hi),
+                _ => true, // Or/And/Not 嵌套在 compound 层处理
+            }
+        })
+    }
+
+    /// 检查 HashMap<String, Value> 行是否匹配条件列表（AND 语义）
+    fn data_row_matches_conditions(
+        row: &HashMap<String, Value>,
+        conditions: &[(String, crate::protocol::FilterOp)],
+    ) -> bool {
+        use crate::protocol::FilterOp;
+        conditions.iter().all(|(field, op)| {
+            let val = match row.get(field) {
+                Some(v) => v.clone(),
+                None => return false,
+            };
+            match op {
+                FilterOp::Eq(expected) => &val == expected,
+                FilterOp::Ne(expected) => &val != expected,
+                FilterOp::Gt(n) => val.as_f64().map_or(false, |v| v > *n),
+                FilterOp::Gte(n) => val.as_f64().map_or(false, |v| v >= *n),
+                FilterOp::Lt(n) => val.as_f64().map_or(false, |v| v < *n),
+                FilterOp::Lte(n) => val.as_f64().map_or(false, |v| v <= *n),
+                FilterOp::In(values) => values.contains(&val),
+                FilterOp::Nin(values) => !values.contains(&val),
+                FilterOp::Like(pattern) => {
+                    let s = val.as_str().unwrap_or("");
+                    let regex_pattern = pattern.replace('%', ".*").replace('_', ".");
+                    regex::Regex::new(&format!("^{}$", regex_pattern))
+                        .map_or(false, |re| re.is_match(s))
+                }
+                FilterOp::NotLike(pattern) => {
+                    let s = val.as_str().unwrap_or("");
+                    let regex_pattern = pattern.replace('%', ".*").replace('_', ".");
+                    regex::Regex::new(&format!("^{}$", regex_pattern))
+                        .map_or(true, |re| !re.is_match(s))
+                }
+                FilterOp::IsNull(is_null) => {
+                    if *is_null {
+                        val.is_null()
+                    } else {
+                        !val.is_null()
+                    }
+                }
+                FilterOp::Exists(exists) => {
+                    if *exists {
+                        !val.is_null()
+                    } else {
+                        val.is_null()
+                    }
+                }
+                FilterOp::Regex(pattern) => regex::Regex::new(pattern)
+                    .map_or(false, |re| val.as_str().map_or(false, |s| re.is_match(s))),
+                FilterOp::Between(lo, hi) => val.as_f64().map_or(false, |v| v >= *lo && v <= *hi),
+                _ => true,
+            }
+        })
     }
 
     /// 检测 filters/fields 中引用的非主表（需要 JOIN 的表）
@@ -66,20 +563,20 @@ impl DsqpExecutor {
         tables.into_iter().collect()
     }
 
-    /// 带 JOIN 的 SELECT 执行（Hash Join）
+    /// 带 JOIN 的 SELECT 执行（Hash Join，支持多跳）
     ///
     /// 流程:
     /// 1. BFS 找到主表→各关联表的最短路径
     /// 2. 扫描主表
-    /// 3. 对每个关联表: 收集 join key → 批量 In 查找 → 构建 hash map → 合并行
+    /// 3. 对每个关联表路径: 逐跳执行 join key 收集 → 批量查找 → hash map 合并
     /// 4. 排序/分页/投影
     fn execute_select_joined(
         &self,
         req: &DsqpRequest,
         join_tables: &[String],
     ) -> PksResult<DsqpResponse> {
-        // 1. 找 JOIN 路径
-        let paths = crate::entity::find_join_paths(&req.table, join_tables);
+        // 1. 找 JOIN 路径（支持 via 消歧）
+        let paths = crate::entity::find_join_paths(&req.table, join_tables, Some(&req.via));
         for t in join_tables {
             if !paths.contains_key(t) {
                 return Err(PksError::ValidationError(format!(
@@ -98,7 +595,7 @@ impl DsqpExecutor {
         };
 
         // 3. 初始化结果（主表字段不加前缀）
-        // 收集所有 JOIN key，确保它们始终包含在投影中（JOIN 后可能需要移除）
+        // 收集所有 JOIN key（路径第一跳的 source_key），确保它们始终包含在投影中
         let join_keys: std::collections::HashSet<String> = paths
             .values()
             .filter_map(|p| p.first())
@@ -109,85 +606,116 @@ impl DsqpExecutor {
             .iter()
             .map(|r| {
                 if let Some(fields) = main_fields {
-                    r.values
-                        .iter()
-                        .filter(|(k, _)| fields.contains(k) || join_keys.contains(k.as_str()))
-                        .map(|(k, v)| (k.clone(), v.clone()))
+                    r.iter()
+                        .filter(|(k, _)| {
+                            fields.iter().any(|f| f.as_str() == *k)
+                                || join_keys.iter().any(|j| j.as_str() == *k)
+                        })
+                        .map(|(k, v)| (k.to_string(), v.to_json_value()))
                         .collect()
                 } else {
-                    r.values.clone()
+                    r.iter()
+                        .map(|(k, v)| (k.to_string(), v.to_json_value()))
+                        .collect()
                 }
             })
             .collect();
 
-        // 4. 对每个关联表执行 Hash Join
+        // 4. 对每个关联表执行 Hash Join（支持多跳）
         for target_table in join_tables {
             let path = match paths.get(target_table) {
                 Some(p) => p,
                 None => continue,
             };
 
-            // 暂只支持单跳 JOIN
-            if path.len() != 1 {
-                return Err(PksError::ValidationError(format!(
-                    "暂不支持多跳 JOIN: {} → {} (经过 {} 跳)",
-                    req.table,
-                    target_table,
-                    path.len()
-                )));
-            }
-            let hop = &path[0];
+            // 逐跳执行：每一跳从当前结果中收集 join key → 查找下一跳表 → 合并
+            for (hop_idx, hop) in path.iter().enumerate() {
+                let is_last_hop = hop_idx == path.len() - 1;
+                let hop_target_table = &hop.table;
 
-            // 收集当前结果中的 join key 值
-            let join_values: Vec<Value> = result_rows
-                .iter()
-                .filter_map(|row| row.get(&hop.source_key).cloned())
-                .collect();
+                // 确定 join key 在结果行中的字段名
+                // 第一跳：source_key 来自主表（无前缀）
+                // 后续跳：source_key 来自中间表（带前缀）
+                let join_key_field = if hop_idx == 0 {
+                    hop.source_key.clone()
+                } else {
+                    format!("{}.{}", path[hop_idx - 1].table, hop.source_key)
+                };
 
-            if join_values.is_empty() {
-                result_rows.clear();
-                break;
-            }
+                // 收集当前结果中的 join key 值
+                let join_values: Vec<Value> = result_rows
+                    .iter()
+                    .filter_map(|row| row.get(&join_key_field).cloned())
+                    .collect();
 
-            // 批量查找关联表: In(join_key) + 用户指定的过滤条件
-            let mut target_filters = Self::extract_table_filters(&req.filters, target_table);
-            target_filters.insert(hop.target_key.clone(), json!({"$in": join_values}));
-            let target_rows = self.storage.scan_filtered(target_table, &target_filters)?;
-
-            // 构建 hash map: target_key_value → Vec<filtered_values>
-            let target_fields = req.fields.get(target_table).filter(|f| !f.is_empty());
-            let mut target_map: HashMap<Value, Vec<HashMap<String, Value>>> = HashMap::new();
-            for row in &target_rows {
-                if let Some(val) = row.values.get(&hop.target_key) {
-                    let filtered: HashMap<String, Value> = if let Some(fields) = target_fields {
-                        row.values
-                            .iter()
-                            .filter(|(k, _)| fields.contains(k))
-                            .map(|(k, v)| (k.clone(), v.clone()))
-                            .collect()
-                    } else {
-                        row.values.clone()
-                    };
-                    target_map.entry(val.clone()).or_default().push(filtered);
+                if join_values.is_empty() {
+                    result_rows.clear();
+                    break;
                 }
-            }
 
-            // 合并行（关联表字段加表名前缀避免冲突）
-            let mut merged = Vec::new();
-            for main_row in &result_rows {
-                if let Some(join_val) = main_row.get(&hop.source_key) {
-                    if let Some(matching) = target_map.get(join_val) {
-                        for target_vals in matching {
-                            let mut new_row = main_row.clone();
-                            for (k, v) in target_vals {
-                                new_row.insert(format!("{}.{}", target_table, k), v.clone());
+                // 批量查找关联表: In(join_key) + 用户指定的过滤条件（仅最后一跳应用用户过滤）
+                let mut target_filters = HashMap::new();
+                if is_last_hop {
+                    target_filters = Self::extract_table_filters(&req.filters, target_table);
+                }
+                target_filters.insert(hop.target_key.clone(), json!({"$in": join_values}));
+                let target_rows = self
+                    .storage
+                    .scan_filtered(hop_target_table, &target_filters)?;
+
+                // 构建 hash map: target_key_value → Vec<filtered_values>
+                // 最后一跳使用用户指定的字段，中间跳保留所有字段
+                let target_fields = if is_last_hop {
+                    req.fields.get(target_table).filter(|f| !f.is_empty())
+                } else {
+                    None
+                };
+                let mut target_map: HashMap<Value, Vec<HashMap<String, Value>>> = HashMap::new();
+                for row in &target_rows {
+                    if let Some(val) = row.get(&hop.target_key) {
+                        let filtered: HashMap<String, Value> = if let Some(fields) = target_fields {
+                            row.iter()
+                                .filter(|(k, _)| fields.iter().any(|f| f.as_str() == *k))
+                                .map(|(k, v)| (k.to_string(), v.to_json_value()))
+                                .collect()
+                        } else {
+                            row.iter()
+                                .map(|(k, v)| (k.to_string(), v.to_json_value()))
+                                .collect()
+                        };
+                        target_map
+                            .entry(val.to_json_value())
+                            .or_default()
+                            .push(filtered);
+                    }
+                }
+
+                // 合并行：所有关联表字段加表名前缀避免冲突
+                let prefix_table = if is_last_hop {
+                    target_table
+                } else {
+                    hop_target_table
+                };
+                let mut merged = Vec::new();
+                for main_row in &result_rows {
+                    if let Some(join_val) = main_row.get(&join_key_field) {
+                        if let Some(matching) = target_map.get(join_val) {
+                            for target_vals in matching {
+                                let mut new_row = main_row.clone();
+                                for (k, v) in target_vals {
+                                    new_row.insert(format!("{}.{}", prefix_table, k), v.clone());
+                                }
+                                merged.push(new_row);
                             }
-                            merged.push(new_row);
                         }
                     }
                 }
+                result_rows = merged;
             }
-            result_rows = merged;
+
+            if result_rows.is_empty() {
+                break;
+            }
         }
 
         // 5. 排序
@@ -300,6 +828,7 @@ impl DsqpExecutor {
             DsqpOperation::Update => self.execute_update(req)?,
             DsqpOperation::Delete => self.execute_delete(req)?,
             DsqpOperation::Aggregate => self.execute_aggregate(req)?,
+            DsqpOperation::VectorSearch => self.execute_vector_search(req)?,
             DsqpOperation::Begin => self.execute_begin(req)?,
             DsqpOperation::Commit => self.execute_commit(req)?,
             DsqpOperation::Rollback => self.execute_rollback(req)?,
@@ -402,20 +931,61 @@ impl DsqpExecutor {
     }
 
     fn execute_select(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        // v0.5: 跨表 $or/$and/$not 复合查询走专用路径
+        if Self::has_compound_filters(&req.filters) {
+            return self.execute_compound_query(req);
+        }
+
+        // v0.5 Plan Cache: check pattern fingerprint for cached plan
+        let pattern_fp = cache::pattern_fingerprint(
+            &req.operation.to_string(),
+            &req.table,
+            &req.filters,
+            &req.fields,
+        );
+        let cached_plan = cache::get_plan(&pattern_fp);
+
         // JOIN 检测：filters/fields 引用了非主表 → 走 JOIN 路径
-        let join_tables = Self::detect_join_tables(req);
+        let join_tables = if let Some(ref plan) = cached_plan {
+            if plan.is_join {
+                plan.involved_tables
+                    .iter()
+                    .filter(|t| *t != &req.table)
+                    .cloned()
+                    .collect::<Vec<_>>()
+            } else {
+                vec![]
+            }
+        } else {
+            Self::detect_join_tables(req)
+        };
+
         if !join_tables.is_empty() {
-            return self.execute_select_joined(req, &join_tables);
+            let response = self.execute_select_joined(req, &join_tables)?;
+            // Cache the plan (join pattern)
+            if cached_plan.is_none() {
+                let involved: Vec<String> = std::iter::once(req.table.clone())
+                    .chain(join_tables.iter().cloned())
+                    .collect();
+                cache::put_plan(
+                    pattern_fp,
+                    cache::CachedQueryPlan {
+                        join_paths: HashMap::new(), // paths computed inside execute_select_joined
+                        involved_tables: involved,
+                        is_join: true,
+                        is_pk_equality: false,
+                        pk_value: None,
+                    },
+                );
+            }
+            return Ok(response);
         }
 
         // v0.5: Extract single-table filters from multi-table filter format
         let single_table_filters = Self::extract_table_filters(&req.filters, &req.table);
 
         // P0: 主键点查短路 — 检测主键等值条件，直接调用 storage.get 避免 scan_filtered
-        if !single_table_filters.is_empty()
-            && req.order_by.is_empty()
-            && !req.distinct
-        {
+        if !single_table_filters.is_empty() && req.order_by.is_empty() && !req.distinct {
             if let Some(entity) = crate::entity::get_entity(&req.table) {
                 if let Some(pk) = entity.primary_key() {
                     if pk.field_type == crate::entity::FieldType::I64 {
@@ -425,22 +995,25 @@ impl DsqpExecutor {
                                 let has_extra = single_table_filters.len() > 1;
                                 if !has_extra {
                                     let row = self.storage.get(&req.table, key)?;
-                                    let rows: Vec<crate::storage::pks_backend::Row> =
-                                        row.into_iter().collect();
-                                    let total = rows.len() as u64;
-                                    let projected =
-                                        crate::storage::pks_backend::project_fields(
-                                            rows,
-                                            &req.fields,
-                                            &req.table,
-                                        );
-                                    let sensitive: Vec<String> = req.sensitive.clone();
-                                    let data: Vec<HashMap<String, Value>> = projected
-                                        .into_iter()
+                                    let total = row.is_some() as u64;
+                                    let sensitive: &Vec<String> = &req.sensitive;
+                                    let field_list =
+                                        req.fields.get(&req.table).filter(|f| !f.is_empty());
+                                    let data: Vec<HashMap<String, Value>> = row
+                                        .iter()
                                         .map(|row| {
-                                            row.values
-                                                .into_iter()
-                                                .filter(|(k, _)| !sensitive.contains(k))
+                                            row.iter()
+                                                .filter(|(k, _)| {
+                                                    // 投影：只保留指定字段
+                                                    if let Some(fl) = field_list {
+                                                        if !fl.iter().any(|f| f == *k) {
+                                                            return false;
+                                                        }
+                                                    }
+                                                    // 敏感字段过滤
+                                                    !sensitive.iter().any(|s| s.as_str() == *k)
+                                                })
+                                                .map(|(k, v)| (k.to_string(), v.to_json_value()))
                                                 .collect()
                                         })
                                         .collect();
@@ -461,7 +1034,11 @@ impl DsqpExecutor {
         }
 
         // Use scan_filtered for Field Index optimization; scan_projected for projection optimization
-        let projected_fields = req.fields.get(&req.table).filter(|f| !f.is_empty()).cloned();
+        let projected_fields = req
+            .fields
+            .get(&req.table)
+            .filter(|f| !f.is_empty())
+            .cloned();
         let used_scan_projected = single_table_filters.is_empty() && projected_fields.is_some();
         let rows = if single_table_filters.is_empty() {
             if let Some(ref fields) = projected_fields {
@@ -470,7 +1047,8 @@ impl DsqpExecutor {
                 self.storage.scan(&req.table)?
             }
         } else {
-            self.storage.scan_filtered(&req.table, &single_table_filters)?
+            self.storage
+                .scan_filtered(&req.table, &single_table_filters)?
         };
         let mut rows = rows;
         let total = rows.len() as u64;
@@ -480,27 +1058,21 @@ impl DsqpExecutor {
             for order in &req.order_by {
                 let desc = order.direction == SortDirection::Desc;
                 rows.sort_by(|a, b| {
-                    let va = a.values.get(&order.field);
-                    let vb = b.values.get(&order.field);
+                    let va = a.get(&order.field);
+                    let vb = b.get(&order.field);
                     match (va, vb) {
-                        (Some(Value::Number(na)), Some(Value::Number(nb))) => {
-                            let cmp = na
-                                .as_f64()
-                                .unwrap_or(0.0)
-                                .total_cmp(&nb.as_f64().unwrap_or(0.0));
-                            if desc {
-                                cmp.reverse()
-                            } else {
-                                cmp
+                        (Some(a_val), Some(b_val)) => {
+                            // 尝试数值比较
+                            if let (Some(na), Some(nb)) = (a_val.as_f64(), b_val.as_f64()) {
+                                let cmp = na.total_cmp(&nb);
+                                return if desc { cmp.reverse() } else { cmp };
                             }
-                        }
-                        (Some(Value::String(sa)), Some(Value::String(sb))) => {
-                            let cmp = sa.as_str().cmp(sb.as_str());
-                            if desc {
-                                cmp.reverse()
-                            } else {
-                                cmp
+                            // 尝试字符串比较
+                            if let (Some(sa), Some(sb)) = (a_val.as_str(), b_val.as_str()) {
+                                let cmp = sa.cmp(sb);
+                                return if desc { cmp.reverse() } else { cmp };
                             }
+                            std::cmp::Ordering::Equal
                         }
                         _ => std::cmp::Ordering::Equal,
                     }
@@ -526,9 +1098,11 @@ impl DsqpExecutor {
         if req.distinct {
             let mut seen = std::collections::HashSet::new();
             rows.retain(|row| {
-                let mut sorted_entries: Vec<(_, _)> = row.values.iter().collect();
-                sorted_entries.sort_by_key(|(k, _)| *k);
-                let fp = serde_json::to_string(&sorted_entries).unwrap_or_default();
+                let fp: String = row
+                    .iter()
+                    .map(|(k, v)| format!("{}:{:?}", k, v.to_json_value()))
+                    .collect::<Vec<_>>()
+                    .join("|");
                 seen.insert(fp)
             });
         }
@@ -538,9 +1112,9 @@ impl DsqpExecutor {
         let data: Vec<HashMap<String, Value>> = rows
             .into_iter()
             .map(|row| {
-                row.values
-                    .into_iter()
+                row.into_iter()
                     .filter(|(k, _)| !sensitive.contains(k))
+                    .map(|(k, v)| (k, v.to_json_value()))
                     .collect()
             })
             .collect();
@@ -563,6 +1137,10 @@ impl DsqpExecutor {
             values.insert(field.clone(), val.clone());
         }
         self.storage.insert(&req.table, key, values.clone())?;
+
+        // 自动索引向量数据
+        Self::index_vector_if_present(&req.table, key, &values);
+
         Ok(DsqpResponse::ok(
             "insert",
             &req.table,
@@ -591,7 +1169,12 @@ impl DsqpExecutor {
                 self.storage.update(&req.table, row.key, req.data.clone())?;
             }
             if let Some(new_row) = self.storage.get(&req.table, row.key)? {
-                updated.push(new_row.values);
+                updated.push(
+                    (*new_row)
+                        .iter()
+                        .map(|(k, v)| (k.to_string(), v.to_json_value()))
+                        .collect(),
+                );
             }
         }
         let total = updated.len() as u64;
@@ -624,6 +1207,107 @@ impl DsqpExecutor {
             error: None,
             error_code: None,
         })
+    }
+
+    // ========================================================================
+    // 向量搜索
+    // ========================================================================
+
+    /// 向量搜索：在指定表的向量索引中搜索 top-K 最近邻
+    ///
+    /// 请求格式：
+    /// - operation: VectorSearch
+    /// - table: 目标表名
+    /// - vector: 查询向量 [f32]
+    /// - top_k: 返回数量（默认 10）
+    /// - score_threshold: 距离阈值（可选）
+    ///
+    /// Insert 时如果 data 包含 "$vector" 字段，会自动索引到向量存储
+    fn execute_vector_search(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let query = match &req.vector {
+            Some(v) => v,
+            None => {
+                return Err(PksError::ValidationError(
+                    "VectorSearch 需要 vector 字段".into(),
+                ))
+            }
+        };
+
+        let k = req.top_k.unwrap_or(10);
+        let threshold = req.score_threshold;
+
+        let stores = VECTOR_STORES.read().unwrap();
+        let store = match stores.get(&req.table) {
+            Some(s) => s,
+            None => {
+                return Ok(DsqpResponse {
+                    data: vec![],
+                    total: Some(0),
+                    operation: "VectorSearch".into(),
+                    table: req.table.clone(),
+                    error: None,
+                    error_code: None,
+                })
+            }
+        };
+
+        let results = store.search(query, k);
+        let mut data: Vec<HashMap<String, Value>> = results
+            .into_iter()
+            .filter(|r| threshold.map_or(true, |t| r.score <= t))
+            .map(|r| {
+                let mut row = HashMap::new();
+                row.insert("_id".into(), json!(r.id));
+                row.insert("_score".into(), json!(r.score));
+                if let Some(meta) = store.get_metadata(r.id) {
+                    row.insert("_metadata".into(), json!(meta));
+                }
+                row
+            })
+            .collect();
+
+        let total = data.len() as u64;
+        Ok(DsqpResponse {
+            data,
+            total: Some(total),
+            operation: "VectorSearch".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    /// 在 Insert 时自动检测并索引向量数据
+    /// 如果 data 中包含 "$vector" 字段（Vec<f32>），自动存入向量索引
+    fn index_vector_if_present(table: &str, key: i64, data: &HashMap<String, Value>) {
+        let vector_val = match data.get("$vector") {
+            Some(v) => v,
+            None => return,
+        };
+
+        let vector: Vec<f32> = match vector_val.as_array() {
+            Some(arr) => arr
+                .iter()
+                .filter_map(|v| v.as_f64().map(|f| f as f32))
+                .collect(),
+            None => return,
+        };
+
+        if vector.is_empty() {
+            return;
+        }
+
+        let dim = vector.len();
+        let meta = data
+            .get("$vector_meta")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+
+        let mut stores = VECTOR_STORES.write().unwrap();
+        let store = stores
+            .entry(table.to_string())
+            .or_insert_with(|| VectorStore::new(dim));
+        store.insert(key as u64, vector, meta);
     }
 
     fn execute_aggregate(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
@@ -677,7 +1361,7 @@ impl DsqpExecutor {
             } else {
                 group_by
                     .iter()
-                    .filter_map(|f| row.values.get(f).map(|v| (f.clone(), v.clone())))
+                    .filter_map(|f| row.get(f).map(|v| (f.clone(), v.to_json_value())))
                     .collect()
             };
             groups.entry(group_key).or_default().push(row);
@@ -710,7 +1394,7 @@ impl DsqpExecutor {
                         let field = agg_field.field.as_deref().unwrap_or("");
                         let sum: f64 = group_rows
                             .iter()
-                            .filter_map(|r| r.values.get(field).and_then(|v| v.as_f64()))
+                            .filter_map(|r| r.get(field).and_then(|v| v.as_f64()))
                             .sum();
                         json!(sum)
                     }
@@ -718,7 +1402,7 @@ impl DsqpExecutor {
                         let field = agg_field.field.as_deref().unwrap_or("");
                         let values: Vec<f64> = group_rows
                             .iter()
-                            .filter_map(|r| r.values.get(field).and_then(|v| v.as_f64()))
+                            .filter_map(|r| r.get(field).and_then(|v| v.as_f64()))
                             .collect();
                         if values.is_empty() {
                             json!(0.0)
@@ -730,7 +1414,7 @@ impl DsqpExecutor {
                         let field = agg_field.field.as_deref().unwrap_or("");
                         let max = group_rows
                             .iter()
-                            .filter_map(|r| r.values.get(field).and_then(|v| v.as_f64()))
+                            .filter_map(|r| r.get(field).and_then(|v| v.as_f64()))
                             .fold(f64::NEG_INFINITY, f64::max);
                         if max == f64::NEG_INFINITY {
                             json!(Value::Null)
@@ -742,7 +1426,7 @@ impl DsqpExecutor {
                         let field = agg_field.field.as_deref().unwrap_or("");
                         let min = group_rows
                             .iter()
-                            .filter_map(|r| r.values.get(field).and_then(|v| v.as_f64()))
+                            .filter_map(|r| r.get(field).and_then(|v| v.as_f64()))
                             .fold(f64::INFINITY, f64::min);
                         if min == f64::INFINITY {
                             json!(Value::Null)
@@ -757,9 +1441,10 @@ impl DsqpExecutor {
 
             // HAVING 过滤：对聚合结果进行等值匹配
             if !agg_spec.having.is_empty() {
-                let matches = agg_spec.having.iter().all(|(k, v)| {
-                    result_row.get(k).map_or(false, |rv| rv == v)
-                });
+                let matches = agg_spec
+                    .having
+                    .iter()
+                    .all(|(k, v)| result_row.get(k).map_or(false, |rv| rv == v));
                 if !matches {
                     continue;
                 }
@@ -842,8 +1527,13 @@ impl DsqpExecutor {
 mod tests {
     use super::*;
     use crate::entity::{AccessLevel, EntityDef, FieldDef, FieldType, RelationDef};
-    use crate::protocol::{AggregateSpec, AggregateField, AggregateFunction};
+    use crate::protocol::{
+        AggregateField, AggregateFunction, AggregateSpec, OrderBy, Pagination, SortDirection,
+    };
     use crate::storage::pks_backend::PksBackend;
+
+    /// 全局测试互斥锁，防止并行测试操作 ENTITY_GRAPH 时互相干扰
+    static TEST_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
     fn setup_test_db() -> Arc<dyn StorageBackend> {
         let backend = PksBackend::open_memory();
@@ -981,9 +1671,20 @@ mod tests {
         Arc::new(backend)
     }
 
+    /// 获取 TEST_LOCK 并清空全局实体图后创建测试数据库
+    fn setup_test_db_locked() -> (
+        parking_lot::MutexGuard<'static, ()>,
+        Arc<dyn StorageBackend>,
+    ) {
+        let guard = TEST_LOCK.lock();
+        crate::entity::clear_entities();
+        let backend = setup_test_db();
+        (guard, backend)
+    }
+
     #[test]
     fn test_insert_and_select() {
-        let backend = setup_test_db();
+        let (_guard, backend) = setup_test_db_locked();
         let executor = DsqpExecutor::new(backend);
 
         let req = DsqpRequest {
@@ -1008,7 +1709,7 @@ mod tests {
 
     #[test]
     fn test_transaction_begin_commit() {
-        let backend = setup_test_db();
+        let (_guard, backend) = setup_test_db_locked();
         let executor = DsqpExecutor::new(backend);
 
         // 开始事务
@@ -1036,7 +1737,7 @@ mod tests {
 
     #[test]
     fn test_transaction_rollback() {
-        let backend = setup_test_db();
+        let (_guard, backend) = setup_test_db_locked();
         let executor = DsqpExecutor::new(backend);
 
         // 开始事务
@@ -1062,7 +1763,7 @@ mod tests {
 
     #[test]
     fn test_a2b_transfer() {
-        let backend = setup_test_db();
+        let (_guard, backend) = setup_test_db_locked();
         let executor = DsqpExecutor::new(backend);
 
         // 初始化账户数据（不指定 id，使用自动生成的 key）
@@ -1144,7 +1845,7 @@ mod tests {
 
     #[test]
     fn test_batch_transaction_success() {
-        let backend = setup_test_db();
+        let (_guard, backend) = setup_test_db_locked();
         let executor = DsqpExecutor::new(backend);
 
         // 构建批量事务：创建订单 + 更新库存 + 更新余额 + 记录日志
@@ -1196,7 +1897,7 @@ mod tests {
 
     #[test]
     fn test_batch_transaction_error_handling() {
-        let backend = setup_test_db();
+        let (_guard, backend) = setup_test_db_locked();
         let executor = DsqpExecutor::new(backend);
 
         // 构建会失败的批量事务
@@ -1229,7 +1930,7 @@ mod tests {
 
     #[test]
     fn test_having_filter_on_aggregate() {
-        let backend = setup_test_db();
+        let (_guard, backend) = setup_test_db_locked();
         let executor = DsqpExecutor::new(backend);
 
         // 插入测试数据：不同 user_id 的订单
@@ -1284,7 +1985,7 @@ mod tests {
 
     #[test]
     fn test_between_filter() {
-        let backend = setup_test_db();
+        let (_guard, backend) = setup_test_db_locked();
         let executor = DsqpExecutor::new(backend);
 
         // 插入不同 age 的用户
@@ -1311,14 +2012,18 @@ mod tests {
         };
         let res = executor.execute(&req).unwrap();
         assert_eq!(res.data.len(), 2); // Bob(30) 和 Charlie(40)
-        let names: Vec<&str> = res.data.iter().map(|r| r["name"].as_str().unwrap()).collect();
+        let names: Vec<&str> = res
+            .data
+            .iter()
+            .map(|r| r["name"].as_str().unwrap())
+            .collect();
         assert!(names.contains(&"Bob"));
         assert!(names.contains(&"Charlie"));
     }
 
     #[test]
     fn test_regex_filter() {
-        let backend = setup_test_db();
+        let (_guard, backend) = setup_test_db_locked();
         let executor = DsqpExecutor::new(backend);
 
         for name in ["Alice", "Bob", "Charlie", "Alex", "David"] {
@@ -1463,9 +2168,20 @@ mod tests {
         Arc::new(backend)
     }
 
+    /// 获取 TEST_LOCK 并清空全局实体图后创建 JOIN 测试数据库
+    fn setup_join_test_db_locked() -> (
+        parking_lot::MutexGuard<'static, ()>,
+        Arc<dyn StorageBackend>,
+    ) {
+        let guard = TEST_LOCK.lock();
+        crate::entity::clear_entities();
+        let backend = setup_join_test_db();
+        (guard, backend)
+    }
+
     #[test]
     fn test_basic_join() {
-        let backend = setup_join_test_db();
+        let (_guard, backend) = setup_join_test_db_locked();
         let executor = DsqpExecutor::new(backend);
 
         // 插入用户，获取实际 id
@@ -1482,7 +2198,11 @@ mod tests {
         }
 
         // 插入订单 (Alice 2 个, Bob 1 个)
-        for (idx, product, amount) in [(0usize, "Book", 29.99), (0, "Pen", 5.99), (1, "Laptop", 999.99)] {
+        for (idx, product, amount) in [
+            (0usize, "Book", 29.99),
+            (0, "Pen", 5.99),
+            (1, "Laptop", 999.99),
+        ] {
             let req = DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "orders".into(),
@@ -1500,6 +2220,7 @@ mod tests {
         let req = DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
+            filters: HashMap::from([("users".into(), json!({"age": {"$gte": 0}}))]),
             fields: HashMap::from([
                 ("users".into(), vec!["name".into()]),
                 ("orders".into(), vec!["product".into(), "amount".into()]),
@@ -1521,7 +2242,7 @@ mod tests {
 
     #[test]
     fn test_join_with_filter() {
-        let backend = setup_join_test_db();
+        let (_guard, backend) = setup_join_test_db_locked();
         let executor = DsqpExecutor::new(backend);
 
         // 插入用户，获取实际 id
@@ -1538,7 +2259,11 @@ mod tests {
         }
 
         // 插入订单
-        for (idx, product, amount) in [(0usize, "Book", 29.99), (0, "Pen", 5.99), (1, "Laptop", 999.99)] {
+        for (idx, product, amount) in [
+            (0usize, "Book", 29.99),
+            (0, "Pen", 5.99),
+            (1, "Laptop", 999.99),
+        ] {
             let req = DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "orders".into(),
@@ -1572,7 +2297,7 @@ mod tests {
 
     #[test]
     fn test_join_no_matching_rows() {
-        let backend = setup_join_test_db();
+        let (_guard, backend) = setup_join_test_db_locked();
         let executor = DsqpExecutor::new(backend);
 
         // 插入用户但没有订单
@@ -1596,5 +2321,1671 @@ mod tests {
         };
         let res = executor.execute(&req).unwrap();
         assert_eq!(res.data.len(), 0);
+    }
+
+    /// 创建三表关联测试库（users → orders → products，支持多跳 JOIN）
+    fn setup_multi_hop_db() -> Arc<dyn StorageBackend> {
+        let backend = PksBackend::open_memory();
+
+        // users 表
+        let user_entity = EntityDef {
+            table_name: "users".into(),
+            fields: vec![
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "name".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
+            ],
+            relations: HashMap::from([(
+                "orders".into(),
+                RelationDef {
+                    target_table: "orders".into(),
+                    key: "id".into(),
+                    target_key: "user_id".into(),
+                    access: AccessLevel::Auto,
+                },
+            )]),
+            ..Default::default()
+        };
+        backend.create_table(&user_entity).unwrap();
+
+        // orders 表（关联 users 和 products）
+        let order_entity = EntityDef {
+            table_name: "orders".into(),
+            fields: vec![
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "user_id".into(),
+                    field_type: FieldType::I64,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "product_id".into(),
+                    field_type: FieldType::I64,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "quantity".into(),
+                    field_type: FieldType::I64,
+                    ..Default::default()
+                },
+            ],
+            relations: HashMap::from([(
+                "products".into(),
+                RelationDef {
+                    target_table: "products".into(),
+                    key: "product_id".into(),
+                    target_key: "id".into(),
+                    access: AccessLevel::Auto,
+                },
+            )]),
+            ..Default::default()
+        };
+        backend.create_table(&order_entity).unwrap();
+
+        // products 表
+        let product_entity = EntityDef {
+            table_name: "products".into(),
+            fields: vec![
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "title".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "price".into(),
+                    field_type: FieldType::F64,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        backend.create_table(&product_entity).unwrap();
+
+        Arc::new(backend)
+    }
+
+    /// 获取 TEST_LOCK 并清空全局实体图后创建多跳 JOIN 测试数据库
+    fn setup_multi_hop_db_locked() -> (
+        parking_lot::MutexGuard<'static, ()>,
+        Arc<dyn StorageBackend>,
+    ) {
+        let guard = TEST_LOCK.lock();
+        crate::entity::clear_entities();
+        let backend = setup_multi_hop_db();
+        (guard, backend)
+    }
+
+    #[test]
+    fn test_multi_hop_join() {
+        let (_guard, backend) = setup_multi_hop_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        // 插入产品
+        let mut product_ids = Vec::new();
+        for (title, price) in [("Rust Book", 49.99), ("Keyboard", 129.99)] {
+            let res = executor
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "products".into(),
+                    data: HashMap::from([
+                        ("title".into(), json!(title)),
+                        ("price".into(), json!(price)),
+                    ]),
+                    ..Default::default()
+                })
+                .unwrap();
+            product_ids.push(res.data[0]["id"].as_i64().unwrap());
+        }
+
+        // 插入用户
+        let mut user_ids = Vec::new();
+        for name in ["Alice", "Bob"] {
+            let res = executor
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "users".into(),
+                    data: HashMap::from([("name".into(), json!(name))]),
+                    ..Default::default()
+                })
+                .unwrap();
+            user_ids.push(res.data[0]["id"].as_i64().unwrap());
+        }
+
+        // 插入订单（Alice 买了 Rust Book，Bob 买了 Keyboard）
+        executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "orders".into(),
+                data: HashMap::from([
+                    ("user_id".into(), json!(user_ids[0])),
+                    ("product_id".into(), json!(product_ids[0])),
+                    ("quantity".into(), json!(2i64)),
+                ]),
+                ..Default::default()
+            })
+            .unwrap();
+        executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "orders".into(),
+                data: HashMap::from([
+                    ("user_id".into(), json!(user_ids[1])),
+                    ("product_id".into(), json!(product_ids[1])),
+                    ("quantity".into(), json!(1i64)),
+                ]),
+                ..Default::default()
+            })
+            .unwrap();
+
+        // 多跳 JOIN: users → orders → products
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                fields: HashMap::from([
+                    ("users".into(), vec!["name".into()]),
+                    ("orders".into(), vec!["quantity".into()]),
+                    ("products".into(), vec!["title".into(), "price".into()]),
+                ]),
+                ..Default::default()
+            })
+            .unwrap();
+
+        // 应该有 2 行结果
+        assert_eq!(res.data.len(), 2);
+        assert_eq!(res.total, Some(2));
+
+        // 验证字段名带表名前缀
+        for row in &res.data {
+            assert!(row.contains_key("name"));
+            assert!(row.contains_key("orders.quantity"));
+            assert!(row.contains_key("products.title"));
+            assert!(row.contains_key("products.price"));
+        }
+    }
+
+    #[tokio::test]
+    async fn test_execute_async() {
+        let _guard = TEST_LOCK.lock();
+        crate::entity::clear_entities();
+        let db = crate::PksDb::open_memory().unwrap();
+        db.create_table(EntityDef {
+            table_name: "async_users".into(),
+            fields: vec![
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "name".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        })
+        .unwrap();
+
+        // 同步插入
+        let insert_res = db
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "async_users".into(),
+                data: HashMap::from([("name".into(), json!("Alice"))]),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(insert_res.total, Some(1));
+
+        // 同步查询验证（无过滤 - 验证数据存在）
+        let all_res = db
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "async_users".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(
+            all_res.data.len(),
+            1,
+            "scan all should find 1 row, got: {:?}",
+            all_res
+        );
+
+        // 同步查询验证（有过滤）
+        let sync_res = db
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "async_users".into(),
+                filters: HashMap::from([("async_users".into(), json!({"name": "Alice"}))]),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(
+            sync_res.data.len(),
+            1,
+            "sync filtered select should find 1 row, got: {:?}",
+            sync_res
+        );
+
+        // 异步查询
+        let res = db
+            .execute_async(DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "async_users".into(),
+                filters: HashMap::from([("async_users".into(), json!({"name": "Alice"}))]),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(res.data.len(), 1);
+        assert_eq!(res.data[0]["name"], json!("Alice"));
+    }
+
+    #[tokio::test]
+    async fn test_execute_batch_async() {
+        let _guard = TEST_LOCK.lock();
+        crate::entity::clear_entities();
+        let db = crate::PksDb::open_memory().unwrap();
+        db.create_table(EntityDef {
+            table_name: "batch_users".into(),
+            fields: vec![
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "name".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        })
+        .unwrap();
+
+        // 并行插入多个用户
+        let requests: Vec<DsqpRequest> = ["Alice", "Bob", "Charlie"]
+            .iter()
+            .map(|name| DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "batch_users".into(),
+                data: HashMap::from([("name".into(), json!(*name))]),
+                ..Default::default()
+            })
+            .collect();
+
+        let results = db.execute_batch_async(requests).await;
+        assert_eq!(results.len(), 3);
+        for res in &results {
+            assert!(res.error.is_none());
+            assert_eq!(res.total, Some(1));
+        }
+
+        // 异步查询验证
+        let res = db
+            .execute_async(DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "batch_users".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(res.data.len(), 3);
+    }
+
+    // ====================================================================
+    // 以下为新增测试（20 个）
+    // ====================================================================
+
+    #[test]
+    fn test_executor_new_defaults() {
+        let backend = PksBackend::open_memory();
+        let executor = DsqpExecutor::new(Arc::new(backend));
+        // 默认 max_limit = 1000
+        assert_eq!(executor.max_limit, 1000);
+    }
+
+    #[test]
+    fn test_filter_eq() {
+        let (_guard, backend) = setup_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        for (name, age) in [("Alice", 25_i64), ("Bob", 30_i64), ("Charlie", 25_i64)] {
+            executor
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "users".into(),
+                    data: HashMap::from([("name".into(), json!(name)), ("age".into(), json!(age))]),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+
+        // $eq 精确匹配
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                filters: HashMap::from([("users".into(), json!({"name": "Alice"}))]),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 1);
+        assert_eq!(res.data[0]["name"], json!("Alice"));
+    }
+
+    #[test]
+    fn test_filter_gt_lt_gte_lte() {
+        let (_guard, backend) = setup_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        for (name, age) in [
+            ("Alice", 20_i64),
+            ("Bob", 30_i64),
+            ("Charlie", 40_i64),
+            ("Dave", 50_i64),
+        ] {
+            executor
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "users".into(),
+                    data: HashMap::from([
+                        ("name".into(), json!(name)),
+                        ("age".into(), json!(age)),
+                        ("balance".into(), json!(0.0)),
+                    ]),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+
+        // $gt: age > 30 → Charlie(40), Dave(50)
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                filters: HashMap::from([("users".into(), json!({"age": {"$gt": 30}}))]),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 2);
+
+        // $lt: age < 40 → Alice(20), Bob(30)
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                filters: HashMap::from([("users".into(), json!({"age": {"$lt": 40}}))]),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 2);
+
+        // $gte: age >= 30 → Bob(30), Charlie(40), Dave(50)
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                filters: HashMap::from([("users".into(), json!({"age": {"$gte": 30}}))]),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 3);
+
+        // $lte: age <= 25 → Alice(20)
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                filters: HashMap::from([("users".into(), json!({"age": {"$lte": 25}}))]),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 1);
+        assert_eq!(res.data[0]["name"], json!("Alice"));
+    }
+
+    #[test]
+    fn test_filter_ne() {
+        let (_guard, backend) = setup_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        for (name, age) in [("Alice", 25_i64), ("Bob", 30_i64), ("Charlie", 25_i64)] {
+            executor
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "users".into(),
+                    data: HashMap::from([("name".into(), json!(name)), ("age".into(), json!(age))]),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+
+        // $ne: age != 25 → Bob(30)
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                filters: HashMap::from([("users".into(), json!({"age": {"$ne": 25}}))]),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 1);
+        assert_eq!(res.data[0]["name"], json!("Bob"));
+    }
+
+    #[test]
+    fn test_filter_in() {
+        let (_guard, backend) = setup_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        for (name, age) in [
+            ("Alice", 25_i64),
+            ("Bob", 30_i64),
+            ("Charlie", 35_i64),
+            ("Dave", 40_i64),
+        ] {
+            executor
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "users".into(),
+                    data: HashMap::from([
+                        ("name".into(), json!(name)),
+                        ("age".into(), json!(age)),
+                        ("balance".into(), json!(0.0)),
+                    ]),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+
+        // $in: name in ["Alice", "Charlie"]
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                filters: HashMap::from([(
+                    "users".into(),
+                    json!({"name": {"$in": ["Alice", "Charlie"]}}),
+                )]),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 2);
+        let names: Vec<&str> = res
+            .data
+            .iter()
+            .map(|r| r["name"].as_str().unwrap())
+            .collect();
+        assert!(names.contains(&"Alice"));
+        assert!(names.contains(&"Charlie"));
+    }
+
+    #[test]
+    fn test_filter_like() {
+        let (_guard, backend) = setup_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        for name in ["Alice", "Alex", "Bob", "Charlie", "Amanda"] {
+            executor
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "users".into(),
+                    data: HashMap::from([
+                        ("name".into(), json!(name)),
+                        ("age".into(), json!(25i64)),
+                        ("balance".into(), json!(0.0)),
+                    ]),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+
+        // $like: 名字以 "Al" 开头
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                filters: HashMap::from([("users".into(), json!({"name": {"$like": "Al%"}}))]),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 2); // Alice, Alex
+    }
+
+    #[test]
+    fn test_insert_single() {
+        let (_guard, backend) = setup_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "users".into(),
+                data: HashMap::from([
+                    ("name".into(), json!("Alice")),
+                    ("age".into(), json!(30i64)),
+                ]),
+                ..Default::default()
+            })
+            .unwrap();
+
+        assert_eq!(res.operation, "insert");
+        assert_eq!(res.total, Some(1));
+        assert_eq!(res.data.len(), 1);
+        assert_eq!(res.data[0]["name"], json!("Alice"));
+        assert!(res.data[0]["id"].as_i64().is_some());
+    }
+
+    #[test]
+    fn test_insert_batch_insert_all() {
+        let (_guard, backend) = setup_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        // 批量插入 5 条用户
+        for (name, age) in [
+            ("Alice", 25_i64),
+            ("Bob", 30_i64),
+            ("Charlie", 35_i64),
+            ("Dave", 40_i64),
+            ("Eve", 45_i64),
+        ] {
+            executor
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "users".into(),
+                    data: HashMap::from([("name".into(), json!(name)), ("age".into(), json!(age))]),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+
+        // 验证全部可查到
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 5);
+    }
+
+    #[test]
+    fn test_update_basic() {
+        let (_guard, backend) = setup_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        // 插入用户
+        let insert_res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "users".into(),
+                data: HashMap::from([
+                    ("name".into(), json!("Alice")),
+                    ("age".into(), json!(25i64)),
+                    ("balance".into(), json!(100.0)),
+                ]),
+                ..Default::default()
+            })
+            .unwrap();
+        let id = insert_res.data[0]["id"].as_i64().unwrap();
+
+        // 更新 age
+        let update_res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Update,
+                table: "users".into(),
+                filters: HashMap::from([("users".into(), json!({"id": id}))]),
+                data: HashMap::from([("age".into(), json!(30i64))]),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(update_res.total, Some(1));
+        assert_eq!(update_res.data[0]["age"], json!(30));
+    }
+
+    #[test]
+    fn test_update_with_filter() {
+        let (_guard, backend) = setup_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        for (name, age) in [("Alice", 25_i64), ("Bob", 30_i64), ("Charlie", 35_i64)] {
+            executor
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "users".into(),
+                    data: HashMap::from([("name".into(), json!(name)), ("age".into(), json!(age))]),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+
+        // 只更新 age > 28 的用户
+        let update_res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Update,
+                table: "users".into(),
+                filters: HashMap::from([("users".into(), json!({"age": {"$gt": 28}}))]),
+                data: HashMap::from([("age".into(), json!(99i64))]),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(update_res.total, Some(2)); // Bob(30) 和 Charlie(35)
+
+        // 验证 Alice 未被更新
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                filters: HashMap::from([("users".into(), json!({"name": "Alice"}))]),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data[0]["age"], json!(25));
+    }
+
+    #[test]
+    fn test_delete_basic() {
+        let (_guard, backend) = setup_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        let insert_res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "users".into(),
+                data: HashMap::from([
+                    ("name".into(), json!("Alice")),
+                    ("age".into(), json!(25i64)),
+                ]),
+                ..Default::default()
+            })
+            .unwrap();
+        let id = insert_res.data[0]["id"].as_i64().unwrap();
+
+        // 删除
+        let del_res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Delete,
+                table: "users".into(),
+                filters: HashMap::from([("users".into(), json!({"id": id}))]),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(del_res.total, Some(1));
+        assert_eq!(del_res.operation, "delete");
+
+        // 验证已删除
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                filters: HashMap::from([("users".into(), json!({"id": id}))]),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 0);
+    }
+
+    #[test]
+    fn test_count_aggregate() {
+        let (_guard, backend) = setup_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        for (name, age) in [("Alice", 25_i64), ("Bob", 30_i64), ("Charlie", 35_i64)] {
+            executor
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "users".into(),
+                    data: HashMap::from([
+                        ("name".into(), json!(name)),
+                        ("age".into(), json!(age)),
+                        ("balance".into(), json!(0.0)),
+                    ]),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+
+        // COUNT(*)
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Aggregate,
+                table: "users".into(),
+                aggregate: Some(AggregateSpec {
+                    aggregates: vec![AggregateField {
+                        function: AggregateFunction::Count,
+                        field: None,
+                        alias: Some("total".into()),
+                    }],
+                    group_by: vec![],
+                    having: HashMap::new(),
+                }),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 1);
+        assert_eq!(res.data[0]["total"], json!(3u64));
+    }
+
+    #[test]
+    fn test_sum_avg_aggregate() {
+        let (_guard, backend) = setup_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        for amount in [100.0, 200.0, 300.0] {
+            executor
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "orders".into(),
+                    data: HashMap::from([
+                        ("order_id".into(), json!("ORD-test")),
+                        ("user_id".into(), json!(1i64)),
+                        ("total_amount".into(), json!(amount)),
+                        ("status".into(), json!("paid")),
+                    ]),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Aggregate,
+                table: "orders".into(),
+                aggregate: Some(AggregateSpec {
+                    aggregates: vec![
+                        AggregateField {
+                            function: AggregateFunction::Sum,
+                            field: Some("total_amount".into()),
+                            alias: Some("sum_amt".into()),
+                        },
+                        AggregateField {
+                            function: AggregateFunction::Avg,
+                            field: Some("total_amount".into()),
+                            alias: Some("avg_amt".into()),
+                        },
+                    ],
+                    group_by: vec![],
+                    having: HashMap::new(),
+                }),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 1);
+        assert_eq!(res.data[0]["sum_amt"], json!(600.0));
+        assert_eq!(res.data[0]["avg_amt"], json!(200.0));
+    }
+
+    #[test]
+    fn test_min_max_aggregate() {
+        let (_guard, backend) = setup_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        for (name, age) in [("Alice", 25_i64), ("Bob", 30_i64), ("Charlie", 45_i64)] {
+            executor
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "users".into(),
+                    data: HashMap::from([
+                        ("name".into(), json!(name)),
+                        ("age".into(), json!(age)),
+                        ("balance".into(), json!(0.0)),
+                    ]),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Aggregate,
+                table: "users".into(),
+                aggregate: Some(AggregateSpec {
+                    aggregates: vec![
+                        AggregateField {
+                            function: AggregateFunction::Min,
+                            field: Some("age".into()),
+                            alias: Some("min_age".into()),
+                        },
+                        AggregateField {
+                            function: AggregateFunction::Max,
+                            field: Some("age".into()),
+                            alias: Some("max_age".into()),
+                        },
+                    ],
+                    group_by: vec![],
+                    having: HashMap::new(),
+                }),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 1);
+        assert_eq!(res.data[0]["min_age"], json!(25.0));
+        assert_eq!(res.data[0]["max_age"], json!(45.0));
+    }
+
+    #[test]
+    fn test_sort_ascending() {
+        let (_guard, backend) = setup_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        for (name, age) in [("Charlie", 35_i64), ("Alice", 25_i64), ("Bob", 30_i64)] {
+            executor
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "users".into(),
+                    data: HashMap::from([
+                        ("name".into(), json!(name)),
+                        ("age".into(), json!(age)),
+                        ("balance".into(), json!(0.0)),
+                    ]),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+
+        // 按 name 升序（使用 filter 使缓存 key 唯一）
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                filters: HashMap::from([("users".into(), json!({"age": {"$gte": 0}}))]),
+                order_by: vec![OrderBy {
+                    field: "name".into(),
+                    direction: SortDirection::Asc,
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 3);
+        assert_eq!(res.data[0]["name"], json!("Alice"));
+        assert_eq!(res.data[1]["name"], json!("Bob"));
+        assert_eq!(res.data[2]["name"], json!("Charlie"));
+
+        // 按 age 降序（不同 filter → 不同缓存 key）
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                filters: HashMap::from([("users".into(), json!({"age": {"$gt": 0}}))]),
+                order_by: vec![OrderBy {
+                    field: "age".into(),
+                    direction: SortDirection::Desc,
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 3);
+        assert_eq!(res.data[0]["name"], json!("Charlie"));
+        assert_eq!(res.data[0]["age"], json!(35));
+        assert_eq!(res.data[1]["name"], json!("Bob"));
+        assert_eq!(res.data[2]["name"], json!("Alice"));
+        assert_eq!(res.data[2]["age"], json!(25));
+    }
+
+    #[test]
+    fn test_limit_and_offset() {
+        let (_guard, backend) = setup_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        for (name, age) in [
+            ("A", 1_i64),
+            ("B", 2_i64),
+            ("C", 3_i64),
+            ("D", 4_i64),
+            ("E", 5_i64),
+        ] {
+            executor
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "users".into(),
+                    data: HashMap::from([
+                        ("name".into(), json!(name)),
+                        ("age".into(), json!(age)),
+                        ("balance".into(), json!(0.0)),
+                    ]),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+
+        // limit 2 → 返回 2 条（使用唯一 filter 避免缓存冲突）
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                filters: HashMap::from([("users".into(), json!({"age": {"$lte": 5}}))]),
+                pagination: Some(Pagination {
+                    limit: 2,
+                    offset: 0,
+                }),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 2);
+
+        // offset 3, limit 2 → 返回第 4、5 条（不同 filter）
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                filters: HashMap::from([("users".into(), json!({"age": {"$gte": 1}}))]),
+                pagination: Some(Pagination {
+                    limit: 2,
+                    offset: 3,
+                }),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 2);
+
+        // offset 10, limit 5 → 超出范围，返回空（不同 filter）
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                filters: HashMap::from([("users".into(), json!({"age": {"$gt": 0}}))]),
+                pagination: Some(Pagination {
+                    limit: 5,
+                    offset: 10,
+                }),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 0);
+    }
+
+    #[test]
+    fn test_project_fields() {
+        let (_guard, backend) = setup_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "users".into(),
+                data: HashMap::from([
+                    ("name".into(), json!("Alice")),
+                    ("age".into(), json!(25i64)),
+                    ("balance".into(), json!(1000.0)),
+                ]),
+                ..Default::default()
+            })
+            .unwrap();
+
+        // 只投影 name 和 age
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                fields: HashMap::from([("users".into(), vec!["name".into(), "age".into()])]),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 1);
+        assert!(res.data[0].contains_key("name"));
+        assert!(res.data[0].contains_key("age"));
+        // balance 不在投影中
+        assert!(!res.data[0].contains_key("balance"));
+    }
+
+    #[test]
+    fn test_join_basic_with_data() {
+        let (_guard, backend) = setup_join_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        // 插入用户
+        let mut user_ids = Vec::new();
+        for (name, age) in [("Alice", 25_i64), ("Bob", 30_i64)] {
+            let res = executor
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "users".into(),
+                    data: HashMap::from([("name".into(), json!(name)), ("age".into(), json!(age))]),
+                    ..Default::default()
+                })
+                .unwrap();
+            user_ids.push(res.data[0]["id"].as_i64().unwrap());
+        }
+
+        // 插入订单
+        for (idx, product, amount) in [(0usize, "Book", 29.99), (1, "Laptop", 999.99)] {
+            executor
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "orders".into(),
+                    data: HashMap::from([
+                        ("user_id".into(), json!(user_ids[idx])),
+                        ("product".into(), json!(product)),
+                        ("amount".into(), json!(amount)),
+                    ]),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+
+        // JOIN 查询
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                fields: HashMap::from([
+                    ("users".into(), vec!["name".into()]),
+                    ("orders".into(), vec!["product".into()]),
+                ]),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 2);
+        for row in &res.data {
+            assert!(row.contains_key("name"));
+            assert!(row.contains_key("orders.product"));
+        }
+    }
+
+    #[test]
+    fn test_join_with_sort() {
+        let (_guard, backend) = setup_join_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        let mut user_ids = Vec::new();
+        for (name, age) in [("Alice", 25_i64), ("Bob", 30_i64)] {
+            let res = executor
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "users".into(),
+                    data: HashMap::from([("name".into(), json!(name)), ("age".into(), json!(age))]),
+                    ..Default::default()
+                })
+                .unwrap();
+            user_ids.push(res.data[0]["id"].as_i64().unwrap());
+        }
+
+        for (idx, product, amount) in [
+            (0usize, "Book", 29.99),
+            (0, "Pen", 5.99),
+            (1, "Laptop", 999.99),
+        ] {
+            executor
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "orders".into(),
+                    data: HashMap::from([
+                        ("user_id".into(), json!(user_ids[idx])),
+                        ("product".into(), json!(product)),
+                        ("amount".into(), json!(amount)),
+                    ]),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+
+        // JOIN + 排序（按 name 降序）
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                fields: HashMap::from([
+                    ("users".into(), vec!["name".into()]),
+                    ("orders".into(), vec!["product".into(), "amount".into()]),
+                ]),
+                order_by: vec![OrderBy {
+                    field: "name".into(),
+                    direction: SortDirection::Desc,
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 3);
+        // 降序: Bob 排第一
+        assert_eq!(res.data[0]["name"], json!("Bob"));
+    }
+
+    #[test]
+    fn test_error_invalid_table_name() {
+        let (_guard, backend) = setup_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        // 查询不存在的表
+        let result = executor.execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "non_existent".into(),
+            ..Default::default()
+        });
+        assert!(result.is_err());
+        let err = result.unwrap_err();
+        assert!(err.to_string().contains("表不存在"));
+
+        // 向不存在的表插入
+        let result = executor.execute(&DsqpRequest {
+            operation: DsqpOperation::Insert,
+            table: "ghost_table".into(),
+            data: HashMap::from([("x".into(), json!(1))]),
+            ..Default::default()
+        });
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("表不存在"));
+    }
+
+    #[test]
+    fn test_error_unimplemented_operation() {
+        let (_guard, backend) = setup_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        // Observe 操作未实现，但不应 panic
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Observe,
+                table: "users".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(res.error.is_some());
+        assert!(res.error.unwrap().contains("尚未实现"));
+    }
+
+    #[test]
+    fn test_empty_table_select() {
+        let (_guard, backend) = setup_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        // 空表查询
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 0);
+        assert_eq!(res.total, Some(0));
+    }
+
+    #[test]
+    fn test_aggregate_with_group_by() {
+        let (_guard, backend) = setup_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        // 插入不同 status 的订单
+        for (status, count) in [("paid", 3), ("pending", 2)] {
+            for i in 0..count {
+                executor
+                    .execute(&DsqpRequest {
+                        operation: DsqpOperation::Insert,
+                        table: "orders".into(),
+                        data: HashMap::from([
+                            ("order_id".into(), json!(format!("ORD-{}-{}", status, i))),
+                            ("user_id".into(), json!(1i64)),
+                            ("total_amount".into(), json!(100.0)),
+                            ("status".into(), json!(status)),
+                        ]),
+                        ..Default::default()
+                    })
+                    .unwrap();
+            }
+        }
+
+        // GROUP BY status
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Aggregate,
+                table: "orders".into(),
+                aggregate: Some(AggregateSpec {
+                    aggregates: vec![AggregateField {
+                        function: AggregateFunction::Count,
+                        field: None,
+                        alias: Some("cnt".into()),
+                    }],
+                    group_by: vec!["status".into()],
+                    having: HashMap::new(),
+                }),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 2);
+
+        for row in &res.data {
+            if row["status"] == json!("paid") {
+                assert_eq!(row["cnt"], json!(3u64));
+            } else if row["status"] == json!("pending") {
+                assert_eq!(row["cnt"], json!(2u64));
+            }
+        }
+    }
+
+    #[test]
+    fn test_sensitive_field_excluded() {
+        let (_guard, backend) = setup_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "users".into(),
+                data: HashMap::from([
+                    ("name".into(), json!("Alice")),
+                    ("age".into(), json!(25i64)),
+                    ("balance".into(), json!(1000.0)),
+                ]),
+                ..Default::default()
+            })
+            .unwrap();
+
+        // 将 balance 标记为敏感字段
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                sensitive: vec!["balance".into()],
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 1);
+        assert!(!res.data[0].contains_key("balance"));
+        assert!(res.data[0].contains_key("name"));
+        assert!(res.data[0].contains_key("age"));
+    }
+
+    #[test]
+    fn test_execute_async_with_filter() {
+        let db = {
+            let _guard = TEST_LOCK.lock();
+            crate::entity::clear_entities();
+            let db = crate::PksDb::open_memory().unwrap();
+            db.create_table(EntityDef {
+                table_name: "filter_users".into(),
+                fields: vec![
+                    FieldDef {
+                        name: "id".into(),
+                        field_type: FieldType::I64,
+                        primary_key: true,
+                        ..Default::default()
+                    },
+                    FieldDef {
+                        name: "name".into(),
+                        field_type: FieldType::String,
+                        ..Default::default()
+                    },
+                    FieldDef {
+                        name: "active".into(),
+                        field_type: FieldType::Bool,
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            })
+            .unwrap();
+
+            // 插入测试数据（在锁内完成）
+            for (name, active) in [("Alice", true), ("Bob", false), ("Charlie", true)] {
+                db.execute(&DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "filter_users".into(),
+                    data: HashMap::from([
+                        ("name".into(), json!(name)),
+                        ("active".into(), json!(active)),
+                    ]),
+                    ..Default::default()
+                })
+                .unwrap();
+            }
+
+            // 验证过滤功能
+            let res = db
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Select,
+                    table: "filter_users".into(),
+                    filters: HashMap::from([("filter_users".into(), json!({"active": true}))]),
+                    ..Default::default()
+                })
+                .unwrap();
+            assert_eq!(res.data.len(), 2);
+            for row in &res.data {
+                assert_eq!(row["active"], json!(true));
+            }
+        };
+    }
+
+    #[test]
+    fn test_execute_batch() {
+        let (_guard, backend) = setup_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        let requests = vec![
+            DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "users".into(),
+                data: HashMap::from([
+                    ("name".into(), json!("Alice")),
+                    ("age".into(), json!(25i64)),
+                ]),
+                ..Default::default()
+            },
+            DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "users".into(),
+                data: HashMap::from([("name".into(), json!("Bob")), ("age".into(), json!(30i64))]),
+                ..Default::default()
+            },
+            // 无效请求（表不存在）- execute_batch 应返回错误响应而不是 panic
+            DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "non_existent".into(),
+                data: HashMap::from([("x".into(), json!(1))]),
+                ..Default::default()
+            },
+        ];
+
+        let results = executor.execute_batch(&requests);
+        assert_eq!(results.len(), 3);
+        // 前两个成功
+        assert!(results[0].error.is_none());
+        assert!(results[1].error.is_none());
+        // 第三个失败
+        assert!(results[2].error.is_some());
+        assert!(results[2].error.as_ref().unwrap().contains("表不存在"));
+    }
+
+    #[test]
+    fn test_pagination_limit_zero_error() {
+        let (_guard, backend) = setup_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        // limit=0 应校验失败
+        let result = executor.execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".into(),
+            pagination: Some(Pagination {
+                limit: 0,
+                offset: 0,
+            }),
+            ..Default::default()
+        });
+        assert!(result.is_err());
+    }
+
+    // ====================================================================
+    // v0.5: 跨表 $or/$and/$not 复合查询测试
+    // ====================================================================
+
+    #[test]
+    fn test_compound_or_single_table() {
+        let (_guard, backend) = setup_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        for (name, age) in [("Alice", 20_i64), ("Bob", 30_i64), ("Charlie", 40_i64)] {
+            executor
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "users".into(),
+                    data: HashMap::from([
+                        ("name".into(), json!(name)),
+                        ("age".into(), json!(age)),
+                        ("balance".into(), json!(0.0)),
+                    ]),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+
+        // $or 并集: base filter age > 35 → Charlie(40); $or name == "Alice" → 追加 Alice(20)
+        // 结果: Charlie + Alice = 2人（并集）
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                filters: HashMap::from([
+                    ("users".into(), json!({"age": {"$gt": 35}})),
+                    (
+                        "$or".into(),
+                        json!([
+                            {"users.name": "Alice"}
+                        ]),
+                    ),
+                ]),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 2);
+        let names: Vec<&str> = res
+            .data
+            .iter()
+            .map(|r| r["name"].as_str().unwrap())
+            .collect();
+        assert!(names.contains(&"Alice"));
+        assert!(names.contains(&"Charlie"));
+    }
+
+    #[test]
+    fn test_compound_and_single_table() {
+        let (_guard, backend) = setup_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        for (name, age) in [("Alice", 20_i64), ("Bob", 30_i64), ("Charlie", 40_i64)] {
+            executor
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "users".into(),
+                    data: HashMap::from([
+                        ("name".into(), json!(name)),
+                        ("age".into(), json!(age)),
+                        ("balance".into(), json!(0.0)),
+                    ]),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+
+        // $and: age > 25 AND age < 35 → only Bob(30)
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                filters: HashMap::from([
+                    ("users".into(), json!({"age": {"$gte": 0}})),
+                    (
+                        "$and".into(),
+                        json!([
+                            {"users.age": {"$gt": 25}},
+                            {"users.age": {"$lt": 35}}
+                        ]),
+                    ),
+                ]),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 1);
+        assert_eq!(res.data[0]["name"], json!("Bob"));
+    }
+
+    #[test]
+    fn test_compound_not_single_table() {
+        let (_guard, backend) = setup_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        for (name, age) in [("Alice", 20_i64), ("Bob", 30_i64), ("Charlie", 40_i64)] {
+            executor
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "users".into(),
+                    data: HashMap::from([
+                        ("name".into(), json!(name)),
+                        ("age".into(), json!(age)),
+                        ("balance".into(), json!(0.0)),
+                    ]),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+
+        // $not: 排除 name == "Bob" → Alice(20), Charlie(40)
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                filters: HashMap::from([
+                    ("users".into(), json!({"age": {"$gte": 0}})),
+                    ("$not".into(), json!({"users.name": "Bob"})),
+                ]),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 2);
+        let names: Vec<&str> = res
+            .data
+            .iter()
+            .map(|r| r["name"].as_str().unwrap())
+            .collect();
+        assert!(!names.contains(&"Bob"));
+    }
+
+    #[test]
+    fn test_compound_or_with_join() {
+        let (_guard, backend) = setup_join_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        // 插入用户
+        let mut user_ids = Vec::new();
+        for (name, age) in [("Alice", 25_i64), ("Bob", 30_i64)] {
+            let res = executor
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "users".into(),
+                    data: HashMap::from([("name".into(), json!(name)), ("age".into(), json!(age))]),
+                    ..Default::default()
+                })
+                .unwrap();
+            user_ids.push(res.data[0]["id"].as_i64().unwrap());
+        }
+
+        // 插入订单
+        for (idx, product, amount) in [
+            (0usize, "Book", 29.99),
+            (0usize, "Pen", 5.99),
+            (1, "Laptop", 999.99),
+        ] {
+            executor
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "orders".into(),
+                    data: HashMap::from([
+                        ("user_id".into(), json!(user_ids[idx])),
+                        ("product".into(), json!(product)),
+                        ("amount".into(), json!(amount)),
+                    ]),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+
+        // JOIN + $or: 查询 name == "Alice" OR amount > 500 的 JOIN 结果
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                filters: HashMap::from([
+                    ("users".into(), json!({"age": {"$gte": 0}})),
+                    (
+                        "$or".into(),
+                        json!([
+                            {"name": "Alice"},
+                            {"orders.amount": {"$gt": 500}}
+                        ]),
+                    ),
+                ]),
+                fields: HashMap::from([
+                    ("users".into(), vec!["name".into()]),
+                    ("orders".into(), vec!["product".into(), "amount".into()]),
+                ]),
+                ..Default::default()
+            })
+            .unwrap();
+        // Alice 有 2 个订单, Bob 的 Laptop > 500 → 至少 3 行
+        assert!(
+            res.data.len() >= 3,
+            "expected >= 3 rows, got {}",
+            res.data.len()
+        );
+    }
+
+    #[test]
+    fn test_compound_combined_or_and_not() {
+        let (_guard, backend) = setup_test_db_locked();
+        let executor = DsqpExecutor::new(backend);
+
+        for (name, age) in [
+            ("Alice", 20_i64),
+            ("Bob", 30_i64),
+            ("Charlie", 40_i64),
+            ("Dave", 50_i64),
+        ] {
+            executor
+                .execute(&DsqpRequest {
+                    operation: DsqpOperation::Insert,
+                    table: "users".into(),
+                    data: HashMap::from([
+                        ("name".into(), json!(name)),
+                        ("age".into(), json!(age)),
+                        ("balance".into(), json!(0.0)),
+                    ]),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+
+        // 组合: base filter age > 35 → Charlie(40), Dave(50)
+        // $not name == "Charlie" → 排除 Charlie → 只剩 Dave
+        // $or name == "Alice" → 追加 Alice(20)（并集）
+        // 最终: Dave(50) + Alice(20) = 2人
+        let res = executor
+            .execute(&DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                filters: HashMap::from([
+                    ("users".into(), json!({"age": {"$gt": 35}})),
+                    (
+                        "$or".into(),
+                        json!([
+                            {"users.name": "Alice"}
+                        ]),
+                    ),
+                    ("$not".into(), json!({"users.name": "Charlie"})),
+                ]),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(res.data.len(), 2);
+        let names: Vec<&str> = res
+            .data
+            .iter()
+            .map(|r| r["name"].as_str().unwrap())
+            .collect();
+        assert!(names.contains(&"Alice"));
+        assert!(names.contains(&"Dave"));
     }
 }

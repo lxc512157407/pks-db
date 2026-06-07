@@ -677,15 +677,8 @@ impl PksEngine {
     {
         let ns = self.get_ns_runtime(ns_name)?;
 
-        // 收集所有 offset 并排序，改善 mmap 顺序访问局部性
-        let offsets: Vec<u64> = {
-            let keys_guard = ns.live_keys.read();
-            keys_guard
-                .iter()
-                .filter_map(|key| ns.index.get(key))
-                .collect()
-        };
-        let mut sorted_offsets = offsets;
+        // 直接线性扫描 index 槽位收集 offset（比 live_keys + per-key get() 快得多）
+        let mut sorted_offsets = ns.index.collect_all_offsets();
         sorted_offsets.sort_unstable();
 
         // 零拷贝路径：inline 记录直接引用 mmap，VLog 记录读取后回调
@@ -784,6 +777,394 @@ impl PksEngine {
         Ok(())
     }
 
+    /// 零回调 raw 扫描 — DirectIndex + 直接提取 (key, value_bytes)，跳过回调层
+    /// 优化：缓存 Journal 引用 + mmap 引用，避免 per-record RwLock + ArcSwap
+    pub fn scan_raw_direct(&self, ns_name: &str) -> EngineResult<Vec<(i64, Vec<u8>)>> {
+        let ns = self.get_ns_runtime(ns_name)?;
+        let di_guard = ns.direct_index.read();
+        let di = match di_guard.as_ref() {
+            Some(di) => di,
+            None => return Err(EngineError::NamespaceNotFound(ns_name.to_string())),
+        };
+
+        let sorted_offsets = di.collect_offsets();
+        if sorted_offsets.is_empty() {
+            return Ok(Vec::new());
+        }
+        let expected_ns = ns.id;
+        let header_size: usize = 1 + 2 + 2; // tag(1) + ns_id(2) + key_len(2)
+
+        // 缓存 Journal 引用（避免 per-record RwLock 查找）
+        let first_region = super::region::RegionManager::region_id_of(sorted_offsets[0]);
+        let journal =
+            self.regions
+                .get_journal(first_region)
+                .ok_or_else(|| EngineError::Corrupted {
+                    offset: first_region as u64,
+                    reason: format!("region {} not found", first_region),
+                })?;
+        // 确保 mmap 包含最新写入数据（flush batch buffer + remap if needed）
+        // sorted_offsets 按 key 递增排列，最后一条的 offset 最大
+        let max_needed = sorted_offsets
+            .last()
+            .map(|&rp| {
+                let (_, off) = super::region::unpack_record_ptr(rp);
+                off as u64 + 4096
+            })
+            .unwrap_or(0);
+        journal.ensure_mmap(max_needed).ok();
+        // 加载 mmap 引用一次（避免 per-record ArcSwap load）
+        let mmap_state = journal.load_mmap();
+
+        let mut result: Vec<(i64, Vec<u8>)> = Vec::with_capacity(sorted_offsets.len());
+        let mmap_ptr = mmap_state.mmap.as_ptr();
+        let mmap_len = mmap_state.mmap.len();
+
+        for i in 0..sorted_offsets.len() {
+            // Prefetch next record's cache line
+            #[cfg(target_arch = "x86_64")]
+            if i + 1 < sorted_offsets.len() {
+                let (_, next_off) = super::region::unpack_record_ptr(sorted_offsets[i + 1]);
+                let next_start = next_off as usize;
+                if next_start < mmap_len {
+                    unsafe {
+                        std::arch::x86_64::_mm_prefetch(
+                            mmap_ptr.add(next_start) as *const i8,
+                            std::arch::x86_64::_MM_HINT_T0,
+                        );
+                    }
+                }
+            }
+
+            let record_ptr = sorted_offsets[i];
+            let (_region_id, offset) = super::region::unpack_record_ptr(record_ptr);
+            let start = offset as usize;
+            if start >= mmap_len {
+                continue;
+            }
+            let end = (start + header_size + 256 + 4 + 4096).min(mmap_len);
+            let slice = &mmap_state.mmap[start..end];
+
+            if slice.len() < header_size {
+                continue;
+            }
+            let tag = slice[0];
+            let record_type = tag & !format::TAG_ENCRYPTED_BIT;
+            let ns_id = u16::from_le_bytes([slice[1], slice[2]]);
+            if ns_id != expected_ns {
+                continue;
+            }
+            let key_len = u16::from_le_bytes([slice[3], slice[4]]) as usize;
+
+            if record_type == format::TAG_VLOG_INSERT {
+                let vlog_ref_start = header_size + key_len;
+                let vlog_ref_end = vlog_ref_start + 10;
+                if slice.len() < vlog_ref_end {
+                    continue;
+                }
+                let vref = super::vlog::VLogRef {
+                    segment_id: u16::from_le_bytes([
+                        slice[vlog_ref_start],
+                        slice[vlog_ref_start + 1],
+                    ]),
+                    offset: u32::from_le_bytes([
+                        slice[vlog_ref_start + 2],
+                        slice[vlog_ref_start + 3],
+                        slice[vlog_ref_start + 4],
+                        slice[vlog_ref_start + 5],
+                    ]),
+                    value_len: u32::from_le_bytes([
+                        slice[vlog_ref_start + 6],
+                        slice[vlog_ref_start + 7],
+                        slice[vlog_ref_start + 8],
+                        slice[vlog_ref_start + 9],
+                    ]),
+                };
+                if let Ok(v) = self.vlog.read(&vref) {
+                    let fmt = v[0];
+                    if v.len() > 9 && (fmt == format::FORMAT_BINCODE || fmt == format::FORMAT_V2) {
+                        let key = i64::from_le_bytes(v[1..9].try_into().unwrap());
+                        result.push((key, v[9..].to_vec()));
+                    }
+                }
+                continue;
+            }
+
+            if record_type != format::TAG_INSERT {
+                continue;
+            }
+            let value_len_offset = header_size + key_len;
+            let value_start = value_len_offset + 4;
+            if slice.len() < value_start {
+                continue;
+            }
+            let value_len = u32::from_le_bytes([
+                slice[value_len_offset],
+                slice[value_len_offset + 1],
+                slice[value_len_offset + 2],
+                slice[value_len_offset + 3],
+            ]) as usize;
+            let value_end = value_start + value_len;
+            if slice.len() >= value_end && value_len > 0 {
+                let value_bytes = &slice[value_start..value_end];
+                let fmt = value_bytes[0];
+                if value_bytes.len() > 9
+                    && (fmt == format::FORMAT_BINCODE || fmt == format::FORMAT_V2)
+                {
+                    let key = i64::from_le_bytes(value_bytes[1..9].try_into().unwrap());
+                    result.push((key, value_bytes[9..].to_vec()));
+                }
+            }
+        }
+        Ok(result)
+    }
+
+    /// 零拷贝 DirectIndex 扫描 — 直接从 mmap 切片调用回调，避免中间 Vec<u8> 分配
+    /// 与 scan_raw_direct 相同的 mmap 优化路径，但不拷贝数据
+    /// 回调签名：(key, format_tag, data_after_key)
+    pub fn scan_direct_foreach<F>(&self, ns_name: &str, mut f: F) -> EngineResult<()>
+    where
+        F: FnMut(i64, u8, &[u8]),
+    {
+        let ns = self.get_ns_runtime(ns_name)?;
+        let di_guard = ns.direct_index.read();
+        let di = match di_guard.as_ref() {
+            Some(di) => di,
+            None => return Err(EngineError::NamespaceNotFound(ns_name.to_string())),
+        };
+
+        let sorted_offsets = di.collect_offsets();
+        if sorted_offsets.is_empty() {
+            return Ok(());
+        }
+        let expected_ns = ns.id;
+        let header_size: usize = 1 + 2 + 2;
+
+        let first_region = super::region::RegionManager::region_id_of(sorted_offsets[0]);
+        let journal =
+            self.regions
+                .get_journal(first_region)
+                .ok_or_else(|| EngineError::Corrupted {
+                    offset: first_region as u64,
+                    reason: format!("region {} not found", first_region),
+                })?;
+        let max_needed = sorted_offsets
+            .last()
+            .map(|&rp| {
+                let (_, off) = super::region::unpack_record_ptr(rp);
+                off as u64 + 4096
+            })
+            .unwrap_or(0);
+        journal.ensure_mmap(max_needed).ok();
+        let mmap_state = journal.load_mmap();
+        let mmap_ptr = mmap_state.mmap.as_ptr();
+        let mmap_len = mmap_state.mmap.len();
+
+        for i in 0..sorted_offsets.len() {
+            // Prefetch next record's cache line while processing current one
+            #[cfg(target_arch = "x86_64")]
+            if i + 1 < sorted_offsets.len() {
+                let (_, next_off) = super::region::unpack_record_ptr(sorted_offsets[i + 1]);
+                let next_start = next_off as usize;
+                if next_start < mmap_len {
+                    unsafe {
+                        std::arch::x86_64::_mm_prefetch(
+                            mmap_ptr.add(next_start) as *const i8,
+                            std::arch::x86_64::_MM_HINT_T0,
+                        );
+                    }
+                }
+            }
+
+            let record_ptr = sorted_offsets[i];
+            let (_region_id, offset) = super::region::unpack_record_ptr(record_ptr);
+            let start = offset as usize;
+            if start >= mmap_len {
+                continue;
+            }
+            let end = (start + header_size + 256 + 4 + 4096).min(mmap_len);
+            let slice = &mmap_state.mmap[start..end];
+
+            if slice.len() < header_size {
+                continue;
+            }
+            let tag = slice[0];
+            let record_type = tag & !format::TAG_ENCRYPTED_BIT;
+            let ns_id = u16::from_le_bytes([slice[1], slice[2]]);
+            if ns_id != expected_ns {
+                continue;
+            }
+            let key_len = u16::from_le_bytes([slice[3], slice[4]]) as usize;
+
+            if record_type == format::TAG_VLOG_INSERT {
+                let vlog_ref_start = header_size + key_len;
+                let vlog_ref_end = vlog_ref_start + 10;
+                if slice.len() < vlog_ref_end {
+                    continue;
+                }
+                let vref = super::vlog::VLogRef {
+                    segment_id: u16::from_le_bytes([
+                        slice[vlog_ref_start],
+                        slice[vlog_ref_start + 1],
+                    ]),
+                    offset: u32::from_le_bytes([
+                        slice[vlog_ref_start + 2],
+                        slice[vlog_ref_start + 3],
+                        slice[vlog_ref_start + 4],
+                        slice[vlog_ref_start + 5],
+                    ]),
+                    value_len: u32::from_le_bytes([
+                        slice[vlog_ref_start + 6],
+                        slice[vlog_ref_start + 7],
+                        slice[vlog_ref_start + 8],
+                        slice[vlog_ref_start + 9],
+                    ]),
+                };
+                if let Ok(v) = self.vlog.read(&vref) {
+                    let fmt = v[0];
+                    if v.len() > 9 && (fmt == format::FORMAT_BINCODE || fmt == format::FORMAT_V2) {
+                        let key = i64::from_le_bytes(v[1..9].try_into().unwrap());
+                        f(key, fmt, &v[9..]);
+                    }
+                }
+                continue;
+            }
+
+            if record_type != format::TAG_INSERT {
+                continue;
+            }
+            let value_len_offset = header_size + key_len;
+            let value_start = value_len_offset + 4;
+            if slice.len() < value_start {
+                continue;
+            }
+            let value_len = u32::from_le_bytes([
+                slice[value_len_offset],
+                slice[value_len_offset + 1],
+                slice[value_len_offset + 2],
+                slice[value_len_offset + 3],
+            ]) as usize;
+            let value_end = value_start + value_len;
+            if slice.len() >= value_end && value_len > 0 {
+                let value_bytes = &slice[value_start..value_end];
+                let fmt = value_bytes[0];
+                if value_bytes.len() > 9
+                    && (fmt == format::FORMAT_BINCODE || fmt == format::FORMAT_V2)
+                {
+                    let key = i64::from_le_bytes(value_bytes[1..9].try_into().unwrap());
+                    f(key, fmt, &value_bytes[9..]);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// DirectIndex 快速扫描 — 用密集数组替代 hash index，零哈希查找、零排序
+    /// 仅适用于 i64 连续主键的表（DirectIndex 已启用时自动调用）
+    pub fn for_each_value_direct<F>(&self, ns_name: &str, mut f: F) -> EngineResult<()>
+    where
+        F: FnMut(&[u8]),
+    {
+        let ns = self.get_ns_runtime(ns_name)?;
+        let di_guard = ns.direct_index.read();
+        let di = match di_guard.as_ref() {
+            Some(di) => di,
+            None => return self.for_each_value(ns_name, f), // fallback
+        };
+
+        // DirectIndex 已按 key 排序，直接遍历
+        let sorted_offsets = di.collect_offsets();
+
+        let expected_ns = ns.id;
+        let header_size = 1 + 2 + 2;
+        let read_size = header_size + 256 + 4 + 4096;
+
+        const PREFETCH_DIST: usize = 2;
+        for i in 0..sorted_offsets.len() {
+            for j in 1..=PREFETCH_DIST {
+                if i + j < sorted_offsets.len() {
+                    self.regions.prefetch_at(sorted_offsets[i + j]);
+                }
+            }
+            let offset = sorted_offsets[i];
+            let res: std::io::Result<()> =
+                self.regions.read_zero_copy(offset, read_size, |slice| {
+                    if slice.len() < header_size {
+                        return;
+                    }
+                    let tag = slice[0];
+                    let record_type = tag & !format::TAG_ENCRYPTED_BIT;
+                    let ns_id = u16::from_le_bytes([slice[1], slice[2]]);
+                    if ns_id != expected_ns {
+                        return;
+                    }
+                    let key_len = u16::from_le_bytes([slice[3], slice[4]]) as usize;
+
+                    if record_type == format::TAG_VLOG_INSERT {
+                        let vlog_ref_start = header_size + key_len;
+                        let vlog_ref_end = vlog_ref_start + 10;
+                        if slice.len() < vlog_ref_end {
+                            return;
+                        }
+                        let vref = super::vlog::VLogRef {
+                            segment_id: u16::from_le_bytes([
+                                slice[vlog_ref_start],
+                                slice[vlog_ref_start + 1],
+                            ]),
+                            offset: u32::from_le_bytes([
+                                slice[vlog_ref_start + 2],
+                                slice[vlog_ref_start + 3],
+                                slice[vlog_ref_start + 4],
+                                slice[vlog_ref_start + 5],
+                            ]),
+                            value_len: u32::from_le_bytes([
+                                slice[vlog_ref_start + 6],
+                                slice[vlog_ref_start + 7],
+                                slice[vlog_ref_start + 8],
+                                slice[vlog_ref_start + 9],
+                            ]),
+                        };
+                        if let Ok(v) = self.vlog.read(&vref) {
+                            f(&v);
+                        }
+                        return;
+                    }
+
+                    if record_type != format::TAG_INSERT {
+                        return;
+                    }
+
+                    let value_len_offset = header_size + key_len;
+                    let value_start = value_len_offset + 4;
+                    if slice.len() < value_start {
+                        return;
+                    }
+                    let value_len = u32::from_le_bytes([
+                        slice[value_len_offset],
+                        slice[value_len_offset + 1],
+                        slice[value_len_offset + 2],
+                        slice[value_len_offset + 3],
+                    ]) as usize;
+
+                    if value_len == 0 {
+                        f(&[]);
+                        return;
+                    }
+
+                    let value_end = value_start + value_len;
+                    if slice.len() >= value_end {
+                        f(&slice[value_start..value_end]);
+                    }
+                });
+            if res.is_err() {
+                if let Ok(Some(value)) = self.read_value_at(offset, expected_ns) {
+                    f(&value);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Zone Map 裁剪：返回可能包含 field=value 的 Region ID 集合
     pub fn zone_map_candidates(&self, field: &str, value: f64) -> std::collections::HashSet<u16> {
         let mut candidates = std::collections::HashSet::new();
@@ -825,24 +1206,16 @@ impl PksEngine {
     {
         let ns = self.get_ns_runtime(ns_name)?;
 
-        // 收集候选 Region 的 offset 并排序
-        let offsets: Vec<u64> = {
-            let keys_guard = ns.live_keys.read();
-            keys_guard
-                .iter()
-                .filter_map(|key| {
-                    ns.index.get(key).and_then(|offset| {
-                        let (region_id, _) = super::region::unpack_record_ptr(offset);
-                        if candidates.contains(&region_id) {
-                            Some(offset)
-                        } else {
-                            None
-                        }
-                    })
-                })
-                .collect()
-        };
-        let mut sorted_offsets = offsets;
+        // 直接线性扫描 index 槽位，过滤候选 Region
+        let mut sorted_offsets: Vec<u64> = ns
+            .index
+            .collect_all_offsets()
+            .into_iter()
+            .filter(|&offset| {
+                let (region_id, _) = super::region::unpack_record_ptr(offset);
+                candidates.contains(&region_id)
+            })
+            .collect();
         sorted_offsets.sort_unstable();
 
         let expected_ns = ns.id;
@@ -1619,5 +1992,601 @@ mod tests {
             Some(b"new".to_vec())
         );
         assert_eq!(engine.get("data", b"delete").unwrap(), None);
+    }
+
+    // ── 边界与错误处理 ──────────────────────────────────────────────
+
+    #[test]
+    fn test_insert_empty_key_and_value() {
+        let engine = PksEngine::open_memory().unwrap();
+        engine.create_namespace("t").unwrap();
+
+        // 空 key + 空 value
+        engine.insert("t", b"", b"").unwrap();
+        assert_eq!(engine.get("t", b"").unwrap(), Some(b"".to_vec()));
+
+        // 非空 key + 空 value
+        engine.insert("t", b"key", b"").unwrap();
+        assert_eq!(engine.get("t", b"key").unwrap(), Some(b"".to_vec()));
+
+        // 空 key + 非空 value
+        engine.insert("t", b"", b"val").unwrap();
+        assert_eq!(engine.get("t", b"").unwrap(), Some(b"val".to_vec()));
+    }
+
+    #[test]
+    fn test_namespace_not_found_error() {
+        let engine = PksEngine::open_memory().unwrap();
+
+        // 读写不存在的 namespace
+        let err = engine.get("nonexistent", b"k").unwrap_err();
+        assert!(matches!(err, EngineError::NamespaceNotFound(_)));
+
+        let err = engine.insert("nonexistent", b"k", b"v").unwrap_err();
+        assert!(matches!(err, EngineError::NamespaceNotFound(_)));
+
+        let err = engine.remove("nonexistent", b"k").unwrap_err();
+        assert!(matches!(err, EngineError::NamespaceNotFound(_)));
+    }
+
+    #[test]
+    fn test_duplicate_namespace_error() {
+        let engine = PksEngine::open_memory().unwrap();
+        engine.create_namespace("dup").unwrap();
+
+        let err = engine.create_namespace("dup").unwrap_err();
+        assert!(matches!(err, EngineError::NamespaceExists(_)));
+    }
+
+    #[test]
+    fn test_namespace_id_and_name() {
+        let engine = PksEngine::open_memory().unwrap();
+        engine.create_namespace("alpha").unwrap();
+        engine.create_namespace("beta").unwrap();
+
+        let id_a = engine.namespace_id("alpha").unwrap();
+        let id_b = engine.namespace_id("beta").unwrap();
+        assert_ne!(id_a, id_b);
+
+        assert_eq!(engine.namespace_name(id_a).unwrap(), "alpha");
+        assert_eq!(engine.namespace_name(id_b).unwrap(), "beta");
+
+        // 不存在的 namespace
+        assert!(engine.namespace_id("gamma").is_err());
+        assert!(engine.namespace_name(9999).is_err());
+    }
+
+    #[test]
+    fn test_namespace_names_list() {
+        let engine = PksEngine::open_memory().unwrap();
+        assert!(engine.namespace_names().is_empty());
+
+        engine.create_namespace("x").unwrap();
+        engine.create_namespace("y").unwrap();
+        engine.create_namespace("z").unwrap();
+
+        let mut names = engine.namespace_names();
+        names.sort();
+        assert_eq!(names, vec!["x", "y", "z"]);
+    }
+
+    // ── 批量读取 get_many ───────────────────────────────────────────
+
+    #[test]
+    fn test_get_many() {
+        let engine = PksEngine::open_memory().unwrap();
+        engine.create_namespace("t").unwrap();
+
+        engine.insert("t", b"a", b"1").unwrap();
+        engine.insert("t", b"b", b"2").unwrap();
+        engine.insert("t", b"c", b"3").unwrap();
+
+        let results = engine.get_many("t", &[b"a", b"c", b"missing"]).unwrap();
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0], (b"a".to_vec(), b"1".to_vec()));
+        assert_eq!(results[1], (b"c".to_vec(), b"3".to_vec()));
+
+        // 空查询
+        let empty = engine.get_many("t", &[]).unwrap();
+        assert!(empty.is_empty());
+    }
+
+    // ── iter_values / iter_values_where ──────────────────────────────
+
+    #[test]
+    fn test_iter_values() {
+        let engine = PksEngine::open_memory().unwrap();
+        engine.create_namespace("t").unwrap();
+
+        engine.insert("t", b"k1", b"v1").unwrap();
+        engine.insert("t", b"k2", b"v2").unwrap();
+        engine.insert("t", b"k3", b"v3").unwrap();
+
+        let mut values = engine.iter_values("t").unwrap();
+        values.sort();
+        assert_eq!(values.len(), 3);
+        assert_eq!(values, vec![b"v1".to_vec(), b"v2".to_vec(), b"v3".to_vec()]);
+    }
+
+    #[test]
+    fn test_iter_values_where() {
+        let engine = PksEngine::open_memory().unwrap();
+        engine.create_namespace("t").unwrap();
+
+        engine.insert("t", b"apple", b"red").unwrap();
+        engine.insert("t", b"banana", b"yellow").unwrap();
+        engine.insert("t", b"avocado", b"green").unwrap();
+
+        // 只取以 'a' 开头的 key
+        let mut results = engine
+            .iter_values_where("t", |k| k.starts_with(b"a"))
+            .unwrap();
+        results.sort();
+        assert_eq!(results.len(), 2);
+        assert_eq!(results, vec![b"green".to_vec(), b"red".to_vec()]);
+    }
+
+    // ── flush 测试 ──────────────────────────────────────────────────
+
+    #[test]
+    fn test_flush_empty_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("flush_empty.pksdb");
+        let engine = PksEngine::open(&path).unwrap();
+        // 空引擎 flush 不应 panic
+        engine.flush().unwrap();
+    }
+
+    #[test]
+    fn test_flush_after_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("flush_writes.pksdb");
+        let engine = PksEngine::open(&path).unwrap();
+        engine.create_namespace("t").unwrap();
+
+        for i in 0..50u32 {
+            let key = format!("k{:04}", i);
+            let val = format!("v{:04}", i);
+            engine.insert("t", key.as_bytes(), val.as_bytes()).unwrap();
+        }
+        engine.flush().unwrap();
+
+        // 验证 flush 后数据仍可读
+        assert_eq!(engine.count("t").unwrap(), 50);
+        assert_eq!(
+            engine.get("t", b"k0025").unwrap(),
+            Some(b"v0025".to_vec())
+        );
+    }
+
+    // ── 持久化恢复高级测试 ──────────────────────────────────────────
+
+    #[test]
+    fn test_persistence_with_updates_and_deletes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("persist_upd.pksdb");
+
+        // 第一次写入：insert + update + delete
+        {
+            let engine = PksEngine::open(&path).unwrap();
+            engine.create_namespace("d").unwrap();
+            engine.insert("d", b"a", b"1").unwrap();
+            engine.insert("d", b"b", b"2").unwrap();
+            engine.insert("d", b"c", b"3").unwrap();
+            engine.insert("d", b"a", b"10").unwrap(); // update
+            engine.remove("d", b"c").unwrap(); // delete
+            engine.flush().unwrap();
+        }
+
+        // 恢复验证
+        {
+            let engine = PksEngine::open(&path).unwrap();
+            assert_eq!(engine.count("d").unwrap(), 2);
+            assert_eq!(engine.get("d", b"a").unwrap(), Some(b"10".to_vec()));
+            assert_eq!(engine.get("d", b"b").unwrap(), Some(b"2".to_vec()));
+            assert_eq!(engine.get("d", b"c").unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn test_persistence_multiple_namespaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("persist_multi.pksdb");
+
+        {
+            let engine = PksEngine::open(&path).unwrap();
+            engine.create_namespace("ns1").unwrap();
+            engine.create_namespace("ns2").unwrap();
+            engine.insert("ns1", b"k", b"v1").unwrap();
+            engine.insert("ns2", b"k", b"v2").unwrap();
+            engine.flush().unwrap();
+        }
+
+        {
+            let engine = PksEngine::open(&path).unwrap();
+            assert_eq!(engine.get("ns1", b"k").unwrap(), Some(b"v1".to_vec()));
+            assert_eq!(engine.get("ns2", b"k").unwrap(), Some(b"v2".to_vec()));
+            let mut names = engine.namespace_names();
+            names.sort();
+            assert_eq!(names, vec!["ns1", "ns2"]);
+        }
+    }
+
+    // ── compact 高级测试 ────────────────────────────────────────────
+
+    #[test]
+    fn test_compact_preserves_multiple_namespaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("compact_multi.pksdb");
+
+        let engine = PksEngine::open(&path).unwrap();
+        engine.create_namespace("a").unwrap();
+        engine.create_namespace("b").unwrap();
+
+        engine.insert("a", b"k1", b"a1").unwrap();
+        engine.insert("b", b"k1", b"b1").unwrap();
+        engine.insert("a", b"k1", b"a2").unwrap(); // update
+        engine.flush().unwrap();
+
+        engine.compact().unwrap();
+
+        assert_eq!(engine.count("a").unwrap(), 1);
+        assert_eq!(engine.count("b").unwrap(), 1);
+        assert_eq!(engine.get("a", b"k1").unwrap(), Some(b"a2".to_vec()));
+        assert_eq!(engine.get("b", b"k1").unwrap(), Some(b"b1".to_vec()));
+    }
+
+    // ── VLog KV 分离集成测试 ────────────────────────────────────────
+
+    #[test]
+    fn test_vlog_large_value_separation() {
+        let engine = PksEngine::open_memory().unwrap();
+        engine.create_namespace("blob").unwrap();
+
+        // 写入 8KB value（>= 4KB 阈值，应被分离到 vLog）
+        let big_value = vec![0xAB; 8192];
+        engine.insert("blob", b"big", &big_value).unwrap();
+
+        let read_back = engine.get("blob", b"big").unwrap().unwrap();
+        assert_eq!(read_back, big_value);
+        assert_eq!(read_back.len(), 8192);
+    }
+
+    #[test]
+    fn test_vlog_mixed_value_sizes() {
+        let engine = PksEngine::open_memory().unwrap();
+        engine.create_namespace("mix").unwrap();
+
+        let small = vec![0x11; 128]; // 内联
+        let medium = vec![0x22; 4095]; // 内联（< 4KB）
+        let large = vec![0x33; 4096]; // vLog 分离（>= 4KB）
+        let xlarge = vec![0x44; 32768]; // vLog 分离
+
+        engine.insert("mix", b"small", &small).unwrap();
+        engine.insert("mix", b"medium", &medium).unwrap();
+        engine.insert("mix", b"large", &large).unwrap();
+        engine.insert("mix", b"xlarge", &xlarge).unwrap();
+
+        assert_eq!(engine.get("mix", b"small").unwrap().unwrap(), small);
+        assert_eq!(engine.get("mix", b"medium").unwrap().unwrap(), medium);
+        assert_eq!(engine.get("mix", b"large").unwrap().unwrap(), large);
+        assert_eq!(engine.get("mix", b"xlarge").unwrap().unwrap(), xlarge);
+        assert_eq!(engine.count("mix").unwrap(), 4);
+    }
+
+    // ── insert_many 高级测试 ────────────────────────────────────────
+
+    #[test]
+    fn test_insert_many_empty() {
+        let engine = PksEngine::open_memory().unwrap();
+        engine.create_namespace("t").unwrap();
+
+        let offsets = engine.insert_many("t", &[]).unwrap();
+        assert!(offsets.is_empty());
+        assert_eq!(engine.count("t").unwrap(), 0);
+    }
+
+    #[test]
+    fn test_insert_many_updates_existing() {
+        let engine = PksEngine::open_memory().unwrap();
+        engine.create_namespace("t").unwrap();
+
+        // 首次插入
+        engine.insert("t", b"k1", b"old").unwrap();
+        assert_eq!(engine.count("t").unwrap(), 1);
+
+        // insert_many 覆盖同一 key
+        let pairs = vec![
+            (b"k1".to_vec(), b"new".to_vec()),
+            (b"k2".to_vec(), b"v2".to_vec()),
+        ];
+        engine.insert_many("t", &pairs).unwrap();
+
+        assert_eq!(engine.count("t").unwrap(), 2);
+        assert_eq!(engine.get("t", b"k1").unwrap(), Some(b"new".to_vec()));
+        assert_eq!(engine.get("t", b"k2").unwrap(), Some(b"v2".to_vec()));
+    }
+
+    // ── insert_many_raw + build_secondary_indexes ────────────────────
+
+    #[test]
+    fn test_insert_many_raw_and_build_secondary_indexes() {
+        let engine = PksEngine::open_memory().unwrap();
+        engine.create_namespace("raw").unwrap();
+
+        let pairs: Vec<(Vec<u8>, Vec<u8>)> = (0..20)
+            .map(|i| {
+                (
+                    format!("rk{}", i).into_bytes(),
+                    format!("rv{}", i).into_bytes(),
+                )
+            })
+            .collect();
+
+        let count = engine.insert_many_raw("raw", &pairs).unwrap();
+        assert_eq!(count, 20);
+
+        // live_keys 和 field_index 尚未构建
+        // 构建二级索引
+        let built = engine.build_secondary_indexes("raw").unwrap();
+        assert_eq!(built, 20);
+
+        // 现在 iter 应能找到所有记录
+        let items = engine.iter("raw").unwrap();
+        assert_eq!(items.len(), 20);
+    }
+
+    // ── record_count 准确性 ──────────────────────────────────────────
+
+    #[test]
+    fn test_record_count_accuracy() {
+        let engine = PksEngine::open_memory().unwrap();
+        engine.create_namespace("t").unwrap();
+
+        assert_eq!(engine.count("t").unwrap(), 0);
+
+        engine.insert("t", b"a", b"1").unwrap();
+        engine.insert("t", b"b", b"2").unwrap();
+        engine.insert("t", b"c", b"3").unwrap();
+        assert_eq!(engine.count("t").unwrap(), 3);
+
+        // 更新不增加 count
+        engine.insert("t", b"a", b"10").unwrap();
+        assert_eq!(engine.count("t").unwrap(), 3);
+
+        // 删除减少 count
+        engine.remove("t", b"b").unwrap();
+        assert_eq!(engine.count("t").unwrap(), 2);
+
+        // 删除不存在的 key 不减少 count
+        assert!(!engine.remove("t", b"nonexistent").unwrap());
+        assert_eq!(engine.count("t").unwrap(), 2);
+
+        // 再删一个
+        engine.remove("t", b"c").unwrap();
+        assert_eq!(engine.count("t").unwrap(), 1);
+    }
+
+    // ── Zone Map 测试 ────────────────────────────────────────────────
+
+    #[test]
+    fn test_zone_map_candidates() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("zmap.pksdb");
+        let engine = PksEngine::open(&path).unwrap();
+        engine.create_namespace("t").unwrap();
+
+        // 插入 JSON 行，带数值字段
+        let row1 = serde_json::json!({"price": 10.0}).to_string();
+        let row2 = serde_json::json!({"price": 50.0}).to_string();
+        engine.insert("t", b"r1", row1.as_bytes()).unwrap();
+        engine.insert("t", b"r2", row2.as_bytes()).unwrap();
+        engine.flush().unwrap();
+
+        // zone_map_candidates 应返回候选 region
+        let candidates = engine.zone_map_candidates("price", 30.0);
+        // 30.0 在 [10.0, 50.0] 范围内，应命中
+        assert!(!candidates.is_empty());
+    }
+
+    // ── Region 计数 ─────────────────────────────────────────────────
+
+    #[test]
+    fn test_region_count() {
+        let engine = PksEngine::open_memory().unwrap();
+        // 内存模式初始有 1 个 region
+        assert_eq!(engine.region_count(), 1);
+    }
+
+    // ── 压力测试 ────────────────────────────────────────────────────
+
+    #[test]
+    fn test_stress_large_batch_insert_and_read() {
+        let engine = PksEngine::open_memory().unwrap();
+        engine.create_namespace("stress").unwrap();
+
+        let n = 5000;
+        let pairs: Vec<(Vec<u8>, Vec<u8>)> = (0..n)
+            .map(|i| {
+                (
+                    format!("key_{:06}", i).into_bytes(),
+                    format!("value_{:06}", i).into_bytes(),
+                )
+            })
+            .collect();
+
+        engine.insert_many("stress", &pairs).unwrap();
+        assert_eq!(engine.count("stress").unwrap(), n as u64);
+
+        // 随机抽样验证
+        for i in [0, 1, 100, 999, 2500, 4999] {
+            let key = format!("key_{:06}", i);
+            let expected = format!("value_{:06}", i);
+            assert_eq!(
+                engine.get("stress", key.as_bytes()).unwrap(),
+                Some(expected.into_bytes()),
+                "mismatch at key_{:06}",
+                i
+            );
+        }
+
+        // 全量遍历验证
+        let items = engine.iter("stress").unwrap();
+        assert_eq!(items.len(), n as usize);
+    }
+
+    // ── 并发读写安全 ────────────────────────────────────────────────
+
+    #[test]
+    fn test_concurrent_read_write() {
+        use std::sync::Arc;
+        use std::thread;
+
+        let engine = Arc::new(PksEngine::open_memory().unwrap());
+        engine.create_namespace("conc").unwrap();
+
+        // 预写入一些数据
+        for i in 0..100u32 {
+            engine
+                .insert("conc", format!("init_{}", i).as_bytes(), b"v")
+                .unwrap();
+        }
+
+        let mut handles = vec![];
+
+        // 写线程
+        let eng_w = Arc::clone(&engine);
+        handles.push(thread::spawn(move || {
+            for i in 0..500u32 {
+                eng_w
+                    .insert("conc", format!("w_{}", i).as_bytes(), b"val")
+                    .unwrap();
+            }
+        }));
+
+        // 读线程
+        for t in 0..4 {
+            let eng_r = Arc::clone(&engine);
+            handles.push(thread::spawn(move || {
+                for i in 0..200u32 {
+                    let _ = eng_r.get("conc", format!("init_{}", i % 100).as_bytes());
+                    let _ = eng_r.count("conc");
+                    let _ = eng_r.iter_values("conc");
+                    let _ = t; // use t to avoid warning
+                }
+            }));
+        }
+
+        for h in handles {
+            h.join().unwrap();
+        }
+
+        // 验证最终状态
+        let count = engine.count("conc").unwrap();
+        assert!(count >= 100, "count should be >= 100, got {}", count);
+    }
+
+    // ── 大 key 测试 ─────────────────────────────────────────────────
+
+    #[test]
+    fn test_large_key() {
+        let engine = PksEngine::open_memory().unwrap();
+        engine.create_namespace("t").unwrap();
+
+        // 256 字节的 key
+        let big_key = vec![0x42u8; 256];
+        engine.insert("t", &big_key, b"found").unwrap();
+        assert_eq!(
+            engine.get("t", &big_key).unwrap(),
+            Some(b"found".to_vec())
+        );
+    }
+
+    // ── EngineError Display 测试 ────────────────────────────────────
+
+    #[test]
+    fn test_engine_error_display() {
+        let err = EngineError::KeyNotFound;
+        assert_eq!(format!("{}", err), "key not found");
+
+        let err = EngineError::NamespaceNotFound("ns".to_string());
+        assert_eq!(format!("{}", err), "namespace not found: ns");
+
+        let err = EngineError::NamespaceExists("ns".to_string());
+        assert_eq!(format!("{}", err), "namespace already exists: ns");
+
+        let err = EngineError::InvalidConfig("bad".to_string());
+        assert_eq!(format!("{}", err), "invalid config: bad");
+
+        let err = EngineError::Corrupted {
+            offset: 42,
+            reason: "bad".to_string(),
+        };
+        assert_eq!(format!("{}", err), "corrupted at offset 42: bad");
+    }
+
+    // ── 多命名空间隔离 ──────────────────────────────────────────────
+
+    #[test]
+    fn test_namespace_isolation_on_delete() {
+        let engine = PksEngine::open_memory().unwrap();
+        engine.create_namespace("ns1").unwrap();
+        engine.create_namespace("ns2").unwrap();
+
+        engine.insert("ns1", b"shared_key", b"val1").unwrap();
+        engine.insert("ns2", b"shared_key", b"val2").unwrap();
+
+        // 删除 ns1 的 key 不影响 ns2
+        assert!(engine.remove("ns1", b"shared_key").unwrap());
+        assert_eq!(engine.get("ns1", b"shared_key").unwrap(), None);
+        assert_eq!(
+            engine.get("ns2", b"shared_key").unwrap(),
+            Some(b"val2".to_vec())
+        );
+    }
+
+    // ── iter_where 过滤 ─────────────────────────────────────────────
+
+    #[test]
+    fn test_iter_where_filter() {
+        let engine = PksEngine::open_memory().unwrap();
+        engine.create_namespace("t").unwrap();
+
+        engine.insert("t", b"aaa", b"1").unwrap();
+        engine.insert("t", b"bbb", b"2").unwrap();
+        engine.insert("t", b"abc", b"3").unwrap();
+
+        // 只取以 "a" 开头的
+        let mut items = engine.iter_where("t", |k| k.starts_with(b"a")).unwrap();
+        items.sort_by_key(|(k, _)| k.clone());
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0], (b"aaa".to_vec(), b"1".to_vec()));
+        assert_eq!(items[1], (b"abc".to_vec(), b"3".to_vec()));
+    }
+
+    // ── 持久化 compact 后恢复 ───────────────────────────────────────
+
+    #[test]
+    fn test_persistence_after_compact() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("compact_persist.pksdb");
+
+        {
+            let engine = PksEngine::open(&path).unwrap();
+            engine.create_namespace("d").unwrap();
+            engine.insert("d", b"a", b"1").unwrap();
+            engine.insert("d", b"b", b"2").unwrap();
+            engine.insert("d", b"a", b"10").unwrap(); // update
+            engine.flush().unwrap();
+            engine.compact().unwrap();
+        }
+
+        // compact 后重新打开
+        {
+            let engine = PksEngine::open(&path).unwrap();
+            assert_eq!(engine.count("d").unwrap(), 2);
+            assert_eq!(engine.get("d", b"a").unwrap(), Some(b"10".to_vec()));
+            assert_eq!(engine.get("d", b"b").unwrap(), Some(b"2".to_vec()));
+        }
     }
 }

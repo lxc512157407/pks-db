@@ -3,27 +3,27 @@
 ╠══════════════════════════════════════════════════════════════════════╣
 ║  操作          │  pks-db    │   emdb     │  HashMap  │   最优     ║
 ╠════════════════╪════════════╪════════════╪═══════════╪════════════╣
-║ Single Insert  │    1.58 µs │    2.89 µs │   0.49 µs │    HashMap ║
-║ Batch Insert   │    1.04 µs │    0.28 µs │   0.46 µs │       emdb ║
-  批量写入   5000 条:  pks     5 ms  | emdb    1 ms  | 倍数 5.0x
-║ Point Get      │    0.57 µs │    0.09 µs │   0.05 µs │    HashMap ║
-║  (get_raw)             0.31 µs  (零反序列化, Arc)                    ║
-║  (hot_cached)          0.29 µs  (热点 get, 缓存字节反序列化)         ║
-║  (raw_hot_cached)      0.05 µs  (热点 Arc 指针, 零数据拷贝)        ║
-║ Full Scan      │ 2842.50 µs │  314.90 µs │   6.39 µs │    HashMap ║
-║  (scan_raw)       561.33 µs  (零反序列化路径)                      ║
-║  (scan_projected) 1682.55 µs  (投影:name,email)                     ║
-║ Filtered Scan  │  698.52 µs │    N/A     │  78.47 µs │    HashMap ║
-║  (scan+filter)   2158.42 µs  (旧路径, 无 Index)                  ║
-║  -> Field Index 加速: 3.09x  vs 旧路径                           ║
-║ Range Scan     │  477.46 µs │    N/A     │  42.59 µs │    HashMap ║
-║ Random Read    │    0.80 µs │    0.23 µs │   0.04 µs │    HashMap ║
+║ Single Insert  │    1.62 µs │    2.97 µs │   0.51 µs │    HashMap ║
+║ Batch Insert   │    1.36 µs │    0.34 µs │   0.60 µs │       emdb ║
+  批量写入   5000 条:  pks     8 ms  | emdb    1 ms  | 倍数 8.0x
+║ Point Get      │    0.22 µs │    0.08 µs │   0.02 µs │    HashMap ║
+║  (get_raw)             0.17 µs  (零反序列化, Arc)                    ║
+║  (hot_cached)          0.03 µs  (热点 get, 缓存字节反序列化)         ║
+║  (raw_hot_cached)      0.11 µs  (热点 Arc 指针, 零数据拷贝)        ║
+║ Full Scan      │  763.76 µs │  311.67 µs │   6.33 µs │    HashMap ║
+║  (scan_raw)       281.16 µs  (零反序列化路径)                      ║
+║  (scan_projected) 724.20 µs  (投影:name,email)                     ║
+║ Filtered Scan  │  783.00 µs │    N/A     │  76.39 µs │    HashMap ║
+║  (scan+filter)    894.52 µs  (旧路径, 无 Index)                  ║
+║  -> Field Index 加速: 1.14x  vs 旧路径                           ║
+║ Range Scan     │  406.84 µs │    N/A     │  43.91 µs │    HashMap ║
+║ Random Read    │    0.21 µs │    0.23 µs │   0.03 µs │    HashMap ║
 ╚════════════════╧════════════╧════════════╧═══════════╧════════════╝
 
 === COUNT(*) 优化 (N=5000) ===
-  O(1) 原子计数:   0.04 µs
-  O(n) 全表扫描:   1892.30 µs
-  加速比: 52564x
+  O(1) 原子计数:   0.03 µs
+  O(n) 全表扫描:   756.84 µs
+  加速比: 23651x
 
 === 测试总结 ===
 
@@ -45,32 +45,32 @@
 ╠══════════════════════════════════════════════════════════════════════╣
 ║  操作          │  pks-db    │   emdb     │  HashMap  │   最优     ║
 ╠════════════════╪════════════╪════════════╪═══════════╪════════════╣
-║ Single Insert  │    1.41 µs │    3.00 µs │   0.50 µs │    HashMap ║
-║ Batch Insert   │    1.13 µs │    0.44 µs │   0.48 µs │       emdb ║
-  批量写入  50000 条:  pks    61 ms  | emdb   22 ms  | 倍数 2.8x
-║ Point Get      │    0.72 µs │    0.34 µs │   0.06 µs │    HashMap ║
-║  (get_raw)             0.32 µs  (零反序列化, Arc)                    ║
-║  (hot_cached)          0.44 µs  (热点 get, 缓存字节反序列化)         ║
-║  (raw_hot_cached)      0.06 µs  (热点 Arc 指针, 零数据拷贝)        ║
-║ Full Scan      │ 35256.56 µs │ 3162.04 µs │  64.90 µs │    HashMap ║
-║  (scan_raw)      11925.88 µs  (零反序列化路径)                      ║
-║  (scan_projected) 27959.18 µs  (投影:name,email)                     ║
-║ Filtered Scan  │ 12753.56 µs │    N/A     │ 2088.08 µs │    HashMap ║
-║  (scan+filter)   42297.94 µs  (旧路径, 无 Index)                  ║
-║  -> Field Index 加速: 3.32x  vs 旧路径                           ║
-║ Range Scan     │ 7046.56 µs │    N/A     │ 896.04 µs │    HashMap ║
-║ Random Read    │    0.98 µs │    0.41 µs │   0.07 µs │    HashMap ║
+║ Single Insert  │    1.61 µs │    2.80 µs │   0.52 µs │    HashMap ║
+║ Batch Insert   │    1.79 µs │    0.39 µs │   0.50 µs │       emdb ║
+  批量写入  50000 条:  pks    86 ms  | emdb   24 ms  | 倍数 3.6x
+║ Point Get      │    0.34 µs │    0.26 µs │   0.04 µs │    HashMap ║
+║  (get_raw)             0.16 µs  (零反序列化, Arc)                    ║
+║  (hot_cached)          0.02 µs  (热点 get, 缓存字节反序列化)         ║
+║  (raw_hot_cached)      0.16 µs  (热点 Arc 指针, 零数据拷贝)        ║
+║ Full Scan      │ 8605.18 µs │ 3036.78 µs │  63.44 µs │    HashMap ║
+║  (scan_raw)      4726.66 µs  (零反序列化路径)                      ║
+║  (scan_projected) 8203.54 µs  (投影:name,email)                     ║
+║ Filtered Scan  │ 17078.24 µs │    N/A     │ 2509.12 µs │    HashMap ║
+║  (scan+filter)   9644.16 µs  (旧路径, 无 Index)                  ║
+║  -> Field Index 加速: 0.56x  vs 旧路径                           ║
+║ Range Scan     │ 4138.38 µs │    N/A     │ 1286.90 µs │    HashMap ║
+║ Random Read    │    0.36 µs │    0.52 µs │   0.10 µs │    HashMap ║
 ╚════════════════╧════════════╧════════════╧═══════════╧════════════╝
 
 === 排序索引二分查找 (N=50000) ===
-  find_range_sorted(age, 30..35): 0.14 µs
+  find_range_sorted(age, 30..35): 0.16 µs
   (注: 内存模式数据在单个 region，seal 不触发，sorted_index 为空)
   (排序索引在持久化模式 + seal 后才会生效)
 
 === COUNT(*) 优化 (N=50000) ===
   O(1) 原子计数:   0.04 µs
-  O(n) 全表扫描:   37218.82 µs
-  加速比: 930470x
+  O(n) 全表扫描:   8275.54 µs
+  加速比: 206889x
 
 === 测试总结 ===
 

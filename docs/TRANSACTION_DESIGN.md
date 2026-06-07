@@ -48,14 +48,14 @@
     {
     "operation": "update",
     "table": "accounts",
-    "filters": { "id": 1 },
-    "atomic_data": { "balance": { "$sub": 100 } }
+    "filters": { "accounts": { "id": 1 } },
+    "data": { "balance": { "$sub": 100 } }
     },
     {
     "operation": "update",
     "table": "accounts",
-    "filters": { "id": 2 },
-    "atomic_data": { "balance": { "$add": 100 } }
+    "filters": { "accounts": { "id": 2 } },
+    "data": { "balance": { "$add": 100 } }
     }
 ]
 }
@@ -66,8 +66,8 @@
 ```json
 {
 "transaction": [
-    { "operation": "update", "table": "accounts", ... },
-    { "operation": "update", "table": "accounts", ... }
+    { "operation": "update", "table": "accounts", "filters": { "accounts": { "id": 1 } }, "data": { "balance": { "$sub": 100 } } },
+    { "operation": "update", "table": "accounts", "filters": { "accounts": { "id": 2 } }, "data": { "balance": { "$add": 100 } } }
 ]
 }
 ```
@@ -86,8 +86,8 @@
     "then": {
     "operation": "update",
     "table": "accounts",
-    "filters": { "id": 1 },
-    "atomic_data": { "balance": { "$sub": 100 } }
+    "filters": { "accounts": { "id": 1 } },
+    "data": { "balance": { "$sub": 100 } }
     },
     "else": {
     "operation": "insert",
@@ -118,28 +118,28 @@
         "do": {
         "operation": "update",
         "table": "inventory",
-        "filters": { "id": 456 },
-        "atomic_data": { "stock": { "$dec": 1 } }
+        "filters": { "inventory": { "id": 456 } },
+        "data": { "stock": { "$dec": 1 } }
         },
         "undo": {
         "operation": "update",
         "table": "inventory",
-        "filters": { "id": 456 },
-        "atomic_data": { "stock": { "$inc": 1 } }
+        "filters": { "inventory": { "id": 456 } },
+        "data": { "stock": { "$inc": 1 } }
         }
     },
     {
         "do": {
         "operation": "update",
         "table": "accounts",
-        "filters": { "id": 123 },
-        "atomic_data": { "balance": { "$sub": 299.99 } }
+        "filters": { "accounts": { "id": 123 } },
+        "data": { "balance": { "$sub": 299.99 } }
         },
         "undo": {
         "operation": "update",
         "table": "accounts",
-        "filters": { "id": 123 },
-        "atomic_data": { "balance": { "$add": 299.99 } }
+        "filters": { "accounts": { "id": 123 } },
+        "data": { "balance": { "$add": 299.99 } }
         }
     }
     ]
@@ -166,22 +166,22 @@
     "check_balance": {
         "operation": "select",
         "table": "accounts",
-        "filters": { "id": 1 },
+        "filters": { "accounts": { "id": 1 } },
         "save": "balance_result"
     },
     "debit": {
         "operation": "update",
         "table": "accounts",
-        "filters": { "id": 1 },
-        "atomic_data": { "balance": { "$sub": 100 } },
+        "filters": { "accounts": { "id": 1 } },
+        "data": { "balance": { "$sub": 100 } },
         "depends_on": ["check_balance"],
         "condition": "{{balance_result[0].balance >= 100}}"
     },
     "credit": {
         "operation": "update",
         "table": "accounts",
-        "filters": { "id": 2 },
-        "atomic_data": { "balance": { "$add": 100 } },
+        "filters": { "accounts": { "id": 2 } },
+        "data": { "balance": { "$add": 100 } },
         "depends_on": ["debit"]
     }
     },
@@ -233,7 +233,7 @@ AI（尤其是 LLM）在生成 JSON 时，对**键名**的理解能力远强于�
 }
 ```
 
-### 2.3 原子操作运算符
+### 2.9 原子操作运算符
 
 | 运算符 | 含义 | 示例 |
 |--------|------|------|
@@ -290,13 +290,13 @@ AI Agent                    PKS-DB
     {
       "operation": "update",
       "table": "accounts",
-      "filters": { "id": 1 },
+      "filters": { "accounts": { "id": 1 } },
       "data": { "balance": { "$sub": 100 }, "version": { "$inc": 1 } }
     },
     {
       "operation": "update",
       "table": "accounts",
-      "filters": { "id": 2 },
+      "filters": { "accounts": { "id": 2 } },
       "data": { "balance": { "$add": 100 }, "version": { "$inc": 1 } }
     }
   ]
@@ -325,18 +325,16 @@ AI Agent                    PKS-DB
 
 ## 四、数据库实现方案
 
-### 4.0 emdb 能力评估（防重复造轮子检查）
+### 4.0 存储引擎能力评估（防重复造轮子检查）
 
-| emdb v1.0 API | 当前支持 | 事务相关 |
-|--------------|----------|----------|
-| `EmdbBuilder` | ✅ 内存/持久化 | ❌ |
-| `Namespace` | ✅ KV 操作 | ❌ |
-| `insert/get/delete` | ✅ 基本操作 | ❌ |
-| `insert_many` | ✅ 批量写入 | ❌ |
-| `transaction()` | ❌ 未暴露 | ⚠️ 需要自研 |
-| `rollback()` | ❌ 未暴露 | ⚠️ 需要自研 |
+| 自研 Bitcask 引擎 API | 当前支持 | 事务相关 |
+|---|---|---|
+| `PksEngine::insert/get/delete` | ✅ KV 操作 | ❌ |
+| `PksEngine::insert_many` | ✅ 批量写入 | ❌ |
+| `PksEngine::compact` | ✅ 压缩 | ❌ |
+| 事务 API | ❌ 未实现 | ⚠️ 需要自研 |
 
-**结论**：emdb v1.0 不提供事务 API，需要自行实现。但 DSQP 协议层设计是独特的，不是重复造轮子。
+**结论**：自研 Bitcask 引擎不提供事务 API，需要在 DSQP 执行器层实现。事务协议层设计是 PKS-DB 独特的 AI 友好接口。
 
 ### 4.1 存储层事务接口
 
@@ -435,13 +433,13 @@ txn-001 COMMIT
     {
       "operation": "update",
       "table": "accounts",
-      "filters": { "user_id": 1 },
+      "filters": { "accounts": { "user_id": 1 } },
       "data": { "balance": { "$sub": 100 } }
     },
     {
       "operation": "update", 
       "table": "accounts",
-      "filters": { "user_id": 2 },
+      "filters": { "accounts": { "user_id": 2 } },
       "data": { "balance": { "$add": 100 } }
     }
   ]
@@ -501,14 +499,14 @@ fn rollback_transaction(txn_id: &str) -> PksResult<()> {
 | 维度 | 是否重复 | 说明 |
 |------|----------|------|
 | **DSQP 事务协议** | ❌ 不重复 | 面向 AI Agent 的声明式接口，独特设计 |
-| **存储层事务实现** | ⚠️ 必要 | emdb v1.0 不提供事务 API，需要自研 |
+| **存储层事务实现** | ⚠️ 必要 | 自研 Bitcask 引擎不提供事务 API，需要在执行器层实现 |
 | **原子操作运算符** | ❌ 不重复 | DSQP 层扩展，需下推到存储层 |
-| **WAL 日志** | ⚠️ 必要 | emdb 有 append-only log，但无事务回滚支持 |
+| **WAL 日志** | ⚠️ 必要 | 自研 journal 有 append-only log，但无事务回滚支持 |
 
 **核心结论**：
 - ✅ **协议层设计不重复** — DSQP `begin/commit/rollback` 是 PKS-DB 独特的 AI 友好接口
-- ✅ **存储层实现必要** — emdb 未暴露事务 API，需要自行实现乐观锁 + 快照回滚
-- ✅ **原子操作是合理扩展** — emdb 只支持 KV 操作，需要在事务内实现 read-modify-write
+- ✅ **存储层实现必要** — 自研引擎未提供事务 API，需要自行实现乐观锁 + 快照回滚
+- ✅ **原子操作是合理扩展** — 自研引擎只支持 KV 操作，需要在事务内实现 read-modify-write
 
 ### 7.2 设计优势
 

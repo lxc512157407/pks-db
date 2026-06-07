@@ -341,6 +341,31 @@ impl Index {
         None
     }
 
+    /// 线性扫描所有分片槽位，收集所有 OCCUPIED + OVERFLOW 的 offset
+    /// 比 live_keys + per-key get() 快得多（顺序内存访问 vs 随机哈希查找）
+    pub fn collect_all_offsets(&self) -> Vec<u64> {
+        let mut offsets = Vec::new();
+        for shard in &self.shards {
+            let inner = shard.inner.read();
+            // 1. 线性扫描所有槽位
+            for slot in inner.slots.iter() {
+                if let Some(snap) = slot.read() {
+                    if snap.state == STATE_OCCUPIED {
+                        offsets.push(snap.offset);
+                    }
+                }
+            }
+            // 2. 收集 overflow 表中的 offset
+            let overflow = inner.overflow();
+            for entries in overflow.values() {
+                for (_, off) in entries {
+                    offsets.push(*off);
+                }
+            }
+        }
+        offsets
+    }
+
     /// 插入或替换 key → offset 映射
     /// `key_verifier`: 给定偏移，从文件读取该偏移处的 key 用于碰撞校验
     ///   返回 None 表示偏移处记录已失效（可安全覆盖）
@@ -781,11 +806,25 @@ impl DirectIndex {
     }
 
     /// 预分配到指定 key，然后设置 offset
+    /// 同时推进 next_key（确保 collect_offsets 能扫描到）
     #[inline]
     pub fn set(&self, key: i64, offset: u64) {
         let idx = key as usize;
         if idx < self.offsets.len() {
             self.offsets[idx].store(offset, Ordering::Release);
+        }
+        // 推进 next_key 到 key+1（CAS 确保只增不减）
+        let new_next = (key + 1) as u64;
+        loop {
+            let cur = self.next_key.load(Ordering::Acquire);
+            if new_next <= cur {
+                break;
+            }
+            if self.next_key.compare_exchange_weak(
+                cur, new_next, Ordering::AcqRel, Ordering::Acquire
+            ).is_ok() {
+                break;
+            }
         }
     }
 
@@ -797,11 +836,34 @@ impl DirectIndex {
             self.offsets[idx].store(DIRECT_EMPTY, Ordering::Release);
         }
     }
+
+    /// 线性扫描收集所有存活 offset（已按 key 排序，无需额外 sort）
+    /// 比 hash index 的 collect_all_offsets 快得多：顺序内存访问，无 seqlock 开销
+    #[inline]
+    pub fn collect_offsets(&self) -> Vec<u64> {
+        let max_key = self.next_key.load(Ordering::Acquire) as usize;
+        let cap = max_key.min(self.offsets.len());
+        let mut offsets = Vec::with_capacity(cap);
+        for i in 0..cap {
+            let off = self.offsets[i].load(Ordering::Acquire);
+            if off != DIRECT_EMPTY {
+                offsets.push(off);
+            }
+        }
+        offsets
+    }
+
+    /// 返回已分配的最大 key（+1 = next_key）
+    #[inline]
+    pub fn max_key(&self) -> i64 {
+        self.next_key.load(Ordering::Acquire) as i64
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     #[test]
     fn test_hash_distribution() {
@@ -880,5 +942,636 @@ mod tests {
         let old = index.remove(key);
         assert_eq!(old, Some(55));
         assert_eq!(index.get(key), None);
+    }
+
+    // ── 新增测试 ──────────────────────────────────────────────────────
+
+    #[test]
+    fn test_hash_key_consistency() {
+        // 相同 key 始终产生相同 hash
+        let key = b"consistency-test-key";
+        let h1 = hash_key(key);
+        let h2 = hash_key(key);
+        let h3 = hash_key(key);
+        assert_eq!(h1, h2);
+        assert_eq!(h2, h3);
+    }
+
+    #[test]
+    fn test_hash_key_different_keys() {
+        // 不同 key 产生不同 hash（高概率）
+        let keys: Vec<Vec<u8>> = (0..1000)
+            .map(|i| format!("unique-key-{:06}", i).into_bytes())
+            .collect();
+        let hashes: std::collections::HashSet<u64> =
+            keys.iter().map(|k| hash_key(k)).collect();
+        assert_eq!(hashes.len(), 1000, "different keys must produce different hashes");
+    }
+
+    #[test]
+    fn test_index_clear() {
+        let index = Index::new();
+        for i in 0..50 {
+            let key = format!("clear-key-{:04}", i);
+            index.replace(key.as_bytes(), i * 10, |_| None);
+        }
+        assert!(index.len() > 0);
+
+        index.clear();
+
+        // 所有 key 都应返回 None
+        for i in 0..50 {
+            let key = format!("clear-key-{:04}", i);
+            assert_eq!(index.get(key.as_bytes()), None);
+        }
+        assert_eq!(index.len(), 0);
+    }
+
+    #[test]
+    fn test_index_len() {
+        let index = Index::new();
+        assert_eq!(index.len(), 0);
+
+        // insert 5 个
+        for i in 0..5 {
+            let key = format!("len-key-{}", i);
+            index.replace(key.as_bytes(), i * 100, |_| None);
+        }
+        assert_eq!(index.len(), 5);
+
+        // replace 一个已存在的 key（len 不变）
+        let key0 = format!("len-key-{}", 0);
+        index.replace(key0.as_bytes(), 999, |off| {
+            if off == 0 { Some(format!("len-key-{}", 0).into_bytes()) } else { None }
+        });
+        assert_eq!(index.len(), 5);
+
+        // remove 一个
+        index.remove(b"len-key-1");
+        assert_eq!(index.len(), 4);
+    }
+
+    #[test]
+    fn test_direct_index_append() {
+        let di = DirectIndex::with_capacity(200);
+        for i in 0..100 {
+            let key = di.append(i as u64 * 1000);
+            assert_eq!(key, i as i64);
+        }
+        for i in 0..100 {
+            let off = di.get(i);
+            assert_eq!(off, Some(i as u64 * 1000));
+        }
+    }
+
+    #[test]
+    fn test_direct_index_set() {
+        let di = DirectIndex::with_capacity(100);
+        di.set(5, 555);
+        di.set(10, 1010);
+        di.set(0, 42);
+
+        assert_eq!(di.get(0), Some(42));
+        assert_eq!(di.get(5), Some(555));
+        assert_eq!(di.get(10), Some(1010));
+        // 未设置的槽位返回 None
+        assert_eq!(di.get(1), None);
+        assert_eq!(di.get(99), None);
+    }
+
+    #[test]
+    fn test_direct_index_mark_removed() {
+        let di = DirectIndex::with_capacity(100);
+        di.set(7, 777);
+        assert_eq!(di.get(7), Some(777));
+
+        di.mark_removed(7);
+        assert_eq!(di.get(7), None);
+
+        // 再次设置应正常工作
+        di.set(7, 888);
+        assert_eq!(di.get(7), Some(888));
+    }
+
+    #[test]
+    fn test_direct_index_collect_offsets() {
+        let di = DirectIndex::with_capacity(100);
+        // append 10 条
+        for i in 0..10 {
+            di.append(i as u64 * 10);
+        }
+        // 删除 key 2, 5, 8
+        di.mark_removed(2);
+        di.mark_removed(5);
+        di.mark_removed(8);
+
+        let offsets = di.collect_offsets();
+        assert_eq!(offsets.len(), 7);
+
+        // 验证剩余的 offset 正确
+        let expected: Vec<u64> = [0, 10, 30, 40, 60, 70, 90].to_vec();
+        assert_eq!(offsets, expected);
+    }
+
+    #[test]
+    fn test_direct_index_max_key() {
+        let di = DirectIndex::with_capacity(200);
+        assert_eq!(di.max_key(), 0);
+
+        di.append(100);
+        assert_eq!(di.max_key(), 1);
+
+        di.append(200);
+        assert_eq!(di.max_key(), 2);
+
+        // set 可以推进 max_key
+        di.set(10, 1010);
+        assert_eq!(di.max_key(), 11);
+
+        // set 更小的 key 不回退 max_key
+        di.set(5, 555);
+        assert_eq!(di.max_key(), 11);
+    }
+
+    #[test]
+    fn test_direct_index_capacity_overflow() {
+        // 容量 5，append 10 条
+        let di = DirectIndex::with_capacity(5);
+        let mut keys = Vec::new();
+        for i in 0..10 {
+            keys.push(di.append(i as u64 * 100));
+        }
+        // 前 5 条可正常获取
+        for i in 0..5 {
+            assert_eq!(di.get(i), Some(i as u64 * 100));
+        }
+        // 超出容量的条目 get 返回 None（idx >= len）
+        for i in 5..10 {
+            assert_eq!(di.get(i), None);
+        }
+        // 但 max_key 仍正确追踪
+        assert_eq!(di.max_key(), 10);
+        // collect_offsets 只返回容量内的
+        let offsets = di.collect_offsets();
+        assert_eq!(offsets.len(), 5);
+    }
+
+    #[test]
+    fn test_index_replace_batch() {
+        let index = Index::new();
+        let items: Vec<(&[u8], u64)> = (0..50)
+            .map(|i| {
+                let key = format!("batch-{:04}", i);
+                // 我们需要保持 key 存活，所以用一个不同的策略
+                // 实际上 replace_batch 接收 &[(&[u8], u64)]，key 引用需要在调用期间有效
+                // 这里用 Box 泄漏来简化测试
+                let boxed: &'static [u8] = Box::leak(key.into_bytes().into_boxed_slice());
+                (boxed, i as u64 * 10)
+            })
+            .collect();
+
+        let results = index.replace_batch(&items, |_| None);
+        assert_eq!(results.len(), 50);
+
+        // 所有结果应为 Inserted
+        for (i, result) in &results {
+            assert!(matches!(result, ReplaceResult::Inserted), "item {} should be Inserted", i);
+        }
+
+        // 验证所有 key 可查找
+        for i in 0..50 {
+            let key = format!("batch-{:04}", i);
+            let off = index.get(key.as_bytes());
+            assert_eq!(off, Some(i as u64 * 10), "key batch-{:04} should be findable", i);
+        }
+    }
+
+    #[test]
+    fn test_index_empty_operations() {
+        let index = Index::new();
+        assert_eq!(index.len(), 0);
+        assert_eq!(index.get(b"nonexistent"), None);
+        assert_eq!(index.remove(b"nonexistent"), None);
+    }
+
+    #[test]
+    fn test_index_num_shards() {
+        let index = Index::new();
+        assert_eq!(index.num_shards(), 64);
+    }
+
+    // ── 追加测试 ──────────────────────────────────────────────────────
+
+    #[test]
+    fn test_index_concurrent_read_write() {
+        // 1 个写线程 + 多个读线程并发访问，验证 seqlock 无锁读路径安全
+        let index = Arc::new(Index::new());
+        let n = 2000;
+
+        // 先顺序写入
+        for i in 0..n {
+            let key = format!("conc-{:06}", i);
+            index.replace(key.as_bytes(), i as u64, |_| None);
+        }
+
+        let barrier = Arc::new(std::sync::Barrier::new(5));
+        let mut handles = Vec::new();
+
+        // 4 个读线程
+        for _ in 0..4 {
+            let idx = Arc::clone(&index);
+            let b = Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                b.wait();
+                for i in 0..n {
+                    let key = format!("conc-{:06}", i);
+                    let _ = idx.get(key.as_bytes());
+                }
+            }));
+        }
+
+        // 1 个写线程（修改不同 key 的 offset）
+        {
+            let idx = Arc::clone(&index);
+            let b = Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                b.wait();
+                for i in (0..n).step_by(3) {
+                    let key = format!("conc-{:06}", i);
+                    idx.replace(key.as_bytes(), i as u64 + 999999, |off| {
+                        if off == i as u64 {
+                            Some(key.as_bytes().to_vec())
+                        } else {
+                            None
+                        }
+                    });
+                }
+            }));
+        }
+
+        for h in handles {
+            h.join().expect("thread panicked");
+        }
+
+        // 写线程修改的 key 应该有新 offset
+        for i in (0..n).step_by(3) {
+            let key = format!("conc-{:06}", i);
+            let val = index.get(key.as_bytes());
+            assert!(val.is_some(), "key conc-{:06} should exist", i);
+        }
+    }
+
+    #[test]
+    fn test_index_many_keys_stress() {
+        // 10000 个 key 插入并全部可查
+        let index = Index::new();
+        let n = 10000;
+
+        for i in 0..n {
+            let key = format!("stress-key-{:08}", i);
+            let result = index.replace(key.as_bytes(), i as u64, |_| None);
+            assert!(matches!(result, ReplaceResult::Inserted));
+        }
+
+        assert_eq!(index.len(), n);
+
+        // 全部可查
+        for i in 0..n {
+            let key = format!("stress-key-{:08}", i);
+            assert_eq!(index.get(key.as_bytes()), Some(i as u64));
+        }
+
+        // 删除一半
+        for i in (0..n).step_by(2) {
+            let key = format!("stress-key-{:08}", i);
+            index.remove(key.as_bytes());
+        }
+        assert_eq!(index.len(), n / 2);
+
+        // 删除的不可查，保留的可查
+        for i in 0..n {
+            let key = format!("stress-key-{:08}", i);
+            if i % 2 == 0 {
+                assert_eq!(index.get(key.as_bytes()), None);
+            } else {
+                assert_eq!(index.get(key.as_bytes()), Some(i as u64));
+            }
+        }
+    }
+
+    #[test]
+    fn test_index_duplicate_key_overwrite() {
+        // 同一个 key 多次插入，应该覆盖，len 始终为 1
+        let index = Index::new();
+        let key = b"dup-key";
+
+        index.replace(key, 10, |_| None);
+        assert_eq!(index.len(), 1);
+
+        // 后续 replace 用正确的 key_verifier
+        for new_offset in [20, 30, 40, 50] {
+            let prev = new_offset - 10;
+            let result = index.replace(key, new_offset, |off| {
+                if off == prev {
+                    Some(b"dup-key".to_vec())
+                } else {
+                    None
+                }
+            });
+            assert!(matches!(result, ReplaceResult::Replaced(_)));
+        }
+
+        assert_eq!(index.len(), 1);
+        assert_eq!(index.get(key), Some(50));
+    }
+
+    #[test]
+    fn test_index_nonexistent_key() {
+        // 各种不存在的 key 查询均返回 None
+        let index = Index::new();
+        // 先插入一些 key
+        for i in 0..100 {
+            let key = format!("existing-{}", i);
+            index.replace(key.as_bytes(), i as u64, |_| None);
+        }
+
+        // 查询不存在的 key
+        assert_eq!(index.get(b"no-such-key"), None);
+        assert_eq!(index.get(b""), None);
+        assert_eq!(index.get(b"a"), None);
+        assert_eq!(index.get(b"xxxxxxxxxxxxxxxxxxxxxxxxxxxx"), None);
+        for i in 0..100 {
+            let key = format!("nonexistent-{}", i);
+            assert_eq!(index.get(key.as_bytes()), None);
+        }
+    }
+
+    #[test]
+    fn test_index_empty_remove() {
+        // 空索引上的 remove 操作
+        let index = Index::new();
+        assert_eq!(index.remove(b"anything"), None);
+        assert_eq!(index.remove(b""), None);
+        assert_eq!(index.len(), 0);
+        // remove 不影响后续插入
+        index.replace(b"after-remove", 42, |_| None);
+        assert_eq!(index.get(b"after-remove"), Some(42));
+    }
+
+    #[test]
+    fn test_index_reinsert_after_remove() {
+        // 删除后重新插入相同 key
+        let index = Index::new();
+        let key = b"reinsert";
+
+        index.replace(key, 100, |_| None);
+        assert_eq!(index.get(key), Some(100));
+
+        index.remove(key);
+        assert_eq!(index.get(key), None);
+
+        // 重新插入
+        let result = index.replace(key, 200, |_| None);
+        assert!(matches!(result, ReplaceResult::Inserted));
+        assert_eq!(index.get(key), Some(200));
+        assert_eq!(index.len(), 1);
+    }
+
+    #[test]
+    fn test_index_collect_all_offsets() {
+        let index = Index::new();
+        let mut expected_offsets = Vec::new();
+
+        for i in 0..200 {
+            let key = format!("collect-{:04}", i);
+            let offset = i as u64 * 10;
+            index.replace(key.as_bytes(), offset, |_| None);
+            expected_offsets.push(offset);
+        }
+
+        let mut collected = index.collect_all_offsets();
+        collected.sort_unstable();
+        expected_offsets.sort_unstable();
+
+        assert_eq!(collected, expected_offsets);
+
+        // 删除一些后再验证
+        index.remove(b"collect-0000");
+        index.remove(b"collect-0050");
+        index.remove(b"collect-0199");
+
+        let mut collected2 = index.collect_all_offsets();
+        collected2.sort_unstable();
+        assert_eq!(collected2.len(), 197);
+        assert!(!collected2.contains(&0));
+        assert!(!collected2.contains(&500));
+        assert!(!collected2.contains(&1990));
+    }
+
+    #[test]
+    fn test_index_len_after_various_ops() {
+        let index = Index::new();
+        assert_eq!(index.len(), 0);
+
+        // 批量插入
+        for i in 0..20 {
+            let key = format!("varlen-{:04}", i);
+            index.replace(key.as_bytes(), i as u64, |_| None);
+        }
+        assert_eq!(index.len(), 20);
+
+        // 删除 5 个
+        for i in [0, 5, 10, 15, 19] {
+            let key = format!("varlen-{:04}", i);
+            index.remove(key.as_bytes());
+        }
+        assert_eq!(index.len(), 15);
+
+        // 重新插入已删除的（不增加 count，因为本来就是新插入）
+        for i in [0, 5, 10] {
+            let key = format!("varlen-{:04}", i);
+            index.replace(key.as_bytes(), i as u64 + 1000, |_| None);
+        }
+        assert_eq!(index.len(), 18);
+
+        // clear 后为 0
+        index.clear();
+        assert_eq!(index.len(), 0);
+    }
+
+    #[test]
+    fn test_index_batch_insert_performance_semantics() {
+        // replace_batch 基本语义验证
+        let index = Index::new();
+        let keys: Vec<Vec<u8>> = (0..100).map(|i| format!("perf-{:04}", i).into_bytes()).collect();
+        let items: Vec<(&[u8], u64)> = keys.iter().map(|k| (k.as_slice(), 0u64)).collect();
+
+        // 全部设置 offset 为 0
+        let results = index.replace_batch(&items, |_| None);
+        assert_eq!(results.len(), 100);
+        for (_, r) in &results {
+            assert!(matches!(r, ReplaceResult::Inserted));
+        }
+
+        // 重新 batch 设置不同 offset
+        let items2: Vec<(&[u8], u64)> = keys.iter().enumerate().map(|(i, k)| (k.as_slice(), i as u64 * 100)).collect();
+        let _results2 = index.replace_batch(&items2, |off| {
+            // key_verifier: offset 0 对应的 key 需要被识别
+            // 由于我们不知道具体哪个 key 在哪个 offset，这里用简单的 None
+            // 这可能导致 overflow 行为，但不影响测试正确性
+            if off == 0 { Some(b"dummy".to_vec()) } else { None }
+        });
+
+        // 所有 key 应可查
+        for i in 0..100 {
+            let key = format!("perf-{:04}", i);
+            // get 返回某个 offset（可能是旧的 0 或新的 i*100）
+            let val = index.get(key.as_bytes());
+            assert!(val.is_some(), "key {} should exist", key);
+        }
+    }
+
+    #[test]
+    fn test_direct_index_set_overwrite() {
+        // DirectIndex set 覆盖已有值
+        let di = DirectIndex::with_capacity(50);
+        di.set(5, 100);
+        assert_eq!(di.get(5), Some(100));
+
+        di.set(5, 200);
+        assert_eq!(di.get(5), Some(200));
+
+        di.set(5, 300);
+        assert_eq!(di.get(5), Some(300));
+
+        assert_eq!(di.max_key(), 6);
+    }
+
+    #[test]
+    fn test_direct_index_get_out_of_bounds() {
+        // 超出容量范围的 get 返回 None
+        let di = DirectIndex::with_capacity(10);
+        assert_eq!(di.get(0), None);
+        assert_eq!(di.get(9), None);
+        assert_eq!(di.get(10), None);
+        assert_eq!(di.get(100), None);
+        assert_eq!(di.get(i64::MAX), None);
+    }
+
+    #[test]
+    fn test_direct_index_set_beyond_capacity() {
+        // set 超出容量安全处理
+        let di = DirectIndex::with_capacity(5);
+        di.set(100, 999);
+        // 超出容量，不会 panic，但 get 返回 None
+        assert_eq!(di.get(100), None);
+        // max_key 仍然推进
+        assert_eq!(di.max_key(), 101);
+    }
+
+    #[test]
+    fn test_direct_index_mark_removed_nonexistent() {
+        // 删除不存在的 key 不应 panic
+        let di = DirectIndex::with_capacity(10);
+        di.mark_removed(0);
+        di.mark_removed(99);
+        di.mark_removed(i64::MAX);
+    }
+
+    #[test]
+    fn test_direct_index_collect_offsets_empty() {
+        // 空 DirectIndex 的 collect_offsets
+        let di = DirectIndex::with_capacity(100);
+        let offsets = di.collect_offsets();
+        assert!(offsets.is_empty());
+    }
+
+    #[test]
+    fn test_direct_index_collect_offsets_all_marked_removed() {
+        // 所有条目标记删除后 collect_offsets 为空
+        let di = DirectIndex::with_capacity(100);
+        for i in 0..10 {
+            di.append(i as u64 * 10);
+        }
+        for i in 0..10 {
+            di.mark_removed(i);
+        }
+        let offsets = di.collect_offsets();
+        assert!(offsets.is_empty());
+    }
+
+    #[test]
+    fn test_direct_index_many_keys() {
+        // 大量 key 操作
+        let n = 5000;
+        let di = DirectIndex::with_capacity(n);
+
+        for i in 0..n {
+            let key = di.append(i as u64);
+            assert_eq!(key, i as i64);
+        }
+
+        assert_eq!(di.max_key() as usize, n);
+
+        for i in 0..n {
+            assert_eq!(di.get(i as i64), Some(i as u64));
+        }
+
+        // 删除偶数 key
+        for i in (0..n).step_by(2) {
+            di.mark_removed(i as i64);
+        }
+
+        let offsets = di.collect_offsets();
+        assert_eq!(offsets.len(), n / 2);
+
+        // 奇数 key 仍在
+        for i in (1..n).step_by(2) {
+            assert_eq!(di.get(i as i64), Some(i as u64));
+        }
+        // 偶数 key 已删
+        for i in (0..n).step_by(2) {
+            assert_eq!(di.get(i as i64), None);
+        }
+    }
+
+    #[test]
+    fn test_hash_key_edge_cases() {
+        // 各种长度的 key 不 panic
+        let _ = hash_key(b"");
+        let _ = hash_key(b"a");
+        let _ = hash_key(b"ab");
+        let _ = hash_key(b"abcd");
+        let _ = hash_key(b"abcdefgh"); // 8 bytes
+        let _ = hash_key(b"abcdefghijklmnop"); // 16 bytes
+        let _ = hash_key(b"abcdefghijklmnopqrstuvwx"); // 24 bytes
+
+        // 长 key
+        let long_key = vec![0xABu8; 1024];
+        let _ = hash_key(&long_key);
+
+        // 全零 key
+        let _ = hash_key(&[0u8; 64]);
+        // 全 0xFF key
+        let _ = hash_key(&[0xFFu8; 64]);
+    }
+
+    #[test]
+    fn test_index_key_shard_index_distribution() {
+        // key_shard_index 应该返回 [0, NUM_SHARDS) 范围内的值
+        let index = Index::new();
+        let mut shard_counts = vec![0usize; index.num_shards()];
+
+        for i in 0..10000 {
+            let key = format!("shard-dist-{:08}", i);
+            let si = index.key_shard_index(key.as_bytes());
+            assert!(si < index.num_shards());
+            shard_counts[si] += 1;
+        }
+
+        // 验证分布基本均匀（每个 shard 至少有 key）
+        for (i, &count) in shard_counts.iter().enumerate() {
+            assert!(count > 0, "shard {} got 0 keys, distribution is broken", i);
+        }
     }
 }

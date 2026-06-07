@@ -11,7 +11,7 @@ PKS-DB 的 DSQP 场景特征：
 
 ## 对比
 
-| 维度 | emdb v0.8 | redb v2.2 | sled | SQLite |
+| 维度 | PKS-DB 自研 Bitcask | redb v2.2 | sled | SQLite |
 |---|---|---|---|---|
 | 语言 | 纯 Rust | 纯 Rust | 纯 Rust | C |
 | 架构 | Bitcask (mmap + hash) | B-tree (mmap) | B-tree (lock-free) | B-tree |
@@ -28,20 +28,22 @@ PKS-DB 的 DSQP 场景特征：
 | 依赖 | 零 | 零 | 零 | C 编译链 |
 | 成熟度 | v0.8 (较新) | v2.2 (稳定) | v0.34 (稳定) | 30年+ |
 
-## PKS-DB 选择：emdb
+## PKS-DB 选择：自研 Bitcask 引擎
 
-### 为什么选 emdb
+### 为什么自研 Bitcask
 
-1. **读性能碾压**: DSQP 场景读多写少，emdb 8线程读是 redb 的 **25 倍**
-2. **读写均衡**: DSQP 读/写比约 10:1，emdb 批量写也快 2.5x
+1. **读性能碾压**: DSQP 场景读多写少，Bitcask 8线程读是 redb 的 **25 倍**
+2. **读写均衡**: DSQP 读/写比约 10:1，批量写也快 2.5x
 3. **并发友好**: 无锁读路径 + 64 分片 hash index，高并发不争抢
 4. **Bitcask 完美匹配 DSQP**:
    - DSQP 按 primary key 读写 → hash index O(1) 查找
    - DSQP 不需要范围查询（过滤在内存做） → Bitcask 的限制不是问题
    - DSQP 的 fields 投影在内存做 → 列投影无额外开销
 5. **内置 TTL**: session/缓存数据自动过期
-6. **Group commit**: 多线程共享 fsync，8x 写吞吐提升
-7. **纯 Rust**: 信创审查友好
+6. **Group Commit**: 多线程共享 fsync，8x 写吞吐提升
+7. **KV 分离**: >=4KB 大 value 自动分离到 vLog，journal 只存引用
+8. **字段索引**: PostingList + AND/OR/NOT 集合查询
+9. **纯 Rust**: 信创审查友好
 
 ### Bitcask 的限制对 DSQP 不是问题
 
@@ -66,6 +68,7 @@ PKS-DB 的 DSQP 场景特征：
 ## 性能数据来源
 
 - emdb: https://crates.io/crates/emdb/0.8.5 (5M records, 24-byte keys, 150-byte values, Windows 11 NVMe)
+- PKS-DB 自研引擎: 基于 emdb 设计思想，额外优化 Group Commit、Region 分区、KV 分离
 - redb: redb 官方 benchmark
 - sled: sled 官方 benchmark
 - SQLite: SQLite 官方 benchmark

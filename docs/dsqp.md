@@ -20,11 +20,11 @@ DSQP 协议层（执行层）
   │  多表 filters + 跨表 $or/$and
   ▼
 原生 DSQP 引擎层（存储层）
-  │  基于 emdb fork，原生理解 DSQP 语义
+  │  自研 Bitcask 引擎，原生理解 DSQP 语义
   │  EntitySchema 注册 + 字段索引 + 查询计划缓存 + JOIN 路径推导
   ▼
-emdb 存储引擎（底层）
-     Bitcask append-only + mmap 零拷贝 + 64-shard hash index + SkipMap range scan
+自研 Bitcask 存储引擎（底层）
+     Bitcask append-only + mmap 零拷贝 + 64-shard hash index + Region 分区 + KV 分离
 ```
 
 ### 1.2 设计原则
@@ -34,35 +34,34 @@ emdb 存储引擎（底层）
 | MCP 描述，DSQP 执行 | AI 通过 MCP 理解 schema，通过 DSQP 执行操作 |
 | 不传关系，引擎推导 | filters 只传表名+条件，引擎根据 EntitySchema.relations 自动推导 JOIN 路径 |
 | 模式缓存，值不缓存 | 查询计划缓存只缓存模式指纹，不缓存结果数据（和 Redis 互补） |
-| emdb fork，原生支持 | 基于 emdb 1.0 fork，在引擎层原生支持 DSQP，消除桥接开销 |
+| 自研引擎，原生支持 | 基于 emdb 设计思想自研 Bitcask 引擎，在引擎层原生支持 DSQP |
 
-### 1.3 emdb 已有能力（不重复造轮子）
+### 1.3 自研 Bitcask 引擎能力
 
-| 能力 | emdb API | 说明 |
-|------|---------|------|
-| KV 读写 | `ns.insert()` / `ns.get()` | 64-shard seqlock hash index，8-12ns/get |
-| Range scan | `ns.range_iter()` | crossbeam_skiplist SkipMap，lock-free 并发 |
-| 批量写入 | `ns.insert_many()` | 单次 journal append |
-| 事务 | `Transaction` overlay | BTreeMap 暂存 + commit 时 bulk replay |
-| Hint file | `db.checkpoint()` | 快速重启，不需要 scan 全部 datafile |
-| Compaction | `db.compact()` | 重写只保留 live records |
-| 加密 | AES-256-GCM / ChaCha20-Poly1305 | 可选启用 |
-| TTL | `db.insert_with_ttl()` | 内置过期 |
-| Group commit | `FlushPolicy::Group` | 多写者共享 fsync |
-| Zero-copy | `db.get_zerocopy()` | 直接读 mmap 区域 |
+| 能力 | API | 说明 |
+|------|-----|------|
+| KV 读写 | `PksEngine::insert/get` | 64-shard seqlock hash index，8-12ns/get |
+| 批量写入 | `PksEngine::insert_many` | 单次 journal append |
+| Compaction | `PksEngine::compact` | 重写只保留 live records |
+| KV 分离 | `VLogManager` | >=4KB 大 value 自动分离到 vLog |
+| Region 分区 | `RegionManager` | 多 Region 文件旋转/封印 |
+| 字段索引 | `FieldIndexManager` | PostingList + AND/OR/NOT |
+| Zone Map | `ZoneMapCondition` | key 级 + 字段级 min/max 剪枝 |
+| Group Commit | `Journal::append_batch` | 多写者共享 fsync |
+| 加密 | SM4-GCM | 信创加密 |
 
 ---
 
-## 二、存储引擎层改造（emdb fork → 原生 DSQP）
+## 二、存储引擎层（自研 Bitcask → 原生 DSQP）
 
-### 2.1 新增模块
+### 2.1 已实现模块
 
 | 模块 | 文件 | 职责 |
 |------|------|------|
-| EntitySchema | `crates/emdb/src/schema.rs` | 实体定义（字段、主键、关系） |
-| 字段索引 | `crates/emdb/src/field_index.rs` | 倒排索引：字段值 → 主键集合 |
-| 查询规划 | `crates/emdb/src/planner.rs` | JOIN 路径推导 + 执行计划生成 + 计划缓存 |
-| DSQP 执行 | `crates/emdb/src/dsqp.rs` | 引擎层 DSQP 操作入口 |
+| EntitySchema | `src/entity.rs` | 实体定义（字段、主键、关系、BFS 路径推导） |
+| 字段索引 | `src/storage/bitcask/field_index.rs` | PostingList 索引：字段值 → 主键集合 + AND/OR/NOT |
+| 查询规划 | `src/storage/planner.rs` | JOIN 路径推导 + 执行计划生成 |
+| DSQP 执行 | `src/executor.rs` | 执行器层 DSQP 操作入口（多跳 JOIN、聚合、事务） |
 
 ### 2.2 EntitySchema 定义
 

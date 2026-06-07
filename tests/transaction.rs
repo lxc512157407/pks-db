@@ -3,7 +3,7 @@
 /// 覆盖 begin/commit/rollback 以及快照恢复
 use pks_db::entity::EntityDef;
 use pks_db::storage::bitcask_backend::BitcaskBackend;
-use pks_db::storage::pks_backend::StorageBackend;
+use pks_db::storage::pks_backend::{CompactValue, StorageBackend};
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -34,7 +34,7 @@ fn test_transaction_begin_commit() {
 
     backend.commit("tx1").unwrap();
     let row = backend.get("accounts", 1).unwrap().unwrap();
-    assert_eq!(row.values["balance"], json!(200));
+    assert_eq!(*row.get("balance").unwrap(), CompactValue::from_json_value(json!(200)));
 }
 
 #[test]
@@ -54,7 +54,7 @@ fn test_transaction_rollback() {
 
     // rollback 后应该恢复旧值
     let row = backend.get("accounts", 1).unwrap().unwrap();
-    assert_eq!(row.values["balance"], json!(100));
+    assert_eq!(*row.get("balance").unwrap(), CompactValue::from_json_value(json!(100)));
 }
 
 #[test]
@@ -95,7 +95,7 @@ fn test_transaction_rollback_delete() {
 
     // rollback 后数据恢复
     let row = backend.get("accounts", 1).unwrap().unwrap();
-    assert_eq!(row.values["balance"], json!(50));
+    assert_eq!(*row.get("balance").unwrap(), CompactValue::from_json_value(json!(50)));
 }
 
 #[test]
@@ -119,6 +119,6 @@ fn test_a_to_b_transfer() {
 
     backend.commit("transfer").unwrap();
 
-    assert_eq!(backend.get("accounts", 1).unwrap().unwrap().values["balance"], json!(50));
-    assert_eq!(backend.get("accounts", 2).unwrap().unwrap().values["balance"], json!(150));
+    assert_eq!(*backend.get("accounts", 1).unwrap().unwrap().get("balance").unwrap(), CompactValue::from_json_value(json!(50)));
+    assert_eq!(*backend.get("accounts", 2).unwrap().unwrap().get("balance").unwrap(), CompactValue::from_json_value(json!(150)));
 }

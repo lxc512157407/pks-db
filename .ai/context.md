@@ -29,15 +29,15 @@ use pks_db::protocol::{DsqpRequest, DsqpOperation};
 | `Subscribe` | 长时订阅（AI Agent 专用） |
 | `Call` | AI 算子调用（AI Agent 专用） |
 
-### 2️⃣ 存储后端（emdb Bitcask 架构）
+### 2️⃣ 存储后端（自研 Bitcask 引擎）
 ```rust
-use pks_db::storage::emdb_backend::{EmdbBackend, StorageBackend};
+use pks_db::engine::PksDb;
 
 // 内存数据库
-let db = EmdbBackend::open_memory();
+let db = PksDb::open_memory()?;
 
 // 持久化数据库
-let db = EmdbBackend::open_path(Path::new("./data"))?;
+let db = PksDb::open_path(Path::new("./data"))?;
 ```
 
 ### 3️⃣ 事务支持（批量事务模式）
@@ -65,7 +65,7 @@ executor.execute_batch_transaction(&batch)?;
 
 ### 5️⃣ 绝对不要做的事
 - ❌ 不要实现新的存储后端（除非有充分理由）
-- ❌ 不要自己实现事务管理器（emdb 已提供）
+- ❌ 不要自己实现事务管理器（框架已提供批量事务）
 - ❌ 不要修改 DSQP 协议核心结构
 - ❌ 不要引入 C/C++ 依赖（保持纯 Rust）
 
@@ -78,9 +78,9 @@ executor.execute_batch_transaction(&batch)?;
 ## ⚡ PKS-DB Framework Capabilities (Actually Available in This Project)
 
 - **PKS-DB 核心引擎**：纯 Rust 实现，零 C/C++ 依赖
-  - emdb v1.0 (Bitcask 架构 + SkipMap 有序索引)
+  - 自研 Bitcask 引擎（参考 emdb 设计，mmap + 64-shard hash index）
   - moka v0.12 (TinyLFU 缓存)
-  - DSQP 协议直译执行
+  - DSQP v0.5 协议直译执行（多表过滤、关系自动推导）
 
 - **事务模式**：
   - 批量事务（列表模式）✅ 已实现
@@ -106,12 +106,13 @@ executor.execute_batch_transaction(&batch)?;
 
 > ⚠️ 基于已安装依赖自动生成 - 6 个核心库
 
-## emdb (v1.0)
+## emdb (v1.0) — ⚠️ 仅作参考对照，自研引擎已替代
 
 ### 版本特性
 
 - v1.0: Bitcask 架构 + SkipMap 有序索引 + enable_range_scans
 - 提供 `EmdbBuilder`, `Namespace`, `insert_many` 等核心 API
+- **注意**: 项目已自研 Bitcask 引擎替代 emdb，emdb 源码保留供参考
 
 ### 最佳实践
 
@@ -191,15 +192,17 @@ executor.execute_batch_transaction(&batch)?;
 src/
 ├── lib.rs              # 库入口 + C ABI 导出
 ├── main.rs             # CLI 示例
-├── protocol.rs         # DSQP 协议定义
+├── protocol.rs         # DSQP v0.5 协议定义
 ├── executor.rs         # DSQP 直译执行器
-├── engine.rs           # 数据库顶层 API
+├── engine.rs           # PksDb 顶层 API
 ├── entity.rs           # 实体图谱
-├── cache.rs            # 指纹缓存
+├── cache.rs            # moka TinyLFU 缓存
 ├── error.rs            # 错误类型
 └── storage/
     ├── mod.rs
-    └── emdb_backend.rs # emdb 存储后端
+    ├── bitcask/        # 自研 Bitcask 存储引擎
+    ├── bitcask_backend.rs # StorageBackend 实现
+    └── pks_backend.rs  # emdb 后端（参考）
 ```
 
 ### 性能约定
@@ -283,8 +286,8 @@ executor.execute_batch_transaction(&batch)?;
 ## Project Overview
 - Style: clean
 - Language: Rust (Edition 2021)
-- Protocol: DSQP v1
-- Storage: emdb v1.0 (Bitcask + SkipMap)
+- Protocol: DSQP v0.5
+- Storage: 自研 Bitcask 引擎（参考 emdb 设计）
 - Cache: moka v0.12 (TinyLFU)
 - License: Apache-2.0
 

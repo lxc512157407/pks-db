@@ -55,10 +55,10 @@
 
 | 阶段 | 经典/成熟技术 | 当前使用 | 论文/前沿 | 已研究 | 状态 |
 |------|-------------|---------|----------|--------|------|
-| 写入引擎 | Bitcask (append-only log + mmap) | ✅ emdb v1.0 | Bitcask WAL group commit | ✅ | 已实现 |
-| 存储格式 | LSM-tree / B-tree / append-only | ✅ Bitcask | WiscKey (KV分离) (FAST'16) | ❌ | 待研究 |
+| 写入引擎 | Bitcask (append-only log + mmap) | ✅ 自研 Bitcask 引擎 | Bitcask WAL group commit | ✅ | 已实现 |
+| 存储格式 | LSM-tree / B-tree / append-only | ✅ Bitcask | WiscKey (KV分离) (FAST'16) | ✅ | **已实现**（>=4KB 自动分离） |
 | 压缩 | LZ4 / Zstd / Snappy | ❌ 未使用 | 数据库压缩编码 (SIMD加速) | ❌ | 待研究 |
-| 刷盘策略 | fsync / fdatasync / group commit | ✅ emdb 隐式 group commit | JouleThru (OSDI'24) | ❌ | 待研究 |
+| 刷盘策略 | fsync / fdatasync / group commit | ✅ 自研 Group Commit | JouleThru (OSDI'24) | ❌ | 待研究 |
 | 原子性 | WAL / shadow paging | ✅ emdb 内建 | ARIES WAL recovery | ❌ | 待研究 |
 
 **经典算法使用度: 3/5 (60%)**
@@ -67,8 +67,8 @@
 
 | 阶段 | 经典/成熟技术 | 当前使用 | 论文/前沿 | 已研究 | 状态 |
 |------|-------------|---------|----------|--------|------|
-| 主索引 | Hash Index (O(1)) | ✅ emdb 64-shard hash | Cuckoo hashing | ❌ | 待研究 |
-| 有序索引 | B+tree / SkipList | ✅ emdb SkipMap | ART 自适应基数树 (ICDE'13) | ❌ | 待研究 |
+| 主索引 | Hash Index (O(1)) | ✅ 自研 64-shard seqlock hash | Cuckoo hashing | ❌ | 待研究 |
+| 有序索引 | B+tree / SkipList | ❌ 未使用 | ART 自适应基数树 (ICDE'13) | ❌ | 待研究 |
 | 学习型索引 | PGM-Index | ❌ 未使用 | PGM-Index (PVLDB'20) | ✅ | v0.5 规划 |
 | 学习型索引 | ALEX | ❌ 未使用 | ALEX (SIGMOD'20) | ✅ | 备选 |
 | 二级索引 | HashMap(等值) + BTreeMap(范围) | ❌ 未使用 | — | ✅ | v0.4 规划 |
@@ -110,7 +110,7 @@
 | JSON 解析 | serde_json | ✅ | — | ✅ | 已实现 |
 | SIMD JSON | **simd-json** (3-10 GB/s) | ❌ | simdjson (C++论文, 10 GB/s 解析) | 🆕 | **可替换 serde_json** |
 | 零拷贝 | FlatBuffers / Cap'n Proto | ❌ | 零分配反序列化 | ❌ | 待研究 |
-| 二进制 | Bincode (Rust 原生, 5-10x 快于 JSON) | ❌ | — | ❌ | **内部序列化推荐** |
+| 二进制 | Bincode (Rust 原生, 5-10x 快于 JSON) | ✅ 已使用 | — | ✅ | **内部存储序列化** |
 | 跨语言 | **Apache Fory** (Rust 版) | ❌ | 循环引用 + trait 对象 + 零拷贝 | 🆕 | 前沿 |
 | SIMD varint | **varint-simd** (10 亿整数/秒) | ❌ | SIMD 加速变长整数编解码 | 🆕 | 高性能场景 |
 
@@ -134,8 +134,8 @@
 | 阶段 | 经典/成熟技术 | 当前使用 | 论文/前沿 | 已研究 | 状态 |
 |------|-------------|---------|----------|--------|------|
 | 并发 Map | DashMap (分片锁) | ✅ | — | ✅ | 已实现 |
-| 无锁并发 | crossbeam-skiplist | ✅ emdb 内部 | epoch-based reclamation | ✅ | emdb 提供 |
-| 事务 | 闭包式事务 | ✅ emdb | MVCC (经典) | ❌ | emdb 部分支持 |
+| 无锁并发 | crossbeam-skiplist | ❌ 未使用 | epoch-based reclamation | ✅ | 备选 |
+| 事务 | 批量事务 | ✅ DSQP 批量事务 | MVCC (经典) | ❌ | 基础支持 |
 | 线程安全缓存 | moka (内部并发安全) | ✅ | — | ✅ | 已实现 |
 
 **经典算法使用度: 4/4 (100%)** ← 最强
@@ -211,11 +211,11 @@ AWS 实测: **语义缓存降低 LLM 推理成本 86%, 平均延迟降低 88%**
 
 ### 立即可用（只需换 crate）
 
-| 优化 | 替换 | 收益 | 版本 |
-|------|------|------|------|
-| **TinyUFO 替换 moka** | 1.487 亿 ops/s vs moka 14.1M = **快 10x** | 缓存层性能飞跃 | v0.3.2 |
-| simd-json 替换 serde_json | 解析 3-10x 加速 | 高频查询场景显著提升 | v0.3.2 |
-| Bincode 替换 serde_json (内部) | 内部序列化 5-10x 加速 | 写入+读取性能飞跃 | v0.3.2 |
+| 优化 | 替换 | 收益 | 版本 | 状态 |
+|------|------|------|------|------|
+| **TinyUFO 替换 moka** | 1.487 亿 ops/s vs moka 14.1M = **快 10x** | 缓存层性能飞跃 | v0.3.3 | 📋 待评估 |
+| simd-json 替换 serde_json | 解析 3-10x 加速 | 高频查询场景显著提升 | v0.3.3 | 📋 待评估 |
+| Bincode 替换 serde_json (内部) | 内部序列化 5-10x 加速 | 写入+读取性能飞跃 | - | ✅ **已使用**（Cargo.toml: bincode=1.3） |
 
 ### v0.4 三层过滤（补充缺失的经典算法）
 
@@ -228,7 +228,7 @@ AWS 实测: **语义缓存降低 LLM 推理成本 86%, 平均延迟降低 88%**
 
 ### v0.5 协议层优化 + 自适应混合索引
 
-#### 协议层：DSQP 多表过滤 + 关系自动推导（当前主线）
+#### 协议层：DSQP 多表过滤 + 关系自动推导（✅ 已实现 v0.5）
 
 | 优化 | 技术 | 来源 |
 |------|------|------|
@@ -350,7 +350,7 @@ AWS 实测: **语义缓存降低 LLM 推理成本 86%, 平均延迟降低 88%**
 | # | 论文 | 会议/年份 | 核心思想 | 适用版本 |
 |---|------|-----------|----------|----------|
 | 24 | **SALI** | SIGMOD'24 | 自适应学习型索引, 64线程 2.04x | **v0.5** |
-| 25 | **TinyUFO** | 2026 Rust | 1.487亿 ops/s, 比 moka 快 10x | **v0.3.2** |
+| 25 | **TinyUFO** | 2026 Rust | 1.487亿 ops/s, 比 moka 快 10x | **v0.3.3 待评估** |
 | 26 | **SCION** | arXiv'26 | 在线自动选最优缓存策略 | v0.7 |
 | 27 | **ATCC** | arXiv'26 | 专为 AI Agent 的自适应并发控制 | **v0.8** |
 | 28 | **LSM-VEC** | 2025 | LSM + 向量检索融合 | v0.8 |

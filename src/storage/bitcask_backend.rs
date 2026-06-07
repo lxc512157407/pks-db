@@ -624,93 +624,6 @@ fn fast_scan_values_v2(key: i64, data: &[u8], shared_fn: &Arc<Vec<String>>) -> O
     ))
 }
 
-/// 原地构造版本：直接写入 Vec 缓冲区的 Row 槽位，零 memcpy
-/// 用 ptr::write 逐字段初始化，避免在未初始化内存上调用 Drop
-/// 初始化完成后，push values 直接写入 Vec 缓冲区中的 SmallVec
-unsafe fn fast_scan_values_into(
-    key: i64,
-    value_bincode: &[u8],
-    shared_fn: &Arc<Vec<String>>,
-    slot: *mut Row,
-) -> bool {
-    if value_bincode.len() < 8 {
-        return false;
-    }
-    let vec_len = u64::from_le_bytes(value_bincode[0..8].try_into().unwrap()) as usize;
-    let mut pos = 8;
-    // 逐字段 ptr::write 初始化，不调用旧值的 Drop（旧值是未初始化内存）
-    unsafe {
-        std::ptr::write(std::ptr::addr_of_mut!((*slot).key), key);
-        std::ptr::write(
-            std::ptr::addr_of_mut!((*slot).field_names),
-            shared_fn.clone(),
-        );
-        std::ptr::write(
-            std::ptr::addr_of_mut!((*slot).values),
-            SmallVec::with_capacity(vec_len),
-        );
-    }
-    // slot 已完全初始化，可以安全获取引用
-    let row = unsafe { &mut *slot };
-    for _ in 0..vec_len {
-        if value_bincode.len() < pos + 8 {
-            return false;
-        }
-        let str_len = u64::from_le_bytes(value_bincode[pos..pos + 8].try_into().unwrap()) as usize;
-        pos += 8 + str_len;
-        if value_bincode.len() < pos {
-            return false;
-        }
-        let (val, consumed) = match decode_bincode_value_from_bytes(&value_bincode[pos..]) {
-            Some(v) => v,
-            None => return false,
-        };
-        pos += consumed;
-        row.values.push(val);
-    }
-    true
-}
-
-/// 原地构造版本：V2 格式直接写入 Vec 缓冲区 Row 槽位
-unsafe fn fast_scan_values_v2_into(
-    key: i64,
-    data: &[u8],
-    shared_fn: &Arc<Vec<String>>,
-    slot: *mut Row,
-) -> bool {
-    if data.len() < 8 {
-        return false;
-    }
-    let bitmap = u64::from_le_bytes(data[0..8].try_into().unwrap());
-    let num_fields = shared_fn.len();
-    let mut pos = 8;
-    unsafe {
-        std::ptr::write(std::ptr::addr_of_mut!((*slot).key), key);
-        std::ptr::write(
-            std::ptr::addr_of_mut!((*slot).field_names),
-            shared_fn.clone(),
-        );
-        std::ptr::write(
-            std::ptr::addr_of_mut!((*slot).values),
-            SmallVec::with_capacity(num_fields),
-        );
-    }
-    let row = unsafe { &mut *slot };
-    for i in 0..num_fields {
-        if (bitmap >> i) & 1 == 1 {
-            let (val, consumed) = match decode_value_from_bytes(&data[pos..]) {
-                Some(v) => v,
-                None => return false,
-            };
-            pos += consumed;
-            row.values.push(val);
-        } else {
-            row.values.push(CompactValue::Null);
-        }
-    }
-    true
-}
-
 /// V2 投影解码：利用 bitmap 只解码指定字段，跳过其余字段
 /// `data` 布局: [bitmap:8B][values...]（不含 FORMAT_V2 和 key）
 /// `full_fn`: 完整 schema（用于确定字段总数和 bitmap 位数）
@@ -804,116 +717,6 @@ fn fast_scan_values_v1_projected(
         projected_fn.clone(),
         values.into(),
     ))
-}
-
-/// 原地构造版本：V2 投影解码直接写入 Vec 缓冲区 Row 槽位
-unsafe fn fast_scan_values_v2_projected_into(
-    key: i64,
-    data: &[u8],
-    full_fn: &Arc<Vec<String>>,
-    field_indices: &[usize],
-    projected_fn: &Arc<Vec<String>>,
-    slot: *mut Row,
-) -> bool {
-    if data.len() < 8 {
-        return false;
-    }
-    let bitmap = u64::from_le_bytes(data[0..8].try_into().unwrap());
-    let num_fields = full_fn.len();
-    let mut pos = 8;
-    unsafe {
-        std::ptr::write(std::ptr::addr_of_mut!((*slot).key), key);
-        std::ptr::write(
-            std::ptr::addr_of_mut!((*slot).field_names),
-            projected_fn.clone(),
-        );
-        std::ptr::write(
-            std::ptr::addr_of_mut!((*slot).values),
-            SmallVec::with_capacity(field_indices.len()),
-        );
-    }
-    let row = unsafe { &mut *slot };
-    let mut target_set: u64 = 0;
-    for &idx in field_indices {
-        if idx < 64 {
-            target_set |= 1u64 << idx;
-        }
-    }
-    for i in 0..num_fields {
-        if (bitmap >> i) & 1 == 1 {
-            if (target_set >> i) & 1 == 1 {
-                let (val, consumed) = match decode_value_from_bytes(&data[pos..]) {
-                    Some(v) => v,
-                    None => return false,
-                };
-                row.values.push(val);
-                pos += consumed;
-            } else {
-                let consumed = match skip_v2_value(&data[pos..]) {
-                    Some(c) => c,
-                    None => return false,
-                };
-                pos += consumed;
-            }
-        }
-    }
-    true
-}
-
-/// 原地构造版本：V1 投影解码直接写入 Vec 缓冲区 Row 槽位
-unsafe fn fast_scan_values_v1_projected_into(
-    key: i64,
-    data: &[u8],
-    field_indices: &[usize],
-    projected_fn: &Arc<Vec<String>>,
-    slot: *mut Row,
-) -> bool {
-    if data.len() < 8 {
-        return false;
-    }
-    let vec_len = u64::from_le_bytes(data[0..8].try_into().unwrap()) as usize;
-    let max_idx = field_indices.iter().copied().max().unwrap_or(0);
-    let mut is_target = vec![false; max_idx + 1];
-    for &idx in field_indices {
-        if idx <= max_idx {
-            is_target[idx] = true;
-        }
-    }
-    let mut pos = 8;
-    unsafe {
-        std::ptr::write(std::ptr::addr_of_mut!((*slot).key), key);
-        std::ptr::write(
-            std::ptr::addr_of_mut!((*slot).field_names),
-            projected_fn.clone(),
-        );
-        std::ptr::write(
-            std::ptr::addr_of_mut!((*slot).values),
-            SmallVec::with_capacity(field_indices.len()),
-        );
-    }
-    let row = unsafe { &mut *slot };
-    for i in 0..vec_len {
-        if data.len() < pos + 8 {
-            return false;
-        }
-        let str_len = u64::from_le_bytes(data[pos..pos + 8].try_into().unwrap()) as usize;
-        pos += 8 + str_len;
-        if i <= max_idx && is_target[i] {
-            let (val, consumed) = match decode_bincode_value_from_bytes(&data[pos..]) {
-                Some(v) => v,
-                None => return false,
-            };
-            row.values.push(val);
-            pos += consumed;
-        } else {
-            let consumed = match skip_bincode_value(&data[pos..]) {
-                Some(c) => c,
-                None => return false,
-            };
-            pos += consumed;
-        }
-    }
-    true
 }
 
 /// 格式感知的投影反序列化（fallback 路径：for_each_value_direct）
@@ -1893,12 +1696,15 @@ impl StorageBackend for BitcaskBackend {
                 if count >= capacity {
                     return;
                 }
-                let ok = if fmt == FORMAT_V2 {
-                    unsafe { fast_scan_values_v2_into(key, data, &shared_fn, ptr.add(count)) }
+                let row = if fmt == FORMAT_V2 {
+                    fast_scan_values_v2(key, data, &shared_fn)
                 } else {
-                    unsafe { fast_scan_values_into(key, data, &shared_fn, ptr.add(count)) }
+                    fast_scan_values(key, data, &shared_fn)
                 };
-                if ok {
+                if let Some(row) = row {
+                    unsafe {
+                        std::ptr::write(ptr.add(count), row);
+                    }
                     count += 1;
                 }
             });
@@ -1971,14 +1777,15 @@ impl StorageBackend for BitcaskBackend {
                 if count >= capacity {
                     return;
                 }
-                let ok = if fmt == FORMAT_V2 {
-                    unsafe {
-                        fast_scan_values_v2_projected_into(key, data, sf, fi, pf, ptr.add(count))
-                    }
+                let row = if fmt == FORMAT_V2 {
+                    fast_scan_values_v2_projected(key, data, sf, fi, pf)
                 } else {
-                    unsafe { fast_scan_values_v1_projected_into(key, data, fi, pf, ptr.add(count)) }
+                    fast_scan_values_v1_projected(key, data, fi, pf)
                 };
-                if ok {
+                if let Some(row) = row {
+                    unsafe {
+                        std::ptr::write(ptr.add(count), row);
+                    }
                     count += 1;
                 }
             });
