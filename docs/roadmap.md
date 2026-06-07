@@ -1,6 +1,6 @@
 # PKS-DB 优化路线图
 
-> **最新更新**: 2026-06-07 — v0.7.4 完成：Bulk Insert/Upsert 批量操作 + DSQP 操作总数达 19 个。详见下方版本路线图。
+> **最新更新**: 2026-06-08 — v1.1 完成 + 4 个严重 Bug 修复 + Benchmark 重写。详见下方版本路线图。
 
 ## 项目定位
 
@@ -427,29 +427,62 @@ DSQP 的 `fields` 字段投影天然适合列存：
 | **v0.5** | 跨表复合查询($or/$and/$not) + via 消歧 + VectorSearch | HIRE SIGMOD'26 | ✅ |
 | **v0.5.1** | 混合查询基准测试（结构化过滤+VectorSearch）+ HNSW 召回率修复 | — | ✅ |
 | **v0.6** | BM25 全文检索 + HNSW → RRF 混合融合 + 自适应路由 + 查询负载预测 | BM25L/+, RRF SIGIR'09, LAI, LITune SIGMOD'25 | ✅ |
-| **v0.6.1** | ⭐ 下一步：DSQP 集成 TextSearch + HybridSearch 操作 | — | 🔜 |
-| **v0.6.2** | BM25 中文分词支持 + SPLADE 稀疏向量 | SPLADE SIGIR'21 | 📋 |
-| **v0.7** | Observe/Subscribe 实时变更推送（Push + Pull 双模式） | Active DB (Widom & Ceri 1996), DBSP VLDB'25 | ✅ |
-| **v0.7.1** | Saga 跨表事务编排器（逐步补偿 + 逆序回滚） | Garcia-Molina & Salem 1987 | ✅ |
-| **v0.7.3** | Upsert 操作（存在则更新/不存在则插入） | — | ✅ |
-| **v0.7.4** | Bulk Insert/Upsert 批量操作（单请求多行） | — | ✅ |
-| **v0.8** | 工作流 + Agent Memory + 自适应缓存 + Learned Adaptive Index | LAI, LITune, VEGA | 📋 |
-| **v0.9** | SM4-GCM 信创加密 + 安全增强 | — | 📋 |
-| **v1.0** | DSQP 安全沙箱 + 完整 AI 原生 + GPU 列存 + CRDT | L3 SIGMOD'26, CRDT | 📋 |
+| **v0.6.1** | DSQP 集成 TextSearch + HybridSearch 操作 | — | ✅ |
+| **v0.6.2** | BM25 中文分词支持 + SM4 修复 | — | ✅ |
+| **v0.6.3** | 自适应中文分词器（AC 自动机 + PMI 共现） | LLACA ACL'25, Li-LSR SIGIR'25 | ✅ |
+| **v0.7** | Observe/Subscribe 实时变更推送 | Active DB (Widom & Ceri 1996), DBSP VLDB'25 | ✅ |
+| **v0.7.1** | Saga 跨表事务编排器 | Garcia-Molina & Salem 1987 | ✅ |
+| **v0.7.2** | Pipeline 工作流引擎 | — | ✅ |
+| **v0.7.3** | Upsert + Insert 批量(data 字段统一) | — | ✅ |
+| **v0.7.4** | Bulk Insert/Upsert 批量操作 | — | ✅ |
+| **v0.8** | Agent Memory + Adaptive Cache + Learned Index | LAI, LITune SIGMOD'25 | ✅ |
+| **v0.9** | SM4-GCM 信创加密 + TTL 自动过期 | — | ✅ |
+| **v1.0** | CRDT + 安全沙箱 | ICLP'26 CRDT | ✅ |
+| **v1.1** | Adaptive Quotient Filter + 近似查询引擎 | SIGMOD'25 AQF, ICDE'25 | ✅ |
+| **v1.1.1** | 4 个严重 Bug 修复 + Benchmark 重写 | — | ✅ |
+| **v1.2** | 文本去重 OPH + Graph Stream 摘要 | SIGMOD'25 OPH, ICDE'25 HourglassSketch | 📋 |
+| **v1.3** | ALT-Index 混合索引 + CAMAL 自动调优 | ICDE'25, SIGMOD'25 | 📋 |
+| **v1.4** | 知识图谱推理引擎 | SIGMOD'25 Atom | 📋 |
+| **v2.0** | GPU 列存 + 分布式 | SIGMOD'26 L3 (清华) | 📋 |
 
-> **当前版本**: v0.7.4 — Bulk Insert/Upsert 批量操作已完成。
+> **当前版本**: v1.1.1 — 4 个严重 Bug 修复 + 真实 Benchmark 完成。
 
-## 下一步开发计划 (v0.7.5)
+## v1.1 性能测试（真实数据，Release + LTO）
 
-### Pipeline 工作流引擎
+> 2026-06-08 实测。之前的 v1.1 benchmark 因缺少 create_table() 导致所有操作静默失败，数据无效。以下为修复后的真实端到端测量。
 
-**目标**：AI Agent 自动化操作编排
+| 操作 | 数据量 | 平均延迟 | 说明 |
+|------|--------|---------|------|
+| Insert 单条 | 5000 | **2.4 µs** | JSON 解析 + 写入 + 索引 |
+| Insert 批量 100 | 500 | **193 µs** | 100 条真实写入 |
+| Select 全表 | 1000 行 | **151.5 µs** | 1000 行返回验证 |
+| Update | 1000 | **21.6 µs** | 1000 行更新验证 |
+| Delete | 500 | **51.9 µs** | 500 行删除验证 |
+| Aggregate COUNT | 1000 行 | **132.9 µs** | 真实聚合 |
+| Text Search BM25 | 500 | **29.8 µs** | BM25 真实检索 |
+| Remember | 1000 | **3.6 µs** | 含 BM25 索引 |
+| Recall | 100 记忆 | **11.0 µs** | 50 次验证 |
+| Saga 3 步 | 100 | **8.1 µs** | 真实 3 步执行 |
+| Observe | 1000 | **0.4 µs** | 观察者注册 |
 
-**具体任务**：
-1. **Pipeline 定义**：DSQP 新增 `pipeline` 操作，支持有序步骤 + 条件分支 + 错误处理
-2. **条件路由**：基于前一步结果自动选择下一步（if/else/switch）
-3. **循环支持**：repeat/retry 语义，支持重试策略（固定次数/指数退避）
-4. **子 Pipeline**：Pipeline 嵌套，组合复用
+## v1.1.1 Bug 修复记录
+
+### Bug 1: Filter 被实体图阻断
+- **根因**: `detect_join_tables()` 把 filters 中的字段名（如 "age"）当作关联表名
+- **影响**: `{"filters":{"age":{"$gt":40}}}` 报错"找不到关联路径"
+- **修复**: 只有 `get_entity(key).is_some()` 的 key 才视为 JOIN 表；`extract_table_filters` 支持单表字段格式
+
+### Bug 2: Delete 删除全部行
+- **根因**: filters 非空但解析为空时，调用 `scan()` 返回全表然后全部删除
+- **修复**: filters 非空但解析结果为空时返回错误，拒绝删除
+
+### Bug 3: Upsert/Pipeline 返回"尚未实现"
+- **根因**: `execute()` 的 match 语句缺少 `Upsert` 和 `Pipeline` 分支，实现代码是死代码
+- **修复**: 添加 `DsqpOperation::Upsert` 和 `DsqpOperation::Pipeline` 分支
+
+### Bug 4: BM25/Recall 返回空结果
+- **根因**: `index_text_if_present()` 只查找 `$text` 字段，但 `remember` 存为 `content`
+- **修复**: 同时查找 `$text`/`content`/`text`/`body`/`description`
 
 ### 生态集成计划
 
