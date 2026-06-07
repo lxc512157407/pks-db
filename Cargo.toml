@@ -81,6 +81,10 @@ name = "optimization_benchmark"
 harness = false
 
 [[bench]]
+name = "full_benchmark"
+harness = false
+
+[[bench]]
 name = "db_comparison"
 harness = false
 

@@ -60,9 +60,20 @@ impl DsqpExecutor {
         filters: &HashMap<String, Value>,
         table: &str,
     ) -> HashMap<String, Value> {
+        // Multi-table format: filters keyed by table name
         match filters.get(table) {
             Some(Value::Object(map)) => map.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-            _ => HashMap::new(),
+            _ => {
+                // Single-table format: filters keyed by field name
+                // Only include keys that are NOT known entity table names and NOT $ operators
+                filters
+                    .iter()
+                    .filter(|(k, _)| {
+                        *k != table && !k.starts_with('$') && crate::entity::get_entity(k).is_none()
+                    })
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect()
+            }
         }
     }
 
@@ -1460,7 +1471,13 @@ impl DsqpExecutor {
     /// 在 Insert 时自动检测并索引文本数据到 BM25
     /// 如果 data 中包含 "$text" 字段（String），自动存入 BM25 倒排索引
     fn index_text_if_present(table: &str, key: i64, data: &HashMap<String, Value>) {
-        let text_val = match data.get("$text") {
+        // Check common text field names: $text, content, text, body, description
+        let text_val = data.get("$text")
+            .or_else(|| data.get("content"))
+            .or_else(|| data.get("text"))
+            .or_else(|| data.get("body"))
+            .or_else(|| data.get("description"));
+        let text_val = match text_val {
             Some(v) => v,
             None => return,
         };
