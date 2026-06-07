@@ -888,7 +888,7 @@ impl DsqpExecutor {
                     event_type,
                     table: req.table.clone(),
                     id: id as i64,
-                    data: req.data.clone(),
+                    data: req.data_map(),
                     timestamp: obs::current_timestamp(),
                 };
                 dispatch_event(event);
@@ -1175,24 +1175,32 @@ impl DsqpExecutor {
     }
 
     fn execute_insert(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let key = AUTO_ID.fetch_add(1, Ordering::SeqCst) as i64;
-        let mut values = HashMap::new();
-        values.insert("id".into(), json!(key));
-        for (field, val) in req.data.iter() {
-            values.insert(field.clone(), val.clone());
+        let rows = req.data_array();
+        let mut results = Vec::new();
+
+        for row_data in &rows {
+            let key = AUTO_ID.fetch_add(1, Ordering::SeqCst) as i64;
+            let mut values = HashMap::new();
+            values.insert("id".into(), json!(key));
+            for (field, val) in row_data {
+                values.insert(field.clone(), val.clone());
+            }
+            self.storage.insert(&req.table, key, values.clone())?;
+
+            // 自动索引向量数据
+            Self::index_vector_if_present(&req.table, key, &values);
+            // 自动索引文本数据到 BM25
+            Self::index_text_if_present(&req.table, key, &values);
+
+            results.push(values);
         }
-        self.storage.insert(&req.table, key, values.clone())?;
 
-        // 自动索引向量数据
-        Self::index_vector_if_present(&req.table, key, &values);
-        // 自动索引文本数据到 BM25
-        Self::index_text_if_present(&req.table, key, &values);
-
+        let total = results.len() as u64;
         Ok(DsqpResponse::ok(
             "insert",
             &req.table,
-            vec![values],
-            Some(1),
+            results,
+            Some(total),
         ))
     }
 
@@ -1204,16 +1212,14 @@ impl DsqpExecutor {
     ///   3. 未找到 → insert
     ///   4. 返回 upsert_action: "inserted" | "updated"
     fn execute_upsert(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        // 先尝试查找
         let stf = Self::extract_table_filters(&req.filters, &req.table);
         let existing = if stf.is_empty() {
-            vec![]  // 无过滤条件时视为 insert
+            vec![]
         } else {
             self.storage.scan_filtered(&req.table, &stf)?
         };
 
         let result = if existing.is_empty() {
-            // 不存在 → insert
             let insert_resp = self.execute_insert(req)?;
             let mut data = insert_resp.data;
             for row in &mut data {
@@ -1221,17 +1227,16 @@ impl DsqpExecutor {
             }
             data
         } else {
-            // 存在 → update（只更新第一个匹配）
             let key = existing[0].key;
-            let has_operators = req
-                .data
+            let data_map = req.data_map();
+            let has_operators = data_map
                 .values()
                 .any(|v| crate::protocol::parse_update_operation(v).is_some());
             
             if has_operators {
-                self.storage.update_atomic(&req.table, key, &req.data)?;
+                self.storage.update_atomic(&req.table, key, &data_map)?;
             } else {
-                self.storage.update(&req.table, key, req.data.clone())?;
+                self.storage.update(&req.table, key, data_map)?;
             }
 
             let mut updated = Vec::new();
@@ -1266,16 +1271,15 @@ impl DsqpExecutor {
             self.storage.scan_filtered(&req.table, &stf)?
         };
         let mut updated = Vec::new();
+        let data_map = req.data_map();
         for row in rows {
-            // 检测 data 中是否包含运算符（$set/$inc 等）
-            let has_operators = req
-                .data
+            let has_operators = data_map
                 .values()
                 .any(|v| crate::protocol::parse_update_operation(v).is_some());
             if has_operators {
-                self.storage.update_atomic(&req.table, row.key, &req.data)?;
+                self.storage.update_atomic(&req.table, row.key, &data_map)?;
             } else {
-                self.storage.update(&req.table, row.key, req.data.clone())?;
+                self.storage.update(&req.table, row.key, data_map.clone())?;
             }
             if let Some(new_row) = self.storage.get(&req.table, row.key)? {
                 updated.push(
@@ -1648,7 +1652,7 @@ impl DsqpExecutor {
             let step_req = DsqpRequest {
                 operation: Self::parse_operation(&step.operation),
                 table: step.table.clone(),
-                data: step.data.clone(),
+                data: Value::Object(step.data.clone().into_iter().collect()),
                 filters: step.filters.clone(),
                 ..Default::default()
             };
@@ -1680,7 +1684,7 @@ impl DsqpExecutor {
                             let comp_req = DsqpRequest {
                                 operation: Self::parse_operation(&comp.operation),
                                 table: comp.table.clone(),
-                                data: comp.data.clone(),
+                                data: Value::Object(comp.data.clone().into_iter().collect()),
                                 filters: comp.filters.clone(),
                                 ..Default::default()
                             };
@@ -1790,7 +1794,7 @@ impl DsqpExecutor {
             let step_req = DsqpRequest {
                 operation: Self::parse_operation(&step.operation),
                 table: step.table.clone(),
-                data: step.data.clone(),
+                data: Value::Object(step.data.clone().into_iter().collect()),
                 filters: step.filters.clone(),
                 ..Default::default()
             };
@@ -1861,7 +1865,7 @@ impl DsqpExecutor {
                         let error_req = DsqpRequest {
                             operation: Self::parse_operation(&error_step.operation),
                             table: error_step.table.clone(),
-                            data: error_step.data.clone(),
+                            data: Value::Object(error_step.data.clone().into_iter().collect()),
                             filters: error_step.filters.clone(),
                             ..Default::default()
                         };
@@ -2319,7 +2323,7 @@ mod tests {
         let req = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
-            data: HashMap::from([("name".into(), json!("Alice")), ("age".into(), json!(30))]),
+            data: json!({"name": "Alice", "age": 30}),
             ..Default::default()
         };
         let res = executor.execute(&req).unwrap();
@@ -2345,7 +2349,7 @@ mod tests {
         let begin_req = DsqpRequest {
             operation: DsqpOperation::Begin,
             table: "accounts".into(),
-            data: HashMap::from([("transaction_id".into(), json!("txn-test-001"))]),
+            data: json!({"transaction_id": "txn-test-001"}),
             ..Default::default()
         };
         let begin_res = executor.execute(&begin_req).unwrap();
@@ -2356,7 +2360,7 @@ mod tests {
         let commit_req = DsqpRequest {
             operation: DsqpOperation::Commit,
             table: "accounts".into(),
-            data: HashMap::from([("transaction_id".into(), json!("txn-test-001"))]),
+            data: json!({"transaction_id": "txn-test-001"}),
             ..Default::default()
         };
         let commit_res = executor.execute(&commit_req).unwrap();
@@ -2373,7 +2377,7 @@ mod tests {
         let begin_req = DsqpRequest {
             operation: DsqpOperation::Begin,
             table: "accounts".into(),
-            data: HashMap::from([("transaction_id".into(), json!("txn-test-002"))]),
+            data: json!({"transaction_id": "txn-test-002"}),
             ..Default::default()
         };
         executor.execute(&begin_req).unwrap();
@@ -2382,7 +2386,7 @@ mod tests {
         let rollback_req = DsqpRequest {
             operation: DsqpOperation::Rollback,
             table: "accounts".into(),
-            data: HashMap::from([("transaction_id".into(), json!("txn-test-002"))]),
+            data: json!({"transaction_id": "txn-test-002"}),
             ..Default::default()
         };
         let rollback_res = executor.execute(&rollback_req).unwrap();
@@ -2399,7 +2403,7 @@ mod tests {
         let insert_a = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "accounts".into(),
-            data: HashMap::from([("balance".into(), json!(1000.0))]),
+            data: json!({"balance": 1000.0}),
             ..Default::default()
         };
         let res_a = executor.execute(&insert_a).unwrap();
@@ -2408,7 +2412,7 @@ mod tests {
         let insert_b = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "accounts".into(),
-            data: HashMap::from([("balance".into(), json!(500.0))]),
+            data: json!({"balance": 500.0}),
             ..Default::default()
         };
         let res_b = executor.execute(&insert_b).unwrap();
@@ -2418,7 +2422,7 @@ mod tests {
         let begin_req = DsqpRequest {
             operation: DsqpOperation::Begin,
             table: "accounts".into(),
-            data: HashMap::from([("transaction_id".into(), json!("txn-transfer"))]),
+            data: json!({"transaction_id": "txn-transfer"}),
             ..Default::default()
         };
         executor.execute(&begin_req).unwrap();
@@ -2428,7 +2432,7 @@ mod tests {
             operation: DsqpOperation::Update,
             table: "accounts".into(),
             filters: HashMap::from([("accounts".into(), json!({"id": id_a}))]),
-            data: HashMap::from([("balance".into(), json!({ "$sub": 100.0 }))]),
+            data: json!({"balance": { "$sub": 100.0 }}),
             ..Default::default()
         };
         executor.execute(&update_a).unwrap();
@@ -2438,7 +2442,7 @@ mod tests {
             operation: DsqpOperation::Update,
             table: "accounts".into(),
             filters: HashMap::from([("accounts".into(), json!({"id": id_b}))]),
-            data: HashMap::from([("balance".into(), json!({ "$add": 100.0 }))]),
+            data: json!({"balance": { "$add": 100.0 }}),
             ..Default::default()
         };
         executor.execute(&update_b).unwrap();
@@ -2447,7 +2451,7 @@ mod tests {
         let commit_req = DsqpRequest {
             operation: DsqpOperation::Commit,
             table: "accounts".into(),
-            data: HashMap::from([("transaction_id".into(), json!("txn-transfer"))]),
+            data: json!({"transaction_id": "txn-transfer"}),
             ..Default::default()
         };
         executor.execute(&commit_req).unwrap();
@@ -2484,12 +2488,7 @@ mod tests {
                 DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "orders".into(),
-                    data: HashMap::from([
-                        ("order_id".into(), json!("ORD-20260604-001")),
-                        ("user_id".into(), json!(123)),
-                        ("total_amount".into(), json!(299.99)),
-                        ("status".into(), json!("pending")),
-                    ]),
+                    data: json!({"order_id": "ORD-20260604-001", "user_id": 123, "total_amount": 299.99, "status": "pending"}),
                     ..Default::default()
                 },
                 // 更新库存（扣减）
@@ -2500,7 +2499,7 @@ mod tests {
                         "products".into(),
                         json!({"product_id": 456, "stock": {"$gte": 1}}),
                     )]),
-                    data: HashMap::from([("stock".into(), json!({ "$dec": 1 }))]),
+                    data: json!({"stock": { "$dec": 1 }}),
                     ..Default::default()
                 },
                 // 更新用户余额（扣减）
@@ -2511,7 +2510,7 @@ mod tests {
                         "users".into(),
                         json!({"user_id": 123, "balance": {"$gte": 299.99}}),
                     )]),
-                    data: HashMap::from([("balance".into(), json!({ "$sub": 299.99 }))]),
+                    data: json!({"balance": { "$sub": 299.99 }}),
                     ..Default::default()
                 },
             ],
@@ -2536,14 +2535,14 @@ mod tests {
                 DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "users".into(),
-                    data: HashMap::from([("name".into(), json!("TestUser"))]),
+                    data: json!({"name": "TestUser"}),
                     ..Default::default()
                 },
                 // 第二个操作失败（表不存在）
                 DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "non_existent_table".into(),
-                    data: HashMap::from([("value".into(), json!(123))]),
+                    data: json!({"value": 123}),
                     ..Default::default()
                 },
             ],
@@ -2567,12 +2566,7 @@ mod tests {
             let req = DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "orders".into(),
-                data: HashMap::from([
-                    ("order_id".into(), json!(format!("ORD-{}", i))),
-                    ("user_id".into(), json!(1i64)),
-                    ("total_amount".into(), json!(100.0 * i as f64)),
-                    ("status".into(), json!("paid")),
-                ]),
+                data: json!({"order_id": format!("ORD-{}", i), "user_id": 1i64, "total_amount": 100.0 * i as f64, "status": "paid"}),
                 ..Default::default()
             };
             executor.execute(&req).unwrap();
@@ -2581,12 +2575,7 @@ mod tests {
         let req = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "orders".into(),
-            data: HashMap::from([
-                ("order_id".into(), json!("ORD-6")),
-                ("user_id".into(), json!(2i64)),
-                ("total_amount".into(), json!(50.0)),
-                ("status".into(), json!("paid")),
-            ]),
+            data: json!({"order_id": "ORD-6", "user_id": 2i64, "total_amount": 50.0, "status": "paid"}),
             ..Default::default()
         };
         executor.execute(&req).unwrap();
@@ -2622,11 +2611,7 @@ mod tests {
             let req = DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "users".into(),
-                data: HashMap::from([
-                    ("name".into(), json!(name)),
-                    ("age".into(), json!(age)),
-                    ("balance".into(), json!(1000.0)),
-                ]),
+                data: json!({"name": name, "age": age, "balance": 1000.0}),
                 ..Default::default()
             };
             executor.execute(&req).unwrap();
@@ -2659,11 +2644,7 @@ mod tests {
             let req = DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "users".into(),
-                data: HashMap::from([
-                    ("name".into(), json!(name)),
-                    ("age".into(), json!(25i64)),
-                    ("balance".into(), json!(1000.0)),
-                ]),
+                data: json!({"name": name, "age": 25i64, "balance": 1000.0}),
                 ..Default::default()
             };
             executor.execute(&req).unwrap();
@@ -2819,7 +2800,7 @@ mod tests {
             let req = DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "users".into(),
-                data: HashMap::from([("name".into(), json!(name)), ("age".into(), json!(age))]),
+                data: json!({"name": name, "age": age}),
                 ..Default::default()
             };
             let res = executor.execute(&req).unwrap();
@@ -2835,11 +2816,7 @@ mod tests {
             let req = DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "orders".into(),
-                data: HashMap::from([
-                    ("user_id".into(), json!(user_ids[idx])),
-                    ("product".into(), json!(product)),
-                    ("amount".into(), json!(amount)),
-                ]),
+                data: json!({"user_id": user_ids[idx], "product": product, "amount": amount}),
                 ..Default::default()
             };
             executor.execute(&req).unwrap();
@@ -2880,7 +2857,7 @@ mod tests {
             let req = DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "users".into(),
-                data: HashMap::from([("name".into(), json!(name)), ("age".into(), json!(age))]),
+                data: json!({"name": name, "age": age}),
                 ..Default::default()
             };
             let res = executor.execute(&req).unwrap();
@@ -2896,11 +2873,7 @@ mod tests {
             let req = DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "orders".into(),
-                data: HashMap::from([
-                    ("user_id".into(), json!(user_ids[idx])),
-                    ("product".into(), json!(product)),
-                    ("amount".into(), json!(amount)),
-                ]),
+                data: json!({"user_id": user_ids[idx], "product": product, "amount": amount}),
                 ..Default::default()
             };
             executor.execute(&req).unwrap();
@@ -2933,7 +2906,7 @@ mod tests {
         let req = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
-            data: HashMap::from([("name".into(), json!("Alice")), ("age".into(), json!(25))]),
+            data: json!({"name": "Alice", "age": 25}),
             ..Default::default()
         };
         executor.execute(&req).unwrap();
@@ -3075,10 +3048,7 @@ mod tests {
                 .execute(&DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "products".into(),
-                    data: HashMap::from([
-                        ("title".into(), json!(title)),
-                        ("price".into(), json!(price)),
-                    ]),
+                    data: json!({"title": title, "price": price}),
                     ..Default::default()
                 })
                 .unwrap();
@@ -3092,7 +3062,7 @@ mod tests {
                 .execute(&DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "users".into(),
-                    data: HashMap::from([("name".into(), json!(name))]),
+                    data: json!({"name": name}),
                     ..Default::default()
                 })
                 .unwrap();
@@ -3104,11 +3074,7 @@ mod tests {
             .execute(&DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "orders".into(),
-                data: HashMap::from([
-                    ("user_id".into(), json!(user_ids[0])),
-                    ("product_id".into(), json!(product_ids[0])),
-                    ("quantity".into(), json!(2i64)),
-                ]),
+                data: json!({"user_id": user_ids[0], "product_id": product_ids[0], "quantity": 2i64}),
                 ..Default::default()
             })
             .unwrap();
@@ -3116,11 +3082,7 @@ mod tests {
             .execute(&DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "orders".into(),
-                data: HashMap::from([
-                    ("user_id".into(), json!(user_ids[1])),
-                    ("product_id".into(), json!(product_ids[1])),
-                    ("quantity".into(), json!(1i64)),
-                ]),
+                data: json!({"user_id": user_ids[1], "product_id": product_ids[1], "quantity": 1i64}),
                 ..Default::default()
             })
             .unwrap();
@@ -3181,7 +3143,7 @@ mod tests {
             .execute(&DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "async_users".into(),
-                data: HashMap::from([("name".into(), json!("Alice"))]),
+                data: json!({"name": "Alice"}),
                 ..Default::default()
             })
             .unwrap();
@@ -3262,7 +3224,7 @@ mod tests {
             .map(|name| DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "batch_users".into(),
-                data: HashMap::from([("name".into(), json!(*name))]),
+                data: json!({"name": *name}),
                 ..Default::default()
             })
             .collect();
@@ -3308,7 +3270,7 @@ mod tests {
                 .execute(&DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "users".into(),
-                    data: HashMap::from([("name".into(), json!(name)), ("age".into(), json!(age))]),
+                    data: json!({"name": name, "age": age}),
                     ..Default::default()
                 })
                 .unwrap();
@@ -3342,11 +3304,7 @@ mod tests {
                 .execute(&DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "users".into(),
-                    data: HashMap::from([
-                        ("name".into(), json!(name)),
-                        ("age".into(), json!(age)),
-                        ("balance".into(), json!(0.0)),
-                    ]),
+                    data: json!({"name": name, "age": age, "balance": 0.0}),
                     ..Default::default()
                 })
                 .unwrap();
@@ -3408,7 +3366,7 @@ mod tests {
                 .execute(&DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "users".into(),
-                    data: HashMap::from([("name".into(), json!(name)), ("age".into(), json!(age))]),
+                    data: json!({"name": name, "age": age}),
                     ..Default::default()
                 })
                 .unwrap();
@@ -3442,11 +3400,7 @@ mod tests {
                 .execute(&DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "users".into(),
-                    data: HashMap::from([
-                        ("name".into(), json!(name)),
-                        ("age".into(), json!(age)),
-                        ("balance".into(), json!(0.0)),
-                    ]),
+                    data: json!({"name": name, "age": age, "balance": 0.0}),
                     ..Default::default()
                 })
                 .unwrap();
@@ -3484,11 +3438,7 @@ mod tests {
                 .execute(&DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "users".into(),
-                    data: HashMap::from([
-                        ("name".into(), json!(name)),
-                        ("age".into(), json!(25i64)),
-                        ("balance".into(), json!(0.0)),
-                    ]),
+                    data: json!({"name": name, "age": 25i64, "balance": 0.0}),
                     ..Default::default()
                 })
                 .unwrap();
@@ -3515,10 +3465,7 @@ mod tests {
             .execute(&DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "users".into(),
-                data: HashMap::from([
-                    ("name".into(), json!("Alice")),
-                    ("age".into(), json!(30i64)),
-                ]),
+                data: json!({"name": "Alice", "age": 30i64}),
                 ..Default::default()
             })
             .unwrap();
@@ -3547,7 +3494,7 @@ mod tests {
                 .execute(&DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "users".into(),
-                    data: HashMap::from([("name".into(), json!(name)), ("age".into(), json!(age))]),
+                    data: json!({"name": name, "age": age}),
                     ..Default::default()
                 })
                 .unwrap();
@@ -3574,11 +3521,7 @@ mod tests {
             .execute(&DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "users".into(),
-                data: HashMap::from([
-                    ("name".into(), json!("Alice")),
-                    ("age".into(), json!(25i64)),
-                    ("balance".into(), json!(100.0)),
-                ]),
+                data: json!({"name": "Alice", "age": 25i64, "balance": 100.0}),
                 ..Default::default()
             })
             .unwrap();
@@ -3590,7 +3533,7 @@ mod tests {
                 operation: DsqpOperation::Update,
                 table: "users".into(),
                 filters: HashMap::from([("users".into(), json!({"id": id}))]),
-                data: HashMap::from([("age".into(), json!(30i64))]),
+                data: json!({"age": 30i64}),
                 ..Default::default()
             })
             .unwrap();
@@ -3608,7 +3551,7 @@ mod tests {
                 .execute(&DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "users".into(),
-                    data: HashMap::from([("name".into(), json!(name)), ("age".into(), json!(age))]),
+                    data: json!({"name": name, "age": age}),
                     ..Default::default()
                 })
                 .unwrap();
@@ -3620,7 +3563,7 @@ mod tests {
                 operation: DsqpOperation::Update,
                 table: "users".into(),
                 filters: HashMap::from([("users".into(), json!({"age": {"$gt": 28}}))]),
-                data: HashMap::from([("age".into(), json!(99i64))]),
+                data: json!({"age": 99i64}),
                 ..Default::default()
             })
             .unwrap();
@@ -3647,10 +3590,7 @@ mod tests {
             .execute(&DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "users".into(),
-                data: HashMap::from([
-                    ("name".into(), json!("Alice")),
-                    ("age".into(), json!(25i64)),
-                ]),
+                data: json!({"name": "Alice", "age": 25i64}),
                 ..Default::default()
             })
             .unwrap();
@@ -3690,11 +3630,7 @@ mod tests {
                 .execute(&DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "users".into(),
-                    data: HashMap::from([
-                        ("name".into(), json!(name)),
-                        ("age".into(), json!(age)),
-                        ("balance".into(), json!(0.0)),
-                    ]),
+                    data: json!({"name": name, "age": age, "balance": 0.0}),
                     ..Default::default()
                 })
                 .unwrap();
@@ -3731,12 +3667,7 @@ mod tests {
                 .execute(&DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "orders".into(),
-                    data: HashMap::from([
-                        ("order_id".into(), json!("ORD-test")),
-                        ("user_id".into(), json!(1i64)),
-                        ("total_amount".into(), json!(amount)),
-                        ("status".into(), json!("paid")),
-                    ]),
+                    data: json!({"order_id": "ORD-test", "user_id": 1i64, "total_amount": amount, "status": "paid"}),
                     ..Default::default()
                 })
                 .unwrap();
@@ -3780,11 +3711,7 @@ mod tests {
                 .execute(&DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "users".into(),
-                    data: HashMap::from([
-                        ("name".into(), json!(name)),
-                        ("age".into(), json!(age)),
-                        ("balance".into(), json!(0.0)),
-                    ]),
+                    data: json!({"name": name, "age": age, "balance": 0.0}),
                     ..Default::default()
                 })
                 .unwrap();
@@ -3828,11 +3755,7 @@ mod tests {
                 .execute(&DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "users".into(),
-                    data: HashMap::from([
-                        ("name".into(), json!(name)),
-                        ("age".into(), json!(age)),
-                        ("balance".into(), json!(0.0)),
-                    ]),
+                    data: json!({"name": name, "age": age, "balance": 0.0}),
                     ..Default::default()
                 })
                 .unwrap();
@@ -3893,11 +3816,7 @@ mod tests {
                 .execute(&DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "users".into(),
-                    data: HashMap::from([
-                        ("name".into(), json!(name)),
-                        ("age".into(), json!(age)),
-                        ("balance".into(), json!(0.0)),
-                    ]),
+                    data: json!({"name": name, "age": age, "balance": 0.0}),
                     ..Default::default()
                 })
                 .unwrap();
@@ -3958,11 +3877,7 @@ mod tests {
             .execute(&DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "users".into(),
-                data: HashMap::from([
-                    ("name".into(), json!("Alice")),
-                    ("age".into(), json!(25i64)),
-                    ("balance".into(), json!(1000.0)),
-                ]),
+                data: json!({"name": "Alice", "age": 25i64, "balance": 1000.0}),
                 ..Default::default()
             })
             .unwrap();
@@ -3995,7 +3910,7 @@ mod tests {
                 .execute(&DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "users".into(),
-                    data: HashMap::from([("name".into(), json!(name)), ("age".into(), json!(age))]),
+                    data: json!({"name": name, "age": age}),
                     ..Default::default()
                 })
                 .unwrap();
@@ -4008,11 +3923,7 @@ mod tests {
                 .execute(&DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "orders".into(),
-                    data: HashMap::from([
-                        ("user_id".into(), json!(user_ids[idx])),
-                        ("product".into(), json!(product)),
-                        ("amount".into(), json!(amount)),
-                    ]),
+                    data: json!({"user_id": user_ids[idx], "product": product, "amount": amount}),
                     ..Default::default()
                 })
                 .unwrap();
@@ -4048,7 +3959,7 @@ mod tests {
                 .execute(&DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "users".into(),
-                    data: HashMap::from([("name".into(), json!(name)), ("age".into(), json!(age))]),
+                    data: json!({"name": name, "age": age}),
                     ..Default::default()
                 })
                 .unwrap();
@@ -4064,11 +3975,7 @@ mod tests {
                 .execute(&DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "orders".into(),
-                    data: HashMap::from([
-                        ("user_id".into(), json!(user_ids[idx])),
-                        ("product".into(), json!(product)),
-                        ("amount".into(), json!(amount)),
-                    ]),
+                    data: json!({"user_id": user_ids[idx], "product": product, "amount": amount}),
                     ..Default::default()
                 })
                 .unwrap();
@@ -4114,7 +4021,7 @@ mod tests {
         let result = executor.execute(&DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "ghost_table".into(),
-            data: HashMap::from([("x".into(), json!(1))]),
+            data: json!({"x": 1}),
             ..Default::default()
         });
         assert!(result.is_err());
@@ -4179,12 +4086,7 @@ mod tests {
                     .execute(&DsqpRequest {
                         operation: DsqpOperation::Insert,
                         table: "orders".into(),
-                        data: HashMap::from([
-                            ("order_id".into(), json!(format!("ORD-{}-{}", status, i))),
-                            ("user_id".into(), json!(1i64)),
-                            ("total_amount".into(), json!(100.0)),
-                            ("status".into(), json!(status)),
-                        ]),
+                        data: json!({"order_id": format!("ORD-{}-{}", status, i), "user_id": 1i64, "total_amount": 100.0, "status": status}),
                         ..Default::default()
                     })
                     .unwrap();
@@ -4228,11 +4130,7 @@ mod tests {
             .execute(&DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "users".into(),
-                data: HashMap::from([
-                    ("name".into(), json!("Alice")),
-                    ("age".into(), json!(25i64)),
-                    ("balance".into(), json!(1000.0)),
-                ]),
+                data: json!({"name": "Alice", "age": 25i64, "balance": 1000.0}),
                 ..Default::default()
             })
             .unwrap();
@@ -4287,10 +4185,7 @@ mod tests {
                 db.execute(&DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "filter_users".into(),
-                    data: HashMap::from([
-                        ("name".into(), json!(name)),
-                        ("active".into(), json!(active)),
-                    ]),
+                    data: json!({"name": name, "active": active}),
                     ..Default::default()
                 })
                 .unwrap();
@@ -4321,23 +4216,20 @@ mod tests {
             DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "users".into(),
-                data: HashMap::from([
-                    ("name".into(), json!("Alice")),
-                    ("age".into(), json!(25i64)),
-                ]),
+                data: json!({"name": "Alice", "age": 25i64}),
                 ..Default::default()
             },
             DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "users".into(),
-                data: HashMap::from([("name".into(), json!("Bob")), ("age".into(), json!(30i64))]),
+                data: json!({"name": "Bob", "age": 30i64}),
                 ..Default::default()
             },
             // 无效请求（表不存在）- execute_batch 应返回错误响应而不是 panic
             DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "non_existent".into(),
-                data: HashMap::from([("x".into(), json!(1))]),
+                data: json!({"x": 1}),
                 ..Default::default()
             },
         ];
@@ -4384,11 +4276,7 @@ mod tests {
                 .execute(&DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "users".into(),
-                    data: HashMap::from([
-                        ("name".into(), json!(name)),
-                        ("age".into(), json!(age)),
-                        ("balance".into(), json!(0.0)),
-                    ]),
+                    data: json!({"name": name, "age": age, "balance": 0.0}),
                     ..Default::default()
                 })
                 .unwrap();
@@ -4432,11 +4320,7 @@ mod tests {
                 .execute(&DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "users".into(),
-                    data: HashMap::from([
-                        ("name".into(), json!(name)),
-                        ("age".into(), json!(age)),
-                        ("balance".into(), json!(0.0)),
-                    ]),
+                    data: json!({"name": name, "age": age, "balance": 0.0}),
                     ..Default::default()
                 })
                 .unwrap();
@@ -4474,11 +4358,7 @@ mod tests {
                 .execute(&DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "users".into(),
-                    data: HashMap::from([
-                        ("name".into(), json!(name)),
-                        ("age".into(), json!(age)),
-                        ("balance".into(), json!(0.0)),
-                    ]),
+                    data: json!({"name": name, "age": age, "balance": 0.0}),
                     ..Default::default()
                 })
                 .unwrap();
@@ -4517,7 +4397,7 @@ mod tests {
                 .execute(&DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "users".into(),
-                    data: HashMap::from([("name".into(), json!(name)), ("age".into(), json!(age))]),
+                    data: json!({"name": name, "age": age}),
                     ..Default::default()
                 })
                 .unwrap();
@@ -4534,11 +4414,7 @@ mod tests {
                 .execute(&DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "orders".into(),
-                    data: HashMap::from([
-                        ("user_id".into(), json!(user_ids[idx])),
-                        ("product".into(), json!(product)),
-                        ("amount".into(), json!(amount)),
-                    ]),
+                    data: json!({"user_id": user_ids[idx], "product": product, "amount": amount}),
                     ..Default::default()
                 })
                 .unwrap();
@@ -4589,11 +4465,7 @@ mod tests {
                 .execute(&DsqpRequest {
                     operation: DsqpOperation::Insert,
                     table: "users".into(),
-                    data: HashMap::from([
-                        ("name".into(), json!(name)),
-                        ("age".into(), json!(age)),
-                        ("balance".into(), json!(0.0)),
-                    ]),
+                    data: json!({"name": name, "age": age, "balance": 0.0}),
                     ..Default::default()
                 })
                 .unwrap();

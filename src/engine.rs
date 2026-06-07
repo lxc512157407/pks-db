@@ -8,13 +8,13 @@ use crate::storage::pks_backend::StorageBackend;
 use std::sync::Arc;
 use tokio::task::JoinSet;
 
-/// PKS-DB 数据库引擎
+/// PKS-DB 数据库引�?
 pub struct PksDb {
     storage: Arc<dyn StorageBackend>,
 }
 
 impl PksDb {
-    /// 创建内存数据库（自研 Bitcask 引擎）
+    /// 创建内存数据库（自研 Bitcask 引擎�?
     pub fn open_memory() -> PksResult<Self> {
         let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory()?);
         Ok(Self { storage })
@@ -26,7 +26,7 @@ impl PksDb {
         Ok(Self { storage })
     }
 
-    /// 创建表（注册实体）
+    /// 创建表（注册实体�?
     pub fn create_table(&self, entity: EntityDef) -> PksResult<()> {
         self.storage.create_table(&entity)
     }
@@ -68,10 +68,10 @@ impl PksDb {
         self.storage.flush()
     }
 
-    /// 异步执行 DSQP 请求 — 通过 spawn_blocking 避免阻塞 tokio 运行时
+    /// 异步执行 DSQP 请求 �?通过 spawn_blocking 避免阻塞 tokio 运行�?
     ///
-    /// 存储层是同步的（mmap + 原子操作），通过 spawn_blocking 卸载到阻塞线程池，
-    /// 确保高并发场景下不会阻塞 async runtime。
+    /// 存储层是同步的（mmap + 原子操作），通过 spawn_blocking 卸载到阻塞线程池�?
+    /// 确保高并发场景下不会阻塞 async runtime�?
     pub async fn execute_async(&self, request: DsqpRequest) -> PksResult<crate::protocol::DsqpResponse> {
         let storage = Arc::clone(&self.storage);
         tokio::task::spawn_blocking(move || {
@@ -82,9 +82,9 @@ impl PksDb {
         .unwrap_or_else(|e| Err(crate::error::PksError::DatabaseError(format!("异步执行失败: {}", e))))
     }
 
-    /// 异步批量执行 — 每个请求独立 spawn_blocking，真正并行
+    /// 异步批量执行 �?每个请求独立 spawn_blocking，真正并�?
     ///
-    /// 适用于批量查询场景：多个独立查询可以同时在不同线程执行。
+    /// 适用于批量查询场景：多个独立查询可以同时在不同线程执行�?
     pub async fn execute_batch_async(&self, requests: Vec<DsqpRequest>) -> Vec<crate::protocol::DsqpResponse> {
         let storage = Arc::clone(&self.storage);
         let mut join_set = JoinSet::new();
@@ -113,7 +113,7 @@ impl PksDb {
         results
     }
 
-    /// 异步批量事务 — 原子性保证，全成功则提交，任一失败则回滚
+    /// 异步批量事务 �?原子性保证，全成功则提交，任一失败则回�?
     pub async fn execute_batch_transaction_async(
         &self,
         batch: crate::protocol::DsqpBatchTransaction,
@@ -174,14 +174,14 @@ mod tests {
     }
 
     // =====================================================================
-    // 1. open_memory 基本初始化
+    // 1. open_memory 基本初始�?
     // =====================================================================
     #[test]
     fn test_open_memory() {
         let db = PksDb::open_memory().expect("open_memory should succeed");
         let tables = db.list_tables();
-        // 刚创建时没有注册任何表
-        assert!(tables.is_empty() || true); // 不影响其他测试
+        // 刚创建时没有注册任何�?
+        assert!(tables.is_empty() || true); // 不影响其他测�?
     }
 
     // =====================================================================
@@ -208,13 +208,13 @@ mod tests {
         let insert_req = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "persist_test".into(),
-            data: HashMap::from([("id".into(), json!(1))]),
+            data: json!({"id": 1}),
             ..Default::default()
         };
         let res = db.execute(&insert_req).expect("insert failed");
         assert_eq!(res.operation, "insert");
 
-        // flush 保证持久化
+        // flush 保证持久�?
         db.flush().expect("flush failed");
 
         // 数据目录应该存在文件（journal 文件等）
@@ -224,7 +224,7 @@ mod tests {
     }
 
     // =====================================================================
-    // 3. create_table 创建表
+    // 3. create_table 创建�?
     // =====================================================================
     #[test]
     fn test_create_table() {
@@ -259,7 +259,7 @@ mod tests {
         let req = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
-            data: HashMap::from([("name".into(), json!("Alice")), ("age".into(), json!(30))]),
+            data: json!({"name": "Alice", "age": 30}),
             ..Default::default()
         };
         let res = db.execute(&req).expect("insert should succeed");
@@ -274,11 +274,11 @@ mod tests {
     fn test_execute_select() {
         let (db, _guard) = setup_memory_db();
 
-        // 先插入
+        // 先插�?
         let insert = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
-            data: HashMap::from([("name".into(), json!("Bob")), ("age".into(), json!(25))]),
+            data: json!({"name": "Bob", "age": 25}),
             ..Default::default()
         };
         db.execute(&insert).expect("insert failed");
@@ -307,7 +307,7 @@ mod tests {
         let insert = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
-            data: HashMap::from([("name".into(), json!("Charlie")), ("age".into(), json!(20))]),
+            data: json!({"name": "Charlie", "age": 20}),
             ..Default::default()
         };
         db.execute(&insert).expect("insert failed");
@@ -317,7 +317,7 @@ mod tests {
             operation: DsqpOperation::Update,
             table: "users".into(),
             filters: HashMap::from([("users".into(), json!({"name": "Charlie"}))]),
-            data: HashMap::from([("age".into(), json!(21))]),
+            data: json!({"age": 21}),
             ..Default::default()
         };
         let res = db.execute(&update).expect("update should succeed");
@@ -335,7 +335,7 @@ mod tests {
         let insert = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
-            data: HashMap::from([("name".into(), json!("Dave")), ("age".into(), json!(40))]),
+            data: json!({"name": "Dave", "age": 40}),
             ..Default::default()
         };
         db.execute(&insert).expect("insert failed");
@@ -362,7 +362,7 @@ mod tests {
         let req = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
-            data: HashMap::from([("name".into(), json!("Eve")), ("age".into(), json!(28))]),
+            data: json!({"name": "Eve", "age": 28}),
             ..Default::default()
         };
         let res = db.execute_async(req).await.expect("execute_async should succeed");
@@ -381,22 +381,19 @@ mod tests {
             DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "users".into(),
-                data: HashMap::from([("name".into(), json!("User1")), ("age".into(), json!(20))]),
+                data: json!({"name": "User1", "age": 20}),
                 ..Default::default()
             },
             DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "users".into(),
-                data: HashMap::from([("name".into(), json!("User2")), ("age".into(), json!(22))]),
+                data: json!({"name": "User2", "age": 22}),
                 ..Default::default()
             },
             DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "orders".into(),
-                data: HashMap::from([
-                    ("product".into(), json!("Widget")),
-                    ("amount".into(), json!(99.9)),
-                ]),
+                data: json!({"product": "Widget", "amount": 99.9}),
                 ..Default::default()
             },
         ];
@@ -415,21 +412,18 @@ mod tests {
     async fn test_execute_batch_transaction_async() {
         let (db, _guard) = setup_memory_db();
 
-        // 先插入两条订单
+        // 先插入两条订�?
         for i in 1..=2 {
             let req = DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "orders".into(),
-                data: HashMap::from([
-                    ("product".into(), json!(format!("Item{}", i))),
-                    ("amount".into(), json!(100.0 * i as f64)),
-                ]),
+                data: json!({"product": format!("Item{}", i), "amount": 100.0 * i as f64}),
                 ..Default::default()
             };
             db.execute(&req).expect("seed insert failed");
         }
 
-        // 事务：批量更新
+        // 事务：批量更�?
         let batch = DsqpBatchTransaction {
             operations: vec![
                 DsqpRequest {
@@ -449,7 +443,7 @@ mod tests {
     }
 
     // =====================================================================
-    // 11. list_tables 列出表
+    // 11. list_tables 列出�?
     // =====================================================================
     #[test]
     fn test_list_tables() {
@@ -484,11 +478,11 @@ mod tests {
     fn test_cache_stats() {
         let (db, _guard) = setup_memory_db();
 
-        // 先清除缓存，确保从干净状态开始
+        // 先清除缓存，确保从干净状态开�?
         db.clear_cache();
 
         let stats = db.cache_stats();
-        // 清空后 entries 应为 0
+        // 清空�?entries 应为 0
         assert_eq!(stats.entries, 0, "cache should be empty after clear");
 
         // 执行一次查询以填充缓存
@@ -500,7 +494,7 @@ mod tests {
         let _ = db.execute(&req);
 
         let stats_after = db.cache_stats();
-        // 结构可用，entries 可能 > 0（取决于缓存策略）
+        // 结构可用，entries 可能 > 0（取决于缓存策略�?
         let _ = stats_after.entries;
         let _ = stats_after.total_hits;
     }
@@ -533,7 +527,7 @@ mod tests {
         let (db, _guard) = setup_memory_db();
 
         let backend = db.storage();
-        // 存储后端可以创建表
+        // 存储后端可以创建�?
         let entity = EntityDef {
             table_name: "via_storage".into(),
             fields: vec![FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
@@ -567,12 +561,12 @@ mod tests {
         let req = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "flush_test".into(),
-            data: HashMap::from([("id".into(), json!(42))]),
+            data: json!({"id": 42}),
             ..Default::default()
         };
         db.execute(&req).expect("insert failed");
 
-        // flush 应该成功不报错
+        // flush 应该成功不报�?
         db.flush().expect("flush should succeed");
         drop(guard);
     }
