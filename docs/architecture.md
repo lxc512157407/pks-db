@@ -1,0 +1,110 @@
+# 架构设计
+
+## 核心问题
+
+PKS-DB 是一个 **AI 原生嵌入式数据库**，需要同时满足：
+
+1. **零部署**：嵌入式，不需要独立进程
+2. **AI Agent 友好**：JSON 协议（DSQP），不用拼 SQL
+3. **混合检索**：文本 + 向量 + 结构化，一个查询全覆盖
+4. **信创合规**：SM4-GCM 国密加密
+
+面对这些问题，我们选择**五层存储架构**。
+
+## 五层架构
+
+```
+┌─────────────────────────────────────────────────┐
+│  L5  DSQP Protocol  — 结构化查询协议（19 种操作）  │
+├─────────────────────────────────────────────────┤
+│  L4  Features       — Agent Memory / CRDT / Saga │
+├─────────────────────────────────────────────────┤
+│  L3  Search Engine  — BM25 + HNSW + RRF 混合     │
+├─────────────────────────────────────────────────┤
+│  L2  Index Layer    — Bloom / Zone Map / B-Tree   │
+├─────────────────────────────────────────────────┤
+│  L1  Storage Engine — Bitcask KV + WAL            │
+└─────────────────────────────────────────────────┘
+```
+
+### L1 — Storage Engine（存储引擎）
+
+**选择**: Bitcask（日志结构合并存储）
+
+**为什么选它**：
+- 追加写入，写性能极高
+- Key-Value 模型，简单可靠
+- WAL 保证崩溃恢复
+- 适合 AI Agent 高频写入场景
+
+**不选什么**：B-Tree 原地更新（写放大严重）、LSM-Tree（compaction 开销大）。
+
+### L2 — Index Layer（索引层）
+
+**组件**：
+- **Bloom Filter**：快速判断 key 是否不存在（假阳性 <3%）
+- **Zone Map**：列级 min/max 统计，快速跳过不相关数据
+- **B-Tree Secondary Index**：字段级精确索引
+
+**为什么三层索引**：不同查询模式需要不同索引策略。AI Agent 查询不可预测，多层索引保证覆盖。
+
+### L3 — Search Engine（检索引擎）
+
+**组件**：
+- **BM25**：全文检索（支持中文分词）
+- **HNSW**：向量相似度检索（Hierarchical Navigable Small World）
+- **RRF**：混合融合（Reciprocal Rank Fusion）
+
+**论文支撑**：
+- HNSW (Malkov & Yashunin, 2016)
+- BM25L (Lv & Zhai, 2011)
+- RRF (Cormack et al., SIGIR'09)
+
+### L4 — Features（高级功能）
+
+| 功能 | 论文/来源 | 用途 |
+|:---|:---|:---|
+| Agent Memory | MemGPT (ICLR'24) | AI Agent 短期/长期记忆 |
+| CRDT | ICLP'26 | 多副本无冲突合并 |
+| Saga | Garcia-Molina (1987) | 跨表事务编排 |
+| Pipeline | — | 多步骤工作流 |
+| Sandbox | — | 操作白名单 + 表级权限 |
+| TTL | — | 数据自动过期 |
+| Adaptive Cache | LITune (SIGMOD'25) | 智能缓存淘汰 |
+| Learned Index | LAI (SIGMOD'25) | 自适应索引推荐 |
+
+### L5 — DSQP Protocol（查询协议）
+
+**19 种操作**：
+
+| 分类 | 操作 |
+|:---|:---|
+| 查询 | Select, Aggregate, VectorSearch, TextSearch, HybridSearch |
+| 写入 | Insert, Upsert, Update, Delete |
+| 事务 | Begin, Commit, Rollback, BatchTransaction, Saga |
+| 工作流 | Pipeline, Call |
+| 实时 | Observe, Subscribe, Actuate |
+| 记忆 | Remember, Recall |
+
+**设计原则**：
+- JSON 格式，AI Agent 可直接构造
+- 协议层验证，防止注入攻击
+- 统一响应格式 `{operation, table, data, count}`
+
+## 存储格式
+
+```
+Bitcask 记录格式：
+┌──────────┬────────┬──────────┬─────────┬────────┐
+│ checksum │ key_len│ value_len│  key    │ value  │
+│  4 bytes │ 4 bytes│  4 bytes │ N bytes │ N bytes│
+└──────────┴────────┴──────────┴─────────┴────────┘
+
+Value 内部格式（带 tag 字节）：
+┌─────┬──────────────────────────────┐
+│ tag │        JSON payload          │
+│ 1B  │         N bytes              │
+└─────┴──────────────────────────────┘
+tag bit 7 (0x80) = 已加密
+tag bit 6 (0x40) = 有 TTL
+```
