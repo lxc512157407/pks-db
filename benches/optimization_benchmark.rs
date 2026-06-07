@@ -17,7 +17,7 @@ use pks_db::entity::{EntityDef, FieldDef, FieldType, NamespaceMode};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::sm4_encrypt::Sm4Cipher;
 use pks_db::storage::value_compress;
-use serde_json::json;
+use serde_json::{json, Value};
 
 // ─────────────────────── 工具函数 ───────────────────────
 
@@ -127,14 +127,14 @@ fn setup_db_with_data(n: usize) -> PksDb {
         let req = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
-            data: HashMap::from([
+            data: json!([
                 ("id".into(), json!(i as i64 + 1)),
                 ("name".into(), json!(format!("user_{:06}", i))),
                 ("age".into(), json!(20 + (i % 60))),
                 ("status".into(), json!(status)),
                 ("score".into(), json!(50.0 + (i as f64 % 50.0))),
                 ("city".into(), json!(city)),
-            ]),
+            ])),
             ..Default::default()
         };
         db.execute(&req).unwrap();
@@ -440,13 +440,13 @@ fn main() {
             let req = DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "users".into(),
-                data: HashMap::from([
+                data: json!([
                     ("name".into(), json!(format!("bench_{}", i))),
                     ("age".into(), json!(25)),
                     ("status".into(), json!(1)),
                     ("score".into(), json!(88.5)),
                     ("city".into(), json!("Beijing")),
-                ]),
+                ])),
                 ..Default::default()
             };
             let _ = db.execute(&req);
@@ -494,7 +494,7 @@ fn main() {
                 operation: DsqpOperation::Update,
                 table: "users".into(),
                 filters: HashMap::from([("users".into(), json!({"id": i as i64 + 1}))]),
-                data: HashMap::from([("score".into(), json!(99.9))]),
+                data: json!([("score".into(), json!(99.9))]),
                 ..Default::default()
             };
             let _ = db.execute(&req);

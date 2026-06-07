@@ -1,4 +1,5 @@
 /// 存储后端
+pub mod adaptive_cache;
 pub mod bitcask;
 pub mod bitcask_backend;
 pub mod bloom;
@@ -8,6 +9,8 @@ pub mod gc_worker;
 pub mod observe;
 pub mod observer;
 pub mod saga;
+pub mod ttl;
+pub mod agent_memory;
 pub mod pipeline;
 pub mod planner;
 pub mod region;
@@ -18,6 +21,7 @@ pub mod value_compress;
 pub mod vector;
 pub mod bm25;
 pub mod tokenizer;
+pub mod learned_index;
 
 pub use bitcask_backend::BitcaskBackend;
 pub use bloom::{BloomFilter, FieldBloomFilters};

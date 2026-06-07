@@ -8,15 +8,19 @@ use crate::cache;
 use crate::entity::ENTITY_GRAPH;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{
-    validate_request, ChangeEvent, ChangeEventType, DsqpBatchTransaction, DsqpErrorCode, DsqpOperation, DsqpRequest,
-    DsqpResponse, SortDirection,
+    validate_request, ChangeEvent, ChangeEventType, DsqpBatchTransaction, DsqpErrorCode,
+    DsqpOperation, DsqpRequest, DsqpResponse, SortDirection,
 };
+use crate::storage::agent_memory;
+use crate::storage::bm25::{reciprocal_rank_fusion, HybridSearcher, RrfParams, TextPostingIndex};
 use crate::storage::observer::{self as obs, dispatch_event, pull_events, register_observer};
+use crate::storage::pipeline::{
+    self as pipe, ErrorPolicy, PipelineExecutor, PipelineStatus, PipelineStepResult,
+};
 use crate::storage::pks_backend::{self, StorageBackend};
-use crate::storage::vector::VectorStore;
-use crate::storage::bm25::{TextPostingIndex, HybridSearcher, RrfParams, reciprocal_rank_fusion};
 use crate::storage::saga::{SagaExecutor, SagaStepResult};
-use crate::storage::pipeline::{self as pipe, PipelineExecutor, PipelineStepResult, PipelineStatus, ErrorPolicy};
+use crate::storage::ttl;
+use crate::storage::vector::VectorStore;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -299,6 +303,7 @@ impl DsqpExecutor {
             query_text: None,
             rrf_k: None,
             since: None,
+            ttl: None,
             steps: Vec::new(),
             compensations: HashMap::new(),
             error_policy: None,
@@ -850,6 +855,8 @@ impl DsqpExecutor {
             DsqpOperation::HybridSearch => self.execute_hybrid_search(req)?,
             DsqpOperation::Observe => self.execute_observe(req)?,
             DsqpOperation::Subscribe => self.execute_subscribe(req)?,
+            DsqpOperation::Remember => self.execute_remember(req)?,
+            DsqpOperation::Recall => self.execute_recall(req)?,
             DsqpOperation::Saga => self.execute_saga(req)?,
             DsqpOperation::Begin => self.execute_begin(req)?,
             DsqpOperation::Commit => self.execute_commit(req)?,
@@ -869,7 +876,7 @@ impl DsqpExecutor {
             req.operation,
             DsqpOperation::Insert | DsqpOperation::Update | DsqpOperation::Delete
         ) {
-                        cache::invalidate_table(&req.table);
+            cache::invalidate_table(&req.table);
         }
 
         // Write event dispatch
@@ -877,7 +884,11 @@ impl DsqpExecutor {
             req.operation,
             DsqpOperation::Insert | DsqpOperation::Update | DsqpOperation::Delete
         ) {
-            if let Some(id) = response.data.first().and_then(|d| d.get("_id").and_then(|v| v.as_i64())) {
+            if let Some(id) = response
+                .data
+                .first()
+                .and_then(|d| d.get("_id").and_then(|v| v.as_i64()))
+            {
                 let event_type = match req.operation {
                     DsqpOperation::Insert => ChangeEventType::Insert,
                     DsqpOperation::Update => ChangeEventType::Update,
@@ -1095,6 +1106,13 @@ impl DsqpExecutor {
             self.storage
                 .scan_filtered(&req.table, &single_table_filters)?
         };
+        // TTL 过滤：跳过已过期数据
+        let rows: Vec<_> = rows
+            .into_iter()
+            .filter(|row| {
+                !cache::has_ttl(&req.table, row.key) || !cache::is_expired(&req.table, row.key)
+            })
+            .collect();
         let mut rows = rows;
         let total = rows.len() as u64;
 
@@ -1187,6 +1205,13 @@ impl DsqpExecutor {
             }
             self.storage.insert(&req.table, key, values.clone())?;
 
+            // 注册 TTL
+            if let Some(ttl_secs) = req.ttl {
+                if ttl_secs > 0 {
+                    cache::register_ttl(&req.table, key, ttl_secs);
+                }
+            }
+
             // 自动索引向量数据
             Self::index_vector_if_present(&req.table, key, &values);
             // 自动索引文本数据到 BM25
@@ -1196,12 +1221,7 @@ impl DsqpExecutor {
         }
 
         let total = results.len() as u64;
-        Ok(DsqpResponse::ok(
-            "insert",
-            &req.table,
-            results,
-            Some(total),
-        ))
+        Ok(DsqpResponse::ok("insert", &req.table, results, Some(total)))
     }
 
     /// DSQP Upsert：存在则更新，不存在则插入
@@ -1232,7 +1252,7 @@ impl DsqpExecutor {
             let has_operators = data_map
                 .values()
                 .any(|v| crate::protocol::parse_update_operation(v).is_some());
-            
+
             if has_operators {
                 self.storage.update_atomic(&req.table, key, &data_map)?;
             } else {
@@ -1270,6 +1290,13 @@ impl DsqpExecutor {
         } else {
             self.storage.scan_filtered(&req.table, &stf)?
         };
+        // TTL 过滤：跳过已过期数据
+        let rows: Vec<_> = rows
+            .into_iter()
+            .filter(|row| {
+                !cache::has_ttl(&req.table, row.key) || !cache::is_expired(&req.table, row.key)
+            })
+            .collect();
         let mut updated = Vec::new();
         let data_map = req.data_map();
         for row in rows {
@@ -1308,6 +1335,13 @@ impl DsqpExecutor {
         } else {
             self.storage.scan_filtered(&req.table, &stf)?
         };
+        // TTL 过滤：跳过已过期数据
+        let rows: Vec<_> = rows
+            .into_iter()
+            .filter(|row| {
+                !cache::has_ttl(&req.table, row.key) || !cache::is_expired(&req.table, row.key)
+            })
+            .collect();
         let count = rows.len();
         for row in rows {
             self.storage.delete(&req.table, row.key)?;
@@ -1547,7 +1581,8 @@ impl DsqpExecutor {
         let dense: Vec<(u64, f32)> = {
             let stores = VECTOR_STORES.read().unwrap();
             match stores.get(&req.table) {
-                Some(store) => store.search(query_vector, k * 3)
+                Some(store) => store
+                    .search(query_vector, k * 3)
                     .into_iter()
                     .map(|r| (r.id, r.score))
                     .collect(),
@@ -1606,17 +1641,24 @@ impl DsqpExecutor {
     /// DSQP Subscribe: pull events since timestamp (Pull mode)
     fn execute_subscribe(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let since = req.since.unwrap_or(0);
-        let limit = req.pagination.as_ref().map(|p| p.limit as usize).unwrap_or(100);
+        let limit = req
+            .pagination
+            .as_ref()
+            .map(|p| p.limit as usize)
+            .unwrap_or(100);
         let events = pull_events(&req.table, since, limit);
         let data: Vec<HashMap<String, Value>> = events
             .iter()
             .map(|e| {
                 let mut row = HashMap::new();
-                row.insert("event_type".into(), json!(match e.event_type {
-                    ChangeEventType::Insert => "insert",
-                    ChangeEventType::Update => "update",
-                    ChangeEventType::Delete => "delete",
-                }));
+                row.insert(
+                    "event_type".into(),
+                    json!(match e.event_type {
+                        ChangeEventType::Insert => "insert",
+                        ChangeEventType::Update => "update",
+                        ChangeEventType::Delete => "delete",
+                    }),
+                );
                 row.insert("table".into(), json!(e.table));
                 row.insert("id".into(), json!(e.id));
                 row.insert("data".into(), json!(e.data));
@@ -1634,6 +1676,121 @@ impl DsqpExecutor {
             error: None,
             error_code: None,
         })
+    }
+
+    /// DSQP Remember：AI Agent 记忆存储
+    ///
+    /// 短期记忆（有 ttl）：存入普通表 + 注册 TTL
+    /// 长期记忆（无 ttl）：存入普通表 + 自动 BM25/Vector 索引
+    fn execute_remember(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let content = req
+            .data_map()
+            .get("content")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+
+        if content.is_empty() {
+            return Err(PksError::ValidationError(
+                "remember content 不能为空".into(),
+            ));
+        }
+
+        // 创建记忆条目
+        let memory_type = if req.ttl.is_some() {
+            agent_memory::MemoryType::ShortTerm
+        } else {
+            agent_memory::MemoryType::LongTerm
+        };
+
+        let importance = req
+            .data_map()
+            .get("importance")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.5) as f32;
+
+        let mem =
+            agent_memory::create_memory(&content, memory_type.clone(), importance, req.data_map());
+
+        // 存入普通表（复用 insert 逻辑）
+        let key = AUTO_ID.fetch_add(1, Ordering::SeqCst) as i64;
+        let mut values = HashMap::new();
+        values.insert("id".into(), json!(mem.id));
+        values.insert("content".into(), json!(content));
+        values.insert(
+            "memory_type".into(),
+            json!(match memory_type {
+                agent_memory::MemoryType::ShortTerm => "short_term",
+                agent_memory::MemoryType::LongTerm => "long_term",
+            }),
+        );
+        values.insert("importance".into(), json!(importance));
+
+        self.storage.insert(&req.table, key, values.clone())?;
+
+        // 注册 TTL（如果是短期记忆）
+        if let Some(ttl_secs) = req.ttl {
+            crate::cache::register_ttl(&req.table, key, ttl_secs);
+        }
+
+        // 自动索引文本（长期记忆）
+        if memory_type == agent_memory::MemoryType::LongTerm {
+            Self::index_text_if_present(&req.table, key, &values);
+        }
+
+        Ok(DsqpResponse::ok(
+            "remember",
+            &req.table,
+            vec![values],
+            Some(1),
+        ))
+    }
+
+    /// DSQP Recall：AI Agent 记忆检索
+    ///
+    /// 基于 query_text 进行 BM25 文本检索 + 重要性排序
+    fn execute_recall(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let query = req.query_text.as_deref().unwrap_or("");
+        let top_k = req.top_k.unwrap_or(10);
+
+        // 复用 text_search 检索
+        let search_req = DsqpRequest {
+            operation: DsqpOperation::TextSearch,
+            table: req.table.clone(),
+            query_text: Some(query.to_string()),
+            top_k: Some(top_k),
+            ..Default::default()
+        };
+
+        match self.execute_text_search(&search_req) {
+            Ok(mut resp) => {
+                resp.operation = "recall".into();
+                // 对结果按重要性排序
+                resp.data.sort_by(|a, b| {
+                    let imp_a = a.get("importance").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    let imp_b = b.get("importance").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    imp_b
+                        .partial_cmp(&imp_a)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                });
+                Ok(resp)
+            }
+            Err(_) => {
+                // TextSearch 不可用时退化为 select
+                let fallback = DsqpRequest {
+                    operation: DsqpOperation::Select,
+                    table: req.table.clone(),
+                    pagination: Some(crate::protocol::Pagination {
+                        limit: top_k as u64,
+                        offset: 0,
+                    }),
+                    ..Default::default()
+                };
+                let mut resp = self.execute_select(&fallback)?;
+                resp.operation = "recall".into();
+                Ok(resp)
+            }
+        }
     }
 
     /// DSQP Saga：跨表事务编排执行
@@ -1723,7 +1880,10 @@ impl DsqpExecutor {
                     data.insert("failed_step".into(), json!(result.failed_step));
                     data.insert("error".into(), json!(result.error));
                     data.insert("compensated".into(), json!(result.compensated));
-                    data.insert("step_results".into(), serde_json::to_value(&result.step_results).unwrap_or(json!([])));
+                    data.insert(
+                        "step_results".into(),
+                        serde_json::to_value(&result.step_results).unwrap_or(json!([])),
+                    );
 
                     return Ok(DsqpResponse {
                         data: vec![data],
@@ -1745,7 +1905,10 @@ impl DsqpExecutor {
         data.insert("total_steps".into(), json!(result.total_steps));
         data.insert("completed_steps".into(), json!(result.completed_steps));
         data.insert("compensated".into(), json!(false));
-        data.insert("step_results".into(), serde_json::to_value(&result.step_results).unwrap_or(json!([])));
+        data.insert(
+            "step_results".into(),
+            serde_json::to_value(&result.step_results).unwrap_or(json!([])),
+        );
 
         Ok(DsqpResponse {
             data: vec![data],
@@ -1765,7 +1928,9 @@ impl DsqpExecutor {
             return Err(PksError::ValidationError("pipeline 步骤不能为空".into()));
         }
 
-        let policy = req.error_policy.as_deref()
+        let policy = req
+            .error_policy
+            .as_deref()
             .and_then(|p| serde_json::from_value::<pipe::ErrorPolicy>(json!(p)).ok())
             .unwrap_or(pipe::ErrorPolicy::FailFast);
 
@@ -1808,9 +1973,7 @@ impl DsqpExecutor {
                 attempts += 1;
                 match self.execute(&step_req) {
                     Ok(resp) => {
-                        let output: Vec<Value> = resp.data.iter()
-                            .map(|row| json!(row))
-                            .collect();
+                        let output: Vec<Value> = resp.data.iter().map(|row| json!(row)).collect();
 
                         let step_result = PipelineStepResult {
                             name: step.name.clone(),
@@ -1823,11 +1986,14 @@ impl DsqpExecutor {
                         };
 
                         // 更新上下文（供后续步骤引用）
-                        context.insert(step.name.clone(), json!({
-                            "success": true,
-                            "rows_affected": resp.total.unwrap_or(0),
-                            "output": output,
-                        }));
+                        context.insert(
+                            step.name.clone(),
+                            json!({
+                                "success": true,
+                                "rows_affected": resp.total.unwrap_or(0),
+                                "output": output,
+                            }),
+                        );
 
                         step_results.push(step_result);
                         last_error = None;
@@ -1851,10 +2017,13 @@ impl DsqpExecutor {
                     output: vec![],
                 };
 
-                context.insert(step.name.clone(), json!({
-                    "success": false,
-                    "error": error,
-                }));
+                context.insert(
+                    step.name.clone(),
+                    json!({
+                        "success": false,
+                        "error": error,
+                    }),
+                );
 
                 step_results.push(step_result);
 
@@ -1875,7 +2044,10 @@ impl DsqpExecutor {
                     }
 
                     let result = PipelineExecutor::failure(
-                        step_results, step.name.clone(), error, error_triggered
+                        step_results,
+                        step.name.clone(),
+                        error,
+                        error_triggered,
                     );
 
                     return Ok(DsqpResponse {
@@ -1903,19 +2075,31 @@ impl DsqpExecutor {
     }
 
     /// 将 PipelineResult 转换为 HashMap
-    fn pipeline_result_to_data(&self, result: &crate::storage::pipeline::PipelineResult) -> HashMap<String, Value> {
+    fn pipeline_result_to_data(
+        &self,
+        result: &crate::storage::pipeline::PipelineResult,
+    ) -> HashMap<String, Value> {
         let mut data = HashMap::new();
-        data.insert("pipeline_status".into(), json!(match result.status {
-            PipelineStatus::Completed => "completed",
-            PipelineStatus::Failed => "failed",
-            PipelineStatus::PartiallyCompleted => "partially_completed",
-        }));
+        data.insert(
+            "pipeline_status".into(),
+            json!(match result.status {
+                PipelineStatus::Completed => "completed",
+                PipelineStatus::Failed => "failed",
+                PipelineStatus::PartiallyCompleted => "partially_completed",
+            }),
+        );
         data.insert("total_steps".into(), json!(result.total_steps));
         data.insert("completed_steps".into(), json!(result.completed_steps));
         data.insert("failed_step".into(), json!(result.failed_step));
         data.insert("error".into(), json!(result.error));
-        data.insert("error_handler_triggered".into(), json!(result.error_handler_triggered));
-        data.insert("step_results".into(), serde_json::to_value(&result.step_results).unwrap_or(json!([])));
+        data.insert(
+            "error_handler_triggered".into(),
+            json!(result.error_handler_triggered),
+        );
+        data.insert(
+            "step_results".into(),
+            serde_json::to_value(&result.step_results).unwrap_or(json!([])),
+        );
         data
     }
 
@@ -1933,6 +2117,8 @@ impl DsqpExecutor {
             "observe" => DsqpOperation::Observe,
             "actuate" => DsqpOperation::Actuate,
             "subscribe" => DsqpOperation::Subscribe,
+            "remember" => DsqpOperation::Remember,
+            "recall" => DsqpOperation::Recall,
             "saga" => DsqpOperation::Saga,
             "pipeline" => DsqpOperation::Pipeline,
             "call" => DsqpOperation::Call,

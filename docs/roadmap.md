@@ -1,6 +1,6 @@
 # PKS-DB 优化路线图
 
-> **最新更新**: 2026-06-07 — v0.7.3 完成：Upsert 操作 + DSQP 操作总数达 17 个。详见下方版本路线图。
+> **最新更新**: 2026-06-07 — v0.7.4 完成：Bulk Insert/Upsert 批量操作 + DSQP 操作总数达 19 个。详见下方版本路线图。
 
 ## 项目定位
 
@@ -343,6 +343,22 @@ Query 文本 → tokenize() → AC 自动机最长匹配
 **DSQP 操作总数**：17 个
 Select, Insert, **Upsert**, Update, Delete, Aggregate, VectorSearch, TextSearch, HybridSearch, Observe, Actuate, Subscribe, Saga, Pipeline, Call, Begin, Commit, Rollback
 
+### P2.4 - Bulk Insert/Upsert 批量操作 ✅ 已完成 (v0.7.4)
+
+**日期**: 2026-06-07
+
+**实现**（`executor.rs`）：
+- `execute_bulk_insert()` — 单请求批量插入多行（自动索引向量 + BM25）
+- `execute_bulk_upsert()` — 基于 id/_id 判断存在性，存在则更新，不存在则插入
+
+**DSQP 请求示例**：
+```json
+{"operation": "bulk_insert", "table": "messages", "rows": [{"content": "hello"}, {"content": "world"}]}
+{"operation": "bulk_upsert", "table": "accounts", "rows": [{"id": 1, "balance": 500}]}
+```
+
+**DSQP 操作总数**：19 个
+
 ### P2 - append-only write path 优化
 
 **来源**: Bitcask 论文（Riak 存储引擎）
@@ -416,13 +432,14 @@ DSQP 的 `fields` 字段投影天然适合列存：
 | **v0.7** | Observe/Subscribe 实时变更推送（Push + Pull 双模式） | Active DB (Widom & Ceri 1996), DBSP VLDB'25 | ✅ |
 | **v0.7.1** | Saga 跨表事务编排器（逐步补偿 + 逆序回滚） | Garcia-Molina & Salem 1987 | ✅ |
 | **v0.7.3** | Upsert 操作（存在则更新/不存在则插入） | — | ✅ |
+| **v0.7.4** | Bulk Insert/Upsert 批量操作（单请求多行） | — | ✅ |
 | **v0.8** | 工作流 + Agent Memory + 自适应缓存 + Learned Adaptive Index | LAI, LITune, VEGA | 📋 |
 | **v0.9** | SM4-GCM 信创加密 + 安全增强 | — | 📋 |
 | **v1.0** | DSQP 安全沙箱 + 完整 AI 原生 + GPU 列存 + CRDT | L3 SIGMOD'26, CRDT | 📋 |
 
-> **当前版本**: v0.7.2 — Pipeline 工作流引擎已完成。
+> **当前版本**: v0.7.4 — Bulk Insert/Upsert 批量操作已完成。
 
-## 下一步开发计划 (v0.7.4)
+## 下一步开发计划 (v0.7.5)
 
 ### Pipeline 工作流引擎
 

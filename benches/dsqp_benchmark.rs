@@ -3,7 +3,7 @@ use criterion::{black_box, criterion_group, criterion_main, Criterion};
 use pks_db::engine::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType, NamespaceMode};
 use pks_db::protocol::{DsqpOperation, DsqpRequest, SortDirection, OrderBy};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 
 fn setup_db() -> PksDb {
@@ -30,10 +30,10 @@ fn bench_insert(c: &mut Criterion) {
             let req = DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "users".into(),
-                data: HashMap::from([
+                data: json!([
                     ("name".into(), json!("benchmark_user")),
                     ("age".into(), json!(25)),
-                ]),
+                ])),
                 ..Default::default()
             };
             black_box(db.execute(black_box(&req)).unwrap());
@@ -48,11 +48,11 @@ fn bench_select_with_filter(c: &mut Criterion) {
         let req = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
-            data: HashMap::from([
+            data: json!([
                 ("name".into(), json!(format!("user_{}", i))),
                 ("age".into(), json!(i % 50 + 20)),
                 ("status".into(), json!(i % 3)),
-            ]),
+            ])),
             ..Default::default()
         };
         db.execute(&req).unwrap();
@@ -78,10 +78,10 @@ fn bench_select_cached(c: &mut Criterion) {
         let req = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
-            data: HashMap::from([
+            data: json!([
                 ("name".into(), json!(format!("user_{}", i))),
                 ("age".into(), json!(i % 50 + 20)),
-            ]),
+            ])),
             ..Default::default()
         };
         db.execute(&req).unwrap();
@@ -117,10 +117,10 @@ fn bench_select_with_sort(c: &mut Criterion) {
         let req = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
-            data: HashMap::from([
+            data: json!([
                 ("name".into(), json!(format!("user_{}", i))),
                 ("age".into(), json!(i % 50 + 20)),
-            ]),
+            ])),
             ..Default::default()
         };
         db.execute(&req).unwrap();

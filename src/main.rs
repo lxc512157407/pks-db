@@ -2,7 +2,7 @@
 use pks_db::engine::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest, OrderBy, SortDirection};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 
 fn main() {
@@ -50,11 +50,11 @@ fn main() {
         let req = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
-            data: HashMap::from([
+            data: json!([
                 ("name".into(), json!(name)),
                 ("age".into(), json!(age)),
                 ("role".into(), json!(role)),
-            ]),
+            ])),
             ..Default::default()
         };
         let res = db.execute(&req).expect("插入失败");

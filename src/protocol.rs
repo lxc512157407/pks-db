@@ -136,7 +136,9 @@ pub struct DsqpRequest {
     pub table: String,
     #[serde(default)] pub filters: HashMap<String, Value>,
     #[serde(default)] pub fields: HashMap<String, Vec<String>>,
-    #[serde(default)] pub data: HashMap<String, Value>,
+    /// 操作数据：对象=单条操作，数组=批量操作
+    #[serde(default)]
+    pub data: Value,
     #[serde(default)] pub via: HashMap<String, String>,
     #[serde(default)] pub pagination: Option<Pagination>,
     #[serde(default)] pub order_by: Vec<OrderBy>,
@@ -150,6 +152,9 @@ pub struct DsqpRequest {
     #[serde(default)] pub query_text: Option<String>,
     #[serde(default)] pub rrf_k: Option<u32>,
     #[serde(default)] pub since: Option<u64>,
+    /// TTL auto-expire (seconds), valid for insert/upsert only
+    #[serde(default)]
+    pub ttl: Option<u64>,
     /// Saga 步骤列表
     #[serde(default)]
     pub steps: Vec<crate::storage::saga::SagaStep>,
@@ -171,17 +176,55 @@ impl Default for DsqpRequest {
     fn default() -> Self {
         Self {
             operation: DsqpOperation::Select, table: String::new(),
-            filters: HashMap::new(), fields: HashMap::new(), data: HashMap::new(),
+            filters: HashMap::new(), fields: HashMap::new(), data: Value::Object(serde_json::Map::new()),
             via: HashMap::new(), pagination: None, order_by: Vec::new(),
             sensitive: Vec::new(), response_template: None, distinct: false,
             aggregate: None, vector: None, top_k: None, score_threshold: None,
             query_text: None, rrf_k: None, since: None,
+            ttl: None,
             steps: Vec::new(),
             compensations: HashMap::new(),
             error_policy: None,
             on_error: Vec::new(),
             pipeline_steps: Vec::new(),
         }
+    }
+}
+
+impl DsqpRequest {
+    /// 获取 data 作为 HashMap（单条操作时使用）
+    pub fn data_map(&self) -> HashMap<String, Value> {
+        match &self.data {
+            Value::Object(map) => map.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+            Value::Array(arr) if !arr.is_empty() => {
+                // 数组取第一个元素作为 map
+                arr.first()
+                    .and_then(|v| v.as_object())
+                    .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                    .unwrap_or_default()
+            }
+            _ => HashMap::new(),
+        }
+    }
+
+    /// 获取 data 作为 Vec<HashMap>（批量操作时使用）
+    pub fn data_array(&self) -> Vec<HashMap<String, Value>> {
+        match &self.data {
+            Value::Array(arr) => arr.iter()
+                .filter_map(|v| v.as_object())
+                .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                .collect(),
+            Value::Object(map) if !map.is_empty() => {
+                // 单个对象包装成单元素数组
+                vec![map.iter().map(|(k, v)| (k.clone(), v.clone())).collect()]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// data 是否为批量（数组）
+    pub fn is_bulk(&self) -> bool {
+        matches!(&self.data, Value::Array(_))
     }
 }
 
@@ -193,7 +236,7 @@ impl Default for DsqpRequest {
 #[serde(rename_all = "lowercase")]
 pub enum DsqpOperation {
     Select, Insert, Upsert, Update, Delete, Aggregate, VectorSearch, TextSearch, HybridSearch,
-    Observe, Actuate, Subscribe, Saga, Pipeline, Call,
+    Observe, Actuate, Subscribe, Remember, Recall, Saga, Pipeline, Call,
     Begin, Commit, Rollback,
 }
 
@@ -206,7 +249,10 @@ impl std::fmt::Display for DsqpOperation {
             Self::Aggregate => write!(f, "aggregate"), Self::VectorSearch => write!(f, "vectorsearch"),
             Self::TextSearch => write!(f, "textsearch"), Self::HybridSearch => write!(f, "hybridsearch"),
             Self::Observe => write!(f, "observe"), Self::Actuate => write!(f, "actuate"),
-            Self::Subscribe => write!(f, "subscribe"), Self::Saga => write!(f, "saga"), Self::Pipeline => write!(f, "pipeline"), Self::Call => write!(f, "call"),
+            Self::Subscribe => write!(f, "subscribe"),
+            Self::Remember => write!(f, "remember"),
+            Self::Recall => write!(f, "recall"),
+            Self::Saga => write!(f, "saga"), Self::Pipeline => write!(f, "pipeline"), Self::Call => write!(f, "call"),
             Self::Begin => write!(f, "begin"), Self::Commit => write!(f, "commit"),
             Self::Rollback => write!(f, "rollback"),
         }
@@ -493,6 +539,18 @@ mod tests {
         let json = r#"{"operation":"subscribe","table":"users","since":100}"#;
         let req: DsqpRequest = serde_json::from_str(json).unwrap();
         assert_eq!(req.since, Some(100));
+    }
+
+    #[test]
+    fn test_ttl_field() {
+        let json = r#"{"operation":"insert","table":"sessions","data":{"token":"abc"},"ttl":3600}"#;
+        let req: DsqpRequest = serde_json::from_str(json).unwrap();
+        assert_eq!(req.ttl, Some(3600));
+    }
+
+    #[test]
+    fn test_default_ttl_none() {
+        assert!(DsqpRequest::default().ttl.is_none());
     }
 
     #[test]

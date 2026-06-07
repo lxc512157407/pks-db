@@ -91,6 +91,23 @@ use std::sync::RwLock as StdRwLock;
 static TABLE_FP_MAPPING: once_cell::sync::Lazy<StdRwLock<HashMap<String, Vec<String>>>> =
     once_cell::sync::Lazy::new(|| StdRwLock::new(HashMap::new()));
 
+
+// ========================================================================
+// TTL Bridge - delegated to storage::ttl module
+// ========================================================================
+
+pub fn register_ttl(table: &str, key: i64, ttl_secs: u64) {
+    crate::storage::ttl::register(table, key, ttl_secs);
+}
+
+pub fn has_ttl(table: &str, key: i64) -> bool {
+    crate::storage::ttl::has_ttl(table, key)
+}
+
+pub fn is_expired(table: &str, key: i64) -> bool {
+    crate::storage::ttl::is_expired(table, key)
+}
+
 pub fn stats() -> CacheStats {
     CacheStats {
         entries: QUERY_CACHE.entry_count() as usize,
