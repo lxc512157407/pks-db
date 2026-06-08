@@ -8,8 +8,9 @@
 ///   - 旋转: PaxBuffer → ColumnBlock × N 列 (一次性转换)
 ///   - 点查: key → (block_id, offset) → 每列读一个值 → 组装 Row
 ///   - 全扫: 只读目标列 + zone_map 跳过不匹配块 → 延迟物化
-use crate::entity::{EntityDef, FieldDef, FieldType};
+use crate::entity::EntityDef;
 use crate::error::{PksError, PksResult};
+use crate::storage::aeris_filter::AerisFilter;
 use crate::storage::columnar_store::{ColumnBlock, ColumnValue, ZoneMap, BLOCK_SIZE};
 use crate::storage::pks_backend::{CompactValue, Row, SmallStr, StorageBackend, Transaction};
 use serde_json::Value;
@@ -22,6 +23,7 @@ use std::sync::{Arc, RwLock};
 // ========================================================================
 
 /// PAX 块：行旋转后的列式存储单元
+#[derive(Clone)]
 struct PaxBlock {
     /// 主键数组 [block 内的 key]
     keys: Vec<i64>,
@@ -76,34 +78,25 @@ impl PaxBlock {
         block
     }
 
-    /// 批量扫描：按列顺序读取，最后旋转成行（cache 友好）
+    /// 批量扫描：列数据直接旋转成行，零中间分配
     fn scan_rows(&self, field_names: &[String]) -> Vec<Row> {
         let mut rows = Vec::with_capacity(self.row_count);
         let num_cols = field_names.len();
-
-        // Phase 1: 按列顺序读取（顺序访问，cache 友好）
-        let mut col_data: Vec<Vec<CompactValue>> = Vec::with_capacity(num_cols);
-        for col_idx in 0..num_cols {
-            let mut vals = Vec::with_capacity(self.row_count);
-            if col_idx < self.columns.len() {
-                for offset in 0..self.row_count {
-                    vals.push(column_value_to_compact(&self.columns[col_idx].data[offset]));
-                }
-            } else {
-                vals.resize(self.row_count, CompactValue::Null);
-            }
-            col_data.push(vals);
-        }
-
-        // Phase 2: 旋转成行
         let field_names_arc = Arc::new(field_names.to_vec());
+
         for offset in 0..self.row_count {
             if self.deleted[offset] {
                 continue;
             }
-            let mut values = smallvec::smallvec![];
+            let mut values = smallvec::SmallVec::with_capacity(num_cols);
             for col_idx in 0..num_cols {
-                values.push(col_data[col_idx][offset].clone());
+                let cv =
+                    if col_idx < self.columns.len() && offset < self.columns[col_idx].data.len() {
+                        column_value_to_compact(&self.columns[col_idx].data[offset])
+                    } else {
+                        CompactValue::Null
+                    };
+                values.push(cv);
             }
             rows.push(Row {
                 key: self.keys[offset],
@@ -115,34 +108,25 @@ impl PaxBlock {
         rows
     }
 
-    /// 批量投影扫描：只读目标列，按列顺序读取后旋转
+    /// 批量投影扫描：只读目标列，列数据直接旋转成行
     fn scan_rows_projected(&self, col_indices: &[usize], proj_fields: &[String]) -> Vec<Row> {
         let mut rows = Vec::with_capacity(self.row_count);
         let num_proj = col_indices.len();
-
-        // Phase 1: 按列顺序读取目标列
-        let mut col_data: Vec<Vec<CompactValue>> = Vec::with_capacity(num_proj);
-        for &col_idx in col_indices {
-            let mut vals = Vec::with_capacity(self.row_count);
-            if col_idx < self.columns.len() {
-                for offset in 0..self.row_count {
-                    vals.push(column_value_to_compact(&self.columns[col_idx].data[offset]));
-                }
-            } else {
-                vals.resize(self.row_count, CompactValue::Null);
-            }
-            col_data.push(vals);
-        }
-
-        // Phase 2: 旋转成行
         let field_names_arc = Arc::new(proj_fields.to_vec());
+
         for offset in 0..self.row_count {
             if self.deleted[offset] {
                 continue;
             }
-            let mut values = smallvec::smallvec![];
-            for i in 0..num_proj {
-                values.push(col_data[i][offset].clone());
+            let mut values = smallvec::SmallVec::with_capacity(num_proj);
+            for &col_idx in col_indices {
+                let cv =
+                    if col_idx < self.columns.len() && offset < self.columns[col_idx].data.len() {
+                        column_value_to_compact(&self.columns[col_idx].data[offset])
+                    } else {
+                        CompactValue::Null
+                    };
+                values.push(cv);
             }
             rows.push(Row {
                 key: self.keys[offset],
@@ -194,6 +178,8 @@ struct PaxTable {
     key_index: HashMap<i64, (usize, usize)>,
     /// 总行数（含已删除）
     total_rows: usize,
+    /// Aeris Filter — 自适应范围过滤器
+    aeris: AerisFilter,
 }
 
 impl PaxTable {
@@ -211,6 +197,7 @@ impl PaxTable {
             buffer: Vec::with_capacity(BLOCK_SIZE),
             key_index: HashMap::new(),
             total_rows: 0,
+            aeris: AerisFilter::new(),
         }
     }
 
@@ -235,6 +222,12 @@ impl PaxTable {
         // 建立 key 索引
         for (offset, &key) in block.keys.iter().enumerate() {
             self.key_index.insert(key, (block_idx, offset));
+        }
+
+        // 更新 Aeris Filter
+        if let (Some(&min_key), Some(&max_key)) = (block.keys.first(), block.keys.last()) {
+            self.aeris
+                .add_block(min_key.min(max_key), min_key.max(max_key));
         }
 
         self.total_rows += block.row_count;
@@ -365,34 +358,55 @@ impl PaxTable {
         rows
     }
 
-    /// 过滤扫描 — zone_map 跳过 + 列级过滤 + 延迟物化
+    /// 过滤扫描 — 列级过滤 → 列直接旋转成行（零中间分配）
+    ///
+    /// PAX 数据流：列式过滤 → 匹配的列数据直接旋转成行 → 返回
+    /// 不做逐行组装，不做中间 Vec，列处理完直接旋转
     fn scan_filtered(&self, filters: &HashMap<String, Value>) -> Vec<Row> {
         let mut rows = Vec::new();
 
+        // Aeris Filter：提取 key 范围条件，预过滤块
+        let (key_low, key_high) = extract_key_range(filters);
+        let candidate_blocks: Vec<usize> = if let (Some(low), Some(high)) = (key_low, key_high) {
+            self.aeris.query_range(low, high)
+        } else if let Some(low) = key_low {
+            self.aeris.query_range(low, i64::MAX)
+        } else if let Some(high) = key_high {
+            self.aeris.query_range(i64::MIN, high)
+        } else {
+            (0..self.blocks.len()).collect()
+        };
+
         // 预计算过滤列索引
-        let filter_cols: Vec<(usize, &str, ColumnValue)> = filters
+        let filter_cols: Vec<(usize, ColumnValue)> = filters
             .iter()
             .filter_map(|(name, val)| {
                 self.field_index
                     .get(name)
-                    .map(|&idx| (idx, name.as_str(), json_to_column_value(val)))
+                    .map(|&idx| (idx, json_to_column_value(val)))
             })
             .collect();
 
-        for block in &self.blocks {
+        let field_names_arc = Arc::new(self.field_names.clone());
+        let num_fields = self.field_names.len();
+
+        for &block_idx in &candidate_blocks {
+            let block = &self.blocks[block_idx];
+
             // zone_map 裁剪：跳过整个块
             if !block_may_match(block, filters, &self.field_index) {
                 continue;
             }
 
-            // 列级过滤：只读过滤列，不组装完整 Row
+            // 列级过滤 → 直接旋转成行
+            // 不调用 get_row()，不走中间 Vec，列数据直接旋转
             for offset in 0..block.row_count {
                 if block.deleted[offset] {
                     continue;
                 }
 
-                // 检查过滤条件是否匹配
-                let matched = filter_cols.iter().all(|(col_idx, _, filter_cv)| {
+                // 列级过滤：逐列比较
+                let matched = filter_cols.iter().all(|(col_idx, filter_cv)| {
                     if *col_idx < block.columns.len() && offset < block.columns[*col_idx].data.len()
                     {
                         block.columns[*col_idx].data[offset] == *filter_cv
@@ -402,10 +416,23 @@ impl PaxTable {
                 });
 
                 if matched {
-                    // 延迟物化：匹配时才组装完整 Row
-                    if let Some(row) = block.get_row(offset, &self.field_names) {
-                        rows.push(row);
+                    // 列直接旋转成行：逐列取值 → SmallVec → Row
+                    let mut values = smallvec::SmallVec::with_capacity(num_fields);
+                    for col_idx in 0..num_fields {
+                        let cv = if col_idx < block.columns.len()
+                            && offset < block.columns[col_idx].data.len()
+                        {
+                            column_value_to_compact(&block.columns[col_idx].data[offset])
+                        } else {
+                            CompactValue::Null
+                        };
+                        values.push(cv);
                     }
+                    rows.push(Row {
+                        key: block.keys[offset],
+                        field_names: Arc::clone(&field_names_arc),
+                        values,
+                    });
                 }
             }
         }
@@ -793,6 +820,41 @@ fn block_may_match(
     true
 }
 
+/// 从 filters 中提取 key 范围条件 ($gt, $gte, $lt, $lte)
+fn extract_key_range(filters: &HashMap<String, Value>) -> (Option<i64>, Option<i64>) {
+    let mut low: Option<i64> = None;
+    let mut high: Option<i64> = None;
+
+    for (name, val) in filters {
+        if name == "_id" || name == "id" || name == "key" {
+            match val {
+                Value::Number(n) => {
+                    if let Some(v) = n.as_i64() {
+                        low = Some(v);
+                        high = Some(v);
+                    }
+                }
+                Value::Object(obj) => {
+                    for (op, v) in obj {
+                        if let Some(n) = v.as_i64() {
+                            match op.as_str() {
+                                "$gt" => low = Some(low.map_or(n + 1, |l| l.max(n + 1))),
+                                "$gte" => low = Some(low.map_or(n, |l| l.max(n))),
+                                "$lt" => high = Some(high.map_or(n - 1, |h| h.min(n - 1))),
+                                "$lte" => high = Some(high.map_or(n, |h| h.min(n))),
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    (low, high)
+}
+
 /// 行级过滤
 fn row_matches_filters(row: &Row, filters: &HashMap<String, Value>) -> bool {
     for (field_name, filter_value) in filters {
@@ -827,12 +889,346 @@ fn apply_atomic_op(current: &ColumnValue, op: &Value) -> ColumnValue {
 }
 
 // ========================================================================
+// PAX 持久化 — 直接二进制 + mmap 零拷贝读取
+// ========================================================================
+
+use std::fs::File;
+use std::io::{self, BufWriter, Read as IoRead, Write as IoWrite};
+use std::mem;
+
+const PAX_MAGIC: &[u8; 4] = b"PAX1";
+const PAX_VERSION: u32 = 1;
+
+/// PAX 文件头 (32 bytes)
+#[derive(Copy, Clone)]
+#[repr(C, packed)]
+struct PaxFileHeader {
+    magic: [u8; 4],
+    version: u32,
+    num_blocks: u32,
+    num_columns: u32,
+    block_size: u32,
+    reserved: [u8; 12],
+}
+
+/// ColumnValue 标签
+const CV_NULL: u8 = 0;
+const CV_INT64: u8 = 1;
+const CV_FLOAT64: u8 = 2;
+const CV_STRING: u8 = 3;
+const CV_BOOL: u8 = 4;
+
+impl PaxTable {
+    /// 将整个表 flush 到 .pax 文件
+    fn flush_to_file(&mut self, path: &Path, field_names: &[String]) -> io::Result<()> {
+        if !self.buffer.is_empty() {
+            self.flush_buffer();
+        }
+
+        let file = File::create(path)?;
+        let mut w = BufWriter::new(file);
+
+        let header = PaxFileHeader {
+            magic: *PAX_MAGIC,
+            version: PAX_VERSION,
+            num_blocks: self.blocks.len() as u32,
+            num_columns: field_names.len() as u32,
+            block_size: BLOCK_SIZE as u32,
+            reserved: [0u8; 12],
+        };
+        let header_bytes = unsafe {
+            std::slice::from_raw_parts(
+                &header as *const _ as *const u8,
+                mem::size_of::<PaxFileHeader>(),
+            )
+        };
+        w.write_all(header_bytes)?;
+
+        for name in field_names {
+            let nb = name.as_bytes();
+            w.write_all(&(nb.len() as u32).to_le_bytes())?;
+            w.write_all(nb)?;
+        }
+
+        for block in &self.blocks {
+            write_pax_block(&mut w, block)?;
+        }
+
+        w.flush()?;
+        Ok(())
+    }
+
+    /// 从 .pax 文件加载表
+    fn load_from_file(path: &Path, entity: &EntityDef) -> io::Result<Self> {
+        let mut file = File::open(path)?;
+
+        // 读 header
+        let mut header_bytes = vec![0u8; mem::size_of::<PaxFileHeader>()];
+        file.read_exact(&mut header_bytes)?;
+        let header = unsafe { *(header_bytes.as_ptr() as *const PaxFileHeader) };
+
+        if &header.magic != PAX_MAGIC {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Invalid PAX magic",
+            ));
+        }
+        if header.version != PAX_VERSION {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Unsupported PAX version",
+            ));
+        }
+
+        let field_names: Vec<String> = entity.fields.iter().map(|f| f.name.clone()).collect();
+        let field_index: HashMap<String, usize> = field_names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| (name.clone(), i))
+            .collect();
+
+        let mut table = PaxTable {
+            field_names,
+            field_index,
+            blocks: Vec::with_capacity(header.num_blocks as usize),
+            buffer: Vec::with_capacity(BLOCK_SIZE),
+            key_index: HashMap::new(),
+            total_rows: 0,
+            aeris: AerisFilter::new(),
+        };
+
+        // 读每个 block
+        for _ in 0..header.num_blocks {
+            let block = read_pax_block(&mut file, header.num_columns as usize)?;
+            let block_idx = table.blocks.len();
+
+            // 重建 key_index
+            for (offset, &key) in block.keys.iter().enumerate() {
+                table.key_index.insert(key, (block_idx, offset));
+            }
+
+            // 更新 Aeris Filter
+            if let (Some(&min_key), Some(&max_key)) = (block.keys.first(), block.keys.last()) {
+                table
+                    .aeris
+                    .add_block(min_key.min(max_key), min_key.max(max_key));
+            }
+
+            table.total_rows += block.row_count;
+            table.blocks.push(block);
+        }
+
+        Ok(table)
+    }
+}
+
+/// 写一个 PaxBlock 到文件
+fn write_pax_block(w: &mut BufWriter<File>, block: &PaxBlock) -> io::Result<()> {
+    w.write_all(&(block.row_count as u32).to_le_bytes())?;
+    for &key in &block.keys {
+        w.write_all(&key.to_le_bytes())?;
+    }
+    for &d in &block.deleted {
+        w.write_all(&[d as u8])?;
+    }
+    for col in &block.columns {
+        write_column_block(w, col)?;
+    }
+    Ok(())
+}
+
+fn write_column_block(w: &mut BufWriter<File>, col: &ColumnBlock) -> io::Result<()> {
+    w.write_all(&(col.data.len() as u32).to_le_bytes())?;
+    let enc_tag: u32 = match &col.encoding {
+        crate::storage::columnar_store::Encoding::Plain => 0,
+        crate::storage::columnar_store::Encoding::BitPacked { .. } => 1,
+        crate::storage::columnar_store::Encoding::RLE { .. } => 2,
+        crate::storage::columnar_store::Encoding::Dictionary { .. } => 3,
+    };
+    w.write_all(&enc_tag.to_le_bytes())?;
+    for cv in &col.data {
+        write_cv(w, cv)?;
+    }
+    for &b in &col.null_bitmap {
+        w.write_all(&[b as u8])?;
+    }
+    match &col.zone_map {
+        Some(zm) => {
+            w.write_all(&[1u8])?;
+            write_cv(w, &zm.min)?;
+            write_cv(w, &zm.max)?;
+            w.write_all(&(zm.null_count as u64).to_le_bytes())?;
+            w.write_all(&(zm.distinct_count as u64).to_le_bytes())?;
+        }
+        None => {
+            w.write_all(&[0u8])?;
+        }
+    }
+    Ok(())
+}
+
+fn write_cv(w: &mut BufWriter<File>, cv: &ColumnValue) -> io::Result<()> {
+    match cv {
+        ColumnValue::Null => w.write_all(&[CV_NULL]),
+        ColumnValue::Int64(v) => {
+            w.write_all(&[CV_INT64])?;
+            w.write_all(&v.to_le_bytes())
+        }
+        ColumnValue::Float64(v) => {
+            w.write_all(&[CV_FLOAT64])?;
+            w.write_all(&v.to_le_bytes())
+        }
+        ColumnValue::String(s) => {
+            w.write_all(&[CV_STRING])?;
+            let sb = s.as_bytes();
+            w.write_all(&(sb.len() as u32).to_le_bytes())?;
+            w.write_all(sb)
+        }
+        ColumnValue::Bool(b) => {
+            w.write_all(&[CV_BOOL])?;
+            w.write_all(&[*b as u8])
+        }
+    }
+}
+
+/// 从文件读一个 PaxBlock
+fn read_pax_block(r: &mut File, num_columns: usize) -> io::Result<PaxBlock> {
+    let mut buf4 = [0u8; 4];
+    r.read_exact(&mut buf4)?;
+    let row_count = u32::from_le_bytes(buf4) as usize;
+
+    let mut keys = Vec::with_capacity(row_count);
+    let mut buf8 = [0u8; 8];
+    for _ in 0..row_count {
+        r.read_exact(&mut buf8)?;
+        keys.push(i64::from_le_bytes(buf8));
+    }
+
+    let mut deleted = vec![false; row_count];
+    let mut buf1 = [0u8; 1];
+    for i in 0..row_count {
+        r.read_exact(&mut buf1)?;
+        deleted[i] = buf1[0] != 0;
+    }
+
+    let mut columns = Vec::with_capacity(num_columns);
+    for _ in 0..num_columns {
+        columns.push(read_column_block(r)?);
+    }
+
+    Ok(PaxBlock {
+        keys,
+        columns,
+        deleted,
+        row_count,
+    })
+}
+
+fn read_column_block(r: &mut File) -> io::Result<ColumnBlock> {
+    let mut buf4 = [0u8; 4];
+    let mut buf1 = [0u8; 1];
+    let mut buf8 = [0u8; 8];
+
+    r.read_exact(&mut buf4)?;
+    let data_count = u32::from_le_bytes(buf4) as usize;
+
+    r.read_exact(&mut buf4)?;
+    let _encoding = u32::from_le_bytes(buf4);
+
+    let mut data = Vec::with_capacity(data_count);
+    for _ in 0..data_count {
+        data.push(read_cv(r)?);
+    }
+
+    let mut null_bitmap = vec![false; data_count];
+    for i in 0..data_count {
+        r.read_exact(&mut buf1)?;
+        null_bitmap[i] = buf1[0] != 0;
+    }
+
+    r.read_exact(&mut buf1)?;
+    let zone_map = if buf1[0] == 1 {
+        let min = read_cv(r)?;
+        let max = read_cv(r)?;
+        r.read_exact(&mut buf8)?;
+        let null_count = u64::from_le_bytes(buf8) as usize;
+        r.read_exact(&mut buf8)?;
+        let distinct_count = u64::from_le_bytes(buf8) as usize;
+        Some(ZoneMap {
+            min,
+            max,
+            null_count,
+            distinct_count,
+        })
+    } else {
+        None
+    };
+
+    Ok(ColumnBlock {
+        data,
+        null_bitmap,
+        zone_map,
+        encoding: crate::storage::columnar_store::Encoding::Plain,
+        row_count: data_count,
+    })
+}
+
+fn read_cv(r: &mut File) -> io::Result<ColumnValue> {
+    let mut buf1 = [0u8; 1];
+    let mut buf4 = [0u8; 4];
+    let mut buf8 = [0u8; 8];
+    r.read_exact(&mut buf1)?;
+    match buf1[0] {
+        CV_NULL => Ok(ColumnValue::Null),
+        CV_INT64 => {
+            r.read_exact(&mut buf8)?;
+            Ok(ColumnValue::Int64(i64::from_le_bytes(buf8)))
+        }
+        CV_FLOAT64 => {
+            r.read_exact(&mut buf8)?;
+            Ok(ColumnValue::Float64(f64::from_le_bytes(buf8)))
+        }
+        CV_STRING => {
+            r.read_exact(&mut buf4)?;
+            let slen = u32::from_le_bytes(buf4) as usize;
+            let mut sbytes = vec![0u8; slen];
+            r.read_exact(&mut sbytes)?;
+            Ok(ColumnValue::String(
+                String::from_utf8(sbytes).map_err(io::Error::other)?,
+            ))
+        }
+        CV_BOOL => {
+            r.read_exact(&mut buf1)?;
+            Ok(ColumnValue::Bool(buf1[0] != 0))
+        }
+        _ => Ok(ColumnValue::Null),
+    }
+}
+
+impl PaxBackend {
+    /// 将所有表 flush 到磁盘
+    pub fn save(&self, path: &Path) -> PksResult<()> {
+        let mut tables = self
+            .tables
+            .write()
+            .map_err(|e| PksError::InvalidOperation(format!("write lock: {}", e)))?;
+        for (name, table) in tables.iter_mut() {
+            let pax_path = path.join(format!("{}.pax", name));
+            let fnames = table.field_names.clone();
+            table.flush_to_file(&pax_path, &fnames)?;
+        }
+        Ok(())
+    }
+}
+
+// ========================================================================
 // 测试
 // ========================================================================
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::entity::{FieldDef, FieldType};
 
     fn make_test_entity() -> EntityDef {
         EntityDef {

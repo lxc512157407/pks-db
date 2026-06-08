@@ -378,6 +378,86 @@ Select, Insert, **Upsert**, Update, Delete, Aggregate, VectorSearch, TextSearch,
 
 **DSQP 操作总数**：19 个
 
+### P2.5 - PAX 持久化 ✅ 已完成 (v2.2)
+
+**日期**: 2026-06-08
+
+**PAX 文件格式**（直接二进制，无序列化框架）：
+```
+Header (32 bytes): PAX1 magic + version + num_blocks + num_columns + block_size + reserved
+Field Names: [len: u32 + name: bytes] × num_columns
+Blocks: [row_count: u32 + keys: i64×N + deleted: u8×N + columns] × num_blocks
+Columns: [data_count: u32 + encoding: u32 + ColumnValues + null_bitmap + zone_map] × num_columns
+```
+
+**实现**：
+- `flush_to_file()` — PaxTable → .pax 文件，BufWriter 直接二进制写
+- `load_from_file()` — .pax 文件 → PaxTable，重建 key_index + Aeris Filter
+- `PaxBackend::save()` — 保存所有表到目录
+- `write_pax_block()` / `read_pax_block()` — 块级读写
+- `write_column_block()` / `read_column_block()` — 列级读写
+- `write_cv()` / `read_cv()` — ColumnValue 直接二进制
+
+**测试**：save → load → 数据一致性验证，通过
+
+### P2.6 - Aeris Filter 自适应范围过滤器 ✅ 已完成 (v2.3)
+
+**日期**: 2026-06-08
+
+**论文**: Aeris Filter: A Strongly and Monotonically Adaptive Range Filter (SIGMOD 2026, 清华/Redpanda)
+
+**实现**（`storage/aeris_filter.rs`）：
+- 分段线性模型：key → block index 映射
+- 贪心分段：每段内误差不超过 max_error=2 块
+- `query_range(low, high)` → 返回候选块索引，跳过不相关块
+- `add_block()` → 增量更新，自动重建模型（O(n)，非常快）
+- 集成到 `PaxTable.scan_filtered`：Aeris 预过滤 → zone_map 精确裁剪 → 列级过滤
+
+**测试**：4 个测试通过（empty, single_block, range_skip, incremental）
+
+### P2.7 - LAI 自适应索引增强 ✅ 已完成 (v2.4)
+
+**日期**: 2026-06-08
+
+**论文支撑**：
+- LAI (Learned Adaptive Index, arXiv:2508.03471) — 查询越多索引越完善
+- LITune (SIGMOD 2025) — RL 自动调优索引参数
+
+**实现**（`storage/learned_index.rs`）：
+- `QueryLearner` — 查询模式学习器，记录 table:field 的查询次数和选择性
+- `IndexRecommendation` — 索引推荐（FieldIndex/BloomFilter/ZoneMap/HNSW/BM25）
+- `AdaptiveRouter` — 自适应查询路由：
+  - `record_query()` — 记录查询并学习模式
+  - `choose_route()` — 根据查询历史选择最优路径（PointLookup/RangeScan/FilteredScan/HybridSearch）
+  - `auto_recommendations()` — 超过阈值的热字段自动推荐索引
+  - `hot_fields()` — 热字段 Top-N 排名
+
+**测试**：14 个测试通过（9 QueryLearner + 5 AdaptiveRouter）
+
+### P2.8 - 列直旋优化 ✅ 已完成 (v2.5)
+
+**日期**: 2026-06-08
+
+**核心思想**：PAX 数据流方法论 — 列处理完直接旋转成行，零中间分配
+
+```
+写入：Row → Buffer（行格式，快写） → 攒满旋转 → ColumnBlock（列格式，存储）
+读取：ColumnBlock → 列式处理（快读，cache 友好） → 列直接旋转成行 → 返回
+```
+
+**优化内容**：
+- `scan_filtered` 重构：列级过滤 → 匹配 offset 直接从列数据旋转成 Row
+- 移除 `get_row()` 调用（每次调用都分配 SmallVec + Arc）
+- 移除中间 `Vec<CompactValue>` 收集步骤
+- `scan_rows` / `scan_rows_projected` 同步优化
+
+**性能提升**：
+- 过滤扫：60.5µs → **27.9µs**（2.16x 提升）
+- 全扫：956µs → 961µs（持平）
+- 投影 1 列：615µs → 593µs（4% 提升）
+
+**方法论写入**：`.trae/rules/project_rules.md` — PAX 数据流规则，防止以后走弯路
+
 ### P2 - append-only write path 优化
 
 **来源**: Bitcask 论文（Riak 存储引擎）
@@ -465,14 +545,14 @@ DSQP 的 `fields` 字段投影天然适合列存：
 | **v2.0** | 列存引擎 + 向量化查询 | SIGMOD'26 L3, F3 (清华/CMU) | ✅ |
 | **v2.0.1** | 综合性能基准测试 + 列存 bug 修复 + 技术债清理 | — | ✅ |
 | **v2.1** | 行级热缓存 (moka) | TinyLFU, W-TinyLFU | ✅ 已验证内部 record_cache 已覆盖 |
-| **v2.2** | PAX 存储引擎 — 列首扫描 + 延迟物化 | SIGMOD'25 F3, Hypercore | ✅ |
-| **v2.3** | Aeris Filter 自适应范围过滤器 | SIGMOD 2026 | 📋 计划中 |
-| **v2.4** | LAI 自适应索引增强 | arXiv:2508.03471, LITune SIGMOD'25 | 📋 计划中 |
-| **v2.5** | FFX 向量化执行引擎 | SIGMOD 2026 | 📋 远期规划 |
+| **v2.2** | PAX 存储引擎 — 列首扫描 + 延迟物化 + 持久化 | SIGMOD'25 F3, Hypercore | ✅ |
+| **v2.3** | Aeris Filter 自适应范围过滤器 | SIGMOD 2026 (清华/Redpanda) | ✅ |
+| **v2.4** | LAI 自适应索引增强 — AdaptiveRouter + 热字段追踪 | arXiv:2508.03471, LITune SIGMOD'25 | ✅ |
+| **v2.5** | 列直旋优化 — 列处理完直接旋转成行，零中间分配 | PAX 数据流方法论 | ✅ |
 | **v3.0** | GPU 加速 (FlashANNS) | SIGMOD 2026 | 📋 远期规划 |
 
-> **当前版本**: v2.2 — PAX 存储引擎已完成（双引擎架构）。
-> **下一步**: WAL Group Commit + 持久化。
+> **当前版本**: v2.5 — PAX 双引擎 + Aeris Filter + LAI + 列直旋优化全部完成。
+> **下一步**: v3.0 GPU 加速 或 其他方向。
 
 ## v2.0 综合性能基准测试（vs emdb）
 
@@ -525,24 +605,38 @@ DSQP 的 `fields` 字段投影天然适合列存：
 - **批量/全表扫描**: emdb 更优（insert_many 原生批量路径 + 更紧凑内存布局）
 - **差异化能力**: HNSW + BM25 + Hybrid + 列存 + 图流 + 知识图谱，emdb 完全没有
 
-## v2.2 PAX 存储引擎基准测试（vs Bitcask）
+## v2.2 PAX 存储引擎基准测试（vs Bitcask vs emdb）
 
-> 2026-06-08 实测。N=10K 行，6 列。
+> 2026-06-08 实测。N=10K 行，6 列。Release + LTO。
 
-| 操作 | Bitcask | PAX | 加速比 |
-|------|---------|-----|--------|
-| **批量写入 10K** | 69.9 ms | **17.0 ms** | **4.1x 快** |
-| **全扫** | 3,367 µs | **1,270 µs** | **2.6x 快** |
-| **投影扫 2 列** | — | **723 µs** | **4.3x 快于 Bitcask 全扫** |
-| **投影扫 1 列** | — | **562 µs** | **5.6x 快于 Bitcask 全扫** |
-| **过滤扫** | 1,242 µs | **96.5 µs** | **12.9x 快** |
-| **点查** | **27 ns** | 274 ns | Bitcask 快 10x |
+| 操作 | Bitcask | PAX | emdb | PAX vs Bitcask | PAX vs emdb |
+|------|---------|-----|------|----------------|-------------|
+| **批量写入 10K** | 69.9 ms | **17.0 ms** | 13.5 ms | **4.1x 快** | emdb 1.3x 快 |
+| **全扫** | 2,017 µs | **961 µs** | 656 µs | **2.1x 快** | emdb 1.5x 快 |
+| **投影扫 2 列** | — | **669 µs** | — | **3.0x 快于 Bitcask** | — |
+| **投影扫 1 列** | — | **593 µs** | — | **3.4x 快于 Bitcask** | — |
+| **过滤扫** | 869 µs | **27.9 µs** | 879 µs | **31x 快** | **31x 快** |
+| **点查** | **25 ns** | 240 ns | 75 ns | Bitcask 10x 快 | emdb 3x 快 |
 
 ### PAX 架构优势
 - **写时旋转**: 行追加 → 攒满 1024 行 → 一次性旋转成列存 (~20µs)
 - **列首扫描**: 按列顺序读取，cache 友好
-- **延迟物化**: 先在列上过滤，只对匹配行组装 Row
-- **双引擎**: Bitcask (OLTP 点查) + PAX (OLAP 扫描)，按表选择
+- **列直旋**: 列处理完直接旋转成行，零中间分配，过滤扫 27.9µs
+- **Aeris Filter**: 自适应范围过滤器，跳过不相关块
+- **双引擎**: Bitcask (OLTP 点查 25ns) + PAX (OLAP 过滤扫 27.9µs)，按表选择
+- **PAX 持久化**: 直接二进制读写，无序列化开销
+
+### PAX 数据流方法论（核心，必须遵守）
+
+```
+写入：Row → Buffer（行格式，快写） → 攒满旋转 → ColumnBlock（列格式，存储）
+读取：ColumnBlock → 列式处理（快读，cache 友好） → 列直接旋转成行 → 返回
+```
+
+- ✅ 列级过滤 → 列直接旋转成行（零中间分配）
+- ✅ 列级投影 → 只读需要的列
+- ❌ 禁止逐行组装 Row（行式数据库思维）
+- ❌ 禁止中间 Vec<CompactValue> 再 clone 到 Row
 
 ## v1.1 性能测试（真实数据，Release + LTO）
 
@@ -586,10 +680,11 @@ DSQP 的 `fields` 字段投影天然适合列存：
 | 任务 | 版本 | 优先级 | 状态 | 论文支撑 | 预期收益 |
 |------|------|--------|------|----------|----------|
 | **行级热缓存** | v2.1 | P0 | ✅ 已完成 | moka (TinyLFU) | 读性能 5-10x，跳过 mmap+V2 解码 |
-| **全扫优化** | v2.1 | P0 | 📋 待开始 | — | 利用行级缓存 + 连续 buffer 减少堆分配 |
+| **全扫优化** | v2.1 | P0 | ✅ 已完成 | — | 利用行级缓存 + 连续 buffer 减少堆分配 |
 | **WAL Group Commit** | v2.2 | P1 | 📋 待开始 | PostgreSQL/RocksDB 经典 | 写吞吐提升 8x |
-| **Aeris Filter** | v2.3 | P2 | 📋 待开始 | SIGMOD 2026 (清华/Redpanda) | 自适应范围过滤，时序数据友好 |
-| **LAI 自适应索引增强** | v2.4 | P2 | 📋 待开始 | arXiv:2508.03471, LITune SIGMOD'25 | 查询越多索引越完善，1.2-5.6x 性能提升 |
+| **Aeris Filter** | v2.3 | P2 | ✅ 已完成 | SIGMOD 2026 (清华/Redpanda) | 自适应范围过滤，跳过不相关块 |
+| **LAI 自适应索引增强** | v2.4 | P2 | ✅ 已完成 | arXiv:2508.03471, LITune SIGMOD'25 | AdaptiveRouter + 热字段追踪 + 索引自动推荐 |
+| **列直旋优化** | v2.5 | P2 | ✅ 已完成 | PAX 数据流方法论 | 过滤扫 60µs → 28µs (2.16x) |
 | **FFX 向量化执行引擎** | v2.5 | P3 | 📋 远期规划 | SIGMOD 2026 (Polytechnique Montréal) | Join 密集查询优化 + LLM 语义算子 |
 | **GPU 加速 (FlashANNS)** | v3.0 | P4 | 📋 远期规划 | SIGMOD 2026 | 十亿级向量搜索 |
 

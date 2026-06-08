@@ -139,6 +139,7 @@ impl ZoneMap {
 pub const BLOCK_SIZE: usize = 1024;
 
 /// 列块 — 固定行数的列数据存储单元
+#[derive(Clone)]
 pub struct ColumnBlock {
     /// 数据
     pub data: Vec<ColumnValue>,

@@ -166,6 +166,104 @@ impl QueryLearner {
 }
 
 // ========================================================================
+// AdaptiveRouter — 自适应查询路由（LAI + LITune 增强）
+// ========================================================================
+
+/// 查询路径选择
+#[derive(Debug, Clone, PartialEq)]
+pub enum QueryRoute {
+    /// 直接点查（key 已知）
+    PointLookup,
+    /// 范围扫描（Aeris Filter 优化）
+    RangeScan,
+    /// 全表扫描（PAX 列式）
+    FullScan,
+    /// 过滤扫描（Zone Map + 延迟物化）
+    FilteredScan,
+    /// 向量搜索（HNSW）
+    VectorSearch,
+    /// 全文检索（BM25）
+    TextSearch,
+    /// 混合搜索（BM25 + HNSW → RRF）
+    HybridSearch,
+}
+
+/// 自适应路由器：根据查询历史自动选择最优执行路径
+pub struct AdaptiveRouter {
+    learner: QueryLearner,
+    hot_fields: HashMap<String, u64>,
+    auto_optimize_threshold: u64,
+}
+
+impl AdaptiveRouter {
+    pub fn new() -> Self {
+        AdaptiveRouter {
+            learner: QueryLearner::new(),
+            hot_fields: HashMap::new(),
+            auto_optimize_threshold: 20,
+        }
+    }
+
+    /// 记录一次查询并学习模式
+    pub fn record_query(&mut self, table: &str, field: &str, query_type: QueryType, selectivity: f32) {
+        self.learner.learn(table, field, query_type, selectivity);
+        let key = format!("{}:{}", table, field);
+        *self.hot_fields.entry(key).or_insert(0) += 1;
+    }
+
+    /// 选择最优查询路径
+    pub fn choose_route(&self, table: &str, field: &str, query_type: &QueryType, has_filter: bool, has_vector: bool, has_text: bool) -> QueryRoute {
+        let key = format!("{}:{}", table, field);
+        let query_count = self.hot_fields.get(&key).copied().unwrap_or(0);
+
+        if query_count < 5 {
+            return match query_type {
+                QueryType::PointLookup => QueryRoute::PointLookup,
+                QueryType::RangeScan => QueryRoute::RangeScan,
+                QueryType::FullScan => {
+                    if has_filter { QueryRoute::FilteredScan } else { QueryRoute::FullScan }
+                }
+                QueryType::VectorSearch => QueryRoute::VectorSearch,
+                QueryType::TextSearch => QueryRoute::TextSearch,
+            };
+        }
+
+        match query_type {
+            QueryType::PointLookup => QueryRoute::PointLookup,
+            QueryType::RangeScan => QueryRoute::RangeScan,
+            QueryType::FullScan => {
+                if has_filter { QueryRoute::FilteredScan } else { QueryRoute::FullScan }
+            }
+            QueryType::VectorSearch => {
+                if has_text { QueryRoute::HybridSearch } else { QueryRoute::VectorSearch }
+            }
+            QueryType::TextSearch => QueryRoute::TextSearch,
+        }
+    }
+
+    /// 获取自动优化推荐
+    pub fn auto_recommendations(&self) -> Vec<IndexRecommendation> {
+        self.learner.recommend(self.auto_optimize_threshold)
+    }
+
+    /// 获取热字段 Top-N
+    pub fn hot_fields(&self, top_n: usize) -> Vec<(String, u64)> {
+        let mut fields: Vec<_> = self.hot_fields.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        fields.sort_by(|a, b| b.1.cmp(&a.1));
+        fields.truncate(top_n);
+        fields
+    }
+
+    pub fn set_auto_optimize_threshold(&mut self, threshold: u64) {
+        self.auto_optimize_threshold = threshold;
+    }
+
+    pub fn learner(&self) -> &QueryLearner {
+        &self.learner
+    }
+}
+
+// ========================================================================
 // Tests
 // ========================================================================
 
@@ -237,7 +335,6 @@ mod tests {
         learner.learn("t", "f", QueryType::PointLookup, 0.9);
 
         let features = learner.get_features();
-        // 0.5 * 0.8 + 0.9 * 0.2 = 0.58 (approx after 3 iterations)
         assert!(features[0].selectivity > 0.3);
     }
 
@@ -271,5 +368,56 @@ mod tests {
 
         let recs = learner.recommend(5);
         assert_eq!(recs[0].index_type, IndexType::Bm25Text);
+    }
+
+    #[test]
+    fn test_adaptive_router_cold_query() {
+        let router = AdaptiveRouter::new();
+        let route = router.choose_route("users", "id", &QueryType::PointLookup, false, false, false);
+        assert_eq!(route, QueryRoute::PointLookup);
+    }
+
+    #[test]
+    fn test_adaptive_router_hot_field() {
+        let mut router = AdaptiveRouter::new();
+        for _ in 0..10 {
+            router.record_query("users", "email", QueryType::PointLookup, 0.01);
+        }
+        let route = router.choose_route("users", "email", &QueryType::PointLookup, false, false, false);
+        assert_eq!(route, QueryRoute::PointLookup);
+    }
+
+    #[test]
+    fn test_adaptive_router_filtered_scan() {
+        let mut router = AdaptiveRouter::new();
+        for _ in 0..10 {
+            router.record_query("users", "age", QueryType::FullScan, 0.3);
+        }
+        let route = router.choose_route("users", "age", &QueryType::FullScan, true, false, false);
+        assert_eq!(route, QueryRoute::FilteredScan);
+    }
+
+    #[test]
+    fn test_adaptive_router_hybrid_search() {
+        let mut router = AdaptiveRouter::new();
+        for _ in 0..10 {
+            router.record_query("docs", "content", QueryType::VectorSearch, 0.01);
+        }
+        let route = router.choose_route("docs", "content", &QueryType::VectorSearch, false, true, true);
+        assert_eq!(route, QueryRoute::HybridSearch);
+    }
+
+    #[test]
+    fn test_hot_fields_ranking() {
+        let mut router = AdaptiveRouter::new();
+        for _ in 0..100 {
+            router.record_query("users", "email", QueryType::PointLookup, 0.01);
+        }
+        for _ in 0..10 {
+            router.record_query("users", "name", QueryType::PointLookup, 0.1);
+        }
+        let hot = router.hot_fields(5);
+        assert_eq!(hot[0].0, "users:email");
+        assert_eq!(hot[0].1, 100);
     }
 }

@@ -1,0 +1,225 @@
+/// Aeris Filter — 自适应范围过滤器
+///
+/// 基于 SIGMOD 2026 论文 "A Strongly and Monotonically Adaptive Range Filter"
+/// 核心：分段线性模型 y = k*x + b，将 key 值映射到块索引
+/// 查询时用模型预测候选块，跳过不可能包含目标值的块
+
+/// 分段线性模型
+#[derive(Debug, Clone)]
+struct Segment {
+    /// 段的 key 范围
+    key_start: i64,
+    key_end: i64,
+    /// 对应的块索引范围
+    block_start: usize,
+    block_end: usize,
+    /// 线性参数: block = k * key + b
+    k: f64,
+    b: f64,
+}
+
+/// Aeris Filter 主结构
+#[derive(Debug, Clone)]
+pub struct AerisFilter {
+    segments: Vec<Segment>,
+    block_mins: Vec<i64>,
+    block_maxs: Vec<i64>,
+    num_blocks: usize,
+    /// 自适应：查询误差超过此值时插入新段
+    max_error: usize,
+}
+
+impl AerisFilter {
+    pub fn new() -> Self {
+        AerisFilter {
+            segments: Vec::new(),
+            block_mins: Vec::new(),
+            block_maxs: Vec::new(),
+            num_blocks: 0,
+            max_error: 2,
+        }
+    }
+
+    /// 从块元数据构建
+    pub fn build(block_mins: Vec<i64>, block_maxs: Vec<i64>) -> Self {
+        let num = block_mins.len();
+        let mut f = AerisFilter {
+            segments: Vec::new(),
+            block_mins,
+            block_maxs,
+            num_blocks: num,
+            max_error: 2,
+        };
+        f.train();
+        f
+    }
+
+    /// 训练：构建分段线性模型
+    fn train(&mut self) {
+        self.segments.clear();
+        if self.num_blocks < 2 {
+            if self.num_blocks == 1 {
+                self.segments.push(Segment {
+                    key_start: self.block_mins[0],
+                    key_end: self.block_maxs[0],
+                    block_start: 0,
+                    block_end: 0,
+                    k: 0.0,
+                    b: 0.0,
+                });
+            }
+            return;
+        }
+
+        // 贪心分段：每段内误差不超过 max_error
+        let mut seg_start = 0;
+        for i in 1..self.num_blocks {
+            let need_split = {
+                let ks = self.block_mins[seg_start] as f64;
+                let ke = self.block_mins[i] as f64;
+                let bs = seg_start as f64;
+                let be = i as f64;
+                if (ke - ks).abs() < 1e-9 {
+                    false
+                } else {
+                    let k = (be - bs) / (ke - ks);
+                    let b = bs - k * ks;
+                    // 检查段内每个点的误差
+                    let mut max_err = 0.0f64;
+                    for j in seg_start..=i {
+                        let predicted = k * self.block_mins[j] as f64 + b;
+                        let err = (predicted - j as f64).abs();
+                        if err > max_err {
+                            max_err = err;
+                        }
+                    }
+                    max_err > self.max_error as f64
+                }
+            };
+
+            if need_split && i > seg_start + 1 {
+                self.finish_segment(seg_start, i - 1);
+                seg_start = i - 1;
+            }
+        }
+        self.finish_segment(seg_start, self.num_blocks - 1);
+    }
+
+    fn finish_segment(&mut self, start: usize, end: usize) {
+        let ks = self.block_mins[start] as f64;
+        let ke = self.block_mins[end] as f64;
+        let (k, b) = if (ke - ks).abs() < 1e-9 {
+            (0.0, start as f64)
+        } else {
+            let k = (end as f64 - start as f64) / (ke - ks);
+            let b = start as f64 - k * ks;
+            (k, b)
+        };
+        self.segments.push(Segment {
+            key_start: self.block_mins[start],
+            key_end: self.block_maxs[end],
+            block_start: start,
+            block_end: end,
+            k,
+            b,
+        });
+    }
+
+    /// 范围查询：返回可能包含 [low, high] 的块索引
+    pub fn query_range(&self, low: i64, high: i64) -> Vec<usize> {
+        if self.segments.is_empty() {
+            return (0..self.num_blocks).collect();
+        }
+
+        let mut result = Vec::new();
+        let mut seen = vec![false; self.num_blocks];
+
+        for seg in &self.segments {
+            // 快速排除段
+            if seg.key_end < low || seg.key_start > high {
+                continue;
+            }
+
+            // 用模型预测起始块
+            let pred_low = (seg.k * low as f64 + seg.b) as i64;
+            let pred_high = (seg.k * high as f64 + seg.b) as i64;
+
+            let scan_start = (pred_low.max(0) as usize)
+                .saturating_sub(self.max_error)
+                .max(seg.block_start);
+            let scan_end = ((pred_high + 1) as usize + self.max_error)
+                .min(seg.block_end + 1)
+                .min(self.num_blocks);
+
+            for idx in scan_start..scan_end {
+                if !seen[idx] && self.block_maxs[idx] >= low && self.block_mins[idx] <= high {
+                    seen[idx] = true;
+                    result.push(idx);
+                }
+            }
+        }
+
+        result
+    }
+
+    /// 单点查询
+    pub fn query_point(&self, key: i64) -> Vec<usize> {
+        self.query_range(key, key)
+    }
+
+    /// 添加新块（增量更新，自动重建模型）
+    pub fn add_block(&mut self, min_key: i64, max_key: i64) {
+        self.block_mins.push(min_key);
+        self.block_maxs.push(max_key);
+        self.num_blocks += 1;
+        // 重建模型（分段线性拟合是 O(n)，非常快）
+        self.train();
+    }
+
+    pub fn num_blocks(&self) -> usize {
+        self.num_blocks
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_empty() {
+        let f = AerisFilter::new();
+        assert!(f.query_range(0, 100).is_empty());
+    }
+
+    #[test]
+    fn test_single_block() {
+        let f = AerisFilter::build(vec![0], vec![100]);
+        assert_eq!(f.query_point(50), vec![0]);
+        assert!(f.query_point(200).is_empty());
+    }
+
+    #[test]
+    fn test_ten_blocks() {
+        let mins: Vec<i64> = (0..10).map(|i| i * 100).collect();
+        let maxs: Vec<i64> = (0..10).map(|i| i * 100 + 99).collect();
+        let f = AerisFilter::build(mins, maxs);
+
+        // 查询 [250, 350] 应该只返回块 2, 3
+        let c = f.query_range(250, 350);
+        assert!(c.contains(&2));
+        assert!(c.contains(&3));
+        assert!(!c.contains(&0));
+        assert!(!c.contains(&9));
+    }
+
+    #[test]
+    fn test_incremental() {
+        let mut f = AerisFilter::new();
+        for i in 0..10 {
+            f.add_block(i * 100, i * 100 + 99);
+        }
+        let c = f.query_range(250, 350);
+        assert!(c.contains(&2));
+        assert!(c.contains(&3));
+    }
+}
