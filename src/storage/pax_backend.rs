@@ -1061,6 +1061,7 @@ impl PaxTable {
     }
 
     /// 从 .pax 文件加载表
+    #[allow(dead_code)]
     fn load_from_file(path: &Path, entity: &EntityDef) -> io::Result<Self> {
         let file = File::open(path)?;
         let mmap = unsafe { Mmap::map(&file)? };
@@ -1203,6 +1204,7 @@ fn write_cv(w: &mut BufWriter<File>, cv: &ColumnValue) -> io::Result<()> {
 }
 
 /// 从文件读一个 PaxBlock
+#[allow(dead_code)]
 fn read_pax_block(r: &mut File, num_columns: usize) -> io::Result<PaxBlock> {
     let mut buf4 = [0u8; 4];
     r.read_exact(&mut buf4)?;
@@ -1235,6 +1237,7 @@ fn read_pax_block(r: &mut File, num_columns: usize) -> io::Result<PaxBlock> {
     })
 }
 
+#[allow(dead_code)]
 fn read_column_block(r: &mut File) -> io::Result<ColumnBlock> {
     let mut buf4 = [0u8; 4];
     let mut buf1 = [0u8; 1];
@@ -1284,6 +1287,7 @@ fn read_column_block(r: &mut File) -> io::Result<ColumnBlock> {
     })
 }
 
+#[allow(dead_code)]
 fn read_cv(r: &mut File) -> io::Result<ColumnValue> {
     let mut buf1 = [0u8; 1];
     let mut buf4 = [0u8; 4];
@@ -1319,6 +1323,7 @@ fn read_cv(r: &mut File) -> io::Result<ColumnValue> {
 // ── mmap slice 解析函数（零拷贝读取） ────────────────────────────────
 
 /// 从字节切片解析 PaxBlock，返回 (block, consumed_bytes)
+#[allow(dead_code)]
 fn read_pax_block_from_slice(data: &[u8], num_columns: usize) -> io::Result<(PaxBlock, usize)> {
     let mut pos = 0;
 
@@ -1383,6 +1388,7 @@ fn read_pax_block_from_slice(data: &[u8], num_columns: usize) -> io::Result<(Pax
 }
 
 /// 从字节切片解析 ColumnBlock，返回 (column_block, consumed_bytes)
+#[allow(dead_code)]
 fn read_column_block_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, usize)> {
     let mut pos = 0;
 
@@ -1440,6 +1446,7 @@ fn read_column_block_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, usize)>
 }
 
 /// 从字节切片解析 ColumnValue，返回 (cv, consumed_bytes)
+#[allow(dead_code)]
 fn read_cv_from_slice(data: &[u8]) -> io::Result<(ColumnValue, usize)> {
     match data[0] {
         CV_NULL => Ok((ColumnValue::Null, 1)),

@@ -542,6 +542,30 @@ impl VectorStore {
         self.index.search(query, k).into_iter().map(|(id, score)| SearchResult { id, score }).collect()
     }
 
+    /// GPU/CPU 批量暴力搜索 — 一个 query 对所有向量计算距离
+    /// 适合：小数据集全扫、HNSW 构建时的候选距离计算
+    /// GPU 模式：10K+ 向量时自动启用，PCIe 开销被摊薄
+    pub fn search_bruteforce(&self, query: &[f32], k: usize) -> Vec<SearchResult> {
+        let dim = self.index.config.dim;
+        // 收集所有向量到连续 buffer
+        let mut all_ids = Vec::new();
+        let mut all_vectors = Vec::new();
+        for node in self.index.nodes.iter().flatten() {
+            all_ids.push(node.id);
+            all_vectors.extend_from_slice(&node.vector);
+        }
+        if all_ids.is_empty() { return vec![]; }
+
+        // GPU/CPU 批量距离计算
+        let distances = crate::storage::gpu::batch_distance(query, &all_vectors, dim);
+
+        // 取 top-K
+        let mut pairs: Vec<(usize, f32)> = distances.into_iter().enumerate().collect();
+        pairs.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        pairs.truncate(k);
+        pairs.into_iter().map(|(i, dist)| SearchResult { id: all_ids[i], score: dist }).collect()
+    }
+
     pub fn remove(&mut self, id: VectorId) -> bool { self.metadata.remove(&id); self.index.remove(id) }
     pub fn len(&self) -> usize { self.index.len() }
     pub fn is_empty(&self) -> bool { self.index.is_empty() }

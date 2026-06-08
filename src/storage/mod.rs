@@ -35,6 +35,7 @@ pub mod tokenizer;
 pub mod ttl;
 pub mod value_compress;
 pub mod vector;
+pub mod wal;
 
 pub use bitcask_backend::BitcaskBackend;
 pub use bloom::{BloomFilter, FieldBloomFilters};

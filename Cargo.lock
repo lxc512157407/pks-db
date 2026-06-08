@@ -913,6 +913,7 @@ dependencies = [
  "bincode",
  "crc32fast",
  "criterion",
+ "crossbeam-channel",
  "dashmap",
  "emdb",
  "http-body-util",

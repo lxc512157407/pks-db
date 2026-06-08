@@ -212,7 +212,7 @@ impl AdaptiveRouter {
     }
 
     /// 选择最优查询路径
-    pub fn choose_route(&self, table: &str, field: &str, query_type: &QueryType, has_filter: bool, has_vector: bool, has_text: bool) -> QueryRoute {
+    pub fn choose_route(&self, table: &str, field: &str, query_type: &QueryType, has_filter: bool, _has_vector: bool, has_text: bool) -> QueryRoute {
         let key = format!("{}:{}", table, field);
         let query_count = self.hot_fields.get(&key).copied().unwrap_or(0);
 

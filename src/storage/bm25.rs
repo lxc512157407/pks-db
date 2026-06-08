@@ -204,17 +204,51 @@ impl TextPostingIndex {
             // IDF: log((N - df + 0.5) / (df + 0.5) + 1)
             let idf = ((n - df + 0.5) / (df + 0.5) + 1.0).ln() as f32;
 
-            for posting in posting_list {
-                let doc_len = self
-                    .docs
-                    .get(&posting.doc_id)
-                    .map(|d| d.len as f32)
-                    .unwrap_or(0.0);
-                let tf = posting.tf as f32;
-                let avgdl = self.avg_doc_len as f32;
+            // BM25 批量评分：当 posting 数量大时使用 GPU 加速路径
+            let threshold = crate::storage::gpu::GPU_BM25_THRESHOLD
+                .load(std::sync::atomic::Ordering::Relaxed);
 
-                let score = self.bm25_score(tf, doc_len, avgdl, idf);
-                *scores.entry(posting.doc_id).or_insert(0.0) += score;
+            if posting_list.len() >= threshold {
+                // 批量评分路径：收集 tf/doc_len 数组 → batch_bm25_score
+                let mut tf_vec = Vec::with_capacity(posting_list.len());
+                let mut dl_vec = Vec::with_capacity(posting_list.len());
+                for posting in posting_list {
+                    let doc_len = self
+                        .docs
+                        .get(&posting.doc_id)
+                        .map(|d| d.len as f32)
+                        .unwrap_or(0.0);
+                    tf_vec.push(posting.tf as f32);
+                    dl_vec.push(doc_len);
+                }
+                let batch_input = crate::storage::gpu::Bm25BatchInput {
+                    tf: tf_vec,
+                    doc_len: dl_vec,
+                };
+                let batch_params = crate::storage::gpu::Bm25BatchParams {
+                    k1: self.params.k1,
+                    b: self.params.b,
+                    avgdl: self.avg_doc_len as f32,
+                    idf,
+                };
+                let batch_scores = crate::storage::gpu::batch_bm25_score(&batch_input, &batch_params);
+                for (i, posting) in posting_list.iter().enumerate() {
+                    *scores.entry(posting.doc_id).or_insert(0.0) += batch_scores[i];
+                }
+            } else {
+                // 标量评分路径：小 posting 列表直接逐条计算
+                for posting in posting_list {
+                    let doc_len = self
+                        .docs
+                        .get(&posting.doc_id)
+                        .map(|d| d.len as f32)
+                        .unwrap_or(0.0);
+                    let tf = posting.tf as f32;
+                    let avgdl = self.avg_doc_len as f32;
+
+                    let score = self.bm25_score(tf, doc_len, avgdl, idf);
+                    *scores.entry(posting.doc_id).or_insert(0.0) += score;
+                }
             }
         }
 

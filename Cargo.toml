@@ -53,6 +53,8 @@ thiserror = "2"
 # SmallVec: 行值内联存储，消除 per-row 堆分配
 smallvec = "1"
 tempfile = "3"
+# WAL Group Commit 无锁通道
+crossbeam-channel = "0.5"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
