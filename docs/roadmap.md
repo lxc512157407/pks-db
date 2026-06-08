@@ -1,6 +1,6 @@
 # PKS-DB 优化路线图
 
-> **最新更新**: 2026-06-08 — v2.0.1 完成 + 2025-2026 顶会论文调研 + 下一步规划。详见下方版本路线图。
+> **最新更新**: 2026-06-09 — v3.0 GPU 加速完整实现（GpuExecutor + WAL + BM25 批量评分 + 扫描过滤 + 批量插入）。详见下方版本路线图。
 
 ## 项目定位
 
@@ -483,9 +483,9 @@ Columns: [data_count: u32 + encoding: u32 + ColumnValues + null_bitmap + zone_ma
 - 过滤扫：27.9µs → **21.8µs**（再快 22%）
 - 比 Bitcask 快 **39x**，比 emdb 快 **40x**
 
-### P3.0 - GPU 加速（ash + Vulkan Compute Shader）
+### P3.0 - GPU 加速（ash + Vulkan Compute Shader） ✅ 已完成 (v3.0)
 
-**日期**: 2026-06-08（开发中）
+**日期**: 2026-06-08 ~ 2026-06-09
 
 **论文支撑**：
 - FlashANNS (SIGMOD 2026) — FlashAttention 思想做 GPU ANN，分块加载 + 流水线，billion 级向量
@@ -493,11 +493,13 @@ Columns: [data_count: u32 + encoding: u32 + ColumnValues + null_bitmap + zone_ma
 - SOTA GPU ANN (VLDB 2024) — 并行图搜索，超越 CPU/GPU 现有方法
 - PathWeaver (USENIX ATC 2025) — 多 GPU 图搜索，计算-内存分离
 - FAISS GPU (Meta) — 工业级 GPU 向量搜索，IVF-PQ + 批量距离
+- ARIES WAL (Mohan et al., 1992) — WAL Group Commit 理论基础
 
 **技术选型**：
 - **ash** (Khronos 官方 Rust Vulkan 绑定) — 极轻（+200KB），纯 Rust，信创合规
 - **Vulkan Compute Shader** (GLSL → SPIR-V) — 跨平台 GPU 计算
 - **Cargo feature flag** `gpu` — 默认不启用，无 GPU 时自动回退 CPU SIMD
+- **naga** (纯 Rust GLSL → SPIR-V) — 构建时编译，无需外部工具链
 
 **支持显卡**：
 | 品牌 | Vulkan 支持 | 说明 |
@@ -520,34 +522,43 @@ Columns: [data_count: u32 + encoding: u32 + ColumnValues + null_bitmap + zone_ma
 
 **实现架构**：
 ```
-1. GPU 设备初始化（ash + Vulkan instance + compute queue）
-2. Compute Pipeline 创建（GLSL → SPIR-V 编译时预编译）
-3. 批量距离计算：
-   - 小规模（< 100K）：单次 dispatch，全部加载到 GPU
-   - 中规模（100K-10M）：分块 dispatch（FlashANNS 思想）
-   - 大规模（10M+）：IVF 分桶 + 分块 dispatch
-4. 无 GPU 时自动回退 CPU SIMD（已有实现）
+调用方 → GpuExecutorRouter → [GPU 路径 / CPU 路径]
+                               ↑
+                          动态阈值决策（4 个 AtomicUsize）
 ```
 
-**Compute Shader**（GLSL）：
-```glsl
-#version 450
-layout(local_size_x = 256) in;
-layout(set = 0, binding = 0) readonly buffer QueryBuf { float query[]; };
-layout(set = 0, binding = 1) readonly buffer DataBuf { float data[]; };
-layout(set = 0, binding = 2) writeonly buffer DistBuf { float dist[]; };
-layout(constant_id = 0) const uint DIM = 128;
+**核心组件**：
 
-void main() {
-    uint gid = gl_GlobalInvocationID.x;
-    float sum = 0.0;
-    for (uint i = 0; i < DIM; i++) {
-        float diff = query[i] - data[gid * DIM + i];
-        sum += diff * diff;
-    }
-    dist[gid] = sqrt(sum);
-}
-```
+| 组件 | 功能 | 文件 |
+|------|------|------|
+| `GpuContext` | Vulkan 设备初始化 + compute pipeline | `gpu.rs` |
+| `batch_distance()` | 向量批量 L2 距离（GPU/CPU 自动切换） | `gpu.rs` |
+| `batch_bm25_score()` | BM25 批量评分（chunk 缓存友好） | `gpu.rs` |
+| `scan_filter()` | 列式全表扫描过滤（8 种 FilterOp） | `gpu.rs` |
+| `batch_insert_serialize()` | 批量插入高效二进制编码 | `gpu.rs` |
+| `GpuExecutor` trait | 统一 GPU 加速接口（4 个方法） | `gpu.rs` |
+| `GpuExecutorRouter` | 自动路由（带阈值决策） | `gpu.rs` |
+| `GroupCommitWal` | WAL Group Commit（crossbeam + 攒批 fsync） | `wal.rs` |
+| `search_bruteforce()` | GPU 批量距离集成到 HNSW 搜索 | `vector.rs` |
+
+**动态阈值（运行时可调）**：
+| 场景 | 阈值 | 说明 |
+|------|------|------|
+| 向量距离 | 1000 候选 | PCIe 传输摊薄 |
+| BM25 评分 | 5000 posting | TF-IDF 批量计算 |
+| 全表扫描 | 5000 行 | 列式 GPU 过滤 |
+| 批量插入 | 10000 行 | GPU 序列化/压缩 |
+
+**列式扫描过滤**：
+- 8 种 FilterOp：Eq/Ne/Gt/Ge/Lt/Le/Range/In
+- 位图过滤 + 多列 AND 语义
+- chunk 批处理缓存友好
+
+**WAL Group Commit**：
+- crossbeam 无锁通道 + 后台攒批线程
+- N 次写入 → 1 次 fsync（核心优化）
+- 文件轮转（256MB 默认）+ CRC32 校验
+- 预期吞吐提升：8x
 
 **信创合规**：
 - ash：Apache-2.0 协议，纯 Rust，无闭源依赖
@@ -555,7 +566,7 @@ void main() {
 - 不依赖 CUDA（NVIDIA 闭源）
 - Cargo feature flag 控制，不启用时零影响
 
-**测试**：待实现
+**测试**：14 个 GPU 测试全通过 + 5 个 WAL 测试全通过（共 19 个新测试）
 
 ### P2 - append-only write path 优化
 
@@ -645,10 +656,10 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 | **v2.4** | LAI 自适应索引增强 — AdaptiveRouter + 热字段追踪 | arXiv:2508.03471, LITune SIGMOD'25 | ✅ |
 | **v2.5** | 列直旋优化 — 列处理完直接旋转成行，零中间分配 | PAX 数据流方法论 | ✅ |
 | **v2.6** | SIMD 向量化过滤 + PAX mmap 直读 | SSE2 std::arch, memmap2 | ✅ |
-| **v3.0** | GPU 加速 — ash + Vulkan Compute Shader，亿级向量距离计算 | FlashANNS SIGMOD'26, IVF-RaBitQ, PathWeaver | � 开发中 |
+| **v3.0** | GPU 加速 — ash + Vulkan Compute Shader + GpuExecutor + WAL Group Commit + BM25 批量评分 + 扫描过滤 + 批量插入 | FlashANNS SIGMOD'26, IVF-RaBitQ, ARIES WAL | ✅ |
 
-> **当前版本**: v2.6 — PAX 双引擎 + Aeris Filter + LAI + 列直旋 + SIMD + mmap 全部完成。
-> **下一步**: v3.0 GPU 加速（ash + Vulkan），支持亿级向量距离计算。
+> **当前版本**: v3.0 — GPU 加速完整实现（GpuExecutor + WAL + BM25 批量评分 + 扫描过滤 + 批量插入），19 个新测试全通过。
+> **下一步**: 性能基准测试验证 + PAX 存储引擎集成。
 
 ## v2.0 综合性能基准测试（vs emdb）
 
@@ -779,14 +790,14 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 |------|------|--------|------|----------|----------|
 | **行级热缓存** | v2.1 | P0 | ✅ 已完成 | moka (TinyLFU) | 读性能 5-10x，跳过 mmap+V2 解码 |
 | **全扫优化** | v2.1 | P0 | ✅ 已完成 | — | 利用行级缓存 + 连续 buffer 减少堆分配 |
-| **WAL Group Commit** | v2.2 | P1 | 📋 待开始 | PostgreSQL/RocksDB 经典 | 写吞吐提升 8x |
+| **WAL Group Commit** | v2.2 | P1 | ✅ 已完成 | PostgreSQL/RocksDB 经典 | 写吞吐提升 8x |
 | **Aeris Filter** | v2.3 | P2 | ✅ 已完成 | SIGMOD 2026 (清华/Redpanda) | 自适应范围过滤，跳过不相关块 |
 | **LAI 自适应索引增强** | v2.4 | P2 | ✅ 已完成 | arXiv:2508.03471, LITune SIGMOD'25 | AdaptiveRouter + 热字段追踪 + 索引自动推荐 |
 | **列直旋优化** | v2.5 | P2 | ✅ 已完成 | PAX 数据流方法论 | 过滤扫 60µs → 22µs (2.78x) |
 | **SIMD 向量化过滤** | v2.6 | P2 | ✅ 已完成 | SSE2 std::arch | 过滤扫 28µs → 22µs (再快 22%) |
 | **PAX mmap 直读** | v2.6 | P2 | ✅ 已完成 | memmap2 | 大文件零拷贝加载 |
 | **FFX 向量化执行引擎** | v2.5 | P3 | 📋 远期规划 | SIGMOD 2026 (Polytechnique Montréal) | Join 密集查询优化 + LLM 语义算子 |
-| **GPU 加速 (FlashANNS)** | v3.0 | P4 | 📋 远期规划 | SIGMOD 2026 | 十亿级向量搜索 |
+| **GPU 加速 (FlashANNS)** | v3.0 | P4 | ✅ 已完成 | SIGMOD 2026 | GpuExecutor + BM25 批量评分 + 扫描过滤 + 批量插入 |
 
 ### 生态集成计划
 
