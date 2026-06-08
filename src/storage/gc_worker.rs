@@ -11,7 +11,7 @@
 ///
 /// Thread safety: shares RegionManagers via Arc, no mutable state of its own.
 use crate::storage::region::RegionManager;
-use crate::storage::storage_strategy::{global_config, StorageProfile};
+use crate::storage::storage_strategy::global_config;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -133,8 +133,9 @@ impl NoopGcWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::region::{RegionManager, RegionMeta, RegionState, StripeStats};
+    use crate::storage::region::{RegionManager, RegionState, StripeStats};
     use crate::storage::storage_strategy::ResolvedConfig;
+    use crate::storage::storage_strategy::StorageProfile;
     use std::collections::HashSet;
     use std::sync::atomic::AtomicU32;
 
@@ -343,7 +344,7 @@ mod tests {
         // Region 0: write 5 records, seal, mark 4 dead (80%)
         for _ in 0..5 { mgr.record_write(100); }
         mgr.seal_and_rotate();
-        let meta0 = mgr.get_region(0).unwrap();
+        let _meta0 = mgr.get_region(0).unwrap();
         mgr.complete_seal(0, vec![StripeStats {
             stripe_id: 0, record_count: 5,
             field_min: HashMap::new(), field_max: HashMap::new(), field_null_count: HashMap::new(),

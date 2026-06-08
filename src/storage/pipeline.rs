@@ -34,7 +34,7 @@
 /// ```
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::HashMap;
 
 /// Pipeline 步骤定义
@@ -292,6 +292,7 @@ impl PipelineExecutor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn test_pipeline_step_deserialize() {

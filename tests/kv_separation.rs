@@ -14,7 +14,7 @@ use pks_db::storage::bitcask::PksEngine;
 
 /// 生成指定大小的 value
 fn make_value(size: usize, seed: u8) -> Vec<u8> {
-    (0..size).map(|i| (seed.wrapping_add(i as u8))).collect()
+    (0..size).map(|i| seed.wrapping_add(i as u8)).collect()
 }
 
 #[test]

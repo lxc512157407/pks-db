@@ -11,7 +11,7 @@ use crate::storage::pks_backend::{
 };
 use parking_lot::RwLock as PLRwLock;
 use serde_json::Value;
-use smallvec::{smallvec, SmallVec};
+use smallvec::SmallVec;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
@@ -998,7 +998,7 @@ fn raw_field_matches_json(
     bytes: &[u8],
     field: &str,
     filter_bc: &BincodeValue,
-    op: &FilterOp,
+    _op: &FilterOp,
 ) -> bool {
     if let Some(field_val) = extract_field_from_json(bytes, field) {
         let filter_val = bincode_to_value(filter_bc.clone());
@@ -1117,6 +1117,7 @@ pub struct BitcaskBackend {
     engine: PksEngine,
     transactions: RwLock<HashMap<String, Transaction>>,
     /// Per-table Field Index for indexed fields (in-memory)
+    #[allow(dead_code)]
     indexes: RwLock<HashMap<String, FieldIndex>>,
     /// L2: 热点缓存 — 双层结构消除 String 分配，parking_lot 消除 syscall
     record_cache: PLRwLock<HashMap<String, HashMap<i64, Arc<Row>>>>,
@@ -1213,6 +1214,7 @@ impl BitcaskBackend {
     }
 
     /// Update field index for a single record
+    #[allow(dead_code)]
     fn update_index(&self, table: &str, key: i64, values: &HashMap<String, Value>) {
         // Check which fields are indexed
         let indexed_fields: Vec<String> = if let Some(entity) = entity::get_entity(table) {
@@ -1254,6 +1256,7 @@ impl BitcaskBackend {
     }
 
     /// Batch update field index for multiple records (single lock acquisition)
+    #[allow(dead_code)]
     fn update_index_batch(&self, table: &str, rows: &[(i64, HashMap<String, Value>)]) {
         let indexed_fields: Vec<String> = if let Some(entity) = entity::get_entity(table) {
             entity
@@ -1297,6 +1300,7 @@ impl BitcaskBackend {
 
     /// Use field index to look up matching keys for equality filters.
     /// Returns None if no indexed field can be used.
+    #[allow(dead_code)]
     fn index_lookup(&self, table: &str, filters: &HashMap<String, Value>) -> Option<Vec<i64>> {
         let indexes = self.indexes.read().ok()?;
         let idx = indexes.get(table)?;
@@ -1894,7 +1898,7 @@ impl StorageBackend for BitcaskBackend {
             // 预计算非索引过滤条件（用于原始字节过滤）
             let remaining_filters: Vec<(String, BincodeValue, FilterOp)> = single_filters
                 .iter()
-                .filter(|(field, val)| {
+                .filter(|(field, _val)| {
                     // 跳过已走索引的字段
                     if let Some(entity) = entity::get_entity(table) {
                         !entity.fields.iter().any(|f| f.indexed && f.name == **field)

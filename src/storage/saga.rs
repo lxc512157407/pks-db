@@ -46,7 +46,7 @@
 /// ```
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::HashMap;
 
 /// Saga 步骤定义
@@ -128,7 +128,7 @@ impl SagaExecutor {
         compensation_results: Vec<SagaStepResult>,
     ) -> SagaResult {
         let completed = step_results.iter().filter(|r| r.success).count();
-        let mut all_results = step_results;
+        let all_results = step_results;
 
         // 如果有补偿操作，标记 compensated
         let compensated = !compensation_results.is_empty();
@@ -151,6 +151,7 @@ impl SagaExecutor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn test_saga_step_deserialize() {

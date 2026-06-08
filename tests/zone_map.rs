@@ -1,7 +1,7 @@
 /// 字段级 Zone Map 测试
 ///
 /// 覆盖 field zone map 的构建、查询剪枝能力
-use pks_db::storage::bitcask::format::{encode_insert_payload, Record};
+use pks_db::storage::bitcask::format::encode_insert_payload;
 use pks_db::storage::bitcask::journal::SyncPolicy;
 use pks_db::storage::bitcask::region::RegionManager;
 

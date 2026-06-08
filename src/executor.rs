@@ -12,18 +12,56 @@ use crate::protocol::{
     DsqpOperation, DsqpRequest, DsqpResponse, SortDirection,
 };
 use crate::storage::agent_memory;
-use crate::storage::bm25::{reciprocal_rank_fusion, HybridSearcher, RrfParams, TextPostingIndex};
+use crate::storage::bm25::{reciprocal_rank_fusion, RrfParams, TextPostingIndex};
+use crate::storage::graph_stream::{self as gs, GraphStreamIndex};
+use crate::storage::alt_index::{AltIndexConfig, AltIndexManager};
+use crate::storage::camal_tuner::{CamalTuner, CostWeights, WorkloadProfile};
+use crate::storage::kg_reasoner::{KgManager, Triple, TriplePattern, InferenceRule};
+use crate::storage::columnar_store::{Aggregation, ColumnarManager, ColumnarSchema, ColumnDef, ColumnType, ColumnValue};
 use crate::storage::observer::{self as obs, dispatch_event, pull_events, register_observer};
 use crate::storage::pipeline::{
     self as pipe, ErrorPolicy, PipelineExecutor, PipelineStatus, PipelineStepResult,
 };
 use crate::storage::pks_backend::{self, StorageBackend};
 use crate::storage::saga::{SagaExecutor, SagaStepResult};
-use crate::storage::ttl;
+use crate::storage::text_dedup::{self as dedup, OphConfig, TextDedupIndex};
 use crate::storage::vector::VectorStore;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+// 列存辅助函数
+fn column_value_to_json(v: &ColumnValue) -> Value {
+    match v {
+        ColumnValue::Int64(n) => json!(n),
+        ColumnValue::Float64(f) => json!(f),
+        ColumnValue::String(s) => json!(s),
+        ColumnValue::Bool(b) => json!(b),
+        ColumnValue::Null => Value::Null,
+    }
+}
+
+fn json_to_column_value(v: &Value) -> ColumnValue {
+    if v.is_i64() { ColumnValue::Int64(v.as_i64().unwrap()) }
+    else if v.is_f64() { ColumnValue::Float64(v.as_f64().unwrap()) }
+    else if v.is_boolean() { ColumnValue::Bool(v.as_bool().unwrap()) }
+    else if v.is_string() { ColumnValue::String(v.as_str().unwrap().to_string()) }
+    else if v.is_null() { ColumnValue::Null }
+    else { ColumnValue::String(v.to_string()) }
+}
+
+fn compare_column_values(a: &ColumnValue, b: &ColumnValue) -> std::cmp::Ordering {
+    match (a, b) {
+        (ColumnValue::Int64(x), ColumnValue::Int64(y)) => x.cmp(y),
+        (ColumnValue::Float64(x), ColumnValue::Float64(y)) => x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal),
+        (ColumnValue::String(x), ColumnValue::String(y)) => x.cmp(y),
+        _ => std::cmp::Ordering::Equal,
+    }
+}
+
+fn column_values_equal(a: &ColumnValue, b: &ColumnValue) -> bool {
+    compare_column_values(a, b) == std::cmp::Ordering::Equal
+}
 use std::sync::Arc;
 use std::sync::RwLock;
 use std::time::Duration;
@@ -38,6 +76,30 @@ static VECTOR_STORES: once_cell::sync::Lazy<RwLock<HashMap<String, VectorStore>>
 /// 全局 BM25 全文索引管理器：每个表一个 TextPostingIndex
 static TEXT_INDEXES: once_cell::sync::Lazy<RwLock<HashMap<String, TextPostingIndex>>> =
     once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
+
+/// 全局文本去重索引管理器：每个表一个 TextDedupIndex
+static DEDUP_INDEXES: once_cell::sync::Lazy<RwLock<HashMap<String, TextDedupIndex>>> =
+    once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
+
+/// 全局图流摘要索引管理器：每个表一个 GraphStreamIndex
+static GRAPH_INDEXES: once_cell::sync::Lazy<RwLock<HashMap<String, GraphStreamIndex>>> =
+    once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
+
+/// 全局 ALT-Index 管理器：每个表一个 AltIndex
+static ALT_INDEXES: once_cell::sync::Lazy<RwLock<AltIndexManager>> =
+    once_cell::sync::Lazy::new(|| RwLock::new(AltIndexManager::new()));
+
+/// 全局 CAMAL 调优器：每个表一个 CamalTuner
+static CAMAL_TUNERS: once_cell::sync::Lazy<RwLock<HashMap<String, CamalTuner>>> =
+    once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
+
+/// 全局知识图谱管理器：每个表一个 KnowledgeGraph
+static KG_GRAPHS: once_cell::sync::Lazy<RwLock<KgManager>> =
+    once_cell::sync::Lazy::new(|| RwLock::new(KgManager::new()));
+
+/// 全局列存管理器
+static COLUMNAR_TABLES: once_cell::sync::Lazy<RwLock<ColumnarManager>> =
+    once_cell::sync::Lazy::new(|| RwLock::new(ColumnarManager::new()));
 
 /// DSQP 执行器 - 通过 Arc<dyn StorageBackend> 共享存储，无需生命周期
 pub struct DsqpExecutor {
@@ -320,6 +382,23 @@ impl DsqpExecutor {
             error_policy: None,
             on_error: Vec::new(),
             pipeline_steps: Vec::new(),
+            dedup_threshold: None,
+            src: None,
+            dst: None,
+            weight: None,
+            node: None,
+            key: None,
+            value: None,
+            tune_rounds: None,
+            subject: None,
+            predicate: None,
+            object: None,
+            predicates: None,
+            max_depth: None,
+            column: None,
+            agg_type: None,
+            filter_op: None,
+            filter_value: None,
         };
 
         let mut response = self.execute_select_joined(&join_req, join_tables)?;
@@ -848,10 +927,13 @@ impl DsqpExecutor {
             }
         }
 
-        // 事务操作不需要检查表
+        // 事务操作和列存操作不需要检查实体表
         if !matches!(
             req.operation,
             DsqpOperation::Begin | DsqpOperation::Commit | DsqpOperation::Rollback
+                | DsqpOperation::ColumnarCreate | DsqpOperation::ColumnarInsert
+                | DsqpOperation::ColumnarScan | DsqpOperation::ColumnarAggregate
+                | DsqpOperation::ColumnarFilter
         ) {
             if ENTITY_GRAPH.get(&req.table).is_none() {
                 return Err(PksError::TableNotFound(req.table.clone()));
@@ -877,6 +959,28 @@ impl DsqpExecutor {
             DsqpOperation::Begin => self.execute_begin(req)?,
             DsqpOperation::Commit => self.execute_commit(req)?,
             DsqpOperation::Rollback => self.execute_rollback(req)?,
+            DsqpOperation::DedupCheck => self.execute_dedup_check(req)?,
+            DsqpOperation::DedupFind => self.execute_dedup_find(req)?,
+            DsqpOperation::GraphAddEdge => self.execute_graph_add_edge(req)?,
+            DsqpOperation::GraphQueryEdge => self.execute_graph_query_edge(req)?,
+            DsqpOperation::GraphQueryDegree => self.execute_graph_query_degree(req)?,
+            DsqpOperation::GraphTopNodes => self.execute_graph_top_nodes(req)?,
+            DsqpOperation::AltIndexBuild => self.execute_alt_index_build(req)?,
+            DsqpOperation::AltIndexLookup => self.execute_alt_index_lookup(req)?,
+            DsqpOperation::AltIndexStats => self.execute_alt_index_stats(req)?,
+            DsqpOperation::CamalTune => self.execute_camal_tune(req)?,
+            DsqpOperation::CamalStatus => self.execute_camal_status(req)?,
+            DsqpOperation::KgAddTriple => self.execute_kg_add_triple(req)?,
+            DsqpOperation::KgQuery => self.execute_kg_query(req)?,
+            DsqpOperation::KgPathQuery => self.execute_kg_path_query(req)?,
+            DsqpOperation::KgTransitiveClosure => self.execute_kg_transitive_closure(req)?,
+            DsqpOperation::KgForwardReason => self.execute_kg_forward_reason(req)?,
+            DsqpOperation::KgStats => self.execute_kg_stats(req)?,
+            DsqpOperation::ColumnarCreate => self.execute_columnar_create(req)?,
+            DsqpOperation::ColumnarInsert => self.execute_columnar_insert(req)?,
+            DsqpOperation::ColumnarScan => self.execute_columnar_scan(req)?,
+            DsqpOperation::ColumnarAggregate => self.execute_columnar_aggregate(req)?,
+            DsqpOperation::ColumnarFilter => self.execute_columnar_filter(req)?,
             op => DsqpResponse {
                 data: vec![],
                 total: None,
@@ -996,6 +1100,877 @@ impl DsqpExecutor {
             ])],
             total: Some(1),
             operation: "rollback".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    // ========================================================================
+    // v1.2: OPH 文本去重
+    // ========================================================================
+
+    /// 去重检查：插入文本并检测是否近似重复
+    fn execute_dedup_check(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let text = req.query_text.as_deref()
+            .or_else(|| req.data.get("content").and_then(|v| v.as_str()))
+            .or_else(|| req.data.get("text").and_then(|v| v.as_str()))
+            .ok_or_else(|| PksError::ValidationError("dedup_check 需要 query_text 或 data.content".into()))?;
+
+        let threshold = req.dedup_threshold.unwrap_or(0.8);
+        let config = OphConfig { threshold, ..OphConfig::default() };
+
+        let mut indexes = DEDUP_INDEXES.write().unwrap();
+        let index = indexes.entry(req.table.clone()).or_insert_with(|| TextDedupIndex::new(config));
+        let (doc_id, is_duplicate, duplicate_of) = index.insert(text);
+
+        let result = dedup::build_dedup_check_response(&req.table, doc_id, is_duplicate, duplicate_of);
+        let map: HashMap<String, Value> = serde_json::from_value(result)
+            .unwrap_or_else(|_| HashMap::new());
+
+        Ok(DsqpResponse {
+            data: vec![map],
+            total: Some(1),
+            operation: "dedup_check".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    /// 去重查找：查找与给定文本近似的文档
+    fn execute_dedup_find(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let text = req.query_text.as_deref()
+            .or_else(|| req.data.get("content").and_then(|v| v.as_str()))
+            .ok_or_else(|| PksError::ValidationError("dedup_find 需要 query_text 或 data.content".into()))?;
+
+        let threshold = req.dedup_threshold.unwrap_or(0.7);
+        let top_k = req.top_k.unwrap_or(10);
+
+        let indexes = DEDUP_INDEXES.read().unwrap();
+        if let Some(index) = indexes.get(&req.table) {
+            let results = index.find_near_duplicates(text, threshold, top_k);
+            let result = dedup::build_dedup_find_response(&req.table, &results);
+            let map: HashMap<String, Value> = serde_json::from_value(result)
+                .unwrap_or_else(|_| HashMap::new());
+            Ok(DsqpResponse {
+                data: vec![map],
+                total: Some(1),
+                operation: "dedup_find".into(),
+                table: req.table.clone(),
+                error: None,
+                error_code: None,
+            })
+        } else {
+            Ok(DsqpResponse {
+                data: vec![HashMap::from([("count".into(), json!(0))])],
+                total: Some(0),
+                operation: "dedup_find".into(),
+                table: req.table.clone(),
+                error: None,
+                error_code: None,
+            })
+        }
+    }
+
+    // ========================================================================
+    // v1.2: Graph Stream 摘要
+    // ========================================================================
+
+    /// 添加图流边
+    fn execute_graph_add_edge(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let src = req.src.as_deref()
+            .or_else(|| req.data.get("src").and_then(|v| v.as_str()))
+            .ok_or_else(|| PksError::ValidationError("graph_add_edge 需要 src 字段".into()))?;
+        let dst = req.dst.as_deref()
+            .or_else(|| req.data.get("dst").and_then(|v| v.as_str()))
+            .ok_or_else(|| PksError::ValidationError("graph_add_edge 需要 dst 字段".into()))?;
+        let weight = req.weight
+            .or_else(|| req.data.get("weight").and_then(|v| v.as_u64()))
+            .unwrap_or(1);
+
+        let mut indexes = GRAPH_INDEXES.write().unwrap();
+        let index = indexes.entry(req.table.clone()).or_insert_with(GraphStreamIndex::with_default);
+        index.add_edge(src, dst, weight);
+
+        let result = gs::build_add_edge_response(&req.table, src, dst, weight);
+        let map: HashMap<String, Value> = serde_json::from_value(result)
+            .unwrap_or_else(|_| HashMap::new());
+
+        Ok(DsqpResponse {
+            data: vec![map],
+            total: Some(1),
+            operation: "graph_add_edge".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    /// 查询图流边
+    fn execute_graph_query_edge(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let src = req.src.as_deref()
+            .or_else(|| req.data.get("src").and_then(|v| v.as_str()))
+            .ok_or_else(|| PksError::ValidationError("graph_query_edge 需要 src".into()))?;
+        let dst = req.dst.as_deref()
+            .or_else(|| req.data.get("dst").and_then(|v| v.as_str()))
+            .ok_or_else(|| PksError::ValidationError("graph_query_edge 需要 dst".into()))?;
+
+        let indexes = GRAPH_INDEXES.read().unwrap();
+        if let Some(index) = indexes.get(&req.table) {
+            let result = index.query_edge(src, dst);
+            let resp = gs::build_edge_query_response(&req.table, &result);
+            let map: HashMap<String, Value> = serde_json::from_value(resp)
+                .unwrap_or_else(|_| HashMap::new());
+            Ok(DsqpResponse {
+                data: vec![map],
+                total: Some(1),
+                operation: "graph_query_edge".into(),
+                table: req.table.clone(),
+                error: None,
+                error_code: None,
+            })
+        } else {
+            Ok(DsqpResponse {
+                data: vec![],
+                total: Some(0),
+                operation: "graph_query_edge".into(),
+                table: req.table.clone(),
+                error: Some("图流索引不存在".into()),
+                error_code: None,
+            })
+        }
+    }
+
+    /// 查询节点度数
+    fn execute_graph_query_degree(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let node = req.node.as_deref()
+            .or_else(|| req.data.get("node").and_then(|v| v.as_str()))
+            .ok_or_else(|| PksError::ValidationError("graph_query_degree 需要 node".into()))?;
+
+        let indexes = GRAPH_INDEXES.read().unwrap();
+        if let Some(index) = indexes.get(&req.table) {
+            let result = index.query_degree(node);
+            let resp = gs::build_degree_query_response(&req.table, &result);
+            let map: HashMap<String, Value> = serde_json::from_value(resp)
+                .unwrap_or_else(|_| HashMap::new());
+            Ok(DsqpResponse {
+                data: vec![map],
+                total: Some(1),
+                operation: "graph_query_degree".into(),
+                table: req.table.clone(),
+                error: None,
+                error_code: None,
+            })
+        } else {
+            Ok(DsqpResponse {
+                data: vec![],
+                total: Some(0),
+                operation: "graph_query_degree".into(),
+                table: req.table.clone(),
+                error: Some("图流索引不存在".into()),
+                error_code: None,
+            })
+        }
+    }
+
+    /// 获取 Top-K 节点
+    fn execute_graph_top_nodes(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let top_k = req.top_k.unwrap_or(10);
+
+        let indexes = GRAPH_INDEXES.read().unwrap();
+        if let Some(index) = indexes.get(&req.table) {
+            let results = index.top_nodes(top_k);
+            let maps: Vec<HashMap<String, Value>> = results.iter().map(|r| {
+                let resp = gs::build_degree_query_response(&req.table, r);
+                serde_json::from_value(resp).unwrap_or_default()
+            }).collect();
+            let total = maps.len() as u64;
+            Ok(DsqpResponse {
+                data: maps,
+                total: Some(total),
+                operation: "graph_top_nodes".into(),
+                table: req.table.clone(),
+                error: None,
+                error_code: None,
+            })
+        } else {
+            Ok(DsqpResponse {
+                data: vec![],
+                total: Some(0),
+                operation: "graph_top_nodes".into(),
+                table: req.table.clone(),
+                error: Some("图流索引不存在".into()),
+                error_code: None,
+            })
+        }
+    }
+
+    // ========================================================================
+    // ALT-Index 操作 (v1.3)
+    // ========================================================================
+
+    /// 构建 ALT-Index：将 data 中的键值对批量插入索引
+    fn execute_alt_index_build(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let max_error = req.data.get("max_error")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(8) as usize;
+
+        let config = AltIndexConfig {
+            max_error,
+            use_art_fallback: true,
+        };
+
+        let mut indexes = ALT_INDEXES.write().unwrap();
+        let idx = indexes.get_or_create(&req.table, config);
+
+        // 从 data 中提取键值对
+        if let Some(entries) = req.data.get("entries").and_then(|v| v.as_array()) {
+            for entry in entries {
+                if let Some(map) = entry.as_object() {
+                    if let (Some(k), Some(v)) = (map.get("key").and_then(|v| v.as_i64()),
+                                                   map.get("value").and_then(|v| v.as_u64())) {
+                        idx.insert(k, v as usize);
+                    }
+                }
+            }
+        }
+
+        // 也支持单个 key/value
+        if let (Some(k), Some(v)) = (req.key, req.value) {
+            idx.insert(k, v);
+        }
+
+        idx.build();
+
+        let stats = idx.stats();
+        Ok(DsqpResponse {
+            data: vec![HashMap::from([
+                ("segments".into(), json!(stats.num_segments)),
+                ("keys".into(), json!(stats.num_keys)),
+            ])],
+            total: Some(1),
+            operation: "alt_index_build".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    /// ALT-Index 查询
+    fn execute_alt_index_lookup(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let key = req.key.ok_or_else(|| {
+            PksError::ValidationError("key 字段不能为空".into())
+        })?;
+
+        let mut indexes = ALT_INDEXES.write().unwrap();
+        if let Some(idx) = indexes.get_mut(&req.table) {
+            match idx.lookup(key) {
+                Some(value) => Ok(DsqpResponse {
+                    data: vec![HashMap::from([
+                        ("key".into(), json!(key)),
+                        ("value".into(), json!(value)),
+                    ])],
+                    total: Some(1),
+                    operation: "alt_index_lookup".into(),
+                    table: req.table.clone(),
+                    error: None,
+                    error_code: None,
+                }),
+                None => Ok(DsqpResponse {
+                    data: vec![],
+                    total: Some(0),
+                    operation: "alt_index_lookup".into(),
+                    table: req.table.clone(),
+                    error: Some(format!("键 {} 未找到", key)),
+                    error_code: None,
+                }),
+            }
+        } else {
+            Ok(DsqpResponse {
+                data: vec![],
+                total: Some(0),
+                operation: "alt_index_lookup".into(),
+                table: req.table.clone(),
+                error: Some("ALT-Index 不存在".into()),
+                error_code: None,
+            })
+        }
+    }
+
+    /// ALT-Index 统计信息
+    fn execute_alt_index_stats(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let indexes = ALT_INDEXES.read().unwrap();
+        if let Some(idx) = indexes.get(&req.table) {
+            let stats = idx.stats();
+            Ok(DsqpResponse {
+                data: vec![HashMap::from([
+                    ("num_segments".into(), json!(stats.num_segments)),
+                    ("num_keys".into(), json!(stats.num_keys)),
+                    ("learned_hits".into(), json!(stats.learned_hits)),
+                    ("art_hits".into(), json!(stats.art_hits)),
+                    ("learned_ratio".into(), json!(format!("{:.2}%", stats.learned_ratio * 100.0))),
+                ])],
+                total: Some(1),
+                operation: "alt_index_stats".into(),
+                table: req.table.clone(),
+                error: None,
+                error_code: None,
+            })
+        } else {
+            Ok(DsqpResponse {
+                data: vec![],
+                total: Some(0),
+                operation: "alt_index_stats".into(),
+                table: req.table.clone(),
+                error: Some("ALT-Index 不存在".into()),
+                error_code: None,
+            })
+        }
+    }
+
+    // ========================================================================
+    // CAMAL 自动调优操作 (v1.3)
+    // ========================================================================
+
+    /// 执行 CAMAL 自动调优
+    fn execute_camal_tune(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let rounds = req.tune_rounds.unwrap_or(3);
+
+        // 从请求中提取工作负载参数，或使用默认值
+        let wl = WorkloadProfile {
+            write_ratio: req.data.get("write_ratio")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.5),
+            read_ratio: req.data.get("read_ratio")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.4),
+            range_ratio: req.data.get("range_ratio")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.1),
+            data_size: req.data.get("data_size")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(1024 * 1024 * 1024),
+            key_size: req.data.get("key_size")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(16) as u32,
+            value_size: req.data.get("value_size")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(256) as u32,
+        };
+
+        let weights = CostWeights {
+            write_weight: req.data.get("write_weight")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(1.0),
+            read_weight: req.data.get("read_weight")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(1.0),
+            space_weight: req.data.get("space_weight")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.3),
+        };
+
+        let mut tuners = CAMAL_TUNERS.write().unwrap();
+        let tuner = tuners.entry(req.table.clone())
+            .or_insert_with(|| CamalTuner::new(wl, weights));
+
+        let result = tuner.auto_tune(rounds);
+        let best = tuner.best_params();
+        let summary = tuner.summary();
+
+        Ok(DsqpResponse {
+            data: vec![HashMap::from([
+                ("size_ratio".into(), json!(best.size_ratio)),
+                ("compaction_style".into(), json!(best.compaction_style.to_string())),
+                ("memtable_size_mb".into(), json!(best.memtable_size / (1024 * 1024))),
+                ("block_size_kb".into(), json!(best.block_size / 1024)),
+                ("bloom_bits_per_key".into(), json!(best.bloom_bits_per_key)),
+                ("improvement_pct".into(), json!(format!("{:.1}%", result.improvement_pct))),
+                ("configs_explored".into(), json!(summary.configs_explored)),
+                ("rounds".into(), json!(summary.rounds)),
+            ])],
+            total: Some(1),
+            operation: "camal_tune".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    /// 获取 CAMAL 调优状态
+    fn execute_camal_status(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let tuners = CAMAL_TUNERS.read().unwrap();
+        if let Some(tuner) = tuners.get(&req.table) {
+            let summary = tuner.summary();
+            Ok(DsqpResponse {
+                data: vec![HashMap::from([
+                    ("rounds".into(), json!(summary.rounds)),
+                    ("configs_explored".into(), json!(summary.configs_explored)),
+                    ("best_cost".into(), json!(format!("{:.4}", summary.best_cost))),
+                    ("best_size_ratio".into(), json!(summary.best_params.size_ratio)),
+                    ("best_compaction".into(), json!(summary.best_params.compaction_style.to_string())),
+                    ("best_memtable_mb".into(), json!(summary.best_params.memtable_size / (1024 * 1024))),
+                ])],
+                total: Some(1),
+                operation: "camal_status".into(),
+                table: req.table.clone(),
+                error: None,
+                error_code: None,
+            })
+        } else {
+            Ok(DsqpResponse {
+                data: vec![],
+                total: Some(0),
+                operation: "camal_status".into(),
+                table: req.table.clone(),
+                error: Some("CAMAL 调优器不存在，请先执行 camal_tune".into()),
+                error_code: None,
+            })
+        }
+    }
+
+    // ========================================================================
+    // 知识图谱推理引擎操作 (v1.4 — Atom)
+    // ========================================================================
+
+    /// 添加三元组到知识图谱
+    fn execute_kg_add_triple(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let subject = req.subject.as_deref().ok_or_else(|| {
+            PksError::ValidationError("subject 字段不能为空".into())
+        })?;
+        let predicate = req.predicate.as_deref().ok_or_else(|| {
+            PksError::ValidationError("predicate 字段不能为空".into())
+        })?;
+        let object = req.object.as_deref().ok_or_else(|| {
+            PksError::ValidationError("object 字段不能为空".into())
+        })?;
+
+        let mut graphs = KG_GRAPHS.write().unwrap();
+        let graph = graphs.get_or_create(&req.table);
+
+        // 也支持从 data.entries 批量添加
+        let mut added = 0;
+        if let Some(entries) = req.data.get("entries").and_then(|v| v.as_array()) {
+            for entry in entries {
+                if let Some(map) = entry.as_object() {
+                    let s = map.get("subject").and_then(|v| v.as_str()).unwrap_or(subject);
+                    let p = map.get("predicate").and_then(|v| v.as_str()).unwrap_or(predicate);
+                    let o = map.get("object").and_then(|v| v.as_str()).unwrap_or(object);
+                    if graph.add_triple(Triple::new(s, p, o)) {
+                        added += 1;
+                    }
+                }
+            }
+        }
+
+        // 添加单个三元组
+        if graph.add_triple(Triple::new(subject, predicate, object)) {
+            added += 1;
+        }
+
+        Ok(DsqpResponse {
+            data: vec![HashMap::from([
+                ("added".into(), json!(added)),
+            ])],
+            total: Some(added as u64),
+            operation: "kg_add_triple".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    /// 查询知识图谱三元组
+    fn execute_kg_query(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let pattern = TriplePattern {
+            subject: req.subject.clone(),
+            predicate: req.predicate.clone(),
+            object: req.object.clone(),
+        };
+
+        let mut graphs = KG_GRAPHS.write().unwrap();
+        if let Some(graph) = graphs.get_mut(&req.table) {
+            let triples = graph.query(&pattern);
+            let count = triples.len();
+            let data: Vec<HashMap<String, Value>> = triples.iter().map(|t| {
+                HashMap::from([
+                    ("subject".into(), json!(t.subject)),
+                    ("predicate".into(), json!(t.predicate)),
+                    ("object".into(), json!(t.object)),
+                ])
+            }).collect();
+
+            Ok(DsqpResponse {
+                data,
+                total: Some(count as u64),
+                operation: "kg_query".into(),
+                table: req.table.clone(),
+                error: None,
+                error_code: None,
+            })
+        } else {
+            Ok(DsqpResponse {
+                data: vec![],
+                total: Some(0),
+                operation: "kg_query".into(),
+                table: req.table.clone(),
+                error: Some("知识图谱不存在".into()),
+                error_code: None,
+            })
+        }
+    }
+
+    /// 路径推理查询
+    fn execute_kg_path_query(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let subject = req.subject.as_deref().ok_or_else(|| {
+            PksError::ValidationError("subject 字段不能为空".into())
+        })?;
+        let predicates_str = req.predicates.as_deref().ok_or_else(|| {
+            PksError::ValidationError("predicates 字段不能为空（逗号分隔谓词链）".into())
+        })?;
+        let predicates: Vec<String> = predicates_str.split(',').map(|s| s.trim().to_string()).collect();
+
+        let mut graphs = KG_GRAPHS.write().unwrap();
+        if let Some(graph) = graphs.get_mut(&req.table) {
+            let targets = graph.path_query(subject, &predicates);
+
+            Ok(DsqpResponse {
+                data: vec![HashMap::from([
+                    ("subject".into(), json!(subject)),
+                    ("path".into(), json!(predicates.join("→"))),
+                    ("targets".into(), json!(targets)),
+                    ("count".into(), json!(targets.len())),
+                ])],
+                total: Some(targets.len() as u64),
+                operation: "kg_path_query".into(),
+                table: req.table.clone(),
+                error: None,
+                error_code: None,
+            })
+        } else {
+            Ok(DsqpResponse {
+                data: vec![],
+                total: Some(0),
+                operation: "kg_path_query".into(),
+                table: req.table.clone(),
+                error: Some("知识图谱不存在".into()),
+                error_code: None,
+            })
+        }
+    }
+
+    /// 传递闭包推理
+    fn execute_kg_transitive_closure(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let subject = req.subject.as_deref().ok_or_else(|| {
+            PksError::ValidationError("subject 字段不能为空".into())
+        })?;
+        let predicate = req.predicate.as_deref().ok_or_else(|| {
+            PksError::ValidationError("predicate 字段不能为空".into())
+        })?;
+        let max_depth = req.max_depth.unwrap_or(10);
+
+        let mut graphs = KG_GRAPHS.write().unwrap();
+        if let Some(graph) = graphs.get_mut(&req.table) {
+            let closure = graph.transitive_closure(subject, predicate, max_depth);
+            let targets: Vec<String> = closure.into_iter().collect();
+
+            Ok(DsqpResponse {
+                data: vec![HashMap::from([
+                    ("subject".into(), json!(subject)),
+                    ("predicate".into(), json!(format!("{}*", predicate))),
+                    ("closure".into(), json!(targets)),
+                    ("count".into(), json!(targets.len())),
+                    ("max_depth".into(), json!(max_depth)),
+                ])],
+                total: Some(targets.len() as u64),
+                operation: "kg_transitive_closure".into(),
+                table: req.table.clone(),
+                error: None,
+                error_code: None,
+            })
+        } else {
+            Ok(DsqpResponse {
+                data: vec![],
+                total: Some(0),
+                operation: "kg_transitive_closure".into(),
+                table: req.table.clone(),
+                error: Some("知识图谱不存在".into()),
+                error_code: None,
+            })
+        }
+    }
+
+    /// 前向推理（应用所有规则推导新三元组）
+    fn execute_kg_forward_reason(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let mut graphs = KG_GRAPHS.write().unwrap();
+        if let Some(graph) = graphs.get_mut(&req.table) {
+            // 也支持从请求添加规则
+            if let Some(rules) = req.data.get("rules").and_then(|v| v.as_array()) {
+                for rule_val in rules {
+                    if let Ok(rule) = serde_json::from_value::<InferenceRule>(rule_val.clone()) {
+                        graph.add_rule(rule);
+                    }
+                }
+            }
+
+            let derived = graph.forward_reason();
+            let stats = graph.stats();
+
+            Ok(DsqpResponse {
+                data: vec![HashMap::from([
+                    ("derived_triples".into(), json!(derived)),
+                    ("total_triples".into(), json!(stats.num_triples)),
+                    ("num_rules".into(), json!(stats.num_rules)),
+                    ("num_derived".into(), json!(stats.num_derived)),
+                ])],
+                total: Some(derived as u64),
+                operation: "kg_forward_reason".into(),
+                table: req.table.clone(),
+                error: None,
+                error_code: None,
+            })
+        } else {
+            Ok(DsqpResponse {
+                data: vec![],
+                total: Some(0),
+                operation: "kg_forward_reason".into(),
+                table: req.table.clone(),
+                error: Some("知识图谱不存在".into()),
+                error_code: None,
+            })
+        }
+    }
+
+    /// 获取知识图谱统计信息
+    fn execute_kg_stats(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let graphs = KG_GRAPHS.read().unwrap();
+        if let Some(graph) = graphs.get(&req.table) {
+            let stats = graph.stats();
+            Ok(DsqpResponse {
+                data: vec![HashMap::from([
+                    ("num_triples".into(), json!(stats.num_triples)),
+                    ("num_entities".into(), json!(stats.num_entities)),
+                    ("num_predicates".into(), json!(stats.num_predicates)),
+                    ("num_rules".into(), json!(stats.num_rules)),
+                    ("num_derived".into(), json!(stats.num_derived)),
+                    ("queries_processed".into(), json!(stats.queries_processed)),
+                ])],
+                total: Some(1),
+                operation: "kg_stats".into(),
+                table: req.table.clone(),
+                error: None,
+                error_code: None,
+            })
+        } else {
+            Ok(DsqpResponse {
+                data: vec![],
+                total: Some(0),
+                operation: "kg_stats".into(),
+                table: req.table.clone(),
+                error: Some("知识图谱不存在".into()),
+                error_code: None,
+            })
+        }
+    }
+
+    // ========================================================================
+    // 列存引擎操作 (v2.0 — L3)
+    // ========================================================================
+
+    /// 创建列存表
+    fn execute_columnar_create(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let columns_data = req.data.get("columns").and_then(|v| v.as_array())
+            .ok_or_else(|| PksError::ValidationError("data.columns 不能为空".into()))?;
+
+        let mut columns = Vec::new();
+        for col_val in columns_data {
+            if let Some(map) = col_val.as_object() {
+                let name = map.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let col_type = match map.get("type").and_then(|v| v.as_str()).unwrap_or("string") {
+                    "int64" | "i64" => ColumnType::Int64,
+                    "float64" | "f64" => ColumnType::Float64,
+                    "bool" => ColumnType::Bool,
+                    _ => ColumnType::String,
+                };
+                let nullable = map.get("nullable").and_then(|v| v.as_bool()).unwrap_or(true);
+                columns.push(ColumnDef { name, col_type, nullable });
+            }
+        }
+
+        let schema = ColumnarSchema {
+            table_name: req.table.clone(),
+            columns,
+        };
+        let num_cols = schema.columns.len();
+
+        let mut tables = COLUMNAR_TABLES.write().unwrap();
+        tables.create_table(schema);
+
+        Ok(DsqpResponse {
+            data: vec![HashMap::from([
+                ("created".into(), json!(true)),
+                ("columns".into(), json!(num_cols)),
+            ])],
+            total: Some(1),
+            operation: "columnar_create".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    /// 列存插入数据
+    fn execute_columnar_insert(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let rows_data = req.data.get("rows").and_then(|v| v.as_array())
+            .ok_or_else(|| PksError::ValidationError("data.rows 不能为空".into()))?;
+
+        let mut tables = COLUMNAR_TABLES.write().unwrap();
+        let table = tables.get_table_mut(&req.table).ok_or_else(|| {
+            PksError::ValidationError(format!("列存表 {} 不存在", req.table))
+        })?;
+
+        for row_val in rows_data {
+            if let Some(map) = row_val.as_object() {
+                let mut row = HashMap::new();
+                for (k, v) in map {
+                    let cv = if v.is_i64() {
+                        ColumnValue::Int64(v.as_i64().unwrap())
+                    } else if v.is_f64() {
+                        ColumnValue::Float64(v.as_f64().unwrap())
+                    } else if v.is_boolean() {
+                        ColumnValue::Bool(v.as_bool().unwrap())
+                    } else if v.is_string() {
+                        ColumnValue::String(v.as_str().unwrap().to_string())
+                    } else if v.is_null() {
+                        ColumnValue::Null
+                    } else {
+                        ColumnValue::String(v.to_string())
+                    };
+                    row.insert(k.clone(), cv);
+                }
+                table.insert_row(row);
+            }
+        }
+
+        Ok(DsqpResponse {
+            data: vec![HashMap::from([
+                ("inserted".into(), json!(rows_data.len())),
+                ("total_rows".into(), json!(table.row_count())),
+            ])],
+            total: Some(rows_data.len() as u64),
+            operation: "columnar_insert".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    /// 列存扫描
+    fn execute_columnar_scan(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let col_name = req.column.as_deref().ok_or_else(|| {
+            PksError::ValidationError("column 字段不能为空".into())
+        })?;
+
+        let tables = COLUMNAR_TABLES.read().unwrap();
+        let table = tables.get_table(&req.table).ok_or_else(|| {
+            PksError::ValidationError(format!("列存表 {} 不存在", req.table))
+        })?;
+
+        let values = table.scan_column(col_name);
+        let top_k = req.top_k.unwrap_or(100) as usize;
+        let data: Vec<HashMap<String, Value>> = values.iter().take(top_k).map(|v| {
+            HashMap::from([("value".into(), column_value_to_json(v))])
+        }).collect();
+
+        Ok(DsqpResponse {
+            data,
+            total: Some(values.len() as u64),
+            operation: "columnar_scan".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    /// 列存聚合
+    fn execute_columnar_aggregate(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let col_name = req.column.as_deref().ok_or_else(|| {
+            PksError::ValidationError("column 字段不能为空".into())
+        })?;
+        let agg_type = req.agg_type.as_deref().ok_or_else(|| {
+            PksError::ValidationError("agg_type 字段不能为空 (count/sum/avg/min/max/count_distinct)".into())
+        })?;
+
+        let agg = match agg_type {
+            "count" => Aggregation::Count,
+            "count_non_null" => Aggregation::CountNonNull,
+            "sum" => Aggregation::Sum,
+            "avg" => Aggregation::Avg,
+            "min" => Aggregation::Min,
+            "max" => Aggregation::Max,
+            "count_distinct" => Aggregation::CountDistinct,
+            _ => return Err(PksError::ValidationError(format!("未知聚合类型: {}", agg_type))),
+        };
+
+        let tables = COLUMNAR_TABLES.read().unwrap();
+        let table = tables.get_table(&req.table).ok_or_else(|| {
+            PksError::ValidationError(format!("列存表 {} 不存在", req.table))
+        })?;
+
+        let result = table.aggregate(col_name, &agg);
+
+        Ok(DsqpResponse {
+            data: vec![HashMap::from([
+                ("column".into(), json!(col_name)),
+                ("aggregation".into(), json!(agg_type)),
+                ("value".into(), result.map(|v| column_value_to_json(&v)).unwrap_or(Value::Null)),
+            ])],
+            total: Some(1),
+            operation: "columnar_aggregate".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    /// 列存过滤扫描
+    fn execute_columnar_filter(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let col_name = req.column.as_deref().ok_or_else(|| {
+            PksError::ValidationError("column 字段不能为空".into())
+        })?;
+        let filter_op = req.filter_op.as_deref().ok_or_else(|| {
+            PksError::ValidationError("filter_op 不能为空 ($gt/$lt/$eq/$gte/$lte/$ne)".into())
+        })?;
+        let filter_val = req.filter_value.as_ref()
+            .ok_or_else(|| PksError::ValidationError("filter_value 不能为空".into()))?;
+
+        let target: ColumnValue = json_to_column_value(filter_val);
+
+        let tables = COLUMNAR_TABLES.read().unwrap();
+        let table = tables.get_table(&req.table).ok_or_else(|| {
+            PksError::ValidationError(format!("列存表 {} 不存在", req.table))
+        })?;
+
+        let matched = match filter_op {
+            "$gt" => table.filter_scan(col_name, |v| compare_column_values(v, &target) == std::cmp::Ordering::Greater),
+            "$lt" => table.filter_scan(col_name, |v| compare_column_values(v, &target) == std::cmp::Ordering::Less),
+            "$eq" => table.filter_scan(col_name, |v| column_values_equal(v, &target)),
+            "$gte" => table.filter_scan(col_name, |v| compare_column_values(v, &target) != std::cmp::Ordering::Less),
+            "$lte" => table.filter_scan(col_name, |v| compare_column_values(v, &target) != std::cmp::Ordering::Greater),
+            "$ne" => table.filter_scan(col_name, |v| !column_values_equal(v, &target)),
+            _ => return Err(PksError::ValidationError(format!("未知过滤运算符: {}", filter_op))),
+        };
+
+        Ok(DsqpResponse {
+            data: vec![HashMap::from([
+                ("column".into(), json!(col_name)),
+                ("filter_op".into(), json!(filter_op)),
+                ("matched_count".into(), json!(matched.len())),
+                ("matched_rows".into(), json!(matched)),
+            ])],
+            total: Some(matched.len() as u64),
+            operation: "columnar_filter".into(),
             table: req.table.clone(),
             error: None,
             error_code: None,
@@ -1426,7 +2401,7 @@ impl DsqpExecutor {
         };
 
         let results = store.search(query, k);
-        let mut data: Vec<HashMap<String, Value>> = results
+        let data: Vec<HashMap<String, Value>> = results
             .into_iter()
             .filter(|r| threshold.map_or(true, |t| r.score <= t))
             .map(|r| {
@@ -4372,7 +5347,7 @@ mod tests {
 
     #[test]
     fn test_execute_async_with_filter() {
-        let db = {
+        let _db = {
             let _guard = TEST_LOCK.lock();
             crate::entity::clear_entities();
             let db = crate::PksDb::open_memory().unwrap();

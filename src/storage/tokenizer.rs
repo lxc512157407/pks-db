@@ -43,6 +43,7 @@ fn is_separator(c: char) -> bool {
 }
 
 /// 判断字符是否为拉丁字母或数字
+#[allow(dead_code)]
 #[inline]
 fn is_latin_or_digit(c: char) -> bool {
     c.is_alphanumeric() && !is_cjk(c)
@@ -520,7 +521,7 @@ mod tests {
 
     #[test]
     fn test_adaptive_tokenizer_new() {
-        let tokenizer = AdaptiveTokenizer::new();
+        let _tokenizer = AdaptiveTokenizer::new();
         // 新建的 tokenizer 应该可以分词
         let mut tok = AdaptiveTokenizer::new();
         let tokens = tok.tokenize("hello");

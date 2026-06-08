@@ -101,12 +101,7 @@ async fn test_full_crud_lifecycle() {
     let insert_req = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".into(),
-        data: HashMap::from([
-            ("name".into(), json!("Alice")),
-            ("age".into(), json!(30)),
-            ("email".into(), json!("alice@example.com")),
-            ("status".into(), json!("active")),
-        ]),
+        data: json!({"name": "Alice", "age": 30, "email": "alice@example.com", "status": "active"}),
         ..Default::default()
     };
     let res = db.execute_async(insert_req).await.expect("insert failed");
@@ -130,7 +125,7 @@ async fn test_full_crud_lifecycle() {
         operation: DsqpOperation::Update,
         table: "users".into(),
         filters: HashMap::from([("users".into(), json!({"name": "Alice"}))]),
-        data: HashMap::from([("age".into(), json!(31))]),
+        data: json!({"age": 31}),
         ..Default::default()
     };
     let res = db.execute_async(update_req).await.expect("update failed");
@@ -183,12 +178,7 @@ async fn test_complex_query_filters_sort_pagination() {
         let req = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
-            data: HashMap::from([
-                ("name".into(), json!(format!("User_{:03}", i))),
-                ("age".into(), json!(20 + i)),
-                ("email".into(), json!(format!("user{}@test.com", i))),
-                ("status".into(), json!(status)),
-            ]),
+            data: json!({"name": format!("User_{:03}", i), "age": 20 + i, "email": format!("user{}@test.com", i), "status": status}),
             ..Default::default()
         };
         db.execute(&req).expect("insert failed");
@@ -249,7 +239,7 @@ async fn test_transaction_commit_integrity() {
         let req = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
-            data: HashMap::from([("name".into(), json!(format!("TxnUser{}", i))), ("age".into(), json!(20 + i))]),
+            data: json!({"name": format!("TxnUser{}", i), "age": 20 + i}),
             ..Default::default()
         };
         db.execute(&req).expect("seed insert failed");
@@ -261,14 +251,14 @@ async fn test_transaction_commit_integrity() {
             DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "users".into(),
-                data: HashMap::from([("name".into(), json!("TxnNewUser")), ("age".into(), json!(99))]),
+                data: json!({"name": "TxnNewUser", "age": 99}),
                 ..Default::default()
             },
             DsqpRequest {
                 operation: DsqpOperation::Update,
                 table: "users".into(),
                 filters: HashMap::from([("users".into(), json!({"name": "TxnUser1"}))]),
-                data: HashMap::from([("age".into(), json!(100))]),
+                data: json!({"age": 100}),
                 ..Default::default()
             },
         ],
@@ -303,7 +293,7 @@ async fn test_transaction_rollback() {
     let req = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".into(),
-        data: HashMap::from([("name".into(), json!("RollbackUser")), ("age".into(), json!(25))]),
+        data: json!({"name": "RollbackUser", "age": 25}),
         ..Default::default()
     };
     db.execute(&req).expect("seed failed");
@@ -352,11 +342,7 @@ async fn test_batch_operations() {
         DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
-            data: HashMap::from([
-                ("name".into(), json!(format!("BatchUser_{:04}", i))),
-                ("age".into(), json!(18 + i % 50)),
-                ("status".into(), json!(if i % 3 == 0 { "active" } else { "inactive" })),
-            ]),
+            data: json!({"name": format!("BatchUser_{:04}", i), "age": 18 + i % 50, "status": if i % 3 == 0 { "active" } else { "inactive" }}),
             ..Default::default()
         }
     }).collect();
@@ -414,10 +400,7 @@ async fn test_data_persistence_across_reopen() {
             let req = DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "persist_users".into(),
-                data: HashMap::from([
-                    ("name".into(), json!(format!("PersistUser_{}", i))),
-                    ("score".into(), json!(85.5 + i as f64)),
-                ]),
+                data: json!({"name": format!("PersistUser_{}", i), "score": 85.5 + i as f64}),
                 ..Default::default()
             };
             db.execute(&req).expect("insert failed");
@@ -465,7 +448,7 @@ async fn test_multi_table_join_query() {
     let u1 = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".into(),
-        data: HashMap::from([("name".into(), json!("JoinAlice")), ("age".into(), json!(28))]),
+        data: json!({"name": "JoinAlice", "age": 28}),
         ..Default::default()
     };
     db.execute(&u1).expect("insert user failed");
@@ -475,10 +458,7 @@ async fn test_multi_table_join_query() {
         let o = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "orders".into(),
-            data: HashMap::from([
-                ("product".into(), json!(format!("Product_{}", i))),
-                ("amount".into(), json!(100.0 * i as f64)),
-            ]),
+            data: json!({"product": format!("Product_{}", i), "amount": 100.0 * i as f64}),
             ..Default::default()
         };
         db.execute(&o).expect("insert order failed");
@@ -519,7 +499,7 @@ async fn test_concurrent_read_write() {
         let req = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
-            data: HashMap::from([("name".into(), json!(format!("ConcurrentUser_{}", i))), ("age".into(), json!(20 + i))]),
+            data: json!({"name": format!("ConcurrentUser_{}", i), "age": 20 + i}),
             ..Default::default()
         };
         db.execute(&req).expect("seed insert failed");
@@ -534,7 +514,7 @@ async fn test_concurrent_read_write() {
             let req = DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "users".into(),
-                data: HashMap::from([("name".into(), json!(format!("Writer_{}", i))), ("age".into(), json!(30 + i))]),
+                data: json!({"name": format!("Writer_{}", i), "age": 30 + i}),
                 ..Default::default()
             };
             db_ref.execute_async(req).await
@@ -579,12 +559,7 @@ async fn test_large_dataset_stress() {
         DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
-            data: HashMap::from([
-                ("name".into(), json!(format!("StressUser_{:06}", i))),
-                ("age".into(), json!(18 + (i % 60))),
-                ("email".into(), json!(format!("stress{}@test.com", i))),
-                ("status".into(), json!(if i % 2 == 0 { "active" } else { "inactive" })),
-            ]),
+            data: json!({"name": format!("StressUser_{:06}", i), "age": 18 + (i % 60), "email": format!("stress{}@test.com", i), "status": if i % 2 == 0 { "active" } else { "inactive" }}),
             ..Default::default()
         }
     }).collect();
@@ -642,7 +617,7 @@ async fn test_error_recovery() {
     let normal = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".into(),
-        data: HashMap::from([("name".into(), json!("RecoveryUser")), ("age".into(), json!(42))]),
+        data: json!({"name": "RecoveryUser", "age": 42}),
         ..Default::default()
     };
     let res = db.execute(&normal).expect("insert after error should succeed");
@@ -675,7 +650,7 @@ async fn test_cache_consistency() {
     let req = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".into(),
-        data: HashMap::from([("name".into(), json!("CacheUser")), ("age".into(), json!(30))]),
+        data: json!({"name": "CacheUser", "age": 30}),
         ..Default::default()
     };
     db.execute(&req).expect("insert failed");
@@ -695,7 +670,7 @@ async fn test_cache_consistency() {
         operation: DsqpOperation::Update,
         table: "users".into(),
         filters: HashMap::from([("users".into(), json!({"name": "CacheUser"}))]),
-        data: HashMap::from([("age".into(), json!(31))]),
+        data: json!({"age": 31}),
         ..Default::default()
     };
     db.execute(&update).expect("update failed");
@@ -935,7 +910,7 @@ async fn test_special_characters_data() {
     let req = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".into(),
-        data: HashMap::from([("name".into(), json!("张三")), ("email".into(), json!("张三@测试.com"))]),
+        data: json!({"name": "张三", "email": "张三@测试.com"}),
         ..Default::default()
     };
     let res = db.execute_async(req).await.expect("insert chinese failed");
@@ -945,7 +920,7 @@ async fn test_special_characters_data() {
     let req = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".into(),
-        data: HashMap::from([("name".into(), json!("Alice 🌍🎉🚀")), ("email".into(), json!("alice@emoji.com"))]),
+        data: json!({"name": "Alice 🌍🎉🚀", "email": "alice@emoji.com"}),
         ..Default::default()
     };
     let res = db.execute_async(req).await.expect("insert emoji failed");
@@ -955,7 +930,7 @@ async fn test_special_characters_data() {
     let req = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".into(),
-        data: HashMap::from([("name".into(), json!("O'Brien <script>alert('xss')</script>")), ("email".into(), json!("test+tag@domain.co.uk"))]),
+        data: json!({"name": "O'Brien <script>alert('xss')</script>", "email": "test+tag@domain.co.uk"}),
         ..Default::default()
     };
     let res = db.execute_async(req).await.expect("insert special chars failed");
@@ -965,7 +940,7 @@ async fn test_special_characters_data() {
     let req = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".into(),
-        data: HashMap::from([("name".into(), json!("مرحبا بالعالم")), ("email".into(), json!("rtl@test.com"))]),
+        data: json!({"name": "مرحبا بالعالم", "email": "rtl@test.com"}),
         ..Default::default()
     };
     let res = db.execute_async(req).await.expect("insert RTL failed");
@@ -975,7 +950,7 @@ async fn test_special_characters_data() {
     let req = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".into(),
-        data: HashMap::from([("name".into(), json!("中文+日本語+한국어+Emoji: 😀")), ("email".into(), json!("multi@lang.com"))]),
+        data: json!({"name": "中文+日本語+한국어+Emoji: 😀", "email": "multi@lang.com"}),
         ..Default::default()
     };
     let res = db.execute_async(req).await.expect("insert mixed lang failed");
@@ -994,7 +969,7 @@ async fn test_special_characters_data() {
     let req = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".into(),
-        data: HashMap::from([("name".into(), json!("")), ("email".into(), json!(""))]),
+        data: json!({"name": "", "email": ""}),
         ..Default::default()
     };
     let res = db.execute_async(req).await.expect("insert empty strings failed");
@@ -1012,7 +987,7 @@ async fn test_multi_table_isolation() {
     let u = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".into(),
-        data: HashMap::from([("name".into(), json!("Widget_User")), ("age".into(), json!(25))]),
+        data: json!({"name": "Widget_User", "age": 25}),
         ..Default::default()
     };
     db.execute(&u).expect("insert user failed");
@@ -1020,7 +995,7 @@ async fn test_multi_table_isolation() {
     let p = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "products".into(),
-        data: HashMap::from([("name".into(), json!("Widget_Product")), ("price".into(), json!(29.99)), ("category".into(), json!("electronics"))]),
+        data: json!({"name": "Widget_Product", "price": 29.99, "category": "electronics"}),
         ..Default::default()
     };
     db.execute(&p).expect("insert product failed");
@@ -1082,11 +1057,7 @@ async fn test_mixed_operation_sequence() {
         let req = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "products".into(),
-            data: HashMap::from([
-                ("name".into(), json!(name)),
-                ("price".into(), json!(price)),
-                ("category".into(), json!(category)),
-            ]),
+            data: json!({"name": name, "price": price, "category": category}),
             ..Default::default()
         };
         db.execute(&req).expect("insert product failed");
@@ -1096,7 +1067,7 @@ async fn test_mixed_operation_sequence() {
     let req = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".into(),
-        data: HashMap::from([("name".into(), json!("Customer_A")), ("age".into(), json!(35))]),
+        data: json!({"name": "Customer_A", "age": 35}),
         ..Default::default()
     };
     db.execute(&req).expect("insert customer failed");
@@ -1105,10 +1076,7 @@ async fn test_mixed_operation_sequence() {
     let order_req = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "orders".into(),
-        data: HashMap::from([
-            ("product".into(), json!("Laptop")),
-            ("amount".into(), json!(999.99)),
-        ]),
+        data: json!({"product": "Laptop", "amount": 999.99}),
         ..Default::default()
     };
     db.execute(&order_req).expect("insert order failed");
@@ -1129,7 +1097,7 @@ async fn test_mixed_operation_sequence() {
         operation: DsqpOperation::Update,
         table: "products".into(),
         filters: HashMap::from([("products".into(), json!({"name": "Laptop"}))]),
-        data: HashMap::from([("price".into(), json!(899.99))]),
+        data: json!({"price": 899.99}),
         ..Default::default()
     };
     let res = db.execute(&price_update).expect("update price failed");
@@ -1166,7 +1134,7 @@ async fn test_heavy_overwrite_correctness() {
     let req = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "users".into(),
-        data: HashMap::from([("name".into(), json!("OverwriteUser")), ("age".into(), json!(20))]),
+        data: json!({"name": "OverwriteUser", "age": 20}),
         ..Default::default()
     };
     db.execute(&req).expect("initial insert failed");
@@ -1177,7 +1145,7 @@ async fn test_heavy_overwrite_correctness() {
             operation: DsqpOperation::Update,
             table: "users".into(),
             filters: HashMap::from([("users".into(), json!({"name": "OverwriteUser"}))]),
-            data: HashMap::from([("age".into(), json!(new_age))]),
+            data: json!({"age": new_age}),
             ..Default::default()
         };
         db.execute(&update).expect(&format!("update to age={} failed", new_age));
@@ -1213,19 +1181,19 @@ fn test_execute_batch_sync() {
         DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
-            data: HashMap::from([("name".into(), json!("BatchSync1")), ("age".into(), json!(21))]),
+            data: json!({"name": "BatchSync1", "age": 21}),
             ..Default::default()
         },
         DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
-            data: HashMap::from([("name".into(), json!("BatchSync2")), ("age".into(), json!(22))]),
+            data: json!({"name": "BatchSync2", "age": 22}),
             ..Default::default()
         },
         DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "orders".into(),
-            data: HashMap::from([("product".into(), json!("SyncProduct")), ("amount".into(), json!(55.5))]),
+            data: json!({"product": "SyncProduct", "amount": 55.5}),
             ..Default::default()
         },
         DsqpRequest {
@@ -1273,11 +1241,7 @@ async fn test_complex_filter_or_query() {
         let req = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
-            data: HashMap::from([
-                ("name".into(), json!(name)),
-                ("age".into(), json!(age)),
-                ("status".into(), json!(status)),
-            ]),
+            data: json!({"name": name, "age": age, "status": status}),
             ..Default::default()
         };
         db.execute(&req).expect("insert failed");

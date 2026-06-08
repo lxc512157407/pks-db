@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
-use crate::protocol::{ChangeEvent, ChangeEventType};
+use crate::protocol::ChangeEvent;
 
 static EVENT_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -95,6 +95,7 @@ pub fn prune_events(table: &str, keep_last: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::ChangeEventType;
     use std::sync::atomic::AtomicUsize;
     use std::sync::Arc;
 

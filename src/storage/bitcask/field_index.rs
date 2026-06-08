@@ -708,7 +708,7 @@ mod tests {
 
     #[test]
     fn test_manager_indexed_fields() {
-        let mut mgr = FieldIndexManager::new(&["a".into(), "b".into(), "c".into()]);
+        let mgr = FieldIndexManager::new(&["a".into(), "b".into(), "c".into()]);
         let mut fields = mgr.indexed_fields();
         fields.sort();
         assert_eq!(fields, vec!["a", "b", "c"]);

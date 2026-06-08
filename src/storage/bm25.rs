@@ -34,6 +34,7 @@ struct Posting {
 #[derive(Debug, Clone)]
 struct DocStats {
     len: u32, // token 数量
+    #[allow(dead_code)]
     doc_id: u64,
 }
 
@@ -408,6 +409,7 @@ pub struct HybridSearcher {
     /// RRF 参数
     rrf_params: RrfParams,
     /// 查询负载预测窗口大小
+    #[allow(dead_code)]
     prediction_window: usize,
 }
 
@@ -760,7 +762,7 @@ mod tests {
     #[test]
     fn test_auto_tune() {
         let mut idx = TextPostingIndex::new();
-        let initial_b = idx.params.b;
+        let _initial_b = idx.params.b;
 
         // 插入一些文档
         for i in 0..20 {
@@ -795,7 +797,7 @@ mod tests {
     #[test]
     fn test_large_bm25() {
         let mut idx = TextPostingIndex::new();
-        let mut rng_data = 0u64;
+        let _rng_data = 0u64;
 
         // 插入 1000 个文档
         for i in 0..1000u64 {
@@ -1092,7 +1094,7 @@ mod tests {
             "rust database index",
         ];
         let start = std::time::Instant::now();
-        let mut total_fused = 0usize;
+        let mut _total_fused = 0usize;
         for _ in 0..num_queries {
             let q_text = queries[(rng.next_u64() % queries.len() as u64) as usize];
             let q_vec = bench_random_vector(dim, &mut rng);
@@ -1104,7 +1106,7 @@ mod tests {
             let dense: Vec<(u64, f32)> = dense_raw;
             // RRF
             let fused = reciprocal_rank_fusion(&sparse, &dense, &RrfParams::default());
-            total_fused += fused.len().min(k);
+            _total_fused += fused.len().min(k);
         }
         let hybrid_time = start.elapsed();
         let avg_us = hybrid_time.as_micros() as f64 / num_queries as f64;
@@ -1169,7 +1171,7 @@ mod tests {
         let mut hybrid_hits = 0usize;
         let mut total_possible = 0usize;
 
-        for qi in 0..num_queries {
+        for _qi in 0..num_queries {
             // 随机选 2 个主题词
             let t1 = topics[(rng.next_u64() % topics.len() as u64) as usize];
             let t2 = topics[(rng.next_u64() % topics.len() as u64) as usize];

@@ -124,7 +124,9 @@ pub struct PksEngine {
     namespace_names: parking_lot::RwLock<HashMap<String, u16>>,
     /// 下一个命名空间 id
     next_ns_id: AtomicU64,
+    #[allow(dead_code)]
     sync_policy: SyncPolicy,
+    #[allow(dead_code)]
     path: Option<PathBuf>,
     /// 异步 field_index 更新通道 (ns_id, FidxMsg)
     fidx_sender: std::sync::mpsc::SyncSender<(u16, FidxMsg)>,
@@ -324,7 +326,7 @@ impl PksEngine {
 
     /// 获取命名空间运行时 Arc（供 BitcaskBackend 访问 direct_index 等）
     #[inline]
-    pub fn get_ns_runtime_arc(&self, name: &str) -> Option<Arc<NamespaceRuntime>> {
+    pub(crate) fn get_ns_runtime_arc(&self, name: &str) -> Option<Arc<NamespaceRuntime>> {
         let ns_id = self.namespace_names.read().get(name).copied()?;
         self.namespaces.read().get(&ns_id).cloned()
     }

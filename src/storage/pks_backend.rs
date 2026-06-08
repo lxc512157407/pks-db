@@ -425,7 +425,7 @@ pub trait StorageBackend: Send + Sync {
     fn insert_many(&self, table: &str, rows: &[(i64, HashMap<String, Value>)]) -> PksResult<()>;
     fn get(&self, table: &str, key: i64) -> PksResult<Option<Arc<Row>>>;
     /// 零反序列化取原始字节（Arc 指针，热点命中零拷贝）
-    fn get_raw(&self, table: &str, key: i64) -> PksResult<Option<Arc<Vec<u8>>>> {
+    fn get_raw(&self, _table: &str, _key: i64) -> PksResult<Option<Arc<Vec<u8>>>> {
         Ok(None) // 默认不实现
     }
     fn update(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()>;

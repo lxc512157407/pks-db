@@ -1,8 +1,7 @@
-﻿use pks_db::engine::PksDb;
+use pks_db::engine::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpOperation, DsqpRequest, OrderBy, SortDirection};
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
-use std::collections::HashMap;
 
 fn main() {
     tracing_subscriber::fmt::init();

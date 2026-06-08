@@ -18,7 +18,7 @@
 /// ```
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::HashMap;
 
 /// 副本 ID 类型
@@ -268,6 +268,7 @@ pub fn merge_data(local: &mut Value, remote: &Value, replica_id: &str) -> Value 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     // --- VectorClock tests ---
 

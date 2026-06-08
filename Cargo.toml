@@ -88,6 +88,10 @@ harness = false
 name = "db_comparison"
 harness = false
 
+[[bench]]
+name = "comprehensive_benchmark"
+harness = false
+
 [profile.release]
 opt-level = 3
 lto = true

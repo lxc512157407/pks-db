@@ -8,12 +8,11 @@
 /// 5. Plan cache: cache query patterns (not values) for O(1) plan reuse
 use crate::cache::{self, PlanCache};
 use crate::entity::{find_join_paths, get_entity};
-use crate::protocol::{DsqpOperation, DsqpRequest};
+use crate::protocol::DsqpRequest;
 use crate::storage::field_index::Bitmap;
 use crate::storage::region::{RegionManager, ZoneMapCondition};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 // ========================================================================
@@ -296,7 +295,9 @@ impl QueryPlanner {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::DsqpOperation;
     use serde_json::json;
+    use std::collections::HashMap;
 
     /// 保护全局实体图的测试互斥锁（避免并行测试互相干扰）
     static ENTITY_GUARD: parking_lot::Mutex<()> = parking_lot::Mutex::new(());

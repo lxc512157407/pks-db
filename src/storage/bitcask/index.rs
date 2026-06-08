@@ -22,7 +22,9 @@ const NUM_SHARDS: usize = 64;
 const INITIAL_CAPACITY: usize = 1024;
 
 /// 负载因子阈值: (occupied + tombstones) / capacity > 3/4 时扩容
+#[allow(dead_code)]
 const LOAD_FACTOR_NUM: usize = 3;
+#[allow(dead_code)]
 const LOAD_FACTOR_DEN: usize = 4;
 
 // ── 槽位状态 ────────────────────────────────────────────────────────────
@@ -225,6 +227,7 @@ impl ShardInner {
 }
 
 struct ProbeIter<'a> {
+    #[allow(dead_code)]
     slots: &'a [Slot],
     mask: usize,
     start: usize,

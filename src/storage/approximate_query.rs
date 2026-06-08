@@ -13,7 +13,7 @@
 /// ```
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 /// 采样策略
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -314,6 +314,7 @@ pub fn approx_avg(data: &[Value], field: &str, params: &ApproxParams) -> ApproxR
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn make_test_data(n: usize) -> Vec<Value> {
         (0..n)

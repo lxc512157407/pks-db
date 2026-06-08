@@ -26,6 +26,12 @@ pub mod bm25;
 pub mod tokenizer;
 pub mod learned_index;
 pub mod sandbox;
+pub mod text_dedup;
+pub mod graph_stream;
+pub mod alt_index;
+pub mod camal_tuner;
+pub mod kg_reasoner;
+pub mod columnar_store;
 
 pub use bitcask_backend::BitcaskBackend;
 pub use bloom::{BloomFilter, FieldBloomFilters};

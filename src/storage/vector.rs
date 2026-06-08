@@ -489,8 +489,10 @@ impl HnswIndex {
 // 简单 RNG (XorShift64)
 // ========================================================================
 
+#[allow(dead_code)]
 struct SimpleRng { state: u64 }
 
+#[allow(dead_code)]
 impl SimpleRng {
     fn new() -> Self {
         use std::sync::atomic::{AtomicU64, Ordering};

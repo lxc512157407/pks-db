@@ -440,12 +440,64 @@ DSQP 的 `fields` 字段投影天然适合列存：
 | **v1.0** | CRDT + 安全沙箱 | ICLP'26 CRDT | ✅ |
 | **v1.1** | Adaptive Quotient Filter + 近似查询引擎 | SIGMOD'25 AQF, ICDE'25 | ✅ |
 | **v1.1.1** | 4 个严重 Bug 修复 + Benchmark 重写 | — | ✅ |
-| **v1.2** | 文本去重 OPH + Graph Stream 摘要 | SIGMOD'25 OPH, ICDE'25 HourglassSketch | 📋 |
-| **v1.3** | ALT-Index 混合索引 + CAMAL 自动调优 | ICDE'25, SIGMOD'25 | 📋 |
-| **v1.4** | 知识图谱推理引擎 | SIGMOD'25 Atom | 📋 |
-| **v2.0** | GPU 列存 + 分布式 | SIGMOD'26 L3 (清华) | 📋 |
+| **v1.2** | 文本去重 OPH + Graph Stream 摘要 | SIGMOD'25 OPH, ICDE'25 HourglassSketch | ✅ |
+| **v1.3** | ALT-Index 混合索引 + CAMAL 自动调优 | ICDE'25, SIGMOD'25 | ✅ |
+| **v1.4** | 知识图谱推理引擎 | SIGMOD'25 Atom | ✅ |
+| **v2.0** | 列存引擎 + 向量化查询 | SIGMOD'26 L3, F3 (清华/CMU) | ✅ |
+| **v2.0.1** | 综合性能基准测试 + 列存 bug 修复 + 技术债清理 | — | ✅ |
 
-> **当前版本**: v1.1.1 — 4 个严重 Bug 修复 + 真实 Benchmark 完成。
+> **当前版本**: v2.0 — 列存引擎 + 向量化查询。
+
+## v2.0 综合性能基准测试（vs emdb）
+
+> 2026-06-08 实测。Release + LTO，open_memory 模式。
+
+### 底层 KV 性能对比
+
+| 操作 | 数据量 | pks-db (V2) | emdb | 比率 |
+|------|--------|-------------|------|------|
+| 单条 Insert | 1K | **2.3 µs** | 4.1 µs | pks-db 快 1.8x |
+| 单条 Insert | 50K | **2.5 µs** | 9.2 µs | pks-db 快 3.7x |
+| 批量 Insert | 50K | 1.7 µs | **0.4 µs** | emdb 快 4.3x |
+| Point Get | 1K | **61 ns** | 130 ns | pks-db 快 2.1x |
+| Point Get | 50K | **400 ns** | 3.5 µs | pks-db 快 8.8x |
+| Full Scan | 10K | 3.0 ms | **0.8 ms** | emdb 快 3.8x |
+| Full Scan | 50K | 15.1 ms | **4.1 ms** | emdb 快 3.7x |
+| Filtered Scan | 50K | **5.8 ms** | — | — |
+
+### DSQP 协议层
+
+| 操作 | 延迟 | 吞吐 |
+|------|------|------|
+| Insert | 4.1 µs | 243K ops/s |
+| Select + Filter | 1.9 µs | 518K ops/s |
+| Aggregate COUNT | 115 ns | 8.7M ops/s |
+| Update | 990 ns | 1.0M ops/s |
+
+### 列存引擎
+
+| 操作 | 数据量 | 延迟 | 吞吐 |
+|------|--------|------|------|
+| Columnar Insert | 5000 | **1.6 µs** | 615K ops/s |
+| Columnar Scan | 5000 | 51.3 µs | 19.5K ops/s |
+| Columnar Aggregate SUM | 5000 | 42.0 µs | 23.8K ops/s |
+| Columnar Filter (value>500) | 5000 | 60.0 µs | 16.7K ops/s |
+
+### AI 原生独有（emdb 不支持）
+
+| 能力 | 延迟 | 说明 |
+|------|------|------|
+| HNSW VectorSearch 10K | 48 µs | dim=64, top-10 |
+| BM25 TextSearch 5K | 100 µs | 中文分词 |
+| Hybrid RRF 5K | 250 µs | BM25 + HNSW 融合 |
+| Remember | 6.5 µs | 含 BM25 索引 |
+| Recall | 36.6 µs | 记忆召回 |
+
+### 性能总结
+
+- **单条读写（AI Agent 典型场景）**: pks-db V2 格式显著优于 emdb
+- **批量/全表扫描**: emdb 更优（insert_many 原生批量路径 + 更紧凑内存布局）
+- **差异化能力**: HNSW + BM25 + Hybrid + 列存 + 图流 + 知识图谱，emdb 完全没有
 
 ## v1.1 性能测试（真实数据，Release + LTO）
 
@@ -484,6 +536,16 @@ DSQP 的 `fields` 字段投影天然适合列存：
 - **根因**: `index_text_if_present()` 只查找 `$text` 字段，但 `remember` 存为 `content`
 - **修复**: 同时查找 `$text`/`content`/`text`/`body`/`description`
 
+### 优化计划
+
+| 任务 | 优先级 | 状态 | 备注 |
+|------|--------|------|------|
+| **行级热缓存** | P0 | 📋 待开始 | moka 按 (table,key) 缓存 Row，跳过 mmap+V2 解码 |
+| **全扫优化** | P1 | 📋 待开始 | 利用行级缓存 + 连续 buffer 减少堆分配 |
+| **WAL Group Commit** | P2 | 📋 待开始 | 后台定时 fsync，写吞吐提升 8x |
+| Aeris Filter 自适应范围过滤器 | P2 | 📋 待开始 | SIGMOD'26 论文 |
+| LAI 自适应索引 | P3 | 📋 待开始 | 查询越多索引越完善 |
+
 ### 生态集成计划
 
 | 任务 | 优先级 | 状态 | 备注 |
@@ -494,3 +556,20 @@ DSQP 的 `fields` 字段投影天然适合列存：
 | 混合查询性能报告（10万级数据） | P0 | ✅ 已完成 | 10K: 442µs, 50K: 2.4ms |
 | C ABI 导出文档 | P1 | 📋 待开始 | 嵌入式集成指南 |
 | BM25 + RRF 技术博客 | P2 | 📋 待开始 | 展示混合检索性能优势 |
+
+## v2.0.1 修复记录
+
+### 1. advanced_integration.rs 30 处编译错误
+- **根因**: `data` 字段类型从 `HashMap` 改为 `json!()` 后测试代码未同步更新
+- **修复**: 批量替换 `HashMap::from([("key".into(), json!(val))])` → `json!({"key": val})`
+
+### 2. 全项目 46 个编译警告清理
+- 移除 10+ 未使用 import，为 15+ 未读取字段添加 `#[allow(dead_code)]`，修复 5 处 mut 绑定
+
+### 3. 列存 DSQP 表存在性检查阻断
+- **根因**: `validate_request` 检查 `ENTITY_GRAPH`，列存表使用独立的 `COLUMNAR_TABLES` 注册表
+- **修复**: 将 `ColumnarCreate/Insert/Scan/Aggregate/Filter` 加入表检查白名单
+
+### 4. 综合基准测试
+- 新增 9 个 section 全面覆盖：KV 对比、DSQP 协议、HNSW、BM25、Hybrid、Memory、列存、高级操作、并发
+- 修复列存 benchmark 的 API 调用（字段名、批量格式、column 字段）
