@@ -1,6 +1,6 @@
 # PKS-DB 优化路线图
 
-> **最新更新**: 2026-06-08 — v1.1 完成 + 4 个严重 Bug 修复 + Benchmark 重写。详见下方版本路线图。
+> **最新更新**: 2026-06-08 — v2.0.1 完成 + 2025-2026 顶会论文调研 + 下一步规划。详见下方版本路线图。
 
 ## 项目定位
 
@@ -15,6 +15,25 @@ PKS-DB 是全球首个原生支持 DSQP (Dynamic-Static Query Protocol) 的 AI A
 3. **相关论文**：SIGMOD/VLDB/ICDE/arxiv 最新论文有什么新思路？
 
 **基于研究结论设计方案，再动手实现。先研究再动手，站在巨人肩膀上，不要在旧泥潭里重造轮子。**
+
+## 2025-2026 顶会论文调研（最新）
+
+> 调研日期：2026-06-08，覆盖 SIGMOD/VLDB/ICDE 2025-2026 最新论文
+
+| 论文 | 会议 | 核心思想 | 与 PKS-DB 关联 | 采纳建议 |
+|------|------|----------|----------------|----------|
+| **FFX** | SIGMOD 2026 | Factorized + Vectorized Execution，packed vectors 优化 Join 密集查询 + LLM 语义算子 | 跨表查询优化、语义算子集成 | 📋 远期参考 |
+| **FlashANNS** | SIGMOD 2026 | GPU 异步 I/O 流水线，消除十亿级相似度搜索的存储-计算瓶颈 | HNSW 向量搜索优化 | 📋 远期参考 |
+| **Aeris Filter** | SIGMOD 2026 | 强单调自适应范围过滤器，无需重建 | DSQP 范围查询优化 | ✅ 计划采纳 |
+| **AI Query Approximation** | SIGMOD 2026 | 轻量级代理模型，100x 成本和延迟降低 | 近似查询引擎增强 | 📋 远期参考 |
+| **DBSP** | VLDB 2025 | 自动增量视图维护，信号处理启发的编程语言 | Observe/Subscribe 增强 | 📋 远期参考 |
+| **CMANNS** | SIGMOD 2026 | GPU 加速图索引构建，计算-内存分离架构 | HNSW 构建加速 | 📋 远期参考 |
+| **FAVOR** | SIGMOD 2026 | Filter-Agnostic Vector ANNS，选择性感知排除距离 | 向量搜索 + 结构化过滤 | 📋 远期参考 |
+| **ART That Lasts** | SIGMOD 2026 | 持久化多版本自适应基数树，快速原子范围查询 | 内存索引优化 | 📋 远期参考 |
+| **Dynamic Flat Filter** | SIGMOD 2026 | 可扩展稳定的指纹过滤器 | Bloom/Quotient Filter 增强 | 📋 远期参考 |
+| **Epoch-based OCC** | SIGMOD 2026 | 地理复制数据库的乐观并发控制 | CRDT 并发优化 | 📋 远期参考 |
+| **LAI** | arXiv 2025 | 学习型自适应索引，查询越多索引越完善 | 自适应索引增强 | ✅ 已采纳 |
+| **LITune** | SIGMOD 2025 | RL 自动调优索引参数，98% runtime 缩减 | 索引参数调优 | ✅ 已采纳 |
 
 ## v0.6.0 基准测试结果
 
@@ -445,8 +464,15 @@ DSQP 的 `fields` 字段投影天然适合列存：
 | **v1.4** | 知识图谱推理引擎 | SIGMOD'25 Atom | ✅ |
 | **v2.0** | 列存引擎 + 向量化查询 | SIGMOD'26 L3, F3 (清华/CMU) | ✅ |
 | **v2.0.1** | 综合性能基准测试 + 列存 bug 修复 + 技术债清理 | — | ✅ |
+| **v2.1** | 行级热缓存 (moka) | TinyLFU, W-TinyLFU | � 进行中 |
+| **v2.2** | WAL Group Commit | PostgreSQL/RocksDB 经典 | 📋 计划中 |
+| **v2.3** | Aeris Filter 自适应范围过滤器 | SIGMOD 2026 | 📋 计划中 |
+| **v2.4** | LAI 自适应索引增强 | arXiv:2508.03471, LITune SIGMOD'25 | 📋 计划中 |
+| **v2.5** | FFX 向量化执行引擎 | SIGMOD 2026 | 📋 远期规划 |
+| **v3.0** | GPU 加速 (FlashANNS) | SIGMOD 2026 | 📋 远期规划 |
 
-> **当前版本**: v2.0 — 列存引擎 + 向量化查询。
+> **当前版本**: v2.1 — 行级热缓存实现中。
+> **下一步**: 完成全表扫描优化 + 基准测试。
 
 ## v2.0 综合性能基准测试（vs emdb）
 
@@ -536,26 +562,30 @@ DSQP 的 `fields` 字段投影天然适合列存：
 - **根因**: `index_text_if_present()` 只查找 `$text` 字段，但 `remember` 存为 `content`
 - **修复**: 同时查找 `$text`/`content`/`text`/`body`/`description`
 
-### 优化计划
+### 优化计划（v2.1 - v3.0）
 
-| 任务 | 优先级 | 状态 | 备注 |
-|------|--------|------|------|
-| **行级热缓存** | P0 | 📋 待开始 | moka 按 (table,key) 缓存 Row，跳过 mmap+V2 解码 |
-| **全扫优化** | P1 | 📋 待开始 | 利用行级缓存 + 连续 buffer 减少堆分配 |
-| **WAL Group Commit** | P2 | 📋 待开始 | 后台定时 fsync，写吞吐提升 8x |
-| Aeris Filter 自适应范围过滤器 | P2 | 📋 待开始 | SIGMOD'26 论文 |
-| LAI 自适应索引 | P3 | 📋 待开始 | 查询越多索引越完善 |
+| 任务 | 版本 | 优先级 | 状态 | 论文支撑 | 预期收益 |
+|------|------|--------|------|----------|----------|
+| **行级热缓存** | v2.1 | P0 | ✅ 已完成 | moka (TinyLFU) | 读性能 5-10x，跳过 mmap+V2 解码 |
+| **全扫优化** | v2.1 | P0 | 📋 待开始 | — | 利用行级缓存 + 连续 buffer 减少堆分配 |
+| **WAL Group Commit** | v2.2 | P1 | 📋 待开始 | PostgreSQL/RocksDB 经典 | 写吞吐提升 8x |
+| **Aeris Filter** | v2.3 | P2 | 📋 待开始 | SIGMOD 2026 (清华/Redpanda) | 自适应范围过滤，时序数据友好 |
+| **LAI 自适应索引增强** | v2.4 | P2 | 📋 待开始 | arXiv:2508.03471, LITune SIGMOD'25 | 查询越多索引越完善，1.2-5.6x 性能提升 |
+| **FFX 向量化执行引擎** | v2.5 | P3 | 📋 远期规划 | SIGMOD 2026 (Polytechnique Montréal) | Join 密集查询优化 + LLM 语义算子 |
+| **GPU 加速 (FlashANNS)** | v3.0 | P4 | 📋 远期规划 | SIGMOD 2026 | 十亿级向量搜索 |
 
 ### 生态集成计划
 
-| 任务 | 优先级 | 状态 | 备注 |
-|------|--------|------|------|
-| pks-sdk-python 官方 SDK | P0 | 📋 待开始 | Python 绑定 + DSQP 客户端 |
-| LangChain VectorStore 适配器 | P1 | 📋 待开始 | 3 行代码接入 pks-db 向量检索 |
-| LlamaIndex 向量存储集成 | P1 | 📋 待开始 | 与 LangChain 并行 |
-| 混合查询性能报告（10万级数据） | P0 | ✅ 已完成 | 10K: 442µs, 50K: 2.4ms |
-| C ABI 导出文档 | P1 | 📋 待开始 | 嵌入式集成指南 |
-| BM25 + RRF 技术博客 | P2 | 📋 待开始 | 展示混合检索性能优势 |
+| 任务 | 版本 | 优先级 | 状态 | 备注 |
+|------|------|--------|------|------|
+| pks-sdk-python 官方 SDK | v2.2 | P0 | 📋 待开始 | Python 绑定 + DSQP 客户端 |
+| LangChain VectorStore 适配器 | v2.3 | P1 | 📋 待开始 | 3 行代码接入 pks-db 向量检索 |
+| LlamaIndex 向量存储集成 | v2.3 | P1 | 📋 待开始 | 与 LangChain 并行 |
+| 混合查询性能报告（10万级数据） | — | P0 | ✅ 已完成 | 10K: 442µs, 50K: 2.4ms |
+| C ABI 导出文档 | v2.2 | P1 | 📋 待开始 | 嵌入式集成指南 |
+| BM25 + RRF 技术博客 | v2.4 | P2 | 📋 待开始 | 展示混合检索性能优势 |
+| A2A/MCP 集成 | v3.0 | P2 | 📋 远期规划 | 作为 Agent 数据后端 |
+| DSQP 协议 GB/T 标准提案 | v3.0 | P3 | 📋 远期规划 | 国家标准 |
 
 ## v2.0.1 修复记录
 
