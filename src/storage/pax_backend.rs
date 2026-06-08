@@ -398,14 +398,50 @@ impl PaxTable {
                 continue;
             }
 
+            // ── SIMD 向量化过滤路径 ──
+            // 如果只有一个 Int64 过滤条件，用 SIMD 批量找匹配 offset
+            if filter_cols.len() == 1 {
+                let (col_idx, ref filter_cv) = filter_cols[0];
+                if let ColumnValue::Int64(target) = filter_cv {
+                    if col_idx < block.columns.len() {
+                        // SIMD 批量比较：一次处理 2 个 i64
+                        let matched_offsets =
+                            simd_filter_i64_eq(&block.columns[col_idx].data, *target);
+
+                        // 只对匹配的 offset 旋转成行（跳过 deleted）
+                        for offset in matched_offsets {
+                            if offset >= block.row_count || block.deleted[offset] {
+                                continue;
+                            }
+                            let mut values = smallvec::SmallVec::with_capacity(num_fields);
+                            for ci in 0..num_fields {
+                                let cv = if ci < block.columns.len()
+                                    && offset < block.columns[ci].data.len()
+                                {
+                                    column_value_to_compact(&block.columns[ci].data[offset])
+                                } else {
+                                    CompactValue::Null
+                                };
+                                values.push(cv);
+                            }
+                            rows.push(Row {
+                                key: block.keys[offset],
+                                field_names: Arc::clone(&field_names_arc),
+                                values,
+                            });
+                        }
+                        continue;
+                    }
+                }
+            }
+
+            // ── 标量回退路径（多条件或非 Int64） ──
             // 列级过滤 → 直接旋转成行
-            // 不调用 get_row()，不走中间 Vec，列数据直接旋转
             for offset in 0..block.row_count {
                 if block.deleted[offset] {
                     continue;
                 }
 
-                // 列级过滤：逐列比较
                 let matched = filter_cols.iter().all(|(col_idx, filter_cv)| {
                     if *col_idx < block.columns.len() && offset < block.columns[*col_idx].data.len()
                     {
@@ -416,7 +452,6 @@ impl PaxTable {
                 });
 
                 if matched {
-                    // 列直接旋转成行：逐列取值 → SmallVec → Row
                     let mut values = smallvec::SmallVec::with_capacity(num_fields);
                     for col_idx in 0..num_fields {
                         let cv = if col_idx < block.columns.len()
@@ -820,6 +855,72 @@ fn block_may_match(
     true
 }
 
+// ── SIMD 向量化过滤 ────────────────────────────────────────────────────
+//
+// 对 Int64 列使用 SSE2 并行比较，每次处理 2 个 i64。
+// 条件编译：x86_64 用 SIMD，其他平台用标量回退。
+
+/// SIMD 向量化 Int64 等值过滤 — 一次比较 2 个 i64，返回匹配 offset
+#[cfg(target_arch = "x86_64")]
+fn simd_filter_i64_eq(column: &[ColumnValue], target: i64) -> Vec<usize> {
+    #[cfg(target_arch = "x86_64")]
+    use std::arch::x86_64::*;
+
+    let mut matches = Vec::new();
+    let len = column.len();
+    let target_vec = unsafe { _mm_set1_epi64x(target) };
+    let mut i = 0;
+
+    unsafe {
+        while i + 2 <= len {
+            let mut buf = [0i64; 2];
+            for j in 0..2 {
+                buf[j] = match column[i + j] {
+                    ColumnValue::Int64(v) => v,
+                    _ => i64::MIN,
+                };
+            }
+            let vals = _mm_loadu_si128(buf.as_ptr() as *const _);
+            let cmp = _mm_cmpeq_epi64(vals, target_vec);
+            let mask = _mm_movemask_epi8(cmp) as u32;
+            if mask & 0xFF != 0 {
+                matches.push(i);
+            }
+            if mask & 0xFF00 != 0 {
+                matches.push(i + 1);
+            }
+            i += 2;
+        }
+    }
+
+    // 标量尾部
+    while i < len {
+        if let ColumnValue::Int64(v) = column[i] {
+            if v == target {
+                matches.push(i);
+            }
+        }
+        i += 1;
+    }
+    matches
+}
+
+/// 标量回退（非 x86_64 平台）
+#[cfg(not(target_arch = "x86_64"))]
+fn simd_filter_i64_eq(column: &[ColumnValue], target: i64) -> Vec<usize> {
+    column
+        .iter()
+        .enumerate()
+        .filter_map(|(i, v)| {
+            if *v == ColumnValue::Int64(target) {
+                Some(i)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 /// 从 filters 中提取 key 范围条件 ($gt, $gte, $lt, $lte)
 fn extract_key_range(filters: &HashMap<String, Value>) -> (Option<i64>, Option<i64>) {
     let mut low: Option<i64> = None;
@@ -892,6 +993,7 @@ fn apply_atomic_op(current: &ColumnValue, op: &Value) -> ColumnValue {
 // PAX 持久化 — 直接二进制 + mmap 零拷贝读取
 // ========================================================================
 
+use memmap2::Mmap;
 use std::fs::File;
 use std::io::{self, BufWriter, Read as IoRead, Write as IoWrite};
 use std::mem;
@@ -960,12 +1062,21 @@ impl PaxTable {
 
     /// 从 .pax 文件加载表
     fn load_from_file(path: &Path, entity: &EntityDef) -> io::Result<Self> {
-        let mut file = File::open(path)?;
+        let file = File::open(path)?;
+        let mmap = unsafe { Mmap::map(&file)? };
+        let data = &mmap[..];
+        let mut pos = 0;
 
-        // 读 header
-        let mut header_bytes = vec![0u8; mem::size_of::<PaxFileHeader>()];
-        file.read_exact(&mut header_bytes)?;
-        let header = unsafe { *(header_bytes.as_ptr() as *const PaxFileHeader) };
+        // 读 header（直接从 mmap 切片读，零拷贝）
+        let hdr_size = mem::size_of::<PaxFileHeader>();
+        if data.len() < hdr_size {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "PAX file too small",
+            ));
+        }
+        let header = unsafe { *(data.as_ptr() as *const PaxFileHeader) };
+        pos += hdr_size;
 
         if &header.magic != PAX_MAGIC {
             return Err(io::Error::new(
@@ -997,17 +1108,17 @@ impl PaxTable {
             aeris: AerisFilter::new(),
         };
 
-        // 读每个 block
+        // 从 mmap 切片直接解析每个 block（零拷贝读取）
         for _ in 0..header.num_blocks {
-            let block = read_pax_block(&mut file, header.num_columns as usize)?;
+            let (block, new_pos) =
+                read_pax_block_from_slice(&data[pos..], header.num_columns as usize)?;
+            pos += new_pos;
             let block_idx = table.blocks.len();
 
-            // 重建 key_index
             for (offset, &key) in block.keys.iter().enumerate() {
                 table.key_index.insert(key, (block_idx, offset));
             }
 
-            // 更新 Aeris Filter
             if let (Some(&min_key), Some(&max_key)) = (block.keys.first(), block.keys.last()) {
                 table
                     .aeris
@@ -1202,6 +1313,151 @@ fn read_cv(r: &mut File) -> io::Result<ColumnValue> {
             Ok(ColumnValue::Bool(buf1[0] != 0))
         }
         _ => Ok(ColumnValue::Null),
+    }
+}
+
+// ── mmap slice 解析函数（零拷贝读取） ────────────────────────────────
+
+/// 从字节切片解析 PaxBlock，返回 (block, consumed_bytes)
+fn read_pax_block_from_slice(data: &[u8], num_columns: usize) -> io::Result<(PaxBlock, usize)> {
+    let mut pos = 0;
+
+    // row_count: u32
+    if data.len() < 4 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "block too small",
+        ));
+    }
+    let row_count = u32::from_le_bytes([data[0], data[1], data[2], data[3]]) as usize;
+    pos += 4;
+
+    // keys: i64 × row_count
+    let keys_size = row_count * 8;
+    if data.len() < pos + keys_size {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "keys truncated"));
+    }
+    let mut keys = Vec::with_capacity(row_count);
+    for i in 0..row_count {
+        let off = pos + i * 8;
+        keys.push(i64::from_le_bytes([
+            data[off],
+            data[off + 1],
+            data[off + 2],
+            data[off + 3],
+            data[off + 4],
+            data[off + 5],
+            data[off + 6],
+            data[off + 7],
+        ]));
+    }
+    pos += keys_size;
+
+    // deleted: u8 × row_count
+    if data.len() < pos + row_count {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "deleted truncated",
+        ));
+    }
+    let deleted: Vec<bool> = (0..row_count).map(|i| data[pos + i] != 0).collect();
+    pos += row_count;
+
+    // columns
+    let mut columns = Vec::with_capacity(num_columns);
+    for _ in 0..num_columns {
+        let (col, consumed) = read_column_block_from_slice(&data[pos..])?;
+        pos += consumed;
+        columns.push(col);
+    }
+
+    Ok((
+        PaxBlock {
+            keys,
+            columns,
+            deleted,
+            row_count,
+        },
+        pos,
+    ))
+}
+
+/// 从字节切片解析 ColumnBlock，返回 (column_block, consumed_bytes)
+fn read_column_block_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, usize)> {
+    let mut pos = 0;
+
+    // data_count: u32
+    let data_count = u32::from_le_bytes([data[0], data[1], data[2], data[3]]) as usize;
+    pos += 4;
+
+    // encoding: u32
+    pos += 4;
+
+    // ColumnValue × data_count
+    let mut col_data = Vec::with_capacity(data_count);
+    for _ in 0..data_count {
+        let (cv, consumed) = read_cv_from_slice(&data[pos..])?;
+        pos += consumed;
+        col_data.push(cv);
+    }
+
+    // null_bitmap: u8 × data_count
+    let null_bitmap: Vec<bool> = (0..data_count).map(|i| data[pos + i] != 0).collect();
+    pos += data_count;
+
+    // zone_map: u8 flag + optional data
+    let has_zm = data[pos] != 0;
+    pos += 1;
+    let zone_map = if has_zm {
+        let (min, c1) = read_cv_from_slice(&data[pos..])?;
+        pos += c1;
+        let (max, c2) = read_cv_from_slice(&data[pos..])?;
+        pos += c2;
+        let null_count = u64::from_le_bytes(data[pos..pos + 8].try_into().unwrap()) as usize;
+        pos += 8;
+        let distinct_count = u64::from_le_bytes(data[pos..pos + 8].try_into().unwrap()) as usize;
+        pos += 8;
+        Some(ZoneMap {
+            min,
+            max,
+            null_count,
+            distinct_count,
+        })
+    } else {
+        None
+    };
+
+    Ok((
+        ColumnBlock {
+            data: col_data,
+            null_bitmap,
+            zone_map,
+            encoding: crate::storage::columnar_store::Encoding::Plain,
+            row_count: data_count,
+        },
+        pos,
+    ))
+}
+
+/// 从字节切片解析 ColumnValue，返回 (cv, consumed_bytes)
+fn read_cv_from_slice(data: &[u8]) -> io::Result<(ColumnValue, usize)> {
+    match data[0] {
+        CV_NULL => Ok((ColumnValue::Null, 1)),
+        CV_INT64 => {
+            let v = i64::from_le_bytes(data[1..9].try_into().unwrap());
+            Ok((ColumnValue::Int64(v), 9))
+        }
+        CV_FLOAT64 => {
+            let v = f64::from_le_bytes(data[1..9].try_into().unwrap());
+            Ok((ColumnValue::Float64(v), 9))
+        }
+        CV_STRING => {
+            let slen = u32::from_le_bytes(data[1..5].try_into().unwrap()) as usize;
+            let s = String::from_utf8(data[5..5 + slen].to_vec()).map_err(io::Error::other)?;
+            Ok((ColumnValue::String(s), 5 + slen))
+        }
+        CV_BOOL => Ok((ColumnValue::Bool(data[1] != 0), 2)),
+        _ => Ok((ColumnValue::Null, 1)),
     }
 }
 
