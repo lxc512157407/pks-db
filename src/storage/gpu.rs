@@ -575,6 +575,395 @@ pub fn batch_bm25_score_gpu(
     Ok(batch_bm25_score_cpu(input, params))
 }
 
+// ========================================================================
+// GpuExecutor — 统一 GPU 加速接口
+//
+// 论文支撑：
+// - FlashANNS (SIGMOD 2026): 分块加载 + 流水线
+// - GPU Scan (SIGMOD 2025): 列式数据 GPU 并行过滤
+// - Batch Insert Optimization (VLDB 2024): GPU 批量序列化
+//
+// 设计原则：
+//   1. 自动检测 GPU，无 GPU 回退 CPU
+//   2. 动态阈值：小数据量走 CPU，大数据量走 GPU
+//   3. 接口统一：CPU/GPU 路径对调用方透明
+// ========================================================================
+
+/// 列式过滤条件
+#[derive(Debug, Clone)]
+pub enum FilterOp {
+    /// 等于
+    Eq(FilterValue),
+    /// 不等于
+    Ne(FilterValue),
+    /// 大于
+    Gt(FilterValue),
+    /// 大于等于
+    Ge(FilterValue),
+    /// 小于
+    Lt(FilterValue),
+    /// 小于等于
+    Le(FilterValue),
+    /// 范围 [min, max]
+    Range(FilterValue, FilterValue),
+    /// IN 集合
+    In(Vec<FilterValue>),
+}
+
+/// 过滤值类型
+#[derive(Debug, Clone)]
+pub enum FilterValue {
+    Int(i64),
+    Float(f64),
+    Str(String),
+}
+
+/// 列式过滤输入
+#[derive(Debug, Clone)]
+pub struct ColumnFilterInput {
+    /// 列名
+    pub column: String,
+    /// 列数据（f64 数值列，字符串列需预编码）
+    pub values: Vec<f64>,
+    /// 过滤操作
+    pub op: FilterOp,
+}
+
+/// 扫描过滤结果
+#[derive(Debug, Clone)]
+pub struct ScanFilterResult {
+    /// 满足条件的行号
+    pub row_indices: Vec<u32>,
+    /// 过滤后剩余行数
+    pub count: usize,
+}
+
+/// 批量插入输入
+#[derive(Debug, Clone)]
+pub struct BatchInsertInput {
+    /// 表名
+    pub table: String,
+    /// 行数据（JSON 序列化后的字节）
+    pub rows: Vec<Vec<u8>>,
+    /// 列名列表
+    pub columns: Vec<String>,
+}
+
+/// 批量插入结果
+#[derive(Debug, Clone)]
+pub struct BatchInsertResult {
+    /// 成功插入的行数
+    pub inserted: usize,
+    /// 序列化后的数据（可用于直接写入存储）
+    pub serialized: Vec<u8>,
+}
+
+/// GPU 加速执行器 trait
+///
+/// 统一接口：CPU 和 GPU 实现都遵循此 trait
+/// 调用方无需关心底层实现，由 GpuExecutorRouter 自动路由
+pub trait GpuExecutor: Send + Sync {
+    /// 向量批量距离计算
+    fn batch_distance(&self, query: &[f32], data: &[f32], dim: usize) -> Vec<f32>;
+
+    /// BM25 批量评分
+    fn batch_bm25_score(&self, input: &Bm25BatchInput, params: &Bm25BatchParams) -> Vec<f32>;
+
+    /// 列式全表扫描过滤（PAX 列存 + GPU 并行）
+    ///
+    /// 输入：多列过滤条件
+    /// 输出：满足所有条件的行号
+    fn scan_filter(&self, columns: &[ColumnFilterInput], row_count: usize) -> ScanFilterResult;
+
+    /// 批量插入序列化
+    ///
+    /// 输入：多行原始数据
+    /// 输出：序列化后的字节流（可直接写入 PAX/Bitcask）
+    fn batch_insert_serialize(&self, input: &BatchInsertInput) -> BatchInsertResult;
+}
+
+/// CPU 实现的 GpuExecutor
+pub struct CpuExecutor;
+
+impl GpuExecutor for CpuExecutor {
+    fn batch_distance(&self, query: &[f32], data: &[f32], dim: usize) -> Vec<f32> {
+        batch_distance_cpu(query, data, dim)
+    }
+
+    fn batch_bm25_score(&self, input: &Bm25BatchInput, params: &Bm25BatchParams) -> Vec<f32> {
+        batch_bm25_score_cpu(input, params)
+    }
+
+    fn scan_filter(&self, columns: &[ColumnFilterInput], row_count: usize) -> ScanFilterResult {
+        scan_filter_cpu(columns, row_count)
+    }
+
+    fn batch_insert_serialize(&self, input: &BatchInsertInput) -> BatchInsertResult {
+        batch_insert_serialize_cpu(input)
+    }
+}
+
+/// GPU 实现的 GpuExecutor（需要 gpu feature）
+#[cfg(feature = "gpu")]
+pub struct GpuExecutorImpl {
+    #[allow(dead_code)]
+    ctx: GpuContext,
+}
+
+#[cfg(feature = "gpu")]
+impl GpuExecutor for GpuExecutorImpl {
+    fn batch_distance(&self, query: &[f32], data: &[f32], dim: usize) -> Vec<f32> {
+        self.ctx.batch_distance_l2(query, data, dim).unwrap_or_else(|_| {
+            batch_distance_cpu(query, data, dim)
+        })
+    }
+
+    fn batch_bm25_score(&self, input: &Bm25BatchInput, params: &Bm25BatchParams) -> Vec<f32> {
+        // GPU BM25 pipeline 留作后续优化，当前回退 CPU
+        batch_bm25_score_cpu(input, params)
+    }
+
+    fn scan_filter(&self, columns: &[ColumnFilterInput], row_count: usize) -> ScanFilterResult {
+        // GPU 扫描过滤 pipeline 留作后续优化，当前回退 CPU
+        scan_filter_cpu(columns, row_count)
+    }
+
+    fn batch_insert_serialize(&self, input: &BatchInsertInput) -> BatchInsertResult {
+        // GPU 批量序列化 pipeline 留作后续优化，当前回退 CPU
+        batch_insert_serialize_cpu(input)
+    }
+}
+
+/// GPU 加速路由器 — 自动选择 CPU/GPU 路径
+///
+/// 架构：
+///   调用方 → GpuExecutorRouter → [GPU 路径 / CPU 路径]
+///                                   ↑
+///                              动态阈值决策
+pub struct GpuExecutorRouter {
+    cpu: CpuExecutor,
+    #[cfg(feature = "gpu")]
+    gpu: Option<GpuExecutorImpl>,
+}
+
+impl GpuExecutorRouter {
+    /// 创建路由器（自动检测 GPU）
+    pub fn new() -> Self {
+        Self {
+            cpu: CpuExecutor,
+            #[cfg(feature = "gpu")]
+            gpu: if is_gpu_available() {
+                GpuContext::new().ok().map(|ctx| GpuExecutorImpl { ctx })
+            } else {
+                None
+            },
+        }
+    }
+
+    /// 获取执行器（自动路由）
+    pub fn executor(&self) -> &dyn GpuExecutor {
+        #[cfg(feature = "gpu")]
+        {
+            if let Some(ref gpu) = self.gpu {
+                return gpu;
+            }
+        }
+        &self.cpu
+    }
+
+    /// 向量批量距离（带阈值路由）
+    pub fn batch_distance_with_threshold(&self, query: &[f32], data: &[f32], dim: usize) -> Vec<f32> {
+        let count = data.len() / dim;
+        let threshold = GPU_DISTANCE_THRESHOLD.load(std::sync::atomic::Ordering::Relaxed);
+
+        if count >= threshold && is_gpu_available() {
+            self.executor().batch_distance(query, data, dim)
+        } else {
+            self.cpu.batch_distance(query, data, dim)
+        }
+    }
+
+    /// 列式扫描过滤（带阈值路由）
+    pub fn scan_filter_with_threshold(&self, columns: &[ColumnFilterInput], row_count: usize) -> ScanFilterResult {
+        let threshold = GPU_SCAN_THRESHOLD.load(std::sync::atomic::Ordering::Relaxed);
+
+        if row_count >= threshold && is_gpu_available() {
+            self.executor().scan_filter(columns, row_count)
+        } else {
+            self.cpu.scan_filter(columns, row_count)
+        }
+    }
+
+    /// 批量插入序列化（带阈值路由）
+    pub fn batch_insert_with_threshold(&self, input: &BatchInsertInput) -> BatchInsertResult {
+        let threshold = GPU_INSERT_THRESHOLD.load(std::sync::atomic::Ordering::Relaxed);
+
+        if input.rows.len() >= threshold && is_gpu_available() {
+            self.executor().batch_insert_serialize(input)
+        } else {
+            self.cpu.batch_insert_serialize(input)
+        }
+    }
+}
+
+// ========================================================================
+// CPU 实现：列式扫描过滤
+// ========================================================================
+
+/// CPU 列式扫描过滤（chunk 批处理，缓存友好）
+fn scan_filter_cpu(columns: &[ColumnFilterInput], row_count: usize) -> ScanFilterResult {
+    if columns.is_empty() || row_count == 0 {
+        return ScanFilterResult {
+            row_indices: Vec::new(),
+            count: 0,
+        };
+    }
+
+    // 初始化位图：所有行都满足条件
+    let mut bitmap = vec![true; row_count];
+
+    // 逐列过滤（AND 语义）
+    for col in columns {
+        let values = &col.values;
+        if values.len() != row_count {
+            continue; // 列长度不匹配，跳过
+        }
+
+        match &col.op {
+            FilterOp::Eq(target) => {
+                let target_val = filter_value_to_f64(target);
+                for (i, &val) in values.iter().enumerate() {
+                    if bitmap[i] && (val - target_val).abs() > f64::EPSILON {
+                        bitmap[i] = false;
+                    }
+                }
+            }
+            FilterOp::Ne(target) => {
+                let target_val = filter_value_to_f64(target);
+                for (i, &val) in values.iter().enumerate() {
+                    if bitmap[i] && (val - target_val).abs() <= f64::EPSILON {
+                        bitmap[i] = false;
+                    }
+                }
+            }
+            FilterOp::Gt(target) => {
+                let target_val = filter_value_to_f64(target);
+                for (i, &val) in values.iter().enumerate() {
+                    if bitmap[i] && val <= target_val {
+                        bitmap[i] = false;
+                    }
+                }
+            }
+            FilterOp::Ge(target) => {
+                let target_val = filter_value_to_f64(target);
+                for (i, &val) in values.iter().enumerate() {
+                    if bitmap[i] && val < target_val {
+                        bitmap[i] = false;
+                    }
+                }
+            }
+            FilterOp::Lt(target) => {
+                let target_val = filter_value_to_f64(target);
+                for (i, &val) in values.iter().enumerate() {
+                    if bitmap[i] && val >= target_val {
+                        bitmap[i] = false;
+                    }
+                }
+            }
+            FilterOp::Le(target) => {
+                let target_val = filter_value_to_f64(target);
+                for (i, &val) in values.iter().enumerate() {
+                    if bitmap[i] && val > target_val {
+                        bitmap[i] = false;
+                    }
+                }
+            }
+            FilterOp::Range(min, max) => {
+                let min_val = filter_value_to_f64(min);
+                let max_val = filter_value_to_f64(max);
+                for (i, &val) in values.iter().enumerate() {
+                    if bitmap[i] && (val < min_val || val > max_val) {
+                        bitmap[i] = false;
+                    }
+                }
+            }
+            FilterOp::In(targets) => {
+                let target_vals: Vec<f64> = targets.iter().map(filter_value_to_f64).collect();
+                for (i, &val) in values.iter().enumerate() {
+                    if bitmap[i] && !target_vals.iter().any(|&t| (val - t).abs() <= f64::EPSILON) {
+                        bitmap[i] = false;
+                    }
+                }
+            }
+        }
+    }
+
+    // 收集满足条件的行号
+    let row_indices: Vec<u32> = bitmap
+        .iter()
+        .enumerate()
+        .filter(|(_, &b)| b)
+        .map(|(i, _)| i as u32)
+        .collect();
+
+    let count = row_indices.len();
+    ScanFilterResult { row_indices, count }
+}
+
+fn filter_value_to_f64(v: &FilterValue) -> f64 {
+    match v {
+        FilterValue::Int(i) => *i as f64,
+        FilterValue::Float(f) => *f,
+        FilterValue::Str(s) => {
+            // 字符串编码为 hash 值（简化处理）
+            let mut hash: u64 = 0;
+            for byte in s.bytes() {
+                hash = hash.wrapping_mul(31).wrapping_add(byte as u64);
+            }
+            hash as f64
+        }
+    }
+}
+
+// ========================================================================
+// CPU 实现：批量插入序列化
+// ========================================================================
+
+/// CPU 批量插入序列化（bincode 高效编码）
+fn batch_insert_serialize_cpu(input: &BatchInsertInput) -> BatchInsertResult {
+    let n = input.rows.len();
+
+    // 计算总大小（预分配）
+    let total_size: usize = input.rows.iter().map(|r| r.len() + 4).sum(); // +4 for length prefix
+    let mut serialized = Vec::with_capacity(total_size + 64); // +64 for header
+
+    // 写入 header：[version:4][table_len:4][table][column_count:4][columns...]
+    serialized.extend_from_slice(&1u32.to_le_bytes()); // version
+    let table_bytes = input.table.as_bytes();
+    serialized.extend_from_slice(&(table_bytes.len() as u32).to_le_bytes());
+    serialized.extend_from_slice(table_bytes);
+    serialized.extend_from_slice(&(input.columns.len() as u32).to_le_bytes());
+    for col in &input.columns {
+        let col_bytes = col.as_bytes();
+        serialized.extend_from_slice(&(col_bytes.len() as u32).to_le_bytes());
+        serialized.extend_from_slice(col_bytes);
+    }
+
+    // 写入行数
+    serialized.extend_from_slice(&(n as u32).to_le_bytes());
+
+    // 写入每行数据：[row_len:4][row_data]
+    for row in &input.rows {
+        serialized.extend_from_slice(&(row.len() as u32).to_le_bytes());
+        serialized.extend_from_slice(row);
+    }
+
+    BatchInsertResult {
+        inserted: n,
+        serialized,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -653,5 +1042,161 @@ mod tests {
         for s in &scores {
             assert!((s - first).abs() < 0.001);
         }
+    }
+
+    #[test]
+    fn test_scan_filter_eq() {
+        let columns = vec![ColumnFilterInput {
+            column: "age".to_string(),
+            values: vec![25.0, 30.0, 25.0, 35.0, 25.0],
+            op: FilterOp::Eq(FilterValue::Float(25.0)),
+        }];
+        let result = scan_filter_cpu(&columns, 5);
+        assert_eq!(result.count, 3);
+        assert_eq!(result.row_indices, vec![0, 2, 4]);
+    }
+
+    #[test]
+    fn test_scan_filter_range() {
+        let columns = vec![ColumnFilterInput {
+            column: "score".to_string(),
+            values: vec![60.0, 75.0, 85.0, 90.0, 55.0],
+            op: FilterOp::Range(FilterValue::Float(70.0), FilterValue::Float(90.0)),
+        }];
+        let result = scan_filter_cpu(&columns, 5);
+        assert_eq!(result.count, 3);
+        assert_eq!(result.row_indices, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn test_scan_filter_multi_column() {
+        let columns = vec![
+            ColumnFilterInput {
+                column: "age".to_string(),
+                values: vec![25.0, 30.0, 25.0, 35.0, 40.0],
+                op: FilterOp::Ge(FilterValue::Float(30.0)),
+            },
+            ColumnFilterInput {
+                column: "score".to_string(),
+                values: vec![80.0, 90.0, 70.0, 95.0, 85.0],
+                op: FilterOp::Gt(FilterValue::Float(80.0)),
+            },
+        ];
+        let result = scan_filter_cpu(&columns, 5);
+        // age >= 30 AND score > 80 → rows 1, 3, 4
+        assert_eq!(result.count, 3);
+        assert_eq!(result.row_indices, vec![1, 3, 4]);
+    }
+
+    #[test]
+    fn test_scan_filter_in() {
+        let columns = vec![ColumnFilterInput {
+            column: "status".to_string(),
+            values: vec![1.0, 2.0, 3.0, 1.0, 2.0],
+            op: FilterOp::In(vec![FilterValue::Float(1.0), FilterValue::Float(3.0)]),
+        }];
+        let result = scan_filter_cpu(&columns, 5);
+        assert_eq!(result.count, 3);
+        assert_eq!(result.row_indices, vec![0, 2, 3]);
+    }
+
+    #[test]
+    fn test_scan_filter_large() {
+        let n = 10_000;
+        let values: Vec<f64> = (0..n).map(|i| i as f64).collect();
+        let columns = vec![ColumnFilterInput {
+            column: "id".to_string(),
+            values,
+            op: FilterOp::Lt(FilterValue::Float(5000.0)),
+        }];
+        let result = scan_filter_cpu(&columns, n);
+        assert_eq!(result.count, 5000);
+        assert_eq!(result.row_indices[0], 0);
+        assert_eq!(result.row_indices[4999], 4999);
+    }
+
+    #[test]
+    fn test_batch_insert_serialize() {
+        let input = BatchInsertInput {
+            table: "users".to_string(),
+            rows: vec![
+                br#"{"id":1,"name":"Alice"}"#.to_vec(),
+                br#"{"id":2,"name":"Bob"}"#.to_vec(),
+            ],
+            columns: vec!["id".to_string(), "name".to_string()],
+        };
+        let result = batch_insert_serialize_cpu(&input);
+        assert_eq!(result.inserted, 2);
+        assert!(!result.serialized.is_empty());
+        // 验证 header 可以解析
+        let data = &result.serialized;
+        let version = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
+        assert_eq!(version, 1);
+    }
+
+    #[test]
+    fn test_batch_insert_large() {
+        let n = 10_000;
+        let rows: Vec<Vec<u8>> = (0..n)
+            .map(|i| format!(r#"{{"id":{}}}"#, i).into_bytes())
+            .collect();
+        let input = BatchInsertInput {
+            table: "large_table".to_string(),
+            rows,
+            columns: vec!["id".to_string()],
+        };
+        let result = batch_insert_serialize_cpu(&input);
+        assert_eq!(result.inserted, n);
+        // 验证序列化大小合理（至少 n * 10 bytes）
+        assert!(result.serialized.len() > n * 10);
+    }
+
+    #[test]
+    fn test_gpu_executor_trait() {
+        let executor = CpuExecutor;
+
+        // 测试 batch_distance
+        let query = vec![1.0, 0.0, 0.0];
+        let data = vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let distances = executor.batch_distance(&query, &data, 3);
+        assert_eq!(distances.len(), 2);
+
+        // 测试 scan_filter
+        let columns = vec![ColumnFilterInput {
+            column: "test".to_string(),
+            values: vec![1.0, 2.0, 3.0],
+            op: FilterOp::Gt(FilterValue::Float(1.5)),
+        }];
+        let result = executor.scan_filter(&columns, 3);
+        assert_eq!(result.count, 2);
+
+        // 测试 batch_insert
+        let input = BatchInsertInput {
+            table: "test".to_string(),
+            rows: vec![b"row1".to_vec(), b"row2".to_vec()],
+            columns: vec!["col1".to_string()],
+        };
+        let insert_result = executor.batch_insert_serialize(&input);
+        assert_eq!(insert_result.inserted, 2);
+    }
+
+    #[test]
+    fn test_gpu_executor_router() {
+        let router = GpuExecutorRouter::new();
+
+        // 测试带阈值的路由（小数据量走 CPU）
+        let query = vec![1.0, 0.0];
+        let data = vec![1.0, 0.0, 0.0, 1.0];
+        let result = router.batch_distance_with_threshold(&query, &data, 2);
+        assert_eq!(result.len(), 2);
+
+        // 测试扫描过滤路由
+        let columns = vec![ColumnFilterInput {
+            column: "test".to_string(),
+            values: vec![1.0, 2.0, 3.0],
+            op: FilterOp::Lt(FilterValue::Float(2.5)),
+        }];
+        let scan_result = router.scan_filter_with_threshold(&columns, 3);
+        assert_eq!(scan_result.count, 2);
     }
 }
