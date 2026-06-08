@@ -34,6 +34,11 @@ PKS-DB 是全球首个原生支持 DSQP (Dynamic-Static Query Protocol) 的 AI A
 | **Epoch-based OCC** | SIGMOD 2026 | 地理复制数据库的乐观并发控制 | CRDT 并发优化 | 📋 远期参考 |
 | **LAI** | arXiv 2025 | 学习型自适应索引，查询越多索引越完善 | 自适应索引增强 | ✅ 已采纳 |
 | **LITune** | SIGMOD 2025 | RL 自动调优索引参数，98% runtime 缩减 | 索引参数调优 | ✅ 已采纳 |
+| **FlashANNS** | SIGMOD 2026 | FlashAttention 思想做 GPU ANN，分块加载 + 流水线，billion 级 | GPU 向量距离计算 | ✅ 计划采纳 |
+| **GPU-Native IVF-RaBitQ** | SIGMOD 2026 | GPU 原生距离计算，RaBitQ 1-bit 量化 + popcount | GPU 量化距离 | 📋 远期参考 |
+| **PathWeaver** | USENIX ATC 2025 | 多 GPU 图搜索，计算-内存分离 | 多 GPU 扩展 | 📋 远期参考 |
+| **SOTA GPU ANN** | VLDB 2024 | 并行图搜索，超越 CPU/GPU 现有方法 | GPU HNSW 搜索 | 📋 远期参考 |
+| **FAISS GPU** | Meta (持续更新) | 工业级 GPU 向量搜索，IVF-PQ + 批量距离 | GPU 工程参考 | 📋 工程参考 |
 
 ## v0.6.0 基准测试结果
 
@@ -478,6 +483,80 @@ Columns: [data_count: u32 + encoding: u32 + ColumnValues + null_bitmap + zone_ma
 - 过滤扫：27.9µs → **21.8µs**（再快 22%）
 - 比 Bitcask 快 **39x**，比 emdb 快 **40x**
 
+### P3.0 - GPU 加速（ash + Vulkan Compute Shader）
+
+**日期**: 2026-06-08（开发中）
+
+**论文支撑**：
+- FlashANNS (SIGMOD 2026) — FlashAttention 思想做 GPU ANN，分块加载 + 流水线，billion 级向量
+- GPU-Native IVF-RaBitQ (SIGMOD 2026) — GPU 原生距离计算，RaBitQ 1-bit 量化 + popcount
+- SOTA GPU ANN (VLDB 2024) — 并行图搜索，超越 CPU/GPU 现有方法
+- PathWeaver (USENIX ATC 2025) — 多 GPU 图搜索，计算-内存分离
+- FAISS GPU (Meta) — 工业级 GPU 向量搜索，IVF-PQ + 批量距离
+
+**技术选型**：
+- **ash** (Khronos 官方 Rust Vulkan 绑定) — 极轻（+200KB），纯 Rust，信创合规
+- **Vulkan Compute Shader** (GLSL → SPIR-V) — 跨平台 GPU 计算
+- **Cargo feature flag** `gpu` — 默认不启用，无 GPU 时自动回退 CPU SIMD
+
+**支持显卡**：
+| 品牌 | Vulkan 支持 | 说明 |
+|------|------------|------|
+| NVIDIA | 全支持 | 所有现代 GPU |
+| AMD | 全支持 | 所有现代 GPU |
+| Intel | 全支持 | 核显也支持 |
+| 摩尔线程 | 全支持 | 国产 GPU，Vulkan 1.3 |
+| 景嘉微 | 全支持 | 国产 GPU |
+| Apple | 需 MoltenVK | Vulkan→Metal 翻译层 |
+
+**亿级规模设计**（参考 FlashANNS）：
+```
+数据规模     向量数      GPU 显存需求    分块策略
+小规模       10K-100K    < 100MB        单次加载
+中规模       100K-10M    100MB-10GB     分块加载（FlashANNS 思想）
+大规模       10M-100M    10GB-100GB     IVF 分桶 + 分块加载
+亿级         100M-1B     100GB+         IVF-RaBitQ + 多 GPU（PathWeaver）
+```
+
+**实现架构**：
+```
+1. GPU 设备初始化（ash + Vulkan instance + compute queue）
+2. Compute Pipeline 创建（GLSL → SPIR-V 编译时预编译）
+3. 批量距离计算：
+   - 小规模（< 100K）：单次 dispatch，全部加载到 GPU
+   - 中规模（100K-10M）：分块 dispatch（FlashANNS 思想）
+   - 大规模（10M+）：IVF 分桶 + 分块 dispatch
+4. 无 GPU 时自动回退 CPU SIMD（已有实现）
+```
+
+**Compute Shader**（GLSL）：
+```glsl
+#version 450
+layout(local_size_x = 256) in;
+layout(set = 0, binding = 0) readonly buffer QueryBuf { float query[]; };
+layout(set = 0, binding = 1) readonly buffer DataBuf { float data[]; };
+layout(set = 0, binding = 2) writeonly buffer DistBuf { float dist[]; };
+layout(constant_id = 0) const uint DIM = 128;
+
+void main() {
+    uint gid = gl_GlobalInvocationID.x;
+    float sum = 0.0;
+    for (uint i = 0; i < DIM; i++) {
+        float diff = query[i] - data[gid * DIM + i];
+        sum += diff * diff;
+    }
+    dist[gid] = sqrt(sum);
+}
+```
+
+**信创合规**：
+- ash：Apache-2.0 协议，纯 Rust，无闭源依赖
+- Vulkan：Khronos 开放标准，国产 GPU 全支持
+- 不依赖 CUDA（NVIDIA 闭源）
+- Cargo feature flag 控制，不启用时零影响
+
+**测试**：待实现
+
 ### P2 - append-only write path 优化
 
 **来源**: Bitcask 论文（Riak 存储引擎）
@@ -517,15 +596,11 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 - DSQP 的 data 字段天然支持 merge
 - 声明式定义合并语义
 
-### P5 - GPU 列存加速
+### P5 - GPU 列存加速 → 已升级为 P3.0 (ash + Vulkan)
 
-**来源**: SIGMOD'26 - L3: GPU-Native Co-Designed Data Format
-**作者**: 清华 Huanchen Zhang 组
+**原来源**: SIGMOD'26 - L3: GPU-Native Co-Designed Data Format (清华 Huanchen Zhang 组)
 
-DSQP 的 `fields` 字段投影天然适合列存：
-- GPU 并行化列扫描
-- 损失压缩（lossless lightweight compression）
-- 适合分析型查询（AI Agent 批量统计）
+已合并到 P3.0 GPU 加速方案，使用 ash + Vulkan Compute Shader 实现。详见 P3.0 节。
 
 ## 长期方向
 
@@ -570,10 +645,10 @@ DSQP 的 `fields` 字段投影天然适合列存：
 | **v2.4** | LAI 自适应索引增强 — AdaptiveRouter + 热字段追踪 | arXiv:2508.03471, LITune SIGMOD'25 | ✅ |
 | **v2.5** | 列直旋优化 — 列处理完直接旋转成行，零中间分配 | PAX 数据流方法论 | ✅ |
 | **v2.6** | SIMD 向量化过滤 + PAX mmap 直读 | SSE2 std::arch, memmap2 | ✅ |
-| **v3.0** | GPU 加速 (FlashANNS) | SIGMOD 2026 | 📋 远期规划 |
+| **v3.0** | GPU 加速 — ash + Vulkan Compute Shader，亿级向量距离计算 | FlashANNS SIGMOD'26, IVF-RaBitQ, PathWeaver | � 开发中 |
 
 > **当前版本**: v2.6 — PAX 双引擎 + Aeris Filter + LAI + 列直旋 + SIMD + mmap 全部完成。
-> **下一步**: v3.0 GPU 加速或其他方向。
+> **下一步**: v3.0 GPU 加速（ash + Vulkan），支持亿级向量距离计算。
 
 ## v2.0 综合性能基准测试（vs emdb）
 

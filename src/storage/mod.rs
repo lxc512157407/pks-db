@@ -13,6 +13,7 @@ pub mod columnar_store;
 pub mod crdt;
 pub mod field_index;
 pub mod gc_worker;
+pub mod gpu;
 pub mod graph_stream;
 pub mod kg_reasoner;
 pub mod learned_index;
