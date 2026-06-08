@@ -1,0 +1,88 @@
+// 列式扫描过滤 compute shader
+// 论文支撑：GPU Scan (SIGMOD 2025) — 列式数据 GPU 并行过滤
+// 每个 workitem 处理一行，判断是否满足所有过滤条件
+//
+// 数据布局：
+//   columns[] — 多列数据，每列连续存储
+//   filter_vals[] — 每列的过滤目标值
+//   filter_ops[] — 每列的过滤操作类型（0=Eq, 1=Ne, 2=Gt, 3=Ge, 4=Lt, 5=Le）
+//   bitmap[] — 输出位图（1=匹配, 0=不匹配）
+
+#version 450
+layout(local_size_x = 256) in;
+
+// 列数据（多列连续存储，每列 row_count 个值）
+layout(set = 0, binding = 0) readonly buffer ColumnData {
+    float columns[];
+};
+
+// 过滤目标值（每列一个）
+layout(set = 0, binding = 1) readonly buffer FilterVals {
+    float filter_vals[];
+};
+
+// 过滤操作类型（每列一个，u32 编码）
+layout(set = 0, binding = 2) readonly buffer FilterOps {
+    uint filter_ops[];
+};
+
+// 输出位图
+layout(set = 0, binding = 3) buffer OutputBitmap {
+    uint bitmap[];
+};
+
+// Push constants
+layout(push_constant) uniform PushConstants {
+    uint row_count;    // 总行数
+    uint col_count;    // 过滤列数
+    uint col_stride;   // 每列的 stride（等于 row_count）
+} pc;
+
+// 过滤操作常量
+const uint OP_EQ = 0u;
+const uint OP_NE = 1u;
+const uint OP_GT = 2u;
+const uint OP_GE = 3u;
+const uint OP_LT = 4u;
+const uint OP_LE = 5u;
+
+bool apply_filter(float val, uint op, float target) {
+    const float EPSILON = 1e-6;
+    switch (op) {
+        case OP_EQ: return abs(val - target) < EPSILON;
+        case OP_NE: return abs(val - target) >= EPSILON;
+        case OP_GT: return val > target;
+        case OP_GE: return val >= target;
+        case OP_LT: return val < target;
+        case OP_LE: return val <= target;
+        default: return false;
+    }
+}
+
+void main() {
+    uint row = gl_GlobalInvocationID.x;
+    if (row >= pc.row_count) return;
+
+    // 检查该行是否满足所有过滤条件（AND 语义）
+    bool matched = true;
+    for (uint col = 0u; col < pc.col_count; col++) {
+        uint idx = col * pc.col_stride + row;
+        float val = columns[idx];
+        float target = filter_vals[col];
+        uint op = filter_ops[col];
+
+        if (!apply_filter(val, op, target)) {
+            matched = false;
+            break;
+        }
+    }
+
+    // 写入位图（原子操作，每个 bit 表示一行）
+    // 使用 uint 的每一位表示一行，32 行共享一个 uint
+    uint word_idx = row / 32u;
+    uint bit_idx = row % 32u;
+
+    if (matched) {
+        atomicOr(bitmap[word_idx], 1u << bit_idx);
+    }
+}

@@ -9,15 +9,24 @@ fn main() {
     if env::var("CARGO_FEATURE_GPU").is_ok() {
         let manifest_dir = env::var("CARGO_MANIFEST_DIR").unwrap();
         let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
-        let glsl_path = PathBuf::from(&manifest_dir).join("shaders/distance_l2.comp");
-        let spv_path = out_dir.join("distance_l2.spv");
+        let shaders_dir = PathBuf::from(&manifest_dir).join("shaders");
 
-        compile_glsl_to_spirv(&glsl_path, &spv_path);
+        // 编译所有 compute shader
+        let shaders = ["distance_l2.comp", "scan_filter.comp", "batch_insert.comp"];
 
-        println!("cargo:warning=GPU shader compiled: {}", spv_path.display());
+        for shader_name in &shaders {
+            let glsl_path = shaders_dir.join(shader_name);
+            let spv_name = shader_name.replace(".comp", ".spv");
+            let spv_path = out_dir.join(&spv_name);
+
+            if glsl_path.exists() {
+                compile_glsl_to_spirv(&glsl_path, &spv_path);
+                println!("cargo:warning=GPU shader compiled: {} -> {}", shader_name, spv_name);
+            }
+        }
     }
 
-    println!("cargo:rerun-if-changed=shaders/distance_l2.comp");
+    println!("cargo:rerun-if-changed=shaders/");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_GPU");
 }
 

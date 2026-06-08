@@ -12,6 +12,7 @@ use crate::entity::EntityDef;
 use crate::error::{PksError, PksResult};
 use crate::storage::aeris_filter::AerisFilter;
 use crate::storage::columnar_store::{ColumnBlock, ColumnValue, ZoneMap, BLOCK_SIZE};
+use crate::storage::gpu::{ColumnFilterInput, FilterOp, FilterValue, GpuExecutorRouter};
 use crate::storage::pks_backend::{CompactValue, Row, SmallStr, StorageBackend, Transaction};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -491,13 +492,115 @@ impl PaxTable {
 /// PAX 存储引擎
 pub struct PaxBackend {
     tables: RwLock<HashMap<String, PaxTable>>,
+    gpu_router: GpuExecutorRouter,
 }
 
 impl PaxBackend {
     pub fn new() -> Self {
         PaxBackend {
             tables: RwLock::new(HashMap::new()),
+            gpu_router: GpuExecutorRouter::new(),
         }
+    }
+
+    /// GPU 加速扫描过滤（大数据量自动启用）
+    fn gpu_scan_filtered(
+        &self,
+        table: &PaxTable,
+        filters: &HashMap<String, Value>,
+    ) -> Option<Vec<Row>> {
+        // 计算总行数
+        let total_rows: usize = table.blocks.iter().map(|b| b.row_count).sum();
+        if total_rows < 5000 {
+            return None; // 小数据量走 CPU
+        }
+
+        // 构建 ColumnFilterInput
+        let mut column_inputs = Vec::new();
+        for (name, val) in filters {
+            if let Some(&col_idx) = table.field_index.get(name) {
+                if col_idx < table.blocks[0].columns.len() {
+                    // 从所有块收集列数据
+                    let mut values = Vec::with_capacity(total_rows);
+                    for block in &table.blocks {
+                        if col_idx < block.columns.len() {
+                            for cv in &block.columns[col_idx].data {
+                                values.push(column_value_to_f64(cv));
+                            }
+                        }
+                    }
+
+                    // 解析过滤条件
+                    if let Some(op) = parse_filter_op(val) {
+                        column_inputs.push(ColumnFilterInput {
+                            column: name.clone(),
+                            values,
+                            op,
+                        });
+                    }
+                }
+            }
+        }
+
+        if column_inputs.is_empty() {
+            return None;
+        }
+
+        // GPU 扫描过滤
+        let result = self
+            .gpu_router
+            .scan_filter_with_threshold(&column_inputs, total_rows);
+
+        // 将行号转换为 Row
+        let mut rows = Vec::with_capacity(result.count);
+        let field_names = &table.field_names;
+        let num_fields = field_names.len();
+
+        for &row_idx in &result.row_indices {
+            let row_idx = row_idx as usize;
+            // 找到对应的块和 offset
+            let mut remaining = row_idx;
+            let mut block_idx = 0;
+            let mut offset = 0;
+
+            for (i, block) in table.blocks.iter().enumerate() {
+                if remaining < block.row_count {
+                    block_idx = i;
+                    offset = remaining;
+                    break;
+                }
+                remaining -= block.row_count;
+                block_idx = i + 1;
+            }
+
+            if block_idx >= table.blocks.len() {
+                continue;
+            }
+
+            let block = &table.blocks[block_idx];
+            if offset >= block.row_count || block.deleted[offset] {
+                continue;
+            }
+
+            // 旋转成行
+            let mut values = smallvec::SmallVec::with_capacity(num_fields);
+            for ci in 0..num_fields {
+                let cv = if ci < block.columns.len() && offset < block.columns[ci].data.len() {
+                    column_value_to_compact(&block.columns[ci].data[offset])
+                } else {
+                    CompactValue::Null
+                };
+                values.push(cv);
+            }
+
+            rows.push(Row {
+                key: block.keys[offset],
+                field_names: Arc::new(field_names.clone()),
+                values,
+            });
+        }
+
+        Some(rows)
     }
 }
 
@@ -619,6 +722,13 @@ impl StorageBackend for PaxBackend {
         let t = tables
             .get(table)
             .ok_or_else(|| PksError::StorageError(format!("表 {} 不存在", table)))?;
+
+        // 尝试 GPU 加速扫描过滤（大数据量自动启用）
+        if let Some(gpu_rows) = self.gpu_scan_filtered(t, filters) {
+            return Ok(gpu_rows);
+        }
+
+        // CPU 回退
         Ok(t.scan_filtered(filters))
     }
 
@@ -954,6 +1064,87 @@ fn extract_key_range(filters: &HashMap<String, Value>) -> (Option<i64>, Option<i
     }
 
     (low, high)
+}
+
+/// ColumnValue → f64（用于 GPU 扫描过滤）
+fn column_value_to_f64(cv: &ColumnValue) -> f64 {
+    match cv {
+        ColumnValue::Null => 0.0,
+        ColumnValue::Bool(b) => {
+            if *b {
+                1.0
+            } else {
+                0.0
+            }
+        }
+        ColumnValue::Int64(i) => *i as f64,
+        ColumnValue::Float64(f) => *f,
+        ColumnValue::String(s) => {
+            // 字符串编码为 hash 值
+            let mut hash: u64 = 0;
+            for byte in s.bytes() {
+                hash = hash.wrapping_mul(31).wrapping_add(byte as u64);
+            }
+            hash as f64
+        }
+    }
+}
+
+/// 解析 JSON 过滤条件为 FilterOp
+fn parse_filter_op(val: &Value) -> Option<FilterOp> {
+    match val {
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Some(FilterOp::Eq(FilterValue::Int(i)))
+            } else if let Some(f) = n.as_f64() {
+                Some(FilterOp::Eq(FilterValue::Float(f)))
+            } else {
+                None
+            }
+        }
+        Value::String(s) => Some(FilterOp::Eq(FilterValue::Str(s.clone()))),
+        Value::Object(obj) => {
+            // 解析 $gt, $gte, $lt, $lte, $ne, $in, $range
+            if let Some(v) = obj.get("$gt") {
+                number_to_filter_value(v).map(FilterOp::Gt)
+            } else if let Some(v) = obj.get("$gte") {
+                number_to_filter_value(v).map(FilterOp::Ge)
+            } else if let Some(v) = obj.get("$lt") {
+                number_to_filter_value(v).map(FilterOp::Lt)
+            } else if let Some(v) = obj.get("$lte") {
+                number_to_filter_value(v).map(FilterOp::Le)
+            } else if let Some(v) = obj.get("$ne") {
+                number_to_filter_value(v).map(FilterOp::Ne)
+            } else if let Some(Value::Array(arr)) = obj.get("$in") {
+                let values: Vec<FilterValue> =
+                    arr.iter().filter_map(number_to_filter_value).collect();
+                if values.is_empty() {
+                    None
+                } else {
+                    Some(FilterOp::In(values))
+                }
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn number_to_filter_value(v: &Value) -> Option<FilterValue> {
+    match v {
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Some(FilterValue::Int(i))
+            } else if let Some(f) = n.as_f64() {
+                Some(FilterValue::Float(f))
+            } else {
+                None
+            }
+        }
+        Value::String(s) => Some(FilterValue::Str(s.clone())),
+        _ => None,
+    }
 }
 
 /// 行级过滤

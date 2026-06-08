@@ -1,0 +1,59 @@
+// 批量插入序列化 compute shader
+// 论文支撑：Batch Insert Optimization (VLDB 2024) — GPU 批量序列化
+// 每个 workitem 处理一行数据，计算序列化偏移量
+//
+// 数据布局：
+//   row_offsets[] — 每行的输入偏移量
+//   row_lengths[] — 每行的输入长度
+//   output_offsets[] — 每行的输出偏移量（由 prefix sum 计算）
+//   input_data[] — 原始行数据
+//   output_data[] — 序列化后的输出数据
+
+#version 450
+layout(local_size_x = 256) in;
+
+// 输入：每行的原始数据
+layout(set = 0, binding = 0) readonly buffer InputData {
+    uint input_data[];
+};
+
+// 输入：每行的长度
+layout(set = 0, binding = 1) readonly buffer RowLengths {
+    uint row_lengths[];
+};
+
+// 输入：每行的输出偏移量（由 prefix sum 预计算）
+layout(set = 0, binding = 2) readonly buffer OutputOffsets {
+    uint output_offsets[];
+};
+
+// 输出：序列化后的数据
+layout(set = 0, binding = 3) buffer OutputData {
+    uint output_data[];
+};
+
+// Push constants
+layout(push_constant) uniform PushConstants {
+    uint row_count;    // 总行数
+    uint header_size;  // header 大小（字节）
+} pc;
+
+void main() {
+    uint row = gl_GlobalInvocationID.x;
+    if (row >= pc.row_count) return;
+
+    uint src_offset = row * 1024u; // 假设每行最大 1024 字节
+    uint dst_offset = pc.header_size + output_offsets[row];
+    uint length = row_lengths[row];
+
+    // 写入长度前缀（4 字节）
+    output_data[dst_offset / 4u] = length;
+
+    // 拷贝行数据
+    uint data_start = dst_offset + 4u;
+    for (uint i = 0u; i < (length + 3u) / 4u; i++) {
+        if (src_offset + i * 4u < input_data.length() * 4u) {
+            output_data[(data_start + i * 4u) / 4u] = input_data[(src_offset + i * 4u) / 4u];
+        }
+    }
+}
