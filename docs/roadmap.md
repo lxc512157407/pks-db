@@ -657,9 +657,12 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 | **v2.5** | 列直旋优化 — 列处理完直接旋转成行，零中间分配 | PAX 数据流方法论 | ✅ |
 | **v2.6** | SIMD 向量化过滤 + PAX mmap 直读 | SSE2 std::arch, memmap2 | ✅ |
 | **v3.0** | GPU 加速 — ash + Vulkan Compute Shader + GpuExecutor + WAL Group Commit + BM25 批量评分 + 扫描过滤 + 批量插入 | FlashANNS SIGMOD'26, IVF-RaBitQ, ARIES WAL | ✅ |
+| **v3.1** | WAL 集成到 PaxBackend + 列式压缩（LZ4/zstd） + 并行扫描（rayon） | PostgreSQL WAL, LZ4 | 📋 规划中 |
+| **v3.2** | Bloom Filter 索引 + MVCC 多版本并发 | Bloom Filter, PostgreSQL MVCC | 📋 规划中 |
+| **v4.0** | 分布式复制（Raft） + SQL 层 + 完整事务隔离 | Raft, SQL标准 | 📋 远期规划 |
 
 > **当前版本**: v3.0 — GPU 加速完整实现（GpuExecutor + WAL + BM25 批量评分 + 扫描过滤 + 批量插入），19 个新测试全通过。
-> **下一步**: 性能基准测试验证 + PAX 存储引擎集成。
+> **下一步**: v3.1 WAL 集成 + 列式压缩 + 并行扫描。
 
 ## v2.0 综合性能基准测试（vs emdb）
 
@@ -798,6 +801,44 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 | **PAX mmap 直读** | v2.6 | P2 | ✅ 已完成 | memmap2 | 大文件零拷贝加载 |
 | **FFX 向量化执行引擎** | v2.5 | P3 | 📋 远期规划 | SIGMOD 2026 (Polytechnique Montréal) | Join 密集查询优化 + LLM 语义算子 |
 | **GPU 加速 (FlashANNS)** | v3.0 | P4 | ✅ 已完成 | SIGMOD 2026 | GpuExecutor + BM25 批量评分 + 扫描过滤 + 批量插入 |
+| **WAL 集成到 PaxBackend** | v3.1 | P0 | 📋 规划中 | ARIES WAL | 写入持久化保障，崩溃恢复 |
+| **列式压缩（LZ4/zstd）** | v3.1 | P1 | 📋 规划中 | LZ4, zstd | 存储空间 3-5x 压缩 |
+| **并行扫描（rayon）** | v3.1 | P1 | 📋 规划中 | rayon | 多核 CPU 并行过滤，2-4x 提升 |
+| **Bloom Filter 索引** | v3.2 | P2 | 📋 规划中 | Bloom Filter | 点查加速 10x，O(1) 不存在判断 |
+| **MVCC 多版本并发** | v3.2 | P2 | 📋 规划中 | PostgreSQL MVCC | 读写不阻塞，快照隔离 |
+
+### v3.1 优化规划详情
+
+**1. WAL 集成到 PaxBackend**
+- 写入流程：Insert → WAL 写入 → 内存更新 → 异步刷盘
+- 崩溃恢复：启动时重放 WAL，恢复未刷盘的数据
+- Group Commit：多个写入共享 fsync，吞吐 8x 提升
+- 文件轮转：WAL 文件超过 256MB 自动轮转
+
+**2. 列式压缩（LZ4/zstd）**
+- LZ4：快速压缩/解压，适合热数据
+- zstd：高压缩比，适合冷数据
+- 按列压缩：每列独立压缩，支持列裁剪
+- 预期收益：存储空间 3-5x 压缩
+
+**3. 并行扫描（rayon）**
+- 多块并行：每个 PAX 块独立过滤，rayon 并行处理
+- 列并行：多列过滤条件并行评估
+- 预期收益：2-4x 扫描加速（取决于 CPU 核心数）
+
+### v3.2 优化规划详情
+
+**1. Bloom Filter 索引**
+- 每个 PAX 块一个 Bloom Filter
+- 点查时先查 Bloom Filter，O(1) 判断不存在
+- 误判率可调（0.1% - 1%）
+- 预期收益：点查加速 10x
+
+**2. MVCC 多版本并发**
+- 每行维护版本号
+- 读操作获取快照，不阻塞写操作
+- 写操作创建新版本，旧版本保留供读取
+- 支持快照隔离（Snapshot Isolation）
 
 ### 生态集成计划
 
