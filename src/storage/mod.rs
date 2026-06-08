@@ -32,8 +32,10 @@ pub mod alt_index;
 pub mod camal_tuner;
 pub mod kg_reasoner;
 pub mod columnar_store;
+pub mod pax_backend;
 
 pub use bitcask_backend::BitcaskBackend;
+pub use pax_backend::PaxBackend;
 pub use bloom::{BloomFilter, FieldBloomFilters};
 pub use pks_backend::{PksBackend, Row, StorageBackend};
 pub use field_index::{Bitmap, FieldIndex};

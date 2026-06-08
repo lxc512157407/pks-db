@@ -96,6 +96,10 @@ harness = false
 name = "row_cache_benchmark"
 harness = false
 
+[[bench]]
+name = "pax_benchmark"
+harness = false
+
 [profile.release]
 opt-level = 3
 lto = true

@@ -4,6 +4,7 @@ use crate::error::PksResult;
 use crate::executor::DsqpExecutor;
 use crate::protocol::DsqpRequest;
 use crate::storage::bitcask_backend::BitcaskBackend;
+use crate::storage::pax_backend::PaxBackend;
 use crate::storage::pks_backend::StorageBackend;
 use std::sync::Arc;
 use tokio::task::JoinSet;
@@ -23,6 +24,12 @@ impl PksDb {
     /// 创建持久化数据库
     pub fn open_path(path: &std::path::Path) -> PksResult<Self> {
         let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_path(path)?);
+        Ok(Self { storage })
+    }
+
+    /// 创建 PAX 内存数据库（PAX 存储引擎，读写都快）
+    pub fn open_pax_memory() -> PksResult<Self> {
+        let storage: Arc<dyn StorageBackend> = Arc::new(PaxBackend::new());
         Ok(Self { storage })
     }
 

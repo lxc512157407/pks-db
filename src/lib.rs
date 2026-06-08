@@ -4,6 +4,8 @@ pub mod engine;
 pub mod entity;
 pub mod error;
 pub mod executor;
+#[cfg(test)]
+mod pax_scan_bench;
 pub mod protocol;
 pub mod storage;
 
