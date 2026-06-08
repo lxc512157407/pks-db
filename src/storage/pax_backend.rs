@@ -8,7 +8,7 @@
 ///   - 旋转: PaxBuffer → ColumnBlock × N 列 (一次性转换)
 ///   - 点查: key → (block_id, offset) → 每列读一个值 → 组装 Row
 ///   - 全扫: 只读目标列 + zone_map 跳过不匹配块 → 延迟物化
-use crate::entity::EntityDef;
+use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::error::{PksError, PksResult};
 use crate::storage::columnar_store::{ColumnBlock, ColumnValue, ZoneMap, BLOCK_SIZE};
 use crate::storage::pks_backend::{CompactValue, Row, SmallStr, StorageBackend, Transaction};
@@ -365,22 +365,45 @@ impl PaxTable {
         rows
     }
 
-    /// 过滤扫描 — zone_map 跳过 + 行级过滤
+    /// 过滤扫描 — zone_map 跳过 + 列级过滤 + 延迟物化
     fn scan_filtered(&self, filters: &HashMap<String, Value>) -> Vec<Row> {
         let mut rows = Vec::new();
 
+        // 预计算过滤列索引
+        let filter_cols: Vec<(usize, &str, ColumnValue)> = filters
+            .iter()
+            .filter_map(|(name, val)| {
+                self.field_index
+                    .get(name)
+                    .map(|&idx| (idx, name.as_str(), json_to_column_value(val)))
+            })
+            .collect();
+
         for block in &self.blocks {
-            // zone_map 裁剪：检查过滤条件是否可能在此块中匹配
+            // zone_map 裁剪：跳过整个块
             if !block_may_match(block, filters, &self.field_index) {
-                continue; // 跳过整个块
+                continue;
             }
 
+            // 列级过滤：只读过滤列，不组装完整 Row
             for offset in 0..block.row_count {
                 if block.deleted[offset] {
                     continue;
                 }
-                if let Some(row) = block.get_row(offset, &self.field_names) {
-                    if row_matches_filters(&row, filters) {
+
+                // 检查过滤条件是否匹配
+                let matched = filter_cols.iter().all(|(col_idx, _, filter_cv)| {
+                    if *col_idx < block.columns.len() && offset < block.columns[*col_idx].data.len()
+                    {
+                        block.columns[*col_idx].data[offset] == *filter_cv
+                    } else {
+                        false
+                    }
+                });
+
+                if matched {
+                    // 延迟物化：匹配时才组装完整 Row
+                    if let Some(row) = block.get_row(offset, &self.field_names) {
                         rows.push(row);
                     }
                 }
