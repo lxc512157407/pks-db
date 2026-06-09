@@ -6,7 +6,7 @@ use crate::error::{PksError, PksResult};
 use crate::protocol::{parse_filter, FilterOp};
 use crate::storage::binary_codec::{
     decode_value_from_bytes, decode_value_from_bytes_bincode, encode_i64_ordered,
-    encode_value_to_bytes, eval_filter_binary, skip_value, BlockIndex, FORMAT_V2,
+    encode_value_to_bytes, eval_filter_binary, skip_value, ZoneMap, FORMAT_V2,
 };
 use crate::storage::bitcask::engine::PksEngine;
 use crate::storage::field_index::{Bitmap, FieldIndex};
@@ -729,8 +729,8 @@ pub struct BitcaskBackend {
     indexes: RwLock<HashMap<String, FieldIndex>>,
     /// L2: 热点缓存 — 双层结构消除 String 分配，parking_lot 消除 syscall
     record_cache: PLRwLock<HashMap<String, HashMap<i64, Arc<Row>>>>,
-    /// 块级索引（Zone Map）- 支持二分查找跳过不匹配块
-    block_indexes: RwLock<HashMap<String, BlockIndex>>,
+    /// 块级索引（Zone Map）- 多级索引支持二分查找跳过不匹配块
+    block_indexes: RwLock<HashMap<String, ZoneMap>>,
 }
 
 impl BitcaskBackend {
@@ -1592,7 +1592,7 @@ impl StorageBackend for BitcaskBackend {
         let capacity = self.engine.count(table).unwrap_or(0) as usize;
         let mut rows: Vec<Row> = Vec::with_capacity(capacity);
 
-        // 检查 BlockIndex 是否可以裁剪（如果块索引表明没有匹配的块，直接返回空）
+        // 检查 ZoneMap 是否可以裁剪（如果块索引表明没有匹配的块，直接返回空）
         let has_empty_blocks = should_use_block_index && key_filter.is_some() && {
             let (filter_value, op) = key_filter.unwrap();
             let filter_bytes = encode_i64_ordered(filter_value).to_le_bytes().to_vec();
@@ -1600,7 +1600,7 @@ impl StorageBackend for BitcaskBackend {
             let block_indexes = self.block_indexes.read().unwrap();
             block_indexes
                 .get(table)
-                .map(|idx| idx.get_blocks_to_scan(&filter_bytes, op).is_empty())
+                .map(|idx| idx.get_candidate_blocks(&filter_bytes, op).is_empty())
                 .unwrap_or(false)
         };
 

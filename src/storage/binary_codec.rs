@@ -61,6 +61,133 @@ impl BlockIndex {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct ZoneMap {
+    blocks: Vec<BlockIndex>,
+    level_1_min: Vec<u8>,
+    level_1_max: Vec<u8>,
+    level_2_blocks: Vec<(u64, u64, Vec<u8>, Vec<u8>)>,
+}
+
+impl ZoneMap {
+    pub fn new() -> Self {
+        ZoneMap {
+            blocks: Vec::new(),
+            level_1_min: Vec::new(),
+            level_1_max: Vec::new(),
+            level_2_blocks: Vec::new(),
+        }
+    }
+
+    pub fn add_block(&mut self, block: BlockIndex) {
+        if self.blocks.is_empty() {
+            self.level_1_min = encode_i64_ordered(block.min_key).to_le_bytes().to_vec();
+            self.level_1_max = encode_i64_ordered(block.max_key).to_le_bytes().to_vec();
+        } else {
+            let new_min = encode_i64_ordered(block.min_key).to_le_bytes();
+            let new_max = encode_i64_ordered(block.max_key).to_le_bytes();
+            if compare_encoded(&new_min, &self.level_1_min) == Some(Ordering::Less) {
+                self.level_1_min = new_min.to_vec();
+            }
+            if compare_encoded(&new_max, &self.level_1_max) == Some(Ordering::Greater) {
+                self.level_1_max = new_max.to_vec();
+            }
+        }
+        self.blocks.push(block);
+
+        if self.blocks.len() % 16 == 0 {
+            let start = (self.blocks.len() - 16) as u64;
+            let end = self.blocks.len() as u64;
+            let mut min_val = self.blocks[start as usize].min_key;
+            let mut max_val = self.blocks[start as usize].max_key;
+            for i in start..end {
+                min_val = min_val.min(self.blocks[i as usize].min_key);
+                max_val = max_val.max(self.blocks[i as usize].max_key);
+            }
+            self.level_2_blocks.push((
+                start,
+                end,
+                encode_i64_ordered(min_val).to_le_bytes().to_vec(),
+                encode_i64_ordered(max_val).to_le_bytes().to_vec(),
+            ));
+        }
+    }
+
+    pub fn get_candidate_blocks(&self, filter_bytes: &[u8], op: u8) -> Vec<usize> {
+        if self.blocks.is_empty() {
+            return Vec::new();
+        }
+
+        match op {
+            2 => {
+                if compare_encoded(filter_bytes, &self.level_1_max) == Some(Ordering::Greater) {
+                    return Vec::new();
+                }
+            }
+            3 => {
+                if compare_encoded(filter_bytes, &self.level_1_max) == Some(Ordering::Greater) {
+                    return Vec::new();
+                }
+            }
+            4 => {
+                if compare_encoded(filter_bytes, &self.level_1_min) == Some(Ordering::Less) {
+                    return Vec::new();
+                }
+            }
+            5 => {
+                if compare_encoded(filter_bytes, &self.level_1_min) == Some(Ordering::Less) {
+                    return Vec::new();
+                }
+            }
+            _ => {}
+        }
+
+        let mut candidates = Vec::new();
+
+        if !self.level_2_blocks.is_empty() {
+            for (start, end, min_val, max_val) in &self.level_2_blocks {
+                let include = match op {
+                    2 => compare_encoded(filter_bytes, max_val) != Some(Ordering::Greater),
+                    3 => compare_encoded(filter_bytes, max_val) != Some(Ordering::Greater),
+                    4 => compare_encoded(filter_bytes, min_val) != Some(Ordering::Less),
+                    5 => compare_encoded(filter_bytes, min_val) != Some(Ordering::Less),
+                    _ => true,
+                };
+                if include {
+                    for i in *start..*end {
+                        candidates.push(i as usize);
+                    }
+                }
+            }
+        } else {
+            for (i, block) in self.blocks.iter().enumerate() {
+                let min_key_bytes = encode_i64_ordered(block.min_key).to_le_bytes();
+                let max_key_bytes = encode_i64_ordered(block.max_key).to_le_bytes();
+                let include = match op {
+                    2 => compare_encoded(filter_bytes, &max_key_bytes) != Some(Ordering::Greater),
+                    3 => compare_encoded(filter_bytes, &min_key_bytes) != Some(Ordering::Less),
+                    4 => compare_encoded(filter_bytes, &min_key_bytes) != Some(Ordering::Less),
+                    5 => compare_encoded(filter_bytes, &max_key_bytes) != Some(Ordering::Greater),
+                    _ => true,
+                };
+                if include {
+                    candidates.push(i);
+                }
+            }
+        }
+
+        candidates
+    }
+
+    pub fn len(&self) -> usize {
+        self.blocks.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.blocks.is_empty()
+    }
+}
+
 pub fn encode_i64_ordered(v: i64) -> u64 {
     (v as u64) ^ 0x8000000000000000
 }
