@@ -250,7 +250,7 @@ fn kdf(z: &[u8], klen: usize) -> Vec<u8> {
 }
 
 /// 椭圆曲线标量乘法（简化版，复用 ec 模块的逻辑）
-fn scalar_mul_ec(k: &U256, p: &EcPoint, curve: &Sm9Curve) -> EcPoint {
+pub fn scalar_mul_ec(k: &U256, p: &EcPoint, curve: &Sm9Curve) -> EcPoint {
     // 使用仿射坐标的朴素倍点加法
     let _zero = Fp::zero(curve.p);
     let mut result = EcPoint::infinity(curve.p);
@@ -265,6 +265,11 @@ fn scalar_mul_ec(k: &U256, p: &EcPoint, curve: &Sm9Curve) -> EcPoint {
         exp = exp.shr1();
     }
     result
+}
+
+/// SM9 标量乘法（使用默认曲线参数，供外部 CPU 回退使用）
+pub fn scalar_mul_ec_public(k: &U256, p: &EcPoint) -> EcPoint {
+    scalar_mul_ec(k, p, &Sm9Curve::params())
 }
 
 /// 点加法

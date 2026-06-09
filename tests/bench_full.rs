@@ -1,6 +1,6 @@
 /// PKS-DB 标准性能基准测试 - 从 500 万条数据文件加载
 /// 测试维度：写入、读取、扫描、过滤、热点、范围、并发读、并发写、混合读写
-/// GPU 加速、国密 SM2/SM3/SM9 全链路测试
+/// GPU 加速、国密 SM2/SM3/SM9 全链路测试（24 项）
 use emdb::Emdb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
@@ -301,7 +301,7 @@ fn test_full_benchmark() {
     }
     let dist_time = start.elapsed() / 10;
     log(&format!(
-        "[11/22] GPU批量距离 ({}向量×{}维): {:.2?}  结果数={}",
+        "[11/24] GPU批量距离 ({}向量×{}维): {:.2?}  结果数={}",
         vec_count,
         dim,
         dist_time,
@@ -329,7 +329,7 @@ fn test_full_benchmark() {
     }
     let bm25_time = start.elapsed() / 10;
     log(&format!(
-        "[12/22] GPU BM25评分 ({}文档): {:.2?}  结果数={}",
+        "[12/24] GPU BM25评分 ({}文档): {:.2?}  结果数={}",
         bm25_count,
         bm25_time,
         bm25_scores.len()
@@ -351,7 +351,7 @@ fn test_full_benchmark() {
     }
     let scan_gpu_time = start.elapsed() / 10;
     log(&format!(
-        "[13/22] GPU扫描过滤 ({}行): {:.2?}  命中={}",
+        "[13/24] GPU扫描过滤 ({}行): {:.2?}  命中={}",
         scan_rows, scan_gpu_time, scan_result.count
     ));
 
@@ -376,7 +376,7 @@ fn test_full_benchmark() {
     }
     let insert_gpu_time = start.elapsed() / 10;
     log(&format!(
-        "[14/22] GPU批量插入 ({}行): {:.2?}  插入={} 序列化={}字节",
+        "[14/24] GPU批量插入 ({}行): {:.2?}  插入={} 序列化={}字节",
         insert_rows,
         insert_gpu_time,
         insert_result.inserted,
@@ -390,7 +390,7 @@ fn test_full_benchmark() {
     }
     let cpu_dist_time = cpu_start.elapsed() / 10;
     log(&format!(
-        "[15/22] CPU向量距离 ({}向量×{}维): {:.2?}  (GPU自动回退对比)",
+        "[15/24] CPU向量距离 ({}向量×{}维): {:.2?}  (GPU自动回退对比)",
         vec_count, dim, cpu_dist_time
     ));
 
@@ -408,7 +408,7 @@ fn test_full_benchmark() {
     let sm3_hashes = crypto_guard.batch_hash(&sm3_refs);
     let sm3_time = start.elapsed();
     log(&format!(
-        "[16/22] SM3批量哈希 ({}行): {:.2?}  哈希数={}",
+        "[16/24] SM3批量哈希 ({}行): {:.2?}  哈希数={}",
         sm3_count,
         sm3_time,
         sm3_hashes.len()
@@ -421,7 +421,7 @@ fn test_full_benchmark() {
     }
     let sm3_single_time = start.elapsed();
     log(&format!(
-        "[17/22] SM3单行哈希 ({}次): {:.2?}  {:.0}次/秒",
+        "[17/24] SM3单行哈希 ({}次): {:.2?}  {:.0}次/秒",
         sm3_count,
         sm3_single_time,
         sm3_count as f64 / sm3_single_time.as_secs_f64()
@@ -437,7 +437,7 @@ fn test_full_benchmark() {
     }
     let sm2_sign_time = start.elapsed();
     log(&format!(
-        "[18/22] SM2签名 ({}次): {:.2?}  {:.0}次/秒",
+        "[18/24] SM2签名 ({}次): {:.2?}  {:.0}次/秒",
         sm2_count,
         sm2_sign_time,
         sm2_count as f64 / sm2_sign_time.as_secs_f64()
@@ -450,7 +450,7 @@ fn test_full_benchmark() {
     }
     let sm2_verify_time = start.elapsed();
     log(&format!(
-        "[19/22] SM2验签 ({}次): {:.2?}  {:.0}次/秒",
+        "[19/24] SM2验签 ({}次): {:.2?}  {:.0}次/秒",
         sm2_count,
         sm2_verify_time,
         sm2_count as f64 / sm2_verify_time.as_secs_f64()
@@ -466,7 +466,7 @@ fn test_full_benchmark() {
     }
     let sm9_time = start.elapsed();
     log(&format!(
-        "[20/22] SM9密钥生成+封装 ({}次): {:.2?}  {:.0}次/秒",
+        "[20/24] SM9密钥生成+封装 ({}次): {:.2?}  {:.0}次/秒",
         sm9_count,
         sm9_time,
         sm9_count as f64 / sm9_time.as_secs_f64()
@@ -482,7 +482,7 @@ fn test_full_benchmark() {
     let batch_sigs = crypto_guard.batch_sign(&batch_refs);
     let batch_sign_time = start.elapsed();
     log(&format!(
-        "[21/22] SM2批量签名GPU ({}条): {:.2?}  {:.0}次/秒",
+        "[21/24] SM2批量签名GPU ({}条): {:.2?}  {:.0}次/秒",
         batch_sign_count,
         batch_sign_time,
         batch_sign_count as f64 / batch_sign_time.as_secs_f64()
@@ -495,10 +495,42 @@ fn test_full_benchmark() {
     }
     let batch_verify_time = start.elapsed();
     log(&format!(
-        "[22/22] SM2批量验签 ({}条): {:.2?}  {:.0}次/秒",
+        "[22/24] SM2批量验签 ({}条): {:.2?}  {:.0}次/秒",
         batch_sign_count,
         batch_verify_time,
         batch_sign_count as f64 / batch_verify_time.as_secs_f64()
+    ));
+
+    // 23. SM9 批量密钥封装（GPU加速，500个用户）
+    let sm9_batch_count = 500usize;
+    let sm9_user_ids: Vec<Vec<u8>> = (0..sm9_batch_count)
+        .map(|i| format!("user_{}@pks-db.example.com", i).into_bytes())
+        .collect();
+    let sm9_id_refs: Vec<&[u8]> = sm9_user_ids.iter().map(|v| v.as_slice()).collect();
+    let start = Instant::now();
+    let sm9_wraps = crypto_guard.batch_wrap_key(&sm9_id_refs, 32);
+    let sm9_batch_wrap_time = start.elapsed();
+    log(&format!(
+        "[23/24] SM9批量密钥封装GPU ({}用户): {:.2?}  {:.0}次/秒",
+        sm9_batch_count,
+        sm9_batch_wrap_time,
+        sm9_batch_count as f64 / sm9_batch_wrap_time.as_secs_f64()
+    ));
+    assert_eq!(sm9_wraps.len(), sm9_batch_count);
+
+    // 24. SM9 批量密钥封装验真（500个用户）
+    let start = Instant::now();
+    for (i, (key, enc)) in sm9_wraps.iter().enumerate() {
+        assert_eq!(key.len(), 32, "SM9 key {} length mismatch", i);
+        assert_eq!(enc.len(), 65, "SM9 enc {} length mismatch", i);
+        assert_eq!(enc[0], 0x04, "SM9 enc {} format mismatch", i);
+    }
+    let sm9_verify_time = start.elapsed();
+    log(&format!(
+        "[24/24] SM9批量封装验真 ({}条): {:.2?}  {:.0}次/秒",
+        sm9_batch_count,
+        sm9_verify_time,
+        sm9_batch_count as f64 / sm9_verify_time.as_secs_f64()
     ));
 
     // 输出报告

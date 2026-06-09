@@ -173,6 +173,82 @@ impl CryptoGuard {
         crate::crypto::sm9::sm9_wrap(&self.sm9_master.master_public, user_id, key_length)
     }
 
+    /// 批量 SM9 密钥封装（GPU 加速 r·G 和 r·Ppub 标量乘法）
+    ///
+    /// 对 N 个用户同时封装密钥，核心标量乘法使用 GPU 并行计算
+    /// 返回 N 个 (key, encapsulation) 对
+    pub fn batch_wrap_key(&self, user_ids: &[&[u8]], key_length: usize) -> Vec<(Vec<u8>, Vec<u8>)> {
+        use crate::crypto::big_int::U256;
+        use crate::crypto::ec::Sm9Curve;
+        use crate::crypto::rng;
+        use crate::storage::gpu;
+
+        let curve = Sm9Curve::params();
+        let n = user_ids.len();
+        if n == 0 { return vec![]; }
+
+        // 生成 N 个随机 r
+        let mut r_u32_scalars = Vec::with_capacity(n * 8);
+        for _i in 0..n {
+            loop {
+                let mut r_bytes = [0u8; 32];
+                rng::fill_random(&mut r_bytes);
+                let r = U256::from_bytes_be(&r_bytes);
+                if !r.is_zero() && r.lt(&curve.n) {
+                    let mut r_u32 = [0u32; 8];
+                    r.to_u32_slice(&mut r_u32);
+                    r_u32_scalars.extend_from_slice(&r_u32);
+                    break;
+                }
+            }
+        }
+
+        // 基点 G 的 u32 表示
+        let g_u32_x = { let mut buf = [0u32; 8]; curve.gx.to_u32_slice(&mut buf); buf };
+        let g_u32_y = { let mut buf = [0u32; 8]; curve.gy.to_u32_slice(&mut buf); buf };
+
+        // 主公钥 Ppub 的 u32 表示
+        let ppub_u32_x = { let mut buf = [0u32; 8]; self.sm9_master.master_public.x.v.to_u32_slice(&mut buf); buf };
+        let ppub_u32_y = { let mut buf = [0u32; 8]; self.sm9_master.master_public.y.v.to_u32_slice(&mut buf); buf };
+
+        // GPU 批量标量乘法：r·G 和 r·Ppub
+        let r_g = gpu::batch_sm9_scalar_mul(&r_u32_scalars, &g_u32_x, &g_u32_y);
+        let r_ppub = gpu::batch_sm9_scalar_mul(&r_u32_scalars, &ppub_u32_x, &ppub_u32_y);
+
+        // 组装密钥封装结果
+        let mut results = Vec::with_capacity(n);
+        for i in 0..n {
+            if r_g.result_inf[i] != 0 || r_ppub.result_inf[i] != 0 {
+                results.push(crate::crypto::sm9::sm9_wrap(&self.sm9_master.master_public, user_ids[i], key_length));
+                continue;
+            }
+
+            // R = r·G 的编码（65 字节）
+            let rx = U256::from_u32_slice(&r_g.result_x[i * 8..(i + 1) * 8]);
+            let ry = U256::from_u32_slice(&r_g.result_y[i * 8..(i + 1) * 8]);
+            let mut encapsulation = Vec::with_capacity(65);
+            encapsulation.push(0x04);
+            encapsulation.extend_from_slice(&rx.to_bytes_be());
+            encapsulation.extend_from_slice(&ry.to_bytes_be());
+
+            // Q = r·Ppub 的坐标
+            let qx = U256::from_u32_slice(&r_ppub.result_x[i * 8..(i + 1) * 8]);
+            let qy = U256::from_u32_slice(&r_ppub.result_y[i * 8..(i + 1) * 8]);
+
+            // KDF(Q.x || Q.y || ID, key_length)
+            let kdf_input = [
+                qx.to_bytes_be().to_vec(),
+                qy.to_bytes_be().to_vec(),
+                user_ids[i].to_vec(),
+            ].concat();
+            let key = sm9_kdf(&kdf_input, key_length);
+
+            results.push((key, encapsulation));
+        }
+
+        results
+    }
+
     /// 获取 SM2 公钥（用于外部验证）
     pub fn sm2_public_key(&self) -> &crate::crypto::ec::EcPoint {
         &self.sm2_keypair.public_key
@@ -254,6 +330,23 @@ impl IntegrityRecord {
     }
 }
 
+/// SM9 密钥派生函数（基于 SM3，与 sm9.rs 中的 kdf 逻辑一致）
+fn sm9_kdf(z: &[u8], klen: usize) -> Vec<u8> {
+    use crate::crypto::sm3::Sm3Hash;
+    let mut output = Vec::with_capacity(klen);
+    let mut ct: u32 = 1;
+    while output.len() < klen {
+        let mut hasher = Sm3Hash::new();
+        hasher.update(z);
+        hasher.update(&ct.to_be_bytes());
+        let hash = hasher.finalize();
+        let take = (klen - output.len()).min(32);
+        output.extend_from_slice(&hash[..take]);
+        ct += 1;
+    }
+    output
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -333,5 +426,19 @@ mod tests {
         }
         // 不同消息产生不同签名
         assert_ne!(sigs[0].r, sigs[1].r);
+    }
+
+    #[test]
+    fn test_batch_wrap_key() {
+        let guard = CryptoGuard::new();
+        let user_ids: Vec<&[u8]> = vec![b"alice@example.com", b"bob@example.com", b"charlie@example.com"];
+        let results = guard.batch_wrap_key(&user_ids, 32);
+        assert_eq!(results.len(), 3);
+        for (i, (key, enc)) in results.iter().enumerate() {
+            assert_eq!(key.len(), 32, "key {} length mismatch", i);
+            assert_eq!(enc.len(), 65, "encapsulation {} length mismatch", i);
+            assert_eq!(enc[0], 0x04, "encapsulation {} format byte mismatch", i);
+        }
+        assert_ne!(results[0].1, results[1].1);
     }
 }
