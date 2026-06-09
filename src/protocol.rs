@@ -419,6 +419,12 @@ pub enum DsqpOperation {
     ColumnarScan,
     ColumnarAggregate,
     ColumnarFilter,
+    // v3.4/v3.5: Auto-Embedding + GraphRAG
+    AutoEmbedConfig,
+    AutoEmbedStatus,
+    GraphRagInsert,
+    GraphRagSearch,
+    GraphRagCommunities,
 }
 
 impl std::fmt::Display for DsqpOperation {
@@ -466,6 +472,11 @@ impl std::fmt::Display for DsqpOperation {
             Self::ColumnarScan => write!(f, "columnar_scan"),
             Self::ColumnarAggregate => write!(f, "columnar_aggregate"),
             Self::ColumnarFilter => write!(f, "columnar_filter"),
+            Self::AutoEmbedConfig => write!(f, "auto_embed_config"),
+            Self::AutoEmbedStatus => write!(f, "auto_embed_status"),
+            Self::GraphRagInsert => write!(f, "graph_rag_insert"),
+            Self::GraphRagSearch => write!(f, "graph_rag_search"),
+            Self::GraphRagCommunities => write!(f, "graph_rag_communities"),
         }
     }
 }

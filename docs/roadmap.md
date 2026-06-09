@@ -1,6 +1,6 @@
 # PKS-DB 优化路线图
 
-> **最新更新**: 2026-06-09 — v3.0 GPU 加速完整实现（GpuExecutor + WAL + BM25 批量评分 + 扫描过滤 + 批量插入）。详见下方版本路线图。
+> **最新更新**: 2026-06-09 — v3.0 GPU 加速完成 + AI 原生能力路线图（v3.3-v3.6）基于行业事实分析确定。详见下方「AI 原生能力发展路线」。
 
 ## 项目定位
 
@@ -659,10 +659,269 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 | **v3.0** | GPU 加速 — ash + Vulkan Compute Shader + GpuExecutor + WAL Group Commit + BM25 批量评分 + 扫描过滤 + 批量插入 | FlashANNS SIGMOD'26, IVF-RaBitQ, ARIES WAL | ✅ |
 | **v3.1** | WAL 集成到 PaxBackend + 列式压缩（LZ4/zstd） + 并行扫描（rayon） | PostgreSQL WAL, LZ4 | 📋 规划中 |
 | **v3.2** | Bloom Filter 索引 + MVCC 多版本并发 | Bloom Filter, PostgreSQL MVCC | 📋 规划中 |
+| **v3.3** | HNSW 持久化（mmap + 增量 WAL 式写入） | DiskANN, FAISS on-disk | 📋 规划中 |
+| **v3.4** | Auto-Embedding 自动向量化管线 | Weaviate, Qdrant 参考设计 | 📋 规划中 |
+| **v3.5** | GraphRAG 融合 — 向量检索 + KG 推理联动 | Microsoft GraphRAG, Neo4j | 📋 规划中 |
+| **v3.6** | 预过滤优化器 — 选择性感知搜索策略 | FAVOR SIGMOD'26 | 📋 规划中 |
 | **v4.0** | 分布式复制（Raft） + SQL 层 + 完整事务隔离 | Raft, SQL标准 | 📋 远期规划 |
 
 > **当前版本**: v3.0 — GPU 加速完整实现（GpuExecutor + WAL + BM25 批量评分 + 扫描过滤 + 批量插入），19 个新测试全通过。
-> **下一步**: v3.1 WAL 集成 + 列式压缩 + 并行扫描。
+> **下一步**: v3.1 WAL 集成 + 列式压缩 + 并行扫描 → v3.3 HNSW 持久化 → v3.4 Auto-Embedding → v3.5 GraphRAG 融合。
+
+## AI 原生能力发展路线（v3.3 - v3.6）
+
+> **更新**: 2026-06-09 — 基于行业事实分析，非炒作驱动。经过对 2025-2026 行业现状的系统调研，确定以下优先级。
+
+### 行业事实核查
+
+在规划 AI 原生能力之前，先厘清行业真相：
+
+| 被炒作的能力 | 行业真实状况 | 结论 |
+|-------------|-------------|------|
+| **Agentic RAG** | McKinsey 数据：仅 10-20% AI POC 能扩展到生产。"Agent 需要持续人工监督" — Reddit 2025 讨论 | ❌ **过度炒作**。90% 项目失败率，不适合数据库内建 |
+| **GraphRAG** | "Easy to start, hard to finish" — Medium 生产实践报告。但**确有真实价值**：关系推理补充向量检索的语义盲区 | ✅ **真实价值**，但应基于已有 kg_reasoner 扩展，不从零开始 |
+| **Auto-Embedding** | Weaviate/Qdrant 生产验证的核心功能。开发者期望"写入即可搜索"，不需要手动管理向量 | ✅ **真实需求**。这是 AI 原生数据库的基本准入条件 |
+| **HyDE / Self-Query** | HyDE 有学术支撑（Gao et al. 2023），能改善检索质量。但属于**查询时优化**，不是数据库核心能力 | ⚠️ **应用层关注**。可在 pks-rust 绑定层提供，不在数据库引擎层实现 |
+| **多模态** | 文本仍占 AI 应用 90%+ 的场景。图片/音频检索是**利基需求** | ⏸️ **低优先级**。先做好文本检索再说 |
+| **DiskANN** | 微软研究院真实技术，Milvus 已集成。但**十亿级是极端场景**，嵌入式数据库先解决持久化问题 | ✅ **远期需要**，但当前优先做 HNSW 持久化（v3.3），DiskANN 推到 v4.x |
+| **RAG 评估** | Galileo/Braintrust 等独立工具已成熟。RAG 评估是**应用层关注点**，不是数据库内建能力 | ❌ **不是数据库的活**。生态集成即可 |
+| **高级标量过滤** | 预过滤 vs 后过滤的选择对混合查询性能影响巨大。FAVOR (SIGMOD'26) 提供理论支撑 | ✅ **真实性能需求**。PKS-DB 已有 16 种过滤操作符 + GPU 过滤，缺的是智能路由 |
+
+### 核心结论
+
+PKS-DB 当前的**真正瓶颈**不是缺"智能大脑"，而是：
+
+1. **HNSW 纯内存，重启即丢** — 这不是"AI原生"的问题，是生产不可用的问题
+2. **用户必须手动管理向量** — 写入前要自己调模型算 embedding，开发体验差
+3. **知识图谱和向量检索是两个独立系统** — kg_reasoner 和 vector.rs 各干各的，没有联动
+4. **混合查询缺少智能路由** — 已有 16 种 FilterOp + GPU 过滤，但不会自动选择最优策略
+
+至于 Agentic RAG、多模态、RAG 评估等 — 这些要么是炒作（90% 失败率），要么是应用层关注点，要么是利基需求，不应占用 PKS-DB 的核心开发资源。
+
+### v3.3 — HNSW 持久化
+
+**优先级**: 🔴 最高（生产可用前提）
+**前置依赖**: v3.1 WAL 集成完成
+
+**问题**: 当前 `storage/vector.rs` 的 `HnswIndex` 纯内存存储，进程退出后所有向量索引丢失。100K dim=64 的索引重建需要 ~73 秒。
+
+**方案**:
+
+```
+Phase 1: 基于 mmap 的持久化（利用已有 memmap2 依赖）
+├── HnswIndex 持久化格式
+│   ├── Header: magic + version + dim + metric + node_count + m + ef
+│   ├── Neighbors: 每节点各层的邻居列表（变长，offset 索引）
+│   ├── Vectors: 连续 f32 数组，dim * node_count
+│   └── Metadata: node_id → key 映射表
+├── 写入路径
+│   ├── insert() → 内存索引更新 → WAL 记录（复用 v3.1 WAL）
+│   └── 定期 checkpoint: 内存索引 → .hnsw 文件（mmap 写入）
+├── 读取路径
+│   ├── 启动: mmap 映射 .hnsw 文件 → 零拷贝加载
+│   ├── WAL 重放: 追加 checkpoint 后的增量变更
+│   └── search(): 直接从 mmap 数据搜索，不全部读入内存
+└── 与 VectorStore 集成
+    └── 现有 VectorStore API 不变，内部透明持久化
+
+Phase 2: 增量更新（远期）
+├── 增量 .hnsw.delta 文件
+├── 定期合并到主文件
+└── 类似 Bitcask 的 compaction 策略
+```
+
+**DSQP 扩展**: 无需。现有 VectorSearch/Insert 的 `$vector` 字段自动触发持久化。
+
+**测试目标**:
+- 10K 向量: mmap 加载 < 10ms（vs 重建 ~28s）
+- 100K 向量: mmap 加载 < 100ms（vs 重建 ~73s）
+- 写入后 kill 进程 → 重启 → 数据完整性验证
+
+### v3.4 — Auto-Embedding 自动向量化管线
+
+**优先级**: 🔴 最高（AI 原生准入条件）
+**前置依赖**: v3.3 HNSW 持久化
+
+**问题**: 用户必须自行调用嵌入模型生成向量，再通过 `$vector` 字段传入。这导致：
+- 开发流程繁琐（写胶水代码调模型）
+- 数据一致性风险（文本更新但向量未更新）
+- 无法实现"写入即检索"的 AI 原生体验
+
+**方案**:
+
+```
+核心抽象: EmbeddingProvider trait
+├── trait EmbeddingProvider: Send + Sync
+│   ├── embed(&self, text: &str) -> Vec<f32>
+│   ├── embed_batch(&self, texts: &[&str]) -> Vec<Vec<f32>>
+│   ├── dimension(&self) -> usize
+│   └── name(&self) -> &str
+│
+├── 内置 Provider
+│   ├── ONNX Runtime Provider (可选 feature "onnx")
+│   │   ├── 本地推理，零网络延迟
+│   │   ├── 支持常见模型: all-MiniLM-L6-v2 / bge-small-zh
+│   │   └── 模型文件缓存 (~30MB)
+│   ├── Remote API Provider (可选 feature "remote-embed")
+│   │   ├── HTTP/gRPC 调用远程嵌入服务
+│   │   ├── OpenAI / Cohere / 自定义端点
+│   │   └── 批量请求 + 重试
+│   └── Passthrough Provider (默认)
+│       └── 用户自己传入向量，保持现有行为
+│
+├── 写入路径集成
+│   ├── Insert/Upsert/BulkInsert
+│   │   ├── 检测 $text / content / description 字段
+│   │   ├── 自动调用 provider.embed() 生成向量
+│   │   ├── 存储到 $vector 字段 + HNSW 索引
+│   │   └── 原子性: 文本和向量在同一次写入中完成
+│   ├── Update
+│   │   ├── 检测文本字段变更
+│   │   └── 自动更新对应向量
+│   └── 异步嵌入队列 (可选)
+│       ├── 高吞吐场景: 先写文本，向量异步生成
+│       └── 保证最终一致性
+│
+├── DSQP 协议扩展
+│   ├── 新增 EmbeddingConfig 操作
+│   │   {"operation": "embedding_config", "provider": "onnx", "model": "all-MiniLM-L6-v2"}
+│   │   {"operation": "embedding_config", "provider": "remote", "endpoint": "http://..."}
+│   └── 自动嵌入字段配置
+│       {"operation": "embedding_config", "table": "articles", "text_fields": ["title", "content"]}
+│
+└── 依赖管理
+    ├── 默认: 零依赖 (Passthrough 模式不变)
+    ├── feature "onnx": 引入 ort crate (ONNX Runtime Rust 绑定)
+    └── feature "remote-embed": 引入 reqwest (HTTP 客户端)
+```
+
+**关键设计决策**:
+1. **零侵入**: 默认行为不变，只有配置了 EmbeddingProvider 才启用自动嵌入
+2. **嵌入式优先**: ONNX Runtime 本地推理是首选路径，不依赖外部服务
+3. **纯 Rust**: ort crate 是 ONNX Runtime 的 Rust 绑定，不引入 C++ 编译依赖
+
+**测试目标**:
+- 配置 provider → insert 含文本字段 → 自动生成向量 → VectorSearch 命中
+- 不配置 provider → 现有行为不变（向后兼容）
+- 更新文本 → 向量自动更新 → 搜索结果反映最新内容
+
+### v3.5 — GraphRAG 融合（向量检索 + KG 推理联动）
+
+**优先级**: 🟠 高（差异化能力）
+**前置依赖**: v3.4 Auto-Embedding
+
+**现状**: PKS-DB 已有两个独立但未联动的系统：
+- `storage/vector.rs`: HNSW 向量搜索（语义相似性）
+- `storage/kg_reasoner.rs`: 知识图谱推理（三元组 + 前向/反向推理 + 路径查询）
+- `storage/graph_stream.rs`: 图流分析（HourglassSketch，ICDE 2025）
+
+**问题**: 这两个系统各干各的。向量搜索找到"语义相似"的实体，但不知道实体间的关系。图谱推理知道关系，但缺少语义搜索能力。**融合后才能实现"关系感知的语义检索"**。
+
+**方案**:
+
+```
+Phase 1: 实体识别与向量化联动
+├── Insert 文本时
+│   ├── Auto-Embedding 生成向量（v3.4）
+│   ├── 提取实体 → 自动生成三元组（NER-lite）
+│   │   ├── 规则引擎: 正则 + 词典匹配（人名/地名/组织名）
+│   │   ├── 利用已有 AC 自动机 tokenizer
+│   │   └── 置信度过滤: 低置信度实体不存储
+│   └── 实体嵌入: 每个实体也有向量表示
+│
+├── DSQP 扩展
+│   ├── KgAutoExtract 操作: 配置表的实体提取策略
+│   └── 实体三元组自动写入 kg_reasoner
+│
+Phase 2: 图谱增强检索
+├── GraphRAGSearch 操作（新的 DSQP 操作符）
+│   ├── Step 1: 向量搜索 → 命中文档和实体
+│   ├── Step 2: 从命中实体出发，沿图谱关系路径扩展
+│   │   ├── kg_reasoner.path_query() → 关联实体
+│   │   └── 路径深度可配 (1-3 跳)
+│   ├── Step 3: 扩展实体 → 向量验证相关性
+│   └── Step 4: RRF 融合原始结果 + 扩展结果
+│       └── 复用已有 HybridSearcher 的 RRF 融合逻辑
+│
+├── 查询示例
+│   {"operation": "graphrag_search", "table": "papers",
+│    "query_text": "quantum computing error correction",
+│    "max_hops": 2, "top_k": 10}
+│
+└── 性能目标
+    └── 10K 文档: GraphRAG 搜索 < 2ms（向量 + 图路径 + RRF）
+```
+
+**复用已有能力**:
+- HNSW 向量搜索: `vector.rs`
+- 三元组存储 + 路径查询: `kg_reasoner.rs`
+- RRF 融合: `bm25.rs` 的 `HybridSearcher`
+- AC 自动机分词: `tokenizer.rs`
+- Pipeline 工作流: `pipeline.rs`（编排多步检索）
+
+**不做的**:
+- ❌ 不做 LLM 驱动的实体识别（违反零运行时依赖原则）
+- ❌ 不做社区检测和摘要（V1 先做核心路径查询）
+- ❌ 不做图谱可视化（不是数据库的职责）
+
+### v3.6 — 预过滤优化器
+
+**优先级**: 🟡 中高（性能优化）
+**前置依赖**: v3.3 HNSW 持久化
+
+**问题**: 当前混合查询的过滤策略是固定的（HybridSearcher 的 Pre-filter/Post-filter/Fusion 路由），缺乏基于数据统计的自适应选择。
+
+**论文支撑**: FAVOR (SIGMOD'26) — Filter-Agnostic Vector ANNS，选择性感知排除距离
+
+**方案**:
+
+```
+核心: QueryOptimizer
+├── 字段统计收集
+│   ├── 每个字段的基数(cardinality)估算
+│   ├── 过滤选择性(selectivity)历史统计
+│   └── 基于已有 QueryLearner (learned_index.rs) 扩展
+│
+├── 策略选择
+│   ├── 高选择性过滤 (>80% 数据被过滤)
+│   │   → Pre-filter: 先过滤得候选集 → 在候选集上做向量搜索
+│   │   → 适合: age > 90, status = "rare_value"
+│   ├── 低选择性过滤 (<20% 数据被过滤)
+│   │   → Post-filter: 先向量搜索 top-K → 从结果中过滤
+│   │   → 适合: age > 20, status = "active"
+│   └── 中等选择性
+│       → Fusion: 独立执行 → RRF 融合
+│
+├── 与现有系统集成
+│   ├── 替代 HybridSearcher 中硬编码的路由逻辑
+│   ├── 复用 AdaptiveRouter (learned_index.rs) 的查询统计
+│   └── GPU 过滤路径 (gpu.rs) 自动纳入决策
+│
+└── 性能目标
+    └── 混合查询延迟降低 30-50%（选择性极端场景下）
+```
+
+### 不纳入核心的功能及理由
+
+| 功能 | 为何不做 | 替代方案 |
+|------|---------|---------|
+| **Agentic RAG** | 90% 项目失败(McKinsey)；需要 LLM 调用，违反嵌入式零依赖原则 | pks-rust 绑定层提供 Pipeline + Saga 编排能力，由应用层实现 Agentic 逻辑 |
+| **HyDE / Self-Query** | 属于查询时优化，需要 LLM 推理；不是数据库引擎的职责 | pks-rust 的 query_adapter 模块可提供查询增强工具 |
+| **多模态（图片/音频向量）** | 文本占 90%+ AI 应用场景；图片/音频是利基需求 | pks-rust 的 media.rs 已有图片预处理；向量类型扩展留到 v4.x |
+| **RAG 评估框架** | Galileo/Braintrust 等独立工具已成熟；评估是应用层关注点 | 生态集成: 提供 Python SDK 的评估数据导出接口 |
+| **DiskANN** | 十亿级是极端场景；嵌入式数据库先解决持久化 | v3.3 先做 HNSW 持久化；DiskANN 留到 v4.x 大规模扩展 |
+
+### AI 原生能力版本总览
+
+```
+v3.1 ─── 基础设施（WAL + 压缩 + 并行扫描）     ← 进行中
+v3.2 ─── 并发安全（Bloom Filter + MVCC）
+v3.3 ─── HNSW 持久化（生产可用的向量索引）       ← P0
+v3.4 ─── Auto-Embedding（AI 原生准入条件）       ← P0
+v3.5 ─── GraphRAG 融合（差异化能力）             ← P1
+v3.6 ─── 预过滤优化器（性能提升）                ← P2
+v4.x ─── DiskANN / 分布式 / 多模态              ← 远期
+```
 
 ## v2.0 综合性能基准测试（vs emdb）
 
@@ -806,6 +1065,10 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 | **并行扫描（rayon）** | v3.1 | P1 | 📋 规划中 | rayon | 多核 CPU 并行过滤，2-4x 提升 |
 | **Bloom Filter 索引** | v3.2 | P2 | 📋 规划中 | Bloom Filter | 点查加速 10x，O(1) 不存在判断 |
 | **MVCC 多版本并发** | v3.2 | P2 | 📋 规划中 | PostgreSQL MVCC | 读写不阻塞，快照隔离 |
+| **HNSW 持久化** | v3.3 | P0 | 📋 规划中 | DiskANN, FAISS on-disk | 向量索引生产可用，mmap 加载 <100ms |
+| **Auto-Embedding 自动向量化** | v3.4 | P0 | 📋 规划中 | Weaviate/Qdrant 参考设计 | AI 原生准入条件，写入即检索 |
+| **GraphRAG 融合** | v3.5 | P1 | 📋 规划中 | Microsoft GraphRAG | 向量 + KG 推理联动，差异化能力 |
+| **预过滤优化器** | v3.6 | P2 | 📋 规划中 | FAVOR SIGMOD'26 | 选择性感知搜索策略，延迟降 30-50% |
 
 ### v3.1 优化规划详情
 

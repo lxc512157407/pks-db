@@ -14,7 +14,7 @@ use std::cmp::Ordering;
 // ========================================================================
 
 /// 距离度量类型
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum DistanceMetric {
     /// 余弦距离 = 1 - cos(a,b)
     Cosine,

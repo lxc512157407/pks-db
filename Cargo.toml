@@ -17,8 +17,12 @@ crate-type = ["lib", "cdylib"]
 name = "pks-db"
 path = "src/main.rs"
 
+[[bin]]
+name = "benchmark"
+path = "src/bin/benchmark.rs"
+
 [features]
-default = []
+default = ["gpu"]
 http-server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util"]
 metrics = ["dep:prometheus"]
 gpu = ["dep:ash"]
@@ -55,6 +59,10 @@ smallvec = "1"
 tempfile = "3"
 # WAL Group Commit 无锁通道
 crossbeam-channel = "0.5"
+# PAX 列级压缩 — LZ4: 极速解压 (4GB/s+)，列存压缩首选 (StarRocks/DuckDB 默认)
+lz4_flex = "0.11"
+# 并行扫描 — rayon: 数据并行，多核扫描自动负载均衡
+rayon = "1.10"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 

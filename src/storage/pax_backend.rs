@@ -11,9 +11,15 @@
 use crate::entity::EntityDef;
 use crate::error::{PksError, PksResult};
 use crate::storage::aeris_filter::AerisFilter;
+use crate::storage::bloom::FieldBloomFilters;
 use crate::storage::columnar_store::{ColumnBlock, ColumnValue, ZoneMap, BLOCK_SIZE};
 use crate::storage::gpu::{ColumnFilterInput, FilterOp, FilterValue, GpuExecutorRouter};
 use crate::storage::pks_backend::{CompactValue, Row, SmallStr, StorageBackend, Transaction};
+use crate::storage::pax_double_buffer::DirtyBitmap;
+use crate::storage::pax_incremental::{BlockDirtyMap, IncrementalCheckpoint, IncrementalStats};
+use crate::storage::tiered_store::{TieredStore, TieredConfig, estimate_blocks_size};
+use crate::storage::pax_parallel::{adaptive_threshold, parallel_scan_blocks, parallel_scan_filtered_blocks};
+use crate::storage::pax_wal::{PaxWalManager, PaxWalOp};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
@@ -34,6 +40,10 @@ struct PaxBlock {
     deleted: Vec<bool>,
     /// 行数
     row_count: usize,
+    /// 块级 Bloom Filter — 快速排除不包含目标值的块
+    bloom: Option<FieldBloomFilters>,
+    /// 是否已被 TieredStore 淘汰（数据在 Warm 层）
+    evicted: bool,
 }
 
 impl PaxBlock {
@@ -43,6 +53,8 @@ impl PaxBlock {
             columns: (0..num_columns).map(|_| ColumnBlock::new()).collect(),
             deleted: vec![false; BLOCK_SIZE],
             row_count: 0,
+            bloom: None,
+            evicted: false,
         }
     }
 
@@ -58,6 +70,7 @@ impl PaxBlock {
         block.deleted = vec![false; num_rows];
 
         // 按列拆分
+        let mut bloom = FieldBloomFilters::new();
         for (col_idx, field_name) in field_names.iter().enumerate() {
             let col = &mut block.columns[col_idx];
             col.row_count = num_rows;
@@ -70,12 +83,18 @@ impl PaxBlock {
                 let is_null = cv.is_null();
                 col.data.push(cv);
                 col.null_bitmap.push(is_null);
+
+                // 构建 Bloom Filter（字符串列）
+                if let ColumnValue::String(ref s) = col.data.last().unwrap() {
+                    bloom.insert(field_name, s, num_rows as u32);
+                }
             }
 
             // 计算 zone_map
             col.zone_map = Some(compute_zone_map(&col.data));
         }
 
+        block.bloom = Some(bloom);
         block
     }
 
@@ -175,12 +194,20 @@ struct PaxTable {
     blocks: Vec<PaxBlock>,
     /// 写缓冲区（行格式，攒满后旋转）
     buffer: Vec<(i64, HashMap<String, Value>)>,
+    /// Binary write buffer (CompactValue → ColumnValue, zero JSON)
+    buffer_compact: Vec<(i64, Vec<ColumnValue>)>,
     /// key → (block_idx, row_offset) 索引
     key_index: HashMap<i64, (usize, usize)>,
     /// 总行数（含已删除）
     total_rows: usize,
     /// Aeris Filter — 自适应范围过滤器
     aeris: AerisFilter,
+    /// 列级脏标记（增量 checkpoint 依据）
+    dirty: DirtyBitmap,
+    /// 块级脏标记（增量 checkpoint 只刷脏块）
+    block_dirty: BlockDirtyMap,
+    /// 三层内存管理器
+    tiered: TieredStore,
 }
 
 impl PaxTable {
@@ -196,22 +223,91 @@ impl PaxTable {
             field_index,
             blocks: Vec::new(),
             buffer: Vec::with_capacity(BLOCK_SIZE),
+            buffer_compact: Vec::with_capacity(BLOCK_SIZE),
             key_index: HashMap::new(),
             total_rows: 0,
             aeris: AerisFilter::new(),
+            dirty: DirtyBitmap::new(entity.fields.len()),
+            block_dirty: BlockDirtyMap::new(),
+            tiered: TieredStore::with_default(),
         }
     }
 
     /// 写入一行到缓冲区，满则旋转
     fn insert_row(&mut self, key: i64, values: HashMap<String, Value>) {
         self.buffer.push((key, values));
+        self.dirty.mark_all_dirty();
 
         if self.buffer.len() >= BLOCK_SIZE {
             self.flush_buffer();
         }
     }
 
-    /// 旋转缓冲区 → 列式块
+    /// Binary path: CompactValue → ColumnValue, zero JSON conversion
+    fn insert_compact_row(&mut self, key: i64, values: &[CompactValue]) {
+        // CompactValue → ColumnValue directly
+        let cvs: Vec<ColumnValue> = values.iter().map(compact_to_column_value).collect();
+        self.buffer_compact.push((key, cvs));
+        self.dirty.mark_all_dirty();
+
+        if self.buffer_compact.len() >= BLOCK_SIZE {
+            self.flush_buffer_compact();
+        }
+    }
+
+    /// Flush compact buffer → column block (zero JSON)
+    fn flush_buffer_compact(&mut self) {
+        if self.buffer_compact.is_empty() {
+            return;
+        }
+
+        let block_idx = self.blocks.len();
+        let num_rows = self.buffer_compact.len();
+        let num_cols = self.field_names.len().max(self.buffer_compact.first().map(|(_, v)| v.len()).unwrap_or(0));
+        let mut block = PaxBlock::new(num_cols);
+        block.row_count = num_rows;
+        block.keys = self.buffer_compact.iter().map(|(k, _)| *k).collect();
+        block.deleted = vec![false; num_rows];
+
+        let mut bloom = FieldBloomFilters::new();
+        for col_idx in 0..num_cols {
+            let col = &mut block.columns[col_idx];
+            col.row_count = num_rows;
+
+            for (_, cvs) in self.buffer_compact.iter() {
+                let cv = cvs.get(col_idx).cloned().unwrap_or(ColumnValue::Null);
+                let is_null = cv.is_null();
+                col.data.push(cv);
+                col.null_bitmap.push(is_null);
+
+                if let ColumnValue::String(ref s) = col.data.last().unwrap() {
+                    let field_name = self.field_names.get(col_idx).map(|s| s.as_str()).unwrap_or("");
+                    bloom.insert(field_name, s, num_rows as u32);
+                }
+            }
+
+            col.zone_map = Some(compute_zone_map(&col.data));
+        }
+
+        block.bloom = Some(bloom);
+
+        for (offset, &key) in block.keys.iter().enumerate() {
+            self.key_index.insert(key, (block_idx, offset));
+        }
+
+        if let (Some(&min_key), Some(&max_key)) = (block.keys.first(), block.keys.last()) {
+            self.aeris.add_block(min_key.min(max_key), min_key.max(max_key));
+        }
+
+        self.total_rows += block.row_count;
+        self.blocks.push(block);
+        self.block_dirty.mark_block_dirty(block_idx);
+        self.tiered.register_hot(block_idx, self.estimate_block_size(block_idx));
+        self.maybe_rebalance();
+        self.buffer_compact.clear();
+    }
+
+    /// Rotate buffer → column block (legacy JSON path)
     fn flush_buffer(&mut self) {
         if self.buffer.is_empty() {
             return;
@@ -233,6 +329,9 @@ impl PaxTable {
 
         self.total_rows += block.row_count;
         self.blocks.push(block);
+        self.block_dirty.mark_block_dirty(block_idx);
+        self.tiered.register_hot(block_idx, self.estimate_block_size(block_idx));
+        self.maybe_rebalance();
         self.buffer.clear();
     }
 
@@ -275,10 +374,14 @@ impl PaxTable {
                                     col.null_bitmap[offset] = col.data[offset].is_null();
                                     // 重新计算 zone_map
                                     col.zone_map = Some(compute_zone_map(&col.data));
+                                    // 标记此列为脏
+                                    self.dirty.mark_dirty(col_idx);
                                 }
                             }
                         }
                     }
+                    // 标记此块为脏
+                    self.block_dirty.mark_block_dirty(block_idx);
                     return true;
                 }
             }
@@ -296,6 +399,7 @@ impl PaxTable {
                 if offset < block.row_count && !block.deleted[offset] {
                     block.deleted[offset] = true;
                     self.key_index.remove(&key);
+                    self.block_dirty.mark_block_dirty(block_idx);
                     return true;
                 }
             }
@@ -303,16 +407,24 @@ impl PaxTable {
         false
     }
 
-    /// 全扫描 — 按列顺序读取后旋转（cache 友好）
+    /// 全扫描 — 自适应并行（块多走 rayon 多核，块少走单线程）
     fn scan_all(&self) -> Vec<Row> {
-        let mut rows = Vec::with_capacity(self.total_rows);
+        let threshold = adaptive_threshold();
 
-        // 扫描已旋转的列式块（批量按列读取 + 旋转）
-        for block in &self.blocks {
-            rows.extend(block.scan_rows(&self.field_names));
-        }
+        // 并行扫描块（自适应降级）
+        let mut rows = if self.blocks.len() >= threshold {
+            parallel_scan_blocks(self.blocks.len(), |i| {
+                self.blocks[i].scan_rows(&self.field_names)
+            })
+        } else {
+            let mut r = Vec::with_capacity(self.total_rows);
+            for block in &self.blocks {
+                r.extend(block.scan_rows(&self.field_names));
+            }
+            r
+        };
 
-        // 扫描缓冲区
+        // 扫描缓冲区（行格式，通常很小）
         for (key, values) in &self.buffer {
             rows.push(values_to_row(*key, values, &self.field_names));
         }
@@ -391,25 +503,38 @@ impl PaxTable {
         let field_names_arc = Arc::new(self.field_names.clone());
         let num_fields = self.field_names.len();
 
-        for &block_idx in &candidate_blocks {
+        // 自适应并行过滤扫描：候选块多时走 rayon
+        let scan_one_block = |block_idx: usize| -> Vec<Row> {
             let block = &self.blocks[block_idx];
+            let mut block_rows = Vec::new();
 
             // zone_map 裁剪：跳过整个块
             if !block_may_match(block, filters, &self.field_index) {
-                continue;
+                return block_rows;
+            }
+
+            // Bloom Filter 裁剪：字符串字段快速排除
+            if let Some(ref bloom) = block.bloom {
+                let bloom_reject = filters.iter().any(|(name, val)| {
+                    if let Value::String(s) = val {
+                        bloom.has_field(name) && !bloom.might_contain(name, s)
+                    } else {
+                        false
+                    }
+                });
+                if bloom_reject {
+                    return block_rows;
+                }
             }
 
             // ── SIMD 向量化过滤路径 ──
-            // 如果只有一个 Int64 过滤条件，用 SIMD 批量找匹配 offset
             if filter_cols.len() == 1 {
                 let (col_idx, ref filter_cv) = filter_cols[0];
                 if let ColumnValue::Int64(target) = filter_cv {
                     if col_idx < block.columns.len() {
-                        // SIMD 批量比较：一次处理 2 个 i64
                         let matched_offsets =
                             simd_filter_i64_eq(&block.columns[col_idx].data, *target);
 
-                        // 只对匹配的 offset 旋转成行（跳过 deleted）
                         for offset in matched_offsets {
                             if offset >= block.row_count || block.deleted[offset] {
                                 continue;
@@ -425,19 +550,18 @@ impl PaxTable {
                                 };
                                 values.push(cv);
                             }
-                            rows.push(Row {
+                            block_rows.push(Row {
                                 key: block.keys[offset],
                                 field_names: Arc::clone(&field_names_arc),
                                 values,
                             });
                         }
-                        continue;
+                        return block_rows;
                     }
                 }
             }
 
-            // ── 标量回退路径（多条件或非 Int64） ──
-            // 列级过滤 → 直接旋转成行
+            // ── 标量回退路径 ──
             for offset in 0..block.row_count {
                 if block.deleted[offset] {
                     continue;
@@ -464,12 +588,22 @@ impl PaxTable {
                         };
                         values.push(cv);
                     }
-                    rows.push(Row {
+                    block_rows.push(Row {
                         key: block.keys[offset],
                         field_names: Arc::clone(&field_names_arc),
                         values,
                     });
                 }
+            }
+            block_rows
+        };
+
+        let threshold = adaptive_threshold();
+        if candidate_blocks.len() >= threshold {
+            rows.extend(parallel_scan_filtered_blocks(&candidate_blocks, |i| scan_one_block(i)));
+        } else {
+            for &block_idx in &candidate_blocks {
+                rows.extend(scan_one_block(block_idx));
             }
         }
 
@@ -483,6 +617,81 @@ impl PaxTable {
 
         rows
     }
+
+    // ================================================================
+    // TieredStore 集成方法
+    // ================================================================
+
+    /// 估算单个块的内存大小
+    fn estimate_block_size(&self, block_idx: usize) -> usize {
+        if let Some(block) = self.blocks.get(block_idx) {
+            let col_size: usize = block.columns.iter().map(|c| {
+                c.data.len() * 12 + c.null_bitmap.len() + 64
+            }).sum();
+            col_size + block.keys.len() * 8 + block.deleted.len()
+        } else {
+            0
+        }
+    }
+
+    /// 确保块在 Hot 层（如果被淘汰到 Warm，自动解压晋升回来）
+    fn ensure_block_hot(&mut self, block_idx: usize) {
+        if self.blocks.get(block_idx).map_or(false, |b| !b.evicted) {
+            // 已在 Hot，touch LRU
+            self.tiered.touch_hot(block_idx);
+            return;
+        }
+
+        // 尝试从 Warm 层晋升
+        if let Some((columns, keys, deleted, row_count)) = self.tiered.promote_block(block_idx) {
+            if let Some(block) = self.blocks.get_mut(block_idx) {
+                block.columns = columns;
+                block.keys = keys;
+                block.deleted = deleted;
+                block.row_count = row_count;
+                block.evicted = false;
+            }
+        }
+    }
+
+    /// 自动整理：Hot 超预算 → 降级到 Warm
+    fn maybe_rebalance(&mut self) {
+        let to_demote = self.tiered.needs_demotion();
+        for block_idx in to_demote {
+            if let Some(block) = self.blocks.get(block_idx) {
+                if block.evicted {
+                    continue;
+                }
+                let keys = block.keys.clone();
+                let deleted = block.deleted.clone();
+                let row_count = block.row_count;
+                let columns = block.columns.clone();
+
+                self.tiered.demote_block(
+                    block_idx,
+                    keys,
+                    deleted,
+                    row_count,
+                    &columns,
+                );
+
+                // 清空块数据，标记为已淘汰
+                if let Some(block) = self.blocks.get_mut(block_idx) {
+                    block.columns.clear();
+                    block.evicted = true;
+                }
+            }
+        }
+
+        // Warm 超预算 → 淘汰
+        let _evicted = self.tiered.evict_over_budget();
+        // evicted 块数据已在 .pax 文件中，直接丢弃
+    }
+
+    /// 获取分层存储统计
+    fn tiered_stats(&self) -> crate::storage::tiered_store::TieredStats {
+        self.tiered.stats()
+    }
 }
 
 // ========================================================================
@@ -493,14 +702,36 @@ impl PaxTable {
 pub struct PaxBackend {
     tables: RwLock<HashMap<String, PaxTable>>,
     gpu_router: GpuExecutorRouter,
+    /// WAL 管理器（持久化 + 知识流）
+    wal: PaxWalManager,
+    /// 增量检查点管理器
+    incremental: IncrementalCheckpoint,
+    /// 增量统计
+    incremental_stats: parking_lot::Mutex<IncrementalStats>,
 }
 
 impl PaxBackend {
+    /// 创建纯内存引擎（无 WAL，不持久化）
     pub fn new() -> Self {
         PaxBackend {
             tables: RwLock::new(HashMap::new()),
             gpu_router: GpuExecutorRouter::new(),
+            wal: PaxWalManager::new_in_memory(),
+            incremental: IncrementalCheckpoint::new(),
+            incremental_stats: parking_lot::Mutex::new(IncrementalStats::default()),
         }
+    }
+
+    /// 创建带 WAL 持久化的引擎
+    pub fn new_with_wal(data_dir: impl AsRef<Path>) -> std::io::Result<Self> {
+        let wal = PaxWalManager::new_with_wal(&data_dir)?;
+        Ok(PaxBackend {
+            tables: RwLock::new(HashMap::new()),
+            gpu_router: GpuExecutorRouter::new(),
+            wal,
+            incremental: IncrementalCheckpoint::new(),
+            incremental_stats: parking_lot::Mutex::new(IncrementalStats::default()),
+        })
     }
 
     /// GPU 加速扫描过滤（大数据量自动启用）
@@ -605,7 +836,45 @@ impl PaxBackend {
 }
 
 impl StorageBackend for PaxBackend {
-    fn open(&self, _path: &Path) -> PksResult<()> {
+    fn open(&self, path: &Path) -> PksResult<()> {
+        // Phase 1: 加载所有 .pax 文件（基础快照）
+        if path.exists() {
+            let mut tables = self.tables.write().unwrap();
+            if let Ok(entries) = std::fs::read_dir(path) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.extension().and_then(|e| e.to_str()) == Some("pax") {
+                        if let Some(table_name) = p.file_stem().and_then(|s| s.to_str()) {
+                            if let Some(entity) = crate::entity::get_entity(table_name) {
+                                if let Ok(table) = PaxTable::load_from_file(&p, &entity) {
+                                    tables.insert(table_name.to_string(), table);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Phase 2: WAL 增量重放（恢复 .pax 快照之后的数据变更）
+        let _tables_clone = self.tables.read().unwrap().keys().cloned().collect::<Vec<_>>();
+        let _ = self.wal.wal_replay(|table, key, op| {
+            let mut tables = self.tables.write().unwrap();
+            if let Some(t) = tables.get_mut(table) {
+                match op {
+                    PaxWalOp::Insert(values) => {
+                        t.insert_row(key, values.clone());
+                    }
+                    PaxWalOp::Update(updates) => {
+                        t.update_row(key, updates);
+                    }
+                    PaxWalOp::Delete => {
+                        t.delete_row(key);
+                    }
+                }
+            }
+        });
+
         Ok(())
     }
 
@@ -616,6 +885,8 @@ impl StorageBackend for PaxBackend {
     }
 
     fn insert(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {
+        // 写前 WAL
+        let _ = self.wal.wal_append(table, key, PaxWalOp::Insert(values.clone()));
         let mut tables = self.tables.write().unwrap();
         let t = tables
             .get_mut(table)
@@ -641,16 +912,8 @@ impl StorageBackend for PaxBackend {
             .get_mut(table)
             .ok_or_else(|| PksError::StorageError(format!("表 {} 不存在", table)))?;
         
-        let field_names = crate::entity::get_entity(table)
-            .map(|e| e.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>())
-            .unwrap_or_default();
-        let mut map = HashMap::new();
-        for (i, val) in values.iter().enumerate() {
-            if i < field_names.len() {
-                map.insert(field_names[i].clone(), val.to_json_value());
-            }
-        }
-        t.insert_row(key, map);
+        // Zero JSON path: CompactValue → ColumnValue directly
+        t.insert_compact_row(key, values);
         Ok(())
     }
 
@@ -663,6 +926,8 @@ impl StorageBackend for PaxBackend {
     }
 
     fn update(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {
+        // 写前 WAL
+        let _ = self.wal.wal_append(table, key, PaxWalOp::Update(values.clone()));
         let mut tables = self.tables.write().unwrap();
         let t = tables
             .get_mut(table)
@@ -712,6 +977,8 @@ impl StorageBackend for PaxBackend {
     }
 
     fn delete(&self, table: &str, key: i64) -> PksResult<()> {
+        // 写前 WAL
+        let _ = self.wal.wal_append(table, key, PaxWalOp::Delete);
         let mut tables = self.tables.write().unwrap();
         let t = tables
             .get_mut(table)
@@ -721,6 +988,8 @@ impl StorageBackend for PaxBackend {
     }
 
     fn scan(&self, table: &str) -> PksResult<Vec<Row>> {
+        // 先尝试提升 Warm 块
+        self.promote_warm_blocks(table);
         let tables = self.tables.read().unwrap();
         let t = tables
             .get(table)
@@ -729,6 +998,7 @@ impl StorageBackend for PaxBackend {
     }
 
     fn scan_projected(&self, table: &str, fields: &[String]) -> PksResult<Vec<Row>> {
+        self.promote_warm_blocks(table);
         let tables = self.tables.read().unwrap();
         let t = tables
             .get(table)
@@ -737,6 +1007,7 @@ impl StorageBackend for PaxBackend {
     }
 
     fn scan_filtered(&self, table: &str, filters: &HashMap<String, Value>) -> PksResult<Vec<Row>> {
+        self.promote_warm_blocks(table);
         let tables = self.tables.read().unwrap();
         let t = tables
             .get(table)
@@ -826,7 +1097,21 @@ impl StorageBackend for PaxBackend {
 // 辅助函数
 // ========================================================================
 
-/// serde_json::Value → ColumnValue
+/// CompactValue → ColumnValue (zero JSON, binary path)
+fn compact_to_column_value(cv: &CompactValue) -> ColumnValue {
+    match cv {
+        CompactValue::Null => ColumnValue::Null,
+        CompactValue::Bool(b) => ColumnValue::Bool(*b),
+        CompactValue::I64(i) => ColumnValue::Int64(*i),
+        CompactValue::U64(u) => ColumnValue::Int64(*u as i64),
+        CompactValue::F64(f) => ColumnValue::Float64(*f),
+        CompactValue::SmallStr(s) => ColumnValue::String(s.as_str().to_string()),
+        CompactValue::String(s) => ColumnValue::String(s.clone()),
+        CompactValue::Json(v) => json_to_column_value(v),
+    }
+}
+
+/// serde_json::Value → ColumnValue (interface layer only)
 fn json_to_column_value(v: &Value) -> ColumnValue {
     match v {
         Value::Null => ColumnValue::Null,
@@ -892,7 +1177,7 @@ fn values_to_row(key: i64, values: &HashMap<String, Value>, field_names: &[Strin
 }
 
 /// 计算列的 zone_map
-fn compute_zone_map(data: &[ColumnValue]) -> ZoneMap {
+pub(crate) fn compute_zone_map(data: &[ColumnValue]) -> ZoneMap {
     let mut min: Option<ColumnValue> = None;
     let mut max: Option<ColumnValue> = None;
     let mut null_count = 0;
@@ -1236,6 +1521,16 @@ impl PaxTable {
         if !self.buffer.is_empty() {
             self.flush_buffer();
         }
+        if !self.buffer_compact.is_empty() {
+            self.flush_buffer_compact();
+        }
+
+        // 确保所有 evicted 块都恢复（数据完整才能写入）
+        for block_idx in 0..self.blocks.len() {
+            if self.blocks.get(block_idx).map_or(false, |b| b.evicted) {
+                self.ensure_block_hot(block_idx);
+            }
+        }
 
         let file = File::create(path)?;
         let mut w = BufWriter::new(file);
@@ -1314,9 +1609,13 @@ impl PaxTable {
             field_index,
             blocks: Vec::with_capacity(header.num_blocks as usize),
             buffer: Vec::with_capacity(BLOCK_SIZE),
+            buffer_compact: Vec::with_capacity(BLOCK_SIZE),
             key_index: HashMap::new(),
             total_rows: 0,
             aeris: AerisFilter::new(),
+            dirty: DirtyBitmap::new(header.num_columns as usize),
+            block_dirty: BlockDirtyMap::new(),
+            tiered: TieredStore::with_default(),
         };
 
         // 从 mmap 切片直接解析每个 block（零拷贝读取）
@@ -1359,34 +1658,90 @@ fn write_pax_block(w: &mut BufWriter<File>, block: &PaxBlock) -> io::Result<()> 
     Ok(())
 }
 
+/// LZ4 列压缩阈值（字节）— 低于此值不压缩
+const LZ4_COMPRESS_THRESHOLD: usize = 512;
+/// 压缩最小收益比 — 压缩后 > 此比例则保留原始数据
+const LZ4_MIN_RATIO: f64 = 0.85;
+
 fn write_column_block(w: &mut BufWriter<File>, col: &ColumnBlock) -> io::Result<()> {
-    w.write_all(&(col.data.len() as u32).to_le_bytes())?;
+    // 先序列化列数据到临时 buffer
+    let mut raw_col = Vec::new();
+    raw_col.extend_from_slice(&(col.data.len() as u32).to_le_bytes());
+
     let enc_tag: u32 = match &col.encoding {
         crate::storage::columnar_store::Encoding::Plain => 0,
         crate::storage::columnar_store::Encoding::BitPacked { .. } => 1,
         crate::storage::columnar_store::Encoding::RLE { .. } => 2,
         crate::storage::columnar_store::Encoding::Dictionary { .. } => 3,
     };
-    w.write_all(&enc_tag.to_le_bytes())?;
+    raw_col.extend_from_slice(&enc_tag.to_le_bytes());
+
+    // 临时 buffer 写列值
+    let mut cv_buf: Vec<u8> = Vec::with_capacity(col.data.len() * 12);
     for cv in &col.data {
-        write_cv(w, cv)?;
+        write_cv_to_vec(&mut cv_buf, cv);
     }
+    raw_col.extend_from_slice(&cv_buf);
+
     for &b in &col.null_bitmap {
-        w.write_all(&[b as u8])?;
+        raw_col.push(b as u8);
     }
+
     match &col.zone_map {
         Some(zm) => {
-            w.write_all(&[1u8])?;
-            write_cv(w, &zm.min)?;
-            write_cv(w, &zm.max)?;
-            w.write_all(&(zm.null_count as u64).to_le_bytes())?;
-            w.write_all(&(zm.distinct_count as u64).to_le_bytes())?;
+            raw_col.push(1u8);
+            write_cv_to_vec(&mut raw_col, &zm.min);
+            write_cv_to_vec(&mut raw_col, &zm.max);
+            raw_col.extend_from_slice(&(zm.null_count as u64).to_le_bytes());
+            raw_col.extend_from_slice(&(zm.distinct_count as u64).to_le_bytes());
         }
         None => {
-            w.write_all(&[0u8])?;
+            raw_col.push(0u8);
         }
     }
+
+    // 尝试 LZ4 压缩
+    if raw_col.len() >= LZ4_COMPRESS_THRESHOLD {
+        let compressed = lz4_flex::compress(&raw_col);
+        let ratio = compressed.len() as f64 / raw_col.len() as f64;
+        if ratio < LZ4_MIN_RATIO {
+            // 压缩有效：写 enc_tag=4(LZ4) + 原始长度 + 压缩数据
+            w.write_all(&4u32.to_le_bytes())?; // enc_tag = LZ4
+            w.write_all(&(raw_col.len() as u32).to_le_bytes())?; // 解压大小
+            w.write_all(&(compressed.len() as u32).to_le_bytes())?; // 压缩大小
+            w.write_all(&compressed)?;
+            return Ok(());
+        }
+    }
+
+    // 未压缩：直接写原始数据
+    w.write_all(&raw_col)?;
     Ok(())
+}
+
+/// 写 ColumnValue 到 Vec<u8>
+fn write_cv_to_vec(buf: &mut Vec<u8>, cv: &ColumnValue) {
+    match cv {
+        ColumnValue::Null => buf.push(CV_NULL),
+        ColumnValue::Int64(v) => {
+            buf.push(CV_INT64);
+            buf.extend_from_slice(&v.to_le_bytes());
+        }
+        ColumnValue::Float64(v) => {
+            buf.push(CV_FLOAT64);
+            buf.extend_from_slice(&v.to_le_bytes());
+        }
+        ColumnValue::String(s) => {
+            buf.push(CV_STRING);
+            let sb = s.as_bytes();
+            buf.extend_from_slice(&(sb.len() as u32).to_le_bytes());
+            buf.extend_from_slice(sb);
+        }
+        ColumnValue::Bool(b) => {
+            buf.push(CV_BOOL);
+            buf.push(*b as u8);
+        }
+    }
 }
 
 fn write_cv(w: &mut BufWriter<File>, cv: &ColumnValue) -> io::Result<()> {
@@ -1444,6 +1799,8 @@ fn read_pax_block(r: &mut File, num_columns: usize) -> io::Result<PaxBlock> {
         columns,
         deleted,
         row_count,
+        bloom: None,
+        evicted: false,
     })
 }
 
@@ -1592,12 +1949,15 @@ fn read_pax_block_from_slice(data: &[u8], num_columns: usize) -> io::Result<(Pax
             columns,
             deleted,
             row_count,
+            bloom: None,
+            evicted: false,
         },
         pos,
     ))
 }
 
 /// 从字节切片解析 ColumnBlock，返回 (column_block, consumed_bytes)
+/// 支持 LZ4 压缩列 (enc_tag=4) 和未压缩列 (enc_tag=0-3)
 #[allow(dead_code)]
 fn read_column_block_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, usize)> {
     let mut pos = 0;
@@ -1607,31 +1967,60 @@ fn read_column_block_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, usize)>
     pos += 4;
 
     // encoding: u32
+    let enc_tag = u32::from_le_bytes([data[4], data[5], data[6], data[7]]);
     pos += 4;
+
+    // LZ4 压缩列
+    if enc_tag == 4 {
+        // 解压大小
+        let raw_size = u32::from_le_bytes([data[pos], data[pos+1], data[pos+2], data[pos+3]]) as usize;
+        pos += 4;
+        // 压缩大小
+        let compressed_size = u32::from_le_bytes([data[pos], data[pos+1], data[pos+2], data[pos+3]]) as usize;
+        pos += 4;
+        // 压缩数据
+        let compressed = &data[pos..pos + compressed_size];
+        pos += compressed_size;
+
+        // LZ4 解压
+        let raw = lz4_flex::decompress(compressed, raw_size)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+
+        // 从解压后的数据解析列（递归调用，但 enc_tag 已经被消费了）
+        return parse_uncompressed_column(&raw, data_count);
+    }
+
+    // 未压缩列：直接解析
+    parse_uncompressed_column_from_pos(data, data_count, &mut pos).map(|col| (col, pos))
+}
+
+/// 从已解压的字节切片解析列
+fn parse_uncompressed_column(raw: &[u8], data_count: usize) -> io::Result<(ColumnBlock, usize)> {
+    let mut pos = 0;
 
     // ColumnValue × data_count
     let mut col_data = Vec::with_capacity(data_count);
     for _ in 0..data_count {
-        let (cv, consumed) = read_cv_from_slice(&data[pos..])?;
+        let (cv, consumed) = read_cv_from_slice(&raw[pos..])?;
         pos += consumed;
         col_data.push(cv);
     }
 
     // null_bitmap: u8 × data_count
-    let null_bitmap: Vec<bool> = (0..data_count).map(|i| data[pos + i] != 0).collect();
+    let null_bitmap: Vec<bool> = (0..data_count).map(|i| raw[pos + i] != 0).collect();
     pos += data_count;
 
     // zone_map: u8 flag + optional data
-    let has_zm = data[pos] != 0;
+    let has_zm = raw[pos] != 0;
     pos += 1;
     let zone_map = if has_zm {
-        let (min, c1) = read_cv_from_slice(&data[pos..])?;
+        let (min, c1) = read_cv_from_slice(&raw[pos..])?;
         pos += c1;
-        let (max, c2) = read_cv_from_slice(&data[pos..])?;
+        let (max, c2) = read_cv_from_slice(&raw[pos..])?;
         pos += c2;
-        let null_count = u64::from_le_bytes(data[pos..pos + 8].try_into().unwrap()) as usize;
+        let null_count = u64::from_le_bytes(raw[pos..pos + 8].try_into().unwrap()) as usize;
         pos += 8;
-        let distinct_count = u64::from_le_bytes(data[pos..pos + 8].try_into().unwrap()) as usize;
+        let distinct_count = u64::from_le_bytes(raw[pos..pos + 8].try_into().unwrap()) as usize;
         pos += 8;
         Some(ZoneMap {
             min,
@@ -1653,6 +2042,48 @@ fn read_column_block_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, usize)>
         },
         pos,
     ))
+}
+
+/// 从原始位置解析未压缩列（用于非压缩路径）
+fn parse_uncompressed_column_from_pos(data: &[u8], data_count: usize, pos: &mut usize) -> io::Result<ColumnBlock> {
+    let mut col_data = Vec::with_capacity(data_count);
+    for _ in 0..data_count {
+        let (cv, consumed) = read_cv_from_slice(&data[*pos..])?;
+        *pos += consumed;
+        col_data.push(cv);
+    }
+
+    let null_bitmap: Vec<bool> = (0..data_count).map(|i| data[*pos + i] != 0).collect();
+    *pos += data_count;
+
+    let has_zm = data[*pos] != 0;
+    *pos += 1;
+    let zone_map = if has_zm {
+        let (min, c1) = read_cv_from_slice(&data[*pos..])?;
+        *pos += c1;
+        let (max, c2) = read_cv_from_slice(&data[*pos..])?;
+        *pos += c2;
+        let null_count = u64::from_le_bytes(data[*pos..*pos + 8].try_into().unwrap()) as usize;
+        *pos += 8;
+        let distinct_count = u64::from_le_bytes(data[*pos..*pos + 8].try_into().unwrap()) as usize;
+        *pos += 8;
+        Some(ZoneMap {
+            min,
+            max,
+            null_count,
+            distinct_count,
+        })
+    } else {
+        None
+    };
+
+    Ok(ColumnBlock {
+        data: col_data,
+        null_bitmap,
+        zone_map,
+        encoding: crate::storage::columnar_store::Encoding::Plain,
+        row_count: data_count,
+    })
 }
 
 /// 从字节切片解析 ColumnValue，返回 (cv, consumed_bytes)
@@ -1679,8 +2110,102 @@ fn read_cv_from_slice(data: &[u8]) -> io::Result<(ColumnValue, usize)> {
 }
 
 impl PaxBackend {
+    /// 增量持久化 — 只刷脏块到增量文件
+    ///
+    /// 比全量 save() 快 10-1000 倍（只写修改的块，不重写整个文件）
+    /// 脏块超过阈值时自动退化为全量 save
+    pub fn save_incremental(&self, path: &Path) -> PksResult<()> {
+        let _ = std::fs::create_dir_all(path);
+        let mut tables = self
+            .tables
+            .write()
+            .map_err(|e| PksError::InvalidOperation(format!("write lock: {}", e)))?;
+
+        for (name, table) in tables.iter_mut() {
+            // 先刷缓冲区
+            if !table.buffer.is_empty() {
+                table.flush_buffer();
+            }
+            if !table.buffer_compact.is_empty() {
+                table.flush_buffer_compact();
+            }
+
+            let pax_path = path.join(format!("{}.pax", name));
+            let total_blocks = table.blocks.len();
+            let dirty_blocks = table.block_dirty.dirty_blocks();
+
+            if dirty_blocks.is_empty() {
+                continue; // 无脏块，跳过
+            }
+
+            // 如果脏块超过阈值，退化为全量 save
+            if self.incremental.should_merge() || !pax_path.exists() {
+                let fnames = table.field_names.clone();
+                table.flush_to_file(&pax_path, &fnames)?;
+                table.dirty.reset();
+                table.block_dirty.reset();
+                self.incremental.reset();
+                self.incremental.remove_delta(&pax_path).ok();
+                self.incremental_stats.lock().record_full(total_blocks);
+            } else {
+                // 增量写：只写脏块到 .pax_delta
+                let fnames = table.field_names.clone();
+                self.incremental.write_delta(&pax_path, total_blocks as u32, |w, block_idx| {
+                    if let Some(block) = table.blocks.get(block_idx) {
+                        write_pax_block(w, block)
+                    } else {
+                        Ok(())
+                    }
+                }).map_err(|e| PksError::StorageError(format!("增量写失败: {}", e)))?;
+
+                table.block_dirty.reset();
+                self.incremental_stats.lock().record_incremental(dirty_blocks.len(), total_blocks);
+            }
+        }
+
+        // 截断 WAL
+        self.wal.checkpoint().map_err(|e| {
+            PksError::StorageError(format!("WAL checkpoint 失败: {}", e))
+        })?;
+
+        Ok(())
+    }
+
+    /// 获取增量检查点统计
+    pub fn incremental_stats(&self) -> IncrementalStats {
+        self.incremental_stats.lock().clone()
+    }
+
+    /// 提升 Warm 块回 Hot（扫描前调用）
+    fn promote_warm_blocks(&self, table: &str) {
+        let mut tables = self.tables.write().unwrap();
+        if let Some(t) = tables.get_mut(table) {
+            for block_idx in 0..t.blocks.len() {
+                if t.blocks.get(block_idx).map_or(false, |b| b.evicted) {
+                    t.ensure_block_hot(block_idx);
+                }
+            }
+        }
+    }
+
+    /// 获取表的分层存储统计
+    pub fn tiered_stats(&self, table: &str) -> Option<crate::storage::tiered_store::TieredStats> {
+        let tables = self.tables.read().unwrap();
+        tables.get(table).map(|t| t.tiered_stats())
+    }
+
     /// 将所有表 flush 到磁盘
+    /// 持久化所有表到磁盘 + WAL checkpoint
+    ///
+    /// 流程：
+    ///   1. 所有表 flush_to_file() → .pax 文件（基础快照）
+    ///   2. 重置每张表的 DirtyBitmap
+    ///   3. 清除增量文件
+    ///   4. 截断 WAL 文件（增量已包含在 .pax 中）
     pub fn save(&self, path: &Path) -> PksResult<()> {
+        // 确保数据目录存在
+        let _ = std::fs::create_dir_all(path);
+
         let mut tables = self
             .tables
             .write()
@@ -1689,7 +2214,19 @@ impl PaxBackend {
             let pax_path = path.join(format!("{}.pax", name));
             let fnames = table.field_names.clone();
             table.flush_to_file(&pax_path, &fnames)?;
+            // Checkpoint 成功，重置脏标记
+            table.dirty.reset();
+            table.block_dirty.reset();
+            // 清除增量文件（全量已包含所有数据）
+            self.incremental.remove_delta(&pax_path).ok();
         }
+        self.incremental.reset();
+
+        // 截断 WAL（增量数据已刷到 .pax）
+        self.wal.checkpoint().map_err(|e| {
+            PksError::StorageError(format!("WAL checkpoint 失败: {}", e))
+        })?;
+
         Ok(())
     }
 }

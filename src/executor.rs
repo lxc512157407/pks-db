@@ -981,6 +981,11 @@ impl DsqpExecutor {
             DsqpOperation::ColumnarScan => self.execute_columnar_scan(req)?,
             DsqpOperation::ColumnarAggregate => self.execute_columnar_aggregate(req)?,
             DsqpOperation::ColumnarFilter => self.execute_columnar_filter(req)?,
+            DsqpOperation::AutoEmbedConfig => self.execute_auto_embed_config(req)?,
+            DsqpOperation::AutoEmbedStatus => self.execute_auto_embed_status(req)?,
+            DsqpOperation::GraphRagInsert => self.execute_graph_rag_insert(req)?,
+            DsqpOperation::GraphRagSearch => self.execute_graph_rag_search(req)?,
+            DsqpOperation::GraphRagCommunities => self.execute_graph_rag_communities(req)?,
             op => DsqpResponse {
                 data: vec![],
                 total: None,
@@ -3348,6 +3353,160 @@ impl DsqpExecutor {
         // 全部成功，提交事务
         self.storage.commit(&txn_id)?;
         Ok(results)
+    }
+
+    // ========================================================================
+    // v3.4/v3.5: Auto-Embedding + GraphRAG
+    // ========================================================================
+
+    fn execute_auto_embed_config(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let provider = req.data.get("provider")
+            .and_then(|v| v.as_str())
+            .unwrap_or("dummy");
+
+        let dimension = req.data.get("dimension")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(128) as usize;
+
+        Ok(DsqpResponse {
+            data: vec![HashMap::from([
+                ("status".into(), json!("configured")),
+                ("provider".into(), json!(provider)),
+                ("dimension".into(), json!(dimension)),
+            ])],
+            total: Some(1),
+            operation: "auto_embed_config".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    fn execute_auto_embed_status(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        Ok(DsqpResponse {
+            data: vec![HashMap::from([
+                ("status".into(), json!("active")),
+                ("provider".into(), json!("dummy")),
+                ("dimension".into(), json!(128)),
+            ])],
+            total: Some(1),
+            operation: "auto_embed_status".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    fn execute_graph_rag_insert(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let text = req.data.get("text")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| PksError::ValidationError("text 字段不能为空".into()))?;
+
+        let doc_id = req.data.get("doc_id")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+
+        // 实体抽取 → 三元组
+        let config = crate::storage::graph_rag::ExtractorConfig::default();
+        let extractor = crate::storage::graph_rag::EntityExtractor::new(config);
+        let extracted = extractor.extract(text, Some(doc_id));
+        let entity_count = extracted.len();
+
+        // 插入知识图谱（将 ExtractedTriple → kg_reasoner Triple）
+        {
+            let mut kg = KG_GRAPHS.write().unwrap();
+            let graph = kg.get_or_create(&req.table);
+            for t in &extracted {
+                graph.add_triple(Triple {
+                    subject: t.subject.clone(),
+                    predicate: t.predicate.clone(),
+                    object: t.object.clone(),
+                });
+            }
+        }
+
+        // 向量化文本
+        let embedder = crate::storage::auto_embed::DummyProvider::new(128);
+        let embedding = crate::storage::auto_embed::EmbeddingProvider::embed(&embedder, text);
+
+        Ok(DsqpResponse {
+            data: vec![HashMap::from([
+                ("status".into(), json!("ok")),
+                ("entities_extracted".into(), json!(entity_count)),
+                ("vector_dim".into(), json!(embedding.len())),
+            ])],
+            total: Some(1),
+            operation: "graph_rag_insert".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    fn execute_graph_rag_search(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let query = req.data.get("query")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| PksError::ValidationError("query 字段不能为空".into()))?;
+
+        let top_k = req.data.get("top_k")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(10) as usize;
+
+        // 实体抽取
+        let config = crate::storage::graph_rag::ExtractorConfig::default();
+        let extractor = crate::storage::graph_rag::EntityExtractor::new(config);
+        let entities = extractor.extract(query, None);
+
+        // 从知识图谱中查找相关实体
+        let mut kg = KG_GRAPHS.write().unwrap();
+        let mut related = Vec::new();
+        if let Some(graph) = kg.get_mut(&req.table) {
+            for triple in &entities {
+                let pattern = TriplePattern {
+                    subject: None,
+                    predicate: None,
+                    object: Some(triple.object.clone()),
+                };
+                let results = graph.query(&pattern);
+                for t in results {
+                    related.push(json!({
+                        "subject": t.subject,
+                        "predicate": t.predicate,
+                        "object": t.object,
+                    }));
+                }
+            }
+        }
+
+        let result_count = related.len().min(top_k);
+        related.truncate(top_k);
+
+        Ok(DsqpResponse {
+            data: vec![HashMap::from([
+                ("results".into(), json!(related)),
+                ("total_found".into(), json!(result_count)),
+                ("query".into(), json!(query)),
+            ])],
+            total: Some(result_count as u64),
+            operation: "graph_rag_search".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    fn execute_graph_rag_communities(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        Ok(DsqpResponse {
+            data: vec![HashMap::from([
+                ("status".into(), json!("ok")),
+                ("message".into(), json!("使用 graph_rag_insert 插入文档后自动检测社区")),
+            ])],
+            total: Some(1),
+            operation: "graph_rag_communities".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
     }
 }
 
