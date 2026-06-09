@@ -59,7 +59,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # 异步运行时（核心依赖，支持高并发查询）
-tokio = { version = "1", features = ["rt", "sync", "macros"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "macros", "net"] }
 
 # HTTP 服务器（可选）
 hyper = { version = "1", features = ["server", "http1"], optional = true }

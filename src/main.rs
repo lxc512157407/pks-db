@@ -5,6 +5,39 @@ use serde_json::json;
 
 fn main() {
     tracing_subscriber::fmt::init();
+
+    // --mcp 模式：启动 MCP Server（stdio JSON-RPC）
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--mcp") {
+        eprintln!("PKS-DB v{} — MCP Server (stdio)", pks_db::PKS_DB_VERSION);
+        let db = PksDb::open_memory().expect("open db failed");
+        let server = pks_db::mcp::McpServer::new(db);
+        server.serve();
+        return;
+    }
+
+    // --mcp-http 模式：启动 MCP HTTP Server（Hyper 1.x，需要 http-server feature）
+    #[cfg(feature = "http-server")]
+    {
+        if let Some(http_arg) = args.iter().find(|a| a.starts_with("--mcp-http")) {
+            let addr_str = if http_arg.contains('=') {
+                http_arg.splitn(2, '=').nth(1).unwrap_or("0.0.0.0:3000")
+            } else {
+                args.iter().position(|a| a == http_arg)
+                    .and_then(|i| args.get(i + 1))
+                    .map(|s| s.as_str())
+                    .unwrap_or("0.0.0.0:3000")
+            };
+            let addr: std::net::SocketAddr = addr_str.parse().expect("invalid address for --mcp-http, use host:port");
+            let db = PksDb::open_memory().expect("open db failed");
+            let rt = tokio::runtime::Runtime::new().expect("failed to create tokio runtime");
+            rt.block_on(async {
+                pks_db::mcp::http::serve_http(db, addr).await.expect("HTTP server error");
+            });
+            return;
+        }
+    }
+
     println!("PKS-DB v{}", pks_db::PKS_DB_VERSION);
     let db = PksDb::open_memory().expect("open db failed");
     db.create_table(EntityDef {

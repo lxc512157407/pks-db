@@ -1,6 +1,7 @@
 /// 存储后端
 pub mod adaptive_cache;
 pub mod aeris_filter;
+pub mod binary_codec;
 pub mod agent_memory;
 pub mod alt_index;
 pub mod approximate_query;

@@ -825,6 +825,85 @@ impl BitcaskBackend {
         Ok(())
     }
 
+    /// 直接写入 Row（全二进制，无 JSON 转换）
+    fn insert_row_impl(&self, table: &str, row: &Row) -> PksResult<()> {
+        let data = serialize_row(row, table);
+        let key_bytes = row.key.to_le_bytes();
+        let offset = self
+            .engine
+            .insert(table, &key_bytes, &data)
+            .map_err(|e| PksError::StorageError(e.to_string()))?;
+        if let Some(ns) = self.engine.get_ns_runtime_arc(table) {
+            let di_guard = ns.direct_index.read();
+            if let Some(ref di) = *di_guard {
+                di.set(row.key, offset);
+            }
+        }
+        self.record_cache
+            .write()
+            .entry(table.to_string())
+            .or_default()
+            .insert(row.key, Arc::new(row.clone()));
+        Ok(())
+    }
+
+    /// 直接批量写入 Row（全二进制，无 JSON 转换）
+    fn insert_many_rows_impl(&self, table: &str, rows: &[(i64, Row)]) -> PksResult<()> {
+        let pairs: Vec<(Vec<u8>, Vec<u8>)> = if rows.len() <= 1024 {
+            rows.iter()
+                .map(|(key, row)| {
+                    let data = serialize_row(row, table);
+                    (key.to_le_bytes().to_vec(), data)
+                })
+                .collect()
+        } else {
+            let num_threads = std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(4)
+                .min(rows.len());
+            let chunk_size = (rows.len() + num_threads - 1) / num_threads;
+            std::thread::scope(|s| {
+                let mut handles = Vec::with_capacity(num_threads);
+                for chunk in rows.chunks(chunk_size) {
+                    handles.push(s.spawn(move || {
+                        let mut local = Vec::with_capacity(chunk.len());
+                        for (key, row) in chunk {
+                            let data = serialize_row(row, table);
+                            local.push((key.to_le_bytes().to_vec(), data));
+                        }
+                        local
+                    }));
+                }
+                let mut result = Vec::with_capacity(rows.len());
+                for h in handles {
+                    result.extend(h.join().unwrap());
+                }
+                result
+            })
+        };
+
+        let offsets = self
+            .engine
+            .insert_many(table, &pairs)
+            .map_err(|e| PksError::StorageError(e.to_string()))?;
+        if let Some(ns) = self.engine.get_ns_runtime_arc(table) {
+            let di_guard = ns.direct_index.read();
+            if let Some(ref di) = *di_guard {
+                for (i, &off) in offsets.iter().enumerate() {
+                    di.set(rows[i].0, off);
+                }
+            }
+        }
+        {
+            let mut cache = self.record_cache.write();
+            let table_cache = cache.entry(table.to_string()).or_default();
+            for (key, row) in rows {
+                table_cache.insert(*key, Arc::new(row.clone()));
+            }
+        }
+        Ok(())
+    }
+
     /// Update field index for a single record
     #[allow(dead_code)]
     fn update_index(&self, table: &str, key: i64, values: &HashMap<String, Value>) {
@@ -1024,29 +1103,22 @@ impl StorageBackend for BitcaskBackend {
 
     fn insert(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {
         self.ensure_namespace(table)?;
-        // 使用 schema 字段顺序序列化（确保 deserialize_row_shared 的共享 field_names 匹配）
         let field_names = get_field_names(table);
         let row = hashmap_to_row(key, &values, &field_names);
-        let data = serialize_row(&row, table);
-        let key_bytes = key.to_le_bytes();
-        let offset = self
-            .engine
-            .insert(table, &key_bytes, &data)
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
-        // L 优化：同步更新直接数组索引
-        if let Some(ns) = self.engine.get_ns_runtime_arc(table) {
-            let di_guard = ns.direct_index.read();
-            if let Some(ref di) = *di_guard {
-                di.set(key, offset);
-            }
-        }
-        // Inline cache：插入时预填充缓存，后续读取零反序列化
-        self.record_cache
-            .write()
-            .entry(table.to_string())
-            .or_default()
-            .insert(key, Arc::new(row));
-        Ok(())
+        BitcaskBackend::insert_row_impl(self, table, &row)
+    }
+
+    fn insert_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
+        self.ensure_namespace(table)?;
+        let field_names = get_field_names(table);
+
+        let row = Row {
+            key,
+            field_names: field_names.clone(),
+            values: values.to_vec().into(),
+        };
+
+        BitcaskBackend::insert_row_impl(self, table, &row)
     }
 
     fn insert_many(&self, table: &str, rows: &[(i64, HashMap<String, Value>)]) -> PksResult<()> {
@@ -1054,65 +1126,39 @@ impl StorageBackend for BitcaskBackend {
         if rows.is_empty() {
             return Ok(());
         }
-        // 小批量串行 / 大批量并行（线程开销 vs CPU 密集序列化的平衡点）
-        let pairs: Vec<(Vec<u8>, Vec<u8>)> = if rows.len() <= 1024 {
-            rows.iter()
-                .map(|(key, values)| {
-                    let data = serialize_pair(*key, values);
-                    (key.to_le_bytes().to_vec(), data)
-                })
-                .collect()
-        } else {
-            let num_threads = std::thread::available_parallelism()
-                .map(|n| n.get())
-                .unwrap_or(4)
-                .min(rows.len());
-            let chunk_size = (rows.len() + num_threads - 1) / num_threads;
-            std::thread::scope(|s| {
-                let mut handles = Vec::with_capacity(num_threads);
-                for chunk in rows.chunks(chunk_size) {
-                    handles.push(s.spawn(move || {
-                        let mut local = Vec::with_capacity(chunk.len());
-                        for (key, values) in chunk {
-                            let data = serialize_pair(*key, values);
-                            local.push((key.to_le_bytes().to_vec(), data));
-                        }
-                        local
-                    }));
-                }
-                let mut result = Vec::with_capacity(rows.len());
-                for h in handles {
-                    result.extend(h.join().unwrap());
-                }
-                result
-            })
-        };
 
-        // 批量写入存储（engine 内部已更新 field index，无需重复）
-        let offsets = self
-            .engine
-            .insert_many(table, &pairs)
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
-        // L 优化：批量同步直接数组索引
-        if let Some(ns) = self.engine.get_ns_runtime_arc(table) {
-            let di_guard = ns.direct_index.read();
-            if let Some(ref di) = *di_guard {
-                for (i, &off) in offsets.iter().enumerate() {
-                    di.set(rows[i].0, off);
-                }
-            }
-        }
-        // Inline cache：批量预填充缓存
-        {
-            let mut cache = self.record_cache.write();
-            let table_cache = cache.entry(table.to_string()).or_default();
-            let field_names = get_field_names(table);
-            for (key, values) in rows {
+        let field_names = get_field_names(table);
+        let binary_rows: Vec<_> = rows
+            .iter()
+            .map(|(key, values)| {
                 let row = hashmap_to_row(*key, values, &field_names);
-                table_cache.insert(*key, Arc::new(row));
-            }
+                (*key, row)
+            })
+            .collect();
+
+        BitcaskBackend::insert_many_rows_impl(self, table, &binary_rows)
+    }
+
+    fn insert_many_binary(&self, table: &str, rows: &[(i64, &[CompactValue])]) -> PksResult<()> {
+        self.ensure_namespace(table)?;
+        if rows.is_empty() {
+            return Ok(());
         }
-        Ok(())
+
+        let field_names = get_field_names(table);
+        let binary_rows: Vec<_> = rows
+            .iter()
+            .map(|(key, values)| {
+                let row = Row {
+                    key: *key,
+                    field_names: field_names.clone(),
+                    values: values.to_vec().into(),
+                };
+                (*key, row)
+            })
+            .collect();
+
+        BitcaskBackend::insert_many_rows_impl(self, table, &binary_rows)
     }
 
     fn get(&self, table: &str, key: i64) -> PksResult<Option<Arc<Row>>> {

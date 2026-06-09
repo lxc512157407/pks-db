@@ -635,6 +635,25 @@ impl StorageBackend for PaxBackend {
         Ok(())
     }
 
+    fn insert_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
+        let mut tables = self.tables.write().unwrap();
+        let t = tables
+            .get_mut(table)
+            .ok_or_else(|| PksError::StorageError(format!("表 {} 不存在", table)))?;
+        
+        let field_names = crate::entity::get_entity(table)
+            .map(|e| e.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>())
+            .unwrap_or_default();
+        let mut map = HashMap::new();
+        for (i, val) in values.iter().enumerate() {
+            if i < field_names.len() {
+                map.insert(field_names[i].clone(), val.to_json_value());
+            }
+        }
+        t.insert_row(key, map);
+        Ok(())
+    }
+
     fn get(&self, table: &str, key: i64) -> PksResult<Option<Arc<Row>>> {
         let tables = self.tables.read().unwrap();
         let t = tables

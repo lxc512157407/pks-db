@@ -1,9 +1,11 @@
 /// PKS-DB: AI Agent 原生数据库，DSQP 协议直译执行引擎
 pub mod cache;
+pub mod crypto;
 pub mod engine;
 pub mod entity;
 pub mod error;
 pub mod executor;
+pub mod mcp;
 #[cfg(test)]
 mod pax_scan_bench;
 pub mod protocol;

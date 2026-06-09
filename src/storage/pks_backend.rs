@@ -421,8 +421,21 @@ pub struct Transaction {
 pub trait StorageBackend: Send + Sync {
     fn open(&self, path: &Path) -> PksResult<()>;
     fn create_table(&self, entity: &EntityDef) -> PksResult<()>;
+    
+    /// JSON 兼容写入（API 边界）
     fn insert(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()>;
     fn insert_many(&self, table: &str, rows: &[(i64, HashMap<String, Value>)]) -> PksResult<()>;
+    
+    /// 全二进制写入（内部使用，无 JSON 转换）
+    fn insert_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()>;
+    
+    /// 批量全二进制写入
+    fn insert_many_binary(&self, table: &str, rows: &[(i64, &[CompactValue])]) -> PksResult<()> {
+        for (key, values) in rows {
+            self.insert_binary(table, *key, values)?;
+        }
+        Ok(())
+    }
     fn get(&self, table: &str, key: i64) -> PksResult<Option<Arc<Row>>>;
     /// 零反序列化取原始字节（Arc 指针，热点命中零拷贝）
     fn get_raw(&self, _table: &str, _key: i64) -> PksResult<Option<Arc<Vec<u8>>>> {
@@ -666,6 +679,24 @@ impl StorageBackend for PksBackend {
             })
             .collect::<PksResult<Vec<_>>>()?;
         ns.insert_many(pairs)?;
+        Ok(())
+    }
+
+    fn insert_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
+        let ns = self.ns(table)?;
+        let field_names = crate::entity::get_entity(table)
+            .map(|e| e.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>())
+            .unwrap_or_default();
+        
+        let row = Row {
+            key,
+            field_names: Arc::new(field_names),
+            values: values.to_vec().into(),
+        };
+        let data = row_to_json_bytes(&row);
+        let compressed = crate::storage::value_compress::compress(&data);
+        let stored = self.maybe_encrypt(compressed);
+        ns.insert(key.to_le_bytes(), stored)?;
         Ok(())
     }
 

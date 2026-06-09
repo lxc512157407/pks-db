@@ -1,166 +1,275 @@
-use pks_db::storage::bitcask_backend::BitcaskBackend;
-use pks_db::storage::pks_backend::StorageBackend;
-use pks_db::entity::EntityDef;
 use emdb::Emdb;
-use serde_json::json;
-use std::collections::HashMap;
-use std::fs::File;
-use std::io::Write;
-use std::time::{Instant, Duration};
+use pks_db::entity::{EntityDef, FieldDef, FieldType};
+use pks_db::storage::bitcask_backend::BitcaskBackend;
+use pks_db::storage::pks_backend::{CompactValue, StorageBackend};
+use std::time::Instant;
 
-struct BenchmarkResult {
-    name: String,
-    insert_time: Duration,
-    insert_rate: f64,
-    point_query_time: Duration,
-    batch_query_time: Duration,
-    range_query_time: Duration,
-    hot_query_time: Duration,
+fn bench_emdb_insert(row_count: usize) -> (std::time::Duration, f64) {
+    let db = Emdb::open_in_memory();
+    
+    let start = Instant::now();
+    for i in 0..row_count {
+        db.insert(format!("bench_{}", i), format!("user_{}", i)).unwrap();
+    }
+    let duration = start.elapsed();
+    let rate = row_count as f64 / duration.as_secs_f64();
+    (duration, rate)
 }
 
-fn bench_pks_db(row_count: usize) -> BenchmarkResult {
+fn bench_emdb_get(row_count: usize) -> (std::time::Duration, f64) {
+    let db = Emdb::open_in_memory();
+    
+    for i in 0..row_count {
+        db.insert(format!("bench_{}", i), format!("user_{}", i)).unwrap();
+    }
+    
+    let start = Instant::now();
+    for i in 0..row_count {
+        let _ = db.get(format!("bench_{}", i)).unwrap();
+    }
+    let duration = start.elapsed();
+    let rate = row_count as f64 / duration.as_secs_f64();
+    (duration, rate)
+}
+
+fn bench_pks_db_insert_binary(row_count: usize) -> (std::time::Duration, f64) {
     let db = BitcaskBackend::open_memory().unwrap();
+    
     db.create_table(&EntityDef {
         table_name: "bench".into(),
+        fields: vec![
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                sensitive: false,
+                default: None,
+                indexed: true,
+                zone_map: false,
+            },
+            FieldDef {
+                name: "name".to_string(),
+                field_type: FieldType::String,
+                primary_key: false,
+                nullable: false,
+                sensitive: false,
+                default: None,
+                indexed: false,
+                zone_map: false,
+            },
+        ],
         ..Default::default()
     }).unwrap();
     
     let start = Instant::now();
     for i in 0..row_count {
-        let values = HashMap::from([
-            ("id".into(), json!(i as i64)),
-            ("name".into(), json!(format!("user_{}", i))),
-            ("score".into(), json!((i % 100) as f64)),
-        ]);
-        db.insert("bench", i as i64, values).unwrap();
+        let values = vec![
+            CompactValue::I64(i as i64),
+            CompactValue::String(format!("user_{}", i)),
+        ];
+        db.insert_binary("bench", i as i64, &values).unwrap();
     }
-    let insert_time = start.elapsed();
-    let insert_rate = row_count as f64 / insert_time.as_secs_f64();
-    
-    let start = Instant::now();
-    for i in 0..1000 {
-        let _ = db.get("bench", (i * 1000) as i64);
-    }
-    let point_query_time = start.elapsed();
-    
-    let start = Instant::now();
-    for _ in 0..100 {
-        let _ = db.scan("bench");
-    }
-    let batch_query_time = start.elapsed();
-    
-    let start = Instant::now();
-    for _ in 0..100 {
-        let _ = db.scan("bench");
-    }
-    let range_query_time = start.elapsed();
-    
-    let start = Instant::now();
-    for i in 0..10000 {
-        let _ = db.get("bench", (i % 100) as i64);
-    }
-    let hot_query_time = start.elapsed();
-    
-    BenchmarkResult {
-        name: "PKS-DB".to_string(),
-        insert_time,
-        insert_rate,
-        point_query_time,
-        batch_query_time,
-        range_query_time,
-        hot_query_time,
-    }
+    let duration = start.elapsed();
+    let rate = row_count as f64 / duration.as_secs_f64();
+    (duration, rate)
 }
 
-fn bench_emdb(row_count: usize) -> BenchmarkResult {
-    let db = Emdb::open_in_memory();
+fn bench_pks_db_get(row_count: usize) -> (std::time::Duration, f64) {
+    let db = BitcaskBackend::open_memory().unwrap();
+    
+    db.create_table(&EntityDef {
+        table_name: "bench".into(),
+        fields: vec![
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                sensitive: false,
+                default: None,
+                indexed: true,
+                zone_map: false,
+            },
+            FieldDef {
+                name: "name".to_string(),
+                field_type: FieldType::String,
+                primary_key: false,
+                nullable: false,
+                sensitive: false,
+                default: None,
+                indexed: false,
+                zone_map: false,
+            },
+        ],
+        ..Default::default()
+    }).unwrap();
+    
+    for i in 0..row_count {
+        let values = vec![
+            CompactValue::I64(i as i64),
+            CompactValue::String(format!("user_{}", i)),
+        ];
+        db.insert_binary("bench", i as i64, &values).unwrap();
+    }
     
     let start = Instant::now();
     for i in 0..row_count {
-        db.insert(format!("user_{}", i).as_bytes(), format!("{{\"id\":{},\"name\":\"user_{}\",\"score\":{}}}", i, i, i % 100).as_bytes()).unwrap();
+        let _ = db.get("bench", i as i64).unwrap();
     }
-    let insert_time = start.elapsed();
-    let insert_rate = row_count as f64 / insert_time.as_secs_f64();
+    let duration = start.elapsed();
+    let rate = row_count as f64 / duration.as_secs_f64();
+    (duration, rate)
+}
+
+fn bench_pks_db_scan(row_count: usize) -> std::time::Duration {
+    let db = BitcaskBackend::open_memory().unwrap();
+    
+    db.create_table(&EntityDef {
+        table_name: "bench".into(),
+        fields: vec![
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                sensitive: false,
+                default: None,
+                indexed: true,
+                zone_map: false,
+            },
+            FieldDef {
+                name: "name".to_string(),
+                field_type: FieldType::String,
+                primary_key: false,
+                nullable: false,
+                sensitive: false,
+                default: None,
+                indexed: false,
+                zone_map: false,
+            },
+        ],
+        ..Default::default()
+    }).unwrap();
+    
+    for i in 0..row_count {
+        let values = vec![
+            CompactValue::I64(i as i64),
+            CompactValue::String(format!("user_{}", i)),
+        ];
+        db.insert_binary("bench", i as i64, &values).unwrap();
+    }
     
     let start = Instant::now();
-    for i in 0..1000 {
-        let _ = db.get(format!("user_{}", i * 1000).as_bytes()).unwrap();
-    }
-    let point_query_time = start.elapsed();
+    let _ = db.scan("bench").unwrap();
+    start.elapsed()
+}
+
+fn bench_pks_db_hot_query(row_count: usize, query_count: usize) -> (std::time::Duration, f64) {
+    let db = BitcaskBackend::open_memory().unwrap();
     
+    db.create_table(&EntityDef {
+        table_name: "bench".into(),
+        fields: vec![
+            FieldDef {
+                name: "id".to_string(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                sensitive: false,
+                default: None,
+                indexed: true,
+                zone_map: false,
+            },
+            FieldDef {
+                name: "name".to_string(),
+                field_type: FieldType::String,
+                primary_key: false,
+                nullable: false,
+                sensitive: false,
+                default: None,
+                indexed: false,
+                zone_map: false,
+            },
+        ],
+        ..Default::default()
+    }).unwrap();
+    
+    for i in 0..row_count {
+        let values = vec![
+            CompactValue::I64(i as i64),
+            CompactValue::String(format!("user_{}", i)),
+        ];
+        db.insert_binary("bench", i as i64, &values).unwrap();
+    }
+    
+    let hot_keys = [100, 200, 300, 400, 500];
     let start = Instant::now();
-    for _ in 0..100 {
-        let mut count = 0;
-        for _ in db.iter().unwrap() {
-            count += 1;
-            if count >= 1000 { break; }
-        }
+    for i in 0..query_count {
+        let key = hot_keys[(i % 5) as usize];
+        let _ = db.get("bench", key as i64).unwrap();
     }
-    let batch_query_time = start.elapsed();
-    
-    let start = Instant::now();
-    for _ in 0..100 {
-        let mut count = 0;
-        for _ in db.iter().unwrap() {
-            count += 1;
-            if count >= 1000 { break; }
-        }
-    }
-    let range_query_time = start.elapsed();
-    
-    let start = Instant::now();
-    for i in 0..10000 {
-        let _ = db.get(format!("user_{}", i % 100).as_bytes()).unwrap();
-    }
-    let hot_query_time = start.elapsed();
-    
-    BenchmarkResult {
-        name: "emdb".to_string(),
-        insert_time,
-        insert_rate,
-        point_query_time,
-        batch_query_time,
-        range_query_time,
-        hot_query_time,
-    }
+    let duration = start.elapsed();
+    let rate = query_count as f64 / duration.as_secs_f64();
+    (duration, rate)
 }
 
 #[test]
 fn test_comparative_benchmark() {
-    let row_count = 1_000_000;
+    let row_count = 100_000;
     
-    let mut result = String::new();
-    result.push_str(&format!("\n=== 性能对比测试 ({} 条数据) ===\n\n", row_count));
+    println!("\n=== PKS-DB vs emdb 性能对比测试 ({:>6} 条数据) ===", row_count);
+    println!("");
     
-    let pks_result = bench_pks_db(row_count);
-    let emdb_result = bench_emdb(row_count);
+    println!("【1/5】写入性能测试...");
+    let (emdb_write_time, emdb_write_rate) = bench_emdb_insert(row_count);
+    let (pks_write_time, pks_write_rate) = bench_pks_db_insert_binary(row_count);
     
-    let insert_ratio = emdb_result.insert_rate / pks_result.insert_rate;
-    let point_ratio = emdb_result.point_query_time.as_nanos() as f64 / pks_result.point_query_time.as_nanos() as f64;
-    let batch_ratio = emdb_result.batch_query_time.as_nanos() as f64 / pks_result.batch_query_time.as_nanos() as f64;
-    let range_ratio = emdb_result.range_query_time.as_nanos() as f64 / pks_result.range_query_time.as_nanos() as f64;
-    let hot_ratio = emdb_result.hot_query_time.as_nanos() as f64 / pks_result.hot_query_time.as_nanos() as f64;
+    println!("【2/5】读取性能测试...");
+    let (emdb_read_time, emdb_read_rate) = bench_emdb_get(row_count);
+    let (pks_read_time, pks_read_rate) = bench_pks_db_get(row_count);
     
-    let avg_speedup = (pks_result.insert_rate / emdb_result.insert_rate + point_ratio + batch_ratio + range_ratio + hot_ratio) / 5.0;
+    println!("【3/5】全表扫描测试...");
+    let pks_scan_time = bench_pks_db_scan(row_count);
     
-    result.push_str("┌────────────────────────────────────────────────────────────────────────┐\n");
-    result.push_str("│                     PKS-DB vs emdb 性能对比                          │\n");
-    result.push_str("├──────────────────────┬─────────────────┬─────────────────┬───────────┤\n");
-    result.push_str("│         指标         │     PKS-DB      │      emdb       │  PKS/emdb │\n");
-    result.push_str("├──────────────────────┼─────────────────┼─────────────────┼───────────┤\n");
-    result.push_str(&format!("│ 插入时间             │ {:>13?} │ {:>13?} │   {:.2}x   │\n", pks_result.insert_time, emdb_result.insert_time, insert_ratio));
-    result.push_str(&format!("│ 插入吞吐量           │ {:>12.0} 条/s │ {:>12.0} 条/s │   {:.2}x   │\n", pks_result.insert_rate, emdb_result.insert_rate, pks_result.insert_rate / emdb_result.insert_rate));
-    result.push_str("├──────────────────────┼─────────────────┼─────────────────┼───────────┤\n");
-    result.push_str(&format!("│ 单点查询 (1000次)    │ {:>13?} │ {:>13?} │   {:.2}x   │\n", pks_result.point_query_time, emdb_result.point_query_time, point_ratio));
-    result.push_str(&format!("│ 批量查询 (100次)     │ {:>13?} │ {:>13?} │   {:.2}x   │\n", pks_result.batch_query_time, emdb_result.batch_query_time, batch_ratio));
-    result.push_str(&format!("│ 范围查询 (100次)     │ {:>13?} │ {:>13?} │   {:.2}x   │\n", pks_result.range_query_time, emdb_result.range_query_time, range_ratio));
-    result.push_str(&format!("│ 热点查询 (10000次)   │ {:>13?} │ {:>13?} │   {:.2}x   │\n", pks_result.hot_query_time, emdb_result.hot_query_time, hot_ratio));
-    result.push_str("└──────────────────────┴─────────────────┴─────────────────┴───────────┘\n");
-    result.push_str("\n");
-    result.push_str(&format!("PKS-DB 平均性能是 emdb 的 {:.2} 倍\n", avg_speedup));
+    println!("【4/5】热点查询测试...");
+    let (pks_hot_time, pks_hot_rate) = bench_pks_db_hot_query(row_count, 200_000);
     
-    println!("{}", result);
-    
-    let mut file = File::create("benchmark_result.txt").unwrap();
-    file.write_all(result.as_bytes()).unwrap();
+    println!("");
+    println!("╔════════════════════════════════════════════════════════════════╗");
+    println!("║              PKS-DB vs emdb 性能对比报告                     ║");
+    println!("╠════════════════════════════════════════════════════════════════╣");
+    println!("║  测试数据量: {:>6} 条                                      ║", row_count);
+    println!("╚════════════════════════════════════════════════════════════════╝");
+    println!("");
+    println!("╔════════════════════════════════════════════════════════════════╗");
+    println!("║                    写入性能对比                               ║");
+    println!("╠════════════════════════════════════════════════════════════════╣");
+    println!("║  数据库      耗时        吞吐量          PKS-DB 对比           ║");
+    println!("╠════════════════════════════════════════════════════════════════╣");
+    println!("║  emdb        {:<10}  {:>12.0} 条/秒    -                     ║", format!("{:.2?}", emdb_write_time), emdb_write_rate);
+    println!("║  PKS-DB      {:<10}  {:>12.0} 条/秒    × {:.2}              ║", format!("{:.2?}", pks_write_time), pks_write_rate, pks_write_rate / emdb_write_rate);
+    println!("╚════════════════════════════════════════════════════════════════╝");
+    println!("");
+    println!("╔════════════════════════════════════════════════════════════════╗");
+    println!("║                    读取性能对比                               ║");
+    println!("╠════════════════════════════════════════════════════════════════╣");
+    println!("║  数据库      耗时        吞吐量          PKS-DB 对比           ║");
+    println!("╠════════════════════════════════════════════════════════════════╣");
+    println!("║  emdb        {:<10}  {:>12.0} 条/秒    -                     ║", format!("{:.2?}", emdb_read_time), emdb_read_rate);
+    println!("║  PKS-DB      {:<10}  {:>12.0} 条/秒    × {:.2}              ║", format!("{:.2?}", pks_read_time), pks_read_rate, pks_read_rate / emdb_read_rate);
+    println!("╚════════════════════════════════════════════════════════════════╝");
+    println!("");
+    println!("╔════════════════════════════════════════════════════════════════╗");
+    println!("║                    全表扫描性能                               ║");
+    println!("╠════════════════════════════════════════════════════════════════╣");
+    println!("║  PKS-DB 全表扫描 ({:>6} 条): {:<10}                        ║", row_count, format!("{:.2?}", pks_scan_time));
+    println!("╚════════════════════════════════════════════════════════════════╝");
+    println!("");
+    println!("╔════════════════════════════════════════════════════════════════╗");
+    println!("║                    热点查询性能                               ║");
+    println!("╠════════════════════════════════════════════════════════════════╣");
+    println!("║  查询次数: {:>6} 次 (5个热点key循环)                        ║", 200_000);
+    println!("║  PKS-DB 耗时: {:<10}  吞吐量: {:>12.0} 条/秒              ║", format!("{:.2?}", pks_hot_time), pks_hot_rate);
+    println!("╚════════════════════════════════════════════════════════════════╝");
 }

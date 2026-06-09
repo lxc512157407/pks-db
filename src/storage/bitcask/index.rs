@@ -425,20 +425,45 @@ impl Index {
 
         let mut results = Vec::with_capacity(items.len());
 
-        // 每个 shard 只获取一次锁
         for (shard_id, indices) in shard_groups.iter().enumerate() {
             if indices.is_empty() {
                 continue;
             }
             let shard = &self.shards[shard_id];
-            let inner = shard.inner.read();
-
-            for &i in indices {
-                let (key, offset) = items[i];
-                let h = hashes[i];
-                let result = Self::replace_attempt(&inner, key, h, offset, &key_verifier);
-                results.push((i, result));
+            
+            let mut need_retry = Vec::new();
+            let mut shard_results = Vec::new();
+            
+            {
+                let inner = shard.inner.read();
+                for &i in indices {
+                    let (key, offset) = items[i];
+                    let h = hashes[i];
+                    let result = Self::replace_attempt(&inner, key, h, offset, &key_verifier);
+                    match result {
+                        ReplaceResult::NeedGrow => {
+                            need_retry.push(i);
+                        }
+                        other => {
+                            shard_results.push((i, other));
+                        }
+                    }
+                }
             }
+            
+            if !need_retry.is_empty() {
+                let mut inner = shard.inner.write();
+                Self::grow(&mut inner);
+                let inner = shard.inner.read();
+                for &i in &need_retry {
+                    let (key, offset) = items[i];
+                    let h = hashes[i];
+                    let result = Self::replace_attempt(&inner, key, h, offset, &key_verifier);
+                    shard_results.push((i, result));
+                }
+            }
+            
+            results.extend(shard_results);
         }
 
         results
