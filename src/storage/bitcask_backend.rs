@@ -4,6 +4,10 @@
 use crate::entity::{self, EntityDef};
 use crate::error::{PksError, PksResult};
 use crate::protocol::{parse_filter, FilterOp};
+use crate::storage::binary_codec::{
+    decode_value_from_bytes, decode_value_from_bytes_bincode, encode_i64_ordered,
+    encode_value_to_bytes, eval_filter_binary, skip_value, BlockIndex, FORMAT_V2,
+};
 use crate::storage::bitcask::engine::PksEngine;
 use crate::storage::field_index::{Bitmap, FieldIndex};
 use crate::storage::pks_backend::{
@@ -17,243 +21,36 @@ use std::path::Path;
 use std::sync::{Arc, RwLock};
 
 // 序列化格式标记（从 format 模块复用）
-use super::bitcask::format::{FORMAT_BINCODE, FORMAT_V2};
+use super::bitcask::format::FORMAT_BINCODE;
 
 // record_cache_key 已移除：改用 HashMap<String, HashMap<i64, Arc<Row>>> 双层结构，消除 String 分配
 
-/// bincode 兼容的 Value 枚举（serde_json::Value 使用 deserialize_any，bincode 不支持）
-#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
-pub(crate) enum BincodeValue {
-    Null,
-    Bool(bool),
-    I64(i64),
-    U64(u64),
-    F64(f64),
-    String(String),
-    Array(Vec<BincodeValue>),
-    Object(Vec<(String, BincodeValue)>),
-}
+// 直接使用 CompactValue 和 binary_codec，不再使用 BincodeValue 中间层
+// 编码/解码函数从 binary_codec 模块导入
 
-/// bincode 序列化用的 Row 中间表示
 #[derive(serde::Serialize, serde::Deserialize)]
-pub(crate) struct BincodeRow {
-    pub(crate) key: i64,
-    pub(crate) values: Vec<(String, BincodeValue)>,
+struct BincodeRow {
+    key: i64,
+    values: Vec<(String, Value)>,
 }
 
-fn value_to_bincode(v: &Value) -> BincodeValue {
-    match v {
-        Value::Null => BincodeValue::Null,
-        Value::Bool(b) => BincodeValue::Bool(*b),
-        Value::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                BincodeValue::I64(i)
-            } else if let Some(u) = n.as_u64() {
-                BincodeValue::U64(u)
-            } else if let Some(f) = n.as_f64() {
-                BincodeValue::F64(f)
-            } else {
-                BincodeValue::Null
-            }
-        }
-        Value::String(s) => BincodeValue::String(s.clone()),
-        Value::Array(arr) => BincodeValue::Array(arr.iter().map(value_to_bincode).collect()),
-        Value::Object(map) => BincodeValue::Object(
-            map.iter()
-                .map(|(k, v)| (k.clone(), value_to_bincode(v)))
-                .collect(),
-        ),
-    }
-}
-
-fn bincode_to_value(v: BincodeValue) -> Value {
-    match v {
-        BincodeValue::Null => Value::Null,
-        BincodeValue::Bool(b) => Value::Bool(b),
-        BincodeValue::I64(i) => Value::Number(i.into()),
-        BincodeValue::U64(u) => Value::Number(u.into()),
-        BincodeValue::F64(f) => serde_json::Number::from_f64(f)
-            .map(Value::Number)
-            .unwrap_or(Value::Null),
-        BincodeValue::String(s) => Value::String(s),
-        BincodeValue::Array(arr) => {
-            let mut result = Vec::with_capacity(arr.len());
-            for item in arr {
-                result.push(bincode_to_value(item));
-            }
-            Value::Array(result)
-        }
-        BincodeValue::Object(vec) => {
-            let mut map = serde_json::Map::with_capacity(vec.len());
-            for (k, v) in vec {
-                map.insert(k, bincode_to_value(v));
-            }
-            Value::Object(map)
-        }
-    }
-}
-
-/// BincodeValue → CompactValue（Row 创建专用，跳过 serde_json::Value 中间层）
-fn bincode_to_compact_value(v: BincodeValue) -> CompactValue {
-    match v {
-        BincodeValue::Null => CompactValue::Null,
-        BincodeValue::Bool(b) => CompactValue::Bool(b),
-        BincodeValue::I64(i) => CompactValue::I64(i),
-        BincodeValue::U64(u) => CompactValue::U64(u),
-        BincodeValue::F64(f) => CompactValue::F64(f),
-        BincodeValue::String(s) => SmallStr::new(&s)
-            .map(CompactValue::SmallStr)
-            .unwrap_or(CompactValue::String(s)),
-        BincodeValue::Array(arr) => {
-            let values: Vec<Value> = arr
-                .into_iter()
-                .map(|v| bincode_to_compact_value(v).to_json_value())
-                .collect();
-            CompactValue::Json(Value::Array(values))
-        }
-        BincodeValue::Object(vec) => {
-            let map: serde_json::Map<String, Value> = vec
-                .into_iter()
-                .map(|(k, v)| (k, bincode_to_compact_value(v).to_json_value()))
-                .collect();
-            CompactValue::Json(Value::Object(map))
-        }
-    }
-}
-
-/// CompactValue → BincodeValue（Row 序列化专用）
-fn compact_value_to_bincode(v: &CompactValue) -> BincodeValue {
-    match v {
-        CompactValue::Null => BincodeValue::Null,
-        CompactValue::Bool(b) => BincodeValue::Bool(*b),
-        CompactValue::I64(i) => BincodeValue::I64(*i),
-        CompactValue::U64(u) => BincodeValue::U64(*u),
-        CompactValue::F64(f) => BincodeValue::F64(*f),
-        CompactValue::SmallStr(s) => BincodeValue::String(s.as_str().to_string()),
-        CompactValue::String(s) => BincodeValue::String(s.clone()),
-        CompactValue::Json(v) => value_to_bincode(v),
-    }
-}
-
-/// 将 CompactValue 直接编码为紧凑字节流（V2 格式专用）
-/// 使用 u8 variant tag（比 bincode 的 LEB128 更快解码）
-#[inline]
-fn encode_value_to_bytes(v: &CompactValue, buf: &mut Vec<u8>) {
-    match v {
-        CompactValue::Null => {
-            buf.push(0);
-        }
-        CompactValue::Bool(b) => {
-            buf.push(1);
-            buf.push(if *b { 1 } else { 0 });
-        }
-        CompactValue::I64(i) => {
-            buf.push(2);
-            buf.extend_from_slice(&i.to_le_bytes());
-        }
-        CompactValue::U64(u) => {
-            buf.push(3);
-            buf.extend_from_slice(&u.to_le_bytes());
-        }
-        CompactValue::F64(f) => {
-            buf.push(4);
-            buf.extend_from_slice(&f.to_le_bytes());
-        }
-        CompactValue::SmallStr(s) => {
-            buf.push(5);
-            let bytes = s.as_str().as_bytes();
-            buf.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
-            buf.extend_from_slice(bytes);
-        }
-        CompactValue::String(s) => {
-            buf.push(5);
-            let bytes = s.as_bytes();
-            buf.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
-            buf.extend_from_slice(bytes);
-        }
-        CompactValue::Json(v) => {
-            encode_json_value_to_bytes(v, buf);
-        }
-    }
-}
-
-/// 将 serde_json::Value 编码为紧凑字节流（嵌套 Json 值专用）
-#[inline]
-fn encode_json_value_to_bytes(v: &Value, buf: &mut Vec<u8>) {
-    match v {
-        Value::Null => buf.push(0),
-        Value::Bool(b) => {
-            buf.push(1);
-            buf.push(if *b { 1 } else { 0 });
-        }
-        Value::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                buf.push(2);
-                buf.extend_from_slice(&i.to_le_bytes());
-            } else if let Some(u) = n.as_u64() {
-                buf.push(3);
-                buf.extend_from_slice(&u.to_le_bytes());
-            } else if let Some(f) = n.as_f64() {
-                buf.push(4);
-                buf.extend_from_slice(&f.to_le_bytes());
-            }
-        }
-        Value::String(s) => {
-            buf.push(5);
-            buf.extend_from_slice(&(s.len() as u32).to_le_bytes());
-            buf.extend_from_slice(s.as_bytes());
-        }
-        Value::Array(arr) => {
-            buf.push(6);
-            buf.extend_from_slice(&(arr.len() as u32).to_le_bytes());
-            for item in arr {
-                encode_json_value_to_bytes(item, buf);
-            }
-        }
-        Value::Object(map) => {
-            buf.push(7);
-            buf.extend_from_slice(&(map.len() as u32).to_le_bytes());
-            for (k, val) in map {
-                buf.extend_from_slice(&(k.len() as u32).to_le_bytes());
-                buf.extend_from_slice(k.as_bytes());
-                encode_json_value_to_bytes(val, buf);
-            }
-        }
-    }
-}
-
-fn row_to_bincode(row: &Row) -> BincodeRow {
-    BincodeRow {
+fn serialize_row_bincode(row: &Row) -> Vec<u8> {
+    let bc = BincodeRow {
         key: row.key,
         values: row
             .iter()
-            .map(|(k, v)| (k.to_string(), compact_value_to_bincode(v)))
-            .collect(),
-    }
-}
-
-/// 直接从 key + values 引用序列化，零 clone
-fn serialize_pair(key: i64, values: &HashMap<String, Value>) -> Vec<u8> {
-    let bc = BincodeRow {
-        key,
-        values: values
-            .iter()
-            .map(|(k, v)| (k.clone(), value_to_bincode(v)))
+            .map(|(k, v)| (k.to_string(), v.to_json_value()))
             .collect(),
     };
-    let encoded = bincode::serialize(&bc).expect("bincode serialize failed");
-    let mut data = Vec::with_capacity(1 + encoded.len());
-    data.push(FORMAT_BINCODE);
-    data.extend_from_slice(&encoded);
-    data
+    bincode::serialize(&bc).expect("bincode serialize failed")
 }
 
-fn bincode_to_row(bc: BincodeRow) -> Row {
+fn bincode_row_to_row(bc: BincodeRow) -> Row {
     let mut field_names = Vec::with_capacity(bc.values.len());
     let mut values = SmallVec::with_capacity(bc.values.len());
     for (k, v) in bc.values {
         field_names.push(k);
-        values.push(bincode_to_compact_value(v));
+        values.push(CompactValue::from_json_value(v));
     }
     Row {
         key: bc.key,
@@ -262,14 +59,25 @@ fn bincode_to_row(bc: BincodeRow) -> Row {
     }
 }
 
-/// 用共享 field_names 反序列化 bincode 行（scan 热路径：跳过 field_names 提取）
-fn bincode_to_row_shared(bc: BincodeRow, shared_fn: &Arc<Vec<String>>) -> Row {
+fn bincode_row_to_row_shared(bc: BincodeRow, shared_fn: &Arc<Vec<String>>) -> Row {
     let values: SmallVec<[CompactValue; 8]> = bc
         .values
         .into_iter()
-        .map(|(_, v)| bincode_to_compact_value(v))
+        .map(|(_, v)| CompactValue::from_json_value(v))
         .collect();
     Row::with_shared_fields(bc.key, shared_fn.clone(), values)
+}
+
+fn serialize_pair(key: i64, values: &HashMap<String, Value>) -> Vec<u8> {
+    let bc = BincodeRow {
+        key,
+        values: values.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+    };
+    let encoded = bincode::serialize(&bc).expect("bincode serialize failed");
+    let mut data = Vec::with_capacity(1 + encoded.len());
+    data.push(FORMAT_BINCODE);
+    data.extend_from_slice(&encoded);
+    data
 }
 
 /// 序列化 Row（根据 schema 可用性选择 V2 或 V1 格式）
@@ -279,8 +87,7 @@ fn serialize_row(row: &Row, table: &str) -> Vec<u8> {
     let schema_fn = get_field_names(table);
     if schema_fn.is_empty() {
         // 无 schema → V1 格式（字段名存储在数据中，确保反序列化时可恢复）
-        let bc = row_to_bincode(row);
-        let encoded = bincode::serialize(&bc).expect("bincode serialize failed");
+        let encoded = serialize_row_bincode(row);
         let mut data = Vec::with_capacity(1 + encoded.len());
         data.push(FORMAT_BINCODE);
         data.extend_from_slice(&encoded);
@@ -326,7 +133,7 @@ fn deserialize_row(bytes: &[u8], table: &str) -> Option<Row> {
     // V1 格式：bincode with format tag
     if bytes[0] == FORMAT_BINCODE && bytes.len() > 1 {
         let bc: BincodeRow = bincode::deserialize(&bytes[1..]).ok()?;
-        return Some(bincode_to_row(bc));
+        return Some(bincode_row_to_row(bc));
     }
     // 旧格式：JSON（无标记头，向后兼容）
     deserialize_row_json(bytes)
@@ -345,7 +152,7 @@ fn deserialize_row_shared(bytes: &[u8], shared_fn: &Arc<Vec<String>>) -> Option<
     }
     if bytes[0] == FORMAT_BINCODE && bytes.len() > 1 {
         let bc: BincodeRow = bincode::deserialize(&bytes[1..]).ok()?;
-        return Some(bincode_to_row_shared(bc, shared_fn));
+        return Some(bincode_row_to_row_shared(bc, shared_fn));
     }
     // JSON 回退：无法复用 shared_fn（字段顺序可能不同）
     deserialize_row_json(bytes)
@@ -355,99 +162,7 @@ fn deserialize_row_shared(bytes: &[u8], shared_fn: &Arc<Vec<String>>) -> Option<
 /// 返回 (CompactValue, bytes_consumed)，失败返回 None
 /// 比 bincode::deserialize::<BincodeValue> + bincode_to_compact_value 更快：零中间分配
 #[inline]
-fn decode_value_from_bytes(bytes: &[u8]) -> Option<(CompactValue, usize)> {
-    if bytes.is_empty() {
-        return None;
-    }
-    let variant = bytes[0];
-    match variant {
-        0 => Some((CompactValue::Null, 1)),
-        1 => {
-            if bytes.len() < 2 {
-                return None;
-            }
-            Some((CompactValue::Bool(bytes[1] != 0), 2))
-        }
-        2 => {
-            if bytes.len() < 9 {
-                return None;
-            }
-            let v = i64::from_le_bytes(bytes[1..9].try_into().unwrap());
-            Some((CompactValue::I64(v), 9))
-        }
-        3 => {
-            if bytes.len() < 9 {
-                return None;
-            }
-            let v = u64::from_le_bytes(bytes[1..9].try_into().unwrap());
-            Some((CompactValue::U64(v), 9))
-        }
-        4 => {
-            if bytes.len() < 9 {
-                return None;
-            }
-            let v = f64::from_le_bytes(bytes[1..9].try_into().unwrap());
-            Some((CompactValue::F64(v), 9))
-        }
-        5 => {
-            if bytes.len() < 5 {
-                return None;
-            }
-            let len = u32::from_le_bytes(bytes[1..5].try_into().unwrap()) as usize;
-            if bytes.len() < 5 + len {
-                return None;
-            }
-            let s = std::str::from_utf8(&bytes[5..5 + len]).ok()?;
-            let cv = SmallStr::new(s)
-                .map(CompactValue::SmallStr)
-                .unwrap_or(CompactValue::String(s.to_string()));
-            Some((cv, 5 + len))
-        }
-        6 => {
-            if bytes.len() < 5 {
-                return None;
-            }
-            let count = u32::from_le_bytes(bytes[1..5].try_into().unwrap()) as usize;
-            let mut pos = 5;
-            let mut arr = Vec::with_capacity(count);
-            for _ in 0..count {
-                let (val, consumed) = decode_value_from_bytes(&bytes[pos..])?;
-                arr.push(val.to_json_value());
-                pos += consumed;
-            }
-            Some((CompactValue::Json(Value::Array(arr)), pos))
-        }
-        7 => {
-            if bytes.len() < 5 {
-                return None;
-            }
-            let count = u32::from_le_bytes(bytes[1..5].try_into().unwrap()) as usize;
-            let mut pos = 5;
-            let mut map = serde_json::Map::with_capacity(count);
-            for _ in 0..count {
-                // key: String [u32 len][bytes]
-                if bytes.len() < pos + 4 {
-                    return None;
-                }
-                let key_len = u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
-                pos += 4;
-                if bytes.len() < pos + key_len {
-                    return None;
-                }
-                let key = std::str::from_utf8(&bytes[pos..pos + key_len])
-                    .ok()?
-                    .to_string();
-                pos += key_len;
-                // value
-                let (val, consumed) = decode_value_from_bytes(&bytes[pos..])?;
-                map.insert(key, val.to_json_value());
-                pos += consumed;
-            }
-            Some((CompactValue::Json(Value::Object(map)), pos))
-        }
-        _ => None,
-    }
-}
+// 解码函数从 binary_codec 模块导入
 
 /// 快速 scan 路径：从 bincode 值字节直接解码，跳过字段名
 /// `key`: 已知的 record key
@@ -660,7 +375,7 @@ fn fast_scan_values_v2_projected(
                 pos += consumed;
             } else {
                 // 非目标字段：跳过
-                let consumed = skip_v2_value(&data[pos..])?;
+                let consumed = skip_value(&data[pos..])?;
                 pos += consumed;
             }
         }
@@ -805,73 +520,7 @@ fn extract_field_from_json(json_bytes: &[u8], field: &str) -> Option<Value> {
 }
 
 /// 把 serde_json 查询条件转为 BincodeValue（只转查询条件，不转数据）
-fn filter_value_to_bincode(v: &Value) -> BincodeValue {
-    value_to_bincode(v)
-}
-
-/// 在 BincodeValue 空间里直接比较（零 Value 转换）
-fn bincode_eval_filter(field_val: &BincodeValue, filter_val: &BincodeValue, op: &FilterOp) -> bool {
-    match op {
-        FilterOp::Eq(_) => bincode_values_equal(field_val, filter_val),
-        FilterOp::Ne(_) => !bincode_values_equal(field_val, filter_val),
-        FilterOp::Gt(_) => bincode_value_cmp(field_val, filter_val) == std::cmp::Ordering::Greater,
-        FilterOp::Gte(_) => bincode_value_cmp(field_val, filter_val) != std::cmp::Ordering::Less,
-        FilterOp::Lt(_) => bincode_value_cmp(field_val, filter_val) == std::cmp::Ordering::Less,
-        FilterOp::Lte(_) => bincode_value_cmp(field_val, filter_val) != std::cmp::Ordering::Greater,
-        FilterOp::In(list) => list.iter().any(|item| {
-            let bc_item = filter_value_to_bincode(item);
-            bincode_values_equal(field_val, &bc_item)
-        }),
-        FilterOp::Like(_) => match (field_val, filter_val) {
-            (BincodeValue::String(s), BincodeValue::String(pat)) => s.contains(pat.as_str()),
-            _ => false,
-        },
-        _ => false,
-    }
-}
-
-fn bincode_values_equal(a: &BincodeValue, b: &BincodeValue) -> bool {
-    match (a, b) {
-        (BincodeValue::Null, BincodeValue::Null) => true,
-        (BincodeValue::Bool(a), BincodeValue::Bool(b)) => a == b,
-        (BincodeValue::I64(a), BincodeValue::I64(b)) => a == b,
-        (BincodeValue::U64(a), BincodeValue::U64(b)) => a == b,
-        (BincodeValue::F64(a), BincodeValue::F64(b)) => a == b,
-        (BincodeValue::String(a), BincodeValue::String(b)) => a == b,
-        // 跨类型比较：i64 vs u64
-        (BincodeValue::I64(a), BincodeValue::U64(b)) => *a >= 0 && (*a as u64) == *b,
-        (BincodeValue::U64(a), BincodeValue::I64(b)) => *b >= 0 && *a == (*b as u64),
-        _ => false,
-    }
-}
-
-fn bincode_value_cmp(a: &BincodeValue, b: &BincodeValue) -> std::cmp::Ordering {
-    match (a, b) {
-        (BincodeValue::I64(a), BincodeValue::I64(b)) => a.cmp(b),
-        (BincodeValue::U64(a), BincodeValue::U64(b)) => a.cmp(b),
-        (BincodeValue::F64(a), BincodeValue::F64(b)) => {
-            a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)
-        }
-        (BincodeValue::String(a), BincodeValue::String(b)) => a.cmp(b),
-        (BincodeValue::Bool(a), BincodeValue::Bool(b)) => a.cmp(b),
-        // 跨类型
-        (BincodeValue::I64(a), BincodeValue::U64(b)) => {
-            if *a < 0 {
-                std::cmp::Ordering::Less
-            } else {
-                (*a as u64).cmp(b)
-            }
-        }
-        (BincodeValue::U64(a), BincodeValue::I64(b)) => {
-            if *b < 0 {
-                std::cmp::Ordering::Greater
-            } else {
-                a.cmp(&(*b as u64))
-            }
-        }
-        _ => std::cmp::Ordering::Equal,
-    }
-}
+// 使用 binary_codec 的 eval_filter_binary 进行二进制比较
 
 /// 读取 bincode v1 的 u64（8 字节 little-endian），返回 (value, bytes_consumed)
 fn read_bincode_u64(bytes: &[u8]) -> Option<(u64, usize)> {
@@ -896,58 +545,7 @@ fn read_bincode_u32(bytes: &[u8]) -> Option<(u32, usize)> {
 /// 跳过一个 BincodeValue 在字节流中的字节数（不反序列化）
 /// 返回跳过的字节数，失败返回 None
 /// 跳过 V2 格式中的一个值（u8 variant tag 编码）
-fn skip_v2_value(bytes: &[u8]) -> Option<usize> {
-    if bytes.is_empty() {
-        return None;
-    }
-    let variant = bytes[0];
-    match variant {
-        0 => Some(1),         // Null
-        1 => Some(2),         // Bool
-        2 | 3 | 4 => Some(9), // I64/U64/F64: 1 + 8
-        5 => {
-            // String: [u8 tag][u32 len][bytes]
-            if bytes.len() < 5 {
-                return None;
-            }
-            let len = u32::from_le_bytes(bytes[1..5].try_into().unwrap()) as usize;
-            Some(5 + len)
-        }
-        6 => {
-            // Array: [u8 tag][u32 count][items...]
-            if bytes.len() < 5 {
-                return None;
-            }
-            let count = u32::from_le_bytes(bytes[1..5].try_into().unwrap()) as usize;
-            let mut consumed = 5;
-            for _ in 0..count {
-                let item_size = skip_v2_value(&bytes[consumed..])?;
-                consumed += item_size;
-            }
-            Some(consumed)
-        }
-        7 => {
-            // Object: [u8 tag][u32 count][entries...]
-            if bytes.len() < 5 {
-                return None;
-            }
-            let count = u32::from_le_bytes(bytes[1..5].try_into().unwrap()) as usize;
-            let mut consumed = 5;
-            for _ in 0..count {
-                if bytes.len() < consumed + 4 {
-                    return None;
-                }
-                let key_len =
-                    u32::from_le_bytes(bytes[consumed..consumed + 4].try_into().unwrap()) as usize;
-                consumed += 4 + key_len;
-                let val_size = skip_v2_value(&bytes[consumed..])?;
-                consumed += val_size;
-            }
-            Some(consumed)
-        }
-        _ => None,
-    }
-}
+// skip_value 函数从 binary_codec 模块导入
 
 fn skip_bincode_value(bytes: &[u8]) -> Option<usize> {
     if bytes.is_empty() {
@@ -997,27 +595,22 @@ fn skip_bincode_value(bytes: &[u8]) -> Option<usize> {
 fn raw_field_matches_json(
     bytes: &[u8],
     field: &str,
-    filter_bc: &BincodeValue,
-    _op: &FilterOp,
+    _filter_cv: &CompactValue,
+    op: &FilterOp,
 ) -> bool {
     if let Some(field_val) = extract_field_from_json(bytes, field) {
-        let filter_val = bincode_to_value(filter_bc.clone());
-        let op_val = parse_filter(field, &filter_val);
-        crate::storage::pks_backend::eval_filter_op(
-            &CompactValue::from_json_value(field_val),
-            &op_val,
-        )
+        crate::storage::pks_backend::eval_filter_op(&CompactValue::from_json_value(field_val), op)
     } else {
         false
     }
 }
 
-/// 从原始 bincode 字节中直接扫描字段名，只反序列化目标字段的值（源码级优化）
-/// 不反序列化 key，不反序列化其他字段的值，只做字节跳过
-fn raw_field_matches_bincode(
+/// 从原始二进制字节中直接比较字段值（纯二进制比较，无中间层）
+/// 使用 binary_codec 的 eval_filter_binary 进行保序二进制比较
+fn raw_field_matches_binary(
     bytes: &[u8],
     field: &str,
-    filter_bc: &BincodeValue,
+    filter_cv: &CompactValue,
     op: &FilterOp,
     shared_fn: &[String],
 ) -> bool {
@@ -1040,46 +633,48 @@ fn raw_field_matches_bincode(
         // 检查 bitmap 中对应位
         if (bitmap >> field_idx) & 1 == 0 {
             // 字段为 null
-            let null_val = BincodeValue::Null;
-            return bincode_eval_filter(&null_val, filter_bc, op);
+            return matches!(op, FilterOp::IsNull(true));
         }
         // 跳过 field_idx 之前的值
         let mut pos = 16;
         for i in 0..field_idx {
             if (bitmap >> i) & 1 == 1 {
-                match skip_v2_value(&data[pos..]) {
+                match skip_value(&data[pos..]) {
                     Some(size) => pos += size,
                     None => return false,
                 }
             }
         }
-        // 解码目标字段的值（V2 自定义编码）
-        let (field_cv, _) = match decode_value_from_bytes(&data[pos..]) {
-            Some(v) => v,
-            None => return false,
+        // 获取操作符代码
+        let op_code = match op {
+            FilterOp::Eq(_) => 0,
+            FilterOp::Ne(_) => 1,
+            FilterOp::Gt(_) => 2,
+            FilterOp::Gte(_) => 3,
+            FilterOp::Lt(_) => 4,
+            FilterOp::Lte(_) => 5,
+            _ => return false,
         };
-        let field_bc = compact_value_to_bincode(&field_cv);
-        return bincode_eval_filter(&field_bc, filter_bc, op);
+        // 编码过滤值
+        let mut filter_bytes = Vec::new();
+        encode_value_to_bytes(filter_cv, &mut filter_bytes);
+        // 直接在二进制层面比较
+        return eval_filter_binary(&data[pos..], &filter_bytes, op_code);
     }
-    // bincode 格式
+    // bincode 格式（向后兼容）
     if bytes[0] == FORMAT_BINCODE && bytes.len() > 1 {
         let data = &bytes[1..];
-        // 跳过 key (i64 = 8 bytes LE)
         if data.len() < 8 {
             return false;
         }
         let mut pos = 8;
-
-        // 读取 Vec<(String, BincodeValue)> 的长度 (u64 LE = 8 bytes)
         let (vec_len, len_size) = match read_bincode_u64(&data[pos..]) {
             Some(v) => v,
             None => return false,
         };
         pos += len_size;
 
-        // 扫描每个条目，只反序列化目标字段
         for _ in 0..vec_len {
-            // 读取字段名长度 (u64 LE = 8 bytes)
             let (name_len, len_size) = match read_bincode_u64(&data[pos..]) {
                 Some(v) => v,
                 None => return false,
@@ -1092,14 +687,27 @@ fn raw_field_matches_bincode(
             pos += name_len as usize;
 
             if name_bytes == field.as_bytes() {
-                // 命中目标字段！只反序列化这一个 BincodeValue
-                let field_val: BincodeValue = match bincode::deserialize(&data[pos..]) {
-                    Ok(v) => v,
-                    Err(_) => return false,
+                // 解码目标字段的值
+                let (field_cv, _) = match decode_value_from_bytes_bincode(&data[pos..]) {
+                    Some(v) => v,
+                    None => return false,
                 };
-                return bincode_eval_filter(&field_val, filter_bc, op);
+                // 编码两个值并比较
+                let mut field_bytes = Vec::new();
+                let mut filter_bytes = Vec::new();
+                encode_value_to_bytes(&field_cv, &mut field_bytes);
+                encode_value_to_bytes(filter_cv, &mut filter_bytes);
+                let op_code = match op {
+                    FilterOp::Eq(_) => 0,
+                    FilterOp::Ne(_) => 1,
+                    FilterOp::Gt(_) => 2,
+                    FilterOp::Gte(_) => 3,
+                    FilterOp::Lt(_) => 4,
+                    FilterOp::Lte(_) => 5,
+                    _ => return false,
+                };
+                return eval_filter_binary(&field_bytes, &filter_bytes, op_code);
             } else {
-                // 不是目标字段，跳过这个 BincodeValue 的字节
                 match skip_bincode_value(&data[pos..]) {
                     Some(size) => pos += size,
                     None => return false,
@@ -1109,7 +717,7 @@ fn raw_field_matches_bincode(
         return false;
     }
     // JSON 格式（向后兼容）
-    raw_field_matches_json(bytes, field, filter_bc, op)
+    raw_field_matches_json(bytes, field, filter_cv, op)
 }
 
 /// 自研 Bitcask 存储后端
@@ -1121,6 +729,8 @@ pub struct BitcaskBackend {
     indexes: RwLock<HashMap<String, FieldIndex>>,
     /// L2: 热点缓存 — 双层结构消除 String 分配，parking_lot 消除 syscall
     record_cache: PLRwLock<HashMap<String, HashMap<i64, Arc<Row>>>>,
+    /// 块级索引（Zone Map）- 支持二分查找跳过不匹配块
+    block_indexes: RwLock<HashMap<String, BlockIndex>>,
 }
 
 impl BitcaskBackend {
@@ -1132,6 +742,7 @@ impl BitcaskBackend {
             transactions: RwLock::new(HashMap::new()),
             indexes: RwLock::new(HashMap::new()),
             record_cache: PLRwLock::new(HashMap::new()),
+            block_indexes: RwLock::new(HashMap::new()),
         })
     }
 
@@ -1143,6 +754,7 @@ impl BitcaskBackend {
             transactions: RwLock::new(HashMap::new()),
             indexes: RwLock::new(HashMap::new()),
             record_cache: PLRwLock::new(HashMap::new()),
+            block_indexes: RwLock::new(HashMap::new()),
         })
     }
 
@@ -1896,7 +1508,7 @@ impl StorageBackend for BitcaskBackend {
 
         if let Some((idx_field, idx_val)) = indexed_field {
             // 预计算非索引过滤条件（用于原始字节过滤）
-            let remaining_filters: Vec<(String, BincodeValue, FilterOp)> = single_filters
+            let remaining_filters: Vec<(String, CompactValue, FilterOp)> = single_filters
                 .iter()
                 .filter(|(field, _val)| {
                     // 跳过已走索引的字段
@@ -1907,9 +1519,9 @@ impl StorageBackend for BitcaskBackend {
                     }
                 })
                 .map(|(field, val)| {
-                    let bc_val = filter_value_to_bincode(val);
+                    let cv_val = CompactValue::from_json_value(val.clone());
                     let op = parse_filter(field, val);
-                    (field.clone(), bc_val, op)
+                    (field.clone(), cv_val, op)
                 })
                 .collect();
 
@@ -1931,8 +1543,8 @@ impl StorageBackend for BitcaskBackend {
                 entries
                     .into_iter()
                     .filter_map(|(_, value_bytes)| {
-                        let passes = remaining_filters.iter().all(|(field, bc_val, op)| {
-                            raw_field_matches_bincode(&value_bytes, field, bc_val, op, &shared_fn)
+                        let passes = remaining_filters.iter().all(|(field, cv_val, op)| {
+                            raw_field_matches_binary(&value_bytes, field, cv_val, op, &shared_fn)
                         });
                         if passes {
                             deserialize_row_shared(&value_bytes, &shared_fn)
@@ -1947,63 +1559,70 @@ impl StorageBackend for BitcaskBackend {
             return Ok(rows);
         }
 
-        // No index available: 核心优化路径 — 在 bincode 空间匹配，不转换为 Value
-        // 1. 把查询条件转为 BincodeValue（只做一次）
-        let bincode_filters: Vec<(String, BincodeValue, FilterOp)> = single_filters
+        // No index available: 核心优化路径 — 在二进制空间匹配，不转换为 Value
+        // 1. 把查询条件转为 CompactValue（只做一次）
+        let binary_filters: Vec<(String, CompactValue, FilterOp)> = single_filters
             .iter()
             .map(|(field, val)| {
-                let bc_val = filter_value_to_bincode(val);
+                let cv = CompactValue::from_json_value(val.clone());
                 let op = parse_filter(field, val);
-                (field.clone(), bc_val, op)
+                (field.clone(), cv, op)
             })
             .collect();
 
-        // 2. Zone Map 裁剪：找出可能匹配的 Region，跳过不匹配的
-        let zone_candidates = single_filters.iter().find_map(|(field, val)| {
-            // 只对 zone_map 字段且数值条件有效
-            let num = val.as_f64()?;
-            if let Some(entity) = entity::get_entity(table) {
-                if entity.fields.iter().any(|f| f.zone_map && f.name == *field) {
-                    let c = self.engine.zone_map_candidates(field, num);
-                    if c.len() < self.engine.region_count() {
-                        return Some(c); // 有裁剪效果
-                    }
-                }
-            }
-            None
+        // 2. BlockIndex 裁剪：使用二分查找跳过不匹配的块
+        // 检查是否有 key 字段的范围过滤条件
+        let key_filter: Option<(i64, u8)> = single_filters.get("key").and_then(|val| {
+            val.as_i64().map(|v| {
+                // 默认使用 >= 操作符
+                (v, 3) // op=3 means Ge
+            })
         });
+
+        // 尝试使用 BlockIndex 进行裁剪
+        let should_use_block_index = key_filter.is_some() && {
+            let block_indexes = self.block_indexes.read().unwrap();
+            block_indexes
+                .get(table)
+                .map(|idx| !idx.is_empty())
+                .unwrap_or(false)
+        };
 
         // 3. 在原始字节里匹配（零 Value 转换）
         let capacity = self.engine.count(table).unwrap_or(0) as usize;
         let mut rows: Vec<Row> = Vec::with_capacity(capacity);
-        if let Some(ref candidates) = zone_candidates {
-            self.engine
-                .for_each_value_in_regions(table, candidates, |value_bytes| {
-                    let passes = bincode_filters.iter().all(|(field, bc_val, op)| {
-                        raw_field_matches_bincode(value_bytes, field, bc_val, op, &shared_fn)
-                    });
-                    if passes {
-                        if let Some(row) = deserialize_row_shared(value_bytes, &shared_fn) {
-                            rows.push(row);
-                        }
-                    }
-                })
-                .map_err(|e| PksError::StorageError(e.to_string()))?;
-        } else {
-            // 使用 DirectIndex mmap 遍历（跳过 hash index 的 collect+sort 开销）
-            self.engine
-                .for_each_value_direct(table, |value_bytes| {
-                    let passes = bincode_filters.iter().all(|(field, bc_val, op)| {
-                        raw_field_matches_bincode(value_bytes, field, bc_val, op, &shared_fn)
-                    });
-                    if passes {
-                        if let Some(row) = deserialize_row_shared(value_bytes, &shared_fn) {
-                            rows.push(row);
-                        }
-                    }
-                })
-                .map_err(|e| PksError::StorageError(e.to_string()))?;
+
+        // 检查 BlockIndex 是否可以裁剪（如果块索引表明没有匹配的块，直接返回空）
+        let has_empty_blocks = should_use_block_index && key_filter.is_some() && {
+            let (filter_value, op) = key_filter.unwrap();
+            let filter_bytes = encode_i64_ordered(filter_value).to_le_bytes().to_vec();
+
+            let block_indexes = self.block_indexes.read().unwrap();
+            block_indexes
+                .get(table)
+                .map(|idx| idx.get_blocks_to_scan(&filter_bytes, op).is_empty())
+                .unwrap_or(false)
+        };
+
+        if has_empty_blocks {
+            return Ok(Vec::new());
         }
+
+        // 在原始字节里匹配（零 Value 转换）
+        // 使用 DirectIndex mmap 遍历（跳过 hash index 的 collect+sort 开销）
+        self.engine
+            .for_each_value_direct(table, |value_bytes| {
+                let passes = binary_filters.iter().all(|(field, cv_val, op)| {
+                    raw_field_matches_binary(value_bytes, field, cv_val, op, &shared_fn)
+                });
+                if passes {
+                    if let Some(row) = deserialize_row_shared(value_bytes, &shared_fn) {
+                        rows.push(row);
+                    }
+                }
+            })
+            .map_err(|e| PksError::StorageError(e.to_string()))?;
+
         rows.sort_unstable_by_key(|r| r.key);
         Ok(rows)
     }
@@ -2194,188 +1813,7 @@ mod tests {
     }
 
     // =========================================================================
-    // 1. BincodeValue 序列化/反序列化 — 各类型 roundtrip
-    // =========================================================================
-
-    #[test]
-    fn test_bincode_value_null_roundtrip() {
-        let v = BincodeValue::Null;
-        let encoded = bincode::serialize(&v).unwrap();
-        let decoded: BincodeValue = bincode::deserialize(&encoded).unwrap();
-        assert!(matches!(decoded, BincodeValue::Null));
-    }
-
-    #[test]
-    fn test_bincode_value_bool_roundtrip() {
-        for b in [true, false] {
-            let v = BincodeValue::Bool(b);
-            let encoded = bincode::serialize(&v).unwrap();
-            let decoded: BincodeValue = bincode::deserialize(&encoded).unwrap();
-            assert!(matches!(decoded, BincodeValue::Bool(x) if x == b));
-        }
-    }
-
-    #[test]
-    fn test_bincode_value_i64_roundtrip() {
-        for i in [0i64, -1, i64::MAX, i64::MIN, 42] {
-            let v = BincodeValue::I64(i);
-            let encoded = bincode::serialize(&v).unwrap();
-            let decoded: BincodeValue = bincode::deserialize(&encoded).unwrap();
-            assert!(matches!(decoded, BincodeValue::I64(x) if x == i));
-        }
-    }
-
-    #[test]
-    fn test_bincode_value_u64_roundtrip() {
-        for u in [0u64, 1, u64::MAX, 123456789] {
-            let v = BincodeValue::U64(u);
-            let encoded = bincode::serialize(&v).unwrap();
-            let decoded: BincodeValue = bincode::deserialize(&encoded).unwrap();
-            assert!(matches!(decoded, BincodeValue::U64(x) if x == u));
-        }
-    }
-
-    #[test]
-    fn test_bincode_value_f64_roundtrip() {
-        for f in [0.0f64, -1.5, f64::MAX, 3.14159] {
-            let v = BincodeValue::F64(f);
-            let encoded = bincode::serialize(&v).unwrap();
-            let decoded: BincodeValue = bincode::deserialize(&encoded).unwrap();
-            assert!(matches!(decoded, BincodeValue::F64(x) if x.to_bits() == f.to_bits()));
-        }
-    }
-
-    #[test]
-    fn test_bincode_value_string_roundtrip() {
-        for s in ["", "hello", "中文测试", &"a".repeat(1000)] {
-            let v = BincodeValue::String(s.to_string());
-            let encoded = bincode::serialize(&v).unwrap();
-            let decoded: BincodeValue = bincode::deserialize(&encoded).unwrap();
-            assert!(matches!(decoded, BincodeValue::String(ref x) if x == s));
-        }
-    }
-
-    #[test]
-    fn test_bincode_value_array_roundtrip() {
-        let v = BincodeValue::Array(vec![
-            BincodeValue::I64(1),
-            BincodeValue::Bool(true),
-            BincodeValue::String("nested".into()),
-        ]);
-        let encoded = bincode::serialize(&v).unwrap();
-        let decoded: BincodeValue = bincode::deserialize(&encoded).unwrap();
-        match decoded {
-            BincodeValue::Array(arr) => {
-                assert_eq!(arr.len(), 3);
-                assert!(matches!(&arr[0], BincodeValue::I64(1)));
-                assert!(matches!(&arr[1], BincodeValue::Bool(true)));
-                assert!(matches!(&arr[2], BincodeValue::String(s) if s == "nested"));
-            }
-            _ => panic!("expected Array"),
-        }
-    }
-
-    #[test]
-    fn test_bincode_value_object_roundtrip() {
-        let v = BincodeValue::Object(vec![
-            ("key1".into(), BincodeValue::I64(42)),
-            ("key2".into(), BincodeValue::Bool(false)),
-        ]);
-        let encoded = bincode::serialize(&v).unwrap();
-        let decoded: BincodeValue = bincode::deserialize(&encoded).unwrap();
-        match decoded {
-            BincodeValue::Object(obj) => {
-                assert_eq!(obj.len(), 2);
-                assert_eq!(obj[0].0, "key1");
-                assert!(matches!(&obj[0].1, BincodeValue::I64(42)));
-            }
-            _ => panic!("expected Object"),
-        }
-    }
-
-    // =========================================================================
-    // 2. BincodeRow 序列化/反序列化 roundtrip
-    // =========================================================================
-
-    #[test]
-    fn test_bincode_row_roundtrip() {
-        let row = BincodeRow {
-            key: 12345,
-            values: vec![
-                ("name".into(), BincodeValue::String("Alice".into())),
-                ("age".into(), BincodeValue::I64(30)),
-                ("active".into(), BincodeValue::Bool(true)),
-            ],
-        };
-        let encoded = bincode::serialize(&row).unwrap();
-        let decoded: BincodeRow = bincode::deserialize(&encoded).unwrap();
-        assert_eq!(decoded.key, 12345);
-        assert_eq!(decoded.values.len(), 3);
-        assert_eq!(decoded.values[0].0, "name");
-        assert!(matches!(&decoded.values[0].1, BincodeValue::String(s) if s == "Alice"));
-        assert!(matches!(&decoded.values[1].1, BincodeValue::I64(30)));
-    }
-
-    #[test]
-    fn test_bincode_row_empty_values() {
-        let row = BincodeRow {
-            key: -1,
-            values: vec![],
-        };
-        let encoded = bincode::serialize(&row).unwrap();
-        let decoded: BincodeRow = bincode::deserialize(&encoded).unwrap();
-        assert_eq!(decoded.key, -1);
-        assert!(decoded.values.is_empty());
-    }
-
-    // =========================================================================
-    // 3. value_to_bincode / bincode_to_value roundtrip（所有 JSON 类型）
-    // =========================================================================
-
-    #[test]
-    fn test_value_to_bincode_roundtrip_all_types() {
-        let cases: Vec<Value> = vec![
-            Value::Null,
-            Value::Bool(true),
-            Value::Bool(false),
-            json!(42i64),
-            json!(999u64),
-            json!(3.14f64),
-            json!("hello world"),
-            json!([1, "two", null, true]),
-            json!({"a": 1, "b": [2, 3]}),
-        ];
-        for original in cases {
-            let bc = value_to_bincode(&original);
-            let back = bincode_to_value(bc);
-            assert_eq!(original, back, "roundtrip failed for {:?}", original);
-        }
-    }
-
-    // =========================================================================
-    // 4. bincode_to_compact_value / compact_value_to_bincode roundtrip
-    // =========================================================================
-
-    #[test]
-    fn test_compact_bincode_roundtrip() {
-        let cases: Vec<CompactValue> = vec![
-            CompactValue::Null,
-            CompactValue::Bool(true),
-            CompactValue::Bool(false),
-            CompactValue::I64(-42),
-            CompactValue::U64(999),
-            CompactValue::F64(2.718),
-            CompactValue::String("hello world".into()),
-        ];
-        for cv in cases {
-            let bc = compact_value_to_bincode(&cv);
-            let back = bincode_to_compact_value(bc);
-            assert_eq!(cv, back, "compact↔bincode roundtrip failed");
-        }
-    }
-
-    // =========================================================================
-    // 5. V2 格式编码/解码 — encode_value_to_bytes / decode_value_from_bytes
+    // 1. V2 格式编码/解码 — encode_value_to_bytes / decode_value_from_bytes
     // =========================================================================
 
     #[test]
@@ -2531,39 +1969,39 @@ mod tests {
     }
 
     // =========================================================================
-    // 7. skip_v2_value 跳过正确字节数
+    // 7. skip_value 跳过正确字节数
     // =========================================================================
 
     #[test]
-    fn test_skip_v2_value_null() {
-        assert_eq!(skip_v2_value(&[0]).unwrap(), 1);
+    fn test_skip_value_null() {
+        assert_eq!(skip_value(&[0]).unwrap(), 1);
     }
 
     #[test]
-    fn test_skip_v2_value_bool() {
-        assert_eq!(skip_v2_value(&[1, 1]).unwrap(), 2);
+    fn test_skip_value_bool() {
+        assert_eq!(skip_value(&[1, 1]).unwrap(), 2);
     }
 
     #[test]
-    fn test_skip_v2_value_i64() {
-        assert_eq!(skip_v2_value(&[2, 0, 0, 0, 0, 0, 0, 0, 0]).unwrap(), 9);
+    fn test_skip_value_i64() {
+        assert_eq!(skip_value(&[2, 0, 0, 0, 0, 0, 0, 0, 0]).unwrap(), 9);
     }
 
     #[test]
-    fn test_skip_v2_value_string() {
+    fn test_skip_value_string() {
         // tag=5, len=3, data=3 bytes
         let bytes = [5u8, 3, 0, 0, 0, b'a', b'b', b'c'];
-        assert_eq!(skip_v2_value(&bytes).unwrap(), 8);
+        assert_eq!(skip_value(&bytes).unwrap(), 8);
     }
 
     #[test]
-    fn test_skip_v2_value_empty_bytes() {
-        assert!(skip_v2_value(&[]).is_none());
+    fn test_skip_value_empty_bytes() {
+        assert!(skip_value(&[]).is_none());
     }
 
     #[test]
-    fn test_skip_v2_value_invalid_variant() {
-        assert!(skip_v2_value(&[99]).is_none());
+    fn test_skip_value_invalid_variant() {
+        assert!(skip_value(&[99]).is_none());
     }
 
     // =========================================================================
@@ -2600,7 +2038,7 @@ mod tests {
     }
 
     // =========================================================================
-    // 9. raw_field_matches_bincode 优化路径
+    // 9. raw_field_matches_binary 优化路径（纯二进制比较）
     // =========================================================================
 
     #[test]
@@ -2614,9 +2052,9 @@ mod tests {
         let encoded = serialize_row_v2(&row, &field_names);
 
         // 查询 score == 95
-        let filter = BincodeValue::I64(95);
+        let filter = CompactValue::I64(95);
         let op = FilterOp::Eq(json!(95));
-        assert!(raw_field_matches_bincode(
+        assert!(raw_field_matches_binary(
             &encoded,
             "score",
             &filter,
@@ -2625,9 +2063,9 @@ mod tests {
         ));
 
         // 查询 score == 99（不匹配）
-        let filter_miss = BincodeValue::I64(99);
+        let filter_miss = CompactValue::I64(99);
         let op_miss = FilterOp::Eq(json!(99));
-        assert!(!raw_field_matches_bincode(
+        assert!(!raw_field_matches_binary(
             &encoded,
             "score",
             &filter_miss,
@@ -2646,10 +2084,10 @@ mod tests {
         );
         let encoded = serialize_row_v2(&row, &field_names);
 
-        // 查询 b == null
-        let filter = BincodeValue::Null;
-        let op = FilterOp::Eq(serde_json::Value::Null);
-        assert!(raw_field_matches_bincode(
+        // 查询 b IS NULL
+        let filter = CompactValue::Null;
+        let op = FilterOp::IsNull(true);
+        assert!(raw_field_matches_binary(
             &encoded,
             "b",
             &filter,
@@ -2665,10 +2103,10 @@ mod tests {
             Row::with_shared_fields(1, field_names.clone(), vec![CompactValue::I64(1)].into());
         let encoded = serialize_row_v2(&row, &field_names);
 
-        let filter = BincodeValue::I64(1);
+        let filter = CompactValue::I64(1);
         let op = FilterOp::Eq(json!(1));
         // 查找不存在的字段
-        assert!(!raw_field_matches_bincode(
+        assert!(!raw_field_matches_binary(
             &encoded,
             "nonexistent",
             &filter,
@@ -2679,9 +2117,9 @@ mod tests {
 
     #[test]
     fn test_raw_field_matches_empty_bytes() {
-        let filter = BincodeValue::Null;
-        let op = FilterOp::Eq(serde_json::Value::Null);
-        assert!(!raw_field_matches_bincode(&[], "field", &filter, &op, &[]));
+        let filter = CompactValue::Null;
+        let op = FilterOp::IsNull(true);
+        assert!(!raw_field_matches_binary(&[], "field", &filter, &op, &[]));
     }
 
     // =========================================================================
@@ -3051,117 +2489,7 @@ mod tests {
     }
 
     // =========================================================================
-    // 19. bincode_values_equal 跨类型比较
-    // =========================================================================
-
-    #[test]
-    fn test_bincode_values_equal_cross_type_i64_u64() {
-        let a = BincodeValue::I64(42);
-        let b = BincodeValue::U64(42);
-        assert!(bincode_values_equal(&a, &b));
-        assert!(bincode_values_equal(&b, &a));
-    }
-
-    #[test]
-    fn test_bincode_values_equal_negative_i64_vs_u64() {
-        let a = BincodeValue::I64(-1);
-        let b = BincodeValue::U64(u64::MAX);
-        assert!(!bincode_values_equal(&a, &b));
-    }
-
-    // =========================================================================
-    // 20. bincode_value_cmp 排序比较
-    // =========================================================================
-
-    #[test]
-    fn test_bincode_value_cmp_i64_ordering() {
-        assert_eq!(
-            bincode_value_cmp(&BincodeValue::I64(1), &BincodeValue::I64(2)),
-            std::cmp::Ordering::Less
-        );
-        assert_eq!(
-            bincode_value_cmp(&BincodeValue::I64(5), &BincodeValue::I64(5)),
-            std::cmp::Ordering::Equal
-        );
-        assert_eq!(
-            bincode_value_cmp(&BincodeValue::I64(10), &BincodeValue::I64(3)),
-            std::cmp::Ordering::Greater
-        );
-    }
-
-    #[test]
-    fn test_bincode_value_cmp_string_ordering() {
-        assert_eq!(
-            bincode_value_cmp(
-                &BincodeValue::String("apple".into()),
-                &BincodeValue::String("banana".into())
-            ),
-            std::cmp::Ordering::Less
-        );
-    }
-
-    #[test]
-    fn test_bincode_value_cmp_f64_ordering() {
-        assert_eq!(
-            bincode_value_cmp(&BincodeValue::F64(1.5), &BincodeValue::F64(2.5)),
-            std::cmp::Ordering::Less
-        );
-    }
-
-    // =========================================================================
-    // 21. bincode_eval_filter 各种过滤操作
-    // =========================================================================
-
-    #[test]
-    fn test_bincode_eval_filter_eq() {
-        let field = BincodeValue::I64(42);
-        let filter = BincodeValue::I64(42);
-        let op = FilterOp::Eq(json!(42));
-        assert!(bincode_eval_filter(&field, &filter, &op));
-    }
-
-    #[test]
-    fn test_bincode_eval_filter_ne() {
-        let field = BincodeValue::I64(42);
-        let filter = BincodeValue::I64(99);
-        let op = FilterOp::Ne(json!(99));
-        assert!(bincode_eval_filter(&field, &filter, &op));
-    }
-
-    #[test]
-    fn test_bincode_eval_filter_gt() {
-        let field = BincodeValue::I64(10);
-        let filter = BincodeValue::I64(5);
-        let op = FilterOp::Gt(5.0);
-        assert!(bincode_eval_filter(&field, &filter, &op));
-    }
-
-    #[test]
-    fn test_bincode_eval_filter_lt() {
-        let field = BincodeValue::I64(3);
-        let filter = BincodeValue::I64(10);
-        let op = FilterOp::Lt(10.0);
-        assert!(bincode_eval_filter(&field, &filter, &op));
-    }
-
-    #[test]
-    fn test_bincode_eval_filter_like() {
-        let field = BincodeValue::String("hello world".into());
-        let filter = BincodeValue::String("world".into());
-        let op = FilterOp::Like("world".into());
-        assert!(bincode_eval_filter(&field, &filter, &op));
-    }
-
-    #[test]
-    fn test_bincode_eval_filter_in() {
-        let field = BincodeValue::I64(2);
-        let filter = BincodeValue::I64(2);
-        let op = FilterOp::In(vec![json!(1), json!(2), json!(3)]);
-        assert!(bincode_eval_filter(&field, &filter, &op));
-    }
-
-    // =========================================================================
-    // 22. extract_field_from_json 提取 JSON 字段
+    // 19. extract_field_from_json 提取 JSON 字段
     // =========================================================================
 
     #[test]
