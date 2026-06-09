@@ -65,7 +65,7 @@ const DEFAULT_ID: &[u8] = b"1234567890ABCDEF";
 
 /// 计算用户标识杂凑值 ZA
 /// ZA = SM3(ENTL || ID || a || b || Gx || Gy || Px || Py)
-fn compute_za(public_key: &EcPoint, id: &[u8]) -> [u8; 32] {
+pub fn compute_za(public_key: &EcPoint, id: &[u8]) -> [u8; 32] {
     let curve = Sm2Curve::params();
     let entl = ((id.len() * 8) as u16).to_be_bytes();
 

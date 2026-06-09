@@ -63,6 +63,28 @@ impl U256 {
         bytes.iter().map(|b| format!("{:02x}", b)).collect()
     }
 
+    /// 从 8 × u32 小端序切片构造（GPU shader 兼容格式）
+    pub fn from_u32_slice(input: &[u32]) -> Self {
+        assert!(input.len() >= 8, "U256::from_u32_slice: need at least 8 u32");
+        Self {
+            words: [
+                (input[1] as u64) << 32 | (input[0] as u64),
+                (input[3] as u64) << 32 | (input[2] as u64),
+                (input[5] as u64) << 32 | (input[4] as u64),
+                (input[7] as u64) << 32 | (input[6] as u64),
+            ],
+        }
+    }
+
+    /// 转为 8 × u32 小端序（GPU shader 兼容格式）
+    pub fn to_u32_slice(&self, output: &mut [u32]) {
+        assert!(output.len() >= 8, "U256::to_u32_slice: need at least 8 u32");
+        for i in 0..4 {
+            output[i * 2] = self.words[i] as u32;
+            output[i * 2 + 1] = (self.words[i] >> 32) as u32;
+        }
+    }
+
     /// 是否为零
     pub fn is_zero(&self) -> bool {
         self.words == [0; 4]

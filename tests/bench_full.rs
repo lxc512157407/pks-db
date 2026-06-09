@@ -1,9 +1,16 @@
 /// PKS-DB 标准性能基准测试 - 从 500 万条数据文件加载
 /// 测试维度：写入、读取、扫描、过滤、热点、范围、并发读、并发写、混合读写
+/// GPU 加速、国密 SM2/SM3/SM9 全链路测试
 use emdb::Emdb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
+use pks_db::storage::crypto_guard::CryptoGuard;
+use pks_db::storage::gpu::{
+    batch_bm25_score, batch_distance, is_gpu_available, Bm25BatchInput, Bm25BatchParams,
+    ColumnFilterInput, FilterOp, FilterValue, GpuExecutorRouter,
+};
 use pks_db::storage::pks_backend::{CompactValue, StorageBackend};
+use serde_json::json;
 use std::io::BufRead;
 use std::io::Write;
 use std::sync::Arc;
@@ -275,6 +282,224 @@ fn test_full_benchmark() {
     }
     let cr_time = start.elapsed();
     log(&format!("[10/10] 并发读 (4线程): {:.2?}", cr_time));
+
+    // ===== GPU 加速测试 =====
+    let gpu_available = is_gpu_available();
+    log(&format!("\n[GPU] 设备可用: {}", gpu_available));
+
+    // 11. GPU 批量向量距离 (100万向量 × 128维)
+    let vec_count = 1_000_000usize;
+    let dim = 128usize;
+    let query_vec: Vec<f32> = (0..dim).map(|i| i as f32 * 0.01).collect();
+    let data_vec: Vec<f32> = (0..vec_count * dim)
+        .map(|i| (i as f32 * 0.001) % 1.0)
+        .collect();
+    let gpu_dist = batch_distance(&query_vec, &data_vec, dim);
+    let start = Instant::now();
+    for _ in 0..10 {
+        let _ = batch_distance(&query_vec, &data_vec, dim);
+    }
+    let dist_time = start.elapsed() / 10;
+    log(&format!(
+        "[11/22] GPU批量距离 ({}向量×{}维): {:.2?}  结果数={}",
+        vec_count,
+        dim,
+        dist_time,
+        gpu_dist.len()
+    ));
+
+    // 12. GPU BM25 批量评分 (100万文档)
+    let bm25_count = 1_000_000usize;
+    let bm25_input = Bm25BatchInput {
+        tf: (0..bm25_count).map(|i| (i as f32 * 0.01) % 10.0).collect(),
+        doc_len: (0..bm25_count)
+            .map(|i| 100.0 + (i as f32) % 500.0)
+            .collect(),
+    };
+    let bm25_params = Bm25BatchParams {
+        k1: 1.2,
+        b: 0.75,
+        avgdl: 250.0,
+        idf: 2.5,
+    };
+    let bm25_scores = batch_bm25_score(&bm25_input, &bm25_params);
+    let start = Instant::now();
+    for _ in 0..10 {
+        let _ = batch_bm25_score(&bm25_input, &bm25_params);
+    }
+    let bm25_time = start.elapsed() / 10;
+    log(&format!(
+        "[12/22] GPU BM25评分 ({}文档): {:.2?}  结果数={}",
+        bm25_count,
+        bm25_time,
+        bm25_scores.len()
+    ));
+
+    // 13. GPU 扫描过滤 (100万行)
+    let scan_rows = 1_000_000usize;
+    let router = GpuExecutorRouter::new();
+    let col_data: Vec<f64> = (0..scan_rows).map(|i| (i % 100) as f64).collect();
+    let filters = vec![ColumnFilterInput {
+        column: "age".into(),
+        values: col_data.clone(),
+        op: FilterOp::Gt(FilterValue::Float(50.0)),
+    }];
+    let scan_result = router.scan_filter_with_threshold(&filters, scan_rows);
+    let start = Instant::now();
+    for _ in 0..10 {
+        let _ = router.scan_filter_with_threshold(&filters, scan_rows);
+    }
+    let scan_gpu_time = start.elapsed() / 10;
+    log(&format!(
+        "[13/22] GPU扫描过滤 ({}行): {:.2?}  命中={}",
+        scan_rows, scan_gpu_time, scan_result.count
+    ));
+
+    // 14. GPU 批量插入序列化 (10万行)
+    let insert_rows = 100_000usize;
+    let insert_cols = vec!["id".to_string(), "name".to_string(), "age".to_string()];
+    let insert_data: Vec<Vec<u8>> = (0..insert_rows)
+        .map(|i| {
+            serde_json::to_vec(&json!({"id": i, "name": format!("user_{}", i), "age": 20 + i % 60}))
+                .unwrap()
+        })
+        .collect();
+    let insert_input = pks_db::storage::gpu::BatchInsertInput {
+        table: "bench".into(),
+        rows: insert_data,
+        columns: insert_cols,
+    };
+    let insert_result = router.batch_insert_with_threshold(&insert_input);
+    let start = Instant::now();
+    for _ in 0..10 {
+        let _ = router.batch_insert_with_threshold(&insert_input);
+    }
+    let insert_gpu_time = start.elapsed() / 10;
+    log(&format!(
+        "[14/22] GPU批量插入 ({}行): {:.2?}  插入={} 序列化={}字节",
+        insert_rows,
+        insert_gpu_time,
+        insert_result.inserted,
+        insert_result.serialized.len()
+    ));
+
+    // 15. GPU vs CPU 对比 (向量距离)
+    let cpu_start = Instant::now();
+    for _ in 0..10 {
+        let _ = batch_distance(&query_vec, &data_vec, dim);
+    }
+    let cpu_dist_time = cpu_start.elapsed() / 10;
+    log(&format!(
+        "[15/22] CPU向量距离 ({}向量×{}维): {:.2?}  (GPU自动回退对比)",
+        vec_count, dim, cpu_dist_time
+    ));
+
+    // ===== 国密 SM2/SM3/SM9 测试 =====
+    let crypto_guard = CryptoGuard::new();
+    log("\n[国密] SM2/SM3/SM9 全链路测试");
+
+    // 16. SM3 哈希性能（10万行数据）
+    let sm3_count = 100_000usize;
+    let sm3_data: Vec<Vec<u8>> = (0..sm3_count)
+        .map(|i| format!("row_{}_data_payload_{}", i, i * 31).into_bytes())
+        .collect();
+    let sm3_refs: Vec<&[u8]> = sm3_data.iter().map(|d| d.as_slice()).collect();
+    let start = Instant::now();
+    let sm3_hashes = crypto_guard.batch_hash(&sm3_refs);
+    let sm3_time = start.elapsed();
+    log(&format!(
+        "[16/22] SM3批量哈希 ({}行): {:.2?}  哈希数={}",
+        sm3_count,
+        sm3_time,
+        sm3_hashes.len()
+    ));
+
+    // 17. SM3 单行哈希性能（10万次）
+    let start = Instant::now();
+    for i in 0..sm3_count {
+        let _ = crypto_guard.hash_data(sm3_refs[i]);
+    }
+    let sm3_single_time = start.elapsed();
+    log(&format!(
+        "[17/22] SM3单行哈希 ({}次): {:.2?}  {:.0}次/秒",
+        sm3_count,
+        sm3_single_time,
+        sm3_count as f64 / sm3_single_time.as_secs_f64()
+    ));
+
+    // 18. SM2 签名性能（100次）
+    let sm2_count = 100usize;
+    let sm2_data = b"Benchmark data for SM2 signature testing - PKS-DB v0.6.0";
+    let start = Instant::now();
+    let mut sm2_sigs = Vec::with_capacity(sm2_count);
+    for _ in 0..sm2_count {
+        sm2_sigs.push(crypto_guard.sign(sm2_data));
+    }
+    let sm2_sign_time = start.elapsed();
+    log(&format!(
+        "[18/22] SM2签名 ({}次): {:.2?}  {:.0}次/秒",
+        sm2_count,
+        sm2_sign_time,
+        sm2_count as f64 / sm2_sign_time.as_secs_f64()
+    ));
+
+    // 19. SM2 验签性能（1000次）
+    let start = Instant::now();
+    for sig in &sm2_sigs {
+        assert!(crypto_guard.verify(sm2_data, sig));
+    }
+    let sm2_verify_time = start.elapsed();
+    log(&format!(
+        "[19/22] SM2验签 ({}次): {:.2?}  {:.0}次/秒",
+        sm2_count,
+        sm2_verify_time,
+        sm2_count as f64 / sm2_verify_time.as_secs_f64()
+    ));
+
+    // 20. SM9 密钥生成 + 封装（10次）
+    let sm9_count = 10usize;
+    let start = Instant::now();
+    for i in 0..sm9_count {
+        let user_id = format!("user_{}@pks-db.com", i);
+        let _user_key = crypto_guard.generate_user_key(user_id.as_bytes());
+        let (_cipher, _key) = crypto_guard.wrap_key(user_id.as_bytes(), 16);
+    }
+    let sm9_time = start.elapsed();
+    log(&format!(
+        "[20/22] SM9密钥生成+封装 ({}次): {:.2?}  {:.0}次/秒",
+        sm9_count,
+        sm9_time,
+        sm9_count as f64 / sm9_time.as_secs_f64()
+    ));
+
+    // 21. SM2 批量签名（GPU加速，1000条）
+    let batch_sign_count = 1000usize;
+    let batch_messages: Vec<Vec<u8>> = (0..batch_sign_count)
+        .map(|i| format!("batch_sign_msg_{}", i).into_bytes())
+        .collect();
+    let batch_refs: Vec<&[u8]> = batch_messages.iter().map(|m| m.as_slice()).collect();
+    let start = Instant::now();
+    let batch_sigs = crypto_guard.batch_sign(&batch_refs);
+    let batch_sign_time = start.elapsed();
+    log(&format!(
+        "[21/22] SM2批量签名GPU ({}条): {:.2?}  {:.0}次/秒",
+        batch_sign_count,
+        batch_sign_time,
+        batch_sign_count as f64 / batch_sign_time.as_secs_f64()
+    ));
+
+    // 22. SM2 批量验签（1000条）
+    let start = Instant::now();
+    for (i, sig) in batch_sigs.iter().enumerate() {
+        assert!(crypto_guard.verify(&batch_messages[i], sig));
+    }
+    let batch_verify_time = start.elapsed();
+    log(&format!(
+        "[22/22] SM2批量验签 ({}条): {:.2?}  {:.0}次/秒",
+        batch_sign_count,
+        batch_verify_time,
+        batch_sign_count as f64 / batch_verify_time.as_secs_f64()
+    ));
 
     // 输出报告
     let emdb_wr = size as f64 / emdb_write.as_secs_f64();

@@ -12,7 +12,7 @@ fn main() {
         let shaders_dir = PathBuf::from(&manifest_dir).join("shaders");
 
         // 编译所有 compute shader
-        let shaders = ["distance_l2.comp", "scan_filter.comp", "batch_insert.comp"];
+        let shaders = ["distance_l2.comp", "scan_filter.comp", "batch_insert.comp", "sm2_scalar_mul.comp"];
 
         for shader_name in &shaders {
             let glsl_path = shaders_dir.join(shader_name);
