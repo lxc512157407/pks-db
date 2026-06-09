@@ -1,7 +1,7 @@
-// SM9 批量椭圆曲线标量乘法 compute shader
-// SM9 曲线: y^2 = x^3 + b (mod p)，a = 0
-// p = B640000002A3A6F1D603AB4FF58EC74521F168014206B526DBD90F209994C521
-// 复用 SM2 shader 结构，仅替换曲线参数
+// SM2 batch scalar multiplication - OPTIMIZED
+// Jacobian coordinates + 4-bit window + no mod_inv in inner loop
+// SM2: y^2 = x^3 + ax + b (mod p), a = p-3
+// p = FFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF00000000FFFFFFFFFFFFFFFF
 
 #version 450
 layout(local_size_x = 64) in;
@@ -15,348 +15,614 @@ layout(set = 0, binding = 5) buffer ResultInfBuf { uint result_inf[]; };
 
 layout(push_constant) uniform PushConstants { uint count; } pc;
 
-uint u256_add(uint a0, uint a1, uint a2, uint a3, uint a4, uint a5, uint a6, uint a7,
-              uint b0, uint b1, uint b2, uint b3, uint b4, uint b5, uint b6, uint b7,
-              out uint r0, out uint r1, out uint r2, out uint r3, out uint r4, out uint r5, out uint r6, out uint r7) {
-    uint s, c;
-    s = a0 + b0; r0 = s; c = (s < a0) ? 1u : 0u;
-    s = a1 + b1 + c; r1 = s; c = ((s < a1) || (c == 1u && s == a1)) ? 1u : 0u;
-    s = a2 + b2 + c; r2 = s; c = ((s < a2) || (c == 1u && s == a2)) ? 1u : 0u;
-    s = a3 + b3 + c; r3 = s; c = ((s < a3) || (c == 1u && s == a3)) ? 1u : 0u;
-    s = a4 + b4 + c; r4 = s; c = ((s < a4) || (c == 1u && s == a4)) ? 1u : 0u;
-    s = a5 + b5 + c; r5 = s; c = ((s < a5) || (c == 1u && s == a5)) ? 1u : 0u;
-    s = a6 + b6 + c; r6 = s; c = ((s < a6) || (c == 1u && s == a6)) ? 1u : 0u;
-    s = a7 + b7 + c; r7 = s; c = ((s < a7) || (c == 1u && s == a7)) ? 1u : 0u;
+// SM2 curve parameters (little-endian uint32 x8)
+#define P0 0xFFFFFFFFu
+#define P1 0xFFFFFFFFu
+#define P2 0x00000000u
+#define P3 0xFFFFFFFFu
+#define P4 0xFFFFFFFFu
+#define P5 0xFFFFFFFFu
+#define P6 0xFFFFFFFFu
+#define P7 0xFFFFFFFEu
+
+// a = p - 3
+#define A0 0xFFFFFFFCu
+#define A1 0xFFFFFFFFu
+#define A2 0x00000000u
+#define A3 0xFFFFFFFFu
+#define A4 0xFFFFFFFFu
+#define A5 0xFFFFFFFFu
+#define A6 0xFFFFFFFFu
+#define A7 0xFFFFFFFEu
+
+// ============================================================
+// 256-bit arithmetic (8 x uint32 little-endian)
+// ============================================================
+
+uint u256_add(uint a0,uint a1,uint a2,uint a3,uint a4,uint a5,uint a6,uint a7,
+              uint b0,uint b1,uint b2,uint b3,uint b4,uint b5,uint b6,uint b7,
+              out uint r0,out uint r1,out uint r2,out uint r3,out uint r4,out uint r5,out uint r6,out uint r7) {
+    uint s,c;
+    s=a0+b0; r0=s; c=(s<a0)?1u:0u;
+    s=a1+b1+c; r1=s; c=((s<a1)||(c==1u&&s==a1))?1u:0u;
+    s=a2+b2+c; r2=s; c=((s<a2)||(c==1u&&s==a2))?1u:0u;
+    s=a3+b3+c; r3=s; c=((s<a3)||(c==1u&&s==a3))?1u:0u;
+    s=a4+b4+c; r4=s; c=((s<a4)||(c==1u&&s==a4))?1u:0u;
+    s=a5+b5+c; r5=s; c=((s<a5)||(c==1u&&s==a5))?1u:0u;
+    s=a6+b6+c; r6=s; c=((s<a6)||(c==1u&&s==a6))?1u:0u;
+    s=a7+b7+c; r7=s; c=((s<a7)||(c==1u&&s==a7))?1u:0u;
     return c;
 }
 
-uint u256_sub(uint a0, uint a1, uint a2, uint a3, uint a4, uint a5, uint a6, uint a7,
-              uint b0, uint b1, uint b2, uint b3, uint b4, uint b5, uint b6, uint b7,
-              out uint r0, out uint r1, out uint r2, out uint r3, out uint r4, out uint r5, out uint r6, out uint r7) {
+uint u256_sub(uint a0,uint a1,uint a2,uint a3,uint a4,uint a5,uint a6,uint a7,
+              uint b0,uint b1,uint b2,uint b3,uint b4,uint b5,uint b6,uint b7,
+              out uint r0,out uint r1,out uint r2,out uint r3,out uint r4,out uint r5,out uint r6,out uint r7) {
     uint borrow;
-    r0 = a0 - b0; borrow = (a0 < b0) ? 1u : 0u;
-    uint t = a1 - borrow; r1 = t - b1; borrow = ((a1 < borrow) || (t < b1)) ? 1u : 0u;
-    t = a2 - borrow; r2 = t - b2; borrow = ((a2 < borrow) || (t < b2)) ? 1u : 0u;
-    t = a3 - borrow; r3 = t - b3; borrow = ((a3 < borrow) || (t < b3)) ? 1u : 0u;
-    t = a4 - borrow; r4 = t - b4; borrow = ((a4 < borrow) || (t < b4)) ? 1u : 0u;
-    t = a5 - borrow; r5 = t - b5; borrow = ((a5 < borrow) || (t < b5)) ? 1u : 0u;
-    t = a6 - borrow; r6 = t - b6; borrow = ((a6 < borrow) || (t < b6)) ? 1u : 0u;
-    t = a7 - borrow; r7 = t - b7; borrow = ((a7 < borrow) || (t < b7)) ? 1u : 0u;
+    uint t;
+    t=a0-b0; r0=t; borrow=(a0<b0)?1u:0u;
+    t=a1-borrow; r1=t-b1; borrow=((a1<borrow)||(t<b1))?1u:0u;
+    t=a2-borrow; r2=t-b2; borrow=((a2<borrow)||(t<b2))?1u:0u;
+    t=a3-borrow; r3=t-b3; borrow=((a3<borrow)||(t<b3))?1u:0u;
+    t=a4-borrow; r4=t-b4; borrow=((a4<borrow)||(t<b4))?1u:0u;
+    t=a5-borrow; r5=t-b5; borrow=((a5<borrow)||(t<b5))?1u:0u;
+    t=a6-borrow; r6=t-b6; borrow=((a6<borrow)||(t<b6))?1u:0u;
+    t=a7-borrow; r7=t-b7; borrow=((a7<borrow)||(t<b7))?1u:0u;
     return borrow;
 }
 
-bool u256_gte(uint a0, uint a1, uint a2, uint a3, uint a4, uint a5, uint a6, uint a7,
-              uint b0, uint b1, uint b2, uint b3, uint b4, uint b5, uint b6, uint b7) {
-    if (a7 != b7) return a7 > b7;
-    if (a6 != b6) return a6 > b6;
-    if (a5 != b5) return a5 > b5;
-    if (a4 != b4) return a4 > b4;
-    if (a3 != b3) return a3 > b3;
-    if (a2 != b2) return a2 > b2;
-    if (a1 != b1) return a1 > b1;
-    return a0 >= b0;
+bool u256_gte(uint a0,uint a1,uint a2,uint a3,uint a4,uint a5,uint a6,uint a7,
+              uint b0,uint b1,uint b2,uint b3,uint b4,uint b5,uint b6,uint b7) {
+    if(a7!=b7) return a7>b7;
+    if(a6!=b6) return a6>b6;
+    if(a5!=b5) return a5>b5;
+    if(a4!=b4) return a4>b4;
+    if(a3!=b3) return a3>b3;
+    if(a2!=b2) return a2>b2;
+    if(a1!=b1) return a1>b1;
+    return a0>=b0;
 }
 
-bool u256_eq(uint a0, uint a1, uint a2, uint a3, uint a4, uint a5, uint a6, uint a7,
-             uint b0, uint b1, uint b2, uint b3, uint b4, uint b5, uint b6, uint b7) {
-    return a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3 && a4 == b4 && a5 == b5 && a6 == b6 && a7 == b7;
+bool u256_eq(uint a0,uint a1,uint a2,uint a3,uint a4,uint a5,uint a6,uint a7,
+             uint b0,uint b1,uint b2,uint b3,uint b4,uint b5,uint b6,uint b7) {
+    return a0==b0&&a1==b1&&a2==b2&&a3==b3&&a4==b4&&a5==b5&&a6==b6&&a7==b7;
 }
 
-bool u256_is_zero(uint a0, uint a1, uint a2, uint a3, uint a4, uint a5, uint a6, uint a7) {
-    return a0 == 0u && a1 == 0u && a2 == 0u && a3 == 0u && a4 == 0u && a5 == 0u && a6 == 0u && a7 == 0u;
+bool u256_is_zero(uint a0,uint a1,uint a2,uint a3,uint a4,uint a5,uint a6,uint a7) {
+    return a0==0u&&a1==0u&&a2==0u&&a3==0u&&a4==0u&&a5==0u&&a6==0u&&a7==0u;
 }
 
-// SM9 p 参数
-// B640000002A3A6F1D603AB4FF58EC74521F168014206B526DBD90F209994C521
-#define P0 0x9994C521u
-#define P1 0xDBD90F20u
-#define P2 0x4206B526u
-#define P3 0x21F16801u
-#define P4 0xF58EC745u
-#define P5 0xD603AB4Fu
-#define P6 0x02A3A6F1u
-#define P7 0xB6400000u
-
-// SM9 a = 0 (y^2 = x^3 + b)
-#define A0 0x00000000u
-#define A1 0x00000000u
-#define A2 0x00000000u
-#define A3 0x00000000u
-#define A4 0x00000000u
-#define A5 0x00000000u
-#define A6 0x00000000u
-#define A7 0x00000000u
-
-void mod_add(uint a0, uint a1, uint a2, uint a3, uint a4, uint a5, uint a6, uint a7,
-             uint b0, uint b1, uint b2, uint b3, uint b4, uint b5, uint b6, uint b7,
-             out uint r0, out uint r1, out uint r2, out uint r3, out uint r4, out uint r5, out uint r6, out uint r7) {
-    uint c = u256_add(a0,a1,a2,a3,a4,a5,a6,a7, b0,b1,b2,b3,b4,b5,b6,b7,
-                      r0,r1,r2,r3,r4,r5,r6,r7);
-    if (c != 0u || u256_gte(r0,r1,r2,r3,r4,r5,r6,r7, P0,P1,P2,P3,P4,P5,P6,P7)) {
-        u256_sub(r0,r1,r2,r3,r4,r5,r6,r7, P0,P1,P2,P3,P4,P5,P6,P7,
-                 r0,r1,r2,r3,r4,r5,r6,r7);
+void mod_add(uint a0,uint a1,uint a2,uint a3,uint a4,uint a5,uint a6,uint a7,
+             uint b0,uint b1,uint b2,uint b3,uint b4,uint b5,uint b6,uint b7,
+             out uint r0,out uint r1,out uint r2,out uint r3,out uint r4,out uint r5,out uint r6,out uint r7) {
+    uint c=u256_add(a0,a1,a2,a3,a4,a5,a6,a7, b0,b1,b2,b3,b4,b5,b6,b7, r0,r1,r2,r3,r4,r5,r6,r7);
+    if(c!=0u||u256_gte(r0,r1,r2,r3,r4,r5,r6,r7, P0,P1,P2,P3,P4,P5,P6,P7)) {
+        u256_sub(r0,r1,r2,r3,r4,r5,r6,r7, P0,P1,P2,P3,P4,P5,P6,P7, r0,r1,r2,r3,r4,r5,r6,r7);
     }
 }
 
-void mod_sub(uint a0, uint a1, uint a2, uint a3, uint a4, uint a5, uint a6, uint a7,
-             uint b0, uint b1, uint b2, uint b3, uint b4, uint b5, uint b6, uint b7,
-             out uint r0, out uint r1, out uint r2, out uint r3, out uint r4, out uint r5, out uint r6, out uint r7) {
-    uint borrow = u256_sub(a0,a1,a2,a3,a4,a5,a6,a7, b0,b1,b2,b3,b4,b5,b6,b7,
-                           r0,r1,r2,r3,r4,r5,r6,r7);
-    if (borrow != 0u) {
-        u256_add(r0,r1,r2,r3,r4,r5,r6,r7, P0,P1,P2,P3,P4,P5,P6,P7,
-                 r0,r1,r2,r3,r4,r5,r6,r7);
+void mod_sub(uint a0,uint a1,uint a2,uint a3,uint a4,uint a5,uint a6,uint a7,
+             uint b0,uint b1,uint b2,uint b3,uint b4,uint b5,uint b6,uint b7,
+             out uint r0,out uint r1,out uint r2,out uint r3,out uint r4,out uint r5,out uint r6,out uint r7) {
+    uint borrow=u256_sub(a0,a1,a2,a3,a4,a5,a6,a7, b0,b1,b2,b3,b4,b5,b6,b7, r0,r1,r2,r3,r4,r5,r6,r7);
+    if(borrow!=0u) {
+        u256_add(r0,r1,r2,r3,r4,r5,r6,r7, P0,P1,P2,P3,P4,P5,P6,P7, r0,r1,r2,r3,r4,r5,r6,r7);
     }
 }
 
+// 32x32->64
 void mul32(uint a, uint b, out uint hi, out uint lo) {
-    uint a_lo = a & 0xFFFFu;
-    uint a_hi = a >> 16u;
-    uint b_lo = b & 0xFFFFu;
-    uint b_hi = b >> 16u;
-    uint p0 = a_lo * b_lo;
-    uint p1 = a_lo * b_hi;
-    uint p2 = a_hi * b_lo;
-    uint p3 = a_hi * b_hi;
-    uint mid = p1 + (p0 >> 16u);
-    mid = mid + p2;
-    if (mid < p1) p3 += 0x10000u;
-    lo = (mid << 16u) | (p0 & 0xFFFFu);
-    hi = p3 + (mid >> 16u);
+    uint a_lo=a&0xFFFFu, a_hi=a>>16u;
+    uint b_lo=b&0xFFFFu, b_hi=b>>16u;
+    uint p0=a_lo*b_lo, p1=a_lo*b_hi, p2=a_hi*b_lo, p3=a_hi*b_hi;
+    uint mid=p1+(p0>>16u);
+    mid=mid+p2;
+    if(mid<p1) p3+=0x10000u;
+    lo=(mid<<16u)|(p0&0xFFFFu);
+    hi=p3+(mid>>16u);
 }
 
-void mod_mul(uint a0, uint a1, uint a2, uint a3, uint a4, uint a5, uint a6, uint a7,
-             uint b0, uint b1, uint b2, uint b3, uint b4, uint b5, uint b6, uint b7,
-             out uint r0, out uint r1, out uint r2, out uint r3, out uint r4, out uint r5, out uint r6, out uint r7) {
-    uint as[8]; as[0]=a0;as[1]=a1;as[2]=a2;as[3]=a3;as[4]=a4;as[5]=a5;as[6]=a6;as[7]=a7;
-    uint bs[8]; bs[0]=b0;bs[1]=b1;bs[2]=b2;bs[3]=b3;bs[4]=b4;bs[5]=b5;bs[6]=b6;bs[7]=b7;
-    uint prods[16];
-    for (uint i = 0u; i < 16u; i++) prods[i] = 0u;
-    for (uint i = 0u; i < 8u; i++) {
-        uint carry = 0u;
-        for (uint j = 0u; j < 8u; j++) {
-            uint hi, lo;
-            mul32(as[i], bs[j], hi, lo);
-            uint tmp = lo + carry;
-            carry = hi + ((tmp < lo) ? 1u : 0u);
-            tmp = prods[i + j] + tmp;
-            carry += ((tmp < prods[i + j]) ? 1u : 0u);
-            prods[i + j] = tmp;
+// 256-bit modular multiplication (a*b) mod p
+void mod_mul(uint a0,uint a1,uint a2,uint a3,uint a4,uint a5,uint a6,uint a7,
+             uint b0,uint b1,uint b2,uint b3,uint b4,uint b5,uint b6,uint b7,
+             out uint r0,out uint r1,out uint r2,out uint r3,out uint r4,out uint r5,out uint r6,out uint r7) {
+    uint p[16];
+    for(uint i=0u;i<16u;i++) p[i]=0u;
+
+    uint as_[8]; as_[0]=a0;as_[1]=a1;as_[2]=a2;as_[3]=a3;as_[4]=a4;as_[5]=a5;as_[6]=a6;as_[7]=a7;
+    uint bs[8];  bs[0]=b0;bs[1]=b1;bs[2]=b2;bs[3]=b3;bs[4]=b4;bs[5]=b5;bs[6]=b6;bs[7]=b7;
+
+    for(uint i=0u;i<8u;i++){
+        uint carry=0u;
+        for(uint j=0u;j<8u;j++){
+            uint hi,lo;
+            mul32(as_[i],bs[j],hi,lo);
+            uint sum=lo+carry;
+            uint c1=(sum<lo)?1u:0u;
+            uint sum2=sum+p[i+j];
+            uint c2=(sum2<sum)?1u:0u;
+            p[i+j]=sum2;
+            carry=hi+c1+c2;
         }
-        prods[i + 8] = carry;
+        p[i+8]=carry;
     }
-    uint h0=prods[8],h1=prods[9],h2=prods[10],h3=prods[11];
-    uint h4=prods[12],h5=prods[13],h6=prods[14],h7=prods[15];
-    for (int iter = 0; iter < 256; iter++) {
-        if (!u256_gte(h0,h1,h2,h3,h4,h5,h6,h7, P0,P1,P2,P3,P4,P5,P6,P7)) break;
-        u256_sub(h0,h1,h2,h3,h4,h5,h6,h7, P0,P1,P2,P3,P4,P5,P6,P7,
-                 h0,h1,h2,h3,h4,h5,h6,h7);
+
+    // reduce high 256 bits
+    uint h0=p[8],h1=p[9],h2=p[10],h3=p[11],h4=p[12],h5=p[13],h6=p[14],h7=p[15];
+    for(int iter=0;iter<256;iter++){
+        if(!u256_gte(h0,h1,h2,h3,h4,h5,h6,h7, P0,P1,P2,P3,P4,P5,P6,P7)) break;
+        u256_sub(h0,h1,h2,h3,h4,h5,h6,h7, P0,P1,P2,P3,P4,P5,P6,P7, h0,h1,h2,h3,h4,h5,h6,h7);
     }
-    mod_add(prods[0],prods[1],prods[2],prods[3],prods[4],prods[5],prods[6],prods[7],
+
+    mod_add(p[0],p[1],p[2],p[3],p[4],p[5],p[6],p[7],
             h0,h1,h2,h3,h4,h5,h6,h7,
             r0,r1,r2,r3,r4,r5,r6,r7);
 }
 
-void mod_inv(uint a0, uint a1, uint a2, uint a3, uint a4, uint a5, uint a6, uint a7,
-             out uint r0, out uint r1, out uint r2, out uint r3, out uint r4, out uint r5, out uint r6, out uint r7) {
-    uint e0 = P0 - 2u, e1 = P1, e2 = P2, e3 = P3, e4 = P4, e5 = P5, e6 = P6, e7 = P7;
-    uint base0=a0,base1=a1,base2=a2,base3=a3,base4=a4,base5=a5,base6=a6,base7=a7;
-    uint res0=1u,res1=0u,res2=0u,res3=0u,res4=0u,res5=0u,res6=0u,res7=0u;
-    for (uint word = 0u; word < 8u; word++) {
-        uint w;
-        if(word==0u)w=e0;else if(word==1u)w=e1;else if(word==2u)w=e2;else if(word==3u)w=e3;
-        else if(word==4u)w=e4;else if(word==5u)w=e5;else if(word==6u)w=e6;else w=e7;
-        for (uint bit = 0u; bit < 32u; bit++) {
-            if ((w & (1u << bit)) != 0u) {
+// mod_inv only used ONCE at the end (Jacobian -> affine)
+void mod_inv(uint a0,uint a1,uint a2,uint a3,uint a4,uint a5,uint a6,uint a7,
+             out uint r0,out uint r1,out uint r2,out uint r3,out uint r4,out uint r5,out uint r6,out uint r7) {
+    uint e0=P0-2u,e1=P1,e2=P2,e3=P3,e4=P4,e5=P5,e6=P6,e7=P7;
+    uint b0=a0,b1=a1,b2=a2,b3=a3,b4=a4,b5=a5,b6=a6,b7=a7;
+    uint s0=1u,s1=0u,s2=0u,s3=0u,s4=0u,s5=0u,s6=0u,s7=0u;
+
+    uint es[8]; es[0]=e0;es[1]=e1;es[2]=e2;es[3]=e3;es[4]=e4;es[5]=e5;es[6]=e6;es[7]=e7;
+    for(uint w=0u;w<8u;w++){
+        for(uint bit=0u;bit<32u;bit++){
+            if((es[w]&(1u<<bit))!=0u){
                 uint t0,t1,t2,t3,t4,t5,t6,t7;
-                mod_mul(res0,res1,res2,res3,res4,res5,res6,res7,
-                        base0,base1,base2,base3,base4,base5,base6,base7,
-                        t0,t1,t2,t3,t4,t5,t6,t7);
-                res0=t0;res1=t1;res2=t2;res3=t3;res4=t4;res5=t5;res6=t6;res7=t7;
+                mod_mul(s0,s1,s2,s3,s4,s5,s6,s7, b0,b1,b2,b3,b4,b5,b6,b7, t0,t1,t2,t3,t4,t5,t6,t7);
+                s0=t0;s1=t1;s2=t2;s3=t3;s4=t4;s5=t5;s6=t6;s7=t7;
             }
             uint t0,t1,t2,t3,t4,t5,t6,t7;
-            mod_mul(base0,base1,base2,base3,base4,base5,base6,base7,
-                    base0,base1,base2,base3,base4,base5,base6,base7,
-                    t0,t1,t2,t3,t4,t5,t6,t7);
-            base0=t0;base1=t1;base2=t2;base3=t3;base4=t4;base5=t5;base6=t6;base7=t7;
+            mod_mul(b0,b1,b2,b3,b4,b5,b6,b7, b0,b1,b2,b3,b4,b5,b6,b7, t0,t1,t2,t3,t4,t5,t6,t7);
+            b0=t0;b1=t1;b2=t2;b3=t3;b4=t4;b5=t5;b6=t6;b7=t7;
         }
     }
-    r0=res0;r1=res1;r2=res2;r3=res3;r4=res4;r5=res5;r6=res6;r7=res7;
+    r0=s0;r1=s1;r2=s2;r3=s3;r4=s4;r5=s5;r6=s6;r7=s7;
 }
 
-void ec_double(uint px0, uint px1, uint px2, uint px3, uint px4, uint px5, uint px6, uint px7,
-               uint py0, uint py1, uint py2, uint py3, uint py4, uint py5, uint py6, uint py7,
-               out uint rx0, out uint rx1, out uint rx2, out uint rx3, out uint rx4, out uint rx5, out uint rx6, out uint rx7,
-               out uint ry0, out uint ry1, out uint ry2, out uint ry3, out uint ry4, out uint ry5, out uint ry6, out uint ry7,
-               out bool inf) {
-    if (u256_is_zero(py0,py1,py2,py3,py4,py5,py6,py7)) { inf = true; return; }
-    inf = false;
-    uint x2_0,x2_1,x2_2,x2_3,x2_4,x2_5,x2_6,x2_7;
-    mod_mul(px0,px1,px2,px3,px4,px5,px6,px7, px0,px1,px2,px3,px4,px5,px6,px7,
-            x2_0,x2_1,x2_2,x2_3,x2_4,x2_5,x2_6,x2_7);
-    uint t3_0,t3_1,t3_2,t3_3,t3_4,t3_5,t3_6,t3_7;
-    mod_add(x2_0,x2_1,x2_2,x2_3,x2_4,x2_5,x2_6,x2_7, x2_0,x2_1,x2_2,x2_3,x2_4,x2_5,x2_6,x2_7,
-            t3_0,t3_1,t3_2,t3_3,t3_4,t3_5,t3_6,t3_7);
-    mod_add(t3_0,t3_1,t3_2,t3_3,t3_4,t3_5,t3_6,t3_7, x2_0,x2_1,x2_2,x2_3,x2_4,x2_5,x2_6,x2_7,
-            t3_0,t3_1,t3_2,t3_3,t3_4,t3_5,t3_6,t3_7);
-    // 3x^2 + a (a=0 for SM9, so just 3x^2)
-    uint num0,num1,num2,num3,num4,num5,num6,num7;
-    mod_add(t3_0,t3_1,t3_2,t3_3,t3_4,t3_5,t3_6,t3_7, A0,A1,A2,A3,A4,A5,A6,A7,
-            num0,num1,num2,num3,num4,num5,num6,num7);
-    uint twoy0,twoy1,twoy2,twoy3,twoy4,twoy5,twoy6,twoy7;
-    mod_add(py0,py1,py2,py3,py4,py5,py6,py7, py0,py1,py2,py3,py4,py5,py6,py7,
-            twoy0,twoy1,twoy2,twoy3,twoy4,twoy5,twoy6,twoy7);
-    uint inv0,inv1,inv2,inv3,inv4,inv5,inv6,inv7;
-    mod_inv(twoy0,twoy1,twoy2,twoy3,twoy4,twoy5,twoy6,twoy7,
-            inv0,inv1,inv2,inv3,inv4,inv5,inv6,inv7);
-    uint lam0,lam1,lam2,lam3,lam4,lam5,lam6,lam7;
-    mod_mul(num0,num1,num2,num3,num4,num5,num6,num7, inv0,inv1,inv2,inv3,inv4,inv5,inv6,inv7,
-            lam0,lam1,lam2,lam3,lam4,lam5,lam6,lam7);
-    uint lam2_0,lam2_1,lam2_2,lam2_3,lam2_4,lam2_5,lam2_6,lam2_7;
-    mod_mul(lam0,lam1,lam2,lam3,lam4,lam5,lam6,lam7, lam0,lam1,lam2,lam3,lam4,lam5,lam6,lam7,
-            lam2_0,lam2_1,lam2_2,lam2_3,lam2_4,lam2_5,lam2_6,lam2_7);
-    uint twox0,twox1,twox2,twox3,twox4,twox5,twox6,twox7;
-    mod_add(px0,px1,px2,px3,px4,px5,px6,px7, px0,px1,px2,px3,px4,px5,px6,px7,
-            twox0,twox1,twox2,twox3,twox4,twox5,twox6,twox7);
-    mod_sub(lam2_0,lam2_1,lam2_2,lam2_3,lam2_4,lam2_5,lam2_6,lam2_7,
-            twox0,twox1,twox2,twox3,twox4,twox5,twox6,twox7,
-            rx0,rx1,rx2,rx3,rx4,rx5,rx6,rx7);
-    uint dx0,dx1,dx2,dx3,dx4,dx5,dx6,dx7;
-    mod_sub(px0,px1,px2,px3,px4,px5,px6,px7, rx0,rx1,rx2,rx3,rx4,rx5,rx6,rx7,
-            dx0,dx1,dx2,dx3,dx4,dx5,dx6,dx7);
-    uint prod0,prod1,prod2,prod3,prod4,prod5,prod6,prod7;
-    mod_mul(lam0,lam1,lam2,lam3,lam4,lam5,lam6,lam7, dx0,dx1,dx2,dx3,dx4,dx5,dx6,dx7,
-            prod0,prod1,prod2,prod3,prod4,prod5,prod6,prod7);
-    mod_sub(prod0,prod1,prod2,prod3,prod4,prod5,prod6,prod7,
-            py0,py1,py2,py3,py4,py5,py6,py7,
-            ry0,ry1,ry2,ry3,ry4,ry5,ry6,ry7);
-}
+// ============================================================
+// Jacobian coordinate EC operations
+// Point = (X, Y, Z) where affine x = X/Z^2, y = Y/Z^3
+// ec_double and ec_add do NOT call mod_inv
+// ============================================================
 
-void ec_add(uint p1x0, uint p1x1, uint p1x2, uint p1x3, uint p1x4, uint p1x5, uint p1x6, uint p1x7,
-            uint p1y0, uint p1y1, uint p1y2, uint p1y3, uint p1y4, uint p1y5, uint p1y6, uint p1y7, bool inf1,
-            uint p2x0, uint p2x1, uint p2x2, uint p2x3, uint p2x4, uint p2x5, uint p2x6, uint p2x7,
-            uint p2y0, uint p2y1, uint p2y2, uint p2y3, uint p2y4, uint p2y5, uint p2y6, uint p2y7, bool inf2,
-            out uint rx0, out uint rx1, out uint rx2, out uint rx3, out uint rx4, out uint rx5, out uint rx6, out uint rx7,
-            out uint ry0, out uint ry1, out uint ry2, out uint ry3, out uint ry4, out uint ry5, out uint ry6, out uint ry7,
-            out bool inf_r) {
-    if (inf1) { rx0=p2x0;rx1=p2x1;rx2=p2x2;rx3=p2x3;rx4=p2x4;rx5=p2x5;rx6=p2x6;rx7=p2x7;
-                ry0=p2y0;ry1=p2y1;ry2=p2y2;ry3=p2y3;ry4=p2y4;ry5=p2y5;ry6=p2y6;ry7=p2y7; inf_r = inf2; return; }
-    if (inf2) { rx0=p1x0;rx1=p1x1;rx2=p1x2;rx3=p1x3;rx4=p1x4;rx5=p1x5;rx6=p1x6;rx7=p1x7;
-                ry0=p1y0;ry1=p1y1;ry2=p1y2;ry3=p1y3;ry4=p1y4;ry5=p1y5;ry6=p1y6;ry7=p1y7; inf_r = inf1; return; }
-    bool x_eq = u256_eq(p1x0,p1x1,p1x2,p1x3,p1x4,p1x5,p1x6,p1x7,
-                        p2x0,p2x1,p2x2,p2x3,p2x4,p2x5,p2x6,p2x7);
-    if (x_eq) {
-        uint ysum0,ysum1,ysum2,ysum3,ysum4,ysum5,ysum6,ysum7;
-        mod_add(p1y0,p1y1,p1y2,p1y3,p1y4,p1y5,p1y6,p1y7,
-                p2y0,p2y1,p2y2,p2y3,p2y4,p2y5,p2y6,p2y7,
-                ysum0,ysum1,ysum2,ysum3,ysum4,ysum5,ysum6,ysum7);
-        if (u256_is_zero(ysum0,ysum1,ysum2,ysum3,ysum4,ysum5,ysum6,ysum7)) { inf_r = true; return; }
-        ec_double(p1x0,p1x1,p1x2,p1x3,p1x4,p1x5,p1x6,p1x7,
-                  p1y0,p1y1,p1y2,p1y3,p1y4,p1y5,p1y6,p1y7,
-                  rx0,rx1,rx2,rx3,rx4,rx5,rx6,rx7,
-                  ry0,ry1,ry2,ry3,ry4,ry5,ry6,ry7, inf_r);
+// Jacobian double: Q = 2P
+// Uses: 4M + 4S + 1*a (for SM2 a=p-3, cheap)
+void jac_double(
+    uint X0,uint X1,uint X2,uint X3,uint X4,uint X5,uint X6,uint X7,
+    uint Y0,uint Y1,uint Y2,uint Y3,uint Y4,uint Y5,uint Y6,uint Y7,
+    uint Z0,uint Z1,uint Z2,uint Z3,uint Z4,uint Z5,uint Z6,uint Z7,
+    out uint RX0,out uint RX1,out uint RX2,out uint RX3,out uint RX4,out uint RX5,out uint RX6,out uint RX7,
+    out uint RY0,out uint RY1,out uint RY2,out uint RY3,out uint RY4,out uint RY5,out uint RY6,out uint RY7,
+    out uint RZ0,out uint RZ1,out uint RZ2,out uint RZ3,out uint RZ4,out uint RZ5,out uint RZ6,out uint RZ7,
+    out bool inf) {
+    // Y == 0 -> infinity
+    if(u256_is_zero(Y0,Y1,Y2,Y3,Y4,Y5,Y6,Y7)) {
+        inf=true;
+        RX0=0u;RX1=0u;RX2=0u;RX3=0u;RX4=0u;RX5=0u;RX6=0u;RX7=0u;
+        RY0=0u;RY1=0u;RY2=0u;RY3=0u;RY4=0u;RY5=0u;RY6=0u;RY7=0u;
+        RZ0=0u;RZ1=0u;RZ2=0u;RZ3=0u;RZ4=0u;RZ5=0u;RZ6=0u;RZ7=0u;
         return;
     }
-    uint dy0,dy1,dy2,dy3,dy4,dy5,dy6,dy7;
-    mod_sub(p2y0,p2y1,p2y2,p2y3,p2y4,p2y5,p2y6,p2y7,
-            p1y0,p1y1,p1y2,p1y3,p1y4,p1y5,p1y6,p1y7,
-            dy0,dy1,dy2,dy3,dy4,dy5,dy6,dy7);
-    uint dx0,dx1,dx2,dx3,dx4,dx5,dx6,dx7;
-    mod_sub(p2x0,p2x1,p2x2,p2x3,p2x4,p2x5,p2x6,p2x7,
-            p1x0,p1x1,p1x2,p1x3,p1x4,p1x5,p1x6,p1x7,
-            dx0,dx1,dx2,dx3,dx4,dx5,dx6,dx7);
-    uint dxinv0,dxinv1,dxinv2,dxinv3,dxinv4,dxinv5,dxinv6,dxinv7;
-    mod_inv(dx0,dx1,dx2,dx3,dx4,dx5,dx6,dx7, dxinv0,dxinv1,dxinv2,dxinv3,dxinv4,dxinv5,dxinv6,dxinv7);
-    uint lam0,lam1,lam2,lam3,lam4,lam5,lam6,lam7;
-    mod_mul(dy0,dy1,dy2,dy3,dy4,dy5,dy6,dy7, dxinv0,dxinv1,dxinv2,dxinv3,dxinv4,dxinv5,dxinv6,dxinv7,
-            lam0,lam1,lam2,lam3,lam4,lam5,lam6,lam7);
-    uint lam2_0,lam2_1,lam2_2,lam2_3,lam2_4,lam2_5,lam2_6,lam2_7;
-    mod_mul(lam0,lam1,lam2,lam3,lam4,lam5,lam6,lam7, lam0,lam1,lam2,lam3,lam4,lam5,lam6,lam7,
-            lam2_0,lam2_1,lam2_2,lam2_3,lam2_4,lam2_5,lam2_6,lam2_7);
-    uint x1p2_0,x1p2_1,x1p2_2,x1p2_3,x1p2_4,x1p2_5,x1p2_6,x1p2_7;
-    mod_add(p1x0,p1x1,p1x2,p1x3,p1x4,p1x5,p1x6,p1x7,
-            p2x0,p2x1,p2x2,p2x3,p2x4,p2x5,p2x6,p2x7,
-            x1p2_0,x1p2_1,x1p2_2,x1p2_3,x1p2_4,x1p2_5,x1p2_6,x1p2_7);
-    mod_sub(lam2_0,lam2_1,lam2_2,lam2_3,lam2_4,lam2_5,lam2_6,lam2_7,
-            x1p2_0,x1p2_1,x1p2_2,x1p2_3,x1p2_4,x1p2_5,x1p2_6,x1p2_7,
-            rx0,rx1,rx2,rx3,rx4,rx5,rx6,rx7);
-    uint dxx0,dxx1,dxx2,dxx3,dxx4,dxx5,dxx6,dxx7;
-    mod_sub(p1x0,p1x1,p1x2,p1x3,p1x4,p1x5,p1x6,p1x7,
-            rx0,rx1,rx2,rx3,rx4,rx5,rx6,rx7,
-            dxx0,dxx1,dxx2,dxx3,dxx4,dxx5,dxx6,dxx7);
-    uint prod0,prod1,prod2,prod3,prod4,prod5,prod6,prod7;
-    mod_mul(lam0,lam1,lam2,lam3,lam4,lam5,lam6,lam7, dxx0,dxx1,dxx2,dxx3,dxx4,dxx5,dxx6,dxx7,
-            prod0,prod1,prod2,prod3,prod4,prod5,prod6,prod7);
-    mod_sub(prod0,prod1,prod2,prod3,prod4,prod5,prod6,prod7,
-            p1y0,p1y1,p1y2,p1y3,p1y4,p1y5,p1y6,p1y7,
-            ry0,ry1,ry2,ry3,ry4,ry5,ry6,ry7);
-    inf_r = false;
+    inf=false;
+
+    // S = 4*X*Y^2
+    uint Y2_0,Y2_1,Y2_2,Y2_3,Y2_4,Y2_5,Y2_6,Y2_7;
+    mod_mul(Y0,Y1,Y2,Y3,Y4,Y5,Y6,Y7, Y0,Y1,Y2,Y3,Y4,Y5,Y6,Y7, Y2_0,Y2_1,Y2_2,Y2_3,Y2_4,Y2_5,Y2_6,Y2_7);
+
+    uint S0,S1,S2,S3,S4,S5,S6,S7;
+    mod_mul(X0,X1,X2,X3,X4,X5,X6,X7, Y2_0,Y2_1,Y2_2,Y2_3,Y2_4,Y2_5,Y2_6,Y2_7, S0,S1,S2,S3,S4,S5,S6,S7);
+    // S = 2*S (mod_add self)
+    mod_add(S0,S1,S2,S3,S4,S5,S6,S7, S0,S1,S2,S3,S4,S5,S6,S7, S0,S1,S2,S3,S4,S5,S6,S7);
+
+    // M = 3*X^2 + a*Z^4
+    uint X2_0,X2_1,X2_2,X2_3,X2_4,X2_5,X2_6,X2_7;
+    mod_mul(X0,X1,X2,X3,X4,X5,X6,X7, X0,X1,X2,X3,X4,X5,X6,X7, X2_0,X2_1,X2_2,X2_3,X2_4,X2_5,X2_6,X2_7);
+
+    // 3*X^2
+    uint M0,M1,M2,M3,M4,M5,M6,M7;
+    mod_add(X2_0,X2_1,X2_2,X2_3,X2_4,X2_5,X2_6,X2_7, X2_0,X2_1,X2_2,X2_3,X2_4,X2_5,X2_6,X2_7, M0,M1,M2,M3,M4,M5,M6,M7);
+    mod_add(M0,M1,M2,M3,M4,M5,M6,M7, X2_0,X2_1,X2_2,X2_3,X2_4,X2_5,X2_6,X2_7, M0,M1,M2,M3,M4,M5,M6,M7);
+
+    // Z2 = Z^2, Z4 = Z^4
+    uint Z2_0,Z2_1,Z2_2,Z2_3,Z2_4,Z2_5,Z2_6,Z2_7;
+    mod_mul(Z0,Z1,Z2,Z3,Z4,Z5,Z6,Z7, Z0,Z1,Z2,Z3,Z4,Z5,Z6,Z7, Z2_0,Z2_1,Z2_2,Z2_3,Z2_4,Z2_5,Z2_6,Z2_7);
+
+    uint Z4_0,Z4_1,Z4_2,Z4_3,Z4_4,Z4_5,Z4_6,Z4_7;
+    mod_mul(Z2_0,Z2_1,Z2_2,Z2_3,Z2_4,Z2_5,Z2_6,Z2_7, Z2_0,Z2_1,Z2_2,Z2_3,Z2_4,Z2_5,Z2_6,Z2_7, Z4_0,Z4_1,Z4_2,Z4_3,Z4_4,Z4_5,Z4_6,Z4_7);
+
+    // a*Z^4
+    uint aZ4_0,aZ4_1,aZ4_2,aZ4_3,aZ4_4,aZ4_5,aZ4_6,aZ4_7;
+    mod_mul(A0,A1,A2,A3,A4,A5,A6,A7, Z4_0,Z4_1,Z4_2,Z4_3,Z4_4,Z4_5,Z4_6,Z4_7, aZ4_0,aZ4_1,aZ4_2,aZ4_3,aZ4_4,aZ4_5,aZ4_6,aZ4_7);
+
+    // M = 3X^2 + aZ^4
+    mod_add(M0,M1,M2,M3,M4,M5,M6,M7, aZ4_0,aZ4_1,aZ4_2,aZ4_3,aZ4_4,aZ4_5,aZ4_6,aZ4_7, M0,M1,M2,M3,M4,M5,M6,M7);
+
+    // RX = M^2 - 2*S
+    uint M2_0,M2_1,M2_2,M2_3,M2_4,M2_5,M2_6,M2_7;
+    mod_mul(M0,M1,M2,M3,M4,M5,M6,M7, M0,M1,M2,M3,M4,M5,M6,M7, M2_0,M2_1,M2_2,M2_3,M2_4,M2_5,M2_6,M2_7);
+    uint S2_0,S2_1,S2_2,S2_3,S2_4,S2_5,S2_6,S2_7;
+    mod_add(S0,S1,S2,S3,S4,S5,S6,S7, S0,S1,S2,S3,S4,S5,S6,S7, S2_0,S2_1,S2_2,S2_3,S2_4,S2_5,S2_6,S2_7);
+    mod_sub(M2_0,M2_1,M2_2,M2_3,M2_4,M2_5,M2_6,M2_7, S2_0,S2_1,S2_2,S2_3,S2_4,S2_5,S2_6,S2_7, RX0,RX1,RX2,RX3,RX4,RX5,RX6,RX7);
+
+    // RY = M*(S - RX) - 8*Y^4
+    uint d0,d1,d2,d3,d4,d5,d6,d7;
+    mod_sub(S0,S1,S2,S3,S4,S5,S6,S7, RX0,RX1,RX2,RX3,RX4,RX5,RX6,RX7, d0,d1,d2,d3,d4,d5,d6,d7);
+    uint md0,md1,md2,md3,md4,md5,md6,md7;
+    mod_mul(M0,M1,M2,M3,M4,M5,M6,M7, d0,d1,d2,d3,d4,d5,d6,d7, md0,md1,md2,md3,md4,md5,md6,md7);
+
+    // 8*Y^4 = 2*(2*(2*Y^2^2))
+    uint Y4_0,Y4_1,Y4_2,Y4_3,Y4_4,Y4_5,Y4_6,Y4_7;
+    mod_mul(Y2_0,Y2_1,Y2_2,Y2_3,Y2_4,Y2_5,Y2_6,Y2_7, Y2_0,Y2_1,Y2_2,Y2_3,Y2_4,Y2_5,Y2_6,Y2_7, Y4_0,Y4_1,Y4_2,Y4_3,Y4_4,Y4_5,Y4_6,Y4_7);
+    uint Y8_0,Y8_1,Y8_2,Y8_3,Y8_4,Y8_5,Y8_6,Y8_7;
+    mod_add(Y4_0,Y4_1,Y4_2,Y4_3,Y4_4,Y4_5,Y4_6,Y4_7, Y4_0,Y4_1,Y4_2,Y4_3,Y4_4,Y4_5,Y4_6,Y4_7, Y8_0,Y8_1,Y8_2,Y8_3,Y8_4,Y8_5,Y8_6,Y8_7);
+    mod_add(Y8_0,Y8_1,Y8_2,Y8_3,Y8_4,Y8_5,Y8_6,Y8_7, Y8_0,Y8_1,Y8_2,Y8_3,Y8_4,Y8_5,Y8_6,Y8_7, Y8_0,Y8_1,Y8_2,Y8_3,Y8_4,Y8_5,Y8_6,Y8_7);
+
+    mod_sub(md0,md1,md2,md3,md4,md5,md6,md7, Y8_0,Y8_1,Y8_2,Y8_3,Y8_4,Y8_5,Y8_6,Y8_7, RY0,RY1,RY2,RY3,RY4,RY5,RY6,RY7);
+
+    // RZ = 2*Y*Z
+    uint yz0,yz1,yz2,yz3,yz4,yz5,yz6,yz7;
+    mod_mul(Y0,Y1,Y2,Y3,Y4,Y5,Y6,Y7, Z0,Z1,Z2,Z3,Z4,Z5,Z6,Z7, yz0,yz1,yz2,yz3,yz4,yz5,yz6,yz7);
+    mod_add(yz0,yz1,yz2,yz3,yz4,yz5,yz6,yz7, yz0,yz1,yz2,yz3,yz4,yz5,yz6,yz7, RZ0,RZ1,RZ2,RZ3,RZ4,RZ5,RZ6,RZ7);
 }
 
-void ec_scalar_mul(uint k0, uint k1, uint k2, uint k3, uint k4, uint k5, uint k6, uint k7,
-                   uint px0, uint px1, uint px2, uint px3, uint px4, uint px5, uint px6, uint px7,
-                   uint py0, uint py1, uint py2, uint py3, uint py4, uint py5, uint py6, uint py7,
-                   out uint rx0, out uint rx1, out uint rx2, out uint rx3, out uint rx4, out uint rx5, out uint rx6, out uint rx7,
-                   out uint ry0, out uint ry1, out uint ry2, out uint ry3, out uint ry4, out uint ry5, out uint ry6, out uint ry7,
-                   out bool inf_r) {
-    bool res_inf = true;
-    uint res_x0=0u,res_x1=0u,res_x2=0u,res_x3=0u,res_x4=0u,res_x5=0u,res_x6=0u,res_x7=0u;
-    uint res_y0=0u,res_y1=0u,res_y2=0u,res_y3=0u,res_y4=0u,res_y5=0u,res_y6=0u,res_y7=0u;
-    uint ks[8]; ks[0]=k0;ks[1]=k1;ks[2]=k2;ks[3]=k3;ks[4]=k4;ks[5]=k5;ks[6]=k6;ks[7]=k7;
-    for (int word = 7; word >= 0; word--) {
-        for (int bit = 31; bit >= 0; bit--) {
-            uint drx0,drx1,drx2,drx3,drx4,drx5,drx6,drx7;
-            uint dry0,dry1,dry2,dry3,dry4,dry5,dry6,dry7;
-            bool dinf;
-            ec_double(res_x0,res_x1,res_x2,res_x3,res_x4,res_x5,res_x6,res_x7,
-                      res_y0,res_y1,res_y2,res_y3,res_y4,res_y5,res_y6,res_y7,
-                      drx0,drx1,drx2,drx3,drx4,drx5,drx6,drx7,
-                      dry0,dry1,dry2,dry3,dry4,dry5,dry6,dry7, dinf);
-            res_x0=drx0;res_x1=drx1;res_x2=drx2;res_x3=drx3;res_x4=drx4;res_x5=drx5;res_x6=drx6;res_x7=drx7;
-            res_y0=dry0;res_y1=dry1;res_y2=dry2;res_y3=dry3;res_y4=dry4;res_y5=dry5;res_y6=dry6;res_y7=dry7;
-            res_inf = dinf;
-            if ((ks[word] & (1u << uint(bit))) != 0u) {
-                uint arx0,arx1,arx2,arx3,arx4,arx5,arx6,arx7;
-                uint ary0,ary1,ary2,ary3,ary4,ary5,ary6,ary7;
-                bool ainf;
-                ec_add(res_x0,res_x1,res_x2,res_x3,res_x4,res_x5,res_x6,res_x7,
-                       res_y0,res_y1,res_y2,res_y3,res_y4,res_y5,res_y6,res_y7, res_inf,
-                       px0,px1,px2,px3,px4,px5,px6,px7,
-                       py0,py1,py2,py3,py4,py5,py6,py7, false,
-                       arx0,arx1,arx2,arx3,arx4,arx5,arx6,arx7,
-                       ary0,ary1,ary2,ary3,ary4,ary5,ary6,ary7, ainf);
-                res_x0=arx0;res_x1=arx1;res_x2=arx2;res_x3=arx3;res_x4=arx4;res_x5=arx5;res_x6=arx6;res_x7=arx7;
-                res_y0=ary0;res_y1=ary1;res_y2=ary2;res_y3=ary3;res_y4=ary4;res_y5=ary5;res_y6=ary6;res_y7=ary7;
-                res_inf = ainf;
-            }
-        }
+// Jacobian mixed add: Q = P1(Jacobian) + P2(affine, Z2=1)
+// Uses: 5M + 2S (no mod_inv!)
+void jac_add_affine(
+    uint X10,uint X11,uint X12,uint X13,uint X14,uint X15,uint X16,uint X17,
+    uint Y10,uint Y11,uint Y12,uint Y13,uint Y14,uint Y15,uint Y16,uint Y17,
+    uint Z10,uint Z11,uint Z12,uint Z13,uint Z14,uint Z15,uint Z16,uint Z17, bool inf1,
+    uint X20,uint X21,uint X22,uint X23,uint X24,uint X25,uint X26,uint X27,
+    uint Y20,uint Y21,uint Y22,uint Y23,uint Y24,uint Y25,uint Y26,uint Y27, bool inf2,
+    out uint RX0,out uint RX1,out uint RX2,out uint RX3,out uint RX4,out uint RX5,out uint RX6,out uint RX7,
+    out uint RY0,out uint RY1,out uint RY2,out uint RY3,out uint RY4,out uint RY5,out uint RY6,out uint RY7,
+    out uint RZ0,out uint RZ1,out uint RZ2,out uint RZ3,out uint RZ4,out uint RZ5,out uint RZ6,out uint RZ7,
+    out bool inf) {
+    if(inf1) {
+        // result = P2 in Jacobian (Z=1)
+        RX0=X20;RX1=X21;RX2=X22;RX3=X23;RX4=X24;RX5=X25;RX6=X26;RX7=X27;
+        RY0=Y20;RY1=Y21;RY2=Y22;RY3=Y23;RY4=Y24;RY5=Y25;RY6=Y26;RY7=Y27;
+        RZ0=1u;RZ1=0u;RZ2=0u;RZ3=0u;RZ4=0u;RZ5=0u;RZ6=0u;RZ7=0u;
+        inf=inf2; return;
     }
-    rx0=res_x0;rx1=res_x1;rx2=res_x2;rx3=res_x3;rx4=res_x4;rx5=res_x5;rx6=res_x6;rx7=res_x7;
-    ry0=res_y0;ry1=res_y1;ry2=res_y2;ry3=res_y3;ry4=res_y4;ry5=res_y5;ry6=res_y6;ry7=res_y7;
-    inf_r = res_inf;
+    if(inf2) {
+        RX0=X10;RX1=X11;RX2=X12;RX3=X13;RX4=X14;RX5=X15;RX6=X16;RX7=X17;
+        RY0=Y10;RY1=Y11;RY2=Y12;RY3=Y13;RY4=Y14;RY5=Y15;RY6=Y16;RY7=Y17;
+        RZ0=Z10;RZ1=Z11;RZ2=Z12;RZ3=Z13;RZ4=Z14;RZ5=Z15;RZ6=Z16;RZ7=Z17;
+        inf=false; return;
+    }
+
+    // Z1^2, Z1^3
+    uint Z12_0,Z12_1,Z12_2,Z12_3,Z12_4,Z12_5,Z12_6,Z12_7;
+    mod_mul(Z10,Z11,Z12,Z13,Z14,Z15,Z16,Z17, Z10,Z11,Z12,Z13,Z14,Z15,Z16,Z17, Z12_0,Z12_1,Z12_2,Z12_3,Z12_4,Z12_5,Z12_6,Z12_7);
+    uint Z13_0,Z13_1,Z13_2,Z13_3,Z13_4,Z13_5,Z13_6,Z13_7;
+    mod_mul(Z12_0,Z12_1,Z12_2,Z12_3,Z12_4,Z12_5,Z12_6,Z12_7, Z10,Z11,Z12,Z13,Z14,Z15,Z16,Z17, Z13_0,Z13_1,Z13_2,Z13_3,Z13_4,Z13_5,Z13_6,Z13_7);
+
+    // U2 = X2*Z1^2
+    uint U2_0,U2_1,U2_2,U2_3,U2_4,U2_5,U2_6,U2_7;
+    mod_mul(X20,X21,X22,X23,X24,X25,X26,X27, Z12_0,Z12_1,Z12_2,Z12_3,Z12_4,Z12_5,Z12_6,Z12_7, U2_0,U2_1,U2_2,U2_3,U2_4,U2_5,U2_6,U2_7);
+
+    // S2 = Y2*Z1^3
+    uint S2_0,S2_1,S2_2,S2_3,S2_4,S2_5,S2_6,S2_7;
+    mod_mul(Y20,Y21,Y22,Y23,Y24,Y25,Y26,Y27, Z13_0,Z13_1,Z13_2,Z13_3,Z13_4,Z13_5,Z13_6,Z13_7, S2_0,S2_1,S2_2,S2_3,S2_4,S2_5,S2_6,S2_7);
+
+    // H = U2 - X1
+    uint H0,H1,H2,H3,H4,H5,H6,H7;
+    mod_sub(U2_0,U2_1,U2_2,U2_3,U2_4,U2_5,U2_6,U2_7, X10,X11,X12,X13,X14,X15,X16,X17, H0,H1,H2,H3,H4,H5,H6,H7);
+
+    // H == 0 -> P1 == P2 or P1 == -P2
+    if(u256_is_zero(H0,H1,H2,H3,H4,H5,H6,H7)) {
+        // R = S2 - Y1
+        uint R0,R1,R2,R3,R4,R5,R6,R7;
+        mod_sub(S2_0,S2_1,S2_2,S2_3,S2_4,S2_5,S2_6,S2_7, Y10,Y11,Y12,Y13,Y14,Y15,Y16,Y17, R0,R1,R2,R3,R4,R5,R6,R7);
+        if(u256_is_zero(R0,R1,R2,R3,R4,R5,R6,R7)) {
+            // P1 == P2 -> double
+            jac_double(X10,X11,X12,X13,X14,X15,X16,X17,
+                       Y10,Y11,Y12,Y13,Y14,Y15,Y16,Y17,
+                       Z10,Z11,Z12,Z13,Z14,Z15,Z16,Z17,
+                       RX0,RX1,RX2,RX3,RX4,RX5,RX6,RX7,
+                       RY0,RY1,RY2,RY3,RY4,RY5,RY6,RY7,
+                       RZ0,RZ1,RZ2,RZ3,RZ4,RZ5,RZ6,RZ7, inf);
+            return;
+        }
+        // P1 == -P2 -> infinity
+        inf=true;
+        RX0=0u;RX1=0u;RX2=0u;RX3=0u;RX4=0u;RX5=0u;RX6=0u;RX7=0u;
+        RY0=0u;RY1=0u;RY2=0u;RY3=0u;RY4=0u;RY5=0u;RY6=0u;RY7=0u;
+        RZ0=0u;RZ1=0u;RZ2=0u;RZ3=0u;RZ4=0u;RZ5=0u;RZ6=0u;RZ7=0u;
+        return;
+    }
+
+    // R = S2 - Y1
+    uint R0,R1,R2,R3,R4,R5,R6,R7;
+    mod_sub(S2_0,S2_1,S2_2,S2_3,S2_4,S2_5,S2_6,S2_7, Y10,Y11,Y12,Y13,Y14,Y15,Y16,Y17, R0,R1,R2,R3,R4,R5,R6,R7);
+
+    // H^2
+    uint H2_0,H2_1,H2_2,H2_3,H2_4,H2_5,H2_6,H2_7;
+    mod_mul(H0,H1,H2,H3,H4,H5,H6,H7, H0,H1,H2,H3,H4,H5,H6,H7, H2_0,H2_1,H2_2,H2_3,H2_4,H2_5,H2_6,H2_7);
+
+    // H^3
+    uint H3_0,H3_1,H3_2,H3_3,H3_4,H3_5,H3_6,H3_7;
+    mod_mul(H2_0,H2_1,H2_2,H2_3,H2_4,H2_5,H2_6,H2_7, H0,H1,H2,H3,H4,H5,H6,H7, H3_0,H3_1,H3_2,H3_3,H3_4,H3_5,H3_6,H3_7);
+
+    // U1H = X1 * H^2
+    uint U1H_0,U1H_1,U1H_2,U1H_3,U1H_4,U1H_5,U1H_6,U1H_7;
+    mod_mul(X10,X11,X12,X13,X14,X15,X16,X17, H2_0,H2_1,H2_2,H2_3,H2_4,H2_5,H2_6,H2_7, U1H_0,U1H_1,U1H_2,U1H_3,U1H_4,U1H_5,U1H_6,U1H_7);
+
+    // RX = R^2 - H^3 - 2*U1H
+    uint R2_0,R2_1,R2_2,R2_3,R2_4,R2_5,R2_6,R2_7;
+    mod_mul(R0,R1,R2,R3,R4,R5,R6,R7, R0,R1,R2,R3,R4,R5,R6,R7, R2_0,R2_1,R2_2,R2_3,R2_4,R2_5,R2_6,R2_7);
+    uint U2_0_,U2_1_,U2_2_,U2_3_,U2_4_,U2_5_,U2_6_,U2_7_;
+    mod_add(U1H_0,U1H_1,U1H_2,U1H_3,U1H_4,U1H_5,U1H_6,U1H_7, U1H_0,U1H_1,U1H_2,U1H_3,U1H_4,U1H_5,U1H_6,U1H_7, U2_0_,U2_1_,U2_2_,U2_3_,U2_4_,U2_5_,U2_6_,U2_7_);
+    mod_sub(R2_0,R2_1,R2_2,R2_3,R2_4,R2_5,R2_6,R2_7, H3_0,H3_1,H3_2,H3_3,H3_4,H3_5,H3_6,H3_7, RX0,RX1,RX2,RX3,RX4,RX5,RX6,RX7);
+    mod_sub(RX0,RX1,RX2,RX3,RX4,RX5,RX6,RX7, U2_0_,U2_1_,U2_2_,U2_3_,U2_4_,U2_5_,U2_6_,U2_7_, RX0,RX1,RX2,RX3,RX4,RX5,RX6,RX7);
+
+    // RY = R*(U1H - RX) - Y1*H^3
+    uint d0,d1,d2,d3,d4,d5,d6,d7;
+    mod_sub(U1H_0,U1H_1,U1H_2,U1H_3,U1H_4,U1H_5,U1H_6,U1H_7, RX0,RX1,RX2,RX3,RX4,RX5,RX6,RX7, d0,d1,d2,d3,d4,d5,d6,d7);
+    uint rd0,rd1,rd2,rd3,rd4,rd5,rd6,rd7;
+    mod_mul(R0,R1,R2,R3,R4,R5,R6,R7, d0,d1,d2,d3,d4,d5,d6,d7, rd0,rd1,rd2,rd3,rd4,rd5,rd6,rd7);
+    uint YH3_0,YH3_1,YH3_2,YH3_3,YH3_4,YH3_5,YH3_6,YH3_7;
+    mod_mul(Y10,Y11,Y12,Y13,Y14,Y15,Y16,Y17, H3_0,H3_1,H3_2,H3_3,H3_4,H3_5,H3_6,H3_7, YH3_0,YH3_1,YH3_2,YH3_3,YH3_4,YH3_5,YH3_6,YH3_7);
+    mod_sub(rd0,rd1,rd2,rd3,rd4,rd5,rd6,rd7, YH3_0,YH3_1,YH3_2,YH3_3,YH3_4,YH3_5,YH3_6,YH3_7, RY0,RY1,RY2,RY3,RY4,RY5,RY6,RY7);
+
+    // RZ = H * Z1
+    mod_mul(H0,H1,H2,H3,H4,H5,H6,H7, Z10,Z11,Z12,Z13,Z14,Z15,Z16,Z17, RZ0,RZ1,RZ2,RZ3,RZ4,RZ5,RZ6,RZ7);
+    inf=false;
+}
+
+// ============================================================
+// Thread-local precomputed table for 4-bit window
+// 16 points: [0]G, [1]G, ..., [15]G
+// Each point stored as affine (x,y) = 16 uint32s + 1 bool
+// Each thread builds its own table (only 15 additions)
+// ============================================================
+uint tbl_x[16][8];
+uint tbl_y[16][8];
+bool tbl_inf[16];
+
+void build_table(uint px0,uint px1,uint px2,uint px3,uint px4,uint px5,uint px6,uint px7,
+                 uint py0,uint py1,uint py2,uint py3,uint py4,uint py5,uint py6,uint py7) {
+    // [0] = infinity
+    for(uint j=0u;j<8u;j++){tbl_x[0][j]=0u;tbl_y[0][j]=0u;}
+    tbl_inf[0] = true;
+
+    // [1] = P
+    tbl_x[1][0]=px0; tbl_x[1][1]=px1; tbl_x[1][2]=px2; tbl_x[1][3]=px3;
+    tbl_x[1][4]=px4; tbl_x[1][5]=px5; tbl_x[1][6]=px6; tbl_x[1][7]=px7;
+    tbl_y[1][0]=py0; tbl_y[1][1]=py1; tbl_y[1][2]=py2; tbl_y[1][3]=py3;
+    tbl_y[1][4]=py4; tbl_y[1][5]=py5; tbl_y[1][6]=py6; tbl_y[1][7]=py7;
+    tbl_inf[1] = false;
+
+    // [i] = [i-1] + P using affine arithmetic
+    for(uint i = 2u; i < 16u; i++) {
+        uint ax0=tbl_x[i-1u][0],ax1=tbl_x[i-1u][1],ax2=tbl_x[i-1u][2],ax3=tbl_x[i-1u][3];
+        uint ax4=tbl_x[i-1u][4],ax5=tbl_x[i-1u][5],ax6=tbl_x[i-1u][6],ax7=tbl_x[i-1u][7];
+        uint ay0=tbl_y[i-1u][0],ay1=tbl_y[i-1u][1],ay2=tbl_y[i-1u][2],ay3=tbl_y[i-1u][3];
+        uint ay4=tbl_y[i-1u][4],ay5=tbl_y[i-1u][5],ay6=tbl_y[i-1u][6],ay7=tbl_y[i-1u][7];
+        bool ainf = tbl_inf[i-1u];
+
+        if(ainf) {
+            tbl_x[i][0]=px0;tbl_x[i][1]=px1;tbl_x[i][2]=px2;tbl_x[i][3]=px3;
+            tbl_x[i][4]=px4;tbl_x[i][5]=px5;tbl_x[i][6]=px6;tbl_x[i][7]=px7;
+            tbl_y[i][0]=py0;tbl_y[i][1]=py1;tbl_y[i][2]=py2;tbl_y[i][3]=py3;
+            tbl_y[i][4]=py4;tbl_y[i][5]=py5;tbl_y[i][6]=py6;tbl_y[i][7]=py7;
+            tbl_inf[i]=false;
+            continue;
+        }
+
+        // Check x equality
+        bool xeq = u256_eq(ax0,ax1,ax2,ax3,ax4,ax5,ax6,ax7, px0,px1,px2,px3,px4,px5,px6,px7);
+        if(xeq) {
+            uint ys0,ys1,ys2,ys3,ys4,ys5,ys6,ys7;
+            mod_add(ay0,ay1,ay2,ay3,ay4,ay5,ay6,ay7, py0,py1,py2,py3,py4,py5,py6,py7, ys0,ys1,ys2,ys3,ys4,ys5,ys6,ys7);
+            if(u256_is_zero(ys0,ys1,ys2,ys3,ys4,ys5,ys6,ys7)) {
+                tbl_inf[i]=true;
+                for(uint j=0u;j<8u;j++){tbl_x[i][j]=0u;tbl_y[i][j]=0u;}
+                continue;
+            }
+            // double
+            uint x2_0,x2_1,x2_2,x2_3,x2_4,x2_5,x2_6,x2_7;
+            mod_mul(ax0,ax1,ax2,ax3,ax4,ax5,ax6,ax7, ax0,ax1,ax2,ax3,ax4,ax5,ax6,ax7, x2_0,x2_1,x2_2,x2_3,x2_4,x2_5,x2_6,x2_7);
+            uint t3_0,t3_1,t3_2,t3_3,t3_4,t3_5,t3_6,t3_7;
+            mod_add(x2_0,x2_1,x2_2,x2_3,x2_4,x2_5,x2_6,x2_7, x2_0,x2_1,x2_2,x2_3,x2_4,x2_5,x2_6,x2_7, t3_0,t3_1,t3_2,t3_3,t3_4,t3_5,t3_6,t3_7);
+            mod_add(t3_0,t3_1,t3_2,t3_3,t3_4,t3_5,t3_6,t3_7, x2_0,x2_1,x2_2,x2_3,x2_4,x2_5,x2_6,x2_7, t3_0,t3_1,t3_2,t3_3,t3_4,t3_5,t3_6,t3_7);
+            uint n0,n1,n2,n3,n4,n5,n6,n7;
+            mod_add(t3_0,t3_1,t3_2,t3_3,t3_4,t3_5,t3_6,t3_7, A0,A1,A2,A3,A4,A5,A6,A7, n0,n1,n2,n3,n4,n5,n6,n7);
+            uint ty0,ty1,ty2,ty3,ty4,ty5,ty6,ty7;
+            mod_add(ay0,ay1,ay2,ay3,ay4,ay5,ay6,ay7, ay0,ay1,ay2,ay3,ay4,ay5,ay6,ay7, ty0,ty1,ty2,ty3,ty4,ty5,ty6,ty7);
+            uint iv0,iv1,iv2,iv3,iv4,iv5,iv6,iv7;
+            mod_inv(ty0,ty1,ty2,ty3,ty4,ty5,ty6,ty7, iv0,iv1,iv2,iv3,iv4,iv5,iv6,iv7);
+            uint l0,l1,l2,l3,l4,l5,l6,l7;
+            mod_mul(n0,n1,n2,n3,n4,n5,n6,n7, iv0,iv1,iv2,iv3,iv4,iv5,iv6,iv7, l0,l1,l2,l3,l4,l5,l6,l7);
+            uint l2_0,l2_1,l2_2,l2_3,l2_4,l2_5,l2_6,l2_7;
+            mod_mul(l0,l1,l2,l3,l4,l5,l6,l7, l0,l1,l2,l3,l4,l5,l6,l7, l2_0,l2_1,l2_2,l2_3,l2_4,l2_5,l2_6,l2_7);
+            uint tx0,tx1,tx2,tx3,tx4,tx5,tx6,tx7;
+            mod_add(ax0,ax1,ax2,ax3,ax4,ax5,ax6,ax7, ax0,ax1,ax2,ax3,ax4,ax5,ax6,ax7, tx0,tx1,tx2,tx3,tx4,tx5,tx6,tx7);
+            uint rx0,rx1,rx2,rx3,rx4,rx5,rx6,rx7;
+            mod_sub(l2_0,l2_1,l2_2,l2_3,l2_4,l2_5,l2_6,l2_7, tx0,tx1,tx2,tx3,tx4,tx5,tx6,tx7, rx0,rx1,rx2,rx3,rx4,rx5,rx6,rx7);
+            uint dx0,dx1,dx2,dx3,dx4,dx5,dx6,dx7;
+            mod_sub(ax0,ax1,ax2,ax3,ax4,ax5,ax6,ax7, rx0,rx1,rx2,rx3,rx4,rx5,rx6,rx7, dx0,dx1,dx2,dx3,dx4,dx5,dx6,dx7);
+            uint pr0,pr1,pr2,pr3,pr4,pr5,pr6,pr7;
+            mod_mul(l0,l1,l2,l3,l4,l5,l6,l7, dx0,dx1,dx2,dx3,dx4,dx5,dx6,dx7, pr0,pr1,pr2,pr3,pr4,pr5,pr6,pr7);
+            uint ry0,ry1,ry2,ry3,ry4,ry5,ry6,ry7;
+            mod_sub(pr0,pr1,pr2,pr3,pr4,pr5,pr6,pr7, ay0,ay1,ay2,ay3,ay4,ay5,ay6,ay7, ry0,ry1,ry2,ry3,ry4,ry5,ry6,ry7);
+            tbl_x[i][0]=rx0;tbl_x[i][1]=rx1;tbl_x[i][2]=rx2;tbl_x[i][3]=rx3;
+            tbl_x[i][4]=rx4;tbl_x[i][5]=rx5;tbl_x[i][6]=rx6;tbl_x[i][7]=rx7;
+            tbl_y[i][0]=ry0;tbl_y[i][1]=ry1;tbl_y[i][2]=ry2;tbl_y[i][3]=ry3;
+            tbl_y[i][4]=ry4;tbl_y[i][5]=ry5;tbl_y[i][6]=ry6;tbl_y[i][7]=ry7;
+            tbl_inf[i]=false;
+            continue;
+        }
+
+        // Normal affine add: lambda = (py-ay)/(px-ax)
+        uint dy0,dy1,dy2,dy3,dy4,dy5,dy6,dy7;
+        mod_sub(py0,py1,py2,py3,py4,py5,py6,py7, ay0,ay1,ay2,ay3,ay4,ay5,ay6,ay7, dy0,dy1,dy2,dy3,dy4,dy5,dy6,dy7);
+        uint dxx0,dxx1,dxx2,dxx3,dxx4,dxx5,dxx6,dxx7;
+        mod_sub(px0,px1,px2,px3,px4,px5,px6,px7, ax0,ax1,ax2,ax3,ax4,ax5,ax6,ax7, dxx0,dxx1,dxx2,dxx3,dxx4,dxx5,dxx6,dxx7);
+        uint di0,di1,di2,di3,di4,di5,di6,di7;
+        mod_inv(dxx0,dxx1,dxx2,dxx3,dxx4,dxx5,dxx6,dxx7, di0,di1,di2,di3,di4,di5,di6,di7);
+        uint la0,la1,la2,la3,la4,la5,la6,la7;
+        mod_mul(dy0,dy1,dy2,dy3,dy4,dy5,dy6,dy7, di0,di1,di2,di3,di4,di5,di6,di7, la0,la1,la2,la3,la4,la5,la6,la7);
+        uint la2_0,la2_1,la2_2,la2_3,la2_4,la2_5,la2_6,la2_7;
+        mod_mul(la0,la1,la2,la3,la4,la5,la6,la7, la0,la1,la2,la3,la4,la5,la6,la7, la2_0,la2_1,la2_2,la2_3,la2_4,la2_5,la2_6,la2_7);
+        uint sx0,sx1,sx2,sx3,sx4,sx5,sx6,sx7;
+        mod_add(ax0,ax1,ax2,ax3,ax4,ax5,ax6,ax7, px0,px1,px2,px3,px4,px5,px6,px7, sx0,sx1,sx2,sx3,sx4,sx5,sx6,sx7);
+        uint rx0,rx1,rx2,rx3,rx4,rx5,rx6,rx7;
+        mod_sub(la2_0,la2_1,la2_2,la2_3,la2_4,la2_5,la2_6,la2_7, sx0,sx1,sx2,sx3,sx4,sx5,sx6,sx7, rx0,rx1,rx2,rx3,rx4,rx5,rx6,rx7);
+        uint dd0,dd1,dd2,dd3,dd4,dd5,dd6,dd7;
+        mod_sub(ax0,ax1,ax2,ax3,ax4,ax5,ax6,ax7, rx0,rx1,rx2,rx3,rx4,rx5,rx6,rx7, dd0,dd1,dd2,dd3,dd4,dd5,dd6,dd7);
+        uint pp0,pp1,pp2,pp3,pp4,pp5,pp6,pp7;
+        mod_mul(la0,la1,la2,la3,la4,la5,la6,la7, dd0,dd1,dd2,dd3,dd4,dd5,dd6,dd7, pp0,pp1,pp2,pp3,pp4,pp5,pp6,pp7);
+        uint ry0,ry1,ry2,ry3,ry4,ry5,ry6,ry7;
+        mod_sub(pp0,pp1,pp2,pp3,pp4,pp5,pp6,pp7, ay0,ay1,ay2,ay3,ay4,ay5,ay6,ay7, ry0,ry1,ry2,ry3,ry4,ry5,ry6,ry7);
+        tbl_x[i][0]=rx0;tbl_x[i][1]=rx1;tbl_x[i][2]=rx2;tbl_x[i][3]=rx3;
+        tbl_x[i][4]=rx4;tbl_x[i][5]=rx5;tbl_x[i][6]=rx6;tbl_x[i][7]=rx7;
+        tbl_y[i][0]=ry0;tbl_y[i][1]=ry1;tbl_y[i][2]=ry2;tbl_y[i][3]=ry3;
+        tbl_y[i][4]=ry4;tbl_y[i][5]=ry5;tbl_y[i][6]=ry6;tbl_y[i][7]=ry7;
+        tbl_inf[i]=false;
+    }
+}
+
+// Extract 4-bit window from scalar k at nibble position pos (0=LSB)
+uint get_nibble(uint k0,uint k1,uint k2,uint k3,uint k4,uint k5,uint k6,uint k7, uint pos) {
+    uint bit_start = pos * 4u;
+    uint word_idx = bit_start / 32u;
+    uint bit_offset = bit_start % 32u;
+    uint w;
+    if(word_idx==0u) w=k0; else if(word_idx==1u) w=k1; else if(word_idx==2u) w=k2;
+    else if(word_idx==3u) w=k3; else if(word_idx==4u) w=k4; else if(word_idx==5u) w=k5;
+    else if(word_idx==6u) w=k6; else w=k7;
+
+    uint nibble = (w >> bit_offset) & 0xFu;
+    // Handle cross-word nibble
+    if(bit_offset > 28u) {
+        uint bits_in_word = 32u - bit_offset;
+        uint needed = 4u - bits_in_word;
+        uint next_idx = word_idx + 1u;
+        uint nw;
+        if(next_idx==0u) nw=k0; else if(next_idx==1u) nw=k1; else if(next_idx==2u) nw=k2;
+        else if(next_idx==3u) nw=k3; else if(next_idx==4u) nw=k4; else if(next_idx==5u) nw=k5;
+        else if(next_idx==6u) nw=k6; else nw=k7;
+        nibble = nibble | ((nw & ((1u << needed) - 1u)) << bits_in_word);
+    }
+    return nibble;
 }
 
 void main() {
     uint gid = gl_GlobalInvocationID.x;
-    if (gid >= pc.count) return;
+    if(gid >= pc.count) return;
+
     uint base = gid * 8u;
+
+    // Read scalar k
     uint k0=scalars[base],k1=scalars[base+1],k2=scalars[base+2],k3=scalars[base+3];
     uint k4=scalars[base+4],k5=scalars[base+5],k6=scalars[base+6],k7=scalars[base+7];
+
+    // Base point P (shared by all)
     uint px0=point_x[0],px1=point_x[1],px2=point_x[2],px3=point_x[3];
     uint px4=point_x[4],px5=point_x[5],px6=point_x[6],px7=point_x[7];
     uint py0=point_y[0],py1=point_y[1],py2=point_y[2],py3=point_y[3];
     uint py4=point_y[4],py5=point_y[5],py6=point_y[6],py7=point_y[7];
-    uint rx0,rx1,rx2,rx3,rx4,rx5,rx6,rx7;
-    uint ry0,ry1,ry2,ry3,ry4,ry5,ry6,ry7;
-    bool inf;
-    ec_scalar_mul(k0,k1,k2,k3,k4,k5,k6,k7,
-                  px0,px1,px2,px3,px4,px5,px6,px7,
-                  py0,py1,py2,py3,py4,py5,py6,py7,
-                  rx0,rx1,rx2,rx3,rx4,rx5,rx6,rx7,
-                  ry0,ry1,ry2,ry3,ry4,ry5,ry6,ry7, inf);
-    result_x[base]=rx0;result_x[base+1]=rx1;result_x[base+2]=rx2;result_x[base+3]=rx3;
-    result_x[base+4]=rx4;result_x[base+5]=rx5;result_x[base+6]=rx6;result_x[base+7]=rx7;
-    result_y[base]=ry0;result_y[base+1]=ry1;result_y[base+2]=ry2;result_y[base+3]=ry3;
-    result_y[base+4]=ry4;result_y[base+5]=ry5;result_y[base+6]=ry6;result_y[base+7]=ry7;
-    result_inf[gid] = inf ? 1u : 0u;
+
+    // Build shared precomputed table [0]G..[15]G
+    build_table(px0,px1,px2,px3,px4,px5,px6,px7, py0,py1,py2,py3,py4,py5,py6,py7);
+
+    // Find highest set nibble (scan from top)
+    int highest = -1;
+    for(int i = 63; i >= 0; i--) {
+        uint nib = get_nibble(k0,k1,k2,k3,k4,k5,k6,k7, uint(i));
+        if(nib != 0u) { highest = i; break; }
+    }
+
+    // Result in Jacobian coordinates
+    bool res_inf = true;
+    uint RX0=0u,RX1=0u,RX2=0u,RX3=0u,RX4=0u,RX5=0u,RX6=0u,RX7=0u;
+    uint RY0=0u,RY1=0u,RY2=0u,RY3=0u,RY4=0u,RY5=0u,RY6=0u,RY7=0u;
+    uint RZ0=0u,RZ1=0u,RZ2=0u,RZ3=0u,RZ4=0u,RZ5=0u,RZ6=0u,RZ7=0u;
+
+    // 4-bit window: 64 iterations instead of 256
+    for(int i = highest; i >= 0; i--) {
+        // Double 4 times (Jacobian double has NO mod_inv!)
+        for(int d = 0; d < 4; d++) {
+            uint nx0,nx1,nx2,nx3,nx4,nx5,nx6,nx7;
+            uint ny0,ny1,ny2,ny3,ny4,ny5,ny6,ny7;
+            uint nz0,nz1,nz2,nz3,nz4,nz5,nz6,nz7;
+            bool ninf;
+            jac_double(RX0,RX1,RX2,RX3,RX4,RX5,RX6,RX7,
+                       RY0,RY1,RY2,RY3,RY4,RY5,RY6,RY7,
+                       RZ0,RZ1,RZ2,RZ3,RZ4,RZ5,RZ6,RZ7,
+                       nx0,nx1,nx2,nx3,nx4,nx5,nx6,nx7,
+                       ny0,ny1,ny2,ny3,ny4,ny5,ny6,ny7,
+                       nz0,nz1,nz2,nz3,nz4,nz5,nz6,nz7, ninf);
+            RX0=nx0;RX1=nx1;RX2=nx2;RX3=nx3;RX4=nx4;RX5=nx5;RX6=nx6;RX7=nx7;
+            RY0=ny0;RY1=ny1;RY2=ny2;RY3=ny3;RY4=ny4;RY5=ny5;RY6=ny6;RY7=ny7;
+            RZ0=nz0;RZ1=nz1;RZ2=nz2;RZ3=nz3;RZ4=nz4;RZ5=nz5;RZ6=nz6;RZ7=nz7;
+            res_inf = ninf;
+        }
+
+        // Lookup table[nibble] (affine point)
+        uint nib = get_nibble(k0,k1,k2,k3,k4,k5,k6,k7, uint(i));
+        if(nib != 0u) {
+            // Add table entry (affine) to result (Jacobian) - NO mod_inv!
+            uint tx0=tbl_x[nib][0],tx1=tbl_x[nib][1],tx2=tbl_x[nib][2],tx3=tbl_x[nib][3];
+            uint tx4=tbl_x[nib][4],tx5=tbl_x[nib][5],tx6=tbl_x[nib][6],tx7=tbl_x[nib][7];
+            uint ty0=tbl_y[nib][0],ty1=tbl_y[nib][1],ty2=tbl_y[nib][2],ty3=tbl_y[nib][3];
+            uint ty4=tbl_y[nib][4],ty5=tbl_y[nib][5],ty6=tbl_y[nib][6],ty7=tbl_y[nib][7];
+            bool tinf = tbl_inf[nib];
+
+            uint nx0,nx1,nx2,nx3,nx4,nx5,nx6,nx7;
+            uint ny0,ny1,ny2,ny3,ny4,ny5,ny6,ny7;
+            uint nz0,nz1,nz2,nz3,nz4,nz5,nz6,nz7;
+            bool ninf;
+            jac_add_affine(RX0,RX1,RX2,RX3,RX4,RX5,RX6,RX7,
+                           RY0,RY1,RY2,RY3,RY4,RY5,RY6,RY7,
+                           RZ0,RZ1,RZ2,RZ3,RZ4,RZ5,RZ6,RZ7, res_inf,
+                           tx0,tx1,tx2,tx3,tx4,tx5,tx6,tx7,
+                           ty0,ty1,ty2,ty3,ty4,ty5,ty6,ty7, tinf,
+                           nx0,nx1,nx2,nx3,nx4,nx5,nx6,nx7,
+                           ny0,ny1,ny2,ny3,ny4,ny5,ny6,ny7,
+                           nz0,nz1,nz2,nz3,nz4,nz5,nz6,nz7, ninf);
+            RX0=nx0;RX1=nx1;RX2=nx2;RX3=nx3;RX4=nx4;RX5=nx5;RX6=nx6;RX7=nx7;
+            RY0=ny0;RY1=ny1;RY2=ny2;RY3=ny3;RY4=ny4;RY5=ny5;RY6=ny6;RY7=ny7;
+            RZ0=nz0;RZ1=nz1;RZ2=nz2;RZ3=nz3;RZ4=nz4;RZ5=nz5;RZ6=nz6;RZ7=nz7;
+            res_inf = ninf;
+        }
+    }
+
+    // Convert Jacobian -> affine: x = X/Z^2, y = Y/Z^3
+    if(res_inf) {
+        result_x[base]=0u;result_x[base+1]=0u;result_x[base+2]=0u;result_x[base+3]=0u;
+        result_x[base+4]=0u;result_x[base+5]=0u;result_x[base+6]=0u;result_x[base+7]=0u;
+        result_y[base]=0u;result_y[base+1]=0u;result_y[base+2]=0u;result_y[base+3]=0u;
+        result_y[base+4]=0u;result_y[base+5]=0u;result_y[base+6]=0u;result_y[base+7]=0u;
+        result_inf[gid] = 1u;
+    } else {
+        // Z^2
+        uint Z2_0,Z2_1,Z2_2,Z2_3,Z2_4,Z2_5,Z2_6,Z2_7;
+        mod_mul(RZ0,RZ1,RZ2,RZ3,RZ4,RZ5,RZ6,RZ7, RZ0,RZ1,RZ2,RZ3,RZ4,RZ5,RZ6,RZ7, Z2_0,Z2_1,Z2_2,Z2_3,Z2_4,Z2_5,Z2_6,Z2_7);
+        // Z^3 = Z^2 * Z
+        uint Z3_0,Z3_1,Z3_2,Z3_3,Z3_4,Z3_5,Z3_6,Z3_7;
+        mod_mul(Z2_0,Z2_1,Z2_2,Z2_3,Z2_4,Z2_5,Z2_6,Z2_7, RZ0,RZ1,RZ2,RZ3,RZ4,RZ5,RZ6,RZ7, Z3_0,Z3_1,Z3_2,Z3_3,Z3_4,Z3_5,Z3_6,Z3_7);
+
+        // inv(Z^2) and inv(Z^3)
+        uint iZ2_0,iZ2_1,iZ2_2,iZ2_3,iZ2_4,iZ2_5,iZ2_6,iZ2_7;
+        mod_inv(Z2_0,Z2_1,Z2_2,Z2_3,Z2_4,Z2_5,Z2_6,Z2_7, iZ2_0,iZ2_1,iZ2_2,iZ2_3,iZ2_4,iZ2_5,iZ2_6,iZ2_7);
+        uint iZ3_0,iZ3_1,iZ3_2,iZ3_3,iZ3_4,iZ3_5,iZ3_6,iZ3_7;
+        mod_inv(Z3_0,Z3_1,Z3_2,Z3_3,Z3_4,Z3_5,Z3_6,Z3_7, iZ3_0,iZ3_1,iZ3_2,iZ3_3,iZ3_4,iZ3_5,iZ3_6,iZ3_7);
+
+        // x = X * inv(Z^2)
+        uint ax0,ax1,ax2,ax3,ax4,ax5,ax6,ax7;
+        mod_mul(RX0,RX1,RX2,RX3,RX4,RX5,RX6,RX7, iZ2_0,iZ2_1,iZ2_2,iZ2_3,iZ2_4,iZ2_5,iZ2_6,iZ2_7, ax0,ax1,ax2,ax3,ax4,ax5,ax6,ax7);
+        // y = Y * inv(Z^3)
+        uint ay0,ay1,ay2,ay3,ay4,ay5,ay6,ay7;
+        mod_mul(RY0,RY1,RY2,RY3,RY4,RY5,RY6,RY7, iZ3_0,iZ3_1,iZ3_2,iZ3_3,iZ3_4,iZ3_5,iZ3_6,iZ3_7, ay0,ay1,ay2,ay3,ay4,ay5,ay6,ay7);
+
+        result_x[base]=ax0;result_x[base+1]=ax1;result_x[base+2]=ax2;result_x[base+3]=ax3;
+        result_x[base+4]=ax4;result_x[base+5]=ax5;result_x[base+6]=ax6;result_x[base+7]=ax7;
+        result_y[base]=ay0;result_y[base+1]=ay1;result_y[base+2]=ay2;result_y[base+3]=ay3;
+        result_y[base+4]=ay4;result_y[base+5]=ay5;result_y[base+6]=ay6;result_y[base+7]=ay7;
+        result_inf[gid] = 0u;
+    }
 }

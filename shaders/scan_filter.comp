@@ -30,9 +30,9 @@ layout(set = 0, binding = 2) readonly buffer FilterOps {
     uint filter_ops[];
 };
 
-// 输出位图
-layout(set = 0, binding = 3) buffer OutputBitmap {
-    uint bitmap[];
+// 输出结果（每行一个 uint，1=匹配, 0=不匹配）
+layout(set = 0, binding = 3) buffer OutputResults {
+    uint results[];
 };
 
 // Push constants
@@ -157,11 +157,6 @@ void main() {
         }
     }
 
-    // 写入位图（原子操作，每个 bit 表示一行）
-    uint word_idx = row / 32u;
-    uint bit_idx = row % 32u;
-
-    if (matched) {
-        atomicOr(bitmap[word_idx], 1u << bit_idx);
-    }
+    // 写入结果（每行独立，无需原子操作）
+    results[row] = matched ? 1u : 0u;
 }
