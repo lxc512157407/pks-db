@@ -42,7 +42,7 @@ impl DsqpExecutor {
             }
 
             // 调用 vector_ops 和 bm25 的索引逻辑
-            Self::index_vector_if_present(&req.table, key, &values);
+            Self::index_vector_if_present(&req.table, key, &values)?;
             Self::index_text_if_present(&req.table, key, &values);
 
             results.push(values);

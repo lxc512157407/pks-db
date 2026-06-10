@@ -32,7 +32,12 @@ impl DsqpExecutor {
 
         let weight = req.data.get("weight")
             .and_then(|v| v.as_f64())
-            .unwrap_or(1.0) as u64;
+            .unwrap_or(1.0);
+
+        if weight < 0.0 {
+            return Err(PksError::ValidationError("weight 不能为负数".into()));
+        }
+        let weight_u64 = (weight * 1000.0).round() as u64; // 保留3位小数精度
 
         // 2. 写入图索引
         let mut indexes = GRAPH_INDEXES.write()
@@ -42,7 +47,7 @@ impl DsqpExecutor {
             .entry(req.table.clone())
             .or_insert_with(|| GraphStreamIndex::new(HourglassConfig::default()));
 
-        index.add_edge(&from, &to, weight);
+        index.add_edge(&from, &to, weight_u64);
 
         // 3. 构建响应
         Ok(DsqpResponse {

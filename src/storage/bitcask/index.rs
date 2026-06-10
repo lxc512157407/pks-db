@@ -430,10 +430,10 @@ impl Index {
                 continue;
             }
             let shard = &self.shards[shard_id];
-            
+
             let mut need_retry = Vec::new();
             let mut shard_results = Vec::new();
-            
+
             {
                 let inner = shard.inner.read();
                 for &i in indices {
@@ -450,7 +450,7 @@ impl Index {
                     }
                 }
             }
-            
+
             if !need_retry.is_empty() {
                 let mut inner = shard.inner.write();
                 Self::grow(&mut inner);
@@ -462,7 +462,7 @@ impl Index {
                     shard_results.push((i, result));
                 }
             }
-            
+
             results.extend(shard_results);
         }
 
@@ -664,7 +664,10 @@ impl Index {
     }
 
     /// 删除 key，返回旧偏移（如果存在）
-    pub fn remove(&self, key: &[u8]) -> Option<u64> {
+    pub fn remove<F>(&self, key: &[u8], key_verifier: F) -> Option<u64>
+    where
+        F: Fn(u64) -> bool,
+    {
         let h = hash_key(key);
         let shard = &self.shards[self.shard_index(h)];
         let inner = shard.inner.read();
@@ -681,7 +684,10 @@ impl Index {
             match snap.state {
                 STATE_EMPTY => return None,
                 STATE_OCCUPIED if snap.hash == h => {
-                    // 由上层 engine 校验 key
+                    // 使用 key_verifier 校验
+                    if !key_verifier(snap.offset) {
+                        continue;
+                    }
                     let orig = slot.acquire_write();
                     slot.state.store(STATE_TOMBSTONE, Ordering::Relaxed);
                     slot.release_write(orig);
@@ -848,9 +854,11 @@ impl DirectIndex {
             if new_next <= cur {
                 break;
             }
-            if self.next_key.compare_exchange_weak(
-                cur, new_next, Ordering::AcqRel, Ordering::Acquire
-            ).is_ok() {
+            if self
+                .next_key
+                .compare_exchange_weak(cur, new_next, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
                 break;
             }
         }
@@ -967,7 +975,7 @@ mod tests {
         index.replace(key, 55, |_| None);
         assert_eq!(index.get(key), Some(55));
 
-        let old = index.remove(key);
+        let old = index.remove(key, |_v| true);
         assert_eq!(old, Some(55));
         assert_eq!(index.get(key), None);
     }
@@ -991,9 +999,12 @@ mod tests {
         let keys: Vec<Vec<u8>> = (0..1000)
             .map(|i| format!("unique-key-{:06}", i).into_bytes())
             .collect();
-        let hashes: std::collections::HashSet<u64> =
-            keys.iter().map(|k| hash_key(k)).collect();
-        assert_eq!(hashes.len(), 1000, "different keys must produce different hashes");
+        let hashes: std::collections::HashSet<u64> = keys.iter().map(|k| hash_key(k)).collect();
+        assert_eq!(
+            hashes.len(),
+            1000,
+            "different keys must produce different hashes"
+        );
     }
 
     #[test]
@@ -1030,12 +1041,16 @@ mod tests {
         // replace 一个已存在的 key（len 不变）
         let key0 = format!("len-key-{}", 0);
         index.replace(key0.as_bytes(), 999, |off| {
-            if off == 0 { Some(format!("len-key-{}", 0).into_bytes()) } else { None }
+            if off == 0 {
+                Some(format!("len-key-{}", 0).into_bytes())
+            } else {
+                None
+            }
         });
         assert_eq!(index.len(), 5);
 
         // remove 一个
-        index.remove(b"len-key-1");
+        index.remove(b"len-key-1", |_v| true);
         assert_eq!(index.len(), 4);
     }
 
@@ -1163,14 +1178,23 @@ mod tests {
 
         // 所有结果应为 Inserted
         for (i, result) in &results {
-            assert!(matches!(result, ReplaceResult::Inserted), "item {} should be Inserted", i);
+            assert!(
+                matches!(result, ReplaceResult::Inserted),
+                "item {} should be Inserted",
+                i
+            );
         }
 
         // 验证所有 key 可查找
         for i in 0..50 {
             let key = format!("batch-{:04}", i);
             let off = index.get(key.as_bytes());
-            assert_eq!(off, Some(i as u64 * 10), "key batch-{:04} should be findable", i);
+            assert_eq!(
+                off,
+                Some(i as u64 * 10),
+                "key batch-{:04} should be findable",
+                i
+            );
         }
     }
 
@@ -1179,7 +1203,7 @@ mod tests {
         let index = Index::new();
         assert_eq!(index.len(), 0);
         assert_eq!(index.get(b"nonexistent"), None);
-        assert_eq!(index.remove(b"nonexistent"), None);
+        assert_eq!(index.remove(b"nonexistent", |_v| true), None);
     }
 
     #[test]
@@ -1272,7 +1296,7 @@ mod tests {
         // 删除一半
         for i in (0..n).step_by(2) {
             let key = format!("stress-key-{:08}", i);
-            index.remove(key.as_bytes());
+            index.remove(key.as_bytes(), |_v| true);
         }
         assert_eq!(index.len(), n / 2);
 
@@ -1338,8 +1362,8 @@ mod tests {
     fn test_index_empty_remove() {
         // 空索引上的 remove 操作
         let index = Index::new();
-        assert_eq!(index.remove(b"anything"), None);
-        assert_eq!(index.remove(b""), None);
+        assert_eq!(index.remove(b"anything", |_v| true), None);
+        assert_eq!(index.remove(b"", |_v| true), None);
         assert_eq!(index.len(), 0);
         // remove 不影响后续插入
         index.replace(b"after-remove", 42, |_| None);
@@ -1355,7 +1379,7 @@ mod tests {
         index.replace(key, 100, |_| None);
         assert_eq!(index.get(key), Some(100));
 
-        index.remove(key);
+        index.remove(key, |_v| true);
         assert_eq!(index.get(key), None);
 
         // 重新插入
@@ -1384,9 +1408,9 @@ mod tests {
         assert_eq!(collected, expected_offsets);
 
         // 删除一些后再验证
-        index.remove(b"collect-0000");
-        index.remove(b"collect-0050");
-        index.remove(b"collect-0199");
+        index.remove(b"collect-0000", |_v| true);
+        index.remove(b"collect-0050", |_v| true);
+        index.remove(b"collect-0199", |_v| true);
 
         let mut collected2 = index.collect_all_offsets();
         collected2.sort_unstable();
@@ -1411,7 +1435,7 @@ mod tests {
         // 删除 5 个
         for i in [0, 5, 10, 15, 19] {
             let key = format!("varlen-{:04}", i);
-            index.remove(key.as_bytes());
+            index.remove(key.as_bytes(), |_v| true);
         }
         assert_eq!(index.len(), 15);
 
@@ -1431,7 +1455,9 @@ mod tests {
     fn test_index_batch_insert_performance_semantics() {
         // replace_batch 基本语义验证
         let index = Index::new();
-        let keys: Vec<Vec<u8>> = (0..100).map(|i| format!("perf-{:04}", i).into_bytes()).collect();
+        let keys: Vec<Vec<u8>> = (0..100)
+            .map(|i| format!("perf-{:04}", i).into_bytes())
+            .collect();
         let items: Vec<(&[u8], u64)> = keys.iter().map(|k| (k.as_slice(), 0u64)).collect();
 
         // 全部设置 offset 为 0
@@ -1442,12 +1468,20 @@ mod tests {
         }
 
         // 重新 batch 设置不同 offset
-        let items2: Vec<(&[u8], u64)> = keys.iter().enumerate().map(|(i, k)| (k.as_slice(), i as u64 * 100)).collect();
+        let items2: Vec<(&[u8], u64)> = keys
+            .iter()
+            .enumerate()
+            .map(|(i, k)| (k.as_slice(), i as u64 * 100))
+            .collect();
         let _results2 = index.replace_batch(&items2, |off| {
             // key_verifier: offset 0 对应的 key 需要被识别
             // 由于我们不知道具体哪个 key 在哪个 offset，这里用简单的 None
             // 这可能导致 overflow 行为，但不影响测试正确性
-            if off == 0 { Some(b"dummy".to_vec()) } else { None }
+            if off == 0 {
+                Some(b"dummy".to_vec())
+            } else {
+                None
+            }
         });
 
         // 所有 key 应可查

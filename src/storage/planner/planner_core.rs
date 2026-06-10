@@ -1,0 +1,230 @@
+use crate::cache;
+use crate::cache::PlanCache;
+use crate::entity::{find_join_paths, get_entity};
+use crate::protocol::DsqpRequest;
+use crate::storage::region::{RegionManager, ZoneMapCondition};
+use serde_json::Value;
+use std::sync::Arc;
+
+use super::types::{JoinStep, QueryPlan};
+
+pub struct QueryPlanner {
+    pub(crate) plan_cache: Arc<PlanCache<Value>>,
+}
+
+impl QueryPlanner {
+    pub fn new(plan_cache: Arc<PlanCache<Value>>) -> Self {
+        Self { plan_cache }
+    }
+
+    /// Build a query plan for the given DSQP request.
+    /// Checks plan cache first; if miss, builds and caches.
+    pub fn plan(&self, req: &DsqpRequest, region_mgr: Option<&RegionManager>) -> QueryPlan {
+        let tables = self.extract_tables(req);
+        let fast_path = self.is_fast_path(req, &tables);
+        let join_hops = self.derive_join_hops(req, &tables);
+        let candidate_regions = self.prune_regions(req, region_mgr);
+        let indexed_fields = self.find_indexed_fields(req);
+
+        let fingerprint = cache::fingerprint(
+            &format!("{:?}", req.operation),
+            &req.table,
+            &req.filters,
+            &req.fields,
+        );
+
+        let plan = QueryPlan {
+            primary_table: req.table.clone(),
+            involved_tables: tables,
+            join_hops,
+            fast_path,
+            candidate_regions,
+            indexed_filter_fields: indexed_fields,
+            fingerprint: fingerprint.clone(),
+        };
+
+        // Cache the plan
+        if let Ok(plan_json) = serde_json::to_value(&plan) {
+            self.plan_cache.insert_plan(fingerprint, plan_json);
+        }
+        plan
+    }
+
+    /// Try to get a cached plan for this request.
+    pub fn cached_plan(&self, req: &DsqpRequest) -> Option<QueryPlan> {
+        let fp = cache::fingerprint(
+            &format!("{:?}", req.operation),
+            &req.table,
+            &req.filters,
+            &req.fields,
+        );
+        self.plan_cache
+            .get_plan(&fp)
+            .and_then(|v| serde_json::from_value(v).ok())
+    }
+
+    /// Extract all table names from the request.
+    pub(crate) fn extract_tables(&self, req: &DsqpRequest) -> Vec<String> {
+        let mut tables = vec![req.table.clone()];
+        for key in req.filters.keys() {
+            if !key.starts_with('$') && key != &req.table {
+                tables.push(key.clone());
+            }
+        }
+        tables.sort();
+        tables.dedup();
+        tables
+    }
+
+    /// Fast path: single-table + equality/comparison filters only.
+    /// Multi-table or $or/$and/$not → slow path.
+    pub(crate) fn is_fast_path(&self, req: &DsqpRequest, tables: &[String]) -> bool {
+        if tables.len() > 1 {
+            return false;
+        }
+        for (table_name, conditions) in &req.filters {
+            if table_name.starts_with('$') {
+                return false;
+            }
+            if let Value::Object(fields) = conditions {
+                for (_field, cond) in fields {
+                    if let Value::Object(_) = cond {
+                        if cond.get("$or").is_some()
+                            || cond.get("$and").is_some()
+                            || cond.get("$not").is_some()
+                        {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// Derive JOIN hops using BFS on EntitySchema relations.
+    pub(crate) fn derive_join_hops(
+        &self,
+        req: &DsqpRequest,
+        tables: &[String],
+    ) -> Vec<JoinStep> {
+        if tables.len() <= 1 {
+            return vec![];
+        }
+
+        let mut all_hops = Vec::new();
+        let primary = &req.table;
+        let targets: Vec<String> = tables.iter().filter(|t| *t != primary).cloned().collect();
+
+        let paths = find_join_paths(primary, &targets, None);
+        for (_target, hops) in paths {
+            for hop in hops {
+                all_hops.push(JoinStep {
+                    from_table: primary.clone(),
+                    to_table: hop.table.clone(),
+                    source_key: hop.source_key.clone(),
+                    target_key: hop.target_key.clone(),
+                });
+            }
+        }
+        all_hops
+    }
+
+    /// Use Zone Map to prune sealed regions.
+    pub(crate) fn prune_regions(
+        &self,
+        req: &DsqpRequest,
+        region_mgr: Option<&RegionManager>,
+    ) -> Vec<u32> {
+        let Some(mgr) = region_mgr else {
+            return vec![];
+        };
+
+        let table_filters = match req.filters.get(&req.table) {
+            Some(Value::Object(fields)) => fields,
+            _ => return (0..mgr.region_count() as u32).collect(),
+        };
+
+        let zone_conditions = self.extract_zone_conditions(table_filters);
+        if zone_conditions.is_empty() {
+            return (0..mgr.region_count() as u32).collect();
+        }
+
+        let mut candidate_regions: Option<Vec<u32>> = None;
+        for (field, condition) in zone_conditions {
+            let pruned = mgr.prune_by_zone_map(&field, &condition);
+            candidate_regions = Some(match candidate_regions {
+                None => pruned,
+                Some(prev) => {
+                    let set: std::collections::HashSet<u32> = prev.into_iter().collect();
+                    pruned.into_iter().filter(|r| set.contains(r)).collect()
+                }
+            });
+        }
+
+        candidate_regions.unwrap_or_else(|| (0..mgr.region_count() as u32).collect())
+    }
+
+    /// Extract Zone Map conditions from field-level filters.
+    pub(crate) fn extract_zone_conditions(
+        &self,
+        fields: &serde_json::Map<String, Value>,
+    ) -> Vec<(String, ZoneMapCondition)> {
+        let mut conditions = Vec::new();
+        for (field, cond) in fields {
+            if let Value::Object(ops) = cond {
+                for (op, val) in ops {
+                    let zc = match op.as_str() {
+                        "$gt" => val.as_f64().map(|n| {
+                            ZoneMapCondition::Gt(Value::Number(
+                                serde_json::Number::from_f64(n).unwrap(),
+                            ))
+                        }),
+                        "$gte" => val.as_f64().map(|n| {
+                            ZoneMapCondition::Gte(Value::Number(
+                                serde_json::Number::from_f64(n).unwrap(),
+                            ))
+                        }),
+                        "$lt" => val.as_f64().map(|n| {
+                            ZoneMapCondition::Lt(Value::Number(
+                                serde_json::Number::from_f64(n).unwrap(),
+                            ))
+                        }),
+                        "$lte" => val.as_f64().map(|n| {
+                            ZoneMapCondition::Lte(Value::Number(
+                                serde_json::Number::from_f64(n).unwrap(),
+                            ))
+                        }),
+                        _ => None,
+                    };
+                    if let Some(zc) = zc {
+                        conditions.push((field.clone(), zc));
+                    }
+                }
+            }
+        }
+        conditions
+    }
+
+    /// Find fields in filters that have indexes (indexed: true in EntitySchema).
+    pub(crate) fn find_indexed_fields(&self, req: &DsqpRequest) -> Vec<String> {
+        let Some(entity) = get_entity(&req.table) else {
+            return vec![];
+        };
+        let indexed_names: std::collections::HashSet<String> = entity
+            .indexed_fields()
+            .iter()
+            .map(|f| f.name.clone())
+            .collect();
+
+        let mut result = Vec::new();
+        if let Some(Value::Object(fields)) = req.filters.get(&req.table) {
+            for field_name in fields.keys() {
+                if indexed_names.contains(field_name) {
+                    result.push(field_name.clone());
+                }
+            }
+        }
+        result
+    }
+}

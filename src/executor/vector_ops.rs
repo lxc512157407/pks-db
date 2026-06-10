@@ -118,11 +118,11 @@ impl DsqpExecutor {
         table: &str,
         key: i64,
         data: &HashMap<String, Value>,
-    ) {
+    ) -> PksResult<()> {
         // 1. 检查是否包含向量字段
         let vector_val = match data.get("$vector") {
             Some(v) => v,
-            None => return,
+            None => return Ok(()),
         };
 
         // 2. 解析向量数据
@@ -131,11 +131,11 @@ impl DsqpExecutor {
                 .iter()
                 .filter_map(|v| v.as_f64().map(|f| f as f32))
                 .collect(),
-            None => return,
+            None => return Ok(()),
         };
 
         if vector.is_empty() {
-            return;
+            return Ok(());
         }
 
         // 3. 获取元数据
@@ -146,10 +146,13 @@ impl DsqpExecutor {
             .map(|s| s.to_string());
 
         // 4. 写入向量索引
-        let mut stores = VECTOR_STORES.write().unwrap();
+        let mut stores = VECTOR_STORES
+            .write()
+            .map_err(|e| PksError::Internal(format!("获取向量索引写锁失败: {}", e)))?;
         let store = stores
             .entry(table.to_string())
             .or_insert_with(|| VectorStore::new(dim));
         store.insert(key as u64, vector, meta);
+        Ok(())
     }
 }

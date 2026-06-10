@@ -1,0 +1,201 @@
+/// DSQP request structure, Default impl, and data access helpers
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashMap;
+
+use super::operation::DsqpOperation;
+use super::types::{AggregateSpec, OrderBy, Pagination};
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct DsqpRequest {
+    pub operation: DsqpOperation,
+    pub table: String,
+    #[serde(default)]
+    pub filters: HashMap<String, Value>,
+    #[serde(default)]
+    pub fields: HashMap<String, Vec<String>>,
+    /// 操作数据：对象=单条操作，数组=批量操作
+    #[serde(default)]
+    pub data: Value,
+    #[serde(default)]
+    pub via: HashMap<String, String>,
+    #[serde(default)]
+    pub pagination: Option<Pagination>,
+    #[serde(default)]
+    pub order_by: Vec<OrderBy>,
+    #[serde(default)]
+    pub sensitive: Vec<String>,
+    #[serde(default)]
+    pub response_template: Option<Value>,
+    #[serde(default)]
+    pub distinct: bool,
+    #[serde(default)]
+    pub aggregate: Option<AggregateSpec>,
+    #[serde(default)]
+    pub vector: Option<Vec<f32>>,
+    #[serde(default)]
+    pub top_k: Option<usize>,
+    #[serde(default)]
+    pub score_threshold: Option<f32>,
+    #[serde(default)]
+    pub query_text: Option<String>,
+    #[serde(default)]
+    pub rrf_k: Option<u32>,
+    #[serde(default)]
+    pub since: Option<u64>,
+    /// TTL auto-expire (seconds), valid for insert/upsert only
+    #[serde(default)]
+    pub ttl: Option<u64>,
+    /// Saga 步骤列表
+    #[serde(default)]
+    pub steps: Vec<crate::storage::saga::SagaStep>,
+    /// Saga 补偿操作映射（step_name → compensation_step）
+    #[serde(default)]
+    pub compensations: HashMap<String, crate::storage::saga::SagaStep>,
+    /// Pipeline 错误处理策略
+    #[serde(default)]
+    pub error_policy: Option<String>,
+    /// Pipeline 错误处理步骤
+    #[serde(default)]
+    pub on_error: Vec<crate::storage::pipeline::PipelineStep>,
+    /// Pipeline 步骤列表
+    #[serde(default)]
+    pub pipeline_steps: Vec<crate::storage::pipeline::PipelineStep>,
+    /// 去重阈值（DedupCheck/DedupFind 使用）
+    #[serde(default)]
+    pub dedup_threshold: Option<f64>,
+    /// 图流边源节点（GraphAddEdge/GraphQueryEdge 使用）
+    #[serde(default)]
+    pub src: Option<String>,
+    /// 图流边目标节点（GraphAddEdge/GraphQueryEdge 使用）
+    #[serde(default)]
+    pub dst: Option<String>,
+    /// 图流边权重（GraphAddEdge 使用）
+    #[serde(default)]
+    pub weight: Option<u64>,
+    /// 图流查询节点（GraphQueryDegree 使用）
+    #[serde(default)]
+    pub node: Option<String>,
+    /// ALT-Index 查询键（AltIndexLookup 使用）
+    #[serde(default)]
+    pub key: Option<i64>,
+    /// ALT-Index 插入值（AltIndexBuild 使用）
+    #[serde(default)]
+    pub value: Option<usize>,
+    /// CAMAL 调优轮次（CamalTune 使用）
+    #[serde(default)]
+    pub tune_rounds: Option<u32>,
+    /// KG 三元组 subject
+    #[serde(default)]
+    pub subject: Option<String>,
+    /// KG 三元组 predicate
+    #[serde(default)]
+    pub predicate: Option<String>,
+    /// KG 三元组 object
+    #[serde(default)]
+    pub object: Option<String>,
+    /// KG 路径推理谓词链（逗号分隔）
+    #[serde(default)]
+    pub predicates: Option<String>,
+    /// KG 传递闭包最大深度
+    #[serde(default)]
+    pub max_depth: Option<usize>,
+    /// 列存扫描/聚合/过滤的目标列名
+    #[serde(default)]
+    pub column: Option<String>,
+    /// 列存聚合类型 (count/sum/avg/min/max/count_distinct)
+    #[serde(default)]
+    pub agg_type: Option<String>,
+    /// 列存过滤运算符 ($gt/$lt/$eq/$gte/$lte/$ne)
+    #[serde(default)]
+    pub filter_op: Option<String>,
+    /// 列存过滤值
+    #[serde(default)]
+    pub filter_value: Option<serde_json::Value>,
+}
+
+impl Default for DsqpRequest {
+    fn default() -> Self {
+        Self {
+            operation: DsqpOperation::Select,
+            table: String::new(),
+            filters: HashMap::new(),
+            fields: HashMap::new(),
+            data: Value::Object(serde_json::Map::new()),
+            via: HashMap::new(),
+            pagination: None,
+            order_by: Vec::new(),
+            sensitive: Vec::new(),
+            response_template: None,
+            distinct: false,
+            aggregate: None,
+            vector: None,
+            top_k: None,
+            score_threshold: None,
+            query_text: None,
+            rrf_k: None,
+            since: None,
+            ttl: None,
+            steps: Vec::new(),
+            compensations: HashMap::new(),
+            error_policy: None,
+            on_error: Vec::new(),
+            pipeline_steps: Vec::new(),
+            dedup_threshold: None,
+            src: None,
+            dst: None,
+            weight: None,
+            node: None,
+            key: None,
+            value: None,
+            tune_rounds: None,
+            subject: None,
+            predicate: None,
+            object: None,
+            predicates: None,
+            max_depth: None,
+            column: None,
+            agg_type: None,
+            filter_op: None,
+            filter_value: None,
+        }
+    }
+}
+
+impl DsqpRequest {
+    /// 获取 data 作为 HashMap（单条操作时使用）
+    pub fn data_map(&self) -> HashMap<String, Value> {
+        match &self.data {
+            Value::Object(map) => {
+                map.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+            }
+            Value::Array(arr) if !arr.is_empty() => {
+                arr.first()
+                    .and_then(|v| v.as_object())
+                    .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                    .unwrap_or_default()
+            }
+            _ => HashMap::new(),
+        }
+    }
+
+    /// 获取 data 作为 Vec<HashMap>（批量操作时使用）
+    pub fn data_array(&self) -> Vec<HashMap<String, Value>> {
+        match &self.data {
+            Value::Array(arr) => arr
+                .iter()
+                .filter_map(|v| v.as_object())
+                .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                .collect(),
+            Value::Object(map) if !map.is_empty() => {
+                vec![map.iter().map(|(k, v)| (k.clone(), v.clone())).collect()]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// data 是否为批量（数组）
+    pub fn is_bulk(&self) -> bool {
+        matches!(&self.data, Value::Array(_))
+    }
+}

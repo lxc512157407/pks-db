@@ -92,7 +92,7 @@ impl DsqpExecutor {
             object: req.object.clone(),
         };
 
-        // 2. 查询知识图谱
+        // 2. 查询知识图谱（query 需要更新统计，使用写锁）
         let mut graphs = KG_GRAPHS
             .write()
             .map_err(|e| PksError::Internal(format!("获取知识图谱失败: {}", e)))?;

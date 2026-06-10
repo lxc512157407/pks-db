@@ -35,13 +35,15 @@ impl DsqpExecutor {
         let rows = self.execute_filtered_scan(req)?;
         // 5. 排序
         let sorted_rows = self.apply_sorting(rows, req)?;
-        // 6. 分页
+        // 6. 记录总匹配行数（分页前）
+        let total = sorted_rows.len() as u64;
+        // 7. 分页
         let paged_rows = self.apply_pagination(sorted_rows, req);
-        // 7. 投影（只保留需要的字段）
+        // 8. 投影（只保留需要的字段）
         let data = self.apply_projection(paged_rows, req);
-        // 8. 构建响应
+        // 9. 构建响应
         Ok(DsqpResponse {
-            total: Some(data.len() as u64),
+            total: Some(total),
             data,
             operation: "select".into(),
             table: req.table.clone(),
@@ -146,16 +148,41 @@ fn row_to_map(
 }
 
 /// 比较两个可选 CompactValue 的大小
-/// None < Some(_), Some(a) vs Some(b) 按字符串表示比较
+/// None < Some(_)，同类型按值比较，不同类型按类型判别式排序
 fn compact_value_opt_cmp(a: Option<&CompactValue>, b: Option<&CompactValue>) -> std::cmp::Ordering {
     match (a, b) {
         (None, None) => std::cmp::Ordering::Equal,
         (None, Some(_)) => std::cmp::Ordering::Less,
         (Some(_), None) => std::cmp::Ordering::Greater,
         (Some(va), Some(vb)) => {
-            let sa = format!("{:?}", va);
-            let sb = format!("{:?}", vb);
-            sa.cmp(&sb)
+            // 同类型：按值比较
+            match (va, vb) {
+                (CompactValue::Null, CompactValue::Null) => std::cmp::Ordering::Equal,
+                (CompactValue::Bool(a), CompactValue::Bool(b)) => a.cmp(b),
+                (CompactValue::I64(a), CompactValue::I64(b)) => a.cmp(b),
+                (CompactValue::U64(a), CompactValue::U64(b)) => a.cmp(b),
+                (CompactValue::F64(a), CompactValue::F64(b)) => {
+                    a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)
+                }
+                (CompactValue::SmallStr(a), CompactValue::SmallStr(b)) => {
+                    a.as_str().cmp(b.as_str())
+                }
+                (CompactValue::SmallStr(a), CompactValue::String(b)) => a.as_str().cmp(b.as_str()),
+                (CompactValue::String(a), CompactValue::SmallStr(b)) => a.as_str().cmp(b.as_str()),
+                (CompactValue::String(a), CompactValue::String(b)) => a.cmp(b),
+                // 数值跨类型：统一升为 f64 比较
+                _ => {
+                    let fa = va.as_f64();
+                    let fb = vb.as_f64();
+                    match (fa, fb) {
+                        (Some(a), Some(b)) => {
+                            a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal)
+                        }
+                        // 无法数值比较时，按 Debug 表示兜底（保持稳定序）
+                        _ => format!("{:?}", va).cmp(&format!("{:?}", vb)),
+                    }
+                }
+            }
         }
     }
 }
