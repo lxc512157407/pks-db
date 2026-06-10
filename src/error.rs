@@ -48,6 +48,9 @@ pub enum PksError {
 
     #[error("权限不足: {0}")]
     PermissionDenied(String),
+
+    #[error("内部错误: {0}")]
+    Internal(String),
 }
 
 impl From<emdb::Error> for PksError {

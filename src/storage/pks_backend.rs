@@ -401,6 +401,17 @@ pub fn deserialize_row_json(bytes: &[u8]) -> Option<Row> {
     }
 }
 
+/// 将 Row 序列化为 JSON 字节（新格式）
+pub fn row_to_json_bytes(row: &Row) -> Vec<u8> {
+    let values: Vec<Value> = row.values.iter().map(|cv| cv.to_json_value()).collect();
+    let obj = serde_json::json!({
+        "key": row.key,
+        "field_names": &*row.field_names,
+        "values": values,
+    });
+    serde_json::to_vec(&obj).unwrap_or_default()
+}
+
 /// 事务状态
 #[derive(Debug, Clone, PartialEq)]
 pub enum TransactionStatus {

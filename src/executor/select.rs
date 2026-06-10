@@ -1,0 +1,161 @@
+/// 查询模块 - 负责处理 Select 操作
+///
+/// 职责：
+/// 1. 解析查询条件（过滤、排序、分页）
+/// 2. 执行数据扫描（全表扫描或索引点查）
+/// 3. 投影（只返回需要的字段）
+///
+/// 设计模式：
+/// - 职责链模式：按顺序执行多个处理步骤
+/// - 短路优化：遇到主键点查直接返回
+use super::DsqpExecutor;
+use crate::error::PksResult;
+use crate::protocol::{DsqpRequest, DsqpResponse, SortDirection};
+use crate::storage::pks_backend::{CompactValue, Row};
+use serde_json::Value;
+use std::collections::HashMap;
+
+impl DsqpExecutor {
+    /// 执行查询操作 - 智能路由入口
+    pub fn execute_select(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        // 1. 复合查询检测（$or/$and/$not）
+        if Self::has_compound_filters(&req.filters) {
+            return self.execute_compound_query(req);
+        }
+        // 2. JOIN 检测（跨表关联）
+        let join_tables = Self::detect_join_tables(req);
+        if !join_tables.is_empty() {
+            return self.execute_select_joined(req, &join_tables);
+        }
+        // 3. 主键点查短路（P0 优化）
+        if let Some(resp) = self.try_pk_short_circuit(req)? {
+            return Ok(resp);
+        }
+        // 4. 执行过滤扫描
+        let rows = self.execute_filtered_scan(req)?;
+        // 5. 排序
+        let sorted_rows = self.apply_sorting(rows, req)?;
+        // 6. 分页
+        let paged_rows = self.apply_pagination(sorted_rows, req);
+        // 7. 投影（只保留需要的字段）
+        let data = self.apply_projection(paged_rows, req);
+        // 8. 构建响应
+        Ok(DsqpResponse {
+            total: Some(data.len() as u64),
+            data,
+            operation: "select".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    /// 尝试主键点查短路
+    fn try_pk_short_circuit(&self, req: &DsqpRequest) -> PksResult<Option<DsqpResponse>> {
+        let filters = Self::extract_table_filters(&req.filters, &req.table);
+        if let Some(entity) = crate::entity::get_entity(&req.table) {
+            if let Some(pk) = entity.primary_key() {
+                if let Some(pk_val) = filters.get(&pk.name) {
+                    if let Some(key) = pk_val.as_i64() {
+                        if let Some(row) = self.storage.get(&req.table, key)? {
+                            let data = vec![self.row_to_json(&row, req)];
+                            return Ok(Some(DsqpResponse {
+                                data,
+                                total: Some(1),
+                                operation: "select".into(),
+                                table: req.table.clone(),
+                                error: None,
+                                error_code: None,
+                            }));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// 执行过滤扫描，返回匹配的行列表
+    fn execute_filtered_scan(&self, req: &DsqpRequest) -> PksResult<Vec<Row>> {
+        let filters = Self::extract_table_filters(&req.filters, &req.table);
+        self.storage.scan_filtered(&req.table, &filters)
+    }
+
+    /// 对扫描结果按指定字段排序
+    fn apply_sorting(&self, mut rows: Vec<Row>, req: &DsqpRequest) -> PksResult<Vec<Row>> {
+        if let Some(order) = req.order_by.first() {
+            let field = &order.field;
+            let direction = &order.direction;
+            rows.sort_by(|a, b| {
+                let val_a = a.get(field);
+                let val_b = b.get(field);
+                let cmp = compact_value_opt_cmp(val_a, val_b);
+                if *direction == SortDirection::Desc {
+                    cmp.reverse()
+                } else {
+                    cmp
+                }
+            });
+        }
+        Ok(rows)
+    }
+
+    /// 按 offset/limit 分页截取
+    fn apply_pagination(&self, rows: Vec<Row>, req: &DsqpRequest) -> Vec<Row> {
+        let (offset, limit) = match &req.pagination {
+            Some(p) => (p.offset as usize, p.limit as usize),
+            None => (0, self.max_limit as usize),
+        };
+        rows.into_iter().skip(offset).take(limit).collect()
+    }
+
+    /// 投影：只保留用户请求的字段，排除敏感字段
+    fn apply_projection(&self, rows: Vec<Row>, req: &DsqpRequest) -> Vec<HashMap<String, Value>> {
+        let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
+        let sensitive = &req.sensitive;
+        rows.iter()
+            .map(|row| row_to_map(row, field_list, sensitive))
+            .collect()
+    }
+
+    /// 将单行数据转为 JSON Map（用于主键点查）
+    fn row_to_json(&self, row: &Row, req: &DsqpRequest) -> HashMap<String, Value> {
+        let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
+        let sensitive = &req.sensitive;
+        row_to_map(row, field_list, sensitive)
+    }
+}
+
+/// 通用行转 Map 辅助函数（投影 + 敏感字段过滤）
+fn row_to_map(
+    row: &Row,
+    field_list: Option<&Vec<String>>,
+    sensitive: &[String],
+) -> HashMap<String, Value> {
+    row.iter()
+        .filter(|(k, _)| {
+            if let Some(fl) = field_list {
+                if !fl.iter().any(|f| f.as_str() == *k) {
+                    return false;
+                }
+            }
+            !sensitive.iter().any(|s| s.as_str() == *k)
+        })
+        .map(|(k, v): (&str, &CompactValue)| (k.to_string(), v.to_json_value()))
+        .collect()
+}
+
+/// 比较两个可选 CompactValue 的大小
+/// None < Some(_), Some(a) vs Some(b) 按字符串表示比较
+fn compact_value_opt_cmp(a: Option<&CompactValue>, b: Option<&CompactValue>) -> std::cmp::Ordering {
+    match (a, b) {
+        (None, None) => std::cmp::Ordering::Equal,
+        (None, Some(_)) => std::cmp::Ordering::Less,
+        (Some(_), None) => std::cmp::Ordering::Greater,
+        (Some(va), Some(vb)) => {
+            let sa = format!("{:?}", va);
+            let sb = format!("{:?}", vb);
+            sa.cmp(&sb)
+        }
+    }
+}
