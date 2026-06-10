@@ -1253,6 +1253,62 @@ impl StorageBackend for BitcaskBackend {
         Ok(())
     }
 
+    fn update_binary(&self, table: &str, key: i64, updates: &[CompactValue]) -> PksResult<()> {
+        self.ensure_namespace(table)?;
+        let key_bytes = key.to_le_bytes();
+
+        // 获取旧值并保存到事务快照
+        if let Some(old_bytes) = self
+            .engine
+            .get(table, &key_bytes)
+            .map_err(|e| PksError::StorageError(e.to_string()))?
+        {
+            self.save_to_snapshot(table, key, &old_bytes)?;
+        }
+
+        // 获取字段名列表
+        let field_names = get_field_names(table);
+        
+        // 构建更新后的行
+        let mut row = if let Some(bytes) = self
+            .engine
+            .get(table, &key_bytes)
+            .map_err(|e| PksError::StorageError(e.to_string()))?
+        {
+            deserialize_row(&bytes, table).unwrap_or_else(|| Row {
+                key,
+                field_names: field_names.clone(),
+                values: SmallVec::new(),
+            })
+        } else {
+            Row {
+                key,
+                field_names: field_names.clone(),
+                values: SmallVec::new(),
+            }
+        };
+
+        // 应用更新
+        for (i, val) in updates.iter().enumerate() {
+            if i < field_names.len() {
+                row.set(&field_names[i], val.clone());
+            }
+        }
+
+        row.key = key;
+        let data = serialize_row(&row, table);
+        self.engine
+            .insert(table, &key_bytes, &data)
+            .map_err(|e| PksError::StorageError(e.to_string()))?;
+        // Inline cache：更新后刷新缓存
+        self.record_cache
+            .write()
+            .entry(table.to_string())
+            .or_default()
+            .insert(key, Arc::new(row));
+        Ok(())
+    }
+
     fn update_atomic(
         &self,
         table: &str,
@@ -1316,7 +1372,7 @@ impl StorageBackend for BitcaskBackend {
         Ok(())
     }
 
-    fn delete(&self, table: &str, key: i64) -> PksResult<()> {
+    fn delete_binary(&self, table: &str, key: i64) -> PksResult<()> {
         let key_bytes = key.to_le_bytes();
 
         // 保存旧值到事务快照

@@ -917,12 +917,55 @@ impl StorageBackend for PaxBackend {
         Ok(())
     }
 
+    fn get_raw(&self, table: &str, key: i64) -> PksResult<Option<Arc<Vec<u8>>>> {
+        let tables = self.tables.read().unwrap();
+        let t = tables
+            .get(table)
+            .ok_or_else(|| PksError::StorageError(format!("表 {} 不存在", table)))?;
+        
+        if let Some(row) = t.get(key) {
+            // 将 CompactValue 序列化为二进制
+            let mut buf = Vec::with_capacity(row.values.len() * 16);
+            for val in row.values.iter() {
+                crate::storage::binary_codec::encode_value_to_bytes(val, &mut buf);
+            }
+            Ok(Some(Arc::new(buf)))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// 优化的 get 实现：直接读取，不走默认的 get_raw 路径
     fn get(&self, table: &str, key: i64) -> PksResult<Option<Arc<Row>>> {
         let tables = self.tables.read().unwrap();
         let t = tables
             .get(table)
             .ok_or_else(|| PksError::StorageError(format!("表 {} 不存在", table)))?;
         Ok(t.get(key).map(Arc::new))
+    }
+
+    fn update_binary(&self, table: &str, key: i64, updates: &[CompactValue]) -> PksResult<()> {
+        let _ = self.wal.wal_append(table, key, PaxWalOp::Update(HashMap::new()));
+        let mut tables = self.tables.write().unwrap();
+        let t = tables
+            .get_mut(table)
+            .ok_or_else(|| PksError::StorageError(format!("表 {} 不存在", table)))?;
+        
+        // 获取字段名列表
+        let field_names = crate::entity::get_entity(table)
+            .map(|e| e.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>())
+            .unwrap_or_default();
+        
+        // 构建更新 HashMap
+        let mut values = HashMap::new();
+        for (i, val) in updates.iter().enumerate() {
+            if i < field_names.len() {
+                values.insert(field_names[i].clone(), val.to_json_value());
+            }
+        }
+        
+        t.update_row(key, &values);
+        Ok(())
     }
 
     fn update(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {
@@ -976,7 +1019,7 @@ impl StorageBackend for PaxBackend {
         Ok(())
     }
 
-    fn delete(&self, table: &str, key: i64) -> PksResult<()> {
+    fn delete_binary(&self, table: &str, key: i64) -> PksResult<()> {
         // 写前 WAL
         let _ = self.wal.wal_append(table, key, PaxWalOp::Delete);
         let mut tables = self.tables.write().unwrap();
@@ -987,6 +1030,7 @@ impl StorageBackend for PaxBackend {
         Ok(())
     }
 
+    /// 优化的 scan 实现：直接扫描，不走默认的 scan_raw 路径
     fn scan(&self, table: &str) -> PksResult<Vec<Row>> {
         // 先尝试提升 Warm 块
         self.promote_warm_blocks(table);
@@ -1023,7 +1067,7 @@ impl StorageBackend for PaxBackend {
     }
 
     fn scan_raw(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
-        // PAX 的 scan_raw：将行序列化为 JSON 字节
+        // PAX 的 scan_raw：将行序列化为二进制字节（零 JSON 转换）
         let tables = self.tables.read().unwrap();
         let t = tables
             .get(table)
@@ -1033,9 +1077,11 @@ impl StorageBackend for PaxBackend {
             .into_iter()
             .map(|row| {
                 let key = row.key;
-                let map = row.into_hashmap();
-                let bytes = serde_json::to_vec(&map).unwrap_or_default();
-                (key, bytes)
+                let mut buf = Vec::with_capacity(row.values.len() * 16);
+                for val in row.values.iter() {
+                    crate::storage::binary_codec::encode_value_to_bytes(val, &mut buf);
+                }
+                (key, buf)
             })
             .collect())
     }

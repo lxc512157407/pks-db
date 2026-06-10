@@ -138,6 +138,11 @@ pub struct GpuContext {
     sm9_pipeline_layout: ash::vk::PipelineLayout,
     sm9_pipeline: ash::vk::Pipeline,
     sm9_desc_pool: ash::vk::DescriptorPool,
+    // SM3 哈希 pipeline（2 个 binding：messages, hashes）
+    sm3_descriptor_set_layout: ash::vk::DescriptorSetLayout,
+    sm3_pipeline_layout: ash::vk::PipelineLayout,
+    sm3_pipeline: ash::vk::Pipeline,
+    sm3_desc_pool: ash::vk::DescriptorPool,
     // buffer → memory 映射（RwLock 保证线程安全）
     buffer_mem: std::sync::RwLock<std::collections::HashMap<u64, ash::vk::DeviceMemory>>,
 }
@@ -378,12 +383,52 @@ impl GpuContext {
         let sm9_desc_pool = unsafe { device.create_descriptor_pool(&sm9_ds_pool_info, None) }
             .map_err(|e| format!("Failed to create SM9 descriptor pool: {}", e))?;
 
+        // ============================================================
+        // SM3 哈希 pipeline（2 个 binding：messages, hashes）
+        // ============================================================
+        let sm3_bindings = [
+            vk::DescriptorSetLayoutBinding::default().binding(0).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).descriptor_count(1).stage_flags(vk::ShaderStageFlags::COMPUTE),
+            vk::DescriptorSetLayoutBinding::default().binding(1).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).descriptor_count(1).stage_flags(vk::ShaderStageFlags::COMPUTE),
+        ];
+        let sm3_ds_layout_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&sm3_bindings);
+        let sm3_descriptor_set_layout = unsafe { device.create_descriptor_set_layout(&sm3_ds_layout_info, None) }
+            .map_err(|e| format!("Failed to create SM3 descriptor set layout: {}", e))?;
+
+        let sm3_push_range = vk::PushConstantRange::default()
+            .stage_flags(vk::ShaderStageFlags::COMPUTE).offset(0).size(4); // count: u32
+        let sm3_pl_info = vk::PipelineLayoutCreateInfo::default()
+            .set_layouts(std::slice::from_ref(&sm3_descriptor_set_layout))
+            .push_constant_ranges(std::slice::from_ref(&sm3_push_range));
+        let sm3_pipeline_layout = unsafe { device.create_pipeline_layout(&sm3_pl_info, None) }
+            .map_err(|e| format!("Failed to create SM3 pipeline layout: {}", e))?;
+
+        let sm3_spirv_bytes = include_bytes!(concat!(env!("OUT_DIR"), "/sm3_hash.spv"));
+        let sm3_spirv_words: Vec<u32> = sm3_spirv_bytes.chunks_exact(4).map(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]])).collect();
+        let sm3_module_info = vk::ShaderModuleCreateInfo::default().code(&sm3_spirv_words);
+        let sm3_shader_module = unsafe { device.create_shader_module(&sm3_module_info, None) }
+            .map_err(|e| format!("Failed to create SM3 shader module: {}", e))?;
+
+        let sm3_stage = vk::PipelineShaderStageCreateInfo::default()
+            .stage(vk::ShaderStageFlags::COMPUTE).module(sm3_shader_module).name(entry_name);
+        let sm3_pipeline_info = vk::ComputePipelineCreateInfo::default()
+            .stage(sm3_stage).layout(sm3_pipeline_layout);
+        let sm3_pipelines = unsafe { device.create_compute_pipelines(pipeline_cache, &[sm3_pipeline_info], None) }
+            .map_err(|(_, e)| format!("Failed to create SM3 pipeline: {}", e))?;
+        let sm3_pipeline = sm3_pipelines[0];
+        unsafe { device.destroy_shader_module(sm3_shader_module, None); }
+
+        let sm3_pool_sizes = [vk::DescriptorPoolSize::default().descriptor_count(2).ty(vk::DescriptorType::STORAGE_BUFFER)];
+        let sm3_ds_pool_info = vk::DescriptorPoolCreateInfo::default().pool_sizes(&sm3_pool_sizes).max_sets(1);
+        let sm3_desc_pool = unsafe { device.create_descriptor_pool(&sm3_ds_pool_info, None) }
+            .map_err(|e| format!("Failed to create SM3 descriptor pool: {}", e))?;
+
         Ok(Self {
             entry, instance, device, physical_device, queue, queue_family_index: selected_qf,
             descriptor_set_layout, pipeline_layout, pipeline, pipeline_cache, command_pool,
             fence, cmd_buf, desc_pool,
             sm2_descriptor_set_layout, sm2_pipeline_layout, sm2_pipeline, sm2_desc_pool,
             sm9_descriptor_set_layout, sm9_pipeline_layout, sm9_pipeline, sm9_desc_pool,
+            sm3_descriptor_set_layout, sm3_pipeline_layout, sm3_pipeline, sm3_desc_pool,
             buffer_mem: std::sync::RwLock::new(std::collections::HashMap::new()),
         })
     }
@@ -837,6 +882,107 @@ impl GpuContext {
 
         Ok((result_x, result_y, result_inf))
     }
+
+    /// GPU 批量 SM3 哈希计算（持久化 SM3 pipeline）
+    ///
+    /// 输入：count 个 512-bit 消息块（每个 16 × u32，大端序）
+    /// 输出：count 个 256-bit 哈希值（每个 8 × u32）
+    pub fn batch_sm3_hash(&self, messages: &[u32]) -> Result<Vec<u32>, String> {
+        let count = messages.len() / 16;
+        if count == 0 {
+            return Ok(vec![]);
+        }
+
+        let msg_bytes = (messages.len() * 4) as u64;
+        let hash_bytes = (count * 8 * 4) as u64; // 每个哈希 8 个 u32
+
+        // 等待上一次 GPU 操作完成
+        unsafe { self.device.wait_for_fences(&[self.fence], true, u64::MAX) }
+            .map_err(|e| format!("Failed to wait fence: {}", e))?;
+
+        // 创建 buffer
+        let msg_buf = self.create_buffer(msg_bytes, vk::BufferUsageFlags::STORAGE_BUFFER)?;
+        let hash_buf = self.create_buffer(hash_bytes, vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC)?;
+
+        // 上传数据
+        self.upload_buffer_u32(msg_buf, messages)?;
+
+        // 复用 descriptor pool
+        unsafe { self.device.reset_descriptor_pool(self.sm3_desc_pool, vk::DescriptorPoolResetFlags::empty()) }
+            .map_err(|e| format!("Failed to reset SM3 descriptor pool: {}", e))?;
+
+        let ds_alloc = vk::DescriptorSetAllocateInfo::default()
+            .descriptor_pool(self.sm3_desc_pool)
+            .set_layouts(std::slice::from_ref(&self.sm3_descriptor_set_layout));
+        let descriptor_sets = unsafe { self.device.allocate_descriptor_sets(&ds_alloc) }
+            .map_err(|e| format!("Failed to allocate SM3 descriptor sets: {}", e))?;
+
+        let msg_buf_info = vk::DescriptorBufferInfo::default().buffer(msg_buf).offset(0).range(msg_bytes);
+        let hash_buf_info = vk::DescriptorBufferInfo::default().buffer(hash_buf).offset(0).range(hash_bytes);
+
+        let writes = [
+            vk::WriteDescriptorSet::default()
+                .dst_set(descriptor_sets[0]).dst_binding(0)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .buffer_info(std::slice::from_ref(&msg_buf_info)),
+            vk::WriteDescriptorSet::default()
+                .dst_set(descriptor_sets[0]).dst_binding(1)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .buffer_info(std::slice::from_ref(&hash_buf_info)),
+        ];
+        unsafe { self.device.update_descriptor_sets(&writes, &[]); }
+
+        // 录制 command buffer
+        unsafe {
+            self.device.reset_command_buffer(self.cmd_buf, vk::CommandBufferResetFlags::RELEASE_RESOURCES)
+                .map_err(|e| format!("Failed to reset cmd buf: {}", e))?;
+            let begin_info = vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+            self.device.begin_command_buffer(self.cmd_buf, &begin_info)
+                .map_err(|e| format!("Failed to begin command buffer: {}", e))?;
+
+            self.device.cmd_bind_pipeline(self.cmd_buf, vk::PipelineBindPoint::COMPUTE, self.sm3_pipeline);
+            self.device.cmd_bind_descriptor_sets(self.cmd_buf, vk::PipelineBindPoint::COMPUTE,
+                self.sm3_pipeline_layout, 0, &descriptor_sets, &[]);
+
+            // Push constant: count
+            self.device.cmd_push_constants(self.cmd_buf, self.sm3_pipeline_layout,
+                vk::ShaderStageFlags::COMPUTE, 0, &(count as u32).to_le_bytes());
+
+            // dispatch: 每个 workgroup 处理 256 个消息
+            let workgroup_count = ((count as u32) + 255) / 256;
+            self.device.cmd_dispatch(self.cmd_buf, workgroup_count, 1, 1);
+
+            // memory barrier
+            let barrier = vk::MemoryBarrier::default()
+                .src_access_mask(vk::AccessFlags::SHADER_WRITE)
+                .dst_access_mask(vk::AccessFlags::TRANSFER_READ);
+            self.device.cmd_pipeline_barrier(self.cmd_buf,
+                vk::PipelineStageFlags::COMPUTE_SHADER, vk::PipelineStageFlags::TRANSFER,
+                vk::DependencyFlags::empty(), &[barrier], &[], &[]);
+
+            self.device.end_command_buffer(self.cmd_buf)
+                .map_err(|e| format!("Failed to end command buffer: {}", e))?;
+        }
+
+        // 提交 + fence 等待
+        unsafe {
+            self.device.reset_fences(&[self.fence]).map_err(|e| format!("Failed to reset fence: {}", e))?;
+            let submit = vk::SubmitInfo::default().command_buffers(std::slice::from_ref(&self.cmd_buf));
+            self.device.queue_submit(self.queue, &[submit], self.fence)
+                .map_err(|e| format!("Failed to submit: {}", e))?;
+            self.device.wait_for_fences(&[self.fence], true, u64::MAX)
+                .map_err(|e| format!("Failed to wait fence: {}", e))?;
+        }
+
+        // 读回结果
+        let result = self.download_buffer_u32(hash_buf, count * 8)?;
+
+        // 释放 buffer
+        self.destroy_buffer(msg_buf);
+        self.destroy_buffer(hash_buf);
+
+        Ok(result)
+    }
 }
 
 #[cfg(feature = "gpu")]
@@ -844,6 +990,10 @@ impl Drop for GpuContext {
     fn drop(&mut self) {
         unsafe {
             let _ = self.device.device_wait_idle();
+            self.device.destroy_descriptor_pool(self.sm3_desc_pool, None);
+            self.device.destroy_pipeline(self.sm3_pipeline, None);
+            self.device.destroy_pipeline_layout(self.sm3_pipeline_layout, None);
+            self.device.destroy_descriptor_set_layout(self.sm3_descriptor_set_layout, None);
             self.device.destroy_descriptor_pool(self.sm9_desc_pool, None);
             self.device.destroy_pipeline(self.sm9_pipeline, None);
             self.device.destroy_pipeline_layout(self.sm9_pipeline_layout, None);
@@ -1024,6 +1174,63 @@ fn batch_distance_cpu(query: &[f32], data: &[f32], dim: usize) -> Vec<f32> {
         distances.push(dist);
     }
     distances
+}
+
+// ========================================================================
+// SM3 GPU 批量哈希 — 密码学哈希并行计算
+// ========================================================================
+
+/// GPU 批量 SM3 哈希（静态缓存，自动回退 CPU）
+///
+/// 输入：N 个 512-bit 消息块（每个 16 × u32，大端序）
+/// 输出：N 个 256-bit 哈希值（每个 8 × u32）
+pub fn batch_sm3_hash(messages: &[u32]) -> Vec<u32> {
+    #[cfg(feature = "gpu")]
+    {
+        if let Some(ctx) = get_gpu_ctx() {
+            if let Ok(result) = ctx.batch_sm3_hash(messages) {
+                return result;
+            }
+        }
+    }
+    // CPU 回退
+    batch_sm3_hash_cpu(messages)
+}
+
+/// CPU 回退：逐个 SM3 哈希计算
+fn batch_sm3_hash_cpu(messages: &[u32]) -> Vec<u32> {
+    let count = messages.len() / 16;
+    let mut result = vec![0u32; count * 8];
+
+    for i in 0..count {
+        // 提取 512-bit 消息块（16 × u32）
+        let start = i * 16;
+        let end = start + 16;
+        let block = &messages[start..end];
+        
+        // 转换为字节（大端序）
+        let mut bytes = [0u8; 64];
+        for j in 0..16 {
+            let word = block[j].to_be_bytes();
+            bytes[j * 4..(j + 1) * 4].copy_from_slice(&word);
+        }
+        
+        // 计算 SM3 哈希
+        let hash = crate::crypto::sm3::Sm3Hash::hash(&bytes);
+        
+        // 转换为 u32 数组（大端序）
+        for j in 0..8 {
+            let offset = j * 4;
+            result[i * 8 + j] = u32::from_be_bytes([
+                hash[offset],
+                hash[offset + 1],
+                hash[offset + 2],
+                hash[offset + 3],
+            ]);
+        }
+    }
+
+    result
 }
 
 // ========================================================================

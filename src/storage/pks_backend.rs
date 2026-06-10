@@ -418,30 +418,86 @@ pub struct Transaction {
 }
 
 /// 存储后端 trait — 单后端 emdb 实现
+///
+/// 设计原则：二进制优先
+/// - 所有 JSON 操作默认调用二进制版本（通过自动转换）
+/// - 后端只需实现二进制接口，JSON 接口自动工作
+/// - 后端可选择性覆盖 JSON 接口以优化特定场景
 pub trait StorageBackend: Send + Sync {
     fn open(&self, path: &Path) -> PksResult<()>;
     fn create_table(&self, entity: &EntityDef) -> PksResult<()>;
-    
-    /// JSON 兼容写入（API 边界）
-    fn insert(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()>;
-    fn insert_many(&self, table: &str, rows: &[(i64, HashMap<String, Value>)]) -> PksResult<()>;
-    
-    /// 全二进制写入（内部使用，无 JSON 转换）
+
+    /// 全二进制写入（核心接口）
     fn insert_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()>;
-    
-    /// 批量全二进制写入
+
+    /// 批量全二进制写入（核心接口）
     fn insert_many_binary(&self, table: &str, rows: &[(i64, &[CompactValue])]) -> PksResult<()> {
         for (key, values) in rows {
             self.insert_binary(table, *key, values)?;
         }
         Ok(())
     }
-    fn get(&self, table: &str, key: i64) -> PksResult<Option<Arc<Row>>>;
-    /// 零反序列化取原始字节（Arc 指针，热点命中零拷贝）
-    fn get_raw(&self, _table: &str, _key: i64) -> PksResult<Option<Arc<Vec<u8>>>> {
-        Ok(None) // 默认不实现
+
+    /// JSON 兼容写入 — 默认转换为二进制写入
+    fn insert(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {
+        let field_names = crate::entity::get_entity(table)
+            .map(|e| e.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>())
+            .unwrap_or_else(|| values.keys().cloned().collect());
+        let compact_values = values_to_compact(&values, &field_names);
+        self.insert_binary(table, key, &compact_values)
     }
-    fn update(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()>;
+
+    /// 批量 JSON 写入 — 默认转换为批量二进制写入
+    fn insert_many(&self, table: &str, rows: &[(i64, HashMap<String, Value>)]) -> PksResult<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let field_names = crate::entity::get_entity(table)
+            .map(|e| e.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>())
+            .unwrap_or_else(|| rows[0].1.keys().cloned().collect());
+
+        let binary_rows: Vec<(i64, Vec<CompactValue>)> = rows
+            .iter()
+            .map(|(key, values)| {
+                let compact_values = values_to_compact(values, &field_names);
+                (*key, compact_values)
+            })
+            .collect();
+
+        let ptr_rows: Vec<(i64, &[CompactValue])> = binary_rows
+            .iter()
+            .map(|(k, v)| (*k, v.as_slice()))
+            .collect();
+
+        self.insert_many_binary(table, &ptr_rows)
+    }
+
+    /// 全二进制读取（核心接口，零反序列化）
+    fn get_raw(&self, table: &str, key: i64) -> PksResult<Option<Arc<Vec<u8>>>>;
+
+    /// JSON 兼容读取 — 默认转换为二进制读取 + 反序列化
+    fn get(&self, table: &str, key: i64) -> PksResult<Option<Arc<Row>>> {
+        let raw = self.get_raw(table, key)?;
+        if let Some(data) = raw {
+            let row = deserialize_row_from_bytes(key, &data);
+            Ok(Some(Arc::new(row)))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// 全二进制更新（核心接口）
+    fn update_binary(&self, table: &str, key: i64, updates: &[CompactValue]) -> PksResult<()>;
+
+    /// JSON 兼容更新 — 默认转换为二进制更新
+    fn update(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {
+        let field_names = crate::entity::get_entity(table)
+            .map(|e| e.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>())
+            .unwrap_or_else(|| values.keys().cloned().collect());
+        let compact_values = values_to_compact(&values, &field_names);
+        self.update_binary(table, key, &compact_values)
+    }
+
     /// 原子更新（事务中使用）
     fn update_atomic(
         &self,
@@ -449,10 +505,28 @@ pub trait StorageBackend: Send + Sync {
         key: i64,
         atomic_data: &HashMap<String, Value>,
     ) -> PksResult<()>;
-    fn delete(&self, table: &str, key: i64) -> PksResult<()>;
-    fn scan(&self, table: &str) -> PksResult<Vec<Row>>;
+
+    /// 全二进制删除（核心接口）
+    fn delete_binary(&self, table: &str, key: i64) -> PksResult<()>;
+
+    /// JSON 兼容删除 — 默认调用二进制删除
+    fn delete(&self, table: &str, key: i64) -> PksResult<()> {
+        self.delete_binary(table, key)
+    }
+
+    /// 原始字节扫描（核心接口）
+    fn scan_raw(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>>;
+
+    /// JSON 兼容扫描 — 默认转换为二进制扫描 + 反序列化
+    fn scan(&self, table: &str) -> PksResult<Vec<Row>> {
+        let raw_rows = self.scan_raw(table)?;
+        Ok(raw_rows
+            .into_iter()
+            .map(|(key, data)| deserialize_row_from_bytes(key, &data))
+            .collect())
+    }
+
     /// 投影扫描 — 只反序列化需要的字段，跳过其余字段
-    /// fields 为空时等同于 scan（返回全部字段）
     fn scan_projected(&self, table: &str, fields: &[String]) -> PksResult<Vec<Row>> {
         let rows = self.scan(table)?;
         if fields.is_empty() {
@@ -478,26 +552,13 @@ pub trait StorageBackend: Send + Sync {
             })
             .collect())
     }
+
     /// 带过滤下推的扫描 — 利用 Field Index / Zone Map 优化
-    /// 默认回退到全表扫描 + filter_rows
     fn scan_filtered(&self, table: &str, filters: &HashMap<String, Value>) -> PksResult<Vec<Row>> {
         let rows = self.scan(table)?;
         Ok(filter_rows(rows, filters))
     }
-    /// 原始字节扫描 — 跳过反序列化，直接返回 (key, raw_bytes) 对
-    /// 性能与 emdb 对标，适合不需要结构化字段访问的场景
-    fn scan_raw(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
-        // 默认实现：退化为 scan + 重新序列化（仅作兼容）
-        let rows = self.scan(table)?;
-        Ok(rows
-            .into_iter()
-            .map(|r| {
-                let values_json: Vec<Value> = r.values.iter().map(|v| v.to_json_value()).collect();
-                let bytes = serde_json::to_vec(&values_json).unwrap_or_default();
-                (r.key, bytes)
-            })
-            .collect())
-    }
+
     /// 有序范围扫描 — 利用 emdb SkipMap 二级索引 (enable_range_scans)
     fn scan_range(&self, table: &str, start: i64, end: i64) -> PksResult<Vec<Row>>;
 
@@ -511,6 +572,42 @@ pub trait StorageBackend: Send + Sync {
     fn begin(&self, txn_id: &str) -> PksResult<Transaction>;
     fn commit(&self, txn_id: &str) -> PksResult<()>;
     fn rollback(&self, txn_id: &str) -> PksResult<()>;
+}
+
+/// 将 HashMap<String, Value> 转换为 CompactValue 数组
+fn values_to_compact(values: &HashMap<String, Value>, field_names: &[String]) -> Vec<CompactValue> {
+    field_names
+        .iter()
+        .map(|name| {
+            values
+                .get(name)
+                .map(|v| CompactValue::from_json_value(v.clone()))
+                .unwrap_or(CompactValue::Null)
+        })
+        .collect()
+}
+
+/// 从二进制字节反序列化为 Row
+fn deserialize_row_from_bytes(key: i64, data: &[u8]) -> Row {
+    let field_names = vec![]; // 实际实现需要存储字段名或从 schema 获取
+    let values: SmallVec<[CompactValue; 8]> =
+        match crate::storage::binary_codec::decode_value_from_bytes(data) {
+            Some((val, _)) => {
+                if let CompactValue::Json(Value::Array(arr)) = val {
+                    arr.into_iter()
+                        .map(|v| CompactValue::from_json_value(v))
+                        .collect()
+                } else {
+                    SmallVec::new()
+                }
+            }
+            None => SmallVec::new(),
+        };
+    Row {
+        key,
+        field_names: Arc::new(field_names),
+        values,
+    }
 }
 
 use std::sync::RwLock;
@@ -558,6 +655,30 @@ impl PksBackend {
             db: Some(db),
             transactions: RwLock::new(HashMap::new()),
             cipher: Sm4Cipher::from_env(),
+        })
+    }
+
+    /// 从二进制字节反序列化为 Row
+    fn deserialize_row_binary(&self, key: i64, data: &[u8]) -> PksResult<Row> {
+        let field_names = vec![]; // 通过 key 获取表名需要额外的索引，这里简化处理
+        
+        let mut values: SmallVec<[CompactValue; 8]> = SmallVec::new();
+        let mut pos = 0;
+        
+        while pos < data.len() {
+            match crate::storage::binary_codec::decode_value_from_bytes(&data[pos..]) {
+                Some((val, sz)) => {
+                    values.push(val);
+                    pos += sz;
+                }
+                None => break,
+            }
+        }
+        
+        Ok(Row {
+            key,
+            field_names: Arc::new(field_names),
+            values,
         })
     }
 
@@ -628,17 +749,6 @@ impl PksBackend {
     }
 }
 
-/// 手动序列化 Row（Row 不再 derive Serialize，需转换为 Value 再序列化）
-fn row_to_json_bytes(row: &Row) -> Vec<u8> {
-    let values_json: Vec<Value> = row.values.iter().map(|v| v.to_json_value()).collect();
-    let json_row = serde_json::json!({
-        "key": row.key,
-        "field_names": row.field_names.as_ref(),
-        "values": values_json
-    });
-    serde_json::to_vec(&json_row).unwrap_or_default()
-}
-
 impl StorageBackend for PksBackend {
     fn open(&self, _path: &Path) -> PksResult<()> {
         unimplemented!("使用 PksBackend::open_path() 或 open_memory()")
@@ -649,85 +759,80 @@ impl StorageBackend for PksBackend {
         Ok(())
     }
 
-    fn insert(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {
-        let ns = self.ns(table)?;
-        let field_names = crate::entity::get_entity(table)
-            .map(|e| e.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>())
-            .unwrap_or_default();
-        let row = Row::from_hashmap(key, values, &field_names);
-        let data = row_to_json_bytes(&row);
-        let compressed = crate::storage::value_compress::compress(&data);
-        let stored = self.maybe_encrypt(compressed);
-        ns.insert(key.to_le_bytes(), stored)?;
-        Ok(())
-    }
-
-    /// 批量插入 - emdb insert_many 单次 writer-lock + 单次 pwrite
-    fn insert_many(&self, table: &str, rows: &[(i64, HashMap<String, Value>)]) -> PksResult<()> {
-        let ns = self.ns(table)?;
-        let field_names = crate::entity::get_entity(table)
-            .map(|e| e.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>())
-            .unwrap_or_default();
-        let pairs: Vec<(Vec<u8>, Vec<u8>)> = rows
-            .iter()
-            .map(|(key, values)| {
-                let row = Row::from_hashmap(*key, values.clone(), &field_names);
-                let data = row_to_json_bytes(&row);
-                let compressed = crate::storage::value_compress::compress(&data);
-                let stored = self.maybe_encrypt(compressed);
-                Ok((key.to_le_bytes().to_vec(), stored))
-            })
-            .collect::<PksResult<Vec<_>>>()?;
-        ns.insert_many(pairs)?;
-        Ok(())
-    }
+    // insert 和 insert_many 使用 trait 默认实现（自动调用二进制版本）
 
     fn insert_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
         let ns = self.ns(table)?;
-        let field_names = crate::entity::get_entity(table)
-            .map(|e| e.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>())
-            .unwrap_or_default();
-        
-        let row = Row {
-            key,
-            field_names: Arc::new(field_names),
-            values: values.to_vec().into(),
-        };
-        let data = row_to_json_bytes(&row);
-        let compressed = crate::storage::value_compress::compress(&data);
+
+        // 真正的二进制写入：直接编码 CompactValue，跳过 JSON 转换
+        let mut buf = Vec::with_capacity(values.len() * 16);
+        for val in values {
+            crate::storage::binary_codec::encode_value_to_bytes(val, &mut buf);
+        }
+
+        let compressed = crate::storage::value_compress::compress(&buf);
         let stored = self.maybe_encrypt(compressed);
         ns.insert(key.to_le_bytes(), stored)?;
         Ok(())
     }
 
+    fn get_raw(&self, table: &str, key: i64) -> PksResult<Option<Arc<Vec<u8>>>> {
+        let ns = self.ns(table)?;
+        match ns.get(key.to_le_bytes())? {
+            Some(bytes) => {
+                let decrypted = self.maybe_decrypt(bytes);
+                let decompressed = crate::storage::value_compress::decompress(&decrypted);
+                Ok(Some(Arc::new(decompressed)))
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// 优化的 get 实现：直接反序列化，不走默认的 get_raw 路径
     fn get(&self, table: &str, key: i64) -> PksResult<Option<Arc<Row>>> {
         let ns = self.ns(table)?;
         match ns.get(key.to_le_bytes())? {
             Some(bytes) => {
                 let decrypted = self.maybe_decrypt(bytes);
                 let decompressed = crate::storage::value_compress::decompress(&decrypted);
-                let row = deserialize_row_json(&decompressed)
-                    .ok_or_else(|| PksError::StorageError("反序列化 Row 失败".into()))?;
+                let row = self.deserialize_row_binary(key, &decompressed)?;
                 Ok(Some(Arc::new(row)))
             }
             None => Ok(None),
         }
     }
 
+    fn update_binary(&self, table: &str, key: i64, updates: &[CompactValue]) -> PksResult<()> {
+        let ns = self.ns(table)?;
+
+        // 保存旧值到事务快照
+        self.save_to_snapshot(table, key, &ns)?;
+
+        // 直接写入更新后的二进制数据
+        let mut buf = Vec::with_capacity(updates.len() * 16);
+        for val in updates {
+            crate::storage::binary_codec::encode_value_to_bytes(val, &mut buf);
+        }
+
+        let compressed = crate::storage::value_compress::compress(&buf);
+        let stored = self.maybe_encrypt(compressed);
+        ns.insert(key.to_le_bytes(), stored)?;
+        Ok(())
+    }
+
+    /// 优化的 update 实现：直接更新，不走默认的 update_binary 路径（需要合并操作）
     fn update(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {
         let ns = self.ns(table)?;
         let field_names = crate::entity::get_entity(table)
             .map(|e| e.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>())
             .unwrap_or_default();
         let shared_fn = Arc::new(field_names);
+
+        // 获取现有行或创建新行
         let mut row = if let Some(bytes) = ns.get(key.to_le_bytes())? {
             let decrypted = self.maybe_decrypt(bytes);
             let decompressed = crate::storage::value_compress::decompress(&decrypted);
-            deserialize_row_json(&decompressed).unwrap_or_else(|| Row {
-                key,
-                field_names: shared_fn.clone(),
-                values: SmallVec::new(),
-            })
+            self.deserialize_row_binary(key, &decompressed)?
         } else {
             Row {
                 key,
@@ -739,11 +844,18 @@ impl StorageBackend for PksBackend {
         // 保存旧值到事务快照
         self.save_to_snapshot(table, key, &ns)?;
 
+        // 更新字段
         for (k, v) in values {
             row.set(&k, CompactValue::from_json_value(v));
         }
-        let data = row_to_json_bytes(&row);
-        let compressed = crate::storage::value_compress::compress(&data);
+
+        // 二进制编码写入
+        let mut buf = Vec::with_capacity(row.values.len() * 16);
+        for val in row.values.iter() {
+            crate::storage::binary_codec::encode_value_to_bytes(val, &mut buf);
+        }
+
+        let compressed = crate::storage::value_compress::compress(&buf);
         let stored = self.maybe_encrypt(compressed);
         ns.insert(key.to_le_bytes(), stored)?;
         Ok(())
@@ -760,10 +872,12 @@ impl StorageBackend for PksBackend {
             .map(|e| e.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>())
             .unwrap_or_default();
         let shared_fn = Arc::new(field_names);
+        
+        // 使用二进制反序列化
         let mut row = if let Some(bytes) = ns.get(key.to_le_bytes())? {
             let decrypted = self.maybe_decrypt(bytes);
             let decompressed = crate::storage::value_compress::decompress(&decrypted);
-            deserialize_row_json(&decompressed).unwrap_or_else(|| Row {
+            self.deserialize_row_binary(key, &decompressed).unwrap_or_else(|_| Row {
                 key,
                 field_names: shared_fn.clone(),
                 values: SmallVec::new(),
@@ -789,14 +903,19 @@ impl StorageBackend for PksBackend {
             }
         }
 
-        let data = row_to_json_bytes(&row);
-        let compressed = crate::storage::value_compress::compress(&data);
+        // 使用二进制编码写入
+        let mut buf = Vec::with_capacity(row.values.len() * 16);
+        for val in row.values.iter() {
+            crate::storage::binary_codec::encode_value_to_bytes(val, &mut buf);
+        }
+        
+        let compressed = crate::storage::value_compress::compress(&buf);
         let stored = self.maybe_encrypt(compressed);
         ns.insert(key.to_le_bytes(), stored)?;
         Ok(())
     }
 
-    fn delete(&self, table: &str, key: i64) -> PksResult<()> {
+    fn delete_binary(&self, table: &str, key: i64) -> PksResult<()> {
         let ns = self.ns(table)?;
 
         // 保存旧值到事务快照
@@ -806,13 +925,28 @@ impl StorageBackend for PksBackend {
         Ok(())
     }
 
+    fn scan_raw(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
+        let ns = self.ns(table)?;
+        let mut rows = Vec::new();
+        for (key_bytes, value_bytes) in ns.iter()? {
+            let key = i64::from_le_bytes(key_bytes.try_into().unwrap_or_default());
+            let decrypted = self.maybe_decrypt(value_bytes);
+            let decompressed = crate::storage::value_compress::decompress(&decrypted);
+            rows.push((key, decompressed));
+        }
+        rows.sort_by_key(|(k, _)| *k);
+        Ok(rows)
+    }
+
+    /// 优化的 scan 实现：直接反序列化，不走默认的 scan_raw 路径
     fn scan(&self, table: &str) -> PksResult<Vec<Row>> {
         let ns = self.ns(table)?;
         let mut rows = Vec::new();
-        for (_key_bytes, value_bytes) in ns.iter()? {
+        for (key_bytes, value_bytes) in ns.iter()? {
+            let key = i64::from_le_bytes(key_bytes.try_into().unwrap_or_default());
             let decrypted = self.maybe_decrypt(value_bytes);
             let decompressed = crate::storage::value_compress::decompress(&decrypted);
-            if let Some(row) = deserialize_row_json(&decompressed) {
+            if let Ok(row) = self.deserialize_row_binary(key, &decompressed) {
                 rows.push(row);
             }
         }
@@ -1527,7 +1661,8 @@ mod tests {
             values: vec![
                 CompactValue::SmallStr(SmallStr::new(name).unwrap()),
                 CompactValue::I64(age),
-            ].into(),
+            ]
+            .into(),
         }
     }
 

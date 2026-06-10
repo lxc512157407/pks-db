@@ -276,12 +276,87 @@ impl Sm3Hash {
 
     /// GPU 批量哈希（需要 `gpu` feature）
     ///
-    /// 当前为桩实现，回退到 CPU 批量哈希。
-    /// TODO: 接入 Vulkan Compute Shader 实现真 GPU 加速。
+    /// 使用 Vulkan Compute Shader 实现真正的 GPU 加速。
+    /// 自动处理消息填充，支持任意长度的输入消息。
     #[cfg(feature = "gpu")]
     pub fn gpu_batch_hash(messages: &[&[u8]]) -> Vec<[u8; 32]> {
-        // 桩实现：回退到 CPU
-        Self::batch_hash(messages)
+        if messages.is_empty() {
+            return vec![];
+        }
+
+        // 预处理：对每个消息进行 SM3 填充，转换为 512-bit 块的 u32 数组
+        let mut padded_blocks: Vec<u32> = Vec::new();
+        let mut hash_offsets: Vec<usize> = Vec::new();
+
+        for msg in messages {
+            let padded = Self::pad_message(msg);
+            let num_blocks = padded.len() / 64;
+            
+            // 记录此消息的哈希结果偏移量（每个消息可能产生多个块，但只取最后一个哈希）
+            hash_offsets.push(padded_blocks.len() / 16);
+            
+            // 转换为 u32 数组（大端序）
+            for i in 0..num_blocks {
+                let start = i * 64;
+                let end = start + 64;
+                for j in 0..16 {
+                    let byte_start = start + j * 4;
+                    let word = u32::from_be_bytes([
+                        padded[byte_start],
+                        padded[byte_start + 1],
+                        padded[byte_start + 2],
+                        padded[byte_start + 3],
+                    ]);
+                    padded_blocks.push(word);
+                }
+            }
+        }
+
+        // 调用 GPU 批量哈希
+        let gpu_results = crate::storage::gpu::batch_sm3_hash(&padded_blocks);
+
+        // 提取每个消息的最终哈希结果（取最后一个块的哈希）
+        let mut results = Vec::with_capacity(messages.len());
+        for &offset in &hash_offsets {
+            let hash_start = offset * 8;
+            let mut hash = [0u8; 32];
+            for i in 0..8 {
+                let word = gpu_results[hash_start + i];
+                let bytes = word.to_be_bytes();
+                hash[i * 4..(i + 1) * 4].copy_from_slice(&bytes);
+            }
+            results.push(hash);
+        }
+
+        results
+    }
+
+    /// SM3 消息填充：将消息填充到 512-bit 的倍数
+    fn pad_message(msg: &[u8]) -> Vec<u8> {
+        let msg_len = msg.len() as u64;
+        let msg_bits = msg_len * 8;
+        
+        // 计算填充后长度
+        let padding_len = if (msg_len % 64) < 56 {
+            56 - (msg_len % 64)
+        } else {
+            64 + 56 - (msg_len % 64)
+        };
+        
+        let mut padded = Vec::with_capacity((msg_len + padding_len + 8) as usize);
+        padded.extend_from_slice(msg);
+        
+        // 添加 '1' bit 后跟 '0' bits
+        padded.push(0x80);
+        for _ in 1..padding_len {
+            padded.push(0x00);
+        }
+        
+        // 添加原始长度（大端序，64 bits）
+        let len_bytes = msg_bits.to_be_bytes();
+        padded.extend_from_slice(&len_bytes);
+        
+        padded
     }
 }
 

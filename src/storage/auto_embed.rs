@@ -9,13 +9,15 @@
 /// 三种 Provider：
 ///   1. PassthroughProvider — 默认，直接透传用户提供的向量（零开销）
 ///   2. DummyProvider — 简单哈希嵌入，纯 Rust，用于测试和演示
-///   3. RemoteProvider — 调用远程 API（OpenAI/Cohere 等），需要网络
+///   3. RemoteProvider — 调用远程 API（OpenAI/Cohere 等），需要 `remote-embed` feature
 ///
 /// 写入路径集成：
 ///   HybridSearcher::insert() → 检测 text 字段 → provider.embed(text) → 自动生成向量
 
 use std::collections::HashMap;
 use std::sync::Mutex;
+#[cfg(feature = "remote-embed")]
+use std::time::Duration;
 
 // ========================================================================
 // EmbeddingProvider trait — 统一嵌入接口
@@ -163,14 +165,16 @@ pub struct RemoteProviderConfig {
 /// 远程 API 嵌入 Provider
 ///
 /// 调用 OpenAI / Cohere / 自建 embedding API。
-/// 使用简单的 HTTP POST 请求。
+/// 使用 HTTP POST 请求，支持 OpenAI 兼容格式。
 ///
-/// 注意：需要启用 feature "remote-embed" 或添加 reqwest 依赖。
-/// 当前为 stub 实现，返回 Dummy 向量（避免引入 HTTP 依赖）。
+/// 需要启用 feature "remote-embed"（引入 reqwest 依赖）。
+/// 未启用时回退到 DummyProvider 实现。
 pub struct RemoteProvider {
     config: RemoteProviderConfig,
     /// 缓存：text hash → vector（避免重复调用 API）
     cache: Mutex<HashMap<u64, Vec<f32>>>,
+    #[cfg(feature = "remote-embed")]
+    client: reqwest::blocking::Client,
 }
 
 impl RemoteProvider {
@@ -178,11 +182,66 @@ impl RemoteProvider {
         RemoteProvider {
             config,
             cache: Mutex::new(HashMap::new()),
+            #[cfg(feature = "remote-embed")]
+            client: reqwest::blocking::Client::builder()
+                .timeout(Duration::from_millis(config.timeout_ms))
+                .build()
+                .unwrap_or_default(),
         }
     }
 
     fn text_hash(text: &str) -> u64 {
         DummyProvider::fnv1a_hash(text.as_bytes())
+    }
+
+    /// 实际 HTTP 调用远程嵌入 API（需要 remote-embed feature）
+    #[cfg(feature = "remote-embed")]
+    fn call_remote_api(&self, text: &str) -> Result<Vec<f32>, String> {
+        use serde_json::json;
+
+        let body = json!({
+            "input": text,
+            "model": self.config.model,
+            "encoding_format": "float"
+        });
+
+        let resp = self.client
+            .post(&self.config.endpoint)
+            .header("Authorization", format!("Bearer {}", self.config.api_key))
+            .header("Content-Type", "application/json")
+            .json(&body)
+            .send()
+            .map_err(|e| format!("HTTP request failed: {}", e))?;
+
+        if !resp.status().is_success() {
+            return Err(format!("API returned status: {}", resp.status()));
+        }
+
+        let resp_json: serde_json::Value = resp.json()
+            .map_err(|e| format!("Failed to parse response: {}", e))?;
+
+        // 解析 OpenAI 兼容格式: {"data": [{"embedding": [...]}]}
+        let embedding = resp_json
+            .get("data")
+            .and_then(|d| d.get(0))
+            .and_then(|d| d.get("embedding"))
+            .and_then(|e| e.as_array())
+            .ok_or_else(|| "Invalid response format".to_string())?;
+
+        let vec: Vec<f32> = embedding
+            .iter()
+            .map(|v| v.as_f64().unwrap_or(0.0) as f32)
+            .collect();
+
+        if vec.len() != self.config.dimension {
+            return Err(format!(
+                "Dimension mismatch: expected {}, got {}",
+                self.config.dimension,
+                vec.len()
+            ));
+        }
+
+        Ok(vec)
     }
 }
 
@@ -195,17 +254,21 @@ impl EmbeddingProvider for RemoteProvider {
             return cached.clone();
         }
 
-        // TODO: 实际 HTTP 调用
-        // 当前使用 Dummy 实现（避免引入 reqwest 依赖）
-        // 生产环境替换为：
-        //   let client = reqwest::blocking::Client::new();
-        //   let resp = client.post(&self.config.endpoint)
-        //       .header("Authorization", format!("Bearer {}", self.config.api_key))
-        //       .json(&json!({"input": text, "model": self.config.model}))
-        //       .timeout(Duration::from_millis(self.config.timeout_ms))
-        //       .send()?;
-        //   let data: Vec<f32> = resp.json()["data"][0]["embedding"].as_vec()...
+        // 实际 HTTP 调用（需要 remote-embed feature）
+        #[cfg(feature = "remote-embed")]
+        {
+            match self.call_remote_api(text) {
+                Ok(vec) => {
+                    self.cache.lock().unwrap().insert(hash, vec.clone());
+                    return vec;
+                }
+                Err(e) => {
+                    tracing::warn!("Remote embedding failed: {}, falling back to dummy", e);
+                }
+            }
+        }
 
+        // 回退到 Dummy 实现
         let dummy = DummyProvider::new(self.config.dimension);
         let vec = dummy.embed(text);
 
@@ -220,7 +283,10 @@ impl EmbeddingProvider for RemoteProvider {
     }
 
     fn name(&self) -> &str {
-        "remote-api"
+        #[cfg(feature = "remote-embed")]
+        { "remote-api" }
+        #[cfg(not(feature = "remote-embed"))]
+        { "remote-api-fallback" }
     }
 }
 
