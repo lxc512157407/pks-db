@@ -1,8 +1,8 @@
 /// Value compression for PKS-DB.
 ///
 /// AI Agent JSON documents have highly repetitive field names and structures.
-/// Snappy compression typically achieves 50-70% size reduction on JSON data
-/// with negligible CPU overhead (decompress: ~1.5 GB/s).
+/// LZ4 compression typically achieves 40-60% size reduction on JSON data
+/// with extreme decompression speed (~5 GB/s with SIMD).
 ///
 /// Wire format:
 ///   [COMPRESS_MAGIC: u8 = 0xFF][compressed_data]
@@ -13,7 +13,7 @@
 ///   - Only compress if compression ratio > MIN_RATIO (otherwise it's not worth it)
 ///   - Embedded profile: more aggressive compression (save SD card writes)
 use crate::storage::storage_strategy::global_config;
-use snap::raw::{Decoder, Encoder};
+use lz4_flex::{compress_prepend_size, decompress_size_prepended};
 
 /// Magic byte indicating compressed value.
 pub const COMPRESS_MAGIC: u8 = 0xFF;
@@ -37,7 +37,7 @@ pub fn compress(value: &[u8]) -> Vec<u8> {
         return value.to_vec();
     }
 
-    let compressed = Encoder::new().compress_vec(value).unwrap_or_default();
+    let compressed = compress_prepend_size(value);
     if compressed.is_empty() {
         return value.to_vec();
     }
@@ -62,13 +62,9 @@ pub fn decompress(data: &[u8]) -> Vec<u8> {
 
     if data[0] == COMPRESS_MAGIC {
         let compressed = &data[1..];
-        let decompressed = Decoder::new()
-            .decompress_vec(compressed)
-            .unwrap_or_default();
-        if decompressed.is_empty() {
-            data.to_vec() // Decompression failed — return raw
-        } else {
-            decompressed
+        match decompress_size_prepended(compressed) {
+            Ok(decompressed) => decompressed,
+            Err(_) => data.to_vec(), // Decompression failed — return raw
         }
     } else {
         data.to_vec()

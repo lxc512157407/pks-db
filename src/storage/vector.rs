@@ -22,20 +22,117 @@ pub enum DistanceMetric {
     L2,
 }
 
-/// 计算两个向量之间的距离
+/// 计算两个向量之间的距离（SIMD 优化）
 pub fn distance(a: &[f32], b: &[f32], metric: DistanceMetric) -> f32 {
     match metric {
-        DistanceMetric::Cosine => {
-            let dot: f32 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
-            let norm_a: f32 = a.iter().map(|x| x * x).sum::<f32>().sqrt();
-            let norm_b: f32 = b.iter().map(|x| x * x).sum::<f32>().sqrt();
-            if norm_a == 0.0 || norm_b == 0.0 { return 1.0; }
-            1.0 - dot / (norm_a * norm_b)
-        }
-        DistanceMetric::L2 => {
-            a.iter().zip(b.iter()).map(|(x, y)| (x - y) * (x - y)).sum::<f32>().sqrt()
+        DistanceMetric::Cosine => distance_cosine_simd(a, b),
+        DistanceMetric::L2 => distance_l2_simd(a, b),
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn distance_l2_simd_avx2(a: &[f32], b: &[f32]) -> f32 {
+    use std::arch::x86_64::*;
+    
+    let n = a.len();
+    let mut sum = _mm256_setzero_ps();
+    let mut i = 0;
+    
+    while i + 8 <= n {
+        let va = _mm256_loadu_ps(a.as_ptr().add(i));
+        let vb = _mm256_loadu_ps(b.as_ptr().add(i));
+        let diff = _mm256_sub_ps(va, vb);
+        let sq = _mm256_mul_ps(diff, diff);
+        sum = _mm256_add_ps(sum, sq);
+        i += 8;
+    }
+    
+    let mut result: [f32; 8] = [0.0; 8];
+    _mm256_storeu_ps(result.as_mut_ptr(), sum);
+    let mut final_sum = result.iter().sum::<f32>();
+    
+    while i < n {
+        let diff = a[i] - b[i];
+        final_sum += diff * diff;
+        i += 1;
+    }
+    
+    final_sum.sqrt()
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn distance_cosine_simd_avx2(a: &[f32], b: &[f32]) -> f32 {
+    use std::arch::x86_64::*;
+    
+    let n = a.len();
+    let mut dot = _mm256_setzero_ps();
+    let mut norm_a = _mm256_setzero_ps();
+    let mut norm_b = _mm256_setzero_ps();
+    let mut i = 0;
+    
+    while i + 8 <= n {
+        let va = _mm256_loadu_ps(a.as_ptr().add(i));
+        let vb = _mm256_loadu_ps(b.as_ptr().add(i));
+        dot = _mm256_add_ps(dot, _mm256_mul_ps(va, vb));
+        norm_a = _mm256_add_ps(norm_a, _mm256_mul_ps(va, va));
+        norm_b = _mm256_add_ps(norm_b, _mm256_mul_ps(vb, vb));
+        i += 8;
+    }
+    
+    let mut dot_result: [f32; 8] = [0.0; 8];
+    let mut norm_a_result: [f32; 8] = [0.0; 8];
+    let mut norm_b_result: [f32; 8] = [0.0; 8];
+    _mm256_storeu_ps(dot_result.as_mut_ptr(), dot);
+    _mm256_storeu_ps(norm_a_result.as_mut_ptr(), norm_a);
+    _mm256_storeu_ps(norm_b_result.as_mut_ptr(), norm_b);
+    
+    let mut final_dot = dot_result.iter().sum::<f32>();
+    let mut final_norm_a = norm_a_result.iter().sum::<f32>().sqrt();
+    let mut final_norm_b = norm_b_result.iter().sum::<f32>().sqrt();
+    
+    while i < n {
+        final_dot += a[i] * b[i];
+        final_norm_a += a[i] * a[i];
+        final_norm_b += b[i] * b[i];
+        i += 1;
+    }
+    
+    final_norm_a = final_norm_a.sqrt();
+    final_norm_b = final_norm_b.sqrt();
+    
+    if final_norm_a == 0.0 || final_norm_b == 0.0 {
+        1.0
+    } else {
+        1.0 - final_dot / (final_norm_a * final_norm_b)
+    }
+}
+
+fn distance_l2_simd(a: &[f32], b: &[f32]) -> f32 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+            unsafe { return distance_l2_simd_avx2(a, b); }
         }
     }
+    
+    a.iter().zip(b.iter()).map(|(x, y)| (x - y) * (x - y)).sum::<f32>().sqrt()
+}
+
+fn distance_cosine_simd(a: &[f32], b: &[f32]) -> f32 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+            unsafe { return distance_cosine_simd_avx2(a, b); }
+        }
+    }
+    
+    let dot: f32 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
+    let norm_a: f32 = a.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let norm_b: f32 = b.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if norm_a == 0.0 || norm_b == 0.0 { return 1.0; }
+    1.0 - dot / (norm_a * norm_b)
 }
 
 /// 归一化向量到单位长度

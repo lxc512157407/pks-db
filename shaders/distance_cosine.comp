@@ -1,0 +1,52 @@
+#version 450
+
+layout(local_size_x = 256) in;
+
+layout(set = 0, binding = 0) buffer Query {
+    float query[];
+};
+
+layout(set = 0, binding = 1) buffer Data {
+    float data[];
+};
+
+layout(set = 0, binding = 2) buffer Distances {
+    float distances[];
+};
+
+layout(push_constant) uniform PushConstants {
+    uint dim;
+    uint count;
+} pc;
+
+void main() {
+    uint gid = gl_GlobalInvocationID.x;
+    if (gid >= pc.count) {
+        return;
+    }
+
+    uint offset = gid * pc.dim;
+    float dot = 0.0;
+    float norm_q = 0.0;
+    float norm_d = 0.0;
+
+    for (uint i = 0; i < pc.dim; i++) {
+        float q = query[i];
+        float d = data[offset + i];
+        dot += q * d;
+        norm_q += q * q;
+        norm_d += d * d;
+    }
+
+    norm_q = sqrt(norm_q);
+    norm_d = sqrt(norm_d);
+
+    float cos_sim;
+    if (norm_q == 0.0 || norm_d == 0.0) {
+        cos_sim = 0.0;
+    } else {
+        cos_sim = dot / (norm_q * norm_d);
+    }
+
+    distances[gid] = 1.0 - cos_sim;
+}

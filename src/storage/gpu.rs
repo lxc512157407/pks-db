@@ -7,7 +7,6 @@
 ///
 /// 技术选型：ash (Khronos 官方 Rust Vulkan 绑定) + Vulkan Compute Shader
 /// 信创合规：纯 Rust，无 CUDA 依赖，支持国产 GPU（摩尔线程、景嘉微）
-
 use std::sync::OnceLock;
 
 #[cfg(feature = "gpu")]
@@ -28,13 +27,17 @@ use ash::vk::Handle;
 // ========================================================================
 
 /// GPU 向量距离计算阈值（候选向量数）
-pub static GPU_DISTANCE_THRESHOLD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1000);
+pub static GPU_DISTANCE_THRESHOLD: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(1000);
 /// GPU BM25 批量评分阈值（posting 数）
-pub static GPU_BM25_THRESHOLD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(5000);
+pub static GPU_BM25_THRESHOLD: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(5000);
 /// GPU 全表扫描阈值（行数）
-pub static GPU_SCAN_THRESHOLD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(5000);
+pub static GPU_SCAN_THRESHOLD: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(5000);
 /// GPU 批量插入阈值（行数）
-pub static GPU_INSERT_THRESHOLD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(10000);
+pub static GPU_INSERT_THRESHOLD: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(10000);
 
 /// 自定义 GPU 阈值（运行时可调）
 pub fn set_gpu_thresholds(
@@ -92,15 +95,21 @@ fn detect_vulkan_device() -> bool {
     let physical_devices = match unsafe { instance.enumerate_physical_devices() } {
         Ok(d) => d,
         Err(_) => {
-            unsafe { instance.destroy_instance(None); }
+            unsafe {
+                instance.destroy_instance(None);
+            }
             return false;
         }
     };
     let has_compute = physical_devices.iter().any(|&pd| {
         let props = unsafe { instance.get_physical_device_queue_family_properties(pd) };
-        props.iter().any(|q| q.queue_flags.contains(vk::QueueFlags::COMPUTE))
+        props
+            .iter()
+            .any(|q| q.queue_flags.contains(vk::QueueFlags::COMPUTE))
     });
-    unsafe { instance.destroy_instance(None); }
+    unsafe {
+        instance.destroy_instance(None);
+    }
     has_compute
 }
 
@@ -143,6 +152,16 @@ pub struct GpuContext {
     sm3_pipeline_layout: ash::vk::PipelineLayout,
     sm3_pipeline: ash::vk::Pipeline,
     sm3_desc_pool: ash::vk::DescriptorPool,
+    // 余弦距离 pipeline（与 L2 相同的 3 binding 接口）
+    cos_descriptor_set_layout: ash::vk::DescriptorSetLayout,
+    cos_pipeline_layout: ash::vk::PipelineLayout,
+    cos_pipeline: ash::vk::Pipeline,
+    cos_desc_pool: ash::vk::DescriptorPool,
+    // TOP-K pipeline（4 个 binding：values, indices, topk_indices, topk_values）
+    topk_descriptor_set_layout: ash::vk::DescriptorSetLayout,
+    topk_pipeline_layout: ash::vk::PipelineLayout,
+    topk_pipeline: ash::vk::Pipeline,
+    topk_desc_pool: ash::vk::DescriptorPool,
     // buffer → memory 映射（RwLock 保证线程安全）
     buffer_mem: std::sync::RwLock<std::collections::HashMap<u64, ash::vk::DeviceMemory>>,
 }
@@ -151,7 +170,8 @@ pub struct GpuContext {
 impl GpuContext {
     /// 初始化 GPU 设备
     pub fn new() -> Result<Self, String> {
-        let entry = unsafe { ash::Entry::load() }.map_err(|e| format!("Failed to load Vulkan: {}", e))?;
+        let entry =
+            unsafe { ash::Entry::load() }.map_err(|e| format!("Failed to load Vulkan: {}", e))?;
 
         let app_info = vk::ApplicationInfo::default()
             .application_name(c"pks-db")
@@ -180,7 +200,9 @@ impl GpuContext {
                     break;
                 }
             }
-            if selected_pd.is_some() { break; }
+            if selected_pd.is_some() {
+                break;
+            }
         }
 
         let physical_device = selected_pd.ok_or("No compute-capable device")?;
@@ -190,8 +212,8 @@ impl GpuContext {
         let queue_info = vk::DeviceQueueCreateInfo::default()
             .queue_family_index(selected_qf)
             .queue_priorities(&queue_priorities);
-        let device_create_info = vk::DeviceCreateInfo::default()
-            .queue_create_infos(std::slice::from_ref(&queue_info));
+        let device_create_info =
+            vk::DeviceCreateInfo::default().queue_create_infos(std::slice::from_ref(&queue_info));
         let device = unsafe { instance.create_device(physical_device, &device_create_info, None) }
             .map_err(|e| format!("Failed to create device: {}", e))?;
 
@@ -216,8 +238,9 @@ impl GpuContext {
                 .stage_flags(vk::ShaderStageFlags::COMPUTE),
         ];
         let ds_layout_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
-        let descriptor_set_layout = unsafe { device.create_descriptor_set_layout(&ds_layout_info, None) }
-            .map_err(|e| format!("Failed to create descriptor set layout: {}", e))?;
+        let descriptor_set_layout =
+            unsafe { device.create_descriptor_set_layout(&ds_layout_info, None) }
+                .map_err(|e| format!("Failed to create descriptor set layout: {}", e))?;
 
         // 创建 pipeline layout
         let push_constant_range = vk::PushConstantRange::default()
@@ -236,8 +259,7 @@ impl GpuContext {
             .chunks_exact(4)
             .map(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]]))
             .collect();
-        let shader_module_info = vk::ShaderModuleCreateInfo::default()
-            .code(&spirv_words);
+        let shader_module_info = vk::ShaderModuleCreateInfo::default().code(&spirv_words);
         let shader_module = unsafe { device.create_shader_module(&shader_module_info, None) }
             .map_err(|e| format!("Failed to create shader module: {}", e))?;
 
@@ -247,19 +269,23 @@ impl GpuContext {
             .module(shader_module)
             .name(entry_name);
 
-        let pipeline_cache = unsafe { device.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default(), None) }
-            .map_err(|e| format!("Failed to create pipeline cache: {}", e))?;
+        let pipeline_cache =
+            unsafe { device.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default(), None) }
+                .map_err(|e| format!("Failed to create pipeline cache: {}", e))?;
 
         let pipeline_info = vk::ComputePipelineCreateInfo::default()
             .stage(stage_info)
             .layout(pipeline_layout);
 
-        let pipelines = unsafe { device.create_compute_pipelines(pipeline_cache, &[pipeline_info], None) }
-            .map_err(|(_, e)| format!("Failed to create pipeline: {}", e))?;
+        let pipelines =
+            unsafe { device.create_compute_pipelines(pipeline_cache, &[pipeline_info], None) }
+                .map_err(|(_, e)| format!("Failed to create pipeline: {}", e))?;
 
         let pipeline = pipelines[0];
 
-        unsafe { device.destroy_shader_module(shader_module, None); }
+        unsafe {
+            device.destroy_shader_module(shader_module, None);
+        }
 
         // 创建 command pool
         let pool_info = vk::CommandPoolCreateInfo::default()
@@ -269,8 +295,7 @@ impl GpuContext {
             .map_err(|e| format!("Failed to create command pool: {}", e))?;
 
         // 预分配持久化 fence（已 signaled 状态，首次 wait 直接返回）
-        let fence_info = vk::FenceCreateInfo::default()
-            .flags(vk::FenceCreateFlags::SIGNALED);
+        let fence_info = vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED);
         let fence = unsafe { device.create_fence(&fence_info, None) }
             .map_err(|e| format!("Failed to create fence: {}", e))?;
 
@@ -296,16 +321,42 @@ impl GpuContext {
         // SM2 标量乘法 pipeline（6 个 binding：scalars, point_x, point_y, result_x, result_y, result_inf）
         // ============================================================
         let sm2_bindings = [
-            vk::DescriptorSetLayoutBinding::default().binding(0).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).descriptor_count(1).stage_flags(vk::ShaderStageFlags::COMPUTE),
-            vk::DescriptorSetLayoutBinding::default().binding(1).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).descriptor_count(1).stage_flags(vk::ShaderStageFlags::COMPUTE),
-            vk::DescriptorSetLayoutBinding::default().binding(2).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).descriptor_count(1).stage_flags(vk::ShaderStageFlags::COMPUTE),
-            vk::DescriptorSetLayoutBinding::default().binding(3).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).descriptor_count(1).stage_flags(vk::ShaderStageFlags::COMPUTE),
-            vk::DescriptorSetLayoutBinding::default().binding(4).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).descriptor_count(1).stage_flags(vk::ShaderStageFlags::COMPUTE),
-            vk::DescriptorSetLayoutBinding::default().binding(5).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).descriptor_count(1).stage_flags(vk::ShaderStageFlags::COMPUTE),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(0)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::COMPUTE),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(1)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::COMPUTE),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(2)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::COMPUTE),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(3)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::COMPUTE),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(4)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::COMPUTE),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(5)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::COMPUTE),
         ];
-        let sm2_ds_layout_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&sm2_bindings);
-        let sm2_descriptor_set_layout = unsafe { device.create_descriptor_set_layout(&sm2_ds_layout_info, None) }
-            .map_err(|e| format!("Failed to create SM2 descriptor set layout: {}", e))?;
+        let sm2_ds_layout_info =
+            vk::DescriptorSetLayoutCreateInfo::default().bindings(&sm2_bindings);
+        let sm2_descriptor_set_layout =
+            unsafe { device.create_descriptor_set_layout(&sm2_ds_layout_info, None) }
+                .map_err(|e| format!("Failed to create SM2 descriptor set layout: {}", e))?;
 
         let sm2_push_range = vk::PushConstantRange::default()
             .stage_flags(vk::ShaderStageFlags::COMPUTE)
@@ -318,7 +369,10 @@ impl GpuContext {
             .map_err(|e| format!("Failed to create SM2 pipeline layout: {}", e))?;
 
         let sm2_spirv_bytes = include_bytes!(concat!(env!("OUT_DIR"), "/sm2_scalar_mul.spv"));
-        let sm2_spirv_words: Vec<u32> = sm2_spirv_bytes.chunks_exact(4).map(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]])).collect();
+        let sm2_spirv_words: Vec<u32> = sm2_spirv_bytes
+            .chunks_exact(4)
+            .map(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]]))
+            .collect();
         let sm2_module_info = vk::ShaderModuleCreateInfo::default().code(&sm2_spirv_words);
         let sm2_shader_module = unsafe { device.create_shader_module(&sm2_module_info, None) }
             .map_err(|e| format!("Failed to create SM2 shader module: {}", e))?;
@@ -330,13 +384,20 @@ impl GpuContext {
         let sm2_pipeline_info = vk::ComputePipelineCreateInfo::default()
             .stage(sm2_stage)
             .layout(sm2_pipeline_layout);
-        let sm2_pipelines = unsafe { device.create_compute_pipelines(pipeline_cache, &[sm2_pipeline_info], None) }
-            .map_err(|(_, e)| format!("Failed to create SM2 pipeline: {}", e))?;
+        let sm2_pipelines =
+            unsafe { device.create_compute_pipelines(pipeline_cache, &[sm2_pipeline_info], None) }
+                .map_err(|(_, e)| format!("Failed to create SM2 pipeline: {}", e))?;
         let sm2_pipeline = sm2_pipelines[0];
-        unsafe { device.destroy_shader_module(sm2_shader_module, None); }
+        unsafe {
+            device.destroy_shader_module(sm2_shader_module, None);
+        }
 
-        let sm2_pool_sizes = [vk::DescriptorPoolSize::default().descriptor_count(6).ty(vk::DescriptorType::STORAGE_BUFFER)];
-        let sm2_ds_pool_info = vk::DescriptorPoolCreateInfo::default().pool_sizes(&sm2_pool_sizes).max_sets(1);
+        let sm2_pool_sizes = [vk::DescriptorPoolSize::default()
+            .descriptor_count(6)
+            .ty(vk::DescriptorType::STORAGE_BUFFER)];
+        let sm2_ds_pool_info = vk::DescriptorPoolCreateInfo::default()
+            .pool_sizes(&sm2_pool_sizes)
+            .max_sets(1);
         let sm2_desc_pool = unsafe { device.create_descriptor_pool(&sm2_ds_pool_info, None) }
             .map_err(|e| format!("Failed to create SM2 descriptor pool: {}", e))?;
 
@@ -344,19 +405,47 @@ impl GpuContext {
         // SM9 标量乘法 pipeline（与 SM2 相同的 6 binding 接口，加载 sm9_scalar_mul.spv）
         // ============================================================
         let sm9_bindings = [
-            vk::DescriptorSetLayoutBinding::default().binding(0).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).descriptor_count(1).stage_flags(vk::ShaderStageFlags::COMPUTE),
-            vk::DescriptorSetLayoutBinding::default().binding(1).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).descriptor_count(1).stage_flags(vk::ShaderStageFlags::COMPUTE),
-            vk::DescriptorSetLayoutBinding::default().binding(2).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).descriptor_count(1).stage_flags(vk::ShaderStageFlags::COMPUTE),
-            vk::DescriptorSetLayoutBinding::default().binding(3).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).descriptor_count(1).stage_flags(vk::ShaderStageFlags::COMPUTE),
-            vk::DescriptorSetLayoutBinding::default().binding(4).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).descriptor_count(1).stage_flags(vk::ShaderStageFlags::COMPUTE),
-            vk::DescriptorSetLayoutBinding::default().binding(5).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).descriptor_count(1).stage_flags(vk::ShaderStageFlags::COMPUTE),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(0)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::COMPUTE),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(1)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::COMPUTE),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(2)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::COMPUTE),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(3)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::COMPUTE),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(4)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::COMPUTE),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(5)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::COMPUTE),
         ];
-        let sm9_ds_layout_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&sm9_bindings);
-        let sm9_descriptor_set_layout = unsafe { device.create_descriptor_set_layout(&sm9_ds_layout_info, None) }
-            .map_err(|e| format!("Failed to create SM9 descriptor set layout: {}", e))?;
+        let sm9_ds_layout_info =
+            vk::DescriptorSetLayoutCreateInfo::default().bindings(&sm9_bindings);
+        let sm9_descriptor_set_layout =
+            unsafe { device.create_descriptor_set_layout(&sm9_ds_layout_info, None) }
+                .map_err(|e| format!("Failed to create SM9 descriptor set layout: {}", e))?;
 
         let sm9_push_range = vk::PushConstantRange::default()
-            .stage_flags(vk::ShaderStageFlags::COMPUTE).offset(0).size(4);
+            .stage_flags(vk::ShaderStageFlags::COMPUTE)
+            .offset(0)
+            .size(4);
         let sm9_pl_info = vk::PipelineLayoutCreateInfo::default()
             .set_layouts(std::slice::from_ref(&sm9_descriptor_set_layout))
             .push_constant_ranges(std::slice::from_ref(&sm9_push_range));
@@ -364,22 +453,35 @@ impl GpuContext {
             .map_err(|e| format!("Failed to create SM9 pipeline layout: {}", e))?;
 
         let sm9_spirv_bytes = include_bytes!(concat!(env!("OUT_DIR"), "/sm9_scalar_mul.spv"));
-        let sm9_spirv_words: Vec<u32> = sm9_spirv_bytes.chunks_exact(4).map(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]])).collect();
+        let sm9_spirv_words: Vec<u32> = sm9_spirv_bytes
+            .chunks_exact(4)
+            .map(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]]))
+            .collect();
         let sm9_module_info = vk::ShaderModuleCreateInfo::default().code(&sm9_spirv_words);
         let sm9_shader_module = unsafe { device.create_shader_module(&sm9_module_info, None) }
             .map_err(|e| format!("Failed to create SM9 shader module: {}", e))?;
 
         let sm9_stage = vk::PipelineShaderStageCreateInfo::default()
-            .stage(vk::ShaderStageFlags::COMPUTE).module(sm9_shader_module).name(entry_name);
+            .stage(vk::ShaderStageFlags::COMPUTE)
+            .module(sm9_shader_module)
+            .name(entry_name);
         let sm9_pipeline_info = vk::ComputePipelineCreateInfo::default()
-            .stage(sm9_stage).layout(sm9_pipeline_layout);
-        let sm9_pipelines = unsafe { device.create_compute_pipelines(pipeline_cache, &[sm9_pipeline_info], None) }
-            .map_err(|(_, e)| format!("Failed to create SM9 pipeline: {}", e))?;
+            .stage(sm9_stage)
+            .layout(sm9_pipeline_layout);
+        let sm9_pipelines =
+            unsafe { device.create_compute_pipelines(pipeline_cache, &[sm9_pipeline_info], None) }
+                .map_err(|(_, e)| format!("Failed to create SM9 pipeline: {}", e))?;
         let sm9_pipeline = sm9_pipelines[0];
-        unsafe { device.destroy_shader_module(sm9_shader_module, None); }
+        unsafe {
+            device.destroy_shader_module(sm9_shader_module, None);
+        }
 
-        let sm9_pool_sizes = [vk::DescriptorPoolSize::default().descriptor_count(6).ty(vk::DescriptorType::STORAGE_BUFFER)];
-        let sm9_ds_pool_info = vk::DescriptorPoolCreateInfo::default().pool_sizes(&sm9_pool_sizes).max_sets(1);
+        let sm9_pool_sizes = [vk::DescriptorPoolSize::default()
+            .descriptor_count(6)
+            .ty(vk::DescriptorType::STORAGE_BUFFER)];
+        let sm9_ds_pool_info = vk::DescriptorPoolCreateInfo::default()
+            .pool_sizes(&sm9_pool_sizes)
+            .max_sets(1);
         let sm9_desc_pool = unsafe { device.create_descriptor_pool(&sm9_ds_pool_info, None) }
             .map_err(|e| format!("Failed to create SM9 descriptor pool: {}", e))?;
 
@@ -387,15 +489,27 @@ impl GpuContext {
         // SM3 哈希 pipeline（2 个 binding：messages, hashes）
         // ============================================================
         let sm3_bindings = [
-            vk::DescriptorSetLayoutBinding::default().binding(0).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).descriptor_count(1).stage_flags(vk::ShaderStageFlags::COMPUTE),
-            vk::DescriptorSetLayoutBinding::default().binding(1).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).descriptor_count(1).stage_flags(vk::ShaderStageFlags::COMPUTE),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(0)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::COMPUTE),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(1)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::COMPUTE),
         ];
-        let sm3_ds_layout_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&sm3_bindings);
-        let sm3_descriptor_set_layout = unsafe { device.create_descriptor_set_layout(&sm3_ds_layout_info, None) }
-            .map_err(|e| format!("Failed to create SM3 descriptor set layout: {}", e))?;
+        let sm3_ds_layout_info =
+            vk::DescriptorSetLayoutCreateInfo::default().bindings(&sm3_bindings);
+        let sm3_descriptor_set_layout =
+            unsafe { device.create_descriptor_set_layout(&sm3_ds_layout_info, None) }
+                .map_err(|e| format!("Failed to create SM3 descriptor set layout: {}", e))?;
 
         let sm3_push_range = vk::PushConstantRange::default()
-            .stage_flags(vk::ShaderStageFlags::COMPUTE).offset(0).size(4); // count: u32
+            .stage_flags(vk::ShaderStageFlags::COMPUTE)
+            .offset(0)
+            .size(4); // count: u32
         let sm3_pl_info = vk::PipelineLayoutCreateInfo::default()
             .set_layouts(std::slice::from_ref(&sm3_descriptor_set_layout))
             .push_constant_ranges(std::slice::from_ref(&sm3_push_range));
@@ -403,40 +517,231 @@ impl GpuContext {
             .map_err(|e| format!("Failed to create SM3 pipeline layout: {}", e))?;
 
         let sm3_spirv_bytes = include_bytes!(concat!(env!("OUT_DIR"), "/sm3_hash.spv"));
-        let sm3_spirv_words: Vec<u32> = sm3_spirv_bytes.chunks_exact(4).map(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]])).collect();
+        let sm3_spirv_words: Vec<u32> = sm3_spirv_bytes
+            .chunks_exact(4)
+            .map(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]]))
+            .collect();
         let sm3_module_info = vk::ShaderModuleCreateInfo::default().code(&sm3_spirv_words);
         let sm3_shader_module = unsafe { device.create_shader_module(&sm3_module_info, None) }
             .map_err(|e| format!("Failed to create SM3 shader module: {}", e))?;
 
         let sm3_stage = vk::PipelineShaderStageCreateInfo::default()
-            .stage(vk::ShaderStageFlags::COMPUTE).module(sm3_shader_module).name(entry_name);
+            .stage(vk::ShaderStageFlags::COMPUTE)
+            .module(sm3_shader_module)
+            .name(entry_name);
         let sm3_pipeline_info = vk::ComputePipelineCreateInfo::default()
-            .stage(sm3_stage).layout(sm3_pipeline_layout);
-        let sm3_pipelines = unsafe { device.create_compute_pipelines(pipeline_cache, &[sm3_pipeline_info], None) }
-            .map_err(|(_, e)| format!("Failed to create SM3 pipeline: {}", e))?;
+            .stage(sm3_stage)
+            .layout(sm3_pipeline_layout);
+        let sm3_pipelines =
+            unsafe { device.create_compute_pipelines(pipeline_cache, &[sm3_pipeline_info], None) }
+                .map_err(|(_, e)| format!("Failed to create SM3 pipeline: {}", e))?;
         let sm3_pipeline = sm3_pipelines[0];
-        unsafe { device.destroy_shader_module(sm3_shader_module, None); }
+        unsafe {
+            device.destroy_shader_module(sm3_shader_module, None);
+        }
 
-        let sm3_pool_sizes = [vk::DescriptorPoolSize::default().descriptor_count(2).ty(vk::DescriptorType::STORAGE_BUFFER)];
-        let sm3_ds_pool_info = vk::DescriptorPoolCreateInfo::default().pool_sizes(&sm3_pool_sizes).max_sets(1);
+        let sm3_pool_sizes = [vk::DescriptorPoolSize::default()
+            .descriptor_count(2)
+            .ty(vk::DescriptorType::STORAGE_BUFFER)];
+        let sm3_ds_pool_info = vk::DescriptorPoolCreateInfo::default()
+            .pool_sizes(&sm3_pool_sizes)
+            .max_sets(1);
         let sm3_desc_pool = unsafe { device.create_descriptor_pool(&sm3_ds_pool_info, None) }
             .map_err(|e| format!("Failed to create SM3 descriptor pool: {}", e))?;
 
+        // ============================================================
+        // 余弦距离 pipeline（与 L2 相同的 3 binding 接口）
+        // ============================================================
+        let cos_bindings = [
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(0)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::COMPUTE),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(1)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::COMPUTE),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(2)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::COMPUTE),
+        ];
+        let cos_ds_layout_info =
+            vk::DescriptorSetLayoutCreateInfo::default().bindings(&cos_bindings);
+        let cos_descriptor_set_layout =
+            unsafe { device.create_descriptor_set_layout(&cos_ds_layout_info, None) }
+                .map_err(|e| format!("Failed to create cosine descriptor set layout: {}", e))?;
+
+        let cos_push_range = vk::PushConstantRange::default()
+            .stage_flags(vk::ShaderStageFlags::COMPUTE)
+            .offset(0)
+            .size(8); // dim: u32 + count: u32
+        let cos_pl_info = vk::PipelineLayoutCreateInfo::default()
+            .set_layouts(std::slice::from_ref(&cos_descriptor_set_layout))
+            .push_constant_ranges(std::slice::from_ref(&cos_push_range));
+        let cos_pipeline_layout = unsafe { device.create_pipeline_layout(&cos_pl_info, None) }
+            .map_err(|e| format!("Failed to create cosine pipeline layout: {}", e))?;
+
+        let cos_spirv_bytes = include_bytes!(concat!(env!("OUT_DIR"), "/distance_cosine.spv"));
+        let cos_spirv_words: Vec<u32> = cos_spirv_bytes
+            .chunks_exact(4)
+            .map(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]]))
+            .collect();
+        let cos_module_info = vk::ShaderModuleCreateInfo::default().code(&cos_spirv_words);
+        let cos_shader_module = unsafe { device.create_shader_module(&cos_module_info, None) }
+            .map_err(|e| format!("Failed to create cosine shader module: {}", e))?;
+
+        let cos_stage = vk::PipelineShaderStageCreateInfo::default()
+            .stage(vk::ShaderStageFlags::COMPUTE)
+            .module(cos_shader_module)
+            .name(entry_name);
+        let cos_pipeline_info = vk::ComputePipelineCreateInfo::default()
+            .stage(cos_stage)
+            .layout(cos_pipeline_layout);
+        let cos_pipelines =
+            unsafe { device.create_compute_pipelines(pipeline_cache, &[cos_pipeline_info], None) }
+                .map_err(|(_, e)| format!("Failed to create cosine pipeline: {}", e))?;
+        let cos_pipeline = cos_pipelines[0];
+        unsafe {
+            device.destroy_shader_module(cos_shader_module, None);
+        }
+
+        let cos_pool_sizes = [vk::DescriptorPoolSize::default()
+            .descriptor_count(3)
+            .ty(vk::DescriptorType::STORAGE_BUFFER)];
+        let cos_ds_pool_info = vk::DescriptorPoolCreateInfo::default()
+            .pool_sizes(&cos_pool_sizes)
+            .max_sets(1);
+        let cos_desc_pool = unsafe { device.create_descriptor_pool(&cos_ds_pool_info, None) }
+            .map_err(|e| format!("Failed to create cosine descriptor pool: {}", e))?;
+
+        // ============================================================
+        // TOP-K pipeline（4 个 binding：values, indices, topk_indices, topk_values）
+        // ============================================================
+        let topk_bindings = [
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(0)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::COMPUTE),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(1)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::COMPUTE),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(2)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::COMPUTE),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(3)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::COMPUTE),
+        ];
+        let topk_ds_layout_info =
+            vk::DescriptorSetLayoutCreateInfo::default().bindings(&topk_bindings);
+        let topk_descriptor_set_layout =
+            unsafe { device.create_descriptor_set_layout(&topk_ds_layout_info, None) }
+                .map_err(|e| format!("Failed to create TOP-K descriptor set layout: {}", e))?;
+
+        let topk_push_range = vk::PushConstantRange::default()
+            .stage_flags(vk::ShaderStageFlags::COMPUTE)
+            .offset(0)
+            .size(8); // n: u32 + k: u32
+        let topk_pl_info = vk::PipelineLayoutCreateInfo::default()
+            .set_layouts(std::slice::from_ref(&topk_descriptor_set_layout))
+            .push_constant_ranges(std::slice::from_ref(&topk_push_range));
+        let topk_pipeline_layout = unsafe { device.create_pipeline_layout(&topk_pl_info, None) }
+            .map_err(|e| format!("Failed to create TOP-K pipeline layout: {}", e))?;
+
+        let topk_spirv_bytes = include_bytes!(concat!(env!("OUT_DIR"), "/topk.spv"));
+        let topk_spirv_words: Vec<u32> = topk_spirv_bytes
+            .chunks_exact(4)
+            .map(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]]))
+            .collect();
+        let topk_module_info = vk::ShaderModuleCreateInfo::default().code(&topk_spirv_words);
+        let topk_shader_module = unsafe { device.create_shader_module(&topk_module_info, None) }
+            .map_err(|e| format!("Failed to create TOP-K shader module: {}", e))?;
+
+        let topk_stage = vk::PipelineShaderStageCreateInfo::default()
+            .stage(vk::ShaderStageFlags::COMPUTE)
+            .module(topk_shader_module)
+            .name(entry_name);
+        let topk_pipeline_info = vk::ComputePipelineCreateInfo::default()
+            .stage(topk_stage)
+            .layout(topk_pipeline_layout);
+        let topk_pipelines =
+            unsafe { device.create_compute_pipelines(pipeline_cache, &[topk_pipeline_info], None) }
+                .map_err(|(_, e)| format!("Failed to create TOP-K pipeline: {}", e))?;
+        let topk_pipeline = topk_pipelines[0];
+        unsafe {
+            device.destroy_shader_module(topk_shader_module, None);
+        }
+
+        let topk_pool_sizes = [vk::DescriptorPoolSize::default()
+            .descriptor_count(4)
+            .ty(vk::DescriptorType::STORAGE_BUFFER)];
+        let topk_ds_pool_info = vk::DescriptorPoolCreateInfo::default()
+            .pool_sizes(&topk_pool_sizes)
+            .max_sets(1);
+        let topk_desc_pool = unsafe { device.create_descriptor_pool(&topk_ds_pool_info, None) }
+            .map_err(|e| format!("Failed to create TOP-K descriptor pool: {}", e))?;
+
         Ok(Self {
-            entry, instance, device, physical_device, queue, queue_family_index: selected_qf,
-            descriptor_set_layout, pipeline_layout, pipeline, pipeline_cache, command_pool,
-            fence, cmd_buf, desc_pool,
-            sm2_descriptor_set_layout, sm2_pipeline_layout, sm2_pipeline, sm2_desc_pool,
-            sm9_descriptor_set_layout, sm9_pipeline_layout, sm9_pipeline, sm9_desc_pool,
-            sm3_descriptor_set_layout, sm3_pipeline_layout, sm3_pipeline, sm3_desc_pool,
+            entry,
+            instance,
+            device,
+            physical_device,
+            queue,
+            queue_family_index: selected_qf,
+            descriptor_set_layout,
+            pipeline_layout,
+            pipeline,
+            pipeline_cache,
+            command_pool,
+            fence,
+            cmd_buf,
+            desc_pool,
+            sm2_descriptor_set_layout,
+            sm2_pipeline_layout,
+            sm2_pipeline,
+            sm2_desc_pool,
+            sm9_descriptor_set_layout,
+            sm9_pipeline_layout,
+            sm9_pipeline,
+            sm9_desc_pool,
+            sm3_descriptor_set_layout,
+            sm3_pipeline_layout,
+            sm3_pipeline,
+            sm3_desc_pool,
+            cos_descriptor_set_layout,
+            cos_pipeline_layout,
+            cos_pipeline,
+            cos_desc_pool,
+            topk_descriptor_set_layout,
+            topk_pipeline_layout,
+            topk_pipeline,
+            topk_desc_pool,
             buffer_mem: std::sync::RwLock::new(std::collections::HashMap::new()),
         })
     }
 
     /// GPU 批量 L2 距离计算（持久化资源复用，无重复创建开销）
-    pub fn batch_distance_l2(&self, query: &[f32], data: &[f32], dim: usize) -> Result<Vec<f32>, String> {
+    pub fn batch_distance_l2(
+        &self,
+        query: &[f32],
+        data: &[f32],
+        dim: usize,
+    ) -> Result<Vec<f32>, String> {
         let count = data.len() / dim;
-        if count == 0 { return Ok(vec![]); }
+        if count == 0 {
+            return Ok(vec![]);
+        }
 
         let query_bytes = (query.len() * 4) as u64;
         let data_bytes = (data.len() * 4) as u64;
@@ -449,15 +754,21 @@ impl GpuContext {
         // 创建 buffer（Vulkan 要求每次重新创建，因为大小可能变化）
         let query_buf = self.create_buffer(query_bytes, vk::BufferUsageFlags::STORAGE_BUFFER)?;
         let data_buf = self.create_buffer(data_bytes, vk::BufferUsageFlags::STORAGE_BUFFER)?;
-        let dist_buf = self.create_buffer(dist_bytes, vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC)?;
+        let dist_buf = self.create_buffer(
+            dist_bytes,
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC,
+        )?;
 
         // 上传数据
         self.upload_buffer(query_buf, query)?;
         self.upload_buffer(data_buf, data)?;
 
         // 复用 descriptor pool（reset 清空所有 set）
-        unsafe { self.device.reset_descriptor_pool(self.desc_pool, vk::DescriptorPoolResetFlags::empty()) }
-            .map_err(|e| format!("Failed to reset descriptor pool: {}", e))?;
+        unsafe {
+            self.device
+                .reset_descriptor_pool(self.desc_pool, vk::DescriptorPoolResetFlags::empty())
+        }
+        .map_err(|e| format!("Failed to reset descriptor pool: {}", e))?;
 
         let ds_alloc_info = vk::DescriptorSetAllocateInfo::default()
             .descriptor_pool(self.desc_pool)
@@ -465,72 +776,112 @@ impl GpuContext {
         let descriptor_sets = unsafe { self.device.allocate_descriptor_sets(&ds_alloc_info) }
             .map_err(|e| format!("Failed to allocate descriptor sets: {}", e))?;
 
-        let query_buf_info = vk::DescriptorBufferInfo::default().buffer(query_buf).offset(0).range(query_bytes);
-        let data_buf_info = vk::DescriptorBufferInfo::default().buffer(data_buf).offset(0).range(data_bytes);
-        let dist_buf_info = vk::DescriptorBufferInfo::default().buffer(dist_buf).offset(0).range(dist_bytes);
+        let query_buf_info = vk::DescriptorBufferInfo::default()
+            .buffer(query_buf)
+            .offset(0)
+            .range(query_bytes);
+        let data_buf_info = vk::DescriptorBufferInfo::default()
+            .buffer(data_buf)
+            .offset(0)
+            .range(data_bytes);
+        let dist_buf_info = vk::DescriptorBufferInfo::default()
+            .buffer(dist_buf)
+            .offset(0)
+            .range(dist_bytes);
 
         let writes = [
             vk::WriteDescriptorSet::default()
-                .dst_set(descriptor_sets[0]).dst_binding(0)
+                .dst_set(descriptor_sets[0])
+                .dst_binding(0)
                 .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
                 .buffer_info(std::slice::from_ref(&query_buf_info)),
             vk::WriteDescriptorSet::default()
-                .dst_set(descriptor_sets[0]).dst_binding(1)
+                .dst_set(descriptor_sets[0])
+                .dst_binding(1)
                 .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
                 .buffer_info(std::slice::from_ref(&data_buf_info)),
             vk::WriteDescriptorSet::default()
-                .dst_set(descriptor_sets[0]).dst_binding(2)
+                .dst_set(descriptor_sets[0])
+                .dst_binding(2)
                 .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
                 .buffer_info(std::slice::from_ref(&dist_buf_info)),
         ];
-        unsafe { self.device.update_descriptor_sets(&writes, &[]); }
+        unsafe {
+            self.device.update_descriptor_sets(&writes, &[]);
+        }
 
         // 复用 command buffer（reset 后重新录制）
         unsafe {
-            self.device.reset_command_buffer(self.cmd_buf, vk::CommandBufferResetFlags::RELEASE_RESOURCES)
+            self.device
+                .reset_command_buffer(self.cmd_buf, vk::CommandBufferResetFlags::RELEASE_RESOURCES)
                 .map_err(|e| format!("Failed to reset cmd buf: {}", e))?;
 
             let begin_info = vk::CommandBufferBeginInfo::default()
                 .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
-            self.device.begin_command_buffer(self.cmd_buf, &begin_info)
+            self.device
+                .begin_command_buffer(self.cmd_buf, &begin_info)
                 .map_err(|e| format!("Failed to begin command buffer: {}", e))?;
 
-            self.device.cmd_bind_pipeline(self.cmd_buf, vk::PipelineBindPoint::COMPUTE, self.pipeline);
-            self.device.cmd_bind_descriptor_sets(self.cmd_buf, vk::PipelineBindPoint::COMPUTE,
-                self.pipeline_layout, 0, &descriptor_sets, &[]);
+            self.device.cmd_bind_pipeline(
+                self.cmd_buf,
+                vk::PipelineBindPoint::COMPUTE,
+                self.pipeline,
+            );
+            self.device.cmd_bind_descriptor_sets(
+                self.cmd_buf,
+                vk::PipelineBindPoint::COMPUTE,
+                self.pipeline_layout,
+                0,
+                &descriptor_sets,
+                &[],
+            );
 
             // Push constants: dim + count
             let push_data = [(dim as u32).to_le_bytes(), (count as u32).to_le_bytes()].concat();
-            self.device.cmd_push_constants(self.cmd_buf, self.pipeline_layout,
-                vk::ShaderStageFlags::COMPUTE, 0, &push_data);
+            self.device.cmd_push_constants(
+                self.cmd_buf,
+                self.pipeline_layout,
+                vk::ShaderStageFlags::COMPUTE,
+                0,
+                &push_data,
+            );
 
             // dispatch: 每个 workgroup 处理 256 个向量
             let workgroup_count = ((count as u32) + 255) / 256;
-            self.device.cmd_dispatch(self.cmd_buf, workgroup_count, 1, 1);
+            self.device
+                .cmd_dispatch(self.cmd_buf, workgroup_count, 1, 1);
 
             // barrier: 等待 compute 完成
             let barrier = vk::MemoryBarrier::default()
                 .src_access_mask(vk::AccessFlags::SHADER_WRITE)
                 .dst_access_mask(vk::AccessFlags::TRANSFER_READ);
-            self.device.cmd_pipeline_barrier(self.cmd_buf,
+            self.device.cmd_pipeline_barrier(
+                self.cmd_buf,
                 vk::PipelineStageFlags::COMPUTE_SHADER,
                 vk::PipelineStageFlags::TRANSFER,
                 vk::DependencyFlags::empty(),
-                &[barrier], &[], &[]);
+                &[barrier],
+                &[],
+                &[],
+            );
 
-            self.device.end_command_buffer(self.cmd_buf)
+            self.device
+                .end_command_buffer(self.cmd_buf)
                 .map_err(|e| format!("Failed to end command buffer: {}", e))?;
         }
 
         // 提交并用 fence 异步等待（比 device_wait_idle 更高效）
         unsafe {
-            self.device.reset_fences(&[self.fence])
+            self.device
+                .reset_fences(&[self.fence])
                 .map_err(|e| format!("Failed to reset fence: {}", e))?;
-            let submit_info = vk::SubmitInfo::default()
-                .command_buffers(std::slice::from_ref(&self.cmd_buf));
-            self.device.queue_submit(self.queue, &[submit_info], self.fence)
+            let submit_info =
+                vk::SubmitInfo::default().command_buffers(std::slice::from_ref(&self.cmd_buf));
+            self.device
+                .queue_submit(self.queue, &[submit_info], self.fence)
                 .map_err(|e| format!("Failed to submit: {}", e))?;
-            self.device.wait_for_fences(&[self.fence], true, u64::MAX)
+            self.device
+                .wait_for_fences(&[self.fence], true, u64::MAX)
                 .map_err(|e| format!("Failed to wait fence: {}", e))?;
         }
 
@@ -545,6 +896,356 @@ impl GpuContext {
         Ok(result)
     }
 
+    /// GPU 批量余弦距离计算（与 L2 相同接口，返回 1 - cosine_similarity）
+    pub fn batch_distance_cosine(
+        &self,
+        query: &[f32],
+        data: &[f32],
+        dim: usize,
+    ) -> Result<Vec<f32>, String> {
+        let count = data.len() / dim;
+        if count == 0 {
+            return Ok(vec![]);
+        }
+
+        let query_bytes = (query.len() * 4) as u64;
+        let data_bytes = (data.len() * 4) as u64;
+        let dist_bytes = (count * 4) as u64;
+
+        unsafe {
+            self.device
+                .wait_for_fences(&[self.fence], true, u64::MAX)
+                .map_err(|e| format!("Failed to wait fence: {}", e))?;
+        }
+
+        let query_buf = self.create_buffer(query_bytes, vk::BufferUsageFlags::STORAGE_BUFFER)?;
+        let data_buf = self.create_buffer(data_bytes, vk::BufferUsageFlags::STORAGE_BUFFER)?;
+        let dist_buf = self.create_buffer(
+            dist_bytes,
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC,
+        )?;
+
+        self.upload_buffer(query_buf, query)?;
+        self.upload_buffer(data_buf, data)?;
+
+        unsafe {
+            self.device
+                .reset_descriptor_pool(self.cos_desc_pool, vk::DescriptorPoolResetFlags::empty())
+                .map_err(|e| format!("Failed to reset descriptor pool: {}", e))?;
+        }
+
+        let ds_alloc_info = vk::DescriptorSetAllocateInfo::default()
+            .descriptor_pool(self.cos_desc_pool)
+            .set_layouts(std::slice::from_ref(&self.cos_descriptor_set_layout));
+        let descriptor_sets = unsafe {
+            self.device
+                .allocate_descriptor_sets(&ds_alloc_info)
+                .map_err(|e| format!("Failed to allocate descriptor sets: {}", e))?
+        };
+
+        let query_buf_info = vk::DescriptorBufferInfo::default()
+            .buffer(query_buf)
+            .offset(0)
+            .range(query_bytes);
+        let data_buf_info = vk::DescriptorBufferInfo::default()
+            .buffer(data_buf)
+            .offset(0)
+            .range(data_bytes);
+        let dist_buf_info = vk::DescriptorBufferInfo::default()
+            .buffer(dist_buf)
+            .offset(0)
+            .range(dist_bytes);
+
+        let writes = [
+            vk::WriteDescriptorSet::default()
+                .dst_set(descriptor_sets[0])
+                .dst_binding(0)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .buffer_info(std::slice::from_ref(&query_buf_info)),
+            vk::WriteDescriptorSet::default()
+                .dst_set(descriptor_sets[0])
+                .dst_binding(1)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .buffer_info(std::slice::from_ref(&data_buf_info)),
+            vk::WriteDescriptorSet::default()
+                .dst_set(descriptor_sets[0])
+                .dst_binding(2)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .buffer_info(std::slice::from_ref(&dist_buf_info)),
+        ];
+        unsafe {
+            self.device.update_descriptor_sets(&writes, &[]);
+        }
+
+        unsafe {
+            self.device
+                .reset_command_buffer(self.cmd_buf, vk::CommandBufferResetFlags::RELEASE_RESOURCES)
+                .map_err(|e| format!("Failed to reset cmd buf: {}", e))?;
+
+            let begin_info = vk::CommandBufferBeginInfo::default()
+                .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+            self.device
+                .begin_command_buffer(self.cmd_buf, &begin_info)
+                .map_err(|e| format!("Failed to begin command buffer: {}", e))?;
+
+            self.device.cmd_bind_pipeline(
+                self.cmd_buf,
+                vk::PipelineBindPoint::COMPUTE,
+                self.cos_pipeline,
+            );
+            self.device.cmd_bind_descriptor_sets(
+                self.cmd_buf,
+                vk::PipelineBindPoint::COMPUTE,
+                self.cos_pipeline_layout,
+                0,
+                &descriptor_sets,
+                &[],
+            );
+
+            let push_data = [(dim as u32).to_le_bytes(), (count as u32).to_le_bytes()].concat();
+            self.device.cmd_push_constants(
+                self.cmd_buf,
+                self.cos_pipeline_layout,
+                vk::ShaderStageFlags::COMPUTE,
+                0,
+                &push_data,
+            );
+
+            let workgroup_count = ((count as u32) + 255) / 256;
+            self.device
+                .cmd_dispatch(self.cmd_buf, workgroup_count, 1, 1);
+
+            let barrier = vk::MemoryBarrier::default()
+                .src_access_mask(vk::AccessFlags::SHADER_WRITE)
+                .dst_access_mask(vk::AccessFlags::TRANSFER_READ);
+            self.device.cmd_pipeline_barrier(
+                self.cmd_buf,
+                vk::PipelineStageFlags::COMPUTE_SHADER,
+                vk::PipelineStageFlags::TRANSFER,
+                vk::DependencyFlags::empty(),
+                &[barrier],
+                &[],
+                &[],
+            );
+
+            self.device
+                .end_command_buffer(self.cmd_buf)
+                .map_err(|e| format!("Failed to end command buffer: {}", e))?;
+        }
+
+        unsafe {
+            self.device
+                .reset_fences(&[self.fence])
+                .map_err(|e| format!("Failed to reset fence: {}", e))?;
+            let submit_info =
+                vk::SubmitInfo::default().command_buffers(std::slice::from_ref(&self.cmd_buf));
+            self.device
+                .queue_submit(self.queue, &[submit_info], self.fence)
+                .map_err(|e| format!("Failed to submit: {}", e))?;
+            self.device
+                .wait_for_fences(&[self.fence], true, u64::MAX)
+                .map_err(|e| format!("Failed to wait fence: {}", e))?;
+        }
+
+        let result = self.download_buffer(dist_buf, count)?;
+
+        self.destroy_buffer(query_buf);
+        self.destroy_buffer(data_buf);
+        self.destroy_buffer(dist_buf);
+
+        Ok(result)
+    }
+
+    /// GPU TOP-K 选择（返回最小的 k 个元素的索引和值）
+    pub fn topk(&self, values: &[f32], k: usize) -> Result<(Vec<usize>, Vec<f32>), String> {
+        let n = values.len();
+        if n == 0 || k == 0 {
+            return Ok((vec![], vec![]));
+        }
+
+        let k_clamped = k.min(n);
+        let values_bytes = (n * 4) as u64;
+        let indices_bytes = (n * 8) as u64;
+        let topk_indices_bytes = ((n / 256 + 1) * k_clamped * 4) as u64;
+        let topk_values_bytes = ((n / 256 + 1) * k_clamped * 4) as u64;
+
+        unsafe {
+            self.device
+                .wait_for_fences(&[self.fence], true, u64::MAX)
+                .map_err(|e| format!("Failed to wait fence: {}", e))?;
+        }
+
+        let values_buf = self.create_buffer(values_bytes, vk::BufferUsageFlags::STORAGE_BUFFER)?;
+        let indices_buf =
+            self.create_buffer(indices_bytes, vk::BufferUsageFlags::STORAGE_BUFFER)?;
+        let topk_indices_buf = self.create_buffer(
+            topk_indices_bytes,
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC,
+        )?;
+        let topk_values_buf = self.create_buffer(
+            topk_values_bytes,
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC,
+        )?;
+
+        self.upload_buffer(values_buf, values)?;
+
+        let indices_data: Vec<u32> = (0..n as u32).collect();
+        let indices_f32: Vec<f32> = indices_data.iter().map(|&x| x as f32).collect();
+        self.upload_buffer(indices_buf, &indices_f32)?;
+
+        unsafe {
+            self.device
+                .reset_descriptor_pool(self.topk_desc_pool, vk::DescriptorPoolResetFlags::empty())
+                .map_err(|e| format!("Failed to reset descriptor pool: {}", e))?;
+        }
+
+        let ds_alloc_info = vk::DescriptorSetAllocateInfo::default()
+            .descriptor_pool(self.topk_desc_pool)
+            .set_layouts(std::slice::from_ref(&self.topk_descriptor_set_layout));
+        let descriptor_sets = unsafe {
+            self.device
+                .allocate_descriptor_sets(&ds_alloc_info)
+                .map_err(|e| format!("Failed to allocate descriptor sets: {}", e))?
+        };
+
+        let values_buf_info = vk::DescriptorBufferInfo::default()
+            .buffer(values_buf)
+            .offset(0)
+            .range(values_bytes);
+        let indices_buf_info = vk::DescriptorBufferInfo::default()
+            .buffer(indices_buf)
+            .offset(0)
+            .range(indices_bytes);
+        let topk_indices_buf_info = vk::DescriptorBufferInfo::default()
+            .buffer(topk_indices_buf)
+            .offset(0)
+            .range(topk_indices_bytes);
+        let topk_values_buf_info = vk::DescriptorBufferInfo::default()
+            .buffer(topk_values_buf)
+            .offset(0)
+            .range(topk_values_bytes);
+
+        let writes = [
+            vk::WriteDescriptorSet::default()
+                .dst_set(descriptor_sets[0])
+                .dst_binding(0)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .buffer_info(std::slice::from_ref(&values_buf_info)),
+            vk::WriteDescriptorSet::default()
+                .dst_set(descriptor_sets[0])
+                .dst_binding(1)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .buffer_info(std::slice::from_ref(&indices_buf_info)),
+            vk::WriteDescriptorSet::default()
+                .dst_set(descriptor_sets[0])
+                .dst_binding(2)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .buffer_info(std::slice::from_ref(&topk_indices_buf_info)),
+            vk::WriteDescriptorSet::default()
+                .dst_set(descriptor_sets[0])
+                .dst_binding(3)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .buffer_info(std::slice::from_ref(&topk_values_buf_info)),
+        ];
+        unsafe {
+            self.device.update_descriptor_sets(&writes, &[]);
+        }
+
+        unsafe {
+            self.device
+                .reset_command_buffer(self.cmd_buf, vk::CommandBufferResetFlags::RELEASE_RESOURCES)
+                .map_err(|e| format!("Failed to reset cmd buf: {}", e))?;
+
+            let begin_info = vk::CommandBufferBeginInfo::default()
+                .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+            self.device
+                .begin_command_buffer(self.cmd_buf, &begin_info)
+                .map_err(|e| format!("Failed to begin command buffer: {}", e))?;
+
+            self.device.cmd_bind_pipeline(
+                self.cmd_buf,
+                vk::PipelineBindPoint::COMPUTE,
+                self.topk_pipeline,
+            );
+            self.device.cmd_bind_descriptor_sets(
+                self.cmd_buf,
+                vk::PipelineBindPoint::COMPUTE,
+                self.topk_pipeline_layout,
+                0,
+                &descriptor_sets,
+                &[],
+            );
+
+            let push_data = [(n as u32).to_le_bytes(), (k_clamped as u32).to_le_bytes()].concat();
+            self.device.cmd_push_constants(
+                self.cmd_buf,
+                self.topk_pipeline_layout,
+                vk::ShaderStageFlags::COMPUTE,
+                0,
+                &push_data,
+            );
+
+            let workgroup_count = ((n as u32) + 255) / 256;
+            self.device
+                .cmd_dispatch(self.cmd_buf, workgroup_count, 1, 1);
+
+            let barrier = vk::MemoryBarrier::default()
+                .src_access_mask(vk::AccessFlags::SHADER_WRITE)
+                .dst_access_mask(vk::AccessFlags::TRANSFER_READ);
+            self.device.cmd_pipeline_barrier(
+                self.cmd_buf,
+                vk::PipelineStageFlags::COMPUTE_SHADER,
+                vk::PipelineStageFlags::TRANSFER,
+                vk::DependencyFlags::empty(),
+                &[barrier],
+                &[],
+                &[],
+            );
+
+            self.device
+                .end_command_buffer(self.cmd_buf)
+                .map_err(|e| format!("Failed to end command buffer: {}", e))?;
+        }
+
+        unsafe {
+            self.device
+                .reset_fences(&[self.fence])
+                .map_err(|e| format!("Failed to reset fence: {}", e))?;
+            let submit_info =
+                vk::SubmitInfo::default().command_buffers(std::slice::from_ref(&self.cmd_buf));
+            self.device
+                .queue_submit(self.queue, &[submit_info], self.fence)
+                .map_err(|e| format!("Failed to submit: {}", e))?;
+            self.device
+                .wait_for_fences(&[self.fence], true, u64::MAX)
+                .map_err(|e| format!("Failed to wait fence: {}", e))?;
+        }
+
+        let topk_indices_raw =
+            self.download_buffer_u32(topk_indices_buf, (n / 256 + 1) * k_clamped)?;
+        let topk_values_raw = self.download_buffer(topk_values_buf, (n / 256 + 1) * k_clamped)?;
+
+        self.destroy_buffer(values_buf);
+        self.destroy_buffer(indices_buf);
+        self.destroy_buffer(topk_indices_buf);
+        self.destroy_buffer(topk_values_buf);
+
+        let mut combined: Vec<(f32, usize)> = topk_indices_raw
+            .into_iter()
+            .zip(topk_values_raw.into_iter())
+            .filter(|(idx, _)| *idx != u32::MAX)
+            .map(|(idx, val)| (val, idx as usize))
+            .collect();
+
+        combined.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        combined.truncate(k_clamped);
+
+        let indices: Vec<usize> = combined.iter().map(|(_, idx)| *idx).collect();
+        let values: Vec<f32> = combined.iter().map(|(val, _)| *val).collect();
+
+        Ok((indices, values))
+    }
+
     fn create_buffer(&self, size: u64, usage: vk::BufferUsageFlags) -> Result<vk::Buffer, String> {
         let buf_info = vk::BufferCreateInfo::default()
             .size(size)
@@ -556,48 +1257,64 @@ impl GpuContext {
 
     fn upload_buffer(&self, buf: vk::Buffer, data: &[f32]) -> Result<(), String> {
         let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
-        let mem_type = self.find_memory_type(
-            mem_reqs.memory_type_bits,
-            vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
-        ).ok_or("No suitable memory type")?;
+        let mem_type = self
+            .find_memory_type(
+                mem_reqs.memory_type_bits,
+                vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+            )
+            .ok_or("No suitable memory type")?;
         let alloc_info = vk::MemoryAllocateInfo::default()
             .allocation_size(mem_reqs.size)
             .memory_type_index(mem_type);
         let memory = unsafe { self.device.allocate_memory(&alloc_info, None) }
             .map_err(|e| format!("Failed to allocate memory: {}", e))?;
         unsafe {
-            self.device.bind_buffer_memory(buf, memory, 0)
+            self.device
+                .bind_buffer_memory(buf, memory, 0)
                 .map_err(|e| format!("Failed to bind memory: {}", e))?;
-            let ptr = self.device.map_memory(memory, 0, mem_reqs.size, vk::MemoryMapFlags::empty())
+            let ptr = self
+                .device
+                .map_memory(memory, 0, mem_reqs.size, vk::MemoryMapFlags::empty())
                 .map_err(|e| format!("Failed to map memory: {}", e))?;
             std::ptr::copy_nonoverlapping(data.as_ptr(), ptr as *mut f32, data.len());
             self.device.unmap_memory(memory);
         }
         // 跟踪 buffer → memory 映射
-        self.buffer_mem.write().unwrap().insert(buf.as_raw(), memory);
+        self.buffer_mem
+            .write()
+            .unwrap()
+            .insert(buf.as_raw(), memory);
         Ok(())
     }
 
     fn download_buffer(&self, buf: vk::Buffer, count: usize) -> Result<Vec<f32>, String> {
         let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
-        let mem_type = self.find_memory_type(
-            mem_reqs.memory_type_bits,
-            vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
-        ).ok_or("No suitable memory type")?;
+        let mem_type = self
+            .find_memory_type(
+                mem_reqs.memory_type_bits,
+                vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+            )
+            .ok_or("No suitable memory type")?;
         let alloc_info = vk::MemoryAllocateInfo::default()
             .allocation_size(mem_reqs.size)
             .memory_type_index(mem_type);
         let memory = unsafe { self.device.allocate_memory(&alloc_info, None) }
             .map_err(|e| format!("Failed to allocate memory: {}", e))?;
         unsafe {
-            self.device.bind_buffer_memory(buf, memory, 0)
+            self.device
+                .bind_buffer_memory(buf, memory, 0)
                 .map_err(|e| format!("Failed to bind memory: {}", e))?;
-            let ptr = self.device.map_memory(memory, 0, mem_reqs.size, vk::MemoryMapFlags::empty())
+            let ptr = self
+                .device
+                .map_memory(memory, 0, mem_reqs.size, vk::MemoryMapFlags::empty())
                 .map_err(|e| format!("Failed to map memory: {}", e))?;
             let result = std::slice::from_raw_parts(ptr as *const f32, count).to_vec();
             self.device.unmap_memory(memory);
             // 跟踪映射，destroy_buffer 时统一释放
-            self.buffer_mem.write().unwrap().insert(buf.as_raw(), memory);
+            self.buffer_mem
+                .write()
+                .unwrap()
+                .insert(buf.as_raw(), memory);
             Ok(result)
         }
     }
@@ -614,10 +1331,16 @@ impl GpuContext {
     }
 
     fn find_memory_type(&self, type_bits: u32, properties: vk::MemoryPropertyFlags) -> Option<u32> {
-        let mem_props = unsafe { self.instance.get_physical_device_memory_properties(self.physical_device) };
+        let mem_props = unsafe {
+            self.instance
+                .get_physical_device_memory_properties(self.physical_device)
+        };
         for i in 0..mem_props.memory_type_count {
             if (type_bits & (1 << i)) != 0
-                && mem_props.memory_types[i as usize].property_flags.contains(properties) {
+                && mem_props.memory_types[i as usize]
+                    .property_flags
+                    .contains(properties)
+            {
                 return Some(i);
             }
         }
@@ -627,37 +1350,63 @@ impl GpuContext {
     /// 上传 u32 数据到 GPU buffer
     fn upload_buffer_u32(&self, buf: vk::Buffer, data: &[u32]) -> Result<(), String> {
         let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
-        let mem_type = self.find_memory_type(mem_reqs.memory_type_bits, vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT)
+        let mem_type = self
+            .find_memory_type(
+                mem_reqs.memory_type_bits,
+                vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+            )
             .ok_or("No suitable memory type")?;
-        let alloc_info = vk::MemoryAllocateInfo::default().allocation_size(mem_reqs.size).memory_type_index(mem_type);
+        let alloc_info = vk::MemoryAllocateInfo::default()
+            .allocation_size(mem_reqs.size)
+            .memory_type_index(mem_type);
         let memory = unsafe { self.device.allocate_memory(&alloc_info, None) }
             .map_err(|e| format!("Failed to allocate memory: {}", e))?;
         unsafe {
-            self.device.bind_buffer_memory(buf, memory, 0).map_err(|e| format!("Failed to bind memory: {}", e))?;
-            let ptr = self.device.map_memory(memory, 0, mem_reqs.size, vk::MemoryMapFlags::empty())
+            self.device
+                .bind_buffer_memory(buf, memory, 0)
+                .map_err(|e| format!("Failed to bind memory: {}", e))?;
+            let ptr = self
+                .device
+                .map_memory(memory, 0, mem_reqs.size, vk::MemoryMapFlags::empty())
                 .map_err(|e| format!("Failed to map memory: {}", e))?;
             std::ptr::copy_nonoverlapping(data.as_ptr(), ptr as *mut u32, data.len());
             self.device.unmap_memory(memory);
         }
-        self.buffer_mem.write().unwrap().insert(buf.as_raw(), memory);
+        self.buffer_mem
+            .write()
+            .unwrap()
+            .insert(buf.as_raw(), memory);
         Ok(())
     }
 
     /// 从 GPU buffer 下载 u32 数据
     fn download_buffer_u32(&self, buf: vk::Buffer, count: usize) -> Result<Vec<u32>, String> {
         let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
-        let mem_type = self.find_memory_type(mem_reqs.memory_type_bits, vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT)
+        let mem_type = self
+            .find_memory_type(
+                mem_reqs.memory_type_bits,
+                vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+            )
             .ok_or("No suitable memory type")?;
-        let alloc_info = vk::MemoryAllocateInfo::default().allocation_size(mem_reqs.size).memory_type_index(mem_type);
+        let alloc_info = vk::MemoryAllocateInfo::default()
+            .allocation_size(mem_reqs.size)
+            .memory_type_index(mem_type);
         let memory = unsafe { self.device.allocate_memory(&alloc_info, None) }
             .map_err(|e| format!("Failed to allocate memory: {}", e))?;
         unsafe {
-            self.device.bind_buffer_memory(buf, memory, 0).map_err(|e| format!("Failed to bind memory: {}", e))?;
-            let ptr = self.device.map_memory(memory, 0, mem_reqs.size, vk::MemoryMapFlags::empty())
+            self.device
+                .bind_buffer_memory(buf, memory, 0)
+                .map_err(|e| format!("Failed to bind memory: {}", e))?;
+            let ptr = self
+                .device
+                .map_memory(memory, 0, mem_reqs.size, vk::MemoryMapFlags::empty())
                 .map_err(|e| format!("Failed to map memory: {}", e))?;
             let result = std::slice::from_raw_parts(ptr as *const u32, count).to_vec();
             self.device.unmap_memory(memory);
-            self.buffer_mem.write().unwrap().insert(buf.as_raw(), memory);
+            self.buffer_mem
+                .write()
+                .unwrap()
+                .insert(buf.as_raw(), memory);
             Ok(result)
         }
     }
@@ -666,7 +1415,12 @@ impl GpuContext {
     ///
     /// 输入：count 个 256-bit 标量（每个 8 × u32 小端序），共用一个基点
     /// 输出：count 个结果点 (x, y, inf_flag)
-    pub fn batch_sm2_scalar_mul(&self, scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> Result<(Vec<u32>, Vec<u32>, Vec<u32>), String> {
+    pub fn batch_sm2_scalar_mul(
+        &self,
+        scalars: &[u32],
+        base_x: &[u32],
+        base_y: &[u32],
+    ) -> Result<(Vec<u32>, Vec<u32>, Vec<u32>), String> {
         let count = scalars.len() / 8;
         if count == 0 || base_x.len() != 8 || base_y.len() != 8 {
             return Ok((vec![], vec![], vec![]));
@@ -685,9 +1439,18 @@ impl GpuContext {
         let scalar_buf = self.create_buffer(scalar_bytes, vk::BufferUsageFlags::STORAGE_BUFFER)?;
         let px_buf = self.create_buffer(point_bytes, vk::BufferUsageFlags::STORAGE_BUFFER)?;
         let py_buf = self.create_buffer(point_bytes, vk::BufferUsageFlags::STORAGE_BUFFER)?;
-        let rx_buf = self.create_buffer(result_bytes, vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC)?;
-        let ry_buf = self.create_buffer(result_bytes, vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC)?;
-        let inf_buf = self.create_buffer(inf_bytes, vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC)?;
+        let rx_buf = self.create_buffer(
+            result_bytes,
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC,
+        )?;
+        let ry_buf = self.create_buffer(
+            result_bytes,
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC,
+        )?;
+        let inf_buf = self.create_buffer(
+            inf_bytes,
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC,
+        )?;
 
         // 上传数据
         self.upload_buffer_u32(scalar_buf, scalars)?;
@@ -695,8 +1458,11 @@ impl GpuContext {
         self.upload_buffer_u32(py_buf, base_y)?;
 
         // 复用 SM2 descriptor pool
-        unsafe { self.device.reset_descriptor_pool(self.sm2_desc_pool, vk::DescriptorPoolResetFlags::empty()) }
-            .map_err(|e| format!("Failed to reset SM2 descriptor pool: {}", e))?;
+        unsafe {
+            self.device
+                .reset_descriptor_pool(self.sm2_desc_pool, vk::DescriptorPoolResetFlags::empty())
+        }
+        .map_err(|e| format!("Failed to reset SM2 descriptor pool: {}", e))?;
 
         let ds_alloc = vk::DescriptorSetAllocateInfo::default()
             .descriptor_pool(self.sm2_desc_pool)
@@ -705,61 +1471,114 @@ impl GpuContext {
             .map_err(|e| format!("Failed to allocate SM2 descriptor sets: {}", e))?;
 
         let buf_infos = [
-            vk::DescriptorBufferInfo::default().buffer(scalar_buf).offset(0).range(scalar_bytes),
-            vk::DescriptorBufferInfo::default().buffer(px_buf).offset(0).range(point_bytes),
-            vk::DescriptorBufferInfo::default().buffer(py_buf).offset(0).range(point_bytes),
-            vk::DescriptorBufferInfo::default().buffer(rx_buf).offset(0).range(result_bytes),
-            vk::DescriptorBufferInfo::default().buffer(ry_buf).offset(0).range(result_bytes),
-            vk::DescriptorBufferInfo::default().buffer(inf_buf).offset(0).range(inf_bytes),
+            vk::DescriptorBufferInfo::default()
+                .buffer(scalar_buf)
+                .offset(0)
+                .range(scalar_bytes),
+            vk::DescriptorBufferInfo::default()
+                .buffer(px_buf)
+                .offset(0)
+                .range(point_bytes),
+            vk::DescriptorBufferInfo::default()
+                .buffer(py_buf)
+                .offset(0)
+                .range(point_bytes),
+            vk::DescriptorBufferInfo::default()
+                .buffer(rx_buf)
+                .offset(0)
+                .range(result_bytes),
+            vk::DescriptorBufferInfo::default()
+                .buffer(ry_buf)
+                .offset(0)
+                .range(result_bytes),
+            vk::DescriptorBufferInfo::default()
+                .buffer(inf_buf)
+                .offset(0)
+                .range(inf_bytes),
         ];
-        let writes: Vec<_> = (0..6).map(|i| {
-            vk::WriteDescriptorSet::default()
-                .dst_set(descriptor_sets[0]).dst_binding(i as u32)
-                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
-                .buffer_info(std::slice::from_ref(&buf_infos[i]))
-        }).collect();
-        unsafe { self.device.update_descriptor_sets(&writes, &[]); }
+        let writes: Vec<_> = (0..6)
+            .map(|i| {
+                vk::WriteDescriptorSet::default()
+                    .dst_set(descriptor_sets[0])
+                    .dst_binding(i as u32)
+                    .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                    .buffer_info(std::slice::from_ref(&buf_infos[i]))
+            })
+            .collect();
+        unsafe {
+            self.device.update_descriptor_sets(&writes, &[]);
+        }
 
         // 录制 command buffer
         unsafe {
-            self.device.reset_command_buffer(self.cmd_buf, vk::CommandBufferResetFlags::RELEASE_RESOURCES)
+            self.device
+                .reset_command_buffer(self.cmd_buf, vk::CommandBufferResetFlags::RELEASE_RESOURCES)
                 .map_err(|e| format!("Failed to reset cmd buf: {}", e))?;
-            let begin_info = vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
-            self.device.begin_command_buffer(self.cmd_buf, &begin_info)
+            let begin_info = vk::CommandBufferBeginInfo::default()
+                .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+            self.device
+                .begin_command_buffer(self.cmd_buf, &begin_info)
                 .map_err(|e| format!("Failed to begin command buffer: {}", e))?;
 
-            self.device.cmd_bind_pipeline(self.cmd_buf, vk::PipelineBindPoint::COMPUTE, self.sm2_pipeline);
-            self.device.cmd_bind_descriptor_sets(self.cmd_buf, vk::PipelineBindPoint::COMPUTE,
-                self.sm2_pipeline_layout, 0, &descriptor_sets, &[]);
+            self.device.cmd_bind_pipeline(
+                self.cmd_buf,
+                vk::PipelineBindPoint::COMPUTE,
+                self.sm2_pipeline,
+            );
+            self.device.cmd_bind_descriptor_sets(
+                self.cmd_buf,
+                vk::PipelineBindPoint::COMPUTE,
+                self.sm2_pipeline_layout,
+                0,
+                &descriptor_sets,
+                &[],
+            );
 
             // Push constant: count
-            self.device.cmd_push_constants(self.cmd_buf, self.sm2_pipeline_layout,
-                vk::ShaderStageFlags::COMPUTE, 0, &(count as u32).to_le_bytes());
+            self.device.cmd_push_constants(
+                self.cmd_buf,
+                self.sm2_pipeline_layout,
+                vk::ShaderStageFlags::COMPUTE,
+                0,
+                &(count as u32).to_le_bytes(),
+            );
 
             // dispatch: 每个 workgroup 64 个 invocation（与 shader local_size_x=64 匹配）
             let workgroup_count = ((count as u32) + 63) / 64;
-            self.device.cmd_dispatch(self.cmd_buf, workgroup_count, 1, 1);
+            self.device
+                .cmd_dispatch(self.cmd_buf, workgroup_count, 1, 1);
 
             // barrier
             let barrier = vk::MemoryBarrier::default()
                 .src_access_mask(vk::AccessFlags::SHADER_WRITE)
                 .dst_access_mask(vk::AccessFlags::TRANSFER_READ);
-            self.device.cmd_pipeline_barrier(self.cmd_buf,
+            self.device.cmd_pipeline_barrier(
+                self.cmd_buf,
                 vk::PipelineStageFlags::COMPUTE_SHADER,
                 vk::PipelineStageFlags::TRANSFER,
-                vk::DependencyFlags::empty(), &[barrier], &[], &[]);
+                vk::DependencyFlags::empty(),
+                &[barrier],
+                &[],
+                &[],
+            );
 
-            self.device.end_command_buffer(self.cmd_buf)
+            self.device
+                .end_command_buffer(self.cmd_buf)
                 .map_err(|e| format!("Failed to end command buffer: {}", e))?;
         }
 
         // 提交 + fence 等待
         unsafe {
-            self.device.reset_fences(&[self.fence]).map_err(|e| format!("Failed to reset fence: {}", e))?;
-            let submit = vk::SubmitInfo::default().command_buffers(std::slice::from_ref(&self.cmd_buf));
-            self.device.queue_submit(self.queue, &[submit], self.fence)
+            self.device
+                .reset_fences(&[self.fence])
+                .map_err(|e| format!("Failed to reset fence: {}", e))?;
+            let submit =
+                vk::SubmitInfo::default().command_buffers(std::slice::from_ref(&self.cmd_buf));
+            self.device
+                .queue_submit(self.queue, &[submit], self.fence)
                 .map_err(|e| format!("Failed to submit: {}", e))?;
-            self.device.wait_for_fences(&[self.fence], true, u64::MAX)
+            self.device
+                .wait_for_fences(&[self.fence], true, u64::MAX)
                 .map_err(|e| format!("Failed to wait fence: {}", e))?;
         }
 
@@ -782,7 +1601,12 @@ impl GpuContext {
     /// GPU 批量 SM9 标量乘法（持久化 SM9 pipeline）
     ///
     /// 接口与 batch_sm2_scalar_mul 完全一致，使用 SM9 曲线 shader
-    pub fn batch_sm9_scalar_mul(&self, scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> Result<(Vec<u32>, Vec<u32>, Vec<u32>), String> {
+    pub fn batch_sm9_scalar_mul(
+        &self,
+        scalars: &[u32],
+        base_x: &[u32],
+        base_y: &[u32],
+    ) -> Result<(Vec<u32>, Vec<u32>, Vec<u32>), String> {
         let count = scalars.len() / 8;
         if count == 0 || base_x.len() != 8 || base_y.len() != 8 {
             return Ok((vec![], vec![], vec![]));
@@ -799,16 +1623,28 @@ impl GpuContext {
         let scalar_buf = self.create_buffer(scalar_bytes, vk::BufferUsageFlags::STORAGE_BUFFER)?;
         let px_buf = self.create_buffer(point_bytes, vk::BufferUsageFlags::STORAGE_BUFFER)?;
         let py_buf = self.create_buffer(point_bytes, vk::BufferUsageFlags::STORAGE_BUFFER)?;
-        let rx_buf = self.create_buffer(result_bytes, vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC)?;
-        let ry_buf = self.create_buffer(result_bytes, vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC)?;
-        let inf_buf = self.create_buffer(inf_bytes, vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC)?;
+        let rx_buf = self.create_buffer(
+            result_bytes,
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC,
+        )?;
+        let ry_buf = self.create_buffer(
+            result_bytes,
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC,
+        )?;
+        let inf_buf = self.create_buffer(
+            inf_bytes,
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC,
+        )?;
 
         self.upload_buffer_u32(scalar_buf, scalars)?;
         self.upload_buffer_u32(px_buf, base_x)?;
         self.upload_buffer_u32(py_buf, base_y)?;
 
-        unsafe { self.device.reset_descriptor_pool(self.sm9_desc_pool, vk::DescriptorPoolResetFlags::empty()) }
-            .map_err(|e| format!("Failed to reset SM9 descriptor pool: {}", e))?;
+        unsafe {
+            self.device
+                .reset_descriptor_pool(self.sm9_desc_pool, vk::DescriptorPoolResetFlags::empty())
+        }
+        .map_err(|e| format!("Failed to reset SM9 descriptor pool: {}", e))?;
 
         let ds_alloc = vk::DescriptorSetAllocateInfo::default()
             .descriptor_pool(self.sm9_desc_pool)
@@ -817,55 +1653,109 @@ impl GpuContext {
             .map_err(|e| format!("Failed to allocate SM9 descriptor sets: {}", e))?;
 
         let buf_infos = [
-            vk::DescriptorBufferInfo::default().buffer(scalar_buf).offset(0).range(scalar_bytes),
-            vk::DescriptorBufferInfo::default().buffer(px_buf).offset(0).range(point_bytes),
-            vk::DescriptorBufferInfo::default().buffer(py_buf).offset(0).range(point_bytes),
-            vk::DescriptorBufferInfo::default().buffer(rx_buf).offset(0).range(result_bytes),
-            vk::DescriptorBufferInfo::default().buffer(ry_buf).offset(0).range(result_bytes),
-            vk::DescriptorBufferInfo::default().buffer(inf_buf).offset(0).range(inf_bytes),
+            vk::DescriptorBufferInfo::default()
+                .buffer(scalar_buf)
+                .offset(0)
+                .range(scalar_bytes),
+            vk::DescriptorBufferInfo::default()
+                .buffer(px_buf)
+                .offset(0)
+                .range(point_bytes),
+            vk::DescriptorBufferInfo::default()
+                .buffer(py_buf)
+                .offset(0)
+                .range(point_bytes),
+            vk::DescriptorBufferInfo::default()
+                .buffer(rx_buf)
+                .offset(0)
+                .range(result_bytes),
+            vk::DescriptorBufferInfo::default()
+                .buffer(ry_buf)
+                .offset(0)
+                .range(result_bytes),
+            vk::DescriptorBufferInfo::default()
+                .buffer(inf_buf)
+                .offset(0)
+                .range(inf_bytes),
         ];
-        let writes: Vec<_> = (0..6).map(|i| {
-            vk::WriteDescriptorSet::default()
-                .dst_set(descriptor_sets[0]).dst_binding(i as u32)
-                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
-                .buffer_info(std::slice::from_ref(&buf_infos[i]))
-        }).collect();
-        unsafe { self.device.update_descriptor_sets(&writes, &[]); }
+        let writes: Vec<_> = (0..6)
+            .map(|i| {
+                vk::WriteDescriptorSet::default()
+                    .dst_set(descriptor_sets[0])
+                    .dst_binding(i as u32)
+                    .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                    .buffer_info(std::slice::from_ref(&buf_infos[i]))
+            })
+            .collect();
+        unsafe {
+            self.device.update_descriptor_sets(&writes, &[]);
+        }
 
         unsafe {
-            self.device.reset_command_buffer(self.cmd_buf, vk::CommandBufferResetFlags::RELEASE_RESOURCES)
+            self.device
+                .reset_command_buffer(self.cmd_buf, vk::CommandBufferResetFlags::RELEASE_RESOURCES)
                 .map_err(|e| format!("Failed to reset cmd buf: {}", e))?;
-            let begin_info = vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
-            self.device.begin_command_buffer(self.cmd_buf, &begin_info)
+            let begin_info = vk::CommandBufferBeginInfo::default()
+                .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+            self.device
+                .begin_command_buffer(self.cmd_buf, &begin_info)
                 .map_err(|e| format!("Failed to begin command buffer: {}", e))?;
 
-            self.device.cmd_bind_pipeline(self.cmd_buf, vk::PipelineBindPoint::COMPUTE, self.sm9_pipeline);
-            self.device.cmd_bind_descriptor_sets(self.cmd_buf, vk::PipelineBindPoint::COMPUTE,
-                self.sm9_pipeline_layout, 0, &descriptor_sets, &[]);
+            self.device.cmd_bind_pipeline(
+                self.cmd_buf,
+                vk::PipelineBindPoint::COMPUTE,
+                self.sm9_pipeline,
+            );
+            self.device.cmd_bind_descriptor_sets(
+                self.cmd_buf,
+                vk::PipelineBindPoint::COMPUTE,
+                self.sm9_pipeline_layout,
+                0,
+                &descriptor_sets,
+                &[],
+            );
 
-            self.device.cmd_push_constants(self.cmd_buf, self.sm9_pipeline_layout,
-                vk::ShaderStageFlags::COMPUTE, 0, &(count as u32).to_le_bytes());
+            self.device.cmd_push_constants(
+                self.cmd_buf,
+                self.sm9_pipeline_layout,
+                vk::ShaderStageFlags::COMPUTE,
+                0,
+                &(count as u32).to_le_bytes(),
+            );
 
             let workgroup_count = ((count as u32) + 63) / 64;
-            self.device.cmd_dispatch(self.cmd_buf, workgroup_count, 1, 1);
+            self.device
+                .cmd_dispatch(self.cmd_buf, workgroup_count, 1, 1);
 
             let barrier = vk::MemoryBarrier::default()
                 .src_access_mask(vk::AccessFlags::SHADER_WRITE)
                 .dst_access_mask(vk::AccessFlags::TRANSFER_READ);
-            self.device.cmd_pipeline_barrier(self.cmd_buf,
-                vk::PipelineStageFlags::COMPUTE_SHADER, vk::PipelineStageFlags::TRANSFER,
-                vk::DependencyFlags::empty(), &[barrier], &[], &[]);
+            self.device.cmd_pipeline_barrier(
+                self.cmd_buf,
+                vk::PipelineStageFlags::COMPUTE_SHADER,
+                vk::PipelineStageFlags::TRANSFER,
+                vk::DependencyFlags::empty(),
+                &[barrier],
+                &[],
+                &[],
+            );
 
-            self.device.end_command_buffer(self.cmd_buf)
+            self.device
+                .end_command_buffer(self.cmd_buf)
                 .map_err(|e| format!("Failed to end command buffer: {}", e))?;
         }
 
         unsafe {
-            self.device.reset_fences(&[self.fence]).map_err(|e| format!("Failed to reset fence: {}", e))?;
-            let submit = vk::SubmitInfo::default().command_buffers(std::slice::from_ref(&self.cmd_buf));
-            self.device.queue_submit(self.queue, &[submit], self.fence)
+            self.device
+                .reset_fences(&[self.fence])
+                .map_err(|e| format!("Failed to reset fence: {}", e))?;
+            let submit =
+                vk::SubmitInfo::default().command_buffers(std::slice::from_ref(&self.cmd_buf));
+            self.device
+                .queue_submit(self.queue, &[submit], self.fence)
                 .map_err(|e| format!("Failed to submit: {}", e))?;
-            self.device.wait_for_fences(&[self.fence], true, u64::MAX)
+            self.device
+                .wait_for_fences(&[self.fence], true, u64::MAX)
                 .map_err(|e| format!("Failed to wait fence: {}", e))?;
         }
 
@@ -902,14 +1792,20 @@ impl GpuContext {
 
         // 创建 buffer
         let msg_buf = self.create_buffer(msg_bytes, vk::BufferUsageFlags::STORAGE_BUFFER)?;
-        let hash_buf = self.create_buffer(hash_bytes, vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC)?;
+        let hash_buf = self.create_buffer(
+            hash_bytes,
+            vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC,
+        )?;
 
         // 上传数据
         self.upload_buffer_u32(msg_buf, messages)?;
 
         // 复用 descriptor pool
-        unsafe { self.device.reset_descriptor_pool(self.sm3_desc_pool, vk::DescriptorPoolResetFlags::empty()) }
-            .map_err(|e| format!("Failed to reset SM3 descriptor pool: {}", e))?;
+        unsafe {
+            self.device
+                .reset_descriptor_pool(self.sm3_desc_pool, vk::DescriptorPoolResetFlags::empty())
+        }
+        .map_err(|e| format!("Failed to reset SM3 descriptor pool: {}", e))?;
 
         let ds_alloc = vk::DescriptorSetAllocateInfo::default()
             .descriptor_pool(self.sm3_desc_pool)
@@ -917,60 +1813,101 @@ impl GpuContext {
         let descriptor_sets = unsafe { self.device.allocate_descriptor_sets(&ds_alloc) }
             .map_err(|e| format!("Failed to allocate SM3 descriptor sets: {}", e))?;
 
-        let msg_buf_info = vk::DescriptorBufferInfo::default().buffer(msg_buf).offset(0).range(msg_bytes);
-        let hash_buf_info = vk::DescriptorBufferInfo::default().buffer(hash_buf).offset(0).range(hash_bytes);
+        let msg_buf_info = vk::DescriptorBufferInfo::default()
+            .buffer(msg_buf)
+            .offset(0)
+            .range(msg_bytes);
+        let hash_buf_info = vk::DescriptorBufferInfo::default()
+            .buffer(hash_buf)
+            .offset(0)
+            .range(hash_bytes);
 
         let writes = [
             vk::WriteDescriptorSet::default()
-                .dst_set(descriptor_sets[0]).dst_binding(0)
+                .dst_set(descriptor_sets[0])
+                .dst_binding(0)
                 .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
                 .buffer_info(std::slice::from_ref(&msg_buf_info)),
             vk::WriteDescriptorSet::default()
-                .dst_set(descriptor_sets[0]).dst_binding(1)
+                .dst_set(descriptor_sets[0])
+                .dst_binding(1)
                 .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
                 .buffer_info(std::slice::from_ref(&hash_buf_info)),
         ];
-        unsafe { self.device.update_descriptor_sets(&writes, &[]); }
+        unsafe {
+            self.device.update_descriptor_sets(&writes, &[]);
+        }
 
         // 录制 command buffer
         unsafe {
-            self.device.reset_command_buffer(self.cmd_buf, vk::CommandBufferResetFlags::RELEASE_RESOURCES)
+            self.device
+                .reset_command_buffer(self.cmd_buf, vk::CommandBufferResetFlags::RELEASE_RESOURCES)
                 .map_err(|e| format!("Failed to reset cmd buf: {}", e))?;
-            let begin_info = vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
-            self.device.begin_command_buffer(self.cmd_buf, &begin_info)
+            let begin_info = vk::CommandBufferBeginInfo::default()
+                .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+            self.device
+                .begin_command_buffer(self.cmd_buf, &begin_info)
                 .map_err(|e| format!("Failed to begin command buffer: {}", e))?;
 
-            self.device.cmd_bind_pipeline(self.cmd_buf, vk::PipelineBindPoint::COMPUTE, self.sm3_pipeline);
-            self.device.cmd_bind_descriptor_sets(self.cmd_buf, vk::PipelineBindPoint::COMPUTE,
-                self.sm3_pipeline_layout, 0, &descriptor_sets, &[]);
+            self.device.cmd_bind_pipeline(
+                self.cmd_buf,
+                vk::PipelineBindPoint::COMPUTE,
+                self.sm3_pipeline,
+            );
+            self.device.cmd_bind_descriptor_sets(
+                self.cmd_buf,
+                vk::PipelineBindPoint::COMPUTE,
+                self.sm3_pipeline_layout,
+                0,
+                &descriptor_sets,
+                &[],
+            );
 
             // Push constant: count
-            self.device.cmd_push_constants(self.cmd_buf, self.sm3_pipeline_layout,
-                vk::ShaderStageFlags::COMPUTE, 0, &(count as u32).to_le_bytes());
+            self.device.cmd_push_constants(
+                self.cmd_buf,
+                self.sm3_pipeline_layout,
+                vk::ShaderStageFlags::COMPUTE,
+                0,
+                &(count as u32).to_le_bytes(),
+            );
 
             // dispatch: 每个 workgroup 处理 256 个消息
             let workgroup_count = ((count as u32) + 255) / 256;
-            self.device.cmd_dispatch(self.cmd_buf, workgroup_count, 1, 1);
+            self.device
+                .cmd_dispatch(self.cmd_buf, workgroup_count, 1, 1);
 
             // memory barrier
             let barrier = vk::MemoryBarrier::default()
                 .src_access_mask(vk::AccessFlags::SHADER_WRITE)
                 .dst_access_mask(vk::AccessFlags::TRANSFER_READ);
-            self.device.cmd_pipeline_barrier(self.cmd_buf,
-                vk::PipelineStageFlags::COMPUTE_SHADER, vk::PipelineStageFlags::TRANSFER,
-                vk::DependencyFlags::empty(), &[barrier], &[], &[]);
+            self.device.cmd_pipeline_barrier(
+                self.cmd_buf,
+                vk::PipelineStageFlags::COMPUTE_SHADER,
+                vk::PipelineStageFlags::TRANSFER,
+                vk::DependencyFlags::empty(),
+                &[barrier],
+                &[],
+                &[],
+            );
 
-            self.device.end_command_buffer(self.cmd_buf)
+            self.device
+                .end_command_buffer(self.cmd_buf)
                 .map_err(|e| format!("Failed to end command buffer: {}", e))?;
         }
 
         // 提交 + fence 等待
         unsafe {
-            self.device.reset_fences(&[self.fence]).map_err(|e| format!("Failed to reset fence: {}", e))?;
-            let submit = vk::SubmitInfo::default().command_buffers(std::slice::from_ref(&self.cmd_buf));
-            self.device.queue_submit(self.queue, &[submit], self.fence)
+            self.device
+                .reset_fences(&[self.fence])
+                .map_err(|e| format!("Failed to reset fence: {}", e))?;
+            let submit =
+                vk::SubmitInfo::default().command_buffers(std::slice::from_ref(&self.cmd_buf));
+            self.device
+                .queue_submit(self.queue, &[submit], self.fence)
                 .map_err(|e| format!("Failed to submit: {}", e))?;
-            self.device.wait_for_fences(&[self.fence], true, u64::MAX)
+            self.device
+                .wait_for_fences(&[self.fence], true, u64::MAX)
                 .map_err(|e| format!("Failed to wait fence: {}", e))?;
         }
 
@@ -990,25 +1927,37 @@ impl Drop for GpuContext {
     fn drop(&mut self) {
         unsafe {
             let _ = self.device.device_wait_idle();
-            self.device.destroy_descriptor_pool(self.sm3_desc_pool, None);
+            self.device
+                .destroy_descriptor_pool(self.sm3_desc_pool, None);
             self.device.destroy_pipeline(self.sm3_pipeline, None);
-            self.device.destroy_pipeline_layout(self.sm3_pipeline_layout, None);
-            self.device.destroy_descriptor_set_layout(self.sm3_descriptor_set_layout, None);
-            self.device.destroy_descriptor_pool(self.sm9_desc_pool, None);
+            self.device
+                .destroy_pipeline_layout(self.sm3_pipeline_layout, None);
+            self.device
+                .destroy_descriptor_set_layout(self.sm3_descriptor_set_layout, None);
+            self.device
+                .destroy_descriptor_pool(self.sm9_desc_pool, None);
             self.device.destroy_pipeline(self.sm9_pipeline, None);
-            self.device.destroy_pipeline_layout(self.sm9_pipeline_layout, None);
-            self.device.destroy_descriptor_set_layout(self.sm9_descriptor_set_layout, None);
-            self.device.destroy_descriptor_pool(self.sm2_desc_pool, None);
+            self.device
+                .destroy_pipeline_layout(self.sm9_pipeline_layout, None);
+            self.device
+                .destroy_descriptor_set_layout(self.sm9_descriptor_set_layout, None);
+            self.device
+                .destroy_descriptor_pool(self.sm2_desc_pool, None);
             self.device.destroy_pipeline(self.sm2_pipeline, None);
-            self.device.destroy_pipeline_layout(self.sm2_pipeline_layout, None);
-            self.device.destroy_descriptor_set_layout(self.sm2_descriptor_set_layout, None);
+            self.device
+                .destroy_pipeline_layout(self.sm2_pipeline_layout, None);
+            self.device
+                .destroy_descriptor_set_layout(self.sm2_descriptor_set_layout, None);
             self.device.destroy_descriptor_pool(self.desc_pool, None);
             self.device.destroy_fence(self.fence, None);
             self.device.destroy_command_pool(self.command_pool, None);
             self.device.destroy_pipeline(self.pipeline, None);
-            self.device.destroy_pipeline_cache(self.pipeline_cache, None);
-            self.device.destroy_pipeline_layout(self.pipeline_layout, None);
-            self.device.destroy_descriptor_set_layout(self.descriptor_set_layout, None);
+            self.device
+                .destroy_pipeline_cache(self.pipeline_cache, None);
+            self.device
+                .destroy_pipeline_layout(self.pipeline_layout, None);
+            self.device
+                .destroy_descriptor_set_layout(self.descriptor_set_layout, None);
             self.device.destroy_device(None);
             self.instance.destroy_instance(None);
         }
@@ -1057,7 +2006,11 @@ pub fn batch_sm2_scalar_mul(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> 
     {
         if let Some(ctx) = get_gpu_ctx() {
             if let Ok((rx, ry, ri)) = ctx.batch_sm2_scalar_mul(scalars, base_x, base_y) {
-                return Sm2MulResult { result_x: rx, result_y: ry, result_inf: ri };
+                return Sm2MulResult {
+                    result_x: rx,
+                    result_y: ry,
+                    result_inf: ri,
+                };
             }
         }
     }
@@ -1100,7 +2053,11 @@ fn batch_sm2_scalar_mul_cpu(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> 
         }
     }
 
-    Sm2MulResult { result_x, result_y, result_inf }
+    Sm2MulResult {
+        result_x,
+        result_y,
+        result_inf,
+    }
 }
 
 /// SM9 批量标量乘法结果（复用 Sm2MulResult 结构，都是 256-bit 曲线点）
@@ -1114,7 +2071,11 @@ pub fn batch_sm9_scalar_mul(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> 
     {
         if let Some(ctx) = get_gpu_ctx() {
             if let Ok((rx, ry, ri)) = ctx.batch_sm9_scalar_mul(scalars, base_x, base_y) {
-                return Sm9MulResult { result_x: rx, result_y: ry, result_inf: ri };
+                return Sm9MulResult {
+                    result_x: rx,
+                    result_y: ry,
+                    result_inf: ri,
+                };
             }
         }
     }
@@ -1157,7 +2118,11 @@ fn batch_sm9_scalar_mul_cpu(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> 
         }
     }
 
-    Sm9MulResult { result_x, result_y, result_inf }
+    Sm9MulResult {
+        result_x,
+        result_y,
+        result_inf,
+    }
 }
 
 /// CPU 回退：标量 L2 距离计算
@@ -1167,7 +2132,9 @@ fn batch_distance_cpu(query: &[f32], data: &[f32], dim: usize) -> Vec<f32> {
     for i in 0..count {
         let start = i * dim;
         let end = start + dim;
-        let dist: f32 = query.iter().zip(&data[start..end])
+        let dist: f32 = query
+            .iter()
+            .zip(&data[start..end])
             .map(|(a, b)| (a - b) * (a - b))
             .sum::<f32>()
             .sqrt();
@@ -1207,17 +2174,17 @@ fn batch_sm3_hash_cpu(messages: &[u32]) -> Vec<u32> {
         let start = i * 16;
         let end = start + 16;
         let block = &messages[start..end];
-        
+
         // 转换为字节（大端序）
         let mut bytes = [0u8; 64];
         for j in 0..16 {
             let word = block[j].to_be_bytes();
             bytes[j * 4..(j + 1) * 4].copy_from_slice(&word);
         }
-        
+
         // 计算 SM3 哈希
         let hash = crate::crypto::sm3::Sm3Hash::hash(&bytes);
-        
+
         // 转换为 u32 数组（大端序）
         for j in 0..8 {
             let offset = j * 4;
@@ -1456,9 +2423,9 @@ pub struct GpuExecutorImpl {
 #[cfg(feature = "gpu")]
 impl GpuExecutor for GpuExecutorImpl {
     fn batch_distance(&self, query: &[f32], data: &[f32], dim: usize) -> Vec<f32> {
-        self.ctx.batch_distance_l2(query, data, dim).unwrap_or_else(|_| {
-            batch_distance_cpu(query, data, dim)
-        })
+        self.ctx
+            .batch_distance_l2(query, data, dim)
+            .unwrap_or_else(|_| batch_distance_cpu(query, data, dim))
     }
 
     fn batch_bm25_score(&self, input: &Bm25BatchInput, params: &Bm25BatchParams) -> Vec<f32> {
@@ -1515,7 +2482,12 @@ impl GpuExecutorRouter {
     }
 
     /// 向量批量距离（带阈值路由）
-    pub fn batch_distance_with_threshold(&self, query: &[f32], data: &[f32], dim: usize) -> Vec<f32> {
+    pub fn batch_distance_with_threshold(
+        &self,
+        query: &[f32],
+        data: &[f32],
+        dim: usize,
+    ) -> Vec<f32> {
         let count = data.len() / dim;
         let threshold = GPU_DISTANCE_THRESHOLD.load(std::sync::atomic::Ordering::Relaxed);
 
@@ -1527,7 +2499,11 @@ impl GpuExecutorRouter {
     }
 
     /// 列式扫描过滤（带阈值路由）
-    pub fn scan_filter_with_threshold(&self, columns: &[ColumnFilterInput], row_count: usize) -> ScanFilterResult {
+    pub fn scan_filter_with_threshold(
+        &self,
+        columns: &[ColumnFilterInput],
+        row_count: usize,
+    ) -> ScanFilterResult {
         let threshold = GPU_SCAN_THRESHOLD.load(std::sync::atomic::Ordering::Relaxed);
 
         if row_count >= threshold && is_gpu_available() {
@@ -1715,9 +2691,9 @@ mod tests {
     fn test_cpu_batch_distance_l2() {
         let query = vec![1.0, 0.0, 0.0];
         let data = vec![
-            1.0, 0.0, 0.0,  // 距离 = 0
-            0.0, 1.0, 0.0,  // 距离 = sqrt(2)
-            0.0, 0.0, 1.0,  // 距离 = sqrt(2)
+            1.0, 0.0, 0.0, // 距离 = 0
+            0.0, 1.0, 0.0, // 距离 = sqrt(2)
+            0.0, 0.0, 1.0, // 距离 = sqrt(2)
         ];
         let result = batch_distance_cpu(&query, &data, 3);
         assert!((result[0] - 0.0).abs() < 0.001);
