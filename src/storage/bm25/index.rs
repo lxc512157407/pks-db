@@ -11,6 +11,7 @@
 /// - BM25+: 低频匹配 boost
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::sync::Mutex;
 
 use super::super::tokenizer::tokenize;
 
@@ -85,12 +86,14 @@ pub struct TextPostingIndex {
     docs: HashMap<u64, DocStats>,
     /// 总文档数
     total_docs: u64,
+    /// 所有文档 token 总长度（用于增量更新 avg_doc_len）
+    total_doc_len: u64,
     /// 平均文档长度
     avg_doc_len: f64,
     /// BM25 参数（可自适应调整）
     pub(crate) params: Bm25Params,
-    /// 查询历史（用于负载预测 / LAI）
-    query_history: Vec<String>,
+    /// 查询历史（用于负载预测 / LAI），用 Mutex 实现内部可变性
+    query_history: Mutex<Vec<String>>,
     /// 字段权重（BM25F）
     field_weights: HashMap<String, f32>,
 }
@@ -102,9 +105,10 @@ impl TextPostingIndex {
             postings: HashMap::new(),
             docs: HashMap::new(),
             total_docs: 0,
+            total_doc_len: 0,
             avg_doc_len: 0.0,
             params: Bm25Params::default(),
-            query_history: Vec::new(),
+            query_history: Mutex::new(Vec::new()),
             field_weights: HashMap::new(),
         }
     }
@@ -124,6 +128,11 @@ impl TextPostingIndex {
 
     /// 插入文档到索引
     pub fn insert_doc(&mut self, doc_id: u64, text: &str) {
+        // 检测重复 doc_id，防止索引数据被静默污染
+        if self.docs.contains_key(&doc_id) {
+            return;
+        }
+
         // 更新共现统计（用于自适应分词）
         super::super::tokenizer::feed_text_to_tokenizer(text);
 
@@ -153,7 +162,8 @@ impl TextPostingIndex {
             },
         );
         self.total_docs += 1;
-        self.recalc_avg_doc_len();
+        self.total_doc_len += doc_len as u64;
+        self.avg_doc_len = if self.total_docs > 0 { self.total_doc_len as f64 / self.total_docs as f64 } else { 0.0 };
     }
 
     /// 从索引中移除文档
@@ -170,19 +180,24 @@ impl TextPostingIndex {
         // 清理空的 term
         self.postings.retain(|_, v| !v.is_empty());
         self.total_docs = self.total_docs.saturating_sub(1);
-        self.recalc_avg_doc_len();
+        self.avg_doc_len = if self.total_docs > 0 { self.total_doc_len as f64 / self.total_docs as f64 } else { 0.0 };
     }
 
     /// 插入文档（带字段，BM25F）
     pub fn insert_doc_fields(&mut self, doc_id: u64, fields: &HashMap<String, String>) {
-        let mut all_tokens: HashMap<String, u32> = HashMap::new();
+        // 检测重复 doc_id，防止 posting 列表被静默污染
+        if self.docs.contains_key(&doc_id) {
+            return;
+        }
+
+        let mut all_tokens: HashMap<String, f32> = HashMap::new();
 
         for (field_name, text) in fields {
             let weight = self.field_weights.get(field_name).copied().unwrap_or(1.0);
             let tokens = tokenize(text);
             for token in &tokens {
-                // BM25F: 按字段权重放大 tf
-                *all_tokens.entry(token.clone()).or_insert(0) += (1.0 * weight) as u32;
+                // BM25F: 按字段权重缩放 tf（浮点累加避免截断）
+                *all_tokens.entry(token.clone()).or_insert(0.0) += weight;
             }
             // 文档长度统计
             self.docs
@@ -195,25 +210,41 @@ impl TextPostingIndex {
             self.postings
                 .entry(term.clone())
                 .or_default()
-                .push(Posting { doc_id, tf: *tf });
+                .push(Posting { doc_id, tf: tf.round().max(1.0) as u32 });
         }
 
-        if !self.docs.contains_key(&doc_id) {
-            // 不应该走到这里，但防御性处理
+        // 仅在新文档时更新计数（docs.entry().or_insert 已在上方处理）
+        if self.docs.get(&doc_id).map_or(true, |d| d.len == 0) {
+            // 首次插入时 docs 已在上方 or_insert 中创建，total_docs 只增一次
         }
-        self.total_docs += 1;
-        self.recalc_avg_doc_len();
+        // 使用 docs.len() 确保 total_docs 与实际文档数一致
+        self.total_docs = self.docs.len() as u64;
+        // 增量更新 total_doc_len 和 avg_doc_len
+        self.total_doc_len = self.docs.values().map(|d| d.len as u64).sum();
+        self.avg_doc_len = if self.total_docs > 0 { self.total_doc_len as f64 / self.total_docs as f64 } else { 0.0 };
     }
 
     /// BM25 搜索：返回 top-K (doc_id, score) 按分数降序
-    pub fn search(&mut self, query: &str, k: usize) -> Vec<(u64, f32)> {
-        // 记录查询历史（用于负载预测）
-        self.query_history.push(query.to_string());
+    pub fn search(&self, query: &str, k: usize) -> Vec<(u64, f32)> {
+        // 记录查询历史（用于负载预测），保留最近 1000 条
+        const MAX_QUERY_HISTORY: usize = 1000;
+        {
+            let mut history = self.query_history.lock().unwrap();
+            if history.len() >= MAX_QUERY_HISTORY {
+                let drain_count = history.len() - MAX_QUERY_HISTORY + 1;
+                history.drain(0..drain_count);
+            }
+            history.push(query.to_string());
+        }
 
         let tokens = tokenize(query);
         if tokens.is_empty() {
             return vec![];
         }
+
+        // 去重：BM25 中每个 query term 只应计一次
+        let mut seen = std::collections::HashSet::new();
+        let tokens: Vec<String> = tokens.into_iter().filter(|t| seen.insert(t.clone())).collect();
 
         let mut scores: HashMap<u64, f32> = HashMap::new();
 
@@ -228,21 +259,23 @@ impl TextPostingIndex {
             let idf = ((n - df + 0.5) / (df + 0.5) + 1.0).ln() as f32;
 
             // BM25 批量评分：当 posting 数量大时使用 GPU 加速路径
+            // 注意：GPU 路径当前仅支持 Classic BM25，非 Classic 变体走标量路径保证评分一致性
             let threshold = crate::storage::gpu::GPU_BM25_THRESHOLD
                 .load(std::sync::atomic::Ordering::Relaxed);
 
-            if posting_list.len() >= threshold {
+            if posting_list.len() >= threshold && self.params.variant == Bm25Variant::Classic {
                 // 批量评分路径：收集 tf/doc_len 数组 → batch_bm25_score
                 let mut tf_vec = Vec::with_capacity(posting_list.len());
                 let mut dl_vec = Vec::with_capacity(posting_list.len());
+                let mut valid_postings: Vec<&Posting> = Vec::with_capacity(posting_list.len());
                 for posting in posting_list {
-                    let doc_len = self
-                        .docs
-                        .get(&posting.doc_id)
-                        .map(|d| d.len as f32)
-                        .unwrap_or(0.0);
+                    let doc_len = match self.docs.get(&posting.doc_id) {
+                        Some(d) => d.len as f32,
+                        None => continue,
+                    };
                     tf_vec.push(posting.tf as f32);
                     dl_vec.push(doc_len);
+                    valid_postings.push(posting);
                 }
                 let batch_input = crate::storage::gpu::Bm25BatchInput {
                     tf: tf_vec,
@@ -255,17 +288,16 @@ impl TextPostingIndex {
                     idf,
                 };
                 let batch_scores = crate::storage::gpu::batch_bm25_score(&batch_input, &batch_params);
-                for (i, posting) in posting_list.iter().enumerate() {
+                for (i, posting) in valid_postings.iter().enumerate() {
                     *scores.entry(posting.doc_id).or_insert(0.0) += batch_scores[i];
                 }
             } else {
                 // 标量评分路径：小 posting 列表直接逐条计算
                 for posting in posting_list {
-                    let doc_len = self
-                        .docs
-                        .get(&posting.doc_id)
-                        .map(|d| d.len as f32)
-                        .unwrap_or(0.0);
+                    let doc_len = match self.docs.get(&posting.doc_id) {
+                        Some(d) => d.len as f32,
+                        None => continue,
+                    };
                     let tf = posting.tf as f32;
                     let avgdl = self.avg_doc_len as f32;
 
@@ -293,20 +325,22 @@ impl TextPostingIndex {
 
     /// 获取查询历史长度（用于判断是否可以预测）
     pub fn history_len(&self) -> usize {
-        self.query_history.len()
+        self.query_history.lock().unwrap().len()
     }
 
     /// 自适应调参（简化 LITune）：根据查询历史调整 k1 和 b
     /// 短查询 → 小 b（减少长度惩罚），长查询 → 大 b
     pub fn auto_tune(&mut self) {
-        if self.query_history.len() < 10 {
+        let history = self.query_history.lock().unwrap();
+        if history.len() < 10 {
             return;
         }
 
         // 分析最近 10 条查询的平均长度
-        let recent: Vec<&String> = self.query_history.iter().rev().take(10).collect();
+        let recent: Vec<&String> = history.iter().rev().take(10).collect();
         let avg_query_len: f32 =
             recent.iter().map(|q| tokenize(q).len() as f32).sum::<f32>() / recent.len() as f32;
+        drop(history); // 尽早释放锁
 
         // 自适应 b：短查询 b 小，长查询 b 大
         // 短查询 (<3 词) b=0.4，长查询 (>6 词) b=0.9
@@ -314,7 +348,7 @@ impl TextPostingIndex {
         self.params.b = 0.7 * self.params.b + 0.3 * target_b; // 平滑更新
 
         // 自适应 k1：查询越多越多样，k1 可以稍大（更充分利用词频）
-        if self.query_history.len() > 100 {
+        if self.query_history.lock().unwrap().len() > 100 {
             self.params.k1 = (self.params.k1 * 1.05).min(2.0);
         }
     }
@@ -339,21 +373,14 @@ impl TextPostingIndex {
                 idf * (tf_adjusted * (k1 + 1.0)) / (tf_adjusted + k1)
             }
             Bm25Variant::BM25Plus => {
-                // BM25+: 低频匹配 boost (delta)
+                // BM25+: IDF × [ (tf × (k1+1)) / (tf + k1 × norm) + delta ]
+                // delta 作为加性 boost 加在 TF 饱和函数外部（Lv & Zhai, CIKM 2011）
                 let norm = 1.0 - b + b * (doc_len / avgdl.max(0.001));
-                idf * ((tf + self.params.delta) * (k1 + 1.0)) / (tf + k1 * norm + self.params.delta)
+                idf * ((tf * (k1 + 1.0)) / (tf + k1 * norm) + self.params.delta)
             }
         }
     }
 
-    fn recalc_avg_doc_len(&mut self) {
-        if self.docs.is_empty() {
-            self.avg_doc_len = 0.0;
-            return;
-        }
-        let total: u64 = self.docs.values().map(|d| d.len as u64).sum();
-        self.avg_doc_len = total as f64 / self.docs.len() as f64;
-    }
 }
 
 impl Default for TextPostingIndex {

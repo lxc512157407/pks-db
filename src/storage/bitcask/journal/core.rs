@@ -1,0 +1,230 @@
+/// Journal 子模块 — 核心写入操作
+///
+/// 包含 Journal 的 open/append/append_batch/sync/swap_file 等核心方法，
+/// 以及 Drop 实现和简单的访问器方法。
+
+use super::types::{BatchResult, Journal, JournalWriter, MmapState, SyncPolicy};
+use crate::storage::bitcask::format;
+use arc_swap::ArcSwap;
+use memmap2::Mmap;
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::path::Path;
+use std::sync::Arc;
+
+impl Journal {
+    /// 打开或创建日志文件
+    pub fn open(path: &Path, sync_policy: SyncPolicy) -> std::io::Result<Self> {
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .append(true)
+            .open(path)?;
+
+        let write_pos = file.metadata()?.len();
+        let mmap = unsafe { Mmap::map(&file)? };
+
+        Ok(Self {
+            path: path.to_path_buf(),
+            writer: std::sync::Mutex::new(JournalWriter::new(file)),
+            mmap_state: ArcSwap::from_pointee(MmapState {
+                mmap,
+                len: write_pos,
+            }),
+            sync_policy,
+            delete_on_drop: false,
+        })
+    }
+
+    /// 创建内存模式日志（使用临时文件）
+    pub fn open_memory() -> std::io::Result<Self> {
+        let temp_dir = std::env::temp_dir();
+        let path = temp_dir.join(format!(
+            "pksdb-mem-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let mut journal = Self::open(&path, SyncPolicy::OnFlush)?;
+        journal.delete_on_drop = true;
+        Ok(journal)
+    }
+
+    /// 追加写入单条记录，返回 payload 在文件中的偏移
+    ///
+    /// Group commit 模式下：先编码到 batch_buf，达到阈值后一次性 write_all + fsync
+    pub fn append(&self, payload: &[u8]) -> std::io::Result<u64> {
+        let mut writer = self.writer.lock().unwrap();
+
+        // WriteThrough 模式：直接 write + fsync，不缓冲
+        if matches!(self.sync_policy, SyncPolicy::WriteThrough) {
+            return self.append_writethrough(&mut writer, payload);
+        }
+
+        // Group commit：缓冲到 batch_buf
+        let payload_offset =
+            writer.write_pos + writer.batch_buf.len() as u64 + format::FRAME_HEADER_SIZE as u64;
+        format::encode_frame(&mut writer.batch_buf, payload);
+        writer.batch_count += 1;
+
+        // 检查是否需要自动 flush
+        if writer.batch_buf.len() >= writer.batch_max_bytes
+            || writer.batch_count >= writer.batch_max_count
+            || writer.last_flush.elapsed().as_millis() >= writer.flush_interval_ms as u128
+        {
+            writer.flush_batch()?;
+        }
+
+        Ok(payload_offset)
+    }
+
+    /// WriteThrough 模式的单条追加
+    fn append_writethrough(
+        &self,
+        writer: &mut JournalWriter,
+        payload: &[u8],
+    ) -> std::io::Result<u64> {
+        let payload_offset = writer.write_pos + format::FRAME_HEADER_SIZE as u64;
+        let mut frame_buf = Vec::with_capacity(format::FRAME_OVERHEAD + payload.len());
+        format::encode_frame(&mut frame_buf, payload);
+        writer.file.write_all(&frame_buf)?;
+        writer.write_pos += frame_buf.len() as u64;
+        writer.file.sync_data()?;
+        Ok(payload_offset)
+    }
+
+    /// 批量追加写入，返回每个 payload 的偏移
+    pub fn append_batch(&self, payloads: &[&[u8]]) -> std::io::Result<BatchResult> {
+        if payloads.is_empty() {
+            return Ok(BatchResult {
+                offsets: Vec::new(),
+            });
+        }
+
+        let mut writer = self.writer.lock().unwrap();
+
+        // WriteThrough 模式：直接写
+        if matches!(self.sync_policy, SyncPolicy::WriteThrough) {
+            return self.append_batch_writethrough(&mut writer, payloads);
+        }
+
+        // Group commit：缓冲
+        let mut offsets = Vec::with_capacity(payloads.len());
+        for payload in payloads {
+            let payload_offset = writer.write_pos + writer.batch_buf.len() as u64
+                + format::FRAME_HEADER_SIZE as u64;
+            offsets.push(payload_offset);
+            format::encode_frame(&mut writer.batch_buf, payload);
+            writer.batch_count += 1;
+        }
+
+        // 达到阈值则 flush
+        if writer.batch_buf.len() >= writer.batch_max_bytes
+            || writer.batch_count >= writer.batch_max_count
+        {
+            writer.flush_batch()?;
+        }
+
+        Ok(BatchResult { offsets })
+    }
+
+    /// WriteThrough 模式的批量追加
+    fn append_batch_writethrough(
+        &self,
+        writer: &mut JournalWriter,
+        payloads: &[&[u8]],
+    ) -> std::io::Result<BatchResult> {
+        let mut offsets = Vec::with_capacity(payloads.len());
+        let mut frame_buf = Vec::with_capacity(payloads.len() * 64);
+        for payload in payloads {
+            let payload_offset =
+                writer.write_pos + frame_buf.len() as u64 + format::FRAME_HEADER_SIZE as u64;
+            offsets.push(payload_offset);
+            format::encode_frame(&mut frame_buf, payload);
+        }
+        writer.file.write_all(&frame_buf)?;
+        writer.write_pos += frame_buf.len() as u64;
+        writer.file.sync_data()?;
+        Ok(BatchResult { offsets })
+    }
+
+    /// 刷盘：先 flush 缓冲，再 fsync
+    pub fn sync(&self) -> std::io::Result<()> {
+        let mut writer = self.writer.lock().unwrap();
+        writer.flush_batch()?;
+        writer.file.sync_data()?;
+        Ok(())
+    }
+
+    /// 原子替换底层文件（用于 compact）
+    pub fn swap_file(&self, replacement_path: &Path) -> std::io::Result<()> {
+        let mut writer = self.writer.lock().unwrap();
+        writer.flush_batch()?;
+
+        // 关闭旧文件句柄（Windows 上 rename 要求目标文件未被打开）
+        let dummy = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .open(self.path.with_extension("tmp_swap"))?;
+        writer.file = dummy;
+        writer.write_pos = 0;
+
+        // 原子 rename
+        fs::rename(replacement_path, &self.path)?;
+
+        // 重新打开
+        let new_file = OpenOptions::new()
+            .create(false)
+            .read(true)
+            .append(true)
+            .open(&self.path)?;
+
+        let new_len = new_file.metadata()?.len();
+        let new_mmap = unsafe { Mmap::map(&new_file)? };
+
+        writer.file = new_file;
+        writer.write_pos = new_len;
+
+        // 清理临时 swap 文件
+        let _ = fs::remove_file(self.path.with_extension("tmp_swap"));
+
+        self.mmap_state.store(Arc::new(MmapState {
+            mmap: new_mmap,
+            len: new_len,
+        }));
+
+        Ok(())
+    }
+
+    /// 获取当前写入位置
+    pub fn write_pos(&self) -> u64 {
+        self.writer.lock().unwrap().write_pos
+    }
+
+    /// 获取文件路径
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// 文件大小
+    pub fn file_size(&self) -> u64 {
+        self.writer.lock().unwrap().write_pos
+    }
+}
+
+impl Drop for Journal {
+    fn drop(&mut self) {
+        // drop 时先 flush 缓冲区
+        if let Ok(mut writer) = self.writer.lock() {
+            let _ = writer.flush_batch();
+        }
+        // 仅内存模式删除临时文件
+        if self.delete_on_drop {
+            let _ = fs::remove_file(&self.path);
+            let _ = fs::remove_file(self.path.with_extension("meta"));
+        }
+    }
+}

@@ -1,0 +1,207 @@
+//! 分片 seqlock 哈希索引 — 公共类型与读操作
+//!
+//! 内存模型: 64 分片 × 初始 1024 槽 × 32 bytes/槽 = 2 MB
+//! 负载因子 0.75 触发扩容。读路径: seqlock 无锁。
+
+use super::hash::hash_key;
+use super::shard::{Shard, ShardInner, INITIAL_CAPACITY, NUM_SHARDS};
+use super::slot::*;
+
+// ── 公共操作结果 ────────────────────────────────────────────────────────
+
+/// 替换操作结果
+#[derive(Debug)]
+pub enum ReplaceResult {
+    /// 新插入，无旧值
+    Inserted,
+    /// 替换了旧值，返回旧偏移
+    Replaced(u64),
+    /// 需要扩容后重试
+    NeedGrow,
+}
+
+// ── Index ───────────────────────────────────────────────────────────────
+
+/// 分片 seqlock 哈希索引
+///
+/// 改进自 emdb index.rs：
+/// 1. 哈希函数使用 wyhash 双质数混合（避免 FxHash 的结构化碰撞）
+/// 2. overflow map 支持退化回 OCCUPIED（emdb 永不退化）
+/// 3. 线性探测 + tombstone 复用（与 emdb 一致）
+/// 4. 读路径: seqlock 无锁（与 emdb 一致）
+pub struct Index {
+    pub(crate) shards: Vec<Shard>,
+}
+
+impl std::fmt::Debug for Index {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Index")
+            .field("shard_count", &self.shards.len())
+            .finish()
+    }
+}
+
+impl Index {
+    /// 创建新的哈希索引，初始化 64 个分片
+    pub fn new() -> Self {
+        let shards: Vec<Shard> = (0..NUM_SHARDS)
+            .map(|_| Shard {
+                inner: parking_lot::RwLock::new(ShardInner::new(INITIAL_CAPACITY)),
+            })
+            .collect();
+        Self { shards }
+    }
+
+    /// 根据哈希值计算分片索引
+    #[inline]
+    pub(crate) fn shard_index(&self, hash: u64) -> usize {
+        (hash as usize) & (NUM_SHARDS - 1)
+    }
+
+    /// 返回 key 所在的分片索引（供 insert_many 按分片分组用）
+    #[inline]
+    pub fn key_shard_index(&self, key: &[u8]) -> usize {
+        let h = hash_key(key);
+        self.shard_index(h)
+    }
+
+    /// 返回分片总数
+    #[inline]
+    pub fn num_shards(&self) -> usize {
+        NUM_SHARDS
+    }
+
+    /// 查找 key 对应的文件偏移
+    pub fn get(&self, key: &[u8]) -> Option<u64> {
+        let h = hash_key(key);
+        let shard = &self.shards[self.shard_index(h)];
+        let inner = shard.inner.read();
+        for idx in inner.probe(h) {
+            let slot = &inner.slots[idx];
+            loop {
+                if let Some(snap) = slot.read() {
+                    match snap.state {
+                        STATE_EMPTY => return None,
+                        STATE_OCCUPIED if snap.hash == h => return Some(snap.offset),
+                        STATE_OVERFLOW if snap.hash == h => {
+                            if let Some(off) = Self::get_from_overflow(&inner, h, key) {
+                                return Some(off);
+                            }
+                        }
+                        _ => {}
+                    }
+                    break;
+                }
+                std::hint::spin_loop();
+            }
+        }
+        None
+    }
+
+    /// 从 overflow 表中查找 key
+    fn get_from_overflow(inner: &ShardInner, hash: u64, key: &[u8]) -> Option<u64> {
+        if let Some(entries) = inner.overflow().get(&hash) {
+            for (k, off) in entries.iter() {
+                if k == key {
+                    return Some(*off);
+                }
+            }
+        }
+        None
+    }
+
+    /// 线性扫描所有分片槽位，收集所有 OCCUPIED + OVERFLOW 的 offset
+    ///
+    /// 比 live_keys + per-key get() 快得多（顺序内存访问 vs 随机哈希查找）
+    pub fn collect_all_offsets(&self) -> Vec<u64> {
+        let mut offsets = Vec::new();
+        for shard in &self.shards {
+            let inner = shard.inner.read();
+            for slot in inner.slots.iter() {
+                if let Some(snap) = slot.read() {
+                    if snap.state == STATE_OCCUPIED {
+                        offsets.push(snap.offset);
+                    }
+                }
+            }
+            let overflow = inner.overflow();
+            for entries in overflow.values() {
+                for (_, off) in entries {
+                    offsets.push(*off);
+                }
+            }
+        }
+        offsets
+    }
+
+    /// 遍历所有 OCCUPIED 条目，调用回调函数
+    pub fn for_each_entry<F>(&self, mut callback: F)
+    where
+        F: FnMut(&[u8], u64),
+    {
+        for shard in self.shards.iter() {
+            let inner = shard.inner.read();
+            for slot in inner.slots.iter() {
+                let snap = loop {
+                    if let Some(s) = slot.read() {
+                        break s;
+                    }
+                    std::hint::spin_loop();
+                };
+                if snap.state == STATE_OCCUPIED {
+                    callback(&[], snap.offset);
+                }
+            }
+        }
+    }
+
+    /// 遍历所有存活条目（用于 scan / compact）
+    ///
+    /// 注意：返回的是 (hash, offset)，engine 需要从文件读取 key
+    pub fn iter_entries(&self) -> Vec<(Vec<u8>, u64)> {
+        let mut entries = Vec::new();
+        for shard in &self.shards {
+            let inner = shard.inner.read();
+            for slot in inner.slots.iter() {
+                if let Some(snap) = slot.read() {
+                    if snap.state == STATE_OCCUPIED {
+                        entries.push((snap.hash, snap.offset));
+                    }
+                }
+            }
+            for (h, vec) in inner.overflow().iter() {
+                for (_, off) in vec {
+                    entries.push((*h, *off));
+                }
+            }
+        }
+        Vec::new()
+    }
+
+    /// 返回总记录数（近似值，不含 tombstone）
+    pub fn len(&self) -> usize {
+        let mut count = 0;
+        for shard in &self.shards {
+            let inner = shard.inner.read();
+            for slot in inner.slots.iter() {
+                if let Some(snap) = slot.read() {
+                    if snap.state == STATE_OCCUPIED {
+                        count += 1;
+                    }
+                }
+            }
+            for entries in inner.overflow().values() {
+                count += entries.len();
+            }
+        }
+        count
+    }
+
+    /// 清空索引
+    pub fn clear(&self) {
+        for shard in &self.shards {
+            let mut inner = shard.inner.write();
+            *inner = ShardInner::new(INITIAL_CAPACITY);
+        }
+    }
+}
