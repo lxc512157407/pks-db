@@ -1,0 +1,239 @@
+/// 列存表 (Columnar Table) — 表定义与数据操作
+///
+/// 包含表模式定义、列存表的 CRUD 操作、
+/// 向量化扫描、过滤、聚合计算等功能。
+
+use std::collections::{HashMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+
+use super::types::{ColumnType, ColumnValue, Aggregation, compare_values};
+use super::block::{ColumnBlock, BLOCK_SIZE};
+use super::zone_map::ZoneMap;
+use super::types::Encoding;
+
+// ========================================================================
+// 表模式定义
+// ========================================================================
+
+/// 列存表定义
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ColumnarSchema {
+    pub table_name: String,
+    pub columns: Vec<ColumnDef>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ColumnDef {
+    pub name: String,
+    pub col_type: ColumnType,
+    pub nullable: bool,
+}
+
+/// 块统计信息
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BlockStats {
+    pub row_count: usize,
+    pub encoding: Encoding,
+    pub zone_map: Option<ZoneMap>,
+}
+
+// ========================================================================
+// 列存表
+// ========================================================================
+
+/// 列存表
+pub struct ColumnarTable {
+    pub schema: ColumnarSchema,
+    /// 列名 → 列块列表
+    columns: HashMap<String, Vec<ColumnBlock>>,
+    /// 当前行数
+    row_count: usize,
+}
+
+impl ColumnarTable {
+    pub fn new(schema: ColumnarSchema) -> Self {
+        let mut columns = HashMap::new();
+        for col in &schema.columns {
+            columns.entry(col.name.clone()).or_insert_with(|| vec![ColumnBlock::new()]);
+        }
+        ColumnarTable {
+            schema,
+            columns,
+            row_count: 0,
+        }
+    }
+
+    /// 插入一行
+    pub fn insert_row(&mut self, row: HashMap<String, ColumnValue>) {
+        for col_def in &self.schema.columns {
+            let value = row.get(&col_def.name).cloned().unwrap_or(ColumnValue::Null);
+            let blocks = self.columns.get_mut(&col_def.name).unwrap();
+
+            // 如果最后一个块满了，创建新块
+            if blocks.last().map(|b| b.is_full()).unwrap_or(true) {
+                blocks.push(ColumnBlock::new());
+            }
+
+            blocks.last_mut().unwrap().push(value);
+        }
+        self.row_count += 1;
+    }
+
+    /// 批量插入
+    pub fn insert_batch(&mut self, rows: Vec<HashMap<String, ColumnValue>>) {
+        for row in rows {
+            self.insert_row(row);
+        }
+    }
+
+    /// 获取指定列的值
+    pub fn get_column(&self, col_name: &str) -> Option<&Vec<ColumnBlock>> {
+        self.columns.get(col_name)
+    }
+
+    /// 获取指定行的所有列值
+    pub fn get_row(&self, row_idx: usize) -> Option<HashMap<String, ColumnValue>> {
+        if row_idx >= self.row_count {
+            return None;
+        }
+        let block_idx = row_idx / BLOCK_SIZE;
+        let offset = row_idx % BLOCK_SIZE;
+
+        let mut result = HashMap::new();
+        for col_def in &self.schema.columns {
+            if let Some(blocks) = self.columns.get(&col_def.name) {
+                if let Some(block) = blocks.get(block_idx) {
+                    if let Some(value) = block.get(offset) {
+                        result.insert(col_def.name.clone(), value.clone());
+                        continue;
+                    }
+                }
+            }
+            result.insert(col_def.name.clone(), ColumnValue::Null);
+        }
+        Some(result)
+    }
+
+    /// 向量化列扫描：扫描指定列的所有数据
+    pub fn scan_column(&self, col_name: &str) -> Vec<ColumnValue> {
+        if let Some(blocks) = self.columns.get(col_name) {
+            blocks.iter().flat_map(|b| b.data.iter().cloned()).collect()
+        } else {
+            vec![]
+        }
+    }
+
+    /// 向量化过滤扫描：返回满足条件的行号
+    pub fn filter_scan<F>(&self, col_name: &str, predicate: F) -> Vec<usize>
+    where
+        F: Fn(&ColumnValue) -> bool,
+    {
+        if let Some(blocks) = self.columns.get(col_name) {
+            let mut result = Vec::new();
+            let mut base = 0usize;
+            for block in blocks {
+                let _ = &block.zone_map; // Zone Map 剪枝占位
+                for (i, val) in block.data.iter().enumerate() {
+                    if predicate(val) {
+                        result.push(base + i);
+                    }
+                }
+                base += block.row_count;
+            }
+            result
+        } else {
+            vec![]
+        }
+    }
+
+    /// 多列联合过滤
+    pub fn multi_column_filter(
+        &self,
+        filters: &[(String, Box<dyn Fn(&ColumnValue) -> bool>)],
+    ) -> Vec<usize> {
+        if filters.is_empty() {
+            return (0..self.row_count).collect();
+        }
+
+        // 逐列过滤取交集
+        let mut result: Option<Vec<usize>> = None;
+        for (col_name, predicate) in filters {
+            let matched = self.filter_scan(col_name, |v| predicate(v));
+            result = Some(match result {
+                None => matched,
+                Some(prev) => {
+                    let set: HashSet<usize> = matched.into_iter().collect();
+                    prev.into_iter().filter(|r| set.contains(r)).collect()
+                }
+            });
+        }
+        result.unwrap_or_default()
+    }
+
+    /// 聚合计算
+    pub fn aggregate(&self, col_name: &str, agg: &Aggregation) -> Option<ColumnValue> {
+        let values = self.scan_column(col_name);
+        match agg {
+            Aggregation::Count => Some(ColumnValue::Int64(values.len() as i64)),
+            Aggregation::CountNonNull => {
+                let count = values.iter().filter(|v| !v.is_null()).count();
+                Some(ColumnValue::Int64(count as i64))
+            }
+            Aggregation::Sum => {
+                let sum: f64 = values.iter().filter_map(|v| v.as_f64()).sum();
+                Some(ColumnValue::Float64(sum))
+            }
+            Aggregation::Avg => {
+                let nums: Vec<f64> = values.iter().filter_map(|v| v.as_f64()).collect();
+                if nums.is_empty() {
+                    None
+                } else {
+                    Some(ColumnValue::Float64(nums.iter().sum::<f64>() / nums.len() as f64))
+                }
+            }
+            Aggregation::Min => {
+                values.iter().filter(|v| !v.is_null()).min_by(|a, b| compare_values(a, b)).cloned()
+            }
+            Aggregation::Max => {
+                values.iter().filter(|v| !v.is_null()).max_by(|a, b| compare_values(a, b)).cloned()
+            }
+            Aggregation::CountDistinct => {
+                let distinct: HashSet<String> = values
+                    .iter()
+                    .filter(|v| !v.is_null())
+                    .map(|v| format!("{:?}", v))
+                    .collect();
+                Some(ColumnValue::Int64(distinct.len() as i64))
+            }
+        }
+    }
+
+    /// Finalize：计算 Zone Map + 自动编码
+    pub fn finalize(&mut self) {
+        for blocks in self.columns.values_mut() {
+            for block in blocks.iter_mut() {
+                block.compute_zone_map();
+                block.auto_encode();
+            }
+        }
+    }
+
+    /// 行数
+    pub fn row_count(&self) -> usize {
+        self.row_count
+    }
+
+    /// 列统计
+    pub fn column_stats(&self, col_name: &str) -> Vec<BlockStats> {
+        if let Some(blocks) = self.columns.get(col_name) {
+            blocks.iter().map(|b| BlockStats {
+                row_count: b.row_count,
+                encoding: b.encoding.clone(),
+                zone_map: b.zone_map.clone(),
+            }).collect()
+        } else {
+            vec![]
+        }
+    }
+}

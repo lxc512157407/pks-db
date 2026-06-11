@@ -1,0 +1,248 @@
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+
+use super::types::{HourglassConfig, EdgeEntry, NodeDegree, EdgeQueryResult, DegreeQueryResult};
+
+/// 图流摘要（HourglassSketch 两阶段结构）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HourglassSketch {
+    /// 配置
+    config: HourglassConfig,
+    /// Stage 1: 粗粒度 CM Sketch（所有边的权重估计）
+    stage1: Vec<Vec<u64>>,
+    /// Stage 2: 精确计数器（重量级边）
+    stage2: Vec<Vec<Option<EdgeEntry>>>,
+    /// 节点度数汇总（src → 总出度, dst → 总入度）
+    degree_summary: HashMap<String, NodeDegree>,
+    /// 已处理的边总数
+    edge_count: u64,
+}
+
+impl HourglassSketch {
+    /// 创建新的 HourglassSketch
+    pub fn new(config: HourglassConfig) -> Self {
+        let stage1 = vec![vec![0u64; config.cols]; config.rows];
+        let stage2 = vec![vec![None; config.heavy_cols]; config.heavy_rows];
+        HourglassSketch {
+            config,
+            stage1,
+            stage2,
+            degree_summary: HashMap::new(),
+            edge_count: 0,
+        }
+    }
+
+    /// 使用默认配置创建
+    pub fn with_default() -> Self {
+        Self::new(HourglassConfig::default())
+    }
+
+    /// 为 Stage 1 的第 r 行计算列索引
+    fn stage1_col(&self, r: usize, edge_key: &str) -> usize {
+        let seed = match r {
+            0 => 0xcbf29ce484222325,
+            1 => 0x9e3779b97f4a7c15,
+            2 => 0xc6a4a7935bd1e995,
+            _ => (0x100000001b3_u64).wrapping_add(r as u64),
+        };
+        let mut hash = seed;
+        for &byte in edge_key.as_bytes() {
+            hash ^= byte as u64;
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        (hash % self.config.cols as u64) as usize
+    }
+
+    /// 为 Stage 2 的第 r 行计算列索引
+    fn stage2_col(&self, r: usize, edge_key: &str) -> usize {
+        let seed = match r {
+            0 => 0x9e3779b97f4a7c15,
+            1 => 0xcbf29ce484222325,
+            2 => 0xdeadbeefdeadbeef,
+            _ => 0xc6a4a7935bd1e995_u64.wrapping_add(r as u64),
+        };
+        let mut hash = seed;
+        for &byte in edge_key.as_bytes() {
+            hash ^= byte as u64;
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        (hash % self.config.heavy_cols as u64) as usize
+    }
+
+    /// 构造边 key
+    fn edge_key(src: &str, dst: &str) -> String {
+        format!("{}:{}", src, dst)
+    }
+
+    /// 插入边 (src, dst, weight)
+    pub fn add_edge(&mut self, src: &str, dst: &str, weight: u64) {
+        let key = Self::edge_key(src, dst);
+        self.edge_count += 1;
+
+        // Stage 1: 更新所有行的计数器
+        for r in 0..self.config.rows {
+            let c = self.stage1_col(r, &key);
+            self.stage1[r][c] = self.stage1[r][c].saturating_add(weight);
+        }
+
+        // 检查是否达到重量级阈值
+        let est = self.query_edge_weight(src, dst);
+        if est >= self.config.heavy_threshold {
+            self.promote_to_stage2(&key, src, dst, est);
+        }
+
+        // 更新度数汇总
+        self.update_degree_summary(src, dst, weight);
+    }
+
+    /// 更新度数汇总
+    fn update_degree_summary(&mut self, src: &str, dst: &str, weight: u64) {
+        let src_degree = self.degree_summary.entry(src.to_string()).or_default();
+        src_degree.out_degree += 1;
+        src_degree.total_weight = src_degree.total_weight.saturating_add(weight);
+
+        let dst_degree = self.degree_summary.entry(dst.to_string()).or_default();
+        dst_degree.in_degree += 1;
+        dst_degree.total_weight = dst_degree.total_weight.saturating_add(weight);
+    }
+
+    /// 将重量级边提升到 Stage 2
+    fn promote_to_stage2(&mut self, key: &str, src: &str, dst: &str, weight: u64) {
+        let entry = EdgeEntry {
+            src: src.to_string(),
+            dst: dst.to_string(),
+            weight,
+        };
+
+        for r in 0..self.config.heavy_rows {
+            let c = self.stage2_col(r, key);
+            match &self.stage2[r][c] {
+                None => {
+                    self.stage2[r][c] = Some(entry.clone());
+                    return;
+                }
+                Some(existing) if existing.src == src && existing.dst == dst => {
+                    self.stage2[r][c] = Some(entry);
+                    return;
+                }
+                Some(existing) if existing.weight < weight => {
+                    self.stage2[r][c] = Some(entry);
+                    return;
+                }
+                _ => continue,
+            }
+        }
+    }
+
+    /// 查询边权重（取 Stage 1 所有行的最小值）
+    pub fn query_edge_weight(&self, src: &str, dst: &str) -> u64 {
+        let key = Self::edge_key(src, dst);
+
+        // 先查 Stage 2（精确）
+        for r in 0..self.config.heavy_rows {
+            let c = self.stage2_col(r, &key);
+            if let Some(entry) = &self.stage2[r][c] {
+                if entry.src == src && entry.dst == dst {
+                    return entry.weight;
+                }
+            }
+        }
+
+        // Stage 1: 取最小值（CM Sketch 标准查询）
+        let mut min_weight = u64::MAX;
+        for r in 0..self.config.rows {
+            let c = self.stage1_col(r, &key);
+            min_weight = min_weight.min(self.stage1[r][c]);
+        }
+
+        if min_weight == u64::MAX { 0 } else { min_weight }
+    }
+
+    /// 查询边详细信息
+    pub fn query_edge(&self, src: &str, dst: &str) -> EdgeQueryResult {
+        let key = Self::edge_key(src, dst);
+
+        // 检查 Stage 2
+        for r in 0..self.config.heavy_rows {
+            let c = self.stage2_col(r, &key);
+            if let Some(entry) = &self.stage2[r][c] {
+                if entry.src == src && entry.dst == dst {
+                    return EdgeQueryResult {
+                        src: src.to_string(),
+                        dst: dst.to_string(),
+                        estimated_weight: entry.weight,
+                        is_heavy: true,
+                    };
+                }
+            }
+        }
+
+        let est = self.query_edge_weight(src, dst);
+        EdgeQueryResult {
+            src: src.to_string(),
+            dst: dst.to_string(),
+            estimated_weight: est,
+            is_heavy: false,
+        }
+    }
+
+    /// 查询节点度数
+    pub fn query_degree(&self, node: &str) -> DegreeQueryResult {
+        match self.degree_summary.get(node) {
+            Some(deg) => DegreeQueryResult {
+                node: node.to_string(),
+                out_degree: deg.out_degree,
+                in_degree: deg.in_degree,
+                total_weight: deg.total_weight,
+            },
+            None => DegreeQueryResult {
+                node: node.to_string(),
+                out_degree: 0,
+                in_degree: 0,
+                total_weight: 0,
+            },
+        }
+    }
+
+    /// 获取所有重量级边
+    pub fn heavy_edges(&self) -> Vec<&EdgeEntry> {
+        let mut seen = HashSet::new();
+        let mut result = Vec::new();
+        for row in &self.stage2 {
+            for entry in row.iter().flatten() {
+                let key = format!("{}:{}", entry.src, entry.dst);
+                if seen.insert(key) {
+                    result.push(entry);
+                }
+            }
+        }
+        result
+    }
+
+    /// 获取节点度数排名（按 total_weight 降序）
+    pub fn top_nodes(&self, k: usize) -> Vec<DegreeQueryResult> {
+        let mut nodes: Vec<_> = self
+            .degree_summary
+            .iter()
+            .map(|(name, deg)| DegreeQueryResult {
+                node: name.clone(),
+                out_degree: deg.out_degree,
+                in_degree: deg.in_degree,
+                total_weight: deg.total_weight,
+            })
+            .collect();
+        nodes.sort_by(|a, b| b.total_weight.cmp(&a.total_weight));
+        nodes.truncate(k);
+        nodes
+    }
+
+    /// 已处理边数
+    pub fn edge_count(&self) -> u64 {
+        self.edge_count
+    }
+
+    /// 已追踪节点数
+    pub fn node_count(&self) -> usize {
+        self.degree_summary.len()
+    }
+}

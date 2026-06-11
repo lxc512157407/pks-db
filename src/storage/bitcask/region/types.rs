@@ -62,7 +62,7 @@ pub struct KeyZoneMap {
 }
 
 impl KeyZoneMap {
-    pub fn update(&mut self, key: &[u8]) {
+    pub(crate) fn update(&mut self, key: &[u8]) {
         if self.min_key.as_ref().is_none_or(|min| key < min.as_slice()) {
             self.min_key = Some(key.to_vec());
         }

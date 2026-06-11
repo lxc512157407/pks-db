@@ -167,90 +167,107 @@ impl PaxBackend {
         Ok(())
     }
 
-    /// GPU 加速扫描过滤
+    /// GPU 加速扫描过滤（阈值 5000 行）
     fn gpu_scan_filtered(&self, table: &PaxTable, filters: &HashMap<String, Value>) -> Option<Vec<Row>> {
         let total_rows: usize = table.blocks.iter().map(|b| b.row_count).sum();
         if total_rows < 5000 {
             return None;
         }
 
-        let mut column_inputs = Vec::new();
-        for (name, val) in filters {
-            if let Some(&col_idx) = table.field_index.get(name) {
-                if col_idx < table.blocks[0].columns.len() {
-                    let mut values = Vec::with_capacity(total_rows);
-                    for block in &table.blocks {
-                        if col_idx < block.columns.len() {
-                            for cv in &block.columns[col_idx].data {
-                                values.push(utils::column_value_to_f64(cv));
-                            }
-                        }
-                    }
-
-                    if let Some(op) = utils::parse_filter_op(val) {
-                        column_inputs.push(ColumnFilterInput {
-                            column: name.clone(),
-                            values,
-                            op,
-                        });
-                    }
-                }
-            }
-        }
-
+        let column_inputs = Self::extract_gpu_column_inputs(table, filters, total_rows);
         if column_inputs.is_empty() {
             return None;
         }
 
         let result = self.gpu_router.scan_filter_with_threshold(&column_inputs, total_rows);
+        Some(Self::build_rows_from_gpu_indices(table, &result.row_indices))
+    }
 
-        let mut rows = Vec::with_capacity(result.count);
+    /// 从过滤条件提取 GPU 所需的列数据
+    fn extract_gpu_column_inputs(
+        table: &PaxTable,
+        filters: &HashMap<String, Value>,
+        total_rows: usize,
+    ) -> Vec<ColumnFilterInput> {
+        let mut inputs = Vec::new();
+        for (name, val) in filters {
+            if let Some(&col_idx) = table.field_index.get(name) {
+                if col_idx >= table.blocks[0].columns.len() {
+                    continue;
+                }
+                let values = Self::collect_column_f64(table, col_idx, total_rows);
+                if let Some(op) = utils::parse_filter_op(val) {
+                    inputs.push(ColumnFilterInput { column: name.clone(), values, op });
+                }
+            }
+        }
+        inputs
+    }
+
+    /// 收集指定列的所有 f64 值（跨 block）
+    fn collect_column_f64(table: &PaxTable, col_idx: usize, capacity: usize) -> Vec<f64> {
+        let mut values = Vec::with_capacity(capacity);
+        for block in &table.blocks {
+            if col_idx < block.columns.len() {
+                for cv in &block.columns[col_idx].data {
+                    values.push(utils::column_value_to_f64(cv));
+                }
+            }
+        }
+        values
+    }
+
+    /// 根据 GPU 返回的行索引构建 Row 列表
+    fn build_rows_from_gpu_indices(
+        table: &PaxTable,
+        row_indices: &[u32],
+    ) -> Vec<Row> {
+        let mut rows = Vec::with_capacity(row_indices.len());
         let field_names = &table.field_names;
         let num_fields = field_names.len();
 
-        for &row_idx in &result.row_indices {
+        for &row_idx in row_indices {
             let row_idx = row_idx as usize;
-            let mut remaining = row_idx;
-            let mut block_idx = 0;
-            let mut offset = 0;
-
-            for (i, block) in table.blocks.iter().enumerate() {
-                if remaining < block.row_count {
-                    block_idx = i;
-                    offset = remaining;
-                    break;
-                }
-                remaining -= block.row_count;
-                block_idx = i + 1;
-            }
-
-            if block_idx >= table.blocks.len() {
+            let Some((block_idx, offset)) = Self::locate_row(table, row_idx) else {
                 continue;
-            }
-
+            };
             let block = &table.blocks[block_idx];
             if offset >= block.row_count || block.deleted[offset] {
                 continue;
             }
-
-            let mut values = smallvec::SmallVec::with_capacity(num_fields);
-            for ci in 0..num_fields {
-                let cv = if ci < block.columns.len() && offset < block.columns[ci].data.len() {
-                    utils::column_value_to_compact(&block.columns[ci].data[offset])
-                } else {
-                    CompactValue::Null
-                };
-                values.push(cv);
-            }
-
-            rows.push(Row {
-                key: block.keys[offset],
-                field_names: Arc::new(field_names.clone()),
-                values,
-            });
+            rows.push(Self::assemble_row(block, offset, field_names, num_fields));
         }
+        rows
+    }
 
-        Some(rows)
+    /// 定位全局行索引对应的 (block_idx, offset)
+    fn locate_row(table: &PaxTable, mut remaining: usize) -> Option<(usize, usize)> {
+        for (i, block) in table.blocks.iter().enumerate() {
+            if remaining < block.row_count {
+                return Some((i, remaining));
+            }
+            remaining -= block.row_count;
+        }
+        None
+    }
+
+    /// 从 block 的指定 offset 组装一行 Row
+    fn assemble_row(
+        block: &PaxBlock,
+        offset: usize,
+        field_names: &[String],
+        num_fields: usize,
+    ) -> Row {
+        let mut values = smallvec::SmallVec::with_capacity(num_fields);
+        for ci in 0..num_fields {
+            let cv = if ci < block.columns.len() && offset < block.columns[ci].data.len() {
+                utils::column_value_to_compact(&block.columns[ci].data[offset])
+            } else {
+                CompactValue::Null
+            };
+            values.push(cv);
+        }
+        Row { key: block.keys[offset], field_names: Arc::new(field_names.to_vec()), values }
     }
 }
 
@@ -492,141 +509,5 @@ impl StorageBackend for PaxBackend {
     }
 }
 
-// ========================================================================
-// 测试
-// ========================================================================
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::entity::{FieldDef, FieldType};
-
-    fn make_test_entity() -> EntityDef {
-        EntityDef {
-            table_name: "users".into(),
-            fields: vec![
-                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-                FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
-                FieldDef { name: "age".into(), field_type: FieldType::I64, ..Default::default() },
-                FieldDef { name: "salary".into(), field_type: FieldType::F64, ..Default::default() },
-                FieldDef { name: "status".into(), field_type: FieldType::String, ..Default::default() },
-            ],
-            relations: HashMap::new(),
-            mode: Default::default(),
-        }
-    }
-
-    fn make_user_values(id: i64) -> HashMap<String, Value> {
-        let mut m = HashMap::new();
-        m.insert("id".into(), serde_json::json!(id));
-        m.insert("name".into(), serde_json::json!(format!("user_{id}")));
-        m.insert("age".into(), serde_json::json!(25 + id % 50));
-        m.insert("salary".into(), serde_json::json!(50000.0 + id as f64 * 100.0));
-        m.insert("status".into(), serde_json::json!("active"));
-        m
-    }
-
-    #[test]
-    fn test_pax_insert_and_get() {
-        let backend = PaxBackend::new();
-        backend.create_table(&make_test_entity()).unwrap();
-        backend.insert("users", 1, make_user_values(1)).unwrap();
-        let row = backend.get("users", 1).unwrap().unwrap();
-        assert_eq!(row.key, 1);
-        assert_eq!(row.get("name").unwrap().as_str(), Some("user_1"));
-    }
-
-    #[test]
-    fn test_pax_rotate_and_get() {
-        let backend = PaxBackend::new();
-        backend.create_table(&make_test_entity()).unwrap();
-        for i in 0..2000i64 {
-            backend.insert("users", i, make_user_values(i)).unwrap();
-        }
-        let row = backend.get("users", 500).unwrap().unwrap();
-        assert_eq!(row.key, 500);
-        assert_eq!(row.get("name").unwrap().as_str(), Some("user_500"));
-        let row = backend.get("users", 1999).unwrap().unwrap();
-        assert_eq!(row.key, 1999);
-    }
-
-    #[test]
-    fn test_pax_scan() {
-        let backend = PaxBackend::new();
-        backend.create_table(&make_test_entity()).unwrap();
-        for i in 0..100i64 {
-            backend.insert("users", i, make_user_values(i)).unwrap();
-        }
-        let rows = backend.scan("users").unwrap();
-        assert_eq!(rows.len(), 100);
-    }
-
-    #[test]
-    fn test_pax_scan_projected() {
-        let backend = PaxBackend::new();
-        backend.create_table(&make_test_entity()).unwrap();
-        for i in 0..100i64 {
-            backend.insert("users", i, make_user_values(i)).unwrap();
-        }
-        let rows = backend.scan_projected("users", &["name".into(), "age".into()]).unwrap();
-        assert_eq!(rows.len(), 100);
-        assert_eq!(rows[0].values.len(), 2);
-    }
-
-    #[test]
-    fn test_pax_update() {
-        let backend = PaxBackend::new();
-        backend.create_table(&make_test_entity()).unwrap();
-        backend.insert("users", 1, make_user_values(1)).unwrap();
-        for i in 2..2000i64 {
-            backend.insert("users", i, make_user_values(i)).unwrap();
-        }
-        let mut updates = HashMap::new();
-        updates.insert("name".into(), serde_json::json!("updated_user"));
-        backend.update("users", 1, updates).unwrap();
-        let row = backend.get("users", 1).unwrap().unwrap();
-        assert_eq!(row.get("name").unwrap().as_str(), Some("updated_user"));
-    }
-
-    #[test]
-    fn test_pax_delete() {
-        let backend = PaxBackend::new();
-        backend.create_table(&make_test_entity()).unwrap();
-        for i in 0..2000i64 {
-            backend.insert("users", i, make_user_values(i)).unwrap();
-        }
-        backend.delete("users", 500).unwrap();
-        assert!(backend.get("users", 500).unwrap().is_none());
-        let rows = backend.scan("users").unwrap();
-        assert_eq!(rows.len(), 1999);
-    }
-
-    #[test]
-    fn test_pax_scan_filtered() {
-        let backend = PaxBackend::new();
-        backend.create_table(&make_test_entity()).unwrap();
-        for i in 0..100i64 {
-            let mut vals = make_user_values(i);
-            if i % 2 == 0 {
-                vals.insert("status".into(), serde_json::json!("inactive"));
-            }
-            backend.insert("users", i, vals).unwrap();
-        }
-        let mut filters = HashMap::new();
-        filters.insert("status".into(), serde_json::json!("inactive"));
-        let rows = backend.scan_filtered("users", &filters).unwrap();
-        assert_eq!(rows.len(), 50);
-    }
-
-    #[test]
-    fn test_pax_batch_insert() {
-        let backend = PaxBackend::new();
-        backend.create_table(&make_test_entity()).unwrap();
-        let rows: Vec<(i64, HashMap<String, Value>)> = (0..5000i64).map(|i| (i, make_user_values(i))).collect();
-        backend.insert_many("users", &rows).unwrap();
-        let all = backend.scan("users").unwrap();
-        assert_eq!(all.len(), 5000);
-        let row = backend.get("users", 2500).unwrap().unwrap();
-        assert_eq!(row.get("name").unwrap().as_str(), Some("user_2500"));
-    }
-}
+mod tests;

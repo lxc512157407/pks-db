@@ -220,7 +220,7 @@ impl RegionManager {
         }
     }
 
-    pub fn get_region(&self, region_id: u16) -> std::io::Result<Arc<Journal>> {
+    fn get_region(&self, region_id: u16) -> std::io::Result<Arc<Journal>> {
         self.regions
             .read()
             .get(&region_id)

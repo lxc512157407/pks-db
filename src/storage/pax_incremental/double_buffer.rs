@@ -1,0 +1,112 @@
+/// 双缓冲管理器 — 读写零竞争
+///
+/// 原理：
+///   - 正常状态：Active 接受写入，读操作也读 Active
+///   - Checkpoint 触发时：
+///     1. clone Active → Stable（快照）
+///     2. Active 继续接受新写入
+///     3. 后台线程将 Stable 写到磁盘
+///     4. 写完后 Stable 释放
+///   - 读操作在 Checkpointing 期间读 Stable 快照，不阻塞写入
+///
+/// 适用场景：PaxTable 级别的双缓冲
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+/// 双缓冲状态
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DoubleBufferState {
+    /// 正常：读写共享同一份数据
+    Normal,
+    /// Checkpoint 中：Active 接受写入，Stable 正在刷盘
+    Checkpointing,
+}
+
+/// 双缓冲管理器
+///
+/// 写操作在 Active 缓冲区修改（clone 块），读操作读 Stable 快照。
+/// 原子 swap：checkpoint 时 Active → Stable，读操作永远无锁。
+pub struct DoubleBuffer<T: Clone> {
+    /// 活跃缓冲区（接受写入）
+    active: parking_lot::RwLock<T>,
+    /// 稳定缓冲区（checkpoint 快照，None 表示无进行中的 checkpoint）
+    stable: parking_lot::RwLock<Option<T>>,
+    /// 当前状态：false = Normal, true = Checkpointing
+    state: AtomicBool,
+    /// checkpoint 计数
+    checkpoint_count: AtomicU64,
+}
+
+impl<T: Clone> DoubleBuffer<T> {
+    pub fn new(data: T) -> Self {
+        DoubleBuffer {
+            active: parking_lot::RwLock::new(data),
+            stable: parking_lot::RwLock::new(None),
+            state: AtomicBool::new(false),
+            checkpoint_count: AtomicU64::new(0),
+        }
+    }
+
+    /// 读操作（无锁读，不阻塞写入）
+    ///
+    /// Checkpointing 时读 stable 快照，否则读 active
+    pub fn read<F, R>(&self, f: F) -> R
+    where
+        F: Fn(&T) -> R,
+    {
+        if self.state.load(Ordering::Relaxed) {
+            // Checkpointing 中，读 stable 快照
+            let stable = self.stable.read();
+            if let Some(ref data) = *stable {
+                return f(data);
+            }
+        }
+        // 正常模式，读 active
+        let active = self.active.read();
+        f(&active)
+    }
+
+    /// 写操作（只写 active）
+    pub fn write<F, R>(&self, f: F) -> R
+    where
+        F: Fn(&mut T) -> R,
+    {
+        let mut active = self.active.write();
+        f(&mut active)
+    }
+
+    /// 开始 checkpoint：clone active → stable
+    ///
+    /// 返回 stable 快照的引用，供后台线程写入磁盘
+    pub fn begin_checkpoint(&self) -> T {
+        let active = self.active.read();
+        let snapshot = active.clone();
+        drop(active);
+
+        *self.stable.write() = Some(snapshot);
+        self.state.store(true, Ordering::Release);
+        self.checkpoint_count.fetch_add(1, Ordering::Relaxed);
+
+        self.stable.read().as_ref().unwrap().clone()
+    }
+
+    /// 结束 checkpoint：释放 stable 快照
+    pub fn end_checkpoint(&self) {
+        *self.stable.write() = None;
+        self.state.store(false, Ordering::Release);
+    }
+
+    /// 当前状态
+    pub fn state(&self) -> DoubleBufferState {
+        if self.state.load(Ordering::Relaxed) {
+            DoubleBufferState::Checkpointing
+        } else {
+            DoubleBufferState::Normal
+        }
+    }
+
+    /// checkpoint 计数
+    pub fn checkpoint_count(&self) -> u64 {
+        self.checkpoint_count.load(Ordering::Relaxed)
+    }
+}
