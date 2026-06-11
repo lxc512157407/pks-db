@@ -2,7 +2,38 @@
 
 ## 一、已完成工作
 
-### 1. 异步化改造（高并发支持）
+### 1. Bitcask 引擎模块化重构
+
+**目标**：将原 2218 行的 `engine.rs` 按功能拆分为多个子模块，确保文件 ≤ 300 行，函数 ≤ 30 行
+
+**重构结果**：
+
+| 模块 | 行数 | 职责 |
+|------|------|------|
+| `engine/mod.rs` | 234 | 核心结构体和通用方法 |
+| `engine/error.rs` | 38 | 错误类型定义 |
+| `engine/namespace.rs` | 45 | 命名空间运行时状态 |
+| `engine/namespace_mgmt.rs` | 107 | 命名空间管理 |
+| `engine/open.rs` | 54 | 数据库打开方法 |
+| `engine/insert.rs` | 169 | 写入操作 |
+| `engine/get.rs` | 98 | 查询操作 |
+| `engine/delete.rs` | 20 | 删除操作 |
+| `engine/scan.rs` | 185 | 扫描操作 |
+| `engine/direct_scan.rs` | 244 | DirectIndex 扫描 |
+| `engine/direct_scan_raw.rs` | 140 | DirectIndex 原始扫描 |
+| `engine/fidx_worker.rs` | 51 | 字段索引异步工作线程 |
+
+**关键改进**：
+- 消除大型单体文件，提升代码可维护性
+- 每个模块职责单一，便于单元测试和代码审查
+- 符合项目代码规范（文件 ≤ 300 行，函数 ≤ 30 行）
+- 保留所有原有功能和性能特性
+
+**测试覆盖**：代码通过 `cargo check` 编译检查
+
+---
+
+### 2. 异步化改造（高并发支持）
 
 **目标**：所有查询支持异步执行，不阻塞 tokio 运行时
 

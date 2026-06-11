@@ -1,0 +1,169 @@
+use super::error::EngineResult;
+use super::fidx_worker::FidxMsg;
+use crate::storage::bitcask::format;
+use crate::storage::bitcask::index::ReplaceResult;
+use std::sync::atomic::Ordering;
+
+impl super::PksEngine {
+    pub fn insert(&self, ns_name: &str, key: &[u8], value: &[u8]) -> EngineResult<u64> {
+        let ns = self.get_ns_runtime(ns_name)?;
+
+        let payload = if self.vlog.should_separate(value.len()) {
+            let vref = self.vlog.append(value)?;
+            format::encode_vlog_insert_payload(ns.id, key, vref.segment_id, vref.offset, vref.value_len, 0)
+        } else {
+            format::encode_insert_payload(ns.id, key, value, 0, false)
+        };
+
+        let offset = self.regions.append(&payload)?;
+        let engine_ptr = self as *const Self;
+        let ns_id = ns.id;
+        
+        let result = ns.index.replace(key, offset, move |old_offset| {
+            unsafe { (*engine_ptr).key_at_offset(old_offset, ns_id) }
+        });
+
+        match result {
+            ReplaceResult::Inserted => {
+                ns.live_keys.write().insert(key.to_vec());
+                ns.record_count.fetch_add(1, Ordering::AcqRel);
+                ns.field_indexes.write().insert_record(value, offset);
+            }
+            ReplaceResult::Replaced(old_offset) => {
+                ns.live_keys.write().insert(key.to_vec());
+                let mut fidx = ns.field_indexes.write();
+                fidx.remove_by_ptr(old_offset);
+                fidx.insert_record(value, offset);
+            }
+            ReplaceResult::NeedGrow => unreachable!("grow should be handled internally"),
+        }
+        Ok(offset)
+    }
+
+    pub fn insert_many(
+        &self,
+        ns_name: &str,
+        pairs: &[(Vec<u8>, Vec<u8>)],
+    ) -> EngineResult<Vec<u64>> {
+        if pairs.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let ns = self.get_ns_runtime(ns_name)?;
+        let ns_id = ns.id;
+
+        let mut encoded_payloads: Vec<Vec<u8>> = Vec::with_capacity(pairs.len());
+        for (key, value) in pairs {
+            encoded_payloads.push(format::encode_insert_payload(ns_id, key, value, 0, false));
+        }
+
+        let payload_refs: Vec<&[u8]> = encoded_payloads.iter().map(|p| p.as_slice()).collect();
+        let batch = self.regions.append_batch(&payload_refs)?;
+
+        let index_items: Vec<(&[u8], u64)> = pairs
+            .iter()
+            .enumerate()
+            .map(|(i, (key, _))| (key.as_slice(), batch.offsets[i]))
+            .collect();
+
+        let engine_ptr = self as *const Self;
+        let results = ns.index.replace_batch(&index_items, move |old_offset| unsafe {
+            (*engine_ptr).key_at_offset(old_offset, ns_id)
+        });
+
+        let mut new_key_indices: Vec<usize> = Vec::new();
+        let mut fidx_inserts: Vec<(usize, u64)> = Vec::new();
+        let mut fidx_replaces: Vec<(u64, usize, u64)> = Vec::new();
+
+        for (i, result) in results {
+            match result {
+                ReplaceResult::Inserted => {
+                    new_key_indices.push(i);
+                    fidx_inserts.push((i, batch.offsets[i]));
+                }
+                ReplaceResult::Replaced(old_offset) => {
+                    fidx_replaces.push((old_offset, i, batch.offsets[i]));
+                }
+                ReplaceResult::NeedGrow => unreachable!("grow should be handled internally"),
+            }
+        }
+
+        if !new_key_indices.is_empty() {
+            let mut keys_guard = ns.live_keys.write();
+            for &i in &new_key_indices {
+                keys_guard.insert(pairs[i].0.clone());
+            }
+            ns.record_count.fetch_add(new_key_indices.len() as u64, Ordering::AcqRel);
+        }
+
+        for (old_offset, pair_idx, new_offset) in &fidx_replaces {
+            let _ = self.fidx_sender.send((
+                ns_id,
+                FidxMsg::Replace(*old_offset, pairs[*pair_idx].1.clone(), *new_offset),
+            ));
+        }
+        for (pair_idx, offset) in &fidx_inserts {
+            let _ = self.fidx_sender.send((ns_id, FidxMsg::Insert(pairs[*pair_idx].1.clone(), *offset)));
+        }
+
+        Ok(batch.offsets.clone())
+    }
+
+    pub fn insert_many_raw(
+        &self,
+        ns_name: &str,
+        pairs: &[(Vec<u8>, Vec<u8>)],
+    ) -> EngineResult<u64> {
+        if pairs.is_empty() {
+            return Ok(0);
+        }
+
+        let ns = self.get_ns_runtime(ns_name)?;
+        let ns_id = ns.id;
+
+        let mut encoded_payloads: Vec<Vec<u8>> = Vec::with_capacity(pairs.len());
+        for (key, value) in pairs {
+            encoded_payloads.push(format::encode_insert_payload(ns_id, key, value, 0, false));
+        }
+
+        let payload_refs: Vec<&[u8]> = encoded_payloads.iter().map(|p| p.as_slice()).collect();
+        let batch = self.regions.append_batch(&payload_refs)?;
+
+        let mut count: u64 = 0;
+        for (i, (key, _value)) in pairs.iter().enumerate() {
+            let offset = batch.offsets[i];
+            let engine_ptr = self as *const Self;
+            let result = ns.index.replace(key, offset, move |old_offset| unsafe {
+                (*engine_ptr).key_at_offset(old_offset, ns_id)
+            });
+            if matches!(result, ReplaceResult::Inserted) {
+                count += 1;
+            }
+        }
+
+        if count > 0 {
+            ns.record_count.fetch_add(count, Ordering::AcqRel);
+        }
+
+        Ok(count)
+    }
+
+    pub fn build_secondary_indexes(&self, ns_name: &str) -> EngineResult<u64> {
+        let ns = self.get_ns_runtime(ns_name)?;
+        let ns_id = ns.id;
+        let mut count: u64 = 0;
+
+        let mut fidx = ns.field_indexes.write();
+        let mut keys_guard = ns.live_keys.write();
+
+        ns.index.for_each_entry(|_key, offset| {
+            if let Ok((key, value)) = self.read_kv_at(offset, ns_id) {
+                fidx.insert_record(&value, offset);
+                keys_guard.insert(key);
+                count += 1;
+            }
+        });
+
+        Ok(count)
+    }
+}

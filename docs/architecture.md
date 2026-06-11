@@ -29,13 +29,29 @@ PKS-DB 是一个 **AI 原生嵌入式数据库**，需要同时满足：
 
 ### L1 — Storage Engine（存储引擎）
 
-**选择**: Bitcask（日志结构合并存储）
+**选择**: Bitcask（日志结构合并存储）—— 自研实现
+
+**自研改进**：
+- **真正的 Group Commit**：区别于 emdb 的 Group 退化为 OnEachFlush
+- **Region-ready 分区架构**：支持水平扩展
+- **ArcSwap 无锁 mmap 读取**：提升并发读取性能
+- **VLog 分离**：大值数据写入独立文件
 
 **为什么选它**：
 - 追加写入，写性能极高
 - Key-Value 模型，简单可靠
 - WAL 保证崩溃恢复
 - 适合 AI Agent 高频写入场景
+- 模块化设计，易于维护和扩展
+
+**模块结构**：
+- `engine/mod.rs` — 核心结构体和通用方法
+- `engine/insert.rs` — 写入操作
+- `engine/get.rs` — 查询操作  
+- `engine/scan.rs` — 扫描操作
+- `engine/delete.rs` — 删除操作
+- `engine/direct_scan.rs` — DirectIndex 扫描
+- `engine/namespace_mgmt.rs` — 命名空间管理
 
 **不选什么**：B-Tree 原地更新（写放大严重）、LSM-Tree（compaction 开销大）。
 
