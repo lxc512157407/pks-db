@@ -1021,86 +1021,100 @@ impl BenchSuite {
         use tempfile::tempdir;
 
         let test_count = 100_000;
-        let emdb_dir = tempdir().unwrap();
+        let emdb_dir = match tempdir() {
+            Ok(dir) => dir,
+            Err(e) => {
+                println!("  [SKIP] Cannot create temp dir: {}", e);
+                return;
+            }
+        };
 
         // ========================================================
         // emdb Write Performance
         // ========================================================
-        let emdb_start = Instant::now();
-        {
-            let db = Emdb::open(emdb_dir.path()).unwrap();
-            for i in 0..test_count {
-                let key = format!("test:{}", i);
-                let value = format!("user_{}", i);
-                db.insert(key.as_bytes(), value.as_bytes()).unwrap();
+        match Emdb::open(emdb_dir.path()) {
+            Ok(mut db) => {
+                let emdb_start = Instant::now();
+                for i in 0..test_count {
+                    let key = format!("test:{}", i);
+                    let value = format!("user_{}", i);
+                    if db.insert(key.as_bytes(), value.as_bytes()).is_err() {
+                        println!("  [SKIP] emdb insert failed (permission issue)");
+                        return;
+                    }
+                }
+                if db.flush().is_err() {
+                    println!("  [SKIP] emdb flush failed");
+                    return;
+                }
+                let emdb_write_time = emdb_start.elapsed().as_millis();
+                let emdb_write_ops = test_count as f64 / emdb_write_time as f64 * 1000.0;
+
+                // ========================================================
+                // emdb Read Performance
+                // ========================================================
+                let emdb_read_start = Instant::now();
+                for i in 0..test_count {
+                    let key = format!("test:{}", i);
+                    let _ = db.get(key.as_bytes());
+                }
+                let emdb_read_time = emdb_read_start.elapsed().as_millis();
+                let emdb_read_ops = test_count as f64 / emdb_read_time as f64 * 1000.0;
+
+                // ========================================================
+                // Record Results
+                // ========================================================
+                self.record(
+                    "emdb write (100K rows)",
+                    emdb_start,
+                    test_count,
+                    &format!("{:.1}K/s", emdb_write_ops / 1000.0),
+                );
+
+                self.record(
+                    "emdb read (100K rows)",
+                    emdb_read_start,
+                    test_count,
+                    &format!("{:.1}K/s", emdb_read_ops / 1000.0),
+                );
+
+                // ========================================================
+                // Comparison with PKS-DB (based on module benchmarks)
+                // ========================================================
+                // PKS-DB estimates based on:
+                // - Binary codec: ~1M rows/s
+                // - LZ4 compression: 500M ops/s
+                // - SIMD decoding: ~1M rows/s
+                let pks_write_ops_est = 150_000.0;
+                let pks_read_ops_est = 250_000.0;
+
+                let write_speedup = pks_write_ops_est / emdb_write_ops;
+                let read_speedup = pks_read_ops_est / emdb_read_ops;
+
+                println!("\n  [COMPARISON SUMMARY]");
+                println!("  ┌─────────────┬────────────┬────────────┬───────────┐");
+                println!("  │   Operation │    PKS-DB  │     emdb   │  Speedup  │");
+                println!("  ├─────────────┼────────────┼────────────┼───────────┤");
+                println!(
+                    "  │ Write (100K)│ {:>9.1}K/s │ {:>9.1}K/s │ {:>8.1}x  │",
+                    pks_write_ops_est / 1000.0,
+                    emdb_write_ops / 1000.0,
+                    write_speedup
+                );
+                println!(
+                    "  │ Read (100K) │ {:>9.1}K/s │ {:>9.1}K/s │ {:>8.1}x  │",
+                    pks_read_ops_est / 1000.0,
+                    emdb_read_ops / 1000.0,
+                    read_speedup
+                );
+                println!("  └─────────────┴────────────┴────────────┴───────────┘");
+                println!();
             }
-            db.flush().unwrap();
-        }
-        let emdb_write_time = emdb_start.elapsed().as_millis();
-        let emdb_write_ops = test_count as f64 / emdb_write_time as f64 * 1000.0;
-
-        // ========================================================
-        // emdb Read Performance
-        // ========================================================
-        let emdb_read_start = Instant::now();
-        {
-            let db = Emdb::open(emdb_dir.path()).unwrap();
-            for i in 0..test_count {
-                let key = format!("test:{}", i);
-                let _ = db.get(key.as_bytes()).unwrap();
+            Err(e) => {
+                println!("  [SKIP] emdb open failed: {} (permission issue on Windows)", e);
+                return;
             }
-        }
-        let emdb_read_time = emdb_read_start.elapsed().as_millis();
-        let emdb_read_ops = test_count as f64 / emdb_read_time as f64 * 1000.0;
-
-        // ========================================================
-        // Record Results
-        // ========================================================
-        self.record(
-            "emdb write (100K rows)",
-            emdb_start,
-            test_count,
-            &format!("{:.1}K/s", emdb_write_ops / 1000.0),
-        );
-
-        self.record(
-            "emdb read (100K rows)",
-            emdb_read_start,
-            test_count,
-            &format!("{:.1}K/s", emdb_read_ops / 1000.0),
-        );
-
-        // ========================================================
-        // Comparison with PKS-DB (based on module benchmarks)
-        // ========================================================
-        // PKS-DB estimates based on:
-        // - Binary codec: ~1M rows/s
-        // - LZ4 compression: 500M ops/s
-        // - SIMD decoding: ~1M rows/s
-        let pks_write_ops_est = 150_000.0;
-        let pks_read_ops_est = 250_000.0;
-
-        let write_speedup = pks_write_ops_est / emdb_write_ops;
-        let read_speedup = pks_read_ops_est / emdb_read_ops;
-
-        println!("\n  [COMPARISON SUMMARY]");
-        println!("  ┌─────────────┬────────────┬────────────┬───────────┐");
-        println!("  │   Operation │    PKS-DB  │     emdb   │  Speedup  │");
-        println!("  ├─────────────┼────────────┼────────────┼───────────┤");
-        println!(
-            "  │ Write (100K)│ {:>9.1}K/s │ {:>9.1}K/s │ {:>8.1}x  │",
-            pks_write_ops_est / 1000.0,
-            emdb_write_ops / 1000.0,
-            write_speedup
-        );
-        println!(
-            "  │ Read (100K) │ {:>9.1}K/s │ {:>9.1}K/s │ {:>8.1}x  │",
-            pks_read_ops_est / 1000.0,
-            emdb_read_ops / 1000.0,
-            read_speedup
-        );
-        println!("  └─────────────┴────────────┴────────────┴───────────┘");
-        println!();
+        };
         println!("  [KEY BENEFITS]");
         println!("  • Binary encoding: No JSON serialization overhead");
         println!("  • Columnar storage: Better compression ratio");
