@@ -10,6 +10,7 @@
 /// - 可复用：被多个模块调用
 
 use super::DsqpExecutor;
+use super::{TEXT_INDEXES, VECTOR_STORES};
 use crate::protocol::DsqpRequest;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -96,5 +97,38 @@ impl DsqpExecutor {
         }
 
         join_tables
+    }
+
+    /// 清理向量索引中指定文档
+    pub(super) fn remove_vector_index(table: &str, key: i64) {
+        if let Ok(mut stores) = VECTOR_STORES.write() {
+            if let Some(vs) = stores.get_mut(table) {
+                vs.remove(key as u64);
+            }
+        }
+    }
+
+    /// 清理文本索引中指定文档
+    pub(super) fn remove_text_index(table: &str, key: i64) {
+        if let Ok(mut indexes) = TEXT_INDEXES.write() {
+            if let Some(idx) = indexes.get_mut(table) {
+                idx.remove_doc(key as u64);
+            }
+        }
+    }
+
+    /// 重建索引（向量 + 文本）
+    ///
+    /// 更新操作后需要重建索引，因为字段值可能已变化
+    pub(super) fn rebuild_indexes(
+        table: &str,
+        key: i64,
+        data: &HashMap<String, Value>,
+    ) -> crate::error::PksResult<()> {
+        // 重建向量索引
+        Self::index_vector_if_present(table, key, data)?;
+        // 重建文本索引
+        Self::index_text_if_present(table, key, data);
+        Ok(())
     }
 }

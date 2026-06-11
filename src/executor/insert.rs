@@ -107,11 +107,18 @@ impl DsqpExecutor {
         })
     }
 
-    /// 自动索引文本数据
-    fn index_text_if_present(table: &str, key: i64, values: &HashMap<String, Value>) {
-        for field_name in &["text", "content", "title", "description"] {
-            if let Some(text_val) = values.get(*field_name) {
-                if let Some(text) = <Value>::as_str(text_val) {
+    /// 自动索引文本数据（兼容原始字段名：$text, content, text, body, description, title）
+    pub(crate) fn index_text_if_present(table: &str, key: i64, values: &HashMap<String, Value>) {
+        let text_val = values
+            .get("$text")
+            .or_else(|| values.get("content"))
+            .or_else(|| values.get("text"))
+            .or_else(|| values.get("body"))
+            .or_else(|| values.get("description"))
+            .or_else(|| values.get("title"));
+        if let Some(text_val) = text_val {
+            if let Some(text) = text_val.as_str() {
+                if !text.is_empty() {
                     if let Ok(mut indexes) = TEXT_INDEXES.write() {
                         let index = indexes
                             .entry(table.to_string())

@@ -131,7 +131,7 @@ pub trait StorageBackend: Send + Sync {
     /// 有序范围扫描
     fn scan_range(&self, table: &str, start: i64, end: i64) -> crate::error::PksResult<Vec<Row>>;
 
-    /// 排序索引二分范围查找
+    /// 排序索引二分范围查找（扫描 + 数值过滤实现）
     fn find_range_sorted(&self, _field: &str, _low: f64, _high: f64) -> Vec<u64> {
         Vec::new()
     }
@@ -148,7 +148,9 @@ pub trait StorageBackend: Send + Sync {
 // 为 PksBackend 实现 StorageBackend trait 以保持向后兼容
 impl StorageBackend for PksBackend {
     fn open(&self, _path: &std::path::Path) -> crate::error::PksResult<()> {
-        unimplemented!("使用 PksBackend::open_path() 或 open_memory()")
+        Err(crate::error::PksError::Internal(
+            "PksBackend 已初始化，请使用 PksBackend::open_path() 创建新实例".into()
+        ))
     }
 
     fn create_table(&self, entity: &crate::entity::EntityDef) -> crate::error::PksResult<()> {

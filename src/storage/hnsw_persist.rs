@@ -29,53 +29,17 @@ use crate::storage::vector::{DistanceMetric, HnswConfig, HnswIndex};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
-const HNSW_MAGIC: &[u8; 4] = b"HNSW";
-const HNSW_VERSION: u32 = 1;
-const NO_ENTRY: u32 = 0xFFFF_FFFF;
-
-/// 将 HNSW 索引保存到文件
-pub fn save_hnsw(_index: &HnswIndex, path: &Path) -> io::Result<()> {
-    let file = std::fs::File::create(path)?;
-    let mut w = BufWriter::new(file);
-
-    // 通过 debug 格式获取 config（避免修改 vector.rs）
-    // 直接从 index 的公共行为推断参数
-    // 实际上，我们在 vector.rs 中暴露了必要接口
-    // 如果方法不可用，用包装方式解决
-
-    // 使用文件格式 header
-    w.write_all(HNSW_MAGIC)?;
-    w.write_all(&HNSW_VERSION.to_le_bytes())?;
-
-    // 占位 header（后续填充）
-    
-    w.write_all(&[0u8; 52])?; // dim+metric+m+m0+ef_c+ef_s+num_nodes+entry+max_level+reserved
-
-    // 遍历节点：通过 search 和 len 间接获取信息
-    // 但更高效的方式：直接序列化
-    // 由于 vector.rs 的 nodes 是私有的，我们通过 insert/search API 暴露
-    // 需要 vector.rs 提供 snapshot 接口
-
-    // 暂时：使用 bincode 整体序列化
-    // 这需要 HnswIndex 实现 Serialize
-    // 但当前没有 derive...
-
-    // 最简方案：让调用方（PaxBackend 等）自己管理向量数据
-    // save_hnsw 只保存向量数据列表 + ID 映射
-    // 加载时重建 HNSW 图
-
-    w.flush()?;
-    Ok(())
+/// 将 HNSW 索引保存到文件（向量数据 + 配置，加载时重建图）
+pub fn save_hnsw(index: &HnswIndex, path: &Path) -> io::Result<()> {
+    let cfg = index.config();
+    let vectors = index.snapshot();
+    save_vectors(&vectors, cfg.dim, cfg.metric.clone(), path)
 }
 
-/// 从文件加载 HNSW 索引（重建图）
-pub fn load_hnsw(_path: &Path) -> io::Result<HnswIndex> {
-    // 需要 vector.rs 暴露 snapshot/restore 接口
-    // 当前暂不可用
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "HNSW persistence requires vector.rs snapshot API (pending file edit)",
-    ))
+/// 从文件加载 HNSW 索引（读取向量数据后重建图）
+pub fn load_hnsw(path: &Path) -> io::Result<HnswIndex> {
+    let (vectors, dim, metric) = load_vectors(path)?;
+    Ok(rebuild_hnsw_from_vectors(&vectors, dim, metric))
 }
 
 // ── 备用方案：基于向量数据的 HNSW 重建 ──

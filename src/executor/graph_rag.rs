@@ -1,0 +1,137 @@
+/// GraphRAG 模块 - 通过 GraphRagEngine 实现完整搜索流程
+///
+/// 职责：
+/// 1. 文档插入（实体抽取 + 向量化 + 知识图谱构建）
+/// 2. 语义搜索（涟漪扩散 + 向量搜索 + RRF + 图重排序）
+/// 3. 社区发现
+
+use super::{DsqpExecutor, KG_GRAPHS, GRAPH_RAG_ENGINES};
+use crate::error::PksResult;
+use crate::protocol::{DsqpRequest, DsqpResponse};
+use crate::storage::kg_reasoner::Triple;
+use crate::storage::graph_rag::GraphRagEngine;
+use crate::storage::graph_rag::{build_graph_rag_search_response, build_communities_response};
+use serde_json::json;
+use std::collections::HashMap;
+
+/// 默认向量维度
+const DEFAULT_DIM: usize = 128;
+
+impl DsqpExecutor {
+    /// 执行 GraphRAG 实体插入
+    pub fn execute_graph_rag_insert(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let text = req.data.get("text")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| crate::error::PksError::ValidationError("需要 text 字段".into()))?;
+
+        let doc_id: u64 = req.data.get("doc_id")
+            .and_then(|v| v.as_u64())
+            .ok_or_else(|| crate::error::PksError::ValidationError("需要 doc_id 字段".into()))?;
+
+        // 1. 通过 GraphRagEngine 插入文档（实体抽取 + 向量化 + KG 构建）
+        {
+            let mut engines = GRAPH_RAG_ENGINES.write().map_err(|e| {
+                crate::error::PksError::Internal(format!("获取 GraphRag 引擎锁失败: {}", e))
+            })?;
+            let engine = engines
+                .entry(req.table.clone())
+                .or_insert_with(|| GraphRagEngine::new(DEFAULT_DIM));
+            engine.insert_doc(doc_id, text);
+        }
+
+        // 2. 保留 KG_GRAPHS 的双重存储
+        let config = crate::storage::graph_rag::ExtractorConfig::default();
+        let extractor = crate::storage::graph_rag::EntityExtractor::new(config);
+        let extracted = extractor.extract(text, Some(doc_id));
+        let entity_count = extracted.len();
+
+        let mut kg = KG_GRAPHS.write().map_err(|e| {
+            crate::error::PksError::Internal(format!("获取知识图谱锁失败: {}", e))
+        })?;
+        if let Some(graph) = kg.get_mut(&req.table) {
+            for triplet in &extracted {
+                graph.add_triple(Triple::new(&triplet.subject, &triplet.predicate, &triplet.object));
+            }
+        }
+
+        Ok(DsqpResponse {
+            data: vec![HashMap::from([
+                ("status".into(), json!("ok")),
+                ("doc_id".into(), json!(doc_id)),
+                ("entity_count".into(), json!(entity_count)),
+            ])],
+            total: Some(1),
+            operation: "graph_rag_insert".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    /// 执行 GraphRAG 语义搜索（完整流程：涟漪 + 向量 + RRF + 重排序）
+    pub fn execute_graph_rag_search(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let query = req.data.get("query")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| crate::error::PksError::ValidationError("需要 query 字段".into()))?;
+
+        let top_k = req.data.get("top_k")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(10) as usize;
+
+        let mut engines = GRAPH_RAG_ENGINES.write().map_err(|e| {
+            crate::error::PksError::Internal(format!("获取 GraphRag 引擎锁失败: {}", e))
+        })?;
+
+        let engine = engines
+            .get_mut(&req.table)
+            .ok_or_else(|| crate::error::PksError::ValidationError(
+                format!("表 '{}' 尚未初始化 GraphRAG，请先执行 graph_rag_insert", req.table)
+            ))?;
+
+        let results = engine.search(query, top_k);
+        let result_count = results.len();
+        let resp_value = build_graph_rag_search_response(&results);
+
+        Ok(DsqpResponse {
+            data: vec![HashMap::from([
+                ("results".into(), resp_value),
+                ("total_found".into(), json!(result_count)),
+                ("query".into(), json!(query)),
+            ])],
+            total: Some(result_count as u64),
+            operation: "graph_rag_search".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    /// 执行 GraphRAG 社区发现
+    pub fn execute_graph_rag_communities(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let mut engines = GRAPH_RAG_ENGINES.write().map_err(|e| {
+            crate::error::PksError::Internal(format!("获取 GraphRag 引擎锁失败: {}", e))
+        })?;
+
+        let engine = engines
+            .get_mut(&req.table)
+            .ok_or_else(|| crate::error::PksError::ValidationError(
+                format!("表 '{}' 尚未初始化 GraphRAG，请先执行 graph_rag_insert", req.table)
+            ))?;
+
+        let communities = engine.get_communities();
+        let comm_count = communities.len();
+        let resp_value = build_communities_response(&communities);
+
+        Ok(DsqpResponse {
+            data: vec![HashMap::from([
+                ("communities".into(), resp_value),
+                ("total_communities".into(), json!(comm_count)),
+            ])],
+            total: Some(comm_count as u64),
+            operation: "graph_rag_communities".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+}

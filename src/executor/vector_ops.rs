@@ -10,9 +10,11 @@
 /// - Gorgeous: Data Layout for Disk-based Search (SIGMOD 2026)
 
 use super::DsqpExecutor;
+use super::TEXT_INDEXES;
 use super::VECTOR_STORES;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
+use crate::storage::bm25::{reciprocal_rank_fusion, RrfParams};
 use crate::storage::vector::VectorStore;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -87,26 +89,131 @@ impl DsqpExecutor {
 
     /// 执行文本搜索（BM25）
     pub fn execute_text_search(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        // TODO: 实现 BM25 文本检索
+        let query = match &req.query_text {
+            Some(t) => t,
+            None => {
+                return Err(PksError::ValidationError(
+                    "TextSearch 需要 query_text 字段".into(),
+                ))
+            }
+        };
+
+        let k = req.top_k.unwrap_or(10);
+
+        let mut indexes = TEXT_INDEXES.write().map_err(|e| {
+            PksError::Internal(format!("获取文本索引写锁失败: {}", e))
+        })?;
+        let idx = match indexes.get_mut(&req.table) {
+            Some(s) => s,
+            None => {
+                return Ok(DsqpResponse {
+                    data: vec![],
+                    total: Some(0),
+                    operation: "TextSearch".into(),
+                    table: req.table.clone(),
+                    error: None,
+                    error_code: None,
+                })
+            }
+        };
+
+        let results = idx.search(query, k);
+        let data: Vec<HashMap<String, Value>> = results
+            .into_iter()
+            .map(|(id, score)| {
+                let mut row = HashMap::new();
+                row.insert("_id".into(), json!(id));
+                row.insert("_score".into(), json!(score));
+                row
+            })
+            .collect();
+
+        let total = data.len() as u64;
         Ok(DsqpResponse {
-            data: vec![],
-            total: Some(0),
+            data,
+            total: Some(total),
             operation: "TextSearch".into(),
             table: req.table.clone(),
-            error: Some("TextSearch 尚未实现".into()),
+            error: None,
             error_code: None,
         })
     }
 
     /// 执行混合搜索（向量 + 文本 RRF 融合）
     pub fn execute_hybrid_search(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        // TODO: 实现混合检索（RRF 融合）
+        let query_text = match &req.query_text {
+            Some(t) => t,
+            None => {
+                return Err(PksError::ValidationError(
+                    "HybridSearch 需要 query_text 字段".into(),
+                ))
+            }
+        };
+
+        let query_vector = match &req.vector {
+            Some(v) => v,
+            None => {
+                return Err(PksError::ValidationError(
+                    "HybridSearch 需要 vector 字段".into(),
+                ))
+            }
+        };
+
+        let k = req.top_k.unwrap_or(10);
+        let rrf_k = req.rrf_k.unwrap_or(60);
+
+        // 1. BM25 稀疏检索
+        let sparse = {
+            let mut indexes = TEXT_INDEXES.write().map_err(|e| {
+                PksError::Internal(format!("获取文本索引写锁失败: {}", e))
+            })?;
+            match indexes.get_mut(&req.table) {
+                Some(idx) => idx.search(query_text, k * 3),
+                None => vec![],
+            }
+        };
+
+        // 2. HNSW 稠密检索
+        let dense: Vec<(u64, f32)> = {
+            let stores = VECTOR_STORES.read().map_err(|e| {
+                PksError::Internal(format!("获取向量索引读锁失败: {}", e))
+            })?;
+            match stores.get(&req.table) {
+                Some(store) => store
+                    .search(query_vector, k * 3)
+                    .into_iter()
+                    .map(|r| (r.id, r.score))
+                    .collect(),
+                None => vec![],
+            }
+        };
+
+        // 3. RRF 融合
+        let rrf_params = RrfParams {
+            k: rrf_k,
+            ..Default::default()
+        };
+        let fused = reciprocal_rank_fusion(&sparse, &dense, &rrf_params);
+
+        // 4. 构建响应
+        let data: Vec<HashMap<String, Value>> = fused
+            .into_iter()
+            .take(k)
+            .map(|(id, score)| {
+                let mut row = HashMap::new();
+                row.insert("_id".into(), json!(id));
+                row.insert("_score".into(), json!(score));
+                row
+            })
+            .collect();
+
+        let total = data.len() as u64;
         Ok(DsqpResponse {
-            data: vec![],
-            total: Some(0),
+            data,
+            total: Some(total),
             operation: "HybridSearch".into(),
             table: req.table.clone(),
-            error: Some("HybridSearch 尚未实现".into()),
+            error: None,
             error_code: None,
         })
     }
@@ -146,9 +253,9 @@ impl DsqpExecutor {
             .map(|s| s.to_string());
 
         // 4. 写入向量索引
-        let mut stores = VECTOR_STORES
-            .write()
-            .map_err(|e| PksError::Internal(format!("获取向量索引写锁失败: {}", e)))?;
+        let mut stores = VECTOR_STORES.write().map_err(|e| {
+            PksError::Internal(format!("获取向量索引写锁失败: {}", e))
+        })?;
         let store = stores
             .entry(table.to_string())
             .or_insert_with(|| VectorStore::new(dim));

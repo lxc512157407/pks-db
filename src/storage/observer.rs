@@ -26,6 +26,7 @@ static OBSERVERS: once_cell::sync::Lazy<RwLock<Vec<ObserverEntry>>> =
     once_cell::sync::Lazy::new(|| RwLock::new(Vec::new()));
 
 struct ObserverEntry {
+    id: u64,
     table: String,
     #[allow(dead_code)]
     filters: Option<HashMap<String, serde_json::Value>>,
@@ -38,7 +39,7 @@ pub fn register_observer(
     callback: impl Fn(&ChangeEvent) + Send + Sync + 'static,
 ) -> u64 {
     let id = EVENT_SEQ.fetch_add(1, Ordering::Relaxed);
-    let entry = ObserverEntry { table: table.to_string(), filters: None, callback: Arc::new(callback) };
+    let entry = ObserverEntry { id, table: table.to_string(), filters: None, callback: Arc::new(callback) };
     OBSERVERS.write().unwrap().push(entry);
     id
 }
@@ -50,13 +51,29 @@ pub fn register_filtered_observer(
     callback: impl Fn(&ChangeEvent) + Send + Sync + 'static,
 ) -> u64 {
     let id = EVENT_SEQ.fetch_add(1, Ordering::Relaxed);
-    let entry = ObserverEntry { table: table.to_string(), filters: Some(filters), callback: Arc::new(callback) };
+    let entry = ObserverEntry { id, table: table.to_string(), filters: Some(filters), callback: Arc::new(callback) };
     OBSERVERS.write().unwrap().push(entry);
     id
 }
 
 #[allow(dead_code)]
-pub fn unregister_observer(observer_id: u64) { let _ = observer_id; }
+pub fn unregister_observer(observer_id: u64) -> bool {
+    let mut observers = OBSERVERS.write().unwrap();
+    let len_before = observers.len();
+    observers.retain(|entry| entry.id != observer_id);
+    observers.len() != len_before
+}
+
+/// Check if event.data contains all filter key-value pairs
+fn event_matches_filters(event: &ChangeEvent, filters: &HashMap<String, serde_json::Value>) -> bool {
+    for (key, expected) in filters {
+        match event.data.get(key) {
+            Some(actual) if actual == expected => {}
+            _ => return false,
+        }
+    }
+    true
+}
 
 /// Dispatch change event (called after write operations)
 pub fn dispatch_event(event: ChangeEvent) {
@@ -67,6 +84,11 @@ pub fn dispatch_event(event: ChangeEvent) {
     let observers = OBSERVERS.read().unwrap();
     for entry in &*observers {
         if entry.table == event.table {
+            if let Some(ref filters) = entry.filters {
+                if !event_matches_filters(&event, filters) {
+                    continue;
+                }
+            }
             (entry.callback)(&event);
         }
     }

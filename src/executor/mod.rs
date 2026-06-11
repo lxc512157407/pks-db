@@ -33,14 +33,21 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 // 引入子模块（拆分的功能模块）
+mod actuate;
+mod agent_memory;
 mod aggregate;
+mod auto_embed;
+mod call;
 mod columnar_ops;
 mod compound;
+mod dedup_graph_altindex_camal;
 mod delete;
 mod graph_ops;
+mod graph_rag;
 mod insert;
 mod join;
 mod kg_ops;
+mod pipeline;
 mod select;
 mod transaction;
 mod update;
@@ -75,8 +82,16 @@ static CAMAL_TUNERS: once_cell::sync::Lazy<RwLock<HashMap<String, CamalTuner>>> 
 static KG_GRAPHS: once_cell::sync::Lazy<RwLock<KgManager>> =
     once_cell::sync::Lazy::new(|| RwLock::new(KgManager::new()));
 
+static GRAPH_RAG_ENGINES: once_cell::sync::Lazy<RwLock<HashMap<String, crate::storage::graph_rag::GraphRagEngine>>> =
+    once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
+
 static COLUMNAR_TABLES: once_cell::sync::Lazy<RwLock<ColumnarManager>> =
     once_cell::sync::Lazy::new(|| RwLock::new(ColumnarManager::new()));
+
+static EMBED_MANAGER: once_cell::sync::Lazy<RwLock<crate::storage::auto_embed::AutoEmbedManager>> =
+    once_cell::sync::Lazy::new(|| RwLock::new(crate::storage::auto_embed::AutoEmbedManager::new()));
+static EMBED_CONFIG: once_cell::sync::Lazy<RwLock<crate::storage::auto_embed::EmbedConfig>> =
+    once_cell::sync::Lazy::new(|| RwLock::new(crate::storage::auto_embed::EmbedConfig::default()));
 
 /// DSQP 执行器 - 智能适配器
 pub struct DsqpExecutor {
@@ -144,29 +159,73 @@ impl DsqpExecutor {
             DsqpOperation::Update => self.execute_update(req)?,
             DsqpOperation::Delete => self.execute_delete(req)?,
             DsqpOperation::Upsert => self.execute_upsert(req)?,
+            DsqpOperation::Aggregate => self.execute_aggregate(req)?,
 
             // 事务管理
             DsqpOperation::Begin => self.execute_begin(req)?,
             DsqpOperation::Commit => self.execute_commit(req)?,
             DsqpOperation::Rollback => self.execute_rollback(req)?,
+            DsqpOperation::Saga => self.execute_saga(req)?,
+            DsqpOperation::Pipeline => self.execute_pipeline(req)?,
 
             // 向量检索
             DsqpOperation::VectorSearch => self.execute_vector_search(req)?,
             DsqpOperation::TextSearch => self.execute_text_search(req)?,
             DsqpOperation::HybridSearch => self.execute_hybrid_search(req)?,
 
+            // Agent Memory
+            DsqpOperation::Observe => self.execute_observe(req)?,
+            DsqpOperation::Subscribe => self.execute_subscribe(req)?,
+            DsqpOperation::Remember => self.execute_remember(req)?,
+            DsqpOperation::Recall => self.execute_recall(req)?,
+            DsqpOperation::Forget => self.execute_forget(req)?,
+
+            // 外部动作和远程调用
+            DsqpOperation::Actuate => self.execute_actuate(req)?,
+            DsqpOperation::Call => self.execute_call(req)?,
+
+            // Auto-Embed
+            DsqpOperation::AutoEmbedConfig => self.execute_auto_embed_config(req)?,
+            DsqpOperation::AutoEmbedStatus => self.execute_auto_embed_status(req)?,
+
+            // GraphRAG
+            DsqpOperation::GraphRagInsert => self.execute_graph_rag_insert(req)?,
+            DsqpOperation::GraphRagSearch => self.execute_graph_rag_search(req)?,
+            DsqpOperation::GraphRagCommunities => self.execute_graph_rag_communities(req)?,
+
             // 图操作
             DsqpOperation::GraphAddEdge => self.execute_graph_add_edge(req)?,
             DsqpOperation::GraphQueryEdge => self.execute_graph_query_edge(req)?,
+            DsqpOperation::GraphQueryDegree => self.execute_graph_query_degree(req)?,
+            DsqpOperation::GraphTopNodes => self.execute_graph_top_nodes(req)?,
 
             // 知识图谱
             DsqpOperation::KgAddTriple => self.execute_kg_add_triple(req)?,
             DsqpOperation::KgQuery => self.execute_kg_query(req)?,
+            DsqpOperation::KgPathQuery => self.execute_kg_path_query(req)?,
+            DsqpOperation::KgTransitiveClosure => self.execute_kg_transitive_closure(req)?,
+            DsqpOperation::KgForwardReason => self.execute_kg_forward_reason(req)?,
+            DsqpOperation::KgStats => self.execute_kg_stats(req)?,
+
+            // 去重
+            DsqpOperation::DedupCheck => self.execute_dedup_check(req)?,
+            DsqpOperation::DedupFind => self.execute_dedup_find(req)?,
+
+            // ALT-Index
+            DsqpOperation::AltIndexBuild => self.execute_alt_index_build(req)?,
+            DsqpOperation::AltIndexLookup => self.execute_alt_index_lookup(req)?,
+            DsqpOperation::AltIndexStats => self.execute_alt_index_stats(req)?,
+
+            // CAMAL 调优
+            DsqpOperation::CamalTune => self.execute_camal_tune(req)?,
+            DsqpOperation::CamalStatus => self.execute_camal_status(req)?,
 
             // 列存操作
             DsqpOperation::ColumnarCreate => self.execute_columnar_create(req)?,
             DsqpOperation::ColumnarInsert => self.execute_columnar_insert(req)?,
             DsqpOperation::ColumnarScan => self.execute_columnar_scan(req)?,
+            DsqpOperation::ColumnarAggregate => self.execute_columnar_aggregate(req)?,
+            DsqpOperation::ColumnarFilter => self.execute_columnar_filter(req)?,
 
             // 其他未实现操作
             op => DsqpResponse {

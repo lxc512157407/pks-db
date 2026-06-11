@@ -194,6 +194,19 @@ impl HnswIndex {
     pub fn len(&self) -> usize { self.id_map.len() }
     pub fn is_empty(&self) -> bool { self.id_map.is_empty() }
 
+    /// 返回所有有效节点的 (VectorId, vector) 快照，用于持久化
+    pub fn snapshot(&self) -> Vec<(VectorId, Vec<f32>)> {
+        self.nodes.iter()
+            .filter_map(|opt| opt.as_ref())
+            .map(|n| (n.id, n.vector.clone()))
+            .collect()
+    }
+
+    /// 返回当前索引的配置副本
+    pub fn config(&self) -> &HnswConfig {
+        &self.config
+    }
+
     // ------------------------------------------------------------------
     // 内部方法
     // ------------------------------------------------------------------

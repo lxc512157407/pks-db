@@ -156,6 +156,23 @@ impl TextPostingIndex {
         self.recalc_avg_doc_len();
     }
 
+    /// 从索引中移除文档
+    ///
+    /// 遍历所有 posting 列表，删除属于该文档的条目
+    pub fn remove_doc(&mut self, doc_id: u64) {
+        if self.docs.remove(&doc_id).is_none() {
+            return;
+        }
+        // 从 posting 列表中移除该文档的条目
+        for postings in self.postings.values_mut() {
+            postings.retain(|p| p.doc_id != doc_id);
+        }
+        // 清理空的 term
+        self.postings.retain(|_, v| !v.is_empty());
+        self.total_docs = self.total_docs.saturating_sub(1);
+        self.recalc_avg_doc_len();
+    }
+
     /// 插入文档（带字段，BM25F）
     pub fn insert_doc_fields(&mut self, doc_id: u64, fields: &HashMap<String, String>) {
         let mut all_tokens: HashMap<String, u32> = HashMap::new();

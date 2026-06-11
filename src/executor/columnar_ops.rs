@@ -201,4 +201,141 @@ impl DsqpExecutor {
             ColumnValue::Null => Value::Null,
         }
     }
+
+    /// 列存聚合
+    pub fn execute_columnar_aggregate(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        use crate::storage::columnar_store::Aggregation;
+
+        let col_name = req.column.as_deref().ok_or_else(|| {
+            PksError::ValidationError("column 字段不能为空".into())
+        })?;
+        let agg_type = req.agg_type.as_deref().ok_or_else(|| {
+            PksError::ValidationError(
+                "agg_type 字段不能为空 (count/sum/avg/min/max/count_distinct)".into(),
+            )
+        })?;
+
+        let agg = match agg_type {
+            "count" => Aggregation::Count,
+            "count_non_null" => Aggregation::CountNonNull,
+            "sum" => Aggregation::Sum,
+            "avg" => Aggregation::Avg,
+            "min" => Aggregation::Min,
+            "max" => Aggregation::Max,
+            "count_distinct" => Aggregation::CountDistinct,
+            _ => return Err(PksError::ValidationError(format!("未知聚合类型: {}", agg_type))),
+        };
+
+        let tables = super::COLUMNAR_TABLES.read().map_err(|e| {
+            PksError::Internal(format!("获取列存管理器锁失败: {}", e))
+        })?;
+        let table = tables.get_table(&req.table).ok_or_else(|| {
+            PksError::ValidationError(format!("列存表 {} 不存在", req.table))
+        })?;
+
+        let result = table.aggregate(col_name, &agg);
+
+        Ok(DsqpResponse {
+            data: vec![HashMap::from([
+                ("column".into(), json!(col_name)),
+                ("aggregation".into(), json!(agg_type)),
+                ("value".into(), json!(result)),
+            ])],
+            total: Some(1),
+            operation: "columnar_aggregate".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    /// 列存过滤
+    pub fn execute_columnar_filter(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let col_name = req.column.as_deref().ok_or_else(|| {
+            PksError::ValidationError("column 字段不能为空".into())
+        })?;
+        let filter_op = req.filter_op.as_deref().ok_or_else(|| {
+            PksError::ValidationError("filter_op 不能为空 ($gt/$lt/$eq/$gte/$lte/$ne)".into())
+        })?;
+        let filter_val = req
+            .filter_value
+            .as_ref()
+            .ok_or_else(|| PksError::ValidationError("filter_value 不能为空".into()))?;
+
+        let tables = super::COLUMNAR_TABLES.read().map_err(|e| {
+            PksError::Internal(format!("获取列存管理器锁失败: {}", e))
+        })?;
+        let table = tables.get_table(&req.table).ok_or_else(|| {
+            PksError::ValidationError(format!("列存表 {} 不存在", req.table))
+        })?;
+
+        // 将 JSON filter_val 转为 ColumnValue 进行比较
+        let target = match filter_val {
+            Value::Number(n) => {
+                if let Some(i) = n.as_i64() {
+                    ColumnValue::Int64(i)
+                } else if let Some(f) = n.as_f64() {
+                    ColumnValue::Float64(f)
+                } else {
+                    ColumnValue::Null
+                }
+            }
+            Value::String(s) => ColumnValue::String(s.clone()),
+            Value::Bool(b) => ColumnValue::Bool(*b),
+            _ => ColumnValue::Null,
+        };
+        let matched = table.filter_scan(col_name, |v| {
+            match filter_op {
+                "$eq" => v == &target,
+                "$ne" => v != &target,
+                "$gt" => {
+                    match (v.as_f64(), target.as_f64()) {
+                        (Some(a), Some(b)) => a > b,
+                        (Some(a), None) => false,
+                        (None, Some(_)) => false,
+                        (None, None) => v.as_str().map(|a| target.as_str().map(|b| a > b).unwrap_or(false)).unwrap_or(false),
+                    }
+                }
+                "$lt" => {
+                    match (v.as_f64(), target.as_f64()) {
+                        (Some(a), Some(b)) => a < b,
+                        (Some(a), None) => false,
+                        (None, Some(_)) => false,
+                        (None, None) => v.as_str().map(|a| target.as_str().map(|b| a < b).unwrap_or(false)).unwrap_or(false),
+                    }
+                }
+                "$gte" => {
+                    match (v.as_f64(), target.as_f64()) {
+                        (Some(a), Some(b)) => a >= b,
+                        (Some(a), None) => false,
+                        (None, Some(_)) => false,
+                        (None, None) => v.as_str().map(|a| target.as_str().map(|b| a >= b).unwrap_or(false)).unwrap_or(false),
+                    }
+                }
+                "$lte" => {
+                    match (v.as_f64(), target.as_f64()) {
+                        (Some(a), Some(b)) => a <= b,
+                        (Some(a), None) => false,
+                        (None, Some(_)) => false,
+                        (None, None) => v.as_str().map(|a| target.as_str().map(|b| a <= b).unwrap_or(false)).unwrap_or(false),
+                    }
+                }
+                _ => false,
+            }
+        });
+
+        Ok(DsqpResponse {
+            data: vec![HashMap::from([
+                ("column".into(), json!(col_name)),
+                ("filter_op".into(), json!(filter_op)),
+                ("matched_count".into(), json!(matched.len())),
+                ("matched_rows".into(), json!(matched)),
+            ])],
+            total: Some(matched.len() as u64),
+            operation: "columnar_filter".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
 }
