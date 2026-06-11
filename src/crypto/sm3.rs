@@ -298,7 +298,7 @@ impl Sm3Hash {
             // 转换为 u32 数组（大端序）
             for i in 0..num_blocks {
                 let start = i * 64;
-                let end = start + 64;
+                let _end = start + 64;
                 for j in 0..16 {
                     let byte_start = start + j * 4;
                     let word = u32::from_be_bytes([

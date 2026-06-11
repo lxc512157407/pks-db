@@ -8,7 +8,7 @@
 use super::conditions::{FilterCondition, FilterGroup};
 use super::context::TableFilterContext;
 use super::stats::{
-    estimate_selectivity, order_by_selectivity, select_strategy,
+    order_by_selectivity, select_strategy,
     FilterStats, FilterStrategy,
 };
 

@@ -3,7 +3,6 @@
 /// 提供统一的公共接口，自动在 GPU/CPU 之间切换
 /// 包含：向量距离、SM2/SM9 标量乘法、SM3 哈希、BM25 评分
 use super::types::{Bm25BatchInput, Bm25BatchParams, Sm2MulResult, Sm9MulResult};
-use super::thresholds::is_gpu_available;
 
 // ========================================================================
 // GPU 上下文缓存
@@ -241,7 +240,7 @@ pub(crate) fn batch_bm25_score_cpu(input: &Bm25BatchInput, params: &Bm25BatchPar
 /// BM25 批量评分（GPU Compute Shader，需要 gpu feature）
 #[cfg(feature = "gpu")]
 pub fn batch_bm25_score_gpu(
-    ctx: &super::types::GpuContext,
+    _ctx: &super::types::GpuContext,
     input: &Bm25BatchInput,
     params: &Bm25BatchParams,
 ) -> Result<Vec<f32>, String> {

@@ -3,8 +3,6 @@
 /// 当 GpuContext 被丢弃时，按序释放所有 Vulkan 资源
 use super::types::GpuContext;
 
-#[cfg(feature = "gpu")]
-use ash::vk;
 
 #[cfg(feature = "gpu")]
 impl Drop for GpuContext {

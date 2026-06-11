@@ -129,7 +129,7 @@ impl GraphRagEngine {
     /// GraphRAG 搜索
     pub fn search(&mut self, query: &str, k: usize) -> Vec<GraphRagResult> {
         let seed_entities = self.extract_seed_entities(query);
-        let (ripple_entities, expanded_entities, ripple_scores) = self.expand_ripple(&seed_entities);
+        let (_ripple_entities, expanded_entities, ripple_scores) = self.expand_ripple(&seed_entities);
 
         // 向量搜索
         let query_vec = self.embed_manager.embed(query);

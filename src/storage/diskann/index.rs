@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::pq::{PqConfig, PqCodec};
 use super::vamana::{VamanaConfig, VamanaGraph};
-use crate::storage::vector::{distance, DistanceMetric};
+use crate::storage::vector::distance;
 
 // ========================================================================
 // DiskANN Index

@@ -26,7 +26,6 @@
 ///         neighbor_ids:  [num_neighbors * 4] u32 LE
 
 use crate::storage::vector::{DistanceMetric, HnswConfig, HnswIndex};
-use std::collections::HashMap;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
@@ -35,7 +34,7 @@ const HNSW_VERSION: u32 = 1;
 const NO_ENTRY: u32 = 0xFFFF_FFFF;
 
 /// 将 HNSW 索引保存到文件
-pub fn save_hnsw(index: &HnswIndex, path: &Path) -> io::Result<()> {
+pub fn save_hnsw(_index: &HnswIndex, path: &Path) -> io::Result<()> {
     let file = std::fs::File::create(path)?;
     let mut w = BufWriter::new(file);
 

@@ -1,0 +1,252 @@
+/// Bitcask 后端插入操作模块
+use crate::error::{PksError, PksResult};
+use crate::storage::bitcask_backend::open::BitcaskBackend;
+use crate::storage::bitcask_backend::utils::get_field_names;
+use crate::storage::bitcask_backend::serialize::serialize_row;
+use crate::storage::pks_backend::StorageBackend;
+use crate::storage::pks_backend::{CompactValue, Row};
+use serde_json::Value;
+use smallvec::SmallVec;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+impl BitcaskBackend {
+    /// 直接写入 Row
+    pub(crate) fn insert_row_impl(&self, table: &str, row: &Row) -> PksResult<()> {
+        let data = serialize_row(row, table);
+        let key_bytes = row.key.to_le_bytes();
+        let offset = self
+            .engine
+            .insert(table, &key_bytes, &data)
+            .map_err(|e| PksError::StorageError(e.to_string()))?;
+        if let Some(ns) = self.engine.get_ns_runtime_arc(table) {
+            let di_guard = ns.direct_index.read();
+            if let Some(ref di) = *di_guard {
+                di.set(row.key, offset);
+            }
+        }
+        self.record_cache
+            .write()
+            .entry(table.to_string())
+            .or_default()
+            .insert(row.key, Arc::new(row.clone()));
+        Ok(())
+    }
+
+    /// 直接批量写入 Row
+    pub(crate) fn insert_many_rows_impl(&self, table: &str, rows: &[(i64, Row)]) -> PksResult<()> {
+        let pairs: Vec<(Vec<u8>, Vec<u8>)> = if rows.len() <= 1024 {
+            rows.iter()
+                .map(|(key, row)| {
+                    let data = serialize_row(row, table);
+                    (key.to_le_bytes().to_vec(), data)
+                })
+                .collect()
+        } else {
+            let num_threads = std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(4)
+                .min(rows.len());
+            let chunk_size = (rows.len() + num_threads - 1) / num_threads;
+            std::thread::scope(|s| {
+                let mut handles = Vec::with_capacity(num_threads);
+                for chunk in rows.chunks(chunk_size) {
+                    handles.push(s.spawn(move || {
+                        let mut local = Vec::with_capacity(chunk.len());
+                        for (key, row) in chunk {
+                            let data = serialize_row(row, table);
+                            local.push((key.to_le_bytes().to_vec(), data));
+                        }
+                        local
+                    }));
+                }
+                let mut result = Vec::with_capacity(rows.len());
+                for h in handles {
+                    result.extend(h.join().unwrap());
+                }
+                result
+            })
+        };
+
+        let offsets = self
+            .engine
+            .insert_many(table, &pairs)
+            .map_err(|e| PksError::StorageError(e.to_string()))?;
+        if let Some(ns) = self.engine.get_ns_runtime_arc(table) {
+            let di_guard = ns.direct_index.read();
+            if let Some(ref di) = *di_guard {
+                for (i, &off) in offsets.iter().enumerate() {
+                    di.set(rows[i].0, off);
+                }
+            }
+        }
+        {
+            let mut cache = self.record_cache.write();
+            let table_cache = cache.entry(table.to_string()).or_default();
+            for (key, row) in rows {
+                table_cache.insert(*key, Arc::new(row.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn insert_many_binary_impl(&self, table: &str, rows: &[(i64, SmallVec<[CompactValue; 32]>)]) -> PksResult<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let field_names = get_field_names(table);
+        let binary_rows: Vec<_> = rows
+            .iter()
+            .map(|(key, values)| {
+                let values_vec: Vec<CompactValue> = values.clone().into_vec();
+                let row = Row {
+                    key: *key,
+                    field_names: field_names.clone(),
+                    values: values_vec.into(),
+                };
+                (*key, row)
+            })
+            .collect();
+        BitcaskBackend::insert_many_rows_impl(self, table, &binary_rows)
+    }
+
+    /// 更新字段索引
+    #[allow(dead_code)]
+    pub(crate) fn update_index(&self, table: &str, key: i64, values: &HashMap<String, Value>) {
+        let indexed_fields: Vec<String> = if let Some(entity) = crate::entity::get_entity(table) {
+            entity
+                .fields
+                .iter()
+                .filter(|f| f.indexed)
+                .map(|f| f.name.clone())
+                .collect()
+        } else {
+            return;
+        };
+
+        if indexed_fields.is_empty() {
+            return;
+        }
+
+        let mut indexes = match self.indexes.write() {
+            Ok(guard) => guard,
+            Err(_) => return,
+        };
+
+        let idx = indexes
+            .entry(table.to_string())
+            .or_insert_with(|| crate::storage::field_index::FieldIndex::new(0));
+
+        for field_name in &indexed_fields {
+            if let Some(val) = values.get(field_name) {
+                let val_str = match val {
+                    Value::Number(n) => n.to_string(),
+                    Value::String(s) => s.clone(),
+                    Value::Bool(b) => b.to_string(),
+                    Value::Null => "null".to_string(),
+                    _ => serde_json::to_string(val).unwrap_or_default(),
+                };
+                idx.add_record(field_name, &val_str, key as u32);
+            }
+        }
+    }
+
+    /// 批量更新字段索引
+    #[allow(dead_code)]
+    pub(crate) fn update_index_batch(&self, table: &str, rows: &[(i64, HashMap<String, Value>)]) {
+        let indexed_fields: Vec<String> = if let Some(entity) = crate::entity::get_entity(table) {
+            entity
+                .fields
+                .iter()
+                .filter(|f| f.indexed)
+                .map(|f| f.name.clone())
+                .collect()
+        } else {
+            return;
+        };
+
+        if indexed_fields.is_empty() {
+            return;
+        }
+
+        let mut indexes = match self.indexes.write() {
+            Ok(guard) => guard,
+            Err(_) => return,
+        };
+
+        let idx = indexes
+            .entry(table.to_string())
+            .or_insert_with(|| crate::storage::field_index::FieldIndex::new(0));
+
+        for (key, values) in rows {
+            for field_name in &indexed_fields {
+                if let Some(val) = values.get(field_name) {
+                    let val_str = match val {
+                        Value::Number(n) => n.to_string(),
+                        Value::String(s) => s.clone(),
+                        Value::Bool(b) => b.to_string(),
+                        Value::Null => "null".to_string(),
+                        _ => serde_json::to_string(val).unwrap_or_default(),
+                    };
+                    idx.add_record(field_name, &val_str, *key as u32);
+                }
+            }
+        }
+    }
+
+    /// 使用字段索引查找匹配的键
+    #[allow(dead_code)]
+    pub(crate) fn index_lookup(
+        &self,
+        table: &str,
+        filters: &HashMap<String, Value>,
+    ) -> Option<Vec<i64>> {
+        let indexes = self.indexes.read().ok()?;
+        let idx = indexes.get(table)?;
+
+        let mut result_bitmap: Option<crate::storage::field_index::Bitmap> = None;
+        let mut used_index = false;
+
+        for (field, val) in filters {
+            let is_primitive = matches!(
+                val,
+                Value::Number(_) | Value::String(_) | Value::Bool(_) | Value::Null
+            );
+            if !is_primitive {
+                continue;
+            }
+
+            if idx.indexed_fields().is_empty()
+                || !idx.indexed_fields().contains(&field.as_str())
+            {
+                continue;
+            }
+
+            let val_str = match val {
+                Value::Number(n) => n.to_string(),
+                Value::String(s) => s.clone(),
+                Value::Bool(b) => b.to_string(),
+                Value::Null => "null".to_string(),
+                _ => continue,
+            };
+
+            if let Some(bm) = idx.get_eq(field, &val_str) {
+                used_index = true;
+                result_bitmap = Some(match result_bitmap {
+                    Some(existing) => existing.and(bm),
+                    None => bm.clone(),
+                });
+            } else {
+                used_index = true;
+                result_bitmap = Some(crate::storage::field_index::Bitmap::new());
+            }
+        }
+
+        if !used_index {
+            return None;
+        }
+
+        let bm = result_bitmap?;
+        Some(bm.iter_set().map(|pos| pos as i64).collect())
+    }
+}

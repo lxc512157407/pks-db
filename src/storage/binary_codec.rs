@@ -587,7 +587,7 @@ pub fn skip_value(bytes: &[u8]) -> Option<usize> {
 }
 
 pub fn decode_value_from_bytes_bincode(bytes: &[u8]) -> Option<(CompactValue, usize)> {
-    use serde::Deserialize;
+    
 
     #[derive(serde::Deserialize)]
     enum BincodeValue<'a> {

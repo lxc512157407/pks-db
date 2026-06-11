@@ -16,7 +16,7 @@
 ///   - 同样内存预算下，Warm 层可存 3-10x 更多块
 ///   - 热点数据永远在 Hot 层，冷数据自动降级
 ///   - 适合嵌入式场景（内存紧张但数据量大）
-use crate::storage::columnar_store::{ColumnBlock, ColumnValue, BLOCK_SIZE};
+use crate::storage::columnar_store::{ColumnBlock, ColumnValue};
 use crate::storage::pax_compress::{self, CompressConfig, CompressedColumn};
 use std::collections::{HashMap, VecDeque};
 use std::io;

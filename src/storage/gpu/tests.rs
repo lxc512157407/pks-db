@@ -1,8 +1,3 @@
-/// GPU 加速模块测试
-///
-/// 覆盖 CPU 回退路径的单元测试
-
-use super::*;
 
 #[test]
 fn test_cpu_batch_distance_l2() {

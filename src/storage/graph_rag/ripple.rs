@@ -57,7 +57,7 @@ pub fn semantic_ripple(
     seed_entities: &[String],
     config: &RippleConfig,
 ) -> Vec<RippleEntity> {
-    let mut visited: HashMap<String, (f64, usize)> = HashMap::new();
+    let visited: HashMap<String, (f64, usize)> = HashMap::new();
     let mut queue: VecDeque<(String, f64, usize)> = VecDeque::new();
 
     // 初始化种子实体

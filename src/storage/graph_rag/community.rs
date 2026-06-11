@@ -85,7 +85,7 @@ fn optimize_round(
     entities: &[String],
     adjacency: &HashMap<String, HashSet<String>>,
     entity_idx: &HashMap<String, usize>,
-    total_edges: f64,
+    _total_edges: f64,
     n: usize,
     community_of: &mut Vec<usize>,
     communities: &mut Vec<Vec<usize>>,
