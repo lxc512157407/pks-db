@@ -43,7 +43,7 @@ impl super::open::PksBackend {
 
         // 获取现有行或创建新行
         let mut row = if let Some(bytes) = ns.get(key.to_le_bytes())? {
-            let decrypted = self.maybe_decrypt(bytes);
+            let decrypted = self.maybe_decrypt(bytes)?;
             let decompressed = value_compress::decompress(&decrypted);
             self.deserialize_row_binary(key, &decompressed)?
         } else {
@@ -88,7 +88,7 @@ impl super::open::PksBackend {
         let shared_fn = Arc::new(field_names);
 
         let mut row = if let Some(bytes) = ns.get(key.to_le_bytes())? {
-            let decrypted = self.maybe_decrypt(bytes);
+            let decrypted = self.maybe_decrypt(bytes)?;
             let decompressed = value_compress::decompress(&decrypted);
             self.deserialize_row_binary(key, &decompressed).unwrap_or_else(|_| Row {
                 key,

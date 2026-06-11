@@ -4,7 +4,6 @@ use crate::storage::columnar_store::{ColumnBlock, ColumnValue, ZoneMap, BLOCK_SI
 use crate::storage::pax_backend::pax_blocks::PaxBlock;
 use std::fs::File;
 use std::io::{self, BufWriter, Write as IoWrite};
-use std::mem;
 use std::path::Path;
 
 // ========================================================================
@@ -76,7 +75,7 @@ pub fn flush_table_to_file(
     Ok(())
 }
 
-/// 写文件头
+/// 写文件头（逐字段写入，避免 packed struct 引用 UB）
 fn write_header(
     w: &mut BufWriter<File>,
     table: &super::super::pax_table::PaxTable,
@@ -90,13 +89,14 @@ fn write_header(
         block_size: BLOCK_SIZE as u32,
         reserved: [0u8; 12],
     };
-    let header_bytes = unsafe {
-        std::slice::from_raw_parts(
-            &header as *const _ as *const u8,
-            mem::size_of::<PaxFileHeader>(),
-        )
-    };
-    w.write_all(header_bytes)
+    // 逐字段写入，避免对 packed struct 取引用
+    w.write_all(&header.magic)?;
+    w.write_all(&header.version.to_le_bytes())?;
+    w.write_all(&header.num_blocks.to_le_bytes())?;
+    w.write_all(&header.num_columns.to_le_bytes())?;
+    w.write_all(&header.block_size.to_le_bytes())?;
+    w.write_all(&header.reserved)?;
+    Ok(())
 }
 
 /// 写字段名列表
@@ -218,27 +218,3 @@ fn write_cv_to_vec(buf: &mut Vec<u8>, cv: &ColumnValue) {
     }
 }
 
-#[allow(dead_code)]
-fn write_cv(w: &mut BufWriter<File>, cv: &ColumnValue) -> io::Result<()> {
-    match cv {
-        ColumnValue::Null => w.write_all(&[CV_NULL]),
-        ColumnValue::Int64(v) => {
-            w.write_all(&[CV_INT64])?;
-            w.write_all(&v.to_le_bytes())
-        }
-        ColumnValue::Float64(v) => {
-            w.write_all(&[CV_FLOAT64])?;
-            w.write_all(&v.to_le_bytes())
-        }
-        ColumnValue::String(s) => {
-            w.write_all(&[CV_STRING])?;
-            let sb = s.as_bytes();
-            w.write_all(&(sb.len() as u32).to_le_bytes())?;
-            w.write_all(sb)
-        }
-        ColumnValue::Bool(b) => {
-            w.write_all(&[CV_BOOL])?;
-            w.write_all(&[*b as u8])
-        }
-    }
-}

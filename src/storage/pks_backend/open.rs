@@ -27,16 +27,16 @@ impl PksBackend {
     }
 
     /// 打开内存数据库（enable_range_scans 开启 SkipMap 有序索引）
-    pub fn open_memory() -> Self {
+    pub fn open_memory() -> PksResult<Self> {
         let db = EmdbBuilder::new()
             .enable_range_scans(true)
             .build()
-            .expect("emdb 内存数据库创建失败");
-        Self {
+            .map_err(|e| PksError::DatabaseError(format!("emdb 内存数据库创建失败: {}", e)))?;
+        Ok(Self {
             db: Some(db),
             transactions: RwLock::new(HashMap::new()),
             cipher: Sm4Cipher::from_env(),
-        }
+        })
     }
 
     /// 打开持久化数据库（enable_range_scans + group commit）
@@ -71,11 +71,11 @@ impl PksBackend {
         }
     }
 
-    /// 透明解密（有 cipher 时解密，无 cipher 时透传）
-    pub(crate) fn maybe_decrypt(&self, data: Vec<u8>) -> Vec<u8> {
+    /// 透明解密（有 cipher 时解密，解密失败返回错误而非静默返回可能被篡改的密文）
+    pub(crate) fn maybe_decrypt(&self, data: Vec<u8>) -> PksResult<Vec<u8>> {
         match &self.cipher {
-            Some(c) => c.decrypt(&data).unwrap_or(data),
-            None => data,
+            Some(c) => c.decrypt(&data).ok_or_else(|| PksError::DatabaseError("SM4 解密失败（数据可能已损坏）".into())),
+            None => Ok(data),
         }
     }
 

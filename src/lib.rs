@@ -1,4 +1,6 @@
-/// PKS-DB: AI Agent 原生数据库，DSQP 协议直译执行引擎
+//! PKS-DB: AI Agent 原生数据库，DSQP 协议直译执行引擎
+//!
+//! 库入口 + C ABI 导出，供 Python/Go/C#/Node.js 通过 FFI 调用。
 pub mod cache;
 pub mod crypto;
 pub mod engine;
@@ -15,22 +17,26 @@ pub use engine::PksDb;
 pub use error::{PksError, PksResult};
 pub use protocol::{DsqpOperation, DsqpRequest, DsqpResponse};
 
+/// PKS-DB 版本号（来自 Cargo.toml）
 pub const PKS_DB_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// 创建内存数据库的便捷方法
 pub fn memory_db() -> error::PksResult<PksDb> {
     PksDb::open_memory()
 }
 
 use crate::entity::EntityDef;
-
-/// C ABI 导出 - Python/Go/C#/Node.js 通过 FFI 调用
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 
+/// 全局数据库实例（C ABI 共享）
 static GLOBAL_DB: Lazy<Mutex<Option<PksDb>>> = Lazy::new(|| Mutex::new(None));
+/// 结果缓冲区（C ABI 返回数据用）
 static RESULT_BUFFER: Lazy<Mutex<Vec<u8>>> = Lazy::new(|| Mutex::new(Vec::new()));
 
 /// 初始化全局数据库（C ABI）- 内存模式
+///
+/// 注意：当前仅支持内存模式，`path_ptr`/`path_len` 参数保留供未来持久化模式使用。
 #[no_mangle]
 pub extern "C" fn dsqp_init(_path_ptr: *const u8, _path_len: usize) -> i32 {
     match PksDb::open_memory() {
@@ -52,39 +58,50 @@ pub unsafe extern "C" fn dsqp_execute(input_ptr: *const u8, input_len: usize) ->
         return std::ptr::null();
     }
     let input = unsafe { std::slice::from_raw_parts(input_ptr, input_len) };
+    let response = ffi_execute_request(input);
+    store_result(response)
+}
 
-    let response = match serde_json::from_slice::<DsqpRequest>(input) {
-        Ok(req) => match GLOBAL_DB.lock().as_ref() {
-            Some(db) => match db.execute(&req) {
-                Ok(resp) => serde_json::to_vec(&resp).unwrap_or_default(),
-                Err(e) => serde_json::to_vec(&DsqpResponse {
-                    data: vec![],
-                    total: None,
-                    operation: req.operation.to_string(),
-                    table: req.table.clone(),
-                    error: Some(e.to_string()),
-                    error_code: None,
-                })
-                .unwrap_or_default(),
-            },
-            None => b"{\"error\":\"database not initialized\"}".to_vec(),
-        },
-        Err(e) => serde_json::to_vec(&DsqpResponse {
-            data: vec![],
-            total: None,
-            operation: "unknown".into(),
-            table: String::new(),
-            error: Some(format!("JSON parse error: {}", e)),
-            error_code: None,
-        })
-        .unwrap_or_default(),
+/// FFI 请求执行核心逻辑
+fn ffi_execute_request(input: &[u8]) -> Vec<u8> {
+    let req = match serde_json::from_slice::<DsqpRequest>(input) {
+        Ok(r) => r,
+        Err(e) => return serialize_error_response("unknown", "", &format!("JSON 解析错误: {}", e)),
     };
 
+    let guard = GLOBAL_DB.lock();
+    match guard.as_ref() {
+        Some(db) => match db.execute(&req) {
+            Ok(resp) => serde_json::to_vec(&resp).unwrap_or_else(|e| {
+                serialize_error_response(&req.operation.to_string(), &req.table, &format!("序列化失败: {}", e))
+            }),
+            Err(e) => serialize_error_response(&req.operation.to_string(), &req.table, &e.to_string()),
+        },
+        None => "{\"error\":\"database not initialized, call dsqp_init first\"}".as_bytes().to_vec(),
+    }
+}
+
+/// 序列化错误响应（确保失败时也能返回有效 JSON）
+fn serialize_error_response(operation: &str, table: &str, error_msg: &str) -> Vec<u8> {
+    serde_json::to_vec(&DsqpResponse {
+        data: vec![],
+        total: None,
+        operation: operation.into(),
+        table: table.into(),
+        error: Some(error_msg.into()),
+        error_code: None,
+    })
+    .unwrap_or_else(|_| format!("{{\"error\":\"{}\"}}", error_msg).into_bytes())
+}
+
+/// 将结果存入全局缓冲区并返回指针
+fn store_result(response: Vec<u8>) -> *const u8 {
     let mut buf = RESULT_BUFFER.lock();
     *buf = response;
     buf.as_ptr()
 }
 
+/// 获取上次执行结果的字节长度（C ABI）
 #[no_mangle]
 pub extern "C" fn dsqp_result_len() -> usize {
     RESULT_BUFFER.lock().len()
@@ -100,18 +117,16 @@ pub unsafe extern "C" fn dsqp_create_table(json_ptr: *const u8, json_len: usize)
         return -1;
     }
     let json_bytes = unsafe { std::slice::from_raw_parts(json_ptr, json_len) };
-    match serde_json::from_slice::<EntityDef>(json_bytes) {
-        Ok(entity) => {
-            let guard = GLOBAL_DB.lock();
-            if let Some(db) = guard.as_ref() {
-                match db.create_table(entity) {
-                    Ok(_) => 0,
-                    Err(_) => -1,
-                }
-            } else {
-                -1
-            }
-        }
-        Err(_) => -1,
+    let entity = match serde_json::from_slice::<EntityDef>(json_bytes) {
+        Ok(e) => e,
+        Err(_) => return -1,
+    };
+    let guard = GLOBAL_DB.lock();
+    match guard.as_ref() {
+        Some(db) => match db.create_table(entity) {
+            Ok(_) => 0,
+            Err(_) => -1,
+        },
+        None => -1,
     }
 }

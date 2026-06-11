@@ -1,6 +1,5 @@
 use serde_json::Value;
 use smallvec::SmallVec;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 /// 23 字节内联小字符串（栈上存储，零堆分配）
@@ -169,71 +168,6 @@ impl CompactValue {
     }
 }
 
-impl PartialEq for CompactValue {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (CompactValue::Null, CompactValue::Null) => true,
-            (CompactValue::Bool(a), CompactValue::Bool(b)) => a == b,
-            (CompactValue::I64(a), CompactValue::I64(b)) => a == b,
-            (CompactValue::U64(a), CompactValue::U64(b)) => a == b,
-            (CompactValue::F64(a), CompactValue::F64(b)) => a == b,
-            (CompactValue::SmallStr(a), CompactValue::SmallStr(b)) => a == b,
-            (CompactValue::String(a), CompactValue::String(b)) => a == b,
-            (CompactValue::SmallStr(a), CompactValue::String(b)) => a.as_str() == b.as_str(),
-            (CompactValue::String(a), CompactValue::SmallStr(b)) => a.as_str() == b.as_str(),
-            (CompactValue::Json(a), CompactValue::Json(b)) => a == b,
-            (CompactValue::I64(a), CompactValue::U64(b)) => *a as u64 == *b,
-            (CompactValue::U64(a), CompactValue::I64(b)) => *a == *b as u64,
-            (CompactValue::I64(a), CompactValue::F64(b)) => (*a as f64) == *b,
-            (CompactValue::U64(a), CompactValue::F64(b)) => (*a as f64) == *b,
-            (CompactValue::F64(a), CompactValue::I64(b)) => *a == (*b as f64),
-            (CompactValue::F64(a), CompactValue::U64(b)) => *a == (*b as f64),
-            _ => false,
-        }
-    }
-}
-impl Eq for CompactValue {}
-
-impl From<Value> for CompactValue {
-    fn from(v: Value) -> Self {
-        CompactValue::from_json_value(v)
-    }
-}
-
-impl From<CompactValue> for Value {
-    fn from(v: CompactValue) -> Self {
-        v.to_json_value()
-    }
-}
-
-impl From<i64> for CompactValue {
-    fn from(v: i64) -> Self {
-        CompactValue::I64(v)
-    }
-}
-
-impl From<f64> for CompactValue {
-    fn from(v: f64) -> Self {
-        CompactValue::F64(v)
-    }
-}
-
-impl From<String> for CompactValue {
-    fn from(s: String) -> Self {
-        SmallStr::new(&s)
-            .map(CompactValue::SmallStr)
-            .unwrap_or(CompactValue::String(s))
-    }
-}
-
-impl From<&str> for CompactValue {
-    fn from(s: &str) -> Self {
-        SmallStr::new(s)
-            .map(CompactValue::SmallStr)
-            .unwrap_or(CompactValue::String(s.to_string()))
-    }
-}
-
 /// 行数据 — SmallVec<CompactValue> + Arc<Vec<String>> 双数组结构
 /// 同表所有行共享同一个 Arc<Vec<String>>，scan 时 Arc::clone = 原子递增，零堆分配
 /// SmallVec 内联 8 个 CompactValue（≈256B），覆盖绝大多数表结构，零 malloc
@@ -244,100 +178,4 @@ pub struct Row {
     pub field_names: Arc<Vec<String>>,
     /// 值列表（按 field_names 顺序存储），SmallVec 内联避免堆分配
     pub values: SmallVec<[CompactValue; 8]>,
-}
-
-impl Row {
-    #[inline]
-    pub fn get(&self, field: &str) -> Option<&CompactValue> {
-        self.field_names
-            .iter()
-            .position(|f| f == field)
-            .map(|i| &self.values[i])
-    }
-
-    #[inline]
-    pub fn get_mut(&mut self, field: &str) -> Option<&mut CompactValue> {
-        self.field_names
-            .iter()
-            .position(|f| f == field)
-            .map(move |i| &mut self.values[i])
-    }
-
-    pub fn set(&mut self, field: &str, value: CompactValue) {
-        if let Some(i) = self.field_names.iter().position(|f| f == field) {
-            self.values[i] = value;
-        } else {
-            Arc::make_mut(&mut self.field_names).push(field.to_string());
-            self.values.push(value);
-        }
-    }
-
-    /// 转换为 HashMap<String, Value>（输出边界）
-    pub fn into_hashmap(self) -> HashMap<String, Value> {
-        match Arc::try_unwrap(self.field_names) {
-            Ok(names) => names
-                .into_iter()
-                .zip(self.values.into_iter().map(|v| v.to_json_value()))
-                .collect(),
-            Err(arc) => arc
-                .iter()
-                .cloned()
-                .zip(self.values.into_iter().map(|v| v.to_json_value()))
-                .collect(),
-        }
-    }
-
-    #[inline]
-    pub fn iter(&self) -> impl Iterator<Item = (&str, &CompactValue)> {
-        self.field_names
-            .iter()
-            .map(|f| f.as_str())
-            .zip(self.values.iter())
-    }
-
-    pub fn into_iter(self) -> impl Iterator<Item = (String, CompactValue)> {
-        match Arc::try_unwrap(self.field_names) {
-            Ok(names) => names
-                .into_iter()
-                .zip(self.values)
-                .collect::<Vec<_>>()
-                .into_iter(),
-            Err(arc) => arc
-                .iter()
-                .cloned()
-                .zip(self.values)
-                .collect::<Vec<_>>()
-                .into_iter(),
-        }
-    }
-
-    pub fn from_hashmap(key: i64, map: HashMap<String, Value>, field_names: &[String]) -> Self {
-        let values = field_names
-            .iter()
-            .map(|f| {
-                map.get(f.as_str())
-                    .cloned()
-                    .map(CompactValue::from_json_value)
-                    .unwrap_or(CompactValue::Null)
-            })
-            .collect();
-        Row {
-            key,
-            field_names: Arc::new(field_names.to_vec()),
-            values,
-        }
-    }
-
-    #[inline]
-    pub fn with_shared_fields(
-        key: i64,
-        field_names: Arc<Vec<String>>,
-        values: SmallVec<[CompactValue; 8]>,
-    ) -> Self {
-        Row {
-            key,
-            field_names,
-            values,
-        }
-    }
 }

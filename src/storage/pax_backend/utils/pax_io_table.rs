@@ -38,13 +38,29 @@ pub fn load_table_from_file(
     Ok(table)
 }
 
+/// 从字节切片安全读取 PaxFileHeader（避免 packed struct UB）
+fn read_header(data: &[u8]) -> io::Result<PaxFileHeader> {
+    let hdr_size = mem::size_of::<PaxFileHeader>();
+    if data.len() < hdr_size {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "PAX file too small"));
+    }
+    // 逐字段解析，避免对 packed struct 取引用（UB）
+    let magic: [u8; 4] = data[0..4].try_into().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "magic parse failed"))?;
+    let version = u32::from_le_bytes(data[4..8].try_into().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "version parse failed"))?);
+    let num_blocks = u32::from_le_bytes(data[8..12].try_into().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "num_blocks parse failed"))?);
+    let num_columns = u32::from_le_bytes(data[12..16].try_into().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "num_columns parse failed"))?);
+    let block_size = u32::from_le_bytes(data[16..20].try_into().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "block_size parse failed"))?);
+    let reserved: [u8; 12] = data[20..32].try_into().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "reserved parse failed"))?;
+    Ok(PaxFileHeader { magic, version, num_blocks, num_columns, block_size, reserved })
+}
+
 /// 校验 PAX 文件头
 fn validate_header(data: &[u8], pos: &mut usize) -> io::Result<()> {
     let hdr_size = mem::size_of::<PaxFileHeader>();
     if data.len() < hdr_size {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "PAX file too small"));
     }
-    let header = unsafe { *(data.as_ptr() as *const PaxFileHeader) };
+    let header = read_header(data)?;
     *pos += hdr_size;
 
     if &header.magic != PAX_MAGIC {
@@ -70,7 +86,7 @@ fn load_blocks(
     num_columns: usize,
 ) -> io::Result<()> {
     // 重新读取 header 获取 num_blocks（已在 validate 中消费）
-    let header = unsafe { *(data.as_ptr() as *const PaxFileHeader) };
+    let header = read_header(data)?;
 
     for _ in 0..header.num_blocks {
         let (block, new_pos) =

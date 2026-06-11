@@ -179,27 +179,8 @@ impl super::PksEngine {
 
                     if record_type == format::TAG_VLOG_INSERT {
                         let vlog_ref_start = header_size + key_len;
-                        let vlog_ref_end = vlog_ref_start + 10;
-                        if slice.len() < vlog_ref_end {
+                        let Some(vref) = VLogRef::decode(&slice[vlog_ref_start..]) else {
                             return;
-                        }
-                        let vref = VLogRef {
-                            segment_id: u16::from_le_bytes([
-                                slice[vlog_ref_start],
-                                slice[vlog_ref_start + 1],
-                            ]),
-                            offset: u32::from_le_bytes([
-                                slice[vlog_ref_start + 2],
-                                slice[vlog_ref_start + 3],
-                                slice[vlog_ref_start + 4],
-                                slice[vlog_ref_start + 5],
-                            ]),
-                            value_len: u32::from_le_bytes([
-                                slice[vlog_ref_start + 6],
-                                slice[vlog_ref_start + 7],
-                                slice[vlog_ref_start + 8],
-                                slice[vlog_ref_start + 9],
-                            ]),
                         };
                         if let Ok(v) = self.vlog.read(&vref) {
                             f(&v);

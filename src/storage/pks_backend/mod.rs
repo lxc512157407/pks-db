@@ -21,6 +21,7 @@
 /// - utils：工具函数
 
 pub mod types;
+pub mod compact_value_impl;
 pub mod serialize;
 pub mod transaction;
 pub mod open;
@@ -37,7 +38,6 @@ pub use types::{CompactValue, Row, SmallStr};
 pub use transaction::{Transaction, TransactionStatus};
 pub use open::PksBackend;
 
-// Re-export utilities for external use
 // Re-export utilities for external use
 // Note: wildcard_match is pub(crate), not exported
 pub use utils::{filter_rows, project_fields, apply_update_operation_to_value, eval_filter_op};

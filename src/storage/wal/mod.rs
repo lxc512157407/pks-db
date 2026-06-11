@@ -20,6 +20,7 @@
 
 pub mod types;
 pub mod group_commit;
+pub mod group_commit_batch;
 pub mod reader;
 
 #[cfg(test)]

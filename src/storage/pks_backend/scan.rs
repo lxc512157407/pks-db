@@ -24,7 +24,7 @@ impl PksBackend {
         let mut rows = Vec::new();
         for (key_bytes, value_bytes) in ns.iter()? {
             let key = i64::from_le_bytes(key_bytes.try_into().unwrap_or_default());
-            let decrypted = self.maybe_decrypt(value_bytes);
+            let decrypted = self.maybe_decrypt(value_bytes)?;
             let decompressed = value_compress::decompress(&decrypted);
             rows.push((key, decompressed));
         }
@@ -38,7 +38,7 @@ impl PksBackend {
         let mut rows = Vec::new();
         for (key_bytes, value_bytes) in ns.iter()? {
             let key = i64::from_le_bytes(key_bytes.try_into().unwrap_or_default());
-            let decrypted = self.maybe_decrypt(value_bytes);
+            let decrypted = self.maybe_decrypt(value_bytes)?;
             let decompressed = value_compress::decompress(&decrypted);
             if let Ok(row) = self.deserialize_row_binary(key, &decompressed) {
                 rows.push(row);
@@ -87,7 +87,7 @@ impl PksBackend {
         let range = start.to_le_bytes().to_vec()..end.to_le_bytes().to_vec();
         let mut rows = Vec::new();
         for (_key_bytes, value_bytes) in ns.range_iter(range)? {
-            let decrypted = self.maybe_decrypt(value_bytes);
+            let decrypted = self.maybe_decrypt(value_bytes)?;
             let decompressed = value_compress::decompress(&decrypted);
             if let Some(row) = deserialize_row_json(&decompressed) {
                 rows.push(row);

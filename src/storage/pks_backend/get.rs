@@ -15,7 +15,7 @@ impl super::open::PksBackend {
         let ns = self.ns(table)?;
         match ns.get(key.to_le_bytes())? {
             Some(bytes) => {
-                let decrypted = self.maybe_decrypt(bytes);
+                let decrypted = self.maybe_decrypt(bytes)?;
                 let decompressed = value_compress::decompress(&decrypted);
                 Ok(Some(Arc::new(decompressed)))
             }
@@ -28,7 +28,7 @@ impl super::open::PksBackend {
         let ns = self.ns(table)?;
         match ns.get(key.to_le_bytes())? {
             Some(bytes) => {
-                let decrypted = self.maybe_decrypt(bytes);
+                let decrypted = self.maybe_decrypt(bytes)?;
                 let decompressed = value_compress::decompress(&decrypted);
                 let row = self.deserialize_row_binary(key, &decompressed)?;
                 Ok(Some(Arc::new(row)))
