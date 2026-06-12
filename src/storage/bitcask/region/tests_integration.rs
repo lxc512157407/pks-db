@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::storage::bitcask::format::{encode_insert_payload, encode_remove_payload};
+use crate::storage::bitcask::journal::SyncPolicy;
 use std::sync::Arc;
 
 #[test]

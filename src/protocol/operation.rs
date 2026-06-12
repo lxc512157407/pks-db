@@ -56,6 +56,13 @@ pub enum DsqpOperation {
     GraphRagInsert,
     GraphRagSearch,
     GraphRagCommunities,
+    // v4.0: 备份/恢复
+    Backup,
+    Restore,
+    // v4.1: 索引维护
+    VectorCompact,
+    VectorRangeSearch,
+    DedupVector,
 }
 
 impl std::fmt::Display for DsqpOperation {
@@ -109,6 +116,11 @@ impl std::fmt::Display for DsqpOperation {
             Self::GraphRagInsert => write!(f, "graph_rag_insert"),
             Self::GraphRagSearch => write!(f, "graph_rag_search"),
             Self::GraphRagCommunities => write!(f, "graph_rag_communities"),
+            Self::Backup => write!(f, "backup"),
+            Self::Restore => write!(f, "restore"),
+            Self::VectorCompact => write!(f, "vector_compact"),
+            Self::VectorRangeSearch => write!(f, "vector_range_search"),
+            Self::DedupVector => write!(f, "dedup_vector"),
         }
     }
 }

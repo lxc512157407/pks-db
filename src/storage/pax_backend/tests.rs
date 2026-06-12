@@ -1,6 +1,7 @@
 /// PAX 存储引擎测试
 use super::*;
-use crate::entity::{FieldDef, FieldType};
+use crate::entity::{EntityDef, FieldDef, FieldType};
+use crate::storage::pks_backend::StorageBackend;
 
 fn make_test_entity() -> EntityDef {
     EntityDef {

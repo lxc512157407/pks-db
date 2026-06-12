@@ -657,16 +657,16 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 | **v2.5** | 列直旋优化 — 列处理完直接旋转成行，零中间分配 | PAX 数据流方法论 | ✅ |
 | **v2.6** | SIMD 向量化过滤 + PAX mmap 直读 | SSE2 std::arch, memmap2 | ✅ |
 | **v3.0** | GPU 加速 — ash + Vulkan Compute Shader + GpuExecutor + WAL Group Commit + BM25 批量评分 + 扫描过滤 + 批量插入 | FlashANNS SIGMOD'26, IVF-RaBitQ, ARIES WAL | ✅ |
-| **v3.1** | WAL 集成到 PaxBackend + 列式压缩（LZ4/zstd） + 并行扫描（rayon） | PostgreSQL WAL, LZ4 | 📋 规划中 |
-| **v3.2** | Bloom Filter 索引 + MVCC 多版本并发 | Bloom Filter, PostgreSQL MVCC | 📋 规划中 |
-| **v3.3** | HNSW 持久化（mmap + 增量 WAL 式写入） | DiskANN, FAISS on-disk | 📋 规划中 |
-| **v3.4** | Auto-Embedding 自动向量化管线 | Weaviate, Qdrant 参考设计 | 📋 规划中 |
-| **v3.5** | GraphRAG 融合 — 向量检索 + KG 推理联动 | Microsoft GraphRAG, Neo4j | 📋 规划中 |
+| **v3.1** | WAL 集成到 PaxBackend + 列式压缩（LZ4） + 并行扫描（rayon） | PostgreSQL WAL, LZ4 | ✅ 已完成（2026-06-12 交叉验证确认） |
+| **v3.2** | Bloom Filter 索引（引擎层集成）+ MVCC 多版本并发 | Bloom Filter, PostgreSQL MVCC | ⚠️ PAX + Bitcask Region 端 Bloom 已集成；引擎层 + MVCC 待开发 |
+| **v3.3** | HNSW 持久化（mmap + 增量 WAL 式写入） | DiskANN, FAISS on-disk | ⚠️ vector/persist.rs + hnsw_persist.rs base save/load 已有；未接入 executor；mmap+WAL 方案待开发 |
+| **v3.4** | Auto-Embedding 自动向量化管线 | Weaviate, Qdrant 参考设计 | ⚠️ EmbeddingProvider trait + AutoEmbedConfig API 已完成；insert 路径自动调用待集成 |
+| **v3.5** | GraphRAG 融合 — 向量检索 + KG 推理联动 | Microsoft GraphRAG, Neo4j | ✅ 已完成（GraphRagInsert/Search/Communities 3 个 DSQP 操作已就绪） |
 | **v3.6** | 预过滤优化器 — 选择性感知搜索策略 | FAVOR SIGMOD'26 | 📋 规划中 |
 | **v4.0** | 分布式复制（Raft） + SQL 层 + 完整事务隔离 | Raft, SQL标准 | 📋 远期规划 |
 
-> **当前版本**: v3.0 — GPU 加速完整实现（GpuExecutor + WAL + BM25 批量评分 + 扫描过滤 + 批量插入），19 个新测试全通过。
-> **下一步**: v3.1 WAL 集成 + 列式压缩 + 并行扫描 → v3.3 HNSW 持久化 → v3.4 Auto-Embedding → v3.5 GraphRAG 融合。
+> **当前版本**: v3.1 已代码完成 + v3.5 GraphRAG 已就绪（2026-06-12 交叉验证确认）。
+> **下一步**: v3.2 MVCC + v3.3 HNSW 持久化集成 + v3.4 Auto-Embedding insert 集成 + v3.5 GraphRAG 打磨。
 
 ## AI 原生能力发展路线（v3.3 - v3.6）
 
@@ -1060,44 +1060,50 @@ v4.x ─── DiskANN / 分布式 / 多模态              ← 远期
 | **PAX mmap 直读** | v2.6 | P2 | ✅ 已完成 | memmap2 | 大文件零拷贝加载 |
 | **FFX 向量化执行引擎** | v2.5 | P3 | 📋 远期规划 | SIGMOD 2026 (Polytechnique Montréal) | Join 密集查询优化 + LLM 语义算子 |
 | **GPU 加速 (FlashANNS)** | v3.0 | P4 | ✅ 已完成 | SIGMOD 2026 | GpuExecutor + BM25 批量评分 + 扫描过滤 + 批量插入 |
-| **WAL 集成到 PaxBackend** | v3.1 | P0 | 📋 规划中 | ARIES WAL | 写入持久化保障，崩溃恢复 |
-| **列式压缩（LZ4/zstd）** | v3.1 | P1 | 📋 规划中 | LZ4, zstd | 存储空间 3-5x 压缩 |
-| **并行扫描（rayon）** | v3.1 | P1 | 📋 规划中 | rayon | 多核 CPU 并行过滤，2-4x 提升 |
-| **Bloom Filter 索引** | v3.2 | P2 | 📋 规划中 | Bloom Filter | 点查加速 10x，O(1) 不存在判断 |
-| **MVCC 多版本并发** | v3.2 | P2 | 📋 规划中 | PostgreSQL MVCC | 读写不阻塞，快照隔离 |
-| **HNSW 持久化** | v3.3 | P0 | 📋 规划中 | DiskANN, FAISS on-disk | 向量索引生产可用，mmap 加载 <100ms |
-| **Auto-Embedding 自动向量化** | v3.4 | P0 | 📋 规划中 | Weaviate/Qdrant 参考设计 | AI 原生准入条件，写入即检索 |
-| **GraphRAG 融合** | v3.5 | P1 | 📋 规划中 | Microsoft GraphRAG | 向量 + KG 推理联动，差异化能力 |
+| **WAL 集成到 PaxBackend** | v3.1 | P0 | ✅ 已完成 | ARIES WAL | pax_wal.rs 已集成到 PaxBackend，所有写操作走 WAL |
+| **列式压缩（LZ4）** | v3.1 | P1 | ✅ 已完成 | LZ4 | pax_io.rs `try_write_lz4()` → flush 路径自动 lz4_flex 压缩每列 |
+| **并行扫描（rayon）** | v3.1 | P1 | ✅ 已完成 | rayon | pax_parallel.rs 已集成到 pax_table_scan.rs |
+| **Bloom Filter 索引（引擎层）** | v3.2 | P2 | ⚠️ 部分完成 | Bloom Filter | PAX + Bitcask Region 端已集成 bloom_prune_regions；引擎层点查路径未集成 |
+| **MVCC 多版本并发** | v3.2 | P2 | 📋 待开发 | PostgreSQL MVCC | 读写不阻塞，快照隔离（全项目 src 无 MVCC 代码） |
+| **HNSW 持久化集成** | v3.3 | P0 | ⚠️ 部分完成 | DiskANN, FAISS on-disk | vector/persist.rs save_store/load_store + hnsw_persist.rs 基础 save/load 已有，未接入 executor；mmap+WAL 方案待开发 |
+| **Auto-Embedding 集成** | v3.4 | P0 | ⚠️ 部分完成 | Weaviate/Qdrant 参考设计 | EmbeddingProvider trait + AutoEmbedConfig API 已完成；insert 路径自动调用待集成 |
+| **GraphRAG 融合** | v3.5 | P1 | ✅ 已完成 | Microsoft GraphRAG | GraphRagInsert/Search/Communities 3 个 DSQP 操作已就绪 |
 | **预过滤优化器** | v3.6 | P2 | 📋 规划中 | FAVOR SIGMOD'26 | 选择性感知搜索策略，延迟降 30-50% |
 
-### v3.1 优化规划详情
+### v3.1 优化规划详情 ✅ 已完成
 
-**1. WAL 集成到 PaxBackend**
-- 写入流程：Insert → WAL 写入 → 内存更新 → 异步刷盘
-- 崩溃恢复：启动时重放 WAL，恢复未刷盘的数据
-- Group Commit：多个写入共享 fsync，吞吐 8x 提升
+> **2026-06-12 交叉验证确认**：以下三项均已代码实现并集成到执行路径。
+
+**1. WAL 集成到 PaxBackend** ✅
+- `pax_wal.rs` 提供 `PaxWalManager`，使用纯二进制编解码（零 JSON 序列化）
+- `pax_backend/mod.rs` 第 43/54/62 行已集成：open_memory/open_path 均初始化 PaxWalManager
+- `pax_backend/backend_impl.rs` 中所有 Insert/Update/Delete 操作均调用 `self.wal.wal_append()`
+- 崩溃恢复：启动时 WAL 重放（replay_wal）
 - 文件轮转：WAL 文件超过 256MB 自动轮转
 
-**2. 列式压缩（LZ4/zstd）**
-- LZ4：快速压缩/解压，适合热数据
-- zstd：高压缩比，适合冷数据
-- 按列压缩：每列独立压缩，支持列裁剪
-- 预期收益：存储空间 3-5x 压缩
+**2. 列式压缩（LZ4）** ✅
+- **实际集成点**：`pax_io.rs` L131/156 `write_column_block()` → `try_write_lz4()` 使用 `lz4_flex` 直接压缩
+- 每次 `flush_table_to_file()` → PAX 持久化时自动 LZ4 压缩每列数据
+- `pax_compress.rs` 为独立压缩模块（被 `tiered_store` 使用），非 PAX 直接集成路径
+- 压缩阈值可配（默认 1KB 以上才压缩），压缩比阈值可配
 
-**3. 并行扫描（rayon）**
-- 多块并行：每个 PAX 块独立过滤，rayon 并行处理
-- 列并行：多列过滤条件并行评估
-- 预期收益：2-4x 扫描加速（取决于 CPU 核心数）
+**3. 并行扫描（rayon）** ✅
+- `pax_parallel.rs` 实现 PaxBlock 级别并行扫描
+- `pax_backend/pax_table_scan.rs` 第 5/17/82 行已集成：全扫和过滤扫均走 rayon 并行
+- 优雅降级：块数 ≤ 4 时自动单线程，避免调度开销
 
 ### v3.2 优化规划详情
 
-**1. Bloom Filter 索引**
-- 每个 PAX 块一个 Bloom Filter
-- 点查时先查 Bloom Filter，O(1) 判断不存在
-- 误判率可调（0.1% - 1%）
-- 预期收益：点查加速 10x
+> **2026-06-12 交叉验证确认**：Bloom Filter 在 PAX 端已集成；Bitcask 引擎未集成；MVCC 完全未开发。
 
-**2. MVCC 多版本并发**
+**1. Bloom Filter 索引** ⚠️ 部分完成
+- PAX 端已集成：`FieldBloomFilters` 在 `pax_blocks.rs`/`pax_table_write.rs` 中使用；`pax_scan_filter.rs` 第 52/165 行 `bloom_rejects_block()` 跳过不相关块
+- Bitcask Region 层已集成：`region/manager.rs` L108/228 有 `set_bloom_filters()` + `bloom_prune_regions()`，region 粒度的 Bloom 剪枝可用
+- Bitcask 核心引擎（`bitcask/engine/`）未集成 Bloom，点查路径不经过 Bloom 过滤
+- 预期收益（引擎层）：点查加速 10x
+
+**2. MVCC 多版本并发** 📋 待开发
+- **全项目 src 目录中无 MVCC 相关代码**（grep "MVCC\|mvcc\|version.*chain\|snapshot.*isolation" 无结果）
 - 每行维护版本号
 - 读操作获取快照，不阻塞写操作
 - 写操作创建新版本，旧版本保留供读取
@@ -1107,7 +1113,7 @@ v4.x ─── DiskANN / 分布式 / 多模态              ← 远期
 
 | 任务 | 版本 | 优先级 | 状态 | 备注 |
 |------|------|--------|------|------|
-| pks-sdk-python 官方 SDK | v2.2 | P0 | 📋 待开始 | Python 绑定 + DSQP 客户端 |
+| pks-sdk-python 官方 SDK | v2.2 | P0 | ✅ 已完成 | `sdk/python/pksdb/__init__.py` 完整 ctypes 实现，支持 PksDb/create_table/execute |
 | LangChain VectorStore 适配器 | v2.3 | P1 | 📋 待开始 | 3 行代码接入 pks-db 向量检索 |
 | LlamaIndex 向量存储集成 | v2.3 | P1 | 📋 待开始 | 与 LangChain 并行 |
 | 混合查询性能报告（10万级数据） | — | P0 | ✅ 已完成 | 10K: 442µs, 50K: 2.4ms |

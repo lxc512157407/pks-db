@@ -53,15 +53,16 @@ impl VamanaConfig {
             metric_code: match metric {
                 DistanceMetric::Cosine => 0,
                 DistanceMetric::L2 => 1,
+                DistanceMetric::InnerProduct => 2,
             },
         }
     }
 
     pub fn metric(&self) -> DistanceMetric {
-        if self.metric_code == 1 {
-            DistanceMetric::L2
-        } else {
-            DistanceMetric::Cosine
+        match self.metric_code {
+            1 => DistanceMetric::L2,
+            2 => DistanceMetric::InnerProduct,
+            _ => DistanceMetric::Cosine,
         }
     }
 }
@@ -254,12 +255,34 @@ impl VamanaGraph {
     fn pq_distance(&self, code_a: &[u8], code_b: &[u8]) -> f32 {
         let num_subspaces = self.pq_codec.config.num_subspaces;
         let sub_dim = self.pq_codec.config.sub_dim();
-        let mut total = 0.0f32;
 
+        if self.config.metric_code == 2 {
+            // 内积距离：-dot product
+            let mut total_dot = 0.0f32;
+            for s in 0..num_subspaces {
+                let ca = code_a[s] as usize;
+                let cb = code_b[s] as usize;
+                if ca < self.pq_codec.codebooks[s].len()
+                    && cb < self.pq_codec.codebooks[s].len()
+                {
+                    let a = &self.pq_codec.codebooks[s][ca];
+                    let b = &self.pq_codec.codebooks[s][cb];
+                    for i in 0..sub_dim {
+                        total_dot += a[i] * b[i];
+                    }
+                }
+            }
+            return -total_dot;
+        }
+
+        // L2 / Cosine：平方距离
+        let mut total = 0.0f32;
         for s in 0..num_subspaces {
             let ca = code_a[s] as usize;
             let cb = code_b[s] as usize;
-            if ca < self.pq_codec.codebooks[s].len() && cb < self.pq_codec.codebooks[s].len() {
+            if ca < self.pq_codec.codebooks[s].len()
+                && cb < self.pq_codec.codebooks[s].len()
+            {
                 let a = &self.pq_codec.codebooks[s][ca];
                 let b = &self.pq_codec.codebooks[s][cb];
                 for i in 0..sub_dim {

@@ -1,0 +1,106 @@
+/// 向量搜索增强模块（拆分自 vector_ops.rs）
+///
+/// 包含：
+/// - 范围搜索（epsilon search）
+/// - 近重复检测
+use super::DsqpExecutor;
+use super::VECTOR_STORES;
+use crate::error::{PksError, PksResult};
+use crate::protocol::{DsqpRequest, DsqpResponse};
+use crate::storage::vector::VectorStore;
+use serde_json::json;
+use std::collections::HashMap;
+
+impl DsqpExecutor {
+    /// 范围搜索（epsilon search）
+    ///
+    /// 使用 `score_threshold` 作为搜索半径，
+    /// 返回查询向量周围半径内所有向量。
+    pub fn execute_vector_range_search(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let query = req.vector.as_ref().ok_or_else(|| {
+            PksError::ValidationError("VectorRangeSearch 需要 vector 字段".into())
+        })?;
+        let radius = req.score_threshold.ok_or_else(|| {
+            PksError::ValidationError(
+                "VectorRangeSearch 需要 score_threshold 作为搜索半径".into(),
+            )
+        })?;
+        let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
+
+        let stores = VECTOR_STORES.read().map_err(|e| {
+            PksError::Internal(format!("获取向量索引失败: {}", e))
+        })?;
+
+        let store = match stores.get(&store_key) {
+            Some(s) => s,
+            None => {
+                return Ok(DsqpResponse {
+                    data: vec![],
+                    total: Some(0),
+                    operation: "VectorRangeSearch".into(),
+                    table: req.table.clone(),
+                    error: None,
+                    error_code: None,
+                });
+            }
+        };
+
+        let results = store.search_radius(query, radius);
+        let total = results.len() as u64;
+        let data = super::vector_ops::build_search_results_public(results, None, store);
+
+        Ok(DsqpResponse {
+            data,
+            total: Some(total),
+            operation: "VectorRangeSearch".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+
+    /// 近重复检测
+    ///
+    /// 检查是否存在与给定向量距离小于阈值的向量。
+    /// 使用 `score_threshold` 作为重复判定阈值。
+    pub fn execute_vector_dedup(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let query = req.vector.as_ref().ok_or_else(|| {
+            PksError::ValidationError("DedupVector 需要 vector 字段".into())
+        })?;
+        let threshold = req.score_threshold.unwrap_or(0.01);
+        let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
+
+        let stores = VECTOR_STORES.read().map_err(|e| {
+            PksError::Internal(format!("获取向量索引失败: {}", e))
+        })?;
+
+        match stores.get(&store_key) {
+            Some(store) => {
+                match store.find_near_duplicate(query, threshold) {
+                    Some((dup_id, dist)) => Ok(DsqpResponse::ok(
+                        "dedup_vector",
+                        &req.table,
+                        vec![HashMap::from([
+                            ("is_duplicate".into(), json!(true)),
+                            ("duplicate_id".into(), json!(dup_id)),
+                            ("distance".into(), json!(dist)),
+                        ])],
+                        Some(1),
+                    )),
+                    None => Ok(DsqpResponse::ok(
+                        "dedup_vector",
+                        &req.table,
+                        vec![HashMap::from([("is_duplicate".into(), json!(false))])],
+                        Some(0),
+                    )),
+                }
+            }
+            None => Ok(DsqpResponse::ok(
+                "dedup_vector",
+                &req.table,
+                vec![HashMap::from([("is_duplicate".into(), json!(false))])],
+                Some(0),
+            )),
+        }
+    }
+}

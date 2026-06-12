@@ -40,7 +40,7 @@ pub fn register_observer(
 ) -> u64 {
     let id = EVENT_SEQ.fetch_add(1, Ordering::Relaxed);
     let entry = ObserverEntry { id, table: table.to_string(), filters: None, callback: Arc::new(callback) };
-    OBSERVERS.write().unwrap().push(entry);
+    if let Ok(mut observers) = OBSERVERS.write() { observers.push(entry); }
     id
 }
 
@@ -52,16 +52,19 @@ pub fn register_filtered_observer(
 ) -> u64 {
     let id = EVENT_SEQ.fetch_add(1, Ordering::Relaxed);
     let entry = ObserverEntry { id, table: table.to_string(), filters: Some(filters), callback: Arc::new(callback) };
-    OBSERVERS.write().unwrap().push(entry);
+    if let Ok(mut observers) = OBSERVERS.write() { observers.push(entry); }
     id
 }
 
 #[allow(dead_code)]
 pub fn unregister_observer(observer_id: u64) -> bool {
-    let mut observers = OBSERVERS.write().unwrap();
-    let len_before = observers.len();
-    observers.retain(|entry| entry.id != observer_id);
-    observers.len() != len_before
+    if let Ok(mut observers) = OBSERVERS.write() {
+        let len_before = observers.len();
+        observers.retain(|entry| entry.id != observer_id);
+        observers.len() != len_before
+    } else {
+        false
+    }
 }
 
 /// Check if event.data contains all filter key-value pairs
@@ -76,30 +79,43 @@ fn event_matches_filters(event: &ChangeEvent, filters: &HashMap<String, serde_js
 }
 
 /// Dispatch change event (called after write operations)
+/// 自动保留最近 10000 条事件，防止内存无限增长
+const MAX_EVENTS_PER_TABLE: usize = 10000;
+
 pub fn dispatch_event(event: ChangeEvent) {
     {
-        let mut buffer = EVENT_BUFFER.write().unwrap();
-        buffer.entry(event.table.clone()).or_default().push(event.clone());
-    }
-    let observers = OBSERVERS.read().unwrap();
-    for entry in &*observers {
-        if entry.table == event.table {
-            if let Some(ref filters) = entry.filters {
-                if !event_matches_filters(&event, filters) {
-                    continue;
-                }
+        if let Ok(mut buffer) = EVENT_BUFFER.write() {
+            let evts = buffer.entry(event.table.clone()).or_default();
+            evts.push(event.clone());
+            // 自动裁剪
+            if evts.len() > MAX_EVENTS_PER_TABLE {
+                evts.drain(0..evts.len() - MAX_EVENTS_PER_TABLE);
             }
-            (entry.callback)(&event);
+        }
+    }
+    if let Ok(observers) = OBSERVERS.read() {
+        for entry in &*observers {
+            if entry.table == event.table {
+                if let Some(ref filters) = entry.filters {
+                    if !event_matches_filters(&event, filters) {
+                        continue;
+                    }
+                }
+                (entry.callback)(&event);
+            }
         }
     }
 }
 
 /// Pull events (Pull/Subscribe mode) - returns events since timestamp
 pub fn pull_events(table: &str, since: u64, limit: usize) -> Vec<ChangeEvent> {
-    let buffer = EVENT_BUFFER.read().unwrap();
-    match buffer.get(table) {
-        Some(evts) => evts.iter().filter(|e| e.timestamp > since).take(limit).cloned().collect(),
-        None => vec![],
+    if let Some(buffer) = EVENT_BUFFER.read().ok() {
+        match buffer.get(table) {
+            Some(evts) => evts.iter().filter(|e| e.timestamp > since).take(limit).cloned().collect(),
+            None => vec![],
+        }
+    } else {
+        vec![]
     }
 }
 
@@ -108,9 +124,10 @@ pub fn current_timestamp() -> u64 { EVENT_SEQ.load(Ordering::Relaxed) }
 
 #[allow(dead_code)]
 pub fn prune_events(table: &str, keep_last: usize) {
-    let mut buffer = EVENT_BUFFER.write().unwrap();
-    if let Some(evts) = buffer.get_mut(table) {
-        if evts.len() > keep_last { evts.drain(0..evts.len() - keep_last); }
+    if let Some(mut buffer) = EVENT_BUFFER.write().ok() {
+        if let Some(evts) = buffer.get_mut(table) {
+            if evts.len() > keep_last { evts.drain(0..evts.len() - keep_last); }
+        }
     }
 }
 

@@ -263,6 +263,8 @@ impl DsqpExecutor {
             agg_type: None,
             filter_op: None,
             filter_value: None,
+            backup_path: None,
+            vector_field: None,
         };
 
         let mut response = self.execute_select_joined(&join_req, join_tables)?;

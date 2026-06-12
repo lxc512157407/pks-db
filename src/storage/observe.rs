@@ -87,16 +87,18 @@ impl ChangeBus {
     /// 订阅所有表的变更
     pub fn subscribe(&self) -> ChangeObserver {
         let (tx, rx) = mpsc::channel();
-        let mut inner = self.inner.lock().unwrap();
-        inner.subscribers.push(tx);
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.subscribers.push(tx);
+        }
         ChangeObserver { receiver: rx }
     }
 
     /// 订阅指定表的变更
     pub fn subscribe_table(&self, table: &str) -> ChangeObserver {
         let (tx, rx) = mpsc::channel();
-        let mut inner = self.inner.lock().unwrap();
-        inner.table_subscribers.push((table.to_string(), tx));
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.table_subscribers.push((table.to_string(), tx));
+        }
         ChangeObserver { receiver: rx }
     }
 
@@ -110,7 +112,7 @@ impl ChangeBus {
             lsn,
         };
 
-        let mut inner = self.inner.lock().unwrap();
+        if let Ok(mut inner) = self.inner.lock() {
 
         // 广播给全局订阅者，清理已断开的
         inner
@@ -125,6 +127,7 @@ impl ChangeBus {
                 true // 保留非匹配的订阅者
             }
         });
+        }
     }
 
     /// 当前 LSN
@@ -134,8 +137,11 @@ impl ChangeBus {
 
     /// 活跃订阅者数量
     pub fn subscriber_count(&self) -> usize {
-        let inner = self.inner.lock().unwrap();
-        inner.subscribers.len() + inner.table_subscribers.len()
+        if let Ok(inner) = self.inner.lock() {
+            inner.subscribers.len() + inner.table_subscribers.len()
+        } else {
+            0
+        }
     }
 }
 

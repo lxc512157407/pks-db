@@ -21,6 +21,10 @@ path = "src/main.rs"
 name = "benchmark"
 path = "src/bin/benchmark.rs"
 
+[[bin]]
+name = "bench_vector"
+path = "src/bin/bench_vector.rs"
+
 [features]
 default = ["gpu"]
 http-server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util"]

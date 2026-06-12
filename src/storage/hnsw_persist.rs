@@ -5,7 +5,7 @@
 ///     magic:        [4]  "HNSW"
 ///     version:      [4]  u32 LE
 ///     dim:          [4]  u32 LE
-///     metric:       [4]  u32 LE (0=Cosine, 1=L2)
+///     metric:       [4]  u32 LE (0=Cosine, 1=L2, 2=InnerProduct)
 ///     m:            [4]  u32 LE
 ///     m0:           [4]  u32 LE
 ///     ef_construction:[4] u32 LE
@@ -24,7 +24,6 @@
 ///       for each layer 0..=level:
 ///         num_neighbors: [4] u32 LE
 ///         neighbor_ids:  [num_neighbors * 4] u32 LE
-
 use crate::storage::vector::{DistanceMetric, HnswConfig, HnswIndex};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::Path;
@@ -50,7 +49,7 @@ pub fn load_hnsw(path: &Path) -> io::Result<HnswIndex> {
 ///   [4] magic "VEC0"
 ///   [4] version
 ///   [4] dim
-///   [4] metric (0=Cosine, 1=L2)
+///   [4] metric (0=Cosine, 1=L2, 2=InnerProduct)
 ///   [4] count
 ///   [count × (8 + dim*4)] id + vector
 pub fn save_vectors(
@@ -65,10 +64,14 @@ pub fn save_vectors(
     w.write_all(b"VEC0")?;
     w.write_all(&1u32.to_le_bytes())?;
     w.write_all(&(dim as u32).to_le_bytes())?;
-    w.write_all(&(match metric {
-        DistanceMetric::Cosine => 0u32,
-        DistanceMetric::L2 => 1u32,
-    }).to_le_bytes())?;
+    w.write_all(
+        &(match metric {
+            DistanceMetric::Cosine => 0u32,
+            DistanceMetric::L2 => 1u32,
+            DistanceMetric::InnerProduct => 2u32,
+        })
+        .to_le_bytes(),
+    )?;
     w.write_all(&(vectors.len() as u32).to_le_bytes())?;
 
     for (id, vec) in vectors {
@@ -90,7 +93,10 @@ pub fn load_vectors(path: &Path) -> io::Result<(Vec<(u64, Vec<f32>)>, usize, Dis
     let mut magic = [0u8; 4];
     r.read_exact(&mut magic)?;
     if &magic != b"VEC0" {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid VEC0 magic"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Invalid VEC0 magic",
+        ));
     }
 
     let mut buf4 = [0u8; 4];
@@ -104,6 +110,7 @@ pub fn load_vectors(path: &Path) -> io::Result<(Vec<(u64, Vec<f32>)>, usize, Dis
     let metric = match u32::from_le_bytes(buf4) {
         0 => DistanceMetric::Cosine,
         1 => DistanceMetric::L2,
+        2 => DistanceMetric::InnerProduct,
         _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "Unknown metric")),
     };
 
@@ -214,6 +221,10 @@ mod tests {
         // 搜索应该找到距离最近的向量（[1,0,0,0] 最近的距离应接近0）
         let results = index.search(&[1.0, 0.0, 0.0, 0.0], 5);
         assert!(!results.is_empty());
-        assert!(results[0].1 < 0.1, "closest dist should be near 0, got {}", results[0].1);
+        assert!(
+            results[0].1 < 0.1,
+            "closest dist should be near 0, got {}",
+            results[0].1
+        );
     }
 }

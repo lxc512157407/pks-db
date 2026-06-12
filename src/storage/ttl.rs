@@ -21,50 +21,80 @@ use std::time::{Duration, Instant};
 static EXPIRY_MAP: once_cell::sync::Lazy<RwLock<StdMap<String, Instant>>> =
     once_cell::sync::Lazy::new(|| RwLock::new(StdMap::new()));
 
+/// 安全写锁辅助
+fn write_map() -> Option<std::sync::RwLockWriteGuard<'static, StdMap<String, Instant>>> {
+    EXPIRY_MAP.write().ok()
+}
+
+/// 安全读锁辅助
+fn read_map() -> Option<std::sync::RwLockReadGuard<'static, StdMap<String, Instant>>> {
+    EXPIRY_MAP.read().ok()
+}
+
 /// 注册 TTL
 pub fn register(table: &str, key: i64, ttl_secs: u64) {
     if ttl_secs == 0 { return; }
     let cache_key = format!("{}:{}", table, key);
     let expiry = Instant::now() + Duration::from_secs(ttl_secs);
-    EXPIRY_MAP.write().unwrap().insert(cache_key, expiry);
+    if let Some(mut map) = write_map() {
+        map.insert(cache_key, expiry);
+    }
 }
 
 /// 检查 key 是否有有效的 TTL（已注册且未过期）
 pub fn is_alive(table: &str, key: i64) -> bool {
     let cache_key = format!("{}:{}", table, key);
-    let map = EXPIRY_MAP.read().unwrap();
-    match map.get(&cache_key) {
-        Some(expiry) => Instant::now() < *expiry,
-        None => false,
+    if let Some(map) = read_map() {
+        match map.get(&cache_key) {
+            Some(expiry) => Instant::now() < *expiry,
+            None => false,
+        }
+    } else {
+        false
     }
 }
 
 /// 检查 key 是否注册了 TTL（不管是否过期）
 pub fn has_ttl(table: &str, key: i64) -> bool {
     let cache_key = format!("{}:{}", table, key);
-    EXPIRY_MAP.read().unwrap().contains_key(&cache_key)
+    read_map().map_or(false, |map| map.contains_key(&cache_key))
 }
 
 /// 检查数据是否已过期（注册了 TTL 且已过期）
 pub fn is_expired(table: &str, key: i64) -> bool {
     let cache_key = format!("{}:{}", table, key);
-    let map = EXPIRY_MAP.read().unwrap();
-    match map.get(&cache_key) {
-        Some(expiry) => Instant::now() >= *expiry,
-        None => false, // 没有注册 TTL → 不算过期
+    if let Some(map) = read_map() {
+        match map.get(&cache_key) {
+            Some(expiry) => Instant::now() >= *expiry,
+            None => false, // 没有注册 TTL → 不算过期
+        }
+    } else {
+        false
     }
 }
 
 /// 移除 TTL 注册
 pub fn remove(table: &str, key: i64) {
     let cache_key = format!("{}:{}", table, key);
-    EXPIRY_MAP.write().unwrap().remove(&cache_key);
+    if let Some(mut map) = write_map() {
+        map.remove(&cache_key);
+    }
 }
 
 /// 清理指定表的所有 TTL
 pub fn invalidate_table(table: &str) {
     let prefix = format!("{}:", table);
-    EXPIRY_MAP.write().unwrap().retain(|k, _| !k.starts_with(&prefix));
+    if let Some(mut map) = write_map() {
+        map.retain(|k, _| !k.starts_with(&prefix));
+    }
+}
+
+/// 清理所有已过期的 TTL 条目（惰性清理，防止内存泄漏）
+pub fn cleanup_expired() {
+    let now = Instant::now();
+    if let Some(mut map) = write_map() {
+        map.retain(|_, expiry| now < *expiry);
+    }
 }
 
 // ========================================================================

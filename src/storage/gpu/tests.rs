@@ -1,3 +1,5 @@
+use super::*;
+use super::types;
 
 #[test]
 fn test_cpu_batch_distance_l2() {

@@ -112,6 +112,12 @@ pub struct DsqpRequest {
     /// 列存过滤值
     #[serde(default)]
     pub filter_value: Option<serde_json::Value>,
+    /// 备份/恢复路径（Backup/Restore 使用）
+    #[serde(default)]
+    pub backup_path: Option<String>,
+    /// 向量字段名（多向量字段支持，默认 "$vector"）
+    #[serde(default)]
+    pub vector_field: Option<String>,
 }
 
 impl Default for DsqpRequest {
@@ -158,6 +164,8 @@ impl Default for DsqpRequest {
             agg_type: None,
             filter_op: None,
             filter_value: None,
+            backup_path: None,
+            vector_field: None,
         }
     }
 }

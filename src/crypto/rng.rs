@@ -39,17 +39,13 @@ pub fn fill_random(buf: &mut [u8]) {
             return;
         }
     }
-    // 应急 fallback
-    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let seed = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos()
-        ^ (COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed) as u128);
-    for (i, b) in buf.iter_mut().enumerate() {
-        let shifted = seed.rotate_left((i as u32) * 7);
-        *b = (shifted & 0xFF) as u8 ^ (i as u8).wrapping_mul(0x9E);
-    }
+    // 应急 fallback — 安全随机源不可用，密码学操作无法安全继续
+    // 生产环境中 Windows BCryptGenRandom 和 Linux /dev/urandom 不应同时失败
+    // 如果到达这里说明系统环境异常，直接 panic 避免静默降级到不安全随机源
+    panic!(
+        "fill_random: 安全随机源不可用 (Windows BCryptGenRandom 和 Linux /dev/urandom 均失败)。\
+         密码学操作需要安全随机源，无法降级到伪随机数生成器。"
+    );
 }
 
 /// 生成指定长度的随机字节向量

@@ -5,7 +5,7 @@
 
 #[cfg(test)]
 mod tests {
-    use super::super::types::{Journal, SyncPolicy};
+    use super::super::{Journal, SyncPolicy};
     use crate::storage::bitcask::format;
     use std::sync::Arc;
 
