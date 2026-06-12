@@ -1,4 +1,4 @@
-﻿/// HNSW 向量索引模块
+﻿﻿/// HNSW 向量索引模块
 ///
 /// 纯 Rust 自研 HNSW (Hierarchical Navigable Small World) 实现，
 /// 用于 AI Agent 的语义搜索和相似度检索。
