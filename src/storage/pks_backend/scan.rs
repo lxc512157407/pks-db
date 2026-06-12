@@ -6,7 +6,7 @@
 /// - scan_projected：投影扫描
 /// - scan_filtered：过滤扫描
 /// - scan_range：有序范围扫描
-use crate::error::PksResult;
+use crate::error::{PksError, PksResult};
 use crate::storage::value_compress;
 use serde_json::Value;
 use smallvec::SmallVec;
@@ -14,7 +14,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::open::PksBackend;
-use super::serialize::deserialize_row_json;
 use super::types::{CompactValue, Row};
 
 impl PksBackend {
@@ -23,7 +22,7 @@ impl PksBackend {
         let ns = self.ns(table)?;
         let mut rows = Vec::new();
         for (key_bytes, value_bytes) in ns.iter()? {
-            let key = i64::from_le_bytes(key_bytes.try_into().unwrap_or_default());
+            let key = i64::from_le_bytes(key_bytes.try_into().map_err(|_| PksError::DatabaseError("invalid key length in scan_raw".into()))?);
             let decrypted = self.maybe_decrypt(value_bytes)?;
             let decompressed = value_compress::decompress(&decrypted);
             rows.push((key, decompressed));
@@ -37,7 +36,7 @@ impl PksBackend {
         let ns = self.ns(table)?;
         let mut rows = Vec::new();
         for (key_bytes, value_bytes) in ns.iter()? {
-            let key = i64::from_le_bytes(key_bytes.try_into().unwrap_or_default());
+            let key = i64::from_le_bytes(key_bytes.try_into().map_err(|_| PksError::DatabaseError("invalid key length".into()))?);
             let decrypted = self.maybe_decrypt(value_bytes)?;
             let decompressed = value_compress::decompress(&decrypted);
             if let Ok(row) = self.deserialize_row_binary(key, &decompressed) {
@@ -86,10 +85,11 @@ impl PksBackend {
         let ns = self.ns(table)?;
         let range = start.to_le_bytes().to_vec()..end.to_le_bytes().to_vec();
         let mut rows = Vec::new();
-        for (_key_bytes, value_bytes) in ns.range_iter(range)? {
+        for (key_bytes, value_bytes) in ns.range_iter(range)? {
+            let key = i64::from_le_bytes(key_bytes.try_into().map_err(|_| PksError::DatabaseError("invalid key length".into()))?);
             let decrypted = self.maybe_decrypt(value_bytes)?;
             let decompressed = value_compress::decompress(&decrypted);
-            if let Some(row) = deserialize_row_json(&decompressed) {
+            if let Ok(row) = self.deserialize_row_binary(key, &decompressed) {
                 rows.push(row);
             }
         }

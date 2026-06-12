@@ -7,7 +7,7 @@
 ///
 /// 所有运算复用 big_int::U256 的模运算
 
-use super::big_int::U256;
+use super::big_int::{U256, U512};
 
 // ═══════════════════════════════════════════════════════════════
 // Fp — 素数域 GF(p)
@@ -384,6 +384,34 @@ impl Fp12 {
         }
     }
 
+    /// Fp12 平方 — Chung-Hasan SQR3 算法
+    pub fn sqr(&self) -> Self {
+        let s0 = self.a.sqr();
+        let s1 = self.a.mul(&self.b).add(&self.a.mul(&self.b)); // 2ab
+        let s2 = self.b.sqr();
+        // 乘以 v：Fp6(a,b,c)*v = Fp6(c*i, a, b)
+        let s2_v = Fp6 {
+            a: Fp2::new(s2.c.b.neg(), s2.c.a),
+            b: s2.a,
+            c: s2.b,
+        };
+        Self {
+            a: s0.add(&s2_v),
+            b: s1,
+        }
+    }
+
+    /// Frobenius 自同构：x → x^p（用于 Final Exponentiation）
+    pub fn frobenius(&self) -> Self {
+        // 对于 SM9 曲线，Frobenius 将 Fp12 元素映射为：
+        // a.a → a.a, a.b → a.b·β^((p-1)/2), a.c → a.c·β^(p-1)
+        // 其中 β 是 Fp2 中的非平方元
+        // 简化实现：由于我们没有预计算 Frobenius 系数，
+        // 使用 pow(p) 代替
+        let p = self.a.a.a.p;
+        self.pow(&p)
+    }
+
     pub fn pow(&self, exp: &U256) -> Self {
         let p = self.a.a.a.p;
         let mut result = Self::one(p);
@@ -394,7 +422,21 @@ impl Fp12 {
             if (exp.words[word_idx] >> bit_idx) & 1 == 1 {
                 result = result.mul(&base);
             }
-            base = base.mul(&base);
+            base = base.sqr();
+        }
+        result
+    }
+
+    /// U512 指数幂运算：self^exp，exp 为 512-bit 大数
+    pub fn pow_u512(&self, exp: &U512) -> Self {
+        let p = self.a.a.a.p;
+        let mut result = Self::one(p);
+        let mut base = *self;
+        for i in 0..512 {
+            if exp.bit(i) {
+                result = result.mul(&base);
+            }
+            base = base.sqr();
         }
         result
     }

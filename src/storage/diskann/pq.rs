@@ -29,6 +29,7 @@ impl PqConfig {
             metric_code: match metric {
                 DistanceMetric::Cosine => 0,
                 DistanceMetric::L2 => 1,
+                DistanceMetric::InnerProduct => 2,
             },
         }
     }
@@ -138,6 +139,10 @@ impl PqCodec {
     pub fn asymmetric_distance(&self, query: &[f32], code: &[u8]) -> f32 {
         assert!(self.trained);
 
+        if self.config.metric_code == 2 {
+            return self.asymmetric_distance_ip(query, code);
+        }
+
         let num_subspaces = self.config.num_subspaces;
         let sub_dim = self.config.sub_dim();
         let mut total_dist = 0.0f32;
@@ -164,6 +169,30 @@ impl PqCodec {
         }
     }
 
+    /// 内积距离的非对称距离估计（-dot product）
+    fn asymmetric_distance_ip(&self, query: &[f32], code: &[u8]) -> f32 {
+        let num_subspaces = self.config.num_subspaces;
+        let sub_dim = self.config.sub_dim();
+        let mut total_dot = 0.0f32;
+
+        for s in 0..num_subspaces {
+            let offset = s * sub_dim;
+            let sub_query = &query[offset..offset + sub_dim];
+            let centroid_id = code[s] as usize;
+
+            if centroid_id < self.codebooks[s].len() {
+                let centroid = &self.codebooks[s][centroid_id];
+                total_dot += sub_query
+                    .iter()
+                    .zip(centroid.iter())
+                    .map(|(a, b)| a * b)
+                    .sum::<f32>();
+            }
+        }
+
+        -total_dot
+    }
+
     /// Precompute distance lookup table for fast batch search
     pub fn distance_table(&self, query: &[f32]) -> Vec<Vec<f32>> {
         assert!(self.trained);
@@ -175,16 +204,31 @@ impl PqCodec {
         for s in 0..num_subspaces {
             let offset = s * sub_dim;
             let sub_query = &query[offset..offset + sub_dim];
-            let dists: Vec<f32> = self.codebooks[s]
-                .iter()
-                .map(|centroid| {
-                    sub_query
-                        .iter()
-                        .zip(centroid.iter())
-                        .map(|(a, b)| (a - b) * (a - b))
-                        .sum()
-                })
-                .collect();
+            let dists: Vec<f32> = if self.config.metric_code == 2 {
+                // 内积距离：-dot product
+                self.codebooks[s]
+                    .iter()
+                    .map(|centroid| {
+                        -sub_query
+                            .iter()
+                            .zip(centroid.iter())
+                            .map(|(a, b)| a * b)
+                            .sum::<f32>()
+                    })
+                    .collect()
+            } else {
+                // L2 / Cosine：平方距离
+                self.codebooks[s]
+                    .iter()
+                    .map(|centroid| {
+                        sub_query
+                            .iter()
+                            .zip(centroid.iter())
+                            .map(|(a, b)| (a - b) * (a - b))
+                            .sum()
+                    })
+                    .collect()
+            };
             table.push(dists);
         }
         table
@@ -198,7 +242,9 @@ impl PqCodec {
                 total += table[s][cid as usize];
             }
         }
-        total.sqrt()
+        // 内积和 Cosine 不需要 sqrt，L2 需要 sqrt
+        // 这里统一不 sqrt，PQ 搜索只用于排序，绝对值不影响结果
+        total
     }
 
     pub fn is_trained(&self) -> bool {

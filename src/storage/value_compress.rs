@@ -64,7 +64,12 @@ pub fn decompress(data: &[u8]) -> Vec<u8> {
         let compressed = &data[1..];
         match decompress_size_prepended(compressed) {
             Ok(decompressed) => decompressed,
-            Err(_) => data.to_vec(), // Decompression failed — return raw
+            Err(e) => {
+                // 解压失败时记录错误日志，返回原始字节作为最后手段
+                // 注意：这可能是加密数据首字节碰巧为 0xFF 的情况
+                tracing::warn!("LZ4 解压失败 (magic=0xFF): {}, 返回原始字节", e);
+                data.to_vec()
+            }
         }
     } else {
         data.to_vec()

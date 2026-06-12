@@ -4,6 +4,7 @@ use super::*;
 use crate::storage::bitcask::format::{
     decode_record, encode_insert_payload, encode_remove_payload, Record,
 };
+use crate::storage::bitcask::journal::SyncPolicy;
 
 #[test]
 fn test_pack_record_ptr_roundtrip() {

@@ -34,7 +34,7 @@ impl PartialEq for CompactValue {
         }
     }
 }
-impl Eq for CompactValue {}
+// 注意：不实现 Eq，因为 F64 变体的 NaN 不满足 Eq 的自反性契约
 
 impl From<Value> for CompactValue {
     fn from(v: Value) -> Self {

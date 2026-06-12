@@ -7,6 +7,7 @@
 /// - values_to_compact：HashMap 转 CompactValue 数组
 use crate::error::{PksError, PksResult};
 use crate::protocol::{parse_filter, FilterOp};
+use regex::Regex as RegexCompiled;
 use serde_json::Value;
 use smallvec::SmallVec;
 use std::collections::HashMap;
@@ -35,6 +36,19 @@ pub fn filter_rows(rows: Vec<Row>, filters: &HashMap<String, Value>) -> Vec<Row>
     if filters.is_empty() {
         return rows;
     }
+
+    // 预编译所有正则表达式，避免每行重新编译
+    let mut regex_cache: HashMap<String, RegexCompiled> = HashMap::new();
+    for val in filters.values() {
+        if let FilterOp::Regex(ref pattern) = parse_filter("", val) {
+            if !regex_cache.contains_key(pattern) {
+                if let Ok(re) = RegexCompiled::new(pattern) {
+                    regex_cache.insert(pattern.clone(), re);
+                }
+            }
+        }
+    }
+
     rows.into_iter()
         .filter(|row| {
             filters.iter().all(|(key, val)| match row.get(key) {
@@ -47,12 +61,12 @@ pub fn filter_rows(rows: Vec<Row>, filters: &HashMap<String, Value>) -> Vec<Row>
                     FilterOp::Lte(n) => row_val.as_f64().map_or(false, |f| f <= n),
                     FilterOp::In(ref arr) => arr.iter().any(|v| row_val.eq_json(v)),
                     FilterOp::Nin(ref arr) => !arr.iter().any(|v| row_val.eq_json(v)),
-                    FilterOp::Like(ref pattern) => {
-                        row_val.as_str().map_or(false, |s| wildcard_match(s, pattern))
-                    }
-                    FilterOp::NotLike(ref pattern) => {
-                        row_val.as_str().map_or(true, |s| !wildcard_match(s, pattern))
-                    }
+                    FilterOp::Like(ref pattern) => row_val
+                        .as_str()
+                        .map_or(false, |s| wildcard_match(s, pattern)),
+                    FilterOp::NotLike(ref pattern) => row_val
+                        .as_str()
+                        .map_or(true, |s| !wildcard_match(s, pattern)),
                     FilterOp::IsNull(is_null) => {
                         if is_null {
                             row_val.is_null()
@@ -67,26 +81,24 @@ pub fn filter_rows(rows: Vec<Row>, filters: &HashMap<String, Value>) -> Vec<Row>
                             row_val.is_null()
                         }
                     }
-                    FilterOp::Regex(ref pattern) => {
-                        row_val.as_str().map_or(false, |s| {
-                            regex::Regex::new(pattern).map_or(false, |re| re.is_match(s))
-                        })
-                    }
+                    FilterOp::Regex(ref pattern) => row_val.as_str().map_or(false, |s| {
+                        regex_cache.get(pattern).map_or(false, |re| re.is_match(s))
+                    }),
                     FilterOp::Between(lo, hi) => {
                         row_val.as_f64().map_or(false, |v| v >= lo && v <= hi)
                     }
-                    FilterOp::Not(conditions) => !conditions.iter().all(|(k, op)| {
-                        row.get(k).map_or(false, |v| eval_filter_op(v, op))
-                    }),
+                    FilterOp::Not(conditions) => !conditions
+                        .iter()
+                        .all(|(k, op)| row.get(k).map_or(false, |v| eval_filter_op(v, op))),
                     FilterOp::Or(condition_groups) => condition_groups.iter().any(|conditions| {
-                        conditions.iter().all(|(k, op)| {
-                            row.get(k).map_or(false, |v| eval_filter_op(v, op))
-                        })
+                        conditions
+                            .iter()
+                            .all(|(k, op)| row.get(k).map_or(false, |v| eval_filter_op(v, op)))
                     }),
                     FilterOp::And(condition_groups) => condition_groups.iter().all(|conditions| {
-                        conditions.iter().all(|(k, op)| {
-                            row.get(k).map_or(false, |v| eval_filter_op(v, op))
-                        })
+                        conditions
+                            .iter()
+                            .all(|(k, op)| row.get(k).map_or(false, |v| eval_filter_op(v, op)))
                     }),
                 },
                 None => matches!(parse_filter(key, val), FilterOp::IsNull(true)),
@@ -107,9 +119,7 @@ pub fn eval_filter_op(v: &CompactValue, op: &FilterOp) -> bool {
         FilterOp::In(ref arr) => arr.iter().any(|av| v.eq_json(av)),
         FilterOp::Nin(ref arr) => !arr.iter().any(|av| v.eq_json(av)),
         FilterOp::Like(ref pattern) => v.as_str().map_or(false, |s| wildcard_match(s, pattern)),
-        FilterOp::NotLike(ref pattern) => {
-            v.as_str().map_or(true, |s| !wildcard_match(s, pattern))
-        }
+        FilterOp::NotLike(ref pattern) => v.as_str().map_or(true, |s| !wildcard_match(s, pattern)),
         FilterOp::IsNull(is_null) => {
             if *is_null {
                 v.is_null()

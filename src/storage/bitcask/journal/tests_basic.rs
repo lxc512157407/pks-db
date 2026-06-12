@@ -4,7 +4,7 @@
 
 #[cfg(test)]
 mod tests {
-    use super::super::types::{BatchResult, Journal, SyncPolicy};
+    use super::super::{Journal, SyncPolicy};
     use crate::storage::bitcask::format;
 
     #[test]
