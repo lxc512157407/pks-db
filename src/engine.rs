@@ -12,25 +12,30 @@ use tokio::task::JoinSet;
 /// PKS-DB 数据库引擎
 pub struct PksDb {
     storage: Arc<dyn StorageBackend>,
+    /// 向量索引持久化目录（open_path 时设置）
+    persist_dir: Option<std::path::PathBuf>,
 }
 
 impl PksDb {
     /// 创建内存数据库（自研 Bitcask 引擎）
     pub fn open_memory() -> PksResult<Self> {
         let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory()?);
-        Ok(Self { storage })
+        Ok(Self { storage, persist_dir: None })
     }
 
-    /// 创建持久化数据库
+    /// 创建持久化数据库（自动加载向量索引）
     pub fn open_path(path: &std::path::Path) -> PksResult<Self> {
         let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_path(path)?);
-        Ok(Self { storage })
+        let db = Self { storage, persist_dir: Some(path.to_path_buf()) };
+        // 自动加载已持久化的向量索引
+        db.load_vector_stores();
+        Ok(db)
     }
 
     /// 创建 PAX 内存数据库（PAX 存储引擎，读写都快）
     pub fn open_pax_memory() -> PksResult<Self> {
         let storage: Arc<dyn StorageBackend> = Arc::new(PaxBackend::new());
-        Ok(Self { storage })
+        Ok(Self { storage, persist_dir: None })
     }
 
     /// 创建表（注册实体）
@@ -70,9 +75,87 @@ impl PksDb {
         Arc::clone(&self.storage)
     }
 
-    /// 手动刷盘
+    /// 手动刷盘（KV 刷盘 + 向量索引持久化）
     pub fn flush(&self) -> PksResult<()> {
-        self.storage.flush()
+        self.storage.flush()?;
+        self.save_vector_stores();
+        Ok(())
+    }
+
+    /// 保存所有向量索引到持久化目录
+    fn save_vector_stores(&self) {
+        let dir = match &self.persist_dir {
+            Some(d) => d,
+            None => return,
+        };
+        let vec_dir = dir.join("vectors");
+        let _ = std::fs::create_dir_all(&vec_dir);
+
+        let stores = match crate::executor::VECTOR_STORES.read() {
+            Ok(s) => s,
+            Err(_) => return,
+        };
+        for (key, store) in stores.iter() {
+            let file_name = format!("{}.pksv", key.replace("::", "__"));
+            let path = vec_dir.join(&file_name);
+            if let Err(e) = crate::storage::vector::save_store(store, &path) {
+                tracing::warn!("向量索引 {} 持久化失败: {}", key, e);
+            }
+        }
+    }
+
+    /// 从持久化目录加载向量索引
+    fn load_vector_stores(&self) {
+        let dir = match &self.persist_dir {
+            Some(d) => d,
+            None => return,
+        };
+        let vec_dir = dir.join("vectors");
+        if !vec_dir.exists() { return; }
+
+        let mut stores = match crate::executor::VECTOR_STORES.write() {
+            Ok(s) => s,
+            Err(_) => return,
+        };
+
+        let entries = match std::fs::read_dir(&vec_dir) {
+            Ok(e) => e,
+            Err(_) => return,
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().map_or(false, |e| e == "pksv") {
+                if let Ok(store) = crate::storage::vector::load_store(&path) {
+                    let key = path.file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("")
+                        .replace("__", "::");
+                    stores.insert(key, store);
+                }
+            }
+        }
+    }
+
+    /// 备份数据库（KV 刷盘 + 向量索引快照导出）
+    pub fn backup(&self, path: &str) -> PksResult<crate::protocol::DsqpResponse> {
+        let request = crate::protocol::DsqpRequest {
+            operation: crate::protocol::DsqpOperation::Backup,
+            backup_path: Some(path.to_string()),
+            ..Default::default()
+        };
+        let executor = DsqpExecutor::new(Arc::clone(&self.storage));
+        executor.execute(&request)
+    }
+
+    /// 从备份恢复数据库（向量索引重建）
+    pub fn restore(&self, path: &str) -> PksResult<crate::protocol::DsqpResponse> {
+        let request = crate::protocol::DsqpRequest {
+            operation: crate::protocol::DsqpOperation::Restore,
+            backup_path: Some(path.to_string()),
+            ..Default::default()
+        };
+        let executor = DsqpExecutor::new(Arc::clone(&self.storage));
+        executor.execute(&request)
     }
 
     /// 异步执行 DSQP 请求（通过 spawn_blocking 避免阻塞 tokio 运行时）

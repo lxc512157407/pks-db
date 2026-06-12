@@ -1,8 +1,9 @@
 /// 向量距离计算模块
 ///
-/// 支持两种距离度量：
+/// 支持三种距离度量：
 /// - Cosine: 余弦距离 = 1 - cos(a,b)
 /// - L2: 欧几里得距离
+/// - InnerProduct: 内积距离 = -dot(a,b)（负内积，越小越相似）
 ///
 /// 性能优化：
 /// - x86_64 平台自动使用 AVX2+FMA SIMD 指令
@@ -16,6 +17,8 @@ pub enum DistanceMetric {
     Cosine,
     /// L2 欧几里得距离
     L2,
+    /// 内积距离 = -dot(a,b)，适用于已归一化的最大内积搜索
+    InnerProduct,
 }
 
 /// 计算两个向量之间的距离（SIMD 优化）
@@ -23,6 +26,7 @@ pub fn distance(a: &[f32], b: &[f32], metric: DistanceMetric) -> f32 {
     match metric {
         DistanceMetric::Cosine => distance_cosine_simd(a, b),
         DistanceMetric::L2 => distance_l2_simd(a, b),
+        DistanceMetric::InnerProduct => distance_ip_simd(a, b),
     }
 }
 
@@ -145,6 +149,52 @@ fn distance_cosine_simd(a: &[f32], b: &[f32]) -> f32 {
     let norm_b: f32 = b.iter().map(|x| x * x).sum::<f32>().sqrt();
     if norm_a == 0.0 || norm_b == 0.0 { return 1.0; }
     1.0 - dot / (norm_a * norm_b)
+}
+
+// ========================================================================
+// SIMD 优化的内积距离
+// ========================================================================
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn distance_ip_simd_avx2(a: &[f32], b: &[f32]) -> f32 {
+    use std::arch::x86_64::*;
+
+    let n = a.len();
+    let mut dot = _mm256_setzero_ps();
+    let mut i = 0;
+
+    while i + 8 <= n {
+        let va = _mm256_loadu_ps(a.as_ptr().add(i));
+        let vb = _mm256_loadu_ps(b.as_ptr().add(i));
+        dot = _mm256_add_ps(dot, _mm256_mul_ps(va, vb));
+        i += 8;
+    }
+
+    let mut dot_result: [f32; 8] = [0.0; 8];
+    _mm256_storeu_ps(dot_result.as_mut_ptr(), dot);
+    let mut final_dot = dot_result.iter().sum::<f32>();
+
+    while i < n {
+        final_dot += a[i] * b[i];
+        i += 1;
+    }
+
+    // 内积距离 = -dot，越小越相似
+    -final_dot
+}
+
+/// 内积距离（标量回退 + SIMD 加速）
+fn distance_ip_simd(a: &[f32], b: &[f32]) -> f32 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+            unsafe { return distance_ip_simd_avx2(a, b); }
+        }
+    }
+
+    let dot: f32 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
+    -dot
 }
 
 // ========================================================================

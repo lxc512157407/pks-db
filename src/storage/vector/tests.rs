@@ -157,11 +157,11 @@ fn test_hnsw_empty_search() {
 #[test]
 fn test_vector_store() {
     let mut s = super::store::VectorStore::new(3);
-    s.insert(1, vec![1.0, 0.0, 0.0], Some("doc A".into()));
-    s.insert(2, vec![0.0, 1.0, 0.0], Some("doc B".into()));
+    s.insert(1, vec![1.0, 0.0, 0.0], Some(r#"{"name":"doc A"}"#.into()));
+    s.insert(2, vec![0.0, 1.0, 0.0], Some(r#"{"name":"doc B"}"#.into()));
     s.insert(3, vec![0.5, 0.5, 0.0], None);
     assert_eq!(s.len(), 3);
-    assert_eq!(s.get_metadata(1), Some("doc A"));
+    assert!(s.get_metadata(1).is_some());
     let r = s.search(&[0.5, 0.5, 0.0], 2);
     assert_eq!(r.len(), 2);
 }

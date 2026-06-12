@@ -37,6 +37,7 @@ mod actuate;
 mod agent_memory;
 mod aggregate;
 mod auto_embed;
+mod backup_ops;
 mod call;
 mod columnar_ops;
 mod compound;
@@ -53,12 +54,13 @@ mod transaction;
 mod update;
 mod utils;
 mod vector_ops;
+mod vector_search;
 
 // 全局状态管理器（后续将移入 DsqpExecutor 实例）
 static AUTO_ID: AtomicU64 = AtomicU64::new(1);
 static TXN_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
-static VECTOR_STORES: once_cell::sync::Lazy<RwLock<HashMap<String, VectorStore>>> =
+pub(crate) static VECTOR_STORES: once_cell::sync::Lazy<RwLock<HashMap<String, VectorStore>>> =
     once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
 
 static TEXT_INDEXES: once_cell::sync::Lazy<RwLock<HashMap<String, TextPostingIndex>>> =
@@ -145,6 +147,11 @@ impl DsqpExecutor {
                 | DsqpOperation::ColumnarScan
                 | DsqpOperation::ColumnarAggregate
                 | DsqpOperation::ColumnarFilter
+                | DsqpOperation::Backup
+                | DsqpOperation::Restore
+                | DsqpOperation::VectorCompact
+                | DsqpOperation::VectorRangeSearch
+                | DsqpOperation::DedupVector
         ) {
             if ENTITY_GRAPH.get(&req.table).is_none() {
                 return Err(PksError::TableNotFound(req.table.clone()));
@@ -226,6 +233,15 @@ impl DsqpExecutor {
             DsqpOperation::ColumnarScan => self.execute_columnar_scan(req)?,
             DsqpOperation::ColumnarAggregate => self.execute_columnar_aggregate(req)?,
             DsqpOperation::ColumnarFilter => self.execute_columnar_filter(req)?,
+
+            // 备份/恢复
+            DsqpOperation::Backup => self.execute_backup(req)?,
+            DsqpOperation::Restore => self.execute_restore(req)?,
+
+            // 索引维护
+            DsqpOperation::VectorCompact => self.execute_vector_compact(req)?,
+            DsqpOperation::VectorRangeSearch => self.execute_vector_range_search(req)?,
+            DsqpOperation::DedupVector => self.execute_vector_dedup(req)?,
 
             // 其他未实现操作
             op => DsqpResponse {
