@@ -2,6 +2,19 @@
 
 ## 一、已完成工作
 
+### 0. v3.1 基础设施（2026-06-12 交叉验证确认） ✅
+
+| 模块 | 文件 | 状态 |
+|------|------|------|
+| WAL 集成到 PaxBackend | [pax_wal.rs](file:///D:/UGit/nnd-all/pks-db/src/storage/pax_wal.rs) → [pax_backend/mod.rs](file:///D:/UGit/nnd-all/pks-db/src/storage/pax_backend/mod.rs) L43/54/62 | ✅ 所有写操作走 WAL |
+| 列式 LZ4 压缩 | [pax_io.rs](file:///D:/UGit/nnd-all/pks-db/src/storage/pax_backend/utils/pax_io.rs) L131/156 `write_column_block()`→`try_write_lz4()` | ✅ flush 路径自动 lz4_flex 压缩每列 |
+| 并行扫描（rayon） | [pax_parallel.rs](file:///D:/UGit/nnd-all/pks-db/src/storage/pax_parallel.rs) → [pax_table_scan.rs](file:///D:/UGit/nnd-all/pks-db/src/storage/pax_backend/pax_table_scan.rs) L5/17/82 | ✅ 块级并行，优雅降级 |
+| Bloom Filter（PAX 端） | [bloom.rs](file:///D:/UGit/nnd-all/pks-db/src/storage/bloom.rs) → [pax_blocks.rs](file:///D:/UGit/nnd-all/pks-db/src/storage/pax_backend/pax_blocks.rs)/[pax_scan_filter.rs](file:///D:/UGit/nnd-all/pks-db/src/storage/pax_backend/pax_scan_filter.rs) L52/165 | ✅ FieldBloomFilters，bloom_rejects_block() |
+| Bloom Filter（Bitcask Region） | [bloom.rs](file:///D:/UGit/nnd-all/pks-db/src/storage/bloom.rs) → [region/manager.rs](file:///D:/UGit/nnd-all/pks-db/src/storage/region/manager.rs) L108/228 | ✅ `set_bloom_filters()` + `bloom_prune_regions()` |
+| GraphRAG | [graph_rag.rs](file:///D:/UGit/nnd-all/pks-db/src/executor/graph_rag.rs) | ✅ GraphRagInsert/Search/Communities 3 个操作 |
+| Python SDK | [sdk/python/pksdb/__init__.py](file:///D:/UGit/nnd-all/pks-db/sdk/python/pksdb/__init__.py) | ✅ ctypes 零依赖，PksDb/create_table/execute |
+| 500 万级基准测试 | [bench_result_500w.txt](file:///D:/UGit/nnd-all/pks-db/bench_result_500w.txt) | ✅ 写入 +40%，读取 +33% vs emdb |
+
 ### 1. Bitcask 引擎模块化重构
 
 **目标**：将原 2218 行的 `engine.rs` 按功能拆分为多个子模块，确保文件 ≤ 300 行，函数 ≤ 30 行
@@ -105,6 +118,16 @@ pub async fn execute_batch_transaction_async(&self, batch: DsqpBatchTransaction)
 
 ### 第一阶段：功能完善
 
+#### 0. ⚠️ 代码已存在但未集成的功能（优先处理）
+
+| 功能 | 代码位置 | 缺失环节 | 优先级 |
+|------|---------|---------|--------|
+| **HNSW 持久化** | [vector/persist.rs](file:///D:/UGit/nnd-all/pks-db/src/storage/vector/persist.rs) `save_store`/`load_store` + [hnsw_persist.rs](file:///D:/UGit/nnd-all/pks-db/src/storage/hnsw_persist.rs) 基础 save/load | executor/vector_ops.rs 无任何 persist/save/load 调用 | P0 |
+| **Auto-Embedding insert 集成** | [auto_embed.rs](file:///D:/UGit/nnd-all/pks-db/src/executor/auto_embed.rs) AutoEmbedConfig API + EMBED_MANAGER 全局变量 | insert.rs 零 embed 引用；配置 API 可用但 insert 路径不自动调用 | P0 |
+| **查询计划缓存** | [plan_cache.rs](file:///D:/UGit/nnd-all/pks-db/src/cache/plan_cache.rs) → [planner_core.rs](file:///D:/UGit/nnd-all/pks-db/src/storage/planner/planner_core.rs) L48/62 QueryPlanner 使用 plan_cache | executor/mod.rs 无 planner/QueryPlanner/plan_cache 引用，执行路径不走缓存 | P1 |
+| **DiskANN** | [diskann/](file:///D:/UGit/nnd-all/pks-db/src/storage/diskann/) 目录有代码 | executor 零 DiskAnn/diskann 引用，未集成到查询路径 | P3 |
+| **Bloom Filter（引擎层）** | [bloom.rs](file:///D:/UGit/nnd-all/pks-db/src/storage/bloom.rs) FieldBloomFilters + Region 层 bloom_prune_regions 已集成 | bitcask/engine/ 零 bloom 引用，点查路径不经过 Bloom | P2 |
+
 #### 1. Aggregate 跨表聚合
 - **目标**：JOIN 后对关联表字段做 SUM/COUNT/AVG 等聚合
 - **示例**：
@@ -139,12 +162,10 @@ pub async fn execute_batch_transaction_async(&self, batch: DsqpBatchTransaction)
 
 ### 第二阶段：性能优化
 
-#### 3. 查询计划缓存
-- **目标**：缓存 BFS 路径推导和 FilterOp 解析结果，避免重复计算
-- **实现要点**：
-  - 使用 LRU 缓存，key 为 `(table, filters_hash)`，value 为 `(path, filter_ops)`
-  - 缓存大小可配置（如 1000 条）
-  - 需要在 entity 关系变化时清空缓存
+#### 3. 查询计划缓存 ⚠️ 代码存在但未集成
+- **代码状态**：[plan_cache.rs](file:///D:/UGit/nnd-all/pks-db/src/cache/plan_cache.rs) 已有完整 moka Cache 实现（CachedQueryPlan、get_plan、put_plan、512 容量、5min TTL）
+- **待集成**：`executor/mod.rs`/`select.rs` 中未调用 plan_cache，BFS 路径推导仍每次重复计算
+- **验证方法**：grep "get_plan\|put_plan\|PLAN_CACHE" in executor/ — 无匹配
 
 #### 4. 批量写入优化（P0）
 - **当前性能**：5000 条 7ms（emdb 1ms）
@@ -257,7 +278,7 @@ pub async fn execute_batch_transaction_async(&self, batch: DsqpBatchTransaction)
 ┌─────────────────────────────────────────────────────────┐
 │                   DsqpExecutor                          │
 │  execute_select / execute_insert / execute_joined       │
-│  多跳 JOIN / Aggregate / Distinct                       │
+│  多跳 JOIN / Aggregate / Distinct / GraphRAG            │
 └─────────────────────────────────────────────────────────┘
                            │
                            ▼
@@ -266,21 +287,72 @@ pub async fn execute_batch_transaction_async(&self, batch: DsqpBatchTransaction)
 │  scan / scan_filtered / get / insert / delete           │
 └─────────────────────────────────────────────────────────┘
                            │
-              ┌────────────┴────────────┐
-              ▼                         ▼
-┌─────────────────────────┐ ┌─────────────────────────┐
-│    BitcaskBackend       │ │      PksBackend         │
-│  (自研 PksEngine)       │ │      (emdb)             │
-│  mmap + 原子操作        │ │  内存映射               │
-└─────────────────────────┘ └─────────────────────────┘
+         ┌─────────────────┼─────────────────┐
+         ▼                 ▼                   ▼
+┌─────────────────┐ ┌──────────────┐ ┌─────────────────┐
+│  BitcaskBackend  │ │ PaxBackend   │ │   PksBackend    │
+│  (自研 PksEngine) │ │ (列存+WAL)   │ │   (emdb)        │
+│  mmap + 原子操作  │ │ LZ4+rayon    │ │   内存映射       │
+│  + vLog KV分离   │ │ Bloom+Aeris  │ │                 │
+└─────────────────┘ └──────────────┘ └─────────────────┘
 ```
 
 ---
 
-## 五、下一步行动
+## 五、下一步行动（按优先级排序）
 
-1. **优先实现 Aggregate 跨表聚合**（功能完整性）
-2. **实现 JOIN 后 Distinct**（功能完整性）
-3. **实现查询计划缓存**（性能优化）
-4. **批量写入优化**（P0 性能优化）
-5. **主键点查短路**（P0 性能优化）
+### P0 — 生产可用性
+1. **Auto-Embedding insert 集成** — 将已有的 EmbeddingProvider 接入 insert 路径，实现"写入即检索"
+2. **HNSW 持久化集成** — 将已有的 hnsw_persist 接入 executor，或升级为 mmap+WAL 方案
+3. **批量写入优化** — 删除并行编码，直连串行编码 + append_batch
+4. **主键点查短路** — executor 中检测主键等值，直接调用 storage.get
+
+### P1 — 功能完整性
+5. **Aggregate 跨表聚合** — JOIN 后 SUM/COUNT/AVG
+6. **LEFT JOIN** — 无匹配时保留主表记录
+7. **子查询** — $in 嵌套查询
+8. **JOIN Distinct** — JOIN 结果去重
+
+### P2 — 性能与工程化
+9. **MVCC 多版本并发** — 全项目无 MVCC 代码，需从零开发
+10. **查询计划缓存接线** — plan_cache.rs 已就绪，接入 executor 即可
+11. **Bloom Filter → Bitcask** — bloom.rs 已就绪，接入 Bitcask 引擎
+12. **全表扫描投影优化** — scan_projected / scan_raw + 按需反序列化
+
+---
+
+## 六、交叉验证记录（2026-06-12）
+
+> **验证方法**：grep + readfiles 代码级逐项核查，不依赖文档声明。
+
+### 已验证通过（代码存在且已集成到执行路径）
+
+| 功能 | 代码证据 |
+|------|---------|
+| WAL → PaxBackend | `pax_wal.rs` → `pax_backend/mod.rs` L43/54/62 + `backend_impl.rs` Insert/Update/Delete 调用 `wal.wal_append()` |
+| LZ4 列压缩 | `pax_io.rs` L131/156 `write_column_block()` → `try_write_lz4()` → `lz4_flex::compress()`，flush 路径自动压缩 |
+| rayon 并行扫描 | `pax_parallel.rs` → `pax_table_scan.rs` L5/17/82，块级并行 + 优雅降级 |
+| Bloom Filter PAX | `bloom.rs` → `pax_blocks.rs`/`pax_table_write.rs`/`pax_scan_filter.rs` L52/165 `bloom_rejects_block()` |
+| Bloom Filter Bitcask Region | `bloom.rs` → `region/manager.rs` L108 `set_bloom_filters()` + L228 `bloom_prune_regions()` |
+| GraphRAG | `executor/graph_rag.rs` → `mod.rs` L199-201 3 个 DSQP 操作 |
+| Python SDK | `sdk/python/pksdb/__init__.py` 完整 ctypes 实现 |
+| 500 万 benchmark | `bench_result_500w.txt` |
+
+### 代码存在但未集成（有实现，但不在执行路径）
+
+| 功能 | 代码位置 | 断点 |
+|------|---------|------|
+| HNSW 持久化 | `vector/persist.rs` `save_store`/`load_store` | executor/vector_ops.rs 无 persist 调用 |
+| Auto-Embedding | `auto_embed.rs` AutoEmbedConfig + EMBED_MANAGER | insert.rs 零 embed 引用 |
+| 查询计划缓存 | `cache/plan_cache.rs` → `planner/planner_core.rs` L48/62 QueryPlanner 已用 plan_cache | executor/mod.rs 无 planner 引用 |
+| DiskANN | `storage/diskann/` 目录完整 | executor 零 DiskAnn 引用 |
+
+### 确认缺失（无任何代码）
+
+| 功能 | 验证方法 |
+|------|---------|
+| LEFT JOIN | `grep "left\|LEFT\|Outer" executor/` → 零匹配 |
+| 子查询 DSQP | `grep "subquery\|sub_query\|SubQuery" src/` → 仅 ivf_pq/diskann 的向量子分片 |
+| 跨表聚合 | `grep "join\|Join" executor/aggregate.rs` + `grep "aggregate\|SUM" executor/join.rs` → 零匹配 |
+| JOIN Distinct | `executor/join.rs` 仅 `distinct: false` 硬编码 |
+| MVCC | `grep "MVCC\|mvcc\|version.*chain\|snapshot.*isolation" src/` → 全项目零匹配 |
