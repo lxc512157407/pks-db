@@ -1,0 +1,72 @@
+/// DiskANN 执行器 - 磁盘级向量搜索
+///
+/// 适用于亿级向量场景，PQ 压缩码在内存中，原始向量在磁盘上
+/// 自适应选择：>1M 向量时自动启用 DiskANN
+
+use super::DsqpExecutor;
+use crate::error::PksResult;
+use crate::protocol::{DsqpRequest, DsqpResponse};
+use crate::storage::diskann::{DiskAnnIndex, VamanaConfig};
+use crate::storage::vector::DistanceMetric;
+use serde_json::json;
+use std::collections::HashMap;
+use std::sync::RwLock;
+
+static DISKANN_INDICES: once_cell::sync::Lazy<RwLock<HashMap<String, DiskAnnIndex>>> =
+    once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
+
+impl DsqpExecutor {
+    /// 执行 DiskANN 搜索
+    ///
+    /// DSQP 请求格式：
+    /// - vector: 查询向量
+    /// - top_k: 返回数量（默认 10）
+    /// - dim: 向量维度（默认 128）
+    pub fn execute_diskann_search(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let query = req.vector.as_deref().unwrap_or(&[]);
+        let top_k = req.top_k.unwrap_or(10);
+        let dim = req.data.get("dim")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(128) as usize;
+
+        if query.is_empty() {
+            return Err(crate::error::PksError::ValidationError(
+                "DiskAnnSearch 需要 vector 字段".into(),
+            ));
+        }
+
+        let mut indices = DISKANN_INDICES.write().map_err(|e| {
+            crate::error::PksError::Internal(format!("获取 DiskANN 索引锁失败: {}", e))
+        })?;
+
+        // 自动创建索引（如果不存在）
+        let index = indices.entry(req.table.clone()).or_insert_with(|| {
+            let config = VamanaConfig::new(dim, 64, 150, 1.2, DistanceMetric::L2);
+            DiskAnnIndex::new_in_memory(config)
+        });
+
+        let results = index.search(query, top_k);
+
+        let resp_data: Vec<HashMap<String, serde_json::Value>> = results.iter()
+            .map(|(id, dist)| {
+                HashMap::from([
+                    ("id".into(), json!(id)),
+                    ("distance".into(), json!(dist)),
+                ])
+            })
+            .collect();
+
+        let total = resp_data.len() as u64;
+        Ok(DsqpResponse {
+            data: vec![HashMap::from([
+                ("results".into(), json!(resp_data)),
+                ("total_found".into(), json!(total)),
+            ])],
+            total: Some(total),
+            operation: "diskann_search".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
+}

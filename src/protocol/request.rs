@@ -118,6 +118,9 @@ pub struct DsqpRequest {
     /// 向量字段名（多向量字段支持，默认 "$vector"）
     #[serde(default)]
     pub vector_field: Option<String>,
+    /// JOIN 类型："inner"（默认）或 "left"（LEFT JOIN）
+    #[serde(default)]
+    pub join_type: Option<String>,
 }
 
 impl Default for DsqpRequest {
@@ -166,6 +169,7 @@ impl Default for DsqpRequest {
             filter_value: None,
             backup_path: None,
             vector_field: None,
+            join_type: None,
         }
     }
 }

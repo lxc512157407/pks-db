@@ -159,4 +159,81 @@ impl DsqpExecutor {
             error_code: None,
         })
     }
+
+    /// 跨表聚合：对 JOIN 后的 HashMap<String, Value> 数据做聚合
+    ///
+    /// 支持 "table.field" 格式的字段名（如 "orders.amount"）
+    pub fn execute_aggregate_joined(
+        &self,
+        rows: &[HashMap<String, Value>],
+        agg_spec: &crate::protocol::AggregateSpec,
+    ) -> Vec<HashMap<String, Value>> {
+        let group_by = &agg_spec.group_by;
+
+        // GROUP BY 分组
+        let mut groups: HashMap<Vec<(String, Value)>, Vec<&HashMap<String, Value>>> = HashMap::new();
+        for row in rows {
+            let group_key: Vec<(String, Value)> = if group_by.is_empty() {
+                vec![]
+            } else {
+                group_by.iter()
+                    .filter_map(|f| row.get(f).map(|v| (f.clone(), v.clone())))
+                    .collect()
+            };
+            groups.entry(group_key).or_default().push(row);
+        }
+
+        let mut result_data = Vec::new();
+        for (group_key, group_rows) in &groups {
+            let mut result_row = HashMap::new();
+            for (k, v) in group_key {
+                result_row.insert(k.clone(), v.clone());
+            }
+
+            for agg_field in &agg_spec.aggregates {
+                let alias = agg_field.alias.clone().unwrap_or_else(|| {
+                    format!("{:?}_{}", agg_field.function, agg_field.field.as_deref().unwrap_or("*"))
+                });
+                let field = agg_field.field.as_deref().unwrap_or("");
+
+                let agg_value = match agg_field.function {
+                    AggregateFunction::Count => json!(group_rows.len() as u64),
+                    AggregateFunction::Sum => {
+                        let sum: f64 = group_rows.iter()
+                            .filter_map(|r| r.get(field).and_then(|v| v.as_f64()))
+                            .sum();
+                        json!(sum)
+                    }
+                    AggregateFunction::Avg => {
+                        let values: Vec<f64> = group_rows.iter()
+                            .filter_map(|r| r.get(field).and_then(|v| v.as_f64()))
+                            .collect();
+                        if values.is_empty() { json!(0.0) }
+                        else { json!(values.iter().sum::<f64>() / values.len() as f64) }
+                    }
+                    AggregateFunction::Max => {
+                        let max = group_rows.iter()
+                            .filter_map(|r| r.get(field).and_then(|v| v.as_f64()))
+                            .fold(f64::NEG_INFINITY, f64::max);
+                        if max == f64::NEG_INFINITY { json!(Value::Null) } else { json!(max) }
+                    }
+                    AggregateFunction::Min => {
+                        let min = group_rows.iter()
+                            .filter_map(|r| r.get(field).and_then(|v| v.as_f64()))
+                            .fold(f64::INFINITY, f64::min);
+                        if min == f64::INFINITY { json!(Value::Null) } else { json!(min) }
+                    }
+                };
+                result_row.insert(alias, agg_value);
+            }
+
+            if !agg_spec.having.is_empty() {
+                let matches = agg_spec.having.iter()
+                    .all(|(k, v)| result_row.get(k).map_or(false, |rv| rv == v));
+                if !matches { continue; }
+            }
+            result_data.push(result_row);
+        }
+        result_data
+    }
 }

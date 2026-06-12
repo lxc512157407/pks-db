@@ -20,11 +20,16 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 impl DsqpExecutor {
-    /// 执行插入操作
+    /// 执行插入操作（批量优化）
     pub fn execute_insert(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let rows = req.data_array();
-        let mut results = Vec::new();
+        if rows.is_empty() {
+            return Ok(DsqpResponse::ok("insert", &req.table, vec![], Some(0)));
+        }
 
+        // 批量生成 key 和构建 values
+        let mut results = Vec::with_capacity(rows.len());
+        let mut batch = Vec::with_capacity(rows.len());
         for row_data in &rows {
             let key = AUTO_ID.fetch_add(1, Ordering::SeqCst) as i64;
             let mut values = HashMap::new();
@@ -32,32 +37,39 @@ impl DsqpExecutor {
             for (field, val) in row_data {
                 values.insert(field.clone(), val.clone());
             }
+            batch.push((key, values.clone()));
+            results.push(values);
+        }
 
-            self.storage.insert(&req.table, key, values.clone())?;
+        // 一次性批量写入，利用底层 insert_many -> append_batch
+        let batch_refs: Vec<(i64, HashMap<String, Value>)> = batch;
+        self.storage.insert_many(&req.table, &batch_refs)?;
 
+        // 批量写入后逐条处理索引和 TTL
+        for (key, values) in &batch_refs {
             if let Some(ttl_secs) = req.ttl {
                 if ttl_secs > 0 {
-                    cache::register_ttl(&req.table, key, ttl_secs);
+                    cache::register_ttl(&req.table, *key, ttl_secs);
                 }
             }
-
-            // 调用 vector_ops 和 bm25 的索引逻辑
-            Self::index_vector_if_present(&req.table, key, &values)?;
-            Self::index_text_if_present(&req.table, key, &values);
-
-            results.push(values);
+            Self::index_vector_if_present(&req.table, *key, values)?;
+            Self::index_text_if_present(&req.table, *key, values);
         }
 
         let total = results.len() as u64;
         Ok(DsqpResponse::ok("insert", &req.table, results, Some(total)))
     }
 
-    /// 执行 Upsert 操作
+    /// 执行 Upsert 操作（主键点查短路优化）
     pub fn execute_upsert(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let filters = Self::extract_table_filters(&req.filters, &req.table);
 
+        // 主键点查短路：避免 scan_filtered 全表扫描
         let existing = if filters.is_empty() {
             vec![]
+        } else if let Some(arc_row) = self.try_pk_lookup(&req.table, &filters)? {
+            // 点查命中，Arc -> Row（upsert 后续逻辑需要 Vec<Row>）
+            vec![(*arc_row).clone()]
         } else {
             self.storage.scan_filtered(&req.table, &filters)?
         };

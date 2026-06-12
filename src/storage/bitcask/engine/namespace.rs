@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::sync::atomic::AtomicU64;
 
 #[derive(Debug)]
+#[allow(dead_code)]
 pub(crate) struct NamespaceRuntime {
     pub(crate) id: u16,
     pub(crate) name: String,

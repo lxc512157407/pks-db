@@ -7,7 +7,6 @@ use super::DsqpExecutor;
 use super::VECTOR_STORES;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
-use crate::storage::vector::VectorStore;
 use serde_json::json;
 use std::collections::HashMap;
 

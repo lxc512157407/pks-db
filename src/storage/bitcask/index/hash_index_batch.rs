@@ -2,7 +2,6 @@
 
 use super::hash::hash_key;
 use super::shard::NUM_SHARDS;
-use super::slot::*;
 use super::hash_index::{Index, ReplaceResult};
 
 impl Index {

@@ -73,7 +73,10 @@ fn test_display_type_mismatch() {
         expected: "i32".into(),
         actual: "String".into(),
     };
-    assert_eq!(err.to_string(), "类型不匹配: 字段 age 期望 i32, 得到 String");
+    assert_eq!(
+        err.to_string(),
+        "类型不匹配: 字段 age 期望 i32, 得到 String"
+    );
 }
 
 #[test]
@@ -112,7 +115,11 @@ fn test_type_mismatch_fields() {
         actual: "bool".into(),
     };
     match err {
-        PksError::TypeMismatch { field, expected, actual } => {
+        PksError::TypeMismatch {
+            field,
+            expected,
+            actual,
+        } => {
             assert_eq!(field, "score");
             assert_eq!(expected, "f64");
             assert_eq!(actual, "bool");
@@ -137,15 +144,16 @@ fn test_pks_result_err() {
 
 // ── 以下为追加的高质量测试 ──────────────────────────────────────
 
-#[test]
-fn test_from_emdb_error() {
-    let emdb_err = emdb::Error::InvalidPath;
-    let pks_err: PksError = emdb_err.into();
-    assert!(matches!(pks_err, PksError::StorageError(_)));
-    let msg = pks_err.to_string();
-    assert!(msg.contains("存储引擎错误"));
-    assert!(msg.contains("invalid nested path"));
-}
+// NOTE: commented out — `emdb` crate no longer exists in this project
+// #[test]
+// fn test_from_emdb_error() {
+//     let emdb_err = emdb::Error::InvalidPath;
+//     let pks_err: PksError = emdb_err.into();
+//     assert!(matches!(pks_err, PksError::StorageError(_)));
+//     let msg = pks_err.to_string();
+//     assert!(msg.contains("存储引擎错误"));
+//     assert!(msg.contains("invalid nested path"));
+// }
 
 #[test]
 fn test_debug_trait_output() {
@@ -244,16 +252,22 @@ fn test_different_variants_have_different_display_prefixes() {
         PksError::CapacityExceeded("x".into()),
         PksError::PermissionDenied("x".into()),
     ];
-    let prefixes: Vec<String> = errs.iter().map(|e| {
-        let s = e.to_string();
-        let pos = s.find(": ").unwrap();
-        s[..pos].to_string()
-    }).collect();
+    let prefixes: Vec<String> = errs
+        .iter()
+        .map(|e| {
+            let s = e.to_string();
+            let pos = s.find(": ").unwrap();
+            s[..pos].to_string()
+        })
+        .collect();
     // 每个变体的前缀都应唯一
     for i in 0..prefixes.len() {
         for j in (i + 1)..prefixes.len() {
-            assert_ne!(prefixes[i], prefixes[j],
-                "variant {} and {} share prefix '{}'", i, j, prefixes[i]);
+            assert_ne!(
+                prefixes[i], prefixes[j],
+                "variant {} and {} share prefix '{}'",
+                i, j, prefixes[i]
+            );
         }
     }
 }

@@ -7,7 +7,7 @@ use super::types::{BatchResult, Journal, JournalWriter, MmapState, SyncPolicy};
 use crate::storage::bitcask::format;
 use arc_swap::ArcSwap;
 use memmap2::Mmap;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;

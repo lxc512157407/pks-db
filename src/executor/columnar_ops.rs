@@ -291,7 +291,7 @@ impl DsqpExecutor {
                 "$gt" => {
                     match (v.as_f64(), target.as_f64()) {
                         (Some(a), Some(b)) => a > b,
-                        (Some(a), None) => false,
+                        (Some(_a), None) => false,
                         (None, Some(_)) => false,
                         (None, None) => v.as_str().map(|a| target.as_str().map(|b| a > b).unwrap_or(false)).unwrap_or(false),
                     }
@@ -299,7 +299,7 @@ impl DsqpExecutor {
                 "$lt" => {
                     match (v.as_f64(), target.as_f64()) {
                         (Some(a), Some(b)) => a < b,
-                        (Some(a), None) => false,
+                        (Some(_a), None) => false,
                         (None, Some(_)) => false,
                         (None, None) => v.as_str().map(|a| target.as_str().map(|b| a < b).unwrap_or(false)).unwrap_or(false),
                     }
@@ -307,7 +307,7 @@ impl DsqpExecutor {
                 "$gte" => {
                     match (v.as_f64(), target.as_f64()) {
                         (Some(a), Some(b)) => a >= b,
-                        (Some(a), None) => false,
+                        (Some(_a), None) => false,
                         (None, Some(_)) => false,
                         (None, None) => v.as_str().map(|a| target.as_str().map(|b| a >= b).unwrap_or(false)).unwrap_or(false),
                     }
@@ -315,7 +315,7 @@ impl DsqpExecutor {
                 "$lte" => {
                     match (v.as_f64(), target.as_f64()) {
                         (Some(a), Some(b)) => a <= b,
-                        (Some(a), None) => false,
+                        (Some(_a), None) => false,
                         (None, Some(_)) => false,
                         (None, None) => v.as_str().map(|a| target.as_str().map(|b| a <= b).unwrap_or(false)).unwrap_or(false),
                     }

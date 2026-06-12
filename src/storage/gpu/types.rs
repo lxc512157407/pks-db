@@ -126,6 +126,7 @@ pub struct BatchInsertResult {
 
 /// GPU 设备上下文
 #[cfg(feature = "gpu")]
+#[allow(dead_code)]
 pub struct GpuContext {
     pub(crate) entry: ash::Entry,
     pub(crate) instance: ash::Instance,

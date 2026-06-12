@@ -15,18 +15,18 @@ use super::hnsw::{HnswIndex, NodeId, VectorId};
 // ────────────────── Bitset 替代 HashSet ──────────────────
 
 /// 紧凑位图，用于 visited 集合，比 HashSet 快 5-10x
-struct BitSet {
+pub(crate) struct BitSet {
     words: Vec<u64>,
 }
 
 impl BitSet {
     #[inline]
-    fn with_capacity(nbits: usize) -> Self {
+    pub(crate) fn with_capacity(nbits: usize) -> Self {
         Self { words: vec![0u64; (nbits + 63) / 64] }
     }
 
     #[inline]
-    fn set(&mut self, bit: u32) -> bool {
+    pub(crate) fn set(&mut self, bit: u32) -> bool {
         let idx = bit as usize >> 6;
         let mask = 1u64 << (bit as u64 & 63);
         if idx >= self.words.len() {
@@ -180,7 +180,7 @@ impl HnswIndex {
             .filter_map(|c| self.get_vector(c.node_id).map(|v| (c.node_id, v)))
             .collect();
 
-        for (i, &cand) in sorted.iter().enumerate() {
+        for (_i, &cand) in sorted.iter().enumerate() {
             if selected.len() >= max_conn { break; }
             
             // 找到对应的向量

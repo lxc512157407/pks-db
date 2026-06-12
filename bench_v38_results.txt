@@ -1,0 +1,61 @@
+PKS-DB v3.8 论文优化性能基准测试
+数据量: 1,000,000 vectors, 128 dim
+
+
+============================================================
+  1. HNSW PQ 压缩 (Flash, SIGMOD 2025)
+============================================================
+  Memory without PQ: 500000 KB
+  HNSW search (no PQ)                                    20.6 us/op       48473 ops/s
+  Memory with PQ: 7812 KB (saved 98%)
+  HNSW PQ search (coarse + rerank)                       20.5 us/op       48876 ops/s
+  >>> SPEEDUP: 1.01x faster
+  PQ compression: 512000000 bytes -> 8000000 bytes (63x)
+
+============================================================
+  2. HNSW 索引合并 (HNSW-Merger, SIGMOD 2026)
+============================================================
+  merge only: 229154.4 ms
+  rebuild 100K: 18690.7 ms
+  estimated rebuild 500K: 93453.5 ms
+  >>> merge 500K vs rebuild 500K est: 0.41x
+
+============================================================
+  3. FAVOR 过滤搜索 (SIGMOD 2026)
+============================================================
+  Over-fetch x5 + filter (old)                           17.1 us/op       58480 ops/s
+  FAVOR filtered search (new)                            17.6 us/op       56818 ops/s
+  >>> BASELINE FASTER by 1.03x (expected for small data)
+
+============================================================
+  4. 向量化 JOIN (FFX, SIGMOD 2026)
+============================================================
+  Row-by-row hash join                                88804.2 us/op          11 ops/s
+  FFX vectorized join (batch column)                  83129.0 us/op          12 ops/s
+  >>> SPEEDUP: 1.07x faster
+
+============================================================
+  5. 近似查询缓存 (AI Query Approx, SIGMOD 2026)
+============================================================
+  Full scan + filter 1000 rows (no cache)                80.4 us/op       12434 ops/s
+  Cache hit (binary memcpy)                               1.2 us/op      820075 ops/s
+  >>> SPEEDUP: 65.96x faster
+  Cache stats: 1 entries, 5100 total hits
+
+============================================================
+  6. 物化视图查询 (DBSP, VLDB 2025)
+============================================================
+  Materialized view query (O(1))                          0.0 us/op    62500000 ops/s
+
+============================================================
+  性能汇总
+============================================================
+
+  Optimization                   Comparison                             Speedup
+  ------------------------------------------------------------------------------
+  Flash (PQ)                     search vs PQ+rerank                      1.01x
+  HNSW-Merger                    rebuild vs merge (500K)                  0.41x
+  FAVOR                          over-fetch vs real-time prune            0.97x
+  FFX                            row join vs vectorized                   1.07x
+  AI Query Approx                full scan vs cache hit                  65.96x
+  PQ Memory                      raw vs PQ compressed                       64x

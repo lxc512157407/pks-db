@@ -214,6 +214,7 @@ fn test_bench_hybrid_bm25_hnsw_50k() {
         ef_search: 100,
         level_mult: 1.0 / (16.0f64).ln(),
         metric: DistanceMetric::Cosine,
+        pq_m: 0,
     };
 
     // 分别构建 BM25 和 HNSW（手动融合，避免 HybridSearcher 的重复向量索引创建）
@@ -290,6 +291,7 @@ fn test_recall_comparison_hybrid_vs_vector_only() {
         ef_search: 80,
         level_mult: 1.0 / (12.0f64).ln(),
         metric: DistanceMetric::Cosine,
+        pq_m: 0,
     };
     let mut bm25 = TextPostingIndex::new();
     let mut hnsw = HnswIndex::new(vector_config);

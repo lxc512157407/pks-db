@@ -1,4 +1,5 @@
-use super::*;
+use super::*;
+use crate::storage::{RegionManager, RegionMeta, RegionState, StripeStats, ZoneMapCondition};
 use std::collections::HashMap;
 
 #[test]

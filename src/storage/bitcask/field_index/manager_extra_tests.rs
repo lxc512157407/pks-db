@@ -3,6 +3,7 @@
 /// 覆盖多字段索引、反向索引移除、has_field_index / indexed_fields /
 /// get_field_index / clear 验证、normalize 大数/边界值、空索引字段配置等
 use super::*;
+use super::normalize::normalize_field_value;
 use serde_json::json;
 use std::collections::HashSet;
 

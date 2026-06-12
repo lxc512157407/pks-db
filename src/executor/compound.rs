@@ -15,7 +15,6 @@ use super::DsqpExecutor;
 use crate::error::PksResult;
 use crate::protocol::{FilterOp, SortDirection};
 use crate::protocol::{DsqpRequest, DsqpResponse};
-use crate::storage::pks_backend::StorageBackend;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
@@ -27,12 +26,14 @@ impl DsqpExecutor {
         let mut compound_or: Option<&Value> = None;
         let mut compound_and: Option<&Value> = None;
         let mut compound_not: Option<&Value> = None;
+        let mut compound_nor: Option<&Value> = None;
 
         for (key, val) in &req.filters {
             match key.as_str() {
                 "$or" => compound_or = Some(val),
                 "$and" => compound_and = Some(val),
                 "$not" => compound_not = Some(val),
+                "$nor" => compound_nor = Some(val),
                 _ => {
                     if let Value::Object(map) = val {
                         let filters: HashMap<String, Value> =
@@ -67,6 +68,7 @@ impl DsqpExecutor {
                 compound_or,
                 compound_and,
                 compound_not,
+                compound_nor,
                 &join_tables,
             );
         }
@@ -78,6 +80,7 @@ impl DsqpExecutor {
             compound_or,
             compound_and,
             compound_not,
+            compound_nor,
         )
     }
 
@@ -89,6 +92,7 @@ impl DsqpExecutor {
         compound_or: Option<&Value>,
         compound_and: Option<&Value>,
         compound_not: Option<&Value>,
+        compound_nor: Option<&Value>,
     ) -> PksResult<DsqpResponse> {
         let stf = table_filters.get(&req.table).cloned().unwrap_or_default();
 
@@ -103,6 +107,16 @@ impl DsqpExecutor {
         if let Some(not_val) = compound_not {
             let not_conditions = Self::parse_compound_conditions(not_val, &req.table);
             rows.retain(|row| !Self::row_matches_conditions(row, &not_conditions));
+        }
+
+        // $nor: 排除满足任一条件组的行（NOR = NOT OR）
+        if let Some(nor_val) = compound_nor {
+            if let Some(items) = nor_val.as_array() {
+                for item in items {
+                    let conditions = Self::parse_compound_conditions(item, &req.table);
+                    rows.retain(|row| !Self::row_matches_conditions(row, &conditions));
+                }
+            }
         }
 
         // $and: 保留同时满足所有条件组的行（取交集语义 → 逐组过滤）
@@ -208,6 +222,7 @@ impl DsqpExecutor {
         compound_or: Option<&Value>,
         compound_and: Option<&Value>,
         compound_not: Option<&Value>,
+        compound_nor: Option<&Value>,
         join_tables: &[String],
     ) -> PksResult<DsqpResponse> {
         // 构建 JOIN 查询的 filters（不含复合条件）
@@ -265,6 +280,7 @@ impl DsqpExecutor {
             filter_value: None,
             backup_path: None,
             vector_field: None,
+            join_type: None,
         };
 
         let mut response = self.execute_select_joined(&join_req, join_tables)?;
@@ -275,6 +291,18 @@ impl DsqpExecutor {
             response
                 .data
                 .retain(|row| !Self::data_row_matches_conditions(row, &conditions));
+        }
+
+        // $nor: 排除满足任一条件组的行
+        if let Some(nor_val) = compound_nor {
+            if let Some(items) = nor_val.as_array() {
+                for item in items {
+                    let conditions = Self::parse_compound_conditions_from_value(item);
+                    response
+                        .data
+                        .retain(|row| !Self::data_row_matches_conditions(row, &conditions));
+                }
+            }
         }
 
         if let Some(and_val) = compound_and {

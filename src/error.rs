@@ -53,9 +53,6 @@ pub enum PksError {
     Internal(String),
 }
 
-impl From<emdb::Error> for PksError {
-    fn from(e: emdb::Error) -> Self { PksError::StorageError(e.to_string()) }
-}
 impl From<serde_json::Error> for PksError {
     fn from(e: serde_json::Error) -> Self { PksError::JsonError(e.to_string()) }
 }

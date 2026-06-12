@@ -8,7 +8,7 @@
 //! - 数值类型使用 XOR 编码保持排序语义
 //! - 字符串使用长度前缀 + UTF-8 字节
 
-use crate::storage::pks_backend::{CompactValue, SmallStr};
+use crate::storage::pks_backend::CompactValue;
 use serde_json::Value;
 use std::cmp::Ordering;
 

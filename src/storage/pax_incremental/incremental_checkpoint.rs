@@ -43,6 +43,7 @@ struct DeltaBlockHeader {
 // ========================================================================
 
 /// 增量检查点管理器
+#[allow(dead_code)]
 pub struct IncrementalCheckpoint {
     /// 脏块位图
     block_dirty: BlockDirtyMap,

@@ -4,7 +4,6 @@ use crate::protocol::parse_update_operation;
 use crate::storage::bitcask_backend::open::BitcaskBackend;
 use crate::storage::bitcask_backend::serialize::{deserialize_row, serialize_row};
 use crate::storage::bitcask_backend::utils::get_field_names;
-use crate::storage::pks_backend::StorageBackend;
 use crate::storage::pks_backend::{apply_update_operation_to_value, CompactValue, Row};
 use serde_json::Value;
 use smallvec::SmallVec;

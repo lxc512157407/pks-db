@@ -330,9 +330,9 @@ impl U512 {
         let mut quotient = [0u64; 8];
 
         // 从最高位开始逐位减
-        for i in (0..256u32).rev() {
+        for _i in (0..256u32).rev() {
             // 左移 quotient 1 位
-            let carry_q = (quotient[7] >> 63) as u64;
+            let _carry_q = (quotient[7] >> 63) as u64;
             for j in (1..8).rev() {
                 quotient[j] = (quotient[j] << 1) | (quotient[j - 1] >> 63);
             }
@@ -498,7 +498,7 @@ impl U512 {
         let mut quotient = [0u64; 16];
 
         // 从最高位开始逐位减
-        for i in (0..768u32).rev() {
+        for _i in (0..768u32).rev() {
             // 左移 quotient 1 位
             for j in (1..16).rev() {
                 quotient[j] = (quotient[j] << 1) | (quotient[j - 1] >> 63);
@@ -506,7 +506,7 @@ impl U512 {
             quotient[0] = quotient[0] << 1;
 
             // 左移 dividend 1 位
-            let top_bit = (dividend[15] >> 63) as u64;
+            let _top_bit = (dividend[15] >> 63) as u64;
             for j in (1..16).rev() {
                 dividend[j] = (dividend[j] << 1) | (dividend[j - 1] >> 63);
             }

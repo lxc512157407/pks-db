@@ -11,6 +11,7 @@ use std::path::Path;
 use std::sync::{Arc, RwLock};
 
 /// BitcaskBackend 存储后端
+#[allow(dead_code)]
 pub struct BitcaskBackend {
     pub(crate) engine: PksEngine,
     pub(crate) transactions: RwLock<HashMap<String, crate::storage::pks_backend::Transaction>>,

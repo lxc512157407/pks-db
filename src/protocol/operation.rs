@@ -56,6 +56,9 @@ pub enum DsqpOperation {
     GraphRagInsert,
     GraphRagSearch,
     GraphRagCommunities,
+    GraphRagBatchSearch,
+    // DiskANN 磁盘向量搜索
+    DiskAnnSearch,
     // v4.0: 备份/恢复
     Backup,
     Restore,
@@ -63,6 +66,12 @@ pub enum DsqpOperation {
     VectorCompact,
     VectorRangeSearch,
     DedupVector,
+    // v3.8: 论文优化操作
+    BatchVectorSearch,
+    VectorMerge,
+    CreateView,
+    DropView,
+    QueryView,
 }
 
 impl std::fmt::Display for DsqpOperation {
@@ -116,11 +125,18 @@ impl std::fmt::Display for DsqpOperation {
             Self::GraphRagInsert => write!(f, "graph_rag_insert"),
             Self::GraphRagSearch => write!(f, "graph_rag_search"),
             Self::GraphRagCommunities => write!(f, "graph_rag_communities"),
+            Self::GraphRagBatchSearch => write!(f, "graph_rag_batch_search"),
+            Self::DiskAnnSearch => write!(f, "diskann_search"),
             Self::Backup => write!(f, "backup"),
             Self::Restore => write!(f, "restore"),
             Self::VectorCompact => write!(f, "vector_compact"),
             Self::VectorRangeSearch => write!(f, "vector_range_search"),
             Self::DedupVector => write!(f, "dedup_vector"),
+            Self::BatchVectorSearch => write!(f, "batch_vector_search"),
+            Self::VectorMerge => write!(f, "vector_merge"),
+            Self::CreateView => write!(f, "create_view"),
+            Self::DropView => write!(f, "drop_view"),
+            Self::QueryView => write!(f, "query_view"),
         }
     }
 }

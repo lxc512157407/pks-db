@@ -11,7 +11,6 @@ use crate::error::{PksError, PksResult};
 use crate::protocol::{ChangeEventType, DsqpOperation, DsqpRequest, DsqpResponse};
 use crate::storage::agent_memory;
 use crate::storage::observer::{self as obs, pull_events, register_observer};
-use crate::storage::pks_backend::StorageBackend;
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
@@ -20,7 +19,7 @@ impl DsqpExecutor {
     /// 注册观察者（Push 模式 - 回调记录事件到缓冲区）
     pub fn execute_observe(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let table = req.table.clone();
-        let ts = obs::current_timestamp();
+        let _ts = obs::current_timestamp();
 
         // 检查是否需要过滤条件
         let filters = if !req.filters.is_empty() {

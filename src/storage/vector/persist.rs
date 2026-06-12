@@ -15,10 +15,9 @@
 ///     [4] meta_len u32 LE (0 = 无元数据)
 ///     [meta_len] 二进制 KV 元数据
 
-use super::hnsw::{HnswConfig, VectorId};
+use super::hnsw::HnswConfig;
 use super::store::VectorStore;
 use crate::storage::vector::DistanceMetric;
-use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 

@@ -4,6 +4,7 @@
 /// has_field_index / indexed_fields / get_field_index / clear /
 /// 空/非对象 JSON 安全性 / normalize 边界情况
 use super::*;
+use super::normalize::normalize_field_value;
 use serde_json::json;
 use std::collections::HashSet;
 

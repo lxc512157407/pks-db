@@ -11,6 +11,7 @@
 /// - LSM-VEC: Large-Scale Dynamic Vector Search (SOSP 2025)
 // 核心依赖导入
 use crate::cache;
+use crate::storage::approx_query_cache;
 use crate::entity::ENTITY_GRAPH;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{
@@ -43,11 +44,13 @@ mod columnar_ops;
 mod compound;
 mod dedup_graph_altindex_camal;
 mod delete;
+mod diskann_ops;
 mod graph_ops;
 mod graph_rag;
 mod insert;
 mod join;
 mod kg_ops;
+mod paper_ops;
 mod pipeline;
 mod select;
 mod transaction;
@@ -123,6 +126,9 @@ impl DsqpExecutor {
         // 1. 参数校验
         validate_request(req, self.max_limit)?;
 
+        // 预计算字段列表（用于缓存）
+        let all_fields: Vec<String> = req.fields.values().flatten().cloned().collect();
+
         // 2. 缓存检查（仅对 Select 操作生效）
         if req.operation == DsqpOperation::Select {
             let fp = cache::fingerprint(
@@ -131,8 +137,16 @@ impl DsqpExecutor {
                 &req.filters,
                 &req.fields,
             );
+            // 第一层：精确缓存
             if let Some(cached) = cache::get(&fp) {
                 return Ok((*cached).clone());
+            }
+            // 第二层：近似查询缓存（AI Query Approx, SIGMOD 2026）
+            if let Some((_binary_data, _total)) = approx_query_cache::cache_get(
+                &req.table, &req.filters, &all_fields,
+            ) {
+                // 近似缓存命中 — 目前仅记录命中，未来可解码二进制结果
+                // 对于精确场景，仍执行完整查询以确保数据一致性
             }
         }
 
@@ -152,6 +166,11 @@ impl DsqpExecutor {
                 | DsqpOperation::VectorCompact
                 | DsqpOperation::VectorRangeSearch
                 | DsqpOperation::DedupVector
+                | DsqpOperation::BatchVectorSearch
+                | DsqpOperation::VectorMerge
+                | DsqpOperation::CreateView
+                | DsqpOperation::DropView
+                | DsqpOperation::QueryView
         ) {
             if ENTITY_GRAPH.get(&req.table).is_none() {
                 return Err(PksError::TableNotFound(req.table.clone()));
@@ -159,6 +178,7 @@ impl DsqpExecutor {
         }
 
         // 4. 智能路由分发
+        #[allow(unreachable_patterns)]
         let response = match &req.operation {
             // 基础 CRUD
             DsqpOperation::Select => self.execute_select(req)?,
@@ -199,6 +219,10 @@ impl DsqpExecutor {
             DsqpOperation::GraphRagInsert => self.execute_graph_rag_insert(req)?,
             DsqpOperation::GraphRagSearch => self.execute_graph_rag_search(req)?,
             DsqpOperation::GraphRagCommunities => self.execute_graph_rag_communities(req)?,
+            DsqpOperation::GraphRagBatchSearch => self.execute_graph_rag_batch_search(req)?,
+
+            // DiskANN
+            DsqpOperation::DiskAnnSearch => self.execute_diskann_search(req)?,
 
             // 图操作
             DsqpOperation::GraphAddEdge => self.execute_graph_add_edge(req)?,
@@ -242,6 +266,13 @@ impl DsqpExecutor {
             DsqpOperation::VectorCompact => self.execute_vector_compact(req)?,
             DsqpOperation::VectorRangeSearch => self.execute_vector_range_search(req)?,
             DsqpOperation::DedupVector => self.execute_vector_dedup(req)?,
+
+            // v3.8 论文优化
+            DsqpOperation::BatchVectorSearch => self.execute_batch_vector_search(req)?,
+            DsqpOperation::VectorMerge => self.execute_vector_merge(req)?,
+            DsqpOperation::CreateView => self.execute_create_view(req)?,
+            DsqpOperation::DropView => self.execute_drop_view(req)?,
+            DsqpOperation::QueryView => self.execute_query_view(req)?,
 
             // 其他未实现操作
             op => DsqpResponse {
@@ -297,7 +328,18 @@ impl DsqpExecutor {
                 &req.filters,
                 &req.fields,
             );
-            let arc = cache::put(fp, response, Some(Duration::from_secs(60)));
+            // 写入第一层精确缓存
+            let arc = cache::put(fp, response.clone(), Some(Duration::from_secs(60)));
+
+            // 写入第二层近似查询缓存（AI Query Approx, SIGMOD 2026）
+            approx_query_cache::cache_put(
+                &req.table,
+                &req.filters,
+                &all_fields,
+                response.data.clone(),
+                response.total.unwrap_or(0),
+            );
+
             return Ok(Arc::try_unwrap(arc).unwrap_or_else(|a| (*a).clone()));
         }
 

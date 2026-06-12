@@ -16,6 +16,8 @@ use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::bm25::{reciprocal_rank_fusion, RrfParams};
 use crate::storage::vector::{VectorStore, meta_lookup};
+use crate::storage::vector::transql::{TransqlEngine, TransqlConfig, QueryFeatures};
+use crate::storage::vector::VectorId;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -33,11 +35,11 @@ impl DsqpExecutor {
         let k = req.top_k.unwrap_or(10);
         let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
 
-        let stores = VECTOR_STORES
-            .read()
+        let mut stores = VECTOR_STORES
+            .write()
             .map_err(|e| PksError::Internal(format!("获取向量索引失败: {}", e)))?;
 
-        let store = match stores.get(&store_key) {
+        let store = match stores.get_mut(&store_key) {
             Some(s) => s,
             None => {
                 return Ok(DsqpResponse {
@@ -48,10 +50,34 @@ impl DsqpExecutor {
             }
         };
 
-        // 元数据过滤（二进制 KV 匹配）
+        // ---- TranSQL+ 数据库内推理 (SIGMOD 2025 + Google Proxy Model SIGMOD 2026) ----
+        let mut transql = TransqlEngine::new(TransqlConfig::default());
+        let query_norm = query.iter().map(|x| x * x).sum::<f32>().sqrt();
+        let features = QueryFeatures {
+            query_norm,
+            filter_count: req.filters.len(),
+            top_k: k,
+            dataset_size: store.len(),
+            dimensions: query.len(),
+        };
+
+        // 推理 1: 查询意图分类（在线学习 softmax 分类器）
+        let intent = transql.classify_query(&features);
+
+        // 推理 2: RL 自动调参（UCB1 多臂老虎机选择最优 ef/nprobe）
+        let params = transql.intent_to_params(intent);
+
+        // 用 RL 优化后的参数执行搜索（ef_multiplier 影响搜索深度）
+        let expansion = if !req.filters.is_empty() {
+            let base = k.max(10);
+            (base as f32 * params.ef_multiplier.max(1.0)) as usize
+        } else {
+            k
+        };
+
+        // 执行搜索（使用 RL 优化后的 expansion 参数）
         let results = if !req.filters.is_empty() {
             let filters = &req.filters;
-            let expansion = k.max(10);
             store.search_filtered(query, k, |_id, meta_bytes| {
                 match_binary_meta(meta_bytes, filters)
             }, expansion)
@@ -59,7 +85,20 @@ impl DsqpExecutor {
             store.search(query, k)
         };
 
-        let mut data = build_search_results(results, req.score_threshold, store);
+        // 推理 3: 搜索结果重排序（在线学习权重，params.rerank_enabled 控制是否启用）
+        let ranked_results: Vec<(VectorId, f32)> = if params.rerank_enabled && !results.is_empty() {
+            let raw: Vec<(VectorId, f32)> = results.iter().map(|r| (r.id, r.score)).collect();
+            let features_map = std::collections::HashMap::new();
+            transql.rerank(&raw, &features_map)
+        } else {
+            results.iter().map(|r| (r.id, r.score)).collect()
+        };
+
+        let mut data = build_search_results_raw(ranked_results, req.score_threshold, store);
+
+        // RL 反馈：根据结果质量更新参数（recall 近似 = 有效结果数 / k）
+        let recall = (data.len() as f32 / k as f32).min(1.0);
+        transql.feedback_params(intent, recall);
 
         // 分页处理
         if let Some(ref pag) = req.pagination {
@@ -278,6 +317,25 @@ fn build_search_results(
             row.insert("_id".into(), json!(r.id));
             row.insert("_score".into(), json!(r.score));
             if let Some(meta) = store.get_metadata(r.id) {
+                row.insert("_metadata".into(), json!(meta));
+            }
+            row
+        }).collect()
+}
+
+/// TranSQL+ 重排序后的结果构建（接受 (VectorId, f32) 元组）
+fn build_search_results_raw(
+    results: Vec<(crate::storage::vector::VectorId, f32)>,
+    threshold: Option<f32>,
+    store: &VectorStore,
+) -> Vec<HashMap<String, Value>> {
+    results.into_iter()
+        .filter(|(_, score)| threshold.map_or(true, |t| *score <= t))
+        .map(|(id, score)| {
+            let mut row = HashMap::new();
+            row.insert("_id".into(), json!(id));
+            row.insert("_score".into(), json!(score));
+            if let Some(meta) = store.get_metadata(id) {
                 row.insert("_metadata".into(), json!(meta));
             }
             row

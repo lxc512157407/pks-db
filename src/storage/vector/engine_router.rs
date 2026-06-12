@@ -7,9 +7,12 @@
 /// - 批量查询 (>32 条)：GPU 加速距离计算
 ///
 /// 引擎切换阈值可动态调整。
+use std::sync::RwLock;
+
 use super::distance::DistanceMetric;
 use super::hnsw::{HnswConfig, HnswIndex, VectorId};
 use super::ivf_pq::{IvfPqConfig, IvfPqIndex};
+use super::quake_adaptive::{IndexCandidate, UTuneIndexSelector};
 
 /// 引擎类型
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -31,6 +34,10 @@ pub struct RouterConfig {
     pub ivf_pq_threshold: usize,
     /// GPU 批量距离计算阈值
     pub gpu_batch_threshold: usize,
+    /// 自动启用 PQ 压缩的数据量阈值（0 = 不自动）
+    pub auto_pq_threshold: usize,
+    /// 自动切换 FAVOR 过滤搜索的数据量阈值
+    pub favor_threshold: usize,
     /// IVF-PQ 配置
     pub ivf_pq_config: IvfPqConfig,
     /// HNSW 配置
@@ -44,6 +51,8 @@ impl Default for RouterConfig {
             metric: DistanceMetric::Cosine,
             ivf_pq_threshold: 100_000,
             gpu_batch_threshold: 32,
+            auto_pq_threshold: 50_000,
+            favor_threshold: 20_000,
             ivf_pq_config: IvfPqConfig {
                 nlist: 256,
                 nprobe: 8,
@@ -60,6 +69,7 @@ impl Default for RouterConfig {
                 level_mult: 1.0 / (16.0f64).ln(),
                 metric: DistanceMetric::Cosine,
                 dim: 128,
+                pq_m: 0,
             },
         }
     }
@@ -78,6 +88,8 @@ pub struct VectorEngineRouter {
     training_buffer: Vec<Vec<f32>>,
     /// 是否已完成 IVF-PQ 训练
     ivf_pq_trained: bool,
+    /// UTune 不确定性感知索引选择器（复旦 + MSRA 2026）
+    utune: RwLock<UTuneIndexSelector>,
 }
 
 impl VectorEngineRouter {
@@ -102,6 +114,7 @@ impl VectorEngineRouter {
             training_buffer: Vec::new(),
             ivf_pq_trained: false,
             config,
+            utune: RwLock::new(UTuneIndexSelector::new()),
         }
     }
 
@@ -121,6 +134,15 @@ impl VectorEngineRouter {
             self.train_ivf_pq();
         }
 
+        // 智能适配：自动启用 PQ 压缩（大数据量节省内存）
+        if self.config.auto_pq_threshold > 0
+            && total >= self.config.auto_pq_threshold
+            && !self.hnsw.is_pq_enabled()
+        {
+            let pq_m = (self.config.dim / 16).max(4).min(32);
+            self.hnsw.enable_pq(pq_m);
+        }
+
         // 如果已训练 IVF-PQ，同时插入
         if self.ivf_pq_trained {
             if let Some(ref mut ivf) = self.ivf_pq {
@@ -133,14 +155,92 @@ impl VectorEngineRouter {
 
     /// 搜索 top-K（自动选择引擎）
     pub fn search(&self, query: &[f32], k: usize) -> Vec<(VectorId, f32)> {
-        match self.active_engine {
-            EngineType::Hnsw => self.hnsw.search(query, k),
+        // UTune: 咨询索引选择器，可能覆盖引擎选择
+        let (utune_choice, _is_explore) = self.utune.write().unwrap().select();
+        let utune_engine = match utune_choice {
+            IndexCandidate::Hnsw => EngineType::Hnsw,
+            IndexCandidate::IvfPq => EngineType::IvfPq,
+            IndexCandidate::Flat => EngineType::Hnsw, // Flat 退化为 HNSW
+        };
+
+        // 如果 UTune 建议的引擎已就绪，优先使用 UTune 建议
+        let effective_engine = if utune_engine == EngineType::IvfPq && self.ivf_pq_trained {
+            EngineType::IvfPq
+        } else if utune_engine == EngineType::Hnsw {
+            EngineType::Hnsw
+        } else {
+            self.active_engine
+        };
+
+        let start = std::time::Instant::now();
+        let results = match effective_engine {
+            EngineType::Hnsw => {
+                // PQ 加速搜索：数据量 >= pq_search_threshold 且已启用 PQ 时走 rerank
+                let total = self.hnsw.len();
+                if total >= self.config.auto_pq_threshold && self.hnsw.is_pq_enabled() {
+                    self.hnsw.search_with_rerank(query, k)
+                } else {
+                    self.hnsw.search(query, k)
+                }
+            }
             EngineType::IvfPq => {
                 if let Some(ref ivf) = self.ivf_pq {
                     ivf.search(query, k)
                 } else {
                     self.hnsw.search(query, k)
                 }
+            }
+        };
+
+        // UTune: 记录搜索结果用于反馈学习
+        let latency_us = start.elapsed().as_micros() as u64;
+        let recall_est = if results.len() >= k { 0.95 } else if results.is_empty() { 0.0 } else { results.len() as f32 / k as f32 };
+        self.utune.write().unwrap().record_result(utune_choice, latency_us, recall_est);
+
+        results
+    }
+
+    /// 智能过滤搜索：根据数据量自动选择 FAVOR（实时剪枝）或 over-fetch
+    ///
+    /// - < favor_threshold: over-fetch（小数据集全部在缓存，over-fetch 更快）
+    /// - >= favor_threshold: FAVOR 实时剪枝（大数据集减少无效搜索）
+    pub fn search_filtered<F>(
+        &self,
+        query: &[f32],
+        k: usize,
+        filter: F,
+    ) -> Vec<(VectorId, f32)>
+    where
+        F: Fn(VectorId) -> bool,
+    {
+        let total = self.hnsw.len();
+        let use_favor = total >= self.config.favor_threshold;
+
+        match self.active_engine {
+            EngineType::Hnsw => {
+                if use_favor {
+                    // 大数据集：FAVOR 实时剪枝
+                    self.hnsw.search_filtered(query, k, filter)
+                } else {
+                    // 小数据集：over-fetch + filter（缓存友好）
+                    let candidates = self.hnsw.search(query, k * 5);
+                    let mut result: Vec<(VectorId, f32)> = candidates
+                        .into_iter()
+                        .filter(|(id, _)| filter(*id))
+                        .collect();
+                    result.truncate(k);
+                    result
+                }
+            }
+            EngineType::IvfPq => {
+                // IVF-PQ: over-fetch + filter
+                let candidates = self.search(query, k * 5);
+                let mut result: Vec<(VectorId, f32)> = candidates
+                    .into_iter()
+                    .filter(|(id, _)| filter(*id))
+                    .collect();
+                result.truncate(k);
+                result
             }
         }
     }
@@ -201,6 +301,51 @@ impl VectorEngineRouter {
         self.hnsw.compact()
     }
 
+    // ────────────────── v3.9 新增：DABS + Tribase 路由 ──────────────────
+
+    /// DABS 距离自适应搜索（NeurIPS 2025）
+    ///
+    /// 自动选择引擎执行 DABS 搜索：
+    /// - HNSW 活跃时：使用 search_dabs（距离自适应束搜索）
+    /// - IVF-PQ 活跃时：使用 search_tribase（三角不等式剪枝）
+    pub fn search_adaptive(&self, query: &[f32], k: usize) -> Vec<(VectorId, f32)> {
+        match self.active_engine {
+            EngineType::Hnsw => self.hnsw.search_dabs(query, k),
+            EngineType::IvfPq => {
+                if let Some(ref ivf) = self.ivf_pq {
+                    ivf.search_tribase(query, k)
+                } else {
+                    self.hnsw.search_dabs(query, k)
+                }
+            }
+        }
+    }
+
+    /// DABS 过滤搜索（距离自适应 + 结构化过滤）
+    pub fn search_adaptive_filtered<F>(
+        &self,
+        query: &[f32],
+        k: usize,
+        filter: F,
+    ) -> Vec<(VectorId, f32)>
+    where
+        F: Fn(VectorId) -> bool,
+    {
+        match self.active_engine {
+            EngineType::Hnsw => self.hnsw.search_dabs_filtered(query, k, filter),
+            EngineType::IvfPq => {
+                // IVF-PQ: Tribase 搜索 + 过滤
+                let candidates = self.search_adaptive(query, k * 5);
+                let mut result: Vec<(VectorId, f32)> = candidates
+                    .into_iter()
+                    .filter(|(id, _)| filter(*id))
+                    .collect();
+                result.truncate(k);
+                result
+            }
+        }
+    }
+
     /// 手动切换引擎
     pub fn set_engine(&mut self, engine: EngineType) {
         match engine {
@@ -218,6 +363,39 @@ impl VectorEngineRouter {
 
     /// 返回 IVF-PQ 索引引用
     pub fn ivf_pq_index(&self) -> Option<&IvfPqIndex> { self.ivf_pq.as_ref() }
+
+    /// UTune: 获取各索引的平均延迟统计
+    pub fn utune_stats(&self) -> Vec<(IndexCandidate, f64, usize)> {
+        self.utune.read().unwrap().get_stats()
+    }
+
+    // ────────────────── v4.0 新增路由方法 ──────────────────
+
+    /// P18: NaviX 自适应过滤搜索（VLDB 2025）
+    ///
+    /// 根据过滤选择率自动选择最优搜索策略：
+    /// - 高选择率：标准 FAVOR
+    /// - 低选择率：过滤优先
+    /// - 极低选择率：暴力搜索
+    pub fn search_navi_x<F>(
+        &self,
+        query: &[f32],
+        k: usize,
+        filter: F,
+    ) -> Vec<(VectorId, f32)>
+    where
+        F: Fn(VectorId) -> bool,
+    {
+        self.hnsw.search_navi_x(query, k, filter)
+    }
+
+    /// P19: Norm-Adaptive MIPS 搜索（SIGMOD 2026）
+    ///
+    /// 最大内积搜索，适用于推荐系统、注意力机制等场景。
+    /// 仅通过 HNSW 引擎提供（图索引 MIPS 优化）。
+    pub fn search_mips(&self, query: &[f32], k: usize) -> Vec<(VectorId, f32)> {
+        self.hnsw.search_mips(query, k)
+    }
 
     // ────────────────── 内部方法 ──────────────────
 

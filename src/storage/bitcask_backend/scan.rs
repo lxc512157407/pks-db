@@ -70,6 +70,7 @@ fn deserialize_row_shared_internal(
     deserialize_row_json(bytes)
 }
 
+#[allow(dead_code)]
 impl BitcaskBackend {
     pub(crate) fn scan_impl(&self, table: &str) -> PksResult<Vec<Row>> {
         let shared_fn = get_field_names(table);

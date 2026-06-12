@@ -100,6 +100,14 @@ pub fn filter_rows(rows: Vec<Row>, filters: &HashMap<String, Value>) -> Vec<Row>
                             .iter()
                             .all(|(k, op)| row.get(k).map_or(false, |v| eval_filter_op(v, op)))
                     }),
+                    FilterOp::Nor(condition_groups) => !condition_groups.iter().any(|conditions| {
+                        conditions
+                            .iter()
+                            .all(|(k, op)| row.get(k).map_or(false, |v| eval_filter_op(v, op)))
+                    }),
+                    FilterOp::Type(ref type_name) => eval_filter_op(row_val, &FilterOp::Type(type_name.clone())),
+                    FilterOp::All(ref arr) => eval_filter_op(row_val, &FilterOp::All(arr.clone())),
+                    FilterOp::Size(n) => eval_filter_op(row_val, &FilterOp::Size(n)),
                 },
                 None => matches!(parse_filter(key, val), FilterOp::IsNull(true)),
             })
@@ -138,6 +146,35 @@ pub fn eval_filter_op(v: &CompactValue, op: &FilterOp) -> bool {
             regex::Regex::new(pattern).map_or(false, |re| re.is_match(s))
         }),
         FilterOp::Between(lo, hi) => v.as_f64().map_or(false, |n| n >= *lo && n <= *hi),
+        FilterOp::Nor(_) => false, // NOR 由 compound 层处理
+        FilterOp::Type(ref type_name) => match type_name.as_str() {
+            "string" => v.as_str().is_some(),
+            "number" => v.as_f64().is_some(),
+            "bool" => matches!(v, CompactValue::Bool(_)),
+            "array" => false, // CompactValue 无数组类型，由 JSON 层处理
+            "null" => v.is_null(),
+            _ => false,
+        },
+        FilterOp::All(ref arr) => {
+            // 字段值必须是数组，且包含 arr 中所有元素
+            match v {
+                CompactValue::Json(Value::Array(vals)) => {
+                    arr.iter().all(|required| {
+                        vals.iter().any(|item| {
+                            CompactValue::from_json_value(item.clone())
+                                .eq_json(required)
+                        })
+                    })
+                }
+                _ => false,
+            }
+        }
+        FilterOp::Size(n) => {
+            match v {
+                CompactValue::Json(Value::Array(vals)) => vals.len() == *n,
+                _ => false,
+            }
+        },
         FilterOp::Not(_) | FilterOp::Or(_) | FilterOp::And(_) => false,
     }
 }

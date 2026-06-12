@@ -66,7 +66,7 @@ impl DsqpExecutor {
     pub fn has_compound_filters(filters: &HashMap<String, Value>) -> bool {
         filters
             .keys()
-            .any(|k| k == "$or" || k == "$and" || k == "$not")
+            .any(|k| k == "$or" || k == "$and" || k == "$not" || k == "$nor")
     }
 
     /// 检测是否需要 JOIN（跨表查询）

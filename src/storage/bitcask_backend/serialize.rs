@@ -67,6 +67,7 @@ pub(crate) fn deserialize_row(bytes: &[u8], table: &str) -> Option<Row> {
 }
 
 /// 共享字段名反序列化
+#[allow(dead_code)]
 pub(crate) fn deserialize_row_shared(bytes: &[u8], shared_fn: &Arc<Vec<String>>) -> Option<Row> {
     if bytes.is_empty() {
         return None;

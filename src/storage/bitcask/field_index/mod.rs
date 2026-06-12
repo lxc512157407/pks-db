@@ -20,7 +20,6 @@ mod manager;
 
 pub use posting::FieldPostingIndex;
 pub use manager::FieldIndexManager;
-pub(crate) use normalize::normalize_field_value;
 
 #[cfg(test)]
 mod posting_tests;

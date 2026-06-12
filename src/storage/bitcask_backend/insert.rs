@@ -3,7 +3,6 @@ use crate::error::{PksError, PksResult};
 use crate::storage::bitcask_backend::open::BitcaskBackend;
 use crate::storage::bitcask_backend::utils::get_field_names;
 use crate::storage::bitcask_backend::serialize::serialize_row;
-use crate::storage::pks_backend::StorageBackend;
 use crate::storage::pks_backend::{CompactValue, Row};
 use serde_json::Value;
 use smallvec::SmallVec;
@@ -90,6 +89,7 @@ impl BitcaskBackend {
         Ok(())
     }
 
+    #[allow(dead_code)]
     pub(crate) fn insert_many_binary_impl(&self, table: &str, rows: &[(i64, SmallVec<[CompactValue; 32]>)]) -> PksResult<()> {
         if rows.is_empty() {
             return Ok(());

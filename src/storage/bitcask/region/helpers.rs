@@ -102,7 +102,10 @@ pub fn build_sorted_indexes(
                 _ => a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal),
             }
         });
-        sorted_indexes.insert(field, SortedFieldIndex { entries });
+        let mut idx = SortedFieldIndex::default();
+        idx.entries = entries;
+        idx.train_learned_index(); // DobLIX PLA + LIPP 自动训练
+        sorted_indexes.insert(field, idx);
     }
 
     (sorted_indexes, field_zone)

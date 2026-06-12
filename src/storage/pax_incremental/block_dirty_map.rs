@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 ///
 /// 使用 AtomicU64 位图，支持 64 个块的无锁标记。
 /// 超过 64 块时退化为 Vec<bool>（需要锁保护）。
+#[allow(dead_code)]
 pub struct BlockDirtyMap {
     /// bit[i] = 1 表示第 i 块有未刷盘的修改
     bits: AtomicU64,

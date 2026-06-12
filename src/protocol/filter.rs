@@ -23,6 +23,14 @@ pub enum FilterOp {
     Exists(bool),
     Regex(String),
     Between(f64, f64),
+    /// 逻辑 NOR（所有条件都不满足）
+    Nor(Vec<Vec<(String, FilterOp)>>),
+    /// 类型检查（"string", "number", "bool", "array", "null"）
+    Type(String),
+    /// 数组包含全部指定元素
+    All(Vec<Value>),
+    /// 数组长度等于指定值
+    Size(usize),
     Not(Vec<(String, FilterOp)>),
     Or(Vec<Vec<(String, FilterOp)>>),
     And(Vec<Vec<(String, FilterOp)>>),
@@ -48,6 +56,22 @@ pub fn parse_filter(key: &str, value: &Value) -> FilterOp {
     if key == "$and" {
         if let Some(items) = value.as_array() {
             return FilterOp::And(
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        item.as_object().map(|obj| {
+                            obj.iter()
+                                .map(|(k, v)| (k.clone(), parse_filter(k, v)))
+                                .collect()
+                        })
+                    })
+                    .collect(),
+            );
+        }
+    }
+    if key == "$nor" {
+        if let Some(items) = value.as_array() {
+            return FilterOp::Nor(
                 items
                     .iter()
                     .filter_map(|item| {
@@ -158,6 +182,24 @@ pub fn parse_filter(key: &str, value: &Value) -> FilterOp {
                 let lo = arr.first().and_then(|v| v.as_f64()).unwrap_or(0.0);
                 let hi = arr.get(1).and_then(|v| v.as_f64()).unwrap_or(f64::MAX);
                 FilterOp::Between(lo, hi)
+            } else if let Some(op) = map.get("$type") {
+                FilterOp::Type(op.as_str().unwrap_or("string").to_string())
+            } else if let Some(op) = map.get("$all") {
+                FilterOp::All(op.as_array().cloned().unwrap_or_default())
+            } else if let Some(op) = map.get("$size") {
+                FilterOp::Size(op.as_u64().unwrap_or(0) as usize)
+            } else if let Some(arr) = map.get("$nor").and_then(|v| v.as_array()) {
+                FilterOp::Nor(
+                    arr.iter()
+                        .filter_map(|item| {
+                            item.as_object().map(|obj| {
+                                obj.iter()
+                                    .map(|(k, v)| (k.clone(), parse_filter(k, v)))
+                                    .collect()
+                            })
+                        })
+                        .collect(),
+                )
             } else {
                 FilterOp::Eq(value.clone())
             }

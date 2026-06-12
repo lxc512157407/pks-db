@@ -97,6 +97,7 @@ pub struct Sm9UserKey {
     /// 私钥点 dB（椭圆曲线上的点）
     pub private_key: EcPoint,
     /// 私钥标量 t2 = (ks + h1)^{-1} mod n（用于密钥解封等运算）
+    #[allow(dead_code)]
     private_scalar: U256,
     /// 主公钥引用
     pub master_public: EcPoint,

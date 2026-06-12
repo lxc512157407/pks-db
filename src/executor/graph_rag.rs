@@ -134,4 +134,52 @@ impl DsqpExecutor {
             error_code: None,
         })
     }
+
+    /// GraphRAG 批量搜索（Atom — SIGMOD 2025 算子级批处理）
+    ///
+    /// 多个查询共享图遍历结果，减少重复计算
+    pub fn execute_graph_rag_batch_search(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let queries = req.data.get("queries")
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| crate::error::PksError::ValidationError("需要 queries 数组字段".into()))?;
+
+        let top_k = req.data.get("top_k")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(10) as usize;
+
+        let mut engines = GRAPH_RAG_ENGINES.write().map_err(|e| {
+            crate::error::PksError::Internal(format!("获取 GraphRag 引擎锁失败: {}", e))
+        })?;
+
+        let engine = engines
+            .get_mut(&req.table)
+            .ok_or_else(|| crate::error::PksError::ValidationError(
+                format!("表 '{}' 尚未初始化 GraphRAG", req.table)
+            ))?;
+
+        let mut all_results = Vec::with_capacity(queries.len());
+        for q in queries {
+            if let Some(query_str) = q.as_str() {
+                let results = engine.search(query_str, top_k);
+                let resp = build_graph_rag_search_response(&results);
+                all_results.push(json!({
+                    "query": query_str,
+                    "results": resp,
+                    "count": results.len(),
+                }));
+            }
+        }
+
+        Ok(DsqpResponse {
+            data: vec![HashMap::from([
+                ("batch_results".into(), json!(all_results)),
+                ("total_queries".into(), json!(queries.len())),
+            ])],
+            total: Some(all_results.len() as u64),
+            operation: "graph_rag_batch_search".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+        })
+    }
 }

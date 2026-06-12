@@ -31,16 +31,30 @@ impl DsqpExecutor {
         if let Some(resp) = self.try_pk_short_circuit(req)? {
             return Ok(resp);
         }
-        // 4. 执行过滤扫描
-        let rows = self.execute_filtered_scan(req)?;
+        // 4. 智能扫描：无过滤 + 有投影 → scan_projected 下推
+        let filters = Self::extract_table_filters(&req.filters, &req.table);
+        let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
+        let (rows, need_projection) = if filters.is_empty() && field_list.is_some() {
+            // P1 优化：投影下推到存储层，只读取需要的列
+            let fields = field_list.unwrap().clone();
+            let rows = self.storage.scan_projected(&req.table, &fields)?;
+            (rows, false)
+        } else {
+            (self.execute_filtered_scan(req)?, true)
+        };
         // 5. 排序
         let sorted_rows = self.apply_sorting(rows, req)?;
         // 6. 记录总匹配行数（分页前）
         let total = sorted_rows.len() as u64;
         // 7. 分页
         let paged_rows = self.apply_pagination(sorted_rows, req);
-        // 8. 投影（只保留需要的字段）
-        let data = self.apply_projection(paged_rows, req);
+        // 8. 投影（仅 scan_projected 未下推时执行）
+        let data = if need_projection {
+            self.apply_projection(paged_rows, req)
+        } else {
+            // scan_projected 已裁剪字段，只需过滤敏感字段
+            self.apply_sensitive_filter(paged_rows, req)
+        };
         // 9. 构建响应
         Ok(DsqpResponse {
             total: Some(total),
@@ -55,21 +69,32 @@ impl DsqpExecutor {
     /// 尝试主键点查短路
     fn try_pk_short_circuit(&self, req: &DsqpRequest) -> PksResult<Option<DsqpResponse>> {
         let filters = Self::extract_table_filters(&req.filters, &req.table);
-        if let Some(entity) = crate::entity::get_entity(&req.table) {
+        if let Some(row) = self.try_pk_lookup(&req.table, &filters)? {
+            let data = vec![self.row_to_json(&row, req)];
+            return Ok(Some(DsqpResponse {
+                data,
+                total: Some(1),
+                operation: "select".into(),
+                table: req.table.clone(),
+                error: None,
+                error_code: None,
+            }));
+        }
+        Ok(None)
+    }
+
+    /// 主键点查：通过 entity 主键定义直接 O(1) 查找
+    /// 复用于 select 短路和 upsert 存在性检查
+    pub(crate) fn try_pk_lookup(
+        &self,
+        table: &str,
+        filters: &HashMap<String, Value>,
+    ) -> PksResult<Option<std::sync::Arc<Row>>> {
+        if let Some(entity) = crate::entity::get_entity(table) {
             if let Some(pk) = entity.primary_key() {
                 if let Some(pk_val) = filters.get(&pk.name) {
                     if let Some(key) = pk_val.as_i64() {
-                        if let Some(row) = self.storage.get(&req.table, key)? {
-                            let data = vec![self.row_to_json(&row, req)];
-                            return Ok(Some(DsqpResponse {
-                                data,
-                                total: Some(1),
-                                operation: "select".into(),
-                                table: req.table.clone(),
-                                error: None,
-                                error_code: None,
-                            }));
-                        }
+                        return self.storage.get(table, key);
                     }
                 }
             }
@@ -118,6 +143,25 @@ impl DsqpExecutor {
         rows.iter()
             .map(|row| row_to_map(row, field_list, sensitive))
             .collect()
+    }
+
+    /// 仅过滤敏感字段（scan_projected 已完成投影下推）
+    fn apply_sensitive_filter(&self, rows: Vec<Row>, req: &DsqpRequest) -> Vec<HashMap<String, Value>> {
+        let sensitive = &req.sensitive;
+        if sensitive.is_empty() {
+            // 无敏感字段，直接转 JSON
+            rows.iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|(k, v)| (k.to_string(), v.to_json_value()))
+                        .collect()
+                })
+                .collect()
+        } else {
+            rows.iter()
+                .map(|row| row_to_map(row, None, sensitive))
+                .collect()
+        }
     }
 
     /// 将单行数据转为 JSON Map（用于主键点查）

@@ -167,51 +167,49 @@ fn test_field_zone_map_empty_has_no_fields() {
 
 #[test]
 fn test_sorted_field_index_find_range_basic() {
-    let idx = SortedFieldIndex {
-        entries: vec![(1.0, 100), (3.0, 200), (5.0, 300), (7.0, 400), (9.0, 500)],
-    };
+    let idx = SortedFieldIndex::from_entries(vec![(1.0, 100), (3.0, 200), (5.0, 300), (7.0, 400), (9.0, 500)]);
     let result = idx.find_range(3.0, 8.0);
     assert_eq!(result, vec![200, 300, 400]);
 }
 
 #[test]
 fn test_sorted_field_index_find_range_no_match() {
-    let idx = SortedFieldIndex { entries: vec![(1.0, 100), (2.0, 200), (3.0, 300)] };
+    let idx = SortedFieldIndex::from_entries(vec![(1.0, 100), (2.0, 200), (3.0, 300)]);
     let result = idx.find_range(10.0, 20.0);
     assert!(result.is_empty());
 }
 
 #[test]
 fn test_sorted_field_index_find_range_empty_index() {
-    let idx = SortedFieldIndex { entries: vec![] };
+    let idx = SortedFieldIndex::from_entries(vec![]);
     let result = idx.find_range(0.0, 100.0);
     assert!(result.is_empty());
 }
 
 #[test]
 fn test_sorted_field_index_find_range_all_match() {
-    let idx = SortedFieldIndex { entries: vec![(1.0, 10), (2.0, 20), (3.0, 30)] };
+    let idx = SortedFieldIndex::from_entries(vec![(1.0, 10), (2.0, 20), (3.0, 30)]);
     let result = idx.find_range(0.0, 10.0);
     assert_eq!(result, vec![10, 20, 30]);
 }
 
 #[test]
 fn test_sorted_field_index_find_range_left_exclusive() {
-    let idx = SortedFieldIndex { entries: vec![(1.0, 10), (2.0, 20), (3.0, 30)] };
+    let idx = SortedFieldIndex::from_entries(vec![(1.0, 10), (2.0, 20), (3.0, 30)]);
     let result = idx.find_range(2.0, 4.0);
     assert_eq!(result, vec![20, 30]);
 }
 
 #[test]
 fn test_sorted_field_index_find_range_high_exclusive() {
-    let idx = SortedFieldIndex { entries: vec![(1.0, 10), (2.0, 20), (3.0, 30)] };
+    let idx = SortedFieldIndex::from_entries(vec![(1.0, 10), (2.0, 20), (3.0, 30)]);
     let result = idx.find_range(0.0, 2.0);
     assert_eq!(result, vec![10]);
 }
 
 #[test]
 fn test_sorted_field_index_find_range_single_element() {
-    let idx = SortedFieldIndex { entries: vec![(5.0, 42)] };
+    let idx = SortedFieldIndex::from_entries(vec![(5.0, 42)]);
     let result = idx.find_range(5.0, 6.0);
     assert_eq!(result, vec![42]);
 }

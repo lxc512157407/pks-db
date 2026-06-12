@@ -85,7 +85,7 @@ impl DsqpExecutor {
     }
 
     /// 调用内部函数
-    fn call_internal(&self, func: &str, params: &serde_json::Value) -> PksResult<serde_json::Value> {
+    fn call_internal(&self, func: &str, _params: &serde_json::Value) -> PksResult<serde_json::Value> {
         let funcs = ["ping", "version", "stats", "health", "clear_cache", "compact", "backup"];
         if !funcs.contains(&func) {
             return Err(PksError::ValidationError(format!("未知的内部函数: {}", func)));

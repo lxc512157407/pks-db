@@ -171,6 +171,7 @@ pub trait ChangeSubscriber: Send + Sync {
 // PaxWalManager
 // ========================================================================
 
+#[allow(dead_code)]
 pub struct PaxWalManager {
     wal: Option<GroupCommitWal>,
     data_dir: PathBuf,

@@ -1,11 +1,12 @@
 /// 存储后端
 pub mod adaptive_cache;
 pub mod aeris_filter;
-pub mod binary_codec;
 pub mod agent_memory;
 pub mod alt_index;
+pub mod approx_query_cache;
 pub mod approximate_query;
 pub mod auto_embed;
+pub mod binary_codec;
 pub mod bitcask;
 pub mod bitcask_backend;
 pub mod bloom;
@@ -13,6 +14,7 @@ pub mod bm25;
 pub mod camal_tuner;
 pub mod columnar_store;
 pub mod crdt;
+pub mod crypto_guard;
 pub mod diskann;
 pub mod field_index;
 pub mod filter_optimizer;
@@ -23,6 +25,8 @@ pub mod graph_stream;
 pub mod hnsw_persist;
 pub mod kg_reasoner;
 pub mod learned_index;
+pub mod learned_index_pla;
+pub mod materialized_view;
 pub mod observe;
 pub mod observer;
 pub mod pax_backend;
@@ -40,7 +44,6 @@ pub mod saga;
 pub mod sandbox;
 pub mod secondary_index;
 pub mod sm4_encrypt;
-pub mod crypto_guard;
 pub mod storage_strategy;
 pub mod text_dedup;
 pub mod tiered_store;
@@ -50,29 +53,43 @@ pub mod value_compress;
 pub mod vector;
 pub mod wal;
 
-pub use auto_embed::{AutoEmbedManager, DummyProvider, EmbedConfig, EmbeddingProvider, PassthroughProvider};
-pub use graph_rag::{GraphRagEngine, GraphRagResult, Community, EntityExtractor, semantic_ripple, detect_communities, graph_rerank};
+pub use auto_embed::{
+    AutoEmbedManager, DummyProvider, EmbedConfig, EmbeddingProvider, PassthroughProvider,
+};
 pub use bitcask_backend::BitcaskBackend;
 pub use bloom::{BloomFilter, FieldBloomFilters};
+pub use crypto_guard::{CryptoGuard, IntegrityRecord, SM2_SIG_SIZE, SM3_HASH_SIZE};
+pub use diskann::{
+    select_index_type, DiskAnnIndex, PqCodec, PqConfig, VamanaConfig, VamanaGraph, VectorIndexType,
+};
 pub use field_index::{Bitmap, FieldIndex};
-pub use diskann::{DiskAnnIndex, VamanaConfig, VamanaGraph, PqCodec, PqConfig, select_index_type, VectorIndexType};
-pub use filter_optimizer::{FilterOptimizer, FilterCondition, FilterGroup, FilterStrategy, FilterStats, TableFilterContext, evaluate_condition, filter_rows, select_strategy};
+pub use filter_optimizer::{
+    evaluate_condition, filter_rows, select_strategy, FilterCondition, FilterGroup,
+    FilterOptimizer, FilterStats, FilterStrategy, TableFilterContext,
+};
 pub use gc_worker::{GcWorker, NoopGcWorker};
-pub use hnsw_persist::{save_vectors, load_vectors, rebuild_hnsw_from_vectors};
+pub use graph_rag::{
+    detect_communities, graph_rerank, semantic_ripple, Community, EntityExtractor, GraphRagEngine,
+    GraphRagResult,
+};
+pub use hnsw_persist::{load_vectors, rebuild_hnsw_from_vectors, save_vectors};
 pub use observe::{ChangeBus, ChangeEvent, ChangeObserver, ChangeOp};
 pub use pax_backend::PaxBackend;
-pub use pax_compress::{CompressConfig, CompressStats, compress_column, decompress_column};
+pub use pax_compress::{compress_column, decompress_column, CompressConfig, CompressStats};
 pub use pax_double_buffer::{CheckpointPolicy, DirtyBitmap};
-pub use pax_incremental::{IncrementalCheckpoint, BlockDirtyMap, DoubleBuffer, DoubleBufferState, IncrementalStats};
-pub use tiered_store::{TieredStore, TieredConfig, TieredStats, Tier, WarmBlock, estimate_blocks_size};
-pub use pax_wal::{ChangeNotification, ChangeSubscriber, PaxWalManager, PaxWalOp, PaxWalEntry};
-pub use pax_parallel::{parallel_scan_blocks, parallel_scan_filtered_blocks, adaptive_threshold};
-pub use pks_backend::{PksBackend, Row, StorageBackend};
+pub use pax_incremental::{
+    BlockDirtyMap, DoubleBuffer, DoubleBufferState, IncrementalCheckpoint, IncrementalStats,
+};
+pub use pax_parallel::{adaptive_threshold, parallel_scan_blocks, parallel_scan_filtered_blocks};
+pub use pax_wal::{ChangeNotification, ChangeSubscriber, PaxWalEntry, PaxWalManager, PaxWalOp};
+pub use pks_backend::{Row, StorageBackend};
 pub use planner::{QueryPlan, QueryPlanner};
 pub use region::{RegionManager, RegionMeta, RegionState, StripeStats, ZoneMapCondition};
 pub use secondary_index::{EqualityIndex, GlobalSecondaryIndex, RangeIndex};
 pub use sm4_encrypt::{Sm4Cipher, SM4_KEY_SIZE, SM4_OVERHEAD};
-pub use crypto_guard::{CryptoGuard, IntegrityRecord, SM3_HASH_SIZE, SM2_SIG_SIZE};
 pub use storage_strategy::{
     global_config, DeviceCapabilities, FlushStrategy, ResolvedConfig, StorageProfile, StorageType,
+};
+pub use tiered_store::{
+    estimate_blocks_size, Tier, TieredConfig, TieredStats, TieredStore, WarmBlock,
 };

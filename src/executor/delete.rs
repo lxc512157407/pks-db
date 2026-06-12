@@ -9,7 +9,7 @@
 /// - 空过滤条件拒绝删除全表（防止误操作）
 /// - TTL 过期数据自动跳过
 use super::DsqpExecutor;
-use super::{TEXT_INDEXES, VECTOR_STORES};
+// TEXT_INDEXES/VECTOR_STORES 由 index cleanup 使用（运行时动态调用）
 use crate::cache;
 use crate::error::PksResult;
 use crate::protocol::{DsqpRequest, DsqpResponse};
