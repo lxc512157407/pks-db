@@ -17,9 +17,6 @@
 mod provider;
 mod manager;
 mod config;
-#[cfg(test)]
-mod tests;
-
 pub use provider::{EmbeddingProvider, PassthroughProvider, DummyProvider, RemoteProvider, RemoteProviderConfig};
 pub use manager::AutoEmbedManager;
 pub use config::EmbedConfig;

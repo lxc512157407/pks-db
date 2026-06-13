@@ -1,7 +1,7 @@
 /// 范围扫描和辅助操作实现
 use crate::error::{PksError, PksResult};
 use crate::storage::bitcask_backend::open::BitcaskBackend;
-use crate::storage::bitcask_backend::scan::deserialize_row_shared_internal;
+use crate::storage::bitcask_backend::serialize::deserialize_row_shared;
 use crate::storage::bitcask_backend::utils::get_field_names;
 use crate::storage::pks_backend::Row;
 
@@ -22,7 +22,7 @@ impl BitcaskBackend {
         let shared_fn = get_field_names(table);
         let mut rows: Vec<Row> = Vec::with_capacity(values.len());
         for value_bytes in &values {
-            if let Some(row) = deserialize_row_shared_internal(value_bytes, &shared_fn) {
+            if let Some(row) = deserialize_row_shared(value_bytes, &shared_fn) {
                 rows.push(row);
             }
         }

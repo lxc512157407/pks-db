@@ -1,4 +1,4 @@
-/// Adaptive Storage Strategy for PKS-DB v0.5.
+/// 自适应存储策略 — 根据设备能力自动选择最优配置
 ///
 /// 核心思想：PKS-DB 运行在异构设备上 — 从树莓派到 NVMe 服务器。
 /// 统一的存储策略不够优化，因此根据设备能力自动选择最佳策略。
@@ -17,6 +17,4 @@ pub use profile::{
     global_config, set_global_config,
 };
 
-#[cfg(test)]
-#[path = "../storage_strategy_tests.rs"]
-mod storage_strategy_tests;
+

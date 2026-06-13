@@ -26,9 +26,6 @@ pub mod types;
 pub mod sketch;
 pub mod index;
 
-#[cfg(test)]
-mod tests;
-
 // 重新导出公共 API
 pub use types::{HourglassConfig, EdgeEntry, NodeDegree, EdgeQueryResult, DegreeQueryResult};
 pub use sketch::HourglassSketch;

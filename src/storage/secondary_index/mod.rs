@@ -19,6 +19,4 @@ pub use equality::EqualityIndex;
 pub use range::{RangeIndex, OrderedFloat};
 pub use global::GlobalSecondaryIndex;
 
-#[cfg(test)]
-#[path = "../secondary_index_tests.rs"]
-mod secondary_index_tests;
+

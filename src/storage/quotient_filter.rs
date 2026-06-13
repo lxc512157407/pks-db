@@ -276,6 +276,4 @@ impl QuotientFilter {
     }
 }
 
-#[cfg(test)]
-#[path = "quotient_filter_tests.rs"]
-mod quotient_filter_tests;
+

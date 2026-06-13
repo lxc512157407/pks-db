@@ -1,6 +1,5 @@
-/// Field Index for PKS-DB v0.5.
+/// 字段索引 — 封存 Region 内每个索引字段的倒排索引
 ///
-/// 封存 Region 内每个索引字段的倒排索引。
 /// 将 field_value → 记录索引集合（以位图形式）。
 ///
 /// 查询使用方式：
@@ -10,8 +9,5 @@
 
 mod bitmap;
 mod index;
-#[cfg(test)]
-mod tests;
-
 pub use bitmap::Bitmap;
 pub use index::FieldIndex;

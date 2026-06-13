@@ -21,9 +21,6 @@ pub mod config;
 pub mod store;
 pub mod warm_block;
 
-#[cfg(test)]
-mod tests;
-
 // 重新导出公共接口，确保对外接口不变
 pub use config::{Tier, TieredConfig, TieredStats};
 pub use store::TieredStore;

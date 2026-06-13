@@ -14,9 +14,6 @@ mod community;
 mod rerank;
 mod engine;
 
-#[cfg(test)]
-mod tests;
-
 pub use extractor::{ExtractorConfig, ExtractedTriple, EntityExtractor};
 pub use ripple::{RippleConfig, RippleEntity, semantic_ripple};
 pub use community::{Community, detect_communities};

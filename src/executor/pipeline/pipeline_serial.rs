@@ -1,0 +1,226 @@
+/// Pipeline 串行执行模块
+///
+/// 职责：
+/// 1. 按顺序逐步执行 Pipeline 步骤
+/// 2. 支持条件路由（when）、重试（retry）、错误处理（on_error）
+/// 3. 支持三种错误策略：FailFast、Abort（逆序回滚）、Continue
+/// 4. 维护执行上下文 context，支持跨步骤条件依赖
+
+use super::super::DsqpExecutor;
+use crate::error::PksResult;
+use crate::protocol::{DsqpErrorCode, DsqpRequest, DsqpResponse};
+use crate::storage::pipeline::{self as pipe, ErrorPolicy, PipelineExecutor, PipelineStepResult};
+use serde_json::json;
+use std::collections::HashMap;
+
+impl DsqpExecutor {
+    /// 串行执行 Pipeline 步骤
+    ///
+    /// 按顺序执行每个步骤，维护上下文 context 以支持条件路由，
+    /// 根据 ErrorPolicy 在失败时决定中止/回滚/继续。
+    pub(crate) fn execute_pipeline_serial(
+        &self,
+        req: &DsqpRequest,
+    ) -> PksResult<DsqpResponse> {
+        let all_steps = req.pipeline_steps.clone();
+
+        let policy = req
+            .error_policy
+            .as_deref()
+            .and_then(|p| serde_json::from_value::<pipe::ErrorPolicy>(json!(p)).ok())
+            .unwrap_or(pipe::ErrorPolicy::FailFast);
+
+        let mut step_results = Vec::new();
+        let mut context: HashMap<String, serde_json::Value> = HashMap::new();
+        // 追踪已成功执行的步骤（用于 Abort 回滚）
+        let mut completed_steps: Vec<(usize, &pipe::PipelineStep)> = Vec::new();
+
+        for (step_idx, step) in all_steps.iter().enumerate() {
+            // 条件检查
+            if let Some(ref cond) = step.when {
+                if !PipelineExecutor::evaluate_condition(cond, &context) {
+                    step_results.push(PipelineStepResult {
+                        name: step.name.clone(),
+                        success: false,
+                        skipped: true,
+                        rows_affected: 0,
+                        attempts: 0,
+                        error: None,
+                        output: vec![],
+                    });
+                    continue;
+                }
+            }
+
+            let step_req = DsqpRequest {
+                operation: Self::parse_operation(&step.operation),
+                table: step.table.clone(),
+                data: serde_json::Value::Object(step.data.clone().into_iter().collect()),
+                filters: step.filters.clone(),
+                ..Default::default()
+            };
+
+            // 执行（含重试）
+            let max_attempts = step.retry.as_ref().map(|r| r.max_attempts).unwrap_or(1);
+            let mut attempts = 0;
+            let mut last_error = None;
+
+            for _ in 0..max_attempts {
+                attempts += 1;
+                match self.execute(&step_req) {
+                    Ok(resp) => {
+                        let output: Vec<serde_json::Value> =
+                            resp.data.iter().map(|row| json!(row)).collect();
+
+                        let step_result = PipelineStepResult {
+                            name: step.name.clone(),
+                            success: true,
+                            skipped: false,
+                            rows_affected: resp.total.unwrap_or(0),
+                            attempts,
+                            error: None,
+                            output: output.clone(),
+                        };
+
+                        context.insert(
+                            step.name.clone(),
+                            json!({
+                                "success": true,
+                                "rows_affected": resp.total.unwrap_or(0),
+                                "output": output,
+                            }),
+                        );
+
+                        step_results.push(step_result);
+                        completed_steps.push((step_idx, step));
+                        last_error = None;
+                        break;
+                    }
+                    Err(e) => {
+                        last_error = Some(e.to_string());
+                    }
+                }
+            }
+
+            // 检查是否失败
+            if let Some(error) = last_error {
+                let step_result = PipelineStepResult {
+                    name: step.name.clone(),
+                    success: false,
+                    skipped: false,
+                    rows_affected: 0,
+                    attempts,
+                    error: Some(error.clone()),
+                    output: vec![],
+                };
+
+                context.insert(
+                    step.name.clone(),
+                    json!({
+                        "success": false,
+                        "error": error,
+                    }),
+                );
+
+                step_results.push(step_result);
+
+                if policy == ErrorPolicy::FailFast {
+                    // 执行 on_error 处理器
+                    let mut error_triggered = false;
+                    for error_step in &req.on_error {
+                        let error_req = DsqpRequest {
+                            operation: Self::parse_operation(&error_step.operation),
+                            table: error_step.table.clone(),
+                            data: serde_json::Value::Object(
+                                error_step.data.clone().into_iter().collect(),
+                            ),
+                            filters: error_step.filters.clone(),
+                            ..Default::default()
+                        };
+                        if self.execute(&error_req).is_ok() {
+                            error_triggered = true;
+                        }
+                    }
+
+                    let result = PipelineExecutor::failure(
+                        step_results,
+                        step.name.clone(),
+                        error,
+                        error_triggered,
+                    );
+
+                    return Ok(DsqpResponse {
+                        status: "error".into(),
+                        data: vec![Self::pipeline_result_to_data(&result)],
+                        total: Some(1),
+                        operation: "pipeline".into(),
+                        table: req.table.clone(),
+                        error: result.error.clone(),
+                        error_code: Some(DsqpErrorCode::TransactionConflict),
+                        ..Default::default()
+                    });
+                }
+
+                // Abort 策略：回滚已成功执行的步骤（逆序执行补偿操作）
+                if policy == ErrorPolicy::Abort {
+                    let mut rollback_results = Vec::new();
+                    // 逆序回滚
+                    for &(_, done_step) in completed_steps.iter().rev() {
+                        let rollback_req = DsqpRequest {
+                            operation: Self::reverse_operation(&done_step.operation),
+                            table: done_step.table.clone(),
+                            // 回滚时用步骤执行时的 filters 定位已写入的数据
+                            filters: done_step.filters.clone(),
+                            data: serde_json::Value::Object(
+                                done_step.data.clone().into_iter().collect(),
+                            ),
+                            ..Default::default()
+                        };
+                        let rollback_ok = self.execute(&rollback_req).is_ok();
+                        rollback_results.push(json!({
+                            "step": done_step.name,
+                            "operation": done_step.operation,
+                            "rollback_success": rollback_ok,
+                        }));
+                    }
+
+                    let result = PipelineExecutor::failure(
+                        step_results,
+                        step.name.clone(),
+                        error,
+                        false,
+                    );
+
+                    let mut data = Self::pipeline_result_to_data(&result);
+                    data.insert("rollback".into(), json!(rollback_results));
+                    data.insert("abort_reason".into(), json!("step_failed_rollback_executed"));
+
+                    return Ok(DsqpResponse {
+                        status: "aborted".into(),
+                        data: vec![data],
+                        total: Some(1),
+                        operation: "pipeline".into(),
+                        table: req.table.clone(),
+                        error: result.error.clone(),
+                        error_code: Some(DsqpErrorCode::TransactionConflict),
+                        ..Default::default()
+                    });
+                }
+
+                // Continue 策略：跳过失败步骤继续执行
+            }
+        }
+
+        let result = PipelineExecutor::success(step_results);
+        Ok(DsqpResponse {
+            status: "success".into(),
+            data: vec![Self::pipeline_result_to_data(&result)],
+            total: Some(1),
+            operation: "pipeline".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+            ..Default::default()
+        })
+    }
+}

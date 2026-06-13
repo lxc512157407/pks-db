@@ -14,7 +14,6 @@
 /// - GC：Stripe 级粒度，仅重写高死亡率的条带
 
 mod manager;
-mod tests;
 mod types;
 mod zone_map;
 

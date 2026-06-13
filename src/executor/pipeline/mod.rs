@@ -6,6 +6,9 @@
 
 mod saga_ops;
 mod pipeline_ops;
+mod pipeline_parallel;
+mod pipeline_serial;
+mod pipeline_result;
 
 pub use saga_ops::*;
 pub use pipeline_ops::*;

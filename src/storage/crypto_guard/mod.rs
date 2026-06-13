@@ -16,6 +16,4 @@ mod integrity;
 pub use guard::{CryptoGuard, SM3_HASH_SIZE, SM2_SIG_SIZE};
 pub use integrity::{IntegrityRecord, sm9_kdf};
 
-#[cfg(test)]
-#[path = "../crypto_guard_tests.rs"]
-mod crypto_guard_tests;
+

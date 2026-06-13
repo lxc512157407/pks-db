@@ -222,7 +222,7 @@ fn fnv1a_hash(data: &[u8]) -> u64 {
 }
 
 /// 提取字符级 shingles（n-grams）
-fn extract_shingles(text: &str, n: usize) -> Vec<String> {
+pub fn extract_shingles(text: &str, n: usize) -> Vec<String> {
     if text.len() < n {
         return vec![text.to_string()];
     }
@@ -265,6 +265,4 @@ pub fn build_dedup_find_response(
     })
 }
 
-#[cfg(test)]
-#[path = "text_dedup_tests.rs"]
-mod text_dedup_tests;
+

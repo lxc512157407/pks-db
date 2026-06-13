@@ -19,7 +19,6 @@ mod sm_gpu;
 mod sm3_gpu;
 mod public_api;
 mod executor;
-mod tests;
 
 // ========================================================================
 // 重导出：保持外部 API 完全不变

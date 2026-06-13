@@ -3,8 +3,7 @@ use crate::entity;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{parse_filter, FilterOp};
 use crate::storage::bitcask_backend::open::BitcaskBackend;
-use crate::storage::bitcask_backend::scan::deserialize_row_shared_internal;
-use crate::storage::bitcask_backend::serialize::raw_field_matches_binary;
+use crate::storage::bitcask_backend::serialize::{deserialize_row_shared, raw_field_matches_binary};
 use crate::storage::bitcask_backend::utils::get_field_names;
 use crate::storage::pks_backend::{CompactValue, Row};
 use serde_json::Value;
@@ -73,7 +72,7 @@ impl BitcaskBackend {
                 entries
                     .into_iter()
                     .filter_map(|(_, value_bytes)| {
-                        deserialize_row_shared_internal(&value_bytes, &shared_fn)
+                        deserialize_row_shared(&value_bytes, &shared_fn)
                     })
                     .collect()
             } else {
@@ -86,7 +85,7 @@ impl BitcaskBackend {
                                 raw_field_matches_binary(&value_bytes, field, cv_val, op, &shared_fn)
                             });
                         if passes {
-                            deserialize_row_shared_internal(&value_bytes, &shared_fn)
+                            deserialize_row_shared(&value_bytes, &shared_fn)
                         } else {
                             None
                         }
@@ -116,7 +115,7 @@ impl BitcaskBackend {
                     .iter()
                     .all(|(field, cv_val, op)| raw_field_matches_binary(value_bytes, field, cv_val, op, &shared_fn));
                 if passes {
-                    if let Some(row) = deserialize_row_shared_internal(value_bytes, &shared_fn) {
+                    if let Some(row) = deserialize_row_shared(value_bytes, &shared_fn) {
                         rows.push(row);
                     }
                 }
@@ -145,7 +144,7 @@ impl BitcaskBackend {
                         raw_field_matches_binary(value_bytes, field, cv_val, &op, &shared_fn)
                     });
                 if passes {
-                    if let Some(row) = deserialize_row_shared_internal(value_bytes, &shared_fn) {
+                    if let Some(row) = deserialize_row_shared(value_bytes, &shared_fn) {
                         rows.push(row);
                     }
                 }

@@ -173,4 +173,22 @@ impl VectorStore {
     pub fn set_engine(&mut self, engine: EngineType) {
         self.router.set_engine(engine);
     }
+
+    /// 启用 TurboQuant 向量量化（ICLR 2026, Google）
+    ///
+    /// 启用后，insert 时自动量化压缩，search 时支持非对称距离计算。
+    pub fn enable_turbo_quant(&mut self) {
+        if self.turbo_quantizer.is_none() {
+            self.turbo_quantizer = Some(super::super::turbo_quant::TurboQuantizer::new(self.dim()));
+        }
+    }
+
+    /// 启用 PDX 维度垂直存储（SIGMOD 2025）
+    ///
+    /// 启用后，insert 时自动写入维度垂直布局，search 时支持 BOND 精确剪枝。
+    pub fn enable_pdx(&mut self) {
+        if self.pdx_store.is_none() {
+            self.pdx_store = Some(super::super::pdx_layout::PdxStore::new(self.dim()));
+        }
+    }
 }

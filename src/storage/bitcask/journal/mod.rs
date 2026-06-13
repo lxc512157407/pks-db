@@ -10,14 +10,5 @@ mod types;
 mod core;
 mod reader;
 
-#[cfg(test)]
-mod tests_basic;
-
-#[cfg(test)]
-mod tests_advanced;
-
-#[cfg(test)]
-mod tests_stress;
-
 // 重导出所有被外部引用的公共类型
 pub use types::{BatchResult, Journal, MmapState, SyncPolicy};

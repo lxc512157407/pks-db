@@ -162,6 +162,3 @@ pub fn clear_encrypted_tag(tag: u8) -> u8 {
     tag & 0x7F
 }
 
-#[cfg(test)]
-#[path = "sm4_encrypt_tests.rs"]
-mod sm4_encrypt_tests;

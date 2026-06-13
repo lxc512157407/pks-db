@@ -119,7 +119,7 @@ impl super::McpServer {
                 "contents": [{
                     "uri": uri,
                     "mimeType": "application/json",
-                    "text": serde_json::to_string_pretty(&content).unwrap()
+                    "text": serde_json::to_string_pretty(&content).unwrap_or_else(|_| content.to_string())
                 }]
             }),
         )

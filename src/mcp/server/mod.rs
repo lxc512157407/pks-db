@@ -14,6 +14,10 @@ mod jsonrpc;
 mod registry;
 mod handlers;
 mod tools;
+mod tools_route;
+mod tools_translate;
+mod tools_transact;
+mod tools_admin;
 
 use crate::engine::PksDb;
 use serde_json::json;

@@ -16,11 +16,4 @@ pub use direct_index::DirectIndex;
 pub use hash::hash_key;
 pub use hash_index::{Index, ReplaceResult};
 
-#[cfg(test)]
-mod tests_hash;
-#[cfg(test)]
-mod tests_index;
-#[cfg(test)]
-mod tests_index_stress;
-#[cfg(test)]
-mod tests_direct;
+

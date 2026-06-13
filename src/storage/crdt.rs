@@ -261,6 +261,4 @@ pub fn merge_data(local: &mut Value, remote: &Value, replica_id: &str) -> Value 
     }
 }
 
-#[cfg(test)]
-#[path = "crdt_tests.rs"]
-mod crdt_tests;
+

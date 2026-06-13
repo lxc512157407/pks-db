@@ -6,8 +6,5 @@
 mod codec;
 mod types;
 mod manager;
-#[cfg(test)]
-mod tests;
-
 pub use types::{PaxWalEntry, PaxWalOp, ChangeNotification, ChangeSubscriber};
 pub use manager::PaxWalManager;

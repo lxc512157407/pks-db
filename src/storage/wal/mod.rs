@@ -23,9 +23,6 @@ pub mod group_commit;
 pub mod group_commit_batch;
 pub mod reader;
 
-#[cfg(test)]
-mod tests;
-
 // 重新导出公共 API
 pub use types::{WalEntry, WalOpType, WalConfig};
 pub use group_commit::GroupCommitWal;

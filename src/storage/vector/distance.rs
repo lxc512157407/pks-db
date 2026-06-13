@@ -42,6 +42,13 @@ pub fn normalize(vec: &mut [f32]) {
 // SIMD 优化的 L2 距离
 // ========================================================================
 
+/// AVX2 加速的 L2 距离计算（内部 unsafe 实现）
+///
+/// # 安全性说明
+/// 此函数使用 `#[target_feature(enable = "avx2,fma")]`，Rust 要求此类函数
+/// 必须标记为 `unsafe`。调用方（`distance_l2_simd`）已在调用前通过
+/// `is_x86_feature_detected!("avx2")` 运行时检测确保 CPU 支持 AVX2+FMA，
+/// 因此实际调用是安全的。
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn distance_l2_simd_avx2(a: &[f32], b: &[f32]) -> f32 {
@@ -88,6 +95,11 @@ fn distance_l2_simd(a: &[f32], b: &[f32]) -> f32 {
 // SIMD 优化的余弦距离
 // ========================================================================
 
+/// AVX2 加速的余弦距离计算（内部 unsafe 实现）
+///
+/// # 安全性说明
+/// 同 `distance_l2_simd_avx2`，由 `distance_cosine_simd` 通过运行时
+/// CPU 特性检测保证安全调用。
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn distance_cosine_simd_avx2(a: &[f32], b: &[f32]) -> f32 {
@@ -155,6 +167,11 @@ fn distance_cosine_simd(a: &[f32], b: &[f32]) -> f32 {
 // SIMD 优化的内积距离
 // ========================================================================
 
+/// AVX2 加速的内积距离计算（内部 unsafe 实现）
+///
+/// # 安全性说明
+/// 同 `distance_l2_simd_avx2`，由 `distance_ip_simd` 通过运行时
+/// CPU 特性检测保证安全调用。
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn distance_ip_simd_avx2(a: &[f32], b: &[f32]) -> f32 {

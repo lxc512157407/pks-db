@@ -1,12 +1,10 @@
 /// 全表扫描和投影扫描实现
 use crate::error::{PksError, PksResult};
 use crate::storage::bitcask_backend::open::BitcaskBackend;
-use crate::storage::bitcask_backend::scan::{
-    fast_scan_values_v2_for_scan, deserialize_row_shared_internal,
-};
 use crate::storage::bitcask_backend::serialize::{
-    fast_scan_row, fast_scan_values, fast_scan_values_v2_projected,
-    fast_scan_values_v1_projected, deserialize_row_projected_opt,
+    fast_scan_row, decode_self_describing_payload, fast_scan_values_v2,
+    fast_scan_values_v2_projected, fast_scan_values_v1_projected,
+    deserialize_row_projected_opt,
 };
 use crate::storage::bitcask_backend::utils::get_field_names;
 use crate::storage::binary_codec::FORMAT_V2;
@@ -35,9 +33,9 @@ impl BitcaskBackend {
                     return;
                 }
                 let row = if fmt == FORMAT_V2 {
-                    fast_scan_values_v2_for_scan(key, data, &shared_fn)
+                    fast_scan_values_v2(key, data, &shared_fn)
                 } else {
-                    fast_scan_values(key, data, &shared_fn)
+                    decode_self_describing_payload(key, data, &shared_fn)
                 };
                 if let Some(row) = row {
                     unsafe {

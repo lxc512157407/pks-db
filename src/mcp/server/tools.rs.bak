@@ -1,0 +1,474 @@
+/// MCP Tool 实现：DSQP v1.5 智能路由层
+///
+/// 职责：
+/// 1. 将 AI 传入的 9 个高层操作（operation）路由到 60 个内部 DsqpOperation
+/// 2. 翻译 DSQP 数学运算符（> >= < <= = !=）为内部 $ 运算符（$gt $gte ...）
+/// 3. 解析 select 点号跨表语法为内部 fields HashMap
+/// 4. 向后兼容旧的底层操作名称（select, vector_search 等 51 个）
+///
+/// 子模块：
+/// - `tools_route.rs` — 操作路由函数（route_operation + 9 个 route_*）
+/// - `tools_translate.rs` — 过滤器翻译与解析（translate_filters / parse_select / parse_legacy_operation）
+use super::tools_route::{
+    route_actuate, route_delete, route_graph, route_insert, route_memory, route_operation,
+    route_query, route_transact, route_watch,
+};
+use super::tools_translate::{
+    parse_agg_func, parse_legacy_operation, parse_select, translate_filters,
+};
+use crate::entity::EntityDef;
+use crate::protocol::{
+    AggregateField, AggregateFunction, AggregateSpec, DsqpOperation, DsqpRequest, OrderBy,
+    Pagination, SortDirection,
+};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+
+impl super::McpServer {
+    // ════════════════════════════════════════════════════════════════════
+    //  DSQP v1.5 统一操作入口
+    // ════════════════════════════════════════════════════════════════════
+
+    /// dsqp_execute：统一使用 operation 字段
+    /// - 9 个高层操作（insert/query/...）→ 智能路由
+    /// - 旧底层操作（select/vector_search/...）→ legacy 直通
+    pub fn call_dsqp(&self, args: &Value) -> Result<String, String> {
+        let op_str = args
+            .get("operation")
+            .and_then(|v| v.as_str())
+            .ok_or("missing 'operation' field. Expected one of: insert|query|update|delete|transact|memory|watch|graph|actuate")?;
+
+        let is_v2 = matches!(
+            op_str,
+            "insert"
+                | "query"
+                | "update"
+                | "delete"
+                | "transact"
+                | "memory"
+                | "watch"
+                | "graph"
+                | "actuate"
+        );
+        let req = if is_v2 {
+            self.build_request_v2(args, op_str)?
+        } else {
+            self.build_request_legacy(args)?
+        };
+
+        if std::env::var("PKS_MCP_DEBUG").as_deref() == Ok("1") {
+            eprintln!("┌─ DSQP 翻译链路 ───────────────────────────────");
+            eprintln!(
+                "│ [输入] operation = {} ({})",
+                op_str,
+                if is_v2 {
+                    "v2 智能路由"
+                } else {
+                    "legacy 直通"
+                }
+            );
+            eprintln!("│ [内部] DsqpOperation = {:?}", req.operation);
+            if !req.filters.is_empty() {
+                eprintln!("│ [翻译] filters = {:?}", req.filters);
+            }
+            if !req.fields.is_empty() {
+                eprintln!("│ [解析] fields = {:?}", req.fields);
+            }
+            eprintln!("└──────────────────────────────────────────────");
+        }
+
+        let resp = self
+            .db
+            .execute(req)
+            .map_err(|e| format!("DSQP execution error: {}", e))?;
+
+        let json_val =
+            serde_json::to_value(&resp).map_err(|e| format!("Serialize error: {}", e))?;
+        serde_json::to_string(&json_val).map_err(|e| format!("JSON error: {}", e))
+    }
+
+    /// 构建 v2 智能路由请求
+    fn build_request_v2(&self, args: &Value, op: &str) -> Result<DsqpRequest, String> {
+        let operation = route_operation(op, args)?;
+        let table = args
+            .get("table")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+
+        let data = match op {
+            "transact" => self.build_transact_data(args)?,
+            _ => args.get("data").cloned().unwrap_or(json!({})),
+        };
+
+        let raw_filters: HashMap<String, Value> = args
+            .get("filters")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
+        let filters = translate_filters(&raw_filters);
+
+        let raw_fields: HashMap<String, Value> = args
+            .get("fields")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
+
+        let all_fields: Vec<Value> =
+            if let Some(select) = args.get("select").and_then(|v| v.as_array()) {
+                select.clone()
+            } else {
+                vec![]
+            };
+        let fields = if all_fields.is_empty() {
+            raw_fields
+                .iter()
+                .map(|(k, v)| {
+                    let vals: Vec<String> = v
+                        .as_array()
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|x| x.as_str().map(String::from))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    (k.clone(), vals)
+                })
+                .collect()
+        } else {
+            parse_select(&all_fields, &table)
+        };
+
+        let mut req = DsqpRequest {
+            operation,
+            table,
+            data,
+            filters,
+            fields,
+            ..Default::default()
+        };
+
+        self.populate_common_args(&mut req, args, op);
+        Ok(req)
+    }
+
+    /// 构建 transact 操作的 data（包含嵌套操作列表）
+    fn build_transact_data(&self, args: &Value) -> Result<Value, String> {
+        // 如果有直接 data，用它
+        if let Some(d) = args.get("data").filter(|v| !v.is_null()) {
+            return Ok(d.clone());
+        }
+        // 从 operations 数组构建 — 每个子操作也经过 v2 路由
+        if let Some(ops) = args.get("operations").and_then(|v| v.as_array()) {
+            let mut requests = Vec::new();
+            for sub_args in ops {
+                let sub_op = sub_args
+                    .get("operation")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("insert");
+                let req = self.build_request_v2(sub_args, sub_op)?;
+                requests.push(serde_json::to_value(&req).unwrap_or(json!({})));
+            }
+            return Ok(json!({"requests": requests}));
+        }
+        Ok(json!({}))
+    }
+
+    /// 填充通用参数（向量/文本/分页/聚合等）
+    fn populate_common_args(&self, req: &mut DsqpRequest, args: &Value, op: &str) {
+        if let Some(v) = args.get("top_k").and_then(|v| v.as_u64()) {
+            req.top_k = Some(v as usize);
+        }
+        if let Some(v) = args.get("query_text").and_then(|v| v.as_str()) {
+            req.query_text = Some(v.to_string());
+        }
+        if let Some(vec) = args.get("vector").and_then(|v| v.as_array()) {
+            req.vector = Some(
+                vec.iter()
+                    .filter_map(|v| v.as_f64().map(|f| f as f32))
+                    .collect(),
+            );
+        }
+        if let Some(limit) = args.get("limit").and_then(|v| v.as_u64()) {
+            let offset = args.get("offset").and_then(|v| v.as_u64()).unwrap_or(0);
+            req.pagination = Some(Pagination { limit, offset });
+        }
+        if let Some(v) = args.get("score_threshold").and_then(|v| v.as_f64()) {
+            req.score_threshold = Some(v as f32);
+        }
+        if let Some(aggregate) = args.get("aggregate").and_then(|v| v.as_object()) {
+            self.parse_aggregate_spec(req, aggregate);
+        }
+        // 补充 transact 相关字段
+        if op == "transact" {
+            self.apply_transact_fields(req, args).ok();
+        }
+    }
+
+    /// 解析聚合规格
+    fn parse_aggregate_spec(&self, req: &mut DsqpRequest, agg: &serde_json::Map<String, Value>) {
+        let mut fields_vec = Vec::new();
+        if let Some(field_list) = agg.get("fields").and_then(|v| v.as_array()) {
+            for f in field_list {
+                if let Some(name) = f.get("field").and_then(|v| v.as_str()) {
+                    let func_str = f
+                        .get("function")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("count");
+                    let alias = f.get("alias").and_then(|v| v.as_str()).map(String::from);
+                    fields_vec.push(AggregateField {
+                        field: name.to_string(),
+                        function: parse_agg_func(func_str),
+                        alias,
+                    });
+                }
+            }
+        }
+        let group_by: Vec<String> = agg
+            .get("group_by")
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        req.aggregate = Some(AggregateSpec {
+            fields: fields_vec,
+            group_by,
+        });
+    }
+
+    /// 补充 transact 操作专用字段
+    fn apply_transact_fields(&self, req: &mut DsqpRequest, args: &Value) -> Result<(), String> {
+        if let Some(idempotency_key) = args.get("idempotency_key").and_then(|v| v.as_str()) {
+            req.idempotency_key = Some(idempotency_key.to_string());
+        }
+        if let Some(dry_run) = args.get("dry_run").and_then(|v| v.as_bool()) {
+            req.dry_run = Some(dry_run);
+        }
+        Ok(())
+    }
+
+    // ════════════════════════════════════════════════════════════════════
+    //  系统管理操作
+    // ════════════════════════════════════════════════════════════════════
+
+    /// 创建表
+    pub fn call_create_table(&self, args: &Value) -> Result<String, String> {
+        let table = args
+            .get("table")
+            .and_then(|v| v.as_str())
+            .ok_or("missing 'table' field")?;
+        let pk = args
+            .get("primary_key")
+            .and_then(|v| v.as_str())
+            .unwrap_or("_id");
+
+        let mut fields = Vec::new();
+        if let Some(arr) = args.get("fields").and_then(|v| v.as_array()) {
+            for f in arr {
+                let name = f["name"].as_str().unwrap_or("");
+                let ftype = f["type"].as_str().unwrap_or("string");
+                let indexed = f.get("indexed").and_then(|v| v.as_bool()).unwrap_or(false);
+                let zone_map = f.get("zone_map").and_then(|v| v.as_bool()).unwrap_or(false);
+                fields.push(crate::entity::FieldDef {
+                    name: name.to_string(),
+                    field_type: ftype.to_string(),
+                    indexed,
+                    primary_key: name == pk,
+                    zone_map,
+                    ..Default::default()
+                });
+            }
+        }
+        if fields.is_empty() {
+            fields.push(crate::entity::FieldDef {
+                name: pk.to_string(),
+                field_type: "string".to_string(),
+                indexed: true,
+                primary_key: true,
+                zone_map: false,
+                ..Default::default()
+            });
+        }
+
+        let entity = EntityDef {
+            name: table.to_string(),
+            fields,
+            engine: args
+                .get("engine")
+                .and_then(|v| v.as_str())
+                .unwrap_or("bitcask")
+                .to_string(),
+            ..Default::default()
+        };
+
+        self.db
+            .create_table(entity)
+            .map_err(|e| format!("Create table error: {}", e))?;
+        Ok(json!({"status": "ok", "table": table}).to_string())
+    }
+
+    /// 列出所有表
+    pub fn call_list_tables(&self) -> Result<String, String> {
+        let tables: Vec<String> = crate::entity::ENTITY_GRAPH
+            .get_all_keys()
+            .into_iter()
+            .cloned()
+            .collect();
+        let resp = json!({"tables": tables, "count": tables.len()});
+        serde_json::to_string(&resp).map_err(|e| format!("JSON error: {}", e))
+    }
+
+    /// 获取统计信息
+    pub fn call_get_stats(&self) -> Result<String, String> {
+        let stats = self.db.stats().map_err(|e| format!("Stats error: {}", e))?;
+        serde_json::to_string(&stats).map_err(|e| format!("JSON error: {}", e))
+    }
+
+    /// 系统管理操作
+    pub fn call_admin(&self, args: &Value) -> Result<String, String> {
+        let action = args
+            .get("action")
+            .and_then(|v| v.as_str())
+            .unwrap_or("stats");
+        match action {
+            "stats" => self.call_get_stats(),
+            "tables" => self.call_list_tables(),
+            "create_table" => self.call_create_table(args),
+            _ => Err(format!("unknown admin action: {}", action)),
+        }
+    }
+
+    // ════════════════════════════════════════════════════════════════════
+    //  Legacy 向后兼容
+    // ════════════════════════════════════════════════════════════════════
+
+    /// 旧版格式：直接使用 operation 字段（如 "select", "vector_search"）
+    fn build_request_legacy(&self, args: &Value) -> Result<DsqpRequest, String> {
+        let op_str = args
+            .get("operation")
+            .and_then(|v| v.as_str())
+            .ok_or("missing operation")?;
+        let operation = parse_legacy_operation(op_str)?;
+
+        let table = args
+            .get("table")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let data = args.get("data").cloned().unwrap_or(json!({}));
+        let filters: HashMap<String, Value> = args
+            .get("filters")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
+        let fields: HashMap<String, Vec<String>> = args
+            .get("fields")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
+
+        let mut req = DsqpRequest {
+            operation,
+            table,
+            data,
+            filters,
+            fields,
+            ..Default::default()
+        };
+
+        if let Some(v) = args.get("top_k").and_then(|v| v.as_u64()) {
+            req.top_k = Some(v as usize);
+        }
+        if let Some(v) = args.get("query_text").and_then(|v| v.as_str()) {
+            req.query_text = Some(v.to_string());
+        }
+        if let Some(vec) = args.get("vector").and_then(|v| v.as_array()) {
+            req.vector = Some(
+                vec.iter()
+                    .filter_map(|v| v.as_f64().map(|f| f as f32))
+                    .collect(),
+            );
+        }
+        if let Some(limit) = args.get("limit").and_then(|v| v.as_u64()) {
+            let offset = args.get("offset").and_then(|v| v.as_u64()).unwrap_or(0);
+            req.pagination = Some(Pagination { limit, offset });
+        }
+        if let Some(v) = args.get("score_threshold").and_then(|v| v.as_f64()) {
+            req.score_threshold = Some(v as f32);
+        }
+
+        Ok(req)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_route_query_select() {
+        let args = json!({"table": "users"});
+        assert_eq!(
+            route_operation("query", &args).unwrap(),
+            DsqpOperation::Select
+        );
+    }
+
+    #[test]
+    fn test_route_query_vector() {
+        let args = json!({"vector": [0.1, 0.2]});
+        assert_eq!(
+            route_operation("query", &args).unwrap(),
+            DsqpOperation::VectorSearch
+        );
+    }
+
+    #[test]
+    fn test_route_query_hybrid() {
+        let args = json!({"vector": [0.1], "query_text": "hello"});
+        assert_eq!(
+            route_operation("query", &args).unwrap(),
+            DsqpOperation::HybridSearch
+        );
+    }
+
+    #[test]
+    fn test_route_insert_upsert() {
+        let args = json!({"upsert": true});
+        assert_eq!(
+            route_operation("insert", &args).unwrap(),
+            DsqpOperation::Upsert
+        );
+    }
+
+    #[test]
+    fn test_translate_filters() {
+        let mut filters = HashMap::new();
+        filters.insert("age".to_string(), json!({">=": 18, "<": 65}));
+        filters.insert("name".to_string(), json!({"!=": "admin"}));
+        filters.insert("status".to_string(), json!("active"));
+        let result = translate_filters(&filters);
+        assert_eq!(result["age"], json!({"$gte": 18, "$lt": 65}));
+        assert_eq!(result["name"], json!({"$ne": "admin"}));
+        assert_eq!(result["status"], json!("active"));
+    }
+
+    #[test]
+    fn test_parse_select() {
+        let select = vec![
+            json!("name"),
+            json!("age"),
+            json!("orders.amount"),
+            json!("orders.date"),
+        ];
+        let fields = parse_select(&select, "users");
+        assert_eq!(fields["users"], vec!["name", "age"]);
+        assert_eq!(fields["orders"], vec!["amount", "date"]);
+    }
+
+    #[test]
+    fn test_parse_agg_func() {
+        assert_eq!(parse_agg_func("count"), AggregateFunction::Count);
+        assert_eq!(parse_agg_func("SUM"), AggregateFunction::Sum);
+        assert_eq!(parse_agg_func("avg"), AggregateFunction::Avg);
+    }
+}

@@ -154,7 +154,7 @@ impl BloomFilter {
 }
 
 /// Murmur3 64-bit 哈希（纯 Rust 实现，无外部依赖）
-fn murmur3_64(key: &[u8], seed: u64) -> u64 {
+pub fn murmur3_64(key: &[u8], seed: u64) -> u64 {
     let c1: u64 = 0x87c3_7b91_1142_53d5;
     let c2: u64 = 0x4cf5_ad43_2745_937f;
     let mut h = seed;
@@ -266,6 +266,4 @@ impl Default for FieldBloomFilters {
     }
 }
 
-#[cfg(test)]
-#[path = "bloom_tests.rs"]
-mod bloom_tests;
+

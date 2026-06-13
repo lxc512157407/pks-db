@@ -129,14 +129,14 @@ impl WorkloadTuner {
                 }
             }
         }
-        best.map(|(_, rec)| TuningRecommendation {
+        best.map(|(score, rec)| TuningRecommendation {
             ef_search: rec.ef_search,
             nprobe: rec.nprobe,
             batch_size: rec.batch_size,
             cache_size_mb: rec.cache_size_mb,
             reason: format!(
                 "基于相似工作负载历史推荐（效果得分 {:.2}）",
-                best.unwrap().0
+                score
             ),
         })
     }

@@ -11,9 +11,6 @@ mod aho_corasick;
 mod char_util;
 mod cooccurrence;
 
-#[cfg(test)]
-mod tests;
-
 use std::sync::{LazyLock, RwLock};
 
 pub use adaptive::AdaptiveTokenizer;

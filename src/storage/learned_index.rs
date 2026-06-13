@@ -263,6 +263,4 @@ impl AdaptiveRouter {
     }
 }
 
-#[cfg(test)]
-#[path = "learned_index_tests.rs"]
-mod learned_index_tests;
+

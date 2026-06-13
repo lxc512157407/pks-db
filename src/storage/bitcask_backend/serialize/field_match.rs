@@ -2,14 +2,16 @@
 ///
 /// 提供在未反序列化的原始字节上进行字段值匹配的能力，
 /// 避免完整的 Row 反序列化开销，用于过滤查询加速。
+/// 铁律一合规：FORMAT_BINCODE 分支使用自描述二进制格式匹配。
 use crate::protocol::FilterOp;
 use crate::storage::binary_codec::{
-    decode_value_from_bytes_bincode,
     encode_value_to_bytes, eval_filter_binary, skip_value,
     FORMAT_V2,
 };
 use crate::storage::bitcask::format::FORMAT_BINCODE;
 use crate::storage::pks_backend::CompactValue;
+
+use super::types::match_field_in_self_describing;
 
 /// JSON 字段匹配回退
 #[cold]
@@ -72,58 +74,18 @@ pub(crate) fn raw_field_matches_binary(
         let mut filter_bytes = Vec::new();
         encode_value_to_bytes(filter_cv, &mut filter_bytes);
         eval_filter_binary(&data[pos..], &filter_bytes, op_code)
-    } else if bytes[0] == FORMAT_BINCODE && bytes.len() > 1 {
-        let data = &bytes[1..];
-        if data.len() < 8 {
-            return false;
-        }
-        let mut pos = 8;
-        let (vec_len, len_size) = match super::super::utils::read_bincode_u64(&data[pos..]) {
-            Some(v) => v,
-            None => return false,
+    } else if bytes[0] == FORMAT_BINCODE && bytes.len() > 12 {
+        // 自描述二进制格式匹配
+        let op_code = match op {
+            FilterOp::Eq(_) => 0,
+            FilterOp::Ne(_) => 1,
+            FilterOp::Gt(_) => 2,
+            FilterOp::Gte(_) => 3,
+            FilterOp::Lt(_) => 4,
+            FilterOp::Lte(_) => 5,
+            _ => return false,
         };
-        pos += len_size;
-
-        for _ in 0..vec_len {
-            let (name_len, len_size) = match super::super::utils::read_bincode_u64(&data[pos..]) {
-                Some(v) => v,
-                None => return false,
-            };
-            pos += len_size;
-            if pos + name_len as usize > data.len() {
-                return false;
-            }
-            let name_bytes = &data[pos..pos + name_len as usize];
-            pos += name_len as usize;
-
-            if name_bytes == field.as_bytes() {
-                let (field_cv, _) = match decode_value_from_bytes_bincode(&data[pos..]) {
-                    Some(v) => v,
-                    None => return false,
-                };
-                let mut field_bytes = Vec::new();
-                let mut filter_bytes = Vec::new();
-                encode_value_to_bytes(&field_cv, &mut field_bytes);
-                encode_value_to_bytes(filter_cv, &mut filter_bytes);
-                let op_code = match op {
-                    FilterOp::Eq(_) => 0,
-                    FilterOp::Ne(_) => 1,
-                    FilterOp::Gt(_) => 2,
-                    FilterOp::Gte(_) => 3,
-                    FilterOp::Lt(_) => 4,
-                    FilterOp::Lte(_) => 5,
-                    _ => return false,
-                };
-                return eval_filter_binary(&field_bytes, &filter_bytes, op_code);
-            } else {
-                if let Some(size) = super::super::utils::skip_bincode_value(&data[pos..]) {
-                    pos += size;
-                } else {
-                    return false;
-                }
-            }
-        }
-        false
+        match_field_in_self_describing(&bytes[1..], field, filter_cv, op_code)
     } else {
         raw_field_matches_json(bytes, field, filter_cv, op)
     }

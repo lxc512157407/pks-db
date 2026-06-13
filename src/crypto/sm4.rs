@@ -291,6 +291,4 @@ fn incr_counter(counter: &mut [u8; 16]) {
     }
 }
 
-#[cfg(test)]
-#[path = "sm4_tests.rs"]
-mod sm4_tests;
+

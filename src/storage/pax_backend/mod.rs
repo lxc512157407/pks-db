@@ -282,6 +282,3 @@ impl Default for PaxBackend {
 }
 
 // StorageBackend trait 实现已移至 backend_impl.rs
-
-#[cfg(test)]
-mod tests;

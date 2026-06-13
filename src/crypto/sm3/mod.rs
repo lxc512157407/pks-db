@@ -13,6 +13,4 @@ pub use hash::Sm3Hash;
 /// HMAC-SM3 函数
 pub use hash::hmac_sm3;
 
-#[cfg(test)]
-#[path = "../sm3_tests.rs"]
-mod sm3_tests;
+

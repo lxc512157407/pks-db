@@ -30,6 +30,9 @@ pub struct AerisFilter {
 }
 
 impl AerisFilter {
+    /// 创建空的 AerisFilter 实例
+    ///
+    /// 初始状态无任何块和分段模型，需要通过 `build()` 或 `add_block()` 填充数据。
     pub fn new() -> Self {
         AerisFilter {
             segments: Vec::new(),
@@ -176,6 +179,7 @@ impl AerisFilter {
         self.train();
     }
 
+    /// 返回当前管理的块数量
     pub fn num_blocks(&self) -> usize {
         self.num_blocks
     }

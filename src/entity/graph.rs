@@ -27,12 +27,12 @@ pub struct JoinHop {
 }
 
 /// 有向邻接表。每张表映射到其出边。
-pub(super) static RELATION_GRAPH: Lazy<RelationGraph> = Lazy::new(RelationGraph::new);
+pub static RELATION_GRAPH: Lazy<RelationGraph> = Lazy::new(RelationGraph::new);
 
 #[derive(Debug, Default)]
-pub(super) struct RelationGraph {
+pub struct RelationGraph {
     /// table_name → 出边列表
-    pub(super) adjacency: parking_lot::RwLock<HashMap<String, Vec<RelationEdge>>>,
+    pub adjacency: parking_lot::RwLock<HashMap<String, Vec<RelationEdge>>>,
 }
 
 impl RelationGraph {

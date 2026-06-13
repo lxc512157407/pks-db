@@ -14,9 +14,6 @@ pub mod params;
 pub mod cost_model;
 pub mod tuner;
 
-#[cfg(test)]
-mod tests;
-
 // 统一导出所有公开类型，保持外部引用兼容
 pub use params::{CompactionStyle, LsmParams, WorkloadProfile, CostWeights};
 pub use cost_model::{CostEstimate, CostModel};

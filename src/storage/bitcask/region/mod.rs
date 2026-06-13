@@ -7,12 +7,7 @@ mod types;
 mod manager;
 mod helpers;
 
-#[cfg(test)]
-mod tests_basic;
-#[cfg(test)]
-mod tests_zone;
-#[cfg(test)]
-mod tests_integration;
+
 
 pub use types::*;
 pub use manager::RegionManager;

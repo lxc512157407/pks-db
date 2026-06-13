@@ -1,33 +1,37 @@
 /// 行级序列化/反序列化编解码
 ///
-/// 提供 Row 的序列化（V1 bincode / V2 格式）和反序列化功能。
-use crate::storage::binary_codec::{
-    encode_value_to_bytes, FORMAT_V2,
-};
+/// 提供Row 的序列化（自描述二进制 / V2 格式）和反序列化功能。
+/// 铁律一合规：所有格式均使用 CompactValue 二进制编码，不使用 serde_json::Value。
+///
+/// VLog 格式：`[fmt 1B][key 8B][payload]`
+/// - V2 payload: bitmap(8B) + values
+/// - 自描述 payload: num_fields(4B) + [name_len(2B) + name + value] × N
+use crate::storage::binary_codec::FORMAT_V2;
 use crate::storage::bitcask::format::FORMAT_BINCODE;
-use crate::storage::pks_backend::{CompactValue, Row, SmallStr};
+use crate::storage::pks_backend::{CompactValue, Row};
 use serde_json::Value;
-use smallvec::SmallVec;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::types::BincodeRow;
+use super::types::{decode_self_describing_payload, encode_self_describing_payload};
 
-/// 序列化 Row（根据 schema 选择 V2 或 V1 格式）
+/// 序列化 Row（根据 schema 选择 V2 或自描述格式）
 pub(crate) fn serialize_row(row: &Row, table: &str) -> Vec<u8> {
     let schema_fn = super::super::utils::get_field_names(table);
     if schema_fn.is_empty() {
-        let encoded = serialize_row_bincode(row);
-        let mut data = Vec::with_capacity(1 + encoded.len());
+        // 自描述格式：[FORMAT_BINCODE][key 8B][payload]
+        let payload = encode_self_describing_payload(row);
+        let mut data = Vec::with_capacity(9 + payload.len());
         data.push(FORMAT_BINCODE);
-        data.extend_from_slice(&encoded);
+        data.extend_from_slice(&row.key.to_le_bytes());
+        data.extend_from_slice(&payload);
         data
     } else {
         serialize_row_v2(row, &schema_fn)
     }
 }
 
-/// JSON 回退反序列化
+/// JSON 回退反序列化（仅在格式不匹配时的最后防线）
 #[cold]
 pub(crate) fn deserialize_row_json(bytes: &[u8]) -> Option<Row> {
     let map: HashMap<String, Value> = serde_json::from_slice(bytes).ok()?;
@@ -48,7 +52,7 @@ pub(crate) fn deserialize_row_json(bytes: &[u8]) -> Option<Row> {
     })
 }
 
-/// 反序列化 Row
+/// 反序列化 Row（完整 bytes 含格式标识）
 pub(crate) fn deserialize_row(bytes: &[u8], table: &str) -> Option<Row> {
     if bytes.is_empty() {
         return None;
@@ -58,16 +62,15 @@ pub(crate) fn deserialize_row(bytes: &[u8], table: &str) -> Option<Row> {
         let key = i64::from_le_bytes(bytes[1..9].try_into().unwrap());
         return super::fast_scan::fast_scan_values_v2(key, &bytes[9..], &shared_fn);
     }
-    if bytes[0] == FORMAT_BINCODE && bytes.len() > 1 {
-        if let Ok(bc) = bincode::deserialize::<BincodeRow>(&bytes[1..]) {
-            return Some(bincode_row_to_row(bc));
-        }
+    if bytes[0] == FORMAT_BINCODE && bytes.len() > 13 {
+        let shared_fn = super::super::utils::get_field_names(table);
+        let key = i64::from_le_bytes(bytes[1..9].try_into().unwrap());
+        return decode_self_describing_payload(key, &bytes[9..], &shared_fn);
     }
     deserialize_row_json(bytes)
 }
 
-/// 共享字段名反序列化
-#[allow(dead_code)]
+/// 共享字段名反序列化（完整 bytes 含格式标识）
 pub(crate) fn deserialize_row_shared(bytes: &[u8], shared_fn: &Arc<Vec<String>>) -> Option<Row> {
     if bytes.is_empty() {
         return None;
@@ -76,39 +79,11 @@ pub(crate) fn deserialize_row_shared(bytes: &[u8], shared_fn: &Arc<Vec<String>>)
         let key = i64::from_le_bytes(bytes[1..9].try_into().unwrap());
         return super::fast_scan::fast_scan_values_v2(key, &bytes[9..], shared_fn);
     }
-    if bytes[0] == FORMAT_BINCODE && bytes.len() > 1 {
-        if let Ok(bc) = bincode::deserialize::<BincodeRow>(&bytes[1..]) {
-            return Some(super::types::bincode_row_to_row_shared(bc, shared_fn));
-        }
+    if bytes[0] == FORMAT_BINCODE && bytes.len() > 13 {
+        let key = i64::from_le_bytes(bytes[1..9].try_into().unwrap());
+        return decode_self_describing_payload(key, &bytes[9..], shared_fn);
     }
     deserialize_row_json(bytes)
-}
-
-/// 序列化 Row 为 bincode 格式
-fn serialize_row_bincode(row: &Row) -> Vec<u8> {
-    let bc = BincodeRow {
-        key: row.key,
-        values: row
-            .iter()
-            .map(|(k, v)| (k.to_string(), v.to_json_value()))
-            .collect(),
-    };
-    bincode::serialize(&bc).expect("bincode serialize failed")
-}
-
-/// BincodeRow 转为 Row
-pub(crate) fn bincode_row_to_row(bc: BincodeRow) -> Row {
-    let mut field_names = Vec::with_capacity(bc.values.len());
-    let mut values = SmallVec::with_capacity(bc.values.len());
-    for (k, v) in bc.values {
-        field_names.push(k);
-        values.push(CompactValue::from_json_value(v));
-    }
-    Row {
-        key: bc.key,
-        field_names: Arc::new(field_names),
-        values,
-    }
 }
 
 /// V2 格式序列化
@@ -123,7 +98,7 @@ pub(crate) fn serialize_row_v2(row: &Row, field_names: &[String]) -> Vec<u8> {
         }
         if !val.is_null() {
             bitmap |= 1u64 << i;
-            encode_value_to_bytes(val, &mut values_buf);
+            crate::storage::binary_codec::encode_value_to_bytes(val, &mut values_buf);
         }
     }
 

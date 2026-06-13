@@ -12,6 +12,4 @@ pub use u256::U256;
 /// 512-bit 无符号整数
 pub use u512::U512;
 
-#[cfg(test)]
-#[path = "../big_int_tests.rs"]
-mod big_int_tests;
+

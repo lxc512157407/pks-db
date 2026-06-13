@@ -86,6 +86,64 @@ impl GcWorker {
         tracing::info!("GC worker stopped");
     }
 
+    /// 回调模式启动：适用于 PksEngine 等单 RegionManager 架构。
+    ///
+    /// 不依赖具体的 RegionManager 类型，通过回调函数实现检查与压缩。
+    /// - `check_fn`: 返回 true 表示需要 GC
+    /// - `compact_fn`: 执行压缩
+    pub fn start_with_callbacks(
+        check_fn: Arc<dyn Fn() -> bool + Send + Sync>,
+        compact_fn: Arc<dyn Fn() + Send + Sync>,
+    ) -> Option<Self> {
+        let config = global_config();
+        if !config.gc_background_thread {
+            return None;
+        }
+
+        let interval = Duration::from_secs(config.gc_interval_secs.max(10));
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let shutdown_clone = shutdown.clone();
+
+        let thread = std::thread::Builder::new()
+            .name("pks-gc-worker".into())
+            .spawn(move || {
+                Self::run_callbacks(check_fn, compact_fn, interval, shutdown_clone);
+            })
+            .ok()?;
+
+        Some(Self {
+            shutdown,
+            thread: Some(thread),
+        })
+    }
+
+    /// 回调模式主循环
+    fn run_callbacks(
+        check_fn: Arc<dyn Fn() -> bool + Send + Sync>,
+        compact_fn: Arc<dyn Fn() + Send + Sync>,
+        interval: Duration,
+        shutdown: Arc<AtomicBool>,
+    ) {
+        tracing::info!(interval_secs = interval.as_secs(), "GC worker (callback mode) started");
+
+        loop {
+            if shutdown.load(Ordering::Relaxed) {
+                break;
+            }
+            std::thread::park_timeout(interval);
+            if shutdown.load(Ordering::Relaxed) {
+                break;
+            }
+
+            if check_fn() {
+                tracing::info!("GC triggered (callback mode)");
+                compact_fn();
+            }
+        }
+
+        tracing::info!("GC worker (callback mode) stopped");
+    }
+
     /// Signal the worker to stop (non-blocking).
     pub fn shutdown(&self) {
         self.shutdown.store(true, Ordering::Relaxed);

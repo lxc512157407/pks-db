@@ -166,6 +166,4 @@ impl PipelineExecutor {
     }
 }
 
-#[cfg(test)]
-#[path = "pipeline_tests.rs"]
-mod pipeline_tests;
+

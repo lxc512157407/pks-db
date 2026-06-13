@@ -122,7 +122,18 @@ async fn handle_mcp_post(
     let session_id = extract_or_create_session(&req, sessions);
 
     // 再读取 body
-    let body = req.collect().await.unwrap().to_bytes();
+    let body = match req.collect().await {
+        Ok(collected) => collected.to_bytes(),
+        Err(e) => {
+            return Ok(json_response(
+                StatusCode::BAD_REQUEST,
+                &json!({
+                    "jsonrpc": "2.0", "id": null,
+                    "error": { "code": -32700, "message": format!("Body read error: {}", e) }
+                }),
+            ));
+        }
+    };
     let body_str = match std::str::from_utf8(&body) {
         Ok(s) => s,
         Err(_) => {
@@ -153,7 +164,8 @@ async fn handle_mcp_post(
     } else {
         // 同步单条响应
         let response = server.handle_raw(body_str);
-        let val = serde_json::to_value(&response).unwrap();
+        let val = serde_json::to_value(&response)
+            .unwrap_or_else(|_| json!({"error": "response serialization failed"}));
         Ok(session_json_response(StatusCode::OK, &val, &session_id))
     }
 }
@@ -215,7 +227,10 @@ fn handle_batch(body_str: &str, server: &McpServer) -> serde_json::Value {
 
     let responses: Vec<serde_json::Value> = requests
         .iter()
-        .map(|r| serde_json::to_value(server.handle_raw(&r.to_string())).unwrap())
+        .map(|r| {
+            serde_json::to_value(server.handle_raw(&r.to_string()))
+                .unwrap_or_else(|_| json!({"error": "serialization failed"}))
+        })
         .collect();
 
     serde_json::Value::Array(responses)
@@ -248,7 +263,7 @@ fn sse_heartbeat_response() -> Response<Full<Bytes>> {
         .header("Connection", "keep-alive")
         .header("Access-Control-Allow-Origin", "*")
         .body(Full::new(Bytes::from(body.to_string())))
-        .unwrap()
+        .unwrap_or_else(|_| Response::new(Full::new(Bytes::from(body.to_string()))))
 }
 
 /// 404 响应
@@ -264,7 +279,7 @@ fn not_found_response() -> Response<Full<Bytes>> {
 
 /// JSON 响应（无 session）
 fn json_response(status: StatusCode, body: &serde_json::Value) -> Response<Full<Bytes>> {
-    let json_str = serde_json::to_string(body).unwrap();
+    let json_str = serde_json::to_string(body).unwrap_or_else(|_| "{}".to_string());
     Response::builder()
         .status(status)
         .header("Content-Type", "application/json")
@@ -275,7 +290,7 @@ fn json_response(status: StatusCode, body: &serde_json::Value) -> Response<Full<
             "Content-Type, Accept, Mcp-Session-Id",
         )
         .body(Full::new(Bytes::from(json_str)))
-        .unwrap()
+        .unwrap_or_else(|_| Response::new(Full::new(Bytes::from("{}"))))
 }
 
 /// JSON 响应（带 Mcp-Session-Id header）
@@ -284,7 +299,7 @@ fn session_json_response(
     body: &serde_json::Value,
     session_id: &str,
 ) -> Response<Full<Bytes>> {
-    let json_str = serde_json::to_string(body).unwrap();
+    let json_str = serde_json::to_string(body).unwrap_or_else(|_| "{}".to_string());
     Response::builder()
         .status(status)
         .header("Content-Type", "application/json")
@@ -296,5 +311,5 @@ fn session_json_response(
             "Content-Type, Accept, Mcp-Session-Id",
         )
         .body(Full::new(Bytes::from(json_str)))
-        .unwrap()
+        .unwrap_or_else(|_| Response::new(Full::new(Bytes::from("{}"))))
 }

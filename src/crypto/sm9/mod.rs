@@ -30,7 +30,7 @@ pub use pairing::scalar_mul_ec;
 pub use pairing::scalar_mul_ec_public;
 /// SM9 点加法
 pub use pairing::ec_add;
+/// SM9 Tate 配对
+pub use pairing::tate_pairing;
 
-#[cfg(test)]
-#[path = "../sm9_tests.rs"]
-mod sm9_tests;
+

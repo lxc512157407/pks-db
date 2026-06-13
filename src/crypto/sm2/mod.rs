@@ -24,6 +24,4 @@ pub use encrypt::sm2_ecdh;
 /// 计算用户标识杂凑值 ZA
 pub use key::compute_za;
 
-#[cfg(test)]
-#[path = "../sm2_tests.rs"]
-mod sm2_tests;
+

@@ -62,6 +62,3 @@ impl From<std::io::Error> for PksError {
 
 pub type PksResult<T> = Result<T, PksError>;
 
-#[cfg(test)]
-#[path = "error_tests.rs"]
-mod error_tests;

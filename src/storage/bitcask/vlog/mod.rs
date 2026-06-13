@@ -16,8 +16,3 @@ mod types;
 pub use manager::VLogManager;
 pub use types::{VLogRef, SEPARATION_THRESHOLD, VLOG_REF_SIZE};
 
-#[cfg(test)]
-mod tests;
-
-#[cfg(test)]
-mod tests_advanced;

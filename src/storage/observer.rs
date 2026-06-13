@@ -1,13 +1,13 @@
-/// Change event observer system
+/// 变更事件观察者系统
 ///
-/// Architecture:
-///   Write -> dispatch_event() -> iterate observers -> callback notify
-///   Observe -> register_observer() -> register to observer list
-///   Subscribe -> pull_events() -> pull events since timestamp
+/// 架构：
+///   写入 → dispatch_event() → 遍历观察者 → 回调通知
+///   观察 → register_observer() → 注册到观察者列表
+///   订阅 → pull_events() → 拉取自指定时间戳以来的事件
 ///
-/// Two modes:
-///   1. Push (callback): register_observer registers closure, auto-triggered on write
-///   2. Pull (poll): pull_events returns events from buffer since timestamp
+/// 两种模式：
+///   1. 推送（回调）：register_observer 注册闭包，写入时自动触发
+///   2. 拉取（轮询）：pull_events 返回缓冲区中自指定时间戳以来的事件
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -44,6 +44,10 @@ pub fn register_observer(
     id
 }
 
+/// 注册带过滤条件的观察者
+///
+/// 仅当事件数据包含所有过滤键值对时才触发回调。
+/// 返回观察者 ID，可用于后续取消注册。
 #[allow(dead_code)]
 pub fn register_filtered_observer(
     table: &str,
@@ -56,6 +60,9 @@ pub fn register_filtered_observer(
     id
 }
 
+/// 取消注册观察者
+///
+/// 根据 ID 移除观察者，返回是否成功移除。
 #[allow(dead_code)]
 pub fn unregister_observer(observer_id: u64) -> bool {
     if let Ok(mut observers) = OBSERVERS.write() {
@@ -78,10 +85,12 @@ fn event_matches_filters(event: &ChangeEvent, filters: &HashMap<String, serde_js
     true
 }
 
-/// Dispatch change event (called after write operations)
+/// 分派变更事件（写入操作后调用）
+///
 /// 自动保留最近 10000 条事件，防止内存无限增长
 const MAX_EVENTS_PER_TABLE: usize = 10000;
 
+/// 分派变更事件到所有匹配的观察者和事件缓冲区
 pub fn dispatch_event(event: ChangeEvent) {
     {
         if let Ok(mut buffer) = EVENT_BUFFER.write() {
@@ -184,6 +193,9 @@ pub fn cleanup_push_subscription(subscription_id: u64) {
     }
 }
 
+/// 裁剪事件缓冲区
+///
+/// 只保留指定表最近 `keep_last` 条事件，删除更早的。
 #[allow(dead_code)]
 pub fn prune_events(table: &str, keep_last: usize) {
     if let Some(mut buffer) = EVENT_BUFFER.write().ok() {

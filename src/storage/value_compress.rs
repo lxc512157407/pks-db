@@ -1,17 +1,17 @@
-/// Value compression for PKS-DB.
+/// 值压缩 — 基于 LZ4 的自适应压缩
 ///
-/// AI Agent JSON documents have highly repetitive field names and structures.
-/// LZ4 compression typically achieves 40-60% size reduction on JSON data
-/// with extreme decompression speed (~5 GB/s with SIMD).
+/// AI Agent 的 JSON 文档具有高度重复的字段名和结构。
+/// LZ4 压缩在 JSON 数据上通常能达到 40-60% 的体积缩减，
+/// 且解压速度极高（~5 GB/s，SIMD 加速）。
 ///
-/// Wire format:
-///   [COMPRESS_MAGIC: u8 = 0xFF][compressed_data]
-///   or raw bytes (no magic header = uncompressed)
+/// 线格式：
+///   [COMPRESS_MAGIC: u8 = 0xFF][压缩数据]
+///   或无魔数的原始字节（表示未压缩）
 ///
-/// Strategy:
-///   - Compress only if value > COMPRESSION_THRESHOLD bytes
-///   - Only compress if compression ratio > MIN_RATIO (otherwise it's not worth it)
-///   - Embedded profile: more aggressive compression (save SD card writes)
+/// 策略：
+///   - 仅当 value > COMPRESSION_THRESHOLD 字节时压缩
+///   - 仅当压缩比 > MIN_RATIO 时压缩（否则不划算）
+///   - Embedded 模式：更激进的压缩（减少 SD 卡写入）
 use crate::storage::storage_strategy::global_config;
 use lz4_flex::{compress_prepend_size, decompress_size_prepended};
 

@@ -229,6 +229,15 @@ impl PksEngine {
         self.regions.metas().len()
     }
 
+    /// 已封存 Region 数量（GC 触发依据）
+    pub fn sealed_region_count(&self) -> usize {
+        self.regions
+            .metas()
+            .iter()
+            .filter(|m| m.state == super::region::RegionState::Sealed)
+            .count()
+    }
+
     pub fn compact(&self) -> EngineResult<()> {
         self.regions.sync()?;
 

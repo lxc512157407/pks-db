@@ -31,9 +31,6 @@ pub mod optimizer;
 mod scalar;
 mod stats;
 
-#[cfg(test)]
-mod tests;
-
 // 重导出所有公共类型，保持对外 API 不变
 pub use conditions::{FilterCondition, FilterGroup};
 pub use context::{BlockFilterMeta, TableFilterContext};

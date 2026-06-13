@@ -8,8 +8,6 @@ pub mod entity;
 pub mod error;
 pub mod executor;
 pub mod mcp;
-#[cfg(test)]
-mod pax_scan_bench;
 pub mod protocol;
 pub mod storage;
 
@@ -34,12 +32,24 @@ static GLOBAL_DB: Lazy<Mutex<Option<PksDb>>> = Lazy::new(|| Mutex::new(None));
 /// 结果缓冲区（C ABI 返回数据用）
 static RESULT_BUFFER: Lazy<Mutex<Vec<u8>>> = Lazy::new(|| Mutex::new(Vec::new()));
 
-/// 初始化全局数据库（C ABI）- 内存模式
+/// 初始化全局数据库（C ABI）
 ///
-/// 注意：当前仅支持内存模式，`path_ptr`/`path_len` 参数保留供未来持久化模式使用。
+/// `path_ptr` 为 `""` / `NULL` → 内存模式
+/// `path_ptr` 非空 → 磁盘持久化模式，路径指向目录
 #[no_mangle]
-pub extern "C" fn dsqp_init(_path_ptr: *const u8, _path_len: usize) -> i32 {
-    match PksDb::open_memory() {
+pub unsafe extern "C" fn dsqp_init(path_ptr: *const u8, path_len: usize) -> i32 {
+    let result = if path_ptr.is_null() || path_len == 0 {
+        PksDb::open_memory()
+    } else {
+        let path_bytes = std::slice::from_raw_parts(path_ptr, path_len);
+        let path_str = std::str::from_utf8(path_bytes).unwrap_or("");
+        if path_str.is_empty() {
+            PksDb::open_memory()
+        } else {
+            PksDb::open_path(std::path::Path::new(path_str))
+        }
+    };
+    match result {
         Ok(db) => {
             *GLOBAL_DB.lock() = Some(db);
             0

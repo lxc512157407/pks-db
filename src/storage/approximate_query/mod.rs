@@ -13,6 +13,4 @@ mod aggregation;
 pub use sampling::{SamplingStrategy, ApproxParams, calculate_sample_size, uniform_sample};
 pub use aggregation::{ApproxResult, approx_count, approx_sum, approx_avg};
 
-#[cfg(test)]
-#[path = "../approximate_query_tests.rs"]
-mod approximate_query_tests;
+

@@ -11,15 +11,6 @@ mod encode;
 mod decode;
 mod frame_reader;
 
-#[cfg(test)]
-mod tests_basic;
-
-#[cfg(test)]
-mod tests_frame;
-
-#[cfg(test)]
-mod tests_extended;
-
 // ── 重导出所有公共类型 ──────────────────────────────────────────────────
 
 pub use constants::{

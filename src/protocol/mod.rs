@@ -5,6 +5,11 @@ pub mod filter;
 pub mod operation;
 pub mod request;
 pub mod response;
+pub mod response_batch;
+pub mod response_builders;
+pub mod response_error;
+pub mod response_error_code;
+pub mod response_warning;
 pub mod types;
 pub mod validate;
 
@@ -13,10 +18,11 @@ pub use event::{ChangeEvent, ChangeEventType};
 pub use filter::{parse_filter, parse_update_operation, FilterOp};
 pub use operation::DsqpOperation;
 pub use request::DsqpRequest;
-pub use response::{
-    DsqpBatchTransaction, DsqpError, DsqpErrorCode, DsqpInteractiveTransaction, DsqpResponse,
-    DsqpSuggestion, DsqpWarning,
-};
+pub use response::DsqpResponse;
+pub use response_batch::{DsqpBatchTransaction, DsqpInteractiveTransaction};
+pub use response_error::{DsqpError, DsqpSuggestion};
+pub use response_error_code::DsqpErrorCode;
+pub use response_warning::DsqpWarning;
 pub use types::{
     AggregateField, AggregateFunction, AggregateSpec, OrderBy, Pagination, SortDirection,
     UpdateOperation,

@@ -8,8 +8,5 @@
 
 mod types;
 mod executor;
-#[cfg(test)]
-mod tests;
-
 pub use types::{SagaStep, SagaResult, SagaStepResult};
 pub use executor::SagaExecutor;

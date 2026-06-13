@@ -55,11 +55,16 @@ impl DsqpExecutor {
             // scan_projected 已裁剪字段，只需过滤敏感字段
             self.apply_sensitive_filter(paged_rows, req)
         };
-        // 8.5 distinct 去重
+        // 8.5 distinct 去重（避免 serde_json 序列化开销，直接构建去重键）
         if req.distinct {
             let mut seen = std::collections::HashSet::new();
             data.retain(|row| {
-                let key = serde_json::to_string(row).unwrap_or_default();
+                let mut pairs: Vec<_> = row.iter().collect();
+                pairs.sort_by_key(|(k, _)| k.as_str());
+                let key: String = pairs.iter()
+                    .map(|(k, v)| format!("{}={}", k, v))
+                    .collect::<Vec<_>>()
+                    .join(",");
                 seen.insert(key)
             });
         }

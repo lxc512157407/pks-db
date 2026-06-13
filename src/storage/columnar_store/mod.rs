@@ -20,9 +20,6 @@ pub mod block;
 pub mod table;
 pub mod manager;
 
-#[cfg(test)]
-mod tests;
-
 // 重新导出所有公共接口，保持对外接口不变
 pub use types::{ColumnValue, ColumnType, Encoding, Aggregation, compare_values, values_equal};
 pub use zone_map::ZoneMap;

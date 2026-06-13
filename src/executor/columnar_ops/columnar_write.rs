@@ -133,14 +133,14 @@ impl DsqpExecutor {
 
     /// JSON 转 ColumnValue
     pub(crate) fn json_to_column_value(v: &serde_json::Value) -> ColumnValue {
-        if v.is_i64() {
-            ColumnValue::Int64(v.as_i64().unwrap())
-        } else if v.is_f64() {
-            ColumnValue::Float64(v.as_f64().unwrap())
-        } else if v.is_boolean() {
-            ColumnValue::Bool(v.as_bool().unwrap())
-        } else if v.is_string() {
-            ColumnValue::String(v.as_str().unwrap().to_string())
+        if let Some(n) = v.as_i64() {
+            ColumnValue::Int64(n)
+        } else if let Some(f) = v.as_f64() {
+            ColumnValue::Float64(f)
+        } else if let Some(b) = v.as_bool() {
+            ColumnValue::Bool(b)
+        } else if let Some(s) = v.as_str() {
+            ColumnValue::String(s.to_string())
         } else if v.is_null() {
             ColumnValue::Null
         } else {

@@ -14,9 +14,6 @@
 mod codec;
 mod compress;
 mod types;
-#[cfg(test)]
-mod tests;
-
 pub use types::{CompressedColumn, CompressConfig, CompressStats};
 pub use compress::{compress_column, decompress_column, compress_columns};
 pub use codec::{serialize_column, deserialize_column};

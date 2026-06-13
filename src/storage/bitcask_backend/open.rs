@@ -3,6 +3,7 @@ use crate::entity;
 use crate::error::{PksError, PksResult};
 use crate::storage::bitcask::engine::PksEngine;
 use crate::storage::field_index::FieldIndex;
+use crate::storage::gc_worker::GcWorker;
 use crate::storage::pks_backend::Row;
 use crate::storage::binary_codec::ZoneMap;
 use parking_lot::RwLock as PLRwLock;
@@ -10,37 +11,61 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
+/// 已封存 Region 达到此数量时触发 GC 压缩
+const GC_SEALED_THRESHOLD: usize = 4;
+
 /// BitcaskBackend 存储后端
 #[allow(dead_code)]
 pub struct BitcaskBackend {
-    pub(crate) engine: PksEngine,
+    pub(crate) engine: Arc<PksEngine>,
     pub(crate) transactions: RwLock<HashMap<String, crate::storage::pks_backend::Transaction>>,
     #[allow(dead_code)]
     pub(crate) indexes: RwLock<HashMap<String, FieldIndex>>,
     pub(crate) record_cache: PLRwLock<HashMap<String, HashMap<i64, Arc<Row>>>>,
     pub(crate) block_indexes: RwLock<HashMap<String, ZoneMap>>,
+    _gc_worker: Option<GcWorker>,
 }
 
 impl BitcaskBackend {
     pub fn open_memory() -> PksResult<Self> {
-        let engine = PksEngine::open_memory().map_err(|e| PksError::StorageError(e.to_string()))?;
+        let engine = Arc::new(
+            PksEngine::open_memory().map_err(|e| PksError::StorageError(e.to_string()))?,
+        );
         Ok(Self {
             engine,
             transactions: RwLock::new(HashMap::new()),
             indexes: RwLock::new(HashMap::new()),
             record_cache: PLRwLock::new(HashMap::new()),
             block_indexes: RwLock::new(HashMap::new()),
+            _gc_worker: None,
         })
     }
 
     pub fn open_path(path: &Path) -> PksResult<Self> {
-        let engine = PksEngine::open(path).map_err(|e| PksError::StorageError(e.to_string()))?;
+        let engine = Arc::new(
+            PksEngine::open(path).map_err(|e| PksError::StorageError(e.to_string()))?,
+        );
+
+        // 启动后台 GC — 复用 GcWorker 的循环/休眠/shutdown 逻辑
+        let engine_for_check = Arc::clone(&engine);
+        let check_fn = Arc::new(move || {
+            engine_for_check.sealed_region_count() >= GC_SEALED_THRESHOLD
+        });
+        let engine_for_compact = Arc::clone(&engine);
+        let compact_fn = Arc::new(move || {
+            if let Err(e) = engine_for_compact.compact() {
+                tracing::warn!("后台 GC 压缩失败: {:?}", e);
+            }
+        });
+        let gc_worker = GcWorker::start_with_callbacks(check_fn, compact_fn);
+
         Ok(Self {
             engine,
             transactions: RwLock::new(HashMap::new()),
             indexes: RwLock::new(HashMap::new()),
             record_cache: PLRwLock::new(HashMap::new()),
             block_indexes: RwLock::new(HashMap::new()),
+            _gc_worker: gc_worker,
         })
     }
 

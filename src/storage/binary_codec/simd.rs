@@ -2,11 +2,20 @@
 //!
 //! 使用 AVX2 指令集加速 i64/f64 的批量解码。
 //! 在不支持 AVX2 的平台上，回退到标量实现（由 batch_decode 模块提供）。
+//!
+//! # unsafe 使用说明
+//! 本模块中的 `unsafe fn` 由 `#[target_feature(enable = "avx2")]` 属性引起，
+//! Rust 编译器要求此类函数必须标记为 `unsafe`。所有函数均由
+//! `batch_decode` 模块中的 safe wrapper 通过 `is_x86_feature_detected!("avx2")`
+//! 运行时检测后调用，确保安全性。
 
 /// 使用 AVX2 指令批量解码 i64
 ///
 /// 将 XOR 编码的字节序列批量转换为 i64 值，
 /// 每次处理 4 个元素（256 位寄存器宽度）。
+///
+/// # 安全性
+/// 调用方必须确保 CPU 支持 AVX2 指令集（通过 `is_x86_feature_detected!` 检测）。
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 pub(crate) unsafe fn decode_batch_i64_simd(bytes: &[u8], results: &mut Vec<i64>) {
@@ -39,6 +48,9 @@ pub(crate) unsafe fn decode_batch_i64_simd(bytes: &[u8], results: &mut Vec<i64>)
 ///
 /// 将符号翻转编码的字节序列批量转换为 f64 值，
 /// 利用 XOR 操作恢复 IEEE 754 浮点数的正确位模式。
+///
+/// # 安全性
+/// 调用方必须确保 CPU 支持 AVX2 指令集（通过 `is_x86_feature_detected!` 检测）。
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 pub(crate) unsafe fn decode_batch_f64_simd(bytes: &[u8], results: &mut Vec<f64>) {

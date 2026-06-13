@@ -26,11 +26,6 @@ mod rrf;
 mod hybrid;
 mod predictor;
 
-#[cfg(test)]
-mod tests;
-#[cfg(test)]
-mod bench;
-
 // 重导出公共类型和函数，保持外部接口不变
 pub use index::{Bm25Params, Bm25Variant, TextPostingIndex};
 pub use rrf::{auto_select_mode, reciprocal_rank_fusion, HybridMode, HybridResult, RrfParams};

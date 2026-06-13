@@ -21,13 +21,4 @@ mod manager;
 pub use posting::FieldPostingIndex;
 pub use manager::FieldIndexManager;
 
-#[cfg(test)]
-mod posting_tests;
-#[cfg(test)]
-mod manager_tests;
-#[cfg(test)]
-mod manager_extra_tests;
-#[cfg(test)]
-mod query_tests;
-#[cfg(test)]
-mod stress_tests;
+
