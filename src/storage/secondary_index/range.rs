@@ -1,0 +1,146 @@
+/// 范围索引
+///
+/// BTreeMap 实现的范围查询索引，O(log n + k) 查找速度。
+/// 适用于 `{"age": {"$gte": 18, "$lte": 65}}` 这类范围查询。
+
+use super::types::RecordPtr;
+use std::collections::{BTreeMap, HashMap};
+
+/// 可排序的 f64 包装（NaN 视为最小值）
+#[derive(Debug, Clone, Copy)]
+pub struct OrderedFloat(pub f64);
+
+impl PartialEq for OrderedFloat {
+    fn eq(&self, other: &Self) -> bool {
+        match (self.0.is_nan(), other.0.is_nan()) {
+            (true, true) => true,
+            (true, false) => false,
+            (false, true) => false,
+            _ => self.0 == other.0,
+        }
+    }
+}
+
+impl Eq for OrderedFloat {}
+
+impl PartialOrd for OrderedFloat {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for OrderedFloat {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        match (self.0.is_nan(), other.0.is_nan()) {
+            (true, true) => std::cmp::Ordering::Equal,
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            _ => self.0.partial_cmp(&other.0).unwrap_or(std::cmp::Ordering::Equal),
+        }
+    }
+}
+
+/// 范围索引: field_name → BTreeMap<sortable_value, [record_ptr, ...]>
+#[derive(Debug, Clone)]
+pub struct RangeIndex {
+    /// field_name → BTreeMap<sort_key, record_ptrs>
+    index: HashMap<String, BTreeMap<OrderedFloat, Vec<RecordPtr>>>,
+}
+
+impl RangeIndex {
+    pub fn new() -> Self {
+        Self { index: HashMap::new() }
+    }
+
+    /// 插入一条索引记录（数值字段）
+    pub fn insert(&mut self, field: &str, sort_key: f64, record_ptr: RecordPtr) {
+        self.index
+            .entry(field.to_string())
+            .or_default()
+            .entry(OrderedFloat(sort_key))
+            .or_default()
+            .push(record_ptr);
+    }
+
+    /// 范围查询: field ∈ [low, high]
+    pub fn lookup_range(&self, field: &str, low: f64, high: f64) -> Vec<RecordPtr> {
+        let Some(btree) = self.index.get(field) else { return vec![]; };
+        let mut result = Vec::new();
+        for (_key, ptrs) in btree.range(OrderedFloat(low)..=OrderedFloat(high)) {
+            result.extend_from_slice(ptrs);
+        }
+        result
+    }
+
+    /// 大于查询: field > value
+    pub fn lookup_gt(&self, field: &str, value: f64) -> Vec<RecordPtr> {
+        let Some(btree) = self.index.get(field) else { return vec![]; };
+        let mut result = Vec::new();
+        for (key, ptrs) in btree.range(OrderedFloat(value)..) {
+            if key.0 > value { result.extend_from_slice(ptrs); }
+        }
+        result
+    }
+
+    /// 大于等于查询: field >= value
+    pub fn lookup_gte(&self, field: &str, value: f64) -> Vec<RecordPtr> {
+        let Some(btree) = self.index.get(field) else { return vec![]; };
+        let mut result = Vec::new();
+        for (_key, ptrs) in btree.range(OrderedFloat(value)..) {
+            result.extend_from_slice(ptrs);
+        }
+        result
+    }
+
+    /// 小于查询: field < value
+    pub fn lookup_lt(&self, field: &str, value: f64) -> Vec<RecordPtr> {
+        let Some(btree) = self.index.get(field) else { return vec![]; };
+        let mut result = Vec::new();
+        for (_key, ptrs) in btree.range(..OrderedFloat(value)) {
+            result.extend_from_slice(ptrs);
+        }
+        result
+    }
+
+    /// 小于等于查询: field <= value
+    pub fn lookup_lte(&self, field: &str, value: f64) -> Vec<RecordPtr> {
+        let Some(btree) = self.index.get(field) else { return vec![]; };
+        let mut result = Vec::new();
+        for (_key, ptrs) in btree.range(..=OrderedFloat(value)) {
+            result.extend_from_slice(ptrs);
+        }
+        result
+    }
+
+    /// 检查某字段是否有索引
+    pub fn has_field(&self, field: &str) -> bool {
+        self.index.contains_key(field)
+    }
+
+    /// 所有已索引字段名
+    pub fn fields(&self) -> Vec<&str> {
+        self.index.keys().map(|s| s.as_str()).collect()
+    }
+
+    /// 删除指定 region 的所有记录
+    pub fn remove_region(&mut self, region_id: u16) {
+        for btree in self.index.values_mut() {
+            for ptrs in btree.values_mut() {
+                ptrs.retain(|ptr| (*ptr >> 48) as u16 != region_id);
+            }
+            btree.retain(|_, ptrs| !ptrs.is_empty());
+        }
+    }
+
+    /// 条目总数
+    pub fn total_entries(&self) -> usize {
+        self.index
+            .values()
+            .map(|btree| btree.values().map(|v| v.len()).sum::<usize>())
+            .sum()
+    }
+}
+
+impl Default for RangeIndex {
+    fn default() -> Self { Self::new() }
+}

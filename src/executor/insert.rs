@@ -110,12 +110,14 @@ impl DsqpExecutor {
 
         let total = result.len() as u64;
         Ok(DsqpResponse {
+            status: "success".into(),
             data: result,
             total: Some(total),
             operation: "upsert".into(),
             table: req.table.clone(),
             error: None,
             error_code: None,
+            ..Default::default()
         })
     }
 

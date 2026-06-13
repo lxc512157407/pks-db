@@ -10,13 +10,9 @@
 /// - Gorgeous: Data Layout for Disk-based Search (SIGMOD 2026)
 /// - LSM-VEC: Large-Scale Dynamic Vector Search (SOSP 2025)
 // 核心依赖导入
-use crate::cache;
-use crate::storage::approx_query_cache;
-use crate::entity::ENTITY_GRAPH;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{
-    validate_request, ChangeEvent, ChangeEventType, DsqpBatchTransaction, DsqpOperation,
-    DsqpRequest, DsqpResponse,
+    DsqpBatchTransaction, DsqpRequest, DsqpResponse,
 };
 use crate::storage::alt_index::AltIndexManager;
 use crate::storage::bm25::TextPostingIndex;
@@ -24,14 +20,12 @@ use crate::storage::camal_tuner::CamalTuner;
 use crate::storage::columnar_store::ColumnarManager;
 use crate::storage::graph_stream::GraphStreamIndex;
 use crate::storage::kg_reasoner::KgManager;
-use crate::storage::observer::{self as obs, dispatch_event};
 use crate::storage::pks_backend::StorageBackend;
 use crate::storage::text_dedup::TextDedupIndex;
 use crate::storage::vector::VectorStore;
 use std::collections::HashMap;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, RwLock};
-use std::time::Duration;
 
 // 引入子模块（拆分的功能模块）
 mod actuate;
@@ -44,6 +38,7 @@ mod columnar_ops;
 mod compound;
 mod dedup_graph_altindex_camal;
 mod delete;
+mod dispatch;
 mod diskann_ops;
 mod graph_ops;
 mod graph_rag;
@@ -84,6 +79,11 @@ static ALT_INDEXES: once_cell::sync::Lazy<RwLock<AltIndexManager>> =
 static CAMAL_TUNERS: once_cell::sync::Lazy<RwLock<HashMap<String, CamalTuner>>> =
     once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
 
+/// 幂等缓存 (idempotency_key → (response, timestamp))
+/// §10.3.12: 同一 idempotency_key 的重复请求直接返回缓存结果
+pub(crate) static IDEMPOTENCY_CACHE: once_cell::sync::Lazy<RwLock<HashMap<String, (DsqpResponse, std::time::Instant)>>> =
+    once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
+
 static KG_GRAPHS: once_cell::sync::Lazy<RwLock<KgManager>> =
     once_cell::sync::Lazy::new(|| RwLock::new(KgManager::new()));
 
@@ -115,240 +115,9 @@ impl DsqpExecutor {
         }
     }
 
-    /// 核心执行函数 - 像交通指挥官一样分发请求
-    ///
-    /// # 参数
-    /// - `req`: DSQP 请求对象
-    ///
-    /// # 返回
-    /// - `PksResult<DsqpResponse>`: 执行结果或错误
-    pub fn execute(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        // 1. 参数校验
-        validate_request(req, self.max_limit)?;
-
-        // 预计算字段列表（用于缓存）
-        let all_fields: Vec<String> = req.fields.values().flatten().cloned().collect();
-
-        // 2. 缓存检查（仅对 Select 操作生效）
-        if req.operation == DsqpOperation::Select {
-            let fp = cache::fingerprint(
-                &req.operation.to_string(),
-                &req.table,
-                &req.filters,
-                &req.fields,
-            );
-            // 第一层：精确缓存
-            if let Some(cached) = cache::get(&fp) {
-                return Ok((*cached).clone());
-            }
-            // 第二层：近似查询缓存（AI Query Approx, SIGMOD 2026）
-            if let Some((_binary_data, _total)) = approx_query_cache::cache_get(
-                &req.table, &req.filters, &all_fields,
-            ) {
-                // 近似缓存命中 — 目前仅记录命中，未来可解码二进制结果
-                // 对于精确场景，仍执行完整查询以确保数据一致性
-            }
-        }
-
-        // 3. 实体表存在性检查（事务和列存操作除外）
-        if !matches!(
-            req.operation,
-            DsqpOperation::Begin
-                | DsqpOperation::Commit
-                | DsqpOperation::Rollback
-                | DsqpOperation::ColumnarCreate
-                | DsqpOperation::ColumnarInsert
-                | DsqpOperation::ColumnarScan
-                | DsqpOperation::ColumnarAggregate
-                | DsqpOperation::ColumnarFilter
-                | DsqpOperation::Backup
-                | DsqpOperation::Restore
-                | DsqpOperation::VectorCompact
-                | DsqpOperation::VectorRangeSearch
-                | DsqpOperation::DedupVector
-                | DsqpOperation::BatchVectorSearch
-                | DsqpOperation::VectorMerge
-                | DsqpOperation::CreateView
-                | DsqpOperation::DropView
-                | DsqpOperation::QueryView
-        ) {
-            if ENTITY_GRAPH.get(&req.table).is_none() {
-                return Err(PksError::TableNotFound(req.table.clone()));
-            }
-        }
-
-        // 4. 智能路由分发
-        #[allow(unreachable_patterns)]
-        let response = match &req.operation {
-            // 基础 CRUD
-            DsqpOperation::Select => self.execute_select(req)?,
-            DsqpOperation::Insert => self.execute_insert(req)?,
-            DsqpOperation::Update => self.execute_update(req)?,
-            DsqpOperation::Delete => self.execute_delete(req)?,
-            DsqpOperation::Upsert => self.execute_upsert(req)?,
-            DsqpOperation::Aggregate => self.execute_aggregate(req)?,
-
-            // 事务管理
-            DsqpOperation::Begin => self.execute_begin(req)?,
-            DsqpOperation::Commit => self.execute_commit(req)?,
-            DsqpOperation::Rollback => self.execute_rollback(req)?,
-            DsqpOperation::Saga => self.execute_saga(req)?,
-            DsqpOperation::Pipeline => self.execute_pipeline(req)?,
-
-            // 向量检索
-            DsqpOperation::VectorSearch => self.execute_vector_search(req)?,
-            DsqpOperation::TextSearch => self.execute_text_search(req)?,
-            DsqpOperation::HybridSearch => self.execute_hybrid_search(req)?,
-
-            // Agent Memory
-            DsqpOperation::Observe => self.execute_observe(req)?,
-            DsqpOperation::Subscribe => self.execute_subscribe(req)?,
-            DsqpOperation::Remember => self.execute_remember(req)?,
-            DsqpOperation::Recall => self.execute_recall(req)?,
-            DsqpOperation::Forget => self.execute_forget(req)?,
-
-            // 外部动作和远程调用
-            DsqpOperation::Actuate => self.execute_actuate(req)?,
-            DsqpOperation::Call => self.execute_call(req)?,
-
-            // Auto-Embed
-            DsqpOperation::AutoEmbedConfig => self.execute_auto_embed_config(req)?,
-            DsqpOperation::AutoEmbedStatus => self.execute_auto_embed_status(req)?,
-
-            // GraphRAG
-            DsqpOperation::GraphRagInsert => self.execute_graph_rag_insert(req)?,
-            DsqpOperation::GraphRagSearch => self.execute_graph_rag_search(req)?,
-            DsqpOperation::GraphRagCommunities => self.execute_graph_rag_communities(req)?,
-            DsqpOperation::GraphRagBatchSearch => self.execute_graph_rag_batch_search(req)?,
-
-            // DiskANN
-            DsqpOperation::DiskAnnSearch => self.execute_diskann_search(req)?,
-
-            // 图操作
-            DsqpOperation::GraphAddEdge => self.execute_graph_add_edge(req)?,
-            DsqpOperation::GraphQueryEdge => self.execute_graph_query_edge(req)?,
-            DsqpOperation::GraphQueryDegree => self.execute_graph_query_degree(req)?,
-            DsqpOperation::GraphTopNodes => self.execute_graph_top_nodes(req)?,
-
-            // 知识图谱
-            DsqpOperation::KgAddTriple => self.execute_kg_add_triple(req)?,
-            DsqpOperation::KgQuery => self.execute_kg_query(req)?,
-            DsqpOperation::KgPathQuery => self.execute_kg_path_query(req)?,
-            DsqpOperation::KgTransitiveClosure => self.execute_kg_transitive_closure(req)?,
-            DsqpOperation::KgForwardReason => self.execute_kg_forward_reason(req)?,
-            DsqpOperation::KgStats => self.execute_kg_stats(req)?,
-
-            // 去重
-            DsqpOperation::DedupCheck => self.execute_dedup_check(req)?,
-            DsqpOperation::DedupFind => self.execute_dedup_find(req)?,
-
-            // ALT-Index
-            DsqpOperation::AltIndexBuild => self.execute_alt_index_build(req)?,
-            DsqpOperation::AltIndexLookup => self.execute_alt_index_lookup(req)?,
-            DsqpOperation::AltIndexStats => self.execute_alt_index_stats(req)?,
-
-            // CAMAL 调优
-            DsqpOperation::CamalTune => self.execute_camal_tune(req)?,
-            DsqpOperation::CamalStatus => self.execute_camal_status(req)?,
-
-            // 列存操作
-            DsqpOperation::ColumnarCreate => self.execute_columnar_create(req)?,
-            DsqpOperation::ColumnarInsert => self.execute_columnar_insert(req)?,
-            DsqpOperation::ColumnarScan => self.execute_columnar_scan(req)?,
-            DsqpOperation::ColumnarAggregate => self.execute_columnar_aggregate(req)?,
-            DsqpOperation::ColumnarFilter => self.execute_columnar_filter(req)?,
-
-            // 备份/恢复
-            DsqpOperation::Backup => self.execute_backup(req)?,
-            DsqpOperation::Restore => self.execute_restore(req)?,
-
-            // 索引维护
-            DsqpOperation::VectorCompact => self.execute_vector_compact(req)?,
-            DsqpOperation::VectorRangeSearch => self.execute_vector_range_search(req)?,
-            DsqpOperation::DedupVector => self.execute_vector_dedup(req)?,
-
-            // v3.8 论文优化
-            DsqpOperation::BatchVectorSearch => self.execute_batch_vector_search(req)?,
-            DsqpOperation::VectorMerge => self.execute_vector_merge(req)?,
-            DsqpOperation::CreateView => self.execute_create_view(req)?,
-            DsqpOperation::DropView => self.execute_drop_view(req)?,
-            DsqpOperation::QueryView => self.execute_query_view(req)?,
-
-            // 其他未实现操作
-            op => DsqpResponse {
-                data: vec![],
-                total: None,
-                operation: op.to_string(),
-                table: req.table.clone(),
-                error: Some(format!("操作 '{}' 尚未实现", op)),
-                error_code: None,
-            },
-        };
-
-        // 5. 写操作后清除缓存
-        if matches!(
-            req.operation,
-            DsqpOperation::Insert | DsqpOperation::Update | DsqpOperation::Delete
-        ) {
-            cache::invalidate_table(&req.table);
-        }
-
-        // 6. 事件推送（Observer 模式）
-        if matches!(
-            req.operation,
-            DsqpOperation::Insert | DsqpOperation::Update | DsqpOperation::Delete
-        ) {
-            if let Some(id) = response
-                .data
-                .first()
-                .and_then(|d| d.get("_id").and_then(|v| v.as_i64()))
-            {
-                let event_type = match req.operation {
-                    DsqpOperation::Insert => ChangeEventType::Insert,
-                    DsqpOperation::Update => ChangeEventType::Update,
-                    DsqpOperation::Delete => ChangeEventType::Delete,
-                    _ => unreachable!(),
-                };
-                let event = ChangeEvent {
-                    event_type,
-                    table: req.table.clone(),
-                    id: id as i64,
-                    data: req.data_map(),
-                    timestamp: obs::current_timestamp(),
-                };
-                dispatch_event(event);
-            }
-        }
-
-        // 7. 缓存写入（仅对 Select 操作生效）
-        if req.operation == DsqpOperation::Select {
-            let fp = cache::fingerprint(
-                &req.operation.to_string(),
-                &req.table,
-                &req.filters,
-                &req.fields,
-            );
-            // 写入第一层精确缓存
-            let arc = cache::put(fp, response.clone(), Some(Duration::from_secs(60)));
-
-            // 写入第二层近似查询缓存（AI Query Approx, SIGMOD 2026）
-            approx_query_cache::cache_put(
-                &req.table,
-                &req.filters,
-                &all_fields,
-                response.data.clone(),
-                response.total.unwrap_or(0),
-            );
-
-            return Ok(Arc::try_unwrap(arc).unwrap_or_else(|a| (*a).clone()));
-        }
-
-        Ok(response)
-    }
-
-    // 注意：具体的操作实现（如 execute_select, execute_insert 等）
-    // 将在各自的子模块中通过 impl DsqpExecutor 块实现
-    // 这样保持 mod.rs 的简洁性
+    // 注意：execute() 核心路由逻辑已移至 dispatch.rs
+    // 具体的操作实现（如 execute_select, execute_insert 等）
+    // 在各自的子模块中通过 impl DsqpExecutor 块实现
 
     /// 批量执行多个请求
     pub fn execute_batch(&self, requests: &[DsqpRequest]) -> Vec<DsqpResponse> {
@@ -356,12 +125,14 @@ impl DsqpExecutor {
             .iter()
             .map(|req| {
                 self.execute(req).unwrap_or_else(|e| DsqpResponse {
+                    status: "error".into(),
                     data: vec![],
                     total: None,
                     operation: req.operation.to_string(),
                     table: req.table.clone(),
                     error: Some(e.to_string()),
                     error_code: None,
+                    ..Default::default()
                 })
             })
             .collect()

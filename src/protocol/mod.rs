@@ -1,4 +1,5 @@
 /// DSQP protocol v0.5 -- Dynamic Static Query Protocol
+pub mod audit_log;
 pub mod event;
 pub mod filter;
 pub mod operation;
@@ -14,6 +15,7 @@ pub use operation::DsqpOperation;
 pub use request::DsqpRequest;
 pub use response::{
     DsqpBatchTransaction, DsqpError, DsqpErrorCode, DsqpInteractiveTransaction, DsqpResponse,
+    DsqpSuggestion, DsqpWarning,
 };
 pub use types::{
     AggregateField, AggregateFunction, AggregateSpec, OrderBy, Pagination, SortDirection,

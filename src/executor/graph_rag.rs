@@ -55,6 +55,7 @@ impl DsqpExecutor {
         }
 
         Ok(DsqpResponse {
+            status: "success".into(),
             data: vec![HashMap::from([
                 ("status".into(), json!("ok")),
                 ("doc_id".into(), json!(doc_id)),
@@ -65,6 +66,7 @@ impl DsqpExecutor {
             table: req.table.clone(),
             error: None,
             error_code: None,
+            ..Default::default()
         })
     }
 
@@ -93,6 +95,7 @@ impl DsqpExecutor {
         let resp_value = build_graph_rag_search_response(&results);
 
         Ok(DsqpResponse {
+            status: "success".into(),
             data: vec![HashMap::from([
                 ("results".into(), resp_value),
                 ("total_found".into(), json!(result_count)),
@@ -103,6 +106,7 @@ impl DsqpExecutor {
             table: req.table.clone(),
             error: None,
             error_code: None,
+            ..Default::default()
         })
     }
 
@@ -123,6 +127,7 @@ impl DsqpExecutor {
         let resp_value = build_communities_response(&communities);
 
         Ok(DsqpResponse {
+            status: "success".into(),
             data: vec![HashMap::from([
                 ("communities".into(), resp_value),
                 ("total_communities".into(), json!(comm_count)),
@@ -132,6 +137,7 @@ impl DsqpExecutor {
             table: req.table.clone(),
             error: None,
             error_code: None,
+            ..Default::default()
         })
     }
 
@@ -171,6 +177,7 @@ impl DsqpExecutor {
         }
 
         Ok(DsqpResponse {
+            status: "success".into(),
             data: vec![HashMap::from([
                 ("batch_results".into(), json!(all_results)),
                 ("total_queries".into(), json!(queries.len())),
@@ -180,6 +187,7 @@ impl DsqpExecutor {
             table: req.table.clone(),
             error: None,
             error_code: None,
+            ..Default::default()
         })
     }
 }

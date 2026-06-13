@@ -1,0 +1,199 @@
+/// 近似查询缓存内部实现
+///
+/// 包含 CacheEntry、ApproxCache 和二进制行编码。
+
+use serde_json::Value;
+use std::collections::HashMap;
+use std::time::Instant;
+
+/// 缓存条目（二进制存储）
+pub struct CacheEntry {
+    /// 二进制结果数据
+    pub data: Vec<u8>,
+    /// 结果总数
+    pub total: u64,
+    /// 创建时间
+    pub created_at: Instant,
+    /// TTL（秒）
+    pub ttl_secs: u64,
+    /// 命中次数
+    pub hits: u64,
+    /// 查询特征向量（用于语义近似匹配）
+    pub feature_vec: Vec<f32>,
+}
+
+/// 近似查询缓存
+pub struct ApproxCache {
+    pub entries: HashMap<String, CacheEntry>,
+    /// 默认 TTL（秒）
+    pub default_ttl: u64,
+    /// 最大缓存条目数
+    pub max_entries: usize,
+    /// 语义匹配阈值（0.0~1.0）
+    pub semantic_threshold: f32,
+}
+
+/// 二进制行编码格式：
+/// [row_count: u32] [for each row: [field_count: u16] [for each field: [key_len: u8] [key_bytes] [val_len: u16] [val_bytes]]]
+pub fn encode_rows_binary(rows: &[HashMap<String, Value>]) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(4 + rows.len() * 64);
+    let count = rows.len() as u32;
+    buf.extend_from_slice(&count.to_le_bytes());
+
+    for row in rows {
+        let field_count = row.len() as u16;
+        buf.extend_from_slice(&field_count.to_le_bytes());
+
+        for (key, val) in row {
+            let key_bytes = key.as_bytes();
+            buf.push(key_bytes.len().min(255) as u8);
+            buf.extend_from_slice(&key_bytes[..key_bytes.len().min(255)]);
+
+            let val_str = val.to_string();
+            let val_bytes = val_str.as_bytes();
+            let val_len = val_bytes.len().min(65535) as u16;
+            buf.extend_from_slice(&val_len.to_le_bytes());
+            buf.extend_from_slice(&val_bytes[..val_bytes.len().min(65535)]);
+        }
+    }
+    buf
+}
+
+impl ApproxCache {
+    pub fn new(default_ttl: u64, max_entries: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            default_ttl,
+            max_entries,
+            semantic_threshold: 0.85,
+        }
+    }
+
+    /// 将 filters 映射为特征向量（用于语义近似匹配）
+    pub fn filters_to_features(filters: &HashMap<String, Value>) -> Vec<f32> {
+        let n = filters.len();
+        let field_count = (n as f32 / 20.0).min(1.0);
+
+        let hash_avg = if n > 0 {
+            // DJB2 hash 累加：用 wrapping_add 防止多个 u64 hash 相加溢出
+            // 理论依据：Kirsch-Mitzenmacher (2006) "Using Hash to Solve AMV"
+            // 多个独立 hash 的线性组合只需 wrapping 运算即可保持均匀分布
+            let sum: u64 = filters
+                .values()
+                .map(|v| {
+                    let s = v.to_string();
+                    let mut h: u64 = 5381;
+                    for byte in s.bytes() {
+                        h = h.wrapping_mul(33).wrapping_add(byte as u64);
+                    }
+                    h
+                })
+                .fold(0u64, |acc, h| acc.wrapping_add(h));
+            (sum % 10000) as f32 / 10000.0
+        } else {
+            0.0
+        };
+
+        let has_range = filters.values().any(|v| {
+            let s = v.to_string();
+            s.contains("range") || s.contains("gt") || s.contains("lt")
+        }) as u8 as f32;
+
+        let nested_count = filters.values().filter(|v| v.is_object()).count();
+        let nested_ratio = (nested_count as f32 / (n.max(1) as f32)).min(1.0);
+
+        vec![field_count, hash_avg, has_range, nested_ratio]
+    }
+
+    /// 余弦相似度
+    pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
+        if a.len() != b.len() || a.is_empty() {
+            return 0.0;
+        }
+        let dot: f32 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
+        let norm_a: f32 = a.iter().map(|x| x * x).sum::<f32>().sqrt();
+        let norm_b: f32 = b.iter().map(|x| x * x).sum::<f32>().sqrt();
+        if norm_a < 1e-10 || norm_b < 1e-10 {
+            return 0.0;
+        }
+        dot / (norm_a * norm_b)
+    }
+
+    /// 语义近似查找
+    pub fn semantic_lookup(&self, table: &str, feature_vec: &[f32]) -> Option<(Vec<u8>, u64)> {
+        let prefix = format!("{}:", table);
+        let mut best_sim = 0.0f32;
+        let mut best_entry: Option<&CacheEntry> = None;
+
+        for (key, entry) in &self.entries {
+            if !key.starts_with(&prefix) { continue; }
+            if entry.created_at.elapsed().as_secs() >= entry.ttl_secs { continue; }
+            let sim = Self::cosine_similarity(feature_vec, &entry.feature_vec);
+            if sim > best_sim {
+                best_sim = sim;
+                best_entry = Some(entry);
+            }
+        }
+
+        if best_sim >= self.semantic_threshold {
+            best_entry.map(|e| (e.data.clone(), e.total))
+        } else {
+            None
+        }
+    }
+
+    /// 获取并更新命中次数
+    pub fn get_and_touch(&mut self, key: &str) -> Option<(Vec<u8>, u64)> {
+        if let Some(entry) = self.entries.get_mut(key) {
+            if entry.created_at.elapsed().as_secs() < entry.ttl_secs {
+                entry.hits += 1;
+                let data = entry.data.clone();
+                let total = entry.total;
+                return Some((data, total));
+            }
+        }
+        if let Some(entry) = self.entries.get(key) {
+            if entry.created_at.elapsed().as_secs() >= entry.ttl_secs {
+                self.entries.remove(key);
+            }
+        }
+        None
+    }
+
+    /// 写入缓存
+    pub fn put_binary(&mut self, key: String, data: Vec<u8>, total: u64, feature_vec: Vec<f32>) {
+        if self.entries.len() >= self.max_entries {
+            if let Some(evict_key) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, e)| e.hits)
+                .map(|(k, _)| k.clone())
+            {
+                self.entries.remove(&evict_key);
+            }
+        }
+        self.entries.insert(
+            key,
+            CacheEntry {
+                data,
+                total,
+                created_at: Instant::now(),
+                ttl_secs: self.default_ttl,
+                hits: 0,
+                feature_vec,
+            },
+        );
+    }
+
+    /// 失效指定表的所有缓存
+    pub fn invalidate_table(&mut self, table: &str) {
+        let prefix = format!("{}:", table);
+        self.entries.retain(|k, _| !k.starts_with(&prefix));
+    }
+
+    /// 缓存统计
+    pub fn stats(&self) -> (usize, u64) {
+        let total_hits: u64 = self.entries.values().map(|e| e.hits).sum();
+        (self.entries.len(), total_hits)
+    }
+}

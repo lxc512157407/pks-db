@@ -73,23 +73,33 @@ fn ffi_execute_request(input: &[u8]) -> Vec<u8> {
     match guard.as_ref() {
         Some(db) => match db.execute(&req) {
             Ok(resp) => serde_json::to_vec(&resp).unwrap_or_else(|e| {
-                serialize_error_response(&req.operation.to_string(), &req.table, &format!("序列化失败: {}", e))
+                serialize_error_response(
+                    &req.operation.to_string(),
+                    &req.table,
+                    &format!("序列化失败: {}", e),
+                )
             }),
-            Err(e) => serialize_error_response(&req.operation.to_string(), &req.table, &e.to_string()),
+            Err(e) => {
+                serialize_error_response(&req.operation.to_string(), &req.table, &e.to_string())
+            }
         },
-        None => "{\"error\":\"database not initialized, call dsqp_init first\"}".as_bytes().to_vec(),
+        None => "{\"error\":\"database not initialized, call dsqp_init first\"}"
+            .as_bytes()
+            .to_vec(),
     }
 }
 
 /// 序列化错误响应（确保失败时也能返回有效 JSON）
 fn serialize_error_response(operation: &str, table: &str, error_msg: &str) -> Vec<u8> {
     serde_json::to_vec(&DsqpResponse {
+        status: "error".into(),
         data: vec![],
         total: None,
         operation: operation.into(),
         table: table.into(),
         error: Some(error_msg.into()),
         error_code: None,
+        ..Default::default()
     })
     .unwrap_or_else(|_| format!("{{\"error\":\"{}\"}}", error_msg).into_bytes())
 }

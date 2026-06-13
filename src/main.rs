@@ -25,7 +25,7 @@ fn run_mcp_mode(args: &[String]) -> bool {
     if !args.iter().any(|a| a == "--mcp") {
         return false;
     }
-    eprintln!("PKS-DB v{} — MCP Server (stdio)", pks_db::PKS_DB_VERSION);
+    eprintln!("PKS-DB v{} — MCP Server (stdio, protocol 2025-11-25)", pks_db::PKS_DB_VERSION);
     let db = PksDb::open_memory().expect("MCP: 打开数据库失败");
     let server = pks_db::mcp::McpServer::new(db);
     server.serve();

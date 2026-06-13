@@ -58,6 +58,7 @@ impl DsqpExecutor {
 
         let total = resp_data.len() as u64;
         Ok(DsqpResponse {
+            status: "success".into(),
             data: vec![HashMap::from([
                 ("results".into(), json!(resp_data)),
                 ("total_found".into(), json!(total)),
@@ -67,6 +68,7 @@ impl DsqpExecutor {
             table: req.table.clone(),
             error: None,
             error_code: None,
+            ..Default::default()
         })
     }
 }

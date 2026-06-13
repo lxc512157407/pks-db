@@ -51,6 +51,7 @@ impl DsqpExecutor {
 
         // 3. 构建响应
         Ok(DsqpResponse {
+            status: "success".into(),
             data: vec![HashMap::from([
                 ("from".into(), json!(from)),
                 ("to".into(), json!(to)),
@@ -61,6 +62,7 @@ impl DsqpExecutor {
             table: req.table.clone(),
             error: None,
             error_code: None,
+            ..Default::default()
         })
     }
 
@@ -83,12 +85,14 @@ impl DsqpExecutor {
             Some(i) => i,
             None => {
                 return Ok(DsqpResponse {
+                    status: "success".into(),
                     data: vec![],
                     total: Some(0),
                     operation: "GraphQueryEdge".into(),
                     table: req.table.clone(),
                     error: None,
                     error_code: None,
+                    ..Default::default()
                 });
             }
         };
@@ -108,12 +112,14 @@ impl DsqpExecutor {
         // 4. 构建响应
         let total = data.len() as u64;
         Ok(DsqpResponse {
+            status: "success".into(),
             data,
             total: Some(total),
             operation: "GraphQueryEdge".into(),
             table: req.table.clone(),
             error: None,
             error_code: None,
+            ..Default::default()
         })
     }
 }

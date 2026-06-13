@@ -41,6 +41,7 @@ impl DsqpExecutor {
 
         // 3. 构建响应
         Ok(DsqpResponse {
+            status: "success".into(),
             data: vec![HashMap::from([
                 ("transaction_id".into(), json!(txn_id)),
                 ("status".into(), json!("active")),
@@ -50,6 +51,7 @@ impl DsqpExecutor {
             table: req.table.clone(),
             error: None,
             error_code: None,
+            ..Default::default()
         })
     }
 
@@ -73,6 +75,7 @@ impl DsqpExecutor {
 
         // 3. 构建响应
         Ok(DsqpResponse {
+            status: "success".into(),
             data: vec![HashMap::from([
                 ("transaction_id".into(), json!(txn_id)),
                 ("status".into(), json!("committed")),
@@ -82,6 +85,7 @@ impl DsqpExecutor {
             table: req.table.clone(),
             error: None,
             error_code: None,
+            ..Default::default()
         })
     }
 
@@ -105,6 +109,7 @@ impl DsqpExecutor {
 
         // 3. 构建响应
         Ok(DsqpResponse {
+            status: "success".into(),
             data: vec![HashMap::from([
                 ("transaction_id".into(), json!(txn_id)),
                 ("status".into(), json!("rolled_back")),
@@ -114,6 +119,7 @@ impl DsqpExecutor {
             table: req.table.clone(),
             error: None,
             error_code: None,
+            ..Default::default()
         })
     }
 }

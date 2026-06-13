@@ -52,12 +52,19 @@ pub(crate) fn skip_bincode_value(bytes: &[u8]) -> Option<usize> {
             consumed += len_size;
             for _ in 0..len {
                 let (key_len, key_len_size) = read_bincode_u64(&bytes[consumed..])?;
-                consumed += key_len_size + key_len as usize;
+                consumed += key_len_size;
+                if consumed + key_len as usize > bytes.len() {
+                    return None;
+                }
+                consumed += key_len as usize;
                 let val_size = skip_bincode_value(&bytes[consumed..])?;
                 consumed += val_size;
             }
         }
         _ => return None,
+    }
+    if consumed > bytes.len() {
+        return None;
     }
     Some(consumed)
 }

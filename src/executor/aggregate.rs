@@ -31,12 +31,14 @@ impl DsqpExecutor {
                 let mut result_row = HashMap::new();
                 result_row.insert(alias, json!(count));
                 return Ok(DsqpResponse {
+                    status: "success".into(),
                     data: vec![result_row],
                     total: Some(1),
                     operation: "aggregate".into(),
                     table: req.table.clone(),
                     error: None,
                     error_code: None,
+                    ..Default::default()
                 });
             }
         }
@@ -135,12 +137,34 @@ impl DsqpExecutor {
                 result_row.insert(alias, agg_value);
             }
 
-            // HAVING 过滤：对聚合结果进行等值匹配
+            // HAVING 过滤：支持等值匹配和比较运算符
             if !agg_spec.having.is_empty() {
-                let matches = agg_spec
-                    .having
-                    .iter()
-                    .all(|(k, v)| result_row.get(k).map_or(false, |rv| rv == v));
+                let matches = agg_spec.having.iter().all(|(k, v)| {
+                    let rv = match result_row.get(k) {
+                        Some(rv) => rv,
+                        None => return false,
+                    };
+                    // 如果 value 是对象，按比较运算符求值
+                    if let Some(obj) = v.as_object() {
+                        for (op, threshold) in obj {
+                            let rv_num = rv.as_f64();
+                            let th_num = threshold.as_f64();
+                            match (op.as_str(), rv_num, th_num) {
+                                (">=", Some(r), Some(t)) if r < t => return false,
+                                (">", Some(r), Some(t)) if r <= t => return false,
+                                ("<=", Some(r), Some(t)) if r > t => return false,
+                                ("<", Some(r), Some(t)) if r >= t => return false,
+                                ("!=", Some(r), Some(t)) if (r - t).abs() < f64::EPSILON => return false,
+                                ("=", Some(r), Some(t)) if (r - t).abs() >= f64::EPSILON => return false,
+                                _ => {}
+                            }
+                        }
+                        true
+                    } else {
+                        // 简单值：等值匹配
+                        rv == v
+                    }
+                });
                 if !matches {
                     continue;
                 }
@@ -151,12 +175,14 @@ impl DsqpExecutor {
 
         let total = result_data.len() as u64;
         Ok(DsqpResponse {
+            status: "success".into(),
             data: result_data,
             total: Some(total),
             operation: "aggregate".into(),
             table: req.table.clone(),
             error: None,
             error_code: None,
+            ..Default::default()
         })
     }
 
@@ -228,8 +254,31 @@ impl DsqpExecutor {
             }
 
             if !agg_spec.having.is_empty() {
-                let matches = agg_spec.having.iter()
-                    .all(|(k, v)| result_row.get(k).map_or(false, |rv| rv == v));
+                let matches = agg_spec.having.iter().all(|(k, v)| {
+                    let rv = match result_row.get(k) {
+                        Some(rv) => rv,
+                        None => return false,
+                    };
+                    // 如果 value 是对象，按比较运算符求值（与单表一致）
+                    if let Some(obj) = v.as_object() {
+                        for (op, threshold) in obj {
+                            let rv_num = rv.as_f64();
+                            let th_num = threshold.as_f64();
+                            match (op.as_str(), rv_num, th_num) {
+                                ("$gt" | ">", Some(r), Some(t)) if r > t => {}
+                                ("$gte" | ">=", Some(r), Some(t)) if r >= t => {}
+                                ("$lt" | "<", Some(r), Some(t)) if r < t => {}
+                                ("$lte" | "<=", Some(r), Some(t)) if r <= t => {}
+                                ("$ne" | "!=", Some(r), Some(t)) if r != t => {}
+                                ("$eq" | "=", Some(r), Some(t)) if r == t => {}
+                                _ => return false,
+                            }
+                        }
+                        true
+                    } else {
+                        rv == v
+                    }
+                });
                 if !matches { continue; }
             }
             result_data.push(result_row);

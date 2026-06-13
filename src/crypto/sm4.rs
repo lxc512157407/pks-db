@@ -8,6 +8,7 @@
 ///
 /// 支持模式：ECB、CBC、GCM
 use super::rng;
+use crate::error::PksResult;
 
 /// SM4 S盒（GB/T 32907-2016 表 1，来自 Linux kernel crypto/sm4.c）
 const SBOX: [u8; 256] = [
@@ -218,9 +219,9 @@ impl Sm4Cipher {
     }
 
     /// 生成随机 nonce 并加密（兼容现有 Sm4Cipher 接口）
-    pub fn encrypt_with_random_nonce(&self, plaintext: &[u8]) -> Vec<u8> {
+    pub fn encrypt_with_random_nonce(&self, plaintext: &[u8]) -> PksResult<Vec<u8>> {
         let mut nonce = [0u8; 12];
-        rng::fill_random(&mut nonce);
+        rng::fill_random(&mut nonce)?;
 
         let mut iv = [0u8; 16];
         iv[..12].copy_from_slice(&nonce);
@@ -233,7 +234,7 @@ impl Sm4Cipher {
         let mut result = Vec::with_capacity(12 + ciphertext.len());
         result.extend_from_slice(&nonce);
         result.extend_from_slice(&ciphertext);
-        result
+        Ok(result)
     }
 
     /// GPU 批量加密（stub，回退到 CPU）

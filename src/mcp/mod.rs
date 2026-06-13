@@ -1,14 +1,26 @@
 /// MCP (Model Context Protocol) Server — 轻量自研实现
 ///
 /// 基于 JSON-RPC 2.0，暴露 PKS-DB 全部 DSQP 能力给 AI Agent。
+/// 协议版本：2025-11-25
+///
 /// 支持两种传输层：
 ///   - stdio（默认）：stdin/stdout 逐行 JSON，适合 CLI / Agent 子进程
-///   - HTTP（--mcp-http）：Hyper 1.x HTTP POST，适合远程调用
+///   - Streamable HTTP（--mcp-http）：Hyper 1.x，支持 SSE 流式响应
 ///
-/// 零额外依赖，只用 serde_json + tokio（已在项目中）。
+/// 2025-11-25 变更：
+///   - 协议版本从 2024-11-05 升级到 2025-11-25
+///   - 支持 Streamable HTTP 传输（SSE 响应 + Session 管理）
+///   - 结构化 tool output（isError 字段）
+///   - tool annotations（readOnlyHint/destructiveHint 等）
+///
+/// 零额外依赖，只用 serde_json + tokio + hyper（已在项目中）。
 pub mod server;
 
 #[cfg(feature = "http-server")]
 pub mod http;
+#[cfg(feature = "http-server")]
+pub mod http_session;
+#[cfg(feature = "http-server")]
+pub mod http_sse;
 
 pub use server::McpServer;

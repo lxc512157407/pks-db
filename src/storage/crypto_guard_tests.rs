@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn test_sm3_hash() {
-    let guard = CryptoGuard::new();
+    let guard = CryptoGuard::new().unwrap();
     let data = b"Hello, PKS-DB!";
     let hash = guard.hash_data(data);
     assert_eq!(hash.len(), SM3_HASH_SIZE);
@@ -14,9 +14,9 @@ fn test_sm3_hash() {
 
 #[test]
 fn test_sm2_sign_verify() {
-    let guard = CryptoGuard::new();
+    let guard = CryptoGuard::new().unwrap();
     let data = b"Important data to sign";
-    let sig = guard.sign(data);
+    let sig = guard.sign(data).unwrap();
     assert!(guard.verify(data, &sig));
     // 篡改数据后验签失败
     assert!(!guard.verify(b"Tampered data", &sig));
@@ -24,18 +24,18 @@ fn test_sm2_sign_verify() {
 
 #[test]
 fn test_sm9_user_key() {
-    let guard = CryptoGuard::new();
+    let guard = CryptoGuard::new().unwrap();
     let user_id = b"user@example.com";
-    let _user_key = guard.generate_user_key(user_id);
+    let _user_key = guard.generate_user_key(user_id).unwrap();
     // 生成用户密钥成功（不崩溃即可）
 }
 
 #[test]
 fn test_integrity_record() {
-    let guard = CryptoGuard::new();
+    let guard = CryptoGuard::new().unwrap();
     let data = b"Test data for integrity";
     let hash = guard.hash_data(data);
-    let sig = guard.sign(data);
+    let sig = guard.sign(data).unwrap();
 
     // 带签名的记录
     let record = IntegrityRecord::new(hash, Some(sig.to_bytes()));
@@ -54,7 +54,7 @@ fn test_integrity_record() {
 
 #[test]
 fn test_batch_hash() {
-    let guard = CryptoGuard::new();
+    let guard = CryptoGuard::new().unwrap();
     let data: Vec<&[u8]> = vec![b"row1", b"row2", b"row3"];
     let hashes = guard.batch_hash(&data);
     assert_eq!(hashes.len(), 3);
@@ -65,9 +65,9 @@ fn test_batch_hash() {
 
 #[test]
 fn test_batch_sign() {
-    let guard = CryptoGuard::new();
+    let guard = CryptoGuard::new().unwrap();
     let messages: Vec<&[u8]> = vec![b"msg1", b"msg2", b"msg3"];
-    let sigs = guard.batch_sign(&messages);
+    let sigs = guard.batch_sign(&messages).unwrap();
     assert_eq!(sigs.len(), 3);
     // 每个签名都能通过验签
     for (i, sig) in sigs.iter().enumerate() {
@@ -79,9 +79,9 @@ fn test_batch_sign() {
 
 #[test]
 fn test_batch_wrap_key() {
-    let guard = CryptoGuard::new();
+    let guard = CryptoGuard::new().unwrap();
     let user_ids: Vec<&[u8]> = vec![b"alice@example.com", b"bob@example.com", b"charlie@example.com"];
-    let results = guard.batch_wrap_key(&user_ids, 32);
+    let results = guard.batch_wrap_key(&user_ids, 32).unwrap();
     assert_eq!(results.len(), 3);
     for (i, (key, enc)) in results.iter().enumerate() {
         assert_eq!(key.len(), 32, "key {} length mismatch", i);

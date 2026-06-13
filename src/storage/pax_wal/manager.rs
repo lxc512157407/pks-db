@@ -1,0 +1,119 @@
+/// PAX WAL 管理器
+///
+/// 管理 WAL 写入、回放、订阅和检查点功能。
+
+use super::types::{PaxWalEntry, PaxWalOp, ChangeNotification, ChangeSubscriber};
+use crate::storage::wal::{GroupCommitWal, WalConfig, WalEntry, WalOpType, WalReader};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::thread;
+
+/// PAX WAL 管理器
+#[allow(dead_code)]
+pub struct PaxWalManager {
+    wal: Option<GroupCommitWal>,
+    data_dir: PathBuf,
+    subscribers: Vec<Arc<dyn ChangeSubscriber>>,
+    checkpoint_running: AtomicBool,
+    last_checkpoint_lsn: AtomicU64,
+    checkpoint_handle: Option<thread::JoinHandle<()>>,
+    shutdown: Arc<AtomicBool>,
+}
+
+impl PaxWalManager {
+    /// 创建内存模式（无 WAL）
+    pub fn new_in_memory() -> Self {
+        PaxWalManager { wal: None, data_dir: PathBuf::new(), subscribers: Vec::new(), checkpoint_running: AtomicBool::new(false), last_checkpoint_lsn: AtomicU64::new(0), checkpoint_handle: None, shutdown: Arc::new(AtomicBool::new(false)) }
+    }
+
+    /// 创建带 WAL 的管理器
+    pub fn new_with_wal(data_dir: impl AsRef<Path>) -> io::Result<Self> {
+        let dir = data_dir.as_ref().to_path_buf();
+        std::fs::create_dir_all(&dir)?;
+        let wal = GroupCommitWal::new(WalConfig::new(&dir.join("pax.wal")))?;
+        Ok(PaxWalManager { wal: Some(wal), data_dir: dir, subscribers: Vec::new(), checkpoint_running: AtomicBool::new(false), last_checkpoint_lsn: AtomicU64::new(0), checkpoint_handle: None, shutdown: Arc::new(AtomicBool::new(false)) })
+    }
+
+    /// 是否启用 WAL
+    pub fn is_enabled(&self) -> bool { self.wal.is_some() }
+
+    /// 追加 WAL 条目
+    pub fn wal_append(&self, table: &str, key: i64, op: PaxWalOp) -> io::Result<u64> {
+        if let Some(ref wal) = self.wal {
+            let entry = PaxWalEntry { table: table.to_string(), key, op };
+            let data = entry.encode();
+            let wal_op = match &entry.op { PaxWalOp::Insert(_) => WalOpType::Insert, PaxWalOp::Update(_) => WalOpType::Update, PaxWalOp::Delete => WalOpType::Delete };
+            let lsn = wal.write_async(WalEntry { lsn: 0, op_type: wal_op, table: table.to_string(), key, data, checksum: 0 })?;
+            if !self.subscribers.is_empty() {
+                let n = ChangeNotification { table: table.to_string(), key, op: entry.op, lsn };
+                for s in &self.subscribers { s.on_change(&n); }
+            }
+            return Ok(lsn);
+        }
+        Ok(0)
+    }
+
+    /// 批量追加 WAL 条目
+    pub fn wal_append_batch(&self, entries: Vec<(String, i64, PaxWalOp)>) -> io::Result<u64> {
+        if let Some(ref wal) = self.wal {
+            let mut last_lsn = 0u64;
+            for (table, key, op) in entries {
+                let entry = PaxWalEntry { table, key, op };
+                let data = entry.encode();
+                let wal_op = match &entry.op { PaxWalOp::Insert(_) => WalOpType::Insert, PaxWalOp::Update(_) => WalOpType::Update, PaxWalOp::Delete => WalOpType::Delete };
+                last_lsn = wal.write_async(WalEntry { lsn: 0, op_type: wal_op, table: entry.table.clone(), key: entry.key, data, checksum: 0 })?;
+                if !self.subscribers.is_empty() {
+                    let n = ChangeNotification { table: entry.table, key: entry.key, op: entry.op, lsn: last_lsn };
+                    for s in &self.subscribers { s.on_change(&n); }
+                }
+            }
+            return Ok(last_lsn);
+        }
+        Ok(0)
+    }
+
+    /// 回放 WAL
+    pub fn wal_replay<F>(&self, mut apply_fn: F) -> io::Result<usize>
+    where F: FnMut(&str, i64, &PaxWalOp) {
+        let wal_path = self.data_dir.join("pax.wal");
+        if !wal_path.exists() { return Ok(0); }
+        let reader = WalReader::open(&wal_path)?;
+        let mut count = 0;
+        for entry in reader {
+            let entry = match entry { Ok(e) => e, Err(_) => continue };
+            let pax_entry = match PaxWalEntry::decode(&entry.data) { Ok(e) => e, Err(_) => continue };
+            apply_fn(&pax_entry.table, pax_entry.key, &pax_entry.op);
+            count += 1;
+        }
+        Ok(count)
+    }
+
+    /// 订阅变更
+    pub fn subscribe(&mut self, subscriber: Arc<dyn ChangeSubscriber>) { self.subscribers.push(subscriber); }
+
+    /// 获取当前 LSN
+    pub fn current_lsn(&self) -> u64 { self.wal.as_ref().map_or(0, |w| w.current_lsn()) }
+
+    /// 执行检查点
+    pub fn checkpoint(&self) -> io::Result<()> {
+        if let Some(ref wal) = self.wal {
+            let lsn = wal.write(WalEntry { lsn: 0, op_type: WalOpType::Checkpoint, table: String::new(), key: 0, data: Vec::new(), checksum: 0 })?;
+            self.last_checkpoint_lsn.store(lsn, Ordering::Relaxed);
+            let wal_path = self.data_dir.join("pax.wal");
+            if wal_path.exists() { let _ = std::fs::rename(&wal_path, self.data_dir.join("pax.wal.old")); }
+        }
+        Ok(())
+    }
+
+    /// 获取数据目录
+    pub fn data_dir(&self) -> &Path { &self.data_dir }
+}
+
+impl Drop for PaxWalManager {
+    fn drop(&mut self) {
+        self.shutdown.store(true, Ordering::Relaxed);
+        if let Some(h) = self.checkpoint_handle.take() { let _ = h.join(); }
+    }
+}

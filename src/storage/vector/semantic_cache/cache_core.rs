@@ -1,0 +1,241 @@
+//! 语义缓存核心
+//!
+//! 语义缓存条目定义、缓存操作（查找、插入、驱逐）。
+
+use std::collections::HashMap;
+use std::time::Instant;
+
+use super::super::distance::{distance, DistanceMetric};
+
+/// 语义缓存条目
+#[derive(Debug, Clone)]
+pub(crate) struct SemanticCacheEntry {
+    /// 缓存的查询向量
+    pub query_vector: Vec<f32>,
+    /// 缓存的检索结果 (id, score)
+    pub results: Vec<(u64, f32)>,
+    /// 创建时间
+    pub created_at: Instant,
+    /// 命中次数
+    pub hits: u64,
+    /// 相似度阈值（vCache 动态调整）
+    pub similarity_threshold: f32,
+    /// vCache 质量反馈记录
+    pub vcache_accepts: u32,
+    pub vcache_rejects: u32,
+}
+
+/// 语义缓存统计
+#[derive(Debug, Clone)]
+pub struct SemanticCacheStats {
+    pub total_entries: usize,
+    pub total_hits: u64,
+    pub ef_search: usize,
+    pub nprobe: usize,
+    pub epsilon: f32,
+    pub avg_reward: f32,
+}
+
+/// RL 检索参数状态
+#[derive(Debug, Clone)]
+pub(crate) struct RetrievalState {
+    pub(crate) ef_search: usize,
+    pub(crate) nprobe: usize,
+    pub(crate) reward_history: Vec<f32>,
+    pub(crate) epsilon: f32,
+}
+
+/// RL 动作
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum RetrievalAction {
+    Increase,
+    Decrease,
+    Hold,
+}
+
+/// 语义缓存配置
+#[derive(Debug, Clone)]
+pub struct SemanticCacheConfig {
+    /// 缓存命中相似度阈值（余弦距离）
+    pub similarity_threshold: f32,
+    /// 最大缓存条目数
+    pub max_entries: usize,
+    /// 默认 TTL（秒）
+    pub default_ttl_secs: u64,
+    /// RL 学习率
+    pub learning_rate: f32,
+    /// RL 探索率初始值
+    pub initial_epsilon: f32,
+    /// RL 探索率衰减
+    pub epsilon_decay: f32,
+    /// RL 最小探索率
+    pub min_epsilon: f32,
+    /// 滑动窗口大小
+    pub reward_window: usize,
+    /// 距离度量
+    pub metric: DistanceMetric,
+}
+
+impl Default for SemanticCacheConfig {
+    fn default() -> Self {
+        Self {
+            similarity_threshold: 0.02,
+            max_entries: 1000,
+            default_ttl_secs: 300,
+            learning_rate: 0.1,
+            initial_epsilon: 0.3,
+            epsilon_decay: 0.995,
+            min_epsilon: 0.05,
+            reward_window: 100,
+            metric: DistanceMetric::Cosine,
+        }
+    }
+}
+
+/// 语义缓存 + RL 检索优化器
+pub struct SemanticCacheOptimizer {
+    pub(crate) config: SemanticCacheConfig,
+    pub(crate) cache: HashMap<u64, SemanticCacheEntry>,
+    pub(crate) rl_state: RetrievalState,
+    pub(crate) hash_seed: u64,
+}
+
+impl SemanticCacheOptimizer {
+    /// 创建新的语义缓存优化器
+    pub fn new(config: SemanticCacheConfig) -> Self {
+        let ef = 100;
+        let nprobe = 8;
+        Self {
+            config,
+            cache: HashMap::new(),
+            rl_state: RetrievalState {
+                ef_search: ef,
+                nprobe,
+                reward_history: Vec::new(),
+                epsilon: 0.3,
+            },
+            hash_seed: 42,
+        }
+    }
+
+    /// 简易向量哈希（用于分组缓存桶）
+    pub(crate) fn hash_vector(&self, v: &[f32]) -> u64 {
+        let mut h = self.hash_seed;
+        for &x in v.iter().step_by(4) {
+            h = h.wrapping_mul(31).wrapping_add(x.to_bits() as u64);
+        }
+        h
+    }
+
+    /// 查找语义缓存
+    pub fn lookup(&mut self, query: &[f32]) -> Option<Vec<(u64, f32)>> {
+        let bucket = self.hash_vector(query);
+        let entry = self.cache.get_mut(&bucket)?;
+        let dist = distance(query, &entry.query_vector, self.config.metric);
+        if dist <= entry.similarity_threshold {
+            entry.hits += 1;
+            entry.similarity_threshold = (entry.similarity_threshold * 1.001).min(0.1);
+            Some(entry.results.clone())
+        } else {
+            None
+        }
+    }
+
+    /// 插入语义缓存
+    pub fn insert(&mut self, query: &[f32], results: Vec<(u64, f32)>) {
+        let bucket = self.hash_vector(query);
+        if self.cache.len() >= self.config.max_entries {
+            self.evict();
+        }
+        self.cache.insert(bucket, SemanticCacheEntry {
+            query_vector: query.to_vec(),
+            results,
+            created_at: Instant::now(),
+            hits: 0,
+            similarity_threshold: self.config.similarity_threshold,
+            vcache_accepts: 0,
+            vcache_rejects: 0,
+        });
+    }
+
+    /// LRU 驱逐
+    fn evict(&mut self) {
+        if self.cache.is_empty() { return; }
+        let mut worst_key = 0u64;
+        let mut worst_score = f32::MAX;
+        for (&key, entry) in &self.cache {
+            let score = entry.hits as f32 / entry.created_at.elapsed().as_secs_f32().max(0.001);
+            if score < worst_score {
+                worst_score = score;
+                worst_key = key;
+            }
+        }
+        self.cache.remove(&worst_key);
+    }
+
+    /// 获取 RL 优化后的检索参数
+    pub fn get_retrieval_params(&self) -> (usize, usize) {
+        (self.rl_state.ef_search, self.rl_state.nprobe)
+    }
+
+    /// 根据检索效果反馈更新 RL 状态
+    pub fn update_retrieval_reward(&mut self, reward: f32) {
+        self.rl_state.reward_history.push(reward);
+
+        if self.rl_state.reward_history.len() > self.config.reward_window {
+            self.rl_state.reward_history.remove(0);
+        }
+
+        let action = if super::rl_rag::rand_epsilon(self.rl_state.epsilon) {
+            match (self.rl_state.reward_history.len() % 3) {
+                0 => RetrievalAction::Increase,
+                1 => RetrievalAction::Decrease,
+                _ => RetrievalAction::Hold,
+            }
+        } else {
+            let recent = &self.rl_state.reward_history[self.rl_state.reward_history.len().saturating_sub(10)..];
+            let avg = recent.iter().sum::<f32>() / recent.len() as f32;
+            if avg < 0.7 {
+                RetrievalAction::Increase
+            } else if avg > 0.9 {
+                RetrievalAction::Decrease
+            } else {
+                RetrievalAction::Hold
+            }
+        };
+
+        let lr = self.config.learning_rate;
+        match action {
+            RetrievalAction::Increase => {
+                self.rl_state.ef_search = ((self.rl_state.ef_search as f32 * (1.0 + lr)) as usize).min(500);
+                self.rl_state.nprobe = ((self.rl_state.nprobe as f32 * (1.0 + lr)) as usize).min(64);
+            }
+            RetrievalAction::Decrease => {
+                self.rl_state.ef_search = ((self.rl_state.ef_search as f32 * (1.0 - lr * 0.5)) as usize).max(10);
+                self.rl_state.nprobe = ((self.rl_state.nprobe as f32 * (1.0 - lr * 0.5)) as usize).max(1);
+            }
+            RetrievalAction::Hold => {}
+        }
+
+        self.rl_state.epsilon = (self.rl_state.epsilon * self.config.epsilon_decay)
+            .max(self.config.min_epsilon);
+    }
+
+    /// 缓存统计
+    pub fn stats(&self) -> SemanticCacheStats {
+        let total_hits: u64 = self.cache.values().map(|e| e.hits).sum();
+        let total_entries = self.cache.len();
+        SemanticCacheStats {
+            total_entries,
+            total_hits,
+            ef_search: self.rl_state.ef_search,
+            nprobe: self.rl_state.nprobe,
+            epsilon: self.rl_state.epsilon,
+            avg_reward: if self.rl_state.reward_history.is_empty() {
+                0.0
+            } else {
+                self.rl_state.reward_history.iter().sum::<f32>() / self.rl_state.reward_history.len() as f32
+            },
+        }
+    }
+}

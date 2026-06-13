@@ -1,0 +1,107 @@
+//! GustANN GPU+SSD 协同搜索调度器
+//!
+//! 论文: GustANN (SIGMOD 2025, 清华)
+//! GPU 做距离计算，CPU 辅助图遍历和数据传输，SSD 做大容量向量存储。
+
+/// GustANN GPU+SSD 协同搜索调度器
+///
+/// 负载均衡：多个 SSD 间均匀分配查询
+pub struct GustAnnScheduler {
+    pub(crate) num_partitions: usize,
+    pub(crate) gpu_batch_size: usize,
+    pub(crate) partition_loads: Vec<u64>,
+    pub(crate) total_schedules: u64,
+}
+
+impl Default for GustAnnScheduler {
+    fn default() -> Self {
+        Self {
+            num_partitions: 4,
+            gpu_batch_size: 64,
+            partition_loads: vec![0; 4],
+            total_schedules: 0,
+        }
+    }
+}
+
+impl GustAnnScheduler {
+    /// 创建新的调度器
+    pub fn new(num_partitions: usize, gpu_batch_size: usize) -> Self {
+        Self {
+            num_partitions,
+            gpu_batch_size,
+            partition_loads: vec![0; num_partitions],
+            total_schedules: 0,
+        }
+    }
+
+    /// 调度查询到最空闲的 SSD 分区
+    pub fn schedule(&mut self) -> usize {
+        self.total_schedules += 1;
+
+        let min_load = *self.partition_loads.iter().min().unwrap_or(&0);
+        let partition = self.partition_loads.iter()
+            .position(|&l| l == min_load)
+            .unwrap_or(0);
+
+        self.partition_loads[partition] += 1;
+        partition
+    }
+
+    /// 获取 GPU 批处理参数
+    pub fn gpu_batch_params(&self) -> (usize, usize) {
+        (self.gpu_batch_size, self.num_partitions)
+    }
+
+    /// 获取负载均衡统计
+    pub fn load_balance_stats(&self) -> (f32, u64) {
+        let avg = self.partition_loads.iter().sum::<u64>() as f32 / self.num_partitions as f32;
+        let max_deviation = self.partition_loads.iter()
+            .map(|&l| (l as f32 - avg).abs())
+            .fold(0.0f32, f32::max);
+        (avg, self.total_schedules)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_turbo_quant() {
+        let tq = super::super::quantizer::TurboQuantizer::new(8);
+        let vector = vec![1.0, 0.5, -0.3, 0.8, -0.1, 0.9, 0.2, -0.7];
+        let (codes, norm) = tq.quantize(&vector);
+        assert!(norm > 0.0);
+        assert_eq!(codes.len(), 8);
+        let reconstructed = tq.dequantize(&codes, norm);
+        assert_eq!(reconstructed.len(), 8);
+        let error: f32 = vector.iter().zip(reconstructed.iter())
+            .map(|(a, b)| (a - b).abs())
+            .sum();
+        assert!(error < 5.0, "量化误差过大: {}", error);
+    }
+
+    #[test]
+    fn test_multi_vector_compress() {
+        let mut comp = super::super::compressor::MultiVectorCompressor::new();
+        let patches: Vec<Vec<f32>> = (0..20)
+            .map(|i| vec![i as f32 * 0.1; 4])
+            .collect();
+        comp.train(&patches);
+        let compressed = comp.compress(&patches);
+        assert!(compressed.len() <= patches.len());
+    }
+
+    #[test]
+    fn test_gustann_schedule() {
+        let mut scheduler = GustAnnScheduler::new(4, 64);
+        for _ in 0..100 {
+            let partition = scheduler.schedule();
+            assert!(partition < 4);
+        }
+        let (avg, total) = scheduler.load_balance_stats();
+        assert_eq!(total, 100);
+        assert!(avg > 0.0);
+    }
+}

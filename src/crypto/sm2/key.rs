@@ -1,0 +1,78 @@
+/// SM2 密钥对及用户标识杂凑值计算
+///
+/// 包含密钥对生成、导入导出、ZA 杂凑值计算等功能。
+
+use super::super::big_int::U256;
+use super::super::ec::{EcPoint, Sm2Curve};
+use super::super::rng;
+use super::super::sm3::Sm3Hash;
+use crate::error::PksResult;
+
+/// SM2 密钥对
+#[derive(Debug)]
+pub struct Sm2KeyPair {
+    pub private_key: U256,
+    pub public_key: EcPoint,
+}
+
+impl Sm2KeyPair {
+    /// 生成新的 SM2 密钥对
+    pub fn generate() -> PksResult<Self> {
+        let curve = Sm2Curve::params();
+        let g = curve.generator();
+
+        // 生成随机私钥 d ∈ [1, n-1]
+        let mut key_bytes = [0u8; 32];
+        loop {
+            rng::fill_random(&mut key_bytes)?;
+            let d = U256::from_bytes_be(&key_bytes);
+            if !d.is_zero() && d.lt(&curve.n) {
+                let pk = curve.scalar_mul(&d, &g);
+                return Ok(Self { private_key: d, public_key: pk });
+            }
+        }
+    }
+
+    /// 从私钥字节恢复密钥对
+    pub fn from_private_key(bytes: &[u8]) -> Self {
+        let curve = Sm2Curve::params();
+        let d = U256::from_bytes_be(bytes);
+        let pk = curve.scalar_mul(&d, &curve.generator());
+        Self { private_key: d, public_key: pk }
+    }
+
+    /// 导出私钥（32 字节）
+    pub fn export_private_key(&self) -> [u8; 32] {
+        self.private_key.to_bytes_be()
+    }
+
+    /// 导出公钥（65 字节：04 || x || y）
+    pub fn export_public_key(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(65);
+        out.push(0x04); // 非压缩格式
+        out.extend_from_slice(&self.public_key.x.v.to_bytes_be());
+        out.extend_from_slice(&self.public_key.y.v.to_bytes_be());
+        out
+    }
+}
+
+/// 默认用户标识
+pub const DEFAULT_ID: &[u8] = b"1234567890ABCDEF";
+
+/// 计算用户标识杂凑值 ZA
+/// ZA = SM3(ENTL || ID || a || b || Gx || Gy || Px || Py)
+pub fn compute_za(public_key: &EcPoint, id: &[u8]) -> [u8; 32] {
+    let curve = Sm2Curve::params();
+    let entl = ((id.len() * 8) as u16).to_be_bytes();
+
+    let mut hasher = Sm3Hash::new();
+    hasher.update(&entl);
+    hasher.update(id);
+    hasher.update(&curve.a.to_bytes_be());
+    hasher.update(&curve.b.to_bytes_be());
+    hasher.update(&curve.gx.to_bytes_be());
+    hasher.update(&curve.gy.to_bytes_be());
+    hasher.update(&public_key.x.v.to_bytes_be());
+    hasher.update(&public_key.y.v.to_bytes_be());
+    hasher.finalize()
+}

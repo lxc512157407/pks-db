@@ -61,6 +61,7 @@ impl DsqpExecutor {
         };
 
         Ok(DsqpResponse {
+            status: "success".into(),
             data: vec![HashMap::from([
                 ("status".into(), json!("ok")),
                 ("target".into(), json!(target)),
@@ -72,6 +73,7 @@ impl DsqpExecutor {
             table: req.table.clone(),
             error: None,
             error_code: None,
+            ..Default::default()
         })
     }
 

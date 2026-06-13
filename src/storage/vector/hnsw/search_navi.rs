@@ -1,0 +1,160 @@
+//! NaviX 自适应过滤搜索（VLDB 2025）
+//!
+//! 在极端选择率下传统 FAVOR over-fetch 策略效率极低。
+//! NaviX 提出自适应局部选择性算法：
+//! - 高选择率（>10%）：over-fetch 策略高效，正常搜索
+//! - 低选择率（<1%）：切换为"过滤优先"策略
+//! - 极低选择率（<0.1%）：退化为暴力搜索
+
+use super::types::{HnswIndex, NodeId, VectorId};
+
+impl HnswIndex {
+    /// NaviX 自适应过滤搜索
+    ///
+    /// 动态估算当前过滤选择率，根据选择率自动选择最优搜索策略：
+    /// 1. 极低选择率（<0.1%）：暴力搜索
+    /// 2. 低选择率（0.1%-5%）：过滤优先搜索
+    /// 3. 高选择率（>5%）：标准 FAVOR over-fetch
+    pub fn search_navi_x<F>(
+        &self,
+        query: &[f32],
+        k: usize,
+        filter: F,
+    ) -> Vec<(VectorId, f32)>
+    where
+        F: Fn(VectorId) -> bool,
+    {
+        let total = self.id_map.len();
+        if total == 0 { return vec![]; }
+
+        // 阶段 1：快速估算选择率（采样前 256 个节点）
+        let sample_size = total.min(256);
+        let passed = (0..sample_size)
+            .filter_map(|i| {
+                let node = self.nodes.get(i)?.as_ref()?;
+                Some(filter(node.id))
+            })
+            .filter(|&p| p)
+            .count();
+        let selectivity = passed as f32 / sample_size as f32;
+
+        // 阶段 2：根据选择率选择搜索策略
+        if selectivity < 0.001 {
+            self.brute_force_filtered(query, k, &filter)
+        } else if selectivity < 0.05 {
+            self.filtered_priority_search(query, k, &filter)
+        } else {
+            self.search_filtered(query, k, &filter)
+        }
+    }
+
+    /// 暴力过滤搜索（NaviX 极低选择率策略）
+    ///
+    /// 遍历所有向量，只返回满足过滤条件的 top-K。
+    fn brute_force_filtered<F>(
+        &self,
+        query: &[f32],
+        k: usize,
+        filter: &F,
+    ) -> Vec<(VectorId, f32)>
+    where
+        F: Fn(VectorId) -> bool,
+    {
+        let mut results: Vec<(VectorId, f32)> = self.nodes.iter()
+            .filter_map(|opt_node| {
+                let node = opt_node.as_ref()?;
+                if !filter(node.id) { return None; }
+                let dist = super::super::distance::distance(query, &node.vector, self.config.metric);
+                Some((node.id, dist))
+            })
+            .collect();
+        results.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        results.truncate(k);
+        results
+    }
+
+    /// 过滤优先搜索（NaviX 低选择率策略）
+    ///
+    /// 从满足过滤条件的节点开始搜索，只在满足过滤的节点间跳转。
+    /// 比标准 FAVOR 更高效，因为避免了大量无效的候选收集。
+    fn filtered_priority_search<F>(
+        &self,
+        query: &[f32],
+        k: usize,
+        filter: &F,
+    ) -> Vec<(VectorId, f32)>
+    where
+        F: Fn(VectorId) -> bool,
+    {
+        use crate::storage::vector::hnsw_ops::BitSet;
+        use std::collections::BinaryHeap;
+        use super::super::distance::{DistNode, DistNodeMin};
+
+        // 找到一个满足过滤的起始节点
+        let start_node = match self.nodes.iter().enumerate()
+            .find(|(_, opt)| opt.as_ref().map_or(false, |n| filter(n.id)))
+        {
+            Some((idx, _)) => idx as NodeId,
+            None => return vec![],
+        };
+
+        let start_dist = match self.get_vector(start_node) {
+            Some(v) => super::super::distance::distance(query, v, self.config.metric),
+            None => return vec![],
+        };
+
+        let mut visited = BitSet::with_capacity(self.nodes.len().max(64));
+        let mut candidates = BinaryHeap::<DistNodeMin>::new();
+        let mut result = BinaryHeap::<DistNode>::new();
+
+        visited.set(start_node);
+        candidates.push(DistNodeMin { dist: start_dist, node_id: start_node });
+        if let Some(Some(node)) = self.nodes.get(start_node as usize) {
+            if filter(node.id) {
+                result.push(DistNode { dist: start_dist, node_id: start_node });
+            }
+        }
+
+        let ef = (self.config.ef_search * 5).max(k * 10);
+
+        while let Some(cand) = candidates.pop() {
+            if result.len() >= ef {
+                let furthest = result.peek().map_or(f32::MAX, |dn| dn.dist);
+                if cand.dist > furthest * 1.5 { break; }
+            }
+
+            let neighbors = match self.nodes.get(cand.node_id as usize) {
+                Some(Some(n)) if !n.neighbors.is_empty() => n.neighbors[0].as_slice(),
+                _ => continue,
+            };
+
+            for &nb in neighbors {
+                if visited.set(nb) { continue; }
+                let v = match self.get_vector(nb) { Some(v) => v, None => continue };
+                let dist = super::super::distance::distance(query, v, self.config.metric);
+
+                candidates.push(DistNodeMin { dist, node_id: nb });
+
+                if let Some(Some(node)) = self.nodes.get(nb as usize) {
+                    if filter(node.id) {
+                        let furthest = result.peek().map_or(f32::MAX, |dn| dn.dist);
+                        if result.len() < k * 3 || dist < furthest {
+                            result.push(DistNode { dist, node_id: nb });
+                            if result.len() > k * 3 { result.pop(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut result_vec: Vec<(VectorId, f32)> = result.iter()
+            .filter_map(|dn| {
+                let node = self.nodes.get(dn.node_id as usize)?.as_ref()?;
+                Some((node.id, dn.dist))
+            })
+            .collect();
+        result_vec.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        result_vec.truncate(k);
+        result_vec
+    }
+}

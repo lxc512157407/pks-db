@@ -36,6 +36,7 @@ pub mod pax_incremental;
 pub mod pax_parallel;
 pub mod pax_wal;
 pub mod pipeline;
+pub mod pipeline_condition;
 pub mod pks_backend;
 pub mod planner;
 pub mod quotient_filter;

@@ -1,0 +1,152 @@
+//! PDX 列式存储布局
+//!
+//! 论文: PDX (SIGMOD 2025)
+//! 将向量按维度垂直存储（类似 PAX 列存），实现维度剪枝距离计算和 SIMD 友好访问。
+
+use serde::{Deserialize, Serialize};
+
+/// PDX Block — 一个维度垂直存储块
+///
+/// 存储方式: [d0_v0, d0_v1, ..., d0_vN, d1_v0, d1_v1, ..., d1_vN, ...]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PdxBlock {
+    /// 向量数量
+    pub num_vectors: usize,
+    /// 维度数
+    pub dimensions: usize,
+    /// 列式数据: dimensions × num_vectors (按维度连续存储)
+    pub data: Vec<f32>,
+    /// 向量 ID 列表
+    pub ids: Vec<u64>,
+}
+
+impl PdxBlock {
+    /// 创建新的空 Block
+    pub fn new(num_vectors: usize, dimensions: usize) -> Self {
+        Self {
+            num_vectors,
+            dimensions,
+            data: vec![0.0f32; dimensions * num_vectors],
+            ids: Vec::with_capacity(num_vectors),
+        }
+    }
+
+    /// 从水平向量数组构建 PDX Block
+    pub fn from_vectors(vectors: &[(u64, Vec<f32>)]) -> Self {
+        if vectors.is_empty() {
+            return Self::new(0, 0);
+        }
+        let n = vectors.len();
+        let d = vectors[0].1.len();
+        let mut block = Self::new(n, d);
+        block.ids = vectors.iter().map(|(id, _)| *id).collect();
+
+        for (v_idx, (_, vec)) in vectors.iter().enumerate() {
+            for d_idx in 0..d {
+                block.data[d_idx * n + v_idx] = vec[d_idx];
+            }
+        }
+        block
+    }
+
+    /// 获取第 v 个向量的第 d 维值
+    #[inline]
+    pub fn get(&self, d: usize, v: usize) -> f32 {
+        self.data[d * self.num_vectors + v]
+    }
+
+    /// 获取第 d 维的所有值（连续内存切片，SIMD 友好）
+    #[inline]
+    pub fn dimension_slice(&self, d: usize) -> &[f32] {
+        let start = d * self.num_vectors;
+        &self.data[start..start + self.num_vectors]
+    }
+}
+
+/// PDX 距离计算结果
+#[derive(Debug, Clone)]
+pub struct PdxDistanceResult {
+    pub id: u64,
+    pub distance: f32,
+}
+
+/// PDX 存储统计
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PdxStats {
+    pub total_vectors: usize,
+    pub dimensions: usize,
+    pub block_count: usize,
+    pub avg_block_size: f64,
+    /// 方差最高的前 5 个维度索引
+    pub top_variance_dims: Vec<usize>,
+}
+
+/// PDX 向量存储 — 列式向量搜索
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PdxStore {
+    pub(crate) blocks: Vec<PdxBlock>,
+    pub(crate) dimensions: usize,
+    pub(crate) total_vectors: usize,
+    pub(crate) dimension_order: Vec<usize>,
+    pub(crate) dimension_variance: Vec<f32>,
+}
+
+impl PdxStore {
+    /// 创建新的 PDX 存储
+    pub fn new(dimensions: usize) -> Self {
+        Self {
+            blocks: Vec::new(),
+            dimensions,
+            total_vectors: 0,
+            dimension_order: (0..dimensions).collect(),
+            dimension_variance: vec![0.0; dimensions],
+        }
+    }
+
+    /// 批量插入向量到 PDX Block
+    pub fn insert_batch(&mut self, vectors: &[(u64, Vec<f32>)]) {
+        if vectors.is_empty() { return; }
+        let block = PdxBlock::from_vectors(vectors);
+        self.total_vectors += vectors.len();
+        self.blocks.push(block);
+        self.update_dimension_stats();
+    }
+
+    /// 更新维度统计信息（方差 + 排序）
+    fn update_dimension_stats(&mut self) {
+        if self.blocks.is_empty() { return; }
+
+        let mut sums = vec![0.0f64; self.dimensions];
+        let mut sum_squares = vec![0.0f64; self.dimensions];
+        let mut count = 0usize;
+
+        for block in &self.blocks {
+            for d in 0..self.dimensions {
+                let slice = block.dimension_slice(d);
+                for &v in slice {
+                    sums[d] += v as f64;
+                    sum_squares[d] += (v * v) as f64;
+                }
+            }
+            count += block.num_vectors;
+        }
+
+        if count > 0 {
+            for d in 0..self.dimensions {
+                let mean = sums[d] / count as f64;
+                let variance = sum_squares[d] / count as f64 - mean * mean;
+                self.dimension_variance[d] = variance.max(0.0) as f32;
+            }
+        }
+
+        let mut order: Vec<(usize, f32)> = self.dimension_variance.iter()
+            .enumerate()
+            .map(|(i, &v)| (i, v))
+            .collect();
+        order.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        self.dimension_order = order.iter().map(|(i, _)| *i).collect();
+    }
+
+    pub fn len(&self) -> usize { self.total_vectors }
+    pub fn is_empty(&self) -> bool { self.total_vectors == 0 }
+}

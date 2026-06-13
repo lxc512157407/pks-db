@@ -194,12 +194,14 @@ impl PksDb {
     /// 构建错误响应
     fn error_response(req: &DsqpRequest, e: crate::error::PksError) -> crate::protocol::DsqpResponse {
         crate::protocol::DsqpResponse {
+            status: "error".into(),
             data: vec![],
             total: None,
             operation: req.operation.to_string(),
             table: req.table.clone(),
             error: Some(e.to_string()),
             error_code: None,
+            ..Default::default()
         }
     }
 
@@ -216,12 +218,14 @@ impl PksDb {
                     // JoinError 表示任务 panic 或被取消，记录日志并生成错误响应
                     tracing::error!("批量执行任务失败: {}", e);
                     results.push(crate::protocol::DsqpResponse {
+                        status: "error".into(),
                         data: vec![],
                         total: None,
                         operation: "unknown".into(),
                         table: String::new(),
                         error: Some(format!("任务执行异常: {}", e)),
                         error_code: None,
+                        ..Default::default()
                     });
                 }
             }

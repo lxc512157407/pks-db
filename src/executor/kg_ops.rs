@@ -68,12 +68,14 @@ impl DsqpExecutor {
 
         // 5. 构建响应
         Ok(DsqpResponse {
+            status: "success".into(),
             data: vec![HashMap::from([("added".into(), json!(added))])],
             total: Some(added as u64),
             operation: "kg_add_triple".into(),
             table: req.table.clone(),
             error: None,
             error_code: None,
+            ..Default::default()
         })
     }
 
@@ -115,22 +117,26 @@ impl DsqpExecutor {
 
             // 4. 构建响应
             Ok(DsqpResponse {
+                status: "success".into(),
                 data,
                 total: Some(count as u64),
                 operation: "kg_query".into(),
                 table: req.table.clone(),
                 error: None,
                 error_code: None,
+                ..Default::default()
             })
         } else {
             // 知识图谱不存在
             Ok(DsqpResponse {
+                status: "error".into(),
                 data: vec![],
                 total: Some(0),
                 operation: "kg_query".into(),
                 table: req.table.clone(),
                 error: Some("知识图谱不存在".into()),
                 error_code: None,
+                ..Default::default()
             })
         }
     }
@@ -154,6 +160,7 @@ impl DsqpExecutor {
         if let Some(graph) = graphs.get_mut(&req.table) {
             let targets = graph.path_query(subject, &predicates);
             Ok(DsqpResponse {
+                status: "success".into(),
                 data: vec![HashMap::from([
                     ("subject".into(), json!(subject)),
                     ("path".into(), json!(predicates.join("->"))),
@@ -165,15 +172,18 @@ impl DsqpExecutor {
                 table: req.table.clone(),
                 error: None,
                 error_code: None,
+                ..Default::default()
             })
         } else {
             Ok(DsqpResponse {
+                status: "error".into(),
                 data: vec![],
                 total: Some(0),
                 operation: "kg_path_query".into(),
                 table: req.table.clone(),
                 error: Some("知识图谱不存在".into()),
                 error_code: None,
+                ..Default::default()
             })
         }
     }
@@ -195,6 +205,7 @@ impl DsqpExecutor {
             let closure = graph.transitive_closure(subject, predicate, max_depth);
             let targets: Vec<String> = closure.into_iter().collect();
             Ok(DsqpResponse {
+                status: "success".into(),
                 data: vec![HashMap::from([
                     ("subject".into(), json!(subject)),
                     ("predicate".into(), json!(format!("{}*", predicate))),
@@ -207,15 +218,18 @@ impl DsqpExecutor {
                 table: req.table.clone(),
                 error: None,
                 error_code: None,
+                ..Default::default()
             })
         } else {
             Ok(DsqpResponse {
+                status: "error".into(),
                 data: vec![],
                 total: Some(0),
                 operation: "kg_transitive_closure".into(),
                 table: req.table.clone(),
                 error: Some("知识图谱不存在".into()),
                 error_code: None,
+                ..Default::default()
             })
         }
     }
@@ -240,6 +254,7 @@ impl DsqpExecutor {
             let derived = graph.forward_reason();
             let stats = graph.stats();
             Ok(DsqpResponse {
+                status: "success".into(),
                 data: vec![HashMap::from([
                     ("derived_triples".into(), json!(derived)),
                     ("total_triples".into(), json!(stats.num_triples)),
@@ -251,15 +266,18 @@ impl DsqpExecutor {
                 table: req.table.clone(),
                 error: None,
                 error_code: None,
+                ..Default::default()
             })
         } else {
             Ok(DsqpResponse {
+                status: "error".into(),
                 data: vec![],
                 total: Some(0),
                 operation: "kg_forward_reason".into(),
                 table: req.table.clone(),
                 error: Some("知识图谱不存在".into()),
                 error_code: None,
+                ..Default::default()
             })
         }
     }
@@ -272,6 +290,7 @@ impl DsqpExecutor {
         if let Some(graph) = graphs.get(&req.table) {
             let stats = graph.stats();
             Ok(DsqpResponse {
+                status: "success".into(),
                 data: vec![HashMap::from([
                     ("num_triples".into(), json!(stats.num_triples)),
                     ("num_entities".into(), json!(stats.num_entities)),
@@ -285,15 +304,18 @@ impl DsqpExecutor {
                 table: req.table.clone(),
                 error: None,
                 error_code: None,
+                ..Default::default()
             })
         } else {
             Ok(DsqpResponse {
+                status: "error".into(),
                 data: vec![],
                 total: Some(0),
                 operation: "kg_stats".into(),
                 table: req.table.clone(),
                 error: Some("知识图谱不存在".into()),
                 error_code: None,
+                ..Default::default()
             })
         }
     }

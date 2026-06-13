@@ -1,0 +1,155 @@
+//! Lethe 可塑性持续学习器
+//!
+//! 论文: Lethe (KDD 2026)
+//! 可塑性感知的在线持续学习，设备端 AI：旧知识不被新知识覆盖。
+
+/// 知识单元
+#[derive(Debug, Clone)]
+struct KnowledgeUnit {
+    task_id: String,
+    weights: Vec<f32>,
+    importance: f32,
+    last_access: u64,
+    access_count: u64,
+}
+
+/// Lethe 可塑性持续学习器
+///
+/// 维护多个知识单元，学习新任务时保护高重要性的旧知识不被覆盖。
+pub struct LetheContinualLearner {
+    knowledge_units: Vec<KnowledgeUnit>,
+    max_units: usize,
+    plasticity_threshold: f32,
+    distill_strength: f32,
+    time_step: u64,
+}
+
+impl Default for LetheContinualLearner {
+    fn default() -> Self {
+        Self {
+            knowledge_units: Vec::new(),
+            max_units: 100,
+            plasticity_threshold: 0.3,
+            distill_strength: 0.5,
+            time_step: 0,
+        }
+    }
+}
+
+impl LetheContinualLearner {
+    /// 创建新的持续学习器
+    pub fn new() -> Self { Self::default() }
+
+    /// 学习新任务（带知识保护）
+    pub fn learn_task(&mut self, task_id: &str, features: &[f32], target: f32) {
+        self.time_step += 1;
+
+        if let Some(unit) = self.knowledge_units.iter_mut().find(|u| u.task_id == task_id) {
+            let lr = 0.1;
+            for (w, &f) in unit.weights.iter_mut().zip(features.iter()) {
+                let pred = *w * f;
+                let error = target - pred;
+                *w += lr * error * f;
+            }
+            unit.access_count += 1;
+            unit.last_access = self.time_step;
+            unit.importance = (unit.access_count as f32).ln().max(0.1);
+            return;
+        }
+
+        let new_unit = KnowledgeUnit {
+            task_id: task_id.to_string(),
+            weights: features.to_vec(),
+            importance: 0.5,
+            last_access: self.time_step,
+            access_count: 1,
+        };
+
+        if self.knowledge_units.len() < self.max_units {
+            self.knowledge_units.push(new_unit);
+            return;
+        }
+
+        let min_idx = self.knowledge_units.iter()
+            .enumerate()
+            .filter(|(_, u)| u.importance < self.plasticity_threshold)
+            .min_by(|(_, a), (_, b)| a.importance.partial_cmp(&b.importance).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(i, _)| i);
+
+        if let Some(idx) = min_idx {
+            let old = &self.knowledge_units[idx];
+            let mut distilled = new_unit;
+            for (i, w) in distilled.weights.iter_mut().enumerate() {
+                if i < old.weights.len() {
+                    *w = *w * (1.0 - self.distill_strength) + old.weights[i] * self.distill_strength;
+                }
+            }
+            self.knowledge_units[idx] = distilled;
+        } else {
+            let lru_idx = self.knowledge_units.iter()
+                .enumerate()
+                .min_by_key(|(_, u)| u.last_access)
+                .map(|(i, _)| i);
+            if let Some(idx) = lru_idx {
+                self.knowledge_units[idx] = new_unit;
+            }
+        }
+    }
+
+    /// 使用已有知识预测
+    pub fn predict(&mut self, task_id: &str, features: &[f32]) -> Option<f32> {
+        let unit = self.knowledge_units.iter_mut().find(|u| u.task_id == task_id)?;
+        unit.last_access = self.time_step;
+        unit.access_count += 1;
+
+        let dim = unit.weights.len().min(features.len());
+        let pred: f32 = unit.weights[..dim].iter()
+            .zip(features[..dim].iter())
+            .map(|(w, f)| w * f)
+            .sum();
+        Some(pred)
+    }
+
+    /// 获取知识库统计
+    pub fn stats(&self) -> (usize, usize, f32) {
+        let total = self.knowledge_units.len();
+        let active = self.knowledge_units.iter()
+            .filter(|u| u.importance >= self.plasticity_threshold)
+            .count();
+        let avg_importance = if total > 0 {
+            self.knowledge_units.iter().map(|u| u.importance).sum::<f32>() / total as f32
+        } else {
+            0.0
+        };
+        (total, active, avg_importance)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_ensemble_bloom() {
+        let mut bf = super::super::bloom::EnsembleLearnedBloomFilter::new(4, 3, 1024);
+        bf.insert(&[1.0, 0.0, 0.0, 0.0]);
+        bf.insert(&[0.0, 1.0, 0.0, 0.0]);
+        assert!(bf.contains(&[1.0, 0.0, 0.0, 0.0]));
+        assert!(bf.contains(&[0.0, 1.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn test_lethe() {
+        let mut lethe = LetheContinualLearner::new();
+        lethe.learn_task("A", &vec![1.0, 0.0, 0.0], 0.8);
+        lethe.learn_task("A", &vec![1.0, 0.0, 0.0], 0.9);
+        lethe.learn_task("B", &vec![0.0, 1.0, 0.0], 0.6);
+
+        let pred_a = lethe.predict("A", &vec![1.0, 0.0, 0.0]);
+        assert!(pred_a.is_some());
+
+        let (total, active, _) = lethe.stats();
+        assert_eq!(total, 2);
+        assert!(active <= total);
+    }
+}

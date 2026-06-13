@@ -122,6 +122,68 @@ pub fn pull_events(table: &str, since: u64, limit: usize) -> Vec<ChangeEvent> {
 /// Get current event sequence number
 pub fn current_timestamp() -> u64 { EVENT_SEQ.load(Ordering::Relaxed) }
 
+// ─── Push 通知队列 ───
+// 每个 subscription_id 有一个独立的通知队列，dispatch_event 时自动写入
+static PUSH_QUEUES: once_cell::sync::Lazy<RwLock<HashMap<u64, Vec<ChangeEvent>>>> =
+    once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
+
+/// 注册 push 订阅：创建通知队列 + 注册回调（事件自动写入队列）
+pub fn register_push_subscription(table: &str, filters: Option<HashMap<String, serde_json::Value>>) -> u64 {
+    let id = EVENT_SEQ.fetch_add(1, Ordering::Relaxed);
+
+    // 创建通知队列
+    if let Ok(mut queues) = PUSH_QUEUES.write() {
+        queues.insert(id, Vec::new());
+    }
+
+    // 注册回调：事件发生时自动写入队列
+    let queue_id = id;
+    let cb = move |event: &ChangeEvent| {
+        if let Ok(mut queues) = PUSH_QUEUES.write() {
+            if let Some(q) = queues.get_mut(&queue_id) {
+                // 限制每个队列最多 1000 条待推送
+                if q.len() < 1000 {
+                    q.push(event.clone());
+                }
+            }
+        }
+    };
+
+    if let Some(f) = filters {
+        register_filtered_observer(table, f, cb);
+    } else {
+        register_observer(table, cb);
+    }
+    id
+}
+
+/// 拉取 push 队列中的待推送事件（取出并清空队列）
+pub fn drain_push_events(subscription_id: u64) -> Vec<ChangeEvent> {
+    if let Ok(mut queues) = PUSH_QUEUES.write() {
+        if let Some(q) = queues.get_mut(&subscription_id) {
+            let events = std::mem::take(&mut *q);
+            return events;
+        }
+    }
+    vec![]
+}
+
+/// 检查 push 队列是否有待推送事件
+pub fn has_push_events(subscription_id: u64) -> usize {
+    if let Ok(queues) = PUSH_QUEUES.read() {
+        queues.get(&subscription_id).map(|q| q.len()).unwrap_or(0)
+    } else {
+        0
+    }
+}
+
+/// 清理 push 队列（取消订阅时调用）
+pub fn cleanup_push_subscription(subscription_id: u64) {
+    if let Ok(mut queues) = PUSH_QUEUES.write() {
+        queues.remove(&subscription_id);
+    }
+}
+
 #[allow(dead_code)]
 pub fn prune_events(table: &str, keep_last: usize) {
     if let Some(mut buffer) = EVENT_BUFFER.write().ok() {

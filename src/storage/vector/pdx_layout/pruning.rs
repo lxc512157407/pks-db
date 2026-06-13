@@ -1,0 +1,180 @@
+//! PDX 维度剪枝搜索
+//!
+//! PDX-BOND 精确距离搜索（维度剪枝优化）和 ADSampling 风格近似搜索。
+
+use std::cmp::Ordering;
+
+use super::layout::{PdxDistanceResult, PdxStore};
+
+impl PdxStore {
+    /// PDX-BOND 精确距离搜索（维度剪枝优化）
+    ///
+    /// 按方差降序逐维度计算部分距离，维护 top-K 候选集和阈值，提前剪枝
+    pub fn search(&self, query: &[f32], k: usize) -> Vec<PdxDistanceResult> {
+        if self.blocks.is_empty() || query.len() != self.dimensions {
+            return vec![];
+        }
+
+        let mut candidates: Vec<(u64, f32)> = Vec::new();
+
+        for block in &self.blocks {
+            for &id in &block.ids {
+                candidates.push((id, 0.0));
+            }
+        }
+
+        let mut pruned = vec![false; candidates.len()];
+
+        for &d in &self.dimension_order {
+            let q_d = query[d];
+            let mut active_count = 0;
+
+            for block in &self.blocks {
+                let dim_slice = block.dimension_slice(d);
+
+                for v_idx in 0..block.num_vectors {
+                    let global_idx = active_count + v_idx;
+                    if pruned[global_idx] { continue; }
+
+                    let diff = dim_slice[v_idx] - q_d;
+                    candidates[global_idx].1 += diff * diff;
+                }
+                active_count += block.num_vectors;
+            }
+
+            if candidates.len() > k * 2 {
+                let mut distances: Vec<f32> = candidates.iter()
+                    .enumerate()
+                    .filter(|(i, _)| !pruned[*i])
+                    .map(|(_, (_, dist))| *dist)
+                    .collect();
+                distances.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+
+                if distances.len() >= k {
+                    let threshold = distances[k - 1];
+                    for (i, (_, dist)) in candidates.iter_mut().enumerate() {
+                        if !pruned[i] && *dist > threshold * 1.5 {
+                            pruned[i] = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut results: Vec<PdxDistanceResult> = candidates.into_iter()
+            .filter(|(id, _)| *id > 0 || true)
+            .map(|(id, dist)| PdxDistanceResult { id, distance: dist.sqrt() })
+            .collect();
+        results.sort_by(|a, b| a.distance.partial_cmp(&b.distance).unwrap_or(Ordering::Equal));
+        results.truncate(k);
+        results
+    }
+
+    /// PDX 维度剪枝近似搜索（ADSampling 风格）
+    ///
+    /// 只计算前 `sample_dims` 个高方差维度，快速近似
+    pub fn search_approx(&self, query: &[f32], k: usize, sample_dims: usize) -> Vec<PdxDistanceResult> {
+        if self.blocks.is_empty() || query.len() != self.dimensions {
+            return vec![];
+        }
+
+        let dims_to_use = sample_dims.min(self.dimensions);
+        let mut candidates: Vec<(u64, f32)> = Vec::new();
+
+        for block in &self.blocks {
+            let mut distances = vec![0.0f32; block.num_vectors];
+
+            for (order_idx, &d) in self.dimension_order.iter().enumerate() {
+                if order_idx >= dims_to_use { break; }
+                let q_d = query[d];
+                let dim_slice = block.dimension_slice(d);
+
+                for v_idx in 0..block.num_vectors {
+                    let diff = dim_slice[v_idx] - q_d;
+                    distances[v_idx] += diff * diff;
+                }
+            }
+
+            let scale = self.dimensions as f32 / dims_to_use as f32;
+            for (v_idx, &id) in block.ids.iter().enumerate() {
+                candidates.push((id, (distances[v_idx] * scale).sqrt()));
+            }
+        }
+
+        candidates.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(Ordering::Equal));
+        candidates.truncate(k);
+        candidates.into_iter()
+            .map(|(id, distance)| PdxDistanceResult { id, distance })
+            .collect()
+    }
+
+    /// 获取存储统计信息
+    pub fn stats(&self) -> super::layout::PdxStats {
+        let block_count = self.blocks.len();
+        let avg_block_size = if block_count > 0 {
+            self.blocks.iter().map(|b| b.num_vectors).sum::<usize>() as f64 / block_count as f64
+        } else { 0.0 };
+
+        super::layout::PdxStats {
+            total_vectors: self.total_vectors,
+            dimensions: self.dimensions,
+            block_count,
+            avg_block_size,
+            top_variance_dims: self.dimension_order.iter().take(5).copied().collect(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_pdx_block_from_vectors() {
+        let vectors = vec![
+            (1u64, vec![1.0, 2.0, 3.0]),
+            (2u64, vec![4.0, 5.0, 6.0]),
+            (3u64, vec![7.0, 8.0, 9.0]),
+        ];
+        let block = super::super::layout::PdxBlock::from_vectors(&vectors);
+        assert_eq!(block.num_vectors, 3);
+        assert_eq!(block.dimensions, 3);
+        assert_eq!(block.dimension_slice(0), &[1.0, 4.0, 7.0]);
+        assert_eq!(block.dimension_slice(1), &[2.0, 5.0, 8.0]);
+        assert_eq!(block.dimension_slice(2), &[3.0, 6.0, 9.0]);
+    }
+
+    #[test]
+    fn test_pdx_search_exact() {
+        let mut store = super::super::layout::PdxStore::new(3);
+        let vectors: Vec<(u64, Vec<f32>)> = (0..100).map(|i| {
+            let base = i as f32 * 0.1;
+            (i, vec![base, base + 1.0, base + 2.0])
+        }).collect();
+        store.insert_batch(&vectors);
+
+        let query = vec![5.0, 6.0, 7.0];
+        let results = store.search(&query, 5);
+        assert_eq!(results.len(), 5);
+        assert!(results[0].distance < 0.5);
+    }
+
+    #[test]
+    fn test_pdx_search_approx() {
+        let mut store = super::super::layout::PdxStore::new(128);
+        let vectors: Vec<(u64, Vec<f32>)> = (0..1000).map(|i| {
+            (i, (0..128).map(|d| (i as f32 * 0.01 + d as f32 * 0.001).sin()).collect())
+        }).collect();
+        store.insert_batch(&vectors);
+
+        let query: Vec<f32> = (0..128).map(|d| (5.0 + d as f32 * 0.001).sin()).collect();
+        let exact = store.search(&query, 10);
+        let approx = store.search_approx(&query, 10, 32);
+
+        assert_eq!(approx.len(), 10);
+        let exact_ids: std::collections::HashSet<u64> = exact.iter().take(5).map(|r| r.id).collect();
+        let approx_ids: std::collections::HashSet<u64> = approx.iter().take(5).map(|r| r.id).collect();
+        let overlap = exact_ids.intersection(&approx_ids).count();
+        assert!(overlap >= 2, "至少应有 2 个重叠，实际 {}", overlap);
+    }
+}

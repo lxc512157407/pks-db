@@ -32,12 +32,14 @@ impl DsqpExecutor {
         // 2. 安全检查：防止误删全表
         if !req.filters.is_empty() && filters.is_empty() {
             return Ok(DsqpResponse {
+                status: "error".into(),
                 data: vec![],
                 total: Some(0),
                 operation: "delete".into(),
                 table: req.table.clone(),
                 error: Some("filters provided but no matching conditions parsed".into()),
                 error_code: None,
+                ..Default::default()
             });
         }
 
@@ -67,12 +69,14 @@ impl DsqpExecutor {
 
         // 6. 构建响应
         Ok(DsqpResponse {
+            status: "success".into(),
             data: vec![],
             total: Some(count as u64),
             operation: "delete".into(),
             table: req.table.clone(),
             error: None,
             error_code: None,
+            ..Default::default()
         })
     }
 }

@@ -72,12 +72,14 @@ impl DsqpExecutor {
         // 6. 构建响应
         let total = updated.len() as u64;
         Ok(DsqpResponse {
+            status: "success".into(),
             data: updated,
             total: Some(total),
             operation: "update".into(),
             table: req.table.clone(),
             error: None,
             error_code: None,
+            ..Default::default()
         })
     }
 }

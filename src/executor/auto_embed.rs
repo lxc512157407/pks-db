@@ -54,6 +54,7 @@ impl DsqpExecutor {
 
         let cfg = EMBED_CONFIG.read().unwrap();
         Ok(DsqpResponse {
+            status: "success".into(),
             data: vec![HashMap::from([
                 ("status".into(), json!("configured")),
                 ("provider".into(), json!(cfg.provider_type)),
@@ -65,6 +66,7 @@ impl DsqpExecutor {
             table: req.table.clone(),
             error: None,
             error_code: None,
+            ..Default::default()
         })
     }
 
@@ -74,6 +76,7 @@ impl DsqpExecutor {
         let mgr = EMBED_MANAGER.read().unwrap();
 
         Ok(DsqpResponse {
+            status: "success".into(),
             data: vec![HashMap::from([
                 ("status".into(), json!("ok")),
                 ("enabled".into(), json!(cfg.enabled)),
@@ -85,6 +88,7 @@ impl DsqpExecutor {
             table: "auto_embed".into(),
             error: None,
             error_code: None,
+            ..Default::default()
         })
     }
 
@@ -100,6 +104,7 @@ impl DsqpExecutor {
         let dim = mgr.dimension();
 
         Ok(DsqpResponse {
+            status: "success".into(),
             data: vec![HashMap::from([
                 ("status".into(), json!("ok")),
                 ("provider".into(), json!(provider_name)),
@@ -111,6 +116,7 @@ impl DsqpExecutor {
             table: req.table.clone(),
             error: None,
             error_code: None,
+            ..Default::default()
         })
     }
 }

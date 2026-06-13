@@ -23,6 +23,8 @@ pub enum FilterOp {
     Exists(bool),
     Regex(String),
     Between(f64, f64),
+    /// 字符串包含（纯 substring 匹配，不转正则）
+    Contains(String),
     /// 逻辑 NOR（所有条件都不满足）
     Nor(Vec<Vec<(String, FilterOp)>>),
     /// 类型检查（"string", "number", "bool", "array", "null"）
@@ -182,6 +184,8 @@ pub fn parse_filter(key: &str, value: &Value) -> FilterOp {
                 let lo = arr.first().and_then(|v| v.as_f64()).unwrap_or(0.0);
                 let hi = arr.get(1).and_then(|v| v.as_f64()).unwrap_or(f64::MAX);
                 FilterOp::Between(lo, hi)
+            } else if let Some(op) = map.get("$contains") {
+                FilterOp::Contains(op.as_str().unwrap_or("").to_string())
             } else if let Some(op) = map.get("$type") {
                 FilterOp::Type(op.as_str().unwrap_or("string").to_string())
             } else if let Some(op) = map.get("$all") {

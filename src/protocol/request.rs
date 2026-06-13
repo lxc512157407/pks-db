@@ -58,9 +58,12 @@ pub struct DsqpRequest {
     /// Pipeline 错误处理步骤
     #[serde(default)]
     pub on_error: Vec<crate::storage::pipeline::PipelineStep>,
-    /// Pipeline 步骤列表
+    /// Pipeline 步骤列表（串行，数组形式）
     #[serde(default)]
     pub pipeline_steps: Vec<crate::storage::pipeline::PipelineStep>,
+    /// Pipeline 并行步骤（Map 形式，key=步骤名，无序并行执行）
+    #[serde(default)]
+    pub pipeline_steps_parallel: Option<HashMap<String, crate::storage::pipeline::PipelineStep>>,
     /// 去重阈值（DedupCheck/DedupFind 使用）
     #[serde(default)]
     pub dedup_threshold: Option<f64>,
@@ -121,6 +124,25 @@ pub struct DsqpRequest {
     /// JOIN 类型："inner"（默认）或 "left"（LEFT JOIN）
     #[serde(default)]
     pub join_type: Option<String>,
+    // ── DSQP v1.5 协议字段 ──
+    /// 仅校验不执行（dry_run: true 时只返回验证结果）
+    #[serde(default)]
+    pub dry_run: Option<bool>,
+    /// 返回执行计划不实际执行（explain: true 时返回策略/索引/估算行数）
+    #[serde(default)]
+    pub explain: Option<bool>,
+    /// 链路追踪 ID（贯穿请求生命周期，用于日志关联）
+    #[serde(default)]
+    pub trace_id: Option<String>,
+    /// 幂等键（24h TTL，相同 key 返回首次结果）
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
+    /// 敏感操作确认令牌（admin/backup 等操作需要二次确认）
+    #[serde(default)]
+    pub confirm: Option<String>,
+    /// memory 作用域: session / agent / user
+    #[serde(default)]
+    pub scope: Option<String>,
 }
 
 impl Default for DsqpRequest {
@@ -150,6 +172,7 @@ impl Default for DsqpRequest {
             error_policy: None,
             on_error: Vec::new(),
             pipeline_steps: Vec::new(),
+            pipeline_steps_parallel: None,
             dedup_threshold: None,
             src: None,
             dst: None,
@@ -170,6 +193,12 @@ impl Default for DsqpRequest {
             backup_path: None,
             vector_field: None,
             join_type: None,
+            dry_run: None,
+            explain: None,
+            trace_id: None,
+            idempotency_key: None,
+            confirm: None,
+            scope: None,
         }
     }
 }

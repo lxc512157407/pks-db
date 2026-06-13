@@ -1,0 +1,84 @@
+/// SM9 密钥封装与解封
+///
+/// 基于 GM/T 0044-2025 国家标准。
+/// 使用 Tate 配对实现基于标识的密钥封装/解封。
+
+use super::super::big_int::U256;
+use super::super::ec::{EcPoint, Sm9Curve};
+use super::super::field::Fp;
+use super::super::rng;
+use super::key::{fp12_to_bytes, kdf, Sm9UserKey};
+use crate::error::PksResult;
+
+/// SM9 密钥封装（加密）
+///
+/// 步骤：
+/// 1. 计算 g = e(P1, Ppub)
+/// 2. 生成随机 r，R = [r]·P1
+/// 3. w = g^r
+/// 4. K = KDF(w || ID, klen)
+/// 5. 输出 (K, R 的编码)
+pub fn sm9_wrap(master_public: &EcPoint, id: &[u8], key_length: usize) -> PksResult<(Vec<u8>, Vec<u8>)> {
+    let curve = Sm9Curve::params();
+    let g1 = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
+
+    // 1. g = e(P1, Ppub)
+    let g_gt = super::pairing::tate_pairing(&g1, master_public, &curve);
+
+    loop {
+        let mut r_bytes = [0u8; 32];
+        rng::fill_random(&mut r_bytes)?;
+        let r = U256::from_bytes_be(&r_bytes);
+        if r.is_zero() || !r.lt(&curve.n) {
+            continue;
+        }
+
+        // 2. R = [r]·P1
+        let r_point = super::pairing::scalar_mul_ec(&r, &g1, &curve);
+
+        // 3. w = g^r
+        let w = g_gt.pow(&r);
+
+        // 4. K = KDF(w || ID, klen)
+        let w_bytes = fp12_to_bytes(&w);
+        let kdf_input = [w_bytes.as_slice(), id].concat();
+        let key = kdf(&kdf_input, key_length);
+
+        // 5. 封装数据 = R 的编码（65 字节）
+        let mut encapsulation = Vec::with_capacity(65);
+        encapsulation.push(0x04);
+        encapsulation.extend_from_slice(&r_point.x.v.to_bytes_be());
+        encapsulation.extend_from_slice(&r_point.y.v.to_bytes_be());
+
+        return Ok((key, encapsulation));
+    }
+}
+
+/// SM9 密钥解封（解密）
+///
+/// 步骤：
+/// 1. 解析 R
+/// 2. w' = e(dB, R)  （dB 是用户私钥点）
+/// 3. K = KDF(w' || ID, klen)
+pub fn sm9_unwrap(
+    user_key: &Sm9UserKey,
+    encapsulation: &[u8],
+    key_length: usize,
+) -> Option<Vec<u8>> {
+    if encapsulation.len() != 65 || encapsulation[0] != 0x04 {
+        return None;
+    }
+
+    let curve = Sm9Curve::params();
+    let r_x = U256::from_bytes_be(&encapsulation[1..33]);
+    let r_y = U256::from_bytes_be(&encapsulation[33..65]);
+    let r_point = EcPoint::new(Fp::new(r_x, curve.p), Fp::new(r_y, curve.p));
+
+    // 2. w' = e(dB, R)（使用配对运算）
+    let w = super::pairing::tate_pairing(&user_key.private_key, &r_point, &curve);
+
+    // 3. K = KDF(w || ID, klen)
+    let w_bytes = fp12_to_bytes(&w);
+    let kdf_input = [w_bytes.as_slice(), user_key.user_id.as_slice()].concat();
+    Some(kdf(&kdf_input, key_length))
+}

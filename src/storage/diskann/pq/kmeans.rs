@@ -1,0 +1,50 @@
+/// K-Means 聚类算法，用于 PQ 子空间量化
+
+/// Simple K-Means clustering for PQ subspaces
+pub(crate) fn kmeans(data: &[&[f32]], dim: usize, k: usize, max_iters: usize) -> Vec<Vec<f32>> {
+    if data.is_empty() {
+        return vec![vec![0.0; dim]; k];
+    }
+
+    let n = data.len();
+    let k = k.min(n);
+    let mut centroids: Vec<Vec<f32>> = (0..k).map(|i| data[i % n].to_vec()).collect();
+    let mut assignments = vec![0usize; n];
+
+    for _ in 0..max_iters {
+        // Assignment step
+        for (i, point) in data.iter().enumerate() {
+            let mut best_c = 0;
+            let mut best_d = f32::MAX;
+            for (c, centroid) in centroids.iter().enumerate() {
+                let d: f32 = point.iter().zip(centroid.iter()).map(|(a, b)| (a - b) * (a - b)).sum();
+                if d < best_d { best_d = d; best_c = c; }
+            }
+            assignments[i] = best_c;
+        }
+
+        // Update step
+        let mut sums = vec![vec![0.0f32; dim]; k];
+        let mut counts = vec![0usize; k];
+        for (i, point) in data.iter().enumerate() {
+            let c = assignments[i];
+            counts[c] += 1;
+            for (j, val) in sums[c].iter_mut().zip(point.iter()) {
+                *j += val;
+            }
+        }
+        for c in 0..k {
+            if counts[c] > 0 {
+                for val in sums[c].iter_mut() {
+                    *val /= counts[c] as f32;
+                }
+                centroids[c] = sums[c].clone();
+            }
+        }
+    }
+
+    while centroids.len() < k {
+        centroids.push(vec![0.0; dim]);
+    }
+    centroids
+}

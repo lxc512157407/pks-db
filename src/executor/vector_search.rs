@@ -34,12 +34,14 @@ impl DsqpExecutor {
             Some(s) => s,
             None => {
                 return Ok(DsqpResponse {
+                    status: "success".into(),
                     data: vec![],
                     total: Some(0),
                     operation: "VectorRangeSearch".into(),
                     table: req.table.clone(),
                     error: None,
                     error_code: None,
+                    ..Default::default()
                 });
             }
         };
@@ -49,12 +51,14 @@ impl DsqpExecutor {
         let data = super::vector_ops::build_search_results_public(results, None, store);
 
         Ok(DsqpResponse {
+            status: "success".into(),
             data,
             total: Some(total),
             operation: "VectorRangeSearch".into(),
             table: req.table.clone(),
             error: None,
             error_code: None,
+            ..Default::default()
         })
     }
 

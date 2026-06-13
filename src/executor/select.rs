@@ -49,20 +49,30 @@ impl DsqpExecutor {
         // 7. 分页
         let paged_rows = self.apply_pagination(sorted_rows, req);
         // 8. 投影（仅 scan_projected 未下推时执行）
-        let data = if need_projection {
+        let mut data = if need_projection {
             self.apply_projection(paged_rows, req)
         } else {
             // scan_projected 已裁剪字段，只需过滤敏感字段
             self.apply_sensitive_filter(paged_rows, req)
         };
+        // 8.5 distinct 去重
+        if req.distinct {
+            let mut seen = std::collections::HashSet::new();
+            data.retain(|row| {
+                let key = serde_json::to_string(row).unwrap_or_default();
+                seen.insert(key)
+            });
+        }
         // 9. 构建响应
         Ok(DsqpResponse {
+            status: "success".into(),
             total: Some(total),
             data,
             operation: "select".into(),
             table: req.table.clone(),
             error: None,
             error_code: None,
+            ..Default::default()
         })
     }
 
@@ -72,12 +82,14 @@ impl DsqpExecutor {
         if let Some(row) = self.try_pk_lookup(&req.table, &filters)? {
             let data = vec![self.row_to_json(&row, req)];
             return Ok(Some(DsqpResponse {
+                status: "success".into(),
                 data,
                 total: Some(1),
                 operation: "select".into(),
                 table: req.table.clone(),
                 error: None,
                 error_code: None,
+                ..Default::default()
             }));
         }
         Ok(None)

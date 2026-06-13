@@ -1,0 +1,110 @@
+//! HNSW 核心类型定义
+//!
+//! 包含 HNSW 向量索引的基础数据结构：
+//! - 向量 ID 类型别名
+//! - HNSW 节点结构
+//! - HNSW 配置结构
+//! - HNSW 索引主结构及构造方法
+//! - 优化统计结构（FastHnswStats, RevisitingPgStats）
+
+use std::collections::HashMap;
+
+use super::super::distance::DistanceMetric;
+
+/// 外部向量 ID
+pub type VectorId = u64;
+/// 内部节点 ID
+pub(crate) type NodeId = u32;
+
+/// HNSW 图中的一个节点
+#[derive(Debug, Clone)]
+pub(crate) struct HnswNode {
+    pub(crate) id: VectorId,
+    pub(crate) vector: Vec<f32>,
+    /// PQ 压缩编码（enable_pq 后填充，m 字节/向量）
+    pub(crate) pq_code: Option<Vec<u8>>,
+    /// 每层邻居: neighbors[layer] = Vec<NodeId>
+    pub(crate) neighbors: Vec<Vec<NodeId>>,
+    pub(crate) level: usize,
+}
+
+/// HNSW 配置
+#[derive(Debug, Clone)]
+pub struct HnswConfig {
+    pub m: usize,
+    pub m0: usize,
+    pub ef_construction: usize,
+    pub ef_search: usize,
+    pub level_mult: f64,
+    pub metric: DistanceMetric,
+    pub dim: usize,
+    /// PQ 压缩子空间数（0 = 不压缩）
+    pub pq_m: usize,
+}
+
+impl Default for HnswConfig {
+    fn default() -> Self {
+        Self {
+            m: 16, m0: 32,
+            ef_construction: 200, ef_search: 100,
+            level_mult: 1.0 / (16.0f64).ln(),
+            metric: DistanceMetric::Cosine,
+            dim: 128,
+            pq_m: 0,
+        }
+    }
+}
+
+/// HNSW 向量索引
+pub struct HnswIndex {
+    pub(crate) nodes: Vec<Option<HnswNode>>,
+    pub(crate) id_map: HashMap<VectorId, NodeId>,
+    pub(crate) entry_point: Option<NodeId>,
+    pub(crate) max_level: usize,
+    pub(crate) config: HnswConfig,
+    pub(crate) free_list: Vec<NodeId>,
+    /// PQ 码本：pq_m 个子空间，每个子空间 256 个中心
+    pub(crate) pq_codebooks: Option<Vec<Vec<Vec<f32>>>>,
+}
+
+impl HnswIndex {
+    /// 创建新的 HNSW 索引
+    pub fn new(config: HnswConfig) -> Self {
+        Self {
+            nodes: Vec::new(),
+            id_map: HashMap::new(),
+            entry_point: None,
+            max_level: 0,
+            config,
+            free_list: Vec::new(),
+            pq_codebooks: None,
+        }
+    }
+
+    /// 返回索引中向量数量
+    pub fn len(&self) -> usize { self.id_map.len() }
+
+    /// 返回索引是否为空
+    pub fn is_empty(&self) -> bool { self.id_map.is_empty() }
+
+    /// 返回当前索引的配置引用
+    pub fn config(&self) -> &HnswConfig {
+        &self.config
+    }
+}
+
+/// FastHNSW 优化统计
+#[derive(Debug, Clone)]
+pub struct FastHnswStats {
+    pub pruned_edges: usize,
+    pub added_bi_edges: usize,
+    pub total_edges: usize,
+}
+
+/// Revisiting PG Construction 优化统计
+#[derive(Debug, Clone)]
+pub struct RevisitingPgStats {
+    pub total_pruned: usize,
+    pub total_bidirectional: usize,
+    pub total_edges: usize,
+}

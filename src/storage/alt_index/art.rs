@@ -47,8 +47,8 @@ impl ArtNode {
                 let mut inner = ArtNode::Inner {
                     children: BTreeMap::new(),
                 };
-                inner.insert(old_key, old_value, depth + 1);
-                inner.insert(key, value, depth + 1);
+                inner.insert(old_key, old_value, depth);
+                inner.insert(key, value, depth);
                 *self = inner;
             }
             ArtNode::Inner { children } => {
