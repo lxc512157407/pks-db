@@ -1,4 +1,4 @@
-/// K-Means 聚类算法，用于 PQ 子空间量化
+//! K-Means 聚类算法，用于 PQ 子空间量化
 
 /// Simple K-Means clustering for PQ subspaces
 pub(crate) fn kmeans(data: &[&[f32]], dim: usize, k: usize, max_iters: usize) -> Vec<Vec<f32>> {

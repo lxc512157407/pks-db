@@ -41,6 +41,12 @@ impl std::fmt::Debug for Index {
     }
 }
 
+impl Default for Index {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Index {
     /// 创建新的哈希索引，初始化 64 个分片
     pub fn new() -> Self {
@@ -195,6 +201,10 @@ impl Index {
             }
         }
         count
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     /// 清空索引

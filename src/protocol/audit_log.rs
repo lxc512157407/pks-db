@@ -1,4 +1,4 @@
-﻿//! DSQP v1.5 审计日志 (§10.3.6)
+//! DSQP v1.5 审计日志 (§10.3.6)
 //!
 //! 所有写操作（insert/update/delete/actuate）必须记录审计 trail，
 //! 含操作者、时间、操作类型、表名、过滤条件、结果、影响行数。
@@ -92,6 +92,10 @@ impl AuditLogBuffer {
     /// 总条数
     pub fn len(&self) -> usize {
         self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 }
 

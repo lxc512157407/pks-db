@@ -1,8 +1,8 @@
-/// 二进制元数据 KV 编解码
-///
-/// 内部存储格式（零 JSON 开销）：
-///   [key_len: 1字节][key: key_len字节][val_len: 2字节 LE][val: val_len字节]
-/// 接口层 JSON 转换在此完成（铁律一：数据库内二进制，接口层转换）
+//! 二进制元数据 KV 编解码
+//!
+//! 内部存储格式（零 JSON 开销）：
+//!   [key_len: 1字节][key: key_len字节][val_len: 2字节 LE][val: val_len字节]
+//! 接口层 JSON 转换在此完成（铁律一：数据库内二进制，接口层转换）
 
 /// 将 JSON 对象编码为二进制 KV 格式
 pub fn encode_meta_from_json(json_str: &str) -> Option<Vec<u8>> {

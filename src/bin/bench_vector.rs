@@ -329,7 +329,7 @@ impl BenchSuite {
         {
             let start = Instant::now();
             let _r = {
-                let store = self.insert_store.as_ref().unwrap();
+                let store = self.insert_store.as_mut().unwrap();
                 for _ in 0..iters {
                     let _r = store.search(&query, 1);
                 }
@@ -341,7 +341,7 @@ impl BenchSuite {
         {
             let start = Instant::now();
             let _r = {
-                let store = self.insert_store.as_ref().unwrap();
+                let store = self.insert_store.as_mut().unwrap();
                 for _ in 0..iters {
                     let _r = store.search(&query, 10);
                 }
@@ -353,7 +353,7 @@ impl BenchSuite {
         {
             let start = Instant::now();
             let _r = {
-                let store = self.insert_store.as_ref().unwrap();
+                let store = self.insert_store.as_mut().unwrap();
                 for _ in 0..iters {
                     let _r = store.search(&query, 100);
                 }
@@ -363,7 +363,7 @@ impl BenchSuite {
 
         // 搜索准确率验证
         let results = {
-            let store = self.insert_store.as_ref().unwrap();
+            let store = self.insert_store.as_mut().unwrap();
             store.search(&query, 5)
         };
         assert!(!results.is_empty(), "搜索应有结果");
@@ -407,7 +407,7 @@ impl BenchSuite {
     pub fn bench_metadata_filter(&mut self) {
         println!("\n[5/15] 元数据过滤搜索 (二进制 KV)...");
         let query = generate_vector(42, self.dim);
-        let store_ref = self.insert_store.as_ref().unwrap().clone();
+        let mut store_ref = self.insert_store.as_ref().unwrap().clone();
 
         // 过滤 name 包含特定前缀
         let start = Instant::now();
@@ -469,7 +469,7 @@ impl BenchSuite {
         {
             let start = Instant::now();
             let _ = {
-                let store = self.insert_store.as_ref().unwrap();
+                let store = self.insert_store.as_mut().unwrap();
                 for _ in 0..iters {
                     let _ = store.find_near_duplicate(&existing, 0.01);
                 }
@@ -482,7 +482,7 @@ impl BenchSuite {
         {
             let start = Instant::now();
             let _ = {
-                let store = self.insert_store.as_ref().unwrap();
+                let store = self.insert_store.as_mut().unwrap();
                 for _ in 0..iters {
                     let _ = store.find_near_duplicate(&novel, 0.01);
                 }
@@ -491,7 +491,7 @@ impl BenchSuite {
         }
 
         let dup = {
-            let store = self.insert_store.as_ref().unwrap();
+            let store = self.insert_store.as_mut().unwrap();
             store.find_near_duplicate(&existing, 0.01)
         };
         println!(
@@ -661,7 +661,7 @@ impl BenchSuite {
         let start = Instant::now();
         let iters = 100;
         let _ = {
-            let store = self.insert_store.as_ref().unwrap();
+            let store = self.insert_store.as_mut().unwrap();
             for _ in 0..iters {
                 let dense: Vec<(u64, f32)> = store
                     .search(&query_vec, 20)

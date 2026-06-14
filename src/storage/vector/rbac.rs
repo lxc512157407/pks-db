@@ -130,6 +130,16 @@ impl VectorRbac {
             None => "_public", // 无命名空间的向量视为公开
         };
 
+        if let Some(ns) = self.namespaces.get(ns_name) {
+            tracing::debug!(
+                namespace = %ns.name,
+                vector_id,
+                user_id,
+                ?required,
+                "checking vector permission"
+            );
+        }
+
         for role_name in &user.roles {
             if let Some(role) = self.roles.get(role_name) {
                 // 检查通配符权限

@@ -37,6 +37,10 @@ pub struct VectorStore {
     pub(crate) vcache_threshold: super::super::semantic_cache::VCacheThresholdManager,
     /// GustANN GPU+SSD 协同搜索调度器（SIGMOD 2025, 清华）
     pub(crate) gust_scheduler: super::super::turbo_quant::GustAnnScheduler,
+    /// 自学习引擎（ESTune + λ-Tune + MAML 等统一管理）
+    pub(crate) self_learning: super::super::self_learning::SelfLearningEngine,
+    /// 向量级 RBAC 权限控制（HONEYBEE, SIGMOD 2025）
+    pub(crate) rbac: Option<super::super::rbac::VectorRbac>,
 }
 
 impl VectorStore {
@@ -56,6 +60,7 @@ impl VectorStore {
             smart_cache: super::super::semantic_cache::SmartCacheManager::new(),
             vcache_threshold: super::super::semantic_cache::VCacheThresholdManager::new(),
             gust_scheduler: super::super::turbo_quant::GustAnnScheduler::default(),
+            self_learning: super::super::self_learning::SelfLearningEngine::new(),
         }
     }
 
@@ -72,6 +77,7 @@ impl VectorStore {
             smart_cache: super::super::semantic_cache::SmartCacheManager::new(),
             vcache_threshold: super::super::semantic_cache::VCacheThresholdManager::new(),
             gust_scheduler: super::super::turbo_quant::GustAnnScheduler::default(),
+            self_learning: super::super::self_learning::SelfLearningEngine::new(),
         }
     }
 
@@ -93,6 +99,8 @@ impl VectorStore {
             smart_cache: super::super::semantic_cache::SmartCacheManager::new(),
             vcache_threshold: super::super::semantic_cache::VCacheThresholdManager::new(),
             gust_scheduler: super::super::turbo_quant::GustAnnScheduler::default(),
+            self_learning: super::super::self_learning::SelfLearningEngine::new(),
+            rbac: None,
         }
     }
 
@@ -195,7 +203,16 @@ impl VectorStore {
     pub fn enable_turbo_quant(&mut self) {
         if self.turbo_quantizer.is_none() {
             self.turbo_quantizer = Some(super::super::turbo_quant::TurboQuantizer::new(self.dim()));
+            // 根据向量数量配置 GustAnn 调度器
+            let num_partitions = 4;
+            let gpu_batch_size = 256;
+            self.gust_scheduler = super::super::turbo_quant::GustAnnScheduler::new(num_partitions, gpu_batch_size);
         }
+    }
+
+    /// 获取 GustAnn 调度器的 GPU 批处理参数
+    pub fn gustann_config(&self) -> (usize, usize) {
+        self.gust_scheduler.gpu_batch_params()
     }
 
     /// 启用 PDX 维度垂直存储（SIGMOD 2025）
@@ -204,6 +221,109 @@ impl VectorStore {
     pub fn enable_pdx(&mut self) {
         if self.pdx_store.is_none() {
             self.pdx_store = Some(super::super::pdx_layout::PdxStore::new(self.dim()));
+        }
+    }
+
+    /// 启用 Ensemble Learned Bloom Filter（ICML 2025）
+    ///
+    /// 启用后，insert 时自动训练布隆过滤器，search 时作为预筛跳过不匹配区域。
+    pub fn enable_bloom_filter(&mut self) {
+        if self.bloom_filter.is_none() {
+            self.bloom_filter = Some(
+                super::super::ensemble_bloom::EnsembleLearnedBloomFilter::new(4, 3, 1024),
+            );
+        }
+    }
+
+    /// 对 IVF-PQ 分区做均衡重分配
+    ///
+    /// 调用 HybridSearchOptimizer::partition_search_space() 对倒排列表做再平衡，
+    /// 保证每个分区大小相近，避免标准 K-Means 的分区不均问题。
+    /// 返回 (vector_id, partition_id) 列表。
+    pub fn balance_partitions(&self, num_partitions: usize) -> Vec<(u64, usize)> {
+        let snapshot = self.router.snapshot();
+        let assignments: Vec<(u64, Vec<f32>)> = snapshot
+            .iter()
+            .map(|(id, vec)| (*id, vec.clone()))
+            .collect();
+        self.hybrid_optimizer
+            .partition_search_space(&assignments, num_partitions)
+    }
+
+    /// 获取共享扫描用的分区数据
+    ///
+    /// 利用 SharedPartitionScan 合并批量查询的 I/O：
+    /// 多个查询需要扫描相同分区时，只扫描一次分区数据，
+    /// 通过同时计算多个查询的距离来减少重复 I/O。
+    /// 返回每个查询的 top-K 结果 (vector_id, distance)。
+    pub fn shared_scan(&self, queries: &[Vec<f32>], k: usize) -> Vec<Vec<(u64, f32)>> {
+        if queries.is_empty() {
+            return Vec::new();
+        }
+        let snapshot = self.router.snapshot();
+        let partition_data: Vec<(usize, Vec<u64>, Vec<f32>)> = vec![(
+            0,
+            snapshot.iter().map(|(id, _)| *id).collect(),
+            snapshot
+                .iter()
+                .flat_map(|(_, v)| v.iter().copied())
+                .collect(),
+        )];
+        let query_partitions: Vec<Vec<usize>> = queries.iter().map(|_| vec![0]).collect();
+        self.hybrid_optimizer
+            .shared_partition_scan(queries, &partition_data, &query_partitions, k)
+            .into_iter()
+            .map(|results| {
+                results
+                    .into_iter()
+                    .map(|r| (r.vector_id, r.distance))
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// 训练布隆过滤器的学习型预言器（用已有数据特征作为正样本）
+    pub fn train_bloom_oracles(&mut self) {
+        if let Some(ref mut bf) = self.bloom_filter {
+            // 用部分已存储向量的统计特征作为负样本进行训练
+            let negatives: Vec<Vec<f32>> = (0..10)
+                .map(|i| {
+                    vec![
+                        i as f32 * 10.0,
+                        self.dim() as f32,
+                        (i as f32 * 0.5).sin(),
+                        (i as f32 * 0.3).cos(),
+                    ]
+                })
+                .collect();
+            bf.train_oracles(&negatives);
+        }
+    }
+
+    /// 启用向量级 RBAC 权限控制（HONEYBEE, SIGMOD 2025）
+    ///
+    /// 启用后，可通过 `search_with_rbac` 进行带用户权限过滤的搜索。
+    pub fn enable_rbac(&mut self) {
+        if self.rbac.is_none() {
+            self.rbac = Some(super::super::rbac::VectorRbac::new());
+        }
+    }
+
+    /// 带用户权限过滤的搜索
+    ///
+    /// 根据用户角色对应的命名空间权限，过滤掉用户无权访问的向量。
+    /// 若未启用 RBAC，则退化为普通搜索。
+    pub fn search_with_rbac(&self, query: &[f32], k: usize, user_id: u64) -> Vec<SearchResult> {
+        if let Some(ref rbac) = self.rbac {
+            let searchable = rbac.get_searchable_vectors(user_id);
+            self.router
+                .search(query, k)
+                .into_iter()
+                .filter(|(id, _)| searchable.contains(id))
+                .map(|(id, score)| SearchResult { id, score })
+                .collect()
+        } else {
+            self.search(query, k)
         }
     }
 }

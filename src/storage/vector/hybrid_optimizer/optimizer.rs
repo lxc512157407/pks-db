@@ -135,6 +135,35 @@ impl HybridSearchOptimizer {
             cached_filters: self.selectivity_cache.len(),
         }
     }
+
+    /// 将搜索候选空间分区，保证每个分区大小相近
+    ///
+    /// 使用 BalancedPartition 约束分配，避免标准 k-means 的分区不均问题。
+    pub fn partition_search_space(
+        &self,
+        assignments: &[(u64, Vec<f32>)],
+        num_partitions: usize,
+    ) -> Vec<(u64, usize)> {
+        if assignments.is_empty() || num_partitions == 0 {
+            return Vec::new();
+        }
+        let max_per_partition = assignments.len().div_ceil(num_partitions);
+        super::partition::BalancedPartition::assign(assignments, num_partitions, max_per_partition)
+    }
+
+    /// 对一批查询执行共享分区扫描
+    ///
+    /// 多个查询需要扫描相同分区时，只扫描一次分区数据，
+    /// 通过同时计算多个查询的距离来减少重复 I/O。
+    pub fn shared_partition_scan(
+        &self,
+        queries: &[Vec<f32>],
+        partition_data: &[(usize, Vec<u64>, Vec<f32>)],
+        query_partitions: &[Vec<usize>],
+        k: usize,
+    ) -> Vec<Vec<super::scan::SharedScanResult>> {
+        super::scan::SharedPartitionScan::scan(queries, partition_data, query_partitions, k)
+    }
 }
 
 /// 优化器统计

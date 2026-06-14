@@ -7,7 +7,12 @@ use super::router_core::VectorEngineRouter;
 impl VectorEngineRouter {
     /// 搜索 top-K（自动选择引擎）
     pub fn search(&self, query: &[f32], k: usize) -> Vec<(VectorId, f32)> {
-        let (utune_choice, _is_explore) = self.utune.write().unwrap().select();
+        let (utune_choice, _is_explore) = if self.ivf_pq_trained {
+            // IVF-PQ 引擎可用时，使用分区感知选择（Quake）
+            self.utune.write().unwrap().select_partition_aware(&self.quake)
+        } else {
+            self.utune.write().unwrap().select()
+        };
         let utune_engine = match utune_choice {
             IndexCandidate::Hnsw => EngineType::Hnsw,
             IndexCandidate::IvfPq => EngineType::IvfPq,

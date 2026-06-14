@@ -11,6 +11,8 @@ pub struct GustAnnScheduler {
     pub(crate) gpu_batch_size: usize,
     pub(crate) partition_loads: Vec<u64>,
     pub(crate) total_schedules: u64,
+    /// HPC-ColPali 多向量压缩器（KDD 2025 Workshop）
+    pub(crate) multi_vector_compressor: super::compressor::MultiVectorCompressor,
 }
 
 impl Default for GustAnnScheduler {
@@ -20,6 +22,7 @@ impl Default for GustAnnScheduler {
             gpu_batch_size: 64,
             partition_loads: vec![0; 4],
             total_schedules: 0,
+            multi_vector_compressor: super::compressor::MultiVectorCompressor::new(),
         }
     }
 }
@@ -32,7 +35,20 @@ impl GustAnnScheduler {
             gpu_batch_size,
             partition_loads: vec![0; num_partitions],
             total_schedules: 0,
+            multi_vector_compressor: super::compressor::MultiVectorCompressor::new(),
         }
+    }
+
+    /// 压缩多向量 patch，在 GPU 批处理前减少数据传输量
+    ///
+    /// 返回 (码字索引, 重要性分数) 列表，已按重要性排序并剪枝。
+    pub fn compress_multi_vector(&mut self, patches: &[Vec<f32>]) -> Vec<(usize, f32)> {
+        self.multi_vector_compressor.compress(patches)
+    }
+
+    /// 训练多向量压缩器的码本
+    pub fn train_multi_vector_compressor(&mut self, patches: &[Vec<f32>]) {
+        self.multi_vector_compressor.train(patches);
     }
 
     /// 调度查询到最空闲的 SSD 分区

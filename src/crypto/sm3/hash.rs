@@ -1,4 +1,4 @@
-﻿//! SM3 哈希结构及流式计算实现
+//! SM3 哈希结构及流式计算实现
 //!
 //! 提供 Sm3Hash 结构体，支持流式更新和一次性哈希。
 //! 同时包含 HMAC-SM3 实现。
@@ -184,9 +184,7 @@ impl Sm3Hash {
 
         // 添加 '1' bit 后跟 '0' bits
         padded.push(0x80);
-        for _ in 1..padding_len {
-            padded.push(0x00);
-        }
+        padded.extend(std::iter::repeat_n(0x00, padding_len as usize - 1));
 
         // 添加原始长度（大端序，64 bits）
         let len_bytes = msg_bits.to_be_bytes();

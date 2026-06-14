@@ -1,4 +1,4 @@
-﻿//! ALT-Index 管理器（全局）
+//! ALT-Index 管理器（全局）
 //!
 //! 管理多个命名索引实例。
 
@@ -9,6 +9,12 @@ use super::index::{AltIndex, AltIndexConfig};
 /// 全局 ALT-Index 管理器
 pub struct AltIndexManager {
     indexes: HashMap<String, AltIndex>,
+}
+
+impl Default for AltIndexManager {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl AltIndexManager {

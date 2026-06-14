@@ -1,4 +1,4 @@
-﻿//! 文本与混合检索模块
+//! 文本与混合检索模块
 //!
 //! 职责：
 //! 1. BM25 文本检索（TextSearch）
@@ -80,10 +80,10 @@ impl DsqpExecutor {
 
         // HNSW 稠密检索
         let dense: Vec<(u64, f32)> = {
-            let stores = VECTOR_STORES.read().map_err(|e| {
-                PksError::Internal(format!("获取向量索引读锁失败: {}", e))
+            let mut stores = VECTOR_STORES.write().map_err(|e| {
+                PksError::Internal(format!("获取向量索引写锁失败: {}", e))
             })?;
-            match stores.get(&req.table) {
+            match stores.get_mut(&req.table) {
                 Some(store) => store.search(query_vector, k * 3)
                     .into_iter().map(|r| (r.id, r.score)).collect(),
                 None => vec![],

@@ -146,6 +146,9 @@ impl TransqlEngine {
     /// v2: 用 UCB1 Multi-Armed Bandit 自动选择最优 ef/nprobe 参数
     /// 经过足够查询后，会自动收敛到最优参数配置
     pub fn intent_to_params(&mut self, intent: QueryIntent) -> SearchIntentParams {
+        // 先用 best_params 获取历史最优（用于监控对比）
+        let (best_ef, best_nprobe) = self.rl_agent.best_params(intent);
+
         let (ef, nprobe, arm_idx) = self.rl_agent.select(intent);
         self.last_arm_idx = arm_idx;
 
@@ -155,8 +158,8 @@ impl TransqlEngine {
         };
 
         let description = format!(
-            "{:?} (ef={:.1}x, nprobe={:.1}x, RL arm={})",
-            intent, ef, nprobe, arm_idx
+            "{:?} (ef={:.1}x, nprobe={:.1}x, RL arm={}, best_ef={:.1}x, best_nprobe={:.1}x)",
+            intent, ef, nprobe, arm_idx, best_ef, best_nprobe
         );
 
         SearchIntentParams {

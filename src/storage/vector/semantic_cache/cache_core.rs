@@ -134,9 +134,11 @@ impl SemanticCacheOptimizer {
         let dist = distance(query, &entry.query_vector, self.config.metric);
         if dist <= entry.similarity_threshold {
             entry.hits += 1;
+            entry.vcache_accepts += 1;
             entry.similarity_threshold = (entry.similarity_threshold * 1.001).min(0.1);
             Some(entry.results.clone())
         } else {
+            entry.vcache_rejects += 1;
             None
         }
     }
@@ -158,13 +160,17 @@ impl SemanticCacheOptimizer {
         });
     }
 
-    /// LRU 驱逐
+    /// LRU 驱逐（结合 vCache accept 率，优先驱逐低质量条目）
     fn evict(&mut self) {
         if self.cache.is_empty() { return; }
         let mut worst_key = 0u64;
         let mut worst_score = f32::MAX;
         for (&key, entry) in &self.cache {
-            let score = entry.hits as f32 / entry.created_at.elapsed().as_secs_f32().max(0.001);
+            let hit_rate = entry.hits as f32 / entry.created_at.elapsed().as_secs_f32().max(0.001);
+            let accept_rate = entry.vcache_accepts as f32
+                / (entry.vcache_accepts + entry.vcache_rejects + 1) as f32;
+            // 综合 hit 率和 accept 率，低分优先驱逐
+            let score = hit_rate * accept_rate;
             if score < worst_score {
                 worst_score = score;
                 worst_key = key;

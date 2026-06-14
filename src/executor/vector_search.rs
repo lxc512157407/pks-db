@@ -73,11 +73,11 @@ impl DsqpExecutor {
         let threshold = req.score_threshold.unwrap_or(0.01);
         let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
 
-        let stores = VECTOR_STORES.read().map_err(|e| {
+        let mut stores = VECTOR_STORES.write().map_err(|e| {
             PksError::Internal(format!("获取向量索引失败: {}", e))
         })?;
 
-        match stores.get(&store_key) {
+        match stores.get_mut(&store_key) {
             Some(store) => {
                 match store.find_near_duplicate(query, threshold) {
                     Some((dup_id, dist)) => Ok(DsqpResponse::ok(

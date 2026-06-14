@@ -1,4 +1,4 @@
-﻿//! GraphRAG Engine — 统一编排
+//! GraphRAG Engine — 统一编排
 //!
 //! 搜索流程：
 //!   1. 查询文本 → 实体抽取 → 种子实体
@@ -197,6 +197,18 @@ impl GraphRagEngine {
             gnn_search::gnn_retrieve_and_fuse(
                 gnn, &query_vec, &self.entity_doc_map, &fused, k,
             )
+        } else {
+            fused
+        };
+
+        // DIGRA: 动态图索引范围过滤 — 排除文档关联过少的实体（图结构薄弱）
+        let fused = if let Some(ref digra) = self.digra_index {
+            let valid_docs = gnn_search::digra_filter_docs(
+                digra, &self.entity_doc_map, 2.0, f64::MAX,
+            );
+            fused.into_iter()
+                .filter(|(id, _)| valid_docs.contains(id))
+                .collect::<Vec<_>>()
         } else {
             fused
         };

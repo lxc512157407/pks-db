@@ -1,6 +1,6 @@
-/// 压缩相关数据类型定义
-///
-/// 包含 CompressedColumn、CompressConfig 和 CompressStats。
+//! 压缩相关数据类型定义
+//!
+//! 包含 CompressedColumn、CompressConfig 和 CompressStats。
 
 /// 列级压缩结果
 #[derive(Debug, Clone)]

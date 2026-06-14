@@ -1,7 +1,7 @@
-/// SM3 核心算法：常量、工具函数、压缩函数、消息填充
-///
-/// SM3 密码杂凑算法 — GB/T 32905-2016
-/// 256 位输出，与 SHA-256 同族但常数、布尔函数、置换函数不同。
+//! SM3 核心算法：常量、工具函数、压缩函数、消息填充
+//!
+//! SM3 密码杂凑算法 — GB/T 32905-2016
+//! 256 位输出，与 SHA-256 同族但常数、布尔函数、置换函数不同。
 
 // ────────────────────── 常量 ──────────────────────
 
@@ -140,9 +140,7 @@ pub(crate) fn pad(tail: &[u8], total_len: u64) -> [[u8; 64]; 2] {
 
     // 复制尾部数据
     let tail_len = tail.len();
-    for i in 0..tail_len {
-        blocks[0][i] = tail[i];
-    }
+    blocks[0][..tail_len].copy_from_slice(&tail[..tail_len]);
     // 追加 0x80（1 bit）
     blocks[0][tail_len] = 0x80;
 
@@ -152,15 +150,11 @@ pub(crate) fn pad(tail: &[u8], total_len: u64) -> [[u8; 64]; 2] {
 
     if tail_len < 56 {
         // 单块足够
-        for i in 0..8 {
-            blocks[0][56 + i] = len_bytes[i];
-        }
+        blocks[0][56..(8 + 56)].copy_from_slice(&len_bytes);
         // 第二块清零（不会被使用）
     } else {
         // 需要两块：第二块末尾放长度
-        for i in 0..8 {
-            blocks[1][56 + i] = len_bytes[i];
-        }
+        blocks[1][56..(8 + 56)].copy_from_slice(&len_bytes);
     }
 
     blocks

@@ -37,6 +37,8 @@ impl BitSet {
 
 impl HnswIndex {
     /// 在某层贪心搜索最近邻
+    ///
+    /// 当节点邻居已压缩（neighbors_compressed=true）时，从 compressed_neighbor_cache 解压邻居。
     pub(crate) fn greedy_closest(&self, query: &[f32], entry: NodeId, layer: usize) -> Option<NodeId> {
         let mut best = entry;
         let mut best_dist = distance(query, self.get_vector(entry)?, self.config.metric);
@@ -45,7 +47,17 @@ impl HnswIndex {
             changed = false;
             let node = self.nodes.get(best as usize)?.as_ref()?;
             if layer > node.level { return None; }
-            for &nb in &node.neighbors[layer] {
+
+            // 获取邻居：已压缩则从缓存解压，否则走原始路径
+            let decompressed;
+            let neighbors: &[NodeId] = if node.neighbors_compressed {
+                decompressed = self.decompress_neighbors(best, layer);
+                decompressed.as_slice()
+            } else {
+                node.neighbors.get(layer).map(|v| v.as_slice()).unwrap_or(&[])
+            };
+
+            for &nb in neighbors {
                 if let Some(v) = self.get_vector(nb) {
                     let d = distance(query, v, self.config.metric);
                     if d < best_dist {
@@ -60,6 +72,8 @@ impl HnswIndex {
     }
 
     /// 在指定层搜索 ef 个最近邻（标准 HNSW beam search）
+    ///
+    /// 当节点邻居已压缩（neighbors_compressed=true）时，从 compressed_neighbor_cache 解压邻居。
     pub(crate) fn search_layer(&self, query: &[f32], entry: NodeId, ef: usize, layer: usize) -> BinaryHeap<DistNode> {
         let mut visited = BitSet::with_capacity(self.nodes.len().max(64));
         let entry_dist = match self.get_vector(entry) {
@@ -78,14 +92,21 @@ impl HnswIndex {
             let furthest_dist = result.peek().map_or(f32::MAX, |dn| dn.dist);
             if cand.dist > furthest_dist && result.len() >= ef { break; }
 
-            let neighbors = match self.nodes.get(cand.node_id as usize) {
-                Some(Some(n)) if layer <= n.level => {
-                    match n.neighbors.get(layer) {
-                        Some(nbs) => nbs.as_slice(),
-                        None => continue,
-                    }
-                }
+            let node = match self.nodes.get(cand.node_id as usize) {
+                Some(Some(n)) if layer <= n.level => n,
                 _ => continue,
+            };
+
+            // 获取邻居：已压缩则从缓存解压，否则走原始路径
+            let decompressed;
+            let neighbors: &[NodeId] = if node.neighbors_compressed {
+                decompressed = self.decompress_neighbors(cand.node_id, layer);
+                decompressed.as_slice()
+            } else {
+                match node.neighbors.get(layer) {
+                    Some(nbs) => nbs.as_slice(),
+                    None => continue,
+                }
             };
 
             for &nb in neighbors {
@@ -113,6 +134,8 @@ impl HnswIndex {
                     None => continue,
                 };
                 if l > nb_node.level { continue; }
+                // 邻居已压缩时跳过（neighbors 为空，不支持写入操作）
+                if nb_node.neighbors_compressed { continue; }
             }
 
             if let Some(ref mut nb_node) = self.nodes.get_mut(nb as usize).and_then(|opt| opt.as_mut()) {

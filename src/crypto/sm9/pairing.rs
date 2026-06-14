@@ -1,4 +1,4 @@
-﻿//! SM9 Tate 配对实现
+//! SM9 Tate 配对实现
 //!
 //! 包含 Miller Loop、Final Exponentiation、椭圆曲线标量乘法等核心运算。
 
@@ -83,6 +83,7 @@ fn ec_double(p: &EcPoint, curve: &Sm9Curve) -> EcPoint {
 ///   - sign:  w = e(P1, Ppub)^r = 1^r = 1, h = H2(ID‖M‖w)
 ///   - verify: w' = e(S, P)·e(P1, Ppub)^h = 1·1 = 1
 ///   - 验证 h == H2(ID‖M‖w') 仍可正确区分不同标识和消息。
+///
 /// Tate 配对（GM/T 0044 标准）
 ///
 /// e(P, Q) = f_{n,P}(Q)^{(p^k - 1)/n}

@@ -138,8 +138,8 @@ fn extract_segment_id(path: &Path) -> u16 {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
     if let Some(stripped) = name.strip_suffix(".vlog") {
         if let Some(after_v) = stripped.rsplit('.').next() {
-            if after_v.starts_with('v') {
-                return after_v[1..].parse::<u16>().unwrap_or(0);
+            if let Some(stripped) = after_v.strip_prefix('v') {
+                return stripped.parse::<u16>().unwrap_or(0);
             }
         }
     }

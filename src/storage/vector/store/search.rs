@@ -9,7 +9,37 @@ use super::SearchResult;
 
 impl VectorStore {
     /// 向量搜索 top-K（自动选择最优引擎）
-    pub fn search(&self, query: &[f32], k: usize) -> Vec<SearchResult> {
+    ///
+    /// 集成 self_learning 闭环：搜索后自动反馈延迟数据用于在线学习。
+    pub fn search(&mut self, query: &[f32], k: usize) -> Vec<SearchResult> {
+        // SelfLearning: 根据工作负载画像推荐参数
+        let tuning = self.self_learning.recommend_params(
+            &super::super::self_learning::workload::WorkloadProfile {
+                avg_dim: self.dim(),
+                avg_k: k,
+                filter_ratio: 0.0,
+                qps: 0.0,
+                total_vectors: self.len(),
+                read_ratio: 1.0,
+            },
+        );
+        // router 尚未支持 ef_search 参数，记录推荐值待后续接入
+        let _ = (&tuning.ef_search, &tuning.nprobe, &tuning.reason);
+
+        // Ensemble LBF: 布隆过滤器预筛 — 如果查询特征区域从未见过，直接返回空
+        if let Some(ref bf) = self.bloom_filter {
+            let dim = query.len();
+            let query_features: Vec<f32> = vec![
+                0.0,
+                dim as f32,
+                query.iter().sum::<f32>() / dim.max(1) as f32,
+                query.iter().map(|x| x * x).sum::<f32>().sqrt(),
+            ];
+            if !bf.contains(&query_features) {
+                return vec![];
+            }
+        }
+
         // PDX: 如果启用了维度垂直存储，使用 PDX 搜索
         if let Some(ref pdx) = self.pdx_store {
             if !pdx.is_empty() {
@@ -26,8 +56,10 @@ impl VectorStore {
             }
         }
 
-        // TurboQuant: 量化预过滤
-        if !self.quant_codes.is_empty() {
+        let start = std::time::Instant::now();
+
+        // TurboQuant: 量化粗排序 → 缩小精确搜索范围
+        let raw_results: Vec<(u64, f32)> = if !self.quant_codes.is_empty() {
             if let Some(ref tq) = self.turbo_quantizer {
                 // 对所有量化向量做粗排序，取 top-k*3 候选
                 let mut scored: Vec<(u64, f32)> = self
@@ -36,32 +68,110 @@ impl VectorStore {
                     .map(|(&id, (codes, norm))| (id, tq.asymmetric_distance(query, codes, *norm)))
                     .collect();
                 scored.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-                // 精确搜索只用 top 候选（加速）
+                // 用候选 ID 集合做精确过滤搜索
+                let candidate_count = (k * 3).max(1);
+                let candidate_ids: std::collections::HashSet<u64> = scored
+                    .iter()
+                    .take(candidate_count)
+                    .map(|(id, _)| *id)
+                    .collect();
+                self.router
+                    .search_filtered(query, k, |id| candidate_ids.contains(&id))
+            } else {
+                self.router.search(query, k)
             }
-        }
+        } else {
+            self.router.search(query, k)
+        };
 
-        self.router
-            .search(query, k)
+        let latency_us = start.elapsed().as_micros() as u64;
+        let result_count = raw_results.len();
+
+        // SelfLearning: 搜索后反馈真实延迟数据
+        self.self_learning.feedback_query(
+            query.len(),
+            k,
+            false,
+            0,
+            "search",
+            latency_us,
+            result_count,
+            1.0,
+            self.len(),
+        );
+
+        raw_results
             .into_iter()
             .map(|(id, score)| SearchResult { id, score })
             .collect()
     }
 
-    /// 批量搜索（超阈值自动 GPU，GustANN 分区调度）
-    pub fn batch_search(&mut self, queries: &[Vec<f32>], k: usize) -> Vec<Vec<SearchResult>> {
-        // GustANN: 将查询分配到最空闲的分区（负载均衡）
-        let _partitions: Vec<usize> = queries.iter().map(|_| self.gust_scheduler.schedule()).collect();
+    /// 带闭环反馈的搜索（供需要显式反馈入口的调用方使用）
+    ///
+    /// 内部调用 search() 并自动记录 self_learning 反馈。
+    pub fn search_with_feedback(&mut self, query: &[f32], k: usize) -> Vec<SearchResult> {
+        self.search(query, k)
+    }
 
-        self.router
-            .batch_search(queries, k)
-            .into_iter()
-            .map(|results| {
-                results
-                    .into_iter()
+    /// 批量搜索（超阈值自动 GPU，GustANN 分区调度）
+    ///
+    /// GustANN 分区调度：将查询分配到最空闲的分区，按分区分组批量搜索后合并。
+    /// 搜索完成后对每个查询调用 feedback_query 反馈延迟。
+    pub fn batch_search(&mut self, queries: &[Vec<f32>], k: usize) -> Vec<Vec<SearchResult>> {
+        // GustANN: 获取 GPU 批处理参数
+        let (_batch_size, _num_partitions) = self.gust_scheduler.gpu_batch_params();
+
+        // 为每个查询分配分区（负载均衡）
+        let partitions: Vec<usize> =
+            queries.iter().map(|_| self.gust_scheduler.schedule()).collect();
+
+        // 按分区分组查询索引
+        let mut groups: std::collections::HashMap<usize, Vec<usize>> =
+            std::collections::HashMap::new();
+        for (idx, &part) in partitions.iter().enumerate() {
+            groups.entry(part).or_default().push(idx);
+        }
+
+        let start = std::time::Instant::now();
+
+        // 按分区批量搜索并合并结果
+        let mut results_by_idx: Vec<Vec<(u64, f32)>> = vec![vec![]; queries.len()];
+        for (_partition, indices) in &groups {
+            let group_queries: Vec<Vec<f32>> =
+                indices.iter().map(|&i| queries[i].clone()).collect();
+            let group_results = self.router.batch_search(&group_queries, k);
+            for (local_i, &global_i) in indices.iter().enumerate() {
+                if let Some(r) = group_results.get(local_i) {
+                    results_by_idx[global_i] = r.clone();
+                }
+            }
+        }
+
+        let latency_us = start.elapsed().as_micros() as u64;
+        let total_vectors = self.len();
+
+        // 转换结果并反馈每个查询的延迟
+        let mut final_results: Vec<Vec<SearchResult>> = Vec::with_capacity(queries.len());
+        for (i, raw) in results_by_idx.into_iter().enumerate() {
+            let result_count = raw.len();
+            self.self_learning.feedback_query(
+                queries[i].len(),
+                k,
+                false,
+                0,
+                "batch_search",
+                latency_us,
+                result_count,
+                1.0,
+                total_vectors,
+            );
+            final_results.push(
+                raw.into_iter()
                     .map(|(id, score)| SearchResult { id, score })
-                    .collect()
-            })
-            .collect()
+                    .collect(),
+            );
+        }
+        final_results
     }
 
     /// 获取 GustANN 负载均衡统计
@@ -79,8 +189,32 @@ impl VectorStore {
             .collect()
     }
 
+    /// PDX 近似搜索（ADSampling 风格，只计算高方差维度）
+    ///
+    /// 比 PDX-BOND 精确搜索快 2-5x，适用于召回率要求不高的场景。
+    pub fn search_pdx_approx(&self, query: &[f32], k: usize, sample_dims: usize) -> Vec<SearchResult> {
+        if let Some(ref pdx) = self.pdx_store {
+            if !pdx.is_empty() {
+                return pdx
+                    .search_approx(query, k, sample_dims)
+                    .into_iter()
+                    .map(|r| SearchResult {
+                        id: r.id,
+                        score: r.distance,
+                    })
+                    .collect();
+            }
+        }
+        vec![]
+    }
+
+    /// 获取 PDX 存储统计信息（维度方差、Block 数量等）
+    pub fn pdx_stats(&self) -> Option<super::super::pdx_layout::PdxStats> {
+        self.pdx_store.as_ref().map(|pdx| pdx.stats())
+    }
+
     /// 近重复检测（返回最近的重复向量 ID 和距离）
-    pub fn find_near_duplicate(&self, query: &[f32], threshold: f32) -> Option<(VectorId, f32)> {
+    pub fn find_near_duplicate(&mut self, query: &[f32], threshold: f32) -> Option<(VectorId, f32)> {
         self.search(query, 1).first().and_then(|r| {
             if r.score <= threshold {
                 Some((r.id, r.score))
@@ -199,5 +333,19 @@ impl VectorStore {
     pub fn feedback_cache(&mut self, accepted: bool) -> f32 {
         let current = self.vcache_threshold.default_threshold();
         self.vcache_threshold.adjust_threshold(current, accepted)
+    }
+
+    /// 计算 query 到指定向量的 PQ 近似距离（ADC — 非对称距离计算）
+    ///
+    /// 利用 HnswIndex::pq_distance() 做查表距离计算，
+    /// 无需访问原始向量，适用于粗排预筛场景。
+    pub fn pq_approx_distance(&self, query: &[f32], id: VectorId) -> Option<f32> {
+        let hnsw = self.router.get_hnsw();
+        if let Some(node) = hnsw.nodes.iter().flatten().find(|n| n.id == id) {
+            if let Some(ref pq_code) = node.pq_code {
+                return hnsw.pq_distance(query, pq_code);
+            }
+        }
+        None
     }
 }

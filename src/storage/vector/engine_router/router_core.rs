@@ -3,7 +3,7 @@ use std::sync::RwLock;
 
 use super::super::hnsw::{HnswConfig, HnswIndex, VectorId};
 use super::super::ivf_pq::{IvfPqConfig, IvfPqIndex};
-use super::super::quake_adaptive::{IndexCandidate, UTuneIndexSelector};
+use super::super::quake_adaptive::{IndexCandidate, QuakePartitionManager, UTuneIndexSelector};
 use super::{EngineType, RouterConfig};
 
 /// 多引擎向量搜索路由器
@@ -21,6 +21,8 @@ pub struct VectorEngineRouter {
     pub(crate) ivf_pq_trained: bool,
     /// UTune 不确定性感知索引选择器
     pub(crate) utune: RwLock<UTuneIndexSelector>,
+    /// Quake 自适应分区管理器
+    pub(crate) quake: QuakePartitionManager,
 }
 
 impl VectorEngineRouter {
@@ -38,6 +40,7 @@ impl VectorEngineRouter {
             ivf_pq_trained: false,
             config,
             utune: RwLock::new(UTuneIndexSelector::new()),
+            quake: QuakePartitionManager::new(),
         }
     }
 

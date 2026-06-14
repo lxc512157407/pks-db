@@ -16,13 +16,8 @@ pub(crate) fn start_fidx_worker(
     let (sender, receiver) = mpsc::sync_channel::<(u16, FidxMsg)>(8192);
     let handle = std::thread::spawn(move || {
         let mut batch: Vec<(u16, FidxMsg)> = Vec::with_capacity(256);
-        loop {
-            match receiver.recv() {
-                Ok(msg) => {
-                    batch.push(msg);
-                }
-                Err(_) => break,
-            }
+        while let Ok(msg) = receiver.recv() {
+            batch.push(msg);
             while batch.len() < batch.capacity() {
                 match receiver.try_recv() {
                     Ok(msg) => batch.push(msg),

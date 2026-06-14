@@ -26,6 +26,8 @@ pub(crate) struct HnswNode {
     /// 每层邻居: neighbors[layer] = Vec<NodeId>
     pub(crate) neighbors: Vec<Vec<NodeId>>,
     pub(crate) level: usize,
+    /// 邻居列表是否已压缩（compress_all_neighbors 后为 true，此时 neighbors 已清空）
+    pub(crate) neighbors_compressed: bool,
 }
 
 /// HNSW 配置
@@ -65,6 +67,9 @@ pub struct HnswIndex {
     pub(crate) free_list: Vec<NodeId>,
     /// PQ 码本：pq_m 个子空间，每个子空间 256 个中心
     pub(crate) pq_codebooks: Option<Vec<Vec<Vec<f32>>>>,
+    /// 压缩邻居列表缓存（ID 压缩优化，用于持久化和内存节省）
+    pub(crate) compressed_neighbor_cache:
+        Option<HashMap<NodeId, super::super::id_compression::CompressedNeighborList>>,
 }
 
 impl HnswIndex {
@@ -78,6 +83,7 @@ impl HnswIndex {
             config,
             free_list: Vec::new(),
             pq_codebooks: None,
+            compressed_neighbor_cache: None,
         }
     }
 

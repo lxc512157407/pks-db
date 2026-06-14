@@ -32,7 +32,7 @@ fn parse_batch_search_params(req: &DsqpRequest) -> (Vec<Vec<f32>>, usize) {
 
 /// 对每条查询向量执行搜索，收集全部结果行
 fn collect_batch_search_results(
-    store: &VectorStore,
+    store: &mut VectorStore,
     queries: &[Vec<f32>],
     k: usize,
 ) -> Vec<HashMap<String, serde_json::Value>> {
@@ -196,9 +196,9 @@ impl DsqpExecutor {
             });
         }
         let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
-        let stores = VECTOR_STORES.read()
+        let mut stores = VECTOR_STORES.write()
             .map_err(|e| crate::error::PksError::Internal(format!("获取向量索引失败: {}", e)))?;
-        let store = match stores.get(&store_key) {
+        let store = match stores.get_mut(&store_key) {
             Some(s) => s,
             None => return Ok(batch_search_store_not_found(&req.table)),
         };

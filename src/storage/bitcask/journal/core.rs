@@ -1,4 +1,4 @@
-﻿//! Journal 子模块 — 核心写入操作
+//! Journal 子模块 — 核心写入操作
 //!
 //! 包含 Journal 的 open/append/append_batch/sync/swap_file 等核心方法，
 //! 以及 Drop 实现和简单的访问器方法。
@@ -168,6 +168,7 @@ impl Journal {
             .read(true)
             .write(true)
             .create(true)
+            .truncate(true)
             .open(self.path.with_extension("tmp_swap"))?;
         writer.file = dummy;
         writer.write_pos = 0;

@@ -1,8 +1,8 @@
-/// Aeris Filter — 自适应范围过滤器
-///
-/// 基于 SIGMOD 2026 论文 "A Strongly and Monotonically Adaptive Range Filter"
-/// 核心：分段线性模型 y = k*x + b，将 key 值映射到块索引
-/// 查询时用模型预测候选块，跳过不可能包含目标值的块
+//! Aeris Filter — 自适应范围过滤器
+//!
+//! 基于 SIGMOD 2026 论文 "A Strongly and Monotonically Adaptive Range Filter"
+//! 核心：分段线性模型 y = k*x + b，将 key 值映射到块索引
+//! 查询时用模型预测候选块，跳过不可能包含目标值的块
 
 /// 分段线性模型
 #[derive(Debug, Clone)]
@@ -27,6 +27,12 @@ pub struct AerisFilter {
     num_blocks: usize,
     /// 自适应：查询误差超过此值时插入新段
     max_error: usize,
+}
+
+impl Default for AerisFilter {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl AerisFilter {

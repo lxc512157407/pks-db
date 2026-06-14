@@ -47,12 +47,37 @@ impl super::McpServer {
     pub fn handle_tools_call(&self, req: JsonRpcRequest) -> JsonRpcResponse {
         let params = match req.params.as_ref() {
             Some(p) => p,
-            None => return jsonrpc::error(req.id, -32602, "Missing params"),
+            None => {
+                return jsonrpc::error_with_data(
+                    req.id,
+                    -32602,
+                    "Missing params",
+                    json!({
+                        "expected_format": {
+                            "name": "string (tool name)",
+                            "arguments": "object (tool arguments)"
+                        }
+                    }),
+                )
+            }
         };
 
         let tool_name = match params.get("name").and_then(|v| v.as_str()) {
             Some(n) => n,
-            None => return jsonrpc::error(req.id, -32602, "Missing tool name"),
+            None => {
+                return jsonrpc::error_with_data(
+                    req.id,
+                    -32602,
+                    "Missing tool name",
+                    json!({
+                        "expected_format": { "name": "<tool_name>", "arguments": {} },
+                        "available_tools": [
+                            "dsqp_execute", "create_table", "list_tables",
+                            "get_stats", "admin"
+                        ]
+                    }),
+                )
+            }
         };
 
         let args = params.get("arguments").cloned().unwrap_or(json!({}));
@@ -63,7 +88,19 @@ impl super::McpServer {
             "list_tables" => self.call_list_tables(),
             "get_stats" => self.call_get_stats(),
             "admin" => self.call_admin(&args),
-            _ => return jsonrpc::error(req.id, -32602, &format!("Unknown tool: {}", tool_name)),
+            _ => {
+                return jsonrpc::error_with_data(
+                    req.id,
+                    -32602,
+                    &format!("Unknown tool: {}", tool_name),
+                    json!({
+                        "available_tools": [
+                            "dsqp_execute", "create_table", "list_tables",
+                            "get_stats", "admin"
+                        ]
+                    }),
+                )
+            }
         };
 
         match result {
@@ -110,7 +147,16 @@ impl super::McpServer {
                     "entries": entries,
                 })
             }
-            _ => return jsonrpc::error(req.id, -32602, &format!("Unknown resource: {}", uri)),
+            _ => {
+                return jsonrpc::error_with_data(
+                    req.id,
+                    -32602,
+                    &format!("Unknown resource: {}", uri),
+                    json!({
+                        "available_resources": ["pks://info", "pks://schema", "pks://audit"]
+                    }),
+                )
+            }
         };
 
         jsonrpc::success(
@@ -202,7 +248,16 @@ impl super::McpServer {
         let messages = match name {
             "search_similar" => self.prompt_search_similar(&args),
             "insert_and_remember" => self.prompt_insert_and_remember(&args),
-            _ => return jsonrpc::error(req.id, -32602, &format!("Unknown prompt: {}", name)),
+            _ => {
+                return jsonrpc::error_with_data(
+                    req.id,
+                    -32602,
+                    &format!("Unknown prompt: {}", name),
+                    json!({
+                        "available_prompts": ["search_similar", "insert_and_remember"]
+                    }),
+                )
+            }
         };
 
         jsonrpc::success(

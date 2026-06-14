@@ -6,6 +6,8 @@
 
 use std::collections::HashMap;
 
+use super::partition::QuakePartitionManager;
+
 /// 索引类型候选
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IndexCandidate {
@@ -121,5 +123,27 @@ impl UTuneIndexSelector {
     /// 获取当前不确定性水平
     pub fn uncertainty(&self) -> f32 {
         self.epsilon
+    }
+
+    /// 根据分区热度感知选择索引类型
+    ///
+    /// 热分区（频繁查询）→ 优先高质量索引（HNSW）保证低延迟
+    /// 冷分区（很少查询）→ 可降级到轻量索引（Flat）节省内存
+    pub fn select_partition_aware(
+        &mut self,
+        quake: &QuakePartitionManager,
+    ) -> (IndexCandidate, bool) {
+        let hot = quake.hottest_partition();
+        let cold = quake.coldest_partition();
+
+        let (candidate, explored) = self.select();
+
+        // 如果有冷分区且当前选了高质量索引，考虑是否值得维护
+        if cold.is_some() && candidate == IndexCandidate::Hnsw && hot.is_none() {
+            // 没有热分区但有冷分区 → 降级到 Flat 省内存
+            return (IndexCandidate::Flat, explored);
+        }
+
+        (candidate, explored)
     }
 }

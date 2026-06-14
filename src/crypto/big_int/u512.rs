@@ -1,4 +1,4 @@
-﻿//! 512-bit 定长无符号整数 — 纯 Rust 实现
+//! 512-bit 定长无符号整数 — 纯 Rust 实现
 //!
 //! 用于 256×256 乘法的中间结果、大数除法等。
 //! 内部用 [u64; 8] 表示（小端序，低位在前）。
@@ -138,7 +138,7 @@ impl U512 {
     }
 
     /// 比较 self 和 other：返回 Ordering
-    pub fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+    pub fn compare(&self, other: &Self) -> std::cmp::Ordering {
         for i in (0..8).rev() {
             if self.words[i] > other.words[i] { return std::cmp::Ordering::Greater; }
             if self.words[i] < other.words[i] { return std::cmp::Ordering::Less; }

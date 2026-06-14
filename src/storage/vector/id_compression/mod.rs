@@ -1,4 +1,4 @@
-﻿//! 向量 ID 无损压缩模块（Lossless Vector ID Compression — Meta/arXiv 2025）
+//! 向量 ID 无损压缩模块（Lossless Vector ID Compression — Meta/arXiv 2025）
 //!
 //! 核心思想：HNSW 邻居列表和 IVF 倒排列表中的向量 ID（u32/u64）
 //! 存在大量冗余，利用以下特性进行无损压缩：
@@ -18,6 +18,9 @@
 mod ans;
 mod bitpack;
 mod compressor;
+
+pub(crate) use compressor::{CompressedIdList, PrefixSumIndex};
+pub(crate) use ans::{CompressedInvertedList, CompressedNeighborList};
 
 
 #[cfg(test)]

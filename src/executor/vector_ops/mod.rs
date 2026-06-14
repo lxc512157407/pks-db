@@ -1,4 +1,4 @@
-﻿//! 向量检索模块 - 负责向量搜索、文本搜索、混合搜索
+//! 向量检索模块 - 负责向量搜索、文本搜索、混合搜索
 //!
 //! 职责：
 //! 1. 向量相似度搜索（HNSW / 暴力扫描）+ 元数据过滤 + 分页
@@ -14,4 +14,4 @@ mod search_ops;
 mod text_hybrid_ops;
 mod index_ops;
 
-pub use search_ops::*;
+pub(crate) use search_ops::*;

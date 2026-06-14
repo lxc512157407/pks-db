@@ -1,4 +1,4 @@
-﻿//! Q-learning 强化学习模块
+//! Q-learning 强化学习模块
 //!
 //! 实现 LITune 的核心 RL 自动调参逻辑：
 //! - LiTuneOptimizer: Q-learning 优化器主体
@@ -187,6 +187,18 @@ impl LiTuneOptimizer {
         // DOT 剪枝：只调整重要参数，跳过不重要参数以加速收敛
         let important: std::collections::HashSet<TunableParam> =
             self.dot_selector.important_params().into_iter().collect();
+
+        // 记录被 DOT 剪枝跳过的不重要参数（VLDB 2025）
+        if self.dot_selector.is_evaluated() {
+            let skipped = self.dot_selector.unimportant_params();
+            if !skipped.is_empty() {
+                tracing::debug!(
+                    step = self.training_steps,
+                    skipped = ?skipped,
+                    "DOT 剪枝：跳过不重要参数以加速收敛"
+                );
+            }
+        }
 
         // 对每个可调参数独立训练（DOT 剪枝后）
         let state = self.state_hash();

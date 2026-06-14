@@ -41,7 +41,18 @@ impl VectorStore {
             None
         };
 
-        let fingerprint = 0; // 简化：使用统一指纹
+        // 使用真实 filter 指纹（取前 5 个元数据 key 作为指纹输入）
+        let meta_sample: Vec<[u8; 8]> = self
+            .metadata
+            .keys()
+            .take(5)
+            .map(|k| k.to_le_bytes())
+            .collect();
+        let fields: Vec<(&str, &[u8])> = meta_sample
+            .iter()
+            .map(|b| ("id", b.as_slice()))
+            .collect();
+        let fingerprint = self.hybrid_optimizer.fingerprint_filter(&fields);
         let strategy = self.hybrid_optimizer.choose_strategy(
             fingerprint,
             estimated_selectivity,

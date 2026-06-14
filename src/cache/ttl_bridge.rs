@@ -1,4 +1,4 @@
-/// TTL Bridge - 委托到 storage::ttl 模块
+//! TTL Bridge - 委托到 storage::ttl 模块
 
 /// 注册 TTL
 pub fn register_ttl(table: &str, key: i64, ttl_secs: u64) {

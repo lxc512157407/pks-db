@@ -19,7 +19,13 @@ impl SVFusionEngine {
 
     /// 选择最优执行设备
     fn select_device(&self, candidate_count: usize) -> Device {
-        if self.data.config.gpu_available && candidate_count > self.data.config.gpu_batch_size / 4 { Device::Gpu } else { Device::Cpu }
+        if self.data.config.gpu_available && candidate_count > self.data.config.gpu_batch_size / 4 {
+            Device::Gpu
+        } else if self.data.config.ssd_available && candidate_count > self.data.config.gpu_batch_size * 2 {
+            Device::Disk
+        } else {
+            Device::Cpu
+        }
     }
 
     /// Stage 1: 查询预处理
@@ -68,11 +74,54 @@ impl SVFusionEngine {
 
     /// 流水线搜索
     pub fn search(&mut self, query: &[f32], k: usize, max_candidates: usize) -> Vec<(VectorId, f32)> {
+        use super::types::{PipelineStage, PipelineTask};
+
         let start = std::time::Instant::now();
+
+        // Stage 1: Preprocess
         let processed_query = self.preprocess(query);
+        let task_pre = PipelineTask {
+            stage: PipelineStage::Preprocess,
+            query: processed_query.clone(),
+            candidates: Vec::new(),
+            distances: Vec::new(),
+            batch_id: 0,
+        };
+        tracing::debug!(stage = ?task_pre.stage, "pipeline stage completed");
+
+        // Stage 2: Navigate (collect candidates)
         let candidates = self.collect_candidates(&processed_query, max_candidates);
+        let task_nav = PipelineTask {
+            stage: PipelineStage::Navigate,
+            query: processed_query.clone(),
+            candidates: candidates.clone(),
+            distances: Vec::new(),
+            batch_id: 0,
+        };
+        tracing::debug!(stage = ?task_nav.stage, candidate_count = candidates.len(), "pipeline stage completed");
+
+        // Stage 3: Distance computation
         let mut distances = self.batch_distance(&processed_query, &candidates);
+        let task_dist = PipelineTask {
+            stage: PipelineStage::Distance,
+            query: processed_query.clone(),
+            candidates: candidates.clone(),
+            distances: distances.clone(),
+            batch_id: 0,
+        };
+        tracing::debug!(stage = ?task_dist.stage, distance_count = distances.len(), "pipeline stage completed");
+
+        // Stage 4: Merge
         let results = self.merge_results(&mut distances, k);
+        let task_merge = PipelineTask {
+            stage: PipelineStage::Merge,
+            query: processed_query,
+            candidates: Vec::new(),
+            distances: results.clone(),
+            batch_id: 0,
+        };
+        tracing::debug!(stage = ?task_merge.stage, result_count = results.len(), "pipeline stage completed");
+
         let elapsed = start.elapsed().as_micros() as f32;
         self.data.stats.total_queries += 1;
         self.data.stats.avg_latency_us = if self.data.stats.total_queries == 1 { elapsed } else { self.data.stats.avg_latency_us * 0.9 + elapsed * 0.1 };

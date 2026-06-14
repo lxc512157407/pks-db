@@ -1,11 +1,11 @@
-/// Bincode 二进制游标
-///
-/// 手工实现 bincode v1 默认配置的序列化格式解码。
-/// 变体 tag 用 u32 LE，string 长度用 u64 LE，array 长度用 u64 LE。
-///
-/// ⚠️ 版本耦合警告
-/// 如果升级 `bincode` crate 版本（如 v2），必须同步更新此解码器。
-/// 建议在 Cargo.toml 中锁定 bincode 版本：`bincode = "~1.3"`
+//! Bincode 二进制游标
+//!
+//! 手工实现 bincode v1 默认配置的序列化格式解码。
+//! 变体 tag 用 u32 LE，string 长度用 u64 LE，array 长度用 u64 LE。
+//!
+//! ⚠️ 版本耦合警告
+//! 如果升级 `bincode` crate 版本（如 v2），必须同步更新此解码器。
+//! 建议在 Cargo.toml 中锁定 bincode 版本：`bincode = "~1.3"`
 
 /// Bincode 格式流式读取游标
 pub(super) struct BincodeCursor<'a> {

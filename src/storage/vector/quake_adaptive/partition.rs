@@ -108,4 +108,19 @@ impl QuakePartitionManager {
             .min_by_key(|(_, s)| s.query_count)
             .map(|(id, _)| *id)
     }
+
+    /// 获取所有分区的公开统计信息
+    ///
+    /// 将内部 PartitionStat 转换为公开的 PartitionStats。
+    pub fn partition_stats(&self) -> Vec<PartitionStats> {
+        self.partition_stats.iter()
+            .map(|(&id, stat)| PartitionStats {
+                partition_id: id,
+                vector_count: stat.vector_count,
+                query_count: stat.query_count,
+                last_query_time: stat.last_access,
+                avg_distance: 0.0,
+            })
+            .collect()
+    }
 }

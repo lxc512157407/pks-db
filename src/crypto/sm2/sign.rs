@@ -1,4 +1,4 @@
-﻿//! SM2 数字签名（签名与验签）
+//! SM2 数字签名（签名与验签）
 //!
 //! 基于 GB/T 32918.2-2016 国家标准。
 
@@ -122,5 +122,15 @@ impl Sm2Signature {
             r: U256::from_bytes_be(&bytes[..32]),
             s: U256::from_bytes_be(&bytes[32..]),
         }
+    }
+
+    /// 批量验证 SM2 签名（GPU 加速）
+    #[cfg(feature = "gpu")]
+    pub fn batch_verify_signatures(
+        public_keys: &[EcPoint],
+        messages: &[&[u8]],
+        signatures: &[Sm2Signature],
+    ) -> Vec<bool> {
+        super::encrypt::gpu_batch_verify(public_keys, messages, signatures)
     }
 }

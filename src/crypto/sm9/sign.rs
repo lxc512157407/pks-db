@@ -1,4 +1,4 @@
-﻿//! SM9 数字签名（签名与验签）
+//! SM9 数字签名（签名与验签）
 //!
 //! 基于 GM/T 0044-2025 国家标准。
 //! 使用 Tate 配对实现基于标识的数字签名。
@@ -107,5 +107,16 @@ impl Sm9Signature {
         );
 
         sig.h == h_check
+    }
+
+    /// 批量验证 SM9 签名（GPU 加速，当 feature = "gpu" 时）
+    #[cfg(feature = "gpu")]
+    pub fn batch_verify(
+        master_public: &EcPoint,
+        ids: &[&[u8]],
+        messages: &[&[u8]],
+        signatures: &[Sm9Signature],
+    ) -> Vec<bool> {
+        super::pairing::gpu_batch_verify(master_public, ids, messages, signatures)
     }
 }

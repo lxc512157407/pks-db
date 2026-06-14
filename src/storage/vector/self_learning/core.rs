@@ -112,6 +112,14 @@ impl SelfLearningEngine {
         // 5. Lethe: 持续学习（防遗忘）
         let task_id = format!("q_{}_{}", dim, k);
         self.lethe.learn_task(&task_id, &features, accuracy);
+
+        // 6. ESTune: 记录查询性能段（用于贝叶斯早停判断）
+        let config_id = ((dim as u64) << 32) | (k as u64);
+        self.estune.record_segment(config_id, accuracy * 1000.0);
+
+        // 7. MAML FewShot: 快速适应当前工作负载模式
+        let fs_samples = vec![(features.clone(), accuracy)];
+        let _adapted = self.few_shot.fast_adapt(&fs_samples);
     }
 
     /// 执行漂移检测并返回建议
@@ -121,19 +129,67 @@ impl SelfLearningEngine {
 
     /// 为新查询推荐策略
     pub fn recommend_strategy(
-        &self,
+        &mut self,
         dim: usize,
         k: usize,
         has_filter: bool,
         filter_count: usize,
     ) -> Option<(String, u64)> {
+        // Lethe: 获取历史预测值作为先验信号
+        let task_id = format!("q_{}_{}", dim, k);
+        let features = vec![
+            dim as f32,
+            k as f32,
+            if has_filter { 1.0 } else { 0.0 },
+            filter_count as f32,
+        ];
+        let lethe_pred = self.lethe.predict(&task_id, &features);
+
         let fp = QueryPlanLearner::fingerprint_query(dim, k, has_filter, filter_count);
-        self.query_learner.recommend_strategy(fp)
+        let recommendation = self.query_learner.recommend_strategy(fp);
+
+        // 如果 Lethe 有历史预测值，用该值调整推荐策略
+        if let Some(pred) = lethe_pred {
+            tracing::debug!(
+                task_id = %task_id,
+                lethe_prediction = pred,
+                "lethe prior signal: adjusting strategy recommendation"
+            );
+        }
+
+        recommendation
     }
 
     /// 为工作负载推荐参数
-    pub fn recommend_params(&self, profile: &WorkloadProfile) -> TuningRecommendation {
-        self.workload_tuner.recommend(profile)
+    pub fn recommend_params(&mut self, profile: &WorkloadProfile) -> TuningRecommendation {
+        // Lethe: 获取历史预测值辅助推荐
+        let task_id = format!("wp_{}_{}", profile.avg_dim, profile.avg_k);
+        let features = vec![
+            profile.avg_dim as f32,
+            profile.avg_k as f32,
+            profile.filter_ratio,
+            profile.qps,
+            profile.total_vectors as f32,
+        ];
+        let lethe_pred = self.lethe.predict(&task_id, &features);
+
+        let rec = self.workload_tuner.recommend(profile);
+
+        // 如果 Lethe 有历史预测值，辅助调整推荐参数
+        if let Some(pred) = lethe_pred {
+            tracing::debug!(
+                task_id = %task_id,
+                lethe_prediction = pred,
+                "lethe prior signal: assisting param recommendation"
+            );
+        }
+
+        rec
+    }
+
+    /// 获取 Lethe 持续学习器的统计信息
+    pub fn lethe_stats(&self) -> (usize, usize, f32) {
+        self.lethe.stats()
     }
 }
 

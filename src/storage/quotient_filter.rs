@@ -1,19 +1,18 @@
-/// Adaptive Quotient Filter
-///
-/// 基于 SIGMOD'25 "Adaptive Quotient Filters" (Wen et al.)
-///
-/// 替代 Bloom Filter 的优势：
-/// - 支持删除操作
-/// - 支持动态扩容
-/// - 更好的空间效率
-/// - 对抗性负载保证
-///
-/// 核心原理：quotienting — 将哈希值分为 quotient（商，作为槽位索引）
-/// 和 remainder（余数，存储在槽位中）
+//! Adaptive Quotient Filter
+//!
+//! 基于 SIGMOD'25 "Adaptive Quotient Filters" (Wen et al.)
+//!
+//! 替代 Bloom Filter 的优势：
+//! - 支持删除操作
+//! - 支持动态扩容
+//! - 更好的空间效率
+//! - 对抗性负载保证
+//!
+//! 核心原理：quotienting — 将哈希值分为 quotient（商，作为槽位索引）
+//! 和 remainder（余数，存储在槽位中）
 
 /// Quotient Filter 槽位
-#[derive(Debug, Clone)]
-#[derive(Default)]
+#[derive(Debug, Clone, Default)]
 struct Slot {
     /// 存储的余数
     remainder: u64,
@@ -26,7 +25,6 @@ struct Slot {
     /// 是否是集群的开始
     is_shifted: bool,
 }
-
 
 /// Adaptive Quotient Filter
 pub struct QuotientFilter {
@@ -64,7 +62,9 @@ impl QuotientFilter {
             8
         } else {
             (expected_items as f64).log2().ceil() as u32 + 1
-        }.max(4).min(24);
+        }
+        .max(4)
+        .min(24);
         let remainder_bits = 8;
         Self::new(quotient_bits, remainder_bits)
     }
@@ -94,7 +94,11 @@ impl QuotientFilter {
         let mut idx = quotient;
 
         // 跳过已占用的非终止位置
-        while idx < num_slots && self.slots[idx].occupied && !self.slots[idx].run_ended && self.slots[idx].is_shifted {
+        while idx < num_slots
+            && self.slots[idx].occupied
+            && !self.slots[idx].run_ended
+            && self.slots[idx].is_shifted
+        {
             idx += 1;
             if idx >= num_slots {
                 idx = 0;
@@ -265,5 +269,3 @@ impl QuotientFilter {
         base_fpr * self.load_factor()
     }
 }
-
-

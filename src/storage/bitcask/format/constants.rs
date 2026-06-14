@@ -1,13 +1,13 @@
-/// 帧格式常量与标记定义
-///
-/// 帧布局：
-///   [magic:4][payload_len:4][payload:N][crc32:4]
-///   总开销 = 12 字节/帧
-///
-/// Payload 布局（按 tag）：
-///   Insert:    [tag:1][ns_id:2][key_len:2][key][value_len:4][value][expires_at:8]
-///   Remove:    [tag:1][ns_id:2][key_len:2][key]
-///   Namespace: [tag:1][ns_id:2][name_len:2][name]
+//! 帧格式常量与标记定义
+//!
+//! 帧布局：
+//!   [magic:4][payload_len:4][payload:N][crc32:4]
+//!   总开销 = 12 字节/帧
+//!
+//! Payload 布局（按 tag）：
+//!   Insert:    [tag:1][ns_id:2][key_len:2][key][value_len:4][value][expires_at:8]
+//!   Remove:    [tag:1][ns_id:2][key_len:2][key]
+//!   Namespace: [tag:1][ns_id:2][name_len:2][name]
 
 // ── 帧常量 ──────────────────────────────────────────────────────────────
 

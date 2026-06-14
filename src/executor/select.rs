@@ -35,13 +35,13 @@ impl DsqpExecutor {
         // 4. 智能扫描：无过滤 + 有投影 → scan_projected 下推
         let filters = Self::extract_table_filters(&req.filters, &req.table);
         let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
-        let (rows, need_projection) = if filters.is_empty() && field_list.is_some() {
-            // P1 优化：投影下推到存储层，只读取需要的列
-            let fields = field_list.unwrap().clone();
-            let rows = self.storage.scan_projected(&req.table, &fields)?;
-            (rows, false)
-        } else {
-            (self.execute_filtered_scan(req)?, true)
+        let (rows, need_projection) = match (filters.is_empty(), field_list) {
+            (true, Some(fields)) => {
+                // P1 优化：投影下推到存储层，只读取需要的列
+                let rows = self.storage.scan_projected(&req.table, fields)?;
+                (rows, false)
+            }
+            _ => (self.execute_filtered_scan(req)?, true),
         };
         // 5. 排序
         let sorted_rows = self.apply_sorting(rows, req)?;
