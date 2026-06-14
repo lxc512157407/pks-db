@@ -1,4 +1,4 @@
-/// Region 基础功能测试：pack/unpack、append/read、batch、sync、metas
+﻿//! Region 基础功能测试：pack/unpack、append/read、batch、sync、metas
 
 use super::*;
 use crate::storage::bitcask::format::{

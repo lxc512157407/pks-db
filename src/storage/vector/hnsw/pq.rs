@@ -16,7 +16,7 @@ impl HnswIndex {
     /// 内存优化：128维 f32 = 512B → m 字节（m=8 时 8B，压缩 64x）
     /// 搜索优化：粗筛用 PQ 距离（查表），精排用原始向量
     pub fn enable_pq(&mut self, pq_m: usize) {
-        if pq_m == 0 || self.config.dim % pq_m != 0 { return; }
+        if pq_m == 0 || !self.config.dim.is_multiple_of(pq_m) { return; }
         self.config.pq_m = pq_m;
 
         let dim = self.config.dim;
@@ -193,7 +193,7 @@ impl HnswIndex {
                 if cand.dist > furthest_dist && result.len() >= ef { break; }
 
                 let neighbors = match self.nodes.get(cand.node_id as usize) {
-                    Some(Some(n)) => match n.neighbors.get(0) {
+                    Some(Some(n)) => match n.neighbors.first() {
                         Some(nbs) => nbs.as_slice(),
                         None => continue,
                     },

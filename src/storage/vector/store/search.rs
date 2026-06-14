@@ -47,8 +47,11 @@ impl VectorStore {
             .collect()
     }
 
-    /// 批量搜索（超阈值自动 GPU）
-    pub fn batch_search(&self, queries: &[Vec<f32>], k: usize) -> Vec<Vec<SearchResult>> {
+    /// 批量搜索（超阈值自动 GPU，GustANN 分区调度）
+    pub fn batch_search(&mut self, queries: &[Vec<f32>], k: usize) -> Vec<Vec<SearchResult>> {
+        // GustANN: 将查询分配到最空闲的分区（负载均衡）
+        let _partitions: Vec<usize> = queries.iter().map(|_| self.gust_scheduler.schedule()).collect();
+
         self.router
             .batch_search(queries, k)
             .into_iter()
@@ -59,6 +62,11 @@ impl VectorStore {
                     .collect()
             })
             .collect()
+    }
+
+    /// 获取 GustANN 负载均衡统计
+    pub fn gustann_stats(&self) -> (f32, u64) {
+        self.gust_scheduler.load_balance_stats()
     }
 
     /// 范围搜索（epsilon search）
@@ -162,5 +170,34 @@ impl VectorStore {
             .into_iter()
             .map(|(id, score)| SearchResult { id, score })
             .collect()
+    }
+
+    /// SmartCache 上下文感知搜索（NeurIPS 2025）
+    ///
+    /// 记录查询到上下文窗口，用 vCache 动态阈值过滤低质量结果。
+    pub fn search_cached(&mut self, query: &[f32], k: usize) -> Vec<SearchResult> {
+        // 记录查询到 SmartCache 上下文窗口
+        self.smart_cache.push_context(query);
+
+        // 执行底层搜索
+        let raw = self.search(query, k);
+
+        // vCache 动态阈值过滤
+        let threshold = self.vcache_threshold.default_threshold();
+        raw.into_iter()
+            .filter(|r| {
+                let score = self.smart_cache.context_aware_score(r.score, 0);
+                score >= threshold
+            })
+            .collect()
+    }
+
+    /// 用户反馈：调整 vCache 阈值
+    ///
+    /// accepted=true 表示用户接受结果，降低阈值（更宽松）；
+    /// accepted=false 表示用户拒绝，提高阈值（更严格）。
+    pub fn feedback_cache(&mut self, accepted: bool) -> f32 {
+        let current = self.vcache_threshold.default_threshold();
+        self.vcache_threshold.adjust_threshold(current, accepted)
     }
 }

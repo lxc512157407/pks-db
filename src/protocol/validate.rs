@@ -1,6 +1,5 @@
 /// Request validation logic
 use serde_json::Value;
-use std::collections::HashSet;
 
 use super::operation::DsqpOperation;
 use super::request::DsqpRequest;
@@ -24,13 +23,6 @@ pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> crate::error::PksR
             continue;
         }
         validate_value_depth(val, 4)?;
-    }
-    if !req.filters.is_empty() {
-        let filter_tables: HashSet<&String> =
-            req.filters.keys().filter(|k| !k.starts_with('$')).collect();
-        for table_name in req.fields.keys() {
-            if !filter_tables.contains(table_name) && table_name.as_str() != req.table {}
-        }
     }
     if req.operation == DsqpOperation::Aggregate && req.aggregate.is_none() {
         return Err(crate::error::PksError::ValidationError(

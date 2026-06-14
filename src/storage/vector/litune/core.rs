@@ -1,11 +1,11 @@
-/// LITune 核心类型与配置定义
-///
-/// 定义 RL 自动调参所需的基础类型：
-/// - TunableParam: 可调参数枚举（ef_search、M、nprobe、pq_m）
-/// - ParamRange: 参数取值范围
-/// - QueryObservation: 查询性能观测值
-/// - LiTuneConfig: 优化器配置
-/// - LiTuneStats: 优化器统计信息
+﻿//! LITune 核心类型与配置定义
+//!
+//! 定义 RL 自动调参所需的基础类型：
+//! - TunableParam: 可调参数枚举（ef_search、M、nprobe、pq_m）
+//! - ParamRange: 参数取值范围
+//! - QueryObservation: 查询性能观测值
+//! - LiTuneConfig: 优化器配置
+//! - LiTuneStats: 优化器统计信息
 
 use std::collections::HashMap;
 

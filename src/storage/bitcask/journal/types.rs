@@ -1,7 +1,7 @@
-/// Journal 子模块 — 类型定义
-///
-/// 包含同步策略（SyncPolicy）、写入器（JournalWriter）、
-/// mmap 读状态（MmapState）以及批量写入结果（BatchResult）。
+﻿//! Journal 子模块 — 类型定义
+//!
+//! 包含同步策略（SyncPolicy）、写入器（JournalWriter）、
+//! mmap 读状态（MmapState）以及批量写入结果（BatchResult）。
 
 use memmap2::Mmap;
 use std::fs::File;
@@ -10,8 +10,10 @@ use std::path::PathBuf;
 // ── 同步策略 ────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Copy)]
+#[derive(Default)]
 pub enum SyncPolicy {
     /// 每次 flush() 调用才 fsync（默认，最高性能）
+    #[default]
     OnFlush,
     /// 真正的 group commit：收集一批写入后单次 fsync
     GroupCommit { max_batch: usize },
@@ -19,11 +21,6 @@ pub enum SyncPolicy {
     WriteThrough,
 }
 
-impl Default for SyncPolicy {
-    fn default() -> Self {
-        Self::OnFlush
-    }
-}
 
 // ── 内部写入器 ──────────────────────────────────────────────────────────
 

@@ -1,4 +1,4 @@
-/// 过滤工具：SIMD 向量化、key 范围提取、过滤条件解析、行级过滤、原子操作
+﻿//! 过滤工具：SIMD 向量化、key 范围提取、过滤条件解析、行级过滤、原子操作
 
 use crate::storage::columnar_store::ColumnValue;
 use crate::storage::gpu::{FilterOp, FilterValue};
@@ -128,11 +128,7 @@ pub fn parse_filter_op(val: &Value) -> Option<FilterOp> {
         Value::Number(n) => {
             if let Some(i) = n.as_i64() {
                 Some(FilterOp::Eq(FilterValue::Int(i)))
-            } else if let Some(f) = n.as_f64() {
-                Some(FilterOp::Eq(FilterValue::Float(f)))
-            } else {
-                None
-            }
+            } else { n.as_f64().map(|f| FilterOp::Eq(FilterValue::Float(f))) }
         }
         Value::String(s) => Some(FilterOp::Eq(FilterValue::Str(s.clone()))),
         Value::Object(obj) => parse_filter_object(obj),
@@ -172,11 +168,7 @@ fn number_to_filter_value(v: &Value) -> Option<FilterValue> {
         Value::Number(n) => {
             if let Some(i) = n.as_i64() {
                 Some(FilterValue::Int(i))
-            } else if let Some(f) = n.as_f64() {
-                Some(FilterValue::Float(f))
-            } else {
-                None
-            }
+            } else { n.as_f64().map(FilterValue::Float) }
         }
         Value::String(s) => Some(FilterValue::Str(s.clone())),
         _ => None,

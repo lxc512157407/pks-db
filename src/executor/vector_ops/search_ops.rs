@@ -1,9 +1,9 @@
-/// 向量搜索操作模块
-///
-/// 职责：
-/// 1. 向量相似度搜索（HNSW / 暴力扫描）+ 元数据过滤 + 分页
-/// 2. 二进制元数据匹配辅助函数
-/// 3. 搜索结果构建辅助函数
+﻿//! 向量搜索操作模块
+//!
+//! 职责：
+//! 1. 向量相似度搜索（HNSW / 暴力扫描）+ 元数据过滤 + 分页
+//! 2. 二进制元数据匹配辅助函数
+//! 3. 搜索结果构建辅助函数
 
 use super::super::DsqpExecutor;
 use super::super::VECTOR_STORES;
@@ -178,10 +178,10 @@ fn value_match_str(actual: &str, expected: &Value) -> bool {
             if let Ok(f) = actual.parse::<f64>() {
                 if let Some(en) = n.as_f64() { return (f - en).abs() < f64::EPSILON; }
             }
-            actual == &n.to_string()
+            actual == n.to_string()
         }
-        Value::Bool(b) => actual == &b.to_string(),
-        _ => actual == &expected.to_string(),
+        Value::Bool(b) => actual == b.to_string(),
+        _ => actual == expected,
     }
 }
 
@@ -192,7 +192,7 @@ fn build_search_results(
     store: &VectorStore,
 ) -> Vec<HashMap<String, Value>> {
     results.into_iter()
-        .filter(|r| threshold.map_or(true, |t| r.score <= t))
+        .filter(|r| threshold.is_none_or(|t| r.score <= t))
         .map(|r| {
             let mut row = HashMap::new();
             row.insert("_id".into(), json!(r.id));
@@ -211,7 +211,7 @@ fn build_search_results_raw(
     store: &VectorStore,
 ) -> Vec<HashMap<String, Value>> {
     results.into_iter()
-        .filter(|(_, score)| threshold.map_or(true, |t| *score <= t))
+        .filter(|(_, score)| threshold.is_none_or(|t| *score <= t))
         .map(|(id, score)| {
             let mut row = HashMap::new();
             row.insert("_id".into(), json!(id));

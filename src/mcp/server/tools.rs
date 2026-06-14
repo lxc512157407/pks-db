@@ -13,7 +13,7 @@
 /// - tools_route：9 个 DSQP 操作 → 内部 DsqpOperation 的智能路由
 /// - tools_translate：过滤器翻译、select 解析、聚合函数解析、legacy 操作解析等辅助函数
 use crate::protocol::{
-    AggregateField, AggregateFunction, AggregateSpec, DsqpRequest, OrderBy, Pagination,
+    AggregateField, AggregateSpec, DsqpRequest, OrderBy, Pagination,
     SortDirection,
 };
 use serde_json::{json, Value};

@@ -1,12 +1,12 @@
-/// MCP SSE (Server-Sent Events) 响应构建 — 2025-11-25 Streamable HTTP
-///
-/// 当客户端发送 Accept: text/event-stream 时，构建 SSE 流式响应。
-/// SSE 格式：
-///   event: message
-///   data: {"jsonrpc":"2.0",...}
-///
-/// 当前实现：将 JSON-RPC 响应包装为单个 SSE event 返回。
-/// 后续可扩展为分块流式（大数据集分批推送）。
+﻿//! MCP SSE (Server-Sent Events) 响应构建 — 2025-11-25 Streamable HTTP
+//!
+//! 当客户端发送 Accept: text/event-stream 时，构建 SSE 流式响应。
+//! SSE 格式：
+//!   event: message
+//!   data: {"jsonrpc":"2.0",...}
+//!
+//! 当前实现：将 JSON-RPC 响应包装为单个 SSE event 返回。
+//! 后续可扩展为分块流式（大数据集分批推送）。
 
 use super::server::McpServer;
 use http_body_util::Full;

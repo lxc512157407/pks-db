@@ -9,5 +9,4 @@ mod compressor;
 mod scheduler;
 
 pub use quantizer::TurboQuantizer;
-pub use compressor::MultiVectorCompressor;
 pub use scheduler::GustAnnScheduler;

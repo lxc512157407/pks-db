@@ -1,13 +1,13 @@
-/// Actuate 模块 - 处理外部动作（webhook、触发器等）
-///
-/// 职责：
-/// 1. 解析动作类型（webhook/trigger/notify/script）
-/// 2. 执行对应的外部动作
-/// 3. 返回执行结果
-///
-/// 设计原则：
-/// - 错误隔离：内部错误转换为用户友好提示
-/// - 安全检查：禁止执行危险脚本
+﻿//! Actuate 模块 - 处理外部动作（webhook、触发器等）
+//!
+//! 职责：
+//! 1. 解析动作类型（webhook/trigger/notify/script）
+//! 2. 执行对应的外部动作
+//! 3. 返回执行结果
+//!
+//! 设计原则：
+//! - 错误隔离：内部错误转换为用户友好提示
+//! - 安全检查：禁止执行危险脚本
 
 use super::DsqpExecutor;
 use crate::error::{PksError, PksResult};

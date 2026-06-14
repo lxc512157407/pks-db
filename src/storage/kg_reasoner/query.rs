@@ -1,4 +1,4 @@
-/// KG Reasoner - 查询方法（利用倒排索引加速）
+﻿//! KG Reasoner - 查询方法（利用倒排索引加速）
 
 use super::graph::KnowledgeGraph;
 use super::types::{Triple, TriplePattern};
@@ -12,7 +12,7 @@ impl KnowledgeGraph {
 
     /// 不可变查询（用于推理内部调用，不更新统计）
     pub(crate) fn query_immutable(&self, pattern: &TriplePattern) -> Vec<Triple> {
-        let is_var = |opt: &Option<String>| opt.as_ref().map_or(false, |s| s.starts_with('?'));
+        let is_var = |opt: &Option<String>| opt.as_ref().is_some_and(|s| s.starts_with('?'));
 
         let candidates = match (is_var(&pattern.subject), is_var(&pattern.predicate), is_var(&pattern.object)) {
             (false, false, false) => {

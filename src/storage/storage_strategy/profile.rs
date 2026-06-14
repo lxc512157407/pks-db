@@ -1,7 +1,7 @@
-/// 存储策略配置定义与设备检测
-///
-/// 包含 StorageProfile、ResolvedConfig、FlushStrategy、
-/// DeviceCapabilities、StorageType 等类型定义。
+﻿//! 存储策略配置定义与设备检测
+//!
+//! 包含 StorageProfile、ResolvedConfig、FlushStrategy、
+//! DeviceCapabilities、StorageType 等类型定义。
 
 use std::sync::OnceLock;
 
@@ -200,7 +200,7 @@ fn total_memory_mb() -> u64 {
         }
     }
     #[cfg(target_os = "windows")]
-    { return 4096; }
+    { 4096}
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     { 2048 }
 }

@@ -11,6 +11,5 @@ pub mod update;
 
 // 重导出所有公共函数
 pub use filter::{filter_rows, eval_filter_op};
-pub(crate) use filter::wildcard_match;
 pub use project::{values_to_compact, project_fields};
 pub use update::{apply_update_operation_to_value, parse_snapshot_key};

@@ -176,7 +176,7 @@ impl Sm4Cipher {
 
     /// CBC 模式解密
     pub fn decrypt_cbc(&self, iv: &[u8; 16], ciphertext: &[u8]) -> Option<Vec<u8>> {
-        if ciphertext.len() % 16 != 0 || ciphertext.is_empty() {
+        if !ciphertext.len().is_multiple_of(16) || ciphertext.is_empty() {
             return None;
         }
 

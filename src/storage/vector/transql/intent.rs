@@ -7,7 +7,6 @@
 /// 替代 LLM 调用的思路一致 — 区别是我们用查询特征代替 embedding。
 use std::collections::HashMap;
 
-use super::super::hnsw::VectorId;
 
 /// 查询意图类型
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

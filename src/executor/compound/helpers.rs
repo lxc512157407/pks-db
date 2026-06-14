@@ -1,7 +1,7 @@
-/// 复合查询辅助工具模块
-///
-/// 提供条件解析、行匹配和 FilterOp 匹配等通用工具方法，
-/// 供单表复合查询和 JOIN 复合查询共用。
+﻿//! 复合查询辅助工具模块
+//!
+//! 提供条件解析、行匹配和 FilterOp 匹配等通用工具方法，
+//! 供单表复合查询和 JOIN 复合查询共用。
 
 use crate::executor::DsqpExecutor;
 use crate::protocol::FilterOp;
@@ -78,17 +78,17 @@ impl DsqpExecutor {
         match op {
             FilterOp::Eq(expected) => val == expected,
             FilterOp::Ne(expected) => val != expected,
-            FilterOp::Gt(n) => val.as_f64().map_or(false, |v| v > *n),
-            FilterOp::Gte(n) => val.as_f64().map_or(false, |v| v >= *n),
-            FilterOp::Lt(n) => val.as_f64().map_or(false, |v| v < *n),
-            FilterOp::Lte(n) => val.as_f64().map_or(false, |v| v <= *n),
+            FilterOp::Gt(n) => val.as_f64().is_some_and(|v| v > *n),
+            FilterOp::Gte(n) => val.as_f64().is_some_and(|v| v >= *n),
+            FilterOp::Lt(n) => val.as_f64().is_some_and(|v| v < *n),
+            FilterOp::Lte(n) => val.as_f64().is_some_and(|v| v <= *n),
             FilterOp::In(values) => values.contains(val),
             FilterOp::Nin(values) => !values.contains(val),
             FilterOp::Like(pattern) => {
                 let s = val.as_str().unwrap_or("");
                 let regex_pattern = pattern.replace('%', ".*").replace('_', ".");
                 regex::Regex::new(&format!("^{}$", regex_pattern))
-                    .map_or(false, |re| re.is_match(s))
+                    .is_ok_and(|re| re.is_match(s))
             }
             FilterOp::NotLike(pattern) => {
                 let s = val.as_str().unwrap_or("");
@@ -103,10 +103,10 @@ impl DsqpExecutor {
                 if *exists { !val.is_null() } else { val.is_null() }
             }
             FilterOp::Regex(pattern) => regex::Regex::new(pattern)
-                .map_or(false, |re| val.as_str().map_or(false, |s| re.is_match(s))),
-            FilterOp::Between(lo, hi) => val.as_f64().map_or(false, |v| v >= *lo && v <= *hi),
+                .is_ok_and(|re| val.as_str().is_some_and(|s| re.is_match(s))),
+            FilterOp::Between(lo, hi) => val.as_f64().is_some_and(|v| v >= *lo && v <= *hi),
             FilterOp::Contains(substr) => {
-                val.as_str().map_or(false, |s| s.contains(substr.as_str()))
+                val.as_str().is_some_and(|s| s.contains(substr.as_str()))
             }
             _ => true,
         }

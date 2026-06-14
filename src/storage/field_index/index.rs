@@ -1,7 +1,7 @@
-/// 字段索引实现
-///
-/// 封存 Region 内索引字段的倒排索引。
-/// 结构：field_name → { value → Bitmap(record_indices) }
+﻿//! 字段索引实现
+//!
+//! 封存 Region 内索引字段的倒排索引。
+//! 结构：field_name → { value → Bitmap(record_indices) }
 
 use super::bitmap::Bitmap;
 use serde::{Deserialize, Serialize};
@@ -27,7 +27,7 @@ impl FieldIndex {
             .entry(field_name.to_string())
             .or_default()
             .entry(value.to_string())
-            .or_insert_with(Bitmap::new)
+            .or_default()
             .set(record_idx);
     }
 
@@ -66,8 +66,8 @@ impl FieldIndex {
     /// 估算内存使用量（字节）
     pub fn memory_usage(&self) -> usize {
         let mut total = 0;
-        for (_, values) in &self.index {
-            for (_, bitmap) in values {
+        for values in self.index.values() {
+            for bitmap in values.values() {
                 total += bitmap.word_count() * 8;
             }
         }

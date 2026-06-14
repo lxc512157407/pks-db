@@ -1,10 +1,10 @@
-/// Agent Memory 模块 - 负责处理 AI Agent 记忆相关操作
-///
-/// 职责：
-/// 1. Observe：注册观察者
-/// 2. Subscribe：Pull 模式事件拉取
-/// 3. Remember：短期/长期记忆存储
-/// 4. Recall：基于 BM25 的记忆检索
+﻿//! Agent Memory 模块 - 负责处理 AI Agent 记忆相关操作
+//!
+//! 职责：
+//! 1. Observe：注册观察者
+//! 2. Subscribe：Pull 模式事件拉取
+//! 3. Remember：短期/长期记忆存储
+//! 4. Recall：基于 BM25 的记忆检索
 
 use super::{DsqpExecutor, AUTO_ID};
 use crate::error::{PksError, PksResult};

@@ -1,7 +1,7 @@
-/// StorageBackend trait 实现
-///
-/// 将 PaxBackend 的 StorageBackend trait 实现从 mod.rs 拆分出来，
-/// 以满足单文件不超过 300 行的架构约束。
+﻿//! StorageBackend trait 实现
+//!
+//! 将 PaxBackend 的 StorageBackend trait 实现从 mod.rs 拆分出来，
+//! 以满足单文件不超过 300 行的架构约束。
 
 use super::*;
 use crate::entity::EntityDef;

@@ -1,12 +1,12 @@
-/// 图感知重排序 (Graph-Aware Reranking)
-///
-/// 输入：RRF 融合结果 + 知识图谱 + 社区
-/// 输出：重排序后的结果
-///
-/// 增强因素：
-///   1. 社区匹配：文档实体与查询实体在同一社区 → boost
-///   2. 连接度：高连接度的实体更可靠 → log(degree+1) boost
-///   3. 路径验证：查询实体与文档实体间有短路径 → boost
+﻿//! 图感知重排序 (Graph-Aware Reranking)
+//!
+//! 输入：RRF 融合结果 + 知识图谱 + 社区
+//! 输出：重排序后的结果
+//!
+//! 增强因素：
+//!   1. 社区匹配：文档实体与查询实体在同一社区 → boost
+//!   2. 连接度：高连接度的实体更可靠 → log(degree+1) boost
+//!   3. 路径验证：查询实体与文档实体间有短路径 → boost
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -107,7 +107,7 @@ fn calc_doc_boost(
 }
 
 /// 构建实体 → 社区映射
-fn build_entity_community_map<'a>(communities: &'a [Community]) -> HashMap<&'a str, usize> {
+fn build_entity_community_map(communities: &[Community]) -> HashMap<&str, usize> {
     let mut map = HashMap::new();
     for comm in communities {
         for member in &comm.members {

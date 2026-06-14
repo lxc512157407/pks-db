@@ -1,7 +1,6 @@
-/// PaxTable TieredStore 集成方法
+﻿/// PaxTable TieredStore 集成方法
 ///
 /// 三层内存管理：Hot/Warm/Cold 的晋升、降级和预算控制
-
 impl super::PaxTable {
     /// 估算单个块的内存大小
     pub fn estimate_block_size(&self, block_idx: usize) -> usize {
@@ -17,7 +16,7 @@ impl super::PaxTable {
 
     /// 确保块在 Hot 层
     pub fn ensure_block_hot(&mut self, block_idx: usize) {
-        if self.blocks.get(block_idx).map_or(false, |b| !b.evicted) {
+        if self.blocks.get(block_idx).is_some_and(|b| !b.evicted) {
             self.tiered.touch_hot(block_idx);
             return;
         }

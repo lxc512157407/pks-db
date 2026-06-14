@@ -30,7 +30,7 @@ impl super::PksEngine {
             .last()
             .map(|&rp| {
                 let (_, off) = super::super::region::unpack_record_ptr(rp);
-                off as u64 + 4096
+                off + 4096
             })
             .unwrap_or(0);
         journal.ensure_mmap(max_needed).ok();

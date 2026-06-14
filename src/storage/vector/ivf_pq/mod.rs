@@ -18,4 +18,3 @@ mod public;
 
 pub use core::{IvfPqConfig, IvfPqIndex};
 pub use public::kmeans_public;
-pub(crate) use train::{kmeans, nearest_centroid};

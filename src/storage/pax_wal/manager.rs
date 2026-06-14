@@ -1,6 +1,6 @@
-/// PAX WAL 管理器
-///
-/// 管理 WAL 写入、回放、订阅和检查点功能。
+﻿//! PAX WAL 管理器
+//!
+//! 管理 WAL 写入、回放、订阅和检查点功能。
 
 use super::types::{PaxWalEntry, PaxWalOp, ChangeNotification, ChangeSubscriber};
 use crate::storage::wal::{GroupCommitWal, WalConfig, WalEntry, WalOpType, WalReader};
@@ -32,7 +32,7 @@ impl PaxWalManager {
     pub fn new_with_wal(data_dir: impl AsRef<Path>) -> io::Result<Self> {
         let dir = data_dir.as_ref().to_path_buf();
         std::fs::create_dir_all(&dir)?;
-        let wal = GroupCommitWal::new(WalConfig::new(&dir.join("pax.wal")))?;
+        let wal = GroupCommitWal::new(WalConfig::new(dir.join("pax.wal")))?;
         Ok(PaxWalManager { wal: Some(wal), data_dir: dir, subscribers: Vec::new(), checkpoint_running: AtomicBool::new(false), last_checkpoint_lsn: AtomicU64::new(0), checkpoint_handle: None, shutdown: Arc::new(AtomicBool::new(false)) })
     }
 

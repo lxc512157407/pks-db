@@ -1,7 +1,7 @@
-/// 块级脏位图
-///
-/// 使用 AtomicU64 位图追踪哪些 PaxBlock 被修改。
-/// 支持无锁标记前 64 个块，超过 64 块时退化为 Vec<bool>。
+﻿//! 块级脏位图
+//!
+//! 使用 AtomicU64 位图追踪哪些 PaxBlock 被修改。
+//! 支持无锁标记前 64 个块，超过 64 块时退化为 Vec<bool>。
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -17,6 +17,12 @@ pub struct BlockDirtyMap {
     extended: parking_lot::RwLock<Vec<bool>>,
     /// 总块数上限（当前活跃块数）
     block_count: AtomicU64,
+}
+
+impl Default for BlockDirtyMap {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl BlockDirtyMap {

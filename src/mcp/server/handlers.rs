@@ -159,7 +159,9 @@ impl super::McpServer {
                                 "primary_key": f.primary_key,
                                 "nullable": f.nullable,
                                 "indexed": f.indexed,
-                                "zone_map": f.zone_map
+                                "zone_map": f.zone_map,
+                                "sensitive": f.sensitive,
+                                "hidden": f.hidden
                             })
                         })
                         .collect();

@@ -1,7 +1,7 @@
-/// 512 位大数除法运算模块
-///
-/// 包含 U512 的除法、模约简等重量级运算，
-/// 以及辅助的比较和减法函数。
+﻿//! 512 位大数除法运算模块
+//!
+//! 包含 U512 的除法、模约简等重量级运算，
+//! 以及辅助的比较和减法函数。
 
 use super::{U256, U512};
 
@@ -17,18 +17,18 @@ impl U512 {
         // 从最高位开始逐位减
         for _i in (0..256u32).rev() {
             // 左移 quotient 1 位
-            let _carry_q = (quotient[7] >> 63) as u64;
+            let _carry_q = quotient[7] >> 63;
             for j in (1..8).rev() {
                 quotient[j] = (quotient[j] << 1) | (quotient[j - 1] >> 63);
             }
-            quotient[0] = quotient[0] << 1;
+            quotient[0] <<= 1;
 
             // 左移 remainder 1 位
-            let carry_r = (remainder[7] >> 63) as u64;
+            let carry_r = remainder[7] >> 63;
             for j in (1..8).rev() {
                 remainder[j] = (remainder[j] << 1) | (remainder[j - 1] >> 63);
             }
-            remainder[0] = remainder[0] << 1;
+            remainder[0] <<= 1;
 
             if carry_r != 0 {
                 remainder[0] |= 1;
@@ -109,14 +109,14 @@ impl U512 {
             for j in (1..16).rev() {
                 quotient[j] = (quotient[j] << 1) | (quotient[j - 1] >> 63);
             }
-            quotient[0] = quotient[0] << 1;
+            quotient[0] <<= 1;
 
             // 左移 dividend 1 位
-            let _top_bit = (dividend[15] >> 63) as u64;
+            let _top_bit = dividend[15] >> 63;
             for j in (1..16).rev() {
                 dividend[j] = (dividend[j] << 1) | (dividend[j - 1] >> 63);
             }
-            dividend[0] = dividend[0] << 1;
+            dividend[0] <<= 1;
 
             // 检查 dividend >= divisor
             let can_sub = {

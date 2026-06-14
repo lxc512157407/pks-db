@@ -19,7 +19,7 @@ impl BalancedPartition {
         let target = if max_per_partition > 0 {
             max_per_partition
         } else {
-            (assignments.len() + num_partitions - 1) / num_partitions
+            assignments.len().div_ceil(num_partitions)
         };
 
         let mut partition_counts = vec![0usize; num_partitions];

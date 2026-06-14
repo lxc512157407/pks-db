@@ -124,7 +124,7 @@ impl PksDb {
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().map_or(false, |e| e == "pksv") {
+            if path.extension().is_some_and(|e| e == "pksv") {
                 if let Ok(store) = crate::storage::vector::load_store(&path) {
                     let key = path.file_stem()
                         .and_then(|s| s.to_str())
@@ -175,16 +175,20 @@ impl PksDb {
     /// 异步批量执行（每个请求独立 spawn_blocking，真正并行）
     ///
     /// 适用于批量查询场景：多个独立查询可以同时在不同线程执行。
+    /// 结果顺序与输入请求顺序一致（通过索引映射保证）。
     pub async fn execute_batch_async(&self, requests: Vec<DsqpRequest>) -> Vec<crate::protocol::DsqpResponse> {
         let storage = Arc::clone(&self.storage);
         let mut join_set = JoinSet::new();
         let total = requests.len();
 
-        for req in requests {
+        // 使用索引标记每个任务，保证结果顺序与输入一致
+        for (idx, req) in requests.into_iter().enumerate() {
             let storage = Arc::clone(&storage);
             join_set.spawn_blocking(move || {
                 let executor = DsqpExecutor::new(storage);
-                executor.execute(&req).unwrap_or_else(|e| Self::error_response(&req, e))
+                let resp = executor.execute(&req)
+                    .unwrap_or_else(|e| Self::error_response(&req, e));
+                (idx, resp)
             });
         }
 
@@ -205,19 +209,23 @@ impl PksDb {
         }
     }
 
-    /// 收集批量执行结果（记录 JoinError 而非静默丢弃）
+    /// 收集批量执行结果（按原始索引排序，记录 JoinError 而非静默丢弃）
+    ///
+    /// JoinSet 按完成顺序返回结果，通过索引映射重排为提交顺序。
     async fn collect_batch_results(
-        join_set: &mut JoinSet<crate::protocol::DsqpResponse>,
+        join_set: &mut JoinSet<(usize, crate::protocol::DsqpResponse)>,
         expected: usize,
     ) -> Vec<crate::protocol::DsqpResponse> {
-        let mut results = Vec::with_capacity(expected);
+        let mut indexed: Vec<(usize, crate::protocol::DsqpResponse)> =
+            Vec::with_capacity(expected);
+
         while let Some(res) = join_set.join_next().await {
             match res {
-                Ok(r) => results.push(r),
+                Ok(r) => indexed.push(r),
                 Err(e) => {
                     // JoinError 表示任务 panic 或被取消，记录日志并生成错误响应
                     tracing::error!("批量执行任务失败: {}", e);
-                    results.push(crate::protocol::DsqpResponse {
+                    indexed.push((expected, crate::protocol::DsqpResponse {
                         status: "error".into(),
                         data: vec![],
                         total: None,
@@ -226,11 +234,14 @@ impl PksDb {
                         error: Some(format!("任务执行异常: {}", e)),
                         error_code: None,
                         ..Default::default()
-                    });
+                    }));
                 }
             }
         }
-        results
+
+        // 按原始索引排序，恢复提交顺序
+        indexed.sort_by_key(|(idx, _)| *idx);
+        indexed.into_iter().map(|(_, resp)| resp).collect()
     }
 
     /// 异步批量事务（原子性保证，全成功则提交，任一失败则回滚）

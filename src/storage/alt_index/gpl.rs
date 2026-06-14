@@ -1,7 +1,7 @@
-/// 分段线性模型 (GPL — Greedy Piecewise Linear)
-///
-/// 基于 ICDE'25 "ALT-Index: A Hybrid Learned Index with Adaptive
-/// Radix Tree" (Yuxin Yang et al., 华中科技大学)
+﻿//! 分段线性模型 (GPL — Greedy Piecewise Linear)
+//!
+//! 基于 ICDE'25 "ALT-Index: A Hybrid Learned Index with Adaptive
+//! Radix Tree" (Yuxin Yang et al., 华中科技大学)
 
 use serde::{Deserialize, Serialize};
 

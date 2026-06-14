@@ -1,9 +1,9 @@
-/// 列存写入操作模块
-///
-/// 职责：
-/// 1. 创建列存表（定义 Schema）
-/// 2. 插入列存数据
-/// 3. JSON ↔ ColumnValue 类型转换辅助函数
+﻿//! 列存写入操作模块
+//!
+//! 职责：
+//! 1. 创建列存表（定义 Schema）
+//! 2. 插入列存数据
+//! 3. JSON ↔ ColumnValue 类型转换辅助函数
 
 use super::super::DsqpExecutor;
 use super::super::COLUMNAR_TABLES;

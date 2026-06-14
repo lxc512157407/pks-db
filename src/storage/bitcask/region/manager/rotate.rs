@@ -2,7 +2,7 @@
 use super::core::RegionManager;
 use super::super::helpers::{build_sorted_indexes, region_path};
 use super::super::types::*;
-use crate::storage::bitcask::journal::{Journal, SyncPolicy};
+use crate::storage::bitcask::journal::Journal;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 

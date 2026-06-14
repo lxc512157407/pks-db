@@ -1,9 +1,9 @@
-/// 列存读取操作模块
-///
-/// 职责：
-/// 1. 列存扫描（按列查询）
-/// 2. 列存聚合（count/sum/avg/min/max/count_distinct）
-/// 3. 列存过滤（$gt/$lt/$eq/$gte/$lte/$ne）
+﻿//! 列存读取操作模块
+//!
+//! 职责：
+//! 1. 列存扫描（按列查询）
+//! 2. 列存聚合（count/sum/avg/min/max/count_distinct）
+//! 3. 列存过滤（$gt/$lt/$eq/$gte/$lte/$ne）
 
 use super::super::DsqpExecutor;
 use super::super::COLUMNAR_TABLES;

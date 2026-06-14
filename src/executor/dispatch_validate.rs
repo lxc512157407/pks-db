@@ -10,7 +10,7 @@ impl DsqpExecutor {
     /// dry_run 预校验：检查表名/字段名/过滤条件格式/数据类型，不执行
     pub(crate) fn execute_dry_run(&self, req: &DsqpRequest) -> DsqpResponse {
         let mut errors: Vec<serde_json::Value> = Vec::new();
-        let mut warnings: Vec<DsqpWarning> = Vec::new();
+        let warnings: Vec<DsqpWarning> = Vec::new();
 
         // 检查表是否存在（已知不会命中 TableNotFound 因为前面已检查）
         let entity = crate::entity::get_entity(&req.table);
@@ -22,7 +22,7 @@ impl DsqpExecutor {
                     continue;
                 }
                 // 检查字段名是否存在于 schema
-                let field_name = key.split('.').last().unwrap_or(key);
+                let field_name = key.split('.').next_back().unwrap_or(key);
                 let exists = entity.fields.iter().any(|f| f.name == field_name);
                 if !exists {
                     errors.push(serde_json::json!({

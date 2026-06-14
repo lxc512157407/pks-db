@@ -1,4 +1,4 @@
-/// KG Reasoner - 全局管理器
+﻿//! KG Reasoner - 全局管理器
 
 use std::collections::HashMap;
 
@@ -6,6 +6,12 @@ use super::graph::KnowledgeGraph;
 
 pub struct KgManager {
     graphs: HashMap<String, KnowledgeGraph>,
+}
+
+impl Default for KgManager {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl KgManager {
@@ -16,7 +22,7 @@ impl KgManager {
     }
 
     pub fn get_or_create(&mut self, name: &str) -> &mut KnowledgeGraph {
-        self.graphs.entry(name.to_string()).or_insert_with(KnowledgeGraph::new)
+        self.graphs.entry(name.to_string()).or_default()
     }
 
     pub fn get(&self, name: &str) -> Option<&KnowledgeGraph> {

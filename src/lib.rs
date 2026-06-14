@@ -26,11 +26,20 @@ pub fn memory_db() -> error::PksResult<PksDb> {
 use crate::entity::EntityDef;
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
+use std::cell::RefCell;
 
 /// 全局数据库实例（C ABI 共享）
 static GLOBAL_DB: Lazy<Mutex<Option<PksDb>>> = Lazy::new(|| Mutex::new(None));
-/// 结果缓冲区（C ABI 返回数据用）
-static RESULT_BUFFER: Lazy<Mutex<Vec<u8>>> = Lazy::new(|| Mutex::new(Vec::new()));
+
+/// 线程局部结果缓冲区（C ABI 返回数据用）
+///
+/// 使用 thread_local 替代全局 Mutex，避免多线程并发调用
+/// dsqp_execute 时出现 use-after-free 竞态条件。
+/// 每个线程拥有独立的缓冲区，返回的指针在线程内有效，
+/// 直到同一线程再次调用 dsqp_execute。
+thread_local! {
+    static RESULT_BUFFER: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
 
 /// 初始化全局数据库（C ABI）
 ///
@@ -114,17 +123,22 @@ fn serialize_error_response(operation: &str, table: &str, error_msg: &str) -> Ve
     .unwrap_or_else(|_| format!("{{\"error\":\"{}\"}}", error_msg).into_bytes())
 }
 
-/// 将结果存入全局缓冲区并返回指针
+/// 将结果存入线程局部缓冲区并返回指针
+///
+/// 返回的指针在**同一线程**内有效，直到该线程再次调用 `dsqp_execute`。
+/// 不同线程调用 `dsqp_execute` 互不影响（各自拥有独立缓冲区）。
 fn store_result(response: Vec<u8>) -> *const u8 {
-    let mut buf = RESULT_BUFFER.lock();
-    *buf = response;
-    buf.as_ptr()
+    RESULT_BUFFER.with(|buf| {
+        let mut b = buf.borrow_mut();
+        *b = response;
+        b.as_ptr()
+    })
 }
 
 /// 获取上次执行结果的字节长度（C ABI）
 #[no_mangle]
 pub extern "C" fn dsqp_result_len() -> usize {
-    RESULT_BUFFER.lock().len()
+    RESULT_BUFFER.with(|buf| buf.borrow().len())
 }
 
 /// 创建表（C ABI）

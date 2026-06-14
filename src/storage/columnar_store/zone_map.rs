@@ -1,7 +1,7 @@
-/// Zone Map — 列级统计信息
-///
-/// 基于列块的 min/max 统计信息（L3 + Parquet 共有优化），
-/// 用于加速过滤查询时的数据块剪枝。
+﻿//! Zone Map — 列级统计信息
+//!
+//! 基于列块的 min/max 统计信息（L3 + Parquet 共有优化），
+//! 用于加速过滤查询时的数据块剪枝。
 
 use serde::{Deserialize, Serialize};
 use super::types::ColumnValue;

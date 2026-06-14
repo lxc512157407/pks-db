@@ -10,7 +10,7 @@ mod partition;
 mod predictor;
 mod selector;
 
-pub use partition::{PartitionAction, PartitionStats, QuakePartitionManager};
+pub use partition::{PartitionAction, QuakePartitionManager};
 pub use predictor::{QueryRange, QueryWorkloadPredictor};
 pub use selector::{IndexCandidate, UTuneIndexSelector};
 

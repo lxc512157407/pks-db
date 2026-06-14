@@ -109,6 +109,11 @@ impl VectorStore {
     pub fn get_metadata_raw(&self, id: VectorId) -> Option<&[u8]> {
         self.metadata.get(&id).map(|b| b.as_slice())
     }
+
+    /// 获取混合搜索优化器统计信息
+    pub fn optimizer_stats(&self) -> super::super::hybrid_optimizer::HybridOptimizerStats {
+        self.hybrid_optimizer.stats()
+    }
 }
 
 /// 公开二进制查找函数供 executor 使用

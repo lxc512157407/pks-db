@@ -56,7 +56,7 @@ impl GustAnnScheduler {
     /// 获取负载均衡统计
     pub fn load_balance_stats(&self) -> (f32, u64) {
         let avg = self.partition_loads.iter().sum::<u64>() as f32 / self.num_partitions as f32;
-        let max_deviation = self.partition_loads.iter()
+        let _max_deviation = self.partition_loads.iter()
             .map(|&l| (l as f32 - avg).abs())
             .fold(0.0f32, f32::max);
         (avg, self.total_schedules)

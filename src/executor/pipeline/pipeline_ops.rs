@@ -1,9 +1,9 @@
-/// Pipeline 工作流编排入口模块
-///
-/// 职责：
-/// 1. Pipeline 工作流编排入口（校验步骤数、模式分发）
-/// 2. 将并行执行委托给 pipeline_parallel 模块
-/// 3. 将串行执行委托给 pipeline_serial 模块
+﻿//! Pipeline 工作流编排入口模块
+//!
+//! 职责：
+//! 1. Pipeline 工作流编排入口（校验步骤数、模式分发）
+//! 2. 将并行执行委托给 pipeline_parallel 模块
+//! 3. 将串行执行委托给 pipeline_serial 模块
 
 use super::super::DsqpExecutor;
 use crate::error::{PksError, PksResult};

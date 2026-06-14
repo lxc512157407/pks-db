@@ -1,4 +1,4 @@
-/// KG Reasoner - 类型定义
+﻿//! KG Reasoner - 类型定义
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;

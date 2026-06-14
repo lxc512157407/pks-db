@@ -1,7 +1,7 @@
-/// 列块 (Column Block) — 固定行数的列数据存储单元
-///
-/// 每个块包含 null_bitmap + data + zone_map + encoding，
-/// 支持自动编码选择和向量化扫描。
+﻿//! 列块 (Column Block) — 固定行数的列数据存储单元
+//!
+//! 每个块包含 null_bitmap + data + zone_map + encoding，
+//! 支持自动编码选择和向量化扫描。
 
 use std::collections::HashSet;
 
@@ -24,6 +24,12 @@ pub struct ColumnBlock {
     pub encoding: Encoding,
     /// 行数
     pub row_count: usize,
+}
+
+impl Default for ColumnBlock {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl ColumnBlock {

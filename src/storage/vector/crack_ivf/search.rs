@@ -1,8 +1,8 @@
-/// CrackIVF 搜索模块
-///
-/// 实现自适应 top-K 最近邻搜索逻辑：
-/// 1. 全局暴力搜索（未裂开时）
-/// 2. 分区级搜索（已裂开后：找最近 nprobe 个分区 → 暴力搜索 → 触发裂开）
+﻿//! CrackIVF 搜索模块
+//!
+//! 实现自适应 top-K 最近邻搜索逻辑：
+//! 1. 全局暴力搜索（未裂开时）
+//! 2. 分区级搜索（已裂开后：找最近 nprobe 个分区 → 暴力搜索 → 触发裂开）
 
 use super::core::CrackIvfIndex;
 use crate::storage::vector::distance::distance;

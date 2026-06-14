@@ -6,5 +6,5 @@
 mod types;
 mod engine;
 
-pub use types::{Device, SVFusionConfig, SVFusionStats};
+pub use types::{SVFusionConfig, SVFusionStats};
 pub use engine::SVFusionEngine;

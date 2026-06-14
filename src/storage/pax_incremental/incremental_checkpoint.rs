@@ -1,8 +1,8 @@
-/// 增量检查点管理器
-///
-/// 增量文件格式：只包含脏块的完整数据，避免全量刷盘。
-/// 合并时机：脏块超过阈值或显式调用 compact()。
-/// 收益：update 只改 1 块时，IO 从 1000 块降到 1 块。
+﻿//! 增量检查点管理器
+//!
+//! 增量文件格式：只包含脏块的完整数据，避免全量刷盘。
+//! 合并时机：脏块超过阈值或显式调用 compact()。
+//! 收益：update 只改 1 块时，IO 从 1000 块降到 1 块。
 
 use std::io::{self, BufWriter, Write};
 use std::fs::File;
@@ -51,6 +51,12 @@ pub struct IncrementalCheckpoint {
     merge_threshold: usize,
     /// 增量文件后缀
     delta_suffix: &'static str,
+}
+
+impl Default for IncrementalCheckpoint {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl IncrementalCheckpoint {

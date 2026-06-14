@@ -52,6 +52,8 @@ impl super::McpServer {
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false),
                 nullable: f.get("nullable").and_then(|v| v.as_bool()).unwrap_or(false),
+                sensitive: f.get("sensitive").and_then(|v| v.as_bool()).unwrap_or(false),
+                hidden: f.get("hidden").and_then(|v| v.as_bool()).unwrap_or(false),
                 indexed: f.get("indexed").and_then(|v| v.as_bool()).unwrap_or(false),
                 zone_map: f.get("zone_map").and_then(|v| v.as_bool()).unwrap_or(false),
                 ..Default::default()
@@ -83,7 +85,9 @@ impl super::McpServer {
                                 "name": f.name,
                                 "type": f.field_type,
                                 "primary_key": f.primary_key,
-                                "nullable": f.nullable
+                                "nullable": f.nullable,
+                                "sensitive": f.sensitive,
+                                "hidden": f.hidden
                             })
                         })
                         .collect();

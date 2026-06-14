@@ -68,17 +68,12 @@ impl ESTuneManager {
     /// 记录一个配置的分段性能
     pub fn record_segment(&mut self, config_id: u64, segment_value: f32) -> EarlyStopDecision {
         // 先确保条目存在
-        if !self.observations.contains_key(&config_id) {
-            self.observations.insert(
-                config_id,
-                ConfigObservation {
+        self.observations.entry(config_id).or_insert_with(|| ConfigObservation {
                     config_id,
                     segment_metrics: Vec::new(),
                     completed: false,
                     final_performance: None,
-                },
-            );
-        }
+                });
 
         let obs = self.observations.get_mut(&config_id).unwrap();
         obs.segment_metrics.push(segment_value);

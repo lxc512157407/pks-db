@@ -13,6 +13,7 @@
 
 /// Quotient Filter 槽位
 #[derive(Debug, Clone)]
+#[derive(Default)]
 struct Slot {
     /// 存储的余数
     remainder: u64,
@@ -26,17 +27,6 @@ struct Slot {
     is_shifted: bool,
 }
 
-impl Default for Slot {
-    fn default() -> Self {
-        Slot {
-            remainder: 0,
-            hash_value: 0,
-            occupied: false,
-            run_ended: false,
-            is_shifted: false,
-        }
-    }
-}
 
 /// Adaptive Quotient Filter
 pub struct QuotientFilter {
@@ -70,7 +60,7 @@ impl QuotientFilter {
 
     /// 使用默认参数创建（1024 槽位，8 bit 余数）
     pub fn with_capacity(expected_items: usize) -> Self {
-        let quotient_bits = if expected_items <= 0 {
+        let quotient_bits = if expected_items == 0 {
             8
         } else {
             (expected_items as f64).log2().ceil() as u32 + 1

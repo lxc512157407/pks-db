@@ -1,6 +1,6 @@
-/// 列存管理器 (Columnar Manager)
-///
-/// 管理多个列存表的创建、查询和列举。
+﻿//! 列存管理器 (Columnar Manager)
+//!
+//! 管理多个列存表的创建、查询和列举。
 
 use std::collections::HashMap;
 
@@ -9,6 +9,12 @@ use super::table::{ColumnarSchema, ColumnarTable};
 /// 列存管理器
 pub struct ColumnarManager {
     tables: HashMap<String, ColumnarTable>,
+}
+
+impl Default for ColumnarManager {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl ColumnarManager {

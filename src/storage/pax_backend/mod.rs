@@ -1,13 +1,13 @@
-/// PAX 存储引擎
-///
-/// 写时按行追加（快），攒满 1024 行后旋转成列存（~20µs），
-/// 读时按列扫描（快），支持列裁剪 + 行裁剪 + 延迟物化。
-///
-/// 核心思想：
-///   - 写入: Row → PaxBuffer (行缓冲，Vec::push)
-///   - 旋转: PaxBuffer → ColumnBlock × N 列 (一次性转换)
-///   - 点查: key → (block_id, offset) → 每列读一个值 → 组装 Row
-///   - 全扫: 只读目标列 + zone_map 跳过不匹配块 → 延迟物化
+﻿//! PAX 存储引擎
+//!
+//! 写时按行追加（快），攒满 1024 行后旋转成列存（~20µs），
+//! 读时按列扫描（快），支持列裁剪 + 行裁剪 + 延迟物化。
+//!
+//! 核心思想：
+//!   - 写入: Row → PaxBuffer (行缓冲，Vec::push)
+//!   - 旋转: PaxBuffer → ColumnBlock × N 列 (一次性转换)
+//!   - 点查: key → (block_id, offset) → 每列读一个值 → 组装 Row
+//!   - 全扫: 只读目标列 + zone_map 跳过不匹配块 → 延迟物化
 
 mod backend_impl;
 mod pax_blocks;
@@ -133,7 +133,7 @@ impl PaxBackend {
         let mut tables = self.tables.write().unwrap();
         if let Some(t) = tables.get_mut(table) {
             for block_idx in 0..t.blocks.len() {
-                if t.blocks.get(block_idx).map_or(false, |b| b.evicted) {
+                if t.blocks.get(block_idx).is_some_and(|b| b.evicted) {
                     t.ensure_block_hot(block_idx);
                 }
             }

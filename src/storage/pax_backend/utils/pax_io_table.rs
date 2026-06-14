@@ -1,4 +1,4 @@
-/// PAX 持久化：表级加载
+﻿//! PAX 持久化：表级加载
 
 use super::pax_io::{PAX_MAGIC, PAX_VERSION, PaxFileHeader};
 use crate::entity::EntityDef;

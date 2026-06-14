@@ -171,7 +171,7 @@ impl GPTuner {
             });
             let mut optimizer = LiTuneOptimizer::new(rl_config);
             // 用推荐值覆盖 RL 默认值
-            for (&param, &value) in &params {
+            for (&_param, &_value) in &params {
                 // 通过 warmup + observe 让 RL 接受这个起点
             }
             optimizer.warmup(self.config.rl_warmup_steps);

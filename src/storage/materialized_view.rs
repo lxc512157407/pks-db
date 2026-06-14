@@ -1,14 +1,14 @@
-/// 增量物化视图（DBSP — VLDB 2025 理论基础）
-///
-/// 基于 Observe/Subscribe 事件系统实现增量视图维护：
-/// 1. 定义视图（查询规则 + 聚合/投影）
-/// 2. 注册 observer 监听源表变更
-/// 3. 变更事件触发增量更新视图（而非全量重算）
-///
-/// 支持：
-/// - 投影视图（字段筛选）
-/// - 聚合视图（COUNT/SUM/AVG 增量维护）
-/// - 过滤视图（条件匹配）
+﻿//! 增量物化视图（DBSP — VLDB 2025 理论基础）
+//!
+//! 基于 Observe/Subscribe 事件系统实现增量视图维护：
+//! 1. 定义视图（查询规则 + 聚合/投影）
+//! 2. 注册 observer 监听源表变更
+//! 3. 变更事件触发增量更新视图（而非全量重算）
+//!
+//! 支持：
+//! - 投影视图（字段筛选）
+//! - 聚合视图（COUNT/SUM/AVG 增量维护）
+//! - 过滤视图（条件匹配）
 
 use crate::storage::observer::{register_observer, unregister_observer};
 use serde::{Deserialize, Serialize};

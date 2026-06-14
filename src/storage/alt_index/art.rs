@@ -1,6 +1,6 @@
-/// ART (Adaptive Radix Tree) — 自适应基数树
-///
-/// 简化实现，用于 ALT-Index 的下层精确映射。
+﻿//! ART (Adaptive Radix Tree) — 自适应基数树
+//!
+//! 简化实现，用于 ALT-Index 的下层精确映射。
 
 use std::collections::BTreeMap;
 

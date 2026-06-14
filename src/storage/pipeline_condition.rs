@@ -81,8 +81,8 @@ impl WhenCondition {
 
         let actual = Self::resolve_field(field, step_data);
         match operator {
-            "equals" => expected.map_or(false, |e| actual.as_ref() == Some(e)),
-            "notEquals" => expected.map_or(true, |e| actual.as_ref() != Some(e)),
+            "equals" => expected.is_some_and(|e| actual.as_ref() == Some(e)),
+            "notEquals" => expected.is_none_or(|e| actual.as_ref() != Some(e)),
             "greaterThan" => Self::cmp_num(&actual, expected, |a, e| a > e),
             "greaterThanOrEqual" => Self::cmp_num(&actual, expected, |a, e| a >= e),
             "lessThan" => Self::cmp_num(&actual, expected, |a, e| a < e),
@@ -97,7 +97,7 @@ impl WhenCondition {
                 Some(Value::Array(a)) => a.is_empty(),
                 Some(Value::String(s)) => s.is_empty(),
                 Some(Value::Null) => true,
-                Some(Value::Number(n)) => n.as_f64().map_or(false, |f| f == 0.0),
+                Some(Value::Number(n)) => n.as_f64() == Some(0.0),
                 _ => false,
             },
             _ => false,
@@ -184,8 +184,7 @@ impl WhenCondition {
         if field == "rows_affected" {
             return data.get("rows_affected").map(val_str);
         }
-        if field.starts_with("result[") {
-            let rest = &field[7..];
+        if let Some(rest) = field.strip_prefix("result[") {
             let idx_end = rest.find(']')?;
             let idx: usize = rest[..idx_end].parse().ok()?;
             let sub = rest.get(idx_end + 2..).unwrap_or("");

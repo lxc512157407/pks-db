@@ -1,7 +1,7 @@
-/// 块过滤上下文 (Block Filter Context)
-///
-/// 包含 BlockFilterMeta 和 TableFilterContext，
-/// 用于存储每块/表级别的过滤元数据（ZoneMap、Bloom、Aeris）。
+﻿//! 块过滤上下文 (Block Filter Context)
+//!
+//! 包含 BlockFilterMeta 和 TableFilterContext，
+//! 用于存储每块/表级别的过滤元数据（ZoneMap、Bloom、Aeris）。
 
 use std::collections::HashMap;
 

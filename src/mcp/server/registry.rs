@@ -167,7 +167,10 @@ pub fn mcp_tools() -> Vec<Value> {
                                 "field_type": { "type": "string", "enum": ["i64", "f64", "string", "bool", "bytes"] },
                                 "primary_key": { "type": "boolean" },
                                 "nullable": { "type": "boolean" },
-                                "index": { "type": "boolean" }
+                                "sensitive": { "type": "boolean", "description": "脱敏字段：查询返回时掩码（如手机号 138****5678）" },
+                                "hidden": { "type": "boolean", "description": "隐藏字段：完全不回显（如密码、token）" },
+                                "index": { "type": "boolean" },
+                                "zone_map": { "type": "boolean" }
                             },
                             "required": ["name", "field_type"]
                         },

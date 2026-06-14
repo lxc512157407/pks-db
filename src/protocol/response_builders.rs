@@ -39,7 +39,7 @@ impl DsqpResponse {
     }
 
     /// dry_run 校验结果
-    pub fn dry_run_result(valid: bool, errors: Vec<Value>, warnings: Vec<DsqpWarning>) -> Self {
+    pub fn dry_run_result(valid: bool, _errors: Vec<Value>, warnings: Vec<DsqpWarning>) -> Self {
         Self {
             status: if valid { "success" } else { "error" }.into(),
             data: vec![],

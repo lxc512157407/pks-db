@@ -40,7 +40,7 @@ impl BloomFilter {
         let num_hashes = ((num_bits as f64 / n) * ln2).round() as u8;
         let num_hashes = num_hashes.clamp(1, 30);
 
-        let num_words = ((num_bits + 63) / 64) as usize;
+        let num_words = num_bits.div_ceil(64) as usize;
         BloomFilter {
             bits: vec![0u64; num_words],
             num_bits,

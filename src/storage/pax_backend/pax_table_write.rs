@@ -1,6 +1,6 @@
-/// PaxTable 写入缓冲和旋转方法
-///
-/// 将 buffer/buffer_compact 旋转为列式 PaxBlock 的逻辑
+﻿//! PaxTable 写入缓冲和旋转方法
+//!
+//! 将 buffer/buffer_compact 旋转为列式 PaxBlock 的逻辑
 
 use crate::storage::bloom::FieldBloomFilters;
 use crate::storage::columnar_store::ColumnValue;

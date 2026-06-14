@@ -1,13 +1,13 @@
-/// Q-learning 强化学习模块
-///
-/// 实现 LITune 的核心 RL 自动调参逻辑：
-/// - LiTuneOptimizer: Q-learning 优化器主体
-/// - 状态哈希、奖励计算、动作选择（epsilon-greedy）
-/// - Q 值更新、参数动作应用、预热训练
+﻿//! Q-learning 强化学习模块
+//!
+//! 实现 LITune 的核心 RL 自动调参逻辑：
+//! - LiTuneOptimizer: Q-learning 优化器主体
+//! - 状态哈希、奖励计算、动作选择（epsilon-greedy）
+//! - Q 值更新、参数动作应用、预热训练
 
 use std::collections::HashMap;
 
-use super::core::{LiTuneConfig, LiTuneStats, ParamRange, QueryObservation, TunableParam};
+use super::core::{LiTuneConfig, LiTuneStats, QueryObservation, TunableParam};
 
 /// 参数动作
 #[derive(Debug, Clone, Copy)]
@@ -45,6 +45,8 @@ pub struct LiTuneOptimizer {
     epsilon: f32,
     /// 奖励历史（滑动窗口）
     reward_history: Vec<f32>,
+    /// DOT 旋钮选择器：自动识别重要参数（VLDB 2025）
+    dot_selector: super::tuning::DotKnobSelector,
 }
 
 impl LiTuneOptimizer {
@@ -64,6 +66,7 @@ impl LiTuneOptimizer {
             total_reward: 0.0,
             training_steps: 0,
             reward_history: Vec::new(),
+            dot_selector: super::tuning::DotKnobSelector::new(),
         }
     }
 
@@ -83,7 +86,7 @@ impl LiTuneOptimizer {
         for (param, &value) in &self.current_params {
             h = h
                 .wrapping_mul(31)
-                .wrapping_add(*param as u64 as u64)
+                .wrapping_add(*param as u64)
                 .wrapping_add(value as u64);
         }
         h
@@ -105,7 +108,7 @@ impl LiTuneOptimizer {
 
         let rand_val = simple_rand(self.training_steps);
         if rand_val < self.epsilon {
-            match (self.training_steps % 3) as usize {
+            match self.training_steps % 3 {
                 0 => ParamAction::Increase,
                 1 => ParamAction::Decrease,
                 _ => ParamAction::Hold,
@@ -172,14 +175,30 @@ impl LiTuneOptimizer {
             self.reward_history.remove(0);
         }
 
-        // 对每个可调参数独立训练
+        // DOT: 记录每个参数的当前值与延迟观测
+        for (param, value) in &self.current_params {
+            self.dot_selector.record_observation(*param, *value, observation.latency_us);
+        }
+        // 每 10 步重新评估一次参数重要性
+        if self.training_steps.is_multiple_of(10) {
+            self.dot_selector.evaluate_importance();
+        }
+
+        // DOT 剪枝：只调整重要参数，跳过不重要参数以加速收敛
+        let important: std::collections::HashSet<TunableParam> =
+            self.dot_selector.important_params().into_iter().collect();
+
+        // 对每个可调参数独立训练（DOT 剪枝后）
         let state = self.state_hash();
         let params: Vec<TunableParam> = self.config.param_ranges.keys().copied().collect();
         for param in params {
-            let action = self.select_action(state);
-            self.apply_action(action, param);
-            let next_state = self.state_hash();
-            self.update_q_value(state, action, reward, next_state);
+            // 初始阶段（未评估）或参数重要时才调整
+            if !self.dot_selector.is_evaluated() || important.contains(&param) {
+                let action = self.select_action(state);
+                self.apply_action(action, param);
+                let next_state = self.state_hash();
+                self.update_q_value(state, action, reward, next_state);
+            }
         }
 
         // 衰减探索率
@@ -192,8 +211,7 @@ impl LiTuneOptimizer {
     ///
     /// 使用先验知识初始化 Q-table，加速收敛
     pub fn warmup(&mut self, n_steps: usize) {
-        let scenarios = vec![
-            QueryObservation {
+        let scenarios = [QueryObservation {
                 latency_us: 200.0,
                 recall: 0.95,
                 query_count: 100,
@@ -217,8 +235,7 @@ impl LiTuneOptimizer {
                 latency_us: 30.0,
                 recall: 0.60,
                 query_count: 100,
-            },
-        ];
+            }];
 
         for i in 0..n_steps {
             let obs = scenarios[i % scenarios.len()].clone();
@@ -240,6 +257,11 @@ impl LiTuneOptimizer {
             q_table_size: self.q_table.len(),
             current_params: self.current_params.clone(),
         }
+    }
+
+    /// 获取 DOT 参数重要性排名（VLDB 2025）
+    pub fn param_importance(&self) -> Vec<(TunableParam, f32)> {
+        self.dot_selector.ranked_params()
     }
 }
 

@@ -1,4 +1,4 @@
-/// 类型转换工具：CompactValue / ColumnValue / JSON / Row 互转
+﻿//! 类型转换工具：CompactValue / ColumnValue / JSON / Row 互转
 
 use crate::storage::columnar_store::ColumnValue;
 use crate::storage::pks_backend::{CompactValue, Row, SmallStr};

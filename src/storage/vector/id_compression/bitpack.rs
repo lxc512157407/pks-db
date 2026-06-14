@@ -19,7 +19,7 @@ pub(crate) fn bitpack(values: &[u64], bits_per_value: u8) -> Vec<u64> {
     }
 
     let total_bits = values.len() * bits_per_value as usize;
-    let num_words = (total_bits + 63) / 64;
+    let num_words = total_bits.div_ceil(64);
     let mut packed = vec![0u64; num_words];
 
     for (i, &val) in values.iter().enumerate() {
@@ -35,7 +35,7 @@ pub(crate) fn bitpack(values: &[u64], bits_per_value: u8) -> Vec<u64> {
         // 跨 word 边界处理
         let bits_in_first_word = 64 - bit_in_word;
         if bits_per_value as usize > bits_in_first_word {
-            let overflow_bits = bits_per_value as usize - bits_in_first_word;
+            let _overflow_bits = bits_per_value as usize - bits_in_first_word;
             if word_idx + 1 < packed.len() {
                 packed[word_idx + 1] |= v >> bits_in_first_word;
             }

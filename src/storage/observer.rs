@@ -1,13 +1,13 @@
-/// 变更事件观察者系统
-///
-/// 架构：
-///   写入 → dispatch_event() → 遍历观察者 → 回调通知
-///   观察 → register_observer() → 注册到观察者列表
-///   订阅 → pull_events() → 拉取自指定时间戳以来的事件
-///
-/// 两种模式：
-///   1. 推送（回调）：register_observer 注册闭包，写入时自动触发
-///   2. 拉取（轮询）：pull_events 返回缓冲区中自指定时间戳以来的事件
+﻿//! 变更事件观察者系统
+//!
+//! 架构：
+//!   写入 → dispatch_event() → 遍历观察者 → 回调通知
+//!   观察 → register_observer() → 注册到观察者列表
+//!   订阅 → pull_events() → 拉取自指定时间戳以来的事件
+//!
+//! 两种模式：
+//!   1. 推送（回调）：register_observer 注册闭包，写入时自动触发
+//!   2. 拉取（轮询）：pull_events 返回缓冲区中自指定时间戳以来的事件
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -118,7 +118,7 @@ pub fn dispatch_event(event: ChangeEvent) {
 
 /// Pull events (Pull/Subscribe mode) - returns events since timestamp
 pub fn pull_events(table: &str, since: u64, limit: usize) -> Vec<ChangeEvent> {
-    if let Some(buffer) = EVENT_BUFFER.read().ok() {
+    if let Ok(buffer) = EVENT_BUFFER.read() {
         match buffer.get(table) {
             Some(evts) => evts.iter().filter(|e| e.timestamp > since).take(limit).cloned().collect(),
             None => vec![],
@@ -198,7 +198,7 @@ pub fn cleanup_push_subscription(subscription_id: u64) {
 /// 只保留指定表最近 `keep_last` 条事件，删除更早的。
 #[allow(dead_code)]
 pub fn prune_events(table: &str, keep_last: usize) {
-    if let Some(mut buffer) = EVENT_BUFFER.write().ok() {
+    if let Ok(mut buffer) = EVENT_BUFFER.write() {
         if let Some(evts) = buffer.get_mut(table) {
             if evts.len() > keep_last { evts.drain(0..evts.len() - keep_last); }
         }

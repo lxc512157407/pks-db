@@ -1,8 +1,8 @@
-/// 向量索引维护模块
-///
-/// 职责：
-/// 1. 自动索引向量数据（支持 $vector / $vector_<name> 多字段）
-/// 2. 压缩向量索引（消除删除碎片）
+﻿//! 向量索引维护模块
+//!
+//! 职责：
+//! 1. 自动索引向量数据（支持 $vector / $vector_<name> 多字段）
+//! 2. 压缩向量索引（消除删除碎片）
 
 use super::super::DsqpExecutor;
 use super::super::VECTOR_STORES;

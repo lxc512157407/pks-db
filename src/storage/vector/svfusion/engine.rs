@@ -1,6 +1,6 @@
 /// SVFusionEngine 核心实现
 use std::collections::HashMap;
-use super::super::distance::{distance, DistanceMetric};
+use super::super::distance::distance;
 use super::super::hnsw::VectorId;
 use super::types::{Device, SVFusionConfig, SVFusionStats, SVFusionData};
 

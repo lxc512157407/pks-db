@@ -1,12 +1,12 @@
-/// GraphRAG Engine — 统一编排
-///
-/// 搜索流程：
-///   1. 查询文本 → 实体抽取 → 种子实体
-///   2. 种子实体 → 语义涟漪扩散 → 扩展实体集
-///   3. 向量搜索 → 候选文档
-///   4. RRF 融合（文本 + 向量）
-///   5. 图感知重排序
-///   6. 返回增强结果
+﻿//! GraphRAG Engine — 统一编排
+//!
+//! 搜索流程：
+//!   1. 查询文本 → 实体抽取 → 种子实体
+//!   2. 种子实体 → 语义涟漪扩散 → 扩展实体集
+//!   3. 向量搜索 → 候选文档
+//!   4. RRF 融合（文本 + 向量）
+//!   5. 图感知重排序
+//!   6. 返回增强结果
 
 use std::collections::HashMap;
 
@@ -21,6 +21,10 @@ use super::extractor::EntityExtractor;
 use super::ripple::{semantic_ripple, RippleConfig, RippleEntity};
 use super::community::{Community, detect_communities};
 use super::rerank::{graph_rerank, RerankConfig};
+use super::super::vector::graph_gnn_rag::{
+    DifferentiableRetriever, DigraIndex, GnnRagRetriever,
+};
+use super::gnn_search;
 
 /// GraphRAG 搜索结果
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -53,6 +57,12 @@ pub struct GraphRagEngine {
     communities_cache: Vec<Community>,
     communities_dirty: bool,
     dim: usize,
+    /// GNN 检索器（enable_gnn_rag 后初始化）
+    gnn_retriever: Option<GnnRagRetriever>,
+    /// 可微检索器（enable_gnn_rag 后初始化，从用户反馈学习）
+    diff_retriever: Option<DifferentiableRetriever>,
+    /// 动态图索引（enable_gnn_rag 后初始化，范围过滤搜索）
+    digra_index: Option<DigraIndex>,
 }
 
 impl GraphRagEngine {
@@ -69,12 +79,46 @@ impl GraphRagEngine {
             communities_cache: Vec::new(),
             communities_dirty: true,
             dim,
+            gnn_retriever: None,
+            diff_retriever: None,
+            digra_index: None,
         }
     }
 
     pub fn set_embed_manager(&mut self, manager: AutoEmbedManager) {
         self.dim = manager.dimension().max(self.dim);
         self.embed_manager = manager;
+    }
+
+    /// 启用 GNN-RAG 增强：GNN 多跳推理 + D-RAG 可微检索 + DIGRA 动态图索引
+    ///
+    /// 从当前 KG 同步实体和关系到 GnnRagRetriever，
+    /// 初始化 DifferentiableRetriever 和 DigraIndex。
+    /// 启用后 search() 会增加 GNN 检索作为第三路 RRF 融合。
+    pub fn enable_gnn_rag(&mut self, num_layers: usize) {
+        // 生成实体 embedding（复用已有 embed_manager）
+        let mut embeddings = HashMap::new();
+        for entity in self.kg.entities() {
+            embeddings.insert(entity.clone(), self.embed_manager.embed(&entity));
+        }
+        // 构建 GNN 检索器
+        self.gnn_retriever = Some(gnn_search::build_gnn_from_kg(
+            &self.kg, &embeddings, num_layers,
+        ));
+        // 初始化可微检索器（文档数决定采样维度）
+        let doc_count = self.doc_entity_map.len();
+        self.diff_retriever = Some(DifferentiableRetriever::new(doc_count));
+        // 构建动态图索引
+        self.digra_index = Some(gnn_search::build_digra_from_docs(&self.entity_doc_map));
+    }
+
+    /// 提交搜索反馈：用 D-RAG 可微检索器更新文档权重
+    ///
+    /// accepted=true 表示用户满意该结果，accepted=false 表示不满意。
+    pub fn feedback_search(&mut self, result_doc_ids: &[u64], accepted: bool) {
+        if let Some(ref mut diff) = self.diff_retriever {
+            gnn_search::apply_diff_feedback(diff, result_doc_ids, accepted);
+        }
     }
 
     /// 插入文档
@@ -147,6 +191,15 @@ impl GraphRagEngine {
             &vector_results.iter().map(|&(id, score)| (id, score as f32)).collect::<Vec<_>>(),
             &super::super::bm25::RrfParams::default(),
         );
+
+        // GNN 三路融合：如果 GNN 启用，将 GNN 检索结果作为第三路融合
+        let fused = if let Some(ref gnn) = self.gnn_retriever {
+            gnn_search::gnn_retrieve_and_fuse(
+                gnn, &query_vec, &self.entity_doc_map, &fused, k,
+            )
+        } else {
+            fused
+        };
 
         // 图感知重排序
         let communities = self.get_communities();

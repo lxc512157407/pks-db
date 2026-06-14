@@ -44,7 +44,7 @@ impl FieldZoneMap {
     pub fn may_match_field(&self, field: &str, low: f64, high: f64) -> bool {
         self.fields
             .get(field)
-            .map_or(true, |range| range.may_match(low, high))
+            .is_none_or(|range| range.may_match(low, high))
     }
 }
 

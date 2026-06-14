@@ -5,7 +5,7 @@
 use std::collections::BinaryHeap;
 
 use super::super::distance::{distance, DistNode, DistNodeMin};
-use super::super::hnsw::{HnswIndex, NodeId, VectorId};
+use super::super::hnsw::{HnswIndex, NodeId};
 
 // ────────────────── Bitset 替代 HashSet ──────────────────
 
@@ -17,7 +17,7 @@ pub(crate) struct BitSet {
 impl BitSet {
     #[inline]
     pub(crate) fn with_capacity(nbits: usize) -> Self {
-        Self { words: vec![0u64; (nbits + 63) / 64] }
+        Self { words: vec![0u64; nbits.div_ceil(64)] }
     }
 
     #[inline]
@@ -160,7 +160,7 @@ impl HnswIndex {
             .filter_map(|c| self.get_vector(c.node_id).map(|v| (c.node_id, v)))
             .collect();
 
-        for (_i, &cand) in sorted.iter().enumerate() {
+        for &cand in sorted.iter() {
             if selected.len() >= max_conn { break; }
 
             let cand_vec = match candidate_vecs.iter().find(|(id, _)| *id == cand.node_id) {
@@ -210,7 +210,7 @@ impl HnswIndex {
     }
 
     pub(crate) fn alloc_node_id(&mut self) -> NodeId {
-        self.free_list.pop().unwrap_or_else(|| self.nodes.len() as NodeId)
+        self.free_list.pop().unwrap_or(self.nodes.len() as NodeId)
     }
 
     pub(crate) fn find_any_alive(&self, excluded: NodeId) -> Option<NodeId> {

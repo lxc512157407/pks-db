@@ -69,8 +69,8 @@ impl MultiVectorCompressor {
     pub fn compress(&self, patches: &[Vec<f32>]) -> Vec<(usize, f32)> {
         if !self.trained { return patches.iter().enumerate().map(|(i, _)| (i, 1.0)).collect(); }
 
-        let mut scored: Vec<(usize, f32)> = patches.iter().enumerate()
-            .map(|(i, patch)| {
+        let mut scored: Vec<(usize, f32)> = patches.iter()
+            .map(|patch| {
                 let nearest = self.find_nearest_centroid(patch);
                 let dist = Self::patch_distance(patch, &self.centroids[nearest]);
                 (nearest, 1.0 / (1.0 + dist))

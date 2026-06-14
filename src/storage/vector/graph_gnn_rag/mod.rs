@@ -8,6 +8,6 @@ mod retriever;
 mod differentiable;
 mod digra;
 
-pub use retriever::{GnnLayer, GnnRagRetriever, GraphEdge, GraphNode};
+pub use retriever::{GnnRagRetriever, GraphEdge, GraphNode};
 pub use differentiable::DifferentiableRetriever;
 pub use digra::{DigraIndex, RangeFilter};

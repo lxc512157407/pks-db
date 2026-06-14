@@ -1,14 +1,16 @@
-/// 采样策略与参数定义
-///
-/// 包含采样策略枚举、近似查询参数和基础采样函数。
+﻿//! 采样策略与参数定义
+//!
+//! 包含采样策略枚举、近似查询参数和基础采样函数。
 
 use serde::{Deserialize, Serialize};
 
 /// 采样策略
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum SamplingStrategy {
     /// 均匀随机采样
+    #[default]
     Uniform,
     /// 分层采样（按某字段分层）
     Stratified,
@@ -16,11 +18,6 @@ pub enum SamplingStrategy {
     Reservoir,
 }
 
-impl Default for SamplingStrategy {
-    fn default() -> Self {
-        SamplingStrategy::Uniform
-    }
-}
 
 /// 近似查询参数
 #[derive(Debug, Clone, Serialize, Deserialize)]

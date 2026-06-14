@@ -187,7 +187,7 @@ impl SemanticCacheOptimizer {
         }
 
         let action = if super::rl_rag::rand_epsilon(self.rl_state.epsilon) {
-            match (self.rl_state.reward_history.len() % 3) {
+            match self.rl_state.reward_history.len() % 3 {
                 0 => RetrievalAction::Increase,
                 1 => RetrievalAction::Decrease,
                 _ => RetrievalAction::Hold,

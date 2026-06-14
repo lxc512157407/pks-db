@@ -44,6 +44,16 @@ impl EntityDef {
         self.fields.iter().filter(|f| f.zone_map).collect()
     }
 
+    /// 返回所有隐藏字段名集合（完全不回显，如密码）
+    pub fn hidden_field_names(&self) -> std::collections::HashSet<&str> {
+        self.fields.iter().filter(|f| f.hidden).map(|f| f.name.as_str()).collect()
+    }
+
+    /// 返回所有脱敏字段名集合（返回时掩码，如手机号）
+    pub fn sensitive_field_names(&self) -> std::collections::HashSet<&str> {
+        self.fields.iter().filter(|f| f.sensitive).map(|f| f.name.as_str()).collect()
+    }
+
     pub fn validate_fields(&self, fields: &[String]) -> crate::error::PksResult<()> {
         for f in fields {
             if self.find_field(f).is_none() {

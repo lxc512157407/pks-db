@@ -1,18 +1,18 @@
-/// v3.8 增量检查点 + 双缓冲 PaxBlock
-///
-/// 两大创意：
-///
-/// 1. 增量检查点 (Incremental Checkpoint)
-///    - 传统：save() 每次重写整个 .pax 文件，1000 块全量刷
-///    - 我们：block_dirty[block_id] 标记脏块，只写脏块到增量文件 (.pax_delta)
-///    - 合并时机：脏块超过阈值或显式调用 compact()
-///    - 收益：update 只改 1 块时，IO 从 1000 块降到 1 块
-///
-/// 2. 双缓冲 PaxBlock (Double Buffer)
-///    - 传统：update 持写锁，scan 持读锁，互相阻塞
-///    - 我们：写操作在 Active 缓冲区修改（clone 块），读操作读 Stable 快照
-///    - 原子 swap：checkpoint 时 Active → Stable，读操作永远无锁
-///    - 收益：读写零竞争，写密集场景吞吐量提升 2-5x
+﻿//! v3.8 增量检查点 + 双缓冲 PaxBlock
+//!
+//! 两大创意：
+//!
+//! 1. 增量检查点 (Incremental Checkpoint)
+//!    - 传统：save() 每次重写整个 .pax 文件，1000 块全量刷
+//!    - 我们：block_dirty[block_id] 标记脏块，只写脏块到增量文件 (.pax_delta)
+//!    - 合并时机：脏块超过阈值或显式调用 compact()
+//!    - 收益：update 只改 1 块时，IO 从 1000 块降到 1 块
+//!
+//! 2. 双缓冲 PaxBlock (Double Buffer)
+//!    - 传统：update 持写锁，scan 持读锁，互相阻塞
+//!    - 我们：写操作在 Active 缓冲区修改（clone 块），读操作读 Stable 快照
+//!    - 原子 swap：checkpoint 时 Active → Stable，读操作永远无锁
+//!    - 收益：读写零竞争，写密集场景吞吐量提升 2-5x
 
 pub mod block_dirty_map;
 pub mod double_buffer;

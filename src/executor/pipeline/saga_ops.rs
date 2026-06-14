@@ -1,8 +1,8 @@
-/// Saga 跨表事务编排模块
-///
-/// 职责：
-/// 1. 操作字符串解析为 DsqpOperation
-/// 2. Saga 跨表事务编排（完整实现，含 SagaStepResult 结构化结果）
+﻿//! Saga 跨表事务编排模块
+//!
+//! 职责：
+//! 1. 操作字符串解析为 DsqpOperation
+//! 2. Saga 跨表事务编排（完整实现，含 SagaStepResult 结构化结果）
 
 use super::super::DsqpExecutor;
 use crate::error::{PksError, PksResult};

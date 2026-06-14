@@ -28,7 +28,7 @@ pub(crate) const fn rotl32(x: u32, n: u32) -> u32 {
     if n == 0 {
         x
     } else {
-        (x << n) | (x >> (32 - n))
+        x.rotate_left(n)
     }
 }
 

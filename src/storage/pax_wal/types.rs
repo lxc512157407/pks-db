@@ -1,6 +1,6 @@
-/// PAX WAL 数据类型定义
-///
-/// 包含 PaxWalEntry、PaxWalOp、ChangeNotification 和 ChangeSubscriber trait。
+﻿//! PAX WAL 数据类型定义
+//!
+//! 包含 PaxWalEntry、PaxWalOp、ChangeNotification 和 ChangeSubscriber trait。
 
 use super::codec::{encode_fields, decode_fields, OP_INSERT, OP_UPDATE, OP_DELETE};
 use std::collections::HashMap;

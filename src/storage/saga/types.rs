@@ -1,6 +1,6 @@
-/// Saga 数据类型定义
-///
-/// 包含 SagaStep、SagaResult 和 SagaStepResult。
+﻿//! Saga 数据类型定义
+//!
+//! 包含 SagaStep、SagaResult 和 SagaStepResult。
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

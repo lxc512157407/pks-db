@@ -1,12 +1,12 @@
-/// 列级数据序列化与反序列化
-///
-/// 将 ColumnBlock 序列化为紧凑二进制格式，用于压缩前后。
-/// 布局：[tag:1][data...] 紧凑二进制
-///   - Null: [0x00]
-///   - Int64: [0x01][8 bytes LE]
-///   - Float64: [0x02][8 bytes LE]
-///   - String: [0x03][len:2][bytes]
-///   - Bool: [0x04][1 byte]
+﻿//! 列级数据序列化与反序列化
+//!
+//! 将 ColumnBlock 序列化为紧凑二进制格式，用于压缩前后。
+//! 布局：[tag:1][data...] 紧凑二进制
+//!   - Null: [0x00]
+//!   - Int64: [0x01][8 bytes LE]
+//!   - Float64: [0x02][8 bytes LE]
+//!   - String: [0x03][len:2][bytes]
+//!   - Bool: [0x04][1 byte]
 
 use crate::storage::columnar_store::{ColumnBlock, ColumnValue};
 use std::io;

@@ -1,8 +1,8 @@
-/// 成本模型：基于分析模型估算 LSM-tree 性能
-///
-/// 核心思想：
-///   - 成本模型驱动：W(c) = w_writes * C_write + w_reads * C_read + w_space * C_space
-///   - 贝叶斯优化探索参数空间，减少实际评估次数
+﻿//! 成本模型：基于分析模型估算 LSM-tree 性能
+//!
+//! 核心思想：
+//!   - 成本模型驱动：W(c) = w_writes * C_write + w_reads * C_read + w_space * C_space
+//!   - 贝叶斯优化探索参数空间，减少实际评估次数
 
 use serde::{Deserialize, Serialize};
 

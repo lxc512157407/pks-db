@@ -1,7 +1,7 @@
-/// 轻量级位图实现
-///
-/// 紧凑位图，支持最多 65536 条记录（Region 容量）。
-/// 使用 Vec<u64> = 1024 × 8 bytes = 8 KB 最大每位图。
+﻿//! 轻量级位图实现
+//!
+//! 紧凑位图，支持最多 65536 条记录（Region 容量）。
+//! 使用 Vec<u64> = 1024 × 8 bytes = 8 KB 最大每位图。
 
 use serde::{Deserialize, Serialize};
 
@@ -9,6 +9,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Bitmap {
     bits: Vec<u64>,
+}
+
+impl Default for Bitmap {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Bitmap {
@@ -30,7 +36,7 @@ impl Bitmap {
     pub fn get(&self, pos: u32) -> bool {
         let word = pos as usize / 64;
         let bit = pos as usize % 64;
-        self.bits.get(word).map_or(false, |w| w & (1u64 << bit) != 0)
+        self.bits.get(word).is_some_and(|w| w & (1u64 << bit) != 0)
     }
 
     /// 统计已设置位数
@@ -58,7 +64,7 @@ impl Bitmap {
 
     /// 按位取反（在 max_bits 范围内）
     pub fn not(&self, max_bits: u32) -> Bitmap {
-        let max_words = ((max_bits as usize) + 63) / 64;
+        let max_words = (max_bits as usize).div_ceil(64);
         let leftover_bits = max_bits % 64;
         let bits: Vec<u64> = (0..max_words)
             .map(|i| {

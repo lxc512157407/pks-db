@@ -71,7 +71,10 @@ pub use ivf_pq::{IvfPqConfig, IvfPqIndex};
 pub use litune::{LiTuneConfig, LiTuneOptimizer, LiTuneStats, QueryObservation, TunableParam};
 pub use persist::{load_store, save_store};
 pub use rbac::{Permission, Role, User, VectorRbac};
-pub use semantic_cache::{SemanticCacheConfig, SemanticCacheOptimizer, SemanticCacheStats};
+pub use semantic_cache::{
+    SemanticCacheConfig, SemanticCacheOptimizer, SemanticCacheStats, SmartCacheManager,
+    VCacheThresholdManager,
+};
 pub use sq::{SqCodec, SqConfig};
 pub use store::{meta_lookup, SearchResult, VectorStore};
 pub use svfusion::{SVFusionConfig, SVFusionEngine, SVFusionStats};

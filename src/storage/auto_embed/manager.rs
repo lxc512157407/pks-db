@@ -1,7 +1,7 @@
-/// 自动嵌入管理器
-///
-/// 持有当前激活的 EmbeddingProvider，提供统一的嵌入接口。
-/// 默认 Passthrough（不做嵌入），可切换为 Dummy/Remote/自定义。
+﻿//! 自动嵌入管理器
+//!
+//! 持有当前激活的 EmbeddingProvider，提供统一的嵌入接口。
+//! 默认 Passthrough（不做嵌入），可切换为 Dummy/Remote/自定义。
 
 use super::provider::{DummyProvider, EmbeddingProvider, PassthroughProvider};
 

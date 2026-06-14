@@ -3,7 +3,6 @@
 //! 论文: Ensemble Learned Bloom Filter (ICML 2025)
 //! 多个小模型代替一个大模型，假阳性率显著降低。
 
-use std::collections::HashMap;
 
 /// 单个学习型预言器
 #[derive(Debug, Clone)]
@@ -51,7 +50,7 @@ pub struct EnsembleLearnedBloomFilter {
 impl EnsembleLearnedBloomFilter {
     /// 创建新的集成布隆过滤器
     pub fn new(feature_dim: usize, num_oracles: usize, backup_bits_count: usize) -> Self {
-        let backup_size = (backup_bits_count + 63) / 64;
+        let backup_size = backup_bits_count.div_ceil(64);
         Self {
             oracles: (0..num_oracles).map(|_| LearnedOracle::new(feature_dim)).collect(),
             backup_bits: vec![0; backup_size],

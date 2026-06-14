@@ -16,7 +16,7 @@ static GPU_CTX: std::sync::OnceLock<Result<super::types::GpuContext, String>> =
 /// 获取全局 GPU 上下文
 #[cfg(feature = "gpu")]
 fn get_gpu_ctx() -> Option<&'static super::types::GpuContext> {
-    GPU_CTX.get_or_init(|| super::types::GpuContext::new()).as_ref().ok()
+    GPU_CTX.get_or_init(super::types::GpuContext::new).as_ref().ok()
 }
 
 // ========================================================================

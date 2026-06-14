@@ -120,7 +120,7 @@ impl GpuContext {
             scalar_bytes, point_bytes, result_bytes, inf_bytes,
             scalars, base_x, base_y,
         )?;
-        let wg = ((count as u32) + 63) / 64;
+        let wg = (count as u32).div_ceil(64);
         self.record_dispatch(
             self.sm2_pipeline, self.sm2_pipeline_layout, &[ds],
             &(count as u32).to_le_bytes(), wg,
@@ -155,7 +155,7 @@ impl GpuContext {
             scalar_bytes, point_bytes, result_bytes, inf_bytes,
             scalars, base_x, base_y,
         )?;
-        let wg = ((count as u32) + 63) / 64;
+        let wg = (count as u32).div_ceil(64);
         self.record_dispatch(
             self.sm9_pipeline, self.sm9_pipeline_layout, &[ds],
             &(count as u32).to_le_bytes(), wg,

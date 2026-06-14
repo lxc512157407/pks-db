@@ -1,7 +1,7 @@
-/// 基础编解码往返测试
-///
-/// 覆盖 Insert、Remove、Namespace、VLogInsert 的基本编解码往返，
-/// 以及空 payload、未知 tag 等错误路径。
+﻿//! 基础编解码往返测试
+//!
+//! 覆盖 Insert、Remove、Namespace、VLogInsert 的基本编解码往返，
+//! 以及空 payload、未知 tag 等错误路径。
 
 use std::io;
 

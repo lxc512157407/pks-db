@@ -1,7 +1,7 @@
-/// 等值索引
-///
-/// HashMap 实现的等值查询索引，O(1) 查找速度。
-/// 适用于 `{"status": "active"}` 这类精确匹配查询。
+﻿//! 等值索引
+//!
+//! HashMap 实现的等值查询索引，O(1) 查找速度。
+//! 适用于 `{"status": "active"}` 这类精确匹配查询。
 
 use super::types::RecordPtr;
 use std::collections::HashMap;

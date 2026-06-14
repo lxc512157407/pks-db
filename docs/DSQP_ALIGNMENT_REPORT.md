@@ -1,10 +1,11 @@
 # DSQP v1.5 实现对齐报告
 
-> **生成日期**: 2026-06-13
+> **生成日期**: 2026-06-13（2026-06-14 交叉验证修订）
 > **规范版本**: DSQP v1.5 (`f:\datachain\pks-dsqp\spec\`)
 > **代码仓库**: `F:\datachain\pks-db`
 > **编译验证**: `cargo check --lib` → 0 错误
 > **测试验证**: `cargo test --lib --skip crypto_guard` → 1066 passed / 0 failed / 7 filtered
+> **交叉验证**: 2026-06-14 完成全量代码核对，26 项改动 + 2 项增量特性均确认实现
 
 ---
 
@@ -56,7 +57,7 @@
 |----|------|
 | **规范** | §6 错误体系：SCREAMING_SNAKE_CASE 格式 |
 | **改动前** | 17 个 PascalCase 错误码 + derive(Serialize, Deserialize) |
-| **改动后** | 27 个错误码，手动 impl Serialize（输出 SCREAMING_SNAKE_CASE）+ Deserialize（向后兼容旧 PascalCase/snake_case 输入） |
+| **改动后** | 28 个错误码，手动 impl Serialize（输出 SCREAMING_SNAKE_CASE）+ Deserialize（向后兼容旧 PascalCase/snake_case 输入） |
 | **新增方法** | `retryable()` — 从错误码推导是否可重试 |
 | **文件** | [response.rs](file:///F:/datachain/pks-db/src/protocol/response.rs) |
 
@@ -69,7 +70,7 @@
   CAPACITY_EXCEEDED / FOREIGN_KEY_VIOLATION / NOT_NULL_VIOLATION
   TRANSACTION_NOT_FOUND / TRANSACTION_CONFLICT / TRANSACTION_TIMEOUT
   ACTION_NOT_ALLOWED / SSRF_BLOCKED / CONFIRM_REQUIRED / BATCH_LIMIT_EXCEEDED
-  VECTOR_DIM_LIMIT / RESULT_TRUNCATED / RATE_LIMITED
+  VECTOR_DIM_LIMIT / RESULT_TRUNCATED / RATE_LIMITED / NOT_SUPPORTED
 
 5xx 服务端错误:
   ENGINE_ERROR / TIMEOUT / SERVICE_UNAVAILABLE / CACHE_STALE / INTERNAL_ERROR
@@ -197,7 +198,7 @@
 | 项 | 内容 |
 |----|------|
 | **规范** | §10.3.12：同一 idempotency_key 重复请求返回缓存结果 |
-| **改动** | 全局 `IDEMPOTENCY_CACHE`（HashMap + Instant），dispatch.rs 入口检查 + 成功后写入，TTL 5 分钟 |
+| **改动** | 全局 `IDEMPOTENCY_CACHE`（HashMap + Instant），dispatch.rs 入口检查 + 成功后写入，TTL 24 小时（86400 秒） |
 | **文件** | [executor/mod.rs](file:///F:/datachain/pks-db/src/executor/mod.rs)、[dispatch.rs](file:///F:/datachain/pks-db/src/executor/dispatch.rs) |
 
 ### 19. memory scope 作用域
@@ -226,7 +227,7 @@
 | 项 | 内容 |
 |----|------|
 | **规范** | §10.3.2/§10.3.5：危险操作需 confirm 字段 |
-| **改动** | dispatch.rs 对 Actuate / Restore / DropView / VectorCompact 操作检查 `confirm: "yes"`，缺失时返回 `CONFIRM_REQUIRED` 错误 + suggestion |
+| **改动** | dispatch.rs 对 Actuate / Backup / Restore / DropView / VectorCompact 操作检查 `confirm: "yes"`，缺失时返回 `CONFIRM_REQUIRED` 错误 + suggestion |
 | **文件** | [dispatch.rs](file:///F:/datachain/pks-db/src/executor/dispatch.rs) |
 
 ### 22. 批量步数上限
@@ -282,41 +283,49 @@
 
 ---
 
-## 七、待完善项（2 项）
+## 七、已实现的增量特性（交叉验证追加）
 
-| 规范条目 | 当前状态 | 差距 | 优先级 |
-|----------|----------|------|--------|
-| §8.1 MCP oneOf schema | 代码用扁平 inputSchema | 规范定义 `oneOf` discriminated union | 低 |
-| §10.3.6 审计日志 | 无实现 | 写操作审计 trail 未记录 | 中 |
+以下特性在初版报告中被列为"待完善"，经代码交叉验证确认**已完整实现**：
 
-> **注**: Schema 增强（examples/enum/relations）和敏感数据部分掩码（`138****5678`）属于增量改进，基础功能已实现。
+| 规范条目 | 实现状态 | 文件 | 说明 |
+|----------|----------|------|------|
+| **§8.1 MCP oneOf schema** | ✅ 已实现 | [registry.rs](file:///F:/datachain/pks-db/src/mcp/server/registry.rs) | `inputSchema` 使用 `oneOf` discriminated union，9 个操作各为独立 schema 变体（含 `title` / `const` operation / 独立 `required`） |
+| **§10.3.6 审计日志** | ✅ 已实现 | [audit_log.rs](file:///F:/datachain/pks-db/src/protocol/audit_log.rs) | 环形缓冲（10000 条容量）、`audit()` 写入接口、`query_audit_log()` 查询接口、MCP `pks://audit` 资源端点、3 个单元测试；写操作自动记录（含 trace_id） |
+
+> **注**: Schema 增强（examples/enum/relations）和敏感数据部分掩码（`138****5678`）属于未来增量改进，基础功能已实现。
 
 ---
 
-## 七、改动文件清单
+## 八、改动文件清单
 
 | 文件 | 改动类型 |
 |------|----------|
-| `src/protocol/response.rs` | 重写：27 错误码 + Warning/Suggestion + Response 13 字段 |
+| `src/protocol/response.rs` | 重写：DsqpResponse 16 字段（status/page/page_size/retryable/suggestion/warnings/explain/valid/trace_id/has_more） |
+| `src/protocol/response_error_code.rs` | **新建**：28 个 SCREAMING_SNAKE_CASE 错误码 + 手动 Serialize/Deserialize + retryable() |
+| `src/protocol/response_error.rs` | **新建**：DsqpError 结构体 + DsqpSuggestion（message + corrected_query） |
+| `src/protocol/response_warning.rs` | **新建**：DsqpWarning（code/message/fields）+ ambiguous_field / result_truncated |
 | `src/protocol/request.rs` | 新增 7 字段（dry_run/explain/trace_id/idempotency_key/confirm/scope/parallel_steps） |
-| `src/protocol/mod.rs` | 导出 DsqpWarning/DsqpSuggestion |
+| `src/protocol/mod.rs` | 导出 DsqpWarning/DsqpSuggestion/DsqpError/DsqpErrorCode + audit_log 模块 |
+| `src/protocol/audit_log.rs` | **新建**：§10.3.6 审计日志环形缓冲 + audit()/query_audit_log() |
 | `src/protocol/filter.rs` | 新增 FilterOp::Contains |
-| `src/storage/pipeline_condition.rs` | **新建**：WhenCondition JSON 结构化条件 |
+| `src/storage/pipeline_condition.rs` | **新建**：WhenCondition JSON 结构化条件（9 种运算符） |
 | `src/storage/pipeline.rs` | when 类型升级 + ErrorPolicy::Abort |
 | `src/storage/pipeline_tests.rs` | 测试适配新 WhenCondition |
 | `src/executor/mod.rs` | 新增 IDEMPOTENCY_CACHE 全局缓存 |
-| `src/executor/dispatch.rs` | 新增 dry_run/explain/confirm/idempotency/trace_id/has_more 逻辑 |
+| `src/executor/dispatch.rs` | 幂等/缓存/表校验/confirm 检查 + dry_run/explain 子路由分发 |
+| `src/executor/dispatch_validate.rs` | **新建**：dry_run 预校验 + explain 执行计划（引擎/索引/扫描策略） |
+| `src/executor/dispatch_post.rs` | **新建**：缓存刷新 + 审计日志 + trace_id/has_more 丰富 + 事件推送 + 幂等缓存 |
 | `src/executor/select.rs` | 激活 distinct 去重 |
 | `src/executor/aggregate.rs` | having 支持比较运算符 |
-| `src/executor/agent_memory.rs` | watch stop + memory scope |
+| `src/executor/agent_memory.rs` | watch push/stop + memory scope |
 | `src/executor/compound/helpers.rs` | FilterOp::Contains 匹配 |
 | `src/executor/compound/join.rs` | 简化 DsqpRequest 构造 |
-| `src/executor/pipeline/saga_ops.rs` | 批量步数上限检查 |
+| `src/executor/pipeline/saga_ops.rs` | 批量步数上限检查 + Abort 回滚 |
 | `src/executor/pipeline/pipeline_ops.rs` | 并行步骤支持 + 批量上限 |
 | `src/executor/vector_ops/search_ops.rs` | 向量维度上限检查 |
 | `src/storage/pks_backend/utils/filter.rs` | FilterOp::Contains match |
-| `src/mcp/server/registry.rs` | required fix + description + error_policy + order_by dir + v1.5 字段 |
-| `src/mcp/server/handlers.rs` | capabilities dsqp_features 声明 |
+| `src/mcp/server/registry.rs` | oneOf schema + required fix + description + error_policy + order_by dir |
+| `src/mcp/server/handlers.rs` | capabilities dsqp_features 声明 + pks://audit 资源端点 |
 | `src/mcp/server/tools.rs` | v1.5 字段转发 + when 解析 + order_by dir + watch action 路由 |
 
-共修改 **21 个文件**，新建 **1 个文件**。
+共修改 **21 个文件**，新建 **7 个文件**（response_error_code / response_error / response_warning / audit_log / pipeline_condition / dispatch_validate / dispatch_post）。

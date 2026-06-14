@@ -1,21 +1,21 @@
-/// CRDT — 无冲突复制数据类型
-///
-/// 基于 ICLP'26 "A Datalog Framework for CRDTs" (arXiv:2605.31569)
-///
-/// 为多 AI Agent 共享数据提供无冲突复制：
-///   - G-Counter：增长计数器（各副本独立递增，合并求和）
-///   - LWW-Register：最后写入胜出寄存器（时间戳裁决）
-///   - OR-Set：可观察移除集合（添加/删除不冲突）
-///   - Merge 语义：DSQP data 字段天然支持 merge
-///
-/// DSQP 用法：
-/// ```json
-/// // 写入（自动标记时间戳和副本ID）
-/// {"operation": "insert", "table": "shared", "data": {"key": "value"}, "replica_id": "agent-1"}
-///
-/// // 合并（自动 CRDT merge）
-/// {"operation": "merge", "table": "shared", "data": {...}, "replica_id": "agent-2"}
-/// ```
+﻿//! CRDT — 无冲突复制数据类型
+//!
+//! 基于 ICLP'26 "A Datalog Framework for CRDTs" (arXiv:2605.31569)
+//!
+//! 为多 AI Agent 共享数据提供无冲突复制：
+//!   - G-Counter：增长计数器（各副本独立递增，合并求和）
+//!   - LWW-Register：最后写入胜出寄存器（时间戳裁决）
+//!   - OR-Set：可观察移除集合（添加/删除不冲突）
+//!   - Merge 语义：DSQP data 字段天然支持 merge
+//!
+//! DSQP 用法：
+//! ```json
+//! // 写入（自动标记时间戳和副本ID）
+//! {"operation": "insert", "table": "shared", "data": {"key": "value"}, "replica_id": "agent-1"}
+//!
+//! // 合并（自动 CRDT merge）
+//! {"operation": "merge", "table": "shared", "data": {...}, "replica_id": "agent-2"}
+//! ```
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -94,6 +94,12 @@ pub struct GCounter {
     pub counts: HashMap<ReplicaId, u64>,
 }
 
+impl Default for GCounter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl GCounter {
     pub fn new() -> Self {
         GCounter {
@@ -159,6 +165,12 @@ pub struct OrSet {
     pub elements: HashMap<String, Vec<String>>,
     /// 已删除的 tags（墓碑）
     pub tombstones: Vec<String>,
+}
+
+impl Default for OrSet {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl OrSet {

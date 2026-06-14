@@ -1,23 +1,23 @@
-/// Pipeline 工作流引擎
-///
-/// Pipeline 是比 Saga 更通用的操作编排机制：
-///   - Saga：顺序执行 + 失败补偿（适用于跨表事务）
-///   - Pipeline：顺序/条件/并行 + 变量传递 + 错误处理
-///
-/// DSQP v1.5 when 条件示例（JSON 结构化）：
-/// ```json
-/// {
-///   "name": "查VIP",
-///   "operation": "query",
-///   "table": "vip",
-///   "when": {
-///     "and": [
-///       {"step": "查用户", "field": "status", "operator": "equals", "value": "success"},
-///       {"step": "查用户", "field": "result_count", "operator": "greaterThan", "value": 0}
-///     ]
-///   }
-/// }
-/// ```
+﻿//! Pipeline 工作流引擎
+//!
+//! Pipeline 是比 Saga 更通用的操作编排机制：
+//!   - Saga：顺序执行 + 失败补偿（适用于跨表事务）
+//!   - Pipeline：顺序/条件/并行 + 变量传递 + 错误处理
+//!
+//! DSQP v1.5 when 条件示例（JSON 结构化）：
+//! ```json
+//! {
+//!   "name": "查VIP",
+//!   "operation": "query",
+//!   "table": "vip",
+//!   "when": {
+//!     "and": [
+//!       {"step": "查用户", "field": "status", "operator": "equals", "value": "success"},
+//!       {"step": "查用户", "field": "result_count", "operator": "greaterThan", "value": 0}
+//!     ]
+//!   }
+//! }
+//! ```
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -77,15 +77,14 @@ pub struct RepeatPolicy {
 /// 错误处理策略
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum ErrorPolicy {
+    #[default]
     FailFast,
     Continue,
     Abort,
 }
 
-impl Default for ErrorPolicy {
-    fn default() -> Self { ErrorPolicy::FailFast }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PipelineResult {

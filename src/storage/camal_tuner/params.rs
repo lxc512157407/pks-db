@@ -1,14 +1,14 @@
-/// CAMAL — 成本感知多级自适应学习调优器
-///
-/// 基于 SIGMOD/PACMMOD'24 "CAMAL: Cost-Aware Multi-Level Adaptive Learning
-/// for LSM-tree Data Management" (Weiping Yu et al., 南洋理工大学)
-///
-/// 参数空间：
-///   - size_ratio (T): LSM-tree 大小比率 (2~20)
-///   - compaction_style: leveled / tiered / fifo / hybrid
-///   - memtable_size: 写缓冲大小 (4MB~256MB)
-///   - block_size: SSTable 块大小 (4KB~64KB)
-///   - bloom_bits_per_key: 布隆过滤器精度 (5~20)
+﻿//! CAMAL — 成本感知多级自适应学习调优器
+//!
+//! 基于 SIGMOD/PACMMOD'24 "CAMAL: Cost-Aware Multi-Level Adaptive Learning
+//! for LSM-tree Data Management" (Weiping Yu et al., 南洋理工大学)
+//!
+//! 参数空间：
+//!   - size_ratio (T): LSM-tree 大小比率 (2~20)
+//!   - compaction_style: leveled / tiered / fifo / hybrid
+//!   - memtable_size: 写缓冲大小 (4MB~256MB)
+//!   - block_size: SSTable 块大小 (4KB~64KB)
+//!   - bloom_bits_per_key: 布隆过滤器精度 (5~20)
 
 use serde::{Deserialize, Serialize};
 

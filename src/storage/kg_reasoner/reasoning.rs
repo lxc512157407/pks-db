@@ -1,4 +1,4 @@
-/// KG Reasoner - 推理方法
+﻿//! KG Reasoner - 推理方法
 
 use std::collections::{HashMap, HashSet, VecDeque};
 

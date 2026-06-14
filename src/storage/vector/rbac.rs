@@ -57,6 +57,12 @@ pub struct VectorRbac {
     vector_namespace: HashMap<VectorId, String>,
 }
 
+impl Default for VectorRbac {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl VectorRbac {
     pub fn new() -> Self {
         let mut rbac = Self {

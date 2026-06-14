@@ -1,14 +1,14 @@
-/// 自适应缓存策略
-///
-/// 基于查询模式追踪，智能选择缓存淘汰策略：
-///   - 热数据：LFU（高频访问保留）
-///   - 冷数据：LRU（最近使用保留）
-///   - 可预测模式：自动预热
-///
-/// 论文支撑：
-///   - LITune (SIGMOD'25) — 学习型索引调优
-///   - TinyLFU (Einziger et al., 2017) — moka 内置策略
-///   - ARC (Megiddo & Modha, FAST'03) — 自适应替换缓存
+﻿//! 自适应缓存策略
+//!
+//! 基于查询模式追踪，智能选择缓存淘汰策略：
+//!   - 热数据：LFU（高频访问保留）
+//!   - 冷数据：LRU（最近使用保留）
+//!   - 可预测模式：自动预热
+//!
+//! 论文支撑：
+//!   - LITune (SIGMOD'25) — 学习型索引调优
+//!   - TinyLFU (Einziger et al., 2017) — moka 内置策略
+//!   - ARC (Megiddo & Modha, FAST'03) — 自适应替换缓存
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -29,18 +29,17 @@ pub struct QueryPattern {
 /// 缓存策略类型
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum CacheStrategy {
     /// 最近最少使用
     Lru,
     /// 最少频率使用
     Lfu,
     /// 自适应（根据模式自动切换）
+    #[default]
     Adaptive,
 }
 
-impl Default for CacheStrategy {
-    fn default() -> Self { CacheStrategy::Adaptive }
-}
 
 /// 缓存推荐
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,6 +56,12 @@ pub struct QueryTracker {
 }
 
 static QUERY_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+impl Default for QueryTracker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl QueryTracker {
     pub fn new() -> Self {

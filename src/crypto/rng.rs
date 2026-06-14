@@ -1,9 +1,9 @@
-/// 跨平台密码学安全随机数生成器（CSPRNG）
-///
-/// 优先级：
-/// 1. Windows: BCryptGenRandom（系统加密级随机源）
-/// 2. Unix/Linux: /dev/urandom
-/// 3. 均失败时返回错误（而非 panic）
+﻿//! 跨平台密码学安全随机数生成器（CSPRNG）
+//!
+//! 优先级：
+//! 1. Windows: BCryptGenRandom（系统加密级随机源）
+//! 2. Unix/Linux: /dev/urandom
+//! 3. 均失败时返回错误（而非 panic）
 
 use crate::error::{PksError, PksResult};
 

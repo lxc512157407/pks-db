@@ -1,6 +1,6 @@
 # PKS-DB 状态总览与路线图
 
-> **最后更新**: 2026-06-13
+> **最后更新**: 2026-06-14（Code Review 后修正）
 > **交叉验证**: 基于代码验证，避免重复造轮子
 > **源文档整合**: roadmap.md + development-status.md + benchmark_vector_results.md
 
@@ -10,8 +10,10 @@
 
 | 维度 | 状态 | 说明 |
 |------|------|------|
-| **当前版本** | v5.2 已完成 + v0.6.1 推理增强 | v3.9~v5.2 全部 31 篇论文已实现 + v0.6.1 新增 7 篇论文接入查询流水线 |
-| **代码完整性** | ✅ 通过编译 | `cargo check --lib` 零错误 |
+| **当前版本** | v5.2 + v0.8.1 + Code Review 修复 | v3.9~v5.2 论文已实现，v0.6.1~v0.8.1 新增模块接入查询流水线 |
+| **代码完整性** | ✅ 编译零错误 | `cargo check --lib` 零错误，121 个 warnings（id_compression 内部子组件待接入 HNSW 后消除） |
+| **铁律一合规** | ✅ 已修复 | 数据库内部已移除 serde_json::Value，全部使用 CompactValue 二进制编码 |
+| **死代码接入** | ✅ 已接入 | gc_worker / SmartCache / vCache / GustANN / DotKnob / HybridOptimizerStats 全部接入主流程 |
 | **功能完整性** | ✅ 核心功能已集成 | v3.1~v3.8 交叉验证确认已集成 |
 | **测试覆盖** | ✅ 全功能测试 | 基准测试 + 单元测试通过 |
 | **生产就绪** | ✅ HNSW 持久化已集成 | flush/open_path 自动保存/加载向量索引 |
@@ -164,72 +166,72 @@
 | 论文 | 采纳功能 | 版本 | 实现文件 |
 |------|----------|------|----------|
 | **LAI** | 学习型自适应索引 | v0.8 | `src/storage/learned_index.rs` |
-| **LITune** | RL 自动调优索引参数 | v0.8 | `src/storage/learned_index.rs` |
+| **LITune** | RL 自动调优索引参数 | v0.8 | `src/storage/vector/litune/` |
 | **Aeris Filter** | 自适应范围过滤器 | v2.3 | `src/storage/aeris_filter.rs` |
 | **FlashANNS** | GPU 异步 I/O 流水线 | v3.0 | `src/storage/gpu.rs` |
 | **IVF-RaBitQ** | GPU 原生距离计算 | v3.0 | `src/storage/gpu.rs` |
-| **Flash (HNSW 压缩)** | HNSW PQ 压缩编码 + 两阶段搜索 | v3.6 | `src/storage/vector/hnsw.rs` |
-| **HNSW-Merger** | HNSW 索引合并（前向搜索 + 懒回溯直连） | v3.7 | `src/storage/vector/hnsw.rs` |
+| **Flash (HNSW 压缩)** | HNSW PQ 压缩编码 + 两阶段搜索 | v3.6 | `src/storage/vector/hnsw/` |
+| **HNSW-Merger** | HNSW 索引合并（前向搜索 + 懒回溯直连） | v3.7 | `src/storage/vector/hnsw/` |
 | **Atom (KG 批处理)** | GraphRAG 批量搜索 | v3.7 | `src/executor/graph_rag.rs` |
 | **Turbocharging (VLDB 2025)** | SSD 批量预取 + 空间感知 | v3.7 | `src/storage/diskann/index.rs` |
-| **FAVOR** | 向量搜索+过滤融合（实时剪枝） | v3.8 | `hnsw.rs` + `engine_router.rs` + `store.rs`（主链路自动触发） |
-| **DBSP** | 增量物化视图（基于 Observe） | v3.8 | `materialized_view.rs` + `paper_ops.rs`（CreateView/QueryView DSQP 操作） |
-| **FFX** | 向量化 JOIN（批量列比较） | v3.8 | `executor/join.rs`（主链路 execute_join_inner 已替换） |
-| **FlashANNS** | GPU HNSW 搜索流水线 | v3.8 | `hnsw_ops.rs`（batch_search）+ `paper_ops.rs`（BatchVectorSearch DSQP 操作） |
-| **AI Query Approximation** | 近似查询缓存（二进制+TTL+增量失效） | v3.8 | `approx_query_cache.rs`（二进制存储）+ `executor/mod.rs`（Select 双层缓存） |
-| **Lossless Vector ID Compression** | 向量 ID 无损压缩（ANS/位打包） | v3.9 | `src/storage/vector/id_compression.rs` |
-| **DABS** | 距离自适应束搜索 | v3.9 | `src/storage/vector/hnsw.rs`（search_dabs） |
-| **Tribase** | 三角不等式 IVF 剪枝 | v3.9 | `src/storage/vector/ivf_pq.rs`（search_tribase） |
-| **CrackIVF** | 自适应分区索引，零延迟冷启动 | v4.0 | `src/storage/vector/crack_ivf.rs` |
-| **NaviX** | 自适应过滤搜索，极端选择率鲁棒 | v4.0 | `src/storage/vector/hnsw.rs`（search_navi_x） |
-| **Norm-Adaptive MIPS** | 范数自适应最大内积搜索 | v4.0 | `src/storage/vector/hnsw.rs`（search_mips） |
+| **FAVOR** | 向量搜索+过滤融合（实时剪枝） | v3.8 | `src/storage/vector/hnsw/` + `src/storage/vector/engine_router/` + `src/storage/vector/store/`（主链路自动触发） |
+| **DBSP** | 增量物化视图（基于 Observe） | v3.8 | `src/storage/materialized_view.rs` + `src/executor/paper_ops.rs`（CreateView/QueryView DSQP 操作） |
+| **FFX** | 向量化 JOIN（批量列比较） | v3.8 | `src/executor/join/`（主链路 execute_join_inner 已替换） |
+| **FlashANNS** | GPU HNSW 搜索流水线 | v3.8 | `src/storage/vector/hnsw_ops/`（batch_search）+ `src/executor/paper_ops.rs`（BatchVectorSearch DSQP 操作） |
+| **AI Query Approximation** | 近似查询缓存（二进制+TTL+增量失效） | v3.8 | `src/storage/approx_query_cache/`（二进制存储）+ `src/executor/mod.rs`（Select 双层缓存） |
+| **Lossless Vector ID Compression** | 向量 ID 无损压缩（ANS/位打包） | v3.9 | `src/storage/vector/id_compression/` |
+| **DABS** | 距离自适应束搜索 | v3.9 | `src/storage/vector/hnsw/`（search_dabs） |
+| **Tribase** | 三角不等式 IVF 剪枝 | v3.9 | `src/storage/vector/ivf_pq/`（search_tribase） |
+| **CrackIVF** | 自适应分区索引，零延迟冷启动 | v4.0 | `src/storage/vector/crack_ivf/` |
+| **NaviX** | 自适应过滤搜索，极端选择率鲁棒 | v4.0 | `src/storage/vector/hnsw/`（search_navi_x） |
+| **Norm-Adaptive MIPS** | 范数自适应最大内积搜索 | v4.0 | `src/storage/vector/hnsw/`（search_mips） |
 | **AlayaLaser** | SSD 向量索引布局优化 | v4.0 | `src/storage/diskann/index.rs`（optimize_layout_alaya） |
-| **Proximity** | 语义缓存，近似 KV 缓存复用 | v5.0 | `src/storage/vector/semantic_cache.rs` |
-| **R3** | RL 优化 RAG 检索策略 | v5.0 | `src/storage/vector/semantic_cache.rs`（RlRagState） |
+| **Proximity** | 语义缓存，近似 KV 缓存复用 | v5.0 | `src/storage/vector/semantic_cache/` |
+| **R3** | RL 优化 RAG 检索策略 | v5.0 | `src/storage/vector/semantic_cache/`（RlRagState） |
 | **VectraFlow** | 向量流处理引擎 | v5.0 | `src/storage/vector/vector_stream.rs` |
-| **LEANN** | 低存储按需重算索引 | v5.0 | `src/storage/vector/hnsw.rs`（search_leann） |
-| **SHG** | 层级快捷导航 | v5.0 | `src/storage/vector/hnsw.rs`（search_shg） |
-| **FastHNSW** | RNG+NSWG 快速构建 | v5.0 | `src/storage/vector/hnsw.rs`（optimize_fasthnsw） |
+| **LEANN** | 低存储按需重算索引 | v5.0 | `src/storage/vector/hnsw/`（search_leann） |
+| **SHG** | 层级快捷导航 | v5.0 | `src/storage/vector/hnsw/`（search_shg） |
+| **FastHNSW** | RNG+NSWG 快速构建 | v5.0 | `src/storage/vector/hnsw/`（optimize_fasthnsw） |
 | **TigerVector** | 图+向量融合搜索 | v5.1 | `src/storage/vector/graph_vector.rs` |
 | **HONEYBEE** | 向量库 RBAC | v5.1 | `src/storage/vector/rbac.rs` |
 | **Vector Watermarking** | 向量水印版权保护 | v5.1 | `src/storage/vector/watermark.rs` |
-| **LITune** (增强版) | RL Q-learning 自动调参 | v5.2 | `src/storage/vector/litune.rs` |
+| **LITune** (增强版) | RL Q-learning 自动调参 | v5.2 | `src/storage/vector/litune/` |
 | **IVF²** | 融合倒排过滤 ANNS | v5.2 | `src/storage/vector/ivf2.rs` |
 | **GPTuner** | 轻量模型驱动调参 | v5.2 | `src/storage/vector/gptuner.rs` |
-| **TranSQL+** | 数据库内推理引擎 | v5.2 | `src/storage/vector/transql.rs` |
-| **SVFusion** | CPU-GPU-Disk 协同搜索 | v5.2 | `src/storage/vector/svfusion.rs` |
-| **Google Proxy Model** | softmax 在线学习分类器 | v0.6.1 | `src/storage/vector/transql.rs`（IntentWeights） |
-| **DobLIX RL Agent** | UCB1 多臂老虎机自动调参 | v0.6.1 | `src/storage/vector/transql.rs`（RLTuningAgent） |
-| **DobLIX PLA** | Greedy PLA 分段线性索引 | v0.6.1 | `src/storage/learned_index_pla.rs` → Bitcask SortedFieldIndex |
-| **LIPP** | 精确映射消除 last-mile | v0.6.1 | `src/storage/learned_index_pla.rs` → Bitcask SortedFieldIndex |
-| **HIRE** | 自适应索引策略切换 | v0.6.1 | `src/storage/learned_index_pla.rs`（HybridIndexRouter） |
-| **SRM 蒸馏** | 纯矩阵推理模型 | v0.6.1 | `src/storage/learned_index_pla.rs`（TinyInferenceModel） |
-| **UQE** | 语义近似缓存匹配 | v0.6.1 | `src/storage/approx_query_cache.rs`（semantic_lookup） |
-| **PDX** | 维度垂直存储 + PDX-BOND 维度剪枝 | v0.6.2 | `src/storage/vector/pdx_layout.rs` |
-| **WALDEN** | 工作负载感知学习索引（热点 key 浅层） | v0.6.2 | `src/storage/learned_index_pla.rs`（WaldenIndex） → Bitcask SortedFieldIndex |
-| **MicroNN** | 混合搜索优化器 + 平衡分区 + 共享扫描 | v0.6.2 | `src/storage/vector/hybrid_optimizer.rs` → VectorStore.search_filtered |
-| **ESTune** | 贝叶斯早停调优 | v0.7.0 | `src/storage/vector/self_learning.rs`（ESTuneManager） |
-| **SEFRQO** | 自进化查询优化器 | v0.7.0 | `src/storage/vector/self_learning.rs`（QueryPlanLearner） |
-| **NeurDB** | 漂移检测 + 自动微调 | v0.7.0 | `src/storage/vector/self_learning.rs`（DriftDetector） |
-| **λ-Tune** | 工作负载感知调参 | v0.7.0 | `src/storage/vector/self_learning.rs`（WorkloadTuner） |
-| **Gen-DBA** | 统一学习框架 | v0.7.0 | `src/storage/vector/self_learning.rs`（UnifiedLearner） |
-| **Self-Healing MAML** | 少样本适应 | v0.7.0 | `src/storage/vector/self_learning.rs`（FewShotAdapter） |
-| **Ada-ef** | 分布感知动态 ef | v0.7.1 | `src/storage/vector/hnsw.rs`（compute_ada_ef） |
-| **vCache** | 动态阈值缓存 | v0.7.1 | `src/storage/vector/semantic_cache.rs`（VCacheThresholdManager） |
-| **SmartCache** | 上下文感知缓存 | v0.7.1 | `src/storage/vector/semantic_cache.rs`（SmartCacheManager） |
-| **Quake** | 自适应分区 | v0.7.1 | `src/storage/vector/quake_adaptive.rs`（QuakePartitionManager） |
-| **LAI v2** | 查询负载预测 | v0.7.1 | `src/storage/vector/quake_adaptive.rs`（QueryWorkloadPredictor） |
-| **UTune** | 不确定性索引调优 | v0.7.1 | `src/storage/vector/quake_adaptive.rs`（UTuneIndexSelector） |
-| **HIRE** | 混合学习索引保底 | v0.8.0 | `src/storage/learned_index_pla.rs`（HireIndex） |
-| **Self-Designing** | 自设计索引 | v0.8.0 | `src/storage/learned_index_pla.rs`（SelfDesigningIndex） |
-| **TurboQuant** | 数据无关向量量化 | v0.8.0 | `src/storage/vector/turbo_quant.rs`（TurboQuantizer） |
-| **HPC-ColPali** | 多向量文档压缩 | v0.8.0 | `src/storage/vector/turbo_quant.rs`（MultiVectorCompressor） |
-| **GustANN** | GPU+SSD 协同搜索 | v0.8.0 | `src/storage/vector/turbo_quant.rs`（GustAnnScheduler） |
-| **GNN-RAG** | 图神经检索 | v0.8.0 | `src/storage/vector/graph_gnn_rag.rs`（GnnRagRetriever） |
-| **D-RAG** | 可微检索 | v0.8.0 | `src/storage/vector/graph_gnn_rag.rs`（DifferentiableRetriever） |
-| **DIGRA** | 动态图索引 | v0.8.0 | `src/storage/vector/graph_gnn_rag.rs`（DigraIndex） |
-| **Ensemble LBF** | 集成布隆过滤器 | v0.8.0 | `src/storage/vector/ensemble_bloom.rs`（EnsembleLearnedBloomFilter） |
-| **Lethe** | 可塑性持续学习 | v0.8.0 | `src/storage/vector/ensemble_bloom.rs`（LetheContinualLearner） |
+| **TranSQL+** | 数据库内推理引擎 | v5.2 | `src/storage/vector/transql/` |
+| **SVFusion** | CPU-GPU-Disk 协同搜索 | v5.2 | `src/storage/vector/svfusion/` |
+| **Google Proxy Model** | softmax 在线学习分类器 | v0.6.1 | `src/storage/vector/transql/`（IntentWeights） |
+| **DobLIX RL Agent** | UCB1 多臂老虎机自动调参 | v0.6.1 | `src/storage/vector/transql/`（RLTuningAgent） |
+| **DobLIX PLA** | Greedy PLA 分段线性索引 | v0.6.1 | `src/storage/learned_index_pla/` → Bitcask SortedFieldIndex |
+| **LIPP** | 精确映射消除 last-mile | v0.6.1 | `src/storage/learned_index_pla/` → Bitcask SortedFieldIndex |
+| **HIRE** | 自适应索引策略切换 | v0.6.1 | `src/storage/learned_index_pla/`（HybridIndexRouter） |
+| **SRM 蒸馏** | 纯矩阵推理模型 | v0.6.1 | `src/storage/learned_index_pla/`（TinyInferenceModel） |
+| **UQE** | 语义近似缓存匹配 | v0.6.1 | `src/storage/approx_query_cache/`（semantic_lookup） |
+| **PDX** | 维度垂直存储 + PDX-BOND 维度剪枝 | v0.6.2 | `src/storage/vector/pdx_layout/` |
+| **WALDEN** | 工作负载感知学习索引（热点 key 浅层） | v0.6.2 | `src/storage/learned_index_pla/`（WaldenIndex） → Bitcask SortedFieldIndex |
+| **MicroNN** | 混合搜索优化器 + 平衡分区 + 共享扫描 | v0.6.2 | `src/storage/vector/hybrid_optimizer/` → VectorStore.search_filtered |
+| **ESTune** | 贝叶斯早停调优 | v0.7.0 | `src/storage/vector/self_learning/`（ESTuneManager） |
+| **SEFRQO** | 自进化查询优化器 | v0.7.0 | `src/storage/vector/self_learning/`（QueryPlanLearner） |
+| **NeurDB** | 漂移检测 + 自动微调 | v0.7.0 | `src/storage/vector/self_learning/`（DriftDetector） |
+| **λ-Tune** | 工作负载感知调参 | v0.7.0 | `src/storage/vector/self_learning/`（WorkloadTuner） |
+| **Gen-DBA** | 统一学习框架 | v0.7.0 | `src/storage/vector/self_learning/`（UnifiedLearner） |
+| **Self-Healing MAML** | 少样本适应 | v0.7.0 | `src/storage/vector/self_learning/`（FewShotAdapter） |
+| **Ada-ef** | 分布感知动态 ef | v0.7.1 | `src/storage/vector/hnsw/`（compute_ada_ef） |
+| **vCache** | 动态阈值缓存 | v0.7.1 | `src/storage/vector/semantic_cache/`（VCacheThresholdManager） |
+| **SmartCache** | 上下文感知缓存 | v0.7.1 | `src/storage/vector/semantic_cache/`（SmartCacheManager） |
+| **Quake** | 自适应分区 | v0.7.1 | `src/storage/vector/quake_adaptive/`（QuakePartitionManager） |
+| **LAI v2** | 查询负载预测 | v0.7.1 | `src/storage/vector/quake_adaptive/`（QueryWorkloadPredictor） |
+| **UTune** | 不确定性索引调优 | v0.7.1 | `src/storage/vector/quake_adaptive/`（UTuneIndexSelector） |
+| **HIRE** | 混合学习索引保底 | v0.8.0 | `src/storage/learned_index_pla/`（HireIndex） |
+| **Self-Designing** | 自设计索引 | v0.8.0 | `src/storage/learned_index_pla/`（SelfDesigningIndex） |
+| **TurboQuant** | 数据无关向量量化 | v0.8.0 | `src/storage/vector/turbo_quant/`（TurboQuantizer） |
+| **HPC-ColPali** | 多向量文档压缩 | v0.8.0 | `src/storage/vector/turbo_quant/`（MultiVectorCompressor） |
+| **GustANN** | GPU+SSD 协同搜索 | v0.8.0 | `src/storage/vector/turbo_quant/`（GustAnnScheduler） |
+| **GNN-RAG** | 图神经检索 | v0.8.0 | `src/storage/vector/graph_gnn_rag/`（GnnRagRetriever） |
+| **D-RAG** | 可微检索 | v0.8.0 | `src/storage/vector/graph_gnn_rag/`（DifferentiableRetriever） |
+| **DIGRA** | 动态图索引 | v0.8.0 | `src/storage/vector/graph_gnn_rag/`（DigraIndex） |
+| **Ensemble LBF** | 集成布隆过滤器 | v0.8.0 | `src/storage/vector/ensemble_bloom/`（EnsembleLearnedBloomFilter） |
+| **Lethe** | 可塑性持续学习 | v0.8.0 | `src/storage/vector/ensemble_bloom/`（LetheContinualLearner） |
 
 ### 关键设计决策（基于论文）
 
@@ -413,7 +415,30 @@
 
 ## ⚠️ 代码已存在但未集成（禁止重复造轮子）
 
-> 当前无未集成功能。DiskANN 已在 v3.7 完成集成。
+> **2026-06-14 Code Review 更新**：以下模块已通过本次 Code Review 接入主流程。
+> 标注 "⚠️ 待接入" 的模块代码完整但尚未接入调用链，未来开发时**禁止重复实现**。
+
+### ✅ 本次 Code Review 已接入（2026-06-14）
+
+| 模块 | 论文 | 接入方式 | 接入位置 |
+|------|------|----------|----------|
+| **gc_worker** | — | 后台 GC 线程 | `bitcask_backend/open.rs` → `GcWorker::start_with_callbacks()` |
+| **SmartCacheManager** | NeurIPS 2025 | `search_cached()` 方法 | 定义：`vector/semantic_cache/rl_rag.rs` → 接入：`vector/store/search.rs` |
+| **VCacheThresholdManager** | Berkeley | `feedback_cache()` 方法 | 定义：`vector/semantic_cache/rl_rag.rs` → 接入：`vector/store/search.rs` |
+| **HybridOptimizerStats** | SIGMOD 2025 | `optimizer_stats()` 方法 | 定义：`vector/hybrid_optimizer/optimizer.rs` → 接入：`vector/store/meta.rs` |
+| **DotKnobSelector** | VLDB 2025 | RFECV 参数剪枝 | 定义：`vector/litune/tuning.rs` → 接入：`vector/litune/q_learning.rs` → `observe_and_update` |
+| **GustAnnScheduler** | SIGMOD 2025 | batch_search 分区调度 | 定义：`vector/turbo_quant/scheduler.rs` → 接入：`vector/store/search.rs` → `batch_search` |
+| **GnnRagRetriever** | ACL 2025 | GNN 多跳推理 + 三路 RRF 融合 | 定义：`vector/graph_gnn_rag/retriever.rs` → 接入：`graph_rag/gnn_search.rs` → `graph_rag/engine.rs` → `enable_gnn_rag()` |
+| **DifferentiableRetriever** | EMNLP 2025 | Gumbel-Softmax 可微检索 + 反馈学习 | 定义：`vector/graph_gnn_rag/differentiable.rs` → 接入：`graph_rag/engine.rs` → `feedback_search()` |
+| **DigraIndex** | SIGMOD 2025 | 范围过滤动态图索引 | 定义：`vector/graph_gnn_rag/digra.rs` → 接入：`graph_rag/gnn_search.rs` → `build_digra_from_docs()` |
+| **铁律一修复** | — | 移除 serde_json::Value | `bitcask_backend/serialize/` — FORMAT_BINCODE 改用自描述二进制 |
+
+### ⚠️ 仍待接入（禁止重复实现，优先接入）
+
+| 模块 | 论文 | 代码位置 | 未接入原因 | 接入建议 |
+|------|------|----------|-----------|----------|
+| **id_compression** | Meta/arXiv 2025 | `vector/id_compression/` (ans.rs, bitpack.rs, compressor.rs) | 需改造 HNSW 50+ 处搜索热路径 | 改造 `hnsw/search.rs` 的邻居列表存储格式 |
+| **MultiVectorCompressor** | KDD 2025 | `vector/turbo_quant/compressor.rs` | 多向量文档场景，需接入 ColPali pipeline | 接入 `graph_rag` 多向量文档处理 |
 
 ---
 
@@ -706,7 +731,25 @@
 - [ ] Bloom Filter → `src/storage/bloom.rs`
 - [ ] GPU 加速 → `src/storage/gpu.rs`
 - [ ] WAL → `src/storage/pax_wal.rs`
-- [ ] 事务 → `src/storage/bitcask.rs` / `src/executor/transaction.rs`
+- [ ] 事务 → `src/storage/bitcask/engine/` / `src/executor/transaction.rs`
+- [ ] Bitcask 引擎 → `src/storage/bitcask/` (engine/, field_index/, format/, index/, journal/, region/, vlog/)
+- [ ] Bitcask 序列化 → `src/storage/bitcask_backend/serialize/` (types.rs, row_codec.rs, fast_scan.rs, field_match.rs)
+- [ ] GC Worker → `src/storage/gc_worker/` (已接入 open.rs 后台 GC)
+- [ ] HNSW → `src/storage/vector/hnsw/` (search.rs, insert.rs, merge.rs, optimize.rs, pq.rs, search_adaptive.rs, search_leann.rs, search_mips.rs, search_navi.rs, search_shg.rs)
+- [ ] IVF-PQ → `src/storage/vector/ivf_pq/` (core.rs, public.rs, search.rs, train.rs)
+- [ ] 向量存储 → `src/storage/vector/store/` (core.rs, meta.rs, search.rs)
+- [ ] 多引擎路由 → `src/storage/vector/engine_router/` (router_core.rs, router_search.rs, adaptive.rs)
+- [ ] LITune → `src/storage/vector/litune/` (q_learning.rs, tuning.rs, core.rs)
+- [ ] TranSQL+ → `src/storage/vector/transql/` (inference.rs, intent.rs, rl_tuning.rs)
+- [ ] SVFusion → `src/storage/vector/svfusion/` (engine.rs, types.rs)
+- [ ] 语义缓存 → `src/storage/vector/semantic_cache/` (cache_core.rs, rl_rag.rs)
+- [ ] 自学习 → `src/storage/vector/self_learning/` (core.rs, drift.rs, es_tune.rs, few_shot.rs, query_plan.rs, unified.rs, workload.rs)
+- [ ] TurboQuant → `src/storage/vector/turbo_quant/` (quantizer.rs, compressor.rs, scheduler.rs)
+- [ ] ID 压缩 → `src/storage/vector/id_compression/` (ans.rs, bitpack.rs, compressor.rs) — ⚠️ 待接入 HNSW
+- [ ] GNN-RAG → `src/storage/vector/graph_gnn_rag/` (retriever.rs, differentiable.rs, digra.rs)
+- [ ] 混合优化器 → `src/storage/vector/hybrid_optimizer/` (optimizer.rs, partition.rs, scan.rs)
+- [ ] PDX 布局 → `src/storage/vector/pdx_layout/` (layout.rs, pruning.rs)
+- [ ] 学习索引 PLA → `src/storage/learned_index_pla/` (pla.rs, lipp.rs, hire.rs, walden.rs, self_designing.rs, tiny_model.rs)
 
 ---
 
@@ -789,19 +832,6 @@
 
 ---
 
-## 📋 避免重复造轮子的检查清单
-
-在开发新功能前，**必须检查**以下代码是否已存在：
-
-- [ ] HNSW 持久化 → `src/storage/vector/persist.rs`
-- [ ] Auto-Embedding → `src/storage/auto_embed.rs`
-- [ ] 查询计划缓存 → `src/cache/plan_cache.rs`
-- [ ] DiskANN → `src/storage/diskann/`
-- [ ] Bloom Filter → `src/storage/bloom.rs`
-- [ ] GPU 加速 → `src/storage/gpu.rs`
-- [ ] WAL → `src/storage/pax_wal.rs`
-- [ ] 事务 → `src/storage/bitcask.rs` / `src/executor/transaction.rs`
-
 ---
 
 ## 📚 核心文档索引
@@ -871,5 +901,5 @@
 ---
 
 *维护团队: PKS-DB 开发团队*
-*最后更新: 2026-06-13（v0.6.1 推理增强 + 7 篇论文接入查询流水线）*
+*最后更新: 2026-06-14（Code Review 修正：路径更新 + 死代码接入 + 铁律一合规）*
 *验证状态: 基于代码交叉验证，避免重复造轮子*

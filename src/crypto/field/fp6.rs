@@ -1,9 +1,9 @@
-/// 六次扩域 GF(p^6) 实现
-///
-/// Fp6 = Fp2[v]/(v³ - i)，元素形式 a + b·v + c·v²
-/// SM9 配对运算中 Fp12 的组成部分。
+﻿//! 六次扩域 GF(p^6) 实现
+//!
+//! Fp6 = Fp2[v]/(v³ - i)，元素形式 a + b·v + c·v²
+//! SM9 配对运算中 Fp12 的组成部分。
 
-use super::fp::{Fp, Fp2};
+use super::fp::Fp2;
 use super::super::big_int::U256;
 
 /// 六次扩域元素 a + b·v + c·v²

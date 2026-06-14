@@ -1,14 +1,14 @@
-/// Learned Adaptive Index — 学习型自适应索引
-///
-/// 基于查询模式分析，自动推荐最优索引策略：
-///   - 高频过滤字段 → 推荐创建字段索引/布隆过滤器
-///   - 范围查询 → 推荐创建 Zone Map / 排序索引
-///   - 向量查询 → 推荐调整 HNSW 参数
-///
-/// 论文支撑：
-///   - LAI (Learned Adaptive Index, SIGMOD'25) — 学习型索引结构
-///   - VEGA (ICDE'24) — 自适应向量索引
-///   - The Case for Learned Index Structures (Kraska et al., SIGMOD'18)
+﻿//! Learned Adaptive Index — 学习型自适应索引
+//!
+//! 基于查询模式分析，自动推荐最优索引策略：
+//!   - 高频过滤字段 → 推荐创建字段索引/布隆过滤器
+//!   - 范围查询 → 推荐创建 Zone Map / 排序索引
+//!   - 向量查询 → 推荐调整 HNSW 参数
+//!
+//! 论文支撑：
+//!   - LAI (Learned Adaptive Index, SIGMOD'25) — 学习型索引结构
+//!   - VEGA (ICDE'24) — 自适应向量索引
+//!   - The Case for Learned Index Structures (Kraska et al., SIGMOD'18)
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -68,6 +68,12 @@ pub struct IndexRecommendation {
 /// 查询模式学习器
 pub struct QueryLearner {
     features: HashMap<String, QueryFeature>,
+}
+
+impl Default for QueryLearner {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl QueryLearner {
@@ -193,6 +199,12 @@ pub struct AdaptiveRouter {
     learner: QueryLearner,
     hot_fields: HashMap<String, u64>,
     auto_optimize_threshold: u64,
+}
+
+impl Default for AdaptiveRouter {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl AdaptiveRouter {

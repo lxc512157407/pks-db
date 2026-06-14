@@ -1,7 +1,7 @@
-/// 嵌入模型提供者定义
-///
-/// 包含 EmbeddingProvider trait、PassthroughProvider（默认透传）
-/// 和 DummyProvider（简单哈希嵌入，纯 Rust 实现）。
+﻿//! 嵌入模型提供者定义
+//!
+//! 包含 EmbeddingProvider trait、PassthroughProvider（默认透传）
+//! 和 DummyProvider（简单哈希嵌入，纯 Rust 实现）。
 
 use std::collections::HashMap;
 use std::sync::Mutex;

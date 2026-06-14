@@ -136,7 +136,7 @@ impl DsqpExecutor {
                     if let Ok(mut indexes) = TEXT_INDEXES.write() {
                         let index = indexes
                             .entry(table.to_string())
-                            .or_insert_with(|| TextPostingIndex::new());
+                            .or_insert_with(TextPostingIndex::new);
                         index.insert_doc(key as u64, text);
                     }
                 }

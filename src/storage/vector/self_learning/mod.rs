@@ -37,10 +37,5 @@ pub mod core;
 
 // ---- 重导出所有公开类型，确保外部代码无需改动 ----
 
-pub use es_tune::{ConfigObservation, ESTuneManager, EarlyStopDecision};
-pub use query_plan::QueryPlanLearner;
-pub use drift::{DriftAction, DriftDetector, DriftResult, DriftType};
-pub use workload::{TuningRecommendation, WorkloadProfile, WorkloadTuner};
-pub use unified::{LearningTask, TaskInput, TaskOutput, UnifiedLearner};
-pub use few_shot::{FewShotAdapter, WorkloadDescriptor};
+pub use drift::DriftAction;
 pub use core::SelfLearningEngine;

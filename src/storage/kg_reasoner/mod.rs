@@ -1,14 +1,14 @@
-/// 知识图谱推理引擎 — 基于 SIGMOD'25 Atom
-///
-/// Atom: An Efficient Query Serving System for Embedding-based Knowledge
-/// Graph Reasoning with Operator-level Batching
-///
-/// 核心架构：
-///   - 三元组存储（Subject-Predicate-Object）
-///   - 嵌入式推理（基于规则的推理 + 路径推理）
-///   - 算子级批处理（Operator-level Batching）
-///   - 混合调度策略（Hybrid Scheduling）
-///   - 双级流水线（Two-level Pipeline）
+﻿//! 知识图谱推理引擎 — 基于 SIGMOD'25 Atom
+//!
+//! Atom: An Efficient Query Serving System for Embedding-based Knowledge
+//! Graph Reasoning with Operator-level Batching
+//!
+//! 核心架构：
+//!   - 三元组存储（Subject-Predicate-Object）
+//!   - 嵌入式推理（基于规则的推理 + 路径推理）
+//!   - 算子级批处理（Operator-level Batching）
+//!   - 混合调度策略（Hybrid Scheduling）
+//!   - 双级流水线（Two-level Pipeline）
 
 pub mod batch;
 pub mod graph;

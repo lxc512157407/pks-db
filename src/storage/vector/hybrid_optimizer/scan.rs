@@ -50,7 +50,7 @@ impl SharedPartitionScan {
 
             if queries_for_partition.is_empty() { continue; }
 
-            let num_vecs = ids.len();
+            let _num_vecs = ids.len();
             let q_indices = &queries_for_partition;
 
             for (vec_idx, &vec_id) in ids.iter().enumerate() {

@@ -1,10 +1,10 @@
-/// 帧格式与记录编解码
-///
-/// 改进自 emdb format.rs：
-/// - ns_id 从 u32 缩减到 u16（65535 命名空间足够）
-/// - key_len 从 u32 缩减到 u16（64KB key 足够）
-/// - 每条 Insert 记录节省 4 字节
-/// - 加密记录预留 nonce+tag 空间
+﻿//! 帧格式与记录编解码
+//!
+//! 改进自 emdb format.rs：
+//! - ns_id 从 u32 缩减到 u16（65535 命名空间足够）
+//! - key_len 从 u32 缩减到 u16（64KB key 足够）
+//! - 每条 Insert 记录节省 4 字节
+//! - 加密记录预留 nonce+tag 空间
 
 mod constants;
 mod encode;

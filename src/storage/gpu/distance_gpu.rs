@@ -77,7 +77,7 @@ impl GpuContext {
             query_buf, query_bytes, data_buf, data_bytes, dist_buf, dist_bytes,
         )?;
         let push = [(dim as u32).to_le_bytes(), (count as u32).to_le_bytes()].concat();
-        let wg = ((count as u32) + 255) / 256;
+        let wg = (count as u32).div_ceil(256);
         self.record_dispatch(self.pipeline, self.pipeline_layout, &[ds], &push, wg)?;
         self.submit_and_wait()?;
         let result = self.download_buffer(dist_buf, count)?;
@@ -115,7 +115,7 @@ impl GpuContext {
             query_buf, query_bytes, data_buf, data_bytes, dist_buf, dist_bytes,
         )?;
         let push = [(dim as u32).to_le_bytes(), (count as u32).to_le_bytes()].concat();
-        let wg = ((count as u32) + 255) / 256;
+        let wg = (count as u32).div_ceil(256);
         self.record_dispatch(self.cos_pipeline, self.cos_pipeline_layout, &[ds], &push, wg)?;
         self.submit_and_wait()?;
         let result = self.download_buffer(dist_buf, count)?;

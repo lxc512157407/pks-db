@@ -1,7 +1,7 @@
-/// 帧流式读取（从文件/mmap 流式读取帧）
-///
-/// 提供 read_frame 函数，从实现了 Read trait 的读取器中
-/// 逐帧读取 payload 并校验 CRC。
+﻿//! 帧流式读取（从文件/mmap 流式读取帧）
+//!
+//! 提供 read_frame 函数，从实现了 Read trait 的读取器中
+//! 逐帧读取 payload 并校验 CRC。
 
 use std::io::{self, Read};
 

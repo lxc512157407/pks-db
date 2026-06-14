@@ -1,9 +1,9 @@
-/// Auto-Embed 模块 - 负责处理自动嵌入相关操作
-///
-/// 职责：
-/// 1. 配置嵌入提供者 → 更新全局 EMBED_CONFIG / EMBED_MANAGER
-/// 2. 查询嵌入状态 → 读取全局 EMBED_CONFIG / EMBED_MANAGER
-/// 3. 执行文本自动向量化 → 通过 EMBED_MANAGER.embed()
+﻿//! Auto-Embed 模块 - 负责处理自动嵌入相关操作
+//!
+//! 职责：
+//! 1. 配置嵌入提供者 → 更新全局 EMBED_CONFIG / EMBED_MANAGER
+//! 2. 查询嵌入状态 → 读取全局 EMBED_CONFIG / EMBED_MANAGER
+//! 3. 执行文本自动向量化 → 通过 EMBED_MANAGER.embed()
 
 use super::{DsqpExecutor, EMBED_CONFIG, EMBED_MANAGER};
 use crate::error::PksResult;

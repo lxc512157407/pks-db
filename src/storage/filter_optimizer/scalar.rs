@@ -1,7 +1,7 @@
-/// 块级别标量过滤 (Block Scalar Filter)
-///
-/// L4 精确过滤：在块内部逐行过滤，
-/// 检查 ColumnValue 是否满足 FilterCondition。
+﻿//! 块级别标量过滤 (Block Scalar Filter)
+//!
+//! L4 精确过滤：在块内部逐行过滤，
+//! 检查 ColumnValue 是否满足 FilterCondition。
 
 use std::collections::HashMap;
 

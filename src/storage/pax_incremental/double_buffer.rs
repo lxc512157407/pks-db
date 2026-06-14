@@ -1,15 +1,15 @@
-/// 双缓冲管理器 — 读写零竞争
-///
-/// 原理：
-///   - 正常状态：Active 接受写入，读操作也读 Active
-///   - Checkpoint 触发时：
-///     1. clone Active → Stable（快照）
-///     2. Active 继续接受新写入
-///     3. 后台线程将 Stable 写到磁盘
-///     4. 写完后 Stable 释放
-///   - 读操作在 Checkpointing 期间读 Stable 快照，不阻塞写入
-///
-/// 适用场景：PaxTable 级别的双缓冲
+﻿//! 双缓冲管理器 — 读写零竞争
+//!
+//! 原理：
+//!   - 正常状态：Active 接受写入，读操作也读 Active
+//!   - Checkpoint 触发时：
+//!     1. clone Active → Stable（快照）
+//!     2. Active 继续接受新写入
+//!     3. 后台线程将 Stable 写到磁盘
+//!     4. 写完后 Stable 释放
+//!   - 读操作在 Checkpointing 期间读 Stable 快照，不阻塞写入
+//!
+//! 适用场景：PaxTable 级别的双缓冲
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 

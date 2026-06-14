@@ -69,7 +69,7 @@ impl GroupCommitWal {
 
         match done_rx.recv() {
             Ok(Ok(lsn)) => Ok(lsn),
-            Ok(Err(e)) => Err(io::Error::new(io::ErrorKind::Other, e)),
+            Ok(Err(e)) => Err(io::Error::other(e)),
             Err(_) => Err(io::Error::new(io::ErrorKind::BrokenPipe, "WAL done channel closed")),
         }
     }

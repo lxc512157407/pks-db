@@ -31,6 +31,12 @@ pub struct VectorStore {
     pub(crate) quant_codes: HashMap<u64, (Vec<u8>, f32)>,
     /// 集成学习型布隆过滤器（ICML 2025）
     pub(crate) bloom_filter: Option<super::super::ensemble_bloom::EnsembleLearnedBloomFilter>,
+    /// SmartCache 上下文感知缓存（NeurIPS 2025）
+    pub(crate) smart_cache: super::super::semantic_cache::SmartCacheManager,
+    /// vCache 动态阈值管理（Berkeley）
+    pub(crate) vcache_threshold: super::super::semantic_cache::VCacheThresholdManager,
+    /// GustANN GPU+SSD 协同搜索调度器（SIGMOD 2025, 清华）
+    pub(crate) gust_scheduler: super::super::turbo_quant::GustAnnScheduler,
 }
 
 impl VectorStore {
@@ -47,6 +53,9 @@ impl VectorStore {
             turbo_quantizer: None,
             quant_codes: HashMap::new(),
             bloom_filter: None,
+            smart_cache: super::super::semantic_cache::SmartCacheManager::new(),
+            vcache_threshold: super::super::semantic_cache::VCacheThresholdManager::new(),
+            gust_scheduler: super::super::turbo_quant::GustAnnScheduler::default(),
         }
     }
 
@@ -60,6 +69,9 @@ impl VectorStore {
             turbo_quantizer: None,
             quant_codes: HashMap::new(),
             bloom_filter: None,
+            smart_cache: super::super::semantic_cache::SmartCacheManager::new(),
+            vcache_threshold: super::super::semantic_cache::VCacheThresholdManager::new(),
+            gust_scheduler: super::super::turbo_quant::GustAnnScheduler::default(),
         }
     }
 
@@ -78,6 +90,9 @@ impl VectorStore {
             turbo_quantizer: None,
             quant_codes: HashMap::new(),
             bloom_filter: None,
+            smart_cache: super::super::semantic_cache::SmartCacheManager::new(),
+            vcache_threshold: super::super::semantic_cache::VCacheThresholdManager::new(),
+            gust_scheduler: super::super::turbo_quant::GustAnnScheduler::default(),
         }
     }
 

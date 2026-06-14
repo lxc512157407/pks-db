@@ -1,7 +1,7 @@
-/// SM9 密钥封装与解封
-///
-/// 基于 GM/T 0044-2025 国家标准。
-/// 使用 Tate 配对实现基于标识的密钥封装/解封。
+﻿//! SM9 密钥封装与解封
+//!
+//! 基于 GM/T 0044-2025 国家标准。
+//! 使用 Tate 配对实现基于标识的密钥封装/解封。
 
 use super::super::big_int::U256;
 use super::super::ec::{EcPoint, Sm9Curve};

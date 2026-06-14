@@ -1,4 +1,4 @@
-/// pax_wal 模块测试
+﻿//! pax_wal 模块测试
 
 use super::*;
 use tempfile::TempDir;

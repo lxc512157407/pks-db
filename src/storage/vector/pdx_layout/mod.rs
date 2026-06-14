@@ -8,4 +8,4 @@ mod layout;
 #[allow(unused_imports)]
 mod pruning;
 
-pub use layout::{PdxBlock, PdxDistanceResult, PdxStats, PdxStore};
+pub use layout::PdxStore;

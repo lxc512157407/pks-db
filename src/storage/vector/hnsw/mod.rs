@@ -35,4 +35,4 @@ mod optimize;
 
 // 重导出所有公开类型
 pub(crate) use types::NodeId;
-pub use types::{FastHnswStats, HnswConfig, HnswIndex, RevisitingPgStats, VectorId};
+pub use types::{HnswConfig, HnswIndex, VectorId};

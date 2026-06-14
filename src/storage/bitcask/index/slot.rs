@@ -78,15 +78,14 @@ impl Slot {
     pub(crate) fn acquire_write(&self) -> u64 {
         loop {
             let s = self.seq.load(Ordering::Acquire);
-            if s & 1 == 0 {
-                if self
+            if s & 1 == 0
+                && self
                     .seq
                     .compare_exchange_weak(s, s | 1, Ordering::Acquire, Ordering::Relaxed)
                     .is_ok()
                 {
                     return s;
                 }
-            }
             std::hint::spin_loop();
         }
     }

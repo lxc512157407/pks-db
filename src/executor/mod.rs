@@ -10,7 +10,7 @@
 /// - Gorgeous: Data Layout for Disk-based Search (SIGMOD 2026)
 /// - LSM-VEC: Large-Scale Dynamic Vector Search (SOSP 2025)
 // 核心依赖导入
-use crate::error::{PksError, PksResult};
+use crate::error::PksResult;
 use crate::protocol::{
     DsqpBatchTransaction, DsqpRequest, DsqpResponse,
 };
@@ -42,6 +42,7 @@ mod dispatch;
 mod dispatch_post;
 mod dispatch_validate;
 mod diskann_ops;
+pub(crate) mod field_security;
 mod graph_ops;
 mod graph_rag;
 mod insert;

@@ -1,6 +1,6 @@
-/// SM2 公钥加密/解密及密钥交换
-///
-/// 基于 GB/T 32918.4-2016 国家标准。
+﻿//! SM2 公钥加密/解密及密钥交换
+//!
+//! 基于 GB/T 32918.4-2016 国家标准。
 
 use super::super::big_int::U256;
 use super::super::ec::{EcPoint, Sm2Curve};

@@ -62,7 +62,7 @@ impl GpuContext {
         )?;
         self.upload_buffer_u32(msg_buf, messages)?;
         let ds = self.allocate_sm3_descriptors(msg_buf, msg_bytes, hash_buf, hash_bytes)?;
-        let wg = ((count as u32) + 255) / 256;
+        let wg = (count as u32).div_ceil(256);
         self.record_dispatch(
             self.sm3_pipeline, self.sm3_pipeline_layout, &[ds],
             &(count as u32).to_le_bytes(), wg,

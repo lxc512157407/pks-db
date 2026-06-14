@@ -1,8 +1,8 @@
-/// CAMAL 自动调优模块
-///
-/// 职责：
-/// 1. CamalTune：自动调优 LSM-Tree 参数
-/// 2. CamalStatus：查询调优状态
+﻿//! CAMAL 自动调优模块
+//!
+//! 职责：
+//! 1. CamalTune：自动调优 LSM-Tree 参数
+//! 2. CamalStatus：查询调优状态
 
 use super::super::DsqpExecutor;
 use crate::error::{PksError, PksResult};

@@ -174,8 +174,8 @@ impl SqCodec {
     pub fn max_error(&self) -> Vec<f32> {
         self.scales
             .iter()
-            .enumerate()
-            .map(|(_i, &s)| {
+            
+            .map(|&s| {
                 if s > 0.0 { 0.5 / s } else { 0.0 }
             })
             .collect()

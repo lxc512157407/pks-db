@@ -1,7 +1,7 @@
-/// CAMAL 调优器 — 成本感知多级自适应学习
-///
-/// 使用主动学习（Active Learning）优化存储引擎参数，
-/// 论文报告 28% 平均性能提升，最高 8x。
+﻿//! CAMAL 调优器 — 成本感知多级自适应学习
+//!
+//! 使用主动学习（Active Learning）优化存储引擎参数，
+//! 论文报告 28% 平均性能提升，最高 8x。
 
 use serde::{Deserialize, Serialize};
 

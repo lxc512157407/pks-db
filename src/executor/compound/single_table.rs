@@ -1,7 +1,7 @@
-/// 单表复合查询模块
-///
-/// 处理不涉及多表 JOIN 的 $or/$and/$not/$nor 复合查询条件。
-/// 在同一张表的结果上应用集合运算（交集、并集、补集）。
+﻿//! 单表复合查询模块
+//!
+//! 处理不涉及多表 JOIN 的 $or/$and/$not/$nor 复合查询条件。
+//! 在同一张表的结果上应用集合运算（交集、并集、补集）。
 
 use crate::executor::DsqpExecutor;
 use crate::error::PksResult;
@@ -110,8 +110,8 @@ impl DsqpExecutor {
             .unwrap_or(self.max_limit) as usize;
         rows = rows.into_iter().skip(offset).take(limit).collect();
 
-        // 投影 + 排除敏感字段
-        let sensitive: Vec<String> = req.sensitive.clone();
+        // 投影 + 应用隐藏/脱敏策略
+        let security = super::super::field_security::FieldSecurity::from_table(&req.table, &req.sensitive);
         let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
         let data: Vec<HashMap<String, Value>> = rows
             .into_iter()
@@ -123,9 +123,12 @@ impl DsqpExecutor {
                                 return false;
                             }
                         }
-                        !sensitive.iter().any(|s| s.as_str() == *k)
+                        true
                     })
-                    .map(|(k, v)| (k.to_string(), v.to_json_value()))
+                    .filter_map(|(k, v)| {
+                        let json_val = v.to_json_value();
+                        security.apply(k, &json_val).map(|secured| (k.to_string(), secured))
+                    })
                     .collect()
             })
             .collect();

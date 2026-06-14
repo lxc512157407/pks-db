@@ -1,4 +1,4 @@
-/// JOIN 模块 - 负责处理跨表关联查询（Hash Join / Left Hash Join）
+﻿//! JOIN 模块 - 负责处理跨表关联查询（Hash Join / Left Hash Join）
 
 mod helpers;
 use helpers::*;

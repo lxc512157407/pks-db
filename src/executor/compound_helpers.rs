@@ -1,6 +1,6 @@
-/// 复合查询辅助函数
-///
-/// 从 compound.rs 中提取的条件解析与匹配辅助方法。
+﻿//! 复合查询辅助函数
+//!
+//! 从 compound.rs 中提取的条件解析与匹配辅助方法。
 
 use crate::protocol::FilterOp;
 use crate::storage::pks_backend::Row;

@@ -1,7 +1,7 @@
-/// 记录类型定义与 payload 解码
-///
-/// 从 payload 切片解码出 Record 枚举，
-/// 包含底层字节读取辅助函数。
+﻿//! 记录类型定义与 payload 解码
+//!
+//! 从 payload 切片解码出 Record 枚举，
+//! 包含底层字节读取辅助函数。
 
 use std::io;
 

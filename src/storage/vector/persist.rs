@@ -1,19 +1,19 @@
-/// 向量索引持久化模块
-///
-/// 在 VectorStore 上挂载持久化路径，flush 时自动保存，
-/// open 时自动加载。备份格式为二进制（铁律一：二进制优先）。
-///
-/// 文件格式 (.pksv)：
-///   [4] magic "PKSV"
-///   [4] version u32 LE
-///   [4] dim u32 LE
-///   [4] metric u32 LE (0=Cosine, 1=L2, 2=InnerProduct)
-///   [4] num_vectors u32 LE
-///   [向量段 × num_vectors]
-///     [8] id u64 LE
-///     [dim*4] vector f32 LE
-///     [4] meta_len u32 LE (0 = 无元数据)
-///     [meta_len] 二进制 KV 元数据
+﻿//! 向量索引持久化模块
+//!
+//! 在 VectorStore 上挂载持久化路径，flush 时自动保存，
+//! open 时自动加载。备份格式为二进制（铁律一：二进制优先）。
+//!
+//! 文件格式 (.pksv)：
+//!   [4] magic "PKSV"
+//!   [4] version u32 LE
+//!   [4] dim u32 LE
+//!   [4] metric u32 LE (0=Cosine, 1=L2, 2=InnerProduct)
+//!   [4] num_vectors u32 LE
+//!   [向量段 × num_vectors]
+//!     [8] id u64 LE
+//!     [dim*4] vector f32 LE
+//!     [4] meta_len u32 LE (0 = 无元数据)
+//!     [meta_len] 二进制 KV 元数据
 
 use super::hnsw::HnswConfig;
 use super::store::VectorStore;

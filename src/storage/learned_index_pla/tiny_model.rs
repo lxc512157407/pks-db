@@ -74,7 +74,7 @@ impl TinyInferenceModel {
 /// 确定性伪随机因子生成（线程本地种子，用于 Xavier 初始化）
 fn rand_factor() -> f32 {
     use std::cell::Cell;
-    thread_local! { static SEED: Cell<u64> = Cell::new(12345); }
+    thread_local! { static SEED: Cell<u64> = const { Cell::new(12345) }; }
     SEED.with(|s| {
         let mut seed = s.get();
         seed = seed

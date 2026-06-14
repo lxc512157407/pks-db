@@ -1,6 +1,6 @@
-/// SM2 密钥对及用户标识杂凑值计算
-///
-/// 包含密钥对生成、导入导出、ZA 杂凑值计算等功能。
+﻿//! SM2 密钥对及用户标识杂凑值计算
+//!
+//! 包含密钥对生成、导入导出、ZA 杂凑值计算等功能。
 
 use super::super::big_int::U256;
 use super::super::ec::{EcPoint, Sm2Curve};

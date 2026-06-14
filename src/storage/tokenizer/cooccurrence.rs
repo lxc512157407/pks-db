@@ -1,6 +1,6 @@
-/// 共现统计引擎 (Church & Hanks 1990)
-///
-/// 跟踪二元组共现频率，支持 PMI 自动发现新词
+﻿//! 共现统计引擎 (Church & Hanks 1990)
+//!
+//! 跟踪二元组共现频率，支持 PMI 自动发现新词
 
 use std::collections::HashMap;
 

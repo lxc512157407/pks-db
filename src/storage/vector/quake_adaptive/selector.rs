@@ -75,7 +75,7 @@ impl UTuneIndexSelector {
 
         if explore {
             let best = uncertainties.iter()
-                .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+                .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
                 .map(|(&c, _)| c)
                 .unwrap_or(IndexCandidate::Hnsw);
             return (best, true);
@@ -99,7 +99,7 @@ impl UTuneIndexSelector {
     pub fn record_result(&mut self, index_type: IndexCandidate, latency_us: u64, recall: f32) {
         let obs = self.observations
             .entry(index_type)
-            .or_insert_with(Vec::new);
+            .or_default();
         obs.push(IndexObservation { index_type, latency_us, recall });
 
         if obs.len() > 100 {

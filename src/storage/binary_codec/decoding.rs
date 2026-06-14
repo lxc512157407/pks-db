@@ -136,7 +136,7 @@ pub fn skip_value(bytes: &[u8]) -> Option<usize> {
     match tag {
         0x00 => Some(1),
         0x01 => Some(2),
-        0x02 | 0x03 | 0x04 => Some(9),
+        0x02..=0x04 => Some(9),
         0x05 => {
             if bytes.len() < 5 {
                 None

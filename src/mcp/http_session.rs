@@ -1,8 +1,8 @@
-/// MCP Session 管理器 — 2025-11-25 Streamable HTTP
-///
-/// 管理 Mcp-Session-Id 的创建、查询、删除。
-/// Session ID 使用 UUID v4 格式（纯 Rust 实现，零额外依赖）。
-/// 使用 DashMap 并发安全，支持高频创建/查询。
+﻿//! MCP Session 管理器 — 2025-11-25 Streamable HTTP
+//!
+//! 管理 Mcp-Session-Id 的创建、查询、删除。
+//! Session ID 使用 UUID v4 格式（纯 Rust 实现，零额外依赖）。
+//! 使用 DashMap 并发安全，支持高频创建/查询。
 
 use dashmap::DashSet;
 use once_cell::sync::Lazy;

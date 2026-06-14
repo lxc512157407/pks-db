@@ -189,7 +189,7 @@ impl DiskAnnIndex {
         // 每个页面容纳 (4096 / (dim*4 + 8)) 个向量 ≈ 2-8 个
         let bytes_per_vector = self.config.dim * 4 + 8; // 向量 + ID
         let vectors_per_page = (4096 / bytes_per_vector).max(1);
-        let pages_optimized = (total_nodes + vectors_per_page - 1) / vectors_per_page;
+        let pages_optimized = total_nodes.div_ceil(vectors_per_page);
 
         // 阶段 3：向量重排序
         // 按访问深度排序，同深度内按 BFS 顺序排列
@@ -225,14 +225,14 @@ impl DiskAnnIndex {
     pub fn save(&self, path: &Path) -> io::Result<()> {
         let file = std::fs::File::create(path)?;
         let writer = std::io::BufWriter::new(file);
-        serde_json::to_writer(writer, self).map_err(|e| io::Error::new(io::ErrorKind::Other, e))
+        serde_json::to_writer(writer, self).map_err(io::Error::other)
     }
 
     /// Load index from file
     pub fn load(path: &Path) -> io::Result<Self> {
         let file = std::fs::File::open(path)?;
         let reader = std::io::BufReader::new(file);
-        serde_json::from_reader(reader).map_err(|e| io::Error::new(io::ErrorKind::Other, e))
+        serde_json::from_reader(reader).map_err(io::Error::other)
     }
 }
 

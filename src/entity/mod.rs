@@ -1,10 +1,10 @@
-/// Entity 定义、关系图（邻接表 + BFS）、Schema 自存储。
-///
-/// v0.5 变更：
-/// - FieldDef 新增 `indexed`, `zone_map` 属性，用于 DSQP 字段索引 / Zone Map 剪枝
-/// - EntityDef 新增 `mode`（region / legacy），用于 Region 分区策略
-/// - RelationGraph: 邻接表 + 按需 BFS（替代 Floyd-Warshall）
-/// - Schema 自存储: entity 定义持久化到 `__schema` 命名空间
+﻿//! Entity 定义、关系图（邻接表 + BFS）、Schema 自存储。
+//!
+//! v0.5 变更：
+//! - FieldDef 新增 `indexed`, `zone_map` 属性，用于 DSQP 字段索引 / Zone Map 剪枝
+//! - EntityDef 新增 `mode`（region / legacy），用于 Region 分区策略
+//! - RelationGraph: 邻接表 + 按需 BFS（替代 Floyd-Warshall）
+//! - Schema 自存储: entity 定义持久化到 `__schema` 命名空间
 
 pub mod entity_def;
 pub mod field;

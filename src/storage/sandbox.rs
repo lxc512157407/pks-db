@@ -1,24 +1,24 @@
-/// DSQP 安全沙箱
-///
-/// 为多租户 AI Agent 提供操作级安全控制：
-///   - 操作白名单：限制 Agent 可执行的操作类型
-///   - 表级权限：限制 Agent 可访问的表
-///   - 行级过滤：自动注入过滤条件（数据隔离）
-///   - 速率限制：防止 Agent 滥用
-///
-/// 用法：
-/// ```json
-/// // 创建沙箱策略
-/// {"operation": "create_sandbox", "data": {
-///   "agent_id": "agent-1",
-///   "allowed_operations": ["select", "insert", "recall"],
-///   "allowed_tables": ["agent_mem", "sessions"],
-///   "max_qps": 100
-/// }}
-///
-/// // 在沙箱中执行（自动检查权限）
-/// {"operation": "select", "table": "agent_mem", "data": {"sandbox_id": "agent-1"}}
-/// ```
+﻿//! DSQP 安全沙箱
+//!
+//! 为多租户 AI Agent 提供操作级安全控制：
+//!   - 操作白名单：限制 Agent 可执行的操作类型
+//!   - 表级权限：限制 Agent 可访问的表
+//!   - 行级过滤：自动注入过滤条件（数据隔离）
+//!   - 速率限制：防止 Agent 滥用
+//!
+//! 用法：
+//! ```json
+//! // 创建沙箱策略
+//! {"operation": "create_sandbox", "data": {
+//!   "agent_id": "agent-1",
+//!   "allowed_operations": ["select", "insert", "recall"],
+//!   "allowed_tables": ["agent_mem", "sessions"],
+//!   "max_qps": 100
+//! }}
+//!
+//! // 在沙箱中执行（自动检查权限）
+//! {"operation": "select", "table": "agent_mem", "data": {"sandbox_id": "agent-1"}}
+//! ```
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -58,6 +58,12 @@ pub struct SandboxCheckResult {
 /// 全局沙箱注册表
 pub struct SandboxRegistry {
     sandboxes: HashMap<String, SandboxState>,
+}
+
+impl Default for SandboxRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl SandboxRegistry {

@@ -1,11 +1,11 @@
-/// 高层压缩结构模块
-///
-/// 包含 CompressedNeighborList（HNSW 节点级别的邻居压缩，NodeId = u32 版本）
-/// 和 CompressedInvertedList（IVF 倒排列表的压缩存储）。
-///
-/// 这两种结构都基于 CompressedIdList 构建：
-/// - CompressedNeighborList：每层邻居独立压缩
-/// - CompressedInvertedList：向量 ID 用差分 + 位打包压缩，PQ 码连续存储
+﻿//! 高层压缩结构模块
+//!
+//! 包含 CompressedNeighborList（HNSW 节点级别的邻居压缩，NodeId = u32 版本）
+//! 和 CompressedInvertedList（IVF 倒排列表的压缩存储）。
+//!
+//! 这两种结构都基于 CompressedIdList 构建：
+//! - CompressedNeighborList：每层邻居独立压缩
+//! - CompressedInvertedList：向量 ID 用差分 + 位打包压缩，PQ 码连续存储
 
 use super::compressor::CompressedIdList;
 

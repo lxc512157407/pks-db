@@ -1,12 +1,12 @@
-/// GPU 加速模块 — ash + Vulkan Compute Shader
-///
-/// 论文支撑：
-/// - FlashANNS (SIGMOD 2026): 分块加载 + 流水线，billion 级向量距离计算
-/// - GPU-Native IVF-RaBitQ (SIGMOD 2026): GPU 原生距离计算
-/// - SOTA GPU ANN (VLDB 2024): 并行图搜索
-///
-/// 技术选型：ash (Khronos 官方 Rust Vulkan 绑定) + Vulkan Compute Shader
-/// 信创合规：纯 Rust，无 CUDA 依赖，支持国产 GPU（摩尔线程、景嘉微）
+﻿//! GPU 加速模块 — ash + Vulkan Compute Shader
+//!
+//! 论文支撑：
+//! - FlashANNS (SIGMOD 2026): 分块加载 + 流水线，billion 级向量距离计算
+//! - GPU-Native IVF-RaBitQ (SIGMOD 2026): GPU 原生距离计算
+//! - SOTA GPU ANN (VLDB 2024): 并行图搜索
+//!
+//! 技术选型：ash (Khronos 官方 Rust Vulkan 绑定) + Vulkan Compute Shader
+//! 信创合规：纯 Rust，无 CUDA 依赖，支持国产 GPU（摩尔线程、景嘉微）
 
 pub mod thresholds;
 pub mod types;

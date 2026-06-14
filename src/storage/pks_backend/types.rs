@@ -4,6 +4,12 @@ use std::sync::Arc;
 
 /// 23 字节内联小字符串（栈上存储，零堆分配）
 /// 覆盖大多数 name/email 等短字段（≤22 字节）
+///
+/// # 安全性
+/// `new()` 和 `from_bytes()` 保证内部缓冲区始终是合法 UTF-8。
+/// `as_str()` 使用 `from_utf8_unchecked` 跳过运行时校验以获得最高性能。
+/// 如果通过 `#[repr(C)]` 布局从原始字节重建 SmallStr（如 mmap 反序列化），
+/// **必须**使用 `from_bytes()` 而非直接内存拷贝，否则可能违反 UTF-8 不变式。
 #[derive(Clone, Debug)]
 #[repr(C)]
 pub struct SmallStr {
@@ -12,6 +18,7 @@ pub struct SmallStr {
 }
 
 impl SmallStr {
+    /// 从合法 UTF-8 字符串创建 SmallStr（安全构造器）
     #[inline]
     pub fn new(s: &str) -> Option<Self> {
         let bytes = s.as_bytes();
@@ -26,9 +33,35 @@ impl SmallStr {
         })
     }
 
+    /// 从原始字节安全创建 SmallStr（用于反序列化路径）
+    ///
+    /// 校验 UTF-8 合法性后再构造，避免 `from_utf8_unchecked` UB。
+    /// 如果字节不是合法 UTF-8 或超过 22 字节，返回 None。
+    #[inline]
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() > 22 {
+            return None;
+        }
+        // 必须校验 UTF-8 合法性，否则 as_str() 的 from_utf8_unchecked 会 UB
+        std::str::from_utf8(bytes).ok()?;
+        let mut buf = [0u8; 22];
+        buf[..bytes.len()].copy_from_slice(bytes);
+        Some(SmallStr {
+            len: bytes.len() as u8,
+            buf,
+        })
+    }
+
+    /// 返回内部字节切片（不校验 UTF-8，用于二进制序列化）
+    #[inline]
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.buf[..self.len as usize]
+    }
+
     #[inline]
     pub fn as_str(&self) -> &str {
-        unsafe { std::str::from_utf8_unchecked(&self.buf[..self.len as usize]) }
+        // 安全：new() / from_bytes() 已保证 buf[..len] 是合法 UTF-8
+        unsafe { std::str::from_utf8_unchecked(self.as_bytes()) }
     }
 }
 
@@ -157,9 +190,9 @@ impl CompactValue {
         match (self, other) {
             (CompactValue::Null, Value::Null) => true,
             (CompactValue::Bool(a), Value::Bool(b)) => a == b,
-            (CompactValue::I64(a), Value::Number(n)) => n.as_i64().map_or(false, |b| *a == b),
-            (CompactValue::U64(a), Value::Number(n)) => n.as_u64().map_or(false, |b| *a == b),
-            (CompactValue::F64(a), Value::Number(n)) => n.as_f64().map_or(false, |b| *a == b),
+            (CompactValue::I64(a), Value::Number(n)) => n.as_i64() == Some(*a),
+            (CompactValue::U64(a), Value::Number(n)) => n.as_u64() == Some(*a),
+            (CompactValue::F64(a), Value::Number(n)) => n.as_f64() == Some(*a),
             (CompactValue::SmallStr(a), Value::String(b)) => a.as_str() == b.as_str(),
             (CompactValue::String(a), Value::String(b)) => a == b,
             (CompactValue::Json(a), b) => a == b,

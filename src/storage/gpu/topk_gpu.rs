@@ -92,7 +92,7 @@ impl GpuContext {
         let ranges = [(n * 4) as u64, (n * 8) as u64, ti_bytes, tv_bytes];
         let ds = self.allocate_topk_descriptors([v_buf, i_buf, ti_buf, tv_buf], ranges)?;
         let push = [(n as u32).to_le_bytes(), (k_clamped as u32).to_le_bytes()].concat();
-        let wg = ((n as u32) + 255) / 256;
+        let wg = (n as u32).div_ceil(256);
         self.record_dispatch(self.topk_pipeline, self.topk_pipeline_layout, &[ds], &push, wg)?;
         self.submit_and_wait()?;
         let topk_count = (n / 256 + 1) * k_clamped;
@@ -114,7 +114,7 @@ impl GpuContext {
     ) -> Result<(Vec<usize>, Vec<f32>), String> {
         let mut combined: Vec<(f32, usize)> = indices
             .into_iter()
-            .zip(values.into_iter())
+            .zip(values)
             .filter(|(idx, _)| *idx != u32::MAX)
             .map(|(idx, val)| (val, idx as usize))
             .collect();

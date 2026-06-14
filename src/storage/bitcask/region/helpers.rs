@@ -1,4 +1,4 @@
-/// Region 辅助函数：指针编解码、路径计算、region 发现
+﻿//! Region 辅助函数：指针编解码、路径计算、region 发现
 
 use super::types::OFFSET_MASK;
 use std::collections::HashMap;

@@ -1,20 +1,20 @@
-/// FFX — 向量化执行引擎 (Fast Filter eXecute)
-///
-/// 核心设计：写时行追加（OLTP），读时列式批量处理（OLAP）
-///
-/// 传统执行模型（Volcano/Iterator）：
-///   for each row:
-///     evaluate predicate(row)  ← 逐行，函数调用开销大，cache 不友好
-///
-/// FFX 向量化执行模型：
-///   for each column:
-///     batch_evaluate(column, &mut bitmap)  ← 批量，SIMD 友好，cache 友好
-///   materialize(bitmap)  ← 只组装匹配行
-///
-/// 论文支撑：
-///   - SIGMOD 2026 FFX — 列式向量化执行
-///   - DuckDB vectorized execution
-///   - MonetDB vectorized processing
+﻿//! FFX — 向量化执行引擎 (Fast Filter eXecute)
+//!
+//! 核心设计：写时行追加（OLTP），读时列式批量处理（OLAP）
+//!
+//! 传统执行模型（Volcano/Iterator）：
+//!   for each row:
+//!     evaluate predicate(row)  ← 逐行，函数调用开销大，cache 不友好
+//!
+//! FFX 向量化执行模型：
+//!   for each column:
+//!     batch_evaluate(column, &mut bitmap)  ← 批量，SIMD 友好，cache 友好
+//!   materialize(bitmap)  ← 只组装匹配行
+//!
+//! 论文支撑：
+//!   - SIGMOD 2026 FFX — 列式向量化执行
+//!   - DuckDB vectorized execution
+//!   - MonetDB vectorized processing
 
 use crate::storage::columnar_store::{ColumnBlock, ColumnValue, ZoneMap};
 use crate::storage::pks_backend::CompactValue;

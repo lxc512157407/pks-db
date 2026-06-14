@@ -1,10 +1,10 @@
-/// RemoteProvider — 远程 API 嵌入
-///
-/// 调用 OpenAI / Cohere / 自建 embedding API。
-/// 使用 HTTP POST 请求，支持 OpenAI 兼容格式。
-///
-/// 需要启用 feature "remote-embed"（引入 reqwest 依赖）。
-/// 未启用时回退到 DummyProvider 实现。
+﻿//! RemoteProvider — 远程 API 嵌入
+//!
+//! 调用 OpenAI / Cohere / 自建 embedding API。
+//! 使用 HTTP POST 请求，支持 OpenAI 兼容格式。
+//!
+//! 需要启用 feature "remote-embed"（引入 reqwest 依赖）。
+//! 未启用时回退到 DummyProvider 实现。
 
 use super::*;
 use std::collections::HashMap;

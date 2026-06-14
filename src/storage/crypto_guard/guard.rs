@@ -1,7 +1,7 @@
-/// 国密加密守卫核心实现
-///
-/// 提供 SM3 哈希、SM2 签名/验签、SM9 密钥封装等加密功能。
-/// 支持 GPU 加速的批量操作。
+﻿//! 国密加密守卫核心实现
+//!
+//! 提供 SM3 哈希、SM2 签名/验签、SM9 密钥封装等加密功能。
+//! 支持 GPU 加速的批量操作。
 
 use crate::crypto::sm2::{Sm2KeyPair, Sm2Signature};
 use crate::crypto::sm3::Sm3Hash;

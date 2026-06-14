@@ -1,7 +1,7 @@
-/// 范围索引
-///
-/// BTreeMap 实现的范围查询索引，O(log n + k) 查找速度。
-/// 适用于 `{"age": {"$gte": 18, "$lte": 65}}` 这类范围查询。
+﻿//! 范围索引
+//!
+//! BTreeMap 实现的范围查询索引，O(log n + k) 查找速度。
+//! 适用于 `{"age": {"$gte": 18, "$lte": 65}}` 这类范围查询。
 
 use super::types::RecordPtr;
 use std::collections::{BTreeMap, HashMap};

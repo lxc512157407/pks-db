@@ -1,9 +1,9 @@
-/// GraphRAG 模块 - 通过 GraphRagEngine 实现完整搜索流程
-///
-/// 职责：
-/// 1. 文档插入（实体抽取 + 向量化 + 知识图谱构建）
-/// 2. 语义搜索（涟漪扩散 + 向量搜索 + RRF + 图重排序）
-/// 3. 社区发现
+﻿//! GraphRAG 模块 - 通过 GraphRagEngine 实现完整搜索流程
+//!
+//! 职责：
+//! 1. 文档插入（实体抽取 + 向量化 + 知识图谱构建）
+//! 2. 语义搜索（涟漪扩散 + 向量搜索 + RRF + 图重排序）
+//! 3. 社区发现
 
 use super::{DsqpExecutor, KG_GRAPHS, GRAPH_RAG_ENGINES};
 use crate::error::PksResult;

@@ -1,6 +1,6 @@
-/// 过滤条件定义 (Filter Conditions)
-///
-/// 包含 FilterCondition 枚举和 FilterGroup 条件组。
+﻿//! 过滤条件定义 (Filter Conditions)
+//!
+//! 包含 FilterCondition 枚举和 FilterGroup 条件组。
 
 use std::collections::HashMap;
 

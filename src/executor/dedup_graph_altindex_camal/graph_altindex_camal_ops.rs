@@ -1,8 +1,8 @@
-/// 图操作、ALT-Index 模块
-///
-/// 职责：
-/// 1. GraphQueryDegree/GraphTopNodes：图流扩展操作
-/// 2. AltIndexBuild/Lookup/Stats：替代索引
+﻿//! 图操作、ALT-Index 模块
+//!
+//! 职责：
+//! 1. GraphQueryDegree/GraphTopNodes：图流扩展操作
+//! 2. AltIndexBuild/Lookup/Stats：替代索引
 
 use super::super::DsqpExecutor;
 use crate::error::{PksError, PksResult};

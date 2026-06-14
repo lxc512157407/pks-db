@@ -39,7 +39,7 @@ pub fn compare_encoded(a: &[u8], b: &[u8]) -> Option<Ordering> {
     match tag_a {
         0x00 => Some(Ordering::Equal),
         0x01 => a[1].cmp(&b[1]).into(),
-        0x02 | 0x03 | 0x04 => {
+        0x02..=0x04 => {
             if a.len() < 9 || b.len() < 9 {
                 None
             } else {

@@ -43,12 +43,12 @@ impl VCacheThresholdManager {
 
     /// 根据反馈调整阈值
     pub fn adjust_threshold(&self, current: f32, accepted: bool) -> f32 {
-        let new_threshold = if accepted {
+        
+        if accepted {
             (current - self.step).max(self.min_threshold)
         } else {
             (current + self.step).min(self.max_threshold)
-        };
-        new_threshold
+        }
     }
 
     /// 获取默认阈值

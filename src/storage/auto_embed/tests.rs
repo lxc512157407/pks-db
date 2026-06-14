@@ -1,4 +1,4 @@
-/// auto_embed 模块测试
+﻿//! auto_embed 模块测试
 
 use super::*;
 

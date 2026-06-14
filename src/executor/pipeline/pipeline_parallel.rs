@@ -1,9 +1,9 @@
-/// Pipeline 并行执行模块
-///
-/// 职责：
-/// 1. 使用 std::thread::scope 真正并行执行所有步骤
-/// 2. 并行模式下不支持跨步骤条件依赖（context 为空）
-/// 3. 根据 ErrorPolicy 处理失败（FailFast 返回错误，Continue 容忍失败）
+﻿//! Pipeline 并行执行模块
+//!
+//! 职责：
+//! 1. 使用 std::thread::scope 真正并行执行所有步骤
+//! 2. 并行模式下不支持跨步骤条件依赖（context 为空）
+//! 3. 根据 ErrorPolicy 处理失败（FailFast 返回错误，Continue 容忍失败）
 
 use super::super::DsqpExecutor;
 use crate::error::PksResult;

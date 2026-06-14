@@ -31,7 +31,7 @@ mod rl_tuning;
 
 // 重新导出所有公开类型，确保外部代码不受影响
 pub use intent::{
-    InferenceModel, QueryFeatures, QueryIntent, RerankFeatures, SearchIntentParams, TransqlConfig,
+    QueryFeatures, QueryIntent, RerankFeatures, SearchIntentParams, TransqlConfig,
     TransqlStats,
 };
 pub use inference::TransqlEngine;

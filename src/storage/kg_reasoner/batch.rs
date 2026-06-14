@@ -1,4 +1,4 @@
-/// KG Reasoner - 算子级批处理器
+﻿//! KG Reasoner - 算子级批处理器
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -91,7 +91,7 @@ impl OpBatchProcessor {
         let mut results = Vec::new();
         let start = std::time::Instant::now();
 
-        for (_group_key, ops) in &grouped {
+        for ops in grouped.values() {
             for op in ops {
                 let result = Self::execute_op(kg, &op.op, start);
                 results.push((op.id, result));

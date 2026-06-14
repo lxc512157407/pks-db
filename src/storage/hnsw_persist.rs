@@ -32,7 +32,7 @@ use std::path::Path;
 pub fn save_hnsw(index: &HnswIndex, path: &Path) -> io::Result<()> {
     let cfg = index.config();
     let vectors = index.snapshot();
-    save_vectors(&vectors, cfg.dim, cfg.metric.clone(), path)
+    save_vectors(&vectors, cfg.dim, cfg.metric, path)
 }
 
 /// 从文件加载 HNSW 索引（读取向量数据后重建图）

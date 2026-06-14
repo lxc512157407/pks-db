@@ -1,10 +1,10 @@
-/// 全局二级索引
-///
-/// 组合等值索引 + 范围索引，提供跨 Region 的查询加速。
-/// 查询路由：
-/// - 等值条件 → EqualityIndex O(1)
-/// - 范围条件 → RangeIndex O(log n + k)
-/// - 两者交集 → 最终结果
+﻿//! 全局二级索引
+//!
+//! 组合等值索引 + 范围索引，提供跨 Region 的查询加速。
+//! 查询路由：
+//! - 等值条件 → EqualityIndex O(1)
+//! - 范围条件 → RangeIndex O(log n + k)
+//! - 两者交集 → 最终结果
 
 use super::equality::EqualityIndex;
 use super::range::RangeIndex;

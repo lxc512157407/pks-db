@@ -1,7 +1,7 @@
-/// 过滤统计与自适应策略 (Filter Statistics & Adaptive Strategy)
-///
-/// 包含 FilterStats、FilterStrategy、select_strategy、
-/// estimate_selectivity、order_by_selectivity。
+﻿//! 过滤统计与自适应策略 (Filter Statistics & Adaptive Strategy)
+//!
+//! 包含 FilterStats、FilterStrategy、select_strategy、
+//! estimate_selectivity、order_by_selectivity。
 
 use serde::{Deserialize, Serialize};
 

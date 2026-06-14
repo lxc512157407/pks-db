@@ -97,7 +97,7 @@ impl HybridSearcher {
             .collect();
 
         // 5. 自适应调参（每 20 次查询）
-        if self.bm25.history_len() % 20 == 0 {
+        if self.bm25.history_len().is_multiple_of(20) {
             self.bm25.auto_tune();
         }
 

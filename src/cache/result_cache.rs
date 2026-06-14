@@ -59,7 +59,7 @@ pub fn record_table_fp(table: &str, fp: &str) {
     let mut mapping = TABLE_FP_MAPPING.write().unwrap();
     mapping
         .entry(table.to_string())
-        .or_insert_with(Vec::new)
+        .or_default()
         .push(fp.to_string());
 }
 

@@ -1,7 +1,6 @@
 /// 多引擎向量搜索路由器 — 核心结构和基础操作
 use std::sync::RwLock;
 
-use super::super::distance::DistanceMetric;
 use super::super::hnsw::{HnswConfig, HnswIndex, VectorId};
 use super::super::ivf_pq::{IvfPqConfig, IvfPqIndex};
 use super::super::quake_adaptive::{IndexCandidate, UTuneIndexSelector};

@@ -1,7 +1,7 @@
-/// 列存表 (Columnar Table) — 表定义与数据操作
-///
-/// 包含表模式定义、列存表的 CRUD 操作、
-/// 向量化扫描、过滤、聚合计算等功能。
+﻿//! 列存表 (Columnar Table) — 表定义与数据操作
+//!
+//! 包含表模式定义、列存表的 CRUD 操作、
+//! 向量化扫描、过滤、聚合计算等功能。
 
 use std::collections::{HashMap, HashSet};
 

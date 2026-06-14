@@ -96,6 +96,12 @@ pub struct ZoneMap {
     level_2_blocks: Vec<(u64, u64, Vec<u8>, Vec<u8>)>,
 }
 
+impl Default for ZoneMap {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ZoneMap {
     pub fn new() -> Self {
         ZoneMap {
@@ -124,7 +130,7 @@ impl ZoneMap {
         self.blocks.push(block);
 
         // 每 16 个块创建一个 Level-2 分组
-        if self.blocks.len() % 16 == 0 {
+        if self.blocks.len().is_multiple_of(16) {
             let start = (self.blocks.len() - 16) as u64;
             let end = self.blocks.len() as u64;
             let mut min_val = self.blocks[start as usize].min_key;
@@ -157,11 +163,10 @@ impl ZoneMap {
                     return Vec::new();
                 }
             }
-            4 | 5 => {
-                if compare_encoded(filter_bytes, &self.level_1_min) == Some(Ordering::Less) {
+            4 | 5
+                if compare_encoded(filter_bytes, &self.level_1_min) == Some(Ordering::Less) => {
                     return Vec::new();
                 }
-            }
             _ => {}
         }
 

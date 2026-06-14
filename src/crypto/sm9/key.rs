@@ -1,11 +1,11 @@
-/// SM9 密钥生成模块
-///
-/// 包含主密钥（KGC）生成和用户私钥生成。
-/// SM9 是基于标识的密码算法，无需数字证书。
+﻿//! SM9 密钥生成模块
+//!
+//! 包含主密钥（KGC）生成和用户私钥生成。
+//! SM9 是基于标识的密码算法，无需数字证书。
 
-use super::super::big_int::{U256, U512};
+use super::super::big_int::U256;
 use super::super::ec::{EcPoint, Sm9Curve};
-use super::super::field::{Fp, Fp12, Fp2, Fp6};
+use super::super::field::{Fp, Fp12};
 use super::super::rng;
 use super::super::sm3::Sm3Hash;
 use crate::error::{PksError, PksResult};

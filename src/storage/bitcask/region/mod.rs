@@ -1,7 +1,7 @@
-/// Region 分区管理层
-///
-/// 把单 journal 抽象成多 region journal，记录指针从「文件偏移」升级为
-/// 「region_id + region 内偏移」，为 Zone Map / 字段索引 / sealed region 打基础
+﻿//! Region 分区管理层
+//!
+//! 把单 journal 抽象成多 region journal，记录指针从「文件偏移」升级为
+//! 「region_id + region 内偏移」，为 Zone Map / 字段索引 / sealed region 打基础
 
 mod types;
 mod manager;

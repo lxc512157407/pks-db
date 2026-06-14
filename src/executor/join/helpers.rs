@@ -1,4 +1,4 @@
-/// JOIN 辅助函数模块 - 路径验证、行投影、Hash Map 构建等 JOIN 操作辅助函数
+﻿//! JOIN 辅助函数模块 - 路径验证、行投影、Hash Map 构建等 JOIN 操作辅助函数
 
 use crate::entity::JoinHop;
 use crate::error::{PksError, PksResult};

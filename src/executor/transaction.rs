@@ -1,12 +1,12 @@
-/// 事务模块 - 负责处理 Begin, Commit, Rollback 操作
-///
-/// 职责：
-/// 1. 管理事务生命周期
-/// 2. 保证数据一致性（ACID）
-///
-/// 事务模式：
-/// - 简单事务：begin → 操作 → commit/rollback
-/// - 批量事务：通过 DSQP 协议的 transaction 字段
+﻿//! 事务模块 - 负责处理 Begin, Commit, Rollback 操作
+//!
+//! 职责：
+//! 1. 管理事务生命周期
+//! 2. 保证数据一致性（ACID）
+//!
+//! 事务模式：
+//! - 简单事务：begin → 操作 → commit/rollback
+//! - 批量事务：通过 DSQP 协议的 transaction 字段
 
 use super::DsqpExecutor;
 use super::TXN_ID_COUNTER;

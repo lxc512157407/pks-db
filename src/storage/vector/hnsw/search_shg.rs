@@ -33,7 +33,7 @@ impl HnswIndex {
                 // SHG shortcut: 尝试直接从当前层跳到底层附近
                 if l > 1 {
                     if let Some(node) = self.nodes.get(curr_ep as usize).and_then(|n| n.as_ref()) {
-                        if node.neighbors.len() > 0 && !node.neighbors[0].is_empty() {
+                        if !node.neighbors.is_empty() && !node.neighbors[0].is_empty() {
                             for &nb in node.neighbors[0].iter().take(2) {
                                 if let Some(nb_vec) = self.get_vector(nb) {
                                     let nb_dist = super::super::distance::distance(

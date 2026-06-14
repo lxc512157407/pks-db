@@ -1,14 +1,14 @@
-/// MCP Server — JSON-RPC 2.0 over stdin/stdout
-///
-/// 实现 MCP 协议核心方法：
-///   - initialize / initialized（握手）
-///   - tools/list（列出所有工具）
-///   - tools/call（调用工具 → DSQP 操作）
-///   - resources/list + resources/read（表 schema / 统计信息）
-///   - prompts/list + prompts/get（预设查询模板）
-///
-/// 传输层：stdio（stdin 逐行读 JSON，stdout 逐行写 JSON）
-/// 零额外依赖，只用 serde_json + tokio。
+﻿//! MCP Server — JSON-RPC 2.0 over stdin/stdout
+//!
+//! 实现 MCP 协议核心方法：
+//!   - initialize / initialized（握手）
+//!   - tools/list（列出所有工具）
+//!   - tools/call（调用工具 → DSQP 操作）
+//!   - resources/list + resources/read（表 schema / 统计信息）
+//!   - prompts/list + prompts/get（预设查询模板）
+//!
+//! 传输层：stdio（stdin 逐行读 JSON，stdout 逐行写 JSON）
+//! 零额外依赖，只用 serde_json + tokio。
 
 mod jsonrpc;
 mod registry;

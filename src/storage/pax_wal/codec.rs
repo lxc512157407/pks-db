@@ -1,14 +1,14 @@
-/// PAX WAL 二进制编解码
-///
-/// 纯二进制编码格式（零 JSON 序列化）：
-///   PaxWalEntry:
-///     [table_len:u16][table_bytes][key:i64][op_tag:u8][op_data...]
-///   PaxWalOp::Insert/Update:
-///     [tag:0x01/0x02][num_fields:u16]([name_len:u16][name_bytes][value_tag+value_data]...)
-///   PaxWalOp::Delete:
-///     [tag:0x03]
-///   Value 编码:
-///     Null→[0x00] Bool→[0x01][0|1] I64→[0x02][8B] F64→[0x03][8B] String→[0x04][len:u16][bytes]
+﻿//! PAX WAL 二进制编解码
+//!
+//! 纯二进制编码格式（零 JSON 序列化）：
+//!   PaxWalEntry:
+//!     [table_len:u16][table_bytes][key:i64][op_tag:u8][op_data...]
+//!   PaxWalOp::Insert/Update:
+//!     [tag:0x01/0x02][num_fields:u16]([name_len:u16][name_bytes][value_tag+value_data]...)
+//!   PaxWalOp::Delete:
+//!     [tag:0x03]
+//!   Value 编码:
+//!     Null→[0x00] Bool→[0x01][0|1] I64→[0x02][8B] F64→[0x03][8B] String→[0x04][len:u16][bytes]
 
 use std::collections::HashMap;
 use std::io;

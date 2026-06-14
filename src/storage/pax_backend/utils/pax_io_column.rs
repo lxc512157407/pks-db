@@ -1,4 +1,4 @@
-/// PAX 持久化：列级读取与反序列化
+﻿//! PAX 持久化：列级读取与反序列化
 
 use super::pax_io::{CV_NULL, CV_INT64, CV_FLOAT64, CV_STRING, CV_BOOL};
 use crate::storage::columnar_store::{ColumnBlock, ColumnValue, ZoneMap};

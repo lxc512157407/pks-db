@@ -62,7 +62,6 @@ impl PdxStore {
         }
 
         let mut results: Vec<PdxDistanceResult> = candidates.into_iter()
-            .filter(|(id, _)| *id > 0 || true)
             .map(|(id, dist)| PdxDistanceResult { id, distance: dist.sqrt() })
             .collect();
         results.sort_by(|a, b| a.distance.partial_cmp(&b.distance).unwrap_or(Ordering::Equal));

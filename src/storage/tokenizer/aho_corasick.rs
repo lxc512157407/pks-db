@@ -1,4 +1,4 @@
-/// Aho-Corasick 自动机，用于词典最长匹配分词
+﻿//! Aho-Corasick 自动机，用于词典最长匹配分词
 
 use std::collections::{HashMap, VecDeque};
 

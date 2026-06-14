@@ -1,7 +1,7 @@
-/// 嵌入配置模块
-///
-/// 对应 DSQP 协议中的 `embedding_config` 操作。
-/// 用户可通过 DSQP 语句配置自动嵌入策略。
+﻿//! 嵌入配置模块
+//!
+//! 对应 DSQP 协议中的 `embedding_config` 操作。
+//! 用户可通过 DSQP 语句配置自动嵌入策略。
 
 use super::manager::AutoEmbedManager;
 

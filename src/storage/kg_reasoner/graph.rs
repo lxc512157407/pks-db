@@ -1,4 +1,4 @@
-/// KG Reasoner - 知识图谱结构体 + CRUD 操作
+﻿//! KG Reasoner - 知识图谱结构体 + CRUD 操作
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -31,6 +31,12 @@ pub struct KnowledgeGraph {
     pub(crate) derived: HashSet<Triple>,
     /// 统计
     pub(crate) stats: KgStats,
+}
+
+impl Default for KnowledgeGraph {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl KnowledgeGraph {

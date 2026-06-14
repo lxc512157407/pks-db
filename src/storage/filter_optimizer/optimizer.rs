@@ -1,9 +1,9 @@
-/// Filter Optimizer — 核心过滤管线
-///
-/// 四级瀑布式过滤:
-///   全部块 → [L1 Aeris] → [L2 ZoneMap] → [L3 Bloom] → 候选块
-///
-/// 自适应策略：根据条件类型跳过不适用的级别。
+﻿//! Filter Optimizer — 核心过滤管线
+//!
+//! 四级瀑布式过滤:
+//!   全部块 → [L1 Aeris] → [L2 ZoneMap] → [L3 Bloom] → 候选块
+//!
+//! 自适应策略：根据条件类型跳过不适用的级别。
 
 use super::conditions::{FilterCondition, FilterGroup};
 use super::context::TableFilterContext;

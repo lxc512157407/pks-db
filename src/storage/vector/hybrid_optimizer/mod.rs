@@ -11,10 +11,8 @@ mod partition;
 mod scan;
 
 pub use optimizer::{
-    FilterStats, HybridOptimizerStats, HybridSearchOptimizer, HybridStrategy,
+    HybridOptimizerStats, HybridSearchOptimizer, HybridStrategy,
 };
-pub use partition::BalancedPartition;
-pub use scan::{SharedPartitionScan, SharedScanResult};
 
 #[cfg(test)]
 mod tests {

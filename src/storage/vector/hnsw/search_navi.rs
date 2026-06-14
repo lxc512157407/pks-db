@@ -92,7 +92,7 @@ impl HnswIndex {
 
         // 找到一个满足过滤的起始节点
         let start_node = match self.nodes.iter().enumerate()
-            .find(|(_, opt)| opt.as_ref().map_or(false, |n| filter(n.id)))
+            .find(|(_, opt)| opt.as_ref().is_some_and(|n| filter(n.id)))
         {
             Some((idx, _)) => idx as NodeId,
             None => return vec![],

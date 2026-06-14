@@ -1,11 +1,11 @@
-/// SM9 数字签名（签名与验签）
-///
-/// 基于 GM/T 0044-2025 国家标准。
-/// 使用 Tate 配对实现基于标识的数字签名。
+﻿//! SM9 数字签名（签名与验签）
+//!
+//! 基于 GM/T 0044-2025 国家标准。
+//! 使用 Tate 配对实现基于标识的数字签名。
 
 use super::super::big_int::U256;
 use super::super::ec::{EcPoint, Sm9Curve};
-use super::super::field::{Fp, Fp12};
+use super::super::field::Fp;
 use super::super::rng;
 use super::key::{fp12_to_bytes, hash_to_scalar, Sm9UserKey};
 use crate::error::PksResult;

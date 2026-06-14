@@ -1,4 +1,4 @@
-/// GraphRAG 模块单元测试
+﻿//! GraphRAG 模块单元测试
 
 use std::collections::{HashMap, HashSet};
 

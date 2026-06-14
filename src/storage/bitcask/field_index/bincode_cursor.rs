@@ -125,7 +125,7 @@ impl<'a> BincodeCursor<'a> {
         match variant {
             0 => true,
             1 => { self.read_u8().is_some() }
-            2 | 3 | 4 => { self.pos += 8; self.pos <= self.data.len() }
+            2..=4 => { self.pos += 8; self.pos <= self.data.len() }
             5 => {
                 let Some(len) = self.read_u64() else { return false; };
                 self.pos += len as usize;

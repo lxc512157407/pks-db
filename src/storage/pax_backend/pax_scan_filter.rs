@@ -1,7 +1,7 @@
-/// scan_filtered 子函数拆分模块
-///
-/// 将 PaxTable::scan_filtered 中的各逻辑块提取为独立方法，
-/// 每个子函数不超过 30 行，保持原有业务逻辑不变。
+﻿//! scan_filtered 子函数拆分模块
+//!
+//! 将 PaxTable::scan_filtered 中的各逻辑块提取为独立方法，
+//! 每个子函数不超过 30 行，保持原有业务逻辑不变。
 
 use crate::storage::columnar_store::ColumnValue;
 use crate::storage::pks_backend::{CompactValue, Row};

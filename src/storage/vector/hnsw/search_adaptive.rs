@@ -90,8 +90,8 @@ impl HnswIndex {
             }
 
             let neighbors = match self.nodes.get(cand.node_id as usize) {
-                Some(Some(n)) if n.neighbors.len() > 0 => {
-                    match n.neighbors.get(0) {
+                Some(Some(n)) if !n.neighbors.is_empty() => {
+                    match n.neighbors.first() {
                         Some(nbs) => nbs.as_slice(),
                         None => continue,
                     }
@@ -193,8 +193,8 @@ impl HnswIndex {
             if result.len() >= k && stale > 3 { break; }
 
             let neighbors = match self.nodes.get(cand.node_id as usize) {
-                Some(Some(n)) if n.neighbors.len() > 0 => {
-                    match n.neighbors.get(0) {
+                Some(Some(n)) if !n.neighbors.is_empty() => {
+                    match n.neighbors.first() {
                         Some(nbs) => nbs.as_slice(),
                         None => continue,
                     }

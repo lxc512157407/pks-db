@@ -82,7 +82,7 @@ impl HnswIndex {
 
         // LEANN rerank: 只对 top-K*2 候选使用原始向量精确计算
         let rerank_k = (k * 2).min(result.len());
-        let mut rerank_candidates: Vec<(NodeId, f32)> = result.iter()
+        let rerank_candidates: Vec<(NodeId, f32)> = result.iter()
             .take(rerank_k)
             .filter_map(|dn| Some((dn.node_id, dn.dist)))
             .collect();

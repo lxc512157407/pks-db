@@ -1,7 +1,7 @@
-/// 多表 JOIN 复合查询模块
-///
-/// 处理涉及多表 JOIN 的 $or/$and/$not/$nor 复合查询条件。
-/// 先执行 JOIN 获取联合结果，再在 JOIN 结果上应用复合过滤。
+﻿//! 多表 JOIN 复合查询模块
+//!
+//! 处理涉及多表 JOIN 的 $or/$and/$not/$nor 复合查询条件。
+//! 先执行 JOIN 获取联合结果，再在 JOIN 结果上应用复合过滤。
 
 use crate::executor::DsqpExecutor;
 use crate::error::PksResult;
@@ -144,14 +144,16 @@ impl DsqpExecutor {
             .unwrap_or(self.max_limit) as usize;
         response.data = response.data.into_iter().skip(offset).take(limit).collect();
 
-        // 排除敏感字段
-        let sensitive: Vec<String> = req.sensitive.clone();
+        // 应用隐藏/脱敏策略
+        let security = super::super::field_security::FieldSecurity::from_table(&req.table, &req.sensitive);
         response.data = response
             .data
             .into_iter()
             .map(|row| {
                 row.into_iter()
-                    .filter(|(k, _)| !sensitive.contains(k))
+                    .filter_map(|(k, v)| {
+                        security.apply(&k, &v).map(|secured| (k, secured))
+                    })
                     .collect()
             })
             .collect();

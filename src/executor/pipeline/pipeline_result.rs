@@ -1,8 +1,8 @@
-/// Pipeline 结果转换模块
-///
-/// 职责：
-/// 将 PipelineResult 转换为 HashMap<String, serde_json::Value>，
-/// 以便嵌入 DsqpResponse.data 返回给调用方。
+﻿//! Pipeline 结果转换模块
+//!
+//! 职责：
+//! 将 PipelineResult 转换为 HashMap<String, serde_json::Value>，
+//! 以便嵌入 DsqpResponse.data 返回给调用方。
 
 use super::super::DsqpExecutor;
 use crate::storage::pipeline::{PipelineResult, PipelineStatus};

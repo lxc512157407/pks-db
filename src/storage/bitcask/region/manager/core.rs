@@ -4,7 +4,7 @@ use super::super::types::*;
 use crate::storage::bitcask::journal::{Journal, SyncPolicy};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
 /// Region 管理器

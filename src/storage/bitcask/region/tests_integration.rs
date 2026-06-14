@@ -1,4 +1,4 @@
-/// Region 集成测试：持久化、恢复、并发、swap_file、压力测试
+﻿//! Region 集成测试：持久化、恢复、并发、swap_file、压力测试
 
 use super::*;
 use crate::storage::bitcask::format::{encode_insert_payload, encode_remove_payload};

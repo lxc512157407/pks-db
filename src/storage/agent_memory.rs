@@ -1,24 +1,24 @@
-/// Agent Memory — AI Agent 记忆管理
-///
-/// 短期记忆：会话级，TTL 自动过期（复用 storage::ttl）
-/// 长期记忆：持久化，自动 BM25 + Vector 索引
-/// 重要性评分：基于访问频率和衰减因子
-///
-/// 论文支撑：
-///   - MemGPT (Packer et al., ICLR 2024) — LLM 记忆管理
-///   - Generative Agents (Park et al., UIST 2023) — 记忆检索与衰减
-///
-/// DSQP 用法：
-/// ```json
-/// // 记住
-/// {"operation": "remember", "table": "agent_mem", "data": {"content": "用户喜欢Python"}, "ttl": 3600}
-///
-/// // 回忆
-/// {"operation": "recall", "table": "agent_mem", "query_text": "用户喜欢什么", "top_k": 5}
-///
-/// // 遗忘
-/// {"operation": "forget", "table": "agent_mem", "filters": {"id": 42}}
-/// ```
+﻿//! Agent Memory — AI Agent 记忆管理
+//!
+//! 短期记忆：会话级，TTL 自动过期（复用 storage::ttl）
+//! 长期记忆：持久化，自动 BM25 + Vector 索引
+//! 重要性评分：基于访问频率和衰减因子
+//!
+//! 论文支撑：
+//!   - MemGPT (Packer et al., ICLR 2024) — LLM 记忆管理
+//!   - Generative Agents (Park et al., UIST 2023) — 记忆检索与衰减
+//!
+//! DSQP 用法：
+//! ```json
+//! // 记住
+//! {"operation": "remember", "table": "agent_mem", "data": {"content": "用户喜欢Python"}, "ttl": 3600}
+//!
+//! // 回忆
+//! {"operation": "recall", "table": "agent_mem", "query_text": "用户喜欢什么", "top_k": 5}
+//!
+//! // 遗忘
+//! {"operation": "forget", "table": "agent_mem", "filters": {"id": 42}}
+//! ```
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -30,16 +30,15 @@ static MEMORY_ID: AtomicU64 = AtomicU64::new(1);
 /// 记忆类型
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum MemoryType {
     /// 短期记忆（会话级，TTL 过期）
     ShortTerm,
     /// 长期记忆（持久化，BM25+Vector 索引）
+    #[default]
     LongTerm,
 }
 
-impl Default for MemoryType {
-    fn default() -> Self { MemoryType::LongTerm }
-}
 
 /// 记忆条目
 #[derive(Debug, Clone, Serialize, Deserialize)]

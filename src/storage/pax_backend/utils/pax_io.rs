@@ -1,4 +1,4 @@
-/// PAX 持久化：文件写入、序列化、LZ4 压缩
+﻿//! PAX 持久化：文件写入、序列化、LZ4 压缩
 
 use crate::storage::columnar_store::{ColumnBlock, ColumnValue, ZoneMap, BLOCK_SIZE};
 use crate::storage::pax_backend::pax_blocks::PaxBlock;
@@ -56,7 +56,7 @@ pub fn flush_table_to_file(
 
     // 确保所有 evicted 块都恢复
     for block_idx in 0..table.blocks.len() {
-        if table.blocks.get(block_idx).map_or(false, |b| b.evicted) {
+        if table.blocks.get(block_idx).is_some_and(|b| b.evicted) {
             table.ensure_block_hot(block_idx);
         }
     }

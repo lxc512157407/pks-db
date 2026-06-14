@@ -1,4 +1,4 @@
-/// 自适应分词器，融合 AC 自动机 + 共现统计
+﻿//! 自适应分词器，融合 AC 自动机 + 共现统计
 
 use super::aho_corasick::AhoCorasick;
 use super::char_util::{is_cjk, is_separator};
@@ -9,6 +9,12 @@ pub struct AdaptiveTokenizer {
     ac: AhoCorasick,
     cooc: CooccurrenceEngine,
     dirty: bool, // AC 自动机是否需要重建 fail 链
+}
+
+impl Default for AdaptiveTokenizer {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl AdaptiveTokenizer {

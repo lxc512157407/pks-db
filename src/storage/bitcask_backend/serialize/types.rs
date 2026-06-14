@@ -183,6 +183,6 @@ pub(crate) fn project_fields_from_self_describing(
     Some(Row::with_shared_fields(
         key,
         projected_fn.clone(),
-        values.into(),
+        values,
     ))
 }

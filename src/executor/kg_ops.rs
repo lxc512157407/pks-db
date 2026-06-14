@@ -1,10 +1,10 @@
-/// 知识图谱模块 - 三元组存储和基本查询
-///
-/// 职责：
-/// 1. 添加三元组（Subject-Predicate-Object）
-/// 2. 查询三元组（模式匹配）
-///
-/// 推理相关操作（路径查询、传递闭包、前向推理、统计）见 kg_reasoning.rs
+﻿//! 知识图谱模块 - 三元组存储和基本查询
+//!
+//! 职责：
+//! 1. 添加三元组（Subject-Predicate-Object）
+//! 2. 查询三元组（模式匹配）
+//!
+//! 推理相关操作（路径查询、传递闭包、前向推理、统计）见 kg_reasoning.rs
 
 use super::{DsqpExecutor, KG_GRAPHS};
 use crate::error::{PksError, PksResult};

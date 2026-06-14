@@ -1,4 +1,4 @@
-/// JSON-RPC 2.0 基础类型定义与辅助函数
+﻿//! JSON-RPC 2.0 基础类型定义与辅助函数
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

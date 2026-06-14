@@ -1,14 +1,14 @@
-/// PKS-DB v3.8 论文优化性能基准测试
-///
-/// 测试项：
-/// 1. HNSW PQ 压缩（Flash SIGMOD 2025）— 内存节省 + 搜索速度
-/// 2. HNSW 索引合并（HNSW-Merger SIGMOD 2026）— 合并 vs 重建
-/// 3. FAVOR 过滤搜索（SIGMOD 2026）— 过滤搜索 vs over-fetch
-/// 4. 向量化 JOIN（FFX SIGMOD 2026）— 批量列比较 vs 逐行
-/// 5. 近似查询缓存（AI Query Approx SIGMOD 2026）— 缓存命中 vs 未命中
-/// 6. 增量物化视图（DBSP VLDB 2025）— O(1) 查询
-/// 7. 综合搜索性能
-/// 8. 性能汇总
+﻿//! PKS-DB v3.8 论文优化性能基准测试
+//!
+//! 测试项：
+//! 1. HNSW PQ 压缩（Flash SIGMOD 2025）— 内存节省 + 搜索速度
+//! 2. HNSW 索引合并（HNSW-Merger SIGMOD 2026）— 合并 vs 重建
+//! 3. FAVOR 过滤搜索（SIGMOD 2026）— 过滤搜索 vs over-fetch
+//! 4. 向量化 JOIN（FFX SIGMOD 2026）— 批量列比较 vs 逐行
+//! 5. 近似查询缓存（AI Query Approx SIGMOD 2026）— 缓存命中 vs 未命中
+//! 6. 增量物化视图（DBSP VLDB 2025）— O(1) 查询
+//! 7. 综合搜索性能
+//! 8. 性能汇总
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;

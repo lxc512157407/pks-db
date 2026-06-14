@@ -1,4 +1,4 @@
-/// PAX 持久化：PaxBlock 读取与反序列化
+﻿//! PAX 持久化：PaxBlock 读取与反序列化
 
 use super::pax_io_column::read_column_block;
 use crate::storage::pax_backend::pax_blocks::PaxBlock;

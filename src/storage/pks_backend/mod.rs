@@ -1,18 +1,18 @@
-/// PKS-DB 存储后端模块
-///
-/// 自研 Bitcask 引擎已完全替代 emdb
-///
-/// 设计原则：二进制优先
-/// - 所有 JSON 操作默认调用二进制版本（通过自动转换）
-/// - 后端只需实现二进制接口，JSON 接口自动工作
-/// - 后端可选择性覆盖 JSON 接口以优化特定场景
-///
-/// 模块结构：
-/// - types：SmallStr, CompactValue, Row 类型定义
-/// - compact_value_impl：CompactValue trait 实现
-/// - serialize：序列化/反序列化函数
-/// - transaction：事务类型定义
-/// - utils：工具函数
+﻿//! PKS-DB 存储后端模块
+//!
+//! 自研 Bitcask 引擎已完全替代 emdb
+//!
+//! 设计原则：二进制优先
+//! - 所有 JSON 操作默认调用二进制版本（通过自动转换）
+//! - 后端只需实现二进制接口，JSON 接口自动工作
+//! - 后端可选择性覆盖 JSON 接口以优化特定场景
+//!
+//! 模块结构：
+//! - types：SmallStr, CompactValue, Row 类型定义
+//! - compact_value_impl：CompactValue trait 实现
+//! - serialize：序列化/反序列化函数
+//! - transaction：事务类型定义
+//! - utils：工具函数
 
 pub mod types;
 pub mod compact_value_impl;

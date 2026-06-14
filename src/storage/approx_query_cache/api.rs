@@ -1,6 +1,6 @@
-/// 近似查询缓存公共 API
-///
-/// 提供全局缓存操作函数：查询、写入、失效、统计和配置。
+﻿//! 近似查询缓存公共 API
+//!
+//! 提供全局缓存操作函数：查询、写入、失效、统计和配置。
 
 use super::cache::{ApproxCache, encode_rows_binary};
 use crate::storage::observer::register_observer;

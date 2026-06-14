@@ -1,6 +1,6 @@
-/// ALT-Index 管理器（全局）
-///
-/// 管理多个命名索引实例。
+﻿//! ALT-Index 管理器（全局）
+//!
+//! 管理多个命名索引实例。
 
 use std::collections::HashMap;
 

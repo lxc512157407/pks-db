@@ -1,5 +1,3 @@
-/// 排序索引和学习索引实现
-use std::collections::HashMap;
 use std::sync::RwLock;
 
 use crate::storage::learned_index_pla::{
@@ -15,6 +13,7 @@ use crate::storage::learned_index_pla::{
 /// - HIRE 混合索引：PLA 预测 + 二分保底（误差过大自动降级）
 /// - Self-Designing：自动选择最优索引类型（PLA/LIPP/线性/二分）
 #[derive(Debug)]
+#[derive(Default)]
 pub struct SortedFieldIndex {
     pub entries: Vec<(f64, u64)>,
     pla_index: Option<PiecewiseLinearIndex>,
@@ -39,19 +38,6 @@ impl Clone for SortedFieldIndex {
     }
 }
 
-impl Default for SortedFieldIndex {
-    fn default() -> Self {
-        Self {
-            entries: Vec::new(),
-            pla_index: None,
-            lipp_index: None,
-            walden_index: None,
-            hire_index: None,
-            self_designing_index: None,
-            learned_trained: false,
-        }
-    }
-}
 
 impl SortedFieldIndex {
     /// 用给定的 entries 创建索引
@@ -90,9 +76,9 @@ impl SortedFieldIndex {
             let (pred_start, used_learned) = hire.write().unwrap().lookup(low, &keys_vec);
             let (pred_end, _) = hire.write().unwrap().lookup(high, &keys_vec);
             if used_learned {
-                let search_range = if pred_end > pred_start { pred_end - pred_start } else { pred_start - pred_end };
+                let search_range = pred_end.abs_diff(pred_start);
                 let search_range = search_range.max(64);
-                let search_start = if pred_start > search_range / 2 { pred_start - search_range / 2 } else { 0 };
+                let search_start = pred_start.saturating_sub(search_range / 2);
                 let search_end = std::cmp::min(search_start + search_range, self.entries.len());
                 if search_start < search_end && search_end - search_start < self.entries.len() / 2 {
                     return self.entries[search_start..search_end].iter().filter(|(v, _)| *v >= low && *v < high).map(|(_, ptr)| *ptr).collect();
@@ -143,7 +129,7 @@ impl SortedFieldIndex {
                 return vec![self.entries[pos].1];
             }
             if used_learned {
-                let search_start = if pos > 16 { pos - 16 } else { 0 };
+                let search_start = pos.saturating_sub(16);
                 let search_end = std::cmp::min(pos + 16, self.entries.len());
                 for entry in &self.entries[search_start..search_end] {
                     if (entry.0 - value).abs() < 1e-10 { return vec![entry.1]; }

@@ -1,8 +1,8 @@
-/// 文本去重操作模块
-///
-/// 职责：
-/// 1. DedupCheck：文本去重检查（插入并检测是否重复）
-/// 2. DedupFind：近重复文本查找
+﻿//! 文本去重操作模块
+//!
+//! 职责：
+//! 1. DedupCheck：文本去重检查（插入并检测是否重复）
+//! 2. DedupFind：近重复文本查找
 
 use super::super::DsqpExecutor;
 use crate::error::{PksError, PksResult};

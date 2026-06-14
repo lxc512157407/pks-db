@@ -91,7 +91,7 @@ impl TransqlEngine {
         self.cached_intent = Some(intent);
 
         // SelfLearning: 定期检查漂移（每 100 次推理检查一次）
-        if self.inference_count % 100 == 0 {
+        if self.inference_count.is_multiple_of(100) {
             let drift = self.self_learning.check_drift();
             if drift.action != super::super::self_learning::DriftAction::None {
                 // 漂移检测到，记录日志（实际生产中应触发重训练）

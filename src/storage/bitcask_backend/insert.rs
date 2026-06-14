@@ -46,7 +46,7 @@ impl BitcaskBackend {
                 .map(|n| n.get())
                 .unwrap_or(4)
                 .min(rows.len());
-            let chunk_size = (rows.len() + num_threads - 1) / num_threads;
+            let chunk_size = rows.len().div_ceil(num_threads);
             std::thread::scope(|s| {
                 let mut handles = Vec::with_capacity(num_threads);
                 for chunk in rows.chunks(chunk_size) {

@@ -1,6 +1,6 @@
-/// PAX 表管理模块
-///
-/// PaxTable 是一张表的 PAX 存储，包含多个 PaxBlock 和写缓冲区
+﻿//! PAX 表管理模块
+//!
+//! PaxTable 是一张表的 PAX 存储，包含多个 PaxBlock 和写缓冲区
 
 use crate::entity::EntityDef;
 use crate::storage::aeris_filter::AerisFilter;

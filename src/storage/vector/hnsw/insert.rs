@@ -3,7 +3,7 @@
 //! 实现向量的插入（多层图构建）、删除（节点移除 + 邻居清理）、
 //! 快照导出（持久化用）等核心写入操作。
 
-use super::types::{HnswConfig, HnswIndex, HnswNode, NodeId, VectorId};
+use super::types::{HnswIndex, HnswNode, VectorId};
 
 impl HnswIndex {
     /// 插入向量

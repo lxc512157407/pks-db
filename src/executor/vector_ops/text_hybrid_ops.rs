@@ -1,8 +1,8 @@
-/// 文本与混合检索模块
-///
-/// 职责：
-/// 1. BM25 文本检索（TextSearch）
-/// 2. 混合检索（向量 + 文本 RRF 融合，HybridSearch）
+﻿//! 文本与混合检索模块
+//!
+//! 职责：
+//! 1. BM25 文本检索（TextSearch）
+//! 2. 混合检索（向量 + 文本 RRF 融合，HybridSearch）
 
 use super::super::DsqpExecutor;
 use super::super::TEXT_INDEXES;

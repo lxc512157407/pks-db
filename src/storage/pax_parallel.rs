@@ -26,15 +26,15 @@ pub fn parallel_scan_blocks<F>(
     scan_fn: F,
 ) -> Vec<Row>
 where
-    F: Fn(usize) -> Vec<Row> + Sync,
+    F: Fn(usize) -> Vec<Row> + Sync + Send,
 {
     if num_blocks < PARALLEL_THRESHOLD {
-        return (0..num_blocks).flat_map(|i| scan_fn(i)).collect();
+        return (0..num_blocks).flat_map(scan_fn).collect();
     }
 
     (0..num_blocks)
         .into_par_iter()
-        .flat_map(|i| scan_fn(i))
+        .flat_map(scan_fn)
         .collect()
 }
 
@@ -47,15 +47,16 @@ pub fn parallel_scan_filtered_blocks<F>(
     filter_fn: F,
 ) -> Vec<Row>
 where
-    F: Fn(usize) -> Vec<Row> + Sync,
+    F: Fn(usize) -> Vec<Row> + Sync + Send,
 {
     if candidate_indices.len() < PARALLEL_THRESHOLD {
-        return candidate_indices.iter().flat_map(|&i| filter_fn(i)).collect();
+        return candidate_indices.iter().copied().flat_map(filter_fn).collect();
     }
 
     candidate_indices
         .into_par_iter()
-        .flat_map(|&i| filter_fn(i))
+        .copied()
+        .flat_map(filter_fn)
         .collect()
 }
 

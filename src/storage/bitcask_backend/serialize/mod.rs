@@ -15,25 +15,17 @@ pub(crate) mod fast_scan;
 pub(crate) mod field_match;
 
 // 从 types 重导出
-pub(crate) use types::{
-    decode_self_describing_payload,
-    encode_self_describing_payload,
-    match_field_in_self_describing,
-    project_fields_from_self_describing,
-};
+pub(crate) use types::decode_self_describing_payload;
 
 // 从 row_codec 重导出
 pub(crate) use row_codec::{
     serialize_row,
     deserialize_row,
-    deserialize_row_json,
     deserialize_row_shared,
-    serialize_row_v2,
 };
 
 // 从 fast_scan 重导出
 pub(crate) use fast_scan::{
-    decode_bincode_value_from_bytes,
     fast_scan_row,
     fast_scan_values_v2,
     fast_scan_values_v2_projected,
@@ -42,7 +34,4 @@ pub(crate) use fast_scan::{
 };
 
 // 从 field_match 重导出
-pub(crate) use field_match::{
-    raw_field_matches_binary,
-    raw_field_matches_json,
-};
+pub(crate) use field_match::raw_field_matches_binary;

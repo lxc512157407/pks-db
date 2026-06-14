@@ -8,6 +8,7 @@
 /// 设计模式：
 /// - 职责链模式：按顺序执行多个处理步骤
 /// - 短路优化：遇到主键点查直接返回
+use super::field_security::FieldSecurity;
 use super::DsqpExecutor;
 use crate::error::PksResult;
 use crate::protocol::{DsqpRequest, DsqpResponse, SortDirection};
@@ -49,11 +50,11 @@ impl DsqpExecutor {
         // 7. 分页
         let paged_rows = self.apply_pagination(sorted_rows, req);
         // 8. 投影（仅 scan_projected 未下推时执行）
+        let security = FieldSecurity::from_table(&req.table, &req.sensitive);
         let mut data = if need_projection {
-            self.apply_projection(paged_rows, req)
+            self.apply_projection(paged_rows, req, &security)
         } else {
-            // scan_projected 已裁剪字段，只需过滤敏感字段
-            self.apply_sensitive_filter(paged_rows, req)
+            self.apply_security_filter(paged_rows, &security)
         };
         // 8.5 distinct 去重（避免 serde_json 序列化开销，直接构建去重键）
         if req.distinct {
@@ -85,7 +86,8 @@ impl DsqpExecutor {
     fn try_pk_short_circuit(&self, req: &DsqpRequest) -> PksResult<Option<DsqpResponse>> {
         let filters = Self::extract_table_filters(&req.filters, &req.table);
         if let Some(row) = self.try_pk_lookup(&req.table, &filters)? {
-            let data = vec![self.row_to_json(&row, req)];
+            let security = FieldSecurity::from_table(&req.table, &req.sensitive);
+            let data = vec![self.row_to_json(&row, req, &security)];
             return Ok(Some(DsqpResponse {
                 status: "success".into(),
                 data,
@@ -153,20 +155,18 @@ impl DsqpExecutor {
         rows.into_iter().skip(offset).take(limit).collect()
     }
 
-    /// 投影：只保留用户请求的字段，排除敏感字段
-    fn apply_projection(&self, rows: Vec<Row>, req: &DsqpRequest) -> Vec<HashMap<String, Value>> {
+
+    /// Projection: keep only requested fields, apply hidden/sensitive policy
+    fn apply_projection(&self, rows: Vec<Row>, req: &DsqpRequest, security: &FieldSecurity) -> Vec<HashMap<String, Value>> {
         let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
-        let sensitive = &req.sensitive;
         rows.iter()
-            .map(|row| row_to_map(row, field_list, sensitive))
+            .map(|row| row_to_map(row, field_list, security))
             .collect()
     }
 
-    /// 仅过滤敏感字段（scan_projected 已完成投影下推）
-    fn apply_sensitive_filter(&self, rows: Vec<Row>, req: &DsqpRequest) -> Vec<HashMap<String, Value>> {
-        let sensitive = &req.sensitive;
-        if sensitive.is_empty() {
-            // 无敏感字段，直接转 JSON
+    /// Apply security policy only (scan_projected already handled projection)
+    fn apply_security_filter(&self, rows: Vec<Row>, security: &FieldSecurity) -> Vec<HashMap<String, Value>> {
+        if security.is_empty() {
             rows.iter()
                 .map(|row| {
                     row.iter()
@@ -176,24 +176,23 @@ impl DsqpExecutor {
                 .collect()
         } else {
             rows.iter()
-                .map(|row| row_to_map(row, None, sensitive))
+                .map(|row| row_to_map(row, None, security))
                 .collect()
         }
     }
 
-    /// 将单行数据转为 JSON Map（用于主键点查）
-    fn row_to_json(&self, row: &Row, req: &DsqpRequest) -> HashMap<String, Value> {
+    /// Convert single row to JSON Map (for PK short-circuit)
+    fn row_to_json(&self, row: &Row, req: &DsqpRequest, security: &FieldSecurity) -> HashMap<String, Value> {
         let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
-        let sensitive = &req.sensitive;
-        row_to_map(row, field_list, sensitive)
+        row_to_map(row, field_list, security)
     }
 }
 
-/// 通用行转 Map 辅助函数（投影 + 敏感字段过滤）
+/// Row to Map helper (projection + hidden filter + sensitive mask)
 fn row_to_map(
     row: &Row,
     field_list: Option<&Vec<String>>,
-    sensitive: &[String],
+    security: &FieldSecurity,
 ) -> HashMap<String, Value> {
     row.iter()
         .filter(|(k, _)| {
@@ -202,9 +201,12 @@ fn row_to_map(
                     return false;
                 }
             }
-            !sensitive.iter().any(|s| s.as_str() == *k)
+            true
         })
-        .map(|(k, v): (&str, &CompactValue)| (k.to_string(), v.to_json_value()))
+        .filter_map(|(k, v): (&str, &CompactValue)| {
+            let json_val = v.to_json_value();
+            security.apply(k, &json_val).map(|secured| (k.to_string(), secured))
+        })
         .collect()
 }
 

@@ -1,11 +1,11 @@
-/// 核心压缩结构模块
-///
-/// 包含 CompressedIdList（排序差分 + 位打包压缩列表）、
-/// PrefixSumIndex（前缀和加速随机访问索引）和 CompressedIdIter（迭代器）。
-///
-/// 压缩流程：排序 → 差分编码 → 位打包
-/// 利用论文核心洞察：邻居列表中的 ID 顺序不影响搜索结果，
-/// 因此可以重排为最优编码顺序。
+﻿//! 核心压缩结构模块
+//!
+//! 包含 CompressedIdList（排序差分 + 位打包压缩列表）、
+//! PrefixSumIndex（前缀和加速随机访问索引）和 CompressedIdIter（迭代器）。
+//!
+//! 压缩流程：排序 → 差分编码 → 位打包
+//! 利用论文核心洞察：邻居列表中的 ID 顺序不影响搜索结果，
+//! 因此可以重排为最优编码顺序。
 
 use super::bitpack::{bitpack, bitunpack, bitunpack_one, bitunpack_range};
 

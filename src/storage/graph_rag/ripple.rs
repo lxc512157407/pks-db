@@ -1,7 +1,7 @@
-/// 语义涟漪搜索 (Semantic Ripple)
-///
-/// 从种子实体出发，沿知识图谱边向外扩散。
-/// 每跳衰减权重，热点实体（HourglassSketch）获得加成。
+﻿//! 语义涟漪搜索 (Semantic Ripple)
+//!
+//! 从种子实体出发，沿知识图谱边向外扩散。
+//! 每跳衰减权重，热点实体（HourglassSketch）获得加成。
 
 use std::collections::{HashMap, VecDeque};
 

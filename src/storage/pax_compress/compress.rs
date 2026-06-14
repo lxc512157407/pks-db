@@ -1,6 +1,6 @@
-/// 列级 LZ4 压缩核心逻辑
-///
-/// 提供列数据压缩、解压和批量压缩功能。
+﻿//! 列级 LZ4 压缩核心逻辑
+//!
+//! 提供列数据压缩、解压和批量压缩功能。
 
 use crate::storage::columnar_store::ColumnBlock;
 use super::codec::{serialize_column, deserialize_column};

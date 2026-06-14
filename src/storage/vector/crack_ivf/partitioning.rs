@@ -1,10 +1,10 @@
-/// CrackIVF 分区裂开与聚类模块
-///
-/// 实现自适应分区裂开（cracking）逻辑：
-/// - try_crack_partition: 查询后尝试裂开被访问的分区
-/// - crack_all: 初始全局裂开
-/// - bisect_kmeans: k=2 的二分 k-means
-/// - kmeans: 简易 k-means 聚类
+﻿//! CrackIVF 分区裂开与聚类模块
+//!
+//! 实现自适应分区裂开（cracking）逻辑：
+//! - try_crack_partition: 查询后尝试裂开被访问的分区
+//! - crack_all: 初始全局裂开
+//! - bisect_kmeans: k=2 的二分 k-means
+//! - kmeans: 简易 k-means 聚类
 
 use super::core::{CrackIvfIndex, CrackPartition};
 use crate::storage::vector::distance::distance;

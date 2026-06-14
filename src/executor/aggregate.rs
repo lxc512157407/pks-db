@@ -1,4 +1,4 @@
-/// 聚合模块 - 负责 COUNT, SUM, AVG, MIN, MAX 等聚合操作
+﻿//! 聚合模块 - 负责 COUNT, SUM, AVG, MIN, MAX 等聚合操作
 
 use super::DsqpExecutor;
 use crate::error::{PksError, PksResult};

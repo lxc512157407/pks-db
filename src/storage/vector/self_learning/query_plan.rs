@@ -92,13 +92,13 @@ impl QueryPlanLearner {
         fingerprint: u64,
         strategy: &str,
         latency_us: u64,
-        result_count: usize,
+        _result_count: usize,
     ) {
         self.total_learnings += 1;
         let entry = self
             .strategy_stats
             .entry(fingerprint)
-            .or_insert_with(HashMap::new);
+            .or_default();
         let stats = entry.entry(strategy.to_string()).or_insert(StrategyStats {
             total_latency: 0,
             count: 0,

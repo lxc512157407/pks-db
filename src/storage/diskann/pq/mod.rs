@@ -11,4 +11,3 @@ mod codec;
 mod kmeans;
 
 pub use config::{PqConfig, PqCodec};
-pub(crate) use kmeans::kmeans;

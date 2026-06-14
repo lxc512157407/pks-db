@@ -1,7 +1,7 @@
-/// Journal 子模块 — 核心写入操作
-///
-/// 包含 Journal 的 open/append/append_batch/sync/swap_file 等核心方法，
-/// 以及 Drop 实现和简单的访问器方法。
+﻿//! Journal 子模块 — 核心写入操作
+//!
+//! 包含 Journal 的 open/append/append_batch/sync/swap_file 等核心方法，
+//! 以及 Drop 实现和简单的访问器方法。
 
 use super::types::{BatchResult, Journal, JournalWriter, MmapState, SyncPolicy};
 use crate::storage::bitcask::format;

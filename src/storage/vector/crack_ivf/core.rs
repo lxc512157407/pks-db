@@ -1,8 +1,8 @@
-/// CrackIVF 核心数据结构与配置
-///
-/// 定义 CrackIvfConfig（配置）、CrackPartition（自适应分区）
-/// 和 CrackIvfIndex（索引主体）的数据结构，以及基本操作
-/// （new、insert、len、is_empty 等）。
+﻿//! CrackIVF 核心数据结构与配置
+//!
+//! 定义 CrackIvfConfig（配置）、CrackPartition（自适应分区）
+//! 和 CrackIvfIndex（索引主体）的数据结构，以及基本操作
+//! （new、insert、len、is_empty 等）。
 
 use std::collections::HashMap;
 

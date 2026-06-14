@@ -18,7 +18,11 @@ pub struct FieldDef {
     pub field_type: FieldType,
     pub primary_key: bool,
     pub nullable: bool,
+    /// 脱敏字段：返回时掩码处理（如手机号 138****5678）
     pub sensitive: bool,
+    /// 隐藏字段：完全不回显（如密码、token）
+    #[serde(default)]
+    pub hidden: bool,
     pub default: Option<serde_json::Value>,
     /// 为该字段构建 Roaring Bitmap 字段索引（仅限已封存 region）。
     /// 仅对高选择性字段有意义（status, type, category）。
@@ -38,6 +42,7 @@ impl Default for FieldDef {
             primary_key: false,
             nullable: true,
             sensitive: false,
+            hidden: false,
             default: None,
             indexed: false,
             zone_map: false,

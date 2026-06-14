@@ -1,9 +1,9 @@
-/// 十二次扩域 GF(p^12) 实现
-///
-/// 元素形式 a + b·w，w² = v（即 w⁶ = i）
-/// SM9 Tate 配对的目标域。
+﻿//! 十二次扩域 GF(p^12) 实现
+//!
+//! 元素形式 a + b·w，w² = v（即 w⁶ = i）
+//! SM9 Tate 配对的目标域。
 
-use super::fp::{Fp, Fp2};
+use super::fp::Fp2;
 use super::fp6::Fp6;
 use super::super::big_int::U256;
 

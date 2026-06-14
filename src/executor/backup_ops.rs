@@ -1,29 +1,29 @@
-/// 备份/恢复模块 - 向量索引持久化与恢复
-///
-/// 职责：
-/// 1. Backup: 导出所有向量存储快照到指定路径
-/// 2. Restore: 从备份文件恢复向量索引
-///
-/// 设计说明：
-/// - KV 数据由 Bitcask 引擎自行持久化（flush + open_path）
-/// - 向量索引存储在全局内存状态中（VECTOR_STORES），需要单独备份
-/// - 备份格式为二进制（遵循铁律一：二进制优先）
-///
-/// 二进制格式 (.pksb):
-///   [Header]
-///     magic:      [4] "PKSB"
-///     version:    [4] u32 LE (1)
-///     num_tables: [4] u32 LE
-///   [Table Section] (repeated for each table)
-///     table_name_len: [4] u32 LE
-///     table_name:     [table_name_len] UTF-8
-///     dim:            [4] u32 LE
-///     num_vectors:    [4] u32 LE
-///     [Vector Section] (repeated for each vector)
-///       id:           [8] u64 LE
-///       vector_data:  [dim * 4] f32 LE
-///       meta_len:     [4] u32 LE (0 = no metadata)
-///       meta_data:    [meta_len] UTF-8
+﻿//! 备份/恢复模块 - 向量索引持久化与恢复
+//!
+//! 职责：
+//! 1. Backup: 导出所有向量存储快照到指定路径
+//! 2. Restore: 从备份文件恢复向量索引
+//!
+//! 设计说明：
+//! - KV 数据由 Bitcask 引擎自行持久化（flush + open_path）
+//! - 向量索引存储在全局内存状态中（VECTOR_STORES），需要单独备份
+//! - 备份格式为二进制（遵循铁律一：二进制优先）
+//!
+//! 二进制格式 (.pksb):
+//!   [Header]
+//!     magic:      [4] "PKSB"
+//!     version:    [4] u32 LE (1)
+//!     num_tables: [4] u32 LE
+//!   [Table Section] (repeated for each table)
+//!     table_name_len: [4] u32 LE
+//!     table_name:     [table_name_len] UTF-8
+//!     dim:            [4] u32 LE
+//!     num_vectors:    [4] u32 LE
+//!     [Vector Section] (repeated for each vector)
+//!       id:           [8] u64 LE
+//!       vector_data:  [dim * 4] f32 LE
+//!       meta_len:     [4] u32 LE (0 = no metadata)
+//!       meta_data:    [meta_len] UTF-8
 
 use super::DsqpExecutor;
 use super::VECTOR_STORES;

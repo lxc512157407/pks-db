@@ -1,8 +1,8 @@
-/// 实体抽取模块
-///
-/// 策略 1：共现窗口 — 滑动窗口内相邻的显著词对 → co_occurs_with 关系
-/// 策略 2：模式匹配 — "A verb B" 模式 → (A, verb, B)
-/// 策略 3：大写实体 — 连续大写词序列作为实体
+﻿//! 实体抽取模块
+//!
+//! 策略 1：共现窗口 — 滑动窗口内相邻的显著词对 → co_occurs_with 关系
+//! 策略 2：模式匹配 — "A verb B" 模式 → (A, verb, B)
+//! 策略 3：大写实体 — 连续大写词序列作为实体
 
 use std::collections::HashSet;
 
@@ -116,8 +116,8 @@ impl EntityExtractor {
 
         for pattern in &self.config.relation_patterns {
             for (i, word) in words.iter().enumerate() {
-                if word == pattern {
-                    if i > 0 && i + 1 < words.len() {
+                if word == pattern
+                    && i > 0 && i + 1 < words.len() {
                         let subject = words[i - 1].to_string();
                         let object = words[i + 1].to_string();
                         if subject.len() >= self.config.min_entity_len
@@ -132,7 +132,6 @@ impl EntityExtractor {
                             });
                         }
                     }
-                }
             }
         }
 

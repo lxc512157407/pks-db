@@ -1,8 +1,8 @@
-/// SM9 Tate 配对实现
-///
-/// 包含 Miller Loop、Final Exponentiation、椭圆曲线标量乘法等核心运算。
+﻿//! SM9 Tate 配对实现
+//!
+//! 包含 Miller Loop、Final Exponentiation、椭圆曲线标量乘法等核心运算。
 
-use super::super::big_int::{U256, U512};
+use super::super::big_int::U256;
 use super::super::ec::{EcPoint, Sm9Curve};
 use super::super::field::{Fp, Fp2, Fp6, Fp12};
 

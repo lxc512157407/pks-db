@@ -1,10 +1,10 @@
-/// Pipeline 串行执行模块
-///
-/// 职责：
-/// 1. 按顺序逐步执行 Pipeline 步骤
-/// 2. 支持条件路由（when）、重试（retry）、错误处理（on_error）
-/// 3. 支持三种错误策略：FailFast、Abort（逆序回滚）、Continue
-/// 4. 维护执行上下文 context，支持跨步骤条件依赖
+﻿//! Pipeline 串行执行模块
+//!
+//! 职责：
+//! 1. 按顺序逐步执行 Pipeline 步骤
+//! 2. 支持条件路由（when）、重试（retry）、错误处理（on_error）
+//! 3. 支持三种错误策略：FailFast、Abort（逆序回滚）、Continue
+//! 4. 维护执行上下文 context，支持跨步骤条件依赖
 
 use super::super::DsqpExecutor;
 use crate::error::PksResult;

@@ -3,7 +3,7 @@
 //! 包含标准 IVF-PQ 搜索、批量搜索和 Tribase 三角不等式剪枝搜索。
 
 use super::core::IvfPqIndex;
-use super::super::distance::{distance, DistanceMetric};
+use super::super::distance::distance;
 use super::super::hnsw::VectorId;
 
 impl IvfPqIndex {

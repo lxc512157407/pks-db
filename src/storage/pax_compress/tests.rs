@@ -1,4 +1,4 @@
-/// pax_compress 模块测试
+﻿//! pax_compress 模块测试
 
 use super::*;
 use crate::storage::columnar_store::{ColumnBlock, ColumnValue};

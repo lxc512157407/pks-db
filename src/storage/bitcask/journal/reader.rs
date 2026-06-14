@@ -1,6 +1,6 @@
-/// Journal 子模块 — mmap 读路径与恢复扫描
-///
-/// 包含 mmap 零拷贝读取、预取、恢复扫描等读操作方法。
+﻿//! Journal 子模块 — mmap 读路径与恢复扫描
+//!
+//! 包含 mmap 零拷贝读取、预取、恢复扫描等读操作方法。
 
 use super::types::{Journal, MmapState};
 use crate::storage::bitcask::format;
