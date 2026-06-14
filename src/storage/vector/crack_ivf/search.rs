@@ -21,7 +21,7 @@ impl CrackIvfIndex {
 
         self.query_count += 1;
 
-        if self.partitions.len() <= 1 && self.partitions.get(0).map_or(true, |p| p.members.len() < self.config.split_threshold) {
+        if self.partitions.len() <= 1 && self.partitions.first().is_none_or(|p| p.members.len() < self.config.split_threshold) {
             // 全局暴力搜索（尚未裂开）
             let mut results: Vec<(crate::storage::vector::hnsw::VectorId, f32)> = self.vectors.iter()
                 .map(|(id, vec)| (*id, distance(query, vec, self.config.metric)))

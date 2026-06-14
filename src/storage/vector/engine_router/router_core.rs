@@ -71,11 +71,11 @@ impl VectorEngineRouter {
         if let Some(ref mut ci) = self.crack_ivf { ci.insert(id, vector.clone()); }
 
         // 定期自动优化 HNSW 图结构
-        if total > 0 && total % 1000 == 0 {
+        if total > 0 && total.is_multiple_of(1000) {
             let stats = self.hnsw.optimize_fasthnsw();
             tracing::debug!(pruned = stats.pruned_edges, "FastHNSW 优化完成");
         }
-        if total > 0 && total % 5000 == 0 {
+        if total > 0 && total.is_multiple_of(5000) {
             let stats = self.hnsw.optimize_revisiting_pg();
             tracing::debug!(pruned = stats.total_pruned, "RevisitingPG 优化完成");
         }

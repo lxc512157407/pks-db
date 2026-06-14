@@ -192,7 +192,7 @@ impl VectorStore {
 
         // 按分区批量搜索并合并结果
         let mut results_by_idx: Vec<Vec<(u64, f32)>> = vec![vec![]; queries.len()];
-        for (_partition, indices) in &groups {
+        for indices in groups.values() {
             let group_queries: Vec<Vec<f32>> =
                 indices.iter().map(|&i| queries[i].clone()).collect();
             let group_results = self.router.batch_search(&group_queries, k);

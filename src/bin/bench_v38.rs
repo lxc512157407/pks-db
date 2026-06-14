@@ -262,7 +262,7 @@ fn main() {
     // 无缓存：每次都做完整扫描 + 过滤
     let r_no_cache = run_bench("Full scan + filter 1000 rows (no cache)", 500, 10, || {
         let _: Vec<_> = scan_data.iter()
-            .filter(|r| r.get("status").map_or(false, |v| v == "active"))
+            .filter(|r| r.get("status").is_some_and(|v| v == "active"))
             .cloned()
             .collect();
     });
@@ -271,7 +271,7 @@ fn main() {
     let mut cache_filters: HashMap<String, Value> = HashMap::new();
     cache_filters.insert("status".into(), json!("active"));
     let cache_data: Vec<HashMap<String, Value>> = scan_data.iter()
-        .filter(|r| r.get("status").map_or(false, |v| v == "active"))
+        .filter(|r| r.get("status").is_some_and(|v| v == "active"))
         .cloned()
         .collect();
     approx_query_cache::cache_put("cache_bench_table", &cache_filters, &["name".into()], cache_data.clone(), 500);

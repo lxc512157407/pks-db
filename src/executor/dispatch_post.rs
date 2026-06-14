@@ -45,7 +45,7 @@ fn classify_lai_query_type(filters: &HashMap<String, Value>) -> QueryType {
         return QueryType::FullScan;
     }
     let has_range = filters.values().any(|v| {
-        v.as_object().map_or(false, |obj| {
+        v.as_object().is_some_and(|obj| {
             obj.contains_key("$gt")
                 || obj.contains_key("$gte")
                 || obj.contains_key("$lt")

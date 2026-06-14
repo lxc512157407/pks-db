@@ -201,7 +201,7 @@ fn bench_l2_distance(
     let start = Instant::now();
     for i in 0..count {
         let offset = i * dim;
-        let _ = distance(&query, &data[offset..offset + dim], DistanceMetric::L2);
+        let _ = distance(query, &data[offset..offset + dim], DistanceMetric::L2);
     }
     let l2_time = start.elapsed().as_millis();
     let l2_ops = 1000.0 / l2_time as f64;
@@ -225,7 +225,7 @@ fn bench_cosine_distance(
     let start = Instant::now();
     for i in 0..count {
         let offset = i * dim;
-        let _ = distance(&query, &data[offset..offset + dim], DistanceMetric::Cosine);
+        let _ = distance(query, &data[offset..offset + dim], DistanceMetric::Cosine);
     }
     let cos_time = start.elapsed().as_millis();
     let cos_ops = 1000.0 / cos_time as f64;
@@ -244,7 +244,7 @@ fn bench_small_batch_distance(query: &[f32], data: &[f32], dim: usize) {
     let start = Instant::now();
     for i in 0..small_count {
         let offset = i * dim;
-        let _ = distance(&query, &data[offset..offset + dim], DistanceMetric::L2);
+        let _ = distance(query, &data[offset..offset + dim], DistanceMetric::L2);
     }
     let small_time = start.elapsed().as_millis();
     println!(

@@ -50,16 +50,14 @@ fn load_test_data() -> Vec<TestRow> {
     });
     let reader = BufReader::new(file);
     let mut rows = Vec::new();
-    for line in reader.lines() {
-        if let Ok(line) = line {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
-                rows.push(TestRow {
-                    key: v["key"].as_i64().unwrap_or(0),
-                    id: v["id"].as_i64().unwrap_or(0),
-                    name: v["name"].as_str().unwrap_or("").to_string(),
-                    score: v["score"].as_f64().unwrap_or(0.0),
-                });
-            }
+    for line in reader.lines().flatten() {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
+            rows.push(TestRow {
+                key: v["key"].as_i64().unwrap_or(0),
+                id: v["id"].as_i64().unwrap_or(0),
+                name: v["name"].as_str().unwrap_or("").to_string(),
+                score: v["score"].as_f64().unwrap_or(0.0),
+            });
         }
     }
     rows
@@ -330,7 +328,7 @@ impl BenchSuite {
         // K=1
         {
             let start = Instant::now();
-            let _r = {
+            {
                 let store = self.insert_store.as_mut().unwrap();
                 for _ in 0..iters {
                     let _r = store.search(&query, 1);
@@ -342,7 +340,7 @@ impl BenchSuite {
         // K=10
         {
             let start = Instant::now();
-            let _r = {
+            {
                 let store = self.insert_store.as_mut().unwrap();
                 for _ in 0..iters {
                     let _r = store.search(&query, 10);
@@ -354,7 +352,7 @@ impl BenchSuite {
         // K=100
         {
             let start = Instant::now();
-            let _r = {
+            {
                 let store = self.insert_store.as_mut().unwrap();
                 for _ in 0..iters {
                     let _r = store.search(&query, 100);
@@ -470,7 +468,7 @@ impl BenchSuite {
         let existing = generate_vector(0, self.dim);
         {
             let start = Instant::now();
-            let _ = {
+            {
                 let store = self.insert_store.as_mut().unwrap();
                 for _ in 0..iters {
                     let _ = store.find_near_duplicate(&existing, 0.01);
@@ -483,7 +481,7 @@ impl BenchSuite {
         let novel = generate_vector(9999999, self.dim);
         {
             let start = Instant::now();
-            let _ = {
+            {
                 let store = self.insert_store.as_mut().unwrap();
                 for _ in 0..iters {
                     let _ = store.find_near_duplicate(&novel, 0.01);
@@ -662,7 +660,7 @@ impl BenchSuite {
         let query_vec = generate_vector(42, self.dim);
         let start = Instant::now();
         let iters = 100;
-        let _ = {
+        {
             let store = self.insert_store.as_mut().unwrap();
             for _ in 0..iters {
                 let dense: Vec<(u64, f32)> = store
@@ -982,8 +980,8 @@ fn chrono_now() -> String {
     let min = (secs % 3600) / 60;
     format!(
         "2026-{:02}-{:02} {:02}:{:02}",
-        (day + 0) % 365 + 1,
-        (day + 0) % 30 + 1,
+        day % 365 + 1,
+        day % 30 + 1,
         (hour + 8) % 24,
         min
     )
