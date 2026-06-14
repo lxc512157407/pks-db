@@ -186,7 +186,7 @@ impl BenchSuite {
         let start = Instant::now();
         for r in &self.rows {
             let vec = generate_vector(r.key, self.dim);
-            let meta = format!("{{\"name\":\"{}\",\"score\":{}}}", r.name, r.score as i64);
+            let meta = format!("{{\"id\":{},\"name\":\"{}\",\"score\":{}}}", r.id, r.name, r.score as i64);
             assert!(store.insert(r.key as u64, vec, Some(meta)));
         }
         self.record(

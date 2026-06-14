@@ -1,4 +1,4 @@
-﻿//! Build script: GLSL → SPIR-V 编译（gpu feature 启用时）
+//! Build script: GLSL → SPIR-V 编译（gpu feature 启用时）
 //!
 //! 使用 naga（纯 Rust）编译 compute shader，无需 Vulkan SDK 或 C++ 编译器。
 
@@ -21,7 +21,7 @@ fn main() {
 
             if glsl_path.exists() {
                 compile_glsl_to_spirv(&glsl_path, &spv_path);
-                println!("cargo:warning=GPU shader compiled: {} -> {}", shader_name, spv_name);
+                eprintln!("[build] GPU shader compiled: {} -> {}", shader_name, spv_name);
             }
         }
     }
