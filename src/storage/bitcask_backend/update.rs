@@ -12,8 +12,36 @@ use std::sync::Arc;
 
 impl BitcaskBackend {
     /// 保存到事务快照
-    pub(crate) fn save_to_snapshot(&self, table: &str, key: i64, old_bytes: &[u8]) -> PksResult<()> {
+    ///
+    /// A75: 当 `txn_id` 为 `Some(id)` 时只保存到指定事务；
+    /// 为 `None` 时保存到所有活跃事务（向后兼容）。
+    pub(crate) fn save_to_snapshot(
+        &self,
+        table: &str,
+        key: i64,
+        old_bytes: &[u8],
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
         let snapshot_key = format!("{}\x00{}", table, key);
+
+        // A75: 如果指定了 txn_id，只保存到该事务
+        if let Some(id) = txn_id {
+            let mut txns = self
+                .transactions
+                .write()
+                .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?;
+            if let Some(txn) = txns.get_mut(id) {
+                if txn.status == crate::storage::pks_backend::TransactionStatus::Active
+                    && !txn.snapshot.contains_key(&snapshot_key)
+                {
+                    txn.snapshot
+                        .insert(snapshot_key, old_bytes.to_vec());
+                }
+            }
+            return Ok(());
+        }
+
+        // 无 txn_id 时：检查是否有活跃事务（快速路径）
         let has_active = {
             let txns = self
                 .transactions
@@ -44,6 +72,63 @@ impl BitcaskBackend {
         Ok(())
     }
 
+    /// A76: 为事务保存插入记录快照（rollback 时删除该行）
+    ///
+    /// snapshot_key 格式 `insert:{table}\x00{key}`，old_bytes 为空。
+    pub(crate) fn save_insert_to_snapshot(
+        &self,
+        table: &str,
+        key: i64,
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
+        let snapshot_key = format!("insert:{}\x00{}", table, key);
+
+        let has_active = {
+            let txns = self
+                .transactions
+                .read()
+                .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?;
+            if let Some(id) = txn_id {
+                txns.get(id).is_some_and(|txn| {
+                    txn.status == crate::storage::pks_backend::TransactionStatus::Active
+                        && !txn.snapshot.contains_key(&snapshot_key)
+                })
+            } else {
+                txns.iter().any(|(_, txn)| {
+                    txn.status == crate::storage::pks_backend::TransactionStatus::Active
+                        && !txn.snapshot.contains_key(&snapshot_key)
+                })
+            }
+        };
+
+        if !has_active {
+            return Ok(());
+        }
+
+        let mut txns = self
+            .transactions
+            .write()
+            .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?;
+        if let Some(id) = txn_id {
+            if let Some(txn) = txns.get_mut(id) {
+                if txn.status == crate::storage::pks_backend::TransactionStatus::Active
+                    && !txn.snapshot.contains_key(&snapshot_key)
+                {
+                    txn.snapshot.insert(snapshot_key, Vec::new());
+                }
+            }
+        } else {
+            for (_, txn) in txns.iter_mut() {
+                if txn.status == crate::storage::pks_backend::TransactionStatus::Active
+                    && !txn.snapshot.contains_key(&snapshot_key)
+                {
+                    txn.snapshot.insert(snapshot_key.clone(), Vec::new());
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// 更新记录
     pub(crate) fn update_impl(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {
         self.ensure_namespace(table)?;
@@ -54,7 +139,7 @@ impl BitcaskBackend {
             .get(table, &key_bytes)
             .map_err(|e| PksError::StorageError(e.to_string()))?
         {
-            self.save_to_snapshot(table, key, &old_bytes)?;
+            self.save_to_snapshot(table, key, &old_bytes, None)?;
         }
 
         let mut row = if let Some(bytes) = self
@@ -102,7 +187,7 @@ impl BitcaskBackend {
             .get(table, &key_bytes)
             .map_err(|e| PksError::StorageError(e.to_string()))?
         {
-            self.save_to_snapshot(table, key, &old_bytes)?;
+            self.save_to_snapshot(table, key, &old_bytes, None)?;
         }
 
         let field_names = get_field_names(table);
@@ -158,7 +243,7 @@ impl BitcaskBackend {
             .get(table, &key_bytes)
             .map_err(|e| PksError::StorageError(e.to_string()))?
         {
-            self.save_to_snapshot(table, key, &old_bytes)?;
+            self.save_to_snapshot(table, key, &old_bytes, None)?;
         }
 
         let mut row = if let Some(bytes) = self

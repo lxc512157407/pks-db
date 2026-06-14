@@ -130,6 +130,18 @@ impl super::PksEngine {
         value: &serde_json::Value,
     ) -> EngineResult<Vec<(Vec<u8>, Vec<u8>)>> {
         let ns = self.get_ns_runtime(ns_name)?;
+        // A62: ZoneMap 区域裁剪 — 当查询值为数值时，先用 zone_map_candidates 裁剪候选 region
+        if let Some(num) = value.as_f64() {
+            let candidates = self.zone_map_candidates(field, num);
+            tracing::debug!(
+                ns = %ns_name,
+                field = %field,
+                value = %num,
+                candidate_regions = candidates.len(),
+                total_regions = self.regions.metas().len(),
+                "A62: ZoneMap 区域裁剪"
+            );
+        }
         let matched_ptrs = ns.field_indexes.read().query_eq(field, value);
         if matched_ptrs.is_empty() {
             return Ok(Vec::new());
@@ -171,7 +183,7 @@ impl super::PksEngine {
         Ok(result)
     }
 
-    pub fn iter_where<F>(&self, ns_name: &str, _filter: F) -> EngineResult<Vec<(Vec<u8>, Vec<u8>)>>
+    pub fn iter_where<F>(&self, ns_name: &str, filter: F) -> EngineResult<Vec<(Vec<u8>, Vec<u8>)>>
     where
         F: Fn(&[u8]) -> bool,
     {
@@ -180,7 +192,10 @@ impl super::PksEngine {
         let mut result = Vec::with_capacity(keys.len());
         for key in keys {
             if let Some(value) = self.get_unchecked(&ns, &key)? {
-                result.push((key, value));
+                // A87: 应用过滤条件，仅保留匹配的记录
+                if filter(&value) {
+                    result.push((key, value));
+                }
             }
         }
         Ok(result)

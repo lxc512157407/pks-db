@@ -15,7 +15,14 @@ impl super::PksEngine {
             }
         }
 
-        let ns_id = self.next_ns_id.fetch_add(1, Ordering::AcqRel) as u16;
+        let ns_id = self.next_ns_id.fetch_add(1, Ordering::AcqRel);
+        let ns_id = if ns_id > u16::MAX as u64 {
+            // A90: 命名空间 ID 接近溢出，回绕到 1 而非 0
+            tracing::error!(ns_id, "命名空间 ID 即将溢出 u16 范围，回绕");
+            (ns_id % (u16::MAX as u64 - 1) + 1) as u16
+        } else {
+            ns_id as u16
+        };
         let payload = format::encode_namespace_payload(ns_id, name.as_bytes(), &[]);
         self.regions.append(&payload)?;
 
@@ -38,7 +45,14 @@ impl super::PksEngine {
             }
         }
 
-        let ns_id = self.next_ns_id.fetch_add(1, Ordering::AcqRel) as u16;
+        let ns_id_raw = self.next_ns_id.fetch_add(1, Ordering::AcqRel);
+        let ns_id = if ns_id_raw > u16::MAX as u64 {
+            // A90: 命名空间 ID 接近溢出，回绕到 1 而非 0
+            tracing::error!(ns_id = ns_id_raw, "命名空间 ID 即将溢出 u16 范围，回绕");
+            (ns_id_raw % (u16::MAX as u64 - 1) + 1) as u16
+        } else {
+            ns_id_raw as u16
+        };
         let payload = format::encode_namespace_payload(ns_id, name.as_bytes(), indexed_fields);
         self.regions.append(&payload)?;
 

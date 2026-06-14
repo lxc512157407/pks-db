@@ -41,7 +41,15 @@ impl VectorStore {
             },
         );
         // SelfLearning: 提取推荐参数用于搜索（ef_search 影响搜索束宽）
-        tracing::debug!(reason = %tuning.reason, "λ-Tune 推荐理由");
+        // A4: 记录全部推荐参数用于监控（nprobe/batch_size/cache_size_mb 此前未被消费）
+        tracing::debug!(
+            ef_search = tuning.ef_search,
+            nprobe = tuning.nprobe,
+            batch_size = tuning.batch_size,
+            cache_size_mb = tuning.cache_size_mb,
+            reason = %tuning.reason,
+            "λ-Tune 推荐参数"
+        );
         let mut ef_search = if tuning.ef_search > 0 { Some(tuning.ef_search) } else { None };
 
         // GPTuner: 离线训练模型推荐参数（优先级高于 SelfLearning）

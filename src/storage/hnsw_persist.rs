@@ -28,6 +28,9 @@ use crate::storage::vector::{DistanceMetric, HnswConfig, HnswIndex};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
+/// 向量加载结果：(向量列表, 维度, 距离度量)
+type VectorLoadResult = (Vec<(u64, Vec<f32>)>, usize, DistanceMetric);
+
 /// 将 HNSW 索引保存到文件（向量数据 + 配置，加载时重建图）
 pub fn save_hnsw(index: &HnswIndex, path: &Path) -> io::Result<()> {
     let cfg = index.config();
@@ -86,7 +89,7 @@ pub fn save_vectors(
 }
 
 /// 加载向量数据列表
-pub fn load_vectors(path: &Path) -> io::Result<(Vec<(u64, Vec<f32>)>, usize, DistanceMetric)> {
+pub fn load_vectors(path: &Path) -> io::Result<VectorLoadResult> {
     let file = std::fs::File::open(path)?;
     let mut r = BufReader::new(file);
 

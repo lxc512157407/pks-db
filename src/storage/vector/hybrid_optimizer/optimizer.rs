@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 
 /// 混合搜索执行策略
+#[allow(clippy::enum_variant_names)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum HybridStrategy {
     /// 先过滤再搜索（高选择性）

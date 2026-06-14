@@ -10,6 +10,7 @@ use ash::vk;
 #[cfg(feature = "gpu")]
 impl GpuContext {
     /// 分配并更新 3-binding 距离描述符集
+    #[allow(clippy::too_many_arguments)]
     fn allocate_distance_descriptors(
         &self,
         desc_pool: vk::DescriptorPool,

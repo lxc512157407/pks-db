@@ -82,11 +82,15 @@ impl AuditLogBuffer {
     }
 
     /// 按表名过滤查询
+    /// B18: 扫描全部条目再过滤，而非先取 recent(limit) 再过滤（避免遗漏数据）
     pub fn filter_by_table(&self, table: &str, limit: usize) -> Vec<AuditEntry> {
-        self.recent(limit.min(self.len))
+        let mut result: Vec<AuditEntry> = self
+            .recent(self.len)
             .into_iter()
             .filter(|e| e.table == table)
-            .collect()
+            .collect();
+        result.truncate(limit);
+        result
     }
 
     /// 总条数
@@ -100,6 +104,7 @@ impl AuditLogBuffer {
 }
 
 /// 记录审计日志（公共接口）
+#[allow(clippy::too_many_arguments)]
 pub fn audit(
     agent_id: &str,
     operation: &str,

@@ -42,12 +42,14 @@ impl DsqpExecutor {
             _ => {
                 // 2. 单表格式：filters 以字段名为 key
                 // 只保留非表名、非 $ 操作符的字段
+                // A85: 字段名与表名同名时，仅在值是 Object（表名引用）时排除，
+                // 标量字段（如 age=30）应保留
                 filters
                     .iter()
-                    .filter(|(k, _)| {
+                    .filter(|(k, v)| {
                         *k != table
                             && !k.starts_with('$')
-                            && crate::entity::get_entity(k).is_none()
+                            && !(crate::entity::get_entity(k).is_some() && v.is_object())
                     })
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect()
@@ -102,8 +104,16 @@ impl DsqpExecutor {
     /// 清理向量索引中指定文档
     pub(super) fn remove_vector_index(table: &str, key: i64) {
         if let Ok(mut stores) = VECTOR_STORES.write() {
+            // 清理主表索引
             if let Some(vs) = stores.get_mut(table) {
                 vs.remove(key as u64);
+            }
+            // A86: 清理多向量字段索引（table::field 格式）
+            let prefix = format!("{}::", table);
+            for (store_key, vs) in stores.iter_mut() {
+                if store_key.starts_with(&prefix) {
+                    vs.remove(key as u64);
+                }
             }
         }
     }

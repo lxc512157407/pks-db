@@ -205,7 +205,19 @@ impl StorageBackend for BitcaskBackend {
         for (key, bytes) in &txn.snapshot {
             let parts: Vec<&str> = key.split('\x00').collect();
             if parts.len() >= 2 {
-                if let Ok(key_val) = parts[1].parse::<i64>() {
+                // A76: insert 快照格式 "insert:{table}\x00{key}" → rollback 时删除该行
+                if parts[0].starts_with("insert:") {
+                    let table = &parts[0]["insert:".len()..];
+                    if let Ok(key_val) = parts[1].parse::<i64>() {
+                        self.engine
+                            .remove(table, &key_val.to_le_bytes())
+                            .map_err(|e| PksError::StorageError(e.to_string()))?;
+                        if let Some(table_cache) = self.record_cache.write().get_mut(table) {
+                            table_cache.remove(&key_val);
+                        }
+                    }
+                } else if let Ok(key_val) = parts[1].parse::<i64>() {
+                    // 普通更新/删除快照 → 恢复旧值
                     let table = parts[0];
                     self.engine
                         .insert(table, &key_val.to_le_bytes(), bytes)

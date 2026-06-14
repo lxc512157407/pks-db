@@ -1,4 +1,4 @@
-﻿//! Actuate 模块 - 处理外部动作（webhook、触发器等）
+//! Actuate 模块 - 处理外部动作（webhook、触发器等）
 //!
 //! 职责：
 //! 1. 解析动作类型（webhook/trigger/notify/script）
@@ -81,7 +81,8 @@ impl DsqpExecutor {
         if !url.starts_with("http://") && !url.starts_with("https://") {
             return Err(PksError::ValidationError("无效的 Webhook URL".into()));
         }
-        Ok(json!({"status": "sent", "url": url, "payload_size": payload.to_string().len()}))
+        tracing::warn!(url = %url, "Webhook 执行（模拟模式，未发送 HTTP 请求）");
+        Ok(json!({"status": "simulated", "url": url, "payload_size": payload.to_string().len()}))
     }
 
     /// 执行内部触发器
@@ -89,7 +90,8 @@ impl DsqpExecutor {
         if name.is_empty() {
             return Err(PksError::ValidationError("触发器名称不能为空".into()));
         }
-        Ok(json!({"status": "triggered", "trigger": name, "payload": payload}))
+        tracing::warn!(trigger = %name, "触发器执行（模拟模式，未触发实际事件）");
+        Ok(json!({"status": "simulated", "trigger": name, "payload": payload}))
     }
 
     /// 执行通知发送
@@ -98,7 +100,8 @@ impl DsqpExecutor {
         if !valid.contains(&channel) {
             return Err(PksError::ValidationError(format!("不支持的通知渠道: {}", channel)));
         }
-        Ok(json!({"status": "sent", "channel": channel, "message": payload.get("message")}))
+        tracing::warn!(channel = %channel, "通知发送（模拟模式，未发送实际消息）");
+        Ok(json!({"status": "simulated", "channel": channel, "message": payload.get("message")}))
     }
 
     /// 执行自定义脚本
@@ -110,6 +113,7 @@ impl DsqpExecutor {
         if dangerous.contains(&name) {
             return Err(PksError::ValidationError("禁止执行危险脚本".into()));
         }
-        Ok(json!({"status": "executed", "script": name, "params": params}))
+        tracing::warn!(script = %name, "脚本执行（模拟模式，未实际执行）");
+        Ok(json!({"status": "simulated", "script": name, "params": params}))
     }
 }

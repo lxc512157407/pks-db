@@ -1,4 +1,4 @@
-﻿//! 事务模块 - 负责处理 Begin, Commit, Rollback 操作
+//! 事务模块 - 负责处理 Begin, Commit, Rollback 操作
 //!
 //! 职责：
 //! 1. 管理事务生命周期
@@ -38,6 +38,7 @@ impl DsqpExecutor {
 
         // 2. 调用存储后端开始事务
         self.storage.begin(&txn_id)?;
+        tracing::info!(txn_id = %txn_id, table = %req.table, "事务已开始 (A63)");
 
         // 3. 构建响应
         Ok(DsqpResponse {
@@ -72,6 +73,7 @@ impl DsqpExecutor {
 
         // 2. 调用存储后端提交事务
         self.storage.commit(txn_id)?;
+        tracing::info!(txn_id = %txn_id, table = %req.table, "事务已提交 (A63)");
 
         // 3. 构建响应
         Ok(DsqpResponse {
@@ -103,6 +105,13 @@ impl DsqpExecutor {
             .get("transaction_id")
             .and_then(|v| v.as_str())
             .ok_or_else(|| PksError::ValidationError("transaction_id 不能为空".into()))?;
+
+        // A63: 当前版本不支持自动回滚已写入的数据，仅清理事务状态
+        tracing::warn!(
+            txn_id = %txn_id,
+            table = %req.table,
+            "事务回滚：当前版本不支持自动回滚已写入的数据，仅清理事务状态"
+        );
 
         // 2. 调用存储后端回滚事务
         self.storage.rollback(txn_id)?;

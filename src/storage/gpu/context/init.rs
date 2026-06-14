@@ -7,6 +7,19 @@ use super::super::types::GpuContext;
 #[cfg(feature = "gpu")]
 use super::pipeline::{create_full_pipeline, storage_binding, PipelineRes};
 
+/// 基础 Vulkan 资源元组
+#[cfg(feature = "gpu")]
+type BaseResources = (
+    vk::DescriptorSetLayout,
+    vk::PipelineLayout,
+    vk::Pipeline,
+    vk::PipelineCache,
+    vk::CommandPool,
+    vk::Fence,
+    vk::CommandBuffer,
+    vk::DescriptorPool,
+);
+
 #[cfg(feature = "gpu")]
 impl GpuContext {
     /// 初始化 GPU 设备
@@ -61,7 +74,7 @@ impl GpuContext {
         Ok((device, queue))
     }
 
-    fn create_base_resources(device: &ash::Device, queue_family_index: u32) -> Result<(vk::DescriptorSetLayout, vk::PipelineLayout, vk::Pipeline, vk::PipelineCache, vk::CommandPool, vk::Fence, vk::CommandBuffer, vk::DescriptorPool), String> {
+    fn create_base_resources(device: &ash::Device, queue_family_index: u32) -> Result<BaseResources, String> {
         let pipeline_cache = unsafe { device.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default(), None) }.map_err(|e| format!("Failed to create pipeline cache: {}", e))?;
         let l2 = create_full_pipeline(device, &[storage_binding(0), storage_binding(1), storage_binding(2)], 8, include_bytes!(concat!(env!("OUT_DIR"), "/distance_l2.spv")), pipeline_cache)?;
         let command_pool = {

@@ -1,4 +1,4 @@
-﻿//! 复合查询辅助工具模块
+//! 复合查询辅助工具模块
 //!
 //! 提供条件解析、行匹配和 FilterOp 匹配等通用工具方法，
 //! 供单表复合查询和 JOIN 复合查询共用。
@@ -106,7 +106,17 @@ impl DsqpExecutor {
                 .is_ok_and(|re| val.as_str().is_some_and(|s| re.is_match(s))),
             FilterOp::Between(lo, hi) => val.as_f64().is_some_and(|v| v >= *lo && v <= *hi),
             FilterOp::Contains(substr) => {
-                val.as_str().is_some_and(|s| s.contains(substr.as_str()))
+                // B15: 字符串子串匹配 + 数组元素包含
+                if let Some(s) = val.as_str() {
+                    s.contains(substr.as_str())
+                } else if let Some(arr) = val.as_array() {
+                    arr.iter().any(|item| {
+                        item.as_str().is_some_and(|s| s == substr.as_str())
+                            || item == &serde_json::Value::String(substr.clone())
+                    })
+                } else {
+                    false
+                }
             }
             _ => true,
         }

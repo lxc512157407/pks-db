@@ -87,8 +87,8 @@ fn optimize_round(
     entity_idx: &HashMap<String, usize>,
     _total_edges: f64,
     n: usize,
-    community_of: &mut Vec<usize>,
-    communities: &mut Vec<Vec<usize>>,
+    community_of: &mut [usize],
+    communities: &mut [Vec<usize>],
 ) -> bool {
     let mut improved = false;
 

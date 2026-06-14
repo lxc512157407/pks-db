@@ -1,4 +1,4 @@
-﻿//! Saga 跨表事务编排模块
+//! Saga 跨表事务编排模块
 //!
 //! 职责：
 //! 1. 操作字符串解析为 DsqpOperation
@@ -34,7 +34,15 @@ impl DsqpExecutor {
             "begin" => DsqpOperation::Begin,
             "commit" => DsqpOperation::Commit,
             "rollback" => DsqpOperation::Rollback,
-            _ => DsqpOperation::Select,
+            other => {
+                // B13: 未知操作不再静默变为 Select，记录警告以便排查拼写错误
+                tracing::warn!(
+                    operation = other,
+                    "未知操作 '{}' 被映射为 Select（可能是拼写错误）",
+                    other
+                );
+                DsqpOperation::Select
+            }
         }
     }
 

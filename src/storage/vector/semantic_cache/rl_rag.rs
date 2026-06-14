@@ -80,6 +80,11 @@ impl SmartCacheManager {
     pub fn new() -> Self { Self::default() }
 
     /// 记录新一轮查询到上下文窗口
+    ///
+    /// A30: push_context 存储的上下文现已被 `context_aware_score` 消费。
+    /// 此前（A21 修复前）context_age 计算错误导致存储的内容无法被有效利用；
+    /// A21 修复 context_age 后，context_window 的大小直接决定 context_bonus
+    /// 的衰减范围，push_context 与 context_aware_score 形成完整的写入-读取闭环。
     pub fn push_context(&mut self, query: &[f32]) {
         self.context_window.push(query.to_vec());
         if self.context_window.len() > self.context_size {

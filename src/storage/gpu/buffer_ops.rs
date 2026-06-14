@@ -118,16 +118,12 @@ impl GpuContext {
             self.instance
                 .get_physical_device_memory_properties(self.physical_device)
         };
-        for i in 0..mem_props.memory_type_count {
-            if (type_bits & (1 << i)) != 0
+        (0..mem_props.memory_type_count).find(|&i| {
+            (type_bits & (1 << i)) != 0
                 && mem_props.memory_types[i as usize]
                     .property_flags
                     .contains(properties)
-            {
-                return Some(i);
-            }
-        }
-        None
+        })
     }
 
     /// 上传 u32 数据到 GPU buffer

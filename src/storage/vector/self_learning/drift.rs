@@ -9,6 +9,7 @@
 // ========================================================================
 
 /// 漂移类型
+#[allow(clippy::enum_variant_names)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum DriftType {
     /// 数据分布变化

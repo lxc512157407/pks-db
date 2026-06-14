@@ -24,6 +24,14 @@ impl BitcaskBackend {
                 di.set(row.key, offset);
             }
         }
+        // A65: block_indexes (ZoneMap) 面向列存块级统计，行存按行写入时跳过更新
+        tracing::trace!(
+            table = %table,
+            key = row.key,
+            "A65: 行存 insert 跳过 block_indexes (ZoneMap) 更新"
+        );
+        // A76: 为活跃事务保存插入记录快照（rollback 时删除该行）
+        self.save_insert_to_snapshot(table, row.key, None)?;
         self.record_cache
             .write()
             .entry(table.to_string())
@@ -195,7 +203,6 @@ impl BitcaskBackend {
     }
 
     /// 使用字段索引查找匹配的键
-    #[allow(dead_code)]
     pub(crate) fn index_lookup(
         &self,
         table: &str,

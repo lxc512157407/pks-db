@@ -38,7 +38,19 @@ pub enum FilterOp {
     And(Vec<Vec<(String, FilterOp)>>),
 }
 
+/// 最大递归深度，防止恶意构造的深度嵌套 JSON 导致栈溢出
+const MAX_FILTER_DEPTH: usize = 32;
+
 pub fn parse_filter(key: &str, value: &Value) -> FilterOp {
+    parse_filter_depth(key, value, 0)
+}
+
+fn parse_filter_depth(key: &str, value: &Value, depth: usize) -> FilterOp {
+    // B26: 递归深度限制，防止栈溢出
+    if depth >= MAX_FILTER_DEPTH {
+        tracing::warn!("filter 嵌套深度超过 {} 层，已截断为 Eq", MAX_FILTER_DEPTH);
+        return FilterOp::Eq(value.clone());
+    }
     if key == "$or" {
         if let Some(items) = value.as_array() {
             return FilterOp::Or(
@@ -47,7 +59,7 @@ pub fn parse_filter(key: &str, value: &Value) -> FilterOp {
                     .filter_map(|item| {
                         item.as_object().map(|obj| {
                             obj.iter()
-                                .map(|(k, v)| (k.clone(), parse_filter(k, v)))
+                                .map(|(k, v)| (k.clone(), parse_filter_depth(k, v, depth + 1)))
                                 .collect()
                         })
                     })
@@ -63,7 +75,7 @@ pub fn parse_filter(key: &str, value: &Value) -> FilterOp {
                     .filter_map(|item| {
                         item.as_object().map(|obj| {
                             obj.iter()
-                                .map(|(k, v)| (k.clone(), parse_filter(k, v)))
+                                .map(|(k, v)| (k.clone(), parse_filter_depth(k, v, depth + 1)))
                                 .collect()
                         })
                     })
@@ -79,7 +91,7 @@ pub fn parse_filter(key: &str, value: &Value) -> FilterOp {
                     .filter_map(|item| {
                         item.as_object().map(|obj| {
                             obj.iter()
-                                .map(|(k, v)| (k.clone(), parse_filter(k, v)))
+                                .map(|(k, v)| (k.clone(), parse_filter_depth(k, v, depth + 1)))
                                 .collect()
                         })
                     })
@@ -89,28 +101,16 @@ pub fn parse_filter(key: &str, value: &Value) -> FilterOp {
     }
     match value {
         Value::Object(map) => {
+            // B6: 移除 value.as_array() 死代码（Object 分支内永远不会是 Array）
+            // 如果 $or/$and 传入 Object 格式而非 Array，尝试从对象内部提取嵌套数组
             if key == "$or" {
-                if let Some(items) = value.as_array() {
-                    return FilterOp::Or(
-                        items
-                            .iter()
-                            .filter_map(|item| {
-                                item.as_object().map(|obj| {
-                                    obj.iter()
-                                        .map(|(k, v)| (k.clone(), parse_filter(k, v)))
-                                        .collect()
-                                })
-                            })
-                            .collect(),
-                    );
-                }
                 if let Some(arr) = map.get("$or").and_then(|v| v.as_array()) {
                     return FilterOp::Or(
                         arr.iter()
                             .filter_map(|item| {
                                 item.as_object().map(|obj| {
                                     obj.iter()
-                                        .map(|(k, v)| (k.clone(), parse_filter(k, v)))
+                                        .map(|(k, v)| (k.clone(), parse_filter_depth(k, v, depth + 1)))
                                         .collect()
                                 })
                             })
@@ -119,27 +119,13 @@ pub fn parse_filter(key: &str, value: &Value) -> FilterOp {
                 }
             }
             if key == "$and" {
-                if let Some(items) = value.as_array() {
-                    return FilterOp::And(
-                        items
-                            .iter()
-                            .filter_map(|item| {
-                                item.as_object().map(|obj| {
-                                    obj.iter()
-                                        .map(|(k, v)| (k.clone(), parse_filter(k, v)))
-                                        .collect()
-                                })
-                            })
-                            .collect(),
-                    );
-                }
                 if let Some(arr) = map.get("$and").and_then(|v| v.as_array()) {
                     return FilterOp::And(
                         arr.iter()
                             .filter_map(|item| {
                                 item.as_object().map(|obj| {
                                     obj.iter()
-                                        .map(|(k, v)| (k.clone(), parse_filter(k, v)))
+                                        .map(|(k, v)| (k.clone(), parse_filter_depth(k, v, depth + 1)))
                                         .collect()
                                 })
                             })
@@ -151,19 +137,31 @@ pub fn parse_filter(key: &str, value: &Value) -> FilterOp {
                 if let Some(obj) = map.get("$not").and_then(|v| v.as_object()) {
                     return FilterOp::Not(
                         obj.iter()
-                            .map(|(k, v)| (k.clone(), parse_filter(k, v)))
+                            .map(|(k, v)| (k.clone(), parse_filter_depth(k, v, depth + 1)))
                             .collect(),
                     );
                 }
             }
             if let Some(op) = map.get("$gt") {
-                FilterOp::Gt(op.as_f64().unwrap_or(0.0))
+                FilterOp::Gt(op.as_f64().unwrap_or_else(|| {
+                    tracing::warn!("$gt 值不是有效数字，回退为 Eq");
+                    f64::NAN
+                }))
             } else if let Some(op) = map.get("$gte") {
-                FilterOp::Gte(op.as_f64().unwrap_or(0.0))
+                FilterOp::Gte(op.as_f64().unwrap_or_else(|| {
+                    tracing::warn!("$gte 值不是有效数字，回退为 Eq");
+                    f64::NAN
+                }))
             } else if let Some(op) = map.get("$lt") {
-                FilterOp::Lt(op.as_f64().unwrap_or(0.0))
+                FilterOp::Lt(op.as_f64().unwrap_or_else(|| {
+                    tracing::warn!("$lt 值不是有效数字，回退为 Eq");
+                    f64::NAN
+                }))
             } else if let Some(op) = map.get("$lte") {
-                FilterOp::Lte(op.as_f64().unwrap_or(0.0))
+                FilterOp::Lte(op.as_f64().unwrap_or_else(|| {
+                    tracing::warn!("$lte 值不是有效数字，回退为 Eq");
+                    f64::NAN
+                }))
             } else if let Some(op) = map.get("$in") {
                 FilterOp::In(op.as_array().cloned().unwrap_or_default())
             } else if let Some(op) = map.get("$nin") {
@@ -181,9 +179,16 @@ pub fn parse_filter(key: &str, value: &Value) -> FilterOp {
             } else if let Some(op) = map.get("$regex") {
                 FilterOp::Regex(op.as_str().unwrap_or("").to_string())
             } else if let Some(arr) = map.get("$between").and_then(|v| v.as_array()) {
-                let lo = arr.first().and_then(|v| v.as_f64()).unwrap_or(0.0);
-                let hi = arr.get(1).and_then(|v| v.as_f64()).unwrap_or(f64::MAX);
-                FilterOp::Between(lo, hi)
+                // B25: $between 需要恰好 2 个元素
+                let lo = arr.first().and_then(|v| v.as_f64());
+                let hi = arr.get(1).and_then(|v| v.as_f64());
+                match (lo, hi) {
+                    (Some(lo), Some(hi)) => FilterOp::Between(lo, hi),
+                    _ => {
+                        tracing::warn!("$between 需要两个数字参数，实际: {:?}", arr);
+                        FilterOp::Eq(value.clone())
+                    }
+                }
             } else if let Some(op) = map.get("$contains") {
                 FilterOp::Contains(op.as_str().unwrap_or("").to_string())
             } else if let Some(op) = map.get("$type") {
@@ -198,7 +203,7 @@ pub fn parse_filter(key: &str, value: &Value) -> FilterOp {
                         .filter_map(|item| {
                             item.as_object().map(|obj| {
                                 obj.iter()
-                                    .map(|(k, v)| (k.clone(), parse_filter(k, v)))
+                                    .map(|(k, v)| (k.clone(), parse_filter_depth(k, v, depth + 1)))
                                     .collect()
                             })
                         })

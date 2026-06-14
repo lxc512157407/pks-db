@@ -3,6 +3,9 @@ use super::core::TieredStore;
 use super::super::warm_block::WarmBlock;
 use crate::storage::columnar_store::ColumnBlock;
 
+/// Warm → Hot 晋升结果：(列块, 主键, 删除标记, 行数)
+type PromotedBlock = (Vec<ColumnBlock>, Vec<i64>, Vec<bool>, usize);
+
 impl TieredStore {
     /// 降级一个 Hot 块到 Warm（仅簿记）
     pub fn demote_one(&mut self) -> Option<usize> {
@@ -46,7 +49,7 @@ impl TieredStore {
     }
 
     /// 晋升一个 Warm 块到 Hot
-    pub fn promote_block(&mut self, block_idx: usize) -> Option<(Vec<ColumnBlock>, Vec<i64>, Vec<bool>, usize)> {
+    pub fn promote_block(&mut self, block_idx: usize) -> Option<PromotedBlock> {
         let warm = self.warm_blocks.remove(&block_idx)?;
         self.warm_memory -= warm.memory_usage();
         self.remove_from_warm_lru(block_idx);

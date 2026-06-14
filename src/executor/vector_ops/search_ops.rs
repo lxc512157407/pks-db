@@ -20,6 +20,12 @@ use std::sync::RwLock;
 static TRANSQL_ENGINE: once_cell::sync::Lazy<RwLock<TransqlEngine>> =
     once_cell::sync::Lazy::new(|| RwLock::new(TransqlEngine::new(TransqlConfig::default())));
 
+// A77: 全局 WorkloadTuner 实例，避免每次请求重复创建
+static WORKLOAD_TUNER: once_cell::sync::Lazy<crate::storage::vector::self_learning::workload::WorkloadTuner> =
+    once_cell::sync::Lazy::new(|| {
+        crate::storage::vector::self_learning::workload::WorkloadTuner::new()
+    });
+
 impl DsqpExecutor {
     /// 执行向量搜索
     ///
@@ -122,7 +128,7 @@ impl DsqpExecutor {
                 total_vectors: store.len(),
                 read_ratio: 0.8,
             };
-            let tuner = crate::storage::vector::self_learning::workload::WorkloadTuner::new();
+            let tuner = &*WORKLOAD_TUNER;
             let rec = tuner.recommend(&profile);
             tracing::debug!(
                 algo = %rec.algorithm,
@@ -212,6 +218,9 @@ impl DsqpExecutor {
         let recall = (data.len() as f32 / k as f32).min(1.0);
         transql.feedback_params(intent, recall);
 
+        // A78: 在分页前记录 total（分页后不应改变总匹配数）
+        let total = data.len() as u64;
+
         // 分页处理
         if let Some(ref pag) = req.pagination {
             let offset = pag.offset as usize;
@@ -224,7 +233,6 @@ impl DsqpExecutor {
             }
         }
 
-        let total = data.len() as u64;
         Ok(DsqpResponse {
             status: "success".into(),
             data, total: Some(total),

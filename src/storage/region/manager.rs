@@ -24,6 +24,12 @@ pub struct RegionManager {
     total_records: AtomicU64,
 }
 
+impl Default for RegionManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RegionManager {
     /// 使用自动检测的设备设置创建 RegionManager。
     pub fn new() -> Self {

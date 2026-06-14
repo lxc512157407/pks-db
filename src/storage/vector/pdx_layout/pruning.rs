@@ -32,6 +32,8 @@ impl PdxStore {
             for block in &self.blocks {
                 let dim_slice = block.dimension_slice(d);
 
+                // 循环体同时索引 dim_slice、pruned、candidates（基于 global_idx 偏移）
+                #[allow(clippy::needless_range_loop)]
                 for v_idx in 0..block.num_vectors {
                     let global_idx = active_count + v_idx;
                     if pruned[global_idx] { continue; }

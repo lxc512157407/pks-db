@@ -27,7 +27,12 @@ impl DifferentiableRetriever {
     pub fn gumbel_softmax_sample(&self, scores: &[f32]) -> Vec<f32> {
         let gumbel_noise: Vec<f32> = scores.iter()
             .map(|_| {
-                let u = 0.0001 + ((&mut 0u64) as *mut u64 as usize % 10000) as f32 / 10000.0;
+                // A54: 使用系统时间纳秒作为随机源，避免内存地址导致的确定性噪声
+                let nanos = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .subsec_nanos() as f32;
+                let u = 0.0001 + (nanos / 1_000_000_000.0 * 0.9999);
                 -(-u.ln()).ln()
             })
             .collect();

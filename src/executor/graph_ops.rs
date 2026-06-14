@@ -1,4 +1,4 @@
-﻿//! 图操作模块 - 负责图流索引的边操作
+//! 图操作模块 - 负责图流索引的边操作
 //!
 //! 职责：
 //! 1. 添加边（关系）
@@ -37,7 +37,15 @@ impl DsqpExecutor {
         if weight < 0.0 {
             return Err(PksError::ValidationError("weight 不能为负数".into()));
         }
-        let weight_u64 = (weight * 1000.0).round() as u64; // 保留3位小数精度
+        // B24: 检查溢出，weight * 1000.0 不能超过 u64 范围
+        let weight_scaled = weight * 1000.0;
+        if weight_scaled > u64::MAX as f64 || weight_scaled.is_nan() || weight_scaled.is_infinite() {
+            return Err(PksError::ValidationError(format!(
+                "weight {} 超出可表示范围",
+                weight
+            )));
+        }
+        let weight_u64 = weight_scaled.round() as u64; // 保留3位小数精度
 
         // 2. 写入图索引
         let mut indexes = GRAPH_INDEXES.write()

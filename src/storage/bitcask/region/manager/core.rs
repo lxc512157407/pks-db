@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
+/// Region 加载结果：journal 映射表 + meta 映射表
+type LoadedRegions = (HashMap<u16, Arc<Journal>>, HashMap<u16, RegionMeta>);
+
 /// Region 管理器
 pub struct RegionManager {
     pub(crate) base_path: PathBuf,
@@ -45,7 +48,7 @@ impl RegionManager {
         region_ids: &[u16],
         active_region: u16,
         sync_policy: SyncPolicy,
-    ) -> std::io::Result<(HashMap<u16, Arc<Journal>>, HashMap<u16, RegionMeta>)> {
+    ) -> std::io::Result<LoadedRegions> {
         let mut regions = HashMap::new();
         let mut metas = HashMap::new();
         for region_id in region_ids {
@@ -69,10 +72,38 @@ impl RegionManager {
                     crate::storage::bitcask::format::decode_record(&payload)
                 {
                     meta.key_zone.update(key);
-                    if let Ok(row) = serde_json::from_slice::<serde_json::Value>(value) {
-                        if let Some(obj) = row.as_object() {
-                            for (field, val) in obj {
-                                meta.field_zone.update_from_value(field, val);
+                    // A91: 根据格式字节选择正确的解析方式
+                    // 原代码仅尝试 JSON 解析，但实际存储格式为 bincode/V2 二进制格式
+                    // value 结构: [format_byte 1B][key 8B][payload...]
+                    if value.len() > 9
+                        && value[0] == crate::storage::bitcask::format::FORMAT_BINCODE
+                    {
+                        // 自描述格式：跳过格式字节和 key，使用内嵌字段名解码
+                        let empty_fn = std::sync::Arc::new(Vec::new());
+                        if let Some(row) =
+                            crate::storage::bitcask_backend::serialize::decode_self_describing_payload(
+                                0,
+                                &value[9..],
+                                &empty_fn,
+                            )
+                        {
+                            for (field, val) in row.iter() {
+                                meta.field_zone
+                                    .update_from_value(field, &val.to_json_value());
+                            }
+                        }
+                    } else if value.len() > 9
+                        && value[0] == crate::storage::bitcask::format::FORMAT_V2
+                    {
+                        // V2 格式需要表 schema（字段名列表）才能解码，此处无法获取
+                        // TODO: 恢复时若能获取表名映射，可补充 V2 zone map 构建
+                    } else {
+                        // 回退：尝试 JSON 解析（适用于遗留 JSON 格式或原始数据）
+                        if let Ok(row) = serde_json::from_slice::<serde_json::Value>(value) {
+                            if let Some(obj) = row.as_object() {
+                                for (field, val) in obj {
+                                    meta.field_zone.update_from_value(field, val);
+                                }
                             }
                         }
                     }

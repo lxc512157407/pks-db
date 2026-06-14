@@ -1,4 +1,4 @@
-﻿//! 列存表 (Columnar Table) — 表定义与数据操作
+//! 列存表 (Columnar Table) — 表定义与数据操作
 //!
 //! 包含表模式定义、列存表的 CRUD 操作、
 //! 向量化扫描、过滤、聚合计算等功能。
@@ -11,6 +11,9 @@ use super::types::{ColumnType, ColumnValue, Aggregation, compare_values};
 use super::block::{ColumnBlock, BLOCK_SIZE};
 use super::zone_map::ZoneMap;
 use super::types::Encoding;
+
+/// 列过滤谓词：(列名, 谓词函数)
+pub type ColumnFilter<'a> = (String, Box<dyn Fn(&ColumnValue) -> bool + 'a>);
 
 // ========================================================================
 // 表模式定义
@@ -150,7 +153,7 @@ impl ColumnarTable {
     /// 多列联合过滤
     pub fn multi_column_filter(
         &self,
-        filters: &[(String, Box<dyn Fn(&ColumnValue) -> bool>)],
+        filters: &[ColumnFilter<'_>],
     ) -> Vec<usize> {
         if filters.is_empty() {
             return (0..self.row_count).collect();

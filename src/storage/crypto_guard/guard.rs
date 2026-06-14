@@ -1,4 +1,4 @@
-﻿//! 国密加密守卫核心实现
+//! 国密加密守卫核心实现
 //!
 //! 提供 SM3 哈希、SM2 签名/验签、SM9 密钥封装等加密功能。
 //! 支持 GPU 加速的批量操作。
@@ -143,6 +143,50 @@ impl CryptoGuard {
         self.sm9_master.generate_user_key(user_id)
     }
 
+    /// SM9 数字签名（A57: 暴露签名接口，使用固定标识 "pksdb_sm9"）
+    ///
+    /// 签名序列化格式：h(32B) + s.x(32B) + s.y(32B) + infinity(1B) = 97B
+    pub fn sm9_sign(&self, data: &[u8]) -> PksResult<Vec<u8>> {
+        let user_key = self.generate_user_key(b"pksdb_sm9")?;
+        let sig = crate::crypto::sm9::Sm9Signature::sign(&user_key, data)?;
+        let mut bytes = Vec::with_capacity(97);
+        bytes.extend_from_slice(&sig.h.to_bytes_be());
+        bytes.extend_from_slice(&sig.s.x.v.to_bytes_be());
+        bytes.extend_from_slice(&sig.s.y.v.to_bytes_be());
+        bytes.push(if sig.s.infinity { 1 } else { 0 });
+        Ok(bytes)
+    }
+
+    /// SM9 验签（A57: 暴露验签接口）
+    pub fn sm9_verify(&self, signature: &[u8], data: &[u8]) -> PksResult<bool> {
+        if signature.len() < 97 {
+            return Ok(false);
+        }
+        let curve = crate::crypto::ec::Sm9Curve::params();
+        let mut h_buf = [0u8; 32];
+        let mut sx_buf = [0u8; 32];
+        let mut sy_buf = [0u8; 32];
+        h_buf.copy_from_slice(&signature[0..32]);
+        sx_buf.copy_from_slice(&signature[32..64]);
+        sy_buf.copy_from_slice(&signature[64..96]);
+        let h = crate::crypto::big_int::U256::from_bytes_be(&h_buf);
+        let sx = crate::crypto::big_int::U256::from_bytes_be(&sx_buf);
+        let sy = crate::crypto::big_int::U256::from_bytes_be(&sy_buf);
+        let infinity = signature[96] != 0;
+        let s = crate::crypto::ec::EcPoint {
+            x: crate::crypto::field::Fp::new(sx, curve.p),
+            y: crate::crypto::field::Fp::new(sy, curve.p),
+            infinity,
+        };
+        let sig = crate::crypto::sm9::Sm9Signature { h, s };
+        Ok(crate::crypto::sm9::Sm9Signature::verify(
+            &self.sm9_master.master_public,
+            b"pksdb_sm9",
+            data,
+            &sig,
+        ))
+    }
+
     /// SM9 密钥封装
     pub fn wrap_key(&self, user_id: &[u8], key_length: usize) -> PksResult<(Vec<u8>, Vec<u8>)> {
         crate::crypto::sm9::sm9_wrap(&self.sm9_master.master_public, user_id, key_length)
@@ -183,6 +227,8 @@ impl CryptoGuard {
         let r_ppub = gpu::batch_sm9_scalar_mul(&r_u32_scalars, &ppub_u32_x, &ppub_u32_y);
 
         let mut results = Vec::with_capacity(n);
+        // 循环体访问多个 GPU 结果数组，保留索引循环
+        #[allow(clippy::needless_range_loop)]
         for i in 0..n {
             if r_g.result_inf[i] != 0 || r_ppub.result_inf[i] != 0 {
                 results.push(crate::crypto::sm9::sm9_wrap(&self.sm9_master.master_public, user_ids[i], key_length)?);

@@ -129,7 +129,7 @@ impl Row {
             .zip(self.values.iter())
     }
 
-    pub fn into_iter(self) -> impl Iterator<Item = (String, CompactValue)> {
+    pub fn into_field_iter(self) -> impl Iterator<Item = (String, CompactValue)> {
         match Arc::try_unwrap(self.field_names) {
             Ok(names) => names
                 .into_iter()

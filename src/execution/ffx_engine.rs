@@ -69,6 +69,10 @@ impl Bitmap {
         self.bits.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.bits.is_empty()
+    }
+
     pub fn count(&self) -> usize {
         self.count
     }

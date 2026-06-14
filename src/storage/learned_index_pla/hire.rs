@@ -30,6 +30,12 @@ pub struct HybridIndexRouter {
     strategies: HashMap<String, IndexStrategy>,
 }
 
+impl Default for HybridIndexRouter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl HybridIndexRouter {
     /// 创建空路由器
     pub fn new() -> Self {

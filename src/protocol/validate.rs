@@ -29,6 +29,15 @@ pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> crate::error::PksR
             "Aggregate requires aggregate spec".into(),
         ));
     }
+    // B19: data payload 大小校验，防止超大请求导致内存耗尽
+    const MAX_DATA_SIZE: usize = 16 * 1024 * 1024; // 16 MB
+    let data_size = serde_json::to_vec(&req.data).map(|v| v.len()).unwrap_or(0);
+    if data_size > MAX_DATA_SIZE {
+        return Err(crate::error::PksError::CapacityExceeded(format!(
+            "data payload size {} bytes exceeds limit {} bytes",
+            data_size, MAX_DATA_SIZE
+        )));
+    }
     Ok(())
 }
 

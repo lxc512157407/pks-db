@@ -27,7 +27,7 @@ pub fn mask_value(val: &Value) -> Value {
 }
 
 fn mask_str(s: &str) -> String {
-    // 手机号：11 位纯数字
+    // 手机号：11 位纯数字（全 ASCII，字节切片安全）
     if s.len() == 11 && s.chars().all(|c| c.is_ascii_digit()) {
         return format!("{}****{}", &s[..3], &s[7..]);
     }
@@ -38,12 +38,23 @@ fn mask_str(s: &str) -> String {
     // 邮箱
     if let Some(at) = s.find('@') {
         let (local, domain) = s.split_at(at);
-        if local.len() <= 1 {
+        // domain 至少要有一个字符才视为有效邮箱
+        if domain.len() <= 1 {
+            // 无有效 domain，走通用掩码
+            if local.chars().count() <= 2 {
+                return "****".to_string();
+            }
+            let chars: Vec<char> = local.chars().collect();
+            return format!("{}****{}", chars[0], chars[chars.len() - 1]);
+        }
+        if local.chars().count() <= 1 {
             return format!("*{}", domain);
         }
-        return format!("{}****{}", &local[..1], domain);
+        // 使用 char 边界安全切片，避免 UTF-8 panic
+        let first_char = local.chars().next().unwrap();
+        return format!("{}****{}", first_char, domain);
     }
-    // 通用：保留首尾各 1 字符
+    // 通用：保留首尾各 1 字符（使用 char 操作避免 UTF-8 panic）
     if s.chars().count() <= 2 {
         return "****".to_string();
     }

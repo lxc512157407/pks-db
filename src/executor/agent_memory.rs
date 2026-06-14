@@ -1,4 +1,4 @@
-﻿//! Agent Memory 模块 - 负责处理 AI Agent 记忆相关操作
+//! Agent Memory 模块 - 负责处理 AI Agent 记忆相关操作
 //!
 //! 职责：
 //! 1. Observe：注册观察者
@@ -270,10 +270,19 @@ impl DsqpExecutor {
                     });
                     resp.total = Some(resp.data.len() as u64);
                 }
+                // A84: BM25 相关性优先，importance 作为次级排序（tiebreaker）
                 resp.data.sort_by(|a, b| {
+                    let bm25_a = a.get("_score").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    let bm25_b = b.get("_score").and_then(|v| v.as_f64()).unwrap_or(0.0);
                     let imp_a = a.get("importance").and_then(|v| v.as_f64()).unwrap_or(0.0);
                     let imp_b = b.get("importance").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                    imp_b.partial_cmp(&imp_a).unwrap_or(std::cmp::Ordering::Equal)
+                    // 先比较 BM25 分数（降序），再用 importance 作为次级排序
+                    bm25_b
+                        .partial_cmp(&bm25_a)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                        .then_with(|| {
+                            imp_b.partial_cmp(&imp_a).unwrap_or(std::cmp::Ordering::Equal)
+                        })
                 });
                 Ok(resp)
             }

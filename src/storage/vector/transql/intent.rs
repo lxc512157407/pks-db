@@ -191,11 +191,11 @@ impl IntentWeights {
         let probs = self.predict(features);
 
         // softmax 梯度: ∂loss/∂w_i = (prob_i - target_i) * feature
-        for i in 0..3 {
+        for (i, (prob, weight_row)) in probs.iter().zip(self.weights.iter_mut()).enumerate() {
             let target_val = if i == target { 1.0 } else { 0.0 };
-            let gradient = probs[i] - target_val;
-            for j in 0..5 {
-                self.weights[i][j] -= lr * gradient * features.0[j];
+            let gradient = prob - target_val;
+            for (w, &feat) in weight_row.iter_mut().zip(features.0.iter()) {
+                *w -= lr * gradient * feat;
             }
         }
     }

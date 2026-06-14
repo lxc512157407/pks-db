@@ -129,7 +129,11 @@ impl QueryPlanLearner {
 
         // 限制内存
         if self.strategy_stats.len() > self.max_records {
-            // 删除最老的条目（简化：随机删除一个）
+            // A11: 淘汰策略 — 当前为 HashMap 任意键淘汰（非严格 FIFO/LRU）。
+            // HashMap 迭代顺序不确定，这是对 LRU 的粗糙近似。
+            // 改进方向：引入 VecDeque<u64> 记录插入顺序实现真 FIFO，
+            // 或为每个 fingerprint 追加 last_access 时间戳实现真 LRU。
+            // 当前保留简化实现，max_records 足够大时影响可忽略。
             if let Some(key) = self.strategy_stats.keys().next().copied() {
                 self.strategy_stats.remove(&key);
             }

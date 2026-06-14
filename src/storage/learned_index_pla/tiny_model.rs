@@ -50,13 +50,17 @@ impl TinyInferenceModel {
     /// 单步 SGD 训练
     pub fn train_one(&mut self, input: &[f32], target: usize, lr: f32) {
         let probs = self.predict(input);
-        for i in 0..self.output_dim {
+        for (i, (prob, (w_row, bias))) in probs
+            .iter()
+            .zip(self.weights.iter_mut().zip(self.bias.iter_mut()))
+            .enumerate()
+        {
             let t = if i == target { 1.0 } else { 0.0 };
-            let grad = probs[i] - t;
-            for (w, &inp) in self.weights[i].iter_mut().zip(input).take(self.input_dim) {
+            let grad = prob - t;
+            for (w, &inp) in w_row.iter_mut().zip(input).take(self.input_dim) {
                 *w -= lr * grad * inp;
             }
-            self.bias[i] -= lr * grad;
+            *bias -= lr * grad;
         }
     }
 

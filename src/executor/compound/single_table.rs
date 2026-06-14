@@ -1,4 +1,4 @@
-﻿//! 单表复合查询模块
+//! 单表复合查询模块
 //!
 //! 处理不涉及多表 JOIN 的 $or/$and/$not/$nor 复合查询条件。
 //! 在同一张表的结果上应用集合运算（交集、并集、补集）。
@@ -61,13 +61,17 @@ impl DsqpExecutor {
                 let all_rows = self.storage.scan(&req.table)?;
                 let existing_keys: HashSet<i64> = rows.iter().map(|r| r.key).collect();
                 let mut or_matched = Vec::new();
+                // B27: 追踪已匹配的 key，防止不同 $or 条件组重复添加同一行
+                let mut matched_keys: HashSet<i64> = HashSet::new();
                 for item in items {
                     let conditions = Self::parse_compound_conditions(item, &req.table);
                     for row in &all_rows {
                         if !existing_keys.contains(&row.key)
+                            && !matched_keys.contains(&row.key)
                             && Self::row_matches_conditions(row, &conditions)
                         {
                             or_matched.push(row.clone());
+                            matched_keys.insert(row.key);
                         }
                     }
                 }
@@ -95,7 +99,14 @@ impl DsqpExecutor {
                             }
                             std::cmp::Ordering::Equal
                         }
-                        _ => std::cmp::Ordering::Equal,
+                        // B16: 缺失字段排在最后（非 desc 时），而非当作 Equal
+                        (Some(_), None) => {
+                            if desc { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater }
+                        }
+                        (None, Some(_)) => {
+                            if desc { std::cmp::Ordering::Greater } else { std::cmp::Ordering::Less }
+                        }
+                        (None, None) => std::cmp::Ordering::Equal,
                     }
                 });
             }

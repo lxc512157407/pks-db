@@ -137,6 +137,7 @@ impl Index {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn handle_occupied_match<F>(
         slot: &Slot, snap: SlotSnapshot, inner: &ShardInner,
         key: &[u8], hash: u64, h2v: u8, offset: u64,

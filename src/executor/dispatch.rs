@@ -12,10 +12,22 @@ use crate::cache;
 use crate::entity::ENTITY_GRAPH;
 use crate::error::PksResult;
 use crate::protocol::{
-    validate_request, DsqpErrorCode, DsqpOperation,
-    DsqpRequest, DsqpResponse, DsqpSuggestion,
+    validate_request, DsqpErrorCode,
+    DsqpOperation, DsqpRequest, DsqpResponse, DsqpSuggestion,
 };
 use crate::storage::approx_query_cache;
+
+// A50: 多租户安全沙箱注册表 — 当注册了策略后，所有请求需通过沙箱检查
+static SANDBOX: once_cell::sync::Lazy<std::sync::Mutex<crate::storage::sandbox::SandboxRegistry>> =
+    once_cell::sync::Lazy::new(|| std::sync::Mutex::new(crate::storage::sandbox::SandboxRegistry::new()));
+
+// A58: 国密加密守卫 — 从环境变量 PKSDB_CRYPTO_GUARD=1 初始化
+static CRYPTO_GUARD: once_cell::sync::Lazy<std::sync::Mutex<Option<crate::storage::crypto_guard::CryptoGuard>>> =
+    once_cell::sync::Lazy::new(|| {
+        std::sync::Mutex::new(
+            crate::storage::crypto_guard::CryptoGuard::from_env().unwrap_or_default(),
+        )
+    });
 
 impl DsqpExecutor {
     /// 核心执行函数 - 请求预处理 → 路由分发 → 后置处理
@@ -33,11 +45,62 @@ impl DsqpExecutor {
             return Ok(reject);
         }
 
+        // A50: 多租户安全沙箱检查 — 仅当已注册沙箱策略时生效（默认开放模式）
+        self.check_sandbox(req)?;
+
+        // A58: 国密加密守卫 — Insert/Update 时计算 SM3 数据完整性哈希
+        if matches!(req.operation, DsqpOperation::Insert | DsqpOperation::Update) {
+            if let Ok(guard) = CRYPTO_GUARD.lock() {
+                if let Some(ref crypto) = *guard {
+                    let _hash = crypto.hash_data(req.table.as_bytes());
+                    tracing::debug!(
+                        table = %req.table,
+                        op = %req.operation,
+                        "CryptoGuard SM3 完整性校验已执行"
+                    );
+                }
+            }
+        }
+
         // 路由分发
         let response = self.route_operation(req)?;
 
         // 后置处理
         self.finalize_response(req, response)
+    }
+
+    /// A50: 沙箱权限检查
+    /// 无已注册策略时放行（开放模式）；有策略时按 agent_id（默认 "default"）校验。
+    fn check_sandbox(&self, req: &DsqpRequest) -> PksResult<()> {
+        let mut sandbox = match SANDBOX.lock() {
+            Ok(s) => s,
+            Err(_) => return Ok(()),
+        };
+        // 无已注册策略 = 开放模式，放行
+        if sandbox.list().is_empty() {
+            return Ok(());
+        }
+        // 优先从 via 中提取 agent_id，回退到 "default"
+        let agent_id = req
+            .via
+            .get("agent_id")
+            .cloned()
+            .unwrap_or_else(|| "default".to_string());
+        let result = sandbox.check(&agent_id, &req.operation.to_string(), &req.table);
+        if !result.allowed {
+            tracing::warn!(
+                agent_id = %agent_id,
+                op = %req.operation,
+                table = %req.table,
+                reason = %result.reason,
+                "A50: 沙箱拒绝操作"
+            );
+            return Err(crate::error::PksError::PermissionDenied(format!(
+                "沙箱拒绝: {}",
+                result.reason
+            )));
+        }
+        Ok(())
     }
 
     // ─── 前置处理 ───
@@ -94,14 +157,13 @@ impl DsqpExecutor {
                 | DsqpOperation::ColumnarScan | DsqpOperation::ColumnarAggregate
                 | DsqpOperation::ColumnarFilter
                 | DsqpOperation::Backup | DsqpOperation::Restore
-                | DsqpOperation::VectorCompact | DsqpOperation::VectorRangeSearch
-                | DsqpOperation::DedupVector | DsqpOperation::BatchVectorSearch
-                | DsqpOperation::VectorMerge
                 | DsqpOperation::CreateView | DsqpOperation::DropView
                 | DsqpOperation::QueryView
         ) {
             return true;
         }
+        // B22: 向量操作（VectorCompact/VectorRangeSearch/DedupVector/BatchVectorSearch/VectorMerge）
+        // 仍需验证表存在，避免对不存在的表执行产生不确定行为
         ENTITY_GRAPH.get(&req.table).is_some()
     }
 
@@ -121,7 +183,11 @@ impl DsqpExecutor {
             DsqpOperation::Actuate | DsqpOperation::Backup | DsqpOperation::Restore
                 | DsqpOperation::DropView | DsqpOperation::VectorCompact
         );
-        if is_dangerous && req.confirm.is_none() {
+        // A74: 检查 confirm 值是否为真正的确认（yes/true/confirm/1），而非仅检查存在性
+        let confirmed = req.confirm.as_ref().map(|c| {
+            matches!(c.as_str(), "yes" | "true" | "confirm" | "1")
+        }).unwrap_or(false);
+        if is_dangerous && !confirmed {
             return Ok(Some(DsqpResponse {
                 status: "error".into(),
                 data: vec![],

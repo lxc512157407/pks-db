@@ -91,6 +91,9 @@ impl DsqpExecutor {
             ))?;
 
         let results = engine.search(query, top_k);
+        // A53: 提交搜索反馈，用 D-RAG 可微检索器更新文档权重
+        let result_doc_ids: Vec<u64> = results.iter().map(|r| r.doc_id).collect();
+        engine.feedback_search(&result_doc_ids, true);
         let result_count = results.len();
         let resp_value = build_graph_rag_search_response(&results);
 

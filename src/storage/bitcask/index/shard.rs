@@ -8,6 +8,9 @@ use std::collections::HashMap;
 
 use super::slot::Slot;
 
+/// 溢出表类型：hash → Vec<(key, offset)>
+type OverflowTable = HashMap<u64, Vec<(Vec<u8>, u64)>>;
+
 /// 分片数量，必须是 2 的幂
 pub(crate) const NUM_SHARDS: usize = 64;
 
@@ -37,7 +40,7 @@ pub(crate) struct ShardInner {
     /// 墓碑数量
     pub(crate) tombstones: usize,
     /// 64-bit 碰撞溢出表：hash → Vec<(key, offset)>
-    pub(crate) overflow: parking_lot::Mutex<HashMap<u64, Vec<(Vec<u8>, u64)>>>,
+    pub(crate) overflow: parking_lot::Mutex<OverflowTable>,
 }
 
 impl ShardInner {
@@ -75,7 +78,7 @@ impl ShardInner {
     #[inline]
     pub(crate) fn overflow(
         &self,
-    ) -> parking_lot::MutexGuard<'_, HashMap<u64, Vec<(Vec<u8>, u64)>>> {
+    ) -> parking_lot::MutexGuard<'_, OverflowTable> {
         self.overflow.lock()
     }
 
@@ -83,7 +86,7 @@ impl ShardInner {
     #[inline]
     pub(crate) fn overflow_mut(
         &self,
-    ) -> parking_lot::MutexGuard<'_, HashMap<u64, Vec<(Vec<u8>, u64)>>> {
+    ) -> parking_lot::MutexGuard<'_, OverflowTable> {
         self.overflow.lock()
     }
 }

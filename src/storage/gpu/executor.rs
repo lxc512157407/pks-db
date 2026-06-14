@@ -76,6 +76,12 @@ pub struct GpuExecutorRouter {
     gpu: Option<GpuExecutorImpl>,
 }
 
+impl Default for GpuExecutorRouter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl GpuExecutorRouter {
     /// 创建路由器（自动检测 GPU）
     pub fn new() -> Self {

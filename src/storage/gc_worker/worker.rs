@@ -85,6 +85,10 @@ impl GcWorker {
             for (table, region_ids) in tables {
                 tracing::info!(table = %table, regions = ?region_ids, "GC triggered");
                 compact_fn(&table);
+                // A49: 用 GCounter CRDT 记录 GC 触发次数（按表名作为副本维度）
+                if let Ok(mut counter) = GC_COUNTER.lock() {
+                    counter.increment(&table);
+                }
             }
         }
 
@@ -143,6 +147,10 @@ impl GcWorker {
             if check_fn() {
                 tracing::info!("GC triggered (callback mode)");
                 compact_fn();
+                // A49: 用 GCounter CRDT 记录 GC 触发次数（回调模式）
+                if let Ok(mut counter) = GC_COUNTER.lock() {
+                    counter.increment("callback");
+                }
             }
         }
 
@@ -152,6 +160,14 @@ impl GcWorker {
     /// Signal the worker to stop (non-blocking).
     pub fn shutdown(&self) {
         self.shutdown.store(true, Ordering::Relaxed);
+    }
+
+    /// A49: 获取 GC 触发总次数（GCounter CRDT 聚合值，可跨副本合并）
+    pub fn gc_trigger_count() -> u64 {
+        match GC_COUNTER.lock() {
+            Ok(counter) => counter.value(),
+            Err(_) => 0,
+        }
     }
 }
 

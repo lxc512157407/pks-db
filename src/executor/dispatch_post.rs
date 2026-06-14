@@ -40,7 +40,10 @@ fn record_lai_query(table: &str, filters: &HashMap<String, Value>, total: Option
         .map(|s| s.as_str())
         .unwrap_or("_pk");
     let selectivity = total
-        .map(|t| ((t as f32) / 1000.0).min(1.0))
+        .map(|t| {
+            // A68: total 是返回行数而非全表行数，用对数缩放替代固定除数 1000 避免高估
+            ((t.max(1) as f32).ln() / 10.0).min(1.0)
+        })
         .unwrap_or(0.5);
     router.record_query(table, field, query_type, selectivity);
 }
@@ -99,9 +102,10 @@ impl DsqpExecutor {
 
     /// 写操作后清除缓存 + 审计日志
     fn handle_write_side_effects(&self, req: &DsqpRequest, response: &DsqpResponse) {
+        // A67: Upsert 也需清除查询缓存
         if matches!(
             req.operation,
-            DsqpOperation::Insert | DsqpOperation::Update | DsqpOperation::Delete
+            DsqpOperation::Insert | DsqpOperation::Update | DsqpOperation::Delete | DsqpOperation::Upsert
         ) {
             cache::invalidate_table(&req.table);
         }
@@ -145,6 +149,8 @@ impl DsqpExecutor {
     fn handle_cache_and_idempotent(&self, req: &DsqpRequest, response: &mut DsqpResponse) {
         if let Some(ref key) = req.idempotency_key {
             if let Ok(mut cache) = super::IDEMPOTENCY_CACHE.write() {
+                // A66: 清理过期幂等缓存（超过 24 小时），防止无限增长
+                cache.retain(|_, (_, ts)| ts.elapsed().as_secs() < 86400);
                 cache.insert(key.clone(), (response.clone(), std::time::Instant::now()));
             }
         }

@@ -20,7 +20,7 @@ pub fn project_fields(rows: Vec<Row>, fields: &HashMap<String, Vec<String>>, tab
         let key = row.key;
         let mut new_field_names = Vec::new();
         let mut new_values: SmallVec<[CompactValue; 8]> = SmallVec::new();
-        for (fname, fval) in row.into_iter() {
+        for (fname, fval) in row.into_field_iter() {
             if field_list.iter().any(|f| f == &fname) {
                 new_field_names.push(fname);
                 new_values.push(fval);

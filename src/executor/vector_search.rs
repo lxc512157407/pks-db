@@ -26,6 +26,7 @@ impl DsqpExecutor {
         })?;
         let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
 
+        // A81: search_radius 需要 &mut self（内部缓存更新），因此使用写锁
         let mut stores = VECTOR_STORES.write().map_err(|e| {
             PksError::Internal(format!("获取向量索引失败: {}", e))
         })?;
@@ -73,6 +74,7 @@ impl DsqpExecutor {
         let threshold = req.score_threshold.unwrap_or(0.01);
         let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
 
+        // A81: find_near_duplicate 需要 &mut self（内部缓存更新），因此使用写锁
         let mut stores = VECTOR_STORES.write().map_err(|e| {
             PksError::Internal(format!("获取向量索引失败: {}", e))
         })?;

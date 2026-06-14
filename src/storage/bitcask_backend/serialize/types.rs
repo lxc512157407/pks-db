@@ -163,6 +163,8 @@ pub(crate) fn project_fields_from_self_describing(
     }
 
     let mut values = SmallVec::with_capacity(field_indices.len());
+    // 循环体内同时索引 is_target 和推进 pos，保留索引循环
+    #[allow(clippy::needless_range_loop)]
     for i in 0..num_fields {
         if pos + 2 > data.len() {
             return None;

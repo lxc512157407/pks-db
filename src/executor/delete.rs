@@ -13,7 +13,7 @@ use super::DsqpExecutor;
 use crate::cache;
 use crate::error::PksResult;
 use crate::protocol::{DsqpRequest, DsqpResponse};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 
 impl DsqpExecutor {
@@ -60,24 +60,22 @@ impl DsqpExecutor {
             })
             .collect();
 
-        // 5. 执行删除 + 清理索引
+        // 5. 执行删除 + 清理索引（A61: 收集所有被删 key）
         let count = rows.len();
         let table = &req.table;
-        let mut first_deleted_key: Option<i64> = None;
+        let mut deleted_keys: Vec<i64> = Vec::with_capacity(count);
         for row in rows {
-            if first_deleted_key.is_none() {
-                first_deleted_key = Some(row.key);
-            }
+            deleted_keys.push(row.key);
             self.storage.delete(table, row.key)?;
             Self::remove_vector_index(table, row.key);
             Self::remove_text_index(table, row.key);
         }
 
-        // 6. 构建响应（携带被删行的 id 以便 observer 事件推送）
-        let data = match first_deleted_key {
-            Some(key) => vec![HashMap::from([("id".into(), json!(key))])],
-            None => vec![],
-        };
+        // 6. 构建响应（携带所有被删行的 id 以便 observer 事件推送）
+        let data: Vec<HashMap<String, Value>> = deleted_keys
+            .iter()
+            .map(|k| HashMap::from([("id".into(), json!(k))]))
+            .collect();
         Ok(DsqpResponse {
             status: "success".into(),
             data,

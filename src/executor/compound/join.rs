@@ -1,4 +1,4 @@
-﻿//! 多表 JOIN 复合查询模块
+//! 多表 JOIN 复合查询模块
 //!
 //! 处理涉及多表 JOIN 的 $or/$and/$not/$nor 复合查询条件。
 //! 先执行 JOIN 获取联合结果，再在 JOIN 结果上应用复合过滤。
@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 
 impl DsqpExecutor {
     /// 带 JOIN 的复合查询：先执行 JOIN，再在 JOIN 结果上应用复合过滤
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn execute_compound_query_with_join(
         &self,
         req: &DsqpRequest,
@@ -78,6 +79,10 @@ impl DsqpExecutor {
 
         if let Some(or_val) = compound_or {
             if let Some(items) = or_val.as_array() {
+                // B9: 只执行一次 JOIN，而非每个 $or 条件组都重新 JOIN
+                let or_join_response = self.execute_select_joined(&join_req, join_tables)?;
+
+                // B23: 预计算已有行的指纹（一次性计算）
                 let existing_fps: HashSet<String> = response
                     .data
                     .iter()
@@ -88,21 +93,31 @@ impl DsqpExecutor {
                             .join("|")
                     })
                     .collect();
-                for item in items {
-                    let conditions = Self::parse_compound_conditions_from_value(item);
-                    if let Ok(or_response) = self.execute_select_joined(&join_req, join_tables) {
-                        for row in or_response.data {
-                            let fp: String = row
-                                .iter()
-                                .map(|(k, v)| format!("{}:{:?}", k, v))
-                                .collect::<Vec<_>>()
-                                .join("|");
-                            if !existing_fps.contains(&fp)
-                                && Self::data_row_matches_conditions(&row, &conditions)
-                            {
-                                response.data.push(row);
-                            }
-                        }
+
+                // 解析所有 $or 条件组
+                let or_conditions: Vec<_> = items
+                    .iter()
+                    .map(Self::parse_compound_conditions_from_value)
+                    .collect();
+
+                // 遍历 JOIN 结果一次，对每行检查是否匹配任一 $or 条件组
+                let mut seen_fps: HashSet<String> = HashSet::new();
+                for row in or_join_response.data {
+                    let fp: String = row
+                        .iter()
+                        .map(|(k, v)| format!("{}:{:?}", k, v))
+                        .collect::<Vec<_>>()
+                        .join("|");
+                    if existing_fps.contains(&fp) || seen_fps.contains(&fp) {
+                        continue;
+                    }
+                    // 匹配任一 $or 条件组即可
+                    if or_conditions
+                        .iter()
+                        .any(|cond| Self::data_row_matches_conditions(&row, cond))
+                    {
+                        seen_fps.insert(fp);
+                        response.data.push(row);
                     }
                 }
             }
@@ -129,7 +144,14 @@ impl DsqpExecutor {
                             }
                             std::cmp::Ordering::Equal
                         }
-                        _ => std::cmp::Ordering::Equal,
+                        // B16: 缺失字段排在最后（非 desc 时）
+                        (Some(_), None) => {
+                            if desc { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater }
+                        }
+                        (None, Some(_)) => {
+                            if desc { std::cmp::Ordering::Greater } else { std::cmp::Ordering::Less }
+                        }
+                        (None, None) => std::cmp::Ordering::Equal,
                     }
                 });
             }

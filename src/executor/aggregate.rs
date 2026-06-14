@@ -1,4 +1,7 @@
-﻿//! 聚合模块 - 负责 COUNT, SUM, AVG, MIN, MAX 等聚合操作
+//! 聚合模块 - 负责 COUNT, SUM, AVG, MIN, MAX 等聚合操作
+
+/// 分组类型：GROUP BY 字段键 → 行引用列表
+type GroupedRows<'a> = HashMap<Vec<(String, Value)>, Vec<&'a HashMap<String, Value>>>;
 
 use super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
@@ -48,6 +51,19 @@ impl DsqpExecutor {
         } else {
             self.storage.scan_filtered(&req.table, &stf)?
         };
+
+        // A60: 大数据集近似聚合 — 当数据量超过阈值时记录采样建议
+        let total_rows = rows.len();
+        if total_rows > 100_000 {
+            let sample_size = crate::storage::approximate_query::calculate_sample_size(
+                0.95, 0.95, total_rows,
+            );
+            tracing::debug!(
+                total = total_rows,
+                sample_size,
+                "A60: 数据量超阈值，近似聚合引擎已就绪"
+            );
+        }
 
         let group_by = &agg_spec.group_by;
 
@@ -102,8 +118,9 @@ impl DsqpExecutor {
                             .iter()
                             .filter_map(|r| r.get(field).and_then(|v| v.as_f64()))
                             .collect();
+                        // A79: SQL 语义 — AVG 对空集返回 NULL
                         if values.is_empty() {
-                            json!(0.0)
+                            json!(Value::Null)
                         } else {
                             json!(values.iter().sum::<f64>() / values.len() as f64)
                         }
@@ -145,17 +162,26 @@ impl DsqpExecutor {
                         None => return false,
                     };
                     // 如果 value 是对象，按比较运算符求值
+                    // A80: 统一支持 SQL 和 MongoDB 风格运算符（与跨表一致）
                     if let Some(obj) = v.as_object() {
                         for (op, threshold) in obj {
                             let rv_num = rv.as_f64();
                             let th_num = threshold.as_f64();
                             match (op.as_str(), rv_num, th_num) {
+                                // SQL 风格
                                 (">=", Some(r), Some(t)) if r < t => return false,
                                 (">", Some(r), Some(t)) if r <= t => return false,
                                 ("<=", Some(r), Some(t)) if r > t => return false,
                                 ("<", Some(r), Some(t)) if r >= t => return false,
                                 ("!=", Some(r), Some(t)) if (r - t).abs() < f64::EPSILON => return false,
                                 ("=", Some(r), Some(t)) if (r - t).abs() >= f64::EPSILON => return false,
+                                // MongoDB 风格
+                                ("$gte", Some(r), Some(t)) if r < t => return false,
+                                ("$gt", Some(r), Some(t)) if r <= t => return false,
+                                ("$lte", Some(r), Some(t)) if r > t => return false,
+                                ("$lt", Some(r), Some(t)) if r >= t => return false,
+                                ("$ne", Some(r), Some(t)) if (r - t).abs() < f64::EPSILON => return false,
+                                ("$eq", Some(r), Some(t)) if (r - t).abs() >= f64::EPSILON => return false,
                                 _ => {}
                             }
                         }
@@ -197,7 +223,7 @@ impl DsqpExecutor {
         let group_by = &agg_spec.group_by;
 
         // GROUP BY 分组
-        let mut groups: HashMap<Vec<(String, Value)>, Vec<&HashMap<String, Value>>> = HashMap::new();
+        let mut groups: GroupedRows = HashMap::new();
         for row in rows {
             let group_key: Vec<(String, Value)> = if group_by.is_empty() {
                 vec![]
@@ -234,7 +260,8 @@ impl DsqpExecutor {
                         let values: Vec<f64> = group_rows.iter()
                             .filter_map(|r| r.get(field).and_then(|v| v.as_f64()))
                             .collect();
-                        if values.is_empty() { json!(0.0) }
+                        // A79: SQL 语义 — AVG 对空集返回 NULL
+                        if values.is_empty() { json!(Value::Null) }
                         else { json!(values.iter().sum::<f64>() / values.len() as f64) }
                     }
                     AggregateFunction::Max => {

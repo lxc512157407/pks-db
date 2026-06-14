@@ -22,6 +22,22 @@ impl DsqpExecutor {
         // 1. 提取过滤条件
         let filters = Self::extract_table_filters(&req.filters, &req.table);
 
+        // A71: 全表保护 — 空 filters 时拒绝执行（防止误更新全表）
+        if filters.is_empty() && req.filters.is_empty() {
+            return Ok(DsqpResponse {
+                status: "error".into(),
+                data: vec![],
+                total: Some(0),
+                operation: "update".into(),
+                table: req.table.clone(),
+                error: Some(
+                    "Update with empty filters is not allowed (full-table protection)".into(),
+                ),
+                error_code: None,
+                ..Default::default()
+            });
+        }
+
         // 2. 查找匹配的记录
         let rows = if filters.is_empty() {
             self.storage.scan(&req.table)?
@@ -54,6 +70,8 @@ impl DsqpExecutor {
             }
 
             // 5. 同步索引：清理旧索引，重建新索引（含 auto-embed）
+            // A73: 索引重建安全性 — Rust 顺序执行保证 remove 和 rebuild 之间无并发 gap。
+            // 当前单线程模型下无竞态风险；若未来引入并发索引重建，需加 RwLock 保护。
             Self::remove_vector_index(&req.table, row.key);
             Self::remove_text_index(&req.table, row.key);
             let mut row_data = data_map.clone();

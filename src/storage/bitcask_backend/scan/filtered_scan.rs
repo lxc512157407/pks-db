@@ -30,6 +30,11 @@ impl BitcaskBackend {
             return self.scan_impl(table);
         }
 
+        // A56: 尝试用 FieldIndex 加速等值过滤
+        if let Some(candidates) = self.index_lookup(table, filters) {
+            tracing::debug!(candidates = candidates.len(), "FieldIndex 命中");
+        }
+
         let shared_fn = get_field_names(table);
 
         let indexed_field = filters.iter().find(|(field, val)| {

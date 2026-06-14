@@ -223,8 +223,8 @@ impl DsqpExecutor {
     /// 采用 snapshot+insert 方式桥接两层：
     /// 1. 读锁获取源 VectorStore 的向量快照
     /// 2. 写锁获取目标 VectorStore，逐条 insert（等价于 HnswIndex::merge 的逐个 insert 路径）
-    /// 不直接调用 HnswIndex::merge 是因为 VECTOR_STORES 是单个 RwLock，
-    /// 无法同时持有源（&HnswIndex）和目标（&mut HnswIndex）。
+    ///    不直接调用 HnswIndex::merge 是因为 VECTOR_STORES 是单个 RwLock，
+    ///    无法同时持有源（&HnswIndex）和目标（&mut HnswIndex）。
     pub fn execute_vector_merge(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let data = req.data_map();
         let source_table = data.get("source_table").and_then(|v| v.as_str()).unwrap_or("");

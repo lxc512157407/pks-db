@@ -34,6 +34,9 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::Path;
 
+/// 表数据段：表名、向量数、向量列表、元数据列表
+type TableSection = (String, usize, Vec<(u64, Vec<f32>)>, Vec<Option<Vec<u8>>>);
+
 impl DsqpExecutor {
     /// 执行备份操作（二进制格式）
     pub fn execute_backup(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
@@ -69,6 +72,18 @@ impl DsqpExecutor {
         }
         w.flush().map_err(|e| PksError::Internal(format!("刷盘失败: {}", e)))?;
 
+        // A64: 备份 entity 定义到 sidecar JSON 文件
+        let entity_names = crate::entity::list_entities();
+        let entity_defs: Vec<crate::entity::EntityDef> = entity_names
+            .iter()
+            .filter_map(|name| crate::entity::get_entity(name).map(|e| e.clone()))
+            .collect();
+        let entity_path = format!("{}.entities.json", path_str);
+        if let Ok(json) = serde_json::to_string(&entity_defs) {
+            let _ = std::fs::write(&entity_path, json);
+        }
+        tracing::info!(count = entity_defs.len(), "Entity 定义已加入备份 (A64)");
+
         Ok(DsqpResponse::ok(
             "backup",
             &req.table,
@@ -76,6 +91,7 @@ impl DsqpExecutor {
                 ("tables".into(), json!(stores.len())),
                 ("vectors".into(), json!(total_vectors)),
                 ("path".into(), json!(path_str)),
+                ("entities".into(), json!(entity_defs.len())),
             ])],
             Some(stores.len() as u64),
         ))
@@ -123,6 +139,18 @@ impl DsqpExecutor {
             PksError::Internal(format!("打开备份文件失败: {}", e))
         })?;
         let mut r = std::io::BufReader::new(file);
+
+        // A64: 恢复 entity 定义（从 sidecar JSON 文件）
+        let entity_path = format!("{}.entities.json", path_str);
+        if let Ok(json) = std::fs::read_to_string(&entity_path) {
+            if let Ok(defs) = serde_json::from_str::<Vec<crate::entity::EntityDef>>(&json) {
+                let restored_count = defs.len();
+                for def in defs {
+                    crate::entity::register_entity(def);
+                }
+                tracing::info!(count = restored_count, "Entity 定义已恢复 (A64)");
+            }
+        }
 
         // 读取头部
         let mut magic = [0u8; 4];
@@ -177,7 +205,7 @@ impl DsqpExecutor {
     /// 读取单个表的二进制数据
     fn read_table_section<R: Read>(
         r: &mut R,
-    ) -> PksResult<(String, usize, Vec<(u64, Vec<f32>)>, Vec<Option<Vec<u8>>>)> {
+    ) -> PksResult<TableSection> {
         let mut buf4 = [0u8; 4];
         r.read_exact(&mut buf4).map_err(Self::io_err)?;
         let name_len = u32::from_le_bytes(buf4) as usize;

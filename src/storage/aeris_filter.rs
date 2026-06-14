@@ -160,6 +160,8 @@ impl AerisFilter {
                 .min(seg.block_end + 1)
                 .min(self.num_blocks);
 
+            // 访问多个数组（seen/block_maxs/block_mins），保留索引循环更清晰
+            #[allow(clippy::needless_range_loop)]
             for idx in scan_start..scan_end {
                 if !seen[idx] && self.block_maxs[idx] >= low && self.block_mins[idx] <= high {
                     seen[idx] = true;

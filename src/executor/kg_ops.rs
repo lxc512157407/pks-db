@@ -1,4 +1,4 @@
-﻿//! 知识图谱模块 - 三元组存储和基本查询
+//! 知识图谱模块 - 三元组存储和基本查询
 //!
 //! 职责：
 //! 1. 添加三元组（Subject-Predicate-Object）
@@ -44,6 +44,7 @@ impl DsqpExecutor {
 
         // 3. 批量添加（如果包含 entries）
         let mut added = 0;
+        let has_entries = req.data.get("entries").and_then(|v| v.as_array()).is_some();
         if let Some(entries) = req.data.get("entries").and_then(|v| v.as_array()) {
             for entry in entries {
                 if let Some(map) = entry.as_object() {
@@ -57,8 +58,8 @@ impl DsqpExecutor {
             }
         }
 
-        // 4. 添加单个三元组
-        if graph.add_triple(Triple::new(subject, predicate, object)) {
+        // 4. 添加单个三元组（仅当未提供 entries 时）
+        if !has_entries && graph.add_triple(Triple::new(subject, predicate, object)) {
             added += 1;
         }
 
@@ -90,14 +91,14 @@ impl DsqpExecutor {
             object: req.object.clone(),
         };
 
-        // 2. 查询知识图谱（query 需要更新统计，使用写锁）
-        let mut graphs = KG_GRAPHS
-            .write()
+        // 2. 查询知识图谱（只读操作，使用读锁避免串行化并发查询）
+        let graphs = KG_GRAPHS
+            .read()
             .map_err(|e| PksError::Internal(format!("获取知识图谱失败: {}", e)))?;
 
-        if let Some(graph) = graphs.get_mut(&req.table) {
-            // 3. 执行查询
-            let triples = graph.query(&pattern);
+        if let Some(graph) = graphs.get(&req.table) {
+            // 3. 执行查询（query_immutable 不更新统计，无需写锁）
+            let triples = graph.query_immutable(&pattern);
             let count = triples.len();
 
             let data: Vec<HashMap<String, Value>> = triples

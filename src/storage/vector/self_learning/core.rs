@@ -55,6 +55,7 @@ impl SelfLearningEngine {
     /// 查询执行后的统一反馈入口
     ///
     /// 一次性将执行结果反馈给所有 6 个学习模块
+    #[allow(clippy::too_many_arguments)]
     pub fn feedback_query(
         &mut self,
         dim: usize,
@@ -149,7 +150,8 @@ impl SelfLearningEngine {
         );
 
         // 6. ESTune: 记录查询性能段（用于贝叶斯早停判断）
-        let config_id = ((dim as u64) << 32) | (k as u64);
+        // A10: config_id 编码加入 has_filter，避免有/无过滤的配置被误判为相同
+        let config_id = ((dim as u64) << 32) | ((k as u64) << 1) | (if has_filter { 1 } else { 0 });
         let decision = self.estune.record_segment(config_id, accuracy * 1000.0);
         // 读取 Stop 变体的字段用于日志（消除 dead_code）
         if let EarlyStopDecision::Stop(early_stop_score) = decision {

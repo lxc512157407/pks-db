@@ -1,4 +1,4 @@
-﻿//! 复合查询辅助函数
+//! 复合查询辅助函数
 //!
 //! 从 compound.rs 中提取的条件解析与匹配辅助方法。
 
@@ -84,14 +84,15 @@ pub fn value_matches_filter_op(val: &Value, op: &FilterOp) -> bool {
         FilterOp::Nin(values) => !values.contains(val),
         FilterOp::Like(pattern) => {
             let s = val.as_str().unwrap_or("");
-            let regex_pattern = pattern.replace('%', ".*").replace('_', ".");
-            regex::Regex::new(&format!("^{}$", regex_pattern))
+            // A82: 先转义正则元字符，再转换 SQL 通配符（%, _）
+            let regex_pattern = like_to_regex(pattern);
+            regex::Regex::new(&regex_pattern)
                 .map_or(false, |re| re.is_match(s))
         }
         FilterOp::NotLike(pattern) => {
             let s = val.as_str().unwrap_or("");
-            let regex_pattern = pattern.replace('%', ".*").replace('_', ".");
-            regex::Regex::new(&format!("^{}$", regex_pattern))
+            let regex_pattern = like_to_regex(pattern);
+            regex::Regex::new(&regex_pattern)
                 .map_or(true, |re| !re.is_match(s))
         }
         FilterOp::IsNull(is_null) => {
@@ -103,6 +104,25 @@ pub fn value_matches_filter_op(val: &Value, op: &FilterOp) -> bool {
         FilterOp::Regex(pattern) => regex::Regex::new(pattern)
             .map_or(false, |re| val.as_str().map_or(false, |s| re.is_match(s))),
         FilterOp::Between(lo, hi) => val.as_f64().map_or(false, |v| v >= *lo && v <= *hi),
-        _ => true,
+        _ => false,  // A83: 未识别的 FilterOp 默认不匹配（安全默认值）
     }
+}
+
+/// A82: 将 SQL LIKE 模式转换为安全的正则表达式
+///
+/// 先转义所有正则元字符，再将 SQL 通配符（% → .*, _ → .）转换。
+/// 这样包含 `.`、`*`、`+` 等字符的用户数据不会被误解析为正则元字符。
+fn like_to_regex(pattern: &str) -> String {
+    let escaped: String = pattern
+        .chars()
+        .map(|c| match c {
+            '.' | '*' | '+' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '^' | '$' | '\\' | '|' => {
+                format!("\\{}", c)
+            }
+            '%' => ".*".to_string(),
+            '_' => ".".to_string(),
+            _ => c.to_string(),
+        })
+        .collect();
+    format!("^{}$", escaped)
 }

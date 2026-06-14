@@ -11,6 +11,28 @@
 ///
 /// 密文格式：[nonce:12][ciphertext:N][tag:16]
 /// 总开销：12 + 16 = 28 字节（对大 value 可忽略）
+///
+/// ---
+/// A51: 与 `crate::crypto::sm4::Sm4Cipher` 的关系说明
+///
+/// 存在两个 Sm4Cipher 实现，当前**故意保留双实现**，不可直接合并：
+///
+/// | 维度       | storage::sm4_encrypt::Sm4Cipher      | crypto::sm4::Sm4Cipher            |
+/// |-----------|--------------------------------------|-----------------------------------|
+/// | 后端       | 外部 crate `sm4_gcm`（硬件加速可用）   | 纯 Rust 自研（零外部依赖）          |
+/// | 内部字段   | `Sm4Key`（原始密钥）                  | `rk: [u32; 32]`（32 轮轮密钥）     |
+/// | 模式       | 仅 GCM（带认证标签，防篡改）           | ECB/CBC/CTR（块级原语）            |
+/// | API        | `encrypt/decrypt`（高层，自动 nonce） | `encrypt_block/decrypt_block`（低层）|
+/// | 用途       | 存储层透明加密（value 落盘加密）        | 密码学原语层（供 SM9/其他协议组合） |
+///
+/// 统一计划（未来）：
+/// 1. 在 `crypto::sm4` 上实现 GCM 模式（已有 CTR + GHASH 基础）
+/// 2. 将本文件改为 `pub use crate::crypto::sm4::Sm4Cipher;` 的 re-export
+/// 3. 迁移 `from_env` / `encrypt` / `decrypt` 为 `crypto::sm4::Sm4Cipher` 的方法
+/// 4. 移除对 `sm4_gcm` 外部 crate 的依赖
+///
+/// 当前不合并的原因：两者 API 签名与字段完全不同，强制 re-export 会破坏
+/// 存储层 `encrypt/decrypt` 接口与 `sm4_gcm` 的 GCM 认证语义。
 use sm4_gcm::Sm4Key;
 
 /// SM4 密钥大小（128-bit）

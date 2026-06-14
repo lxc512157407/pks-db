@@ -42,8 +42,8 @@ impl PdxBlock {
         block.ids = vectors.iter().map(|(id, _)| *id).collect();
 
         for (v_idx, (_, vec)) in vectors.iter().enumerate() {
-            for d_idx in 0..d {
-                block.data[d_idx * n + v_idx] = vec[d_idx];
+            for (d_idx, &val) in vec.iter().enumerate() {
+                block.data[d_idx * n + v_idx] = val;
             }
         }
         block

@@ -1,4 +1,4 @@
-﻿//! Pipeline 并行执行模块
+//! Pipeline 并行执行模块
 //!
 //! 职责：
 //! 1. 使用 std::thread::scope 真正并行执行所有步骤
@@ -26,6 +26,26 @@ impl DsqpExecutor {
             .as_ref()
             .map(|m| m.values().cloned().collect::<Vec<_>>())
             .unwrap_or_default();
+
+        // B21: Pipeline 步数上限（与串行模式对齐）
+        const MAX_PIPELINE_STEPS: usize = 100;
+        if parallel_steps.len() > MAX_PIPELINE_STEPS {
+            return Ok(DsqpResponse {
+                status: "error".into(),
+                data: vec![],
+                total: None,
+                operation: "pipeline".into(),
+                table: req.table.clone(),
+                error: Some(format!(
+                    "Pipeline 并行步数 {} 超过上限 {}",
+                    parallel_steps.len(),
+                    MAX_PIPELINE_STEPS
+                )),
+                error_code: Some(DsqpErrorCode::BatchLimitExceeded),
+                retryable: Some(false),
+                ..Default::default()
+            });
+        }
 
         let policy = req
             .error_policy
@@ -67,6 +87,8 @@ impl DsqpExecutor {
 
                         let max_attempts =
                             step.retry.as_ref().map(|r| r.max_attempts).unwrap_or(1);
+                        // B11: 防御 max_attempts=0 导致的 panic，至少执行 1 次
+                        let max_attempts = max_attempts.max(1);
                         for attempt in 0..max_attempts {
                             match self.execute(&step_req) {
                                 Ok(resp) => {

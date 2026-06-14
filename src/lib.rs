@@ -46,6 +46,10 @@ thread_local! {
 ///
 /// `path_ptr` 为 `""` / `NULL` → 内存模式
 /// `path_ptr` 非空 → 磁盘持久化模式，路径指向目录
+///
+/// # Safety
+/// `path_ptr` 必须为 `NULL` 或指向长度为 `path_len` 的有效 UTF-8 字节序列；
+/// 当 `path_ptr` 非 `NULL` 时，该内存在函数返回前必须保持有效。
 #[no_mangle]
 pub unsafe extern "C" fn dsqp_init(path_ptr: *const u8, path_len: usize) -> i32 {
     let result = if path_ptr.is_null() || path_len == 0 {

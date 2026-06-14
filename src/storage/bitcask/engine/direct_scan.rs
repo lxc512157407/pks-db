@@ -21,48 +21,72 @@ impl super::PksEngine {
         let expected_ns = ns.id;
         let header_size: usize = 1 + 2 + 2;
 
-        let first_region = super::super::region::RegionManager::region_id_of(sorted_offsets[0]);
-        let journal =
-            self.regions
-                .get_journal(first_region)
-                .ok_or_else(|| EngineError::Corrupted {
-                    offset: first_region as u64,
-                    reason: format!("region {} not found", first_region),
-                })?;
-        let max_needed = sorted_offsets
-            .last()
-            .map(|&rp| {
-                let (_, off) = super::super::region::unpack_record_ptr(rp);
-                off + 4096
-            })
-            .unwrap_or(0);
-        journal.ensure_mmap(max_needed).ok();
-        let mmap_state = journal.load_mmap();
-        let mmap_ptr = mmap_state.mmap.as_ptr();
-        let mmap_len = mmap_state.mmap.len();
+        // A89: 按记录指针的 region 分组，分别加载 mmap
+        // 原代码只加载第一个 region 的 mmap，导致跨 region 记录被静默跳过（start >= mmap_len）
+        // 预计算每个 region 的最大偏移需求，确保 mmap 覆盖完整
+        let mut region_max: std::collections::HashMap<u16, u64> = std::collections::HashMap::new();
+        for &rp in &sorted_offsets {
+            let (rid, off) = super::super::region::unpack_record_ptr(rp);
+            let needed = off + 4096;
+            region_max
+                .entry(rid)
+                .and_modify(|m| *m = (*m).max(needed))
+                .or_insert(needed);
+        }
+
+        let mut current_region: u16 = u16::MAX;
+        let mut mmap_arc: Option<std::sync::Arc<crate::storage::bitcask::journal::MmapState>> =
+            None;
+        let mut mmap_len: usize = 0;
 
         for i in 0..sorted_offsets.len() {
+            let record_ptr = sorted_offsets[i];
+            let (region_id, offset) = super::super::region::unpack_record_ptr(record_ptr);
+
+            // 如果换了 region，重新加载对应 region 的 mmap
+            if region_id != current_region {
+                current_region = region_id;
+                let journal = self.regions.get_journal(region_id).ok_or_else(|| {
+                    EngineError::Corrupted {
+                        offset: region_id as u64,
+                        reason: format!("region {} not found", region_id),
+                    }
+                })?;
+                let max_needed = region_max.get(&region_id).copied().unwrap_or(offset + 4096);
+                journal.ensure_mmap(max_needed).ok();
+                mmap_arc = Some(journal.load_mmap());
+                mmap_len = mmap_arc.as_ref().map(|m| m.mmap.len()).unwrap_or(0);
+            }
+
             #[cfg(target_arch = "x86_64")]
             if i + 1 < sorted_offsets.len() {
-                let (_, next_off) = super::super::region::unpack_record_ptr(sorted_offsets[i + 1]);
-                let next_start = next_off as usize;
-                if next_start < mmap_len {
-                    unsafe {
-                        std::arch::x86_64::_mm_prefetch(
-                            mmap_ptr.add(next_start) as *const i8,
-                            std::arch::x86_64::_MM_HINT_T0,
-                        );
+                let (next_region, next_off) =
+                    super::super::region::unpack_record_ptr(sorted_offsets[i + 1]);
+                // 仅当下一条记录在同一 region 时才预取
+                if next_region == current_region {
+                    let next_start = next_off as usize;
+                    if next_start < mmap_len {
+                        if let Some(ref ms) = mmap_arc {
+                            unsafe {
+                                std::arch::x86_64::_mm_prefetch(
+                                    ms.mmap.as_ptr().add(next_start) as *const i8,
+                                    std::arch::x86_64::_MM_HINT_T0,
+                                );
+                            }
+                        }
                     }
                 }
             }
 
-            let record_ptr = sorted_offsets[i];
-            let (_region_id, offset) = super::super::region::unpack_record_ptr(record_ptr);
             let start = offset as usize;
             if start >= mmap_len {
                 continue;
             }
             let end = (start + header_size + 256 + 4 + 4096).min(mmap_len);
+            let mmap_state = match mmap_arc.as_ref() {
+                Some(ms) => ms,
+                None => continue,
+            };
             let slice = &mmap_state.mmap[start..end];
 
             if slice.len() < header_size {

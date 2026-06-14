@@ -84,7 +84,7 @@ impl HnswIndex {
         let rerank_k = (k * 2).min(result.len());
         let rerank_candidates: Vec<(NodeId, f32)> = result.iter()
             .take(rerank_k)
-            .filter_map(|dn| Some((dn.node_id, dn.dist)))
+            .map(|dn| (dn.node_id, dn.dist))
             .collect();
 
         // 用原始向量精确 rerank

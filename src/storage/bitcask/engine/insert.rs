@@ -54,7 +54,21 @@ impl super::PksEngine {
 
         let mut encoded_payloads: Vec<Vec<u8>> = Vec::with_capacity(pairs.len());
         for (key, value) in pairs {
-            encoded_payloads.push(format::encode_insert_payload(ns_id, key, value, 0, false));
+            // A88: 批量插入也检查 VLog 分离，与单条 insert 保持一致
+            let payload = if self.vlog.should_separate(value.len()) {
+                let vref = self.vlog.append(value)?;
+                format::encode_vlog_insert_payload(
+                    ns_id,
+                    key,
+                    vref.segment_id,
+                    vref.offset,
+                    vref.value_len,
+                    0,
+                )
+            } else {
+                format::encode_insert_payload(ns_id, key, value, 0, false)
+            };
+            encoded_payloads.push(payload);
         }
 
         let payload_refs: Vec<&[u8]> = encoded_payloads.iter().map(|p| p.as_slice()).collect();
@@ -105,6 +119,16 @@ impl super::PksEngine {
         for (pair_idx, offset) in &fidx_inserts {
             let _ = self.fidx_sender.send((ns_id, FidxMsg::Insert(pairs[*pair_idx].1.clone(), *offset)));
         }
+
+        // A92: 一致性说明 — 单条 insert 同步更新 field_indexes，而 insert_many
+        // 通过异步 channel 更新 fidx。批量插入后立即查询可能无法命中二级索引，
+        // 需等待 fidx worker 处理完成（sync_channel 容量为 8192，通常 <1ms）。
+        // 如需强一致，可在批量插入后主动 sleep 或添加 sync 屏障。
+        tracing::debug!(
+            ns_id,
+            count = fidx_inserts.len() + fidx_replaces.len(),
+            "insert_many: fidx 通过异步 channel 更新，查询可能存在短暂延迟"
+        );
 
         Ok(batch.offsets.clone())
     }

@@ -12,7 +12,7 @@ impl BitcaskBackend {
             .get(table, &key_bytes)
             .map_err(|e| PksError::StorageError(e.to_string()))?
         {
-            self.save_to_snapshot(table, key, &old_bytes)?;
+            self.save_to_snapshot(table, key, &old_bytes, None)?;
         }
 
         self.engine

@@ -7,6 +7,10 @@ use super::types::GpuContext;
 #[cfg(feature = "gpu")]
 use ash::vk;
 
+/// SM2/SM9 标量乘法结果：(result_x, result_y, infinity_flag)
+#[cfg(feature = "gpu")]
+type EcMulResult = (Vec<u32>, Vec<u32>, Vec<u32>);
+
 /// EC 标量乘法的 buffer 集合
 #[cfg(feature = "gpu")]
 struct EcBuffers {
@@ -41,6 +45,7 @@ impl GpuContext {
     }
 
     /// 上传 EC 输入数据并分配描述符集
+    #[allow(clippy::too_many_arguments)]
     fn setup_ec_descriptors(
         &self,
         bufs: &EcBuffers,
@@ -104,7 +109,7 @@ impl GpuContext {
         scalars: &[u32],
         base_x: &[u32],
         base_y: &[u32],
-    ) -> Result<(Vec<u32>, Vec<u32>, Vec<u32>), String> {
+    ) -> Result<EcMulResult, String> {
         let count = scalars.len() / 8;
         if count == 0 || base_x.len() != 8 || base_y.len() != 8 {
             return Ok((vec![], vec![], vec![]));
@@ -139,7 +144,7 @@ impl GpuContext {
         scalars: &[u32],
         base_x: &[u32],
         base_y: &[u32],
-    ) -> Result<(Vec<u32>, Vec<u32>, Vec<u32>), String> {
+    ) -> Result<EcMulResult, String> {
         let count = scalars.len() / 8;
         if count == 0 || base_x.len() != 8 || base_y.len() != 8 {
             return Ok((vec![], vec![], vec![]));

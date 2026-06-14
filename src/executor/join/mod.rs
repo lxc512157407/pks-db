@@ -1,4 +1,4 @@
-﻿//! JOIN 模块 - 负责处理跨表关联查询（Hash Join / Left Hash Join）
+//! JOIN 模块 - 负责处理跨表关联查询（Hash Join / Left Hash Join）
 
 mod helpers;
 use helpers::*;
@@ -114,6 +114,7 @@ impl DsqpExecutor {
     ///
     /// - > 1000 行主表：FFX 向量化 JOIN（预分配 + 批量列提取）
     /// - <= 1000 行：行式 Hash JOIN（小数据集开销更低）
+    #[allow(clippy::too_many_arguments)]
     pub fn execute_smart_join(
         &self,
         main_rows: &[HashMap<String, Value>],
@@ -141,6 +142,7 @@ impl DsqpExecutor {
     ///
     /// 当前在 HashMap<String, Value> 层实现；
     /// 未来对接 PAX 列存时可进一步用 SIMD 批量比较
+    #[allow(clippy::too_many_arguments)]
     pub fn execute_vectorized_join(
         &self,
         main_rows: &[HashMap<String, Value>],

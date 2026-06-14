@@ -1,4 +1,4 @@
-﻿//! CRDT — 无冲突复制数据类型
+//! CRDT — 无冲突复制数据类型
 //!
 //! 基于 ICLP'26 "A Datalog Framework for CRDTs" (arXiv:2605.31569)
 //!
@@ -239,6 +239,7 @@ impl OrSet {
 /// CRDT 数据合并
 ///
 /// 根据 data 中的 CRDT 元数据自动选择合并策略
+#[allow(clippy::only_used_in_recursion)]
 pub fn merge_data(local: &mut Value, remote: &Value, replica_id: &str) -> Value {
     match (local, remote) {
         (Value::Object(local_map), Value::Object(remote_map)) => {
