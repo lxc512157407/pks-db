@@ -1,4 +1,4 @@
-﻿//! CrackIVF 核心数据结构与配置
+//! CrackIVF 核心数据结构与配置
 //!
 //! 定义 CrackIvfConfig（配置）、CrackPartition（自适应分区）
 //! 和 CrackIvfIndex（索引主体）的数据结构，以及基本操作
@@ -154,8 +154,8 @@ impl CrackIvfIndex {
             }
         }
         let n = members.len() as f32;
-        for j in 0..dim {
-            sum[j] /= n;
+        for s in &mut sum {
+            *s /= n;
         }
         self.partitions[pid].centroid = sum;
     }

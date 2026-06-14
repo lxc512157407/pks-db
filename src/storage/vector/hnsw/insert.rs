@@ -150,7 +150,7 @@ impl HnswIndex {
             let neighbor_refs: Vec<Vec<u32>> = node
                 .neighbors
                 .iter()
-                .map(|layer| layer.iter().copied().collect())
+                .map(|layer| layer.to_vec())
                 .collect();
             let compressed =
                 super::super::id_compression::CompressedNeighborList::compress_neighbors(

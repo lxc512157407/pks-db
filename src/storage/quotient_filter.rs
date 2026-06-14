@@ -58,13 +58,12 @@ impl QuotientFilter {
 
     /// 使用默认参数创建（1024 槽位，8 bit 余数）
     pub fn with_capacity(expected_items: usize) -> Self {
-        let quotient_bits = if expected_items == 0 {
+        let quotient_bits = (if expected_items == 0 {
             8
         } else {
             (expected_items as f64).log2().ceil() as u32 + 1
-        }
-        .max(4)
-        .min(24);
+        })
+        .clamp(4, 24);
         let remainder_bits = 8;
         Self::new(quotient_bits, remainder_bits)
     }

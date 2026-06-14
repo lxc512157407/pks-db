@@ -1,4 +1,4 @@
-﻿//! PAX 持久化：PaxBlock 读取与反序列化
+//! PAX 持久化：PaxBlock 读取与反序列化
 
 use super::pax_io_column::read_column_block;
 use crate::storage::pax_backend::pax_blocks::PaxBlock;
@@ -25,9 +25,9 @@ pub fn read_pax_block(r: &mut File, num_columns: usize) -> io::Result<PaxBlock> 
 
     let mut deleted = vec![false; row_count];
     let mut buf1 = [0u8; 1];
-    for i in 0..row_count {
+    for d in &mut deleted {
         r.read_exact(&mut buf1)?;
-        deleted[i] = buf1[0] != 0;
+        *d = buf1[0] != 0;
     }
 
     let mut columns = Vec::with_capacity(num_columns);

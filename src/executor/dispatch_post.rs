@@ -10,6 +10,8 @@ use crate::protocol::{
     ChangeEvent, ChangeEventType, DsqpOperation, DsqpRequest, DsqpResponse,
 };
 use crate::storage::approx_query_cache;
+use crate::storage::ChangeBus;
+use crate::storage::ChangeOp;
 use crate::storage::learned_index::{AdaptiveRouter, QueryType};
 use crate::storage::observer::{self as obs, dispatch_event};
 use serde_json::Value;
@@ -20,6 +22,10 @@ use std::time::Duration;
 /// LAI 自适应路由器全局实例（进程级单例）
 static ADAPTIVE_ROUTER: once_cell::sync::Lazy<std::sync::RwLock<AdaptiveRouter>> =
     once_cell::sync::Lazy::new(|| std::sync::RwLock::new(AdaptiveRouter::new()));
+
+/// A43: 全局变更广播总线（pub/sub 模式，与 observer callback 并行）
+static CHANGE_BUS: once_cell::sync::Lazy<std::sync::Arc<ChangeBus>> =
+    once_cell::sync::Lazy::new(ChangeBus::new);
 
 /// 记录查询模式到 LAI AdaptiveRouter
 fn record_lai_query(table: &str, filters: &HashMap<String, Value>, total: Option<u64>) {
@@ -164,13 +170,22 @@ impl DsqpExecutor {
                 _ => return,
             };
             let event = ChangeEvent {
-                event_type,
+                event_type: event_type.clone(),
                 table: req.table.clone(),
                 id,
                 data: req.data_map(),
                 timestamp: obs::current_timestamp(),
             };
             dispatch_event(event);
+
+            // A43: 同时广播到 ChangeBus 供 pub/sub 订阅者使用
+            let change_op = match event_type {
+                ChangeEventType::Insert => ChangeOp::Insert,
+                ChangeEventType::Update => ChangeOp::Update,
+                ChangeEventType::Delete => ChangeOp::Delete,
+            };
+            let key = id.to_string();
+            CHANGE_BUS.notify(&req.table, key.as_bytes(), change_op);
         }
     }
 }

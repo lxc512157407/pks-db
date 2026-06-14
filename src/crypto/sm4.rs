@@ -116,8 +116,8 @@ impl Sm4Cipher {
     /// 解密单个 128-bit 块（轮密钥逆序）
     pub fn decrypt_block(&self, block: &[u8; 16]) -> [u8; 16] {
         let mut rk_rev = [0u32; 32];
-        for i in 0..32 {
-            rk_rev[i] = self.rk[31 - i];
+        for (i, r) in rk_rev.iter_mut().enumerate() {
+            *r = self.rk[31 - i];
         }
         self.crypt(block, &rk_rev)
     }

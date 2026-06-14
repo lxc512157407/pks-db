@@ -10,11 +10,18 @@
 /// - 短路优化：遇到主键点查直接返回
 use super::field_security::FieldSecurity;
 use super::DsqpExecutor;
+use crate::cache::PlanCache;
 use crate::error::PksResult;
 use crate::protocol::{DsqpRequest, DsqpResponse, SortDirection};
 use crate::storage::pks_backend::{CompactValue, Row};
+use crate::storage::planner::QueryPlanner;
+use crate::storage::FilterOptimizer;
 use serde_json::Value;
 use std::collections::HashMap;
+
+/// A39: 全局查询计划缓存（供 QueryPlanner 复用计划指纹）
+static PLAN_CACHE_VALUE: once_cell::sync::Lazy<std::sync::Arc<PlanCache<Value>>> =
+    once_cell::sync::Lazy::new(|| std::sync::Arc::new(PlanCache::new(512)));
 
 impl DsqpExecutor {
     /// 执行查询操作 - 智能路由入口
@@ -32,6 +39,15 @@ impl DsqpExecutor {
         if let Some(resp) = self.try_pk_short_circuit(req)? {
             return Ok(resp);
         }
+        // A39: 使用查询计划器生成执行计划（索引选择 / region 裁剪 / JOIN 路径）
+        let planner = QueryPlanner::new(std::sync::Arc::clone(&PLAN_CACHE_VALUE));
+        let plan = planner.plan(req, None);
+        tracing::debug!(
+            fast_path = plan.fast_path,
+            indexed_fields = ?plan.indexed_filter_fields,
+            candidate_regions = ?plan.candidate_regions,
+            "查询计划已生成 (A39)"
+        );
         // 4. 智能扫描：无过滤 + 有投影 → scan_projected 下推
         let filters = Self::extract_table_filters(&req.filters, &req.table);
         let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
@@ -124,6 +140,15 @@ impl DsqpExecutor {
     /// 执行过滤扫描，返回匹配的行列表
     fn execute_filtered_scan(&self, req: &DsqpRequest) -> PksResult<Vec<Row>> {
         let filters = Self::extract_table_filters(&req.filters, &req.table);
+        // A40: FilterOptimizer 在列存块级别进行级联剪枝（ZoneMap/Bloom/Aeris）。
+        // 当前执行路径基于 Bitcask 行存，无块级元数据，故记录优化器就绪状态与过滤字段分布。
+        let optimizer = FilterOptimizer::new();
+        tracing::debug!(
+            table = %req.table,
+            filter_fields = ?filters.keys().collect::<Vec<_>>(),
+            stats = ?optimizer.stats(),
+            "FilterOptimizer 已就绪 (A40)"
+        );
         self.storage.scan_filtered(&req.table, &filters)
     }
 

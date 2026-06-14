@@ -231,7 +231,7 @@ impl HourglassSketch {
                 total_weight: deg.total_weight,
             })
             .collect();
-        nodes.sort_by(|a, b| b.total_weight.cmp(&a.total_weight));
+        nodes.sort_by_key(|a| std::cmp::Reverse(a.total_weight));
         nodes.truncate(k);
         nodes
     }

@@ -1,4 +1,4 @@
-﻿//! CAMAL 自动调优模块
+//! CAMAL 自动调优模块
 //!
 //! 职责：
 //! 1. CamalTune：自动调优 LSM-Tree 参数
@@ -75,6 +75,19 @@ impl DsqpExecutor {
         let result = tuner.auto_tune(rounds);
         let best = tuner.best_params();
         let summary = tuner.summary();
+
+        // Bitcask 引擎暂无运行时参数更新 API，将调优建议记录到日志供运维参考
+        tracing::info!(
+            table = %req.table,
+            size_ratio = best.size_ratio,
+            compaction_style = ?best.compaction_style,
+            memtable_size_mb = best.memtable_size / (1024 * 1024),
+            block_size_kb = best.block_size / 1024,
+            bloom_bits = best.bloom_bits_per_key,
+            improvement_pct = format!("{:.1}", result.improvement_pct),
+            configs_explored = summary.configs_explored,
+            "CAMAL 调优建议（需手动应用到存储引擎）"
+        );
 
         Ok(DsqpResponse {
             status: "success".into(),

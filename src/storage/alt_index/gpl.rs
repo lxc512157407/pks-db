@@ -1,4 +1,4 @@
-﻿//! 分段线性模型 (GPL — Greedy Piecewise Linear)
+//! 分段线性模型 (GPL — Greedy Piecewise Linear)
 //!
 //! 基于 ICDE'25 "ALT-Index: A Hybrid Learned Index with Adaptive
 //! Radix Tree" (Yuxin Yang et al., 华中科技大学)
@@ -105,9 +105,9 @@ fn fit_least_squares(data: &[(i64, usize)], start: usize, end: usize) -> (f64, f
     let mut sum_y = 0.0_f64;
     let mut sum_xx = 0.0_f64;
     let mut sum_xy = 0.0_f64;
-    for i in start..=end {
-        let x = data[i].0 as f64;
-        let y = data[i].1 as f64;
+    for &(x_val, y_val) in &data[start..=end] {
+        let x = x_val as f64;
+        let y = y_val as f64;
         sum_x += x;
         sum_y += y;
         sum_xx += x * x;
@@ -167,9 +167,9 @@ fn fit_range(data: &[(i64, usize)], start: usize, end: usize) -> (f64, f64) {
     let mut sum_y = 0.0_f64;
     let mut sum_xx = 0.0_f64;
     let mut sum_xy = 0.0_f64;
-    for i in start..end {
-        let x = data[i].0 as f64;
-        let y = data[i].1 as f64;
+    for &(x_val, y_val) in &data[start..end] {
+        let x = x_val as f64;
+        let y = y_val as f64;
         sum_x += x;
         sum_y += y;
         sum_xx += x * x;

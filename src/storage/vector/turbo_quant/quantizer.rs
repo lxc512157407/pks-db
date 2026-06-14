@@ -66,7 +66,7 @@ impl TurboQuantizer {
     }
 
     fn quantize_scalar(&self, v: f32) -> u8 {
-        let clamped = v.max(-1.0).min(1.0);
+        let clamped = v.clamp(-1.0, 1.0);
         let normalized = (clamped + 1.0) / 2.0;
         let max_val = (1u32 << self.bits) - 1;
         (normalized * max_val as f32).round() as u8

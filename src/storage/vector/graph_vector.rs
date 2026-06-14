@@ -200,13 +200,35 @@ impl GraphVectorIndex {
     }
 
     /// 纯向量搜索（无图遍历）
+    ///
+    /// 大规模数据（>1000 节点）时使用 rayon 并行计算 + 部分排序（select_nth_unstable），
+    /// 避免全排序的 O(n log n) 开销，降为 O(n) 平均。
     pub fn vector_search(&self, query: &[f32], k: usize) -> Vec<(VectorId, f32)> {
-        let mut scored: Vec<(VectorId, f32)> = self.nodes.iter()
-            .map(|(&id, node)| (id, distance(query, &node.embedding, self.metric)))
-            .collect();
-        scored.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-        scored.truncate(k);
-        scored
+        let n = self.nodes.len();
+        if n > 1000 {
+            // 大规模时使用 rayon 并行计算
+            use rayon::prelude::*;
+            let mut scored: Vec<(VectorId, f32)> = self.nodes
+                .par_iter()
+                .map(|(&id, node)| (id, distance(query, &node.embedding, self.metric)))
+                .collect();
+            // 部分排序：只需要 top-k，不需要全排序
+            let pivot = k.min(scored.len().saturating_sub(1));
+            scored.select_nth_unstable_by(pivot, |a, b| {
+                a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)
+            });
+            scored.truncate(k);
+            scored
+        } else {
+            // 小规模直接扫描
+            let mut scored: Vec<(VectorId, f32)> = self.nodes
+                .iter()
+                .map(|(&id, node)| (id, distance(query, &node.embedding, self.metric)))
+                .collect();
+            scored.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+            scored.truncate(k);
+            scored
+        }
     }
 
     /// 图+向量 JOIN: 两个标签之间的语义关联

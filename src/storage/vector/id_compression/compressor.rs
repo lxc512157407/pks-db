@@ -1,4 +1,4 @@
-﻿//! 核心压缩结构模块
+//! 核心压缩结构模块
 //!
 //! 包含 CompressedIdList（排序差分 + 位打包压缩列表）、
 //! PrefixSumIndex（前缀和加速随机访问索引）和 CompressedIdIter（迭代器）。
@@ -100,9 +100,14 @@ impl CompressedIdList {
         result
     }
 
-    /// 随机访问：解压第 index 个 ID（在线模式，O(1) 位操作）
+    /// 随机访问：解压第 index 个 ID
     ///
-    /// 用于 HNSW 搜索时按需访问单个邻居，无需解压整个列表
+    /// 用于 HNSW 搜索时按需访问单个邻居，无需解压整个列表。
+    ///
+    /// **性能注意**：差分编码要求从头累加，此方法为 O(n)。
+    /// 对于频繁的随机访问场景（如 HNSW 搜索反复访问同一邻居列表），
+    /// 应优先调用 `build_prefix_sum()` 构建前缀和索引，
+    /// 然后使用 `PrefixSumIndex::get()` 实现 O(1) 查询。
     pub fn get(&self, index: usize) -> u64 {
         if index >= self.len as usize {
             return 0;
@@ -112,17 +117,10 @@ impl CompressedIdList {
             return self.base;
         }
 
-        // 从位打包数据中提取第 index 个差分值
-        let delta = bitunpack_one(&self.packed, self.bits_per_id, index);
-
-        // 差分累加：需要前面所有的 delta
+        // 差分累加：需要从 0 到 index 的所有 delta（O(n)）
         let mut val = self.base;
         for i in 0..=index {
-            let d = if i == index {
-                delta
-            } else {
-                bitunpack_one(&self.packed, self.bits_per_id, i)
-            };
+            let d = bitunpack_one(&self.packed, self.bits_per_id, i);
             if i > 0 {
                 val += d;
             }

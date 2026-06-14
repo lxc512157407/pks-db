@@ -186,10 +186,7 @@ impl TransqlEngine {
         let (ef, nprobe, arm_idx) = self.rl_agent.select(intent);
         self.last_arm_idx = arm_idx;
 
-        let rerank_enabled = match intent {
-            QueryIntent::Exact => false,
-            _ => true,
-        };
+        let rerank_enabled = !matches!(intent, QueryIntent::Exact);
 
         let description = format!(
             "{:?} (ef={:.1}x, nprobe={:.1}x, RL arm={}, best_ef={:.1}x, best_nprobe={:.1}x)",

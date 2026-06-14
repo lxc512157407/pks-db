@@ -1,4 +1,4 @@
-﻿//! CAMAL 调优器 — 成本感知多级自适应学习
+//! CAMAL 调优器 — 成本感知多级自适应学习
 //!
 //! 使用主动学习（Active Learning）优化存储引擎参数，
 //! 论文报告 28% 平均性能提升，最高 8x。
@@ -168,35 +168,13 @@ impl CamalTuner {
     }
 
     /// 生成改进说明
-    fn explain_improvement(&self, estimate: &CostEstimate) -> String {
-        let mut parts = Vec::new();
-
-        if estimate.write_amp < self.best_cost {
-            parts.push(format!(
-                "写放大降低（compaction_style={:?}, size_ratio={}）",
-                estimate.params.compaction_style, estimate.params.size_ratio
-            ));
-        }
-
-        if estimate.read_amp < self.best_cost {
-            parts.push(format!(
-                "读放大降低（bloom_bits={}, block_size={}KB）",
-                estimate.params.bloom_bits_per_key,
-                estimate.params.block_size / 1024
-            ));
-        }
-
-        if estimate.space_amp < self.best_cost {
-            parts.push(format!(
-                "空间放大降低（compaction_style={:?}）",
-                estimate.params.compaction_style
-            ));
-        }
-
-        if parts.is_empty() {
-            "综合成本降低".into()
+    fn explain_improvement(&self, _estimate: &CostEstimate) -> String {
+        // best_params() 已经选出综合成本最低的配置，
+        // 这里只需说明调优结果即可，无需对比分项成本（量纲不匹配）。
+        if self.best_cost < f64::MAX {
+            format!("CAMAL 调优完成，综合成本从初始值降至 {:.4}", self.best_cost)
         } else {
-            parts.join("；")
+            "尚未完成调优".to_string()
         }
     }
 

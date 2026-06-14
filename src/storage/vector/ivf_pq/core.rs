@@ -165,11 +165,11 @@ impl IvfPqIndex {
         let sub_dim = self.config.dim / m;
         let mut dist = 0.0f32;
 
-        for sub in 0..m {
+        for (sub, &code_byte) in code.iter().enumerate().take(m) {
             let start = sub * sub_dim;
             let end = start + sub_dim;
             let sub_query = &query[start..end];
-            let centroid = &self.codebooks[sub][code[sub] as usize];
+            let centroid = &self.codebooks[sub][code_byte as usize];
             let d: f32 = sub_query.iter().zip(centroid.iter())
                 .map(|(x, y)| (x - y) * (x - y))
                 .sum();

@@ -56,10 +56,10 @@ impl PqCodec {
         let num_subspaces = self.config.num_subspaces;
         let sub_dim = self.config.sub_dim();
         let mut total_dist = 0.0f32;
-        for s in 0..num_subspaces {
+        for (s, &code_byte) in code.iter().enumerate().take(num_subspaces) {
             let offset = s * sub_dim;
             let sub_query = &query[offset..offset + sub_dim];
-            let centroid_id = code[s] as usize;
+            let centroid_id = code_byte as usize;
             if centroid_id < self.codebooks[s].len() {
                 let centroid = &self.codebooks[s][centroid_id];
                 total_dist += sub_query.iter().zip(centroid.iter()).map(|(a, b)| (a - b) * (a - b)).sum::<f32>();
@@ -73,10 +73,10 @@ impl PqCodec {
         let num_subspaces = self.config.num_subspaces;
         let sub_dim = self.config.sub_dim();
         let mut total_dot = 0.0f32;
-        for s in 0..num_subspaces {
+        for (s, &code_byte) in code.iter().enumerate().take(num_subspaces) {
             let offset = s * sub_dim;
             let sub_query = &query[offset..offset + sub_dim];
-            let centroid_id = code[s] as usize;
+            let centroid_id = code_byte as usize;
             if centroid_id < self.codebooks[s].len() {
                 let centroid = &self.codebooks[s][centroid_id];
                 total_dot += sub_query.iter().zip(centroid.iter()).map(|(a, b)| a * b).sum::<f32>();

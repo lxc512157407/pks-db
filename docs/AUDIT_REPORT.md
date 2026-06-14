@@ -1,13 +1,26 @@
 # 源码审计报告 — SelfLearning 与调参链路
 
 > 创建日期: 2026-06-14
+> 最后更新: 2026-06-14
 > 方法: 直接源码交叉验证
+
+## 修复状态总览（源码交叉验证完成）
+
+| 范围 | 总数 | 已修复 | 未修复 | 验证方式 |
+|------|------|--------|--------|---------|
+| A1-A29（第一批） | 29 | **25** | A4(低), A10(低), A11(低), A25(低) | 逐行读源码确认 |
+| A30-A34（第二批） | 5 | **2** | A30(低), A31(中), A32(中), A33(中) | grep + Read |
+| A35-A51（新增） | 17 | **1** (A44 已修) | A35-A43, A45-A51 | grep + Read |
+| **合计** | **51** | **28** | **23** | — |
+
+> 验证日期: 2026-06-14
+> 验证方法: 直接读取源码逐行确认（非 grep 模式匹配）
 
 ---
 
 ## 已确认问题
 
-### A1. 假 Profile 导致 λ-Tune 调参失效（功能 BUG）
+### A1. 假 Profile 导致 λ-Tune 调参失效（功能 BUG） ✅ 已修复
 
 **严重度**: 高
 
@@ -146,7 +159,7 @@ SEFRQO 查询优化器的策略推荐结果被完全忽略。注释写"如果有
 
 ---
 
-### A8. TransQL feedback_intent 传 latency=0（脏数据）
+### A8. TransQL feedback_intent 传 latency=0（脏数据） ✅ 已修复
 
 **严重度**: 中
 
@@ -247,7 +260,7 @@ if drift.action != DriftAction::None {
 
 ---
 
-### A13. GPTuner feedback() 从未被调用（RL 微调断裂）
+### A13. GPTuner feedback() 从未被调用（RL 微调断裂） ✅ 已修复
 
 **严重度**: 高
 
@@ -333,7 +346,7 @@ self.history.push(rec.clone());
 
 ---
 
-### A17. TransQL feedback_params 传全零 profile（脏数据）
+### A17. TransQL feedback_params 传全零 profile（脏数据） ✅ 已修复
 
 **严重度**: 中
 
@@ -359,7 +372,7 @@ self.self_learning.feedback_query(
 
 ---
 
-### A18. UnifiedLearner learn() 对所有权重施加相同 update（学习无差别）
+### A18. UnifiedLearner learn() 对所有权重施加相同 update（学习无差别） ✅ 已修复
 
 **严重度**: 中
 
@@ -425,7 +438,7 @@ MAML 适应器的预测值 `fs_pred` 从未被用于调整搜索参数或策略�
 
 ---
 
-### A21. SmartCache context_aware_score 永远传 entry_context_age=0（上下文加成失效）
+### A21. SmartCache context_aware_score 永远传 entry_context_age=0（上下文加成失效） ✅ 已修复
 
 **严重度**: 中
 
@@ -618,7 +631,7 @@ SVFusion 的"CPU-GPU-Disk 协同流水线"（VLDB 2025）是纯模拟。`pipelin
 
 ---
 
-### A28. UTune recall 估计用 `results.len() / k` 作为召回率（假召回率）
+### A28. UTune recall 估计用 `results.len() / k` 作为召回率（假召回率） ✅ 已修复
 
 **严重度**: 中
 
@@ -914,5 +927,625 @@ FilterOptimizer 实现了完整的过滤器优化器（条件重排、选择性�
 `cache_get` 在 dispatch.rs:70 被调用，命中时直接返回数据。但需要验证命中后是否更新缓存的 LRU 信息——如果不更新，热点查询可能被驱逐。
 
 （需进一步验证 cache.rs 的具体实现）
+
+---
+
+### A42. result_cache/row_cache stats 永远返回 total_hits=0（统计失效）
+
+**严重度**: 低
+
+**位置**:
+- [result_cache.rs:70-71](file:///F:/datachain/pks-db/src/cache/result_cache.rs#L70)
+- [row_cache.rs:49-50](file:///F:/datachain/pks-db/src/cache/row_cache.rs#L49)
+
+**现象**:
+```rust
+pub fn stats() -> CacheStats {
+    CacheStats {
+        entries: QUERY_CACHE.entry_count() as usize,
+        total_hits: 0,  // ← 永远 0
+    }
+}
+```
+
+moka 的 `Cache` 不直接暴露 hit count，所以 `total_hits` 硬编码为 0。
+
+**后果**:
+MCP admin API 返回的缓存命中率永远为 0%，用户无法监控缓存效果。
+
+---
+
+### A43. ChangeBus（observe.rs）完全未被生产代码使用（死模块）
+
+**严重度**: 中
+
+**位置**: `src/storage/observe.rs`
+
+**现象**:
+`ChangeBus` 实现了完整的 pub/sub 变更广播总线（subscribe/broadcast/table_subscribe），但全局搜索 `ChangeBus` 仅出现在 observe.rs 自身和测试中。生产代码用的是 `observer.rs` 的 `dispatch_event()` + `register_observer()` 机制。
+
+**后果**:
+`observe.rs` 的 ChangeBus、ChangeObserver 全部是死代码。项目中存在两套独立的变更通知机制（observe.rs 的 mpsc bus 和 observer.rs 的 callback），只有后者被使用。
+
+---
+
+### A44. Delete 操作永远不触发 ChangeEvent（物化视图 Delete 增量失效） ✅ 已修复（delete.rs:77-79 已返回 id）
+
+**严重度**: 高
+
+**位置**: `src/executor/dispatch_post.rs:156-174`
+
+**现象**:
+```rust
+if let Some(id) = response
+    .data.first()                                    // ← Delete 返回 data: vec![]
+    .and_then(|d| d.get("id").or_else(|| d.get("_id")).and_then(|v| v.as_i64()))
+{
+    // 只有提取到 id 才会 dispatch ChangeEvent
+    dispatch_event(event);
+}
+```
+
+Delete 操作的 response（[delete.rs:73](file:///F:/datachain/pks-db/src/executor/delete.rs#L73)）返回 `data: vec![]`，所以 `response.data.first()` 返回 `None`，整个 `if let Some(id)` 块被跳过。
+
+**后果**:
+1. Delete 操作永远不触发 ChangeEvent
+2. 物化视图的 `incremental_update` Delete 分支（[materialized_view.rs:123-127,141-145](file:///F:/datachain/pks-db/src/storage/materialized_view.rs#L123)）永远不会被执行
+3. 物化视图的行数据在源表 Delete 后不删除，永远保留已删除的行
+4. 聚合视图的 count/sum 在 Delete 后不递减，聚合结果错误
+
+---
+
+### A45. materialized_view incremental_update Delete 用 "_id" 字段（字段名 BUG）
+
+**严重度**: 中
+
+**位置**: `src/storage/materialized_view.rs:124,142`
+
+**现象**:
+```rust
+ChangeEventType::Delete => {
+    if let Some(id_val) = event.data.get("_id") {  // ← "_id"
+        rows.retain(|r| r.get("_id") != Some(id_val));
+    }
+}
+```
+
+`event.data` 来自 `req.data_map()`（dispatch_post.rs:170），其中字段名是用户输入的原始字段名。DSQP 协议用 `"id"` 不用 `"_id"`（参见 insert.rs:36 `values.insert("id".into(), ...)`）。
+
+**后果**:
+即使 A44 修复（Delete 能触发事件），`event.data.get("_id")` 也永远返回 `None`，Delete 的增量更新仍然不执行。
+
+---
+
+### A46. QueryPredictor 完全未被生产代码使用（死模块）
+
+**严重度**: 低
+
+**位置**: `src/storage/bm25/predictor.rs`
+
+**现象**:
+`QueryPredictor` 实现了基于 term 频率的查询负载预测（record/predict_top_terms/likely_terms），但全局搜索仅出现在 `predictor.rs` 自身和 `tests.rs` 中。
+
+**后果**:
+BM25 的"查询负载预测 + 自适应预取索引"（arXiv:2508.03471）从未接入执行路径。
+
+---
+
+### A47. AdaptivePatternCache 完全未被生产代码使用（死模块）
+
+**严重度**: 中
+
+**位置**: `src/storage/adaptive_cache.rs`
+
+**现象**:
+`AdaptivePatternCache` 实现了完整的查询模式追踪和自适应缓存策略切换（LRU/LFU/Adaptive），但全局搜索 `adaptive_cache::|AdaptivePatternCache|PatternCache` 零结果。
+
+**后果**:
+"基于查询模式追踪的智能缓存淘汰策略"（LITune/TinyLFU/ARC）从未接入。实际缓存淘汰完全由 moka 内置的 TinyLFU 策略决定。
+
+---
+
+### A48. QuotientFilter 完全未被生产代码使用（死模块）
+
+**严重度**: 低
+
+**位置**: `src/storage/quotient_filter.rs`
+
+**现象**:
+`QuotientFilter` 实现了完整的商过滤器（insert/contains/with_capacity），但全局搜索仅出现在 `quotient_filter.rs` 和 `quotient_filter_tests.rs` 中。
+
+---
+
+### A49. CRDT GCounter 完全未被生产代码使用（死模块）
+
+**严重度**: 低
+
+**位置**: `src/storage/crdt.rs`
+
+**现象**:
+`GCounter` CRDT 实现了完整的增量计数器（increment/merge/value），但全局搜索 `crdt::|GCounter` 仅出现在 `crdt.rs` 和 `crdt_tests.rs` 中。
+
+---
+
+### A50. SandboxRegistry 完全未被生产代码使用（死模块）
+
+**严重度**: 中
+
+**位置**: `src/storage/sandbox.rs`
+
+**现象**:
+`SandboxRegistry` 实现了完整的多租户安全沙箱（操作白名单、表级权限、行级过滤、速率限制），但全局搜索 `SandboxRegistry|create_sandbox|check_sandbox` 仅出现在 `sandbox.rs` 自身和测试中。executor 层没有任何引用。
+
+**后果**:
+"多租户 AI Agent 安全沙箱"完全不工作。Agent 的所有操作不受沙箱限制。
+
+---
+
+### A51. 双重 Sm4Cipher 实现（代码重复）
+
+**严重度**: 低
+
+**位置**:
+- `src/crypto/sm4.rs:84` — `pub struct Sm4Cipher`
+- `src/storage/sm4_encrypt.rs:29` — `pub struct Sm4Cipher`
+
+**现象**:
+项目中存在两个独立的 `Sm4Cipher` 实现：
+- `crypto::Sm4Cipher` — 完整的国密 SM4 实现（含 round key 展开）
+- `storage::Sm4Cipher` — 独立实现，被 `field_security.rs` 使用
+
+两个实现的功能重叠，API 不完全兼容。
+
+**后果**:
+维护负担加倍——修复一个 Sm4Cipher 的 bug 不会自动修复另一个。
+
+---
+
+### A52. FFX 向量化执行引擎完全未被生产代码使用（死模块）
+
+**严重度**: 高
+
+**位置**: `src/execution/ffx_engine.rs`
+
+**现象**:
+FFX 实现了完整的列式向量化执行原语（Predicate、Bitmap、batch evaluate），但全局搜索 `ffx_engine::|FFXEngine` 仅出现在 `execution/mod.rs` 的模块声明中。executor 层完全使用 `field_index::Bitmap` 和逐行过滤。
+
+**后果**:
+"SIGMOD 2026 FFX 列式向量化执行"完全不工作。实际过滤仍然是 Volcano 模型的逐行处理，没有 SIMD/向量化加速。
+
+---
+
+### A53. GraphRAG feedback_search() 从未被调用（D-RAG 闭环断裂）
+
+**严重度**: 中
+
+**位置**: `src/storage/graph_rag/engine.rs:118`
+
+**现象**:
+`GraphRagEngine` 实现了 `feedback_search()`，内部调用 `gnn_search::apply_diff_feedback()` 更新 `DifferentiableRetriever` 的权重。但全局搜索 `feedback_search\(` 仅出现在定义处。
+
+**后果**:
+D-RAG 的"Gumbel-Softmax 可微检索 + 端到端反馈优化"（EMNLP 2025）只做前向传播不做反向更新。`DifferentiableRetriever.doc_weights` 永远是初始值 `[1.0; num_docs]`。
+
+---
+
+### A54. DifferentiableRetriever Gumbel noise 用地址作为随机源（伪随机 BUG）
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/graph_gnn_rag/differentiable.rs:30`
+
+**现象**:
+```rust
+let u = 0.0001 + ((&mut 0u64) as *mut u64 as usize % 10000) as f32 / 10000.0;
+```
+
+用栈上临时变量的地址 (`&mut 0u64`) 对 10000 取模作为"随机数"。栈地址在同一调用栈中高度可预测，多次调用产生相同或极相近的值。
+
+**后果**:
+1. Gumbel-Softmax 采样不是随机的，每次采样结果几乎相同
+2. 可微子图采样退化为确定性选择，丧失探索能力
+3. 即使 A53 修复后，D-RAG 的权重更新方向也会被固定噪声偏置
+
+---
+
+### A55. Actuate 四种动作类型全部是假实现（空操作）
+
+**严重度**: 中
+
+**位置**: `src/executor/actuate.rs:79-109`
+
+**现象**:
+```rust
+fn execute_webhook(&self, url: &str, payload: &Value) -> PksResult<Value> {
+    // 不发 HTTP 请求，只返回模拟结果
+    Ok(json!({"status": "sent", "url": url, "payload_size": payload.to_string().len()}))
+}
+
+fn execute_trigger(&self, name: &str, payload: &Value) -> PksResult<Value> {
+    Ok(json!({"status": "triggered", "trigger": name}))  // 不执行任何触发
+}
+
+fn execute_notify(&self, channel: &str, payload: &Value) -> PksResult<Value> {
+    Ok(json!({"status": "sent", "channel": channel}))  // 不发送通知
+}
+
+fn execute_script(&self, name: &str, params: &Value) -> PksResult<Value> {
+    Ok(json!({"status": "executed", "script": name}))  // 不执行脚本
+}
+```
+
+**后果**:
+Actuate 操作是纯模拟——Webhook 不发 HTTP 请求，Notify 不发送通知，Trigger 不触发任何动作，Script 不执行任何代码。返回 `"status": "sent"` 但实际什么都没做。
+
+---
+
+### A56. BitcaskBackend FieldIndex 只写不读（倒排索引死代码）
+
+**严重度**: 高
+
+**位置**: `src/storage/bitcask_backend/insert.rs:199`
+
+**现象**:
+```rust
+#[allow(dead_code)]
+pub(crate) fn index_lookup(
+    &self, table: &str, filters: &HashMap<String, Value>,
+) -> Option<Vec<i64>> {
+    // ... 使用 FieldIndex 的 Bitmap 做等值过滤
+}
+```
+
+全局搜索 `index_lookup` 确认：`BitcaskBackend::index_lookup` 从未被调用。`AltIndexLookup` 操作码走的是 `AltIndexManager`（graph_altindex_camal_ops.rs），不是 BitcaskBackend 的 FieldIndex。
+
+**后果**:
+1. 每次 insert 时更新 FieldIndex（insert.rs:131-151），消耗 CPU 和内存
+2. 查询时 `scan_filtered` 走全扫描，不利用 FieldIndex 加速
+3. FieldIndex 的 Bitmap 交集/并集逻辑完全死代码
+4. `#[allow(dead_code)]` 掩盖了这个问题
+
+---
+
+### A57. SM9 数字签名完全未被生产代码使用（死模块）
+
+**严重度**: 低
+
+**位置**: `src/crypto/sm9/sign.rs`
+
+**现象**:
+`Sm9Signature::sign/verify` 仅出现在 `sm9_tests.rs` 和 `sm9/pairing.rs` 的测试中。CryptoGuard 持有 `Sm9MasterKey` 但只用于初始化（guard.rs:34），不对外暴露 SM9 签名/验签操作。
+
+---
+
+### A58. CryptoGuard 完全未被生产代码使用（死模块）
+
+**严重度**: 中
+
+**位置**: `src/storage/crypto_guard/guard.rs`
+
+**现象**:
+`CryptoGuard` 实现了完整的国密加密守卫（SM3 哈希、SM2 签名/验签、SM9 密钥封装、完整性校验），但全局搜索 `CryptoGuard` 仅出现在 `crypto_guard/` 自身和测试中。executor/engine 层没有任何引用。
+
+`from_env()` 方法设计为通过 `PKSDB_CRYPTO_GUARD=1` 环境变量启用，但没有代码调用 `from_env()`。
+
+**后果**:
+"国密加密守卫"（数据完整性校验、签名防篡改）完全不工作。
+
+---
+
+### A59. GlobalSecondaryIndex 完全未被生产代码使用（死模块）
+
+**严重度**: 中
+
+**位置**: `src/storage/secondary_index/global.rs`
+
+**现象**:
+`GlobalSecondaryIndex` 实现了完整的全局二级索引（create_index/lookup/range_query），但全局搜索仅出现在 `secondary_index_tests.rs` 中。executor 层没有调用。
+
+**后果**:
+"全局二级索引"（跨表全局查询加速）完全不工作。
+
+---
+
+### A60. approximate_query 完全未被生产代码使用（死模块）
+
+**严重度**: 低
+
+**位置**: `src/storage/approximate_query/`
+
+**现象**:
+`ApproxParams` / `SamplingStrategy` / `calculate_sample_size` / `uniform_sample` 实现了完整的近似查询采样框架，但全局搜索 `approximate_query::|ApproximateAggregator|SamplingStrategy` 仅出现在模块自身和 `approximate_query_tests.rs` 中。
+
+**后果**:
+"近似聚合查询"（通过采样加速 COUNT/SUM/AVG）完全不工作。
+
+---
+
+### A61. Delete 只返回第一个被删 key，多行删除时 ChangeEvent 丢失
+
+**严重度**: 中
+
+**位置**: `src/executor/delete.rs:66-79`
+
+**现象**:
+```rust
+let mut first_deleted_key: Option<i64> = None;
+for row in rows {
+    if first_deleted_key.is_none() {
+        first_deleted_key = Some(row.key);  // ← 只记第一个
+    }
+    self.storage.delete(table, row.key)?;
+    // ...
+}
+let data = match first_deleted_key {
+    Some(key) => vec![HashMap::from([("id".into(), json!(key))])],  // ← 只返回一行
+    None => vec![],
+};
+```
+
+dispatch_post.rs:157 `response.data.first()` 只拿到第一行的 id，后续行的 ChangeEvent 不触发。
+
+**后果**:
+批量删除 10 行时，只有第 1 行触发 observer/materialized_view 更新，其余 9 行的物化视图不更新。
+
+---
+
+### A62. zone_map_candidates / for_each_value_in_regions 从未被调用（ZoneMap 区域裁剪死代码）
+
+**严重度**: 高
+
+**位置**:
+- `src/storage/bitcask/engine/field_query.rs:8` — `zone_map_candidates()`
+- `src/storage/bitcask/engine/field_query.rs:18` — `for_each_value_in_regions()`
+
+**现象**:
+`zone_map_candidates` 通过 FieldZoneMap 的 min/max 范围裁剪不需要扫描的 region。`for_each_value_in_regions` 只在候选 region 中读取数据。这两个函数实现了数据 skipping 的核心逻辑，但全局搜索确认从未被调用。
+
+实际查询路径 `query_by_field`（field_query.rs:127）直接走 `ns.field_indexes.read().query_eq()`，不利用 ZoneMap 裁剪。
+
+**后果**:
+每个 region 的 FieldZoneMap（min/max 统计）在 rotate 时被计算（region/manager/rotate.rs:45），但从不用于查询加速。范围查询必须扫描所有 region 的所有数据。
+
+---
+
+### A63. 事务无隔离性——Begin 只注册 ID，写操作不缓冲
+
+**严重度**: 高
+
+**位置**: `src/executor/transaction.rs:27-56`
+
+**现象**:
+```rust
+pub fn execute_begin(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+    let txn_id = ...;
+    self.storage.begin(&txn_id)?;  // ← 只在 HashMap 中注册
+    Ok(DsqpResponse { ... })
+}
+```
+
+Begin 只在 `transactions` HashMap 中注册一个空 Transaction。后续的 Insert/Update/Delete 操作不检查是否在事务中，直接写入引擎。Commit 只是删除 HashMap 条目，Rollback 也只是删除条目——不回滚已写入的数据。
+
+**后果**:
+1. "事务"中的写操作立即生效，其他并发查询能看到未提交的数据（无隔离性）
+2. Rollback 不回滚已写入的数据（无原子性）
+3. 多个事务并发写同一表时无冲突检测（无并发控制）
+
+---
+
+### A64. Backup/Restore 只备份向量数据，不备份 entity 定义和 KV 行数据
+
+**严重度**: 中
+
+**位置**: `src/executor/backup_ops.rs:39-79`（Backup）, `116-175`（Restore）
+
+**现象**:
+Backup 只遍历 `VECTOR_STORES`，写入向量数据到 `.pksb` 文件。虽然调了 `self.storage.flush()` 刷盘 KV 数据，但备份文件本身不含 KV 行数据或 entity 定义。
+
+Restore 只恢复 `VECTOR_STORES`，不恢复 entity 定义。恢复后 ENTITY_GRAPH 为空，所有查询报"表不存在"。
+
+**后果**:
+1. 备份文件不可移植——恢复后需要手动重新注册所有 entity 定义
+2. 如果 Bitcask 数据目录丢失，KV 行数据永久丢失（备份文件不含行数据）
+3. 文档注释（backup_ops.rs:8）声称"KV 数据由 Bitcask 引擎自行持久化"，但未考虑数据目录损坏的场景
+
+---
+
+### A65. BitcaskBackend.block_indexes (ZoneMap) 从未被写入或读取
+
+**严重度**: 中
+
+**位置**: `src/storage/bitcask_backend/open.rs:25`
+
+**现象**:
+```rust
+pub struct BitcaskBackend {
+    pub(crate) block_indexes: RwLock<HashMap<String, ZoneMap>>,  // ← 从不写入
+}
+```
+
+全局搜索 `block_indexes` 确认：只在 open.rs 的 `open_memory()` 和 `open_path()` 中初始化为空 HashMap，从不写入数据。
+
+**后果**:
+BitcaskBackend 层的 ZoneMap（块级 min/max 统计）完全是死代码。实际 ZoneMap 在 bitcask engine 的 region 层（`meta.field_zone`）使用，但如 A62 所述也从未被查询利用。
+
+---
+
+### A66. IDEMPOTENCY_CACHE 无限增长（内存泄漏）
+
+**严重度**: 中
+
+**位置**: `src/executor/dispatch.rs:51`, `src/executor/dispatch_post.rs:143-148`
+
+**现象**:
+```rust
+// dispatch.rs:51 — 读取时检查过期
+if ts.elapsed().as_secs() < 86400 { ... }
+
+// dispatch_post.rs:146 — 写入时不过期
+cache.insert(key.clone(), (response.clone(), std::time::Instant::now()));
+```
+
+每个带 `idempotency_key` 的请求都写入缓存，从不清理过期条目（24 小时过期但只检查不删除）。
+
+**后果**:
+长时间运行的服务，IDEMPOTENCY_CACHE 无限增长，最终 OOM。
+
+---
+
+### A67. Upsert 不清查询缓存（缓存不一致）
+
+**严重度**: 中
+
+**位置**: `src/executor/dispatch_post.rs:100-104`
+
+**现象**:
+```rust
+if matches!(
+    req.operation,
+    DsqpOperation::Insert | DsqpOperation::Update | DsqpOperation::Delete
+) {
+    cache::invalidate_table(&req.table);
+}
+```
+
+Upsert 不在缓存失效列表中。Upsert 修改数据后，之前的 Select 缓存（60 秒 TTL）仍然返回旧数据。
+
+**后果**:
+Upsert 操作后 60 秒内，Select 查询可能返回过期数据。
+
+---
+
+### A68. LAI selectivity 估算公式错误（`total / 1000`）
+
+**严重度**: 中
+
+**位置**: `src/executor/dispatch_post.rs:40-42`
+
+**现象**:
+```rust
+let selectivity = total
+    .map(|t| ((t as f32) / 1000.0).min(1.0))
+    .unwrap_or(0.5);
+```
+
+选择性 = 匹配行数 / 1000。正确公式是 匹配行数 / 总行数。
+
+**后果**:
+- 100 万行的表中匹配 500 行：实际选择性 0.0005，估算 0.5（高估 1000 倍）
+- LAI 路由器基于错误的选择性做 FullScan vs PointLookup 决策，导致索引选择退化
+
+---
+
+### A69. Select distinct 在分页后执行（结果行数不足）
+
+**严重度**: 中
+
+**位置**: `src/executor/select.rs:67-86`
+
+**现象**:
+```rust
+// 7. 分页
+let paged_rows = self.apply_pagination(sorted_rows, req);
+// 8. 投影
+let mut data = ...;
+// 8.5 distinct 去重
+if req.distinct { data.retain(...) }
+```
+
+distinct 在分页后执行。如果分页取了 10 行，其中 3 行重复，distinct 后只返回 7 行。
+
+**后果**:
+用户请求 `limit=10` 的 distinct 查询，实际可能只得到 7 行。正确顺序是先 distinct 再分页。
+
+---
+
+### A70. Select 只支持单字段排序（多字段 ORDER BY 被忽略）
+
+**严重度**: 中
+
+**位置**: `src/executor/select.rs:157`
+
+**现象**:
+```rust
+if let Some(order) = req.order_by.first() {
+    // 只按第一个字段排序
+    rows.sort_by(|a, b| { ... });
+}
+```
+
+如果用户指定 `ORDER BY department, salary DESC`，只有 `department` 生效，`salary DESC` 被忽略。
+
+---
+
+### A71. Update 无全表保护（空 filters 时全表更新）
+
+**严重度**: 中
+
+**位置**: `src/executor/update.rs:26-30`
+
+**现象**:
+```rust
+let rows = if filters.is_empty() {
+    self.storage.scan(&req.table)?  // ← 全表扫描并更新
+} else {
+    self.storage.scan_filtered(&req.table, &filters)?
+};
+```
+
+Delete 在空 filters + 空 req.filters 时拒绝执行（delete.rs:35），但 Update 没有类似保护。如果用户提交 `{ "operation": "update", "table": "users", "data": {"status": "deleted"} }`（不带 filters），会更新全表。
+
+**后果**:
+误操作导致全表数据被覆盖，且不可回滚（事务系统不工作，见 A63）。
+
+---
+
+### A72. Upsert 只更新第一条匹配行（多行匹配时静默忽略）
+
+**严重度**: 中
+
+**位置**: `src/executor/insert.rs:87`
+
+**现象**:
+```rust
+let key = existing[0].key;  // ← 只取第一条
+```
+
+如果 `scan_filtered` 返回多行，Upsert 只更新第一行，其余行不处理也不通知用户。
+
+---
+
+### A73. 索引重建窗口期无锁保护（并发查询读到不一致状态）
+
+**严重度**: 低
+
+**位置**: `src/executor/update.rs:57-67`, `src/executor/insert.rs:101-110`
+
+**现象**:
+```rust
+// 1. 删旧索引
+Self::remove_vector_index(&req.table, row.key);
+Self::remove_text_index(&req.table, row.key);
+// ← gap：并发查询在此窗口期读到缺失的索引
+// 2. 重建新索引
+Self::rebuild_indexes(&req.table, row.key, &mut row_data)?;
+```
+
+remove 和 rebuild 之间没有锁保护。并发 VectorSearch/TextSearch 可能在这个窗口期内丢失该 key 的搜索结果。
+
+---
+
+### A74. 危险操作 confirm 只检查存在性不检查值
+
+**严重度**: 低
+
+**位置**: `src/executor/dispatch.rs:124`
+
+**现象**:
+```rust
+if is_dangerous && req.confirm.is_none() { ... }
+```
+
+只要 `confirm` 字段存在就通过，不检查值。`confirm: "no"` 或 `confirm: false` 也会通过。
 
 ---

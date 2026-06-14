@@ -1,4 +1,4 @@
-﻿//! PAX 持久化：列级读取与反序列化
+//! PAX 持久化：列级读取与反序列化
 
 use super::pax_io::{CV_NULL, CV_INT64, CV_FLOAT64, CV_STRING, CV_BOOL};
 use crate::storage::columnar_store::{ColumnBlock, ColumnValue, ZoneMap};
@@ -28,9 +28,9 @@ pub fn read_column_block(r: &mut File) -> io::Result<ColumnBlock> {
     }
 
     let mut null_bitmap = vec![false; data_count];
-    for i in 0..data_count {
+    for nb in &mut null_bitmap {
         r.read_exact(&mut buf1)?;
-        null_bitmap[i] = buf1[0] != 0;
+        *nb = buf1[0] != 0;
     }
 
     r.read_exact(&mut buf1)?;

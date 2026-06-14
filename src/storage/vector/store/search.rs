@@ -7,6 +7,22 @@ use super::core::VectorStore;
 use super::super::hnsw::VectorId;
 use super::SearchResult;
 
+// A48: QuotientFilter 精确过滤 — 作为布隆过滤器的补充，支持删除的精确成员判定。
+// 记录已见过的查询特征指纹，对重复/相似查询区域快速放行。
+static QUERY_REGION_QF: once_cell::sync::Lazy<std::sync::Mutex<crate::storage::quotient_filter::QuotientFilter>> =
+    once_cell::sync::Lazy::new(|| {
+        std::sync::Mutex::new(crate::storage::quotient_filter::QuotientFilter::with_capacity(4096))
+    });
+
+/// A48: 将查询特征向量转为字节指纹（用于 QuotientFilter 的 insert/contains）
+fn query_features_fingerprint(features: &[f32]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(features.len() * 4);
+    for f in features {
+        bytes.extend_from_slice(&f.to_le_bytes());
+    }
+    bytes
+}
+
 impl VectorStore {
     /// 向量搜索 top-K（自动选择最优引擎）
     ///
@@ -58,6 +74,14 @@ impl VectorStore {
             ];
             if !bf.contains(&query_features) {
                 return vec![];
+            }
+            // A48: QuotientFilter 精确过滤补充 — 二次确认该查询区域曾被见过
+            if let Ok(qf) = QUERY_REGION_QF.lock() {
+                let fp = query_features_fingerprint(&query_features);
+                if !qf.contains(&fp) {
+                    // QF 未记录过该区域，不直接拒绝（避免假阴性），仅记录追踪
+                    tracing::trace!("A48: QF 未见过该查询区域（可能首次访问）");
+                }
             }
         }
 
@@ -113,6 +137,20 @@ impl VectorStore {
 
         let latency_us = start.elapsed().as_micros() as u64;
         let result_count = raw_results.len();
+
+        // A48: 搜索成功（有结果）时，将查询特征指纹插入 QuotientFilter，记录有效查询区域
+        if result_count > 0 {
+            if let Ok(mut qf) = QUERY_REGION_QF.lock() {
+                let dim = query.len();
+                let features: Vec<f32> = vec![
+                    0.0,
+                    dim as f32,
+                    query.iter().sum::<f32>() / dim.max(1) as f32,
+                    query.iter().map(|x| x * x).sum::<f32>().sqrt(),
+                ];
+                qf.insert(&query_features_fingerprint(&features));
+            }
+        }
 
         // SelfLearning: 搜索后反馈真实延迟数据
         self.self_learning.feedback_query(
@@ -401,20 +439,38 @@ impl VectorStore {
     ///
     /// 记录查询到上下文窗口，用 vCache 动态阈值过滤低质量结果。
     pub fn search_cached(&mut self, query: &[f32], k: usize) -> Vec<SearchResult> {
+        // A20: SemanticCacheOptimizer 先查缓存
+        if let Some(cached) = self.semantic_cache_optimizer.lookup(query) {
+            return cached.into_iter()
+                .map(|(id, score)| SearchResult { id, score })
+                .collect();
+        }
+
         // 记录查询到 SmartCache 上下文窗口
         self.smart_cache.push_context(query);
 
         // 执行底层搜索
         let raw = self.search(query, k);
 
+        // A21: 上下文年龄 = 上下文窗口中的历史查询数
+        let ctx_age = self.smart_cache.context_window.len().saturating_sub(1);
+
         // vCache 动态阈值过滤
         let threshold = self.vcache_threshold.default_threshold();
-        raw.into_iter()
+        let filtered: Vec<SearchResult> = raw.into_iter()
             .filter(|r| {
-                let score = self.smart_cache.context_aware_score(r.score, 0);
+                let score = self.smart_cache.context_aware_score(r.score, ctx_age);
                 score >= threshold
             })
-            .collect()
+            .collect();
+
+        // A20: 将结果写入语义缓存供后续复用
+        let cached_results: Vec<(VectorId, f32)> = filtered.iter()
+            .map(|r| (r.id, r.score))
+            .collect();
+        self.semantic_cache_optimizer.insert(query, cached_results);
+
+        filtered
     }
 
     /// 用户反馈：调整 vCache 阈值

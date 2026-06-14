@@ -36,8 +36,8 @@ impl TinyInferenceModel {
         let mut scores = Vec::with_capacity(self.output_dim);
         for i in 0..self.output_dim {
             let mut sum = self.bias[i];
-            for j in 0..self.input_dim {
-                sum += self.weights[i][j] * input[j];
+            for (&w, &inp) in self.weights[i].iter().zip(input).take(self.input_dim) {
+                sum += w * inp;
             }
             scores.push(sum);
         }
@@ -53,8 +53,8 @@ impl TinyInferenceModel {
         for i in 0..self.output_dim {
             let t = if i == target { 1.0 } else { 0.0 };
             let grad = probs[i] - t;
-            for j in 0..self.input_dim {
-                self.weights[i][j] -= lr * grad * input[j];
+            for (w, &inp) in self.weights[i].iter_mut().zip(input).take(self.input_dim) {
+                *w -= lr * grad * inp;
             }
             self.bias[i] -= lr * grad;
         }

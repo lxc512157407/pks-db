@@ -1,4 +1,4 @@
-﻿//! 256-bit 定长无符号整数 — 纯 Rust 实现
+//! 256-bit 定长无符号整数 — 纯 Rust 实现
 //!
 //! 用于 SM2/SM9 的椭圆曲线运算、有限域运算。
 //! 内部用 [u64; 4] 表示（小端序，低位在前）。
@@ -128,9 +128,9 @@ impl U256 {
     pub fn add_mod256(&self, other: &Self) -> Self {
         let mut carry = 0u64;
         let mut result = [0u64; 4];
-        for i in 0..4 {
-            let sum = self.words[i] as u128 + other.words[i] as u128 + carry as u128;
-            result[i] = sum as u64;
+        for ((r, &a), &b) in result.iter_mut().zip(&self.words).zip(&other.words) {
+            let sum = a as u128 + b as u128 + carry as u128;
+            *r = sum as u64;
             carry = (sum >> 64) as u64;
         }
         Self { words: result }
@@ -140,14 +140,14 @@ impl U256 {
     pub fn sub_mod256(&self, other: &Self) -> Self {
         let mut borrow = 0u64;
         let mut result = [0u64; 4];
-        for i in 0..4 {
-            let a = self.words[i] as u128;
-            let b = other.words[i] as u128 + borrow as u128;
+        for ((r, &a), &b) in result.iter_mut().zip(&self.words).zip(&other.words) {
+            let a = a as u128;
+            let b = b as u128 + borrow as u128;
             if a >= b {
-                result[i] = (a - b) as u64;
+                *r = (a - b) as u64;
                 borrow = 0;
             } else {
-                result[i] = ((a + (1u128 << 64)) - b) as u64;
+                *r = ((a + (1u128 << 64)) - b) as u64;
                 borrow = 1;
             }
         }

@@ -177,16 +177,14 @@ impl WorkloadTuner {
         };
         let k_factor = 1.0 + (profile.avg_k as f32 / 50.0).min(2.0);
         let filter_factor = 1.0 + profile.filter_ratio;
-        ((base as f32 * qps_factor * k_factor * filter_factor) as usize)
-            .max(16)
-            .min(512)
+        ((base as f32 * qps_factor * k_factor * filter_factor) as usize).clamp(16, 512)
     }
 
     /// 推荐 nprobe 参数
     fn recommend_nprobe(&self, profile: &WorkloadProfile) -> usize {
         let base = 20;
         let vector_factor = (profile.total_vectors as f32 / 100_000.0).ln().max(1.0);
-        ((base as f32 * vector_factor) as usize).max(5).min(100)
+        ((base as f32 * vector_factor) as usize).clamp(5, 100)
     }
 
     /// 推荐 batch_size 参数

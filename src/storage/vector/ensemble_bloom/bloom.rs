@@ -103,8 +103,8 @@ impl EnsembleLearnedBloomFilter {
                 let pred = oracle.predict(pos);
                 let error = 1.0 - pred;
                 let dim = oracle.weights.len().min(pos.len());
-                for i in 0..dim {
-                    oracle.weights[i] += lr * error * pos[i];
+                for (w, &p) in oracle.weights.iter_mut().zip(pos).take(dim) {
+                    *w += lr * error * p;
                 }
                 oracle.bias += lr * error;
             }
@@ -113,8 +113,8 @@ impl EnsembleLearnedBloomFilter {
                 let pred = oracle.predict(neg);
                 let error = 0.0 - pred;
                 let dim = oracle.weights.len().min(neg.len());
-                for i in 0..dim {
-                    oracle.weights[i] += lr * error * neg[i];
+                for (w, &n) in oracle.weights.iter_mut().zip(neg).take(dim) {
+                    *w += lr * error * n;
                 }
                 oracle.bias += lr * error;
             }

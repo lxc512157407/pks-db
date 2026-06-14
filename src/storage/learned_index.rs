@@ -1,4 +1,4 @@
-﻿//! Learned Adaptive Index — 学习型自适应索引
+//! Learned Adaptive Index — 学习型自适应索引
 //!
 //! 基于查询模式分析，自动推荐最优索引策略：
 //!   - 高频过滤字段 → 推荐创建字段索引/布隆过滤器
@@ -161,7 +161,7 @@ impl QueryLearner {
         }
 
         // 按优先级排序
-        recs.sort_by(|a, b| b.priority.cmp(&a.priority));
+        recs.sort_by_key(|a| std::cmp::Reverse(a.priority));
         recs
     }
 
@@ -261,7 +261,7 @@ impl AdaptiveRouter {
     /// 获取热字段 Top-N
     pub fn hot_fields(&self, top_n: usize) -> Vec<(String, u64)> {
         let mut fields: Vec<_> = self.hot_fields.iter().map(|(k, v)| (k.clone(), *v)).collect();
-        fields.sort_by(|a, b| b.1.cmp(&a.1));
+        fields.sort_by_key(|b| std::cmp::Reverse(b.1));
         fields.truncate(top_n);
         fields
     }

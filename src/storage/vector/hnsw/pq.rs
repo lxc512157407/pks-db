@@ -57,11 +57,11 @@ impl HnswIndex {
         let sub_dim = self.config.dim / pq_m;
 
         let mut code = Vec::with_capacity(pq_m);
-        for sub in 0..pq_m {
+        for (sub, codebook) in codebooks.iter().enumerate().take(pq_m) {
             let start = sub * sub_dim;
             let end = start + sub_dim;
             let sub_vec = &vector[start..end];
-            let best = codebooks[sub].iter().enumerate()
+            let best = codebook.iter().enumerate()
                 .min_by(|(_, a), (_, b)| {
                     let da: f32 = sub_vec.iter().zip(a.iter()).map(|(x, y)| (x - y) * (x - y)).sum();
                     let db: f32 = sub_vec.iter().zip(b.iter()).map(|(x, y)| (x - y) * (x - y)).sum();
@@ -135,10 +135,10 @@ impl HnswIndex {
 
         // 预计算 query 的 PQ 查找表
         let mut query_tables: Vec<Vec<f32>> = Vec::with_capacity(pq_m);
-        for sub in 0..pq_m {
+        for (sub, codebook) in codebooks.iter().enumerate().take(pq_m) {
             let start = sub * sub_dim;
             let sub_query = &query[start..start + sub_dim];
-            let table: Vec<f32> = codebooks[sub].iter()
+            let table: Vec<f32> = codebook.iter()
                 .map(|centroid| {
                     sub_query.iter().zip(centroid.iter())
                         .map(|(x, y)| (x - y) * (x - y)).sum()

@@ -33,7 +33,7 @@ impl DiskAnnIndex {
     pub fn new_in_memory(config: VamanaConfig) -> Self {
         let pq_config = PqConfig::new(
             config.dim,
-            (config.dim / 4).max(1).min(64),
+            (config.dim / 4).clamp(1, 64),
             config.metric(),
         );
         let pq_codec = PqCodec::new(pq_config);
@@ -47,7 +47,7 @@ impl DiskAnnIndex {
 
     /// Create disk-mode DiskANN index (raw vectors not in memory)
     pub fn new_disk(config: VamanaConfig) -> Self {
-        let num_subspaces = (config.dim / 4).max(1).min(64);
+        let num_subspaces = (config.dim / 4).clamp(1, 64);
         let pq_config = PqConfig::new(config.dim, num_subspaces, config.metric());
         let pq_codec = PqCodec::new(pq_config);
         DiskAnnIndex {

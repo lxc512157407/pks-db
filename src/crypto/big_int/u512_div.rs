@@ -1,4 +1,4 @@
-﻿//! 512 位大数除法运算模块
+//! 512 位大数除法运算模块
 //!
 //! 包含 U512 的除法、模约简等重量级运算，
 //! 以及辅助的比较和减法函数。
@@ -43,8 +43,8 @@ impl U512 {
                     }
                 }
                 let mut high_zero = true;
-                for j in 4..8 {
-                    if remainder[j] != 0 {
+                for r in &remainder[4..8] {
+                    if *r != 0 {
                         high_zero = false;
                         break;
                     }
@@ -63,25 +63,25 @@ impl U512 {
             if ge {
                 // remainder -= divisor
                 let mut borrow = 0u64;
-                for j in 0..4 {
-                    let a = remainder[j] as u128;
-                    let b = divisor.words[j] as u128 + borrow as u128;
+                for (r, &d) in remainder.iter_mut().take(4).zip(&divisor.words) {
+                    let a = *r as u128;
+                    let b = d as u128 + borrow as u128;
                     if a >= b {
-                        remainder[j] = (a - b) as u64;
+                        *r = (a - b) as u64;
                         borrow = 0;
                     } else {
-                        remainder[j] = ((a + (1u128 << 64)) - b) as u64;
+                        *r = ((a + (1u128 << 64)) - b) as u64;
                         borrow = 1;
                     }
                 }
                 // 传播 borrow 到高 4 个 word
-                for j in 4..8 {
+                for r in &mut remainder[4..8] {
                     if borrow == 0 { break; }
-                    if remainder[j] >= borrow {
-                        remainder[j] -= borrow;
+                    if *r >= borrow {
+                        *r -= borrow;
                         borrow = 0;
                     } else {
-                        remainder[j] = remainder[j].wrapping_sub(borrow);
+                        *r = r.wrapping_sub(borrow);
                         borrow = 1;
                     }
                 }
@@ -121,8 +121,8 @@ impl U512 {
             // 检查 dividend >= divisor
             let can_sub = {
                 let mut high_all_zero = true;
-                for j in 4..16 {
-                    if dividend[j] != 0 {
+                for d in &dividend[4..16] {
+                    if *d != 0 {
                         high_all_zero = false;
                         break;
                     }
@@ -142,25 +142,25 @@ impl U512 {
             if can_sub {
                 // dividend -= divisor
                 let mut borrow = 0u64;
-                for j in 0..4 {
-                    let a = dividend[j] as u128;
-                    let b = divisor.words[j] as u128 + borrow as u128;
+                for (d, &w) in dividend.iter_mut().take(4).zip(&divisor.words) {
+                    let a = *d as u128;
+                    let b = w as u128 + borrow as u128;
                     if a >= b {
-                        dividend[j] = (a - b) as u64;
+                        *d = (a - b) as u64;
                         borrow = 0;
                     } else {
-                        dividend[j] = ((a + (1u128 << 64)) - b) as u64;
+                        *d = ((a + (1u128 << 64)) - b) as u64;
                         borrow = 1;
                     }
                 }
                 // 传播 borrow
-                for j in 4..16 {
+                for d in &mut dividend[4..16] {
                     if borrow == 0 { break; }
-                    if dividend[j] >= borrow {
-                        dividend[j] -= borrow;
+                    if *d >= borrow {
+                        *d -= borrow;
                         borrow = 0;
                     } else {
-                        dividend[j] = dividend[j].wrapping_sub(borrow);
+                        *d = d.wrapping_sub(borrow);
                         borrow = 1;
                     }
                 }

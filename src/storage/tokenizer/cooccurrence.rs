@@ -1,4 +1,4 @@
-﻿//! 共现统计引擎 (Church & Hanks 1990)
+//! 共现统计引擎 (Church & Hanks 1990)
 //!
 //! 跟踪二元组共现频率，支持 PMI 自动发现新词
 
@@ -66,7 +66,7 @@ impl CooccurrenceEngine {
                 (s, cnt)
             })
             .collect();
-        words.sort_by(|a, b| b.1.cmp(&a.1));
+        words.sort_by_key(|b| std::cmp::Reverse(b.1));
         words
     }
 }

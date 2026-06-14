@@ -2,11 +2,20 @@
 use crate::protocol::DsqpResponse;
 use moka::sync::Cache;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::RwLock as StdRwLock;
 use std::time::Duration;
 
 use super::CacheStats;
+
+// A42: 全局命中计数器 - 追踪结果缓存命中次数
+static HIT_COUNT: AtomicU64 = AtomicU64::new(0);
+
+// A47: 自适应缓存模式追踪器 - 记录表/操作命中模式，用于推荐缓存策略
+static PATTERN_TRACKER: once_cell::sync::Lazy<Mutex<crate::storage::adaptive_cache::QueryTracker>> =
+    once_cell::sync::Lazy::new(|| Mutex::new(crate::storage::adaptive_cache::QueryTracker::new()));
 
 /// 全局查询缓存 - moka TinyLFU + 内置 TTL + 线程安全
 static QUERY_CACHE: once_cell::sync::Lazy<Cache<String, Arc<DsqpResponse>>> =
@@ -24,7 +33,16 @@ static TABLE_FP_MAPPING: once_cell::sync::Lazy<StdRwLock<HashMap<String, Vec<Str
 
 /// 获取缓存的查询结果
 pub fn get(fp: &str) -> Option<Arc<DsqpResponse>> {
-    QUERY_CACHE.get(fp)
+    let hit = QUERY_CACHE.get(fp);
+    if let Some(ref resp) = hit {
+        // A42: 命中时递增计数器
+        HIT_COUNT.fetch_add(1, Ordering::Relaxed);
+        // A47: 记录命中模式（cache_hit=true）
+        if let Ok(mut tracker) = PATTERN_TRACKER.lock() {
+            tracker.track(&resp.table, &resp.operation, true, 0);
+        }
+    }
+    hit
 }
 
 /// 存入查询结果缓存
@@ -32,6 +50,13 @@ pub fn put(
     fp: String, response: DsqpResponse, _ttl: Option<Duration>,
 ) -> Arc<DsqpResponse> {
     record_table_fp(&response.table, &fp);
+    // A47: 记录未命中模式（put 表示缓存未命中后回填）
+    {
+        let (table, operation) = (response.table.clone(), response.operation.clone());
+        if let Ok(mut tracker) = PATTERN_TRACKER.lock() {
+            tracker.track(&table, &operation, false, 0);
+        }
+    }
     let arc = Arc::new(response);
     QUERY_CACHE.insert(fp, Arc::clone(&arc));
     arc
@@ -67,7 +92,15 @@ pub fn record_table_fp(table: &str, fp: &str) {
 pub fn stats() -> CacheStats {
     CacheStats {
         entries: QUERY_CACHE.entry_count() as usize,
-        total_hits: 0,
+        total_hits: HIT_COUNT.load(Ordering::Relaxed),
+    }
+}
+
+/// A47: 基于记录的查询模式生成自适应缓存策略推荐
+pub fn cache_recommendations() -> Vec<crate::storage::adaptive_cache::CacheRecommendation> {
+    match PATTERN_TRACKER.lock() {
+        Ok(tracker) => tracker.recommend(),
+        Err(_) => Vec::new(),
     }
 }
 

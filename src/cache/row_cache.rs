@@ -6,10 +6,14 @@
 /// 保留备用：当需要 TTL 淘汰、容量上限、或跨实例共享时可启用。
 use crate::storage::pks_backend::Row;
 use moka::sync::Cache;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use super::CacheStats;
+
+// A42: 行缓存命中计数器
+static ROW_HIT_COUNT: AtomicU64 = AtomicU64::new(0);
 
 static ROW_CACHE: once_cell::sync::Lazy<Cache<(String, i64), Arc<Row>>> =
     once_cell::sync::Lazy::new(|| {
@@ -22,7 +26,12 @@ static ROW_CACHE: once_cell::sync::Lazy<Cache<(String, i64), Arc<Row>>> =
 
 /// 获取缓存的行
 pub fn get_row(table: &str, row_id: i64) -> Option<Arc<Row>> {
-    ROW_CACHE.get(&(table.to_string(), row_id))
+    let hit = ROW_CACHE.get(&(table.to_string(), row_id));
+    if hit.is_some() {
+        // A42: 命中时递增计数器
+        ROW_HIT_COUNT.fetch_add(1, Ordering::Relaxed);
+    }
+    hit
 }
 
 /// 缓存行
@@ -47,7 +56,7 @@ pub fn invalidate_table_rows(table: &str) {
 pub fn row_cache_stats() -> CacheStats {
     CacheStats {
         entries: ROW_CACHE.entry_count() as usize,
-        total_hits: 0,
+        total_hits: ROW_HIT_COUNT.load(Ordering::Relaxed),
     }
 }
 

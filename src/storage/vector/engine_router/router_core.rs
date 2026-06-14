@@ -61,7 +61,7 @@ impl VectorEngineRouter {
             self.train_ivf_pq();
         }
         if self.config.auto_pq_threshold > 0 && total >= self.config.auto_pq_threshold && !self.hnsw.is_pq_enabled() {
-            let pq_m = (self.config.dim / 16).max(4).min(32);
+            let pq_m = (self.config.dim / 16).clamp(4, 32);
             self.hnsw.enable_pq(pq_m);
         }
         if self.ivf_pq_trained {

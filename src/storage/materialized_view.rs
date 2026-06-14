@@ -1,4 +1,4 @@
-﻿//! 增量物化视图（DBSP — VLDB 2025 理论基础）
+//! 增量物化视图（DBSP — VLDB 2025 理论基础）
 //!
 //! 基于 Observe/Subscribe 事件系统实现增量视图维护：
 //! 1. 定义视图（查询规则 + 聚合/投影）
@@ -121,8 +121,8 @@ fn incremental_update(data: &mut ViewData, view_type: &ViewType, event: &crate::
                     }
                 }
                 ChangeEventType::Delete => {
-                    if let Some(id_val) = event.data.get("_id") {
-                        rows.retain(|r| r.get("_id") != Some(id_val));
+                    if let Some(id_val) = event.data.get("id") {
+                        rows.retain(|r| r.get("id") != Some(id_val));
                     }
                 }
                 _ => {}
@@ -139,8 +139,8 @@ fn incremental_update(data: &mut ViewData, view_type: &ViewType, event: &crate::
                     }
                 }
                 ChangeEventType::Delete => {
-                    if let Some(id_val) = event.data.get("_id") {
-                        rows.retain(|r| r.get("_id") != Some(id_val));
+                    if let Some(id_val) = event.data.get("id") {
+                        rows.retain(|r| r.get("id") != Some(id_val));
                     }
                 }
                 _ => {}

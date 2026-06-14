@@ -1,4 +1,4 @@
-﻿//! 社区发现（简化 Louvain）
+//! 社区发现（简化 Louvain）
 //!
 //! 基于模块度优化的贪心算法：
 //!   1. 每个实体初始为一个社区
@@ -194,7 +194,7 @@ fn build_result(
         comm_id += 1;
     }
 
-    result.sort_by(|a, b| b.members.len().cmp(&a.members.len()));
+    result.sort_by_key(|a| std::cmp::Reverse(a.members.len()));
     for (i, comm) in result.iter_mut().enumerate() {
         comm.id = i;
     }

@@ -92,10 +92,9 @@ impl super::PksEngine {
     pub fn find_range_sorted(&self, field: &str, low: f64, high: f64) -> Vec<u64> {
         let mut result = Vec::new();
         for meta in self.regions.metas() {
-            if meta.state == super::super::region::RegionState::Sealed {
-                if let Some(ptrs) = self.regions.find_range_sorted(meta.id, field, low, high) {
-                    result.extend(ptrs);
-                }
+            // 查询所有 region（包括 Active），确保不遗漏最新写入的数据
+            if let Some(ptrs) = self.regions.find_range_sorted(meta.id, field, low, high) {
+                result.extend(ptrs);
             }
         }
         result

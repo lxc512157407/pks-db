@@ -454,13 +454,27 @@ impl VectorStore {
     ///
     /// 根据用户角色对应的命名空间权限，过滤掉用户无权访问的向量。
     /// 若未启用 RBAC，则退化为普通搜索。
+    ///
+    /// **过度搜索策略**：先搜 k/searchable_ratio 倍（上限 k*10），
+    /// 再过滤无权限向量，最后截断到 k，避免结果远少于 k 的问题。
     pub fn search_with_rbac(&mut self, query: &[f32], k: usize, user_id: u64) -> Vec<SearchResult> {
         if let Some(ref rbac) = self.rbac {
             let searchable = rbac.get_searchable_vectors(user_id);
+            let total = self.len();
+            let searchable_ratio = searchable.len() as f32 / total.max(1) as f32;
+            // 过度搜索以补偿过滤导致的结果减少
+            let over_fetch = if searchable_ratio > 0.0 {
+                (k as f32 / searchable_ratio).ceil() as usize
+            } else {
+                k
+            };
+            let search_k = over_fetch.min(k * 10).max(k);
+
             self.router
-                .search(query, k)
+                .search(query, search_k)
                 .into_iter()
                 .filter(|(id, _)| searchable.contains(id))
+                .take(k)
                 .map(|(id, score)| SearchResult { id, score })
                 .collect()
         } else {
