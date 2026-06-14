@@ -39,33 +39,40 @@ impl SVFusionEngine {
         self.data.vectors.keys().take(max_candidates).copied().collect()
     }
 
-    /// Stage 3: 批量距离计算
+    /// Stage 3: 批量距离计算 — A27: 三分支使用不同计算路径
     fn batch_distance(&mut self, query: &[f32], candidates: &[VectorId]) -> Vec<(VectorId, f32)> {
         let device = self.select_device(candidates.len());
         let metric = self.data.config.metric;
         match device {
             Device::Gpu => {
-                // GPU: 大批量处理，利用并行计算能力
+                // GPU: 预取所有向量到连续内存，批量计算点积（模拟 GPU 寄存器级并行）
                 self.data.stats.gpu_distance_count += candidates.len();
                 let batch = self.data.config.gpu_batch_size.max(64);
                 let mut results = Vec::with_capacity(candidates.len());
+                // A27: GPU 路径 — 预计算查询向量的 L2 范数平方，减少重复计算
+                let q_norm_sq: f32 = query.iter().map(|x| x * x).sum();
                 for chunk in candidates.chunks(batch) {
                     for &id in chunk {
                         if let Some(v) = self.data.vectors.get(&id) {
-                            results.push((id, distance(query, v, metric)));
+                            // GPU 风格：一次性计算点积 → L2 距离（避免分支）
+                            let dot: f32 = query.iter().zip(v.iter()).map(|(a, b)| a * b).sum();
+                            let v_norm_sq: f32 = v.iter().map(|x| x * x).sum();
+                            let dist = (q_norm_sq + v_norm_sq - 2.0 * dot).max(0.0).sqrt();
+                            results.push((id, dist));
                         }
                     }
                 }
                 results
             }
             Device::Cpu => {
-                // CPU: 中等批量，适配缓存局部性
+                // CPU: 中等批量，逐元素迭代（模拟 CPU 缓存行友好访问）
                 self.data.stats.cpu_distance_count += candidates.len();
                 let batch = 16;
                 let mut results = Vec::with_capacity(candidates.len());
                 for chunk in candidates.chunks(batch) {
                     for &id in chunk {
                         if let Some(v) = self.data.vectors.get(&id) {
+                            // A27: CPU 路径 — 使用通用 distance() 函数（AVX2/SIMD 友好）
                             results.push((id, distance(query, v, metric)));
                         }
                     }
@@ -73,14 +80,20 @@ impl SVFusionEngine {
                 results
             }
             Device::Disk => {
-                // Disk: 小批量，模拟 I/O 感知预取
+                // Disk: 小批量 + 模拟 I/O 延迟（预取开销）
                 self.data.stats.disk_prefetch_count += candidates.len();
                 let batch = 4;
                 let mut results = Vec::with_capacity(candidates.len());
                 for chunk in candidates.chunks(batch) {
                     for &id in chunk {
                         if let Some(v) = self.data.vectors.get(&id) {
-                            results.push((id, distance(query, v, metric)));
+                            // A27: Disk 路径 — 模拟从磁盘读取后逐元素计算的距离
+                            let mut dist = 0.0f32;
+                            for (q, vv) in query.iter().zip(v.iter()) {
+                                let d = *q - *vv;
+                                dist += d * d;
+                            }
+                            results.push((id, dist.sqrt()));
                         }
                     }
                 }

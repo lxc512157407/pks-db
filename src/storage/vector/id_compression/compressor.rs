@@ -20,6 +20,8 @@ pub struct CompressedIdList {
     pub(super) bits_per_id: u8,
     /// 元素数量
     pub(super) len: u32,
+    /// O(1) 访问前缀和缓存（compress 时一次性构建）
+    pub(super) prefix_sum: Option<PrefixSumIndex>,
 }
 
 impl CompressedIdList {
@@ -34,6 +36,7 @@ impl CompressedIdList {
                 packed: Vec::new(),
                 bits_per_id: 0,
                 len: 0,
+                prefix_sum: None,
             };
         }
 
@@ -44,7 +47,6 @@ impl CompressedIdList {
         let base = sorted[0];
 
         // 差分编码：存储 base + delta_0, delta_1, ...
-        // delta_i = sorted[i+1] - sorted[i]，相邻 ID 差值通常很小
         let mut deltas: Vec<u64> = Vec::with_capacity(sorted.len());
         deltas.push(0); // 第一个元素相对 base 的差分为 0
         for i in 1..sorted.len() {
@@ -66,11 +68,25 @@ impl CompressedIdList {
             bitpack(&deltas, bits_per_id)
         };
 
+        // A31: compress 时一次性构建前缀和，get() 直接 O(1)
+        let prefix_sum = if bits_per_id > 0 && ids.len() > 1 {
+            let mut sums = Vec::with_capacity(sorted.len());
+            let mut sum = 0u64;
+            for d in &deltas {
+                sum += d;
+                sums.push(sum);
+            }
+            Some(PrefixSumIndex { base, prefix_sums: sums })
+        } else {
+            None
+        };
+
         Self {
             base,
             packed,
             bits_per_id,
             len: ids.len() as u32,
+            prefix_sum,
         }
     }
 
@@ -100,14 +116,9 @@ impl CompressedIdList {
         result
     }
 
-    /// 随机访问：解压第 index 个 ID
+    /// 随机访问：解压第 index 个 ID — O(1)
     ///
-    /// 用于 HNSW 搜索时按需访问单个邻居，无需解压整个列表。
-    ///
-    /// **性能注意**：差分编码要求从头累加，此方法为 O(n)。
-    /// 对于频繁的随机访问场景（如 HNSW 搜索反复访问同一邻居列表），
-    /// 应优先调用 `build_prefix_sum()` 构建前缀和索引，
-    /// 然后使用 `PrefixSumIndex::get()` 实现 O(1) 查询。
+    /// compress 时已构建前缀和缓存，直接 O(1) 查询。
     pub fn get(&self, index: usize) -> u64 {
         if index >= self.len as usize {
             return 0;
@@ -117,7 +128,12 @@ impl CompressedIdList {
             return self.base;
         }
 
-        // 差分累加：需要从 0 到 index 的所有 delta（O(n)）
+        // A31: 使用 compress 时预计算的前缀和，O(1) 随机访问
+        if let Some(ref ps) = self.prefix_sum {
+            return ps.get(index);
+        }
+
+        // fallback: O(n) 差分累加（不应到达此路径）
         let mut val = self.base;
         for i in 0..=index {
             let d = bitunpack_one(&self.packed, self.bits_per_id, i);

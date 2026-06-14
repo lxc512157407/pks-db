@@ -97,7 +97,7 @@ impl DsqpExecutor {
                     .map(|(_, v)| v)
             });
         let store = match store {
-            Some(s) => s,
+            Some(s) => s.lock(),
             None => return,
         };
         let snapshot = store.snapshot();

@@ -225,6 +225,39 @@ impl PksEngine {
         Ok(())
     }
 
+    /// 应用 CAMAL 调优参数到所有 region 的 JournalWriter
+    pub fn apply_camal_config(
+        &self,
+        memtable_size: usize,
+        batch_count: usize,
+        flush_interval_ms: u64,
+    ) -> EngineResult<()> {
+        for meta in self.regions.metas() {
+            if let Some(journal) = self.regions.get_journal(meta.id) {
+                let mut writer = journal.writer.lock().unwrap();
+                // memtable_size 对应 batch 缓冲区大小
+                writer.batch_max_bytes = memtable_size;
+                // batch_count 对应单批次最大记录数
+                writer.batch_max_count = batch_count;
+                // flush_interval 对应刷盘间隔
+                writer.flush_interval_ms = flush_interval_ms;
+            }
+        }
+        tracing::info!(
+            memtable_size,
+            batch_count,
+            flush_interval_ms,
+            "CAMAL 配置已应用到 {} 个 region",
+            self.regions.metas().len()
+        );
+        Ok(())
+    }
+
+    /// 设置 Region 封存阈值（bytes），供 CAMAL 调优使用
+    pub fn set_max_region_bytes(&self, bytes: u64) {
+        self.regions.max_region_bytes.store(bytes, std::sync::atomic::Ordering::Release);
+    }
+
     pub fn region_count(&self) -> usize {
         self.regions.metas().len()
     }

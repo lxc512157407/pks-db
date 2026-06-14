@@ -1,5 +1,4 @@
 use super::error::EngineResult;
-use super::fidx_worker::FidxMsg;
 use crate::storage::bitcask::format;
 use crate::storage::bitcask::index::ReplaceResult;
 use std::sync::atomic::Ordering;
@@ -111,23 +110,21 @@ impl super::PksEngine {
         }
 
         for (old_offset, pair_idx, new_offset) in &fidx_replaces {
-            let _ = self.fidx_sender.send((
-                ns_id,
-                FidxMsg::Replace(*old_offset, pairs[*pair_idx].1.clone(), *new_offset),
-            ));
+            let mut fidx = ns.field_indexes.write();
+            fidx.remove_by_ptr(*old_offset);
+            fidx.insert_record(&pairs[*pair_idx].1, *new_offset);
         }
         for (pair_idx, offset) in &fidx_inserts {
-            let _ = self.fidx_sender.send((ns_id, FidxMsg::Insert(pairs[*pair_idx].1.clone(), *offset)));
+            ns.field_indexes.write().insert_record(&pairs[*pair_idx].1, *offset);
         }
 
-        // A92: 一致性说明 — 单条 insert 同步更新 field_indexes，而 insert_many
-        // 通过异步 channel 更新 fidx。批量插入后立即查询可能无法命中二级索引，
-        // 需等待 fidx worker 处理完成（sync_channel 容量为 8192，通常 <1ms）。
-        // 如需强一致，可在批量插入后主动 sleep 或添加 sync 屏障。
+        // A92: insert_many 现已同步更新 field_indexes，与单条 insert 行为一致。
+        // 批量插入后立即可通过二级索引查询到新数据。
         tracing::debug!(
             ns_id,
-            count = fidx_inserts.len() + fidx_replaces.len(),
-            "insert_many: fidx 通过异步 channel 更新，查询可能存在短暂延迟"
+            insert_count = fidx_inserts.len(),
+            replace_count = fidx_replaces.len(),
+            "insert_many: fidx 同步更新完成"
         );
 
         Ok(batch.offsets.clone())

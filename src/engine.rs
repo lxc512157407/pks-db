@@ -7,6 +7,7 @@ use crate::storage::bitcask_backend::BitcaskBackend;
 use crate::storage::pax_backend::PaxBackend;
 use crate::storage::pks_backend::StorageBackend;
 use std::sync::Arc;
+use parking_lot::Mutex as PLMutex;
 use tokio::task::JoinSet;
 
 /// PKS-DB 数据库引擎
@@ -96,9 +97,10 @@ impl PksDb {
             Err(_) => return,
         };
         for (key, store) in stores.iter() {
+            let store = store.lock();
             let file_name = format!("{}.pksv", key.replace("::", "__"));
             let path = vec_dir.join(&file_name);
-            if let Err(e) = crate::storage::vector::save_store(store, &path) {
+            if let Err(e) = crate::storage::vector::save_store(&store, &path) {
                 tracing::warn!("向量索引 {} 持久化失败: {}", key, e);
             }
         }
@@ -130,6 +132,7 @@ impl PksDb {
                         .and_then(|s| s.to_str())
                         .unwrap_or("")
                         .replace("__", "::");
+                    let store = Arc::new(PLMutex::new(store));
                     stores.insert(key, store);
                 }
             }

@@ -1,7 +1,7 @@
 //! CAMAL 自动调优模块
 //!
 //! 职责：
-//! 1. CamalTune：自动调优 LSM-Tree 参数
+//! 1. CamalTune：自动调优 Bitcask 引擎参数（region_size / gc_threshold / batch_buffer / flush_interval）
 //! 2. CamalStatus：查询调优状态
 
 use super::super::DsqpExecutor;
@@ -47,6 +47,11 @@ impl DsqpExecutor {
                 .get("value_size")
                 .and_then(|v| v.as_u64())
                 .unwrap_or(256) as u32,
+            update_frequency: req
+                .data
+                .get("update_frequency")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.2),
         };
 
         let weights = CostWeights {
@@ -76,28 +81,18 @@ impl DsqpExecutor {
         let best = tuner.best_params();
         let summary = tuner.summary();
 
-        // Bitcask 引擎暂无运行时参数更新 API，将调优建议记录到日志供运维参考
-        tracing::info!(
-            table = %req.table,
-            size_ratio = best.size_ratio,
-            compaction_style = ?best.compaction_style,
-            memtable_size_mb = best.memtable_size / (1024 * 1024),
-            block_size_kb = best.block_size / 1024,
-            bloom_bits = best.bloom_bits_per_key,
-            improvement_pct = format!("{:.1}", result.improvement_pct),
-            configs_explored = summary.configs_explored,
-            "CAMAL 调优建议（需手动应用到存储引擎）"
-        );
+        // 将 Bitcask 参数应用到存储引擎
+        self.apply_bitcask_params(best);
 
         Ok(DsqpResponse {
             status: "success".into(),
             data: vec![HashMap::from([
-                ("size_ratio".into(), json!(best.size_ratio)),
-                ("compaction_style".into(), json!(best.compaction_style.to_string())),
-                ("memtable_size_mb".into(), json!(best.memtable_size / (1024 * 1024))),
-                ("block_size_kb".into(), json!(best.block_size / 1024)),
-                ("bloom_bits_per_key".into(), json!(best.bloom_bits_per_key)),
+                ("region_size_mb".into(), json!(best.region_size_mb)),
+                ("gc_sealed_threshold".into(), json!(best.gc_sealed_threshold)),
+                ("batch_buffer_kb".into(), json!(best.batch_buffer_kb)),
+                ("flush_interval_ms".into(), json!(best.flush_interval_ms)),
                 ("improvement_pct".into(), json!(format!("{:.1}%", result.improvement_pct))),
+                ("reason".into(), json!(result.reason)),
                 ("configs_explored".into(), json!(summary.configs_explored)),
                 ("rounds".into(), json!(summary.rounds)),
             ])],
@@ -108,6 +103,39 @@ impl DsqpExecutor {
             error_code: None,
             ..Default::default()
         })
+    }
+
+    /// 将 CAMAL 调优参数应用到 Bitcask 引擎
+    fn apply_bitcask_params(&self, params: &crate::storage::camal_tuner::BitcaskParams) {
+        // 1. region_size → RegionManager.max_region_bytes
+        let region_bytes = params.region_size_mb as u64 * 1024 * 1024;
+        if let Err(e) = self.storage.set_region_size(region_bytes) {
+            tracing::warn!(error = %e, "CAMAL: region_size 应用失败");
+        }
+
+        // 2. gc_sealed_threshold → BitcaskBackend.gc_sealed_threshold
+        if let Err(e) = self.storage.set_gc_threshold(params.gc_sealed_threshold as usize) {
+            tracing::warn!(error = %e, "CAMAL: gc_threshold 应用失败");
+        }
+
+        // 3. batch_buffer_kb + flush_interval_ms → JournalWriter
+        let batch_bytes = params.batch_buffer_kb as usize * 1024;
+        let batch_count = (batch_bytes / 256).clamp(64, 8192); // 256B per record avg
+        if let Err(e) = self.storage.apply_camal_config(
+            batch_bytes,
+            batch_count,
+            params.flush_interval_ms as u64,
+        ) {
+            tracing::warn!(error = %e, "CAMAL: batch/flush 参数应用失败");
+        }
+
+        tracing::info!(
+            region_size_mb = params.region_size_mb,
+            gc_threshold = params.gc_sealed_threshold,
+            batch_buffer_kb = params.batch_buffer_kb,
+            flush_interval_ms = params.flush_interval_ms,
+            "CAMAL 参数已应用到 Bitcask 引擎"
+        );
     }
 
     /// CAMAL 调优状态
@@ -121,9 +149,10 @@ impl DsqpExecutor {
                     ("rounds".into(), json!(summary.rounds)),
                     ("configs_explored".into(), json!(summary.configs_explored)),
                     ("best_cost".into(), json!(format!("{:.4}", summary.best_cost))),
-                    ("best_size_ratio".into(), json!(summary.best_params.size_ratio)),
-                    ("best_compaction".into(), json!(summary.best_params.compaction_style.to_string())),
-                    ("best_memtable_mb".into(), json!(summary.best_params.memtable_size / (1024 * 1024))),
+                    ("best_region_mb".into(), json!(summary.best_params.region_size_mb)),
+                    ("best_gc_threshold".into(), json!(summary.best_params.gc_sealed_threshold)),
+                    ("best_batch_kb".into(), json!(summary.best_params.batch_buffer_kb)),
+                    ("best_flush_ms".into(), json!(summary.best_params.flush_interval_ms)),
                 ])],
                 total: Some(1),
                 operation: "camal_status".into(),

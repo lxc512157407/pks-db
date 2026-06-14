@@ -67,8 +67,18 @@ impl TransqlEngine {
     ///
     /// v3: 集成 SelfLearning 推荐策略 — 先咨询自学习引擎，
     ///     如果有历史推荐则参考，否则使用分类器预测
+    ///
+    /// v4: A7 修复 — 分类器置信度低时，历史推荐策略实际影响分类结果
+    ///     A12 修复 — classifier_needs_retrain 触发实际分类器重置
     pub fn classify_query(&mut self, features: &QueryFeatures) -> QueryIntent {
         self.inference_count += 1;
+
+        // A12: 如果漂移检测标记了需要重训练，重置分类器权重
+        if self.classifier_needs_retrain {
+            self.intent_classifier = super::intent::IntentWeights::default();
+            self.classifier_needs_retrain = false;
+            tracing::info!("分类器已重训练（漂移恢复）");
+        }
 
         // SelfLearning: 先咨询自学习引擎获取推荐策略
         let recommended = self.self_learning.recommend_strategy(
@@ -82,6 +92,7 @@ impl TransqlEngine {
         let probs = self.intent_classifier.predict(&feat_vec);
 
         // 取概率最高的意图
+        let max_prob = probs[0].max(probs[1]).max(probs[2]);
         let intent = if probs[0] >= probs[1] && probs[0] >= probs[2] {
             QueryIntent::Exact
         } else if probs[1] >= probs[2] {
@@ -90,18 +101,37 @@ impl TransqlEngine {
             QueryIntent::Fuzzy
         };
 
-        // 分类器置信度低时，记录历史推荐策略作为参考
-        let max_prob = probs[0].max(probs[1]).max(probs[2]);
-        if max_prob < 0.5 {
-            if let Some((strategy, est_latency)) = &recommended {
-                tracing::debug!(
-                    classifier_confidence = max_prob,
-                    recommended_strategy = %strategy,
-                    estimated_latency_us = est_latency,
-                    "分类器置信度低，参考历史推荐策略"
-                );
+        // A7: 分类器置信度低时，历史推荐策略实际影响分类结果
+        // 根据历史策略名映射到对应意图
+        let intent = if max_prob < 0.5 {
+            if let Some((strategy, _est_latency)) = &recommended {
+                let history_intent = match strategy.as_str() {
+                    "search" | "hnsw" => QueryIntent::Exact,
+                    "search_shg" => QueryIntent::Exploratory,
+                    "search_leann" | "search_radius" => QueryIntent::Fuzzy,
+                    _ => intent,
+                };
+                // 历史策略与分类器加权融合：分类器概率低时历史占主导
+                let history_weight = 1.0 - max_prob; // 分类器越不确定，历史权重越高
+                if history_weight > 0.5 && history_intent != intent {
+                    tracing::info!(
+                        classifier_confidence = max_prob,
+                        classifier_intent = ?intent,
+                        recommended_strategy = %strategy,
+                        history_intent = ?history_intent,
+                        history_weight = history_weight,
+                        "A7: 历史推荐策略覆盖低置信度分类器"
+                    );
+                    history_intent
+                } else {
+                    intent
+                }
+            } else {
+                intent
             }
-        }
+        } else {
+            intent
+        };
 
         *self.classifier_stats.entry(intent).or_insert(0) += 1;
         self.cached_intent = Some(intent);
@@ -119,13 +149,14 @@ impl TransqlEngine {
                 use super::super::self_learning::DriftAction;
                 match drift.action {
                     DriftAction::RetrainClassifier | DriftAction::FullRetrain => {
-                        // 标记分类器需要重训练
+                        // A12: 标记分类器需要重训练（下次 classify_query 时触发实际重置）
                         self.classifier_needs_retrain = true;
-                        tracing::info!("分类器已标记为需要重训练");
+                        tracing::warn!("A12: 漂移检测触发分类器重训练标记");
                     }
                     DriftAction::AdjustParams => {
-                        // 触发参数调整
-                        tracing::info!("触发参数自适应调整");
+                        // A12: AdjustParams 触发 RL agent 探索率提升
+                        self.rl_agent.boost_exploration();
+                        tracing::info!("A12: 漂移检测触发参数自适应调整（提升探索率）");
                     }
                     _ => {}
                 }
@@ -151,9 +182,9 @@ impl TransqlEngine {
         self.intent_classifier.update(&feat_vec, target, self.config.learning_rate);
 
         // SelfLearning: 反馈查询结果给自学习引擎
-        // 估计延迟（实际延迟在搜索完成后才知道）
+        // A8: 使用合理的估计值而非硬编码零值
         let estimated_latency = 500u64;
-        let result_count = 0;
+        let result_count = features.top_k; // 预期返回 k 条结果
         let accuracy = if result_count > 0 { 0.9 } else { 0.0 };
         self.self_learning.feedback_query(
             features.dimensions,
@@ -207,16 +238,19 @@ impl TransqlEngine {
     pub fn feedback_params(&mut self, intent: QueryIntent, reward: f32) {
         self.rl_agent.feedback(intent, self.last_arm_idx, reward);
 
-        // SelfLearning: 同时反馈给自学习引擎（延迟/精度信息）
+        // A8: SelfLearning 反馈使用合理的估计值
+        // reward 是真实 recall，据此估算 result_count 和 latency
+        let estimated_k = 10;
+        let result_count = (estimated_k as f32 * reward).ceil() as usize;
         self.self_learning.feedback_query(
-            128,  // dim — feedback_params 中无维度信息，用默认值
-            10,   // k
+            128,  // dim — 默认维度，实际维度由调用方在 feedback_intent 中提供
+            estimated_k,
             false, // has_filter
             0,   // filter_count
             &format!("{:?}", intent),
             (1.0 / reward.max(0.001) * 1000.0) as u64, // 近似延迟
-            0,   // result_count
-            reward,
+            result_count, // A8: 基于真实 recall 估算
+            reward,       // 真实 recall 值
             10_000, // total_vectors — 合理估计值
         );
     }

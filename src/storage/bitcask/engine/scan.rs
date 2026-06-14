@@ -130,8 +130,8 @@ impl super::PksEngine {
         value: &serde_json::Value,
     ) -> EngineResult<Vec<(Vec<u8>, Vec<u8>)>> {
         let ns = self.get_ns_runtime(ns_name)?;
-        // A62: ZoneMap 区域裁剪 — 当查询值为数值时，先用 zone_map_candidates 裁剪候选 region
-        if let Some(num) = value.as_f64() {
+        // A62: ZoneMap 区域裁剪 — 当查询值为数值时，用 zone_map_candidates 过滤候选 region
+        let zone_candidates: Option<std::collections::HashSet<u16>> = if let Some(num) = value.as_f64() {
             let candidates = self.zone_map_candidates(field, num);
             tracing::debug!(
                 ns = %ns_name,
@@ -141,14 +141,43 @@ impl super::PksEngine {
                 total_regions = self.regions.metas().len(),
                 "A62: ZoneMap 区域裁剪"
             );
-        }
+            if candidates.is_empty() {
+                // 无任何 region 的 ZoneMap 覆盖该值范围，直接返回空
+                return Ok(Vec::new());
+            }
+            Some(candidates)
+        } else {
+            None
+        };
+
         let matched_ptrs = ns.field_indexes.read().query_eq(field, value);
         if matched_ptrs.is_empty() {
             return Ok(Vec::new());
         }
 
-        let mut result = Vec::with_capacity(matched_ptrs.len());
-        for ptr in matched_ptrs {
+        // A62: 用 ZoneMap candidates 过滤 matched_ptrs
+        let filtered_ptrs: Vec<u64> = if let Some(ref candidates) = zone_candidates {
+            let before = matched_ptrs.len();
+            let filtered: Vec<u64> = matched_ptrs.into_iter()
+                .filter(|ptr| {
+                    let rid = super::super::region::RegionManager::region_id_of(*ptr);
+                    candidates.contains(&rid)
+                })
+                .collect();
+            if filtered.len() < before {
+                tracing::debug!(
+                    zone_map_filtered = before - filtered.len(),
+                    zone_map_remaining = filtered.len(),
+                    "A62: ZoneMap 裁剪了 {} 个不在目标 region 中的结果", before - filtered.len()
+                );
+            }
+            filtered
+        } else {
+            matched_ptrs
+        };
+
+        let mut result = Vec::with_capacity(filtered_ptrs.len());
+        for ptr in filtered_ptrs {
             if let Some(value_bytes) = self.read_value_at(ptr, ns.id)? {
                 if let Some(key) = self.key_at_offset(ptr, ns.id) {
                     result.push((key, value_bytes));

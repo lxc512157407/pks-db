@@ -1,4 +1,4 @@
-﻿//! PKS-DB 存储后端模块
+//! PKS-DB 存储后端模块
 //!
 //! 自研 Bitcask 引擎已完全替代 emdb
 //!
@@ -124,6 +124,26 @@ pub trait StorageBackend: Send + Sync {
 
     fn count(&self, table: &str) -> crate::error::PksResult<u64>;
     fn flush(&self) -> crate::error::PksResult<()>;
+
+    /// 应用 CAMAL 调优参数到存储引擎（运行时调整刷盘策略）
+    fn apply_camal_config(
+        &self,
+        _memtable_size: usize,
+        _batch_count: usize,
+        _flush_interval_ms: u64,
+    ) -> crate::error::PksResult<()> {
+        Ok(()) // 默认空实现
+    }
+
+    /// 设置 Region 封存阈值（bytes），供 CAMAL 调优使用
+    fn set_region_size(&self, _bytes: u64) -> crate::error::PksResult<()> {
+        Ok(()) // 默认空实现
+    }
+
+    /// 设置 GC 触发阈值（sealed region 数量），供 CAMAL 调优使用
+    fn set_gc_threshold(&self, _threshold: usize) -> crate::error::PksResult<()> {
+        Ok(()) // 默认空实现
+    }
 
     /// 事务操作
     fn begin(&self, txn_id: &str) -> crate::error::PksResult<Transaction>;

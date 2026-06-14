@@ -59,13 +59,21 @@ impl VectorEngineRouter {
             }
         };
         let latency_us = start.elapsed().as_micros() as u64;
-        // 估计召回率：结果数 >= k 时假定为高召回，但基于实际结果数与 k 的比值动态估计，而非固定 0.95
+        // A28: 动态召回率估计 — 基础值随引擎类型、结果数、k 的关系调整
+        // HNSW 通常召回更高 (base 0.92)，IVF-PQ 略低 (base 0.85)
+        let engine_base = match effective_engine {
+            EngineType::Hnsw => 0.92,
+            EngineType::IvfPq => 0.85,
+        };
+        let result_ratio = results.len() as f32 / k.max(1) as f32;
         let recall_est = if results.is_empty() {
             0.0
-        } else if results.len() >= k {
-            0.90 + (results.len() as f32 / (k * 2).max(1) as f32).min(0.1)
+        } else if result_ratio >= 1.0 {
+            // 返回了 >= k 个结果：基础值 + 超额奖励（最多 +0.08）
+            (engine_base + (result_ratio - 1.0).min(0.2) * 0.4).min(1.0)
         } else {
-            results.len() as f32 / k as f32
+            // 返回不足 k 个结果：按比例缩放
+            engine_base * result_ratio
         };
         self.utune.write().unwrap().record_result(utune_choice, latency_us, recall_est);
         // Quake 分区统计：记录本次查询到路由分区

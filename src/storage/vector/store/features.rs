@@ -42,8 +42,9 @@ impl VectorStore {
     /// 图+向量混合搜索（TigerVector VLDB 2025）
     ///
     /// 结合图结构（节点标签/边关系）和向量相似度进行联合检索。
-    pub fn graph_vector_search(&self, query: &[f32], k: usize) -> Vec<SearchResult> {
-        if let Some(ref gv) = self.graph_vector {
+    /// A32: 需要 &mut self 以支持 LSH ANN 索引初始化
+    pub fn graph_vector_search(&mut self, query: &[f32], k: usize) -> Vec<SearchResult> {
+        if let Some(ref mut gv) = self.graph_vector {
             gv.vector_search(query, k)
                 .into_iter()
                 .map(|(id, score)| SearchResult { id, score })

@@ -17,7 +17,8 @@ pub struct RegionManager {
     pub(crate) metas: parking_lot::RwLock<HashMap<u16, RegionMeta>>,
     pub(crate) active_region: AtomicU64,
     pub(crate) sync_policy: SyncPolicy,
-    pub(crate) max_region_bytes: u64,
+    /// Region 封存阈值（bytes），运行时可被 CAMAL 调整
+    pub(crate) max_region_bytes: AtomicU64,
     pub(crate) memory: bool,
 }
 
@@ -37,7 +38,7 @@ impl RegionManager {
             metas: parking_lot::RwLock::new(metas),
             active_region: AtomicU64::new(active_region as u64),
             sync_policy,
-            max_region_bytes: DEFAULT_MAX_REGION_BYTES,
+            max_region_bytes: AtomicU64::new(DEFAULT_MAX_REGION_BYTES),
             memory: false,
         })
     }
@@ -126,7 +127,7 @@ impl RegionManager {
             metas: parking_lot::RwLock::new(metas),
             active_region: AtomicU64::new(0),
             sync_policy: SyncPolicy::OnFlush,
-            max_region_bytes: DEFAULT_MAX_REGION_BYTES,
+            max_region_bytes: AtomicU64::new(DEFAULT_MAX_REGION_BYTES),
             memory: true,
         })
     }

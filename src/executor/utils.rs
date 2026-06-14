@@ -106,13 +106,13 @@ impl DsqpExecutor {
         if let Ok(mut stores) = VECTOR_STORES.write() {
             // 清理主表索引
             if let Some(vs) = stores.get_mut(table) {
-                vs.remove(key as u64);
+                vs.lock().remove(key as u64);
             }
             // A86: 清理多向量字段索引（table::field 格式）
             let prefix = format!("{}::", table);
             for (store_key, vs) in stores.iter_mut() {
                 if store_key.starts_with(&prefix) {
-                    vs.remove(key as u64);
+                    vs.lock().remove(key as u64);
                 }
             }
         }

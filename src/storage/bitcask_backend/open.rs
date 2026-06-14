@@ -11,8 +11,11 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
-/// 已封存 Region 达到此数量时触发 GC 压缩
-const GC_SEALED_THRESHOLD: usize = 4;
+/// 已封存 Region 达到此数量时触发 GC 压缩（运行时可被 CAMAL 调整）
+use std::sync::atomic::AtomicUsize;
+
+/// GC 阈值默认值
+const DEFAULT_GC_SEALED_THRESHOLD: usize = 4;
 
 /// BitcaskBackend 存储后端
 #[allow(dead_code)]
@@ -23,6 +26,8 @@ pub struct BitcaskBackend {
     pub(crate) indexes: RwLock<HashMap<String, FieldIndex>>,
     pub(crate) record_cache: PLRwLock<HashMap<String, HashMap<i64, Arc<Row>>>>,
     pub(crate) block_indexes: RwLock<HashMap<String, ZoneMap>>,
+    /// GC 触发阈值（运行时可被 CAMAL 调整）
+    pub(crate) gc_sealed_threshold: Arc<AtomicUsize>,
     _gc_worker: Option<GcWorker>,
 }
 
@@ -37,6 +42,7 @@ impl BitcaskBackend {
             indexes: RwLock::new(HashMap::new()),
             record_cache: PLRwLock::new(HashMap::new()),
             block_indexes: RwLock::new(HashMap::new()),
+            gc_sealed_threshold: Arc::new(AtomicUsize::new(DEFAULT_GC_SEALED_THRESHOLD)),
             _gc_worker: None,
         })
     }
@@ -46,10 +52,14 @@ impl BitcaskBackend {
             PksEngine::open(path).map_err(|e| PksError::StorageError(e.to_string()))?,
         );
 
+        // GC 阈值——运行时可被 CAMAL 调整
+        let gc_threshold = Arc::new(AtomicUsize::new(DEFAULT_GC_SEALED_THRESHOLD));
+
         // 启动后台 GC — 复用 GcWorker 的循环/休眠/shutdown 逻辑
         let engine_for_check = Arc::clone(&engine);
+        let gc_threshold_for_check = Arc::clone(&gc_threshold);
         let check_fn = Arc::new(move || {
-            engine_for_check.sealed_region_count() >= GC_SEALED_THRESHOLD
+            engine_for_check.sealed_region_count() >= gc_threshold_for_check.load(std::sync::atomic::Ordering::Acquire)
         });
         let engine_for_compact = Arc::clone(&engine);
         let compact_fn = Arc::new(move || {
@@ -65,6 +75,7 @@ impl BitcaskBackend {
             indexes: RwLock::new(HashMap::new()),
             record_cache: PLRwLock::new(HashMap::new()),
             block_indexes: RwLock::new(HashMap::new()),
+            gc_sealed_threshold: gc_threshold,
             _gc_worker: gc_worker,
         })
     }

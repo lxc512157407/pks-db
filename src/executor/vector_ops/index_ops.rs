@@ -11,6 +11,8 @@ use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::vector::VectorStore;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::sync::Arc;
+use parking_lot::Mutex as PLMutex;
 
 impl DsqpExecutor {
     /// 自动索引向量数据（支持 $vector / $vector_<name> 多字段）
@@ -48,8 +50,8 @@ impl DsqpExecutor {
             PksError::Internal(format!("获取向量索引写锁失败: {}", e))
         })?;
         let store = stores.entry(store_key)
-            .or_insert_with(|| VectorStore::new_featured(dim));
-        store.insert(key as u64, vector, meta);
+            .or_insert_with(|| Arc::new(PLMutex::new(VectorStore::new_featured(dim))));
+        store.lock().insert(key as u64, vector, meta);
         Ok(())
     }
 
@@ -62,7 +64,10 @@ impl DsqpExecutor {
         })?;
 
         let (fragment_rate, live_count) = match stores.get_mut(&store_key) {
-            Some(store) => (store.compact(), store.len()),
+            Some(store) => {
+                let mut store = store.lock();
+                (store.compact(), store.len())
+            },
             None => {
                 return Ok(DsqpResponse::ok(
                     "vector_compact", &req.table,

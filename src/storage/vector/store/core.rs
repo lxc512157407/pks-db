@@ -53,6 +53,20 @@ pub struct VectorStore {
     pub(crate) ivf2: Option<super::super::ivf2::Ivf2Index>,
     /// SVFusion CPU-GPU 协同引擎（VLDB 2025）
     pub(crate) svfusion: Option<super::super::svfusion::SVFusionEngine>,
+
+    // A1: 运行时负载追踪
+    /// 最近一次搜索时间（用于 QPS 估算）
+    search_timestamps: Vec<std::time::Instant>,
+    /// 自上次计算后的搜索次数
+    search_count_since_qps: u64,
+    /// 缓存的 QPS 估算值
+    cached_qps: f32,
+    /// 最近搜索中带过滤条件的比例计数
+    filtered_search_count: u64,
+    total_search_count: u64,
+
+    // A24: 布隆过滤器训练用的真实查询特征历史
+    recent_query_features: Vec<Vec<f32>>,
 }
 
 impl VectorStore {
@@ -82,6 +96,13 @@ impl VectorStore {
             graph_vector: None,
             ivf2: None,
             svfusion: None,
+            // A1: 运行时追踪
+            search_timestamps: Vec::with_capacity(64),
+            search_count_since_qps: 0,
+            cached_qps: 100.0,
+            filtered_search_count: 0,
+            total_search_count: 0,
+            recent_query_features: Vec::with_capacity(32),
         }
     }
 
@@ -124,6 +145,13 @@ impl VectorStore {
             graph_vector: None,
             ivf2: None,
             svfusion: None,
+            // A1: 运行时追踪
+            search_timestamps: Vec::with_capacity(64),
+            search_count_since_qps: 0,
+            cached_qps: 100.0,
+            filtered_search_count: 0,
+            total_search_count: 0,
+            recent_query_features: Vec::with_capacity(32),
         }
     }
 
@@ -155,6 +183,13 @@ impl VectorStore {
             graph_vector: None,
             ivf2: None,
             svfusion: None,
+            // A1: 运行时追踪
+            search_timestamps: Vec::with_capacity(64),
+            search_count_since_qps: 0,
+            cached_qps: 100.0,
+            filtered_search_count: 0,
+            total_search_count: 0,
+            recent_query_features: Vec::with_capacity(32),
         }
     }
 
@@ -253,6 +288,54 @@ impl VectorStore {
         self.router.compact()
     }
 
+    // ── A1: 运行时负载追踪 ──
+
+    /// A1: 记录一次搜索（由 search() 调用）
+    pub(crate) fn record_search(&mut self, has_filter: bool) {
+        let now = std::time::Instant::now();
+        // 只保留最近 60 秒的时间戳
+        let cutoff = now - std::time::Duration::from_secs(60);
+        self.search_timestamps.retain(|t| *t > cutoff);
+        self.search_timestamps.push(now);
+        self.search_count_since_qps += 1;
+        self.total_search_count += 1;
+        if has_filter {
+            self.filtered_search_count += 1;
+        }
+        // 每 10 次搜索更新 QPS 缓存
+        if self.search_count_since_qps >= 10 {
+            self.update_qps_cache();
+        }
+    }
+
+    /// A1: 基于最近搜索时间戳估算 QPS
+    fn update_qps_cache(&mut self) {
+        self.search_count_since_qps = 0;
+        if self.search_timestamps.len() < 2 {
+            self.cached_qps = 100.0; // 默认值
+            return;
+        }
+        let now = std::time::Instant::now();
+        let duration = now.duration_since(self.search_timestamps[0]);
+        let secs = duration.as_secs_f32().max(0.001);
+        let qps = self.search_timestamps.len() as f32 / secs;
+        // EMA 平滑：70% 新值 + 30% 旧值
+        self.cached_qps = self.cached_qps * 0.3 + qps * 0.7;
+    }
+
+    /// A1: 估算当前 QPS（由 search() 用于 WorkloadProfile）
+    pub(crate) fn estimated_qps(&self) -> f32 {
+        self.cached_qps.max(1.0) // 不低于 1.0
+    }
+
+    /// A1: 获取最近搜索中的过滤比例
+    pub(crate) fn recent_filter_ratio(&self) -> f32 {
+        if self.total_search_count == 0 {
+            return 0.5; // 默认估计
+        }
+        self.filtered_search_count as f32 / self.total_search_count as f32
+    }
+
     /// 手动切换到指定引擎
     pub fn set_engine(&mut self, engine: EngineType) {
         self.router.set_engine(engine);
@@ -272,7 +355,8 @@ impl VectorStore {
             // 根据向量数量配置 GustAnn 调度器
             let num_partitions = 4;
             let gpu_batch_size = 256;
-            self.gust_scheduler = super::super::turbo_quant::GustAnnScheduler::new(num_partitions, gpu_batch_size);
+            self.gust_scheduler =
+                super::super::turbo_quant::GustAnnScheduler::new(num_partitions, gpu_batch_size);
 
             // HPC-ColPali: 训练多向量压缩器码本（K-Means 量化 + 注意力引导剪枝）
             // 用已有向量训练；若暂无数据，合成占位 patch 初始化码本
@@ -312,9 +396,8 @@ impl VectorStore {
     /// 启用后，insert 时自动训练布隆过滤器，search 时作为预筛跳过不匹配区域。
     pub fn enable_bloom_filter(&mut self) {
         if self.bloom_filter.is_none() {
-            self.bloom_filter = Some(
-                super::super::ensemble_bloom::EnsembleLearnedBloomFilter::new(4, 3, 1024),
-            );
+            self.bloom_filter =
+                Some(super::super::ensemble_bloom::EnsembleLearnedBloomFilter::new(4, 3, 1024));
         }
     }
 
@@ -365,20 +448,51 @@ impl VectorStore {
             .collect()
     }
 
-    /// 训练布隆过滤器的学习型预言器（用已有数据特征作为正样本）
+    /// 训练布隆过滤器的学习型预言器（用已有数据特征作为正样本，真实查询特征作负样本）
     pub fn train_bloom_oracles(&mut self) {
         let dim = self.dim() as f32;
         if let Some(ref mut bf) = self.bloom_filter {
-            let negatives: Vec<Vec<f32>> = (0..10)
-                .map(|i| {
-                    vec![
-                        0.0, // 统一第一维（与 insert/search 一致）
-                        dim,
-                        (i as f32 * 0.5).sin(),   // 假数据均值
-                        ((i as f32 * 0.3).cos()).abs(), // 假数据范数
-                    ]
-                })
-                .collect();
+            // A24: 优先使用真实查询特征作负样本
+            let negatives: Vec<Vec<f32>> = if self.recent_query_features.len() >= 5 {
+                // 有足够真实查询历史：用真实查询特征的反向（不匹配）作为负样本
+                let mut negs: Vec<Vec<f32>> = self
+                    .recent_query_features
+                    .iter()
+                    .take(10)
+                    .map(|feat| {
+                        // 负样本：给真实查询特征加偏移量，模拟"不应匹配的查询"
+                        feat.iter().map(|&x| x + 0.3 - x * 0.2).collect()
+                    })
+                    .collect();
+                // 同时保留一些随机负样本增加多样性
+                for i in 0..5 {
+                    negs.push(vec![
+                        ((i % 7) as f32 * 0.7).sin(),
+                        dim * 0.8,
+                        ((i % 5) as f32 * 0.4).cos(),
+                        ((i % 3 + 1) as f32 * 0.3 + 0.1),
+                    ]);
+                }
+                tracing::info!(
+                    real_features = self.recent_query_features.len(),
+                    generated_negatives = negs.len(),
+                    "A24: 使用真实查询特征生成负样本"
+                );
+                negs
+            } else {
+                // 查询历史不足：回退到分布估计（比纯 sin/cos 更好但不理想）
+                tracing::debug!("A24: 查询特征不足，使用分布估计负样本");
+                (0..10)
+                    .map(|i| {
+                        vec![
+                            0.0,
+                            dim,
+                            (i as f32 * 0.5).sin() * dim * 0.1,
+                            ((i as f32 * 0.3).cos()).abs() * dim * 0.05 + 1.0,
+                        ]
+                    })
+                    .collect()
+            };
             bf.train_oracles(&negatives);
         }
     }
@@ -397,56 +511,49 @@ impl VectorStore {
     /// 启用后，搜索时自动推荐最优 ef_search / M / nprobe 参数。
     pub fn enable_gptuner(&mut self) {
         if self.gptuner.is_none() {
-            self.gptuner = Some(
-                super::super::gptuner::GPTuner::new(
-                    super::super::gptuner::GPTunerConfig::default(),
-                ),
-            );
+            self.gptuner = Some(super::super::gptuner::GPTuner::new(
+                super::super::gptuner::GPTunerConfig::default(),
+            ));
         }
     }
 
     /// 启用图+向量融合索引（TigerVector VLDB 2025）
     pub fn enable_graph_vector(&mut self) {
         if self.graph_vector.is_none() {
-            self.graph_vector = Some(
-                super::super::graph_vector::GraphVectorIndex::new(
-                    self.dim(),
-                    super::super::distance::DistanceMetric::L2,
-                ),
-            );
+            self.graph_vector = Some(super::super::graph_vector::GraphVectorIndex::new(
+                self.dim(),
+                super::super::distance::DistanceMetric::L2,
+            ));
         }
     }
 
     /// 启用 IVF² 属性融合索引（ICML 2025）
     pub fn enable_ivf2(&mut self) {
         if self.ivf2.is_none() {
-            self.ivf2 = Some(
-                super::super::ivf2::Ivf2Index::new(
-                    super::super::ivf2::Ivf2Config { dim: self.dim(), ..Default::default() },
-                ),
-            );
+            self.ivf2 = Some(super::super::ivf2::Ivf2Index::new(
+                super::super::ivf2::Ivf2Config {
+                    dim: self.dim(),
+                    ..Default::default()
+                },
+            ));
         }
     }
 
     /// 启用 SVFusion CPU-GPU 协同引擎（VLDB 2025）
     pub fn enable_svfusion(&mut self) {
         if self.svfusion.is_none() {
-            self.svfusion = Some(
-                super::super::svfusion::SVFusionEngine::new(
-                    super::super::svfusion::SVFusionConfig::default(),
-                ),
-            );
+            self.svfusion = Some(super::super::svfusion::SVFusionEngine::new(
+                super::super::svfusion::SVFusionConfig::default(),
+            ));
         }
     }
 
     /// 启用向量水印（版权保护）
     pub fn enable_watermark(&mut self) {
         if self.watermark.is_none() {
-            self.watermark = Some(
-                super::super::watermark::VectorWatermark::new(
-                    super::super::watermark::WatermarkConfig::default(),
-                ),
-            );
+            self.watermark = Some(super::super::watermark::VectorWatermark::new(
+                super::super::watermark::WatermarkConfig::default(),
+            ));
         }
     }
 

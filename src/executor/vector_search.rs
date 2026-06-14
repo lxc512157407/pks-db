@@ -9,12 +9,15 @@ use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use serde_json::json;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 impl DsqpExecutor {
     /// 范围搜索（epsilon search）
     ///
     /// 使用 `score_threshold` 作为搜索半径，
     /// 返回查询向量周围半径内所有向量。
+    ///
+    /// A81: 使用读锁 + 内部 Mutex，不阻塞并发向量操作。
     pub fn execute_vector_range_search(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let query = req.vector.as_ref().ok_or_else(|| {
             PksError::ValidationError("VectorRangeSearch 需要 vector 字段".into())
@@ -26,30 +29,31 @@ impl DsqpExecutor {
         })?;
         let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
 
-        // A81: search_radius 需要 &mut self（内部缓存更新），因此使用写锁
-        let mut stores = VECTOR_STORES.write().map_err(|e| {
-            PksError::Internal(format!("获取向量索引失败: {}", e))
-        })?;
-
-        let store = match stores.get_mut(&store_key) {
-            Some(s) => s,
-            None => {
-                return Ok(DsqpResponse {
-                    status: "success".into(),
-                    data: vec![],
-                    total: Some(0),
-                    operation: "VectorRangeSearch".into(),
-                    table: req.table.clone(),
-                    error: None,
-                    error_code: None,
-                    ..Default::default()
-                });
+        let store_arc = {
+            let stores = VECTOR_STORES.read().map_err(|e| {
+                PksError::Internal(format!("获取向量索引失败: {}", e))
+            })?;
+            match stores.get(&store_key) {
+                Some(s) => Arc::clone(s),
+                None => {
+                    return Ok(DsqpResponse {
+                        status: "success".into(),
+                        data: vec![],
+                        total: Some(0),
+                        operation: "VectorRangeSearch".into(),
+                        table: req.table.clone(),
+                        error: None,
+                        error_code: None,
+                        ..Default::default()
+                    });
+                }
             }
-        };
+        }; // 外层读锁在此释放
 
+        let mut store = store_arc.lock();
         let results = store.search_radius(query, radius);
         let total = results.len() as u64;
-        let data = super::vector_ops::build_search_results_public(results, None, store);
+        let data = super::vector_ops::build_search_results_public(results, None, &store);
 
         Ok(DsqpResponse {
             status: "success".into(),
@@ -67,6 +71,8 @@ impl DsqpExecutor {
     ///
     /// 检查是否存在与给定向量距离小于阈值的向量。
     /// 使用 `score_threshold` 作为重复判定阈值。
+    ///
+    /// A81: 使用读锁 + 内部 Mutex，不阻塞并发向量操作。
     pub fn execute_vector_dedup(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let query = req.vector.as_ref().ok_or_else(|| {
             PksError::ValidationError("DedupVector 需要 vector 字段".into())
@@ -74,32 +80,35 @@ impl DsqpExecutor {
         let threshold = req.score_threshold.unwrap_or(0.01);
         let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
 
-        // A81: find_near_duplicate 需要 &mut self（内部缓存更新），因此使用写锁
-        let mut stores = VECTOR_STORES.write().map_err(|e| {
-            PksError::Internal(format!("获取向量索引失败: {}", e))
-        })?;
-
-        match stores.get_mut(&store_key) {
-            Some(store) => {
-                match store.find_near_duplicate(query, threshold) {
-                    Some((dup_id, dist)) => Ok(DsqpResponse::ok(
-                        "dedup_vector",
-                        &req.table,
-                        vec![HashMap::from([
-                            ("is_duplicate".into(), json!(true)),
-                            ("duplicate_id".into(), json!(dup_id)),
-                            ("distance".into(), json!(dist)),
-                        ])],
-                        Some(1),
-                    )),
-                    None => Ok(DsqpResponse::ok(
+        let store_arc = {
+            let stores = VECTOR_STORES.read().map_err(|e| {
+                PksError::Internal(format!("获取向量索引失败: {}", e))
+            })?;
+            match stores.get(&store_key) {
+                Some(s) => Arc::clone(s),
+                None => {
+                    return Ok(DsqpResponse::ok(
                         "dedup_vector",
                         &req.table,
                         vec![HashMap::from([("is_duplicate".into(), json!(false))])],
                         Some(0),
-                    )),
+                    ));
                 }
             }
+        }; // 外层读锁在此释放
+
+        let mut store = store_arc.lock();
+        match store.find_near_duplicate(query, threshold) {
+            Some((dup_id, dist)) => Ok(DsqpResponse::ok(
+                "dedup_vector",
+                &req.table,
+                vec![HashMap::from([
+                    ("is_duplicate".into(), json!(true)),
+                    ("duplicate_id".into(), json!(dup_id)),
+                    ("distance".into(), json!(dist)),
+                ])],
+                Some(1),
+            )),
             None => Ok(DsqpResponse::ok(
                 "dedup_vector",
                 &req.table,

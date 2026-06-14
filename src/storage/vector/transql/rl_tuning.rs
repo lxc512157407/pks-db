@@ -132,6 +132,23 @@ impl RLTuningAgent {
         }
     }
 
+    /// A12: 提升探索率 — 漂移检测到参数需调整时，
+    /// 重置所有 arm 的 pulls 计数（保留奖励历史），
+    /// 让 UCB1 重新探索各参数候选。
+    pub(crate) fn boost_exploration(&mut self) {
+        for arms in self.arms.values_mut() {
+            for arm in arms.iter_mut() {
+                // 保留奖励值但重置 pulls，让探索项变大
+                // 奖励历史不变，avg_reward 会因为 pulls 变小而放大波动
+                if arm.pulls > 1 {
+                    arm.pulls = (arm.pulls / 2).max(1); // 减半但不归零
+                }
+            }
+        }
+        self.total_pulls = self.total_pulls / 2;
+        tracing::info!("A12: RL agent 探索率已提升（pulls 减半）");
+    }
+
     /// 获取当前每种意图的最优参数
     ///
     /// 返回 (ef_multiplier, nprobe_multiplier)

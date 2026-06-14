@@ -26,6 +26,7 @@ use crate::storage::vector::VectorStore;
 use std::collections::HashMap;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, RwLock};
+use parking_lot::Mutex as PLMutex;
 
 // 引入子模块（拆分的功能模块）
 mod actuate;
@@ -62,7 +63,7 @@ mod vector_search;
 static AUTO_ID: AtomicU64 = AtomicU64::new(1);
 static TXN_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
-pub(crate) static VECTOR_STORES: once_cell::sync::Lazy<RwLock<HashMap<String, VectorStore>>> =
+pub(crate) static VECTOR_STORES: once_cell::sync::Lazy<RwLock<HashMap<String, Arc<PLMutex<VectorStore>>>>> =
     once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
 
 static TEXT_INDEXES: once_cell::sync::Lazy<RwLock<HashMap<String, TextPostingIndex>>> =

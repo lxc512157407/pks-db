@@ -2,11 +2,16 @@
 
 > 生成日期: 2026-06-15
 > 关联文档: [AUDIT_REPORT.md](./AUDIT_REPORT.md) (A1-A92), [FIX_TASKS.md](./FIX_TASKS.md)
-> 审查方法: 逐文件逐行审查 executor/、protocol/、entity/、bitcask engine/
+> 审查方法: 逐文件逐行审查 executor/、protocol/、entity/、bitcask engine/、crypto/、storage/vector/、storage/wal/、storage/pax_backend/、storage/bitcask/
+> 修复状态: 20/135 已修复 (2026-06-15)，详见下方各条目状态标记
+> 最后更新: 2026-06-15 — B1-B30 交叉验证完成，20 个 bug 已修复；B31-B134 待交叉验证和修复
+> 本次新增: B130-B134（HNSW optimize 排序反向、GraphVector LSH 逻辑错误、IVF² 分裂截断、PDX 维度不校验、LEANN rerank 矛盾）
 
 ---
 
 ## B1. call_http 假实现（不发送 HTTP 请求）
+
+> **状态**: 未修复（功能缺失，需引入 HTTP 客户端依赖）
 
 **严重度**: 高
 
@@ -31,6 +36,8 @@ fn call_http(&self, url: &str, method: &str, params: &serde_json::Value) -> PksR
 
 ## B2. call_internal stats 返回硬编码 0
 
+> **状态**: 未修复（需查询存储引擎实际统计数据，涉及跨模块接口设计）
+
 **严重度**: 中
 
 **位置**: `src/executor/call.rs:98`
@@ -45,6 +52,8 @@ fn call_http(&self, url: &str, method: &str, params: &serde_json::Value) -> PksR
 ---
 
 ## B3. execute_webhook 假实现（不发送 HTTP）
+
+> **状态**: 未修复（功能缺失，需引入 HTTP 客户端依赖）
 
 **严重度**: 高
 
@@ -66,6 +75,9 @@ fn execute_webhook(&self, url: &str, payload: &serde_json::Value) -> PksResult<s
 ---
 
 ## B4. KG add_triple 批量+单条双重添加
+
+> **状态**: ✅ 已修复 — 单个三元组仅在未提供 entries 时添加
+> **验证修正**: 审计原文说"added 计数会多 1"，实际 add_triple 去重时返回 false 不会计数。但无条件执行仍是冗余，已修复为 `!has_entries` 守卫。
 
 **严重度**: 中
 
@@ -96,6 +108,8 @@ if graph.add_triple(Triple::new(subject, predicate, object)) {
 
 ## B5. KG query 使用写锁做只读查询
 
+> **状态**: ✅ 已修复 — 改用 `read()` + `query_immutable()`
+
 **严重度**: 中
 
 **位置**: `src/executor/kg_ops.rs:94-96`
@@ -113,6 +127,8 @@ KG 查询是只读操作，但获取了 `KG_GRAPHS.write()` 写锁。所有并�
 
 ## B6. parse_filter 中 $or/$and 在 Value::Object 分支内为死代码
 
+> **状态**: ✅ 已修复 — 移除 `value.as_array()` 死代码（Object 分支内永不触发），保留从 map 内部提取嵌套数组的逻辑
+
 **严重度**: 中
 
 **位置**: `src/protocol/filter.rs:91-149`
@@ -128,6 +144,8 @@ KG 查询是只读操作，但获取了 `KG_GRAPHS.write()` 写锁。所有并�
 ---
 
 ## B7. parse_filter 数值运算符 unwrap_or(0.0)
+
+> **状态**: ✅ 已修复 — 改为返回 `f64::NAN`（永不匹配任何值）+ tracing::warn 日志
 
 **严重度**: 中
 
@@ -149,6 +167,8 @@ if let Some(op) = map.get("$gt") {
 
 ## B8. Compound query $or 导致全表扫描（N+1 查询）
 
+> **状态**: 未修复（需要索引优化，属于性能改进而非正确性 bug）
+
 **严重度**: 中
 
 **位置**: `src/executor/compound/single_table.rs:59-74`
@@ -168,6 +188,8 @@ $or 查询会额外执行一次全表扫描。对于大表，这会让延迟翻�
 ---
 
 ## B9. Compound JOIN $or 为每个条件组重复执行 JOIN
+
+> **状态**: ✅ 已修复 — 从 N 次 JOIN 降为 1 次 JOIN + 内存过滤
 
 **严重度**: 高
 
@@ -195,6 +217,9 @@ for item in items {
 
 ## B10. mask_str 用字节切片操作 UTF-8 字符串（panic 风险）
 
+> **状态**: ✅ 已修复 — 邮箱分支改用 `chars().next()` 避免字节切片 panic
+> **验证修正**: 手机号/身份证分支有 ASCII 检查保护，实际只有邮箱分支的 `&local[..1]` 会 panic
+
 **严重度**: 高
 
 **位置**: `src/executor/field_security.rs:31-32`
@@ -221,6 +246,8 @@ return format!("{}****{}", &local[..1], domain);
 
 ## B11. Pipeline parallel: max_attempts=0 时触发 unreachable!() panic
 
+> **状态**: ✅ 已修复 — 添加 `max_attempts.max(1)` 守卫（串行+并行两处）
+
 **严重度**: 中
 
 **位置**: `src/executor/pipeline/pipeline_parallel.rs:68-100`
@@ -244,6 +271,8 @@ unreachable!()  // ← max_attempts=0 时循环不执行，直接到达这里
 ---
 
 ## B12. Saga compensation 不自动捕获原始数据
+
+> **状态**: 未修复（需要快照机制，属于架构增强）
 
 **严重度**: 中
 
@@ -270,6 +299,8 @@ Saga 补偿操作依赖用户在请求中预定义的 `compensations` 映射。�
 
 ## B13. parse_operation 未知操作默认变成 Select
 
+> **状态**: ✅ 已修复 — 添加 `tracing::warn!` 日志暴露拼写错误
+
 **严重度**: 中
 
 **位置**: `src/executor/pipeline/saga_ops.rs:37`
@@ -294,6 +325,8 @@ Saga 事务中一个步骤的拼写错误导致该步骤变成只读查询，后
 
 ## B14. restore 不恢复 TextIndex 和 Entity 定义
 
+> **状态**: 未修复（需要扩展备份格式版本，属于功能增强）
+
 **严重度**: 中
 
 **位置**: `src/executor/backup_ops.rs:118-178`
@@ -312,6 +345,8 @@ Saga 事务中一个步骤的拼写错误导致该步骤变成只读查询，后
 
 ## B15. value_matches_filter_op Contains 只检查字符串不检查数组
 
+> **状态**: ✅ 已修复 — 增加数组元素检查
+
 **严重度**: 低
 
 **位置**: `src/executor/compound/helpers.rs:108-109`
@@ -328,6 +363,9 @@ FilterOp::Contains(substr) => {
 ---
 
 ## B16. Compound query 排序时缺失字段默认 Equal（排序不稳定）
+
+> **状态**: ✅ 已修复 — 缺失字段排在最后（非 desc 时），而非当作 Equal
+> **验证修正**: Rust `sort_by` 实际是稳定排序，排序不确定性说法不准确。但缺失字段当 Equal 仍会导致语义问题，已修复。
 
 **严重度**: 低
 
@@ -346,6 +384,8 @@ match (va, vb) {
 ---
 
 ## B17. Backup 不备份多向量字段（table::field 格式）
+
+> **状态**: 未修复（需要扩展备份格式，属于功能增强）
 
 **严重度**: 中
 
@@ -367,6 +407,8 @@ for (table_name, store) in stores.iter() {
 
 ## B18. filter_by_table 先读 recent 再过滤（非环形遍历）
 
+> **状态**: ✅ 已修复 — 改为扫描全部条目再过滤，最后 truncate(limit)
+
 **严重度**: 低
 
 **位置**: `src/protocol/audit_log.rs:85-89`
@@ -387,6 +429,8 @@ pub fn filter_by_table(&self, table: &str, limit: usize) -> Vec<AuditEntry> {
 
 ## B19. validate_request 不验证 data 大小
 
+> **状态**: ✅ 已修复 — 添加 16MB data payload 大小限制
+
 **严重度**: 中
 
 **位置**: `src/protocol/validate.rs:7-33`
@@ -399,6 +443,8 @@ pub fn filter_by_table(&self, table: &str, limit: usize) -> Vec<AuditEntry> {
 ---
 
 ## B20. Pipeline parallel: 条件检查使用空 context（条件永远失效）
+
+> **状态**: 未修复（设计限制 — 代码注释已标注，并行模式不支持跨步骤条件依赖）
 
 **严重度**: 中
 
@@ -423,6 +469,8 @@ if let Some(ref cond) = step.when {
 
 ## B21. Saga 步骤数上限 20 但 Pipeline 无上限
 
+> **状态**: ✅ 已修复 — Pipeline 串行/并行均添加 100 步上限
+
 **严重度**: 低
 
 **位置**: `src/executor/pipeline/saga_ops.rs:60` vs `pipeline_serial.rs`
@@ -433,6 +481,8 @@ Saga 限制 `MAX_BATCH_STEPS = 20`，但 Pipeline（串行和并行）没有步�
 ---
 
 ## B22. dispatch.rs verify_entity_table 跳过多种操作
+
+> **状态**: ✅ 已修复 — 向量操作不再跳过表存在性检查
 
 **严重度**: 中
 
@@ -462,6 +512,8 @@ fn verify_entity_table(&self, req: &DsqpRequest) -> bool {
 
 ## B23. Compound JOIN $or 去重用 HashMap 指纹（性能 + 正确性问题）
 
+> **状态**: ✅ 已修复 — 指纹预计算一次性完成 + `seen_fps` 防止重复添加
+
 **严重度**: 中
 
 **位置**: `src/executor/compound/join.rs:81-106`
@@ -481,6 +533,8 @@ let existing_fps: HashSet<String> = response.data.iter().map(|row| {
 
 ## B24. GraphOps weight 转 u64 时 f64→u64 截断（精度丢失）
 
+> **状态**: ✅ 已修复 — 添加溢出检查 + NaN/Infinity 防御
+
 **严重度**: 低
 
 **位置**: `src/executor/graph_ops.rs:40`
@@ -495,6 +549,8 @@ let weight_u64 = (weight * 1000.0).round() as u64;
 ---
 
 ## B25. filter.rs $between 缺少高边界时默认 f64::MAX
+
+> **状态**: ✅ 已修复 — 缺参数时回退为 Eq + warning，而非静默用 f64::MAX
 
 **严重度**: 低
 
@@ -512,6 +568,8 @@ FilterOp::Between(lo, hi)
 
 ## B26. parse_filter 中 $nor 嵌套在 Object 内可递归但无深度限制
 
+> **状态**: ✅ 已修复 — 添加 32 层递归深度限制 (MAX_FILTER_DEPTH)
+
 **严重度**: 低
 
 **位置**: `src/protocol/filter.rs:195-206`
@@ -524,6 +582,8 @@ FilterOp::Between(lo, hi)
 ---
 
 ## B27. Compound query $or 重复行不去重（单表）
+
+> **状态**: ✅ 已修复 — 添加 `matched_keys` HashSet 防止不同 $or 条件组重复添加同一行
 
 **严重度**: 中
 
@@ -555,6 +615,8 @@ rows.extend(or_matched);
 
 ## B28. entity schema 序列化用 JSON 而非 bincode（与 KV 格式不一致）
 
+> **状态**: 未修复（设计选择 — JSON 便于调试和前向兼容，不影响正确性）
+
 **严重度**: 低
 
 **位置**: `src/entity/schema.rs:8-14`
@@ -574,6 +636,8 @@ pub fn deserialize_entity(bytes: &[u8]) -> PksResult<EntityDef> {
 ---
 
 ## B29. mask_str 邮箱掩码不验证 domain
+
+> **状态**: ✅ 已修复 — domain 长度 <=1 时走通用掩码分支
 
 **严重度**: 低
 
@@ -595,6 +659,8 @@ if let Some(at) = s.find('@') {
 ---
 
 ## B30. pipeline_serial Continue 模式下错误步骤不重试
+
+> **状态**: ❌ 已过时 — A38 已修复。Continue 模式现在生成 `partial_success` 状态和 warnings，调用方可区分完全成功和部分失败。
 
 **严重度**: 低
 
@@ -1772,14 +1838,1257 @@ pub(crate) fn route_insert(args: &Value) -> Result<DsqpOperation, String> {
 
 ---
 
+## B88. encode.rs debug_assert 在 release 构建中静默截断 key/value 长度
+
+**严重度**: 高（数据损坏）
+
+**位置**: `src/storage/bitcask/format/encode.rs:12-18`
+
+**现象**:
+```rust
+debug_assert!(key.len() <= u16::MAX as usize, "key too long: {} bytes", key.len());
+buf.extend_from_slice(&(key.len() as u16).to_le_bytes());  // release 中截断！
+
+debug_assert!(value.len() <= u32::MAX as usize);
+buf.extend_from_slice(&(value.len() as u32).to_le_bytes());
+```
+
+`debug_assert!` 在 release 构建中被完全移除。如果 key 超过 65535 字节，`key.len() as u16` 静默截断高位（如 65536 变成 0）。编码写入 `len=0` 但实际跟随的是完整 key 数据。解码时读取 0 字节 key，后续所有字段错位——**整个帧数据损坏**。
+
+value 同理，超过 4GB 时 `as u32` 截断。
+
+**修复建议**: 改为 `if key.len() > u16::MAX as usize { return Err(...); }`。
+
+---
+
+## B89. sorted_index find_range 用写锁做只读查询
+
+**严重度**: 中
+
+**位置**: `src/storage/bitcask/region/types/sorted_index.rs:68-80`
+
+**现象**:
+```rust
+pub fn find_range(&self, low: f64, high: f64) -> Vec<u64> {
+    // ...
+    let (pred_start, used_learned) = hire.write().unwrap().lookup(low, &keys_vec);
+    let (pred_end, _) = hire.write().unwrap().lookup(high, &keys_vec);
+```
+
+`find_range` 是只读范围查询，但通过 `hire.write()` 获取**写锁**。HireIndex 使用 `RwLock`，写锁会阻塞所有并发读操作。多个范围查询无法并行执行，在高并发场景下查询吞吐量大幅降低。
+
+`find_exact` 签名为 `&mut self`（因为学习索引需要 mutable access），但 `find_range` 是 `&self`——两者用不同的锁策略获取同一个 HireIndex，语义不一致。
+
+---
+
+## B90. TurboQuant generate_rotation 不生成正交矩阵
+
+**严重度**: 高（向量搜索精度严重退化）
+
+**位置**: `src/storage/vector/turbo_quant/quantizer.rs:145-155`
+
+**现象**:
+```rust
+fn generate_rotation(dim: usize) -> Vec<Vec<f32>> {
+    let scale = (1.0 / dim as f32).sqrt();
+    (0..dim).map(|i| {
+        (0..dim).map(|j| {
+            if i == j { scale }
+            else { scale * 0.1 * ((i * 31 + j * 37) % 100) as f32 / 100.0 }
+        }).collect()
+    }).collect()
+}
+```
+
+TurboQuant（ICLR 2026）的核心理论基于 Johnson-Lindenstrauss 引理，要求旋转矩阵是**正交矩阵**（保持向量范数不变）。当前实现：
+1. 对角线元素是 `1/sqrt(dim)`，非对角线元素是非零伪随机值
+2. 矩阵的行/列不是正交的（内积不为零）
+3. 旋转后向量范数改变，3-bit 量化的分布假设（旋转后各维度方差均匀）不成立
+
+**后果**: 量化后的距离计算与真实距离严重偏差，ANN 搜索召回率大幅下降。
+
+**修复建议**: 使用 Gram-Schmidt 正交化或 Householder 变换生成真正的正交矩阵。
+
+---
+
+## B91. GNN-RAG run_gnn 双重循环导致消息传递次数翻倍
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/graph_gnn_rag/retriever.rs:72-78`
+
+**现象**:
+```rust
+pub fn run_gnn(&mut self) {
+    for _ in 0..self.num_layers {       // num_layers 次外循环
+        for layer in &self.layers {     // 再遍历所有层
+            layer.forward(&mut self.node_embeddings, &self.edges);
+        }
+    }
+}
+```
+
+标准 GNN 的消息传递次数 = `num_layers`（每层 forward 一次）。当前实现实际执行 `num_layers * layers.len()` 次 forward。
+
+如果 `num_layers=2` 且 `layers` 有 2 个 GCL（Graph Convolution Layer），实际执行 4 次消息传递而非 2 次。这导致：
+1. 过度平滑（over-smoothing）：节点嵌入趋于一致，区分度下降
+2. 计算开销翻倍
+3. 检索精度下降（GNN 输出退化）
+
+---
+
+## B92. DIGRA rebuild_for_range 是空操作 stub
+
+**严重度**: 高（SIGMOD 2025 核心功能缺失）
+
+**位置**: `src/storage/vector/graph_gnn_rag/digra.rs:58-62`
+
+**现象**:
+```rust
+pub fn rebuild_for_range(&mut self, _low: f64, _high: f64) {
+    self.needs_rebuild = false;
+    self.insert_count = 0;
+    // 没有任何图重构逻辑！
+}
+```
+
+DIGRA（Dynamic Index for Graph-based Retrieval, SIGMOD 2025）的核心特性是**查询驱动的动态图重构**——当查询范围变化时，重建图的局部结构以优化该范围的检索效率。
+
+当前实现只重置标志位，不执行任何图重构。查询范围的动态适应完全不工作。`_low` 和 `_high` 参数被忽略。
+
+---
+
+## B93. rl_rag rand_epsilon 使用 static mut + unsafe（线程不安全）
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/semantic_cache/rl_rag.rs:8-15`
+
+**现象**:
+```rust
+pub(crate) fn rand_epsilon(epsilon: f32) -> bool {
+    static mut SEED: u64 = 12345;
+    unsafe {
+        SEED = SEED.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let r = ((SEED >> 33) as f64) / (1u64 << 31) as f64;
+        r < epsilon as f64
+    }
+}
+```
+
+`static mut SEED` 在多线程环境下是**数据竞争**（Rust 的 unsafe 允许但这是 UB）。如果两个线程同时调用 `rand_epsilon`：
+1. `SEED` 的读写没有同步，可能丢失更新
+2. 两个线程可能得到相同的随机数
+
+此外，`>> 33` 后取高 31 位，然后除以 `1u64 << 31`（即 2^31），随机数范围是 `[0, 2)` 而非 `[0, 1)`。epsilon 的比较可能始终为 true（r 几乎总是 >= epsilon）。
+
+**修复建议**: 使用 `thread_local!` 或 `rand` crate 的线程安全 RNG。
+
+---
+
+## B94. CompressedIdIter next() 差分解码 off-by-one（第二个元素恒等于 base）
+
+**严重度**: 高（ID 解压错误）
+
+**位置**: `src/storage/vector/id_compression/compressor.rs:108-122`
+
+**现象**:
+```rust
+fn next(&mut self) -> Option<Self::Item> {
+    if self.pos >= self.list.len as usize { return None; }
+    let val = self.current;
+    if self.list.bits_per_id > 0 && self.pos > 0 {  // pos=0 时跳过
+        let delta = bitunpack_one(&self.list.packed, self.list.bits_per_id, self.pos);
+        self.current += delta;
+    }
+    self.pos += 1;
+    Some(val)
+}
+```
+
+差分编码的解码逻辑：
+- `pos=0`: 返回 `base`（正确），不计算 delta，`current` 保持 `base`
+- `pos=1`: 返回 `current`（仍然是 `base`！），然后读取 `delta[1]` 加到 current
+- `pos=2`: 返回 `base + delta[1]`，然后读取 `delta[2]`
+
+**问题**：`delta[0]`（第一个差分值，即第二个 ID 与 base 的差）从未被读取。第二个元素返回的值等于 base（与第一个元素相同）。从第三个元素开始，使用的是 `delta[1]` 而非 `delta[0]`——所有后续 ID 偏移了一个位置。
+
+**后果**: 解压后的 ID 列表完全错误。例如原始 ID = [100, 105, 110, 120]，压缩后 delta = [5, 5, 10]，解压得到 [100, 100, 105, 115] 而非 [100, 105, 110, 120]。
+
+**修复建议**: 应在返回 `val` **之前**计算 delta，且 `pos > 0` 时读取 `delta[pos - 1]`。
+
+---
+
+## B95. LEANN rerank 从 BinaryHeap 取候选时顺序不确定
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/hnsw/search_leann.rs:85-88`
+
+**现象**:
+```rust
+let rerank_candidates: Vec<(NodeId, f32)> = result.iter()
+    .take(rerank_k)
+    .map(|dn| (dn.node_id, dn.dist))
+    .collect();
+```
+
+`result` 是 `BinaryHeap<DistNode>`（最大堆）。`BinaryHeap::iter()` 返回的元素顺序是**任意的**（不是排序的）。`.take(rerank_k)` 取的是堆中任意 `rerank_k` 个元素，而非距离最小的 K*2 个。
+
+LEANN 的 rerank 阶段应该对 **PQ 距离最小的** top-K*2 候选做精确 rerank，但当前可能漏掉最优候选，包含较差的候选。
+
+---
+
+## B96. search_mips 结果堆驱逐 O(n²) + 每邻居 O(n) 扫描
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/hnsw/search_mips.rs:142-153`
+
+**现象**:
+```rust
+// 每次邻居 push 时如果 result 已满：
+while result.len() > ef {
+    let min_ip = result.iter().map(|n| n.ip).fold(f32::MAX, f32::min);  // O(n)
+    if let Some(pos) = result.iter().position(|n| n.ip == min_ip) {     // O(n)
+        result = result.into_iter().enumerate()                         // O(n) rebuild
+            .filter(|(i, _)| *i != pos)
+            .map(|(_, n)| n)
+            .collect();
+    }
+}
+```
+
+`BinaryHeap<IpNode>` 是最大堆（peek 返回最大 ip），但驱逐最小 ip 需要全量扫描。每次驱逐 O(n)，重建堆 O(n)。对于 ef=200，每个邻居 push 可能触发多次驱逐，总复杂度 O(n²)。
+
+此外，行 121、136 也有 `result.iter().map(|n| n.ip).fold(f32::MAX, f32::min)` 的 O(n) 扫描，在邻居循环内执行，使总复杂度达到 O(ef * neighbors * ef)。
+
+---
+
+## B97. DABS filtered search 先搜后滤（非搜索时过滤）
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/hnsw/search_adaptive.rs:226-234`
+
+**现象**:
+```rust
+let mut result_vec: Vec<(VectorId, f32)> = result.iter()
+    .filter_map(|dn| {
+        let node = self.nodes.get(dn.node_id as usize)?.as_ref()?;
+        if filter(node.id) { Some((node.id, dn.dist)) } else { None }
+    })
+    .collect();
+```
+
+`search_dabs_filtered` 的自适应 ef 逻辑在**无过滤**的结果集上运行，过滤在搜索完成后才执行。如果过滤选择率很低（如 1%），收集了 ef 个候选但过滤后可能不足 k 个。自适应 ef 无法感知过滤选择率，不会自动扩大搜索范围。
+
+---
+
+## B98. optimize_fasthnsw 保留最远邻居而非最近
+
+**严重度**: 高（图质量严重退化）
+
+**位置**: `src/storage/vector/hnsw/optimize.rs:45-46`
+
+**现象**:
+```rust
+scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+let pruned: Vec<NodeId> = scored.into_iter().take(m).map(|(nb, _)| nb).collect();
+```
+
+排序使用 `b.1.partial_cmp(&a.1)` 即**降序**排列（距离最大的在前），然后 `take(m)` 保留 m 个**距离最远**的邻居。
+
+HNSW 邻居剪枝应保留距离最近的邻居（保证导航效率）。当前实现保留最远的邻居，导致：
+1. 图的导航质量严重下降
+2. 搜索延迟大幅增加
+3. 召回率降低
+
+注释声称"优先保留双向连接的邻居"，但代码完全没有检查双向连接。
+
+---
+
+## B99. optimize_fasthnsw 只对最后一层应用剪枝
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/hnsw/optimize.rs:53-60`
+
+**现象**:
+```rust
+for (nid, new_neighbors) in pruning {
+    if let Some(Some(node)) = self.nodes.get_mut(nid) {
+        if let Some(last) = node.neighbors.last_mut() {  // ← 只修改最后一层
+            if last.len() > m {
+                *last = new_neighbors;
+            }
+        }
+    }
+}
+```
+
+`pruning` 收集了所有层的剪枝决策（行 34: `for layer in &node.neighbors`），但应用时只修改 `node.neighbors.last_mut()`。第 0 层到倒数第二层的剪枝决策被丢弃。
+
+---
+
+## B100. optimize_revisiting_pg 对所有层应用同一层的剪枝结果
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/hnsw/optimize.rs:81-84, 149-157`
+
+**现象**:
+
+收集阶段对每个节点的每一层独立计算剪枝：
+```rust
+for (layer_idx, layer) in node.neighbors.iter().enumerate() {
+    // ... 独立计算 retained_ids ...
+    all_pruning.push((nid, retained_ids));  // 同一 nid 多次 push
+}
+```
+
+应用阶段对同一 `nid` 的多次 push，最后一次覆盖前几次：
+```rust
+for (nid, new_neighbors) in all_pruning {
+    for layer in &mut node.neighbors {  // ← 应用到所有层！
+        if layer.len() > m {
+            *layer = new_neighbors.clone();  // ← 用最后一层的剪枝结果
+        }
+    }
+}
+```
+
+最高层的剪枝结果被应用到所有层，中间层和底层的独立剪枝决策被丢弃。
+
+---
+
+## B101. graph_vector hybrid_search 用 Vec::pop（DFS）而非 BFS
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/graph_vector.rs:122-124`
+
+**现象**:
+```rust
+let mut queue = vec![(start, 0usize, vec![start])];
+while let Some((node_id, depth, path)) = queue.pop() {
+```
+
+`Vec::pop()` 从末尾移除（LIFO = DFS）。文档和注释声称"BFS"，但实际是 DFS。DFS 不保证第一次访问节点时走的是最短路径。
+
+图距离 `depth` 被用于融合分数计算（行 179: `graph_score = 1.0 / (1.0 + graph_dist / max_graph_dist)`）。如果 DFS 先经较长路径到达某节点，该节点的 graph_score 被低估。
+
+应使用 `VecDeque` + `pop_front()` 实现真正的 BFS。
+
+---
+
+## B102. IVF2 insert 聚类分裂阈值整数除法截断
+
+**严重度**: 低
+
+**位置**: `src/storage/vector/ivf2.rs:129`
+
+**现象**:
+```rust
+if self.centroids.len() < self.config.nlist
+    && self.clusters[nearest].len() > self.vectors.len() / self.centroids.len().max(1) * 2
+```
+
+`self.vectors.len() / self.centroids.len().max(1)` 是整数除法，截断小数部分。例如 vectors.len()=5, centroids.len()=3：`5/3 = 1`，`1*2 = 2`。实际期望 `5/3*2 ≈ 3.3`。分裂阈值偏低，导致过早分裂聚类。
+
+---
+
+## B103. RBAC Permission 枚举判别值顺序反转（安全漏洞）
+
+**严重度**: 高（安全关键）
+
+**位置**: `src/storage/vector/rbac.rs:14-23, 146-147`
+
+**现象**:
+```rust
+pub enum Permission {
+    Admin,    // 判别值 = 0
+    Read,     // 判别值 = 1
+    Search,   // 判别值 = 2
+    None,     // 判别值 = 3
+}
+```
+
+权限检查使用 `p as u8 >= required as u8`：
+```rust
+if p as u8 >= required as u8 { return true; }
+```
+
+判别值顺序：Admin(0) < Read(1) < Search(2) < None(3)。
+
+- Admin(0) >= Search(2) → `0 >= 2` → **false** → Admin 用户无权搜索！
+- None(3) >= Admin(0) → `3 >= 0` → **true** → 无权限用户拥有 Admin 权限！
+
+权限层次完全反转。`None` 权限的用户可以通过所有权限检查，而 `Admin` 被拒绝所有操作。
+
+**修复建议**: 反转枚举顺序为 `None(0), Search(1), Read(2), Admin(3)`，或改用显式权限比较逻辑。
+
+---
+
+## B104. 水印 verify 用值大小判断交换状态（不可靠）
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/watermark.rs:177-179`
+
+**现象**:
+```rust
+let is_swapped = bottom_layer.len() >= 2 &&
+    bottom_layer[bottom_layer.len() - 1] > bottom_layer[bottom_layer.len() - 2];
+let extracted_bit = if is_swapped { (hash % 2) ^ 1 } else { hash % 2 };
+```
+
+embed 通过 `swap(len-1, len-2)` 交换最后两个邻居来编码 bit。verify 通过比较 `last > second_last` 来判断是否被交换过。
+
+但邻居列表的原始顺序不确定——如果原始顺序恰好 `last > second_last`，verify 会误判为"已交换"。交换检测依赖于值的大小关系而非排列奇偶性，不可靠。
+
+正确做法：embed 前记录原始排列的奇偶性作为基准，verify 时比较当前排列奇偶性与基准的差异。
+
+---
+
+## B105. GPTuner history.remove(0) 每次 O(n) 移动
+
+**严重度**: 低
+
+**位置**: `src/storage/vector/gptuner.rs:183-185`
+
+**现象**:
+```rust
+const MAX_HISTORY: usize = 1000;
+if self.history.len() >= MAX_HISTORY {
+    self.history.remove(0);  // O(n) 移动 999 个元素
+}
+self.history.push(rec.clone());
+```
+
+`Vec::remove(0)` 移除第一个元素后需要将后续所有元素前移。对于 MAX_HISTORY=1000，每次推荐调用都移动 999 个元素。应使用 `VecDeque` 或环形缓冲区。
+
+---
+
+## B106. AerisFilter query_range 负数预测值导致 usize 溢出
+
+**严重度**: 中
+
+**位置**: `src/storage/aeris_filter.rs:153-161`
+
+**现象**:
+```rust
+let pred_low = (seg.k * low as f64 + seg.b) as i64;
+let pred_high = (seg.k * high as f64 + seg.b) as i64;
+
+let scan_start = (pred_low.max(0) as usize)
+    .saturating_sub(self.max_error)
+    .max(seg.block_start);
+let scan_end = ((pred_high + 1) as usize + self.max_error)  // ← pred_high 可能为负
+    .min(seg.block_end + 1)
+    .min(self.num_blocks);
+```
+
+当线性模型参数 `k` 为负或 `b` 很小时，`pred_high` 可能为负数。`(pred_high + 1) as usize` 在 Rust 中会将负 `i64` 回绕为极大的 `usize`（接近 `usize::MAX`），加上 `self.max_error` 后在 debug 构建中 panic（溢出），在 release 构建中回绕后虽被 `.min()` 截断但行为不可预测。
+
+**修复建议**: 在转换前先 `pred_high.max(0)`。
+
+---
+
+## B107. QuotientFilter delete 不做后移填补，破坏 shifted 元素查找
+
+**严重度**: 高
+
+**位置**: `src/storage/quotient_filter.rs:185-206`
+
+**现象**:
+```rust
+pub fn delete(&mut self, data: &[u8]) -> bool {
+    // ...
+    if self.slots[target].remainder == remainder && self.slots[target].occupied {
+        self.slots[target].occupied = false;  // ← 直接标记为空
+        self.slots[target].run_ended = false;
+        self.slots[target].is_shifted = false;
+        self.count -= 1;
+        return true;
+    }
+    // ...
+}
+```
+
+Quotient Filter 的删除操作需要将集群中被删除槽位之后的 shifted 元素前移填补空位（类似开放寻址哈希表的删除）。当前实现直接将槽位标记为 unoccupied，不做任何后移。这导致后续 `contains()` 查找时，线性探测到空槽就返回 `false`，即使目标元素被 shift 到了更后面的槽位。
+
+**后果**: 删除任意元素后，被 shift 到该槽位之后的元素将无法被 `contains()` 找到，产生假阴性。
+
+---
+
+## B108. DirtyBitmap 静默忽略 >= 64 列，checkpoint 跳过脏列
+
+**严重度**: 高
+
+**位置**: `src/storage/pax_double_buffer.rs:41-44`
+
+**现象**:
+```rust
+pub fn mark_dirty(&self, col_idx: usize) {
+    if col_idx < 64 {  // ← 超过 64 列的列永远不被标记
+        self.bits.fetch_or(1u64 << col_idx, Ordering::Relaxed);
+    }
+    self.write_count.fetch_add(1, Ordering::Relaxed);
+}
+```
+
+`DirtyBitmap` 使用单个 `AtomicU64` 存储脏标记，最多支持 64 列。当表列数超过 64 时（生产环境常见），第 64 列及之后的所有列修改永远不会被标记为 dirty。checkpoint 时这些列的修改不会被刷盘，导致数据丢失。
+
+同理，`is_dirty()` 和 `dirty_columns()` 对 `col_idx >= 64` 也返回 false/不包含。
+
+**修复建议**: 使用 `Vec<AtomicU64>` 支持任意列数，或使用 `HashSet<usize>`。
+
+---
+
+## B109. 物化视图聚合忽略 Update 事件，结果变陈旧
+
+**严重度**: 中
+
+**位置**: `src/storage/materialized_view.rs:150-166`
+
+**现象**:
+```rust
+(ViewData::Aggregate { count, sum }, ViewType::Aggregate { field, function }) => {
+    match event.event_type {
+        ChangeEventType::Insert => {
+            *count += 1;
+            if let Some(v) = event.data.get(field).and_then(|v| v.as_f64()) {
+                *sum += v;
+            }
+        }
+        ChangeEventType::Delete => {
+            *count = count.saturating_sub(1);
+            if let Some(v) = event.data.get(field).and_then(|v| v.as_f64()) {
+                *sum -= v;
+            }
+        }
+        _ => {}  // ← Update 事件被忽略！
+    }
+}
+```
+
+当源表执行 `update` 操作修改了被聚合字段的值时，物化视图不会更新 `sum` 和 `count`。例如：初始 sum=100（一条记录值为100），update 改为 200，视图仍然显示 sum=100。由于 `ChangeEvent` 只携带新数据（不含旧值），正确的增量更新需要先减旧值再加新值，但当前实现完全没有处理 Update。
+
+**后果**: 任何 Update 操作后，聚合视图（COUNT/SUM/AVG）结果不正确。
+
+---
+
+## B110. DiskANN compute_access_depths 使用 HashMap 迭代顺序（随机）而非 BFS 深度
+
+**严重度**: 中
+
+**位置**: `src/storage/diskann/index.rs:207-215`
+
+**现象**:
+```rust
+fn compute_access_depths(&self) -> HashMap<u64, usize> {
+    let mut depths = HashMap::new();
+    for (i, (id, _)) in self.vectors.iter().enumerate() {  // ← HashMap 迭代顺序不确定
+        depths.insert(*id, i / 4);
+    }
+    depths
+}
+```
+
+AlayaLaser SSD 布局优化需要按 BFS 搜索深度排序节点（越早被访问的节点应放在 SSD 前部）。但 `compute_access_depths` 使用 `HashMap::iter()` 的枚举顺序，该顺序取决于 HashMap 内部哈希分布，每次运行可能不同。深度赋值 `i / 4` 与实际图拓扑结构无关，使得"布局优化"完全无效。
+
+---
+
+## B111. DiskANN reorder_by_access_pattern 是空操作 stub
+
+**严重度**: 中
+
+**位置**: `src/storage/diskann/index.rs:218-222`
+
+**现象**:
+```rust
+fn reorder_by_access_pattern(&mut self, _depths: &HashMap<u64, usize>) -> usize {
+    // 实际实现中这里会重排 vectors HashMap 和 graph 的邻居列表
+    // 使其按深度排序。简化版本中返回向量数量
+    self.vectors.len()  // ← 不做任何重排
+}
+```
+
+`optimize_layout_alaya` 调用 `reorder_by_access_pattern` 后报告 `nodes_reordered = self.vectors.len()`（非零），声称延迟改善 35%。但该函数实际上不做任何重排操作。调用者收到的统计信息是虚假的。
+
+---
+
+## B112. Saga failure_with_compensation 丢弃补偿结果
+
+**严重度**: 中
+
+**位置**: `src/storage/saga/executor.rs:29-47`
+
+**现象**:
+```rust
+pub fn failure_with_compensation(
+    step_results: Vec<SagaStepResult>,
+    failed_name: String,
+    error: String,
+    compensation_results: Vec<SagaStepResult>,
+) -> super::types::SagaResult {
+    let all_results = step_results;
+    // ...
+    super::types::SagaResult {
+        total_steps: all_results.len() + compensation_results.len(),  // ← 包含补偿步骤
+        step_results: all_results,  // ← 但不包含补偿结果！
+    }
+}
+```
+
+`compensation_results` 参数被接收后只用于计算 `total_steps` 和 `compensated` 标志，实际结果数据被丢弃。`step_results` 只包含原始步骤，不包含补偿步骤的执行结果。调用者无法通过 `SagaResult` 了解补偿操作是否成功执行。
+
+**后果**: `total_steps` 与 `step_results.len()` 不一致，补偿步骤的成败信息丢失。
+
+---
+
+## B113. Result Cache TABLE_FP_MAPPING 无去重，无限增长
+
+**严重度**: 低
+
+**位置**: `src/cache/result_cache.rs:83-89`
+
+**现象**:
+```rust
+pub fn record_table_fp(table: &str, fp: &str) {
+    let mut mapping = TABLE_FP_MAPPING.write().unwrap();
+    mapping
+        .entry(table.to_string())
+        .or_default()
+        .push(fp.to_string());  // ← 每次 put 都追加，不去重
+}
+```
+
+同一个查询的指纹在缓存失效后重新缓存时会再次被追加到映射列表中。随着时间推移，`TABLE_FP_MAPPING[table]` 会包含大量已过期的重复指纹条目。`invalidate_table` 遍历整个列表逐个失效，效率随列表增长线性下降。
+
+**修复建议**: 使用 `HashSet<String>` 或在 push 前检查是否已存在。
+
+---
+
+## B114. IncrementalCheckpoint 读取 packed 结构体使用裸指针解引用（UB 风险）
+
+**严重度**: 中
+
+**位置**: `src/storage/pax_incremental/incremental_checkpoint.rs:221, 247`
+
+**现象**:
+```rust
+let header = unsafe { *(data.as_ptr() as *const DeltaFileHeader) };  // ← 行 221
+// ...
+let bh = unsafe { *(data[pos..].as_ptr() as *const DeltaBlockHeader) };  // ← 行 247
+```
+
+`DeltaFileHeader` 和 `DeltaBlockHeader` 标记为 `#[repr(C, packed)]`，包含 `u32` 字段。通过裸指针解引用读取 packed 结构体在 Rust 中是未定义行为（UB），因为编译器可能假设指针对齐。正确做法是使用 `ptr::read_unaligned` 或 `from_le_bytes` 逐字段读取。
+
+虽然 `#[repr(C, packed)]` 将对齐降为 1，但 Rust 参考手册明确指出：通过 `&` 或 `*` 解引用 packed 结构体的字段是 UB。这里虽然读取的是整个结构体而非字段，但严格的解释器仍可能标记为 UB。
+
+---
+
+## B115. SM4 encrypt_with_random_nonce 声称 GCM 但无认证标签
+
+**严重度**: 中
+
+**位置**: `src/crypto/sm4.rs:222-238`
+
+**现象**:
+```rust
+pub fn encrypt_with_random_nonce(&self, plaintext: &[u8]) -> PksResult<Vec<u8>> {
+    // ...
+    let (ciphertext, _counter) = self.encrypt_ctr(&iv, plaintext);  // ← 仅 CTR，无 GHASH/Tag
+    // 简化 GCM：返回 nonce + ciphertext（不含 tag，tag 由上层按需计算）
+    let mut result = Vec::with_capacity(12 + ciphertext.len());
+    result.extend_from_slice(&nonce);
+    result.extend_from_slice(&ciphertext);
+    Ok(result)
+}
+```
+
+函数注释声称"GCM IV = nonce || 0x00000001"，但实际只执行 CTR 模式加密，完全没有 GCM 认证标签（GHASH + Tag）的计算。GCM 的核心安全保证是认证加密（Confidentiality + Integrity），省略 Tag 后密文可被篡改而无法检测。
+
+如果上层调用方依赖此函数提供 GCM 级别的防篡改保护（例如存储层透明加密），则攻击者可以修改密文而不被发现。
+
+---
+
+## B116. Index::iter_entries 始终返回空 Vec
+
+> **状态**: 未修复
+
+**严重度**: 中
+
+**位置**: `src/storage/bitcask/index/hash_index.rs:167-185`
+
+**现象**:
+```rust
+pub fn iter_entries(&self) -> Vec<(Vec<u8>, u64)> {
+    let mut entries = Vec::new();
+    for shard in &self.shards {
+        let inner = shard.inner.read();
+        for slot in inner.slots.iter() {
+            if let Some(snap) = slot.read() {
+                if snap.state == STATE_OCCUPIED {
+                    entries.push((snap.hash, snap.offset));  // ← 收集到 entries
+                }
+            }
+        }
+        // ...overflow 也收集到 entries...
+    }
+    Vec::new()  // ← 但返回空 Vec，entries 被丢弃！
+}
+```
+
+**后果**:
+
+`iter_entries` 方法遍历所有分片收集条目到 `entries` 变量，但最终返回 `Vec::new()` 而非 `entries`。所有调用方将永远收到空向量，导致依赖此方法的扫描/迭代功能无法返回任何数据。
+
+---
+
+## B117. scan_raw_direct 仅加载首个 Region 的 mmap
+
+> **状态**: 未修复
+
+**严重度**: 高
+
+**位置**: `src/storage/bitcask/engine/direct_scan_raw.rs:21-37`
+
+**现象**:
+```rust
+let first_region = super::super::region::RegionManager::region_id_of(sorted_offsets[0]);
+let journal = self.regions.get_journal(first_region)...;
+// 仅加载首个 region 的 mmap
+journal.ensure_mmap(max_needed).ok();
+let mmap_state = journal.load_mmap();
+// 后续循环中：if start >= mmap_len { continue; }  ← 其他 region 的记录被静默跳过
+```
+
+**后果**:
+
+`scan_raw_direct` 仅加载 `sorted_offsets[0]` 所在的第一个 region 的 mmap。当 DirectIndex 包含跨多个 region 的记录时（region 轮转后），其他 region 的偏移会超出首个 mmap 范围，被 `if start >= mmap_len { continue; }` 静默跳过，导致返回不完整的结果集。
+
+这与 `direct_scan.rs` 中 A89 已修复的 bug 属于同一类问题，但 `direct_scan_raw.rs` 中的 `scan_raw_direct` 方法未被同步修复。
+
+---
+
+## B118. DirectIndex 启用后 get() 对越界键返回 None 而不回退哈希索引
+
+> **状态**: 未修复
+
+**严重度**: 高
+
+**位置**: `src/storage/bitcask/engine/get.rs:9-17`
+
+**现象**:
+```rust
+if key.len() == 8 {
+    let di_guard = ns.direct_index.read();
+    if let Some(ref di) = *di_guard {
+        let k = i64::from_le_bytes(key.try_into().unwrap());
+        if let Some(off) = di.get(k) {
+            return self.read_value_at(off, ns.id);
+        }
+        return Ok(None);  // ← 直接返回 None，不回退到哈希索引！
+    }
+}
+```
+
+**后果**:
+
+当 DirectIndex 已启用且查询的 8 字节键不在 DirectIndex 中时（键为负数、键 ≥ DirectIndex 容量 65536、或 `enable_direct_index` 之后新插入但 `di.set()` 因越界被静默跳过的键），`get()` 直接返回 `Ok(None)` 而不回退到哈希索引查找。这导致大量已存在的记录变得不可见。
+
+`enable_direct_index` 在 `ensure_namespace` 中被自动调用（容量 65536），因此任何 i64 主键 ≥ 65536 的记录都无法通过 `get()` 读取。
+
+---
+
+## B119. Namespace ID 回绕后可能与现有 ID 碰撞
+
+> **状态**: 未修复
+
+**严重度**: 中
+
+**位置**: `src/storage/bitcask/engine/namespace_mgmt.rs:18-25, 49-55`
+
+**现象**:
+```rust
+let ns_id = self.next_ns_id.fetch_add(1, Ordering::AcqRel);
+let ns_id = if ns_id > u16::MAX as u64 {
+    (ns_id % (u16::MAX as u64 - 1) + 1) as u16  // ← 回绕但不检查碰撞
+} else {
+    ns_id as u16
+};
+// ...
+self.namespaces.write().insert(ns_id, rt);  // ← 覆盖同 ID 的现有命名空间
+```
+
+**后果**:
+
+当 `next_ns_id` 超过 `u16::MAX`（65535）后，ID 通过取模回绕到 1..65535 范围。但代码不检查回绕后的 ID 是否已被现有命名空间占用，直接执行 `namespaces.insert(ns_id, rt)`，这会静默覆盖同 ID 的现有命名空间，导致原命名空间的索引和数据丢失。
+
+---
+
+## B120. VLogManager::clear_all 仅删除当前 segment，遗留已封存 segment 文件
+
+> **状态**: 未修复
+
+**严重度**: 中
+
+**位置**: `src/storage/bitcask/vlog/manager.rs:174-193`
+
+**现象**:
+```rust
+pub fn clear_all(&self) -> std::io::Result<()> {
+    let mut segment = self.active_segment.lock();
+    // ...创建新 segment...
+    if !self.memory {
+        let _ = fs::remove_file(vlog_segment_path(&self.base_path, segment.id));  // ← 仅删除当前 segment
+    }
+    *segment = new_segment;
+    self.sealed_mmaps.lock().clear();  // ← 清空内存缓存但不删磁盘文件
+    self.hot_cache.invalidate_all();
+    Ok(())
+}
+```
+
+**后果**:
+
+`clear_all` 仅删除当前活跃 segment 的磁盘文件，但不删除之前已封存的 segment 文件。`sealed_mmaps` 缓存被清空，但对应的 `.vlog` 文件仍留在磁盘上。随着时间推移，这些孤儿文件会不断积累，浪费磁盘空间。
+
+---
+
+## B121. FieldIndexManager::remove_record 不处理 bincode 格式（仅 JSON）
+
+> **状态**: 未修复
+
+**严重度**: 高
+
+**位置**: `src/storage/bitcask/field_index/manager.rs:95-113`
+
+**现象**:
+```rust
+pub fn remove_record(&mut self, value_json: &[u8], record_ptr: u64) {
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(value_json) else {
+        return;  // ← bincode 格式直接返回，不执行任何移除！
+    };
+    // ...仅处理 JSON 格式...
+}
+```
+
+而 `insert_record` 在同一文件中正确检查格式标识并分发：
+```rust
+pub fn insert_record(&mut self, value_json: &[u8], record_ptr: u64) {
+    if value_json[0] == 1 {
+        self.insert_record_bincode(value_json, record_ptr);  // bincode 路径
+    } else {
+        self.insert_record_json(value_json, record_ptr);     // JSON 路径
+    }
+}
+```
+
+**后果**:
+
+当数据以 bincode 格式（ FORMAT_BINCODE 标识字节 `0x01`）存储时，`remove_record` 调用 `serde_json::from_slice` 必定失败（因为 `0x01` 不是合法 JSON），函数静默返回，不从索引中移除任何条目。这导致字段索引中累积已删除记录的陈旧条目（ghost entries），等值查询会返回已删除的记录指针。
+
+---
+
+## B122. clear_table_impl 是空操作（no-op），静默成功但不清除任何数据
+
+> **状态**: 未修复
+
+**严重度**: 高
+
+**位置**: `src/storage/bitcask_backend/scan/range_scan.rs:43-45`
+
+**现象**:
+```rust
+pub(crate) fn clear_table_impl(&self, _table: &str) -> PksResult<()> {
+    Ok(())  // ← 直接返回成功，不做任何操作！
+}
+```
+
+**后果**:
+
+调用 `clear_table` 操作后，API 返回成功状态，但表中数据完好无损。调用方（如 `TRUNCATE` 或 `DROP TABLE` 语义的操作）误以为表已清空，继续执行后续逻辑。这会导致数据不一致和难以排查的逻辑错误。
+
+---
+
+## B123. mask_str 对非 ASCII 字符串在特定字节长度下 panic
+
+> **状态**: 未修复
+
+**严重度**: 高
+
+**位置**: `src/executor/field_security.rs:31-36`
+
+**现象**:
+```rust
+fn mask_str(s: &str) -> String {
+    // 手机号：11 位纯数字
+    if s.len() == 11 && s.chars().all(|c| c.is_ascii_digit()) {
+        return format!("{}****{}", &s[..3], &s[7..]);
+    }
+    // 身份证：18 位
+    if s.len() == 18 && s[..17].chars().all(|c| c.is_ascii_digit()) {
+        //                ^^^^^^^^ 字节切片，非字符边界时 panic！
+        return format!("{}****{}", &s[..6], &s[14..]);
+    }
+```
+
+**后果**:
+
+当输入字符串 `s.len()` 恰好等于 11 或 18 字节但包含多字节 UTF-8 字符时（如 6 个中文字符 = 18 字节），`s[..17]` 或 `s[..3]` 等字节切片操作会在非字符边界处 panic。例如：`mask_str("你好世界你好世界你好世界")` （6×3=18 字节）会在 `s[..17]` 处触发 `byte index 17 is not a char boundary` panic，导致整个请求处理线程崩溃。
+
+---
+
+## B124. read_cv_from_slice / read_column_block_from_slice 对空/截断数据 panic
+
+> **状态**: 未修复
+
+**严重度**: 中
+
+**位置**: `src/storage/pax_backend/utils/pax_io_column.rs:112-115, 239-240`
+
+**现象**:
+```rust
+pub fn read_column_block_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, usize)> {
+    let data_count = u32::from_le_bytes([data[0], data[1], data[2], data[3]]) as usize;
+    //                                                                ^^^^^^^^ 无长度检查！
+
+pub fn read_cv_from_slice(data: &[u8]) -> io::Result<(ColumnValue, usize)> {
+    match data[0] {  // ← 空切片时 panic！
+```
+
+**后果**:
+
+当 PAX 文件损坏或截断时，这些读取函数直接 panic 而非返回 `io::Error`。`read_cv_from_slice` 对空切片访问 `data[0]`，`read_column_block_from_slice` 对不足 4 字节的切片构造数组时越界。`parse_zone_map_from_slice` 在 `data[*pos]` 处同样缺乏边界检查。这些 panic 会导致数据库进程在加载损坏的 PAX 文件时意外终止。
+
+---
+
+## B125. WalReader 内部读取方法对损坏的 WAL 记录 panic
+
+> **状态**: 未修复
+
+**严重度**: 中
+
+**位置**: `src/storage/wal/reader.rs:100-140`
+
+**现象**:
+```rust
+fn read_u64(&mut self) -> u64 {
+    let val = u64::from_le_bytes(self.data[self.pos..self.pos + 8].try_into().unwrap());
+    //                                                              ^^^^^^ 无长度检查！
+    self.pos += 8;
+    val
+}
+
+fn read_table_string(&mut self) -> String {
+    let table_len = u16::from_le_bytes(
+        self.data[self.pos..self.pos + 2].try_into().unwrap(),
+    ) as usize;
+    self.pos += 2;
+    let table = String::from_utf8_lossy(&self.data[self.pos..self.pos + table_len]).to_string();
+    //                                        ^^^^^^^ table_len 可能被篡改，导致越界 panic
+```
+
+**后果**:
+
+虽然 `read_record_len` 检查了记录整体长度，但记录内部的字段长度（`table_len`、`data_len`）可能被篡改，指向记录边界之外。当 `table_len` 或 `data_len` 超出剩余数据时，`self.data[self.pos..self.pos + table_len]` 切片操作会 panic。在 WAL 恢复场景下，磁盘损坏导致这种 panic 会使数据库无法启动。
+
+---
+
+## B126. WAL maybe_rotate_file 静默覆盖已存在的 .wal.old 文件
+
+> **状态**: 未修复
+
+**严重度**: 中
+
+**位置**: `src/storage/wal/group_commit_batch.rs:161-177`
+
+**现象**:
+```rust
+fn maybe_rotate_file(...) {
+    // ...
+    let old_path = wal_path.with_extension("wal.old");
+    let _ = std::fs::rename(wal_path, &old_path);  // ← 覆盖已有 .wal.old！
+    if let Ok(new_file) = OpenOptions::new().create(true).append(true).open(wal_path) {
+        *writer = BufWriter::with_capacity(64 * 1024, new_file);
+        *file_size = 0;
+    }
+}
+```
+
+**后果**:
+
+WAL 轮转使用固定文件名 `.wal.old`。如果上一次轮转的 `.wal.old` 尚未被消费（如恢复进程未执行），`rename` 操作会静默覆盖旧文件，导致上一个 WAL 段的数据永久丢失。快速连续轮转时尤其危险。
+
+---
+
+## B127. sm2_decrypt 拒绝空明文密文（最小长度检查过严）
+
+> **状态**: 未修复
+
+**严重度**: 低
+
+**位置**: `src/crypto/sm2/encrypt.rs:60`
+
+**现象**:
+```rust
+pub fn sm2_decrypt(keypair: &Sm2KeyPair, ciphertext: &[u8]) -> Option<Vec<u8>> {
+    if ciphertext.len() < 65 + 32 + 1 { return None; }
+    //                        ^^^ 要求至少 1 字节 C2，但空明文时 C2 长度为 0
+```
+
+而 `sm2_encrypt` 对空明文生成的密文为 65 + 32 + 0 = 97 字节。
+
+**后果**:
+
+空明文加密产生的密文（97 字节）无法被解密，因为最小长度检查要求 98 字节。虽然空明文加密在实际中少见，但这是一个往返（round-trip）一致性缺陷。
+
+---
+
+## B128. compute_za 的 ENTL 计算对超长 ID 溢出 u16
+
+> **状态**: 未修复
+
+**严重度**: 低
+
+**位置**: `src/crypto/sm2/key.rs:66`
+
+**现象**:
+```rust
+let entl = ((id.len() * 8) as u16).to_be_bytes();
+//          ^^^^^^^^^^^^^^^^^^^^^^ 当 id.len() > 8191 时，id.len() * 8 > 65535，
+//                                 as u16 截断高位，ENTL 值错误
+```
+
+**后果**:
+
+当用户 ID 超过 8191 字节时，ENTL（ID 的比特长度）的 u16 转换溢出，产生错误的 ZA 哈希值。虽然标准 SM2 ID 通常为 16 字节，但 API 允许任意长度输入，超长 ID 会导致签名/验签使用错误的 ZA，产生不可预测的安全后果。
+
+---
+
+## B129. parse_filter 对非数字 $gt/$gte/$lt/$lte 产生 NaN 过滤器（警告消息误导）
+
+> **状态**: 未修复
+
+**严重度**: 低
+
+**位置**: `src/protocol/filter.rs:146-164`
+
+**现象**:
+```rust
+if let Some(op) = map.get("$gt") {
+    FilterOp::Gt(op.as_f64().unwrap_or_else(|| {
+        tracing::warn!("$gt 值不是有效数字，回退为 Eq");  // ← 警告说"回退为 Eq"
+        f64::NAN                                          // ← 实际产生 Gt(NaN)！
+    }))
+}
+```
+
+**后果**:
+
+当 `$gt` 等比较运算符的值不是数字（如字符串 `"abc"`）时，警告消息声称"回退为 Eq"，但实际生成的是 `FilterOp::Gt(f64::NAN)`。NaN 与任何值比较都返回 false，因此该过滤器永远不匹配任何行。用户看到"回退为 Eq"的日志后，会期望等值匹配行为，但实际结果是所有行都被过滤掉。
+
+---
+
+## B130. optimize_fasthnsw 邻居选择排序方向错误（保留最远邻居）
+
+> **状态**: 未修复
+
+**严重度**: 高
+
+**位置**: `src/storage/vector/hnsw/optimize.rs:45-46`
+
+**现象**:
+```rust
+scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+//                      ^^^^^^^^^^^^^^^^^^^^ 降序排列（远→近）
+let pruned: Vec<NodeId> = scored.into_iter().take(m).map(|(nb, _)| nb).collect();
+//                                          ^^^^^^^ take(m) 取前 m 个 = 距离最大的 m 个！
+```
+
+**后果**:
+
+`optimize_fasthnsw` 对邻居按距离**降序**排列后取前 m 个，结果保留了**距离最远**的 m 个邻居，而非距离最近的。这与 HNSW 邻居选择的基本原则（保留最近邻以提高搜索效率）完全相反。调用此优化方法后，图的搜索质量会严重下降，召回率大幅降低。
+
+此外，应用剪枝时（第53-60行）只修改 `node.neighbors.last_mut()`（最后一层），而非所有超过 m 的层：
+```rust
+if let Some(last) = node.neighbors.last_mut() {
+    if last.len() > m {
+        *last = new_neighbors;  // ← 只改最后一层，其他层不变
+    }
+}
+```
+
+---
+
+## B131. GraphVectorIndex LSH 邻近桶搜索逻辑错误（遗漏原始桶+单 bit 翻转）
+
+> **状态**: 未修复
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/graph_vector.rs:291-299`
+
+**现象**:
+```rust
+// 注释: 收集同桶和邻近桶的节点（Hamming 距离 ≤ 3 的桶）
+for bit_flip in 0..=self.num_hashes.min(3) {
+    let neighbor_hash = query_hash ^ (1u64 << bit_flip);
+    //                                      ^^^^^^^^^^^^ 只翻转单个 bit
+    if let Some(bucket) = self.hash_buckets.get(&neighbor_hash) {
+        for &id in bucket {
+            candidate_ids.insert(id);
+        }
+    }
+}
+```
+
+**后果**:
+
+三个问题：
+1. **遗漏原始桶**：循环中没有查询 `query_hash` 本身（同桶节点），大量最近邻被漏掉。
+2. **非真正 Hamming ≤3**：只翻转第 0/1/2/3 位（4 种单 bit 翻转），而非 C(8,1)+C(8,2)+C(8,3)=92 种 Hamming 距离 ≤3 的组合。
+3. **候选集过小**：实际只检查 4 个桶，远少于注释声称的范围，导致召回率严重不足。
+
+当候选集 `< k*10` 时代码回退到全量扫描（第302-314行），因此不会返回空结果，但 LSH 加速完全失效。
+
+---
+
+## B132. IVF² 分裂阈值整数除法截断（向量数少于聚类数时过度分裂）
+
+> **状态**: 未修复
+
+**严重度**: 低
+
+**位置**: `src/storage/vector/ivf2.rs:128-129`
+
+**现象**:
+```rust
+if self.centroids.len() < self.config.nlist
+    && self.clusters[nearest].len() > self.vectors.len() / self.centroids.len().max(1) * 2
+    //                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    //                                整数除法截断
+```
+
+**后果**:
+
+当 `vectors.len()` < `centroids.len()` 时，整数除法结果为 0，`0 * 2 = 0`，导致 `clusters[nearest].len() > 0` 恒为真。每次插入新向量都会触发分裂，最终每个向量独占一个聚类，聚类数远超 `nlist` 配置。
+
+例如：`vectors.len()=5, centroids.len()=3` → `5/3*2 = 1*2 = 2`，clusters 长度 >2 即分裂，在数据量小时也偏激进。
+
+---
+
+## B133. PdxBlock::from_vectors 不验证向量维度一致性
+
+> **状态**: 未修复
+
+**严重度**: 低
+
+**位置**: `src/storage/vector/pdx_layout/layout.rs:39-49`
+
+**现象**:
+```rust
+let d = vectors[0].1.len();  // ← 只取第一个向量的维度
+let mut block = Self::new(n, d);
+// ...
+for (v_idx, (_, vec)) in vectors.iter().enumerate() {
+    for (d_idx, &val) in vec.iter().enumerate() {
+        block.data[d_idx * n + v_idx] = val;
+        //              ^^^^^^^^^^^^ 如果 vec 比 d 长，d_idx 可超出声明的 dimensions
+    }
+}
+```
+
+**后果**:
+
+如果后续向量维度与第一个不一致（长或短），不会报错也不会 panic，但会导致：
+- `block.dimensions` 声明为 `d`，但实际数据中有维度 >d 的向量写入
+- 列式布局错位：`dimension_slice(d)` 返回的切片中混入了其他维度的数据
+- 距离计算结果完全错误（静默数据损坏）
+
+---
+
+## B134. LEANN 搜索声称不存储原始向量，但 rerank 阶段直接使用 node.vector
+
+> **状态**: 未修复
+
+**严重度**: 低
+
+**位置**: `src/storage/vector/hnsw/search_leann.rs:83-101`
+
+**现象**:
+```rust
+// 注释: 索引大小减少 50x（只存 PQ code + 邻居列表，不存原始向量）
+// ...
+// 用原始向量精确 rerank
+let mut final_results: Vec<(VectorId, f32)> = rerank_candidates.iter()
+    .filter_map(|(nid, _)| {
+        let node = self.nodes.get(*nid as usize)?.as_ref()?;
+        let exact_dist = super::super::distance::distance(query, &node.vector, self.config.metric);
+        //                                                            ^^^^^^^^^^^ 直接访问原始向量
+        Some((node.id, exact_dist))
+    })
+    .collect();
+```
+
+**后果**:
+
+LEANN 论文的核心设计是"不存储原始向量"以减少索引大小 50x。但当前实现中 `HnswNode` 始终持有 `vector: Vec<f32>` 字段，rerank 阶段直接使用 `node.vector`。因此：
+- 声称的"索引大小减少 50x"未实现——原始向量仍常驻内存
+- 如果未来真正移除了原始向量（如设为 None 或从外部加载），此 rerank 代码会静默返回空结果（`filter_map` 跳过 None）
+- 注释与实现不一致，误导维护者
+
+---
+
 ## 统计
 
 | 严重度 | 数量 |
 |--------|------|
-| **高** | 7 |
-| **中** | 45 |
-| **低** | 33 |
-| **合计** | **87** |
+| **高** | 24 |
+| **中** | 66 |
+| **低** | 45 |
+| **合计** | **135** |
+
+### 修复进度
+
+| 状态 | 数量 | 编号 |
+|------|------|------|
+| **✅ 已修复** | 20 | B4, B5, B6, B7, B9, B10, B11, B13, B15, B16, B18, B19, B21, B22, B23, B24, B25, B26, B27, B29 |
+| **❌ 已过时** | 1 | B30 (A38 已修复) |
+| **✅ 交叉验证完成** | 30 | B1-B30（全部与源码对照验证） |
+| **⏳ 待交叉验证** | 85 | B31-B115 |
+| **未修复** | 94 | B1-B3, B8, B12, B14, B17, B20, B28, B31-B115 |
+
+> **下次工作**: 交叉验证 B31-B115（涉及 vector_ops/、crypto/、storage/ 模块），对新确认的 bug 进行修复
+
+### 已修复项汇总（2026-06-15）
+
+| 编号 | 严重度 | 文件 | 修复内容 |
+|------|--------|------|----------|
+| B4 | 中 | executor/kg_ops.rs | 单个三元组仅在无 entries 时添加 |
+| B5 | 中 | executor/kg_ops.rs | query 改用 read() + query_immutable() |
+| B6 | 中 | protocol/filter.rs | 移除 Object 分支内 as_array() 死代码 |
+| B7 | 中 | protocol/filter.rs | 数值运算符解析失败返回 NaN + warning |
+| B9 | 高 | executor/compound/join.rs | $or JOIN 从 N 次降为 1 次 |
+| B10 | 高 | executor/field_security.rs | 邮箱分支改用 chars().next() 避免 panic |
+| B11 | 中 | executor/pipeline/parallel.rs + serial.rs | max_attempts.max(1) 防御 |
+| B13 | 中 | executor/pipeline/saga_ops.rs | 未知操作记录 tracing::warn |
+| B15 | 低 | executor/compound/helpers.rs | Contains 增加数组元素检查 |
+| B16 | 低 | executor/compound/single_table.rs + join.rs | 缺失字段排在最后 |
+| B18 | 低 | protocol/audit_log.rs | 扫描全部条目再过滤 |
+| B19 | 中 | protocol/validate.rs | 添加 16MB data 大小限制 |
+| B21 | 低 | executor/pipeline/serial.rs + parallel.rs | 添加 100 步上限 |
+| B22 | 中 | executor/dispatch.rs | 向量操作不再跳过表校验 |
+| B23 | 中 | executor/compound/join.rs | 指纹预计算 + seen_fps 去重 |
+| B24 | 低 | executor/graph_ops.rs | weight 溢出检查 |
+| B25 | 低 | protocol/filter.rs | $between 缺参数回退为 Eq |
+| B26 | 低 | protocol/filter.rs | 32 层递归深度限制 |
+| B27 | 中 | executor/compound/single_table.rs | $or matched_keys 去重 |
+| B29 | 低 | executor/field_security.rs | domain 长度检查 |
 
 ### 按模块分组
 

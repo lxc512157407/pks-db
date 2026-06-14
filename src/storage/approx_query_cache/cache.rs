@@ -20,6 +20,8 @@ pub struct CacheEntry {
     pub hits: u64,
     /// 查询特征向量（用于语义近似匹配）
     pub feature_vec: Vec<f32>,
+    /// A41: 最后访问时间（用于 recency-based 淘汰，与 hits 结合形成 LFU+LRU）
+    pub last_access: Instant,
 }
 
 /// 近似查询缓存
@@ -196,11 +198,12 @@ impl ApproxCache {
         }
     }
 
-    /// 获取并更新命中次数
+    /// A41: 获取并更新命中次数 + 最后访问时间（LFU+LRU 组合）
     pub fn get_and_touch(&mut self, key: &str) -> Option<(Vec<u8>, u64)> {
         if let Some(entry) = self.entries.get_mut(key) {
             if entry.created_at.elapsed().as_secs() < entry.ttl_secs {
                 entry.hits += 1;
+                entry.last_access = Instant::now(); // A41: 更新 recency
                 let data = entry.data.clone();
                 let total = entry.total;
                 return Some((data, total));
@@ -214,27 +217,39 @@ impl ApproxCache {
         None
     }
 
-    /// 写入缓存
+    /// A41: 写入缓存 — 淘汰策略使用 LFU+LRU 组合分数
+    /// eviction_score = hits * 0.7 + recency_score * 0.3
+    /// 高分（热门+最近访问）的条目被保留，低分的被淘汰
     pub fn put_binary(&mut self, key: String, data: Vec<u8>, total: u64, feature_vec: Vec<f32>) {
         if self.entries.len() >= self.max_entries {
             if let Some(evict_key) = self
                 .entries
                 .iter()
-                .min_by_key(|(_, e)| e.hits)
+                .min_by(|a, b| {
+                    // A41: 组合分数 = 人气(70%) + 新鲜度(30%)
+                    // 新鲜度：转换为 0~1 分数（越久越低）
+                    let recency_a = 1.0 / (1.0 + a.1.last_access.elapsed().as_secs_f32());
+                    let recency_b = 1.0 / (1.0 + b.1.last_access.elapsed().as_secs_f32());
+                    let score_a = a.1.hits as f32 * 0.7 + recency_a * 100.0 * 0.3;
+                    let score_b = b.1.hits as f32 * 0.7 + recency_b * 100.0 * 0.3;
+                    score_a.partial_cmp(&score_b).unwrap_or(std::cmp::Ordering::Equal)
+                })
                 .map(|(k, _)| k.clone())
             {
                 self.entries.remove(&evict_key);
             }
         }
+        let now = Instant::now();
         self.entries.insert(
             key,
             CacheEntry {
                 data,
                 total,
-                created_at: Instant::now(),
+                created_at: now,
                 ttl_secs: self.default_ttl,
                 hits: 0,
                 feature_vec,
+                last_access: now, // A41: 初始化最后访问时间
             },
         );
     }

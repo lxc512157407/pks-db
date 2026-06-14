@@ -77,6 +77,7 @@ impl DsqpExecutor {
                 });
             }
         };
+        let mut store = store.lock();
 
         // ---- TranSQL+ 数据库内推理 (SIGMOD 2025 + Google Proxy Model SIGMOD 2026) ----
         // 使用全局持久引擎，RL 反馈跨请求累积
@@ -212,7 +213,7 @@ impl DsqpExecutor {
             results.iter().map(|r| (r.id, r.score)).collect()
         };
 
-        let mut data = build_search_results_raw(ranked_results, req.score_threshold, store);
+        let mut data = build_search_results_raw(ranked_results, req.score_threshold, &store);
 
         // RL 反馈：根据结果质量更新参数（recall 近似 = 有效结果数 / k）
         let recall = (data.len() as f32 / k as f32).min(1.0);

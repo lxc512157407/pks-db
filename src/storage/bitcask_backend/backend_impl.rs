@@ -138,6 +138,27 @@ impl StorageBackend for BitcaskBackend {
             .map_err(|e| PksError::StorageError(e.to_string()))
     }
 
+    fn apply_camal_config(
+        &self,
+        memtable_size: usize,
+        batch_count: usize,
+        flush_interval_ms: u64,
+    ) -> PksResult<()> {
+        self.engine
+            .apply_camal_config(memtable_size, batch_count, flush_interval_ms)
+            .map_err(|e| PksError::StorageError(e.to_string()))
+    }
+
+    fn set_region_size(&self, bytes: u64) -> PksResult<()> {
+        self.engine.set_max_region_bytes(bytes);
+        Ok(())
+    }
+
+    fn set_gc_threshold(&self, threshold: usize) -> PksResult<()> {
+        self.gc_sealed_threshold.store(threshold, std::sync::atomic::Ordering::Release);
+        Ok(())
+    }
+
     fn begin(&self, txn_id: &str) -> PksResult<Transaction> {
         let mut txns = self
             .transactions

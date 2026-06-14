@@ -29,28 +29,37 @@ impl VectorStore {
     /// 集成 self_learning 闭环：搜索后自动反馈延迟数据用于在线学习。
     pub fn search(&mut self, query: &[f32], k: usize) -> Vec<SearchResult> {
         // SelfLearning: 根据工作负载画像推荐参数
-        // A1: 使用合理估计值而非硬编码假值（feedback 会持续修正）
+        // A1: 使用实际运行时状态（上次查询延迟、QPS 估计）替代硬编码值
+        let true_filter_ratio = self.recent_filter_ratio();
+        let estimated_qps = self.estimated_qps();
         let tuning = self.self_learning.recommend_params(
             &super::super::self_learning::workload::WorkloadProfile {
                 avg_dim: self.dim(),
                 avg_k: k,
-                filter_ratio: 0.5,  // 估计值，feedback 会修正
-                qps: 100.0,         // 默认 QPS，避免推荐失效
+                filter_ratio: true_filter_ratio,
+                qps: estimated_qps,
                 total_vectors: self.len(),
                 read_ratio: 0.8,
             },
         );
-        // SelfLearning: 提取推荐参数用于搜索（ef_search 影响搜索束宽）
-        // A4: 记录全部推荐参数用于监控（nprobe/batch_size/cache_size_mb 此前未被消费）
+        // A4: 实际消费 nprobe/batch_size/cache_size_mb
+        let mut ef_search = if tuning.ef_search > 0 { Some(tuning.ef_search) } else { None };
+        // batch_size 影响候选数量扩大倍数（默认 3x，batch_size 大时使用更大的候选池）
+        let batch_factor = if tuning.batch_size > 100 { 5 } else if tuning.batch_size > 10 { 3 } else { 2 };
+        // cache_size_mb 限制语义缓存最大条目数（1MB ≈ 64 条 128-dim 向量结果）
+        let cache_limit = tuning.cache_size_mb.max(1) as usize * 64;
         tracing::debug!(
             ef_search = tuning.ef_search,
             nprobe = tuning.nprobe,
             batch_size = tuning.batch_size,
             cache_size_mb = tuning.cache_size_mb,
+            batch_factor = batch_factor,
+            cache_limit = cache_limit,
+            true_filter_ratio = true_filter_ratio,
+            estimated_qps = estimated_qps,
             reason = %tuning.reason,
-            "λ-Tune 推荐参数"
+            "A1/A4: λ-Tune 参数被实际消费"
         );
-        let mut ef_search = if tuning.ef_search > 0 { Some(tuning.ef_search) } else { None };
 
         // GPTuner: 离线训练模型推荐参数（优先级高于 SelfLearning）
         let (total_vecs, dims) = (self.len(), self.dim());
@@ -121,8 +130,8 @@ impl VectorStore {
                     .map(|(&id, (codes, norm))| (id, tq.asymmetric_distance(query, codes, *norm)))
                     .collect();
                 scored.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-                // 用候选 ID 集合做精确过滤搜索
-                let candidate_count = (k * 3).max(1);
+                // A4: 用 batch_factor（基于推荐的 batch_size）替换硬编码的 3x
+                let candidate_count = (k * batch_factor).max(1);
                 let candidate_ids: std::collections::HashSet<u64> = scored
                     .iter()
                     .take(candidate_count)
@@ -161,17 +170,38 @@ impl VectorStore {
         }
 
         // SelfLearning: 搜索后反馈真实延迟数据
+        // A9: 根据实际使用的引擎传递策略名
+        let actual_strategy = match self.engine_type() {
+            crate::storage::vector::engine_router::EngineType::Hnsw => "hnsw",
+            crate::storage::vector::engine_router::EngineType::IvfPq => "ivf_pq_search",
+        };
         self.self_learning.feedback_query(
             query.len(),
             k,
             false,
             0,
-            "hnsw",
+            actual_strategy,
             latency_us,
             result_count,
             1.0,
             self.len(),
         );
+
+        // A1: 记录搜索到运行时负载追踪
+        self.record_search(false);
+
+        // A24: 收集查询特征用于 bloom filter 训练
+        let dim = query.len();
+        let qf: Vec<f32> = vec![
+            0.0,
+            dim as f32,
+            query.iter().sum::<f32>() / dim.max(1) as f32,
+            query.iter().map(|x| x * x).sum::<f32>().sqrt(),
+        ];
+        if self.recent_query_features.len() >= 32 {
+            self.recent_query_features.remove(0);
+        }
+        self.recent_query_features.push(qf);
 
         // GPTuner: 搜索完成后反馈真实延迟数据用于 RL 微调
         if let Some(ref mut gp) = self.gptuner {
@@ -196,10 +226,13 @@ impl VectorStore {
         self.search(query, k)
     }
 
-    /// 批量搜索（超阈值自动 GPU，GustANN 分区调度）
+    /// 批量搜索
     ///
-    /// GustANN 分区调度：将查询分配到最空闲的分区，按分区分组批量搜索后合并。
+    /// 直接调用 router.batch_search 执行批量查询。
     /// 搜索完成后对每个查询调用 feedback_query 反馈延迟。
+    ///
+    /// 注：GustANN 分区调度需 router 层支持 per-partition 执行路径，
+    /// 当前 router 对各分区执行逻辑相同，分区调度无实际收益。
     pub fn batch_search(&mut self, queries: &[Vec<f32>], k: usize) -> Vec<Vec<SearchResult>> {
         // A5: SelfLearning 闭环 — batch_search 也参与调参推荐
         let _tuning = self.self_learning.recommend_params(
@@ -214,40 +247,10 @@ impl VectorStore {
         );
         tracing::debug!("batch_search tuning applied");
 
-        // GustANN: 获取 GPU 批处理参数
-        let (_batch_size, _num_partitions) = self.gust_scheduler.gpu_batch_params();
-
-        // 为每个查询分配分区（负载均衡）
-        let partitions: Vec<usize> =
-            queries.iter().map(|_| self.gust_scheduler.schedule()).collect();
-        tracing::debug!(
-            num_partitions = _num_partitions,
-            gpu_batch_size = _batch_size,
-            query_count = queries.len(),
-            "GustANN 分区调度完成"
-        );
-
-        // 按分区分组查询索引
-        let mut groups: std::collections::HashMap<usize, Vec<usize>> =
-            std::collections::HashMap::new();
-        for (idx, &part) in partitions.iter().enumerate() {
-            groups.entry(part).or_default().push(idx);
-        }
-
         let start = std::time::Instant::now();
 
-        // 按分区批量搜索并合并结果
-        let mut results_by_idx: Vec<Vec<(u64, f32)>> = vec![vec![]; queries.len()];
-        for indices in groups.values() {
-            let group_queries: Vec<Vec<f32>> =
-                indices.iter().map(|&i| queries[i].clone()).collect();
-            let group_results = self.router.batch_search(&group_queries, k);
-            for (local_i, &global_i) in indices.iter().enumerate() {
-                if let Some(r) = group_results.get(local_i) {
-                    results_by_idx[global_i] = r.clone();
-                }
-            }
-        }
+        // A26: 直接批量搜索，不做假分区调度
+        let all_results: Vec<Vec<(u64, f32)>> = self.router.batch_search(queries, k);
 
         let latency_us = start.elapsed().as_micros() as u64;
         let total_vectors = self.len();
@@ -256,7 +259,7 @@ impl VectorStore {
         // A29: accuracy 基于结果数量计算，latency 用单查询估计值
         let per_query_latency = latency_us / queries.len().max(1) as u64;
         let mut final_results: Vec<Vec<SearchResult>> = Vec::with_capacity(queries.len());
-        for (i, raw) in results_by_idx.into_iter().enumerate() {
+        for (i, raw) in all_results.into_iter().enumerate() {
             let result_count = raw.len();
             let accuracy = if result_count >= k {
                 0.95

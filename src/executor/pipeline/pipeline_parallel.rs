@@ -164,16 +164,43 @@ impl DsqpExecutor {
             });
         }
 
+        // A38: Continue 模式下如有失败步骤，标记 partial_success 并携带失败详情
+        let (status, error_message, error_code) = if has_failure {
+            let (failed_names, failed_errors) = Self::extract_failures(&step_results);
+            (
+                "partial_success".into(),
+                Some(format!(
+                    "{} 个步骤失败: {} — {}",
+                    failed_names.len(),
+                    failed_names.join(", "),
+                    failed_errors.join("; ")
+                )),
+                Some(DsqpErrorCode::TransactionConflict),
+            )
+        } else {
+            ("success".into(), None, None)
+        };
         let result = PipelineExecutor::success(step_results);
         Ok(DsqpResponse {
-            status: "success".into(),
+            status,
             data: vec![Self::pipeline_result_to_data(&result)],
             total: Some(1),
             operation: "pipeline".into(),
             table: req.table.clone(),
-            error: None,
-            error_code: None,
+            error: error_message,
+            error_code,
             ..Default::default()
         })
+    }
+
+    /// 从步骤结果中提取失败步骤的名称和错误信息
+    fn extract_failures(step_results: &[PipelineStepResult]) -> (Vec<String>, Vec<String>) {
+        let failed: Vec<_> = step_results
+            .iter()
+            .filter(|r| !r.success && !r.skipped)
+            .collect();
+        let names = failed.iter().map(|r| r.name.clone()).collect();
+        let errors = failed.iter().filter_map(|r| r.error.clone()).collect();
+        (names, errors)
     }
 }

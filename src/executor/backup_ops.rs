@@ -33,6 +33,8 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::Arc;
+use parking_lot::Mutex as PLMutex;
 
 /// 表数据段：表名、向量数、向量列表、元数据列表
 type TableSection = (String, usize, Vec<(u64, Vec<f32>)>, Vec<Option<Vec<u8>>>);
@@ -65,9 +67,10 @@ impl DsqpExecutor {
 
         let mut total_vectors = 0usize;
         for (table_name, store) in stores.iter() {
+            let store = store.lock();
             let snapshot = store.snapshot();
             let dim = store.dim();
-            Self::write_table_section(&mut w, table_name, dim, &snapshot, store)?;
+            Self::write_table_section(&mut w, table_name, dim, &snapshot, &store)?;
             total_vectors += snapshot.len();
         }
         w.flush().map_err(|e| PksError::Internal(format!("刷盘失败: {}", e)))?;
@@ -173,9 +176,12 @@ impl DsqpExecutor {
         for _ in 0..num_tables {
             let (table_name, dim, vectors, metas) =
                 Self::read_table_section(&mut r)?;
-            let store = stores
+            let store_entry = stores
                 .entry(table_name.clone())
-                .or_insert_with(|| crate::storage::vector::VectorStore::new_featured(dim));
+                .or_insert_with(|| Arc::new(PLMutex::new(
+                    crate::storage::vector::VectorStore::new_featured(dim)
+                )));
+            let mut store = store_entry.lock();
 
             // 清除旧数据
             let old_snapshot = store.snapshot();

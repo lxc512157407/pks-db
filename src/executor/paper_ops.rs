@@ -204,7 +204,8 @@ impl DsqpExecutor {
             Some(s) => s,
             None => return Ok(batch_search_store_not_found(&req.table)),
         };
-        let results = collect_batch_search_results(store, &queries, k);
+        let mut store = store.lock();
+        let results = collect_batch_search_results(&mut store, &queries, k);
         Ok(DsqpResponse {
             status: "success".into(),
             data: results, total: Some(queries.len() as u64),
@@ -303,9 +304,13 @@ impl DsqpExecutor {
             };
             let source_key = Self::vector_store_key(source_table, vector_field);
             let store = match stores.get(&source_key) {
-                Some(s) if !s.is_empty() => s,
+                Some(s) => s,
                 _ => return 0,
             };
+            let store = store.lock();
+            if store.is_empty() {
+                return 0;
+            }
             store
                 .snapshot()
                 .into_iter()
@@ -332,6 +337,7 @@ impl DsqpExecutor {
         if let Ok(mut stores) = VECTOR_STORES.write() {
             let target_key = Self::vector_store_key(target_table, vector_field);
             if let Some(store) = stores.get_mut(&target_key) {
+                let mut store = store.lock();
                 for (id, vec, meta) in source_data {
                     if store.insert_raw_meta(id, vec, meta) {
                         merged += 1;

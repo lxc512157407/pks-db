@@ -84,7 +84,7 @@ impl DsqpExecutor {
                 PksError::Internal(format!("获取向量索引写锁失败: {}", e))
             })?;
             match stores.get_mut(&req.table) {
-                Some(store) => store.search(query_vector, k * 3)
+                Some(store) => store.lock().search(query_vector, k * 3)
                     .into_iter().map(|r| (r.id, r.score)).collect(),
                 None => vec![],
             }

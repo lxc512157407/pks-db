@@ -3,6 +3,7 @@ use crate::error::{PksError, PksResult};
 use crate::storage::bitcask_backend::open::BitcaskBackend;
 use crate::storage::bitcask_backend::utils::get_field_names;
 use crate::storage::bitcask_backend::serialize::serialize_row;
+use crate::storage::binary_codec::zone_map::{BlockIndex, ZoneMap};
 use crate::storage::pks_backend::{CompactValue, Row};
 use serde_json::Value;
 use smallvec::SmallVec;
@@ -24,12 +25,29 @@ impl BitcaskBackend {
                 di.set(row.key, offset);
             }
         }
-        // A65: block_indexes (ZoneMap) 面向列存块级统计，行存按行写入时跳过更新
-        tracing::trace!(
-            table = %table,
-            key = row.key,
-            "A65: 行存 insert 跳过 block_indexes (ZoneMap) 更新"
-        );
+        // A65: 更新 block_indexes (ZoneMap)，为后续列存块级查询加速积累统计
+        {
+            let mut bm = self.block_indexes.write().unwrap();
+            let zm = bm.entry(table.to_string()).or_insert_with(ZoneMap::new);
+            let block = BlockIndex {
+                min_key: row.key,
+                max_key: row.key,
+                min_values: row.values.iter().map(|v| {
+                    crate::storage::binary_codec::encoding::encode_i64_ordered(
+                        v.as_i64().unwrap_or(0)
+                    ).to_le_bytes().to_vec()
+                }).collect(),
+                max_values: row.values.iter().map(|v| {
+                    crate::storage::binary_codec::encoding::encode_i64_ordered(
+                        v.as_i64().unwrap_or(0)
+                    ).to_le_bytes().to_vec()
+                }).collect(),
+                offset,
+                length: data.len() as u32,
+                row_count: 1,
+            };
+            zm.add_block(block);
+        }
         // A76: 为活跃事务保存插入记录快照（rollback 时删除该行）
         self.save_insert_to_snapshot(table, row.key, None)?;
         self.record_cache

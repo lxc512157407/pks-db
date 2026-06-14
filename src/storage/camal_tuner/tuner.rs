@@ -1,21 +1,21 @@
-//! CAMAL 调优器 — 成本感知多级自适应学习
+//! CAMAL-Bitcask 调优器 — 成本感知自适应学习
 //!
-//! 使用主动学习（Active Learning）优化存储引擎参数，
-//! 论文报告 28% 平均性能提升，最高 8x。
+//! 使用主动学习（Active Learning）搜索 Bitcask 引擎最优参数。
+//! 成本模型基于 Bitcask 物理特性（append 写、rotate 构建列索引、GC 全量重写）。
 
 use serde::{Deserialize, Serialize};
 
 use super::cost_model::{CostEstimate, CostModel};
-use super::params::{CompactionStyle, CostWeights, LsmParams, WorkloadProfile};
+use super::params::{BitcaskParams, CostWeights, WorkloadProfile};
 
 /// 调优建议
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TuningSuggestion {
     /// 推荐参数
-    pub params: LsmParams,
+    pub params: BitcaskParams,
     /// 预估成本
     pub estimated_cost: CostEstimate,
-    /// 相对当前参数的改善百分比
+    /// 相对初始参数的改善百分比
     pub improvement_pct: f64,
     /// 推荐理由
     pub reason: String,
@@ -27,18 +27,18 @@ pub struct CamalSummary {
     pub rounds: u32,
     pub configs_explored: usize,
     pub best_cost: f64,
-    pub best_params: LsmParams,
+    pub best_params: BitcaskParams,
     pub workload: WorkloadProfile,
 }
 
-/// CAMAL 调优器 — 成本感知多级自适应学习
+/// CAMAL-Bitcask 调优器
 pub struct CamalTuner {
     /// 成本模型
     cost_model: CostModel,
     /// 已探索的参数配置及成本
     history: Vec<CostEstimate>,
     /// 当前最优参数
-    best_params: LsmParams,
+    best_params: BitcaskParams,
     /// 当前最优成本
     best_cost: f64,
     /// 当前工作负载
@@ -49,7 +49,7 @@ pub struct CamalTuner {
 
 impl CamalTuner {
     pub fn new(workload: WorkloadProfile, weights: CostWeights) -> Self {
-        let default_params = LsmParams::default();
+        let default_params = BitcaskParams::default();
         let cost_model = CostModel::new(weights);
         let initial_cost = cost_model.estimate(&default_params, &workload);
 
@@ -64,7 +64,7 @@ impl CamalTuner {
     }
 
     /// 获取当前最优参数
-    pub fn best_params(&self) -> &LsmParams {
+    pub fn best_params(&self) -> &BitcaskParams {
         &self.best_params
     }
 
@@ -82,10 +82,10 @@ impl CamalTuner {
         for params in candidates {
             let estimate = self.cost_model.estimate(&params, &self.workload);
             let improvement =
-                (self.best_cost - estimate.total_cost) / self.best_cost * 100.0;
+                (self.best_cost - estimate.total_cost) / self.best_cost.max(f64::MIN_POSITIVE) * 100.0;
 
             if estimate.total_cost < self.best_cost {
-                let reason = self.explain_improvement(&estimate);
+                let reason = self.explain_improvement(&estimate, &params);
                 suggestions.push(TuningSuggestion {
                     params: params.clone(),
                     estimated_cost: estimate.clone(),
@@ -99,7 +99,7 @@ impl CamalTuner {
             self.history.push(estimate);
         }
 
-        suggestions.sort_by(|a, b| b.improvement_pct.partial_cmp(&a.improvement_pct).unwrap());
+        suggestions.sort_by(|a, b| b.improvement_pct.partial_cmp(&a.improvement_pct).unwrap_or(std::cmp::Ordering::Equal));
         suggestions
     }
 
@@ -123,59 +123,94 @@ impl CamalTuner {
         }
 
         best_suggestion.improvement_pct =
-            (initial_cost - self.best_cost) / initial_cost * 100.0;
+            (initial_cost - self.best_cost) / initial_cost.max(f64::MIN_POSITIVE) * 100.0;
         best_suggestion
     }
 
-    /// 生成候选参数配置
-    fn generate_candidates(&self) -> Vec<LsmParams> {
-        let mut candidates = Vec::new();
+    /// 生成候选参数配置——基于 Bitcask 工作负载智能搜索
+    fn generate_candidates(&self) -> Vec<BitcaskParams> {
         let base = &self.best_params;
-
-        // 基于工作负载特征智能选择搜索空间
-        let size_ratios: &[u32] = if self.workload.write_ratio > 0.7 {
-            &[4, 8, 12, 16]
-        } else {
-            &[4, 8, 10, 16]
-        };
-        let compaction_styles: Vec<CompactionStyle> = if self.workload.write_ratio > 0.7 {
-            vec![CompactionStyle::Tiered, CompactionStyle::Hybrid]
-        } else if self.workload.read_ratio > 0.7 {
-            vec![CompactionStyle::Leveled]
-        } else {
-            vec![CompactionStyle::Leveled, CompactionStyle::Hybrid]
-        };
-
-        // 系统化探索：每轮只调整 1-2 个维度
-        for &sr in size_ratios {
-            for &cs in &compaction_styles {
-                candidates.push(LsmParams { size_ratio: sr, compaction_style: cs, ..base.clone() });
-            }
-        }
-        // 调整 memtable 大小
-        for &ms in &[4*1024*1024, 16*1024*1024, 64*1024*1024, 256*1024*1024] {
-            candidates.push(LsmParams { memtable_size: ms, ..base.clone() });
-        }
-        // 调整 block 大小
-        for &bs in &[4096, 8192, 16384, 32768, 65536] {
-            candidates.push(LsmParams { block_size: bs, ..base.clone() });
-        }
-        // 调整布隆过滤器精度
-        for &bb in &[5, 8, 10, 14, 20] {
-            candidates.push(LsmParams { bloom_bits_per_key: bb, ..base.clone() });
-        }
+        let mut candidates = self.candidates_region_size(base);
+        candidates.extend(self.candidates_gc_threshold(base));
+        candidates.extend(self.candidates_batch_buffer(base));
+        candidates.extend(self.candidates_flush_interval(base));
+        candidates.extend(self.candidates_combo(base));
         candidates
     }
 
-    /// 生成改进说明
-    fn explain_improvement(&self, _estimate: &CostEstimate) -> String {
-        // best_params() 已经选出综合成本最低的配置，
-        // 这里只需说明调优结果即可，无需对比分项成本（量纲不匹配）。
-        if self.best_cost < f64::MAX {
-            format!("CAMAL 调优完成，综合成本从初始值降至 {:.4}", self.best_cost)
+    /// region_size 搜索：读多→小 region，写多→大 region
+    fn candidates_region_size(&self, base: &BitcaskParams) -> Vec<BitcaskParams> {
+        let sizes: &[u32] = if self.workload.read_ratio > 0.7 {
+            &[4, 8, 16, 32]
+        } else if self.workload.write_ratio > 0.7 {
+            &[32, 64, 96, 128]
         } else {
-            "尚未完成调优".to_string()
+            &[8, 16, 32, 64]
+        };
+        sizes.iter().map(|&rs| BitcaskParams { region_size_mb: rs, ..base.clone() }).collect()
+    }
+
+    /// gc_threshold 搜索：更新频繁→低阈值，纯插入→高阈值
+    fn candidates_gc_threshold(&self, base: &BitcaskParams) -> Vec<BitcaskParams> {
+        let thresholds: &[u32] = if self.workload.update_frequency > 0.5 {
+            &[2, 4, 6, 8]
+        } else if self.workload.update_frequency < 0.1 {
+            &[8, 16, 24, 32]
+        } else {
+            &[4, 8, 12, 16]
+        };
+        thresholds.iter().map(|&gc| BitcaskParams { gc_sealed_threshold: gc, ..base.clone() }).collect()
+    }
+
+    /// batch_buffer 搜索：高吞吐→大缓冲，低延迟→小缓冲
+    fn candidates_batch_buffer(&self, base: &BitcaskParams) -> Vec<BitcaskParams> {
+        let sizes: &[u32] = if self.workload.write_ratio > 0.6 {
+            &[512, 1024, 2048, 4096]
+        } else {
+            &[64, 128, 256, 512]
+        };
+        sizes.iter().map(|&bs| BitcaskParams { batch_buffer_kb: bs, ..base.clone() }).collect()
+    }
+
+    /// flush_interval 搜索：持久性→短间隔，吞吐→长间隔
+    fn candidates_flush_interval(&self, base: &BitcaskParams) -> Vec<BitcaskParams> {
+        let intervals: &[u32] = if self.workload.write_ratio > 0.6 {
+            &[10, 25, 50, 100]
+        } else {
+            &[1, 5, 10, 25]
+        };
+        intervals.iter().map(|&fi| BitcaskParams { flush_interval_ms: fi, ..base.clone() }).collect()
+    }
+
+    /// 组合探索：针对特定负载模式同时调整多维度
+    fn candidates_combo(&self, base: &BitcaskParams) -> Vec<BitcaskParams> {
+        let mut combos = Vec::new();
+        // 读多+范围多：小 region + 低 GC
+        if self.workload.read_ratio > 0.6 && self.workload.range_ratio > 0.3 {
+            combos.push(BitcaskParams { region_size_mb: 8, gc_sealed_threshold: 4, ..base.clone() });
         }
+        // 写多+更新多：大 region + 低 GC + 大缓冲
+        if self.workload.write_ratio > 0.6 && self.workload.update_frequency > 0.4 {
+            combos.push(BitcaskParams {
+                region_size_mb: 64, gc_sealed_threshold: 4, batch_buffer_kb: 1024, ..base.clone()
+            });
+        }
+        combos
+    }
+
+    /// 生成改进说明
+    fn explain_improvement(&self, estimate: &CostEstimate, params: &BitcaskParams) -> String {
+        format!(
+            "写放大={:.2} 读放大={:.2} 空间放大={:.2} | \
+             region={}MB gc_threshold={} batch={}KB flush={}ms",
+            estimate.write_amp,
+            estimate.read_amp,
+            estimate.space_amp,
+            params.region_size_mb,
+            params.gc_sealed_threshold,
+            params.batch_buffer_kb,
+            params.flush_interval_ms,
+        )
     }
 
     /// 获取调优历史
@@ -189,7 +224,7 @@ impl CamalTuner {
     }
 
     /// 记录实际性能数据（用于在线学习）
-    pub fn record_observation(&mut self, params: LsmParams, actual_cost: f64) {
+    pub fn record_observation(&mut self, params: BitcaskParams, actual_cost: f64) {
         let estimate = CostEstimate {
             write_amp: 0.0,
             read_amp: 0.0,

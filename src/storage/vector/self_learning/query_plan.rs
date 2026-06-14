@@ -7,7 +7,7 @@
 //   自动为未来查询选择最优策略，从执行反馈中持续进化。
 // ========================================================================
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 /// 查询执行记录
 #[derive(Debug, Clone)]
@@ -43,6 +43,8 @@ struct StrategyStats {
 pub struct QueryPlanLearner {
     /// 查询指纹 → (策略 → 平均延迟)
     strategy_stats: HashMap<u64, HashMap<String, StrategyStats>>,
+    /// 插入顺序（FIFO 淘汰用）
+    insertion_order: VecDeque<u64>,
     /// 最大记录数（防止内存膨胀）
     max_records: usize,
     /// 总学习次数
@@ -53,6 +55,7 @@ impl Default for QueryPlanLearner {
     fn default() -> Self {
         Self {
             strategy_stats: HashMap::new(),
+            insertion_order: VecDeque::new(),
             max_records: 10000,
             total_learnings: 0,
         }
@@ -127,15 +130,17 @@ impl QueryPlanLearner {
             stats.best_latency = latency_us;
         }
 
-        // 限制内存
-        if self.strategy_stats.len() > self.max_records {
-            // A11: 淘汰策略 — 当前为 HashMap 任意键淘汰（非严格 FIFO/LRU）。
-            // HashMap 迭代顺序不确定，这是对 LRU 的粗糙近似。
-            // 改进方向：引入 VecDeque<u64> 记录插入顺序实现真 FIFO，
-            // 或为每个 fingerprint 追加 last_access 时间戳实现真 LRU。
-            // 当前保留简化实现，max_records 足够大时影响可忽略。
-            if let Some(key) = self.strategy_stats.keys().next().copied() {
-                self.strategy_stats.remove(&key);
+        // 记录插入顺序（仅 new fingerprint 时）
+        if !self.insertion_order.contains(&fingerprint) {
+            self.insertion_order.push_back(fingerprint);
+        }
+
+        // FIFO 淘汰：超过容量时移除最早插入的 fingerprint
+        while self.strategy_stats.len() > self.max_records {
+            if let Some(oldest) = self.insertion_order.pop_front() {
+                self.strategy_stats.remove(&oldest);
+            } else {
+                break;
             }
         }
     }

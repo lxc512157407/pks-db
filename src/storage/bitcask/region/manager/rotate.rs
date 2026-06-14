@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 impl RegionManager {
     pub(crate) fn rotate_if_needed(&self, region_id: u16, journal: &Journal) -> std::io::Result<()> {
-        if self.memory || journal.file_size() < self.max_region_bytes {
+        if self.memory || journal.file_size() < self.max_region_bytes.load(Ordering::Acquire) {
             return Ok(());
         }
         let next_region = region_id.saturating_add(1);
