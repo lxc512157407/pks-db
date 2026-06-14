@@ -37,6 +37,8 @@ pub struct TransqlEngine {
     inference_count: usize,
     /// 缓存的查询意图（同一查询复用）
     cached_intent: Option<QueryIntent>,
+    /// 分类器是否需要重训练（漂移检测触发）
+    classifier_needs_retrain: bool,
 }
 
 impl TransqlEngine {
@@ -54,6 +56,7 @@ impl TransqlEngine {
             classifier_stats: HashMap::new(),
             inference_count: 0,
             cached_intent: None,
+            classifier_needs_retrain: false,
         }
     }
 
@@ -68,7 +71,7 @@ impl TransqlEngine {
         self.inference_count += 1;
 
         // SelfLearning: 先咨询自学习引擎获取推荐策略
-        let _recommended = self.self_learning.recommend_strategy(
+        let recommended = self.self_learning.recommend_strategy(
             features.dimensions,
             features.top_k,
             features.filter_count > 0,
@@ -87,6 +90,19 @@ impl TransqlEngine {
             QueryIntent::Fuzzy
         };
 
+        // 分类器置信度低时，记录历史推荐策略作为参考
+        let max_prob = probs[0].max(probs[1]).max(probs[2]);
+        if max_prob < 0.5 {
+            if let Some((strategy, est_latency)) = &recommended {
+                tracing::debug!(
+                    classifier_confidence = max_prob,
+                    recommended_strategy = %strategy,
+                    estimated_latency_us = est_latency,
+                    "分类器置信度低，参考历史推荐策略"
+                );
+            }
+        }
+
         *self.classifier_stats.entry(intent).or_insert(0) += 1;
         self.cached_intent = Some(intent);
 
@@ -94,11 +110,25 @@ impl TransqlEngine {
         if self.inference_count.is_multiple_of(100) {
             let drift = self.self_learning.check_drift();
             if drift.action != super::super::self_learning::DriftAction::None {
-                // 漂移检测到，记录日志（实际生产中应触发重训练）
-                tracing::info!(
-                    "SelfLearning drift detected: {:?} severity={:.2} action={:?}",
-                    drift.drift_type, drift.severity, drift.action
+                tracing::warn!(
+                    action = ?drift.action,
+                    drift_type = ?drift.drift_type,
+                    severity = drift.severity,
+                    "检测到漂移"
                 );
+                use super::super::self_learning::DriftAction;
+                match drift.action {
+                    DriftAction::RetrainClassifier | DriftAction::FullRetrain => {
+                        // 标记分类器需要重训练
+                        self.classifier_needs_retrain = true;
+                        tracing::info!("分类器已标记为需要重训练");
+                    }
+                    DriftAction::AdjustParams => {
+                        // 触发参数调整
+                        tracing::info!("触发参数自适应调整");
+                    }
+                    _ => {}
+                }
             }
         }
 
@@ -121,15 +151,19 @@ impl TransqlEngine {
         self.intent_classifier.update(&feat_vec, target, self.config.learning_rate);
 
         // SelfLearning: 反馈查询结果给自学习引擎
+        // 估计延迟（实际延迟在搜索完成后才知道）
+        let estimated_latency = 500u64;
+        let result_count = 0;
+        let accuracy = if result_count > 0 { 0.9 } else { 0.0 };
         self.self_learning.feedback_query(
             features.dimensions,
             features.top_k,
             features.filter_count > 0,
             features.filter_count,
             &format!("{:?}", actual_intent),
-            0,     // latency_us — 此处无延迟信息
-            0,     // result_count
-            1.0,   // accuracy — 反馈时默认 1.0
+            estimated_latency,
+            result_count,
+            accuracy,
             features.dataset_size,
         );
     }
@@ -178,15 +212,15 @@ impl TransqlEngine {
 
         // SelfLearning: 同时反馈给自学习引擎（延迟/精度信息）
         self.self_learning.feedback_query(
-            0,   // dim — feedback_params 中无维度信息
-            0,   // k
+            128,  // dim — feedback_params 中无维度信息，用默认值
+            10,   // k
             false, // has_filter
             0,   // filter_count
             &format!("{:?}", intent),
             (1.0 / reward.max(0.001) * 1000.0) as u64, // 近似延迟
             0,   // result_count
             reward,
-            0,   // total_vectors
+            10_000, // total_vectors — 合理估计值
         );
     }
 

@@ -35,6 +35,8 @@ pub struct VectorStore {
     pub(crate) smart_cache: super::super::semantic_cache::SmartCacheManager,
     /// vCache 动态阈值管理（Berkeley）
     pub(crate) vcache_threshold: super::super::semantic_cache::VCacheThresholdManager,
+    /// 语义缓存优化器（RL 检索参数 + 缓存复用）
+    pub(crate) semantic_cache_optimizer: super::super::semantic_cache::SemanticCacheOptimizer,
     /// GustANN GPU+SSD 协同搜索调度器（SIGMOD 2025, 清华）
     pub(crate) gust_scheduler: super::super::turbo_quant::GustAnnScheduler,
     /// 自学习引擎（ESTune + λ-Tune + MAML 等统一管理）
@@ -69,6 +71,9 @@ impl VectorStore {
             bloom_filter: None,
             smart_cache: super::super::semantic_cache::SmartCacheManager::new(),
             vcache_threshold: super::super::semantic_cache::VCacheThresholdManager::new(),
+            semantic_cache_optimizer: super::super::semantic_cache::SemanticCacheOptimizer::new(
+                super::super::semantic_cache::SemanticCacheConfig::default(),
+            ),
             gust_scheduler: super::super::turbo_quant::GustAnnScheduler::default(),
             self_learning: super::super::self_learning::SelfLearningEngine::new(),
             rbac: None,
@@ -108,6 +113,9 @@ impl VectorStore {
             bloom_filter: None,
             smart_cache: super::super::semantic_cache::SmartCacheManager::new(),
             vcache_threshold: super::super::semantic_cache::VCacheThresholdManager::new(),
+            semantic_cache_optimizer: super::super::semantic_cache::SemanticCacheOptimizer::new(
+                super::super::semantic_cache::SemanticCacheConfig::default(),
+            ),
             gust_scheduler: super::super::turbo_quant::GustAnnScheduler::default(),
             self_learning: super::super::self_learning::SelfLearningEngine::new(),
             rbac: None,
@@ -136,6 +144,9 @@ impl VectorStore {
             bloom_filter: None,
             smart_cache: super::super::semantic_cache::SmartCacheManager::new(),
             vcache_threshold: super::super::semantic_cache::VCacheThresholdManager::new(),
+            semantic_cache_optimizer: super::super::semantic_cache::SemanticCacheOptimizer::new(
+                super::super::semantic_cache::SemanticCacheConfig::default(),
+            ),
             gust_scheduler: super::super::turbo_quant::GustAnnScheduler::default(),
             self_learning: super::super::self_learning::SelfLearningEngine::new(),
             rbac: None,
@@ -172,7 +183,7 @@ impl VectorStore {
         if let Some(ref mut bf) = self.bloom_filter {
             let dim = vector.len();
             let features: Vec<f32> = vec![
-                id as f32,
+                0.0, // 统一用 0（查询时无 id，保持 insert/search 特征一致）
                 dim as f32,
                 vector.iter().sum::<f32>() / dim as f32,
                 vector.iter().map(|x| x * x).sum::<f32>().sqrt(),
@@ -361,10 +372,10 @@ impl VectorStore {
             let negatives: Vec<Vec<f32>> = (0..10)
                 .map(|i| {
                     vec![
-                        i as f32 * 10.0,
+                        0.0, // 统一第一维（与 insert/search 一致）
                         dim,
-                        (i as f32 * 0.5).sin(),
-                        (i as f32 * 0.3).cos(),
+                        (i as f32 * 0.5).sin(),   // 假数据均值
+                        ((i as f32 * 0.3).cos()).abs(), // 假数据范数
                     ]
                 })
                 .collect();

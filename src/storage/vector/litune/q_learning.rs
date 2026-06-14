@@ -80,6 +80,16 @@ impl LiTuneOptimizer {
         &self.current_params
     }
 
+    /// 设置单个参数的当前值（将经验模型推荐值注入 RL 起点）
+    pub fn set_param(&mut self, param: TunableParam, value: usize) {
+        if let Some(range) = self.config.param_ranges.get(&param) {
+            let clamped = value.clamp(range.min, range.max);
+            self.current_params.insert(param, clamped);
+        } else {
+            self.current_params.insert(param, value);
+        }
+    }
+
     /// 状态哈希（基于当前参数值）
     fn state_hash(&self) -> u64 {
         let mut h: u64 = 0;

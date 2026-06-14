@@ -28,6 +28,8 @@ pub struct SelfLearningEngine {
     pub few_shot: FewShotAdapter,
     /// Lethe 可塑性持续学习（KDD 2026）
     pub lethe: super::super::ensemble_bloom::LetheContinualLearner,
+    /// 缓存的 FewShot 预测值（用于 recommend_params 微调 ef_search）
+    cached_few_shot_pred: f32,
 }
 
 impl Default for SelfLearningEngine {
@@ -40,6 +42,7 @@ impl Default for SelfLearningEngine {
             unified_learner: UnifiedLearner::new(),
             few_shot: FewShotAdapter::new(),
             lethe: super::super::ensemble_bloom::LetheContinualLearner::new(),
+            cached_few_shot_pred: 0.0,
         }
     }
 }
@@ -87,8 +90,10 @@ impl SelfLearningEngine {
             total_vectors,
             read_ratio: 0.9, // 大部分是读
         };
-        let rec = self.workload_tuner.recommend(&profile);
-        self.workload_tuner.record_result(profile, rec, latency_us);
+        // A2: 避免重复调用 recommend()（search 已通过 recommend_params 调用过）
+        // 直接用 Default 推荐记录结果，score 仍由 latency 计算
+        self.workload_tuner
+            .record_result(profile, TuningRecommendation::default(), latency_us);
 
         // 4. Gen-DBA: 统一学习
         let features = vec![
@@ -181,6 +186,9 @@ impl SelfLearningEngine {
             adapted_count,
             "FewShot: 适应与元训练"
         );
+
+        // 缓存 FewShot 预测值，供 recommend_params 微调参数
+        self.cached_few_shot_pred = fs_pred;
     }
 
     /// 执行漂移检测并返回建议
@@ -255,15 +263,28 @@ impl SelfLearningEngine {
         ];
         let lethe_pred = self.lethe.predict(&task_id, &features);
 
-        let rec = self.workload_tuner.recommend(profile);
+        let mut rec = self.workload_tuner.recommend(profile);
 
-        // 如果 Lethe 有历史预测值，辅助调整推荐参数
+        // Lethe 预测值用于微调 ef_search
+        // pred > 0.5 表示历史任务相似度高，可以适当增大 ef_search
         if let Some(pred) = lethe_pred {
+            let adjustment = ((pred - 0.5) * 50.0) as i32; // -25 ~ +25
+            let adjusted_ef = (rec.ef_search as i32 + adjustment).max(10) as usize;
+            rec.ef_search = adjusted_ef;
             tracing::debug!(
                 task_id = %task_id,
-                lethe_prediction = pred,
-                "lethe prior signal: assisting param recommendation"
+                lethe_pred = pred,
+                adjusted_ef,
+                "Lethe 调参"
             );
+        }
+
+        // FewShot 预测值正值时，增大 ef_search
+        let fs_pred = self.cached_few_shot_pred;
+        if fs_pred > 0.0 {
+            let adjusted_ef = (rec.ef_search as f32 * (1.0 + fs_pred * 0.2)) as usize;
+            rec.ef_search = adjusted_ef;
+            tracing::debug!(fs_pred, adjusted_ef, "FewShot 调参");
         }
 
         rec

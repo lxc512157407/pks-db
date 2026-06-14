@@ -171,14 +171,18 @@ impl GPTuner {
             });
             let mut optimizer = LiTuneOptimizer::new(rl_config);
             // 用推荐值覆盖 RL 默认值
-            for (&_param, &_value) in &params {
-                // 通过 warmup + observe 让 RL 接受这个起点
+            for (&param, &value) in &params {
+                optimizer.set_param(param, value);
             }
             optimizer.warmup(self.config.rl_warmup_steps);
             self.rl_optimizer = Some(optimizer);
             self.initialized = true;
         }
 
+        const MAX_HISTORY: usize = 1000;
+        if self.history.len() >= MAX_HISTORY {
+            self.history.remove(0);
+        }
         self.history.push(rec.clone());
         rec
     }

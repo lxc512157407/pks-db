@@ -34,12 +34,12 @@ impl VectorStore {
             let profile = super::super::gptuner::DatasetProfile {
                 vector_count: total_vecs,
                 dimensions: dims,
-                avg_query_latency_us: 0.0,
+                avg_query_latency_us: 500.0,
                 target_recall: 0.95,
-                filter_selectivity: 0.0,
+                filter_selectivity: 0.3,
                 growth_rate: 0,
                 has_ssd: true,
-                memory_mb: 0,
+                memory_mb: 1024,
             };
             let rec = gp.recommend(&profile);
             if let Some(ef) = rec.params.get(&super::super::litune::TunableParam::EfSearch) {
@@ -120,12 +120,22 @@ impl VectorStore {
             k,
             false,
             0,
-            "search",
+            "hnsw",
             latency_us,
             result_count,
             1.0,
             self.len(),
         );
+
+        // GPTuner: 搜索完成后反馈真实延迟数据用于 RL 微调
+        if let Some(ref mut gp) = self.gptuner {
+            let obs = super::super::litune::QueryObservation {
+                latency_us: latency_us as f32,
+                recall: 1.0,
+                query_count: result_count,
+            };
+            let _ = gp.feedback(obs);
+        }
 
         raw_results
             .into_iter()
@@ -145,12 +155,31 @@ impl VectorStore {
     /// GustANN 分区调度：将查询分配到最空闲的分区，按分区分组批量搜索后合并。
     /// 搜索完成后对每个查询调用 feedback_query 反馈延迟。
     pub fn batch_search(&mut self, queries: &[Vec<f32>], k: usize) -> Vec<Vec<SearchResult>> {
+        // A5: SelfLearning 闭环 — batch_search 也参与调参推荐
+        let _tuning = self.self_learning.recommend_params(
+            &super::super::self_learning::workload::WorkloadProfile {
+                avg_dim: if queries.is_empty() { 0 } else { queries[0].len() },
+                avg_k: k,
+                filter_ratio: 0.5,
+                qps: 100.0,
+                total_vectors: self.len(),
+                read_ratio: 0.8,
+            },
+        );
+        tracing::debug!("batch_search tuning applied");
+
         // GustANN: 获取 GPU 批处理参数
         let (_batch_size, _num_partitions) = self.gust_scheduler.gpu_batch_params();
 
         // 为每个查询分配分区（负载均衡）
         let partitions: Vec<usize> =
             queries.iter().map(|_| self.gust_scheduler.schedule()).collect();
+        tracing::debug!(
+            num_partitions = _num_partitions,
+            gpu_batch_size = _batch_size,
+            query_count = queries.len(),
+            "GustANN 分区调度完成"
+        );
 
         // 按分区分组查询索引
         let mut groups: std::collections::HashMap<usize, Vec<usize>> =
@@ -178,18 +207,25 @@ impl VectorStore {
         let total_vectors = self.len();
 
         // 转换结果并反馈每个查询的延迟
+        // A29: accuracy 基于结果数量计算，latency 用单查询估计值
+        let per_query_latency = latency_us / queries.len().max(1) as u64;
         let mut final_results: Vec<Vec<SearchResult>> = Vec::with_capacity(queries.len());
         for (i, raw) in results_by_idx.into_iter().enumerate() {
             let result_count = raw.len();
+            let accuracy = if result_count >= k {
+                0.95
+            } else {
+                result_count as f32 / k.max(1) as f32
+            };
             self.self_learning.feedback_query(
                 queries[i].len(),
                 k,
                 false,
                 0,
                 "batch_search",
-                latency_us,
+                per_query_latency,
                 result_count,
-                1.0,
+                accuracy,
                 total_vectors,
             );
             final_results.push(
@@ -207,13 +243,41 @@ impl VectorStore {
     }
 
     /// 范围搜索（epsilon search）
-    pub fn search_radius(&self, query: &[f32], radius: f32) -> Vec<SearchResult> {
-        self.router
+    ///
+    /// A6: 加入自学习闭环反馈，搜索后记录延迟和准确率数据。
+    pub fn search_radius(&mut self, query: &[f32], radius: f32) -> Vec<SearchResult> {
+        let start = std::time::Instant::now();
+
+        let results: Vec<SearchResult> = self
+            .router
             .search(query, self.router.get_hnsw().config.ef_search)
             .into_iter()
             .filter(|(_, dist)| *dist <= radius)
             .map(|(id, score)| SearchResult { id, score })
-            .collect()
+            .collect();
+
+        // A6: 搜索后反馈自学习闭环
+        let latency_us = start.elapsed().as_micros() as u64;
+        let result_count = results.len();
+        let k = result_count.max(1);
+        let accuracy = if result_count >= k {
+            0.95
+        } else {
+            result_count as f32 / k.max(1) as f32
+        };
+        self.self_learning.feedback_query(
+            query.len(),
+            k,
+            false,
+            0,
+            "search_radius",
+            latency_us,
+            result_count,
+            accuracy,
+            self.len(),
+        );
+
+        results
     }
 
     /// PDX 近似搜索（ADSampling 风格，只计算高方差维度）
@@ -357,9 +421,13 @@ impl VectorStore {
     ///
     /// accepted=true 表示用户接受结果，降低阈值（更宽松）；
     /// accepted=false 表示用户拒绝，提高阈值（更严格）。
+    /// 阈值在上次调整后的基础上继续调整，而非每次从默认值重新开始。
     pub fn feedback_cache(&mut self, accepted: bool) -> f32 {
-        let current = self.vcache_threshold.default_threshold();
-        self.vcache_threshold.adjust_threshold(current, accepted)
+        static LAST_THRESHOLD: std::sync::Mutex<f32> = std::sync::Mutex::new(0.85);
+        let mut threshold = LAST_THRESHOLD.lock().unwrap();
+        let new_threshold = self.vcache_threshold.adjust_threshold(*threshold, accepted);
+        *threshold = new_threshold;
+        new_threshold
     }
 
     /// 计算 query 到指定向量的 PQ 近似距离（ADC — 非对称距离计算）

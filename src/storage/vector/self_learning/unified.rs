@@ -116,14 +116,15 @@ impl UnifiedLearner {
         let prediction = self.predict(input).prediction;
         let error = target - prediction;
 
-        // 简化梯度更新（带裁剪防止权重发散导致 NaN）
-        let update = (self.learning_rate * error * 0.1).clamp(-0.1, 0.1);
-        for w in &mut self.shared_weights {
-            *w += update;
+        // 让梯度依赖特征值（带裁剪防止权重发散导致 NaN）
+        for (w, f) in self.shared_weights.iter_mut().zip(&input.features) {
+            let grad = (self.learning_rate * error * f * 0.1).clamp(-0.1, 0.1);
+            *w += grad;
         }
         if let Some(task_w) = self.task_weights.get_mut(&input.task) {
-            for w in task_w.iter_mut() {
-                *w += update;
+            for (w, f) in task_w.iter_mut().zip(&input.features) {
+                let grad = (self.learning_rate * error * f * 0.1).clamp(-0.1, 0.1);
+                *w += grad;
             }
         }
     }

@@ -26,7 +26,7 @@ pub struct WorkloadProfile {
 }
 
 /// 参数推荐结果
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct TuningRecommendation {
     /// 推荐的 ef_search 值
     pub ef_search: usize,
