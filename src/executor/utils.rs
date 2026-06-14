@@ -1,4 +1,4 @@
-﻿//! 工具模块 - 通用辅助函数
+//! 工具模块 - 通用辅助函数
 //!
 //! 职责：
 //! 1. 过滤条件解析
@@ -119,16 +119,77 @@ impl DsqpExecutor {
 
     /// 重建索引（向量 + 文本）
     ///
-    /// 更新操作后需要重建索引，因为字段值可能已变化
+    /// 更新操作后需要重建索引，因为字段值可能已变化。
+    /// 如果更新了 embed 标记的文本字段但未提供 $vector，自动重新嵌入。
     pub(super) fn rebuild_indexes(
         table: &str,
         key: i64,
-        data: &HashMap<String, Value>,
+        data: &mut HashMap<String, Value>,
     ) -> crate::error::PksResult<()> {
+        // 如果 data 中没有 $vector，但包含 embed 字段，自动重新嵌入
+        if !data.contains_key("$vector") {
+            Self::auto_embed_if_needed(table, data);
+        }
         // 重建向量索引
         Self::index_vector_if_present(table, key, data)?;
         // 重建文本索引
         Self::index_text_if_present(table, key, data);
         Ok(())
+    }
+
+    /// 自动嵌入：根据 schema embed 标记或全局配置生成向量
+    ///
+    /// 优先从 schema 读取 embed: true 的字段，
+    /// 若无 schema 配置则回退到全局 embed 常见字段。
+    /// 嵌入结果写入 data["$vector"]。
+    pub(super) fn auto_embed_if_needed(
+        table: &str,
+        data: &mut HashMap<String, Value>,
+    ) {
+        if data.contains_key("$vector") {
+            return;
+        }
+
+        // 优先从 schema 读取 embed: true 的字段
+        let embed_field_names: Vec<String> =
+            crate::entity::registry::get_entity(table)
+                .map(|e| e.embed_fields().iter().map(|f| f.name.clone()).collect())
+                .unwrap_or_default();
+
+        let text = if !embed_field_names.is_empty() {
+            // schema 配置了 embed 字段：取第一个非空值
+            embed_field_names.iter()
+                .find_map(|f| data.get(f).and_then(|v| v.as_str()))
+        } else {
+            // 无 schema 配置：检查全局 embed 是否启用
+            let embed_enabled = super::EMBED_CONFIG
+                .read()
+                .map(|c| c.enabled)
+                .unwrap_or(false);
+            if !embed_enabled {
+                return;
+            }
+            // 尝试常见文本字段
+            data.get("$text")
+                .or_else(|| data.get("content"))
+                .or_else(|| data.get("text"))
+                .or_else(|| data.get("body"))
+                .or_else(|| data.get("description"))
+                .or_else(|| data.get("title"))
+                .and_then(|v| v.as_str())
+        };
+
+        if let Some(text) = text {
+            if !text.is_empty() {
+                if let Ok(mgr) = super::EMBED_MANAGER.read() {
+                    let embedding = mgr.embed(text);
+                    data.insert("$vector".into(), Value::Array(
+                        embedding.into_iter().map(|f| {
+                            serde_json::json!(f)
+                        }).collect()
+                    ));
+                }
+            }
+        }
     }
 }

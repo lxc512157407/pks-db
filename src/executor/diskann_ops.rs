@@ -1,4 +1,4 @@
-﻿//! DiskANN 执行器 - 磁盘级向量搜索
+//! DiskANN 执行器 - 磁盘级向量搜索
 //!
 //! 适用于亿级向量场景，PQ 压缩码在内存中，原始向量在磁盘上
 //! 自适应选择：>1M 向量时自动启用 DiskANN
@@ -45,6 +45,11 @@ impl DsqpExecutor {
             DiskAnnIndex::new_in_memory(config)
         });
 
+        // 索引为空时从 VectorStore 导入数据构建 Vamana 图
+        if index.is_empty() {
+            Self::build_diskann_from_vector_store(index, &req.table);
+        }
+
         let results = index.search(query, top_k);
 
         let resp_data: Vec<HashMap<String, serde_json::Value>> = results.iter()
@@ -70,5 +75,41 @@ impl DsqpExecutor {
             error_code: None,
             ..Default::default()
         })
+    }
+
+    /// 从 VectorStore 导入向量数据构建 DiskANN 索引
+    ///
+    /// 在 DiskAnnSearch 索引为空时自动触发，确保搜索能返回真实结果。
+    fn build_diskann_from_vector_store(
+        index: &mut DiskAnnIndex,
+        table: &str,
+    ) {
+        let stores = match super::VECTOR_STORES.read() {
+            Ok(s) => s,
+            Err(_) => return,
+        };
+        // 尝试两种 key 格式：纯表名（默认 $vector）和 table::field（多向量字段）
+        let store = stores.get(table)
+            .or_else(|| {
+                // 查找以 "table::" 为前缀的第一个 store
+                stores.iter()
+                    .find(|(k, _)| k.starts_with(&format!("{}::", table)))
+                    .map(|(_, v)| v)
+            });
+        let store = match store {
+            Some(s) => s,
+            None => return,
+        };
+        let snapshot = store.snapshot();
+        if snapshot.is_empty() {
+            return;
+        }
+        let vectors: Vec<(u64, Vec<f32>)> = snapshot;
+        tracing::info!(
+            table = table,
+            vectors = vectors.len(),
+            "DiskANN 索引从 VectorStore 构建"
+        );
+        index.build(&vectors);
     }
 }

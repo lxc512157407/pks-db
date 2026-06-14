@@ -66,8 +66,20 @@ impl DsqpExecutor {
             if let Some(cached) = cache::get(&fp) {
                 return Ok(Some((*cached).clone()));
             }
-            // 近似查询缓存
-            let _ = approx_query_cache::cache_get(&req.table, &req.filters, &all_fields);
+            // 近似查询缓存：命中时直接解码返回，跳过执行
+            if let Some((binary, total)) = approx_query_cache::cache_get(&req.table, &req.filters, &all_fields) {
+                let rows = approx_query_cache::decode_rows_binary(&binary);
+                tracing::debug!(table = %req.table, rows = rows.len(), "近似查询缓存命中");
+                return Ok(Some(crate::protocol::DsqpResponse {
+                    status: "success".into(),
+                    data: rows,
+                    total: Some(total),
+                    operation: req.operation.to_string(),
+                    table: req.table.clone(),
+                    trace_id: req.trace_id.clone(),
+                    ..Default::default()
+                }));
+            }
         }
         Ok(None)
     }

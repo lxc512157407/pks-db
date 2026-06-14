@@ -44,6 +44,13 @@ impl EntityDef {
         self.fields.iter().filter(|f| f.zone_map).collect()
     }
 
+    /// 需要自动向量化的文本字段。
+    ///
+    /// 标记了 `embed: true` 的字段，Insert 时自动生成嵌入向量到 `$vector`。
+    pub fn embed_fields(&self) -> Vec<&FieldDef> {
+        self.fields.iter().filter(|f| f.embed).collect()
+    }
+
     /// 返回所有隐藏字段名集合（完全不回显，如密码）
     pub fn hidden_field_names(&self) -> std::collections::HashSet<&str> {
         self.fields.iter().filter(|f| f.hidden).map(|f| f.name.as_str()).collect()

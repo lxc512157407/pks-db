@@ -36,7 +36,7 @@
 | **当前** | registry 写 `["fail_fast", "continue", "retry"]`，pipeline.rs 只有 `FailFast`/`Continue` 两个值（没有 Retry） |
 | **目标** | 规范定义 `fail_fast` / `continue` / `abort`（abort=回滚已执行步骤，仅 saga 支持） |
 | **改法** | ① registry enum 改为 `["fail_fast", "continue", "abort"]`（已修复）<br>② pipeline.rs ErrorPolicy 枚举新增 `Abort` 变体 |
-| **状态** | ⬜ registry 已修复，pipeline.rs 待改 |
+| **状态** | ✅ 已完成 |
 
 ### 4. DsqpResponse 结构体对齐规范响应格式
 
@@ -46,7 +46,7 @@
 | **当前** | 只有 `data`/`total`/`operation`/`table`/`error`/`error_code` 6 个字段 |
 | **目标** | 新增以下字段（全部 `skip_serializing_if = "Option::is_none"`）：<br>```rust<br>pub status: String,           // "success" | "error"（必填）<br>pub warnings: Vec<Warning>,   // 非阻塞警告<br>pub retryable: Option<bool>, // 错误时标记是否可重试<br>pub suggestion: Option<Suggestion>, // 修正建议<br>pub page: Option<u64>,       // 当前页码<br>pub page_size: Option<u64>,  // 每页条数<br>```<br>新增结构体：<br>```rust<br>pub struct Warning {<br>    pub code: String,    // AMBIGUOUS_FIELD / RESULT_TRUNCATED / TYPE_APPROXIMATE / PERFORMANCE_HINT<br>    pub message: String,<br>    #[serde(skip_serializing_if = "Option::is_none")]<br>    pub fields: Option<Vec<String>>,<br>}<br><br>pub struct Suggestion {<br>    pub message: String,<br>    #[serde(skip_serializing_if = "Option::is_none")]<br>    pub corrected_query: Option<Value>,<br>}<br>``` |
 | **改法** | ① 新增 Warning 和 Suggestion 结构体<br>② DsqpResponse 增加 6 个新字段<br>③ `ok()` 方法设 `status: "success"`<br>④ `err()` 方法设 `status: "error"` + `retryable` 字段<br>⑤ 新增 `ok_with_warnings()` 便捷方法<br>⑥ `DsqpError` 增加 `retryable: bool` 和 `suggestion: Option<Suggestion>` 字段 |
-| **状态** | ⬜ 待改 |
+| **状态** | ✅ 已完成 |
 
 ### 5. DsqpErrorCode 枚举对齐规范错误码
 
@@ -99,7 +99,7 @@
 | **当前** | 缺少 `dry_run`/`explain`/`trace_id`/`idempotency_key`/`confirm`/`scope` |
 | **目标** | 新增 6 个字段（全部 `Option` + `#[serde(default)]`）：<br>```rust<br>#[serde(default)]<br>pub dry_run: Option<bool>,           // 仅校验不执行<br>#[serde(default)]<br>pub explain: Option<bool>,          // 返回执行计划不执行<br>#[serde(default)]<br>pub trace_id: Option<String>,       // 链路追踪 ID<br>#[serde(default)]<br>pub idempotency_key: Option<String>,// 幂等键<br>#[serde(default)]<br>pub confirm: Option<String>,        // 敏感操作确认令牌<br>#[serde(default)]<br>pub scope: Option<String>,          // memory 作用域 session/agent/user<br>``` |
 | **改法** | ① request.rs 新增 6 个字段<br>② Default impl 中全部设为 None<br>③ executor 入口检查 dry_run（true 时只做格式校验返回 valid/errors/warnings）<br>④ executor 入口检查 explain（true 时返回执行计划估算） |
-| **状态** | ⬜ 待改 |
+| **状态** | ✅ 已完成 |
 
 ### 7. Pipeline `when` 从字符串表达式改为 JSON 结构化条件
 
@@ -179,7 +179,7 @@ pub fn evaluate_condition(condition: &WhenCondition, context: &HashMap<String, V
 ```
 
 | **注意** | 旧的字符串 when 需要保持向后兼容：serde untagged 可以自动区分（字符串→旧模式，对象→新模式），evaluate_condition 先检查是 JSON 结构还是遗留字符串 |
-| **状态** | ⬜ 待改 |
+| **状态** | ✅ 已完成 |
 
 ### 8. Pipeline steps 支持 Map 并行执行
 
@@ -203,7 +203,7 @@ pub pipeline_steps_parallel: Option<HashMap<String, PipelineStep>>,
 // 无值 → 串行执行 pipeline_steps（现有逻辑不变）
 ```
 
-| **状态** | ⬜ 待改 |
+| **状态** | ✅ 已完成 |
 
 ---
 
@@ -233,7 +233,7 @@ FilterOp::Contains(substr) => {
 }
 ```
 
-| **状态** | ⬜ 待改 |
+| **状态** | ✅ 已完成 |
 
 ### 10. 激活 `distinct` 字段
 
@@ -258,7 +258,7 @@ if request.distinct {
 }
 ```
 
-| **状态** | ⬜ 待改 |
+| **状态** | ✅ 已完成 |
 
 ### 11. watch push 模式双通道支持
 
@@ -299,7 +299,7 @@ if request.distinct {
 }
 ```
 
-| **状态** | ⬜ 待改 |
+| **状态** | ✅ 已完成 |
 
 ---
 
@@ -368,19 +368,19 @@ if request.distinct {
 第一批（MCP 对接前必须完成）:
   1. ✅ registry required bug
   2. ✅ registry description
-  3. ⬜ response.rs 结构体重构（status/warnings/suggestion）
-  4. ⬜ request.rs 新增 6 个协议字段
-  5. ⬜ error_policy 枚举加 Abort
+  3. ✅ response.rs 结构体重构（status/warnings/suggestion）
+  4. ✅ request.rs 新增 6 个协议字段
+  5. ✅ error_policy 枚举加 Abort
 
 第二批（核心语义对齐）:
-  6. ⬜ pipeline when 改为 JSON 结构化
-  7. ⬜ pipeline steps 支持 Map 并行
-  8. ⬜ 补 $contains 运算符
-  9. ⬜ 激活 distinct
+  6. ✅ pipeline when 改为 JSON 结构化
+  7. ✅ pipeline steps 支持 Map 并行
+  8. ✅ 补 $contains 运算符
+  9. ✅ 激活 distinct
 
 第三批（增强特性）:
   10. ⬜ watch push 双通道
-  11. ⬜ capabilities 声明
+  11. ✅ capabilities 声明
   12. ⬜ dry_run / explain 实现
 
 第四批（锦上添花）:

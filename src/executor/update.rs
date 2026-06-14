@@ -1,4 +1,4 @@
-﻿//! 更新模块 - 负责处理 Update 操作
+//! 更新模块 - 负责处理 Update 操作
 //!
 //! 职责：
 //! 1. 根据过滤条件查找目标记录
@@ -53,10 +53,18 @@ impl DsqpExecutor {
                 self.storage.update(&req.table, row.key, data_map.clone())?;
             }
 
-            // 5. 同步索引：清理旧索引，重建新索引
+            // 5. 同步索引：清理旧索引，重建新索引（含 auto-embed）
             Self::remove_vector_index(&req.table, row.key);
             Self::remove_text_index(&req.table, row.key);
-            Self::rebuild_indexes(&req.table, row.key, &data_map)?;
+            let mut row_data = data_map.clone();
+            // 合并已有数据，确保 rebuild 能读到完整字段
+            if let Some(existing) = self.storage.get(&req.table, row.key)? {
+                for (k, v) in existing.iter() {
+                    row_data.entry(k.to_string())
+                        .or_insert_with(|| v.to_json_value());
+                }
+            }
+            Self::rebuild_indexes(&req.table, row.key, &mut row_data)?;
 
             // 6. 获取更新后的数据
             if let Some(new_row) = self.storage.get(&req.table, row.key)? {

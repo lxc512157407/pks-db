@@ -101,6 +101,29 @@ impl super::PksEngine {
         result
     }
 
+    /// 按记录指针列表读取值字节，对每个值调用回调
+    ///
+    /// 用于学习索引候选集的精确过滤：find_range_sorted 返回候选指针后，
+    /// 通过此方法逐个读取值并应用完整过滤条件。
+    pub fn for_each_value_at_ptrs<F>(
+        &self,
+        ns_name: &str,
+        ptrs: &[u64],
+        mut f: F,
+    ) -> EngineResult<()>
+    where
+        F: FnMut(&[u8]),
+    {
+        let ns = self.get_ns_runtime(ns_name)?;
+        let expected_ns = ns.id;
+        for ptr in ptrs {
+            if let Ok(Some(value)) = self.read_value_at(*ptr, expected_ns) {
+                f(&value);
+            }
+        }
+        Ok(())
+    }
+
     pub fn query_by_field(
         &self,
         ns_name: &str,

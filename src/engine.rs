@@ -259,3 +259,9 @@ impl PksDb {
     }
 }
 
+impl Drop for PksDb {
+    fn drop(&mut self) {
+        let _ = self.flush();
+    }
+}
+

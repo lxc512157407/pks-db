@@ -162,4 +162,20 @@ impl HnswIndex {
             total_edges,
         }
     }
+
+    /// 批量插入后自动触发后置优化（Revisiting PG Construction）
+    ///
+    /// 在 insert 路径中每 OPTIMIZE_INTERVAL 次插入自动调用一次，
+    /// 对邻居列表做 RNG 遮挡检测 + 双向连接优先剪枝，提升图质量和搜索效率。
+    /// 调用后重置插入计数器。
+    pub fn maybe_optimize(&mut self) {
+        let stats = self.optimize_revisiting_pg();
+        tracing::debug!(
+            pruned = stats.total_pruned,
+            bidirectional = stats.total_bidirectional,
+            total_edges = stats.total_edges,
+            "auto optimize_revisiting_pg triggered after batch insert"
+        );
+        self.insert_count_since_optimize = 0;
+    }
 }

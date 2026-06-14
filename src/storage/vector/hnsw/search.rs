@@ -94,6 +94,35 @@ impl HnswIndex {
         result
     }
 
+    /// 使用指定 ef_search 搜索 top-K（用于自学习参数回灌）
+    ///
+    /// 与 search() 相同的搜索流程，但跳过 Ada-ef 动态计算，
+    /// 直接使用外部传入的 ef_search 值，让 SelfLearning 推荐参数生效。
+    pub fn search_with_ef(
+        &self, query: &[f32], k: usize, ef_search: usize,
+    ) -> Vec<(VectorId, f32)> {
+        let ep = match self.entry_point {
+            Some(ep) => ep,
+            None => return vec![],
+        };
+        let mut curr_ep = ep;
+        for l in (1..=self.max_level).rev() {
+            if let Some(nearest) = self.greedy_closest(query, curr_ep, l) {
+                curr_ep = nearest;
+            }
+        }
+        let candidates = self.search_layer(query, curr_ep, ef_search.max(k), 0);
+        let mut result: Vec<(VectorId, f32)> = candidates.iter()
+            .filter_map(|dn| {
+                let node = self.nodes.get(dn.node_id as usize)?.as_ref()?;
+                Some((node.id, dn.dist))
+            })
+            .collect();
+        result.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        result.truncate(k);
+        result
+    }
+
     /// FAVOR 过滤搜索：向量搜索 + 结构化过滤融合（SIGMOD 2026）
     ///
     /// 搜索过程中实时剪枝，不满足过滤条件的节点不入候选集

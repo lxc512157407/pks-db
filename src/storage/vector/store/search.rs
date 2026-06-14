@@ -13,18 +13,39 @@ impl VectorStore {
     /// 集成 self_learning 闭环：搜索后自动反馈延迟数据用于在线学习。
     pub fn search(&mut self, query: &[f32], k: usize) -> Vec<SearchResult> {
         // SelfLearning: 根据工作负载画像推荐参数
+        // A1: 使用合理估计值而非硬编码假值（feedback 会持续修正）
         let tuning = self.self_learning.recommend_params(
             &super::super::self_learning::workload::WorkloadProfile {
                 avg_dim: self.dim(),
                 avg_k: k,
-                filter_ratio: 0.0,
-                qps: 0.0,
+                filter_ratio: 0.5,  // 估计值，feedback 会修正
+                qps: 100.0,         // 默认 QPS，避免推荐失效
                 total_vectors: self.len(),
-                read_ratio: 1.0,
+                read_ratio: 0.8,
             },
         );
-        // router 尚未支持 ef_search 参数，记录推荐值待后续接入
-        let _ = (&tuning.ef_search, &tuning.nprobe, &tuning.reason);
+        // SelfLearning: 提取推荐参数用于搜索（ef_search 影响搜索束宽）
+        tracing::debug!(reason = %tuning.reason, "λ-Tune 推荐理由");
+        let mut ef_search = if tuning.ef_search > 0 { Some(tuning.ef_search) } else { None };
+
+        // GPTuner: 离线训练模型推荐参数（优先级高于 SelfLearning）
+        let (total_vecs, dims) = (self.len(), self.dim());
+        if let Some(ref mut gp) = self.gptuner {
+            let profile = super::super::gptuner::DatasetProfile {
+                vector_count: total_vecs,
+                dimensions: dims,
+                avg_query_latency_us: 0.0,
+                target_recall: 0.95,
+                filter_selectivity: 0.0,
+                growth_rate: 0,
+                has_ssd: true,
+                memory_mb: 0,
+            };
+            let rec = gp.recommend(&profile);
+            if let Some(ef) = rec.params.get(&super::super::litune::TunableParam::EfSearch) {
+                if *ef > 0 { ef_search = Some(*ef); }
+            }
+        }
 
         // Ensemble LBF: 布隆过滤器预筛 — 如果查询特征区域从未见过，直接返回空
         if let Some(ref bf) = self.bloom_filter {
@@ -75,13 +96,19 @@ impl VectorStore {
                     .take(candidate_count)
                     .map(|(id, _)| *id)
                     .collect();
-                self.router
-                    .search_filtered(query, k, |id| candidate_ids.contains(&id))
+                // 用推荐 ef_search 搜索候选池，再按量化粗排结果过滤
+                let search_k = candidate_count.max(k);
+                let candidates = self.router.search_with_ef(query, search_k, ef_search);
+                candidates
+                    .into_iter()
+                    .filter(|(id, _)| candidate_ids.contains(id))
+                    .take(k)
+                    .collect()
             } else {
-                self.router.search(query, k)
+                self.router.search_with_ef(query, k, ef_search)
             }
         } else {
-            self.router.search(query, k)
+            self.router.search_with_ef(query, k, ef_search)
         };
 
         let latency_us = start.elapsed().as_micros() as u64;

@@ -9,7 +9,8 @@ impl VectorEngineRouter {
     pub fn search(&self, query: &[f32], k: usize) -> Vec<(VectorId, f32)> {
         let (utune_choice, _is_explore) = if self.ivf_pq_trained {
             // IVF-PQ 引擎可用时，使用分区感知选择（Quake）
-            self.utune.write().unwrap().select_partition_aware(&self.quake)
+            let quake_guard = self.quake.read().unwrap();
+            self.utune.write().unwrap().select_partition_aware(&quake_guard)
         } else {
             self.utune.write().unwrap().select()
         };
@@ -26,7 +27,7 @@ impl VectorEngineRouter {
             self.active_engine
         };
         // 输出 Quake 分区统计信息（调用 partition_stats 构造并读取 PartitionStats 各字段）
-        let quake_stats = self.quake.partition_stats();
+        let quake_stats = self.quake.read().unwrap().partition_stats();
         // 读取所有 PartitionStats 字段用于分区热度汇总
         let total_queries: u64 = quake_stats.iter().map(|s| s.query_count).sum();
         let total_vectors: usize = quake_stats.iter().map(|s| s.vector_count).sum();
@@ -60,7 +61,31 @@ impl VectorEngineRouter {
         let latency_us = start.elapsed().as_micros() as u64;
         let recall_est = if results.len() >= k { 0.95 } else if results.is_empty() { 0.0 } else { results.len() as f32 / k as f32 };
         self.utune.write().unwrap().record_result(utune_choice, latency_us, recall_est);
+        // Quake 分区统计：记录本次查询到路由分区
+        // HNSW 搜索归入分区 0，IVF-PQ 搜索归入分区 1
+        let partition_id = match effective_engine { EngineType::IvfPq => 1, _ => 0 };
+        let time_tick = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        self.quake.write().unwrap().record_query(partition_id, time_tick);
         results
+    }
+
+    /// 搜索 top-K（支持 ef_search 覆盖，用于自学习参数回灌）
+    ///
+    /// 当 ef_search 为 Some 时，HNSW 引擎使用指定 ef 而非 Ada-ef 动态计算。
+    /// IVF-PQ 引擎忽略 ef_search（已有 nprobe 机制）。
+    pub fn search_with_ef(
+        &self, query: &[f32], k: usize, ef_search: Option<usize>,
+    ) -> Vec<(VectorId, f32)> {
+        match ef_search {
+            Some(ef) if ef > 0 => match self.active_engine {
+                EngineType::Hnsw => self.hnsw.search_with_ef(query, k, ef),
+                _ => self.search(query, k),
+            },
+            _ => self.search(query, k),
+        }
     }
 
     /// 智能过滤搜索
@@ -113,5 +138,31 @@ impl VectorEngineRouter {
     /// P19: Norm-Adaptive MIPS 搜索（SIGMOD 2026）
     pub fn search_mips(&self, query: &[f32], k: usize) -> Vec<(VectorId, f32)> {
         self.hnsw.search_mips(query, k)
+    }
+
+    /// LEANN 低存储搜索（MLSys 2026）
+    ///
+    /// 轻量级 ANN 搜索，存储开销极低，适合嵌入式场景
+    pub fn search_leann(&self, query: &[f32], k: usize) -> Vec<(VectorId, f32)> {
+        self.hnsw.search_leann(query, k)
+    }
+
+    /// SHG 层级快捷导航搜索（VLDB 2025）
+    ///
+    /// Shortcut-Hierarchy Graph，通过预建快捷路径加速图导航
+    pub fn search_shg(&self, query: &[f32], k: usize) -> Vec<(VectorId, f32)> {
+        self.hnsw.search_shg(query, k)
+    }
+
+    /// CrackIVF 冷启动裂变搜索（VLDB 2025）
+    ///
+    /// 查询驱动的自适应分区搜索，零索引初始化时间。
+    /// 每次搜索后自动"裂开"空间，逐步优化分区。
+    pub fn search_crack_ivf(&mut self, query: &[f32], k: usize) -> Vec<(VectorId, f32)> {
+        if let Some(ref mut ci) = self.crack_ivf {
+            ci.search(query, k)
+        } else {
+            self.search(query, k)
+        }
     }
 }

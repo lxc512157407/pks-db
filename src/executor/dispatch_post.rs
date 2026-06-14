@@ -10,9 +10,55 @@ use crate::protocol::{
     ChangeEvent, ChangeEventType, DsqpOperation, DsqpRequest, DsqpResponse,
 };
 use crate::storage::approx_query_cache;
+use crate::storage::learned_index::{AdaptiveRouter, QueryType};
 use crate::storage::observer::{self as obs, dispatch_event};
+use serde_json::Value;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
+
+/// LAI 自适应路由器全局实例（进程级单例）
+static ADAPTIVE_ROUTER: once_cell::sync::Lazy<std::sync::RwLock<AdaptiveRouter>> =
+    once_cell::sync::Lazy::new(|| std::sync::RwLock::new(AdaptiveRouter::new()));
+
+/// 记录查询模式到 LAI AdaptiveRouter
+fn record_lai_query(table: &str, filters: &HashMap<String, Value>, total: Option<u64>) {
+    let Ok(mut router) = ADAPTIVE_ROUTER.write() else {
+        return;
+    };
+    let table_filters = DsqpExecutor::extract_table_filters(filters, table);
+    let query_type = classify_lai_query_type(&table_filters);
+    let field = table_filters
+        .keys()
+        .next()
+        .map(|s| s.as_str())
+        .unwrap_or("_pk");
+    let selectivity = total
+        .map(|t| ((t as f32) / 1000.0).min(1.0))
+        .unwrap_or(0.5);
+    router.record_query(table, field, query_type, selectivity);
+}
+
+/// 根据过滤条件推断查询类型
+fn classify_lai_query_type(filters: &HashMap<String, Value>) -> QueryType {
+    if filters.is_empty() {
+        return QueryType::FullScan;
+    }
+    let has_range = filters.values().any(|v| {
+        v.as_object().map_or(false, |obj| {
+            obj.contains_key("$gt")
+                || obj.contains_key("$gte")
+                || obj.contains_key("$lt")
+                || obj.contains_key("$lte")
+                || obj.contains_key("$between")
+        })
+    });
+    if has_range {
+        QueryType::RangeScan
+    } else {
+        QueryType::PointLookup
+    }
+}
 
 impl DsqpExecutor {
     /// 后置处理：缓存刷新、审计日志、事件推送、结果缓存
@@ -27,6 +73,10 @@ impl DsqpExecutor {
         self.handle_cache_and_idempotent(req, &mut response);
 
         if req.operation == DsqpOperation::Select {
+            // LAI: 记录查询模式到自适应路由器
+            record_lai_query(&req.table, &req.filters, response.total);
+            tracing::debug!(table = %req.table, "query recorded for LAI");
+
             let all_fields: Vec<String> = req.fields.values().flatten().cloned().collect();
             let fp = cache::fingerprint(
                 &req.operation.to_string(), &req.table, &req.filters, &req.fields,
@@ -105,7 +155,7 @@ impl DsqpExecutor {
 
         if let Some(id) = response
             .data.first()
-            .and_then(|d| d.get("_id").and_then(|v| v.as_i64()))
+            .and_then(|d| d.get("id").or_else(|| d.get("_id")).and_then(|v| v.as_i64()))
         {
             let event_type = match req.operation {
                 DsqpOperation::Insert => ChangeEventType::Insert,

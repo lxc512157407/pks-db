@@ -1,4 +1,4 @@
-﻿//! 向量索引维护模块
+//! 向量索引维护模块
 //!
 //! 职责：
 //! 1. 自动索引向量数据（支持 $vector / $vector_<name> 多字段）
@@ -48,7 +48,7 @@ impl DsqpExecutor {
             PksError::Internal(format!("获取向量索引写锁失败: {}", e))
         })?;
         let store = stores.entry(store_key)
-            .or_insert_with(|| VectorStore::new(dim));
+            .or_insert_with(|| VectorStore::new_featured(dim));
         store.insert(key as u64, vector, meta);
         Ok(())
     }

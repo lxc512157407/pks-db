@@ -1,4 +1,4 @@
-﻿//! 向量搜索操作模块
+//! 向量搜索操作模块
 //!
 //! 职责：
 //! 1. 向量相似度搜索（HNSW / 暴力扫描）+ 元数据过滤 + 分页
@@ -9,11 +9,16 @@ use super::super::DsqpExecutor;
 use super::super::VECTOR_STORES;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
-use crate::storage::vector::{VectorStore, meta_lookup};
+use crate::storage::vector::{DistanceMetric, VectorStore, meta_lookup};
 use crate::storage::vector::transql::{TransqlEngine, TransqlConfig, QueryFeatures};
 use crate::storage::vector::VectorId;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::sync::RwLock;
+
+/// 全局 TransQL+ 引擎（持久化 RL 学习状态，跨请求累积优化）
+static TRANSQL_ENGINE: once_cell::sync::Lazy<RwLock<TransqlEngine>> =
+    once_cell::sync::Lazy::new(|| RwLock::new(TransqlEngine::new(TransqlConfig::default())));
 
 impl DsqpExecutor {
     /// 执行向量搜索
@@ -68,7 +73,10 @@ impl DsqpExecutor {
         };
 
         // ---- TranSQL+ 数据库内推理 (SIGMOD 2025 + Google Proxy Model SIGMOD 2026) ----
-        let mut transql = TransqlEngine::new(TransqlConfig::default());
+        // 使用全局持久引擎，RL 反馈跨请求累积
+        let mut transql = TRANSQL_ENGINE.write().map_err(|e| {
+            PksError::Internal(format!("TransQL 引擎锁获取失败: {}", e))
+        })?;
         let query_norm = query.iter().map(|x| x * x).sum::<f32>().sqrt();
         let features = QueryFeatures {
             query_norm,
@@ -92,14 +100,101 @@ impl DsqpExecutor {
             k
         };
 
-        // 执行搜索（使用 RL 优化后的 expansion 参数）
-        let results = if !req.filters.is_empty() {
-            let filters = &req.filters;
-            store.search_filtered(query, k, |_id, meta_bytes| {
-                match_binary_meta(meta_bytes, filters)
-            }, expansion)
+        // 智能路由：根据请求参数和距离度量选择最优搜索算法
+        // 路由优先级：via["algorithm"] 显式指定 > WorkloadTuner 智能推荐 > 距离度量自动路由 > 默认 search
+        let user_algo = req.via.get("algorithm").map(|s| s.as_str());
+        let metric = store.config().metric;
+
+        // 检查请求参数中是否指定 inner_product / ip 度量（MIPS 路径可用）
+        if let Some(m) = req.via.get("metric").map(|s| s.as_str()) {
+            if m == "inner_product" || m == "ip" {
+                tracing::info!("MIPS path available via store.search_mips()");
+            }
+        }
+
+        // 用户未显式指定算法时，使用 WorkloadTuner 根据工作负载特征推荐最优算法
+        let workload_algo = if user_algo.is_none() {
+            let profile = crate::storage::vector::self_learning::workload::WorkloadProfile {
+                avg_dim: query.len(),
+                avg_k: k,
+                filter_ratio: if req.filters.is_empty() { 0.0 } else { 0.5 },
+                qps: 0.0, // 工作负载 QPS 由 SelfLearning 统计，此处简化
+                total_vectors: store.len(),
+                read_ratio: 0.8,
+            };
+            let tuner = crate::storage::vector::self_learning::workload::WorkloadTuner::new();
+            let rec = tuner.recommend(&profile);
+            tracing::debug!(
+                algo = %rec.algorithm,
+                reason = %rec.reason,
+                "WorkloadTuner 推荐搜索算法"
+            );
+            Some(rec.algorithm)
         } else {
-            store.search(query, k)
+            None
+        };
+
+        // 最终使用的算法：显式指定 > WorkloadTuner 推荐
+        let algorithm = user_algo
+            .map(|s| s.to_string())
+            .or(workload_algo)
+            .unwrap_or_else(|| "search".to_string());
+        let algorithm = algorithm.as_str();
+
+        let results = if !req.filters.is_empty() {
+            // ── 有过滤条件 ──
+            let filters = &req.filters;
+            match algorithm {
+                "navi_x" => {
+                    tracing::debug!(
+                        "vector search: routing to search_navi_x (VLDB 2025, NaviX adaptive filter)"
+                    );
+                    store.search_navi_x(query, k, |_id, meta_bytes| {
+                        match_binary_meta(meta_bytes, filters)
+                    })
+                }
+                "adaptive" | "dabs" => {
+                    tracing::debug!(
+                        "vector search: routing to search_adaptive_filtered (DABS + Tribase)"
+                    );
+                    store.search_adaptive_filtered(query, k, |_id, meta_bytes| {
+                        match_binary_meta(meta_bytes, filters)
+                    })
+                }
+                _ => {
+                    // 默认过滤搜索（使用 RL 优化后的 expansion 参数）
+                    store.search_filtered(query, k, |_id, meta_bytes| {
+                        match_binary_meta(meta_bytes, filters)
+                    }, expansion)
+                }
+            }
+        } else {
+            // ── 无过滤条件 ──
+            match algorithm {
+                "adaptive" | "dabs" => {
+                    tracing::debug!(
+                        "vector search: routing to search_adaptive (DABS + Tribase, v3.9)"
+                    );
+                    store.search_adaptive(query, k)
+                }
+                "mips" => {
+                    tracing::debug!(
+                        "vector search: routing to search_mips (Norm-Adaptive MIPS, SIGMOD 2026)"
+                    );
+                    store.search_mips(query, k)
+                }
+                _ => {
+                    // 默认：基于距离度量自动路由
+                    if metric == DistanceMetric::InnerProduct {
+                        tracing::debug!(
+                            "vector search: auto-routing to search_mips (InnerProduct metric detected)"
+                        );
+                        store.search_mips(query, k)
+                    } else {
+                        store.search(query, k)
+                    }
+                }
+            }
         };
 
         // 推理 3: 搜索结果重排序（在线学习权重，params.rerank_enabled 控制是否启用）

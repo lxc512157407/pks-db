@@ -9,6 +9,8 @@
 
 mod core;
 mod search;
+mod search_alt;
+mod features;
 mod meta;
 
 pub use core::{SearchResult, VectorStore};

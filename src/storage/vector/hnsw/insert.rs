@@ -78,6 +78,13 @@ impl HnswIndex {
             self.entry_point = Some(nid);
             self.max_level = level;
         }
+
+        // Revisiting PG Construction (VLDB 2025): 每批插入后自动触发后置优化
+        self.insert_count_since_optimize += 1;
+        const OPTIMIZE_INTERVAL: usize = 1000;
+        if self.insert_count_since_optimize >= OPTIMIZE_INTERVAL {
+            self.maybe_optimize();
+        }
     }
 
     /// 删除向量

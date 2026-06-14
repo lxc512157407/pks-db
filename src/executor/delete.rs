@@ -13,6 +13,8 @@ use super::DsqpExecutor;
 use crate::cache;
 use crate::error::PksResult;
 use crate::protocol::{DsqpRequest, DsqpResponse};
+use serde_json::json;
+use std::collections::HashMap;
 
 impl DsqpExecutor {
     /// 执行删除操作
@@ -61,16 +63,24 @@ impl DsqpExecutor {
         // 5. 执行删除 + 清理索引
         let count = rows.len();
         let table = &req.table;
+        let mut first_deleted_key: Option<i64> = None;
         for row in rows {
+            if first_deleted_key.is_none() {
+                first_deleted_key = Some(row.key);
+            }
             self.storage.delete(table, row.key)?;
             Self::remove_vector_index(table, row.key);
             Self::remove_text_index(table, row.key);
         }
 
-        // 6. 构建响应
+        // 6. 构建响应（携带被删行的 id 以便 observer 事件推送）
+        let data = match first_deleted_key {
+            Some(key) => vec![HashMap::from([("id".into(), json!(key))])],
+            None => vec![],
+        };
         Ok(DsqpResponse {
             status: "success".into(),
-            data: vec![],
+            data,
             total: Some(count as u64),
             operation: "delete".into(),
             table: req.table.clone(),

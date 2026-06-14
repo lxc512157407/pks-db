@@ -125,6 +125,7 @@ impl Sm2Signature {
     }
 
     /// 批量验证 SM2 签名（GPU 加速）
+    #[allow(dead_code)]
     #[cfg(feature = "gpu")]
     pub fn batch_verify_signatures(
         public_keys: &[EcPoint],

@@ -1,4 +1,4 @@
-﻿//! GraphRAG 模块 - 通过 GraphRagEngine 实现完整搜索流程
+//! GraphRAG 模块 - 通过 GraphRagEngine 实现完整搜索流程
 //!
 //! 职责：
 //! 1. 文档插入（实体抽取 + 向量化 + 知识图谱构建）
@@ -148,6 +148,8 @@ impl DsqpExecutor {
         let queries = req.data.get("queries")
             .and_then(|v| v.as_array())
             .ok_or_else(|| crate::error::PksError::ValidationError("需要 queries 数组字段".into()))?;
+
+        tracing::info!("graph_rag batch_search: {} queries", queries.len());
 
         let top_k = req.data.get("top_k")
             .and_then(|v| v.as_u64())

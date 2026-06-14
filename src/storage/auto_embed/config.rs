@@ -1,4 +1,4 @@
-﻿//! 嵌入配置模块
+//! 嵌入配置模块
 //!
 //! 对应 DSQP 协议中的 `embedding_config` 操作。
 //! 用户可通过 DSQP 语句配置自动嵌入策略。
@@ -23,13 +23,25 @@ pub struct EmbedConfig {
     pub remote_endpoint: Option<String>,
 }
 
+/// 默认嵌入维度（DummyProvider）
+const DEFAULT_EMBED_DIM: usize = 256;
+
+/// 默认自动嵌入字段（常见文本字段名）
+const DEFAULT_EMBED_FIELDS: &[&str] = &[
+    "$text", "content", "text", "body", "description", "title",
+];
+
 impl Default for EmbedConfig {
     fn default() -> Self {
+        // 开箱即用：默认启用 DummyProvider（纯 Rust 哈希嵌入，零依赖）
+        //
+        // 用户插入文本数据后自动生成向量，无需任何配置即可进行向量搜索。
+        // 如需语义级嵌入，通过 DSQP `embedding_config` 命令切换到 RemoteProvider。
         EmbedConfig {
-            enabled: false,
-            provider_type: "passthrough".to_string(),
-            dimension: 0,
-            target_fields: Vec::new(),
+            enabled: true,
+            provider_type: "dummy".to_string(),
+            dimension: DEFAULT_EMBED_DIM,
+            target_fields: DEFAULT_EMBED_FIELDS.iter().map(|s| s.to_string()).collect(),
             remote_endpoint: None,
         }
     }

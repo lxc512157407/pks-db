@@ -56,6 +56,7 @@ impl super::McpServer {
                 hidden: f.get("hidden").and_then(|v| v.as_bool()).unwrap_or(false),
                 indexed: f.get("indexed").and_then(|v| v.as_bool()).unwrap_or(false),
                 zone_map: f.get("zone_map").and_then(|v| v.as_bool()).unwrap_or(false),
+                embed: f.get("embed").and_then(|v| v.as_bool()).unwrap_or(false),
                 ..Default::default()
             });
         }
@@ -87,7 +88,9 @@ impl super::McpServer {
                                 "primary_key": f.primary_key,
                                 "nullable": f.nullable,
                                 "sensitive": f.sensitive,
-                                "hidden": f.hidden
+                                "hidden": f.hidden,
+                                "indexed": f.indexed,
+                                "embed": f.embed
                             })
                         })
                         .collect();

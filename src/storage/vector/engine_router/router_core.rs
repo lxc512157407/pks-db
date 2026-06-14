@@ -3,6 +3,7 @@ use std::sync::RwLock;
 
 use super::super::hnsw::{HnswConfig, HnswIndex, VectorId};
 use super::super::ivf_pq::{IvfPqConfig, IvfPqIndex};
+use super::super::crack_ivf::{CrackIvfConfig, CrackIvfIndex};
 use super::super::quake_adaptive::{IndexCandidate, QuakePartitionManager, UTuneIndexSelector};
 use super::{EngineType, RouterConfig};
 
@@ -22,7 +23,9 @@ pub struct VectorEngineRouter {
     /// UTune 不确定性感知索引选择器
     pub(crate) utune: RwLock<UTuneIndexSelector>,
     /// Quake 自适应分区管理器
-    pub(crate) quake: QuakePartitionManager,
+    pub(crate) quake: RwLock<QuakePartitionManager>,
+    /// CrackIVF 自适应裂变索引（零冷启动搜索）
+    pub(crate) crack_ivf: Option<CrackIvfIndex>,
 }
 
 impl VectorEngineRouter {
@@ -40,7 +43,12 @@ impl VectorEngineRouter {
             ivf_pq_trained: false,
             config,
             utune: RwLock::new(UTuneIndexSelector::new()),
-            quake: QuakePartitionManager::new(),
+            quake: RwLock::new(QuakePartitionManager::new()),
+            crack_ivf: Some(CrackIvfIndex::new(CrackIvfConfig {
+                dim,
+                metric,
+                ..Default::default()
+            })),
         }
     }
 
@@ -57,7 +65,19 @@ impl VectorEngineRouter {
             self.hnsw.enable_pq(pq_m);
         }
         if self.ivf_pq_trained {
-            if let Some(ref mut ivf) = self.ivf_pq { ivf.insert(id, vector); }
+            if let Some(ref mut ivf) = self.ivf_pq { ivf.insert(id, vector.clone()); }
+        }
+        // CrackIVF: 同步插入（零冷启动搜索）
+        if let Some(ref mut ci) = self.crack_ivf { ci.insert(id, vector.clone()); }
+
+        // 定期自动优化 HNSW 图结构
+        if total > 0 && total % 1000 == 0 {
+            let stats = self.hnsw.optimize_fasthnsw();
+            tracing::debug!(pruned = stats.pruned_edges, "FastHNSW 优化完成");
+        }
+        if total > 0 && total % 5000 == 0 {
+            let stats = self.hnsw.optimize_revisiting_pg();
+            tracing::debug!(pruned = stats.total_pruned, "RevisitingPG 优化完成");
         }
         true
     }

@@ -37,6 +37,8 @@ impl DsqpExecutor {
             for (field, val) in row_data {
                 values.insert(field.clone(), val.clone());
             }
+            // Auto-embed：缺失 $vector 时自动生成（统一入口）
+            Self::auto_embed_if_needed(&req.table, &mut values);
             batch.push((key, values.clone()));
             results.push(values);
         }
@@ -92,8 +94,20 @@ impl DsqpExecutor {
             if has_operators {
                 self.storage.update_atomic(&req.table, key, &data_map)?;
             } else {
-                self.storage.update(&req.table, key, data_map)?;
+                self.storage.update(&req.table, key, data_map.clone())?;
             }
+
+            // 索引同步：清理旧索引，重建新索引（含 auto-embed）
+            Self::remove_vector_index(&req.table, key);
+            Self::remove_text_index(&req.table, key);
+            let mut row_data = data_map.clone();
+            if let Some(existing) = self.storage.get(&req.table, key)? {
+                for (k, v) in existing.iter() {
+                    row_data.entry(k.to_string())
+                        .or_insert_with(|| v.to_json_value());
+                }
+            }
+            Self::rebuild_indexes(&req.table, key, &mut row_data)?;
 
             let mut updated = Vec::new();
             if let Some(new_row) = self.storage.get(&req.table, key)? {

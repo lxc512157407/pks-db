@@ -1,4 +1,4 @@
-﻿//! 近似查询缓存（AI Query Approximation — SIGMOD 2026）
+//! 近似查询缓存（AI Query Approximation — SIGMOD 2026）
 //!
 //! 对高频重复查询做近似缓存，降低计算成本：
 //! 1. 查询指纹：对 (table, filters, fields) 生成缓存键
@@ -10,3 +10,4 @@ mod cache;
 mod api;
 
 pub use api::{query_fingerprint, cache_get, cache_put, invalidate_table, cache_stats, cache_configure};
+pub use cache::decode_rows_binary;

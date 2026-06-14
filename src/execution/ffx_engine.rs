@@ -1,4 +1,4 @@
-﻿//! FFX — 向量化执行引擎 (Fast Filter eXecute)
+//! FFX — 向量化执行引擎 (Fast Filter eXecute)
 //!
 //! 核心设计：写时行追加（OLTP），读时列式批量处理（OLAP）
 //!
@@ -16,10 +16,7 @@
 //!   - DuckDB vectorized execution
 //!   - MonetDB vectorized processing
 
-use crate::storage::columnar_store::{ColumnBlock, ColumnValue, ZoneMap};
-use crate::storage::pks_backend::CompactValue;
-use serde_json::Value;
-use std::collections::HashMap;
+use crate::storage::columnar_store::ColumnValue;
 
 /// 过滤谓词
 #[derive(Debug, Clone)]
@@ -80,4 +77,30 @@ impl Bitmap {
         self.bits[idx]
     }
 
-    pub fn set
+    /// 设置指定位
+    pub fn set(&mut self, idx: usize, val: bool) {
+        let old = self.bits[idx];
+        self.bits[idx] = val;
+        if val && !old {
+            self.count += 1;
+        } else if !val && old {
+            self.count -= 1;
+        }
+    }
+
+    /// AND 操作：与另一个 bitmap 取交集
+    pub fn and(&mut self, other: &Bitmap) {
+        for i in 0..self.bits.len().min(other.bits.len()) {
+            self.bits[i] = self.bits[i] && other.bits[i];
+        }
+        self.count = self.bits.iter().filter(|&&b| b).count();
+    }
+
+    /// OR 操作：与另一个 bitmap 取并集
+    pub fn or(&mut self, other: &Bitmap) {
+        for i in 0..self.bits.len().min(other.bits.len()) {
+            self.bits[i] = self.bits[i] || other.bits[i];
+        }
+        self.count = self.bits.iter().filter(|&&b| b).count();
+    }
+}

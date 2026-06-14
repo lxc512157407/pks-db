@@ -1,4 +1,4 @@
-﻿//! 备份/恢复模块 - 向量索引持久化与恢复
+//! 备份/恢复模块 - 向量索引持久化与恢复
 //!
 //! 职责：
 //! 1. Backup: 导出所有向量存储快照到指定路径
@@ -147,7 +147,7 @@ impl DsqpExecutor {
                 Self::read_table_section(&mut r)?;
             let store = stores
                 .entry(table_name.clone())
-                .or_insert_with(|| crate::storage::vector::VectorStore::new(dim));
+                .or_insert_with(|| crate::storage::vector::VectorStore::new_featured(dim));
 
             // 清除旧数据
             let old_snapshot = store.snapshot();

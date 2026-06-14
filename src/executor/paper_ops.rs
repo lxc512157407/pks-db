@@ -8,7 +8,7 @@ use super::VECTOR_STORES;
 use crate::error::PksResult;
 use crate::protocol::{DsqpErrorCode, DsqpRequest, DsqpResponse};
 use crate::storage::pks_backend::Row;
-use crate::storage::vector::VectorStore;
+use crate::storage::vector::{VectorId, VectorStore};
 
 use serde_json::json;
 use std::collections::HashMap;
@@ -31,25 +31,27 @@ fn parse_batch_search_params(req: &DsqpRequest) -> (Vec<Vec<f32>>, usize) {
 }
 
 /// 对每条查询向量执行搜索，收集全部结果行
+/// 使用 batch_search 走 GustANN 分区调度 + GPU 批量计算，而非串行逐条
 fn collect_batch_search_results(
     store: &mut VectorStore,
     queries: &[Vec<f32>],
     k: usize,
 ) -> Vec<HashMap<String, serde_json::Value>> {
-    let mut all_results = Vec::new();
-    for query in queries {
-        let hits = store.search(query, k);
-        let mut row = HashMap::new();
-        row.insert(
-            "results".into(),
-            json!(hits
-                .into_iter()
-                .map(|r| json!({"id": r.id, "distance": r.score}))
-                .collect::<Vec<_>>()),
-        );
-        all_results.push(row);
-    }
-    all_results
+    let batch_results = store.batch_search(queries, k);
+    batch_results
+        .into_iter()
+        .map(|hits| {
+            let mut row = HashMap::new();
+            row.insert(
+                "results".into(),
+                json!(hits
+                    .into_iter()
+                    .map(|r| json!({"id": r.id, "distance": r.score}))
+                    .collect::<Vec<_>>()),
+            );
+            row
+        })
+        .collect()
 }
 
 /// 构建向量存储未找到时的错误响应
@@ -213,6 +215,16 @@ impl DsqpExecutor {
     }
 
     /// 向量索引合并（HNSW-Merger, SIGMOD 2026）
+    ///
+    /// 当前架构说明：
+    /// execute_vector_merge 操作的是 storage 层（PksBackend trait），
+    /// 而 HnswIndex::merge 是向量索引层的操作。两层分离，无法直接调用 merge。
+    ///
+    /// 采用 snapshot+insert 方式桥接两层：
+    /// 1. 读锁获取源 VectorStore 的向量快照
+    /// 2. 写锁获取目标 VectorStore，逐条 insert（等价于 HnswIndex::merge 的逐个 insert 路径）
+    /// 不直接调用 HnswIndex::merge 是因为 VECTOR_STORES 是单个 RwLock，
+    /// 无法同时持有源（&HnswIndex）和目标（&mut HnswIndex）。
     pub fn execute_vector_merge(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let data = req.data_map();
         let source_table = data.get("source_table").and_then(|v| v.as_str()).unwrap_or("");
@@ -226,11 +238,25 @@ impl DsqpExecutor {
                 ..Default::default()
             });
         }
-        // 二进制旋转合并：扫描源表 → 逐行 insert 目标表
+        // 注意：当前走逐行 insert（executor 层无法直接访问 HnswIndex::merge）
+        tracing::info!("vector merge: {} -> {}, using row-level insert", source_table, req.table);
+        // 行级存储合并：扫描源表 → 逐行 insert 目标表（storage 层 / PksBackend）
+        tracing::info!(
+            "vector merge: using row-level insert (HNSW merge bridged via snapshot+insert from VECTOR_STORES)"
+        );
         let source_rows = self.storage.scan(source_table)?;
         let merged_count = self.merge_source_rows(&source_rows, &req.table);
+
+        // HNSW-Merger (SIGMOD 2026): 合并向量索引层
+        let vec_merged = self.merge_vector_indices(
+            source_table,
+            &req.table,
+            req.vector_field.as_deref(),
+        );
+
         let mut result = HashMap::new();
         result.insert("merged_count".into(), json!(merged_count));
+        result.insert("vector_index_merged".into(), json!(vec_merged));
         Ok(DsqpResponse {
             status: "success".into(),
             data: vec![result], total: Some(merged_count),
@@ -253,6 +279,67 @@ impl DsqpExecutor {
             }
         }
         count
+    }
+
+    /// 合并源表和目标表的向量索引（HNSW-Merger, SIGMOD 2026）
+    ///
+    /// 采用 snapshot+insert 方式桥接 storage 层和向量索引层：
+    /// 1. 读锁获取源 VectorStore 的向量快照（含元数据）
+    /// 2. 写锁获取目标 VectorStore，逐条 insert_raw_meta
+    ///
+    /// 这等价于 HnswIndex::merge 的逐个 insert 路径，
+    /// 同时保留了 VectorStore 层的 PDX/TurboQuant/BloomFilter 等副索引同步。
+    fn merge_vector_indices(
+        &self,
+        source_table: &str,
+        target_table: &str,
+        vector_field: Option<&str>,
+    ) -> usize {
+        // Step 1: 读锁获取源 VectorStore 的向量快照 + 元数据
+        let source_data: Vec<(VectorId, Vec<f32>, Option<Vec<u8>>)> = {
+            let stores = match VECTOR_STORES.read() {
+                Ok(s) => s,
+                Err(_) => return 0,
+            };
+            let source_key = Self::vector_store_key(source_table, vector_field);
+            let store = match stores.get(&source_key) {
+                Some(s) if !s.is_empty() => s,
+                _ => return 0,
+            };
+            store
+                .snapshot()
+                .into_iter()
+                .map(|(id, vec)| {
+                    let meta = store.metadata.get(&id).cloned();
+                    (id, vec, meta)
+                })
+                .collect()
+        };
+
+        if source_data.is_empty() {
+            return 0;
+        }
+
+        tracing::info!(
+            source_table = source_table,
+            target_table = target_table,
+            vector_count = source_data.len(),
+            "HNSW-Merger: merging vector indices via snapshot+insert"
+        );
+
+        // Step 2: 写锁获取目标 VectorStore，逐条 insert
+        let mut merged = 0usize;
+        if let Ok(mut stores) = VECTOR_STORES.write() {
+            let target_key = Self::vector_store_key(target_table, vector_field);
+            if let Some(store) = stores.get_mut(&target_key) {
+                for (id, vec, meta) in source_data {
+                    if store.insert_raw_meta(id, vec, meta) {
+                        merged += 1;
+                    }
+                }
+            }
+        }
+        merged
     }
 
     /// 创建增量物化视图（DBSP, VLDB 2025）

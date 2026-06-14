@@ -32,6 +32,10 @@ pub struct FieldDef {
     /// 仅对有序字段有意义（timestamp, 自增ID, 枚举）。
     #[serde(default)]
     pub zone_map: bool,
+    /// 自动向量化：Insert 时自动将该文本字段的值嵌入为向量（存入 $vector）。
+    /// 适用于 title / content / description 等文本字段。
+    #[serde(default)]
+    pub embed: bool,
 }
 
 impl Default for FieldDef {
@@ -46,6 +50,7 @@ impl Default for FieldDef {
             default: None,
             indexed: false,
             zone_map: false,
+            embed: false,
         }
     }
 }

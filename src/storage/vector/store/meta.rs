@@ -18,7 +18,7 @@ impl VectorStore {
         query: &[f32],
         k: usize,
         filter: F,
-        _expansion: usize,
+        expansion: usize,
     ) -> Vec<SearchResult>
     where
         F: Fn(u64, &[u8]) -> bool,
@@ -77,8 +77,9 @@ impl VectorStore {
                 }
             }
             super::super::hybrid_optimizer::HybridStrategy::PostFilter => {
-                // post-filter：先搜索再过滤
-                let raw_results = self.router.search(query, k * 3);
+                // post-filter：先搜索再过滤（expansion 控制过扫描倍数）
+                let overscan = if expansion > 0 { expansion } else { 3 };
+                let raw_results = self.router.search(query, k * overscan);
                 raw_results
                     .into_iter()
                     .filter(|(id, _)| {

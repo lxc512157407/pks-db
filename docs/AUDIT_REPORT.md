@@ -1,0 +1,918 @@
+# 源码审计报告 — SelfLearning 与调参链路
+
+> 创建日期: 2026-06-14
+> 方法: 直接源码交叉验证
+
+---
+
+## 已确认问题
+
+### A1. 假 Profile 导致 λ-Tune 调参失效（功能 BUG）
+
+**严重度**: 高
+
+**位置**:
+- 生产端: `src/storage/vector/store/search.rs:16-24`
+- 学习端: `src/storage/vector/self_learning/core.rs:78-89`
+
+**现象**:
+`search()` 传给 `recommend_params()` 的 `WorkloadProfile` 使用硬编码假值：
+```rust
+filter_ratio: 0.0,   // 永远 0
+qps: 0.0,            // 永远 0
+read_ratio: 1.0,     // 永远 1.0
+```
+
+但 `feedback_query()` 记录的是真实计算值：
+```rust
+filter_ratio: filter_count as f32 / total_vectors.max(1) as f32,
+qps: 1_000_000.0 / latency_us.max(1) as f32,
+```
+
+**后果**:
+1. `recommend_ef()` 中 QPS=0.0 永远走 `else { 1.2 }` 分支，QPS 感知调参失效
+2. `find_similar()` 用真实 profile 做历史匹配，查询时用假 profile，历史永远匹配不上
+3. 学习闭环断裂：学了真值，查时用假值
+
+---
+
+### A2. recommend() 每次搜索被调用两次（冗余）
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/self_learning/core.rs:90,258`
+
+**现象**:
+```
+search() {
+    recommend_params()  →  workload_tuner.recommend()   // 第一次（core.rs:258）
+    ... 执行搜索 ...
+    feedback_query()    →  workload_tuner.recommend()   // 第二次（core.rs:90）
+                         →  record_result()
+}
+```
+
+**后果**:
+第二次 `recommend()` 推荐的是搜索后构建的新 profile，与搜索时实际用的 profile 不一致。`record_result` 记录的"推荐参数"和搜索实际用的参数不匹配，历史数据失真。
+
+---
+
+### A3. Lethe 预测值不影响推荐（死逻辑）
+
+**严重度**: 中
+
+**位置**:
+- `src/storage/vector/self_learning/core.rs:256-267` (recommend_params)
+- `src/storage/vector/self_learning/core.rs:216-240` (recommend_strategy)
+
+**现象**:
+```rust
+let lethe_pred = self.lethe.predict(&task_id, &features);  // 获取预测
+let rec = self.workload_tuner.recommend(profile);           // 推荐参数
+if let Some(pred) = lethe_pred {
+    tracing::debug!(...);  // 只打日志，不调整 rec
+}
+rec  // 返回的 rec 完全不受 lethe_pred 影响
+```
+
+**后果**:
+注释写"辅助调整推荐参数"，实际 Lethe 持续学习的预测值从未参与任何决策，整个 Lethe 跨任务知识迁移在推理侧无效果。
+
+---
+
+### A4. nprobe/batch_size/cache_size_mb 推荐后从未被消费（死字段）
+
+**严重度**: 低
+
+**位置**:
+- 定义: `src/storage/vector/self_learning/workload.rs:34-38`
+- 消费端: `src/storage/vector/store/search.rs:28`
+
+**现象**:
+`TuningRecommendation` 有 5 个字段，消费端只用 `ef_search`：
+```rust
+let ef_search = if tuning.ef_search > 0 { Some(tuning.ef_search) } else { None };
+// tuning.nprobe / tuning.batch_size / tuning.cache_size_mb 全部丢弃
+```
+
+全局搜索 `tuning.nprobe|tuning.batch_size|tuning.cache_size_mb` 确认：仅出现在测试断言和 `find_similar` 内部拷贝中，生产代码零消费。
+
+---
+
+### A5. batch_search 跳过 recommend_params（不一致）
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/store/search.rs:140-195`
+
+**现象**:
+`batch_search()` 直接调 `self.router.batch_search()`，不经过 `recommend_params()`，但有 `feedback_query()` 调用。
+
+**后果**:
+批量搜索只学习不受益，且 `feedback_query` 记录的 profile 与单条搜索路径不一致（batch 路径用真延迟算 qps，单条路径用假 qps=0）。
+
+---
+
+### A6. search_radius 跳过自学习闭环（遗漏）
+
+**严重度**: 低
+
+**位置**: `src/storage/vector/store/search.rs:203-210`
+
+**现象**:
+`search_radius()` 直接调 `self.router.search()`，既不调 `recommend_params()` 也不调 `feedback_query()`。
+
+**后果**:
+范围搜索完全不参与自学习，既不获取推荐参数也不反馈执行结果。与 `search()` / `search_leann()` / `search_shg()` 的闭环模式不一致。
+
+---
+
+### A7. TransQL classify_query 丢弃 recommend_strategy 结果（死调用）
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/transql/inference.rs:71-76`
+
+**现象**:
+```rust
+let _recommended = self.self_learning.recommend_strategy(
+    features.dimensions, features.top_k, ...
+);
+// _recommended 从未被使用，后续直接用 classifier 预测
+```
+
+**后果**:
+SEFRQO 查询优化器的策略推荐结果被完全忽略。注释写"如果有历史推荐则参考"，实际分类器 `intent_classifier.predict()` 完全独立运行，SelfLearning 的策略学习对 TransQL 无影响。
+
+---
+
+### A8. TransQL feedback_intent 传 latency=0（脏数据）
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/transql/inference.rs:124-134`
+
+**现象**:
+```rust
+self.self_learning.feedback_query(
+    features.dimensions, features.top_k, ...,
+    0,     // latency_us — 此处无延迟信息
+    0,     // result_count
+    1.0,   // accuracy — 反馈时默认 1.0
+    features.dataset_size,
+);
+```
+
+**后果**:
+1. `latency_us=0` → `qps = 1_000_000 / 0.max(1) = 1_000_000`，极端高 QPS 值污染 workload_tuner 历史
+2. `accuracy=1.0` 永远满分 → drift_detector 的准确率漂移检测永远不触发
+3. `result_count=0` → SEFRQO 记录的策略效果缺失结果数信息
+
+---
+
+### A9. SEFRQO record_execution 收到固定 strategy="search"（无策略多样性）
+
+**严重度**: 中
+
+**位置**:
+- 记录端: `src/storage/vector/store/search.rs:115` — 固定传 `"search"`
+- 对比: `search_alt.rs:20` 传 `"search_leann"`，`:38` 传 `"search_shg"`
+
+**现象**:
+`search()` 路径的 `feedback_query` 永远传 `strategy="search"`，而替代搜索引擎传各自名称。
+
+**后果**:
+SEFRQO 的策略比较机制（`recommend_strategy` / `get_strategy_comparison`）依赖多策略历史对比才有意义。但主搜索路径只有 `"search"` 一个策略名，`recommend_strategy` 永远只能返回这一个，策略选择学习无实际效果。
+
+---
+
+### A10. ESTune config_id 编码丢失过滤信息（哈希冲突）
+
+**严重度**: 低
+
+**位置**: `src/storage/vector/self_learning/core.rs:147`
+
+**现象**:
+```rust
+let config_id = ((dim as u64) << 32) | (k as u64);
+```
+
+config_id 只编码 dim 和 k，不考虑 has_filter / filter_count。
+
+**后果**:
+有过滤和无过滤的相同 (dim, k) 查询共享同一 config_id，ESTune 的早停判断会混用不同工作负载的性能数据。
+
+---
+
+### A11. record_execution 淘汰策略用"随机删除第一个"（数据偏差）
+
+**严重度**: 低
+
+**位置**: `src/storage/vector/self_learning/query_plan.rs:131-136`
+
+**现象**:
+```rust
+if self.strategy_stats.len() > self.max_records {
+    if let Some(key) = self.strategy_stats.keys().next().copied() {
+        self.strategy_stats.remove(&key);
+    }
+}
+```
+
+HashMap 的 `.keys().next()` 返回的是任意但稳定的 key（取决于内部哈希表布局），不是真正的"最老"记录。
+
+**后果**:
+内存超限时可能删除最近高频使用的查询指纹，而不是最老的。LRU 语义未实现。
+
+---
+
+### A12. DriftAction 检测到后只打日志不执行（死动作）
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/transql/inference.rs:94-103`
+
+**现象**:
+```rust
+let drift = self.self_learning.check_drift();
+if drift.action != DriftAction::None {
+    tracing::info!(...);  // 只打日志
+}
+```
+
+注释写"实际生产中应触发重训练"，但 RetrainClassifier / RetrainIndex / AdjustParams / FullRetrain 四种动作**均无执行逻辑**。
+
+**后果**:
+漂移检测能发现问题但无法自动修复，DriftAction 枚举的四个变体在推理路径中全部等价于 None。
+
+---
+
+### A13. GPTuner feedback() 从未被调用（RL 微调断裂）
+
+**严重度**: 高
+
+**位置**:
+- 定义: `src/storage/vector/gptuner.rs:189-219`
+- 消费端: `src/storage/vector/store/search.rs:32-47`
+
+**现象**:
+GPTuner 有完整的三阶段设计：
+1. 经验模型推荐 `recommend()` — ✅ 被 search.rs:43 调用
+2. RL 微调初始化 — ✅ 在 `recommend()` 内部首次调用时触发（:164-180）
+3. 在线反馈 `feedback()` — ❌ **全局搜索 `gptuner.feedback|gp.feedback` 零结果**
+
+**后果**:
+- GPTuner 的 RL 微调器 `rl_optimizer` 初始化后永远不更新
+- `get_best_params()` 的混合逻辑（prior_weight * 经验 + RL）永远只有经验模型分量
+- 第三阶段的 recall_drop / latency_spike 检测逻辑完全死代码
+
+---
+
+### A14. GPTuner recommend() 空循环（初始化 bug）
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/gptuner.rs:174-176`
+
+**现象**:
+```rust
+// 用推荐值覆盖 RL 默认值
+for (&_param, &_value) in &params {
+    // 通过 warmup + observe 让 RL 接受这个起点
+}
+```
+
+循环体是空的，注释写"通过 warmup + observe 让 RL 接受这个起点"，实际什么都没做。
+
+**后果**:
+RL 优化器初始化时用的是默认参数，不是经验模型推荐的起点。GPTuner"先用经验模型预测起点，再用 RL 微调"的核心设计在初始化阶段就失效了。
+
+---
+
+### A15. GPTuner DatasetProfile 传全零假值（调参失真）
+
+**严重度**: 高
+
+**位置**: `src/storage/vector/store/search.rs:33-42`
+
+**现象**:
+```rust
+let profile = DatasetProfile {
+    avg_query_latency_us: 0.0,   // 永远 0
+    filter_selectivity: 0.0,     // 永远 0 → 触发 nprobe*2.0 修正
+    growth_rate: 0,              // 永远 0
+    memory_mb: 0,                // 永远 0 → 触发 M*0.5 修正
+    ...
+};
+```
+
+**后果**:
+1. `memory_mb=0 < 512` → M 参数永远被砍半（:127），HNSW 连接度被低估
+2. `filter_selectivity=0.0 < 0.1` → nprobe 永远翻倍（:126），IVF-PQ 过度扫描
+3. `avg_query_latency_us=0.0` → expected_latency 预估永远为 0，feedback 的 latency_spike 检测永远不触发（即使 A13 修复后）
+
+---
+
+### A16. GPTuner 每次 search() 都调 recommend()（history 无限增长）
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/store/search.rs:43` + `gptuner.rs:182`
+
+**现象**:
+```rust
+// search.rs — 每次搜索
+let rec = gp.recommend(&profile);
+
+// gptuner.rs:182 — recommend 内部
+self.history.push(rec.clone());
+```
+
+**后果**:
+`history: Vec<TuningRecommendation>` 每次搜索 push 一条，无上限。百万查询 = 百万条记录，内存泄漏。
+
+---
+
+### A17. TransQL feedback_params 传全零 profile（脏数据）
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/transql/inference.rs:180-190`
+
+**现象**:
+```rust
+self.self_learning.feedback_query(
+    0,   // dim
+    0,   // k
+    false, // has_filter
+    0,   // filter_count
+    &format!("{:?}", intent),
+    (1.0 / reward.max(0.001) * 1000.0) as u64,
+    0,   // result_count
+    reward,
+    0,   // total_vectors
+);
+```
+
+**后果**:
+与 A8 类似但更严重——dim=0/k=0/total_vectors=0 全零。这些零值进入 ESTune 的 config_id 计算 `((0 << 32) | 0) = 0`，所有 TransQL 反馈混入同一个 config_id=0 的桶。
+
+---
+
+### A18. UnifiedLearner learn() 对所有权重施加相同 update（学习无差别）
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/self_learning/unified.rs:113-129`
+
+**现象**:
+```rust
+let update = (self.learning_rate * error * 0.1).clamp(-0.1, 0.1);
+for w in &mut self.shared_weights {
+    *w += update;  // 所有共享权重加同一个标量
+}
+if let Some(task_w) = self.task_weights.get_mut(&input.task) {
+    for w in task_w.iter_mut() {
+        *w += update;  // 所有任务权重加同一个标量
+    }
+}
+```
+
+**后果**:
+梯度更新不依赖特征值，所有权重同步移动。shared_weights 的 16 个值永远相等，task_weights 的 8 个值永远相等。`forward_shared` 的矩阵乘法退化为常数倍加，模型表达能力归零。
+
+---
+
+### A19. FewShot predict_adapted / fast_adapt 结果不影响搜索（死学习）
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/self_learning/core.rs:168-183`
+
+**现象**:
+```rust
+let adapted = self.few_shot.fast_adapt(&fs_samples);
+let fs_pred = self.few_shot.predict_adapted(&adapted, &features);
+let meta_tasks = vec![fs_samples.clone()];
+self.few_shot.meta_train(&meta_tasks);
+let (meta_steps, adapted_count) = self.few_shot.stats();
+tracing::debug!(
+    few_shot_pred = fs_pred,  // 只打日志
+    ...
+);
+```
+
+**后果**:
+MAML 适应器的预测值 `fs_pred` 从未被用于调整搜索参数或策略。与 A3（Lethe）模式相同：学习 → 预测 → 打日志 → 丢弃。
+
+---
+
+### A20. SemanticCacheOptimizer 完全未被生产代码使用（死模块）
+
+**严重度**: 高
+
+**位置**:
+- 定义: `src/storage/vector/semantic_cache/cache_core.rs:96`
+- 消费: 全局搜索 `SemanticCacheOptimizer::new` 仅出现在 `tests.rs:926,975`
+
+**现象**:
+`SemanticCacheOptimizer` 实现了完整的 RL-RAG 检索优化器（lookup/insert/update_retrieval_reward），但 VectorStore 没有持有它的字段。store 只持有 `SmartCacheManager` 和 `VCacheThresholdManager`（:35,37），不持有 `SemanticCacheOptimizer`。
+
+**后果**:
+- RL 检索优化器（R3, NeurIPS 2025）的完整实现从未在生产中使用
+- `get_retrieval_params()` / `update_retrieval_reward()` 零调用
+- `lookup()` / `insert()` 零调用
+
+---
+
+### A21. SmartCache context_aware_score 永远传 entry_context_age=0（上下文加成失效）
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/store/search.rs:349`
+
+**现象**:
+```rust
+let score = self.smart_cache.context_aware_score(r.score, 0);
+//                                                                     ^ 硬编码 0
+```
+
+`context_aware_score` 的逻辑（rl_rag.rs:91-98）：
+```rust
+let context_bonus = if entry_context_age < self.context_size {
+    self.context_weight * (1.0 - entry_context_age as f32 / self.context_size as f32)
+} else { 0.0 };
+```
+
+`entry_context_age=0` → `context_bonus = context_weight * (1.0 - 0) = 0.3`，永远给每个结果加固定 0.3 分。
+
+**后果**:
+上下文年龄感知失效，所有结果获得相同的固定加成。SmartCache 的"多轮对话上下文感知"核心能力（NeurIPS 2025）完全不工作。
+
+---
+
+### A22. feedback_cache 每次从 default_threshold 开始调整（无记忆）
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/store/search.rs:359-361`
+
+**现象**:
+```rust
+pub fn feedback_cache(&mut self, accepted: bool) -> f32 {
+    let current = self.vcache_threshold.default_threshold();  // 永远 0.85
+    self.vcache_threshold.adjust_threshold(current, accepted)
+}
+```
+
+每次反馈从 `default_threshold()=0.85` 开始计算，不是从上次的调整结果开始。
+
+**后果**:
+阈值在 [0.83, 0.87] 之间永远振荡，无法收敛到最优值。vCache 的"每个缓存条目独立学习最优阈值"（Berkeley）完全不工作——实际只在默认值±0.02 范围内振荡。
+
+---
+
+### A23. Ensemble LBF insert 和 search 用不同的特征向量（假阴性）
+
+**严重度**: 高
+
+**位置**:
+- insert: `src/storage/vector/store/core.rs:174-180`
+- search: `src/storage/vector/store/search.rs:52-57`
+
+**现象**:
+insert 时特征第一个分量是 `id as f32`（:175），search 时第一个分量是 `0.0`（:53）。两个特征向量的第一维永远不同。
+
+```rust
+// insert (core.rs:174-179)
+let features: Vec<f32> = vec![
+    id as f32,         // ← id
+    dim as f32,
+    vector.iter().sum::<f32>() / dim as f32,
+    vector.iter().map(|x| x * x).sum::<f32>().sqrt(),
+];
+
+// search (search.rs:52-57)
+let query_features: Vec<f32> = vec![
+    0.0,               // ← 永远 0
+    dim as f32,
+    query.iter().sum::<f32>() / dim.max(1) as f32,
+    query.iter().map(|x| x * x).sum::<f32>().sqrt(),
+];
+```
+
+**后果**:
+LearnedOracle 的 `predict()` 对 insert 和 search 的特征算出完全不同的 sigmoid 值。即使查询向量等于某个已插入向量，oracle 的多数投票几乎必然失败 → 落入 backup bloom filter → 哈希碰撞概率决定结果。布隆过滤器预筛几乎无效。
+
+---
+
+### A24. train_bloom_oracles 用假数据训练负样本（训练数据无意义）
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/store/core.rs:358-373`
+
+**现象**:
+```rust
+let negatives: Vec<Vec<f32>> = (0..10)
+    .map(|i| {
+        vec![
+            i as f32 * 10.0,      // 假数据
+            dim,                   // 全部相同的 dim
+            (i as f32 * 0.5).sin(),
+            (i as f32 * 0.3).cos(),
+        ]
+    })
+    .collect();
+bf.train_oracles(&negatives);
+```
+
+**后果**:
+1. 负样本是纯数学公式生成的假数据，不代表真实查询分布
+2. 正样本用 insert 时的 `[id, dim, mean, norm]` 特征，负样本用完全不同的特征空间 `[i*10, dim, sin, cos]`
+3. 训练后的 oracle 在真实查询特征上的分类边界无意义
+
+---
+
+### A25. Lethe predict() 和 learn_task() 用线性模型近似非线性目标（模型不匹配）
+
+**严重度**: 低
+
+**位置**: `src/storage/vector/ensemble_bloom/learner.rs:100-111`
+
+**现象**:
+```rust
+pub fn predict(&mut self, task_id: &str, features: &[f32]) -> Option<f32> {
+    let unit = self.knowledge_units.iter_mut().find(|u| u.task_id == task_id)?;
+    // ...
+    let pred: f32 = unit.weights[..dim].iter()
+        .zip(features[..dim].iter())
+        .map(|(w, f)| w * f)
+        .sum();
+    Some(pred)
+}
+```
+
+weights 直接存的是 features 的拷贝（learn_task:62 `weights: features.to_vec()`），predict 做的是 `Σ(w_i * f_i)`。这既不是标准的线性回归（weights 应该是学出来的参数），也不是 KNN（没有距离度量）。
+
+**后果**:
+predict 返回的是 `features · stored_features`（点积），语义不明确。如果 features 是查询特征向量，点积大小不对应任何有意义的"预测值"。Lethe 跨任务知识迁移的实际效果不可预期。
+
+---
+
+### A26. GustAnnScheduler schedule() 返回值被忽略（假调度）
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/store/search.rs:148-174`
+
+**现象**:
+```rust
+let (_batch_size, _num_partitions) = self.gust_scheduler.gpu_batch_params();  // 都 underscore
+let partitions: Vec<usize> =
+    queries.iter().map(|_| self.gust_scheduler.schedule()).collect();
+// ...
+for (_partition, indices) in &groups {
+    let group_queries: Vec<Vec<f32>> = ...;
+    let group_results = self.router.batch_search(&group_queries, k);  // 不传 partition
+```
+
+分区号被用来分组查询，但每个分组仍然调 `self.router.batch_search()`——router 本身不知道分区概念，所有分区的搜索逻辑完全相同。
+
+**后果**:
+GustANN 的"GPU+SSD 协同"和"多 SSD 分区间负载均衡"完全是假的。分组只是增加了开销（clone + 合并），实际搜索路径与不分组完全一致。`partition_loads` 统计数据是无意义的计数器。
+
+---
+
+### A27. SVFusion GPU/CPU/Disk 三分支代码完全相同（假流水线）
+
+**严重度**: 高
+
+**位置**: `src/storage/vector/svfusion/engine.rs:43-67`
+
+**现象**:
+```rust
+fn batch_distance(&mut self, query: &[f32], candidates: &[VectorId]) -> Vec<(VectorId, f32)> {
+    let device = self.select_device(candidates.len());
+    match device {
+        Device::Gpu => {
+            self.data.stats.gpu_distance_count += candidates.len();
+            // ... for chunk in candidates.chunks(gpu_batch_size) { distance() }
+        }
+        Device::Cpu => {
+            self.data.stats.cpu_distance_count += candidates.len();
+            // ... candidates.iter().filter_map(|id| distance())
+        }
+        Device::Disk => {
+            self.data.stats.disk_prefetch_count += candidates.len();
+            // ... candidates.iter().filter_map(|id| distance())  ← 完全一样
+        }
+    }
+}
+```
+
+三个分支的距离计算代码**完全相同**（都是调 `distance()`），只是统计计数器不同。`batch_search`（:179-196）同样如此：Gpu 和 Cpu/Disk 两个分支的代码完全一致。
+
+**后果**:
+SVFusion 的"CPU-GPU-Disk 协同流水线"（VLDB 2025）是纯模拟。`pipeline_utilization` 统计数据无意义——它统计的是"选择了 Gpu 分支的次数比例"，但 Gpu 分支的代码与 Cpu 分支完全相同。
+
+---
+
+### A28. UTune recall 估计用 `results.len() / k` 作为召回率（假召回率）
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/engine_router/router_search.rs:62`
+
+**现象**:
+```rust
+let recall_est = if results.len() >= k { 0.95 }
+    else if results.is_empty() { 0.0 }
+    else { results.len() as f32 / k as f32 };
+self.utune.write().unwrap().record_result(utune_choice, latency_us, recall_est);
+```
+
+**后果**:
+1. 如果返回 >= k 个结果，recall 永远是 0.95（不是测量的，是假设的）
+2. 如果返回 < k 个结果，recall = len/k，但这反映的是"数据库没有足够数据"而非"索引质量差"
+3. UTune 的 record_result 收到的 recall 数据无法区分 HNSW/IvfPq/Flat 的真实质量差异
+4. UTune 的探索/利用决策基于错误的 recall 数据，索引选择策略不可信
+
+---
+
+### A29. batch_search feedback_query 传固定 accuracy=1.0（脏数据）
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/store/search.rs:183-193`
+
+**现象**:
+```rust
+self.self_learning.feedback_query(
+    queries[i].len(),
+    k,
+    false,          // has_filter 永远 false
+    0,              // filter_count 永远 0
+    "batch_search",
+    latency_us,     // ← 用的是整个 batch 的总延迟，不是单查询延迟
+    result_count,
+    1.0,            // accuracy 永远 1.0
+    total_vectors,
+);
+```
+
+**后果**:
+1. `accuracy=1.0` 永远满分 → drift_detector 的准确率漂移检测永远不触发
+2. `latency_us` 是整个 batch 的总延迟，不是单查询延迟 → qps 被严重低估
+3. `has_filter=false` → filter_ratio 永远 0 → 与 A1 的假 profile 问题叠加
+
+---
+
+### A30. SmartCache push_context 只存不查（上下文窗口无效果）
+
+**严重度**: 低
+
+**位置**: `src/storage/vector/store/search.rs:340`
+
+**现象**:
+`search_cached()` 调 `self.smart_cache.push_context(query)` 存入上下文，但 `context_aware_score` 永远传 `entry_context_age=0`（A21），且 `context_window` 的内容从未被用于影响搜索结果排序。
+
+**后果**:
+`push_context` 只是在 Vec 里积累查询向量，这个 Vec 从未被任何决策逻辑读取（除了 `context_aware_score` 的 `entry_context_age` 参数，但该参数被硬编码为 0）。上下文窗口纯粹是内存浪费。
+
+---
+
+### A31. CompressedIdList get() 是 O(n) 不是 O(1)（性能 BUG）
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/id_compression/compressor.rs:106-131`
+
+**现象**:
+```rust
+pub fn get(&self, index: usize) -> u64 {
+    // ...
+    let mut val = self.base;
+    for i in 0..=index {  // ← O(n) 循环！
+        let d = if i == index {
+            delta
+        } else {
+            bitunpack_one(&self.packed, self.bits_per_id, i)
+        };
+        if i > 0 { val += d; }
+    }
+    val
+}
+```
+
+差分编码需要前缀和才能随机访问，但 `get()` 每次都从头累加。
+
+**后果**:
+HNSW 搜索时如果用 `get()` 访问邻居列表，每次访问都是 O(n)。注释写"用于 HNSW 搜索时按需访问单个邻居，无需解压整个列表"，但实际比解压整个列表更慢。`build_prefix_sum()` 提供了 O(1) 的 `PrefixSumIndex::get()`，但需要预计算。
+
+---
+
+### A32. GraphVector vector_search 是暴力扫描（无索引）
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/graph_vector.rs:203-210`
+
+**现象**:
+```rust
+pub fn vector_search(&self, query: &[f32], k: usize) -> Vec<(VectorId, f32)> {
+    let mut scored: Vec<(VectorId, f32)> = self.nodes.iter()
+        .map(|(&id, node)| (id, distance(query, &node.embedding, self.metric)))
+        .collect();
+    scored.sort_by(...);
+    scored.truncate(k);
+    scored
+}
+```
+
+**后果**:
+TigerVector 的"图数据库内原生向量索引"（SIGMOD 2025）实际是 O(n) 暴力扫描 + 全排序。没有使用 HNSW 或任何 ANN 索引。`graph_vector_search()` 在 store 层（features.rs:46）直接调这个暴力扫描，完全绕过了 VectorStore 的 HNSW 索引。
+
+---
+
+### A33. RBAC search_with_rbac 先搜后滤（性能 BUG）
+
+**严重度**: 中
+
+**位置**: `src/storage/vector/store/core.rs:446-458`
+
+**现象**:
+```rust
+pub fn search_with_rbac(&mut self, query: &[f32], k: usize, user_id: u64) -> Vec<SearchResult> {
+    if let Some(ref rbac) = self.rbac {
+        let searchable = rbac.get_searchable_vectors(user_id);
+        self.router
+            .search(query, k)                    // ← 先搜 k 个
+            .into_iter()
+            .filter(|(id, _)| searchable.contains(id))  // ← 再过滤
+            .map(...)
+            .collect()
+    }
+}
+```
+
+**后果**:
+1. 先从 HNSW 搜出 top-k，再用 HashSet 过滤——如果大部分结果无权限，返回结果可能远少于 k 个
+2. 正确做法应该是用 `search_filtered()` 将权限过滤推入 HNSW 搜索过程（已有 `search_filtered` 方法支持）
+3. HONEYBEE 论文的"动态分区：权限变更时无需重建索引"设计未实现——只是简单的后过滤
+
+---
+
+### A34. Watermark embed/verify 无调用方（死功能）
+
+**严重度**: 低
+
+**位置**:
+- 定义: `src/storage/vector/store/features.rs:15,26`
+- 消费: 全局搜索 `embed_watermark|verify_watermark` 仅出现在 features.rs 定义处
+
+**现象**:
+`embed_watermark()` 和 `verify_watermark()` 是 public 方法但无任何内部调用方。executor 层也没有暴露这两个操作。
+
+**后果**:
+向量水印功能（版权保护）虽然代码完整，但没有接入任何 API 或操作码，用户无法通过任何接口使用。
+
+---
+
+### A35. CAMAL 调优结果从不应用（死调优）
+
+**严重度**: 高
+
+**位置**:
+- 调优: `src/executor/dedup_graph_altindex_camal/camal_ops.rs:75-76`
+- 消费: 全局搜索 `apply_params|apply_tuning|camal.*apply` — **零结果**
+
+**现象**:
+```rust
+let result = tuner.auto_tune(rounds);
+let best = tuner.best_params();
+// best.size_ratio / best.compaction_style / best.memtable_size / ...
+// → 只写入响应 data 返回给用户，从不应用到实际存储引擎
+```
+
+**后果**:
+CAMAL 调优器算出最优 LSM-Tree 参数（size_ratio, compaction_style, memtable_size, block_size, bloom_bits），但这些参数从不回灌到 Bitcask 引擎的运行时配置。调优结果只是 JSON 响应中的数字，存储引擎的实际参数不变。CAMAL 的"28% 平均性能提升"完全无法实现。
+
+---
+
+### A36. CAMAL explain_improvement 用 total_cost 比较分项成本（逻辑 BUG）
+
+**严重度**: 中
+
+**位置**: `src/storage/camal_tuner/tuner.rs:174-194`
+
+**现象**:
+```rust
+fn explain_improvement(&self, estimate: &CostEstimate) -> String {
+    if estimate.write_amp < self.best_cost {  // ← write_amp vs best_cost
+        parts.push("写放大降低...");
+    }
+    if estimate.read_amp < self.best_cost {   // ← read_amp vs best_cost
+        parts.push("读放大降低...");
+    }
+    if estimate.space_amp < self.best_cost {  // ← space_amp vs best_cost
+        parts.push("空间放大降低...");
+    }
+}
+```
+
+`write_amp`（通常 1-16）、`read_amp`（通常 0-10）、`space_amp`（通常 1-2）与 `best_cost`（综合加权成本）不是一个量纲。
+
+**后果**:
+解释逻辑几乎永远判断为"降低"（因为分项值通常小于总成本），或者永远判断为"不降低"（如果权重很小导致总成本也很小）。改进说明文本不可信。
+
+---
+
+### A37. find_range_sorted 只查 Sealed region（漏数据）
+
+**严重度**: 中
+
+**位置**: `src/storage/bitcask/engine/scan.rs:92-102`
+
+**现象**:
+```rust
+pub fn find_range_sorted(&self, field: &str, low: f64, high: f64) -> Vec<u64> {
+    for meta in self.regions.metas() {
+        if meta.state == super::super::region::RegionState::Sealed {  // ← 只查 sealed
+            if let Some(ptrs) = self.regions.find_range_sorted(meta.id, field, low, high) {
+                result.extend(ptrs);
+            }
+        }
+    }
+    result
+}
+```
+
+**后果**:
+Active region（当前正在写入的 region）中的数据不会被学习索引查询到。如果大部分数据在 active region（如刚启动或频繁写入场景），`find_range_sorted` 返回空或不完整结果。即使 `scan_filtered` 改为调用 `find_range_sorted`（修复历史审计 #2），仍然会漏掉 active region 的数据。
+
+---
+
+### A38. pipeline_parallel 的 ErrorPolicy::Continue 丢弃错误信息
+
+**严重度**: 低
+
+**位置**: `src/storage/pipeline.rs`（PipelineExecutor::failure vs success）
+
+**现象**:
+并行 pipeline 在 `ErrorPolicy::Continue` 模式下，即使有步骤失败也返回"成功"响应。失败步骤的 error 信息被写入 `step_results`，但整个 pipeline 的 `status` 仍然是 `"success"`。
+
+**后果**:
+用户在 Continue 模式下无法从响应状态判断是否有步骤失败，必须检查每个 step 的 success 字段。这与串行模式的 FailFast 语义不一致。
+
+---
+
+### A39. QueryPlanner 完全未被生产代码使用（死模块）
+
+**严重度**: 高
+
+**位置**:
+- 定义: `src/storage/planner/planner_core.rs:11`
+- 消费: 全局搜索 `QueryPlanner` — **仅出现在 planner/ 模块自身的测试文件中**
+
+**现象**:
+QueryPlanner 实现了完整的查询计划器（plan cache、join path 推导、region pruning、indexed field 发现、fast/slow path 判断），但 executor 层完全没有引用它。
+
+**后果**:
+1. executor 的 `execute_select` 直接调 `storage.scan_filtered()`，不经过查询计划器
+2. Plan cache 永远不会命中（因为没人调 `plan()`）
+3. Join path 推导（利用实体图做多表 join 优化）完全不工作
+4. Region pruning（用 ZoneMap 过滤不相关 region）完全不工作
+
+---
+
+### A40. FilterOptimizer 完全未被生产代码使用（死模块）
+
+**严重度**: 高
+
+**位置**:
+- 定义: `src/storage/filter_optimizer/optimizer.rs`
+- 消费: 全局搜索 `FilterOptimizer::new` — **仅出现在 filter_optimizer/tests.rs 和 bench/ 中**
+
+**现象**:
+FilterOptimizer 实现了完整的过滤器优化器（条件重排、选择性估算、索引匹配），但 executor 层完全没有引用它。
+
+**后果**:
+1. executor 的 `extract_table_filters` 直接解析过滤条件，不经过优化器
+2. 过滤条件的执行顺序是用户输入顺序，不是选择性最优顺序
+3. 索引匹配逻辑不工作（不知道哪些字段有索引可以利用）
+
+---
+
+### A41. approx_query_cache cache_get 命中后不更新 LRU（缓存退化）
+
+**严重度**: 低
+
+**位置**: `src/storage/approx_query_cache/cache.rs`
+
+**现象**:
+`cache_get` 在 dispatch.rs:70 被调用，命中时直接返回数据。但需要验证命中后是否更新缓存的 LRU 信息——如果不更新，热点查询可能被驱逐。
+
+（需进一步验证 cache.rs 的具体实现）
+
+---

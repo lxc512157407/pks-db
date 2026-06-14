@@ -8,6 +8,7 @@ use crate::storage::bitcask_backend::utils::get_field_names;
 use crate::storage::pks_backend::{CompactValue, Row};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 #[allow(dead_code)]
 impl BitcaskBackend {
@@ -97,6 +98,18 @@ impl BitcaskBackend {
             return Ok(rows);
         }
 
+        // 学习索引范围查找：封存 Region 的排序索引加速范围查询
+        // 当过滤条件包含数值范围（$gt/$gte/$lt/$lte/$between）时，
+        // 先用 find_range_sorted 获取候选指针集，再精确过滤
+        if let Some((field, low, high)) = extract_range_condition(filters) {
+            let candidate_ptrs = self.engine.find_range_sorted(&field, low, high);
+            if !candidate_ptrs.is_empty() {
+                return self.scan_candidates_filtered(
+                    table, &candidate_ptrs, filters, &shared_fn,
+                );
+            }
+        }
+
         let binary_filters: Vec<(String, CompactValue, FilterOp)> = filters
             .iter()
             .map(|(field, val)| {
@@ -116,6 +129,50 @@ impl BitcaskBackend {
                     .all(|(field, cv_val, op)| raw_field_matches_binary(value_bytes, field, cv_val, op, &shared_fn));
                 if passes {
                     if let Some(row) = deserialize_row_shared(value_bytes, &shared_fn) {
+                        rows.push(row);
+                    }
+                }
+            })
+            .map_err(|e| PksError::StorageError(e.to_string()))?;
+
+        rows.sort_unstable_by_key(|r| r.key);
+        Ok(rows)
+    }
+
+    /// 学习索引候选集精确过滤
+    ///
+    /// 对 find_range_sorted 返回的候选指针集逐个读取值，
+    /// 应用全部过滤条件做精确筛选。
+    fn scan_candidates_filtered(
+        &self,
+        table: &str,
+        ptrs: &[u64],
+        filters: &HashMap<String, Value>,
+        shared_fn: &Arc<Vec<String>>,
+    ) -> PksResult<Vec<Row>> {
+        tracing::debug!(
+            table = %table,
+            candidates = ptrs.len(),
+            "学习索引范围查找命中候选集"
+        );
+
+        let binary_filters: Vec<(String, CompactValue, FilterOp)> = filters
+            .iter()
+            .map(|(field, val)| {
+                let cv = CompactValue::from_json_value(val.clone());
+                let op = parse_filter(field, val);
+                (field.clone(), cv, op)
+            })
+            .collect();
+
+        let mut rows: Vec<Row> = Vec::with_capacity(ptrs.len());
+        self.engine
+            .for_each_value_at_ptrs(table, ptrs, |value_bytes| {
+                let passes = binary_filters.iter().all(|(field, cv_val, op)| {
+                    raw_field_matches_binary(value_bytes, field, cv_val, op, shared_fn)
+                });
+                if passes {
+                    if let Some(row) = deserialize_row_shared(value_bytes, shared_fn) {
                         rows.push(row);
                     }
                 }
@@ -154,4 +211,54 @@ impl BitcaskBackend {
         rows.sort_unstable_by_key(|r| r.key);
         Ok(rows)
     }
+}
+
+/// 从过滤条件中提取首个数值范围条件
+///
+/// 返回 (字段名, 候选下界, 候选上界)，用于 find_range_sorted。
+/// 候选范围为闭区间的超集，精确过滤由调用方完成。
+///
+/// 支持的操作符：$gt, $gte, $lt, $lte, $between
+/// - $lte/$between 的上界做 +1.0 扩展，确保候选集是精确匹配集的超集
+fn extract_range_condition(filters: &HashMap<String, Value>) -> Option<(String, f64, f64)> {
+    for (field, val) in filters {
+        let obj = match val.as_object() {
+            Some(o) => o,
+            None => continue,
+        };
+        let mut low = f64::MIN;
+        let mut high = f64::MAX;
+        let mut found = false;
+
+        if let Some(v) = obj.get("$gt").and_then(|v| v.as_f64()) {
+            low = low.max(v);
+            found = true;
+        }
+        if let Some(v) = obj.get("$gte").and_then(|v| v.as_f64()) {
+            low = low.max(v);
+            found = true;
+        }
+        if let Some(v) = obj.get("$lt").and_then(|v| v.as_f64()) {
+            high = high.min(v);
+            found = true;
+        }
+        // $lte 包含上界，find_range 返回 [low, high) 半开区间，
+        // 故 +1.0 确保等于上界的值也在候选集中
+        if let Some(v) = obj.get("$lte").and_then(|v| v.as_f64()) {
+            high = high.min(v + 1.0);
+            found = true;
+        }
+        if let Some(arr) = obj.get("$between").and_then(|v| v.as_array()) {
+            if arr.len() >= 2 {
+                low = low.max(arr[0].as_f64().unwrap_or(f64::MIN));
+                high = high.min(arr[1].as_f64().unwrap_or(f64::MAX) + 1.0);
+                found = true;
+            }
+        }
+
+        if found {
+            return Some((field.clone(), low, high));
+        }
+    }
+    None
 }

@@ -70,6 +70,8 @@ pub struct HnswIndex {
     /// 压缩邻居列表缓存（ID 压缩优化，用于持久化和内存节省）
     pub(crate) compressed_neighbor_cache:
         Option<HashMap<NodeId, super::super::id_compression::CompressedNeighborList>>,
+    /// 自上次 optimize_revisiting_pg 以来的插入计数（每 N 次触发一次后置优化）
+    pub(crate) insert_count_since_optimize: usize,
 }
 
 impl HnswIndex {
@@ -84,6 +86,7 @@ impl HnswIndex {
             free_list: Vec::new(),
             pq_codebooks: None,
             compressed_neighbor_cache: None,
+            insert_count_since_optimize: 0,
         }
     }
 

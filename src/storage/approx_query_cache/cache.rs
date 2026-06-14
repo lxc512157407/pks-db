@@ -1,4 +1,4 @@
-﻿//! 近似查询缓存内部实现
+//! 近似查询缓存内部实现
 //!
 //! 包含 CacheEntry、ApproxCache 和二进制行编码。
 
@@ -57,6 +57,60 @@ pub fn encode_rows_binary(rows: &[HashMap<String, Value>]) -> Vec<u8> {
         }
     }
     buf
+}
+
+/// 二进制行解码：将紧凑二进制还原为行数据
+///
+/// 编码格式：[row_count: u32] [for each row: [field_count: u16] [for each field: [key_len: u8] [key_bytes] [val_len: u16] [val_bytes]]]
+pub fn decode_rows_binary(buf: &[u8]) -> Vec<HashMap<String, Value>> {
+    if buf.len() < 4 {
+        return Vec::new();
+    }
+    let row_count = u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize;
+    let mut pos = 4;
+    let mut rows = Vec::with_capacity(row_count);
+
+    for _ in 0..row_count {
+        if pos + 2 > buf.len() {
+            break;
+        }
+        let field_count = u16::from_le_bytes([buf[pos], buf[pos + 1]]) as usize;
+        pos += 2;
+        let mut row = HashMap::with_capacity(field_count);
+
+        for _ in 0..field_count {
+            // key_len: u8
+            if pos + 1 > buf.len() {
+                break;
+            }
+            let key_len = buf[pos] as usize;
+            pos += 1;
+            if pos + key_len > buf.len() {
+                break;
+            }
+            let key = String::from_utf8_lossy(&buf[pos..pos + key_len]).to_string();
+            pos += key_len;
+
+            // val_len: u16
+            if pos + 2 > buf.len() {
+                break;
+            }
+            let val_len = u16::from_le_bytes([buf[pos], buf[pos + 1]]) as usize;
+            pos += 2;
+            if pos + val_len > buf.len() {
+                break;
+            }
+            let val_str = String::from_utf8_lossy(&buf[pos..pos + val_len]);
+            pos += val_len;
+
+            // 尝试解析为 JSON Value，失败则作为字符串
+            let val = serde_json::from_str(&val_str)
+                .unwrap_or_else(|_| Value::String(val_str.to_string()));
+            row.insert(key, val);
+        }
+        rows.push(row);
+    }
+    rows
 }
 
 impl ApproxCache {

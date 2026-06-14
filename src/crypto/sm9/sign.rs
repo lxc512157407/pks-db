@@ -114,6 +114,7 @@ impl Sm9Signature {
     /// 先通过 `gpu_batch_tate_pairing` 批量预计算 Miller Loop 配对值（GPU 并行），
     /// 再逐个完成签名验证。在 G1×G1 退化模式下，配对值恒为单位元，验证逻辑
     /// 由 `tate_pairing` 退化实现保证自洽。
+    #[allow(dead_code)]
     #[cfg(feature = "gpu")]
     pub fn batch_verify(
         master_public: &EcPoint,

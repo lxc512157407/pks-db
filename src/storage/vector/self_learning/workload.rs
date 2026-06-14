@@ -36,6 +36,8 @@ pub struct TuningRecommendation {
     pub batch_size: usize,
     /// 推荐的缓存大小 (MB)
     pub cache_size_mb: usize,
+    /// 推荐的搜索算法（"search" / "mips" / "adaptive" / "navi_x"）
+    pub algorithm: String,
     /// 推荐理由
     pub reason: String,
 }
@@ -89,14 +91,16 @@ impl WorkloadTuner {
         let nprobe = self.recommend_nprobe(profile);
         let batch_size = self.recommend_batch(profile);
         let cache_size_mb = self.recommend_cache(profile);
+        let algorithm = self.recommend_algorithm(profile);
 
         let reason = format!(
-            "基于工作负载画像自动推荐: dim={}, k={}, filter={:.0}%, qps={:.0}, vectors={}",
+            "基于工作负载画像自动推荐: dim={}, k={}, filter={:.0}%, qps={:.0}, vectors={}, algo={}",
             profile.avg_dim,
             profile.avg_k,
             profile.filter_ratio * 100.0,
             profile.qps,
-            profile.total_vectors
+            profile.total_vectors,
+            algorithm,
         );
 
         TuningRecommendation {
@@ -104,6 +108,7 @@ impl WorkloadTuner {
             nprobe,
             batch_size,
             cache_size_mb,
+            algorithm,
             reason,
         }
     }
@@ -143,10 +148,8 @@ impl WorkloadTuner {
             nprobe: rec.nprobe,
             batch_size: rec.batch_size,
             cache_size_mb: rec.cache_size_mb,
-            reason: format!(
-                "基于相似工作负载历史推荐（效果得分 {:.2}）",
-                score
-            ),
+            algorithm: rec.algorithm.clone(),
+            reason: format!("基于相似工作负载历史推荐（效果得分 {:.2}）", score),
         })
     }
 
@@ -202,5 +205,32 @@ impl WorkloadTuner {
         let base = 64;
         let factor = (profile.total_vectors as f32 / 100_000.0).max(1.0);
         ((base as f32 * factor) as usize).min(1024)
+    }
+
+    /// 根据工作负载特征推荐最优搜索算法
+    ///
+    /// 决策规则：
+    /// - 高过滤率 (>50%) → navi_x（自适应过滤导航）
+    /// - 高 QPS (>50) + 低 k (≤10) → adaptive（DABS 自适应深度）
+    /// - 高维数据 (>512 dim) → adaptive（降维加速）
+    /// - 其他 → search（标准 HNSW）
+    fn recommend_algorithm(&self, profile: &WorkloadProfile) -> String {
+        // 高过滤率场景：navi_x 的自适应过滤导航最优
+        if profile.filter_ratio > 0.5 {
+            return "navi_x".to_string();
+        }
+
+        // 高 QPS + 低 k：adaptive 的 DABS 可以在保证 recall 的前提下加速
+        if profile.qps > 50.0 && profile.avg_k <= 10 {
+            return "adaptive".to_string();
+        }
+
+        // 高维数据：adaptive 的 Tribase 降维加速
+        if profile.avg_dim > 512 {
+            return "adaptive".to_string();
+        }
+
+        // 默认：标准 HNSW 搜索
+        "search".to_string()
     }
 }

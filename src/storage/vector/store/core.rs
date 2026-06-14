@@ -41,6 +41,16 @@ pub struct VectorStore {
     pub(crate) self_learning: super::super::self_learning::SelfLearningEngine,
     /// 向量级 RBAC 权限控制（HONEYBEE, SIGMOD 2025）
     pub(crate) rbac: Option<super::super::rbac::VectorRbac>,
+    /// GPTuner 索引参数优化器（VLDB 2026）
+    pub(crate) gptuner: Option<super::super::gptuner::GPTuner>,
+    /// 向量水印（版权保护）
+    pub(crate) watermark: Option<super::super::watermark::VectorWatermark>,
+    /// 图+向量融合索引（TigerVector VLDB 2025）
+    pub(crate) graph_vector: Option<super::super::graph_vector::GraphVectorIndex>,
+    /// IVF² 属性融合索引（ICML 2025）
+    pub(crate) ivf2: Option<super::super::ivf2::Ivf2Index>,
+    /// SVFusion CPU-GPU 协同引擎（VLDB 2025）
+    pub(crate) svfusion: Option<super::super::svfusion::SVFusionEngine>,
 }
 
 impl VectorStore {
@@ -62,7 +72,28 @@ impl VectorStore {
             gust_scheduler: super::super::turbo_quant::GustAnnScheduler::default(),
             self_learning: super::super::self_learning::SelfLearningEngine::new(),
             rbac: None,
+            gptuner: None,
+            watermark: None,
+            graph_vector: None,
+            ivf2: None,
+            svfusion: None,
         }
+    }
+
+    /// 创建向量存储并自动激活可用优化功能
+    ///
+    /// 激活：Bloom Filter 预筛、TurboQuant 3-bit量化、PDX 维度垂直存储
+    /// 不激活：RBAC（需用户配置权限）、GNN-RAG（需 GraphRAG 引擎）
+    pub fn new_featured(dim: usize) -> Self {
+        let mut store = Self::new(dim);
+        store.enable_bloom_filter();
+        store.enable_turbo_quant();
+        store.enable_pdx();
+        store.enable_gptuner();
+        store.enable_graph_vector();
+        store.enable_ivf2();
+        store.enable_svfusion();
+        store
     }
 
     /// 使用自定义路由器配置创建
@@ -80,6 +111,11 @@ impl VectorStore {
             gust_scheduler: super::super::turbo_quant::GustAnnScheduler::default(),
             self_learning: super::super::self_learning::SelfLearningEngine::new(),
             rbac: None,
+            gptuner: None,
+            watermark: None,
+            graph_vector: None,
+            ivf2: None,
+            svfusion: None,
         }
     }
 
@@ -103,6 +139,11 @@ impl VectorStore {
             gust_scheduler: super::super::turbo_quant::GustAnnScheduler::default(),
             self_learning: super::super::self_learning::SelfLearningEngine::new(),
             rbac: None,
+            gptuner: None,
+            watermark: None,
+            graph_vector: None,
+            ivf2: None,
+            svfusion: None,
         }
     }
 
@@ -137,6 +178,13 @@ impl VectorStore {
                 vector.iter().map(|x| x * x).sum::<f32>().sqrt(),
             ];
             bf.insert(&features);
+        }
+        // IVF² / SVFusion: 同步插入
+        if let Some(ref mut ivf2) = self.ivf2 {
+            ivf2.insert(id, vector.clone(), std::collections::HashMap::new());
+        }
+        if let Some(ref mut svf) = self.svfusion {
+            svf.insert(id, vector.clone());
         }
         self.router.insert(id, vector);
         true
@@ -330,6 +378,64 @@ impl VectorStore {
     pub fn enable_rbac(&mut self) {
         if self.rbac.is_none() {
             self.rbac = Some(super::super::rbac::VectorRbac::new());
+        }
+    }
+
+    /// 启用 GPTuner 索引参数优化器（VLDB 2026）
+    ///
+    /// 启用后，搜索时自动推荐最优 ef_search / M / nprobe 参数。
+    pub fn enable_gptuner(&mut self) {
+        if self.gptuner.is_none() {
+            self.gptuner = Some(
+                super::super::gptuner::GPTuner::new(
+                    super::super::gptuner::GPTunerConfig::default(),
+                ),
+            );
+        }
+    }
+
+    /// 启用图+向量融合索引（TigerVector VLDB 2025）
+    pub fn enable_graph_vector(&mut self) {
+        if self.graph_vector.is_none() {
+            self.graph_vector = Some(
+                super::super::graph_vector::GraphVectorIndex::new(
+                    self.dim(),
+                    super::super::distance::DistanceMetric::L2,
+                ),
+            );
+        }
+    }
+
+    /// 启用 IVF² 属性融合索引（ICML 2025）
+    pub fn enable_ivf2(&mut self) {
+        if self.ivf2.is_none() {
+            self.ivf2 = Some(
+                super::super::ivf2::Ivf2Index::new(
+                    super::super::ivf2::Ivf2Config { dim: self.dim(), ..Default::default() },
+                ),
+            );
+        }
+    }
+
+    /// 启用 SVFusion CPU-GPU 协同引擎（VLDB 2025）
+    pub fn enable_svfusion(&mut self) {
+        if self.svfusion.is_none() {
+            self.svfusion = Some(
+                super::super::svfusion::SVFusionEngine::new(
+                    super::super::svfusion::SVFusionConfig::default(),
+                ),
+            );
+        }
+    }
+
+    /// 启用向量水印（版权保护）
+    pub fn enable_watermark(&mut self) {
+        if self.watermark.is_none() {
+            self.watermark = Some(
+                super::super::watermark::VectorWatermark::new(
+                    super::super::watermark::WatermarkConfig::default(),
+                ),
+            );
         }
     }
 

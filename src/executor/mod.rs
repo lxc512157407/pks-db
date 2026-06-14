@@ -97,10 +97,17 @@ static GRAPH_RAG_ENGINES: once_cell::sync::Lazy<RwLock<HashMap<String, crate::st
 static COLUMNAR_TABLES: once_cell::sync::Lazy<RwLock<ColumnarManager>> =
     once_cell::sync::Lazy::new(|| RwLock::new(ColumnarManager::new()));
 
+/// 全局嵌入管理器：默认使用 DummyProvider（256维哈希嵌入，纯 Rust 零依赖）
+///
+/// 用户可通过 DSQP `embedding_config` 命令切换到 RemoteProvider（OpenAI 等）
 static EMBED_MANAGER: once_cell::sync::Lazy<RwLock<crate::storage::auto_embed::AutoEmbedManager>> =
-    once_cell::sync::Lazy::new(|| RwLock::new(crate::storage::auto_embed::AutoEmbedManager::new()));
+    once_cell::sync::Lazy::new(|| {
+        RwLock::new(crate::storage::auto_embed::AutoEmbedManager::new_dummy(256))
+    });
 static EMBED_CONFIG: once_cell::sync::Lazy<RwLock<crate::storage::auto_embed::EmbedConfig>> =
-    once_cell::sync::Lazy::new(|| RwLock::new(crate::storage::auto_embed::EmbedConfig::default()));
+    once_cell::sync::Lazy::new(|| {
+        RwLock::new(crate::storage::auto_embed::EmbedConfig::default())
+    });
 
 /// DSQP 执行器 - 智能适配器
 pub struct DsqpExecutor {
