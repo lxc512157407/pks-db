@@ -26,8 +26,7 @@ use std::time::Instant;
 
 use pks_db::storage::bm25::TextPostingIndex;
 use pks_db::storage::vector::{
-    load_store, save_store, DistanceMetric, SqCodec, SqConfig,
-    VectorStore,
+    load_store, save_store, DistanceMetric, SqCodec, SqConfig, VectorStore,
 };
 use pks_db::PksDb;
 
@@ -186,7 +185,10 @@ impl BenchSuite {
         let start = Instant::now();
         for r in &self.rows {
             let vec = generate_vector(r.key, self.dim);
-            let meta = format!("{{\"id\":{},\"name\":\"{}\",\"score\":{}}}", r.id, r.name, r.score as i64);
+            let meta = format!(
+                "{{\"id\":{},\"name\":\"{}\",\"score\":{}}}",
+                r.id, r.name, r.score as i64
+            );
             assert!(store.insert(r.key as u64, vec, Some(meta)));
         }
         self.record(
@@ -440,7 +442,7 @@ impl BenchSuite {
         for &radius in &[0.1, 0.5, 1.0] {
             let start = Instant::now();
             let count = {
-                let store = self.insert_store.as_ref().unwrap();
+                let store = self.insert_store.as_mut().unwrap();
                 let mut count = 0;
                 for _ in 0..iters {
                     let r = store.search_radius(&query, radius);

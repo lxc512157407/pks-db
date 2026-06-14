@@ -26,11 +26,11 @@ impl DsqpExecutor {
         })?;
         let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
 
-        let stores = VECTOR_STORES.read().map_err(|e| {
+        let mut stores = VECTOR_STORES.write().map_err(|e| {
             PksError::Internal(format!("获取向量索引失败: {}", e))
         })?;
 
-        let store = match stores.get(&store_key) {
+        let store = match stores.get_mut(&store_key) {
             Some(s) => s,
             None => {
                 return Ok(DsqpResponse {

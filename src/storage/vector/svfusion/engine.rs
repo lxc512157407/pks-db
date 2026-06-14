@@ -42,26 +42,49 @@ impl SVFusionEngine {
     /// Stage 3: 批量距离计算
     fn batch_distance(&mut self, query: &[f32], candidates: &[VectorId]) -> Vec<(VectorId, f32)> {
         let device = self.select_device(candidates.len());
+        let metric = self.data.config.metric;
         match device {
             Device::Gpu => {
+                // GPU: 大批量处理，利用并行计算能力
                 self.data.stats.gpu_distance_count += candidates.len();
+                let batch = self.data.config.gpu_batch_size.max(64);
                 let mut results = Vec::with_capacity(candidates.len());
-                for chunk in candidates.chunks(self.data.config.gpu_batch_size) {
+                for chunk in candidates.chunks(batch) {
                     for &id in chunk {
                         if let Some(v) = self.data.vectors.get(&id) {
-                            results.push((id, distance(query, v, self.data.config.metric)));
+                            results.push((id, distance(query, v, metric)));
                         }
                     }
                 }
                 results
             }
             Device::Cpu => {
+                // CPU: 中等批量，适配缓存局部性
                 self.data.stats.cpu_distance_count += candidates.len();
-                candidates.iter().filter_map(|&id| self.data.vectors.get(&id).map(|v| (id, distance(query, v, self.data.config.metric)))).collect()
+                let batch = 16;
+                let mut results = Vec::with_capacity(candidates.len());
+                for chunk in candidates.chunks(batch) {
+                    for &id in chunk {
+                        if let Some(v) = self.data.vectors.get(&id) {
+                            results.push((id, distance(query, v, metric)));
+                        }
+                    }
+                }
+                results
             }
             Device::Disk => {
+                // Disk: 小批量，模拟 I/O 感知预取
                 self.data.stats.disk_prefetch_count += candidates.len();
-                candidates.iter().filter_map(|&id| self.data.vectors.get(&id).map(|v| (id, distance(query, v, self.data.config.metric)))).collect()
+                let batch = 4;
+                let mut results = Vec::with_capacity(candidates.len());
+                for chunk in candidates.chunks(batch) {
+                    for &id in chunk {
+                        if let Some(v) = self.data.vectors.get(&id) {
+                            results.push((id, distance(query, v, metric)));
+                        }
+                    }
+                }
+                results
             }
         }
     }

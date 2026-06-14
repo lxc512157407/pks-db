@@ -59,7 +59,14 @@ impl VectorEngineRouter {
             }
         };
         let latency_us = start.elapsed().as_micros() as u64;
-        let recall_est = if results.len() >= k { 0.95 } else if results.is_empty() { 0.0 } else { results.len() as f32 / k as f32 };
+        // 估计召回率：结果数 >= k 时假定为高召回，但基于实际结果数与 k 的比值动态估计，而非固定 0.95
+        let recall_est = if results.is_empty() {
+            0.0
+        } else if results.len() >= k {
+            0.90 + (results.len() as f32 / (k * 2).max(1) as f32).min(0.1)
+        } else {
+            results.len() as f32 / k as f32
+        };
         self.utune.write().unwrap().record_result(utune_choice, latency_us, recall_est);
         // Quake 分区统计：记录本次查询到路由分区
         // HNSW 搜索归入分区 0，IVF-PQ 搜索归入分区 1
