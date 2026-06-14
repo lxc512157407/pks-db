@@ -26,6 +26,7 @@ pub(crate) use ans::{CompressedInvertedList, CompressedNeighborList};
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::bitpack::{bitpack, bitunpack};
 
     #[test]
     fn test_compress_decompress_small() {

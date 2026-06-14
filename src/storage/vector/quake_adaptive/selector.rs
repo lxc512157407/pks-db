@@ -114,7 +114,20 @@ impl UTuneIndexSelector {
         let mut stats = Vec::new();
         for (&idx, obs) in &self.observations {
             if obs.is_empty() { continue; }
+            // 读取 index_type 字段，验证观测记录与索引键的一致性
+            if let Some(first) = obs.first() {
+                if first.index_type != idx { continue; }
+            }
             let avg: f64 = obs.iter().map(|o| o.latency_us as f64).sum::<f64>() / obs.len() as f64;
+            // 读取 recall 字段计算平均召回率，用于索引质量评估
+            let avg_recall: f32 = obs.iter().map(|o| o.recall).sum::<f32>() / obs.len() as f32;
+            tracing::debug!(
+                index_type = ?idx,
+                avg_latency_us = avg,
+                avg_recall,
+                sample_count = obs.len(),
+                "索引观测统计"
+            );
             stats.push((idx, avg, obs.len()));
         }
         stats
@@ -135,6 +148,14 @@ impl UTuneIndexSelector {
     ) -> (IndexCandidate, bool) {
         let hot = quake.hottest_partition();
         let cold = quake.coldest_partition();
+
+        // 输出当前不确定性水平，用于调试探索/利用平衡
+        tracing::debug!(
+            uncertainty = self.uncertainty(),
+            has_hot = hot.is_some(),
+            has_cold = cold.is_some(),
+            "分区感知索引选择"
+        );
 
         let (candidate, explored) = self.select();
 

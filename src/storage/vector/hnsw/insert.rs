@@ -149,6 +149,13 @@ impl HnswIndex {
                 super::super::id_compression::CompressedNeighborList::compress_neighbors(
                     &neighbor_refs,
                 );
+            // 读取 num_layers 和 layer_len 用于压缩诊断
+            tracing::debug!(
+                node_id = nid,
+                num_layers = compressed.num_layers(),
+                layer0_len = compressed.layer_len(0),
+                "节点邻居压缩完成"
+            );
             total_saved += compressed
                 .original_size()
                 .saturating_sub(compressed.compressed_size());

@@ -131,6 +131,11 @@ impl DriftDetector {
             return drift;
         }
 
+        // 4. 检测工作负载模式漂移（查询模式变化）
+        if let Some(drift) = self.detect_workload_drift() {
+            return drift;
+        }
+
         DriftResult {
             drift_type: DriftType::NoDrift,
             severity: 0.0,
@@ -221,5 +226,42 @@ impl DriftDetector {
             }
         }
         None
+    }
+
+    /// 检测工作负载模式漂移（基于延迟方差变化判断查询模式是否改变）
+    ///
+    /// 当延迟方差显著增大时，说明查询模式变得更多样化（工作负载漂移）
+    fn detect_workload_drift(&self) -> Option<DriftResult> {
+        if self.latency_history.len() < self.window_size * 2 {
+            return None;
+        }
+
+        let mid = self.latency_history.len() - self.window_size;
+        let old_var = Self::variance(&self.latency_history[..mid]);
+        let new_var = Self::variance(&self.latency_history[mid..]);
+
+        // 新窗口方差比旧窗口大 3 倍以上 → 工作负载模式变化
+        if old_var > 1.0 && new_var / old_var > 3.0 {
+            let ratio = new_var / old_var;
+            return Some(DriftResult {
+                drift_type: DriftType::WorkloadDrift,
+                severity: ((ratio - 1.0) / 10.0).min(1.0) as f32,
+                details: format!(
+                    "查询延迟方差从 {:.0} 升至 {:.0}（{:.1}x），工作负载模式变化",
+                    old_var, new_var, ratio
+                ),
+                action: DriftAction::AdjustParams,
+            });
+        }
+        None
+    }
+
+    /// 计算数据的方差
+    fn variance(data: &[f64]) -> f64 {
+        if data.is_empty() {
+            return 0.0;
+        }
+        let mean = data.iter().sum::<f64>() / data.len() as f64;
+        data.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / data.len() as f64
     }
 }

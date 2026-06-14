@@ -78,6 +78,17 @@ impl SharedPartitionScan {
             results.truncate(k);
         }
 
+        // 输出每个查询的共享扫描诊断（读取 query_id 字段）
+        for results in &all_results {
+            if let Some(first) = results.first() {
+                tracing::debug!(
+                    query_id = first.query_id,
+                    result_count = results.len(),
+                    "共享分区扫描完成"
+                );
+            }
+        }
+
         all_results
     }
 }

@@ -55,10 +55,27 @@ impl DigraIndex {
         if self.insert_count >= self.rebuild_threshold {
             self.needs_rebuild = true;
         }
+
+        // 检查是否需要重建图索引
+        if self.should_rebuild() {
+            // 查询感知图重构：按当前数据范围重建
+            let low = self.field_values.values().cloned().fold(f64::INFINITY, f64::min);
+            let high = self.field_values.values().cloned().fold(f64::NEG_INFINITY, f64::max);
+            self.rebuild_for_range(low, high);
+            tracing::debug!(insert_count = self.insert_count, "DIGRA 索引已自动重建");
+        }
     }
 
     /// 范围过滤搜索，返回满足过滤条件的节点 ID
     pub fn range_search(&self, filter: &RangeFilter) -> Vec<u64> {
+        // 读取 field 字段，确定过滤的字段名称用于诊断
+        let filter_field = &filter.field;
+        tracing::debug!(
+            filter_field = %filter_field,
+            low = filter.low,
+            high = filter.high,
+            "执行范围过滤搜索"
+        );
         self.field_values.iter()
             .filter(|(_, &v)| v >= filter.low && v <= filter.high)
             .map(|(&id, _)| id)

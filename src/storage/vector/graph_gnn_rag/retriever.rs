@@ -83,6 +83,8 @@ pub struct GnnRagRetriever {
     pub(crate) node_embeddings: HashMap<u64, Vec<f32>>,
     pub(crate) edges: Vec<GraphEdge>,
     pub(crate) importance_scores: HashMap<u64, f32>,
+    /// 节点标签映射（读取 GraphNode.label 字段）
+    pub(crate) node_labels: HashMap<u64, String>,
 }
 
 impl Default for GnnRagRetriever {
@@ -93,6 +95,7 @@ impl Default for GnnRagRetriever {
             node_embeddings: HashMap::new(),
             edges: Vec::new(),
             importance_scores: HashMap::new(),
+            node_labels: HashMap::new(),
         }
     }
 }
@@ -110,6 +113,8 @@ impl GnnRagRetriever {
     /// 添加节点
     pub fn add_node(&mut self, node: GraphNode) {
         self.node_embeddings.insert(node.id, node.embedding);
+        // 读取并存储 label 字段
+        self.node_labels.insert(node.id, node.label);
     }
 
     /// 添加边
@@ -125,6 +130,11 @@ impl GnnRagRetriever {
             }
         }
 
+        // 读取边关系类型，统计图结构多样性（读取 GraphEdge.relation 字段）
+        let unique_relations: std::collections::HashSet<&str> = self.edges.iter()
+            .map(|e| e.relation.as_str())
+            .collect();
+
         self.importance_scores.clear();
         for (&node_id, emb) in &self.node_embeddings {
             let norm: f32 = emb.iter().map(|x| x * x).sum::<f32>().sqrt();
@@ -133,6 +143,12 @@ impl GnnRagRetriever {
                 .count() as f32;
             self.importance_scores.insert(node_id, norm * degree.ln_1p());
         }
+
+        tracing::debug!(
+            unique_relation_types = unique_relations.len(),
+            edge_count = self.edges.len(),
+            "GNN 消息传递完成，图结构关系统计"
+        );
     }
 
     /// 查询感知检索
@@ -147,6 +163,18 @@ impl GnnRagRetriever {
 
         scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         scored.truncate(top_k);
+
+        // 读取节点标签，输出检索结果上下文（读取 GraphNode.label 字段）
+        for &(id, score) in &scored {
+            let label = self.node_labels.get(&id).map(|s| s.as_str()).unwrap_or("unknown");
+            tracing::debug!(
+                node_id = id,
+                score,
+                label = %label,
+                "GNN-RAG 检索结果"
+            );
+        }
+
         scored
     }
 }

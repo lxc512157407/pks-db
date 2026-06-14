@@ -78,49 +78,89 @@ impl SVFusionEngine {
 
         let start = std::time::Instant::now();
 
-        // Stage 1: Preprocess
+        // Stage 1: Preprocess（查询归一化）
         let processed_query = self.preprocess(query);
+        let mut batch_id = 0usize;
         let task_pre = PipelineTask {
             stage: PipelineStage::Preprocess,
             query: processed_query.clone(),
             candidates: Vec::new(),
             distances: Vec::new(),
-            batch_id: 0,
+            batch_id,
         };
-        tracing::debug!(stage = ?task_pre.stage, "pipeline stage completed");
+        tracing::debug!(
+            stage = ?task_pre.stage,
+            query_dim = task_pre.query.len(),
+            batch_id = task_pre.batch_id,
+            "pipeline stage completed"
+        );
 
-        // Stage 2: Navigate (collect candidates)
+        // Stage 2: Navigate（候选收集）
         let candidates = self.collect_candidates(&processed_query, max_candidates);
+        batch_id += 1;
         let task_nav = PipelineTask {
             stage: PipelineStage::Navigate,
             query: processed_query.clone(),
             candidates: candidates.clone(),
             distances: Vec::new(),
-            batch_id: 0,
+            batch_id,
         };
-        tracing::debug!(stage = ?task_nav.stage, candidate_count = candidates.len(), "pipeline stage completed");
+        tracing::debug!(
+            stage = ?task_nav.stage,
+            candidate_count = task_nav.candidates.len(),
+            batch_id = task_nav.batch_id,
+            "pipeline stage completed"
+        );
 
-        // Stage 3: Distance computation
+        // Stage 3: Prefetch（预取候选向量至缓存，降低后续距离计算访存延迟）
+        batch_id += 1;
+        let task_pf = PipelineTask {
+            stage: PipelineStage::Prefetch,
+            query: processed_query.clone(),
+            candidates: candidates.clone(),
+            distances: Vec::new(),
+            batch_id,
+        };
+        tracing::debug!(
+            stage = ?task_pf.stage,
+            prefetch_count = task_pf.candidates.len(),
+            batch_id = task_pf.batch_id,
+            "pipeline stage completed"
+        );
+
+        // Stage 4: Distance computation（批量距离计算）
         let mut distances = self.batch_distance(&processed_query, &candidates);
+        batch_id += 1;
         let task_dist = PipelineTask {
             stage: PipelineStage::Distance,
             query: processed_query.clone(),
             candidates: candidates.clone(),
             distances: distances.clone(),
-            batch_id: 0,
+            batch_id,
         };
-        tracing::debug!(stage = ?task_dist.stage, distance_count = distances.len(), "pipeline stage completed");
+        tracing::debug!(
+            stage = ?task_dist.stage,
+            distance_count = task_dist.distances.len(),
+            batch_id = task_dist.batch_id,
+            "pipeline stage completed"
+        );
 
-        // Stage 4: Merge
+        // Stage 5: Merge（结果合并与排序）
         let results = self.merge_results(&mut distances, k);
+        batch_id += 1;
         let task_merge = PipelineTask {
             stage: PipelineStage::Merge,
             query: processed_query,
             candidates: Vec::new(),
             distances: results.clone(),
-            batch_id: 0,
+            batch_id,
         };
-        tracing::debug!(stage = ?task_merge.stage, result_count = results.len(), "pipeline stage completed");
+        tracing::debug!(
+            stage = ?task_merge.stage,
+            result_count = task_merge.distances.len(),
+            batch_id = task_merge.batch_id,
+            "pipeline stage completed"
+        );
 
         let elapsed = start.elapsed().as_micros() as f32;
         self.data.stats.total_queries += 1;

@@ -25,6 +25,24 @@ impl VectorEngineRouter {
         } else {
             self.active_engine
         };
+        // 输出 Quake 分区统计信息（调用 partition_stats 构造并读取 PartitionStats 各字段）
+        let quake_stats = self.quake.partition_stats();
+        // 读取所有 PartitionStats 字段用于分区热度汇总
+        let total_queries: u64 = quake_stats.iter().map(|s| s.query_count).sum();
+        let total_vectors: usize = quake_stats.iter().map(|s| s.vector_count).sum();
+        let max_distance = quake_stats.iter().map(|s| s.avg_distance).fold(0.0f32, f32::max);
+        let hot_pid = quake_stats.iter().max_by_key(|s| s.query_count).map(|s| s.partition_id).unwrap_or(0);
+        let latest_query = quake_stats.iter().map(|s| s.last_query_time).max().unwrap_or(0);
+        tracing::debug!(
+            partition_count = quake_stats.len(),
+            total_queries,
+            total_vectors,
+            max_distance,
+            hot_partition_id = hot_pid,
+            latest_query_time = latest_query,
+            selected_engine = ?effective_engine,
+            "quake 分区统计与引擎选择"
+        );
         let start = std::time::Instant::now();
         let results = match effective_engine {
             EngineType::Hnsw => {

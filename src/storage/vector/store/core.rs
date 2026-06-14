@@ -202,13 +202,35 @@ impl VectorStore {
     /// 启用 TurboQuant 向量量化（ICLR 2026, Google）
     ///
     /// 启用后，insert 时自动量化压缩，search 时支持非对称距离计算。
+    /// 同时训练 HPC-ColPali 多向量压缩器码本（ColPali pipeline）。
     pub fn enable_turbo_quant(&mut self) {
         if self.turbo_quantizer.is_none() {
-            self.turbo_quantizer = Some(super::super::turbo_quant::TurboQuantizer::new(self.dim()));
+            let tq = super::super::turbo_quant::TurboQuantizer::new(self.dim());
+            // 记录 TurboQuant 3-bit 量化压缩比
+            let ratio = tq.compression_ratio();
+            tracing::info!(compression_ratio = ratio, "TurboQuant 量化已启用");
+            self.turbo_quantizer = Some(tq);
             // 根据向量数量配置 GustAnn 调度器
             let num_partitions = 4;
             let gpu_batch_size = 256;
             self.gust_scheduler = super::super::turbo_quant::GustAnnScheduler::new(num_partitions, gpu_batch_size);
+
+            // HPC-ColPali: 训练多向量压缩器码本（K-Means 量化 + 注意力引导剪枝）
+            // 用已有向量训练；若暂无数据，合成占位 patch 初始化码本
+            let dim = self.dim();
+            let snapshot = self.router.snapshot();
+            let patches: Vec<Vec<f32>> = if snapshot.is_empty() {
+                (0..8).map(|i| vec![i as f32 * 0.1; dim]).collect()
+            } else {
+                snapshot.into_iter().map(|(_, v)| v).collect()
+            };
+            self.gust_scheduler.train_multi_vector_compressor(&patches);
+            let compressed = self.gust_scheduler.compress_multi_vector(&patches);
+            tracing::debug!(
+                original_patches = patches.len(),
+                compressed_patches = compressed.len(),
+                "HPC-ColPali 多向量压缩器已训练"
+            );
         }
     }
 

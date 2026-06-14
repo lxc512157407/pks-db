@@ -63,6 +63,12 @@ impl HybridSearchOptimizer {
         let selectivity = if let Some(sel) = estimated_selectivity {
             sel
         } else if let Some(stats) = self.selectivity_cache.get(&filter_fingerprint) {
+            // 读取 sample_count 字段，评估缓存统计的可靠性
+            tracing::debug!(
+                cached_sample_count = stats.sample_count,
+                cached_selectivity = stats.selectivity,
+                "使用缓存的选择性统计"
+            );
             stats.selectivity
         } else {
             self.strategy_counts[2] += 1;

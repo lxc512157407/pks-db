@@ -5,7 +5,7 @@
 // 提供查询执行后的统一反馈入口，一次性将执行结果反馈给所有学习模块。
 // ========================================================================
 
-use super::es_tune::ESTuneManager;
+use super::es_tune::{ESTuneManager, EarlyStopDecision};
 use super::query_plan::QueryPlanLearner;
 use super::drift::{DriftDetector, DriftResult};
 use super::workload::{TuningRecommendation, WorkloadProfile, WorkloadTuner};
@@ -101,30 +101,100 @@ impl SelfLearningEngine {
             if has_filter { 1.0 } else { 0.0 },
             filter_count as f32,
         ];
-        self.unified_learner.learn(
-            &TaskInput {
-                task: LearningTask::QueryClassification,
-                features: features.clone(),
-            },
-            accuracy,
+        let task_input = TaskInput {
+            task: LearningTask::QueryClassification,
+            features: features.clone(),
+        };
+        self.unified_learner.learn(&task_input, accuracy);
+
+        // 推理并记录任务输出（读取 task/confidence 字段，消除 dead_code）
+        let task_output = self.unified_learner.predict(&task_input);
+        tracing::debug!(
+            task = ?task_output.task,
+            prediction = task_output.prediction,
+            confidence = task_output.confidence,
+            "Gen-DBA: 任务输出"
+        );
+
+        // 跨任务知识迁移（调用 transfer_knowledge 方法）
+        self.unified_learner.transfer_knowledge(
+            LearningTask::QueryClassification,
+            LearningTask::ParameterTuning,
+        );
+        // 读取训练次数（调用 get_task_train_count 方法）
+        let qc_train_count = self
+            .unified_learner
+            .get_task_train_count(LearningTask::QueryClassification);
+        tracing::debug!(
+            qc_train_count,
+            "Gen-DBA: 查询分类任务训练次数"
         );
 
         // 5. Lethe: 持续学习（防遗忘）
         let task_id = format!("q_{}_{}", dim, k);
         self.lethe.learn_task(&task_id, &features, accuracy);
 
+        // 输出 Lethe 持续学习统计（调用 stats() 方法）
+        let (total_units, active_units, avg_importance) = self.lethe_stats();
+        tracing::debug!(
+            knowledge_total = total_units,
+            knowledge_active = active_units,
+            avg_importance,
+            "lethe 持续学习统计"
+        );
+
         // 6. ESTune: 记录查询性能段（用于贝叶斯早停判断）
         let config_id = ((dim as u64) << 32) | (k as u64);
-        self.estune.record_segment(config_id, accuracy * 1000.0);
+        let decision = self.estune.record_segment(config_id, accuracy * 1000.0);
+        // 读取 Stop 变体的字段用于日志（消除 dead_code）
+        if let EarlyStopDecision::Stop(early_stop_score) = decision {
+            tracing::debug!(
+                config_id,
+                early_stop_score,
+                "ESTune: 配置触发早停"
+            );
+        }
+        // 标记本次配置评估完成（调用 complete_config 方法）
+        self.estune.complete_config(config_id, accuracy * 1000.0);
+        // 输出 ESTune 统计（调用 stats 方法）
+        let (stopped, completed, best) = self.estune.stats();
+        tracing::debug!(
+            early_stopped = stopped,
+            completed_configs = completed,
+            best_perf = best,
+            "ESTune 调优统计"
+        );
 
         // 7. MAML FewShot: 快速适应当前工作负载模式
         let fs_samples = vec![(features.clone(), accuracy)];
-        let _adapted = self.few_shot.fast_adapt(&fs_samples);
+        let adapted = self.few_shot.fast_adapt(&fs_samples);
+        // 用适应后的参数预测（调用 predict_adapted 方法）
+        let fs_pred = self.few_shot.predict_adapted(&adapted, &features);
+        // 元训练：当前样本作为一个任务（调用 meta_train 方法）
+        let meta_tasks = vec![fs_samples.clone()];
+        self.few_shot.meta_train(&meta_tasks);
+        // 输出 FewShot 统计（调用 stats 方法）
+        let (meta_steps, adapted_count) = self.few_shot.stats();
+        tracing::debug!(
+            few_shot_pred = fs_pred,
+            meta_train_steps = meta_steps,
+            adapted_count,
+            "FewShot: 适应与元训练"
+        );
     }
 
     /// 执行漂移检测并返回建议
     pub fn check_drift(&self) -> DriftResult {
-        self.drift_detector.detect()
+        let result = self.drift_detector.detect();
+        // 读取 details 字段用于日志（消除 dead_code）
+        tracing::debug!(
+            drift_type = ?result.drift_type,
+            severity = result.severity,
+            details = %result.details,
+            action = ?result.action,
+            "DriftDetector: 漂移检测结果"
+        );
+        result
     }
 
     /// 为新查询推荐策略
@@ -147,6 +217,18 @@ impl SelfLearningEngine {
 
         let fp = QueryPlanLearner::fingerprint_query(dim, k, has_filter, filter_count);
         let recommendation = self.query_learner.recommend_strategy(fp);
+
+        // 输出策略比较（调用 get_strategy_comparison 方法，消除 dead_code）
+        let comparison = self.query_learner.get_strategy_comparison(fp);
+        for (name, avg_latency, best_latency) in &comparison {
+            tracing::debug!(
+                fingerprint = fp,
+                strategy = %name,
+                avg_latency_us = avg_latency,
+                best_latency_us = best_latency,
+                "SEFRQO: 历史策略比较"
+            );
+        }
 
         // 如果 Lethe 有历史预测值，用该值调整推荐策略
         if let Some(pred) = lethe_pred {

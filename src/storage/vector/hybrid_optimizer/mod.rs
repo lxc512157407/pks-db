@@ -17,6 +17,8 @@ pub use optimizer::{
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::partition::BalancedPartition;
+    use super::scan::SharedPartitionScan;
 
     #[test]
     fn test_hybrid_optimizer_strategy() {

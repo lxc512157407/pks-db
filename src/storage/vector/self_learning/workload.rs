@@ -70,6 +70,15 @@ impl WorkloadTuner {
 
     /// 根据工作负载画像推荐参数
     pub fn recommend(&self, profile: &WorkloadProfile) -> TuningRecommendation {
+        // 读取 read_ratio 字段用于日志（消除 dead_code warning）
+        tracing::debug!(
+            avg_dim = profile.avg_dim,
+            avg_k = profile.avg_k,
+            read_ratio = profile.read_ratio,
+            qps = profile.qps,
+            "λ-Tune: 工作负载画像"
+        );
+
         // 先查历史，找最相似的工作负载
         if let Some(best) = self.find_similar(profile) {
             return best;

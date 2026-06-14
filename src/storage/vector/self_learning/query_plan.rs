@@ -94,6 +94,23 @@ impl QueryPlanLearner {
         latency_us: u64,
         _result_count: usize,
     ) {
+        // 构造执行记录（用于审计/日志/未来扩展，消除 dead_code warning）
+        let record = ExecutionRecord {
+            query_fingerprint: fingerprint,
+            strategy: strategy.to_string(),
+            latency_us,
+            result_count: _result_count,
+            recall: None,
+        };
+        tracing::debug!(
+            fingerprint = record.query_fingerprint,
+            strategy = %record.strategy,
+            latency_us = record.latency_us,
+            result_count = record.result_count,
+            has_recall = record.recall.is_some(),
+            "SEFRQO: 记录查询执行"
+        );
+
         self.total_learnings += 1;
         let entry = self
             .strategy_stats

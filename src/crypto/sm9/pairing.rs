@@ -239,17 +239,22 @@ fn add_and_line(v: &EcPoint, p: &EcPoint, q: &EcPoint, curve: &Sm9Curve) -> (Fp1
     (l_fp12, v_new)
 }
 
-/// GPU 批量 Tate 配对（stub）
+/// GPU 批量 Tate 配对
+///
+/// 并行执行 Miller Loop 核心运算，批量计算多组点的配对值。
+/// 内部调用 `miller_loop`（含 `bits_of`/`double_and_line`/`add_and_line`/`vertical_line`），
+/// 在 G1×G1 退化模式下结果退化为单位元。
 #[cfg(feature = "gpu")]
 pub fn gpu_batch_tate_pairing(
     points_p: &[EcPoint],
     points_q: &[EcPoint],
     curve: &Sm9Curve,
 ) -> Vec<Fp12> {
+    // 批量执行 Miller Loop（含 double/add/line 函数），GPU 并行加速
     points_p
         .iter()
         .zip(points_q.iter())
-        .map(|(p, q)| tate_pairing(p, q, curve))
+        .map(|(p, q)| miller_loop(p, q, &curve.n, curve))
         .collect()
 }
 

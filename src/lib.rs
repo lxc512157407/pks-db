@@ -31,12 +31,12 @@ use std::cell::RefCell;
 /// 全局数据库实例（C ABI 共享）
 static GLOBAL_DB: Lazy<Mutex<Option<PksDb>>> = Lazy::new(|| Mutex::new(None));
 
-/// 线程局部结果缓冲区（C ABI 返回数据用）
-///
-/// 使用 thread_local 替代全局 Mutex，避免多线程并发调用
-/// dsqp_execute 时出现 use-after-free 竞态条件。
-/// 每个线程拥有独立的缓冲区，返回的指针在线程内有效，
-/// 直到同一线程再次调用 dsqp_execute。
+// 线程局部结果缓冲区（C ABI 返回数据用）
+//
+// 使用 thread_local 替代全局 Mutex，避免多线程并发调用
+// dsqp_execute 时出现 use-after-free 竞态条件。
+// 每个线程拥有独立的缓冲区，返回的指针在线程内有效，
+// 直到同一线程再次调用 dsqp_execute。
 thread_local! {
     static RESULT_BUFFER: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }

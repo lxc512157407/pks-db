@@ -90,6 +90,13 @@ impl EnsembleLearnedBloomFilter {
 
     /// 在线训练 oracle
     pub fn train_oracles(&mut self, negatives: &[Vec<f32>]) {
+        // 读取 feature_dim 字段用于训练诊断
+        tracing::debug!(
+            feature_dim = self.feature_dim,
+            oracle_count = self.oracles.len(),
+            negative_count = negatives.len(),
+            "开始 oracle 在线训练"
+        );
         let lr = 0.01;
         for oracle in &mut self.oracles {
             for pos in &self.positive_set {

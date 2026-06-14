@@ -123,6 +123,16 @@ impl SelfDesigningIndex {
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         let best = results[0].index_type;
+        let best_avg_error = results[0].avg_error;
+        let best_memory_bytes = results[0].memory_bytes;
+
+        // 记录最优索引的评估指标（平均误差与内存占用）
+        tracing::debug!(
+            index_type = ?best,
+            avg_error = best_avg_error,
+            memory_bytes = best_memory_bytes,
+            "Self-Designing 自动选择最优索引"
+        );
 
         self.selected = best;
         match best {

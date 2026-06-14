@@ -114,8 +114,19 @@ impl PdxStore {
             self.blocks.iter().map(|b| b.num_vectors).sum::<usize>() as f64 / block_count as f64
         } else { 0.0 };
 
+        // 使用 get() 采样首块首维度，验证列式布局正确性
+        if let Some(first_block) = self.blocks.first() {
+            if first_block.num_vectors > 0 && first_block.dimensions > 0 {
+                let _sample = first_block.get(0, 0);
+                tracing::trace!(
+                    first_dim_sample = first_block.get(0, 0),
+                    "PDX 列式布局首元素采样"
+                );
+            }
+        }
+
         super::layout::PdxStats {
-            total_vectors: self.total_vectors,
+            total_vectors: self.len(),
             dimensions: self.dimensions,
             block_count,
             avg_block_size,

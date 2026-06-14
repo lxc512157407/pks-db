@@ -76,6 +76,12 @@ impl ESTuneManager {
                 });
 
         let obs = self.observations.get_mut(&config_id).unwrap();
+        // 读取 config_id 字段用于日志（消除 dead_code warning）
+        tracing::debug!(
+            obs_config_id = obs.config_id,
+            segment_count = obs.segment_metrics.len(),
+            "ESTune: 记录性能段"
+        );
         obs.segment_metrics.push(segment_value);
 
         // 如果还没达到最少段数，继续
@@ -119,6 +125,13 @@ impl ESTuneManager {
         if final_perf > self.best_performance {
             self.best_performance = final_perf;
         }
+        // 读取 completed_count 字段用于日志（消除 dead_code warning）
+        tracing::debug!(
+            config_id,
+            final_perf,
+            completed_count = self.completed_count,
+            "ESTune: 配置评估完成"
+        );
     }
 
     /// 简单线性外推预测最终性能（静态方法，避免借用冲突）
