@@ -61,6 +61,7 @@ impl VectorStore {
             vcache_threshold: super::super::semantic_cache::VCacheThresholdManager::new(),
             gust_scheduler: super::super::turbo_quant::GustAnnScheduler::default(),
             self_learning: super::super::self_learning::SelfLearningEngine::new(),
+            rbac: None,
         }
     }
 
@@ -78,6 +79,7 @@ impl VectorStore {
             vcache_threshold: super::super::semantic_cache::VCacheThresholdManager::new(),
             gust_scheduler: super::super::turbo_quant::GustAnnScheduler::default(),
             self_learning: super::super::self_learning::SelfLearningEngine::new(),
+            rbac: None,
         }
     }
 
@@ -284,13 +286,13 @@ impl VectorStore {
 
     /// 训练布隆过滤器的学习型预言器（用已有数据特征作为正样本）
     pub fn train_bloom_oracles(&mut self) {
+        let dim = self.dim() as f32;
         if let Some(ref mut bf) = self.bloom_filter {
-            // 用部分已存储向量的统计特征作为负样本进行训练
             let negatives: Vec<Vec<f32>> = (0..10)
                 .map(|i| {
                     vec![
                         i as f32 * 10.0,
-                        self.dim() as f32,
+                        dim,
                         (i as f32 * 0.5).sin(),
                         (i as f32 * 0.3).cos(),
                     ]
@@ -313,7 +315,7 @@ impl VectorStore {
     ///
     /// 根据用户角色对应的命名空间权限，过滤掉用户无权访问的向量。
     /// 若未启用 RBAC，则退化为普通搜索。
-    pub fn search_with_rbac(&self, query: &[f32], k: usize, user_id: u64) -> Vec<SearchResult> {
+    pub fn search_with_rbac(&mut self, query: &[f32], k: usize, user_id: u64) -> Vec<SearchResult> {
         if let Some(ref rbac) = self.rbac {
             let searchable = rbac.get_searchable_vectors(user_id);
             self.router

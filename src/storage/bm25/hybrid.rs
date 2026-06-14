@@ -51,7 +51,7 @@ impl HybridSearcher {
     }
 
     /// 纯向量搜索
-    pub fn search_vector(&self, query_vector: &[f32], k: usize) -> Vec<(u64, f32)> {
+    pub fn search_vector(&mut self, query_vector: &[f32], k: usize) -> Vec<(u64, f32)> {
         self.vector
             .search(query_vector, k)
             .into_iter()

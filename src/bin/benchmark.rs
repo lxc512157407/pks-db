@@ -163,10 +163,9 @@ fn rand_f64() -> f64 {
 // Include impl blocks from split files
 // ========================================================================
 
-include!("bench_core_impl.rs");
-include!("bench_binary_impl.rs");
-include!("bench_emdb_impl.rs");
-include!("bench_report_impl.rs");
+include!("../bench/bench_core_impl.rs");
+include!("../bench/bench_binary_impl.rs");
+include!("../bench/bench_report_impl.rs");
 
 // ========================================================================
 // Main
@@ -199,9 +198,6 @@ fn main() {
     suite.bench_simd_performance();
     suite.bench_gpu_distance();
     suite.bench_binary_encode_decode();
-
-    // Compare with emdb (embedded database)
-    suite.bench_emdb_comparison();
 
     // Ensure docs dir exists
     let _ = fs::create_dir_all("docs");

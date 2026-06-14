@@ -407,7 +407,7 @@ impl BenchSuite {
     pub fn bench_metadata_filter(&mut self) {
         println!("\n[5/15] 元数据过滤搜索 (二进制 KV)...");
         let query = generate_vector(42, self.dim);
-        let mut store_ref = self.insert_store.as_ref().unwrap().clone();
+        let store_ref = self.insert_store.as_mut().unwrap();
 
         // 过滤 name 包含特定前缀
         let start = Instant::now();

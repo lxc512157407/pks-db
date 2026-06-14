@@ -52,7 +52,7 @@ impl VectorStore {
             .iter()
             .map(|b| ("id", b.as_slice()))
             .collect();
-        let fingerprint = self.hybrid_optimizer.fingerprint_filter(&fields);
+        let fingerprint = super::super::hybrid_optimizer::HybridSearchOptimizer::fingerprint_filter(&fields);
         let strategy = self.hybrid_optimizer.choose_strategy(
             fingerprint,
             estimated_selectivity,
