@@ -13,8 +13,6 @@ mod scan;
 pub use optimizer::{
     HybridOptimizerStats, HybridSearchOptimizer, HybridStrategy,
 };
-pub(crate) use partition::BalancedPartition;
-pub(crate) use scan::{SharedPartitionScan, SharedScanResult};
 
 #[cfg(test)]
 mod tests {

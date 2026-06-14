@@ -1,6 +1,6 @@
 // 简化的多引擎对比测试
 use std::time::Instant;
-use pks_db::storage::vector::{VectorStore, RouterConfig, EngineType};
+use pks_db::storage::vector::{VectorStore, RouterConfig};
 
 fn main() {
     println!("=== PKS-DB 多引擎对比测试 ===\n");
@@ -13,14 +13,14 @@ fn main() {
     let mut hnsw_store = VectorStore::new(dim);
     let hnsw_start = Instant::now();
     for i in 0..n {
-        let vec: Vec<f32> = (0..dim).map(|j| ((i * dim + j) as f32 * 0.001)).collect();
+        let vec: Vec<f32> = (0..dim).map(|j| (i * dim + j) as f32 * 0.001).collect();
         hnsw_store.insert(i as u64, vec, None);
     }
     let hnsw_insert_ms = hnsw_start.elapsed().as_millis();
     println!("  插入 {} 条: {} ms ({:.1} ops/s)", n, hnsw_insert_ms, n as f64 * 1000.0 / hnsw_insert_ms as f64);
 
     // HNSW 搜索
-    let query: Vec<f32> = (0..dim).map(|i| (i as f32 * 0.001)).collect();
+    let query: Vec<f32> = (0..dim).map(|i| i as f32 * 0.001).collect();
     let hnsw_search_start = Instant::now();
     for _ in 0..100 {
         hnsw_store.search(&query, 10);
@@ -55,7 +55,7 @@ fn main() {
     // ---- GPU 批量搜索测试 ----
     println!("[3/3] GPU 批量搜索测试...");
     let batch_queries: Vec<Vec<f32>> = (0..50)
-        .map(|i| (0..dim).map(|j| ((i * dim + j) as f32 * 0.001)).collect())
+        .map(|i| (0..dim).map(|j| (i * dim + j) as f32 * 0.001).collect())
         .collect();
 
     let gpu_start = Instant::now();

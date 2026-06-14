@@ -26,7 +26,7 @@ use std::time::Instant;
 
 use pks_db::storage::bm25::TextPostingIndex;
 use pks_db::storage::vector::{
-    load_store, save_store, DistanceMetric, EngineType, RouterConfig, SqCodec, SqConfig,
+    load_store, save_store, DistanceMetric, SqCodec, SqConfig,
     VectorStore,
 };
 use pks_db::PksDb;
@@ -760,7 +760,7 @@ impl BenchSuite {
             handles.push(std::thread::spawn(move || {
                 for i in 0..ops_per_thread {
                     let key = (t * ops_per_thread + i) as i64;
-                    let mut data_obj = serde_json::json!({
+                    let data_obj = serde_json::json!({
                         "key": key,
                         "val": t
                     });

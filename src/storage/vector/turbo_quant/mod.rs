@@ -10,4 +10,3 @@ mod scheduler;
 
 pub use quantizer::TurboQuantizer;
 pub use scheduler::GustAnnScheduler;
-pub(crate) use compressor::MultiVectorCompressor;
