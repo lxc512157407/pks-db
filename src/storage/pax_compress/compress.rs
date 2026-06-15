@@ -1,10 +1,10 @@
-﻿//! 列级 LZ4 压缩核心逻辑
+//! 列级 LZ4 压缩核心逻辑
 //!
 //! 提供列数据压缩、解压和批量压缩功能。
 
+use super::codec::{deserialize_column, serialize_column};
+use super::types::{CompressConfig, CompressedColumn};
 use crate::storage::columnar_store::ColumnBlock;
-use super::codec::{serialize_column, deserialize_column};
-use super::types::{CompressedColumn, CompressConfig};
 use std::io;
 
 /// LZ4 压缩列数据
@@ -40,7 +40,9 @@ pub fn compress_column(column: &ColumnBlock, config: &CompressConfig) -> Option<
 }
 
 /// LZ4 解压列数据
-pub fn decompress_column(compressed: &CompressedColumn) -> io::Result<Vec<crate::storage::columnar_store::ColumnValue>> {
+pub fn decompress_column(
+    compressed: &CompressedColumn,
+) -> io::Result<Vec<crate::storage::columnar_store::ColumnValue>> {
     let raw = lz4_flex::decompress(&compressed.data, compressed.original_size)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
 
@@ -52,5 +54,8 @@ pub fn compress_columns(
     columns: &[ColumnBlock],
     config: &CompressConfig,
 ) -> Vec<Option<CompressedColumn>> {
-    columns.iter().map(|col| compress_column(col, config)).collect()
+    columns
+        .iter()
+        .map(|col| compress_column(col, config))
+        .collect()
 }

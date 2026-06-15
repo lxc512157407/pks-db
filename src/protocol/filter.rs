@@ -110,7 +110,9 @@ fn parse_filter_depth(key: &str, value: &Value, depth: usize) -> FilterOp {
                             .filter_map(|item| {
                                 item.as_object().map(|obj| {
                                     obj.iter()
-                                        .map(|(k, v)| (k.clone(), parse_filter_depth(k, v, depth + 1)))
+                                        .map(|(k, v)| {
+                                            (k.clone(), parse_filter_depth(k, v, depth + 1))
+                                        })
                                         .collect()
                                 })
                             })
@@ -125,7 +127,9 @@ fn parse_filter_depth(key: &str, value: &Value, depth: usize) -> FilterOp {
                             .filter_map(|item| {
                                 item.as_object().map(|obj| {
                                     obj.iter()
-                                        .map(|(k, v)| (k.clone(), parse_filter_depth(k, v, depth + 1)))
+                                        .map(|(k, v)| {
+                                            (k.clone(), parse_filter_depth(k, v, depth + 1))
+                                        })
                                         .collect()
                                 })
                             })

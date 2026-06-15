@@ -37,11 +37,15 @@ impl HnswIndex {
                             for &nb in node.neighbors[0].iter().take(2) {
                                 if let Some(nb_vec) = self.get_vector(nb) {
                                     let nb_dist = super::super::distance::distance(
-                                        query, nb_vec, self.config.metric,
+                                        query,
+                                        nb_vec,
+                                        self.config.metric,
                                     );
                                     let curr_dist = match self.get_vector(curr_ep) {
                                         Some(v) => super::super::distance::distance(
-                                            query, v, self.config.metric,
+                                            query,
+                                            v,
+                                            self.config.metric,
                                         ),
                                         None => f32::MAX,
                                     };
@@ -72,9 +76,9 @@ impl HnswIndex {
         ef: usize,
         k: usize,
     ) -> Vec<(VectorId, f32)> {
+        use super::super::distance::{DistNode, DistNodeMin};
         use crate::storage::vector::hnsw_ops::BitSet;
         use std::collections::BinaryHeap;
-        use super::super::distance::{DistNode, DistNodeMin};
 
         let mut visited = BitSet::with_capacity(self.nodes.len().max(64));
         let entry_dist = match self.get_vector(entry) {
@@ -86,8 +90,14 @@ impl HnswIndex {
         let mut result = BinaryHeap::<DistNode>::new();
 
         visited.set(entry);
-        candidates.push(DistNodeMin { dist: entry_dist, node_id: entry });
-        result.push(DistNode { dist: entry_dist, node_id: entry });
+        candidates.push(DistNodeMin {
+            dist: entry_dist,
+            node_id: entry,
+        });
+        result.push(DistNode {
+            dist: entry_dist,
+            node_id: entry,
+        });
 
         // Patience in Proximity: 连续 patience 轮无改善即停止
         let patience = 5;
@@ -96,7 +106,9 @@ impl HnswIndex {
 
         while let Some(cand) = candidates.pop() {
             let furthest = result.peek().map_or(f32::MAX, |dn| dn.dist);
-            if result.len() >= ef && cand.dist > furthest { break; }
+            if result.len() >= ef && cand.dist > furthest {
+                break;
+            }
 
             // Patience in Proximity: 检查质量是否饱和
             if cand.dist < best_dist {
@@ -104,7 +116,9 @@ impl HnswIndex {
                 no_improve_count = 0;
             } else {
                 no_improve_count += 1;
-                if no_improve_count >= patience { break; }
+                if no_improve_count >= patience {
+                    break;
+                }
             }
 
             let neighbors = match self.nodes.get(cand.node_id as usize) {
@@ -113,19 +127,27 @@ impl HnswIndex {
             };
 
             for &nb in neighbors {
-                if visited.set(nb) { continue; }
-                let v = match self.get_vector(nb) { Some(v) => v, None => continue };
+                if visited.set(nb) {
+                    continue;
+                }
+                let v = match self.get_vector(nb) {
+                    Some(v) => v,
+                    None => continue,
+                };
                 let dist = super::super::distance::distance(query, v, self.config.metric);
                 let furthest = result.peek().map_or(f32::MAX, |dn| dn.dist);
                 if result.len() < ef || dist < furthest {
                     candidates.push(DistNodeMin { dist, node_id: nb });
                     result.push(DistNode { dist, node_id: nb });
-                    if result.len() > ef { result.pop(); }
+                    if result.len() > ef {
+                        result.pop();
+                    }
                 }
             }
         }
 
-        let mut result_vec: Vec<(VectorId, f32)> = result.iter()
+        let mut result_vec: Vec<(VectorId, f32)> = result
+            .iter()
             .filter_map(|dn| {
                 let node = self.nodes.get(dn.node_id as usize)?.as_ref()?;
                 Some((node.id, dn.dist))

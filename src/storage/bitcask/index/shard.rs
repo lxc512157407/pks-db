@@ -76,17 +76,13 @@ impl ShardInner {
 
     /// 获取溢出表读锁
     #[inline]
-    pub(crate) fn overflow(
-        &self,
-    ) -> parking_lot::MutexGuard<'_, OverflowTable> {
+    pub(crate) fn overflow(&self) -> parking_lot::MutexGuard<'_, OverflowTable> {
         self.overflow.lock()
     }
 
     /// 获取溢出表写锁
     #[inline]
-    pub(crate) fn overflow_mut(
-        &self,
-    ) -> parking_lot::MutexGuard<'_, OverflowTable> {
+    pub(crate) fn overflow_mut(&self) -> parking_lot::MutexGuard<'_, OverflowTable> {
         self.overflow.lock()
     }
 }

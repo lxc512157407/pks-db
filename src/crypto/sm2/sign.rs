@@ -6,9 +6,9 @@ use super::super::big_int::U256;
 use super::super::ec::{EcPoint, Sm2Curve};
 use super::super::rng;
 use super::super::sm3::Sm3Hash;
+use super::key::Sm2KeyPair;
 use super::key::{compute_za, DEFAULT_ID};
 use crate::error::PksResult;
-use super::key::Sm2KeyPair;
 
 /// SM2 数字签名
 #[derive(Debug, Clone)]
@@ -43,7 +43,9 @@ impl Sm2Signature {
             let mut k_bytes = [0u8; 32];
             rng::fill_random(&mut k_bytes)?;
             let k = U256::from_bytes_be(&k_bytes);
-            if k.is_zero() || !k.lt(&curve.n) { continue; }
+            if k.is_zero() || !k.lt(&curve.n) {
+                continue;
+            }
 
             // (x1, y1) = kG
             let point = curve.scalar_mul(&k, &g);
@@ -51,10 +53,14 @@ impl Sm2Signature {
 
             // r = (e + x1) mod n
             let r = e.add_mod(&x1, &curve.n);
-            if r.is_zero() { continue; }
+            if r.is_zero() {
+                continue;
+            }
 
             let r_plus_d = r.add_mod(&keypair.private_key, &curve.n);
-            if r_plus_d.is_zero() { continue; }
+            if r_plus_d.is_zero() {
+                continue;
+            }
 
             // s = ((1 + d)^(-1) * (k - r*d)) mod n
             let one_plus_d = U256::ONE.add_mod(&keypair.private_key, &curve.n);
@@ -62,7 +68,9 @@ impl Sm2Signature {
             let r_times_d = r.mul_mod(&keypair.private_key, &curve.n);
             let k_minus_rd = k.sub_mod(&r_times_d, &curve.n);
             let s = one_plus_d_inv.mul_mod(&k_minus_rd, &curve.n);
-            if s.is_zero() { continue; }
+            if s.is_zero() {
+                continue;
+            }
 
             return Ok(Self { r, s });
         }
@@ -74,12 +82,21 @@ impl Sm2Signature {
     }
 
     /// 带用户标识的验签
-    pub fn verify_with_id(public_key: &EcPoint, message: &[u8], sig: &Sm2Signature, id: &[u8]) -> bool {
+    pub fn verify_with_id(
+        public_key: &EcPoint,
+        message: &[u8],
+        sig: &Sm2Signature,
+        id: &[u8],
+    ) -> bool {
         let curve = Sm2Curve::params();
 
         // 检查 r, s ∈ [1, n-1]
-        if sig.r.is_zero() || sig.s.is_zero() { return false; }
-        if !sig.r.lt(&curve.n) || !sig.s.lt(&curve.n) { return false; }
+        if sig.r.is_zero() || sig.s.is_zero() {
+            return false;
+        }
+        if !sig.r.lt(&curve.n) || !sig.s.lt(&curve.n) {
+            return false;
+        }
 
         // ZA
         let za = compute_za(public_key, id);
@@ -93,7 +110,9 @@ impl Sm2Signature {
 
         // t = (r + s) mod n
         let t = sig.r.add_mod(&sig.s, &curve.n);
-        if t.is_zero() { return false; }
+        if t.is_zero() {
+            return false;
+        }
 
         // (x1, y1) = sG + tP
         let g = curve.generator();
@@ -101,7 +120,9 @@ impl Sm2Signature {
         let tp = curve.scalar_mul(&t, public_key);
         let point = curve.add(&sg, &tp);
 
-        if point.is_infinity() { return false; }
+        if point.is_infinity() {
+            return false;
+        }
 
         // 验证 r == (e + x1) mod n
         let expected_r = e.add_mod(&point.x.v, &curve.n);

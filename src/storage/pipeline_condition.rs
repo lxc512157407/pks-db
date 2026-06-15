@@ -72,12 +72,24 @@ impl WhenCondition {
     }
 
     fn eval_leaf(node: &ConditionNode, ctx: &HashMap<String, Value>) -> bool {
-        let step = match &node.step { Some(s) => s.as_str(), None => return false };
-        let field = match &node.field { Some(f) => f.as_str(), None => return false };
-        let operator = match &node.operator { Some(o) => o.as_str(), None => return false };
+        let step = match &node.step {
+            Some(s) => s.as_str(),
+            None => return false,
+        };
+        let field = match &node.field {
+            Some(f) => f.as_str(),
+            None => return false,
+        };
+        let operator = match &node.operator {
+            Some(o) => o.as_str(),
+            None => return false,
+        };
         let expected = node.value.as_ref();
 
-        let step_data = match ctx.get(step) { Some(d) => d, None => return false };
+        let step_data = match ctx.get(step) {
+            Some(d) => d,
+            None => return false,
+        };
 
         let actual = Self::resolve_field(field, step_data);
         match operator {
@@ -87,7 +99,10 @@ impl WhenCondition {
             "greaterThanOrEqual" => Self::cmp_num(&actual, expected, |a, e| a >= e),
             "lessThan" => Self::cmp_num(&actual, expected, |a, e| a < e),
             "lessThanOrEqual" => Self::cmp_num(&actual, expected, |a, e| a <= e),
-            "contains" => match (actual.as_ref().and_then(|v| v.as_str()), expected.and_then(|e| e.as_str())) {
+            "contains" => match (
+                actual.as_ref().and_then(|v| v.as_str()),
+                expected.and_then(|e| e.as_str()),
+            ) {
                 (Some(a), Some(e)) => a.contains(e),
                 _ => false,
             },
@@ -104,8 +119,15 @@ impl WhenCondition {
         }
     }
 
-    fn cmp_num(actual: &Option<Value>, expected: Option<&Value>, cmp: impl Fn(f64, f64) -> bool) -> bool {
-        match (actual.as_ref().and_then(|v| v.as_f64()), expected.and_then(|e| e.as_f64())) {
+    fn cmp_num(
+        actual: &Option<Value>,
+        expected: Option<&Value>,
+        cmp: impl Fn(f64, f64) -> bool,
+    ) -> bool {
+        match (
+            actual.as_ref().and_then(|v| v.as_f64()),
+            expected.and_then(|e| e.as_f64()),
+        ) {
             (Some(a), Some(e)) => cmp(a, e),
             _ => false,
         }
@@ -190,7 +212,11 @@ impl WhenCondition {
             let sub = rest.get(idx_end + 2..).unwrap_or("");
             let results = data.get("output")?.as_array()?;
             let item = results.get(idx)?;
-            Some(if sub.is_empty() { val_str(item) } else { item.get(sub).map_or("null".into(), val_str) })
+            Some(if sub.is_empty() {
+                val_str(item)
+            } else {
+                item.get(sub).map_or("null".into(), val_str)
+            })
         } else {
             None
         }

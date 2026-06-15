@@ -17,10 +17,7 @@ impl DsqpExecutor {
     ///
     /// 使用 std::thread::scope 实现真正并行，
     /// 根据错误策略决定是否在出现失败时中止。
-    pub(crate) fn execute_pipeline_parallel(
-        &self,
-        req: &DsqpRequest,
-    ) -> PksResult<DsqpResponse> {
+    pub(crate) fn execute_pipeline_parallel(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let parallel_steps: Vec<_> = req
             .pipeline_steps_parallel
             .as_ref()
@@ -85,8 +82,7 @@ impl DsqpExecutor {
                             ..Default::default()
                         };
 
-                        let max_attempts =
-                            step.retry.as_ref().map(|r| r.max_attempts).unwrap_or(1);
+                        let max_attempts = step.retry.as_ref().map(|r| r.max_attempts).unwrap_or(1);
                         // B11: 防御 max_attempts=0 导致的 panic，至少执行 1 次
                         let max_attempts = max_attempts.max(1);
                         for attempt in 0..max_attempts {
@@ -124,10 +120,7 @@ impl DsqpExecutor {
                 })
                 .collect();
 
-            handles
-                .into_iter()
-                .flat_map(|h| h.join().ok())
-                .collect()
+            handles.into_iter().flat_map(|h| h.join().ok()).collect()
         });
 
         // 检查并行结果
@@ -145,12 +138,7 @@ impl DsqpExecutor {
                 .and_then(|r| r.error.clone())
                 .unwrap_or_else(|| "parallel step failed".into());
 
-            let result = PipelineExecutor::failure(
-                step_results,
-                failed_name,
-                failed_error,
-                false,
-            );
+            let result = PipelineExecutor::failure(step_results, failed_name, failed_error, false);
 
             return Ok(DsqpResponse {
                 status: "error".into(),

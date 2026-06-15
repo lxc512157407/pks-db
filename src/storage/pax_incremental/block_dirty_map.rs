@@ -1,4 +1,4 @@
-﻿//! 块级脏位图
+//! 块级脏位图
 //!
 //! 使用 AtomicU64 位图追踪哪些 PaxBlock 被修改。
 //! 支持无锁标记前 64 个块，超过 64 块时退化为 Vec<bool>。
@@ -57,7 +57,11 @@ impl BlockDirtyMap {
     /// 标记所有块为脏（全量 checkpoint 时用）
     pub fn mark_all_dirty(&self, total_blocks: usize) {
         if total_blocks <= 64 {
-            let mask = if total_blocks >= 64 { !0u64 } else { (1u64 << total_blocks) - 1 };
+            let mask = if total_blocks >= 64 {
+                !0u64
+            } else {
+                (1u64 << total_blocks) - 1
+            };
             self.bits.fetch_or(mask, Ordering::Relaxed);
         } else {
             self.bits.fetch_or(!0u64, Ordering::Relaxed);

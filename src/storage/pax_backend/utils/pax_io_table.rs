@@ -1,8 +1,8 @@
-﻿//! PAX 持久化：表级加载
+//! PAX 持久化：表级加载
 
-use super::pax_io::{PAX_MAGIC, PAX_VERSION, PaxFileHeader};
-use crate::entity::EntityDef;
+use super::pax_io::{PaxFileHeader, PAX_MAGIC, PAX_VERSION};
 use super::pax_io_read::read_pax_block_from_slice;
+use crate::entity::EntityDef;
 use memmap2::Mmap;
 use std::fs::File;
 use std::io;
@@ -22,8 +22,7 @@ pub fn load_table_from_file(
 
     validate_header(data, &mut pos)?;
 
-    let field_names: Vec<String> =
-        entity.fields.iter().map(|f| f.name.clone()).collect();
+    let field_names: Vec<String> = entity.fields.iter().map(|f| f.name.clone()).collect();
     let _field_index: std::collections::HashMap<String, usize> = field_names
         .iter()
         .enumerate()
@@ -42,23 +41,56 @@ pub fn load_table_from_file(
 fn read_header(data: &[u8]) -> io::Result<PaxFileHeader> {
     let hdr_size = mem::size_of::<PaxFileHeader>();
     if data.len() < hdr_size {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "PAX file too small"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "PAX file too small",
+        ));
     }
     // 逐字段解析，避免对 packed struct 取引用（UB）
-    let magic: [u8; 4] = data[0..4].try_into().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "magic parse failed"))?;
-    let version = u32::from_le_bytes(data[4..8].try_into().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "version parse failed"))?);
-    let num_blocks = u32::from_le_bytes(data[8..12].try_into().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "num_blocks parse failed"))?);
-    let num_columns = u32::from_le_bytes(data[12..16].try_into().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "num_columns parse failed"))?);
-    let block_size = u32::from_le_bytes(data[16..20].try_into().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "block_size parse failed"))?);
-    let reserved: [u8; 12] = data[20..32].try_into().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "reserved parse failed"))?;
-    Ok(PaxFileHeader { magic, version, num_blocks, num_columns, block_size, reserved })
+    let magic: [u8; 4] = data[0..4]
+        .try_into()
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "magic parse failed"))?;
+    let version = u32::from_le_bytes(
+        data[4..8]
+            .try_into()
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "version parse failed"))?,
+    );
+    let num_blocks = u32::from_le_bytes(
+        data[8..12]
+            .try_into()
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "num_blocks parse failed"))?,
+    );
+    let num_columns = u32::from_le_bytes(
+        data[12..16]
+            .try_into()
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "num_columns parse failed"))?,
+    );
+    let block_size = u32::from_le_bytes(
+        data[16..20]
+            .try_into()
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "block_size parse failed"))?,
+    );
+    let reserved: [u8; 12] = data[20..32]
+        .try_into()
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "reserved parse failed"))?;
+    Ok(PaxFileHeader {
+        magic,
+        version,
+        num_blocks,
+        num_columns,
+        block_size,
+        reserved,
+    })
 }
 
 /// 校验 PAX 文件头
 fn validate_header(data: &[u8], pos: &mut usize) -> io::Result<()> {
     let hdr_size = mem::size_of::<PaxFileHeader>();
     if data.len() < hdr_size {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "PAX file too small"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "PAX file too small",
+        ));
     }
     let header = read_header(data)?;
     *pos += hdr_size;
@@ -89,8 +121,7 @@ fn load_blocks(
     let header = read_header(data)?;
 
     for _ in 0..header.num_blocks {
-        let (block, new_pos) =
-            read_pax_block_from_slice(&data[*pos..], num_columns)?;
+        let (block, new_pos) = read_pax_block_from_slice(&data[*pos..], num_columns)?;
         *pos += new_pos;
         let block_idx = table.blocks.len();
 
@@ -98,10 +129,10 @@ fn load_blocks(
             table.key_index.insert(key, (block_idx, offset));
         }
 
-        if let (Some(&min_key), Some(&max_key)) =
-            (block.keys.first(), block.keys.last())
-        {
-            table.aeris.add_block(min_key.min(max_key), min_key.max(max_key));
+        if let (Some(&min_key), Some(&max_key)) = (block.keys.first(), block.keys.last()) {
+            table
+                .aeris
+                .add_block(min_key.min(max_key), min_key.max(max_key));
         }
 
         table.total_rows += block.row_count;

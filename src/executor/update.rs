@@ -77,7 +77,8 @@ impl DsqpExecutor {
             // 合并已有数据，确保 rebuild 能读到完整字段
             if let Some(existing) = self.storage.get(&req.table, row.key)? {
                 for (k, v) in existing.iter() {
-                    row_data.entry(k.to_string())
+                    row_data
+                        .entry(k.to_string())
                         .or_insert_with(|| v.to_json_value());
                 }
             }

@@ -1,8 +1,10 @@
-﻿//! PaxTable 扫描方法
+//! PaxTable 扫描方法
 //!
 //! 全扫描、投影扫描、过滤扫描（scan_filtered 的子函数见 pax_scan_filter.rs）
 
-use crate::storage::pax_parallel::{adaptive_threshold, parallel_scan_blocks, parallel_scan_filtered_blocks};
+use crate::storage::pax_parallel::{
+    adaptive_threshold, parallel_scan_blocks, parallel_scan_filtered_blocks,
+};
 use crate::storage::pks_backend::{CompactValue, Row};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -85,7 +87,13 @@ impl super::PaxTable {
         } else {
             let mut r = Vec::new();
             for &bi in &candidates {
-                r.extend(self.scan_single_block(bi, &filter_cols, filters, &field_names_arc, num_fields));
+                r.extend(self.scan_single_block(
+                    bi,
+                    &filter_cols,
+                    filters,
+                    &field_names_arc,
+                    num_fields,
+                ));
             }
             r
         };

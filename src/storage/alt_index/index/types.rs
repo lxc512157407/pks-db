@@ -1,8 +1,8 @@
+use super::super::art::ArtNode;
+use super::super::gpl::LinearSegment;
 /// ALT-Index 配置和统计定义
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use super::super::art::ArtNode;
-use super::super::gpl::LinearSegment;
 
 /// ALT-Index 配置
 #[derive(Debug, Clone, Serialize, Deserialize)]

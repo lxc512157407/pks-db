@@ -1,4 +1,4 @@
-﻿//! DiskANN — 磁盘向量索引，支持十亿级 ANN 检索
+//! DiskANN — 磁盘向量索引，支持十亿级 ANN 检索
 //!
 //! 设计：
 //!   1. Vamana 图（DiskANN 核心）：单层有向图，适配磁盘访问模式
@@ -7,9 +7,9 @@
 //!   4. 非对称距离估算：查询不做压缩，通过 PQ 编码查表计算距离
 
 pub mod helpers;
+pub mod index;
 pub mod pq;
 pub mod vamana;
-pub mod index;
 // Re-export all public types for backward compatibility
 pub use index::{select_index_type, DiskAnnIndex, VectorIndexType};
 pub use pq::{PqCodec, PqConfig};

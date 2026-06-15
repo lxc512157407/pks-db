@@ -12,22 +12,22 @@ use crate::cache;
 use crate::entity::ENTITY_GRAPH;
 use crate::error::PksResult;
 use crate::protocol::{
-    validate_request, DsqpErrorCode,
-    DsqpOperation, DsqpRequest, DsqpResponse, DsqpSuggestion,
+    validate_request, DsqpErrorCode, DsqpOperation, DsqpRequest, DsqpResponse, DsqpSuggestion,
 };
 use crate::storage::approx_query_cache;
 
 // A50: 多租户安全沙箱注册表 — 当注册了策略后，所有请求需通过沙箱检查
 static SANDBOX: once_cell::sync::Lazy<std::sync::Mutex<crate::storage::sandbox::SandboxRegistry>> =
-    once_cell::sync::Lazy::new(|| std::sync::Mutex::new(crate::storage::sandbox::SandboxRegistry::new()));
+    once_cell::sync::Lazy::new(|| {
+        std::sync::Mutex::new(crate::storage::sandbox::SandboxRegistry::new())
+    });
 
 // A58: 国密加密守卫 — 从环境变量 PKSDB_CRYPTO_GUARD=1 初始化
-static CRYPTO_GUARD: once_cell::sync::Lazy<std::sync::Mutex<Option<crate::storage::crypto_guard::CryptoGuard>>> =
-    once_cell::sync::Lazy::new(|| {
-        std::sync::Mutex::new(
-            crate::storage::crypto_guard::CryptoGuard::from_env().unwrap_or_default(),
-        )
-    });
+static CRYPTO_GUARD: once_cell::sync::Lazy<
+    std::sync::Mutex<Option<crate::storage::crypto_guard::CryptoGuard>>,
+> = once_cell::sync::Lazy::new(|| {
+    std::sync::Mutex::new(crate::storage::crypto_guard::CryptoGuard::from_env().unwrap_or_default())
+});
 
 impl DsqpExecutor {
     /// 核心执行函数 - 请求预处理 → 路由分发 → 后置处理
@@ -124,13 +124,18 @@ impl DsqpExecutor {
         if req.operation == DsqpOperation::Select {
             let all_fields: Vec<String> = req.fields.values().flatten().cloned().collect();
             let fp = cache::fingerprint(
-                &req.operation.to_string(), &req.table, &req.filters, &req.fields,
+                &req.operation.to_string(),
+                &req.table,
+                &req.filters,
+                &req.fields,
             );
             if let Some(cached) = cache::get(&fp) {
                 return Ok(Some((*cached).clone()));
             }
             // 近似查询缓存：命中时直接解码返回，跳过执行
-            if let Some((binary, total)) = approx_query_cache::cache_get(&req.table, &req.filters, &all_fields) {
+            if let Some((binary, total)) =
+                approx_query_cache::cache_get(&req.table, &req.filters, &all_fields)
+            {
                 let rows = approx_query_cache::decode_rows_binary(&binary);
                 tracing::debug!(table = %req.table, rows = rows.len(), "近似查询缓存命中");
                 return Ok(Some(crate::protocol::DsqpResponse {
@@ -152,12 +157,17 @@ impl DsqpExecutor {
         if matches!(
             req.operation,
             DsqpOperation::Begin
-                | DsqpOperation::Commit | DsqpOperation::Rollback
-                | DsqpOperation::ColumnarCreate | DsqpOperation::ColumnarInsert
-                | DsqpOperation::ColumnarScan | DsqpOperation::ColumnarAggregate
+                | DsqpOperation::Commit
+                | DsqpOperation::Rollback
+                | DsqpOperation::ColumnarCreate
+                | DsqpOperation::ColumnarInsert
+                | DsqpOperation::ColumnarScan
+                | DsqpOperation::ColumnarAggregate
                 | DsqpOperation::ColumnarFilter
-                | DsqpOperation::Backup | DsqpOperation::Restore
-                | DsqpOperation::CreateView | DsqpOperation::DropView
+                | DsqpOperation::Backup
+                | DsqpOperation::Restore
+                | DsqpOperation::CreateView
+                | DsqpOperation::DropView
                 | DsqpOperation::QueryView
         ) {
             return true;
@@ -180,13 +190,18 @@ impl DsqpExecutor {
         // 危险操作检查
         let is_dangerous = matches!(
             req.operation,
-            DsqpOperation::Actuate | DsqpOperation::Backup | DsqpOperation::Restore
-                | DsqpOperation::DropView | DsqpOperation::VectorCompact
+            DsqpOperation::Actuate
+                | DsqpOperation::Backup
+                | DsqpOperation::Restore
+                | DsqpOperation::DropView
+                | DsqpOperation::VectorCompact
         );
         // A74: 检查 confirm 值是否为真正的确认（yes/true/confirm/1），而非仅检查存在性
-        let confirmed = req.confirm.as_ref().map(|c| {
-            matches!(c.as_str(), "yes" | "true" | "confirm" | "1")
-        }).unwrap_or(false);
+        let confirmed = req
+            .confirm
+            .as_ref()
+            .map(|c| matches!(c.as_str(), "yes" | "true" | "confirm" | "1"))
+            .unwrap_or(false);
         if is_dangerous && !confirmed {
             return Ok(Some(DsqpResponse {
                 status: "error".into(),

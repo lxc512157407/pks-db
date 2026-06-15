@@ -37,9 +37,9 @@ impl HnswIndex {
         }
 
         // 第 0 层：PQ 近似搜索（不使用原始向量）
+        use super::super::distance::{DistNode, DistNodeMin};
         use crate::storage::vector::hnsw_ops::BitSet;
         use std::collections::BinaryHeap;
-        use super::super::distance::{DistNode, DistNodeMin};
 
         let mut visited = BitSet::with_capacity(self.nodes.len().max(64));
         let entry_pq_dist = match self.pq_distance_by_node(curr_ep, query) {
@@ -51,14 +51,22 @@ impl HnswIndex {
         let mut result = BinaryHeap::<DistNode>::new();
 
         visited.set(curr_ep);
-        candidates.push(DistNodeMin { dist: entry_pq_dist, node_id: curr_ep });
-        result.push(DistNode { dist: entry_pq_dist, node_id: curr_ep });
+        candidates.push(DistNodeMin {
+            dist: entry_pq_dist,
+            node_id: curr_ep,
+        });
+        result.push(DistNode {
+            dist: entry_pq_dist,
+            node_id: curr_ep,
+        });
 
         let ef = self.config.ef_search.max(k);
 
         while let Some(cand) = candidates.pop() {
             let furthest = result.peek().map_or(f32::MAX, |dn| dn.dist);
-            if result.len() >= ef && cand.dist > furthest { break; }
+            if result.len() >= ef && cand.dist > furthest {
+                break;
+            }
 
             let neighbors = match self.nodes.get(cand.node_id as usize) {
                 Some(Some(n)) if !n.neighbors.is_empty() => n.neighbors[0].as_slice(),
@@ -66,32 +74,45 @@ impl HnswIndex {
             };
 
             for &nb in neighbors {
-                if visited.set(nb) { continue; }
+                if visited.set(nb) {
+                    continue;
+                }
                 let pq_dist = match self.pq_distance_by_node(nb, query) {
                     Some(d) => d,
                     None => continue,
                 };
                 let furthest = result.peek().map_or(f32::MAX, |dn| dn.dist);
                 if result.len() < ef || pq_dist < furthest {
-                    candidates.push(DistNodeMin { dist: pq_dist, node_id: nb });
-                    result.push(DistNode { dist: pq_dist, node_id: nb });
-                    if result.len() > ef { result.pop(); }
+                    candidates.push(DistNodeMin {
+                        dist: pq_dist,
+                        node_id: nb,
+                    });
+                    result.push(DistNode {
+                        dist: pq_dist,
+                        node_id: nb,
+                    });
+                    if result.len() > ef {
+                        result.pop();
+                    }
                 }
             }
         }
 
         // LEANN rerank: 只对 top-K*2 候选使用原始向量精确计算
         let rerank_k = (k * 2).min(result.len());
-        let rerank_candidates: Vec<(NodeId, f32)> = result.iter()
-            .take(rerank_k)
-            .map(|dn| (dn.node_id, dn.dist))
-            .collect();
+        let mut rerank_candidates: Vec<(NodeId, f32)> =
+            result.iter().map(|dn| (dn.node_id, dn.dist)).collect();
+        rerank_candidates
+            .sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        rerank_candidates.truncate(rerank_k);
 
         // 用原始向量精确 rerank
-        let mut final_results: Vec<(VectorId, f32)> = rerank_candidates.iter()
+        let mut final_results: Vec<(VectorId, f32)> = rerank_candidates
+            .iter()
             .filter_map(|(nid, _)| {
                 let node = self.nodes.get(*nid as usize)?.as_ref()?;
-                let exact_dist = super::super::distance::distance(query, &node.vector, self.config.metric);
+                let exact_dist =
+                    super::super::distance::distance(query, &node.vector, self.config.metric);
                 Some((node.id, exact_dist))
             })
             .collect();

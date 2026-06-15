@@ -25,16 +25,21 @@ fn test_field_index_eq_query() {
     let engine = make_engine();
 
     // 插入多条记录
-    let row1 = serde_json::to_vec(&json!({"status": "active", "city": "beijing", "age": 25})).unwrap();
-    let row2 = serde_json::to_vec(&json!({"status": "active", "city": "shanghai", "age": 30})).unwrap();
-    let row3 = serde_json::to_vec(&json!({"status": "inactive", "city": "beijing", "age": 35})).unwrap();
+    let row1 =
+        serde_json::to_vec(&json!({"status": "active", "city": "beijing", "age": 25})).unwrap();
+    let row2 =
+        serde_json::to_vec(&json!({"status": "active", "city": "shanghai", "age": 30})).unwrap();
+    let row3 =
+        serde_json::to_vec(&json!({"status": "inactive", "city": "beijing", "age": 35})).unwrap();
 
     engine.insert("users", b"user1", &row1).unwrap();
     engine.insert("users", b"user2", &row2).unwrap();
     engine.insert("users", b"user3", &row3).unwrap();
 
     // 查询 status=active
-    let results = engine.query_by_field("users", "status", &json!("active")).unwrap();
+    let results = engine
+        .query_by_field("users", "status", &json!("active"))
+        .unwrap();
     assert_eq!(results.len(), 2);
 
     let keys: Vec<&[u8]> = results.iter().map(|(k, _)| k.as_slice()).collect();
@@ -42,11 +47,15 @@ fn test_field_index_eq_query() {
     assert!(keys.iter().any(|k| *k == b"user2"));
 
     // 查询 city=beijing
-    let results = engine.query_by_field("users", "city", &json!("beijing")).unwrap();
+    let results = engine
+        .query_by_field("users", "city", &json!("beijing"))
+        .unwrap();
     assert_eq!(results.len(), 2);
 
     // 查询不匹配的值
-    let results = engine.query_by_field("users", "city", &json!("guangzhou")).unwrap();
+    let results = engine
+        .query_by_field("users", "city", &json!("guangzhou"))
+        .unwrap();
     assert!(results.is_empty());
 }
 
@@ -64,14 +73,20 @@ fn test_field_index_and_query() {
 
     // status=active AND city=beijing → 只有 "a"
     let results = engine
-        .query_by_fields_and("users", &[("status", json!("active")), ("city", json!("beijing"))])
+        .query_by_fields_and(
+            "users",
+            &[("status", json!("active")), ("city", json!("beijing"))],
+        )
         .unwrap();
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].0, b"a");
 
     // status=active AND city=guangzhou → 空
     let results = engine
-        .query_by_fields_and("users", &[("status", json!("active")), ("city", json!("guangzhou"))])
+        .query_by_fields_and(
+            "users",
+            &[("status", json!("active")), ("city", json!("guangzhou"))],
+        )
         .unwrap();
     assert!(results.is_empty());
 }
@@ -90,7 +105,10 @@ fn test_field_index_or_query() {
 
     // city=beijing OR city=guangzhou
     let results = engine
-        .query_by_fields_or("users", &[("city", json!("beijing")), ("city", json!("guangzhou"))])
+        .query_by_fields_or(
+            "users",
+            &[("city", json!("beijing")), ("city", json!("guangzhou"))],
+        )
         .unwrap();
     assert_eq!(results.len(), 2);
 
@@ -113,12 +131,16 @@ fn test_field_index_after_remove() {
     engine.remove("users", b"a").unwrap();
 
     // 查询 status=active 应只返回 b
-    let results = engine.query_by_field("users", "status", &json!("active")).unwrap();
+    let results = engine
+        .query_by_field("users", "status", &json!("active"))
+        .unwrap();
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].0, b"b");
 
     // 查询 city=beijing 应为空
-    let results = engine.query_by_field("users", "city", &json!("beijing")).unwrap();
+    let results = engine
+        .query_by_field("users", "city", &json!("beijing"))
+        .unwrap();
     assert!(results.is_empty());
 }
 
@@ -130,15 +152,20 @@ fn test_field_index_after_update() {
     engine.insert("users", b"a", &row1).unwrap();
 
     // 更新 status
-    let row1_updated = serde_json::to_vec(&json!({"status": "inactive", "city": "beijing"})).unwrap();
+    let row1_updated =
+        serde_json::to_vec(&json!({"status": "inactive", "city": "beijing"})).unwrap();
     engine.insert("users", b"a", &row1_updated).unwrap();
 
     // 查询 status=active 应为空
-    let results = engine.query_by_field("users", "status", &json!("active")).unwrap();
+    let results = engine
+        .query_by_field("users", "status", &json!("active"))
+        .unwrap();
     assert!(results.is_empty());
 
     // 查询 status=inactive 应返回 a
-    let results = engine.query_by_field("users", "status", &json!("inactive")).unwrap();
+    let results = engine
+        .query_by_field("users", "status", &json!("inactive"))
+        .unwrap();
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].0, b"a");
 }
@@ -178,10 +205,14 @@ fn test_field_index_compact_rebuilds() {
     engine.compact().unwrap();
 
     // compact 后索引应该正确
-    let results = engine.query_by_field("data", "status", &json!("active")).unwrap();
+    let results = engine
+        .query_by_field("data", "status", &json!("active"))
+        .unwrap();
     assert_eq!(results.len(), 2);
 
-    let results = engine.query_by_field("data", "status", &json!("inactive")).unwrap();
+    let results = engine
+        .query_by_field("data", "status", &json!("inactive"))
+        .unwrap();
     assert!(results.is_empty());
 }
 

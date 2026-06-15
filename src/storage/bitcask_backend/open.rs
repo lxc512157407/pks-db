@@ -1,11 +1,14 @@
 /// Bitcask 后端打开和初始化模块
 use crate::entity;
 use crate::error::{PksError, PksResult};
+use crate::storage::binary_codec::ZoneMap;
 use crate::storage::bitcask::engine::PksEngine;
 use crate::storage::field_index::FieldIndex;
 use crate::storage::gc_worker::GcWorker;
 use crate::storage::pks_backend::Row;
-use crate::storage::binary_codec::ZoneMap;
+#[cfg(test)]
+use crate::storage::secure_record::provider_for_test;
+use crate::storage::secure_record::{provider_from_env, SharedCryptoProvider};
 use parking_lot::RwLock as PLRwLock;
 use std::collections::HashMap;
 use std::path::Path;
@@ -16,6 +19,10 @@ use std::sync::atomic::AtomicUsize;
 
 /// GC 阈值默认值
 const DEFAULT_GC_SEALED_THRESHOLD: usize = 4;
+
+fn load_secure_provider() -> Option<SharedCryptoProvider> {
+    provider_from_env()
+}
 
 /// BitcaskBackend 存储后端
 #[allow(dead_code)]
@@ -28,14 +35,14 @@ pub struct BitcaskBackend {
     pub(crate) block_indexes: RwLock<HashMap<String, ZoneMap>>,
     /// GC 触发阈值（运行时可被 CAMAL 调整）
     pub(crate) gc_sealed_threshold: Arc<AtomicUsize>,
+    pub(crate) secure_provider: Option<SharedCryptoProvider>,
     _gc_worker: Option<GcWorker>,
 }
 
 impl BitcaskBackend {
     pub fn open_memory() -> PksResult<Self> {
-        let engine = Arc::new(
-            PksEngine::open_memory().map_err(|e| PksError::StorageError(e.to_string()))?,
-        );
+        let engine =
+            Arc::new(PksEngine::open_memory().map_err(|e| PksError::StorageError(e.to_string()))?);
         Ok(Self {
             engine,
             transactions: RwLock::new(HashMap::new()),
@@ -43,14 +50,21 @@ impl BitcaskBackend {
             record_cache: PLRwLock::new(HashMap::new()),
             block_indexes: RwLock::new(HashMap::new()),
             gc_sealed_threshold: Arc::new(AtomicUsize::new(DEFAULT_GC_SEALED_THRESHOLD)),
+            secure_provider: load_secure_provider(),
             _gc_worker: None,
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn open_memory_secure_for_test() -> PksResult<Self> {
+        let mut backend = Self::open_memory()?;
+        backend.secure_provider = Some(provider_for_test([7u8; 16])?);
+        Ok(backend)
+    }
+
     pub fn open_path(path: &Path) -> PksResult<Self> {
-        let engine = Arc::new(
-            PksEngine::open(path).map_err(|e| PksError::StorageError(e.to_string()))?,
-        );
+        let engine =
+            Arc::new(PksEngine::open(path).map_err(|e| PksError::StorageError(e.to_string()))?);
 
         // GC 阈值——运行时可被 CAMAL 调整
         let gc_threshold = Arc::new(AtomicUsize::new(DEFAULT_GC_SEALED_THRESHOLD));
@@ -59,7 +73,8 @@ impl BitcaskBackend {
         let engine_for_check = Arc::clone(&engine);
         let gc_threshold_for_check = Arc::clone(&gc_threshold);
         let check_fn = Arc::new(move || {
-            engine_for_check.sealed_region_count() >= gc_threshold_for_check.load(std::sync::atomic::Ordering::Acquire)
+            engine_for_check.sealed_region_count()
+                >= gc_threshold_for_check.load(std::sync::atomic::Ordering::Acquire)
         });
         let engine_for_compact = Arc::clone(&engine);
         let compact_fn = Arc::new(move || {
@@ -76,6 +91,7 @@ impl BitcaskBackend {
             record_cache: PLRwLock::new(HashMap::new()),
             block_indexes: RwLock::new(HashMap::new()),
             gc_sealed_threshold: gc_threshold,
+            secure_provider: load_secure_provider(),
             _gc_worker: gc_worker,
         })
     }

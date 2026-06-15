@@ -1,13 +1,12 @@
 /// 全表扫描和投影扫描实现
 use crate::error::{PksError, PksResult};
+use crate::storage::binary_codec::FORMAT_V2;
 use crate::storage::bitcask_backend::open::BitcaskBackend;
 use crate::storage::bitcask_backend::serialize::{
-    fast_scan_row, decode_self_describing_payload, fast_scan_values_v2,
-    fast_scan_values_v2_projected, fast_scan_values_v1_projected,
-    deserialize_row_projected_opt,
+    decode_self_describing_payload, deserialize_row_projected_opt, fast_scan_row,
+    fast_scan_values_v1_projected, fast_scan_values_v2, fast_scan_values_v2_projected,
 };
 use crate::storage::bitcask_backend::utils::get_field_names;
-use crate::storage::binary_codec::FORMAT_V2;
 use crate::storage::pks_backend::Row;
 use std::sync::Arc;
 
@@ -15,11 +14,12 @@ use std::sync::Arc;
 impl BitcaskBackend {
     pub(crate) fn scan_impl(&self, table: &str) -> PksResult<Vec<Row>> {
         let shared_fn = get_field_names(table);
-        let has_direct = self
-            .engine
-            .get_ns_runtime_arc(table)
-            .and_then(|ns| ns.direct_index.read().as_ref().map(|_| true))
-            .unwrap_or(false);
+        let has_direct = self.secure_provider.is_none()
+            && self
+                .engine
+                .get_ns_runtime_arc(table)
+                .and_then(|ns| ns.direct_index.read().as_ref().map(|_| true))
+                .unwrap_or(false);
         let capacity = self.engine.count(table).unwrap_or(0) as usize;
         if capacity == 0 {
             return Ok(Vec::new());
@@ -58,8 +58,10 @@ impl BitcaskBackend {
         if !used_direct {
             self.engine
                 .for_each_value_direct(table, |value_bytes| {
-                    if let Some(row) = fast_scan_row(value_bytes, &shared_fn) {
-                        rows.push(row);
+                    if let Ok(plain) = self.open_value_bytes(value_bytes) {
+                        if let Some(row) = fast_scan_row(&plain, &shared_fn) {
+                            rows.push(row);
+                        }
                     }
                 })
                 .map_err(|e| PksError::StorageError(e.to_string()))?;
@@ -70,7 +72,11 @@ impl BitcaskBackend {
         Ok(rows)
     }
 
-    pub(crate) fn scan_projected_impl(&self, table: &str, fields: &[String]) -> PksResult<Vec<Row>> {
+    pub(crate) fn scan_projected_impl(
+        &self,
+        table: &str,
+        fields: &[String],
+    ) -> PksResult<Vec<Row>> {
         if fields.is_empty() {
             return self.scan_impl(table);
         }
@@ -88,11 +94,12 @@ impl BitcaskBackend {
                 .map(|&i| shared_fn[i].clone())
                 .collect(),
         );
-        let has_direct = self
-            .engine
-            .get_ns_runtime_arc(table)
-            .and_then(|ns| ns.direct_index.read().as_ref().map(|_| true))
-            .unwrap_or(false);
+        let has_direct = self.secure_provider.is_none()
+            && self
+                .engine
+                .get_ns_runtime_arc(table)
+                .and_then(|ns| ns.direct_index.read().as_ref().map(|_| true))
+                .unwrap_or(false);
         let capacity = self.engine.count(table).unwrap_or(0) as usize;
         if capacity == 0 {
             return Ok(Vec::new());
@@ -137,8 +144,10 @@ impl BitcaskBackend {
             let sf = &shared_fn;
             self.engine
                 .for_each_value_direct(table, |value_bytes| {
-                    if let Some(row) = deserialize_row_projected_opt(value_bytes, sf, fi, pf) {
-                        rows.push(row);
+                    if let Ok(plain) = self.open_value_bytes(value_bytes) {
+                        if let Some(row) = deserialize_row_projected_opt(&plain, sf, fi, pf) {
+                            rows.push(row);
+                        }
                     }
                 })
                 .map_err(|e| PksError::StorageError(e.to_string()))?;
@@ -150,12 +159,16 @@ impl BitcaskBackend {
     }
 
     pub(crate) fn scan_raw_impl(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
-        if let Ok(result) = self.engine.scan_raw_direct(table) {
-            return Ok(result);
+        if self.secure_provider.is_none() {
+            if let Ok(result) = self.engine.scan_raw_direct(table) {
+                return Ok(result);
+            }
         }
         let mut result: Vec<(i64, Vec<u8>)> = Vec::new();
         self.engine
             .for_each_value(table, |value_bytes| {
+                let opened = self.open_value_bytes(value_bytes);
+                let value_bytes = opened.as_deref().unwrap_or(value_bytes);
                 if !value_bytes.is_empty()
                     && value_bytes[0] == crate::storage::bitcask::format::FORMAT_BINCODE
                     && value_bytes.len() > 9

@@ -1,6 +1,6 @@
+use super::super::config::TieredStats;
 /// TieredStore 统计与维护
 use super::core::TieredStore;
-use super::super::config::TieredStats;
 
 impl TieredStore {
     /// 获取统计信息
@@ -31,13 +31,17 @@ impl TieredStore {
     }
 
     /// 重置统计
-    pub fn reset_stats(&mut self) { self.stats = TieredStats::default(); }
+    pub fn reset_stats(&mut self) {
+        self.stats = TieredStats::default();
+    }
 
     /// 移除一个块（从任何层）
     pub fn remove_block(&mut self, block_idx: usize) {
         if let Some(size) = self.hot_blocks.remove(&block_idx) {
             self.hot_memory -= size;
-            if let Some(pos) = self.hot_lru.iter().position(|&x| x == block_idx) { self.hot_lru.remove(pos); }
+            if let Some(pos) = self.hot_lru.iter().position(|&x| x == block_idx) {
+                self.hot_lru.remove(pos);
+            }
         }
         if let Some(warm) = self.warm_blocks.remove(&block_idx) {
             self.warm_memory -= warm.memory_usage();

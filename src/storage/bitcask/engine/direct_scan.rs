@@ -46,12 +46,13 @@ impl super::PksEngine {
             // 如果换了 region，重新加载对应 region 的 mmap
             if region_id != current_region {
                 current_region = region_id;
-                let journal = self.regions.get_journal(region_id).ok_or_else(|| {
-                    EngineError::Corrupted {
-                        offset: region_id as u64,
-                        reason: format!("region {} not found", region_id),
-                    }
-                })?;
+                let journal =
+                    self.regions
+                        .get_journal(region_id)
+                        .ok_or_else(|| EngineError::Corrupted {
+                            offset: region_id as u64,
+                            reason: format!("region {} not found", region_id),
+                        })?;
                 let max_needed = region_max.get(&region_id).copied().unwrap_or(offset + 4096);
                 journal.ensure_mmap(max_needed).ok();
                 mmap_arc = Some(journal.load_mmap());

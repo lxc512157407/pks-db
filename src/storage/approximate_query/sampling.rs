@@ -1,4 +1,4 @@
-﻿//! 采样策略与参数定义
+//! 采样策略与参数定义
 //!
 //! 包含采样策略枚举、近似查询参数和基础采样函数。
 
@@ -17,7 +17,6 @@ pub enum SamplingStrategy {
     /// 水塘采样（流式数据）
     Reservoir,
 }
-
 
 /// 近似查询参数
 #[derive(Debug, Clone, Serialize, Deserialize)]

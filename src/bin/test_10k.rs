@@ -1,8 +1,8 @@
 // 基于现有真实数据的多引擎对比测试
-use std::time::Instant;
+use pks_db::storage::vector::{RouterConfig, VectorStore};
 use std::fs::File;
 use std::io::BufReader;
-use pks_db::storage::vector::{VectorStore, RouterConfig};
+use std::time::Instant;
 
 fn load_test_data(path: &str, limit: usize) -> Vec<(u64, Vec<f32>)> {
     let file = File::open(path).expect("无法打开数据文件");
@@ -16,9 +16,9 @@ fn load_test_data(path: &str, limit: usize) -> Vec<(u64, Vec<f32>)> {
             if let Some(id) = item.get("id").and_then(|v| v.as_u64()) {
                 // 使用 id 和 score 生成模拟向量
                 let score = item.get("score").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                let vec: Vec<f32> = (0..128).map(|i| {
-                    ((id * 128 + i as u64) as f32 * 0.001 + score as f32).sin()
-                }).collect();
+                let vec: Vec<f32> = (0..128)
+                    .map(|i| ((id * 128 + i as u64) as f32 * 0.001 + score as f32).sin())
+                    .collect();
 
                 data.push((id, vec));
             }
@@ -49,7 +49,12 @@ fn main() {
         hnsw_store.insert(id, vec.clone(), None);
     }
     let hnsw_insert_ms = hnsw_start.elapsed().as_millis();
-    println!("  插入 {} 条: {} ms ({:.1} ops/s)", n, hnsw_insert_ms, n as f64 * 1000.0 / hnsw_insert_ms as f64);
+    println!(
+        "  插入 {} 条: {} ms ({:.1} ops/s)",
+        n,
+        hnsw_insert_ms,
+        n as f64 * 1000.0 / hnsw_insert_ms as f64
+    );
 
     let query_vec = data[0].1.clone();
     let hnsw_search_start = Instant::now();
@@ -57,7 +62,11 @@ fn main() {
         hnsw_store.search(&query_vec, 10);
     }
     let hnsw_search_ms = hnsw_search_start.elapsed().as_millis();
-    println!("  搜索 K=10 ×100: {} ms ({:.1} ops/s)", hnsw_search_ms, 100000.0 / hnsw_search_ms as f64);
+    println!(
+        "  搜索 K=10 ×100: {} ms ({:.1} ops/s)",
+        hnsw_search_ms,
+        100000.0 / hnsw_search_ms as f64
+    );
 
     // ---- IVF-PQ 测试 ----
     println!("[2/3] IVF-PQ 引擎测试...");
@@ -70,14 +79,23 @@ fn main() {
         ivf_pq_store.insert(id, vec.clone(), None);
     }
     let ivf_pq_insert_ms = ivf_pq_start.elapsed().as_millis();
-    println!("  插入 {} 条: {} ms ({:.1} ops/s)", n, ivf_pq_insert_ms, n as f64 * 1000.0 / ivf_pq_insert_ms as f64);
+    println!(
+        "  插入 {} 条: {} ms ({:.1} ops/s)",
+        n,
+        ivf_pq_insert_ms,
+        n as f64 * 1000.0 / ivf_pq_insert_ms as f64
+    );
 
     let ivf_pq_search_start = Instant::now();
     for _ in 0..100 {
         ivf_pq_store.search(&query_vec, 10);
     }
     let ivf_pq_search_ms = ivf_pq_search_start.elapsed().as_millis();
-    println!("  搜索 K=10 ×100: {} ms ({:.1} ops/s)", ivf_pq_search_ms, 100000.0 / ivf_pq_search_ms as f64);
+    println!(
+        "  搜索 K=10 ×100: {} ms ({:.1} ops/s)",
+        ivf_pq_search_ms,
+        100000.0 / ivf_pq_search_ms as f64
+    );
 
     // ---- GPU 批量搜索测试 ----
     println!("[3/3] GPU 批量搜索测试...");
@@ -86,33 +104,44 @@ fn main() {
     let gpu_start = Instant::now();
     let _results = ivf_pq_store.batch_search(&batch_queries, 10);
     let gpu_batch_ms = gpu_start.elapsed().as_millis();
-    println!("  批量搜索 50×K=10: {} ms ({:.1} ops/s)", gpu_batch_ms, 5000.0 / gpu_batch_ms as f64);
+    println!(
+        "  批量搜索 50×K=10: {} ms ({:.1} ops/s)",
+        gpu_batch_ms,
+        5000.0 / gpu_batch_ms as f64
+    );
 
     // ---- 对比结果 ----
     println!("\n=== 性能对比 ===");
     println!("| 指标 | HNSW | IVF-PQ | HNSW/IVF-PQ |");
     println!("|------|------|--------|-------------|");
-    println!("| 插入 | {:.1} ops/s | {:.1} ops/s | {:.2}x |",
+    println!(
+        "| 插入 | {:.1} ops/s | {:.1} ops/s | {:.2}x |",
         n as f64 * 1000.0 / hnsw_insert_ms as f64,
         n as f64 * 1000.0 / ivf_pq_insert_ms as f64,
         ivf_pq_insert_ms as f64 / hnsw_insert_ms as f64
     );
-    println!("| 搜索 | {:.1} ops/s | {:.1} ops/s | {:.2}x |",
+    println!(
+        "| 搜索 | {:.1} ops/s | {:.1} ops/s | {:.2}x |",
         100000.0 / hnsw_search_ms as f64,
         100000.0 / ivf_pq_search_ms as f64,
         ivf_pq_search_ms as f64 / hnsw_search_ms as f64
     );
-    println!("| 批量搜索 | - | {:.1} ops/s | - |", 5000.0 / gpu_batch_ms as f64);
+    println!(
+        "| 批量搜索 | - | {:.1} ops/s | - |",
+        5000.0 / gpu_batch_ms as f64
+    );
 
     // ---- 推荐结论 ----
     println!("\n=== 推荐引擎 ===");
     if hnsw_insert_ms < ivf_pq_insert_ms && hnsw_search_ms <= ivf_pq_search_ms {
-        println!("✅ 当前数据集推荐使用 HNSW（插入快 {:.1}%、搜索快 {:.1}%）",
+        println!(
+            "✅ 当前数据集推荐使用 HNSW（插入快 {:.1}%、搜索快 {:.1}%）",
             (ivf_pq_insert_ms as f64 / hnsw_insert_ms as f64 - 1.0) * 100.0,
             (ivf_pq_search_ms as f64 / hnsw_search_ms as f64 - 1.0) * 100.0
         );
     } else if ivf_pq_insert_ms < hnsw_insert_ms {
-        println!("✅ 当前数据集推荐使用 IVF-PQ（插入快 {:.1}%）",
+        println!(
+            "✅ 当前数据集推荐使用 IVF-PQ（插入快 {:.1}%）",
             (hnsw_insert_ms as f64 / ivf_pq_insert_ms as f64 - 1.0) * 100.0
         );
     } else {

@@ -19,14 +19,13 @@ mod ans;
 mod bitpack;
 mod compressor;
 
-pub(crate) use compressor::{CompressedIdList, PrefixSumIndex};
 pub(crate) use ans::{CompressedInvertedList, CompressedNeighborList};
-
+pub(crate) use compressor::{CompressedIdList, PrefixSumIndex};
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::bitpack::{bitpack, bitunpack};
+    use super::*;
 
     #[test]
     fn test_compress_decompress_small() {
@@ -86,11 +85,7 @@ mod tests {
 
     #[test]
     fn test_compressed_neighbors() {
-        let neighbors = vec![
-            vec![10, 20, 30],
-            vec![5, 15],
-            vec![100],
-        ];
+        let neighbors = vec![vec![10, 20, 30], vec![5, 15], vec![100]];
         let compressed = CompressedNeighborList::compress_neighbors(&neighbors);
 
         assert_eq!(compressed.num_layers(), 3);

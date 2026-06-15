@@ -1,4 +1,4 @@
-﻿//! 近似聚合函数
+//! 近似聚合函数
 //!
 //! 提供近似 COUNT、SUM、AVG 聚合计算。
 
@@ -35,9 +35,13 @@ pub fn approx_count(data: &[serde_json::Value], params: &ApproxParams) -> Approx
 
     if total == 0 {
         return ApproxResult {
-            estimate: 0.0, lower_bound: 0.0, upper_bound: 0.0,
-            confidence: params.confidence, sample_size: 0,
-            total_size: 0, sampling_rate: 0.0,
+            estimate: 0.0,
+            lower_bound: 0.0,
+            upper_bound: 0.0,
+            confidence: params.confidence,
+            sample_size: 0,
+            total_size: 0,
+            sampling_rate: 0.0,
         };
     }
 
@@ -63,9 +67,13 @@ pub fn approx_sum(data: &[serde_json::Value], field: &str, params: &ApproxParams
 
     if total == 0 || sample_size == 0 {
         return ApproxResult {
-            estimate: 0.0, lower_bound: 0.0, upper_bound: 0.0,
-            confidence: params.confidence, sample_size: 0,
-            total_size: total, sampling_rate: 0.0,
+            estimate: 0.0,
+            lower_bound: 0.0,
+            upper_bound: 0.0,
+            confidence: params.confidence,
+            sample_size: 0,
+            total_size: total,
+            sampling_rate: 0.0,
         };
     }
 
@@ -83,9 +91,13 @@ pub fn approx_sum(data: &[serde_json::Value], field: &str, params: &ApproxParams
 
     if count == 0 {
         return ApproxResult {
-            estimate: 0.0, lower_bound: 0.0, upper_bound: 0.0,
-            confidence: params.confidence, sample_size: 0,
-            total_size: total, sampling_rate: 0.0,
+            estimate: 0.0,
+            lower_bound: 0.0,
+            upper_bound: 0.0,
+            confidence: params.confidence,
+            sample_size: 0,
+            total_size: total,
+            sampling_rate: 0.0,
         };
     }
 
@@ -127,9 +139,13 @@ pub fn approx_avg(data: &[serde_json::Value], field: &str, params: &ApproxParams
 
     if total == 0 || sample_size == 0 {
         return ApproxResult {
-            estimate: 0.0, lower_bound: 0.0, upper_bound: 0.0,
-            confidence: params.confidence, sample_size: 0,
-            total_size: total, sampling_rate: 0.0,
+            estimate: 0.0,
+            lower_bound: 0.0,
+            upper_bound: 0.0,
+            confidence: params.confidence,
+            sample_size: 0,
+            total_size: total,
+            sampling_rate: 0.0,
         };
     }
 
@@ -149,9 +165,13 @@ pub fn approx_avg(data: &[serde_json::Value], field: &str, params: &ApproxParams
 
     if count == 0 {
         return ApproxResult {
-            estimate: 0.0, lower_bound: 0.0, upper_bound: 0.0,
-            confidence: params.confidence, sample_size: 0,
-            total_size: total, sampling_rate: 0.0,
+            estimate: 0.0,
+            lower_bound: 0.0,
+            upper_bound: 0.0,
+            confidence: params.confidence,
+            sample_size: 0,
+            total_size: total,
+            sampling_rate: 0.0,
         };
     }
 

@@ -65,9 +65,15 @@ pub enum StreamResult {
     /// Top-K 更新
     TopKUpdate { top_k: Vec<(VectorId, f32)> },
     /// 去重结果
-    DedupResult { id: VectorId, is_duplicate: bool, nearest_id: Option<VectorId> },
+    DedupResult {
+        id: VectorId,
+        is_duplicate: bool,
+        nearest_id: Option<VectorId>,
+    },
     /// Join 结果
-    JoinResult { matches: Vec<(VectorId, VectorId, f32)> },
+    JoinResult {
+        matches: Vec<(VectorId, VectorId, f32)>,
+    },
     /// 查询结果
     QueryResult { results: Vec<(VectorId, f32)> },
     /// 无操作
@@ -156,9 +162,17 @@ impl VectorStreamEngine {
     }
 
     /// 处理插入事件
-    fn process_insert(&mut self, op: &mut StreamOperator, id: VectorId, vector: &[f32]) -> StreamResult {
+    fn process_insert(
+        &mut self,
+        op: &mut StreamOperator,
+        id: VectorId,
+        vector: &[f32],
+    ) -> StreamResult {
         match op {
-            StreamOperator::Filter { threshold, reference } => {
+            StreamOperator::Filter {
+                threshold,
+                reference,
+            } => {
                 let dist = distance(vector, reference, self.config.metric);
                 if dist <= *threshold {
                     StreamResult::Passed { id, dist }
@@ -181,7 +195,8 @@ impl VectorStreamEngine {
                 buffer.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
                 buffer.truncate(*k);
 
-                let top_k: Vec<(VectorId, f32)> = buffer.iter().map(|(id, _, d)| (*id, *d)).collect();
+                let top_k: Vec<(VectorId, f32)> =
+                    buffer.iter().map(|(id, _, d)| (*id, *d)).collect();
                 StreamResult::TopKUpdate { top_k }
             }
             StreamOperator::Dedup { threshold, seen } => {
@@ -204,9 +219,17 @@ impl VectorStreamEngine {
                     seen.insert(id, vector.to_vec());
                 }
 
-                StreamResult::DedupResult { id, is_duplicate: is_dup, nearest_id }
+                StreamResult::DedupResult {
+                    id,
+                    is_duplicate: is_dup,
+                    nearest_id,
+                }
             }
-            StreamOperator::Join { threshold, other_stream, matches } => {
+            StreamOperator::Join {
+                threshold,
+                other_stream,
+                matches,
+            } => {
                 let mut new_matches = Vec::new();
                 for &(other_id, ref other_vec) in other_stream.iter() {
                     let dist = distance(vector, other_vec, self.config.metric);
@@ -215,7 +238,9 @@ impl VectorStreamEngine {
                     }
                 }
                 matches.extend(new_matches.clone());
-                StreamResult::JoinResult { matches: new_matches }
+                StreamResult::JoinResult {
+                    matches: new_matches,
+                }
             }
         }
     }
@@ -224,7 +249,8 @@ impl VectorStreamEngine {
     fn process_query(&self, op: &StreamOperator, query: &[f32], k: usize) -> StreamResult {
         match op {
             StreamOperator::TopK { buffer, .. } => {
-                let mut scored: Vec<(VectorId, f32)> = buffer.iter()
+                let mut scored: Vec<(VectorId, f32)> = buffer
+                    .iter()
                     .map(|(id, v, _)| (*id, distance(query, v, self.config.metric)))
                     .collect();
                 scored.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
@@ -232,7 +258,8 @@ impl VectorStreamEngine {
                 StreamResult::QueryResult { results: scored }
             }
             StreamOperator::Dedup { seen, .. } => {
-                let mut scored: Vec<(VectorId, f32)> = seen.iter()
+                let mut scored: Vec<(VectorId, f32)> = seen
+                    .iter()
                     .map(|(id, v)| (*id, distance(query, v, self.config.metric)))
                     .collect();
                 scored.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));

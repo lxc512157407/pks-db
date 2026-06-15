@@ -1,10 +1,10 @@
-﻿//! 四次扩域 GF(p^4) 实现
+//! 四次扩域 GF(p^4) 实现
 //!
 //! 元素形式 a + b·v，v² = i（即 v² = -1 的平方根）
 //! SM9 配对运算需要此类型。
 
-use super::fp::Fp2;
 use super::super::big_int::U256;
+use super::fp::Fp2;
 
 /// 四次扩域元素 a + b·v
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,12 +16,18 @@ pub struct Fp4 {
 impl Fp4 {
     /// 零元
     pub fn zero(p: U256) -> Self {
-        Self { a: Fp2::zero(p), b: Fp2::zero(p) }
+        Self {
+            a: Fp2::zero(p),
+            b: Fp2::zero(p),
+        }
     }
 
     /// 单位元
     pub fn one(p: U256) -> Self {
-        Self { a: Fp2::one(p), b: Fp2::zero(p) }
+        Self {
+            a: Fp2::one(p),
+            b: Fp2::zero(p),
+        }
     }
 
     /// 是否为零
@@ -31,12 +37,18 @@ impl Fp4 {
 
     /// 加法
     pub fn add(&self, other: &Self) -> Self {
-        Self { a: self.a.add(&other.a), b: self.b.add(&other.b) }
+        Self {
+            a: self.a.add(&other.a),
+            b: self.b.add(&other.b),
+        }
     }
 
     /// 减法
     pub fn sub(&self, other: &Self) -> Self {
-        Self { a: self.a.sub(&other.a), b: self.b.sub(&other.b) }
+        Self {
+            a: self.a.sub(&other.a),
+            b: self.b.sub(&other.b),
+        }
     }
 
     /// 乘法：(a + bv)(c + dv) = (ac + bd·v²) + (ad + bc)v，v² = i
@@ -55,7 +67,10 @@ impl Fp4 {
 
     /// 取负
     pub fn neg(&self) -> Self {
-        Self { a: self.a.neg(), b: self.b.neg() }
+        Self {
+            a: self.a.neg(),
+            b: self.b.neg(),
+        }
     }
 
     /// 乘法逆元：(a + bv)^(-1) = (a - bv) / (a² - b²·v²)

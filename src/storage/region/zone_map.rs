@@ -18,24 +18,12 @@ pub enum ZoneMapCondition {
 impl ZoneMapCondition {
     /// 检查此条件是否可能匹配 [min, max] 范围内的任何记录。
     /// 如果无法确定排除匹配则返回 true。
-    pub fn might_match(
-        &self,
-        min: &serde_json::Value,
-        max: &serde_json::Value,
-    ) -> bool {
+    pub fn might_match(&self, min: &serde_json::Value, max: &serde_json::Value) -> bool {
         match self {
-            ZoneMapCondition::Gt(v) => {
-                compare_values(max, v) == std::cmp::Ordering::Greater
-            }
-            ZoneMapCondition::Gte(v) => {
-                compare_values(max, v) != std::cmp::Ordering::Less
-            }
-            ZoneMapCondition::Lt(v) => {
-                compare_values(min, v) == std::cmp::Ordering::Less
-            }
-            ZoneMapCondition::Lte(v) => {
-                compare_values(min, v) != std::cmp::Ordering::Greater
-            }
+            ZoneMapCondition::Gt(v) => compare_values(max, v) == std::cmp::Ordering::Greater,
+            ZoneMapCondition::Gte(v) => compare_values(max, v) != std::cmp::Ordering::Less,
+            ZoneMapCondition::Lt(v) => compare_values(min, v) == std::cmp::Ordering::Less,
+            ZoneMapCondition::Lte(v) => compare_values(min, v) != std::cmp::Ordering::Greater,
             ZoneMapCondition::Between(lo, hi) => {
                 compare_values(min, hi) != std::cmp::Ordering::Greater
                     && compare_values(max, lo) != std::cmp::Ordering::Less
@@ -50,10 +38,7 @@ impl ZoneMapCondition {
 
 /// 比较两个 JSON 值用于 Zone Map。
 /// 支持 I64 和 F64 比较。不可比较类型返回 Equal（无法裁剪）。
-fn compare_values(
-    a: &serde_json::Value,
-    b: &serde_json::Value,
-) -> std::cmp::Ordering {
+fn compare_values(a: &serde_json::Value, b: &serde_json::Value) -> std::cmp::Ordering {
     use serde_json::Value;
     match (a, b) {
         (Value::Number(an), Value::Number(bn)) => {

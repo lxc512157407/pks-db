@@ -1,4 +1,4 @@
-﻿//! Call 模块 - 处理远程调用和内部函数调用
+//! Call 模块 - 处理远程调用和内部函数调用
 //!
 //! 职责：
 //! 1. 解析调用目标（HTTP/内部函数/存储过程）
@@ -41,15 +41,21 @@ impl CallTarget {
 impl DsqpExecutor {
     /// 执行 Call 操作
     pub fn execute_call(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let target = req.data.get("target")
+        let target = req
+            .data
+            .get("target")
             .and_then(|v| v.as_str())
             .ok_or_else(|| PksError::ValidationError("Call 需要 target 字段".into()))?;
 
-        let method = req.data.get("method")
+        let method = req
+            .data
+            .get("method")
             .and_then(|v| v.as_str())
             .unwrap_or("default");
 
-        let params = req.data.get("params")
+        let params = req
+            .data
+            .get("params")
             .cloned()
             .unwrap_or(serde_json::Value::Null);
 
@@ -78,19 +84,42 @@ impl DsqpExecutor {
     }
 
     /// 调用 HTTP 服务
-    fn call_http(&self, url: &str, method: &str, params: &serde_json::Value) -> PksResult<serde_json::Value> {
+    fn call_http(
+        &self,
+        url: &str,
+        method: &str,
+        params: &serde_json::Value,
+    ) -> PksResult<serde_json::Value> {
         let valid = ["GET", "POST", "PUT", "DELETE", "PATCH"];
         if !valid.contains(&method.to_uppercase().as_str()) {
-            return Err(PksError::ValidationError(format!("不支持的 HTTP 方法: {}", method)));
+            return Err(PksError::ValidationError(format!(
+                "不支持的 HTTP 方法: {}",
+                method
+            )));
         }
         Ok(json!({"status": "called", "url": url, "method": method, "params": params}))
     }
 
     /// 调用内部函数
-    fn call_internal(&self, func: &str, _params: &serde_json::Value) -> PksResult<serde_json::Value> {
-        let funcs = ["ping", "version", "stats", "health", "clear_cache", "compact", "backup"];
+    fn call_internal(
+        &self,
+        func: &str,
+        _params: &serde_json::Value,
+    ) -> PksResult<serde_json::Value> {
+        let funcs = [
+            "ping",
+            "version",
+            "stats",
+            "health",
+            "clear_cache",
+            "compact",
+            "backup",
+        ];
         if !funcs.contains(&func) {
-            return Err(PksError::ValidationError(format!("未知的内部函数: {}", func)));
+            return Err(PksError::ValidationError(format!(
+                "未知的内部函数: {}",
+                func
+            )));
         }
         let result = match func {
             "ping" => json!("pong"),
@@ -103,7 +132,11 @@ impl DsqpExecutor {
     }
 
     /// 调用存储过程
-    fn call_procedure(&self, name: &str, params: &serde_json::Value) -> PksResult<serde_json::Value> {
+    fn call_procedure(
+        &self,
+        name: &str,
+        params: &serde_json::Value,
+    ) -> PksResult<serde_json::Value> {
         if name.is_empty() {
             return Err(PksError::ValidationError("存储过程名称不能为空".into()));
         }

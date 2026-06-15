@@ -1,4 +1,4 @@
-﻿//! 记录类型定义与 payload 解码
+//! 记录类型定义与 payload 解码
 //!
 //! 从 payload 切片解码出 Record 枚举，
 //! 包含底层字节读取辅助函数。
@@ -107,7 +107,11 @@ pub fn decode_record(payload: &[u8]) -> io::Result<Record<'_>> {
             } else {
                 Vec::new()
             };
-            Ok(Record::Namespace { ns_id, name, indexed_fields })
+            Ok(Record::Namespace {
+                ns_id,
+                name,
+                indexed_fields,
+            })
         }
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -144,8 +148,14 @@ fn read_u64(buf: &[u8], pos: &mut usize) -> io::Result<u64> {
         return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "u64"));
     }
     let v = u64::from_le_bytes([
-        buf[*pos], buf[*pos + 1], buf[*pos + 2], buf[*pos + 3],
-        buf[*pos + 4], buf[*pos + 5], buf[*pos + 6], buf[*pos + 7],
+        buf[*pos],
+        buf[*pos + 1],
+        buf[*pos + 2],
+        buf[*pos + 3],
+        buf[*pos + 4],
+        buf[*pos + 5],
+        buf[*pos + 6],
+        buf[*pos + 7],
     ]);
     *pos += 8;
     Ok(v)

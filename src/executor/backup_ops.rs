@@ -29,12 +29,12 @@ use super::DsqpExecutor;
 use super::VECTOR_STORES;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
+use parking_lot::Mutex as PLMutex;
 use serde_json::json;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Arc;
-use parking_lot::Mutex as PLMutex;
 
 /// 表数据段：表名、向量数、向量列表、元数据列表
 type TableSection = (String, usize, Vec<(u64, Vec<f32>)>, Vec<Option<Vec<u8>>>);
@@ -42,22 +42,22 @@ type TableSection = (String, usize, Vec<(u64, Vec<f32>)>, Vec<Option<Vec<u8>>>);
 impl DsqpExecutor {
     /// 执行备份操作（二进制格式）
     pub fn execute_backup(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let path_str = req.backup_path.as_ref().ok_or_else(|| {
-            PksError::ValidationError("Backup 需要 backup_path 字段".into())
-        })?;
+        let path_str = req
+            .backup_path
+            .as_ref()
+            .ok_or_else(|| PksError::ValidationError("Backup 需要 backup_path 字段".into()))?;
         let path = Path::new(path_str);
 
-        let stores = VECTOR_STORES.read().map_err(|e| {
-            PksError::Internal(format!("获取向量索引读锁失败: {}", e))
-        })?;
+        let stores = VECTOR_STORES
+            .read()
+            .map_err(|e| PksError::Internal(format!("获取向量索引读锁失败: {}", e)))?;
 
         // 先刷盘 KV 数据
         self.storage.flush()?;
 
         // 写入二进制备份文件
-        let file = std::fs::File::create(path).map_err(|e| {
-            PksError::Internal(format!("创建备份文件失败: {}", e))
-        })?;
+        let file = std::fs::File::create(path)
+            .map_err(|e| PksError::Internal(format!("创建备份文件失败: {}", e)))?;
         let mut w = std::io::BufWriter::new(file);
 
         // 写入头部
@@ -73,7 +73,8 @@ impl DsqpExecutor {
             Self::write_table_section(&mut w, table_name, dim, &snapshot, &store)?;
             total_vectors += snapshot.len();
         }
-        w.flush().map_err(|e| PksError::Internal(format!("刷盘失败: {}", e)))?;
+        w.flush()
+            .map_err(|e| PksError::Internal(format!("刷盘失败: {}", e)))?;
 
         // A64: 备份 entity 定义到 sidecar JSON 文件
         let entity_names = crate::entity::list_entities();
@@ -109,10 +110,13 @@ impl DsqpExecutor {
         store: &crate::storage::vector::VectorStore,
     ) -> PksResult<()> {
         let name_bytes = table_name.as_bytes();
-        w.write_all(&(name_bytes.len() as u32).to_le_bytes()).map_err(Self::io_err)?;
+        w.write_all(&(name_bytes.len() as u32).to_le_bytes())
+            .map_err(Self::io_err)?;
         w.write_all(name_bytes).map_err(Self::io_err)?;
-        w.write_all(&(dim as u32).to_le_bytes()).map_err(Self::io_err)?;
-        w.write_all(&(snapshot.len() as u32).to_le_bytes()).map_err(Self::io_err)?;
+        w.write_all(&(dim as u32).to_le_bytes())
+            .map_err(Self::io_err)?;
+        w.write_all(&(snapshot.len() as u32).to_le_bytes())
+            .map_err(Self::io_err)?;
 
         for (id, vec) in snapshot {
             w.write_all(&id.to_le_bytes()).map_err(Self::io_err)?;
@@ -122,7 +126,8 @@ impl DsqpExecutor {
             // 存储二进制元数据（而非 JSON）
             let meta_raw = store.get_metadata_raw(*id);
             if let Some(raw) = meta_raw {
-                w.write_all(&(raw.len() as u32).to_le_bytes()).map_err(Self::io_err)?;
+                w.write_all(&(raw.len() as u32).to_le_bytes())
+                    .map_err(Self::io_err)?;
                 w.write_all(raw).map_err(Self::io_err)?;
             } else {
                 w.write_all(&0u32.to_le_bytes()).map_err(Self::io_err)?;
@@ -133,14 +138,14 @@ impl DsqpExecutor {
 
     /// 执行恢复操作（二进制格式）
     pub fn execute_restore(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let path_str = req.backup_path.as_ref().ok_or_else(|| {
-            PksError::ValidationError("Restore 需要 backup_path 字段".into())
-        })?;
+        let path_str = req
+            .backup_path
+            .as_ref()
+            .ok_or_else(|| PksError::ValidationError("Restore 需要 backup_path 字段".into()))?;
         let path = Path::new(path_str);
 
-        let file = std::fs::File::open(path).map_err(|e| {
-            PksError::Internal(format!("打开备份文件失败: {}", e))
-        })?;
+        let file = std::fs::File::open(path)
+            .map_err(|e| PksError::Internal(format!("打开备份文件失败: {}", e)))?;
         let mut r = std::io::BufReader::new(file);
 
         // A64: 恢复 entity 定义（从 sidecar JSON 文件）
@@ -168,19 +173,18 @@ impl DsqpExecutor {
         let num_tables = u32::from_le_bytes(buf4) as usize;
 
         // 恢复向量索引
-        let mut stores = VECTOR_STORES.write().map_err(|e| {
-            PksError::Internal(format!("获取向量索引写锁失败: {}", e))
-        })?;
+        let mut stores = VECTOR_STORES
+            .write()
+            .map_err(|e| PksError::Internal(format!("获取向量索引写锁失败: {}", e)))?;
 
         let mut total_restored = 0usize;
         for _ in 0..num_tables {
-            let (table_name, dim, vectors, metas) =
-                Self::read_table_section(&mut r)?;
-            let store_entry = stores
-                .entry(table_name.clone())
-                .or_insert_with(|| Arc::new(PLMutex::new(
-                    crate::storage::vector::VectorStore::new_featured(dim)
-                )));
+            let (table_name, dim, vectors, metas) = Self::read_table_section(&mut r)?;
+            let store_entry = stores.entry(table_name.clone()).or_insert_with(|| {
+                Arc::new(PLMutex::new(
+                    crate::storage::vector::VectorStore::new_featured(dim),
+                ))
+            });
             let mut store = store_entry.lock();
 
             // 清除旧数据
@@ -209,9 +213,7 @@ impl DsqpExecutor {
     }
 
     /// 读取单个表的二进制数据
-    fn read_table_section<R: Read>(
-        r: &mut R,
-    ) -> PksResult<TableSection> {
+    fn read_table_section<R: Read>(r: &mut R) -> PksResult<TableSection> {
         let mut buf4 = [0u8; 4];
         r.read_exact(&mut buf4).map_err(Self::io_err)?;
         let name_len = u32::from_le_bytes(buf4) as usize;

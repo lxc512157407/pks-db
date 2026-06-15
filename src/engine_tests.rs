@@ -19,25 +19,57 @@ fn setup_memory_db() -> (PksDb, parking_lot::MutexGuard<'static, ()>) {
     let user_entity = EntityDef {
         table_name: "users".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "age".into(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "name".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "age".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
-    db.create_table(user_entity).expect("create users table failed");
+    db.create_table(user_entity)
+        .expect("create users table failed");
 
     let order_entity = EntityDef {
         table_name: "orders".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "user_id".into(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "product".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "amount".into(), field_type: FieldType::F64, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "user_id".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "product".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "amount".into(),
+                field_type: FieldType::F64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
-    db.create_table(order_entity).expect("create orders table failed");
+    db.create_table(order_entity)
+        .expect("create orders table failed");
 
     (db, guard)
 }
@@ -66,9 +98,12 @@ fn test_open_path() {
 
     let entity = EntityDef {
         table_name: "persist_test".into(),
-        fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-        ],
+        fields: vec![FieldDef {
+            name: "id".into(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         ..Default::default()
     };
     db.create_table(entity).expect("create table failed");
@@ -88,7 +123,10 @@ fn test_open_path() {
 
     // 数据目录应该存在文件（journal 文件等）
     let entries: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
-    assert!(!entries.is_empty(), "persistent directory should contain data files");
+    assert!(
+        !entries.is_empty(),
+        "persistent directory should contain data files"
+    );
     drop(guard);
 }
 
@@ -104,17 +142,34 @@ fn test_create_table() {
     let entity = EntityDef {
         table_name: "products".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "price".into(), field_type: FieldType::F64, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "name".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "price".into(),
+                field_type: FieldType::F64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
 
-    db.create_table(entity).expect("create_table should succeed");
+    db.create_table(entity)
+        .expect("create_table should succeed");
 
     let tables = db.list_tables();
-    assert!(tables.contains(&"products".to_string()), "products table should be registered");
+    assert!(
+        tables.contains(&"products".to_string()),
+        "products table should be registered"
+    );
     drop(guard);
 }
 
@@ -218,7 +273,10 @@ fn test_execute_delete() {
     };
     let res = db.execute(&delete).expect("delete should succeed");
     assert_eq!(res.operation, "delete");
-    assert!(res.total.unwrap_or(0) >= 1, "should delete at least 1 record");
+    assert!(
+        res.total.unwrap_or(0) >= 1,
+        "should delete at least 1 record"
+    );
 }
 
 // =====================================================================
@@ -234,7 +292,10 @@ async fn test_execute_async() {
         data: json!({"name": "Eve", "age": 28}),
         ..Default::default()
     };
-    let res = db.execute_async(req).await.expect("execute_async should succeed");
+    let res = db
+        .execute_async(req)
+        .await
+        .expect("execute_async should succeed");
     assert_eq!(res.operation, "insert");
     assert!(res.error.is_none());
 }
@@ -270,7 +331,11 @@ async fn test_execute_batch_async() {
     let results = db.execute_batch_async(requests).await;
     assert_eq!(results.len(), 3, "should return 3 results");
     for res in &results {
-        assert!(res.error.is_none(), "each batch item should succeed, got: {:?}", res.error);
+        assert!(
+            res.error.is_none(),
+            "each batch item should succeed, got: {:?}",
+            res.error
+        );
     }
 }
 
@@ -294,21 +359,26 @@ async fn test_execute_batch_transaction_async() {
 
     // 事务：批量更新
     let batch = DsqpBatchTransaction {
-        operations: vec![
-            DsqpRequest {
-                operation: DsqpOperation::Select,
-                table: "orders".into(),
-                ..Default::default()
-            },
-        ],
+        operations: vec![DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "orders".into(),
+            ..Default::default()
+        }],
         isolation_level: Some("serializable".into()),
         timeout_ms: Some(5000),
     };
 
     let result = db.execute_batch_transaction_async(batch).await;
-    assert!(result.is_ok(), "transaction batch should succeed: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "transaction batch should succeed: {:?}",
+        result.err()
+    );
     let responses = result.unwrap();
-    assert!(!responses.is_empty(), "transaction should return at least 1 response");
+    assert!(
+        !responses.is_empty(),
+        "transaction should return at least 1 response"
+    );
 }
 
 // =====================================================================
@@ -322,12 +392,22 @@ fn test_list_tables() {
 
     let entity_a = EntityDef {
         table_name: "alpha".into(),
-        fields: vec![FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".into(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         ..Default::default()
     };
     let entity_b = EntityDef {
         table_name: "beta".into(),
-        fields: vec![FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".into(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         ..Default::default()
     };
     db.create_table(entity_a).expect("create alpha failed");
@@ -396,13 +476,23 @@ fn test_storage() {
     let backend = db.storage();
     let entity = EntityDef {
         table_name: "via_storage".into(),
-        fields: vec![FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".into(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         ..Default::default()
     };
-    backend.create_table(&entity).expect("storage.create_table should work");
+    backend
+        .create_table(&entity)
+        .expect("storage.create_table should work");
 
     let backend2 = db.storage();
-    assert!(Arc::ptr_eq(&backend, &backend2), "multiple storage() calls should return same Arc");
+    assert!(
+        Arc::ptr_eq(&backend, &backend2),
+        "multiple storage() calls should return same Arc"
+    );
 }
 
 // =====================================================================
@@ -418,7 +508,12 @@ fn test_flush() {
 
     let entity = EntityDef {
         table_name: "flush_test".into(),
-        fields: vec![FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() }],
+        fields: vec![FieldDef {
+            name: "id".into(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         ..Default::default()
     };
     db.create_table(entity).expect("create table failed");

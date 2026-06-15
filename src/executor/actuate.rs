@@ -39,15 +39,21 @@ impl ActionType {
 impl DsqpExecutor {
     /// 执行 Actuate 操作
     pub fn execute_actuate(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let action_type = req.data.get("action_type")
+        let action_type = req
+            .data
+            .get("action_type")
             .and_then(|v| v.as_str())
             .unwrap_or("trigger");
 
-        let target = req.data.get("target")
+        let target = req
+            .data
+            .get("target")
             .and_then(|v| v.as_str())
             .ok_or_else(|| PksError::ValidationError("Actuate 需要 target 字段".into()))?;
 
-        let payload = req.data.get("payload")
+        let payload = req
+            .data
+            .get("payload")
             .cloned()
             .unwrap_or(serde_json::Value::Null);
 
@@ -77,7 +83,11 @@ impl DsqpExecutor {
     }
 
     /// 执行 Webhook 调用
-    fn execute_webhook(&self, url: &str, payload: &serde_json::Value) -> PksResult<serde_json::Value> {
+    fn execute_webhook(
+        &self,
+        url: &str,
+        payload: &serde_json::Value,
+    ) -> PksResult<serde_json::Value> {
         if !url.starts_with("http://") && !url.starts_with("https://") {
             return Err(PksError::ValidationError("无效的 Webhook URL".into()));
         }
@@ -86,7 +96,11 @@ impl DsqpExecutor {
     }
 
     /// 执行内部触发器
-    fn execute_trigger(&self, name: &str, payload: &serde_json::Value) -> PksResult<serde_json::Value> {
+    fn execute_trigger(
+        &self,
+        name: &str,
+        payload: &serde_json::Value,
+    ) -> PksResult<serde_json::Value> {
         if name.is_empty() {
             return Err(PksError::ValidationError("触发器名称不能为空".into()));
         }
@@ -95,17 +109,28 @@ impl DsqpExecutor {
     }
 
     /// 执行通知发送
-    fn execute_notify(&self, channel: &str, payload: &serde_json::Value) -> PksResult<serde_json::Value> {
+    fn execute_notify(
+        &self,
+        channel: &str,
+        payload: &serde_json::Value,
+    ) -> PksResult<serde_json::Value> {
         let valid = ["email", "sms", "push", "slack"];
         if !valid.contains(&channel) {
-            return Err(PksError::ValidationError(format!("不支持的通知渠道: {}", channel)));
+            return Err(PksError::ValidationError(format!(
+                "不支持的通知渠道: {}",
+                channel
+            )));
         }
         tracing::warn!(channel = %channel, "通知发送（模拟模式，未发送实际消息）");
         Ok(json!({"status": "simulated", "channel": channel, "message": payload.get("message")}))
     }
 
     /// 执行自定义脚本
-    fn execute_script(&self, name: &str, params: &serde_json::Value) -> PksResult<serde_json::Value> {
+    fn execute_script(
+        &self,
+        name: &str,
+        params: &serde_json::Value,
+    ) -> PksResult<serde_json::Value> {
         if name.is_empty() {
             return Err(PksError::ValidationError("脚本名称不能为空".into()));
         }

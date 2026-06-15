@@ -14,18 +14,18 @@
 //! - transaction：事务类型定义
 //! - utils：工具函数
 
-pub mod types;
 pub mod compact_value_impl;
 pub mod serialize;
 pub mod transaction;
+pub mod types;
 pub mod utils;
 
 // Re-export types
-pub use types::{CompactValue, Row, SmallStr};
 pub use transaction::{Transaction, TransactionStatus};
+pub use types::{CompactValue, Row, SmallStr};
 
 // Re-export utilities for external use
-pub use utils::{filter_rows, project_fields, apply_update_operation_to_value, eval_filter_op};
+pub use utils::{apply_update_operation_to_value, eval_filter_op, filter_rows, project_fields};
 
 /// StorageBackend trait — 统一存储后端接口
 ///
@@ -35,10 +35,19 @@ pub trait StorageBackend: Send + Sync {
     fn create_table(&self, entity: &crate::entity::EntityDef) -> crate::error::PksResult<()>;
 
     /// 全二进制写入（核心接口）
-    fn insert_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> crate::error::PksResult<()>;
+    fn insert_binary(
+        &self,
+        table: &str,
+        key: i64,
+        values: &[CompactValue],
+    ) -> crate::error::PksResult<()>;
 
     /// 批量全二进制写入（核心接口）
-    fn insert_many_binary(&self, table: &str, rows: &[(i64, &[CompactValue])]) -> crate::error::PksResult<()> {
+    fn insert_many_binary(
+        &self,
+        table: &str,
+        rows: &[(i64, &[CompactValue])],
+    ) -> crate::error::PksResult<()> {
         for (key, values) in rows {
             self.insert_binary(table, *key, values)?;
         }
@@ -46,7 +55,12 @@ pub trait StorageBackend: Send + Sync {
     }
 
     /// JSON 兼容写入
-    fn insert(&self, table: &str, key: i64, values: std::collections::HashMap<String, serde_json::Value>) -> crate::error::PksResult<()> {
+    fn insert(
+        &self,
+        table: &str,
+        key: i64,
+        values: std::collections::HashMap<String, serde_json::Value>,
+    ) -> crate::error::PksResult<()> {
         let field_names = crate::entity::get_entity(table)
             .map(|e| e.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>())
             .unwrap_or_else(|| values.keys().cloned().collect());
@@ -55,7 +69,11 @@ pub trait StorageBackend: Send + Sync {
     }
 
     /// 批量 JSON 写入
-    fn insert_many(&self, table: &str, rows: &[(i64, std::collections::HashMap<String, serde_json::Value>)]) -> crate::error::PksResult<()> {
+    fn insert_many(
+        &self,
+        table: &str,
+        rows: &[(i64, std::collections::HashMap<String, serde_json::Value>)],
+    ) -> crate::error::PksResult<()> {
         if rows.is_empty() {
             return Ok(());
         }
@@ -80,19 +98,38 @@ pub trait StorageBackend: Send + Sync {
     }
 
     /// 全二进制读取（核心接口）
-    fn get_raw(&self, table: &str, key: i64) -> crate::error::PksResult<Option<std::sync::Arc<Vec<u8>>>>;
+    fn get_raw(
+        &self,
+        table: &str,
+        key: i64,
+    ) -> crate::error::PksResult<Option<std::sync::Arc<Vec<u8>>>>;
 
     /// JSON 兼容读取
     fn get(&self, table: &str, key: i64) -> crate::error::PksResult<Option<std::sync::Arc<Row>>>;
 
     /// 全二进制更新（核心接口）
-    fn update_binary(&self, table: &str, key: i64, updates: &[CompactValue]) -> crate::error::PksResult<()>;
+    fn update_binary(
+        &self,
+        table: &str,
+        key: i64,
+        updates: &[CompactValue],
+    ) -> crate::error::PksResult<()>;
 
     /// JSON 兼容更新
-    fn update(&self, table: &str, key: i64, values: std::collections::HashMap<String, serde_json::Value>) -> crate::error::PksResult<()>;
+    fn update(
+        &self,
+        table: &str,
+        key: i64,
+        values: std::collections::HashMap<String, serde_json::Value>,
+    ) -> crate::error::PksResult<()>;
 
     /// 原子更新
-    fn update_atomic(&self, table: &str, key: i64, atomic_data: &std::collections::HashMap<String, serde_json::Value>) -> crate::error::PksResult<()>;
+    fn update_atomic(
+        &self,
+        table: &str,
+        key: i64,
+        atomic_data: &std::collections::HashMap<String, serde_json::Value>,
+    ) -> crate::error::PksResult<()>;
 
     /// 全二进制删除（核心接口）
     fn delete_binary(&self, table: &str, key: i64) -> crate::error::PksResult<()>;
@@ -112,7 +149,11 @@ pub trait StorageBackend: Send + Sync {
     fn scan_projected(&self, table: &str, fields: &[String]) -> crate::error::PksResult<Vec<Row>>;
 
     /// 带过滤下推的扫描
-    fn scan_filtered(&self, table: &str, filters: &std::collections::HashMap<String, serde_json::Value>) -> crate::error::PksResult<Vec<Row>>;
+    fn scan_filtered(
+        &self,
+        table: &str,
+        filters: &std::collections::HashMap<String, serde_json::Value>,
+    ) -> crate::error::PksResult<Vec<Row>>;
 
     /// 有序范围扫描
     fn scan_range(&self, table: &str, start: i64, end: i64) -> crate::error::PksResult<Vec<Row>>;

@@ -25,9 +25,7 @@ impl DsqpExecutor {
     pub fn execute_diskann_search(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let query = req.vector.as_deref().unwrap_or(&[]);
         let top_k = req.top_k.unwrap_or(10);
-        let dim = req.data.get("dim")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(128) as usize;
+        let dim = req.data.get("dim").and_then(|v| v.as_u64()).unwrap_or(128) as usize;
 
         if query.is_empty() {
             return Err(crate::error::PksError::ValidationError(
@@ -52,12 +50,10 @@ impl DsqpExecutor {
 
         let results = index.search(query, top_k);
 
-        let resp_data: Vec<HashMap<String, serde_json::Value>> = results.iter()
+        let resp_data: Vec<HashMap<String, serde_json::Value>> = results
+            .iter()
             .map(|(id, dist)| {
-                HashMap::from([
-                    ("id".into(), json!(id)),
-                    ("distance".into(), json!(dist)),
-                ])
+                HashMap::from([("id".into(), json!(id)), ("distance".into(), json!(dist))])
             })
             .collect();
 
@@ -80,23 +76,20 @@ impl DsqpExecutor {
     /// 从 VectorStore 导入向量数据构建 DiskANN 索引
     ///
     /// 在 DiskAnnSearch 索引为空时自动触发，确保搜索能返回真实结果。
-    fn build_diskann_from_vector_store(
-        index: &mut DiskAnnIndex,
-        table: &str,
-    ) {
+    fn build_diskann_from_vector_store(index: &mut DiskAnnIndex, table: &str) {
         let _index_read_guard = INDEX_REBUILD_LOCK.read();
         let stores = match super::VECTOR_STORES.read() {
             Ok(s) => s,
             Err(_) => return,
         };
         // 尝试两种 key 格式：纯表名（默认 $vector）和 table::field（多向量字段）
-        let store = stores.get(table)
-            .or_else(|| {
-                // 查找以 "table::" 为前缀的第一个 store
-                stores.iter()
-                    .find(|(k, _)| k.starts_with(&format!("{}::", table)))
-                    .map(|(_, v)| v)
-            });
+        let store = stores.get(table).or_else(|| {
+            // 查找以 "table::" 为前缀的第一个 store
+            stores
+                .iter()
+                .find(|(k, _)| k.starts_with(&format!("{}::", table)))
+                .map(|(_, v)| v)
+        });
         let store = match store {
             Some(s) => s.lock(),
             None => return,

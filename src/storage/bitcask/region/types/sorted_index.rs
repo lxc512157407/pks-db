@@ -12,8 +12,7 @@ use crate::storage::learned_index_pla::{
 /// - 工作负载感知：WALDEN 记录访问频率，热点 key 查找更快
 /// - HIRE 混合索引：PLA 预测 + 二分保底（误差过大自动降级）
 /// - Self-Designing：自动选择最优索引类型（PLA/LIPP/线性/二分）
-#[derive(Debug)]
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct SortedFieldIndex {
     pub entries: Vec<(f64, u64)>,
     pla_index: Option<PiecewiseLinearIndex>,
@@ -31,23 +30,38 @@ impl Clone for SortedFieldIndex {
             pla_index: self.pla_index.clone(),
             lipp_index: self.lipp_index.clone(),
             walden_index: self.walden_index.clone(),
-            hire_index: self.hire_index.as_ref().map(|h| RwLock::new(h.read().unwrap().clone())),
-            self_designing_index: self.self_designing_index.as_ref().map(|s| RwLock::new(s.read().unwrap().clone())),
+            hire_index: self
+                .hire_index
+                .as_ref()
+                .map(|h| RwLock::new(h.read().unwrap().clone())),
+            self_designing_index: self
+                .self_designing_index
+                .as_ref()
+                .map(|s| RwLock::new(s.read().unwrap().clone())),
             learned_trained: self.learned_trained,
         }
     }
 }
 
-
 impl SortedFieldIndex {
     /// 用给定的 entries 创建索引
     pub fn from_entries(entries: Vec<(f64, u64)>) -> Self {
-        Self { entries, pla_index: None, lipp_index: None, walden_index: None, hire_index: None, self_designing_index: None, learned_trained: false }
+        Self {
+            entries,
+            pla_index: None,
+            lipp_index: None,
+            walden_index: None,
+            hire_index: None,
+            self_designing_index: None,
+            learned_trained: false,
+        }
     }
 
     /// 触发学习索引训练
     pub fn train_learned_index(&mut self) {
-        if self.entries.len() < 1000 { return; }
+        if self.entries.len() < 1000 {
+            return;
+        }
         let keys: Vec<f64> = self.entries.iter().map(|(v, _)| *v).collect();
         let positions: Vec<u64> = self.entries.iter().map(|(_, p)| *p).collect();
         let mut sdi = SelfDesigningIndex::new();
@@ -70,7 +84,9 @@ impl SortedFieldIndex {
 
     /// 范围查找 [low, high)
     pub fn find_range(&self, low: f64, high: f64) -> Vec<u64> {
-        if self.entries.is_empty() { return vec![]; }
+        if self.entries.is_empty() {
+            return vec![];
+        }
         if let Some(ref hire) = self.hire_index {
             let keys_vec: Vec<f64> = self.entries.iter().map(|(v, _)| *v).collect();
             let (pred_start, used_learned) = hire.write().unwrap().lookup(low, &keys_vec);
@@ -81,7 +97,11 @@ impl SortedFieldIndex {
                 let search_start = pred_start.saturating_sub(search_range / 2);
                 let search_end = std::cmp::min(search_start + search_range, self.entries.len());
                 if search_start < search_end && search_end - search_start < self.entries.len() / 2 {
-                    return self.entries[search_start..search_end].iter().filter(|(v, _)| *v >= low && *v < high).map(|(_, ptr)| *ptr).collect();
+                    return self.entries[search_start..search_end]
+                        .iter()
+                        .filter(|(v, _)| *v >= low && *v < high)
+                        .map(|(_, ptr)| *ptr)
+                        .collect();
                 }
             }
         }
@@ -90,15 +110,25 @@ impl SortedFieldIndex {
             let (pred_end, _err_end) = pla.predict(high);
             if err_start > 0 && pred_start > 0 {
                 let search_start = pred_start.saturating_sub(err_start as u64) as usize;
-                let search_end = std::cmp::min((pred_end + err_start as u64 * 2) as usize, self.entries.len());
+                let search_end = std::cmp::min(
+                    (pred_end + err_start as u64 * 2) as usize,
+                    self.entries.len(),
+                );
                 if search_start < search_end && search_end - search_start < self.entries.len() / 2 {
-                    return self.entries[search_start..search_end].iter().filter(|(v, _)| *v >= low && *v < high).map(|(_, ptr)| *ptr).collect();
+                    return self.entries[search_start..search_end]
+                        .iter()
+                        .filter(|(v, _)| *v >= low && *v < high)
+                        .map(|(_, ptr)| *ptr)
+                        .collect();
                 }
             }
         }
         let start = self.entries.partition_point(|(v, _)| *v < low);
         let end = self.entries.partition_point(|(v, _)| *v < high);
-        self.entries[start..end].iter().map(|(_, ptr)| *ptr).collect()
+        self.entries[start..end]
+            .iter()
+            .map(|(_, ptr)| *ptr)
+            .collect()
     }
 
     /// 精确值查找
@@ -108,7 +138,9 @@ impl SortedFieldIndex {
             if !needs_search && pos > 0 {
                 let idx = pos as usize;
                 if idx < self.entries.len() && (self.entries[idx].0 - value).abs() < 1e-10 {
-                    if walden.total_lookups() % 1000 == 0 { walden.reorder_by_workload(); }
+                    if walden.total_lookups() % 1000 == 0 {
+                        walden.reorder_by_workload();
+                    }
                     return vec![self.entries[idx].1];
                 }
             }
@@ -132,7 +164,9 @@ impl SortedFieldIndex {
                 let search_start = pos.saturating_sub(16);
                 let search_end = std::cmp::min(pos + 16, self.entries.len());
                 for entry in &self.entries[search_start..search_end] {
-                    if (entry.0 - value).abs() < 1e-10 { return vec![entry.1]; }
+                    if (entry.0 - value).abs() < 1e-10 {
+                        return vec![entry.1];
+                    }
                 }
             }
         }

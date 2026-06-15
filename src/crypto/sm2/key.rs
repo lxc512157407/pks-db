@@ -1,4 +1,4 @@
-﻿//! SM2 密钥对及用户标识杂凑值计算
+//! SM2 密钥对及用户标识杂凑值计算
 //!
 //! 包含密钥对生成、导入导出、ZA 杂凑值计算等功能。
 
@@ -28,7 +28,10 @@ impl Sm2KeyPair {
             let d = U256::from_bytes_be(&key_bytes);
             if !d.is_zero() && d.lt(&curve.n) {
                 let pk = curve.scalar_mul(&d, &g);
-                return Ok(Self { private_key: d, public_key: pk });
+                return Ok(Self {
+                    private_key: d,
+                    public_key: pk,
+                });
             }
         }
     }
@@ -38,7 +41,10 @@ impl Sm2KeyPair {
         let curve = Sm2Curve::params();
         let d = U256::from_bytes_be(bytes);
         let pk = curve.scalar_mul(&d, &curve.generator());
-        Self { private_key: d, public_key: pk }
+        Self {
+            private_key: d,
+            public_key: pk,
+        }
     }
 
     /// 导出私钥（32 字节）

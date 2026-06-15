@@ -41,50 +41,49 @@ impl super::PksEngine {
                 }
             }
             let offset = sorted_offsets[i];
-            let _: std::io::Result<()> =
-                self.regions.read_zero_copy(offset, read_size, |slice| {
-                    if slice.len() < header_size {
-                        return;
-                    }
-                    let tag = slice[0];
-                    let record_type = tag & !format::TAG_ENCRYPTED_BIT;
-                    let ns_id = u16::from_le_bytes([slice[1], slice[2]]);
-                    if ns_id != expected_ns {
-                        return;
-                    }
-                    let key_len = u16::from_le_bytes([slice[3], slice[4]]) as usize;
+            let _: std::io::Result<()> = self.regions.read_zero_copy(offset, read_size, |slice| {
+                if slice.len() < header_size {
+                    return;
+                }
+                let tag = slice[0];
+                let record_type = tag & !format::TAG_ENCRYPTED_BIT;
+                let ns_id = u16::from_le_bytes([slice[1], slice[2]]);
+                if ns_id != expected_ns {
+                    return;
+                }
+                let key_len = u16::from_le_bytes([slice[3], slice[4]]) as usize;
 
-                    if record_type == format::TAG_VLOG_INSERT {
-                        let vlog_ref_start = header_size + key_len;
-                        let Some(vref) = VLogRef::decode(&slice[vlog_ref_start..]) else {
-                            return;
-                        };
-                        if let Ok(v) = self.vlog.read(&vref) {
-                            f(&v);
-                        }
+                if record_type == format::TAG_VLOG_INSERT {
+                    let vlog_ref_start = header_size + key_len;
+                    let Some(vref) = VLogRef::decode(&slice[vlog_ref_start..]) else {
                         return;
+                    };
+                    if let Ok(v) = self.vlog.read(&vref) {
+                        f(&v);
                     }
+                    return;
+                }
 
-                    if record_type != format::TAG_INSERT {
-                        return;
-                    }
+                if record_type != format::TAG_INSERT {
+                    return;
+                }
 
-                    let value_len_offset = header_size + key_len;
-                    let value_start = value_len_offset + 4;
-                    if slice.len() < value_start {
-                        return;
-                    }
-                    let value_len = u32::from_le_bytes([
-                        slice[value_len_offset],
-                        slice[value_len_offset + 1],
-                        slice[value_len_offset + 2],
-                        slice[value_len_offset + 3],
-                    ]) as usize;
-                    let value_end = value_start + value_len;
-                    if slice.len() >= value_end {
-                        f(&slice[value_start..value_end]);
-                    }
-                });
+                let value_len_offset = header_size + key_len;
+                let value_start = value_len_offset + 4;
+                if slice.len() < value_start {
+                    return;
+                }
+                let value_len = u32::from_le_bytes([
+                    slice[value_len_offset],
+                    slice[value_len_offset + 1],
+                    slice[value_len_offset + 2],
+                    slice[value_len_offset + 3],
+                ]) as usize;
+                let value_end = value_start + value_len;
+                if slice.len() >= value_end {
+                    f(&slice[value_start..value_end]);
+                }
+            });
         }
         Ok(())
     }
@@ -131,24 +130,25 @@ impl super::PksEngine {
     ) -> EngineResult<Vec<(Vec<u8>, Vec<u8>)>> {
         let ns = self.get_ns_runtime(ns_name)?;
         // A62: ZoneMap 区域裁剪 — 当查询值为数值时，用 zone_map_candidates 过滤候选 region
-        let zone_candidates: Option<std::collections::HashSet<u16>> = if let Some(num) = value.as_f64() {
-            let candidates = self.zone_map_candidates(field, num);
-            tracing::debug!(
-                ns = %ns_name,
-                field = %field,
-                value = %num,
-                candidate_regions = candidates.len(),
-                total_regions = self.regions.metas().len(),
-                "A62: ZoneMap 区域裁剪"
-            );
-            if candidates.is_empty() {
-                // 无任何 region 的 ZoneMap 覆盖该值范围，直接返回空
-                return Ok(Vec::new());
-            }
-            Some(candidates)
-        } else {
-            None
-        };
+        let zone_candidates: Option<std::collections::HashSet<u16>> =
+            if let Some(num) = value.as_f64() {
+                let candidates = self.zone_map_candidates(field, num);
+                tracing::debug!(
+                    ns = %ns_name,
+                    field = %field,
+                    value = %num,
+                    candidate_regions = candidates.len(),
+                    total_regions = self.regions.metas().len(),
+                    "A62: ZoneMap 区域裁剪"
+                );
+                if candidates.is_empty() {
+                    // 无任何 region 的 ZoneMap 覆盖该值范围，直接返回空
+                    return Ok(Vec::new());
+                }
+                Some(candidates)
+            } else {
+                None
+            };
 
         let matched_ptrs = ns.field_indexes.read().query_eq(field, value);
         if matched_ptrs.is_empty() {
@@ -158,7 +158,8 @@ impl super::PksEngine {
         // A62: 用 ZoneMap candidates 过滤 matched_ptrs
         let filtered_ptrs: Vec<u64> = if let Some(ref candidates) = zone_candidates {
             let before = matched_ptrs.len();
-            let filtered: Vec<u64> = matched_ptrs.into_iter()
+            let filtered: Vec<u64> = matched_ptrs
+                .into_iter()
                 .filter(|ptr| {
                     let rid = super::super::region::RegionManager::region_id_of(*ptr);
                     candidates.contains(&rid)
@@ -168,7 +169,8 @@ impl super::PksEngine {
                 tracing::debug!(
                     zone_map_filtered = before - filtered.len(),
                     zone_map_remaining = filtered.len(),
-                    "A62: ZoneMap 裁剪了 {} 个不在目标 region 中的结果", before - filtered.len()
+                    "A62: ZoneMap 裁剪了 {} 个不在目标 region 中的结果",
+                    before - filtered.len()
                 );
             }
             filtered

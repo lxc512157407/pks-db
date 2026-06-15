@@ -1,4 +1,4 @@
-﻿//! Auto-Embedding 自动向量化管线
+//! Auto-Embedding 自动向量化管线
 //!
 //! 设计原则：
 //!   - 零侵入：默认 PassthroughProvider（不做任何嵌入），现有代码无变化
@@ -14,9 +14,11 @@
 //! 写入路径集成：
 //!   HybridSearcher::insert() → 检测 text 字段 → provider.embed(text) → 自动生成向量
 
-mod provider;
-mod manager;
 mod config;
-pub use provider::{EmbeddingProvider, PassthroughProvider, DummyProvider, RemoteProvider, RemoteProviderConfig};
-pub use manager::AutoEmbedManager;
+mod manager;
+mod provider;
 pub use config::EmbedConfig;
+pub use manager::AutoEmbedManager;
+pub use provider::{
+    DummyProvider, EmbeddingProvider, PassthroughProvider, RemoteProvider, RemoteProviderConfig,
+};

@@ -1,4 +1,4 @@
-﻿//! Region 分区管理器 (PKS-DB v0.5)。
+//! Region 分区管理器 (PKS-DB v0.5)。
 //!
 //! 设计原则：
 //! - Region = 命名空间日志的逻辑分区
@@ -18,6 +18,8 @@ mod types;
 mod zone_map;
 
 pub use manager::RegionManager;
-pub use types::{RegionMeta, RegionState, StripeStats,
-    DEFAULT_REGION_CAPACITY, DEFAULT_STRIPE_SIZE, GC_DEAD_RATIO_THRESHOLD};
+pub use types::{
+    RegionMeta, RegionState, StripeStats, DEFAULT_REGION_CAPACITY, DEFAULT_STRIPE_SIZE,
+    GC_DEAD_RATIO_THRESHOLD,
+};
 pub use zone_map::ZoneMapCondition;

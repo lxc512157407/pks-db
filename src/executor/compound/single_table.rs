@@ -3,8 +3,8 @@
 //! 处理不涉及多表 JOIN 的 $or/$and/$not/$nor 复合查询条件。
 //! 在同一张表的结果上应用集合运算（交集、并集、补集）。
 
-use crate::executor::DsqpExecutor;
 use crate::error::PksResult;
+use crate::executor::DsqpExecutor;
 use crate::protocol::{DsqpRequest, DsqpResponse, SortDirection};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -101,10 +101,18 @@ impl DsqpExecutor {
                         }
                         // B16: 缺失字段排在最后（非 desc 时），而非当作 Equal
                         (Some(_), None) => {
-                            if desc { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater }
+                            if desc {
+                                std::cmp::Ordering::Less
+                            } else {
+                                std::cmp::Ordering::Greater
+                            }
                         }
                         (None, Some(_)) => {
-                            if desc { std::cmp::Ordering::Greater } else { std::cmp::Ordering::Less }
+                            if desc {
+                                std::cmp::Ordering::Greater
+                            } else {
+                                std::cmp::Ordering::Less
+                            }
                         }
                         (None, None) => std::cmp::Ordering::Equal,
                     }
@@ -122,7 +130,8 @@ impl DsqpExecutor {
         rows = rows.into_iter().skip(offset).take(limit).collect();
 
         // 投影 + 应用隐藏/脱敏策略
-        let security = super::super::field_security::FieldSecurity::from_table(&req.table, &req.sensitive);
+        let security =
+            super::super::field_security::FieldSecurity::from_table(&req.table, &req.sensitive);
         let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
         let data: Vec<HashMap<String, Value>> = rows
             .into_iter()
@@ -138,7 +147,9 @@ impl DsqpExecutor {
                     })
                     .filter_map(|(k, v)| {
                         let json_val = v.to_json_value();
-                        security.apply(k, &json_val).map(|secured| (k.to_string(), secured))
+                        security
+                            .apply(k, &json_val)
+                            .map(|secured| (k.to_string(), secured))
                     })
                     .collect()
             })

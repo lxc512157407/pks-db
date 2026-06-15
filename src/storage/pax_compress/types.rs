@@ -69,16 +69,14 @@ pub struct CompressStats {
 impl CompressStats {
     pub fn from_results(results: &[Option<CompressedColumn>]) -> Self {
         let total_columns = results.len();
-        let compressed: Vec<&CompressedColumn> = results.iter().filter_map(|r| r.as_ref()).collect();
+        let compressed: Vec<&CompressedColumn> =
+            results.iter().filter_map(|r| r.as_ref()).collect();
         let compressed_columns = compressed.len();
 
         let original_bytes: usize = compressed.iter().map(|c| c.original_size).sum();
         let compressed_bytes: usize = compressed.iter().map(|c| c.compressed_size).sum();
 
-        let best_ratio = compressed
-            .iter()
-            .map(|c| c.ratio)
-            .fold(f64::MAX, f64::min);
+        let best_ratio = compressed.iter().map(|c| c.ratio).fold(f64::MAX, f64::min);
 
         let avg_ratio = if compressed_columns > 0 {
             compressed_bytes as f64 / original_bytes as f64

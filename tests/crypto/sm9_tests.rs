@@ -1,7 +1,7 @@
-use pks_db::crypto::sm9::{Sm9MasterKey, Sm9Signature, sm9_wrap};
-use pks_db::crypto::ec::{Sm9Curve, EcPoint};
+use pks_db::crypto::ec::{EcPoint, Sm9Curve};
 use pks_db::crypto::field::{Fp, Fp12};
 use pks_db::crypto::sm9::tate_pairing;
+use pks_db::crypto::sm9::{sm9_wrap, Sm9MasterKey, Sm9Signature};
 
 #[test]
 fn test_sm9_master_keygen() {

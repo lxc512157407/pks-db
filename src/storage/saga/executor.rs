@@ -1,4 +1,4 @@
-﻿//! Saga 执行器（编排器）
+//! Saga 执行器（编排器）
 //!
 //! 职责：
 //!   1. 按顺序执行 steps 中的每个 DSQP 操作
@@ -33,11 +33,12 @@ impl SagaExecutor {
         compensation_results: Vec<SagaStepResult>,
     ) -> super::types::SagaResult {
         let completed = step_results.iter().filter(|r| r.success).count();
-        let all_results = step_results;
         let compensated = !compensation_results.is_empty();
+        let mut all_results = step_results;
+        all_results.extend(compensation_results);
 
         super::types::SagaResult {
-            total_steps: all_results.len() + compensation_results.len(),
+            total_steps: all_results.len(),
             completed_steps: completed,
             failed_step: Some(failed_name),
             error: Some(error),

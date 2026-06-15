@@ -55,20 +55,33 @@ impl FieldIndexManager {
         let data = &value_json[1..];
         let mut cursor = BincodeCursor { data, pos: 0 };
         // 跳过 key (i64, 8 bytes)
-        if cursor.pos + 8 > data.len() { return; }
+        if cursor.pos + 8 > data.len() {
+            return;
+        }
         cursor.pos += 8;
         // 读取 values Vec 长度
-        let Some(vec_len) = cursor.read_u64() else { return; };
+        let Some(vec_len) = cursor.read_u64() else {
+            return;
+        };
         for _ in 0..vec_len {
-            let Some(field_name) = cursor.read_string() else { return; };
+            let Some(field_name) = cursor.read_string() else {
+                return;
+            };
             let is_indexed = self.indexed_fields.contains(&field_name);
             if is_indexed {
-                let Some(normalized) = cursor.read_bincode_value_as_string() else { return; };
+                let Some(normalized) = cursor.read_bincode_value_as_string() else {
+                    return;
+                };
                 let index = self.indexes.entry(field_name.clone()).or_default();
                 index.insert(&normalized, record_ptr);
-                self.reverse_index.entry(record_ptr).or_default().push((field_name, normalized));
+                self.reverse_index
+                    .entry(record_ptr)
+                    .or_default()
+                    .push((field_name, normalized));
             } else {
-                if !cursor.skip_bincode_value() { return; }
+                if !cursor.skip_bincode_value() {
+                    return;
+                }
             }
         }
     }
@@ -86,7 +99,10 @@ impl FieldIndexManager {
                 let normalized = normalize_field_value(field_val);
                 let index = self.indexes.entry(field_name.clone()).or_default();
                 index.insert(&normalized, record_ptr);
-                self.reverse_index.entry(record_ptr).or_default().push((field_name.clone(), normalized));
+                self.reverse_index
+                    .entry(record_ptr)
+                    .or_default()
+                    .push((field_name.clone(), normalized));
             }
         }
     }

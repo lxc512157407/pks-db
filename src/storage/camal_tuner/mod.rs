@@ -8,14 +8,14 @@
 //!   - 参数空间：region_size / gc_threshold / batch_buffer / flush_interval
 //!   - 成本维度：写放大、读放大、空间放大
 
-pub mod params;
 pub mod cost_model;
+pub mod params;
 pub mod tuner;
 
 // 统一导出所有公开类型
-pub use params::{BitcaskParams, WorkloadProfile, CostWeights};
 pub use cost_model::{CostEstimate, CostModel};
-pub use tuner::{TuningSuggestion, CamalTuner, CamalSummary};
+pub use params::{BitcaskParams, CostWeights, WorkloadProfile};
+pub use tuner::{CamalSummary, CamalTuner, TuningSuggestion};
 
 #[cfg(test)]
 mod tests;

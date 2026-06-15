@@ -20,7 +20,9 @@ impl HnswIndex {
 
         // 采样计算距离分布
         let sample_size = 50.min(self.nodes.len());
-        if sample_size == 0 { return base_ef; }
+        if sample_size == 0 {
+            return base_ef;
+        }
 
         let live_count = self.id_map.len();
         let mut distances: Vec<f32> = Vec::with_capacity(sample_size);
@@ -32,12 +34,15 @@ impl HnswIndex {
                 .filter_map(|node_opt| node_opt.as_ref())
                 .nth(target_rank)
             {
-                let dist = super::super::distance::distance(query, &node.vector, self.config.metric);
+                let dist =
+                    super::super::distance::distance(query, &node.vector, self.config.metric);
                 distances.push(dist);
             }
         }
 
-        if distances.is_empty() { return base_ef; }
+        if distances.is_empty() {
+            return base_ef;
+        }
 
         // 排序计算分位数
         distances.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
@@ -50,7 +55,9 @@ impl HnswIndex {
         let nearest_dist = distances[0];
         let median_dist = distances[n / 2];
 
-        if median_dist <= 0.0 { return base_ef; }
+        if median_dist <= 0.0 {
+            return base_ef;
+        }
 
         let query_score = nearest_dist / median_dist;
 
@@ -87,7 +94,8 @@ impl HnswIndex {
         }
 
         let candidates = self.search_layer(query, curr_ep, ef.max(k), 0);
-        let mut result: Vec<(VectorId, f32)> = candidates.iter()
+        let mut result: Vec<(VectorId, f32)> = candidates
+            .iter()
             .filter_map(|dn| {
                 let node = self.nodes.get(dn.node_id as usize)?.as_ref()?;
                 Some((node.id, dn.dist))
@@ -103,7 +111,10 @@ impl HnswIndex {
     /// 与 search() 相同的搜索流程，但跳过 Ada-ef 动态计算，
     /// 直接使用外部传入的 ef_search 值，让 SelfLearning 推荐参数生效。
     pub fn search_with_ef(
-        &self, query: &[f32], k: usize, ef_search: usize,
+        &self,
+        query: &[f32],
+        k: usize,
+        ef_search: usize,
     ) -> Vec<(VectorId, f32)> {
         let ep = match self.entry_point {
             Some(ep) => ep,
@@ -116,7 +127,8 @@ impl HnswIndex {
             }
         }
         let candidates = self.search_layer(query, curr_ep, ef_search.max(k), 0);
-        let mut result: Vec<(VectorId, f32)> = candidates.iter()
+        let mut result: Vec<(VectorId, f32)> = candidates
+            .iter()
             .filter_map(|dn| {
                 let node = self.nodes.get(dn.node_id as usize)?.as_ref()?;
                 Some((node.id, dn.dist))
@@ -133,12 +145,7 @@ impl HnswIndex {
     /// 比先搜后过滤（over-fetch + filter）效率更高：
     /// - 候选池更小 → 搜索更快收敛
     /// - 无需 expansion 参数猜测
-    pub fn search_filtered<F>(
-        &self,
-        query: &[f32],
-        k: usize,
-        filter: F,
-    ) -> Vec<(VectorId, f32)>
+    pub fn search_filtered<F>(&self, query: &[f32], k: usize, filter: F) -> Vec<(VectorId, f32)>
     where
         F: Fn(VectorId) -> bool,
     {
@@ -155,7 +162,10 @@ impl HnswIndex {
         }
 
         // B59: 过滤搜索同样使用 Ada-ef，并按过滤选择性适度扩展候选池
-        let mut ef = self.compute_ada_ef(query, k).max(self.config.ef_search).max(k);
+        let mut ef = self
+            .compute_ada_ef(query, k)
+            .max(self.config.ef_search)
+            .max(k);
         let mut candidates = self.search_layer(query, curr_ep, ef, 0);
         for _ in 0..2 {
             let matched = candidates
@@ -171,7 +181,8 @@ impl HnswIndex {
         }
 
         // 过滤 + 精确距离
-        let mut result: Vec<(VectorId, f32)> = candidates.iter()
+        let mut result: Vec<(VectorId, f32)> = candidates
+            .iter()
             .filter_map(|dn| {
                 let node = self.nodes.get(dn.node_id as usize)?.as_ref()?;
                 if filter(node.id) {

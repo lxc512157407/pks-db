@@ -94,7 +94,10 @@ fn diagnose_select_filter() {
     for i in 0..20u64 {
         let req = req_from_json(&format!(
             r#"{{"operation":"insert","table":"t_filt","data":{{"id":{},"name":"u{}","age":{},"score":{}}}}}"#,
-            i, i, 20 + i, i as f64 * 1.5
+            i,
+            i,
+            20 + i,
+            i as f64 * 1.5
         ));
         let res = db.execute(&req).unwrap();
         assert!(res.error.is_none(), "insert {} failed: {:?}", i, res.error);
@@ -114,9 +117,7 @@ fn diagnose_select_filter() {
 
     // 1b. select with PK filter — also triggers the JOIN bug
     {
-        let req = req_from_json(
-            r#"{"operation":"select","table":"t_filt","filters":{"id":5}}"#,
-        );
+        let req = req_from_json(r#"{"operation":"select","table":"t_filt","filters":{"id":5}}"#);
         match db.execute(&req) {
             Ok(res) => println!(
                 "  [1b] select PK=id=5: error={:?}, rows={}",
@@ -125,7 +126,9 @@ fn diagnose_select_filter() {
             ),
             Err(e) => {
                 println!("  [1b] select PK=id=5: EXECUTE ERR: {}", e);
-                println!("  >>> detect_join_tables treats 'id' as a table name because 'id' != 't_filt'");
+                println!(
+                    "  >>> detect_join_tables treats 'id' as a table name because 'id' != 't_filt'"
+                );
             }
         }
     }
@@ -143,16 +146,22 @@ fn diagnose_select_filter() {
                     res.data.len()
                 );
                 if res.data.is_empty() {
-                    println!("  >>> BUG: expected rows with age>30 (ages 31-39 exist), got 0 rows!");
+                    println!(
+                        "  >>> BUG: expected rows with age>30 (ages 31-39 exist), got 0 rows!"
+                    );
                 }
             }
             Err(e) => {
                 println!("  [1c] select filter age>$gt:30: EXECUTE ERR: {}", e);
-                println!("  >>> ROOT CAUSE: detect_join_tables() treats filter field name 'age' as");
+                println!(
+                    "  >>> ROOT CAUSE: detect_join_tables() treats filter field name 'age' as"
+                );
                 println!("      a table name because 'age' != 't_filt' and !starts_with('$').");
                 println!("      This wrongly triggers the JOIN path, then execute_select_joined");
                 println!("      fails: 'cannot find association path from t_filt to age'.");
-                println!("      FIX: detect_join_tables should check ENTITY_GRAPH to verify the key");
+                println!(
+                    "      FIX: detect_join_tables should check ENTITY_GRAPH to verify the key"
+                );
                 println!("      is an actual table name before treating it as a JOIN target.");
             }
         }
@@ -253,9 +262,7 @@ fn diagnose_pipeline() {
 
     // 3b. Verify the individual inserts work
     {
-        let req = req_from_json(
-            r#"{"operation":"insert","table":"tp1","data":{"id":99}}"#,
-        );
+        let req = req_from_json(r#"{"operation":"insert","table":"tp1","data":{"id":99}}"#);
         let res = db.execute(&req).unwrap();
         println!(
             "  [3b] single insert tp1: error={:?}, rows={}",

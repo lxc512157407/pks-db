@@ -9,28 +9,21 @@
 //! - `fast_scan`: 快速扫描和投影解码
 //! - `field_match`: 原始字节字段匹配
 
-pub(crate) mod types;
-pub(crate) mod row_codec;
 pub(crate) mod fast_scan;
 pub(crate) mod field_match;
+pub(crate) mod row_codec;
+pub(crate) mod types;
 
 // 从 types 重导出
 pub(crate) use types::decode_self_describing_payload;
 
 // 从 row_codec 重导出
-pub(crate) use row_codec::{
-    serialize_row,
-    deserialize_row,
-    deserialize_row_shared,
-};
+pub(crate) use row_codec::{deserialize_row, deserialize_row_shared, serialize_row};
 
 // 从 fast_scan 重导出
 pub(crate) use fast_scan::{
-    fast_scan_row,
-    fast_scan_values_v2,
-    fast_scan_values_v2_projected,
-    fast_scan_values_v1_projected,
-    deserialize_row_projected_opt,
+    deserialize_row_projected_opt, fast_scan_row, fast_scan_values_v1_projected,
+    fast_scan_values_v2, fast_scan_values_v2_projected,
 };
 
 // 从 field_match 重导出

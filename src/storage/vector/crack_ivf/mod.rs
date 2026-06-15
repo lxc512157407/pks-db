@@ -1,4 +1,4 @@
-﻿//! CrackIVF: 自适应分区索引（Cracking Vector Index — VLDB 2025）
+//! CrackIVF: 自适应分区索引（Cracking Vector Index — VLDB 2025）
 //!
 //! 核心思想：传统 IVF 需要预先训练聚类中心，冷启动时无法搜索。
 //! CrackIVF 将"数据库 cracking"思想引入向量索引：
@@ -101,6 +101,9 @@ mod tests {
         let r = idx.search(&[1.0, 0.0, 0.0], 5);
         assert!(!r.is_empty());
         let found_top = r[0].0;
-        assert!(found_top == 0 || found_top == 100 - 1, "应该找到接近 (1,0,0) 的向量");
+        assert!(
+            found_top == 0 || found_top == 100 - 1,
+            "应该找到接近 (1,0,0) 的向量"
+        );
     }
 }

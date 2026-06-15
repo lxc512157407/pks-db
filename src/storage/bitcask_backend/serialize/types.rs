@@ -10,7 +10,9 @@
 ///     [2]  name_len: u16 LE
 ///     [N]  name: utf8_bytes
 ///     encode_value_to_bytes(value)  — 与 V2 格式一致的 CompactValue 编码
-use crate::storage::binary_codec::{decode_value_from_bytes, encode_value_to_bytes, eval_filter_binary, skip_value};
+use crate::storage::binary_codec::{
+    decode_value_from_bytes, encode_value_to_bytes, eval_filter_binary, skip_value,
+};
 use crate::storage::pks_backend::{CompactValue, Row};
 use smallvec::SmallVec;
 use std::sync::Arc;
@@ -77,7 +79,9 @@ pub(crate) fn decode_self_describing_payload(
             if pos + name_len > data.len() {
                 return None;
             }
-            let name = std::str::from_utf8(&data[pos..pos + name_len]).ok()?.to_string();
+            let name = std::str::from_utf8(&data[pos..pos + name_len])
+                .ok()?
+                .to_string();
             pos += name_len;
             names.push(name);
             let (val, consumed) = decode_value_from_bytes(&data[pos..])?;
@@ -182,9 +186,5 @@ pub(crate) fn project_fields_from_self_describing(
         }
     }
 
-    Some(Row::with_shared_fields(
-        key,
-        projected_fn.clone(),
-        values,
-    ))
+    Some(Row::with_shared_fields(key, projected_fn.clone(), values))
 }

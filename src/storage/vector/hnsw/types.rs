@@ -47,8 +47,10 @@ pub struct HnswConfig {
 impl Default for HnswConfig {
     fn default() -> Self {
         Self {
-            m: 16, m0: 32,
-            ef_construction: 200, ef_search: 100,
+            m: 16,
+            m0: 32,
+            ef_construction: 200,
+            ef_search: 100,
             level_mult: 1.0 / (16.0f64).ln(),
             metric: DistanceMetric::Cosine,
             dim: 128,
@@ -91,10 +93,14 @@ impl HnswIndex {
     }
 
     /// 返回索引中向量数量
-    pub fn len(&self) -> usize { self.id_map.len() }
+    pub fn len(&self) -> usize {
+        self.id_map.len()
+    }
 
     /// 返回索引是否为空
-    pub fn is_empty(&self) -> bool { self.id_map.is_empty() }
+    pub fn is_empty(&self) -> bool {
+        self.id_map.is_empty()
+    }
 
     /// 返回当前索引的配置引用
     pub fn config(&self) -> &HnswConfig {

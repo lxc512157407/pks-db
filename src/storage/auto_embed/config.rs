@@ -27,9 +27,7 @@ pub struct EmbedConfig {
 const DEFAULT_EMBED_DIM: usize = 256;
 
 /// 默认自动嵌入字段（常见文本字段名）
-const DEFAULT_EMBED_FIELDS: &[&str] = &[
-    "$text", "content", "text", "body", "description", "title",
-];
+const DEFAULT_EMBED_FIELDS: &[&str] = &["$text", "content", "text", "body", "description", "title"];
 
 impl Default for EmbedConfig {
     fn default() -> Self {

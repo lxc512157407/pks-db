@@ -1,4 +1,4 @@
-﻿//! KG Reasoner - 算子级批处理器
+//! KG Reasoner - 算子级批处理器
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -79,7 +79,9 @@ impl OpBatchProcessor {
         let mut grouped: HashMap<String, Vec<&BatchOp>> = HashMap::new();
         for op in &batch {
             let key = match &op.op {
-                ReasoningOp::Match(p) => format!("match:{}:{}", p.subject.is_some(), p.predicate.is_some()),
+                ReasoningOp::Match(p) => {
+                    format!("match:{}:{}", p.subject.is_some(), p.predicate.is_some())
+                }
                 ReasoningOp::PathQuery { predicates, .. } => format!("path:{}", predicates.len()),
                 ReasoningOp::TransitiveClosure { .. } => "transitive".into(),
                 ReasoningOp::BackwardChain { .. } => "backward".into(),
@@ -102,13 +104,15 @@ impl OpBatchProcessor {
     }
 
     /// 执行单个算子
-    pub(crate) fn execute_op(kg: &mut KnowledgeGraph, op: &ReasoningOp, start: std::time::Instant) -> ReasoningResult {
+    pub(crate) fn execute_op(
+        kg: &mut KnowledgeGraph,
+        op: &ReasoningOp,
+        start: std::time::Instant,
+    ) -> ReasoningResult {
         match op {
             ReasoningOp::Match(pattern) => {
                 let triples = kg.query(pattern);
-                let bindings = triples.iter()
-                    .map(|t| pattern.bindings(t))
-                    .collect();
+                let bindings = triples.iter().map(|t| pattern.bindings(t)).collect();
                 ReasoningResult {
                     triples,
                     bindings,
@@ -117,9 +121,13 @@ impl OpBatchProcessor {
                     operator: "match".into(),
                 }
             }
-            ReasoningOp::PathQuery { subject, predicates } => {
+            ReasoningOp::PathQuery {
+                subject,
+                predicates,
+            } => {
                 let targets = kg.path_query(subject, predicates);
-                let triples = targets.iter()
+                let triples = targets
+                    .iter()
                     .map(|o| Triple::new(subject.clone(), predicates.join("→"), o.clone()))
                     .collect();
                 ReasoningResult {
@@ -130,9 +138,14 @@ impl OpBatchProcessor {
                     operator: "path_query".into(),
                 }
             }
-            ReasoningOp::TransitiveClosure { subject, predicate, max_depth } => {
+            ReasoningOp::TransitiveClosure {
+                subject,
+                predicate,
+                max_depth,
+            } => {
                 let closure = kg.transitive_closure(subject, predicate, *max_depth);
-                let triples = closure.iter()
+                let triples = closure
+                    .iter()
                     .map(|o| Triple::new(subject.clone(), format!("{}*", predicate), o.clone()))
                     .collect();
                 let closure_str = closure.iter().cloned().collect::<Vec<_>>().join(", ");
@@ -159,7 +172,8 @@ impl OpBatchProcessor {
                 let value = match agg_type {
                     AggType::Count => serde_json::json!(triples.len()),
                     AggType::CountDistinct { field } => {
-                        let values: HashSet<String> = triples.iter()
+                        let values: HashSet<String> = triples
+                            .iter()
                             .map(|t| match field.as_str() {
                                 "subject" => t.subject.clone(),
                                 "predicate" => t.predicate.clone(),
@@ -170,7 +184,8 @@ impl OpBatchProcessor {
                         serde_json::json!(values.len())
                     }
                     AggType::Collect { field } => {
-                        let values: Vec<String> = triples.iter()
+                        let values: Vec<String> = triples
+                            .iter()
                             .map(|t| match field.as_str() {
                                 "subject" => t.subject.clone(),
                                 "predicate" => t.predicate.clone(),

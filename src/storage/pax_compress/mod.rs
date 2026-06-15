@@ -1,4 +1,4 @@
-﻿//! 列级 LZ4 压缩
+//! 列级 LZ4 压缩
 //!
 //! 设计思想：
 //!   - 列存天然适合压缩（同类型数据连续存储）
@@ -14,6 +14,6 @@
 mod codec;
 mod compress;
 mod types;
-pub use types::{CompressedColumn, CompressConfig, CompressStats};
-pub use compress::{compress_column, decompress_column, compress_columns};
-pub use codec::{serialize_column, deserialize_column};
+pub use codec::{deserialize_column, serialize_column};
+pub use compress::{compress_column, compress_columns, decompress_column};
+pub use types::{CompressConfig, CompressStats, CompressedColumn};

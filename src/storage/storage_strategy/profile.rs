@@ -1,4 +1,4 @@
-﻿//! 存储策略配置定义与设备检测
+//! 存储策略配置定义与设备检测
 //!
 //! 包含 StorageProfile、ResolvedConfig、FlushStrategy、
 //! DeviceCapabilities、StorageType 等类型定义。
@@ -69,11 +69,20 @@ impl DeviceCapabilities {
         let storage_type = detect_storage_type();
         let profile = Self::classify_profile(cpu_cores, total_memory_mb, storage_type);
 
-        Self { cpu_cores, total_memory_mb, storage_type, profile }
+        Self {
+            cpu_cores,
+            total_memory_mb,
+            storage_type,
+            profile,
+        }
     }
 
     /// 根据设备参数分类存储配置
-    pub(crate) fn classify_profile(cpu_cores: usize, memory_mb: u64, storage: StorageType) -> StorageProfile {
+    pub(crate) fn classify_profile(
+        cpu_cores: usize,
+        memory_mb: u64,
+        storage: StorageType,
+    ) -> StorageProfile {
         if storage == StorageType::SdCard {
             return StorageProfile::Embedded;
         }
@@ -200,9 +209,13 @@ fn total_memory_mb() -> u64 {
         }
     }
     #[cfg(target_os = "windows")]
-    { 4096}
+    {
+        4096
+    }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    { 2048 }
+    {
+        2048
+    }
 }
 
 fn detect_storage_type() -> StorageType {
@@ -211,13 +224,20 @@ fn detect_storage_type() -> StorageType {
         if let Ok(entries) = std::fs::read_dir("/sys/block") {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().to_string();
-                if name.starts_with("mmcblk") { return StorageType::SdCard; }
-                if name.starts_with("nvme") { return StorageType::NvmeSSD; }
+                if name.starts_with("mmcblk") {
+                    return StorageType::SdCard;
+                }
+                if name.starts_with("nvme") {
+                    return StorageType::NvmeSSD;
+                }
                 if name.starts_with("sd") || name.starts_with("vd") {
                     let rotational_path = format!("/sys/block/{}/queue/rotational", name);
                     if let Ok(content) = std::fs::read_to_string(&rotational_path) {
-                        if content.trim() == "0" { return StorageType::SataSSD; }
-                        else { return StorageType::HDD; }
+                        if content.trim() == "0" {
+                            return StorageType::SataSSD;
+                        } else {
+                            return StorageType::HDD;
+                        }
                     }
                 }
             }
@@ -225,7 +245,11 @@ fn detect_storage_type() -> StorageType {
         StorageType::Unknown
     }
     #[cfg(target_os = "windows")]
-    { StorageType::SataSSD }
+    {
+        StorageType::SataSSD
+    }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    { StorageType::Unknown }
+    {
+        StorageType::Unknown
+    }
 }

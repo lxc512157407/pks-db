@@ -115,10 +115,7 @@ impl QueryPlanLearner {
         );
 
         self.total_learnings += 1;
-        let entry = self
-            .strategy_stats
-            .entry(fingerprint)
-            .or_default();
+        let entry = self.strategy_stats.entry(fingerprint).or_default();
         let stats = entry.entry(strategy.to_string()).or_insert(StrategyStats {
             total_latency: 0,
             count: 0,

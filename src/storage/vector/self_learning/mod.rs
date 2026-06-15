@@ -27,15 +27,15 @@
 // - 统一框架，6 个模块协同工作
 // ========================================================================
 
-pub mod es_tune;
-pub mod query_plan;
-pub mod drift;
-pub mod workload;
-pub mod unified;
-pub mod few_shot;
 pub mod core;
+pub mod drift;
+pub mod es_tune;
+pub mod few_shot;
+pub mod query_plan;
+pub mod unified;
+pub mod workload;
 
 // ---- 重导出所有公开类型，确保外部代码无需改动 ----
 
-pub use drift::DriftAction;
 pub use core::SelfLearningEngine;
+pub use drift::DriftAction;

@@ -16,7 +16,10 @@ static GPU_CTX: std::sync::OnceLock<Result<super::types::GpuContext, String>> =
 /// 获取全局 GPU 上下文
 #[cfg(feature = "gpu")]
 fn get_gpu_ctx() -> Option<&'static super::types::GpuContext> {
-    GPU_CTX.get_or_init(super::types::GpuContext::new).as_ref().ok()
+    GPU_CTX
+        .get_or_init(super::types::GpuContext::new)
+        .as_ref()
+        .ok()
 }
 
 // ========================================================================
@@ -106,7 +109,11 @@ fn batch_sm2_scalar_mul_cpu(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> 
             result_y[i * 8..(i + 1) * 8].copy_from_slice(&ry);
         }
     }
-    Sm2MulResult { result_x, result_y, result_inf }
+    Sm2MulResult {
+        result_x,
+        result_y,
+        result_inf,
+    }
 }
 
 // ========================================================================
@@ -161,7 +168,11 @@ fn batch_sm9_scalar_mul_cpu(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> 
             result_y[i * 8..(i + 1) * 8].copy_from_slice(&ry);
         }
     }
-    Sm9MulResult { result_x, result_y, result_inf }
+    Sm9MulResult {
+        result_x,
+        result_y,
+        result_inf,
+    }
 }
 
 // ========================================================================
@@ -196,7 +207,10 @@ fn batch_sm3_hash_cpu(messages: &[u32]) -> Vec<u32> {
         for j in 0..8 {
             let offset = j * 4;
             result[i * 8 + j] = u32::from_be_bytes([
-                hash[offset], hash[offset + 1], hash[offset + 2], hash[offset + 3],
+                hash[offset],
+                hash[offset + 1],
+                hash[offset + 2],
+                hash[offset + 3],
             ]);
         }
     }

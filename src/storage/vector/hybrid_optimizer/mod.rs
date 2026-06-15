@@ -10,15 +10,13 @@ mod optimizer;
 mod partition;
 mod scan;
 
-pub use optimizer::{
-    HybridOptimizerStats, HybridSearchOptimizer, HybridStrategy,
-};
+pub use optimizer::{HybridOptimizerStats, HybridSearchOptimizer, HybridStrategy};
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::partition::BalancedPartition;
     use super::scan::SharedPartitionScan;
+    use super::*;
 
     #[test]
     fn test_hybrid_optimizer_strategy() {

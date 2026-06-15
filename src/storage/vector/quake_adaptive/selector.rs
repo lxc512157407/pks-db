@@ -51,7 +51,9 @@ impl Default for UTuneIndexSelector {
 
 impl UTuneIndexSelector {
     /// 创建新的选择器
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     /// 选择最优索引
     ///
@@ -59,10 +61,15 @@ impl UTuneIndexSelector {
     pub fn select(&mut self) -> (IndexCandidate, bool) {
         self.total_selections += 1;
 
-        let candidates = [IndexCandidate::Hnsw, IndexCandidate::IvfPq, IndexCandidate::Flat];
+        let candidates = [
+            IndexCandidate::Hnsw,
+            IndexCandidate::IvfPq,
+            IndexCandidate::Flat,
+        ];
 
         // 计算每种索引的不确定性
-        let uncertainties: HashMap<IndexCandidate, f32> = candidates.iter()
+        let uncertainties: HashMap<IndexCandidate, f32> = candidates
+            .iter()
             .map(|&c| {
                 let count = self.observations.get(&c).map(|v| v.len()).unwrap_or(0);
                 let uncertainty = 1.0 / (1.0 + count as f32).ln().max(1.0);
@@ -76,18 +83,23 @@ impl UTuneIndexSelector {
         let explore = (self.total_selections % 10) < (self.epsilon * 10.0) as u64;
 
         if explore {
-            let best = uncertainties.iter()
+            let best = uncertainties
+                .iter()
                 .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
                 .map(|(&c, _)| c)
                 .unwrap_or(IndexCandidate::Hnsw);
             return (best, true);
         }
 
-        let best = candidates.iter()
+        let best = candidates
+            .iter()
             .filter_map(|&c| {
                 let obs = self.observations.get(&c)?;
-                if obs.is_empty() { return None; }
-                let avg_latency: u64 = obs.iter().map(|o| o.latency_us).sum::<u64>() / obs.len() as u64;
+                if obs.is_empty() {
+                    return None;
+                }
+                let avg_latency: u64 =
+                    obs.iter().map(|o| o.latency_us).sum::<u64>() / obs.len() as u64;
                 Some((c, avg_latency))
             })
             .min_by_key(|(_, lat)| *lat)
@@ -99,10 +111,12 @@ impl UTuneIndexSelector {
 
     /// 记录索引执行结果
     pub fn record_result(&mut self, index_type: IndexCandidate, latency_us: u64, recall: f32) {
-        let obs = self.observations
-            .entry(index_type)
-            .or_default();
-        obs.push(IndexObservation { index_type, latency_us, recall });
+        let obs = self.observations.entry(index_type).or_default();
+        obs.push(IndexObservation {
+            index_type,
+            latency_us,
+            recall,
+        });
 
         if obs.len() > 100 {
             obs.remove(0);
@@ -113,10 +127,14 @@ impl UTuneIndexSelector {
     pub fn get_stats(&self) -> Vec<(IndexCandidate, f64, usize)> {
         let mut stats = Vec::new();
         for (&idx, obs) in &self.observations {
-            if obs.is_empty() { continue; }
+            if obs.is_empty() {
+                continue;
+            }
             // 读取 index_type 字段，验证观测记录与索引键的一致性
             if let Some(first) = obs.first() {
-                if first.index_type != idx { continue; }
+                if first.index_type != idx {
+                    continue;
+                }
             }
             let avg: f64 = obs.iter().map(|o| o.latency_us as f64).sum::<f64>() / obs.len() as f64;
             // 读取 recall 字段计算平均召回率，用于索引质量评估

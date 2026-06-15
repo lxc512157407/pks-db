@@ -19,9 +19,9 @@
 /// - 比 LITune 收敛更快（有先验知识）
 /// - 嵌入式也能跑（轻量模型，不依赖 LLM）
 /// - 支持 HNSW + IVF-PQ + DiskANN 三引擎参数
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
-use super::litune::{TunableParam, QueryObservation, LiTuneOptimizer};
+use super::litune::{LiTuneOptimizer, QueryObservation, TunableParam};
 
 /// 数据集特征画像
 #[derive(Debug, Clone)]
@@ -85,7 +85,7 @@ pub struct GPTuner {
     /// 内部 RL 优化器（用于微调）
     rl_optimizer: Option<LiTuneOptimizer>,
     /// 历史推荐记录
-    history: Vec<TuningRecommendation>,
+    history: VecDeque<TuningRecommendation>,
     /// 是否已完成初始推荐
     initialized: bool,
 }
@@ -95,7 +95,7 @@ impl GPTuner {
         Self {
             config,
             rl_optimizer: None,
-            history: Vec::new(),
+            history: VecDeque::new(),
             initialized: false,
         }
     }
@@ -123,9 +123,17 @@ impl GPTuner {
 
         // 修正因子
         let dim_factor = if profile.dimensions > 128 { 1.5 } else { 1.0 };
-        let filter_factor = if profile.filter_selectivity < 0.1 { 2.0 } else { 1.0 };
+        let filter_factor = if profile.filter_selectivity < 0.1 {
+            2.0
+        } else {
+            1.0
+        };
         let memory_factor = if profile.memory_mb < 512 { 0.5 } else { 1.0 };
-        let recall_factor = if profile.target_recall > 0.95 { 1.5 } else { 1.0 };
+        let recall_factor = if profile.target_recall > 0.95 {
+            1.5
+        } else {
+            1.0
+        };
 
         let ef = ((base_ef as f32 * recall_factor).ceil() as usize).max(10);
         let m = ((base_m as f32 * dim_factor * memory_factor).ceil() as usize).max(4);
@@ -143,12 +151,15 @@ impl GPTuner {
             profile.dimensions,
             profile.filter_selectivity * 100.0,
             profile.memory_mb,
-            ef, m, nprobe
+            ef,
+            m,
+            nprobe
         );
 
         // 预估效果
         let expected_recall = (0.85 + (ef as f32 / 500.0).min(0.14)).min(0.99);
-        let expected_latency_us = profile.avg_query_latency_us * (1.0 - (ef as f32 / 500.0).min(0.5));
+        let expected_latency_us =
+            profile.avg_query_latency_us * (1.0 - (ef as f32 / 500.0).min(0.5));
 
         let confidence = self.compute_confidence(profile);
 
@@ -164,11 +175,14 @@ impl GPTuner {
         if self.config.enable_rl_finetune && !self.initialized {
             let mut rl_config = super::litune::LiTuneConfig::default();
             // 用经验模型的推荐值作为 RL 初始值
-            rl_config.param_ranges.insert(TunableParam::EfSearch, super::litune::ParamRange {
-                min: (ef as f32 * 0.5) as usize,
-                max: (ef as f32 * 2.0) as usize,
-                step: (ef / 10).max(5),
-            });
+            rl_config.param_ranges.insert(
+                TunableParam::EfSearch,
+                super::litune::ParamRange {
+                    min: (ef as f32 * 0.5) as usize,
+                    max: (ef as f32 * 2.0) as usize,
+                    step: (ef / 10).max(5),
+                },
+            );
             let mut optimizer = LiTuneOptimizer::new(rl_config);
             // 用推荐值覆盖 RL 默认值
             for (&param, &value) in &params {
@@ -179,12 +193,16 @@ impl GPTuner {
             self.initialized = true;
         }
 
+        self.push_history(rec.clone());
+        rec
+    }
+
+    fn push_history(&mut self, rec: TuningRecommendation) {
         const MAX_HISTORY: usize = 1000;
         if self.history.len() >= MAX_HISTORY {
-            self.history.remove(0);
+            self.history.pop_front();
         }
-        self.history.push(rec.clone());
-        rec
+        self.history.push_back(rec);
     }
 
     /// 第三阶段：在线反馈 + RL 微调
@@ -195,7 +213,7 @@ impl GPTuner {
             rl.observe_and_update(observation.clone());
 
             // 检查是否需要更新推荐
-            let last_rec = self.history.last()?;
+            let last_rec = self.history.back()?;
             let recall_drop = observation.recall < last_rec.expected_recall * 0.9;
             let latency_spike = observation.latency_us > last_rec.expected_latency_us * 1.5;
 
@@ -203,9 +221,15 @@ impl GPTuner {
                 // RL 微调后生成新推荐
                 let new_params = rl.get_params().clone();
                 let reason = if recall_drop {
-                    format!("recall 降至 {:.1}%，RL 微调参数", observation.recall * 100.0)
+                    format!(
+                        "recall 降至 {:.1}%，RL 微调参数",
+                        observation.recall * 100.0
+                    )
                 } else {
-                    format!("延迟飙升至 {}us，RL 微调参数", observation.latency_us as u32)
+                    format!(
+                        "延迟飙升至 {}us，RL 微调参数",
+                        observation.latency_us as u32
+                    )
                 };
 
                 let new_rec = TuningRecommendation {
@@ -215,7 +239,7 @@ impl GPTuner {
                     expected_recall: observation.recall + 0.05,
                     expected_latency_us: observation.latency_us * 0.8,
                 };
-                self.history.push(new_rec.clone());
+                self.push_history(new_rec.clone());
                 return Some(new_rec);
             }
         }
@@ -227,7 +251,7 @@ impl GPTuner {
         if let Some(ref rl) = self.rl_optimizer {
             // 如果有 RL 结果，优先用 RL 微调后的值
             let rl_params = rl.get_params().clone();
-            if let Some(last_rec) = self.history.last() {
+            if let Some(last_rec) = self.history.back() {
                 // 混合：prior_weight * 经验模型 + (1-prior_weight) * RL
                 let mut result = HashMap::new();
                 for (&param, &prior_val) in &last_rec.params {
@@ -240,7 +264,7 @@ impl GPTuner {
                 return result;
             }
             rl_params
-        } else if let Some(last_rec) = self.history.last() {
+        } else if let Some(last_rec) = self.history.back() {
             last_rec.params.clone()
         } else {
             HashMap::new()
@@ -277,7 +301,7 @@ impl GPTuner {
             recommendation_count: self.history.len(),
             initialized: self.initialized,
             best_params: self.get_best_params(),
-            last_confidence: self.history.last().map(|r| r.confidence).unwrap_or(0.0),
+            last_confidence: self.history.back().map(|r| r.confidence).unwrap_or(0.0),
         }
     }
 }

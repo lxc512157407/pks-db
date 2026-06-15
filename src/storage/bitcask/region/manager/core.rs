@@ -55,7 +55,11 @@ impl RegionManager {
         for region_id in region_ids {
             let rp = region_path(path, *region_id);
             let journal = Arc::new(Journal::open(&rp, sync_policy)?);
-            let state = if *region_id == active_region { RegionState::Open } else { RegionState::Sealed };
+            let state = if *region_id == active_region {
+                RegionState::Open
+            } else {
+                RegionState::Sealed
+            };
             let meta = Self::build_meta_from_journal(*region_id, state, &journal);
             metas.insert(*region_id, meta);
             regions.insert(*region_id, journal);
@@ -64,7 +68,11 @@ impl RegionManager {
     }
 
     /// 扫描 journal 构建 RegionMeta
-    fn build_meta_from_journal(region_id: u16, state: RegionState, journal: &Journal) -> RegionMeta {
+    fn build_meta_from_journal(
+        region_id: u16,
+        state: RegionState,
+        journal: &Journal,
+    ) -> RegionMeta {
         let mut meta = RegionMeta::new(region_id, state, journal.file_size());
         if let Ok(records) = journal.recovery_scan() {
             for (payload, _) in records {
@@ -119,7 +127,10 @@ impl RegionManager {
         let journal = Arc::new(Journal::open_memory()?);
         let mut regions = HashMap::new();
         let mut metas = HashMap::new();
-        metas.insert(0, RegionMeta::new(0, RegionState::Open, journal.file_size()));
+        metas.insert(
+            0,
+            RegionMeta::new(0, RegionState::Open, journal.file_size()),
+        );
         regions.insert(0, journal);
         Ok(Self {
             base_path: PathBuf::from(":memory:"),
@@ -134,7 +145,10 @@ impl RegionManager {
 
     pub(crate) fn get_region(&self, region_id: u16) -> std::io::Result<Arc<Journal>> {
         self.regions.read().get(&region_id).cloned().ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::NotFound, format!("region {} not found", region_id))
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("region {} not found", region_id),
+            )
         })
     }
 }

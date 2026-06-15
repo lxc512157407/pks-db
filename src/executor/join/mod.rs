@@ -41,7 +41,11 @@ impl DsqpExecutor {
                 None => continue,
             };
             result_rows = self.execute_multi_hop_join_for_target(
-                req, target_table, path, result_rows, is_left_join,
+                req,
+                target_table,
+                path,
+                result_rows,
+                is_left_join,
             )?;
             if result_rows.is_empty() {
                 break;
@@ -63,8 +67,11 @@ impl DsqpExecutor {
 
     /// 对单个关联表执行多跳 JOIN（逐跳匹配并合并）
     fn execute_multi_hop_join_for_target(
-        &self, req: &DsqpRequest, target_table: &str,
-        path: &[JoinHop], result_rows: Vec<HashMap<String, Value>>,
+        &self,
+        req: &DsqpRequest,
+        target_table: &str,
+        path: &[JoinHop],
+        result_rows: Vec<HashMap<String, Value>>,
         is_left_join: bool,
     ) -> PksResult<Vec<HashMap<String, Value>>> {
         let mut result_rows = result_rows;
@@ -72,18 +79,28 @@ impl DsqpExecutor {
             let is_last_hop = hop_idx == path.len() - 1;
             let join_key_field = resolve_hop_join_key_field(path, hop_idx);
             let join_values = collect_join_values(&result_rows, &join_key_field);
-            if join_values.is_empty() { return Ok(vec![]); }
-            let target_rows = self.fetch_hop_target_rows(
-                req, hop, target_table, is_last_hop, &join_values,
-            )?;
+            if join_values.is_empty() {
+                return Ok(vec![]);
+            }
+            let target_rows =
+                self.fetch_hop_target_rows(req, hop, target_table, is_last_hop, &join_values)?;
             let target_fields = if is_last_hop {
                 req.fields.get(target_table).filter(|f| !f.is_empty())
-            } else { None };
+            } else {
+                None
+            };
             result_rows = self.execute_vectorized_join(
-                &result_rows, &target_rows, &join_key_field,
-                &hop.target_key, &hop.table, target_fields, is_left_join,
+                &result_rows,
+                &target_rows,
+                &join_key_field,
+                &hop.target_key,
+                &hop.table,
+                target_fields,
+                is_left_join,
             );
-            if result_rows.is_empty() { break; }
+            if result_rows.is_empty() {
+                break;
+            }
         }
         Ok(result_rows)
     }
@@ -106,7 +123,11 @@ impl DsqpExecutor {
         let target_rows = self.storage.scan_filtered(&hop.table, &target_filters)?;
         Ok(target_rows
             .iter()
-            .map(|r| r.iter().map(|(k, v)| (k.to_string(), v.to_json_value())).collect())
+            .map(|r| {
+                r.iter()
+                    .map(|(k, v)| (k.to_string(), v.to_json_value()))
+                    .collect()
+            })
             .collect())
     }
 
@@ -128,8 +149,13 @@ impl DsqpExecutor {
         // FFX 向量化 JOIN 在所有数据量上都不劣于行式 JOIN
         // （预分配 + extend 比 insert 更快），所以始终使用
         self.execute_vectorized_join(
-            main_rows, target_rows, join_key, target_key,
-            target_prefix, target_fields, is_left_join,
+            main_rows,
+            target_rows,
+            join_key,
+            target_key,
+            target_prefix,
+            target_fields,
+            is_left_join,
         )
     }
 
@@ -153,7 +179,8 @@ impl DsqpExecutor {
         target_fields: Option<&Vec<String>>,
         is_left_join: bool,
     ) -> Vec<HashMap<String, Value>> {
-        let target_map = build_target_hash_map(target_rows, target_key, target_prefix, target_fields);
+        let target_map =
+            build_target_hash_map(target_rows, target_key, target_prefix, target_fields);
         let null_row = build_null_row_template(&target_map, is_left_join);
         match_and_merge_rows(main_rows, &target_map, &null_row, join_key, is_left_join)
     }

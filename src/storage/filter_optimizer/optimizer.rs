@@ -1,4 +1,4 @@
-﻿//! Filter Optimizer — 核心过滤管线
+//! Filter Optimizer — 核心过滤管线
 //!
 //! 四级瀑布式过滤:
 //!   全部块 → [L1 Aeris] → [L2 ZoneMap] → [L3 Bloom] → 候选块
@@ -7,10 +7,7 @@
 
 use super::conditions::{FilterCondition, FilterGroup};
 use super::context::TableFilterContext;
-use super::stats::{
-    order_by_selectivity, select_strategy,
-    FilterStats, FilterStrategy,
-};
+use super::stats::{order_by_selectivity, select_strategy, FilterStats, FilterStrategy};
 
 /// 过滤优化器 — 四级瀑布式过滤
 ///
@@ -66,12 +63,13 @@ impl FilterOptimizer {
         let ordered = order_by_selectivity(&conditions.conditions, ctx);
 
         // ── L1: Aeris Filter（范围预测）──
-        if matches!(strategy, FilterStrategy::FullCascade | FilterStrategy::RangeOnly) {
+        if matches!(
+            strategy,
+            FilterStrategy::FullCascade | FilterStrategy::RangeOnly
+        ) {
             let start = std::time::Instant::now();
 
-            candidates.retain(|&block_idx| {
-                self.pass_aeris(block_idx, &ordered, conditions, ctx)
-            });
+            candidates.retain(|&block_idx| self.pass_aeris(block_idx, &ordered, conditions, ctx));
 
             stats.aeris_time_us = start.elapsed().as_micros() as u64;
             stats.after_aeris = candidates.len();
@@ -80,12 +78,17 @@ impl FilterOptimizer {
         }
 
         // ── L2: ZoneMap（min/max 剪枝）──
-        if matches!(strategy, FilterStrategy::FullCascade | FilterStrategy::RangeOnly | FilterStrategy::EqualityOnly | FilterStrategy::ZoneMapOnly) {
+        if matches!(
+            strategy,
+            FilterStrategy::FullCascade
+                | FilterStrategy::RangeOnly
+                | FilterStrategy::EqualityOnly
+                | FilterStrategy::ZoneMapOnly
+        ) {
             let start = std::time::Instant::now();
 
-            candidates.retain(|&block_idx| {
-                self.pass_zone_map(block_idx, &ordered, conditions, ctx)
-            });
+            candidates
+                .retain(|&block_idx| self.pass_zone_map(block_idx, &ordered, conditions, ctx));
 
             stats.zone_map_time_us = start.elapsed().as_micros() as u64;
             stats.after_zone_map = candidates.len();
@@ -94,12 +97,13 @@ impl FilterOptimizer {
         }
 
         // ── L3: Bloom Filter（等值预判）──
-        if matches!(strategy, FilterStrategy::FullCascade | FilterStrategy::EqualityOnly) {
+        if matches!(
+            strategy,
+            FilterStrategy::FullCascade | FilterStrategy::EqualityOnly
+        ) {
             let start = std::time::Instant::now();
 
-            candidates.retain(|&block_idx| {
-                self.pass_bloom(block_idx, &ordered, conditions, ctx)
-            });
+            candidates.retain(|&block_idx| self.pass_bloom(block_idx, &ordered, conditions, ctx));
 
             stats.bloom_time_us = start.elapsed().as_micros() as u64;
             stats.after_bloom = candidates.len();
@@ -166,7 +170,11 @@ impl FilterOptimizer {
     }
 
     /// 检查单个 ZoneMap 是否满足条件
-    fn check_zone_map(&self, cond: &FilterCondition, zm: &crate::storage::columnar_store::ZoneMap) -> bool {
+    fn check_zone_map(
+        &self,
+        cond: &FilterCondition,
+        zm: &crate::storage::columnar_store::ZoneMap,
+    ) -> bool {
         match cond {
             FilterCondition::Eq { value, .. } => zm.may_contain(value),
             FilterCondition::Gt { value, .. } => {

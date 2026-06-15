@@ -46,9 +46,7 @@ pub fn get(fp: &str) -> Option<Arc<DsqpResponse>> {
 }
 
 /// 存入查询结果缓存
-pub fn put(
-    fp: String, response: DsqpResponse, _ttl: Option<Duration>,
-) -> Arc<DsqpResponse> {
+pub fn put(fp: String, response: DsqpResponse, _ttl: Option<Duration>) -> Arc<DsqpResponse> {
     record_table_fp(&response.table, &fp);
     // A47: 记录未命中模式（put 表示缓存未命中后回填）
     {
@@ -82,10 +80,10 @@ pub fn invalidate_table(table: &str) {
 /// 记录表与指纹的映射关系
 pub fn record_table_fp(table: &str, fp: &str) {
     let mut mapping = TABLE_FP_MAPPING.write().unwrap();
-    mapping
-        .entry(table.to_string())
-        .or_default()
-        .push(fp.to_string());
+    let fps = mapping.entry(table.to_string()).or_default();
+    if !fps.iter().any(|existing| existing == fp) {
+        fps.push(fp.to_string());
+    }
 }
 
 /// 查询缓存统计
@@ -135,8 +133,16 @@ mod tests {
         let _g = CACHE_GUARD.lock();
         let fp_a = fingerprint("select", "ta", &HashMap::new(), &HashMap::new());
         let fp_b = fingerprint("select", "tb", &HashMap::new(), &HashMap::new());
-        put(fp_a.clone(), DsqpResponse::ok("select", "ta", vec![], None), None);
-        put(fp_b.clone(), DsqpResponse::ok("select", "tb", vec![], None), None);
+        put(
+            fp_a.clone(),
+            DsqpResponse::ok("select", "ta", vec![], None),
+            None,
+        );
+        put(
+            fp_b.clone(),
+            DsqpResponse::ok("select", "tb", vec![], None),
+            None,
+        );
         invalidate_table("ta");
         assert!(get(&fp_a).is_none());
         assert!(get(&fp_b).is_some());
@@ -147,7 +153,11 @@ mod tests {
     fn test_clear() {
         let _g = CACHE_GUARD.lock();
         let fp = fingerprint("select", "x", &HashMap::new(), &HashMap::new());
-        put(fp.clone(), DsqpResponse::ok("select", "x", vec![], None), None);
+        put(
+            fp.clone(),
+            DsqpResponse::ok("select", "x", vec![], None),
+            None,
+        );
         clear();
         assert!(get(&fp).is_none());
     }
@@ -161,7 +171,11 @@ mod tests {
     fn test_invalidate_table_idempotent() {
         let _g = CACHE_GUARD.lock();
         let fp = fingerprint("select", "idem", &HashMap::new(), &HashMap::new());
-        put(fp.clone(), DsqpResponse::ok("select", "idem", vec![], None), None);
+        put(
+            fp.clone(),
+            DsqpResponse::ok("select", "idem", vec![], None),
+            None,
+        );
         invalidate_table("idem");
         invalidate_table("idem");
     }
@@ -170,8 +184,16 @@ mod tests {
     fn test_put_overwrites() {
         let _g = CACHE_GUARD.lock();
         let fp = fingerprint("select", "ow", &HashMap::new(), &HashMap::new());
-        put(fp.clone(), DsqpResponse::ok("select", "ow", vec![], Some(0)), None);
-        put(fp.clone(), DsqpResponse::ok("select", "ow", vec![], Some(42)), None);
+        put(
+            fp.clone(),
+            DsqpResponse::ok("select", "ow", vec![], Some(0)),
+            None,
+        );
+        put(
+            fp.clone(),
+            DsqpResponse::ok("select", "ow", vec![], Some(42)),
+            None,
+        );
         assert_eq!(get(&fp).unwrap().total, Some(42));
         clear();
     }

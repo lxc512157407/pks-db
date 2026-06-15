@@ -1,4 +1,4 @@
-﻿//! 图感知重排序 (Graph-Aware Reranking)
+//! 图感知重排序 (Graph-Aware Reranking)
 //!
 //! 输入：RRF 融合结果 + 知识图谱 + 社区
 //! 输出：重排序后的结果
@@ -47,14 +47,26 @@ pub fn graph_rerank(
     config: &RerankConfig,
 ) -> Vec<(u64, f64)> {
     let entity_community = build_entity_community_map(communities);
-    let query_communities: HashSet<usize> = query_entities.iter()
+    let query_communities: HashSet<usize> = query_entities
+        .iter()
         .filter_map(|e| entity_community.get(e.as_str()).copied())
         .collect();
 
-    let mut reranked: Vec<(u64, f64)> = results.iter().map(|&(id, score)| {
-        let boost = calc_doc_boost(id, kg, &entity_community, &query_communities, query_entities, doc_entity_map, config);
-        (id, score + boost)
-    }).collect();
+    let mut reranked: Vec<(u64, f64)> = results
+        .iter()
+        .map(|&(id, score)| {
+            let boost = calc_doc_boost(
+                id,
+                kg,
+                &entity_community,
+                &query_communities,
+                query_entities,
+                doc_entity_map,
+                config,
+            );
+            (id, score + boost)
+        })
+        .collect();
 
     reranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
     reranked
@@ -86,7 +98,9 @@ fn calc_doc_boost(
         }
 
         // 连接度
-        let degree = kg.all_triples().iter()
+        let degree = kg
+            .all_triples()
+            .iter()
             .filter(|t| t.subject == *entity || t.object == *entity)
             .count();
         if degree > 0 {

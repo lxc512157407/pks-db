@@ -1,4 +1,4 @@
-﻿//! 实体抽取模块
+//! 实体抽取模块
 //!
 //! 策略 1：共现窗口 — 滑动窗口内相邻的显著词对 → co_occurs_with 关系
 //! 策略 2：模式匹配 — "A verb B" 模式 → (A, verb, B)
@@ -28,9 +28,18 @@ impl Default for ExtractorConfig {
             min_entity_len: 2,
             max_entity_len: 50,
             relation_patterns: vec![
-                "is".into(), "has".into(), "contains".into(), "belongs_to".into(),
-                "related_to".into(), "part_of".into(), "uses".into(), "creates".into(),
-                "supports".into(), "enables".into(), "includes".into(), "connects".into(),
+                "is".into(),
+                "has".into(),
+                "contains".into(),
+                "belongs_to".into(),
+                "related_to".into(),
+                "part_of".into(),
+                "uses".into(),
+                "creates".into(),
+                "supports".into(),
+                "enables".into(),
+                "includes".into(),
+                "connects".into(),
             ],
         }
     }
@@ -83,7 +92,9 @@ impl EntityExtractor {
     fn extract_cooccurrence(&self, text: &str, doc_id: Option<u64>) -> Vec<ExtractedTriple> {
         let tokens: Vec<&str> = text
             .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
-            .filter(|t| t.len() >= self.config.min_entity_len && t.len() <= self.config.max_entity_len)
+            .filter(|t| {
+                t.len() >= self.config.min_entity_len && t.len() <= self.config.max_entity_len
+            })
             .collect();
 
         let mut triples = Vec::new();
@@ -116,22 +127,21 @@ impl EntityExtractor {
 
         for pattern in &self.config.relation_patterns {
             for (i, word) in words.iter().enumerate() {
-                if word == pattern
-                    && i > 0 && i + 1 < words.len() {
-                        let subject = words[i - 1].to_string();
-                        let object = words[i + 1].to_string();
-                        if subject.len() >= self.config.min_entity_len
-                            && object.len() >= self.config.min_entity_len
-                        {
-                            triples.push(ExtractedTriple {
-                                subject,
-                                predicate: pattern.clone(),
-                                object,
-                                confidence: 0.8,
-                                source_doc_id: doc_id,
-                            });
-                        }
+                if word == pattern && i > 0 && i + 1 < words.len() {
+                    let subject = words[i - 1].to_string();
+                    let object = words[i + 1].to_string();
+                    if subject.len() >= self.config.min_entity_len
+                        && object.len() >= self.config.min_entity_len
+                    {
+                        triples.push(ExtractedTriple {
+                            subject,
+                            predicate: pattern.clone(),
+                            object,
+                            confidence: 0.8,
+                            source_doc_id: doc_id,
+                        });
                     }
+                }
             }
         }
 

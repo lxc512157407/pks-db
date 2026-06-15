@@ -1,4 +1,4 @@
-﻿//! 列存存储引擎 — 基于 SIGMOD'26 L3 思想适配
+//! 列存存储引擎 — 基于 SIGMOD'26 L3 思想适配
 //!
 //! L3: A GPU-Native Co-Designed Data Format for Learned Lossless
 //! Lightweight Compression (SIGMOD'26, 清华/人大)
@@ -14,15 +14,15 @@
 //!   ColumnBlock: 固定行数的列数据块（如 1024 行）
 //!   每个块包含: null_bitmap + data_buffer + zone_map + encoding
 
+pub mod block;
+pub mod manager;
+pub mod table;
 pub mod types;
 pub mod zone_map;
-pub mod block;
-pub mod table;
-pub mod manager;
 
 // 重新导出所有公共接口，保持对外接口不变
-pub use types::{ColumnValue, ColumnType, Encoding, Aggregation, compare_values, values_equal};
-pub use zone_map::ZoneMap;
 pub use block::{ColumnBlock, BLOCK_SIZE};
-pub use table::{ColumnarSchema, ColumnDef, ColumnarTable, BlockStats};
 pub use manager::ColumnarManager;
+pub use table::{BlockStats, ColumnDef, ColumnarSchema, ColumnarTable};
+pub use types::{compare_values, values_equal, Aggregation, ColumnType, ColumnValue, Encoding};
+pub use zone_map::ZoneMap;

@@ -1,4 +1,4 @@
-﻿//! 杂项操作模块 - 去重、图扩展、ALT-Index、CAMAL 调优
+//! 杂项操作模块 - 去重、图扩展、ALT-Index、CAMAL 调优
 //!
 //! 职责：
 //! 1. DedupCheck/DedupFind：文本去重
@@ -9,4 +9,3 @@
 mod camal_ops;
 mod dedup_ops;
 mod graph_altindex_camal_ops;
-

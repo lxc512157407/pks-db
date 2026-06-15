@@ -1,4 +1,4 @@
-﻿//! Saga 跨表事务编排器
+//! Saga 跨表事务编排器
 //!
 //! 与传统 ACID 事务不同，Saga 采用"逐步补偿"策略：
 //!   1. 顺序执行每个 Saga 步骤
@@ -6,7 +6,7 @@
 //!   3. 每个 Saga 步骤是一个普通的 DSQP 操作
 //!   4. 每个补偿操作也是普通的 DSQP 操作（通常是 Delete 或恢复旧值）
 
-mod types;
 mod executor;
-pub use types::{SagaStep, SagaResult, SagaStepResult};
+mod types;
 pub use executor::SagaExecutor;
+pub use types::{SagaResult, SagaStep, SagaStepResult};

@@ -1,3 +1,4 @@
+mod crack_ivf;
 /// 向量检索引擎 — PKS-DB 最核心的检索模块
 ///
 /// 集成 20+ 篇顶会论文（SIGMOD/VLDB/ICML/NeurIPS 2025-2026）的实现：
@@ -34,7 +35,6 @@
 /// - **QuakeAdaptive** — 自适应分区选择
 /// - **VectorStream** — 流式向量处理
 mod distance;
-mod crack_ivf;
 mod engine_router;
 pub(crate) mod ensemble_bloom;
 pub(crate) mod gptuner;
@@ -62,8 +62,8 @@ pub(crate) mod turbo_quant;
 pub(crate) mod vector_stream;
 pub(crate) mod watermark;
 
-pub use distance::{distance, normalize, DistanceMetric};
 pub use crack_ivf::{CrackIvfConfig, CrackIvfIndex};
+pub use distance::{distance, normalize, DistanceMetric};
 pub use engine_router::{EngineType, RouterConfig, VectorEngineRouter};
 pub use gptuner::{DatasetProfile, GPTuner, GPTunerConfig, GPTunerStats, TuningRecommendation};
 pub use graph_vector::{GraphEdge, GraphVectorIndex, GraphVectorNode, HybridQuery, HybridResult};

@@ -138,7 +138,8 @@ impl CostModel {
         let sealed_ratio = 1.0 - active_ratio;
 
         point_ratio * point_read_amp
-            + (1.0 - point_ratio) * (active_ratio * active_scan_amp + sealed_ratio * sealed_scan_amp)
+            + (1.0 - point_ratio)
+                * (active_ratio * active_scan_amp + sealed_ratio * sealed_scan_amp)
     }
 
     /// 空间放大模型

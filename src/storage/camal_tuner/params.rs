@@ -42,10 +42,10 @@ pub struct BitcaskParams {
 impl Default for BitcaskParams {
     fn default() -> Self {
         BitcaskParams {
-            region_size_mb: 64,        // 64MB（与 DEFAULT_MAX_REGION_BYTES 一致）
-            gc_sealed_threshold: 8,    // 8 个 sealed region 触发 GC
-            batch_buffer_kb: 256,      // 256KB
-            flush_interval_ms: 10,     // 10ms
+            region_size_mb: 64,     // 64MB（与 DEFAULT_MAX_REGION_BYTES 一致）
+            gc_sealed_threshold: 8, // 8 个 sealed region 触发 GC
+            batch_buffer_kb: 256,   // 256KB
+            flush_interval_ms: 10,  // 10ms
         }
     }
 }

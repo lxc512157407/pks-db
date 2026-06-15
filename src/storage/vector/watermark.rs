@@ -89,11 +89,19 @@ impl VectorWatermark {
         let mut transparent = Vec::new();
         for (nid, node_opt) in index.nodes.iter().enumerate() {
             if let Some(node) = node_opt {
-                if node.neighbors.is_empty() { continue; }
+                if node.neighbors.is_empty() {
+                    continue;
+                }
                 // 底层邻居数 >= 3 才有嵌入空间
                 let bottom_neighbors = node.neighbors.last().map(|n| n.len()).unwrap_or(0);
-                if bottom_neighbors < 3 { continue; }
-                let freq = self.query_frequency.get(&(nid as NodeId)).copied().unwrap_or(0);
+                if bottom_neighbors < 3 {
+                    continue;
+                }
+                let freq = self
+                    .query_frequency
+                    .get(&(nid as NodeId))
+                    .copied()
+                    .unwrap_or(0);
                 if freq <= self.config.transparency_threshold {
                     transparent.push(nid as NodeId);
                 }
@@ -118,7 +126,10 @@ impl VectorWatermark {
         }
 
         // 将水印数据转为 bits
-        let bits: Vec<u8> = data.iter().flat_map(|&b| (0..8).map(move |i| (b >> i) & 1)).collect();
+        let bits: Vec<u8> = data
+            .iter()
+            .flat_map(|&b| (0..8).map(move |i| (b >> i) & 1))
+            .collect();
         let max_bits = transparent.len() * self.config.bits_per_neighbor_list;
         let embed_bits = bits.len().min(max_bits).min(self.config.capacity);
 
@@ -126,11 +137,15 @@ impl VectorWatermark {
         let mut embedded_nodes = 0;
 
         for &nid in &transparent {
-            if bit_idx >= embed_bits { break; }
+            if bit_idx >= embed_bits {
+                break;
+            }
 
             if let Some(Some(node)) = index.nodes.get_mut(nid as usize) {
                 if let Some(bottom_layer) = node.neighbors.last_mut() {
-                    if bottom_layer.len() < 3 { continue; }
+                    if bottom_layer.len() < 3 {
+                        continue;
+                    }
 
                     // 利用伪随机排列确定基准排序
                     let hash = simple_hash(self.config.secret_key, nid);
@@ -157,7 +172,8 @@ impl VectorWatermark {
 
     /// 验证水印
     pub fn verify(&self, index: &HnswIndex, expected_data: &[u8]) -> WatermarkVerifyResult {
-        let expected_bits: Vec<u8> = expected_data.iter()
+        let expected_bits: Vec<u8> = expected_data
+            .iter()
             .flat_map(|&b| (0..8).map(move |i| (b >> i) & 1))
             .collect();
 
@@ -166,16 +182,21 @@ impl VectorWatermark {
         let mut checked = 0;
 
         for (idx, &nid) in self.watermarked_nodes.iter().enumerate() {
-            if idx >= expected_bits.len() { break; }
+            if idx >= expected_bits.len() {
+                break;
+            }
 
             if let Some(Some(node)) = index.nodes.get(nid as usize) {
                 if let Some(bottom_layer) = node.neighbors.last() {
-                    if bottom_layer.len() < 3 { continue; }
+                    if bottom_layer.len() < 3 {
+                        continue;
+                    }
 
                     let hash = simple_hash(self.config.secret_key, nid);
                     // 提取 bit: 检查最后两个邻居的排列是否被交换过
-                    let is_swapped = bottom_layer.len() >= 2 &&
-                        bottom_layer[bottom_layer.len() - 1] > bottom_layer[bottom_layer.len() - 2];
+                    let is_swapped = bottom_layer.len() >= 2
+                        && bottom_layer[bottom_layer.len() - 1]
+                            > bottom_layer[bottom_layer.len() - 2];
                     let extracted_bit = if is_swapped { (hash % 2) ^ 1 } else { hash % 2 };
 
                     extracted_bits.push(extracted_bit as u8);
@@ -189,7 +210,8 @@ impl VectorWatermark {
         }
 
         // 将提取的 bits 转回 bytes
-        let extracted_data: Vec<u8> = extracted_bits.chunks(8)
+        let extracted_data: Vec<u8> = extracted_bits
+            .chunks(8)
             .map(|chunk| {
                 let mut byte = 0u8;
                 for (i, &bit) in chunk.iter().enumerate() {
@@ -199,7 +221,11 @@ impl VectorWatermark {
             })
             .collect();
 
-        let confidence = if checked > 0 { matched as f32 / checked as f32 } else { 0.0 };
+        let confidence = if checked > 0 {
+            matched as f32 / checked as f32
+        } else {
+            0.0
+        };
         let detected = confidence > 0.6;
 
         WatermarkVerifyResult {
@@ -217,7 +243,9 @@ impl VectorWatermark {
             embedded_nodes: self.watermarked_nodes.len(),
             watermark_size: self.watermark_data.len(),
             capacity: self.config.capacity,
-            transparent_count: self.query_frequency.values()
+            transparent_count: self
+                .query_frequency
+                .values()
                 .filter(|&&f| f <= self.config.transparency_threshold)
                 .count(),
         }

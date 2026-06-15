@@ -1,4 +1,4 @@
-﻿//! CrackIVF 分区裂开与聚类模块
+//! CrackIVF 分区裂开与聚类模块
 //!
 //! 实现自适应分区裂开（cracking）逻辑：
 //! - try_crack_partition: 查询后尝试裂开被访问的分区
@@ -15,16 +15,23 @@ impl CrackIvfIndex {
     /// 条件：分区向量数 > split_threshold 且总分区数 < max_partitions
     /// 方法：用 k-means (k=2) 将分区一分为二
     pub(super) fn try_crack_partition(&mut self, pid: usize) {
-        if self.partitions.len() >= self.config.max_partitions { return; }
+        if self.partitions.len() >= self.config.max_partitions {
+            return;
+        }
 
         let members = self.partitions[pid].members.clone();
-        if members.len() < self.config.split_threshold * 2 { return; }
+        if members.len() < self.config.split_threshold * 2 {
+            return;
+        }
 
         // 获取分区内的向量
-        let vectors: Vec<&Vec<f32>> = members.iter()
+        let vectors: Vec<&Vec<f32>> = members
+            .iter()
             .filter_map(|vid| self.vectors.get(vid))
             .collect();
-        if vectors.len() < 4 { return; }
+        if vectors.len() < 4 {
+            return;
+        }
 
         // k=2 k-means 裂开
         let dim = self.config.dim;
@@ -46,7 +53,9 @@ impl CrackIvfIndex {
         }
 
         // 如果裂开无效（一边为空），跳过
-        if group_a.is_empty() || group_b.is_empty() { return; }
+        if group_a.is_empty() || group_b.is_empty() {
+            return;
+        }
 
         // 替换原分区为 group_a，新增 group_b
         self.partitions[pid] = CrackPartition {
@@ -63,14 +72,19 @@ impl CrackIvfIndex {
 
     /// 初始裂开：将全局分区快速分成多个分区
     pub(super) fn crack_all(&mut self) {
-        if self.vectors.is_empty() { return; }
+        if self.vectors.is_empty() {
+            return;
+        }
 
-        let target_partitions = self.config.max_partitions.min(
-            (self.vectors.len() / self.config.split_threshold).max(2)
-        );
+        let target_partitions = self
+            .config
+            .max_partitions
+            .min((self.vectors.len() / self.config.split_threshold).max(2));
 
         // 收集所有向量和 ID
-        let all_data: Vec<(crate::storage::vector::hnsw::VectorId, Vec<f32>)> = self.vectors.iter()
+        let all_data: Vec<(crate::storage::vector::hnsw::VectorId, Vec<f32>)> = self
+            .vectors
+            .iter()
             .map(|(id, vec)| (*id, vec.clone()))
             .collect();
         let vectors_only: Vec<&Vec<f32>> = all_data.iter().map(|(_, v)| v).collect();
@@ -79,7 +93,8 @@ impl CrackIvfIndex {
         let centroids = self.kmeans(&vectors_only, target_partitions, 5);
 
         // 分配到最近中心
-        let mut new_partitions: Vec<CrackPartition> = centroids.iter()
+        let mut new_partitions: Vec<CrackPartition> = centroids
+            .iter()
             .map(|c| CrackPartition {
                 centroid: c.clone(),
                 members: Vec::new(),
@@ -101,7 +116,8 @@ impl CrackIvfIndex {
         }
 
         // 移除空分区
-        self.partitions = new_partitions.into_iter()
+        self.partitions = new_partitions
+            .into_iter()
             .filter(|p| !p.members.is_empty())
             .collect();
     }
@@ -137,19 +153,27 @@ impl CrackIvfIndex {
                 let da = distance(vec, &centroid_a, self.config.metric);
                 let db = distance(vec, &centroid_b, self.config.metric);
                 if da <= db {
-                    for j in 0..dim { sum_a[j] += vec[j]; }
+                    for j in 0..dim {
+                        sum_a[j] += vec[j];
+                    }
                     count_a += 1;
                 } else {
-                    for j in 0..dim { sum_b[j] += vec[j]; }
+                    for j in 0..dim {
+                        sum_b[j] += vec[j];
+                    }
                     count_b += 1;
                 }
             }
 
             if count_a > 0 {
-                for j in 0..dim { centroid_a[j] = sum_a[j] / count_a as f32; }
+                for j in 0..dim {
+                    centroid_a[j] = sum_a[j] / count_a as f32;
+                }
             }
             if count_b > 0 {
-                for j in 0..dim { centroid_b[j] = sum_b[j] / count_b as f32; }
+                for j in 0..dim {
+                    centroid_b[j] = sum_b[j] / count_b as f32;
+                }
             }
         }
 
@@ -160,7 +184,9 @@ impl CrackIvfIndex {
     fn kmeans(&self, data: &[&Vec<f32>], k: usize, max_iters: usize) -> Vec<Vec<f32>> {
         let dim = self.config.dim;
         let n = data.len().min(k * 2);
-        if n == 0 || data.is_empty() { return vec![vec![0.0; dim]; k]; }
+        if n == 0 || data.is_empty() {
+            return vec![vec![0.0; dim]; k];
+        }
 
         // stride 采样初始化
         let step = data.len() / k;
@@ -182,7 +208,9 @@ impl CrackIvfIndex {
                         best = i;
                     }
                 }
-                for j in 0..dim { sums[best][j] += vec[j]; }
+                for j in 0..dim {
+                    sums[best][j] += vec[j];
+                }
                 counts[best] += 1;
             }
 
@@ -191,12 +219,16 @@ impl CrackIvfIndex {
                 if counts[i] > 0 {
                     for j in 0..dim {
                         let new_val = sums[i][j] / counts[i] as f32;
-                        if (centroids[i][j] - new_val).abs() > 1e-6 { changed = true; }
+                        if (centroids[i][j] - new_val).abs() > 1e-6 {
+                            changed = true;
+                        }
                         centroids[i][j] = new_val;
                     }
                 }
             }
-            if !changed { break; }
+            if !changed {
+                break;
+            }
         }
 
         centroids

@@ -46,12 +46,23 @@ impl GroupCommitWal {
             .name("pks-wal-group-commit".to_string())
             .spawn(move || {
                 Self::group_commit_loop(
-                    &wal_path, rx, shutdown_clone, lsn_clone,
-                    max_batch, max_wait, max_size,
+                    &wal_path,
+                    rx,
+                    shutdown_clone,
+                    lsn_clone,
+                    max_batch,
+                    max_wait,
+                    max_size,
                 );
             })?;
 
-        Ok(Self { config, lsn, tx, handle: Some(handle), shutdown })
+        Ok(Self {
+            config,
+            lsn,
+            tx,
+            handle: Some(handle),
+            shutdown,
+        })
     }
 
     /// 同步写入 WAL（阻塞等待 Group Commit 完成）
@@ -61,7 +72,10 @@ impl GroupCommitWal {
         entry.checksum = crc32(&entry.data);
 
         let (done_tx, done_rx) = std::sync::mpsc::channel();
-        let req = WalWriteRequest { entry, done_tx: Some(done_tx) };
+        let req = WalWriteRequest {
+            entry,
+            done_tx: Some(done_tx),
+        };
 
         self.tx
             .send(req)
@@ -70,7 +84,10 @@ impl GroupCommitWal {
         match done_rx.recv() {
             Ok(Ok(lsn)) => Ok(lsn),
             Ok(Err(e)) => Err(io::Error::other(e)),
-            Err(_) => Err(io::Error::new(io::ErrorKind::BrokenPipe, "WAL done channel closed")),
+            Err(_) => Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "WAL done channel closed",
+            )),
         }
     }
 
@@ -80,7 +97,10 @@ impl GroupCommitWal {
         entry.lsn = lsn;
         entry.checksum = crc32(&entry.data);
 
-        let req = WalWriteRequest { entry, done_tx: None };
+        let req = WalWriteRequest {
+            entry,
+            done_tx: None,
+        };
 
         self.tx
             .send(req)

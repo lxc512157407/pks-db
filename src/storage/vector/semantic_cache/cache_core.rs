@@ -149,20 +149,25 @@ impl SemanticCacheOptimizer {
         if self.cache.len() >= self.config.max_entries {
             self.evict();
         }
-        self.cache.insert(bucket, SemanticCacheEntry {
-            query_vector: query.to_vec(),
-            results,
-            created_at: Instant::now(),
-            hits: 0,
-            similarity_threshold: self.config.similarity_threshold,
-            vcache_accepts: 0,
-            vcache_rejects: 0,
-        });
+        self.cache.insert(
+            bucket,
+            SemanticCacheEntry {
+                query_vector: query.to_vec(),
+                results,
+                created_at: Instant::now(),
+                hits: 0,
+                similarity_threshold: self.config.similarity_threshold,
+                vcache_accepts: 0,
+                vcache_rejects: 0,
+            },
+        );
     }
 
     /// LRU 驱逐（结合 vCache accept 率，优先驱逐低质量条目）
     fn evict(&mut self) {
-        if self.cache.is_empty() { return; }
+        if self.cache.is_empty() {
+            return;
+        }
         let mut worst_key = 0u64;
         let mut worst_score = f32::MAX;
         for (&key, entry) in &self.cache {
@@ -199,7 +204,8 @@ impl SemanticCacheOptimizer {
                 _ => RetrievalAction::Hold,
             }
         } else {
-            let recent = &self.rl_state.reward_history[self.rl_state.reward_history.len().saturating_sub(10)..];
+            let recent = &self.rl_state.reward_history
+                [self.rl_state.reward_history.len().saturating_sub(10)..];
             let avg = recent.iter().sum::<f32>() / recent.len() as f32;
             if avg < 0.7 {
                 RetrievalAction::Increase
@@ -213,18 +219,22 @@ impl SemanticCacheOptimizer {
         let lr = self.config.learning_rate;
         match action {
             RetrievalAction::Increase => {
-                self.rl_state.ef_search = ((self.rl_state.ef_search as f32 * (1.0 + lr)) as usize).min(500);
-                self.rl_state.nprobe = ((self.rl_state.nprobe as f32 * (1.0 + lr)) as usize).min(64);
+                self.rl_state.ef_search =
+                    ((self.rl_state.ef_search as f32 * (1.0 + lr)) as usize).min(500);
+                self.rl_state.nprobe =
+                    ((self.rl_state.nprobe as f32 * (1.0 + lr)) as usize).min(64);
             }
             RetrievalAction::Decrease => {
-                self.rl_state.ef_search = ((self.rl_state.ef_search as f32 * (1.0 - lr * 0.5)) as usize).max(10);
-                self.rl_state.nprobe = ((self.rl_state.nprobe as f32 * (1.0 - lr * 0.5)) as usize).max(1);
+                self.rl_state.ef_search =
+                    ((self.rl_state.ef_search as f32 * (1.0 - lr * 0.5)) as usize).max(10);
+                self.rl_state.nprobe =
+                    ((self.rl_state.nprobe as f32 * (1.0 - lr * 0.5)) as usize).max(1);
             }
             RetrievalAction::Hold => {}
         }
 
-        self.rl_state.epsilon = (self.rl_state.epsilon * self.config.epsilon_decay)
-            .max(self.config.min_epsilon);
+        self.rl_state.epsilon =
+            (self.rl_state.epsilon * self.config.epsilon_decay).max(self.config.min_epsilon);
     }
 
     /// 缓存统计
@@ -240,7 +250,8 @@ impl SemanticCacheOptimizer {
             avg_reward: if self.rl_state.reward_history.is_empty() {
                 0.0
             } else {
-                self.rl_state.reward_history.iter().sum::<f32>() / self.rl_state.reward_history.len() as f32
+                self.rl_state.reward_history.iter().sum::<f32>()
+                    / self.rl_state.reward_history.len() as f32
             },
         }
     }

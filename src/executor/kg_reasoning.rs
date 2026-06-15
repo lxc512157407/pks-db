@@ -29,9 +29,10 @@ fn graph_not_found(req: &DsqpRequest, operation: &str) -> DsqpResponse {
 impl DsqpExecutor {
     /// KG 路径查询
     pub fn execute_kg_path_query(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let subject = req.subject.as_deref().ok_or_else(|| {
-            PksError::ValidationError("subject 字段不能为空".into())
-        })?;
+        let subject = req
+            .subject
+            .as_deref()
+            .ok_or_else(|| PksError::ValidationError("subject 字段不能为空".into()))?;
         let predicates_str = req.predicates.as_deref().ok_or_else(|| {
             PksError::ValidationError("predicates 字段不能为空（逗号分隔谓词链）".into())
         })?;
@@ -40,9 +41,9 @@ impl DsqpExecutor {
             .map(|s| s.trim().to_string())
             .collect();
 
-        let mut graphs = KG_GRAPHS.write().map_err(|e| {
-            PksError::Internal(format!("获取知识图谱锁失败: {}", e))
-        })?;
+        let mut graphs = KG_GRAPHS
+            .write()
+            .map_err(|e| PksError::Internal(format!("获取知识图谱锁失败: {}", e)))?;
         if let Some(graph) = graphs.get_mut(&req.table) {
             let targets = graph.path_query(subject, &predicates);
             Ok(DsqpResponse {
@@ -67,17 +68,19 @@ impl DsqpExecutor {
 
     /// KG 传递闭包
     pub fn execute_kg_transitive_closure(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let subject = req.subject.as_deref().ok_or_else(|| {
-            PksError::ValidationError("subject 字段不能为空".into())
-        })?;
-        let predicate = req.predicate.as_deref().ok_or_else(|| {
-            PksError::ValidationError("predicate 字段不能为空".into())
-        })?;
+        let subject = req
+            .subject
+            .as_deref()
+            .ok_or_else(|| PksError::ValidationError("subject 字段不能为空".into()))?;
+        let predicate = req
+            .predicate
+            .as_deref()
+            .ok_or_else(|| PksError::ValidationError("predicate 字段不能为空".into()))?;
         let max_depth = req.max_depth.unwrap_or(10);
 
-        let mut graphs = KG_GRAPHS.write().map_err(|e| {
-            PksError::Internal(format!("获取知识图谱锁失败: {}", e))
-        })?;
+        let mut graphs = KG_GRAPHS
+            .write()
+            .map_err(|e| PksError::Internal(format!("获取知识图谱锁失败: {}", e)))?;
         if let Some(graph) = graphs.get_mut(&req.table) {
             let closure = graph.transitive_closure(subject, predicate, max_depth);
             let targets: Vec<String> = closure.into_iter().collect();
@@ -104,16 +107,15 @@ impl DsqpExecutor {
 
     /// KG 前向推理
     pub fn execute_kg_forward_reason(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let mut graphs = KG_GRAPHS.write().map_err(|e| {
-            PksError::Internal(format!("获取知识图谱锁失败: {}", e))
-        })?;
+        let mut graphs = KG_GRAPHS
+            .write()
+            .map_err(|e| PksError::Internal(format!("获取知识图谱锁失败: {}", e)))?;
         if let Some(graph) = graphs.get_mut(&req.table) {
             if let Some(rules) = req.data.get("rules").and_then(|v| v.as_array()) {
                 for rule_val in rules {
-                    if let Ok(rule) =
-                        serde_json::from_value::<crate::storage::kg_reasoner::InferenceRule>(
-                            rule_val.clone(),
-                        )
+                    if let Ok(rule) = serde_json::from_value::<
+                        crate::storage::kg_reasoner::InferenceRule,
+                    >(rule_val.clone())
                     {
                         graph.add_rule(rule);
                     }
@@ -143,9 +145,9 @@ impl DsqpExecutor {
 
     /// KG 统计信息
     pub fn execute_kg_stats(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let graphs = KG_GRAPHS.read().map_err(|e| {
-            PksError::Internal(format!("获取知识图谱锁失败: {}", e))
-        })?;
+        let graphs = KG_GRAPHS
+            .read()
+            .map_err(|e| PksError::Internal(format!("获取知识图谱锁失败: {}", e)))?;
         if let Some(graph) = graphs.get(&req.table) {
             let stats = graph.stats();
             Ok(DsqpResponse {

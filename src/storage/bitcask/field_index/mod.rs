@@ -1,3 +1,6 @@
+mod bincode_cursor;
+mod manager;
+mod normalize;
 /// 字段索引模块
 ///
 /// 基于 Posting List 的等值查询索引（后续可替换为 Roaring Bitmap）
@@ -14,11 +17,6 @@
 /// - 查询时：query_eq() / query_and() / query_or() / query_not()
 /// - compact 后：clear() + rebuild_from_records() 重建
 mod posting;
-mod bincode_cursor;
-mod normalize;
-mod manager;
 
-pub use posting::FieldPostingIndex;
 pub use manager::FieldIndexManager;
-
-
+pub use posting::FieldPostingIndex;

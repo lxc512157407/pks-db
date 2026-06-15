@@ -1,9 +1,9 @@
 /// Bitcask 后端插入操作模块
 use crate::error::{PksError, PksResult};
-use crate::storage::bitcask_backend::open::BitcaskBackend;
-use crate::storage::bitcask_backend::utils::get_field_names;
-use crate::storage::bitcask_backend::serialize::serialize_row;
 use crate::storage::binary_codec::zone_map::{BlockIndex, ZoneMap};
+use crate::storage::bitcask_backend::open::BitcaskBackend;
+use crate::storage::bitcask_backend::serialize::serialize_row;
+use crate::storage::bitcask_backend::utils::get_field_names;
 use crate::storage::pks_backend::{CompactValue, Row};
 use serde_json::Value;
 use smallvec::SmallVec;
@@ -13,7 +13,8 @@ use std::sync::Arc;
 impl BitcaskBackend {
     /// 直接写入 Row
     pub(crate) fn insert_row_impl(&self, table: &str, row: &Row) -> PksResult<()> {
-        let data = serialize_row(row, table);
+        let plain = serialize_row(row, table);
+        let data = self.seal_value_bytes(&plain)?;
         let key_bytes = row.key.to_le_bytes();
         let offset = self
             .engine
@@ -32,16 +33,28 @@ impl BitcaskBackend {
             let block = BlockIndex {
                 min_key: row.key,
                 max_key: row.key,
-                min_values: row.values.iter().map(|v| {
-                    crate::storage::binary_codec::encoding::encode_i64_ordered(
-                        v.as_i64().unwrap_or(0)
-                    ).to_le_bytes().to_vec()
-                }).collect(),
-                max_values: row.values.iter().map(|v| {
-                    crate::storage::binary_codec::encoding::encode_i64_ordered(
-                        v.as_i64().unwrap_or(0)
-                    ).to_le_bytes().to_vec()
-                }).collect(),
+                min_values: row
+                    .values
+                    .iter()
+                    .map(|v| {
+                        crate::storage::binary_codec::encoding::encode_i64_ordered(
+                            v.as_i64().unwrap_or(0),
+                        )
+                        .to_le_bytes()
+                        .to_vec()
+                    })
+                    .collect(),
+                max_values: row
+                    .values
+                    .iter()
+                    .map(|v| {
+                        crate::storage::binary_codec::encoding::encode_i64_ordered(
+                            v.as_i64().unwrap_or(0),
+                        )
+                        .to_le_bytes()
+                        .to_vec()
+                    })
+                    .collect(),
                 offset,
                 length: data.len() as u32,
                 row_count: 1,
@@ -93,6 +106,11 @@ impl BitcaskBackend {
             })
         };
 
+        let pairs: Vec<(Vec<u8>, Vec<u8>)> = pairs
+            .into_iter()
+            .map(|(key, data)| Ok((key, self.seal_value_bytes(&data)?)))
+            .collect::<PksResult<_>>()?;
+
         let offsets = self
             .engine
             .insert_many(table, &pairs)
@@ -116,7 +134,11 @@ impl BitcaskBackend {
     }
 
     #[allow(dead_code)]
-    pub(crate) fn insert_many_binary_impl(&self, table: &str, rows: &[(i64, SmallVec<[CompactValue; 32]>)]) -> PksResult<()> {
+    pub(crate) fn insert_many_binary_impl(
+        &self,
+        table: &str,
+        rows: &[(i64, SmallVec<[CompactValue; 32]>)],
+    ) -> PksResult<()> {
         if rows.is_empty() {
             return Ok(());
         }
@@ -241,9 +263,7 @@ impl BitcaskBackend {
                 continue;
             }
 
-            if idx.indexed_fields().is_empty()
-                || !idx.indexed_fields().contains(&field.as_str())
-            {
+            if idx.indexed_fields().is_empty() || !idx.indexed_fields().contains(&field.as_str()) {
                 continue;
             }
 

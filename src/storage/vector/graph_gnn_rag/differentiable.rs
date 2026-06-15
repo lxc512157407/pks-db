@@ -25,7 +25,8 @@ impl DifferentiableRetriever {
     ///
     /// 返回每个文档的采样概率（连续松弛）
     pub fn gumbel_softmax_sample(&self, scores: &[f32]) -> Vec<f32> {
-        let gumbel_noise: Vec<f32> = scores.iter()
+        let gumbel_noise: Vec<f32> = scores
+            .iter()
             .map(|_| {
                 // A54: 使用系统时间纳秒作为随机源，避免内存地址导致的确定性噪声
                 let nanos = std::time::SystemTime::now()
@@ -37,7 +38,8 @@ impl DifferentiableRetriever {
             })
             .collect();
 
-        let logits: Vec<f32> = scores.iter()
+        let logits: Vec<f32> = scores
+            .iter()
             .zip(gumbel_noise.iter())
             .zip(self.doc_weights.iter())
             .map(|((s, g), w)| (s * w + g) / self.temperature)
@@ -45,7 +47,10 @@ impl DifferentiableRetriever {
 
         let max_logit = logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
         let exp_sum: f32 = logits.iter().map(|l| (l - max_logit).exp()).sum();
-        logits.iter().map(|l| (l - max_logit).exp() / exp_sum).collect()
+        logits
+            .iter()
+            .map(|l| (l - max_logit).exp() / exp_sum)
+            .collect()
     }
 
     /// 根据反馈更新权重（梯度下降）

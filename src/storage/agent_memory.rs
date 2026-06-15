@@ -1,4 +1,4 @@
-﻿//! Agent Memory — AI Agent 记忆管理
+//! Agent Memory — AI Agent 记忆管理
 //!
 //! 短期记忆：会话级，TTL 自动过期（复用 storage::ttl）
 //! 长期记忆：持久化，自动 BM25 + Vector 索引
@@ -39,7 +39,6 @@ pub enum MemoryType {
     LongTerm,
 }
 
-
 /// 记忆条目
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemoryEntry {
@@ -79,7 +78,12 @@ pub fn calculate_importance(access_count: u32, base: f32) -> f32 {
 }
 
 /// 创建记忆条目
-pub fn create_memory(content: &str, memory_type: MemoryType, importance: f32, metadata: HashMap<String, Value>) -> MemoryEntry {
+pub fn create_memory(
+    content: &str,
+    memory_type: MemoryType,
+    importance: f32,
+    metadata: HashMap<String, Value>,
+) -> MemoryEntry {
     MemoryEntry {
         id: MEMORY_ID.fetch_add(1, Ordering::SeqCst),
         content: content.to_string(),
@@ -103,7 +107,10 @@ pub fn relevance_score(content: &str, query: &str) -> f32 {
     if query_terms.is_empty() {
         return 0.0;
     }
-    let matched = query_terms.iter().filter(|t| content_lower.contains(*t)).count();
+    let matched = query_terms
+        .iter()
+        .filter(|t| content_lower.contains(*t))
+        .count();
     matched as f32 / query_terms.len() as f32
 }
 

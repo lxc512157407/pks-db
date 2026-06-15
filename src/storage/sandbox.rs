@@ -1,4 +1,4 @@
-﻿//! DSQP 安全沙箱
+//! DSQP 安全沙箱
 //!
 //! 为多租户 AI Agent 提供操作级安全控制：
 //!   - 操作白名单：限制 Agent 可执行的操作类型
@@ -100,7 +100,10 @@ impl SandboxRegistry {
 
         // 检查操作白名单
         if !state.policy.allowed_operations.is_empty()
-            && !state.policy.allowed_operations.contains(&operation.to_string())
+            && !state
+                .policy
+                .allowed_operations
+                .contains(&operation.to_string())
         {
             return SandboxCheckResult {
                 allowed: false,

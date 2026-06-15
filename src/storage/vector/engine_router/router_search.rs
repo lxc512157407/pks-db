@@ -10,7 +10,10 @@ impl VectorEngineRouter {
         let (utune_choice, _is_explore) = if self.ivf_pq_trained {
             // IVF-PQ 引擎可用时，使用分区感知选择（Quake）
             let quake_guard = self.quake.read().unwrap();
-            self.utune.write().unwrap().select_partition_aware(&quake_guard)
+            self.utune
+                .write()
+                .unwrap()
+                .select_partition_aware(&quake_guard)
         } else {
             self.utune.write().unwrap().select()
         };
@@ -31,9 +34,20 @@ impl VectorEngineRouter {
         // 读取所有 PartitionStats 字段用于分区热度汇总
         let total_queries: u64 = quake_stats.iter().map(|s| s.query_count).sum();
         let total_vectors: usize = quake_stats.iter().map(|s| s.vector_count).sum();
-        let max_distance = quake_stats.iter().map(|s| s.avg_distance).fold(0.0f32, f32::max);
-        let hot_pid = quake_stats.iter().max_by_key(|s| s.query_count).map(|s| s.partition_id).unwrap_or(0);
-        let latest_query = quake_stats.iter().map(|s| s.last_query_time).max().unwrap_or(0);
+        let max_distance = quake_stats
+            .iter()
+            .map(|s| s.avg_distance)
+            .fold(0.0f32, f32::max);
+        let hot_pid = quake_stats
+            .iter()
+            .max_by_key(|s| s.query_count)
+            .map(|s| s.partition_id)
+            .unwrap_or(0);
+        let latest_query = quake_stats
+            .iter()
+            .map(|s| s.last_query_time)
+            .max()
+            .unwrap_or(0);
         tracing::debug!(
             partition_count = quake_stats.len(),
             total_queries,
@@ -55,7 +69,11 @@ impl VectorEngineRouter {
                 }
             }
             EngineType::IvfPq => {
-                if let Some(ref ivf) = self.ivf_pq { ivf.search(query, k) } else { self.hnsw.search(query, k) }
+                if let Some(ref ivf) = self.ivf_pq {
+                    ivf.search(query, k)
+                } else {
+                    self.hnsw.search(query, k)
+                }
             }
         };
         let latency_us = start.elapsed().as_micros() as u64;
@@ -75,15 +93,24 @@ impl VectorEngineRouter {
             // 返回不足 k 个结果：按比例缩放
             engine_base * result_ratio
         };
-        self.utune.write().unwrap().record_result(utune_choice, latency_us, recall_est);
+        self.utune
+            .write()
+            .unwrap()
+            .record_result(utune_choice, latency_us, recall_est);
         // Quake 分区统计：记录本次查询到路由分区
         // HNSW 搜索归入分区 0，IVF-PQ 搜索归入分区 1
-        let partition_id = match effective_engine { EngineType::IvfPq => 1, _ => 0 };
+        let partition_id = match effective_engine {
+            EngineType::IvfPq => 1,
+            _ => 0,
+        };
         let time_tick = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        self.quake.write().unwrap().record_query(partition_id, time_tick);
+        self.quake
+            .write()
+            .unwrap()
+            .record_query(partition_id, time_tick);
         results
     }
 
@@ -92,7 +119,10 @@ impl VectorEngineRouter {
     /// 当 ef_search 为 Some 时，HNSW 引擎使用指定 ef 而非 Ada-ef 动态计算。
     /// IVF-PQ 引擎忽略 ef_search（已有 nprobe 机制）。
     pub fn search_with_ef(
-        &self, query: &[f32], k: usize, ef_search: Option<usize>,
+        &self,
+        query: &[f32],
+        k: usize,
+        ef_search: Option<usize>,
     ) -> Vec<(VectorId, f32)> {
         match ef_search {
             Some(ef) if ef > 0 => match self.active_engine {
@@ -105,25 +135,54 @@ impl VectorEngineRouter {
 
     /// 智能过滤搜索
     pub fn search_filtered<F>(&self, query: &[f32], k: usize, filter: F) -> Vec<(VectorId, f32)>
-    where F: Fn(VectorId) -> bool {
+    where
+        F: Fn(VectorId) -> bool,
+    {
         let total = self.hnsw.len();
         let use_favor = total >= self.config.favor_threshold;
         match self.active_engine {
             EngineType::Hnsw => {
-                if use_favor { self.hnsw.search_filtered(query, k, filter) }
-                else { let candidates = self.hnsw.search(query, k * 5); let mut result: Vec<(VectorId, f32)> = candidates.into_iter().filter(|(id, _)| filter(*id)).collect(); result.truncate(k); result }
+                if use_favor {
+                    self.hnsw.search_filtered(query, k, filter)
+                } else {
+                    let candidates = self.hnsw.search(query, k * 5);
+                    let mut result: Vec<(VectorId, f32)> = candidates
+                        .into_iter()
+                        .filter(|(id, _)| filter(*id))
+                        .collect();
+                    result.truncate(k);
+                    result
+                }
             }
-            EngineType::IvfPq => { let candidates = self.search(query, k * 5); let mut result: Vec<(VectorId, f32)> = candidates.into_iter().filter(|(id, _)| filter(*id)).collect(); result.truncate(k); result }
+            EngineType::IvfPq => {
+                let candidates = self.search(query, k * 5);
+                let mut result: Vec<(VectorId, f32)> = candidates
+                    .into_iter()
+                    .filter(|(id, _)| filter(*id))
+                    .collect();
+                result.truncate(k);
+                result
+            }
         }
     }
 
     /// 批量搜索
     pub fn batch_search(&self, queries: &[Vec<f32>], k: usize) -> Vec<Vec<(VectorId, f32)>> {
-        if queries.is_empty() { return vec![]; }
-        if queries.len() < self.config.gpu_batch_threshold { return queries.iter().map(|q| self.search(q, k)).collect(); }
+        if queries.is_empty() {
+            return vec![];
+        }
+        if queries.len() < self.config.gpu_batch_threshold {
+            return queries.iter().map(|q| self.search(q, k)).collect();
+        }
         match self.active_engine {
             EngineType::Hnsw => self.hnsw.batch_search(queries, k),
-            EngineType::IvfPq => { if let Some(ref ivf) = self.ivf_pq { ivf.batch_search(queries, k) } else { self.hnsw.batch_search(queries, k) } }
+            EngineType::IvfPq => {
+                if let Some(ref ivf) = self.ivf_pq {
+                    ivf.batch_search(queries, k)
+                } else {
+                    self.hnsw.batch_search(queries, k)
+                }
+            }
         }
     }
 
@@ -131,22 +190,45 @@ impl VectorEngineRouter {
     pub fn search_adaptive(&self, query: &[f32], k: usize) -> Vec<(VectorId, f32)> {
         match self.active_engine {
             EngineType::Hnsw => self.hnsw.search_dabs(query, k),
-            EngineType::IvfPq => { if let Some(ref ivf) = self.ivf_pq { ivf.search_tribase(query, k) } else { self.hnsw.search_dabs(query, k) } }
+            EngineType::IvfPq => {
+                if let Some(ref ivf) = self.ivf_pq {
+                    ivf.search_tribase(query, k)
+                } else {
+                    self.hnsw.search_dabs(query, k)
+                }
+            }
         }
     }
 
     /// DABS 过滤搜索
-    pub fn search_adaptive_filtered<F>(&self, query: &[f32], k: usize, filter: F) -> Vec<(VectorId, f32)>
-    where F: Fn(VectorId) -> bool {
+    pub fn search_adaptive_filtered<F>(
+        &self,
+        query: &[f32],
+        k: usize,
+        filter: F,
+    ) -> Vec<(VectorId, f32)>
+    where
+        F: Fn(VectorId) -> bool,
+    {
         match self.active_engine {
             EngineType::Hnsw => self.hnsw.search_dabs_filtered(query, k, filter),
-            EngineType::IvfPq => { let candidates = self.search_adaptive(query, k * 5); let mut result: Vec<(VectorId, f32)> = candidates.into_iter().filter(|(id, _)| filter(*id)).collect(); result.truncate(k); result }
+            EngineType::IvfPq => {
+                let candidates = self.search_adaptive(query, k * 5);
+                let mut result: Vec<(VectorId, f32)> = candidates
+                    .into_iter()
+                    .filter(|(id, _)| filter(*id))
+                    .collect();
+                result.truncate(k);
+                result
+            }
         }
     }
 
     /// P18: NaviX 自适应过滤搜索（VLDB 2025）
     pub fn search_navi_x<F>(&self, query: &[f32], k: usize, filter: F) -> Vec<(VectorId, f32)>
-    where F: Fn(VectorId) -> bool {
+    where
+        F: Fn(VectorId) -> bool,
+    {
         self.hnsw.search_navi_x(query, k, filter)
     }
 

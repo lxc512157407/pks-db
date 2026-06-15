@@ -9,7 +9,7 @@
 /// 1. 图数据库内原生向量索引（不依赖外部向量库）
 /// 2. GSQL 扩展 embedding 类型，支持向量相似度 JOIN
 /// 3. 图遍历 + 向量搜索混合执行计划
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::distance::{distance, DistanceMetric};
 use super::hnsw::VectorId;
@@ -107,7 +107,9 @@ impl GraphVectorIndex {
 
     /// A32: 初始化 LSH 随机投影矩阵（使用确定性哈希生成可复现的投影平面）
     fn init_lsh(&mut self) {
-        if self.lsh_initialized { return; }
+        if self.lsh_initialized {
+            return;
+        }
         // 使用 FNV hash（确定性，无需 rand crate）生成投影平面
         self.projection_planes = (0..self.num_hashes)
             .map(|h| {
@@ -160,10 +162,15 @@ impl GraphVectorIndex {
 
     /// 添加边
     pub fn add_edge(&mut self, edge: GraphEdge) {
-        self.adjacency.entry(edge.source).or_default()
-            .push((edge.target, edge.label.clone(), edge.weight));
+        self.adjacency.entry(edge.source).or_default().push((
+            edge.target,
+            edge.label.clone(),
+            edge.weight,
+        ));
         // 无向图：双向
-        self.adjacency.entry(edge.target).or_default()
+        self.adjacency
+            .entry(edge.target)
+            .or_default()
             .push((edge.source, edge.label, edge.weight));
     }
 
@@ -179,17 +186,23 @@ impl GraphVectorIndex {
         // 步骤 1: 图遍历（如果指定了起始节点）
         if let Some(start) = query.start_node {
             let mut visited = HashMap::new();
-            let mut queue = vec![(start, 0usize, vec![start])];
+            let mut queue = VecDeque::from([(start, 0usize, vec![start])]);
 
-            while let Some((node_id, depth, path)) = queue.pop() {
-                if depth > query.max_depth { continue; }
-                if visited.contains_key(&node_id) { continue; }
+            while let Some((node_id, depth, path)) = queue.pop_front() {
+                if depth > query.max_depth {
+                    continue;
+                }
+                if visited.contains_key(&node_id) {
+                    continue;
+                }
                 visited.insert(node_id, depth);
 
                 // 检查标签过滤
                 if let Some(ref label) = query.label_filter {
                     if let Some(node) = self.nodes.get(&node_id) {
-                        if node.label != *label { continue; }
+                        if node.label != *label {
+                            continue;
+                        }
                     }
                 }
 
@@ -202,7 +215,7 @@ impl GraphVectorIndex {
                         if !visited.contains_key(&target) {
                             let mut new_path = path.clone();
                             new_path.push(target);
-                            queue.push((target, depth + 1, new_path));
+                            queue.push_back((target, depth + 1, new_path));
                         }
                     }
                 }
@@ -224,12 +237,15 @@ impl GraphVectorIndex {
             if let Some(node) = self.nodes.get(&node_id) {
                 // 标签过滤
                 if let Some(ref label) = query.label_filter {
-                    if node.label != *label { continue; }
+                    if node.label != *label {
+                        continue;
+                    }
                 }
 
                 let vec_dist = distance(&query.query_vector, &node.embedding, self.metric);
 
-                let (graph_dist, path) = candidates.get(&node_id)
+                let (graph_dist, path) = candidates
+                    .get(&node_id)
                     .cloned()
                     .unwrap_or((f32::MAX, vec![node_id]));
 
@@ -239,8 +255,8 @@ impl GraphVectorIndex {
                 let graph_score = 1.0 / (1.0 + graph_dist / max_graph_dist.max(1.0));
 
                 // 融合分数
-                let combined = (1.0 - query.graph_weight) * vector_score
-                    + query.graph_weight * graph_score;
+                let combined =
+                    (1.0 - query.graph_weight) * vector_score + query.graph_weight * graph_score;
 
                 results.push(HybridResult {
                     id: node_id,
@@ -253,7 +269,11 @@ impl GraphVectorIndex {
         }
 
         // 按 combined_score 降序排序
-        results.sort_by(|a, b| b.combined_score.partial_cmp(&a.combined_score).unwrap_or(std::cmp::Ordering::Equal));
+        results.sort_by(|a, b| {
+            b.combined_score
+                .partial_cmp(&a.combined_score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         results.truncate(query.k);
 
         results
@@ -269,7 +289,8 @@ impl GraphVectorIndex {
         let n = self.nodes.len();
         if n <= 1000 {
             // 小规模直接扫描
-            let mut scored: Vec<(VectorId, f32)> = self.nodes
+            let mut scored: Vec<(VectorId, f32)> = self
+                .nodes
                 .iter()
                 .map(|(&id, node)| (id, distance(query, &node.embedding, self.metric)))
                 .collect();
@@ -289,11 +310,24 @@ impl GraphVectorIndex {
         let mut candidate_ids: HashSet<VectorId> = HashSet::new();
 
         // 收集同桶和邻近桶的节点（Hamming 距离 ≤ 3 的桶）
-        for bit_flip in 0..=self.num_hashes.min(3) {
-            let neighbor_hash = query_hash ^ (1u64 << bit_flip);
-            if let Some(bucket) = self.hash_buckets.get(&neighbor_hash) {
+        let add_bucket = |hash: u64, candidate_ids: &mut HashSet<VectorId>| {
+            if let Some(bucket) = self.hash_buckets.get(&hash) {
                 for &id in bucket {
                     candidate_ids.insert(id);
+                }
+            }
+        };
+        add_bucket(query_hash, &mut candidate_ids);
+        let bits = self.num_hashes.min(64);
+        for i in 0..bits {
+            add_bucket(query_hash ^ (1u64 << i), &mut candidate_ids);
+            for j in (i + 1)..bits {
+                add_bucket(query_hash ^ (1u64 << i) ^ (1u64 << j), &mut candidate_ids);
+                for kbit in (j + 1)..bits {
+                    add_bucket(
+                        query_hash ^ (1u64 << i) ^ (1u64 << j) ^ (1u64 << kbit),
+                        &mut candidate_ids,
+                    );
                 }
             }
         }
@@ -301,7 +335,8 @@ impl GraphVectorIndex {
         // 如果候选集太小（< k*10），回退到全量搜索
         if candidate_ids.len() < k * 10 {
             use rayon::prelude::*;
-            let mut scored: Vec<(VectorId, f32)> = self.nodes
+            let mut scored: Vec<(VectorId, f32)> = self
+                .nodes
                 .par_iter()
                 .map(|(&id, node)| (id, distance(query, &node.embedding, self.metric)))
                 .collect();
@@ -317,7 +352,9 @@ impl GraphVectorIndex {
         let mut scored: Vec<(VectorId, f32)> = candidate_ids
             .iter()
             .filter_map(|&id| {
-                self.nodes.get(&id).map(|node| (id, distance(query, &node.embedding, self.metric)))
+                self.nodes
+                    .get(&id)
+                    .map(|node| (id, distance(query, &node.embedding, self.metric)))
             })
             .collect();
 
@@ -341,12 +378,10 @@ impl GraphVectorIndex {
         label_b: &str,
         threshold: f32,
     ) -> Vec<(VectorId, VectorId, f32)> {
-        let nodes_a: Vec<&GraphVectorNode> = self.nodes.values()
-            .filter(|n| n.label == label_a)
-            .collect();
-        let nodes_b: Vec<&GraphVectorNode> = self.nodes.values()
-            .filter(|n| n.label == label_b)
-            .collect();
+        let nodes_a: Vec<&GraphVectorNode> =
+            self.nodes.values().filter(|n| n.label == label_a).collect();
+        let nodes_b: Vec<&GraphVectorNode> =
+            self.nodes.values().filter(|n| n.label == label_b).collect();
 
         let mut matches = Vec::new();
         for na in &nodes_a {

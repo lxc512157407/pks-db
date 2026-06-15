@@ -48,7 +48,11 @@ impl ParamArm {
 
     /// 平均奖励
     pub(crate) fn avg_reward(&self) -> f32 {
-        if self.pulls == 0 { 0.0 } else { self.total_reward / self.pulls as f32 }
+        if self.pulls == 0 {
+            0.0
+        } else {
+            self.total_reward / self.pulls as f32
+        }
     }
 }
 
@@ -68,30 +72,42 @@ impl RLTuningAgent {
         let mut arms = HashMap::new();
 
         // Exact 意图：低 ef 快速搜索
-        arms.insert(QueryIntent::Exact, vec![
-            ParamArm::new(0.3, 0.3),
-            ParamArm::new(0.5, 0.5),
-            ParamArm::new(0.7, 0.7),
-            ParamArm::new(1.0, 1.0),
-        ]);
+        arms.insert(
+            QueryIntent::Exact,
+            vec![
+                ParamArm::new(0.3, 0.3),
+                ParamArm::new(0.5, 0.5),
+                ParamArm::new(0.7, 0.7),
+                ParamArm::new(1.0, 1.0),
+            ],
+        );
 
         // Fuzzy 意图：中等 ef
-        arms.insert(QueryIntent::Fuzzy, vec![
-            ParamArm::new(0.8, 0.8),
-            ParamArm::new(1.0, 1.0),
-            ParamArm::new(1.2, 1.2),
-            ParamArm::new(1.5, 1.5),
-        ]);
+        arms.insert(
+            QueryIntent::Fuzzy,
+            vec![
+                ParamArm::new(0.8, 0.8),
+                ParamArm::new(1.0, 1.0),
+                ParamArm::new(1.2, 1.2),
+                ParamArm::new(1.5, 1.5),
+            ],
+        );
 
         // Exploratory 意图：高 ef 精确搜索
-        arms.insert(QueryIntent::Exploratory, vec![
-            ParamArm::new(1.5, 1.5),
-            ParamArm::new(2.0, 2.0),
-            ParamArm::new(2.5, 2.5),
-            ParamArm::new(3.0, 3.0),
-        ]);
+        arms.insert(
+            QueryIntent::Exploratory,
+            vec![
+                ParamArm::new(1.5, 1.5),
+                ParamArm::new(2.0, 2.0),
+                ParamArm::new(2.5, 2.5),
+                ParamArm::new(3.0, 3.0),
+            ],
+        );
 
-        Self { arms, total_pulls: 0 }
+        Self {
+            arms,
+            total_pulls: 0,
+        }
     }
 
     /// 用 UCB1 选择最优参数
@@ -104,7 +120,8 @@ impl RLTuningAgent {
             DEFAULT.get_or_init(|| vec![ParamArm::new(1.0, 1.0)])
         });
 
-        let best_idx = arms.iter()
+        let best_idx = arms
+            .iter()
             .enumerate()
             .max_by(|(_, a), (_, b)| {
                 a.ucb_score(self.total_pulls)
@@ -156,8 +173,11 @@ impl RLTuningAgent {
         let arms = self.arms.get(&intent);
         match arms {
             Some(arms) => {
-                let best = arms.iter()
-                    .max_by(|a, b| a.avg_reward().partial_cmp(&b.avg_reward()).unwrap_or(std::cmp::Ordering::Equal));
+                let best = arms.iter().max_by(|a, b| {
+                    a.avg_reward()
+                        .partial_cmp(&b.avg_reward())
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                });
                 match best {
                     Some(arm) => (arm.ef_multiplier, arm.nprobe_multiplier),
                     None => (1.0, 1.0),

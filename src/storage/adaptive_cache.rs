@@ -1,4 +1,4 @@
-﻿//! 自适应缓存策略
+//! 自适应缓存策略
 //!
 //! 基于查询模式追踪，智能选择缓存淘汰策略：
 //!   - 热数据：LFU（高频访问保留）
@@ -39,7 +39,6 @@ pub enum CacheStrategy {
     #[default]
     Adaptive,
 }
-
 
 /// 缓存推荐
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -116,7 +115,8 @@ impl QueryTracker {
         let mut table_strategies: HashMap<String, Vec<&QueryPattern>> = HashMap::new();
 
         for pattern in self.patterns.values() {
-            table_strategies.entry(pattern.table.clone())
+            table_strategies
+                .entry(pattern.table.clone())
                 .or_default()
                 .push(pattern);
         }
@@ -130,14 +130,27 @@ impl QueryTracker {
                 (CacheStrategy::Lru, "无数据，默认LRU".into(), 0.0)
             } else {
                 let hit_ratio = total_hits as f32 / total as f32;
-                let avg_heat: f32 = patterns.iter().map(|p| p.heat_score).sum::<f32>() / patterns.len() as f32;
+                let avg_heat: f32 =
+                    patterns.iter().map(|p| p.heat_score).sum::<f32>() / patterns.len() as f32;
 
                 if hit_ratio > 0.7 && avg_heat > 0.5 {
-                    (CacheStrategy::Lfu, format!("高命中率({:.0}%)，高频访问模式", hit_ratio * 100.0), hit_ratio)
+                    (
+                        CacheStrategy::Lfu,
+                        format!("高命中率({:.0}%)，高频访问模式", hit_ratio * 100.0),
+                        hit_ratio,
+                    )
                 } else if hit_ratio < 0.3 {
-                    (CacheStrategy::Lru, format!("低命中率({:.0}%)，长尾访问模式", hit_ratio * 100.0), hit_ratio + 0.2)
+                    (
+                        CacheStrategy::Lru,
+                        format!("低命中率({:.0}%)，长尾访问模式", hit_ratio * 100.0),
+                        hit_ratio + 0.2,
+                    )
                 } else {
-                    (CacheStrategy::Adaptive, format!("混合模式，命中率{:.0}%", hit_ratio * 100.0), hit_ratio + 0.1)
+                    (
+                        CacheStrategy::Adaptive,
+                        format!("混合模式，命中率{:.0}%", hit_ratio * 100.0),
+                        hit_ratio + 0.1,
+                    )
                 }
             };
 
@@ -186,7 +199,9 @@ mod tests {
     #[test]
     fn test_recommend_high_hit() {
         let mut tracker = QueryTracker::new();
-        for _ in 0..9 { tracker.track("hot", "select", true, 50); }
+        for _ in 0..9 {
+            tracker.track("hot", "select", true, 50);
+        }
         tracker.track("hot", "select", false, 50);
 
         let recs = tracker.recommend();
@@ -197,7 +212,9 @@ mod tests {
     #[test]
     fn test_recommend_low_hit() {
         let mut tracker = QueryTracker::new();
-        for _ in 0..9 { tracker.track("cold", "select", false, 50); }
+        for _ in 0..9 {
+            tracker.track("cold", "select", false, 50);
+        }
         tracker.track("cold", "select", true, 50);
 
         let recs = tracker.recommend();

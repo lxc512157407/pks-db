@@ -50,13 +50,19 @@ impl Default for LetheContinualLearner {
 
 impl LetheContinualLearner {
     /// 创建新的持续学习器
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     /// 学习新任务（带知识保护）
     pub fn learn_task(&mut self, task_id: &str, features: &[f32], target: f32) {
         self.time_step += 1;
 
-        if let Some(unit) = self.knowledge_units.iter_mut().find(|u| u.task_id == task_id) {
+        if let Some(unit) = self
+            .knowledge_units
+            .iter_mut()
+            .find(|u| u.task_id == task_id)
+        {
             let lr = 0.1;
             for (w, &f) in unit.weights.iter_mut().zip(features.iter()) {
                 let pred = *w * f;
@@ -82,10 +88,16 @@ impl LetheContinualLearner {
             return;
         }
 
-        let min_idx = self.knowledge_units.iter()
+        let min_idx = self
+            .knowledge_units
+            .iter()
             .enumerate()
             .filter(|(_, u)| u.importance < self.plasticity_threshold)
-            .min_by(|(_, a), (_, b)| a.importance.partial_cmp(&b.importance).unwrap_or(std::cmp::Ordering::Equal))
+            .min_by(|(_, a), (_, b)| {
+                a.importance
+                    .partial_cmp(&b.importance)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
             .map(|(i, _)| i);
 
         if let Some(idx) = min_idx {
@@ -93,12 +105,15 @@ impl LetheContinualLearner {
             let mut distilled = new_unit;
             for (i, w) in distilled.weights.iter_mut().enumerate() {
                 if i < old.weights.len() {
-                    *w = *w * (1.0 - self.distill_strength) + old.weights[i] * self.distill_strength;
+                    *w =
+                        *w * (1.0 - self.distill_strength) + old.weights[i] * self.distill_strength;
                 }
             }
             self.knowledge_units[idx] = distilled;
         } else {
-            let lru_idx = self.knowledge_units.iter()
+            let lru_idx = self
+                .knowledge_units
+                .iter()
                 .enumerate()
                 .min_by_key(|(_, u)| u.last_access)
                 .map(|(i, _)| i);
@@ -110,12 +125,16 @@ impl LetheContinualLearner {
 
     /// 使用已有知识预测
     pub fn predict(&mut self, task_id: &str, features: &[f32]) -> Option<f32> {
-        let unit = self.knowledge_units.iter_mut().find(|u| u.task_id == task_id)?;
+        let unit = self
+            .knowledge_units
+            .iter_mut()
+            .find(|u| u.task_id == task_id)?;
         unit.last_access = self.time_step;
         unit.access_count += 1;
 
         let dim = unit.weights.len().min(features.len());
-        let pred: f32 = unit.weights[..dim].iter()
+        let pred: f32 = unit.weights[..dim]
+            .iter()
             .zip(features[..dim].iter())
             .map(|(w, f)| w * f)
             .sum();
@@ -125,11 +144,17 @@ impl LetheContinualLearner {
     /// 获取知识库统计
     pub fn stats(&self) -> (usize, usize, f32) {
         let total = self.knowledge_units.len();
-        let active = self.knowledge_units.iter()
+        let active = self
+            .knowledge_units
+            .iter()
             .filter(|u| u.importance >= self.plasticity_threshold)
             .count();
         let avg_importance = if total > 0 {
-            self.knowledge_units.iter().map(|u| u.importance).sum::<f32>() / total as f32
+            self.knowledge_units
+                .iter()
+                .map(|u| u.importance)
+                .sum::<f32>()
+                / total as f32
         } else {
             0.0
         };

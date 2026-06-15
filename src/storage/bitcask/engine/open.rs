@@ -1,9 +1,9 @@
 use super::error::EngineResult;
 use super::fidx_worker::start_fidx_worker;
 use super::PksEngine;
+use crate::storage::bitcask::journal::SyncPolicy;
 use crate::storage::bitcask::region::RegionManager;
 use crate::storage::bitcask::vlog::VLogManager;
-use crate::storage::bitcask::journal::SyncPolicy;
 use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::path::Path;

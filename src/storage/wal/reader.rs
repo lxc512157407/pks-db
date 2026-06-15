@@ -53,7 +53,8 @@ impl Iterator for WalReader {
             Some(t) => t,
             None => {
                 return Some(Err(io::Error::new(
-                    io::ErrorKind::InvalidData, "invalid op type",
+                    io::ErrorKind::InvalidData,
+                    "invalid op type",
                 )));
             }
         };
@@ -67,14 +68,20 @@ impl Iterator for WalReader {
         // 校验
         if crc32(&entry_data) != checksum {
             return Some(Err(io::Error::new(
-                io::ErrorKind::InvalidData, "WAL checksum mismatch",
+                io::ErrorKind::InvalidData,
+                "WAL checksum mismatch",
             )));
         }
 
         debug_assert_eq!(self.pos, end);
 
         Some(Ok(WalEntry {
-            lsn, op_type: op, table, key, data: entry_data, checksum,
+            lsn,
+            op_type: op,
+            table,
+            key,
+            data: entry_data,
+            checksum,
         }))
     }
 }
@@ -82,15 +89,18 @@ impl Iterator for WalReader {
 impl WalReader {
     /// 读取记录长度并推进位置
     fn read_record_len(&mut self) -> Option<usize> {
-        let record_len = u32::from_le_bytes(
-            self.data[self.pos..self.pos + 4].try_into().unwrap(),
-        ) as usize;
+        let record_len =
+            u32::from_le_bytes(self.data[self.pos..self.pos + 4].try_into().unwrap()) as usize;
         self.pos += 4;
 
         if self.pos + record_len > self.data.len() {
             return Some(Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof, "WAL record truncated",
-            ))).transpose().ok().flatten();
+                io::ErrorKind::UnexpectedEof,
+                "WAL record truncated",
+            )))
+            .transpose()
+            .ok()
+            .flatten();
         }
 
         Some(record_len)
@@ -119,9 +129,8 @@ impl WalReader {
 
     /// 读取 table 字符串并推进位置
     fn read_table_string(&mut self) -> String {
-        let table_len = u16::from_le_bytes(
-            self.data[self.pos..self.pos + 2].try_into().unwrap(),
-        ) as usize;
+        let table_len =
+            u16::from_le_bytes(self.data[self.pos..self.pos + 2].try_into().unwrap()) as usize;
         self.pos += 2;
         let table = String::from_utf8_lossy(&self.data[self.pos..self.pos + table_len]).to_string();
         self.pos += table_len;
@@ -130,9 +139,8 @@ impl WalReader {
 
     /// 读取 data 字段并推进位置
     fn read_data(&mut self) -> Vec<u8> {
-        let data_len = u32::from_le_bytes(
-            self.data[self.pos..self.pos + 4].try_into().unwrap(),
-        ) as usize;
+        let data_len =
+            u32::from_le_bytes(self.data[self.pos..self.pos + 4].try_into().unwrap()) as usize;
         self.pos += 4;
         let data = self.data[self.pos..self.pos + data_len].to_vec();
         self.pos += data_len;

@@ -22,45 +22,62 @@ impl HnswIndex {
     pub fn optimize_fasthnsw(&mut self) -> FastHnswStats {
         let m = self.config.m;
         let mut pruned_edges = 0usize;
-        let total_edges: usize = self.nodes.iter()
+        let total_edges: usize = self
+            .nodes
+            .iter()
             .filter_map(|n| n.as_ref())
             .map(|n| n.neighbors.iter().map(|l| l.len()).sum::<usize>())
             .sum();
 
         // Collect pruning decisions first (no borrow conflict)
-        let mut pruning: Vec<(usize, Vec<NodeId>)> = Vec::new();
+        let mut pruning: Vec<(usize, usize, Vec<NodeId>)> = Vec::new();
         for (nid, node_opt) in self.nodes.iter().enumerate() {
-            let node = match node_opt { Some(n) => n, None => continue };
-            for layer in &node.neighbors {
-                if layer.len() <= m { continue; }
+            let node = match node_opt {
+                Some(n) => n,
+                None => continue,
+            };
+            for (layer_idx, layer) in node.neighbors.iter().enumerate() {
+                if layer.len() <= m {
+                    continue;
+                }
                 let node_vec = &node.vector;
-                let mut scored: Vec<(NodeId, f32)> = layer.iter().map(|&nb| {
-                    let nb_vec = self.nodes.get(nb as usize)
-                        .and_then(|n| n.as_ref())
-                        .map(|n| n.vector.clone())
-                        .unwrap_or_default();
-                    let dist = super::super::distance::distance(node_vec, &nb_vec, self.config.metric);
-                    (nb, dist)
-                }).collect();
-                scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+                let mut scored: Vec<(NodeId, f32)> = layer
+                    .iter()
+                    .map(|&nb| {
+                        let nb_vec = self
+                            .nodes
+                            .get(nb as usize)
+                            .and_then(|n| n.as_ref())
+                            .map(|n| n.vector.clone())
+                            .unwrap_or_default();
+                        let dist =
+                            super::super::distance::distance(node_vec, &nb_vec, self.config.metric);
+                        (nb, dist)
+                    })
+                    .collect();
+                scored.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
                 let pruned: Vec<NodeId> = scored.into_iter().take(m).map(|(nb, _)| nb).collect();
                 pruned_edges += layer.len() - m;
-                pruning.push((nid, pruned));
+                pruning.push((nid, layer_idx, pruned));
             }
         }
 
         // Apply pruning
-        for (nid, new_neighbors) in pruning {
+        for (nid, layer_idx, new_neighbors) in pruning {
             if let Some(Some(node)) = self.nodes.get_mut(nid) {
-                if let Some(last) = node.neighbors.last_mut() {
-                    if last.len() > m {
-                        *last = new_neighbors;
+                if let Some(layer) = node.neighbors.get_mut(layer_idx) {
+                    if layer.len() > m {
+                        *layer = new_neighbors;
                     }
                 }
             }
         }
 
-        FastHnswStats { pruned_edges, added_bi_edges: 0, total_edges }
+        FastHnswStats {
+            pruned_edges,
+            added_bi_edges: 0,
+            total_edges,
+        }
     }
 
     /// Revisiting PG Construction 新剪枝策略
@@ -73,36 +90,49 @@ impl HnswIndex {
         let m = self.config.m;
         let mut total_pruned = 0usize;
         let mut total_bidirectional = 0usize;
-        let total_edges: usize = self.nodes.iter()
+        let total_edges: usize = self
+            .nodes
+            .iter()
             .filter_map(|n| n.as_ref())
             .map(|n| n.neighbors.iter().map(|l| l.len()).sum::<usize>())
             .sum();
 
-        let mut all_pruning: Vec<(usize, Vec<NodeId>)> = Vec::new();
+        let mut all_pruning: Vec<(usize, usize, Vec<NodeId>)> = Vec::new();
 
         for (nid, node_opt) in self.nodes.iter().enumerate() {
-            let node = match node_opt { Some(n) => n, None => continue };
+            let node = match node_opt {
+                Some(n) => n,
+                None => continue,
+            };
             let node_vec = &node.vector;
 
             for (layer_idx, layer) in node.neighbors.iter().enumerate() {
-                if layer.len() <= m { continue; }
+                if layer.len() <= m {
+                    continue;
+                }
 
                 // 阶段 1: 计算所有邻居的距离
-                let mut neighbors_with_dist: Vec<(NodeId, f32)> = layer.iter()
+                let mut neighbors_with_dist: Vec<(NodeId, f32)> = layer
+                    .iter()
                     .filter_map(|&nb| {
                         let nb_vec = self.nodes.get(nb as usize)?.as_ref()?;
                         let dist = super::super::distance::distance(
-                            node_vec, &nb_vec.vector, self.config.metric,
+                            node_vec,
+                            &nb_vec.vector,
+                            self.config.metric,
                         );
                         Some((nb, dist))
                     })
                     .collect();
-                neighbors_with_dist.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+                neighbors_with_dist
+                    .sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
 
                 // 阶段 2: RNG 遮挡检测
                 let mut retained = Vec::new();
                 for (nb, dist_ab) in &neighbors_with_dist {
-                    if retained.len() >= m { break; }
+                    if retained.len() >= m {
+                        break;
+                    }
 
                     let mut occluded = false;
                     for &(retained_nb, dist_ac) in &retained {
@@ -110,12 +140,18 @@ impl HnswIndex {
                             Some(n) => n,
                             None => continue,
                         };
-                        let retained_vec = match self.nodes.get(retained_nb as usize).and_then(|n| n.as_ref()) {
+                        let retained_vec = match self
+                            .nodes
+                            .get(retained_nb as usize)
+                            .and_then(|n| n.as_ref())
+                        {
                             Some(n) => n,
                             None => continue,
                         };
                         let dist_cb = super::super::distance::distance(
-                            &nb_vec.vector, &retained_vec.vector, self.config.metric,
+                            &nb_vec.vector,
+                            &retained_vec.vector,
+                            self.config.metric,
                         );
 
                         if dist_ac + dist_cb < dist_ab * 1.2 {
@@ -125,32 +161,37 @@ impl HnswIndex {
                     }
 
                     if !occluded {
-                        let is_bidirectional = self.nodes.get(*nb as usize)
+                        let is_bidirectional = self
+                            .nodes
+                            .get(*nb as usize)
                             .and_then(|n| n.as_ref())
                             .map(|n| {
-                                n.neighbors.get(layer_idx)
+                                n.neighbors
+                                    .get(layer_idx)
                                     .map(|l| l.contains(&(nid as NodeId)))
                                     .unwrap_or(false)
                             })
                             .unwrap_or(false);
 
-                        if is_bidirectional { total_bidirectional += 1; }
+                        if is_bidirectional {
+                            total_bidirectional += 1;
+                        }
                         retained.push((*nb, *dist_ab));
                     }
                 }
 
                 total_pruned += layer.len().saturating_sub(retained.len());
                 let retained_ids: Vec<NodeId> = retained.into_iter().map(|(nb, _)| nb).collect();
-                all_pruning.push((nid, retained_ids));
+                all_pruning.push((nid, layer_idx, retained_ids));
             }
         }
 
         // 应用剪枝
-        for (nid, new_neighbors) in all_pruning {
+        for (nid, layer_idx, new_neighbors) in all_pruning {
             if let Some(Some(node)) = self.nodes.get_mut(nid) {
-                for layer in &mut node.neighbors {
+                if let Some(layer) = node.neighbors.get_mut(layer_idx) {
                     if layer.len() > m {
-                        *layer = new_neighbors.clone();
+                        *layer = new_neighbors;
                     }
                 }
             }

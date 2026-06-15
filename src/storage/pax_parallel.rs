@@ -21,10 +21,7 @@ const PARALLEL_THRESHOLD: usize = 4;
 ///
 /// 将块索引按 rayon 分片，每片独立扫描后合并。
 /// 自动降级：块数不足时单线程。
-pub fn parallel_scan_blocks<F>(
-    num_blocks: usize,
-    scan_fn: F,
-) -> Vec<Row>
+pub fn parallel_scan_blocks<F>(num_blocks: usize, scan_fn: F) -> Vec<Row>
 where
     F: Fn(usize) -> Vec<Row> + Sync + Send,
 {
@@ -32,25 +29,23 @@ where
         return (0..num_blocks).flat_map(scan_fn).collect();
     }
 
-    (0..num_blocks)
-        .into_par_iter()
-        .flat_map(scan_fn)
-        .collect()
+    (0..num_blocks).into_par_iter().flat_map(scan_fn).collect()
 }
 
 /// 并行过滤扫描（带候选块索引）
 ///
 /// 预过滤（Aeris/ZoneMap）在调用前执行，
 /// 这里只对通过预过滤的块做并行扫描。
-pub fn parallel_scan_filtered_blocks<F>(
-    candidate_indices: &[usize],
-    filter_fn: F,
-) -> Vec<Row>
+pub fn parallel_scan_filtered_blocks<F>(candidate_indices: &[usize], filter_fn: F) -> Vec<Row>
 where
     F: Fn(usize) -> Vec<Row> + Sync + Send,
 {
     if candidate_indices.len() < PARALLEL_THRESHOLD {
-        return candidate_indices.iter().copied().flat_map(filter_fn).collect();
+        return candidate_indices
+            .iter()
+            .copied()
+            .flat_map(filter_fn)
+            .collect();
     }
 
     candidate_indices
@@ -115,7 +110,9 @@ mod tests {
             vec![Row {
                 key: i as i64,
                 field_names: std::sync::Arc::new(vec!["id".to_string()]),
-                values: smallvec::smallvec![crate::storage::pks_backend::CompactValue::I64(i as i64)],
+                values: smallvec::smallvec![crate::storage::pks_backend::CompactValue::I64(
+                    i as i64
+                )],
             }]
         });
         assert_eq!(results.len(), 10);

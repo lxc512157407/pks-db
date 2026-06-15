@@ -67,7 +67,12 @@ impl Slot {
         compiler_fence(Ordering::Acquire);
         let s1 = self.seq.load(Ordering::Acquire);
         if s0 == s1 {
-            Some(SlotSnapshot { state, h2, hash, offset })
+            Some(SlotSnapshot {
+                state,
+                h2,
+                hash,
+                offset,
+            })
         } else {
             None
         }
@@ -83,9 +88,9 @@ impl Slot {
                     .seq
                     .compare_exchange_weak(s, s | 1, Ordering::Acquire, Ordering::Relaxed)
                     .is_ok()
-                {
-                    return s;
-                }
+            {
+                return s;
+            }
             std::hint::spin_loop();
         }
     }

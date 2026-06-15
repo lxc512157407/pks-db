@@ -1,13 +1,15 @@
-﻿/// PaxTable TieredStore 集成方法
+/// PaxTable TieredStore 集成方法
 ///
 /// 三层内存管理：Hot/Warm/Cold 的晋升、降级和预算控制
 impl super::PaxTable {
     /// 估算单个块的内存大小
     pub fn estimate_block_size(&self, block_idx: usize) -> usize {
         if let Some(block) = self.blocks.get(block_idx) {
-            let col_size: usize = block.columns.iter().map(|c| {
-                c.data.len() * 12 + c.null_bitmap.len() + 64
-            }).sum();
+            let col_size: usize = block
+                .columns
+                .iter()
+                .map(|c| c.data.len() * 12 + c.null_bitmap.len() + 64)
+                .sum();
             col_size + block.keys.len() * 8 + block.deleted.len()
         } else {
             0
@@ -45,7 +47,8 @@ impl super::PaxTable {
                 let row_count = block.row_count;
                 let columns = block.columns.clone();
 
-                self.tiered.demote_block(block_idx, keys, deleted, row_count, &columns);
+                self.tiered
+                    .demote_block(block_idx, keys, deleted, row_count, &columns);
 
                 if let Some(block) = self.blocks.get_mut(block_idx) {
                     block.columns.clear();

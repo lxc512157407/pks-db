@@ -1,4 +1,4 @@
-﻿//! 等值索引
+//! 等值索引
 //!
 //! HashMap 实现的等值查询索引，O(1) 查找速度。
 //! 适用于 `{"status": "active"}` 这类精确匹配查询。
@@ -15,7 +15,9 @@ pub struct EqualityIndex {
 
 impl EqualityIndex {
     pub fn new() -> Self {
-        Self { index: HashMap::new() }
+        Self {
+            index: HashMap::new(),
+        }
     }
 
     /// 插入一条索引记录
@@ -67,5 +69,7 @@ impl EqualityIndex {
 }
 
 impl Default for EqualityIndex {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }

@@ -1,3 +1,4 @@
+mod inference;
 /// TranSQL+ — 数据库内推理引擎 (SIGMOD 2025 + Google Proxy Model SIGMOD 2026)
 ///
 /// 核心思想：
@@ -26,12 +27,10 @@
 /// - 在线学习，无需离线训练
 /// - 与 DSQP 无缝集成
 mod intent;
-mod inference;
 mod rl_tuning;
 
 // 重新导出所有公开类型，确保外部代码不受影响
-pub use intent::{
-    QueryFeatures, QueryIntent, RerankFeatures, SearchIntentParams, TransqlConfig,
-    TransqlStats,
-};
 pub use inference::TransqlEngine;
+pub use intent::{
+    QueryFeatures, QueryIntent, RerankFeatures, SearchIntentParams, TransqlConfig, TransqlStats,
+};

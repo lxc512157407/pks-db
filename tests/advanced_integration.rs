@@ -35,11 +35,33 @@ fn setup_full_db() -> (PksDb, parking_lot::MutexGuard<'static, ()>) {
     let user_entity = EntityDef {
         table_name: "users".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "age".into(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "email".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "status".into(), field_type: FieldType::String, indexed: true, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "name".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "age".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "email".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "status".into(),
+                field_type: FieldType::String,
+                indexed: true,
+                ..Default::default()
+            },
         ],
         relations: HashMap::from([(
             "orders".into(),
@@ -57,10 +79,27 @@ fn setup_full_db() -> (PksDb, parking_lot::MutexGuard<'static, ()>) {
     let order_entity = EntityDef {
         table_name: "orders".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "user_id".into(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "product".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "amount".into(), field_type: FieldType::F64, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "user_id".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "product".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "amount".into(),
+                field_type: FieldType::F64,
+                ..Default::default()
+            },
         ],
         relations: HashMap::from([(
             "products".into(),
@@ -78,14 +117,32 @@ fn setup_full_db() -> (PksDb, parking_lot::MutexGuard<'static, ()>) {
     let product_entity = EntityDef {
         table_name: "products".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "price".into(), field_type: FieldType::F64, ..Default::default() },
-            FieldDef { name: "category".into(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "name".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "price".into(),
+                field_type: FieldType::F64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "category".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
     };
-    db.create_table(product_entity).expect("create products failed");
+    db.create_table(product_entity)
+        .expect("create products failed");
 
     (db, guard)
 }
@@ -113,7 +170,10 @@ async fn test_full_crud_lifecycle() {
         operation: DsqpOperation::Select,
         table: "users".into(),
         filters: HashMap::from([("users".into(), json!({"name": "Alice"}))]),
-        fields: HashMap::from([("users".into(), vec!["name".into(), "age".into(), "email".into()])]),
+        fields: HashMap::from([(
+            "users".into(),
+            vec!["name".into(), "age".into(), "email".into()],
+        )]),
         ..Default::default()
     };
     let res = db.execute_async(select_req).await.expect("select failed");
@@ -140,7 +200,10 @@ async fn test_full_crud_lifecycle() {
         fields: HashMap::from([("users".into(), vec!["name".into(), "age".into()])]),
         ..Default::default()
     };
-    let res = db.execute_async(verify_req).await.expect("verify select failed");
+    let res = db
+        .execute_async(verify_req)
+        .await
+        .expect("verify select failed");
     assert!(res.total.unwrap_or(0) >= 1, "age should be updated to 31");
 
     // 5. DELETE
@@ -161,7 +224,10 @@ async fn test_full_crud_lifecycle() {
         filters: HashMap::from([("users".into(), json!({"name": "Alice"}))]),
         ..Default::default()
     };
-    let res = db.execute_async(gone_req).await.expect("final select failed");
+    let res = db
+        .execute_async(gone_req)
+        .await
+        .expect("final select failed");
     assert_eq!(res.total.unwrap_or(0), 0, "Alice should be deleted");
 }
 
@@ -188,7 +254,10 @@ async fn test_complex_query_filters_sort_pagination() {
     let page1 = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "users".into(),
-        pagination: Some(Pagination { limit: 5, offset: 0 }),
+        pagination: Some(Pagination {
+            limit: 5,
+            offset: 0,
+        }),
         ..Default::default()
     };
     let res = db.execute(&page1).expect("page1 failed");
@@ -198,7 +267,10 @@ async fn test_complex_query_filters_sort_pagination() {
     let page2 = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "users".into(),
-        pagination: Some(Pagination { limit: 5, offset: 5 }),
+        pagination: Some(Pagination {
+            limit: 5,
+            offset: 5,
+        }),
         ..Default::default()
     };
     let res2 = db.execute(&page2).expect("page2 failed");
@@ -208,8 +280,14 @@ async fn test_complex_query_filters_sort_pagination() {
     let sorted = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "users".into(),
-        order_by: vec![OrderBy { field: "age".into(), direction: SortDirection::Desc }],
-        pagination: Some(Pagination { limit: 5, offset: 0 }),
+        order_by: vec![OrderBy {
+            field: "age".into(),
+            direction: SortDirection::Desc,
+        }],
+        pagination: Some(Pagination {
+            limit: 5,
+            offset: 0,
+        }),
         ..Default::default()
     };
     let res = db.execute(&sorted).expect("sorted query failed");
@@ -220,7 +298,10 @@ async fn test_complex_query_filters_sort_pagination() {
         operation: DsqpOperation::Select,
         table: "users".into(),
         filters: HashMap::from([("users".into(), json!({"status": "active"}))]),
-        pagination: Some(Pagination { limit: 3, offset: 0 }),
+        pagination: Some(Pagination {
+            limit: 3,
+            offset: 0,
+        }),
         ..Default::default()
     };
     let res = db.execute(&filtered_page).expect("filtered page failed");
@@ -267,7 +348,11 @@ async fn test_transaction_commit_integrity() {
     };
 
     let result = db.execute_batch_transaction_async(batch).await;
-    assert!(result.is_ok(), "transaction should succeed: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "transaction should succeed: {:?}",
+        result.err()
+    );
     let responses = result.unwrap();
     assert!(!responses.is_empty(), "transaction should return responses");
 
@@ -279,7 +364,11 @@ async fn test_transaction_commit_integrity() {
         ..Default::default()
     };
     let res = db.execute(&verify).expect("verify after txn failed");
-    assert!(res.error.is_none(), "post-txn verify error: {:?}", res.error);
+    assert!(
+        res.error.is_none(),
+        "post-txn verify error: {:?}",
+        res.error
+    );
 }
 
 // =====================================================================
@@ -299,21 +388,23 @@ async fn test_transaction_rollback() {
     db.execute(&req).expect("seed failed");
 
     // 获取初始 count
-    let count_before = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "users".into(),
-        ..Default::default()
-    }).expect("count before failed").total.unwrap_or(0);
+    let count_before = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".into(),
+            ..Default::default()
+        })
+        .expect("count before failed")
+        .total
+        .unwrap_or(0);
 
     // 用空操作的事务验证 begin/commit 流程不破坏数据
     let batch = DsqpBatchTransaction {
-        operations: vec![
-            DsqpRequest {
-                operation: DsqpOperation::Select,
-                table: "users".into(),
-                ..Default::default()
-            },
-        ],
+        operations: vec![DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".into(),
+            ..Default::default()
+        }],
         isolation_level: Some("serializable".into()),
         timeout_ms: Some(5000),
     };
@@ -321,13 +412,20 @@ async fn test_transaction_rollback() {
     assert!(result.is_ok(), "read-only txn should succeed");
 
     // 数据应未变化
-    let count_after = db.execute(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "users".into(),
-        ..Default::default()
-    }).expect("count after failed").total.unwrap_or(0);
+    let count_after = db
+        .execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "users".into(),
+            ..Default::default()
+        })
+        .expect("count after failed")
+        .total
+        .unwrap_or(0);
 
-    assert_eq!(count_before, count_after, "data should be unchanged after read-only txn");
+    assert_eq!(
+        count_before, count_after,
+        "data should be unchanged after read-only txn"
+    );
 }
 
 // =====================================================================
@@ -350,18 +448,23 @@ async fn test_batch_operations() {
     let results = db.execute_batch_async(requests).await;
     assert_eq!(results.len(), 50, "should return 50 results");
     for (i, res) in results.iter().enumerate() {
-        assert!(res.error.is_none(), "batch item {} failed: {:?}", i, res.error);
+        assert!(
+            res.error.is_none(),
+            "batch item {} failed: {:?}",
+            i,
+            res.error
+        );
     }
 
     // 批量异步查询
-    let queries: Vec<DsqpRequest> = (0..5).map(|i| {
-        DsqpRequest {
+    let queries: Vec<DsqpRequest> = (0..5)
+        .map(|i| DsqpRequest {
             operation: DsqpOperation::Select,
             table: "users".into(),
             filters: HashMap::from([("users".into(), json!({"age": 18 + i * 10}))]),
             ..Default::default()
-        }
-    }).collect();
+        })
+        .collect();
 
     let query_results = db.execute_batch_async(queries).await;
     assert_eq!(query_results.len(), 5, "should return 5 query results");
@@ -388,9 +491,22 @@ async fn test_data_persistence_across_reopen() {
         let user_entity = EntityDef {
             table_name: "persist_users".into(),
             fields: vec![
-                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-                FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
-                FieldDef { name: "score".into(), field_type: FieldType::F64, ..Default::default() },
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "name".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "score".into(),
+                    field_type: FieldType::F64,
+                    ..Default::default()
+                },
             ],
             ..Default::default()
         };
@@ -417,9 +533,22 @@ async fn test_data_persistence_across_reopen() {
         let user_entity = EntityDef {
             table_name: "persist_users".into(),
             fields: vec![
-                FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-                FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
-                FieldDef { name: "score".into(), field_type: FieldType::F64, ..Default::default() },
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "name".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "score".into(),
+                    field_type: FieldType::F64,
+                    ..Default::default()
+                },
             ],
             ..Default::default()
         };
@@ -431,7 +560,10 @@ async fn test_data_persistence_across_reopen() {
             ..Default::default()
         };
         let res = db.execute(&select_all).expect("select after reopen failed");
-        assert!(res.total.unwrap_or(0) >= 10, "should find at least 10 records after reopen");
+        assert!(
+            res.total.unwrap_or(0) >= 10,
+            "should find at least 10 records after reopen"
+        );
     }
 
     drop(guard);
@@ -481,7 +613,10 @@ async fn test_multi_table_join_query() {
     let res = db.execute(&join_req);
     // 关联查询可能成功或失败（取决于 JOIN 实现），但不应 panic
     match res {
-        Ok(r) => assert!(r.error.is_none() || r.error.is_some(), "join query completed"),
+        Ok(r) => assert!(
+            r.error.is_none() || r.error.is_some(),
+            "join query completed"
+        ),
         Err(_) => {} // JOIN path may not be fully implemented at storage level
     }
 }
@@ -543,7 +678,11 @@ async fn test_concurrent_read_write() {
             }
         }
     }
-    assert!(success_count >= 15, "at least 15 out of 20 concurrent ops should succeed, got {}", success_count);
+    assert!(
+        success_count >= 15,
+        "at least 15 out of 20 concurrent ops should succeed, got {}",
+        success_count
+    );
 }
 
 // =====================================================================
@@ -567,7 +706,11 @@ async fn test_large_dataset_stress() {
     let results = db.execute_batch_async(requests).await;
     assert_eq!(results.len(), insert_count);
     let fail_count = results.iter().filter(|r| r.error.is_some()).count();
-    assert_eq!(fail_count, 0, "all {} inserts should succeed, {} failed", insert_count, fail_count);
+    assert_eq!(
+        fail_count, 0,
+        "all {} inserts should succeed, {} failed",
+        insert_count, fail_count
+    );
 
     // 全表扫描
     let scan_all = DsqpRequest {
@@ -576,18 +719,29 @@ async fn test_large_dataset_stress() {
         ..Default::default()
     };
     let res = db.execute(&scan_all).expect("full scan failed");
-    assert!(res.total.unwrap_or(0) >= insert_count as u64, "should find all {} records", insert_count);
+    assert!(
+        res.total.unwrap_or(0) >= insert_count as u64,
+        "should find all {} records",
+        insert_count
+    );
 
     // 带 filter 的查询
     let filtered = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "users".into(),
         filters: HashMap::from([("users".into(), json!({"status": "active"}))]),
-        pagination: Some(Pagination { limit: 10, offset: 0 }),
+        pagination: Some(Pagination {
+            limit: 10,
+            offset: 0,
+        }),
         ..Default::default()
     };
     let res = db.execute(&filtered).expect("filtered stress query failed");
-    assert!(res.error.is_none(), "stress filtered query error: {:?}", res.error);
+    assert!(
+        res.error.is_none(),
+        "stress filtered query error: {:?}",
+        res.error
+    );
 }
 
 // =====================================================================
@@ -620,8 +774,13 @@ async fn test_error_recovery() {
         data: json!({"name": "RecoveryUser", "age": 42}),
         ..Default::default()
     };
-    let res = db.execute(&normal).expect("insert after error should succeed");
-    assert!(res.error.is_none(), "normal operation should work after error");
+    let res = db
+        .execute(&normal)
+        .expect("insert after error should succeed");
+    assert!(
+        res.error.is_none(),
+        "normal operation should work after error"
+    );
 
     // 插入后查询应正常
     let verify = DsqpRequest {
@@ -677,15 +836,24 @@ async fn test_cache_consistency() {
 
     // 再次查询 — 缓存应返回一致数据
     let res2 = db.execute(&select).expect("second select failed");
-    assert!(res2.total.unwrap_or(0) >= 1, "data should still be queryable after update");
+    assert!(
+        res2.total.unwrap_or(0) >= 1,
+        "data should still be queryable after update"
+    );
 
     // 清除缓存后查询
     db.clear_cache();
     let stats_after = db.cache_stats();
-    assert_eq!(stats_after.entries, 0, "cache should be empty after second clear");
+    assert_eq!(
+        stats_after.entries, 0,
+        "cache should be empty after second clear"
+    );
 
     let res3 = db.execute(&select).expect("third select failed");
-    assert!(res3.error.is_none(), "query after cache clear should succeed");
+    assert!(
+        res3.error.is_none(),
+        "query after cache clear should succeed"
+    );
 }
 
 // =====================================================================
@@ -703,8 +871,10 @@ fn test_zone_map_pruning() {
 
     // 写入数值范围 100~200 的记录
     for val in 100..=200 {
-        let row = serde_json::to_vec(&json!({"temperature": val, "humidity": val as f64 * 0.5})).unwrap();
-        let payload = encode_insert_payload(1, format!("sensor_{}", val).as_bytes(), &row, 0, false);
+        let row =
+            serde_json::to_vec(&json!({"temperature": val, "humidity": val as f64 * 0.5})).unwrap();
+        let payload =
+            encode_insert_payload(1, format!("sensor_{}", val).as_bytes(), &row, 0, false);
         regions.append(&payload).expect("append failed");
     }
 
@@ -713,28 +883,49 @@ fn test_zone_map_pruning() {
     let fz = &metas[0].field_zone;
 
     // temperature 字段: min=100, max=200
-    let temp_range = fz.fields.get("temperature").expect("temperature field should exist");
+    let temp_range = fz
+        .fields
+        .get("temperature")
+        .expect("temperature field should exist");
     assert_eq!(temp_range.min, Some(100.0));
     assert_eq!(temp_range.max, Some(200.0));
 
     // 查询 [150, 180] → 应命中
-    assert!(fz.may_match_field("temperature", 150.0, 180.0), "range [150,180] should match");
+    assert!(
+        fz.may_match_field("temperature", 150.0, 180.0),
+        "range [150,180] should match"
+    );
 
     // 查询 [50, 99] → 不应命中（min=100）
-    assert!(!fz.may_match_field("temperature", 50.0, 99.0), "range [50,99] should be pruned");
+    assert!(
+        !fz.may_match_field("temperature", 50.0, 99.0),
+        "range [50,99] should be pruned"
+    );
 
     // 查询 [201, 300] → 不应命中（max=200）
-    assert!(!fz.may_match_field("temperature", 201.0, 300.0), "range [201,300] should be pruned");
+    assert!(
+        !fz.may_match_field("temperature", 201.0, 300.0),
+        "range [201,300] should be pruned"
+    );
 
     // 查询 [90, 110] → 重叠，应命中
-    assert!(fz.may_match_field("temperature", 90.0, 110.0), "range [90,110] overlaps and should match");
+    assert!(
+        fz.may_match_field("temperature", 90.0, 110.0),
+        "range [90,110] overlaps and should match"
+    );
 
     // 查询不存在的字段 → 保守返回 true
-    assert!(fz.may_match_field("pressure", 0.0, 100.0), "unknown field should conservatively match");
+    assert!(
+        fz.may_match_field("pressure", 0.0, 100.0),
+        "unknown field should conservatively match"
+    );
 
     // humidity 字段验证
-    let hum_range = fz.fields.get("humidity").expect("humidity field should exist");
-    assert_eq!(hum_range.min, Some(50.0));  // 100 * 0.5
+    let hum_range = fz
+        .fields
+        .get("humidity")
+        .expect("humidity field should exist");
+    assert_eq!(hum_range.min, Some(50.0)); // 100 * 0.5
     assert_eq!(hum_range.max, Some(100.0)); // 200 * 0.5
 }
 
@@ -747,44 +938,75 @@ fn test_field_index_query() {
     clear_entities();
 
     let engine = pks_db::storage::bitcask::PksEngine::open_memory().expect("open_memory failed");
-    engine.create_namespace_with_index("indexed_users", &["status".into(), "city".into()])
+    engine
+        .create_namespace_with_index("indexed_users", &["status".into(), "city".into()])
         .expect("create indexed namespace failed");
 
     // 插入数据
     let rows = vec![
-        (b"user1".as_slice(), json!({"status": "active", "city": "beijing", "age": 25})),
-        (b"user2".as_slice(), json!({"status": "active", "city": "shanghai", "age": 30})),
-        (b"user3".as_slice(), json!({"status": "inactive", "city": "beijing", "age": 35})),
-        (b"user4".as_slice(), json!({"status": "active", "city": "guangzhou", "age": 28})),
+        (
+            b"user1".as_slice(),
+            json!({"status": "active", "city": "beijing", "age": 25}),
+        ),
+        (
+            b"user2".as_slice(),
+            json!({"status": "active", "city": "shanghai", "age": 30}),
+        ),
+        (
+            b"user3".as_slice(),
+            json!({"status": "inactive", "city": "beijing", "age": 35}),
+        ),
+        (
+            b"user4".as_slice(),
+            json!({"status": "active", "city": "guangzhou", "age": 28}),
+        ),
     ];
 
     for (key, value) in &rows {
         let row = serde_json::to_vec(value).unwrap();
-        engine.insert("indexed_users", key, &row).expect("insert failed");
+        engine
+            .insert("indexed_users", key, &row)
+            .expect("insert failed");
     }
 
     // 等值查询: status=active
-    let results = engine.query_by_field("indexed_users", "status", &json!("active")).unwrap();
+    let results = engine
+        .query_by_field("indexed_users", "status", &json!("active"))
+        .unwrap();
     assert_eq!(results.len(), 3, "should find 3 active users");
 
     // 等值查询: city=beijing
-    let results = engine.query_by_field("indexed_users", "city", &json!("beijing")).unwrap();
+    let results = engine
+        .query_by_field("indexed_users", "city", &json!("beijing"))
+        .unwrap();
     assert_eq!(results.len(), 2, "should find 2 beijing users");
 
     // AND 查询: status=active AND city=beijing
     let results = engine
-        .query_by_fields_and("indexed_users", &[("status", json!("active")), ("city", json!("beijing"))])
+        .query_by_fields_and(
+            "indexed_users",
+            &[("status", json!("active")), ("city", json!("beijing"))],
+        )
         .unwrap();
     assert_eq!(results.len(), 1, "should find 1 active beijing user");
 
     // OR 查询: city=beijing OR city=guangzhou
     let results = engine
-        .query_by_fields_or("indexed_users", &[("city", json!("beijing")), ("city", json!("guangzhou"))])
+        .query_by_fields_or(
+            "indexed_users",
+            &[("city", json!("beijing")), ("city", json!("guangzhou"))],
+        )
         .unwrap();
-    assert_eq!(results.len(), 3, "should find 3 users in beijing or guangzhou");
+    assert_eq!(
+        results.len(),
+        3,
+        "should find 3 users in beijing or guangzhou"
+    );
 
     // 非索引字段查询
-    let results = engine.query_by_field("indexed_users", "age", &json!(25)).unwrap();
+    let results = engine
+        .query_by_field("indexed_users", "age", &json!(25))
+        .unwrap();
     assert!(results.is_empty(), "non-indexed field should return empty");
 
     drop(guard);
@@ -799,35 +1021,64 @@ fn test_kv_separation_large_value() {
     clear_entities();
 
     let engine = pks_db::storage::bitcask::PksEngine::open_memory().expect("open_memory failed");
-    engine.create_namespace("blob_store").expect("create namespace failed");
+    engine
+        .create_namespace("blob_store")
+        .expect("create namespace failed");
 
     // 生成不同大小的 value
-    let small_val: Vec<u8> = vec![0xAA; 100];           // 100B, 内联
-    let medium_val: Vec<u8> = vec![0xBB; 4096];          // 4KB, 临界值
-    let large_val: Vec<u8> = vec![0xCC; 8192];           // 8KB, 应分离到 vLog
+    let small_val: Vec<u8> = vec![0xAA; 100]; // 100B, 内联
+    let medium_val: Vec<u8> = vec![0xBB; 4096]; // 4KB, 临界值
+    let large_val: Vec<u8> = vec![0xCC; 8192]; // 8KB, 应分离到 vLog
     let huge_val: Vec<u8> = (0..65536u32).map(|i| (i % 256) as u8).collect(); // 64KB
 
-    engine.insert("blob_store", b"small", &small_val).expect("insert small failed");
-    engine.insert("blob_store", b"medium", &medium_val).expect("insert medium failed");
-    engine.insert("blob_store", b"large", &large_val).expect("insert large failed");
-    engine.insert("blob_store", b"huge", &huge_val).expect("insert huge failed");
+    engine
+        .insert("blob_store", b"small", &small_val)
+        .expect("insert small failed");
+    engine
+        .insert("blob_store", b"medium", &medium_val)
+        .expect("insert medium failed");
+    engine
+        .insert("blob_store", b"large", &large_val)
+        .expect("insert large failed");
+    engine
+        .insert("blob_store", b"huge", &huge_val)
+        .expect("insert huge failed");
 
     // 读回验证
-    assert_eq!(engine.get("blob_store", b"small").unwrap().unwrap(), small_val);
-    assert_eq!(engine.get("blob_store", b"medium").unwrap().unwrap(), medium_val);
-    assert_eq!(engine.get("blob_store", b"large").unwrap().unwrap(), large_val);
-    assert_eq!(engine.get("blob_store", b"huge").unwrap().unwrap(), huge_val);
+    assert_eq!(
+        engine.get("blob_store", b"small").unwrap().unwrap(),
+        small_val
+    );
+    assert_eq!(
+        engine.get("blob_store", b"medium").unwrap().unwrap(),
+        medium_val
+    );
+    assert_eq!(
+        engine.get("blob_store", b"large").unwrap().unwrap(),
+        large_val
+    );
+    assert_eq!(
+        engine.get("blob_store", b"huge").unwrap().unwrap(),
+        huge_val
+    );
 
     // count 验证
     assert_eq!(engine.count("blob_store").unwrap(), 4);
 
     // 更新大 value 为小 value
     let new_small: Vec<u8> = vec![0xDD; 50];
-    engine.insert("blob_store", b"large", &new_small).expect("update large to small failed");
-    assert_eq!(engine.get("blob_store", b"large").unwrap().unwrap(), new_small);
+    engine
+        .insert("blob_store", b"large", &new_small)
+        .expect("update large to small failed");
+    assert_eq!(
+        engine.get("blob_store", b"large").unwrap().unwrap(),
+        new_small
+    );
 
     // 删除大 value
-    engine.remove("blob_store", b"huge").expect("delete huge failed");
+    engine
+        .remove("blob_store", b"huge")
+        .expect("delete huge failed");
     assert_eq!(engine.get("blob_store", b"huge").unwrap(), None);
     assert_eq!(engine.count("blob_store").unwrap(), 3);
 
@@ -846,40 +1097,57 @@ fn test_compact_data_consistency() {
     let path = dir.path().join("compact_test.pksdb");
     let engine = pks_db::storage::bitcask::PksEngine::open(&path).expect("open failed");
 
-    engine.create_namespace("compact_ns").expect("create namespace failed");
+    engine
+        .create_namespace("compact_ns")
+        .expect("create namespace failed");
 
     // 插入数据
     for i in 0..50 {
         let key = format!("key_{:04}", i);
         let value = format!("value_{:04}", i);
-        engine.insert("compact_ns", key.as_bytes(), value.as_bytes()).expect("insert failed");
+        engine
+            .insert("compact_ns", key.as_bytes(), value.as_bytes())
+            .expect("insert failed");
     }
 
     // 更新部分数据（产生旧版本记录）
     for i in 0..25 {
         let key = format!("key_{:04}", i);
         let new_value = format!("updated_{:04}", i);
-        engine.insert("compact_ns", key.as_bytes(), new_value.as_bytes()).expect("update failed");
+        engine
+            .insert("compact_ns", key.as_bytes(), new_value.as_bytes())
+            .expect("update failed");
     }
 
     // 删除部分数据
     for i in 25..35 {
         let key = format!("key_{:04}", i);
-        engine.remove("compact_ns", key.as_bytes()).expect("delete failed");
+        engine
+            .remove("compact_ns", key.as_bytes())
+            .expect("delete failed");
     }
 
     engine.flush().expect("flush failed");
     engine.compact().expect("compact failed");
 
     // 验证压缩后数据一致性
-    assert_eq!(engine.count("compact_ns").unwrap(), 25, "should have 25 records after compact");
+    assert_eq!(
+        engine.count("compact_ns").unwrap(),
+        25,
+        "should have 25 records after compact"
+    );
 
     // 验证更新的数据
     for i in 0..25 {
         let key = format!("key_{:04}", i);
         let expected = format!("updated_{:04}", i);
         let actual = engine.get("compact_ns", key.as_bytes()).unwrap().unwrap();
-        assert_eq!(actual, expected.as_bytes(), "key_{} should have updated value", i);
+        assert_eq!(
+            actual,
+            expected.as_bytes(),
+            "key_{} should have updated value",
+            i
+        );
     }
 
     // 验证未修改的数据
@@ -887,13 +1155,22 @@ fn test_compact_data_consistency() {
         let key = format!("key_{:04}", i);
         let expected = format!("value_{:04}", i);
         let actual = engine.get("compact_ns", key.as_bytes()).unwrap().unwrap();
-        assert_eq!(actual, expected.as_bytes(), "key_{} should have original value", i);
+        assert_eq!(
+            actual,
+            expected.as_bytes(),
+            "key_{} should have original value",
+            i
+        );
     }
 
     // 验证删除的数据
     for i in 25..35 {
         let key = format!("key_{:04}", i);
-        assert!(engine.get("compact_ns", key.as_bytes()).unwrap().is_none(), "key_{} should be deleted", i);
+        assert!(
+            engine.get("compact_ns", key.as_bytes()).unwrap().is_none(),
+            "key_{} should be deleted",
+            i
+        );
     }
 
     drop(guard);
@@ -933,8 +1210,15 @@ async fn test_special_characters_data() {
         data: json!({"name": "O'Brien <script>alert('xss')</script>", "email": "test+tag@domain.co.uk"}),
         ..Default::default()
     };
-    let res = db.execute_async(req).await.expect("insert special chars failed");
-    assert!(res.error.is_none(), "special chars insert error: {:?}", res.error);
+    let res = db
+        .execute_async(req)
+        .await
+        .expect("insert special chars failed");
+    assert!(
+        res.error.is_none(),
+        "special chars insert error: {:?}",
+        res.error
+    );
 
     // RTL 文字
     let req = DsqpRequest {
@@ -953,8 +1237,15 @@ async fn test_special_characters_data() {
         data: json!({"name": "中文+日本語+한국어+Emoji: 😀", "email": "multi@lang.com"}),
         ..Default::default()
     };
-    let res = db.execute_async(req).await.expect("insert mixed lang failed");
-    assert!(res.error.is_none(), "mixed lang insert error: {:?}", res.error);
+    let res = db
+        .execute_async(req)
+        .await
+        .expect("insert mixed lang failed");
+    assert!(
+        res.error.is_none(),
+        "mixed lang insert error: {:?}",
+        res.error
+    );
 
     // 验证所有特殊字符数据可查询
     let select_all = DsqpRequest {
@@ -963,7 +1254,10 @@ async fn test_special_characters_data() {
         ..Default::default()
     };
     let res = db.execute(&select_all).expect("select all failed");
-    assert!(res.total.unwrap_or(0) >= 5, "should find all 5 special-char records");
+    assert!(
+        res.total.unwrap_or(0) >= 5,
+        "should find all 5 special-char records"
+    );
 
     // 空字符串
     let req = DsqpRequest {
@@ -972,8 +1266,15 @@ async fn test_special_characters_data() {
         data: json!({"name": "", "email": ""}),
         ..Default::default()
     };
-    let res = db.execute_async(req).await.expect("insert empty strings failed");
-    assert!(res.error.is_none(), "empty string insert error: {:?}", res.error);
+    let res = db
+        .execute_async(req)
+        .await
+        .expect("insert empty strings failed");
+    assert!(
+        res.error.is_none(),
+        "empty string insert error: {:?}",
+        res.error
+    );
 }
 
 // =====================================================================
@@ -1018,7 +1319,10 @@ async fn test_multi_table_isolation() {
         ..Default::default()
     };
     let prod_res = db.execute(&prod_query).expect("query products failed");
-    assert!(prod_res.total.unwrap_or(0) >= 1, "should find Widget_Product");
+    assert!(
+        prod_res.total.unwrap_or(0) >= 1,
+        "should find Widget_Product"
+    );
 
     // 删除 users 中的数据不应影响 products
     let del_user = DsqpRequest {
@@ -1035,8 +1339,13 @@ async fn test_multi_table_isolation() {
         filters: HashMap::from([("products".into(), json!({"name": "Widget_Product"}))]),
         ..Default::default()
     };
-    let res = db.execute(&verify_prod).expect("verify product after user delete failed");
-    assert!(res.total.unwrap_or(0) >= 1, "product should still exist after user delete");
+    let res = db
+        .execute(&verify_prod)
+        .expect("verify product after user delete failed");
+    assert!(
+        res.total.unwrap_or(0) >= 1,
+        "product should still exist after user delete"
+    );
 }
 
 // =====================================================================
@@ -1086,7 +1395,10 @@ async fn test_mixed_operation_sequence() {
         operation: DsqpOperation::Select,
         table: "products".into(),
         filters: HashMap::from([("products".into(), json!({"category": "electronics"}))]),
-        order_by: vec![OrderBy { field: "price".into(), direction: SortDirection::Desc }],
+        order_by: vec![OrderBy {
+            field: "price".into(),
+            direction: SortDirection::Desc,
+        }],
         ..Default::default()
     };
     let res = db.execute(&electronics).expect("query electronics failed");
@@ -1119,8 +1431,14 @@ async fn test_mixed_operation_sequence() {
         table: "products".into(),
         ..Default::default()
     };
-    let res = db.execute(&all_products).expect("final product check failed");
-    assert_eq!(res.total.unwrap_or(0), 3, "all 3 products should still exist");
+    let res = db
+        .execute(&all_products)
+        .expect("final product check failed");
+    assert_eq!(
+        res.total.unwrap_or(0),
+        3,
+        "all 3 products should still exist"
+    );
 }
 
 // =====================================================================
@@ -1148,7 +1466,8 @@ async fn test_heavy_overwrite_correctness() {
             data: json!({"age": new_age}),
             ..Default::default()
         };
-        db.execute(&update).expect(&format!("update to age={} failed", new_age));
+        db.execute(&update)
+            .expect(&format!("update to age={} failed", new_age));
     }
 
     // 查询最终值
@@ -1164,7 +1483,11 @@ async fn test_heavy_overwrite_correctness() {
     // 验证最终 age 值 (数据中可能存在 age=50)
     if let Some(row) = res.data.first() {
         if let Some(age) = row.get("age") {
-            assert_eq!(*age, json!(50), "final age should be 50 after 30 overwrites");
+            assert_eq!(
+                *age,
+                json!(50),
+                "final age should be 50 after 30 overwrites"
+            );
         }
     }
 }
@@ -1213,12 +1536,22 @@ fn test_execute_batch_sync() {
 
     // 前 3 个是 insert
     for i in 0..3 {
-        assert!(results[i].error.is_none(), "batch[{}] insert error: {:?}", i, results[i].error);
+        assert!(
+            results[i].error.is_none(),
+            "batch[{}] insert error: {:?}",
+            i,
+            results[i].error
+        );
     }
 
     // 后 2 个是 select
     for i in 3..5 {
-        assert!(results[i].error.is_none(), "batch[{}] select error: {:?}", i, results[i].error);
+        assert!(
+            results[i].error.is_none(),
+            "batch[{}] select error: {:?}",
+            i,
+            results[i].error
+        );
     }
 }
 

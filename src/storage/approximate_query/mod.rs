@@ -1,4 +1,4 @@
-﻿//! 近似查询引擎
+//! 近似查询引擎
 //!
 //! 基于 ICDE'25 / SIGMOD'25 Adaptive Sampling
 //!
@@ -7,10 +7,8 @@
 //! - 置信区间：基于中心极限定理估计误差范围
 //! - 自适应采样：根据数据分布自动调整采样率
 
-mod sampling;
 mod aggregation;
+mod sampling;
 
-pub use sampling::{SamplingStrategy, ApproxParams, calculate_sample_size, uniform_sample};
-pub use aggregation::{ApproxResult, approx_count, approx_sum, approx_avg};
-
-
+pub use aggregation::{approx_avg, approx_count, approx_sum, ApproxResult};
+pub use sampling::{calculate_sample_size, uniform_sample, ApproxParams, SamplingStrategy};

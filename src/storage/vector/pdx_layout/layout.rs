@@ -105,7 +105,9 @@ impl PdxStore {
 
     /// 批量插入向量到 PDX Block
     pub fn insert_batch(&mut self, vectors: &[(u64, Vec<f32>)]) {
-        if vectors.is_empty() { return; }
+        if vectors.is_empty() {
+            return;
+        }
         let block = PdxBlock::from_vectors(vectors);
         self.total_vectors += vectors.len();
         self.blocks.push(block);
@@ -114,7 +116,9 @@ impl PdxStore {
 
     /// 更新维度统计信息（方差 + 排序）
     fn update_dimension_stats(&mut self) {
-        if self.blocks.is_empty() { return; }
+        if self.blocks.is_empty() {
+            return;
+        }
 
         let mut sums = vec![0.0f64; self.dimensions];
         let mut sum_squares = vec![0.0f64; self.dimensions];
@@ -139,7 +143,9 @@ impl PdxStore {
             }
         }
 
-        let mut order: Vec<(usize, f32)> = self.dimension_variance.iter()
+        let mut order: Vec<(usize, f32)> = self
+            .dimension_variance
+            .iter()
             .enumerate()
             .map(|(i, &v)| (i, v))
             .collect();
@@ -147,6 +153,10 @@ impl PdxStore {
         self.dimension_order = order.iter().map(|(i, _)| *i).collect();
     }
 
-    pub fn len(&self) -> usize { self.total_vectors }
-    pub fn is_empty(&self) -> bool { self.total_vectors == 0 }
+    pub fn len(&self) -> usize {
+        self.total_vectors
+    }
+    pub fn is_empty(&self) -> bool {
+        self.total_vectors == 0
+    }
 }

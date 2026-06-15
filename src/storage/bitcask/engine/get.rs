@@ -1,6 +1,6 @@
 use super::error::EngineResult;
-use crate::storage::bitcask::format;
 use super::namespace::NamespaceRuntime;
+use crate::storage::bitcask::format;
 
 impl super::PksEngine {
     pub fn get(&self, ns_name: &str, key: &[u8]) -> EngineResult<Option<Vec<u8>>> {
@@ -77,7 +77,11 @@ impl super::PksEngine {
         self.read_value_at(offset, ns.id)
     }
 
-    pub(crate) fn get_unchecked(&self, ns: &NamespaceRuntime, key: &[u8]) -> EngineResult<Option<Vec<u8>>> {
+    pub(crate) fn get_unchecked(
+        &self,
+        ns: &NamespaceRuntime,
+        key: &[u8],
+    ) -> EngineResult<Option<Vec<u8>>> {
         let offset = match ns.index.get(key) {
             Some(off) => off,
             None => return Ok(None),

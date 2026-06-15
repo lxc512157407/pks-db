@@ -290,5 +290,3 @@ fn incr_counter(counter: &mut [u8; 16]) {
         }
     }
 }
-
-

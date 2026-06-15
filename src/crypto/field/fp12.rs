@@ -1,11 +1,11 @@
-﻿//! 十二次扩域 GF(p^12) 实现
+//! 十二次扩域 GF(p^12) 实现
 //!
 //! 元素形式 a + b·w，w² = v（即 w⁶ = i）
 //! SM9 Tate 配对的目标域。
 
+use super::super::big_int::U256;
 use super::fp::Fp2;
 use super::fp6::Fp6;
-use super::super::big_int::U256;
 
 /// 十二次扩域元素 a + b·w
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,12 +17,18 @@ pub struct Fp12 {
 impl Fp12 {
     /// 零元
     pub fn zero(p: U256) -> Self {
-        Self { a: Fp6::zero(p), b: Fp6::zero(p) }
+        Self {
+            a: Fp6::zero(p),
+            b: Fp6::zero(p),
+        }
     }
 
     /// 单位元
     pub fn one(p: U256) -> Self {
-        Self { a: Fp6::one(p), b: Fp6::zero(p) }
+        Self {
+            a: Fp6::one(p),
+            b: Fp6::zero(p),
+        }
     }
 
     /// 是否为零
@@ -32,12 +38,18 @@ impl Fp12 {
 
     /// 加法
     pub fn add(&self, other: &Self) -> Self {
-        Self { a: self.a.add(&other.a), b: self.b.add(&other.b) }
+        Self {
+            a: self.a.add(&other.a),
+            b: self.b.add(&other.b),
+        }
     }
 
     /// 减法
     pub fn sub(&self, other: &Self) -> Self {
-        Self { a: self.a.sub(&other.a), b: self.b.sub(&other.b) }
+        Self {
+            a: self.a.sub(&other.a),
+            b: self.b.sub(&other.b),
+        }
     }
 
     /// 乘法：(a + bw)(c + dw) = (ac + bd·w²) + (ad + bc)w，w² = v

@@ -67,19 +67,16 @@ pub fn row_to_json_bytes(row: &Row) -> Vec<u8> {
 /// 从二进制字节反序列化为 Row
 pub fn deserialize_row_from_bytes(key: i64, data: &[u8]) -> Row {
     let field_names = vec![];
-    let values: SmallVec<[CompactValue; 8]> =
-        match binary_codec::decode_value_from_bytes(data) {
-            Some((val, _)) => {
-                if let CompactValue::Json(Value::Array(arr)) = val {
-                    arr.into_iter()
-                        .map(CompactValue::from_json_value)
-                        .collect()
-                } else {
-                    SmallVec::new()
-                }
+    let values: SmallVec<[CompactValue; 8]> = match binary_codec::decode_value_from_bytes(data) {
+        Some((val, _)) => {
+            if let CompactValue::Json(Value::Array(arr)) = val {
+                arr.into_iter().map(CompactValue::from_json_value).collect()
+            } else {
+                SmallVec::new()
             }
-            None => SmallVec::new(),
-        };
+        }
+        None => SmallVec::new(),
+    };
     Row {
         key,
         field_names: Arc::new(field_names),

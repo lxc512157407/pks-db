@@ -35,9 +35,24 @@ impl DsqpExecutor {
                 // 校验 filters 运算符格式
                 if let Some(obj) = val.as_object() {
                     let valid_ops: &[&str] = &[
-                        "$gt", "$gte", "$lt", "$lte", "$eq", "$ne",
-                        "$in", "$nin", "$contains", "$regex", "$like", "$not_like",
-                        "$between", "$is_null", "$exists", "$or", "$and", "$not",
+                        "$gt",
+                        "$gte",
+                        "$lt",
+                        "$lte",
+                        "$eq",
+                        "$ne",
+                        "$in",
+                        "$nin",
+                        "$contains",
+                        "$regex",
+                        "$like",
+                        "$not_like",
+                        "$between",
+                        "$is_null",
+                        "$exists",
+                        "$or",
+                        "$and",
+                        "$not",
                     ];
                     for op in obj.keys() {
                         if op.starts_with('$') && !valid_ops.contains(&op.as_str()) {
@@ -80,7 +95,9 @@ impl DsqpExecutor {
         }
 
         // 检查 filters 是否为空（update/delete 需要）
-        if matches!(req.operation, DsqpOperation::Update | DsqpOperation::Delete) && req.filters.is_empty() {
+        if matches!(req.operation, DsqpOperation::Update | DsqpOperation::Delete)
+            && req.filters.is_empty()
+        {
             errors.push(serde_json::json!({
                 "field": "filters",
                 "issue": "filters 为空，update/delete 操作需要 filters 限定范围"
@@ -96,7 +113,10 @@ impl DsqpExecutor {
         let mut plan = serde_json::Map::new();
 
         // 操作类型
-        plan.insert("operation".into(), serde_json::json!(req.operation.to_string()));
+        plan.insert(
+            "operation".into(),
+            serde_json::json!(req.operation.to_string()),
+        );
         plan.insert("table".into(), serde_json::json!(req.table));
 
         // 引擎选择策略（使用通用策略名，与 ADR-021 对齐）
@@ -119,7 +139,11 @@ impl DsqpExecutor {
         // 排序/分页
         self.resolve_sort_and_pagination(req, &mut plan);
 
-        DsqpResponse::explain_result(&req.operation.to_string(), &req.table, serde_json::Value::Object(plan))
+        DsqpResponse::explain_result(
+            &req.operation.to_string(),
+            &req.table,
+            serde_json::Value::Object(plan),
+        )
     }
 
     /// 解析引擎选择策略
@@ -174,19 +198,33 @@ impl DsqpExecutor {
     }
 
     /// 解析排序和分页信息
-    fn resolve_sort_and_pagination(&self, req: &DsqpRequest, plan: &mut serde_json::Map<String, serde_json::Value>) {
+    fn resolve_sort_and_pagination(
+        &self,
+        req: &DsqpRequest,
+        plan: &mut serde_json::Map<String, serde_json::Value>,
+    ) {
         if !req.order_by.is_empty() {
-            plan.insert("sort".into(), serde_json::json!(format!(
-                "by {} {}",
-                req.order_by[0].field,
-                if req.order_by[0].direction == crate::protocol::SortDirection::Desc { "desc" } else { "asc" }
-            )));
+            plan.insert(
+                "sort".into(),
+                serde_json::json!(format!(
+                    "by {} {}",
+                    req.order_by[0].field,
+                    if req.order_by[0].direction == crate::protocol::SortDirection::Desc {
+                        "desc"
+                    } else {
+                        "asc"
+                    }
+                )),
+            );
         }
         if let Some(ref p) = req.pagination {
-            plan.insert("pagination".into(), serde_json::json!({
-                "limit": p.limit,
-                "offset": p.offset
-            }));
+            plan.insert(
+                "pagination".into(),
+                serde_json::json!({
+                    "limit": p.limit,
+                    "offset": p.offset
+                }),
+            );
         }
     }
 }

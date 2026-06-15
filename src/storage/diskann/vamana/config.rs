@@ -1,6 +1,6 @@
+use crate::storage::vector::DistanceMetric;
 /// Vamana 图配置
 use serde::{Deserialize, Serialize};
-use crate::storage::vector::DistanceMetric;
 
 /// Vamana graph configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]

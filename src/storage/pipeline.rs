@@ -1,4 +1,4 @@
-﻿//! Pipeline 工作流引擎
+//! Pipeline 工作流引擎
 //!
 //! Pipeline 是比 Saga 更通用的操作编排机制：
 //!   - Saga：顺序执行 + 失败补偿（适用于跨表事务）
@@ -85,7 +85,6 @@ pub enum ErrorPolicy {
     Abort,
 }
 
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PipelineResult {
     pub status: PipelineStatus,
@@ -122,10 +121,7 @@ pub struct PipelineExecutor;
 
 impl PipelineExecutor {
     /// 评估 when 条件（支持 JSON 结构化和旧格式字符串）
-    pub fn evaluate_condition(
-        condition: &WhenCondition,
-        context: &HashMap<String, Value>,
-    ) -> bool {
+    pub fn evaluate_condition(condition: &WhenCondition, context: &HashMap<String, Value>) -> bool {
         condition.evaluate(context)
     }
 
@@ -164,5 +160,3 @@ impl PipelineExecutor {
         }
     }
 }
-
-

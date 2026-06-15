@@ -18,10 +18,7 @@ impl DsqpExecutor {
     ///
     /// 按顺序执行每个步骤，维护上下文 context 以支持条件路由，
     /// 根据 ErrorPolicy 在失败时决定中止/回滚/继续。
-    pub(crate) fn execute_pipeline_serial(
-        &self,
-        req: &DsqpRequest,
-    ) -> PksResult<DsqpResponse> {
+    pub(crate) fn execute_pipeline_serial(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let all_steps = req.pipeline_steps.clone();
 
         // B21: Pipeline 步数上限（与 Saga 的 MAX_BATCH_STEPS 对齐）
@@ -206,16 +203,15 @@ impl DsqpExecutor {
                         }));
                     }
 
-                    let result = PipelineExecutor::failure(
-                        step_results,
-                        step.name.clone(),
-                        error,
-                        false,
-                    );
+                    let result =
+                        PipelineExecutor::failure(step_results, step.name.clone(), error, false);
 
                     let mut data = Self::pipeline_result_to_data(&result);
                     data.insert("rollback".into(), json!(rollback_results));
-                    data.insert("abort_reason".into(), json!("step_failed_rollback_executed"));
+                    data.insert(
+                        "abort_reason".into(),
+                        json!("step_failed_rollback_executed"),
+                    );
 
                     return Ok(DsqpResponse {
                         status: "aborted".into(),
@@ -234,28 +230,35 @@ impl DsqpExecutor {
         }
 
         // A38: Continue 模式下收集失败步骤，生成 warning（避免错误信息被静默丢弃）
-        let failed_steps: Vec<&PipelineStepResult> =
-            step_results.iter().filter(|r| !r.success && !r.skipped).collect();
-        let warnings: Vec<DsqpWarning> = if policy == ErrorPolicy::Continue && !failed_steps.is_empty() {
-            failed_steps
-                .iter()
-                .map(|r| DsqpWarning {
-                    code: "PIPELINE_STEP_FAILED".into(),
-                    message: format!(
-                        "步骤 '{}' 失败（Continue 策略已跳过）: {}",
-                        r.name,
-                        r.error.as_deref().unwrap_or("未知错误")
-                    ),
-                    fields: Some(vec![r.name.clone()]),
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let failed_steps: Vec<&PipelineStepResult> = step_results
+            .iter()
+            .filter(|r| !r.success && !r.skipped)
+            .collect();
+        let warnings: Vec<DsqpWarning> =
+            if policy == ErrorPolicy::Continue && !failed_steps.is_empty() {
+                failed_steps
+                    .iter()
+                    .map(|r| DsqpWarning {
+                        code: "PIPELINE_STEP_FAILED".into(),
+                        message: format!(
+                            "步骤 '{}' 失败（Continue 策略已跳过）: {}",
+                            r.name,
+                            r.error.as_deref().unwrap_or("未知错误")
+                        ),
+                        fields: Some(vec![r.name.clone()]),
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
 
         let result = PipelineExecutor::success(step_results);
         Ok(DsqpResponse {
-            status: if warnings.is_empty() { "success".into() } else { "partial_success".into() },
+            status: if warnings.is_empty() {
+                "success".into()
+            } else {
+                "partial_success".into()
+            },
             data: vec![Self::pipeline_result_to_data(&result)],
             total: Some(1),
             operation: "pipeline".into(),

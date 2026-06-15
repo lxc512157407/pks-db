@@ -16,18 +16,18 @@ use std::sync::Arc;
 pub use self::error::{EngineError, EngineResult};
 pub(crate) use self::namespace::NamespaceRuntime;
 
+mod delete;
+mod direct_scan;
+mod direct_scan_raw;
 mod error;
 mod fidx_worker;
+mod field_query;
+mod get;
+mod insert;
 mod namespace;
 mod namespace_mgmt;
 mod open;
-mod insert;
-mod get;
-mod delete;
 mod scan;
-mod field_query;
-mod direct_scan;
-mod direct_scan_raw;
 
 use super::format;
 use super::journal::SyncPolicy;
@@ -61,7 +61,11 @@ impl PksEngine {
     }
 
     #[inline]
-    pub(crate) fn read_kv_at(&self, payload_offset: u64, expected_ns: u16) -> EngineResult<(Vec<u8>, Vec<u8>)> {
+    pub(crate) fn read_kv_at(
+        &self,
+        payload_offset: u64,
+        expected_ns: u16,
+    ) -> EngineResult<(Vec<u8>, Vec<u8>)> {
         let header_size = 1 + 2 + 2;
         let initial_read = header_size + 256 + 4 + 4096;
 
@@ -105,7 +109,12 @@ impl PksEngine {
     /// 零拷贝快速路径：从 slice 中解析 VLog 引用并读取值
     ///
     /// 返回 Some(result) 表示成功解析，None 表示 slice 数据不完整需回退
-    fn zero_copy_vlog_value(&self, slice: &[u8], header_size: usize, key_len: usize) -> Option<Option<Vec<u8>>> {
+    fn zero_copy_vlog_value(
+        &self,
+        slice: &[u8],
+        header_size: usize,
+        key_len: usize,
+    ) -> Option<Option<Vec<u8>>> {
         let vlog_ref_start = header_size + key_len;
         let vlog_ref_end = vlog_ref_start + 10;
         if slice.len() < vlog_ref_end {
@@ -113,29 +122,44 @@ impl PksEngine {
         }
         let vlog_segment = u16::from_le_bytes([slice[vlog_ref_start], slice[vlog_ref_start + 1]]);
         let vlog_offset = u32::from_le_bytes([
-            slice[vlog_ref_start + 2], slice[vlog_ref_start + 3],
-            slice[vlog_ref_start + 4], slice[vlog_ref_start + 5],
+            slice[vlog_ref_start + 2],
+            slice[vlog_ref_start + 3],
+            slice[vlog_ref_start + 4],
+            slice[vlog_ref_start + 5],
         ]);
         let vlog_value_len = u32::from_le_bytes([
-            slice[vlog_ref_start + 6], slice[vlog_ref_start + 7],
-            slice[vlog_ref_start + 8], slice[vlog_ref_start + 9],
+            slice[vlog_ref_start + 6],
+            slice[vlog_ref_start + 7],
+            slice[vlog_ref_start + 8],
+            slice[vlog_ref_start + 9],
         ]);
-        let vref = super::vlog::VLogRef { segment_id: vlog_segment, offset: vlog_offset, value_len: vlog_value_len };
+        let vref = super::vlog::VLogRef {
+            segment_id: vlog_segment,
+            offset: vlog_offset,
+            value_len: vlog_value_len,
+        };
         Some(self.vlog.read(&vref).ok())
     }
 
     /// 零拷贝快速路径：从 slice 中解析内联普通值
     ///
     /// 返回 Some(result) 表示成功解析，None 表示 slice 数据不完整需回退
-    fn zero_copy_inline_value(&self, slice: &[u8], header_size: usize, key_len: usize) -> Option<Option<Vec<u8>>> {
+    fn zero_copy_inline_value(
+        &self,
+        slice: &[u8],
+        header_size: usize,
+        key_len: usize,
+    ) -> Option<Option<Vec<u8>>> {
         let value_len_offset = header_size + key_len;
         let value_start = value_len_offset + 4;
         if slice.len() < value_start {
             return None;
         }
         let value_len = u32::from_le_bytes([
-            slice[value_len_offset], slice[value_len_offset + 1],
-            slice[value_len_offset + 2], slice[value_len_offset + 3],
+            slice[value_len_offset],
+            slice[value_len_offset + 1],
+            slice[value_len_offset + 2],
+            slice[value_len_offset + 3],
         ]) as usize;
         if value_len == 0 {
             return Some(Some(Vec::new()));
@@ -149,54 +173,92 @@ impl PksEngine {
     }
 
     /// 回退路径：通过普通 I/O 解析 VLog 引用并读取值
-    fn fallback_vlog_value(&self, payload_offset: u64, header_size: usize, key_len: usize) -> EngineResult<Option<Vec<u8>>> {
+    fn fallback_vlog_value(
+        &self,
+        payload_offset: u64,
+        header_size: usize,
+        key_len: usize,
+    ) -> EngineResult<Option<Vec<u8>>> {
         let vlog_ref_start = header_size + key_len;
-        let vlog_ref = self.regions.read_at(payload_offset + vlog_ref_start as u64, 10)?;
+        let vlog_ref = self
+            .regions
+            .read_at(payload_offset + vlog_ref_start as u64, 10)?;
         let vlog_segment = u16::from_le_bytes([vlog_ref[0], vlog_ref[1]]);
         let vlog_offset = u32::from_le_bytes([vlog_ref[2], vlog_ref[3], vlog_ref[4], vlog_ref[5]]);
-        let vlog_value_len = u32::from_le_bytes([vlog_ref[6], vlog_ref[7], vlog_ref[8], vlog_ref[9]]);
-        let vref = super::vlog::VLogRef { segment_id: vlog_segment, offset: vlog_offset, value_len: vlog_value_len };
+        let vlog_value_len =
+            u32::from_le_bytes([vlog_ref[6], vlog_ref[7], vlog_ref[8], vlog_ref[9]]);
+        let vref = super::vlog::VLogRef {
+            segment_id: vlog_segment,
+            offset: vlog_offset,
+            value_len: vlog_value_len,
+        };
         Ok(self.vlog.read(&vref).ok())
     }
 
     /// 回退路径：通过普通 I/O 读取内联普通值
-    fn fallback_inline_value(&self, payload_offset: u64, header_size: usize, key_len: usize) -> EngineResult<Option<Vec<u8>>> {
+    fn fallback_inline_value(
+        &self,
+        payload_offset: u64,
+        header_size: usize,
+        key_len: usize,
+    ) -> EngineResult<Option<Vec<u8>>> {
         let value_len_offset = header_size + key_len;
-        let value_len_buf = self.regions.read_at(payload_offset + value_len_offset as u64, 4)?;
+        let value_len_buf = self
+            .regions
+            .read_at(payload_offset + value_len_offset as u64, 4)?;
         let value_len = u32::from_le_bytes(value_len_buf.as_slice().try_into().unwrap()) as usize;
         if value_len == 0 {
             return Ok(Some(Vec::new()));
         }
         let value_start = value_len_offset + 4;
-        let value = self.regions.read_at(payload_offset + value_start as u64, value_len)?;
+        let value = self
+            .regions
+            .read_at(payload_offset + value_start as u64, value_len)?;
         Ok(Some(value))
     }
 
     /// 读取指定偏移处的值（零拷贝快速路径 + 回退路径）
     #[inline]
-    pub(crate) fn read_value_at(&self, payload_offset: u64, expected_ns: u16) -> EngineResult<Option<Vec<u8>>> {
+    pub(crate) fn read_value_at(
+        &self,
+        payload_offset: u64,
+        expected_ns: u16,
+    ) -> EngineResult<Option<Vec<u8>>> {
         let header_size = 1 + 2 + 2;
         let initial_read = header_size + 256 + 4 + 4096;
-        let result = self.regions
+        let result = self
+            .regions
             .read_zero_copy(payload_offset, initial_read, |slice| {
-                if slice.len() < header_size { return None; }
+                if slice.len() < header_size {
+                    return None;
+                }
                 let record_type = slice[0] & !format::TAG_ENCRYPTED_BIT;
-                if u16::from_le_bytes([slice[1], slice[2]]) != expected_ns { return None; }
+                if u16::from_le_bytes([slice[1], slice[2]]) != expected_ns {
+                    return None;
+                }
                 let key_len = u16::from_le_bytes([slice[3], slice[4]]) as usize;
                 if record_type == format::TAG_VLOG_INSERT {
                     return self.zero_copy_vlog_value(slice, header_size, key_len);
                 }
-                if record_type != format::TAG_INSERT { return None; }
+                if record_type != format::TAG_INSERT {
+                    return None;
+                }
                 self.zero_copy_inline_value(slice, header_size, key_len)
             })
             .ok()
             .flatten();
-        if let Some(value) = result { return Ok(value); }
+        if let Some(value) = result {
+            return Ok(value);
+        }
         self.read_value_fallback(payload_offset, header_size)
     }
 
     /// 回退路径：零拷贝读取失败时，通过普通 I/O 逐步读取值
-    fn read_value_fallback(&self, payload_offset: u64, header_size: usize) -> EngineResult<Option<Vec<u8>>> {
+    fn read_value_fallback(
+        &self,
+        payload_offset: u64,
+        header_size: usize,
+    ) -> EngineResult<Option<Vec<u8>>> {
         let header = self.regions.read_at(payload_offset, header_size)?;
         let record_type = header[0] & !format::TAG_ENCRYPTED_BIT;
         if record_type == format::TAG_VLOG_INSERT {
@@ -255,7 +317,9 @@ impl PksEngine {
 
     /// 设置 Region 封存阈值（bytes），供 CAMAL 调优使用
     pub fn set_max_region_bytes(&self, bytes: u64) {
-        self.regions.max_region_bytes.store(bytes, std::sync::atomic::Ordering::Release);
+        self.regions
+            .max_region_bytes
+            .store(bytes, std::sync::atomic::Ordering::Release);
     }
 
     pub fn region_count(&self) -> usize {

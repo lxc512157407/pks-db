@@ -1,4 +1,4 @@
-﻿//! 列存管理器 (Columnar Manager)
+//! 列存管理器 (Columnar Manager)
 //!
 //! 管理多个列存表的创建、查询和列举。
 
@@ -26,7 +26,9 @@ impl ColumnarManager {
 
     pub fn create_table(&mut self, schema: ColumnarSchema) -> &mut ColumnarTable {
         let name = schema.table_name.clone();
-        self.tables.entry(name.clone()).or_insert_with(|| ColumnarTable::new(schema))
+        self.tables
+            .entry(name.clone())
+            .or_insert_with(|| ColumnarTable::new(schema))
     }
 
     pub fn get_table(&self, name: &str) -> Option<&ColumnarTable> {

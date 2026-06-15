@@ -28,12 +28,7 @@ impl LinearSegment {
     }
 
     /// 构建经过 (start_key, start_pos) 和 (end_key, end_pos) 的线性段
-    pub fn from_two_points(
-        start_key: i64,
-        start_pos: usize,
-        end_key: i64,
-        end_pos: usize,
-    ) -> Self {
+    pub fn from_two_points(start_key: i64, start_pos: usize, end_key: i64, end_pos: usize) -> Self {
         let key_range = (end_key - start_key) as f64;
         let slope = if key_range > 0.0 {
             (end_pos as f64 - start_pos as f64) / key_range

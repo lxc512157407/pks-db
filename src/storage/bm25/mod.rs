@@ -1,4 +1,4 @@
-﻿//! BM25 全文检索引擎 + RRF 混合融合
+//! BM25 全文检索引擎 + RRF 混合融合
 //!
 //! 自研实现，零外部依赖。基于以下论文：
 //! - BM25 (Okapi): Robertson & Zaragoza, 2009
@@ -21,13 +21,13 @@
 //! - hybrid: 混合搜索引擎（BM25 + HNSW + RRF）
 //! - predictor: 查询负载预测器
 
-mod index;
-mod rrf;
 mod hybrid;
+mod index;
 mod predictor;
+mod rrf;
 
 // 重导出公共类型和函数，保持外部接口不变
-pub use index::{Bm25Params, Bm25Variant, TextPostingIndex};
-pub use rrf::{auto_select_mode, reciprocal_rank_fusion, HybridMode, HybridResult, RrfParams};
 pub use hybrid::HybridSearcher;
+pub use index::{Bm25Params, Bm25Variant, TextPostingIndex};
 pub use predictor::QueryPredictor;
+pub use rrf::{auto_select_mode, reciprocal_rank_fusion, HybridMode, HybridResult, RrfParams};

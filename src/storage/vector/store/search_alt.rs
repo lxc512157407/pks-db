@@ -17,8 +17,15 @@ impl VectorStore {
         let latency_us = start.elapsed().as_micros() as u64;
 
         self.self_learning.feedback_query(
-            query.len(), k, false, 0, "search_leann",
-            latency_us, raw.len(), 1.0, self.len(),
+            query.len(),
+            k,
+            false,
+            0,
+            "search_leann",
+            latency_us,
+            raw.len(),
+            1.0,
+            self.len(),
         );
         raw.into_iter()
             .map(|(id, score)| SearchResult { id, score })
@@ -35,8 +42,15 @@ impl VectorStore {
         let latency_us = start.elapsed().as_micros() as u64;
 
         self.self_learning.feedback_query(
-            query.len(), k, false, 0, "search_shg",
-            latency_us, raw.len(), 1.0, self.len(),
+            query.len(),
+            k,
+            false,
+            0,
+            "search_shg",
+            latency_us,
+            raw.len(),
+            1.0,
+            self.len(),
         );
         raw.into_iter()
             .map(|(id, score)| SearchResult { id, score })
@@ -54,8 +68,15 @@ impl VectorStore {
         let latency_us = start.elapsed().as_micros() as u64;
 
         self.self_learning.feedback_query(
-            query.len(), k, false, 0, "search_crack_ivf",
-            latency_us, raw.len(), 1.0, self.len(),
+            query.len(),
+            k,
+            false,
+            0,
+            "search_crack_ivf",
+            latency_us,
+            raw.len(),
+            1.0,
+            self.len(),
         );
         raw.into_iter()
             .map(|(id, score)| SearchResult { id, score })

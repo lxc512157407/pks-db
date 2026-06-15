@@ -58,10 +58,7 @@ enum ViewData {
     /// 投影/过滤：行集合
     Rows(Vec<HashMap<String, Value>>),
     /// 聚合：增量维护的计数器
-    Aggregate {
-        count: u64,
-        sum: f64,
-    },
+    Aggregate { count: u64, sum: f64 },
 }
 
 /// 全局视图注册表
@@ -101,51 +98,54 @@ pub fn create_view(definition: ViewDefinition) -> Result<String, String> {
         views.insert(view_name.clone(), state);
     }
 
-    Ok(format!("物化视图 '{}' 创建成功，监听表 '{}'", view_name, source_table))
+    Ok(format!(
+        "物化视图 '{}' 创建成功，监听表 '{}'",
+        view_name, source_table
+    ))
 }
 
 /// 增量更新视图数据
-fn incremental_update(data: &mut ViewData, view_type: &ViewType, event: &crate::protocol::ChangeEvent) {
+fn incremental_update(
+    data: &mut ViewData,
+    view_type: &ViewType,
+    event: &crate::protocol::ChangeEvent,
+) {
     use crate::protocol::ChangeEventType;
 
     match (data, view_type) {
         // 投影视图：Insert 时追加，Delete 时移除
-        (ViewData::Rows(rows), ViewType::Projection { fields }) => {
-            match event.event_type {
-                ChangeEventType::Insert => {
-                    let projected: HashMap<String, Value> = fields.iter()
-                        .filter_map(|f| event.data.get(f).map(|v| (f.clone(), v.clone())))
-                        .collect();
-                    if !projected.is_empty() {
-                        rows.push(projected);
-                    }
+        (ViewData::Rows(rows), ViewType::Projection { fields }) => match event.event_type {
+            ChangeEventType::Insert => {
+                let projected: HashMap<String, Value> = fields
+                    .iter()
+                    .filter_map(|f| event.data.get(f).map(|v| (f.clone(), v.clone())))
+                    .collect();
+                if !projected.is_empty() {
+                    rows.push(projected);
                 }
-                ChangeEventType::Delete => {
-                    if let Some(id_val) = event.data.get("id") {
-                        rows.retain(|r| r.get("id") != Some(id_val));
-                    }
-                }
-                _ => {}
             }
-        }
+            ChangeEventType::Delete => {
+                if let Some(id_val) = event.data.get("id") {
+                    rows.retain(|r| r.get("id") != Some(id_val));
+                }
+            }
+            _ => {}
+        },
         // 过滤视图：Insert 时条件检查后追加
-        (ViewData::Rows(rows), ViewType::Filter { condition }) => {
-            match event.event_type {
-                ChangeEventType::Insert => {
-                    let matches = condition.iter()
-                        .all(|(k, v)| event.data.get(k) == Some(v));
-                    if matches {
-                        rows.push(event.data.clone());
-                    }
+        (ViewData::Rows(rows), ViewType::Filter { condition }) => match event.event_type {
+            ChangeEventType::Insert => {
+                let matches = condition.iter().all(|(k, v)| event.data.get(k) == Some(v));
+                if matches {
+                    rows.push(event.data.clone());
                 }
-                ChangeEventType::Delete => {
-                    if let Some(id_val) = event.data.get("id") {
-                        rows.retain(|r| r.get("id") != Some(id_val));
-                    }
-                }
-                _ => {}
             }
-        }
+            ChangeEventType::Delete => {
+                if let Some(id_val) = event.data.get("id") {
+                    rows.retain(|r| r.get("id") != Some(id_val));
+                }
+            }
+            _ => {}
+        },
         // 聚合视图：增量更新计数器
         (ViewData::Aggregate { count, sum }, ViewType::Aggregate { field, function }) => {
             match event.event_type {
@@ -172,18 +172,16 @@ fn incremental_update(data: &mut ViewData, view_type: &ViewType, event: &crate::
 /// 查询物化视图
 pub fn query_view(name: &str) -> Option<ViewQueryResult> {
     if let Ok(views) = VIEWS.read() {
-        views.get(name).map(|state| {
-            match &state.data {
-                ViewData::Rows(rows) => ViewQueryResult::Rows(rows.clone()),
-                ViewData::Aggregate { count, sum } => {
-                    let mut result = HashMap::new();
-                    result.insert("count".into(), Value::from(*count));
-                    result.insert("sum".into(), Value::from(*sum));
-                    if *count > 0 {
-                        result.insert("avg".into(), Value::from(*sum / *count as f64));
-                    }
-                    ViewQueryResult::Aggregate(result)
+        views.get(name).map(|state| match &state.data {
+            ViewData::Rows(rows) => ViewQueryResult::Rows(rows.clone()),
+            ViewData::Aggregate { count, sum } => {
+                let mut result = HashMap::new();
+                result.insert("count".into(), Value::from(*count));
+                result.insert("sum".into(), Value::from(*sum));
+                if *count > 0 {
+                    result.insert("avg".into(), Value::from(*sum / *count as f64));
                 }
+                ViewQueryResult::Aggregate(result)
             }
         })
     } else {

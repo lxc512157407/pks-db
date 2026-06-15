@@ -1,7 +1,7 @@
-/// SVFusion 类型定义
-use std::collections::HashMap;
 use super::super::distance::DistanceMetric;
 use super::super::hnsw::VectorId;
+/// SVFusion 类型定义
+use std::collections::HashMap;
 
 /// 执行设备
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,7 +25,15 @@ pub struct SVFusionConfig {
 
 impl Default for SVFusionConfig {
     fn default() -> Self {
-        Self { dim: 128, metric: DistanceMetric::Cosine, gpu_available: false, ssd_available: false, gpu_batch_size: 1024, cpu_threads: 4, pipeline_depth: 3 }
+        Self {
+            dim: 128,
+            metric: DistanceMetric::Cosine,
+            gpu_available: false,
+            ssd_available: false,
+            gpu_batch_size: 1024,
+            cpu_threads: 4,
+            pipeline_depth: 3,
+        }
     }
 }
 

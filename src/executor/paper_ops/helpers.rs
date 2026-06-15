@@ -108,7 +108,11 @@ fn parse_aggregate_view_type(
         .and_then(|v| v.as_str())
         .unwrap_or("id")
         .to_string();
-    let function = match data.get("function").and_then(|v| v.as_str()).unwrap_or("count") {
+    let function = match data
+        .get("function")
+        .and_then(|v| v.as_str())
+        .unwrap_or("count")
+    {
         "sum" => AggFn::Sum,
         "avg" => AggFn::Avg,
         _ => AggFn::Count,

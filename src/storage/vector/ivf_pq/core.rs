@@ -80,8 +80,12 @@ impl IvfPqIndex {
 
     /// 插入向量
     pub fn insert(&mut self, id: VectorId, vector: Vec<f32>) -> bool {
-        if !self.trained { return false; }
-        if vector.len() != self.config.dim { return false; }
+        if !self.trained {
+            return false;
+        }
+        if vector.len() != self.config.dim {
+            return false;
+        }
 
         // 分配到最近聚类
         let cid = super::train::nearest_centroid(&vector, &self.centroids, self.config.metric);
@@ -94,7 +98,10 @@ impl IvfPqIndex {
         self.total_inserted += 1;
 
         // Quake: 更新分区大小
-        self.quake_manager.write().unwrap().update_size(cid, self.inverted_lists[cid].len());
+        self.quake_manager
+            .write()
+            .unwrap()
+            .update_size(cid, self.inverted_lists[cid].len());
         true
     }
 
@@ -112,12 +119,20 @@ impl IvfPqIndex {
         false
     }
 
-    pub fn len(&self) -> usize { self.total_inserted }
-    pub fn is_empty(&self) -> bool { self.total_inserted == 0 }
-    pub fn is_trained(&self) -> bool { self.trained }
+    pub fn len(&self) -> usize {
+        self.total_inserted
+    }
+    pub fn is_empty(&self) -> bool {
+        self.total_inserted == 0
+    }
+    pub fn is_trained(&self) -> bool {
+        self.trained
+    }
 
     /// 返回配置引用
-    pub fn config(&self) -> &IvfPqConfig { &self.config }
+    pub fn config(&self) -> &IvfPqConfig {
+        &self.config
+    }
 
     /// Quake: 检查分区维护决策
     pub fn check_quake_actions(&self) -> Vec<(usize, PartitionAction)> {
@@ -128,11 +143,17 @@ impl IvfPqIndex {
 
     /// 找到最近的 nprobe 个聚类
     pub(crate) fn find_probe_clusters(&self, query: &[f32]) -> Vec<usize> {
-        let mut dists: Vec<(usize, f32)> = self.centroids.iter().enumerate()
+        let mut dists: Vec<(usize, f32)> = self
+            .centroids
+            .iter()
+            .enumerate()
             .map(|(i, c)| (i, distance(query, c, self.config.metric)))
             .collect();
         dists.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-        dists[..self.config.nprobe.min(dists.len())].iter().map(|(i, _)| *i).collect()
+        dists[..self.config.nprobe.min(dists.len())]
+            .iter()
+            .map(|(i, _)| *i)
+            .collect()
     }
 
     /// PQ 编码：将向量编码为 m 个字节
@@ -146,10 +167,20 @@ impl IvfPqIndex {
             let end = start + sub_dim;
             let sub_vec = &vector[start..end];
             // 找最近的码本中心
-            let best = self.codebooks[sub].iter().enumerate()
+            let best = self.codebooks[sub]
+                .iter()
+                .enumerate()
                 .min_by(|(_, a), (_, b)| {
-                    let da: f32 = sub_vec.iter().zip(a.iter()).map(|(x, y)| (x - y) * (x - y)).sum();
-                    let db: f32 = sub_vec.iter().zip(b.iter()).map(|(x, y)| (x - y) * (x - y)).sum();
+                    let da: f32 = sub_vec
+                        .iter()
+                        .zip(a.iter())
+                        .map(|(x, y)| (x - y) * (x - y))
+                        .sum();
+                    let db: f32 = sub_vec
+                        .iter()
+                        .zip(b.iter())
+                        .map(|(x, y)| (x - y) * (x - y))
+                        .sum();
                     da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
                 })
                 .map(|(i, _)| i)
@@ -170,7 +201,9 @@ impl IvfPqIndex {
             let end = start + sub_dim;
             let sub_query = &query[start..end];
             let centroid = &self.codebooks[sub][code_byte as usize];
-            let d: f32 = sub_query.iter().zip(centroid.iter())
+            let d: f32 = sub_query
+                .iter()
+                .zip(centroid.iter())
                 .map(|(x, y)| (x - y) * (x - y))
                 .sum();
             dist += d;

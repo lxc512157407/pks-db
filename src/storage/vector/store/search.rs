@@ -3,16 +3,17 @@
 //! 包含各种搜索方法：基本搜索、批量搜索、过滤搜索、范围搜索、
 //! 自适应搜索、NaviX 搜索、MIPS 搜索等。
 
-use super::core::VectorStore;
 use super::super::hnsw::VectorId;
+use super::core::VectorStore;
 use super::SearchResult;
 
 // A48: QuotientFilter 精确过滤 — 作为布隆过滤器的补充，支持删除的精确成员判定。
 // 记录已见过的查询特征指纹，对重复/相似查询区域快速放行。
-static QUERY_REGION_QF: once_cell::sync::Lazy<std::sync::Mutex<crate::storage::quotient_filter::QuotientFilter>> =
-    once_cell::sync::Lazy::new(|| {
-        std::sync::Mutex::new(crate::storage::quotient_filter::QuotientFilter::with_capacity(4096))
-    });
+static QUERY_REGION_QF: once_cell::sync::Lazy<
+    std::sync::Mutex<crate::storage::quotient_filter::QuotientFilter>,
+> = once_cell::sync::Lazy::new(|| {
+    std::sync::Mutex::new(crate::storage::quotient_filter::QuotientFilter::with_capacity(4096))
+});
 
 /// A48: 将查询特征向量转为字节指纹（用于 QuotientFilter 的 insert/contains）
 fn query_features_fingerprint(features: &[f32]) -> Vec<u8> {
@@ -43,9 +44,19 @@ impl VectorStore {
             },
         );
         // A4: 实际消费 nprobe/batch_size/cache_size_mb
-        let mut ef_search = if tuning.ef_search > 0 { Some(tuning.ef_search) } else { None };
+        let mut ef_search = if tuning.ef_search > 0 {
+            Some(tuning.ef_search)
+        } else {
+            None
+        };
         // batch_size 影响候选数量扩大倍数（默认 3x，batch_size 大时使用更大的候选池）
-        let batch_factor = if tuning.batch_size > 100 { 5 } else if tuning.batch_size > 10 { 3 } else { 2 };
+        let batch_factor = if tuning.batch_size > 100 {
+            5
+        } else if tuning.batch_size > 10 {
+            3
+        } else {
+            2
+        };
         // cache_size_mb 限制语义缓存最大条目数（1MB ≈ 64 条 128-dim 向量结果）
         let cache_limit = tuning.cache_size_mb.max(1) as usize * 64;
         tracing::debug!(
@@ -75,8 +86,13 @@ impl VectorStore {
                 memory_mb: 1024,
             };
             let rec = gp.recommend(&profile);
-            if let Some(ef) = rec.params.get(&super::super::litune::TunableParam::EfSearch) {
-                if *ef > 0 { ef_search = Some(*ef); }
+            if let Some(ef) = rec
+                .params
+                .get(&super::super::litune::TunableParam::EfSearch)
+            {
+                if *ef > 0 {
+                    ef_search = Some(*ef);
+                }
             }
         }
 
@@ -90,7 +106,9 @@ impl VectorStore {
                 query.iter().map(|x| x * x).sum::<f32>().sqrt(),
             ];
             if !bf.contains(&query_features) {
-                tracing::trace!("B64: Bloom Filter 未命中查询特征，继续执行 HNSW 搜索以避免假阴性漏召回");
+                tracing::trace!(
+                    "B64: Bloom Filter 未命中查询特征，继续执行 HNSW 搜索以避免假阴性漏召回"
+                );
             }
             // A48: QuotientFilter 精确过滤补充 — 二次确认该查询区域曾被见过
             if let Ok(qf) = QUERY_REGION_QF.lock() {
@@ -237,7 +255,11 @@ impl VectorStore {
         // A5: SelfLearning 闭环 — batch_search 也参与调参推荐
         let _tuning = self.self_learning.recommend_params(
             &super::super::self_learning::workload::WorkloadProfile {
-                avg_dim: if queries.is_empty() { 0 } else { queries[0].len() },
+                avg_dim: if queries.is_empty() {
+                    0
+                } else {
+                    queries[0].len()
+                },
                 avg_k: k,
                 filter_ratio: 0.5,
                 qps: 100.0,
@@ -332,7 +354,12 @@ impl VectorStore {
     /// PDX 近似搜索（ADSampling 风格，只计算高方差维度）
     ///
     /// 比 PDX-BOND 精确搜索快 2-5x，适用于召回率要求不高的场景。
-    pub fn search_pdx_approx(&self, query: &[f32], k: usize, sample_dims: usize) -> Vec<SearchResult> {
+    pub fn search_pdx_approx(
+        &self,
+        query: &[f32],
+        k: usize,
+        sample_dims: usize,
+    ) -> Vec<SearchResult> {
         if let Some(ref pdx) = self.pdx_store {
             if !pdx.is_empty() {
                 return pdx
@@ -354,7 +381,11 @@ impl VectorStore {
     }
 
     /// 近重复检测（返回最近的重复向量 ID 和距离）
-    pub fn find_near_duplicate(&mut self, query: &[f32], threshold: f32) -> Option<(VectorId, f32)> {
+    pub fn find_near_duplicate(
+        &mut self,
+        query: &[f32],
+        threshold: f32,
+    ) -> Option<(VectorId, f32)> {
         self.search(query, 1).first().and_then(|r| {
             if r.score <= threshold {
                 Some((r.id, r.score))
@@ -452,7 +483,8 @@ impl VectorStore {
     pub fn search_cached(&mut self, query: &[f32], k: usize) -> Vec<SearchResult> {
         // A20: SemanticCacheOptimizer 先查缓存
         if let Some(cached) = self.semantic_cache_optimizer.lookup(query) {
-            return cached.into_iter()
+            return cached
+                .into_iter()
                 .map(|(id, score)| SearchResult { id, score })
                 .collect();
         }
@@ -468,7 +500,8 @@ impl VectorStore {
 
         // vCache 动态阈值过滤
         let threshold = self.vcache_threshold.default_threshold();
-        let filtered: Vec<SearchResult> = raw.into_iter()
+        let filtered: Vec<SearchResult> = raw
+            .into_iter()
             .filter(|r| {
                 let score = self.smart_cache.context_aware_score(r.score, ctx_age);
                 score >= threshold
@@ -476,9 +509,8 @@ impl VectorStore {
             .collect();
 
         // A20: 将结果写入语义缓存供后续复用
-        let cached_results: Vec<(VectorId, f32)> = filtered.iter()
-            .map(|r| (r.id, r.score))
-            .collect();
+        let cached_results: Vec<(VectorId, f32)> =
+            filtered.iter().map(|r| (r.id, r.score)).collect();
         self.semantic_cache_optimizer.insert(query, cached_results);
 
         filtered

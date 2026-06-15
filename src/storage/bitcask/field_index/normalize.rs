@@ -15,7 +15,10 @@ pub(crate) fn normalize_field_value(value: &serde_json::Value) -> String {
             // 统一数值表示：浮点数去掉尾随零
             if n.is_f64() {
                 let f = n.as_f64().unwrap();
-                format!("{:.PRECISION$}", f, PRECISION = 15).trim_end_matches('0').trim_end_matches('.').to_string()
+                format!("{:.PRECISION$}", f, PRECISION = 15)
+                    .trim_end_matches('0')
+                    .trim_end_matches('.')
+                    .to_string()
             } else {
                 n.to_string()
             }

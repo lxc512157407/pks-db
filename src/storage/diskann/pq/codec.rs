@@ -5,7 +5,9 @@ use super::kmeans::kmeans;
 impl PqCodec {
     /// Train PQ codebooks via K-Means
     pub fn train(&mut self, vectors: &[Vec<f32>]) {
-        if vectors.is_empty() { return; }
+        if vectors.is_empty() {
+            return;
+        }
         let num_subspaces = self.config.num_subspaces;
         let sub_dim = self.config.sub_dim();
         let num_centroids = self.config.centroids_per_subspace;
@@ -33,9 +35,18 @@ impl PqCodec {
             let mut best_id = 0u8;
             let mut best_dist = f32::MAX;
             for (cid, centroid) in self.codebooks[s].iter().enumerate() {
-                if cid >= 256 { break; }
-                let dist: f32 = sub_vec.iter().zip(centroid.iter()).map(|(a, b)| (a - b) * (a - b)).sum();
-                if dist < best_dist { best_dist = dist; best_id = cid as u8; }
+                if cid >= 256 {
+                    break;
+                }
+                let dist: f32 = sub_vec
+                    .iter()
+                    .zip(centroid.iter())
+                    .map(|(a, b)| (a - b) * (a - b))
+                    .sum();
+                if dist < best_dist {
+                    best_dist = dist;
+                    best_id = cid as u8;
+                }
             }
             code.push(best_id);
         }
@@ -62,7 +73,11 @@ impl PqCodec {
             let centroid_id = code_byte as usize;
             if centroid_id < self.codebooks[s].len() {
                 let centroid = &self.codebooks[s][centroid_id];
-                total_dist += sub_query.iter().zip(centroid.iter()).map(|(a, b)| (a - b) * (a - b)).sum::<f32>();
+                total_dist += sub_query
+                    .iter()
+                    .zip(centroid.iter())
+                    .map(|(a, b)| (a - b) * (a - b))
+                    .sum::<f32>();
             }
         }
         total_dist
@@ -79,7 +94,11 @@ impl PqCodec {
             let centroid_id = code_byte as usize;
             if centroid_id < self.codebooks[s].len() {
                 let centroid = &self.codebooks[s][centroid_id];
-                total_dot += sub_query.iter().zip(centroid.iter()).map(|(a, b)| a * b).sum::<f32>();
+                total_dot += sub_query
+                    .iter()
+                    .zip(centroid.iter())
+                    .map(|(a, b)| a * b)
+                    .sum::<f32>();
             }
         }
         -total_dot
@@ -95,13 +114,27 @@ impl PqCodec {
             let offset = s * sub_dim;
             let sub_query = &query[offset..offset + sub_dim];
             let dists: Vec<f32> = if self.config.metric_code == 2 {
-                self.codebooks[s].iter().map(|centroid| {
-                    -sub_query.iter().zip(centroid.iter()).map(|(a, b)| a * b).sum::<f32>()
-                }).collect()
+                self.codebooks[s]
+                    .iter()
+                    .map(|centroid| {
+                        -sub_query
+                            .iter()
+                            .zip(centroid.iter())
+                            .map(|(a, b)| a * b)
+                            .sum::<f32>()
+                    })
+                    .collect()
             } else {
-                self.codebooks[s].iter().map(|centroid| {
-                    sub_query.iter().zip(centroid.iter()).map(|(a, b)| (a - b) * (a - b)).sum()
-                }).collect()
+                self.codebooks[s]
+                    .iter()
+                    .map(|centroid| {
+                        sub_query
+                            .iter()
+                            .zip(centroid.iter())
+                            .map(|(a, b)| (a - b) * (a - b))
+                            .sum()
+                    })
+                    .collect()
             };
             table.push(dists);
         }

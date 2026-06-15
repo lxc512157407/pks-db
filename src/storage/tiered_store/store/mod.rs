@@ -8,7 +8,7 @@
 /// - `tier_ops`: 降级/淘汰/晋升操作
 /// - `stats`: 统计与维护
 mod core;
-mod tier_ops;
 mod stats;
+mod tier_ops;
 
 pub use core::TieredStore;

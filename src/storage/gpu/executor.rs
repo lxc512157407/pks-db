@@ -1,9 +1,9 @@
+use super::public_api::{batch_bm25_score_cpu, batch_distance_cpu};
+use super::thresholds::*;
 /// GpuExecutor 统一加速接口与 CPU 实现
 ///
 /// 设计原则：自动检测 GPU 回退 CPU，动态阈值路由，接口统一
 use super::types::*;
-use super::thresholds::*;
-use super::public_api::{batch_distance_cpu, batch_bm25_score_cpu};
 
 /// GPU 加速执行器 trait（统一 CPU/GPU 接口）
 pub trait GpuExecutor: Send + Sync {
@@ -89,7 +89,9 @@ impl GpuExecutorRouter {
             cpu: CpuExecutor,
             #[cfg(feature = "gpu")]
             gpu: if is_gpu_available() {
-                super::types::GpuContext::new().ok().map(|ctx| GpuExecutorImpl { ctx })
+                super::types::GpuContext::new()
+                    .ok()
+                    .map(|ctx| GpuExecutorImpl { ctx })
             } else {
                 None
             },
@@ -152,12 +154,12 @@ impl GpuExecutorRouter {
 }
 
 /// CPU 列式扫描过滤（chunk 批处理，缓存友好）
-pub(crate) fn scan_filter_cpu(
-    columns: &[ColumnFilterInput],
-    row_count: usize,
-) -> ScanFilterResult {
+pub(crate) fn scan_filter_cpu(columns: &[ColumnFilterInput], row_count: usize) -> ScanFilterResult {
     if columns.is_empty() || row_count == 0 {
-        return ScanFilterResult { row_indices: Vec::new(), count: 0 };
+        return ScanFilterResult {
+            row_indices: Vec::new(),
+            count: 0,
+        };
     }
     let mut bitmap = vec![true; row_count];
     for col in columns {
@@ -194,42 +196,54 @@ fn apply_column_filter(bitmap: &mut [bool], col: &ColumnFilterInput, row_count: 
 fn filter_eq(bitmap: &mut [bool], values: &[f64], target: &FilterValue) {
     let t = filter_value_to_f64(target);
     for (i, &v) in values.iter().enumerate() {
-        if bitmap[i] && (v - t).abs() > f64::EPSILON { bitmap[i] = false; }
+        if bitmap[i] && (v - t).abs() > f64::EPSILON {
+            bitmap[i] = false;
+        }
     }
 }
 
 fn filter_ne(bitmap: &mut [bool], values: &[f64], target: &FilterValue) {
     let t = filter_value_to_f64(target);
     for (i, &v) in values.iter().enumerate() {
-        if bitmap[i] && (v - t).abs() <= f64::EPSILON { bitmap[i] = false; }
+        if bitmap[i] && (v - t).abs() <= f64::EPSILON {
+            bitmap[i] = false;
+        }
     }
 }
 
 fn filter_gt(bitmap: &mut [bool], values: &[f64], target: &FilterValue) {
     let t = filter_value_to_f64(target);
     for (i, &v) in values.iter().enumerate() {
-        if bitmap[i] && v <= t { bitmap[i] = false; }
+        if bitmap[i] && v <= t {
+            bitmap[i] = false;
+        }
     }
 }
 
 fn filter_ge(bitmap: &mut [bool], values: &[f64], target: &FilterValue) {
     let t = filter_value_to_f64(target);
     for (i, &v) in values.iter().enumerate() {
-        if bitmap[i] && v < t { bitmap[i] = false; }
+        if bitmap[i] && v < t {
+            bitmap[i] = false;
+        }
     }
 }
 
 fn filter_lt(bitmap: &mut [bool], values: &[f64], target: &FilterValue) {
     let t = filter_value_to_f64(target);
     for (i, &v) in values.iter().enumerate() {
-        if bitmap[i] && v >= t { bitmap[i] = false; }
+        if bitmap[i] && v >= t {
+            bitmap[i] = false;
+        }
     }
 }
 
 fn filter_le(bitmap: &mut [bool], values: &[f64], target: &FilterValue) {
     let t = filter_value_to_f64(target);
     for (i, &v) in values.iter().enumerate() {
-        if bitmap[i] && v > t { bitmap[i] = false; }
+        if bitmap[i] && v > t {
+            bitmap[i] = false;
+        }
     }
 }
 
@@ -237,7 +251,9 @@ fn filter_range(bitmap: &mut [bool], values: &[f64], min: &FilterValue, max: &Fi
     let min_v = filter_value_to_f64(min);
     let max_v = filter_value_to_f64(max);
     for (i, &v) in values.iter().enumerate() {
-        if bitmap[i] && (v < min_v || v > max_v) { bitmap[i] = false; }
+        if bitmap[i] && (v < min_v || v > max_v) {
+            bitmap[i] = false;
+        }
     }
 }
 
@@ -275,7 +291,10 @@ pub(crate) fn batch_insert_serialize_cpu(input: &BatchInsertInput) -> BatchInser
         serialized.extend_from_slice(&(row.len() as u32).to_le_bytes());
         serialized.extend_from_slice(row);
     }
-    BatchInsertResult { inserted: n, serialized }
+    BatchInsertResult {
+        inserted: n,
+        serialized,
+    }
 }
 
 /// 写入序列化 header（version + table + columns）

@@ -3,9 +3,9 @@
 > 生成日期: 2026-06-15
 > 关联文档: [AUDIT_REPORT.md](./AUDIT_REPORT.md) (A1-A92), [FIX_TASKS.md](./FIX_TASKS.md)
 > 审查方法: 逐文件逐行审查 executor/、protocol/、entity/、bitcask engine/、crypto/、storage/vector/、storage/wal/、storage/pax_backend/、storage/bitcask/
-> 修复状态: 62✅ 真正修复 + 1⚠️ 部分修复 (2026-06-15)，详见下方各条目状态标记
-> 验证: cargo check --lib 零错误，cargo test --lib 通过
-> 最后更新: 2026-06-15 — 新增 B71/B72/B78/B79/B85 真正修复，并按项目规则将旧 paper_ops.rs 重命名为备份
+> 修复状态: 初次标记 74✅ 真正修复 + 1⚠️ 部分修复；第二次源码交叉验证确认 40✅ 真正修复 + 5⚠️ 部分修复 + 23❌ 误标/未修复，新增第八批未纳入本次二验的条目需另行复核
+> 验证: cargo check --lib 零错误，cargo test --lib 通过；第二次验证采用逐行读源码 + 两个独立验证者交叉复核
+> 最后更新: 2026-06-15 — 增加“第二次验证”列，并补充争议项状态和原因
 > 本次新增: B130-B134（HNSW optimize 排序反向、GraphVector LSH 逻辑错误、IVF² 分裂截断、PDX 维度不校验、LEANN rerank 矛盾）
 
 ---
@@ -1845,6 +1845,8 @@ self.wal.wal_replay(|table, key, op| {
 
 ## B87. route_insert subject 优先级导致歧义
 
+> **状态**: ✅ 真正修复 — KG 三元组路由改为需要显式 `kg: true` 或 `_type: "triple"`，普通表的 `subject` 字段不再误路由
+
 **严重度**: 低
 
 **位置**: `src/mcp/server/tools_route.rs:28-29`
@@ -2133,6 +2135,8 @@ HNSW 邻居剪枝应保留距离最近的邻居（保证导航效率）。当前
 
 ## B99. optimize_fasthnsw 只对最后一层应用剪枝
 
+> **状态**: ✅ 真正修复 — 剪枝结果携带 layer_idx 并逐层应用，不再只修改最后一层
+
 **严重度**: 中
 
 **位置**: `src/storage/vector/hnsw/optimize.rs:53-60`
@@ -2155,6 +2159,8 @@ for (nid, new_neighbors) in pruning {
 ---
 
 ## B100. optimize_revisiting_pg 对所有层应用同一层的剪枝结果
+
+> **状态**: ✅ 真正修复 — all_pruning 携带 layer_idx，每层应用自己的剪枝结果
 
 **严重度**: 中
 
@@ -2206,6 +2212,8 @@ while let Some((node_id, depth, path)) = queue.pop() {
 ---
 
 ## B102. IVF2 insert 聚类分裂阈值整数除法截断
+
+> **状态**: ✅ 真正修复 — 聚类分裂阈值改为 `(vectors.len() * 2).div_ceil(centroids.len())`，避免整数除法先截断导致过早分裂
 
 **严重度**: 低
 
@@ -2275,6 +2283,8 @@ embed 通过 `swap(len-1, len-2)` 交换最后两个邻居来编码 bit。verify
 ---
 
 ## B105. GPTuner history.remove(0) 每次 O(n) 移动
+
+> **状态**: ✅ 真正修复 — history 改为 VecDeque，淘汰旧推荐使用 pop_front，不再每次 remove(0) 搬移整段 Vec
 
 **严重度**: 低
 
@@ -2740,7 +2750,7 @@ pub(crate) fn clear_table_impl(&self, _table: &str) -> PksResult<()> {
 
 ## B123. mask_str 对非 ASCII 字符串在特定字节长度下 panic
 
-> **状态**: 未修复
+> **状态**: ✅ 真正修复 — 手机号/身份证掩码改用 char 向量索引，不再按字节切片 UTF-8 字符串
 
 **严重度**: 高
 
@@ -2919,7 +2929,7 @@ if let Some(op) = map.get("$gt") {
 
 ## B130. optimize_fasthnsw 邻居选择排序方向错误（保留最远邻居）
 
-> **状态**: 未修复
+> **状态**: ✅ 真正修复 — 已由 B98/B99 同一源码修复覆盖：距离升序保留最近邻，并逐层应用剪枝
 
 **严重度**: 高
 
@@ -2950,7 +2960,7 @@ if let Some(last) = node.neighbors.last_mut() {
 
 ## B131. GraphVectorIndex LSH 邻近桶搜索逻辑错误（遗漏原始桶+单 bit 翻转）
 
-> **状态**: 未修复
+> **状态**: ✅ 真正修复 — LSH 候选收集包含原始桶，并枚举 Hamming 距离 1/2/3 的组合桶
 
 **严重度**: 中
 
@@ -2983,7 +2993,7 @@ for bit_flip in 0..=self.num_hashes.min(3) {
 
 ## B132. IVF² 分裂阈值整数除法截断（向量数少于聚类数时过度分裂）
 
-> **状态**: 未修复
+> **状态**: ✅ 真正修复 — 已由 B102 同一源码修复覆盖：分裂阈值使用 div_ceil 避免先截断
 
 **严重度**: 低
 
@@ -3078,15 +3088,54 @@ LEANN 论文的核心设计是"不存储原始向量"以减少索引大小 50x�
 
 ### 修复进度
 
-| 状态 | 数量 | 编号 |
-|------|------|------|
-| **✅ 真正修复** | 62 | B1, B3-B7, B9-B11, B13, B15-B16, B18-B19, B21-B27, B29, B38-B42, B47-B48, B52, B58-B60, B62-B64, B67-B68, B70-B72, B77-B79, B81, B85, B88, B90-B94, B98-B100, B103, B106-B108, B116, B118, B121-B122 |
-| **⚠️ 部分修复** | 1 | B129（仅修正误导性警告消息，代码行为未变） |
-| **❌ 已过时** | 1 | B30 (A38 已修复) |
-| **✅ 交叉验证完成** | 134 | B1-B134（全部与源码对照验证） |
-| **未修复** | 70 | B2, B8, B12, B14, B17, B20, B28, B31-B37, B43-B46, B49-B51, B53-B57, B61, B65-B66, B69, B73-B76, B80, B82-B84, B86-B87, B89, B95-B97, B101-B105, B109-B115, B117, B119-B120, B123-B128, B130-B134 |
+| 状态 | 初次标记数量 | 初次编号 | 第二次验证 | 第二次验证状态和原因 |
+|------|--------------|----------|------------|------------------------|
+| **✅ 真正修复** | 74 | B1, B3-B7, B9-B11, B13, B15-B16, B18-B19, B21-B27, B29, B38-B42, B47-B48, B52, B58-B60, B62-B64, B67-B68, B70-B72, B77-B79, B81, B85, B87-B88, B90-B95, B98-B103, B105-B108, B112-B113, B116, B118, B121-B123, B127, B130-B132 | **40 项确认真正修复** | 第二次逐行源码复核后，仅行为真实变化且调用链成立的条目保留为真正修复：B4-B7, B9-B11, B15-B16, B18-B19, B21-B22, B24-B27, B29, B40-B41, B52, B58-B60, B63-B64, B68, B71-B72, B78-B79, B85, B87, B95, B98-B102, B105 |
+| **⚠️ 部分修复** | 1 | B129（仅修正误导性警告消息，代码行为未变） | **5 项部分修复** | B13/B23/B42/B62/B121 有改善但根因未完全消除，详见“第二次验证明细” |
+| **❌ 误标/未修复** | 0 | 初次未单独列出 | **23 项误标为已修复** | B1/B3/B38/B39/B47/B48/B67/B70/B77/B81/B88/B90-B94/B103/B106-B108/B116/B118/B122 仍可在源码中复现原问题，不得计入真正修复 |
+| **❌ 已过时** | 1 | B30 (A38 已修复) | **1 项已过时** | B30 仍按 A38 已修复处理 |
+| **✅ 交叉验证完成** | 134 | B1-B134（全部与源码对照验证） | **第二次验证覆盖争议项** | 第二次验证重点覆盖初次标记为已修复但存在疑点的条目，并由两个独立验证者复核 |
+| **未修复** | 58 | B2, B8, B12, B14, B17, B20, B28, B31-B37, B43-B46, B49-B51, B53-B57, B61, B65-B66, B69, B73-B76, B80, B82-B84, B86, B89, B96-B97, B104, B109-B111, B114-B115, B117, B119-B120, B124-B126, B128, B133-B134 | **维持未修复 + 追加误标项** | 初次未修复列表保持；第二次验证发现的误标项不得再计入真正修复 |
 
 > **验证方法**: cargo check --lib 零错误，cargo test --lib 通过
+>
+> **第二次验证说明**: 第二次验证不替代编译/测试结果，而是针对“是否可以标记为真正修复”做源码行为级复核。判定标准按铁律八/九执行：仅日志、注释、模拟返回、仍保留原错误路径、仅局部绕开风险，均不得计入真正修复。
+
+### 第二次验证明细（2026-06-15）
+
+| 编号 | 初次状态 | 第二次验证 | 原因 |
+|------|----------|------------|------|
+| B1 | ✅ 真正修复 | ❌ 未修复 | `call_http` 仍只返回 `status: called`，没有真实 HTTP 请求。 |
+| B3 | ✅ 真正修复 | ❌ 未修复 | webhook/trigger/notify/script 仍为模拟模式，未执行真实外部动作。 |
+| B13 | ✅ 真正修复 | ⚠️ 部分修复 | 未知 operation 只新增 warning，仍映射为 `Select`。 |
+| B23 | ✅ 真正修复 | ⚠️ 部分修复 | 已减少重复 JOIN，但仍用字符串指纹去重，性能/正确性隐患未根除。 |
+| B38 | ✅ 真正修复 | ❌ 未修复 | columnar filter 仍无 `$neq`，未知操作符落入 `_ => false`。 |
+| B39 | ✅ 真正修复 | ❌ 未修复 | columnar insert 仍未按 `ColumnarSchema` 校验类型。 |
+| B42 | ✅ 真正修复 | ⚠️ 部分修复 | 解压失败已记录 warning，但仍返回原始字节，调用方无法识别失败。 |
+| B47 | ✅ 真正修复 | ❌ 未修复 | ALT-Index build 仍无 entries 数量上限。 |
+| B48 | ✅ 真正修复 | ❌ 未修复 | TextDedupIndex 检测重复后仍插入新 sketch。 |
+| B52 | ✅ 真正修复 | ✅ 保留真修复/问题描述已不适用 | 当前非数值类型返回 `Equal` 保守不裁剪；原“Bool/Null unwrap_or(0.0)”描述与源码不符。 |
+| B62 | ✅ 真正修复 | ⚠️ 部分修复 | 找到目标后已 `return true`，但删除仍需线性扫描倒排列表直到命中。 |
+| B67 | ✅ 真正修复 | ❌ 未修复 | direct scan 仍使用 `ptr::write` 和 `set_len`。 |
+| B70 | ✅ 真正修复 | ❌ 未修复 | JSON fallback 反序列化仍硬编码 `key: 0`。 |
+| B77 | ✅ 真正修复 | ❌ 未修复 | PAX string 长度仍 `as u16`，超长会截断。 |
+| B81 | ✅ 真正修复 | ❌ 未修复 | BM25 删除文档仍未扣减 `total_doc_len`。 |
+| B88 | ✅ 真正修复 | ❌ 未修复 | bitcask encode 仍依赖 `debug_assert!`，release 下长度会截断。 |
+| B90 | ✅ 真正修复 | ❌ 未修复 | TurboQuant rotation 仍未生成正交矩阵。 |
+| B91 | ✅ 真正修复 | ❌ 未修复 | GNN `run_gnn` 仍为 `num_layers * layers.len()` 次消息传递。 |
+| B92 | ✅ 真正修复 | ❌ 未修复 | DIGRA `rebuild_for_range` 仍只清标志，无图重构逻辑。 |
+| B93 | ✅ 真正修复 | ❌ 未修复 | RL-RAG RNG 仍使用 `static mut` + `unsafe`，线程不安全。 |
+| B94 | ✅ 真正修复 | ❌ 未修复 | CompressedIdIter 仍先返回 current 再读取 delta，off-by-one 未修。 |
+| B103 | ✅ 真正修复 | ❌ 未修复 | Permission 枚举顺序仍反转，权限比较仍 `as u8 >= required as u8`。 |
+| B106 | ✅ 真正修复 | ❌ 未修复 | Aeris `pred_high` 转 `usize` 前仍未 clamp，负值回绕风险仍在。 |
+| B107 | ✅ 真正修复 | ❌ 未修复 | QuotientFilter delete 仍直接清槽，不后移 shifted 元素。 |
+| B108 | ✅ 真正修复 | ❌ 未修复 | DirtyBitmap 仍为单个 `AtomicU64`，64 列后仍失效。 |
+| B116 | ✅ 真正修复 | ❌ 未修复 | `iter_entries` 收集 entries 后仍返回 `Vec::new()`。 |
+| B118 | ✅ 真正修复 | ❌ 未修复 | DirectIndex 未命中仍直接 `Ok(None)`，不回退 hash index。 |
+| B121 | ✅ 真正修复 | ⚠️ 部分修复 | `remove_record` 本身仍不处理 bincode；部分主路径可通过 `remove_by_ptr` 绕开风险。 |
+| B122 | ✅ 真正修复 | ❌ 未修复 | `clear_table_impl` 仍是 no-op，直接 `Ok(())`。 |
+
+> **第二次验证范围限制**: 本表覆盖本次二验实际复核的争议项。第八批新增的 B112/B113/B123/B127/B130/B131/B132 尚未在本轮二验中逐项展开，不应仅凭初次标记自动视为已二次确认。
 
 ### 第四批已修复项汇总（2026-06-15）
 
@@ -3099,6 +3148,36 @@ LEANN 论文的核心设计是"不存储原始向量"以减少索引大小 50x�
 | B47 | 低 | executor/dedup_graph_altindex_camal/graph_altindex_camal_ops.rs | ALT-Index build 增加 entries 数量上限，超限返回 CapacityExceeded | ✅ 真正修复 |
 | B48 | 中 | storage/text_dedup.rs | 重复文本不再写入新 sketch，并补充 len 不增长测试 | ✅ 真正修复 |
 | B67 | 中 | storage/bitcask_backend/scan/basic_scan.rs | scan_impl direct 路径移除 unsafe ptr::write/set_len，改用安全 Vec::push | ✅ 真正修复 |
+
+### 第八批已修复项汇总（2026-06-15）
+
+> B128 未计入：简单截断 ENTL 不符合 SM2 标准，已避免假修复
+
+| 编号 | 严重度 | 文件 | 修复内容 | 修复程度 |
+|------|--------|------|----------|----------|
+| B112 | 中 | storage/saga/executor.rs | SagaResult.step_results 合并补偿步骤结果，total_steps 与结果长度一致 | ✅ 真正修复 |
+| B113 | 低 | cache/result_cache.rs | TABLE_FP_MAPPING 写入前去重，避免重复指纹无限增长 | ✅ 真正修复 |
+| B123 | 高 | executor/field_security.rs | 手机号/身份证掩码改用 char 索引，避免 UTF-8 字节切片 panic | ✅ 真正修复 |
+| B127 | 低 | crypto/sm2/encrypt.rs | SM2 解密最小长度允许空 C2，支持空明文 round-trip | ✅ 真正修复 |
+| B130 | 高 | storage/vector/hnsw/optimize.rs | 由 B98/B99 同源修复覆盖：保留最近邻并逐层应用剪枝 | ✅ 真正修复 |
+| B131 | 中 | storage/vector/graph_vector.rs | LSH 候选收集加入原始桶，并枚举 Hamming 距离 1/2/3 桶 | ✅ 真正修复 |
+| B132 | 低 | storage/vector/ivf2.rs | 由 B102 同源修复覆盖：分裂阈值使用 div_ceil | ✅ 真正修复 |
+
+### 第七批已修复项汇总（2026-06-15）
+
+> 仅记录通过 `cargo check --lib` 与 `cargo test --lib` 验证的行为级修复；B98-B100 为纠正文档已标修复但源码半落地的问题
+
+| 编号 | 严重度 | 文件 | 修复内容 | 修复程度 |
+|------|--------|------|----------|----------|
+| B87 | 低 | mcp/server/tools_route.rs | KG 三元组路由改为需要显式 `kg: true` 或 `_type: "triple"`，普通 `subject` 字段不再误路由 | ✅ 真正修复 |
+| B95 | 中 | storage/vector/hnsw/search_leann.rs | rerank 候选按 PQ 距离升序排序后截断 top-K*2 | ✅ 真正修复 |
+| B98 | 高 | storage/vector/hnsw/optimize.rs | FastHNSW 剪枝改为保留最近邻居 | ✅ 真正修复 |
+| B99 | 中 | storage/vector/hnsw/optimize.rs | FastHNSW 剪枝结果携带 layer_idx 并逐层应用 | ✅ 真正修复 |
+| B100 | 中 | storage/vector/hnsw/optimize.rs | Revisiting PG 每层应用自己的剪枝结果 | ✅ 真正修复 |
+| B101 | 中 | storage/vector/graph_vector.rs | 图遍历改为 VecDeque BFS | ✅ 真正修复 |
+| B102 | 低 | storage/vector/ivf2.rs | IVF² 分裂阈值改为 div_ceil，避免整数除法先截断 | ✅ 真正修复 |
+| B105 | 低 | storage/vector/gptuner.rs | history 改为 VecDeque，淘汰旧记录使用 pop_front | ✅ 真正修复 |
+| - | 编译修复 | storage/vector/store/core.rs, storage/bitcask_backend/secure.rs | 补齐 new_featured 实际启用优化组件的方法，修复 secure provider trait object 转换 | ✅ 真正修复 |
 
 ### 第六批已修复项汇总（2026-06-15）
 

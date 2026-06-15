@@ -1,4 +1,4 @@
-﻿//! WAL (Write-Ahead Log) with Group Commit
+//! WAL (Write-Ahead Log) with Group Commit
 //!
 //! 论文支撑：
 //! - ARIES (Mohan et al., SIGMOD 1992): WAL 标准协议
@@ -18,12 +18,12 @@
 //! 实现：
 //!   使用 crossbeam channel 做无锁队列，后台线程批量 fsync
 
-pub mod types;
 pub mod group_commit;
 pub mod group_commit_batch;
 pub mod reader;
+pub mod types;
 
 // 重新导出公共 API
-pub use types::{WalEntry, WalOpType, WalConfig};
 pub use group_commit::GroupCommitWal;
 pub use reader::WalReader;
+pub use types::{WalConfig, WalEntry, WalOpType};

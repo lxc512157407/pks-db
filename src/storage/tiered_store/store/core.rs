@@ -1,5 +1,5 @@
 /// TieredStore 结构定义和基础操作
-use super::super::config::{TieredConfig, TieredStats, Tier};
+use super::super::config::{Tier, TieredConfig, TieredStats};
 use super::super::warm_block::WarmBlock;
 use std::collections::{HashMap, VecDeque};
 
@@ -41,11 +41,15 @@ impl TieredStore {
     }
 
     /// 使用默认配置创建
-    pub fn with_default() -> Self { Self::new(TieredConfig::default()) }
+    pub fn with_default() -> Self {
+        Self::new(TieredConfig::default())
+    }
 
     /// 注册一个块到 Hot 层
     pub fn register_hot(&mut self, block_idx: usize, size: usize) {
-        if self.hot_blocks.contains_key(&block_idx) { return; }
+        if self.hot_blocks.contains_key(&block_idx) {
+            return;
+        }
         self.hot_blocks.insert(block_idx, size);
         self.hot_lru.push_back(block_idx);
         self.hot_memory += size;
@@ -61,13 +65,21 @@ impl TieredStore {
 
     /// 获取块所在的层
     pub fn tier_of(&self, block_idx: usize) -> Tier {
-        if self.hot_blocks.contains_key(&block_idx) { Tier::Hot }
-        else if self.warm_blocks.contains_key(&block_idx) { Tier::Warm }
-        else { Tier::Cold }
+        if self.hot_blocks.contains_key(&block_idx) {
+            Tier::Hot
+        } else if self.warm_blocks.contains_key(&block_idx) {
+            Tier::Warm
+        } else {
+            Tier::Cold
+        }
     }
 
     /// Hot 层是否超预算
-    pub fn hot_over_budget(&self) -> bool { self.hot_memory > self.config.hot_budget }
+    pub fn hot_over_budget(&self) -> bool {
+        self.hot_memory > self.config.hot_budget
+    }
     /// Warm 层是否超预算
-    pub fn warm_over_budget(&self) -> bool { self.warm_memory > self.config.warm_budget }
+    pub fn warm_over_budget(&self) -> bool {
+        self.warm_memory > self.config.warm_budget
+    }
 }

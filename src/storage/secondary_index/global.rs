@@ -1,4 +1,4 @@
-﻿//! 全局二级索引
+//! 全局二级索引
 //!
 //! 组合等值索引 + 范围索引，提供跨 Region 的查询加速。
 //! 查询路由：
@@ -58,5 +58,7 @@ impl GlobalSecondaryIndex {
 }
 
 impl Default for GlobalSecondaryIndex {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }

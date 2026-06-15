@@ -1,5 +1,6 @@
-﻿//! PAX 持久化：文件写入、序列化、LZ4 压缩
+//! PAX 持久化：文件写入、序列化、LZ4 压缩
 
+use crate::storage::column_chunk_secure::seal_column_chunk_if_enabled;
 use crate::storage::columnar_store::{ColumnBlock, ColumnValue, ZoneMap, BLOCK_SIZE};
 use crate::storage::pax_backend::pax_blocks::PaxBlock;
 use std::fs::File;
@@ -110,10 +111,7 @@ fn write_field_names(w: &mut BufWriter<File>, field_names: &[String]) -> io::Res
 }
 
 /// 写一个 PaxBlock 到文件
-pub(crate) fn write_pax_block(
-    w: &mut BufWriter<File>,
-    block: &PaxBlock,
-) -> io::Result<()> {
+pub(crate) fn write_pax_block(w: &mut BufWriter<File>, block: &PaxBlock) -> io::Result<()> {
     w.write_all(&(block.row_count as u32).to_le_bytes())?;
     for &key in &block.keys {
         w.write_all(&key.to_le_bytes())?;
@@ -157,10 +155,7 @@ fn write_column_block(w: &mut BufWriter<File>, col: &ColumnBlock) -> io::Result<
 }
 
 /// 写 zone_map 到字节缓冲
-fn write_zone_map_to_vec(
-    buf: &mut Vec<u8>,
-    zm: &Option<ZoneMap>,
-) -> io::Result<()> {
+fn write_zone_map_to_vec(buf: &mut Vec<u8>, zm: &Option<ZoneMap>) -> io::Result<()> {
     match zm {
         Some(zm) => {
             buf.push(1u8);
@@ -178,19 +173,24 @@ fn write_zone_map_to_vec(
 
 /// 尝试 LZ4 压缩写入
 fn try_write_lz4(w: &mut BufWriter<File>, raw_col: &[u8]) -> io::Result<()> {
-    if raw_col.len() >= LZ4_COMPRESS_THRESHOLD {
+    let payload = if raw_col.len() >= LZ4_COMPRESS_THRESHOLD {
         let compressed = lz4_flex::compress(raw_col);
         let ratio = compressed.len() as f64 / raw_col.len() as f64;
         if ratio < LZ4_MIN_RATIO {
-            w.write_all(&4u32.to_le_bytes())?;
-            w.write_all(&(raw_col.len() as u32).to_le_bytes())?;
-            w.write_all(&(compressed.len() as u32).to_le_bytes())?;
-            w.write_all(&compressed)?;
-            return Ok(());
+            let mut out = Vec::with_capacity(12 + compressed.len());
+            out.extend_from_slice(&4u32.to_le_bytes());
+            out.extend_from_slice(&(raw_col.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
+            out.extend_from_slice(&compressed);
+            out
+        } else {
+            raw_col.to_vec()
         }
-    }
-    w.write_all(raw_col)?;
-    Ok(())
+    } else {
+        raw_col.to_vec()
+    };
+    let stored = seal_column_chunk_if_enabled(&payload)?;
+    w.write_all(&stored)
 }
 
 /// 写 ColumnValue 到 Vec<u8>
@@ -217,4 +217,3 @@ fn write_cv_to_vec(buf: &mut Vec<u8>, cv: &ColumnValue) {
         }
     }
 }
-

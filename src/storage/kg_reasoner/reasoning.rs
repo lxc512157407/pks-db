@@ -1,4 +1,4 @@
-﻿//! KG Reasoner - 推理方法
+//! KG Reasoner - 推理方法
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -90,31 +90,45 @@ impl KnowledgeGraph {
     }
 
     /// 用绑定值实例化模式
-    fn bind_pattern(&self, pattern: &TriplePattern, binding: &HashMap<String, String>) -> TriplePattern {
+    fn bind_pattern(
+        &self,
+        pattern: &TriplePattern,
+        binding: &HashMap<String, String>,
+    ) -> TriplePattern {
         TriplePattern {
-            subject: pattern.subject.as_ref().map(|s| {
-                binding.get(s).cloned().unwrap_or_else(|| s.clone())
-            }),
-            predicate: pattern.predicate.as_ref().map(|p| {
-                binding.get(p).cloned().unwrap_or_else(|| p.clone())
-            }),
-            object: pattern.object.as_ref().map(|o| {
-                binding.get(o).cloned().unwrap_or_else(|| o.clone())
-            }),
+            subject: pattern
+                .subject
+                .as_ref()
+                .map(|s| binding.get(s).cloned().unwrap_or_else(|| s.clone())),
+            predicate: pattern
+                .predicate
+                .as_ref()
+                .map(|p| binding.get(p).cloned().unwrap_or_else(|| p.clone())),
+            object: pattern
+                .object
+                .as_ref()
+                .map(|o| binding.get(o).cloned().unwrap_or_else(|| o.clone())),
         }
     }
 
     /// 实例化结论
-    fn instantiate_conclusion(&self, conclusion: &TriplePattern, binding: &HashMap<String, String>) -> Option<Triple> {
-        let subject = conclusion.subject.as_ref().map(|s| {
-            binding.get(s).cloned().unwrap_or_else(|| s.clone())
-        })?;
-        let predicate = conclusion.predicate.as_ref().map(|p| {
-            binding.get(p).cloned().unwrap_or_else(|| p.clone())
-        })?;
-        let object = conclusion.object.as_ref().map(|o| {
-            binding.get(o).cloned().unwrap_or_else(|| o.clone())
-        })?;
+    fn instantiate_conclusion(
+        &self,
+        conclusion: &TriplePattern,
+        binding: &HashMap<String, String>,
+    ) -> Option<Triple> {
+        let subject = conclusion
+            .subject
+            .as_ref()
+            .map(|s| binding.get(s).cloned().unwrap_or_else(|| s.clone()))?;
+        let predicate = conclusion
+            .predicate
+            .as_ref()
+            .map(|p| binding.get(p).cloned().unwrap_or_else(|| p.clone()))?;
+        let object = conclusion
+            .object
+            .as_ref()
+            .map(|o| binding.get(o).cloned().unwrap_or_else(|| o.clone()))?;
         Some(Triple::new(subject, predicate, object))
     }
 
@@ -145,7 +159,12 @@ impl KnowledgeGraph {
     }
 
     /// 传递闭包推理
-    pub fn transitive_closure(&mut self, start: &str, predicate: &str, max_depth: usize) -> HashSet<String> {
+    pub fn transitive_closure(
+        &mut self,
+        start: &str,
+        predicate: &str,
+        max_depth: usize,
+    ) -> HashSet<String> {
         self.stats.queries_processed += 1;
         let mut visited = HashSet::new();
         visited.insert(start.to_string());
@@ -208,7 +227,11 @@ impl KnowledgeGraph {
     }
 
     /// 检查规则结论是否可能匹配目标模式
-    fn conclusion_matches_target(&self, conclusion: &TriplePattern, target: &TriplePattern) -> bool {
+    fn conclusion_matches_target(
+        &self,
+        conclusion: &TriplePattern,
+        target: &TriplePattern,
+    ) -> bool {
         if let (Some(ref c), Some(ref t)) = (&conclusion.predicate, &target.predicate) {
             if c != t {
                 return false;

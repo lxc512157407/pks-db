@@ -273,5 +273,3 @@ pub fn merge_data(local: &mut Value, remote: &Value, replica_id: &str) -> Value 
         _ => remote.clone(),
     }
 }
-
-

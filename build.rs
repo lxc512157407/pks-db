@@ -12,7 +12,16 @@ fn main() {
         let shaders_dir = PathBuf::from(&manifest_dir).join("shaders");
 
         // 编译所有 compute shader
-        let shaders = ["distance_l2.comp", "distance_cosine.comp", "topk.comp", "scan_filter.comp", "batch_insert.comp", "sm2_scalar_mul.comp", "sm9_scalar_mul.comp", "sm3_hash.comp"];
+        let shaders = [
+            "distance_l2.comp",
+            "distance_cosine.comp",
+            "topk.comp",
+            "scan_filter.comp",
+            "batch_insert.comp",
+            "sm2_scalar_mul.comp",
+            "sm9_scalar_mul.comp",
+            "sm3_hash.comp",
+        ];
 
         for shader_name in &shaders {
             let glsl_path = shaders_dir.join(shader_name);
@@ -21,7 +30,10 @@ fn main() {
 
             if glsl_path.exists() {
                 compile_glsl_to_spirv(&glsl_path, &spv_path);
-                eprintln!("[build] GPU shader compiled: {} -> {}", shader_name, spv_name);
+                eprintln!(
+                    "[build] GPU shader compiled: {} -> {}",
+                    shader_name, spv_name
+                );
             }
         }
     }
@@ -31,8 +43,7 @@ fn main() {
 }
 
 fn compile_glsl_to_spirv(glsl_path: &std::path::Path, spv_path: &std::path::Path) {
-    let glsl_source = std::fs::read_to_string(glsl_path)
-        .expect("Failed to read GLSL shader");
+    let glsl_source = std::fs::read_to_string(glsl_path).expect("Failed to read GLSL shader");
 
     let mut parser = naga::front::glsl::Frontend::default();
     let module = parser

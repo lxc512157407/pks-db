@@ -1,4 +1,4 @@
-﻿//! 过滤条件定义 (Filter Conditions)
+//! 过滤条件定义 (Filter Conditions)
 //!
 //! 包含 FilterCondition 枚举和 FilterGroup 条件组。
 
@@ -26,7 +26,11 @@ pub enum FilterCondition {
     /// 范围查询: field <= high
     Lte { field: String, value: ColumnValue },
     /// 范围查询: field BETWEEN low AND high
-    Between { field: String, low: ColumnValue, high: ColumnValue },
+    Between {
+        field: String,
+        low: ColumnValue,
+        high: ColumnValue,
+    },
     /// 字符串包含: field LIKE '%pattern%'
     Contains { field: String, pattern: String },
 }
@@ -103,12 +107,17 @@ pub struct FilterGroup {
 
 impl FilterGroup {
     pub fn new() -> Self {
-        FilterGroup { conditions: Vec::new() }
+        FilterGroup {
+            conditions: Vec::new(),
+        }
     }
 
     pub fn eq(field: impl Into<String>, value: ColumnValue) -> Self {
         FilterGroup {
-            conditions: vec![FilterCondition::Eq { field: field.into(), value }],
+            conditions: vec![FilterCondition::Eq {
+                field: field.into(),
+                value,
+            }],
         }
     }
 

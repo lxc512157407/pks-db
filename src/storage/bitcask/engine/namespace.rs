@@ -1,5 +1,5 @@
-use crate::storage::bitcask::index::{DirectIndex, Index};
 use crate::storage::bitcask::field_index::FieldIndexManager;
+use crate::storage::bitcask::index::{DirectIndex, Index};
 use parking_lot::RwLock;
 use std::collections::HashSet;
 use std::sync::atomic::AtomicU64;
@@ -31,7 +31,11 @@ impl NamespaceRuntime {
         }
     }
 
-    pub(crate) fn new_with_indexed_fields(id: u16, name: String, indexed_fields: &[String]) -> Self {
+    pub(crate) fn new_with_indexed_fields(
+        id: u16,
+        name: String,
+        indexed_fields: &[String],
+    ) -> Self {
         Self {
             id,
             name,

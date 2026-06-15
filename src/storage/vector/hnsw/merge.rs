@@ -14,11 +14,17 @@ impl HnswIndex {
     /// 智能合并策略：直接逐个 insert（最优路径）。
     /// 跳过 ID 冲突的向量。
     pub fn merge(&mut self, other: &HnswIndex) {
-        if other.is_empty() { return; }
-        if self.config.dim != other.config.dim { return; }
+        if other.is_empty() {
+            return;
+        }
+        if self.config.dim != other.config.dim {
+            return;
+        }
 
         // 直接逐个 insert（最优路径）
-        let other_data: Vec<(VectorId, Vec<f32>)> = other.nodes.iter()
+        let other_data: Vec<(VectorId, Vec<f32>)> = other
+            .nodes
+            .iter()
             .filter_map(|opt| opt.as_ref())
             .map(|n| (n.id, n.vector.clone()))
             .collect();

@@ -1,4 +1,4 @@
-﻿//! 过滤统计与自适应策略 (Filter Statistics & Adaptive Strategy)
+//! 过滤统计与自适应策略 (Filter Statistics & Adaptive Strategy)
 //!
 //! 包含 FilterStats、FilterStrategy、select_strategy、
 //! estimate_selectivity、order_by_selectivity。
@@ -78,15 +78,24 @@ pub fn select_strategy(conditions: &FilterGroup, ctx: &TableFilterContext) -> Fi
         return FilterStrategy::FullScan;
     }
 
-    let has_aeris = conditions.conditions.iter().any(|c| {
-        c.is_range() && ctx.aeris_filters.contains_key(c.field())
-    });
+    let has_aeris = conditions
+        .conditions
+        .iter()
+        .any(|c| c.is_range() && ctx.aeris_filters.contains_key(c.field()));
     let has_bloom = conditions.conditions.iter().any(|c| {
-        c.is_equality() && ctx.block_metas.first().and_then(|m| m.bloom.as_ref())
-            .map(|b| b.has_field(c.field())).unwrap_or(false)
+        c.is_equality()
+            && ctx
+                .block_metas
+                .first()
+                .and_then(|m| m.bloom.as_ref())
+                .map(|b| b.has_field(c.field()))
+                .unwrap_or(false)
     });
     let has_zone_map = conditions.conditions.iter().any(|c| {
-        ctx.block_metas.first().map(|m| m.zone_maps.contains_key(c.field())).unwrap_or(false)
+        ctx.block_metas
+            .first()
+            .map(|m| m.zone_maps.contains_key(c.field()))
+            .unwrap_or(false)
     });
 
     match (has_aeris, has_bloom, has_zone_map) {
@@ -123,7 +132,10 @@ pub fn estimate_selectivity(cond: &FilterCondition, zone_map: Option<&ZoneMap>) 
         }
         FilterCondition::Between { low, high, .. } => {
             if let (Some(zm), Some(lo), Some(hi)) = (zone_map, low.as_f64(), high.as_f64()) {
-                let (min, max) = (zm.min.as_f64().unwrap_or(0.0), zm.max.as_f64().unwrap_or(1.0));
+                let (min, max) = (
+                    zm.min.as_f64().unwrap_or(0.0),
+                    zm.max.as_f64().unwrap_or(1.0),
+                );
                 let range = max - min;
                 if range > 0.0 {
                     ((hi - lo) / range).clamp(0.01, 1.0)
@@ -141,12 +153,17 @@ pub fn estimate_selectivity(cond: &FilterCondition, zone_map: Option<&ZoneMap>) 
 }
 
 /// 按选择性排序条件（低选择性优先，尽早剪枝）
-pub fn order_by_selectivity(conditions: &[FilterCondition], ctx: &TableFilterContext) -> Vec<usize> {
+pub fn order_by_selectivity(
+    conditions: &[FilterCondition],
+    ctx: &TableFilterContext,
+) -> Vec<usize> {
     let mut indexed: Vec<(usize, f64)> = conditions
         .iter()
         .enumerate()
         .map(|(i, cond)| {
-            let zm = ctx.block_metas.first()
+            let zm = ctx
+                .block_metas
+                .first()
                 .and_then(|m| m.zone_maps.get(cond.field()));
             (i, estimate_selectivity(cond, zm))
         })

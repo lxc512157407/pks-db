@@ -1,4 +1,4 @@
-﻿//! JOIN 辅助函数模块 - 路径验证、行投影、Hash Map 构建等 JOIN 操作辅助函数
+//! JOIN 辅助函数模块 - 路径验证、行投影、Hash Map 构建等 JOIN 操作辅助函数
 
 use crate::entity::JoinHop;
 use crate::error::{PksError, PksResult};
@@ -112,19 +112,20 @@ pub(super) fn build_target_hash_map(
     for row in target_rows {
         if let Some(key_val) = row.get(target_key) {
             let projected: HashMap<String, Value> = match target_fields {
-                Some(fields) => {
-                    row.iter()
-                        .filter(|(k, _)| fields.iter().any(|f| f.as_str() == *k))
-                        .map(|(k, v)| (format!("{}.{}", target_prefix, k), v.clone()))
-                        .collect()
-                }
-                None => {
-                    row.iter()
-                        .map(|(k, v)| (format!("{}.{}", target_prefix, k), v.clone()))
-                        .collect()
-                }
+                Some(fields) => row
+                    .iter()
+                    .filter(|(k, _)| fields.iter().any(|f| f.as_str() == *k))
+                    .map(|(k, v)| (format!("{}.{}", target_prefix, k), v.clone()))
+                    .collect(),
+                None => row
+                    .iter()
+                    .map(|(k, v)| (format!("{}.{}", target_prefix, k), v.clone()))
+                    .collect(),
             };
-            target_map.entry(key_val.clone()).or_default().push(projected);
+            target_map
+                .entry(key_val.clone())
+                .or_default()
+                .push(projected);
         }
     }
     target_map

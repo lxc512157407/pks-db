@@ -22,39 +22,61 @@ fn make_backend() -> BitcaskBackend {
 fn test_transaction_begin_commit() {
     let backend = make_backend();
     backend
-        .insert("accounts", 1, HashMap::from([("balance".into(), json!(100))]))
+        .insert(
+            "accounts",
+            1,
+            HashMap::from([("balance".into(), json!(100))]),
+        )
         .unwrap();
 
     let txn = backend.begin("tx1").unwrap();
     assert_eq!(txn.txn_id, "tx1");
 
     backend
-        .update("accounts", 1, HashMap::from([("balance".into(), json!(200))]))
+        .update(
+            "accounts",
+            1,
+            HashMap::from([("balance".into(), json!(200))]),
+        )
         .unwrap();
 
     backend.commit("tx1").unwrap();
     let row = backend.get("accounts", 1).unwrap().unwrap();
-    assert_eq!(*row.get("balance").unwrap(), CompactValue::from_json_value(json!(200)));
+    assert_eq!(
+        *row.get("balance").unwrap(),
+        CompactValue::from_json_value(json!(200))
+    );
 }
 
 #[test]
 fn test_transaction_rollback() {
     let backend = make_backend();
     backend
-        .insert("accounts", 1, HashMap::from([("balance".into(), json!(100))]))
+        .insert(
+            "accounts",
+            1,
+            HashMap::from([("balance".into(), json!(100))]),
+        )
         .unwrap();
 
     backend.begin("tx1").unwrap();
 
     backend
-        .update("accounts", 1, HashMap::from([("balance".into(), json!(999))]))
+        .update(
+            "accounts",
+            1,
+            HashMap::from([("balance".into(), json!(999))]),
+        )
         .unwrap();
 
     backend.rollback("tx1").unwrap();
 
     // rollback 后应该恢复旧值
     let row = backend.get("accounts", 1).unwrap().unwrap();
-    assert_eq!(*row.get("balance").unwrap(), CompactValue::from_json_value(json!(100)));
+    assert_eq!(
+        *row.get("balance").unwrap(),
+        CompactValue::from_json_value(json!(100))
+    );
 }
 
 #[test]
@@ -84,7 +106,11 @@ fn test_transaction_rollback_nonexistent() {
 fn test_transaction_rollback_delete() {
     let backend = make_backend();
     backend
-        .insert("accounts", 1, HashMap::from([("balance".into(), json!(50))]))
+        .insert(
+            "accounts",
+            1,
+            HashMap::from([("balance".into(), json!(50))]),
+        )
         .unwrap();
 
     backend.begin("tx1").unwrap();
@@ -95,30 +121,65 @@ fn test_transaction_rollback_delete() {
 
     // rollback 后数据恢复
     let row = backend.get("accounts", 1).unwrap().unwrap();
-    assert_eq!(*row.get("balance").unwrap(), CompactValue::from_json_value(json!(50)));
+    assert_eq!(
+        *row.get("balance").unwrap(),
+        CompactValue::from_json_value(json!(50))
+    );
 }
 
 #[test]
 fn test_a_to_b_transfer() {
     let backend = make_backend();
     backend
-        .insert("accounts", 1, HashMap::from([("balance".into(), json!(100))]))
+        .insert(
+            "accounts",
+            1,
+            HashMap::from([("balance".into(), json!(100))]),
+        )
         .unwrap();
     backend
-        .insert("accounts", 2, HashMap::from([("balance".into(), json!(100))]))
+        .insert(
+            "accounts",
+            2,
+            HashMap::from([("balance".into(), json!(100))]),
+        )
         .unwrap();
 
     backend.begin("transfer").unwrap();
 
     backend
-        .update("accounts", 1, HashMap::from([("balance".into(), json!(50))]))
+        .update(
+            "accounts",
+            1,
+            HashMap::from([("balance".into(), json!(50))]),
+        )
         .unwrap();
     backend
-        .update("accounts", 2, HashMap::from([("balance".into(), json!(150))]))
+        .update(
+            "accounts",
+            2,
+            HashMap::from([("balance".into(), json!(150))]),
+        )
         .unwrap();
 
     backend.commit("transfer").unwrap();
 
-    assert_eq!(*backend.get("accounts", 1).unwrap().unwrap().get("balance").unwrap(), CompactValue::from_json_value(json!(50)));
-    assert_eq!(*backend.get("accounts", 2).unwrap().unwrap().get("balance").unwrap(), CompactValue::from_json_value(json!(150)));
+    assert_eq!(
+        *backend
+            .get("accounts", 1)
+            .unwrap()
+            .unwrap()
+            .get("balance")
+            .unwrap(),
+        CompactValue::from_json_value(json!(50))
+    );
+    assert_eq!(
+        *backend
+            .get("accounts", 2)
+            .unwrap()
+            .unwrap()
+            .get("balance")
+            .unwrap(),
+        CompactValue::from_json_value(json!(150))
+    );
 }

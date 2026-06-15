@@ -1,4 +1,4 @@
-﻿//! TTL 自动过期清理
+//! TTL 自动过期清理
 //!
 //! 基于 Instant 时间戳的 TTL 机制，注册每条数据的过期时间。
 //! 查询时检查 key 是否已过期。
@@ -33,7 +33,9 @@ fn read_map() -> Option<std::sync::RwLockReadGuard<'static, StdMap<String, Insta
 
 /// 注册 TTL
 pub fn register(table: &str, key: i64, ttl_secs: u64) {
-    if ttl_secs == 0 { return; }
+    if ttl_secs == 0 {
+        return;
+    }
     let cache_key = format!("{}:{}", table, key);
     let expiry = Instant::now() + Duration::from_secs(ttl_secs);
     if let Some(mut map) = write_map() {

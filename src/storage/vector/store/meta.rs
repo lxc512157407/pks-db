@@ -2,8 +2,8 @@
 //!
 //! 包含带元数据过滤的向量搜索、元数据读写等操作。
 
-use super::core::VectorStore;
 use super::super::hnsw::VectorId;
+use super::core::VectorStore;
 use super::SearchResult;
 
 impl VectorStore {
@@ -48,11 +48,9 @@ impl VectorStore {
             .take(5)
             .map(|k| k.to_le_bytes())
             .collect();
-        let fields: Vec<(&str, &[u8])> = meta_sample
-            .iter()
-            .map(|b| ("id", b.as_slice()))
-            .collect();
-        let fingerprint = super::super::hybrid_optimizer::HybridSearchOptimizer::fingerprint_filter(&fields);
+        let fields: Vec<(&str, &[u8])> = meta_sample.iter().map(|b| ("id", b.as_slice())).collect();
+        let fingerprint =
+            super::super::hybrid_optimizer::HybridSearchOptimizer::fingerprint_filter(&fields);
         let strategy = self.hybrid_optimizer.choose_strategy(
             fingerprint,
             estimated_selectivity,

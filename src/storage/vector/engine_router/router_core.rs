@@ -1,9 +1,9 @@
 /// 多引擎向量搜索路由器 — 核心结构和基础操作
 use std::sync::RwLock;
 
+use super::super::crack_ivf::{CrackIvfConfig, CrackIvfIndex};
 use super::super::hnsw::{HnswConfig, HnswIndex, VectorId};
 use super::super::ivf_pq::{IvfPqConfig, IvfPqIndex};
-use super::super::crack_ivf::{CrackIvfConfig, CrackIvfIndex};
 use super::super::quake_adaptive::{IndexCandidate, QuakePartitionManager, UTuneIndexSelector};
 use super::{EngineType, RouterConfig};
 
@@ -33,8 +33,16 @@ impl VectorEngineRouter {
     pub fn new(config: RouterConfig) -> Self {
         let dim = config.dim;
         let metric = config.metric;
-        let hnsw_config = HnswConfig { dim, metric, ..config.hnsw_config.clone() };
-        let ivf_pq_config = IvfPqConfig { dim, metric, ..config.ivf_pq_config.clone() };
+        let hnsw_config = HnswConfig {
+            dim,
+            metric,
+            ..config.hnsw_config.clone()
+        };
+        let ivf_pq_config = IvfPqConfig {
+            dim,
+            metric,
+            ..config.ivf_pq_config.clone()
+        };
         Self {
             hnsw: HnswIndex::new(hnsw_config),
             ivf_pq: Some(IvfPqIndex::new(ivf_pq_config)),
@@ -55,20 +63,29 @@ impl VectorEngineRouter {
     /// 插入向量（自动路由引擎）
     pub fn insert(&mut self, id: VectorId, vector: Vec<f32>) -> bool {
         self.hnsw.insert(id, vector.clone());
-        if !self.ivf_pq_trained { self.training_buffer.push(vector.clone()); }
+        if !self.ivf_pq_trained {
+            self.training_buffer.push(vector.clone());
+        }
         let total = self.hnsw.len();
         if !self.ivf_pq_trained && total >= self.config.ivf_pq_threshold {
             self.train_ivf_pq();
         }
-        if self.config.auto_pq_threshold > 0 && total >= self.config.auto_pq_threshold && !self.hnsw.is_pq_enabled() {
+        if self.config.auto_pq_threshold > 0
+            && total >= self.config.auto_pq_threshold
+            && !self.hnsw.is_pq_enabled()
+        {
             let pq_m = (self.config.dim / 16).clamp(4, 32);
             self.hnsw.enable_pq(pq_m);
         }
         if self.ivf_pq_trained {
-            if let Some(ref mut ivf) = self.ivf_pq { ivf.insert(id, vector.clone()); }
+            if let Some(ref mut ivf) = self.ivf_pq {
+                ivf.insert(id, vector.clone());
+            }
         }
         // CrackIVF: 同步插入（零冷启动搜索）
-        if let Some(ref mut ci) = self.crack_ivf { ci.insert(id, vector.clone()); }
+        if let Some(ref mut ci) = self.crack_ivf {
+            ci.insert(id, vector.clone());
+        }
 
         // 定期自动优化 HNSW 图结构
         if total > 0 && total.is_multiple_of(1000) {
@@ -86,32 +103,56 @@ impl VectorEngineRouter {
     pub fn remove(&mut self, id: VectorId) -> bool {
         let hnsw_ok = self.hnsw.remove(id);
         if self.ivf_pq_trained {
-            if let Some(ref mut ivf) = self.ivf_pq { ivf.remove(id); }
+            if let Some(ref mut ivf) = self.ivf_pq {
+                ivf.remove(id);
+            }
         }
         hnsw_ok
     }
 
-    pub fn len(&self) -> usize { self.hnsw.len() }
-    pub fn is_empty(&self) -> bool { self.hnsw.is_empty() }
-    pub fn active_engine(&self) -> EngineType { self.active_engine }
-    pub fn current_engine(&self) -> EngineType { self.active_engine }
-    pub fn get_hnsw(&self) -> &HnswIndex { &self.hnsw }
-    pub fn dim(&self) -> usize { self.config.dim }
+    pub fn len(&self) -> usize {
+        self.hnsw.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.hnsw.is_empty()
+    }
+    pub fn active_engine(&self) -> EngineType {
+        self.active_engine
+    }
+    pub fn current_engine(&self) -> EngineType {
+        self.active_engine
+    }
+    pub fn get_hnsw(&self) -> &HnswIndex {
+        &self.hnsw
+    }
+    pub fn dim(&self) -> usize {
+        self.config.dim
+    }
 
-    pub fn snapshot(&self) -> Vec<(VectorId, Vec<f32>)> { self.hnsw.snapshot() }
-    pub fn compact(&mut self) -> f64 { self.hnsw.compact() }
+    pub fn snapshot(&self) -> Vec<(VectorId, Vec<f32>)> {
+        self.hnsw.snapshot()
+    }
+    pub fn compact(&mut self) -> f64 {
+        self.hnsw.compact()
+    }
 
     /// 手动切换引擎
     pub fn set_engine(&mut self, engine: EngineType) {
         match engine {
-            EngineType::IvfPq if !self.ivf_pq_trained => { self.train_ivf_pq(); }
+            EngineType::IvfPq if !self.ivf_pq_trained => {
+                self.train_ivf_pq();
+            }
             _ => {}
         }
         self.active_engine = engine;
     }
 
-    pub fn hnsw_index(&self) -> &HnswIndex { &self.hnsw }
-    pub fn ivf_pq_index(&self) -> Option<&IvfPqIndex> { self.ivf_pq.as_ref() }
+    pub fn hnsw_index(&self) -> &HnswIndex {
+        &self.hnsw
+    }
+    pub fn ivf_pq_index(&self) -> Option<&IvfPqIndex> {
+        self.ivf_pq.as_ref()
+    }
 
     /// UTune: 获取各索引的平均延迟统计
     pub fn utune_stats(&self) -> Vec<(IndexCandidate, f64, usize)> {
@@ -120,13 +161,21 @@ impl VectorEngineRouter {
 
     /// 训练 IVF-PQ 引擎
     pub(crate) fn train_ivf_pq(&mut self) {
-        if self.ivf_pq_trained { return; }
-        if self.training_buffer.is_empty() { return; }
+        if self.ivf_pq_trained {
+            return;
+        }
+        if self.training_buffer.is_empty() {
+            return;
+        }
         let all_vectors: Vec<Vec<f32>> = self.hnsw.snapshot().into_iter().map(|(_, v)| v).collect();
-        if all_vectors.len() < self.config.ivf_pq_config.nlist { return; }
+        if all_vectors.len() < self.config.ivf_pq_config.nlist {
+            return;
+        }
         if let Some(ref mut ivf) = self.ivf_pq {
             ivf.train(&all_vectors);
-            for (id, vec) in self.hnsw.snapshot() { ivf.insert(id, vec); }
+            for (id, vec) in self.hnsw.snapshot() {
+                ivf.insert(id, vec);
+            }
             self.ivf_pq_trained = true;
             self.active_engine = EngineType::IvfPq;
             self.training_buffer.clear();

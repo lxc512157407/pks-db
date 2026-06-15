@@ -7,11 +7,32 @@ fn make_test_entity() -> EntityDef {
     EntityDef {
         table_name: "users".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "age".into(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "salary".into(), field_type: FieldType::F64, ..Default::default() },
-            FieldDef { name: "status".into(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "name".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "age".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "salary".into(),
+                field_type: FieldType::F64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "status".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         relations: HashMap::new(),
         mode: Default::default(),
@@ -23,7 +44,10 @@ fn make_user_values(id: i64) -> HashMap<String, Value> {
     m.insert("id".into(), serde_json::json!(id));
     m.insert("name".into(), serde_json::json!(format!("user_{id}")));
     m.insert("age".into(), serde_json::json!(25 + id % 50));
-    m.insert("salary".into(), serde_json::json!(50000.0 + id as f64 * 100.0));
+    m.insert(
+        "salary".into(),
+        serde_json::json!(50000.0 + id as f64 * 100.0),
+    );
     m.insert("status".into(), serde_json::json!("active"));
     m
 }
@@ -70,7 +94,9 @@ fn test_pax_scan_projected() {
     for i in 0..100i64 {
         backend.insert("users", i, make_user_values(i)).unwrap();
     }
-    let rows = backend.scan_projected("users", &["name".into(), "age".into()]).unwrap();
+    let rows = backend
+        .scan_projected("users", &["name".into(), "age".into()])
+        .unwrap();
     assert_eq!(rows.len(), 100);
     assert_eq!(rows[0].values.len(), 2);
 }
@@ -124,10 +150,46 @@ fn test_pax_scan_filtered() {
 fn test_pax_batch_insert() {
     let backend = PaxBackend::new();
     backend.create_table(&make_test_entity()).unwrap();
-    let rows: Vec<(i64, HashMap<String, Value>)> = (0..5000i64).map(|i| (i, make_user_values(i))).collect();
+    let rows: Vec<(i64, HashMap<String, Value>)> =
+        (0..5000i64).map(|i| (i, make_user_values(i))).collect();
     backend.insert_many("users", &rows).unwrap();
     let all = backend.scan("users").unwrap();
     assert_eq!(all.len(), 5000);
     let row = backend.get("users", 2500).unwrap().unwrap();
     assert_eq!(row.get("name").unwrap().as_str(), Some("user_2500"));
+}
+
+#[test]
+fn test_pax_secure_column_chunk_persist_and_load() {
+    unsafe {
+        std::env::set_var("PKSDB_SM4_KEY", "0123456789abcdef0123456789abcdef");
+        std::env::set_var("PKSDB_SECURE_RECORD", "1");
+        std::env::set_var("PKSDB_SECURE_PAX", "1");
+        std::env::set_var("PKSDB_CRYPTO_PROVIDER", "gmcrypto");
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let backend = PaxBackend::new();
+    let entity = make_test_entity();
+    backend.create_table(&entity).unwrap();
+    for i in 0..2i64 {
+        backend.insert("users", i, make_user_values(i)).unwrap();
+    }
+    backend.save(dir.path()).unwrap();
+
+    let pax_path = dir.path().join("users.pax");
+    let bytes = std::fs::read(&pax_path).unwrap();
+    assert!(bytes.windows(4).any(|w| w == b"PKSC"));
+
+    let table = super::utils::load_table_from_file(&pax_path, &entity).unwrap();
+    let rows = table.scan_all();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1].get("name").unwrap().as_str(), Some("user_1"));
+
+    unsafe {
+        std::env::remove_var("PKSDB_SECURE_PAX");
+        std::env::remove_var("PKSDB_SECURE_RECORD");
+        std::env::remove_var("PKSDB_CRYPTO_PROVIDER");
+        std::env::remove_var("PKSDB_SM4_KEY");
+    }
 }

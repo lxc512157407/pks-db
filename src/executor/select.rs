@@ -12,8 +12,8 @@ use super::field_security::FieldSecurity;
 use super::DsqpExecutor;
 use crate::cache::PlanCache;
 // A52: FFX 列式向量化执行引擎（SIGMOD 2026）
-use crate::execution::ffx_engine;
 use crate::error::PksResult;
+use crate::execution::ffx_engine;
 use crate::protocol::{DsqpRequest, DsqpResponse, SortDirection};
 use crate::storage::pks_backend::{CompactValue, Row};
 use crate::storage::planner::QueryPlanner;
@@ -26,10 +26,11 @@ static PLAN_CACHE_VALUE: once_cell::sync::Lazy<std::sync::Arc<PlanCache<Value>>>
     once_cell::sync::Lazy::new(|| std::sync::Arc::new(PlanCache::new(512)));
 
 // A59: 全局二级索引 — 跨 Region 等值/范围查询加速
-static GSI: once_cell::sync::Lazy<std::sync::Mutex<crate::storage::secondary_index::GlobalSecondaryIndex>> =
-    once_cell::sync::Lazy::new(|| {
-        std::sync::Mutex::new(crate::storage::secondary_index::GlobalSecondaryIndex::new())
-    });
+static GSI: once_cell::sync::Lazy<
+    std::sync::Mutex<crate::storage::secondary_index::GlobalSecondaryIndex>,
+> = once_cell::sync::Lazy::new(|| {
+    std::sync::Mutex::new(crate::storage::secondary_index::GlobalSecondaryIndex::new())
+});
 
 impl DsqpExecutor {
     /// 执行查询操作 - 智能路由入口
@@ -94,7 +95,8 @@ impl DsqpExecutor {
             data.retain(|row| {
                 let mut pairs: Vec<_> = row.iter().collect();
                 pairs.sort_by_key(|(k, _)| k.as_str());
-                let key: String = pairs.iter()
+                let key: String = pairs
+                    .iter()
                     .map(|(k, v)| format!("{}={}", k, v))
                     .collect::<Vec<_>>()
                     .join(",");
@@ -214,9 +216,13 @@ impl DsqpExecutor {
         rows.into_iter().skip(offset).take(limit).collect()
     }
 
-
     /// Projection: keep only requested fields, apply hidden/sensitive policy
-    fn apply_projection(&self, rows: Vec<Row>, req: &DsqpRequest, security: &FieldSecurity) -> Vec<HashMap<String, Value>> {
+    fn apply_projection(
+        &self,
+        rows: Vec<Row>,
+        req: &DsqpRequest,
+        security: &FieldSecurity,
+    ) -> Vec<HashMap<String, Value>> {
         let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
         rows.iter()
             .map(|row| row_to_map(row, field_list, security))
@@ -224,7 +230,11 @@ impl DsqpExecutor {
     }
 
     /// Apply security policy only (scan_projected already handled projection)
-    fn apply_security_filter(&self, rows: Vec<Row>, security: &FieldSecurity) -> Vec<HashMap<String, Value>> {
+    fn apply_security_filter(
+        &self,
+        rows: Vec<Row>,
+        security: &FieldSecurity,
+    ) -> Vec<HashMap<String, Value>> {
         if security.is_empty() {
             rows.iter()
                 .map(|row| {
@@ -241,7 +251,12 @@ impl DsqpExecutor {
     }
 
     /// Convert single row to JSON Map (for PK short-circuit)
-    fn row_to_json(&self, row: &Row, req: &DsqpRequest, security: &FieldSecurity) -> HashMap<String, Value> {
+    fn row_to_json(
+        &self,
+        row: &Row,
+        req: &DsqpRequest,
+        security: &FieldSecurity,
+    ) -> HashMap<String, Value> {
         let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
         row_to_map(row, field_list, security)
     }
@@ -264,7 +279,9 @@ fn row_to_map(
         })
         .filter_map(|(k, v): (&str, &CompactValue)| {
             let json_val = v.to_json_value();
-            security.apply(k, &json_val).map(|secured| (k.to_string(), secured))
+            security
+                .apply(k, &json_val)
+                .map(|secured| (k.to_string(), secured))
         })
         .collect()
 }

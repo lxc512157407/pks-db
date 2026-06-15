@@ -1,4 +1,4 @@
-﻿//! JSON-RPC 2.0 基础类型定义与辅助函数
+//! JSON-RPC 2.0 基础类型定义与辅助函数
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -36,7 +36,12 @@ pub struct JsonRpcError {
 
 /// 构造成功响应
 pub fn success(id: Option<Value>, result: Value) -> JsonRpcResponse {
-    JsonRpcResponse { jsonrpc: "2.0", id, result: Some(result), error: None }
+    JsonRpcResponse {
+        jsonrpc: "2.0",
+        id,
+        result: Some(result),
+        error: None,
+    }
 }
 
 /// 构造错误响应
@@ -45,7 +50,11 @@ pub fn error(id: Option<Value>, code: i64, message: &str) -> JsonRpcResponse {
         jsonrpc: "2.0",
         id,
         result: None,
-        error: Some(JsonRpcError { code, message: message.to_string(), data: None }),
+        error: Some(JsonRpcError {
+            code,
+            message: message.to_string(),
+            data: None,
+        }),
     }
 }
 

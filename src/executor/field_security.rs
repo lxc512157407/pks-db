@@ -27,13 +27,18 @@ pub fn mask_value(val: &Value) -> Value {
 }
 
 fn mask_str(s: &str) -> String {
-    // 手机号：11 位纯数字（全 ASCII，字节切片安全）
-    if s.len() == 11 && s.chars().all(|c| c.is_ascii_digit()) {
-        return format!("{}****{}", &s[..3], &s[7..]);
+    let chars: Vec<char> = s.chars().collect();
+    // 手机号：11 位纯数字
+    if chars.len() == 11 && chars.iter().all(|c| c.is_ascii_digit()) {
+        let prefix: String = chars[..3].iter().collect();
+        let suffix: String = chars[7..].iter().collect();
+        return format!("{}****{}", prefix, suffix);
     }
     // 身份证：18 位（最后一位可能是 X）
-    if s.len() == 18 && s[..17].chars().all(|c| c.is_ascii_digit()) {
-        return format!("{}****{}", &s[..6], &s[14..]);
+    if chars.len() == 18 && chars[..17].iter().all(|c| c.is_ascii_digit()) {
+        let prefix: String = chars[..6].iter().collect();
+        let suffix: String = chars[14..].iter().collect();
+        return format!("{}****{}", prefix, suffix);
     }
     // 邮箱
     if let Some(at) = s.find('@') {
@@ -55,10 +60,9 @@ fn mask_str(s: &str) -> String {
         return format!("{}****{}", first_char, domain);
     }
     // 通用：保留首尾各 1 字符（使用 char 操作避免 UTF-8 panic）
-    if s.chars().count() <= 2 {
+    if chars.len() <= 2 {
         return "****".to_string();
     }
-    let chars: Vec<char> = s.chars().collect();
     let first = chars.first().unwrap();
     let last = chars.last().unwrap();
     format!("{}****{}", first, last)

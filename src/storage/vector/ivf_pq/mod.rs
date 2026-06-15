@@ -12,9 +12,9 @@
 //! - 搜索精度可接受略低（PQ 是有损压缩）
 
 mod core;
-mod train;
-mod search;
 mod public;
+mod search;
+mod train;
 
 pub use core::{IvfPqConfig, IvfPqIndex};
 pub use public::kmeans_public;

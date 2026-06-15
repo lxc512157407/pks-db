@@ -1,4 +1,4 @@
-﻿//! 跨平台密码学安全随机数生成器（CSPRNG）
+//! 跨平台密码学安全随机数生成器（CSPRNG）
 //!
 //! 优先级：
 //! 1. Windows: BCryptGenRandom（系统加密级随机源）
@@ -45,7 +45,8 @@ pub fn fill_random(buf: &mut [u8]) -> PksResult<()> {
     // 安全随机源不可用时返回错误，避免静默降级到不安全随机源
     Err(PksError::Internal(
         "fill_random: 安全随机源不可用 (Windows BCryptGenRandom 和 Linux /dev/urandom 均失败)。\
-         密码学操作需要安全随机源，无法降级到伪随机数生成器。".to_string()
+         密码学操作需要安全随机源，无法降级到伪随机数生成器。"
+            .to_string(),
     ))
 }
 

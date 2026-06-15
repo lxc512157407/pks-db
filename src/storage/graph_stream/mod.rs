@@ -1,4 +1,4 @@
-﻿//! HourglassSketch — 图流摘要数据结构
+//! HourglassSketch — 图流摘要数据结构
 //!
 //! 论文: "HourglassSketch: An Efficient and Scalable Framework for Graph Stream Summarization"
 //! 作者: Jiarui Guo, Boxuan Chen, Kaicheng Yang, Tong Yang, et al. (Peking University)
@@ -22,14 +22,14 @@
 //! {"operation": "graph_query_degree", "table": "relations", "data": {"node": "user:1"}}
 //! ```
 
-pub mod types;
-pub mod sketch;
 pub mod index;
+pub mod sketch;
+pub mod types;
 
 // 重新导出公共 API
-pub use types::{HourglassConfig, EdgeEntry, NodeDegree, EdgeQueryResult, DegreeQueryResult};
-pub use sketch::HourglassSketch;
 pub use index::{
-    GraphStreamIndex, build_add_edge_response, build_edge_query_response,
-    build_degree_query_response,
+    build_add_edge_response, build_degree_query_response, build_edge_query_response,
+    GraphStreamIndex,
 };
+pub use sketch::HourglassSketch;
+pub use types::{DegreeQueryResult, EdgeEntry, EdgeQueryResult, HourglassConfig, NodeDegree};

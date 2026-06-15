@@ -41,12 +41,18 @@ fn test_compact_after_updates() {
             .unwrap();
     }
 
-    assert_eq!(engine.get("counter", b"score").unwrap(), Some(b"v9".to_vec()));
+    assert_eq!(
+        engine.get("counter", b"score").unwrap(),
+        Some(b"v9".to_vec())
+    );
 
     engine.compact().unwrap();
 
     // compact 后只保留最新版本
-    assert_eq!(engine.get("counter", b"score").unwrap(), Some(b"v9".to_vec()));
+    assert_eq!(
+        engine.get("counter", b"score").unwrap(),
+        Some(b"v9".to_vec())
+    );
     assert_eq!(engine.count("counter").unwrap(), 1);
 }
 

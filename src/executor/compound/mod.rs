@@ -1,4 +1,4 @@
-﻿//! 复合查询模块 - 负责处理 $or, $and, $not 复合查询条件
+//! 复合查询模块 - 负责处理 $or, $and, $not 复合查询条件
 //!
 //! 职责：
 //! 1. 解析复合查询条件，分离单表过滤和复合条件
@@ -15,8 +15,8 @@ mod helpers;
 mod join;
 mod single_table;
 
-use crate::executor::DsqpExecutor;
 use crate::error::PksResult;
+use crate::executor::DsqpExecutor;
 use crate::protocol::DsqpRequest;
 use crate::protocol::DsqpResponse;
 use serde_json::Value;
@@ -49,8 +49,7 @@ impl DsqpExecutor {
         }
 
         // 2. 收集所有涉及的表
-        let mut all_tables: HashSet<String> =
-            std::iter::once(req.table.clone()).collect();
+        let mut all_tables: HashSet<String> = std::iter::once(req.table.clone()).collect();
         for t in table_filters.keys() {
             all_tables.insert(t.clone());
         }

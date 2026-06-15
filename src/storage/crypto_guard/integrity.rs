@@ -1,8 +1,8 @@
-﻿//! 数据完整性记录与 SM9 密钥派生
+//! 数据完整性记录与 SM9 密钥派生
 //!
 //! IntegrityRecord 附加在每行数据后面，包含 SM3 哈希和可选的 SM2 签名。
 
-use super::guard::{SM3_HASH_SIZE, SM2_SIG_SIZE};
+use super::guard::{SM2_SIG_SIZE, SM3_HASH_SIZE};
 
 /// 数据完整性记录（附加在每行数据后面）
 #[derive(Debug, Clone)]
@@ -55,7 +55,13 @@ impl IntegrityRecord {
 
     /// 总字节大小
     pub fn byte_size(&self) -> usize {
-        SM3_HASH_SIZE + 1 + if self.signature.is_some() { SM2_SIG_SIZE } else { 0 }
+        SM3_HASH_SIZE
+            + 1
+            + if self.signature.is_some() {
+                SM2_SIG_SIZE
+            } else {
+                0
+            }
     }
 }
 

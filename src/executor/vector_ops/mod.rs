@@ -10,8 +10,8 @@
 //! - P-HNSW: Crash-Consistent HNSW (2025)
 //! - Gorgeous: Data Layout for Disk-based Search (SIGMOD 2026)
 
+mod index_ops;
 mod search_ops;
 mod text_hybrid_ops;
-mod index_ops;
 
 pub(crate) use search_ops::*;

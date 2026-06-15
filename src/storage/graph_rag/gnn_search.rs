@@ -10,10 +10,10 @@
 
 use std::collections::HashMap;
 
+use super::super::kg_reasoner::KnowledgeGraph;
 use super::super::vector::graph_gnn_rag::{
     DifferentiableRetriever, DigraIndex, GnnRagRetriever, GraphEdge, GraphNode, RangeFilter,
 };
-use super::super::kg_reasoner::KnowledgeGraph;
 
 /// 实体名哈希为 u64 ID（与 engine.rs entity_hash 保持一致）
 fn entity_hash(entity: &str) -> u64 {
@@ -40,8 +40,15 @@ pub(crate) fn build_gnn_from_kg(
     let dim = embeddings.values().next().map(|v| v.len()).unwrap_or(1);
     for entity in kg.entities() {
         let eid = entity_hash(&entity);
-        let emb = embeddings.get(&entity).cloned().unwrap_or_else(|| vec![0.0; dim]);
-        retriever.add_node(GraphNode { id: eid, embedding: emb, label: entity });
+        let emb = embeddings
+            .get(&entity)
+            .cloned()
+            .unwrap_or_else(|| vec![0.0; dim]);
+        retriever.add_node(GraphNode {
+            id: eid,
+            embedding: emb,
+            label: entity,
+        });
     }
 
     // 同步三元组为图边
@@ -112,18 +119,22 @@ pub(crate) fn apply_diff_feedback(
     result_doc_ids: &[u64],
     accepted: bool,
 ) {
-    let scores: Vec<f32> = result_doc_ids.iter().map(|&id| id as f32 % 100.0 / 100.0).collect();
+    let scores: Vec<f32> = result_doc_ids
+        .iter()
+        .map(|&id| id as f32 % 100.0 / 100.0)
+        .collect();
     let probs = diff.gumbel_softmax_sample(&scores);
-    let labels: Vec<f32> = probs.iter().map(|_| if accepted { 1.0 } else { 0.0 }).collect();
+    let labels: Vec<f32> = probs
+        .iter()
+        .map(|_| if accepted { 1.0 } else { 0.0 })
+        .collect();
     diff.update(&probs, &labels);
 }
 
 /// 从文档元数据构建 DIGRA 动态图索引
 ///
 /// 将文档关联的实体属性索引化，支持范围过滤查询。
-pub(crate) fn build_digra_from_docs(
-    entity_doc_map: &HashMap<String, Vec<u64>>,
-) -> DigraIndex {
+pub(crate) fn build_digra_from_docs(entity_doc_map: &HashMap<String, Vec<u64>>) -> DigraIndex {
     let mut index = DigraIndex::new();
     for (entity, doc_ids) in entity_doc_map {
         let field_val = doc_ids.len() as f64;

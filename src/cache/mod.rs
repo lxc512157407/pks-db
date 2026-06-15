@@ -21,7 +21,5 @@ pub struct CacheStats {
 pub use fingerprint::{fingerprint, pattern_fingerprint};
 pub use plan_cache::{get_plan, put_plan, CachedQueryPlan, PlanCache};
 pub use result_cache::{clear, get, invalidate_table, put, record_table_fp, stats};
-pub use row_cache::{
-    get_row, invalidate_row, invalidate_table_rows, put_row, row_cache_stats,
-};
+pub use row_cache::{get_row, invalidate_row, invalidate_table_rows, put_row, row_cache_stats};
 pub use ttl_bridge::{has_ttl, is_expired, register_ttl};

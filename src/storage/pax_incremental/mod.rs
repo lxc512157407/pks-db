@@ -1,4 +1,4 @@
-﻿//! v3.8 增量检查点 + 双缓冲 PaxBlock
+//! v3.8 增量检查点 + 双缓冲 PaxBlock
 //!
 //! 两大创意：
 //!
@@ -142,20 +142,23 @@ mod tests {
             w.write_all(&[0xAB])?;
             w.write_all(&(block_idx as u32).to_le_bytes())?;
             Ok(())
-        }).unwrap();
+        })
+        .unwrap();
 
         // 确认增量文件存在
         assert!(ckpt.has_delta_file(&pax_path));
 
         // 读增量文件
         let mut read_blocks = Vec::new();
-        let dirty = ckpt.read_delta(&pax_path, |block_idx, data| {
-            assert_eq!(data[0], 0xAB);
-            let idx = u32::from_le_bytes(data[1..5].try_into().unwrap());
-            assert_eq!(idx as usize, block_idx);
-            read_blocks.push(block_idx);
-            Ok(5) // 1 字节标记 + 4 字节索引
-        }).unwrap();
+        let dirty = ckpt
+            .read_delta(&pax_path, |block_idx, data| {
+                assert_eq!(data[0], 0xAB);
+                let idx = u32::from_le_bytes(data[1..5].try_into().unwrap());
+                assert_eq!(idx as usize, block_idx);
+                read_blocks.push(block_idx);
+                Ok(5) // 1 字节标记 + 4 字节索引
+            })
+            .unwrap();
 
         assert_eq!(dirty, vec![1, 3]);
         assert_eq!(read_blocks, vec![1, 3]);

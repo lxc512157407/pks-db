@@ -19,7 +19,7 @@ pub(crate) fn estimate_column_size(col: &ColumnBlock) -> usize {
     for cv in &col.data {
         size += match cv {
             ColumnValue::Null => 1,
-            ColumnValue::Int64(_) => 9,   // tag + 8 bytes
+            ColumnValue::Int64(_) => 9, // tag + 8 bytes
             ColumnValue::Float64(_) => 9,
             ColumnValue::Bool(_) => 2,
             ColumnValue::String(s) => 3 + s.len(), // tag + len + data
@@ -121,10 +121,7 @@ impl WarmBlock {
     }
 
     /// 解压单个压缩列
-    fn decompress_column(
-        cc: &CompressedColumn,
-        row_count: usize,
-    ) -> io::Result<ColumnBlock> {
+    fn decompress_column(cc: &CompressedColumn, row_count: usize) -> io::Result<ColumnBlock> {
         let data = pax_compress::decompress_column(cc)?;
         let mut col = ColumnBlock::new();
         col.data = data;

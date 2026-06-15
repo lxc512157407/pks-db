@@ -1,11 +1,11 @@
-﻿//! 列块 (Column Block) — 固定行数的列数据存储单元
+//! 列块 (Column Block) — 固定行数的列数据存储单元
 //!
 //! 每个块包含 null_bitmap + data + zone_map + encoding，
 //! 支持自动编码选择和向量化扫描。
 
 use std::collections::HashSet;
 
-use super::types::{ColumnValue, Encoding, compare_values, values_equal};
+use super::types::{compare_values, values_equal, ColumnValue, Encoding};
 use super::zone_map::ZoneMap;
 
 /// 默认块行数
@@ -162,7 +162,9 @@ impl ColumnBlock {
             }
         }
         if string_count > 0 && seen.len() < string_count / 2 {
-            self.encoding = Encoding::Dictionary { dict_size: seen.len() };
+            self.encoding = Encoding::Dictionary {
+                dict_size: seen.len(),
+            };
             true
         } else {
             false
@@ -186,7 +188,11 @@ impl ColumnBlock {
         }
         if int_count > 0 {
             let range = (int_max - int_max.min(int_min)) as u64;
-            let bit_width = if range == 0 { 1 } else { 64 - range.leading_zeros() as u8 };
+            let bit_width = if range == 0 {
+                1
+            } else {
+                64 - range.leading_zeros() as u8
+            };
             if bit_width < 56 {
                 self.encoding = Encoding::BitPacked { bit_width };
                 return true;

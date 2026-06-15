@@ -152,23 +152,20 @@ impl DsqpExecutor {
     /// 优先从 schema 读取 embed: true 的字段，
     /// 若无 schema 配置则回退到全局 embed 常见字段。
     /// 嵌入结果写入 data["$vector"]。
-    pub(super) fn auto_embed_if_needed(
-        table: &str,
-        data: &mut HashMap<String, Value>,
-    ) {
+    pub(super) fn auto_embed_if_needed(table: &str, data: &mut HashMap<String, Value>) {
         if data.contains_key("$vector") {
             return;
         }
 
         // 优先从 schema 读取 embed: true 的字段
-        let embed_field_names: Vec<String> =
-            crate::entity::registry::get_entity(table)
-                .map(|e| e.embed_fields().iter().map(|f| f.name.clone()).collect())
-                .unwrap_or_default();
+        let embed_field_names: Vec<String> = crate::entity::registry::get_entity(table)
+            .map(|e| e.embed_fields().iter().map(|f| f.name.clone()).collect())
+            .unwrap_or_default();
 
         let text = if !embed_field_names.is_empty() {
             // schema 配置了 embed 字段：取第一个非空值
-            embed_field_names.iter()
+            embed_field_names
+                .iter()
                 .find_map(|f| data.get(f).and_then(|v| v.as_str()))
         } else {
             // 无 schema 配置：检查全局 embed 是否启用
@@ -193,11 +190,15 @@ impl DsqpExecutor {
             if !text.is_empty() {
                 if let Ok(mgr) = super::EMBED_MANAGER.read() {
                     let embedding = mgr.embed(text);
-                    data.insert("$vector".into(), Value::Array(
-                        embedding.into_iter().map(|f| {
-                            serde_json::json!(f)
-                        }).collect()
-                    ));
+                    data.insert(
+                        "$vector".into(),
+                        Value::Array(
+                            embedding
+                                .into_iter()
+                                .map(|f| serde_json::json!(f))
+                                .collect(),
+                        ),
+                    );
                 }
             }
         }

@@ -9,9 +9,36 @@ fn make_entity() -> EntityDef {
     EntityDef {
         table_name: "concurrent_test".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, nullable: false, sensitive: false, default: None, indexed: true, zone_map: false },
-            FieldDef { name: "name".into(), field_type: FieldType::String, primary_key: false, nullable: false, sensitive: false, default: None, indexed: false, zone_map: false },
-            FieldDef { name: "score".into(), field_type: FieldType::F64, primary_key: false, nullable: false, sensitive: false, default: None, indexed: false, zone_map: false },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                sensitive: false,
+                default: None,
+                indexed: true,
+                zone_map: false,
+            },
+            FieldDef {
+                name: "name".into(),
+                field_type: FieldType::String,
+                primary_key: false,
+                nullable: false,
+                sensitive: false,
+                default: None,
+                indexed: false,
+                zone_map: false,
+            },
+            FieldDef {
+                name: "score".into(),
+                field_type: FieldType::F64,
+                primary_key: false,
+                nullable: false,
+                sensitive: false,
+                default: None,
+                indexed: false,
+                zone_map: false,
+            },
         ],
         ..Default::default()
     }
@@ -29,7 +56,7 @@ fn make_values(i: usize) -> Vec<CompactValue> {
 fn test_benchmark_concurrent() {
     let row_count = 10_000;
     let sep = "=".repeat(70);
-    
+
     println!("\n{}", sep);
     println!("       并发与混合负载性能测试 ({} 条)", row_count);
     println!("{}", sep);
@@ -40,7 +67,8 @@ fn test_benchmark_concurrent() {
         let db = Arc::new(BitcaskBackend::open_memory().unwrap());
         db.create_table(&make_entity()).unwrap();
         for i in 0..row_count {
-            db.insert_binary("concurrent_test", i as i64, &make_values(i)).unwrap();
+            db.insert_binary("concurrent_test", i as i64, &make_values(i))
+                .unwrap();
         }
 
         let start = Instant::now();
@@ -55,10 +83,16 @@ fn test_benchmark_concurrent() {
                 }
             }));
         }
-        for h in handles { h.join().unwrap(); }
+        for h in handles {
+            h.join().unwrap();
+        }
         let read_4 = start.elapsed();
         let read_4_rate = row_count as f64 / read_4.as_secs_f64();
-        println!("  4线程读: {:>10}  吞吐: {:>10.0} 条/秒", format!("{:.2?}", read_4), read_4_rate);
+        println!(
+            "  4线程读: {:>10}  吞吐: {:>10.0} 条/秒",
+            format!("{:.2?}", read_4),
+            read_4_rate
+        );
     }
 
     // ========== 2. 并发读 (8线程) ==========
@@ -67,7 +101,8 @@ fn test_benchmark_concurrent() {
         let db = Arc::new(BitcaskBackend::open_memory().unwrap());
         db.create_table(&make_entity()).unwrap();
         for i in 0..row_count {
-            db.insert_binary("concurrent_test", i as i64, &make_values(i)).unwrap();
+            db.insert_binary("concurrent_test", i as i64, &make_values(i))
+                .unwrap();
         }
 
         let start = Instant::now();
@@ -82,10 +117,16 @@ fn test_benchmark_concurrent() {
                 }
             }));
         }
-        for h in handles { h.join().unwrap(); }
+        for h in handles {
+            h.join().unwrap();
+        }
         let read_8 = start.elapsed();
         let read_8_rate = row_count as f64 / read_8.as_secs_f64();
-        println!("  8线程读: {:>10}  吞吐: {:>10.0} 条/秒", format!("{:.2?}", read_8), read_8_rate);
+        println!(
+            "  8线程读: {:>10}  吞吐: {:>10.0} 条/秒",
+            format!("{:.2?}", read_8),
+            read_8_rate
+        );
     }
 
     // ========== 3. 并发写 (4线程) ==========
@@ -102,14 +143,21 @@ fn test_benchmark_concurrent() {
             handles.push(std::thread::spawn(move || {
                 let base = t * chunk;
                 for i in base..base + chunk {
-                    db.insert_binary("concurrent_test", i as i64, &make_values(i)).unwrap();
+                    db.insert_binary("concurrent_test", i as i64, &make_values(i))
+                        .unwrap();
                 }
             }));
         }
-        for h in handles { h.join().unwrap(); }
+        for h in handles {
+            h.join().unwrap();
+        }
         let write_4 = start.elapsed();
         let write_4_rate = row_count as f64 / write_4.as_secs_f64();
-        println!("  4线程写: {:>10}  吞吐: {:>10.0} 条/秒", format!("{:.2?}", write_4), write_4_rate);
+        println!(
+            "  4线程写: {:>10}  吞吐: {:>10.0} 条/秒",
+            format!("{:.2?}", write_4),
+            write_4_rate
+        );
     }
 
     // ========== 4. 并发写 (8线程) ==========
@@ -126,14 +174,21 @@ fn test_benchmark_concurrent() {
             handles.push(std::thread::spawn(move || {
                 let base = t * chunk;
                 for i in base..base + chunk {
-                    db.insert_binary("concurrent_test", i as i64, &make_values(i)).unwrap();
+                    db.insert_binary("concurrent_test", i as i64, &make_values(i))
+                        .unwrap();
                 }
             }));
         }
-        for h in handles { h.join().unwrap(); }
+        for h in handles {
+            h.join().unwrap();
+        }
         let write_8 = start.elapsed();
         let write_8_rate = row_count as f64 / write_8.as_secs_f64();
-        println!("  8线程写: {:>10}  吞吐: {:>10.0} 条/秒", format!("{:.2?}", write_8), write_8_rate);
+        println!(
+            "  8线程写: {:>10}  吞吐: {:>10.0} 条/秒",
+            format!("{:.2?}", write_8),
+            write_8_rate
+        );
     }
 
     // ========== 5. 混合读写 (70%读 + 30%写) ==========
@@ -142,7 +197,8 @@ fn test_benchmark_concurrent() {
         let db = Arc::new(BitcaskBackend::open_memory().unwrap());
         db.create_table(&make_entity()).unwrap();
         for i in 0..5_000 {
-            db.insert_binary("concurrent_test", i as i64, &make_values(i)).unwrap();
+            db.insert_binary("concurrent_test", i as i64, &make_values(i))
+                .unwrap();
         }
 
         let total_ops = 10_000;
@@ -161,7 +217,8 @@ fn test_benchmark_concurrent() {
                         reads += 1;
                     } else {
                         let key = (5_000 + t * ops_per_thread + i) as i64;
-                        let _ = db.insert_binary("concurrent_test", key, &make_values(key as usize));
+                        let _ =
+                            db.insert_binary("concurrent_test", key, &make_values(key as usize));
                         writes += 1;
                     }
                 }
@@ -177,8 +234,13 @@ fn test_benchmark_concurrent() {
         }
         let mixed_time = start.elapsed();
         let mixed_rate = total_ops as f64 / mixed_time.as_secs_f64();
-        println!("  混合读写: {:>10}  吞吐: {:>10.0} ops/s  读:{} 写:{}", 
-            format!("{:.2?}", mixed_time), mixed_rate, total_reads, total_writes);
+        println!(
+            "  混合读写: {:>10}  吞吐: {:>10.0} ops/s  读:{} 写:{}",
+            format!("{:.2?}", mixed_time),
+            mixed_rate,
+            total_reads,
+            total_writes
+        );
     }
 
     println!("\n{}", sep);

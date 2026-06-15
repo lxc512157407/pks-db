@@ -50,7 +50,9 @@ impl Default for HybridSearchOptimizer {
 
 impl HybridSearchOptimizer {
     /// 创建新的优化器
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     /// 根据过滤选择性选择执行策略
     pub fn choose_strategy(
@@ -105,7 +107,9 @@ impl HybridSearchOptimizer {
         total_candidates: usize,
         passed_count: usize,
     ) {
-        if total_candidates == 0 { return; }
+        if total_candidates == 0 {
+            return;
+        }
 
         let selectivity = 1.0 - (passed_count as f32 / total_candidates as f32);
         let new_stats = FilterStats {

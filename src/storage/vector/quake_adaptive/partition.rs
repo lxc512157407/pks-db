@@ -58,23 +58,35 @@ impl Default for QuakePartitionManager {
 
 impl QuakePartitionManager {
     /// 创建新的分区管理器
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     /// 记录分区被查询
     pub fn record_query(&mut self, partition_id: usize, time_tick: u64) {
         self.total_operations += 1;
-        let stat = self.partition_stats
+        let stat = self
+            .partition_stats
             .entry(partition_id)
-            .or_insert(PartitionStat { vector_count: 0, query_count: 0, last_access: 0 });
+            .or_insert(PartitionStat {
+                vector_count: 0,
+                query_count: 0,
+                last_access: 0,
+            });
         stat.query_count += 1;
         stat.last_access = time_tick;
     }
 
     /// 更新分区大小
     pub fn update_size(&mut self, partition_id: usize, size: usize) {
-        let stat = self.partition_stats
+        let stat = self
+            .partition_stats
             .entry(partition_id)
-            .or_insert(PartitionStat { vector_count: 0, query_count: 0, last_access: 0 });
+            .or_insert(PartitionStat {
+                vector_count: 0,
+                query_count: 0,
+                last_access: 0,
+            });
         stat.vector_count = size;
     }
 
@@ -84,7 +96,9 @@ impl QuakePartitionManager {
         for (&id, stat) in &self.partition_stats {
             let action = if stat.vector_count > self.split_size_threshold && stat.query_count > 10 {
                 PartitionAction::Split
-            } else if stat.vector_count < self.merge_size_threshold && stat.query_count < self.cold_query_threshold {
+            } else if stat.vector_count < self.merge_size_threshold
+                && stat.query_count < self.cold_query_threshold
+            {
                 PartitionAction::Merge
             } else {
                 PartitionAction::Keep
@@ -96,14 +110,16 @@ impl QuakePartitionManager {
 
     /// 获取最热的分区（查询最多）
     pub fn hottest_partition(&self) -> Option<usize> {
-        self.partition_stats.iter()
+        self.partition_stats
+            .iter()
             .max_by_key(|(_, s)| s.query_count)
             .map(|(id, _)| *id)
     }
 
     /// 获取最冷的分区（查询最少）
     pub fn coldest_partition(&self) -> Option<usize> {
-        self.partition_stats.iter()
+        self.partition_stats
+            .iter()
             .filter(|(_, s)| s.vector_count < self.merge_size_threshold)
             .min_by_key(|(_, s)| s.query_count)
             .map(|(id, _)| *id)
@@ -113,7 +129,8 @@ impl QuakePartitionManager {
     ///
     /// 将内部 PartitionStat 转换为公开的 PartitionStats。
     pub fn partition_stats(&self) -> Vec<PartitionStats> {
-        self.partition_stats.iter()
+        self.partition_stats
+            .iter()
             .map(|(&id, stat)| PartitionStats {
                 partition_id: id,
                 vector_count: stat.vector_count,

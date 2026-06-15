@@ -29,20 +29,28 @@ impl GpuContext {
         let ds = unsafe { self.device.allocate_descriptor_sets(&ds_alloc) }
             .map_err(|e| format!("Failed to allocate SM3 descriptor sets: {}", e))?;
         let msg_info = vk::DescriptorBufferInfo::default()
-            .buffer(msg_buf).offset(0).range(msg_bytes);
+            .buffer(msg_buf)
+            .offset(0)
+            .range(msg_bytes);
         let hash_info = vk::DescriptorBufferInfo::default()
-            .buffer(hash_buf).offset(0).range(hash_bytes);
+            .buffer(hash_buf)
+            .offset(0)
+            .range(hash_bytes);
         let writes = [
             vk::WriteDescriptorSet::default()
-                .dst_set(ds[0]).dst_binding(0)
+                .dst_set(ds[0])
+                .dst_binding(0)
                 .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
                 .buffer_info(std::slice::from_ref(&msg_info)),
             vk::WriteDescriptorSet::default()
-                .dst_set(ds[0]).dst_binding(1)
+                .dst_set(ds[0])
+                .dst_binding(1)
                 .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
                 .buffer_info(std::slice::from_ref(&hash_info)),
         ];
-        unsafe { self.device.update_descriptor_sets(&writes, &[]); }
+        unsafe {
+            self.device.update_descriptor_sets(&writes, &[]);
+        }
         Ok(ds[0])
     }
 
@@ -64,8 +72,11 @@ impl GpuContext {
         let ds = self.allocate_sm3_descriptors(msg_buf, msg_bytes, hash_buf, hash_bytes)?;
         let wg = (count as u32).div_ceil(256);
         self.record_dispatch(
-            self.sm3_pipeline, self.sm3_pipeline_layout, &[ds],
-            &(count as u32).to_le_bytes(), wg,
+            self.sm3_pipeline,
+            self.sm3_pipeline_layout,
+            &[ds],
+            &(count as u32).to_le_bytes(),
+            wg,
         )?;
         self.submit_and_wait()?;
         let result = self.download_buffer_u32(hash_buf, count * 8)?;

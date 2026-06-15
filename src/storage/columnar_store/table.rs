@@ -7,10 +7,10 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::types::{ColumnType, ColumnValue, Aggregation, compare_values};
 use super::block::{ColumnBlock, BLOCK_SIZE};
-use super::zone_map::ZoneMap;
 use super::types::Encoding;
+use super::types::{compare_values, Aggregation, ColumnType, ColumnValue};
+use super::zone_map::ZoneMap;
 
 /// 列过滤谓词：(列名, 谓词函数)
 pub type ColumnFilter<'a> = (String, Box<dyn Fn(&ColumnValue) -> bool + 'a>);
@@ -58,7 +58,9 @@ impl ColumnarTable {
     pub fn new(schema: ColumnarSchema) -> Self {
         let mut columns = HashMap::new();
         for col in &schema.columns {
-            columns.entry(col.name.clone()).or_insert_with(|| vec![ColumnBlock::new()]);
+            columns
+                .entry(col.name.clone())
+                .or_insert_with(|| vec![ColumnBlock::new()]);
         }
         ColumnarTable {
             schema,
@@ -151,10 +153,7 @@ impl ColumnarTable {
     }
 
     /// 多列联合过滤
-    pub fn multi_column_filter(
-        &self,
-        filters: &[ColumnFilter<'_>],
-    ) -> Vec<usize> {
+    pub fn multi_column_filter(&self, filters: &[ColumnFilter<'_>]) -> Vec<usize> {
         if filters.is_empty() {
             return (0..self.row_count).collect();
         }
@@ -192,15 +191,21 @@ impl ColumnarTable {
                 if nums.is_empty() {
                     None
                 } else {
-                    Some(ColumnValue::Float64(nums.iter().sum::<f64>() / nums.len() as f64))
+                    Some(ColumnValue::Float64(
+                        nums.iter().sum::<f64>() / nums.len() as f64,
+                    ))
                 }
             }
-            Aggregation::Min => {
-                values.iter().filter(|v| !v.is_null()).min_by(|a, b| compare_values(a, b)).cloned()
-            }
-            Aggregation::Max => {
-                values.iter().filter(|v| !v.is_null()).max_by(|a, b| compare_values(a, b)).cloned()
-            }
+            Aggregation::Min => values
+                .iter()
+                .filter(|v| !v.is_null())
+                .min_by(|a, b| compare_values(a, b))
+                .cloned(),
+            Aggregation::Max => values
+                .iter()
+                .filter(|v| !v.is_null())
+                .max_by(|a, b| compare_values(a, b))
+                .cloned(),
             Aggregation::CountDistinct => {
                 let distinct: HashSet<String> = values
                     .iter()
@@ -230,11 +235,14 @@ impl ColumnarTable {
     /// 列统计
     pub fn column_stats(&self, col_name: &str) -> Vec<BlockStats> {
         if let Some(blocks) = self.columns.get(col_name) {
-            blocks.iter().map(|b| BlockStats {
-                row_count: b.row_count,
-                encoding: b.encoding.clone(),
-                zone_map: b.zone_map.clone(),
-            }).collect()
+            blocks
+                .iter()
+                .map(|b| BlockStats {
+                    row_count: b.row_count,
+                    encoding: b.encoding.clone(),
+                    zone_map: b.zone_map.clone(),
+                })
+                .collect()
         } else {
             vec![]
         }

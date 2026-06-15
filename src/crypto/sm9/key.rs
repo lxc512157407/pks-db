@@ -1,4 +1,4 @@
-﻿//! SM9 密钥生成模块
+//! SM9 密钥生成模块
 //!
 //! 包含主密钥（KGC）生成和用户私钥生成。
 //! SM9 是基于标识的密码算法，无需数字证书。
@@ -56,7 +56,7 @@ impl Sm9MasterKey {
         let t1 = self.master_private.add_mod(&h1, &curve.n);
         if t1.is_zero() {
             return Err(PksError::InvalidOperation(
-                "SM9: ks + h1 == 0, choose different ID".to_string()
+                "SM9: ks + h1 == 0, choose different ID".to_string(),
             ));
         }
 

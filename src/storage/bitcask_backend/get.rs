@@ -16,11 +16,16 @@ impl BitcaskBackend {
             }
         }
 
-        let bytes = match self.engine.get(table, &key_bytes).map_err(|e| PksError::StorageError(e.to_string()))? {
+        let bytes = match self
+            .engine
+            .get(table, &key_bytes)
+            .map_err(|e| PksError::StorageError(e.to_string()))?
+        {
             Some(b) => b,
             None => return Ok(None),
         };
 
+        let bytes = self.open_value_bytes(&bytes)?;
         let row = deserialize_row(&bytes, table);
         if let Some(row) = row {
             self.record_cache
@@ -37,8 +42,12 @@ impl BitcaskBackend {
     /// 获取原始二进制数据实现
     pub(crate) fn get_raw_impl(&self, table: &str, key: i64) -> PksResult<Option<Arc<Vec<u8>>>> {
         let key_bytes = key.to_le_bytes();
-        match self.engine.get(table, &key_bytes).map_err(|e| PksError::StorageError(e.to_string()))? {
-            Some(b) => Ok(Some(Arc::new(b))),
+        match self
+            .engine
+            .get(table, &key_bytes)
+            .map_err(|e| PksError::StorageError(e.to_string()))?
+        {
+            Some(b) => Ok(Some(Arc::new(self.open_value_bytes(&b)?))),
             None => Ok(None),
         }
     }

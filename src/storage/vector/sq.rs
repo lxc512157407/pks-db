@@ -89,8 +89,12 @@ impl SqCodec {
 
         for vec in vectors {
             for (i, &val) in vec.iter().enumerate().take(dim) {
-                if val < self.mins[i] { self.mins[i] = val; }
-                if val > self.maxs[i] { self.maxs[i] = val; }
+                if val < self.mins[i] {
+                    self.mins[i] = val;
+                }
+                if val > self.maxs[i] {
+                    self.maxs[i] = val;
+                }
             }
         }
 
@@ -98,7 +102,11 @@ impl SqCodec {
         self.scales = (0..dim)
             .map(|i| {
                 let range = self.maxs[i] - self.mins[i];
-                if range > 0.0 { 255.0 / range } else { 0.0 }
+                if range > 0.0 {
+                    255.0 / range
+                } else {
+                    0.0
+                }
             })
             .collect();
 
@@ -174,10 +182,7 @@ impl SqCodec {
     pub fn max_error(&self) -> Vec<f32> {
         self.scales
             .iter()
-            
-            .map(|&s| {
-                if s > 0.0 { 0.5 / s } else { 0.0 }
-            })
+            .map(|&s| if s > 0.0 { 0.5 / s } else { 0.0 })
             .collect()
     }
 }
@@ -220,10 +225,7 @@ mod tests {
     fn test_sq_batch_encode() {
         let config = SqConfig::new(4, DistanceMetric::L2);
         let mut codec = SqCodec::new(config);
-        let vectors: Vec<Vec<f32>> = vec![
-            vec![0.0, 1.0, 2.0, 3.0],
-            vec![1.0, 2.0, 3.0, 4.0],
-        ];
+        let vectors: Vec<Vec<f32>> = vec![vec![0.0, 1.0, 2.0, 3.0], vec![1.0, 2.0, 3.0, 4.0]];
         codec.train(&vectors);
 
         let codes = codec.encode_batch(&vectors);

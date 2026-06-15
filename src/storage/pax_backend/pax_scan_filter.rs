@@ -1,4 +1,4 @@
-﻿//! scan_filtered 子函数拆分模块
+//! scan_filtered 子函数拆分模块
 //!
 //! 将 PaxTable::scan_filtered 中的各逻辑块提取为独立方法，
 //! 每个子函数不超过 30 行，保持原有业务逻辑不变。
@@ -13,10 +13,7 @@ impl super::PaxTable {
     // ---- Aeris Filter 候选块筛选 ----
 
     /// 从过滤条件中提取 key 范围，查询 Aeris Filter 获取候选块索引列表
-    pub(super) fn aeris_candidate_blocks(
-        &self,
-        filters: &HashMap<String, Value>,
-    ) -> Vec<usize> {
+    pub(super) fn aeris_candidate_blocks(&self, filters: &HashMap<String, Value>) -> Vec<usize> {
         let (key_low, key_high) = super::utils::extract_key_range(filters);
         if let (Some(low), Some(high)) = (key_low, key_high) {
             self.aeris.query_range(low, high)
@@ -169,9 +166,9 @@ impl super::PaxTable {
         if filter_cols.len() == 1 {
             let (col_idx, ref filter_cv) = filter_cols[0];
             if let ColumnValue::Int64(target) = filter_cv {
-                if let Some(rows) = Self::simd_scan_block(
-                    block, col_idx, *target, field_names_arc, num_fields,
-                ) {
+                if let Some(rows) =
+                    Self::simd_scan_block(block, col_idx, *target, field_names_arc, num_fields)
+                {
                     return rows;
                 }
             }
@@ -182,10 +179,7 @@ impl super::PaxTable {
     // ---- 缓冲区过滤扫描 ----
 
     /// 扫描写缓冲区（未旋转的行），返回满足过滤条件的行
-    pub(super) fn scan_buffer_filtered(
-        &self,
-        filters: &HashMap<String, Value>,
-    ) -> Vec<Row> {
+    pub(super) fn scan_buffer_filtered(&self, filters: &HashMap<String, Value>) -> Vec<Row> {
         let mut rows = Vec::new();
         for (key, vals) in &self.buffer {
             let row = super::utils::values_to_row(*key, vals, &self.field_names);

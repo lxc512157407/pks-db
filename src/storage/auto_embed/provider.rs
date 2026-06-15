@@ -1,4 +1,4 @@
-﻿//! 嵌入模型提供者定义
+//! 嵌入模型提供者定义
 //!
 //! 包含 EmbeddingProvider trait、PassthroughProvider（默认透传）
 //! 和 DummyProvider（简单哈希嵌入，纯 Rust 实现）。
@@ -98,10 +98,7 @@ impl DummyProvider {
         let mut vec = Vec::with_capacity(self.dim);
         for i in 0..self.dim {
             // 每个维度用不同的 seed
-            let seed = Self::fnv1a_hash(&[
-                (i as u64).to_le_bytes().as_slice(),
-                bytes,
-            ].concat());
+            let seed = Self::fnv1a_hash(&[(i as u64).to_le_bytes().as_slice(), bytes].concat());
             // 映射到 [-1, 1] 然后乘以权重
             let val = ((seed as f64) / (u64::MAX as f64) * 2.0 - 1.0) as f32;
             vec.push(val);
@@ -194,7 +191,8 @@ impl RemoteProvider {
             "encoding_format": "float"
         });
 
-        let resp = self.client
+        let resp = self
+            .client
             .post(&self.config.endpoint)
             .header("Authorization", format!("Bearer {}", self.config.api_key))
             .header("Content-Type", "application/json")
@@ -206,7 +204,8 @@ impl RemoteProvider {
             return Err(format!("API returned status: {}", resp.status()));
         }
 
-        let resp_json: serde_json::Value = resp.json()
+        let resp_json: serde_json::Value = resp
+            .json()
             .map_err(|e| format!("Failed to parse response: {}", e))?;
 
         // 解析 OpenAI 兼容格式: {"data": [{"embedding": [...]}]}
@@ -273,8 +272,12 @@ impl EmbeddingProvider for RemoteProvider {
 
     fn name(&self) -> &str {
         #[cfg(feature = "remote-embed")]
-        { "remote-api" }
+        {
+            "remote-api"
+        }
         #[cfg(not(feature = "remote-embed"))]
-        { "remote-api-fallback" }
+        {
+            "remote-api-fallback"
+        }
     }
 }

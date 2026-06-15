@@ -7,6 +7,7 @@ mod get;
 mod insert;
 mod open;
 mod scan;
+mod secure;
 pub(crate) mod serialize;
 mod update;
 mod utils;

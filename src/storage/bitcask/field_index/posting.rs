@@ -33,10 +33,7 @@ impl FieldPostingIndex {
 
     /// 等值查询：返回匹配指定字段值的所有 record_ptr
     pub fn query_eq(&self, field_value: &str) -> HashSet<u64> {
-        self.postings
-            .get(field_value)
-            .cloned()
-            .unwrap_or_default()
+        self.postings.get(field_value).cloned().unwrap_or_default()
     }
 
     /// 返回该字段所有可能的值

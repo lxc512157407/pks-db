@@ -14,7 +14,9 @@ impl HnswIndex {
     /// 然后从 min(level, max_level) 到第 0 层逐层建立邻居连接。
     /// 使用 Heuristic neighbor selection 提升邻居多样性。
     pub fn insert(&mut self, id: VectorId, vector: Vec<f32>) {
-        if vector.len() != self.config.dim { return; }
+        if vector.len() != self.config.dim {
+            return;
+        }
 
         let level = self.random_level();
         let nid = self.alloc_node_id();
@@ -56,7 +58,11 @@ impl HnswIndex {
         // 从 min(level, max_level) 到 0 层插入连接
         for l in (0..=level.min(self.max_level)).rev() {
             let candidates = self.search_layer(&vector, curr_ep, self.config.ef_construction, l);
-            let max_conn = if l == 0 { self.config.m0 } else { self.config.m };
+            let max_conn = if l == 0 {
+                self.config.m0
+            } else {
+                self.config.m
+            };
             let cand_vec: Vec<_> = candidates.iter().copied().collect();
             let neighbors = self.select_neighbors_heuristic(&cand_vec, max_conn);
 
@@ -146,7 +152,8 @@ impl HnswIndex {
 
     /// 返回所有有效节点的 (VectorId, vector) 快照，用于持久化
     pub fn snapshot(&self) -> Vec<(VectorId, Vec<f32>)> {
-        self.nodes.iter()
+        self.nodes
+            .iter()
             .filter_map(|opt| opt.as_ref())
             .map(|n| (n.id, n.vector.clone()))
             .collect()
@@ -158,8 +165,10 @@ impl HnswIndex {
     /// 典型压缩比 5-7x（邻居 ID u32 → 平均 4-5 位）。
     /// 压缩完成后清空原始 neighbors 以释放内存，搜索路径从缓存解压。
     pub fn compress_all_neighbors(&mut self) -> usize {
-        let mut cache: HashMap<super::types::NodeId, super::super::id_compression::CompressedNeighborList> =
-            HashMap::new();
+        let mut cache: HashMap<
+            super::types::NodeId,
+            super::super::id_compression::CompressedNeighborList,
+        > = HashMap::new();
         let mut total_saved = 0usize;
 
         for (nid, node_opt) in self.nodes.iter_mut().enumerate() {
@@ -170,11 +179,8 @@ impl HnswIndex {
             if node.neighbors.is_empty() {
                 continue;
             }
-            let neighbor_refs: Vec<Vec<u32>> = node
-                .neighbors
-                .iter()
-                .map(|layer| layer.to_vec())
-                .collect();
+            let neighbor_refs: Vec<Vec<u32>> =
+                node.neighbors.iter().map(|layer| layer.to_vec()).collect();
             let compressed =
                 super::super::id_compression::CompressedNeighborList::compress_neighbors(
                     &neighbor_refs,
@@ -239,9 +245,7 @@ impl HnswIndex {
         if entries.is_empty() {
             return None;
         }
-        Some(super::super::id_compression::CompressedInvertedList::compress(
-            &entries,
-        ))
+        Some(super::super::id_compression::CompressedInvertedList::compress(&entries))
     }
 
     /// 构建压缩 ID 索引和前缀和（用于快速随机访问邻居 ID）
@@ -265,6 +269,8 @@ impl HnswIndex {
         let compressed = super::super::id_compression::CompressedIdList::compress(&ids);
         // 验证压缩完整性（遍历迭代器）
         let _verify_count = compressed.iter().count();
-        compressed.build_prefix_sum().map(|prefix| (compressed, prefix))
+        compressed
+            .build_prefix_sum()
+            .map(|prefix| (compressed, prefix))
     }
 }

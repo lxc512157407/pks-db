@@ -8,10 +8,10 @@
 //! - 多引擎自动路由（HNSW ↔ IVF-PQ ↔ GPU）
 
 mod core;
-mod search;
-mod search_alt;
 mod features;
 mod meta;
+mod search;
+mod search_alt;
 
 pub use core::{SearchResult, VectorStore};
 pub use meta::meta_lookup;

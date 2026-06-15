@@ -35,14 +35,21 @@ impl GroupCommitWal {
             // 关闭前：排空通道中剩余请求
             if shutdown.load(Ordering::Relaxed) {
                 Self::drain_remaining(
-                    &mut writer, &rx, &mut batch,
-                    &mut done_senders, &mut file_size, max_size, wal_path,
+                    &mut writer,
+                    &rx,
+                    &mut batch,
+                    &mut done_senders,
+                    &mut file_size,
+                    max_size,
+                    wal_path,
                 );
                 break;
             }
             // 阻塞等第一个请求
             match rx.recv_timeout(max_wait) {
-                Ok(req) => { batch.push(req); }
+                Ok(req) => {
+                    batch.push(req);
+                }
                 Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
                 Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
             }
@@ -50,8 +57,12 @@ impl GroupCommitWal {
             Self::collect_batch(&rx, &mut batch, max_batch, max_wait);
             // 批量写入 + 单次 fsync
             Self::flush_batch(
-                &mut writer, &mut batch,
-                &mut done_senders, &mut file_size, max_size, wal_path,
+                &mut writer,
+                &mut batch,
+                &mut done_senders,
+                &mut file_size,
+                max_size,
+                wal_path,
             );
         }
         let _ = writer.flush();
@@ -96,7 +107,9 @@ impl GroupCommitWal {
         let deadline = Instant::now() + max_wait;
         while batch.len() < max_batch {
             let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() { break; }
+            if remaining.is_zero() {
+                break;
+            }
             match rx.recv_timeout(remaining) {
                 Ok(req) => batch.push(req),
                 Err(crossbeam_channel::RecvTimeoutError::Timeout) => break,
@@ -121,7 +134,8 @@ impl GroupCommitWal {
 
             // 跳过空 checkpoint（Drop 唤醒信号）
             if entry.op_type == WalOpType::Checkpoint
-                && entry.data.is_empty() && entry.table.is_empty()
+                && entry.data.is_empty()
+                && entry.table.is_empty()
             {
                 if let Some(ref tx) = req.done_tx {
                     let _ = tx.send(Ok(entry.lsn));
@@ -180,16 +194,19 @@ impl GroupCommitWal {
     fn write_record(writer: &mut BufWriter<File>, entry: &super::types::WalEntry) -> bool {
         // [len:4][lsn:8][op:1][table_len:2][table][key:8][data_len:4][data][checksum:4]
         let table_bytes = entry.table.as_bytes();
-        let record_len: u32 =
-            (8 + 1 + 2 + table_bytes.len() + 8 + 4 + entry.data.len() + 4) as u32;
+        let record_len: u32 = (8 + 1 + 2 + table_bytes.len() + 8 + 4 + entry.data.len() + 4) as u32;
 
         !(writer.write_all(&record_len.to_le_bytes()).is_err()
             || writer.write_all(&entry.lsn.to_le_bytes()).is_err()
             || writer.write_all(&[entry.op_type as u8]).is_err()
-            || writer.write_all(&(table_bytes.len() as u16).to_le_bytes()).is_err()
+            || writer
+                .write_all(&(table_bytes.len() as u16).to_le_bytes())
+                .is_err()
             || writer.write_all(table_bytes).is_err()
             || writer.write_all(&entry.key.to_le_bytes()).is_err()
-            || writer.write_all(&(entry.data.len() as u32).to_le_bytes()).is_err()
+            || writer
+                .write_all(&(entry.data.len() as u32).to_le_bytes())
+                .is_err()
             || writer.write_all(&entry.data).is_err()
             || writer.write_all(&entry.checksum.to_le_bytes()).is_err())
     }

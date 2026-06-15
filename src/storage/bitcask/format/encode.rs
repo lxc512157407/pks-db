@@ -1,4 +1,4 @@
-﻿//! 帧与 payload 编码函数
+//! 帧与 payload 编码函数
 //!
 //! 改进自 emdb format.rs：
 //! - ns_id 从 u32 缩减到 u16（65535 命名空间足够）
@@ -34,10 +34,18 @@ pub fn encode_insert_payload(
     let mut buf = Vec::with_capacity(1 + 2 + 2 + key.len() + 4 + value.len() + 8);
     buf.push(tag);
     buf.extend_from_slice(&ns_id.to_le_bytes());
-    debug_assert!(key.len() <= u16::MAX as usize, "key too long: {} bytes", key.len());
+    debug_assert!(
+        key.len() <= u16::MAX as usize,
+        "key too long: {} bytes",
+        key.len()
+    );
     buf.extend_from_slice(&(key.len() as u16).to_le_bytes());
     buf.extend_from_slice(key);
-    debug_assert!(value.len() <= u32::MAX as usize, "value too long: {} bytes", value.len());
+    debug_assert!(
+        value.len() <= u32::MAX as usize,
+        "value too long: {} bytes",
+        value.len()
+    );
     buf.extend_from_slice(&(value.len() as u32).to_le_bytes());
     buf.extend_from_slice(value);
     buf.extend_from_slice(&expires_at.to_le_bytes());
@@ -49,7 +57,11 @@ pub fn encode_remove_payload(ns_id: u16, key: &[u8]) -> Vec<u8> {
     let mut buf = Vec::with_capacity(1 + 2 + 2 + key.len());
     buf.push(TAG_REMOVE);
     buf.extend_from_slice(&ns_id.to_le_bytes());
-    debug_assert!(key.len() <= u16::MAX as usize, "key too long: {} bytes", key.len());
+    debug_assert!(
+        key.len() <= u16::MAX as usize,
+        "key too long: {} bytes",
+        key.len()
+    );
     buf.extend_from_slice(&(key.len() as u16).to_le_bytes());
     buf.extend_from_slice(key);
     buf
@@ -69,7 +81,11 @@ pub fn encode_vlog_insert_payload(
     let mut buf = Vec::with_capacity(1 + 2 + 2 + key.len() + 2 + 4 + 4 + 8);
     buf.push(TAG_VLOG_INSERT);
     buf.extend_from_slice(&ns_id.to_le_bytes());
-    debug_assert!(key.len() <= u16::MAX as usize, "key too long: {} bytes", key.len());
+    debug_assert!(
+        key.len() <= u16::MAX as usize,
+        "key too long: {} bytes",
+        key.len()
+    );
     buf.extend_from_slice(&(key.len() as u16).to_le_bytes());
     buf.extend_from_slice(key);
     buf.extend_from_slice(&vlog_segment.to_le_bytes());
@@ -96,10 +112,18 @@ pub fn encode_namespace_payload(ns_id: u16, name: &[u8], indexed_fields: &[Strin
     let mut buf = Vec::with_capacity(1 + 2 + 2 + name.len() + 2 + index_meta.len());
     buf.push(TAG_NAMESPACE);
     buf.extend_from_slice(&ns_id.to_le_bytes());
-    debug_assert!(name.len() <= u16::MAX as usize, "namespace name too long: {} bytes", name.len());
+    debug_assert!(
+        name.len() <= u16::MAX as usize,
+        "namespace name too long: {} bytes",
+        name.len()
+    );
     buf.extend_from_slice(&(name.len() as u16).to_le_bytes());
     buf.extend_from_slice(name);
-    debug_assert!(index_meta.len() <= u16::MAX as usize, "index_meta too long: {} bytes", index_meta.len());
+    debug_assert!(
+        index_meta.len() <= u16::MAX as usize,
+        "index_meta too long: {} bytes",
+        index_meta.len()
+    );
     buf.extend_from_slice(&(index_meta.len() as u16).to_le_bytes());
     buf.extend_from_slice(&index_meta);
     buf

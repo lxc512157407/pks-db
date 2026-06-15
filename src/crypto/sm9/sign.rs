@@ -101,10 +101,7 @@ impl Sm9Signature {
 
         // 7. 验证 h == H2(ID || M || w')
         let w_bytes = fp12_to_bytes(&w_prime);
-        let h_check = hash_to_scalar(
-            &[id, message, w_bytes.as_slice()].concat(),
-            &curve.n,
-        );
+        let h_check = hash_to_scalar(&[id, message, w_bytes.as_slice()].concat(), &curve.n);
 
         sig.h == h_check
     }

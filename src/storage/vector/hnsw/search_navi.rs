@@ -15,17 +15,14 @@ impl HnswIndex {
     /// 1. 极低选择率（<0.1%）：暴力搜索
     /// 2. 低选择率（0.1%-5%）：过滤优先搜索
     /// 3. 高选择率（>5%）：标准 FAVOR over-fetch
-    pub fn search_navi_x<F>(
-        &self,
-        query: &[f32],
-        k: usize,
-        filter: F,
-    ) -> Vec<(VectorId, f32)>
+    pub fn search_navi_x<F>(&self, query: &[f32], k: usize, filter: F) -> Vec<(VectorId, f32)>
     where
         F: Fn(VectorId) -> bool,
     {
         let total = self.id_map.len();
-        if total == 0 { return vec![]; }
+        if total == 0 {
+            return vec![];
+        }
 
         // 阶段 1：快速估算选择率（采样前 256 个节点）
         let sample_size = total.min(256);
@@ -51,20 +48,20 @@ impl HnswIndex {
     /// 暴力过滤搜索（NaviX 极低选择率策略）
     ///
     /// 遍历所有向量，只返回满足过滤条件的 top-K。
-    fn brute_force_filtered<F>(
-        &self,
-        query: &[f32],
-        k: usize,
-        filter: &F,
-    ) -> Vec<(VectorId, f32)>
+    fn brute_force_filtered<F>(&self, query: &[f32], k: usize, filter: &F) -> Vec<(VectorId, f32)>
     where
         F: Fn(VectorId) -> bool,
     {
-        let mut results: Vec<(VectorId, f32)> = self.nodes.iter()
+        let mut results: Vec<(VectorId, f32)> = self
+            .nodes
+            .iter()
             .filter_map(|opt_node| {
                 let node = opt_node.as_ref()?;
-                if !filter(node.id) { return None; }
-                let dist = super::super::distance::distance(query, &node.vector, self.config.metric);
+                if !filter(node.id) {
+                    return None;
+                }
+                let dist =
+                    super::super::distance::distance(query, &node.vector, self.config.metric);
                 Some((node.id, dist))
             })
             .collect();
@@ -86,12 +83,15 @@ impl HnswIndex {
     where
         F: Fn(VectorId) -> bool,
     {
+        use super::super::distance::{DistNode, DistNodeMin};
         use crate::storage::vector::hnsw_ops::BitSet;
         use std::collections::BinaryHeap;
-        use super::super::distance::{DistNode, DistNodeMin};
 
         // 找到一个满足过滤的起始节点
-        let start_node = match self.nodes.iter().enumerate()
+        let start_node = match self
+            .nodes
+            .iter()
+            .enumerate()
             .find(|(_, opt)| opt.as_ref().is_some_and(|n| filter(n.id)))
         {
             Some((idx, _)) => idx as NodeId,
@@ -108,10 +108,16 @@ impl HnswIndex {
         let mut result = BinaryHeap::<DistNode>::new();
 
         visited.set(start_node);
-        candidates.push(DistNodeMin { dist: start_dist, node_id: start_node });
+        candidates.push(DistNodeMin {
+            dist: start_dist,
+            node_id: start_node,
+        });
         if let Some(Some(node)) = self.nodes.get(start_node as usize) {
             if filter(node.id) {
-                result.push(DistNode { dist: start_dist, node_id: start_node });
+                result.push(DistNode {
+                    dist: start_dist,
+                    node_id: start_node,
+                });
             }
         }
 
@@ -120,7 +126,9 @@ impl HnswIndex {
         while let Some(cand) = candidates.pop() {
             if result.len() >= ef {
                 let furthest = result.peek().map_or(f32::MAX, |dn| dn.dist);
-                if cand.dist > furthest * 1.5 { break; }
+                if cand.dist > furthest * 1.5 {
+                    break;
+                }
             }
 
             let neighbors = match self.nodes.get(cand.node_id as usize) {
@@ -129,8 +137,13 @@ impl HnswIndex {
             };
 
             for &nb in neighbors {
-                if visited.set(nb) { continue; }
-                let v = match self.get_vector(nb) { Some(v) => v, None => continue };
+                if visited.set(nb) {
+                    continue;
+                }
+                let v = match self.get_vector(nb) {
+                    Some(v) => v,
+                    None => continue,
+                };
                 let dist = super::super::distance::distance(query, v, self.config.metric);
 
                 candidates.push(DistNodeMin { dist, node_id: nb });
@@ -140,14 +153,17 @@ impl HnswIndex {
                         let furthest = result.peek().map_or(f32::MAX, |dn| dn.dist);
                         if result.len() < k * 3 || dist < furthest {
                             result.push(DistNode { dist, node_id: nb });
-                            if result.len() > k * 3 { result.pop(); }
+                            if result.len() > k * 3 {
+                                result.pop();
+                            }
                         }
                     }
                 }
             }
         }
 
-        let mut result_vec: Vec<(VectorId, f32)> = result.iter()
+        let mut result_vec: Vec<(VectorId, f32)> = result
+            .iter()
             .filter_map(|dn| {
                 let node = self.nodes.get(dn.node_id as usize)?.as_ref()?;
                 Some((node.id, dn.dist))

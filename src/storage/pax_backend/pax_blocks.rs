@@ -40,7 +40,10 @@ impl PaxBlock {
     }
 
     /// 从行缓冲区旋转生成 PaxBlock
-    pub fn rotate_from_rows(rows: &[(i64, HashMap<String, Value>)], field_names: &[String]) -> Self {
+    pub fn rotate_from_rows(
+        rows: &[(i64, HashMap<String, Value>)],
+        field_names: &[String],
+    ) -> Self {
         let num_rows = rows.len();
         let num_cols = field_names.len();
         let mut block = PaxBlock::new(num_cols);

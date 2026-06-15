@@ -42,7 +42,9 @@ impl GpuContext {
                     .buffer_info(std::slice::from_ref(&infos[i]))
             })
             .collect();
-        unsafe { self.device.update_descriptor_sets(&writes, &[]); }
+        unsafe {
+            self.device.update_descriptor_sets(&writes, &[]);
+        }
         Ok(ds[0])
     }
 
@@ -93,7 +95,13 @@ impl GpuContext {
         let ds = self.allocate_topk_descriptors([v_buf, i_buf, ti_buf, tv_buf], ranges)?;
         let push = [(n as u32).to_le_bytes(), (k_clamped as u32).to_le_bytes()].concat();
         let wg = (n as u32).div_ceil(256);
-        self.record_dispatch(self.topk_pipeline, self.topk_pipeline_layout, &[ds], &push, wg)?;
+        self.record_dispatch(
+            self.topk_pipeline,
+            self.topk_pipeline_layout,
+            &[ds],
+            &push,
+            wg,
+        )?;
         self.submit_and_wait()?;
         let topk_count = (n / 256 + 1) * k_clamped;
         let topk_indices = self.download_buffer_u32(ti_buf, topk_count)?;

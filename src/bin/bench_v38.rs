@@ -1,4 +1,4 @@
-﻿//! PKS-DB v3.8 论文优化性能基准测试
+//! PKS-DB v3.8 论文优化性能基准测试
 //!
 //! 测试项：
 //! 1. HNSW PQ 压缩（Flash SIGMOD 2025）— 内存节省 + 搜索速度
@@ -14,8 +14,8 @@ use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::time::Instant;
 
-use pks_db::storage::vector::{HnswConfig, HnswIndex};
 use pks_db::storage::approx_query_cache;
+use pks_db::storage::vector::{HnswConfig, HnswIndex};
 use serde_json::{json, Value};
 
 // ─────────────────────── 工具函数 ───────────────────────
@@ -26,11 +26,18 @@ struct BenchResult {
 }
 
 fn run_bench<F: FnMut()>(name: &str, iters: usize, warmup: usize, mut f: F) -> BenchResult {
-    for _ in 0..warmup { f(); }
+    for _ in 0..warmup {
+        f();
+    }
     let start = Instant::now();
-    for _ in 0..iters { f(); }
+    for _ in 0..iters {
+        f();
+    }
     let us = start.elapsed().as_micros() as f64 / iters as f64;
-    BenchResult { name: name.to_string(), us_per_op: us }
+    BenchResult {
+        name: name.to_string(),
+        us_per_op: us,
+    }
 }
 
 fn print_section(f: &mut std::fs::File, title: &str) {
@@ -40,8 +47,17 @@ fn print_section(f: &mut std::fs::File, title: &str) {
 }
 
 fn print_result(f: &mut std::fs::File, r: &BenchResult) {
-    let ops = if r.us_per_op > 0.0 { 1_000_000.0 / r.us_per_op } else { f64::INFINITY };
-    writeln!(f, "  {:<50} {:>8.1} us/op  {:>10.0} ops/s", r.name, r.us_per_op, ops).unwrap();
+    let ops = if r.us_per_op > 0.0 {
+        1_000_000.0 / r.us_per_op
+    } else {
+        f64::INFINITY
+    };
+    writeln!(
+        f,
+        "  {:<50} {:>8.1} us/op  {:>10.0} ops/s",
+        r.name, r.us_per_op, ops
+    )
+    .unwrap();
 }
 
 fn print_speedup(f: &mut std::fs::File, baseline: &BenchResult, optimized: &BenchResult) {
@@ -50,16 +66,23 @@ fn print_speedup(f: &mut std::fs::File, baseline: &BenchResult, optimized: &Benc
         if speedup >= 1.0 {
             writeln!(f, "  >>> SPEEDUP: {:.2}x faster", speedup).unwrap();
         } else {
-            writeln!(f, "  >>> BASELINE FASTER by {:.2}x (expected for small data)", 1.0 / speedup).unwrap();
+            writeln!(
+                f,
+                "  >>> BASELINE FASTER by {:.2}x (expected for small data)",
+                1.0 / speedup
+            )
+            .unwrap();
         }
     }
 }
 
 fn random_vector(dim: usize, seed: usize) -> Vec<f32> {
-    (0..dim).map(|i| {
-        let x = ((seed * 1337 + i * 7919) as f64).sin() as f32;
-        x * 0.5
-    }).collect()
+    (0..dim)
+        .map(|i| {
+            let x = ((seed * 1337 + i * 7919) as f64).sin() as f32;
+            x * 0.5
+        })
+        .collect()
 }
 
 fn main() {
@@ -101,10 +124,23 @@ fn main() {
     let r_pq = run_bench("HNSW PQ search (coarse + rerank)", 100, 5, || {
         let _ = index.search_with_rerank(&query, k);
     });
-    writeln!(f, "  Memory with PQ: {} KB (saved {}%)", compressed_mem / 1024, savings * 100 / (baseline_mem + 1)).unwrap();
+    writeln!(
+        f,
+        "  Memory with PQ: {} KB (saved {}%)",
+        compressed_mem / 1024,
+        savings * 100 / (baseline_mem + 1)
+    )
+    .unwrap();
     print_result(&mut f, &r_pq);
     print_speedup(&mut f, &r_no_pq, &r_pq);
-    writeln!(f, "  PQ compression: {} bytes -> {} bytes ({}x)", baseline_mem, compressed_mem, baseline_mem / (compressed_mem + 1)).unwrap();
+    writeln!(
+        f,
+        "  PQ compression: {} bytes -> {} bytes ({}x)",
+        baseline_mem,
+        compressed_mem,
+        baseline_mem / (compressed_mem + 1)
+    )
+    .unwrap();
 
     // ════════════════════════════════════════════════════
     //  2. HNSW 索引合并（HNSW-Merger SIGMOD 2026）
@@ -115,10 +151,14 @@ fn main() {
     // 预先构建两个 500K 索引
     println!("  构建索引 A (500K)...");
     let mut idx_a = HnswIndex::new(config.clone());
-    for i in 0..500_000 { idx_a.insert(i as u64, random_vector(dim, i + 30000)); }
+    for i in 0..500_000 {
+        idx_a.insert(i as u64, random_vector(dim, i + 30000));
+    }
     println!("  构建索引 B (500K)...");
     let mut idx_b = HnswIndex::new(config.clone());
-    for i in 0..500_000 { idx_b.insert((i + 500_000) as u64, random_vector(dim, i + 35000)); }
+    for i in 0..500_000 {
+        idx_b.insert((i + 500_000) as u64, random_vector(dim, i + 35000));
+    }
 
     // 只测 merge 操作本身
     let t_merge_start = Instant::now();
@@ -131,15 +171,27 @@ fn main() {
     let t_rebuild_start = Instant::now();
     {
         let mut rebuilt = HnswIndex::new(config.clone());
-        for i in 0..100_000 { rebuilt.insert(i as u64, random_vector(dim, i + 40000)); }
+        for i in 0..100_000 {
+            rebuilt.insert(i as u64, random_vector(dim, i + 40000));
+        }
     }
     let t_rebuild_100k = t_rebuild_start.elapsed().as_micros() as f64;
     writeln!(f, "  rebuild 100K: {:.1} ms", t_rebuild_100k / 1000.0).unwrap();
 
     // 推算：重建 500K ≈ rebuild_100k × 5
     let t_rebuild_500k_est = t_rebuild_100k * 5.0;
-    writeln!(f, "  estimated rebuild 500K: {:.1} ms", t_rebuild_500k_est / 1000.0).unwrap();
-    writeln!(f, "  >>> merge 500K vs rebuild 500K est: {:.2}x", t_rebuild_500k_est / t_merge).unwrap();
+    writeln!(
+        f,
+        "  estimated rebuild 500K: {:.1} ms",
+        t_rebuild_500k_est / 1000.0
+    )
+    .unwrap();
+    writeln!(
+        f,
+        "  >>> merge 500K vs rebuild 500K est: {:.2}x",
+        t_rebuild_500k_est / t_merge
+    )
+    .unwrap();
 
     // ════════════════════════════════════════════════════
     //  3. FAVOR 过滤搜索（SIGMOD 2026）
@@ -156,7 +208,10 @@ fn main() {
 
     let r_overfetch = run_bench("Over-fetch x5 + filter (old)", 50, 3, || {
         let candidates = fav_idx.search(&query, k * 5);
-        let _: Vec<_> = candidates.into_iter().filter(|(id, _)| filter_ids.contains(id)).collect();
+        let _: Vec<_> = candidates
+            .into_iter()
+            .filter(|(id, _)| filter_ids.contains(id))
+            .collect();
     });
 
     let r_favor = run_bench("FAVOR filtered search (new)", 50, 3, || {
@@ -173,20 +228,24 @@ fn main() {
     print_section(&mut f, "4. 向量化 JOIN (FFX, SIGMOD 2026)");
     println!("[4/7] 向量化 JOIN...");
 
-    let main_rows: Vec<HashMap<String, Value>> = (0..100_000).map(|i| {
-        let mut m = HashMap::new();
-        m.insert("id".into(), json!(i));
-        m.insert("name".into(), json!(format!("user_{}", i)));
-        m.insert("dept_id".into(), json!(i % 100));
-        m
-    }).collect();
+    let main_rows: Vec<HashMap<String, Value>> = (0..100_000)
+        .map(|i| {
+            let mut m = HashMap::new();
+            m.insert("id".into(), json!(i));
+            m.insert("name".into(), json!(format!("user_{}", i)));
+            m.insert("dept_id".into(), json!(i % 100));
+            m
+        })
+        .collect();
 
-    let target_rows: Vec<HashMap<String, Value>> = (0..500).map(|i| {
-        let mut m = HashMap::new();
-        m.insert("dept_id".into(), json!(i));
-        m.insert("dept_name".into(), json!(format!("dept_{}", i)));
-        m
-    }).collect();
+    let target_rows: Vec<HashMap<String, Value>> = (0..500)
+        .map(|i| {
+            let mut m = HashMap::new();
+            m.insert("dept_id".into(), json!(i));
+            m.insert("dept_name".into(), json!(format!("dept_{}", i)));
+            m
+        })
+        .collect();
 
     // 行式 JOIN（手动实现旧方式）
     let r_row_join = run_bench("Row-by-row hash join", 5, 1, || {
@@ -218,7 +277,8 @@ fn main() {
         let mut tmap: HashMap<Value, Vec<HashMap<String, Value>>> = HashMap::with_capacity(cap);
         for row in &target_rows {
             if let Some(kv) = row.get("dept_id") {
-                let projected: HashMap<String, Value> = row.iter()
+                let projected: HashMap<String, Value> = row
+                    .iter()
                     .map(|(k, v)| (format!("dept.{}", k), v.clone()))
                     .collect();
                 tmap.entry(kv.clone()).or_default().push(projected);
@@ -251,17 +311,23 @@ fn main() {
     approx_query_cache::cache_configure(300, 500);
 
     // 模拟一次完整查询的开销：扫描 1000 行 + 过滤
-    let scan_data: Vec<HashMap<String, Value>> = (0..1000).map(|i| {
-        let mut m = HashMap::new();
-        m.insert("id".into(), json!(i));
-        m.insert("name".into(), json!(format!("item_{}", i)));
-        m.insert("status".into(), json!(if i % 2 == 0 { "active" } else { "inactive" }));
-        m
-    }).collect();
+    let scan_data: Vec<HashMap<String, Value>> = (0..1000)
+        .map(|i| {
+            let mut m = HashMap::new();
+            m.insert("id".into(), json!(i));
+            m.insert("name".into(), json!(format!("item_{}", i)));
+            m.insert(
+                "status".into(),
+                json!(if i % 2 == 0 { "active" } else { "inactive" }),
+            );
+            m
+        })
+        .collect();
 
     // 无缓存：每次都做完整扫描 + 过滤
     let r_no_cache = run_bench("Full scan + filter 1000 rows (no cache)", 500, 10, || {
-        let _: Vec<_> = scan_data.iter()
+        let _: Vec<_> = scan_data
+            .iter()
             .filter(|r| r.get("status").is_some_and(|v| v == "active"))
             .cloned()
             .collect();
@@ -270,14 +336,22 @@ fn main() {
     // 有缓存：第一次查询后缓存，后续直接命中
     let mut cache_filters: HashMap<String, Value> = HashMap::new();
     cache_filters.insert("status".into(), json!("active"));
-    let cache_data: Vec<HashMap<String, Value>> = scan_data.iter()
+    let cache_data: Vec<HashMap<String, Value>> = scan_data
+        .iter()
         .filter(|r| r.get("status").is_some_and(|v| v == "active"))
         .cloned()
         .collect();
-    approx_query_cache::cache_put("cache_bench_table", &cache_filters, &["name".into()], cache_data.clone(), 500);
+    approx_query_cache::cache_put(
+        "cache_bench_table",
+        &cache_filters,
+        &["name".into()],
+        cache_data.clone(),
+        500,
+    );
 
     let r_cached = run_bench("Cache hit (binary memcpy)", 5000, 100, || {
-        let _ = approx_query_cache::cache_get("cache_bench_table", &cache_filters, &["name".into()]);
+        let _ =
+            approx_query_cache::cache_get("cache_bench_table", &cache_filters, &["name".into()]);
     });
 
     print_result(&mut f, &r_no_cache);
@@ -304,27 +378,89 @@ fn main() {
     print_section(&mut f, "性能汇总");
     println!("[7/7] 生成报告...");
 
-    let pq_speedup = if r_pq.us_per_op > 0.0 { r_no_pq.us_per_op / r_pq.us_per_op } else { 0.0 };
-    let merge_ratio = if t_merge > 0.0 { t_rebuild_500k_est / t_merge } else { 0.0 };
-    let favor_speedup = if r_favor.us_per_op > 0.0 { r_overfetch.us_per_op / r_favor.us_per_op } else { 0.0 };
-    let ffx_speedup = if r_vec_join.us_per_op > 0.0 { r_row_join.us_per_op / r_vec_join.us_per_op } else { 0.0 };
-    let cache_speedup = if r_cached.us_per_op > 0.0 { r_no_cache.us_per_op / r_cached.us_per_op } else { 0.0 };
-    let mem_comp = if compressed_mem > 0 { baseline_mem / compressed_mem } else { 0 };
+    let pq_speedup = if r_pq.us_per_op > 0.0 {
+        r_no_pq.us_per_op / r_pq.us_per_op
+    } else {
+        0.0
+    };
+    let merge_ratio = if t_merge > 0.0 {
+        t_rebuild_500k_est / t_merge
+    } else {
+        0.0
+    };
+    let favor_speedup = if r_favor.us_per_op > 0.0 {
+        r_overfetch.us_per_op / r_favor.us_per_op
+    } else {
+        0.0
+    };
+    let ffx_speedup = if r_vec_join.us_per_op > 0.0 {
+        r_row_join.us_per_op / r_vec_join.us_per_op
+    } else {
+        0.0
+    };
+    let cache_speedup = if r_cached.us_per_op > 0.0 {
+        r_no_cache.us_per_op / r_cached.us_per_op
+    } else {
+        0.0
+    };
+    let mem_comp = if compressed_mem > 0 {
+        baseline_mem / compressed_mem
+    } else {
+        0
+    };
 
-    writeln!(f, "\n  {:<30} {:<35} {:>10}", "Optimization", "Comparison", "Speedup").unwrap();
+    writeln!(
+        f,
+        "\n  {:<30} {:<35} {:>10}",
+        "Optimization", "Comparison", "Speedup"
+    )
+    .unwrap();
     writeln!(f, "  {}", "-".repeat(78)).unwrap();
-    writeln!(f, "  {:<30} {:<35} {:>9.2}x", "Flash (PQ)", "search vs PQ+rerank", pq_speedup).unwrap();
-    writeln!(f, "  {:<30} {:<35} {:>9.2}x", "HNSW-Merger", "rebuild vs merge (500K)", merge_ratio).unwrap();
-    writeln!(f, "  {:<30} {:<35} {:>9.2}x", "FAVOR", "over-fetch vs real-time prune", favor_speedup).unwrap();
-    writeln!(f, "  {:<30} {:<35} {:>9.2}x", "FFX", "row join vs vectorized", ffx_speedup).unwrap();
-    writeln!(f, "  {:<30} {:<35} {:>9.2}x", "AI Query Approx", "full scan vs cache hit", cache_speedup).unwrap();
-    writeln!(f, "  {:<30} {:<35} {:>9}x", "PQ Memory", "raw vs PQ compressed", mem_comp).unwrap();
+    writeln!(
+        f,
+        "  {:<30} {:<35} {:>9.2}x",
+        "Flash (PQ)", "search vs PQ+rerank", pq_speedup
+    )
+    .unwrap();
+    writeln!(
+        f,
+        "  {:<30} {:<35} {:>9.2}x",
+        "HNSW-Merger", "rebuild vs merge (500K)", merge_ratio
+    )
+    .unwrap();
+    writeln!(
+        f,
+        "  {:<30} {:<35} {:>9.2}x",
+        "FAVOR", "over-fetch vs real-time prune", favor_speedup
+    )
+    .unwrap();
+    writeln!(
+        f,
+        "  {:<30} {:<35} {:>9.2}x",
+        "FFX", "row join vs vectorized", ffx_speedup
+    )
+    .unwrap();
+    writeln!(
+        f,
+        "  {:<30} {:<35} {:>9.2}x",
+        "AI Query Approx", "full scan vs cache hit", cache_speedup
+    )
+    .unwrap();
+    writeln!(
+        f,
+        "  {:<30} {:<35} {:>9}x",
+        "PQ Memory", "raw vs PQ compressed", mem_comp
+    )
+    .unwrap();
 
     drop(f);
     println!("\n报告已保存到: {}", report_path);
 
     println!("\n=== v3.8 论文优化性能汇总 (1M vectors) ===");
-    println!("  Flash (PQ):      {:.2}x (搜索) | {}x (内存压缩)", pq_speedup, mem_comp);
+    println!(
+        "  Flash (PQ):      {:.2}x (搜索) | {}x (内存压缩)",
+        pq_speedup, mem_comp
+    );
     println!("  HNSW-Merger:     {:.2}x (合并 vs 重建 500K)", merge_ratio);
     println!("  FAVOR:           {:.2}x (过滤搜索)", favor_speedup);
     println!("  FFX:             {:.2}x (向量化 JOIN)", ffx_speedup);

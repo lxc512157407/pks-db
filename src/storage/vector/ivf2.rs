@@ -125,8 +125,9 @@ impl Ivf2Index {
             self.vector_cluster.insert(id, nearest);
 
             // 如果聚类数不够，偶尔分裂新聚类
+            let split_threshold = (self.vectors.len() * 2).div_ceil(self.centroids.len().max(1));
             if self.centroids.len() < self.config.nlist
-                && self.clusters[nearest].len() > self.vectors.len() / self.centroids.len().max(1) * 2
+                && self.clusters[nearest].len() > split_threshold
             {
                 let new_id = self.centroids.len();
                 self.centroids.push(vector);
@@ -164,12 +165,15 @@ impl Ivf2Index {
         let attr_candidates = self.apply_filters(filters);
 
         // 步骤 2: IVF 过滤 — 找到最近的 nprobe 个聚类
-        let mut cluster_dists: Vec<(usize, f32)> = self.centroids.iter()
+        let mut cluster_dists: Vec<(usize, f32)> = self
+            .centroids
+            .iter()
             .enumerate()
             .map(|(i, c)| (i, distance(query, c, self.config.metric)))
             .collect();
         cluster_dists.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-        let probe_clusters: std::collections::HashSet<usize> = cluster_dists.iter()
+        let probe_clusters: std::collections::HashSet<usize> = cluster_dists
+            .iter()
             .take(self.config.nprobe)
             .map(|(id, _)| *id)
             .collect();
@@ -184,7 +188,9 @@ impl Ivf2Index {
                     Some(&c) => c,
                     None => continue,
                 };
-                if !probe_clusters.contains(&cluster) { continue; }
+                if !probe_clusters.contains(&cluster) {
+                    continue;
+                }
 
                 if let Some(v) = self.vectors.get(&id) {
                     let dist = distance(query, v, self.config.metric);
@@ -221,7 +227,8 @@ impl Ivf2Index {
             let candidates = match filter {
                 AttrFilter::Eq(attr_name, attr_value) => {
                     // 直接查倒排索引
-                    self.attr_inverted.get(attr_name)
+                    self.attr_inverted
+                        .get(attr_name)
                         .and_then(|m| m.get(attr_value))
                         .cloned()
                         .unwrap_or_default()
@@ -276,7 +283,8 @@ impl Ivf2Index {
             avg_cluster_size: if self.clusters.is_empty() {
                 0.0
             } else {
-                self.clusters.iter().map(|c| c.len()).sum::<usize>() as f32 / self.clusters.len() as f32
+                self.clusters.iter().map(|c| c.len()).sum::<usize>() as f32
+                    / self.clusters.len() as f32
             },
         }
     }

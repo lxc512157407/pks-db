@@ -113,9 +113,16 @@ pub(crate) fn bitunpack_one(packed: &[u64], bits_per_value: u8, index: usize) ->
 }
 
 /// 从位打包数据中解包指定范围的值
-pub(crate) fn bitunpack_range(packed: &[u64], bits_per_value: u8, start: usize, end: usize) -> Vec<u64> {
+pub(crate) fn bitunpack_range(
+    packed: &[u64],
+    bits_per_value: u8,
+    start: usize,
+    end: usize,
+) -> Vec<u64> {
     if bits_per_value == 0 {
         return vec![0; end - start];
     }
-    (start..end).map(|i| bitunpack_one(packed, bits_per_value, i)).collect()
+    (start..end)
+        .map(|i| bitunpack_one(packed, bits_per_value, i))
+        .collect()
 }

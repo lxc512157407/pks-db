@@ -31,29 +31,33 @@ pub struct GnnLayer {
 
 impl Default for GnnLayer {
     fn default() -> Self {
-        Self { weight: 0.5, self_weight: 0.5 }
+        Self {
+            weight: 0.5,
+            self_weight: 0.5,
+        }
     }
 }
 
 impl GnnLayer {
     /// 创建新的 GNN 层
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     /// 消息传递 + 聚合
-    pub fn forward(
-        &self,
-        node_embeddings: &mut HashMap<u64, Vec<f32>>,
-        edges: &[GraphEdge],
-    ) {
+    pub fn forward(&self, node_embeddings: &mut HashMap<u64, Vec<f32>>, edges: &[GraphEdge]) {
         let mut messages: HashMap<u64, Vec<f32>> = HashMap::new();
 
         for edge in edges {
             if let Some(source_emb) = node_embeddings.get(&edge.source) {
-                let msg: Vec<f32> = source_emb.iter()
+                let msg: Vec<f32> = source_emb
+                    .iter()
                     .map(|&v| v * self.weight * edge.weight)
                     .collect();
 
-                let entry = messages.entry(edge.target).or_insert_with(|| vec![0.0; source_emb.len()]);
+                let entry = messages
+                    .entry(edge.target)
+                    .or_insert_with(|| vec![0.0; source_emb.len()]);
                 for (e, m) in entry.iter_mut().zip(msg.iter()) {
                     *e += m;
                 }
@@ -67,7 +71,9 @@ impl GnnLayer {
                 }
                 let norm: f32 = emb.iter().map(|x| x * x).sum::<f32>().sqrt();
                 if norm > 1e-10 {
-                    for e in emb.iter_mut() { *e /= norm; }
+                    for e in emb.iter_mut() {
+                        *e /= norm;
+                    }
                 }
             }
         }
@@ -131,17 +137,19 @@ impl GnnRagRetriever {
         }
 
         // 读取边关系类型，统计图结构多样性（读取 GraphEdge.relation 字段）
-        let unique_relations: std::collections::HashSet<&str> = self.edges.iter()
-            .map(|e| e.relation.as_str())
-            .collect();
+        let unique_relations: std::collections::HashSet<&str> =
+            self.edges.iter().map(|e| e.relation.as_str()).collect();
 
         self.importance_scores.clear();
         for (&node_id, emb) in &self.node_embeddings {
             let norm: f32 = emb.iter().map(|x| x * x).sum::<f32>().sqrt();
-            let degree = self.edges.iter()
+            let degree = self
+                .edges
+                .iter()
                 .filter(|e| e.source == node_id || e.target == node_id)
                 .count() as f32;
-            self.importance_scores.insert(node_id, norm * degree.ln_1p());
+            self.importance_scores
+                .insert(node_id, norm * degree.ln_1p());
         }
 
         tracing::debug!(
@@ -153,7 +161,9 @@ impl GnnRagRetriever {
 
     /// 查询感知检索
     pub fn retrieve(&self, query: &[f32], top_k: usize) -> Vec<(u64, f32)> {
-        let mut scored: Vec<(u64, f32)> = self.node_embeddings.iter()
+        let mut scored: Vec<(u64, f32)> = self
+            .node_embeddings
+            .iter()
             .map(|(&id, emb)| {
                 let sim = cosine_similarity(query, emb);
                 let importance = self.importance_scores.get(&id).copied().unwrap_or(1.0);
@@ -166,7 +176,11 @@ impl GnnRagRetriever {
 
         // 读取节点标签，输出检索结果上下文（读取 GraphNode.label 字段）
         for &(id, score) in &scored {
-            let label = self.node_labels.get(&id).map(|s| s.as_str()).unwrap_or("unknown");
+            let label = self
+                .node_labels
+                .get(&id)
+                .map(|s| s.as_str())
+                .unwrap_or("unknown");
             tracing::debug!(
                 node_id = id,
                 score,
@@ -183,5 +197,9 @@ pub(crate) fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
     let dot: f32 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
     let norm_a: f32 = a.iter().map(|x| x * x).sum::<f32>().sqrt();
     let norm_b: f32 = b.iter().map(|x| x * x).sum::<f32>().sqrt();
-    if norm_a > 0.0 && norm_b > 0.0 { dot / (norm_a * norm_b) } else { 0.0 }
+    if norm_a > 0.0 && norm_b > 0.0 {
+        dot / (norm_a * norm_b)
+    } else {
+        0.0
+    }
 }

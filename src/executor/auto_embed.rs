@@ -1,4 +1,4 @@
-﻿//! Auto-Embed 模块 - 负责处理自动嵌入相关操作
+//! Auto-Embed 模块 - 负责处理自动嵌入相关操作
 //!
 //! 职责：
 //! 1. 配置嵌入提供者 → 更新全局 EMBED_CONFIG / EMBED_MANAGER
@@ -15,11 +15,15 @@ use std::collections::HashMap;
 impl DsqpExecutor {
     /// 配置 Auto-Embed 提供者
     pub fn execute_auto_embed_config(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let provider = req.data.get("provider")
+        let provider = req
+            .data
+            .get("provider")
             .and_then(|v| v.as_str())
             .unwrap_or("dummy");
 
-        let dimension = req.data.get("dimension")
+        let dimension = req
+            .data
+            .get("dimension")
             .and_then(|v| v.as_u64())
             .unwrap_or(128) as usize;
 
@@ -44,17 +48,20 @@ impl DsqpExecutor {
 
         // 更新全局状态
         {
-            let mut cfg = EMBED_CONFIG.write()
-                .map_err(|e| crate::error::PksError::Internal(format!("获取嵌入配置锁失败: {}", e)))?;
+            let mut cfg = EMBED_CONFIG.write().map_err(|e| {
+                crate::error::PksError::Internal(format!("获取嵌入配置锁失败: {}", e))
+            })?;
             *cfg = config;
         }
         {
-            let mut mgr = EMBED_MANAGER.write()
-                .map_err(|e| crate::error::PksError::Internal(format!("获取嵌入管理器锁失败: {}", e)))?;
+            let mut mgr = EMBED_MANAGER.write().map_err(|e| {
+                crate::error::PksError::Internal(format!("获取嵌入管理器锁失败: {}", e))
+            })?;
             *mgr = manager;
         }
 
-        let cfg = EMBED_CONFIG.read()
+        let cfg = EMBED_CONFIG
+            .read()
             .map_err(|e| crate::error::PksError::Internal(format!("获取嵌入配置锁失败: {}", e)))?;
         Ok(DsqpResponse {
             status: "success".into(),
@@ -75,10 +82,12 @@ impl DsqpExecutor {
 
     /// 查询 Auto-Embed 状态
     pub fn execute_auto_embed_status(&self, _req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let cfg = EMBED_CONFIG.read()
+        let cfg = EMBED_CONFIG
+            .read()
             .map_err(|e| crate::error::PksError::Internal(format!("获取嵌入配置锁失败: {}", e)))?;
-        let mgr = EMBED_MANAGER.read()
-            .map_err(|e| crate::error::PksError::Internal(format!("获取嵌入管理器锁失败: {}", e)))?;
+        let mgr = EMBED_MANAGER.read().map_err(|e| {
+            crate::error::PksError::Internal(format!("获取嵌入管理器锁失败: {}", e))
+        })?;
 
         Ok(DsqpResponse {
             status: "success".into(),
@@ -99,12 +108,15 @@ impl DsqpExecutor {
 
     /// 执行文本嵌入
     pub fn execute_auto_embed(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let text = req.data.get("text")
+        let text = req
+            .data
+            .get("text")
             .and_then(|v| v.as_str())
             .ok_or_else(|| crate::error::PksError::ValidationError("需要 text 字段".into()))?;
 
-        let mgr = EMBED_MANAGER.read()
-            .map_err(|e| crate::error::PksError::Internal(format!("获取嵌入管理器锁失败: {}", e)))?;
+        let mgr = EMBED_MANAGER.read().map_err(|e| {
+            crate::error::PksError::Internal(format!("获取嵌入管理器锁失败: {}", e))
+        })?;
         let embedding = mgr.embed(text);
         let provider_name = mgr.provider_name().to_string();
         let dim = mgr.dimension();

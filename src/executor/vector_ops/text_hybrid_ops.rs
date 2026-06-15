@@ -16,64 +16,75 @@ use std::collections::HashMap;
 impl DsqpExecutor {
     /// 执行文本搜索（BM25）
     pub fn execute_text_search(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let query = req.query_text.as_ref().ok_or_else(|| {
-            PksError::ValidationError("TextSearch 需要 query_text 字段".into())
-        })?;
+        let query = req
+            .query_text
+            .as_ref()
+            .ok_or_else(|| PksError::ValidationError("TextSearch 需要 query_text 字段".into()))?;
         let k = req.top_k.unwrap_or(10);
         let _index_read_guard = INDEX_REBUILD_LOCK.read();
 
-        let mut indexes = TEXT_INDEXES.write().map_err(|e| {
-            PksError::Internal(format!("获取文本索引写锁失败: {}", e))
-        })?;
+        let mut indexes = TEXT_INDEXES
+            .write()
+            .map_err(|e| PksError::Internal(format!("获取文本索引写锁失败: {}", e)))?;
         let idx = match indexes.get_mut(&req.table) {
             Some(s) => s,
             None => {
                 return Ok(DsqpResponse {
                     status: "success".into(),
-                    data: vec![], total: Some(0),
-                    operation: "TextSearch".into(), table: req.table.clone(),
-                    error: None, error_code: None,
+                    data: vec![],
+                    total: Some(0),
+                    operation: "TextSearch".into(),
+                    table: req.table.clone(),
+                    error: None,
+                    error_code: None,
                     ..Default::default()
                 });
             }
         };
 
         let results = idx.search(query, k);
-        let data: Vec<HashMap<String, Value>> = results.into_iter()
+        let data: Vec<HashMap<String, Value>> = results
+            .into_iter()
             .map(|(id, score)| {
                 let mut row = HashMap::new();
                 row.insert("_id".into(), json!(id));
                 row.insert("_score".into(), json!(score));
                 row
-            }).collect();
+            })
+            .collect();
         let total = data.len() as u64;
 
         Ok(DsqpResponse {
             status: "success".into(),
-            data, total: Some(total),
-            operation: "TextSearch".into(), table: req.table.clone(),
-            error: None, error_code: None,
+            data,
+            total: Some(total),
+            operation: "TextSearch".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
             ..Default::default()
         })
     }
 
     /// 执行混合搜索（向量 + 文本 RRF 融合）
     pub fn execute_hybrid_search(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let query_text = req.query_text.as_ref().ok_or_else(|| {
-            PksError::ValidationError("HybridSearch 需要 query_text 字段".into())
-        })?;
-        let query_vector = req.vector.as_ref().ok_or_else(|| {
-            PksError::ValidationError("HybridSearch 需要 vector 字段".into())
-        })?;
+        let query_text = req
+            .query_text
+            .as_ref()
+            .ok_or_else(|| PksError::ValidationError("HybridSearch 需要 query_text 字段".into()))?;
+        let query_vector = req
+            .vector
+            .as_ref()
+            .ok_or_else(|| PksError::ValidationError("HybridSearch 需要 vector 字段".into()))?;
         let k = req.top_k.unwrap_or(10);
         let rrf_k = req.rrf_k.unwrap_or(60);
         let _index_read_guard = INDEX_REBUILD_LOCK.read();
 
         // BM25 稀疏检索
         let sparse = {
-            let mut indexes = TEXT_INDEXES.write().map_err(|e| {
-                PksError::Internal(format!("获取文本索引写锁失败: {}", e))
-            })?;
+            let mut indexes = TEXT_INDEXES
+                .write()
+                .map_err(|e| PksError::Internal(format!("获取文本索引写锁失败: {}", e)))?;
             match indexes.get_mut(&req.table) {
                 Some(idx) => idx.search(query_text, k * 3),
                 None => vec![],
@@ -82,34 +93,49 @@ impl DsqpExecutor {
 
         // HNSW 稠密检索
         let dense: Vec<(u64, f32)> = {
-            let mut stores = VECTOR_STORES.write().map_err(|e| {
-                PksError::Internal(format!("获取向量索引写锁失败: {}", e))
-            })?;
+            let mut stores = VECTOR_STORES
+                .write()
+                .map_err(|e| PksError::Internal(format!("获取向量索引写锁失败: {}", e)))?;
             match stores.get_mut(&req.table) {
-                Some(store) => store.lock().search(query_vector, k * 3)
-                    .into_iter().map(|r| (r.id, r.score)).collect(),
+                Some(store) => store
+                    .lock()
+                    .search(query_vector, k * 3)
+                    .into_iter()
+                    .map(|r| (r.id, r.score))
+                    .collect(),
                 None => vec![],
             }
         };
 
         // RRF 融合
         let fused = reciprocal_rank_fusion(
-            &sparse, &dense, &RrfParams { k: rrf_k, ..Default::default() },
+            &sparse,
+            &dense,
+            &RrfParams {
+                k: rrf_k,
+                ..Default::default()
+            },
         );
-        let data: Vec<HashMap<String, Value>> = fused.into_iter().take(k)
+        let data: Vec<HashMap<String, Value>> = fused
+            .into_iter()
+            .take(k)
             .map(|(id, score)| {
                 let mut row = HashMap::new();
                 row.insert("_id".into(), json!(id));
                 row.insert("_score".into(), json!(score));
                 row
-            }).collect();
+            })
+            .collect();
         let total = data.len() as u64;
 
         Ok(DsqpResponse {
             status: "success".into(),
-            data, total: Some(total),
-            operation: "HybridSearch".into(), table: req.table.clone(),
-            error: None, error_code: None,
+            data,
+            total: Some(total),
+            operation: "HybridSearch".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
             ..Default::default()
         })
     }

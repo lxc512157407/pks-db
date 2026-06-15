@@ -17,8 +17,15 @@ pub(crate) fn kmeans(data: &[&[f32]], dim: usize, k: usize, max_iters: usize) ->
             let mut best_c = 0;
             let mut best_d = f32::MAX;
             for (c, centroid) in centroids.iter().enumerate() {
-                let d: f32 = point.iter().zip(centroid.iter()).map(|(a, b)| (a - b) * (a - b)).sum();
-                if d < best_d { best_d = d; best_c = c; }
+                let d: f32 = point
+                    .iter()
+                    .zip(centroid.iter())
+                    .map(|(a, b)| (a - b) * (a - b))
+                    .sum();
+                if d < best_d {
+                    best_d = d;
+                    best_c = c;
+                }
             }
             assignments[i] = best_c;
         }

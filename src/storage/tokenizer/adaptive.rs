@@ -1,4 +1,4 @@
-﻿//! 自适应分词器，融合 AC 自动机 + 共现统计
+//! 自适应分词器，融合 AC 自动机 + 共现统计
 
 use super::aho_corasick::AhoCorasick;
 use super::char_util::{is_cjk, is_separator};
@@ -94,7 +94,11 @@ impl AdaptiveTokenizer {
             } else {
                 // 拉丁/其他：按空白和标点拆分
                 let start = i;
-                while i < n && !is_cjk(chars[i]) && !chars[i].is_whitespace() && !is_separator(chars[i]) {
+                while i < n
+                    && !is_cjk(chars[i])
+                    && !chars[i].is_whitespace()
+                    && !is_separator(chars[i])
+                {
                     i += 1;
                 }
                 tokens.extend(Self::tokenize_latin_segment(&chars, start, i));
@@ -146,7 +150,9 @@ impl AdaptiveTokenizer {
                 seg[0..2].iter().collect(),
             ];
         }
-        (0..len - 1).map(|j| seg[j..j + 2].iter().collect()).collect()
+        (0..len - 1)
+            .map(|j| seg[j..j + 2].iter().collect())
+            .collect()
     }
 
     /// 提取拉丁/英文段，过滤非字母数字并转小写

@@ -4,10 +4,10 @@
 //! 测试维度：写入性能、读取性能、全表扫描、过滤扫描、Aggregate
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
-use serde_json::json;
 use pks_db::engine::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
+use serde_json::json;
 use std::time::Instant;
 
 const SIZES: &[usize] = &[100_000, 500_000, 1_000_000];
@@ -41,14 +41,38 @@ fn pks_v2_insert(db: &PksDb, table: &str, n: usize) {
     db.create_table(EntityDef {
         table_name: table.to_string(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "age".into(), field_type: FieldType::I64, zone_map: true, ..Default::default() },
-            FieldDef { name: "score".into(), field_type: FieldType::F64, zone_map: true, ..Default::default() },
-            FieldDef { name: "active".into(), field_type: FieldType::Bool, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "name".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "age".into(),
+                field_type: FieldType::I64,
+                zone_map: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "score".into(),
+                field_type: FieldType::F64,
+                zone_map: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "active".into(),
+                field_type: FieldType::Bool,
+                ..Default::default()
+            },
         ],
         ..Default::default()
-    }).unwrap();
+    })
+    .unwrap();
 
     for i in 0..n {
         let req = DsqpRequest {
@@ -80,7 +104,8 @@ fn emdb_insert(db: &emdb::Emdb, n: usize) {
             "score": (i as f64) * 0.5,
             "active": i % 2 == 0
         });
-        db.insert(key.as_bytes(), val.to_string().as_bytes()).unwrap();
+        db.insert(key.as_bytes(), val.to_string().as_bytes())
+            .unwrap();
     }
 }
 
@@ -99,12 +124,14 @@ fn emdb_insert_batch(db: &emdb::Emdb, n: usize) {
         });
         batch.push((key.into_bytes(), val.to_string().into_bytes()));
         if batch.len() >= batch_size {
-            db.insert_many(batch.iter().map(|(k, v)| (k.as_slice(), v.as_slice()))).unwrap();
+            db.insert_many(batch.iter().map(|(k, v)| (k.as_slice(), v.as_slice())))
+                .unwrap();
             batch.clear();
         }
     }
     if !batch.is_empty() {
-        db.insert_many(batch.iter().map(|(k, v)| (k.as_slice(), v.as_slice()))).unwrap();
+        db.insert_many(batch.iter().map(|(k, v)| (k.as_slice(), v.as_slice())))
+            .unwrap();
     }
 }
 

@@ -1,4 +1,4 @@
-﻿//! GraphRAG 融合引擎 — 知识图谱增强检索
+//! GraphRAG 融合引擎 — 知识图谱增强检索
 //!
 //! 模块拆分：
 //!   - extractor: 实体抽取（共现窗口 + 模式匹配）
@@ -9,15 +9,18 @@
 //!   - gnn_search: GNN 增强搜索（GNN-RAG + D-RAG + DIGRA）
 //!   - tests: 单元测试
 
-mod extractor;
-mod ripple;
 mod community;
-mod rerank;
 mod engine;
+mod extractor;
 mod gnn_search;
+mod rerank;
+mod ripple;
 
-pub use extractor::{ExtractorConfig, ExtractedTriple, EntityExtractor};
-pub use ripple::{RippleConfig, RippleEntity, semantic_ripple};
-pub use community::{Community, detect_communities};
-pub use rerank::{RerankConfig, graph_rerank};
-pub use engine::{GraphRagResult, ScoreBreakdown, GraphRagEngine, build_graph_rag_search_response, build_communities_response};
+pub use community::{detect_communities, Community};
+pub use engine::{
+    build_communities_response, build_graph_rag_search_response, GraphRagEngine, GraphRagResult,
+    ScoreBreakdown,
+};
+pub use extractor::{EntityExtractor, ExtractedTriple, ExtractorConfig};
+pub use rerank::{graph_rerank, RerankConfig};
+pub use ripple::{semantic_ripple, RippleConfig, RippleEntity};

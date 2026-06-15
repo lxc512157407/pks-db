@@ -41,16 +41,17 @@ fn create_test_table(db: &BitcaskBackend) {
             },
         ],
         ..Default::default()
-    }).unwrap();
+    })
+    .unwrap();
 }
 
 #[test]
 fn test_performance_comparison() {
     let row_count = 10_000;
-    
+
     println!("\n=== PKS-DB 性能对比测试 (10,000 条数据) ===");
     println!("");
-    
+
     println!("【1/2】JSON 插入性能测试...");
     let db1 = BitcaskBackend::open_memory().unwrap();
     create_test_table(&db1);
@@ -65,7 +66,7 @@ fn test_performance_comparison() {
     }
     let json_time = start.elapsed();
     let json_rate = row_count as f64 / json_time.as_secs_f64();
-    
+
     println!("【2/2】二进制插入性能测试...");
     let db2 = BitcaskBackend::open_memory().unwrap();
     create_test_table(&db2);
@@ -80,12 +81,15 @@ fn test_performance_comparison() {
     }
     let binary_time = start.elapsed();
     let binary_rate = row_count as f64 / binary_time.as_secs_f64();
-    
+
     println!("");
     println!("╔══════════════════════════════════════════════════╗");
     println!("║              PKS-DB 二进制性能对比               ║");
     println!("╠══════════════════════════════════════════════════╣");
-    println!("║  测试数据量: {} 条                            ║", row_count);
+    println!(
+        "║  测试数据量: {} 条                            ║",
+        row_count
+    );
     println!("╚══════════════════════════════════════════════════╝");
     println!("");
     println!("╔══════════════════════════════════════════════════╗");
@@ -93,9 +97,18 @@ fn test_performance_comparison() {
     println!("╠══════════════════════════════════════════════════╣");
     println!("║  方式        耗时        吞吐量         提升比例  ║");
     println!("╠══════════════════════════════════════════════════╣");
-    println!("║  JSON插入   {:<10}  {:>10.0} 条/秒    -        ║", format!("{:.2?}", json_time), json_rate);
-    println!("║  二进制插入 {:<10}  {:>10.0} 条/秒    × {:.2}   ║", format!("{:.2?}", binary_time), binary_rate, binary_rate / json_rate);
+    println!(
+        "║  JSON插入   {:<10}  {:>10.0} 条/秒    -        ║",
+        format!("{:.2?}", json_time),
+        json_rate
+    );
+    println!(
+        "║  二进制插入 {:<10}  {:>10.0} 条/秒    × {:.2}   ║",
+        format!("{:.2?}", binary_time),
+        binary_rate,
+        binary_rate / json_rate
+    );
     println!("╚══════════════════════════════════════════════════╝");
-    
+
     assert!(binary_rate > json_rate, "二进制插入应该比JSON插入快");
 }

@@ -113,20 +113,19 @@ impl ChangeBus {
         };
 
         if let Ok(mut inner) = self.inner.lock() {
+            // 广播给全局订阅者，清理已断开的
+            inner
+                .subscribers
+                .retain(|tx| tx.send(event.clone()).is_ok());
 
-        // 广播给全局订阅者，清理已断开的
-        inner
-            .subscribers
-            .retain(|tx| tx.send(event.clone()).is_ok());
-
-        // 广播给表级订阅者
-        inner.table_subscribers.retain(|(t, tx)| {
-            if t == table {
-                tx.send(event.clone()).is_ok()
-            } else {
-                true // 保留非匹配的订阅者
-            }
-        });
+            // 广播给表级订阅者
+            inner.table_subscribers.retain(|(t, tx)| {
+                if t == table {
+                    tx.send(event.clone()).is_ok()
+                } else {
+                    true // 保留非匹配的订阅者
+                }
+            });
         }
     }
 

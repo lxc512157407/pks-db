@@ -183,4 +183,3 @@ pub fn set_encrypted_tag(tag: u8) -> u8 {
 pub fn clear_encrypted_tag(tag: u8) -> u8 {
     tag & 0x7F
 }
-

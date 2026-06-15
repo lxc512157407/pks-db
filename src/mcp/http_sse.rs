@@ -1,4 +1,4 @@
-﻿//! MCP SSE (Server-Sent Events) 响应构建 — 2025-11-25 Streamable HTTP
+//! MCP SSE (Server-Sent Events) 响应构建 — 2025-11-25 Streamable HTTP
 //!
 //! 当客户端发送 Accept: text/event-stream 时，构建 SSE 流式响应。
 //! SSE 格式：
@@ -35,7 +35,10 @@ pub fn build_sse_response(
         .header("Cache-Control", "no-cache")
         .header("Mcp-Session-Id", session_id)
         .header("Access-Control-Allow-Origin", "*")
-        .header("Access-Control-Allow-Headers", "Content-Type, Accept, Mcp-Session-Id")
+        .header(
+            "Access-Control-Allow-Headers",
+            "Content-Type, Accept, Mcp-Session-Id",
+        )
         .body(Full::new(Bytes::from(sse_body)))
         .unwrap())
 }

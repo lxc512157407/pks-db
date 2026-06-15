@@ -10,10 +10,7 @@ use std::collections::HashMap;
 
 impl DsqpExecutor {
     /// 从复合条件值中解析条件列表（用于 Row 级匹配）
-    pub(super) fn parse_compound_conditions(
-        value: &Value,
-        table: &str,
-    ) -> Vec<(String, FilterOp)> {
+    pub(super) fn parse_compound_conditions(value: &Value, table: &str) -> Vec<(String, FilterOp)> {
         let mut conditions = Vec::new();
         if let Some(obj) = value.as_object() {
             for (key, val) in obj {
@@ -87,8 +84,7 @@ impl DsqpExecutor {
             FilterOp::Like(pattern) => {
                 let s = val.as_str().unwrap_or("");
                 let regex_pattern = pattern.replace('%', ".*").replace('_', ".");
-                regex::Regex::new(&format!("^{}$", regex_pattern))
-                    .is_ok_and(|re| re.is_match(s))
+                regex::Regex::new(&format!("^{}$", regex_pattern)).is_ok_and(|re| re.is_match(s))
             }
             FilterOp::NotLike(pattern) => {
                 let s = val.as_str().unwrap_or("");
@@ -97,10 +93,18 @@ impl DsqpExecutor {
                     .map_or(true, |re| !re.is_match(s))
             }
             FilterOp::IsNull(is_null) => {
-                if *is_null { val.is_null() } else { !val.is_null() }
+                if *is_null {
+                    val.is_null()
+                } else {
+                    !val.is_null()
+                }
             }
             FilterOp::Exists(exists) => {
-                if *exists { !val.is_null() } else { val.is_null() }
+                if *exists {
+                    !val.is_null()
+                } else {
+                    val.is_null()
+                }
             }
             FilterOp::Regex(pattern) => regex::Regex::new(pattern)
                 .is_ok_and(|re| val.as_str().is_some_and(|s| re.is_match(s))),

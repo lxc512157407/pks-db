@@ -26,12 +26,12 @@ const MIN_RATIO: f64 = 0.85;
 
 /// Compress a value. Returns compressed bytes or original if compression isn't beneficial.
 pub fn compress(value: &[u8]) -> Vec<u8> {
-    let threshold = if global_config().profile == crate::storage::storage_strategy::StorageProfile::Embedded
-    {
-        64 // Embedded: compress more aggressively
-    } else {
-        DEFAULT_THRESHOLD
-    };
+    let threshold =
+        if global_config().profile == crate::storage::storage_strategy::StorageProfile::Embedded {
+            64 // Embedded: compress more aggressively
+        } else {
+            DEFAULT_THRESHOLD
+        };
 
     if value.len() < threshold {
         return value.to_vec();
@@ -107,7 +107,12 @@ mod tests {
         let value = json_str.into_bytes();
         let compressed = compress(&value);
 
-        assert!(compressed.len() < value.len(), "Compressed {} → {}", value.len(), compressed.len());
+        assert!(
+            compressed.len() < value.len(),
+            "Compressed {} → {}",
+            value.len(),
+            compressed.len()
+        );
         assert!(is_compressed(&compressed));
 
         let decompressed = decompress(&compressed);
@@ -120,7 +125,13 @@ mod tests {
         let mut total_original = 0usize;
         let mut total_compressed = 0usize;
         let cities = ["Beijing", "Shanghai", "Shenzhen", "Hangzhou"];
-        let names = ["Alice Johnson", "Bob Smith", "Charlie Brown", "Diana Prince", "Eve Wilson"];
+        let names = [
+            "Alice Johnson",
+            "Bob Smith",
+            "Charlie Brown",
+            "Diana Prince",
+            "Eve Wilson",
+        ];
 
         for i in 0..100 {
             let city = cities[i % 4];
@@ -153,7 +164,11 @@ mod tests {
         // Individual small records (~200 bytes) may not compress well with Snappy.
         // The key test is round-trip correctness (already verified above).
         // Compression benefit comes from larger documents (>500 bytes).
-        assert!(ratio <= 1.0, "Compression should not increase size: {:.1}%", ratio * 100.0);
+        assert!(
+            ratio <= 1.0,
+            "Compression should not increase size: {:.1}%",
+            ratio * 100.0
+        );
     }
 
     #[test]

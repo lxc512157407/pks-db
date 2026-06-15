@@ -7,7 +7,6 @@
 /// 替代 LLM 调用的思路一致 — 区别是我们用查询特征代替 embedding。
 use std::collections::HashMap;
 
-
 /// 查询意图类型
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum QueryIntent {
@@ -226,7 +225,11 @@ impl RerankLearner {
     ///
     /// clicked: 用户点击的结果特征
     /// skipped: 用户跳过的结果特征
-    pub(crate) fn update_from_feedback(&mut self, clicked: &RerankFeatures, skipped: &RerankFeatures) {
+    pub(crate) fn update_from_feedback(
+        &mut self,
+        clicked: &RerankFeatures,
+        skipped: &RerankFeatures,
+    ) {
         self.sample_count += 1;
 
         let clicked_score = self.score(clicked);
@@ -236,8 +239,16 @@ impl RerankLearner {
         if skipped_score > clicked_score {
             let diff = skipped_score - clicked_score;
             // 增大 clicked 特征的权重，减小 skipped 特征的权重
-            let clicked_feats = [1.0 / (1.0 + clicked.distance), 1.0 - (clicked.position as f32 / 10000.0).min(1.0), clicked.attr_match];
-            let skipped_feats = [1.0 / (1.0 + skipped.distance), 1.0 - (skipped.position as f32 / 10000.0).min(1.0), skipped.attr_match];
+            let clicked_feats = [
+                1.0 / (1.0 + clicked.distance),
+                1.0 - (clicked.position as f32 / 10000.0).min(1.0),
+                clicked.attr_match,
+            ];
+            let skipped_feats = [
+                1.0 / (1.0 + skipped.distance),
+                1.0 - (skipped.position as f32 / 10000.0).min(1.0),
+                skipped.attr_match,
+            ];
 
             for i in 0..3 {
                 self.weights[i] += self.lr * diff * (clicked_feats[i] - skipped_feats[i]);
@@ -257,6 +268,8 @@ impl RerankLearner {
     pub(crate) fn score(&self, feat: &RerankFeatures) -> f32 {
         let dist_score = 1.0 / (1.0 + feat.distance);
         let pos_score = 1.0 - (feat.position as f32 / 10000.0).min(1.0);
-        self.weights[0] * dist_score + self.weights[1] * pos_score + self.weights[2] * feat.attr_match
+        self.weights[0] * dist_score
+            + self.weights[1] * pos_score
+            + self.weights[2] * feat.attr_match
     }
 }

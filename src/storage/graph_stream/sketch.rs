@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
-use super::types::{HourglassConfig, EdgeEntry, NodeDegree, EdgeQueryResult, DegreeQueryResult};
+use super::types::{DegreeQueryResult, EdgeEntry, EdgeQueryResult, HourglassConfig, NodeDegree};
 
 /// 图流摘要（HourglassSketch 两阶段结构）
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -155,7 +155,11 @@ impl HourglassSketch {
             min_weight = min_weight.min(self.stage1[r][c]);
         }
 
-        if min_weight == u64::MAX { 0 } else { min_weight }
+        if min_weight == u64::MAX {
+            0
+        } else {
+            min_weight
+        }
     }
 
     /// 查询边详细信息

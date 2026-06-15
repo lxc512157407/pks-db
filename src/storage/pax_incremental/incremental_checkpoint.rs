@@ -1,11 +1,11 @@
-﻿//! 增量检查点管理器
+//! 增量检查点管理器
 //!
 //! 增量文件格式：只包含脏块的完整数据，避免全量刷盘。
 //! 合并时机：脏块超过阈值或显式调用 compact()。
 //! 收益：update 只改 1 块时，IO 从 1000 块降到 1 块。
 
-use std::io::{self, BufWriter, Write};
 use std::fs::File;
+use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
 use super::block_dirty_map::BlockDirtyMap;
@@ -26,7 +26,7 @@ struct DeltaFileHeader {
     magic: [u8; 6],
     version: u32,
     num_dirty_blocks: u32,
-    total_blocks: u32,       // 原文件总块数（用于校验）
+    total_blocks: u32, // 原文件总块数（用于校验）
     reserved: [u8; 10],
 }
 
@@ -199,11 +199,7 @@ impl IncrementalCheckpoint {
     /// 读增量文件，返回脏块索引列表
     ///
     /// 调用方需要提供 read_block_fn 回调来反序列化每个块
-    pub fn read_delta<F>(
-        &self,
-        pax_path: &Path,
-        mut read_block_fn: F,
-    ) -> io::Result<Vec<usize>>
+    pub fn read_delta<F>(&self, pax_path: &Path, mut read_block_fn: F) -> io::Result<Vec<usize>>
     where
         F: FnMut(usize, &[u8]) -> io::Result<usize>,
     {
@@ -214,13 +210,19 @@ impl IncrementalCheckpoint {
 
         let data = std::fs::read(&delta_path)?;
         if data.len() < std::mem::size_of::<DeltaFileHeader>() {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "Delta file too small"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Delta file too small",
+            ));
         }
 
         // 解析头
         let header = unsafe { *(data.as_ptr() as *const DeltaFileHeader) };
         if &header.magic != DELTA_MAGIC {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid delta magic"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Invalid delta magic",
+            ));
         }
 
         self.read_delta_blocks(&data, &header, &mut read_block_fn)

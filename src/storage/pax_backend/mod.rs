@@ -1,4 +1,4 @@
-﻿//! PAX 存储引擎
+//! PAX 存储引擎
 //!
 //! 写时按行追加（快），攒满 1024 行后旋转成列存（~20µs），
 //! 读时按列扫描（快），支持列裁剪 + 行裁剪 + 延迟物化。
@@ -16,6 +16,8 @@ mod pax_table;
 mod pax_table_scan;
 mod pax_table_tiered;
 mod pax_table_write;
+#[cfg(test)]
+mod tests;
 pub mod utils;
 
 pub use pax_blocks::PaxBlock;
@@ -103,22 +105,26 @@ impl PaxBackend {
                 self.incremental_stats.lock().record_full(total_blocks);
             } else {
                 let _fnames = table.field_names.clone();
-                self.incremental.write_delta(&pax_path, total_blocks as u32, |w, block_idx| {
-                    if let Some(block) = table.blocks.get(block_idx) {
-                        utils::write_pax_block(w, block)
-                    } else {
-                        Ok(())
-                    }
-                }).map_err(|e| PksError::StorageError(format!("增量写失败: {}", e)))?;
+                self.incremental
+                    .write_delta(&pax_path, total_blocks as u32, |w, block_idx| {
+                        if let Some(block) = table.blocks.get(block_idx) {
+                            utils::write_pax_block(w, block)
+                        } else {
+                            Ok(())
+                        }
+                    })
+                    .map_err(|e| PksError::StorageError(format!("增量写失败: {}", e)))?;
 
                 table.block_dirty.reset();
-                self.incremental_stats.lock().record_incremental(dirty_blocks.len(), total_blocks);
+                self.incremental_stats
+                    .lock()
+                    .record_incremental(dirty_blocks.len(), total_blocks);
             }
         }
 
-        self.wal.checkpoint().map_err(|e| {
-            PksError::StorageError(format!("WAL checkpoint 失败: {}", e))
-        })?;
+        self.wal
+            .checkpoint()
+            .map_err(|e| PksError::StorageError(format!("WAL checkpoint 失败: {}", e)))?;
 
         Ok(())
     }
@@ -164,15 +170,19 @@ impl PaxBackend {
         }
         self.incremental.reset();
 
-        self.wal.checkpoint().map_err(|e| {
-            PksError::StorageError(format!("WAL checkpoint 失败: {}", e))
-        })?;
+        self.wal
+            .checkpoint()
+            .map_err(|e| PksError::StorageError(format!("WAL checkpoint 失败: {}", e)))?;
 
         Ok(())
     }
 
     /// GPU 加速扫描过滤（阈值 5000 行）
-    fn gpu_scan_filtered(&self, table: &PaxTable, filters: &HashMap<String, Value>) -> Option<Vec<Row>> {
+    fn gpu_scan_filtered(
+        &self,
+        table: &PaxTable,
+        filters: &HashMap<String, Value>,
+    ) -> Option<Vec<Row>> {
         let total_rows: usize = table.blocks.iter().map(|b| b.row_count).sum();
         if total_rows < 5000 {
             return None;
@@ -183,8 +193,13 @@ impl PaxBackend {
             return None;
         }
 
-        let result = self.gpu_router.scan_filter_with_threshold(&column_inputs, total_rows);
-        Some(Self::build_rows_from_gpu_indices(table, &result.row_indices))
+        let result = self
+            .gpu_router
+            .scan_filter_with_threshold(&column_inputs, total_rows);
+        Some(Self::build_rows_from_gpu_indices(
+            table,
+            &result.row_indices,
+        ))
     }
 
     /// 从过滤条件提取 GPU 所需的列数据
@@ -201,7 +216,11 @@ impl PaxBackend {
                 }
                 let values = Self::collect_column_f64(table, col_idx, total_rows);
                 if let Some(op) = utils::parse_filter_op(val) {
-                    inputs.push(ColumnFilterInput { column: name.clone(), values, op });
+                    inputs.push(ColumnFilterInput {
+                        column: name.clone(),
+                        values,
+                        op,
+                    });
                 }
             }
         }
@@ -222,10 +241,7 @@ impl PaxBackend {
     }
 
     /// 根据 GPU 返回的行索引构建 Row 列表
-    fn build_rows_from_gpu_indices(
-        table: &PaxTable,
-        row_indices: &[u32],
-    ) -> Vec<Row> {
+    fn build_rows_from_gpu_indices(table: &PaxTable, row_indices: &[u32]) -> Vec<Row> {
         let mut rows = Vec::with_capacity(row_indices.len());
         let field_names = &table.field_names;
         let num_fields = field_names.len();
@@ -271,7 +287,11 @@ impl PaxBackend {
             };
             values.push(cv);
         }
-        Row { key: block.keys[offset], field_names: Arc::new(field_names.to_vec()), values }
+        Row {
+            key: block.keys[offset],
+            field_names: Arc::new(field_names.to_vec()),
+            values,
+        }
     }
 }
 

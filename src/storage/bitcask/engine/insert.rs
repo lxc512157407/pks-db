@@ -9,7 +9,14 @@ impl super::PksEngine {
 
         let payload = if self.vlog.should_separate(value.len()) {
             let vref = self.vlog.append(value)?;
-            format::encode_vlog_insert_payload(ns.id, key, vref.segment_id, vref.offset, vref.value_len, 0)
+            format::encode_vlog_insert_payload(
+                ns.id,
+                key,
+                vref.segment_id,
+                vref.offset,
+                vref.value_len,
+                0,
+            )
         } else {
             format::encode_insert_payload(ns.id, key, value, 0, false)
         };
@@ -17,9 +24,9 @@ impl super::PksEngine {
         let offset = self.regions.append(&payload)?;
         let engine_ptr = self as *const Self;
         let ns_id = ns.id;
-        
-        let result = ns.index.replace(key, offset, move |old_offset| {
-            unsafe { (*engine_ptr).key_at_offset(old_offset, ns_id) }
+
+        let result = ns.index.replace(key, offset, move |old_offset| unsafe {
+            (*engine_ptr).key_at_offset(old_offset, ns_id)
         });
 
         match result {
@@ -80,9 +87,11 @@ impl super::PksEngine {
             .collect();
 
         let engine_ptr = self as *const Self;
-        let results = ns.index.replace_batch(&index_items, move |old_offset| unsafe {
-            (*engine_ptr).key_at_offset(old_offset, ns_id)
-        });
+        let results = ns
+            .index
+            .replace_batch(&index_items, move |old_offset| unsafe {
+                (*engine_ptr).key_at_offset(old_offset, ns_id)
+            });
 
         let mut new_key_indices: Vec<usize> = Vec::new();
         let mut fidx_inserts: Vec<(usize, u64)> = Vec::new();
@@ -106,7 +115,8 @@ impl super::PksEngine {
             for &i in &new_key_indices {
                 keys_guard.insert(pairs[i].0.clone());
             }
-            ns.record_count.fetch_add(new_key_indices.len() as u64, Ordering::AcqRel);
+            ns.record_count
+                .fetch_add(new_key_indices.len() as u64, Ordering::AcqRel);
         }
 
         for (old_offset, pair_idx, new_offset) in &fidx_replaces {
@@ -115,7 +125,9 @@ impl super::PksEngine {
             fidx.insert_record(&pairs[*pair_idx].1, *new_offset);
         }
         for (pair_idx, offset) in &fidx_inserts {
-            ns.field_indexes.write().insert_record(&pairs[*pair_idx].1, *offset);
+            ns.field_indexes
+                .write()
+                .insert_record(&pairs[*pair_idx].1, *offset);
         }
 
         // A92: insert_many 现已同步更新 field_indexes，与单条 insert 行为一致。

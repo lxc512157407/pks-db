@@ -22,7 +22,8 @@ impl BitcaskBackend {
         let shared_fn = get_field_names(table);
         let mut rows: Vec<Row> = Vec::with_capacity(values.len());
         for value_bytes in &values {
-            if let Some(row) = deserialize_row_shared(value_bytes, &shared_fn) {
+            let plain = self.open_value_bytes(value_bytes)?;
+            if let Some(row) = deserialize_row_shared(&plain, &shared_fn) {
                 rows.push(row);
             }
         }

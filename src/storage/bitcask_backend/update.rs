@@ -34,8 +34,7 @@ impl BitcaskBackend {
                 if txn.status == crate::storage::pks_backend::TransactionStatus::Active
                     && !txn.snapshot.contains_key(&snapshot_key)
                 {
-                    txn.snapshot
-                        .insert(snapshot_key, old_bytes.to_vec());
+                    txn.snapshot.insert(snapshot_key, old_bytes.to_vec());
                 }
             }
             return Ok(());
@@ -130,7 +129,12 @@ impl BitcaskBackend {
     }
 
     /// 更新记录
-    pub(crate) fn update_impl(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {
+    pub(crate) fn update_impl(
+        &self,
+        table: &str,
+        key: i64,
+        values: HashMap<String, Value>,
+    ) -> PksResult<()> {
         self.ensure_namespace(table)?;
         let key_bytes = key.to_le_bytes();
 
@@ -147,7 +151,8 @@ impl BitcaskBackend {
             .get(table, &key_bytes)
             .map_err(|e| PksError::StorageError(e.to_string()))?
         {
-            deserialize_row(&bytes, table).unwrap_or_else(|| Row {
+            let plain = self.open_value_bytes(&bytes)?;
+            deserialize_row(&plain, table).unwrap_or_else(|| Row {
                 key,
                 field_names: get_field_names(table),
                 values: SmallVec::new(),
@@ -165,7 +170,8 @@ impl BitcaskBackend {
         }
 
         row.key = key;
-        let data = serialize_row(&row, table);
+        let plain = serialize_row(&row, table);
+        let data = self.seal_value_bytes(&plain)?;
         self.engine
             .insert(table, &key_bytes, &data)
             .map_err(|e| PksError::StorageError(e.to_string()))?;
@@ -178,7 +184,12 @@ impl BitcaskBackend {
     }
 
     /// 二进制更新记录
-    pub(crate) fn update_binary_impl(&self, table: &str, key: i64, updates: &[CompactValue]) -> PksResult<()> {
+    pub(crate) fn update_binary_impl(
+        &self,
+        table: &str,
+        key: i64,
+        updates: &[CompactValue],
+    ) -> PksResult<()> {
         self.ensure_namespace(table)?;
         let key_bytes = key.to_le_bytes();
 
@@ -216,7 +227,8 @@ impl BitcaskBackend {
         }
 
         row.key = key;
-        let data = serialize_row(&row, table);
+        let plain = serialize_row(&row, table);
+        let data = self.seal_value_bytes(&plain)?;
         self.engine
             .insert(table, &key_bytes, &data)
             .map_err(|e| PksError::StorageError(e.to_string()))?;
@@ -251,7 +263,8 @@ impl BitcaskBackend {
             .get(table, &key_bytes)
             .map_err(|e| PksError::StorageError(e.to_string()))?
         {
-            deserialize_row(&bytes, table).unwrap_or_else(|| Row {
+            let plain = self.open_value_bytes(&bytes)?;
+            deserialize_row(&plain, table).unwrap_or_else(|| Row {
                 key,
                 field_names: get_field_names(table),
                 values: SmallVec::new(),
@@ -275,7 +288,8 @@ impl BitcaskBackend {
         }
 
         row.key = key;
-        let data = serialize_row(&row, table);
+        let plain = serialize_row(&row, table);
+        let data = self.seal_value_bytes(&plain)?;
         self.engine
             .insert(table, &key_bytes, &data)
             .map_err(|e| PksError::StorageError(e.to_string()))?;

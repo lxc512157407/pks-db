@@ -9,15 +9,17 @@ use super::super::VECTOR_STORES;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::vector::VectorStore;
+use parking_lot::Mutex as PLMutex;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
-use parking_lot::Mutex as PLMutex;
 
 impl DsqpExecutor {
     /// 自动索引向量数据（支持 $vector / $vector_<name> 多字段）
     pub(crate) fn index_vector_if_present(
-        table: &str, key: i64, data: &HashMap<String, Value>,
+        table: &str,
+        key: i64,
+        data: &HashMap<String, Value>,
     ) -> PksResult<()> {
         for field_name in data.keys() {
             if field_name == "$vector" || field_name.starts_with("$vector_") {
@@ -28,28 +30,38 @@ impl DsqpExecutor {
     }
 
     fn index_single_vector_field(
-        table: &str, key: i64, data: &HashMap<String, Value>, field_name: &str,
+        table: &str,
+        key: i64,
+        data: &HashMap<String, Value>,
+        field_name: &str,
     ) -> PksResult<()> {
         let vector_val = match data.get(field_name) {
             Some(v) => v,
             None => return Ok(()),
         };
         let vector: Vec<f32> = match vector_val.as_array() {
-            Some(arr) => arr.iter()
-                .filter_map(|v| v.as_f64().map(|f| f as f32)).collect(),
+            Some(arr) => arr
+                .iter()
+                .filter_map(|v| v.as_f64().map(|f| f as f32))
+                .collect(),
             None => return Ok(()),
         };
-        if vector.is_empty() { return Ok(()); }
+        if vector.is_empty() {
+            return Ok(());
+        }
 
         let dim = vector.len();
-        let meta = data.get("$vector_meta")
-            .and_then(|v| v.as_str()).map(|s| s.to_string());
+        let meta = data
+            .get("$vector_meta")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
         let store_key = Self::vector_store_key(table, Some(field_name));
 
-        let mut stores = VECTOR_STORES.write().map_err(|e| {
-            PksError::Internal(format!("获取向量索引写锁失败: {}", e))
-        })?;
-        let store = stores.entry(store_key)
+        let mut stores = VECTOR_STORES
+            .write()
+            .map_err(|e| PksError::Internal(format!("获取向量索引写锁失败: {}", e)))?;
+        let store = stores
+            .entry(store_key)
             .or_insert_with(|| Arc::new(PLMutex::new(VectorStore::new_featured(dim))));
         store.lock().insert(key as u64, vector, meta);
         Ok(())
@@ -59,18 +71,19 @@ impl DsqpExecutor {
     pub fn execute_vector_compact(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
 
-        let mut stores = VECTOR_STORES.write().map_err(|e| {
-            PksError::Internal(format!("获取向量索引写锁失败: {}", e))
-        })?;
+        let mut stores = VECTOR_STORES
+            .write()
+            .map_err(|e| PksError::Internal(format!("获取向量索引写锁失败: {}", e)))?;
 
         let (fragment_rate, live_count) = match stores.get_mut(&store_key) {
             Some(store) => {
                 let mut store = store.lock();
                 (store.compact(), store.len())
-            },
+            }
             None => {
                 return Ok(DsqpResponse::ok(
-                    "vector_compact", &req.table,
+                    "vector_compact",
+                    &req.table,
                     vec![HashMap::from([("message".into(), json!("未找到向量索引"))])],
                     Some(0),
                 ));
@@ -78,9 +91,13 @@ impl DsqpExecutor {
         };
 
         Ok(DsqpResponse::ok(
-            "vector_compact", &req.table,
+            "vector_compact",
+            &req.table,
             vec![HashMap::from([
-                ("fragment_rate".into(), json!(format!("{:.4}", fragment_rate))),
+                (
+                    "fragment_rate".into(),
+                    json!(format!("{:.4}", fragment_rate)),
+                ),
                 ("live_vectors".into(), json!(live_count)),
             ])],
             Some(1),

@@ -10,8 +10,10 @@ use super::{DsqpExecutor, AUTO_ID, INDEX_REBUILD_LOCK};
 use crate::error::{PksError, PksResult};
 use crate::protocol::{ChangeEventType, DsqpOperation, DsqpRequest, DsqpResponse};
 use crate::storage::agent_memory;
-use crate::storage::observer::{self as obs, cleanup_push_subscription, drain_push_events,
-    has_push_events, pull_events, register_push_subscription};
+use crate::storage::observer::{
+    self as obs, cleanup_push_subscription, drain_push_events, has_push_events, pull_events,
+    register_push_subscription,
+};
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
@@ -23,7 +25,12 @@ impl DsqpExecutor {
 
         // 检查是否需要过滤条件
         let filters = if !req.filters.is_empty() {
-            Some(req.filters.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            Some(
+                req.filters
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
+            )
         } else {
             None
         };
@@ -35,7 +42,10 @@ impl DsqpExecutor {
         data.insert("subscription_id".into(), json!(sub_id));
         data.insert("table".into(), json!(table));
         data.insert("push_mode".into(), json!("notification"));
-        data.insert("transport".into(), json!("stdio=MCP notification, http=SSE"));
+        data.insert(
+            "transport".into(),
+            json!("stdio=MCP notification, http=SSE"),
+        );
         Ok(DsqpResponse {
             status: "success".into(),
             data: vec![data],
@@ -204,12 +214,8 @@ impl DsqpExecutor {
             .and_then(|v| v.as_f64())
             .unwrap_or(0.5) as f32;
 
-        let mem = agent_memory::create_memory(
-            &content,
-            memory_type.clone(),
-            importance,
-            req.data_map(),
-        );
+        let mem =
+            agent_memory::create_memory(&content, memory_type.clone(), importance, req.data_map());
 
         let key = AUTO_ID.fetch_add(1, Ordering::SeqCst) as i64;
         let mut values = HashMap::new();
@@ -282,7 +288,9 @@ impl DsqpExecutor {
                         .partial_cmp(&bm25_a)
                         .unwrap_or(std::cmp::Ordering::Equal)
                         .then_with(|| {
-                            imp_b.partial_cmp(&imp_a).unwrap_or(std::cmp::Ordering::Equal)
+                            imp_b
+                                .partial_cmp(&imp_a)
+                                .unwrap_or(std::cmp::Ordering::Equal)
                         })
                 });
                 Ok(resp)
@@ -306,10 +314,7 @@ impl DsqpExecutor {
 
     /// AI Agent 记忆删除
     pub fn execute_forget(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let id = req
-            .data_map()
-            .get("id")
-            .and_then(|v| v.as_i64());
+        let id = req.data_map().get("id").and_then(|v| v.as_i64());
 
         match id {
             Some(id) => {
@@ -321,12 +326,7 @@ impl DsqpExecutor {
                 let mut data = HashMap::new();
                 data.insert("id".into(), json!(id));
                 data.insert("forgotten".into(), json!(true));
-                Ok(DsqpResponse::ok(
-                    "forget",
-                    &req.table,
-                    vec![data],
-                    Some(1),
-                ))
+                Ok(DsqpResponse::ok("forget", &req.table, vec![data], Some(1)))
             }
             None => Err(PksError::ValidationError(
                 "forget 操作需要提供 id 字段".into(),

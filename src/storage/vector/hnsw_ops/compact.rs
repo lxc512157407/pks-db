@@ -52,7 +52,9 @@ impl HnswIndex {
     ///
     /// 当 batch_size 超过阈值时，使用 GPU 批量计算距离
     pub fn batch_search(&self, queries: &[Vec<f32>], k: usize) -> Vec<Vec<(VectorId, f32)>> {
-        if queries.is_empty() { return vec![]; }
+        if queries.is_empty() {
+            return vec![];
+        }
 
         if queries.len() < 32 {
             return queries.iter().map(|q| self.search(q, k)).collect();
@@ -73,7 +75,9 @@ impl HnswIndex {
         let mut results = Vec::with_capacity(queries.len());
         for query in queries {
             let dists = super::super::super::gpu::batch_distance(query, &data_flat, dim);
-            let mut pairs: Vec<(VectorId, f32)> = all_vectors.iter().zip(dists.iter())
+            let mut pairs: Vec<(VectorId, f32)> = all_vectors
+                .iter()
+                .zip(dists.iter())
                 .map(|((id, _), &d)| (*id, d))
                 .collect();
             pairs.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
@@ -85,7 +89,8 @@ impl HnswIndex {
 
     /// 收集所有存活向量的 (id, vec) 对
     fn collect_all_vectors(&self) -> Vec<(VectorId, &[f32])> {
-        self.nodes.iter()
+        self.nodes
+            .iter()
             .filter_map(|opt| opt.as_ref().map(|n| (n.id, n.vector.as_slice())))
             .collect()
     }

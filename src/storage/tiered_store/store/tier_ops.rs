@@ -1,6 +1,6 @@
+use super::super::warm_block::WarmBlock;
 /// TieredStore 降级/淘汰/晋升操作
 use super::core::TieredStore;
-use super::super::warm_block::WarmBlock;
 use crate::storage::columnar_store::ColumnBlock;
 
 /// Warm → Hot 晋升结果：(列块, 主键, 删除标记, 行数)
@@ -16,8 +16,22 @@ impl TieredStore {
     }
 
     /// 将 Hot 块降级到 Warm（带列数据压缩）
-    pub fn demote_block(&mut self, block_idx: usize, keys: Vec<i64>, deleted: Vec<bool>, row_count: usize, columns: &[ColumnBlock]) {
-        let warm = WarmBlock::from_columns(block_idx, keys, deleted, row_count, columns, &self.config.compress_config);
+    pub fn demote_block(
+        &mut self,
+        block_idx: usize,
+        keys: Vec<i64>,
+        deleted: Vec<bool>,
+        row_count: usize,
+        columns: &[ColumnBlock],
+    ) {
+        let warm = WarmBlock::from_columns(
+            block_idx,
+            keys,
+            deleted,
+            row_count,
+            columns,
+            &self.config.compress_config,
+        );
         let warm_size = warm.memory_usage();
         self.stats.memory_saved += warm.original_size.saturating_sub(warm_size);
         self.remove_from_hot(block_idx);
@@ -28,7 +42,9 @@ impl TieredStore {
     fn remove_from_hot(&mut self, block_idx: usize) {
         if let Some(size) = self.hot_blocks.remove(&block_idx) {
             self.hot_memory -= size;
-            if let Some(pos) = self.hot_lru.iter().position(|&x| x == block_idx) { self.hot_lru.remove(pos); }
+            if let Some(pos) = self.hot_lru.iter().position(|&x| x == block_idx) {
+                self.hot_lru.remove(pos);
+            }
         }
     }
 
@@ -66,12 +82,16 @@ impl TieredStore {
     }
 
     pub(super) fn remove_from_warm_lru(&mut self, block_idx: usize) {
-        if let Some(pos) = self.warm_lru.iter().position(|&x| x == block_idx) { self.warm_lru.remove(pos); }
+        if let Some(pos) = self.warm_lru.iter().position(|&x| x == block_idx) {
+            self.warm_lru.remove(pos);
+        }
     }
 
     /// 返回需要降级的 Hot 块索引列表
     pub fn needs_demotion(&self) -> Vec<usize> {
-        if !self.hot_over_budget() { return Vec::new(); }
+        if !self.hot_over_budget() {
+            return Vec::new();
+        }
         let excess = self.hot_memory.saturating_sub(self.config.hot_budget);
         let mut to_demote = Vec::new();
         let mut freed = 0usize;
@@ -79,7 +99,9 @@ impl TieredStore {
             if let Some(&size) = self.hot_blocks.get(&idx) {
                 to_demote.push(idx);
                 freed += size;
-                if freed >= excess { break; }
+                if freed >= excess {
+                    break;
+                }
             }
         }
         to_demote
@@ -87,13 +109,18 @@ impl TieredStore {
 
     /// 淘汰 Warm 层超预算的块
     pub fn evict_over_budget(&mut self) -> Vec<WarmBlock> {
-        if !self.warm_over_budget() { return Vec::new(); }
+        if !self.warm_over_budget() {
+            return Vec::new();
+        }
         let excess = self.warm_memory.saturating_sub(self.config.warm_budget);
         let mut evicted = Vec::new();
         let mut freed = 0usize;
         while freed < excess {
             match self.evict_one() {
-                Some(warm) => { freed += warm.memory_usage(); evicted.push(warm); }
+                Some(warm) => {
+                    freed += warm.memory_usage();
+                    evicted.push(warm);
+                }
                 None => break,
             }
         }

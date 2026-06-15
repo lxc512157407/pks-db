@@ -1,4 +1,4 @@
-﻿//! StorageBackend trait 实现
+//! StorageBackend trait 实现
 //!
 //! 将 PaxBackend 的 StorageBackend trait 实现从 mod.rs 拆分出来，
 //! 以满足单文件不超过 300 行的架构约束。
@@ -13,24 +13,42 @@ use std::sync::Arc;
 
 /// 安全获取写锁，锁中毒时返回错误
 #[inline]
-fn write_tables(tables: &std::sync::RwLock<HashMap<String, PaxTable>>) -> PksResult<std::sync::RwLockWriteGuard<'_, HashMap<String, PaxTable>>> {
-    tables.write().map_err(|e| PksError::InvalidOperation(format!("write lock poisoned: {}", e)))
+fn write_tables(
+    tables: &std::sync::RwLock<HashMap<String, PaxTable>>,
+) -> PksResult<std::sync::RwLockWriteGuard<'_, HashMap<String, PaxTable>>> {
+    tables
+        .write()
+        .map_err(|e| PksError::InvalidOperation(format!("write lock poisoned: {}", e)))
 }
 
 /// 安全获取读锁，锁中毒时返回错误
 #[inline]
-fn read_tables(tables: &std::sync::RwLock<HashMap<String, PaxTable>>) -> PksResult<std::sync::RwLockReadGuard<'_, HashMap<String, PaxTable>>> {
-    tables.read().map_err(|e| PksError::InvalidOperation(format!("read lock poisoned: {}", e)))
+fn read_tables(
+    tables: &std::sync::RwLock<HashMap<String, PaxTable>>,
+) -> PksResult<std::sync::RwLockReadGuard<'_, HashMap<String, PaxTable>>> {
+    tables
+        .read()
+        .map_err(|e| PksError::InvalidOperation(format!("read lock poisoned: {}", e)))
 }
 
 /// 获取指定表的读引用，表不存在时返回错误
-fn get_table_read<'a>(tables: &'a HashMap<String, PaxTable>, table: &str) -> PksResult<&'a PaxTable> {
-    tables.get(table).ok_or_else(|| PksError::StorageError(format!("表 {} 不存在", table)))
+fn get_table_read<'a>(
+    tables: &'a HashMap<String, PaxTable>,
+    table: &str,
+) -> PksResult<&'a PaxTable> {
+    tables
+        .get(table)
+        .ok_or_else(|| PksError::StorageError(format!("表 {} 不存在", table)))
 }
 
 /// 获取指定表的写引用，表不存在时返回错误
-fn get_table_write<'a>(tables: &'a mut HashMap<String, PaxTable>, table: &str) -> PksResult<&'a mut PaxTable> {
-    tables.get_mut(table).ok_or_else(|| PksError::StorageError(format!("表 {} 不存在", table)))
+fn get_table_write<'a>(
+    tables: &'a mut HashMap<String, PaxTable>,
+    table: &str,
+) -> PksResult<&'a mut PaxTable> {
+    tables
+        .get_mut(table)
+        .ok_or_else(|| PksError::StorageError(format!("表 {} 不存在", table)))
 }
 
 impl StorageBackend for PaxBackend {
@@ -54,18 +72,28 @@ impl StorageBackend for PaxBackend {
         }
 
         let tables_ref = &self.tables;
-        self.wal.wal_replay(|table, key, op| {
-            // wal_replay 闭包签名为 Fn() -> ()，无法返回 Result，
-            // 此处用 unwrap_or_default 回退（锁中毒时跳过该条 WAL 记录）
-            let Ok(mut tables) = write_tables(tables_ref) else { return; };
-            if let Some(t) = tables.get_mut(table) {
-                match op {
-                    PaxWalOp::Insert(values) => { t.insert_row(key, values.clone()); }
-                    PaxWalOp::Update(updates) => { let _ = t.update_row(key, updates); }
-                    PaxWalOp::Delete => { t.delete_row(key); }
+        self.wal
+            .wal_replay(|table, key, op| {
+                // wal_replay 闭包签名为 Fn() -> ()，无法返回 Result，
+                // 此处用 unwrap_or_default 回退（锁中毒时跳过该条 WAL 记录）
+                let Ok(mut tables) = write_tables(tables_ref) else {
+                    return;
+                };
+                if let Some(t) = tables.get_mut(table) {
+                    match op {
+                        PaxWalOp::Insert(values) => {
+                            t.insert_row(key, values.clone());
+                        }
+                        PaxWalOp::Update(updates) => {
+                            let _ = t.update_row(key, updates);
+                        }
+                        PaxWalOp::Delete => {
+                            t.delete_row(key);
+                        }
+                    }
                 }
-            }
-        }).map_err(|e| PksError::DatabaseError(format!("WAL 重放失败: {}", e)))?;
+            })
+            .map_err(|e| PksError::DatabaseError(format!("WAL 重放失败: {}", e)))?;
 
         Ok(())
     }
@@ -77,7 +105,8 @@ impl StorageBackend for PaxBackend {
     }
 
     fn insert(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {
-        self.wal.wal_append(table, key, PaxWalOp::Insert(values.clone()))
+        self.wal
+            .wal_append(table, key, PaxWalOp::Insert(values.clone()))
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
         let mut tables = write_tables(&self.tables)?;
         get_table_write(&mut tables, table)?.insert_row(key, values);
@@ -87,7 +116,8 @@ impl StorageBackend for PaxBackend {
     fn insert_many(&self, table: &str, rows: &[(i64, HashMap<String, Value>)]) -> PksResult<()> {
         // 批量写入 WAL，确保崩溃恢复
         for (key, values) in rows {
-            self.wal.wal_append(table, *key, PaxWalOp::Insert(values.clone()))
+            self.wal
+                .wal_append(table, *key, PaxWalOp::Insert(values.clone()))
                 .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
         }
         let mut tables = write_tables(&self.tables)?;
@@ -109,7 +139,8 @@ impl StorageBackend for PaxBackend {
                 map.insert(field_names[i].clone(), val.to_json_value());
             }
         }
-        self.wal.wal_append(table, key, PaxWalOp::Insert(map))
+        self.wal
+            .wal_append(table, key, PaxWalOp::Insert(map))
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
         let mut tables = write_tables(&self.tables)?;
         get_table_write(&mut tables, table)?.insert_compact_row(key, values);
@@ -138,7 +169,8 @@ impl StorageBackend for PaxBackend {
     }
 
     fn update_binary(&self, table: &str, key: i64, updates: &[CompactValue]) -> PksResult<()> {
-        self.wal.wal_append(table, key, PaxWalOp::Update(HashMap::new()))
+        self.wal
+            .wal_append(table, key, PaxWalOp::Update(HashMap::new()))
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
         let mut tables = write_tables(&self.tables)?;
         let t = get_table_write(&mut tables, table)?;
@@ -159,14 +191,20 @@ impl StorageBackend for PaxBackend {
     }
 
     fn update(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {
-        self.wal.wal_append(table, key, PaxWalOp::Update(values.clone()))
+        self.wal
+            .wal_append(table, key, PaxWalOp::Update(values.clone()))
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
         let mut tables = write_tables(&self.tables)?;
         get_table_write(&mut tables, table)?.update_row(key, &values);
         Ok(())
     }
 
-    fn update_atomic(&self, table: &str, key: i64, atomic_data: &HashMap<String, Value>) -> PksResult<()> {
+    fn update_atomic(
+        &self,
+        table: &str,
+        key: i64,
+        atomic_data: &HashMap<String, Value>,
+    ) -> PksResult<()> {
         let mut tables = write_tables(&self.tables)?;
         let t = get_table_write(&mut tables, table)?;
 
@@ -177,12 +215,15 @@ impl StorageBackend for PaxBackend {
                 if offset < block.row_count && !block.deleted[offset] {
                     for (field_name, op_value) in atomic_data {
                         if let Some(&col_idx) = t.field_index.get(field_name) {
-                            if col_idx < block.columns.len() && offset < block.columns[col_idx].data.len() {
+                            if col_idx < block.columns.len()
+                                && offset < block.columns[col_idx].data.len()
+                            {
                                 let current = &block.columns[col_idx].data[offset];
                                 let new_cv = utils::apply_atomic_op(current, op_value);
                                 block.columns[col_idx].data[offset] = new_cv;
                                 block.columns[col_idx].null_bitmap[offset] = false;
-                                block.columns[col_idx].zone_map = Some(utils::compute_zone_map(&block.columns[col_idx].data));
+                                block.columns[col_idx].zone_map =
+                                    Some(utils::compute_zone_map(&block.columns[col_idx].data));
                             }
                         }
                     }
@@ -194,7 +235,8 @@ impl StorageBackend for PaxBackend {
     }
 
     fn delete_binary(&self, table: &str, key: i64) -> PksResult<()> {
-        self.wal.wal_append(table, key, PaxWalOp::Delete)
+        self.wal
+            .wal_append(table, key, PaxWalOp::Delete)
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
         let mut tables = write_tables(&self.tables)?;
         get_table_write(&mut tables, table)?.delete_row(key);
@@ -231,14 +273,17 @@ impl StorageBackend for PaxBackend {
         let tables = read_tables(&self.tables)?;
         let t = get_table_read(&tables, table)?;
         let rows = t.scan_all();
-        Ok(rows.into_iter().map(|row| {
-            let key = row.key;
-            let mut buf = Vec::with_capacity(row.values.len() * 16);
-            for val in row.values.iter() {
-                crate::storage::binary_codec::encode_value_to_bytes(val, &mut buf);
-            }
-            (key, buf)
-        }).collect())
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let key = row.key;
+                let mut buf = Vec::with_capacity(row.values.len() * 16);
+                for val in row.values.iter() {
+                    crate::storage::binary_codec::encode_value_to_bytes(val, &mut buf);
+                }
+                (key, buf)
+            })
+            .collect())
     }
 
     fn scan_range(&self, table: &str, start: i64, end: i64) -> PksResult<Vec<Row>> {
@@ -246,7 +291,9 @@ impl StorageBackend for PaxBackend {
         let tables = read_tables(&self.tables)?;
         let t = get_table_read(&tables, table)?;
         // 利用 key_index 做范围查找，避免全表扫描
-        let matched_keys: Vec<i64> = t.key_index.keys()
+        let matched_keys: Vec<i64> = t
+            .key_index
+            .keys()
             .filter(|&&k| k >= start && k <= end)
             .copied()
             .collect();
@@ -262,7 +309,11 @@ impl StorageBackend for PaxBackend {
     fn count(&self, table: &str) -> PksResult<u64> {
         let tables = read_tables(&self.tables)?;
         let t = get_table_read(&tables, table)?;
-        let rotated: usize = t.blocks.iter().map(|b| b.row_count - b.deleted.iter().filter(|&&d| d).count()).sum();
+        let rotated: usize = t
+            .blocks
+            .iter()
+            .map(|b| b.row_count - b.deleted.iter().filter(|&&d| d).count())
+            .sum();
         Ok((rotated + t.buffer.len()) as u64)
     }
 

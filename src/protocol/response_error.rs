@@ -47,11 +47,7 @@ impl DsqpError {
     }
 
     /// 创建携带详情的错误
-    pub fn with_detail(
-        code: DsqpErrorCode,
-        message: impl Into<String>,
-        detail: Value,
-    ) -> Self {
+    pub fn with_detail(code: DsqpErrorCode, message: impl Into<String>, detail: Value) -> Self {
         Self {
             code,
             message: message.into(),

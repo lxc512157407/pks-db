@@ -1,9 +1,9 @@
-/// Vamana 图构建和搜索
-use std::collections::{BinaryHeap, HashSet};
-use serde::{Deserialize, Serialize};
-use super::config::VamanaConfig;
 use super::super::helpers::{OrderedFloat, SimpleRng};
 use super::super::pq::PqCodec;
+use super::config::VamanaConfig;
+use serde::{Deserialize, Serialize};
+/// Vamana 图构建和搜索
+use std::collections::{BinaryHeap, HashSet};
 
 /// Vamana graph node
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -91,7 +91,9 @@ impl VamanaGraph {
 
     fn search_with_pq(&self, query_code: &[u8], k: usize) -> Vec<(u32, f32)> {
         let n = self.nodes.len();
-        if n == 0 { return vec![]; }
+        if n == 0 {
+            return vec![];
+        }
         let mut visited = HashSet::new();
         let mut best: BinaryHeap<std::cmp::Reverse<(OrderedFloat, u32)>> = BinaryHeap::new();
         let mut candidates: BinaryHeap<(OrderedFloat, u32)> = BinaryHeap::new();
@@ -104,7 +106,9 @@ impl VamanaGraph {
             let dist = -neg_dist;
             if best.len() >= k {
                 if let Some(std::cmp::Reverse((OrderedFloat(furthest), _))) = best.peek() {
-                    if dist > -*furthest { break; }
+                    if dist > -*furthest {
+                        break;
+                    }
                 }
             }
             for &nb in &self.nodes[node_idx as usize].neighbors {
@@ -113,7 +117,9 @@ impl VamanaGraph {
                     if best.len() < k || nb_dist < self.best_max_dist(&best) {
                         candidates.push((OrderedFloat(-nb_dist), nb));
                         best.push(std::cmp::Reverse((OrderedFloat(-nb_dist), nb)));
-                        if best.len() > k { best.pop(); }
+                        if best.len() > k {
+                            best.pop();
+                        }
                     }
                 }
             }
@@ -129,21 +135,32 @@ impl VamanaGraph {
         let max_degree = self.config.max_degree;
         let mut selected: Vec<u32> = Vec::with_capacity(max_degree);
         for &(cand_idx, cand_dist) in candidates {
-            if selected.len() >= max_degree { break; }
-            if cand_idx == query_idx { continue; }
+            if selected.len() >= max_degree {
+                break;
+            }
+            if cand_idx == query_idx {
+                continue;
+            }
             let cand_code = &self.nodes[cand_idx as usize].pq_code;
             let mut diverse = true;
             for &sel_idx in &selected {
                 let sel_code = &self.nodes[sel_idx as usize].pq_code;
                 let inter_dist = self.pq_distance(cand_code, sel_code);
-                if inter_dist < alpha * cand_dist { diverse = false; break; }
+                if inter_dist < alpha * cand_dist {
+                    diverse = false;
+                    break;
+                }
             }
-            if diverse { selected.push(cand_idx); }
+            if diverse {
+                selected.push(cand_idx);
+            }
         }
         if selected.len() < max_degree.min(candidates.len()) {
             let sel_set: HashSet<u32> = selected.iter().copied().collect();
             for &(cand_idx, _) in candidates {
-                if selected.len() >= max_degree { break; }
+                if selected.len() >= max_degree {
+                    break;
+                }
                 if cand_idx != query_idx && !sel_set.contains(&cand_idx) {
                     selected.push(cand_idx);
                 }
@@ -163,7 +180,9 @@ impl VamanaGraph {
                 if ca < self.pq_codec.codebooks[s].len() && cb < self.pq_codec.codebooks[s].len() {
                     let a = &self.pq_codec.codebooks[s][ca];
                     let b = &self.pq_codec.codebooks[s][cb];
-                    for i in 0..sub_dim { total_dot += a[i] * b[i]; }
+                    for i in 0..sub_dim {
+                        total_dot += a[i] * b[i];
+                    }
                 }
             }
             return -total_dot;
@@ -175,15 +194,24 @@ impl VamanaGraph {
             if ca < self.pq_codec.codebooks[s].len() && cb < self.pq_codec.codebooks[s].len() {
                 let a = &self.pq_codec.codebooks[s][ca];
                 let b = &self.pq_codec.codebooks[s][cb];
-                for i in 0..sub_dim { let diff = a[i] - b[i]; total += diff * diff; }
+                for i in 0..sub_dim {
+                    let diff = a[i] - b[i];
+                    total += diff * diff;
+                }
             }
         }
-        if self.config.metric_code == 1 { total.sqrt() } else { total }
+        if self.config.metric_code == 1 {
+            total.sqrt()
+        } else {
+            total
+        }
     }
 
     fn find_medoid(&self) -> u32 {
         let n = self.nodes.len();
-        if n == 0 { return 0; }
+        if n == 0 {
+            return 0;
+        }
         let sample_size = n.min(100);
         let mut best_idx = 0u32;
         let mut best_total = f32::MAX;
@@ -194,25 +222,33 @@ impl VamanaGraph {
                     total += self.pq_distance(&self.nodes[i].pq_code, &self.nodes[j].pq_code);
                 }
             }
-            if total < best_total { best_total = total; best_idx = i as u32; }
+            if total < best_total {
+                best_total = total;
+                best_idx = i as u32;
+            }
         }
         best_idx
     }
 
     fn best_max_dist(&self, heap: &BinaryHeap<std::cmp::Reverse<(OrderedFloat, u32)>>) -> f32 {
-        heap.peek().map(|std::cmp::Reverse((OrderedFloat(d), _))| -*d).unwrap_or(f32::MAX)
+        heap.peek()
+            .map(|std::cmp::Reverse((OrderedFloat(d), _))| -*d)
+            .unwrap_or(f32::MAX)
     }
 
     /// Search using PQ code approximate distance
     pub fn search(&self, query: &[f32], k: usize) -> Vec<(u64, f32)> {
         let n = self.nodes.len();
-        if n == 0 { return vec![]; }
+        if n == 0 {
+            return vec![];
+        }
         let dist_table = self.pq_codec.distance_table(query);
         let mut visited = HashSet::new();
         let mut best: BinaryHeap<std::cmp::Reverse<(OrderedFloat, u32)>> = BinaryHeap::new();
         let mut candidates: BinaryHeap<(OrderedFloat, u32)> = BinaryHeap::new();
         let entry = self.entry_point;
-        let entry_dist = PqCodec::distance_with_table(&dist_table, &self.nodes[entry as usize].pq_code);
+        let entry_dist =
+            PqCodec::distance_with_table(&dist_table, &self.nodes[entry as usize].pq_code);
         visited.insert(entry);
         candidates.push((OrderedFloat(-entry_dist), entry));
         best.push(std::cmp::Reverse((OrderedFloat(-entry_dist), entry)));
@@ -220,16 +256,21 @@ impl VamanaGraph {
             let dist = -neg_dist;
             if best.len() >= k {
                 if let Some(std::cmp::Reverse((OrderedFloat(furthest), _))) = best.peek() {
-                    if dist > -*furthest { break; }
+                    if dist > -*furthest {
+                        break;
+                    }
                 }
             }
             for &nb in &self.nodes[node_idx as usize].neighbors {
                 if visited.insert(nb) {
-                    let nb_dist = PqCodec::distance_with_table(&dist_table, &self.nodes[nb as usize].pq_code);
+                    let nb_dist =
+                        PqCodec::distance_with_table(&dist_table, &self.nodes[nb as usize].pq_code);
                     if best.len() < k || nb_dist < self.best_max_dist(&best) {
                         candidates.push((OrderedFloat(-nb_dist), nb));
                         best.push(std::cmp::Reverse((OrderedFloat(-nb_dist), nb)));
-                        if best.len() > k { best.pop(); }
+                        if best.len() > k {
+                            best.pop();
+                        }
                     }
                 }
             }
@@ -240,8 +281,12 @@ impl VamanaGraph {
             .collect()
     }
 
-    pub fn len(&self) -> usize { self.nodes.len() }
-    pub fn is_empty(&self) -> bool { self.nodes.is_empty() }
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
 
     pub fn memory_usage(&self) -> usize {
         let pq_size: usize = self.nodes.iter().map(|n| n.pq_code.len()).sum();

@@ -29,14 +29,14 @@ impl BalancedPartition {
         sorted.sort_by(|a, b| {
             let min_a = a.1 .1.iter().fold(f32::INFINITY, |m, &d| m.min(d));
             let min_b = b.1 .1.iter().fold(f32::INFINITY, |m, &d| m.min(d));
-            min_a.partial_cmp(&min_b).unwrap_or(std::cmp::Ordering::Equal)
+            min_a
+                .partial_cmp(&min_b)
+                .unwrap_or(std::cmp::Ordering::Equal)
         });
 
         for (orig_idx, (_id, distances)) in sorted {
-            let mut candidates: Vec<(usize, f32)> = distances.iter()
-                .enumerate()
-                .map(|(p, &d)| (p, d))
-                .collect();
+            let mut candidates: Vec<(usize, f32)> =
+                distances.iter().enumerate().map(|(p, &d)| (p, d)).collect();
             candidates.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
 
             let mut assigned = false;
@@ -50,7 +50,8 @@ impl BalancedPartition {
             }
 
             if !assigned {
-                if let Some(min_part) = partition_counts.iter()
+                if let Some(min_part) = partition_counts
+                    .iter()
                     .enumerate()
                     .min_by_key(|(_, &c)| c)
                     .map(|(i, _)| i)

@@ -1,4 +1,4 @@
-﻿//! SM9 密钥封装与解封
+//! SM9 密钥封装与解封
 //!
 //! 基于 GM/T 0044-2025 国家标准。
 //! 使用 Tate 配对实现基于标识的密钥封装/解封。
@@ -18,7 +18,11 @@ use crate::error::PksResult;
 /// 3. w = g^r
 /// 4. K = KDF(w || ID, klen)
 /// 5. 输出 (K, R 的编码)
-pub fn sm9_wrap(master_public: &EcPoint, id: &[u8], key_length: usize) -> PksResult<(Vec<u8>, Vec<u8>)> {
+pub fn sm9_wrap(
+    master_public: &EcPoint,
+    id: &[u8],
+    key_length: usize,
+) -> PksResult<(Vec<u8>, Vec<u8>)> {
     let curve = Sm9Curve::params();
     let g1 = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
 

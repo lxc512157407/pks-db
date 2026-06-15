@@ -1,4 +1,4 @@
-﻿//! 类型转换工具：CompactValue / ColumnValue / JSON / Row 互转
+//! 类型转换工具：CompactValue / ColumnValue / JSON / Row 互转
 
 use crate::storage::columnar_store::ColumnValue;
 use crate::storage::pks_backend::{CompactValue, Row, SmallStr};
@@ -69,11 +69,7 @@ pub fn column_value_to_json(cv: &ColumnValue) -> Value {
 }
 
 /// HashMap<String, Value> → Row
-pub fn values_to_row(
-    key: i64,
-    values: &HashMap<String, Value>,
-    field_names: &[String],
-) -> Row {
+pub fn values_to_row(key: i64, values: &HashMap<String, Value>, field_names: &[String]) -> Row {
     let mut row_values = smallvec::smallvec![];
     for fname in field_names {
         let cv = match values.get(fname) {

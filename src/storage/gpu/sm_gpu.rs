@@ -73,12 +73,30 @@ impl GpuContext {
         let ds = unsafe { self.device.allocate_descriptor_sets(&ds_alloc) }
             .map_err(|e| format!("Failed to allocate descriptor sets: {}", e))?;
         let buf_infos = [
-            vk::DescriptorBufferInfo::default().buffer(bufs.scalar_buf).offset(0).range(scalar_bytes),
-            vk::DescriptorBufferInfo::default().buffer(bufs.px_buf).offset(0).range(point_bytes),
-            vk::DescriptorBufferInfo::default().buffer(bufs.py_buf).offset(0).range(point_bytes),
-            vk::DescriptorBufferInfo::default().buffer(bufs.rx_buf).offset(0).range(result_bytes),
-            vk::DescriptorBufferInfo::default().buffer(bufs.ry_buf).offset(0).range(result_bytes),
-            vk::DescriptorBufferInfo::default().buffer(bufs.inf_buf).offset(0).range(inf_bytes),
+            vk::DescriptorBufferInfo::default()
+                .buffer(bufs.scalar_buf)
+                .offset(0)
+                .range(scalar_bytes),
+            vk::DescriptorBufferInfo::default()
+                .buffer(bufs.px_buf)
+                .offset(0)
+                .range(point_bytes),
+            vk::DescriptorBufferInfo::default()
+                .buffer(bufs.py_buf)
+                .offset(0)
+                .range(point_bytes),
+            vk::DescriptorBufferInfo::default()
+                .buffer(bufs.rx_buf)
+                .offset(0)
+                .range(result_bytes),
+            vk::DescriptorBufferInfo::default()
+                .buffer(bufs.ry_buf)
+                .offset(0)
+                .range(result_bytes),
+            vk::DescriptorBufferInfo::default()
+                .buffer(bufs.inf_buf)
+                .offset(0)
+                .range(inf_bytes),
         ];
         let writes: Vec<_> = (0..6)
             .map(|i| {
@@ -89,7 +107,9 @@ impl GpuContext {
                     .buffer_info(std::slice::from_ref(&buf_infos[i]))
             })
             .collect();
-        unsafe { self.device.update_descriptor_sets(&writes, &[]); }
+        unsafe {
+            self.device.update_descriptor_sets(&writes, &[]);
+        }
         Ok(ds[0])
     }
 
@@ -121,14 +141,24 @@ impl GpuContext {
         self.wait_fence()?;
         let bufs = self.create_ec_buffers(scalar_bytes, point_bytes, result_bytes, inf_bytes)?;
         let ds = self.setup_ec_descriptors(
-            &bufs, self.sm2_desc_pool, &self.sm2_descriptor_set_layout,
-            scalar_bytes, point_bytes, result_bytes, inf_bytes,
-            scalars, base_x, base_y,
+            &bufs,
+            self.sm2_desc_pool,
+            &self.sm2_descriptor_set_layout,
+            scalar_bytes,
+            point_bytes,
+            result_bytes,
+            inf_bytes,
+            scalars,
+            base_x,
+            base_y,
         )?;
         let wg = (count as u32).div_ceil(64);
         self.record_dispatch(
-            self.sm2_pipeline, self.sm2_pipeline_layout, &[ds],
-            &(count as u32).to_le_bytes(), wg,
+            self.sm2_pipeline,
+            self.sm2_pipeline_layout,
+            &[ds],
+            &(count as u32).to_le_bytes(),
+            wg,
         )?;
         self.submit_and_wait()?;
         let result_x = self.download_buffer_u32(bufs.rx_buf, count * 8)?;
@@ -156,14 +186,24 @@ impl GpuContext {
         self.wait_fence()?;
         let bufs = self.create_ec_buffers(scalar_bytes, point_bytes, result_bytes, inf_bytes)?;
         let ds = self.setup_ec_descriptors(
-            &bufs, self.sm9_desc_pool, &self.sm9_descriptor_set_layout,
-            scalar_bytes, point_bytes, result_bytes, inf_bytes,
-            scalars, base_x, base_y,
+            &bufs,
+            self.sm9_desc_pool,
+            &self.sm9_descriptor_set_layout,
+            scalar_bytes,
+            point_bytes,
+            result_bytes,
+            inf_bytes,
+            scalars,
+            base_x,
+            base_y,
         )?;
         let wg = (count as u32).div_ceil(64);
         self.record_dispatch(
-            self.sm9_pipeline, self.sm9_pipeline_layout, &[ds],
-            &(count as u32).to_le_bytes(), wg,
+            self.sm9_pipeline,
+            self.sm9_pipeline_layout,
+            &[ds],
+            &(count as u32).to_le_bytes(),
+            wg,
         )?;
         self.submit_and_wait()?;
         let result_x = self.download_buffer_u32(bufs.rx_buf, count * 8)?;

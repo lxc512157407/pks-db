@@ -42,13 +42,17 @@ impl SharedPartitionScan {
             if !partitions_to_scan.contains(&partition_id) {
                 continue;
             }
-            if ids.is_empty() { continue; }
+            if ids.is_empty() {
+                continue;
+            }
 
             let queries_for_partition: Vec<usize> = (0..num_queries)
                 .filter(|&q| query_partitions[q].contains(&partition_id))
                 .collect();
 
-            if queries_for_partition.is_empty() { continue; }
+            if queries_for_partition.is_empty() {
+                continue;
+            }
 
             let _num_vecs = ids.len();
             let q_indices = &queries_for_partition;
@@ -59,7 +63,8 @@ impl SharedPartitionScan {
 
                 for &q_idx in q_indices {
                     let query = &queries[q_idx];
-                    let dist: f32 = query.iter()
+                    let dist: f32 = query
+                        .iter()
                         .zip(vec_data.iter())
                         .map(|(q, v)| (q - v) * (q - v))
                         .sum();
@@ -74,7 +79,11 @@ impl SharedPartitionScan {
         }
 
         for results in &mut all_results {
-            results.sort_by(|a, b| a.distance.partial_cmp(&b.distance).unwrap_or(std::cmp::Ordering::Equal));
+            results.sort_by(|a, b| {
+                a.distance
+                    .partial_cmp(&b.distance)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
             results.truncate(k);
         }
 

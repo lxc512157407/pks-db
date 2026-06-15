@@ -1,6 +1,5 @@
 /// Adversarial tests: edge cases, race conditions, and potential bugs
 /// targeting BitcaskBackend and PksEngine.
-
 use pks_db::entity::EntityDef;
 use pks_db::storage::bitcask::engine::PksEngine;
 use pks_db::storage::bitcask_backend::BitcaskBackend;
@@ -84,7 +83,9 @@ mod negative_keys {
 
         let mut values = HashMap::new();
         values.insert("v".to_string(), json!("zero"));
-        backend.insert(&table, 0, values).expect("insert key=0 failed");
+        backend
+            .insert(&table, 0, values)
+            .expect("insert key=0 failed");
 
         let row = backend
             .get(&table, 0)
@@ -182,10 +183,7 @@ mod concurrent_write_conflict {
                 bar.wait();
                 // Read-modify-write (non-atomic, last-writer-wins)
                 let row = b.get(&t, 1).unwrap().unwrap();
-                let counter = row
-                    .get("counter")
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(0);
+                let counter = row.get("counter").and_then(|v| v.as_i64()).unwrap_or(0);
                 let mut update = HashMap::new();
                 update.insert("counter".to_string(), json!(counter + 1));
                 b.update(&t, 1, update)
@@ -194,7 +192,8 @@ mod concurrent_write_conflict {
         }
 
         for h in handles {
-            h.join().expect("thread panicked - data corruption detected");
+            h.join()
+                .expect("thread panicked - data corruption detected");
         }
 
         // Verify the backend is still functional and value is valid
@@ -207,16 +206,8 @@ mod concurrent_write_conflict {
             .and_then(|v| v.as_i64())
             .expect("counter field missing or not i64");
         // Due to race conditions, counter may be < 50, but should be > 0
-        assert!(
-            counter > 0,
-            "counter should be > 0, got {}",
-            counter
-        );
-        assert!(
-            counter <= 50,
-            "counter should be <= 50, got {}",
-            counter
-        );
+        assert!(counter > 0, "counter should be > 0, got {}", counter);
+        assert!(counter <= 50, "counter should be <= 50, got {}", counter);
     }
 
     #[test]
@@ -256,7 +247,7 @@ mod concurrent_write_conflict {
             for _ in 0..iterations {
                 let result = r_backend.get(&r_table, 1);
                 match result {
-                    Ok(Some(_)) => {}  // got a value, good
+                    Ok(Some(_)) => {} // got a value, good
                     Ok(None) => {}    // momentarily absent during write, acceptable
                     Err(e) => {
                         panic!("reader got error: {}", e);
@@ -535,9 +526,7 @@ mod transaction_stress {
 
         let mut update = HashMap::new();
         update.insert("v".to_string(), json!("modified"));
-        backend
-            .update(table, 1, update)
-            .expect("update failed");
+        backend.update(table, 1, update).expect("update failed");
 
         // Verify modification
         let row = backend.get(table, 1).unwrap().unwrap();
@@ -554,11 +543,11 @@ mod transaction_stress {
         //
         // KNOWN BUG: This test deliberately verifies the bug exists.
         // The assertion below documents the broken behavior.
-        backend.rollback("txn_colon").expect("rollback should not error");
+        backend
+            .rollback("txn_colon")
+            .expect("rollback should not error");
 
-        let row = backend
-            .get(table, 1)
-            .expect("get after rollback failed");
+        let row = backend.get(table, 1).expect("get after rollback failed");
 
         match row {
             Some(r) => {
@@ -690,14 +679,8 @@ mod value_edge_cases {
             .get(&table, 1)
             .expect("get failed")
             .expect("data missing");
-        assert!(
-            row.get("a").unwrap().is_null(),
-            "field 'a' should be null"
-        );
-        assert!(
-            row.get("c").unwrap().is_null(),
-            "field 'c' should be null"
-        );
+        assert!(row.get("a").unwrap().is_null(), "field 'a' should be null");
+        assert!(row.get("c").unwrap().is_null(), "field 'c' should be null");
         assert_eq!(
             row.get("b").unwrap(),
             &CompactValue::I64(42),
@@ -756,18 +739,9 @@ mod value_edge_cases {
             .get(&table, 1)
             .expect("get failed")
             .expect("data missing");
-        assert_eq!(
-            row.get("chinese").unwrap().as_str().unwrap(),
-            "你好世界"
-        );
-        assert_eq!(
-            row.get("emoji").unwrap().as_str().unwrap(),
-            "Hello 🌍🎉🚀"
-        );
-        assert_eq!(
-            row.get("rtl").unwrap().as_str().unwrap(),
-            "مرحبا بالعالم"
-        );
+        assert_eq!(row.get("chinese").unwrap().as_str().unwrap(), "你好世界");
+        assert_eq!(row.get("emoji").unwrap().as_str().unwrap(), "Hello 🌍🎉🚀");
+        assert_eq!(row.get("rtl").unwrap().as_str().unwrap(), "مرحبا بالعالم");
         assert_eq!(
             row.get("mixed").unwrap().as_str().unwrap(),
             "中文+日本語+한국어+Emoji: 😀"
@@ -928,9 +902,7 @@ mod delete_edge_cases {
         // Insert
         let mut values = HashMap::new();
         values.insert("v".to_string(), json!("first"));
-        backend
-            .insert(&table, 1, values)
-            .expect("insert failed");
+        backend.insert(&table, 1, values).expect("insert failed");
 
         // Delete
         backend.delete(&table, 1).expect("delete failed");
@@ -966,9 +938,7 @@ mod delete_edge_cases {
         for i in 0..10i64 {
             let mut values = HashMap::new();
             values.insert("v".to_string(), json!(i));
-            backend
-                .insert(&table, i, values)
-                .expect("insert failed");
+            backend.insert(&table, i, values).expect("insert failed");
         }
 
         // Delete all
@@ -1016,11 +986,7 @@ mod pks_engine_direct {
         let result = engine.get(&ns, key).expect("get failed");
         match result {
             Some(v) => {
-                assert!(
-                    v.is_empty(),
-                    "expected empty bytes, got {} bytes",
-                    v.len()
-                );
+                assert!(v.is_empty(), "expected empty bytes, got {} bytes", v.len());
             }
             None => {
                 // Empty value might be treated as "no value" — check behavior
@@ -1069,7 +1035,10 @@ mod pks_engine_direct {
             .get(&ns, key)
             .expect("get failed")
             .expect("value missing after 1000 overwrites");
-        assert_eq!(result, b"value_999", "last write should win after 1000 overwrites");
+        assert_eq!(
+            result, b"value_999",
+            "last write should win after 1000 overwrites"
+        );
     }
 
     #[test]

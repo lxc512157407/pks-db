@@ -1,4 +1,4 @@
-﻿//! Region 辅助函数：指针编解码、路径计算、region 发现
+//! Region 辅助函数：指针编解码、路径计算、region 发现
 
 use super::types::OFFSET_MASK;
 use std::collections::HashMap;
@@ -67,7 +67,10 @@ pub fn discover_region_ids(base_path: &Path) -> std::io::Result<Vec<u16>> {
 pub fn build_sorted_indexes(
     region_id: u16,
     journal: &crate::storage::bitcask::journal::Journal,
-) -> (HashMap<String, super::types::SortedFieldIndex>, super::types::FieldZoneMap) {
+) -> (
+    HashMap<String, super::types::SortedFieldIndex>,
+    super::types::FieldZoneMap,
+) {
     use super::super::format::{self, Record};
     use super::types::{FieldZoneMap, SortedFieldIndex};
 
@@ -83,7 +86,10 @@ pub fn build_sorted_indexes(
                         for (field, val) in obj {
                             field_zone.update_from_value(field, val);
                             if let Some(n) = val.as_f64() {
-                                field_values.entry(field.clone()).or_default().push((n, record_ptr));
+                                field_values
+                                    .entry(field.clone())
+                                    .or_default()
+                                    .push((n, record_ptr));
                             }
                         }
                     }
@@ -94,13 +100,11 @@ pub fn build_sorted_indexes(
 
     let mut sorted_indexes = HashMap::new();
     for (field, mut entries) in field_values {
-        entries.sort_unstable_by(|a, b| {
-            match (a.0.is_nan(), b.0.is_nan()) {
-                (true, true) => std::cmp::Ordering::Equal,
-                (true, false) => std::cmp::Ordering::Greater,
-                (false, true) => std::cmp::Ordering::Less,
-                _ => a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal),
-            }
+        entries.sort_unstable_by(|a, b| match (a.0.is_nan(), b.0.is_nan()) {
+            (true, true) => std::cmp::Ordering::Equal,
+            (true, false) => std::cmp::Ordering::Greater,
+            (false, true) => std::cmp::Ordering::Less,
+            _ => a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal),
         });
         let mut idx = SortedFieldIndex::default();
         idx.entries = entries;

@@ -29,22 +29,25 @@
 
 ## 2. SM4-GCM 加密
 
-PKS-DB 内置 SM4-GCM 国密加密，对敏感字段进行透明加密存储。
+PKS-DB 内置 SM4-GCM 国密加密，并新增行级 SecureRecord 安全封装。SecureRecord 在 Bitcask value 落盘前执行 SM3 摘要、SM2 签名、SM9 DEK 封装和 SM4-GCM 加密，读取时先 SM9 解封 DEK，再解密并重新校验摘要与签名。
 
-**源码**: `src/storage/sm4_encrypt.rs`
+SecureRecord 的默认后端是纯 Rust `gmcrypto-core` Provider；旧 `sm4-gcm = 0.1` 仅保留为 `internal` 兼容 Provider，不再作为默认 SecureRecord 后端。
+
+**源码**: `src/storage/secure_record/`、`src/storage/sm4_encrypt.rs`
 
 ### 2.1 加密原理
 
 ```
 明文数据
     │
-    ├── SM4-128 对称加密（密钥来自环境变量）
-    ├── GCM 认证模式（防篡改）
+    ├── SM3 摘要
+    ├── SM2 签名摘要
+    ├── SM9 封装随机 DEK
+    ├── SM4-GCM 使用 DEK 加密明文
     └── 随机 Nonce（每次加密不同）
     │
     ▼
-密文格式: [nonce: 12 bytes][ciphertext: N bytes][tag: 16 bytes]
-总开销: 28 bytes/record
+SecureRecord v2: provider + ciphertext + sm3_hash + signature + wrapped_dek + sm9_user_id
 ```
 
 ### 2.2 标记敏感字段
@@ -76,6 +79,18 @@ db.create_table({
 ```bash
 # 设置 SM4 密钥（32 字节十六进制 = 16 字节密钥）
 export PKSDB_SM4_KEY="0123456789abcdef0123456789abcdef"
+
+# 启用 Bitcask 行级 SecureRecord 封装
+export PKSDB_SECURE_RECORD=1
+
+# 启用 PAX 持久化列块 ColumnChunkSecureRecord 封装
+export PKSDB_SECURE_PAX=1
+
+# 可选：稳定 SM9 主密钥（64 字节十六进制 = 32 字节私钥种子）
+export PKSDB_SM9_MASTER_KEY="00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+
+# 可选：SM9 用户标识，默认 pksdb-storage
+export PKSDB_SM9_USER_ID="tenant-a"
 ```
 
 !!! warning "密钥安全"
@@ -84,7 +99,13 @@ export PKSDB_SM4_KEY="0123456789abcdef0123456789abcdef"
     - 生产环境应使用密钥管理服务（如 HashiCorp Vault、KMS）。
     - 密钥泄露后所有加密数据可被解密。
 
-### 2.4 加密性能开销
+### 2.4 SecureRecord 边界
+
+当前 SecureRecord 已形成真实读写闭环：SM3 摘要、SM2 签名验签、SM9 DEK wrap/unwrap、SM4-GCM 加解密均被 Bitcask 写入/读取路径消费。
+
+PAX/DSQP 的列存覆盖采用独立 `ColumnChunkSecureRecord`：仅封装 `.pax` 持久化文件中的列块字节，读取时自动解封为原始 `ColumnBlock`，不改变内存列式结构，不破坏列裁剪、投影扫描和过滤扫描。
+
+### 2.5 加密性能开销
 
 | 指标 | 数值 | 说明 |
 |:---|:---|:---|

@@ -2,9 +2,9 @@
 //!
 //! 包含标准 IVF-PQ 搜索、批量搜索和 Tribase 三角不等式剪枝搜索。
 
-use super::core::IvfPqIndex;
 use super::super::distance::distance;
 use super::super::hnsw::VectorId;
+use super::core::IvfPqIndex;
 
 impl IvfPqIndex {
     /// 搜索 top-K
@@ -40,7 +40,8 @@ impl IvfPqIndex {
         candidates.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
         candidates.truncate(rerank_count);
 
-        let mut results: Vec<(VectorId, f32)> = candidates.iter()
+        let mut results: Vec<(VectorId, f32)> = candidates
+            .iter()
             .filter_map(|(vid, _)| {
                 let vec = self.vectors.get(vid)?;
                 Some((*vid, distance(query, vec, self.config.metric)))
@@ -102,7 +103,8 @@ impl IvfPqIndex {
         candidates.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
         candidates.truncate(rerank_count);
 
-        let mut results: Vec<(VectorId, f32)> = candidates.iter()
+        let mut results: Vec<(VectorId, f32)> = candidates
+            .iter()
             .filter_map(|(vid, _)| {
                 let vec = self.vectors.get(vid)?;
                 Some((*vid, distance(query, vec, self.config.metric)))
@@ -134,14 +136,18 @@ impl IvfPqIndex {
             Some(c) => c,
             None => return 0.0,
         };
-        self.inverted_lists[cid].iter()
+        self.inverted_lists[cid]
+            .iter()
             .map(|(_, code)| self.pq_distance(centroid, code))
             .fold(0.0f32, |a, b| a.max(b))
     }
 
     /// 带距离信息的聚类探测
     pub(crate) fn find_probe_clusters_with_dists(&self, query: &[f32]) -> Vec<(usize, f32)> {
-        let mut dists: Vec<(usize, f32)> = self.centroids.iter().enumerate()
+        let mut dists: Vec<(usize, f32)> = self
+            .centroids
+            .iter()
+            .enumerate()
             .map(|(i, c)| (i, distance(query, c, self.config.metric)))
             .collect();
         dists.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));

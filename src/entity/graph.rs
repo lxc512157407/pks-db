@@ -161,9 +161,9 @@ impl RelationGraph {
         // 初始展开：从 source 出发
         if let Some(edges) = adj.get(source) {
             let via_key = via.and_then(|v| v.get(source)).map(|s| s.as_str());
-            if let Some(found) = Self::expand_neighbors(
-                edges, None, target, via_key, &mut visited, &mut queue,
-            ) {
+            if let Some(found) =
+                Self::expand_neighbors(edges, None, target, via_key, &mut visited, &mut queue)
+            {
                 return Some(found);
             }
         }
@@ -175,7 +175,12 @@ impl RelationGraph {
                     .and_then(|v| v.get(last_table.as_str()))
                     .map(|s| s.as_str());
                 if let Some(found) = Self::expand_neighbors(
-                    edges, Some(&path), target, via_key, &mut visited, &mut queue,
+                    edges,
+                    Some(&path),
+                    target,
+                    via_key,
+                    &mut visited,
+                    &mut queue,
                 ) {
                     return Some(found);
                 }

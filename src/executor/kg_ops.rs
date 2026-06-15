@@ -48,8 +48,14 @@ impl DsqpExecutor {
         if let Some(entries) = req.data.get("entries").and_then(|v| v.as_array()) {
             for entry in entries {
                 if let Some(map) = entry.as_object() {
-                    let s = map.get("subject").and_then(|v| v.as_str()).unwrap_or(subject);
-                    let p = map.get("predicate").and_then(|v| v.as_str()).unwrap_or(predicate);
+                    let s = map
+                        .get("subject")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(subject);
+                    let p = map
+                        .get("predicate")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(predicate);
                     let o = map.get("object").and_then(|v| v.as_str()).unwrap_or(object);
                     if graph.add_triple(Triple::new(s, p, o)) {
                         added += 1;

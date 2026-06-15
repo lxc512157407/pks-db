@@ -3,8 +3,8 @@
 //! 处理涉及多表 JOIN 的 $or/$and/$not/$nor 复合查询条件。
 //! 先执行 JOIN 获取联合结果，再在 JOIN 结果上应用复合过滤。
 
-use crate::executor::DsqpExecutor;
 use crate::error::PksResult;
+use crate::executor::DsqpExecutor;
 use crate::protocol::{DsqpRequest, DsqpResponse, SortDirection};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -146,10 +146,18 @@ impl DsqpExecutor {
                         }
                         // B16: 缺失字段排在最后（非 desc 时）
                         (Some(_), None) => {
-                            if desc { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater }
+                            if desc {
+                                std::cmp::Ordering::Less
+                            } else {
+                                std::cmp::Ordering::Greater
+                            }
                         }
                         (None, Some(_)) => {
-                            if desc { std::cmp::Ordering::Greater } else { std::cmp::Ordering::Less }
+                            if desc {
+                                std::cmp::Ordering::Greater
+                            } else {
+                                std::cmp::Ordering::Less
+                            }
                         }
                         (None, None) => std::cmp::Ordering::Equal,
                     }
@@ -167,15 +175,14 @@ impl DsqpExecutor {
         response.data = response.data.into_iter().skip(offset).take(limit).collect();
 
         // 应用隐藏/脱敏策略
-        let security = super::super::field_security::FieldSecurity::from_table(&req.table, &req.sensitive);
+        let security =
+            super::super::field_security::FieldSecurity::from_table(&req.table, &req.sensitive);
         response.data = response
             .data
             .into_iter()
             .map(|row| {
                 row.into_iter()
-                    .filter_map(|(k, v)| {
-                        security.apply(&k, &v).map(|secured| (k, secured))
-                    })
+                    .filter_map(|(k, v)| security.apply(&k, &v).map(|secured| (k, secured)))
                     .collect()
             })
             .collect();

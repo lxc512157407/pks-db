@@ -33,9 +33,18 @@ impl GpuContext {
         let ds = unsafe { self.device.allocate_descriptor_sets(&ds_alloc) }
             .map_err(|e| format!("Failed to allocate descriptor sets: {}", e))?;
         let infos = [
-            vk::DescriptorBufferInfo::default().buffer(buf0).offset(0).range(range0),
-            vk::DescriptorBufferInfo::default().buffer(buf1).offset(0).range(range1),
-            vk::DescriptorBufferInfo::default().buffer(buf2).offset(0).range(range2),
+            vk::DescriptorBufferInfo::default()
+                .buffer(buf0)
+                .offset(0)
+                .range(range0),
+            vk::DescriptorBufferInfo::default()
+                .buffer(buf1)
+                .offset(0)
+                .range(range1),
+            vk::DescriptorBufferInfo::default()
+                .buffer(buf2)
+                .offset(0)
+                .range(range2),
         ];
         let writes: Vec<_> = (0..3)
             .map(|i| {
@@ -46,7 +55,9 @@ impl GpuContext {
                     .buffer_info(std::slice::from_ref(&infos[i]))
             })
             .collect();
-        unsafe { self.device.update_descriptor_sets(&writes, &[]); }
+        unsafe {
+            self.device.update_descriptor_sets(&writes, &[]);
+        }
         Ok(ds[0])
     }
 
@@ -74,8 +85,14 @@ impl GpuContext {
         self.upload_buffer(query_buf, query)?;
         self.upload_buffer(data_buf, data)?;
         let ds = self.allocate_distance_descriptors(
-            self.desc_pool, &self.descriptor_set_layout,
-            query_buf, query_bytes, data_buf, data_bytes, dist_buf, dist_bytes,
+            self.desc_pool,
+            &self.descriptor_set_layout,
+            query_buf,
+            query_bytes,
+            data_buf,
+            data_bytes,
+            dist_buf,
+            dist_bytes,
         )?;
         let push = [(dim as u32).to_le_bytes(), (count as u32).to_le_bytes()].concat();
         let wg = (count as u32).div_ceil(256);
@@ -112,12 +129,24 @@ impl GpuContext {
         self.upload_buffer(query_buf, query)?;
         self.upload_buffer(data_buf, data)?;
         let ds = self.allocate_distance_descriptors(
-            self.cos_desc_pool, &self.cos_descriptor_set_layout,
-            query_buf, query_bytes, data_buf, data_bytes, dist_buf, dist_bytes,
+            self.cos_desc_pool,
+            &self.cos_descriptor_set_layout,
+            query_buf,
+            query_bytes,
+            data_buf,
+            data_bytes,
+            dist_buf,
+            dist_bytes,
         )?;
         let push = [(dim as u32).to_le_bytes(), (count as u32).to_le_bytes()].concat();
         let wg = (count as u32).div_ceil(256);
-        self.record_dispatch(self.cos_pipeline, self.cos_pipeline_layout, &[ds], &push, wg)?;
+        self.record_dispatch(
+            self.cos_pipeline,
+            self.cos_pipeline_layout,
+            &[ds],
+            &push,
+            wg,
+        )?;
         self.submit_and_wait()?;
         let result = self.download_buffer(dist_buf, count)?;
         self.destroy_buffer(query_buf);

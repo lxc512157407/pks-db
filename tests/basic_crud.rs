@@ -11,7 +11,10 @@ fn test_insert_and_get() {
     engine.insert("users", b"alice", b"100").unwrap();
     engine.insert("users", b"bob", b"200").unwrap();
 
-    assert_eq!(engine.get("users", b"alice").unwrap(), Some(b"100".to_vec()));
+    assert_eq!(
+        engine.get("users", b"alice").unwrap(),
+        Some(b"100".to_vec())
+    );
     assert_eq!(engine.get("users", b"bob").unwrap(), Some(b"200".to_vec()));
     assert_eq!(engine.get("users", b"charlie").unwrap(), None);
 }
@@ -22,11 +25,17 @@ fn test_update_overwrite() {
     engine.create_namespace("users").unwrap();
 
     engine.insert("users", b"alice", b"100").unwrap();
-    assert_eq!(engine.get("users", b"alice").unwrap(), Some(b"100".to_vec()));
+    assert_eq!(
+        engine.get("users", b"alice").unwrap(),
+        Some(b"100".to_vec())
+    );
 
     // Bitcask 中 update 等价于 insert（追加新版本）
     engine.insert("users", b"alice", b"150").unwrap();
-    assert_eq!(engine.get("users", b"alice").unwrap(), Some(b"150".to_vec()));
+    assert_eq!(
+        engine.get("users", b"alice").unwrap(),
+        Some(b"150".to_vec())
+    );
 }
 
 #[test]

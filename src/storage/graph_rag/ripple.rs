@@ -1,4 +1,4 @@
-﻿//! 语义涟漪搜索 (Semantic Ripple)
+//! 语义涟漪搜索 (Semantic Ripple)
 //!
 //! 从种子实体出发，沿知识图谱边向外扩散。
 //! 每跳衰减权重，热点实体（HourglassSketch）获得加成。
@@ -7,8 +7,8 @@ use std::collections::{HashMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
-use super::super::kg_reasoner::KnowledgeGraph;
 use super::super::graph_stream::HourglassSketch;
+use super::super::kg_reasoner::KnowledgeGraph;
 
 /// 涟漪搜索配置
 #[derive(Debug, Clone)]
@@ -91,7 +91,11 @@ fn ripple_bfs(
         // 热点加成
         let deg = sketch.query_degree(&entity);
         let is_hotspot = deg.total_weight > 0;
-        let final_score = if is_hotspot { score * config.hotspot_boost } else { score };
+        let final_score = if is_hotspot {
+            score * config.hotspot_boost
+        } else {
+            score
+        };
 
         visited.insert(entity.clone(), (final_score, hops));
 
@@ -124,7 +128,11 @@ fn ripple_bfs(
         .filter(|r| r.ripple_score >= config.min_score)
         .collect();
 
-    results.sort_by(|a, b| b.ripple_score.partial_cmp(&a.ripple_score).unwrap_or(std::cmp::Ordering::Equal));
+    results.sort_by(|a, b| {
+        b.ripple_score
+            .partial_cmp(&a.ripple_score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     results.truncate(config.max_entities);
     results
 }

@@ -89,11 +89,7 @@ impl RegionManager {
             }
             regions.insert(
                 new_id,
-                RegionMeta::with_capacity(
-                    new_id,
-                    self.region_capacity,
-                    self.stripe_size,
-                ),
+                RegionMeta::with_capacity(new_id, self.region_capacity, self.stripe_size),
             );
         }
 
@@ -111,11 +107,7 @@ impl RegionManager {
     }
 
     /// 为已封印的 region 设置布隆过滤器（从记录扫描构建）。
-    pub fn set_bloom_filters(
-        &self,
-        region_id: u32,
-        bloom_filters: FieldBloomFilters,
-    ) {
+    pub fn set_bloom_filters(&self, region_id: u32, bloom_filters: FieldBloomFilters) {
         let mut regions = self.regions.write();
         if let Some(region) = regions.get_mut(&region_id) {
             region.bloom_filters = bloom_filters;
@@ -179,11 +171,7 @@ impl RegionManager {
 
     /// 使用 Zone Map 对已封印 Region 进行裁剪。
     /// 返回可能包含匹配记录的 Region ID 列表。
-    pub fn prune_by_zone_map(
-        &self,
-        field: &str,
-        condition: &ZoneMapCondition,
-    ) -> Vec<u32> {
+    pub fn prune_by_zone_map(&self, field: &str, condition: &ZoneMapCondition) -> Vec<u32> {
         let regions = self.regions.read();
         let mut result = Vec::new();
 

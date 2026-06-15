@@ -36,7 +36,13 @@ impl GcWorker {
         let thread = std::thread::Builder::new()
             .name("pks-gc-worker".into())
             .spawn(move || {
-                Self::run(region_managers, compact_fn, interval, threshold, shutdown_clone);
+                Self::run(
+                    region_managers,
+                    compact_fn,
+                    interval,
+                    threshold,
+                    shutdown_clone,
+                );
             })
             .ok()?;
 
@@ -54,7 +60,11 @@ impl GcWorker {
         threshold: f64,
         shutdown: Arc<AtomicBool>,
     ) {
-        tracing::info!(interval_secs = interval.as_secs(), threshold = threshold, "GC worker started");
+        tracing::info!(
+            interval_secs = interval.as_secs(),
+            threshold = threshold,
+            "GC worker started"
+        );
 
         loop {
             // Interruptible sleep
@@ -133,7 +143,10 @@ impl GcWorker {
         interval: Duration,
         shutdown: Arc<AtomicBool>,
     ) {
-        tracing::info!(interval_secs = interval.as_secs(), "GC worker (callback mode) started");
+        tracing::info!(
+            interval_secs = interval.as_secs(),
+            "GC worker (callback mode) started"
+        );
 
         loop {
             if shutdown.load(Ordering::Relaxed) {

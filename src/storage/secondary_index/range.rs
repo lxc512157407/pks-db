@@ -1,4 +1,4 @@
-﻿//! 范围索引
+//! 范围索引
 //!
 //! BTreeMap 实现的范围查询索引，O(log n + k) 查找速度。
 //! 适用于 `{"age": {"$gte": 18, "$lte": 65}}` 这类范围查询。
@@ -35,7 +35,10 @@ impl Ord for OrderedFloat {
             (true, true) => std::cmp::Ordering::Equal,
             (true, false) => std::cmp::Ordering::Less,
             (false, true) => std::cmp::Ordering::Greater,
-            _ => self.0.partial_cmp(&other.0).unwrap_or(std::cmp::Ordering::Equal),
+            _ => self
+                .0
+                .partial_cmp(&other.0)
+                .unwrap_or(std::cmp::Ordering::Equal),
         }
     }
 }
@@ -49,7 +52,9 @@ pub struct RangeIndex {
 
 impl RangeIndex {
     pub fn new() -> Self {
-        Self { index: HashMap::new() }
+        Self {
+            index: HashMap::new(),
+        }
     }
 
     /// 插入一条索引记录（数值字段）
@@ -64,7 +69,9 @@ impl RangeIndex {
 
     /// 范围查询: field ∈ [low, high]
     pub fn lookup_range(&self, field: &str, low: f64, high: f64) -> Vec<RecordPtr> {
-        let Some(btree) = self.index.get(field) else { return vec![]; };
+        let Some(btree) = self.index.get(field) else {
+            return vec![];
+        };
         let mut result = Vec::new();
         for (_key, ptrs) in btree.range(OrderedFloat(low)..=OrderedFloat(high)) {
             result.extend_from_slice(ptrs);
@@ -74,17 +81,23 @@ impl RangeIndex {
 
     /// 大于查询: field > value
     pub fn lookup_gt(&self, field: &str, value: f64) -> Vec<RecordPtr> {
-        let Some(btree) = self.index.get(field) else { return vec![]; };
+        let Some(btree) = self.index.get(field) else {
+            return vec![];
+        };
         let mut result = Vec::new();
         for (key, ptrs) in btree.range(OrderedFloat(value)..) {
-            if key.0 > value { result.extend_from_slice(ptrs); }
+            if key.0 > value {
+                result.extend_from_slice(ptrs);
+            }
         }
         result
     }
 
     /// 大于等于查询: field >= value
     pub fn lookup_gte(&self, field: &str, value: f64) -> Vec<RecordPtr> {
-        let Some(btree) = self.index.get(field) else { return vec![]; };
+        let Some(btree) = self.index.get(field) else {
+            return vec![];
+        };
         let mut result = Vec::new();
         for (_key, ptrs) in btree.range(OrderedFloat(value)..) {
             result.extend_from_slice(ptrs);
@@ -94,7 +107,9 @@ impl RangeIndex {
 
     /// 小于查询: field < value
     pub fn lookup_lt(&self, field: &str, value: f64) -> Vec<RecordPtr> {
-        let Some(btree) = self.index.get(field) else { return vec![]; };
+        let Some(btree) = self.index.get(field) else {
+            return vec![];
+        };
         let mut result = Vec::new();
         for (_key, ptrs) in btree.range(..OrderedFloat(value)) {
             result.extend_from_slice(ptrs);
@@ -104,7 +119,9 @@ impl RangeIndex {
 
     /// 小于等于查询: field <= value
     pub fn lookup_lte(&self, field: &str, value: f64) -> Vec<RecordPtr> {
-        let Some(btree) = self.index.get(field) else { return vec![]; };
+        let Some(btree) = self.index.get(field) else {
+            return vec![];
+        };
         let mut result = Vec::new();
         for (_key, ptrs) in btree.range(..=OrderedFloat(value)) {
             result.extend_from_slice(ptrs);
@@ -142,5 +159,7 @@ impl RangeIndex {
 }
 
 impl Default for RangeIndex {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }

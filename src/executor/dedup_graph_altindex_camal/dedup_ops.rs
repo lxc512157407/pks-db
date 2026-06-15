@@ -1,4 +1,4 @@
-﻿//! 文本去重操作模块
+//! 文本去重操作模块
 //!
 //! 职责：
 //! 1. DedupCheck：文本去重检查（插入并检测是否重复）
@@ -7,8 +7,8 @@
 use super::super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
-use crate::storage::text_dedup::{self as dedup, TextDedupIndex};
 use crate::storage::text_dedup::OphConfig;
+use crate::storage::text_dedup::{self as dedup, TextDedupIndex};
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -30,13 +30,16 @@ impl DsqpExecutor {
             ..OphConfig::default()
         };
 
-        let mut indexes = super::super::DEDUP_INDEXES.write().map_err(|e| PksError::Internal(format!("获取去重索引锁失败: {}", e)))?;
+        let mut indexes = super::super::DEDUP_INDEXES
+            .write()
+            .map_err(|e| PksError::Internal(format!("获取去重索引锁失败: {}", e)))?;
         let index = indexes
             .entry(req.table.clone())
             .or_insert_with(|| TextDedupIndex::new(config));
         let (doc_id, is_duplicate, duplicate_of) = index.insert(text);
 
-        let result = dedup::build_dedup_check_response(&req.table, doc_id, is_duplicate, duplicate_of);
+        let result =
+            dedup::build_dedup_check_response(&req.table, doc_id, is_duplicate, duplicate_of);
         let map: HashMap<String, serde_json::Value> =
             serde_json::from_value(result).unwrap_or_else(|_| HashMap::new());
 
@@ -65,7 +68,9 @@ impl DsqpExecutor {
         let threshold = req.dedup_threshold.unwrap_or(0.7);
         let top_k = req.top_k.unwrap_or(10);
 
-        let indexes = super::super::DEDUP_INDEXES.read().map_err(|e| PksError::Internal(format!("获取去重索引锁失败: {}", e)))?;
+        let indexes = super::super::DEDUP_INDEXES
+            .read()
+            .map_err(|e| PksError::Internal(format!("获取去重索引锁失败: {}", e)))?;
         if let Some(index) = indexes.get(&req.table) {
             let results = index.find_near_duplicates(text, threshold, top_k);
             let result = dedup::build_dedup_find_response(&req.table, &results);

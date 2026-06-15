@@ -182,8 +182,12 @@ impl ApproxCache {
         let mut best_entry: Option<&CacheEntry> = None;
 
         for (key, entry) in &self.entries {
-            if !key.starts_with(&prefix) { continue; }
-            if entry.created_at.elapsed().as_secs() >= entry.ttl_secs { continue; }
+            if !key.starts_with(&prefix) {
+                continue;
+            }
+            if entry.created_at.elapsed().as_secs() >= entry.ttl_secs {
+                continue;
+            }
             let sim = Self::cosine_similarity(feature_vec, &entry.feature_vec);
             if sim > best_sim {
                 best_sim = sim;
@@ -232,7 +236,9 @@ impl ApproxCache {
                     let recency_b = 1.0 / (1.0 + b.1.last_access.elapsed().as_secs_f32());
                     let score_a = a.1.hits as f32 * 0.7 + recency_a * 100.0 * 0.3;
                     let score_b = b.1.hits as f32 * 0.7 + recency_b * 100.0 * 0.3;
-                    score_a.partial_cmp(&score_b).unwrap_or(std::cmp::Ordering::Equal)
+                    score_a
+                        .partial_cmp(&score_b)
+                        .unwrap_or(std::cmp::Ordering::Equal)
                 })
                 .map(|(k, _)| k.clone())
             {

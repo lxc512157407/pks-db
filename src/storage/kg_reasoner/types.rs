@@ -1,4 +1,4 @@
-﻿//! KG Reasoner - 类型定义
+//! KG Reasoner - 类型定义
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -16,7 +16,11 @@ pub struct Triple {
 }
 
 impl Triple {
-    pub fn new(subject: impl Into<String>, predicate: impl Into<String>, object: impl Into<String>) -> Self {
+    pub fn new(
+        subject: impl Into<String>,
+        predicate: impl Into<String>,
+        object: impl Into<String>,
+    ) -> Self {
         Triple {
             subject: subject.into(),
             predicate: predicate.into(),
@@ -80,13 +84,26 @@ pub enum ReasoningOp {
     /// 查找满足模式的三元组
     Match(TriplePattern),
     /// 沿谓词路径推理 (subject, [pred1, pred2, ...]) → 最终 object
-    PathQuery { subject: String, predicates: Vec<String> },
+    PathQuery {
+        subject: String,
+        predicates: Vec<String>,
+    },
     /// 传递闭包推理：查找传递链 (A rel B, B rel C → A rel C)
-    TransitiveClosure { subject: String, predicate: String, max_depth: usize },
+    TransitiveClosure {
+        subject: String,
+        predicate: String,
+        max_depth: usize,
+    },
     /// 反向链推理：通过规则推导新三元组
-    BackwardChain { target: TriplePattern, max_steps: usize },
+    BackwardChain {
+        target: TriplePattern,
+        max_steps: usize,
+    },
     /// 聚合查询：统计满足条件的三元组
-    Aggregate { pattern: TriplePattern, agg_type: AggType },
+    Aggregate {
+        pattern: TriplePattern,
+        agg_type: AggType,
+    },
 }
 
 /// 聚合类型

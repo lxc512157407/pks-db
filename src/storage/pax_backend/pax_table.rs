@@ -1,4 +1,4 @@
-﻿//! PAX 表管理模块
+//! PAX 表管理模块
 //!
 //! PaxTable 是一张表的 PAX 存储，包含多个 PaxBlock 和写缓冲区
 
@@ -78,7 +78,10 @@ impl PaxTable {
 
     /// Binary path: CompactValue → ColumnValue, zero JSON conversion
     pub fn insert_compact_row(&mut self, key: i64, values: &[CompactValue]) {
-        let cvs: Vec<ColumnValue> = values.iter().map(super::utils::compact_to_column_value).collect();
+        let cvs: Vec<ColumnValue> = values
+            .iter()
+            .map(super::utils::compact_to_column_value)
+            .collect();
         self.buffer_compact.push((key, cvs));
         self.dirty.mark_all_dirty();
 

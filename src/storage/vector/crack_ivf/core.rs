@@ -78,7 +78,9 @@ impl CrackIvfIndex {
     /// 与传统 IVF 不同，CrackIVF 不需要预先训练即可插入。
     /// 初始时所有向量放入一个全局分区，查询时逐步裂开。
     pub fn insert(&mut self, id: VectorId, vector: Vec<f32>) {
-        if vector.len() != self.config.dim { return; }
+        if vector.len() != self.config.dim {
+            return;
+        }
 
         self.vectors.insert(id, vector);
 
@@ -142,7 +144,9 @@ impl CrackIvfIndex {
     /// 更新分区中心（均值）
     pub(super) fn update_centroid(&mut self, pid: usize) {
         let members = &self.partitions[pid].members;
-        if members.is_empty() { return; }
+        if members.is_empty() {
+            return;
+        }
 
         let dim = self.config.dim;
         let mut sum = vec![0.0f32; dim];

@@ -53,7 +53,7 @@ pub enum UpdateOperation {
 // Aggregate Operations
 // ========================================================================
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum AggregateFunction {
     Count,

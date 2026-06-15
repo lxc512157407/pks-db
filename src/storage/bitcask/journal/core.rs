@@ -113,8 +113,8 @@ impl Journal {
         // Group commit：缓冲
         let mut offsets = Vec::with_capacity(payloads.len());
         for payload in payloads {
-            let payload_offset = writer.write_pos + writer.batch_buf.len() as u64
-                + format::FRAME_HEADER_SIZE as u64;
+            let payload_offset =
+                writer.write_pos + writer.batch_buf.len() as u64 + format::FRAME_HEADER_SIZE as u64;
             offsets.push(payload_offset);
             format::encode_frame(&mut writer.batch_buf, payload);
             writer.batch_count += 1;

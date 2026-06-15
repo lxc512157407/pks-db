@@ -6,14 +6,12 @@
 /// 3. 写操作事件推送（Observer 模式）
 use super::DsqpExecutor;
 use crate::cache;
-use crate::protocol::{
-    ChangeEvent, ChangeEventType, DsqpOperation, DsqpRequest, DsqpResponse,
-};
+use crate::protocol::{ChangeEvent, ChangeEventType, DsqpOperation, DsqpRequest, DsqpResponse};
 use crate::storage::approx_query_cache;
-use crate::storage::ChangeBus;
-use crate::storage::ChangeOp;
 use crate::storage::learned_index::{AdaptiveRouter, QueryType};
 use crate::storage::observer::{self as obs, dispatch_event};
+use crate::storage::ChangeBus;
+use crate::storage::ChangeOp;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -88,12 +86,18 @@ impl DsqpExecutor {
 
             let all_fields: Vec<String> = req.fields.values().flatten().cloned().collect();
             let fp = cache::fingerprint(
-                &req.operation.to_string(), &req.table, &req.filters, &req.fields,
+                &req.operation.to_string(),
+                &req.table,
+                &req.filters,
+                &req.fields,
             );
             let arc = cache::put(fp, response.clone(), Some(Duration::from_secs(60)));
             approx_query_cache::cache_put(
-                &req.table, &req.filters, &all_fields,
-                response.data.clone(), response.total.unwrap_or(0),
+                &req.table,
+                &req.filters,
+                &all_fields,
+                response.data.clone(),
+                response.total.unwrap_or(0),
             );
             return Ok(Arc::try_unwrap(arc).unwrap_or_else(|a| (*a).clone()));
         }
@@ -105,23 +109,37 @@ impl DsqpExecutor {
         // A67: Upsert 也需清除查询缓存
         if matches!(
             req.operation,
-            DsqpOperation::Insert | DsqpOperation::Update | DsqpOperation::Delete | DsqpOperation::Upsert
+            DsqpOperation::Insert
+                | DsqpOperation::Update
+                | DsqpOperation::Delete
+                | DsqpOperation::Upsert
         ) {
             cache::invalidate_table(&req.table);
         }
 
         if matches!(
             req.operation,
-            DsqpOperation::Insert | DsqpOperation::Update | DsqpOperation::Delete
-                | DsqpOperation::Upsert | DsqpOperation::Actuate
-                | DsqpOperation::Saga | DsqpOperation::Pipeline
-                | DsqpOperation::Restore | DsqpOperation::DropView
+            DsqpOperation::Insert
+                | DsqpOperation::Update
+                | DsqpOperation::Delete
+                | DsqpOperation::Upsert
+                | DsqpOperation::Actuate
+                | DsqpOperation::Saga
+                | DsqpOperation::Pipeline
+                | DsqpOperation::Restore
+                | DsqpOperation::DropView
                 | DsqpOperation::VectorCompact
         ) {
             crate::protocol::audit_log::audit(
                 "mcp-agent",
-                &req.operation.to_string(), &req.table, &req.filters,
-                if response.error.is_some() { "error" } else { "success" },
+                &req.operation.to_string(),
+                &req.table,
+                &req.filters,
+                if response.error.is_some() {
+                    "error"
+                } else {
+                    "success"
+                },
                 response.data.len() as u64,
                 req.trace_id.as_deref(),
                 None,
@@ -165,10 +183,11 @@ impl DsqpExecutor {
             return;
         }
 
-        if let Some(id) = response
-            .data.first()
-            .and_then(|d| d.get("id").or_else(|| d.get("_id")).and_then(|v| v.as_i64()))
-        {
+        if let Some(id) = response.data.first().and_then(|d| {
+            d.get("id")
+                .or_else(|| d.get("_id"))
+                .and_then(|v| v.as_i64())
+        }) {
             let event_type = match req.operation {
                 DsqpOperation::Insert => ChangeEventType::Insert,
                 DsqpOperation::Update => ChangeEventType::Update,

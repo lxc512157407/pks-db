@@ -23,7 +23,9 @@ impl HnswIndex {
         };
 
         let query_norm: f32 = query.iter().map(|x| x * x).sum::<f32>().sqrt();
-        if query_norm < 1e-10 { return vec![]; }
+        if query_norm < 1e-10 {
+            return vec![];
+        }
 
         // 上层贪心下降（用内积作为度量）
         let mut curr_ep = ep;
@@ -48,7 +50,9 @@ impl HnswIndex {
                         // MIPS 上界剪枝：|q·v| ≤ ||q|| * ||v||
                         let nb_norm: f32 = nb_vec.iter().map(|x| x * x).sum::<f32>().sqrt();
                         let upper_bound = query_norm * nb_norm;
-                        if upper_bound < best_ip { continue; }
+                        if upper_bound < best_ip {
+                            continue;
+                        }
 
                         let ip: f32 = query.iter().zip(nb_vec.iter()).map(|(a, b)| a * b).sum();
                         if ip > best_ip {
@@ -58,7 +62,9 @@ impl HnswIndex {
                     }
                 }
 
-                if best_nb == curr_ep { break; }
+                if best_nb == curr_ep {
+                    break;
+                }
                 curr_ep = best_nb;
             }
         }
@@ -68,10 +74,15 @@ impl HnswIndex {
         use std::collections::BinaryHeap;
 
         #[derive(Clone, Copy)]
-        struct IpNode { ip: f32, node_id: NodeId }
+        struct IpNode {
+            ip: f32,
+            node_id: NodeId,
+        }
         impl Eq for IpNode {}
         impl PartialEq for IpNode {
-            fn eq(&self, other: &Self) -> bool { self.ip == other.ip }
+            fn eq(&self, other: &Self) -> bool {
+                self.ip == other.ip
+            }
         }
         impl PartialOrd for IpNode {
             fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
@@ -80,15 +91,22 @@ impl HnswIndex {
         }
         impl Ord for IpNode {
             fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-                self.ip.partial_cmp(&other.ip).unwrap_or(std::cmp::Ordering::Equal)
+                self.ip
+                    .partial_cmp(&other.ip)
+                    .unwrap_or(std::cmp::Ordering::Equal)
             }
         }
 
         #[derive(Clone, Copy)]
-        struct IpNodeMin { ip: f32, node_id: NodeId }
+        struct IpNodeMin {
+            ip: f32,
+            node_id: NodeId,
+        }
         impl Eq for IpNodeMin {}
         impl PartialEq for IpNodeMin {
-            fn eq(&self, other: &Self) -> bool { self.ip == other.ip }
+            fn eq(&self, other: &Self) -> bool {
+                self.ip == other.ip
+            }
         }
         impl PartialOrd for IpNodeMin {
             fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
@@ -97,7 +115,10 @@ impl HnswIndex {
         }
         impl Ord for IpNodeMin {
             fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-                other.ip.partial_cmp(&self.ip).unwrap_or(std::cmp::Ordering::Equal)
+                other
+                    .ip
+                    .partial_cmp(&self.ip)
+                    .unwrap_or(std::cmp::Ordering::Equal)
             }
         }
 
@@ -111,15 +132,23 @@ impl HnswIndex {
         let mut result = BinaryHeap::<IpNode>::new();
 
         visited.set(curr_ep);
-        candidates.push(IpNodeMin { ip: entry_ip, node_id: curr_ep });
-        result.push(IpNode { ip: entry_ip, node_id: curr_ep });
+        candidates.push(IpNodeMin {
+            ip: entry_ip,
+            node_id: curr_ep,
+        });
+        result.push(IpNode {
+            ip: entry_ip,
+            node_id: curr_ep,
+        });
 
         let ef = self.config.ef_search.max(k);
 
         while let Some(cand) = candidates.pop() {
             if result.len() >= k {
                 let min_result_ip = result.iter().map(|n| n.ip).fold(f32::MAX, f32::min);
-                if cand.ip < min_result_ip { break; }
+                if cand.ip < min_result_ip {
+                    break;
+                }
             }
 
             let neighbors = match self.nodes.get(cand.node_id as usize) {
@@ -128,13 +157,20 @@ impl HnswIndex {
             };
 
             for &nb in neighbors {
-                if visited.set(nb) { continue; }
-                let nb_vec = match self.get_vector(nb) { Some(v) => v, None => continue };
+                if visited.set(nb) {
+                    continue;
+                }
+                let nb_vec = match self.get_vector(nb) {
+                    Some(v) => v,
+                    None => continue,
+                };
 
                 let nb_norm: f32 = nb_vec.iter().map(|x| x * x).sum::<f32>().sqrt();
                 let upper_bound = query_norm * nb_norm;
                 let min_result_ip = result.iter().map(|n| n.ip).fold(f32::MAX, f32::min);
-                if result.len() >= k && upper_bound <= min_result_ip { continue; }
+                if result.len() >= k && upper_bound <= min_result_ip {
+                    continue;
+                }
 
                 let ip: f32 = query.iter().zip(nb_vec.iter()).map(|(a, b)| a * b).sum();
                 candidates.push(IpNodeMin { ip, node_id: nb });
@@ -145,7 +181,9 @@ impl HnswIndex {
                     while result.len() > ef {
                         let min_ip = result.iter().map(|n| n.ip).fold(f32::MAX, f32::min);
                         if let Some(pos) = result.iter().position(|n| n.ip == min_ip) {
-                            result = result.into_iter().enumerate()
+                            result = result
+                                .into_iter()
+                                .enumerate()
                                 .filter(|(i, _)| *i != pos)
                                 .map(|(_, n)| n)
                                 .collect();
@@ -155,7 +193,8 @@ impl HnswIndex {
             }
         }
 
-        let mut result_vec: Vec<(VectorId, f32)> = result.iter()
+        let mut result_vec: Vec<(VectorId, f32)> = result
+            .iter()
             .filter_map(|dn| {
                 let node = self.nodes.get(dn.node_id as usize)?.as_ref()?;
                 Some((node.id, dn.ip))

@@ -56,7 +56,9 @@ impl GustAnnScheduler {
         self.total_schedules += 1;
 
         let min_load = *self.partition_loads.iter().min().unwrap_or(&0);
-        let partition = self.partition_loads.iter()
+        let partition = self
+            .partition_loads
+            .iter()
             .position(|&l| l == min_load)
             .unwrap_or(0);
 
@@ -72,7 +74,9 @@ impl GustAnnScheduler {
     /// 获取负载均衡统计
     pub fn load_balance_stats(&self) -> (f32, u64) {
         let avg = self.partition_loads.iter().sum::<u64>() as f32 / self.num_partitions as f32;
-        let _max_deviation = self.partition_loads.iter()
+        let _max_deviation = self
+            .partition_loads
+            .iter()
             .map(|&l| (l as f32 - avg).abs())
             .fold(0.0f32, f32::max);
         (avg, self.total_schedules)
@@ -92,7 +96,9 @@ mod tests {
         assert_eq!(codes.len(), 8);
         let reconstructed = tq.dequantize(&codes, norm);
         assert_eq!(reconstructed.len(), 8);
-        let error: f32 = vector.iter().zip(reconstructed.iter())
+        let error: f32 = vector
+            .iter()
+            .zip(reconstructed.iter())
             .map(|(a, b)| (a - b).abs())
             .sum();
         assert!(error < 5.0, "量化误差过大: {}", error);
@@ -101,9 +107,7 @@ mod tests {
     #[test]
     fn test_multi_vector_compress() {
         let mut comp = super::super::compressor::MultiVectorCompressor::new();
-        let patches: Vec<Vec<f32>> = (0..20)
-            .map(|i| vec![i as f32 * 0.1; 4])
-            .collect();
+        let patches: Vec<Vec<f32>> = (0..20).map(|i| vec![i as f32 * 0.1; 4]).collect();
         comp.train(&patches);
         let compressed = comp.compress(&patches);
         assert!(compressed.len() <= patches.len());

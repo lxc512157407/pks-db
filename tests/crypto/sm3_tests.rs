@@ -1,4 +1,4 @@
-use pks_db::crypto::sm3::{Sm3Hash, hmac_sm3};
+use pks_db::crypto::sm3::{hmac_sm3, Sm3Hash};
 
 /// 辅助：将字节数组格式化为十六进制字符串
 fn hex(bytes: &[u8]) -> String {

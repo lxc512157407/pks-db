@@ -217,14 +217,28 @@ impl AdaptiveRouter {
     }
 
     /// 记录一次查询并学习模式
-    pub fn record_query(&mut self, table: &str, field: &str, query_type: QueryType, selectivity: f32) {
+    pub fn record_query(
+        &mut self,
+        table: &str,
+        field: &str,
+        query_type: QueryType,
+        selectivity: f32,
+    ) {
         self.learner.learn(table, field, query_type, selectivity);
         let key = format!("{}:{}", table, field);
         *self.hot_fields.entry(key).or_insert(0) += 1;
     }
 
     /// 选择最优查询路径
-    pub fn choose_route(&self, table: &str, field: &str, query_type: &QueryType, has_filter: bool, _has_vector: bool, has_text: bool) -> QueryRoute {
+    pub fn choose_route(
+        &self,
+        table: &str,
+        field: &str,
+        query_type: &QueryType,
+        has_filter: bool,
+        _has_vector: bool,
+        has_text: bool,
+    ) -> QueryRoute {
         let key = format!("{}:{}", table, field);
         let query_count = self.hot_fields.get(&key).copied().unwrap_or(0);
 
@@ -233,7 +247,11 @@ impl AdaptiveRouter {
                 QueryType::PointLookup => QueryRoute::PointLookup,
                 QueryType::RangeScan => QueryRoute::RangeScan,
                 QueryType::FullScan => {
-                    if has_filter { QueryRoute::FilteredScan } else { QueryRoute::FullScan }
+                    if has_filter {
+                        QueryRoute::FilteredScan
+                    } else {
+                        QueryRoute::FullScan
+                    }
                 }
                 QueryType::VectorSearch => QueryRoute::VectorSearch,
                 QueryType::TextSearch => QueryRoute::TextSearch,
@@ -244,10 +262,18 @@ impl AdaptiveRouter {
             QueryType::PointLookup => QueryRoute::PointLookup,
             QueryType::RangeScan => QueryRoute::RangeScan,
             QueryType::FullScan => {
-                if has_filter { QueryRoute::FilteredScan } else { QueryRoute::FullScan }
+                if has_filter {
+                    QueryRoute::FilteredScan
+                } else {
+                    QueryRoute::FullScan
+                }
             }
             QueryType::VectorSearch => {
-                if has_text { QueryRoute::HybridSearch } else { QueryRoute::VectorSearch }
+                if has_text {
+                    QueryRoute::HybridSearch
+                } else {
+                    QueryRoute::VectorSearch
+                }
             }
             QueryType::TextSearch => QueryRoute::TextSearch,
         }
@@ -260,7 +286,11 @@ impl AdaptiveRouter {
 
     /// 获取热字段 Top-N
     pub fn hot_fields(&self, top_n: usize) -> Vec<(String, u64)> {
-        let mut fields: Vec<_> = self.hot_fields.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        let mut fields: Vec<_> = self
+            .hot_fields
+            .iter()
+            .map(|(k, v)| (k.clone(), *v))
+            .collect();
         fields.sort_by_key(|b| std::cmp::Reverse(b.1));
         fields.truncate(top_n);
         fields
@@ -274,5 +304,3 @@ impl AdaptiveRouter {
         &self.learner
     }
 }
-
-

@@ -26,28 +26,48 @@ use pks_db::protocol::{DsqpOperation, DsqpRequest};
 static BENCH_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
 fn fmt_us(us: f64) -> String {
-    if us < 1.0 { format!("{:.2} ns", us * 1000.0) }
-    else if us < 1000.0 { format!("{:.1} µs", us) }
-    else if us < 1_000_000.0 { format!("{:.2} ms", us / 1000.0) }
-    else { format!("{:.2} s", us / 1_000_000.0) }
+    if us < 1.0 {
+        format!("{:.2} ns", us * 1000.0)
+    } else if us < 1000.0 {
+        format!("{:.1} µs", us)
+    } else if us < 1_000_000.0 {
+        format!("{:.2} ms", us / 1000.0)
+    } else {
+        format!("{:.2} s", us / 1_000_000.0)
+    }
 }
 
 fn ops_per_sec(us: f64) -> f64 {
-    if us > 0.0 { 1_000_000.0 / us } else { f64::INFINITY }
+    if us > 0.0 {
+        1_000_000.0 / us
+    } else {
+        f64::INFINITY
+    }
 }
 
 fn best_label(pks: f64, emdb: f64, map: f64) -> &'static str {
-    if pks <= emdb && pks <= map { "pks-db" }
-    else if emdb <= pks && emdb <= map { "emdb" }
-    else { "HashMap" }
+    if pks <= emdb && pks <= map {
+        "pks-db"
+    } else if emdb <= pks && emdb <= map {
+        "emdb"
+    } else {
+        "HashMap"
+    }
 }
 
 fn run_bench<F: Fn()>(_name: &str, iters: usize, warmup: usize, f: F) -> (f64, String) {
-    for _ in 0..warmup { f(); }
+    for _ in 0..warmup {
+        f();
+    }
     let start = Instant::now();
-    for _ in 0..iters { f(); }
+    for _ in 0..iters {
+        f();
+    }
     let us = start.elapsed().as_micros() as f64 / iters as f64;
-    (us, format!("{}  ({:.0} ops/s)", fmt_us(us), ops_per_sec(us)))
+    (
+        us,
+        format!("{}  ({:.0} ops/s)", fmt_us(us), ops_per_sec(us)),
+    )
 }
 
 // ════════════════════════════════════════════════════════════════════════
@@ -58,63 +78,145 @@ fn setup_users_table(db: &PksDb) {
     db.create_table(EntityDef {
         table_name: "users".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "age".into(), field_type: FieldType::I64, indexed: true, zone_map: true, ..Default::default() },
-            FieldDef { name: "email".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "salary".into(), field_type: FieldType::F64, zone_map: true, ..Default::default() },
-            FieldDef { name: "status".into(), field_type: FieldType::String, indexed: true, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "name".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "age".into(),
+                field_type: FieldType::I64,
+                indexed: true,
+                zone_map: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "email".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "salary".into(),
+                field_type: FieldType::F64,
+                zone_map: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "status".into(),
+                field_type: FieldType::String,
+                indexed: true,
+                ..Default::default()
+            },
         ],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
-    }).unwrap();
+    })
+    .unwrap();
 }
 
 fn setup_text_table(db: &PksDb) {
     db.create_table(EntityDef {
         table_name: "articles".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "title".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "content".into(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "title".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "content".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
-    }).unwrap();
+    })
+    .unwrap();
 }
 
 fn setup_vector_table(db: &PksDb) {
     db.create_table(EntityDef {
         table_name: "embeddings".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "label".into(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "label".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
-    }).unwrap();
+    })
+    .unwrap();
 }
 
 fn setup_memory_table(db: &PksDb) {
     db.create_table(EntityDef {
         table_name: "memories".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "content".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "importance".into(), field_type: FieldType::F64, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "content".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "importance".into(),
+                field_type: FieldType::F64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
-    }).unwrap();
+    })
+    .unwrap();
 }
 
 fn setup_columnar_table(db: &PksDb) {
     db.create_table(EntityDef {
         table_name: "metrics".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "value".into(), field_type: FieldType::F64, ..Default::default() },
-            FieldDef { name: "category".into(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "value".into(),
+                field_type: FieldType::F64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "category".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
-    }).unwrap();
+    })
+    .unwrap();
 }
 
 fn make_user_json(i: i64) -> serde_json::Value {
@@ -135,7 +237,10 @@ fn make_user_vals(i: i64) -> HashMap<String, serde_json::Value> {
     m.insert("age".into(), json!(20 + (i % 60)));
     m.insert("email".into(), json!(format!("user{}@bench.test", i)));
     m.insert("salary".into(), json!(30000.0 + (i as f64 * 100.0)));
-    m.insert("status".into(), json!(if i % 3 == 0 { "active" } else { "inactive" }));
+    m.insert(
+        "status".into(),
+        json!(if i % 3 == 0 { "active" } else { "inactive" }),
+    );
     m
 }
 
@@ -144,7 +249,8 @@ fn make_user_vals(i: i64) -> HashMap<String, serde_json::Value> {
 // ════════════════════════════════════════════════════════════════════════
 
 fn main() {
-    let out_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("comprehensive_bench_results.md");
+    let out_path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("comprehensive_bench_results.md");
     let mut out = std::fs::File::create(&out_path).unwrap();
 
     let header = r#"# PKS-DB 全面性能基准测试报告
@@ -197,7 +303,8 @@ fn main() {
             us
         };
         let map_si = {
-            let map: parking_lot::Mutex<HashMap<Vec<u8>, Vec<u8>>> = parking_lot::Mutex::new(HashMap::new());
+            let map: parking_lot::Mutex<HashMap<Vec<u8>, Vec<u8>>> =
+                parking_lot::Mutex::new(HashMap::new());
             let (us, _) = run_bench("map_insert", iters, warmup, || {
                 static C: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
                 let i = C.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -207,8 +314,14 @@ fn main() {
             });
             us
         };
-        let line = format!("| 单条 Insert | {} | {} | {} | {} | **{}** |",
-            n, fmt_us(pks_si), fmt_us(emdb_si), fmt_us(map_si), best_label(pks_si, emdb_si, map_si));
+        let line = format!(
+            "| 单条 Insert | {} | {} | {} | {} | **{}** |",
+            n,
+            fmt_us(pks_si),
+            fmt_us(emdb_si),
+            fmt_us(map_si),
+            best_label(pks_si, emdb_si, map_si)
+        );
         println!("  {}", line);
         writeln!(out, "{}", line).unwrap();
 
@@ -227,10 +340,18 @@ fn main() {
         };
         let emdb_bi = {
             let db = emdb::Emdb::open_in_memory();
-            let items: Vec<(Vec<u8>, Vec<u8>)> = (0..n as i64).map(|i| {
-                (i.to_le_bytes().to_vec(), serde_json::to_vec(&make_user_json(i)).unwrap())
-            }).collect();
-            let refs: Vec<(&[u8], &[u8])> = items.iter().map(|(k, v)| (k.as_slice(), v.as_slice())).collect();
+            let items: Vec<(Vec<u8>, Vec<u8>)> = (0..n as i64)
+                .map(|i| {
+                    (
+                        i.to_le_bytes().to_vec(),
+                        serde_json::to_vec(&make_user_json(i)).unwrap(),
+                    )
+                })
+                .collect();
+            let refs: Vec<(&[u8], &[u8])> = items
+                .iter()
+                .map(|(k, v)| (k.as_slice(), v.as_slice()))
+                .collect();
             let start = Instant::now();
             db.insert_many(refs).unwrap();
             start.elapsed().as_micros() as f64 / n as f64
@@ -239,12 +360,21 @@ fn main() {
             let mut map: HashMap<Vec<u8>, Vec<u8>> = HashMap::with_capacity(n);
             let start = Instant::now();
             for i in 0..n as i64 {
-                map.insert(i.to_le_bytes().to_vec(), serde_json::to_vec(&make_user_json(i)).unwrap());
+                map.insert(
+                    i.to_le_bytes().to_vec(),
+                    serde_json::to_vec(&make_user_json(i)).unwrap(),
+                );
             }
             start.elapsed().as_micros() as f64 / n as f64
         };
-        let line = format!("| 批量 Insert | {} | {} | {} | {} | **{}** |",
-            n, fmt_us(pks_bi), fmt_us(emdb_bi), fmt_us(map_bi), best_label(pks_bi, emdb_bi, map_bi));
+        let line = format!(
+            "| 批量 Insert | {} | {} | {} | {} | **{}** |",
+            n,
+            fmt_us(pks_bi),
+            fmt_us(emdb_bi),
+            fmt_us(map_bi),
+            best_label(pks_bi, emdb_bi, map_bi)
+        );
         println!("  {}", line);
         writeln!(out, "{}", line).unwrap();
 
@@ -260,35 +390,60 @@ fn main() {
             storage.insert_many("users", &rows).unwrap();
 
             let emdb = emdb::Emdb::open_in_memory();
-            let items: Vec<(Vec<u8>, Vec<u8>)> = (0..n as i64).map(|i| {
-                (i.to_le_bytes().to_vec(), serde_json::to_vec(&make_user_json(i)).unwrap())
-            }).collect();
-            let refs: Vec<(&[u8], &[u8])> = items.iter().map(|(k, v)| (k.as_slice(), v.as_slice())).collect();
+            let items: Vec<(Vec<u8>, Vec<u8>)> = (0..n as i64)
+                .map(|i| {
+                    (
+                        i.to_le_bytes().to_vec(),
+                        serde_json::to_vec(&make_user_json(i)).unwrap(),
+                    )
+                })
+                .collect();
+            let refs: Vec<(&[u8], &[u8])> = items
+                .iter()
+                .map(|(k, v)| (k.as_slice(), v.as_slice()))
+                .collect();
             emdb.insert_many(refs).unwrap();
 
             let mut map: HashMap<Vec<u8>, Vec<u8>> = HashMap::with_capacity(n);
             for i in 0..n as i64 {
-                map.insert(i.to_le_bytes().to_vec(), serde_json::to_vec(&make_user_json(i)).unwrap());
+                map.insert(
+                    i.to_le_bytes().to_vec(),
+                    serde_json::to_vec(&make_user_json(i)).unwrap(),
+                );
             }
 
             // Warmup
-            for i in 0..warmup.min(n) { let _ = storage.get("users", i as i64); }
+            for i in 0..warmup.min(n) {
+                let _ = storage.get("users", i as i64);
+            }
             let start = Instant::now();
-            for i in 0..iters { let _ = storage.get("users", (i % n) as i64); }
+            for i in 0..iters {
+                let _ = storage.get("users", (i % n) as i64);
+            }
             let pks = start.elapsed().as_micros() as f64 / iters as f64;
 
             let start = Instant::now();
-            for i in 0..iters { let _ = emdb.get(((i % n) as i64).to_le_bytes()); }
+            for i in 0..iters {
+                let _ = emdb.get(((i % n) as i64).to_le_bytes());
+            }
             let emdb_t = start.elapsed().as_micros() as f64 / iters as f64;
 
             let start = Instant::now();
-            for i in 0..iters { let _ = map.get(&((i % n) as i64).to_le_bytes() as &[u8]); }
+            for i in 0..iters {
+                let _ = map.get(&((i % n) as i64).to_le_bytes() as &[u8]);
+            }
             let map_t = start.elapsed().as_micros() as f64 / iters as f64;
 
             (pks, emdb_t, map_t)
         };
-        let line = format!("| Point Get | {} | {} | {} | {} | **{}** |",
-            n, fmt_us(pks_pg), fmt_us(emdb_pg), fmt_us(map_pg), best_label(pks_pg, emdb_pg, map_pg));
+        let line = format!(
+            "| Point Get | {} | {} | {} | {} | **{}** |",
+            n,
+            fmt_us(pks_pg),
+            fmt_us(emdb_pg),
+            fmt_us(map_pg),
+            best_label(pks_pg, emdb_pg, map_pg)
+        );
         println!("  {}", line);
         writeln!(out, "{}", line).unwrap();
 
@@ -304,14 +459,24 @@ fn main() {
             storage.insert_many("users", &rows).unwrap();
 
             let emdb = emdb::Emdb::open_in_memory();
-            let items: Vec<(Vec<u8>, Vec<u8>)> = (0..n as i64).map(|i| {
-                (i.to_le_bytes().to_vec(), serde_json::to_vec(&make_user_json(i)).unwrap())
-            }).collect();
-            let refs: Vec<(&[u8], &[u8])> = items.iter().map(|(k, v)| (k.as_slice(), v.as_slice())).collect();
+            let items: Vec<(Vec<u8>, Vec<u8>)> = (0..n as i64)
+                .map(|i| {
+                    (
+                        i.to_le_bytes().to_vec(),
+                        serde_json::to_vec(&make_user_json(i)).unwrap(),
+                    )
+                })
+                .collect();
+            let refs: Vec<(&[u8], &[u8])> = items
+                .iter()
+                .map(|(k, v)| (k.as_slice(), v.as_slice()))
+                .collect();
             emdb.insert_many(refs).unwrap();
 
             let scan_iters = iters.max(5);
-            for _ in 0..3 { let _ = storage.scan("users"); }
+            for _ in 0..3 {
+                let _ = storage.scan("users");
+            }
             let start = Instant::now();
             for _ in 0..scan_iters {
                 let r = storage.scan("users").unwrap();
@@ -323,16 +488,22 @@ fn main() {
             for _ in 0..scan_iters {
                 let iter = emdb.iter().unwrap();
                 let mut count = 0;
-                for _ in iter { count += 1; }
+                for _ in iter {
+                    count += 1;
+                }
                 assert_eq!(count, n);
             }
             let emdb_t = start.elapsed().as_micros() as f64 / scan_iters as f64;
 
             (pks, emdb_t)
         };
-        let line = format!("| Full Scan | {} | {} | {} | — | **{}** |",
-            n, fmt_us(pks_fs), fmt_us(emdb_fs),
-            if pks_fs <= emdb_fs { "pks-db" } else { "emdb" });
+        let line = format!(
+            "| Full Scan | {} | {} | {} | — | **{}** |",
+            n,
+            fmt_us(pks_fs),
+            fmt_us(emdb_fs),
+            if pks_fs <= emdb_fs { "pks-db" } else { "emdb" }
+        );
         println!("  {}", line);
         writeln!(out, "{}", line).unwrap();
 
@@ -348,10 +519,11 @@ fn main() {
                     (0..n as i64).map(|i| (i, make_user_vals(i))).collect();
                 storage.insert_many("users", &rows).unwrap();
 
-                let filters: HashMap<String, serde_json::Value> = HashMap::from([
-                    ("age".into(), json!({"$gt": 40})),
-                ]);
-                for _ in 0..3 { let _ = storage.scan_filtered("users", &filters); }
+                let filters: HashMap<String, serde_json::Value> =
+                    HashMap::from([("age".into(), json!({"$gt": 40}))]);
+                for _ in 0..3 {
+                    let _ = storage.scan_filtered("users", &filters);
+                }
                 let filt_iters = iters.max(10);
                 let start = Instant::now();
                 for _ in 0..filt_iters {
@@ -359,7 +531,11 @@ fn main() {
                 }
                 start.elapsed().as_micros() as f64 / filt_iters as f64
             };
-            let line = format!("| Filtered Scan (age>40) | {} | {} | — | — | pks-db |", n, fmt_us(pks_filt));
+            let line = format!(
+                "| Filtered Scan (age>40) | {} | {} | — | — | pks-db |",
+                n,
+                fmt_us(pks_filt)
+            );
             println!("  {}", line);
             writeln!(out, "{}", line).unwrap();
         }
@@ -396,7 +572,12 @@ fn main() {
         });
         us
     };
-    let line = format!("| DSQP Insert | {} | {} | {:.0} ops/s |", dsqp_n, fmt_us(dsqp_insert), ops_per_sec(dsqp_insert));
+    let line = format!(
+        "| DSQP Insert | {} | {} | {:.0} ops/s |",
+        dsqp_n,
+        fmt_us(dsqp_insert),
+        ops_per_sec(dsqp_insert)
+    );
     println!("  {}", line);
     writeln!(out, "{}", line).unwrap();
 
@@ -408,25 +589,39 @@ fn main() {
         setup_users_table(&db);
         for i in 0..1000i64 {
             let req = DsqpRequest {
-                operation: DsqpOperation::Insert, table: "users".into(),
-                data: make_user_json(i), ..Default::default()
+                operation: DsqpOperation::Insert,
+                table: "users".into(),
+                data: make_user_json(i),
+                ..Default::default()
             };
             db.execute(&req).unwrap();
         }
         let iters = 200;
         for _ in 0..50 {
-            let req = DsqpRequest { operation: DsqpOperation::Select, table: "users".into(), ..Default::default() };
+            let req = DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                ..Default::default()
+            };
             db.execute(&req).unwrap();
         }
         let start = Instant::now();
         for _ in 0..iters {
-            let req = DsqpRequest { operation: DsqpOperation::Select, table: "users".into(), ..Default::default() };
+            let req = DsqpRequest {
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                ..Default::default()
+            };
             let res = db.execute(&req).unwrap();
             assert_eq!(res.data.len(), 1000);
         }
         start.elapsed().as_micros() as f64 / iters as f64
     };
-    let line = format!("| DSQP Select (全表 1K) | 1000 rows | {} | {:.0} ops/s |", fmt_us(dsqp_select), ops_per_sec(dsqp_select));
+    let line = format!(
+        "| DSQP Select (全表 1K) | 1000 rows | {} | {:.0} ops/s |",
+        fmt_us(dsqp_select),
+        ops_per_sec(dsqp_select)
+    );
     println!("  {}", line);
     writeln!(out, "{}", line).unwrap();
 
@@ -436,7 +631,8 @@ fn main() {
         let iters = 200;
         for _ in 0..50 {
             let req = DsqpRequest {
-                operation: DsqpOperation::Select, table: "users".into(),
+                operation: DsqpOperation::Select,
+                table: "users".into(),
                 filters: HashMap::from([("users".into(), json!({"age": {"$gt": 40}}))]),
                 ..Default::default()
             };
@@ -445,7 +641,8 @@ fn main() {
         let start = Instant::now();
         for _ in 0..iters {
             let req = DsqpRequest {
-                operation: DsqpOperation::Select, table: "users".into(),
+                operation: DsqpOperation::Select,
+                table: "users".into(),
                 filters: HashMap::from([("users".into(), json!({"age": {"$gt": 40}}))]),
                 ..Default::default()
             };
@@ -453,7 +650,11 @@ fn main() {
         }
         start.elapsed().as_micros() as f64 / iters as f64
     };
-    let line = format!("| DSQP Select + Filter | 1K rows | {} | {:.0} ops/s |", fmt_us(dsqp_filter), ops_per_sec(dsqp_filter));
+    let line = format!(
+        "| DSQP Select + Filter | 1K rows | {} | {:.0} ops/s |",
+        fmt_us(dsqp_filter),
+        ops_per_sec(dsqp_filter)
+    );
     println!("  {}", line);
     writeln!(out, "{}", line).unwrap();
 
@@ -463,9 +664,16 @@ fn main() {
         let iters = 200;
         for _ in 0..50 {
             let req = DsqpRequest {
-                operation: DsqpOperation::Select, table: "users".into(),
-                order_by: vec![pks_db::protocol::OrderBy { field: "age".into(), direction: pks_db::protocol::SortDirection::Desc }],
-                pagination: Some(pks_db::protocol::Pagination { limit: 10, offset: 0 }),
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                order_by: vec![pks_db::protocol::OrderBy {
+                    field: "age".into(),
+                    direction: pks_db::protocol::SortDirection::Desc,
+                }],
+                pagination: Some(pks_db::protocol::Pagination {
+                    limit: 10,
+                    offset: 0,
+                }),
                 ..Default::default()
             };
             let _ = db.execute(&req);
@@ -473,16 +681,27 @@ fn main() {
         let start = Instant::now();
         for _ in 0..iters {
             let req = DsqpRequest {
-                operation: DsqpOperation::Select, table: "users".into(),
-                order_by: vec![pks_db::protocol::OrderBy { field: "age".into(), direction: pks_db::protocol::SortDirection::Desc }],
-                pagination: Some(pks_db::protocol::Pagination { limit: 10, offset: 0 }),
+                operation: DsqpOperation::Select,
+                table: "users".into(),
+                order_by: vec![pks_db::protocol::OrderBy {
+                    field: "age".into(),
+                    direction: pks_db::protocol::SortDirection::Desc,
+                }],
+                pagination: Some(pks_db::protocol::Pagination {
+                    limit: 10,
+                    offset: 0,
+                }),
                 ..Default::default()
             };
             let _ = db.execute(&req);
         }
         start.elapsed().as_micros() as f64 / iters as f64
     };
-    let line = format!("| DSQP Sort + Page | 1K rows | {} | {:.0} ops/s |", fmt_us(dsqp_sort_page), ops_per_sec(dsqp_sort_page));
+    let line = format!(
+        "| DSQP Sort + Page | 1K rows | {} | {:.0} ops/s |",
+        fmt_us(dsqp_sort_page),
+        ops_per_sec(dsqp_sort_page)
+    );
     println!("  {}", line);
     writeln!(out, "{}", line).unwrap();
 
@@ -492,7 +711,8 @@ fn main() {
         let iters = 200;
         for _ in 0..50 {
             let req = DsqpRequest {
-                operation: DsqpOperation::Aggregate, table: "users".into(),
+                operation: DsqpOperation::Aggregate,
+                table: "users".into(),
                 agg_type: Some("count".into()),
                 ..Default::default()
             };
@@ -501,7 +721,8 @@ fn main() {
         let start = Instant::now();
         for _ in 0..iters {
             let req = DsqpRequest {
-                operation: DsqpOperation::Aggregate, table: "users".into(),
+                operation: DsqpOperation::Aggregate,
+                table: "users".into(),
                 agg_type: Some("count".into()),
                 ..Default::default()
             };
@@ -509,7 +730,11 @@ fn main() {
         }
         start.elapsed().as_micros() as f64 / iters as f64
     };
-    let line = format!("| DSQP Aggregate COUNT | 1K rows | {} | {:.0} ops/s |", fmt_us(dsqp_agg), ops_per_sec(dsqp_agg));
+    let line = format!(
+        "| DSQP Aggregate COUNT | 1K rows | {} | {:.0} ops/s |",
+        fmt_us(dsqp_agg),
+        ops_per_sec(dsqp_agg)
+    );
     println!("  {}", line);
     writeln!(out, "{}", line).unwrap();
 
@@ -519,7 +744,8 @@ fn main() {
         let iters = 500;
         for _ in 0..50 {
             let req = DsqpRequest {
-                operation: DsqpOperation::Update, table: "users".into(),
+                operation: DsqpOperation::Update,
+                table: "users".into(),
                 filters: HashMap::from([("users".into(), json!({"id": 0}))]),
                 data: json!({"age": 99}),
                 ..Default::default()
@@ -529,7 +755,8 @@ fn main() {
         let start = Instant::now();
         for i in 0..iters {
             let req = DsqpRequest {
-                operation: DsqpOperation::Update, table: "users".into(),
+                operation: DsqpOperation::Update,
+                table: "users".into(),
                 filters: HashMap::from([("users".into(), json!({"id": i % 1000}))]),
                 data: json!({"age": 99}),
                 ..Default::default()
@@ -538,7 +765,11 @@ fn main() {
         }
         start.elapsed().as_micros() as f64 / iters as f64
     };
-    let line = format!("| DSQP Update | 1K rows | {} | {:.0} ops/s |", fmt_us(dsqp_update), ops_per_sec(dsqp_update));
+    let line = format!(
+        "| DSQP Update | 1K rows | {} | {:.0} ops/s |",
+        fmt_us(dsqp_update),
+        ops_per_sec(dsqp_update)
+    );
     println!("  {}", line);
     writeln!(out, "{}", line).unwrap();
     writeln!(out).unwrap();
@@ -560,16 +791,25 @@ fn main() {
         // Insert vectors
         let start = Instant::now();
         for i in 0..n as i64 {
-            let vec: Vec<f32> = (0..dim).map(|j| ((i * dim as i64 + j as i64) as f32).sin()).collect();
+            let vec: Vec<f32> = (0..dim)
+                .map(|j| ((i * dim as i64 + j as i64) as f32).sin())
+                .collect();
             let req = DsqpRequest {
-                operation: DsqpOperation::Insert, table: "embeddings".into(),
+                operation: DsqpOperation::Insert,
+                table: "embeddings".into(),
                 data: json!({"id": i, "label": format!("doc_{}", i), "$vector": vec}),
                 ..Default::default()
             };
             db.execute(&req).unwrap();
         }
         let insert_us = start.elapsed().as_micros() as f64 / n as f64;
-        let line = format!("| HNSW Insert (dim={}) | {} | {} | {:.0} ops/s |", dim, n, fmt_us(insert_us), ops_per_sec(insert_us));
+        let line = format!(
+            "| HNSW Insert (dim={}) | {} | {} | {:.0} ops/s |",
+            dim,
+            n,
+            fmt_us(insert_us),
+            ops_per_sec(insert_us)
+        );
         println!("  {}", line);
         writeln!(out, "{}", line).unwrap();
 
@@ -578,8 +818,10 @@ fn main() {
         let search_iters = 100;
         for _ in 0..10 {
             let req = DsqpRequest {
-                operation: DsqpOperation::VectorSearch, table: "embeddings".into(),
-                vector: Some(query.clone()), top_k: Some(10),
+                operation: DsqpOperation::VectorSearch,
+                table: "embeddings".into(),
+                vector: Some(query.clone()),
+                top_k: Some(10),
                 ..Default::default()
             };
             let _ = db.execute(&req);
@@ -587,14 +829,22 @@ fn main() {
         let start = Instant::now();
         for _ in 0..search_iters {
             let req = DsqpRequest {
-                operation: DsqpOperation::VectorSearch, table: "embeddings".into(),
-                vector: Some(query.clone()), top_k: Some(10),
+                operation: DsqpOperation::VectorSearch,
+                table: "embeddings".into(),
+                vector: Some(query.clone()),
+                top_k: Some(10),
                 ..Default::default()
             };
             let _ = db.execute(&req);
         }
         let search_us = start.elapsed().as_micros() as f64 / search_iters as f64;
-        let line = format!("| HNSW Search top-10 (dim={}) | {} | {} | {:.0} ops/s |", dim, n, fmt_us(search_us), ops_per_sec(search_us));
+        let line = format!(
+            "| HNSW Search top-10 (dim={}) | {} | {} | {:.0} ops/s |",
+            dim,
+            n,
+            fmt_us(search_us),
+            ops_per_sec(search_us)
+        );
         println!("  {}", line);
         writeln!(out, "{}", line).unwrap();
     }
@@ -632,22 +882,30 @@ fn main() {
         for i in 0..n as i64 {
             let text = texts[(i as usize) % texts.len()];
             let req = DsqpRequest {
-                operation: DsqpOperation::Insert, table: "articles".into(),
+                operation: DsqpOperation::Insert,
+                table: "articles".into(),
                 data: json!({"id": i, "title": format!("Article {}", i), "content": text}),
                 ..Default::default()
             };
             db.execute(&req).unwrap();
         }
         let insert_us = start.elapsed().as_micros() as f64 / n as f64;
-        let line = format!("| BM25 Insert | {} | {} | {:.0} ops/s |", n, fmt_us(insert_us), ops_per_sec(insert_us));
+        let line = format!(
+            "| BM25 Insert | {} | {} | {:.0} ops/s |",
+            n,
+            fmt_us(insert_us),
+            ops_per_sec(insert_us)
+        );
         println!("  {}", line);
         writeln!(out, "{}", line).unwrap();
 
         // Text search
         for _ in 0..10 {
             let req = DsqpRequest {
-                operation: DsqpOperation::TextSearch, table: "articles".into(),
-                query_text: Some("vector database search".into()), top_k: Some(10),
+                operation: DsqpOperation::TextSearch,
+                table: "articles".into(),
+                query_text: Some("vector database search".into()),
+                top_k: Some(10),
                 ..Default::default()
             };
             let _ = db.execute(&req);
@@ -655,14 +913,21 @@ fn main() {
         let start = Instant::now();
         for _ in 0..iters {
             let req = DsqpRequest {
-                operation: DsqpOperation::TextSearch, table: "articles".into(),
-                query_text: Some("vector database search".into()), top_k: Some(10),
+                operation: DsqpOperation::TextSearch,
+                table: "articles".into(),
+                query_text: Some("vector database search".into()),
+                top_k: Some(10),
                 ..Default::default()
             };
             let _ = db.execute(&req);
         }
         let search_us = start.elapsed().as_micros() as f64 / iters as f64;
-        let line = format!("| BM25 TextSearch | {} | {} | {:.0} ops/s |", n, fmt_us(search_us), ops_per_sec(search_us));
+        let line = format!(
+            "| BM25 TextSearch | {} | {} | {:.0} ops/s |",
+            n,
+            fmt_us(search_us),
+            ops_per_sec(search_us)
+        );
         println!("  {}", line);
         writeln!(out, "{}", line).unwrap();
     }
@@ -686,16 +951,24 @@ fn main() {
         let start = Instant::now();
         for i in 0..n as i64 {
             let text = texts[(i as usize) % texts.len()];
-            let vec: Vec<f32> = (0..dim).map(|j| ((i * dim as i64 + j as i64) as f32).sin()).collect();
+            let vec: Vec<f32> = (0..dim)
+                .map(|j| ((i * dim as i64 + j as i64) as f32).sin())
+                .collect();
             let req = DsqpRequest {
-                operation: DsqpOperation::Insert, table: "articles".into(),
+                operation: DsqpOperation::Insert,
+                table: "articles".into(),
                 data: json!({"id": i, "title": format!("Article {}", i), "content": text, "$vector": vec}),
                 ..Default::default()
             };
             db.execute(&req).unwrap();
         }
         let insert_us = start.elapsed().as_micros() as f64 / n as f64;
-        let line = format!("| Hybrid Insert (text+vec) | {} | {} | {:.0} ops/s |", n, fmt_us(insert_us), ops_per_sec(insert_us));
+        let line = format!(
+            "| Hybrid Insert (text+vec) | {} | {} | {:.0} ops/s |",
+            n,
+            fmt_us(insert_us),
+            ops_per_sec(insert_us)
+        );
         println!("  {}", line);
         writeln!(out, "{}", line).unwrap();
 
@@ -703,9 +976,11 @@ fn main() {
         let query_vec: Vec<f32> = (0..dim).map(|j| (j as f32 * 0.1).sin()).collect();
         for _ in 0..10 {
             let req = DsqpRequest {
-                operation: DsqpOperation::HybridSearch, table: "articles".into(),
+                operation: DsqpOperation::HybridSearch,
+                table: "articles".into(),
                 query_text: Some("vector database search".into()),
-                vector: Some(query_vec.clone()), top_k: Some(10),
+                vector: Some(query_vec.clone()),
+                top_k: Some(10),
                 ..Default::default()
             };
             let _ = db.execute(&req);
@@ -714,15 +989,22 @@ fn main() {
         let start = Instant::now();
         for _ in 0..search_iters {
             let req = DsqpRequest {
-                operation: DsqpOperation::HybridSearch, table: "articles".into(),
+                operation: DsqpOperation::HybridSearch,
+                table: "articles".into(),
                 query_text: Some("vector database search".into()),
-                vector: Some(query_vec.clone()), top_k: Some(10),
+                vector: Some(query_vec.clone()),
+                top_k: Some(10),
                 ..Default::default()
             };
             let _ = db.execute(&req);
         }
         let search_us = start.elapsed().as_micros() as f64 / search_iters as f64;
-        let line = format!("| HybridSearch RRF | {} | {} | {:.0} ops/s |", n, fmt_us(search_us), ops_per_sec(search_us));
+        let line = format!(
+            "| HybridSearch RRF | {} | {} | {:.0} ops/s |",
+            n,
+            fmt_us(search_us),
+            ops_per_sec(search_us)
+        );
         println!("  {}", line);
         writeln!(out, "{}", line).unwrap();
     }
@@ -746,21 +1028,29 @@ fn main() {
         let start = Instant::now();
         for i in 0..n as i64 {
             let req = DsqpRequest {
-                operation: DsqpOperation::Remember, table: "memories".into(),
+                operation: DsqpOperation::Remember,
+                table: "memories".into(),
                 data: json!({"content": format!("Memory entry {}: Rust is fast and safe", i), "importance": 0.5 + (i as f64 % 5.0) * 0.1}),
                 ..Default::default()
             };
             db.execute(&req).unwrap();
         }
         let remember_us = start.elapsed().as_micros() as f64 / n as f64;
-        let line = format!("| Remember | {} | {} | {:.0} ops/s |", n, fmt_us(remember_us), ops_per_sec(remember_us));
+        let line = format!(
+            "| Remember | {} | {} | {:.0} ops/s |",
+            n,
+            fmt_us(remember_us),
+            ops_per_sec(remember_us)
+        );
         println!("  {}", line);
         writeln!(out, "{}", line).unwrap();
 
         for _ in 0..10 {
             let req = DsqpRequest {
-                operation: DsqpOperation::Recall, table: "memories".into(),
-                query_text: Some("Rust programming".into()), top_k: Some(10),
+                operation: DsqpOperation::Recall,
+                table: "memories".into(),
+                query_text: Some("Rust programming".into()),
+                top_k: Some(10),
                 ..Default::default()
             };
             let _ = db.execute(&req);
@@ -769,14 +1059,20 @@ fn main() {
         let start = Instant::now();
         for _ in 0..recall_iters {
             let req = DsqpRequest {
-                operation: DsqpOperation::Recall, table: "memories".into(),
-                query_text: Some("Rust programming".into()), top_k: Some(10),
+                operation: DsqpOperation::Recall,
+                table: "memories".into(),
+                query_text: Some("Rust programming".into()),
+                top_k: Some(10),
                 ..Default::default()
             };
             let _ = db.execute(&req);
         }
         let recall_us = start.elapsed().as_micros() as f64 / recall_iters as f64;
-        let line = format!("| Recall | 100 memories | {} | {:.0} ops/s |", fmt_us(recall_us), ops_per_sec(recall_us));
+        let line = format!(
+            "| Recall | 100 memories | {} | {:.0} ops/s |",
+            fmt_us(recall_us),
+            ops_per_sec(recall_us)
+        );
         println!("  {}", line);
         writeln!(out, "{}", line).unwrap();
     }
@@ -798,7 +1094,8 @@ fn main() {
 
         // Create columnar table via DSQP
         let create_req = DsqpRequest {
-            operation: DsqpOperation::ColumnarCreate, table: "bench_col".into(),
+            operation: DsqpOperation::ColumnarCreate,
+            table: "bench_col".into(),
             data: json!({
                 "columns": [
                     {"name": "id", "type": "int64"},
@@ -823,12 +1120,15 @@ fn main() {
         let batch_size = 100i64;
         let start = Instant::now();
         for batch in 0..n / batch_size {
-            let rows: Vec<serde_json::Value> = (0..batch_size).map(|j| {
-                let i = batch * batch_size + j;
-                json!({"id": i, "value": i as f64 * 1.5, "category": format!("cat_{}", i % 10)})
-            }).collect();
+            let rows: Vec<serde_json::Value> = (0..batch_size)
+                .map(|j| {
+                    let i = batch * batch_size + j;
+                    json!({"id": i, "value": i as f64 * 1.5, "category": format!("cat_{}", i % 10)})
+                })
+                .collect();
             let req = DsqpRequest {
-                operation: DsqpOperation::ColumnarInsert, table: "bench_col".into(),
+                operation: DsqpOperation::ColumnarInsert,
+                table: "bench_col".into(),
                 data: json!({"rows": rows}),
                 ..Default::default()
             };
@@ -839,7 +1139,12 @@ fn main() {
             }
         }
         let insert_us = start.elapsed().as_micros() as f64 / n as f64;
-        let line = format!("| Columnar Insert | {} | {} | {:.0} ops/s |", n, fmt_us(insert_us), ops_per_sec(insert_us));
+        let line = format!(
+            "| Columnar Insert | {} | {} | {:.0} ops/s |",
+            n,
+            fmt_us(insert_us),
+            ops_per_sec(insert_us)
+        );
         println!("  {}", line);
         writeln!(out, "{}", line).unwrap();
 
@@ -847,7 +1152,8 @@ fn main() {
         let scan_iters = 200;
         for _ in 0..10 {
             let req = DsqpRequest {
-                operation: DsqpOperation::ColumnarScan, table: "bench_col".into(),
+                operation: DsqpOperation::ColumnarScan,
+                table: "bench_col".into(),
                 column: Some("value".into()),
                 ..Default::default()
             };
@@ -856,14 +1162,20 @@ fn main() {
         let start = Instant::now();
         for _ in 0..scan_iters {
             let req = DsqpRequest {
-                operation: DsqpOperation::ColumnarScan, table: "bench_col".into(),
+                operation: DsqpOperation::ColumnarScan,
+                table: "bench_col".into(),
                 column: Some("value".into()),
                 ..Default::default()
             };
             let _ = db.execute(&req);
         }
         let scan_us = start.elapsed().as_micros() as f64 / scan_iters as f64;
-        let line = format!("| Columnar Scan | {} | {} | {:.0} ops/s |", n, fmt_us(scan_us), ops_per_sec(scan_us));
+        let line = format!(
+            "| Columnar Scan | {} | {} | {:.0} ops/s |",
+            n,
+            fmt_us(scan_us),
+            ops_per_sec(scan_us)
+        );
         println!("  {}", line);
         writeln!(out, "{}", line).unwrap();
 
@@ -871,8 +1183,10 @@ fn main() {
         let agg_iters = 200;
         for _ in 0..10 {
             let req = DsqpRequest {
-                operation: DsqpOperation::ColumnarAggregate, table: "bench_col".into(),
-                column: Some("value".into()), agg_type: Some("sum".into()),
+                operation: DsqpOperation::ColumnarAggregate,
+                table: "bench_col".into(),
+                column: Some("value".into()),
+                agg_type: Some("sum".into()),
                 ..Default::default()
             };
             let _ = db.execute(&req);
@@ -880,14 +1194,21 @@ fn main() {
         let start = Instant::now();
         for _ in 0..agg_iters {
             let req = DsqpRequest {
-                operation: DsqpOperation::ColumnarAggregate, table: "bench_col".into(),
-                column: Some("value".into()), agg_type: Some("sum".into()),
+                operation: DsqpOperation::ColumnarAggregate,
+                table: "bench_col".into(),
+                column: Some("value".into()),
+                agg_type: Some("sum".into()),
                 ..Default::default()
             };
             let _ = db.execute(&req);
         }
         let agg_us = start.elapsed().as_micros() as f64 / agg_iters as f64;
-        let line = format!("| Columnar Aggregate SUM | {} | {} | {:.0} ops/s |", n, fmt_us(agg_us), ops_per_sec(agg_us));
+        let line = format!(
+            "| Columnar Aggregate SUM | {} | {} | {:.0} ops/s |",
+            n,
+            fmt_us(agg_us),
+            ops_per_sec(agg_us)
+        );
         println!("  {}", line);
         writeln!(out, "{}", line).unwrap();
 
@@ -895,9 +1216,11 @@ fn main() {
         let filter_iters = 200;
         for _ in 0..10 {
             let req = DsqpRequest {
-                operation: DsqpOperation::ColumnarFilter, table: "bench_col".into(),
+                operation: DsqpOperation::ColumnarFilter,
+                table: "bench_col".into(),
                 column: Some("value".into()),
-                filter_op: Some("$gt".into()), filter_value: Some(json!(500.0)),
+                filter_op: Some("$gt".into()),
+                filter_value: Some(json!(500.0)),
                 ..Default::default()
             };
             let _ = db.execute(&req);
@@ -905,15 +1228,22 @@ fn main() {
         let start = Instant::now();
         for _ in 0..filter_iters {
             let req = DsqpRequest {
-                operation: DsqpOperation::ColumnarFilter, table: "bench_col".into(),
+                operation: DsqpOperation::ColumnarFilter,
+                table: "bench_col".into(),
                 column: Some("value".into()),
-                filter_op: Some("$gt".into()), filter_value: Some(json!(500.0)),
+                filter_op: Some("$gt".into()),
+                filter_value: Some(json!(500.0)),
                 ..Default::default()
             };
             let _ = db.execute(&req);
         }
         let filter_us = start.elapsed().as_micros() as f64 / filter_iters as f64;
-        let line = format!("| Columnar Filter (value>500) | {} | {} | {:.0} ops/s |", n, fmt_us(filter_us), ops_per_sec(filter_us));
+        let line = format!(
+            "| Columnar Filter (value>500) | {} | {} | {:.0} ops/s |",
+            n,
+            fmt_us(filter_us),
+            ops_per_sec(filter_us)
+        );
         println!("  {}", line);
         writeln!(out, "{}", line).unwrap();
     }
@@ -935,13 +1265,19 @@ fn main() {
         setup_users_table(&db);
         // Pre-populate
         for i in 0..500i64 {
-            let req = DsqpRequest { operation: DsqpOperation::Insert, table: "users".into(), data: make_user_json(i), ..Default::default() };
+            let req = DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "users".into(),
+                data: make_user_json(i),
+                ..Default::default()
+            };
             db.execute(&req).unwrap();
         }
         let iters = 500;
         for _ in 0..10 {
             let req = DsqpRequest {
-                operation: DsqpOperation::Upsert, table: "users".into(),
+                operation: DsqpOperation::Upsert,
+                table: "users".into(),
                 filters: HashMap::from([("users".into(), json!({"id": 0}))]),
                 data: json!({"age": 99}),
                 ..Default::default()
@@ -951,7 +1287,8 @@ fn main() {
         let start = Instant::now();
         for i in 0..iters {
             let req = DsqpRequest {
-                operation: DsqpOperation::Upsert, table: "users".into(),
+                operation: DsqpOperation::Upsert,
+                table: "users".into(),
                 filters: HashMap::from([("users".into(), json!({"id": i % 500}))]),
                 data: json!({"age": 99}),
                 ..Default::default()
@@ -959,7 +1296,11 @@ fn main() {
             let _ = db.execute(&req);
         }
         let us = start.elapsed().as_micros() as f64 / iters as f64;
-        let line = format!("| Upsert | 500 rows | {} | {:.0} ops/s |", fmt_us(us), ops_per_sec(us));
+        let line = format!(
+            "| Upsert | 500 rows | {} | {:.0} ops/s |",
+            fmt_us(us),
+            ops_per_sec(us)
+        );
         println!("  {}", line);
         writeln!(out, "{}", line).unwrap();
     }
@@ -973,16 +1314,22 @@ fn main() {
         let iters = 50;
         let start = Instant::now();
         for batch in 0..iters {
-            let rows: Vec<serde_json::Value> = (0..100).map(|j| make_user_json(batch * 100 + j)).collect();
+            let rows: Vec<serde_json::Value> =
+                (0..100).map(|j| make_user_json(batch * 100 + j)).collect();
             let req = DsqpRequest {
-                operation: DsqpOperation::Insert, table: "users".into(),
+                operation: DsqpOperation::Insert,
+                table: "users".into(),
                 data: json!(rows),
                 ..Default::default()
             };
             db.execute(&req).unwrap();
         }
         let us = start.elapsed().as_micros() as f64 / (iters * 100) as f64;
-        let line = format!("| Bulk Insert (100/batch) | 5000 total | {} | {:.0} ops/s |", fmt_us(us), ops_per_sec(us));
+        let line = format!(
+            "| Bulk Insert (100/batch) | 5000 total | {} | {:.0} ops/s |",
+            fmt_us(us),
+            ops_per_sec(us)
+        );
         println!("  {}", line);
         writeln!(out, "{}", line).unwrap();
     }
@@ -994,17 +1341,47 @@ fn main() {
         let db = PksDb::open_memory().unwrap();
         setup_users_table(&db);
         for i in 0..100i64 {
-            let req = DsqpRequest { operation: DsqpOperation::Insert, table: "users".into(), data: make_user_json(i), ..Default::default() };
+            let req = DsqpRequest {
+                operation: DsqpOperation::Insert,
+                table: "users".into(),
+                data: make_user_json(i),
+                ..Default::default()
+            };
             db.execute(&req).unwrap();
         }
         let iters = 100;
         for _ in 0..10 {
             let req = DsqpRequest {
-                operation: DsqpOperation::Saga, table: "users".into(),
+                operation: DsqpOperation::Saga,
+                table: "users".into(),
                 steps: vec![
-                    pks_db::storage::saga::SagaStep { name: "s1".into(), operation: "select".into(), table: "users".into(), filters: HashMap::new(), data: HashMap::new(), vector: None, query_text: None },
-                    pks_db::storage::saga::SagaStep { name: "s2".into(), operation: "select".into(), table: "users".into(), filters: HashMap::new(), data: HashMap::new(), vector: None, query_text: None },
-                    pks_db::storage::saga::SagaStep { name: "s3".into(), operation: "select".into(), table: "users".into(), filters: HashMap::new(), data: HashMap::new(), vector: None, query_text: None },
+                    pks_db::storage::saga::SagaStep {
+                        name: "s1".into(),
+                        operation: "select".into(),
+                        table: "users".into(),
+                        filters: HashMap::new(),
+                        data: HashMap::new(),
+                        vector: None,
+                        query_text: None,
+                    },
+                    pks_db::storage::saga::SagaStep {
+                        name: "s2".into(),
+                        operation: "select".into(),
+                        table: "users".into(),
+                        filters: HashMap::new(),
+                        data: HashMap::new(),
+                        vector: None,
+                        query_text: None,
+                    },
+                    pks_db::storage::saga::SagaStep {
+                        name: "s3".into(),
+                        operation: "select".into(),
+                        table: "users".into(),
+                        filters: HashMap::new(),
+                        data: HashMap::new(),
+                        vector: None,
+                        query_text: None,
+                    },
                 ],
                 ..Default::default()
             };
@@ -1013,18 +1390,47 @@ fn main() {
         let start = Instant::now();
         for _ in 0..iters {
             let req = DsqpRequest {
-                operation: DsqpOperation::Saga, table: "users".into(),
+                operation: DsqpOperation::Saga,
+                table: "users".into(),
                 steps: vec![
-                    pks_db::storage::saga::SagaStep { name: "s1".into(), operation: "select".into(), table: "users".into(), filters: HashMap::new(), data: HashMap::new(), vector: None, query_text: None },
-                    pks_db::storage::saga::SagaStep { name: "s2".into(), operation: "select".into(), table: "users".into(), filters: HashMap::new(), data: HashMap::new(), vector: None, query_text: None },
-                    pks_db::storage::saga::SagaStep { name: "s3".into(), operation: "select".into(), table: "users".into(), filters: HashMap::new(), data: HashMap::new(), vector: None, query_text: None },
+                    pks_db::storage::saga::SagaStep {
+                        name: "s1".into(),
+                        operation: "select".into(),
+                        table: "users".into(),
+                        filters: HashMap::new(),
+                        data: HashMap::new(),
+                        vector: None,
+                        query_text: None,
+                    },
+                    pks_db::storage::saga::SagaStep {
+                        name: "s2".into(),
+                        operation: "select".into(),
+                        table: "users".into(),
+                        filters: HashMap::new(),
+                        data: HashMap::new(),
+                        vector: None,
+                        query_text: None,
+                    },
+                    pks_db::storage::saga::SagaStep {
+                        name: "s3".into(),
+                        operation: "select".into(),
+                        table: "users".into(),
+                        filters: HashMap::new(),
+                        data: HashMap::new(),
+                        vector: None,
+                        query_text: None,
+                    },
                 ],
                 ..Default::default()
             };
             let _ = db.execute(&req);
         }
         let us = start.elapsed().as_micros() as f64 / iters as f64;
-        let line = format!("| Saga (3 steps) | 100 rows | {} | {:.0} ops/s |", fmt_us(us), ops_per_sec(us));
+        let line = format!(
+            "| Saga (3 steps) | 100 rows | {} | {:.0} ops/s |",
+            fmt_us(us),
+            ops_per_sec(us)
+        );
         println!("  {}", line);
         writeln!(out, "{}", line).unwrap();
     }
@@ -1039,13 +1445,19 @@ fn main() {
         let start = Instant::now();
         for _ in 0..iters {
             let req = DsqpRequest {
-                operation: DsqpOperation::Observe, table: "users".into(),
+                operation: DsqpOperation::Observe,
+                table: "users".into(),
                 ..Default::default()
             };
             let _ = db.execute(&req);
         }
         let us = start.elapsed().as_micros() as f64 / iters as f64;
-        let line = format!("| Observe (register) | {} | {} | {:.0} ops/s |", iters, fmt_us(us), ops_per_sec(us));
+        let line = format!(
+            "| Observe (register) | {} | {} | {:.0} ops/s |",
+            iters,
+            fmt_us(us),
+            ops_per_sec(us)
+        );
         println!("  {}", line);
         writeln!(out, "{}", line).unwrap();
     }
@@ -1072,51 +1484,81 @@ fn main() {
             storage.insert_many("users", &rows).unwrap();
 
             let start = Instant::now();
-            let handles: Vec<_> = (0..threads).map(|t| {
-                let db = std::sync::Arc::clone(&db);
-                std::thread::spawn(move || {
-                    for i in 0..n / threads {
-                        let req = DsqpRequest {
-                            operation: DsqpOperation::Select, table: "users".into(),
-                            filters: HashMap::from([("users".into(), json!({"id": (i + t * (n / threads)) as i64}))]),
-                            ..Default::default()
-                        };
-                        let _ = db.execute(&req);
-                    }
+            let handles: Vec<_> = (0..threads)
+                .map(|t| {
+                    let db = std::sync::Arc::clone(&db);
+                    std::thread::spawn(move || {
+                        for i in 0..n / threads {
+                            let req = DsqpRequest {
+                                operation: DsqpOperation::Select,
+                                table: "users".into(),
+                                filters: HashMap::from([(
+                                    "users".into(),
+                                    json!({"id": (i + t * (n / threads)) as i64}),
+                                )]),
+                                ..Default::default()
+                            };
+                            let _ = db.execute(&req);
+                        }
+                    })
                 })
-            }).collect();
-            for h in handles { h.join().unwrap(); }
+                .collect();
+            for h in handles {
+                h.join().unwrap();
+            }
             start.elapsed()
         };
-        let line = format!("| 并发 DSQP Read | {}T | {} | {} | {:.0} ops/s |",
-            threads, n, fmt_us(pks_read.as_micros() as f64), ops_per_sec(pks_read.as_micros() as f64 / n as f64));
+        let line = format!(
+            "| 并发 DSQP Read | {}T | {} | {} | {:.0} ops/s |",
+            threads,
+            n,
+            fmt_us(pks_read.as_micros() as f64),
+            ops_per_sec(pks_read.as_micros() as f64 / n as f64)
+        );
         println!("  {}", line);
         writeln!(out, "{}", line).unwrap();
 
         // emdb concurrent read
         let emdb_read = {
             let emdb = std::sync::Arc::new(emdb::Emdb::open_in_memory());
-            let items: Vec<(Vec<u8>, Vec<u8>)> = (0..n as i64).map(|i| {
-                (i.to_le_bytes().to_vec(), serde_json::to_vec(&make_user_json(i)).unwrap())
-            }).collect();
-            let refs: Vec<(&[u8], &[u8])> = items.iter().map(|(k, v)| (k.as_slice(), v.as_slice())).collect();
+            let items: Vec<(Vec<u8>, Vec<u8>)> = (0..n as i64)
+                .map(|i| {
+                    (
+                        i.to_le_bytes().to_vec(),
+                        serde_json::to_vec(&make_user_json(i)).unwrap(),
+                    )
+                })
+                .collect();
+            let refs: Vec<(&[u8], &[u8])> = items
+                .iter()
+                .map(|(k, v)| (k.as_slice(), v.as_slice()))
+                .collect();
             emdb.insert_many(refs).unwrap();
 
             let start = Instant::now();
-            let handles: Vec<_> = (0..threads).map(|t| {
-                let emdb = std::sync::Arc::clone(&emdb);
-                std::thread::spawn(move || {
-                    for i in 0..n / threads {
-                        let key = (i + t * (n / threads) as usize) as i64;
-                        let _ = emdb.get(key.to_le_bytes());
-                    }
+            let handles: Vec<_> = (0..threads)
+                .map(|t| {
+                    let emdb = std::sync::Arc::clone(&emdb);
+                    std::thread::spawn(move || {
+                        for i in 0..n / threads {
+                            let key = (i + t * (n / threads) as usize) as i64;
+                            let _ = emdb.get(key.to_le_bytes());
+                        }
+                    })
                 })
-            }).collect();
-            for h in handles { h.join().unwrap(); }
+                .collect();
+            for h in handles {
+                h.join().unwrap();
+            }
             start.elapsed()
         };
-        let line = format!("| 并发 emdb Read | {}T | {} | {} | {:.0} ops/s |",
-            threads, n, fmt_us(emdb_read.as_micros() as f64), ops_per_sec(emdb_read.as_micros() as f64 / n as f64));
+        let line = format!(
+            "| 并发 emdb Read | {}T | {} | {} | {:.0} ops/s |",
+            threads,
+            n,
+            fmt_us(emdb_read.as_micros() as f64),
+            ops_per_sec(emdb_read.as_micros() as f64 / n as f64)
+        );
         println!("  {}", line);
         writeln!(out, "{}", line).unwrap();
     }

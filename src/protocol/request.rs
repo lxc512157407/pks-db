@@ -207,15 +207,12 @@ impl DsqpRequest {
     /// 获取 data 作为 HashMap（单条操作时使用）
     pub fn data_map(&self) -> HashMap<String, Value> {
         match &self.data {
-            Value::Object(map) => {
-                map.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
-            }
-            Value::Array(arr) if !arr.is_empty() => {
-                arr.first()
-                    .and_then(|v| v.as_object())
-                    .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
-                    .unwrap_or_default()
-            }
+            Value::Object(map) => map.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+            Value::Array(arr) if !arr.is_empty() => arr
+                .first()
+                .and_then(|v| v.as_object())
+                .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                .unwrap_or_default(),
             _ => HashMap::new(),
         }
     }

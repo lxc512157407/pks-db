@@ -10,12 +10,15 @@
 
 | 维度 | 状态 | 说明 |
 |------|------|------|
-| **当前版本** | v5.2 + v0.8.1 + Code Review 修复 | v3.9~v5.2 论文已实现，v0.6.1~v0.8.1 新增模块接入查询流水线 |
-| **代码完整性** | ✅ 编译零错误 | `cargo check --lib` 零错误，121 个 warnings（id_compression 内部子组件待接入 HNSW 后消除） |
+| **当前版本** | v5.2 + v0.8.1 + 铁律合规修复 | v3.9~v5.2 论文已实现，v0.6.1~v0.8.1 新增模块接入查询流水线 |
+| **代码完整性** | ✅ 编译零错误 | `cargo check --lib` 零错误，4 个 warnings（unused import / dead code） |
 | **铁律一合规** | ✅ 已修复 | 数据库内部已移除 serde_json::Value，全部使用 CompactValue 二进制编码 |
-| **死代码接入** | ✅ 已接入 | gc_worker / SmartCache / vCache / GustANN / DotKnob / HybridOptimizerStats 全部接入主流程 |
+| **铁律二合规** | ✅ 已修复 | 核心文件已拆分：paper_ops(509→238+200)、core.rs(482→279+266)、aggregate 函数重构 |
+| **铁律三合规** | ✅ 已修复 | execute_aggregate(235行→辅助函数提取)、AggregateFunction 添加 Copy |
+| **死代码接入** | ✅ 已接入 | gc_worker / SmartCache / vCache / GustANN / DotKnob / HybridOptimizerStats / 测试模块全部接入主流程 |
+| **测试模块接入** | ✅ 已接入 | vector/tests.rs、entity/tests.rs、engine_tests.rs 通过 #[cfg(test)] mod tests 接入模块树 |
 | **功能完整性** | ✅ 核心功能已集成 | v3.1~v3.8 交叉验证确认已集成 |
-| **测试覆盖** | ✅ 全功能测试 | 基准测试 + 单元测试通过 |
+| **测试覆盖** | ✅ 全功能测试 | 218 个单元测试全部通过（cargo test --lib） |
 | **生产就绪** | ✅ HNSW 持久化已集成 | flush/open_path 自动保存/加载向量索引 |
 
 ---
@@ -175,9 +178,9 @@
 | **Atom (KG 批处理)** | GraphRAG 批量搜索 | v3.7 | `src/executor/graph_rag.rs` |
 | **Turbocharging (VLDB 2025)** | SSD 批量预取 + 空间感知 | v3.7 | `src/storage/diskann/index.rs` |
 | **FAVOR** | 向量搜索+过滤融合（实时剪枝） | v3.8 | `src/storage/vector/hnsw/` + `src/storage/vector/engine_router/` + `src/storage/vector/store/`（主链路自动触发） |
-| **DBSP** | 增量物化视图（基于 Observe） | v3.8 | `src/storage/materialized_view.rs` + `src/executor/paper_ops.rs`（CreateView/QueryView DSQP 操作） |
+| **DBSP** | 增量物化视图（基于 Observe） | v3.8 | `src/storage/materialized_view.rs` + `src/executor/paper_ops/`（CreateView/QueryView DSQP 操作） |
 | **FFX** | 向量化 JOIN（批量列比较） | v3.8 | `src/executor/join/`（主链路 execute_join_inner 已替换） |
-| **FlashANNS** | GPU HNSW 搜索流水线 | v3.8 | `src/storage/vector/hnsw_ops/`（batch_search）+ `src/executor/paper_ops.rs`（BatchVectorSearch DSQP 操作） |
+| **FlashANNS** | GPU HNSW 搜索流水线 | v3.8 | `src/storage/vector/hnsw_ops/`（batch_search）+ `src/executor/paper_ops/`（BatchVectorSearch DSQP 操作） |
 | **AI Query Approximation** | 近似查询缓存（二进制+TTL+增量失效） | v3.8 | `src/storage/approx_query_cache/`（二进制存储）+ `src/executor/mod.rs`（Select 双层缓存） |
 | **Lossless Vector ID Compression** | 向量 ID 无损压缩（ANS/位打包） | v3.9 | `src/storage/vector/id_compression/` |
 | **DABS** | 距离自适应束搜索 | v3.9 | `src/storage/vector/hnsw/`（search_dabs） |
@@ -274,7 +277,7 @@
 - `DropView` — 删除物化视图
 - `QueryView` — 查询物化视图（O(1) 缓存命中）
 
-**实现文件**：`src/executor/paper_ops.rs`
+**实现文件**：`src/executor/paper_ops/`（mod.rs + helpers.rs）
 
 ---
 
@@ -345,7 +348,7 @@
 | 元数据过滤 | `src/storage/vector/store.rs` | ✅ 二进制 KV 匹配 |
 | 范围搜索 | `src/executor/vector_ops.rs` | ✅ VectorRangeSearch |
 | 近重复检测 | `src/storage/vector/store.rs` | ✅ find_near_duplicate() |
-| v3.8 论文操作 | `src/executor/paper_ops.rs` | ✅ BatchVectorSearch + VectorMerge + CreateView/DropView/QueryView |
+| v3.8 论文操作 | `src/executor/paper_ops/` | ✅ BatchVectorSearch + VectorMerge + CreateView/DropView/QueryView |
 | IVF² 索引 | `src/storage/vector/ivf2.rs` | ✅ 融合倒排过滤 ANNS（v5.2） |
 | 语义缓存 | `src/storage/vector/semantic_cache.rs` | ✅ Proximity 语义缓存 + R3 RL-RAG（v5.0） |
 | 向量流处理 | `src/storage/vector/vector_stream.rs` | ✅ VectraFlow 流处理引擎（v5.0） |

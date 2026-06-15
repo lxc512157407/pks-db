@@ -19,10 +19,19 @@ impl IvfPqIndex {
         let sub_dim = dim / m;
 
         assert_eq!(dim % m, 0, "dim 必须能被 m 整除");
-        assert!(training_data.len() >= nlist, "训练数据量不足，至少需要 {} 条", nlist);
+        assert!(
+            training_data.len() >= nlist,
+            "训练数据量不足，至少需要 {} 条",
+            nlist
+        );
 
         // Step 1: k-means 训练 IVF 聚类中心
-        self.centroids = kmeans(training_data, nlist, self.config.kmeans_iters, self.config.metric);
+        self.centroids = kmeans(
+            training_data,
+            nlist,
+            self.config.kmeans_iters,
+            self.config.metric,
+        );
 
         // Step 2: 为每个训练向量分配聚类
         let mut clusters: Vec<Vec<usize>> = vec![Vec::new(); nlist];
@@ -37,7 +46,8 @@ impl IvfPqIndex {
             let start = sub * sub_dim;
             let end = start + sub_dim;
             // 收集该子空间的所有子向量
-            let sub_vectors: Vec<Vec<f32>> = training_data.iter()
+            let sub_vectors: Vec<Vec<f32>> = training_data
+                .iter()
                 .map(|v| v[start..end].to_vec())
                 .collect();
             let codebook = kmeans(&sub_vectors, 256, 10, DistanceMetric::L2);
@@ -59,8 +69,15 @@ impl IvfPqIndex {
 // ────────────────── k-means 聚类 ──────────────────
 
 /// k-means 聚类算法
-pub(crate) fn kmeans(data: &[Vec<f32>], k: usize, max_iters: usize, metric: DistanceMetric) -> Vec<Vec<f32>> {
-    if data.is_empty() || k == 0 { return vec![]; }
+pub(crate) fn kmeans(
+    data: &[Vec<f32>],
+    k: usize,
+    max_iters: usize,
+    metric: DistanceMetric,
+) -> Vec<Vec<f32>> {
+    if data.is_empty() || k == 0 {
+        return vec![];
+    }
     let dim = data[0].len();
 
     // 初始化：随机选择 k 个点（使用 stride 采样）
@@ -81,7 +98,9 @@ pub(crate) fn kmeans(data: &[Vec<f32>], k: usize, max_iters: usize, metric: Dist
                 changed = true;
             }
         }
-        if !changed { break; }
+        if !changed {
+            break;
+        }
 
         // 更新中心
         let mut counts = vec![0usize; k];
@@ -106,8 +125,14 @@ pub(crate) fn kmeans(data: &[Vec<f32>], k: usize, max_iters: usize, metric: Dist
 }
 
 /// 找到最近的聚类中心
-pub(crate) fn nearest_centroid(vec: &[f32], centroids: &[Vec<f32>], metric: DistanceMetric) -> usize {
-    centroids.iter().enumerate()
+pub(crate) fn nearest_centroid(
+    vec: &[f32],
+    centroids: &[Vec<f32>],
+    metric: DistanceMetric,
+) -> usize {
+    centroids
+        .iter()
+        .enumerate()
         .min_by(|(_, a), (_, b)| {
             let da = distance(vec, a, metric);
             let db = distance(vec, b, metric);

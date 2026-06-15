@@ -1,6 +1,7 @@
 //! PAX 持久化：列级读取与反序列化
 
-use super::pax_io::{CV_NULL, CV_INT64, CV_FLOAT64, CV_STRING, CV_BOOL};
+use super::pax_io::{CV_BOOL, CV_FLOAT64, CV_INT64, CV_NULL, CV_STRING};
+use crate::storage::column_chunk_secure::open_column_chunk_if_secure;
 use crate::storage::columnar_store::{ColumnBlock, ColumnValue, ZoneMap};
 use std::fs::File;
 use std::io::{self, Read as IoRead};
@@ -110,6 +111,10 @@ pub fn read_cv(r: &mut File) -> io::Result<ColumnValue> {
 /// 从字节切片解析 ColumnBlock
 #[allow(dead_code)]
 pub fn read_column_block_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, usize)> {
+    if let Some((opened, consumed)) = open_column_chunk_if_secure(data)? {
+        let (col, _) = read_column_block_from_slice(&opened)?;
+        return Ok((col, consumed));
+    }
     let mut pos = 0;
 
     let data_count = u32::from_le_bytes([data[0], data[1], data[2], data[3]]) as usize;
@@ -123,8 +128,7 @@ pub fn read_column_block_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, usi
         return read_lz4_column(data, &mut pos, data_count);
     }
 
-    parse_uncompressed_column_from_pos(data, data_count, &mut pos)
-        .map(|col| (col, pos))
+    parse_uncompressed_column_from_pos(data, data_count, &mut pos).map(|col| (col, pos))
 }
 
 /// 读取 LZ4 压缩列
@@ -133,13 +137,11 @@ fn read_lz4_column(
     pos: &mut usize,
     data_count: usize,
 ) -> io::Result<(ColumnBlock, usize)> {
-    let raw_size = u32::from_le_bytes(
-        [data[*pos], data[*pos + 1], data[*pos + 2], data[*pos + 3]],
-    ) as usize;
+    let raw_size =
+        u32::from_le_bytes([data[*pos], data[*pos + 1], data[*pos + 2], data[*pos + 3]]) as usize;
     *pos += 4;
-    let compressed_size = u32::from_le_bytes(
-        [data[*pos], data[*pos + 1], data[*pos + 2], data[*pos + 3]],
-    ) as usize;
+    let compressed_size =
+        u32::from_le_bytes([data[*pos], data[*pos + 1], data[*pos + 2], data[*pos + 3]]) as usize;
     *pos += 4;
     let compressed = &data[*pos..*pos + compressed_size];
     *pos += compressed_size;
@@ -151,10 +153,7 @@ fn read_lz4_column(
 }
 
 /// 从已解压的字节切片解析列
-fn parse_uncompressed_column(
-    raw: &[u8],
-    data_count: usize,
-) -> io::Result<(ColumnBlock, usize)> {
+fn parse_uncompressed_column(raw: &[u8], data_count: usize) -> io::Result<(ColumnBlock, usize)> {
     let mut pos = 0;
 
     let mut col_data = Vec::with_capacity(data_count);
@@ -217,11 +216,9 @@ fn parse_zone_map_from_slice(data: &[u8], pos: &mut usize) -> io::Result<Option<
         *pos += c1;
         let (max, c2) = read_cv_from_slice(&data[*pos..])?;
         *pos += c2;
-        let null_count =
-            u64::from_le_bytes(data[*pos..*pos + 8].try_into().unwrap()) as usize;
+        let null_count = u64::from_le_bytes(data[*pos..*pos + 8].try_into().unwrap()) as usize;
         *pos += 8;
-        let distinct_count =
-            u64::from_le_bytes(data[*pos..*pos + 8].try_into().unwrap()) as usize;
+        let distinct_count = u64::from_le_bytes(data[*pos..*pos + 8].try_into().unwrap()) as usize;
         *pos += 8;
         Ok(Some(ZoneMap {
             min,
@@ -249,8 +246,7 @@ pub fn read_cv_from_slice(data: &[u8]) -> io::Result<(ColumnValue, usize)> {
         }
         CV_STRING => {
             let slen = u32::from_le_bytes(data[1..5].try_into().unwrap()) as usize;
-            let s = String::from_utf8(data[5..5 + slen].to_vec())
-                .map_err(io::Error::other)?;
+            let s = String::from_utf8(data[5..5 + slen].to_vec()).map_err(io::Error::other)?;
             Ok((ColumnValue::String(s), 5 + slen))
         }
         CV_BOOL => Ok((ColumnValue::Bool(data[1] != 0), 2)),

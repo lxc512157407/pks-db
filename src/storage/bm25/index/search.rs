@@ -72,10 +72,15 @@ impl TextPostingIndex {
         }
 
         let tokens = tokenize(query);
-        if tokens.is_empty() { return vec![]; }
+        if tokens.is_empty() {
+            return vec![];
+        }
 
         let mut seen = std::collections::HashSet::new();
-        let tokens: Vec<String> = tokens.into_iter().filter(|t| seen.insert(t.clone())).collect();
+        let tokens: Vec<String> = tokens
+            .into_iter()
+            .filter(|t| seen.insert(t.clone()))
+            .collect();
         let mut scores: HashMap<u64, f32> = HashMap::new();
 
         for term in &tokens {
@@ -87,8 +92,8 @@ impl TextPostingIndex {
             let n = self.data.total_docs as f64;
             let idf = ((n - df + 0.5) / (df + 0.5) + 1.0).ln() as f32;
 
-            let threshold = crate::storage::gpu::GPU_BM25_THRESHOLD
-                .load(std::sync::atomic::Ordering::Relaxed);
+            let threshold =
+                crate::storage::gpu::GPU_BM25_THRESHOLD.load(std::sync::atomic::Ordering::Relaxed);
 
             if posting_list.len() >= threshold && self.data.params.variant == Bm25Variant::Classic {
                 let mut tf_vec = Vec::with_capacity(posting_list.len());
@@ -103,14 +108,18 @@ impl TextPostingIndex {
                     dl_vec.push(doc_len);
                     valid_postings.push(posting);
                 }
-                let batch_input = crate::storage::gpu::Bm25BatchInput { tf: tf_vec, doc_len: dl_vec };
+                let batch_input = crate::storage::gpu::Bm25BatchInput {
+                    tf: tf_vec,
+                    doc_len: dl_vec,
+                };
                 let batch_params = crate::storage::gpu::Bm25BatchParams {
                     k1: self.data.params.k1,
                     b: self.data.params.b,
                     avgdl: self.data.avg_doc_len as f32,
                     idf,
                 };
-                let batch_scores = crate::storage::gpu::batch_bm25_score(&batch_input, &batch_params);
+                let batch_scores =
+                    crate::storage::gpu::batch_bm25_score(&batch_input, &batch_params);
                 for (i, posting) in valid_postings.iter().enumerate() {
                     *scores.entry(posting.doc_id).or_insert(0.0) += batch_scores[i];
                 }
@@ -172,7 +181,9 @@ impl TextPostingIndex {
     pub fn auto_tune(&mut self) {
         self.sync_params();
         let history = self.data.query_history.lock().unwrap();
-        if history.len() < 10 { return; }
+        if history.len() < 10 {
+            return;
+        }
         let recent: Vec<&String> = history.iter().rev().take(10).collect();
         let avg_query_len: f32 =
             recent.iter().map(|q| tokenize(q).len() as f32).sum::<f32>() / recent.len() as f32;

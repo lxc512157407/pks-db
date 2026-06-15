@@ -1,6 +1,6 @@
+use crate::storage::vector::DistanceMetric;
 /// PQ 配置和编解码器结构定义
 use serde::{Deserialize, Serialize};
-use crate::storage::vector::DistanceMetric;
 
 /// PQ configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]

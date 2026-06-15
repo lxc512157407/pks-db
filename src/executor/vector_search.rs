@@ -23,16 +23,14 @@ impl DsqpExecutor {
             PksError::ValidationError("VectorRangeSearch 需要 vector 字段".into())
         })?;
         let radius = req.score_threshold.ok_or_else(|| {
-            PksError::ValidationError(
-                "VectorRangeSearch 需要 score_threshold 作为搜索半径".into(),
-            )
+            PksError::ValidationError("VectorRangeSearch 需要 score_threshold 作为搜索半径".into())
         })?;
         let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
 
         let store_arc = {
-            let stores = VECTOR_STORES.read().map_err(|e| {
-                PksError::Internal(format!("获取向量索引失败: {}", e))
-            })?;
+            let stores = VECTOR_STORES
+                .read()
+                .map_err(|e| PksError::Internal(format!("获取向量索引失败: {}", e)))?;
             match stores.get(&store_key) {
                 Some(s) => Arc::clone(s),
                 None => {
@@ -74,17 +72,18 @@ impl DsqpExecutor {
     ///
     /// A81: 使用读锁 + 内部 Mutex，不阻塞并发向量操作。
     pub fn execute_vector_dedup(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let query = req.vector.as_ref().ok_or_else(|| {
-            PksError::ValidationError("DedupVector 需要 vector 字段".into())
-        })?;
+        let query = req
+            .vector
+            .as_ref()
+            .ok_or_else(|| PksError::ValidationError("DedupVector 需要 vector 字段".into()))?;
         let threshold = req.score_threshold.unwrap_or(0.01);
         let _index_read_guard = INDEX_REBUILD_LOCK.read();
         let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
 
         let store_arc = {
-            let stores = VECTOR_STORES.read().map_err(|e| {
-                PksError::Internal(format!("获取向量索引失败: {}", e))
-            })?;
+            let stores = VECTOR_STORES
+                .read()
+                .map_err(|e| PksError::Internal(format!("获取向量索引失败: {}", e)))?;
             match stores.get(&store_key) {
                 Some(s) => Arc::clone(s),
                 None => {

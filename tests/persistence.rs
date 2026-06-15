@@ -37,7 +37,9 @@ fn test_persistence_multiple_keys() {
         for i in 0..50 {
             let key = format!("key-{}", i);
             let value = format!("value-{}", i);
-            engine.insert("store", key.as_bytes(), value.as_bytes()).unwrap();
+            engine
+                .insert("store", key.as_bytes(), value.as_bytes())
+                .unwrap();
         }
         engine.flush().unwrap();
     }

@@ -1,4 +1,4 @@
-﻿//! 块过滤上下文 (Block Filter Context)
+//! 块过滤上下文 (Block Filter Context)
 //!
 //! 包含 BlockFilterMeta 和 TableFilterContext，
 //! 用于存储每块/表级别的过滤元数据（ZoneMap、Bloom、Aeris）。
@@ -57,7 +57,9 @@ impl TableFilterContext {
     /// 设置块 ZoneMap
     pub fn set_block_zone_map(&mut self, block_idx: usize, field: impl Into<String>, zm: ZoneMap) {
         if block_idx < self.block_metas.len() {
-            self.block_metas[block_idx].zone_maps.insert(field.into(), zm);
+            self.block_metas[block_idx]
+                .zone_maps
+                .insert(field.into(), zm);
         }
     }
 

@@ -54,11 +54,7 @@ pub(crate) fn fast_scan_values_v2(
         }
     }
 
-    Some(Row::with_shared_fields(
-        key,
-        shared_fn.clone(),
-        values,
-    ))
+    Some(Row::with_shared_fields(key, shared_fn.clone(), values))
 }
 
 /// V2 投影解码（data 不含格式标识和 key）
@@ -94,11 +90,7 @@ pub(crate) fn fast_scan_values_v2_projected(
             }
         }
     }
-    Some(Row::with_shared_fields(
-        key,
-        projected_fn.clone(),
-        values,
-    ))
+    Some(Row::with_shared_fields(key, projected_fn.clone(), values))
 }
 
 /// 自描述格式投影解码（data 是 payload，不含格式标识和 key）

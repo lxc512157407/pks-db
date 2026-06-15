@@ -27,11 +27,15 @@ impl Default for MultiVectorCompressor {
 
 impl MultiVectorCompressor {
     /// 创建新的压缩器
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     /// 训练码本（简化 K-Means）
     pub fn train(&mut self, patches: &[Vec<f32>]) {
-        if patches.is_empty() { return; }
+        if patches.is_empty() {
+            return;
+        }
         let dim = patches[0].len();
 
         self.centroids = (0..self.n_centroids)
@@ -67,9 +71,12 @@ impl MultiVectorCompressor {
 
     /// 压缩文档的 patch 向量，返回 (压缩码字, 重要性分数排序)
     pub fn compress(&self, patches: &[Vec<f32>]) -> Vec<(usize, f32)> {
-        if !self.trained { return patches.iter().enumerate().map(|(i, _)| (i, 1.0)).collect(); }
+        if !self.trained {
+            return patches.iter().enumerate().map(|(i, _)| (i, 1.0)).collect();
+        }
 
-        let mut scored: Vec<(usize, f32)> = patches.iter()
+        let mut scored: Vec<(usize, f32)> = patches
+            .iter()
             .map(|patch| {
                 let nearest = self.find_nearest_centroid(patch);
                 let dist = Self::patch_distance(patch, &self.centroids[nearest]);
@@ -84,7 +91,8 @@ impl MultiVectorCompressor {
     }
 
     fn find_nearest_centroid(&self, patch: &[f32]) -> usize {
-        self.centroids.iter()
+        self.centroids
+            .iter()
             .enumerate()
             .map(|(i, c)| (i, Self::patch_distance(patch, c)))
             .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
@@ -93,7 +101,8 @@ impl MultiVectorCompressor {
     }
 
     fn patch_distance(a: &[f32], b: &[f32]) -> f32 {
-        a.iter().zip(b.iter())
+        a.iter()
+            .zip(b.iter())
             .map(|(x, y)| (x - y) * (x - y))
             .sum::<f32>()
             .sqrt()

@@ -103,11 +103,7 @@ impl QueryPlanner {
     }
 
     /// Derive JOIN hops using BFS on EntitySchema relations.
-    pub(crate) fn derive_join_hops(
-        &self,
-        req: &DsqpRequest,
-        tables: &[String],
-    ) -> Vec<JoinStep> {
+    pub(crate) fn derive_join_hops(&self, req: &DsqpRequest, tables: &[String]) -> Vec<JoinStep> {
         if tables.len() <= 1 {
             return vec![];
         }

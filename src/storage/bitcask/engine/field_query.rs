@@ -42,50 +42,49 @@ impl super::PksEngine {
         let read_size = header_size + 256 + 4 + 4096;
 
         for offset in sorted_offsets {
-            let _: std::io::Result<()> =
-                self.regions.read_zero_copy(offset, read_size, |slice| {
-                    if slice.len() < header_size {
-                        return;
-                    }
-                    let tag = slice[0];
-                    let record_type = tag & !format::TAG_ENCRYPTED_BIT;
-                    let ns_id = u16::from_le_bytes([slice[1], slice[2]]);
-                    if ns_id != expected_ns {
-                        return;
-                    }
-                    let key_len = u16::from_le_bytes([slice[3], slice[4]]) as usize;
+            let _: std::io::Result<()> = self.regions.read_zero_copy(offset, read_size, |slice| {
+                if slice.len() < header_size {
+                    return;
+                }
+                let tag = slice[0];
+                let record_type = tag & !format::TAG_ENCRYPTED_BIT;
+                let ns_id = u16::from_le_bytes([slice[1], slice[2]]);
+                if ns_id != expected_ns {
+                    return;
+                }
+                let key_len = u16::from_le_bytes([slice[3], slice[4]]) as usize;
 
-                    if record_type == format::TAG_VLOG_INSERT {
-                        let vlog_ref_start = header_size + key_len;
-                        let Some(vref) = VLogRef::decode(&slice[vlog_ref_start..]) else {
-                            return;
-                        };
-                        if let Ok(v) = self.vlog.read(&vref) {
-                            f(&v);
-                        }
+                if record_type == format::TAG_VLOG_INSERT {
+                    let vlog_ref_start = header_size + key_len;
+                    let Some(vref) = VLogRef::decode(&slice[vlog_ref_start..]) else {
                         return;
+                    };
+                    if let Ok(v) = self.vlog.read(&vref) {
+                        f(&v);
                     }
+                    return;
+                }
 
-                    if record_type != format::TAG_INSERT {
-                        return;
-                    }
+                if record_type != format::TAG_INSERT {
+                    return;
+                }
 
-                    let value_len_offset = header_size + key_len;
-                    let value_start = value_len_offset + 4;
-                    if slice.len() < value_start {
-                        return;
-                    }
-                    let value_len = u32::from_le_bytes([
-                        slice[value_len_offset],
-                        slice[value_len_offset + 1],
-                        slice[value_len_offset + 2],
-                        slice[value_len_offset + 3],
-                    ]) as usize;
-                    let value_end = value_start + value_len;
-                    if slice.len() >= value_end {
-                        f(&slice[value_start..value_end]);
-                    }
-                });
+                let value_len_offset = header_size + key_len;
+                let value_start = value_len_offset + 4;
+                if slice.len() < value_start {
+                    return;
+                }
+                let value_len = u32::from_le_bytes([
+                    slice[value_len_offset],
+                    slice[value_len_offset + 1],
+                    slice[value_len_offset + 2],
+                    slice[value_len_offset + 3],
+                ]) as usize;
+                let value_end = value_start + value_len;
+                if slice.len() >= value_end {
+                    f(&slice[value_start..value_end]);
+                }
+            });
         }
         Ok(())
     }

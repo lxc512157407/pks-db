@@ -187,7 +187,8 @@ impl LiTuneOptimizer {
 
         // DOT: 记录每个参数的当前值与延迟观测
         for (param, value) in &self.current_params {
-            self.dot_selector.record_observation(*param, *value, observation.latency_us);
+            self.dot_selector
+                .record_observation(*param, *value, observation.latency_us);
         }
         // 每 10 步重新评估一次参数重要性
         if self.training_steps.is_multiple_of(10) {
@@ -233,7 +234,8 @@ impl LiTuneOptimizer {
     ///
     /// 使用先验知识初始化 Q-table，加速收敛
     pub fn warmup(&mut self, n_steps: usize) {
-        let scenarios = [QueryObservation {
+        let scenarios = [
+            QueryObservation {
                 latency_us: 200.0,
                 recall: 0.95,
                 query_count: 100,
@@ -257,7 +259,8 @@ impl LiTuneOptimizer {
                 latency_us: 30.0,
                 recall: 0.60,
                 query_count: 100,
-            }];
+            },
+        ];
 
         for i in 0..n_steps {
             let obs = scenarios[i % scenarios.len()].clone();

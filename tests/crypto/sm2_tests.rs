@@ -1,5 +1,5 @@
-use pks_db::crypto::sm2::{Sm2KeyPair, Sm2Signature, sm2_decrypt, sm2_ecdh, sm2_encrypt};
 use pks_db::crypto::ec::Sm2Curve;
+use pks_db::crypto::sm2::{sm2_decrypt, sm2_ecdh, sm2_encrypt, Sm2KeyPair, Sm2Signature};
 
 #[test]
 fn test_sm2_keygen_and_curve() {
@@ -23,7 +23,11 @@ fn test_sm2_sign_verify() {
 fn test_sm2_sign_verify_wrong_message() {
     let kp = Sm2KeyPair::generate().unwrap();
     let sig = Sm2Signature::sign(&kp, b"correct message").unwrap();
-    assert!(!Sm2Signature::verify(&kp.public_key, b"wrong message", &sig));
+    assert!(!Sm2Signature::verify(
+        &kp.public_key,
+        b"wrong message",
+        &sig
+    ));
 }
 
 #[test]
@@ -40,7 +44,11 @@ fn test_sm2_signature_serialization() {
     let sig = Sm2Signature::sign(&kp, b"serialization test").unwrap();
     let bytes = sig.to_bytes();
     let sig2 = Sm2Signature::from_bytes(&bytes);
-    assert!(Sm2Signature::verify(&kp.public_key, b"serialization test", &sig2));
+    assert!(Sm2Signature::verify(
+        &kp.public_key,
+        b"serialization test",
+        &sig2
+    ));
 }
 
 #[test]

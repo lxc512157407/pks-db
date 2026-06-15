@@ -1,4 +1,4 @@
-﻿//! MCP Server — JSON-RPC 2.0 over stdin/stdout
+//! MCP Server — JSON-RPC 2.0 over stdin/stdout
 //!
 //! 实现 MCP 协议核心方法：
 //!   - initialize / initialized（握手）
@@ -10,14 +10,14 @@
 //! 传输层：stdio（stdin 逐行读 JSON，stdout 逐行写 JSON）
 //! 零额外依赖，只用 serde_json + tokio。
 
+mod handlers;
 mod jsonrpc;
 mod registry;
-mod handlers;
 mod tools;
-mod tools_route;
-mod tools_translate;
-mod tools_transact;
 mod tools_admin;
+mod tools_route;
+mod tools_transact;
+mod tools_translate;
 
 use crate::engine::PksDb;
 use serde_json::json;

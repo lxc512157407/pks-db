@@ -38,7 +38,9 @@ impl Default for QueryWorkloadPredictor {
 
 impl QueryWorkloadPredictor {
     /// 创建新的预测器
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     /// 记录一个查询范围
     pub fn record_query(&mut self, range: QueryRange) {
@@ -74,7 +76,10 @@ impl QueryWorkloadPredictor {
             pred_high /= weight_sum;
         }
 
-        let range = QueryRange { low: pred_low, high: pred_high };
+        let range = QueryRange {
+            low: pred_low,
+            high: pred_high,
+        };
         self.predicted_range = Some(range);
         Some(range)
     }
@@ -91,7 +96,9 @@ impl QueryWorkloadPredictor {
 
     /// 获取预测准确率
     pub fn accuracy(&self) -> f32 {
-        if self.total_predictions == 0 { return 0.0; }
+        if self.total_predictions == 0 {
+            return 0.0;
+        }
         self.prediction_hits as f32 / self.total_predictions as f32
     }
 }

@@ -79,14 +79,20 @@ fn detect_vulkan_device() -> bool {
     let physical_devices = match unsafe { instance.enumerate_physical_devices() } {
         Ok(d) => d,
         Err(_) => {
-            unsafe { instance.destroy_instance(None); }
+            unsafe {
+                instance.destroy_instance(None);
+            }
             return false;
         }
     };
     let has_compute = physical_devices.iter().any(|&pd| {
         let props = unsafe { instance.get_physical_device_queue_family_properties(pd) };
-        props.iter().any(|q| q.queue_flags.contains(vk::QueueFlags::COMPUTE))
+        props
+            .iter()
+            .any(|q| q.queue_flags.contains(vk::QueueFlags::COMPUTE))
     });
-    unsafe { instance.destroy_instance(None); }
+    unsafe {
+        instance.destroy_instance(None);
+    }
     has_compute
 }

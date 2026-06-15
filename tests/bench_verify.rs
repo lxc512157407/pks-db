@@ -49,58 +49,118 @@ fn create_table_crud(db: &PksDb, table: &str) {
     db.create_table(EntityDef {
         table_name: table.into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "age".into(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "score".into(), field_type: FieldType::F64, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "name".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "age".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "score".into(),
+                field_type: FieldType::F64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
-    }).unwrap();
+    })
+    .unwrap();
 }
 
 fn create_table_minimal(db: &PksDb, table: &str) {
     db.create_table(EntityDef {
         table_name: table.into(),
-        fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-        ],
+        fields: vec![FieldDef {
+            name: "id".into(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
         ..Default::default()
-    }).unwrap();
+    })
+    .unwrap();
 }
 
 fn create_table_text(db: &PksDb, table: &str) {
     db.create_table(EntityDef {
         table_name: table.into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "content".into(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "content".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         ..Default::default()
-    }).unwrap();
+    })
+    .unwrap();
 }
 
 fn create_table_memory(db: &PksDb, table: &str) {
     db.create_table(EntityDef {
         table_name: table.into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "content".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "importance".into(), field_type: FieldType::F64, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "content".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "importance".into(),
+                field_type: FieldType::F64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
-    }).unwrap();
+    })
+    .unwrap();
 }
 
 fn create_table_upsert(db: &PksDb, table: &str) {
     db.create_table(EntityDef {
         table_name: table.into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "age".into(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "name".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "age".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
-    }).unwrap();
+    })
+    .unwrap();
 }
 
 // ─── Phase 1: Reproduce the EXACT benchmark pattern (no create_table) ──
@@ -118,17 +178,26 @@ fn verify_benchmark_without_create_table() {
     for i in 0..1000u64 {
         let req = req_from_json(&format!(
             r#"{{"operation":"insert","table":"b_sel","data":{{"id":{},"name":"u{}","age":{},"score":{}}}}}"#,
-            i, i, 20 + i % 50, i as f64 * 1.5
+            i,
+            i,
+            20 + i % 50,
+            i as f64 * 1.5
         ));
         match db.execute(&req) {
             Ok(res) => {
-                if res.error.is_some() { insert_errors += 1; }
-                else { insert_ok += 1; }
+                if res.error.is_some() {
+                    insert_errors += 1;
+                } else {
+                    insert_ok += 1;
+                }
             }
             Err(_) => insert_errors += 1,
         }
     }
-    println!("  INSERT (no table): ok={} errors={}", insert_ok, insert_errors);
+    println!(
+        "  INSERT (no table): ok={} errors={}",
+        insert_ok, insert_errors
+    );
 
     // Select (same as benchmark section 3)
     let req = req_from_json(r#"{"operation":"select","table":"b_sel"}"#);
@@ -147,9 +216,8 @@ fn verify_benchmark_without_create_table() {
     println!("  TEXT_SEARCH (no table): {:?}  result={:?}", elapsed, res);
 
     // Remember (same as benchmark section 13)
-    let req = req_from_json(
-        r#"{"operation":"remember","table":"b_mem","data":{"content":"test"}}"#,
-    );
+    let req =
+        req_from_json(r#"{"operation":"remember","table":"b_mem","data":{"content":"test"}}"#);
     let start = Instant::now();
     let res = db.execute(&req);
     let elapsed = start.elapsed();
@@ -199,7 +267,14 @@ fn verify_insert_single() {
     let elapsed = start.elapsed();
     let us_per = elapsed.as_secs_f64() * 1_000_000.0 / count as f64;
 
-    println!("  insert_single x{}: total={:.1}us  avg={:.1}us/op  ok={} err={}", count, elapsed.as_secs_f64()*1e6, us_per, ok_count, err_count);
+    println!(
+        "  insert_single x{}: total={:.1}us  avg={:.1}us/op  ok={} err={}",
+        count,
+        elapsed.as_secs_f64() * 1e6,
+        us_per,
+        ok_count,
+        err_count
+    );
     assert!(ok_count > 0, "All inserts failed or returned errors!");
 }
 
@@ -223,8 +298,18 @@ fn verify_insert_batch_100() {
     let res = db.execute(&req).unwrap();
     let elapsed = start.elapsed();
 
-    println!("  insert_batch_100: {:?}  rows={} total={:?} error={:?}", elapsed, res.data.len(), res.total, res.error);
-    assert!(res.error.is_none(), "Batch insert returned error: {:?}", res.error);
+    println!(
+        "  insert_batch_100: {:?}  rows={} total={:?} error={:?}",
+        elapsed,
+        res.data.len(),
+        res.total,
+        res.error
+    );
+    assert!(
+        res.error.is_none(),
+        "Batch insert returned error: {:?}",
+        res.error
+    );
 }
 
 #[test]
@@ -237,10 +322,15 @@ fn verify_select_full_1k() {
     for i in 0..1000u64 {
         let req = req_from_json(&format!(
             r#"{{"operation":"insert","table":"v_sel","data":{{"id":{},"name":"u{}","age":{},"score":{}}}}}"#,
-            i, i, 20 + i % 50, i as f64 * 1.5
+            i,
+            i,
+            20 + i % 50,
+            i as f64 * 1.5
         ));
         let res = db.execute(&req).unwrap();
-        if res.error.is_none() { inserted += 1; }
+        if res.error.is_none() {
+            inserted += 1;
+        }
     }
     println!("  inserted {} / 1000 rows", inserted);
 
@@ -252,10 +342,18 @@ fn verify_select_full_1k() {
     report!("select_full_1k", elapsed, res.data.len(), res.total);
     println!("  error={:?}  error_code={:?}", res.error, res.error_code);
 
-    assert!(res.error.is_none(), "Select returned error: {:?}", res.error);
+    assert!(
+        res.error.is_none(),
+        "Select returned error: {:?}",
+        res.error
+    );
     assert!(res.data.len() > 0, "Select returned 0 rows!");
     if inserted == 1000 {
-        assert!(res.data.len() == 1000, "Expected 1000 rows back, got {}", res.data.len());
+        assert!(
+            res.data.len() == 1000,
+            "Expected 1000 rows back, got {}",
+            res.data.len()
+        );
     }
 }
 
@@ -268,14 +366,16 @@ fn verify_select_filter_1k() {
     for i in 0..1000u64 {
         let req = req_from_json(&format!(
             r#"{{"operation":"insert","table":"v_filt","data":{{"id":{},"name":"u{}","age":{},"score":{}}}}}"#,
-            i, i, 20 + i % 50, i as f64 * 1.5
+            i,
+            i,
+            20 + i % 50,
+            i as f64 * 1.5
         ));
         let _ = db.execute(&req);
     }
 
-    let req = req_from_json(
-        r#"{"operation":"select","table":"v_filt","filters":{"age":{"$gt":40}}}"#,
-    );
+    let req =
+        req_from_json(r#"{"operation":"select","table":"v_filt","filters":{"age":{"$gt":40}}}"#);
     let start = Instant::now();
     match db.execute(&req) {
         Ok(res) => {
@@ -349,9 +449,7 @@ fn verify_delete() {
     let before = db.execute(&sel).unwrap();
     println!("  rows before delete: {}", before.data.len());
 
-    let req = req_from_json(
-        r#"{"operation":"delete","table":"v_del","filters":{"id":25}}"#,
-    );
+    let req = req_from_json(r#"{"operation":"delete","table":"v_del","filters":{"id":25}}"#);
     let start = Instant::now();
     let res = db.execute(&req).unwrap();
     let elapsed = start.elapsed();
@@ -360,7 +458,12 @@ fn verify_delete() {
     println!("  error={:?}", res.error);
 
     let after = db.execute(&sel).unwrap();
-    println!("  rows after delete: {} (was {}, expected {})", after.data.len(), before.data.len(), before.data.len() - 1);
+    println!(
+        "  rows after delete: {} (was {}, expected {})",
+        after.data.len(),
+        before.data.len(),
+        before.data.len() - 1
+    );
 }
 
 #[test]
@@ -373,7 +476,11 @@ fn verify_upsert() {
         r#"{"operation":"upsert","table":"v_ups","filters":{"id":1},"data":{"name":"original","age":30}}"#,
     );
     let res1 = db.execute(&req).unwrap();
-    println!("  upsert (insert): rows={} error={:?}", res1.data.len(), res1.error);
+    println!(
+        "  upsert (insert): rows={} error={:?}",
+        res1.data.len(),
+        res1.error
+    );
 
     let req2 = req_from_json(
         r#"{"operation":"upsert","table":"v_ups","filters":{"id":1},"data":{"name":"updated","age":99}}"#,
@@ -442,7 +549,9 @@ fn verify_text_search_500() {
             i, i
         ));
         let res = db.execute(&req).unwrap();
-        if res.error.is_none() { inserted += 1; }
+        if res.error.is_none() {
+            inserted += 1;
+        }
     }
     println!("  inserted {} / 500 docs for text search", inserted);
 
@@ -493,7 +602,11 @@ fn verify_remember_recall() {
     println!("  error={:?}", res.error);
     if !res.data.is_empty() {
         for (idx, row) in res.data.iter().enumerate().take(3) {
-            println!("  recall[{}]: {:?}", idx, row.get("content").unwrap_or(&json!(null)));
+            println!(
+                "  recall[{}]: {:?}",
+                idx,
+                row.get("content").unwrap_or(&json!(null))
+            );
         }
     }
 }
@@ -566,7 +679,10 @@ fn verify_multi_iteration_timing() {
     for i in 0..1000u64 {
         let req = req_from_json(&format!(
             r#"{{"operation":"insert","table":"t_timing","data":{{"id":{},"name":"u{}","age":{},"score":{}}}}}"#,
-            i, i, 20 + i % 50, i as f64 * 1.5
+            i,
+            i,
+            20 + i % 50,
+            i as f64 * 1.5
         ));
         db.execute(&req).unwrap();
     }
@@ -575,7 +691,11 @@ fn verify_multi_iteration_timing() {
     for _ in 0..100 {
         let req = req_from_json(r#"{"operation":"select","table":"t_timing"}"#);
         let res = db.execute(&req).unwrap();
-        assert!(res.data.len() == 1000, "warmup select returned {} rows", res.data.len());
+        assert!(
+            res.data.len() == 1000,
+            "warmup select returned {} rows",
+            res.data.len()
+        );
     }
 
     // Select full 1K
@@ -584,7 +704,11 @@ fn verify_multi_iteration_timing() {
     for _ in 0..iters {
         let req = req_from_json(r#"{"operation":"select","table":"t_timing"}"#);
         let res = db.execute(&req).unwrap();
-        assert!(res.data.len() == 1000, "select returned {} rows", res.data.len());
+        assert!(
+            res.data.len() == 1000,
+            "select returned {} rows",
+            res.data.len()
+        );
     }
     let select_elapsed = start.elapsed();
     let select_us = select_elapsed.as_secs_f64() * 1_000_000.0 / iters as f64;
@@ -593,14 +717,24 @@ fn verify_multi_iteration_timing() {
     let start = Instant::now();
     let mut filter_ok = false;
     for _ in 0..iters {
-        let req = req_from_json(r#"{"operation":"select","table":"t_timing","filters":{"age":{"$gt":40}}}"#);
+        let req = req_from_json(
+            r#"{"operation":"select","table":"t_timing","filters":{"age":{"$gt":40}}}"#,
+        );
         match db.execute(&req) {
-            Ok(res) => { if res.data.len() > 0 { filter_ok = true; } }
+            Ok(res) => {
+                if res.data.len() > 0 {
+                    filter_ok = true;
+                }
+            }
             Err(_) => {} // filter needs entity graph association
         }
     }
     let filter_elapsed = start.elapsed();
-    let filter_us = if filter_ok { filter_elapsed.as_secs_f64() * 1_000_000.0 / iters as f64 } else { -1.0 };
+    let filter_us = if filter_ok {
+        filter_elapsed.as_secs_f64() * 1_000_000.0 / iters as f64
+    } else {
+        -1.0
+    };
 
     // Aggregate
     let start = Instant::now();
@@ -618,12 +752,24 @@ fn verify_multi_iteration_timing() {
     println!("  Operation                  Avg (us)     Rows");
     println!("  ============================================================");
     println!("  select_full_1k             {:>9.1} us  1000", select_us);
-    println!("  select_filter_1k           {:>9.1} us  ~580 {}", filter_us, if filter_ok { "" } else { "(FAILED - needs entity graph)" });
+    println!(
+        "  select_filter_1k           {:>9.1} us  ~580 {}",
+        filter_us,
+        if filter_ok {
+            ""
+        } else {
+            "(FAILED - needs entity graph)"
+        }
+    );
     println!("  aggregate_count_1k         {:>9.1} us  1", agg_us);
     println!("  ============================================================");
     println!("\n  Compare with benchmark's reported values:");
     println!("  select_full_1k was: 0.3 us (impossibly fast - was measuring error path!)");
     println!("  Real timing with actual data: {:.1} us", select_us);
 
-    assert!(select_us > 0.1, "select_us = {} — impossibly fast", select_us);
+    assert!(
+        select_us > 0.1,
+        "select_us = {} — impossibly fast",
+        select_us
+    );
 }

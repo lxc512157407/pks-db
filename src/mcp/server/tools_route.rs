@@ -25,7 +25,12 @@ pub(crate) fn route_operation(op: &str, args: &Value) -> Result<DsqpOperation, S
 
 /// insert 路由：根据数据特征选择 Insert / Upsert / KgAddTriple / GraphAddEdge / ColumnarInsert
 pub(crate) fn route_insert(args: &Value) -> Result<DsqpOperation, String> {
-    if args.get("subject").is_some() {
+    let explicit_kg = args.get("kg").and_then(|v| v.as_bool()).unwrap_or(false)
+        || args
+            .get("_type")
+            .and_then(|v| v.as_str())
+            .is_some_and(|t| t == "triple");
+    if explicit_kg && args.get("subject").is_some() {
         return Ok(DsqpOperation::KgAddTriple);
     }
     if args.get("src").is_some() && args.get("dst").is_some() {

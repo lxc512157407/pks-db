@@ -21,17 +21,17 @@
 //! - `merge`: 索引合并
 //! - `optimize`: FastHNSW 和 Revisiting PG 优化
 
-mod types;
 mod insert;
-mod search;
-mod search_adaptive;
-mod search_navi;
-mod search_mips;
-mod search_leann;
-mod search_shg;
-mod pq;
 mod merge;
 mod optimize;
+mod pq;
+mod search;
+mod search_adaptive;
+mod search_leann;
+mod search_mips;
+mod search_navi;
+mod search_shg;
+mod types;
 
 // 重导出所有公开类型
 pub(crate) use types::NodeId;

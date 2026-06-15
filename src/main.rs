@@ -25,7 +25,10 @@ fn run_mcp_mode(args: &[String]) -> bool {
     if !args.iter().any(|a| a == "--mcp") {
         return false;
     }
-    eprintln!("PKS-DB v{} — MCP Server (stdio, protocol 2025-11-25)", pks_db::PKS_DB_VERSION);
+    eprintln!(
+        "PKS-DB v{} — MCP Server (stdio, protocol 2025-11-25)",
+        pks_db::PKS_DB_VERSION
+    );
     let db = PksDb::open_memory().expect("MCP: 打开数据库失败");
     let server = pks_db::mcp::McpServer::new(db);
     server.serve();
@@ -76,7 +79,10 @@ fn run_demo() {
     query_demo_data(&db);
 
     let stats = db.cache_stats();
-    println!("cache: {} entries, {} hits", stats.entries, stats.total_hits);
+    println!(
+        "cache: {} entries, {} hits",
+        stats.entries, stats.total_hits
+    );
     println!("PKS-DB OK!");
 }
 
@@ -85,12 +91,26 @@ fn create_demo_table(db: &PksDb) {
     db.create_table(EntityDef {
         table_name: "users".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "age".into(), field_type: FieldType::I64, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "name".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "age".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
         ],
         ..Default::default()
-    }).expect("创建演示表失败");
+    })
+    .expect("创建演示表失败");
 }
 
 /// 插入演示数据

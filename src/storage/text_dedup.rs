@@ -169,7 +169,12 @@ impl TextDedupIndex {
     }
 
     /// 查找近似重复文档
-    pub fn find_near_duplicates(&self, text: &str, threshold: f64, top_k: usize) -> Vec<(u64, f64)> {
+    pub fn find_near_duplicates(
+        &self,
+        text: &str,
+        threshold: f64,
+        top_k: usize,
+    ) -> Vec<(u64, f64)> {
         let mut query_sketch = OphSketch::from_text(text, &self.config, 0);
         query_sketch.densify();
 
@@ -251,10 +256,7 @@ pub fn build_dedup_check_response(
 }
 
 /// 构造去重查找响应
-pub fn build_dedup_find_response(
-    table: &str,
-    results: &[(u64, f64)],
-) -> serde_json::Value {
+pub fn build_dedup_find_response(table: &str, results: &[(u64, f64)]) -> serde_json::Value {
     json!({
         "matches": results.iter().map(|(id, sim)| json!({
             "doc_id": id,
@@ -264,5 +266,3 @@ pub fn build_dedup_find_response(
         "table": table,
     })
 }
-
-

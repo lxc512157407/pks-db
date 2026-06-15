@@ -6,8 +6,8 @@ use crate::protocol::DsqpRequest;
 use crate::storage::bitcask_backend::BitcaskBackend;
 use crate::storage::pax_backend::PaxBackend;
 use crate::storage::pks_backend::StorageBackend;
-use std::sync::Arc;
 use parking_lot::Mutex as PLMutex;
+use std::sync::Arc;
 use tokio::task::JoinSet;
 
 /// PKS-DB 数据库引擎
@@ -21,13 +21,19 @@ impl PksDb {
     /// 创建内存数据库（自研 Bitcask 引擎）
     pub fn open_memory() -> PksResult<Self> {
         let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory()?);
-        Ok(Self { storage, persist_dir: None })
+        Ok(Self {
+            storage,
+            persist_dir: None,
+        })
     }
 
     /// 创建持久化数据库（自动加载向量索引）
     pub fn open_path(path: &std::path::Path) -> PksResult<Self> {
         let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_path(path)?);
-        let db = Self { storage, persist_dir: Some(path.to_path_buf()) };
+        let db = Self {
+            storage,
+            persist_dir: Some(path.to_path_buf()),
+        };
         // 自动加载已持久化的向量索引
         db.load_vector_stores();
         Ok(db)
@@ -36,7 +42,10 @@ impl PksDb {
     /// 创建 PAX 内存数据库（PAX 存储引擎，读写都快）
     pub fn open_pax_memory() -> PksResult<Self> {
         let storage: Arc<dyn StorageBackend> = Arc::new(PaxBackend::new());
-        Ok(Self { storage, persist_dir: None })
+        Ok(Self {
+            storage,
+            persist_dir: None,
+        })
     }
 
     /// 创建表（注册实体）
@@ -113,7 +122,9 @@ impl PksDb {
             None => return,
         };
         let vec_dir = dir.join("vectors");
-        if !vec_dir.exists() { return; }
+        if !vec_dir.exists() {
+            return;
+        }
 
         let mut stores = match crate::executor::VECTOR_STORES.write() {
             Ok(s) => s,
@@ -128,7 +139,8 @@ impl PksDb {
             let path = entry.path();
             if path.extension().is_some_and(|e| e == "pksv") {
                 if let Ok(store) = crate::storage::vector::load_store(&path) {
-                    let key = path.file_stem()
+                    let key = path
+                        .file_stem()
                         .and_then(|s| s.to_str())
                         .unwrap_or("")
                         .replace("__", "::");
@@ -165,21 +177,32 @@ impl PksDb {
     ///
     /// 存储层是同步的（mmap + 原子操作），通过 spawn_blocking 卸载到阻塞线程池，
     /// 确保高并发场景下不会阻塞 async runtime。
-    pub async fn execute_async(&self, request: DsqpRequest) -> PksResult<crate::protocol::DsqpResponse> {
+    pub async fn execute_async(
+        &self,
+        request: DsqpRequest,
+    ) -> PksResult<crate::protocol::DsqpResponse> {
         let storage = Arc::clone(&self.storage);
         tokio::task::spawn_blocking(move || {
             let executor = DsqpExecutor::new(storage);
             executor.execute(&request)
         })
         .await
-        .unwrap_or_else(|e| Err(crate::error::PksError::DatabaseError(format!("异步执行失败: {}", e))))
+        .unwrap_or_else(|e| {
+            Err(crate::error::PksError::DatabaseError(format!(
+                "异步执行失败: {}",
+                e
+            )))
+        })
     }
 
     /// 异步批量执行（每个请求独立 spawn_blocking，真正并行）
     ///
     /// 适用于批量查询场景：多个独立查询可以同时在不同线程执行。
     /// 结果顺序与输入请求顺序一致（通过索引映射保证）。
-    pub async fn execute_batch_async(&self, requests: Vec<DsqpRequest>) -> Vec<crate::protocol::DsqpResponse> {
+    pub async fn execute_batch_async(
+        &self,
+        requests: Vec<DsqpRequest>,
+    ) -> Vec<crate::protocol::DsqpResponse> {
         let storage = Arc::clone(&self.storage);
         let mut join_set = JoinSet::new();
         let total = requests.len();
@@ -189,7 +212,8 @@ impl PksDb {
             let storage = Arc::clone(&storage);
             join_set.spawn_blocking(move || {
                 let executor = DsqpExecutor::new(storage);
-                let resp = executor.execute(&req)
+                let resp = executor
+                    .execute(&req)
                     .unwrap_or_else(|e| Self::error_response(&req, e));
                 (idx, resp)
             });
@@ -199,7 +223,10 @@ impl PksDb {
     }
 
     /// 构建错误响应
-    fn error_response(req: &DsqpRequest, e: crate::error::PksError) -> crate::protocol::DsqpResponse {
+    fn error_response(
+        req: &DsqpRequest,
+        e: crate::error::PksError,
+    ) -> crate::protocol::DsqpResponse {
         crate::protocol::DsqpResponse {
             status: "error".into(),
             data: vec![],
@@ -219,8 +246,7 @@ impl PksDb {
         join_set: &mut JoinSet<(usize, crate::protocol::DsqpResponse)>,
         expected: usize,
     ) -> Vec<crate::protocol::DsqpResponse> {
-        let mut indexed: Vec<(usize, crate::protocol::DsqpResponse)> =
-            Vec::with_capacity(expected);
+        let mut indexed: Vec<(usize, crate::protocol::DsqpResponse)> = Vec::with_capacity(expected);
 
         while let Some(res) = join_set.join_next().await {
             match res {
@@ -228,16 +254,19 @@ impl PksDb {
                 Err(e) => {
                     // JoinError 表示任务 panic 或被取消，记录日志并生成错误响应
                     tracing::error!("批量执行任务失败: {}", e);
-                    indexed.push((expected, crate::protocol::DsqpResponse {
-                        status: "error".into(),
-                        data: vec![],
-                        total: None,
-                        operation: "unknown".into(),
-                        table: String::new(),
-                        error: Some(format!("任务执行异常: {}", e)),
-                        error_code: None,
-                        ..Default::default()
-                    }));
+                    indexed.push((
+                        expected,
+                        crate::protocol::DsqpResponse {
+                            status: "error".into(),
+                            data: vec![],
+                            total: None,
+                            operation: "unknown".into(),
+                            table: String::new(),
+                            error: Some(format!("任务执行异常: {}", e)),
+                            error_code: None,
+                            ..Default::default()
+                        },
+                    ));
                 }
             }
         }
@@ -258,7 +287,12 @@ impl PksDb {
             executor.execute_batch_transaction(&batch)
         })
         .await
-        .unwrap_or_else(|e| Err(crate::error::PksError::DatabaseError(format!("异步事务执行失败: {}", e))))
+        .unwrap_or_else(|e| {
+            Err(crate::error::PksError::DatabaseError(format!(
+                "异步事务执行失败: {}",
+                e
+            )))
+        })
     }
 }
 
@@ -267,4 +301,3 @@ impl Drop for PksDb {
         let _ = self.flush();
     }
 }
-

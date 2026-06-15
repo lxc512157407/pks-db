@@ -80,17 +80,22 @@ impl VectorRbac {
         });
         rbac.create_role(Role {
             name: "viewer".to_string(),
-            permissions: [("_public".to_string(), Permission::Search)].into_iter().collect(),
+            permissions: [("_public".to_string(), Permission::Search)]
+                .into_iter()
+                .collect(),
         });
         rbac
     }
 
     /// 创建命名空间
     pub fn create_namespace(&mut self, name: String) {
-        self.namespaces.insert(name.clone(), Namespace {
-            name,
-            vectors: HashSet::new(),
-        });
+        self.namespaces.insert(
+            name.clone(),
+            Namespace {
+                name,
+                vectors: HashSet::new(),
+            },
+        );
     }
 
     /// 创建角色
@@ -107,7 +112,8 @@ impl VectorRbac {
     pub fn assign_vector(&mut self, vector_id: VectorId, namespace: &str) {
         if let Some(ns) = self.namespaces.get_mut(namespace) {
             ns.vectors.insert(vector_id);
-            self.vector_namespace.insert(vector_id, namespace.to_string());
+            self.vector_namespace
+                .insert(vector_id, namespace.to_string());
         }
     }
 
@@ -119,7 +125,12 @@ impl VectorRbac {
     }
 
     /// 检查用户对特定向量的权限
-    pub fn check_permission(&self, user_id: u64, vector_id: VectorId, required: Permission) -> bool {
+    pub fn check_permission(
+        &self,
+        user_id: u64,
+        vector_id: VectorId,
+        required: Permission,
+    ) -> bool {
         let user = match self.users.get(&user_id) {
             Some(u) => u,
             None => return false,
@@ -144,11 +155,15 @@ impl VectorRbac {
             if let Some(role) = self.roles.get(role_name) {
                 // 检查通配符权限
                 if let Some(&p) = role.permissions.get("*") {
-                    if p as u8 >= required as u8 { return true; }
+                    if p as u8 >= required as u8 {
+                        return true;
+                    }
                 }
                 // 检查命名空间权限
                 if let Some(&p) = role.permissions.get(ns_name) {
-                    if p as u8 >= required as u8 { return true; }
+                    if p as u8 >= required as u8 {
+                        return true;
+                    }
                 }
             }
         }

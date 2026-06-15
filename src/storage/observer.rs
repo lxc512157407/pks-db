@@ -1,4 +1,4 @@
-﻿//! 变更事件观察者系统
+//! 变更事件观察者系统
 //!
 //! 架构：
 //!   写入 → dispatch_event() → 遍历观察者 → 回调通知
@@ -39,8 +39,15 @@ pub fn register_observer(
     callback: impl Fn(&ChangeEvent) + Send + Sync + 'static,
 ) -> u64 {
     let id = EVENT_SEQ.fetch_add(1, Ordering::Relaxed);
-    let entry = ObserverEntry { id, table: table.to_string(), filters: None, callback: Arc::new(callback) };
-    if let Ok(mut observers) = OBSERVERS.write() { observers.push(entry); }
+    let entry = ObserverEntry {
+        id,
+        table: table.to_string(),
+        filters: None,
+        callback: Arc::new(callback),
+    };
+    if let Ok(mut observers) = OBSERVERS.write() {
+        observers.push(entry);
+    }
     id
 }
 
@@ -55,8 +62,15 @@ pub fn register_filtered_observer(
     callback: impl Fn(&ChangeEvent) + Send + Sync + 'static,
 ) -> u64 {
     let id = EVENT_SEQ.fetch_add(1, Ordering::Relaxed);
-    let entry = ObserverEntry { id, table: table.to_string(), filters: Some(filters), callback: Arc::new(callback) };
-    if let Ok(mut observers) = OBSERVERS.write() { observers.push(entry); }
+    let entry = ObserverEntry {
+        id,
+        table: table.to_string(),
+        filters: Some(filters),
+        callback: Arc::new(callback),
+    };
+    if let Ok(mut observers) = OBSERVERS.write() {
+        observers.push(entry);
+    }
     id
 }
 
@@ -75,7 +89,10 @@ pub fn unregister_observer(observer_id: u64) -> bool {
 }
 
 /// Check if event.data contains all filter key-value pairs
-fn event_matches_filters(event: &ChangeEvent, filters: &HashMap<String, serde_json::Value>) -> bool {
+fn event_matches_filters(
+    event: &ChangeEvent,
+    filters: &HashMap<String, serde_json::Value>,
+) -> bool {
     for (key, expected) in filters {
         match event.data.get(key) {
             Some(actual) if actual == expected => {}
@@ -120,7 +137,12 @@ pub fn dispatch_event(event: ChangeEvent) {
 pub fn pull_events(table: &str, since: u64, limit: usize) -> Vec<ChangeEvent> {
     if let Ok(buffer) = EVENT_BUFFER.read() {
         match buffer.get(table) {
-            Some(evts) => evts.iter().filter(|e| e.timestamp > since).take(limit).cloned().collect(),
+            Some(evts) => evts
+                .iter()
+                .filter(|e| e.timestamp > since)
+                .take(limit)
+                .cloned()
+                .collect(),
             None => vec![],
         }
     } else {
@@ -129,7 +151,9 @@ pub fn pull_events(table: &str, since: u64, limit: usize) -> Vec<ChangeEvent> {
 }
 
 /// Get current event sequence number
-pub fn current_timestamp() -> u64 { EVENT_SEQ.load(Ordering::Relaxed) }
+pub fn current_timestamp() -> u64 {
+    EVENT_SEQ.load(Ordering::Relaxed)
+}
 
 // ─── Push 通知队列 ───
 // 每个 subscription_id 有一个独立的通知队列，dispatch_event 时自动写入
@@ -137,7 +161,10 @@ static PUSH_QUEUES: once_cell::sync::Lazy<RwLock<HashMap<u64, Vec<ChangeEvent>>>
     once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
 
 /// 注册 push 订阅：创建通知队列 + 注册回调（事件自动写入队列）
-pub fn register_push_subscription(table: &str, filters: Option<HashMap<String, serde_json::Value>>) -> u64 {
+pub fn register_push_subscription(
+    table: &str,
+    filters: Option<HashMap<String, serde_json::Value>>,
+) -> u64 {
     let id = EVENT_SEQ.fetch_add(1, Ordering::Relaxed);
 
     // 创建通知队列
@@ -200,7 +227,9 @@ pub fn cleanup_push_subscription(subscription_id: u64) {
 pub fn prune_events(table: &str, keep_last: usize) {
     if let Ok(mut buffer) = EVENT_BUFFER.write() {
         if let Some(evts) = buffer.get_mut(table) {
-            if evts.len() > keep_last { evts.drain(0..evts.len() - keep_last); }
+            if evts.len() > keep_last {
+                evts.drain(0..evts.len() - keep_last);
+            }
         }
     }
 }
@@ -216,16 +245,36 @@ mod tests {
     fn test_register_and_dispatch() {
         let count = Arc::new(AtomicUsize::new(0));
         let cc = count.clone();
-        register_observer("test_table", move |_e| { cc.fetch_add(1, Ordering::Relaxed); });
-        dispatch_event(ChangeEvent { event_type: ChangeEventType::Insert, table: "test_table".into(), id: 1, data: HashMap::new(), timestamp: current_timestamp() });
+        register_observer("test_table", move |_e| {
+            cc.fetch_add(1, Ordering::Relaxed);
+        });
+        dispatch_event(ChangeEvent {
+            event_type: ChangeEventType::Insert,
+            table: "test_table".into(),
+            id: 1,
+            data: HashMap::new(),
+            timestamp: current_timestamp(),
+        });
         assert_eq!(count.load(Ordering::Relaxed), 1);
     }
 
     #[test]
     fn test_pull_events() {
         let ts = current_timestamp();
-        dispatch_event(ChangeEvent { event_type: ChangeEventType::Insert, table: "pull_test".into(), id: 10, data: HashMap::new(), timestamp: ts + 1 });
-        dispatch_event(ChangeEvent { event_type: ChangeEventType::Update, table: "pull_test".into(), id: 11, data: HashMap::new(), timestamp: ts + 2 });
+        dispatch_event(ChangeEvent {
+            event_type: ChangeEventType::Insert,
+            table: "pull_test".into(),
+            id: 10,
+            data: HashMap::new(),
+            timestamp: ts + 1,
+        });
+        dispatch_event(ChangeEvent {
+            event_type: ChangeEventType::Update,
+            table: "pull_test".into(),
+            id: 11,
+            data: HashMap::new(),
+            timestamp: ts + 2,
+        });
         let events = pull_events("pull_test", ts, 100);
         assert_eq!(events.len(), 2);
         assert_eq!(events[0].id, 10);
@@ -234,8 +283,20 @@ mod tests {
     #[test]
     fn test_pull_events_since() {
         let ts = current_timestamp();
-        dispatch_event(ChangeEvent { event_type: ChangeEventType::Insert, table: "since_test".into(), id: 20, data: HashMap::new(), timestamp: ts + 1 });
-        dispatch_event(ChangeEvent { event_type: ChangeEventType::Insert, table: "since_test".into(), id: 21, data: HashMap::new(), timestamp: ts + 2 });
+        dispatch_event(ChangeEvent {
+            event_type: ChangeEventType::Insert,
+            table: "since_test".into(),
+            id: 20,
+            data: HashMap::new(),
+            timestamp: ts + 1,
+        });
+        dispatch_event(ChangeEvent {
+            event_type: ChangeEventType::Insert,
+            table: "since_test".into(),
+            id: 21,
+            data: HashMap::new(),
+            timestamp: ts + 2,
+        });
         let events = pull_events("since_test", ts + 1, 100);
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].id, 21);
@@ -243,16 +304,34 @@ mod tests {
 
     #[test]
     fn test_pull_events_limit() {
-        for i in 0..10 { dispatch_event(ChangeEvent { event_type: ChangeEventType::Insert, table: "limit_test".into(), id: i, data: HashMap::new(), timestamp: current_timestamp() + i as u64 }); }
+        for i in 0..10 {
+            dispatch_event(ChangeEvent {
+                event_type: ChangeEventType::Insert,
+                table: "limit_test".into(),
+                id: i,
+                data: HashMap::new(),
+                timestamp: current_timestamp() + i as u64,
+            });
+        }
         assert_eq!(pull_events("limit_test", 0, 3).len(), 3);
     }
 
     #[test]
-    fn test_pull_events_empty_table() { assert!(pull_events("nonexistent", 0, 100).is_empty()); }
+    fn test_pull_events_empty_table() {
+        assert!(pull_events("nonexistent", 0, 100).is_empty());
+    }
 
     #[test]
     fn test_prune_events() {
-        for i in 0..10 { dispatch_event(ChangeEvent { event_type: ChangeEventType::Insert, table: "prune_test".into(), id: i, data: HashMap::new(), timestamp: current_timestamp() + i as u64 }); }
+        for i in 0..10 {
+            dispatch_event(ChangeEvent {
+                event_type: ChangeEventType::Insert,
+                table: "prune_test".into(),
+                id: i,
+                data: HashMap::new(),
+                timestamp: current_timestamp() + i as u64,
+            });
+        }
         prune_events("prune_test", 3);
         let events = pull_events("prune_test", 0, 100);
         assert_eq!(events.len(), 3);
@@ -263,8 +342,16 @@ mod tests {
     fn test_observer_different_table() {
         let count = Arc::new(AtomicUsize::new(0));
         let cc = count.clone();
-        register_observer("table_a", move |_e| { cc.fetch_add(1, Ordering::Relaxed); });
-        dispatch_event(ChangeEvent { event_type: ChangeEventType::Insert, table: "table_b".into(), id: 1, data: HashMap::new(), timestamp: current_timestamp() });
+        register_observer("table_a", move |_e| {
+            cc.fetch_add(1, Ordering::Relaxed);
+        });
+        dispatch_event(ChangeEvent {
+            event_type: ChangeEventType::Insert,
+            table: "table_b".into(),
+            id: 1,
+            data: HashMap::new(),
+            timestamp: current_timestamp(),
+        });
         assert_eq!(count.load(Ordering::Relaxed), 0);
     }
 }

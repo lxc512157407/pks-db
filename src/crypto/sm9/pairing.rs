@@ -4,7 +4,7 @@
 
 use super::super::big_int::U256;
 use super::super::ec::{EcPoint, Sm9Curve};
-use super::super::field::{Fp, Fp2, Fp6, Fp12};
+use super::super::field::{Fp, Fp12, Fp2, Fp6};
 
 /// 椭圆曲线标量乘法（double-and-add）
 pub fn scalar_mul_ec(k: &U256, p: &EcPoint, curve: &Sm9Curve) -> EcPoint {
@@ -143,7 +143,9 @@ fn bits_of(n: &U256) -> Vec<bool> {
             started = true;
         }
     }
-    if bits.is_empty() { bits.push(false); }
+    if bits.is_empty() {
+        bits.push(false);
+    }
     bits
 }
 
@@ -155,7 +157,10 @@ fn vertical_line(x: &EcPoint, q: &EcPoint, p: U256) -> Fp12 {
     let v_val = q.x.sub(&x.x);
     Fp12 {
         a: Fp6 {
-            a: Fp2 { a: v_val, b: Fp::zero(p) },
+            a: Fp2 {
+                a: v_val,
+                b: Fp::zero(p),
+            },
             b: Fp2::zero(p),
             c: Fp2::zero(p),
         },
@@ -187,7 +192,10 @@ fn double_and_line(v: &EcPoint, q: &EcPoint, curve: &Sm9Curve) -> (Fp12, EcPoint
 
     let l_fp12 = Fp12 {
         a: Fp6 {
-            a: Fp2 { a: l_val, b: Fp::zero(p_val) },
+            a: Fp2 {
+                a: l_val,
+                b: Fp::zero(p_val),
+            },
             b: Fp2::zero(p_val),
             c: Fp2::zero(p_val),
         },
@@ -229,7 +237,10 @@ fn add_and_line(v: &EcPoint, p: &EcPoint, q: &EcPoint, curve: &Sm9Curve) -> (Fp1
 
     let l_fp12 = Fp12 {
         a: Fp6 {
-            a: Fp2 { a: l_val, b: Fp::zero(p_val) },
+            a: Fp2 {
+                a: l_val,
+                b: Fp::zero(p_val),
+            },
             b: Fp2::zero(p_val),
             c: Fp2::zero(p_val),
         },

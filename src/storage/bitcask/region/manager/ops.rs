@@ -1,11 +1,11 @@
+use super::super::helpers::{pack_record_ptr, unpack_record_ptr};
 /// RegionManager 追加/读取/同步操作
 use super::core::RegionManager;
-use super::super::helpers::{pack_record_ptr, unpack_record_ptr};
 use crate::storage::bitcask::format;
 use crate::storage::bitcask::journal::{BatchResult, Journal};
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::path::Path;
 
 impl RegionManager {
     pub fn append(&self, payload: &[u8]) -> std::io::Result<u64> {
@@ -25,7 +25,11 @@ impl RegionManager {
         for payload in payloads {
             self.update_region_meta(region_id, payload, journal.file_size());
         }
-        let offsets = batch.offsets.into_iter().map(|offset| pack_record_ptr(region_id, offset)).collect();
+        let offsets = batch
+            .offsets
+            .into_iter()
+            .map(|offset| pack_record_ptr(region_id, offset))
+            .collect();
         self.rotate_if_needed(region_id, &journal)?;
         Ok(BatchResult { offsets })
     }
@@ -38,7 +42,9 @@ impl RegionManager {
     /// 零拷贝读取
     #[inline]
     pub fn read_zero_copy<F, R>(&self, record_ptr: u64, len: usize, f: F) -> std::io::Result<R>
-    where F: FnOnce(&[u8]) -> R {
+    where
+        F: FnOnce(&[u8]) -> R,
+    {
         let (region_id, offset) = unpack_record_ptr(record_ptr);
         self.get_region(region_id)?.read_zero_copy(offset, len, f)
     }
@@ -68,28 +74,44 @@ impl RegionManager {
     }
 
     pub fn sync(&self) -> std::io::Result<()> {
-        for journal in self.regions.read().values() { journal.sync()?; }
+        for journal in self.regions.read().values() {
+            journal.sync()?;
+        }
         Ok(())
     }
 
     pub fn metas(&self) -> Vec<super::super::types::RegionMeta> {
-        let mut metas: Vec<super::super::types::RegionMeta> = self.metas.read().values().cloned().collect();
+        let mut metas: Vec<super::super::types::RegionMeta> =
+            self.metas.read().values().cloned().collect();
         metas.sort_by_key(|meta| meta.id);
         metas
     }
 
-    pub fn path(&self) -> &Path { &self.base_path }
+    pub fn path(&self) -> &Path {
+        &self.base_path
+    }
 
-    pub fn region_id_of(record_ptr: u64) -> u16 { (record_ptr >> 48) as u16 }
+    pub fn region_id_of(record_ptr: u64) -> u16 {
+        (record_ptr >> 48) as u16
+    }
 
     pub fn swap_file(&self, replacement_path: &Path) -> std::io::Result<()> {
         let region0 = self.get_region(0)?;
         region0.swap_file(replacement_path)?;
-        if !self.memory { self.cleanup_old_regions(); }
+        if !self.memory {
+            self.cleanup_old_regions();
+        }
         let file_size = region0.file_size();
         let mut metas = self.metas.write();
         metas.clear();
-        metas.insert(0, super::super::types::RegionMeta::new(0, super::super::types::RegionState::Open, file_size));
+        metas.insert(
+            0,
+            super::super::types::RegionMeta::new(
+                0,
+                super::super::types::RegionState::Open,
+                file_size,
+            ),
+        );
         self.active_region.store(0, Ordering::Release);
         Ok(())
     }
@@ -101,7 +123,11 @@ impl RegionManager {
     fn update_region_meta(&self, region_id: u16, payload: &[u8], file_size: u64) {
         let mut metas = self.metas.write();
         let meta = metas.entry(region_id).or_insert_with(|| {
-            super::super::types::RegionMeta::new(region_id, super::super::types::RegionState::Open, file_size)
+            super::super::types::RegionMeta::new(
+                region_id,
+                super::super::types::RegionState::Open,
+                file_size,
+            )
         });
         meta.file_size = file_size;
         meta.record_count += 1;

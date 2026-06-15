@@ -3,7 +3,9 @@ use crate::entity;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{parse_filter, FilterOp};
 use crate::storage::bitcask_backend::open::BitcaskBackend;
-use crate::storage::bitcask_backend::serialize::{deserialize_row_shared, raw_field_matches_binary};
+use crate::storage::bitcask_backend::serialize::{
+    deserialize_row_shared, raw_field_matches_binary,
+};
 use crate::storage::bitcask_backend::utils::get_field_names;
 use crate::storage::pks_backend::{filter_rows, CompactValue, Row};
 use serde_json::Value;
@@ -12,7 +14,11 @@ use std::sync::Arc;
 
 #[allow(dead_code)]
 impl BitcaskBackend {
-    pub(crate) fn scan_filtered_impl(&self, table: &str, filters: &[(&str, &Value)]) -> PksResult<Vec<Row>> {
+    pub(crate) fn scan_filtered_impl(
+        &self,
+        table: &str,
+        filters: &[(&str, &Value)],
+    ) -> PksResult<Vec<Row>> {
         if filters.is_empty() {
             return self.scan_impl(table);
         }
@@ -25,9 +31,16 @@ impl BitcaskBackend {
         BitcaskBackend::scan_filtered_hashmap_impl(self, table, &single_filters)
     }
 
-    pub(crate) fn scan_filtered_hashmap_impl(&self, table: &str, filters: &HashMap<String, Value>) -> PksResult<Vec<Row>> {
+    pub(crate) fn scan_filtered_hashmap_impl(
+        &self,
+        table: &str,
+        filters: &HashMap<String, Value>,
+    ) -> PksResult<Vec<Row>> {
         if filters.is_empty() {
             return self.scan_impl(table);
+        }
+        if self.secure_provider.is_some() {
+            return Ok(filter_rows(self.scan_impl(table)?, filters));
         }
 
         // B68: FieldIndex 命中后直接按候选 key 读取并精确过滤，避免丢弃候选集后全表扫描
@@ -86,19 +99,15 @@ impl BitcaskBackend {
             let mut rows: Vec<Row> = if remaining_filters.is_empty() {
                 entries
                     .into_iter()
-                    .filter_map(|(_, value_bytes)| {
-                        deserialize_row_shared(&value_bytes, &shared_fn)
-                    })
+                    .filter_map(|(_, value_bytes)| deserialize_row_shared(&value_bytes, &shared_fn))
                     .collect()
             } else {
                 entries
                     .into_iter()
                     .filter_map(|(_, value_bytes)| {
-                        let passes = remaining_filters
-                            .iter()
-                            .all(|(field, cv_val, op)| {
-                                raw_field_matches_binary(&value_bytes, field, cv_val, op, &shared_fn)
-                            });
+                        let passes = remaining_filters.iter().all(|(field, cv_val, op)| {
+                            raw_field_matches_binary(&value_bytes, field, cv_val, op, &shared_fn)
+                        });
                         if passes {
                             deserialize_row_shared(&value_bytes, &shared_fn)
                         } else {
@@ -118,9 +127,7 @@ impl BitcaskBackend {
         if let Some((field, low, high)) = extract_range_condition(filters) {
             let candidate_ptrs = self.engine.find_range_sorted(&field, low, high);
             if !candidate_ptrs.is_empty() {
-                return self.scan_candidates_filtered(
-                    table, &candidate_ptrs, filters, &shared_fn,
-                );
+                return self.scan_candidates_filtered(table, &candidate_ptrs, filters, &shared_fn);
             }
         }
 
@@ -138,9 +145,9 @@ impl BitcaskBackend {
 
         self.engine
             .for_each_value_direct(table, |value_bytes| {
-                let passes = binary_filters
-                    .iter()
-                    .all(|(field, cv_val, op)| raw_field_matches_binary(value_bytes, field, cv_val, op, &shared_fn));
+                let passes = binary_filters.iter().all(|(field, cv_val, op)| {
+                    raw_field_matches_binary(value_bytes, field, cv_val, op, &shared_fn)
+                });
                 if passes {
                     if let Some(row) = deserialize_row_shared(value_bytes, &shared_fn) {
                         rows.push(row);
@@ -197,7 +204,11 @@ impl BitcaskBackend {
         Ok(rows)
     }
 
-    pub(crate) fn scan_filtered_binary_impl(&self, table: &str, filters: &[(String, CompactValue)]) -> PksResult<Vec<Row>> {
+    pub(crate) fn scan_filtered_binary_impl(
+        &self,
+        table: &str,
+        filters: &[(String, CompactValue)],
+    ) -> PksResult<Vec<Row>> {
         if filters.is_empty() {
             return self.scan_impl(table);
         }
@@ -208,12 +219,10 @@ impl BitcaskBackend {
 
         self.engine
             .for_each_value_direct(table, |value_bytes| {
-                let passes = filters
-                    .iter()
-                    .all(|(field, cv_val)| {
-                        let op = FilterOp::Eq(cv_val.clone().into());
-                        raw_field_matches_binary(value_bytes, field, cv_val, &op, &shared_fn)
-                    });
+                let passes = filters.iter().all(|(field, cv_val)| {
+                    let op = FilterOp::Eq(cv_val.clone().into());
+                    raw_field_matches_binary(value_bytes, field, cv_val, &op, &shared_fn)
+                });
                 if passes {
                     if let Some(row) = deserialize_row_shared(value_bytes, &shared_fn) {
                         rows.push(row);

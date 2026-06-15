@@ -46,7 +46,10 @@ pub fn decode_value_from_bytes_bincode(bytes: &[u8]) -> Option<(CompactValue, us
 }
 
 /// 将 bincode 数组转换为 CompactValue
-fn convert_bincode_array(arr: &[BincodeValue<'_>], total_len: usize) -> Option<(CompactValue, usize)> {
+fn convert_bincode_array(
+    arr: &[BincodeValue<'_>],
+    total_len: usize,
+) -> Option<(CompactValue, usize)> {
     use serde_json::Value;
 
     let values: Vec<Value> = arr
@@ -67,7 +70,10 @@ fn convert_bincode_array(arr: &[BincodeValue<'_>], total_len: usize) -> Option<(
 }
 
 /// 将 bincode 对象转换为 CompactValue
-fn convert_bincode_object(vec: &[(&str, BincodeValue<'_>)], total_len: usize) -> Option<(CompactValue, usize)> {
+fn convert_bincode_object(
+    vec: &[(&str, BincodeValue<'_>)],
+    total_len: usize,
+) -> Option<(CompactValue, usize)> {
     use serde_json::Value;
 
     let mut map = serde_json::Map::new();

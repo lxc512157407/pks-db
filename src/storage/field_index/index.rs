@@ -1,4 +1,4 @@
-﻿//! 字段索引实现
+//! 字段索引实现
 //!
 //! 封存 Region 内索引字段的倒排索引。
 //! 结构：field_name → { value → Bitmap(record_indices) }
@@ -18,7 +18,10 @@ pub struct FieldIndex {
 
 impl FieldIndex {
     pub fn new(region_id: u32) -> Self {
-        Self { region_id, index: HashMap::new() }
+        Self {
+            region_id,
+            index: HashMap::new(),
+        }
     }
 
     /// 添加记录的字段值到索引

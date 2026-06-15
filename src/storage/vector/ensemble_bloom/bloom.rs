@@ -3,7 +3,6 @@
 //! 论文: Ensemble Learned Bloom Filter (ICML 2025)
 //! 多个小模型代替一个大模型，假阳性率显著降低。
 
-
 /// 单个学习型预言器
 #[derive(Debug, Clone)]
 struct LearnedOracle {
@@ -16,7 +15,9 @@ impl LearnedOracle {
     fn new(dim: usize) -> Self {
         let scale = (2.0 / dim as f32).sqrt();
         Self {
-            weights: (0..dim).map(|i| ((i * 31 + 7) % 100) as f32 / 100.0 * scale).collect(),
+            weights: (0..dim)
+                .map(|i| ((i * 31 + 7) % 100) as f32 / 100.0 * scale)
+                .collect(),
             bias: 0.0,
             threshold: 0.5,
         }
@@ -24,7 +25,8 @@ impl LearnedOracle {
 
     fn predict(&self, features: &[f32]) -> f32 {
         let dim = self.weights.len().min(features.len());
-        let sum: f32 = self.weights[..dim].iter()
+        let sum: f32 = self.weights[..dim]
+            .iter()
             .zip(features[..dim].iter())
             .map(|(w, f)| w * f)
             .sum();
@@ -52,7 +54,9 @@ impl EnsembleLearnedBloomFilter {
     pub fn new(feature_dim: usize, num_oracles: usize, backup_bits_count: usize) -> Self {
         let backup_size = backup_bits_count.div_ceil(64);
         Self {
-            oracles: (0..num_oracles).map(|_| LearnedOracle::new(feature_dim)).collect(),
+            oracles: (0..num_oracles)
+                .map(|_| LearnedOracle::new(feature_dim))
+                .collect(),
             backup_bits: vec![0; backup_size],
             backup_size: backup_bits_count,
             feature_dim,
@@ -73,7 +77,9 @@ impl EnsembleLearnedBloomFilter {
     /// 返回 true = 可能在集合中（可能有假阳性）
     /// 返回 false = 一定不在集合中
     pub fn contains(&self, features: &[f32]) -> bool {
-        let votes: usize = self.oracles.iter()
+        let votes: usize = self
+            .oracles
+            .iter()
             .map(|oracle| oracle.is_member(features) as usize)
             .sum();
 

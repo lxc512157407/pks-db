@@ -34,7 +34,9 @@ pub fn distance(a: &[f32], b: &[f32], metric: DistanceMetric) -> f32 {
 pub fn normalize(vec: &mut [f32]) {
     let norm: f32 = vec.iter().map(|x| x * x).sum::<f32>().sqrt();
     if norm > 0.0 {
-        for v in vec.iter_mut() { *v /= norm; }
+        for v in vec.iter_mut() {
+            *v /= norm;
+        }
     }
 }
 
@@ -84,11 +86,17 @@ fn distance_l2_simd(a: &[f32], b: &[f32]) -> f32 {
     #[cfg(target_arch = "x86_64")]
     {
         if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
-            unsafe { return distance_l2_simd_avx2(a, b); }
+            unsafe {
+                return distance_l2_simd_avx2(a, b);
+            }
         }
     }
 
-    a.iter().zip(b.iter()).map(|(x, y)| (x - y) * (x - y)).sum::<f32>().sqrt()
+    a.iter()
+        .zip(b.iter())
+        .map(|(x, y)| (x - y) * (x - y))
+        .sum::<f32>()
+        .sqrt()
 }
 
 // ========================================================================
@@ -152,14 +160,18 @@ fn distance_cosine_simd(a: &[f32], b: &[f32]) -> f32 {
     #[cfg(target_arch = "x86_64")]
     {
         if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
-            unsafe { return distance_cosine_simd_avx2(a, b); }
+            unsafe {
+                return distance_cosine_simd_avx2(a, b);
+            }
         }
     }
 
     let dot: f32 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
     let norm_a: f32 = a.iter().map(|x| x * x).sum::<f32>().sqrt();
     let norm_b: f32 = b.iter().map(|x| x * x).sum::<f32>().sqrt();
-    if norm_a == 0.0 || norm_b == 0.0 { return 1.0; }
+    if norm_a == 0.0 || norm_b == 0.0 {
+        return 1.0;
+    }
     1.0 - dot / (norm_a * norm_b)
 }
 
@@ -206,7 +218,9 @@ fn distance_ip_simd(a: &[f32], b: &[f32]) -> f32 {
     #[cfg(target_arch = "x86_64")]
     {
         if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
-            unsafe { return distance_ip_simd_avx2(a, b); }
+            unsafe {
+                return distance_ip_simd_avx2(a, b);
+            }
         }
     }
 
@@ -226,16 +240,22 @@ pub(crate) struct DistNode {
 }
 
 impl PartialEq for DistNode {
-    fn eq(&self, o: &Self) -> bool { self.dist == o.dist && self.node_id == o.node_id }
+    fn eq(&self, o: &Self) -> bool {
+        self.dist == o.dist && self.node_id == o.node_id
+    }
 }
 impl Eq for DistNode {}
 impl PartialOrd for DistNode {
-    fn partial_cmp(&self, o: &Self) -> Option<Ordering> { Some(self.cmp(o)) }
+    fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
+        Some(self.cmp(o))
+    }
 }
 impl Ord for DistNode {
     fn cmp(&self, o: &Self) -> Ordering {
         // 正序：大距离 → 大 Ord → 堆顶。pop 返回最远距离。
-        self.dist.partial_cmp(&o.dist).unwrap_or(Ordering::Equal)
+        self.dist
+            .partial_cmp(&o.dist)
+            .unwrap_or(Ordering::Equal)
             .then_with(|| self.node_id.cmp(&o.node_id))
     }
 }
@@ -248,16 +268,22 @@ pub(crate) struct DistNodeMin {
 }
 
 impl PartialEq for DistNodeMin {
-    fn eq(&self, o: &Self) -> bool { self.dist == o.dist && self.node_id == o.node_id }
+    fn eq(&self, o: &Self) -> bool {
+        self.dist == o.dist && self.node_id == o.node_id
+    }
 }
 impl Eq for DistNodeMin {}
 impl PartialOrd for DistNodeMin {
-    fn partial_cmp(&self, o: &Self) -> Option<Ordering> { Some(self.cmp(o)) }
+    fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
+        Some(self.cmp(o))
+    }
 }
 impl Ord for DistNodeMin {
     fn cmp(&self, o: &Self) -> Ordering {
         // 反序：小距离 → 大 Ord → 堆顶。pop 返回最近距离。
-        o.dist.partial_cmp(&self.dist).unwrap_or(Ordering::Equal)
+        o.dist
+            .partial_cmp(&self.dist)
+            .unwrap_or(Ordering::Equal)
             .then_with(|| o.node_id.cmp(&self.node_id))
     }
 }

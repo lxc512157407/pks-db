@@ -36,7 +36,9 @@ impl PdxStore {
                 #[allow(clippy::needless_range_loop)]
                 for v_idx in 0..block.num_vectors {
                     let global_idx = active_count + v_idx;
-                    if pruned[global_idx] { continue; }
+                    if pruned[global_idx] {
+                        continue;
+                    }
 
                     let diff = dim_slice[v_idx] - q_d;
                     candidates[global_idx].1 += diff * diff;
@@ -45,7 +47,8 @@ impl PdxStore {
             }
 
             if candidates.len() > k * 2 {
-                let mut distances: Vec<f32> = candidates.iter()
+                let mut distances: Vec<f32> = candidates
+                    .iter()
                     .enumerate()
                     .filter(|(i, _)| !pruned[*i])
                     .map(|(_, (_, dist))| *dist)
@@ -63,10 +66,18 @@ impl PdxStore {
             }
         }
 
-        let mut results: Vec<PdxDistanceResult> = candidates.into_iter()
-            .map(|(id, dist)| PdxDistanceResult { id, distance: dist.sqrt() })
+        let mut results: Vec<PdxDistanceResult> = candidates
+            .into_iter()
+            .map(|(id, dist)| PdxDistanceResult {
+                id,
+                distance: dist.sqrt(),
+            })
             .collect();
-        results.sort_by(|a, b| a.distance.partial_cmp(&b.distance).unwrap_or(Ordering::Equal));
+        results.sort_by(|a, b| {
+            a.distance
+                .partial_cmp(&b.distance)
+                .unwrap_or(Ordering::Equal)
+        });
         results.truncate(k);
         results
     }
@@ -74,7 +85,12 @@ impl PdxStore {
     /// PDX 维度剪枝近似搜索（ADSampling 风格）
     ///
     /// 只计算前 `sample_dims` 个高方差维度，快速近似
-    pub fn search_approx(&self, query: &[f32], k: usize, sample_dims: usize) -> Vec<PdxDistanceResult> {
+    pub fn search_approx(
+        &self,
+        query: &[f32],
+        k: usize,
+        sample_dims: usize,
+    ) -> Vec<PdxDistanceResult> {
         if self.blocks.is_empty() || query.len() != self.dimensions {
             return vec![];
         }
@@ -86,7 +102,9 @@ impl PdxStore {
             let mut distances = vec![0.0f32; block.num_vectors];
 
             for (order_idx, &d) in self.dimension_order.iter().enumerate() {
-                if order_idx >= dims_to_use { break; }
+                if order_idx >= dims_to_use {
+                    break;
+                }
                 let q_d = query[d];
                 let dim_slice = block.dimension_slice(d);
 
@@ -104,7 +122,8 @@ impl PdxStore {
 
         candidates.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(Ordering::Equal));
         candidates.truncate(k);
-        candidates.into_iter()
+        candidates
+            .into_iter()
             .map(|(id, distance)| PdxDistanceResult { id, distance })
             .collect()
     }
@@ -114,7 +133,9 @@ impl PdxStore {
         let block_count = self.blocks.len();
         let avg_block_size = if block_count > 0 {
             self.blocks.iter().map(|b| b.num_vectors).sum::<usize>() as f64 / block_count as f64
-        } else { 0.0 };
+        } else {
+            0.0
+        };
 
         // 使用 get() 采样首块首维度，验证列式布局正确性
         if let Some(first_block) = self.blocks.first() {
@@ -159,10 +180,12 @@ mod tests {
     #[test]
     fn test_pdx_search_exact() {
         let mut store = super::super::layout::PdxStore::new(3);
-        let vectors: Vec<(u64, Vec<f32>)> = (0..100).map(|i| {
-            let base = i as f32 * 0.1;
-            (i, vec![base, base + 1.0, base + 2.0])
-        }).collect();
+        let vectors: Vec<(u64, Vec<f32>)> = (0..100)
+            .map(|i| {
+                let base = i as f32 * 0.1;
+                (i, vec![base, base + 1.0, base + 2.0])
+            })
+            .collect();
         store.insert_batch(&vectors);
 
         let query = vec![5.0, 6.0, 7.0];
@@ -174,9 +197,16 @@ mod tests {
     #[test]
     fn test_pdx_search_approx() {
         let mut store = super::super::layout::PdxStore::new(128);
-        let vectors: Vec<(u64, Vec<f32>)> = (0..1000).map(|i| {
-            (i, (0..128).map(|d| (i as f32 * 0.01 + d as f32 * 0.001).sin()).collect())
-        }).collect();
+        let vectors: Vec<(u64, Vec<f32>)> = (0..1000)
+            .map(|i| {
+                (
+                    i,
+                    (0..128)
+                        .map(|d| (i as f32 * 0.01 + d as f32 * 0.001).sin())
+                        .collect(),
+                )
+            })
+            .collect();
         store.insert_batch(&vectors);
 
         let query: Vec<f32> = (0..128).map(|d| (5.0 + d as f32 * 0.001).sin()).collect();
@@ -184,8 +214,10 @@ mod tests {
         let approx = store.search_approx(&query, 10, 32);
 
         assert_eq!(approx.len(), 10);
-        let exact_ids: std::collections::HashSet<u64> = exact.iter().take(5).map(|r| r.id).collect();
-        let approx_ids: std::collections::HashSet<u64> = approx.iter().take(5).map(|r| r.id).collect();
+        let exact_ids: std::collections::HashSet<u64> =
+            exact.iter().take(5).map(|r| r.id).collect();
+        let approx_ids: std::collections::HashSet<u64> =
+            approx.iter().take(5).map(|r| r.id).collect();
         let overlap = exact_ids.intersection(&approx_ids).count();
         assert!(overlap >= 2, "至少应有 2 个重叠，实际 {}", overlap);
     }

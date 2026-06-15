@@ -12,7 +12,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::pq::{PqConfig, PqCodec};
+use super::pq::{PqCodec, PqConfig};
 use super::vamana::{VamanaConfig, VamanaGraph};
 use crate::storage::vector::distance;
 
@@ -31,11 +31,7 @@ pub struct DiskAnnIndex {
 impl DiskAnnIndex {
     /// Create in-memory DiskANN index
     pub fn new_in_memory(config: VamanaConfig) -> Self {
-        let pq_config = PqConfig::new(
-            config.dim,
-            (config.dim / 4).clamp(1, 64),
-            config.metric(),
-        );
+        let pq_config = PqConfig::new(config.dim, (config.dim / 4).clamp(1, 64), config.metric());
         let pq_codec = PqCodec::new(pq_config);
         DiskAnnIndex {
             graph: VamanaGraph::new(config.clone(), pq_codec),
@@ -120,14 +116,14 @@ impl DiskAnnIndex {
 
         // 阶段 2：批量预取向量（模拟 io_uring 批量 I/O）
         // 在实际磁盘场景中，这里会将所有候选 ID 的向量一次性读取
-        let prefetched: Vec<(u64, &Vec<f32>)> = candidates.iter()
-            .filter_map(|(id, _)| {
-                self.vectors.get(id).map(|v| (*id, v))
-            })
+        let prefetched: Vec<(u64, &Vec<f32>)> = candidates
+            .iter()
+            .filter_map(|(id, _)| self.vectors.get(id).map(|v| (*id, v)))
             .collect();
 
         // 阶段 3：精确距离计算 + 排序
-        let mut results: Vec<(u64, f32)> = prefetched.iter()
+        let mut results: Vec<(u64, f32)> = prefetched
+            .iter()
             .map(|(id, vec)| (*id, distance(query, vec, self.config.metric())))
             .collect();
         results.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));

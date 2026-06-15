@@ -78,13 +78,16 @@ impl CryptoGuard {
         let default_id = b"1234567890ABCDEF";
         let za = compute_za(&self.sm2_keypair.public_key, default_id);
 
-        let e_values: Vec<U256> = messages.iter().map(|msg| {
-            let mut hasher = Sm3Hash::new();
-            hasher.update(&za);
-            hasher.update(msg);
-            let e_hash = hasher.finalize();
-            U256::from_bytes_be(&e_hash)
-        }).collect();
+        let e_values: Vec<U256> = messages
+            .iter()
+            .map(|msg| {
+                let mut hasher = Sm3Hash::new();
+                hasher.update(&za);
+                hasher.update(msg);
+                let e_hash = hasher.finalize();
+                U256::from_bytes_be(&e_hash)
+            })
+            .collect();
 
         let n = messages.len();
         let mut k_values = Vec::with_capacity(n);
@@ -106,8 +109,16 @@ impl CryptoGuard {
             }
         }
 
-        let g_u32_x = { let mut buf = [0u32; 8]; curve.gx.to_u32_slice(&mut buf); buf };
-        let g_u32_y = { let mut buf = [0u32; 8]; curve.gy.to_u32_slice(&mut buf); buf };
+        let g_u32_x = {
+            let mut buf = [0u32; 8];
+            curve.gx.to_u32_slice(&mut buf);
+            buf
+        };
+        let g_u32_y = {
+            let mut buf = [0u32; 8];
+            curve.gy.to_u32_slice(&mut buf);
+            buf
+        };
         let mul_result = gpu::batch_sm2_scalar_mul(&k_u32_scalars, &g_u32_x, &g_u32_y);
 
         let mut signatures = Vec::with_capacity(n);
@@ -116,15 +127,24 @@ impl CryptoGuard {
                 let x1 = U256::from_u32_slice(&mul_result.result_x[i * 8..(i + 1) * 8]);
                 let e = &e_values[i];
                 let r = e.add_mod(&x1, &curve.n);
-                if r.is_zero() { valid[i] = false; continue; }
+                if r.is_zero() {
+                    valid[i] = false;
+                    continue;
+                }
                 let r_plus_d = r.add_mod(&self.sm2_keypair.private_key, &curve.n);
-                if r_plus_d.is_zero() { valid[i] = false; continue; }
+                if r_plus_d.is_zero() {
+                    valid[i] = false;
+                    continue;
+                }
                 let one_plus_d = U256::ONE.add_mod(&self.sm2_keypair.private_key, &curve.n);
                 let one_plus_d_inv = one_plus_d.inv_mod(&curve.n);
                 let r_times_d = r.mul_mod(&self.sm2_keypair.private_key, &curve.n);
                 let k_minus_rd = k_values[i].sub_mod(&r_times_d, &curve.n);
                 let s = one_plus_d_inv.mul_mod(&k_minus_rd, &curve.n);
-                if s.is_zero() { valid[i] = false; continue; }
+                if s.is_zero() {
+                    valid[i] = false;
+                    continue;
+                }
                 signatures.push(Sm2Signature { r, s });
             }
         }
@@ -193,7 +213,11 @@ impl CryptoGuard {
     }
 
     /// 批量 SM9 密钥封装（GPU 加速）
-    pub fn batch_wrap_key(&self, user_ids: &[&[u8]], key_length: usize) -> PksResult<Vec<(Vec<u8>, Vec<u8>)>> {
+    pub fn batch_wrap_key(
+        &self,
+        user_ids: &[&[u8]],
+        key_length: usize,
+    ) -> PksResult<Vec<(Vec<u8>, Vec<u8>)>> {
         use crate::crypto::big_int::U256;
         use crate::crypto::ec::Sm2Curve;
         use crate::crypto::rng;
@@ -201,7 +225,9 @@ impl CryptoGuard {
 
         let curve = Sm2Curve::params();
         let n = user_ids.len();
-        if n == 0 { return Ok(vec![]); }
+        if n == 0 {
+            return Ok(vec![]);
+        }
 
         let mut r_u32_scalars = Vec::with_capacity(n * 8);
         for _i in 0..n {
@@ -218,10 +244,26 @@ impl CryptoGuard {
             }
         }
 
-        let g_u32_x = { let mut buf = [0u32; 8]; curve.gx.to_u32_slice(&mut buf); buf };
-        let g_u32_y = { let mut buf = [0u32; 8]; curve.gy.to_u32_slice(&mut buf); buf };
-        let ppub_u32_x = { let mut buf = [0u32; 8]; self.sm9_master.master_public.x.v.to_u32_slice(&mut buf); buf };
-        let ppub_u32_y = { let mut buf = [0u32; 8]; self.sm9_master.master_public.y.v.to_u32_slice(&mut buf); buf };
+        let g_u32_x = {
+            let mut buf = [0u32; 8];
+            curve.gx.to_u32_slice(&mut buf);
+            buf
+        };
+        let g_u32_y = {
+            let mut buf = [0u32; 8];
+            curve.gy.to_u32_slice(&mut buf);
+            buf
+        };
+        let ppub_u32_x = {
+            let mut buf = [0u32; 8];
+            self.sm9_master.master_public.x.v.to_u32_slice(&mut buf);
+            buf
+        };
+        let ppub_u32_y = {
+            let mut buf = [0u32; 8];
+            self.sm9_master.master_public.y.v.to_u32_slice(&mut buf);
+            buf
+        };
 
         let r_g = gpu::batch_sm9_scalar_mul(&r_u32_scalars, &g_u32_x, &g_u32_y);
         let r_ppub = gpu::batch_sm9_scalar_mul(&r_u32_scalars, &ppub_u32_x, &ppub_u32_y);
@@ -231,7 +273,11 @@ impl CryptoGuard {
         #[allow(clippy::needless_range_loop)]
         for i in 0..n {
             if r_g.result_inf[i] != 0 || r_ppub.result_inf[i] != 0 {
-                results.push(crate::crypto::sm9::sm9_wrap(&self.sm9_master.master_public, user_ids[i], key_length)?);
+                results.push(crate::crypto::sm9::sm9_wrap(
+                    &self.sm9_master.master_public,
+                    user_ids[i],
+                    key_length,
+                )?);
                 continue;
             }
 
@@ -249,7 +295,8 @@ impl CryptoGuard {
                 qx.to_bytes_be().to_vec(),
                 qy.to_bytes_be().to_vec(),
                 user_ids[i].to_vec(),
-            ].concat();
+            ]
+            .concat();
             let key = super::integrity::sm9_kdf(&kdf_input, key_length);
             results.push((key, encapsulation));
         }

@@ -1,8 +1,8 @@
 use super::NamespaceRuntime;
-use std::sync::mpsc::{self, SyncSender};
-use std::sync::Arc;
 use parking_lot::RwLock;
 use std::collections::HashMap;
+use std::sync::mpsc::{self, SyncSender};
+use std::sync::Arc;
 
 pub(crate) enum FidxMsg {
     Insert(Vec<u8>, u64),

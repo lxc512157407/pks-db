@@ -1,4 +1,4 @@
-﻿//! ALT-Index — 自适应学习型混合索引
+//! ALT-Index — 自适应学习型混合索引
 //!
 //! 基于 ICDE'25 "ALT-Index: A Hybrid Learned Index with Adaptive
 //! Radix Tree" (Yuxin Yang et al., 华中科技大学)
@@ -14,6 +14,6 @@ pub mod index;
 pub mod manager;
 
 // 重新导出公共 API，保持对外接口不变
-pub use gpl::{LinearSegment, gpl_segment};
+pub use gpl::{gpl_segment, LinearSegment};
 pub use index::{AltIndex, AltIndexConfig, AltIndexStats};
 pub use manager::AltIndexManager;

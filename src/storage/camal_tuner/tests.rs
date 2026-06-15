@@ -35,8 +35,14 @@ fn test_cost_model_small_region_better_read_amp() {
         ..Default::default()
     };
 
-    let small_region = BitcaskParams { region_size_mb: 8, ..Default::default() };
-    let large_region = BitcaskParams { region_size_mb: 128, ..Default::default() };
+    let small_region = BitcaskParams {
+        region_size_mb: 8,
+        ..Default::default()
+    };
+    let large_region = BitcaskParams {
+        region_size_mb: 128,
+        ..Default::default()
+    };
 
     let cost_small = model.estimate(&small_region, &wl);
     let cost_large = model.estimate(&large_region, &wl);
@@ -53,8 +59,14 @@ fn test_cost_model_low_gc_threshold_better_space_amp() {
         ..Default::default()
     };
 
-    let low_gc = BitcaskParams { gc_sealed_threshold: 2, ..Default::default() };
-    let high_gc = BitcaskParams { gc_sealed_threshold: 16, ..Default::default() };
+    let low_gc = BitcaskParams {
+        gc_sealed_threshold: 2,
+        ..Default::default()
+    };
+    let high_gc = BitcaskParams {
+        gc_sealed_threshold: 16,
+        ..Default::default()
+    };
 
     let cost_low = model.estimate(&low_gc, &wl);
     let cost_high = model.estimate(&high_gc, &wl);
@@ -71,8 +83,14 @@ fn test_cost_model_large_batch_better_write_amp() {
         ..Default::default()
     };
 
-    let small_batch = BitcaskParams { batch_buffer_kb: 64, ..Default::default() };
-    let large_batch = BitcaskParams { batch_buffer_kb: 4096, ..Default::default() };
+    let small_batch = BitcaskParams {
+        batch_buffer_kb: 64,
+        ..Default::default()
+    };
+    let large_batch = BitcaskParams {
+        batch_buffer_kb: 4096,
+        ..Default::default()
+    };
 
     let cost_small = model.estimate(&small_batch, &wl);
     let cost_large = model.estimate(&large_batch, &wl);

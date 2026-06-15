@@ -41,10 +41,7 @@ fn test_region_append_and_recovery() {
     assert_eq!(recovered.len(), 1);
     match decode_record(&recovered[0].0).unwrap() {
         Record::Insert {
-            ns_id,
-            key,
-            value,
-            ..
+            ns_id, key, value, ..
         } => {
             assert_eq!(ns_id, 1);
             assert_eq!(key, b"k");

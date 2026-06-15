@@ -5,12 +5,12 @@
 // 提供查询执行后的统一反馈入口，一次性将执行结果反馈给所有学习模块。
 // ========================================================================
 
-use super::es_tune::{ESTuneManager, EarlyStopDecision};
-use super::query_plan::QueryPlanLearner;
 use super::drift::{DriftDetector, DriftResult};
-use super::workload::{TuningRecommendation, WorkloadProfile, WorkloadTuner};
-use super::unified::{LearningTask, TaskInput, UnifiedLearner};
+use super::es_tune::{ESTuneManager, EarlyStopDecision};
 use super::few_shot::FewShotAdapter;
+use super::query_plan::QueryPlanLearner;
+use super::unified::{LearningTask, TaskInput, UnifiedLearner};
+use super::workload::{TuningRecommendation, WorkloadProfile, WorkloadTuner};
 
 /// 自学习引擎（统一管理 6 个模块）
 pub struct SelfLearningEngine {
@@ -131,10 +131,7 @@ impl SelfLearningEngine {
         let qc_train_count = self
             .unified_learner
             .get_task_train_count(LearningTask::QueryClassification);
-        tracing::debug!(
-            qc_train_count,
-            "Gen-DBA: 查询分类任务训练次数"
-        );
+        tracing::debug!(qc_train_count, "Gen-DBA: 查询分类任务训练次数");
 
         // 5. Lethe: 持续学习（防遗忘）
         let task_id = format!("q_{}_{}", dim, k);
@@ -155,11 +152,7 @@ impl SelfLearningEngine {
         let decision = self.estune.record_segment(config_id, accuracy * 1000.0);
         // 读取 Stop 变体的字段用于日志（消除 dead_code）
         if let EarlyStopDecision::Stop(early_stop_score) = decision {
-            tracing::debug!(
-                config_id,
-                early_stop_score,
-                "ESTune: 配置触发早停"
-            );
+            tracing::debug!(config_id, early_stop_score, "ESTune: 配置触发早停");
         }
         // 标记本次配置评估完成（调用 complete_config 方法）
         self.estune.complete_config(config_id, accuracy * 1000.0);

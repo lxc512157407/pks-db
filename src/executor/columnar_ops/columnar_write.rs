@@ -1,4 +1,4 @@
-﻿//! 列存写入操作模块
+//! 列存写入操作模块
 //!
 //! 职责：
 //! 1. 创建列存表（定义 Schema）
@@ -9,9 +9,7 @@ use super::super::DsqpExecutor;
 use super::super::COLUMNAR_TABLES;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
-use crate::storage::columnar_store::{
-    ColumnDef, ColumnType, ColumnValue, ColumnarSchema,
-};
+use crate::storage::columnar_store::{ColumnDef, ColumnType, ColumnValue, ColumnarSchema};
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -45,7 +43,10 @@ impl DsqpExecutor {
                     "bool" => ColumnType::Bool,
                     _ => ColumnType::String,
                 };
-                let nullable = map.get("nullable").and_then(|v| v.as_bool()).unwrap_or(true);
+                let nullable = map
+                    .get("nullable")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
                 columns.push(ColumnDef {
                     name,
                     col_type,

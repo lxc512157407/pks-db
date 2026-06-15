@@ -55,7 +55,9 @@ impl AltIndex {
 
     /// 精确查找
     pub fn lookup(&mut self, key: i64) -> Option<usize> {
-        if self.data.dirty { self.build(); }
+        if self.data.dirty {
+            self.build();
+        }
         for seg in &self.data.segments {
             if key >= seg.start_key && key <= seg.end_key {
                 let predicted = seg.predict(key);
@@ -79,12 +81,20 @@ impl AltIndex {
 
     /// 范围查询
     pub fn range_query(&mut self, start: i64, end: i64) -> Vec<(i64, usize)> {
-        if self.data.dirty { self.build(); }
-        self.data.data.range(start..=end).map(|(&k, &v)| (k, v)).collect()
+        if self.data.dirty {
+            self.build();
+        }
+        self.data
+            .data
+            .range(start..=end)
+            .map(|(&k, &v)| (k, v))
+            .collect()
     }
 
     /// 获取分段信息
-    pub fn segments(&self) -> &[LinearSegment] { &self.data.segments }
+    pub fn segments(&self) -> &[LinearSegment] {
+        &self.data.segments
+    }
 
     /// 获取统计信息
     pub fn stats(&self) -> AltIndexStats {
@@ -94,17 +104,30 @@ impl AltIndex {
             num_keys: self.data.data.len(),
             learned_hits: self.data.learned_hits,
             art_hits: self.data.art_hits,
-            learned_ratio: if total > 0 { self.data.learned_hits as f64 / total as f64 } else { 0.0 },
+            learned_ratio: if total > 0 {
+                self.data.learned_hits as f64 / total as f64
+            } else {
+                0.0
+            },
         }
     }
 
     /// 删除键
     pub fn remove(&mut self, key: i64) -> bool {
-        if self.data.data.remove(&key).is_some() { self.data.dirty = true; true } else { false }
+        if self.data.data.remove(&key).is_some() {
+            self.data.dirty = true;
+            true
+        } else {
+            false
+        }
     }
 
     /// 键数量
-    pub fn len(&self) -> usize { self.data.data.len() }
+    pub fn len(&self) -> usize {
+        self.data.data.len()
+    }
     /// 是否为空
-    pub fn is_empty(&self) -> bool { self.data.data.is_empty() }
+    pub fn is_empty(&self) -> bool {
+        self.data.data.is_empty()
+    }
 }

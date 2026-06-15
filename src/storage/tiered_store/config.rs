@@ -22,7 +22,7 @@ impl Default for TieredConfig {
     fn default() -> Self {
         TieredConfig {
             hot_budget: 64 * 1024 * 1024,   // 64 MB
-            warm_budget: 256 * 1024 * 1024,  // 256 MB
+            warm_budget: 256 * 1024 * 1024, // 256 MB
             compress_config: CompressConfig::default(),
         }
     }
@@ -32,8 +32,8 @@ impl TieredConfig {
     /// 嵌入式设备：更小的预算
     pub fn embedded() -> Self {
         TieredConfig {
-            hot_budget: 8 * 1024 * 1024,     // 8 MB
-            warm_budget: 32 * 1024 * 1024,   // 32 MB
+            hot_budget: 8 * 1024 * 1024,   // 8 MB
+            warm_budget: 32 * 1024 * 1024, // 32 MB
             compress_config: CompressConfig::embedded(),
         }
     }
@@ -41,7 +41,7 @@ impl TieredConfig {
     /// 服务器：更大的预算
     pub fn server() -> Self {
         TieredConfig {
-            hot_budget: 512 * 1024 * 1024,   // 512 MB
+            hot_budget: 512 * 1024 * 1024,       // 512 MB
             warm_budget: 2 * 1024 * 1024 * 1024, // 2 GB
             compress_config: CompressConfig::default(),
         }

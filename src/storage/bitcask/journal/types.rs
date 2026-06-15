@@ -1,4 +1,4 @@
-﻿//! Journal 子模块 — 类型定义
+//! Journal 子模块 — 类型定义
 //!
 //! 包含同步策略（SyncPolicy）、写入器（JournalWriter）、
 //! mmap 读状态（MmapState）以及批量写入结果（BatchResult）。
@@ -9,8 +9,7 @@ use std::path::PathBuf;
 
 // ── 同步策略 ────────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, Copy)]
-#[derive(Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub enum SyncPolicy {
     /// 每次 flush() 调用才 fsync（默认，最高性能）
     #[default]
@@ -20,7 +19,6 @@ pub enum SyncPolicy {
     /// 每次写入后 fsync（最高安全，最低性能）
     WriteThrough,
 }
-
 
 // ── 内部写入器 ──────────────────────────────────────────────────────────
 

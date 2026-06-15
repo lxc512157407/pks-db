@@ -1,3 +1,4 @@
+mod ops;
 /// ALT-Index 两层混合学习型索引模块
 ///
 /// 核心架构：
@@ -8,7 +9,6 @@
 /// - `ops`: 索引操作（插入、构建、查找等）
 /// - `tests`: 单元测试
 mod types;
-mod ops;
 
-pub use types::{AltIndexConfig, AltIndexStats};
 pub use ops::AltIndex;
+pub use types::{AltIndexConfig, AltIndexStats};

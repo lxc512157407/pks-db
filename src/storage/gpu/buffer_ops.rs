@@ -26,11 +26,7 @@ impl GpuContext {
     }
 
     /// 上传 f32 数据到 GPU buffer
-    pub(crate) fn upload_buffer(
-        &self,
-        buf: vk::Buffer,
-        data: &[f32],
-    ) -> Result<(), String> {
+    pub(crate) fn upload_buffer(&self, buf: vk::Buffer, data: &[f32]) -> Result<(), String> {
         let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
         let mem_type = self
             .find_memory_type(
@@ -127,11 +123,7 @@ impl GpuContext {
     }
 
     /// 上传 u32 数据到 GPU buffer
-    pub(crate) fn upload_buffer_u32(
-        &self,
-        buf: vk::Buffer,
-        data: &[u32],
-    ) -> Result<(), String> {
+    pub(crate) fn upload_buffer_u32(&self, buf: vk::Buffer, data: &[u32]) -> Result<(), String> {
         let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
         let mem_type = self
             .find_memory_type(
@@ -242,11 +234,8 @@ impl GpuContext {
             self.device
                 .begin_command_buffer(self.cmd_buf, &begin_info)
                 .map_err(|e| format!("Failed to begin command buffer: {}", e))?;
-            self.device.cmd_bind_pipeline(
-                self.cmd_buf,
-                vk::PipelineBindPoint::COMPUTE,
-                pipeline,
-            );
+            self.device
+                .cmd_bind_pipeline(self.cmd_buf, vk::PipelineBindPoint::COMPUTE, pipeline);
             self.device.cmd_bind_descriptor_sets(
                 self.cmd_buf,
                 vk::PipelineBindPoint::COMPUTE,
@@ -262,7 +251,8 @@ impl GpuContext {
                 0,
                 push_data,
             );
-            self.device.cmd_dispatch(self.cmd_buf, workgroup_count, 1, 1);
+            self.device
+                .cmd_dispatch(self.cmd_buf, workgroup_count, 1, 1);
             let barrier = vk::MemoryBarrier::default()
                 .src_access_mask(vk::AccessFlags::SHADER_WRITE)
                 .dst_access_mask(vk::AccessFlags::TRANSFER_READ);

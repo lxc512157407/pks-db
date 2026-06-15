@@ -1,4 +1,4 @@
-﻿//! 国密加密守卫层 — SM2/SM3/SM9 全链路集成
+//! 国密加密守卫层 — SM2/SM3/SM9 全链路集成
 //!
 //! 功能：
 //! - SM3: 数据完整性校验（每行写入时计算哈希，读取时验证）
@@ -13,7 +13,5 @@
 mod guard;
 mod integrity;
 
-pub use guard::{CryptoGuard, SM3_HASH_SIZE, SM2_SIG_SIZE};
-pub use integrity::{IntegrityRecord, sm9_kdf};
-
-
+pub use guard::{CryptoGuard, SM2_SIG_SIZE, SM3_HASH_SIZE};
+pub use integrity::{sm9_kdf, IntegrityRecord};

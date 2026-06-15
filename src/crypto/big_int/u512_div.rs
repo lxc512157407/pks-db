@@ -53,8 +53,13 @@ impl U512 {
                     is_ge = true;
                 } else {
                     for j in (0..4).rev() {
-                        if remainder[j] > divisor.words[j] { break; }
-                        if remainder[j] < divisor.words[j] { is_ge = false; break; }
+                        if remainder[j] > divisor.words[j] {
+                            break;
+                        }
+                        if remainder[j] < divisor.words[j] {
+                            is_ge = false;
+                            break;
+                        }
                     }
                 }
                 is_ge
@@ -76,7 +81,9 @@ impl U512 {
                 }
                 // 传播 borrow 到高 4 个 word
                 for r in &mut remainder[4..8] {
-                    if borrow == 0 { break; }
+                    if borrow == 0 {
+                        break;
+                    }
                     if *r >= borrow {
                         *r -= borrow;
                         borrow = 0;
@@ -89,7 +96,10 @@ impl U512 {
             }
         }
 
-        (Self { words: quotient }, U256::new(remainder[0], remainder[1], remainder[2], remainder[3]))
+        (
+            Self { words: quotient },
+            U256::new(remainder[0], remainder[1], remainder[2], remainder[3]),
+        )
     }
 
     /// 1024/256 除法：1024 位被除数 (hi, lo) 除以 256 位 divisor
@@ -132,8 +142,13 @@ impl U512 {
                 } else {
                     let mut ge = true;
                     for j in (0..4).rev() {
-                        if dividend[j] > divisor.words[j] { break; }
-                        if dividend[j] < divisor.words[j] { ge = false; break; }
+                        if dividend[j] > divisor.words[j] {
+                            break;
+                        }
+                        if dividend[j] < divisor.words[j] {
+                            ge = false;
+                            break;
+                        }
                     }
                     ge
                 }
@@ -155,7 +170,9 @@ impl U512 {
                 }
                 // 传播 borrow
                 for d in &mut dividend[4..16] {
-                    if borrow == 0 { break; }
+                    if borrow == 0 {
+                        break;
+                    }
                     if *d >= borrow {
                         *d -= borrow;
                         borrow = 0;
@@ -168,7 +185,18 @@ impl U512 {
             }
         }
 
-        let q_lo = U512 { words: [quotient[0], quotient[1], quotient[2], quotient[3], quotient[4], quotient[5], quotient[6], quotient[7]] };
+        let q_lo = U512 {
+            words: [
+                quotient[0],
+                quotient[1],
+                quotient[2],
+                quotient[3],
+                quotient[4],
+                quotient[5],
+                quotient[6],
+                quotient[7],
+            ],
+        };
         let rem = U256::new(dividend[0], dividend[1], dividend[2], dividend[3]);
         (q_lo, rem)
     }
@@ -214,8 +242,12 @@ impl U512 {
 /// 比较两个 U512：返回 1 (a > b), 0 (a == b), -1 (a < b)
 pub(crate) fn cmp_u512(a: &[u64; 8], b: &[u64; 8]) -> i32 {
     for i in (0..8).rev() {
-        if a[i] > b[i] { return 1; }
-        if a[i] < b[i] { return -1; }
+        if a[i] > b[i] {
+            return 1;
+        }
+        if a[i] < b[i] {
+            return -1;
+        }
     }
     0
 }

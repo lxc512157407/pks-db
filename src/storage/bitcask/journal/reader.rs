@@ -1,4 +1,4 @@
-﻿//! Journal 子模块 — mmap 读路径与恢复扫描
+//! Journal 子模块 — mmap 读路径与恢复扫描
 //!
 //! 包含 mmap 零拷贝读取、预取、恢复扫描等读操作方法。
 
@@ -91,10 +91,7 @@ impl Journal {
             let ptr = unsafe { state.mmap.as_ptr().add(start) };
             #[cfg(target_arch = "x86_64")]
             unsafe {
-                std::arch::x86_64::_mm_prefetch(
-                    ptr as *const i8,
-                    std::arch::x86_64::_MM_HINT_T0,
-                );
+                std::arch::x86_64::_mm_prefetch(ptr as *const i8, std::arch::x86_64::_MM_HINT_T0);
             }
         }
     }

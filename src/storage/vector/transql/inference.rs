@@ -179,7 +179,8 @@ impl TransqlEngine {
             QueryIntent::Exploratory => 1,
             QueryIntent::Fuzzy => 2,
         };
-        self.intent_classifier.update(&feat_vec, target, self.config.learning_rate);
+        self.intent_classifier
+            .update(&feat_vec, target, self.config.learning_rate);
 
         // SelfLearning: 反馈查询结果给自学习引擎
         // A8: 使用合理的估计值而非硬编码零值
@@ -243,15 +244,15 @@ impl TransqlEngine {
         let estimated_k = 10;
         let result_count = (estimated_k as f32 * reward).ceil() as usize;
         self.self_learning.feedback_query(
-            128,  // dim — 默认维度，实际维度由调用方在 feedback_intent 中提供
+            128, // dim — 默认维度，实际维度由调用方在 feedback_intent 中提供
             estimated_k,
             false, // has_filter
-            0,   // filter_count
+            0,     // filter_count
             &format!("{:?}", intent),
             (1.0 / reward.max(0.001) * 1000.0) as u64, // 近似延迟
-            result_count, // A8: 基于真实 recall 估算
-            reward,       // 真实 recall 值
-            10_000, // total_vectors — 合理估计值
+            result_count,                              // A8: 基于真实 recall 估算
+            reward,                                    // 真实 recall 值
+            10_000,                                    // total_vectors — 合理估计值
         );
     }
 
@@ -333,13 +334,9 @@ impl TransqlEngine {
             .collect();
 
         // 先按投票数降序，再按平均距离升序
-        ranked.sort_by(|a, b| {
-            match b.2.cmp(&a.2) {
-                std::cmp::Ordering::Equal => {
-                    a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)
-                }
-                other => other,
-            }
+        ranked.sort_by(|a, b| match b.2.cmp(&a.2) {
+            std::cmp::Ordering::Equal => a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal),
+            other => other,
         });
 
         ranked

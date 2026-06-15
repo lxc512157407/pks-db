@@ -72,7 +72,9 @@ impl DsqpExecutor {
                 .unwrap_or(0.3),
         };
 
-        let mut tuners = super::super::CAMAL_TUNERS.write().map_err(|e| PksError::Internal(format!("获取 CAMAL 调优器锁失败: {}", e)))?;
+        let mut tuners = super::super::CAMAL_TUNERS
+            .write()
+            .map_err(|e| PksError::Internal(format!("获取 CAMAL 调优器锁失败: {}", e)))?;
         let tuner = tuners
             .entry(req.table.clone())
             .or_insert_with(|| CamalTuner::new(wl, weights));
@@ -88,10 +90,16 @@ impl DsqpExecutor {
             status: "success".into(),
             data: vec![HashMap::from([
                 ("region_size_mb".into(), json!(best.region_size_mb)),
-                ("gc_sealed_threshold".into(), json!(best.gc_sealed_threshold)),
+                (
+                    "gc_sealed_threshold".into(),
+                    json!(best.gc_sealed_threshold),
+                ),
                 ("batch_buffer_kb".into(), json!(best.batch_buffer_kb)),
                 ("flush_interval_ms".into(), json!(best.flush_interval_ms)),
-                ("improvement_pct".into(), json!(format!("{:.1}%", result.improvement_pct))),
+                (
+                    "improvement_pct".into(),
+                    json!(format!("{:.1}%", result.improvement_pct)),
+                ),
                 ("reason".into(), json!(result.reason)),
                 ("configs_explored".into(), json!(summary.configs_explored)),
                 ("rounds".into(), json!(summary.rounds)),
@@ -114,7 +122,10 @@ impl DsqpExecutor {
         }
 
         // 2. gc_sealed_threshold → BitcaskBackend.gc_sealed_threshold
-        if let Err(e) = self.storage.set_gc_threshold(params.gc_sealed_threshold as usize) {
+        if let Err(e) = self
+            .storage
+            .set_gc_threshold(params.gc_sealed_threshold as usize)
+        {
             tracing::warn!(error = %e, "CAMAL: gc_threshold 应用失败");
         }
 
@@ -140,7 +151,9 @@ impl DsqpExecutor {
 
     /// CAMAL 调优状态
     pub fn execute_camal_status(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let tuners = super::super::CAMAL_TUNERS.read().map_err(|e| PksError::Internal(format!("获取 CAMAL 调优器锁失败: {}", e)))?;
+        let tuners = super::super::CAMAL_TUNERS
+            .read()
+            .map_err(|e| PksError::Internal(format!("获取 CAMAL 调优器锁失败: {}", e)))?;
         if let Some(tuner) = tuners.get(&req.table) {
             let summary = tuner.summary();
             Ok(DsqpResponse {
@@ -148,11 +161,26 @@ impl DsqpExecutor {
                 data: vec![HashMap::from([
                     ("rounds".into(), json!(summary.rounds)),
                     ("configs_explored".into(), json!(summary.configs_explored)),
-                    ("best_cost".into(), json!(format!("{:.4}", summary.best_cost))),
-                    ("best_region_mb".into(), json!(summary.best_params.region_size_mb)),
-                    ("best_gc_threshold".into(), json!(summary.best_params.gc_sealed_threshold)),
-                    ("best_batch_kb".into(), json!(summary.best_params.batch_buffer_kb)),
-                    ("best_flush_ms".into(), json!(summary.best_params.flush_interval_ms)),
+                    (
+                        "best_cost".into(),
+                        json!(format!("{:.4}", summary.best_cost)),
+                    ),
+                    (
+                        "best_region_mb".into(),
+                        json!(summary.best_params.region_size_mb),
+                    ),
+                    (
+                        "best_gc_threshold".into(),
+                        json!(summary.best_params.gc_sealed_threshold),
+                    ),
+                    (
+                        "best_batch_kb".into(),
+                        json!(summary.best_params.batch_buffer_kb),
+                    ),
+                    (
+                        "best_flush_ms".into(),
+                        json!(summary.best_params.flush_interval_ms),
+                    ),
                 ])],
                 total: Some(1),
                 operation: "camal_status".into(),

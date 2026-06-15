@@ -1,9 +1,11 @@
 use crate::entity::EntityDef;
 use crate::error::{PksError, PksResult};
 use crate::storage::bitcask_backend::open::BitcaskBackend;
-use crate::storage::bitcask_backend::utils::{get_field_names, hashmap_to_row};
 use crate::storage::bitcask_backend::serialize::deserialize_row;
-use crate::storage::pks_backend::{CompactValue, Row, StorageBackend, Transaction, TransactionStatus};
+use crate::storage::bitcask_backend::utils::{get_field_names, hashmap_to_row};
+use crate::storage::pks_backend::{
+    CompactValue, Row, StorageBackend, Transaction, TransactionStatus,
+};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
@@ -155,7 +157,8 @@ impl StorageBackend for BitcaskBackend {
     }
 
     fn set_gc_threshold(&self, threshold: usize) -> PksResult<()> {
-        self.gc_sealed_threshold.store(threshold, std::sync::atomic::Ordering::Release);
+        self.gc_sealed_threshold
+            .store(threshold, std::sync::atomic::Ordering::Release);
         Ok(())
     }
 

@@ -1,4 +1,4 @@
-﻿//! WAL 日志 + mmap 零拷贝读路径
+//! WAL 日志 + mmap 零拷贝读路径
 //!
 //! 改进自 emdb store.rs：
 //! 1. 不依赖 fsys crate，直接使用 std::fs + memmap2，代码更简洁可控
@@ -6,9 +6,9 @@
 //! 3. 使用 arc_swap 实现 mmap 无锁读取（emdb 用 RwLock<Arc<Mmap>>）
 //! 4. Region-ready：文件路径支持 region 分段
 
-mod types;
 mod core;
 mod reader;
+mod types;
 
 // 重导出所有被外部引用的公共类型
 pub use types::{BatchResult, Journal, MmapState, SyncPolicy};

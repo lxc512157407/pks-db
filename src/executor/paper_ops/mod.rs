@@ -220,10 +220,7 @@ impl DsqpExecutor {
     pub fn execute_drop_view(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         use crate::storage::materialized_view;
         let data = req.data_map();
-        let view_name = data
-            .get("view_name")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
+        let view_name = data.get("view_name").and_then(|v| v.as_str()).unwrap_or("");
         let dropped = materialized_view::drop_view(view_name);
         let mut result = HashMap::new();
         result.insert("view_name".into(), json!(view_name));
@@ -244,10 +241,7 @@ impl DsqpExecutor {
     pub fn execute_query_view(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         use crate::storage::materialized_view;
         let data = req.data_map();
-        let view_name = data
-            .get("view_name")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
+        let view_name = data.get("view_name").and_then(|v| v.as_str()).unwrap_or("");
         match materialized_view::query_view(view_name) {
             Some(result) => Ok(build_view_query_response(result, &req.table)),
             None => Ok(DsqpResponse {

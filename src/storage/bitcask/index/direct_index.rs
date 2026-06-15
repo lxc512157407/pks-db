@@ -47,7 +47,11 @@ impl DirectIndex {
             return None;
         }
         let off = self.offsets[idx].load(Ordering::Acquire);
-        if off == DIRECT_EMPTY { None } else { Some(off) }
+        if off == DIRECT_EMPTY {
+            None
+        } else {
+            Some(off)
+        }
     }
 
     /// 追加插入：key 由内部自增分配，返回分配的 key
@@ -73,8 +77,11 @@ impl DirectIndex {
         let new_next = (key + 1) as u64;
         loop {
             let cur = self.next_key.load(Ordering::Acquire);
-            if new_next <= cur { break; }
-            if self.next_key
+            if new_next <= cur {
+                break;
+            }
+            if self
+                .next_key
                 .compare_exchange_weak(cur, new_next, Ordering::AcqRel, Ordering::Acquire)
                 .is_ok()
             {

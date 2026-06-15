@@ -1,4 +1,4 @@
-﻿//! 过滤工具：SIMD 向量化、key 范围提取、过滤条件解析、行级过滤、原子操作
+//! 过滤工具：SIMD 向量化、key 范围提取、过滤条件解析、行级过滤、原子操作
 
 use crate::storage::columnar_store::ColumnValue;
 use crate::storage::gpu::{FilterOp, FilterValue};
@@ -109,7 +109,13 @@ pub fn extract_key_range(filters: &HashMap<String, Value>) -> (Option<i64>, Opti
 pub fn column_value_to_f64(cv: &ColumnValue) -> f64 {
     match cv {
         ColumnValue::Null => 0.0,
-        ColumnValue::Bool(b) => if *b { 1.0 } else { 0.0 },
+        ColumnValue::Bool(b) => {
+            if *b {
+                1.0
+            } else {
+                0.0
+            }
+        }
         ColumnValue::Int64(i) => *i as f64,
         ColumnValue::Float64(f) => *f,
         ColumnValue::String(s) => {
@@ -128,7 +134,9 @@ pub fn parse_filter_op(val: &Value) -> Option<FilterOp> {
         Value::Number(n) => {
             if let Some(i) = n.as_i64() {
                 Some(FilterOp::Eq(FilterValue::Int(i)))
-            } else { n.as_f64().map(|f| FilterOp::Eq(FilterValue::Float(f))) }
+            } else {
+                n.as_f64().map(|f| FilterOp::Eq(FilterValue::Float(f)))
+            }
         }
         Value::String(s) => Some(FilterOp::Eq(FilterValue::Str(s.clone()))),
         Value::Object(obj) => parse_filter_object(obj),
@@ -149,10 +157,7 @@ fn parse_filter_object(obj: &serde_json::Map<String, Value>) -> Option<FilterOp>
     } else if let Some(v) = obj.get("$ne") {
         number_to_filter_value(v).map(FilterOp::Ne)
     } else if let Some(Value::Array(arr)) = obj.get("$in") {
-        let values: Vec<FilterValue> = arr
-            .iter()
-            .filter_map(number_to_filter_value)
-            .collect();
+        let values: Vec<FilterValue> = arr.iter().filter_map(number_to_filter_value).collect();
         if values.is_empty() {
             None
         } else {
@@ -168,7 +173,9 @@ fn number_to_filter_value(v: &Value) -> Option<FilterValue> {
         Value::Number(n) => {
             if let Some(i) = n.as_i64() {
                 Some(FilterValue::Int(i))
-            } else { n.as_f64().map(FilterValue::Float) }
+            } else {
+                n.as_f64().map(FilterValue::Float)
+            }
         }
         Value::String(s) => Some(FilterValue::Str(s.clone())),
         _ => None,

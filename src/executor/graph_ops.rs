@@ -20,17 +20,33 @@ impl DsqpExecutor {
     /// 添加边（关系）
     pub fn execute_graph_add_edge(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         // 1. 解析参数
-        let from = req.data.get("from")
+        let from = req
+            .data
+            .get("from")
             .and_then(|v| v.as_str().map(|s| s.to_string()))
-            .or_else(|| req.data.get("from").and_then(|v| v.as_i64()).map(|n| n.to_string()))
+            .or_else(|| {
+                req.data
+                    .get("from")
+                    .and_then(|v| v.as_i64())
+                    .map(|n| n.to_string())
+            })
             .ok_or_else(|| PksError::ValidationError("from 不能为空".into()))?;
 
-        let to = req.data.get("to")
+        let to = req
+            .data
+            .get("to")
             .and_then(|v| v.as_str().map(|s| s.to_string()))
-            .or_else(|| req.data.get("to").and_then(|v| v.as_i64()).map(|n| n.to_string()))
+            .or_else(|| {
+                req.data
+                    .get("to")
+                    .and_then(|v| v.as_i64())
+                    .map(|n| n.to_string())
+            })
             .ok_or_else(|| PksError::ValidationError("to 不能为空".into()))?;
 
-        let weight = req.data.get("weight")
+        let weight = req
+            .data
+            .get("weight")
             .and_then(|v| v.as_f64())
             .unwrap_or(1.0);
 
@@ -39,7 +55,8 @@ impl DsqpExecutor {
         }
         // B24: 检查溢出，weight * 1000.0 不能超过 u64 范围
         let weight_scaled = weight * 1000.0;
-        if weight_scaled > u64::MAX as f64 || weight_scaled.is_nan() || weight_scaled.is_infinite() {
+        if weight_scaled > u64::MAX as f64 || weight_scaled.is_nan() || weight_scaled.is_infinite()
+        {
             return Err(PksError::ValidationError(format!(
                 "weight {} 超出可表示范围",
                 weight
@@ -48,7 +65,8 @@ impl DsqpExecutor {
         let weight_u64 = weight_scaled.round() as u64; // 保留3位小数精度
 
         // 2. 写入图索引
-        let mut indexes = GRAPH_INDEXES.write()
+        let mut indexes = GRAPH_INDEXES
+            .write()
             .map_err(|e| PksError::Internal(format!("获取图索引失败: {}", e)))?;
 
         let index = indexes
@@ -77,16 +95,31 @@ impl DsqpExecutor {
     /// 查询边（关系）
     pub fn execute_graph_query_edge(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         // 1. 解析参数
-        let from = req.data.get("from")
+        let from = req
+            .data
+            .get("from")
             .and_then(|v| v.as_str().map(|s| s.to_string()))
-            .or_else(|| req.data.get("from").and_then(|v| v.as_i64()).map(|n| n.to_string()));
+            .or_else(|| {
+                req.data
+                    .get("from")
+                    .and_then(|v| v.as_i64())
+                    .map(|n| n.to_string())
+            });
 
-        let to = req.data.get("to")
+        let to = req
+            .data
+            .get("to")
             .and_then(|v| v.as_str().map(|s| s.to_string()))
-            .or_else(|| req.data.get("to").and_then(|v| v.as_i64()).map(|n| n.to_string()));
+            .or_else(|| {
+                req.data
+                    .get("to")
+                    .and_then(|v| v.as_i64())
+                    .map(|n| n.to_string())
+            });
 
         // 2. 查询图索引
-        let indexes = GRAPH_INDEXES.read()
+        let indexes = GRAPH_INDEXES
+            .read()
             .map_err(|e| PksError::Internal(format!("获取图索引失败: {}", e)))?;
 
         let index = match indexes.get(&req.table) {

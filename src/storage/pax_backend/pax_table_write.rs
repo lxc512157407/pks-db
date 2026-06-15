@@ -15,7 +15,10 @@ impl super::PaxTable {
         let block_idx = self.blocks.len();
         let num_rows = self.buffer_compact.len();
         let num_cols = self.field_names.len().max(
-            self.buffer_compact.first().map(|(_, v)| v.len()).unwrap_or(0)
+            self.buffer_compact
+                .first()
+                .map(|(_, v)| v.len())
+                .unwrap_or(0),
         );
         let mut block = super::pax_blocks::PaxBlock::new(num_cols);
         block.row_count = num_rows;
@@ -34,7 +37,11 @@ impl super::PaxTable {
                 col.null_bitmap.push(is_null);
 
                 if let ColumnValue::String(ref s) = col.data.last().unwrap() {
-                    let field_name = self.field_names.get(col_idx).map(|s| s.as_str()).unwrap_or("");
+                    let field_name = self
+                        .field_names
+                        .get(col_idx)
+                        .map(|s| s.as_str())
+                        .unwrap_or("");
                     bloom.insert(field_name, s, num_rows as u32);
                 }
             }
@@ -48,14 +55,16 @@ impl super::PaxTable {
             self.key_index.insert(key, (block_idx, offset));
         }
 
-        if let (Some(&min_key), Some(&max_key)) = (block.keys.iter().min(), block.keys.iter().max()) {
+        if let (Some(&min_key), Some(&max_key)) = (block.keys.iter().min(), block.keys.iter().max())
+        {
             self.aeris.add_block(min_key, max_key);
         }
 
         self.total_rows += block.row_count;
         self.blocks.push(block);
         self.block_dirty.mark_block_dirty(block_idx);
-        self.tiered.register_hot(block_idx, self.estimate_block_size(block_idx));
+        self.tiered
+            .register_hot(block_idx, self.estimate_block_size(block_idx));
         self.maybe_rebalance();
         self.buffer_compact.clear();
     }
@@ -76,13 +85,15 @@ impl super::PaxTable {
 
         // 更新 Aeris Filter
         if let (Some(&min_key), Some(&max_key)) = (block.keys.first(), block.keys.last()) {
-            self.aeris.add_block(min_key.min(max_key), min_key.max(max_key));
+            self.aeris
+                .add_block(min_key.min(max_key), min_key.max(max_key));
         }
 
         self.total_rows += block.row_count;
         self.blocks.push(block);
         self.block_dirty.mark_block_dirty(block_idx);
-        self.tiered.register_hot(block_idx, self.estimate_block_size(block_idx));
+        self.tiered
+            .register_hot(block_idx, self.estimate_block_size(block_idx));
         self.maybe_rebalance();
         self.buffer.clear();
     }

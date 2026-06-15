@@ -1,4 +1,4 @@
-﻿//! v3.10 三层内存分层存储 (Tiered Memory Store)
+//! v3.10 三层内存分层存储 (Tiered Memory Store)
 //!
 //! 创意来源：CPU L1/L2/L3 缓存 + 数据库 Buffer Pool
 //!
@@ -24,4 +24,4 @@ pub mod warm_block;
 // 重新导出公共接口，确保对外接口不变
 pub use config::{Tier, TieredConfig, TieredStats};
 pub use store::TieredStore;
-pub use warm_block::{WarmBlock, estimate_blocks_size};
+pub use warm_block::{estimate_blocks_size, WarmBlock};

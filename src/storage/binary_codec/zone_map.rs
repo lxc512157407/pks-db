@@ -163,10 +163,9 @@ impl ZoneMap {
                     return Vec::new();
                 }
             }
-            4 | 5
-                if compare_encoded(filter_bytes, &self.level_1_min) == Some(Ordering::Less) => {
-                    return Vec::new();
-                }
+            4 | 5 if compare_encoded(filter_bytes, &self.level_1_min) == Some(Ordering::Less) => {
+                return Vec::new();
+            }
             _ => {}
         }
 

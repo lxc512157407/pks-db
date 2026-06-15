@@ -1,0 +1,101 @@
+//! SecureRecord 打包与解包流程
+//!
+//! 写入时先 SM3 摘要与 SM2 签名，再用 SM9 封装 DEK，最后用 DEK 执行 SM4-GCM；读取时 SM9 解封 DEK 后反向验证。
+
+use super::codec::{decode_record, encode_record, is_secure_record};
+use super::provider::{is_supported_signature, CryptoProvider};
+use super::types::{SecureRecord, SIG_SM2};
+use crate::error::{PksError, PksResult};
+
+const DEK_LEN: usize = 16;
+
+/// 将明文字节封装为 SecureRecord。
+pub fn seal_record(provider: &dyn CryptoProvider, plaintext: &[u8]) -> PksResult<Vec<u8>> {
+    let hash = provider.sm3_hash(plaintext);
+    let sig = provider.sm2_sign(&hash)?;
+    let (encrypted, wrapped_dek, sm9_user_id) = seal_encrypted(provider, plaintext, &hash)?;
+    let record = SecureRecord {
+        provider_id: provider.provider_id().to_string(),
+        encrypted,
+        sm3_hash: hash,
+        signature_alg: SIG_SM2,
+        signature: sig,
+        sm9_user_id,
+        wrapped_dek,
+    };
+    Ok(encode_record(&record))
+}
+
+/// 如为 SecureRecord 则解封，否则原样返回。
+pub fn open_record(provider: Option<&dyn CryptoProvider>, data: &[u8]) -> PksResult<Vec<u8>> {
+    if !is_secure_record(data) {
+        return Ok(data.to_vec());
+    }
+    let provider =
+        provider.ok_or_else(|| PksError::StorageError("缺少 SecureRecord Provider".into()))?;
+    let record = decode_record(data)
+        .ok_or_else(|| PksError::StorageError("SecureRecord 格式损坏".into()))?;
+    verify_provider(provider, &record)?;
+    let plaintext = open_encrypted(provider, &record)?;
+    verify_plaintext(provider, &record, &plaintext)?;
+    Ok(plaintext)
+}
+
+fn seal_encrypted(
+    provider: &dyn CryptoProvider,
+    plaintext: &[u8],
+    hash: &[u8; 32],
+) -> PksResult<(super::types::EncryptedBlob, Vec<u8>, Vec<u8>)> {
+    match provider.sm9_wrap_dek(DEK_LEN) {
+        Ok((dek, wrapped, user_id)) => {
+            let key = dek_to_key(&dek)?;
+            let encrypted = provider.sm4_gcm_encrypt_with_key(&key, plaintext, hash)?;
+            Ok((encrypted, wrapped, user_id))
+        }
+        Err(_) => {
+            let encrypted = provider.sm4_gcm_encrypt(plaintext, hash)?;
+            Ok((encrypted, Vec::new(), Vec::new()))
+        }
+    }
+}
+
+fn open_encrypted(provider: &dyn CryptoProvider, record: &SecureRecord) -> PksResult<Vec<u8>> {
+    if record.wrapped_dek.is_empty() {
+        return provider.sm4_gcm_decrypt(&record.encrypted, &record.sm3_hash);
+    }
+    let dek = provider.sm9_unwrap_dek(&record.sm9_user_id, &record.wrapped_dek, DEK_LEN)?;
+    let key = dek_to_key(&dek)?;
+    provider.sm4_gcm_decrypt_with_key(&key, &record.encrypted, &record.sm3_hash)
+}
+
+fn dek_to_key(dek: &[u8]) -> PksResult<[u8; DEK_LEN]> {
+    dek.try_into()
+        .map_err(|_| PksError::StorageError("SM9 DEK 长度错误".into()))
+}
+
+fn verify_provider(provider: &dyn CryptoProvider, record: &SecureRecord) -> PksResult<()> {
+    if record.provider_id != provider.provider_id() {
+        return Err(PksError::StorageError(
+            "SecureRecord Provider 不匹配".into(),
+        ));
+    }
+    if !is_supported_signature(record.signature_alg) {
+        return Err(PksError::StorageError("SecureRecord 签名算法不支持".into()));
+    }
+    Ok(())
+}
+
+fn verify_plaintext(
+    provider: &dyn CryptoProvider,
+    record: &SecureRecord,
+    plaintext: &[u8],
+) -> PksResult<()> {
+    let actual_hash = provider.sm3_hash(plaintext);
+    if actual_hash != record.sm3_hash {
+        return Err(PksError::StorageError("SecureRecord SM3 摘要不匹配".into()));
+    }
+    if !provider.sm2_verify(&record.sm3_hash, &record.signature)? {
+        return Err(PksError::StorageError("SecureRecord SM2 验签失败".into()));
+    }
+    Ok(())
+}

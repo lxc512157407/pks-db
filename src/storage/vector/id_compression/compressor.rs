@@ -76,7 +76,10 @@ impl CompressedIdList {
                 sum += d;
                 sums.push(sum);
             }
-            Some(PrefixSumIndex { base, prefix_sums: sums })
+            Some(PrefixSumIndex {
+                base,
+                prefix_sums: sums,
+            })
         } else {
             None
         };

@@ -8,7 +8,9 @@
 pub(crate) fn rand_epsilon(epsilon: f32) -> bool {
     static mut SEED: u64 = 12345;
     unsafe {
-        SEED = SEED.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        SEED = SEED
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         let normalized = ((SEED >> 33) as f32) / (1u64 << 31) as f32;
         normalized < epsilon
     }
@@ -39,11 +41,12 @@ impl Default for VCacheThresholdManager {
 
 impl VCacheThresholdManager {
     /// 创建新的阈值管理器
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     /// 根据反馈调整阈值
     pub fn adjust_threshold(&self, current: f32, accepted: bool) -> f32 {
-        
         if accepted {
             (current - self.step).max(self.min_threshold)
         } else {
@@ -52,7 +55,9 @@ impl VCacheThresholdManager {
     }
 
     /// 获取默认阈值
-    pub fn default_threshold(&self) -> f32 { self.default_threshold }
+    pub fn default_threshold(&self) -> f32 {
+        self.default_threshold
+    }
 }
 
 /// SmartCache 上下文感知缓存管理 (NeurIPS 2025)
@@ -77,7 +82,9 @@ impl Default for SmartCacheManager {
 
 impl SmartCacheManager {
     /// 创建新的 SmartCache 管理器
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     /// 记录新一轮查询到上下文窗口
     ///
@@ -105,15 +112,22 @@ impl SmartCacheManager {
 
     /// 计算条目的语义孤立度（用于淘汰决策）
     pub fn semantic_isolation(&self, entry_vector: &[f32], all_entries: &[Vec<f32>]) -> f32 {
-        if all_entries.len() <= 1 { return 0.0; }
+        if all_entries.len() <= 1 {
+            return 0.0;
+        }
 
-        let total_sim: f32 = all_entries.iter()
+        let total_sim: f32 = all_entries
+            .iter()
             .filter(|v| v.len() == entry_vector.len())
             .map(|v| {
                 let dot: f32 = entry_vector.iter().zip(v.iter()).map(|(a, b)| a * b).sum();
                 let norm_a: f32 = entry_vector.iter().map(|x| x * x).sum::<f32>().sqrt();
                 let norm_b: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
-                if norm_a > 0.0 && norm_b > 0.0 { dot / (norm_a * norm_b) } else { 0.0 }
+                if norm_a > 0.0 && norm_b > 0.0 {
+                    dot / (norm_a * norm_b)
+                } else {
+                    0.0
+                }
             })
             .sum();
 

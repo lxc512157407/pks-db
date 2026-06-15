@@ -84,7 +84,10 @@ fn test_field_zone_map_recovered_on_open() {
         let regions = RegionManager::open(&path, SyncPolicy::OnFlush).unwrap();
         let metas = regions.metas();
         let fz = &metas[0].field_zone;
-        let range = fz.fields.get("value").expect("value field should exist after recovery");
+        let range = fz
+            .fields
+            .get("value")
+            .expect("value field should exist after recovery");
         assert_eq!(range.min, Some(42.0));
         assert_eq!(range.max, Some(42.0));
     }

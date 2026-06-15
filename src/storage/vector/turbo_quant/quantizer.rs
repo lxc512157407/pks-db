@@ -26,7 +26,12 @@ impl TurboQuantizer {
         let codebook: Vec<f32> = (0..codebook_size)
             .map(|i| (i as f32 / (codebook_size - 1) as f32) * 2.0 - 1.0)
             .collect();
-        Self { rotation_matrix, bits, dim, codebook }
+        Self {
+            rotation_matrix,
+            bits,
+            dim,
+            codebook,
+        }
     }
 
     /// 量化一个向量，返回 (量化码, 范数)
@@ -38,16 +43,15 @@ impl TurboQuantizer {
 
         let normalized: Vec<f32> = vector.iter().map(|x| x / norm).collect();
         let rotated = Self::apply_rotation(&self.rotation_matrix, &normalized);
-        let codes: Vec<u8> = rotated.iter()
-            .map(|&v| self.quantize_scalar(v))
-            .collect();
+        let codes: Vec<u8> = rotated.iter().map(|&v| self.quantize_scalar(v)).collect();
 
         (codes, norm)
     }
 
     /// 从量化码重建向量（近似）
     pub fn dequantize(&self, codes: &[u8], norm: f32) -> Vec<f32> {
-        let rotated: Vec<f32> = codes.iter()
+        let rotated: Vec<f32> = codes
+            .iter()
             .map(|&c| self.codebook.get(c as usize).copied().unwrap_or(0.0))
             .collect();
         let normalized = Self::apply_rotation_inv(&self.rotation_matrix, &rotated);
@@ -74,28 +78,43 @@ impl TurboQuantizer {
 
     fn generate_rotation(dim: usize) -> Vec<Vec<f32>> {
         let scale = (1.0 / dim as f32).sqrt();
-        (0..dim).map(|i| {
-            (0..dim).map(|j| {
-                if i == j { scale } else { scale * 0.1 * ((i * 31 + j * 37) % 100) as f32 / 100.0 }
-            }).collect()
-        }).collect()
+        (0..dim)
+            .map(|i| {
+                (0..dim)
+                    .map(|j| {
+                        if i == j {
+                            scale
+                        } else {
+                            scale * 0.1 * ((i * 31 + j * 37) % 100) as f32 / 100.0
+                        }
+                    })
+                    .collect()
+            })
+            .collect()
     }
 
     fn apply_rotation(matrix: &[Vec<f32>], vector: &[f32]) -> Vec<f32> {
         let dim = matrix.len().min(vector.len());
-        (0..dim).map(|i| {
-            matrix[i][..dim].iter()
-                .zip(vector[..dim].iter())
-                .map(|(m, v)| m * v)
-                .sum()
-        }).collect()
+        (0..dim)
+            .map(|i| {
+                matrix[i][..dim]
+                    .iter()
+                    .zip(vector[..dim].iter())
+                    .map(|(m, v)| m * v)
+                    .sum()
+            })
+            .collect()
     }
 
     fn apply_rotation_inv(matrix: &[Vec<f32>], vector: &[f32]) -> Vec<f32> {
         let dim = matrix.len().min(vector.len());
-        (0..dim).map(|j| {
-            (0..dim).map(|i| matrix[i][j] * vector.get(i).copied().unwrap_or(0.0)).sum()
-        }).collect()
+        (0..dim)
+            .map(|j| {
+                (0..dim)
+                    .map(|i| matrix[i][j] * vector.get(i).copied().unwrap_or(0.0))
+                    .sum()
+            })
+            .collect()
     }
 
     /// 压缩率

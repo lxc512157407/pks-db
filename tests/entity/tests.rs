@@ -1,9 +1,9 @@
-/// 实体模块测试
-use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::entity::{find_join_path, find_join_paths, RELATION_GRAPH};
 use pks_db::entity::registry::*;
 use pks_db::entity::relation::{AccessLevel, NamespaceMode, RelationDef};
 use pks_db::entity::schema::{deserialize_entity, serialize_entity};
+use pks_db::entity::{find_join_path, find_join_paths, RELATION_GRAPH};
+/// 实体模块测试
+use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use std::collections::HashMap;
 
 /// 全局测试互斥锁，防止并行测试操作 ENTITY_GRAPH 时互相干扰

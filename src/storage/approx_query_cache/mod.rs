@@ -6,8 +6,10 @@
 //! 3. 增量更新：表变更时只失效相关缓存（基于 observer 事件）
 //! 4. 语义近似匹配：相似查询可以命中缓存（基于 filter 特征向量余弦相似度）
 
-mod cache;
 mod api;
+mod cache;
 
-pub use api::{query_fingerprint, cache_get, cache_put, invalidate_table, cache_stats, cache_configure};
+pub use api::{
+    cache_configure, cache_get, cache_put, cache_stats, invalidate_table, query_fingerprint,
+};
 pub use cache::decode_rows_binary;

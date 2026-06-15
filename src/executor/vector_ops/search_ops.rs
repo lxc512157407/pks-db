@@ -9,9 +9,9 @@ use super::super::DsqpExecutor;
 use super::super::{INDEX_REBUILD_LOCK, VECTOR_STORES};
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
-use crate::storage::vector::{DistanceMetric, VectorStore, meta_lookup};
-use crate::storage::vector::transql::{TransqlEngine, TransqlConfig, QueryFeatures};
+use crate::storage::vector::transql::{QueryFeatures, TransqlConfig, TransqlEngine};
 use crate::storage::vector::VectorId;
+use crate::storage::vector::{meta_lookup, DistanceMetric, VectorStore};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::RwLock;
@@ -21,10 +21,11 @@ static TRANSQL_ENGINE: once_cell::sync::Lazy<RwLock<TransqlEngine>> =
     once_cell::sync::Lazy::new(|| RwLock::new(TransqlEngine::new(TransqlConfig::default())));
 
 // A77: 全局 WorkloadTuner 实例，避免每次请求重复创建
-static WORKLOAD_TUNER: once_cell::sync::Lazy<crate::storage::vector::self_learning::workload::WorkloadTuner> =
-    once_cell::sync::Lazy::new(|| {
-        crate::storage::vector::self_learning::workload::WorkloadTuner::new()
-    });
+static WORKLOAD_TUNER: once_cell::sync::Lazy<
+    crate::storage::vector::self_learning::workload::WorkloadTuner,
+> = once_cell::sync::Lazy::new(|| {
+    crate::storage::vector::self_learning::workload::WorkloadTuner::new()
+});
 
 impl DsqpExecutor {
     /// 执行向量搜索
@@ -34,9 +35,10 @@ impl DsqpExecutor {
     /// - `pagination`: 分页（offset + limit）
     /// - `vector_field`: 多向量字段选择
     pub fn execute_vector_search(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let query = req.vector.as_ref().ok_or_else(|| {
-            PksError::ValidationError("VectorSearch 需要 vector 字段".into())
-        })?;
+        let query = req
+            .vector
+            .as_ref()
+            .ok_or_else(|| PksError::ValidationError("VectorSearch 需要 vector 字段".into()))?;
 
         // §10.3.3: 向量维度上限检查
         const MAX_VECTOR_DIM: usize = 4096;
@@ -71,9 +73,12 @@ impl DsqpExecutor {
             None => {
                 return Ok(DsqpResponse {
                     status: "success".into(),
-                    data: vec![], total: Some(0),
-                    operation: "VectorSearch".into(), table: req.table.clone(),
-                    error: None, error_code: None,
+                    data: vec![],
+                    total: Some(0),
+                    operation: "VectorSearch".into(),
+                    table: req.table.clone(),
+                    error: None,
+                    error_code: None,
                     ..Default::default()
                 });
             }
@@ -82,9 +87,9 @@ impl DsqpExecutor {
 
         // ---- TranSQL+ 数据库内推理 (SIGMOD 2025 + Google Proxy Model SIGMOD 2026) ----
         // 使用全局持久引擎，RL 反馈跨请求累积
-        let mut transql = TRANSQL_ENGINE.write().map_err(|e| {
-            PksError::Internal(format!("TransQL 引擎锁获取失败: {}", e))
-        })?;
+        let mut transql = TRANSQL_ENGINE
+            .write()
+            .map_err(|e| PksError::Internal(format!("TransQL 引擎锁获取失败: {}", e)))?;
         let query_norm = query.iter().map(|x| x * x).sum::<f32>().sqrt();
         let features = QueryFeatures {
             query_norm,
@@ -171,9 +176,12 @@ impl DsqpExecutor {
                 }
                 _ => {
                     // 默认过滤搜索（使用 RL 优化后的 expansion 参数）
-                    store.search_filtered(query, k, |_id, meta_bytes| {
-                        match_binary_meta(meta_bytes, filters)
-                    }, expansion)
+                    store.search_filtered(
+                        query,
+                        k,
+                        |_id, meta_bytes| match_binary_meta(meta_bytes, filters),
+                        expansion,
+                    )
                 }
             }
         } else {
@@ -237,9 +245,12 @@ impl DsqpExecutor {
 
         Ok(DsqpResponse {
             status: "success".into(),
-            data, total: Some(total),
-            operation: "VectorSearch".into(), table: req.table.clone(),
-            error: None, error_code: None,
+            data,
+            total: Some(total),
+            operation: "VectorSearch".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
             ..Default::default()
         })
     }
@@ -262,7 +273,9 @@ impl DsqpExecutor {
 /// 直接在二进制 KV 中查找，无需 JSON 解析。
 /// filters 中的每个 key-value 必须在二进制元数据中存在且值相等。
 fn match_binary_meta(meta_bytes: &[u8], filters: &HashMap<String, Value>) -> bool {
-    if meta_bytes.is_empty() { return false; }
+    if meta_bytes.is_empty() {
+        return false;
+    }
     for (key, expected) in filters {
         let key_bytes = key.as_bytes();
         let actual = match meta_lookup(meta_bytes, key_bytes) {
@@ -270,7 +283,9 @@ fn match_binary_meta(meta_bytes: &[u8], filters: &HashMap<String, Value>) -> boo
             None => return false,
         };
         let actual_str = std::str::from_utf8(actual).unwrap_or("");
-        if !value_match_str(actual_str, expected) { return false; }
+        if !value_match_str(actual_str, expected) {
+            return false;
+        }
     }
     true
 }
@@ -281,7 +296,9 @@ fn value_match_str(actual: &str, expected: &Value) -> bool {
         Value::String(s) => actual == s,
         Value::Number(n) => {
             if let Ok(f) = actual.parse::<f64>() {
-                if let Some(en) = n.as_f64() { return (f - en).abs() < f64::EPSILON; }
+                if let Some(en) = n.as_f64() {
+                    return (f - en).abs() < f64::EPSILON;
+                }
             }
             actual == n.to_string()
         }
@@ -296,7 +313,8 @@ fn build_search_results(
     threshold: Option<f32>,
     store: &VectorStore,
 ) -> Vec<HashMap<String, Value>> {
-    results.into_iter()
+    results
+        .into_iter()
         .filter(|r| threshold.is_none_or(|t| r.score <= t))
         .map(|r| {
             let mut row = HashMap::new();
@@ -306,7 +324,8 @@ fn build_search_results(
                 row.insert("_metadata".into(), json!(meta));
             }
             row
-        }).collect()
+        })
+        .collect()
 }
 
 /// TranSQL+ 重排序后的结果构建（接受 (VectorId, f32) 元组）
@@ -315,7 +334,8 @@ fn build_search_results_raw(
     threshold: Option<f32>,
     store: &VectorStore,
 ) -> Vec<HashMap<String, Value>> {
-    results.into_iter()
+    results
+        .into_iter()
         .filter(|(_, score)| threshold.is_none_or(|t| *score <= t))
         .map(|(id, score)| {
             let mut row = HashMap::new();
@@ -325,7 +345,8 @@ fn build_search_results_raw(
                 row.insert("_metadata".into(), json!(meta));
             }
             row
-        }).collect()
+        })
+        .collect()
 }
 
 /// 构建向量搜索结果（公共接口，供 vector_search 模块使用）

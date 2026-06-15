@@ -21,11 +21,15 @@ impl fmt::Debug for U256 {
 
 impl U256 {
     pub const ZERO: Self = Self { words: [0; 4] };
-    pub const ONE: Self = Self { words: [1, 0, 0, 0] };
+    pub const ONE: Self = Self {
+        words: [1, 0, 0, 0],
+    };
 
     /// 从 4 个 u64 构造（小端序）
     pub const fn new(a: u64, b: u64, c: u64, d: u64) -> Self {
-        Self { words: [a, b, c, d] }
+        Self {
+            words: [a, b, c, d],
+        }
     }
 
     /// 从字节切片构造（大端序，用于国密标准参数）
@@ -35,14 +39,22 @@ impl U256 {
         padded[32 - bytes.len()..].copy_from_slice(bytes);
         Self {
             words: [
-                u64::from_be_bytes([padded[24], padded[25], padded[26], padded[27],
-                                    padded[28], padded[29], padded[30], padded[31]]),
-                u64::from_be_bytes([padded[16], padded[17], padded[18], padded[19],
-                                    padded[20], padded[21], padded[22], padded[23]]),
-                u64::from_be_bytes([padded[8], padded[9], padded[10], padded[11],
-                                    padded[12], padded[13], padded[14], padded[15]]),
-                u64::from_be_bytes([padded[0], padded[1], padded[2], padded[3],
-                                    padded[4], padded[5], padded[6], padded[7]]),
+                u64::from_be_bytes([
+                    padded[24], padded[25], padded[26], padded[27], padded[28], padded[29],
+                    padded[30], padded[31],
+                ]),
+                u64::from_be_bytes([
+                    padded[16], padded[17], padded[18], padded[19], padded[20], padded[21],
+                    padded[22], padded[23],
+                ]),
+                u64::from_be_bytes([
+                    padded[8], padded[9], padded[10], padded[11], padded[12], padded[13],
+                    padded[14], padded[15],
+                ]),
+                u64::from_be_bytes([
+                    padded[0], padded[1], padded[2], padded[3], padded[4], padded[5], padded[6],
+                    padded[7],
+                ]),
             ],
         }
     }
@@ -65,7 +77,10 @@ impl U256 {
 
     /// 从 8 × u32 小端序切片构造（GPU shader 兼容格式）
     pub fn from_u32_slice(input: &[u32]) -> Self {
-        assert!(input.len() >= 8, "U256::from_u32_slice: need at least 8 u32");
+        assert!(
+            input.len() >= 8,
+            "U256::from_u32_slice: need at least 8 u32"
+        );
         Self {
             words: [
                 (input[1] as u64) << 32 | (input[0] as u64),
@@ -157,8 +172,12 @@ impl U256 {
     /// 比较：self < other
     pub fn lt(&self, other: &Self) -> bool {
         for i in (0..4).rev() {
-            if self.words[i] < other.words[i] { return true; }
-            if self.words[i] > other.words[i] { return false; }
+            if self.words[i] < other.words[i] {
+                return true;
+            }
+            if self.words[i] > other.words[i] {
+                return false;
+            }
         }
         false
     }
@@ -203,7 +222,8 @@ impl U256 {
             let mut carry: u128 = 0;
             for j in 0..4 {
                 let prod = (self.words[i] as u128) * (other.words[j] as u128)
-                    + (result[i + j] as u128) + carry;
+                    + (result[i + j] as u128)
+                    + carry;
                 result[i + j] = prod as u64;
                 carry = prod >> 64;
             }

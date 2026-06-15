@@ -9,4 +9,4 @@ mod config;
 mod graph;
 
 pub use config::VamanaConfig;
-pub use graph::{VamanaNode, VamanaGraph};
+pub use graph::{VamanaGraph, VamanaNode};

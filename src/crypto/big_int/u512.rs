@@ -25,14 +25,22 @@ impl U512 {
     /// 全零
     pub const ZERO: Self = Self { words: [0; 8] };
     /// 1
-    pub const ONE: Self = Self { words: [1, 0, 0, 0, 0, 0, 0, 0] };
+    pub const ONE: Self = Self {
+        words: [1, 0, 0, 0, 0, 0, 0, 0],
+    };
 
     /// 从两个 U256 拼接构造：hi 是高 256 位，lo 是低 256 位
     pub fn from_u256(hi: U256, lo: U256) -> Self {
         Self {
             words: [
-                lo.words[0], lo.words[1], lo.words[2], lo.words[3],
-                hi.words[0], hi.words[1], hi.words[2], hi.words[3],
+                lo.words[0],
+                lo.words[1],
+                lo.words[2],
+                lo.words[3],
+                hi.words[0],
+                hi.words[1],
+                hi.words[2],
+                hi.words[3],
             ],
         }
     }
@@ -103,7 +111,9 @@ impl U512 {
 
     /// 获取第 i 位（bit 0 = 最低位）
     pub fn bit(&self, i: u32) -> bool {
-        if i >= 512 { return false; }
+        if i >= 512 {
+            return false;
+        }
         let word_idx = (i / 64) as usize;
         let bit_idx = i % 64;
         (self.words[word_idx] >> bit_idx) & 1 == 1
@@ -126,22 +136,37 @@ impl U512 {
             let mut carry: u128 = 0;
             for j in 0..8 {
                 let prod = (self.words[i] as u128) * (other.words[j] as u128)
-                    + (result[i + j] as u128) + carry;
+                    + (result[i + j] as u128)
+                    + carry;
                 result[i + j] = prod as u64;
                 carry = prod >> 64;
             }
             result[i + 8] = carry as u64;
         }
-        let lo = U512 { words: [result[0], result[1], result[2], result[3], result[4], result[5], result[6], result[7]] };
-        let hi = U512 { words: [result[8], result[9], result[10], result[11], result[12], result[13], result[14], result[15]] };
+        let lo = U512 {
+            words: [
+                result[0], result[1], result[2], result[3], result[4], result[5], result[6],
+                result[7],
+            ],
+        };
+        let hi = U512 {
+            words: [
+                result[8], result[9], result[10], result[11], result[12], result[13], result[14],
+                result[15],
+            ],
+        };
         (hi, lo)
     }
 
     /// 比较 self 和 other：返回 Ordering
     pub fn compare(&self, other: &Self) -> std::cmp::Ordering {
         for i in (0..8).rev() {
-            if self.words[i] > other.words[i] { return std::cmp::Ordering::Greater; }
-            if self.words[i] < other.words[i] { return std::cmp::Ordering::Less; }
+            if self.words[i] > other.words[i] {
+                return std::cmp::Ordering::Greater;
+            }
+            if self.words[i] < other.words[i] {
+                return std::cmp::Ordering::Less;
+            }
         }
         std::cmp::Ordering::Equal
     }

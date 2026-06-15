@@ -51,14 +51,14 @@ pub fn read_pax_block(r: &mut File, num_columns: usize) -> io::Result<PaxBlock> 
 
 /// 从字节切片解析 PaxBlock
 #[allow(dead_code)]
-pub fn read_pax_block_from_slice(
-    data: &[u8],
-    num_columns: usize,
-) -> io::Result<(PaxBlock, usize)> {
+pub fn read_pax_block_from_slice(data: &[u8], num_columns: usize) -> io::Result<(PaxBlock, usize)> {
     let mut pos = 0;
 
     if data.len() < 4 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "block too small"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "block too small",
+        ));
     }
     let row_count = u32::from_le_bytes([data[0], data[1], data[2], data[3]]) as usize;
     pos += 4;
@@ -87,11 +87,7 @@ pub fn read_pax_block_from_slice(
 }
 
 /// 从字节切片读 keys
-fn read_keys_from_slice(
-    data: &[u8],
-    pos: &mut usize,
-    row_count: usize,
-) -> io::Result<Vec<i64>> {
+fn read_keys_from_slice(data: &[u8], pos: &mut usize, row_count: usize) -> io::Result<Vec<i64>> {
     let keys_size = row_count * 8;
     if data.len() < *pos + keys_size {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "keys truncated"));
@@ -100,8 +96,14 @@ fn read_keys_from_slice(
     for i in 0..row_count {
         let off = *pos + i * 8;
         keys.push(i64::from_le_bytes([
-            data[off], data[off + 1], data[off + 2], data[off + 3],
-            data[off + 4], data[off + 5], data[off + 6], data[off + 7],
+            data[off],
+            data[off + 1],
+            data[off + 2],
+            data[off + 3],
+            data[off + 4],
+            data[off + 5],
+            data[off + 6],
+            data[off + 7],
         ]));
     }
     *pos += keys_size;
@@ -115,7 +117,10 @@ fn read_deleted_from_slice(
     row_count: usize,
 ) -> io::Result<Vec<bool>> {
     if data.len() < *pos + row_count {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "deleted truncated"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "deleted truncated",
+        ));
     }
     let deleted: Vec<bool> = (0..row_count).map(|i| data[*pos + i] != 0).collect();
     *pos += row_count;

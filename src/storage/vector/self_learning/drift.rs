@@ -220,7 +220,9 @@ impl DriftDetector {
                     severity: (change as f32).min(1.0),
                     details: format!(
                         "数据量从 {} 变化至 {}（{:.0}% 变化）",
-                        old_avg, new_avg, change * 100.0
+                        old_avg,
+                        new_avg,
+                        change * 100.0
                     ),
                     action: DriftAction::RetrainIndex,
                 });

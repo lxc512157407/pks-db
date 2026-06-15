@@ -81,8 +81,9 @@ impl CamalTuner {
 
         for params in candidates {
             let estimate = self.cost_model.estimate(&params, &self.workload);
-            let improvement =
-                (self.best_cost - estimate.total_cost) / self.best_cost.max(f64::MIN_POSITIVE) * 100.0;
+            let improvement = (self.best_cost - estimate.total_cost)
+                / self.best_cost.max(f64::MIN_POSITIVE)
+                * 100.0;
 
             if estimate.total_cost < self.best_cost {
                 let reason = self.explain_improvement(&estimate, &params);
@@ -99,7 +100,11 @@ impl CamalTuner {
             self.history.push(estimate);
         }
 
-        suggestions.sort_by(|a, b| b.improvement_pct.partial_cmp(&a.improvement_pct).unwrap_or(std::cmp::Ordering::Equal));
+        suggestions.sort_by(|a, b| {
+            b.improvement_pct
+                .partial_cmp(&a.improvement_pct)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         suggestions
     }
 
@@ -147,7 +152,13 @@ impl CamalTuner {
         } else {
             &[8, 16, 32, 64]
         };
-        sizes.iter().map(|&rs| BitcaskParams { region_size_mb: rs, ..base.clone() }).collect()
+        sizes
+            .iter()
+            .map(|&rs| BitcaskParams {
+                region_size_mb: rs,
+                ..base.clone()
+            })
+            .collect()
     }
 
     /// gc_threshold 搜索：更新频繁→低阈值，纯插入→高阈值
@@ -159,7 +170,13 @@ impl CamalTuner {
         } else {
             &[4, 8, 12, 16]
         };
-        thresholds.iter().map(|&gc| BitcaskParams { gc_sealed_threshold: gc, ..base.clone() }).collect()
+        thresholds
+            .iter()
+            .map(|&gc| BitcaskParams {
+                gc_sealed_threshold: gc,
+                ..base.clone()
+            })
+            .collect()
     }
 
     /// batch_buffer 搜索：高吞吐→大缓冲，低延迟→小缓冲
@@ -169,7 +186,13 @@ impl CamalTuner {
         } else {
             &[64, 128, 256, 512]
         };
-        sizes.iter().map(|&bs| BitcaskParams { batch_buffer_kb: bs, ..base.clone() }).collect()
+        sizes
+            .iter()
+            .map(|&bs| BitcaskParams {
+                batch_buffer_kb: bs,
+                ..base.clone()
+            })
+            .collect()
     }
 
     /// flush_interval 搜索：持久性→短间隔，吞吐→长间隔
@@ -179,7 +202,13 @@ impl CamalTuner {
         } else {
             &[1, 5, 10, 25]
         };
-        intervals.iter().map(|&fi| BitcaskParams { flush_interval_ms: fi, ..base.clone() }).collect()
+        intervals
+            .iter()
+            .map(|&fi| BitcaskParams {
+                flush_interval_ms: fi,
+                ..base.clone()
+            })
+            .collect()
     }
 
     /// 组合探索：针对特定负载模式同时调整多维度
@@ -187,12 +216,19 @@ impl CamalTuner {
         let mut combos = Vec::new();
         // 读多+范围多：小 region + 低 GC
         if self.workload.read_ratio > 0.6 && self.workload.range_ratio > 0.3 {
-            combos.push(BitcaskParams { region_size_mb: 8, gc_sealed_threshold: 4, ..base.clone() });
+            combos.push(BitcaskParams {
+                region_size_mb: 8,
+                gc_sealed_threshold: 4,
+                ..base.clone()
+            });
         }
         // 写多+更新多：大 region + 低 GC + 大缓冲
         if self.workload.write_ratio > 0.6 && self.workload.update_frequency > 0.4 {
             combos.push(BitcaskParams {
-                region_size_mb: 64, gc_sealed_threshold: 4, batch_buffer_kb: 1024, ..base.clone()
+                region_size_mb: 64,
+                gc_sealed_threshold: 4,
+                batch_buffer_kb: 1024,
+                ..base.clone()
             });
         }
         combos

@@ -175,21 +175,55 @@ pub fn murmur3_64(key: &[u8], seed: u64) -> u64 {
     let mut k1: u64 = 0;
     let mut k2: u64 = 0;
     let remaining = key.len() - i;
-    if remaining >= 15 { k2 ^= (key[i + 14] as u64) << 48; }
-    if remaining >= 14 { k2 ^= (key[i + 13] as u64) << 40; }
-    if remaining >= 13 { k2 ^= (key[i + 12] as u64) << 32; }
-    if remaining >= 12 { k2 ^= (key[i + 11] as u64) << 24; }
-    if remaining >= 11 { k2 ^= (key[i + 10] as u64) << 16; }
-    if remaining >= 10 { k2 ^= (key[i + 9] as u64) << 8; }
-    if remaining >= 9 { k2 ^= key[i + 8] as u64; k2 = k2.wrapping_mul(c2).rotate_left(33).wrapping_mul(c1); h ^= k2; }
-    if remaining >= 8 { k1 ^= (key[i + 7] as u64) << 56; }
-    if remaining >= 7 { k1 ^= (key[i + 6] as u64) << 48; }
-    if remaining >= 6 { k1 ^= (key[i + 5] as u64) << 40; }
-    if remaining >= 5 { k1 ^= (key[i + 4] as u64) << 32; }
-    if remaining >= 4 { k1 ^= (key[i + 3] as u64) << 24; }
-    if remaining >= 3 { k1 ^= (key[i + 2] as u64) << 16; }
-    if remaining >= 2 { k1 ^= (key[i + 1] as u64) << 8; }
-    if remaining >= 1 { k1 ^= key[i] as u64; k1 = k1.wrapping_mul(c1).rotate_left(31).wrapping_mul(c2); h ^= k1; }
+    if remaining >= 15 {
+        k2 ^= (key[i + 14] as u64) << 48;
+    }
+    if remaining >= 14 {
+        k2 ^= (key[i + 13] as u64) << 40;
+    }
+    if remaining >= 13 {
+        k2 ^= (key[i + 12] as u64) << 32;
+    }
+    if remaining >= 12 {
+        k2 ^= (key[i + 11] as u64) << 24;
+    }
+    if remaining >= 11 {
+        k2 ^= (key[i + 10] as u64) << 16;
+    }
+    if remaining >= 10 {
+        k2 ^= (key[i + 9] as u64) << 8;
+    }
+    if remaining >= 9 {
+        k2 ^= key[i + 8] as u64;
+        k2 = k2.wrapping_mul(c2).rotate_left(33).wrapping_mul(c1);
+        h ^= k2;
+    }
+    if remaining >= 8 {
+        k1 ^= (key[i + 7] as u64) << 56;
+    }
+    if remaining >= 7 {
+        k1 ^= (key[i + 6] as u64) << 48;
+    }
+    if remaining >= 6 {
+        k1 ^= (key[i + 5] as u64) << 40;
+    }
+    if remaining >= 5 {
+        k1 ^= (key[i + 4] as u64) << 32;
+    }
+    if remaining >= 4 {
+        k1 ^= (key[i + 3] as u64) << 24;
+    }
+    if remaining >= 3 {
+        k1 ^= (key[i + 2] as u64) << 16;
+    }
+    if remaining >= 2 {
+        k1 ^= (key[i + 1] as u64) << 8;
+    }
+    if remaining >= 1 {
+        k1 ^= key[i] as u64;
+        k1 = k1.wrapping_mul(c1).rotate_left(31).wrapping_mul(c2);
+        h ^= k1;
+    }
 
     // finalize — 使用固定非零常量避免空键产生 0
     h ^= (key.len() as u64).wrapping_add(0x9e3779b97f4a7c15);
@@ -265,5 +299,3 @@ impl Default for FieldBloomFilters {
         Self::new()
     }
 }
-
-

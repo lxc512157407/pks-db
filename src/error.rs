@@ -54,11 +54,14 @@ pub enum PksError {
 }
 
 impl From<serde_json::Error> for PksError {
-    fn from(e: serde_json::Error) -> Self { PksError::JsonError(e.to_string()) }
+    fn from(e: serde_json::Error) -> Self {
+        PksError::JsonError(e.to_string())
+    }
 }
 impl From<std::io::Error> for PksError {
-    fn from(e: std::io::Error) -> Self { PksError::IoError(e.to_string()) }
+    fn from(e: std::io::Error) -> Self {
+        PksError::IoError(e.to_string())
+    }
 }
 
 pub type PksResult<T> = Result<T, PksError>;
-
