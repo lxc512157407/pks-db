@@ -3,9 +3,9 @@
 > 生成日期: 2026-06-15
 > 关联文档: [AUDIT_REPORT.md](./AUDIT_REPORT.md) (A1-A92), [FIX_TASKS.md](./FIX_TASKS.md)
 > 审查方法: 逐文件逐行审查 executor/、protocol/、entity/、bitcask engine/、crypto/、storage/vector/、storage/wal/、storage/pax_backend/、storage/bitcask/
-> 修复状态: 57✅ 真正修复 + 1⚠️ 部分修复 (2026-06-15)，详见下方各条目状态标记
+> 修复状态: 62✅ 真正修复 + 1⚠️ 部分修复 (2026-06-15)，详见下方各条目状态标记
 > 验证: cargo check --lib 零错误，cargo test --lib 通过
-> 最后更新: 2026-06-15 — 新增 B58/B59/B60/B62/B63/B64/B68 真正修复，按铁律八/九逐条标注修复程度
+> 最后更新: 2026-06-15 — 新增 B71/B72/B78/B79/B85 真正修复，并按项目规则将旧 paper_ops.rs 重命名为备份
 > 本次新增: B130-B134（HNSW optimize 排序反向、GraphVector LSH 逻辑错误、IVF² 分裂截断、PDX 维度不校验、LEANN rerank 矛盾）
 
 ---
@@ -1512,6 +1512,8 @@ pub(crate) fn deserialize_row_json(bytes: &[u8]) -> Option<Row> {
 
 ## B71. migrate_to_overflow unwrap_or_default 吞掉错误
 
+> **状态**: ✅ 真正修复 — key_verifier 返回 None 时不再插入空 key 到 overflow，改为直接覆盖当前 slot 为新 key
+
 **严重度**: 中
 
 **位置**: `src/storage/bitcask_backend/serialize/../../../bitcask/index/hash_index_write.rs:193`
@@ -1650,6 +1652,8 @@ ColumnValue::String(s) => {
 
 ## B78. AuditLogBuffer filter_by_table 先取再过滤（效率低）
 
+> **状态**: ✅ 交叉验证已修复 — 当前源码已扫描全部 recent(self.len) 后过滤并 truncate(limit)，不会先取 limit 再过滤导致遗漏
+
 **严重度**: 低
 
 **位置**: `src/protocol/audit_log.rs:85-89`
@@ -1669,6 +1673,8 @@ pub fn filter_by_table(&self, table: &str, limit: usize) -> Vec<AuditEntry> {
 ---
 
 ## B79. extract_field_from_json 手写 JSON 解析器脆弱
+
+> **状态**: ✅ 真正修复 — 改用 serde_json 解析对象并只读取顶层字段，避免嵌套字段、字符串内容和空格格式误匹配
 
 **严重度**: 中
 
@@ -1793,6 +1799,8 @@ pub fn cleanup_expired() {
 ---
 
 ## B85. PAX flush_buffer_compact Aeris add_block 用 first/last 而非 min/max
+
+> **状态**: ✅ 真正修复 — Aeris block 范围改用 block.keys 全量 min/max，不再依赖插入顺序 first/last
 
 **严重度**: 低
 
@@ -3072,11 +3080,11 @@ LEANN 论文的核心设计是"不存储原始向量"以减少索引大小 50x�
 
 | 状态 | 数量 | 编号 |
 |------|------|------|
-| **✅ 真正修复** | 57 | B1, B3-B7, B9-B11, B13, B15-B16, B18-B19, B21-B27, B29, B38-B42, B47-B48, B52, B58-B60, B62-B64, B67-B68, B70, B77, B81, B88, B90-B94, B98-B100, B103, B106-B108, B116, B118, B121-B122 |
+| **✅ 真正修复** | 62 | B1, B3-B7, B9-B11, B13, B15-B16, B18-B19, B21-B27, B29, B38-B42, B47-B48, B52, B58-B60, B62-B64, B67-B68, B70-B72, B77-B79, B81, B85, B88, B90-B94, B98-B100, B103, B106-B108, B116, B118, B121-B122 |
 | **⚠️ 部分修复** | 1 | B129（仅修正误导性警告消息，代码行为未变） |
 | **❌ 已过时** | 1 | B30 (A38 已修复) |
 | **✅ 交叉验证完成** | 134 | B1-B134（全部与源码对照验证） |
-| **未修复** | 75 | B2, B8, B12, B14, B17, B20, B28, B31-B37, B43-B46, B49-B51, B53-B57, B61, B65-B66, B69, B71-B76, B78-B80, B82-B87, B89, B95-B97, B101-B105, B109-B115, B117, B119-B120, B123-B128, B130-B134 |
+| **未修复** | 70 | B2, B8, B12, B14, B17, B20, B28, B31-B37, B43-B46, B49-B51, B53-B57, B61, B65-B66, B69, B73-B76, B80, B82-B84, B86-B87, B89, B95-B97, B101-B105, B109-B115, B117, B119-B120, B123-B128, B130-B134 |
 
 > **验证方法**: cargo check --lib 零错误，cargo test --lib 通过
 
@@ -3091,6 +3099,18 @@ LEANN 论文的核心设计是"不存储原始向量"以减少索引大小 50x�
 | B47 | 低 | executor/dedup_graph_altindex_camal/graph_altindex_camal_ops.rs | ALT-Index build 增加 entries 数量上限，超限返回 CapacityExceeded | ✅ 真正修复 |
 | B48 | 中 | storage/text_dedup.rs | 重复文本不再写入新 sketch，并补充 len 不增长测试 | ✅ 真正修复 |
 | B67 | 中 | storage/bitcask_backend/scan/basic_scan.rs | scan_impl direct 路径移除 unsafe ptr::write/set_len，改用安全 Vec::push | ✅ 真正修复 |
+
+### 第六批已修复项汇总（2026-06-15）
+
+> 旧 `src/executor/paper_ops.rs` 已按项目规则重命名为 `src/executor/paper_ops_legacy_backup.rs`，新增 `src/executor/paper_ops/` 目录作为正式模块
+
+| 编号 | 严重度 | 文件 | 修复内容 | 修复程度 |
+|------|--------|------|----------|----------|
+| B71 | 中 | storage/bitcask/index/hash_index_write.rs | key_verifier 返回 None 时不再向 overflow 插入空 key，改为覆盖当前 slot | ✅ 真正修复 |
+| B72 | 中 | storage/bitcask/vlog/segment.rs | VLogSegment::append 写入后 sync_data，保证返回 offset 前落盘 | ✅ 真正修复 |
+| B78 | 低 | protocol/audit_log.rs | 交叉验证当前已先全量扫描再过滤并 truncate，不会遗漏稀疏表记录 | ✅ 交叉验证已修复 |
+| B79 | 中 | storage/bitcask_backend/utils.rs | extract_field_from_json 改用 serde_json 顶层字段解析 | ✅ 真正修复 |
+| B85 | 低 | storage/pax_backend/pax_table_write.rs | Aeris block 范围改用 keys 全量 min/max | ✅ 真正修复 |
 
 ### 第五批已修复项汇总（2026-06-15）
 

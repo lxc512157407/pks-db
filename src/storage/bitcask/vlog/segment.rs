@@ -61,6 +61,7 @@ impl VLogSegment {
         buf.extend_from_slice(&(value.len() as u32).to_le_bytes());
         buf.extend_from_slice(value);
         self.file.write_all(&buf)?;
+        self.file.sync_data()?;
         self.write_pos += buf.len() as u64;
         Ok(offset)
     }

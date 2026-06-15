@@ -190,7 +190,14 @@ impl Index {
     where
         F: Fn(u64) -> Option<Vec<u8>>,
     {
-        let existing = (key_verifier(snap_offset).unwrap_or_default(), snap_offset);
+        let existing_key = match key_verifier(snap_offset) {
+            Some(k) => k,
+            None => {
+                Self::write_slot_occupied(slot, hash, h2(hash), offset);
+                return ReplaceResult::Inserted;
+            }
+        };
+        let existing = (existing_key, snap_offset);
         let orig = slot.acquire_write();
         slot.state.store(STATE_OVERFLOW, Ordering::Relaxed);
         slot.hash.store(hash, Ordering::Relaxed);

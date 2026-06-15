@@ -52,60 +52,8 @@ pub(crate) fn hashmap_to_row(
     }
 }
 
-/// 从 JSON 字节中提取字段
+/// 从 JSON 字节中提取顶层字段
 pub(crate) fn extract_field_from_json(json_bytes: &[u8], field: &str) -> Option<Value> {
-    let search = format!("\"{}\":", field);
-    let search_bytes = search.as_bytes();
-    let mut pos = 0;
-    while pos + search_bytes.len() <= json_bytes.len() {
-        if &json_bytes[pos..pos + search_bytes.len()] == search_bytes {
-            let val_start = pos + search_bytes.len();
-            let mut vs = val_start;
-            while vs < json_bytes.len() && json_bytes[vs] == b' ' {
-                vs += 1;
-            }
-            if vs < json_bytes.len() {
-                let mut depth = 0;
-                let mut in_string = false;
-                let mut escape = false;
-                let mut end = vs;
-                for &b in &json_bytes[vs..] {
-                    if escape {
-                        escape = false;
-                        end += 1;
-                        continue;
-                    }
-                    if b == b'\\' {
-                        escape = true;
-                        end += 1;
-                        continue;
-                    }
-                    if b == b'"' {
-                        in_string = !in_string;
-                    }
-                    if !in_string {
-                        if b == b'{' || b == b'[' {
-                            depth += 1;
-                        } else if b == b'}' || b == b']' {
-                            depth -= 1;
-                            if depth < 0 {
-                                break;
-                            }
-                        } else if b == b',' && depth == 0 {
-                            break;
-                        }
-                    }
-                    end += 1;
-                }
-                if end > vs {
-                    let val_bytes = &json_bytes[vs..end];
-                    if let Ok(val) = serde_json::from_slice::<Value>(val_bytes) {
-                        return Some(val);
-                    }
-                }
-            }
-        }
-        pos += 1;
-    }
-    None
+    let value: Value = serde_json::from_slice(json_bytes).ok()?;
+    value.as_object()?.get(field).cloned()
 }

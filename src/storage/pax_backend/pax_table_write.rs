@@ -1,4 +1,4 @@
-﻿//! PaxTable 写入缓冲和旋转方法
+//! PaxTable 写入缓冲和旋转方法
 //!
 //! 将 buffer/buffer_compact 旋转为列式 PaxBlock 的逻辑
 
@@ -48,8 +48,8 @@ impl super::PaxTable {
             self.key_index.insert(key, (block_idx, offset));
         }
 
-        if let (Some(&min_key), Some(&max_key)) = (block.keys.first(), block.keys.last()) {
-            self.aeris.add_block(min_key.min(max_key), min_key.max(max_key));
+        if let (Some(&min_key), Some(&max_key)) = (block.keys.iter().min(), block.keys.iter().max()) {
+            self.aeris.add_block(min_key, max_key);
         }
 
         self.total_rows += block.row_count;

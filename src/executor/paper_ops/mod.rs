@@ -10,7 +10,7 @@ use super::{INDEX_REBUILD_LOCK, VECTOR_STORES};
 use crate::error::PksResult;
 use crate::protocol::{DsqpErrorCode, DsqpRequest, DsqpResponse};
 use crate::storage::pks_backend::Row;
-use crate::storage::vector::{VectorId, VectorStore};
+use crate::storage::vector::VectorId;
 
 use serde_json::json;
 use std::collections::HashMap;
