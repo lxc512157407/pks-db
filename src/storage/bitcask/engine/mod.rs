@@ -1,4 +1,4 @@
-/// PKS-DB 自研 Bitcask 数据库引擎
+﻿/// PKS-DB 自研 Bitcask 数据库引擎
 ///
 /// 基于 emdb 设计思想自行实现，关键改进：
 /// 1. 真正的 group commit（emdb 的 Group 退化为 OnEachFlush）
@@ -282,9 +282,35 @@ impl PksEngine {
     }
 
     pub fn flush(&self) -> EngineResult<()> {
+        // A35: flush before sync CAMAL batch/flush params
+        self.sync_camal_writer_params();
+
         self.regions.sync()?;
         self.vlog.sync()?;
         Ok(())
+    }
+
+    /// A35: sync CAMAL batch_buffer/flush_interval to JournalWriter
+    fn sync_camal_writer_params(&self) {
+        if let Some(params) = crate::storage::camal_tuner::get_latest_camal_params() {
+            let batch_bytes = params.batch_buffer_kb as usize * 1024;
+            let batch_count = (batch_bytes / 256).clamp(64, 8192);
+            let flush_interval_ms = params.flush_interval_ms as u64;
+            for meta in self.regions.metas() {
+                if let Some(journal) = self.regions.get_journal(meta.id) {
+                    if let Ok(mut writer) = journal.writer.lock() {
+                        let needs_update = writer.batch_max_bytes != batch_bytes
+                            || writer.batch_max_count != batch_count
+                            || writer.flush_interval_ms != flush_interval_ms;
+                        if needs_update {
+                            writer.batch_max_bytes = batch_bytes;
+                            writer.batch_max_count = batch_count;
+                            writer.flush_interval_ms = flush_interval_ms;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// 应用 CAMAL 调优参数到所有 region 的 JournalWriter

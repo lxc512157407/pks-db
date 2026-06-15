@@ -59,6 +59,8 @@ pub struct IvfPqIndex {
     pub(crate) quake_manager: RwLock<QuakePartitionManager>,
     /// 查询时间戳（用于 Quake record_query）
     pub(crate) query_tick: RwLock<u64>,
+    /// A4: 运行时 nprobe 覆盖（由 λ-Tune 推荐驱动，None 时用 config 默认值）
+    pub(crate) runtime_nprobe: Option<usize>,
 }
 
 impl IvfPqIndex {
@@ -75,6 +77,7 @@ impl IvfPqIndex {
             total_inserted: 0,
             quake_manager: RwLock::new(QuakePartitionManager::new()),
             query_tick: RwLock::new(0),
+            runtime_nprobe: None,
         }
     }
 
@@ -139,6 +142,13 @@ impl IvfPqIndex {
         self.quake_manager.read().unwrap().decide_actions()
     }
 
+    /// A4: 运行时设置 nprobe 覆盖（由 λ-Tune 推荐驱动）
+    pub fn set_nprobe(&mut self, nprobe: usize) {
+        if nprobe > 0 {
+            self.runtime_nprobe = Some(nprobe);
+        }
+    }
+
     // ────────────────── 内部方法 ──────────────────
 
     /// 找到最近的 nprobe 个聚类
@@ -150,7 +160,9 @@ impl IvfPqIndex {
             .map(|(i, c)| (i, distance(query, c, self.config.metric)))
             .collect();
         dists.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-        dists[..self.config.nprobe.min(dists.len())]
+        // A4: 优先使用运行时推荐的 nprobe，fallback 到 config 默认值
+        let effective_nprobe = self.runtime_nprobe.unwrap_or(self.config.nprobe);
+        dists[..effective_nprobe.min(dists.len())]
             .iter()
             .map(|(i, _)| *i)
             .collect()

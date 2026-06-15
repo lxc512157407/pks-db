@@ -182,27 +182,71 @@ impl QuotientFilter {
     }
 
     /// 删除元素
+    ///
+    /// 标准 quotient filter 删除：找到元素后，将其从集群中移除，
+    /// 并前移后续 shifted 元素填补空位，保持结构不变量。
     pub fn delete(&mut self, data: &[u8]) -> bool {
         let hash = self.hash(data);
         let (quotient, remainder) = self.decompose(hash);
-        let idx = self.find_actual_index(quotient);
-
         let num_slots = self.slots.len();
-        let mut target = idx;
+
+        // 1. 在 quotient 开始的 run 中查找目标元素
+        let mut target = quotient;
+        let mut found: Option<usize> = None;
         for _ in 0..num_slots {
-            if !self.slots[target].occupied {
+            if !self.slots[target].occupied && !self.slots[target].is_shifted {
                 return false;
             }
-            if self.slots[target].remainder == remainder && self.slots[target].occupied {
-                self.slots[target].occupied = false;
-                self.slots[target].run_ended = false;
-                self.slots[target].is_shifted = false;
-                self.count -= 1;
-                return true;
+            if self.slots[target].remainder == remainder {
+                found = Some(target);
+                break;
+            }
+            if self.slots[target].run_ended {
+                break;
             }
             target = (target + 1) % num_slots;
         }
-        false
+
+        let del_idx = match found {
+            Some(i) => i,
+            None => return false,
+        };
+
+        // 2. 删除元素，前移集群中后续 shifted 元素
+        let mut hole = del_idx;
+        loop {
+            let next = (hole + 1) % num_slots;
+            // 如果 next 是 shifted 且仍 occupied，前移到 hole
+            if next != hole
+                && self.slots[next].is_shifted
+                && self.slots[next].occupied
+                && !self.slots[next].run_ended
+            {
+                self.slots[hole] = self.slots[next].clone();
+                self.slots[next].occupied = false;
+                self.slots[next].run_ended = false;
+                self.slots[next].is_shifted = false;
+                hole = next;
+            } else {
+                // next 是 run 的最后一个元素或无后续 shifted 元素
+                if next != hole
+                    && self.slots[next].is_shifted
+                    && self.slots[next].occupied
+                    && self.slots[next].run_ended
+                {
+                    // run 最后一个元素前移
+                    self.slots[hole] = self.slots[next].clone();
+                    self.slots[hole].run_ended = true;
+                    self.slots[next].occupied = false;
+                    self.slots[next].run_ended = false;
+                    self.slots[next].is_shifted = false;
+                }
+                break;
+            }
+        }
+
+        self.count -= 1;
+        true
     }
 
     /// 负载因子

@@ -158,8 +158,7 @@ impl TextDedupIndex {
         for (&existing_id, existing_sketch) in &self.sketches {
             let sim = sketch.jaccard_similarity(existing_sketch);
             if sim >= self.config.threshold {
-                // 标记为重复，但仍然存储
-                self.sketches.insert(doc_id, sketch);
+                // 标记为重复，不存储 sketch 避免重复文本积累
                 return (doc_id, true, Some(existing_id));
             }
         }

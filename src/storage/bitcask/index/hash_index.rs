@@ -164,7 +164,7 @@ impl Index {
     /// 遍历所有存活条目（用于 scan / compact）
     ///
     /// 注意：返回的是 (hash, offset)，engine 需要从文件读取 key
-    pub fn iter_entries(&self) -> Vec<(Vec<u8>, u64)> {
+    pub fn iter_entries(&self) -> Vec<(u64, u64)> {
         let mut entries = Vec::new();
         for shard in &self.shards {
             let inner = shard.inner.read();
@@ -181,7 +181,7 @@ impl Index {
                 }
             }
         }
-        Vec::new()
+        entries
     }
 
     /// 返回总记录数（近似值，不含 tombstone）

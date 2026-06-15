@@ -88,6 +88,16 @@ impl GraphRagEngine {
         self.embed_manager = manager;
     }
 
+    /// GNN-RAG 是否已启用（F4: 供 executor 判断是否需要自动初始化）
+    pub fn is_gnn_enabled(&self) -> bool {
+        self.gnn_retriever.is_some()
+    }
+
+    /// 知识图谱中的实体数量（F4: 供 executor 判断是否达到自动启用阈值）
+    pub fn entity_count(&self) -> usize {
+        self.kg.entities().len()
+    }
+
     /// 启用 GNN-RAG 增强：GNN 多跳推理 + D-RAG 可微检索 + DIGRA 动态图索引
     ///
     /// 从当前 KG 同步实体和关系到 GnnRagRetriever，

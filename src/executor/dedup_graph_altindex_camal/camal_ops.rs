@@ -1,4 +1,4 @@
-//! CAMAL 自动调优模块
+﻿//! CAMAL 自动调优模块
 //!
 //! 职责：
 //! 1. CamalTune：自动调优 Bitcask 引擎参数（region_size / gc_threshold / batch_buffer / flush_interval）
@@ -82,6 +82,9 @@ impl DsqpExecutor {
         let result = tuner.auto_tune(rounds);
         let best = tuner.best_params();
         let summary = tuner.summary();
+
+        // A35 修复：将 best_params 存入全局缓存，供存储层在 rotate/flush 时读取
+        crate::storage::camal_tuner::store_camal_params(&req.table, best.clone());
 
         // 将 Bitcask 参数应用到存储引擎
         self.apply_bitcask_params(best);

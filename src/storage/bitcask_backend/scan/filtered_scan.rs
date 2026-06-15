@@ -140,6 +140,54 @@ impl BitcaskBackend {
             })
             .collect();
 
+        // A65: ZoneMap block pruning - skip blocks that cannot contain matching data
+        let zone_ptrs: Vec<u64> = {
+            let bm = self.block_indexes.read().unwrap();
+            match bm.get(table) {
+                Some(zm) if !zm.is_empty() => {
+                    // 从已解析的 binary_filters 中提取首个数值条件，
+                    // 将 FilterOp 映射到 ZoneMap op 编码（0=EQ,2=GT,3=GTE,4=LT,5=LTE）
+                    let mut found: Option<(f64, u8)> = None;
+                    for (_field, cv, op) in &binary_filters {
+                        if let Some(num) = cv.as_f64() {
+                            let zm_op = match op {
+                                FilterOp::Eq(_) => 0,
+                                FilterOp::Gt(_) => 2,
+                                FilterOp::Gte(_) => 3,
+                                FilterOp::Lt(_) => 4,
+                                FilterOp::Lte(_) => 5,
+                                _ => continue,
+                            };
+                            found = Some((num, zm_op));
+                            break;
+                        }
+                    }
+                    match found {
+                        Some((num, zm_op)) => {
+                            let encoded = crate::storage::binary_codec::encoding::encode_i64_ordered(num as i64);
+                            zm.candidate_offsets(&encoded.to_le_bytes(), zm_op)
+                        }
+                        None => Vec::new(),
+                    }
+                }
+                _ => Vec::new(),
+            }
+        };
+
+        if !zone_ptrs.is_empty() {
+            let mut rows: Vec<Row> = Vec::with_capacity(zone_ptrs.len());
+            self.engine.for_each_value_at_ptrs(table, &zone_ptrs, |value_bytes| {
+                let passes = binary_filters.iter().all(|(field, cv_val, op)| {
+                    raw_field_matches_binary(value_bytes, field, cv_val, op, &shared_fn)
+                });
+                if passes {
+                    if let Some(row) = deserialize_row_shared(value_bytes, &shared_fn) { rows.push(row); }
+                }
+            }).map_err(|e| PksError::StorageError(e.to_string()))?;
+            rows.sort_unstable_by_key(|r| r.key);
+            return Ok(rows);
+        }
+
         let capacity = self.engine.count(table).unwrap_or(0) as usize;
         let mut rows: Vec<Row> = Vec::with_capacity(capacity);
 

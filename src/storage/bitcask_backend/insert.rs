@@ -121,6 +121,11 @@ impl BitcaskBackend {
                 for (i, &off) in offsets.iter().enumerate() {
                     di.set(rows[i].0, off);
                 }
+        // A76: 批量路径也需为活跃事务保存插入记录快照（rollback 时删除该行）
+        // 与单条路径 insert_row_impl 保持一致，txn_id 传 None 保存到所有活跃事务
+        for (key, _row) in rows {
+            self.save_insert_to_snapshot(table, *key, None)?;
+        }
             }
         }
         {

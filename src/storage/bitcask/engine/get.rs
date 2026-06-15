@@ -13,7 +13,7 @@ impl super::PksEngine {
                 if let Some(off) = di.get(k) {
                     return self.read_value_at(off, ns.id);
                 }
-                return Ok(None);
+                // DirectIndex 未命中（key 超出容量或 open 后新插入），回退到哈希索引
             }
         }
 

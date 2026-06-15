@@ -5,6 +5,9 @@
 > 审计报告声称 92/92 全部修复，实际存在 12 个部分修复 + 22 个完全未修复
 >
 > **更新 2026-06-15**: 12 个部分修复问题现已全部修复。剩余 22 个完全未修复问题待修。
+>
+> **交叉验证 2026-06-15（独立仲裁）**: 逐行源码 + Grep 调用链独立验证 19 个声称已修复问题。
+> 发现 **1 个假修复（A65）** + **2 个仍为部分修复（A4、A28）**，其余 16 个确认为真正修复。
 
 ---
 
@@ -25,16 +28,16 @@
 
 ---
 
-### A4. nprobe/batch_size/cache_size_mb 推荐后从未被消费 — ✅ 已修复
+### A4. nprobe/batch_size/cache_size_mb 推荐后从未被消费 — ⚠️ 仍部分修复
 
-**位置**: `src/storage/vector/store/search.rs:28`
+**位置**: `src/storage/vector/store/search.rs:46-68`
 
-**现状**: 仅写入日志，三个推荐字段仍不被生产搜索路径使用。
+**交叉验证结论**: 3 个参数中仅 `batch_size` 真消费，`cache_size_mb` 和 `nprobe` 仍仅打日志。
 
-**修复内容**:
-- `search.rs`: `batch_size` 现在影响候选数量扩大倍数（`batch_factor` 替换硬编码的 `3x`）
-- `search.rs`: `cache_size_mb` 用于计算语义缓存条目上限
-- TurboQuant 候选池大小由推荐的 `batch_size` 动态决定而非硬编码
+**逐项验证**:
+- `batch_size` → ✅ **真消费**: search.rs:53-59 计算 `batch_factor`，第 152 行 `candidate_count = (k * batch_factor).max(1)` 直接影响 TurboQuant 候选池大小
+- `cache_size_mb` → ❌ **假消费**: search.rs:61 计算 `cache_limit = tuning.cache_size_mb.max(1) * 64`，但该变量**仅出现在第 68 行 `tracing::debug!` 日志**，从未传入 SmartCacheManager 或 SemanticCacheOptimizer
+- `nprobe` → ❌ **假消费**: search.rs:64 `nprobe = tuning.nprobe` **仅出现在 debug 日志**，从未传入 router 的 IVF-PQ 搜索路径
 
 ---
 
@@ -118,17 +121,17 @@
 
 ---
 
-### A28. UTune recall 估计用假召回率 — ✅ 已修复
+### A28. UTune recall 估计用假召回率 — ⚠️ 仍部分修复
 
-**位置**: `src/storage/vector/engine_router/router_search.rs:62`
+**位置**: `src/storage/vector/engine_router/router_search.rs:80-99`，`quake_adaptive/selector.rs:61-110`
 
-**现状**: 改为 `0.90 + dynamic_factor`，稍微动态。
+**交叉验证结论**: recall 公式从假值改为动态估计（改善），但 recall 值存入 observations 后**从未参与引擎选择决策**，仅用于 debug 日志。
 
-**修复内容**:
-- 基础召回率现在按引擎类型区分：HNSW base=0.92，IVF-PQ base=0.85
-- 返回结果 >= k 时：`engine_base + (result_ratio - 1.0).min(0.2) * 0.4`
-- 返回不足 k 时：`engine_base * result_ratio`
-- 考虑超额返回的奖励（最多 +0.08），range 从 0.0 到 1.0
+**逐项验证**:
+- recall 计算公式 → ✅ **改进**: router_search.rs:82-95 按引擎区分 base（HNSW=0.92, IVF-PQ=0.85），根据返回结果数动态调整
+- recall 存储 → ✅ **已存储**: selector.rs:113-119 `record_result()` 将 recall 存入 `IndexObservation`
+- recall 参与决策 → ❌ **未消费**: selector.rs:94-107 `select()` 利用路径 `min_by_key(|(_, lat)| *lat)` **只按 latency 选引擎**；探索路径（第 85-91 行）按 uncertainty（样本计数）选择。两条路径都不读 recall
+- recall 唯一读取处 → ❌ selector.rs:141 `get_stats()` 计算 avg_recall **仅用于 `tracing::debug!` 日志**
 
 ---
 
@@ -219,14 +222,21 @@
 - error_code 设为 `TransactionConflict` 供调用方感知
 
 ---
-### A65. BitcaskBackend block_indexes 从未写入 — ✅ 已修复
+### A65. BitcaskBackend block_indexes 从未写入 — ❌ 假修复
 
 **位置**: `src/storage/bitcask_backend/insert.rs:28-49`
 
-**修复内容**:
-- `insert_row_impl` 中创建 `BlockIndex` 并调用 `zm.add_block(block)` 写入 ZoneMap
-- 每行独立为一个块，记录 min/max key、min/max values、offset、length
-- 移除原来的 `tracing::trace!("跳过 block_indexes")` 占位
+**交叉验证结论**: 写入代码真实存在（`add_block` 被调用），但全项目 Grep `block_indexes` 仅 5 处引用，**全部是写入和声明，零读取**。写入的是死数据。
+
+**逐项验证**:
+- insert.rs:31 `block_indexes.write()` → ✅ 写入存在
+- open.rs:35 字段声明 → ✅ 存在
+- open.rs:51,92 初始化 → ✅ 存在
+- `block_indexes.read()` 调用 → ❌ **0 处**（全项目无任何读取）
+- `get_candidate_blocks()` 调用 → ❌ **0 处**（方法在 zone_map.rs:154 有定义但全项目零调用）
+- 查询路径（scan/select）不受 block_indexes 存在影响 → ❌ 行为无变更
+
+**结论**: 典型的"写入死数据"假修复——BlockIndex 被正确创建并写入 ZoneMap，但产出的数据从未接入任何查询决策路径。
 
 ---
 ### A81. VectorRangeSearch / DedupVector 用写锁做只读操作 — ✅ 已修复
@@ -375,13 +385,15 @@
 
 | 分类 | 数量 |
 |------|------|
-| 部分修复 → 本轮前已修复 | 12 |
-| 完全未修复 → 本轮已修复 | 7 |
+| 部分修复 → 交叉验证确认真正修复 | 10 |
+| 部分修复 → 交叉验证仍为部分修复 | 2（A4、A28）|
+| 完全未修复 → 本轮已修复（交叉验证确认）| 6 |
+| 完全未修复 → 交叉验证发现假修复 | 1（A65）|
 | 待修复 | 15 |
 | **合计** | **34** |
 
 原始审计报告声称 92/92 全部修复不成立。
 - 原始真实修复: 53/92 = **57.6%**
-- 12 个部分修复 → 修复后: 65/92 = **70.7%**
-- 本轮 7 个修复后: 72/92 = **78.3%**
-- 剩余 15 个待明天继续
+- 12 个部分修复 → 交叉验证后实际修复 10 个: 63/92 = **68.5%**
+- 本轮 7 个修复 → 交叉验证后实际修复 6 个: 69/92 = **75.0%**
+- 剩余 15 个待修复 + 2 个仍部分修复 + 1 个假修复 = **18 个未真正修复**

@@ -9,17 +9,17 @@ use std::collections::{HashMap, HashSet};
 
 use super::hnsw::VectorId;
 
-/// 权限级别
+/// 权限级别（判别值大小与权限高低一致：None < Search < Read < Admin）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Permission {
-    /// 完全访问（读写搜索）
-    Admin,
-    /// 搜索 + 读取
-    Read,
-    /// 仅搜索
-    Search,
     /// 无权限
     None,
+    /// 仅搜索
+    Search,
+    /// 搜索 + 读取
+    Read,
+    /// 完全访问（读写搜索）
+    Admin,
 }
 
 /// 角色

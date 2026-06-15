@@ -172,7 +172,12 @@ impl TransqlEngine {
     /// - 用户只要 1 条结果且满意 → Exact
     /// - 用户翻页多次 → Exploratory
     /// - 其他 → Fuzzy
-    pub fn feedback_intent(&mut self, features: &QueryFeatures, actual_intent: QueryIntent) {
+    pub fn feedback_intent(
+        &mut self,
+        features: &QueryFeatures,
+        actual_intent: QueryIntent,
+        latency_us: u64,
+    ) {
         let feat_vec = FeatureVector::from_query(features);
         let target = match actual_intent {
             QueryIntent::Exact => 0,
@@ -183,8 +188,7 @@ impl TransqlEngine {
             .update(&feat_vec, target, self.config.learning_rate);
 
         // SelfLearning: 反馈查询结果给自学习引擎
-        // A8: 使用合理的估计值而非硬编码零值
-        let estimated_latency = 500u64;
+        // A8: 使用调用方传入的真实测量延迟
         let result_count = features.top_k; // 预期返回 k 条结果
         let accuracy = if result_count > 0 { 0.9 } else { 0.0 };
         self.self_learning.feedback_query(
@@ -193,7 +197,7 @@ impl TransqlEngine {
             features.filter_count > 0,
             features.filter_count,
             &format!("{:?}", actual_intent),
-            estimated_latency,
+            latency_us,
             result_count,
             accuracy,
             features.dataset_size,
@@ -236,23 +240,31 @@ impl TransqlEngine {
     /// 反馈搜索参数效果（用于 RL Agent 学习）
     ///
     /// reward: 0.0~1.0，综合 recall 和延迟
-    pub fn feedback_params(&mut self, intent: QueryIntent, reward: f32) {
+    pub fn feedback_params(
+        &mut self,
+        intent: QueryIntent,
+        reward: f32,
+        dim: usize,
+        k: usize,
+        total_vectors: usize,
+        has_filter: bool,
+        filter_count: usize,
+    ) {
         self.rl_agent.feedback(intent, self.last_arm_idx, reward);
 
-        // A8: SelfLearning 反馈使用合理的估计值
-        // reward 是真实 recall，据此估算 result_count 和 latency
-        let estimated_k = 10;
-        let result_count = (estimated_k as f32 * reward).ceil() as usize;
+        // A17: SelfLearning 反馈使用调用方传入的真实参数
+        let result_count = (k as f32 * reward).ceil() as usize;
+
         self.self_learning.feedback_query(
-            128, // dim — 默认维度，实际维度由调用方在 feedback_intent 中提供
-            estimated_k,
-            false, // has_filter
-            0,     // filter_count
+            dim,
+            k,
+            has_filter,
+            filter_count,
             &format!("{:?}", intent),
             (1.0 / reward.max(0.001) * 1000.0) as u64, // 近似延迟
-            result_count,                              // A8: 基于真实 recall 估算
-            reward,                                    // 真实 recall 值
-            10_000,                                    // total_vectors — 合理估计值
+            result_count,
+            reward, // 真实 recall 值
+            total_vectors,
         );
     }
 

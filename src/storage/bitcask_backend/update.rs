@@ -143,6 +143,7 @@ impl BitcaskBackend {
             .get(table, &key_bytes)
             .map_err(|e| PksError::StorageError(e.to_string()))?
         {
+            // A75: trait 方法不携带 txn_id，无 thread-local 事务上下文，传 None 保存到所有活跃事务
             self.save_to_snapshot(table, key, &old_bytes, None)?;
         }
 
@@ -198,6 +199,7 @@ impl BitcaskBackend {
             .get(table, &key_bytes)
             .map_err(|e| PksError::StorageError(e.to_string()))?
         {
+            // A75: trait 方法不携带 txn_id，无 thread-local 事务上下文，传 None 保存到所有活跃事务
             self.save_to_snapshot(table, key, &old_bytes, None)?;
         }
 
@@ -255,6 +257,7 @@ impl BitcaskBackend {
             .get(table, &key_bytes)
             .map_err(|e| PksError::StorageError(e.to_string()))?
         {
+            // A75: trait 方法不携带 txn_id，无 thread-local 事务上下文，传 None 保存到所有活跃事务
             self.save_to_snapshot(table, key, &old_bytes, None)?;
         }
 

@@ -1,14 +1,14 @@
-/// 多引擎向量搜索路由器 — 搜索操作
+/// 澶氬紩鎿庡悜閲忔悳绱㈣矾鐢卞櫒 鈥?鎼滅储鎿嶄綔
 use super::super::hnsw::VectorId;
 use super::super::quake_adaptive::IndexCandidate;
 use super::adaptive::EngineType;
 use super::router_core::VectorEngineRouter;
 
 impl VectorEngineRouter {
-    /// 搜索 top-K（自动选择引擎）
+    /// 鎼滅储 top-K锛堣嚜鍔ㄩ€夋嫨寮曟搸锛?
     pub fn search(&self, query: &[f32], k: usize) -> Vec<(VectorId, f32)> {
         let (utune_choice, _is_explore) = if self.ivf_pq_trained {
-            // IVF-PQ 引擎可用时，使用分区感知选择（Quake）
+            // IVF-PQ 寮曟搸鍙敤鏃讹紝浣跨敤鍒嗗尯鎰熺煡閫夋嫨锛圦uake锛?
             let quake_guard = self.quake.read().unwrap();
             self.utune
                 .write()
@@ -29,9 +29,9 @@ impl VectorEngineRouter {
         } else {
             self.active_engine
         };
-        // 输出 Quake 分区统计信息（调用 partition_stats 构造并读取 PartitionStats 各字段）
+        // 杈撳嚭 Quake 鍒嗗尯缁熻淇℃伅锛堣皟鐢?partition_stats 鏋勯€犲苟璇诲彇 PartitionStats 鍚勫瓧娈碉級
         let quake_stats = self.quake.read().unwrap().partition_stats();
-        // 读取所有 PartitionStats 字段用于分区热度汇总
+        // 璇诲彇鎵€鏈?PartitionStats 瀛楁鐢ㄤ簬鍒嗗尯鐑害姹囨€?
         let total_queries: u64 = quake_stats.iter().map(|s| s.query_count).sum();
         let total_vectors: usize = quake_stats.iter().map(|s| s.vector_count).sum();
         let max_distance = quake_stats
@@ -56,7 +56,7 @@ impl VectorEngineRouter {
             hot_partition_id = hot_pid,
             latest_query_time = latest_query,
             selected_engine = ?effective_engine,
-            "quake 分区统计与引擎选择"
+            "quake 鍒嗗尯缁熻涓庡紩鎿庨€夋嫨"
         );
         let start = std::time::Instant::now();
         let results = match effective_engine {
@@ -77,8 +77,8 @@ impl VectorEngineRouter {
             }
         };
         let latency_us = start.elapsed().as_micros() as u64;
-        // A28: 动态召回率估计 — 基础值随引擎类型、结果数、k 的关系调整
-        // HNSW 通常召回更高 (base 0.92)，IVF-PQ 略低 (base 0.85)
+        // A28: 鍔ㄦ€佸彫鍥炵巼浼拌 鈥?鍩虹鍊奸殢寮曟搸绫诲瀷銆佺粨鏋滄暟銆乲 鐨勫叧绯昏皟鏁?
+        // HNSW 閫氬父鍙洖鏇撮珮 (base 0.92)锛孖VF-PQ 鐣ヤ綆 (base 0.85)
         let engine_base = match effective_engine {
             EngineType::Hnsw => 0.92,
             EngineType::IvfPq => 0.85,
@@ -87,18 +87,18 @@ impl VectorEngineRouter {
         let recall_est = if results.is_empty() {
             0.0
         } else if result_ratio >= 1.0 {
-            // 返回了 >= k 个结果：基础值 + 超额奖励（最多 +0.08）
+            // 杩斿洖浜?>= k 涓粨鏋滐細鍩虹鍊?+ 瓒呴濂栧姳锛堟渶澶?+0.08锛?
             (engine_base + (result_ratio - 1.0).min(0.2) * 0.4).min(1.0)
         } else {
-            // 返回不足 k 个结果：按比例缩放
+            // 杩斿洖涓嶈冻 k 涓粨鏋滐細鎸夋瘮渚嬬缉鏀?
             engine_base * result_ratio
         };
         self.utune
             .write()
             .unwrap()
             .record_result(utune_choice, latency_us, recall_est);
-        // Quake 分区统计：记录本次查询到路由分区
-        // HNSW 搜索归入分区 0，IVF-PQ 搜索归入分区 1
+        // Quake 鍒嗗尯缁熻锛氳褰曟湰娆℃煡璇㈠埌璺敱鍒嗗尯
+        // HNSW 鎼滅储褰掑叆鍒嗗尯 0锛孖VF-PQ 鎼滅储褰掑叆鍒嗗尯 1
         let partition_id = match effective_engine {
             EngineType::IvfPq => 1,
             _ => 0,
@@ -114,10 +114,10 @@ impl VectorEngineRouter {
         results
     }
 
-    /// 搜索 top-K（支持 ef_search 覆盖，用于自学习参数回灌）
+    /// 鎼滅储 top-K锛堟敮鎸?ef_search 瑕嗙洊锛岀敤浜庤嚜瀛︿範鍙傛暟鍥炵亴锛?
     ///
-    /// 当 ef_search 为 Some 时，HNSW 引擎使用指定 ef 而非 Ada-ef 动态计算。
-    /// IVF-PQ 引擎忽略 ef_search（已有 nprobe 机制）。
+    /// 褰?ef_search 涓?Some 鏃讹紝HNSW 寮曟搸浣跨敤鎸囧畾 ef 鑰岄潪 Ada-ef 鍔ㄦ€佽绠椼€?
+    /// IVF-PQ 寮曟搸蹇界暐 ef_search锛堝凡鏈?nprobe 鏈哄埗锛夈€?
     pub fn search_with_ef(
         &self,
         query: &[f32],
@@ -133,7 +133,14 @@ impl VectorEngineRouter {
         }
     }
 
-    /// 智能过滤搜索
+    /// 鏅鸿兘杩囨护鎼滅储
+    /// A4: runtime nprobe override (from lambda-Tune)
+    pub fn set_runtime_nprobe(&mut self, nprobe: usize) {
+        if nprobe > 0 {
+            if let Some(ref mut ivf) = self.ivf_pq { ivf.set_nprobe(nprobe); }
+        }
+    }
+
     pub fn search_filtered<F>(&self, query: &[f32], k: usize, filter: F) -> Vec<(VectorId, f32)>
     where
         F: Fn(VectorId) -> bool,
@@ -166,7 +173,7 @@ impl VectorEngineRouter {
         }
     }
 
-    /// 批量搜索
+    /// 鎵归噺鎼滅储
     pub fn batch_search(&self, queries: &[Vec<f32>], k: usize) -> Vec<Vec<(VectorId, f32)>> {
         if queries.is_empty() {
             return vec![];
@@ -186,7 +193,7 @@ impl VectorEngineRouter {
         }
     }
 
-    /// DABS 距离自适应搜索（NeurIPS 2025）
+    /// DABS 璺濈鑷€傚簲鎼滅储锛圢eurIPS 2025锛?
     pub fn search_adaptive(&self, query: &[f32], k: usize) -> Vec<(VectorId, f32)> {
         match self.active_engine {
             EngineType::Hnsw => self.hnsw.search_dabs(query, k),
@@ -200,7 +207,7 @@ impl VectorEngineRouter {
         }
     }
 
-    /// DABS 过滤搜索
+    /// DABS 杩囨护鎼滅储
     pub fn search_adaptive_filtered<F>(
         &self,
         query: &[f32],
@@ -224,7 +231,7 @@ impl VectorEngineRouter {
         }
     }
 
-    /// P18: NaviX 自适应过滤搜索（VLDB 2025）
+    /// P18: NaviX 鑷€傚簲杩囨护鎼滅储锛圴LDB 2025锛?
     pub fn search_navi_x<F>(&self, query: &[f32], k: usize, filter: F) -> Vec<(VectorId, f32)>
     where
         F: Fn(VectorId) -> bool,
@@ -232,29 +239,29 @@ impl VectorEngineRouter {
         self.hnsw.search_navi_x(query, k, filter)
     }
 
-    /// P19: Norm-Adaptive MIPS 搜索（SIGMOD 2026）
+    /// P19: Norm-Adaptive MIPS 鎼滅储锛圫IGMOD 2026锛?
     pub fn search_mips(&self, query: &[f32], k: usize) -> Vec<(VectorId, f32)> {
         self.hnsw.search_mips(query, k)
     }
 
-    /// LEANN 低存储搜索（MLSys 2026）
+    /// LEANN 浣庡瓨鍌ㄦ悳绱紙MLSys 2026锛?
     ///
-    /// 轻量级 ANN 搜索，存储开销极低，适合嵌入式场景
+    /// 杞婚噺绾?ANN 鎼滅储锛屽瓨鍌ㄥ紑閿€鏋佷綆锛岄€傚悎宓屽叆寮忓満鏅?
     pub fn search_leann(&self, query: &[f32], k: usize) -> Vec<(VectorId, f32)> {
         self.hnsw.search_leann(query, k)
     }
 
-    /// SHG 层级快捷导航搜索（VLDB 2025）
+    /// SHG 灞傜骇蹇嵎瀵艰埅鎼滅储锛圴LDB 2025锛?
     ///
-    /// Shortcut-Hierarchy Graph，通过预建快捷路径加速图导航
+    /// Shortcut-Hierarchy Graph锛岄€氳繃棰勫缓蹇嵎璺緞鍔犻€熷浘瀵艰埅
     pub fn search_shg(&self, query: &[f32], k: usize) -> Vec<(VectorId, f32)> {
         self.hnsw.search_shg(query, k)
     }
 
-    /// CrackIVF 冷启动裂变搜索（VLDB 2025）
+    /// CrackIVF 鍐峰惎鍔ㄨ鍙樻悳绱紙VLDB 2025锛?
     ///
-    /// 查询驱动的自适应分区搜索，零索引初始化时间。
-    /// 每次搜索后自动"裂开"空间，逐步优化分区。
+    /// 鏌ヨ椹卞姩鐨勮嚜閫傚簲鍒嗗尯鎼滅储锛岄浂绱㈠紩鍒濆鍖栨椂闂淬€?
+    /// 姣忔鎼滅储鍚庤嚜鍔?瑁傚紑"绌洪棿锛岄€愭浼樺寲鍒嗗尯銆?
     pub fn search_crack_ivf(&mut self, query: &[f32], k: usize) -> Vec<(VectorId, f32)> {
         if let Some(ref mut ci) = self.crack_ivf {
             ci.search(query, k)

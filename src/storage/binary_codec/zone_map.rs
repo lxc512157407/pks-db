@@ -213,4 +213,20 @@ impl ZoneMap {
     pub fn is_empty(&self) -> bool {
         self.blocks.is_empty()
     }
+
+    /// A65: 获取指定块索引的文件偏移量
+    pub fn block_offset(&self, idx: usize) -> Option<u64> {
+        self.blocks.get(idx).map(|b| b.offset)
+    }
+
+    /// A65: 获取候选块对应的文件偏移量列表
+    ///
+    /// 与 get_candidate_blocks 配合使用：先用后者拿到候选块索引，
+    /// 再用本方法转为 offset 集合供扫描路径过滤。
+    pub fn candidate_offsets(&self, filter_bytes: &[u8], op: u8) -> Vec<u64> {
+        self.get_candidate_blocks(filter_bytes, op)
+            .into_iter()
+            .filter_map(|idx| self.block_offset(idx))
+            .collect()
+    }
 }

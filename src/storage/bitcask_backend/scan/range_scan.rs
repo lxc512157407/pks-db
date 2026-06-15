@@ -41,7 +41,17 @@ impl BitcaskBackend {
             .map_err(|e| PksError::StorageError(e.to_string()))
     }
 
-    pub(crate) fn clear_table_impl(&self, _table: &str) -> PksResult<()> {
+    pub(crate) fn clear_table_impl(&self, table: &str) -> PksResult<()> {
+        // 获取所有 key 并逐个删除
+        let pairs = self
+            .engine
+            .iter(table)
+            .map_err(|e| PksError::StorageError(e.to_string()))?;
+        for (key, _) in &pairs {
+            self.engine
+                .remove(table, key)
+                .map_err(|e| PksError::StorageError(e.to_string()))?;
+        }
         Ok(())
     }
 

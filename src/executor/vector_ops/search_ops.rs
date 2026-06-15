@@ -207,7 +207,8 @@ impl DsqpExecutor {
                         );
                         store.search_mips(query, k)
                     } else {
-                        store.search(query, k)
+                        // F2: 无过滤条件默认走 search_cached（SmartCache + VCache 闭环）
+                        store.search_cached(query, k)
                     }
                 }
             }
@@ -226,7 +227,19 @@ impl DsqpExecutor {
 
         // RL 反馈：根据结果质量更新参数（recall 近似 = 有效结果数 / k）
         let recall = (data.len() as f32 / k as f32).min(1.0);
-        transql.feedback_params(intent, recall);
+        // A17: 传入真实的 dim/k/total_vectors/has_filter/filter_count
+        transql.feedback_params(
+            intent,
+            recall,
+            query.len(),
+            k,
+            store.len(),
+            !req.filters.is_empty(),
+            req.filters.len(),
+        );
+
+        // F2: VCache 阈值反馈 — recall > 0.8 表示结果质量好，降低阈值（更宽松）
+        let _ = store.feedback_cache(recall > 0.8);
 
         // A78: 在分页前记录 total（分页后不应改变总匹配数）
         let total = data.len() as u64;

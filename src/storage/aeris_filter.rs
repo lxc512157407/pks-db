@@ -156,7 +156,7 @@ impl AerisFilter {
             let scan_start = (pred_low.max(0) as usize)
                 .saturating_sub(self.max_error)
                 .max(seg.block_start);
-            let scan_end = ((pred_high + 1) as usize + self.max_error)
+            let scan_end = ((pred_high.max(0) + 1) as usize + self.max_error)
                 .min(seg.block_end + 1)
                 .min(self.num_blocks);
 

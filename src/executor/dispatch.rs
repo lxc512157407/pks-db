@@ -17,10 +17,12 @@ use crate::protocol::{
 use crate::storage::approx_query_cache;
 
 // A50: 多租户安全沙箱注册表 — 当注册了策略后，所有请求需通过沙箱检查
-static SANDBOX: once_cell::sync::Lazy<std::sync::Mutex<crate::storage::sandbox::SandboxRegistry>> =
-    once_cell::sync::Lazy::new(|| {
-        std::sync::Mutex::new(crate::storage::sandbox::SandboxRegistry::new())
-    });
+// pub(crate)：A55 actuate 模块复用此注册表做脚本执行权限检查
+pub(crate) static SANDBOX: once_cell::sync::Lazy<
+    std::sync::Mutex<crate::storage::sandbox::SandboxRegistry>,
+> = once_cell::sync::Lazy::new(|| {
+    std::sync::Mutex::new(crate::storage::sandbox::SandboxRegistry::new())
+});
 
 // A58: 国密加密守卫 — 从环境变量 PKSDB_CRYPTO_GUARD=1 初始化
 static CRYPTO_GUARD: once_cell::sync::Lazy<

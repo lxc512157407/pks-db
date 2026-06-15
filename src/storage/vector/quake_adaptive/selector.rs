@@ -91,6 +91,8 @@ impl UTuneIndexSelector {
             return (best, true);
         }
 
+        // A28: 利用路径综合 latency 和 recall 做决策
+        // score = latency / max(recall, 0.1)，recall 低的引擎被惩罚
         let best = candidates
             .iter()
             .filter_map(|&c| {
@@ -100,9 +102,14 @@ impl UTuneIndexSelector {
                 }
                 let avg_latency: u64 =
                     obs.iter().map(|o| o.latency_us).sum::<u64>() / obs.len() as u64;
-                Some((c, avg_latency))
+                let avg_recall: f32 =
+                    obs.iter().map(|o| o.recall).sum::<f32>() / obs.len() as f32;
+                let score = avg_latency as f64 / avg_recall.max(0.1) as f64;
+                Some((c, score))
             })
-            .min_by_key(|(_, lat)| *lat)
+            .min_by(|(_, s1), (_, s2)| {
+                s1.partial_cmp(s2).unwrap_or(std::cmp::Ordering::Equal)
+            })
             .map(|(c, _)| c)
             .unwrap_or(IndexCandidate::Hnsw);
 

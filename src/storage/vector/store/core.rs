@@ -38,6 +38,9 @@ pub struct VectorStore {
     /// 语义缓存优化器（RL 检索参数 + 缓存复用）
     pub(crate) semantic_cache_optimizer: super::super::semantic_cache::SemanticCacheOptimizer,
     /// GustANN GPU+SSD 协同搜索调度器（SIGMOD 2025, 清华）
+    /// 注意：当前 batch_search 未走分区调度（router 层无 per-partition 执行路径），
+    /// 字段保留供未来 router 重构后接入。详见 FIX_PLAN_CROSS_VALIDATION.md F1。
+    #[allow(dead_code)]
     pub(crate) gust_scheduler: super::super::turbo_quant::GustAnnScheduler,
     /// 自学习引擎（ESTune + λ-Tune + MAML 等统一管理）
     pub(crate) self_learning: super::super::self_learning::SelfLearningEngine,
@@ -67,6 +70,9 @@ pub struct VectorStore {
 
     // A24: 布隆过滤器训练用的真实查询特征历史
     pub(crate) recent_query_features: Vec<Vec<f32>>,
+
+    // A15: 搜索延迟滑动窗口（用于 GPTuner DatasetProfile 运行时估算）
+    pub(crate) recent_latencies_us: Vec<u64>,
 }
 
 impl VectorStore {
@@ -103,6 +109,7 @@ impl VectorStore {
             filtered_search_count: 0,
             total_search_count: 0,
             recent_query_features: Vec::with_capacity(32),
+            recent_latencies_us: Vec::with_capacity(64),
         }
     }
 
@@ -152,6 +159,7 @@ impl VectorStore {
             filtered_search_count: 0,
             total_search_count: 0,
             recent_query_features: Vec::with_capacity(32),
+            recent_latencies_us: Vec::with_capacity(64),
         }
     }
 
@@ -190,6 +198,7 @@ impl VectorStore {
             filtered_search_count: 0,
             total_search_count: 0,
             recent_query_features: Vec::with_capacity(32),
+            recent_latencies_us: Vec::with_capacity(64),
         }
     }
 
@@ -331,6 +340,21 @@ impl VectorStore {
             return 0.5;
         }
         self.filtered_search_count as f32 / self.total_search_count as f32
+    }
+
+    /// A15: 获取最近搜索的平均延迟（微秒），用于 GPTuner DatasetProfile 运行时估算
+    pub(crate) fn avg_query_latency_us(&self) -> f32 {
+        if self.recent_latencies_us.is_empty() {
+            return 500.0; // 无历史数据时的默认估计值
+        }
+        let sum: u64 = self.recent_latencies_us.iter().sum();
+        sum as f32 / self.recent_latencies_us.len() as f32
+    }
+
+    /// A15: 估算内存占用（MB），基于向量数量和维度粗略计算
+    pub(crate) fn estimated_memory_mb(&self) -> f32 {
+        let bytes = self.len() * self.dim() * 4; // f32 = 4 bytes
+        (bytes as f32 / 1024.0 / 1024.0).max(1.0)
     }
 
     /// 手动切换到指定引擎

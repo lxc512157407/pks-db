@@ -12,6 +12,7 @@ mod features;
 mod meta;
 mod search;
 mod search_alt;
+mod search_extra;
 
 pub use core::{SearchResult, VectorStore};
 pub use meta::meta_lookup;

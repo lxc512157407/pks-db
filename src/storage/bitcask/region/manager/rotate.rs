@@ -1,4 +1,4 @@
-use super::super::helpers::{build_sorted_indexes, region_path};
+﻿use super::super::helpers::{build_sorted_indexes, region_path};
 use super::super::types::*;
 /// RegionManager 轮转和封印逻辑
 use super::core::RegionManager;
@@ -12,6 +12,9 @@ impl RegionManager {
         region_id: u16,
         journal: &Journal,
     ) -> std::io::Result<()> {
+        // A35: rotate before sync CAMAL region_size
+        self.sync_camal_region_size();
+
         if self.memory || journal.file_size() < self.max_region_bytes.load(Ordering::Acquire) {
             return Ok(());
         }
@@ -21,6 +24,23 @@ impl RegionManager {
             return Ok(());
         }
         self.do_rotate(region_id, next_region, journal)
+    }
+
+    /// A35: sync CAMAL region_size to max_region_bytes before rotate decision
+    fn sync_camal_region_size(&self) {
+        if let Some(params) = crate::storage::camal_tuner::get_latest_camal_params() {
+            let camal_bytes = params.region_size_mb as u64 * 1024 * 1024;
+            let current = self.max_region_bytes.load(Ordering::Acquire);
+            if camal_bytes != current {
+                self.max_region_bytes.store(camal_bytes, Ordering::Release);
+                tracing::debug!(
+                    camal_region_mb = params.region_size_mb,
+                    old_bytes = current,
+                    new_bytes = camal_bytes,
+                    "CAMAL: rotate sync region_size"
+                );
+            }
+        }
     }
 
     pub(crate) fn seal_and_activate(&self, region_id: u16, next_region: u16) {

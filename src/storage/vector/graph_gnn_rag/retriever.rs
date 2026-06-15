@@ -130,10 +130,8 @@ impl GnnRagRetriever {
 
     /// 运行 GNN 消息传递
     pub fn run_gnn(&mut self) {
-        for _ in 0..self.num_layers {
-            for layer in &self.layers {
-                layer.forward(&mut self.node_embeddings, &self.edges);
-            }
+        for layer in &self.layers {
+            layer.forward(&mut self.node_embeddings, &self.edges);
         }
 
         // 读取边关系类型，统计图结构多样性（读取 GraphEdge.relation 字段）

@@ -118,6 +118,13 @@ impl SemanticCacheOptimizer {
         }
     }
 
+    /// A4: 运行时设置缓存最大条目数（由 λ-Tune 推荐的 cache_size_mb 驱动）
+    pub fn set_max_entries(&mut self, entries: usize) {
+        if entries > 0 {
+            self.config.max_entries = entries;
+        }
+    }
+
     /// 简易向量哈希（用于分组缓存桶）
     pub(crate) fn hash_vector(&self, v: &[f32]) -> u64 {
         let mut h = self.hash_seed;
