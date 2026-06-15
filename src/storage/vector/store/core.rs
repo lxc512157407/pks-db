@@ -242,6 +242,18 @@ impl VectorStore {
             svf.insert(id, vector.clone());
         }
         self.router.insert(id, vector);
+
+        // A34: 向量水印嵌入 — 启用水印后在插入路径中刷新水印（版权保护）
+        if self.watermark.is_some() {
+            if let Ok(bits) = self.embed_watermark(super::features::WATERMARK_PAYLOAD) {
+                tracing::debug!(
+                    vector_id = id,
+                    watermark_bits = bits,
+                    "A34: 向量水印已嵌入"
+                );
+            }
+        }
+
         true
     }
 

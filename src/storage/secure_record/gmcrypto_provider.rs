@@ -4,13 +4,11 @@
 
 use super::internal_provider::verify_sm2_signature;
 use super::provider::CryptoProvider;
-use super::provider_utils::{generate_nonce, load_sm4_key_from_env};
+use super::provider_utils::{load_sm4_key_from_env, sm4_gcm_decrypt, sm4_gcm_encrypt};
 use super::types::{EncryptedBlob, ENC_SM4_GCM};
 use crate::crypto::sm9::{sm9_unwrap, sm9_wrap, Sm9MasterKey, Sm9UserKey};
 use crate::error::{PksError, PksResult};
-use crate::storage::sm4_encrypt::{SM4_NONCE_SIZE, SM4_OVERHEAD, SM4_TAG_SIZE};
 use crate::storage::CryptoGuard;
-use gmcrypto_core::sm4::mode_gcm;
 
 const DEFAULT_SM9_USER_ID: &[u8] = b"pksdb-storage";
 
@@ -76,7 +74,10 @@ impl CryptoProvider for GmCryptoProvider {
         plaintext: &[u8],
         aad: &[u8],
     ) -> PksResult<EncryptedBlob> {
-        encrypt_blob(key, plaintext, aad)
+        Ok(EncryptedBlob {
+            alg: ENC_SM4_GCM,
+            ciphertext: sm4_gcm_encrypt(key, plaintext, aad)?,
+        })
     }
 
     fn sm4_gcm_decrypt_with_key(
@@ -88,7 +89,7 @@ impl CryptoProvider for GmCryptoProvider {
         if blob.alg != ENC_SM4_GCM {
             return Err(PksError::StorageError("不支持的加密算法".into()));
         }
-        decrypt_blob(key, aad, &blob.ciphertext)
+        sm4_gcm_decrypt(key, aad, &blob.ciphertext)
     }
 
     fn sm2_sign(&self, data: &[u8]) -> PksResult<Vec<u8>> {
@@ -115,38 +116,6 @@ impl CryptoProvider for GmCryptoProvider {
         sm9_unwrap(&self.sm9_user, wrapped, key_len)
             .ok_or_else(|| PksError::StorageError("SM9 DEK 解封失败".into()))
     }
-}
-
-fn encrypt_blob(key: &[u8; 16], plaintext: &[u8], aad: &[u8]) -> PksResult<EncryptedBlob> {
-    let nonce = generate_nonce();
-    let (ciphertext, tag) = mode_gcm::encrypt(key, &nonce, aad, plaintext)
-        .ok_or_else(|| PksError::StorageError("SM4-GCM 明文超过长度上限".into()))?;
-    Ok(EncryptedBlob {
-        alg: ENC_SM4_GCM,
-        ciphertext: join_ciphertext(&nonce, &ciphertext, &tag),
-    })
-}
-
-fn join_ciphertext(nonce: &[u8; SM4_NONCE_SIZE], ciphertext: &[u8], tag: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(SM4_NONCE_SIZE + ciphertext.len() + tag.len());
-    out.extend_from_slice(nonce);
-    out.extend_from_slice(ciphertext);
-    out.extend_from_slice(tag);
-    out
-}
-
-fn decrypt_blob(key: &[u8; 16], aad: &[u8], data: &[u8]) -> PksResult<Vec<u8>> {
-    if data.len() < SM4_OVERHEAD {
-        return Err(PksError::StorageError("SM4-GCM 密文长度不足".into()));
-    }
-    let nonce = &data[..SM4_NONCE_SIZE];
-    let tag_start = data.len() - SM4_TAG_SIZE;
-    let ciphertext = &data[SM4_NONCE_SIZE..tag_start];
-    let tag: &[u8; SM4_TAG_SIZE] = data[tag_start..]
-        .try_into()
-        .map_err(|_| PksError::StorageError("SM4-GCM tag 长度错误".into()))?;
-    mode_gcm::decrypt(key, nonce, aad, ciphertext, tag)
-        .ok_or_else(|| PksError::StorageError("SM4-GCM 解密或认证失败".into()))
 }
 
 fn load_sm9_master(guard: &CryptoGuard, sm4_key: &[u8; 16]) -> Sm9MasterKey {

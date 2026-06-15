@@ -39,6 +39,8 @@ pub struct TransqlEngine {
     cached_intent: Option<QueryIntent>,
     /// 分类器是否需要重训练（漂移检测触发）
     classifier_needs_retrain: bool,
+    /// A12: 学习索引是否需要重建（漂移检测触发）
+    pub index_needs_rebuild: bool,
 }
 
 impl TransqlEngine {
@@ -57,6 +59,7 @@ impl TransqlEngine {
             inference_count: 0,
             cached_intent: None,
             classifier_needs_retrain: false,
+            index_needs_rebuild: false,
         }
     }
 
@@ -157,6 +160,11 @@ impl TransqlEngine {
                         // A12: AdjustParams 触发 RL agent 探索率提升
                         self.rl_agent.boost_exploration();
                         tracing::info!("A12: 漂移检测触发参数自适应调整（提升探索率）");
+                    }
+                    DriftAction::RetrainIndex => {
+                        // A12: 标记学习索引需要重建
+                        self.index_needs_rebuild = true;
+                        tracing::warn!("A12: 漂移检测触发学习索引重建标记");
                     }
                     _ => {}
                 }

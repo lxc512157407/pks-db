@@ -1,17 +1,18 @@
 //! InternalProvider：项目内置自研国密实现
 //!
-//! 使用现有 CryptoGuard 的 SM3/SM2，SM4-GCM 仍委托 storage::sm4_encrypt。
+//! 使用现有 CryptoGuard 的 SM3/SM2，SM4-GCM 委托 provider_utils 共享实现。
 
 use super::provider::CryptoProvider;
+use super::provider_utils::{load_sm4_key_from_env, sm4_gcm_decrypt, sm4_gcm_encrypt};
 use super::types::{EncryptedBlob, ENC_SM4_GCM};
 use crate::crypto::sm2::Sm2Signature;
 use crate::error::{PksError, PksResult};
-use crate::storage::{CryptoGuard, Sm4Cipher};
+use crate::storage::CryptoGuard;
 
 /// 项目内置 Provider。
 pub struct InternalProvider {
     guard: CryptoGuard,
-    sm4: Sm4Cipher,
+    sm4_key: [u8; 16],
 }
 
 impl InternalProvider {
@@ -19,7 +20,7 @@ impl InternalProvider {
     pub fn from_env() -> Option<Self> {
         Some(Self {
             guard: CryptoGuard::new().ok()?,
-            sm4: Sm4Cipher::from_env()?,
+            sm4_key: load_sm4_key_from_env()?,
         })
     }
 
@@ -28,7 +29,7 @@ impl InternalProvider {
     pub(crate) fn new_for_test(key: [u8; 16]) -> PksResult<Self> {
         Ok(Self {
             guard: CryptoGuard::new()?,
-            sm4: Sm4Cipher::new(&key),
+            sm4_key: key,
         })
     }
 }
@@ -42,32 +43,29 @@ impl CryptoProvider for InternalProvider {
         self.guard.hash_data(data)
     }
 
-    fn sm4_gcm_encrypt(&self, plaintext: &[u8], _aad: &[u8]) -> PksResult<EncryptedBlob> {
+    fn sm4_gcm_encrypt(&self, plaintext: &[u8], aad: &[u8]) -> PksResult<EncryptedBlob> {
         Ok(EncryptedBlob {
             alg: ENC_SM4_GCM,
-            ciphertext: self.sm4.encrypt(plaintext),
+            ciphertext: sm4_gcm_encrypt(&self.sm4_key, plaintext, aad)?,
         })
     }
 
-    fn sm4_gcm_decrypt(&self, blob: &EncryptedBlob, _aad: &[u8]) -> PksResult<Vec<u8>> {
+    fn sm4_gcm_decrypt(&self, blob: &EncryptedBlob, aad: &[u8]) -> PksResult<Vec<u8>> {
         if blob.alg != ENC_SM4_GCM {
             return Err(PksError::StorageError("不支持的加密算法".into()));
         }
-        self.sm4
-            .decrypt(&blob.ciphertext)
-            .ok_or_else(|| PksError::StorageError("SM4-GCM 解密或认证失败".into()))
+        sm4_gcm_decrypt(&self.sm4_key, aad, &blob.ciphertext)
     }
 
     fn sm4_gcm_encrypt_with_key(
         &self,
         key: &[u8; 16],
         plaintext: &[u8],
-        _aad: &[u8],
+        aad: &[u8],
     ) -> PksResult<EncryptedBlob> {
-        let sm4 = Sm4Cipher::new(key);
         Ok(EncryptedBlob {
             alg: ENC_SM4_GCM,
-            ciphertext: sm4.encrypt(plaintext),
+            ciphertext: sm4_gcm_encrypt(key, plaintext, aad)?,
         })
     }
 
@@ -75,14 +73,12 @@ impl CryptoProvider for InternalProvider {
         &self,
         key: &[u8; 16],
         blob: &EncryptedBlob,
-        _aad: &[u8],
+        aad: &[u8],
     ) -> PksResult<Vec<u8>> {
         if blob.alg != ENC_SM4_GCM {
             return Err(PksError::StorageError("不支持的加密算法".into()));
         }
-        let sm4 = Sm4Cipher::new(key);
-        sm4.decrypt(&blob.ciphertext)
-            .ok_or_else(|| PksError::StorageError("SM4-GCM 解密或认证失败".into()))
+        sm4_gcm_decrypt(key, aad, &blob.ciphertext)
     }
 
     fn sm2_sign(&self, data: &[u8]) -> PksResult<Vec<u8>> {

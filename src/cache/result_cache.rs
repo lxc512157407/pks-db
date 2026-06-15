@@ -57,6 +57,16 @@ pub fn put(fp: String, response: DsqpResponse, _ttl: Option<Duration>) -> Arc<Ds
     }
     let arc = Arc::new(response);
     QUERY_CACHE.insert(fp, Arc::clone(&arc));
+    // A47: 消费 cache_recommendations — 对冷数据（Lru 策略）的表执行缓存淘汰
+    let current_table = arc.table.clone();
+    for rec in cache_recommendations() {
+        // 跳过当前表（刚插入），仅淘汰其他被判定为冷数据的表
+        if rec.table != current_table
+            && matches!(rec.strategy, crate::storage::adaptive_cache::CacheStrategy::Lru)
+        {
+            invalidate_table(&rec.table);
+        }
+    }
     arc
 }
 

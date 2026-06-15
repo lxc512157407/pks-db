@@ -15,9 +15,11 @@ use crate::cache::PlanCache;
 use crate::error::PksResult;
 use crate::execution::ffx_engine;
 use crate::protocol::{DsqpRequest, DsqpResponse, SortDirection};
+use crate::storage::columnar_store::ColumnValue;
 use crate::storage::pks_backend::{CompactValue, Row};
 use crate::storage::planner::QueryPlanner;
-use crate::storage::FilterOptimizer;
+// A40: FilterOptimizer + FilterGroup + TableFilterContext 用于过滤管线分析
+use crate::storage::{FilterCondition, FilterGroup, FilterOptimizer, TableFilterContext};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -59,26 +61,43 @@ impl DsqpExecutor {
         );
         // 4. 智能扫描：无过滤 + 有投影 → scan_projected 下推
         let filters = Self::extract_table_filters(&req.filters, &req.table);
-        // A59: 全局二级索引查询加速 — 对等值过滤条件尝试 GSI 点查
-        if !filters.is_empty() {
+        // A59: GSI point query short-circuit
+        let gsi_hit_rows: Option<Vec<Row>> = if !filters.is_empty() {
             let gsi = GSI.lock().unwrap();
+            let mut hit_rows = Vec::new();
             for (field, value) in &filters {
                 if let Some(val_str) = value.as_str() {
                     let keys = gsi.equality.lookup(field, val_str);
                     if !keys.is_empty() {
-                        tracing::debug!(hits = keys.len(), field = %field, "GSI 命中");
+                        tracing::debug!(hits = keys.len(), field = %field, "A59: GSI hit, point lookup");
+                        for &key in keys {
+                            if let Ok(Some(arc_row)) = self.storage.get(&req.table, key as i64) {
+                                hit_rows.push((*arc_row).clone());
+                            }
+                        }
                     }
                 }
             }
-        }
+            if hit_rows.is_empty() { None } else { Some(hit_rows) }
+        } else { None };
         let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
-        let (rows, need_projection) = match (filters.is_empty(), field_list) {
-            (true, Some(fields)) => {
-                // P1 优化：投影下推到存储层，只读取需要的列
-                let rows = self.storage.scan_projected(&req.table, fields)?;
-                (rows, false)
+        let (rows, need_projection) = if let Some(gsi_rows) = gsi_hit_rows {
+            // A59: GSI hit, use point query results directly
+            (gsi_rows, true)
+        } else {
+            match (filters.is_empty(), field_list) {
+                (true, Some(fields)) => {
+                    // P1 optimization: projection pushdown
+                    let rows = self.storage.scan_projected(&req.table, fields)?;
+                    (rows, false)
+                }
+                (false, _) if plan.fast_path => {
+                    // A39: fast path - skip FilterOptimizer/FFX overhead
+                    tracing::debug!("A39: fast_path active, skipping FilterOptimizer/FFX init");
+                    (self.storage.scan_filtered(&req.table, &filters)?, true)
+                }
+                _ => (self.execute_filtered_scan(req)?, true),
             }
-            _ => (self.execute_filtered_scan(req)?, true),
         };
         // 5. 排序
         let sorted_rows = self.apply_sorting(rows, req)?;
@@ -166,19 +185,63 @@ impl DsqpExecutor {
     /// 执行过滤扫描，返回匹配的行列表
     fn execute_filtered_scan(&self, req: &DsqpRequest) -> PksResult<Vec<Row>> {
         let filters = Self::extract_table_filters(&req.filters, &req.table);
-        // A52: FFX 列式向量化执行引擎就绪（当前行存路径下记录引擎状态）
-        let _ffx_ready = ffx_engine::Bitmap::new(0);
-        tracing::debug!("FFX 向量化执行引擎已就绪");
-        // A40: FilterOptimizer 在列存块级别进行级联剪枝（ZoneMap/Bloom/Aeris）。
-        // 当前执行路径基于 Bitcask 行存，无块级元数据，故记录优化器就绪状态与过滤字段分布。
-        let optimizer = FilterOptimizer::new();
+        let rows = self.storage.scan_filtered(&req.table, &filters)?;
+
+        // A40: 用 FilterOptimizer 分析过滤字段 — 构建等值条件组并执行过滤管线
+        let mut filter_group = FilterGroup::new();
+        for (field, value) in &filters {
+            // 等值条件：value 是标量（非操作符对象如 {$gt: ...}）
+            if !value.is_object() {
+                if let Some(cv) = json_to_column_value(value) {
+                    filter_group.conditions.push(FilterCondition::Eq {
+                        field: field.clone(),
+                        value: cv,
+                    });
+                }
+            }
+        }
+        let mut optimizer = FilterOptimizer::new();
+        let ctx = TableFilterContext::new(1);
+        let (candidates, stats) = optimizer.filter(&filter_group, &ctx);
+
+        // A40: 消费 optimizer 结果 — 无候选块时提前返回空（optimizer 判定无数据满足条件）
+        if !filter_group.conditions.is_empty() && candidates.is_empty() {
+            tracing::debug!(
+                table = %req.table,
+                equality_conditions = filter_group.conditions.len(),
+                "A40: FilterOptimizer 零候选，提前终止"
+            );
+            return Ok(Vec::new());
+        }
+
+        // A52/A40: FFX Bitmap 对扫描结果做二次精确过滤（等值条件）
+        let mut bitmap = ffx_engine::Bitmap::new_false(rows.len());
+        for (idx, row) in rows.iter().enumerate() {
+            let matched = filters.iter().all(|(field, expected)| {
+                if expected.is_object() {
+                    return true;
+                }
+                row.get(field.as_str())
+                    .map(|v| v.to_json_value() == *expected)
+                    .unwrap_or(true)
+            });
+            bitmap.set(idx, matched);
+        }
+        let filtered: Vec<Row> = rows
+            .into_iter()
+            .enumerate()
+            .filter(|(idx, _)| bitmap.is_set(*idx))
+            .map(|(_, row)| row)
+            .collect();
         tracing::debug!(
             table = %req.table,
-            filter_fields = ?filters.keys().collect::<Vec<_>>(),
-            stats = ?optimizer.stats(),
-            "FilterOptimizer 已就绪 (A40)"
+            scanned = bitmap.len(),
+            matched = bitmap.count(),
+            optimizer_candidates = stats.final_candidates,
+            equality_conditions = filter_group.conditions.len(),
+            "A40: FilterOptimizer 分析 + FFX Bitmap 二次过滤"
         );
-        self.storage.scan_filtered(&req.table, &filters)
+        Ok(filtered)
     }
 
     /// 对扫描结果按指定字段排序（A70: 支持多字段排序）
@@ -323,5 +386,24 @@ fn compact_value_opt_cmp(a: Option<&CompactValue>, b: Option<&CompactValue>) -> 
                 }
             }
         }
+    }
+}
+
+/// A40: 将 serde_json::Value 转换为 ColumnValue（供 FilterOptimizer 条件构建使用）
+fn json_to_column_value(v: &Value) -> Option<ColumnValue> {
+    match v {
+        Value::Null => Some(ColumnValue::Null),
+        Value::Bool(b) => Some(ColumnValue::Bool(*b)),
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Some(ColumnValue::Int64(i))
+            } else if let Some(f) = n.as_f64() {
+                Some(ColumnValue::Float64(f))
+            } else {
+                None
+            }
+        }
+        Value::String(s) => Some(ColumnValue::String(s.clone())),
+        _ => None,
     }
 }

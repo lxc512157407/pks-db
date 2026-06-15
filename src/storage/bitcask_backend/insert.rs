@@ -68,6 +68,14 @@ impl BitcaskBackend {
             .entry(table.to_string())
             .or_default()
             .insert(row.key, Arc::new(row.clone()));
+        // A56: update field index for indexed fields
+        let values_map: HashMap<String, Value> = row
+            .field_names
+            .iter()
+            .zip(row.values.iter())
+            .map(|(k, v)| (k.clone(), v.to_json_value()))
+            .collect();
+        self.update_index(table, row.key, &values_map);
         Ok(())
     }
 
@@ -164,7 +172,6 @@ impl BitcaskBackend {
     }
 
     /// 更新字段索引
-    #[allow(dead_code)]
     pub(crate) fn update_index(&self, table: &str, key: i64, values: &HashMap<String, Value>) {
         let indexed_fields: Vec<String> = if let Some(entity) = crate::entity::get_entity(table) {
             entity

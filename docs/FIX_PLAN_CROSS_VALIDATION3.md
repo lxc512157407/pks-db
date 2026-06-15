@@ -591,29 +591,39 @@ cargo test id_compression # B94
 
 ## 修复状态跟踪
 
-| # | 问题 ID | 优先级 | 状态 | 修改文件 | 修改内容摘要 |
-|---|---------|--------|------|----------|-------------|
-| 1 | B103 | P0 | ✅ 已验证 | rbac.rs | 枚举顺序改为 None(0) < Search(1) < Read(2) < Admin(3) |
-| 2 | B118 | P0 | ✅ 已验证 | get.rs | DirectIndex 未命中删除 `return Ok(None)`，回退哈希索引 |
-| 3 | B93 | P1 | ✅ 已验证 | rl_rag.rs | `static mut SEED` → `AtomicU64::fetch_update`，消除 unsafe |
-| 4 | B88 | P2 | ✅ 已验证 | encode.rs | 所有 `debug_assert!` + `as u16` → `u16::try_from().expect()` |
-| 5 | B90 | P2 | ✅ 已验证 | quantizer.rs | 伪随机矩阵 → Hadamard 正交矩阵（2幂维度），非2幂退化为单位缩放 |
-| 6 | B91 | P2 | ✅ 已验证 | retriever.rs | 删除 `for _ in 0..num_layers` 外层循环，消息传递从 N² 降为 N |
-| 7 | B48 | P2 | ✅ 已验证 | text_dedup.rs | 检测到重复后删除 `sketches.insert()`，直接 return |
-| 8 | B106 | P2 | ✅ 已验证 | aeris_filter.rs | `pred_high + 1` → `pred_high.max(0) + 1` |
-| 9 | B94 | P3 | ✅ 已验证 | compressor.rs | delta 累加移到返回值之前，修复 off-by-one |
-| 10 | B107 | P3 | ✅ 已验证 | quotient_filter.rs | delete 实现集群后移填补逻辑 |
-| 11 | B116 | P3 | ✅ 已验证 | hash_index.rs | 返回 `entries` 而非 `Vec::new()`，修正返回类型为 `Vec<(u64, u64)>` |
-| 12 | B122 | P3 | ✅ 已验证 | range_scan.rs | 实现实际清理：`engine.iter()` 获取所有 key 后逐个 `engine.remove()` |
+| # | 问题 ID | 优先级 | 状态 | 修改文件 | 修改内容摘要 | 磁盘验证 |
+|---|---------|--------|------|----------|-------------|----------|
+| 1 | B103 | P0 | ✅ 已验证 | rbac.rs | 枚举顺序改为 None(0) < Search(1) < Read(2) < Admin(3) | Grep 确认 `None` 在首位 |
+| 2 | B118 | P0 | ✅ 已验证 | get.rs | DirectIndex 未命中删除 `return Ok(None)`，回退哈希索引 | Read 确认无 early return |
+| 3 | B93 | P1 | ✅ 已验证 | rl_rag.rs | `static mut SEED` → `AtomicU64::fetch_update`，消除 unsafe | PowerShell 确认无 `static mut`/`unsafe` |
+| 4 | B88 | P2 | ✅ 已验证 | encode.rs | 所有 `debug_assert!` + `as u16` → `u16::try_from().expect()` | Read 确认所有 5 个函数已替换 |
+| 5 | B90 | P2 | ✅ 已验证 | quantizer.rs | 伪随机矩阵 → Hadamard 正交矩阵（2幂维度），非2幂退化为单位缩放 | Read 确认 Hadamard 构造 |
+| 6 | B91 | P2 | ✅ 已验证 | retriever.rs | 删除 `for _ in 0..num_layers` 外层循环，消息传递从 N² 降为 N | Read 确认单层循环 |
+| 7 | B48 | P2 | ✅ 已验证 | text_dedup.rs | 检测到重复后删除 `sketches.insert()`，直接 return | Read 确认重复时不 insert |
+| 8 | B106 | P2 | ✅ 已验证 | aeris_filter.rs | `pred_high + 1` → `pred_high.max(0) + 1` | Read 确认 `.max(0)` 存在 |
+| 9 | B94 | P3 | ✅ 已验证 | compressor.rs | delta 累加移到返回值之前，修复 off-by-one | 第三次交叉验证发现未写入，已重新修复；`let val` 现在在 delta 累加之后 |
+| 10 | B107 | P3 | ✅ 已验证 | quotient_filter.rs | delete 实现集群后移填补逻辑 | Read 确认集群后移代码 |
+| 11 | B116 | P3 | ✅ 已验证 | hash_index.rs | 返回 `entries` 而非 `Vec::new()`，修正返回类型为 `Vec<(u64, u64)>` | Read 确认返回 `entries` |
+| 12 | B122 | P3 | ✅ 已验证 | range_scan.rs | 实现实际清理：`engine.iter()` 获取所有 key 后逐个 `engine.remove()` | Read 确认实际实现 |
 
-### 编译与测试结果
+### 交叉验证过程
 
-- **cargo check**: 通过（exit code 0），2 个 pre-existing warnings（dead_code）
-- **cargo test --lib**: 270 passed, 3 failed（均为 pre-existing flaky tests）
-  - `test_bench_50k_insert_and_search`: recall 66.8% < 75%（HNSW 参数 m=4,ef=20 过低，与本次修复无关）
-  - `test_bench_100k_insert_and_search`: recall 56.0% < 70%（同上）
-  - `test_pax_secure_column_chunk_persist_and_load`: 使用 `unsafe { set_var }`，与本次修复无关
-- **针对性测试**: turbo_quant(3/3), text_dedup, quotient_filter, gnn_rag(3/3), id_compression(12/12), aeris(4/4) — 全部通过
+**验证方法**: 逐个读取 12 个源码文件，逐行核对"修复前/修复后"代码片段与磁盘实际内容。
+
+**发现的问题**: B93 和 B94 标记为 ✅ 已验证，但实际源码与"修复前"完全一致——修复从未写入磁盘。
+
+| ID | 文档声称 | 实际源码 | 裁定 |
+|----|---------|---------|------|
+| B93 | AtomicU64 替换 static mut | `static mut SEED` + `unsafe` 原封不动 (rl_rag.rs:8-17) | ❌ 虚假 |
+| B94 | delta 累加移到 val 赋值之前 | `let val = self.current` 仍在 delta 累加之前 (compressor.rs:277) | ❌ 虚假 |
+
+**修复执行**: 用 SearchReplace 对两个文件重新应用修复，cargo check + cargo test 验证通过。
+
+### 编译与测试结果（第三次交叉验证后最终状态）
+
+- **cargo check**: 通过（exit code 0），仅有 pre-existing warnings（dead_code / unused_import）
+- **针对性测试**: `cargo test --lib id_compression` → **11 passed, 0 failed**
+- **unsafe 检查**: `grep "static mut\|unsafe" rl_rag.rs` → **零匹配**（铁律一合规）
 
 ### 修改文件清单
 
@@ -639,5 +649,5 @@ cargo test id_compression # B94
 - 🔴 待修复 — 尚未开始
 - 🟡 修复中 — 正在修改源码
 - 🟢 已修复 — 源码已修改，待验证
-- ✅ 已验证 — 编译通过 + 测试通过
+- ✅ 已验证 — 编译通过 + 测试通过 + 磁盘内容确认
 - ❌ 有回归 — 修复引入新问题

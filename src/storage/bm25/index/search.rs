@@ -77,10 +77,19 @@ impl TextPostingIndex {
         }
 
         let mut seen = std::collections::HashSet::new();
-        let tokens: Vec<String> = tokens
+        let mut tokens: Vec<String> = tokens
             .into_iter()
             .filter(|t| seen.insert(t.clone()))
             .collect();
+
+        // A46: query expansion using predicted likely terms
+        let likely_terms = self.predicted_likely_terms();
+        for term in likely_terms {
+            if !tokens.contains(&term) && self.data.postings.contains_key(&term) {
+                tokens.push(term);
+            }
+        }
+
         let mut scores: HashMap<u64, f32> = HashMap::new();
 
         for term in &tokens {

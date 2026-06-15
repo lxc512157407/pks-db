@@ -1,34 +1,34 @@
-//! 核心压缩结构模块
+﻿//! 鏍稿績鍘嬬缉缁撴瀯妯″潡
 //!
-//! 包含 CompressedIdList（排序差分 + 位打包压缩列表）、
-//! PrefixSumIndex（前缀和加速随机访问索引）和 CompressedIdIter（迭代器）。
+//! 鍖呭惈 CompressedIdList锛堟帓搴忓樊鍒?+ 浣嶆墦鍖呭帇缂╁垪琛級銆?
+//! PrefixSumIndex锛堝墠缂€鍜屽姞閫熼殢鏈鸿闂储寮曪級鍜?CompressedIdIter锛堣凯浠ｅ櫒锛夈€?
 //!
-//! 压缩流程：排序 → 差分编码 → 位打包
-//! 利用论文核心洞察：邻居列表中的 ID 顺序不影响搜索结果，
-//! 因此可以重排为最优编码顺序。
+//! 鍘嬬缉娴佺▼锛氭帓搴?鈫?宸垎缂栫爜 鈫?浣嶆墦鍖?
+//! 鍒╃敤璁烘枃鏍稿績娲炲療锛氶偦灞呭垪琛ㄤ腑鐨?ID 椤哄簭涓嶅奖鍝嶆悳绱㈢粨鏋滐紝
+//! 鍥犳鍙互閲嶆帓涓烘渶浼樼紪鐮侀『搴忋€?
 
 use super::bitpack::{bitpack, bitunpack, bitunpack_one, bitunpack_range};
 
-/// 压缩后的 ID 列表
+/// 鍘嬬缉鍚庣殑 ID 鍒楄〃
 #[derive(Debug, Clone)]
 pub struct CompressedIdList {
-    /// 排序后的最小值（差分基准）
+    /// 鎺掑簭鍚庣殑鏈€灏忓€硷紙宸垎鍩哄噯锛?
     pub(super) base: u64,
-    /// 位打包数据：每个差分值用 bits_per_id 位存储
+    /// 浣嶆墦鍖呮暟鎹細姣忎釜宸垎鍊肩敤 bits_per_id 浣嶅瓨鍌?
     pub(super) packed: Vec<u64>,
-    /// 每个差分值的位数
+    /// 姣忎釜宸垎鍊肩殑浣嶆暟
     pub(super) bits_per_id: u8,
-    /// 元素数量
+    /// 鍏冪礌鏁伴噺
     pub(super) len: u32,
-    /// O(1) 访问前缀和缓存（compress 时一次性构建）
+    /// O(1) 璁块棶鍓嶇紑鍜岀紦瀛橈紙compress 鏃朵竴娆℃€ф瀯寤猴級
     pub(super) prefix_sum: Option<PrefixSumIndex>,
 }
 
 impl CompressedIdList {
-    /// 压缩一组 ID（排序无关性 → 排序 + 差分 + 位打包）
+    /// 鍘嬬缉涓€缁?ID锛堟帓搴忔棤鍏虫€?鈫?鎺掑簭 + 宸垎 + 浣嶆墦鍖咃級
     ///
-    /// 利用论文核心洞察：邻居列表中的 ID 顺序不影响搜索结果，
-    /// 因此可以重排为最优编码顺序（升序 → 差分 → 小值）
+    /// 鍒╃敤璁烘枃鏍稿績娲炲療锛氶偦灞呭垪琛ㄤ腑鐨?ID 椤哄簭涓嶅奖鍝嶆悳绱㈢粨鏋滐紝
+    /// 鍥犳鍙互閲嶆帓涓烘渶浼樼紪鐮侀『搴忥紙鍗囧簭 鈫?宸垎 鈫?灏忓€硷級
     pub fn compress(ids: &[u64]) -> Self {
         if ids.is_empty() {
             return Self {
@@ -40,20 +40,20 @@ impl CompressedIdList {
             };
         }
 
-        // 排序使差分最小化（论文 Section 3: ordering invariance）
+        // 鎺掑簭浣垮樊鍒嗘渶灏忓寲锛堣鏂?Section 3: ordering invariance锛?
         let mut sorted: Vec<u64> = ids.to_vec();
         sorted.sort_unstable();
 
         let base = sorted[0];
 
-        // 差分编码：存储 base + delta_0, delta_1, ...
+        // 宸垎缂栫爜锛氬瓨鍌?base + delta_0, delta_1, ...
         let mut deltas: Vec<u64> = Vec::with_capacity(sorted.len());
-        deltas.push(0); // 第一个元素相对 base 的差分为 0
+        deltas.push(0); // 绗竴涓厓绱犵浉瀵?base 鐨勫樊鍒嗕负 0
         for i in 1..sorted.len() {
             deltas.push(sorted[i] - sorted[i - 1]);
         }
 
-        // 找最大差分值以确定位宽
+        // 鎵炬渶澶у樊鍒嗗€间互纭畾浣嶅
         let max_delta = *deltas.iter().max().unwrap_or(&0);
         let bits_per_id = if max_delta == 0 {
             0
@@ -61,14 +61,14 @@ impl CompressedIdList {
             64 - max_delta.leading_zeros() as u8
         };
 
-        // 位打包：将所有差分值紧凑存储
+        // 浣嶆墦鍖咃細灏嗘墍鏈夊樊鍒嗗€肩揣鍑戝瓨鍌?
         let packed = if bits_per_id == 0 {
             Vec::new()
         } else {
             bitpack(&deltas, bits_per_id)
         };
 
-        // A31: compress 时一次性构建前缀和，get() 直接 O(1)
+        // A31: compress 鏃朵竴娆℃€ф瀯寤哄墠缂€鍜岋紝get() 鐩存帴 O(1)
         let prefix_sum = if bits_per_id > 0 && ids.len() > 1 {
             let mut sums = Vec::with_capacity(sorted.len());
             let mut sum = 0u64;
@@ -93,23 +93,23 @@ impl CompressedIdList {
         }
     }
 
-    /// 解压为原始 ID 列表（恢复为未排序的原始输入）
+    /// 瑙ｅ帇涓哄師濮?ID 鍒楄〃锛堟仮澶嶄负鏈帓搴忕殑鍘熷杈撳叆锛?
     ///
-    /// 注意：由于排序无关性，返回的是排序后的 ID，但搜索结果不受影响
+    /// 娉ㄦ剰锛氱敱浜庢帓搴忔棤鍏虫€э紝杩斿洖鐨勬槸鎺掑簭鍚庣殑 ID锛屼絾鎼滅储缁撴灉涓嶅彈褰卞搷
     pub fn decompress(&self) -> Vec<u64> {
         if self.len == 0 {
             return Vec::new();
         }
 
         if self.bits_per_id == 0 {
-            // 所有 ID 相同
+            // 鎵€鏈?ID 鐩稿悓
             return vec![self.base; self.len as usize];
         }
 
         let deltas = bitunpack(&self.packed, self.bits_per_id, self.len as usize);
 
-        // 差分解码：累加恢复排序后的 ID
-        // deltas[0] == 0（首元素相对 base 的差分），故首次累加得到 base
+        // 宸垎瑙ｇ爜锛氱疮鍔犳仮澶嶆帓搴忓悗鐨?ID
+        // deltas[0] == 0锛堥鍏冪礌鐩稿 base 鐨勫樊鍒嗭級锛屾晠棣栨绱姞寰楀埌 base
         let mut result = Vec::with_capacity(self.len as usize);
         let mut current = self.base;
         for delta in deltas {
@@ -119,9 +119,9 @@ impl CompressedIdList {
         result
     }
 
-    /// 随机访问：解压第 index 个 ID — O(1)
+    /// 闅忔満璁块棶锛氳В鍘嬬 index 涓?ID 鈥?O(1)
     ///
-    /// compress 时已构建前缀和缓存，直接 O(1) 查询。
+    /// compress 鏃跺凡鏋勫缓鍓嶇紑鍜岀紦瀛橈紝鐩存帴 O(1) 鏌ヨ銆?
     pub fn get(&self, index: usize) -> u64 {
         if index >= self.len as usize {
             return 0;
@@ -131,12 +131,12 @@ impl CompressedIdList {
             return self.base;
         }
 
-        // A31: 使用 compress 时预计算的前缀和，O(1) 随机访问
+        // A31: 浣跨敤 compress 鏃堕璁＄畻鐨勫墠缂€鍜岋紝O(1) 闅忔満璁块棶
         if let Some(ref ps) = self.prefix_sum {
             return ps.get(index);
         }
 
-        // fallback: O(n) 差分累加（不应到达此路径）
+        // fallback: O(n) 宸垎绱姞锛堜笉搴斿埌杈炬璺緞锛?
         let mut val = self.base;
         for i in 0..=index {
             let d = bitunpack_one(&self.packed, self.bits_per_id, i);
@@ -147,9 +147,9 @@ impl CompressedIdList {
         val
     }
 
-    /// 批量随机访问：解压指定范围的 ID
+    /// 鎵归噺闅忔満璁块棶锛氳В鍘嬫寚瀹氳寖鍥寸殑 ID
     ///
-    /// 比 get() 逐个调用更高效，利用位解包的连续性
+    /// 姣?get() 閫愪釜璋冪敤鏇撮珮鏁堬紝鍒╃敤浣嶈В鍖呯殑杩炵画鎬?
     pub fn get_range(&self, start: usize, end: usize) -> Vec<u64> {
         let end = end.min(self.len as usize);
         if start >= end {
@@ -162,7 +162,7 @@ impl CompressedIdList {
 
         let deltas = bitunpack_range(&self.packed, self.bits_per_id, start, end);
 
-        // 差分累加：需要 start 之前的前缀和
+        // 宸垎绱姞锛氶渶瑕?start 涔嬪墠鐨勫墠缂€鍜?
         let mut prefix = self.base;
         for i in 0..start {
             prefix += bitunpack_one(&self.packed, self.bits_per_id, i);
@@ -177,27 +177,27 @@ impl CompressedIdList {
         result
     }
 
-    /// 返回元素数量
+    /// 杩斿洖鍏冪礌鏁伴噺
     pub fn len(&self) -> usize {
         self.len as usize
     }
 
-    /// 返回是否为空
+    /// 杩斿洖鏄惁涓虹┖
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
 
-    /// 返回压缩后内存占用（字节）
+    /// 杩斿洖鍘嬬缉鍚庡唴瀛樺崰鐢紙瀛楄妭锛?
     pub fn compressed_size(&self) -> usize {
         self.packed.len() * 8 + 8 + 1 + 4
     }
 
-    /// 返回原始内存占用（字节）
+    /// 杩斿洖鍘熷鍐呭瓨鍗犵敤锛堝瓧鑺傦級
     pub fn original_size(&self) -> usize {
         self.len as usize * 8
     }
 
-    /// 返回压缩比
+    /// 杩斿洖鍘嬬缉姣?
     pub fn compression_ratio(&self) -> f64 {
         if self.original_size() == 0 {
             return 1.0;
@@ -205,7 +205,7 @@ impl CompressedIdList {
         self.original_size() as f64 / self.compressed_size() as f64
     }
 
-    /// 迭代器：顺序解压所有 ID
+    /// 杩唬鍣細椤哄簭瑙ｅ帇鎵€鏈?ID
     pub fn iter(&self) -> CompressedIdIter<'_> {
         CompressedIdIter {
             list: self,
@@ -214,10 +214,10 @@ impl CompressedIdList {
         }
     }
 
-    /// 前缀和缓存，加速随机访问
+    /// 鍓嶇紑鍜岀紦瀛橈紝鍔犻€熼殢鏈鸿闂?
     ///
-    /// 在 HNSW 搜索场景中，邻居列表会被反复访问，
-    /// 预计算前缀和可将 get() 从 O(n) 降为 O(1)
+    /// 鍦?HNSW 鎼滅储鍦烘櫙涓紝閭诲眳鍒楄〃浼氳鍙嶅璁块棶锛?
+    /// 棰勮绠楀墠缂€鍜屽彲灏?get() 浠?O(n) 闄嶄负 O(1)
     pub fn build_prefix_sum(&self) -> Option<PrefixSumIndex> {
         if self.len == 0 || self.bits_per_id == 0 {
             return None;
@@ -238,7 +238,7 @@ impl CompressedIdList {
     }
 }
 
-/// 前缀和索引：加速压缩 ID 列表的随机访问
+/// 鍓嶇紑鍜岀储寮曪細鍔犻€熷帇缂?ID 鍒楄〃鐨勯殢鏈鸿闂?
 #[derive(Debug, Clone)]
 pub struct PrefixSumIndex {
     base: u64,
@@ -246,7 +246,7 @@ pub struct PrefixSumIndex {
 }
 
 impl PrefixSumIndex {
-    /// O(1) 随机访问第 index 个 ID
+    /// O(1) 闅忔満璁块棶绗?index 涓?ID
     pub fn get(&self, index: usize) -> u64 {
         self.prefix_sums
             .get(index)
@@ -254,13 +254,13 @@ impl PrefixSumIndex {
             .unwrap_or(0)
     }
 
-    /// 返回元素数量
+    /// 杩斿洖鍏冪礌鏁伴噺
     pub fn len(&self) -> usize {
         self.prefix_sums.len()
     }
 }
 
-/// 压缩 ID 列表的迭代器
+/// 鍘嬬缉 ID 鍒楄〃鐨勮凯浠ｅ櫒
 pub struct CompressedIdIter<'a> {
     list: &'a CompressedIdList,
     pos: usize,
@@ -274,11 +274,11 @@ impl Iterator for CompressedIdIter<'_> {
         if self.pos >= self.list.len as usize {
             return None;
         }
-        let val = self.current;
         if self.list.bits_per_id > 0 && self.pos > 0 {
             let delta = bitunpack_one(&self.list.packed, self.list.bits_per_id, self.pos);
             self.current += delta;
         }
+        let val = self.current;
         self.pos += 1;
         Some(val)
     }

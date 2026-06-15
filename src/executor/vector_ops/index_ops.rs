@@ -103,4 +103,46 @@ impl DsqpExecutor {
             Some(1),
         ))
     }
+
+    /// F3: 向量索引统计信息（暴露 HybridOptimizerStats）
+    pub fn execute_vector_stats(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
+
+        let stores = VECTOR_STORES
+            .read()
+            .map_err(|e| PksError::Internal(format!("获取向量索引读锁失败: {}", e)))?;
+
+        let data = match stores.get(&store_key) {
+            Some(store) => {
+                let store = store.lock();
+                let stats = store.optimizer_stats();
+                let engine = format!("{:?}", store.engine_type());
+                vec![HashMap::from([
+                    ("engine".into(), json!(engine)),
+                    ("vector_count".into(), json!(store.len())),
+                    ("dimensions".into(), json!(store.dim())),
+                    ("total_optimizations".into(), json!(stats.total_optimizations)),
+                    ("pre_filter_count".into(), json!(stats.pre_filter_count)),
+                    ("post_filter_count".into(), json!(stats.post_filter_count)),
+                    ("mid_filter_count".into(), json!(stats.mid_filter_count)),
+                    ("cached_filters".into(), json!(stats.cached_filters)),
+                ])]
+            }
+            None => {
+                return Ok(DsqpResponse::ok(
+                    "vector_stats",
+                    &req.table,
+                    vec![HashMap::from([("message".into(), json!("未找到向量索引"))])],
+                    Some(0),
+                ));
+            }
+        };
+
+        Ok(DsqpResponse::ok(
+            "vector_stats",
+            &req.table,
+            data,
+            Some(1),
+        ))
+    }
 }

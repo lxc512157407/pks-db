@@ -221,21 +221,25 @@ impl DsqpExecutor {
             }
         }
 
-        let rows = if stf.is_empty() {
+        let mut rows = if stf.is_empty() {
             self.storage.scan(&req.table)?
         } else {
             self.storage.scan_filtered(&req.table, &stf)?
         };
 
-        // A60: 大数据集近似聚合
+        // A60: large dataset approximate aggregation - actual sampling
         let total_rows = rows.len();
         if total_rows > 100_000 {
             let sample_size =
                 crate::storage::approximate_query::calculate_sample_size(0.95, 0.95, total_rows);
+            let step = (total_rows / sample_size).max(1);
+            rows = rows.into_iter().step_by(step).collect();
             tracing::debug!(
                 total = total_rows,
+                sampled = rows.len(),
                 sample_size,
-                "A60: 数据量超阈值，近似聚合引擎已就绪"
+                step,
+                "A60: sampled for approximate aggregation"
             );
         }
 

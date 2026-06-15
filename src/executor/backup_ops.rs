@@ -88,6 +88,38 @@ impl DsqpExecutor {
         }
         tracing::info!(count = entity_defs.len(), "Entity 定义已加入备份 (A64)");
 
+        // A64: 备份 KV 行数据到 sidecar 二进制文件
+        let kv_path = format!("{}.kv.bin", path_str);
+        let mut total_kv_rows = 0u64;
+        if let Ok(kv_file) = std::fs::File::create(&kv_path) {
+            let mut kw = std::io::BufWriter::new(kv_file);
+            let write_res: PksResult<()> = (|| {
+                kw.write_all(&(entity_names.len() as u32).to_le_bytes())?;
+                for table_name in &entity_names {
+                    let rows = self.storage.scan(table_name)?;
+                    let name_bytes = table_name.as_bytes();
+                    kw.write_all(&(name_bytes.len() as u32).to_le_bytes())?;
+                    kw.write_all(name_bytes)?;
+                    kw.write_all(&(rows.len() as u32).to_le_bytes())?;
+                    for row in &rows {
+                        let row_bytes = crate::storage::bitcask_backend::serialize::serialize_row(
+                            row, table_name,
+                        );
+                        kw.write_all(&row.key.to_le_bytes())?;
+                        kw.write_all(&(row_bytes.len() as u32).to_le_bytes())?;
+                        kw.write_all(&row_bytes)?;
+                    }
+                    total_kv_rows += rows.len() as u64;
+                }
+                kw.flush()?;
+                Ok(())
+            })();
+            if let Err(e) = write_res {
+                tracing::warn!(error = %e, "A64: KV 行数据备份写入失败");
+            }
+            tracing::info!(rows = total_kv_rows, "KV 行数据已加入备份 (A64)");
+        }
+
         Ok(DsqpResponse::ok(
             "backup",
             &req.table,
@@ -96,6 +128,7 @@ impl DsqpExecutor {
                 ("vectors".into(), json!(total_vectors)),
                 ("path".into(), json!(path_str)),
                 ("entities".into(), json!(entity_defs.len())),
+                ("kv_rows".into(), json!(total_kv_rows)),
             ])],
             Some(stores.len() as u64),
         ))
@@ -160,6 +193,54 @@ impl DsqpExecutor {
             }
         }
 
+        // A64: 恢复 KV 行数据（从 sidecar 二进制文件）
+        let kv_path = format!("{}.kv.bin", path_str);
+        let mut total_kv_restored = 0u64;
+        if let Ok(kv_file) = std::fs::File::open(&kv_path) {
+            let mut kr = std::io::BufReader::new(kv_file);
+            let mut buf4 = [0u8; 4];
+            let mut buf8 = [0u8; 8];
+            let restore_res: PksResult<()> = (|| {
+                kr.read_exact(&mut buf4).map_err(Self::io_err)?;
+                let num_kv_tables = u32::from_le_bytes(buf4) as usize;
+                for _ in 0..num_kv_tables {
+                    kr.read_exact(&mut buf4).map_err(Self::io_err)?;
+                    let name_len = u32::from_le_bytes(buf4) as usize;
+                    let mut name_buf = vec![0u8; name_len];
+                    kr.read_exact(&mut name_buf).map_err(Self::io_err)?;
+                    let table_name = String::from_utf8(name_buf)
+                        .map_err(|e| PksError::Internal(format!("表名解码失败: {}", e)))?;
+                    kr.read_exact(&mut buf4).map_err(Self::io_err)?;
+                    let num_rows = u32::from_le_bytes(buf4) as usize;
+                    for _ in 0..num_rows {
+                        kr.read_exact(&mut buf8).map_err(Self::io_err)?;
+                        let key = i64::from_le_bytes(buf8);
+                        kr.read_exact(&mut buf4).map_err(Self::io_err)?;
+                        let row_len = u32::from_le_bytes(buf4) as usize;
+                        let mut row_bytes = vec![0u8; row_len];
+                        kr.read_exact(&mut row_bytes).map_err(Self::io_err)?;
+                        if let Some(row) =
+                            crate::storage::bitcask_backend::serialize::deserialize_row(
+                                &row_bytes,
+                                &table_name,
+                            )
+                        {
+                            let values: Vec<crate::storage::pks_backend::CompactValue> =
+                                row.values.into_vec();
+                            self.storage
+                                .insert_binary(&table_name, key, &values)?;
+                            total_kv_restored += 1;
+                        }
+                    }
+                }
+                Ok(())
+            })();
+            if let Err(e) = restore_res {
+                tracing::warn!(error = %e, "A64: KV 行数据恢复失败");
+            }
+            tracing::info!(rows = total_kv_restored, "KV 行数据已恢复 (A64)");
+        }
+
         // 读取头部
         let mut magic = [0u8; 4];
         r.read_exact(&mut magic).map_err(Self::io_err)?;
@@ -207,6 +288,7 @@ impl DsqpExecutor {
             vec![HashMap::from([
                 ("tables".into(), json!(num_tables)),
                 ("vectors".into(), json!(total_restored)),
+                ("kv_rows".into(), json!(total_kv_restored)),
             ])],
             Some(num_tables as u64),
         ))

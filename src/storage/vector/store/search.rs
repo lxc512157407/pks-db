@@ -12,6 +12,14 @@ fn query_features_fingerprint(features: &[f32]) -> Vec<u8> {
 
 impl VectorStore {
     pub fn search(&mut self, query: &[f32], k: usize) -> Vec<SearchResult> {
+        // A20: 先查语义缓存，命中则直接返回
+        if let Some(cached) = self.semantic_cache_optimizer.lookup(query) {
+            tracing::debug!(results = cached.len(), "A20: 语义缓存命中");
+            return cached
+                .into_iter()
+                .map(|(id, score)| SearchResult { id, score })
+                .collect();
+        }
         let (ef_search, batch_factor, nprobe, cache_limit) = self.compute_search_params(query, k);
         // A4: cache_limit drives semantic cache capacity (no longer just logging)
         self.semantic_cache_optimizer.set_max_entries(cache_limit);
@@ -20,6 +28,24 @@ impl VectorStore {
         let raw_results = self.execute_search(query, k, ef_search, batch_factor, nprobe);
         let latency_us = search_start.elapsed().as_micros() as u64;
         self.post_search_feedback(query, k, &raw_results, latency_us);
+
+        // A34: 向量水印完整性校验 — 启用水印后验证数据集版权
+        if self.watermark.is_some() {
+            let wm = self.verify_watermark(super::features::WATERMARK_PAYLOAD);
+            if wm.total_bits > 0 {
+                tracing::debug!(
+                    confidence = wm.confidence,
+                    matched = wm.matched_bits,
+                    total = wm.total_bits,
+                    detected = wm.detected,
+                    "A34: 向量水印完整性校验"
+                );
+            }
+        }
+
+        // A20: 将搜索结果写入语义缓存供后续复用
+        let cached_results: Vec<(u64, f32)> = raw_results.iter().copied().collect();
+        self.semantic_cache_optimizer.insert(query, cached_results);
         raw_results.into_iter().map(|(id, score)| SearchResult { id, score }).collect()
     }
 
@@ -96,9 +122,15 @@ impl VectorStore {
     pub fn search_with_feedback(&mut self, query: &[f32], k: usize) -> Vec<SearchResult> { self.search(query, k) }
 
     pub fn batch_search(&mut self, queries: &[Vec<f32>], k: usize) -> Vec<Vec<SearchResult>> {
-        let _tuning = self.self_learning.recommend_params(&super::super::self_learning::workload::WorkloadProfile { avg_dim: if queries.is_empty() { 0 } else { queries[0].len() }, avg_k: k, filter_ratio: 0.5, qps: 100.0, total_vectors: self.len(), read_ratio: 0.8 });
+        let tuning = self.self_learning.recommend_params(&super::super::self_learning::workload::WorkloadProfile { avg_dim: if queries.is_empty() { 0 } else { queries[0].len() }, avg_k: k, filter_ratio: 0.5, qps: 100.0, total_vectors: self.len(), read_ratio: 0.8 });
         let start = std::time::Instant::now();
-        let all_results = self.router.batch_search(queries, k);
+        // A5: 消费 tuning.ef_search — 有推荐值时逐查询应用 ef 覆盖，否则走批量路径
+        let all_results = if tuning.ef_search > 0 {
+            let ef = Some(tuning.ef_search);
+            queries.iter().map(|q| self.router.search_with_ef(q, k, ef)).collect()
+        } else {
+            self.router.batch_search(queries, k)
+        };
         let latency_us = start.elapsed().as_micros() as u64;
         let per_query_latency = latency_us / queries.len().max(1) as u64;
         let total_vectors = self.len();

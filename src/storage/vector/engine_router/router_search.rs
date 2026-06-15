@@ -79,10 +79,31 @@ impl VectorEngineRouter {
         let latency_us = start.elapsed().as_micros() as u64;
         // A28: 鍔ㄦ€佸彫鍥炵巼浼拌 鈥?鍩虹鍊奸殢寮曟搸绫诲瀷銆佺粨鏋滄暟銆乲 鐨勫叧绯昏皟鏁?
         // HNSW 閫氬父鍙洖鏇撮珮 (base 0.92)锛孖VF-PQ 鐣ヤ綆 (base 0.85)
-        let engine_base = match effective_engine {
+        // A28: dynamic recall base from UTune sliding-window history (replaces hardcoded base)
+        let utune_ro = self.utune.read().unwrap();
+        let cand_key = match effective_engine {
+            EngineType::Hnsw => IndexCandidate::Hnsw,
+            EngineType::IvfPq => IndexCandidate::IvfPq,
+        };
+        let fallback_base = match effective_engine {
             EngineType::Hnsw => 0.92,
             EngineType::IvfPq => 0.85,
         };
+        let engine_base = utune_ro
+            .observations
+            .get(&cand_key)
+            .and_then(|obs| {
+                if obs.is_empty() {
+                    None
+                } else {
+                    let start_idx = obs.len().saturating_sub(20);
+                    let window = &obs[start_idx..];
+                    let avg = window.iter().map(|o| o.recall).sum::<f32>() / window.len() as f32;
+                    Some(avg)
+                }
+            })
+            .unwrap_or(fallback_base);
+        drop(utune_ro);
         let result_ratio = results.len() as f32 / k.max(1) as f32;
         let recall_est = if results.is_empty() {
             0.0

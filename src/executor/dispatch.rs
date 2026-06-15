@@ -31,6 +31,23 @@ static CRYPTO_GUARD: once_cell::sync::Lazy<
     std::sync::Mutex::new(crate::storage::crypto_guard::CryptoGuard::from_env().unwrap_or_default())
 });
 
+// A58: 最近一次 SM3 完整性哈希（供外部审计/校验读取）
+static LAST_INTEGRITY_HASH: once_cell::sync::Lazy<std::sync::RwLock<[u8; 32]>> =
+    once_cell::sync::Lazy::new(|| std::sync::RwLock::new([0u8; 32]));
+
+/// A58: 获取最近一次 CryptoGuard SM3 完整性哈希
+pub fn last_integrity_hash() -> [u8; 32] {
+    LAST_INTEGRITY_HASH
+        .read()
+        .map(|g| *g)
+        .unwrap_or([0u8; 32])
+}
+
+
+// A57: last SM9 signature for dangerous operations (not discarded)
+pub(crate) static LAST_SM9_SIGNATURE: once_cell::sync::Lazy<
+    std::sync::Mutex<Option<Vec<u8>>>,
+> = once_cell::sync::Lazy::new(|| std::sync::Mutex::new(None));
 impl DsqpExecutor {
     /// 核心执行函数 - 请求预处理 → 路由分发 → 后置处理
     pub fn execute(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
@@ -54,12 +71,50 @@ impl DsqpExecutor {
         if matches!(req.operation, DsqpOperation::Insert | DsqpOperation::Update) {
             if let Ok(guard) = CRYPTO_GUARD.lock() {
                 if let Some(ref crypto) = *guard {
-                    let _hash = crypto.hash_data(req.table.as_bytes());
+                    let hash = crypto.hash_data(req.table.as_bytes());
+                    // A58: 将哈希结果持久化到全局 LAST_INTEGRITY_HASH 供外部审计读取
+                    if let Ok(mut lh) = LAST_INTEGRITY_HASH.write() {
+                        *lh = hash;
+                    }
                     tracing::debug!(
                         table = %req.table,
                         op = %req.operation,
                         "CryptoGuard SM3 完整性校验已执行"
                     );
+                }
+            }
+        }
+
+        // A57: SM9 sign + verify for dangerous ops (Delete/Actuate/Backup)
+        if matches!(
+            req.operation,
+            DsqpOperation::Delete | DsqpOperation::Actuate | DsqpOperation::Backup
+        ) {
+            if let Ok(guard) = CRYPTO_GUARD.lock() {
+                if let Some(ref crypto) = *guard {
+                    let payload = format!(
+                        "{}|{}|{}",
+                        req.operation,
+                        req.table,
+                        req.trace_id.as_deref().unwrap_or("")
+                    );
+                    if let Ok(sig) = crypto.sm9_sign(payload.as_bytes()) {
+                        let verified = crypto.sm9_verify(&sig, payload.as_bytes()).unwrap_or(false);
+                        if let Ok(mut store) = LAST_SM9_SIGNATURE.lock() {
+                            *store = Some(sig);
+                        }
+                        tracing::debug!(
+                            table = %req.table,
+                            op = %req.operation,
+                            verified,
+                            "A57: SM9 sign/verify executed"
+                        );
+                        if !verified {
+                            return Err(crate::error::PksError::PermissionDenied(
+                                "SM9 verification failed".into(),
+                            ));
+                        }
+                    }
                 }
             }
         }

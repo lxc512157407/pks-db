@@ -1,9 +1,10 @@
-﻿//! GraphRAG 模块单元测试
+//! GraphRAG 模块单元测试
 
 use std::collections::{HashMap, HashSet};
 
 use super::*;
-use super::engine::{entity_hash, build_entity_community_map};
+use super::engine::entity_hash;
+use super::engine_build::build_entity_community_map;
 use super::rerank::has_path;
 use super::super::kg_reasoner::{KnowledgeGraph, Triple};
 use super::super::graph_stream::HourglassSketch;

@@ -69,6 +69,7 @@ pub enum DsqpOperation {
     // v3.8: 论文优化操作
     BatchVectorSearch,
     VectorMerge,
+    VectorStats,
     CreateView,
     DropView,
     QueryView,
@@ -134,6 +135,7 @@ impl std::fmt::Display for DsqpOperation {
             Self::DedupVector => write!(f, "dedup_vector"),
             Self::BatchVectorSearch => write!(f, "batch_vector_search"),
             Self::VectorMerge => write!(f, "vector_merge"),
+            Self::VectorStats => write!(f, "vector_stats"),
             Self::CreateView => write!(f, "create_view"),
             Self::DropView => write!(f, "drop_view"),
             Self::QueryView => write!(f, "query_view"),

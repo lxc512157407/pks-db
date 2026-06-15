@@ -11,6 +11,8 @@
 
 mod community;
 mod engine;
+mod engine_build;
+mod engine_insert;
 mod extractor;
 mod gnn_search;
 mod rerank;
@@ -18,9 +20,10 @@ mod ripple;
 
 pub use community::{detect_communities, Community};
 pub use engine::{
-    build_communities_response, build_graph_rag_search_response, GraphRagEngine, GraphRagResult,
+    GraphRagEngine, GraphRagResult,
     ScoreBreakdown,
 };
+pub use engine_build::{build_communities_response, build_graph_rag_search_response};
 pub use extractor::{EntityExtractor, ExtractedTriple, ExtractorConfig};
 pub use rerank::{graph_rerank, RerankConfig};
 pub use ripple::{semantic_ripple, RippleConfig, RippleEntity};

@@ -46,7 +46,6 @@ pub mod saga;
 pub mod sandbox;
 pub mod secondary_index;
 pub mod secure_record;
-pub mod sm4_encrypt;
 pub mod storage_strategy;
 pub mod text_dedup;
 pub mod tiered_store;
@@ -89,7 +88,6 @@ pub use pks_backend::{Row, StorageBackend};
 pub use planner::{QueryPlan, QueryPlanner};
 pub use region::{RegionManager, RegionMeta, RegionState, StripeStats, ZoneMapCondition};
 pub use secondary_index::{EqualityIndex, GlobalSecondaryIndex, RangeIndex};
-pub use sm4_encrypt::{Sm4Cipher, SM4_KEY_SIZE, SM4_OVERHEAD};
 pub use storage_strategy::{
     global_config, DeviceCapabilities, FlushStrategy, ResolvedConfig, StorageProfile, StorageType,
 };

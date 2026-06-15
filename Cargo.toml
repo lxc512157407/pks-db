@@ -45,7 +45,7 @@ parking_lot = "0.12"
 once_cell = "1"
 sha2 = "0.10"
 # SM4-GCM 信创加密（legacy provider）
-sm4-gcm = "0.1"
+# sm4-gcm 已移除：统一使用 gmcrypto-core 的 SM4-GCM 后端
 # 纯 Rust 国密 Provider（默认 SecureRecord SM4-GCM 后端）
 gmcrypto-core = { version = "1.8", features = ["sm4-aead"] }
 # GPU 加速 — ash Vulkan 绑定（可选，默认不启用）

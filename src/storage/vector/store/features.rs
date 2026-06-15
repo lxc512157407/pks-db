@@ -5,6 +5,10 @@
 
 use super::core::{SearchResult, VectorStore};
 
+/// A34: 固定水印载荷（版权保护标识）
+/// embed_watermark 和 verify_watermark 使用同一载荷，保证插入与校验一致
+pub(crate) const WATERMARK_PAYLOAD: &[u8] = b"PKSDB_WM_2025";
+
 impl VectorStore {
     // ── enable_* 配置方法 ──────────────────────────────────────────
 
@@ -197,24 +201,14 @@ impl VectorStore {
         }
     }
 
-    /// 带用户权限过滤的搜索（过度搜索策略）
+    /// 带用户权限过滤的搜索（权限过滤推入搜索过程）
     pub fn search_with_rbac(&mut self, query: &[f32], k: usize, user_id: u64) -> Vec<SearchResult> {
         if let Some(ref rbac) = self.rbac {
             let searchable = rbac.get_searchable_vectors(user_id);
-            let total = self.len();
-            let searchable_ratio = searchable.len() as f32 / total.max(1) as f32;
-            let over_fetch = if searchable_ratio > 0.0 {
-                (k as f32 / searchable_ratio).ceil() as usize
-            } else {
-                k
-            };
-            let search_k = over_fetch.min(k * 10).max(k);
-
+            // A33: 将权限过滤推入搜索过程，使用 search_filtered 替代 search+后过滤
             self.router
-                .search(query, search_k)
+                .search_filtered(query, k, |id| searchable.contains(&id))
                 .into_iter()
-                .filter(|(id, _)| searchable.contains(id))
-                .take(k)
                 .map(|(id, score)| SearchResult { id, score })
                 .collect()
         } else {

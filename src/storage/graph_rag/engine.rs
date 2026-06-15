@@ -44,17 +44,17 @@ pub struct ScoreBreakdown {
 
 /// GraphRAG 引擎
 pub struct GraphRagEngine {
-    kg: KnowledgeGraph,
-    sketch: HourglassSketch,
-    entity_vectors: VectorStore,
-    doc_vectors: VectorStore,
-    embed_manager: AutoEmbedManager,
-    extractor: EntityExtractor,
-    doc_entity_map: HashMap<u64, Vec<String>>,
-    entity_doc_map: HashMap<String, Vec<u64>>,
-    communities_cache: Vec<Community>,
-    communities_dirty: bool,
-    dim: usize,
+    pub(crate) kg: KnowledgeGraph,
+    pub(crate) sketch: HourglassSketch,
+    pub(crate) entity_vectors: VectorStore,
+    pub(crate) doc_vectors: VectorStore,
+    pub(crate) embed_manager: AutoEmbedManager,
+    pub(crate) extractor: EntityExtractor,
+    pub(crate) doc_entity_map: HashMap<u64, Vec<String>>,
+    pub(crate) entity_doc_map: HashMap<String, Vec<u64>>,
+    pub(crate) communities_cache: Vec<Community>,
+    pub(crate) communities_dirty: bool,
+    pub(crate) dim: usize,
     /// GNN 检索器（enable_gnn_rag 后初始化）
     gnn_retriever: Option<GnnRagRetriever>,
     /// 可微检索器（enable_gnn_rag 后初始化，从用户反馈学习）
@@ -131,64 +131,8 @@ impl GraphRagEngine {
         }
     }
 
-    /// 插入文档
-    pub fn insert_doc(&mut self, doc_id: u64, text: &str) {
-        let triples = self.extractor.extract(text, Some(doc_id));
-
-        let entities = self.insert_triples_to_kg(&triples);
-        self.vectorize_entities(&entities, doc_id);
-        self.vectorize_doc(doc_id, text);
-
-        self.doc_entity_map.insert(doc_id, entities);
-        self.communities_dirty = true;
-    }
-
-    /// 将三元组插入知识图谱，返回唯一实体列表
-    fn insert_triples_to_kg(
-        &mut self,
-        triples: &[super::extractor::ExtractedTriple],
-    ) -> Vec<String> {
-        let mut entities: Vec<String> = Vec::new();
-        for triple in triples {
-            self.kg.add_triple(Triple::new(
-                &triple.subject,
-                &triple.predicate,
-                &triple.object,
-            ));
-            self.sketch.add_edge(&triple.subject, &triple.object, 1);
-
-            if !entities.contains(&triple.subject) {
-                entities.push(triple.subject.clone());
-            }
-            if !entities.contains(&triple.object) {
-                entities.push(triple.object.clone());
-            }
-        }
-        entities
-    }
-
-    /// 实体向量化
-    fn vectorize_entities(&mut self, entities: &[String], doc_id: u64) {
-        for entity in entities {
-            let vec = self.embed_manager.embed(entity);
-            if !vec.is_empty() {
-                let eid = entity_hash(entity);
-                self.entity_vectors.insert(eid, vec, Some(entity.clone()));
-            }
-            self.entity_doc_map
-                .entry(entity.clone())
-                .or_default()
-                .push(doc_id);
-        }
-    }
-
-    /// 文档向量化
-    fn vectorize_doc(&mut self, doc_id: u64, text: &str) {
-        let doc_vec = self.embed_manager.embed(text);
-        if !doc_vec.is_empty() {
-            self.doc_vectors.insert(doc_id, doc_vec, None);
-        }
-    }
+    // 注：insert_doc / insert_triples_to_kg / vectorize_entities / vectorize_doc
+    // 已拆至 engine_insert.rs
 
     /// GraphRAG 搜索
     pub fn search(&mut self, query: &str, k: usize) -> Vec<GraphRagResult> {
@@ -255,7 +199,7 @@ impl GraphRagEngine {
         );
 
         // 构建最终结果
-        let entity_community_map = build_entity_community_map(&communities);
+        let entity_community_map = super::engine_build::build_entity_community_map(&communities);
         self.build_results(reranked, fused, &ripple_scores, &entity_community_map, k)
     }
 
@@ -315,54 +259,7 @@ impl GraphRagEngine {
         scores.into_iter().collect()
     }
 
-    /// 构建最终结果
-    fn build_results(
-        &self,
-        reranked: Vec<(u64, f64)>,
-        fused: Vec<(u64, f64)>,
-        ripple_scores: &HashMap<String, f64>,
-        entity_community_map: &HashMap<String, usize>,
-        k: usize,
-    ) -> Vec<GraphRagResult> {
-        reranked
-            .into_iter()
-            .take(k)
-            .map(|(doc_id, score)| {
-                let doc_entities = self
-                    .doc_entity_map
-                    .get(&doc_id)
-                    .cloned()
-                    .unwrap_or_default();
-                let doc_communities: Vec<usize> = doc_entities
-                    .iter()
-                    .filter_map(|e| entity_community_map.get(e).copied())
-                    .collect();
-
-                let rrf_base = fused
-                    .iter()
-                    .find(|(id, _)| *id == doc_id)
-                    .map(|&(_, s)| s)
-                    .unwrap_or(0.0);
-                let graph_boost = score - rrf_base;
-                let ripple_boost: f64 = doc_entities
-                    .iter()
-                    .map(|e| ripple_scores.get(e).copied().unwrap_or(0.0))
-                    .sum();
-
-                GraphRagResult {
-                    doc_id,
-                    score,
-                    entities: doc_entities,
-                    communities: doc_communities,
-                    score_breakdown: ScoreBreakdown {
-                        rrf_score: rrf_base,
-                        graph_boost,
-                        ripple_boost,
-                    },
-                }
-            })
-            .collect()
-    }
+    // 注：build_results 已拆至 engine_build.rs
 
     pub fn get_communities(&mut self) -> Vec<Community> {
         if self.communities_dirty {
@@ -407,41 +304,5 @@ pub(crate) fn entity_hash(entity: &str) -> u64 {
     hash | (1u64 << 63)
 }
 
-/// 构建实体 → 社区映射
-pub(crate) fn build_entity_community_map(communities: &[Community]) -> HashMap<String, usize> {
-    let mut map = HashMap::new();
-    for comm in communities {
-        for member in &comm.members {
-            map.insert(member.clone(), comm.id);
-        }
-    }
-    map
-}
-
-/// 构建 GraphRAG 搜索响应
-pub fn build_graph_rag_search_response(results: &[GraphRagResult]) -> serde_json::Value {
-    json!({
-        "action": "graph_rag_search",
-        "count": results.len(),
-        "results": results.iter().map(|r| json!({
-            "doc_id": r.doc_id,
-            "score": (r.score * 1000.0).round() / 1000.0,
-            "entities": r.entities,
-            "communities": r.communities,
-        })).collect::<Vec<_>>(),
-    })
-}
-
-/// 构建社区列表响应
-pub fn build_communities_response(communities: &[Community]) -> serde_json::Value {
-    json!({
-        "action": "graph_rag_communities",
-        "count": communities.len(),
-        "communities": communities.iter().map(|c| json!({
-            "id": c.id,
-            "size": c.members.len(),
-            "summary": c.summary_entity,
-            "modularity": (c.modularity * 1000.0).round() / 1000.0,
-        })).collect::<Vec<_>>(),
-    })
-}
+// 注：build_entity_community_map / build_graph_rag_search_response / build_communities_response
+// 已拆至 engine_build.rs
