@@ -4,7 +4,7 @@
 /// - 范围搜索（epsilon search）
 /// - 近重复检测
 use super::DsqpExecutor;
-use super::VECTOR_STORES;
+use super::{INDEX_REBUILD_LOCK, VECTOR_STORES};
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use serde_json::json;
@@ -78,6 +78,7 @@ impl DsqpExecutor {
             PksError::ValidationError("DedupVector 需要 vector 字段".into())
         })?;
         let threshold = req.score_threshold.unwrap_or(0.01);
+        let _index_read_guard = INDEX_REBUILD_LOCK.read();
         let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
 
         let store_arc = {

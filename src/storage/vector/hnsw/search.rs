@@ -22,14 +22,18 @@ impl HnswIndex {
         let sample_size = 50.min(self.nodes.len());
         if sample_size == 0 { return base_ef; }
 
+        let live_count = self.id_map.len();
         let mut distances: Vec<f32> = Vec::with_capacity(sample_size);
-        let mut idx = 0usize;
-        for node_opt in &self.nodes {
-            if idx >= sample_size { break; }
-            if let Some(node) = node_opt {
+        for sample_idx in 0..sample_size {
+            let target_rank = sample_idx * live_count / sample_size;
+            if let Some(node) = self
+                .nodes
+                .iter()
+                .filter_map(|node_opt| node_opt.as_ref())
+                .nth(target_rank)
+            {
                 let dist = super::super::distance::distance(query, &node.vector, self.config.metric);
                 distances.push(dist);
-                idx += 1;
             }
         }
 
@@ -150,9 +154,21 @@ impl HnswIndex {
             }
         }
 
-        // 使用正常 ef（不过度扩展）
-        let ef = self.config.ef_search.max(k);
-        let candidates = self.search_layer(query, curr_ep, ef, 0);
+        // B59: 过滤搜索同样使用 Ada-ef，并按过滤选择性适度扩展候选池
+        let mut ef = self.compute_ada_ef(query, k).max(self.config.ef_search).max(k);
+        let mut candidates = self.search_layer(query, curr_ep, ef, 0);
+        for _ in 0..2 {
+            let matched = candidates
+                .iter()
+                .filter_map(|dn| self.nodes.get(dn.node_id as usize)?.as_ref())
+                .filter(|node| filter(node.id))
+                .count();
+            if matched >= k || ef >= self.nodes.len().max(k) {
+                break;
+            }
+            ef = (ef * 2).min(self.nodes.len().max(k));
+            candidates = self.search_layer(query, curr_ep, ef, 0);
+        }
 
         // 过滤 + 精确距离
         let mut result: Vec<(VectorId, f32)> = candidates.iter()

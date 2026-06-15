@@ -1,4 +1,4 @@
-﻿//! Entity 定义、关系图（邻接表 + BFS）、Schema 自存储。
+//! Entity 定义、关系图（邻接表 + BFS）、Schema 自存储。
 //!
 //! v0.5 变更：
 //! - FieldDef 新增 `indexed`, `zone_map` 属性，用于 DSQP 字段索引 / Zone Map 剪枝
@@ -20,3 +20,6 @@ pub use graph::{find_join_path, find_join_paths, JoinHop, RelationEdge, Relation
 pub use registry::{clear_entities, get_entity, list_entities, register_entity, remove_entity, ENTITY_GRAPH};
 pub use relation::{AccessLevel, NamespaceMode, RelationDef};
 pub use schema::{deserialize_entity, serialize_entity, SCHEMA_NAMESPACE};
+
+#[cfg(test)]
+mod tests;

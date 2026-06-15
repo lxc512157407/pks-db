@@ -6,7 +6,7 @@
 //! 3. Remember：短期/长期记忆存储
 //! 4. Recall：基于 BM25 的记忆检索
 
-use super::{DsqpExecutor, AUTO_ID};
+use super::{DsqpExecutor, AUTO_ID, INDEX_REBUILD_LOCK};
 use crate::error::{PksError, PksResult};
 use crate::protocol::{ChangeEventType, DsqpOperation, DsqpRequest, DsqpResponse};
 use crate::storage::agent_memory;
@@ -236,6 +236,7 @@ impl DsqpExecutor {
         }
 
         if memory_type == agent_memory::MemoryType::LongTerm {
+            let _index_write_guard = INDEX_REBUILD_LOCK.write();
             Self::index_text_if_present(&req.table, key, &values);
         }
 
@@ -314,6 +315,7 @@ impl DsqpExecutor {
             Some(id) => {
                 self.storage.delete(&req.table, id)?;
                 // 清理索引
+                let _index_write_guard = INDEX_REBUILD_LOCK.write();
                 Self::remove_vector_index(&req.table, id);
                 Self::remove_text_index(&req.table, id);
                 let mut data = HashMap::new();

@@ -27,6 +27,9 @@ pub fn memory_db() -> error::PksResult<PksDb> {
 use crate::entity::EntityDef;
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
+
+#[cfg(test)]
+mod engine_tests;
 use std::cell::RefCell;
 
 /// 全局数据库实例（C ABI 共享）

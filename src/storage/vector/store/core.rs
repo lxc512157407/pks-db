@@ -66,7 +66,7 @@ pub struct VectorStore {
     total_search_count: u64,
 
     // A24: 布隆过滤器训练用的真实查询特征历史
-    recent_query_features: Vec<Vec<f32>>,
+    pub(crate) recent_query_features: Vec<Vec<f32>>,
 }
 
 impl VectorStore {

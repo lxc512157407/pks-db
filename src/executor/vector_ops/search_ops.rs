@@ -6,7 +6,7 @@
 //! 3. 搜索结果构建辅助函数
 
 use super::super::DsqpExecutor;
-use super::super::VECTOR_STORES;
+use super::super::{INDEX_REBUILD_LOCK, VECTOR_STORES};
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::vector::{DistanceMetric, VectorStore, meta_lookup};
@@ -59,6 +59,7 @@ impl DsqpExecutor {
         }
 
         let k = req.top_k.unwrap_or(10);
+        let _index_read_guard = INDEX_REBUILD_LOCK.read();
         let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
 
         let mut stores = VECTOR_STORES

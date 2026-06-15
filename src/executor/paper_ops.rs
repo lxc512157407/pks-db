@@ -4,7 +4,7 @@
 /// - VectorMerge: HNSW 索引合并（HNSW-Merger）
 /// - CreateView / DropView / QueryView: 增量物化视图（DBSP）
 use super::DsqpExecutor;
-use super::VECTOR_STORES;
+use super::{INDEX_REBUILD_LOCK, VECTOR_STORES};
 use crate::error::PksResult;
 use crate::protocol::{DsqpErrorCode, DsqpRequest, DsqpResponse};
 use crate::storage::pks_backend::Row;
@@ -197,6 +197,7 @@ impl DsqpExecutor {
                 ..Default::default()
             });
         }
+        let _index_read_guard = INDEX_REBUILD_LOCK.read();
         let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
         let mut stores = VECTOR_STORES.write()
             .map_err(|e| crate::error::PksError::Internal(format!("获取向量索引失败: {}", e)))?;
@@ -296,6 +297,7 @@ impl DsqpExecutor {
         target_table: &str,
         vector_field: Option<&str>,
     ) -> usize {
+        let _index_write_guard = INDEX_REBUILD_LOCK.write();
         // Step 1: 读锁获取源 VectorStore 的向量快照 + 元数据
         let source_data: Vec<(VectorId, Vec<f32>, Option<Vec<u8>>)> = {
             let stores = match VECTOR_STORES.read() {

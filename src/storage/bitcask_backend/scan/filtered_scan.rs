@@ -5,7 +5,7 @@ use crate::protocol::{parse_filter, FilterOp};
 use crate::storage::bitcask_backend::open::BitcaskBackend;
 use crate::storage::bitcask_backend::serialize::{deserialize_row_shared, raw_field_matches_binary};
 use crate::storage::bitcask_backend::utils::get_field_names;
-use crate::storage::pks_backend::{CompactValue, Row};
+use crate::storage::pks_backend::{filter_rows, CompactValue, Row};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -30,9 +30,18 @@ impl BitcaskBackend {
             return self.scan_impl(table);
         }
 
-        // A56: 尝试用 FieldIndex 加速等值过滤
-        if let Some(candidates) = self.index_lookup(table, filters) {
-            tracing::debug!(candidates = candidates.len(), "FieldIndex 命中");
+        // B68: FieldIndex 命中后直接按候选 key 读取并精确过滤，避免丢弃候选集后全表扫描
+        if let Some(candidate_keys) = self.index_lookup(table, filters) {
+            tracing::debug!(candidates = candidate_keys.len(), "FieldIndex 命中");
+            let mut rows = Vec::with_capacity(candidate_keys.len());
+            for key in candidate_keys {
+                if let Some(row) = self.get_impl(table, key)? {
+                    rows.push((*row).clone());
+                }
+            }
+            let mut rows = filter_rows(rows, filters);
+            rows.sort_unstable_by_key(|r| r.key);
+            return Ok(rows);
         }
 
         let shared_fn = get_field_names(table);

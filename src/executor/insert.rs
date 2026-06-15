@@ -10,7 +10,7 @@
 /// - 单一职责：只负责写入，不关心查询
 /// - 自动化：ID 生成和索引自动完成
 use super::DsqpExecutor;
-use super::{AUTO_ID, TEXT_INDEXES};
+use super::{AUTO_ID, INDEX_REBUILD_LOCK, TEXT_INDEXES};
 use crate::cache;
 use crate::error::PksResult;
 use crate::protocol::{DsqpRequest, DsqpResponse};
@@ -48,6 +48,7 @@ impl DsqpExecutor {
         self.storage.insert_many(&req.table, &batch_refs)?;
 
         // 批量写入后逐条处理索引和 TTL
+        let _index_write_guard = INDEX_REBUILD_LOCK.write();
         for (key, values) in &batch_refs {
             if let Some(ttl_secs) = req.ttl {
                 if ttl_secs > 0 {
@@ -101,12 +102,14 @@ impl DsqpExecutor {
                 }
 
                 // 索引同步：清理旧索引，重建新索引（含 auto-embed）
+                let _index_write_guard = INDEX_REBUILD_LOCK.write();
                 Self::remove_vector_index(&req.table, key);
                 Self::remove_text_index(&req.table, key);
                 let mut row_data = data_map.clone();
                 if let Some(existing_row) = self.storage.get(&req.table, key)? {
                     for (k, v) in existing_row.iter() {
-                        row_data.entry(k.to_string())
+                        row_data
+                            .entry(k.to_string())
                             .or_insert_with(|| v.to_json_value());
                     }
                 }
@@ -122,7 +125,11 @@ impl DsqpExecutor {
                 }
             }
 
-            tracing::info!(matched = existing.len(), updated = updated.len(), "Upsert 更新了所有匹配行");
+            tracing::info!(
+                matched = existing.len(),
+                updated = updated.len(),
+                "Upsert 更新了所有匹配行"
+            );
             updated
         };
 

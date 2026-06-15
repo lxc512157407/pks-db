@@ -70,6 +70,7 @@ impl IvfPqIndex {
 
         // Step 2: 三角不等式剪枝 + PQ 粗排
         let mut candidates: Vec<(VectorId, f32)> = Vec::new();
+        let mut top_k_worst_first: Vec<f32> = Vec::with_capacity(k);
 
         for (cid, q_to_centroid) in &probe_clusters {
             let _radius = self.cluster_radius(*cid);
@@ -83,22 +84,15 @@ impl IvfPqIndex {
                     v_to_centroid - q_to_centroid
                 };
 
-                if !candidates.is_empty() {
-                    let threshold = {
-                        if candidates.len() >= k {
-                            let mut sorted = candidates.clone();
-                            sorted.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-                            sorted[k - 1].1 * 1.1
-                        } else {
-                            f32::MAX
-                        }
-                    };
+                if top_k_worst_first.len() == k {
+                    let threshold = top_k_worst_first[0] * 1.1;
                     if lower_bound > threshold {
                         continue;
                     }
                 }
 
                 let pq_dist = self.pq_distance(query, code);
+                Self::update_top_k_distances(&mut top_k_worst_first, pq_dist, k);
                 candidates.push((*vid, pq_dist));
             }
         }
@@ -117,6 +111,21 @@ impl IvfPqIndex {
         results.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
         results.truncate(k);
         results
+    }
+
+    fn update_top_k_distances(top_k_worst_first: &mut Vec<f32>, dist: f32, k: usize) {
+        if k == 0 {
+            return;
+        }
+        if top_k_worst_first.len() < k {
+            top_k_worst_first.push(dist);
+            top_k_worst_first.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+            return;
+        }
+        if dist < top_k_worst_first[0] {
+            top_k_worst_first[0] = dist;
+            top_k_worst_first.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+        }
     }
 
     /// 计算聚类覆盖半径

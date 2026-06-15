@@ -11,9 +11,7 @@
 /// - LSM-VEC: Large-Scale Dynamic Vector Search (SOSP 2025)
 // 核心依赖导入
 use crate::error::PksResult;
-use crate::protocol::{
-    DsqpBatchTransaction, DsqpRequest, DsqpResponse,
-};
+use crate::protocol::{DsqpBatchTransaction, DsqpRequest, DsqpResponse};
 use crate::storage::alt_index::AltIndexManager;
 use crate::storage::bm25::TextPostingIndex;
 use crate::storage::camal_tuner::CamalTuner;
@@ -23,10 +21,10 @@ use crate::storage::kg_reasoner::KgManager;
 use crate::storage::pks_backend::StorageBackend;
 use crate::storage::text_dedup::TextDedupIndex;
 use crate::storage::vector::VectorStore;
+use parking_lot::Mutex as PLMutex;
 use std::collections::HashMap;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, RwLock};
-use parking_lot::Mutex as PLMutex;
 
 // 引入子模块（拆分的功能模块）
 mod actuate;
@@ -39,10 +37,10 @@ mod columnar_ops;
 mod compound;
 mod dedup_graph_altindex_camal;
 mod delete;
+mod diskann_ops;
 mod dispatch;
 mod dispatch_post;
 mod dispatch_validate;
-mod diskann_ops;
 pub(crate) mod field_security;
 mod graph_ops;
 mod graph_rag;
@@ -63,8 +61,9 @@ mod vector_search;
 static AUTO_ID: AtomicU64 = AtomicU64::new(1);
 static TXN_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
-pub(crate) static VECTOR_STORES: once_cell::sync::Lazy<RwLock<HashMap<String, Arc<PLMutex<VectorStore>>>>> =
-    once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
+pub(crate) static VECTOR_STORES: once_cell::sync::Lazy<
+    RwLock<HashMap<String, Arc<PLMutex<VectorStore>>>>,
+> = once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
 
 static TEXT_INDEXES: once_cell::sync::Lazy<RwLock<HashMap<String, TextPostingIndex>>> =
     once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
@@ -86,14 +85,20 @@ static CAMAL_TUNERS: once_cell::sync::Lazy<RwLock<HashMap<String, CamalTuner>>> 
 
 /// 幂等缓存 (idempotency_key → (response, timestamp))
 /// §10.3.12: 同一 idempotency_key 的重复请求直接返回缓存结果
-pub(crate) static IDEMPOTENCY_CACHE: once_cell::sync::Lazy<RwLock<HashMap<String, (DsqpResponse, std::time::Instant)>>> =
-    once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
+pub(crate) static IDEMPOTENCY_CACHE: once_cell::sync::Lazy<
+    RwLock<HashMap<String, (DsqpResponse, std::time::Instant)>>,
+> = once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
+
+/// 索引重建读写锁：写操作持写锁，搜索持读锁，避免重建时并发读取半成品索引
+pub(crate) static INDEX_REBUILD_LOCK: once_cell::sync::Lazy<RwLock<()>> =
+    once_cell::sync::Lazy::new(|| RwLock::new(()));
 
 static KG_GRAPHS: once_cell::sync::Lazy<RwLock<KgManager>> =
     once_cell::sync::Lazy::new(|| RwLock::new(KgManager::new()));
 
-static GRAPH_RAG_ENGINES: once_cell::sync::Lazy<RwLock<HashMap<String, crate::storage::graph_rag::GraphRagEngine>>> =
-    once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
+static GRAPH_RAG_ENGINES: once_cell::sync::Lazy<
+    RwLock<HashMap<String, crate::storage::graph_rag::GraphRagEngine>>,
+> = once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
 
 static COLUMNAR_TABLES: once_cell::sync::Lazy<RwLock<ColumnarManager>> =
     once_cell::sync::Lazy::new(|| RwLock::new(ColumnarManager::new()));
@@ -106,9 +111,7 @@ static EMBED_MANAGER: once_cell::sync::Lazy<RwLock<crate::storage::auto_embed::A
         RwLock::new(crate::storage::auto_embed::AutoEmbedManager::new_dummy(256))
     });
 static EMBED_CONFIG: once_cell::sync::Lazy<RwLock<crate::storage::auto_embed::EmbedConfig>> =
-    once_cell::sync::Lazy::new(|| {
-        RwLock::new(crate::storage::auto_embed::EmbedConfig::default())
-    });
+    once_cell::sync::Lazy::new(|| RwLock::new(crate::storage::auto_embed::EmbedConfig::default()));
 
 /// DSQP 执行器 - 智能适配器
 pub struct DsqpExecutor {

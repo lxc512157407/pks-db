@@ -99,7 +99,6 @@ impl HnswIndex {
 
         if let Some(node_opt) = self.nodes.get_mut(nid as usize) {
             if let Some(node) = node_opt.take() {
-                // 邻居已压缩时 neighbors 为空，跳过原始邻居清理
                 if !node.neighbors.is_empty() {
                     for l in 0..=node.level {
                         for &nb in &node.neighbors[l] {
@@ -109,6 +108,30 @@ impl HnswIndex {
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // B60: 清理压缩邻居缓存中的被删节点，以及其他节点缓存里的反向引用
+        if let Some(cache) = self.compressed_neighbor_cache.as_mut() {
+            cache.remove(&nid);
+            let keys: Vec<_> = cache.keys().copied().collect();
+            for key in keys {
+                if let Some(compressed) = cache.get(&key) {
+                    let mut layers: Vec<Vec<u32>> = (0..compressed.num_layers())
+                        .map(|layer| compressed.decompress_layer(layer))
+                        .collect();
+                    let mut changed = false;
+                    for layer in &mut layers {
+                        let before = layer.len();
+                        layer.retain(|&x| x != nid);
+                        changed |= layer.len() != before;
+                    }
+                    if changed {
+                        let recompressed =
+                            super::super::id_compression::CompressedNeighborList::compress_neighbors(&layers);
+                        cache.insert(key, recompressed);
                     }
                 }
             }

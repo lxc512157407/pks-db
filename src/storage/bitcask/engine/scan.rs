@@ -173,7 +173,7 @@ impl super::PksEngine {
             }
             filtered
         } else {
-            matched_ptrs
+            matched_ptrs.into_iter().collect()
         };
 
         let mut result = Vec::with_capacity(filtered_ptrs.len());

@@ -5,7 +5,7 @@
 //! 2. 执行更新操作（支持原子操作符）
 //! 3. 处理 TTL 过期数据
 
-use super::DsqpExecutor;
+use super::{DsqpExecutor, INDEX_REBUILD_LOCK};
 use crate::cache;
 use crate::error::PksResult;
 use crate::protocol::{DsqpRequest, DsqpResponse};
@@ -70,8 +70,7 @@ impl DsqpExecutor {
             }
 
             // 5. 同步索引：清理旧索引，重建新索引（含 auto-embed）
-            // A73: 索引重建安全性 — Rust 顺序执行保证 remove 和 rebuild 之间无并发 gap。
-            // 当前单线程模型下无竞态风险；若未来引入并发索引重建，需加 RwLock 保护。
+            let _index_write_guard = INDEX_REBUILD_LOCK.write();
             Self::remove_vector_index(&req.table, row.key);
             Self::remove_text_index(&req.table, row.key);
             let mut row_data = data_map.clone();

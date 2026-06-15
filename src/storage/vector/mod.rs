@@ -88,3 +88,6 @@ pub use vector_stream::{
     StreamEvent, StreamOperator, StreamResult, VectorStreamConfig, VectorStreamEngine,
 };
 pub use watermark::{VectorWatermark, WatermarkConfig, WatermarkVerifyResult};
+
+#[cfg(test)]
+mod tests;

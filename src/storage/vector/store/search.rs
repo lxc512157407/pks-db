@@ -90,7 +90,7 @@ impl VectorStore {
                 query.iter().map(|x| x * x).sum::<f32>().sqrt(),
             ];
             if !bf.contains(&query_features) {
-                return vec![];
+                tracing::trace!("B64: Bloom Filter 未命中查询特征，继续执行 HNSW 搜索以避免假阴性漏召回");
             }
             // A48: QuotientFilter 精确过滤补充 — 二次确认该查询区域曾被见过
             if let Ok(qf) = QUERY_REGION_QF.lock() {

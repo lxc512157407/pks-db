@@ -6,7 +6,7 @@
 
 use super::super::DsqpExecutor;
 use super::super::TEXT_INDEXES;
-use super::super::VECTOR_STORES;
+use super::super::{INDEX_REBUILD_LOCK, VECTOR_STORES};
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::bm25::{reciprocal_rank_fusion, RrfParams};
@@ -20,6 +20,7 @@ impl DsqpExecutor {
             PksError::ValidationError("TextSearch 需要 query_text 字段".into())
         })?;
         let k = req.top_k.unwrap_or(10);
+        let _index_read_guard = INDEX_REBUILD_LOCK.read();
 
         let mut indexes = TEXT_INDEXES.write().map_err(|e| {
             PksError::Internal(format!("获取文本索引写锁失败: {}", e))
@@ -66,6 +67,7 @@ impl DsqpExecutor {
         })?;
         let k = req.top_k.unwrap_or(10);
         let rrf_k = req.rrf_k.unwrap_or(60);
+        let _index_read_guard = INDEX_REBUILD_LOCK.read();
 
         // BM25 稀疏检索
         let sparse = {

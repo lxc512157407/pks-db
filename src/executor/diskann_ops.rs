@@ -3,7 +3,7 @@
 //! 适用于亿级向量场景，PQ 压缩码在内存中，原始向量在磁盘上
 //! 自适应选择：>1M 向量时自动启用 DiskANN
 
-use super::DsqpExecutor;
+use super::{DsqpExecutor, INDEX_REBUILD_LOCK};
 use crate::error::PksResult;
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::diskann::{DiskAnnIndex, VamanaConfig};
@@ -84,6 +84,7 @@ impl DsqpExecutor {
         index: &mut DiskAnnIndex,
         table: &str,
     ) {
+        let _index_read_guard = INDEX_REBUILD_LOCK.read();
         let stores = match super::VECTOR_STORES.read() {
             Ok(s) => s,
             Err(_) => return,

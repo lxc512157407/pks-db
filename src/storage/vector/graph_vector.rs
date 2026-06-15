@@ -114,7 +114,7 @@ impl GraphVectorIndex {
                 (0..self.dim)
                     .map(|d| {
                         // FNV-1a 混合 h 和 d 生成伪随机值 ∈ [-1.0, 1.0)
-                        let mut hash: u64 = 1_463_959_954_468_663_4037;
+                        let mut hash: u64 = 14_639_599_544_686_634_037;
                         hash ^= h as u64;
                         hash = hash.wrapping_mul(1_099_511_628_211);
                         hash ^= d as u64;
