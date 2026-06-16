@@ -32,12 +32,27 @@ impl PdxBlock {
     }
 
     /// 从水平向量数组构建 PDX Block
+    ///
+    /// 所有向量维度必须一致，否则返回空 Block。
     pub fn from_vectors(vectors: &[(u64, Vec<f32>)]) -> Self {
         if vectors.is_empty() {
             return Self::new(0, 0);
         }
         let n = vectors.len();
         let d = vectors[0].1.len();
+
+        // 验证所有向量维度一致（铁律：防御性校验）
+        for (_, vec) in &vectors[1..] {
+            if vec.len() != d {
+                tracing::warn!(
+                    "PdxBlock::from_vectors 维度不一致: 期望 {}, 实际 {}",
+                    d,
+                    vec.len()
+                );
+                return Self::new(0, d);
+            }
+        }
+
         let mut block = Self::new(n, d);
         block.ids = vectors.iter().map(|(id, _)| *id).collect();
 

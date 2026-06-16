@@ -35,7 +35,7 @@ impl super::PaxTable {
         rows
     }
 
-    /// 投影扫描
+    /// 投影扫描 — B76: 自适应并行（与 scan_all 一致）
     pub fn scan_projected(&self, fields: &[String]) -> Vec<Row> {
         if fields.is_empty() {
             return self.scan_all();
@@ -46,11 +46,19 @@ impl super::PaxTable {
             .filter_map(|f| self.field_index.get(f).copied())
             .collect();
 
-        let mut rows = Vec::with_capacity(self.total_rows);
-
-        for block in &self.blocks {
-            rows.extend(block.scan_rows_projected(&col_indices, fields));
-        }
+        // B76: 使用与 scan_all 一致的自适应并行扫描
+        let threshold = adaptive_threshold();
+        let mut rows = if self.blocks.len() >= threshold {
+            parallel_scan_blocks(self.blocks.len(), |i| {
+                self.blocks[i].scan_rows_projected(&col_indices, fields)
+            })
+        } else {
+            let mut r = Vec::with_capacity(self.total_rows);
+            for block in &self.blocks {
+                r.extend(block.scan_rows_projected(&col_indices, fields));
+            }
+            r
+        };
 
         // 缓冲区投影
         for (key, vals) in &self.buffer {

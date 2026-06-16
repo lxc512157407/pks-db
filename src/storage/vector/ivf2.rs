@@ -98,6 +98,17 @@ impl Ivf2Index {
 
     /// 插入向量（带属性）
     pub fn insert(&mut self, id: VectorId, vector: Vec<f32>, attrs: HashMap<String, AttrValue>) {
+        // 维度校验：维度不匹配时拒绝插入
+        if vector.len() != self.config.dim {
+            tracing::warn!(
+                "IVF2 insert 维度不匹配: 期望 {}, 实际 {}, 跳过向量 {}",
+                self.config.dim,
+                vector.len(),
+                id
+            );
+            return;
+        }
+
         // 存储向量
         self.vectors.insert(id, vector.clone());
 

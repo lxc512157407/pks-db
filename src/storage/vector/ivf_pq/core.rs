@@ -61,6 +61,8 @@ pub struct IvfPqIndex {
     pub(crate) query_tick: RwLock<u64>,
     /// A4: 运行时 nprobe 覆盖（由 λ-Tune 推荐驱动，None 时用 config 默认值）
     pub(crate) runtime_nprobe: Option<usize>,
+    /// B62: 反向映射 vector_id → cluster_id，删除时直接定位聚类，避免线性扫描
+    pub(crate) vector_cluster: HashMap<VectorId, usize>,
 }
 
 impl IvfPqIndex {
@@ -78,6 +80,7 @@ impl IvfPqIndex {
             quake_manager: RwLock::new(QuakePartitionManager::new()),
             query_tick: RwLock::new(0),
             runtime_nprobe: None,
+            vector_cluster: HashMap::new(),
         }
     }
 
@@ -98,6 +101,7 @@ impl IvfPqIndex {
 
         self.inverted_lists[cid].push((id, code));
         self.vectors.insert(id, vector);
+        self.vector_cluster.insert(id, cid);
         self.total_inserted += 1;
 
         // Quake: 更新分区大小
@@ -110,16 +114,27 @@ impl IvfPqIndex {
 
     /// 删除向量
     pub fn remove(&mut self, id: VectorId) -> bool {
-        if self.vectors.remove(&id).is_some() {
-            for list in &mut self.inverted_lists {
-                if let Some(pos) = list.iter().position(|(vid, _)| *vid == id) {
-                    list.remove(pos);
-                    self.total_inserted -= 1;
+        if self.vectors.remove(&id).is_none() {
+            return false;
+        }
+        self.total_inserted -= 1;
+        // B62: 通过反向映射直接定位聚类，避免线性扫描所有倒排列表
+        if let Some(cid) = self.vector_cluster.remove(&id) {
+            if cid < self.inverted_lists.len() {
+                if let Some(pos) = self.inverted_lists[cid].iter().position(|(vid, _)| *vid == id) {
+                    self.inverted_lists[cid].remove(pos);
                     return true;
                 }
             }
         }
-        false
+        // Fallback: 旧数据可能无反向映射
+        for list in &mut self.inverted_lists {
+            if let Some(pos) = list.iter().position(|(vid, _)| *vid == id) {
+                list.remove(pos);
+                return true;
+            }
+        }
+        true
     }
 
     pub fn len(&self) -> usize {
@@ -166,6 +181,25 @@ impl IvfPqIndex {
             .iter()
             .map(|(i, _)| *i)
             .collect()
+    }
+
+    /// 获取额外的探测聚类（排除已探测的，候选不足时使用）
+    pub(crate) fn find_extra_probe_clusters(
+        &self,
+        query: &[f32],
+        already_probed: &[usize],
+    ) -> Vec<usize> {
+        let probed_set: std::collections::HashSet<usize> = already_probed.iter().copied().collect();
+        let mut dists: Vec<(usize, f32)> = self
+            .centroids
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !probed_set.contains(i))
+            .map(|(i, c)| (i, distance(query, c, self.config.metric)))
+            .collect();
+        dists.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        let extra = self.config.nprobe.min(dists.len());
+        dists[..extra].iter().map(|(i, _)| *i).collect()
     }
 
     /// PQ 编码：将向量编码为 m 个字节

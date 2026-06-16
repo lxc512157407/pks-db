@@ -7,198 +7,137 @@ use super::{U256, U512};
 
 impl U512 {
     /// 512/256 除法：返回 (商, 余数)
-    /// 商可能超过 U256 范围，所以用 U512 表示
+    /// 使用标准二进制长除法（从 MSB 到 LSB 逐位处理）。
+    /// B50 修复：原实现将 remainder 移位后的高位 carry_r 回绕到低位，
+    /// 导致除法结果错误。改为标准恢复余数除法。
     pub fn div_rem(&self, divisor: &U256) -> (U512, U256) {
-        // Knuth Algorithm D (schoolbook long division)
-        let mut remainder = [0u64; 8];
-        remainder.copy_from_slice(&self.words);
-        let mut quotient = [0u64; 8];
+        // 标准二进制长除法
+        // remainder 使用 5 个 word（320-bit），多出的 1 word 用于溢出检测
+        let mut rem = [0u64; 5];
+        let mut quot = [0u64; 8];
 
-        // 从最高位开始逐位减
-        for _i in (0..256u32).rev() {
-            // 左移 quotient 1 位
-            let _carry_q = quotient[7] >> 63;
-            for j in (1..8).rev() {
-                quotient[j] = (quotient[j] << 1) | (quotient[j - 1] >> 63);
+        for i in (0..512).rev() {
+            // 余数左移 1 位
+            for j in (1..5).rev() {
+                rem[j] = (rem[j] << 1) | (rem[j - 1] >> 63);
             }
-            quotient[0] <<= 1;
+            rem[0] <<= 1;
 
-            // 左移 remainder 1 位
-            let carry_r = remainder[7] >> 63;
-            for j in (1..8).rev() {
-                remainder[j] = (remainder[j] << 1) | (remainder[j - 1] >> 63);
-            }
-            remainder[0] <<= 1;
+            // 从被除数 MSB 端移入下一位
+            let word = i / 64;
+            let bit = i % 64;
+            rem[0] |= (self.words[word] >> bit) & 1;
 
-            if carry_r != 0 {
-                remainder[0] |= 1;
-            }
-
-            // 尝试减去除数（256-bit，放在低 4 个 word）
-            let ge = {
-                let mut is_ge = true;
-                for j in (4..8).rev() {
-                    if remainder[j] > 0 {
+            // 比较 rem >= divisor
+            let ge = if rem[4] != 0 {
+                true
+            } else {
+                let mut cmp = 0i32;
+                for j in (0..4).rev() {
+                    if rem[j] > divisor.words[j] {
+                        cmp = 1;
+                        break;
+                    }
+                    if rem[j] < divisor.words[j] {
+                        cmp = -1;
                         break;
                     }
                 }
-                let mut high_zero = true;
-                for r in &remainder[4..8] {
-                    if *r != 0 {
-                        high_zero = false;
-                        break;
-                    }
-                }
-                if !high_zero {
-                    is_ge = true;
-                } else {
-                    for j in (0..4).rev() {
-                        if remainder[j] > divisor.words[j] {
-                            break;
-                        }
-                        if remainder[j] < divisor.words[j] {
-                            is_ge = false;
-                            break;
-                        }
-                    }
-                }
-                is_ge
+                cmp >= 0
             };
 
             if ge {
-                // remainder -= divisor
+                // rem -= divisor
                 let mut borrow = 0u64;
-                for (r, &d) in remainder.iter_mut().take(4).zip(&divisor.words) {
-                    let a = *r as u128;
-                    let b = d as u128 + borrow as u128;
-                    if a >= b {
-                        *r = (a - b) as u64;
-                        borrow = 0;
-                    } else {
-                        *r = ((a + (1u128 << 64)) - b) as u64;
-                        borrow = 1;
-                    }
+                for j in 0..4 {
+                    let (diff, b) = rem[j].overflowing_sub(divisor.words[j]);
+                    let (diff2, b2) = diff.overflowing_sub(borrow);
+                    rem[j] = diff2;
+                    borrow = (b as u64) + (b2 as u64);
                 }
-                // 传播 borrow 到高 4 个 word
-                for r in &mut remainder[4..8] {
-                    if borrow == 0 {
-                        break;
-                    }
-                    if *r >= borrow {
-                        *r -= borrow;
-                        borrow = 0;
-                    } else {
-                        *r = r.wrapping_sub(borrow);
-                        borrow = 1;
-                    }
-                }
-                quotient[0] |= 1;
+                rem[4] = rem[4].wrapping_sub(borrow);
+                quot[word] |= 1u64 << bit;
             }
         }
 
         (
-            Self { words: quotient },
-            U256::new(remainder[0], remainder[1], remainder[2], remainder[3]),
+            Self { words: quot },
+            U256::new(rem[0], rem[1], rem[2], rem[3]),
         )
     }
 
     /// 1024/256 除法：1024 位被除数 (hi, lo) 除以 256 位 divisor
     /// 返回 (商的低 512 位, 余数)
-    /// 商最多 768 位
+    /// B51 修复：原实现使用移位+回绕算法且有截断 bug。
+    /// 改为标准二进制长除法，并添加 debug_assert 检测商溢出。
     pub fn div_rem_1024(hi: &U512, lo: &U512, divisor: &U256) -> (U512, U256) {
         // 将 1024-bit 被除数表示为 [u64; 16]
         let mut dividend = [0u64; 16];
         dividend[0..8].copy_from_slice(&lo.words);
         dividend[8..16].copy_from_slice(&hi.words);
 
-        let mut quotient = [0u64; 16];
+        // 标准二进制长除法
+        // rem 使用 5 个 word（320-bit），多出的 1 word 用于溢出检测
+        let mut rem = [0u64; 5];
+        let mut quot = [0u64; 16]; // 商最多 768 位，用 16 个 word 存储
 
-        // 从最高位开始逐位减
-        for _i in (0..768u32).rev() {
-            // 左移 quotient 1 位
-            for j in (1..16).rev() {
-                quotient[j] = (quotient[j] << 1) | (quotient[j - 1] >> 63);
+        for i in (0..1024).rev() {
+            // 余数左移 1 位
+            for j in (1..5).rev() {
+                rem[j] = (rem[j] << 1) | (rem[j - 1] >> 63);
             }
-            quotient[0] <<= 1;
+            rem[0] <<= 1;
 
-            // 左移 dividend 1 位
-            let _top_bit = dividend[15] >> 63;
-            for j in (1..16).rev() {
-                dividend[j] = (dividend[j] << 1) | (dividend[j - 1] >> 63);
-            }
-            dividend[0] <<= 1;
+            // 从被除数 MSB 端移入下一位
+            let word = i / 64;
+            let bit = i % 64;
+            rem[0] |= (dividend[word] >> bit) & 1;
 
-            // 检查 dividend >= divisor
-            let can_sub = {
-                let mut high_all_zero = true;
-                for d in &dividend[4..16] {
-                    if *d != 0 {
-                        high_all_zero = false;
+            // 比较 rem >= divisor
+            let ge = if rem[4] != 0 {
+                true
+            } else {
+                let mut cmp = 0i32;
+                for j in (0..4).rev() {
+                    if rem[j] > divisor.words[j] {
+                        cmp = 1;
+                        break;
+                    }
+                    if rem[j] < divisor.words[j] {
+                        cmp = -1;
                         break;
                     }
                 }
-                if !high_all_zero {
-                    true
-                } else {
-                    let mut ge = true;
-                    for j in (0..4).rev() {
-                        if dividend[j] > divisor.words[j] {
-                            break;
-                        }
-                        if dividend[j] < divisor.words[j] {
-                            ge = false;
-                            break;
-                        }
-                    }
-                    ge
-                }
+                cmp >= 0
             };
 
-            if can_sub {
-                // dividend -= divisor
+            if ge {
+                // rem -= divisor
                 let mut borrow = 0u64;
-                for (d, &w) in dividend.iter_mut().take(4).zip(&divisor.words) {
-                    let a = *d as u128;
-                    let b = w as u128 + borrow as u128;
-                    if a >= b {
-                        *d = (a - b) as u64;
-                        borrow = 0;
-                    } else {
-                        *d = ((a + (1u128 << 64)) - b) as u64;
-                        borrow = 1;
-                    }
+                for j in 0..4 {
+                    let (diff, b) = rem[j].overflowing_sub(divisor.words[j]);
+                    let (diff2, b2) = diff.overflowing_sub(borrow);
+                    rem[j] = diff2;
+                    borrow = (b as u64) + (b2 as u64);
                 }
-                // 传播 borrow
-                for d in &mut dividend[4..16] {
-                    if borrow == 0 {
-                        break;
-                    }
-                    if *d >= borrow {
-                        *d -= borrow;
-                        borrow = 0;
-                    } else {
-                        *d = d.wrapping_sub(borrow);
-                        borrow = 1;
-                    }
-                }
-                quotient[0] |= 1;
+                rem[4] = rem[4].wrapping_sub(borrow);
+                quot[word] |= 1u64 << bit;
             }
         }
 
+        // 检测商是否超过 512 位（低 8 word 不足以表示）
+        debug_assert!(
+            quot[8..16].iter().all(|&w| w == 0),
+            "div_rem_1024: quotient exceeds 512 bits — caller must ensure dividend < divisor * 2^512"
+        );
+
         let q_lo = U512 {
             words: [
-                quotient[0],
-                quotient[1],
-                quotient[2],
-                quotient[3],
-                quotient[4],
-                quotient[5],
-                quotient[6],
-                quotient[7],
+                quot[0], quot[1], quot[2], quot[3], quot[4], quot[5], quot[6], quot[7],
             ],
         };
-        let rem = U256::new(dividend[0], dividend[1], dividend[2], dividend[3]);
-        (q_lo, rem)
+        let remainder = U256::new(rem[0], rem[1], rem[2], rem[3]);
+        (q_lo, remainder)
     }
 
     /// 模约简：使用逐字减法实现 512-bit mod 256-bit

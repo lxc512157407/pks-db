@@ -114,7 +114,7 @@ impl HnswIndex {
     }
 
     /// 重新编码所有节点的 PQ 码
-    pub(super) fn reencode_all_pq(&mut self) {
+    pub(crate) fn reencode_all_pq(&mut self) {
         if self.pq_codebooks.is_none() {
             return;
         }

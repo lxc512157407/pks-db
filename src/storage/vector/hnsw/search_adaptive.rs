@@ -153,7 +153,12 @@ impl HnswIndex {
         result_vec
     }
 
-    /// DABS 过滤搜索：距离自适应 + 结构化过滤
+    /// B97: DABS 过滤搜索：距离自适应 + 搜索时内联过滤
+    ///
+    /// 与原实现的区别：
+    /// - 原实现：先搜索收集 ef 个候选，搜索完成后再过滤 → 过滤选择率低时不足 k 个
+    /// - 修复后：过滤在搜索过程中执行，result 堆只包含通过过滤的节点，
+    ///   candidates 堆仍遍历所有节点保证图连通性，ef 比较基于过滤后的 result 大小
     pub fn search_dabs_filtered<F>(
         &self,
         query: &[f32],
@@ -175,7 +180,7 @@ impl HnswIndex {
             }
         }
 
-        // DABS 搜索 + 过滤
+        // DABS 搜索 + 内联过滤
         use super::super::distance::{DistNode, DistNodeMin};
         use super::super::hnsw_ops::BitSet;
         use std::collections::BinaryHeap;
@@ -187,6 +192,7 @@ impl HnswIndex {
         };
 
         let mut candidates = BinaryHeap::<DistNodeMin>::new();
+        // B97: result 只收集通过过滤的节点
         let mut result = BinaryHeap::<DistNode>::new();
 
         visited.set(curr_ep);
@@ -194,17 +200,34 @@ impl HnswIndex {
             dist: entry_dist,
             node_id: curr_ep,
         });
-        result.push(DistNode {
-            dist: entry_dist,
-            node_id: curr_ep,
-        });
 
-        let initial_ef = self.config.ef_search.max(k) * 3;
+        // 入口点也参与过滤
+        let entry_node = self.nodes.get(curr_ep as usize).and_then(|n| n.as_ref());
+        if let Some(node) = entry_node {
+            if filter(node.id) {
+                result.push(DistNode {
+                    dist: entry_dist,
+                    node_id: curr_ep,
+                });
+            }
+        }
+
+        // 自适应 ef 参数：因过滤选择率未知，使用更大范围
+        let initial_ef = self.config.ef_search.max(k) * 4;
         let mut adaptive_ef = initial_ef;
-        let min_ef = k * 2;
+        let min_ef = k * 3;
         let mut stale = 0u32;
+        // B97: 安全上限，防止极端过滤率下无限搜索
+        let max_explored = self.nodes.len().max(256);
+        let mut explored = 0usize;
 
         while let Some(cand) = candidates.pop() {
+            explored += 1;
+            if explored > max_explored {
+                break;
+            }
+
+            // B97: 终止条件基于过滤后的 result 大小
             let furthest_dist = result.peek().map_or(f32::MAX, |dn| dn.dist);
             if result.len() >= adaptive_ef {
                 let ratio = if furthest_dist > 0.0 {
@@ -216,7 +239,7 @@ impl HnswIndex {
                     break;
                 }
             }
-            if result.len() >= k && stale > 3 {
+            if result.len() >= k && stale > 5 {
                 break;
             }
 
@@ -238,15 +261,23 @@ impl HnswIndex {
                     None => continue,
                 };
                 let dist = super::super::distance::distance(query, v, self.config.metric);
-                let furthest_dist = result.peek().map_or(f32::MAX, |dn| dn.dist);
 
-                if result.len() < adaptive_ef || dist < furthest_dist {
-                    candidates.push(DistNodeMin { dist, node_id: nb });
-                    result.push(DistNode { dist, node_id: nb });
-                    if result.len() > adaptive_ef {
-                        result.pop();
+                // B97: 所有邻居都加入 candidates 保证图遍历连通性
+                candidates.push(DistNodeMin { dist, node_id: nb });
+
+                // B97: 只有通过过滤的节点才加入 result
+                let node = self.nodes.get(nb as usize).and_then(|n| n.as_ref());
+                let passes_filter = node.map_or(false, |n| filter(n.id));
+
+                if passes_filter {
+                    let furthest_dist = result.peek().map_or(f32::MAX, |dn| dn.dist);
+                    if result.len() < adaptive_ef || dist < furthest_dist {
+                        result.push(DistNode { dist, node_id: nb });
+                        if result.len() > adaptive_ef {
+                            result.pop();
+                        }
+                        improved = true;
                     }
-                    improved = true;
                 }
             }
 
@@ -260,15 +291,12 @@ impl HnswIndex {
             }
         }
 
+        // result 已只含过滤后的节点，直接输出
         let mut result_vec: Vec<(VectorId, f32)> = result
             .iter()
             .filter_map(|dn| {
                 let node = self.nodes.get(dn.node_id as usize)?.as_ref()?;
-                if filter(node.id) {
-                    Some((node.id, dn.dist))
-                } else {
-                    None
-                }
+                Some((node.id, dn.dist))
             })
             .collect();
         result_vec.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));

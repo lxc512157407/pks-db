@@ -158,10 +158,20 @@ impl GroupCommitWal {
         // 单次 fsync（Group Commit 核心）
         let fsync_result = writer.flush().and_then(|_| writer.get_ref().sync_data());
 
-        // 更新文件大小估算
+        // 更新文件大小估算 — B54: 只计算实际写入的记录，跳过 checkpoint 唤醒信号
+        // 注意：此估算不含 BufWriter 内部未 flush 的数据（已在上方 flush 处理），
+        // 因此 flush 后估算值与磁盘真实大小基本一致。
         for req in batch.iter() {
-            let tb = req.entry.table.as_bytes();
-            *file_size += 4 + 8 + 1 + 2 + tb.len() as u64 + 8 + 4 + req.entry.data.len() as u64 + 4;
+            let entry = &req.entry;
+            if entry.op_type == WalOpType::Checkpoint
+                && entry.data.is_empty()
+                && entry.table.is_empty()
+            {
+                continue;
+            }
+            let tb = entry.table.as_bytes();
+            // 记录格式: frame_len(4) + lsn(8) + op_type(1) + table_len(2) + table + key(8) + data_len(4) + data + crc(4)
+            *file_size += 4 + 8 + 1 + 2 + tb.len() as u64 + 8 + 4 + entry.data.len() as u64 + 4;
         }
 
         // 通知所有等待者

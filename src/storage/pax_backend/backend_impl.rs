@@ -8,6 +8,7 @@ use crate::entity::EntityDef;
 use crate::storage::pax_wal::PaxWalOp;
 use crate::storage::pks_backend::{CompactValue, Row, StorageBackend, Transaction};
 use std::collections::HashMap;
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -107,24 +108,23 @@ impl StorageBackend for PaxBackend {
         let tables_ref = &self.tables;
         self.wal
             .wal_replay(|table, key, op| {
-                // wal_replay 闭包签名为 Fn() -> ()，无法返回 Result，
-                // 此处用 unwrap_or_default 回退（锁中毒时跳过该条 WAL 记录）
-                let Ok(mut tables) = write_tables(tables_ref) else {
-                    return;
-                };
+                // B86: 闭包返回 io::Result，错误传播到 wal_replay 调用方
+                let mut tables = write_tables(tables_ref)
+                    .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
                 if let Some(t) = tables.get_mut(table) {
                     match op {
                         PaxWalOp::Insert(values) => {
                             t.insert_row(key, values.clone());
                         }
                         PaxWalOp::Update(updates) => {
-                            let _ = t.update_row(key, updates);
+                            t.update_row(key, updates);
                         }
                         PaxWalOp::Delete => {
                             t.delete_row(key);
                         }
                     }
                 }
+                Ok(())
             })
             .map_err(|e| PksError::DatabaseError(format!("WAL 重放失败: {}", e)))?;
 

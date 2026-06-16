@@ -126,7 +126,14 @@ impl BitcaskBackend {
         // 先用 find_range_sorted 获取候选指针集，再精确过滤
         if let Some((field, low, high)) = extract_range_condition(filters) {
             let candidate_ptrs = self.engine.find_range_sorted(&field, low, high);
-            if !candidate_ptrs.is_empty() {
+            if candidate_ptrs.is_empty() {
+                // B69: 区分"索引不存在"和"索引存在但范围内无数据"
+                // 如果字段有排序索引但结果为空，说明范围内确实无匹配记录，直接返回空
+                if self.engine.has_sorted_index(&field) {
+                    return Ok(Vec::new());
+                }
+                // 索引不存在，继续全表扫描
+            } else {
                 return self.scan_candidates_filtered(table, &candidate_ptrs, filters, &shared_fn);
             }
         }

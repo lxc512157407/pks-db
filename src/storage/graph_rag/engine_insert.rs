@@ -2,15 +2,13 @@
 //!
 //! 从 engine.rs 拆出：insert_doc + 三元组插入 + 实体/文档向量化
 
-use std::collections::HashMap;
-
 use super::super::kg_reasoner::Triple;
 use super::engine::GraphRagEngine;
 use super::extractor::ExtractedTriple;
 
 impl GraphRagEngine {
-    /// 插入文档
-    pub fn insert_doc(&mut self, doc_id: u64, text: &str) {
+    /// 插入文档，返回已抽取的三元组（供调用方写入外部 KG 存储）
+    pub fn insert_doc(&mut self, doc_id: u64, text: &str) -> Vec<ExtractedTriple> {
         let triples = self.extractor.extract(text, Some(doc_id));
 
         let entities = self.insert_triples_to_kg(&triples);
@@ -19,6 +17,7 @@ impl GraphRagEngine {
 
         self.doc_entity_map.insert(doc_id, entities);
         self.communities_dirty = true;
+        triples
     }
 
     /// 将三元组插入知识图谱，返回唯一实体列表

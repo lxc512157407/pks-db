@@ -135,7 +135,7 @@ impl PaxWalManager {
     /// 回放 WAL
     pub fn wal_replay<F>(&self, mut apply_fn: F) -> io::Result<usize>
     where
-        F: FnMut(&str, i64, &PaxWalOp),
+        F: FnMut(&str, i64, &PaxWalOp) -> io::Result<()>,
     {
         let wal_path = self.data_dir.join("pax.wal");
         if !wal_path.exists() {
@@ -152,7 +152,8 @@ impl PaxWalManager {
                 Ok(e) => e,
                 Err(_) => continue,
             };
-            apply_fn(&pax_entry.table, pax_entry.key, &pax_entry.op);
+            // B86: 传播闭包内部错误，而非静默吞没
+            apply_fn(&pax_entry.table, pax_entry.key, &pax_entry.op)?;
             count += 1;
         }
         Ok(count)

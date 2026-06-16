@@ -64,6 +64,10 @@ impl AerisFilter {
     }
 
     /// 训练：构建分段线性模型
+    ///
+    /// B46: 模型使用块的中点 (min+max)/2 而非仅 block_mins，
+    /// 因为查询 key 可能落在 [mins[i], maxs[i]] 范围内，
+    /// 仅用 mins 训练会导致对靠 maxs 端的 key 预测偏差超过 max_error。
     fn train(&mut self) {
         self.segments.clear();
         if self.num_blocks < 2 {
@@ -80,43 +84,50 @@ impl AerisFilter {
             return;
         }
 
-        // 贪心分段：每段内误差不超过 max_error
+        // B46: 计算每个块的代表 key（中点），用于训练模型
+        let mid_keys: Vec<f64> = (0..self.num_blocks)
+            .map(|i| (self.block_mins[i] as f64 + self.block_maxs[i] as f64) / 2.0)
+            .collect();
+
+        self.greedy_segment(&mid_keys);
+    }
+
+    /// 贪心分段：每段内误差不超过 max_error
+    fn greedy_segment(&mut self, mid_keys: &[f64]) {
         let mut seg_start = 0;
         for i in 1..self.num_blocks {
-            let need_split = {
-                let ks = self.block_mins[seg_start] as f64;
-                let ke = self.block_mins[i] as f64;
-                let bs = seg_start as f64;
-                let be = i as f64;
-                if (ke - ks).abs() < 1e-9 {
-                    false
-                } else {
-                    let k = (be - bs) / (ke - ks);
-                    let b = bs - k * ks;
-                    // 检查段内每个点的误差
-                    let mut max_err = 0.0f64;
-                    for j in seg_start..=i {
-                        let predicted = k * self.block_mins[j] as f64 + b;
-                        let err = (predicted - j as f64).abs();
-                        if err > max_err {
-                            max_err = err;
-                        }
-                    }
-                    max_err > self.max_error as f64
-                }
-            };
-
+            let need_split = self.segment_exceeds_error(mid_keys, seg_start, i);
             if need_split && i > seg_start + 1 {
-                self.finish_segment(seg_start, i - 1);
+                self.finish_segment(mid_keys, seg_start, i - 1);
                 seg_start = i - 1;
             }
         }
-        self.finish_segment(seg_start, self.num_blocks - 1);
+        self.finish_segment(mid_keys, seg_start, self.num_blocks - 1);
     }
 
-    fn finish_segment(&mut self, start: usize, end: usize) {
-        let ks = self.block_mins[start] as f64;
-        let ke = self.block_mins[end] as f64;
+    /// 检查 [seg_start, i] 段的线性拟合误差是否超过 max_error
+    fn segment_exceeds_error(&self, mid_keys: &[f64], seg_start: usize, i: usize) -> bool {
+        let ks = mid_keys[seg_start];
+        let ke = mid_keys[i];
+        if (ke - ks).abs() < 1e-9 {
+            return false;
+        }
+        let k = (i as f64 - seg_start as f64) / (ke - ks);
+        let b = seg_start as f64 - k * ks;
+        let mut max_err = 0.0f64;
+        for j in seg_start..=i {
+            let predicted = k * mid_keys[j] + b;
+            let err = (predicted - j as f64).abs();
+            if err > max_err {
+                max_err = err;
+            }
+        }
+        max_err > self.max_error as f64
+    }
+
+    fn finish_segment(&mut self, mid_keys: &[f64], start: usize, end: usize) {
+        let ks = mid_keys[start];
+        let ke = mid_keys[end];
         let (k, b) = if (ke - ks).abs() < 1e-9 {
             (0.0, start as f64)
         } else {

@@ -8,6 +8,7 @@
 //! - 优化统计结构（FastHnswStats, RevisitingPgStats）
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use super::super::distance::DistanceMetric;
 
@@ -74,6 +75,10 @@ pub struct HnswIndex {
         Option<HashMap<NodeId, super::super::id_compression::CompressedNeighborList>>,
     /// 自上次 optimize_revisiting_pg 以来的插入计数（每 N 次触发一次后置优化）
     pub(crate) insert_count_since_optimize: usize,
+    /// B134: LEANN 外部向量加载器 — 当向量被驱逐后，rerank 阶段通过此回调按需加载
+    pub(crate) vector_loader: Option<Arc<dyn Fn(VectorId) -> Option<Vec<f32>> + Send + Sync>>,
+    /// B134: LEANN 已驱逐的向量数量（node.vector 已清空，仅保留 pq_code）
+    pub(crate) leann_evicted_count: usize,
 }
 
 impl HnswIndex {
@@ -89,6 +94,8 @@ impl HnswIndex {
             pq_codebooks: None,
             compressed_neighbor_cache: None,
             insert_count_since_optimize: 0,
+            vector_loader: None,
+            leann_evicted_count: 0,
         }
     }
 

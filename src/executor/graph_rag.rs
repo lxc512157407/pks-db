@@ -8,8 +8,7 @@
 use super::{DsqpExecutor, GRAPH_RAG_ENGINES, KG_GRAPHS};
 use crate::error::PksResult;
 use crate::protocol::{DsqpRequest, DsqpResponse};
-use crate::storage::graph_rag::GraphRagEngine;
-use crate::storage::graph_rag::{build_communities_response, build_graph_rag_search_response};
+use crate::storage::graph_rag::{build_communities_response, build_graph_rag_search_response, GraphRagEngine};
 use crate::storage::kg_reasoner::Triple;
 use serde_json::json;
 use std::collections::HashMap;
@@ -32,23 +31,20 @@ impl DsqpExecutor {
             .and_then(|v| v.as_u64())
             .ok_or_else(|| crate::error::PksError::ValidationError("需要 doc_id 字段".into()))?;
 
-        // 1. 通过 GraphRagEngine 插入文档（实体抽取 + 向量化 + KG 构建）
-        {
+        // GraphRagEngine.insert_doc 一次性完成实体抽取 + 向量化 + KG 构建，
+        // 并返回已抽取的三元组，避免调用方重复抽取（B33）
+        let extracted = {
             let mut engines = GRAPH_RAG_ENGINES.write().map_err(|e| {
                 crate::error::PksError::Internal(format!("获取 GraphRag 引擎锁失败: {}", e))
             })?;
             let engine = engines
                 .entry(req.table.clone())
                 .or_insert_with(|| GraphRagEngine::new(DEFAULT_DIM));
-            engine.insert_doc(doc_id, text);
-        }
-
-        // 2. 保留 KG_GRAPHS 的双重存储
-        let config = crate::storage::graph_rag::ExtractorConfig::default();
-        let extractor = crate::storage::graph_rag::EntityExtractor::new(config);
-        let extracted = extractor.extract(text, Some(doc_id));
+            engine.insert_doc(doc_id, text)
+        };
         let entity_count = extracted.len();
 
+        // 复用 engine 已抽取的三元组写入 KG_GRAPHS（与 engine 内部 KG 保持一致）
         let mut kg = KG_GRAPHS
             .write()
             .map_err(|e| crate::error::PksError::Internal(format!("获取知识图谱锁失败: {}", e)))?;
@@ -79,6 +75,9 @@ impl DsqpExecutor {
     }
 
     /// 执行 GraphRAG 语义搜索（完整流程：涟漪 + 向量 + RRF + 重排序）
+    ///
+    /// B34: 使用写锁是因为 search 内部会惰性更新社区缓存（communities_dirty）。
+    /// 若未来社区缓存改为 Mutex 内部可变性，可降级为读锁。
     pub fn execute_graph_rag_search(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let query = req
             .data

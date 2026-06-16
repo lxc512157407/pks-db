@@ -11,11 +11,10 @@
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 
 use super::super::auto_embed::AutoEmbedManager;
 use super::super::graph_stream::HourglassSketch;
-use super::super::kg_reasoner::{KnowledgeGraph, Triple};
+use super::super::kg_reasoner::KnowledgeGraph;
 use super::super::vector::graph_gnn_rag::{DifferentiableRetriever, DigraIndex, GnnRagRetriever};
 use super::super::vector::VectorStore;
 use super::community::{detect_communities, Community};

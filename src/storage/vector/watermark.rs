@@ -63,6 +63,8 @@ pub struct VectorWatermark {
     watermark_data: Vec<u8>,
     /// 已嵌入水印的节点 ID
     watermarked_nodes: Vec<NodeId>,
+    /// B104: 嵌入前记录的原始邻居对，用于验证时判断交换状态
+    original_neighbor_pairs: HashMap<NodeId, (NodeId, NodeId)>,
     /// 查询频率统计（用于识别透明节点）
     query_frequency: HashMap<NodeId, u64>,
 }
@@ -73,6 +75,7 @@ impl VectorWatermark {
             config,
             watermark_data: Vec::new(),
             watermarked_nodes: Vec::new(),
+            original_neighbor_pairs: HashMap::new(),
             query_frequency: HashMap::new(),
         }
     }
@@ -151,10 +154,14 @@ impl VectorWatermark {
                     let hash = simple_hash(self.config.secret_key, nid);
                     let bit = bits[bit_idx];
 
+                    // B104: 记录嵌入前的原始邻居对（交换前）
+                    let len = bottom_layer.len();
+                    self.original_neighbor_pairs
+                        .insert(nid, (bottom_layer[len - 2], bottom_layer[len - 1]));
+
                     // 编码方式: 如果 hash % 2 != bit，则交换最后两个邻居
                     // 这改变了排列的奇偶性，编码了 1 bit
                     if (hash % 2) as u8 != bit {
-                        let len = bottom_layer.len();
                         bottom_layer.swap(len - 1, len - 2);
                     }
 
@@ -193,11 +200,25 @@ impl VectorWatermark {
                     }
 
                     let hash = simple_hash(self.config.secret_key, nid);
-                    // 提取 bit: 检查最后两个邻居的排列是否被交换过
-                    let is_swapped = bottom_layer.len() >= 2
-                        && bottom_layer[bottom_layer.len() - 1]
-                            > bottom_layer[bottom_layer.len() - 2];
-                    let extracted_bit = if is_swapped { (hash % 2) ^ 1 } else { hash % 2 };
+                    // B104: 通过嵌入时记录的原始邻居对判断交换状态
+                    // 原实现用 bottom_layer[last] > bottom_layer[last-2] 判断，
+                    // 但邻居 ID 大小关系与是否交换无关，导致验证失败。
+                    let extracted_bit = if let Some(&(orig_a, orig_b)) =
+                        self.original_neighbor_pairs.get(&nid)
+                    {
+                        let len = bottom_layer.len();
+                        let curr_a = bottom_layer[len - 2];
+                        let curr_b = bottom_layer[len - 1];
+                        let is_swapped = curr_a == orig_b && curr_b == orig_a;
+                        if is_swapped {
+                            (hash % 2) ^ 1
+                        } else {
+                            hash % 2
+                        }
+                    } else {
+                        // 无原始记录，无法可靠提取
+                        hash % 2
+                    };
 
                     extracted_bits.push(extracted_bit as u8);
 

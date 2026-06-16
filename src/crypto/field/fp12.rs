@@ -61,6 +61,8 @@ impl Fp12 {
         let ad_bc = t.mul(&t2).sub(&ac).sub(&bd);
 
         // bd * w² = bd * v → Fp6(a,b,c) * v = Fp6(c·i, a, b)
+        // B55 验证：Fp6 = Fp2[v]/(v³-i)，乘以 v 得 av+bv²+cv³ = av+bv²+c·i，
+        // 即 Fp6(c·i, a, b)。Fp2 * i = Fp2(-b, a)，故 c·i = Fp2::new(c.b.neg(), c.a)。
         let bd_v = Fp6 {
             a: Fp2::new(bd.c.b.neg(), bd.c.a),
             b: bd.a,

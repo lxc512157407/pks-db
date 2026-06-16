@@ -12,7 +12,7 @@
 //! 二进制格式 (.pksb):
 //!   [Header]
 //!     magic:      [4] "PKSB"
-//!     version:    [4] u32 LE (2)
+//!     version:    [4] u32 LE (3)
 //!     num_tables: [4] u32 LE
 //!   [Table Section] (repeated for each table)
 //!     table_name_len: [4] u32 LE
@@ -24,6 +24,14 @@
 //!       vector_data:  [dim * 4] f32 LE
 //!       meta_len:     [4] u32 LE (0 = no metadata)
 //!       meta_data:    [meta_len] UTF-8
+//!   [Entity Section] (version >= 2)
+//!   [KV Section] (version >= 2)
+//!   [KG Section] (version >= 3, B14)
+//!     num_graphs + 每图谱名 + Triple JSON
+//!   [TextIndex Section] (version >= 3, B14)
+//!     num_tables + 表名列表（恢复时从 KV 重建索引）
+//!   [GraphIndex Section] (version >= 3, B14)
+//!     num_tables + 每表名 + EdgeEntry JSON
 
 use super::DsqpExecutor;
 use super::VECTOR_STORES;
@@ -60,9 +68,9 @@ impl DsqpExecutor {
             .map_err(|e| PksError::Internal(format!("创建备份文件失败: {}", e)))?;
         let mut w = std::io::BufWriter::new(file);
 
-        // 写入头部
+        // 写入头部（B14: version 3 支持 KG/TextIndex/GraphIndex）
         w.write_all(b"PKSB")?;
-        w.write_all(&2u32.to_le_bytes())?;
+        w.write_all(&3u32.to_le_bytes())?;
         w.write_all(&(stores.len() as u32).to_le_bytes())?;
 
         let mut total_vectors = 0usize;
@@ -81,6 +89,8 @@ impl DsqpExecutor {
             .collect();
         Self::write_entity_section(&mut w, &entity_defs)?;
         let total_kv_rows = self.write_kv_section(&mut w, &entity_names)?;
+        // B14: 写入 v3 扩展段（KG 三元组 + 文本索引表名 + 图流边）
+        let (kg_triples, text_tables, graph_edges) = self.write_v3_extra_sections(&mut w)?;
         w.flush()
             .map_err(|e| PksError::Internal(format!("刷盘失败: {}", e)))?;
         tracing::info!(
@@ -98,6 +108,9 @@ impl DsqpExecutor {
                 ("path".into(), json!(path_str)),
                 ("entities".into(), json!(entity_defs.len())),
                 ("kv_rows".into(), json!(total_kv_rows)),
+                ("kg_triples".into(), json!(kg_triples)),
+                ("text_tables".into(), json!(text_tables)),
+                ("graph_edges".into(), json!(graph_edges)),
             ])],
             Some(stores.len() as u64),
         ))
@@ -188,6 +201,9 @@ impl DsqpExecutor {
         let mut r = std::io::BufReader::new(file);
 
         let mut total_kv_restored = 0u64;
+        let mut total_kg_triples = 0u64;
+        let mut total_text_rebuilt = 0u32;
+        let mut total_graph_edges = 0u64;
 
         // 读取头部
         let mut magic = [0u8; 4];
@@ -235,6 +251,14 @@ impl DsqpExecutor {
             total_kv_restored = self.read_kv_section(&mut r)?;
         }
 
+        // B14: version 3 — 恢复 KG 三元组 + 重建 TextIndex + 恢复 GraphIndex
+        if version >= 3 {
+            total_kg_triples = Self::read_kg_section(&mut r)?;
+            let restored_tables = crate::entity::list_entities();
+            total_text_rebuilt = self.rebuild_text_indexes(&mut r, &restored_tables)?;
+            total_graph_edges = Self::read_graph_edges(&mut r)?;
+        }
+
         Ok(DsqpResponse::ok(
             "restore",
             &req.table,
@@ -242,6 +266,9 @@ impl DsqpExecutor {
                 ("tables".into(), json!(num_tables)),
                 ("vectors".into(), json!(total_restored)),
                 ("kv_rows".into(), json!(total_kv_restored)),
+                ("kg_triples".into(), json!(total_kg_triples)),
+                ("text_tables_rebuilt".into(), json!(total_text_rebuilt)),
+                ("graph_edges".into(), json!(total_graph_edges)),
             ])],
             Some(num_tables as u64),
         ))
@@ -301,7 +328,6 @@ impl DsqpExecutor {
         Ok(total)
     }
 
-    /// 读取单个表的二进制数据
     fn read_table_section<R: Read>(r: &mut R) -> PksResult<TableSection> {
         let mut buf4 = [0u8; 4];
         r.read_exact(&mut buf4).map_err(Self::io_err)?;
@@ -345,7 +371,7 @@ impl DsqpExecutor {
         Ok((table_name, dim, vectors, metas))
     }
 
-    fn io_err(e: std::io::Error) -> PksError {
+    pub(super) fn io_err(e: std::io::Error) -> PksError {
         PksError::Internal(format!("IO 错误: {}", e))
     }
 }

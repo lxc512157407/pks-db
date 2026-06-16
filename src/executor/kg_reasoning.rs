@@ -41,10 +41,11 @@ impl DsqpExecutor {
             .map(|s| s.trim().to_string())
             .collect();
 
-        let mut graphs = KG_GRAPHS
-            .write()
+        // B36/B75: path_query 现已 &self（query_count 使用原子计数），使用读锁避免阻塞并发查询
+        let graphs = KG_GRAPHS
+            .read()
             .map_err(|e| PksError::Internal(format!("获取知识图谱锁失败: {}", e)))?;
-        if let Some(graph) = graphs.get_mut(&req.table) {
+        if let Some(graph) = graphs.get(&req.table) {
             let targets = graph.path_query(subject, &predicates);
             Ok(DsqpResponse {
                 status: "success".into(),
@@ -78,10 +79,11 @@ impl DsqpExecutor {
             .ok_or_else(|| PksError::ValidationError("predicate 字段不能为空".into()))?;
         let max_depth = req.max_depth.unwrap_or(10);
 
-        let mut graphs = KG_GRAPHS
-            .write()
+        // B75: transitive_closure 是只读操作，使用读锁
+        let graphs = KG_GRAPHS
+            .read()
             .map_err(|e| PksError::Internal(format!("获取知识图谱锁失败: {}", e)))?;
-        if let Some(graph) = graphs.get_mut(&req.table) {
+        if let Some(graph) = graphs.get(&req.table) {
             let closure = graph.transitive_closure(subject, predicate, max_depth);
             let targets: Vec<String> = closure.into_iter().collect();
             Ok(DsqpResponse {

@@ -95,9 +95,10 @@ pub fn compute_zone_map(data: &[ColumnValue]) -> ZoneMap {
 
 fn value_family(v: &ColumnValue) -> u8 {
     match v {
-        ColumnValue::Int64(_) | ColumnValue::Float64(_) => 1,
-        ColumnValue::String(_) => 2,
-        ColumnValue::Bool(_) => 3,
+        ColumnValue::Int64(_) => 1,
+        ColumnValue::Float64(_) => 2,
+        ColumnValue::String(_) => 3,
+        ColumnValue::Bool(_) => 4,
         ColumnValue::Null => 0,
     }
 }

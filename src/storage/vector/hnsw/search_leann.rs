@@ -1,12 +1,13 @@
 //! LEANN 低存储向量索引搜索（MLSys 2026）
 //!
-//! 不存储原始向量，而是存储轻量级编码（如随机投影/量化），
-//! 搜索时只在需要精确距离时才从外部源按需加载/重算向量。
+//! 两阶段搜索策略，减少索引存储开销：
+//! 1. 搜索阶段：用 PQ 近似距离做图遍历（不使用原始向量）
+//! 2. Rerank 阶段：对候选集使用原始向量精确重排序
 //!
-//! 本实现使用 PQ 压缩码作为轻量级编码：
-//! - 搜索时只用 PQ 距离做图遍历
-//! - 只在最终 rerank 阶段使用原始向量
-//! - 在 PQ 未启用时退化为标准搜索
+//! B134: 已实现向量驱逐 + 外部加载接口。
+//! 调用 `leann_evict_vectors()` 后，node.vector 被清空（仅保留 pq_code），
+//! rerank 阶段通过 `vector_loader` 回调按需加载原始向量。
+//! 索引内存减少 ≈ dim·4 bytes/vector（如 dim=768 → 3KB/vector → 50x vs PQ 8 bytes）。
 
 use super::types::{HnswIndex, NodeId, VectorId};
 
@@ -17,7 +18,7 @@ impl HnswIndex {
     /// 1. 用 PQ 近似距离做图遍历（不使用原始向量）
     /// 2. 对 top-K*2 候选使用原始向量精确 rerank
     ///
-    /// 索引大小减少 50x（只存 PQ code + 邻居列表，不存原始向量）
+    /// B134: 当向量已驱逐（node.vector 为空）时，通过 vector_loader 回调按需加载。
     pub fn search_leann(&self, query: &[f32], k: usize) -> Vec<(VectorId, f32)> {
         if !self.is_pq_enabled() {
             return self.search(query, k);
@@ -106,13 +107,28 @@ impl HnswIndex {
             .sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
         rerank_candidates.truncate(rerank_k);
 
-        // 用原始向量精确 rerank
+        // 用原始向量精确 rerank（B134: 支持已驱逐向量的外部加载）
         let mut final_results: Vec<(VectorId, f32)> = rerank_candidates
             .iter()
             .filter_map(|(nid, _)| {
                 let node = self.nodes.get(*nid as usize)?.as_ref()?;
+                // B134: 如果向量已驱逐（空），通过 loader 按需加载
+                let vector = if !node.vector.is_empty() {
+                    &node.vector
+                } else {
+                    // 外部加载 — 返回引用需用临时变量
+                    return self
+                        .vector_loader
+                        .as_ref()
+                        .and_then(|loader| loader(node.id))
+                        .map(|v| {
+                            let dist =
+                                super::super::distance::distance(query, &v, self.config.metric);
+                            (node.id, dist)
+                        });
+                };
                 let exact_dist =
-                    super::super::distance::distance(query, &node.vector, self.config.metric);
+                    super::super::distance::distance(query, vector, self.config.metric);
                 Some((node.id, exact_dist))
             })
             .collect();
@@ -143,5 +159,41 @@ impl HnswIndex {
             }
         }
         Some(approx_dist.sqrt())
+    }
+
+    /// B134: 设置外部向量加载器（用于 LEANN rerank 阶段按需加载已驱逐的向量）
+    pub fn set_vector_loader<F>(&mut self, loader: F)
+    where
+        F: Fn(VectorId) -> Option<Vec<f32>> + Send + Sync + 'static,
+    {
+        self.vector_loader = Some(std::sync::Arc::new(loader));
+    }
+
+    /// B134: LEANN 向量驱逐 — 将有 PQ 编码的节点的原始向量清空，释放内存
+    ///
+    /// 驱逐后节点仅保留 pq_code 用于近似搜索。
+    /// rerank 阶段通过 vector_loader 回调按需加载原始向量。
+    /// 返回被驱逐的向量数量。
+    pub fn leann_evict_vectors(&mut self) -> usize {
+        let mut evicted = 0usize;
+        for node_opt in &mut self.nodes {
+            if let Some(node) = node_opt {
+                // 只有当 PQ 编码存在且非空时才驱逐
+                if node.pq_code.as_ref().is_some_and(|c| !c.is_empty())
+                    && !node.vector.is_empty()
+                {
+                    node.vector.clear();
+                    node.vector.shrink_to_fit();
+                    evicted += 1;
+                }
+            }
+        }
+        self.leann_evicted_count += evicted;
+        evicted
+    }
+
+    /// B134: 返回当前已驱逐的向量数量
+    pub fn leann_evicted_count(&self) -> usize {
+        self.leann_evicted_count
     }
 }

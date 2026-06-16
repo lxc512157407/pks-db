@@ -216,8 +216,10 @@ impl IncrementalCheckpoint {
             ));
         }
 
-        // 解析头
-        let header = unsafe { *(data.as_ptr() as *const DeltaFileHeader) };
+        // 解析头（使用 read_unaligned 避免 packed 结构体的 UB）
+        let header: DeltaFileHeader = unsafe {
+            std::ptr::read_unaligned(data.as_ptr() as *const DeltaFileHeader)
+        };
         if &header.magic != DELTA_MAGIC {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -246,7 +248,9 @@ impl IncrementalCheckpoint {
             if pos + bh_size > data.len() {
                 break;
             }
-            let bh = unsafe { *(data[pos..].as_ptr() as *const DeltaBlockHeader) };
+            let bh: DeltaBlockHeader = unsafe {
+                std::ptr::read_unaligned(data[pos..].as_ptr() as *const DeltaBlockHeader)
+            };
             pos += bh_size;
 
             let block_idx = bh.block_index as usize;

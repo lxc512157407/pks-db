@@ -186,16 +186,33 @@ impl VLogManager {
             let _ = fs::remove_file(vlog_segment_path(&self.base_path, segment.id));
             VLogSegment::open(&segment_path)?
         };
+        let new_segment_id = segment.id;
         *segment = new_segment;
 
-        // Delete all sealed segment files before clearing cache
+        // B120: 扫描目录删除所有旧 .vlog 文件（包括未缓存的封存 segment），
+        // 只保留新的活跃 segment 文件
         if !self.memory {
-            let sealed = self.sealed_mmaps.lock();
-            for (seg_id, _) in sealed.iter() {
-                let path = vlog_segment_path(&self.base_path, *seg_id);
-                let _ = fs::remove_file(&path);
+            if let Some(parent) = self.base_path.parent() {
+                if let Some(file_stem) = self.base_path.file_name().and_then(|n| n.to_str()) {
+                    let prefix = format!("{}.v", file_stem);
+                    if let Ok(entries) = fs::read_dir(parent) {
+                        for entry in entries.flatten() {
+                            if let Some(name) = entry.file_name().to_str() {
+                                if name.starts_with(&prefix) && name.ends_with(".vlog") {
+                                    // 不删除新的活跃 segment 文件
+                                    let is_new_segment = {
+                                        let suffix = &name[prefix.len()..name.len() - ".vlog".len()];
+                                        suffix.parse::<u16>().map_or(false, |id| id == new_segment_id)
+                                    };
+                                    if !is_new_segment {
+                                        let _ = fs::remove_file(entry.path());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            drop(sealed);
         }
         self.sealed_mmaps.lock().clear();
         self.hot_cache.invalidate_all();

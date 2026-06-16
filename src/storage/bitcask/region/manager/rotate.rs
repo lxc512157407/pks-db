@@ -102,4 +102,13 @@ impl RegionManager {
             .and_then(|meta| meta.sorted_indexes.get(field))
             .map(|idx| idx.find_range(low, high))
     }
+
+    /// B69: 检查指定 region 是否有该字段的排序索引
+    pub fn has_sorted_index(&self, region_id: u16, field: &str) -> bool {
+        let metas = self.metas.read();
+        metas
+            .get(&region_id)
+            .map(|meta| meta.sorted_indexes.contains_key(field))
+            .unwrap_or(false)
+    }
 }

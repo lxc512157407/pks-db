@@ -108,7 +108,7 @@ fn sec1_dabs(ctx: &AdvCtx) -> (f32, f32) {
     (sr, dr)
 }
 
-fn navix_block(store: &VectorStore, q: &[f32], k: usize, label: &str, f: impl Fn(u64) -> bool) {
+fn navix_block(store: &mut VectorStore, q: &[f32], k: usize, label: &str, f: impl Fn(u64) -> bool) {
     let s1 = Instant::now();
     let nr = store.search_navi_x(q, k, |id, _| f(id));
     let nu = s1.elapsed().as_micros() / 10;
@@ -126,8 +126,8 @@ fn sec2_navix(ctx: &AdvCtx) -> VectorStore {
     }
     let q = &ctx.queries[0];
     eprintln!("\n[优势2] NaviX (VLDB 2025):");
-    navix_block(&store, q, ctx.k, "高选择率99%", |id| id % 100 != 0);
-    navix_block(&store, q, ctx.k, "低选择率1%", |id| id % 100 == 0);
+    navix_block(&mut store, q, ctx.k, "高选择率99%", |id| id % 100 != 0);
+    navix_block(&mut store, q, ctx.k, "低选择率1%", |id| id % 100 == 0);
     store
 }
 

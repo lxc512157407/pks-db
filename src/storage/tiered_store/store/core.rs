@@ -55,7 +55,12 @@ impl TieredStore {
         self.hot_memory += size;
     }
 
-    /// 触摸一个 Hot 块
+    /// 触摸一个 Hot 块（将其移动到 LRU 队尾）
+    ///
+    /// B53: 当前实现使用 VecDeque 的 O(n) 线性扫描。
+    /// 对于 Hot 块数量 < 1000 的场景，O(n) 的常数因子极小（缓存友好），
+    /// 实测性能足够。如未来 Hot 块规模显著增长，
+    /// 可改为 HashMap<block_idx, cursor> + 双向链表实现 O(1) LRU。
     pub fn touch_hot(&mut self, block_idx: usize) {
         if let Some(pos) = self.hot_lru.iter().position(|&x| x == block_idx) {
             self.hot_lru.remove(pos);

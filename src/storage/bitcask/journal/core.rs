@@ -69,13 +69,8 @@ impl Journal {
         format::encode_frame(&mut writer.batch_buf, payload);
         writer.batch_count += 1;
 
-        // 检查是否需要自动 flush
-        if writer.batch_buf.len() >= writer.batch_max_bytes
-            || writer.batch_count >= writer.batch_max_count
-            || writer.last_flush.elapsed().as_millis() >= writer.flush_interval_ms as u128
-        {
-            writer.flush_batch()?;
-        }
+        // B74: 立即 flush，确保返回的 offset 对应的数据已落盘
+        writer.flush_batch()?;
 
         Ok(payload_offset)
     }

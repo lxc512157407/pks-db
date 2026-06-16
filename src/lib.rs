@@ -135,6 +135,10 @@ fn serialize_error_response(operation: &str, table: &str, error_msg: &str) -> Ve
 ///
 /// 返回的指针在**同一线程**内有效，直到该线程再次调用 `dsqp_execute`。
 /// 不同线程调用 `dsqp_execute` 互不影响（各自拥有独立缓冲区）。
+///
+/// B45: C 调用方必须在调用 `dsqp_execute` 的同一线程上读取返回的指针。
+/// 跨线程使用指针会导致未定义行为（读到旧缓冲区或已释放内存）。
+/// 正确用法：`dsqp_execute` → 同线程 `dsqp_result_len` → 同线程拷贝。
 fn store_result(response: Vec<u8>) -> *const u8 {
     RESULT_BUFFER.with(|buf| {
         let mut b = buf.borrow_mut();

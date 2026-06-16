@@ -54,8 +54,8 @@ impl TextPostingIndex {
     }
 
     /// BM25 搜索：返回 top-K (doc_id, score) 按分数降序
-    pub fn search(&mut self, query: &str, k: usize) -> Vec<(u64, f32)> {
-        self.sync_params();
+    /// B31/B32: 改为 &self 让多个并发搜索可共享 read 锁。
+    pub fn search(&self, query: &str, k: usize) -> Vec<(u64, f32)> {
         const MAX_QUERY_HISTORY: usize = 1000;
         {
             let mut history = self.data.query_history.lock().unwrap();
@@ -104,7 +104,7 @@ impl TextPostingIndex {
             let threshold =
                 crate::storage::gpu::GPU_BM25_THRESHOLD.load(std::sync::atomic::Ordering::Relaxed);
 
-            if posting_list.len() >= threshold && self.data.params.variant == Bm25Variant::Classic {
+            if posting_list.len() >= threshold && self.params.variant == Bm25Variant::Classic {
                 let mut tf_vec = Vec::with_capacity(posting_list.len());
                 let mut dl_vec = Vec::with_capacity(posting_list.len());
                 let mut valid_postings: Vec<&Posting> = Vec::with_capacity(posting_list.len());
@@ -122,8 +122,8 @@ impl TextPostingIndex {
                     doc_len: dl_vec,
                 };
                 let batch_params = crate::storage::gpu::Bm25BatchParams {
-                    k1: self.data.params.k1,
-                    b: self.data.params.b,
+                    k1: self.params.k1,
+                    b: self.params.b,
                     avgdl: self.data.avg_doc_len as f32,
                     idf,
                 };
@@ -153,9 +153,9 @@ impl TextPostingIndex {
     }
 
     fn bm25_score(&self, tf: f32, doc_len: f32, avgdl: f32, idf: f32) -> f32 {
-        let k1 = self.data.params.k1;
-        let b = self.data.params.b;
-        match self.data.params.variant {
+        let k1 = self.params.k1;
+        let b = self.params.b;
+        match self.params.variant {
             Bm25Variant::Classic => {
                 let norm = 1.0 - b + b * (doc_len / avgdl.max(0.001));
                 idf * (tf * (k1 + 1.0)) / (tf + k1 * norm)
@@ -166,7 +166,7 @@ impl TextPostingIndex {
             }
             Bm25Variant::BM25Plus => {
                 let norm = 1.0 - b + b * (doc_len / avgdl.max(0.001));
-                idf * ((tf * (k1 + 1.0)) / (tf + k1 * norm) + self.data.params.delta)
+                idf * ((tf * (k1 + 1.0)) / (tf + k1 * norm) + self.params.delta)
             }
         }
     }

@@ -99,6 +99,13 @@ impl super::PksEngine {
         result
     }
 
+    /// B69: 检查字段是否在任何 region 中有排序索引
+    pub fn has_sorted_index(&self, field: &str) -> bool {
+        self.regions.metas().iter().any(|meta| {
+            self.regions.has_sorted_index(meta.id, field)
+        })
+    }
+
     /// 按记录指针列表读取值字节，对每个值调用回调
     ///
     /// 用于学习索引候选集的精确过滤：find_range_sorted 返回候选指针后，

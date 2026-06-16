@@ -5,8 +5,8 @@ use super::types::{Triple, TriplePattern};
 
 impl KnowledgeGraph {
     /// 查询三元组（使用倒排索引加速）
-    pub fn query(&mut self, pattern: &TriplePattern) -> Vec<Triple> {
-        self.stats.queries_processed += 1;
+    pub fn query(&self, pattern: &TriplePattern) -> Vec<Triple> {
+        self.query_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.query_immutable(pattern)
     }
 

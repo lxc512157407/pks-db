@@ -20,6 +20,7 @@ pub(super) struct VLogSegment {
     pub(super) file: File,
     pub(super) write_pos: u64,
     pub(super) mmap_state: ArcSwap<Mmap>,
+    pub(super) mmap_lock: std::sync::Mutex<()>,
 }
 
 impl VLogSegment {
@@ -46,6 +47,7 @@ impl VLogSegment {
             file,
             write_pos,
             mmap_state: ArcSwap::from_pointee(mmap),
+            mmap_lock: std::sync::Mutex::new(()),
         })
     }
 
@@ -68,6 +70,13 @@ impl VLogSegment {
 
     /// 确保 mmap 覆盖到指定偏移
     pub(super) fn ensure_mmap(&self, needed_end: usize) -> std::io::Result<()> {
+        let mmap = self.mmap_state.load();
+        if mmap.len() >= needed_end {
+            return Ok(());
+        }
+        // B73: 使用 Mutex 串行化 mmap 创建，防止竞态条件
+        let _guard = self.mmap_lock.lock().unwrap();
+        // Double-check: 可能在等待锁期间其他线程已完成 mmap 更新
         let mmap = self.mmap_state.load();
         if mmap.len() >= needed_end {
             return Ok(());

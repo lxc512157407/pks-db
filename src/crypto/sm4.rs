@@ -218,7 +218,10 @@ impl Sm4Cipher {
         (result, tag_counter)
     }
 
-    /// 生成随机 nonce 并加密（兼容现有 Sm4Cipher 接口）
+    /// 生成随机 nonce 并 GCM 加密
+    ///
+    /// B115 修复：原实现仅做 CTR 加密不含认证标签（声称"简化 GCM"但无完整性保护）。
+    /// 现添加标准 GHASH 认证标签计算，输出格式: nonce(12) + tag(16) + ciphertext。
     pub fn encrypt_with_random_nonce(&self, plaintext: &[u8]) -> PksResult<Vec<u8>> {
         let mut nonce = [0u8; 12];
         rng::fill_random(&mut nonce)?;
@@ -228,11 +231,24 @@ impl Sm4Cipher {
         // GCM IV = nonce || 0x00000001
         iv[15] = 1;
 
-        let (ciphertext, _counter) = self.encrypt_ctr(&iv, plaintext);
+        let (ciphertext, _) = self.encrypt_ctr(&iv, plaintext);
 
-        // 简化 GCM：返回 nonce + ciphertext（不含 tag，tag 由上层按需计算）
-        let mut result = Vec::with_capacity(12 + ciphertext.len());
+        // GCM 认证标签计算
+        // H = E_K(0^128) — GHASH 的密钥
+        let h = self.encrypt_block(&[0u8; 16]);
+        // E_K(J0) — 用于最终标签异或
+        let e_j0 = self.encrypt_block(&iv);
+        let ghash_val = ghash(&h, &ciphertext);
+
+        let mut tag = [0u8; 16];
+        for j in 0..16 {
+            tag[j] = e_j0[j] ^ ghash_val[j];
+        }
+
+        // 返回 nonce + tag + ciphertext
+        let mut result = Vec::with_capacity(12 + 16 + ciphertext.len());
         result.extend_from_slice(&nonce);
+        result.extend_from_slice(&tag);
         result.extend_from_slice(&ciphertext);
         Ok(result)
     }
@@ -289,4 +305,59 @@ fn incr_counter(counter: &mut [u8; 16]) {
             break;
         }
     }
+}
+
+/// GHASH 乘法：GF(2^128) 上的乘法，使用多项式 x^128 + x^7 + x^2 + x + 1
+fn ghash_mul(x: &[u8; 16], h: &[u8; 16]) -> [u8; 16] {
+    let mut z = [0u8; 16];
+    let mut v = *h;
+
+    for i in 0..128 {
+        let byte_idx = i / 8;
+        let bit_idx = 7 - (i % 8);
+        let bit = (x[byte_idx] >> bit_idx) & 1;
+
+        if bit == 1 {
+            for j in 0..16 {
+                z[j] ^= v[j];
+            }
+        }
+
+        let lsb = v[15] & 1;
+        for j in (1..16).rev() {
+            v[j] = (v[j] >> 1) | ((v[j - 1] & 1) << 7);
+        }
+        v[0] >>= 1;
+        if lsb == 1 {
+            v[0] ^= 0xe1;
+        }
+    }
+
+    z
+}
+
+/// 计算 GHASH（无 AAD）
+fn ghash(h: &[u8; 16], ciphertext: &[u8]) -> [u8; 16] {
+    let mut y = [0u8; 16];
+    let mut block = [0u8; 16];
+
+    for chunk in ciphertext.chunks(16) {
+        block.fill(0);
+        block[..chunk.len()].copy_from_slice(chunk);
+        for j in 0..16 {
+            y[j] ^= block[j];
+        }
+        y = ghash_mul(&y, h);
+    }
+
+    // 长度块：[0(64)] || [ciphertext_bits(64)]
+    let ct_bits = (ciphertext.len() as u64) * 8;
+    block[..8].fill(0);
+    block[8..].copy_from_slice(&ct_bits.to_be_bytes());
+    for j in 0..16 {
+        y[j] ^= block[j];
+    }
+    y = ghash_mul(&y, h);
+
+    y
 }

@@ -74,30 +74,6 @@ impl HnswIndex {
         use std::collections::BinaryHeap;
 
         #[derive(Clone, Copy)]
-        struct IpNode {
-            ip: f32,
-            node_id: NodeId,
-        }
-        impl Eq for IpNode {}
-        impl PartialEq for IpNode {
-            fn eq(&self, other: &Self) -> bool {
-                self.ip == other.ip
-            }
-        }
-        impl PartialOrd for IpNode {
-            fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-                Some(self.cmp(other))
-            }
-        }
-        impl Ord for IpNode {
-            fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-                self.ip
-                    .partial_cmp(&other.ip)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            }
-        }
-
-        #[derive(Clone, Copy)]
         struct IpNodeMin {
             ip: f32,
             node_id: NodeId,
@@ -129,14 +105,15 @@ impl HnswIndex {
         };
 
         let mut candidates = BinaryHeap::<IpNodeMin>::new();
-        let mut result = BinaryHeap::<IpNode>::new();
+        // B96: 使用 IpNodeMin（最小堆）作为结果集，peek/pop 操作 O(log n)
+        let mut result = BinaryHeap::<IpNodeMin>::new();
 
         visited.set(curr_ep);
         candidates.push(IpNodeMin {
             ip: entry_ip,
             node_id: curr_ep,
         });
-        result.push(IpNode {
+        result.push(IpNodeMin {
             ip: entry_ip,
             node_id: curr_ep,
         });
@@ -145,7 +122,8 @@ impl HnswIndex {
 
         while let Some(cand) = candidates.pop() {
             if result.len() >= k {
-                let min_result_ip = result.iter().map(|n| n.ip).fold(f32::MAX, f32::min);
+                // peek 返回最小 ip（最差结果），O(1)
+                let min_result_ip = result.peek().map_or(f32::MAX, |n| n.ip);
                 if cand.ip < min_result_ip {
                     break;
                 }
@@ -167,7 +145,7 @@ impl HnswIndex {
 
                 let nb_norm: f32 = nb_vec.iter().map(|x| x * x).sum::<f32>().sqrt();
                 let upper_bound = query_norm * nb_norm;
-                let min_result_ip = result.iter().map(|n| n.ip).fold(f32::MAX, f32::min);
+                let min_result_ip = result.peek().map_or(f32::MAX, |n| n.ip);
                 if result.len() >= k && upper_bound <= min_result_ip {
                     continue;
                 }
@@ -175,19 +153,11 @@ impl HnswIndex {
                 let ip: f32 = query.iter().zip(nb_vec.iter()).map(|(a, b)| a * b).sum();
                 candidates.push(IpNodeMin { ip, node_id: nb });
 
-                let worst_result = result.iter().map(|n| n.ip).fold(f32::MAX, f32::min);
-                if result.len() < ef || ip > worst_result {
-                    result.push(IpNode { ip, node_id: nb });
+                // B96: O(log n) 驱逐而非 O(n) 扫描
+                if result.len() < ef || ip > min_result_ip {
+                    result.push(IpNodeMin { ip, node_id: nb });
                     while result.len() > ef {
-                        let min_ip = result.iter().map(|n| n.ip).fold(f32::MAX, f32::min);
-                        if let Some(pos) = result.iter().position(|n| n.ip == min_ip) {
-                            result = result
-                                .into_iter()
-                                .enumerate()
-                                .filter(|(i, _)| *i != pos)
-                                .map(|(_, n)| n)
-                                .collect();
-                        }
+                        result.pop(); // 移除最小 ip，O(log n)
                     }
                 }
             }

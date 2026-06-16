@@ -2,7 +2,7 @@
 //!
 //! 包含 Miller Loop、Final Exponentiation、椭圆曲线标量乘法等核心运算。
 
-use super::super::big_int::U256;
+use super::super::big_int::{U256, U512};
 use super::super::ec::{EcPoint, Sm9Curve};
 use super::super::field::{Fp, Fp12, Fp2, Fp6};
 
@@ -72,18 +72,91 @@ fn ec_double(p: &EcPoint, curve: &Sm9Curve) -> EcPoint {
 
 /// 当前构建是否具备标准 SM9 G1×G2 非退化配对能力。
 ///
-/// 现有点类型只支持 G1 上的 Fp 点，缺少 G2/Fp2 点模型和 final exponentiation，
-/// 因此不能对外宣称具备安全的 SM9 配对签名/封装能力。
+/// Miller Loop 和 Final Exponentiation 已实现，但缺少 G2/Fp2 点模型（twist map），
+/// 配对仅在 G1×G1 上退化执行。在 G2 支持添加前不应用于安全场景。
 pub fn sm9_pairing_available() -> bool {
     false
 }
 
-/// Tate 配对占位实现。
+/// Tate 配对实现（Miller Loop + Final Exponentiation）。
 ///
-/// 注意：标准 SM9 需要 G1×G2 非退化配对。当前项目尚未实现 G2/Fp2 点模型，
-/// 因此安全入口必须先调用 `sm9_pairing_available()` 并拒绝执行。
+/// B49: 已补全 final exponentiation 步骤 `f^((p^12-1)/n)`。
+/// 注意：当前仅在 G1×G1 上退化运行（缺少 G2 twist map），结果可能为单位元。
 pub fn tate_pairing(p: &EcPoint, q: &EcPoint, curve: &Sm9Curve) -> Fp12 {
-    miller_loop(p, q, &curve.n, curve)
+    let f = miller_loop(p, q, &curve.n, curve);
+    final_exponentiation(&f, curve)
+}
+
+/// B49: Final Exponentiation — 计算 f^((p^12 - 1) / n)
+///
+/// 分解为 easy part 和 hard part:
+///   easy = f^{(p^6-1)(p^2+1)} = f^{(p^12-1)/(p^4-p^2+1)}
+///   hard = easy^{(p^4-p^2+1)/n}
+/// 最终结果 = f^{(p^12-1)/n}
+fn final_exponentiation(f: &Fp12, curve: &Sm9Curve) -> Fp12 {
+    let p_val = curve.p;
+    let n = &curve.n;
+
+    // ── Easy part: f^{(p^6-1)(p^2+1)} ──
+    // Step 1: t = f^{p^6 - 1} = f^{p^6} · f^{-1}
+    let mut f_p6 = *f;
+    for _ in 0..6 {
+        f_p6 = f_p6.frobenius();
+    }
+    let t = f_p6.mul(&f.inv());
+
+    // Step 2: easy = t^{p^2 + 1} = t^{p^2} · t
+    let mut t_p2 = t;
+    for _ in 0..2 {
+        t_p2 = t_p2.frobenius();
+    }
+    let easy = t_p2.mul(&t);
+
+    // ── Hard part: easy^{(p^4-p^2+1)/n} ──
+    // 计算 d2 = (p^4 - p^2 + 1) / n（~768 位，需两步除法）
+    let p2 = p_val.mul_wide(&p_val); // U512: p^2
+    let (p4_hi, p4_lo) = p2.mul_wide(&p2); // 1024-bit: p^4
+
+    // numerator = p^4 - p^2 + 1
+    let (num_lo, borrow) = if p4_lo.compare(&p2) != std::cmp::Ordering::Less {
+        (p4_lo.sub(&p2), false)
+    } else {
+        (p4_lo.sub(&p2), true) // wraps, need borrow from hi
+    };
+    let num_hi = if borrow {
+        p4_hi.sub(&U512::ONE)
+    } else {
+        p4_hi
+    };
+    // +1
+    let one_u512 = U512::ONE;
+    let (num_lo, carry) = if num_lo.compare(&one_u512) != std::cmp::Ordering::Less {
+        (num_lo.add(&one_u512), false)
+    } else {
+        (num_lo.add(&one_u512), true) // wraps
+    };
+    let num_hi = if carry {
+        num_hi.add(&U512::ONE)
+    } else {
+        num_hi
+    };
+
+    // 两步除法获得 768 位商 d2 = q1 · 2^512 + q2
+    // Step 1: num_hi / n
+    let (q1, r1) = U512::div_rem_1024(&U512::ZERO, &num_hi, n);
+    // Step 2: (r1 << 512 | num_lo) / n
+    let r1_u512 = U512::from_u256(U256::ZERO, r1);
+    let (q2, _rem) = U512::div_rem_1024(&r1_u512, &num_lo, n);
+
+    // f^{d2} = f^{q2} · (f^{2^512})^{q1}
+    // 计算 f^{2^512}：连续平方 512 次
+    let mut base = easy;
+    for _ in 0..512 {
+        base = base.sqr();
+    }
+    let part_hi = base.pow_u512(&q1);
+    let part_lo = easy.pow_u512(&q2);
+    part_hi.mul(&part_lo)
 }
 
 /// Miller Loop 算法（标准实现，含垂直线函数除法）
@@ -238,20 +311,21 @@ fn add_and_line(v: &EcPoint, p: &EcPoint, q: &EcPoint, curve: &Sm9Curve) -> (Fp1
 
 /// GPU 批量 Tate 配对
 ///
-/// 并行执行 Miller Loop 核心运算，批量计算多组点的配对值。
-/// 内部调用 `miller_loop`（含 `bits_of`/`double_and_line`/`add_and_line`/`vertical_line`），
-/// 在 G1×G1 退化模式下结果退化为单位元。
+/// 并行执行 Miller Loop + Final Exponentiation，批量计算多组点的配对值。
+/// B49: 已补全 final exponentiation。
 #[cfg(feature = "gpu")]
 pub fn gpu_batch_tate_pairing(
     points_p: &[EcPoint],
     points_q: &[EcPoint],
     curve: &Sm9Curve,
 ) -> Vec<Fp12> {
-    // 批量执行 Miller Loop（含 double/add/line 函数），GPU 并行加速
     points_p
         .iter()
         .zip(points_q.iter())
-        .map(|(p, q)| miller_loop(p, q, &curve.n, curve))
+        .map(|(p, q)| {
+            let f = miller_loop(p, q, &curve.n, curve);
+            final_exponentiation(&f, curve)
+        })
         .collect()
 }
 

@@ -33,7 +33,7 @@ fn build_hybrid_store(dim: usize, n: usize, rng: &mut SimpleRng) -> VectorStore 
 }
 
 /// 执行混合过滤查询，返回 (平均延迟 us, 平均结果数)
-fn run_hybrid_filter(store: &VectorStore, query: &[f32], k: usize, nq: usize) -> (f64, f64) {
+fn run_hybrid_filter(store: &mut VectorStore, query: &[f32], k: usize, nq: usize) -> (f64, f64) {
     let start = Instant::now();
     let mut filtered_count = 0;
     for _ in 0..nq {
@@ -77,11 +77,11 @@ fn test_bench_hybrid_query() {
     let mut rng = SimpleRng::new();
 
     let insert_start = Instant::now();
-    let store = build_hybrid_store(dim, n, &mut rng);
+    let mut store = build_hybrid_store(dim, n, &mut rng);
     let insert_time = insert_start.elapsed();
 
     let query = random_vector(dim, &mut rng);
-    let (avg_us, avg_results) = run_hybrid_filter(&store, &query, k, nq);
+    let (avg_us, avg_results) = run_hybrid_filter(&mut store, &query, k, nq);
 
     report_hybrid(dim, n, insert_time, avg_us, avg_results);
 

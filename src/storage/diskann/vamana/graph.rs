@@ -293,4 +293,24 @@ impl VamanaGraph {
         let graph_size: usize = self.nodes.iter().map(|n| n.neighbors.len() * 4).sum();
         pq_size + graph_size + self.nodes.len() * std::mem::size_of::<VamanaNode>()
     }
+
+    /// B110: 返回入口点的向量 ID（用于 BFS 遍历）
+    pub(crate) fn entry_point_id(&self) -> Option<u64> {
+        self.nodes.get(self.entry_point as usize).map(|n| n.id)
+    }
+
+    /// B110: 返回指定节点的邻居索引列表（用于 BFS 遍历）
+    pub(crate) fn neighbors_of(&self, node_idx: u32) -> &[u32] {
+        self.nodes.get(node_idx as usize).map_or(&[], |n| &n.neighbors)
+    }
+
+    /// B110: 根据向量 ID 查找内部索引
+    pub(crate) fn index_of(&self, id: u64) -> Option<u32> {
+        self.id_map.get(&id).copied()
+    }
+
+    /// B110: 根据内部索引获取向量 ID
+    pub(crate) fn id_at(&self, idx: u32) -> Option<u64> {
+        self.nodes.get(idx as usize).map(|n| n.id)
+    }
 }

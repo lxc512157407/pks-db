@@ -1,6 +1,7 @@
-﻿//! KG Reasoner - 知识图谱结构体 + CRUD 操作
+//! KG Reasoner - 知识图谱结构体 + CRUD 操作
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::atomic::AtomicU64;
 
 use super::types::{InferenceRule, Triple};
 
@@ -29,6 +30,8 @@ pub struct KnowledgeGraph {
     pub(crate) rules: Vec<InferenceRule>,
     /// 推理结果缓存（派生三元组）
     pub(crate) derived: HashSet<Triple>,
+    /// 查询计数器（原子操作，支持并发读）
+    pub(crate) query_count: AtomicU64,
     /// 统计
     pub(crate) stats: KgStats,
 }
@@ -48,6 +51,7 @@ impl KnowledgeGraph {
             object_index: HashMap::new(),
             rules: Vec::new(),
             derived: HashSet::new(),
+            query_count: AtomicU64::new(0),
             stats: KgStats::default(),
         }
     }
@@ -100,6 +104,7 @@ impl KnowledgeGraph {
         s.num_predicates = self.predicate_index.len();
         s.num_rules = self.rules.len();
         s.num_derived = self.derived.len();
+        s.queries_processed = self.query_count.load(std::sync::atomic::Ordering::Relaxed);
         s
     }
 

@@ -14,6 +14,13 @@
 //!     [dim*4] vector f32 LE
 //!     [4] meta_len u32 LE (0 = 无元数据)
 //!     [meta_len] 二进制 KV 元数据
+//!   [PQ 段]（B65: 可选，version >= 2 时支持）
+//!     [4] section_magic "PQCB"（无 PQ 时写 0x00000000）
+//!     [4] pq_m u32 LE（子空间数）
+//!     [子空间 × pq_m]
+//!       [4] num_centroids u32 LE（通常 256）
+//!       [4] sub_dim u32 LE（子空间维度）
+//!       [num_centroids * sub_dim * 4] centroid f32 LE
 
 use super::hnsw::HnswConfig;
 use super::store::VectorStore;
@@ -28,6 +35,8 @@ pub struct PersistInfo {
 }
 
 /// 将 VectorStore 持久化到文件
+///
+/// B65: 同时保存 PQ codebooks，加载后无需重新训练
 pub fn save_store(store: &VectorStore, path: &Path) -> std::io::Result<PersistInfo> {
     let snapshot = store.snapshot();
     let dim = store.dim();
@@ -43,7 +52,7 @@ pub fn save_store(store: &VectorStore, path: &Path) -> std::io::Result<PersistIn
 
     // 头部
     w.write_all(b"PKSV")?;
-    w.write_all(&1u32.to_le_bytes())?;
+    w.write_all(&2u32.to_le_bytes())?; // version 2：含 PQ 段
     w.write_all(&(dim as u32).to_le_bytes())?;
     w.write_all(&metric_code.to_le_bytes())?;
     w.write_all(&(snapshot.len() as u32).to_le_bytes())?;
@@ -54,7 +63,6 @@ pub fn save_store(store: &VectorStore, path: &Path) -> std::io::Result<PersistIn
         for &v in vec {
             w.write_all(&v.to_le_bytes())?;
         }
-        // 二进制元数据
         let meta_raw = store.get_metadata_raw(*id);
         if let Some(raw) = meta_raw {
             w.write_all(&(raw.len() as u32).to_le_bytes())?;
@@ -63,6 +71,29 @@ pub fn save_store(store: &VectorStore, path: &Path) -> std::io::Result<PersistIn
             w.write_all(&0u32.to_le_bytes())?;
         }
     }
+
+    // B65: PQ codebooks 段
+    let pq_codebooks = store.router.hnsw.pq_codebooks.as_ref();
+    if let Some(codebooks) = pq_codebooks {
+        w.write_all(b"PQCB")?;
+        let pq_m = codebooks.len() as u32;
+        w.write_all(&pq_m.to_le_bytes())?;
+        for sub_codebook in codebooks {
+            let num_centroids = sub_codebook.len() as u32;
+            let sub_dim = sub_codebook.first().map_or(0, |c| c.len()) as u32;
+            w.write_all(&num_centroids.to_le_bytes())?;
+            w.write_all(&sub_dim.to_le_bytes())?;
+            for centroid in sub_codebook {
+                for &v in centroid {
+                    w.write_all(&v.to_le_bytes())?;
+                }
+            }
+        }
+    } else {
+        // 无 PQ 数据，写零标记
+        w.write_all(&0u32.to_le_bytes())?;
+    }
+
     w.flush()?;
 
     Ok(PersistInfo {
@@ -72,6 +103,8 @@ pub fn save_store(store: &VectorStore, path: &Path) -> std::io::Result<PersistIn
 }
 
 /// 从文件加载 VectorStore
+///
+/// B65: 自动恢复 PQ codebooks，无需调用方重新训练
 pub fn load_store(path: &Path) -> std::io::Result<VectorStore> {
     let file = std::fs::File::open(path)?;
     let mut r = std::io::BufReader::new(file);
@@ -87,7 +120,7 @@ pub fn load_store(path: &Path) -> std::io::Result<VectorStore> {
 
     let mut buf4 = [0u8; 4];
     r.read_exact(&mut buf4)?;
-    let _version = u32::from_le_bytes(buf4);
+    let version = u32::from_le_bytes(buf4);
     r.read_exact(&mut buf4)?;
     let dim = u32::from_le_bytes(buf4) as usize;
     r.read_exact(&mut buf4)?;
@@ -126,6 +159,39 @@ pub fn load_store(path: &Path) -> std::io::Result<VectorStore> {
             None
         };
         store.insert_raw_meta(id, vec, meta_raw);
+    }
+
+    // B65: 恢复 PQ codebooks（version >= 2 时存在 PQ 段）
+    if version >= 2 {
+        let mut section_magic = [0u8; 4];
+        if r.read_exact(&mut section_magic).is_ok() {
+            if &section_magic == b"PQCB" {
+                r.read_exact(&mut buf4)?;
+                let pq_m = u32::from_le_bytes(buf4) as usize;
+                let mut codebooks = Vec::with_capacity(pq_m);
+                for _ in 0..pq_m {
+                    r.read_exact(&mut buf4)?;
+                    let num_centroids = u32::from_le_bytes(buf4) as usize;
+                    r.read_exact(&mut buf4)?;
+                    let sub_dim = u32::from_le_bytes(buf4) as usize;
+                    let mut sub_codebook = Vec::with_capacity(num_centroids);
+                    for _ in 0..num_centroids {
+                        let mut centroid = vec![0.0f32; sub_dim];
+                        for val in centroid.iter_mut() {
+                            r.read_exact(&mut buf_f)?;
+                            *val = f32::from_le_bytes(buf_f);
+                        }
+                        sub_codebook.push(centroid);
+                    }
+                    codebooks.push(sub_codebook);
+                }
+                // 恢复 PQ codebooks 到 HNSW 索引
+                store.router.hnsw.pq_codebooks = Some(codebooks);
+                // 重新编码所有已加载向量的 PQ 码
+                store.router.hnsw.reencode_all_pq();
+            }
+            // 如果不是 "PQCB"，说明文件末尾无 PQ 数据，跳过
+        }
     }
 
     Ok(store)

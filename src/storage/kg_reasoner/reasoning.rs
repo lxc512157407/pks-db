@@ -133,8 +133,8 @@ impl KnowledgeGraph {
     }
 
     /// 路径推理：沿谓词链推理
-    pub fn path_query(&mut self, start: &str, predicates: &[String]) -> Vec<String> {
-        self.stats.queries_processed += 1;
+    pub fn path_query(&self, start: &str, predicates: &[String]) -> Vec<String> {
+        self.query_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut current: HashSet<String> = vec![start.to_string()].into_iter().collect();
 
         for pred in predicates {
@@ -145,7 +145,7 @@ impl KnowledgeGraph {
                     predicate: Some(pred.clone()),
                     object: None,
                 };
-                for triple in self.query(&pattern) {
+                for triple in self.query_immutable(&pattern) {
                     next.insert(triple.object.clone());
                 }
             }
@@ -160,12 +160,12 @@ impl KnowledgeGraph {
 
     /// 传递闭包推理
     pub fn transitive_closure(
-        &mut self,
+        &self,
         start: &str,
         predicate: &str,
         max_depth: usize,
     ) -> HashSet<String> {
-        self.stats.queries_processed += 1;
+        self.query_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut visited = HashSet::new();
         visited.insert(start.to_string());
         let mut queue = VecDeque::new();
@@ -180,7 +180,7 @@ impl KnowledgeGraph {
                 predicate: Some(predicate.to_string()),
                 object: None,
             };
-            for triple in self.query(&pattern) {
+            for triple in self.query_immutable(&pattern) {
                 if visited.insert(triple.object.clone()) {
                     queue.push_back((triple.object.clone(), depth + 1));
                 }
@@ -193,7 +193,7 @@ impl KnowledgeGraph {
 
     /// 反向链推理
     pub fn backward_chain(&mut self, target: &TriplePattern, max_steps: usize) -> Vec<Triple> {
-        self.stats.queries_processed += 1;
+        self.query_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut results = Vec::new();
         let mut step = 0;
 

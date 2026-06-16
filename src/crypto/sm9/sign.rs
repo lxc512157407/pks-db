@@ -116,9 +116,9 @@ impl Sm9Signature {
 
     /// 批量验证 SM9 签名（GPU 加速，当 feature = "gpu" 时）
     ///
-    /// 先通过 `gpu_batch_tate_pairing` 批量预计算 Miller Loop 配对值（GPU 并行），
-    /// 再逐个完成签名验证。在 G1×G1 退化模式下，配对值恒为单位元，验证逻辑
-    /// 由 `tate_pairing` 退化实现保证自洽。
+    /// B56 修复：原实现调用 gpu_batch_tate_pairing 预计算配对值但从未使用，
+    /// 且预计算的配对 e(S, Ppub) 与验签所需的 e(S, [h1]·P1+Ppub) 不一致。
+    /// 现改为直接逐个调用 verify，并添加 sm9_pairing_available 安全闭锁。
     #[allow(dead_code)]
     #[cfg(feature = "gpu")]
     pub fn batch_verify(
@@ -127,19 +127,14 @@ impl Sm9Signature {
         messages: &[&[u8]],
         signatures: &[Sm9Signature],
     ) -> Vec<bool> {
-        let curve = Sm9Curve::params();
-
-        // GPU 批量预计算配对（加速 Miller Loop 核心运算）
-        let points_p: Vec<EcPoint> = signatures.iter().map(|sig| sig.s).collect();
-        let points_q: Vec<EcPoint> = vec![*master_public; signatures.len()];
-        let pairings = super::pairing::gpu_batch_tate_pairing(&points_p, &points_q, &curve);
-
-        // 配对结果数量应与签名数量一致
-        if pairings.len() != signatures.len() {
+        if !super::pairing::sm9_pairing_available() {
             return vec![false; signatures.len()];
         }
 
-        // 逐个验证签名（G1×G1 退化模式下由 tate_pairing 完成验证逻辑）
-        super::pairing::gpu_batch_verify(master_public, ids, messages, signatures)
+        ids.iter()
+            .zip(messages.iter())
+            .zip(signatures.iter())
+            .map(|((id, msg), sig)| Self::verify(master_public, id, msg, sig))
+            .collect()
     }
 }

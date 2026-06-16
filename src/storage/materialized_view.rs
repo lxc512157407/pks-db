@@ -58,7 +58,12 @@ enum ViewData {
     /// 投影/过滤：行集合
     Rows(Vec<HashMap<String, Value>>),
     /// 聚合：增量维护的计数器
-    Aggregate { count: u64, sum: f64 },
+    Aggregate {
+        count: u64,
+        sum: f64,
+        /// B109: Update 事件后标记需要全量重算（因为 ChangeEvent 不携带旧值）
+        needs_recalculate: bool,
+    },
 }
 
 /// 全局视图注册表
@@ -74,7 +79,7 @@ pub fn create_view(definition: ViewDefinition) -> Result<String, String> {
     // 初始化视图数据
     let initial_data = match &view_type {
         ViewType::Projection { .. } | ViewType::Filter { .. } => ViewData::Rows(Vec::new()),
-        ViewType::Aggregate { .. } => ViewData::Aggregate { count: 0, sum: 0.0 },
+        ViewType::Aggregate { .. } => ViewData::Aggregate { count: 0, sum: 0.0, needs_recalculate: false },
     };
 
     // 注册 observer：源表变更时增量更新视图
@@ -113,7 +118,7 @@ fn incremental_update(
     use crate::protocol::ChangeEventType;
 
     match (data, view_type) {
-        // 投影视图：Insert 时追加，Delete 时移除
+        // 投影视图：Insert 时追加，Delete 时移除，Update 时替换
         (ViewData::Rows(rows), ViewType::Projection { fields }) => match event.event_type {
             ChangeEventType::Insert => {
                 let projected: HashMap<String, Value> = fields
@@ -129,7 +134,28 @@ fn incremental_update(
                     rows.retain(|r| r.get("id") != Some(id_val));
                 }
             }
-            _ => {}
+            // B109: Update 事件 — 更新投影行
+            ChangeEventType::Update => {
+                let id_val = event.data.get("id");
+                if let Some(id_val) = id_val {
+                    if let Some(row) = rows.iter_mut().find(|r| r.get("id") == Some(id_val)) {
+                        for f in fields {
+                            if let Some(v) = event.data.get(f) {
+                                row.insert(f.clone(), v.clone());
+                            }
+                        }
+                    } else {
+                        // 不在视图中（可能之前字段为空），按 Insert 处理
+                        let projected: HashMap<String, Value> = fields
+                            .iter()
+                            .filter_map(|f| event.data.get(f).map(|v| (f.clone(), v.clone())))
+                            .collect();
+                        if !projected.is_empty() {
+                            rows.push(projected);
+                        }
+                    }
+                }
+            }
         },
         // 过滤视图：Insert 时条件检查后追加
         (ViewData::Rows(rows), ViewType::Filter { condition }) => match event.event_type {
@@ -144,10 +170,29 @@ fn incremental_update(
                     rows.retain(|r| r.get("id") != Some(id_val));
                 }
             }
-            _ => {}
+            // B109: Update 事件 — 重新评估过滤条件
+            ChangeEventType::Update => {
+                let id_val = event.data.get("id").cloned();
+                let now_matches = condition.iter().all(|(k, v)| event.data.get(k) == Some(v));
+                if let Some(id_val) = &id_val {
+                    let existed = rows.iter().any(|r| r.get("id") == Some(id_val));
+                    if now_matches && existed {
+                        // 已在视图中且仍匹配 → 更新行数据
+                        if let Some(row) = rows.iter_mut().find(|r| r.get("id") == Some(id_val)) {
+                            *row = event.data.clone();
+                        }
+                    } else if now_matches && !existed {
+                        // 不在视图中但现在匹配 → 插入
+                        rows.push(event.data.clone());
+                    } else if !now_matches && existed {
+                        // 在视图中但不再匹配 → 移除
+                        rows.retain(|r| r.get("id") != Some(id_val));
+                    }
+                }
+            }
         },
         // 聚合视图：增量更新计数器
-        (ViewData::Aggregate { count, sum }, ViewType::Aggregate { field, function }) => {
+        (ViewData::Aggregate { count, sum, needs_recalculate }, ViewType::Aggregate { field, function }) => {
             match event.event_type {
                 ChangeEventType::Insert => {
                     *count += 1;
@@ -161,7 +206,11 @@ fn incremental_update(
                         *sum -= v;
                     }
                 }
-                _ => {}
+                // B109: Update 事件 — ChangeEvent 不携带旧值，无法精确增量更新，
+                // 标记需要全量重算，下次查询时重新计算聚合值
+                ChangeEventType::Update => {
+                    *needs_recalculate = true;
+                }
             }
             let _ = function; // 用于选择输出格式
         }
@@ -174,12 +223,16 @@ pub fn query_view(name: &str) -> Option<ViewQueryResult> {
     if let Ok(views) = VIEWS.read() {
         views.get(name).map(|state| match &state.data {
             ViewData::Rows(rows) => ViewQueryResult::Rows(rows.clone()),
-            ViewData::Aggregate { count, sum } => {
+            ViewData::Aggregate { count, sum, needs_recalculate, .. } => {
                 let mut result = HashMap::new();
                 result.insert("count".into(), Value::from(*count));
                 result.insert("sum".into(), Value::from(*sum));
                 if *count > 0 {
                     result.insert("avg".into(), Value::from(*sum / *count as f64));
+                }
+                // B109: 标记聚合数据可能不精确（Update 事件后无法增量更新）
+                if *needs_recalculate {
+                    result.insert("stale".into(), Value::from(true));
                 }
                 ViewQueryResult::Aggregate(result)
             }

@@ -32,6 +32,7 @@ mod agent_memory;
 mod aggregate;
 mod auto_embed;
 mod backup_ops;
+mod backup_v3_sections;
 mod call;
 mod columnar_ops;
 mod compound;
@@ -65,14 +66,14 @@ pub(crate) static VECTOR_STORES: once_cell::sync::Lazy<
     RwLock<HashMap<String, Arc<PLMutex<VectorStore>>>>,
 > = once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
 
-static TEXT_INDEXES: once_cell::sync::Lazy<RwLock<HashMap<String, TextPostingIndex>>> =
+pub(crate) static TEXT_INDEXES: once_cell::sync::Lazy<RwLock<HashMap<String, TextPostingIndex>>> =
     once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
 
 #[allow(dead_code)]
 static DEDUP_INDEXES: once_cell::sync::Lazy<RwLock<HashMap<String, TextDedupIndex>>> =
     once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
 
-static GRAPH_INDEXES: once_cell::sync::Lazy<RwLock<HashMap<String, GraphStreamIndex>>> =
+pub(crate) static GRAPH_INDEXES: once_cell::sync::Lazy<RwLock<HashMap<String, GraphStreamIndex>>> =
     once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
 
 #[allow(dead_code)]
@@ -93,7 +94,7 @@ pub(crate) static IDEMPOTENCY_CACHE: once_cell::sync::Lazy<
 pub(crate) static INDEX_REBUILD_LOCK: once_cell::sync::Lazy<RwLock<()>> =
     once_cell::sync::Lazy::new(|| RwLock::new(()));
 
-static KG_GRAPHS: once_cell::sync::Lazy<RwLock<KgManager>> =
+pub(crate) static KG_GRAPHS: once_cell::sync::Lazy<RwLock<KgManager>> =
     once_cell::sync::Lazy::new(|| RwLock::new(KgManager::new()));
 
 static GRAPH_RAG_ENGINES: once_cell::sync::Lazy<

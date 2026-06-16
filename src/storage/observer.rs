@@ -77,7 +77,6 @@ pub fn register_filtered_observer(
 /// 取消注册观察者
 ///
 /// 根据 ID 移除观察者，返回是否成功移除。
-#[allow(dead_code)]
 pub fn unregister_observer(observer_id: u64) -> bool {
     if let Ok(mut observers) = OBSERVERS.write() {
         let len_before = observers.len();
@@ -160,6 +159,10 @@ pub fn current_timestamp() -> u64 {
 static PUSH_QUEUES: once_cell::sync::Lazy<RwLock<HashMap<u64, Vec<ChangeEvent>>>> =
     once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
 
+// B44: 跟踪 push subscription_id → observer_id 的映射，cleanup 时同时注销 observer 回调
+static PUSH_OBSERVER_MAP: once_cell::sync::Lazy<RwLock<HashMap<u64, u64>>> =
+    once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
+
 /// 注册 push 订阅：创建通知队列 + 注册回调（事件自动写入队列）
 pub fn register_push_subscription(
     table: &str,
@@ -185,10 +188,14 @@ pub fn register_push_subscription(
         }
     };
 
-    if let Some(f) = filters {
-        register_filtered_observer(table, f, cb);
+    // B44: 记录 observer_id 以便后续 cleanup
+    let observer_id = if let Some(f) = filters {
+        register_filtered_observer(table, f, cb)
     } else {
-        register_observer(table, cb);
+        register_observer(table, cb)
+    };
+    if let Ok(mut map) = PUSH_OBSERVER_MAP.write() {
+        map.insert(id, observer_id);
     }
     id
 }
@@ -214,7 +221,15 @@ pub fn has_push_events(subscription_id: u64) -> usize {
 }
 
 /// 清理 push 队列（取消订阅时调用）
+///
+/// B44: 同时注销 observer 回调，防止 OBSERVERS 中累积未清理的回调闭包
 pub fn cleanup_push_subscription(subscription_id: u64) {
+    // B44: 先注销 observer 回调
+    if let Ok(mut map) = PUSH_OBSERVER_MAP.write() {
+        if let Some(observer_id) = map.remove(&subscription_id) {
+            unregister_observer(observer_id);
+        }
+    }
     if let Ok(mut queues) = PUSH_QUEUES.write() {
         queues.remove(&subscription_id);
     }

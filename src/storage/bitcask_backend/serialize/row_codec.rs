@@ -45,10 +45,14 @@ pub(crate) fn deserialize_row_json(bytes: &[u8]) -> Option<Row> {
                 .unwrap_or(CompactValue::Null)
         })
         .collect();
-    let key = map.get("key").and_then(|v| v.as_i64()).unwrap_or(0);
-    if map.get("key").and_then(|v| v.as_i64()).is_none() {
-        eprintln!("[WARN] deserialize_row_json: JSON 中未找到有效的 key 字段，默认使用 0");
-    }
+    // B70: key 缺失或无效时返回 None，而不是静默使用 0 造成 key 碰撞
+    let key = match map.get("key").and_then(|v| v.as_i64()) {
+        Some(k) => k,
+        None => {
+            tracing::warn!("deserialize_row_json: JSON 中未找到有效的 key 字段，丢弃该行");
+            return None;
+        }
+    };
     Some(Row {
         key,
         field_names: Arc::new(field_names),

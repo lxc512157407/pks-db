@@ -23,10 +23,11 @@ impl DsqpExecutor {
         let k = req.top_k.unwrap_or(10);
         let _index_read_guard = INDEX_REBUILD_LOCK.read();
 
-        let mut indexes = TEXT_INDEXES
-            .write()
-            .map_err(|e| PksError::Internal(format!("获取文本索引写锁失败: {}", e)))?;
-        let idx = match indexes.get_mut(&req.table) {
+        // B31: BM25 搜索为只读语义，改用读锁允许并发文本搜索
+        let indexes = TEXT_INDEXES
+            .read()
+            .map_err(|e| PksError::Internal(format!("获取文本索引读锁失败: {}", e)))?;
+        let idx = match indexes.get(&req.table) {
             Some(s) => s,
             None => {
                 return Ok(DsqpResponse {
@@ -81,11 +82,12 @@ impl DsqpExecutor {
         let _index_read_guard = INDEX_REBUILD_LOCK.read();
 
         // BM25 稀疏检索
+        // B32: TextPostingIndex.search 现已 &self，使用读锁避免阻塞并发文本检索
         let sparse = {
-            let mut indexes = TEXT_INDEXES
-                .write()
-                .map_err(|e| PksError::Internal(format!("获取文本索引写锁失败: {}", e)))?;
-            match indexes.get_mut(&req.table) {
+            let indexes = TEXT_INDEXES
+                .read()
+                .map_err(|e| PksError::Internal(format!("获取文本索引读锁失败: {}", e)))?;
+            match indexes.get(&req.table) {
                 Some(idx) => idx.search(query_text, k * 3),
                 None => vec![],
             }
@@ -93,10 +95,10 @@ impl DsqpExecutor {
 
         // HNSW 稠密检索
         let dense: Vec<(u64, f32)> = {
-            let mut stores = VECTOR_STORES
-                .write()
-                .map_err(|e| PksError::Internal(format!("获取向量索引写锁失败: {}", e)))?;
-            match stores.get_mut(&req.table) {
+            let stores = VECTOR_STORES
+                .read()
+                .map_err(|e| PksError::Internal(format!("获取向量索引读锁失败: {}", e)))?;
+            match stores.get(&req.table) {
                 Some(store) => store
                     .lock()
                     .search(query_vector, k * 3)

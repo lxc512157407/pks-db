@@ -46,7 +46,7 @@ impl HybridSearcher {
     }
 
     /// 纯 BM25 搜索
-    pub fn search_bm25(&mut self, query: &str, k: usize) -> Vec<(u64, f32)> {
+    pub fn search_bm25(&self, query: &str, k: usize) -> Vec<(u64, f32)> {
         self.bm25.search(query, k)
     }
 

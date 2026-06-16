@@ -35,6 +35,17 @@ impl IvfPqIndex {
             }
         }
 
+        // 候选不足 k 个时扩大 nprobe 重试一次
+        if candidates.len() < k && probe_clusters.len() < self.config.nlist {
+            let extra_clusters = self.find_extra_probe_clusters(query, &probe_clusters);
+            for &cid in &extra_clusters {
+                for (vid, code) in &self.inverted_lists[cid] {
+                    let pq_dist = self.pq_distance(query, code);
+                    candidates.push((*vid, pq_dist));
+                }
+            }
+        }
+
         // Step 3: 取 top-k*4 候选做 rerank（用原始向量精确距离）
         let rerank_count = (k * 4).min(candidates.len());
         candidates.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
