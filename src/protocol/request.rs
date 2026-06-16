@@ -204,6 +204,14 @@ impl Default for DsqpRequest {
 }
 
 impl DsqpRequest {
+    /// 获取请求关联的事务 ID（优先读取 via，兼容 data.transaction_id）
+    pub fn transaction_id(&self) -> Option<&str> {
+        self.via
+            .get("transaction_id")
+            .map(String::as_str)
+            .or_else(|| self.data.get("transaction_id").and_then(Value::as_str))
+    }
+
     /// 获取 data 作为 HashMap（单条操作时使用）
     pub fn data_map(&self) -> HashMap<String, Value> {
         match &self.data {

@@ -62,7 +62,10 @@ pub fn put(fp: String, response: DsqpResponse, _ttl: Option<Duration>) -> Arc<Ds
     for rec in cache_recommendations() {
         // 跳过当前表（刚插入），仅淘汰其他被判定为冷数据的表
         if rec.table != current_table
-            && matches!(rec.strategy, crate::storage::adaptive_cache::CacheStrategy::Lru)
+            && matches!(
+                rec.strategy,
+                crate::storage::adaptive_cache::CacheStrategy::Lru
+            )
         {
             invalidate_table(&rec.table);
         }

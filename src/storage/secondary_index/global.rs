@@ -40,6 +40,12 @@ impl GlobalSecondaryIndex {
         }
     }
 
+    /// 删除指定记录指针的所有索引条目
+    pub fn remove_ptr(&mut self, ptr: RecordPtr) {
+        self.equality.remove_ptr(ptr);
+        self.range.remove_ptr(ptr);
+    }
+
     /// 删除指定 region 的所有索引条目
     pub fn remove_region(&mut self, region_id: u16) {
         self.equality.remove_region(region_id);

@@ -5,7 +5,7 @@
 //!   - Null: [0x00]
 //!   - Int64: [0x01][8 bytes LE]
 //!   - Float64: [0x02][8 bytes LE]
-//!   - String: [0x03][len:2][bytes]
+//!   - String: [0x03][len:4][bytes]
 //!   - Bool: [0x04][1 byte]
 
 use crate::storage::columnar_store::{ColumnBlock, ColumnValue};
@@ -30,7 +30,8 @@ pub fn serialize_column(column: &ColumnBlock) -> Vec<u8> {
             ColumnValue::String(s) => {
                 buf.push(0x03);
                 let sb = s.as_bytes();
-                let len = sb.len() as u16;
+                // B77: 使用 u32 存储字符串长度，避免 >65535 字节截断
+                let len = sb.len() as u32;
                 buf.extend_from_slice(&len.to_le_bytes());
                 buf.extend_from_slice(sb);
             }
@@ -72,11 +73,12 @@ pub fn deserialize_column(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
                 pos += 8;
             }
             0x03 => {
-                if pos + 2 > data.len() {
+                // B77: 读取 u32 长度（4 字节），支持 >65535 字节的字符串
+                if pos + 4 > data.len() {
                     return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "String len"));
                 }
-                let len = u16::from_le_bytes(data[pos..pos + 2].try_into().unwrap()) as usize;
-                pos += 2;
+                let len = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
+                pos += 4;
                 if pos + len > data.len() {
                     return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "String data"));
                 }

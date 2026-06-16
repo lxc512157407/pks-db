@@ -16,11 +16,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// insert/update 操作标记对应列为 dirty。
 /// checkpoint 只序列化 dirty 的列。
 ///
-/// 性能：AtomicU64，无锁操作，单次 CAS 标记脏列。
+/// 性能：Vec<AtomicU64>，无锁操作，支持任意列数。
 #[derive(Debug)]
 pub struct DirtyBitmap {
-    /// bit[i] = 1 表示第 i 列有未刷盘的修改
-    bits: AtomicU64,
+    /// bits[word] 的 bit[i] = 1 表示第 word*64+i 列有未刷盘的修改
+    bits: Vec<AtomicU64>,
     /// 列数
     num_columns: usize,
     /// 自上次 checkpoint 以来的写入计数
@@ -28,9 +28,12 @@ pub struct DirtyBitmap {
 }
 
 impl DirtyBitmap {
+    /// 创建支持 num_columns 列的脏标记位图
     pub fn new(num_columns: usize) -> Self {
+        let num_words = (num_columns + 63) / 64;
+        let bits = (0..num_words).map(|_| AtomicU64::new(0)).collect();
         DirtyBitmap {
-            bits: AtomicU64::new(0),
+            bits,
             num_columns,
             write_count: AtomicU64::new(0),
         }
@@ -39,8 +42,10 @@ impl DirtyBitmap {
     /// 标记指定列为脏
     #[inline]
     pub fn mark_dirty(&self, col_idx: usize) {
-        if col_idx < 64 {
-            self.bits.fetch_or(1u64 << col_idx, Ordering::Relaxed);
+        if col_idx < self.num_columns {
+            let word = col_idx / 64;
+            let bit = col_idx % 64;
+            self.bits[word].fetch_or(1u64 << bit, Ordering::Relaxed);
         }
         self.write_count.fetch_add(1, Ordering::Relaxed);
     }
@@ -48,35 +53,48 @@ impl DirtyBitmap {
     /// 标记所有列为脏（用于 insert 新行或整体 checkpoint）
     #[inline]
     pub fn mark_all_dirty(&self) {
-        let mask = if self.num_columns >= 64 {
-            !0u64
-        } else {
-            (1u64 << self.num_columns) - 1
-        };
-        self.bits.fetch_or(mask, Ordering::Relaxed);
+        for word in &self.bits {
+            word.fetch_or(!0u64, Ordering::Relaxed);
+        }
         self.write_count.fetch_add(1, Ordering::Relaxed);
     }
 
     /// 检查某列是否脏
     #[inline]
     pub fn is_dirty(&self, col_idx: usize) -> bool {
-        if col_idx >= 64 {
+        if col_idx >= self.num_columns {
             return false;
         }
-        (self.bits.load(Ordering::Relaxed) >> col_idx) & 1 == 1
+        let word = col_idx / 64;
+        let bit = col_idx % 64;
+        (self.bits[word].load(Ordering::Relaxed) >> bit) & 1 == 1
     }
 
     /// 获取所有脏列索引
     pub fn dirty_columns(&self) -> Vec<usize> {
-        let bits = self.bits.load(Ordering::Relaxed);
-        let max_cols = self.num_columns.min(64);
-        (0..max_cols).filter(|&i| (bits >> i) & 1 == 1).collect()
+        let mut result = Vec::new();
+        for (word_idx, word) in self.bits.iter().enumerate() {
+            let bits = word.load(Ordering::Relaxed);
+            if bits == 0 {
+                continue;
+            }
+            for bit in 0..64u32 {
+                let col = word_idx * 64 + bit as usize;
+                if col >= self.num_columns {
+                    break;
+                }
+                if (bits >> bit) & 1 == 1 {
+                    result.push(col);
+                }
+            }
+        }
+        result
     }
 
     /// 是否有任何脏列
     #[inline]
     pub fn has_dirty(&self) -> bool {
-        self.bits.load(Ordering::Relaxed) != 0
+        self.bits.iter().any(|w| w.load(Ordering::Relaxed) != 0)
     }
 
     /// 获取自上次 checkpoint 以来的写入计数
@@ -86,7 +104,9 @@ impl DirtyBitmap {
 
     /// checkpoint 完成后重置
     pub fn reset(&self) {
-        self.bits.store(0, Ordering::Relaxed);
+        for word in &self.bits {
+            word.store(0, Ordering::Relaxed);
+        }
         self.write_count.store(0, Ordering::Relaxed);
     }
 }
@@ -197,5 +217,39 @@ mod tests {
         assert_eq!(bm.write_count(), 3);
         bm.reset();
         assert_eq!(bm.write_count(), 0);
+    }
+
+    /// B108: 验证超过 64 列时脏标记正确工作
+    #[test]
+    fn test_dirty_bitmap_over_64_columns() {
+        let bm = DirtyBitmap::new(128);
+        // 标记第 0、63、64、127 列
+        bm.mark_dirty(0);
+        bm.mark_dirty(63);
+        bm.mark_dirty(64);
+        bm.mark_dirty(127);
+
+        assert!(bm.is_dirty(0));
+        assert!(bm.is_dirty(63));
+        assert!(bm.is_dirty(64));
+        assert!(bm.is_dirty(127));
+        assert!(!bm.is_dirty(1));
+        assert!(!bm.is_dirty(65));
+
+        let dirty = bm.dirty_columns();
+        assert_eq!(dirty, vec![0, 63, 64, 127]);
+
+        bm.reset();
+        assert!(!bm.has_dirty());
+    }
+
+    /// B108: 验证 mark_all_dirty 对 >64 列正确工作
+    #[test]
+    fn test_dirty_bitmap_all_over_64() {
+        let bm = DirtyBitmap::new(100);
+        bm.mark_all_dirty();
+        assert!(bm.has_dirty());
+        let dirty = bm.dirty_columns();
+        assert_eq!(dirty.len(), 100);
     }
 }

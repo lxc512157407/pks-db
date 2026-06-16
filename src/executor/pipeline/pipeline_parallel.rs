@@ -10,7 +10,6 @@ use crate::error::PksResult;
 use crate::protocol::{DsqpErrorCode, DsqpRequest, DsqpResponse};
 use crate::storage::pipeline::{self as pipe, ErrorPolicy, PipelineExecutor, PipelineStepResult};
 use serde_json::json;
-use std::collections::HashMap;
 
 impl DsqpExecutor {
     /// 并行执行 Pipeline 步骤
@@ -50,30 +49,45 @@ impl DsqpExecutor {
             .and_then(|p| serde_json::from_value::<pipe::ErrorPolicy>(json!(p)).ok())
             .unwrap_or(pipe::ErrorPolicy::FailFast);
 
+        if let Some(step) = parallel_steps.iter().find(|step| step.when.is_some()) {
+            return Ok(DsqpResponse {
+                status: "error".into(),
+                data: vec![],
+                total: None,
+                operation: "pipeline".into(),
+                table: req.table.clone(),
+                error: Some(format!(
+                    "并行 Pipeline 步骤 {} 包含 when 条件；并行模式不支持跨步骤条件上下文，请改用串行 pipeline",
+                    step.name
+                )),
+                error_code: Some(DsqpErrorCode::InvalidRequest),
+                retryable: Some(false),
+                ..Default::default()
+            });
+        }
+
         // 并行执行所有步骤
         let results: Vec<PipelineStepResult> = std::thread::scope(|s| {
             let handles: Vec<_> = parallel_steps
                 .iter()
                 .map(|step| {
                     s.spawn(move || {
-                        // 条件检查（并行模式下 context 为空，不支持跨步骤条件依赖）
-                        if let Some(ref cond) = step.when {
-                            let empty_ctx = HashMap::new();
-                            if !PipelineExecutor::evaluate_condition(cond, &empty_ctx) {
+                        let operation = match Self::parse_operation(&step.operation) {
+                            Ok(op) => op,
+                            Err(e) => {
                                 return PipelineStepResult {
                                     name: step.name.clone(),
                                     success: false,
-                                    skipped: true,
+                                    skipped: false,
                                     rows_affected: 0,
                                     attempts: 0,
-                                    error: None,
+                                    error: Some(e.to_string()),
                                     output: vec![],
                                 };
                             }
-                        }
-
+                        };
                         let step_req = DsqpRequest {
-                            operation: Self::parse_operation(&step.operation),
+                            operation,
                             table: step.table.clone(),
                             data: serde_json::Value::Object(
                                 step.data.clone().into_iter().collect(),

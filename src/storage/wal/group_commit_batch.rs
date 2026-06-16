@@ -183,7 +183,17 @@ impl GroupCommitWal {
         }
         let _ = writer.flush();
         let old_path = wal_path.with_extension("wal.old");
-        let _ = std::fs::rename(wal_path, &old_path);
+        let final_old_path = if old_path.exists() {
+            // 使用时间戳后缀避免覆盖未消费的旧 WAL
+            let ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            wal_path.with_extension(format!("wal.old.{}", ts))
+        } else {
+            old_path
+        };
+        let _ = std::fs::rename(wal_path, &final_old_path);
         if let Ok(new_file) = OpenOptions::new().create(true).append(true).open(wal_path) {
             *writer = BufWriter::with_capacity(64 * 1024, new_file);
             *file_size = 0;

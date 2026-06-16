@@ -6,8 +6,8 @@ use std::collections::HashMap;
 
 use serde_json::json;
 
-use super::engine::{GraphRagEngine, GraphRagResult, ScoreBreakdown};
 use super::community::Community;
+use super::engine::{GraphRagEngine, GraphRagResult, ScoreBreakdown};
 
 impl GraphRagEngine {
     /// 构建最终结果

@@ -23,6 +23,17 @@ impl super::PksEngine {
         } else {
             ns_id as u16
         };
+        // B119: 回绕后检查 ID 碰撞，线性探测下一个可用 ID
+        let ns_id = {
+            let namespaces = self.namespaces.read();
+            if namespaces.contains_key(&ns_id) {
+                (1..=u16::MAX)
+                    .find(|&c| !namespaces.contains_key(&c))
+                    .unwrap_or(ns_id)
+            } else {
+                ns_id
+            }
+        };
         let payload = format::encode_namespace_payload(ns_id, name.as_bytes(), &[]);
         self.regions.append(&payload)?;
 
@@ -52,6 +63,17 @@ impl super::PksEngine {
             (ns_id_raw % (u16::MAX as u64 - 1) + 1) as u16
         } else {
             ns_id_raw as u16
+        };
+        // B119: 回绕后检查 ID 碰撞，线性探测下一个可用 ID
+        let ns_id = {
+            let namespaces = self.namespaces.read();
+            if namespaces.contains_key(&ns_id) {
+                (1..=u16::MAX)
+                    .find(|&c| !namespaces.contains_key(&c))
+                    .unwrap_or(ns_id)
+            } else {
+                ns_id
+            }
         };
         let payload = format::encode_namespace_payload(ns_id, name.as_bytes(), indexed_fields);
         self.regions.append(&payload)?;

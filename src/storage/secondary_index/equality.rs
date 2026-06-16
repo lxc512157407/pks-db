@@ -49,6 +49,17 @@ impl EqualityIndex {
         self.index.keys().map(|s| s.as_str()).collect()
     }
 
+    /// 删除指定记录指针
+    pub fn remove_ptr(&mut self, record_ptr: RecordPtr) {
+        for field_map in self.index.values_mut() {
+            for ptrs in field_map.values_mut() {
+                ptrs.retain(|ptr| *ptr != record_ptr);
+            }
+            field_map.retain(|_, ptrs| !ptrs.is_empty());
+        }
+        self.index.retain(|_, field_map| !field_map.is_empty());
+    }
+
     /// 删除指定 region 的所有记录（GC 时使用）
     pub fn remove_region(&mut self, region_id: u16) {
         for field_map in self.index.values_mut() {

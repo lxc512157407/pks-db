@@ -8,7 +8,7 @@
 use super::super::DsqpExecutor;
 use super::super::COLUMNAR_TABLES;
 use crate::error::{PksError, PksResult};
-use crate::protocol::{DsqpRequest, DsqpResponse};
+use crate::protocol::{DsqpErrorCode, DsqpRequest, DsqpResponse};
 use crate::storage::columnar_store::{ColumnDef, ColumnType, ColumnValue, ColumnarSchema};
 use serde_json::json;
 use std::collections::HashMap;
@@ -104,19 +104,54 @@ impl DsqpExecutor {
             .get_table_mut(&req.table)
             .ok_or_else(|| PksError::ValidationError(format!("列存表 {} 不存在", req.table)))?;
 
-        // 3. 插入数据
+        // 3. 构建列类型映射用于校验（克隆以避免与 insert_row 的可变借用冲突）
+        let col_type_map: HashMap<String, (ColumnType, bool)> = table
+            .schema
+            .columns
+            .iter()
+            .map(|c| (c.name.clone(), (c.col_type.clone(), c.nullable)))
+            .collect();
+
+        // 4. 插入数据（带类型校验）
         for row_val in rows_data {
             if let Some(map) = row_val.as_object() {
                 let mut row = HashMap::new();
                 for (k, v) in map {
                     let cv = Self::json_to_column_value(v);
+                    // 校验列类型是否匹配 schema 定义
+                    if let Some((expected_type, nullable)) = col_type_map.get(k) {
+                        let type_matches = match &cv {
+                            ColumnValue::Null => *nullable,
+                            ColumnValue::Int64(_) => matches!(expected_type, ColumnType::Int64),
+                            ColumnValue::Float64(_) => {
+                                matches!(expected_type, ColumnType::Float64)
+                            }
+                            ColumnValue::String(_) => {
+                                matches!(expected_type, ColumnType::String)
+                            }
+                            ColumnValue::Bool(_) => matches!(expected_type, ColumnType::Bool),
+                        };
+                        if !type_matches {
+                            return Ok(DsqpResponse {
+                                status: "error".into(),
+                                error: Some(format!(
+                                    "列 {} 的类型不匹配: 期望 {:?}, 实际 {:?}",
+                                    k, expected_type, cv
+                                )),
+                                error_code: Some(DsqpErrorCode::InvalidType),
+                                operation: "columnar_insert".into(),
+                                table: req.table.clone(),
+                                ..Default::default()
+                            });
+                        }
+                    }
                     row.insert(k.clone(), cv);
                 }
                 table.insert_row(row);
             }
         }
 
-        // 4. 构建响应
+        // 5. 构建响应
         Ok(DsqpResponse {
             status: "success".into(),
             data: vec![HashMap::from([

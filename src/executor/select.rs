@@ -34,7 +34,54 @@ static GSI: once_cell::sync::Lazy<
     std::sync::Mutex::new(crate::storage::secondary_index::GlobalSecondaryIndex::new())
 });
 
+/// 将主键编码为 GSI RecordPtr（region 置 0，低 48 位保存 key）
+fn gsi_record_ptr(key: i64) -> crate::storage::secondary_index::RecordPtr {
+    key.max(0) as u64 & 0x0000_FFFF_FFFF_FFFF
+}
+
+/// 将一行数据增量写入全局二级索引
+pub(crate) fn update_global_secondary_index(row: &Row) {
+    let mut records = Vec::with_capacity(row.field_names.len());
+    for field in row.field_names.iter() {
+        if field == "_id" || field == "id" {
+            continue;
+        }
+        if let Some(value) = row.get(field) {
+            let json = value.to_json_value();
+            let str_val = json
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| json.to_string());
+            records.push((
+                field.clone(),
+                str_val,
+                json.as_f64(),
+                gsi_record_ptr(row.key),
+            ));
+        }
+    }
+    if !records.is_empty() {
+        GSI.lock().unwrap().build_from_records(records);
+    }
+}
+
+/// 删除指定主键的 GSI 条目
+pub(crate) fn remove_global_secondary_index_key(key: i64) {
+    GSI.lock().unwrap().remove_ptr(gsi_record_ptr(key));
+}
+
 impl DsqpExecutor {
+    /// 确保 GSI 在冷启动或恢复后有可用索引数据
+    fn ensure_global_secondary_index(&self, table: &str) -> PksResult<()> {
+        if GSI.lock().unwrap().total_entries() > 0 {
+            return Ok(());
+        }
+        for row in self.storage.scan(table)? {
+            update_global_secondary_index(&row);
+        }
+        Ok(())
+    }
+
     /// 执行查询操作 - 智能路由入口
     pub fn execute_select(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         // 1. 复合查询检测（$or/$and/$not）
@@ -61,6 +108,9 @@ impl DsqpExecutor {
         );
         // 4. 智能扫描：无过滤 + 有投影 → scan_projected 下推
         let filters = Self::extract_table_filters(&req.filters, &req.table);
+        if !filters.is_empty() {
+            self.ensure_global_secondary_index(&req.table)?;
+        }
         // A59: GSI point query short-circuit
         let gsi_hit_rows: Option<Vec<Row>> = if !filters.is_empty() {
             let gsi = GSI.lock().unwrap();
@@ -78,8 +128,14 @@ impl DsqpExecutor {
                     }
                 }
             }
-            if hit_rows.is_empty() { None } else { Some(hit_rows) }
-        } else { None };
+            if hit_rows.is_empty() {
+                None
+            } else {
+                Some(hit_rows)
+            }
+        } else {
+            None
+        };
         let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
         let (rows, need_projection) = if let Some(gsi_rows) = gsi_hit_rows {
             // A59: GSI hit, use point query results directly

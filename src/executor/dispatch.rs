@@ -37,17 +37,12 @@ static LAST_INTEGRITY_HASH: once_cell::sync::Lazy<std::sync::RwLock<[u8; 32]>> =
 
 /// A58: 获取最近一次 CryptoGuard SM3 完整性哈希
 pub fn last_integrity_hash() -> [u8; 32] {
-    LAST_INTEGRITY_HASH
-        .read()
-        .map(|g| *g)
-        .unwrap_or([0u8; 32])
+    LAST_INTEGRITY_HASH.read().map(|g| *g).unwrap_or([0u8; 32])
 }
 
-
 // A57: last SM9 signature for dangerous operations (not discarded)
-pub(crate) static LAST_SM9_SIGNATURE: once_cell::sync::Lazy<
-    std::sync::Mutex<Option<Vec<u8>>>,
-> = once_cell::sync::Lazy::new(|| std::sync::Mutex::new(None));
+pub(crate) static LAST_SM9_SIGNATURE: once_cell::sync::Lazy<std::sync::Mutex<Option<Vec<u8>>>> =
+    once_cell::sync::Lazy::new(|| std::sync::Mutex::new(None));
 impl DsqpExecutor {
     /// 核心执行函数 - 请求预处理 → 路由分发 → 后置处理
     pub fn execute(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {

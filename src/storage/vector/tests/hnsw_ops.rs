@@ -95,7 +95,10 @@ fn test_search_dabs_filtered() {
     idx.insert(3, vec![0.0, 1.0, 0.0]);
     idx.insert(4, vec![0.8, 0.2, 0.0]);
     let r = idx.search_dabs_filtered(&[1.0, 0.0, 0.0], 2, |id| id != 3);
-    assert!(r.iter().all(|(id, _)| *id != 3), "DABS filtered 应排除 id=3");
+    assert!(
+        r.iter().all(|(id, _)| *id != 3),
+        "DABS filtered 应排除 id=3"
+    );
     assert!(!r.is_empty());
 }
 

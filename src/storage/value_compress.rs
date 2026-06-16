@@ -55,24 +55,30 @@ pub fn compress(value: &[u8]) -> Vec<u8> {
 }
 
 /// Decompress a value if it's compressed, otherwise return as-is.
-pub fn decompress(data: &[u8]) -> Vec<u8> {
+///
+/// Returns `None` when the data carries the compression magic byte (0xFF)
+/// but LZ4 decompression fails. This lets callers distinguish a genuine
+/// decompression failure from uncompressed or successfully decompressed data
+/// instead of silently receiving the magic byte + compressed payload.
+pub fn decompress(data: &[u8]) -> Option<Vec<u8>> {
     if data.is_empty() {
-        return data.to_vec();
+        return Some(data.to_vec());
     }
 
     if data[0] == COMPRESS_MAGIC {
         let compressed = &data[1..];
         match decompress_size_prepended(compressed) {
-            Ok(decompressed) => decompressed,
+            Ok(decompressed) => Some(decompressed),
             Err(e) => {
-                // 解压失败时记录错误日志，返回原始字节作为最后手段
-                // 注意：这可能是加密数据首字节碰巧为 0xFF 的情况
-                tracing::warn!("LZ4 解压失败 (magic=0xFF): {}, 返回原始字节", e);
-                data.to_vec()
+                // 解压失败：返回 None 让调用方明确感知失败，
+                // 而不是静默返回包含 magic byte 的原始数据。
+                // 注意：这可能是加密数据首字节碰巧为 0xFF 的情况。
+                tracing::warn!("LZ4 解压失败 (magic=0xFF): {}", e);
+                None
             }
         }
     } else {
-        data.to_vec()
+        Some(data.to_vec())
     }
 }
 
@@ -115,7 +121,7 @@ mod tests {
         );
         assert!(is_compressed(&compressed));
 
-        let decompressed = decompress(&compressed);
+        let decompressed = decompress(&compressed).expect("decompress should succeed");
         assert_eq!(decompressed, value);
     }
 
@@ -156,7 +162,7 @@ mod tests {
             total_compressed += compressed.len();
 
             // Round-trip verify
-            let decompressed = decompress(&compressed);
+            let decompressed = decompress(&compressed).expect("decompress should succeed");
             assert_eq!(decompressed, value);
         }
 
@@ -179,7 +185,7 @@ mod tests {
         // Random data with low entropy might still compress slightly,
         // but if ratio is bad, it should be stored uncompressed
         if is_compressed(&result) {
-            let decompressed = decompress(&result);
+            let decompressed = decompress(&result).expect("decompress should succeed");
             assert_eq!(decompressed, random);
         } else {
             assert_eq!(result, random);
@@ -189,7 +195,7 @@ mod tests {
     #[test]
     fn test_decompress_uncompressed() {
         let raw = b"plain text data that is not compressed at all but long enough";
-        let result = decompress(raw);
+        let result = decompress(raw).expect("uncompressed data should return Some");
         assert_eq!(result, raw.to_vec());
     }
 
@@ -197,7 +203,10 @@ mod tests {
     fn test_empty_value() {
         let empty = b"";
         assert_eq!(compress(empty), empty.to_vec());
-        assert_eq!(decompress(empty), empty.to_vec());
+        assert_eq!(
+            decompress(empty).expect("empty should return Some"),
+            empty.to_vec()
+        );
         assert!(!is_compressed(empty));
     }
 }

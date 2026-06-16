@@ -9,9 +9,15 @@ fn test_distance_cosine() {
     let a = vec![1.0, 0.0, 0.0];
     let b = vec![0.0, 1.0, 0.0];
     let d = distance(&a, &b, DistanceMetric::Cosine);
-    assert!((d - 1.0).abs() < 0.001, "cosine dist of orthogonal = ~1.0, got {d}");
+    assert!(
+        (d - 1.0).abs() < 0.001,
+        "cosine dist of orthogonal = ~1.0, got {d}"
+    );
     let d2 = distance(&a, &a, DistanceMetric::Cosine);
-    assert!(d2.abs() < 0.001, "cosine dist of identical = ~0.0, got {d2}");
+    assert!(
+        d2.abs() < 0.001,
+        "cosine dist of identical = ~0.0, got {d2}"
+    );
 }
 
 #[test]

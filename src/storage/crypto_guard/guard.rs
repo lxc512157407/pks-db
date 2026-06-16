@@ -76,7 +76,7 @@ impl CryptoGuard {
 
         let curve = Sm2Curve::params();
         let default_id = b"1234567890ABCDEF";
-        let za = compute_za(&self.sm2_keypair.public_key, default_id);
+        let za = compute_za(&self.sm2_keypair.public_key, default_id)?;
 
         let e_values: Vec<U256> = messages
             .iter()

@@ -93,6 +93,15 @@ for offset in 0..block.row_count {
   2. 防止**误操作**导致代码丢失
 - 修改完成、测试通过后，删除备份文件
 
+### 铁律六：写后必须验证持久化
+- 使用 `SearchReplace` / `Write` 修改文件后，必须立即 `Read` 回读关键修改片段，确认磁盘内容真的改变。
+- 若 `SearchReplace` / `Write` 返回成功但回读未变化，视为**未持久化**，不得声称修复完成。
+- 在 Windows 环境中，如连续两次专用工具写入未持久化，允许使用 PowerShell 调用 Windows/.NET 文件 API 兜底写盘：
+  - 推荐：`[System.IO.File]::WriteAllText(path, content, [System.Text.Encoding]::UTF8)`
+  - 写入后必须再次 `Read` 或等价方式验证关键修改片段。
+- 涉及审计修复、Bug 修复、报告状态更新时，最终必须运行 `cargo check --lib`，并明确记录是否零错误。
+- 禁止仅凭工具返回“成功”或子代理报告判定已修复，必须以回读源码/编译结果为准。
+
 ## 测试规范
 
 - 运行测试：`cargo test --lib <module_name>`

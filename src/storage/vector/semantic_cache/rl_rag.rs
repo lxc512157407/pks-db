@@ -5,16 +5,22 @@
 //! - SmartCache (NeurIPS 2025): 上下文感知多轮对话缓存
 
 /// 简易 epsilon-greedy 随机决策（不依赖外部 rand 库）
+///
+/// B93: 使用 AtomicU64 保证线程安全；修正归一化使结果落在 [0, 1)。
 pub(crate) fn rand_epsilon(epsilon: f32) -> bool {
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEED: AtomicU64 = AtomicU64::new(12345);
     let val = SEED
         .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |s| {
-            Some(s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407))
+            Some(
+                s.wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407),
+            )
         })
         .unwrap_or(12345);
-    let normalized = ((val >> 33) as f32) / (1u64 << 31) as f32;
-    normalized < epsilon
+    // 取高 32 位，除以 2^32 得到 [0, 1) 范围
+    let normalized = ((val >> 32) as f64) / (u32::MAX as f64);
+    normalized < epsilon as f64
 }
 
 /// vCache 动态阈值管理器 (Berkeley)

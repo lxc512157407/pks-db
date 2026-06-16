@@ -13,6 +13,16 @@ use std::sync::Arc;
 impl BitcaskBackend {
     /// 直接写入 Row
     pub(crate) fn insert_row_impl(&self, table: &str, row: &Row) -> PksResult<()> {
+        self.insert_row_with_txn_impl(table, row, None)
+    }
+
+    /// 直接写入 Row，并将插入快照归属到指定事务
+    pub(crate) fn insert_row_with_txn_impl(
+        &self,
+        table: &str,
+        row: &Row,
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
         let plain = serialize_row(row, table);
         let data = self.seal_value_bytes(&plain)?;
         let key_bytes = row.key.to_le_bytes();
@@ -61,8 +71,8 @@ impl BitcaskBackend {
             };
             zm.add_block(block);
         }
-        // A76: 为活跃事务保存插入记录快照（rollback 时删除该行）
-        self.save_insert_to_snapshot(table, row.key, None)?;
+        // A76: 为所属事务保存插入记录快照（rollback 时删除该行）
+        self.save_insert_to_snapshot(table, row.key, txn_id)?;
         self.record_cache
             .write()
             .entry(table.to_string())
@@ -129,11 +139,11 @@ impl BitcaskBackend {
                 for (i, &off) in offsets.iter().enumerate() {
                     di.set(rows[i].0, off);
                 }
-        // A76: 批量路径也需为活跃事务保存插入记录快照（rollback 时删除该行）
-        // 与单条路径 insert_row_impl 保持一致，txn_id 传 None 保存到所有活跃事务
-        for (key, _row) in rows {
-            self.save_insert_to_snapshot(table, *key, None)?;
-        }
+                // A76: 批量路径也需为活跃事务保存插入记录快照（rollback 时删除该行）
+                // 与单条路径 insert_row_impl 保持一致，txn_id 传 None 保存到所有活跃事务
+                for (key, _row) in rows {
+                    self.save_insert_to_snapshot(table, *key, None)?;
+                }
             }
         }
         {

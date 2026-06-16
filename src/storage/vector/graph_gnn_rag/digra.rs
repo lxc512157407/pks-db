@@ -94,7 +94,38 @@ impl DigraIndex {
     }
 
     /// 查询感知图重构
-    pub fn rebuild_for_range(&mut self, _low: f64, _high: f64) {
+    pub fn rebuild_for_range(&mut self, low: f64, high: f64) {
+        let mut ids: Vec<u64> = self
+            .field_values
+            .iter()
+            .filter_map(|(&id, &value)| (value >= low && value <= high).then_some(id))
+            .collect();
+        ids.sort_unstable_by(|a, b| {
+            self.field_values[a]
+                .partial_cmp(&self.field_values[b])
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+
+        let max_neighbors = 8usize;
+        let mut rebuilt = HashMap::with_capacity(ids.len());
+        for (pos, &id) in ids.iter().enumerate() {
+            let start = pos.saturating_sub(max_neighbors / 2);
+            let end = (pos + max_neighbors / 2 + 1).min(ids.len());
+            let neighbors = ids[start..end]
+                .iter()
+                .copied()
+                .filter(|&neighbor| neighbor != id)
+                .collect();
+            rebuilt.insert(id, neighbors);
+        }
+
+        for id in self.field_values.keys() {
+            self.adjacency.entry(*id).or_default();
+        }
+        for (id, neighbors) in rebuilt {
+            self.adjacency.insert(id, neighbors);
+        }
+
         self.needs_rebuild = false;
         self.insert_count = 0;
     }

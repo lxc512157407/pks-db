@@ -70,34 +70,20 @@ fn ec_double(p: &EcPoint, curve: &Sm9Curve) -> EcPoint {
 // Tate 配对实现
 // ═══════════════════════════════════════════════════════════════
 
-/// Tate 配对（GM/T 0044 标准）
+/// 当前构建是否具备标准 SM9 G1×G2 非退化配对能力。
 ///
-/// e(P, Q) = f_{n,P}(Q)^{(p^k - 1)/n}
+/// 现有点类型只支持 G1 上的 Fp 点，缺少 G2/Fp2 点模型和 final exponentiation，
+/// 因此不能对外宣称具备安全的 SM9 配对签名/封装能力。
+pub fn sm9_pairing_available() -> bool {
+    false
+}
+
+/// Tate 配对占位实现。
 ///
-/// **G1-only 退化说明**：标准 SM9 使用 G1 × G2 跨群配对。当前实现将两个输入点
-/// 都置于 G1（有理 n-挠点群）。在 BN 曲线上，G1 是 Frobenius 的 +1 特征空间，
-/// 而 Tate 配对的非退化性要求两个输入分别属于不同的 Frobenius 特征空间。
-/// 因此在 G1 × G1 上，约化 Tate 配对恒为单位元：e(P, Q) = 1。
-///
-/// sign/verify 在此退化模式下仍然自洽：
-///   - sign:  w = e(P1, Ppub)^r = 1^r = 1, h = H2(ID‖M‖w)
-///   - verify: w' = e(S, P)·e(P1, Ppub)^h = 1·1 = 1
-///   - 验证 h == H2(ID‖M‖w') 仍可正确区分不同标识和消息。
-///
-/// Tate 配对（GM/T 0044 标准）
-///
-/// e(P, Q) = f_{n,P}(Q)^{(p^k - 1)/n}
-///
-/// **G1-only 退化说明**：标准 SM9 使用 G1 × G2 跨群配对。当前实现将两个输入点
-/// 都置于 G1（有理 n-挠点群）。在 BN 曲线上，G1 是 Frobenius 的 +1 特征空间，
-/// 而 Tate 配对的非退化性要求两个输入分别属于不同的 Frobenius 特征空间。
-/// 因此在 G1 × G1 上，约化 Tate 配对恒为单位元：e(P, Q) = 1。
-///
-/// sign/verify 在此退化模式下仍然自洽：
-///   - sign:  w = e(P1, Ppub)^r = 1^r = 1, h = H2(ID‖M‖w)
-///   - verify: w' = e(S, P)·e(P1, Ppub)^h = 1·1 = 1
-pub fn tate_pairing(_p: &EcPoint, _q: &EcPoint, curve: &Sm9Curve) -> Fp12 {
-    Fp12::one(curve.p)
+/// 注意：标准 SM9 需要 G1×G2 非退化配对。当前项目尚未实现 G2/Fp2 点模型，
+/// 因此安全入口必须先调用 `sm9_pairing_available()` 并拒绝执行。
+pub fn tate_pairing(p: &EcPoint, q: &EcPoint, curve: &Sm9Curve) -> Fp12 {
+    miller_loop(p, q, &curve.n, curve)
 }
 
 /// Miller Loop 算法（标准实现，含垂直线函数除法）

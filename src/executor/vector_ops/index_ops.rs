@@ -121,7 +121,10 @@ impl DsqpExecutor {
                     ("engine".into(), json!(engine)),
                     ("vector_count".into(), json!(store.len())),
                     ("dimensions".into(), json!(store.dim())),
-                    ("total_optimizations".into(), json!(stats.total_optimizations)),
+                    (
+                        "total_optimizations".into(),
+                        json!(stats.total_optimizations),
+                    ),
                     ("pre_filter_count".into(), json!(stats.pre_filter_count)),
                     ("post_filter_count".into(), json!(stats.post_filter_count)),
                     ("mid_filter_count".into(), json!(stats.mid_filter_count)),
@@ -138,11 +141,6 @@ impl DsqpExecutor {
             }
         };
 
-        Ok(DsqpResponse::ok(
-            "vector_stats",
-            &req.table,
-            data,
-            Some(1),
-        ))
+        Ok(DsqpResponse::ok("vector_stats", &req.table, data, Some(1)))
     }
 }

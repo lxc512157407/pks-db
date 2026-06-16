@@ -90,14 +90,57 @@ impl DsqpExecutor {
         method: &str,
         params: &serde_json::Value,
     ) -> PksResult<serde_json::Value> {
+        let method_upper = method.to_uppercase();
         let valid = ["GET", "POST", "PUT", "DELETE", "PATCH"];
-        if !valid.contains(&method.to_uppercase().as_str()) {
+        if !valid.contains(&method_upper.as_str()) {
             return Err(PksError::ValidationError(format!(
                 "不支持的 HTTP 方法: {}",
                 method
             )));
         }
-        Ok(json!({"status": "called", "url": url, "method": method, "params": params}))
+
+        #[cfg(feature = "remote-embed")]
+        {
+            use std::time::Duration;
+
+            let client = reqwest::blocking::Client::builder()
+                .timeout(Duration::from_secs(30))
+                .build()
+                .map_err(|e| PksError::Internal(format!("创建 HTTP 客户端失败: {}", e)))?;
+
+            let builder = match method_upper.as_str() {
+                "GET" => client.get(url).query(params),
+                "POST" => client.post(url).json(params),
+                "PUT" => client.put(url).json(params),
+                "DELETE" => client.delete(url).json(params),
+                "PATCH" => client.patch(url).json(params),
+                _ => unreachable!(),
+            };
+
+            let response = builder
+                .send()
+                .map_err(|e| PksError::Internal(format!("HTTP 请求失败: {}", e)))?;
+            let status = response.status().as_u16();
+            let body = response
+                .text()
+                .map_err(|e| PksError::Internal(format!("读取 HTTP 响应失败: {}", e)))?;
+            let parsed = serde_json::from_str(&body).unwrap_or_else(|_| json!(body));
+
+            Ok(json!({
+                "status": status,
+                "url": url,
+                "method": method_upper,
+                "body": parsed,
+            }))
+        }
+
+        #[cfg(not(feature = "remote-embed"))]
+        {
+            let _ = (url, params);
+            Err(PksError::ValidationError(
+                "HTTP 调用需要启用 remote-embed feature".into(),
+            ))
+        }
     }
 
     /// 调用内部函数
@@ -124,7 +167,13 @@ impl DsqpExecutor {
         let result = match func {
             "ping" => json!("pong"),
             "version" => json!("PKS-DB v1.0.0"),
-            "stats" => json!({"tables": 0, "records": 0}),
+            "stats" => {
+                let tables = self.storage.list_tables()?;
+                let records = tables.iter().try_fold(0u64, |acc, table| {
+                    self.storage.count(table).map(|count| acc + count)
+                })?;
+                json!({"tables": tables.len(), "records": records})
+            }
             "health" => json!({"status": "healthy"}),
             _ => json!({"status": "executed", "function": func}),
         };

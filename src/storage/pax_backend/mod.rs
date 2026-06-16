@@ -28,7 +28,7 @@ use crate::error::{PksError, PksResult};
 use crate::storage::gpu::{ColumnFilterInput, GpuExecutorRouter};
 use crate::storage::pax_incremental::{IncrementalCheckpoint, IncrementalStats};
 use crate::storage::pax_wal::PaxWalManager;
-use crate::storage::pks_backend::{CompactValue, Row};
+use crate::storage::pks_backend::{CompactValue, Row, Transaction};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
@@ -43,6 +43,7 @@ pub struct PaxBackend {
     tables: RwLock<HashMap<String, PaxTable>>,
     gpu_router: GpuExecutorRouter,
     wal: PaxWalManager,
+    transactions: RwLock<HashMap<String, Transaction>>,
     incremental: IncrementalCheckpoint,
     incremental_stats: parking_lot::Mutex<IncrementalStats>,
 }
@@ -54,6 +55,7 @@ impl PaxBackend {
             tables: RwLock::new(HashMap::new()),
             gpu_router: GpuExecutorRouter::new(),
             wal: PaxWalManager::new_in_memory(),
+            transactions: RwLock::new(HashMap::new()),
             incremental: IncrementalCheckpoint::new(),
             incremental_stats: parking_lot::Mutex::new(IncrementalStats::default()),
         }
@@ -66,6 +68,7 @@ impl PaxBackend {
             tables: RwLock::new(HashMap::new()),
             gpu_router: GpuExecutorRouter::new(),
             wal,
+            transactions: RwLock::new(HashMap::new()),
             incremental: IncrementalCheckpoint::new(),
             incremental_stats: parking_lot::Mutex::new(IncrementalStats::default()),
         })

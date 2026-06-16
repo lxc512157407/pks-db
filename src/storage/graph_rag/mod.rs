@@ -19,10 +19,7 @@ mod rerank;
 mod ripple;
 
 pub use community::{detect_communities, Community};
-pub use engine::{
-    GraphRagEngine, GraphRagResult,
-    ScoreBreakdown,
-};
+pub use engine::{GraphRagEngine, GraphRagResult, ScoreBreakdown};
 pub use engine_build::{build_communities_response, build_graph_rag_search_response};
 pub use extractor::{EntityExtractor, ExtractedTriple, ExtractorConfig};
 pub use rerank::{graph_rerank, RerankConfig};

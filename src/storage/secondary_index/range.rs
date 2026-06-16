@@ -139,6 +139,17 @@ impl RangeIndex {
         self.index.keys().map(|s| s.as_str()).collect()
     }
 
+    /// 删除指定记录指针
+    pub fn remove_ptr(&mut self, record_ptr: RecordPtr) {
+        for btree in self.index.values_mut() {
+            for ptrs in btree.values_mut() {
+                ptrs.retain(|ptr| *ptr != record_ptr);
+            }
+            btree.retain(|_, ptrs| !ptrs.is_empty());
+        }
+        self.index.retain(|_, btree| !btree.is_empty());
+    }
+
     /// 删除指定 region 的所有记录
     pub fn remove_region(&mut self, region_id: u16) {
         for btree in self.index.values_mut() {

@@ -8,7 +8,7 @@ use super::super::ec::{EcPoint, Sm9Curve};
 use super::super::field::Fp;
 use super::super::rng;
 use super::key::{fp12_to_bytes, hash_to_scalar, Sm9UserKey};
-use crate::error::PksResult;
+use crate::error::{PksError, PksResult};
 
 /// SM9 签名
 #[derive(Debug, Clone)]
@@ -27,6 +27,11 @@ impl Sm9Signature {
     /// 4. l = (r - h) mod n
     /// 5. S = [l^{-1}] · dB
     pub fn sign(user_key: &Sm9UserKey, message: &[u8]) -> PksResult<Self> {
+        if !super::pairing::sm9_pairing_available() {
+            return Err(PksError::InvalidOperation(
+                "SM9 签名需要标准 G1×G2 非退化配对，当前构建未实现 G2/Fp2 点模型".into(),
+            ));
+        }
         let curve = Sm9Curve::params();
         let g1 = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
 
@@ -77,6 +82,9 @@ impl Sm9Signature {
     /// 6. w' = u · t
     /// 7. 验证 h == H2(ID || M || w')
     pub fn verify(master_public: &EcPoint, id: &[u8], message: &[u8], sig: &Sm9Signature) -> bool {
+        if !super::pairing::sm9_pairing_available() {
+            return false;
+        }
         let curve = Sm9Curve::params();
         let g1 = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
 

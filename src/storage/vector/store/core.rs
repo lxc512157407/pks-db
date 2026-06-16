@@ -73,6 +73,8 @@ pub struct VectorStore {
 
     // A15: 搜索延迟滑动窗口（用于 GPTuner DatasetProfile 运行时估算）
     pub(crate) recent_latencies_us: Vec<u64>,
+    /// 最近插入时间戳，用于估算数据增长速率
+    insert_timestamps: Vec<std::time::Instant>,
 }
 
 impl VectorStore {
@@ -110,6 +112,7 @@ impl VectorStore {
             total_search_count: 0,
             recent_query_features: Vec::with_capacity(32),
             recent_latencies_us: Vec::with_capacity(64),
+            insert_timestamps: Vec::with_capacity(64),
         }
     }
 
@@ -160,6 +163,7 @@ impl VectorStore {
             total_search_count: 0,
             recent_query_features: Vec::with_capacity(32),
             recent_latencies_us: Vec::with_capacity(64),
+            insert_timestamps: Vec::with_capacity(64),
         }
     }
 
@@ -199,6 +203,7 @@ impl VectorStore {
             total_search_count: 0,
             recent_query_features: Vec::with_capacity(32),
             recent_latencies_us: Vec::with_capacity(64),
+            insert_timestamps: Vec::with_capacity(64),
         }
     }
 
@@ -242,15 +247,12 @@ impl VectorStore {
             svf.insert(id, vector.clone());
         }
         self.router.insert(id, vector);
+        self.record_insert_event();
 
         // A34: 向量水印嵌入 — 启用水印后在插入路径中刷新水印（版权保护）
         if self.watermark.is_some() {
             if let Ok(bits) = self.embed_watermark(super::features::WATERMARK_PAYLOAD) {
-                tracing::debug!(
-                    vector_id = id,
-                    watermark_bits = bits,
-                    "A34: 向量水印已嵌入"
-                );
+                tracing::debug!(vector_id = id, watermark_bits = bits, "A34: 向量水印已嵌入");
             }
         }
 
@@ -271,6 +273,7 @@ impl VectorStore {
             self.metadata.insert(id, b);
         }
         self.router.insert(id, vector);
+        self.record_insert_event();
         true
     }
 
@@ -363,10 +366,31 @@ impl VectorStore {
         sum as f32 / self.recent_latencies_us.len() as f32
     }
 
+    /// A15: 记录搜索延迟样本，避免 GPTuner 长期使用默认延迟
+    pub(crate) fn record_query_latency(&mut self, latency_us: u64) {
+        if self.recent_latencies_us.len() >= 64 {
+            self.recent_latencies_us.remove(0);
+        }
+        self.recent_latencies_us.push(latency_us);
+    }
+
     /// A15: 估算内存占用（MB），基于向量数量和维度粗略计算
     pub(crate) fn estimated_memory_mb(&self) -> f32 {
         let bytes = self.len() * self.dim() * 4; // f32 = 4 bytes
         (bytes as f32 / 1024.0 / 1024.0).max(1.0)
+    }
+
+    /// A15: 记录插入事件，用于 GPTuner 数据增长速率估算
+    fn record_insert_event(&mut self) {
+        let now = std::time::Instant::now();
+        let cutoff = now - std::time::Duration::from_secs(86_400);
+        self.insert_timestamps.retain(|t| *t > cutoff);
+        self.insert_timestamps.push(now);
+    }
+
+    /// A15: 根据最近插入事件估算增长速率（向量/天）
+    pub(crate) fn estimated_growth_rate(&self) -> usize {
+        self.insert_timestamps.len()
     }
 
     /// 手动切换到指定引擎

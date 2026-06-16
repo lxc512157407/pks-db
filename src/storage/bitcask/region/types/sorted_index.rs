@@ -89,8 +89,9 @@ impl SortedFieldIndex {
         }
         if let Some(ref hire) = self.hire_index {
             let keys_vec: Vec<f64> = self.entries.iter().map(|(v, _)| *v).collect();
-            let (pred_start, used_learned) = hire.write().unwrap().lookup(low, &keys_vec);
-            let (pred_end, _) = hire.write().unwrap().lookup(high, &keys_vec);
+            let hire = hire.read().unwrap();
+            let (pred_start, used_learned) = hire.lookup_readonly(low, &keys_vec);
+            let (pred_end, _) = hire.lookup_readonly(high, &keys_vec);
             if used_learned {
                 let search_range = pred_end.abs_diff(pred_start);
                 let search_range = search_range.max(64);

@@ -137,6 +137,19 @@ impl HireIndex {
         (Self::binary_search(keys, key), false)
     }
 
+    /// 只读查询：不更新查询统计和再校准状态，适合范围扫描等并发读路径
+    pub fn lookup_readonly(&self, key: f64, keys: &[f64]) -> (usize, bool) {
+        if !self.trained {
+            return (Self::binary_search(keys, key), false);
+        }
+        let (predicted_pos, error) = self.learned_layer.predict(key);
+        if error.abs() <= self.error_threshold {
+            let pos = predicted_pos as usize;
+            return (pos.min(keys.len().saturating_sub(1)), true);
+        }
+        (Self::binary_search(keys, key), false)
+    }
+
     /// 检查是否需要再校准
     fn check_recalibration(&mut self) {
         if self.total_queries < 100 {

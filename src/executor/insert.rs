@@ -9,6 +9,7 @@
 /// 设计原则：
 /// - 单一职责：只负责写入，不关心查询
 /// - 自动化：ID 生成和索引自动完成
+use super::select::{remove_global_secondary_index_key, update_global_secondary_index};
 use super::DsqpExecutor;
 use super::{AUTO_ID, INDEX_REBUILD_LOCK, TEXT_INDEXES};
 use crate::cache;
@@ -43,9 +44,12 @@ impl DsqpExecutor {
             results.push(values);
         }
 
-        // 一次性批量写入，利用底层 insert_many -> append_batch
+        // 写入时携带事务 ID，避免快照污染其他活跃事务
         let batch_refs: Vec<(i64, HashMap<String, Value>)> = batch;
-        self.storage.insert_many(&req.table, &batch_refs)?;
+        for (key, values) in &batch_refs {
+            self.storage
+                .insert_with_txn(&req.table, *key, values.clone(), req.transaction_id())?;
+        }
 
         // 批量写入后逐条处理索引和 TTL
         let _index_write_guard = INDEX_REBUILD_LOCK.write();
@@ -57,6 +61,9 @@ impl DsqpExecutor {
             }
             Self::index_vector_if_present(&req.table, *key, values)?;
             Self::index_text_if_present(&req.table, *key, values);
+            if let Some(row) = self.storage.get(&req.table, *key)? {
+                update_global_secondary_index(&row);
+            }
         }
 
         let total = results.len() as u64;
@@ -87,6 +94,7 @@ impl DsqpExecutor {
         } else {
             // A72: 更新所有匹配行（原来只更新第一条）
             let data_map = req.data_map();
+            let txn_id = req.transaction_id();
             let has_operators = data_map
                 .values()
                 .any(|v| crate::protocol::parse_update_operation(v).is_some());
@@ -95,10 +103,13 @@ impl DsqpExecutor {
             for row in &existing {
                 let key = row.key;
 
+                remove_global_secondary_index_key(key);
                 if has_operators {
-                    self.storage.update_atomic(&req.table, key, &data_map)?;
+                    self.storage
+                        .update_atomic_with_txn(&req.table, key, &data_map, txn_id)?;
                 } else {
-                    self.storage.update(&req.table, key, data_map.clone())?;
+                    self.storage
+                        .update_with_txn(&req.table, key, data_map.clone(), txn_id)?;
                 }
 
                 // 索引同步：清理旧索引，重建新索引（含 auto-embed）
@@ -116,6 +127,7 @@ impl DsqpExecutor {
                 Self::rebuild_indexes(&req.table, key, &mut row_data)?;
 
                 if let Some(new_row) = self.storage.get(&req.table, key)? {
+                    update_global_secondary_index(&new_row);
                     let mut row_data: HashMap<String, Value> = (*new_row)
                         .iter()
                         .map(|(k, v)| (k.to_string(), v.to_json_value()))

@@ -5,6 +5,7 @@
 //! 2. 执行更新操作（支持原子操作符）
 //! 3. 处理 TTL 过期数据
 
+use super::select::{remove_global_secondary_index_key, update_global_secondary_index};
 use super::{DsqpExecutor, INDEX_REBUILD_LOCK};
 use crate::cache;
 use crate::error::PksResult;
@@ -56,17 +57,21 @@ impl DsqpExecutor {
         // 4. 执行更新
         let mut updated = Vec::new();
         let data_map = req.data_map();
+        let txn_id = req.transaction_id();
 
         for row in rows {
+            remove_global_secondary_index_key(row.key);
             // 检查是否包含原子操作符（如 $inc, $set）
             let has_operators = data_map
                 .values()
                 .any(|v| crate::protocol::parse_update_operation(v).is_some());
 
             if has_operators {
-                self.storage.update_atomic(&req.table, row.key, &data_map)?;
+                self.storage
+                    .update_atomic_with_txn(&req.table, row.key, &data_map, txn_id)?;
             } else {
-                self.storage.update(&req.table, row.key, data_map.clone())?;
+                self.storage
+                    .update_with_txn(&req.table, row.key, data_map.clone(), txn_id)?;
             }
 
             // 5. 同步索引：清理旧索引，重建新索引（含 auto-embed）
@@ -86,6 +91,7 @@ impl DsqpExecutor {
 
             // 6. 获取更新后的数据
             if let Some(new_row) = self.storage.get(&req.table, row.key)? {
+                update_global_secondary_index(&new_row);
                 updated.push(
                     (*new_row)
                         .iter()

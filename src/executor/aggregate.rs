@@ -6,6 +6,7 @@ type GroupedRows<'a> = HashMap<Vec<(String, Value)>, Vec<&'a HashMap<String, Val
 use super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{AggregateFunction, AggregateSpec, DsqpRequest, DsqpResponse};
+use crate::storage::approximate_query::{approx_avg, approx_count, approx_sum, ApproxParams};
 use crate::storage::pks_backend::Row;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -152,6 +153,50 @@ fn matches_having(result_row: &HashMap<String, Value>, having: &HashMap<String, 
     })
 }
 
+/// 将行转换为近似聚合模块可消费的 JSON 对象
+fn rows_to_json_values(rows: &[Row]) -> Vec<Value> {
+    rows.iter()
+        .map(|row| {
+            let mut obj = serde_json::Map::new();
+            obj.insert("_id".into(), json!(row.key));
+            for field in row.field_names.iter() {
+                if let Some(value) = row.get(field) {
+                    obj.insert(field.clone(), value.to_json_value());
+                }
+            }
+            Value::Object(obj)
+        })
+        .collect()
+}
+
+/// 对大数据量无分组聚合执行近似聚合
+fn build_approx_results(rows: &[Row], agg_spec: &AggregateSpec) -> Vec<HashMap<String, Value>> {
+    let data = rows_to_json_values(rows);
+    let params = ApproxParams::default();
+    let mut result_row = HashMap::new();
+    for agg in &agg_spec.aggregates {
+        let alias = agg.alias.clone().unwrap_or_else(|| {
+            format!("{:?}_{}", agg.function, agg.field.as_deref().unwrap_or("*"))
+        });
+        let value = match agg.function {
+            AggregateFunction::Count => json!(approx_count(&data, &params).estimate),
+            AggregateFunction::Sum => {
+                json!(approx_sum(&data, agg.field.as_deref().unwrap_or(""), &params).estimate)
+            }
+            AggregateFunction::Avg => {
+                json!(approx_avg(&data, agg.field.as_deref().unwrap_or(""), &params).estimate)
+            }
+            _ => compute_agg_value(
+                agg.function,
+                agg.field.as_deref(),
+                &rows.iter().collect::<Vec<_>>(),
+            ),
+        };
+        result_row.insert(alias, value);
+    }
+    vec![result_row]
+}
+
 /// 对分组后的行执行聚合计算并应用 HAVING 过滤
 fn build_grouped_results(
     groups: &HashMap<Vec<(String, Value)>, Vec<&Row>>,
@@ -221,26 +266,25 @@ impl DsqpExecutor {
             }
         }
 
-        let mut rows = if stf.is_empty() {
+        let rows = if stf.is_empty() {
             self.storage.scan(&req.table)?
         } else {
             self.storage.scan_filtered(&req.table, &stf)?
         };
 
-        // A60: large dataset approximate aggregation - actual sampling
         let total_rows = rows.len();
-        if total_rows > 100_000 {
-            let sample_size =
-                crate::storage::approximate_query::calculate_sample_size(0.95, 0.95, total_rows);
-            let step = (total_rows / sample_size).max(1);
-            rows = rows.into_iter().step_by(step).collect();
-            tracing::debug!(
-                total = total_rows,
-                sampled = rows.len(),
-                sample_size,
-                step,
-                "A60: sampled for approximate aggregation"
-            );
+        if total_rows > 100_000 && agg_spec.group_by.is_empty() && agg_spec.having.is_empty() {
+            let result_data = build_approx_results(&rows, agg_spec);
+            return Ok(DsqpResponse {
+                status: "success".into(),
+                data: result_data,
+                total: Some(1),
+                operation: "aggregate".into(),
+                table: req.table.clone(),
+                error: None,
+                error_code: None,
+                ..Default::default()
+            });
         }
 
         // GROUP BY 分组

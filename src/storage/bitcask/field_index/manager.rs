@@ -109,6 +109,14 @@ impl FieldIndexManager {
 
     /// 从所有字段索引中移除一条记录
     pub fn remove_record(&mut self, value_json: &[u8], record_ptr: u64) {
+        if value_json.is_empty() || self.indexed_fields.is_empty() {
+            return;
+        }
+        if value_json[0] == 1 {
+            self.remove_by_ptr(record_ptr);
+            return;
+        }
+
         let Ok(value) = serde_json::from_slice::<serde_json::Value>(value_json) else {
             return;
         };

@@ -14,8 +14,10 @@
 //! ```
 
 use std::collections::HashMap as StdMap;
-use std::sync::RwLock;
+use std::sync::{Once, RwLock};
 use std::time::{Duration, Instant};
+
+static CLEANUP_WORKER: Once = Once::new();
 
 /// TTL 注册表 — key: "table:key", value: 过期时间点
 static EXPIRY_MAP: once_cell::sync::Lazy<RwLock<StdMap<String, Instant>>> =
@@ -33,6 +35,7 @@ fn read_map() -> Option<std::sync::RwLockReadGuard<'static, StdMap<String, Insta
 
 /// 注册 TTL
 pub fn register(table: &str, key: i64, ttl_secs: u64) {
+    ensure_cleanup_worker();
     if ttl_secs == 0 {
         return;
     }
@@ -97,6 +100,15 @@ pub fn cleanup_expired() {
     if let Some(mut map) = write_map() {
         map.retain(|_, expiry| now < *expiry);
     }
+}
+
+fn ensure_cleanup_worker() {
+    CLEANUP_WORKER.call_once(|| {
+        std::thread::spawn(|| loop {
+            std::thread::sleep(Duration::from_secs(60));
+            cleanup_expired();
+        });
+    });
 }
 
 // ========================================================================

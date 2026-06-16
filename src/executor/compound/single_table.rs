@@ -28,6 +28,11 @@ impl DsqpExecutor {
         } else {
             self.storage.scan_filtered(&req.table, &stf)?
         };
+        let all_rows_for_or = if compound_or.is_some() && stf.is_empty() {
+            Some(rows.clone())
+        } else {
+            None
+        };
 
         // $not: 排除满足条件的行
         if let Some(not_val) = compound_not {
@@ -58,14 +63,20 @@ impl DsqpExecutor {
         // $or: 并集语义 — 扫描全表，对每个 $or 条件组找匹配行，与已有结果取并集
         if let Some(or_val) = compound_or {
             if let Some(items) = or_val.as_array() {
-                let all_rows = self.storage.scan(&req.table)?;
+                let all_rows;
+                let all_rows_ref = if let Some(ref cached_rows) = all_rows_for_or {
+                    cached_rows
+                } else {
+                    all_rows = self.storage.scan(&req.table)?;
+                    &all_rows
+                };
                 let existing_keys: HashSet<i64> = rows.iter().map(|r| r.key).collect();
                 let mut or_matched = Vec::new();
                 // B27: 追踪已匹配的 key，防止不同 $or 条件组重复添加同一行
                 let mut matched_keys: HashSet<i64> = HashSet::new();
                 for item in items {
                     let conditions = Self::parse_compound_conditions(item, &req.table);
-                    for row in &all_rows {
+                    for row in all_rows_ref {
                         if !existing_keys.contains(&row.key)
                             && !matched_keys.contains(&row.key)
                             && Self::row_matches_conditions(row, &conditions)

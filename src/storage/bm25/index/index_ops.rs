@@ -43,19 +43,20 @@ impl TextPostingIndex {
 
     /// 从索引中移除文档
     pub fn remove_doc(&mut self, doc_id: u64) {
-        if self.data.docs.remove(&doc_id).is_none() {
-            return;
+        if let Some(doc_stats) = self.data.docs.remove(&doc_id) {
+            let doc_len = doc_stats.len;
+            for postings in self.data.postings.values_mut() {
+                postings.retain(|p| p.doc_id != doc_id);
+            }
+            self.data.postings.retain(|_, v| !v.is_empty());
+            self.data.total_docs = self.data.total_docs.saturating_sub(1);
+            self.data.total_doc_len = self.data.total_doc_len.saturating_sub(doc_len as u64);
+            self.data.avg_doc_len = if self.data.total_docs > 0 {
+                self.data.total_doc_len as f64 / self.data.total_docs as f64
+            } else {
+                0.0
+            };
         }
-        for postings in self.data.postings.values_mut() {
-            postings.retain(|p| p.doc_id != doc_id);
-        }
-        self.data.postings.retain(|_, v| !v.is_empty());
-        self.data.total_docs = self.data.total_docs.saturating_sub(1);
-        self.data.avg_doc_len = if self.data.total_docs > 0 {
-            self.data.total_doc_len as f64 / self.data.total_docs as f64
-        } else {
-            0.0
-        };
     }
 
     /// 插入文档（带字段，BM25F）
@@ -64,6 +65,7 @@ impl TextPostingIndex {
             return;
         }
         let mut all_tokens: HashMap<String, f32> = HashMap::new();
+        let mut doc_len = 0u32;
         for (field_name, text) in fields {
             let weight = self
                 .data
@@ -72,15 +74,18 @@ impl TextPostingIndex {
                 .copied()
                 .unwrap_or(1.0);
             let tokens = tokenize(text);
+            doc_len += tokens.len() as u32;
             for token in &tokens {
                 *all_tokens.entry(token.clone()).or_insert(0.0) += weight;
             }
-            self.data
-                .docs
-                .entry(doc_id)
-                .or_insert(DocStats { len: 0, doc_id })
-                .len += tokens.len() as u32;
         }
+        self.data.docs.insert(
+            doc_id,
+            DocStats {
+                len: doc_len,
+                doc_id,
+            },
+        );
         for (term, tf) in &all_tokens {
             self.data
                 .postings

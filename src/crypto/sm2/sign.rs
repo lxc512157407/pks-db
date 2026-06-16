@@ -29,7 +29,7 @@ impl Sm2Signature {
         let g = curve.generator();
 
         // ZA = SM3(ENTL || ID || a || b || Gx || Gy || Px || Py)
-        let za = compute_za(&keypair.public_key, id);
+        let za = compute_za(&keypair.public_key, id)?;
 
         // e = SM3(ZA || M)
         let mut hasher = Sm3Hash::new();
@@ -99,7 +99,10 @@ impl Sm2Signature {
         }
 
         // ZA
-        let za = compute_za(public_key, id);
+        let za = match compute_za(public_key, id) {
+            Ok(za) => za,
+            Err(_) => return false,
+        };
 
         // e = SM3(ZA || M)
         let mut hasher = Sm3Hash::new();

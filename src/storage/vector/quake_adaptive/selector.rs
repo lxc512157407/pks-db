@@ -102,14 +102,11 @@ impl UTuneIndexSelector {
                 }
                 let avg_latency: u64 =
                     obs.iter().map(|o| o.latency_us).sum::<u64>() / obs.len() as u64;
-                let avg_recall: f32 =
-                    obs.iter().map(|o| o.recall).sum::<f32>() / obs.len() as f32;
+                let avg_recall: f32 = obs.iter().map(|o| o.recall).sum::<f32>() / obs.len() as f32;
                 let score = avg_latency as f64 / avg_recall.max(0.1) as f64;
                 Some((c, score))
             })
-            .min_by(|(_, s1), (_, s2)| {
-                s1.partial_cmp(s2).unwrap_or(std::cmp::Ordering::Equal)
-            })
+            .min_by(|(_, s1), (_, s2)| s1.partial_cmp(s2).unwrap_or(std::cmp::Ordering::Equal))
             .map(|(c, _)| c)
             .unwrap_or(IndexCandidate::Hnsw);
 

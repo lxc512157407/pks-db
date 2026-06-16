@@ -158,7 +158,9 @@ impl VectorEngineRouter {
     /// A4: runtime nprobe override (from lambda-Tune)
     pub fn set_runtime_nprobe(&mut self, nprobe: usize) {
         if nprobe > 0 {
-            if let Some(ref mut ivf) = self.ivf_pq { ivf.set_nprobe(nprobe); }
+            if let Some(ref mut ivf) = self.ivf_pq {
+                ivf.set_nprobe(nprobe);
+            }
         }
     }
 

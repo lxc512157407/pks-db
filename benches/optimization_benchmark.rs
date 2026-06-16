@@ -1,8 +1,8 @@
-/// PKS-DB Phase 5-7 优化基准测试
+﻿/// PKS-DB Phase 5-7 优化基准测试
 ///
 /// 测试项：
 /// 1. Snappy 值压缩（各大小 JSON 文档）
-/// 2. SM4-GCM 信创加密（各大小数据）
+/// 2. SM4-CBC 信创加密（各大小数据）
 /// 3. Field Index 倒排索引 vs 全表扫描
 /// 4. Zone Map 剪枝 vs 无剪枝
 /// 5. Plan Cache 命中 vs 未命中
@@ -12,12 +12,12 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::time::Instant;
 
+use pks_db::crypto::Sm4Cipher;
 use pks_db::engine::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType, NamespaceMode};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
-use pks_db::storage::sm4_encrypt::Sm4Cipher;
 use pks_db::storage::value_compress;
-use serde_json::{json, Value};
+use serde_json::json;
 
 // ─────────────────────── 工具函数 ───────────────────────
 
@@ -127,14 +127,7 @@ fn setup_db_with_data(n: usize) -> PksDb {
         let req = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
-            data: json!([
-                ("id".into(), json!(i as i64 + 1)),
-                ("name".into(), json!(format!("user_{:06}", i))),
-                ("age".into(), json!(20 + (i % 60))),
-                ("status".into(), json!(status)),
-                ("score".into(), json!(50.0 + (i as f64 % 50.0))),
-                ("city".into(), json!(city)),
-            ])),
+            data: json!({"id": i as i64 + 1, "name": format!("user_{:06}", i), "age": 20 + (i % 60), "status": status, "score": 50.0 + (i as f64 % 50.0), "city": city}),
             ..Default::default()
         };
         db.execute(&req).unwrap();
@@ -203,9 +196,9 @@ fn main() {
     }
 
     // ====================================================================
-    // 2. SM4-GCM 信创加密
+    // 2. SM4-CBC 信创加密
     // ====================================================================
-    writeln!(f, "━━━ 2. SM4-GCM 信创加密 ━━━").unwrap();
+    writeln!(f, "━━━ 2. SM4-CBC 信创加密 ━━━").unwrap();
     writeln!(f, "  测试不同大小数据的加密/解密性能和开销").unwrap();
     writeln!(f).unwrap();
 
@@ -214,21 +207,22 @@ fn main() {
 
     for &sz in &[64, 256, 1024, 4096, 16384, 65536] {
         let plaintext = vec![0xABu8; sz];
-        let encrypted = cipher.encrypt(&plaintext);
+        let iv = [0u8; 16];
+        let encrypted = cipher.encrypt_cbc(&iv, &plaintext);
         let overhead = encrypted.len() - sz;
 
         let r_enc = run_bench(&format!("sm4_encrypt_{}b", sz), 10000, 100, || {
-            let _ = cipher.encrypt(&plaintext);
+            let _ = cipher.encrypt_cbc(&iv, &plaintext);
         });
 
         let enc_clone = encrypted.clone();
         let r_dec = run_bench(&format!("sm4_decrypt_{}b", sz), 10000, 100, || {
-            let _ = cipher.decrypt(&enc_clone);
+            let _ = cipher.decrypt_cbc(&iv, &enc_clone);
         });
 
         writeln!(
             f,
-            "  明文: {}B → 密文: {}B (overhead: {}B = nonce12 + tag16)",
+            "  明文: {}B → 密文: {}B (overhead: {}B = PKCS7 padding)",
             sz,
             encrypted.len(),
             overhead
@@ -440,13 +434,13 @@ fn main() {
             let req = DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "users".into(),
-                data: json!([
-                    ("name".into(), json!(format!("bench_{}", i))),
-                    ("age".into(), json!(25)),
-                    ("status".into(), json!(1)),
-                    ("score".into(), json!(88.5)),
-                    ("city".into(), json!("Beijing")),
-                ])),
+                data: json!({
+                    "name": format!("bench_{}", i),
+                    "age": 25,
+                    "status": 1,
+                    "score": 88.5,
+                    "city": "Beijing",
+                }),
                 ..Default::default()
             };
             let _ = db.execute(&req);
@@ -494,7 +488,7 @@ fn main() {
                 operation: DsqpOperation::Update,
                 table: "users".into(),
                 filters: HashMap::from([("users".into(), json!({"id": i as i64 + 1}))]),
-                data: json!([("score".into(), json!(99.9))]),
+                data: json!({"score": 99.9}),
                 ..Default::default()
             };
             let _ = db.execute(&req);
@@ -587,7 +581,7 @@ fn main() {
     writeln!(f, "━━━ 汇总 ━━━").unwrap();
     writeln!(f, "  本次测试覆盖 Phase 5-7 全部优化项:").unwrap();
     writeln!(f, "  ✅ Snappy 值压缩 (透明压缩/解压)").unwrap();
-    writeln!(f, "  ✅ SM4-GCM 信创加密 (国密标准)").unwrap();
+    writeln!(f, "  ✅ SM4-CBC 信创加密 (国密标准)").unwrap();
     writeln!(f, "  ✅ Field Index 倒排索引 (Bitmap AND)").unwrap();
     writeln!(f, "  ✅ Zone Map 剪枝 (Region 级 min/max)").unwrap();
     writeln!(f, "  ✅ Plan Cache (moka TinyLFU)").unwrap();

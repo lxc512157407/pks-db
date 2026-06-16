@@ -2,8 +2,8 @@
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
 use pks_db::engine::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType, NamespaceMode};
-use pks_db::protocol::{DsqpOperation, DsqpRequest, SortDirection, OrderBy};
-use serde_json::{json, Value};
+use pks_db::protocol::{DsqpOperation, DsqpRequest, OrderBy, SortDirection};
+use serde_json::json;
 use std::collections::HashMap;
 
 fn setup_db() -> PksDb {
@@ -11,10 +11,32 @@ fn setup_db() -> PksDb {
     let users = EntityDef {
         table_name: "users".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "name".into(), field_type: FieldType::String, nullable: false, ..Default::default() },
-            FieldDef { name: "age".into(), field_type: FieldType::I64, indexed: true, zone_map: true, ..Default::default() },
-            FieldDef { name: "status".into(), field_type: FieldType::I64, indexed: true, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "name".into(),
+                field_type: FieldType::String,
+                nullable: false,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "age".into(),
+                field_type: FieldType::I64,
+                indexed: true,
+                zone_map: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "status".into(),
+                field_type: FieldType::I64,
+                indexed: true,
+                ..Default::default()
+            },
         ],
         relations: HashMap::new(),
         mode: NamespaceMode::Region,
@@ -30,10 +52,7 @@ fn bench_insert(c: &mut Criterion) {
             let req = DsqpRequest {
                 operation: DsqpOperation::Insert,
                 table: "users".into(),
-                data: json!([
-                    ("name".into(), json!("benchmark_user")),
-                    ("age".into(), json!(25)),
-                ])),
+                data: json!({"name": "benchmark_user", "age": 25}),
                 ..Default::default()
             };
             black_box(db.execute(black_box(&req)).unwrap());
@@ -48,11 +67,7 @@ fn bench_select_with_filter(c: &mut Criterion) {
         let req = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
-            data: json!([
-                ("name".into(), json!(format!("user_{}", i))),
-                ("age".into(), json!(i % 50 + 20)),
-                ("status".into(), json!(i % 3)),
-            ])),
+            data: json!({"name": format!("user_{}", i), "age": i % 50 + 20, "status": i % 3}),
             ..Default::default()
         };
         db.execute(&req).unwrap();
@@ -78,10 +93,7 @@ fn bench_select_cached(c: &mut Criterion) {
         let req = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
-            data: json!([
-                ("name".into(), json!(format!("user_{}", i))),
-                ("age".into(), json!(i % 50 + 20)),
-            ])),
+            data: json!({"name": format!("user_{}", i), "age": i % 50 + 20}),
             ..Default::default()
         };
         db.execute(&req).unwrap();
@@ -117,10 +129,7 @@ fn bench_select_with_sort(c: &mut Criterion) {
         let req = DsqpRequest {
             operation: DsqpOperation::Insert,
             table: "users".into(),
-            data: json!([
-                ("name".into(), json!(format!("user_{}", i))),
-                ("age".into(), json!(i % 50 + 20)),
-            ])),
+            data: json!({"name": format!("user_{}", i), "age": i % 50 + 20}),
             ..Default::default()
         };
         db.execute(&req).unwrap();
@@ -131,8 +140,14 @@ fn bench_select_with_sort(c: &mut Criterion) {
             let req = DsqpRequest {
                 operation: DsqpOperation::Select,
                 table: "users".into(),
-                order_by: vec![OrderBy { field: "age".into(), direction: SortDirection::Desc }],
-                pagination: Some(pks_db::protocol::Pagination { limit: 10, offset: 0 }),
+                order_by: vec![OrderBy {
+                    field: "age".into(),
+                    direction: SortDirection::Desc,
+                }],
+                pagination: Some(pks_db::protocol::Pagination {
+                    limit: 10,
+                    offset: 0,
+                }),
                 ..Default::default()
             };
             black_box(db.execute(black_box(&req)).unwrap());

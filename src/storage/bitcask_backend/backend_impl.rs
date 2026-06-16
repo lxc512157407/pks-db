@@ -54,10 +54,20 @@ impl StorageBackend for BitcaskBackend {
     }
 
     fn insert(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {
+        self.insert_with_txn(table, key, values, None)
+    }
+
+    fn insert_with_txn(
+        &self,
+        table: &str,
+        key: i64,
+        values: HashMap<String, Value>,
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
         self.ensure_namespace(table)?;
         let field_names = get_field_names(table);
         let row = hashmap_to_row(key, &values, &field_names);
-        BitcaskBackend::insert_row_impl(self, table, &row)
+        BitcaskBackend::insert_row_with_txn_impl(self, table, &row, txn_id)
     }
 
     fn insert_many(&self, table: &str, rows: &[(i64, HashMap<String, Value>)]) -> PksResult<()> {
@@ -86,7 +96,17 @@ impl StorageBackend for BitcaskBackend {
     }
 
     fn update(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {
-        BitcaskBackend::update_impl(self, table, key, values)
+        self.update_with_txn(table, key, values, None)
+    }
+
+    fn update_with_txn(
+        &self,
+        table: &str,
+        key: i64,
+        values: HashMap<String, Value>,
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
+        BitcaskBackend::update_with_txn_impl(self, table, key, values, txn_id)
     }
 
     fn update_atomic(
@@ -95,7 +115,17 @@ impl StorageBackend for BitcaskBackend {
         key: i64,
         atomic_data: &HashMap<String, Value>,
     ) -> PksResult<()> {
-        BitcaskBackend::update_atomic_impl(self, table, key, atomic_data)
+        self.update_atomic_with_txn(table, key, atomic_data, None)
+    }
+
+    fn update_atomic_with_txn(
+        &self,
+        table: &str,
+        key: i64,
+        atomic_data: &HashMap<String, Value>,
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
+        BitcaskBackend::update_atomic_with_txn_impl(self, table, key, atomic_data, txn_id)
     }
 
     fn delete_binary(&self, table: &str, key: i64) -> PksResult<()> {
@@ -103,7 +133,11 @@ impl StorageBackend for BitcaskBackend {
     }
 
     fn delete(&self, table: &str, key: i64) -> PksResult<()> {
-        BitcaskBackend::delete_impl(self, table, key)
+        self.delete_with_txn(table, key, None)
+    }
+
+    fn delete_with_txn(&self, table: &str, key: i64, txn_id: Option<&str>) -> PksResult<()> {
+        BitcaskBackend::delete_with_txn_impl(self, table, key, txn_id)
     }
 
     fn scan_raw(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
@@ -132,6 +166,10 @@ impl StorageBackend for BitcaskBackend {
 
     fn count(&self, table: &str) -> PksResult<u64> {
         BitcaskBackend::count_impl(self, table)
+    }
+
+    fn list_tables(&self) -> PksResult<Vec<String>> {
+        BitcaskBackend::list_tables_impl(self)
     }
 
     fn flush(&self) -> PksResult<()> {

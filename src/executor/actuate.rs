@@ -85,11 +85,7 @@ impl DsqpExecutor {
             .and_then(|v| v.as_str())
             .ok_or_else(|| PksError::ValidationError("Actuate 需要 target 字段".into()))?;
 
-        let payload = req
-            .data
-            .get("payload")
-            .cloned()
-            .unwrap_or(Value::Null);
+        let payload = req.data.get("payload").cloned().unwrap_or(Value::Null);
 
         let action = ActionType::from_str(action_type);
         let result = match action {
@@ -143,9 +139,8 @@ impl DsqpExecutor {
         }
 
         // HTTP 分支：用 std::net::TcpStream 发送原始 HTTP POST
-        let (host, port, path) = parse_http_url(url).ok_or_else(|| {
-            PksError::ValidationError(format!("无法解析 HTTP URL: {}", url))
-        })?;
+        let (host, port, path) = parse_http_url(url)
+            .ok_or_else(|| PksError::ValidationError(format!("无法解析 HTTP URL: {}", url)))?;
 
         let req_str = format!(
             "POST {} HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\nUser-Agent: pks-db/actuate\r\n\r\n{}",
@@ -334,11 +329,8 @@ impl DsqpExecutor {
         // 若已注册沙箱策略，则强制校验；未注册时为开放模式（放行）
         if let Ok(mut sandbox) = SANDBOX.lock() {
             // 先克隆 agent_id 列表，避免 list() 的不可变借用与 check() 的 &mut 冲突
-            let agent_ids: Vec<String> = sandbox
-                .list()
-                .iter()
-                .map(|p| p.agent_id.clone())
-                .collect();
+            let agent_ids: Vec<String> =
+                sandbox.list().iter().map(|p| p.agent_id.clone()).collect();
             if !agent_ids.is_empty() {
                 // 对所有已注册策略校验：脚本必须在某策略的 allowed_operations 中
                 let mut allowed = false;

@@ -6,7 +6,11 @@ use super::*;
 use std::collections::HashSet;
 
 /// 构建 recall 测试数据集和索引
-fn build_recall_dataset(dim: usize, n: usize, rng: &mut SimpleRng) -> (HnswIndex, Vec<(u64, Vec<f32>)>) {
+fn build_recall_dataset(
+    dim: usize,
+    n: usize,
+    rng: &mut SimpleRng,
+) -> (HnswIndex, Vec<(u64, Vec<f32>)>) {
     let mut all_vectors = Vec::with_capacity(n);
     for i in 0..n as u64 {
         all_vectors.push((i, random_vector(dim, rng)));
@@ -20,8 +24,11 @@ fn build_recall_dataset(dim: usize, n: usize, rng: &mut SimpleRng) -> (HnswIndex
 
 /// 生成查询和 ground truth
 fn make_queries_gt(
-    dim: usize, nq: usize, k: usize,
-    data: &[(u64, Vec<f32>)], rng: &mut SimpleRng,
+    dim: usize,
+    nq: usize,
+    k: usize,
+    data: &[(u64, Vec<f32>)],
+    rng: &mut SimpleRng,
 ) -> (Vec<Vec<f32>>, Vec<Vec<u64>>) {
     let mut queries = Vec::with_capacity(nq);
     let mut gt = Vec::with_capacity(nq);

@@ -8,7 +8,7 @@ use super::super::ec::{EcPoint, Sm9Curve};
 use super::super::field::Fp;
 use super::super::rng;
 use super::key::{fp12_to_bytes, kdf, Sm9UserKey};
-use crate::error::PksResult;
+use crate::error::{PksError, PksResult};
 
 /// SM9 密钥封装（加密）
 ///
@@ -23,6 +23,11 @@ pub fn sm9_wrap(
     id: &[u8],
     key_length: usize,
 ) -> PksResult<(Vec<u8>, Vec<u8>)> {
+    if !super::pairing::sm9_pairing_available() {
+        return Err(PksError::InvalidOperation(
+            "SM9 密钥封装需要标准 G1×G2 非退化配对，当前构建未实现 G2/Fp2 点模型".into(),
+        ));
+    }
     let curve = Sm9Curve::params();
     let g1 = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
 
@@ -69,6 +74,9 @@ pub fn sm9_unwrap(
     encapsulation: &[u8],
     key_length: usize,
 ) -> Option<Vec<u8>> {
+    if !super::pairing::sm9_pairing_available() {
+        return None;
+    }
     if encapsulation.len() != 65 || encapsulation[0] != 0x04 {
         return None;
     }

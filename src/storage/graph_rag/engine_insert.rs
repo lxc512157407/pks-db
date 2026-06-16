@@ -4,9 +4,9 @@
 
 use std::collections::HashMap;
 
+use super::super::kg_reasoner::Triple;
 use super::engine::GraphRagEngine;
 use super::extractor::ExtractedTriple;
-use super::super::kg_reasoner::Triple;
 
 impl GraphRagEngine {
     /// 插入文档
@@ -22,10 +22,7 @@ impl GraphRagEngine {
     }
 
     /// 将三元组插入知识图谱，返回唯一实体列表
-    pub(crate) fn insert_triples_to_kg(
-        &mut self,
-        triples: &[ExtractedTriple],
-    ) -> Vec<String> {
+    pub(crate) fn insert_triples_to_kg(&mut self, triples: &[ExtractedTriple]) -> Vec<String> {
         let mut entities: Vec<String> = Vec::new();
         for triple in triples {
             self.kg.add_triple(Triple::new(

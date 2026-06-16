@@ -70,7 +70,7 @@ impl DsqpExecutor {
             }
 
             let step_req = DsqpRequest {
-                operation: Self::parse_operation(&step.operation),
+                operation: Self::parse_operation(&step.operation)?,
                 table: step.table.clone(),
                 data: serde_json::Value::Object(step.data.clone().into_iter().collect()),
                 filters: step.filters.clone(),
@@ -148,7 +148,7 @@ impl DsqpExecutor {
                     let mut error_triggered = false;
                     for error_step in &req.on_error {
                         let error_req = DsqpRequest {
-                            operation: Self::parse_operation(&error_step.operation),
+                            operation: Self::parse_operation(&error_step.operation)?,
                             table: error_step.table.clone(),
                             data: serde_json::Value::Object(
                                 error_step.data.clone().into_iter().collect(),

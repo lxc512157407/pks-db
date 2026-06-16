@@ -8,6 +8,7 @@ repository = "https://gitee.com/lxc.com/pks-db"
 readme = "README.md"
 keywords = ["database", "dsqp", "ai-agent", "embedded"]
 categories = ["database", "database-implementations"]
+autobenches = false
 
 [lib]
 name = "pks_db"
@@ -100,10 +101,6 @@ name = "dsqp_benchmark"
 harness = false
 
 [[bench]]
-name = "engine_benchmark"
-harness = false
-
-[[bench]]
 name = "optimization_benchmark"
 harness = false
 
@@ -112,23 +109,8 @@ name = "full_benchmark"
 harness = false
 
 [[bench]]
-name = "db_comparison"
-harness = false
-
-[[bench]]
-name = "comprehensive_benchmark"
-harness = false
-
-[[bench]]
-name = "row_cache_benchmark"
-harness = false
-
-[[bench]]
 name = "pax_benchmark"
-harness = false
-
-[[bench]]
-name = "benchmark_1m"
+path = "benches/pax_fair_benchmark.rs"
 harness = false
 
 [profile.release]

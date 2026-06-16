@@ -25,11 +25,10 @@ impl BitcaskBackend {
             return Ok(Vec::new());
         }
         let mut rows: Vec<Row> = Vec::with_capacity(capacity);
+        // B67: 使用安全的 Vec::push 替代 unsafe ptr::write + set_len
         let used_direct = if has_direct {
-            let ptr = rows.as_mut_ptr();
-            let mut count = 0usize;
             let result = self.engine.scan_direct_foreach(table, |key, fmt, data| {
-                if count >= capacity {
+                if rows.len() >= capacity {
                     return;
                 }
                 let row = if fmt == FORMAT_V2 {
@@ -38,20 +37,10 @@ impl BitcaskBackend {
                     decode_self_describing_payload(key, data, &shared_fn)
                 };
                 if let Some(row) = row {
-                    unsafe {
-                        std::ptr::write(ptr.add(count), row);
-                    }
-                    count += 1;
+                    rows.push(row);
                 }
             });
-            if result.is_ok() {
-                unsafe {
-                    rows.set_len(count);
-                }
-                true
-            } else {
-                false
-            }
+            result.is_ok()
         } else {
             false
         };
@@ -105,14 +94,13 @@ impl BitcaskBackend {
             return Ok(Vec::new());
         }
         let mut rows: Vec<Row> = Vec::with_capacity(capacity);
+        // B67: 使用安全的 Vec::push 替代 unsafe ptr::write + set_len
         let used_direct = if has_direct {
             let pf = &projected_fn;
             let fi = &field_indices;
             let sf = &shared_fn;
-            let ptr = rows.as_mut_ptr();
-            let mut count = 0usize;
             let result = self.engine.scan_direct_foreach(table, |key, fmt, data| {
-                if count >= capacity {
+                if rows.len() >= capacity {
                     return;
                 }
                 let row = if fmt == FORMAT_V2 {
@@ -121,20 +109,10 @@ impl BitcaskBackend {
                     fast_scan_values_v1_projected(key, data, fi, pf)
                 };
                 if let Some(row) = row {
-                    unsafe {
-                        std::ptr::write(ptr.add(count), row);
-                    }
-                    count += 1;
+                    rows.push(row);
                 }
             });
-            if result.is_ok() {
-                unsafe {
-                    rows.set_len(count);
-                }
-                true
-            } else {
-                false
-            }
+            result.is_ok()
         } else {
             false
         };

@@ -108,6 +108,32 @@ pub fn read_cv(r: &mut File) -> io::Result<ColumnValue> {
 // 切片-based 列读取
 // ========================================================================
 
+fn eof(msg: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::UnexpectedEof, msg)
+}
+
+fn require_len(data: &[u8], pos: usize, len: usize, msg: &str) -> io::Result<()> {
+    if pos.checked_add(len).is_some_and(|end| end <= data.len()) {
+        Ok(())
+    } else {
+        Err(eof(msg))
+    }
+}
+
+fn read_u32_from(data: &[u8], pos: &mut usize, msg: &str) -> io::Result<u32> {
+    require_len(data, *pos, 4, msg)?;
+    let value = u32::from_le_bytes(data[*pos..*pos + 4].try_into().unwrap());
+    *pos += 4;
+    Ok(value)
+}
+
+fn read_u64_from(data: &[u8], pos: &mut usize, msg: &str) -> io::Result<u64> {
+    require_len(data, *pos, 8, msg)?;
+    let value = u64::from_le_bytes(data[*pos..*pos + 8].try_into().unwrap());
+    *pos += 8;
+    Ok(value)
+}
+
 /// 从字节切片解析 ColumnBlock
 #[allow(dead_code)]
 pub fn read_column_block_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, usize)> {
@@ -117,11 +143,8 @@ pub fn read_column_block_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, usi
     }
     let mut pos = 0;
 
-    let data_count = u32::from_le_bytes([data[0], data[1], data[2], data[3]]) as usize;
-    pos += 4;
-
-    let enc_tag = u32::from_le_bytes([data[4], data[5], data[6], data[7]]);
-    pos += 4;
+    let data_count = read_u32_from(data, &mut pos, "PAX column data_count truncated")? as usize;
+    let enc_tag = read_u32_from(data, &mut pos, "PAX column encoding truncated")?;
 
     // LZ4 压缩列
     if enc_tag == 4 {
@@ -137,12 +160,9 @@ fn read_lz4_column(
     pos: &mut usize,
     data_count: usize,
 ) -> io::Result<(ColumnBlock, usize)> {
-    let raw_size =
-        u32::from_le_bytes([data[*pos], data[*pos + 1], data[*pos + 2], data[*pos + 3]]) as usize;
-    *pos += 4;
-    let compressed_size =
-        u32::from_le_bytes([data[*pos], data[*pos + 1], data[*pos + 2], data[*pos + 3]]) as usize;
-    *pos += 4;
+    let raw_size = read_u32_from(data, pos, "PAX LZ4 raw size truncated")? as usize;
+    let compressed_size = read_u32_from(data, pos, "PAX LZ4 size truncated")? as usize;
+    require_len(data, *pos, compressed_size, "PAX LZ4 payload truncated")?;
     let compressed = &data[*pos..*pos + compressed_size];
     *pos += compressed_size;
 
@@ -163,6 +183,7 @@ fn parse_uncompressed_column(raw: &[u8], data_count: usize) -> io::Result<(Colum
         col_data.push(cv);
     }
 
+    require_len(raw, pos, data_count, "PAX null bitmap truncated")?;
     let null_bitmap: Vec<bool> = (0..data_count).map(|i| raw[pos + i] != 0).collect();
     pos += data_count;
 
@@ -193,6 +214,7 @@ fn parse_uncompressed_column_from_pos(
         col_data.push(cv);
     }
 
+    require_len(data, *pos, data_count, "PAX null bitmap truncated")?;
     let null_bitmap: Vec<bool> = (0..data_count).map(|i| data[*pos + i] != 0).collect();
     *pos += data_count;
 
@@ -209,6 +231,7 @@ fn parse_uncompressed_column_from_pos(
 
 /// 从字节切片解析 zone_map
 fn parse_zone_map_from_slice(data: &[u8], pos: &mut usize) -> io::Result<Option<ZoneMap>> {
+    require_len(data, *pos, 1, "PAX zone map flag truncated")?;
     let has_zm = data[*pos] != 0;
     *pos += 1;
     if has_zm {
@@ -216,10 +239,9 @@ fn parse_zone_map_from_slice(data: &[u8], pos: &mut usize) -> io::Result<Option<
         *pos += c1;
         let (max, c2) = read_cv_from_slice(&data[*pos..])?;
         *pos += c2;
-        let null_count = u64::from_le_bytes(data[*pos..*pos + 8].try_into().unwrap()) as usize;
-        *pos += 8;
-        let distinct_count = u64::from_le_bytes(data[*pos..*pos + 8].try_into().unwrap()) as usize;
-        *pos += 8;
+        let null_count = read_u64_from(data, pos, "PAX zone map null_count truncated")? as usize;
+        let distinct_count =
+            read_u64_from(data, pos, "PAX zone map distinct_count truncated")? as usize;
         Ok(Some(ZoneMap {
             min,
             max,
@@ -234,22 +256,30 @@ fn parse_zone_map_from_slice(data: &[u8], pos: &mut usize) -> io::Result<Option<
 /// 从字节切片解析 ColumnValue
 #[allow(dead_code)]
 pub fn read_cv_from_slice(data: &[u8]) -> io::Result<(ColumnValue, usize)> {
+    require_len(data, 0, 1, "PAX column value tag truncated")?;
     match data[0] {
         CV_NULL => Ok((ColumnValue::Null, 1)),
         CV_INT64 => {
+            require_len(data, 1, 8, "PAX int64 value truncated")?;
             let v = i64::from_le_bytes(data[1..9].try_into().unwrap());
             Ok((ColumnValue::Int64(v), 9))
         }
         CV_FLOAT64 => {
+            require_len(data, 1, 8, "PAX float64 value truncated")?;
             let v = f64::from_le_bytes(data[1..9].try_into().unwrap());
             Ok((ColumnValue::Float64(v), 9))
         }
         CV_STRING => {
+            require_len(data, 1, 4, "PAX string length truncated")?;
             let slen = u32::from_le_bytes(data[1..5].try_into().unwrap()) as usize;
+            require_len(data, 5, slen, "PAX string payload truncated")?;
             let s = String::from_utf8(data[5..5 + slen].to_vec()).map_err(io::Error::other)?;
             Ok((ColumnValue::String(s), 5 + slen))
         }
-        CV_BOOL => Ok((ColumnValue::Bool(data[1] != 0), 2)),
+        CV_BOOL => {
+            require_len(data, 1, 1, "PAX bool value truncated")?;
+            Ok((ColumnValue::Bool(data[1] != 0), 2))
+        }
         _ => Ok((ColumnValue::Null, 1)),
     }
 }

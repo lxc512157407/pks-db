@@ -6,7 +6,7 @@
 
 use super::super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
-use crate::protocol::{DsqpRequest, DsqpResponse};
+use crate::protocol::{DsqpErrorCode, DsqpRequest, DsqpResponse};
 use crate::storage::alt_index::AltIndexConfig;
 use crate::storage::graph_stream as gs;
 use serde_json::json;
@@ -112,6 +112,19 @@ impl DsqpExecutor {
         let idx = indexes.get_or_create(&req.table, config);
 
         if let Some(entries) = req.data.get("entries").and_then(|v| v.as_array()) {
+            const MAX_ENTRIES: usize = 100_000;
+            if entries.len() > MAX_ENTRIES {
+                return Ok(DsqpResponse {
+                    status: "error".into(),
+                    error: Some(format!(
+                        "entries 数量 {} 超过上限 {}",
+                        entries.len(),
+                        MAX_ENTRIES
+                    )),
+                    error_code: Some(DsqpErrorCode::BatchLimitExceeded),
+                    ..Default::default()
+                });
+            }
             for entry in entries {
                 if let Some(map) = entry.as_object() {
                     if let (Some(k), Some(v)) = (

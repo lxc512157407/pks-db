@@ -61,6 +61,17 @@ pub trait StorageBackend: Send + Sync {
         key: i64,
         values: std::collections::HashMap<String, serde_json::Value>,
     ) -> crate::error::PksResult<()> {
+        self.insert_with_txn(table, key, values, None)
+    }
+
+    /// 带事务归属的 JSON 写入
+    fn insert_with_txn(
+        &self,
+        table: &str,
+        key: i64,
+        values: std::collections::HashMap<String, serde_json::Value>,
+        _txn_id: Option<&str>,
+    ) -> crate::error::PksResult<()> {
         let field_names = crate::entity::get_entity(table)
             .map(|e| e.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>())
             .unwrap_or_else(|| values.keys().cloned().collect());
@@ -123,6 +134,17 @@ pub trait StorageBackend: Send + Sync {
         values: std::collections::HashMap<String, serde_json::Value>,
     ) -> crate::error::PksResult<()>;
 
+    /// 带事务归属的 JSON 更新
+    fn update_with_txn(
+        &self,
+        table: &str,
+        key: i64,
+        values: std::collections::HashMap<String, serde_json::Value>,
+        _txn_id: Option<&str>,
+    ) -> crate::error::PksResult<()> {
+        self.update(table, key, values)
+    }
+
     /// 原子更新
     fn update_atomic(
         &self,
@@ -131,11 +153,32 @@ pub trait StorageBackend: Send + Sync {
         atomic_data: &std::collections::HashMap<String, serde_json::Value>,
     ) -> crate::error::PksResult<()>;
 
+    /// 带事务归属的原子更新
+    fn update_atomic_with_txn(
+        &self,
+        table: &str,
+        key: i64,
+        atomic_data: &std::collections::HashMap<String, serde_json::Value>,
+        _txn_id: Option<&str>,
+    ) -> crate::error::PksResult<()> {
+        self.update_atomic(table, key, atomic_data)
+    }
+
     /// 全二进制删除（核心接口）
     fn delete_binary(&self, table: &str, key: i64) -> crate::error::PksResult<()>;
 
     /// JSON 兼容删除
     fn delete(&self, table: &str, key: i64) -> crate::error::PksResult<()> {
+        self.delete_with_txn(table, key, None)
+    }
+
+    /// 带事务归属的删除
+    fn delete_with_txn(
+        &self,
+        table: &str,
+        key: i64,
+        _txn_id: Option<&str>,
+    ) -> crate::error::PksResult<()> {
         self.delete_binary(table, key)
     }
 
@@ -164,6 +207,12 @@ pub trait StorageBackend: Send + Sync {
     }
 
     fn count(&self, table: &str) -> crate::error::PksResult<u64>;
+
+    /// 列出当前存储后端中的表名
+    fn list_tables(&self) -> crate::error::PksResult<Vec<String>> {
+        Ok(Vec::new())
+    }
+
     fn flush(&self) -> crate::error::PksResult<()>;
 
     /// 应用 CAMAL 调优参数到存储引擎（运行时调整刷盘策略）

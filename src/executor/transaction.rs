@@ -106,11 +106,10 @@ impl DsqpExecutor {
             .and_then(|v| v.as_str())
             .ok_or_else(|| PksError::ValidationError("transaction_id 不能为空".into()))?;
 
-        // A63: 当前版本不支持自动回滚已写入的数据，仅清理事务状态
-        tracing::warn!(
+        tracing::info!(
             txn_id = %txn_id,
             table = %req.table,
-            "事务回滚：当前版本不支持自动回滚已写入的数据，仅清理事务状态"
+            "事务回滚：由存储后端按事务快照恢复数据"
         );
 
         // 2. 调用存储后端回滚事务

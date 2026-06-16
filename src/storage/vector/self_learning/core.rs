@@ -153,7 +153,10 @@ impl SelfLearningEngine {
         } else {
             0
         };
-        let config_id = ((dim as u64) << 40) | ((k as u64) << 9) | filter_hash | (if has_filter { 1 } else { 0 });
+        let config_id = ((dim as u64) << 40)
+            | ((k as u64) << 9)
+            | filter_hash
+            | (if has_filter { 1 } else { 0 });
         let decision = self.estune.record_segment(config_id, accuracy * 1000.0);
         // 读取 Stop 变体的字段用于日志（消除 dead_code）
         if let EarlyStopDecision::Stop(early_stop_score) = decision {

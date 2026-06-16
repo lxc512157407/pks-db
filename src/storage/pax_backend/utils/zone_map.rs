@@ -1,4 +1,4 @@
-﻿//! Zone Map 计算与块级裁剪
+//! Zone Map 计算与块级裁剪
 
 use crate::storage::columnar_store::{ColumnValue, ZoneMap};
 use crate::storage::pax_backend::pax_blocks::PaxBlock;
@@ -13,6 +13,8 @@ pub fn compute_zone_map(data: &[ColumnValue]) -> ZoneMap {
     let mut max: Option<ColumnValue> = None;
     let mut null_count = 0;
     let mut seen = std::collections::HashSet::new();
+    let mut family: Option<u8> = None;
+    let mut mixed_family = false;
 
     for v in data {
         if v.is_null() {
@@ -21,6 +23,11 @@ pub fn compute_zone_map(data: &[ColumnValue]) -> ZoneMap {
         }
 
         seen.insert(format!("{:?}", v));
+        let current_family = value_family(v);
+        if family.is_some_and(|f| f != current_family) {
+            mixed_family = true;
+        }
+        family.get_or_insert(current_family);
 
         let cur_min = min.take();
         let cur_max = max.take();
@@ -69,11 +76,29 @@ pub fn compute_zone_map(data: &[ColumnValue]) -> ZoneMap {
         }
     }
 
+    if mixed_family {
+        return ZoneMap {
+            min: ColumnValue::Null,
+            max: ColumnValue::Null,
+            null_count,
+            distinct_count: seen.len(),
+        };
+    }
+
     ZoneMap {
         min: min.unwrap_or(ColumnValue::Null),
         max: max.unwrap_or(ColumnValue::Null),
         null_count,
         distinct_count: seen.len(),
+    }
+}
+
+fn value_family(v: &ColumnValue) -> u8 {
+    match v {
+        ColumnValue::Int64(_) | ColumnValue::Float64(_) => 1,
+        ColumnValue::String(_) => 2,
+        ColumnValue::Bool(_) => 3,
+        ColumnValue::Null => 0,
     }
 }
 

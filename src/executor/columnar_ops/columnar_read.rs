@@ -153,7 +153,7 @@ impl DsqpExecutor {
         };
         let matched = table.filter_scan(col_name, |v| match filter_op {
             "$eq" => v == &target,
-            "$ne" => v != &target,
+            "$ne" | "$neq" => v != &target,
             "$gt" => match (v.as_f64(), target.as_f64()) {
                 (Some(a), Some(b)) => a > b,
                 (Some(_a), None) => false,

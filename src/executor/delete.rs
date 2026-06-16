@@ -8,6 +8,7 @@
 /// 安全机制：
 /// - 空过滤条件拒绝删除全表（防止误操作）
 /// - TTL 过期数据自动跳过
+use super::select::remove_global_secondary_index_key;
 use super::{DsqpExecutor, INDEX_REBUILD_LOCK};
 // TEXT_INDEXES/VECTOR_STORES 由 index cleanup 使用（运行时动态调用）
 use crate::cache;
@@ -63,11 +64,13 @@ impl DsqpExecutor {
         // 5. 执行删除 + 清理索引（A61: 收集所有被删 key）
         let count = rows.len();
         let table = &req.table;
+        let txn_id = req.transaction_id();
         let mut deleted_keys: Vec<i64> = Vec::with_capacity(count);
         let _index_write_guard = INDEX_REBUILD_LOCK.write();
         for row in rows {
             deleted_keys.push(row.key);
-            self.storage.delete(table, row.key)?;
+            remove_global_secondary_index_key(row.key);
+            self.storage.delete_with_txn(table, row.key, txn_id)?;
             Self::remove_vector_index(table, row.key);
             Self::remove_text_index(table, row.key);
         }

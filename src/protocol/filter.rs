@@ -147,25 +147,37 @@ fn parse_filter_depth(key: &str, value: &Value, depth: usize) -> FilterOp {
                 }
             }
             if let Some(op) = map.get("$gt") {
-                FilterOp::Gt(op.as_f64().unwrap_or_else(|| {
-                    tracing::warn!("$gt 值不是有效数字，回退为 Eq");
-                    f64::NAN
-                }))
+                match op.as_f64() {
+                    Some(v) => FilterOp::Gt(v),
+                    None => {
+                        tracing::warn!("$gt 值不是有效数字，回退为 Eq");
+                        FilterOp::Eq(value.clone())
+                    }
+                }
             } else if let Some(op) = map.get("$gte") {
-                FilterOp::Gte(op.as_f64().unwrap_or_else(|| {
-                    tracing::warn!("$gte 值不是有效数字，回退为 Eq");
-                    f64::NAN
-                }))
+                match op.as_f64() {
+                    Some(v) => FilterOp::Gte(v),
+                    None => {
+                        tracing::warn!("$gte 值不是有效数字，回退为 Eq");
+                        FilterOp::Eq(value.clone())
+                    }
+                }
             } else if let Some(op) = map.get("$lt") {
-                FilterOp::Lt(op.as_f64().unwrap_or_else(|| {
-                    tracing::warn!("$lt 值不是有效数字，回退为 Eq");
-                    f64::NAN
-                }))
+                match op.as_f64() {
+                    Some(v) => FilterOp::Lt(v),
+                    None => {
+                        tracing::warn!("$lt 值不是有效数字，回退为 Eq");
+                        FilterOp::Eq(value.clone())
+                    }
+                }
             } else if let Some(op) = map.get("$lte") {
-                FilterOp::Lte(op.as_f64().unwrap_or_else(|| {
-                    tracing::warn!("$lte 值不是有效数字，回退为 Eq");
-                    f64::NAN
-                }))
+                match op.as_f64() {
+                    Some(v) => FilterOp::Lte(v),
+                    None => {
+                        tracing::warn!("$lte 值不是有效数字，回退为 Eq");
+                        FilterOp::Eq(value.clone())
+                    }
+                }
             } else if let Some(op) = map.get("$in") {
                 FilterOp::In(op.as_array().cloned().unwrap_or_default())
             } else if let Some(op) = map.get("$nin") {

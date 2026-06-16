@@ -1,4 +1,4 @@
-﻿//! CAMAL-Bitcask — 成本感知自适应学习调优器
+//! CAMAL-Bitcask — 成本感知自适应学习调优器
 //!
 //! 原理论文：SIGMOD/PACMMOD'24 "CAMAL: Cost-Aware Multi-Level Adaptive Learning
 //! for LSM-tree Data Management" (Weiping Yu et al., 南洋理工大学)

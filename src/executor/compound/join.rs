@@ -6,8 +6,8 @@
 use crate::error::PksResult;
 use crate::executor::DsqpExecutor;
 use crate::protocol::{DsqpRequest, DsqpResponse, SortDirection};
-use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use serde_json::{Map, Value};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 impl DsqpExecutor {
     /// 带 JOIN 的复合查询：先执行 JOIN，再在 JOIN 结果上应用复合过滤
@@ -82,17 +82,9 @@ impl DsqpExecutor {
                 // B9: 只执行一次 JOIN，而非每个 $or 条件组都重新 JOIN
                 let or_join_response = self.execute_select_joined(&join_req, join_tables)?;
 
-                // B23: 预计算已有行的指纹（一次性计算）
-                let existing_fps: HashSet<String> = response
-                    .data
-                    .iter()
-                    .map(|row| {
-                        row.iter()
-                            .map(|(k, v)| format!("{}:{:?}", k, v))
-                            .collect::<Vec<_>>()
-                            .join("|")
-                    })
-                    .collect();
+                // B23: 使用结构化行键去重，避免 Debug 字符串指纹碰撞和字段顺序不稳定
+                let existing_fps: HashSet<Value> =
+                    response.data.iter().map(Self::canonical_row_key).collect();
 
                 // 解析所有 $or 条件组
                 let or_conditions: Vec<_> = items
@@ -101,13 +93,9 @@ impl DsqpExecutor {
                     .collect();
 
                 // 遍历 JOIN 结果一次，对每行检查是否匹配任一 $or 条件组
-                let mut seen_fps: HashSet<String> = HashSet::new();
+                let mut seen_fps: HashSet<Value> = HashSet::new();
                 for row in or_join_response.data {
-                    let fp: String = row
-                        .iter()
-                        .map(|(k, v)| format!("{}:{:?}", k, v))
-                        .collect::<Vec<_>>()
-                        .join("|");
+                    let fp = Self::canonical_row_key(&row);
                     if existing_fps.contains(&fp) || seen_fps.contains(&fp) {
                         continue;
                     }
@@ -189,5 +177,11 @@ impl DsqpExecutor {
 
         response.total = Some(total);
         Ok(response)
+    }
+
+    fn canonical_row_key(row: &HashMap<String, Value>) -> Value {
+        let ordered: BTreeMap<_, _> = row.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let object: Map<String, Value> = ordered.into_iter().collect();
+        Value::Object(object)
     }
 }

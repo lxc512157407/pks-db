@@ -269,16 +269,41 @@ impl SVFusionEngine {
                     all_results.push(results.into_iter().take(k).collect());
                 }
             }
-            Device::Cpu | Device::Disk => {
+            Device::Cpu => {
                 self.data.stats.cpu_distance_count += all_candidates.len() * n;
                 for query in &processed {
                     let mut results: Vec<(VectorId, f32)> = all_candidates
-                        .iter()
-                        .filter_map(|&id| {
-                            self.data
-                                .vectors
-                                .get(&id)
-                                .map(|v| (id, distance(query, v, self.data.config.metric)))
+                        .chunks(16)
+                        .flat_map(|chunk| {
+                            chunk.iter().filter_map(|&id| {
+                                self.data
+                                    .vectors
+                                    .get(&id)
+                                    .map(|v| (id, distance(query, v, self.data.config.metric)))
+                            })
+                        })
+                        .collect();
+                    results
+                        .sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+                    all_results.push(results.into_iter().take(k).collect());
+                }
+            }
+            Device::Disk => {
+                self.data.stats.disk_prefetch_count += all_candidates.len() * n;
+                for query in &processed {
+                    let mut results: Vec<(VectorId, f32)> = all_candidates
+                        .chunks(4)
+                        .flat_map(|chunk| {
+                            chunk.iter().filter_map(|&id| {
+                                self.data.vectors.get(&id).map(|v| {
+                                    let mut dist = 0.0f32;
+                                    for (q, vv) in query.iter().zip(v.iter()) {
+                                        let d = *q - *vv;
+                                        dist += d * d;
+                                    }
+                                    (id, dist.sqrt())
+                                })
+                            })
                         })
                         .collect();
                     results

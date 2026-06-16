@@ -187,6 +187,16 @@ impl VLogManager {
             VLogSegment::open(&segment_path)?
         };
         *segment = new_segment;
+
+        // Delete all sealed segment files before clearing cache
+        if !self.memory {
+            let sealed = self.sealed_mmaps.lock();
+            for (seg_id, _) in sealed.iter() {
+                let path = vlog_segment_path(&self.base_path, *seg_id);
+                let _ = fs::remove_file(&path);
+            }
+            drop(sealed);
+        }
         self.sealed_mmaps.lock().clear();
         self.hot_cache.invalidate_all();
         Ok(())

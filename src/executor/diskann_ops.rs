@@ -33,22 +33,30 @@ impl DsqpExecutor {
             ));
         }
 
-        let mut indices = DISKANN_INDICES.write().map_err(|e| {
-            crate::error::PksError::Internal(format!("获取 DiskANN 索引锁失败: {}", e))
-        })?;
+        {
+            let mut indices = DISKANN_INDICES.write().map_err(|e| {
+                crate::error::PksError::Internal(format!("获取 DiskANN 索引写锁失败: {}", e))
+            })?;
 
-        // 自动创建索引（如果不存在）
-        let index = indices.entry(req.table.clone()).or_insert_with(|| {
-            let config = VamanaConfig::new(dim, 64, 150, 1.2, DistanceMetric::L2);
-            DiskAnnIndex::new_in_memory(config)
-        });
+            // 自动创建索引（如果不存在）
+            let index = indices.entry(req.table.clone()).or_insert_with(|| {
+                let config = VamanaConfig::new(dim, 64, 150, 1.2, DistanceMetric::L2);
+                DiskAnnIndex::new_in_memory(config)
+            });
 
-        // 索引为空时从 VectorStore 导入数据构建 Vamana 图
-        if index.is_empty() {
-            Self::build_diskann_from_vector_store(index, &req.table);
+            // 索引为空时从 VectorStore 导入数据构建 Vamana 图
+            if index.is_empty() {
+                Self::build_diskann_from_vector_store(index, &req.table);
+            }
         }
 
-        let results = index.search(query, top_k);
+        let indices = DISKANN_INDICES.read().map_err(|e| {
+            crate::error::PksError::Internal(format!("获取 DiskANN 索引读锁失败: {}", e))
+        })?;
+        let results = indices
+            .get(&req.table)
+            .map(|index| index.search(query, top_k))
+            .unwrap_or_default();
 
         let resp_data: Vec<HashMap<String, serde_json::Value>> = results
             .iter()

@@ -6,7 +6,7 @@ use super::super::big_int::U256;
 use super::super::ec::{EcPoint, Sm2Curve};
 use super::super::rng;
 use super::super::sm3::Sm3Hash;
-use crate::error::PksResult;
+use crate::error::{PksError, PksResult};
 
 /// SM2 密钥对
 #[derive(Debug)]
@@ -67,9 +67,20 @@ pub const DEFAULT_ID: &[u8] = b"1234567890ABCDEF";
 
 /// 计算用户标识杂凑值 ZA
 /// ZA = SM3(ENTL || ID || a || b || Gx || Gy || Px || Py)
-pub fn compute_za(public_key: &EcPoint, id: &[u8]) -> [u8; 32] {
+pub fn compute_za(public_key: &EcPoint, id: &[u8]) -> PksResult<[u8; 32]> {
     let curve = Sm2Curve::params();
-    let entl = ((id.len() * 8) as u16).to_be_bytes();
+    let id_bits = id
+        .len()
+        .checked_mul(8)
+        .ok_or_else(|| PksError::ValidationError("ID 长度溢出".into()))?;
+    if id_bits > u16::MAX as usize {
+        return Err(PksError::ValidationError(format!(
+            "ID 长度 {} 超过 SM2 上限 {} 字节",
+            id.len(),
+            8191
+        )));
+    }
+    let entl = (id_bits as u16).to_be_bytes();
 
     let mut hasher = Sm3Hash::new();
     hasher.update(&entl);
@@ -80,5 +91,5 @@ pub fn compute_za(public_key: &EcPoint, id: &[u8]) -> [u8; 32] {
     hasher.update(&curve.gy.to_bytes_be());
     hasher.update(&public_key.x.v.to_bytes_be());
     hasher.update(&public_key.y.v.to_bytes_be());
-    hasher.finalize()
+    Ok(hasher.finalize())
 }

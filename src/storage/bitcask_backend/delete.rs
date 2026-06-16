@@ -5,6 +5,16 @@ use crate::storage::bitcask_backend::open::BitcaskBackend;
 impl BitcaskBackend {
     /// 删除记录实现
     pub(crate) fn delete_impl(&self, table: &str, key: i64) -> PksResult<()> {
+        self.delete_with_txn_impl(table, key, None)
+    }
+
+    /// 删除记录并将快照归属到指定事务
+    pub(crate) fn delete_with_txn_impl(
+        &self,
+        table: &str,
+        key: i64,
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
         let key_bytes = key.to_le_bytes();
 
         if let Some(old_bytes) = self
@@ -12,7 +22,7 @@ impl BitcaskBackend {
             .get(table, &key_bytes)
             .map_err(|e| PksError::StorageError(e.to_string()))?
         {
-            self.save_to_snapshot(table, key, &old_bytes, None)?;
+            self.save_to_snapshot(table, key, &old_bytes, txn_id)?;
         }
 
         self.engine

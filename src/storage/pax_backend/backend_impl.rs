@@ -51,6 +51,39 @@ fn get_table_write<'a>(
         .ok_or_else(|| PksError::StorageError(format!("表 {} 不存在", table)))
 }
 
+/// 将 Row 转换为回滚快照二进制
+fn row_snapshot_bytes(row: &Row, table: &str) -> Vec<u8> {
+    crate::storage::bitcask_backend::serialize::serialize_row(row, table)
+}
+
+impl PaxBackend {
+    fn save_txn_snapshot(
+        &self,
+        txn_id: Option<&str>,
+        table: &str,
+        key: i64,
+        old_row: Option<Row>,
+    ) -> PksResult<()> {
+        let Some(txn_id) = txn_id else {
+            return Ok(());
+        };
+        let mut txns = self
+            .transactions
+            .write()
+            .map_err(|e| PksError::InvalidOperation(format!("txn lock: {}", e)))?;
+        let Some(txn) = txns.get_mut(txn_id) else {
+            return Ok(());
+        };
+        let snapshot_key = format!("{}:{}", table, key);
+        txn.snapshot.entry(snapshot_key).or_insert_with(|| {
+            old_row
+                .map(|r| row_snapshot_bytes(&r, table))
+                .unwrap_or_default()
+        });
+        Ok(())
+    }
+}
+
 impl StorageBackend for PaxBackend {
     fn open(&self, path: &Path) -> PksResult<()> {
         if path.exists() {
@@ -105,6 +138,18 @@ impl StorageBackend for PaxBackend {
     }
 
     fn insert(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {
+        self.insert_with_txn(table, key, values, None)
+    }
+
+    fn insert_with_txn(
+        &self,
+        table: &str,
+        key: i64,
+        values: HashMap<String, Value>,
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
+        let old_row = self.get(table, key)?.map(|r| (*r).clone());
+        self.save_txn_snapshot(txn_id, table, key, old_row)?;
         self.wal
             .wal_append(table, key, PaxWalOp::Insert(values.clone()))
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
@@ -191,6 +236,18 @@ impl StorageBackend for PaxBackend {
     }
 
     fn update(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {
+        self.update_with_txn(table, key, values, None)
+    }
+
+    fn update_with_txn(
+        &self,
+        table: &str,
+        key: i64,
+        values: HashMap<String, Value>,
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
+        let old_row = self.get(table, key)?.map(|r| (*r).clone());
+        self.save_txn_snapshot(txn_id, table, key, old_row)?;
         self.wal
             .wal_append(table, key, PaxWalOp::Update(values.clone()))
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
@@ -205,6 +262,18 @@ impl StorageBackend for PaxBackend {
         key: i64,
         atomic_data: &HashMap<String, Value>,
     ) -> PksResult<()> {
+        self.update_atomic_with_txn(table, key, atomic_data, None)
+    }
+
+    fn update_atomic_with_txn(
+        &self,
+        table: &str,
+        key: i64,
+        atomic_data: &HashMap<String, Value>,
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
+        let old_row = self.get(table, key)?.map(|r| (*r).clone());
+        self.save_txn_snapshot(txn_id, table, key, old_row)?;
         let mut tables = write_tables(&self.tables)?;
         let t = get_table_write(&mut tables, table)?;
 
@@ -235,6 +304,12 @@ impl StorageBackend for PaxBackend {
     }
 
     fn delete_binary(&self, table: &str, key: i64) -> PksResult<()> {
+        self.delete_with_txn(table, key, None)
+    }
+
+    fn delete_with_txn(&self, table: &str, key: i64, txn_id: Option<&str>) -> PksResult<()> {
+        let old_row = self.get(table, key)?.map(|r| (*r).clone());
+        self.save_txn_snapshot(txn_id, table, key, old_row)?;
         self.wal
             .wal_append(table, key, PaxWalOp::Delete)
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
@@ -317,6 +392,11 @@ impl StorageBackend for PaxBackend {
         Ok((rotated + t.buffer.len()) as u64)
     }
 
+    fn list_tables(&self) -> PksResult<Vec<String>> {
+        let tables = read_tables(&self.tables)?;
+        Ok(tables.keys().cloned().collect())
+    }
+
     fn flush(&self) -> PksResult<()> {
         let mut tables = write_tables(&self.tables)?;
         for (_, t) in tables.iter_mut() {
@@ -326,18 +406,50 @@ impl StorageBackend for PaxBackend {
     }
 
     fn begin(&self, txn_id: &str) -> PksResult<Transaction> {
-        Ok(Transaction {
+        let txn = Transaction {
             txn_id: txn_id.to_string(),
             status: crate::storage::pks_backend::TransactionStatus::Active,
             snapshot: HashMap::new(),
-        })
+        };
+        self.transactions
+            .write()
+            .map_err(|e| PksError::InvalidOperation(format!("txn lock: {}", e)))?
+            .insert(txn_id.to_string(), txn.clone());
+        Ok(txn)
     }
 
-    fn commit(&self, _txn_id: &str) -> PksResult<()> {
+    fn commit(&self, txn_id: &str) -> PksResult<()> {
+        self.transactions
+            .write()
+            .map_err(|e| PksError::InvalidOperation(format!("txn lock: {}", e)))?
+            .remove(txn_id);
         Ok(())
     }
 
-    fn rollback(&self, _txn_id: &str) -> PksResult<()> {
+    fn rollback(&self, txn_id: &str) -> PksResult<()> {
+        let txn = self
+            .transactions
+            .write()
+            .map_err(|e| PksError::InvalidOperation(format!("txn lock: {}", e)))?
+            .remove(txn_id);
+        if let Some(txn) = txn {
+            for (snapshot_key, bytes) in txn.snapshot {
+                let Some((table, key_str)) = snapshot_key.split_once(':') else {
+                    continue;
+                };
+                let Ok(key) = key_str.parse::<i64>() else {
+                    continue;
+                };
+                if bytes.is_empty() {
+                    self.delete_binary(table, key)?;
+                } else if let Some(row) =
+                    crate::storage::bitcask_backend::serialize::deserialize_row(&bytes, table)
+                {
+                    let values: Vec<CompactValue> = row.values.into_vec();
+                    self.insert_binary(table, key, &values)?;
+                }
+            }
+        }
         Ok(())
     }
 }

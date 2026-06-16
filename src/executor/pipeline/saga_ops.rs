@@ -13,8 +13,10 @@ use std::collections::HashMap;
 
 impl DsqpExecutor {
     /// 将操作字符串解析为 DsqpOperation
-    pub(crate) fn parse_operation(op: &str) -> DsqpOperation {
-        match op.to_lowercase().as_str() {
+    ///
+    /// B13: 未知操作不再静默变为 Select，而是返回错误以便调用方明确处理。
+    pub(crate) fn parse_operation(op: &str) -> PksResult<DsqpOperation> {
+        let parsed = match op.to_lowercase().as_str() {
             "select" => DsqpOperation::Select,
             "insert" => DsqpOperation::Insert,
             "update" => DsqpOperation::Update,
@@ -34,16 +36,14 @@ impl DsqpExecutor {
             "begin" => DsqpOperation::Begin,
             "commit" => DsqpOperation::Commit,
             "rollback" => DsqpOperation::Rollback,
-            other => {
-                // B13: 未知操作不再静默变为 Select，记录警告以便排查拼写错误
-                tracing::warn!(
-                    operation = other,
-                    "未知操作 '{}' 被映射为 Select（可能是拼写错误）",
-                    other
-                );
-                DsqpOperation::Select
+            _ => {
+                return Err(PksError::ValidationError(format!(
+                    "未知操作 '{}'（可能是拼写错误）",
+                    op
+                )));
             }
-        }
+        };
+        Ok(parsed)
     }
 
     /// 返回操作的逆向操作（用于 Abort 回滚）
@@ -89,7 +89,7 @@ impl DsqpExecutor {
 
         for step in &req.steps {
             let step_req = DsqpRequest {
-                operation: Self::parse_operation(&step.operation),
+                operation: Self::parse_operation(&step.operation)?,
                 table: step.table.clone(),
                 data: serde_json::Value::Object(step.data.clone().into_iter().collect()),
                 filters: step.filters.clone(),
@@ -121,7 +121,7 @@ impl DsqpExecutor {
                     for comp_name in completed_names.iter().rev() {
                         if let Some(comp) = req.compensations.get(comp_name) {
                             let comp_req = DsqpRequest {
-                                operation: Self::parse_operation(&comp.operation),
+                                operation: Self::parse_operation(&comp.operation)?,
                                 table: comp.table.clone(),
                                 data: serde_json::Value::Object(
                                     comp.data.clone().into_iter().collect(),

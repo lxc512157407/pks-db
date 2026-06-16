@@ -164,7 +164,10 @@ impl BitcaskBackend {
                     }
                     match found {
                         Some((num, zm_op)) => {
-                            let encoded = crate::storage::binary_codec::encoding::encode_i64_ordered(num as i64);
+                            let encoded =
+                                crate::storage::binary_codec::encoding::encode_i64_ordered(
+                                    num as i64,
+                                );
                             zm.candidate_offsets(&encoded.to_le_bytes(), zm_op)
                         }
                         None => Vec::new(),
@@ -176,14 +179,18 @@ impl BitcaskBackend {
 
         if !zone_ptrs.is_empty() {
             let mut rows: Vec<Row> = Vec::with_capacity(zone_ptrs.len());
-            self.engine.for_each_value_at_ptrs(table, &zone_ptrs, |value_bytes| {
-                let passes = binary_filters.iter().all(|(field, cv_val, op)| {
-                    raw_field_matches_binary(value_bytes, field, cv_val, op, &shared_fn)
-                });
-                if passes {
-                    if let Some(row) = deserialize_row_shared(value_bytes, &shared_fn) { rows.push(row); }
-                }
-            }).map_err(|e| PksError::StorageError(e.to_string()))?;
+            self.engine
+                .for_each_value_at_ptrs(table, &zone_ptrs, |value_bytes| {
+                    let passes = binary_filters.iter().all(|(field, cv_val, op)| {
+                        raw_field_matches_binary(value_bytes, field, cv_val, op, &shared_fn)
+                    });
+                    if passes {
+                        if let Some(row) = deserialize_row_shared(value_bytes, &shared_fn) {
+                            rows.push(row);
+                        }
+                    }
+                })
+                .map_err(|e| PksError::StorageError(e.to_string()))?;
             rows.sort_unstable_by_key(|r| r.key);
             return Ok(rows);
         }

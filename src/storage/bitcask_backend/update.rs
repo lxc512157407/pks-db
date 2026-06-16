@@ -135,6 +135,17 @@ impl BitcaskBackend {
         key: i64,
         values: HashMap<String, Value>,
     ) -> PksResult<()> {
+        self.update_with_txn_impl(table, key, values, None)
+    }
+
+    /// 更新记录并将快照归属到指定事务
+    pub(crate) fn update_with_txn_impl(
+        &self,
+        table: &str,
+        key: i64,
+        values: HashMap<String, Value>,
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
         self.ensure_namespace(table)?;
         let key_bytes = key.to_le_bytes();
 
@@ -143,8 +154,7 @@ impl BitcaskBackend {
             .get(table, &key_bytes)
             .map_err(|e| PksError::StorageError(e.to_string()))?
         {
-            // A75: trait 方法不携带 txn_id，无 thread-local 事务上下文，传 None 保存到所有活跃事务
-            self.save_to_snapshot(table, key, &old_bytes, None)?;
+            self.save_to_snapshot(table, key, &old_bytes, txn_id)?;
         }
 
         let mut row = if let Some(bytes) = self
@@ -191,6 +201,17 @@ impl BitcaskBackend {
         key: i64,
         updates: &[CompactValue],
     ) -> PksResult<()> {
+        self.update_binary_with_txn_impl(table, key, updates, None)
+    }
+
+    /// 二进制更新记录并将快照归属到指定事务
+    pub(crate) fn update_binary_with_txn_impl(
+        &self,
+        table: &str,
+        key: i64,
+        updates: &[CompactValue],
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
         self.ensure_namespace(table)?;
         let key_bytes = key.to_le_bytes();
 
@@ -199,8 +220,7 @@ impl BitcaskBackend {
             .get(table, &key_bytes)
             .map_err(|e| PksError::StorageError(e.to_string()))?
         {
-            // A75: trait 方法不携带 txn_id，无 thread-local 事务上下文，传 None 保存到所有活跃事务
-            self.save_to_snapshot(table, key, &old_bytes, None)?;
+            self.save_to_snapshot(table, key, &old_bytes, txn_id)?;
         }
 
         let field_names = get_field_names(table);
@@ -249,6 +269,17 @@ impl BitcaskBackend {
         key: i64,
         atomic_data: &HashMap<String, Value>,
     ) -> PksResult<()> {
+        self.update_atomic_with_txn_impl(table, key, atomic_data, None)
+    }
+
+    /// 原子更新记录并将快照归属到指定事务
+    pub(crate) fn update_atomic_with_txn_impl(
+        &self,
+        table: &str,
+        key: i64,
+        atomic_data: &HashMap<String, Value>,
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
         self.ensure_namespace(table)?;
         let key_bytes = key.to_le_bytes();
 
@@ -257,8 +288,7 @@ impl BitcaskBackend {
             .get(table, &key_bytes)
             .map_err(|e| PksError::StorageError(e.to_string()))?
         {
-            // A75: trait 方法不携带 txn_id，无 thread-local 事务上下文，传 None 保存到所有活跃事务
-            self.save_to_snapshot(table, key, &old_bytes, None)?;
+            self.save_to_snapshot(table, key, &old_bytes, txn_id)?;
         }
 
         let mut row = if let Some(bytes) = self

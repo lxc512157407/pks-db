@@ -20,7 +20,11 @@ fn build_hybrid_store(dim: usize, n: usize, rng: &mut SimpleRng) -> VectorStore 
     let mut store = VectorStore::with_config(config);
     for i in 0..n as u64 {
         let v = random_vector(dim, rng);
-        let tag = if i < n as u64 / 2 { "active" } else { "inactive" };
+        let tag = if i < n as u64 / 2 {
+            "active"
+        } else {
+            "inactive"
+        };
         let category = format!("cat_{}", i % 10);
         let meta = format!("{{\"tag\":\"{}\",\"category\":\"{}\"}}", tag, category);
         store.insert(i, v, Some(meta));
@@ -29,12 +33,7 @@ fn build_hybrid_store(dim: usize, n: usize, rng: &mut SimpleRng) -> VectorStore 
 }
 
 /// 执行混合过滤查询，返回 (平均延迟 us, 平均结果数)
-fn run_hybrid_filter(
-    store: &VectorStore,
-    query: &[f32],
-    k: usize,
-    nq: usize,
-) -> (f64, f64) {
+fn run_hybrid_filter(store: &VectorStore, query: &[f32], k: usize, nq: usize) -> (f64, f64) {
     let start = Instant::now();
     let mut filtered_count = 0;
     for _ in 0..nq {
@@ -86,8 +85,5 @@ fn test_bench_hybrid_query() {
 
     report_hybrid(dim, n, insert_time, avg_us, avg_results);
 
-    assert!(
-        avg_us < 1000.0,
-        "hybrid query {avg_us:.1} µs exceeds 1ms"
-    );
+    assert!(avg_us < 1000.0, "hybrid query {avg_us:.1} µs exceeds 1ms");
 }
