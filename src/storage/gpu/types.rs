@@ -168,6 +168,6 @@ pub struct GpuContext {
     pub(crate) topk_pipeline_layout: ash::vk::PipelineLayout,
     pub(crate) topk_pipeline: ash::vk::Pipeline,
     pub(crate) topk_desc_pool: ash::vk::DescriptorPool,
-    // buffer → memory 映射（RwLock 保证线程安全）
-    pub(crate) buffer_mem: std::sync::RwLock<std::collections::HashMap<u64, ash::vk::DeviceMemory>>,
+    // buffer → memory 映射（parking_lot::RwLock 保证线程安全，不会中毒）
+    pub(crate) buffer_mem: parking_lot::RwLock<std::collections::HashMap<u64, ash::vk::DeviceMemory>>,
 }

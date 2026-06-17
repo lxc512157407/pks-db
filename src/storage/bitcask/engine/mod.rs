@@ -6,6 +6,9 @@
 /// 3. overflow 退化（emdb 永不退化）
 /// 4. ArcSwap 无锁 mmap 读取
 ///
+/// 论文支撑: Sheehy, J. & Smith, D. (2010). "Bitcask: A Log-Structured Hash Table
+/// for Fast Key/Value Data". Riak.
+///
 /// 架构：Append-only Log + 内存哈希索引 + mmap 零拷贝读
 use parking_lot::RwLock;
 use std::collections::HashMap;
@@ -15,6 +18,15 @@ use std::sync::Arc;
 
 pub use self::error::{EngineError, EngineResult};
 pub(crate) use self::namespace::NamespaceRuntime;
+
+/// C6 修复：read_kv_at 两阶段读取的中间结果
+///
+/// - Done：第一阶段的 probe_read 已经足够覆盖整个 value，直接返回结果
+/// - NeedRetry：value 超过 probe_read，需要用真实长度重试
+enum EitherReadResult {
+    Done((Vec<u8>, Vec<u8>)),
+    NeedRetry(usize),
+}
 
 /// A62: ZoneMap 策略学习统计
 ///
@@ -103,10 +115,15 @@ impl PksEngine {
         expected_ns: u16,
     ) -> EngineResult<(Vec<u8>, Vec<u8>)> {
         let header_size = 1 + 2 + 2;
-        let initial_read = header_size + 256 + 4 + 4096;
+        // C6 修复：不再假设 value 不超过 4096 字节。
+        // 第一次读取足够大的范围以解析 header + key + value_len；
+        // 如果 value 实际更长，则用真实长度重试。
+        let probe_read = header_size + 256 + 4 + 4096;
 
-        self.regions
-            .read_zero_copy(payload_offset, initial_read, |slice| {
+        // 第一阶段：探测读取，解析 header 和 value_len
+        let retry_info: Option<EitherReadResult> = self
+            .regions
+            .read_zero_copy(payload_offset, probe_read, |slice| {
                 if slice.len() < header_size {
                     return None;
                 }
@@ -124,7 +141,6 @@ impl PksEngine {
                 if slice.len() < key_end + 4 {
                     return None;
                 }
-                let key = slice[header_size..key_end].to_vec();
                 let value_len = u32::from_le_bytes([
                     slice[key_end],
                     slice[key_end + 1],
@@ -132,14 +148,44 @@ impl PksEngine {
                     slice[key_end + 3],
                 ]) as usize;
                 let value_end = key_end + 4 + value_len;
-                if slice.len() < value_end {
-                    return None;
+                // 如果当前 slice 足够覆盖整个 value，直接返回结果
+                if slice.len() >= value_end {
+                    let key = slice[header_size..key_end].to_vec();
+                    let value = slice[key_end + 4..value_end].to_vec();
+                    return Some(EitherReadResult::Done((key, value)));
                 }
-                let value = slice[key_end + 4..value_end].to_vec();
-                Some((key, value))
+                // C6: value 超过 probe_read，返回需要重试的真实长度
+                Some(EitherReadResult::NeedRetry(value_end))
             })
-            .map_err(EngineError::Io)?
-            .ok_or(EngineError::KeyNotFound)
+            .map_err(EngineError::Io)?;
+
+        // 第二阶段：如果需要重试，用真实长度重新读取
+        match retry_info {
+            Some(EitherReadResult::Done(kv)) => Ok(kv),
+            Some(EitherReadResult::NeedRetry(needed_len)) => {
+                self.regions
+                    .read_zero_copy(payload_offset, needed_len, |slice| {
+                        let key_len = u16::from_le_bytes([slice[3], slice[4]]) as usize;
+                        let key_end = header_size + key_len;
+                        let value_len = u32::from_le_bytes([
+                            slice[key_end],
+                            slice[key_end + 1],
+                            slice[key_end + 2],
+                            slice[key_end + 3],
+                        ]) as usize;
+                        let value_end = key_end + 4 + value_len;
+                        if slice.len() < value_end {
+                            return None;
+                        }
+                        let key = slice[header_size..key_end].to_vec();
+                        let value = slice[key_end + 4..value_end].to_vec();
+                        Some((key, value))
+                    })
+                    .map_err(EngineError::Io)?
+                    .ok_or(EngineError::KeyNotFound)
+            }
+            None => Err(EngineError::KeyNotFound),
+        }
     }
 
     pub fn count(&self, ns_name: &str) -> EngineResult<u64> {
@@ -192,13 +238,14 @@ impl PksEngine {
     ) -> EngineResult<()> {
         for meta in self.regions.metas() {
             if let Some(journal) = self.regions.get_journal(meta.id) {
-                let mut writer = journal.writer.lock().unwrap();
-                // memtable_size 对应 batch 缓冲区大小
-                writer.batch_max_bytes = memtable_size;
-                // batch_count 对应单批次最大记录数
-                writer.batch_max_count = batch_count;
-                // flush_interval 对应刷盘间隔
-                writer.flush_interval_ms = flush_interval_ms;
+                if let Ok(mut writer) = journal.writer.lock() {
+                    // memtable_size 对应 batch 缓冲区大小
+                    writer.batch_max_bytes = memtable_size;
+                    // batch_count 对应单批次最大记录数
+                    writer.batch_max_count = batch_count;
+                    // flush_interval 对应刷盘间隔
+                    writer.flush_interval_ms = flush_interval_ms;
+                }
             }
         }
         tracing::info!(

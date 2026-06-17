@@ -27,7 +27,7 @@ impl Sm9MasterKey {
         loop {
             let mut ks_bytes = [0u8; 32];
             rng::fill_random(&mut ks_bytes)?;
-            let ks = U256::from_bytes_be(&ks_bytes);
+            let ks = U256::from_bytes_be(&ks_bytes)?;
             if ks.is_zero() || !ks.lt(&curve.n) {
                 continue;
             }
@@ -50,7 +50,7 @@ impl Sm9MasterKey {
         let g = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
 
         // h1 = H1(ID)
-        let h1 = hash_to_scalar(id, &curve.n);
+        let h1 = hash_to_scalar(id, &curve.n)?;
 
         // t1 = ks + h1 mod n
         let t1 = self.master_private.add_mod(&h1, &curve.n);
@@ -75,16 +75,16 @@ impl Sm9MasterKey {
     }
 
     /// 从字节恢复主密钥
-    pub fn from_private_key(bytes: &[u8]) -> Self {
+    pub fn from_private_key(bytes: &[u8]) -> PksResult<Self> {
         let curve = Sm9Curve::params();
-        let ks = U256::from_bytes_be(bytes);
+        let ks = U256::from_bytes_be(bytes)?;
         let g = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
         let ppub = super::pairing::scalar_mul_ec(&ks, &g, &curve);
-        Self {
+        Ok(Self {
             master_public: ppub,
             master_private: ks,
             curve,
-        }
+        })
     }
 }
 
@@ -102,30 +102,36 @@ pub struct Sm9UserKey {
 }
 
 /// 将数据哈希为标量（mod n），使用 SM3
-pub(crate) fn hash_to_scalar(data: &[u8], n: &U256) -> U256 {
+pub(crate) fn hash_to_scalar(data: &[u8], n: &U256) -> PksResult<U256> {
     let hash = Sm3Hash::hash(data);
-    let h = U256::from_bytes_be(&hash);
+    let h = U256::from_bytes_be(&hash)?;
     // h mod n：使用 U512 mod_reduce
-    h.mul_wide(&U256::ONE).mod_reduce(n)
+    Ok(h.mul_wide(&U256::ONE).mod_reduce(n))
 }
 
-/// KDF（密钥派生函数，基于 SM3，符合 GM/T 0044 标准）
-pub(crate) fn kdf(z: &[u8], klen: usize) -> Vec<u8> {
-    let mut output = Vec::with_capacity(klen);
-    let mut ct: u32 = 1;
-    while output.len() < klen {
-        let mut hasher = Sm3Hash::new();
-        hasher.update(z);
-        hasher.update(&ct.to_be_bytes());
-        let hash = hasher.finalize();
-        let take = (klen - output.len()).min(32);
-        output.extend_from_slice(&hash[..take]);
-        ct += 1;
-    }
-    output
-}
+/// KDF 已迁移至 crypto::kdf（H50 消除与 SM2 的重复实现）
+pub(crate) use super::super::kdf::kdf;
 
-/// 将 Fp12 元素转为字节序列（取 a.a.a 分量，即最低层 Fp 值）
+/// H52 修复：将 Fp12 元素转为完整字节序列（12 个 Fp 分量，共 384 字节）。
+///
+/// Fp12 = Fp6[w]/(w²-v)，Fp6 = Fp2[v]/(v³-i)，Fp2 = Fp[i]/(i²+1)。
+/// 序列化顺序：a.a.a, a.a.b, a.b.a, a.b.b, a.c.a, a.c.b,
+///             b.a.a, b.a.b, b.b.a, b.b.b, b.c.a, b.c.b
 pub(crate) fn fp12_to_bytes(f: &Fp12) -> Vec<u8> {
-    f.a.a.a.v.to_bytes_be().to_vec()
+    let mut out = Vec::with_capacity(384);
+    // Fp6 a
+    out.extend_from_slice(&f.a.a.a.v.to_bytes_be());
+    out.extend_from_slice(&f.a.a.b.v.to_bytes_be());
+    out.extend_from_slice(&f.a.b.a.v.to_bytes_be());
+    out.extend_from_slice(&f.a.b.b.v.to_bytes_be());
+    out.extend_from_slice(&f.a.c.a.v.to_bytes_be());
+    out.extend_from_slice(&f.a.c.b.v.to_bytes_be());
+    // Fp6 b
+    out.extend_from_slice(&f.b.a.a.v.to_bytes_be());
+    out.extend_from_slice(&f.b.a.b.v.to_bytes_be());
+    out.extend_from_slice(&f.b.b.a.v.to_bytes_be());
+    out.extend_from_slice(&f.b.b.b.v.to_bytes_be());
+    out.extend_from_slice(&f.b.c.a.v.to_bytes_be());
+    out.extend_from_slice(&f.b.c.b.v.to_bytes_be());
+    out
 }

@@ -16,6 +16,11 @@ pub fn encode_meta_from_json(json_str: &str) -> Option<Vec<u8>> {
         let key_bytes = key.as_bytes();
         let val_bytes = value_str.as_bytes();
         if key_bytes.len() > 255 || val_bytes.len() > 65535 {
+            tracing::warn!(
+                key_len = key_bytes.len(),
+                val_len = val_bytes.len(),
+                "meta entry skipped: key or value exceeds size limit (key>255 or val>65535)"
+            );
             continue;
         }
         buf.push(key_bytes.len() as u8);
@@ -43,7 +48,7 @@ pub fn decode_meta_to_json(data: &[u8]) -> String {
         if pos + key_len > data.len() {
             break;
         }
-        let key = String::from_utf8_lossy(&data[pos..pos + key_len]).to_string();
+        let key_bytes = &data[pos..pos + key_len];
         pos += key_len;
         if pos + 2 > data.len() {
             break;
@@ -53,9 +58,23 @@ pub fn decode_meta_to_json(data: &[u8]) -> String {
         if pos + val_len > data.len() {
             break;
         }
-        let val_str = String::from_utf8_lossy(&data[pos..pos + val_len]).to_string();
+        let val_bytes = &data[pos..pos + val_len];
         pos += val_len;
-        let val = parse_json_value(&val_str);
+        let key = match std::str::from_utf8(key_bytes) {
+            Ok(s) => s.to_string(),
+            Err(e) => {
+                tracing::warn!(key_len, error = %e, "M51: invalid UTF-8 in metadata key, skipping entry");
+                continue;
+            }
+        };
+        let val_str = match std::str::from_utf8(val_bytes) {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::warn!(key = %String::from_utf8_lossy(key_bytes), val_len, error = %e, "M51: invalid UTF-8 in metadata value, skipping entry");
+                continue;
+            }
+        };
+        let val = parse_json_value(val_str);
         map.insert(key, val);
     }
     serde_json::Value::Object(map).to_string()

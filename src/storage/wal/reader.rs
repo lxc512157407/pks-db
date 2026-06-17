@@ -146,7 +146,9 @@ impl WalReader {
             u16::from_le_bytes(self.data[self.pos..self.pos + 2].try_into().unwrap()) as usize;
         self.pos += 2;
         self.ensure_remaining(end, table_len, "WAL table string truncated")?;
-        let table = String::from_utf8_lossy(&self.data[self.pos..self.pos + table_len]).to_string();
+        let table = std::str::from_utf8(&self.data[self.pos..self.pos + table_len])
+            .map_err(|e| Self::invalid_data(&format!("WAL table string invalid UTF-8: {}", e)))?
+            .to_string();
         self.pos += table_len;
         Ok(table)
     }

@@ -34,10 +34,12 @@ pub fn sm9_wrap(
     // 1. g = e(P1, Ppub)
     let g_gt = super::pairing::tate_pairing(&g1, master_public, &curve);
 
-    loop {
+    // H53 修复：添加最大重试次数，防止无限循环
+    const MAX_RETRIES: usize = 100;
+    for _ in 0..MAX_RETRIES {
         let mut r_bytes = [0u8; 32];
         rng::fill_random(&mut r_bytes)?;
-        let r = U256::from_bytes_be(&r_bytes);
+        let r = U256::from_bytes_be(&r_bytes)?;
         if r.is_zero() || !r.lt(&curve.n) {
             continue;
         }
@@ -61,6 +63,9 @@ pub fn sm9_wrap(
 
         return Ok((key, encapsulation));
     }
+    Err(PksError::CryptoError(
+        "SM9 密钥封装随机数生成失败（超过最大重试次数）".into(),
+    ))
 }
 
 /// SM9 密钥解封（解密）
@@ -82,8 +87,8 @@ pub fn sm9_unwrap(
     }
 
     let curve = Sm9Curve::params();
-    let r_x = U256::from_bytes_be(&encapsulation[1..33]);
-    let r_y = U256::from_bytes_be(&encapsulation[33..65]);
+    let r_x = U256::from_bytes_be(&encapsulation[1..33]).ok()?;
+    let r_y = U256::from_bytes_be(&encapsulation[33..65]).ok()?;
     let r_point = EcPoint::new(Fp::new(r_x, curve.p), Fp::new(r_y, curve.p));
 
     // 2. w' = e(dB, R)（使用配对运算）

@@ -237,7 +237,10 @@ impl GroupCommitWal {
         } else {
             old_path
         };
-        let _ = std::fs::rename(wal_path, &final_old_path);
+        if let Err(e) = std::fs::rename(wal_path, &final_old_path) {
+            tracing::error!(error = %e, old = ?wal_path, new = ?final_old_path, "WAL rename failed");
+            return;
+        }
         if let Ok(new_file) = OpenOptions::new().create(true).append(true).open(wal_path) {
             *writer = BufWriter::with_capacity(64 * 1024, new_file);
             *file_size = 0;
@@ -245,24 +248,31 @@ impl GroupCommitWal {
     }
 
     /// 写单条 WAL 记录到 writer
+    ///
+    /// WAL1 修复：使用 `?` 操作符链式写入，失败立即停止，避免写入不完整数据。
+    ///
+    /// H31 注释（2026-06-17 交叉验证）：原报告称 `!(a.is_err() || b.is_err())`
+    /// 短路机制有误，但 Rust `||` 是惰性求值，`write_all` 作为左操作数执行后
+    /// `.is_err()` 为 true 时短路返回，后续 write_all 不会执行。当前实现已使用
+    /// `?` 操作符，更加清晰。
     fn write_record(writer: &mut BufWriter<File>, entry: &super::types::WalEntry) -> bool {
         // [len:4][lsn:8][op:1][table_len:2][table][key:8][data_len:4][data][checksum:4]
         let table_bytes = entry.table.as_bytes();
         let record_len: u32 = (8 + 1 + 2 + table_bytes.len() + 8 + 4 + entry.data.len() + 4) as u32;
 
-        !(writer.write_all(&record_len.to_le_bytes()).is_err()
-            || writer.write_all(&entry.lsn.to_le_bytes()).is_err()
-            || writer.write_all(&[entry.op_type as u8]).is_err()
-            || writer
-                .write_all(&(table_bytes.len() as u16).to_le_bytes())
-                .is_err()
-            || writer.write_all(table_bytes).is_err()
-            || writer.write_all(&entry.key.to_le_bytes()).is_err()
-            || writer
-                .write_all(&(entry.data.len() as u32).to_le_bytes())
-                .is_err()
-            || writer.write_all(&entry.data).is_err()
-            || writer.write_all(&entry.checksum.to_le_bytes()).is_err())
+        let mut write_all = || -> std::io::Result<()> {
+            writer.write_all(&record_len.to_le_bytes())?;
+            writer.write_all(&entry.lsn.to_le_bytes())?;
+            writer.write_all(&[entry.op_type as u8])?;
+            writer.write_all(&(table_bytes.len() as u16).to_le_bytes())?;
+            writer.write_all(table_bytes)?;
+            writer.write_all(&entry.key.to_le_bytes())?;
+            writer.write_all(&(entry.data.len() as u32).to_le_bytes())?;
+            writer.write_all(&entry.data)?;
+            writer.write_all(&entry.checksum.to_le_bytes())?;
+            Ok(())
+        };
+        write_all().is_ok()
     }
 
     /// 通知等待者 fsync 结果

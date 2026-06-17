@@ -142,8 +142,18 @@ impl RegionManager {
         });
         meta.file_size = file_size;
         meta.record_count += 1;
-        if let Ok(format::Record::Insert { key, .. }) = format::decode_record(payload) {
-            meta.key_zone.update(key);
+        match format::decode_record(payload) {
+            Ok(format::Record::Insert { key, .. }) => {
+                meta.key_zone.update(key);
+            }
+            Ok(_) => {}
+            Err(e) => {
+                tracing::warn!(
+                    region_id,
+                    error = %e,
+                    "decode_record failed, Zone Map will be incomplete"
+                );
+            }
         }
     }
 

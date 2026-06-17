@@ -14,10 +14,15 @@
 //! ```
 
 use std::collections::HashMap as StdMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Once, RwLock};
 use std::time::{Duration, Instant};
 
 static CLEANUP_WORKER: Once = Once::new();
+
+/// H67 修复：cleanup worker 的停止信号
+/// set_shutdown() 设置后，worker 会在下次唤醒时优雅退出
+static SHUTDOWN_FLAG: std::sync::atomic::AtomicBool = AtomicBool::new(false);
 
 /// TTL 注册表 — key: "table:key", value: 过期时间点
 static EXPIRY_MAP: once_cell::sync::Lazy<RwLock<StdMap<String, Instant>>> =
@@ -105,10 +110,26 @@ pub fn cleanup_expired() {
 fn ensure_cleanup_worker() {
     CLEANUP_WORKER.call_once(|| {
         std::thread::spawn(|| loop {
-            std::thread::sleep(Duration::from_secs(60));
+            // H67 修复：用短间隔轮询检查 shutdown 信号，实现优雅关闭
+            // 每 60 秒执行一次 cleanup，但每 1 秒检查一次 shutdown
+            for _ in 0..60 {
+                if SHUTDOWN_FLAG.load(Ordering::SeqCst) {
+                    tracing::info!("TTL cleanup worker 正在优雅退出");
+                    return;
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
             cleanup_expired();
         });
     });
+}
+
+/// H67 修复：通知 cleanup worker 优雅退出
+///
+/// 在进程关闭/数据库 close 时调用。
+/// worker 会在最多 1 秒内检测到信号并退出。
+pub fn shutdown() {
+    SHUTDOWN_FLAG.store(true, Ordering::SeqCst);
 }
 
 // ========================================================================

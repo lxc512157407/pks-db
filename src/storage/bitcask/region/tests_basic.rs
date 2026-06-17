@@ -1,4 +1,4 @@
-﻿//! Region 基础功能测试：pack/unpack、append/read、batch、sync、metas
+//! Region 基础功能测试：pack/unpack、append/read、batch、sync、metas
 
 use super::*;
 use crate::storage::bitcask::format::{
@@ -68,7 +68,7 @@ fn test_region_append_and_recovery() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db.pksdb");
     let regions = RegionManager::open(&path, SyncPolicy::OnFlush).unwrap();
-    let payload = encode_insert_payload(1, b"k", b"v", 0, false);
+    let payload = encode_insert_payload(1, b"k", b"v", 0, false).unwrap();
     let ptr = regions.append(&payload).unwrap();
     regions.sync().unwrap();
 
@@ -97,7 +97,7 @@ fn test_region_append_and_recovery() {
 #[test]
 fn test_region_manager_open_memory() {
     let regions = RegionManager::open_memory().unwrap();
-    let payload = encode_insert_payload(1, b"k1", b"v1", 0, false);
+    let payload = encode_insert_payload(1, b"k1", b"v1", 0, false).unwrap();
     let ptr = regions.append(&payload).unwrap();
     let (rid, _off) = unpack_record_ptr(ptr);
     assert_eq!(rid, 0);
@@ -116,9 +116,9 @@ fn test_region_manager_open_memory_path() {
 #[test]
 fn test_region_manager_append_batch() {
     let regions = RegionManager::open_memory().unwrap();
-    let p1 = encode_insert_payload(1, b"k1", b"v1", 0, false);
-    let p2 = encode_insert_payload(1, b"k2", b"v2", 0, false);
-    let p3 = encode_insert_payload(2, b"k3", b"v3", 100, false);
+    let p1 = encode_insert_payload(1, b"k1", b"v1", 0, false).unwrap();
+    let p2 = encode_insert_payload(1, b"k2", b"v2", 0, false).unwrap();
+    let p3 = encode_insert_payload(2, b"k3", b"v3", 100, false).unwrap();
     let result = regions.append_batch(&[&p1, &p2, &p3]).unwrap();
     assert_eq!(result.offsets.len(), 3);
     for ptr in &result.offsets {
@@ -148,7 +148,7 @@ fn test_region_manager_sync_empty() {
 #[test]
 fn test_region_manager_sync_after_append() {
     let regions = RegionManager::open_memory().unwrap();
-    let payload = encode_insert_payload(1, b"k", b"v", 0, false);
+    let payload = encode_insert_payload(1, b"k", b"v", 0, false).unwrap();
     regions.append(&payload).unwrap();
     regions.sync().unwrap();
 }
@@ -156,8 +156,8 @@ fn test_region_manager_sync_after_append() {
 #[test]
 fn test_region_manager_sync_after_batch() {
     let regions = RegionManager::open_memory().unwrap();
-    let p1 = encode_insert_payload(1, b"a", b"1", 0, false);
-    let p2 = encode_insert_payload(1, b"b", b"2", 0, false);
+    let p1 = encode_insert_payload(1, b"a", b"1", 0, false).unwrap();
+    let p2 = encode_insert_payload(1, b"b", b"2", 0, false).unwrap();
     regions.append_batch(&[&p1, &p2]).unwrap();
     regions.sync().unwrap();
 }
@@ -165,7 +165,7 @@ fn test_region_manager_sync_after_batch() {
 #[test]
 fn test_region_manager_read_at() {
     let regions = RegionManager::open_memory().unwrap();
-    let payload = encode_insert_payload(1, b"k", b"v", 0, false);
+    let payload = encode_insert_payload(1, b"k", b"v", 0, false).unwrap();
     let ptr = regions.append(&payload).unwrap();
     let read_data = regions.read_at(ptr, payload.len()).unwrap();
     assert_eq!(read_data, payload);
@@ -192,9 +192,9 @@ fn test_region_id_of_max() {
 #[test]
 fn test_region_manager_metas_after_multiple_appends() {
     let regions = RegionManager::open_memory().unwrap();
-    let p1 = encode_insert_payload(1, b"alpha", b"v1", 0, false);
-    let p2 = encode_insert_payload(1, b"gamma", b"v2", 0, false);
-    let p3 = encode_insert_payload(1, b"beta", b"v3", 0, false);
+    let p1 = encode_insert_payload(1, b"alpha", b"v1", 0, false).unwrap();
+    let p2 = encode_insert_payload(1, b"gamma", b"v2", 0, false).unwrap();
+    let p3 = encode_insert_payload(1, b"beta", b"v3", 0, false).unwrap();
     regions.append(&p1).unwrap();
     regions.append(&p2).unwrap();
     regions.append(&p3).unwrap();
@@ -209,9 +209,9 @@ fn test_region_manager_metas_after_multiple_appends() {
 #[test]
 fn test_region_manager_metas_key_zone_after_batch() {
     let regions = RegionManager::open_memory().unwrap();
-    let p1 = encode_insert_payload(1, b"zzz", b"v1", 0, false);
-    let p2 = encode_insert_payload(1, b"aaa", b"v2", 0, false);
-    let p3 = encode_insert_payload(1, b"mmm", b"v3", 0, false);
+    let p1 = encode_insert_payload(1, b"zzz", b"v1", 0, false).unwrap();
+    let p2 = encode_insert_payload(1, b"aaa", b"v2", 0, false).unwrap();
+    let p3 = encode_insert_payload(1, b"mmm", b"v3", 0, false).unwrap();
     regions.append_batch(&[&p1, &p2, &p3]).unwrap();
     let metas = regions.metas();
     assert_eq!(metas[0].record_count, 3);

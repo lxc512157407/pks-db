@@ -87,7 +87,7 @@ impl CryptoGuard {
                 let e_hash = hasher.finalize();
                 U256::from_bytes_be(&e_hash)
             })
-            .collect();
+            .collect::<Result<Vec<_>, _>>()?;
 
         let n = messages.len();
         let mut k_values = Vec::with_capacity(n);
@@ -98,10 +98,10 @@ impl CryptoGuard {
             let mut k_bytes = [0u8; 32];
             loop {
                 rng::fill_random(&mut k_bytes)?;
-                let k = U256::from_bytes_be(&k_bytes);
+                let k = U256::from_bytes_be(&k_bytes)?;
                 if !k.is_zero() && k.lt(&curve.n) {
                     let mut k_u32 = [0u32; 8];
-                    k.to_u32_slice(&mut k_u32);
+                    k.to_u32_slice(&mut k_u32)?;
                     k_u32_scalars.extend_from_slice(&k_u32);
                     k_values.push(k);
                     break;
@@ -111,12 +111,12 @@ impl CryptoGuard {
 
         let g_u32_x = {
             let mut buf = [0u32; 8];
-            curve.gx.to_u32_slice(&mut buf);
+            curve.gx.to_u32_slice(&mut buf)?;
             buf
         };
         let g_u32_y = {
             let mut buf = [0u32; 8];
-            curve.gy.to_u32_slice(&mut buf);
+            curve.gy.to_u32_slice(&mut buf)?;
             buf
         };
         let mul_result = gpu::batch_sm2_scalar_mul(&k_u32_scalars, &g_u32_x, &g_u32_y);
@@ -124,7 +124,7 @@ impl CryptoGuard {
         let mut signatures = Vec::with_capacity(n);
         for i in 0..n {
             if valid[i] && mul_result.result_inf[i] == 0 {
-                let x1 = U256::from_u32_slice(&mul_result.result_x[i * 8..(i + 1) * 8]);
+                let x1 = U256::from_u32_slice(&mul_result.result_x[i * 8..(i + 1) * 8])?;
                 let e = &e_values[i];
                 let r = e.add_mod(&x1, &curve.n);
                 if r.is_zero() {
@@ -189,9 +189,9 @@ impl CryptoGuard {
         h_buf.copy_from_slice(&signature[0..32]);
         sx_buf.copy_from_slice(&signature[32..64]);
         sy_buf.copy_from_slice(&signature[64..96]);
-        let h = crate::crypto::big_int::U256::from_bytes_be(&h_buf);
-        let sx = crate::crypto::big_int::U256::from_bytes_be(&sx_buf);
-        let sy = crate::crypto::big_int::U256::from_bytes_be(&sy_buf);
+        let h = crate::crypto::big_int::U256::from_bytes_be(&h_buf)?;
+        let sx = crate::crypto::big_int::U256::from_bytes_be(&sx_buf)?;
+        let sy = crate::crypto::big_int::U256::from_bytes_be(&sy_buf)?;
         let infinity = signature[96] != 0;
         let s = crate::crypto::ec::EcPoint {
             x: crate::crypto::field::Fp::new(sx, curve.p),
@@ -234,10 +234,10 @@ impl CryptoGuard {
             loop {
                 let mut r_bytes = [0u8; 32];
                 rng::fill_random(&mut r_bytes)?;
-                let r = U256::from_bytes_be(&r_bytes);
+                let r = U256::from_bytes_be(&r_bytes)?;
                 if !r.is_zero() && r.lt(&curve.n) {
                     let mut r_u32 = [0u32; 8];
-                    r.to_u32_slice(&mut r_u32);
+                    r.to_u32_slice(&mut r_u32)?;
                     r_u32_scalars.extend_from_slice(&r_u32);
                     break;
                 }
@@ -246,22 +246,22 @@ impl CryptoGuard {
 
         let g_u32_x = {
             let mut buf = [0u32; 8];
-            curve.gx.to_u32_slice(&mut buf);
+            curve.gx.to_u32_slice(&mut buf)?;
             buf
         };
         let g_u32_y = {
             let mut buf = [0u32; 8];
-            curve.gy.to_u32_slice(&mut buf);
+            curve.gy.to_u32_slice(&mut buf)?;
             buf
         };
         let ppub_u32_x = {
             let mut buf = [0u32; 8];
-            self.sm9_master.master_public.x.v.to_u32_slice(&mut buf);
+            self.sm9_master.master_public.x.v.to_u32_slice(&mut buf)?;
             buf
         };
         let ppub_u32_y = {
             let mut buf = [0u32; 8];
-            self.sm9_master.master_public.y.v.to_u32_slice(&mut buf);
+            self.sm9_master.master_public.y.v.to_u32_slice(&mut buf)?;
             buf
         };
 
@@ -281,15 +281,15 @@ impl CryptoGuard {
                 continue;
             }
 
-            let rx = U256::from_u32_slice(&r_g.result_x[i * 8..(i + 1) * 8]);
-            let ry = U256::from_u32_slice(&r_g.result_y[i * 8..(i + 1) * 8]);
+            let rx = U256::from_u32_slice(&r_g.result_x[i * 8..(i + 1) * 8])?;
+            let ry = U256::from_u32_slice(&r_g.result_y[i * 8..(i + 1) * 8])?;
             let mut encapsulation = Vec::with_capacity(65);
             encapsulation.push(0x04);
             encapsulation.extend_from_slice(&rx.to_bytes_be());
             encapsulation.extend_from_slice(&ry.to_bytes_be());
 
-            let qx = U256::from_u32_slice(&r_ppub.result_x[i * 8..(i + 1) * 8]);
-            let qy = U256::from_u32_slice(&r_ppub.result_y[i * 8..(i + 1) * 8]);
+            let qx = U256::from_u32_slice(&r_ppub.result_x[i * 8..(i + 1) * 8])?;
+            let qy = U256::from_u32_slice(&r_ppub.result_y[i * 8..(i + 1) * 8])?;
 
             let kdf_input = [
                 qx.to_bytes_be().to_vec(),

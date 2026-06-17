@@ -1,4 +1,4 @@
-﻿//! 帧相关测试
+//! 帧相关测试
 //!
 //! 覆盖多帧读取、CRC 校验、截断帧、偏移跟踪、
 //! 压力测试、混合记录类型帧、零长度 payload 帧等场景。
@@ -9,8 +9,8 @@ use super::constants::*;
 #[test]
 fn test_multiple_frames_roundtrip() {
     let mut buf = Vec::new();
-    let payload1 = encode_insert_payload(1, b"k1", b"v1", 100, false);
-    let payload2 = encode_remove_payload(2, b"k2");
+    let payload1 = encode_insert_payload(1, b"k1", b"v1", 100, false).unwrap();
+    let payload2 = encode_remove_payload(2, b"k2").unwrap();
     let payload3 = encode_namespace_payload(3, b"ns3", &[]);
     encode_frame(&mut buf, &payload1);
     encode_frame(&mut buf, &payload2);
@@ -40,7 +40,7 @@ fn test_multiple_frames_roundtrip() {
 
 #[test]
 fn test_crc_corruption_detected() {
-    let payload = encode_insert_payload(1, b"key", b"val", 0, false);
+    let payload = encode_insert_payload(1, b"key", b"val", 0, false).unwrap();
     let mut buf = Vec::new();
     encode_frame(&mut buf, &payload);
 
@@ -58,7 +58,7 @@ fn test_crc_corruption_detected() {
 
 #[test]
 fn test_truncated_frame_returns_eof() {
-    let payload = encode_insert_payload(1, b"key", b"val", 0, false);
+    let payload = encode_insert_payload(1, b"key", b"val", 0, false).unwrap();
     let mut buf = Vec::new();
     encode_frame(&mut buf, &payload);
     buf.truncate(FRAME_HEADER_SIZE + 2);
@@ -73,8 +73,8 @@ fn test_truncated_frame_returns_eof() {
 #[test]
 fn test_frame_offset_tracking() {
     let mut buf = Vec::new();
-    let p1 = encode_insert_payload(1, b"a", b"b", 0, false);
-    let p2 = encode_remove_payload(2, b"c");
+    let p1 = encode_insert_payload(1, b"a", b"b", 0, false).unwrap();
+    let p2 = encode_remove_payload(2, b"c").unwrap();
     encode_frame(&mut buf, &p1);
     encode_frame(&mut buf, &p2);
 
@@ -98,7 +98,7 @@ fn test_roundtrip_stress_many_records() {
     for i in 0u16..1000 {
         let key = format!("stress_key_{}", i);
         let value = format!("value_{}", i);
-        let payload = encode_insert_payload(i, key.as_bytes(), value.as_bytes(), i as u64, i % 2 == 0);
+        let payload = encode_insert_payload(i, key.as_bytes(), value.as_bytes(), i as u64, i % 2 == 0).unwrap();
         encode_frame(&mut buf, &payload);
     }
 
@@ -125,10 +125,10 @@ fn test_roundtrip_stress_many_records() {
 fn test_mixed_record_types_frame_roundtrip() {
     let mut buf = Vec::new();
 
-    let p_insert = encode_insert_payload(1, b"k1", b"v1", 10, false);
-    let p_remove = encode_remove_payload(2, b"k2");
+    let p_insert = encode_insert_payload(1, b"k1", b"v1", 10, false).unwrap();
+    let p_remove = encode_remove_payload(2, b"k2").unwrap();
     let p_ns = encode_namespace_payload(3, b"ns3", &["idx".to_string()]);
-    let p_vlog = encode_vlog_insert_payload(4, b"k4", 1, 100, 200, 300);
+    let p_vlog = encode_vlog_insert_payload(4, b"k4", 1, 100, 200, 300).unwrap();
 
     encode_frame(&mut buf, &p_insert);
     encode_frame(&mut buf, &p_remove);

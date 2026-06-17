@@ -115,7 +115,10 @@ impl SqCodec {
 
     /// 编码：float32 向量 → uint8 向量
     pub fn encode(&self, vector: &[f32]) -> Vec<u8> {
-        assert!(self.trained, "SQ codec 必须先训练才能编码");
+        if !self.trained {
+            tracing::error!("SQ codec 必须先训练才能编码，返回空向量");
+            return Vec::new();
+        }
         let dim = self.config.dim;
         let mut code = Vec::with_capacity(dim);
 
@@ -140,7 +143,10 @@ impl SqCodec {
 
     /// 解码：uint8 向量 → float32 向量
     pub fn decode(&self, code: &[u8]) -> Vec<f32> {
-        assert!(self.trained, "SQ codec 必须先训练才能解码");
+        if !self.trained {
+            tracing::error!("SQ codec 必须先训练才能解码，返回空向量");
+            return Vec::new();
+        }
         let dim = self.config.dim;
         let mut vector = Vec::with_capacity(dim);
 
@@ -159,7 +165,10 @@ impl SqCodec {
 
     /// 使用量化码估计距离（非对称：query 是原始向量，code 是量化码）
     pub fn asymmetric_distance(&self, query: &[f32], code: &[u8]) -> f32 {
-        assert!(self.trained);
+        if !self.trained {
+            tracing::error!("SQ codec 未训练，asymmetric_distance 返回 f32::MAX");
+            return f32::MAX;
+        }
         let decoded = self.decode(code);
         super::distance::distance(query, &decoded, self.metric())
     }

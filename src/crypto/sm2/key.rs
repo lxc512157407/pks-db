@@ -25,7 +25,7 @@ impl Sm2KeyPair {
         let mut key_bytes = [0u8; 32];
         loop {
             rng::fill_random(&mut key_bytes)?;
-            let d = U256::from_bytes_be(&key_bytes);
+            let d = U256::from_bytes_be(&key_bytes)?;
             if !d.is_zero() && d.lt(&curve.n) {
                 let pk = curve.scalar_mul(&d, &g);
                 return Ok(Self {
@@ -37,14 +37,21 @@ impl Sm2KeyPair {
     }
 
     /// 从私钥字节恢复密钥对
-    pub fn from_private_key(bytes: &[u8]) -> Self {
+    ///
+    /// H51 修复：验证私钥 d ∈ [1, n-1]，d=0 或 d≥n 时返回错误。
+    pub fn from_private_key(bytes: &[u8]) -> PksResult<Self> {
         let curve = Sm2Curve::params();
-        let d = U256::from_bytes_be(bytes);
+        let d = U256::from_bytes_be(bytes)?;
+        if d.is_zero() || !d.lt(&curve.n) {
+            return Err(PksError::ValidationError(
+                "SM2 私钥不在有效范围 [1, n-1]".into(),
+            ));
+        }
         let pk = curve.scalar_mul(&d, &curve.generator());
-        Self {
+        Ok(Self {
             private_key: d,
             public_key: pk,
-        }
+        })
     }
 
     /// 导出私钥（32 字节）
@@ -62,8 +69,8 @@ impl Sm2KeyPair {
     }
 }
 
-/// 默认用户标识
-pub const DEFAULT_ID: &[u8] = b"1234567890ABCDEF";
+/// L35 修复：SM2 标准 (GB/T 32918.2-2016) 默认用户标识
+pub const DEFAULT_ID: &[u8] = b"1234567812345678";
 
 /// 计算用户标识杂凑值 ZA
 /// ZA = SM3(ENTL || ID || a || b || Gx || Gy || Px || Py)

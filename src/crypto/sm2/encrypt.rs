@@ -15,11 +15,13 @@ pub fn sm2_encrypt(public_key: &EcPoint, plaintext: &[u8]) -> PksResult<Vec<u8>>
     let curve = Sm2Curve::params();
     let g = curve.generator();
 
-    loop {
+    // H48 修复：添加最大重试次数，防止 CSPRNG 故障时无限循环
+    const MAX_RETRIES: usize = 100;
+    for _ in 0..MAX_RETRIES {
         // 生成随机数 k
         let mut k_bytes = [0u8; 32];
         rng::fill_random(&mut k_bytes)?;
-        let k = U256::from_bytes_be(&k_bytes);
+        let k = U256::from_bytes_be(&k_bytes)?;
         if k.is_zero() || !k.lt(&curve.n) {
             continue;
         }
@@ -32,7 +34,7 @@ pub fn sm2_encrypt(public_key: &EcPoint, plaintext: &[u8]) -> PksResult<Vec<u8>>
 
         // KDF(Sx || Sy, klen) 派生密钥
         let kdf_input = [s.x.v.to_bytes_be().to_vec(), s.y.v.to_bytes_be().to_vec()].concat();
-        let key_bytes = kdf(&kdf_input, plaintext.len());
+        let key_bytes = super::super::kdf::kdf(&kdf_input, plaintext.len());
 
         // C2 = plaintext ⊕ key_bytes
         let c2: Vec<u8> = plaintext
@@ -57,6 +59,9 @@ pub fn sm2_encrypt(public_key: &EcPoint, plaintext: &[u8]) -> PksResult<Vec<u8>>
         result.extend_from_slice(&c2);
         return Ok(result);
     }
+    Err(crate::error::PksError::CryptoError(
+        "SM2 加密随机数生成失败（超过最大重试次数）".into(),
+    ))
 }
 
 /// SM2 私钥解密
@@ -71,8 +76,8 @@ pub fn sm2_decrypt(keypair: &Sm2KeyPair, ciphertext: &[u8]) -> Option<Vec<u8>> {
     let curve = Sm2Curve::params();
 
     // 解析 C1
-    let c1_x = U256::from_bytes_be(&ciphertext[1..33]);
-    let c1_y = U256::from_bytes_be(&ciphertext[33..65]);
+    let c1_x = U256::from_bytes_be(&ciphertext[1..33]).ok()?;
+    let c1_y = U256::from_bytes_be(&ciphertext[33..65]).ok()?;
     let c1 = EcPoint::new(Fp::new(c1_x, curve.p), Fp::new(c1_y, curve.p));
 
     // S = d * C1
@@ -84,7 +89,7 @@ pub fn sm2_decrypt(keypair: &Sm2KeyPair, ciphertext: &[u8]) -> Option<Vec<u8>> {
 
     // KDF(Sx || Sy, klen)
     let kdf_input = [s.x.v.to_bytes_be().to_vec(), s.y.v.to_bytes_be().to_vec()].concat();
-    let key_bytes = kdf(&kdf_input, c2.len());
+    let key_bytes = super::super::kdf::kdf(&kdf_input, c2.len());
 
     // 解密
     let plaintext: Vec<u8> = c2
@@ -105,22 +110,6 @@ pub fn sm2_decrypt(keypair: &Sm2KeyPair, ciphertext: &[u8]) -> Option<Vec<u8>> {
     } else {
         None
     }
-}
-
-/// KDF（密钥派生函数，基于 SM3）
-fn kdf(z: &[u8], klen: usize) -> Vec<u8> {
-    let mut output = Vec::with_capacity(klen);
-    let mut ct: u32 = 1;
-    while output.len() < klen {
-        let mut hasher = Sm3Hash::new();
-        hasher.update(z);
-        hasher.update(&ct.to_be_bytes());
-        let hash = hasher.finalize();
-        let take = (klen - output.len()).min(32);
-        output.extend_from_slice(&hash[..take]);
-        ct += 1;
-    }
-    output
 }
 
 /// SM2 密钥交换（简化版 ECDH）

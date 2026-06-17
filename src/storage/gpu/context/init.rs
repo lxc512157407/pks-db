@@ -83,7 +83,7 @@ impl GpuContext {
             topk_pipeline_layout: topk.pipeline_layout,
             topk_pipeline: topk.pipeline,
             topk_desc_pool: topk.desc_pool,
-            buffer_mem: std::sync::RwLock::new(std::collections::HashMap::new()),
+            buffer_mem: parking_lot::RwLock::new(std::collections::HashMap::new()),
         })
     }
 

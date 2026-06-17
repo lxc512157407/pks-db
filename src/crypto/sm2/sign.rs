@@ -36,13 +36,15 @@ impl Sm2Signature {
         hasher.update(&za);
         hasher.update(message);
         let e_hash = hasher.finalize();
-        let e = U256::from_bytes_be(&e_hash);
+        let e = U256::from_bytes_be(&e_hash)?;
 
-        loop {
+        // H48 修复：添加最大重试次数，防止 CSPRNG 故障时无限循环
+        const MAX_RETRIES: usize = 100;
+        for _ in 0..MAX_RETRIES {
             // 生成随机数 k ∈ [1, n-1]
             let mut k_bytes = [0u8; 32];
             rng::fill_random(&mut k_bytes)?;
-            let k = U256::from_bytes_be(&k_bytes);
+            let k = U256::from_bytes_be(&k_bytes)?;
             if k.is_zero() || !k.lt(&curve.n) {
                 continue;
             }
@@ -74,6 +76,9 @@ impl Sm2Signature {
 
             return Ok(Self { r, s });
         }
+        Err(crate::error::PksError::CryptoError(
+            "SM2 签名随机数生成失败（超过最大重试次数）".into(),
+        ))
     }
 
     /// 验签
@@ -109,7 +114,10 @@ impl Sm2Signature {
         hasher.update(&za);
         hasher.update(message);
         let e_hash = hasher.finalize();
-        let e = U256::from_bytes_be(&e_hash);
+        let e = match U256::from_bytes_be(&e_hash) {
+            Ok(e) => e,
+            Err(_) => return false,
+        };
 
         // t = (r + s) mod n
         let t = sig.r.add_mod(&sig.s, &curve.n);
@@ -141,11 +149,11 @@ impl Sm2Signature {
     }
 
     /// 从字节解析
-    pub fn from_bytes(bytes: &[u8; 64]) -> Self {
-        Self {
-            r: U256::from_bytes_be(&bytes[..32]),
-            s: U256::from_bytes_be(&bytes[32..]),
-        }
+    pub fn from_bytes(bytes: &[u8; 64]) -> PksResult<Self> {
+        Ok(Self {
+            r: U256::from_bytes_be(&bytes[..32])?,
+            s: U256::from_bytes_be(&bytes[32..])?,
+        })
     }
 
     /// 批量验证 SM2 签名（GPU 加速）

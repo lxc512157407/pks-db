@@ -26,10 +26,11 @@ static PLAN_CACHE_VALUE: once_cell::sync::Lazy<std::sync::Arc<PlanCache<Value>>>
     once_cell::sync::Lazy::new(|| std::sync::Arc::new(PlanCache::new(512)));
 
 // A59: 全局二级索引 — 跨 Region 等值/范围查询加速
+// 使用 parking_lot::Mutex 避免锁中毒问题
 static GSI: once_cell::sync::Lazy<
-    std::sync::Mutex<crate::storage::secondary_index::GlobalSecondaryIndex>,
+    parking_lot::Mutex<crate::storage::secondary_index::GlobalSecondaryIndex>,
 > = once_cell::sync::Lazy::new(|| {
-    std::sync::Mutex::new(crate::storage::secondary_index::GlobalSecondaryIndex::new())
+    parking_lot::Mutex::new(crate::storage::secondary_index::GlobalSecondaryIndex::new())
 });
 
 /// 将主键编码为 GSI RecordPtr（region 置 0，低 48 位保存 key）
@@ -59,19 +60,19 @@ pub(crate) fn update_global_secondary_index(row: &Row) {
         }
     }
     if !records.is_empty() {
-        GSI.lock().unwrap().build_from_records(records);
+        GSI.lock().build_from_records(records);
     }
 }
 
 /// 删除指定主键的 GSI 条目
 pub(crate) fn remove_global_secondary_index_key(key: i64) {
-    GSI.lock().unwrap().remove_ptr(gsi_record_ptr(key));
+    GSI.lock().remove_ptr(gsi_record_ptr(key));
 }
 
 impl DsqpExecutor {
     /// 确保 GSI 在冷启动或恢复后有可用索引数据
     fn ensure_global_secondary_index(&self, table: &str) -> PksResult<()> {
-        if GSI.lock().unwrap().total_entries() > 0 {
+        if GSI.lock().total_entries() > 0 {
             return Ok(());
         }
         for row in self.storage.scan(table)? {
@@ -111,7 +112,7 @@ impl DsqpExecutor {
         }
         // A59: GSI point query short-circuit
         let gsi_hit_rows: Option<Vec<Row>> = if !filters.is_empty() {
-            let gsi = GSI.lock().unwrap();
+            let gsi = GSI.lock();
             let mut hit_rows = Vec::new();
             for (field, value) in &filters {
                 if let Some(val_str) = value.as_str() {

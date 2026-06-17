@@ -32,7 +32,8 @@ use crate::storage::pks_backend::{CompactValue, Row, Transaction};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, RwLock};
+use parking_lot::RwLock;
+use std::sync::Arc;
 
 // ========================================================================
 // PaxBackend — PAX 存储引擎
@@ -77,10 +78,7 @@ impl PaxBackend {
     /// 增量持久化
     pub fn save_incremental(&self, path: &Path) -> PksResult<()> {
         let _ = std::fs::create_dir_all(path);
-        let mut tables = self
-            .tables
-            .write()
-            .map_err(|e| PksError::InvalidOperation(format!("write lock: {}", e)))?;
+        let mut tables = self.tables.write();
 
         for (name, table) in tables.iter_mut() {
             if !table.buffer.is_empty() {
@@ -139,7 +137,7 @@ impl PaxBackend {
 
     /// 提升 Warm 块回 Hot
     fn promote_warm_blocks(&self, table: &str) {
-        let mut tables = self.tables.write().unwrap();
+        let mut tables = self.tables.write();
         if let Some(t) = tables.get_mut(table) {
             for block_idx in 0..t.blocks.len() {
                 if t.blocks.get(block_idx).is_some_and(|b| b.evicted) {
@@ -151,7 +149,7 @@ impl PaxBackend {
 
     /// 获取表的分层存储统计
     pub fn tiered_stats(&self, table: &str) -> Option<crate::storage::tiered_store::TieredStats> {
-        let tables = self.tables.read().unwrap();
+        let tables = self.tables.read();
         tables.get(table).map(|t| t.tiered_stats())
     }
 
@@ -159,10 +157,7 @@ impl PaxBackend {
     pub fn save(&self, path: &Path) -> PksResult<()> {
         let _ = std::fs::create_dir_all(path);
 
-        let mut tables = self
-            .tables
-            .write()
-            .map_err(|e| PksError::InvalidOperation(format!("write lock: {}", e)))?;
+        let mut tables = self.tables.write();
         for (name, table) in tables.iter_mut() {
             let pax_path = path.join(format!("{}.pax", name));
             let fnames = table.field_names.clone();

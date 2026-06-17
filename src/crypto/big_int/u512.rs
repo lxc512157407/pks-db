@@ -5,6 +5,8 @@
 
 use std::fmt;
 
+use crate::error::{PksError, PksResult};
+
 use super::U256;
 
 /// 512-bit 无符号整数（小端序：words[0] 是最低位）
@@ -81,11 +83,16 @@ impl U512 {
     }
 
     /// 从大端序字节切片构造
-    pub fn from_bytes_be(bytes: &[u8]) -> Self {
-        assert!(bytes.len() <= 64, "U512: input too long");
+    pub fn from_bytes_be(bytes: &[u8]) -> PksResult<Self> {
+        if bytes.len() > 64 {
+            return Err(PksError::ValidationError(format!(
+                "U512: input too long, expected <= 64 bytes, got {}",
+                bytes.len()
+            )));
+        }
         let mut padded = [0u8; 64];
         padded[64 - bytes.len()..].copy_from_slice(bytes);
-        Self {
+        Ok(Self {
             words: [
                 u64::from_be_bytes(padded[56..64].try_into().unwrap()),
                 u64::from_be_bytes(padded[48..56].try_into().unwrap()),
@@ -96,7 +103,7 @@ impl U512 {
                 u64::from_be_bytes(padded[8..16].try_into().unwrap()),
                 u64::from_be_bytes(padded[0..8].try_into().unwrap()),
             ],
-        }
+        })
     }
 
     /// 转为 64 字节大端序

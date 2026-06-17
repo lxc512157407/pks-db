@@ -19,7 +19,8 @@ fn query_features_fingerprint(features: &[f32]) -> Vec<u8> {
 impl VectorStore {
     pub fn search(&mut self, query: &[f32], k: usize) -> Vec<SearchResult> {
         // A24: Ensemble Learned Bloom Filter 预筛（ICML 2025）
-        // 使用查询特征向量预测是否值得继续搜索，提前过滤无意义查询
+        // H40: 学习型布隆过滤器存在假阴性风险，不能据此直接返回空结果。
+        // 预测为负时仅记录信号，仍继续执行搜索，保证召回率不被误杀。
         if let Some(ref bf) = self.bloom_filter {
             let dim = query.len();
             let query_features: Vec<f32> = vec![
@@ -28,10 +29,10 @@ impl VectorStore {
                 query.iter().sum::<f32>() / dim as f32,
                 (query.iter().map(|x| x * x).sum::<f32>() / dim as f32).sqrt(),
             ];
-            // 布隆过滤器判负：查询特征不在训练分布中，返回空结果
             if !bf.contains(&query_features) {
-                tracing::debug!("A24: Bloom Filter 预筛判定查询为负，返回空结果");
-                return Vec::new();
+                tracing::debug!(
+                    "H40: Bloom Filter 预测查询为负，但学习型过滤器存在假阴性风险，继续执行搜索"
+                );
             }
         }
 
@@ -202,8 +203,10 @@ impl VectorStore {
         if result_count > 0 {
             if let Ok(mut qf) = QUERY_REGION_QF.lock() {
                 let dim = query.len();
+                // M42 修复：第一个特征使用 k（搜索的 top_k）而非硬编码 0.0，
+                // 使查询指纹能区分不同 k 值的查询
                 let features: Vec<f32> = vec![
-                    0.0,
+                    k as f32,
                     dim as f32,
                     query.iter().sum::<f32>() / dim.max(1) as f32,
                     query.iter().map(|x| x * x).sum::<f32>().sqrt(),
@@ -235,9 +238,9 @@ impl VectorStore {
             query.iter().map(|x| x * x).sum::<f32>().sqrt(),
         ];
         if self.recent_query_features.len() >= 32 {
-            self.recent_query_features.remove(0);
+            self.recent_query_features.pop_front();
         }
-        self.recent_query_features.push(qf_feat);
+        self.recent_query_features.push_back(qf_feat);
         self.record_query_latency(latency_us);
         if let Some(ref mut gp) = self.gptuner {
             let _ = gp.feedback(super::super::litune::QueryObservation {

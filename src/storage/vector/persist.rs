@@ -164,33 +164,50 @@ pub fn load_store(path: &Path) -> std::io::Result<VectorStore> {
     // B65: 恢复 PQ codebooks（version >= 2 时存在 PQ 段）
     if version >= 2 {
         let mut section_magic = [0u8; 4];
-        if r.read_exact(&mut section_magic).is_ok() {
-            if &section_magic == b"PQCB" {
+        // M52: PQ 段标记必须可读，不可静默跳过
+        r.read_exact(&mut section_magic).map_err(|e| {
+            tracing::error!(
+                path = %path.display(),
+                error = %e,
+                "PKSV version >= 2 但无法读取 PQ 段标记，文件可能已损坏或截断"
+            );
+            e
+        })?;
+        if &section_magic == b"PQCB" {
+            r.read_exact(&mut buf4)?;
+            let pq_m = u32::from_le_bytes(buf4) as usize;
+            let mut codebooks = Vec::with_capacity(pq_m);
+            for _ in 0..pq_m {
                 r.read_exact(&mut buf4)?;
-                let pq_m = u32::from_le_bytes(buf4) as usize;
-                let mut codebooks = Vec::with_capacity(pq_m);
-                for _ in 0..pq_m {
-                    r.read_exact(&mut buf4)?;
-                    let num_centroids = u32::from_le_bytes(buf4) as usize;
-                    r.read_exact(&mut buf4)?;
-                    let sub_dim = u32::from_le_bytes(buf4) as usize;
-                    let mut sub_codebook = Vec::with_capacity(num_centroids);
-                    for _ in 0..num_centroids {
-                        let mut centroid = vec![0.0f32; sub_dim];
-                        for val in centroid.iter_mut() {
-                            r.read_exact(&mut buf_f)?;
-                            *val = f32::from_le_bytes(buf_f);
-                        }
-                        sub_codebook.push(centroid);
+                let num_centroids = u32::from_le_bytes(buf4) as usize;
+                r.read_exact(&mut buf4)?;
+                let sub_dim = u32::from_le_bytes(buf4) as usize;
+                let mut sub_codebook = Vec::with_capacity(num_centroids);
+                for _ in 0..num_centroids {
+                    let mut centroid = vec![0.0f32; sub_dim];
+                    for val in centroid.iter_mut() {
+                        r.read_exact(&mut buf_f)?;
+                        *val = f32::from_le_bytes(buf_f);
                     }
-                    codebooks.push(sub_codebook);
+                    sub_codebook.push(centroid);
                 }
-                // 恢复 PQ codebooks 到 HNSW 索引
-                store.router.hnsw.pq_codebooks = Some(codebooks);
-                // 重新编码所有已加载向量的 PQ 码
-                store.router.hnsw.reencode_all_pq();
+                codebooks.push(sub_codebook);
             }
-            // 如果不是 "PQCB"，说明文件末尾无 PQ 数据，跳过
+            // 恢复 PQ codebooks 到 HNSW 索引
+            store.router.hnsw.pq_codebooks = Some(codebooks);
+            // 重新编码所有已加载向量的 PQ 码
+            store.router.hnsw.reencode_all_pq();
+        } else if store.config().pq_m > 0 {
+            // M52: PQ 已启用但文件中无 PQ 段，返回加载错误
+            tracing::error!(
+                path = %path.display(),
+                pq_m = store.config().pq_m,
+                "索引配置启用了 PQ，但文件中无 PQ 段数据"
+            );
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "索引配置启用了 PQ，但文件中无 PQ 段数据",
+            ));
         }
     }
 

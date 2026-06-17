@@ -52,7 +52,6 @@ impl GpuContext {
         }
         self.buffer_mem
             .write()
-            .unwrap()
             .insert(buf.as_raw(), memory);
         Ok(())
     }
@@ -87,7 +86,6 @@ impl GpuContext {
             self.device.unmap_memory(memory);
             self.buffer_mem
                 .write()
-                .unwrap()
                 .insert(buf.as_raw(), memory);
             Ok(result)
         }
@@ -95,7 +93,7 @@ impl GpuContext {
 
     /// 释放 buffer 及其关联的 device memory
     pub(crate) fn destroy_buffer(&self, buf: vk::Buffer) {
-        let mem = self.buffer_mem.write().unwrap().remove(&buf.as_raw());
+        let mem = self.buffer_mem.write().remove(&buf.as_raw());
         unsafe {
             self.device.destroy_buffer(buf, None);
             if let Some(m) = mem {
@@ -149,7 +147,6 @@ impl GpuContext {
         }
         self.buffer_mem
             .write()
-            .unwrap()
             .insert(buf.as_raw(), memory);
         Ok(())
     }
@@ -184,7 +181,6 @@ impl GpuContext {
             self.device.unmap_memory(memory);
             self.buffer_mem
                 .write()
-                .unwrap()
                 .insert(buf.as_raw(), memory);
             Ok(result)
         }

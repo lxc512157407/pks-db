@@ -1,4 +1,4 @@
-﻿//! Region 集成测试：持久化、恢复、并发、swap_file、压力测试
+//! Region 集成测试：持久化、恢复、并发、swap_file、压力测试
 
 use super::*;
 use crate::storage::bitcask::format::{encode_insert_payload, encode_remove_payload};
@@ -10,8 +10,8 @@ fn test_region_manager_file_mode_open_and_recover() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("test.pksdb");
     let regions = RegionManager::open(&path, SyncPolicy::OnFlush).unwrap();
-    let p1 = encode_insert_payload(1, b"k1", b"v1", 0, false);
-    let p2 = encode_insert_payload(1, b"k2", b"v2", 0, false);
+    let p1 = encode_insert_payload(1, b"k1", b"v1", 0, false).unwrap();
+    let p2 = encode_insert_payload(1, b"k2", b"v2", 0, false).unwrap();
     regions.append(&p1).unwrap();
     regions.append(&p2).unwrap();
     regions.sync().unwrap();
@@ -28,7 +28,7 @@ fn test_region_manager_reopen_persistence() {
         for i in 0..5u32 {
             let key = format!("pk_{:04}", i);
             let val = format!("pv_{:04}", i);
-            let payload = encode_insert_payload(1, key.as_bytes(), val.as_bytes(), 0, false);
+            let payload = encode_insert_payload(1, key.as_bytes(), val.as_bytes(), 0, false).unwrap();
             regions.append(&payload).unwrap();
         }
         regions.sync().unwrap();
@@ -50,8 +50,8 @@ fn test_region_manager_recover_json_field_zone() {
         let regions = RegionManager::open(&path, SyncPolicy::OnFlush).unwrap();
         let v1 = serde_json::json!({"age": 25, "score": 90.5}).to_string();
         let v2 = serde_json::json!({"age": 30, "score": 85.0}).to_string();
-        let p1 = encode_insert_payload(1, b"user1", v1.as_bytes(), 0, false);
-        let p2 = encode_insert_payload(1, b"user2", v2.as_bytes(), 0, false);
+        let p1 = encode_insert_payload(1, b"user1", v1.as_bytes(), 0, false).unwrap();
+        let p2 = encode_insert_payload(1, b"user2", v2.as_bytes(), 0, false).unwrap();
         regions.append(&p1).unwrap();
         regions.append(&p2).unwrap();
         regions.sync().unwrap();
@@ -69,7 +69,7 @@ fn test_region_manager_recover_json_field_zone() {
 #[test]
 fn test_region_manager_read_zero_copy() {
     let regions = RegionManager::open_memory().unwrap();
-    let payload = encode_insert_payload(1, b"zc_key", b"zc_val", 0, false);
+    let payload = encode_insert_payload(1, b"zc_key", b"zc_val", 0, false).unwrap();
     let ptr = regions.append(&payload).unwrap();
     let result = regions
         .read_zero_copy(ptr, payload.len(), |slice| {
@@ -83,7 +83,7 @@ fn test_region_manager_read_zero_copy() {
 #[test]
 fn test_region_manager_prefetch_at_does_not_panic() {
     let regions = RegionManager::open_memory().unwrap();
-    let payload = encode_insert_payload(1, b"pf", b"val", 0, false);
+    let payload = encode_insert_payload(1, b"pf", b"val", 0, false).unwrap();
     let ptr = regions.append(&payload).unwrap();
     regions.prefetch_at(ptr);
 }
@@ -114,13 +114,13 @@ fn test_region_manager_swap_file_resets_state() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("swap.pksdb");
     let regions = RegionManager::open(&path, SyncPolicy::OnFlush).unwrap();
-    let p1 = encode_insert_payload(1, b"k1", b"v1", 0, false);
+    let p1 = encode_insert_payload(1, b"k1", b"v1", 0, false).unwrap();
     regions.append(&p1).unwrap();
     regions.sync().unwrap();
 
     let replacement_path = dir.path().join("replacement.pksdb");
     let replacement_regions = RegionManager::open(&replacement_path, SyncPolicy::OnFlush).unwrap();
-    let p2 = encode_insert_payload(2, b"new_k", b"new_v", 0, false);
+    let p2 = encode_insert_payload(2, b"new_k", b"new_v", 0, false).unwrap();
     replacement_regions.append(&p2).unwrap();
     replacement_regions.sync().unwrap();
 
@@ -138,11 +138,11 @@ fn test_region_manager_swap_file_resets_state() {
 #[test]
 fn test_region_manager_remove_record_does_not_update_key_zone() {
     let regions = RegionManager::open_memory().unwrap();
-    let insert = encode_insert_payload(1, b"aaa", b"v", 0, false);
-    let insert2 = encode_insert_payload(1, b"zzz", b"v", 0, false);
+    let insert = encode_insert_payload(1, b"aaa", b"v", 0, false).unwrap();
+    let insert2 = encode_insert_payload(1, b"zzz", b"v", 0, false).unwrap();
     regions.append(&insert).unwrap();
     regions.append(&insert2).unwrap();
-    let remove = encode_remove_payload(1, b"mmm");
+    let remove = encode_remove_payload(1, b"mmm").unwrap();
     regions.append(&remove).unwrap();
     let metas = regions.metas();
     assert_eq!(metas[0].record_count, 3);
@@ -157,7 +157,7 @@ fn test_region_manager_many_appends() {
     for i in 0..count {
         let key = format!("stress_{:06}", i);
         let val = format!("value_{:06}", i);
-        let payload = encode_insert_payload(1, key.as_bytes(), val.as_bytes(), 0, false);
+        let payload = encode_insert_payload(1, key.as_bytes(), val.as_bytes(), 0, false).unwrap();
         regions.append(&payload).unwrap();
     }
     regions.sync().unwrap();
@@ -171,7 +171,7 @@ fn test_region_manager_many_appends() {
 fn test_region_manager_large_value_write() {
     let regions = RegionManager::open_memory().unwrap();
     let large_val = vec![0xCDu8; 256 * 1024];
-    let payload = encode_insert_payload(1, b"large_key", &large_val, 0, false);
+    let payload = encode_insert_payload(1, b"large_key", &large_val, 0, false).unwrap();
     let ptr = regions.append(&payload).unwrap();
     let read_data = regions.read_at(ptr, payload.len()).unwrap();
     assert_eq!(read_data, payload);
@@ -187,7 +187,7 @@ fn test_region_manager_concurrent_appends() {
             for i in 0..50 {
                 let key = format!("c_t{}_k{}", t, i);
                 let val = format!("c_t{}_v{}", t, i);
-                let payload = encode_insert_payload(1, key.as_bytes(), val.as_bytes(), 0, false);
+                let payload = encode_insert_payload(1, key.as_bytes(), val.as_bytes(), 0, false).unwrap();
                 rm.append(&payload).unwrap();
             }
         }));
@@ -207,7 +207,7 @@ fn test_region_manager_append_and_read_multiple() {
     for i in 0..20u32 {
         let key = format!("mr_{:04}", i);
         let val = format!("mv_{:04}", i);
-        let payload = encode_insert_payload(i as u16 % 3, key.as_bytes(), val.as_bytes(), i as u64, false);
+        let payload = encode_insert_payload(i as u16 % 3, key.as_bytes(), val.as_bytes(), i as u64, false).unwrap();
         let ptr = regions.append(&payload).unwrap();
         ptrs.push((ptr, payload));
     }

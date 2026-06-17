@@ -7,6 +7,7 @@
 //! - 加密记录预留 nonce+tag 空间
 
 use super::constants::*;
+use crate::error::{PksError, PksResult};
 use crate::storage::secure_record::provider_utils::{clear_encrypted_tag, set_encrypted_tag};
 
 /// 将完整帧写入 buf，返回写入的字节数
@@ -26,14 +27,21 @@ pub fn encode_insert_payload(
     value: &[u8],
     expires_at: u64,
     encrypted: bool,
-) -> Vec<u8> {
+) -> PksResult<Vec<u8>> {
     let tag = if encrypted {
         set_encrypted_tag(TAG_INSERT)
     } else {
         clear_encrypted_tag(TAG_INSERT)
     };
-    let key_len = u16::try_from(key.len()).expect("key too long: exceeds u16::MAX");
-    let value_len = u32::try_from(value.len()).expect("value too long: exceeds u32::MAX");
+    let key_len = u16::try_from(key.len()).map_err(|_| {
+        PksError::ValidationError(format!("key too long: {} bytes exceeds u16::MAX", key.len()))
+    })?;
+    let value_len = u32::try_from(value.len()).map_err(|_| {
+        PksError::ValidationError(format!(
+            "value too long: {} bytes exceeds u32::MAX",
+            value.len()
+        ))
+    })?;
     let mut buf = Vec::with_capacity(1 + 2 + 2 + key.len() + 4 + value.len() + 8);
     buf.push(tag);
     buf.extend_from_slice(&ns_id.to_le_bytes());
@@ -42,18 +50,20 @@ pub fn encode_insert_payload(
     buf.extend_from_slice(&value_len.to_le_bytes());
     buf.extend_from_slice(value);
     buf.extend_from_slice(&expires_at.to_le_bytes());
-    buf
+    Ok(buf)
 }
 
 /// 编码 Remove payload
-pub fn encode_remove_payload(ns_id: u16, key: &[u8]) -> Vec<u8> {
-    let key_len = u16::try_from(key.len()).expect("key too long: exceeds u16::MAX");
+pub fn encode_remove_payload(ns_id: u16, key: &[u8]) -> PksResult<Vec<u8>> {
+    let key_len = u16::try_from(key.len()).map_err(|_| {
+        PksError::ValidationError(format!("key too long: {} bytes exceeds u16::MAX", key.len()))
+    })?;
     let mut buf = Vec::with_capacity(1 + 2 + 2 + key.len());
     buf.push(TAG_REMOVE);
     buf.extend_from_slice(&ns_id.to_le_bytes());
     buf.extend_from_slice(&key_len.to_le_bytes());
     buf.extend_from_slice(key);
-    buf
+    Ok(buf)
 }
 
 /// 编码 VLog Insert payload（大 value 被分离到 vLog）
@@ -66,8 +76,10 @@ pub fn encode_vlog_insert_payload(
     vlog_offset: u32,
     vlog_value_len: u32,
     expires_at: u64,
-) -> Vec<u8> {
-    let key_len = u16::try_from(key.len()).expect("key too long: exceeds u16::MAX");
+) -> PksResult<Vec<u8>> {
+    let key_len = u16::try_from(key.len()).map_err(|_| {
+        PksError::ValidationError(format!("key too long: {} bytes exceeds u16::MAX", key.len()))
+    })?;
     let mut buf = Vec::with_capacity(1 + 2 + 2 + key.len() + 2 + 4 + 4 + 8);
     buf.push(TAG_VLOG_INSERT);
     buf.extend_from_slice(&ns_id.to_le_bytes());
@@ -77,7 +89,7 @@ pub fn encode_vlog_insert_payload(
     buf.extend_from_slice(&vlog_offset.to_le_bytes());
     buf.extend_from_slice(&vlog_value_len.to_le_bytes());
     buf.extend_from_slice(&expires_at.to_le_bytes());
-    buf
+    Ok(buf)
 }
 
 /// 编码 Namespace payload

@@ -10,6 +10,7 @@ use crate::error::PksResult;
 use crate::protocol::{DsqpErrorCode, DsqpRequest, DsqpResponse};
 use crate::storage::pipeline::{self as pipe, ErrorPolicy, PipelineExecutor, PipelineStepResult};
 use serde_json::json;
+use tracing::error;
 
 impl DsqpExecutor {
     /// 并行执行 Pipeline 步骤
@@ -71,7 +72,8 @@ impl DsqpExecutor {
             let handles: Vec<_> = parallel_steps
                 .iter()
                 .map(|step| {
-                    s.spawn(move || {
+                    let step_name = step.name.clone();
+                    let handle = s.spawn(move || {
                         let operation = match Self::parse_operation(&step.operation) {
                             Ok(op) => op,
                             Err(e) => {
@@ -130,11 +132,40 @@ impl DsqpExecutor {
                             }
                         }
                         unreachable!()
-                    })
+                    });
+                    (step_name, handle)
                 })
                 .collect();
 
-            handles.into_iter().flat_map(|h| h.join().ok()).collect()
+            handles
+                .into_iter()
+                .map(|(step_name, h)| match h.join() {
+                    Ok(result) => result,
+                    Err(panic_payload) => {
+                        let msg = if let Some(s) = panic_payload.downcast_ref::<&str>() {
+                            s.to_string()
+                        } else if let Some(s) = panic_payload.downcast_ref::<String>() {
+                            s.clone()
+                        } else {
+                            "<unknown panic>".to_string()
+                        };
+                        error!(
+                            step = %step_name,
+                            error = %msg,
+                            "并行 Pipeline 步骤执行线程 panic"
+                        );
+                        PipelineStepResult {
+                            name: step_name,
+                            success: false,
+                            skipped: false,
+                            rows_affected: 0,
+                            attempts: 1,
+                            error: Some(format!("thread panic: {}", msg)),
+                            output: vec![],
+                        }
+                    }
+                })
+                .collect()
         });
 
         // 检查并行结果

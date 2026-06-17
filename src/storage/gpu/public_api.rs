@@ -88,11 +88,11 @@ fn batch_sm2_scalar_mul_cpu(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> 
     use crate::crypto::ec::Sm2Curve;
     use crate::crypto::field::Fp;
     let curve = Sm2Curve::params();
-    let gx = U256::from_u32_slice(base_x);
-    let gy = U256::from_u32_slice(base_y);
+    let gx = U256::from_u32_slice(base_x).unwrap_or(U256::ZERO);
+    let gy = U256::from_u32_slice(base_y).unwrap_or(U256::ZERO);
     let base_point = crate::crypto::ec::EcPoint::new(Fp::new(gx, curve.p), Fp::new(gy, curve.p));
     for i in 0..count {
-        let k = U256::from_u32_slice(&scalars[i * 8..(i + 1) * 8]);
+        let k = U256::from_u32_slice(&scalars[i * 8..(i + 1) * 8]).unwrap_or(U256::ZERO);
         if k.is_zero() {
             result_inf[i] = 1;
             continue;
@@ -103,8 +103,8 @@ fn batch_sm2_scalar_mul_cpu(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> 
         } else {
             let mut rx = [0u32; 8];
             let mut ry = [0u32; 8];
-            result_point.x.v.to_u32_slice(&mut rx);
-            result_point.y.v.to_u32_slice(&mut ry);
+            let _ = result_point.x.v.to_u32_slice(&mut rx);
+            let _ = result_point.y.v.to_u32_slice(&mut ry);
             result_x[i * 8..(i + 1) * 8].copy_from_slice(&rx);
             result_y[i * 8..(i + 1) * 8].copy_from_slice(&ry);
         }
@@ -147,11 +147,11 @@ fn batch_sm9_scalar_mul_cpu(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> 
     use crate::crypto::ec::Sm9Curve;
     use crate::crypto::field::Fp;
     let curve = Sm9Curve::params();
-    let gx = U256::from_u32_slice(base_x);
-    let gy = U256::from_u32_slice(base_y);
+    let gx = U256::from_u32_slice(base_x).unwrap_or(U256::ZERO);
+    let gy = U256::from_u32_slice(base_y).unwrap_or(U256::ZERO);
     let base_point = crate::crypto::ec::EcPoint::new(Fp::new(gx, curve.p), Fp::new(gy, curve.p));
     for i in 0..count {
-        let k = U256::from_u32_slice(&scalars[i * 8..(i + 1) * 8]);
+        let k = U256::from_u32_slice(&scalars[i * 8..(i + 1) * 8]).unwrap_or(U256::ZERO);
         if k.is_zero() {
             result_inf[i] = 1;
             continue;
@@ -162,8 +162,8 @@ fn batch_sm9_scalar_mul_cpu(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> 
         } else {
             let mut rx = [0u32; 8];
             let mut ry = [0u32; 8];
-            result_point.x.v.to_u32_slice(&mut rx);
-            result_point.y.v.to_u32_slice(&mut ry);
+            let _ = result_point.x.v.to_u32_slice(&mut rx);
+            let _ = result_point.y.v.to_u32_slice(&mut ry);
             result_x[i * 8..(i + 1) * 8].copy_from_slice(&rx);
             result_y[i * 8..(i + 1) * 8].copy_from_slice(&ry);
         }

@@ -35,4 +35,20 @@ impl From<io::Error> for EngineError {
     }
 }
 
+/// 支持从 PksError 转换，使 engine 模块中调用 format::encode_* 的 `?` 操作符可用
+impl From<crate::error::PksError> for EngineError {
+    fn from(e: crate::error::PksError) -> Self {
+        match e {
+            crate::error::PksError::StorageError(msg) => EngineError::Corrupted {
+                offset: 0,
+                reason: msg,
+            },
+            other => EngineError::Corrupted {
+                offset: 0,
+                reason: format!("{:?}", other),
+            },
+        }
+    }
+}
+
 pub type EngineResult<T> = Result<T, EngineError>;

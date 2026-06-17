@@ -7,6 +7,8 @@
 
 use std::fmt;
 
+use crate::error::{PksError, PksResult};
+
 /// 256-bit 无符号整数（小端序：words[0] 是最低位）
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct U256 {
@@ -33,11 +35,16 @@ impl U256 {
     }
 
     /// 从字节切片构造（大端序，用于国密标准参数）
-    pub fn from_bytes_be(bytes: &[u8]) -> Self {
-        assert!(bytes.len() <= 32, "U256: input too long");
+    pub fn from_bytes_be(bytes: &[u8]) -> PksResult<Self> {
+        if bytes.len() > 32 {
+            return Err(PksError::ValidationError(format!(
+                "U256: input too long, expected <= 32 bytes, got {}",
+                bytes.len()
+            )));
+        }
         let mut padded = [0u8; 32];
         padded[32 - bytes.len()..].copy_from_slice(bytes);
-        Self {
+        Ok(Self {
             words: [
                 u64::from_be_bytes([
                     padded[24], padded[25], padded[26], padded[27], padded[28], padded[29],
@@ -56,7 +63,7 @@ impl U256 {
                     padded[7],
                 ]),
             ],
-        }
+        })
     }
 
     /// 转为 32 字节大端序
@@ -76,28 +83,36 @@ impl U256 {
     }
 
     /// 从 8 × u32 小端序切片构造（GPU shader 兼容格式）
-    pub fn from_u32_slice(input: &[u32]) -> Self {
-        assert!(
-            input.len() >= 8,
-            "U256::from_u32_slice: need at least 8 u32"
-        );
-        Self {
+    pub fn from_u32_slice(input: &[u32]) -> PksResult<Self> {
+        if input.len() < 8 {
+            return Err(PksError::ValidationError(format!(
+                "U256::from_u32_slice: need at least 8 u32, got {}",
+                input.len()
+            )));
+        }
+        Ok(Self {
             words: [
                 (input[1] as u64) << 32 | (input[0] as u64),
                 (input[3] as u64) << 32 | (input[2] as u64),
                 (input[5] as u64) << 32 | (input[4] as u64),
                 (input[7] as u64) << 32 | (input[6] as u64),
             ],
-        }
+        })
     }
 
     /// 转为 8 × u32 小端序（GPU shader 兼容格式）
-    pub fn to_u32_slice(&self, output: &mut [u32]) {
-        assert!(output.len() >= 8, "U256::to_u32_slice: need at least 8 u32");
+    pub fn to_u32_slice(&self, output: &mut [u32]) -> PksResult<()> {
+        if output.len() < 8 {
+            return Err(PksError::ValidationError(format!(
+                "U256::to_u32_slice: need at least 8 u32, got {}",
+                output.len()
+            )));
+        }
         for i in 0..4 {
             output[i * 2] = self.words[i] as u32;
             output[i * 2 + 1] = (self.words[i] >> 32) as u32;
         }
+        Ok(())
     }
 
     /// 是否为零

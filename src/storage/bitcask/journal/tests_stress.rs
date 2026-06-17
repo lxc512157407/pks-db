@@ -19,8 +19,8 @@ mod tests {
         let count = 1000;
         for i in 0..count {
             let key = format!("stress_{:06}", i);
-            let val = format!("value_{:06}", i);
-            let p = format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), i as u64, false);
+        let val = format!("value_{:06}", i);
+        let p = format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), i as u64, false).unwrap();
             journal.append(&p).unwrap();
         }
         journal.sync().unwrap();
@@ -63,7 +63,7 @@ mod tests {
                 for i in 0..25 {
                     let key = format!("t{}_k{}", t, i);
                     let val = format!("t{}_v{}", t, i);
-                    let p = format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), 0, false);
+                    let p = format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), 0, false).unwrap();
                     j.append(&p).unwrap();
                 }
             }));
@@ -85,14 +85,14 @@ mod tests {
         let path = dir.path().join("multi_batch.journal");
         let journal = Journal::open(&path, SyncPolicy::OnFlush).unwrap();
 
-        let p1 = format::encode_insert_payload(1, b"b1", b"v1", 0, false);
-        let p2 = format::encode_insert_payload(1, b"b2", b"v2", 0, false);
+        let p1 = format::encode_insert_payload(1, b"b1", b"v1", 0, false).unwrap();
+        let p2 = format::encode_insert_payload(1, b"b2", b"v2", 0, false).unwrap();
         let r1 = journal.append_batch(&[&p1, &p2]).unwrap();
         assert_eq!(r1.offsets.len(), 2);
 
-        let p3 = format::encode_insert_payload(2, b"b3", b"v3", 0, false);
-        let p4 = format::encode_insert_payload(2, b"b4", b"v4", 0, false);
-        let p5 = format::encode_insert_payload(2, b"b5", b"v5", 0, false);
+        let p3 = format::encode_insert_payload(2, b"b3", b"v3", 0, false).unwrap();
+        let p4 = format::encode_insert_payload(2, b"b4", b"v4", 0, false).unwrap();
+        let p5 = format::encode_insert_payload(2, b"b5", b"v5", 0, false).unwrap();
         let r2 = journal.append_batch(&[&p3, &p4, &p5]).unwrap();
         assert_eq!(r2.offsets.len(), 3);
 
@@ -116,7 +116,7 @@ mod tests {
         let journal = Journal::open(&path, SyncPolicy::OnFlush).unwrap();
 
         let large_val = vec![0xABu8; 100 * 1024];
-        let payload = format::encode_insert_payload(1, b"large_key", &large_val, 0, false);
+        let payload = format::encode_insert_payload(1, b"large_key", &large_val, 0, false).unwrap();
         let offset = journal.append(&payload).unwrap();
         journal.sync().unwrap();
 
@@ -136,7 +136,7 @@ mod tests {
         let path = dir.path().join("load_mmap.journal");
         let journal = Journal::open(&path, SyncPolicy::OnFlush).unwrap();
 
-        let p = format::encode_insert_payload(1, b"lm", b"data", 0, false);
+        let p = format::encode_insert_payload(1, b"lm", b"data", 0, false).unwrap();
         let offset = journal.append(&p).unwrap();
         journal.sync().unwrap();
         journal.ensure_mmap(offset + p.len() as u64).unwrap();
@@ -158,7 +158,7 @@ mod tests {
         for i in 0..5u32 {
             let key = format!("mem_key_{}", i);
             let val = format!("mem_val_{}", i);
-            let p = format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), 0, false);
+            let p = format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), 0, false).unwrap();
             let offset = journal.append(&p).unwrap();
             payloads.push((p, offset));
         }
@@ -182,7 +182,7 @@ mod tests {
         let path = dir.path().join("zc_slow.journal");
         let journal = Journal::open(&path, SyncPolicy::OnFlush).unwrap();
 
-        let p1 = format::encode_insert_payload(1, b"first", b"v1", 0, false);
+        let p1 = format::encode_insert_payload(1, b"first", b"v1", 0, false).unwrap();
         let _off1 = journal.append(&p1).unwrap();
         journal.sync().unwrap();
 
@@ -190,7 +190,7 @@ mod tests {
         let initial_len = mmap_state.len;
         drop(mmap_state);
 
-        let p2 = format::encode_insert_payload(1, b"second", b"v2", 0, false);
+        let p2 = format::encode_insert_payload(1, b"second", b"v2", 0, false).unwrap();
         let off2 = journal.append(&p2).unwrap();
         journal.sync().unwrap();
 
@@ -212,7 +212,7 @@ mod tests {
         for i in 0..50 {
             let key = format!("ao_key_{}", i);
             let val = format!("ao_val_{}", i);
-            let p = format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), 0, false);
+            let p = format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), 0, false).unwrap();
             let offset = journal.append(&p).unwrap();
             assert!(offset > prev_offset, "offset {} not greater than {}", offset, prev_offset);
             prev_offset = offset;
@@ -257,15 +257,15 @@ mod tests {
         let path = dir.path().join("mixed_append.journal");
         let journal = Journal::open(&path, SyncPolicy::OnFlush).unwrap();
 
-        let p1 = format::encode_insert_payload(1, b"single1", b"v1", 0, false);
+        let p1 = format::encode_insert_payload(1, b"single1", b"v1", 0, false).unwrap();
         journal.append(&p1).unwrap();
 
-        let p2 = format::encode_insert_payload(1, b"batch1", b"v2", 0, false);
-        let p3 = format::encode_insert_payload(1, b"batch2", b"v3", 0, false);
+        let p2 = format::encode_insert_payload(1, b"batch1", b"v2", 0, false).unwrap();
+        let p3 = format::encode_insert_payload(1, b"batch2", b"v3", 0, false).unwrap();
         let batch_result = journal.append_batch(&[&p2, &p3]).unwrap();
         assert_eq!(batch_result.offsets.len(), 2);
 
-        let p4 = format::encode_insert_payload(1, b"single2", b"v4", 0, false);
+        let p4 = format::encode_insert_payload(1, b"single2", b"v4", 0, false).unwrap();
         journal.append(&p4).unwrap();
         journal.sync().unwrap();
 
@@ -287,7 +287,7 @@ mod tests {
         let mut prev_size = 0u64;
         for i in 0..20 {
             let key = format!("ms_{}", i);
-            let p = format::encode_insert_payload(1, key.as_bytes(), b"v", 0, false);
+            let p = format::encode_insert_payload(1, key.as_bytes(), b"v", 0, false).unwrap();
             journal.append(&p).unwrap();
             let cur_size = journal.file_size();
             assert!(cur_size > prev_size, "size {} not greater than {} at step {}", cur_size, prev_size, i);

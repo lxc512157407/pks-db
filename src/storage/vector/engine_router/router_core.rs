@@ -1,5 +1,5 @@
 /// 多引擎向量搜索路由器 — 核心结构和基础操作
-use std::sync::RwLock;
+use parking_lot::RwLock;
 
 use super::super::crack_ivf::{CrackIvfConfig, CrackIvfIndex};
 use super::super::hnsw::{HnswConfig, HnswIndex, VectorId};
@@ -92,14 +92,18 @@ impl VectorEngineRouter {
             ci.insert(id, vector.clone());
         }
 
-        // 定期自动优化 HNSW 图结构
-        if total > 0 && total.is_multiple_of(1000) {
-            let stats = self.hnsw.optimize_fasthnsw();
-            tracing::debug!(pruned = stats.pruned_edges, "FastHNSW 优化完成");
-        }
+        // ER2 修复：降低同步图优化的频率以减少延迟突变。
+        // 原：每 1000 条触发 FastHNSW，每 5000 条触发 RevisitingPG
+        // 修复后：每 5000 条触发 FastHNSW，每 20000 条触发 RevisitingPG
+        // 这减少了 insert 路径中的同步阻塞频率，同时保持图质量。
+        // 长期方案应将优化移至异步后台线程。
         if total > 0 && total.is_multiple_of(5000) {
+            let stats = self.hnsw.optimize_fasthnsw();
+            tracing::debug!(pruned = stats.pruned_edges, total, "FastHNSW 优化完成");
+        }
+        if total > 0 && total.is_multiple_of(20000) {
             let stats = self.hnsw.optimize_revisiting_pg();
-            tracing::debug!(pruned = stats.total_pruned, "RevisitingPG 优化完成");
+            tracing::debug!(pruned = stats.total_pruned, total, "RevisitingPG 优化完成");
         }
         true
     }
@@ -161,7 +165,7 @@ impl VectorEngineRouter {
 
     /// UTune: 获取各索引的平均延迟统计
     pub fn utune_stats(&self) -> Vec<(IndexCandidate, f64, usize)> {
-        self.utune.read().unwrap().get_stats()
+        self.utune.read().get_stats()
     }
 
     /// 训练 IVF-PQ 引擎
@@ -172,13 +176,17 @@ impl VectorEngineRouter {
         if self.training_buffer.is_empty() {
             return;
         }
-        let all_vectors: Vec<Vec<f32>> = self.hnsw.snapshot().into_iter().map(|(_, v)| v).collect();
+        // H25: 快照只取一次，避免全量 clone 两次造成双倍内存峰值
+        let snapshot: Vec<(VectorId, Vec<f32>)> = self.hnsw.snapshot();
+        let all_vectors: Vec<Vec<f32>> =
+            snapshot.iter().map(|(_, v)| v.clone()).collect();
         if all_vectors.len() < self.config.ivf_pq_config.nlist {
             return;
         }
         if let Some(ref mut ivf) = self.ivf_pq {
             ivf.train(&all_vectors);
-            for (id, vec) in self.hnsw.snapshot() {
+            // H42 修复：用 into_iter 移动 snapshot 中的 vector，避免第三次 clone
+            for (id, vec) in snapshot.into_iter() {
                 ivf.insert(id, vec);
             }
             self.ivf_pq_trained = true;

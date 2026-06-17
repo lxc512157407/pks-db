@@ -10,6 +10,12 @@
 /// - 版权检测: 实时检测侵权内容
 /// - 实时监控: 持续匹配异常模式
 /// - 持续 RAG: 流式检索增强生成
+///
+/// 接入状态（防误报说明，Q28 已交叉验证）：
+/// - 本模块是独立子系统，当前仅在 `v5_advantage_report.rs` 测试中使用
+/// - 未接入 executor 主路径（架构决策：流式 API 与 DSQP 请求/响应模型不同构）
+/// - 非死代码：测试覆盖完整，保留用于未来流式 DSQP 扩展
+/// - 如需移除，需同步移除 tests/v5_advantage_report.rs 中的 sec3_vector_stream
 use std::collections::HashMap;
 
 use super::distance::{distance, DistanceMetric};

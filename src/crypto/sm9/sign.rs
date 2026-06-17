@@ -38,11 +38,13 @@ impl Sm9Signature {
         // 1. g = e(P1, Ppub)
         let g_gt = super::pairing::tate_pairing(&g1, &user_key.master_public, &curve);
 
-        loop {
+        // H53 修复：添加最大重试次数，防止无限循环
+        const MAX_RETRIES: usize = 100;
+        for _ in 0..MAX_RETRIES {
             // 2. 生成随机数 r
             let mut r_bytes = [0u8; 32];
             rng::fill_random(&mut r_bytes)?;
-            let r = U256::from_bytes_be(&r_bytes);
+            let r = U256::from_bytes_be(&r_bytes)?;
             if r.is_zero() || !r.lt(&curve.n) {
                 continue;
             }
@@ -55,7 +57,7 @@ impl Sm9Signature {
             let h = hash_to_scalar(
                 &[user_key.user_id.as_slice(), message, w_bytes.as_slice()].concat(),
                 &curve.n,
-            );
+            )?;
 
             // 4. l = r - h mod n
             let l = r.sub_mod(&h, &curve.n);
@@ -69,6 +71,9 @@ impl Sm9Signature {
 
             return Ok(Self { h, s });
         }
+        Err(PksError::CryptoError(
+            "SM9 签名随机数生成失败（超过最大重试次数）".into(),
+        ))
     }
 
     /// 验签（GM/T 0044 标准算法）
@@ -95,7 +100,10 @@ impl Sm9Signature {
         let t = g_gt.pow(&sig.h);
 
         // 3. h1 = H1(ID)
-        let h1 = hash_to_scalar(id, &curve.n);
+        let h1 = match hash_to_scalar(id, &curve.n) {
+            Ok(h) => h,
+            Err(_) => return false,
+        };
 
         // 4. P = [h1]·P1 + Ppub
         let h1_g = super::pairing::scalar_mul_ec(&h1, &g1, &curve);
@@ -109,7 +117,10 @@ impl Sm9Signature {
 
         // 7. 验证 h == H2(ID || M || w')
         let w_bytes = fp12_to_bytes(&w_prime);
-        let h_check = hash_to_scalar(&[id, message, w_bytes.as_slice()].concat(), &curve.n);
+        let h_check = match hash_to_scalar(&[id, message, w_bytes.as_slice()].concat(), &curve.n) {
+            Ok(h) => h,
+            Err(_) => return false,
+        };
 
         sig.h == h_check
     }
