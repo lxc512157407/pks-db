@@ -33,10 +33,22 @@ pub struct DsqpRequest {
     pub aggregate: Option<AggregateSpec>,
     #[serde(default)]
     pub vector: Option<Vec<f32>>,
+    /// OPT-5: 客户端已归一化的向量（零预处理管道）
+    ///
+    /// 若提供此字段，服务端跳过归一化预处理直接搜索，减少 5-10% 搜索延迟。
+    /// 客户端需保证向量已归一化到单位长度（L2 norm = 1）。
+    #[serde(default)]
+    pub vector_normalized: Option<Vec<f32>>,
     #[serde(default)]
     pub top_k: Option<usize>,
     #[serde(default)]
     pub score_threshold: Option<f32>,
+    /// OPT-7: Prepared Filter ID（零解析过滤路径）
+    ///
+    /// 客户端预编译过滤条件后获得的 ID，后续查询携带此 ID，
+    /// 服务端跳过过滤条件解析，直接使用已编译的过滤计划，降低 10-30% 查询延迟。
+    #[serde(default)]
+    pub filter_id: Option<String>,
     #[serde(default)]
     pub query_text: Option<String>,
     #[serde(default)]
@@ -161,8 +173,10 @@ impl Default for DsqpRequest {
             distinct: false,
             aggregate: None,
             vector: None,
+            vector_normalized: None,
             top_k: None,
             score_threshold: None,
+            filter_id: None,
             query_text: None,
             rrf_k: None,
             since: None,

@@ -9,16 +9,14 @@
 /// - 职责链模式：按顺序执行多个处理步骤
 /// - 短路优化：遇到主键点查直接返回
 use super::field_security::FieldSecurity;
+use super::select_postprocess::json_to_column_value;
 use super::DsqpExecutor;
 use crate::cache::PlanCache;
-// A52: FFX 列式向量化执行引擎（SIGMOD 2026）
 use crate::error::PksResult;
 use crate::execution::ffx_engine;
-use crate::protocol::{DsqpRequest, DsqpResponse, SortDirection};
-use crate::storage::columnar_store::ColumnValue;
-use crate::storage::pks_backend::{CompactValue, Row};
+use crate::protocol::{DsqpRequest, DsqpResponse};
+use crate::storage::pks_backend::Row;
 use crate::storage::planner::QueryPlanner;
-// A40: FilterOptimizer + FilterGroup + TableFilterContext 用于过滤管线分析
 use crate::storage::{FilterCondition, FilterGroup, FilterOptimizer, TableFilterContext};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -298,168 +296,5 @@ impl DsqpExecutor {
             "A40: FilterOptimizer 分析 + FFX Bitmap 二次过滤"
         );
         Ok(filtered)
-    }
-
-    /// 对扫描结果按指定字段排序（A70: 支持多字段排序）
-    fn apply_sorting(&self, mut rows: Vec<Row>, req: &DsqpRequest) -> PksResult<Vec<Row>> {
-        // A70: 遍历所有 order_by 字段，按优先级依次比较
-        if !req.order_by.is_empty() {
-            let orders = &req.order_by;
-            rows.sort_by(|a, b| {
-                for order in orders {
-                    let val_a = a.get(&order.field);
-                    let val_b = b.get(&order.field);
-                    let cmp = compact_value_opt_cmp(val_a, val_b);
-                    let cmp = if order.direction == SortDirection::Desc {
-                        cmp.reverse()
-                    } else {
-                        cmp
-                    };
-                    if cmp != std::cmp::Ordering::Equal {
-                        return cmp;
-                    }
-                }
-                std::cmp::Ordering::Equal
-            });
-        }
-        Ok(rows)
-    }
-
-    /// 按 offset/limit 分页截取
-    #[allow(dead_code)]
-    fn apply_pagination(&self, rows: Vec<Row>, req: &DsqpRequest) -> Vec<Row> {
-        let (offset, limit) = match &req.pagination {
-            Some(p) => (p.offset as usize, p.limit as usize),
-            None => (0, self.max_limit as usize),
-        };
-        rows.into_iter().skip(offset).take(limit).collect()
-    }
-
-    /// Projection: keep only requested fields, apply hidden/sensitive policy
-    fn apply_projection(
-        &self,
-        rows: Vec<Row>,
-        req: &DsqpRequest,
-        security: &FieldSecurity,
-    ) -> Vec<HashMap<String, Value>> {
-        let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
-        rows.iter()
-            .map(|row| row_to_map(row, field_list, security))
-            .collect()
-    }
-
-    /// Apply security policy only (scan_projected already handled projection)
-    fn apply_security_filter(
-        &self,
-        rows: Vec<Row>,
-        security: &FieldSecurity,
-    ) -> Vec<HashMap<String, Value>> {
-        if security.is_empty() {
-            rows.iter()
-                .map(|row| {
-                    row.iter()
-                        .map(|(k, v)| (k.to_string(), v.to_json_value()))
-                        .collect()
-                })
-                .collect()
-        } else {
-            rows.iter()
-                .map(|row| row_to_map(row, None, security))
-                .collect()
-        }
-    }
-
-    /// Convert single row to JSON Map (for PK short-circuit)
-    fn row_to_json(
-        &self,
-        row: &Row,
-        req: &DsqpRequest,
-        security: &FieldSecurity,
-    ) -> HashMap<String, Value> {
-        let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
-        row_to_map(row, field_list, security)
-    }
-}
-
-/// Row to Map helper (projection + hidden filter + sensitive mask)
-fn row_to_map(
-    row: &Row,
-    field_list: Option<&Vec<String>>,
-    security: &FieldSecurity,
-) -> HashMap<String, Value> {
-    row.iter()
-        .filter(|(k, _)| {
-            if let Some(fl) = field_list {
-                if !fl.iter().any(|f| f.as_str() == *k) {
-                    return false;
-                }
-            }
-            true
-        })
-        .filter_map(|(k, v): (&str, &CompactValue)| {
-            let json_val = v.to_json_value();
-            security
-                .apply(k, &json_val)
-                .map(|secured| (k.to_string(), secured))
-        })
-        .collect()
-}
-
-/// 比较两个可选 CompactValue 的大小
-/// None < Some(_)，同类型按值比较，不同类型按类型判别式排序
-fn compact_value_opt_cmp(a: Option<&CompactValue>, b: Option<&CompactValue>) -> std::cmp::Ordering {
-    match (a, b) {
-        (None, None) => std::cmp::Ordering::Equal,
-        (None, Some(_)) => std::cmp::Ordering::Less,
-        (Some(_), None) => std::cmp::Ordering::Greater,
-        (Some(va), Some(vb)) => {
-            // 同类型：按值比较
-            match (va, vb) {
-                (CompactValue::Null, CompactValue::Null) => std::cmp::Ordering::Equal,
-                (CompactValue::Bool(a), CompactValue::Bool(b)) => a.cmp(b),
-                (CompactValue::I64(a), CompactValue::I64(b)) => a.cmp(b),
-                (CompactValue::U64(a), CompactValue::U64(b)) => a.cmp(b),
-                (CompactValue::F64(a), CompactValue::F64(b)) => {
-                    a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)
-                }
-                (CompactValue::SmallStr(a), CompactValue::SmallStr(b)) => {
-                    a.as_str().cmp(b.as_str())
-                }
-                (CompactValue::SmallStr(a), CompactValue::String(b)) => a.as_str().cmp(b.as_str()),
-                (CompactValue::String(a), CompactValue::SmallStr(b)) => a.as_str().cmp(b.as_str()),
-                (CompactValue::String(a), CompactValue::String(b)) => a.cmp(b),
-                // 数值跨类型：统一升为 f64 比较
-                _ => {
-                    let fa = va.as_f64();
-                    let fb = vb.as_f64();
-                    match (fa, fb) {
-                        (Some(a), Some(b)) => {
-                            a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal)
-                        }
-                        // 无法数值比较时，按 Debug 表示兜底（保持稳定序）
-                        _ => format!("{:?}", va).cmp(&format!("{:?}", vb)),
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// A40: 将 serde_json::Value 转换为 ColumnValue（供 FilterOptimizer 条件构建使用）
-fn json_to_column_value(v: &Value) -> Option<ColumnValue> {
-    match v {
-        Value::Null => Some(ColumnValue::Null),
-        Value::Bool(b) => Some(ColumnValue::Bool(*b)),
-        Value::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                Some(ColumnValue::Int64(i))
-            } else if let Some(f) = n.as_f64() {
-                Some(ColumnValue::Float64(f))
-            } else {
-                None
-            }
-        }
-        Value::String(s) => Some(ColumnValue::String(s.clone())),
-        _ => None,
     }
 }

@@ -3,6 +3,7 @@ use super::super::helpers::{pack_record_ptr, unpack_record_ptr};
 use super::core::RegionManager;
 use crate::storage::bitcask::format;
 use crate::storage::bitcask::journal::{BatchResult, Journal};
+use crate::storage::bitcask::vlog::ScanMode;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -76,6 +77,16 @@ impl RegionManager {
     pub fn sync(&self) -> std::io::Result<()> {
         for journal in self.regions.read().values() {
             journal.sync()?;
+        }
+        Ok(())
+    }
+
+    /// 对所有 region journal 设置 mmap 预取策略（eMMC 读优化）
+    ///
+    /// 在全表扫描前调用 `advise_all(FullScan)`，点查前调用 `advise_all(PointLookup)`。
+    pub fn advise_all(&self, mode: ScanMode) -> std::io::Result<()> {
+        for journal in self.regions.read().values() {
+            journal.advise_access_pattern(mode)?;
         }
         Ok(())
     }

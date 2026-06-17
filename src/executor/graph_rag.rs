@@ -76,8 +76,8 @@ impl DsqpExecutor {
 
     /// 执行 GraphRAG 语义搜索（完整流程：涟漪 + 向量 + RRF + 重排序）
     ///
-    /// B34: 使用写锁是因为 search 内部会惰性更新社区缓存（communities_dirty）。
-    /// 若未来社区缓存改为 Mutex 内部可变性，可降级为读锁。
+    /// B34: communities_cache 已改为 Mutex 内部可变性，get_communities() 可在 &self 下调用。
+    /// 但 search() 仍需 &mut self（VectorStore::search 需要），因此保持写锁。
     pub fn execute_graph_rag_search(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let query = req
             .data
@@ -97,6 +97,14 @@ impl DsqpExecutor {
                 req.table
             ))
         })?;
+
+        // F4: 搜索前自动启用 GNN-RAG（GNN 多跳推理 + D-RAG 可微检索 + DIGRA 动态图索引）
+        // 如果尚未启用 GNN-RAG，则自动初始化，使 search() 增加 GNN 检索作为第三路 RRF 融合
+        if !engine.is_gnn_enabled() {
+            let num_layers = req.data.get("gnn_layers").and_then(|v| v.as_u64()).unwrap_or(2) as usize;
+            engine.enable_gnn_rag(num_layers);
+            tracing::info!(table = %req.table, num_layers, "F4: GNN-RAG 已自动启用");
+        }
 
         let results = engine.search(query, top_k);
         // A53: 提交搜索反馈，用 D-RAG 可微检索器更新文档权重

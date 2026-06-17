@@ -16,7 +16,8 @@ impl GraphRagEngine {
         self.vectorize_doc(doc_id, text);
 
         self.doc_entity_map.insert(doc_id, entities);
-        self.communities_dirty = true;
+        // B34: 使用线程安全的 mark_communities_dirty 方法
+        self.mark_communities_dirty();
         triples
     }
 

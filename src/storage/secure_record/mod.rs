@@ -6,7 +6,7 @@ mod codec;
 mod gmcrypto_provider;
 mod internal_provider;
 mod provider;
-mod provider_utils;
+pub(crate) mod provider_utils;
 mod record_ops;
 mod selector;
 mod types;

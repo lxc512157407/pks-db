@@ -96,7 +96,7 @@ impl StorageBackend for BitcaskBackend {
     }
 
     fn update(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {
-        self.update_with_txn(table, key, values, None)
+        BitcaskBackend::update_impl(self, table, key, values)
     }
 
     fn update_with_txn(
@@ -115,7 +115,7 @@ impl StorageBackend for BitcaskBackend {
         key: i64,
         atomic_data: &HashMap<String, Value>,
     ) -> PksResult<()> {
-        self.update_atomic_with_txn(table, key, atomic_data, None)
+        BitcaskBackend::update_atomic_impl(self, table, key, atomic_data)
     }
 
     fn update_atomic_with_txn(
@@ -264,12 +264,16 @@ impl StorageBackend for BitcaskBackend {
             )));
         }
 
+        // A63: 收集受影响的表，用于后续清理索引副作用
+        let mut affected_tables: std::collections::HashSet<String> = std::collections::HashSet::new();
+
         for (key, bytes) in &txn.snapshot {
             let parts: Vec<&str> = key.split('\x00').collect();
             if parts.len() >= 2 {
                 // A76: insert 快照格式 "insert:{table}\x00{key}" → rollback 时删除该行
                 if parts[0].starts_with("insert:") {
                     let table = &parts[0]["insert:".len()..];
+                    affected_tables.insert(table.to_string());
                     if let Ok(key_val) = parts[1].parse::<i64>() {
                         self.engine
                             .remove(table, &key_val.to_le_bytes())
@@ -281,6 +285,7 @@ impl StorageBackend for BitcaskBackend {
                 } else if let Ok(key_val) = parts[1].parse::<i64>() {
                     // 普通更新/删除快照 → 恢复旧值
                     let table = parts[0];
+                    affected_tables.insert(table.to_string());
                     self.engine
                         .insert(table, &key_val.to_le_bytes(), bytes)
                         .map_err(|e| PksError::StorageError(e.to_string()))?;
@@ -293,6 +298,20 @@ impl StorageBackend for BitcaskBackend {
                     }
                 }
             }
+        }
+
+        // A63: 清理受影响表的 block_indexes（ZoneMap），
+        // 因为 insert/update/remove 后 ZoneMap 统计可能过时，清除后下次查询不走块级裁剪（安全降级）
+        if !affected_tables.is_empty() {
+            let mut bm = self.block_indexes.write().unwrap();
+            for table in &affected_tables {
+                bm.remove(table);
+            }
+            tracing::debug!(
+                txn_id,
+                affected_tables = ?affected_tables,
+                "A63: rollback 清理受影响表的 block_indexes"
+            );
         }
 
         txn.status = TransactionStatus::RolledBack;

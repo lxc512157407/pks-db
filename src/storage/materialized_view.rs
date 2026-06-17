@@ -58,11 +58,14 @@ enum ViewData {
     /// 投影/过滤：行集合
     Rows(Vec<HashMap<String, Value>>),
     /// 聚合：增量维护的计数器
+    ///
+    /// B109 修复：维护 key → value 映射，Update 时可获取旧值进行精确增量更新。
     Aggregate {
         count: u64,
         sum: f64,
-        /// B109: Update 事件后标记需要全量重算（因为 ChangeEvent 不携带旧值）
-        needs_recalculate: bool,
+        /// 每个记录的当前值（用于 Update 时获取旧值）
+        /// key 是记录的 id，value 是聚合字段的当前值
+        record_values: HashMap<String, f64>,
     },
 }
 
@@ -79,7 +82,11 @@ pub fn create_view(definition: ViewDefinition) -> Result<String, String> {
     // 初始化视图数据
     let initial_data = match &view_type {
         ViewType::Projection { .. } | ViewType::Filter { .. } => ViewData::Rows(Vec::new()),
-        ViewType::Aggregate { .. } => ViewData::Aggregate { count: 0, sum: 0.0, needs_recalculate: false },
+        ViewType::Aggregate { .. } => ViewData::Aggregate {
+            count: 0,
+            sum: 0.0,
+            record_values: HashMap::new(),
+        },
     };
 
     // 注册 observer：源表变更时增量更新视图
@@ -192,24 +199,38 @@ fn incremental_update(
             }
         },
         // 聚合视图：增量更新计数器
-        (ViewData::Aggregate { count, sum, needs_recalculate }, ViewType::Aggregate { field, function }) => {
+        // B109 修复：维护 record_values 映射，Update 时可获取旧值进行精确增量更新
+        (ViewData::Aggregate { count, sum, record_values }, ViewType::Aggregate { field, function }) => {
+            let record_id = event.data.get("id")
+                .and_then(|v| v.as_str().map(|s| s.to_string()))
+                .or_else(|| event.data.get("id").map(|v| v.to_string()))
+                .unwrap_or_default();
+
             match event.event_type {
                 ChangeEventType::Insert => {
                     *count += 1;
                     if let Some(v) = event.data.get(field).and_then(|v| v.as_f64()) {
                         *sum += v;
+                        record_values.insert(record_id, v);
                     }
                 }
                 ChangeEventType::Delete => {
-                    *count = count.saturating_sub(1);
-                    if let Some(v) = event.data.get(field).and_then(|v| v.as_f64()) {
-                        *sum -= v;
+                    if let Some(old_val) = record_values.remove(&record_id) {
+                        *count = count.saturating_sub(1);
+                        *sum -= old_val;
                     }
                 }
-                // B109: Update 事件 — ChangeEvent 不携带旧值，无法精确增量更新，
-                // 标记需要全量重算，下次查询时重新计算聚合值
+                // B109: Update 事件 — 通过 record_values 获取旧值，精确增量更新
                 ChangeEventType::Update => {
-                    *needs_recalculate = true;
+                    let new_val = event.data.get(field).and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    if let Some(old_val) = record_values.insert(record_id, new_val) {
+                        // 已有记录：减去旧值，加上新值
+                        *sum = *sum - old_val + new_val;
+                    } else {
+                        // 新记录（之前不在视图中）
+                        *count += 1;
+                        *sum += new_val;
+                    }
                 }
             }
             let _ = function; // 用于选择输出格式
@@ -223,16 +244,12 @@ pub fn query_view(name: &str) -> Option<ViewQueryResult> {
     if let Ok(views) = VIEWS.read() {
         views.get(name).map(|state| match &state.data {
             ViewData::Rows(rows) => ViewQueryResult::Rows(rows.clone()),
-            ViewData::Aggregate { count, sum, needs_recalculate, .. } => {
+            ViewData::Aggregate { count, sum, .. } => {
                 let mut result = HashMap::new();
                 result.insert("count".into(), Value::from(*count));
                 result.insert("sum".into(), Value::from(*sum));
                 if *count > 0 {
                     result.insert("avg".into(), Value::from(*sum / *count as f64));
-                }
-                // B109: 标记聚合数据可能不精确（Update 事件后无法增量更新）
-                if *needs_recalculate {
-                    result.insert("stale".into(), Value::from(true));
                 }
                 ViewQueryResult::Aggregate(result)
             }

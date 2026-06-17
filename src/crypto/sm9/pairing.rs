@@ -314,6 +314,7 @@ fn add_and_line(v: &EcPoint, p: &EcPoint, q: &EcPoint, curve: &Sm9Curve) -> (Fp1
 /// 并行执行 Miller Loop + Final Exponentiation，批量计算多组点的配对值。
 /// B49: 已补全 final exponentiation。
 #[cfg(feature = "gpu")]
+#[allow(dead_code)]
 pub fn gpu_batch_tate_pairing(
     points_p: &[EcPoint],
     points_q: &[EcPoint],
@@ -331,6 +332,7 @@ pub fn gpu_batch_tate_pairing(
 
 /// GPU 批量签名验证（stub）
 #[cfg(feature = "gpu")]
+#[allow(dead_code)]
 pub fn gpu_batch_verify(
     master_public: &EcPoint,
     ids: &[&[u8]],

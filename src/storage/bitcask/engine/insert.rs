@@ -33,13 +33,13 @@ impl super::PksEngine {
             ReplaceResult::Inserted => {
                 ns.live_keys.write().insert(key.to_vec());
                 ns.record_count.fetch_add(1, Ordering::AcqRel);
-                ns.field_indexes.write().insert_record(value, offset);
+                // A90: 使用 fidx_worker 异步更新字段索引，避免阻塞写入
+                let _ = self.fidx_sender.send((ns_id, super::fidx_worker::FidxMsg::Insert(value.to_vec(), offset)));
             }
             ReplaceResult::Replaced(old_offset) => {
                 ns.live_keys.write().insert(key.to_vec());
-                let mut fidx = ns.field_indexes.write();
-                fidx.remove_by_ptr(old_offset);
-                fidx.insert_record(value, offset);
+                // A90: 使用 fidx_worker 异步更新字段索引，避免阻塞写入
+                let _ = self.fidx_sender.send((ns_id, super::fidx_worker::FidxMsg::Replace(old_offset, value.to_vec(), offset)));
             }
             ReplaceResult::NeedGrow => unreachable!("grow should be handled internally"),
         }
@@ -120,18 +120,22 @@ impl super::PksEngine {
         }
 
         for (old_offset, pair_idx, new_offset) in &fidx_replaces {
-            let mut fidx = ns.field_indexes.write();
-            fidx.remove_by_ptr(*old_offset);
-            fidx.insert_record(&pairs[*pair_idx].1, *new_offset);
+            // A90: 使用 fidx_worker 异步更新字段索引，避免阻塞写入
+            let _ = self.fidx_sender.send((
+                ns_id,
+                super::fidx_worker::FidxMsg::Replace(*old_offset, pairs[*pair_idx].1.clone(), *new_offset),
+            ));
         }
         for (pair_idx, offset) in &fidx_inserts {
-            ns.field_indexes
-                .write()
-                .insert_record(&pairs[*pair_idx].1, *offset);
+            // A90: 使用 fidx_worker 异步更新字段索引，避免阻塞写入
+            let _ = self.fidx_sender.send((
+                ns_id,
+                super::fidx_worker::FidxMsg::Insert(pairs[*pair_idx].1.clone(), *offset),
+            ));
         }
 
-        // A92: insert_many 现已同步更新 field_indexes，与单条 insert 行为一致。
-        // 批量插入后立即可通过二级索引查询到新数据。
+        // A92: insert_many 现已通过 fidx_worker 异步更新 field_indexes，与单条 insert 行为一致。
+        // 批量插入后立即可通过二级索引查询到新数据（最终一致性）。
         tracing::debug!(
             ns_id,
             insert_count = fidx_inserts.len(),

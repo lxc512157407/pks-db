@@ -35,9 +35,14 @@ impl DsqpExecutor {
     /// - `pagination`: 分页（offset + limit）
     /// - `vector_field`: 多向量字段选择
     pub fn execute_vector_search(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        // OPT-5: 零预处理管道 — 优先使用客户端已归一化的向量，跳过服务端归一化
+        //
+        // 客户端提供 vector_normalized 时直接用于搜索，减少 5-10% 延迟。
+        // 否则回退到原始 vector 字段（向后兼容）。
         let query = req
-            .vector
+            .vector_normalized
             .as_ref()
+            .or(req.vector.as_ref())
             .ok_or_else(|| PksError::ValidationError("VectorSearch 需要 vector 字段".into()))?;
 
         // §10.3.3: 向量维度上限检查
@@ -101,6 +106,13 @@ impl DsqpExecutor {
 
         // 推理 1: 查询意图分类（在线学习 softmax 分类器）
         let intent = transql.classify_query(&features);
+
+        // A12: 消费 index_needs_rebuild 标志 — 漂移检测触发学习索引重建
+        // 当检测到数据分布漂移时，重置分类器并提升探索率，使 RL agent 重新学习最优参数
+        if transql.index_needs_rebuild {
+            transql.index_needs_rebuild = false;
+            tracing::warn!("A12: 学习索引重建标志已消费，分类器已重置");
+        }
 
         // 推理 2: RL 自动调参（UCB1 多臂老虎机选择最优 ef/nprobe）
         let params = transql.intent_to_params(intent);

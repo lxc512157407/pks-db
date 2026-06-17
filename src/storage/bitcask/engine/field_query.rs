@@ -1,6 +1,7 @@
 use super::error::EngineResult;
 use crate::storage::bitcask::format;
 use crate::storage::bitcask::vlog::VLogRef;
+use crate::storage::secure_record::provider_utils::clear_encrypted_tag;
 use serde_json;
 use std::collections::HashSet;
 
@@ -15,6 +16,12 @@ impl super::PksEngine {
         candidates
     }
 
+    /// ZoneMap 纯扫描路径（极端大数据场景 fallback）
+    ///
+    /// 先用 zone_map_candidates 筛选候选 Region，再全量扫描候选 Region 内的所有行。
+    /// 适用场景：倒排索引内存不足（>10TB）或查询选择性极低（>50% 数据匹配）。
+    /// 当前未接入查询路径（保留作为极端场景后备）。
+    #[allow(dead_code)]
     pub fn for_each_value_in_regions<F>(
         &self,
         ns_name: &str,
@@ -47,7 +54,7 @@ impl super::PksEngine {
                     return;
                 }
                 let tag = slice[0];
-                let record_type = tag & !format::TAG_ENCRYPTED_BIT;
+                let record_type = clear_encrypted_tag(tag);
                 let ns_id = u16::from_le_bytes([slice[1], slice[2]]);
                 if ns_id != expected_ns {
                     return;

@@ -13,8 +13,8 @@ use std::sync::Arc;
 impl BitcaskBackend {
     /// 保存到事务快照
     ///
-    /// A75: 当 `txn_id` 为 `Some(id)` 时只保存到指定事务；
-    /// 为 `None` 时保存到所有活跃事务（向后兼容）。
+    /// A75: 只在 `txn_id` 为 `Some(id)` 时保存到指定事务；
+    /// `None` 时跳过（非事务操作不需要快照）。
     pub(crate) fn save_to_snapshot(
         &self,
         table: &str,
@@ -22,50 +22,22 @@ impl BitcaskBackend {
         old_bytes: &[u8],
         txn_id: Option<&str>,
     ) -> PksResult<()> {
-        let snapshot_key = format!("{}\x00{}", table, key);
-
-        // A75: 如果指定了 txn_id，只保存到该事务
-        if let Some(id) = txn_id {
-            let mut txns = self
-                .transactions
-                .write()
-                .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?;
-            if let Some(txn) = txns.get_mut(id) {
-                if txn.status == crate::storage::pks_backend::TransactionStatus::Active
-                    && !txn.snapshot.contains_key(&snapshot_key)
-                {
-                    txn.snapshot.insert(snapshot_key, old_bytes.to_vec());
-                }
-            }
-            return Ok(());
-        }
-
-        // 无 txn_id 时：检查是否有活跃事务（快速路径）
-        let has_active = {
-            let txns = self
-                .transactions
-                .read()
-                .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?;
-            txns.iter().any(|(_, txn)| {
-                txn.status == crate::storage::pks_backend::TransactionStatus::Active
-                    && !txn.snapshot.contains_key(&snapshot_key)
-            })
+        // A75: 非事务操作（txn_id=None）不保存快照
+        let id = match txn_id {
+            Some(id) => id,
+            None => return Ok(()),
         };
 
-        if !has_active {
-            return Ok(());
-        }
-
+        let snapshot_key = format!("{}\x00{}", table, key);
         let mut txns = self
             .transactions
             .write()
             .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?;
-        for (_, txn) in txns.iter_mut() {
+        if let Some(txn) = txns.get_mut(id) {
             if txn.status == crate::storage::pks_backend::TransactionStatus::Active
                 && !txn.snapshot.contains_key(&snapshot_key)
             {
-                txn.snapshot
-                    .insert(snapshot_key.clone(), old_bytes.to_vec());
+                txn.snapshot.insert(snapshot_key, old_bytes.to_vec());
             }
         }
         Ok(())
@@ -74,55 +46,29 @@ impl BitcaskBackend {
     /// A76: 为事务保存插入记录快照（rollback 时删除该行）
     ///
     /// snapshot_key 格式 `insert:{table}\x00{key}`，old_bytes 为空。
+    /// A75: 只在 `txn_id` 为 `Some(id)` 时保存；`None` 时跳过。
     pub(crate) fn save_insert_to_snapshot(
         &self,
         table: &str,
         key: i64,
         txn_id: Option<&str>,
     ) -> PksResult<()> {
-        let snapshot_key = format!("insert:{}\x00{}", table, key);
-
-        let has_active = {
-            let txns = self
-                .transactions
-                .read()
-                .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?;
-            if let Some(id) = txn_id {
-                txns.get(id).is_some_and(|txn| {
-                    txn.status == crate::storage::pks_backend::TransactionStatus::Active
-                        && !txn.snapshot.contains_key(&snapshot_key)
-                })
-            } else {
-                txns.iter().any(|(_, txn)| {
-                    txn.status == crate::storage::pks_backend::TransactionStatus::Active
-                        && !txn.snapshot.contains_key(&snapshot_key)
-                })
-            }
+        // A75: 非事务操作不保存快照
+        let id = match txn_id {
+            Some(id) => id,
+            None => return Ok(()),
         };
 
-        if !has_active {
-            return Ok(());
-        }
-
+        let snapshot_key = format!("insert:{}\x00{}", table, key);
         let mut txns = self
             .transactions
             .write()
             .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?;
-        if let Some(id) = txn_id {
-            if let Some(txn) = txns.get_mut(id) {
-                if txn.status == crate::storage::pks_backend::TransactionStatus::Active
-                    && !txn.snapshot.contains_key(&snapshot_key)
-                {
-                    txn.snapshot.insert(snapshot_key, Vec::new());
-                }
-            }
-        } else {
-            for (_, txn) in txns.iter_mut() {
-                if txn.status == crate::storage::pks_backend::TransactionStatus::Active
-                    && !txn.snapshot.contains_key(&snapshot_key)
-                {
-                    txn.snapshot.insert(snapshot_key.clone(), Vec::new());
-                }
+        if let Some(txn) = txns.get_mut(id) {
+            if txn.status == crate::storage::pks_backend::TransactionStatus::Active
+                && !txn.snapshot.contains_key(&snapshot_key)
+            {
+                txn.snapshot.insert(snapshot_key, Vec::new());
             }
         }
         Ok(())

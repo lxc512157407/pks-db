@@ -26,6 +26,8 @@ pub struct VectorEngineRouter {
     pub(crate) quake: RwLock<QuakePartitionManager>,
     /// CrackIVF 自适应裂变索引（零冷启动搜索）
     pub(crate) crack_ivf: Option<CrackIvfIndex>,
+    /// A26: GustANN GPU+SSD 协同搜索调度器（用于 batch_search 负载均衡统计）
+    pub(crate) gustann_scheduler: std::sync::Mutex<super::super::turbo_quant::GustAnnScheduler>,
 }
 
 impl VectorEngineRouter {
@@ -57,6 +59,9 @@ impl VectorEngineRouter {
                 metric,
                 ..Default::default()
             })),
+            gustann_scheduler: std::sync::Mutex::new(
+                super::super::turbo_quant::GustAnnScheduler::default(),
+            ),
         }
     }
 

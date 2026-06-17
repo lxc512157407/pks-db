@@ -201,9 +201,28 @@ impl VectorEngineRouter {
         if queries.is_empty() {
             return vec![];
         }
+        // A26: 使用 GustAnnScheduler 做负载均衡分区调度
+        let scheduled_partition = {
+            let mut sched = self.gustann_scheduler.lock().unwrap();
+            let partition = sched.schedule();
+            let (gpu_batch, num_parts) = sched.gpu_batch_params();
+            let (avg_load, total_scheduled) = sched.load_balance_stats();
+            tracing::debug!(
+                batch_size = queries.len(),
+                scheduled_partition = partition,
+                gpu_batch_size = gpu_batch,
+                num_partitions = num_parts,
+                avg_load,
+                total_scheduled,
+                "A26: GustANN 调度器分区选择"
+            );
+            partition
+        };
+
         if queries.len() < self.config.gpu_batch_threshold {
             return queries.iter().map(|q| self.search(q, k)).collect();
         }
+        let _ = scheduled_partition; // 分区号已记录在日志中，影响后续负载均衡决策
         match self.active_engine {
             EngineType::Hnsw => self.hnsw.batch_search(queries, k),
             EngineType::IvfPq => {

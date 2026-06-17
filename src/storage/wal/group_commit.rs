@@ -39,6 +39,8 @@ impl GroupCommitWal {
         let max_batch = config.max_batch_size;
         let max_wait = config.max_batch_wait;
         let max_size = config.max_file_size;
+        // OPT-2: eMMC 自适应刷盘字节阈值
+        let flush_bytes_threshold = config.flush_bytes_threshold;
         let shutdown_clone = shutdown.clone();
         let lsn_clone = lsn.clone();
 
@@ -53,6 +55,7 @@ impl GroupCommitWal {
                     max_batch,
                     max_wait,
                     max_size,
+                    flush_bytes_threshold,
                 );
             })?;
 

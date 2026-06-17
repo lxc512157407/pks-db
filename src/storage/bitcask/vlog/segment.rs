@@ -11,6 +11,22 @@ use std::sync::Arc;
 use arc_swap::ArcSwap;
 use memmap2::Mmap;
 
+/// mmap 扫描模式提示（eMMC 预取优化）
+///
+/// 根据访问模式提示内核调整预读策略，减少 eMMC 带宽浪费：
+/// - 点查：禁用预读（MADV_RANDOM），避免随机访问预读无用数据
+/// - 全表扫描：顺序预读（MADV_SEQUENTIAL），最大化 eMMC 顺序吞吐
+/// - 范围扫描：适度预读（MADV_WILLNEED），平衡延迟和带宽
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScanMode {
+    /// 点查模式：禁用预读
+    PointLookup,
+    /// 全表扫描：启用内核预读
+    FullScan,
+    /// 范围扫描：适度预读
+    RangeScan,
+}
+
 /// vLog segment 文件中每条记录的头大小
 const VLOG_ENTRY_HEADER: usize = 4; // value_len: u32
 
@@ -100,6 +116,36 @@ impl VLogSegment {
             ));
         }
         Ok(mmap[start..end].to_vec())
+    }
+
+    /// 根据 ScanMode 设置 mmap 预取策略（eMMC 读优化）
+    ///
+    /// 在点查/全表扫描/范围扫描前调用，提示内核调整预读行为。
+    /// 非 Linux/Android 平台自动降级为空操作。
+    pub(super) fn advise_access_pattern(&self, mode: ScanMode) -> std::io::Result<()> {
+        let mmap = self.mmap_state.load();
+        if mmap.is_empty() {
+            return Ok(());
+        }
+
+        // eMMC 预取优化：仅在 Linux/Android 上生效（madvise 系统调用）
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            let advice = match mode {
+                ScanMode::PointLookup => memmap2::Advice::Random,
+                ScanMode::FullScan => memmap2::Advice::Sequential,
+                ScanMode::RangeScan => memmap2::Advice::WillNeed,
+            };
+            mmap.advise(advice)?;
+        }
+
+        // 非 Linux 平台（如 Windows 开发环境）：madvise 无意义，跳过
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        {
+            let _ = mode;
+        }
+
+        Ok(())
     }
 }
 

@@ -128,4 +128,22 @@ impl BitcaskBackend {
         }
         Ok(())
     }
+
+    /// A63: 检查指定 key 是否被活跃事务修改（用于事务隔离）
+    ///
+    /// 返回值：
+    /// - Some(snapshot_bytes): 如果有活跃事务修改了该 key，返回快照中的旧值
+    /// - None: 如果没有活跃事务修改该 key
+    pub(crate) fn get_snapshot_for_key(&self, table: &str, key: i64) -> Option<Vec<u8>> {
+        let snapshot_key = format!("{}\x00{}", table, key);
+        let txns = self.transactions.read().ok()?;
+        for txn in txns.values() {
+            if txn.status == crate::storage::pks_backend::TransactionStatus::Active {
+                if let Some(bytes) = txn.snapshot.get(&snapshot_key) {
+                    return Some(bytes.clone());
+                }
+            }
+        }
+        None
+    }
 }

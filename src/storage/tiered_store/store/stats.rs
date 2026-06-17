@@ -39,9 +39,7 @@ impl TieredStore {
     pub fn remove_block(&mut self, block_idx: usize) {
         if let Some(size) = self.hot_blocks.remove(&block_idx) {
             self.hot_memory -= size;
-            if let Some(pos) = self.hot_lru.iter().position(|&x| x == block_idx) {
-                self.hot_lru.remove(pos);
-            }
+            self.hot_lru.remove(block_idx);
         }
         if let Some(warm) = self.warm_blocks.remove(&block_idx) {
             self.warm_memory -= warm.memory_usage();

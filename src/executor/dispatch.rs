@@ -40,9 +40,6 @@ pub fn last_integrity_hash() -> [u8; 32] {
     LAST_INTEGRITY_HASH.read().map(|g| *g).unwrap_or([0u8; 32])
 }
 
-// A57: last SM9 signature for dangerous operations (not discarded)
-pub(crate) static LAST_SM9_SIGNATURE: once_cell::sync::Lazy<std::sync::Mutex<Option<Vec<u8>>>> =
-    once_cell::sync::Lazy::new(|| std::sync::Mutex::new(None));
 impl DsqpExecutor {
     /// 核心执行函数 - 请求预处理 → 路由分发 → 后置处理
     pub fn execute(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
@@ -95,9 +92,6 @@ impl DsqpExecutor {
                     );
                     if let Ok(sig) = crypto.sm9_sign(payload.as_bytes()) {
                         let verified = crypto.sm9_verify(&sig, payload.as_bytes()).unwrap_or(false);
-                        if let Ok(mut store) = LAST_SM9_SIGNATURE.lock() {
-                            *store = Some(sig);
-                        }
                         tracing::debug!(
                             table = %req.table,
                             op = %req.operation,
@@ -373,6 +367,7 @@ impl DsqpExecutor {
             // v3.8 论文优化
             DsqpOperation::BatchVectorSearch => self.execute_batch_vector_search(req)?,
             DsqpOperation::VectorMerge => self.execute_vector_merge(req)?,
+            DsqpOperation::VectorStats => self.execute_vector_stats(req)?,
             DsqpOperation::CreateView => self.execute_create_view(req)?,
             DsqpOperation::DropView => self.execute_drop_view(req)?,
             DsqpOperation::QueryView => self.execute_query_view(req)?,

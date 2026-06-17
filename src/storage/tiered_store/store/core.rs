@@ -1,7 +1,153 @@
 /// TieredStore 结构定义和基础操作
 use super::super::config::{Tier, TieredConfig, TieredStats};
 use super::super::warm_block::WarmBlock;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
+
+/// 索引双向链表节点（用于 O(1) LRU）
+#[derive(Debug, Clone, Default)]
+struct LruNode {
+    prev: Option<usize>,
+    next: Option<usize>,
+}
+
+/// O(1) LRU 链表
+///
+/// B53 修复：使用索引双向链表替代 VecDeque，实现 O(1) touch/remove。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct IndexLru {
+    /// 节点映射：block_idx → (prev, next)
+    nodes: HashMap<usize, LruNode>,
+    /// 头部（最近最少使用）
+    head: Option<usize>,
+    /// 尾部（最近最多使用）
+    tail: Option<usize>,
+}
+
+impl IndexLru {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// 将块添加到 LRU 尾部（最近最多使用）
+    pub(crate) fn push_back(&mut self, block_idx: usize) {
+        if self.nodes.contains_key(&block_idx) {
+            return;
+        }
+        let node = LruNode {
+            prev: self.tail,
+            next: None,
+        };
+        self.nodes.insert(block_idx, node);
+        if let Some(tail) = self.tail {
+            self.nodes.get_mut(&tail).unwrap().next = Some(block_idx);
+        }
+        self.tail = Some(block_idx);
+        if self.head.is_none() {
+            self.head = Some(block_idx);
+        }
+    }
+
+    /// 将块移动到 LRU 尾部（O(1)）
+    pub(crate) fn touch(&mut self, block_idx: usize) {
+        if !self.nodes.contains_key(&block_idx) {
+            return;
+        }
+        // 如果已经是尾部，无需移动
+        if self.tail == Some(block_idx) {
+            return;
+        }
+        // 从当前位置摘除
+        self.detach(block_idx);
+        // 重新插入尾部
+        self.push_back(block_idx);
+    }
+
+    /// 移除并返回头部（最近最少使用）
+    pub(crate) fn pop_front(&mut self) -> Option<usize> {
+        let head = self.head?;
+        self.remove(head);
+        Some(head)
+    }
+
+    /// 移除指定块（O(1)）
+    pub(crate) fn remove(&mut self, block_idx: usize) {
+        if !self.nodes.contains_key(&block_idx) {
+            return;
+        }
+        self.detach(block_idx);
+        self.nodes.remove(&block_idx);
+    }
+
+    /// 从链表中摘除节点（不删除节点数据）
+    fn detach(&mut self, block_idx: usize) {
+        let node = self.nodes[&block_idx].clone();
+        // 更新前驱节点的 next
+        if let Some(prev) = node.prev {
+            self.nodes.get_mut(&prev).unwrap().next = node.next;
+        } else {
+            // 是头部
+            self.head = node.next;
+        }
+        // 更新后继节点的 prev
+        if let Some(next) = node.next {
+            self.nodes.get_mut(&next).unwrap().prev = node.prev;
+        } else {
+            // 是尾部
+            self.tail = node.prev;
+        }
+    }
+
+    /// 获取所有块（按 LRU 顺序，从头部到尾部）
+    #[allow(dead_code)]
+    pub(crate) fn to_vec(&self) -> Vec<usize> {
+        let mut result = Vec::with_capacity(self.nodes.len());
+        let mut current = self.head;
+        while let Some(idx) = current {
+            result.push(idx);
+            current = self.nodes[&idx].next;
+        }
+        result
+    }
+
+    /// 返回迭代器（按 LRU 顺序，从头部到尾部）
+    pub(crate) fn iter(&self) -> IndexLruIter<'_> {
+        IndexLruIter {
+            lru: self,
+            current: self.head,
+        }
+    }
+}
+
+/// IndexLru 迭代器
+pub(crate) struct IndexLruIter<'a> {
+    lru: &'a IndexLru,
+    current: Option<usize>,
+}
+
+impl<'a> Iterator for IndexLruIter<'a> {
+    type Item = usize;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let idx = self.current?;
+        self.current = self.lru.nodes[&idx].next;
+        Some(idx)
+    }
+}
+
+/// 实现 IntoIterator for &IndexLru，支持 `for &idx in &lru` 语法
+impl<'a> IntoIterator for &'a IndexLru {
+    type Item = usize;
+    type IntoIter = IndexLruIter<'a>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
 
 /// 分层存储管理器
 pub struct TieredStore {
@@ -9,14 +155,15 @@ pub struct TieredStore {
     pub(crate) config: TieredConfig,
     /// Hot 层：block_idx → 内存大小
     pub(crate) hot_blocks: HashMap<usize, usize>,
-    /// Hot 层 LRU 队列
-    pub(crate) hot_lru: VecDeque<usize>,
+    /// Hot 层 LRU 链表（O(1) 操作）
+    /// B53: 使用索引双向链表替代 VecDeque，实现 O(1) touch/remove。
+    pub(crate) hot_lru: IndexLru,
     /// Hot 层总内存
     pub(crate) hot_memory: usize,
     /// Warm 层：block_idx → WarmBlock
     pub(crate) warm_blocks: HashMap<usize, WarmBlock>,
-    /// Warm 层 LRU 队列
-    pub(crate) warm_lru: VecDeque<usize>,
+    /// Warm 层 LRU 链表（O(1) 操作）
+    pub(crate) warm_lru: IndexLru,
     /// Warm 层总内存
     pub(crate) warm_memory: usize,
     /// Cold 层块索引集合
@@ -30,10 +177,10 @@ impl TieredStore {
         TieredStore {
             config,
             hot_blocks: HashMap::new(),
-            hot_lru: VecDeque::new(),
+            hot_lru: IndexLru::new(),
             hot_memory: 0,
             warm_blocks: HashMap::new(),
-            warm_lru: VecDeque::new(),
+            warm_lru: IndexLru::new(),
             warm_memory: 0,
             cold_blocks: Vec::new(),
             stats: TieredStats::default(),
@@ -55,17 +202,11 @@ impl TieredStore {
         self.hot_memory += size;
     }
 
-    /// 触摸一个 Hot 块（将其移动到 LRU 队尾）
+    /// 触摸一个 Hot 块（将其移动到 LRU 队尾，O(1)）
     ///
-    /// B53: 当前实现使用 VecDeque 的 O(n) 线性扫描。
-    /// 对于 Hot 块数量 < 1000 的场景，O(n) 的常数因子极小（缓存友好），
-    /// 实测性能足够。如未来 Hot 块规模显著增长，
-    /// 可改为 HashMap<block_idx, cursor> + 双向链表实现 O(1) LRU。
+    /// B53 修复：使用索引双向链表实现 O(1) touch，替代原 VecDeque O(n) 线性扫描。
     pub fn touch_hot(&mut self, block_idx: usize) {
-        if let Some(pos) = self.hot_lru.iter().position(|&x| x == block_idx) {
-            self.hot_lru.remove(pos);
-            self.hot_lru.push_back(block_idx);
-        }
+        self.hot_lru.touch(block_idx);
     }
 
     /// 获取块所在的层

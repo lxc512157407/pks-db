@@ -7,6 +7,7 @@
 ///
 /// 性能优化：
 /// - x86_64 平台自动使用 AVX2+FMA SIMD 指令
+/// - aarch64 平台自动使用 NEON SIMD 指令（OPT-3，嵌入式 ARM 优化）
 /// - 其他平台回退到标量实现
 use std::cmp::Ordering;
 
@@ -82,6 +83,42 @@ unsafe fn distance_l2_simd_avx2(a: &[f32], b: &[f32]) -> f32 {
     final_sum.sqrt()
 }
 
+/// OPT-3: ARM NEON 加速的 L2 距离计算（aarch64 嵌入式优化）
+///
+/// 每次处理 4 个 f32（128-bit NEON 寄存器），预期提升 30-50%。
+/// NEON 在 aarch64 上是标配，无需运行时检测。
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+unsafe fn distance_l2_simd_neon(a: &[f32], b: &[f32]) -> f32 {
+    use std::arch::aarch64::*;
+
+    let n = a.len();
+    let mut sum = vdupq_n_f32(0.0);
+    let mut i = 0;
+
+    // 每次处理 4 个 f32
+    while i + 4 <= n {
+        let va = vld1q_f32(a.as_ptr().add(i));
+        let vb = vld1q_f32(b.as_ptr().add(i));
+        let diff = vsubq_f32(va, vb);
+        let sq = vmulq_f32(diff, diff);
+        sum = vaddq_f32(sum, sq);
+        i += 4;
+    }
+
+    // NEON 横向相加
+    let mut final_sum = vaddvq_f32(sum);
+
+    // 剩余标量处理
+    while i < n {
+        let diff = a[i] - b[i];
+        final_sum += diff * diff;
+        i += 1;
+    }
+
+    final_sum.sqrt()
+}
+
 fn distance_l2_simd(a: &[f32], b: &[f32]) -> f32 {
     #[cfg(target_arch = "x86_64")]
     {
@@ -89,6 +126,14 @@ fn distance_l2_simd(a: &[f32], b: &[f32]) -> f32 {
             unsafe {
                 return distance_l2_simd_avx2(a, b);
             }
+        }
+    }
+
+    // OPT-3: aarch64 NEON 加速（嵌入式 ARM 平台）
+    #[cfg(target_arch = "aarch64")]
+    {
+        unsafe {
+            return distance_l2_simd_neon(a, b);
         }
     }
 
@@ -166,6 +211,14 @@ fn distance_cosine_simd(a: &[f32], b: &[f32]) -> f32 {
         }
     }
 
+    // OPT-3: aarch64 NEON 加速（嵌入式 ARM 平台）
+    #[cfg(target_arch = "aarch64")]
+    {
+        unsafe {
+            return distance_cosine_simd_neon(a, b);
+        }
+    }
+
     let dot: f32 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
     let norm_a: f32 = a.iter().map(|x| x * x).sum::<f32>().sqrt();
     let norm_b: f32 = b.iter().map(|x| x * x).sum::<f32>().sqrt();
@@ -173,6 +226,48 @@ fn distance_cosine_simd(a: &[f32], b: &[f32]) -> f32 {
         return 1.0;
     }
     1.0 - dot / (norm_a * norm_b)
+}
+
+/// OPT-3: ARM NEON 加速的余弦距离计算（aarch64 嵌入式优化）
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+unsafe fn distance_cosine_simd_neon(a: &[f32], b: &[f32]) -> f32 {
+    use std::arch::aarch64::*;
+
+    let n = a.len();
+    let mut dot = vdupq_n_f32(0.0);
+    let mut norm_a = vdupq_n_f32(0.0);
+    let mut norm_b = vdupq_n_f32(0.0);
+    let mut i = 0;
+
+    while i + 4 <= n {
+        let va = vld1q_f32(a.as_ptr().add(i));
+        let vb = vld1q_f32(b.as_ptr().add(i));
+        dot = vaddq_f32(dot, vmulq_f32(va, vb));
+        norm_a = vaddq_f32(norm_a, vmulq_f32(va, va));
+        norm_b = vaddq_f32(norm_b, vmulq_f32(vb, vb));
+        i += 4;
+    }
+
+    let mut final_dot = vaddvq_f32(dot);
+    let mut final_norm_a = vaddvq_f32(norm_a);
+    let mut final_norm_b = vaddvq_f32(norm_b);
+
+    while i < n {
+        final_dot += a[i] * b[i];
+        final_norm_a += a[i] * a[i];
+        final_norm_b += b[i] * b[i];
+        i += 1;
+    }
+
+    final_norm_a = final_norm_a.sqrt();
+    final_norm_b = final_norm_b.sqrt();
+
+    if final_norm_a == 0.0 || final_norm_b == 0.0 {
+        1.0
+    } else {
+        1.0 - final_dot / (final_norm_a * final_norm_b)
+    }
 }
 
 // ========================================================================
@@ -224,8 +319,43 @@ fn distance_ip_simd(a: &[f32], b: &[f32]) -> f32 {
         }
     }
 
+    // OPT-3: aarch64 NEON 加速（嵌入式 ARM 平台）
+    #[cfg(target_arch = "aarch64")]
+    {
+        unsafe {
+            return distance_ip_simd_neon(a, b);
+        }
+    }
+
     let dot: f32 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
     -dot
+}
+
+/// OPT-3: ARM NEON 加速的内积距离计算（aarch64 嵌入式优化）
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+unsafe fn distance_ip_simd_neon(a: &[f32], b: &[f32]) -> f32 {
+    use std::arch::aarch64::*;
+
+    let n = a.len();
+    let mut dot = vdupq_n_f32(0.0);
+    let mut i = 0;
+
+    while i + 4 <= n {
+        let va = vld1q_f32(a.as_ptr().add(i));
+        let vb = vld1q_f32(b.as_ptr().add(i));
+        dot = vaddq_f32(dot, vmulq_f32(va, vb));
+        i += 4;
+    }
+
+    let mut final_dot = vaddvq_f32(dot);
+
+    while i < n {
+        final_dot += a[i] * b[i];
+        i += 1;
+    }
+
+    -final_dot
 }
 
 // ========================================================================

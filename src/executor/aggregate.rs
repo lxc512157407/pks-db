@@ -237,6 +237,26 @@ impl DsqpExecutor {
             PksError::ValidationError("Aggregate 操作必须提供 aggregate 规格".into())
         })?;
 
+        // A60: 检测并执行跨表 JOIN 聚合（将死代码接入流程）
+        // 当 filters 或 fields 涉及跨表字段时，先执行 JOIN 再做聚合
+        let join_tables = Self::detect_join_tables(req);
+        if !join_tables.is_empty() {
+            // 先执行 JOIN 获取联合结果行，再对这些行进行聚合
+            let join_response = self.execute_select_joined(req, &join_tables)?;
+            let aggregated_data = self.execute_aggregate_joined(&join_response.data, agg_spec);
+            let total = aggregated_data.len() as u64;
+            return Ok(DsqpResponse {
+                status: "success".into(),
+                data: aggregated_data,
+                total: Some(total),
+                operation: "aggregate".into(),
+                table: req.table.clone(),
+                error: None,
+                error_code: None,
+                ..Default::default()
+            });
+        }
+
         let stf = Self::extract_table_filters(&req.filters, &req.table);
 
         // MM 快速路径：简单 COUNT(*) 无 GROUP BY 无 filter 无 HAVING → O(1)

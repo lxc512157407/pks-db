@@ -5,6 +5,7 @@
 
 use super::types::{BatchResult, Journal, JournalWriter, MmapState, SyncPolicy};
 use crate::storage::bitcask::format;
+use crate::storage::bitcask::vlog::ScanMode;
 use arc_swap::ArcSwap;
 use memmap2::Mmap;
 use std::fs::{self, OpenOptions};
@@ -208,6 +209,34 @@ impl Journal {
     /// 文件大小
     pub fn file_size(&self) -> u64 {
         self.writer.lock().unwrap().write_pos
+    }
+
+    /// 根据 ScanMode 设置 mmap 预取策略（eMMC 读优化）
+    ///
+    /// 点查禁用预读减少带宽浪费，全表扫描启用顺序预读最大化吞吐。
+    /// 非 Linux/Android 平台自动降级为空操作。
+    pub fn advise_access_pattern(&self, mode: ScanMode) -> std::io::Result<()> {
+        let state = self.mmap_state.load();
+        if state.len == 0 {
+            return Ok(());
+        }
+
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            let advice = match mode {
+                ScanMode::PointLookup => memmap2::Advice::Random,
+                ScanMode::FullScan => memmap2::Advice::Sequential,
+                ScanMode::RangeScan => memmap2::Advice::WillNeed,
+            };
+            state.mmap.advise(advice)?;
+        }
+
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        {
+            let _ = mode;
+        }
+
+        Ok(())
     }
 }
 

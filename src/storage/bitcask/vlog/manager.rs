@@ -164,6 +164,14 @@ impl VLogManager {
         segment.file.sync_data()
     }
 
+    /// OPT-1: 对活跃 segment 设置 mmap 预取策略（eMMC 读优化）
+    ///
+    /// 大 value 分离存储场景下，点查/扫描前调整 vlog 预读行为。
+    pub fn advise_access_pattern(&self, mode: super::segment::ScanMode) -> std::io::Result<()> {
+        let segment = self.active_segment.lock();
+        segment.advise_access_pattern(mode)
+    }
+
     /// 是否应该分离此 value
     #[inline]
     pub fn should_separate(&self, value_len: usize) -> bool {
@@ -201,8 +209,11 @@ impl VLogManager {
                                 if name.starts_with(&prefix) && name.ends_with(".vlog") {
                                     // 不删除新的活跃 segment 文件
                                     let is_new_segment = {
-                                        let suffix = &name[prefix.len()..name.len() - ".vlog".len()];
-                                        suffix.parse::<u16>().map_or(false, |id| id == new_segment_id)
+                                        let suffix =
+                                            &name[prefix.len()..name.len() - ".vlog".len()];
+                                        suffix
+                                            .parse::<u16>()
+                                            .map_or(false, |id| id == new_segment_id)
                                     };
                                     if !is_new_segment {
                                         let _ = fs::remove_file(entry.path());

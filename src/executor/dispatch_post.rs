@@ -153,8 +153,21 @@ impl DsqpExecutor {
         }
     }
 
-    /// 丰富响应元数据：trace_id, has_more
+    /// 丰富响应元数据：trace_id, has_more, integrity_hash
     fn enrich_response_metadata(&self, req: &DsqpRequest, response: &mut DsqpResponse) {
+        // A58: 填充最新数据完整性哈希（用于外部审计）
+        let hash = super::dispatch::last_integrity_hash();
+        if hash != [0u8; 32] {
+            // 简单的 hex 编码实现
+            const HEX_CHARS: &[u8; 16] = b"0123456789abcdef";
+            let mut hex_str = String::with_capacity(64);
+            for &byte in &hash {
+                hex_str.push(HEX_CHARS[(byte >> 4) as usize] as char);
+                hex_str.push(HEX_CHARS[(byte & 0x0f) as usize] as char);
+            }
+            response.integrity_hash = Some(hex_str);
+        }
+
         if let Some(ref tid) = req.trace_id {
             response.trace_id = Some(tid.clone());
         }

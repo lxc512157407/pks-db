@@ -1,4 +1,4 @@
-﻿/// PKS-DB 自研 Bitcask 数据库引擎
+/// PKS-DB 自研 Bitcask 数据库引擎
 ///
 /// 基于 emdb 设计思想自行实现，关键改进：
 /// 1. 真正的 group commit（emdb 的 Group 退化为 OnEachFlush）
@@ -16,6 +16,31 @@ use std::sync::Arc;
 pub use self::error::{EngineError, EngineResult};
 pub(crate) use self::namespace::NamespaceRuntime;
 
+/// A62: ZoneMap 策略学习统计
+///
+/// 记录两种策略的性能采样，用于在线学习最佳切换阈值
+#[derive(Debug, Clone)]
+pub struct ZoneMapStrategyStats {
+    /// 倒排索引路径的平均耗时（微秒/匹配行）
+    pub inverted_avg_us_per_row: f32,
+    /// ZoneMap 扫描路径的平均耗时（微秒/扫描行）
+    pub zonemap_avg_us_per_row: f32,
+    /// 采样次数（用于平滑更新）
+    pub samples: u32,
+}
+
+impl Default for ZoneMapStrategyStats {
+    fn default() -> Self {
+        Self {
+            // 初始假设：倒排 10us/行，ZoneMap 1us/行
+            // 即 10% 匹配率时两者相当，初始阈值设 0.3 偏保守
+            inverted_avg_us_per_row: 10.0,
+            zonemap_avg_us_per_row: 1.0,
+            samples: 0,
+        }
+    }
+}
+
 mod delete;
 mod direct_scan;
 mod direct_scan_raw;
@@ -28,11 +53,13 @@ mod namespace;
 mod namespace_mgmt;
 mod open;
 mod scan;
+mod value_reader;
 
 use super::format;
 use super::journal::SyncPolicy;
 use super::region::RegionManager;
 use super::vlog::VLogManager;
+use crate::storage::secure_record::provider_utils::clear_encrypted_tag;
 
 pub struct PksEngine {
     pub(crate) regions: RegionManager,
@@ -46,6 +73,15 @@ pub struct PksEngine {
     path: Option<PathBuf>,
     fidx_sender: std::sync::mpsc::SyncSender<(u16, fidx_worker::FidxMsg)>,
     _fidx_worker: Option<std::thread::JoinHandle<()>>,
+    /// A62: ZoneMap 自适应阈值学习器
+    ///
+    /// 当前最佳 ZoneMap 扫描阈值（匹配率超过该值时用 ZoneMap 纯扫描）
+    /// 范围 [0.05, 0.8]，初始 0.3（30% 匹配率触发切换）
+    /// 用 AtomicU32 存储 f32 的位模式（AtomicF32 不是标准库类型）
+    pub(crate) zone_map_threshold: std::sync::atomic::AtomicU32,
+    /// A62: 策略切换统计（用于在线学习调整阈值）
+    /// 记录两种策略的相对性能采样，平滑更新阈值
+    pub(crate) zone_map_stats: std::sync::Mutex<ZoneMapStrategyStats>,
 }
 
 impl Drop for PksEngine {
@@ -75,7 +111,7 @@ impl PksEngine {
                     return None;
                 }
                 let tag = slice[0];
-                let record_type = tag & !format::TAG_ENCRYPTED_BIT;
+                let record_type = clear_encrypted_tag(tag);
                 if record_type != format::TAG_INSERT {
                     return None;
                 }
@@ -104,172 +140,6 @@ impl PksEngine {
             })
             .map_err(EngineError::Io)?
             .ok_or(EngineError::KeyNotFound)
-    }
-
-    /// 零拷贝快速路径：从 slice 中解析 VLog 引用并读取值
-    ///
-    /// 返回 Some(result) 表示成功解析，None 表示 slice 数据不完整需回退
-    fn zero_copy_vlog_value(
-        &self,
-        slice: &[u8],
-        header_size: usize,
-        key_len: usize,
-    ) -> Option<Option<Vec<u8>>> {
-        let vlog_ref_start = header_size + key_len;
-        let vlog_ref_end = vlog_ref_start + 10;
-        if slice.len() < vlog_ref_end {
-            return None;
-        }
-        let vlog_segment = u16::from_le_bytes([slice[vlog_ref_start], slice[vlog_ref_start + 1]]);
-        let vlog_offset = u32::from_le_bytes([
-            slice[vlog_ref_start + 2],
-            slice[vlog_ref_start + 3],
-            slice[vlog_ref_start + 4],
-            slice[vlog_ref_start + 5],
-        ]);
-        let vlog_value_len = u32::from_le_bytes([
-            slice[vlog_ref_start + 6],
-            slice[vlog_ref_start + 7],
-            slice[vlog_ref_start + 8],
-            slice[vlog_ref_start + 9],
-        ]);
-        let vref = super::vlog::VLogRef {
-            segment_id: vlog_segment,
-            offset: vlog_offset,
-            value_len: vlog_value_len,
-        };
-        Some(self.vlog.read(&vref).ok())
-    }
-
-    /// 零拷贝快速路径：从 slice 中解析内联普通值
-    ///
-    /// 返回 Some(result) 表示成功解析，None 表示 slice 数据不完整需回退
-    fn zero_copy_inline_value(
-        &self,
-        slice: &[u8],
-        header_size: usize,
-        key_len: usize,
-    ) -> Option<Option<Vec<u8>>> {
-        let value_len_offset = header_size + key_len;
-        let value_start = value_len_offset + 4;
-        if slice.len() < value_start {
-            return None;
-        }
-        let value_len = u32::from_le_bytes([
-            slice[value_len_offset],
-            slice[value_len_offset + 1],
-            slice[value_len_offset + 2],
-            slice[value_len_offset + 3],
-        ]) as usize;
-        if value_len == 0 {
-            return Some(Some(Vec::new()));
-        }
-        let value_end = value_start + value_len;
-        if slice.len() >= value_end {
-            Some(Some(slice[value_start..value_end].to_vec()))
-        } else {
-            None
-        }
-    }
-
-    /// 回退路径：通过普通 I/O 解析 VLog 引用并读取值
-    fn fallback_vlog_value(
-        &self,
-        payload_offset: u64,
-        header_size: usize,
-        key_len: usize,
-    ) -> EngineResult<Option<Vec<u8>>> {
-        let vlog_ref_start = header_size + key_len;
-        let vlog_ref = self
-            .regions
-            .read_at(payload_offset + vlog_ref_start as u64, 10)?;
-        let vlog_segment = u16::from_le_bytes([vlog_ref[0], vlog_ref[1]]);
-        let vlog_offset = u32::from_le_bytes([vlog_ref[2], vlog_ref[3], vlog_ref[4], vlog_ref[5]]);
-        let vlog_value_len =
-            u32::from_le_bytes([vlog_ref[6], vlog_ref[7], vlog_ref[8], vlog_ref[9]]);
-        let vref = super::vlog::VLogRef {
-            segment_id: vlog_segment,
-            offset: vlog_offset,
-            value_len: vlog_value_len,
-        };
-        Ok(self.vlog.read(&vref).ok())
-    }
-
-    /// 回退路径：通过普通 I/O 读取内联普通值
-    fn fallback_inline_value(
-        &self,
-        payload_offset: u64,
-        header_size: usize,
-        key_len: usize,
-    ) -> EngineResult<Option<Vec<u8>>> {
-        let value_len_offset = header_size + key_len;
-        let value_len_buf = self
-            .regions
-            .read_at(payload_offset + value_len_offset as u64, 4)?;
-        let value_len = u32::from_le_bytes(value_len_buf.as_slice().try_into().unwrap()) as usize;
-        if value_len == 0 {
-            return Ok(Some(Vec::new()));
-        }
-        let value_start = value_len_offset + 4;
-        let value = self
-            .regions
-            .read_at(payload_offset + value_start as u64, value_len)?;
-        Ok(Some(value))
-    }
-
-    /// 读取指定偏移处的值（零拷贝快速路径 + 回退路径）
-    #[inline]
-    pub(crate) fn read_value_at(
-        &self,
-        payload_offset: u64,
-        expected_ns: u16,
-    ) -> EngineResult<Option<Vec<u8>>> {
-        let header_size = 1 + 2 + 2;
-        let initial_read = header_size + 256 + 4 + 4096;
-        let result = self
-            .regions
-            .read_zero_copy(payload_offset, initial_read, |slice| {
-                if slice.len() < header_size {
-                    return None;
-                }
-                let record_type = slice[0] & !format::TAG_ENCRYPTED_BIT;
-                if u16::from_le_bytes([slice[1], slice[2]]) != expected_ns {
-                    return None;
-                }
-                let key_len = u16::from_le_bytes([slice[3], slice[4]]) as usize;
-                if record_type == format::TAG_VLOG_INSERT {
-                    return self.zero_copy_vlog_value(slice, header_size, key_len);
-                }
-                if record_type != format::TAG_INSERT {
-                    return None;
-                }
-                self.zero_copy_inline_value(slice, header_size, key_len)
-            })
-            .ok()
-            .flatten();
-        if let Some(value) = result {
-            return Ok(value);
-        }
-        self.read_value_fallback(payload_offset, header_size)
-    }
-
-    /// 回退路径：零拷贝读取失败时，通过普通 I/O 逐步读取值
-    fn read_value_fallback(
-        &self,
-        payload_offset: u64,
-        header_size: usize,
-    ) -> EngineResult<Option<Vec<u8>>> {
-        let header = self.regions.read_at(payload_offset, header_size)?;
-        let record_type = header[0] & !format::TAG_ENCRYPTED_BIT;
-        if record_type == format::TAG_VLOG_INSERT {
-            let key_len = u16::from_le_bytes([header[3], header[4]]) as usize;
-            return self.fallback_vlog_value(payload_offset, header_size, key_len);
-        }
-        if record_type != format::TAG_INSERT {
-            return Ok(None);
-        }
-        let key_len = u16::from_le_bytes([header[3], header[4]]) as usize;
-        self.fallback_inline_value(payload_offset, header_size, key_len)
     }
 
     pub fn count(&self, ns_name: &str) -> EngineResult<u64> {

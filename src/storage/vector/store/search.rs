@@ -18,6 +18,23 @@ fn query_features_fingerprint(features: &[f32]) -> Vec<u8> {
 
 impl VectorStore {
     pub fn search(&mut self, query: &[f32], k: usize) -> Vec<SearchResult> {
+        // A24: Ensemble Learned Bloom Filter 预筛（ICML 2025）
+        // 使用查询特征向量预测是否值得继续搜索，提前过滤无意义查询
+        if let Some(ref bf) = self.bloom_filter {
+            let dim = query.len();
+            let query_features: Vec<f32> = vec![
+                0.0,
+                dim as f32,
+                query.iter().sum::<f32>() / dim as f32,
+                (query.iter().map(|x| x * x).sum::<f32>() / dim as f32).sqrt(),
+            ];
+            // 布隆过滤器判负：查询特征不在训练分布中，返回空结果
+            if !bf.contains(&query_features) {
+                tracing::debug!("A24: Bloom Filter 预筛判定查询为负，返回空结果");
+                return Vec::new();
+            }
+        }
+
         // A20: 先查语义缓存，命中则直接返回
         if let Some(cached) = self.semantic_cache_optimizer.lookup(query) {
             tracing::debug!(results = cached.len(), "A20: 语义缓存命中");

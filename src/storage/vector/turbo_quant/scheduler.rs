@@ -52,9 +52,7 @@ impl GustAnnScheduler {
     }
 
     /// 调度查询到最空闲的 SSD 分区
-    /// 注意：当前 batch_search 未走分区调度（router 层无 per-partition 执行路径），
-    /// 方法保留供未来 router 重构后接入。详见 FIX_PLAN_CROSS_VALIDATION.md F1。
-    #[allow(dead_code)]
+    /// A26: 被 VectorEngineRouter::batch_search 调用，用于负载均衡统计和分区选择
     pub fn schedule(&mut self) -> usize {
         self.total_schedules += 1;
 

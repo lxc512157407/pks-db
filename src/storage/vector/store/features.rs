@@ -115,10 +115,11 @@ impl VectorStore {
                     .map(|feat| feat.iter().map(|&x| x + 0.3 - x * 0.2).collect())
                     .collect();
                 for i in 0..5 {
+                    let base = (i as f32 + 1.0) / 6.0; // 0.17..0.83 均匀分布
                     negs.push(vec![
-                        ((i % 7) as f32 * 0.7).sin(),
-                        dim * 0.8,
-                        ((i % 5) as f32 * 0.4).cos(),
+                        base * dim * 0.1,           // 低值区域
+                        dim * 0.8,                  // 固定维度值
+                        base * dim * 0.3 + 0.1,     // 中值区域
                         ((i % 3 + 1) as f32 * 0.3 + 0.1),
                     ]);
                 }
@@ -129,14 +130,16 @@ impl VectorStore {
                 );
                 negs
             } else {
-                tracing::debug!("A24: 查询特征不足，使用分布估计负样本");
+                // A24: 查询特征不足时，使用基于维度的分布估计负样本（不再使用 sin/cos 合成）
+                tracing::debug!("A24: 查询特征不足，使用维度分布估计负样本");
                 (0..10)
                     .map(|i| {
+                        let base = (i as f32 + 1.0) / 11.0; // 0.09..0.91 均匀分布
                         vec![
-                            0.0,
-                            dim,
-                            (i as f32 * 0.5).sin() * dim * 0.1,
-                            ((i as f32 * 0.3).cos()).abs() * dim * 0.05 + 1.0,
+                            base * dim * 0.1,           // 低值区域
+                            dim * (1.0 - base * 0.2),   // 高值区域
+                            base * dim * 0.3 + 0.1,     // 中值区域
+                            (1.0 - base) * dim * 0.05 + 1.0, // 反向分布
                         ]
                     })
                     .collect()
@@ -204,10 +207,10 @@ impl VectorStore {
     /// 带用户权限过滤的搜索（权限过滤推入搜索过程）
     pub fn search_with_rbac(&mut self, query: &[f32], k: usize, user_id: u64) -> Vec<SearchResult> {
         if let Some(ref rbac) = self.rbac {
-            let searchable = rbac.get_searchable_vectors(user_id);
-            // A33: 将权限过滤推入搜索过程，使用 search_filtered 替代 search+后过滤
+            // A33: 使用 make_search_filter 生成权限过滤闭包，推入 HNSW 搜索过程
+            let filter = rbac.make_search_filter(user_id);
             self.router
-                .search_filtered(query, k, |id| searchable.contains(&id))
+                .search_filtered(query, k, |id| filter(id))
                 .into_iter()
                 .map(|(id, score)| SearchResult { id, score })
                 .collect()

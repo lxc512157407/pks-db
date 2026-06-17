@@ -9,6 +9,7 @@
 //!   6. 返回增强结果
 
 use std::collections::HashMap;
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
@@ -42,6 +43,10 @@ pub struct ScoreBreakdown {
 }
 
 /// GraphRAG 引擎
+///
+/// B34: communities_cache 使用 Mutex 实现内部可变性，
+/// 使 search() 方法可以在 &self 下惰性更新社区缓存，
+/// 从而允许调用方使用读锁而非写锁。
 pub struct GraphRagEngine {
     pub(crate) kg: KnowledgeGraph,
     pub(crate) sketch: HourglassSketch,
@@ -51,8 +56,9 @@ pub struct GraphRagEngine {
     pub(crate) extractor: EntityExtractor,
     pub(crate) doc_entity_map: HashMap<u64, Vec<String>>,
     pub(crate) entity_doc_map: HashMap<String, Vec<u64>>,
-    pub(crate) communities_cache: Vec<Community>,
-    pub(crate) communities_dirty: bool,
+    /// B34: 使用 Mutex 实现线程安全的内部可变性
+    communities_cache: Mutex<Vec<Community>>,
+    communities_dirty: Mutex<bool>,
     pub(crate) dim: usize,
     /// GNN 检索器（enable_gnn_rag 后初始化）
     gnn_retriever: Option<GnnRagRetriever>,
@@ -73,8 +79,8 @@ impl GraphRagEngine {
             extractor: EntityExtractor::with_default(),
             doc_entity_map: HashMap::new(),
             entity_doc_map: HashMap::new(),
-            communities_cache: Vec::new(),
-            communities_dirty: true,
+            communities_cache: Mutex::new(Vec::new()),
+            communities_dirty: Mutex::new(true),
             dim,
             gnn_retriever: None,
             diff_retriever: None,
@@ -260,12 +266,23 @@ impl GraphRagEngine {
 
     // 注：build_results 已拆至 engine_build.rs
 
-    pub fn get_communities(&mut self) -> Vec<Community> {
-        if self.communities_dirty {
-            self.communities_cache = detect_communities(&self.kg);
-            self.communities_dirty = false;
+    /// 获取社区缓存（惰性更新）
+    ///
+    /// B34: 使用 Mutex 实现内部可变性，使 search() 可在 &self 下调用
+    pub fn get_communities(&self) -> Vec<Community> {
+        let mut dirty = self.communities_dirty.lock().unwrap_or_else(|e| e.into_inner());
+        if *dirty {
+            let mut cache = self.communities_cache.lock().unwrap_or_else(|e| e.into_inner());
+            *cache = detect_communities(&self.kg);
+            *dirty = false;
         }
-        self.communities_cache.clone()
+        self.communities_cache.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// 标记社区缓存需要更新（B34: 线程安全）
+    pub fn mark_communities_dirty(&self) {
+        let mut dirty = self.communities_dirty.lock().unwrap_or_else(|e| e.into_inner());
+        *dirty = true;
     }
 
     pub fn kg_stats(&self) -> super::super::kg_reasoner::KgStats {

@@ -16,6 +16,8 @@ impl HnswIndex {
     ///
     /// 延迟降 4x，召回率保持不变
     pub(super) fn compute_ada_ef(&self, query: &[f32], k: usize) -> usize {
+        use smallvec::SmallVec;
+
         let base_ef = self.config.ef_search;
 
         // 采样计算距离分布
@@ -25,7 +27,11 @@ impl HnswIndex {
         }
 
         let live_count = self.id_map.len();
-        let mut distances: Vec<f32> = Vec::with_capacity(sample_size);
+        // OPT-8: SmallVec 栈上分配，避免每次查询的堆分配
+        //
+        // 采样最多 50 个距离（200 字节），用 SmallVec<[f32; 64]>（256 字节）
+        // 完全在栈上，消除堆分配开销。这是每次查询的热路径。
+        let mut distances: SmallVec<[f32; 64]> = SmallVec::with_capacity(sample_size);
         for sample_idx in 0..sample_size {
             let target_rank = sample_idx * live_count / sample_size;
             if let Some(node) = self
@@ -141,11 +147,41 @@ impl HnswIndex {
 
     /// FAVOR 过滤搜索：向量搜索 + 结构化过滤融合（SIGMOD 2026）
     ///
-    /// 搜索过程中实时剪枝，不满足过滤条件的节点不入候选集
-    /// 比先搜后过滤（over-fetch + filter）效率更高：
-    /// - 候选池更小 → 搜索更快收敛
-    /// - 无需 expansion 参数猜测
+    /// 智能路由：根据过滤选择率自动选择最优算法
+    /// - 选择率 > 30%: search_filtered_overfetch（快，复用 search_layer）
+    /// - 选择率 ≤ 30%: search_dabs_filtered（保证充足结果）
     pub fn search_filtered<F>(&self, query: &[f32], k: usize, filter: F) -> Vec<(VectorId, f32)>
+    where
+        F: Fn(VectorId) -> bool,
+    {
+        // 采样估算过滤选择率
+        let sample_size = 100.min(self.nodes.len());
+        let matched = self
+            .nodes
+            .iter()
+            .filter_map(|n| n.as_ref())
+            .take(sample_size)
+            .filter(|n| filter(n.id))
+            .count();
+        let selectivity = if sample_size > 0 {
+            matched as f32 / sample_size as f32
+        } else {
+            1.0
+        };
+
+        // 智能路由：低选择率用内联过滤，高选择率用 overfetch
+        if selectivity <= 0.3 {
+            self.search_dabs_filtered(query, k, filter)
+        } else {
+            self.search_filtered_overfetch(query, k, filter)
+        }
+    }
+
+    /// FAVOR 过滤搜索 - Overfetch 策略
+    ///
+    /// 搜索过程中实时剪枝，不满足过滤条件的节点不入候选集
+    /// 适用于过滤选择率较高（>30%）的场景
+    fn search_filtered_overfetch<F>(&self, query: &[f32], k: usize, filter: F) -> Vec<(VectorId, f32)>
     where
         F: Fn(VectorId) -> bool,
     {

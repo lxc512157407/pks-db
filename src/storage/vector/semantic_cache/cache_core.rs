@@ -15,7 +15,10 @@ pub(crate) struct SemanticCacheEntry {
     /// 缓存的检索结果 (id, score)
     pub results: Vec<(u64, f32)>,
     /// 创建时间
+    #[allow(dead_code)]
     pub created_at: Instant,
+    /// 最近一次访问时间（A11: 用于 LRU 淘汰）
+    pub last_accessed: Instant,
     /// 命中次数
     pub hits: u64,
     /// 相似度阈值（vCache 动态调整）
@@ -142,6 +145,7 @@ impl SemanticCacheOptimizer {
         if dist <= entry.similarity_threshold {
             entry.hits += 1;
             entry.vcache_accepts += 1;
+            entry.last_accessed = Instant::now(); // A11: LRU — 更新最近访问时间
             entry.similarity_threshold = (entry.similarity_threshold * 1.001).min(0.1);
             Some(entry.results.clone())
         } else {
@@ -156,12 +160,14 @@ impl SemanticCacheOptimizer {
         if self.cache.len() >= self.config.max_entries {
             self.evict();
         }
+        let now = Instant::now();
         self.cache.insert(
             bucket,
             SemanticCacheEntry {
                 query_vector: query.to_vec(),
                 results,
-                created_at: Instant::now(),
+                created_at: now,
+                last_accessed: now, // A11: LRU — 初始化最近访问时间
                 hits: 0,
                 similarity_threshold: self.config.similarity_threshold,
                 vcache_accepts: 0,
@@ -170,21 +176,27 @@ impl SemanticCacheOptimizer {
         );
     }
 
-    /// LRU 驱逐（结合 vCache accept 率，优先驱逐低质量条目）
+    /// A11: LRU 驱逐策略
+    ///
+    /// 主排序键：last_accessed（最久未访问优先驱逐）
+    /// 次级排序：vCache accept 率（低质量条目优先驱逐）
     fn evict(&mut self) {
         if self.cache.is_empty() {
             return;
         }
         let mut worst_key = 0u64;
-        let mut worst_score = f32::MAX;
+        // 用 (elapsed_secs, -accept_rate) 作为排序键：
+        // elapsed_secs 越大（越久没访问）越优先驱逐，
+        // accept_rate 越低越优先驱逐。
+        let mut worst_priority = f32::MIN;
         for (&key, entry) in &self.cache {
-            let hit_rate = entry.hits as f32 / entry.created_at.elapsed().as_secs_f32().max(0.001);
+            let elapsed = entry.last_accessed.elapsed().as_secs_f32();
             let accept_rate = entry.vcache_accepts as f32
                 / (entry.vcache_accepts + entry.vcache_rejects + 1) as f32;
-            // 综合 hit 率和 accept 率，低分优先驱逐
-            let score = hit_rate * accept_rate;
-            if score < worst_score {
-                worst_score = score;
+            // LRU 为主：elapsed 占主导；accept_rate 作为次要因子（权重 0.1）
+            let priority = elapsed + accept_rate * 0.1;
+            if priority > worst_priority {
+                worst_priority = priority;
                 worst_key = key;
             }
         }

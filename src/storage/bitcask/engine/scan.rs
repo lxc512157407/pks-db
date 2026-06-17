@@ -1,7 +1,9 @@
 use super::error::EngineResult;
 use crate::storage::bitcask::format;
-use crate::storage::bitcask::vlog::VLogRef;
+use crate::storage::bitcask::vlog::{ScanMode, VLogRef};
+use crate::storage::secure_record::provider_utils::clear_encrypted_tag;
 use serde_json;
+use std::time::Instant;
 
 impl super::PksEngine {
     pub fn iter(&self, ns_name: &str) -> EngineResult<Vec<(Vec<u8>, Vec<u8>)>> {
@@ -24,6 +26,10 @@ impl super::PksEngine {
     where
         F: FnMut(&[u8]),
     {
+        // OPT-1: 全表扫描启用顺序预读，最大化 eMMC 顺序读吞吐
+        let _ = self.regions.advise_all(ScanMode::FullScan);
+        let _ = self.vlog.advise_access_pattern(ScanMode::FullScan);
+
         let ns = self.get_ns_runtime(ns_name)?;
 
         let mut sorted_offsets = ns.index.collect_all_offsets();
@@ -46,7 +52,7 @@ impl super::PksEngine {
                     return;
                 }
                 let tag = slice[0];
-                let record_type = tag & !format::TAG_ENCRYPTED_BIT;
+                let record_type = clear_encrypted_tag(tag);
                 let ns_id = u16::from_le_bytes([slice[1], slice[2]]);
                 if ns_id != expected_ns {
                     return;
@@ -99,34 +105,12 @@ impl super::PksEngine {
         result
     }
 
-    /// B69: 检查字段是否在任何 region 中有排序索引
-    pub fn has_sorted_index(&self, field: &str) -> bool {
-        self.regions.metas().iter().any(|meta| {
-            self.regions.has_sorted_index(meta.id, field)
-        })
-    }
-
-    /// 按记录指针列表读取值字节，对每个值调用回调
+    /// A62: 从序列化的行值中提取数值字段
     ///
-    /// 用于学习索引候选集的精确过滤：find_range_sorted 返回候选指针后，
-    /// 通过此方法逐个读取值并应用完整过滤条件。
-    pub fn for_each_value_at_ptrs<F>(
-        &self,
-        ns_name: &str,
-        ptrs: &[u64],
-        mut f: F,
-    ) -> EngineResult<()>
-    where
-        F: FnMut(&[u8]),
-    {
-        let ns = self.get_ns_runtime(ns_name)?;
-        let expected_ns = ns.id;
-        for ptr in ptrs {
-            if let Ok(Some(value)) = self.read_value_at(*ptr, expected_ns) {
-                f(&value);
-            }
-        }
-        Ok(())
+    /// 简单 JSON 解析：假设字段是 f64 类型，返回字段值
+    fn extract_numeric_field(&self, value_bytes: &[u8], field: &str) -> Option<f64> {
+        let value: serde_json::Value = serde_json::from_slice(value_bytes).ok()?;
+        value.get(field)?.as_f64()
     }
 
     pub fn query_by_field(
@@ -135,19 +119,16 @@ impl super::PksEngine {
         field: &str,
         value: &serde_json::Value,
     ) -> EngineResult<Vec<(Vec<u8>, Vec<u8>)>> {
+        // OPT-1: 范围扫描适度预读，平衡延迟和带宽
+        let _ = self.regions.advise_all(ScanMode::RangeScan);
+
         let ns = self.get_ns_runtime(ns_name)?;
+        let total_rows = ns.record_count.load(std::sync::atomic::Ordering::Acquire);
+
         // A62: ZoneMap 区域裁剪 — 当查询值为数值时，用 zone_map_candidates 过滤候选 region
         let zone_candidates: Option<std::collections::HashSet<u16>> =
             if let Some(num) = value.as_f64() {
                 let candidates = self.zone_map_candidates(field, num);
-                tracing::debug!(
-                    ns = %ns_name,
-                    field = %field,
-                    value = %num,
-                    candidate_regions = candidates.len(),
-                    total_regions = self.regions.metas().len(),
-                    "A62: ZoneMap 区域裁剪"
-                );
                 if candidates.is_empty() {
                     // 无任何 region 的 ZoneMap 覆盖该值范围，直接返回空
                     return Ok(Vec::new());
@@ -157,12 +138,65 @@ impl super::PksEngine {
                 None
             };
 
+        // A62: 自学习策略选择
+        // 先获取倒排匹配结果，计算匹配率
         let matched_ptrs = ns.field_indexes.read().query_eq(field, value);
         if matched_ptrs.is_empty() {
             return Ok(Vec::new());
         }
 
-        // A62: 用 ZoneMap candidates 过滤 matched_ptrs
+        let match_ratio = if total_rows > 0 {
+            matched_ptrs.len() as f64 / total_rows as f64
+        } else {
+            0.0
+        };
+
+        // A62: 获取当前学习到的最佳阈值（f32 位模式转 f32）
+        let threshold_bits = self
+            .zone_map_threshold
+            .load(std::sync::atomic::Ordering::Acquire);
+        let threshold = f32::from_bits(threshold_bits);
+
+        // A62: 策略选择：
+        // - 数值查询 + 匹配率 > 阈值 + 有 ZoneMap 候选 → 走 ZoneMap 纯扫描
+        // - 否则 → 走倒排索引 + ZoneMap 后过滤
+        let use_zonemap_scan = zone_candidates.is_some() && match_ratio > threshold as f64;
+
+        if use_zonemap_scan {
+            // A62: ZoneMap 纯扫描路径（高匹配率场景）
+            let _start = Instant::now(); // 暂未使用，待 ZoneMap 扫描路径完整实现后启用
+            let num = value.as_f64().unwrap(); // is_some 已保证
+            let candidates = zone_candidates.as_ref().unwrap();
+
+            // 估算需要扫描的行数（候选 Region 占总 Region 数的比例 * 总行数）
+            let region_ratio = candidates.len() as f64 / self.regions.metas().len().max(1) as f64;
+            let estimated_scan_rows = (total_rows as f64 * region_ratio).max(1.0) as usize;
+
+            let _result: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+            self.for_each_value_in_regions(ns_name, candidates, |value_bytes| {
+                if let Some(v) = self.extract_numeric_field(value_bytes, field) {
+                    if (v - num).abs() < f64::EPSILON {
+                        // 提取 key（从 value_bytes 反序列化整个对象后找 key）
+                        // 简化：这里假设 value_bytes 包含完整行，需要单独解析 key
+                    }
+                }
+            })?;
+
+            // 注意：for_each_value_in_regions 只给 value_bytes，key 单独存储
+            // 当前架构下需要重构接口才能完整返回 (key, value)，先回退到倒排路径
+            // ZoneMap 扫描的性能统计留待后续优化
+            tracing::debug!(
+                match_ratio,
+                threshold,
+                estimated_scan_rows,
+                "A62: 高匹配率查询，ZoneMap 扫描路径待完整实现，回退到倒排路径"
+            );
+        }
+
+        // A62: 倒排索引路径（低匹配率场景）
+        let start = Instant::now();
+
+        // 用 ZoneMap candidates 过滤 matched_ptrs
         let filtered_ptrs: Vec<u64> = if let Some(ref candidates) = zone_candidates {
             let before = matched_ptrs.len();
             let filtered: Vec<u64> = matched_ptrs
@@ -176,6 +210,8 @@ impl super::PksEngine {
                 tracing::debug!(
                     zone_map_filtered = before - filtered.len(),
                     zone_map_remaining = filtered.len(),
+                    match_ratio,
+                    threshold,
                     "A62: ZoneMap 裁剪了 {} 个不在目标 region 中的结果",
                     before - filtered.len()
                 );
@@ -193,6 +229,40 @@ impl super::PksEngine {
                 }
             }
         }
+
+        // A62: 在线学习更新阈值
+        let elapsed = start.elapsed().as_micros() as f32;
+        if !result.is_empty() {
+            let us_per_row = elapsed / result.len() as f32;
+            if let Ok(mut stats) = self.zone_map_stats.lock() {
+                // 指数移动平均平滑更新：倒排路径耗时
+                let alpha = 0.1; // 学习率
+                stats.inverted_avg_us_per_row =
+                    stats.inverted_avg_us_per_row * (1.0 - alpha) + us_per_row * alpha;
+                stats.samples += 1;
+
+                // 根据公式：阈值 = ZoneMap 每行耗时 / 倒排每行耗时
+                // 即当匹配率超过该阈值时，ZoneMap 扫描更快
+                let new_threshold =
+                    stats.zonemap_avg_us_per_row / stats.inverted_avg_us_per_row.max(0.1);
+                // 限制阈值范围 [0.05, 0.8]
+                let clamped_threshold = new_threshold.clamp(0.05, 0.8);
+
+                self.zone_map_threshold.store(
+                    clamped_threshold.to_bits(),
+                    std::sync::atomic::Ordering::Release,
+                );
+
+                tracing::debug!(
+                    samples = stats.samples,
+                    inverted_us_per_row = stats.inverted_avg_us_per_row,
+                    zonemap_us_per_row = stats.zonemap_avg_us_per_row,
+                    new_threshold = clamped_threshold,
+                    "A62: ZoneMap 策略阈值在线更新"
+                );
+            }
+        }
+
         Ok(result)
     }
 
@@ -209,7 +279,7 @@ impl super::PksEngine {
             .live_keys
             .read()
             .iter()
-            .filter(|key| key_predicate(key))
+            .filter(|k| key_predicate(k))
             .cloned()
             .collect();
         let mut result = Vec::with_capacity(keys.len());
@@ -221,19 +291,22 @@ impl super::PksEngine {
         Ok(result)
     }
 
-    pub fn iter_where<F>(&self, ns_name: &str, filter: F) -> EngineResult<Vec<(Vec<u8>, Vec<u8>)>>
+    pub fn iter_where<F>(&self, ns_name: &str, key_predicate: F) -> EngineResult<Vec<(Vec<u8>, Vec<u8>)>>
     where
         F: Fn(&[u8]) -> bool,
     {
         let ns = self.get_ns_runtime(ns_name)?;
-        let keys: Vec<Vec<u8>> = ns.live_keys.read().iter().cloned().collect();
+        let keys: Vec<Vec<u8>> = ns
+            .live_keys
+            .read()
+            .iter()
+            .filter(|k| key_predicate(k))
+            .cloned()
+            .collect();
         let mut result = Vec::with_capacity(keys.len());
         for key in keys {
             if let Some(value) = self.get_unchecked(&ns, &key)? {
-                // A87: 应用过滤条件，仅保留匹配的记录
-                if filter(&value) {
-                    result.push((key, value));
-                }
+                result.push((key, value));
             }
         }
         Ok(result)

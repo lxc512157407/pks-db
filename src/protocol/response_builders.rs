@@ -46,6 +46,7 @@ impl DsqpResponse {
             total: None,
             operation: "dry_run".into(),
             table: String::new(),
+            integrity_hash: None,
             page: None,
             page_size: None,
             error: if valid {
@@ -76,6 +77,7 @@ impl DsqpResponse {
             total: None,
             operation: operation.into(),
             table: table.into(),
+            integrity_hash: None,
             page: None,
             page_size: None,
             error: None,

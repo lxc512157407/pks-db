@@ -6,9 +6,17 @@ use crate::storage::pks_backend::Row;
 use std::sync::Arc;
 
 impl BitcaskBackend {
-    /// 获取记录实现
+    /// 获取记录实现（A63: 支持事务隔离 - 优先返回活跃事务快照中的旧值）
     pub(crate) fn get_impl(&self, table: &str, key: i64) -> PksResult<Option<Arc<Row>>> {
         let key_bytes = key.to_le_bytes();
+
+        // A63: 事务隔离 - 如果有活跃事务修改了该 key，返回快照中的旧值
+        if let Some(snapshot_bytes) = self.get_snapshot_for_key(table, key) {
+            let bytes = self.open_value_bytes(&snapshot_bytes)?;
+            if let Some(row) = deserialize_row(&bytes, table) {
+                return Ok(Some(Arc::new(row)));
+            }
+        }
 
         if let Some(table_cache) = self.record_cache.read().get(table) {
             if let Some(row) = table_cache.get(&key) {

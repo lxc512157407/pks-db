@@ -42,9 +42,7 @@ impl TieredStore {
     fn remove_from_hot(&mut self, block_idx: usize) {
         if let Some(size) = self.hot_blocks.remove(&block_idx) {
             self.hot_memory -= size;
-            if let Some(pos) = self.hot_lru.iter().position(|&x| x == block_idx) {
-                self.hot_lru.remove(pos);
-            }
+            self.hot_lru.remove(block_idx);
         }
     }
 
@@ -82,9 +80,7 @@ impl TieredStore {
     }
 
     pub(super) fn remove_from_warm_lru(&mut self, block_idx: usize) {
-        if let Some(pos) = self.warm_lru.iter().position(|&x| x == block_idx) {
-            self.warm_lru.remove(pos);
-        }
+        self.warm_lru.remove(block_idx);
     }
 
     /// 返回需要降级的 Hot 块索引列表
@@ -95,7 +91,7 @@ impl TieredStore {
         let excess = self.hot_memory.saturating_sub(self.config.hot_budget);
         let mut to_demote = Vec::new();
         let mut freed = 0usize;
-        for &idx in &self.hot_lru {
+        for idx in &self.hot_lru {
             if let Some(&size) = self.hot_blocks.get(&idx) {
                 to_demote.push(idx);
                 freed += size;

@@ -25,6 +25,9 @@ pub struct DsqpResponse {
     pub total: Option<u64>,
     pub operation: String,
     pub table: String,
+    // A58: 最新数据完整性哈希（国密 SM3）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub integrity_hash: Option<String>,
     // ── 分页 ──
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page: Option<u64>,
@@ -63,6 +66,7 @@ impl Default for DsqpResponse {
             total: None,
             operation: String::new(),
             table: String::new(),
+            integrity_hash: None,
             page: None,
             page_size: None,
             error: None,
@@ -92,6 +96,7 @@ impl DsqpResponse {
             total,
             operation: operation.into(),
             table: table.into(),
+            integrity_hash: None,
             page: None,
             page_size: None,
             error: None,
@@ -115,6 +120,7 @@ impl DsqpResponse {
             total: None,
             operation: operation.into(),
             table: table.into(),
+            integrity_hash: None,
             page: None,
             page_size: None,
             error: Some(err.message),

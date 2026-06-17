@@ -47,14 +47,16 @@ pub fn encode_value(buf: &mut Vec<u8>, v: &serde_json::Value) {
         serde_json::Value::String(s) => {
             buf.push(TAG_STRING);
             let sb = s.as_bytes();
-            buf.extend_from_slice(&(sb.len() as u16).to_le_bytes());
+            // B77: 使用 u32 存储字符串长度，避免 >65535 字节截断
+            buf.extend_from_slice(&(sb.len() as u32).to_le_bytes());
             buf.extend_from_slice(sb);
         }
         other => {
             buf.push(TAG_STRING);
             let json_str = other.to_string();
             let jb = json_str.as_bytes();
-            buf.extend_from_slice(&(jb.len() as u16).to_le_bytes());
+            // B77: 使用 u32 存储字符串长度
+            buf.extend_from_slice(&(jb.len() as u32).to_le_bytes());
             buf.extend_from_slice(jb);
         }
     }
@@ -95,11 +97,12 @@ pub fn decode_value(data: &[u8], pos: &mut usize) -> io::Result<serde_json::Valu
                 .unwrap_or(serde_json::Value::Null))
         }
         TAG_STRING => {
-            if *pos + 2 > data.len() {
+            // B77: 使用 u32 存储字符串长度，与编码端一致
+            if *pos + 4 > data.len() {
                 return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "len"));
             }
-            let len = u16::from_le_bytes(data[*pos..*pos + 2].try_into().unwrap()) as usize;
-            *pos += 2;
+            let len = u32::from_le_bytes(data[*pos..*pos + 4].try_into().unwrap()) as usize;
+            *pos += 4;
             if *pos + len > data.len() {
                 return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "str"));
             }

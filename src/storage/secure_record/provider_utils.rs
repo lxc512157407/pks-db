@@ -62,6 +62,7 @@ pub fn sm4_gcm_decrypt(key: &[u8; 16], aad: &[u8], data: &[u8]) -> PksResult<Vec
 
 /// 判断是否已加密（检查 tag bit 7）
 #[inline]
+#[allow(dead_code)] // 公共 API，供外部调用
 pub fn is_encrypted(tag: u8) -> bool {
     tag & 0x80 != 0
 }

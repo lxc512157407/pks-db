@@ -1,5 +1,6 @@
 use super::error::EngineResult;
 use super::fidx_worker::start_fidx_worker;
+use super::ZoneMapStrategyStats;
 use super::PksEngine;
 use crate::storage::bitcask::journal::SyncPolicy;
 use crate::storage::bitcask::region::RegionManager;
@@ -30,6 +31,9 @@ impl PksEngine {
             path: Some(path.to_path_buf()),
             fidx_sender: sender,
             _fidx_worker: Some(handle),
+            // A62: ZoneMap 自适应阈值初始化（0.3f32 的位模式）
+            zone_map_threshold: std::sync::atomic::AtomicU32::new(0.3f32.to_bits()),
+            zone_map_stats: std::sync::Mutex::new(ZoneMapStrategyStats::default()),
         };
         Ok(engine)
     }
@@ -49,6 +53,9 @@ impl PksEngine {
             path: None,
             fidx_sender: sender,
             _fidx_worker: Some(handle),
+            // A62: ZoneMap 自适应阈值初始化（0.3f32 的位模式）
+            zone_map_threshold: std::sync::atomic::AtomicU32::new(0.3f32.to_bits()),
+            zone_map_stats: std::sync::Mutex::new(ZoneMapStrategyStats::default()),
         })
     }
 }

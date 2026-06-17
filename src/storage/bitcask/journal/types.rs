@@ -64,6 +64,19 @@ impl JournalWriter {
             return Ok(());
         }
 
+        // OPT-4: eMMC 物理对齐写入
+        //
+        // eMMC 未对齐写入会触发 Read-Modify-Write，性能极差。
+        // 刷盘前补齐到 512 字节边界（eMMC 页大小通用值），
+        // 使每次 fsync 对齐物理页，避免 RMW。
+        // 注意：padding 仅影响文件末尾，不影响记录解析（记录自带长度前缀）。
+        const EMMC_PAGE_SIZE: usize = 512;
+        let rem = self.batch_buf.len() % EMMC_PAGE_SIZE;
+        if rem != 0 {
+            let padding = EMMC_PAGE_SIZE - rem;
+            self.batch_buf.resize(self.batch_buf.len() + padding, 0);
+        }
+
         self.file.write_all(&self.batch_buf)?;
         self.file.flush()?;
         self.write_pos += self.batch_buf.len() as u64;

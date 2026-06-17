@@ -7,6 +7,7 @@
 //! - 加密记录预留 nonce+tag 空间
 
 use super::constants::*;
+use crate::storage::secure_record::provider_utils::{clear_encrypted_tag, set_encrypted_tag};
 
 /// 将完整帧写入 buf，返回写入的字节数
 pub fn encode_frame(buf: &mut Vec<u8>, payload: &[u8]) {
@@ -27,9 +28,9 @@ pub fn encode_insert_payload(
     encrypted: bool,
 ) -> Vec<u8> {
     let tag = if encrypted {
-        TAG_INSERT | TAG_ENCRYPTED_BIT
+        set_encrypted_tag(TAG_INSERT)
     } else {
-        TAG_INSERT
+        clear_encrypted_tag(TAG_INSERT)
     };
     let key_len = u16::try_from(key.len()).expect("key too long: exceeds u16::MAX");
     let value_len = u32::try_from(value.len()).expect("value too long: exceeds u32::MAX");

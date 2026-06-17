@@ -1,9 +1,15 @@
 use super::error::EngineResult;
 use super::namespace::NamespaceRuntime;
 use crate::storage::bitcask::format;
+use crate::storage::bitcask::vlog::ScanMode;
+use crate::storage::secure_record::provider_utils::clear_encrypted_tag;
 
 impl super::PksEngine {
     pub fn get(&self, ns_name: &str, key: &[u8]) -> EngineResult<Option<Vec<u8>>> {
+        // OPT-1: 点查路径禁用 mmap 预读，减少 eMMC 带宽浪费
+        let _ = self.regions.advise_all(ScanMode::PointLookup);
+        let _ = self.vlog.advise_access_pattern(ScanMode::PointLookup);
+
         let ns = self.get_ns_runtime(ns_name)?;
 
         if key.len() == 8 {
@@ -32,7 +38,7 @@ impl super::PksEngine {
                     return None;
                 }
                 let tag = slice[0];
-                let record_type = tag & !format::TAG_ENCRYPTED_BIT;
+                let record_type = clear_encrypted_tag(tag);
                 if record_type != format::TAG_INSERT && record_type != format::TAG_VLOG_INSERT {
                     return None;
                 }

@@ -67,7 +67,7 @@ pub use distance::{distance, normalize, DistanceMetric};
 pub use engine_router::{EngineType, RouterConfig, VectorEngineRouter};
 pub use gptuner::{DatasetProfile, GPTuner, GPTunerConfig, GPTunerStats, TuningRecommendation};
 pub use graph_vector::{GraphEdge, GraphVectorIndex, GraphVectorNode, HybridQuery, HybridResult};
-pub use hnsw::{HnswConfig, HnswIndex, VectorId};
+pub use hnsw::{HnswConfig, HnswIndex, SearchBudget, VectorId};
 pub use ivf2::{AttrFilter, AttrValue, Ivf2Config, Ivf2Index};
 pub use ivf_pq::{IvfPqConfig, IvfPqIndex};
 pub use litune::{LiTuneConfig, LiTuneOptimizer, LiTuneStats, QueryObservation, TunableParam};

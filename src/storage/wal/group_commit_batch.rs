@@ -20,6 +20,8 @@ impl GroupCommitWal {
         max_batch: usize,
         max_wait: Duration,
         max_size: u64,
+        // OPT-2: eMMC 自适应刷盘字节阈值
+        flush_bytes_threshold: usize,
     ) {
         let mut writer = match Self::open_wal_writer(wal_path) {
             Some(w) => w,
@@ -55,6 +57,24 @@ impl GroupCommitWal {
             }
             // 非阻塞收集更多请求
             Self::collect_batch(&rx, &mut batch, max_batch, max_wait);
+            // OPT-2: eMMC 自适应刷盘 — 攒批字节数达到阈值提前 flush
+            //
+            // eMMC 写小于擦除块（4KB）会触发 Read-Modify-Write，性能极差。
+            // 达到字节阈值立即刷盘，对齐擦除块边界，避免 RMW。
+            if flush_bytes_threshold > 0 {
+                let pending_bytes = Self::estimate_batch_bytes(&batch);
+                if pending_bytes >= flush_bytes_threshold {
+                    Self::flush_batch(
+                        &mut writer,
+                        &mut batch,
+                        &mut done_senders,
+                        &mut file_size,
+                        max_size,
+                        wal_path,
+                    );
+                    continue;
+                }
+            }
             // 批量写入 + 单次 fsync
             Self::flush_batch(
                 &mut writer,
@@ -66,6 +86,20 @@ impl GroupCommitWal {
             );
         }
         let _ = writer.flush();
+    }
+
+    /// OPT-2: 估算 batch 的总字节数（用于 eMMC 自适应刷盘决策）
+    ///
+    /// 记录格式: frame_len(4) + lsn(8) + op_type(1) + table_len(2) + table + key(8) + data_len(4) + data + crc(4)
+    fn estimate_batch_bytes(batch: &[WalWriteRequest]) -> usize {
+        batch
+            .iter()
+            .map(|req| {
+                let entry = &req.entry;
+                let tb = entry.table.as_bytes();
+                4 + 8 + 1 + 2 + tb.len() + 8 + 4 + entry.data.len() + 4
+            })
+            .sum()
     }
 
     /// 打开 WAL 文件并创建 BufWriter，失败时打印错误并返回 None

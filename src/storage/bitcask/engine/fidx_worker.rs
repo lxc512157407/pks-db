@@ -7,6 +7,7 @@ use std::sync::Arc;
 pub(crate) enum FidxMsg {
     Insert(Vec<u8>, u64),
     Replace(u64, Vec<u8>, u64),
+    Delete(u64),
     Shutdown,
 }
 
@@ -35,6 +36,9 @@ pub(crate) fn start_fidx_worker(
                             let mut fidx = ns.field_indexes.write();
                             fidx.remove_by_ptr(old_off);
                             fidx.insert_record(&val, new_off);
+                        }
+                        FidxMsg::Delete(old_off) => {
+                            ns.field_indexes.write().remove_by_ptr(old_off);
                         }
                         FidxMsg::Shutdown => return,
                     }

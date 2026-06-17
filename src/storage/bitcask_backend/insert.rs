@@ -91,6 +91,16 @@ impl BitcaskBackend {
 
     /// 直接批量写入 Row
     pub(crate) fn insert_many_rows_impl(&self, table: &str, rows: &[(i64, Row)]) -> PksResult<()> {
+        self.insert_many_rows_with_txn_impl(table, rows, None)
+    }
+
+    /// A63: 批量写入并支持事务快照
+    pub(crate) fn insert_many_rows_with_txn_impl(
+        &self,
+        table: &str,
+        rows: &[(i64, Row)],
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
         let pairs: Vec<(Vec<u8>, Vec<u8>)> = if rows.len() <= 1024 {
             rows.iter()
                 .map(|(key, row)| {
@@ -140,9 +150,9 @@ impl BitcaskBackend {
                     di.set(rows[i].0, off);
                 }
                 // A76: 批量路径也需为活跃事务保存插入记录快照（rollback 时删除该行）
-                // 与单条路径 insert_row_impl 保持一致，txn_id 传 None 保存到所有活跃事务
+                // A63: 传递 txn_id 而非 None，确保事务中的批量插入也能回滚
                 for (key, _row) in rows {
-                    self.save_insert_to_snapshot(table, *key, None)?;
+                    self.save_insert_to_snapshot(table, *key, txn_id)?;
                 }
             }
         }
@@ -153,6 +163,22 @@ impl BitcaskBackend {
                 table_cache.insert(*key, Arc::new(row.clone()));
             }
         }
+
+        // A56: 批量更新字段索引（与单条路径 insert_row_impl 保持一致）
+        let rows_with_values: Vec<(i64, HashMap<String, Value>)> = rows
+            .iter()
+            .map(|(key, row)| {
+                let values_map: HashMap<String, Value> = row
+                    .field_names
+                    .iter()
+                    .zip(row.values.iter())
+                    .map(|(k, v)| (k.clone(), v.to_json_value()))
+                    .collect();
+                (*key, values_map)
+            })
+            .collect();
+        self.update_index_batch(table, &rows_with_values);
+
         Ok(())
     }
 
@@ -222,7 +248,6 @@ impl BitcaskBackend {
     }
 
     /// 批量更新字段索引
-    #[allow(dead_code)]
     pub(crate) fn update_index_batch(&self, table: &str, rows: &[(i64, HashMap<String, Value>)]) {
         let indexed_fields: Vec<String> = if let Some(entity) = crate::entity::get_entity(table) {
             entity

@@ -12,6 +12,7 @@
 //! - `types`: 核心类型定义（HnswNode, HnswConfig, HnswIndex 等）
 //! - `insert`: 向量插入、删除、快照
 //! - `search`: 标准搜索和 FAVOR 过滤搜索
+//! - `search_budget`: 预算控制搜索（OPT-6，嵌入式 CPU 限制）
 //! - `search_adaptive`: DABS 距离自适应束搜索
 //! - `search_navi`: NaviX 自适应过滤搜索
 //! - `search_mips`: Norm-Adaptive MIPS 搜索
@@ -27,6 +28,7 @@ mod optimize;
 mod pq;
 mod search;
 mod search_adaptive;
+mod search_budget;
 mod search_leann;
 mod search_mips;
 mod search_navi;
@@ -35,4 +37,5 @@ mod types;
 
 // 重导出所有公开类型
 pub(crate) use types::NodeId;
+pub use search_budget::SearchBudget;
 pub use types::{HnswConfig, HnswIndex, VectorId};

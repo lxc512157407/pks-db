@@ -151,6 +151,7 @@ impl GnnRagRetriever {
         }
 
         tracing::debug!(
+            gnn_layers = self.num_layers,
             unique_relation_types = unique_relations.len(),
             edge_count = self.edges.len(),
             "GNN 消息传递完成，图结构关系统计"

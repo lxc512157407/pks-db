@@ -164,6 +164,18 @@ impl Ivf2Index {
         best
     }
 
+    /// 索引是否已准备好搜索（至少有一个聚类中心）
+    ///
+    /// B66: 提供显式的就绪状态检查，供调用方判断是否可以搜索
+    pub fn is_ready(&self) -> bool {
+        !self.centroids.is_empty()
+    }
+
+    /// 获取聚类数量
+    pub fn cluster_count(&self) -> usize {
+        self.centroids.len()
+    }
+
     /// IVF² 核心搜索：融合 IVF 分区 + 属性倒排索引
     ///
     /// 搜索流程：

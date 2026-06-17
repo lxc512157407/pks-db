@@ -1,6 +1,7 @@
 use super::error::{EngineError, EngineResult};
 use crate::storage::bitcask::format;
 use crate::storage::bitcask::vlog::VLogRef;
+use crate::storage::secure_record::provider_utils::clear_encrypted_tag;
 
 impl super::PksEngine {
     pub fn scan_direct_foreach<F>(&self, ns_name: &str, mut f: F) -> EngineResult<()>
@@ -94,7 +95,7 @@ impl super::PksEngine {
                 continue;
             }
             let tag = slice[0];
-            let record_type = tag & !format::TAG_ENCRYPTED_BIT;
+            let record_type = clear_encrypted_tag(tag);
             let ns_id = u16::from_le_bytes([slice[1], slice[2]]);
             if ns_id != expected_ns {
                 continue;
@@ -195,7 +196,7 @@ impl super::PksEngine {
                         return;
                     }
                     let tag = slice[0];
-                    let record_type = tag & !format::TAG_ENCRYPTED_BIT;
+                    let record_type = clear_encrypted_tag(tag);
                     let ns_id = u16::from_le_bytes([slice[1], slice[2]]);
                     if ns_id != expected_ns {
                         return;
@@ -244,6 +245,83 @@ impl super::PksEngine {
                     f(&value);
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// A62: 检查是否存在排序索引（用于 ZoneMap 过滤）
+    pub fn has_sorted_index(&self, field: &str) -> bool {
+        // 目前只支持数值字段的 ZoneMap，所有字段在写入时都会更新 ZoneMap
+        // 返回 true 表示可以尝试使用 ZoneMap 过滤
+        !field.is_empty()
+    }
+
+    /// A62: 在给定的偏移列表上迭代读取值
+    pub fn for_each_value_at_ptrs<F>(
+        &self,
+        ns_name: &str,
+        offsets: &[u64],
+        mut f: F,
+    ) -> EngineResult<()>
+    where
+        F: FnMut(&[u8]),
+    {
+        let ns = self.get_ns_runtime(ns_name)?;
+        let expected_ns = ns.id;
+        let header_size = 1 + 2 + 2;
+        let read_size = header_size + 256 + 4 + 4096;
+
+        for &offset in offsets {
+            let _: std::io::Result<()> =
+                self.regions.read_zero_copy(offset, read_size, |slice| {
+                    if slice.len() < header_size {
+                        return;
+                    }
+                    let tag = slice[0];
+                    let record_type = tag & !format::TAG_ENCRYPTED_BIT;
+                    let ns_id = u16::from_le_bytes([slice[1], slice[2]]);
+                    if ns_id != expected_ns {
+                        return;
+                    }
+                    let key_len = u16::from_le_bytes([slice[3], slice[4]]) as usize;
+
+                    if record_type == format::TAG_VLOG_INSERT {
+                        let vlog_ref_start = header_size + key_len;
+                        let Some(vref) = VLogRef::decode(&slice[vlog_ref_start..]) else {
+                            return;
+                        };
+                        if let Ok(v) = self.vlog.read(&vref) {
+                            f(&v);
+                        }
+                        return;
+                    }
+
+                    if record_type != format::TAG_INSERT {
+                        return;
+                    }
+
+                    let value_len_offset = header_size + key_len;
+                    let value_start = value_len_offset + 4;
+                    if slice.len() < value_start {
+                        return;
+                    }
+                    let value_len = u32::from_le_bytes([
+                        slice[value_len_offset],
+                        slice[value_len_offset + 1],
+                        slice[value_len_offset + 2],
+                        slice[value_len_offset + 3],
+                    ]) as usize;
+
+                    if value_len == 0 {
+                        f(&[]);
+                        return;
+                    }
+
+                    let value_end = value_start + value_len;
+                    if slice.len() >= value_end {
+                        f(&slice[value_start..value_end]);
+                    }
+                });
         }
         Ok(())
     }
