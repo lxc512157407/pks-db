@@ -248,6 +248,7 @@ impl TransqlEngine {
     /// 反馈搜索参数效果（用于 RL Agent 学习）
     ///
     /// reward: 0.0~1.0，综合 recall 和延迟
+    #[allow(clippy::too_many_arguments)]
     pub fn feedback_params(
         &mut self,
         intent: QueryIntent,

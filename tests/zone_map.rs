@@ -107,8 +107,8 @@ fn test_field_zone_map_ignores_non_numeric() {
     let fz = &metas[0].field_zone;
 
     // name 是字符串，不应该出现在 field zone map 中
-    assert!(fz.fields.get("name").is_none());
+    assert!(!fz.fields.contains_key("name"));
 
     // age 是数值，应该存在
-    assert!(fz.fields.get("age").is_some());
+    assert!(fz.fields.contains_key("age"));
 }

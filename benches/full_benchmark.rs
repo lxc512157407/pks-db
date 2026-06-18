@@ -222,7 +222,7 @@ fn main() {
         println!("  insert_batch_100: {:.1} µs/op  ok={}/{}", us, ok, iters);
         results.push(BenchResult {
             name: "insert_batch_100".into(),
-            iters: iters,
+            iters,
             us_per_op: us,
             verification: format!("ok={}/{}", ok, iters),
         });
@@ -279,7 +279,7 @@ fn main() {
         println!("  select_full_1k: {:.1} µs/op  (1000 rows)", us);
         results.push(BenchResult {
             name: "select_full_1k".into(),
-            iters: iters,
+            iters,
             us_per_op: us,
             verification: "1000 rows confirmed".into(),
         });
@@ -310,13 +310,10 @@ fn main() {
             let req = req_from_json(
                 r#"{"operation":"select","table":"b_filt","filters":{"age":{"$gt":40}}}"#,
             );
-            match db.execute(&req) {
-                Ok(res) => {
-                    if res.error.is_none() && !res.data.is_empty() {
-                        matched += 1;
-                    }
+            if let Ok(res) = db.execute(&req) {
+                if res.error.is_none() && !res.data.is_empty() {
+                    matched += 1;
                 }
-                Err(_) => {}
             }
         }
         let elapsed = start.elapsed();
@@ -332,7 +329,7 @@ fn main() {
         );
         results.push(BenchResult {
             name: "select_filter_1k".into(),
-            iters: iters,
+            iters,
             us_per_op: us,
             verification: if matched > 0 {
                 format!("matched={}/{}", matched, iters)
@@ -376,7 +373,7 @@ fn main() {
         println!("  update: {:.1} µs/op  ok={}/{}", us, ok, iters);
         results.push(BenchResult {
             name: "update".into(),
-            iters: iters,
+            iters,
             us_per_op: us,
             verification: format!("ok={}/{}", ok, iters),
         });
@@ -415,7 +412,7 @@ fn main() {
         println!("  delete: {:.1} µs/op  ok={}/{}", us, ok, iters);
         results.push(BenchResult {
             name: "delete".into(),
-            iters: iters,
+            iters,
             us_per_op: us,
             verification: format!("ok={}/{}", ok, iters),
         });
@@ -446,7 +443,7 @@ fn main() {
         println!("  upsert: {:.1} µs/op  ok={}/{}", us, ok, iters);
         results.push(BenchResult {
             name: "upsert".into(),
-            iters: iters,
+            iters,
             us_per_op: us,
             verification: format!("ok={}/{}", ok, iters),
         });
@@ -486,7 +483,7 @@ fn main() {
         println!("  aggregate_count_1k: {:.1} µs/op  ok={}/{}", us, ok, iters);
         results.push(BenchResult {
             name: "aggregate_count_1k".into(),
-            iters: iters,
+            iters,
             us_per_op: us,
             verification: format!("ok={}/{}", ok, iters),
         });
@@ -528,7 +525,7 @@ fn main() {
         println!("  text_search_500: {:.1} µs/op  ok={}/{}", us, ok, iters);
         results.push(BenchResult {
             name: "text_search_500".into(),
-            iters: iters,
+            iters,
             us_per_op: us,
             verification: format!("ok={}/{} docs_inserted={}", ok, iters, inserted),
         });
@@ -558,7 +555,7 @@ fn main() {
         println!("  remember: {:.1} µs/op  ok={}/{}", us, ok, iters);
         results.push(BenchResult {
             name: "remember_1k".into(),
-            iters: iters,
+            iters,
             us_per_op: us,
             verification: format!("ok={}/{}", ok, iters),
         });
@@ -595,7 +592,7 @@ fn main() {
         println!("  recall_100mem: {:.1} µs/op  ok={}/{}", us, ok, iters);
         results.push(BenchResult {
             name: "recall_100mem".into(),
-            iters: iters,
+            iters,
             us_per_op: us,
             verification: format!("ok={}/{}", ok, iters),
         });
@@ -622,7 +619,7 @@ fn main() {
         println!("  observe: {:.1} µs/op  ok={}/{}", us, ok, iters);
         results.push(BenchResult {
             name: "observe".into(),
-            iters: iters,
+            iters,
             us_per_op: us,
             verification: format!("ok={}/{}", ok, iters),
         });
@@ -662,7 +659,7 @@ fn main() {
         println!("  saga_3steps: {:.1} µs/op  ok={}/{}", us, ok, iters);
         results.push(BenchResult {
             name: "saga_3steps".into(),
-            iters: iters,
+            iters,
             us_per_op: us,
             verification: format!("ok={}/{}", ok, iters),
         });
@@ -703,7 +700,7 @@ fn main() {
         println!("  pipeline_3steps: {:.1} µs/op  ok={}/{}", us, ok, iters);
         results.push(BenchResult {
             name: "pipeline_3steps".into(),
-            iters: iters,
+            iters,
             us_per_op: us,
             verification: format!("ok={}/{}", ok, iters),
         });

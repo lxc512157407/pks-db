@@ -281,7 +281,7 @@ fn test_advantage_report() {
     let _store = sec2_navix(&ctx);
     let ratio = sec3_id_compression(&ctx);
     sec4_crackivf(&ctx);
-    let (cr, mr) = sec5_mips(&mut ctx);
+    let (_cr, mr) = sec5_mips(&mut ctx);
     let (tr, _) = sec6_tribase(&ctx);
     eprintln!(
         "\n====== 总结: DABS {:.1}%, ID压缩 {:.1}x, MIPS {:.1}%, Tribase {:.1}% ======",

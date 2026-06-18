@@ -1,5 +1,6 @@
+#![allow(clippy::await_holding_lock)]
 use pks_db::entity::{clear_entities, EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpBatchTransaction, DsqpOperation, DsqpRequest, DsqpResponse};
+use pks_db::protocol::{DsqpBatchTransaction, DsqpOperation, DsqpRequest};
 /// PKS-DB 引擎测试
 use pks_db::PksDb;
 use serde_json::json;

@@ -135,7 +135,7 @@ fn test_benchmark_pax() {
     // ========== 5. Projection (1列) ==========
     println!("【5/7】PAX Projection (1列: value) 测试...");
     let start = Instant::now();
-    let values_only: Vec<_> = rows
+    let _values_only: Vec<_> = rows
         .iter()
         .map(|r| {
             if r.values.len() > 1 {
@@ -150,7 +150,7 @@ fn test_benchmark_pax() {
     // ========== 6. Projection (2列) ==========
     println!("【6/7】PAX Projection (2列: value+category) 测试...");
     let start = Instant::now();
-    let pairs: Vec<_> = rows
+    let _pairs: Vec<_> = rows
         .iter()
         .map(|r| {
             let v = if r.values.len() > 1 {

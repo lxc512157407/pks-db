@@ -403,11 +403,7 @@ fn main() {
     } else {
         0.0
     };
-    let mem_comp = if compressed_mem > 0 {
-        baseline_mem / compressed_mem
-    } else {
-        0
-    };
+    let mem_comp = baseline_mem.checked_div(compressed_mem).unwrap_or(0);
 
     writeln!(
         f,

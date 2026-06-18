@@ -18,6 +18,7 @@ pub fn kdf(key_material: &[u8], out_len: usize) -> Vec<u8> {
     let mut counter: u32 = 1;
     let rounds = out_len.div_ceil(32); // 每轮 SM3 输出 32 字节
 
+    #[allow(clippy::explicit_counter_loop)]
     for _ in 0..rounds {
         let mut input = Vec::with_capacity(key_material.len() + 4);
         input.extend_from_slice(key_material);

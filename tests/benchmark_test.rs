@@ -76,7 +76,7 @@ fn generate_test_data(row_count: usize, data_path: &str) {
     let num_threads = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(8);
-    let chunk_size = (row_count + num_threads - 1) / num_threads;
+    let chunk_size = row_count.div_ceil(num_threads);
 
     let records: Vec<TestRecord> = std::thread::scope(|s| {
         let mut handles = Vec::with_capacity(num_threads);
@@ -282,7 +282,7 @@ fn test_pks_db_benchmark_10w() {
     let records = load_test_data(data_path);
 
     println!("\n=== PKS-DB 性能测试 (100,000 条数据) ===");
-    println!("");
+    println!();
 
     println!("【1/5】JSON 插入性能测试...");
     let (json_time, json_rate) = bench_pks_db_insert_json(&records);
@@ -299,13 +299,13 @@ fn test_pks_db_benchmark_10w() {
     println!("【5/5】热点查询性能测试...");
     let (hot_time, hot_rate) = bench_pks_db_hot_query(&records);
 
-    println!("");
+    println!();
     println!("╔════════════════════════════════════════════════════════════╗");
     println!("║              PKS-DB 全流程二进制性能报告                   ║");
     println!("╠════════════════════════════════════════════════════════════╣");
     println!("║  测试数据量: 100,000 条                                  ║");
     println!("╚════════════════════════════════════════════════════════════╝");
-    println!("");
+    println!();
     println!("╔════════════════════════════════════════════════════════════╗");
     println!("║                    插入性能对比                            ║");
     println!("╠════════════════════════════════════════════════════════════╣");
@@ -329,7 +329,7 @@ fn test_pks_db_benchmark_10w() {
         batch_rate / json_rate
     );
     println!("╚════════════════════════════════════════════════════════════╝");
-    println!("");
+    println!();
     println!("╔════════════════════════════════════════════════════════════╗");
     println!("║                    查询性能                                ║");
     println!("╠════════════════════════════════════════════════════════════╣");
@@ -348,7 +348,7 @@ fn test_pks_db_benchmark_10w() {
         query_range.as_nanos() as f64 / 20000.0 / 1000.0
     );
     println!("╚════════════════════════════════════════════════════════════╝");
-    println!("");
+    println!();
     println!("╔════════════════════════════════════════════════════════════╗");
     println!("║                    热点查询性能                            ║");
     println!("╠════════════════════════════════════════════════════════════╣");

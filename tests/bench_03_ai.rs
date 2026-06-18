@@ -10,8 +10,8 @@ use std::time::Instant;
 fn random_vector(dim: usize, seed: usize) -> Vec<f32> {
     (0..dim)
         .map(|j| {
-            let x = ((seed * 1337 + j * 7919) as f32).sin() * 0.5;
-            x
+            
+            ((seed * 1337 + j * 7919) as f32).sin() * 0.5
         })
         .collect()
 }

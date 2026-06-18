@@ -129,6 +129,7 @@ fn test_type_mismatch_fields() {
 }
 
 #[test]
+#[allow(clippy::unnecessary_literal_unwrap)]
 fn test_pks_result_ok() {
     let result: PksResult<i32> = Ok(42);
     assert!(result.is_ok());
@@ -136,6 +137,7 @@ fn test_pks_result_ok() {
 }
 
 #[test]
+#[allow(clippy::unnecessary_literal_unwrap)]
 fn test_pks_result_err() {
     let result: PksResult<i32> = Err(PksError::DatabaseError("fail".into()));
     assert!(result.is_err());
@@ -273,6 +275,7 @@ fn test_different_variants_have_different_display_prefixes() {
 }
 
 #[test]
+#[allow(clippy::unnecessary_literal_unwrap)]
 fn test_pks_result_ok_with_different_types() {
     let r_str: PksResult<&str> = Ok("hello");
     assert_eq!(r_str.unwrap(), "hello");

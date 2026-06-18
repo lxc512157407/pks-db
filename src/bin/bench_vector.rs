@@ -50,7 +50,7 @@ fn load_test_data() -> Vec<TestRow> {
     });
     let reader = BufReader::new(file);
     let mut rows = Vec::new();
-    for line in reader.lines().flatten() {
+    for line in reader.lines().map_while(Result::ok) {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
             rows.push(TestRow {
                 key: v["key"].as_i64().unwrap_or(0),
@@ -235,8 +235,10 @@ impl BenchSuite {
 
         // ---- IVF-PQ 插入（手动启用）----
         println!("  IVF-PQ 插入...");
-        let mut ivf_pq_config = RouterConfig::default();
-        ivf_pq_config.ivf_pq_threshold = 100; // 低阈值快速切换
+        let ivf_pq_config = RouterConfig {
+            ivf_pq_threshold: 100, // 低阈值快速切换
+            ..Default::default()
+        };
         let mut ivf_pq_store = VectorStore::with_router_config(ivf_pq_config);
 
         let ivf_pq_start = Instant::now();

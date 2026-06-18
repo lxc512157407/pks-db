@@ -1,3 +1,4 @@
+#![allow(clippy::await_holding_lock)]
 /// PKS-DB 引擎测试
 use super::*;
 use crate::entity::*;
@@ -82,7 +83,7 @@ fn test_open_memory() {
     let db = PksDb::open_memory().expect("open_memory should succeed");
     let tables = db.list_tables();
     // 刚创建时没有注册任何表
-    assert!(tables.is_empty() || true); // 不影响其他测试
+    assert!(tables.is_empty());
 }
 
 // =====================================================================

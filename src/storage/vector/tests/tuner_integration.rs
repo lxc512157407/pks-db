@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 /// DatasetProfile 构造快捷方式
+#[allow(clippy::too_many_arguments)]
 fn dp(
     vc: usize,
     dim: usize,

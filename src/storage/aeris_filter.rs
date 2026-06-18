@@ -115,6 +115,7 @@ impl AerisFilter {
         let k = (i as f64 - seg_start as f64) / (ke - ks);
         let b = seg_start as f64 - k * ks;
         let mut max_err = 0.0f64;
+        #[allow(clippy::needless_range_loop)]
         for j in seg_start..=i {
             let predicted = k * mid_keys[j] + b;
             let err = (predicted - j as f64).abs();

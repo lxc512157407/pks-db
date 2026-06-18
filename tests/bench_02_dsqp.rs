@@ -99,7 +99,7 @@ fn test_benchmark_dsqp() {
             data: json!({
                 "id": i as i64,
                 "name": format!("user_{}", i),
-                "score": (i as f64 * 3.14) % 1000.0,
+                "score": (i as f64 * std::f64::consts::PI) % 1000.0,
                 "age": (i % 80) + 18,
                 "city": format!("city_{}", i % 500),
             }),
@@ -221,7 +221,7 @@ fn test_benchmark_dsqp() {
             data: json!({
                 "id": i as i64,
                 "name": format!("upserted_{}", i),
-                "score": (i as f64 * 2.71828) % 500.0,
+                "score": (i as f64 * std::f64::consts::E) % 500.0,
                 "age": (i % 60) + 25,
                 "city": format!("new_city_{}", i % 100),
             }),
@@ -261,7 +261,7 @@ fn test_benchmark_dsqp() {
     println!("       DSQP 协议层性能报告");
     println!("{}", sep);
     println!("测试数据量: {} 条", row_count);
-    println!("");
+    println!();
 
     println!("--- 1. Insert ---");
     println!(

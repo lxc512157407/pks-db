@@ -26,6 +26,7 @@ impl InternalProvider {
 
     /// 测试用固定密钥 Provider。
     #[cfg(test)]
+    #[allow(dead_code)]
     pub(crate) fn new_for_test(key: [u8; 16]) -> PksResult<Self> {
         Ok(Self {
             guard: CryptoGuard::new()?,

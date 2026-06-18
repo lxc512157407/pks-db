@@ -176,16 +176,14 @@ impl HnswIndex {
     /// 返回被驱逐的向量数量。
     pub fn leann_evict_vectors(&mut self) -> usize {
         let mut evicted = 0usize;
-        for node_opt in &mut self.nodes {
-            if let Some(node) = node_opt {
-                // 只有当 PQ 编码存在且非空时才驱逐
-                if node.pq_code.as_ref().is_some_and(|c| !c.is_empty())
-                    && !node.vector.is_empty()
-                {
-                    node.vector.clear();
-                    node.vector.shrink_to_fit();
-                    evicted += 1;
-                }
+        for node in self.nodes.iter_mut().flatten() {
+            // 只有当 PQ 编码存在且非空时才驱逐
+            if node.pq_code.as_ref().is_some_and(|c| !c.is_empty())
+                && !node.vector.is_empty()
+            {
+                node.vector.clear();
+                node.vector.shrink_to_fit();
+                evicted += 1;
             }
         }
         self.leann_evicted_count += evicted;

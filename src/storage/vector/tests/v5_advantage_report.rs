@@ -6,6 +6,7 @@ use super::*;
 use std::collections::HashMap;
 use std::time::Instant;
 
+#[allow(dead_code)]
 struct V5Ctx {
     dim: usize,
     n: usize,

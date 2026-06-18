@@ -77,8 +77,10 @@ fn main() {
 
     // ---- IVF-PQ 测试（手动启用）----
     println!("[2/4] IVF-PQ 引擎测试...");
-    let mut ivf_pq_config = RouterConfig::default();
-    ivf_pq_config.ivf_pq_threshold = 100; // 低阈值强制启用 IVF-PQ
+    let ivf_pq_config = RouterConfig {
+        ivf_pq_threshold: 100, // 低阈值强制启用 IVF-PQ
+        ..Default::default()
+    };
     let mut ivf_pq_store = VectorStore::with_router_config(ivf_pq_config);
 
     let ivf_pq_start = Instant::now();

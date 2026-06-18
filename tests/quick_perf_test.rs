@@ -56,7 +56,7 @@ fn test_performance_comparison() {
     let row_count = 10_000;
 
     println!("\n=== PKS-DB 性能对比测试 (10,000 条数据) ===");
-    println!("");
+    println!();
 
     println!("【1/2】JSON 插入性能测试...");
     let db1 = BitcaskBackend::open_memory().unwrap();
@@ -88,7 +88,7 @@ fn test_performance_comparison() {
     let binary_time = start.elapsed();
     let binary_rate = row_count as f64 / binary_time.as_secs_f64();
 
-    println!("");
+    println!();
     println!("╔══════════════════════════════════════════════════╗");
     println!("║              PKS-DB 二进制性能对比               ║");
     println!("╠══════════════════════════════════════════════════╣");
@@ -97,7 +97,7 @@ fn test_performance_comparison() {
         row_count
     );
     println!("╚══════════════════════════════════════════════════╝");
-    println!("");
+    println!();
     println!("╔══════════════════════════════════════════════════╗");
     println!("║                    插入性能                      ║");
     println!("╠══════════════════════════════════════════════════╣");

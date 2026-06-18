@@ -12,6 +12,7 @@ use super::types::{WalOpType, WalWriteRequest};
 
 impl GroupCommitWal {
     /// Group Commit 后台循环
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn group_commit_loop(
         wal_path: &Path,
         rx: crossbeam_channel::Receiver<WalWriteRequest>,

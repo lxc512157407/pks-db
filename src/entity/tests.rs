@@ -1,5 +1,6 @@
 /// 实体模块测试
 #[cfg(test)]
+#[allow(clippy::module_inception)]
 mod tests {
     use crate::entity::entity_def::EntityDef;
     use crate::entity::field::{FieldDef, FieldType};

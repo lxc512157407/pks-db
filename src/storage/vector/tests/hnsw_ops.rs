@@ -2,7 +2,7 @@
 //!
 //! 覆盖 HNSW 索引基础操作、VectorStore 高层接口、DABS 距离自适应搜索。
 
-use super::{make_test_index, random_vector, SimpleRng, VectorStore};
+use super::{make_test_index, SimpleRng, VectorStore};
 
 #[test]
 fn test_hnsw_insert_and_search() {

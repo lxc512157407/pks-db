@@ -945,7 +945,7 @@ mod delete_edge_cases {
         for i in 0..10i64 {
             backend
                 .delete(&table, i)
-                .expect(&format!("delete key={} failed", i));
+                .unwrap_or_else(|_| panic!("delete key={} failed", i));
         }
 
         let rows = backend.scan(&table).expect("scan failed");

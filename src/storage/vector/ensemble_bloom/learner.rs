@@ -178,11 +178,11 @@ mod tests {
     #[test]
     fn test_lethe() {
         let mut lethe = LetheContinualLearner::new();
-        lethe.learn_task("A", &vec![1.0, 0.0, 0.0], 0.8);
-        lethe.learn_task("A", &vec![1.0, 0.0, 0.0], 0.9);
-        lethe.learn_task("B", &vec![0.0, 1.0, 0.0], 0.6);
+        lethe.learn_task("A", &[1.0, 0.0, 0.0], 0.8);
+        lethe.learn_task("A", &[1.0, 0.0, 0.0], 0.9);
+        lethe.learn_task("B", &[0.0, 1.0, 0.0], 0.6);
 
-        let pred_a = lethe.predict("A", &vec![1.0, 0.0, 0.0]);
+        let pred_a = lethe.predict("A", &[1.0, 0.0, 0.0]);
         assert!(pred_a.is_some());
 
         let (total, active, _) = lethe.stats();

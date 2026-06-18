@@ -1,3 +1,4 @@
+#![allow(clippy::await_holding_lock)]
 /// 高级端到端集成测试
 ///
 /// 覆盖 PksDb 引擎的完整功能矩阵:
@@ -612,12 +613,11 @@ async fn test_multi_table_join_query() {
     };
     let res = db.execute(&join_req);
     // 关联查询可能成功或失败（取决于 JOIN 实现），但不应 panic
-    match res {
-        Ok(r) => assert!(
+    if let Ok(r) = res {
+        assert!(
             r.error.is_none() || r.error.is_some(),
             "join query completed"
-        ),
-        Err(_) => {} // JOIN path may not be fully implemented at storage level
+        );
     }
 }
 
@@ -759,12 +759,9 @@ async fn test_error_recovery() {
     };
     let result = db.execute(&bad_select);
     // 应该返回错误或空结果
-    match result {
-        Ok(res) => {
-            // 可能返回空结果而非错误
-            assert!(res.error.is_some() || res.total.unwrap_or(0) == 0);
-        }
-        Err(_) => {} // 错误也是可接受的
+    if let Ok(res) = result {
+        // 可能返回空结果而非错误
+        assert!(res.error.is_some() || res.total.unwrap_or(0) == 0);
     }
 
     // 在错误操作后，正常操作应仍然工作
@@ -1467,7 +1464,7 @@ async fn test_heavy_overwrite_correctness() {
             ..Default::default()
         };
         db.execute(&update)
-            .expect(&format!("update to age={} failed", new_age));
+            .unwrap_or_else(|_| panic!("update to age={} failed", new_age));
     }
 
     // 查询最终值
@@ -1496,6 +1493,7 @@ async fn test_heavy_overwrite_correctness() {
 // 测试 20: execute_batch 同步批量执行
 // =====================================================================
 #[test]
+#[allow(clippy::needless_range_loop)]
 fn test_execute_batch_sync() {
     let (db, _guard) = setup_full_db();
 

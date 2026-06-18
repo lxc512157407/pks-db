@@ -201,6 +201,7 @@ impl Sm2Curve {
     }
 
     /// 常量时间选择：mask==0 选 a，mask==全1 选 b
+    #[allow(dead_code)]
     fn select(a: &EcPoint, b: &EcPoint, mask: u64) -> EcPoint {
         let mut result = *a;
         for w in 0..4 {

@@ -10,6 +10,7 @@ impl U512 {
     /// 使用标准二进制长除法（从 MSB 到 LSB 逐位处理）。
     /// B50 修复：原实现将 remainder 移位后的高位 carry_r 回绕到低位，
     /// 导致除法结果错误。改为标准恢复余数除法。
+    #[allow(clippy::needless_range_loop)]
     pub fn div_rem(&self, divisor: &U256) -> (U512, U256) {
         // 标准二进制长除法
         // remainder 使用 5 个 word（320-bit），多出的 1 word 用于溢出检测
@@ -70,6 +71,7 @@ impl U512 {
     /// 返回 (商的低 512 位, 余数)
     /// B51 修复：原实现使用移位+回绕算法且有截断 bug。
     /// 改为标准二进制长除法，并添加 debug_assert 检测商溢出。
+    #[allow(clippy::needless_range_loop)]
     pub fn div_rem_1024(hi: &U512, lo: &U512, divisor: &U256) -> (U512, U256) {
         // 将 1024-bit 被除数表示为 [u64; 16]
         let mut dividend = [0u64; 16];

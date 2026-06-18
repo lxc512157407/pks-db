@@ -54,7 +54,7 @@ fn make_values(i: usize) -> Vec<CompactValue> {
     vec![
         CompactValue::I64(i as i64),
         CompactValue::String(format!("user_{}", i)),
-        CompactValue::F64((i as f64 * 3.14) % 1000.0),
+        CompactValue::F64((i as f64 * std::f64::consts::PI) % 1000.0),
     ]
 }
 

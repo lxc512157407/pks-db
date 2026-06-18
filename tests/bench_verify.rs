@@ -9,7 +9,7 @@
 //!   1. Parsing a JSON request
 //!   2. Looking up a non-existent table
 //!   3. Returning Err(TableNotFound)
-//! This explains the impossibly fast timings (0.3 µs for scanning 1000 rows, etc.)
+//!      This explains the impossibly fast timings (0.3 µs for scanning 1000 rows, etc.)
 //!
 //! Phase 2: This test creates tables properly and measures REAL operation timings.
 
@@ -347,7 +347,7 @@ fn verify_select_full_1k() {
         "Select returned error: {:?}",
         res.error
     );
-    assert!(res.data.len() > 0, "Select returned 0 rows!");
+    assert!(!res.data.is_empty(), "Select returned 0 rows!");
     if inserted == 1000 {
         assert!(
             res.data.len() == 1000,
@@ -720,13 +720,10 @@ fn verify_multi_iteration_timing() {
         let req = req_from_json(
             r#"{"operation":"select","table":"t_timing","filters":{"age":{"$gt":40}}}"#,
         );
-        match db.execute(&req) {
-            Ok(res) => {
-                if res.data.len() > 0 {
-                    filter_ok = true;
-                }
+        if let Ok(res) = db.execute(&req) {
+            if !res.data.is_empty() {
+                filter_ok = true;
             }
-            Err(_) => {} // filter needs entity graph association
         }
     }
     let filter_elapsed = start.elapsed();

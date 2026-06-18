@@ -1,6 +1,6 @@
 /// Bitcask 后端插入操作模块
 use crate::error::{PksError, PksResult};
-use crate::storage::binary_codec::zone_map::{BlockIndex, ZoneMap};
+use crate::storage::binary_codec::zone_map::BlockIndex;
 use crate::storage::bitcask_backend::open::BitcaskBackend;
 use crate::storage::bitcask_backend::serialize::serialize_row;
 use crate::storage::bitcask_backend::utils::get_field_names;

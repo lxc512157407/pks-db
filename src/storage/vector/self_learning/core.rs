@@ -313,7 +313,7 @@ mod tests {
 
         // 差配置：一直很差 → 应该被早停
         for i in 0..5 {
-            let decision = es.record_segment(2, 10.0 + i as f32);
+            let _decision = es.record_segment(2, 10.0 + i as f32);
             if i >= 2 {
                 // 第 3 段之后应该被早停（预测远低于 100 * 0.85 = 85）
             }
@@ -411,7 +411,7 @@ mod tests {
         let adapted = fs.fast_adapt(&samples);
 
         // 用适应后的参数预测
-        let pred = fs.predict_adapted(&adapted, &vec![0.7; 32]);
+        let pred = fs.predict_adapted(&adapted, &[0.7; 32]);
         assert!(pred.is_finite());
     }
 }

@@ -110,11 +110,7 @@ impl CostModel {
     fn estimate_read_amp(&self, params: &BitcaskParams, wl: &WorkloadProfile) -> f64 {
         let region_bytes = params.region_size_mb as u64 * 1024 * 1024;
         let record_size = (wl.key_size + wl.value_size + 16) as u64; // 16 bytes overhead
-        let records_per_region = if record_size > 0 {
-            region_bytes / record_size
-        } else {
-            1
-        };
+        let records_per_region = region_bytes.checked_div(record_size).unwrap_or(1);
 
         // 点查读放大（恒为 1）
         let point_read_amp = 1.0;

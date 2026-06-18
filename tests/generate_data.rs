@@ -21,7 +21,7 @@ fn main() {
             "{},user_{},{:.2},{},city_{}",
             i,
             i,
-            (i as f64 * 3.14159) % 1000.0,
+            (i as f64 * std::f64::consts::PI) % 1000.0,
             (i % 80) + 18,
             i % 500
         )
@@ -38,7 +38,7 @@ fn main() {
     let file_size = std::fs::metadata(path).unwrap().len();
     let mb = file_size as f64 / (1024.0 * 1024.0);
 
-    println!("");
+    println!();
     println!("╔══════════════════════════════════════════╗");
     println!("║          数据生成完成                     ║");
     println!("╠══════════════════════════════════════════╣");
