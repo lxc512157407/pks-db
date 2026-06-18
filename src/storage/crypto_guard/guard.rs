@@ -256,12 +256,14 @@ impl CryptoGuard {
         };
         let ppub_u32_x = {
             let mut buf = [0u32; 8];
-            self.sm9_master.master_public.x.v.to_u32_slice(&mut buf)?;
+            // H49 修复：EcPoint2 使用 Fp2 (a + bi)，取实部 a 的值部分
+            self.sm9_master.master_public.x.a.v.to_u32_slice(&mut buf)?;
             buf
         };
         let ppub_u32_y = {
             let mut buf = [0u32; 8];
-            self.sm9_master.master_public.y.v.to_u32_slice(&mut buf)?;
+            // H49 修复：EcPoint2 使用 Fp2 (a + bi)，取实部 a 的值部分
+            self.sm9_master.master_public.y.a.v.to_u32_slice(&mut buf)?;
             buf
         };
 
@@ -309,8 +311,8 @@ impl CryptoGuard {
         &self.sm2_keypair.public_key
     }
 
-    /// 获取 SM9 主公钥
-    pub fn sm9_public_key(&self) -> &crate::crypto::ec::EcPoint {
+    /// 获取 SM9 主公钥（G2 点，H49）
+    pub fn sm9_public_key(&self) -> &crate::crypto::sm9::g2::EcPoint2 {
         &self.sm9_master.master_public
     }
 

@@ -8,12 +8,16 @@ use super::super::ec::{EcPoint, Sm9Curve};
 use super::super::field::{Fp, Fp12};
 use super::super::rng;
 use super::super::sm3::Sm3Hash;
+use super::g2::{ec2_scalar_mul, g2_generator, EcPoint2};
 use crate::error::{PksError, PksResult};
 
 /// SM9 主密钥（KGC — 密钥生成中心）
+///
+/// H49: master_public 改为 G2 点（EcPoint2），符合 SM9 标准。
+/// Ppub = [ks]·P2，其中 P2 是 G2 生成元。
 #[derive(Debug)]
 pub struct Sm9MasterKey {
-    pub master_public: EcPoint,
+    pub master_public: EcPoint2,
     pub master_private: U256,
     pub(crate) curve: Sm9Curve,
 }
@@ -22,7 +26,7 @@ impl Sm9MasterKey {
     /// 生成新的 SM9 主密钥对
     pub fn generate() -> PksResult<Self> {
         let curve = Sm9Curve::params();
-        let g = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
+        let p2 = g2_generator(&curve);
 
         loop {
             let mut ks_bytes = [0u8; 32];
@@ -32,8 +36,8 @@ impl Sm9MasterKey {
                 continue;
             }
 
-            // 主公钥 Ppub = [ks]·G
-            let ppub = super::pairing::scalar_mul_ec(&ks, &g, &curve);
+            // 主公钥 Ppub = [ks]·P2（G2 上的点）
+            let ppub = ec2_scalar_mul(&ks, &p2, &curve);
 
             return Ok(Self {
                 master_public: ppub,
@@ -78,8 +82,9 @@ impl Sm9MasterKey {
     pub fn from_private_key(bytes: &[u8]) -> PksResult<Self> {
         let curve = Sm9Curve::params();
         let ks = U256::from_bytes_be(bytes)?;
-        let g = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
-        let ppub = super::pairing::scalar_mul_ec(&ks, &g, &curve);
+        let p2 = g2_generator(&curve);
+        // Ppub = [ks]·P2（G2 上的点）
+        let ppub = ec2_scalar_mul(&ks, &p2, &curve);
         Ok(Self {
             master_public: ppub,
             master_private: ks,
@@ -89,16 +94,18 @@ impl Sm9MasterKey {
 }
 
 /// SM9 用户私钥
+///
+/// H49: master_public 改为 EcPoint2（G2 点）。
 #[derive(Debug, Clone)]
 pub struct Sm9UserKey {
     pub user_id: Vec<u8>,
-    /// 私钥点 dB（椭圆曲线上的点）
+    /// 私钥点 dB（G1 椭圆曲线上的点）
     pub private_key: EcPoint,
     /// 私钥标量 t2 = (ks + h1)^{-1} mod n（用于密钥解封等运算）
     #[allow(dead_code)]
     pub(crate) private_scalar: U256,
-    /// 主公钥引用
-    pub master_public: EcPoint,
+    /// 主公钥（G2 点）
+    pub master_public: EcPoint2,
 }
 
 /// 将数据哈希为标量（mod n），使用 SM3

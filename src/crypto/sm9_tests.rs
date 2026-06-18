@@ -2,6 +2,7 @@ use super::*;
 use crate::crypto::ec::{Sm9Curve, EcPoint};
 use crate::crypto::field::{Fp, Fp12};
 use super::pairing::tate_pairing;
+use super::g2::EcPoint2;
 
 #[test]
 fn test_sm9_master_keygen() {
@@ -89,15 +90,9 @@ fn test_sm9_different_users_different_keys() {
 fn test_sm9_master_key_recovery() {
     let mk1 = Sm9MasterKey::generate().unwrap();
     let priv_bytes = mk1.master_private.to_bytes_be();
-    let mk2 = Sm9MasterKey::from_private_key(&priv_bytes);
-    assert_eq!(
-        mk1.master_public.x.v.to_hex(),
-        mk2.master_public.x.v.to_hex()
-    );
-    assert_eq!(
-        mk1.master_public.y.v.to_hex(),
-        mk2.master_public.y.v.to_hex()
-    );
+    let mk2 = Sm9MasterKey::from_private_key(&priv_bytes).unwrap();
+    // H49: master_public 现在是 EcPoint2（G2 点），坐标为 Fp2
+    assert_eq!(mk1.master_public, mk2.master_public);
 }
 
 #[test]

@@ -9,23 +9,32 @@
 //! 曲线：y² = x³ + b (mod p)，嵌入次数 k=12
 //! 配对：e(P, Q) ∈ GT（Fp12 目标群）
 
+pub mod g2;
 mod key;
 mod pairing;
 mod sign;
 mod wrap;
 
+/// SM9 G2 点类型
+pub use g2::EcPoint2;
+/// SM9 G2 点运算
+pub use g2::{ec2_add, ec2_double, ec2_scalar_mul, g2_generator, hash_to_g2};
 /// SM9 主密钥（KGC）
 pub use key::Sm9MasterKey;
 /// SM9 用户私钥
 pub use key::Sm9UserKey;
 /// SM9 点加法
 pub use pairing::ec_add;
+/// SM9 配对可用性检查
+pub use pairing::sm9_pairing_available;
 /// SM9 椭圆曲线标量乘法
 pub use pairing::scalar_mul_ec;
 /// SM9 标量乘法（使用默认曲线参数）
 pub use pairing::scalar_mul_ec_public;
 /// SM9 Tate 配对
 pub use pairing::tate_pairing;
+/// SM9 Tate 配对（G1×G2 版本）
+pub use pairing::tate_pairing_g2;
 /// SM9 签名
 pub use sign::Sm9Signature;
 /// SM9 密钥解封

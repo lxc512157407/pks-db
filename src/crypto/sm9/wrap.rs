@@ -7,6 +7,7 @@ use super::super::big_int::U256;
 use super::super::ec::{EcPoint, Sm9Curve};
 use super::super::field::Fp;
 use super::super::rng;
+use super::g2::EcPoint2;
 use super::key::{fp12_to_bytes, kdf, Sm9UserKey};
 use crate::error::{PksError, PksResult};
 
@@ -19,7 +20,7 @@ use crate::error::{PksError, PksResult};
 /// 4. K = KDF(w || ID, klen)
 /// 5. 输出 (K, R 的编码)
 pub fn sm9_wrap(
-    master_public: &EcPoint,
+    master_public: &EcPoint2,
     id: &[u8],
     key_length: usize,
 ) -> PksResult<(Vec<u8>, Vec<u8>)> {
@@ -31,8 +32,8 @@ pub fn sm9_wrap(
     let curve = Sm9Curve::params();
     let g1 = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
 
-    // 1. g = e(P1, Ppub)
-    let g_gt = super::pairing::tate_pairing(&g1, master_public, &curve);
+    // 1. g = e(P1, Ppub) — H49 修复：使用 G2 版本配对
+    let g_gt = super::pairing::tate_pairing_g2(&g1, master_public, &curve);
 
     // H53 修复：添加最大重试次数，防止无限循环
     const MAX_RETRIES: usize = 100;
@@ -78,17 +79,21 @@ pub fn sm9_unwrap(
     user_key: &Sm9UserKey,
     encapsulation: &[u8],
     key_length: usize,
-) -> Option<Vec<u8>> {
+) -> PksResult<Vec<u8>> {
     if !super::pairing::sm9_pairing_available() {
-        return None;
+        return Err(PksError::InvalidOperation(
+            "SM9 密钥解封需要标准 G1×G2 非退化配对，当前构建未实现 G2/Fp2 点模型".into(),
+        ));
     }
     if encapsulation.len() != 65 || encapsulation[0] != 0x04 {
-        return None;
+        return Err(PksError::CryptoError(
+            "SM9 封装数据格式错误：长度应为 65 字节且首字节为 0x04".into(),
+        ));
     }
 
     let curve = Sm9Curve::params();
-    let r_x = U256::from_bytes_be(&encapsulation[1..33]).ok()?;
-    let r_y = U256::from_bytes_be(&encapsulation[33..65]).ok()?;
+    let r_x = U256::from_bytes_be(&encapsulation[1..33])?;
+    let r_y = U256::from_bytes_be(&encapsulation[33..65])?;
     let r_point = EcPoint::new(Fp::new(r_x, curve.p), Fp::new(r_y, curve.p));
 
     // 2. w' = e(dB, R)（使用配对运算）
@@ -97,5 +102,5 @@ pub fn sm9_unwrap(
     // 3. K = KDF(w || ID, klen)
     let w_bytes = fp12_to_bytes(&w);
     let kdf_input = [w_bytes.as_slice(), user_key.user_id.as_slice()].concat();
-    Some(kdf(&kdf_input, key_length))
+    Ok(kdf(&kdf_input, key_length))
 }

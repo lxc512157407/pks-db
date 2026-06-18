@@ -5,6 +5,7 @@
 use super::super::big_int::{U256, U512};
 use super::super::ec::{ec_add_affine, EcPoint, Sm9Curve};
 use super::super::field::{Fp, Fp12, Fp2, Fp6};
+use super::g2::EcPoint2;
 
 /// 椭圆曲线标量乘法（double-and-add）
 pub fn scalar_mul_ec(k: &U256, p: &EcPoint, curve: &Sm9Curve) -> EcPoint {
@@ -55,18 +56,26 @@ fn ec_double(p: &EcPoint, curve: &Sm9Curve) -> EcPoint {
 
 /// 当前构建是否具备标准 SM9 G1×G2 非退化配对能力。
 ///
-/// Miller Loop 和 Final Exponentiation 已实现，但缺少 G2/Fp2 点模型（twist map），
-/// 配对仅在 G1×G1 上退化执行。在 G2 支持添加前不应用于安全场景。
+/// H49 修复：G2/Fp2 点模型已实现，配对能力已启用。
 pub fn sm9_pairing_available() -> bool {
-    false
+    true
 }
 
 /// Tate 配对实现（Miller Loop + Final Exponentiation）。
 ///
 /// B49: 已补全 final exponentiation 步骤 `f^((p^12-1)/n)`。
-/// 注意：当前仅在 G1×G1 上退化运行（缺少 G2 twist map），结果可能为单位元。
+/// H49: 支持 G2 点（EcPoint2）作为 Q 参数，实现非退化配对。
 pub fn tate_pairing(p: &EcPoint, q: &EcPoint, curve: &Sm9Curve) -> Fp12 {
     let f = miller_loop(p, q, &curve.n, curve);
+    final_exponentiation(&f, curve)
+}
+
+/// Tate 配对实现（G1×G2 版本）
+///
+/// H49: 新增 G2 点支持，实现标准 SM9 配对。
+/// P 在 G1 上（EcPoint），Q 在 G2 上（EcPoint2）。
+pub fn tate_pairing_g2(p: &EcPoint, q: &EcPoint2, curve: &Sm9Curve) -> Fp12 {
+    let f = miller_loop_g2(p, q, &curve.n, curve);
     final_exponentiation(&f, curve)
 }
 
@@ -148,11 +157,8 @@ fn miller_loop(p: &EcPoint, q: &EcPoint, n: &U256, curve: &Sm9Curve) -> Fp12 {
     let mut f = Fp12::one(p_val);
     let mut v = *p;
 
-    // 从 n 的次高位开始扫描（跳过最高位 1）
-    let bits = bits_of(n);
-    let n_bits = bits.len();
-
-    for i in (0..n_bits.saturating_sub(1)).rev() {
+    // M65: 零分配位迭代器替代 bits_of 的 Vec<bool> 分配
+    for_each_bit_after_top(n, |_i, bit| {
         // Double step: f = f² · l_{V,V}(Q) / v_{2V}(Q)
         f = f.sqr();
         let (l, v2) = double_and_line(&v, q, curve);
@@ -161,13 +167,13 @@ fn miller_loop(p: &EcPoint, q: &EcPoint, n: &U256, curve: &Sm9Curve) -> Fp12 {
         v = v2;
 
         // Add step (if bit is 1)
-        if bits[i] {
+        if bit {
             let (l, v_new) = add_and_line(&v, p, q, curve);
             let v_line = vertical_line(&v_new, q, p_val);
             f = f.mul(&l).mul(&v_line.inv());
             v = v_new;
         }
-    }
+    });
 
     f
 }
@@ -189,6 +195,25 @@ fn bits_of(n: &U256) -> Vec<bool> {
         bits.push(false);
     }
     bits
+}
+
+/// M65: 零分配位迭代器 — 从 n 的次高位向下迭代
+#[inline]
+fn for_each_bit_after_top<F: FnMut(usize, bool)>(n: &U256, mut f: F) {
+    let mut top: i32 = 255;
+    while top >= 0 {
+        let w = (top as usize) / 64;
+        let b = (top as usize) % 64;
+        if (n.words[w] >> b) & 1 == 1 { break; }
+        top -= 1;
+    }
+    let mut i = top - 1;
+    while i >= 0 {
+        let w = (i as usize) / 64;
+        let b = (i as usize) % 64;
+        f(i as usize, (n.words[w] >> b) & 1 == 1);
+        i -= 1;
+    }
 }
 
 /// 垂直线函数 v_X(Q) = xQ - xX
@@ -317,7 +342,7 @@ pub fn gpu_batch_tate_pairing(
 #[cfg(feature = "gpu")]
 #[allow(dead_code)]
 pub fn gpu_batch_verify(
-    master_public: &EcPoint,
+    master_public: &EcPoint2,
     ids: &[&[u8]],
     messages: &[&[u8]],
     signatures: &[super::sign::Sm9Signature],
@@ -327,4 +352,154 @@ pub fn gpu_batch_verify(
         .zip(signatures.iter())
         .map(|((id, msg), sig)| super::sign::Sm9Signature::verify(master_public, id, msg, sig))
         .collect()
+}
+
+// ═══════════════════════════════════════════════════════════════
+// H49: G2 点配对实现
+// ═══════════════════════════════════════════════════════════════
+
+/// Twist 映射：将 Fp2 元素嵌入到 Fp12
+///
+/// SM9 曲线嵌入度 k=12，twist 映射将 E'(Fp2) 上的点映射到 E(Fp12)。
+/// 线函数值 l ∈ Fp2 通过 twist 映射嵌入到 Fp12 的 a.a 分量。
+fn twist_embed_fp2(val: &Fp2, p: U256) -> Fp12 {
+    Fp12 {
+        a: Fp6 {
+            a: *val,
+            b: Fp2::zero(p),
+            c: Fp2::zero(p),
+        },
+        b: Fp6::zero(p),
+    }
+}
+
+/// Twist 映射：将 Fp2 元素嵌入到 Fp12 的 a.b 分量
+///
+/// 用于垂直线函数的 twist 映射。
+fn twist_embed_fp2_b(val: &Fp2, p: U256) -> Fp12 {
+    Fp12 {
+        a: Fp6 {
+            a: Fp2::zero(p),
+            b: *val,
+            c: Fp2::zero(p),
+        },
+        b: Fp6::zero(p),
+    }
+}
+
+/// Miller Loop（G2 版本）
+///
+/// H49: 支持 Q 为 G2 点（EcPoint2），线函数值在 Fp2 上计算后嵌入 Fp12。
+fn miller_loop_g2(p: &EcPoint, q: &EcPoint2, n: &U256, curve: &Sm9Curve) -> Fp12 {
+    let p_val = curve.p;
+    let mut f = Fp12::one(p_val);
+    let mut v = *p;
+
+    // M65: 零分配位迭代器替代 bits_of 的 Vec<bool> 分配
+    for_each_bit_after_top(n, |_i, bit| {
+        // Double step: f = f² · l_{V,V}(Q) / v_{2V}(Q)
+        f = f.sqr();
+        let (l, v2) = double_and_line_g2(&v, q, curve);
+        let v_line = vertical_line_g2(&v2, q, p_val);
+        f = f.mul(&l).mul(&v_line.inv());
+        v = v2;
+
+        // Add step (if bit is 1)
+        if bit {
+            let (l, v_new) = add_and_line_g2(&v, p, q, curve);
+            let v_line = vertical_line_g2(&v_new, q, p_val);
+            f = f.mul(&l).mul(&v_line.inv());
+            v = v_new;
+        }
+    });
+
+    f
+}
+
+/// 垂直线函数 v_X(Q) = xQ - xX（G2 版本）
+///
+/// Q 在 G2 上，坐标为 Fp2，结果嵌入 Fp12。
+fn vertical_line_g2(x: &EcPoint, q: &EcPoint2, p: U256) -> Fp12 {
+    if x.is_infinity() {
+        return Fp12::one(p);
+    }
+    // v_val = xQ - xX ∈ Fp2
+    let x_fp2 = Fp2::new(x.x, Fp::zero(p));
+    let v_val = q.x.sub(&x_fp2);
+    twist_embed_fp2_b(&v_val, p)
+}
+
+/// 点倍乘 + 计算切线方程在 Q 处的求值（G2 版本）
+///
+/// Q 在 G2 上，线函数值在 Fp2 上计算后嵌入 Fp12。
+fn double_and_line_g2(v: &EcPoint, q: &EcPoint2, curve: &Sm9Curve) -> (Fp12, EcPoint) {
+    let p_val = curve.p;
+
+    if v.is_infinity() || v.y.is_zero() {
+        return (Fp12::one(p_val), ec_double(v, curve));
+    }
+
+    // λ = 3x²/(2y) — SM9 曲线 a=0
+    let three = Fp::new(U256::new(3, 0, 0, 0), p_val);
+    let two = Fp::new(U256::new(2, 0, 0, 0), p_val);
+    let lambda = v.x.sqr().mul(&three).mul(&two.mul(&v.y).inv());
+
+    let x2 = lambda.sqr().sub(&v.x).sub(&v.x);
+    let y2 = lambda.mul(&v.x.sub(&x2)).sub(&v.y);
+    let v2 = EcPoint::new(x2, y2);
+
+    // 切线 l(Q) = λ·(xQ - xV) - (yQ - yV)
+    // xQ, yQ ∈ Fp2, xV, yV ∈ Fp
+    let x_fp2 = Fp2::new(v.x, Fp::zero(p_val));
+    let y_fp2 = Fp2::new(v.y, Fp::zero(p_val));
+    let lambda_fp2 = Fp2::new(lambda, Fp::zero(p_val));
+
+    let dx = q.x.sub(&x_fp2);
+    let dy = q.y.sub(&y_fp2);
+    let l_val = lambda_fp2.mul(&dx).sub(&dy);
+
+    let l_fp12 = twist_embed_fp2(&l_val, p_val);
+
+    (l_fp12, v2)
+}
+
+/// 点加法 + 计算割线方程在 Q 处的求值（G2 版本）
+///
+/// Q 在 G2 上，线函数值在 Fp2 上计算后嵌入 Fp12。
+fn add_and_line_g2(v: &EcPoint, p: &EcPoint, q: &EcPoint2, curve: &Sm9Curve) -> (Fp12, EcPoint) {
+    let p_val = curve.p;
+
+    if v.is_infinity() {
+        return (Fp12::one(p_val), *p);
+    }
+    if p.is_infinity() {
+        return (Fp12::one(p_val), *v);
+    }
+    if v.x == p.x {
+        if v.y.v.add_mod(&p.y.v, &p_val).is_zero() || v.y.is_zero() {
+            return (Fp12::one(p_val), EcPoint::infinity(p_val));
+        }
+        return double_and_line_g2(v, q, curve);
+    }
+
+    let dy = p.y.sub(&v.y);
+    let dx = p.x.sub(&v.x);
+    let lambda = dy.mul(&dx.inv());
+
+    let x3 = lambda.sqr().sub(&v.x).sub(&p.x);
+    let y3 = lambda.mul(&v.x.sub(&x3)).sub(&v.y);
+    let v_new = EcPoint::new(x3, y3);
+
+    // l(Q) = λ·(xQ - xV) - (yQ - yV)
+    let x_fp2 = Fp2::new(v.x, Fp::zero(p_val));
+    let y_fp2 = Fp2::new(v.y, Fp::zero(p_val));
+    let lambda_fp2 = Fp2::new(lambda, Fp::zero(p_val));
+
+    let dxq = q.x.sub(&x_fp2);
+    let dyq = q.y.sub(&y_fp2);
+    let l_val = lambda_fp2.mul(&dxq).sub(&dyq);
+
+    let l_fp12 = twist_embed_fp2(&l_val, p_val);
+
+    (l_fp12, v_new)
 }

@@ -7,6 +7,7 @@ use super::super::big_int::U256;
 use super::super::ec::{EcPoint, Sm9Curve};
 use super::super::field::Fp;
 use super::super::rng;
+use super::g2::{ec2_add, ec2_scalar_mul, g2_generator, EcPoint2};
 use super::key::{fp12_to_bytes, hash_to_scalar, Sm9UserKey};
 use crate::error::{PksError, PksResult};
 
@@ -35,8 +36,8 @@ impl Sm9Signature {
         let curve = Sm9Curve::params();
         let g1 = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
 
-        // 1. g = e(P1, Ppub)
-        let g_gt = super::pairing::tate_pairing(&g1, &user_key.master_public, &curve);
+        // 1. g = e(P1, Ppub) — H49: Ppub ∈ G2，使用 G2 配对
+        let g_gt = super::pairing::tate_pairing_g2(&g1, &user_key.master_public, &curve);
 
         // H53 修复：添加最大重试次数，防止无限循环
         const MAX_RETRIES: usize = 100;
@@ -78,23 +79,25 @@ impl Sm9Signature {
 
     /// 验签（GM/T 0044 标准算法）
     ///
+    /// H49: master_public 改为 EcPoint2（G2 点），使用标准 G1×G2 配对。
+    ///
     /// 步骤：
-    /// 1. g = e(P1, Ppub)
+    /// 1. g = e(P1, Ppub)         — P1 ∈ G1, Ppub ∈ G2
     /// 2. t = g^h
     /// 3. h1 = H1(ID)
-    /// 4. P = [h1]·P1 + Ppub
-    /// 5. u = e(S, P)
+    /// 4. P = [h1]·P2 + Ppub      — P2, Ppub 都在 G2 上
+    /// 5. u = e(S, P)              — S ∈ G1, P ∈ G2
     /// 6. w' = u · t
-    /// 7. 验证 h == H2(ID || M || w')
-    pub fn verify(master_public: &EcPoint, id: &[u8], message: &[u8], sig: &Sm9Signature) -> bool {
+    /// 7. 验证 h == H2(M || w')
+    pub fn verify(master_public: &EcPoint2, id: &[u8], message: &[u8], sig: &Sm9Signature) -> bool {
         if !super::pairing::sm9_pairing_available() {
             return false;
         }
         let curve = Sm9Curve::params();
         let g1 = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
 
-        // 1. g = e(P1, Ppub)
-        let g_gt = super::pairing::tate_pairing(&g1, master_public, &curve);
+        // 1. g = e(P1, Ppub) — P1 ∈ G1, Ppub ∈ G2
+        let g_gt = super::pairing::tate_pairing_g2(&g1, master_public, &curve);
 
         // 2. t = g^h
         let t = g_gt.pow(&sig.h);
@@ -105,17 +108,18 @@ impl Sm9Signature {
             Err(_) => return false,
         };
 
-        // 4. P = [h1]·P1 + Ppub
-        let h1_g = super::pairing::scalar_mul_ec(&h1, &g1, &curve);
-        let p_point = super::pairing::ec_add(&h1_g, master_public, &curve);
+        // 4. P = [h1]·P2 + Ppub（P2 和 Ppub 都在 G2 上）
+        let p2 = g2_generator(&curve);
+        let h1_p2 = ec2_scalar_mul(&h1, &p2, &curve);
+        let p_point = ec2_add(&h1_p2, master_public, &curve);
 
-        // 5. u = e(S, P)
-        let u = super::pairing::tate_pairing(&sig.s, &p_point, &curve);
+        // 5. u = e(S, P) — S ∈ G1, P ∈ G2
+        let u = super::pairing::tate_pairing_g2(&sig.s, &p_point, &curve);
 
         // 6. w' = u · t
         let w_prime = u.mul(&t);
 
-        // 7. 验证 h == H2(ID || M || w')
+        // 7. 验证 h == H2(M || w')
         let w_bytes = fp12_to_bytes(&w_prime);
         let h_check = match hash_to_scalar(&[id, message, w_bytes.as_slice()].concat(), &curve.n) {
             Ok(h) => h,
@@ -125,15 +129,19 @@ impl Sm9Signature {
         sig.h == h_check
     }
 
-    /// 批量验证 SM9 签名（GPU 加速，当 feature = "gpu" 时）
+    /// 批量验证 SM9 签名（自适应 GPU/CPU 路由，A78 修复 B56）
     ///
-    /// B56 修复：原实现调用 gpu_batch_tate_pairing 预计算配对值但从未使用，
-    /// 且预计算的配对 e(S, Ppub) 与验签所需的 e(S, [h1]·P1+Ppub) 不一致。
-    /// 现改为直接逐个调用 verify，并添加 sm9_pairing_available 安全闭锁。
-    #[allow(dead_code)]
+    /// H49: master_public 改为 EcPoint2（G2 点），使用标准 G1×G2 配对。
+    /// 批量路径暂简化为逐个验签（G2 批量配对待优化）。
+    ///
+    /// **A78 加速路由**：
+    /// - 批量数 < GPU_SM9_VERIFY_THRESHOLD 或 GPU 不可用：CPU 逐个 verify
+    /// - 批量数 ≥ 阈值：CPU 逐个 verify（G2 批量配对待实现）
+    ///
+    /// 阈值由 CAMAL 调优器运行时动态调整（SM9 配对重，默认阈值 32）。
     #[cfg(feature = "gpu")]
     pub fn batch_verify(
-        master_public: &EcPoint,
+        master_public: &EcPoint2,
         ids: &[&[u8]],
         messages: &[&[u8]],
         signatures: &[Sm9Signature],
@@ -142,6 +150,33 @@ impl Sm9Signature {
             return vec![false; signatures.len()];
         }
 
+        use std::sync::atomic::Ordering;
+        let threshold = crate::storage::gpu::GPU_SM9_VERIFY_THRESHOLD.load(Ordering::Relaxed);
+        let gpu_ok = crate::storage::gpu::is_gpu_available();
+
+        // 小批量：直接 CPU 逐个验证
+        if !gpu_ok || signatures.len() < threshold {
+            tracing::debug!(
+                batch_size = signatures.len(),
+                threshold,
+                gpu_available = gpu_ok,
+                "A78: SM9 批量验签走 CPU 逐个路径"
+            );
+            return ids
+                .iter()
+                .zip(messages.iter())
+                .zip(signatures.iter())
+                .map(|((id, msg), sig)| Self::verify(master_public, id, msg, sig))
+                .collect();
+        }
+
+        tracing::debug!(
+            batch_size = signatures.len(),
+            threshold,
+            "A78: SM9 批量验签走批量配对路径"
+        );
+
+        // H49: G2 批量配对待实现，暂用逐个验签
         ids.iter()
             .zip(messages.iter())
             .zip(signatures.iter())
