@@ -41,11 +41,17 @@ pub enum DsqpErrorCode {
     ServiceUnavailable,
     CacheStale,
     InternalError,
+    /// PR6 修复：保留未知的错误码原值，而非静默降级为 InternalError。
+    /// 未来新增的错误码在旧版本中不再丢失信息，调用方可据原始字符串做分支处理。
+    Unknown(String),
 }
 
 impl DsqpErrorCode {
     /// 序列化为 SCREAMING_SNAKE_CASE 字符串
-    pub fn as_str(&self) -> &'static str {
+    ///
+    /// PR6: 对于 Unknown 变体，返回原始码值字符串（非 'static）。
+    /// 返回类型从 &'static str 改为 &str 以支持 Unknown(String)。
+    pub fn as_str(&self) -> &str {
         match self {
             Self::TableNotFound => "TABLE_NOT_FOUND",
             Self::FieldNotFound => "FIELD_NOT_FOUND",
@@ -75,6 +81,8 @@ impl DsqpErrorCode {
             Self::ServiceUnavailable => "SERVICE_UNAVAILABLE",
             Self::CacheStale => "CACHE_STALE",
             Self::InternalError => "INTERNAL_ERROR",
+            // PR6: 原样返回未知错误码字符串
+            Self::Unknown(ref s) => s.as_str(),
         }
     }
 
@@ -163,7 +171,8 @@ impl DsqpErrorCode {
             "invalid_request" | "InvalidRequest" => Self::InvalidRequest,
             "capacity_exceeded" | "CapacityExceeded" => Self::CapacityExceeded,
             "internal_error" | "InternalError" => Self::InternalError,
-            _ => Self::InternalError,
+            // PR6: 未知错误码保留原值，而非静默降级为 InternalError
+            other => Self::Unknown(other.to_string()),
         }
     }
 }

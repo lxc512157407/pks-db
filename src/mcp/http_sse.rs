@@ -17,12 +17,25 @@ use hyper::{Response, StatusCode};
 ///
 /// 将单条或批量 JSON-RPC 请求的结果包装为 SSE event 格式返回。
 /// 响应 Content-Type 为 text/event-stream，包含 Mcp-Session-Id header。
+///
+/// H82 修复：校验 session_id 是否存在于 SESSIONS 中，防止 SSE 连接劫持。
 pub fn build_sse_response(
     body_str: &str,
     is_batch: bool,
     server: &McpServer,
     session_id: &str,
 ) -> Result<Response<Full<Bytes>>, hyper::Error> {
+    // H82: 校验 session 是否有效
+    let session_mgr = super::http_session::SessionManager::new();
+    if !session_mgr.has(session_id) {
+        return Ok(Response::builder()
+            .status(StatusCode::UNAUTHORIZED)
+            .header("Content-Type", "application/json")
+            .body(Full::new(Bytes::from(
+                r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32000,"message":"Invalid or missing session ID"}}"#,
+            )))
+            .unwrap());
+    }
     let sse_body = if is_batch {
         build_batch_sse(body_str, server)
     } else {

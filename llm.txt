@@ -1,0 +1,247 @@
+# PKS-DB — AI Agent 原生嵌入式数据库
+
+> 基于 DSQP 协议直译执行的 Rust 嵌入式数据库，双引擎架构（Bitcask OLTP + PAX OLAP），内置 HNSW 向量索引与 BM25 全文检索，通过 ctypes 直接供 Python 调用，无需 PyO3/pip 安装。
+
+## 快速开始
+
+```bash
+# 1. 编译 Rust 核心 → 产出 pks_db.dll / libpks_db.so
+cargo build --release
+```
+
+```python
+# 2. Python SDK 用法（自动查找 target/release/pks_db.dll）
+from pksdb import PksDb, connect
+
+# 内存数据库（db_path=None）；持久化传入目录路径
+db = PksDb()
+
+# 创建表（实体定义）
+db.create_table({
+    "table_name": "users",
+    "fields": [
+        {"name": "id",   "field_type": "i64", "primary_key": True},
+        {"name": "name", "field_type": "string"},
+        {"name": "age",  "field_type": "i64"},
+    ],
+})
+
+# 执行 DSQP 请求
+resp = db.execute({"operation": "select", "table": "users"})
+print(resp["data"])
+
+# 快捷连接函数
+db = connect("./mydb")
+```
+
+```python
+# 3. 在 pks-core 组合包中通过延迟导入访问
+from pks_core import db        # 延迟加载，未编译 .dll 不阻塞 import pks_core
+from pks_core.db import PksDb
+```
+
+## PksDb 类 API
+
+Python SDK 核心类 `pksdb.PksDb`，通过 ctypes 调用 Rust 编译的 `pks_db.dll`。
+
+### `PksDb(db_path=None, dll_path=None)`
+
+构造函数，初始化数据库实例。
+
+| 参数 | 类型 | 说明 |
+|:---|:---|:---|
+| `db_path` | `Optional[str]` | 数据库文件路径。`None` 表示内存数据库；传目录路径启用磁盘持久化（自动加载已持久化的向量索引） |
+| `dll_path` | `Optional[str]` | `pks_db.dll` 路径。`None` 时按以下顺序自动查找：SDK 同目录 → `target/release/` → 当前工作目录 |
+
+底层调用 `dsqp_init`，返回非 0 抛出 `RuntimeError("PKS-DB 初始化失败")`。
+
+### `create_table(entity_def: dict) -> None`
+
+注册实体（建表）。
+
+| 参数 | 类型 | 说明 |
+|:---|:---|:---|
+| `entity_def` | `dict` | 实体定义，字段：`table_name`（表名）、`fields`（字段数组，每项含 `name`/`field_type`/`primary_key`）、`relations`（关系定义） |
+
+`field_type` 取值：`i64` / `string` / `f64` / `bool` / `json` / `binary` / `datetime`。底层调用 `dsqp_create_table`，失败抛出 `RuntimeError`。
+
+### `execute(dsqp_request: dict) -> dict`
+
+执行 DSQP 请求，返回响应字典。
+
+| 参数 | 类型 | 说明 |
+|:---|:---|:---|
+| `dsqp_request` | `dict` | DSQP 请求，必填 `operation`、`table`，可选 `filters`/`fields`/`data`/`pagination`/`order_by`/`vector`/`top_k`/`query_text`/`ttl` 等 |
+
+返回字段：`status`（`success`/`error`）、`data`（行数组）、`total`、`operation`、`table`、`error`、`error_code` 等。底层调用 `dsqp_execute` + `dsqp_result_len` 读取线程局部缓冲区。
+
+快捷函数：`pksdb.connect(db_path=None, dll_path=None) -> PksDb`。
+
+## DSQP 协议操作示例
+
+DSQP（Declarative System Query Protocol，声明式系统查询协议）v1.5 — AI 只描述意图，系统负责执行，无需写 SQL/JOIN/担心注入。
+
+```json
+// SELECT —— 查询北京活跃用户前 10 条
+{
+  "operation": "select",
+  "table": "users",
+  "fields": {"select": ["name", "age"]},
+  "filters": {"city": "北京", "status": "active"},
+  "pagination": {"limit": 10, "offset": 0}
+}
+
+// INSERT —— 写入单条（data 为对象）或批量（data 为数组）
+{
+  "operation": "insert",
+  "table": "users",
+  "data": {"id": 1, "name": "张三", "age": 25}
+}
+
+// UPDATE —— 按 filters 匹配并更新
+{
+  "operation": "update",
+  "table": "users",
+  "filters": {"id": 1},
+  "data": {"age": 26}
+}
+
+// DELETE —— 按 filters 匹配并删除
+{
+  "operation": "delete",
+  "table": "users",
+  "filters": {"id": 1}
+}
+```
+
+成功响应示例：
+
+```json
+{
+  "status": "success",
+  "data": [{"name": "张三", "age": 25}],
+  "total": 156,
+  "operation": "select",
+  "table": "users"
+}
+```
+
+支持的全部操作（节选）：`select` / `insert` / `upsert` / `update` / `delete` / `aggregate` / `vectorsearch` / `textsearch` / `hybridsearch` / `observe` / `actuate` / `remember` / `recall` / `forget` / `saga` / `pipeline` / `begin` / `commit` / `rollback` / `dedup_check` / `graph_*` / `kg_*` / `columnar_*` / `backup` / `restore` 等。
+
+## 双引擎架构
+
+PKS-DB 采用 OLTP + OLAP 双引擎，通过统一的 `StorageBackend` trait 抽象，按场景切换。
+
+```
+┌────────────────────────────────────────────────────────────┐
+│                    DsqpExecutor（DSQP 直译）                │
+├────────────────────────────────────────────────────────────┤
+│   StorageBackend trait（统一接口：create_table/insert_      │
+│   binary/get_binary/scan/filter/update/delete/flush）      │
+├───────────────────────┬────────────────────────────────────┤
+│  BitcaskBackend       │  PaxBackend                        │
+│  （OLTP 点查主力）     │  （OLAP 列式扫描主力）             │
+│  • append-only 日志   │  • 写时行缓冲（1024 行旋转）        │
+│  • KV 分离（WiscKey）  │  • 旋转为列存 ColumnBlock           │
+│  • Region 分区         │  • 列裁剪 + zone_map 块跳过         │
+│  • 字段级 Posting 索引 │  • 延迟物化 + rayon 并行扫描        │
+│  • 点查 O(1) 哈希      │  • LZ4 列级压缩                     │
+└───────────────────────┴────────────────────────────────────┘
+```
+
+- **Bitcask OLTP**：append-only 日志 + KV 分离（大 value 写 vLog）+ Region 分区 + ArcSwap 无锁 mmap 读 + 字段级 Posting List 索引，点查近 O(1)。`open_memory()` / `open_path()` 默认使用此引擎。
+- **PAX OLAP**：写时按行追加到 `PaxBuffer`，攒满 1024 行后一次性旋转为列存 `ColumnBlock`，读时按列扫描，支持列裁剪 + zone_map 跳块 + 延迟物化，rayon 多核并行。`open_pax_memory()` 切换到此引擎。
+
+## 存储引擎特性
+
+| 特性 | 模块 | 说明 |
+|:---|:---|:---|
+| **HNSW 向量索引** | `storage/vector/hnsw` | 分层可导航小世界图，内存向量检索主力；配套 IVF²/CrackIVF/IVF-PQ/DiskANN 多引擎，`VectorEngineRouter` 自适应路由 |
+| **BM25 全文检索** | `storage/bm25` | 自研零依赖实现（BM25/BM25L/BM25+/BM25F），`HybridSearcher` 通过 RRF 融合 BM25 稀疏结果与 HNSW 稠密结果 |
+| **CRDT 无冲突复制** | `storage/crdt` | G-Counter / LWW-Register / OR-Set，为多 AI Agent 共享数据提供 merge 语义，向量时钟追踪因果 |
+| **TTL 自动过期** | `storage/ttl` | 写入时 `register(table, key, ttl_secs)`，查询时 `is_expired` 检查；DSQP 中 `ttl` 字段指定秒数（如 `"ttl": 3600`） |
+| **WAL Group Commit** | `storage/wal` | ARIES 协议 + 攒批 fsync（crossbeam 无锁队列 + 后台线程），写吞吐提升 4-8x；PAX 引擎另有独立 `pax_wal` |
+| **国密加密** | `crypto` + `secure_record` | SM2/SM3/SM4/SM9 全套国密算法；`SecureRecord` SM4-GCM 字段级加密，默认经 `gmcrypto-core` 后端 |
+| **GPU 加速** | `storage/gpu`（feature `gpu`，默认启用） | ash/Vulkan 绑定，向量距离/TopK/SM3 GPU 加速，CPU-GPU 协同（SVFusion） |
+| **事务** | `pks_backend/transaction` + `executor/transaction` | `begin`/`commit`/`rollback`；Saga 补偿事务 + Pipeline 错误处理策略 |
+| **二级索引** | `storage/secondary_index` | 等值 + 范围索引，全局索引管理器 |
+| **学习型索引** | `learned_index` / `learned_index_pla` | PLA/LIPP/Walden/HiRE 自设计学习型索引 |
+| **物化视图** | `storage/materialized_view` | 增量维护投影视图/过滤视图/聚合视图（DBSP 理论）。内部使用 `CompactValue` 紧凑存储（铁律一），查询输出时转回 JSON |
+| **错误码** | `protocol/response_error_code` | `DsqpErrorCode` 含 `Unknown(String)` variant，未知错误码保留原值不降级（PR6 修复） |
+
+## ctypes FFI 接口
+
+Rust 核心通过 `#[no_mangle] extern "C"` 导出 C ABI，供 Python/Go/C#/Node.js 通过 FFI 调用。所有结果通过**线程局部缓冲区**返回（避免多线程 use-after-free，调用方须在同一线程内 `dsqp_execute` → `dsqp_result_len` → 拷贝）。
+
+```c
+// 初始化全局数据库（path 为空/NULL → 内存模式；非空 → 磁盘持久化）
+// 返回 0 成功，-1 失败
+int32_t dsqp_init(const uint8_t* path_ptr, size_t path_len);
+
+// 执行 DSQP 请求（JSON UTF-8 字节），返回结果缓冲区只读指针
+// 指针在同一线程内有效，直到该线程再次调用 dsqp_execute
+const uint8_t* dsqp_execute(const uint8_t* input_ptr, size_t input_len);
+
+// 获取上次 dsqp_execute 返回结果的字节长度
+size_t dsqp_result_len(void);
+
+// 创建表（EntityDef JSON UTF-8 字节）
+// 返回 0 成功，-1 失败
+int32_t dsqp_create_table(const uint8_t* json_ptr, size_t json_len);
+```
+
+Python 侧签名声明（`__init__.py`）：
+
+```python
+_lib.dsqp_init.argtypes        = [c_char_p, c_size_t];        restype = c_int
+_lib.dsqp_execute.argtypes     = [c_char_p, c_size_t];        restype = c_char_p
+_lib.dsqp_result_len.argtypes  = [];                          restype = c_size_t
+_lib.dsqp_create_table.argtypes= [c_char_p, c_size_t];        restype = c_int
+```
+
+未初始化即调用 `dsqp_execute` 返回 `{"error":"database not initialized, call dsqp_init first"}`。
+
+## 文件结构
+
+```
+pks-db/
+├── Cargo.toml                  # 包名 pks-db，lib name=pks_db，crate-type=[lib, cdylib]
+├── src/                        # Rust 核心
+│   ├── lib.rs                  # 库入口 + C ABI 导出（dsqp_init/execute/result_len/create_table）
+│   ├── main.rs                 # CLI 二进制（pks-db）
+│   ├── engine.rs               # PksDb 引擎（open_memory/open_path/open_pax_memory）
+│   ├── entity/                 # 实体定义、字段、关系、Schema 注册表
+│   ├── protocol/               # DSQP 协议（operation/request/response/validate/filter）
+│   ├── executor/               # DSQP 直译执行器（dispatch/select/insert/update/delete/...）
+│   ├── execution/              # FFX 执行引擎
+│   ├── storage/                # 存储层（见下）
+│   ├── crypto/                 # 国密算法（SM2/SM3/SM4/SM9 + 大数 + 配对曲线）
+│   ├── cache/                  # 计划缓存 / 结果缓存 / 行缓存 / TTL bridge
+│   ├── mcp/                    # MCP 协议服务器（JSON-RPC + SSE + 工具注册）
+│   ├── bin/                    # 二进制（benchmark/bench_vector/test_*）
+│   └── bench/                  # 基准测试实现
+└── sdk/python/pksdb/           # Python SDK（通过 ctypes 调用 pks_db.dll）
+    └── __init__.py             # PksDb 类 + _load_lib + connect
+```
+
+`src/storage/` 关键子模块：`bitcask/`（OLTP 引擎）、`pax_backend/`（OLAP 引擎）、`vector/`（HNSW/IVF/DiskANN 向量检索）、`bm25/`（全文检索 + RRF 融合）、`crdt.rs`、`ttl.rs`、`wal/`、`secure_record/`、`gpu/`、`graph_rag/`、`kg_reasoner/`、`saga/`、`pipeline/`。
+
+## 性能目标
+
+| 指标 | 目标 | 实现 |
+|:---|:---|:---|
+| 点查延迟 | **< 5 μs** | Bitcask 哈希索引 + ArcSwap 无锁 mmap + SmallVec 行内联 |
+| 批量写入吞吐 | **> 100 万 ops/s** | WAL Group Commit 攒批 fsync + crossbeam 无锁队列 |
+| 常驻内存 | **< 30 MB** | 二进制优先（bincode + Snappy/LZ4 压缩）+ KV 分离 + PQ 量化 |
+
+Release profile：`opt-level=3`、`lto=true`、`codegen-units=1`、`strip=true`。
+
+## 版本信息
+
+- pks-db: **0.6.0**
+- DSQP 协议: **v1.5**（草案，2026-06-13）
+- Rust edition: 2021
+- Python SDK: 0.1.0
+- License: Apache-2.0
+- 仓库: https://gitee.com/lxc.com/pks-db
+- 在 pks-core 中：`pks_core.db`（延迟导入，组合包版本 0.1.0）

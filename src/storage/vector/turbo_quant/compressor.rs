@@ -45,7 +45,7 @@ impl MultiVectorCompressor {
             })
             .collect();
 
-        for _ in 0..5 {
+        for _ in 0..20 {
             let mut new_centroids = vec![vec![0.0f32; dim]; self.n_centroids];
             let mut counts = vec![0usize; self.n_centroids];
 

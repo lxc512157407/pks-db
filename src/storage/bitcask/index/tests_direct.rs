@@ -70,9 +70,12 @@ fn test_direct_index_capacity_overflow() {
     let di = DirectIndex::with_capacity(5);
     let mut keys = Vec::new();
     for i in 0..10 { keys.push(di.append(i as u64 * 100)); }
+    // DI1/H125: 前 5 个成功返回 key 0..5，超出容量的返回 -1（哨兵值）
+    for i in 0..5 { assert_eq!(keys[i], i as i64); }
+    for i in 5..10 { assert_eq!(keys[i], -1, "append {} should fail with -1", i); }
     for i in 0..5 { assert_eq!(di.get(i), Some(i as u64 * 100)); }
     for i in 5..10 { assert_eq!(di.get(i), None); }
-    assert_eq!(di.max_key(), 10);
+    assert_eq!(di.max_key(), 5);
     assert_eq!(di.collect_offsets().len(), 5);
 }
 

@@ -35,15 +35,22 @@ impl IvfPqIndex {
             }
         }
 
-        // 候选不足 k 个时扩大 nprobe 重试一次
-        if candidates.len() < k && probe_clusters.len() < self.config.nlist {
-            let extra_clusters = self.find_extra_probe_clusters(query, &probe_clusters);
+        // H28/IVFPQ1: 候选不足 k 个时循环扩展 nprobe，直到候选足够或无更多聚类
+        let mut probed: std::collections::HashSet<usize> = probe_clusters.iter().copied().collect();
+        let mut extra_rounds = 0u32;
+        while candidates.len() < k && probed.len() < self.config.nlist && extra_rounds < 8 {
+            let extra_clusters = self.find_extra_probe_clusters(query, &probed.iter().copied().collect::<Vec<_>>());
+            if extra_clusters.is_empty() {
+                break;
+            }
             for &cid in &extra_clusters {
                 for (vid, code) in &self.inverted_lists[cid] {
                     let pq_dist = self.pq_distance(query, code);
                     candidates.push((*vid, pq_dist));
                 }
+                probed.insert(cid);
             }
+            extra_rounds += 1;
         }
 
         // Step 3: 取 top-k*4 候选做 rerank（用原始向量精确距离）
@@ -126,18 +133,63 @@ impl IvfPqIndex {
         results
     }
 
+    /// IVFPQ4: 维护 top-k 最远优先窗口，避免每次 push 都全排序
+    ///
+    /// 保持 worst-first（最大堆顶）语义：[0] 始终是当前窗口内最大距离。
+    /// 用 sift_down 局部修复替代全量 sort，将单次更新从 O(k log k) 降到 O(log k)。
     fn update_top_k_distances(top_k_worst_first: &mut Vec<f32>, dist: f32, k: usize) {
         if k == 0 {
             return;
         }
         if top_k_worst_first.len() < k {
             top_k_worst_first.push(dist);
-            top_k_worst_first.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+            // 仅在窗口填满时做一次堆化，之后用 sift 维持
+            if top_k_worst_first.len() == k {
+                Self::heapify_max(top_k_worst_first);
+            } else {
+                // 填充阶段：保持最大值在头部即可（线性找最大，k 通常很小）
+                let last = *top_k_worst_first.last().unwrap();
+                if last > top_k_worst_first[0] {
+                    let last_idx = top_k_worst_first.len() - 1;
+                    top_k_worst_first.swap(0, last_idx);
+                }
+            }
             return;
         }
+        // 窗口已满：仅当新距离比当前最大值更小时才替换
         if dist < top_k_worst_first[0] {
             top_k_worst_first[0] = dist;
-            top_k_worst_first.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+            Self::sift_down_max(top_k_worst_first, 0);
+        }
+    }
+
+    /// 将切片堆化为最大堆（worst-first）
+    fn heapify_max(arr: &mut [f32]) {
+        let n = arr.len();
+        let start = n / 2;
+        for i in (0..start).rev() {
+            Self::sift_down_max(arr, i);
+        }
+    }
+
+    /// 最大堆下沉操作（保持 [0] 为最大值）
+    fn sift_down_max(arr: &mut [f32], mut i: usize) {
+        let n = arr.len();
+        loop {
+            let mut largest = i;
+            let l = 2 * i + 1;
+            let r = 2 * i + 2;
+            if l < n && arr[l] > arr[largest] {
+                largest = l;
+            }
+            if r < n && arr[r] > arr[largest] {
+                largest = r;
+            }
+            if largest == i {
+                break;
+            }
+            arr.swap(i, largest);
+            i = largest;
         }
     }
 

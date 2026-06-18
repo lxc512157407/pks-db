@@ -106,6 +106,7 @@
 | `SERVICE_UNAVAILABLE` | 503 | 服务暂时不可用 | **true** | 服务正在重启；资源耗尽（内存/连接池满） | 指数退避重试；等待服务恢复 |
 | `CACHE_STALE` | 5xx | 缓存失效 | **true** | 游标分页的 cursor 失效（排序字段被修改或 schema 变更） | 重新发起查询获取新的 cursor |
 | `INTERNAL_ERROR` | 500 | 内部错误 | false | 未预期的内部异常（兜底错误码） | 检查错误详情；联系管理员排查日志 |
+| `Unknown(s)` | — | 未知错误码（保留原值） | false | 反序列化到当前版本不认识的错误码（如新版本新增的码） | 检查错误码字符串；升级客户端版本 |
 
 ---
 
@@ -167,7 +168,7 @@ DSQP 支持旧的错误码命名格式，自动映射到新标准码。以下别
 | `invalid_request` / `InvalidRequest` | `INVALID_REQUEST` |
 | `capacity_exceeded` / `CapacityExceeded` | `CAPACITY_EXCEEDED` |
 | `internal_error` / `InternalError` | `INTERNAL_ERROR` |
-| 未知错误码 | `INTERNAL_ERROR`（兜底） |
+| 未知错误码 | `Unknown(原始字符串)` — PR6 修复：保留原始码值，不再静默降级为 INTERNAL_ERROR |
 
 > **序列化方向**：响应中始终输出标准 SCREAMING_SNAKE_CASE 格式。旧格式仅在请求解析时被接受（向后兼容）。
 

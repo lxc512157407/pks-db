@@ -4,7 +4,7 @@
 
 use std::cmp::Ordering;
 
-use super::layout::{PdxDistanceResult, PdxStore};
+use super::layout::{PdxBlock, PdxDistanceResult, PdxStore};
 
 impl PdxStore {
     /// PDX-BOND 精确距离搜索（维度剪枝优化）
@@ -15,9 +15,42 @@ impl PdxStore {
             return vec![];
         }
 
-        let mut candidates: Vec<(u64, f32)> = Vec::new();
+        // PDX2: block 级别预剪枝 — 计算查询到每个 block 质心的距离，只保留最近的 block。
+        // 这是真正的 zone map 剪枝：用 O(blocks × dims) 的廉价质心距离替代 O(total × dims) 的精确距离。
+        let mut block_centroid_dists: Vec<(usize, f32)> = self
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(idx, block)| {
+                let mut dist_sq = 0.0f32;
+                for d in 0..self.dimensions {
+                    let slice = block.dimension_slice(d);
+                    let mean_d = slice.iter().sum::<f32>() / slice.len().max(1) as f32;
+                    let diff = query[d] - mean_d;
+                    dist_sq += diff * diff;
+                }
+                (idx, dist_sq)
+            })
+            .collect();
+        block_centroid_dists.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(Ordering::Equal));
 
-        for block in &self.blocks {
+        // 保留最近 block，直到累计向量数 >= k * 3（oversampling factor）
+        // 至少保留 1 个 block，保证不返回空
+        let mut active_indices: Vec<usize> = Vec::new();
+        let mut accumulated_vectors = 0usize;
+        let min_needed = (k * 3).max(1);
+        for &(idx, _) in &block_centroid_dists {
+            active_indices.push(idx);
+            accumulated_vectors += self.blocks[idx].num_vectors;
+            if accumulated_vectors >= min_needed {
+                break;
+            }
+        }
+
+        // 只对 active block 收集候选向量
+        let mut candidates: Vec<(u64, f32)> = Vec::new();
+        for &idx in &active_indices {
+            let block = &self.blocks[idx];
             for &id in &block.ids {
                 candidates.push((id, 0.0));
             }
@@ -27,15 +60,15 @@ impl PdxStore {
 
         for &d in &self.dimension_order {
             let q_d = query[d];
-            let mut active_count = 0;
+            let mut offset = 0;
 
-            for block in &self.blocks {
+            for &idx in &active_indices {
+                let block = &self.blocks[idx];
                 let dim_slice = block.dimension_slice(d);
 
-                // 循环体同时索引 dim_slice、pruned、candidates（基于 global_idx 偏移）
                 #[allow(clippy::needless_range_loop)]
                 for v_idx in 0..block.num_vectors {
-                    let global_idx = active_count + v_idx;
+                    let global_idx = offset + v_idx;
                     if pruned[global_idx] {
                         continue;
                     }
@@ -43,7 +76,7 @@ impl PdxStore {
                     let diff = dim_slice[v_idx] - q_d;
                     candidates[global_idx].1 += diff * diff;
                 }
-                active_count += block.num_vectors;
+                offset += block.num_vectors;
             }
 
             if candidates.len() > k * 2 {

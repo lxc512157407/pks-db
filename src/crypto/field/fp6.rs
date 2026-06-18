@@ -108,10 +108,6 @@ impl Fp6 {
 
     /// 乘法逆元
     pub fn inv(&self) -> Self {
-        let p = self.a.a.p;
-        let _zero = Fp2::zero(p);
-        let _one = Fp2::one(p);
-
         // 使用扩展欧几里得算法求逆
         let t0 = self.a.sqr().sub(&self.b.mul(&self.c).mul_by_i());
         let t1 = self.c.sqr().mul_by_i().sub(&self.a.mul(&self.b));

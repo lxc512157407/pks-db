@@ -18,24 +18,8 @@ pub(crate) struct NamespaceRuntime {
 }
 
 impl NamespaceRuntime {
-    pub(crate) fn new(id: u16, name: String) -> Self {
-        Self {
-            id,
-            name,
-            index: Index::new(),
-            live_keys: RwLock::new(HashSet::new()),
-            record_count: AtomicU64::new(0),
-            field_indexes: RwLock::new(FieldIndexManager::new(&[])),
-            indexed_fields: Vec::new(),
-            direct_index: RwLock::new(None),
-        }
-    }
-
-    pub(crate) fn new_with_indexed_fields(
-        id: u16,
-        name: String,
-        indexed_fields: &[String],
-    ) -> Self {
+    /// H86: 公共初始化逻辑（消除 new/new_with_indexed_fields 重复）
+    fn init(id: u16, name: String, indexed_fields: &[String]) -> Self {
         Self {
             id,
             name,
@@ -46,5 +30,17 @@ impl NamespaceRuntime {
             indexed_fields: indexed_fields.to_vec(),
             direct_index: RwLock::new(None),
         }
+    }
+
+    pub(crate) fn new(id: u16, name: String) -> Self {
+        Self::init(id, name, &[])
+    }
+
+    pub(crate) fn new_with_indexed_fields(
+        id: u16,
+        name: String,
+        indexed_fields: &[String],
+    ) -> Self {
+        Self::init(id, name, indexed_fields)
     }
 }

@@ -104,33 +104,42 @@ impl TransqlEngine {
             QueryIntent::Fuzzy
         };
 
-        // A7: 分类器置信度低时，历史推荐策略实际影响分类结果
-        // 根据历史策略名映射到对应意图
-        let intent = if max_prob < 0.5 {
-            if let Some((strategy, _est_latency)) = &recommended {
-                let history_intent = match strategy.as_str() {
-                    "search" | "hnsw" => QueryIntent::Exact,
-                    "search_shg" => QueryIntent::Exploratory,
-                    "search_leann" | "search_radius" => QueryIntent::Fuzzy,
-                    _ => intent,
+        // A7+Q53: 历史推荐策略在所有置信度下都参与加权融合
+        // - 阈值从 0.5 放宽至 1.0（全覆盖）
+        // - history_weight 改为 (1.0 - max_prob) 的连续函数，并在所有置信度生效
+        // - 当分类器与历史意见一致时直接采用；冲突时仅在分类器置信度 < 0.7 时由历史主导
+        let intent = if let Some((strategy, _est_latency)) = &recommended {
+            let history_intent = match strategy.as_str() {
+                "search" | "hnsw" => QueryIntent::Exact,
+                "search_shg" => QueryIntent::Exploratory,
+                "search_leann" | "search_radius" => QueryIntent::Fuzzy,
+                _ => intent,
+            };
+            // 历史/分类器意见一致：无需调整
+            if history_intent == intent {
+                intent
+            } else {
+                // 意见冲突：按分类器置信度连续加权
+                // - max_prob >= 0.7：分类器高置信度，信任分类器
+                // - max_prob < 0.7：历史权重 (0.7 - max_prob)/0.7，越低置信度历史越主导
+                let history_weight = if max_prob >= 0.7 {
+                    0.0
+                } else {
+                    (0.7 - max_prob) / 0.7
                 };
-                // 历史策略与分类器加权融合：分类器概率低时历史占主导
-                let history_weight = 1.0 - max_prob; // 分类器越不确定，历史权重越高
-                if history_weight > 0.5 && history_intent != intent {
+                if history_weight > 0.5 {
                     tracing::info!(
                         classifier_confidence = max_prob,
                         classifier_intent = ?intent,
                         recommended_strategy = %strategy,
                         history_intent = ?history_intent,
                         history_weight = history_weight,
-                        "A7: 历史推荐策略覆盖低置信度分类器"
+                        "A7+Q53: 历史推荐策略覆盖低置信度分类器（连续加权融合）"
                     );
                     history_intent
                 } else {
                     intent
                 }
-            } else {
-                intent
             }
         } else {
             intent
@@ -248,6 +257,8 @@ impl TransqlEngine {
     /// 反馈搜索参数效果（用于 RL Agent 学习）
     ///
     /// reward: 0.0~1.0，综合 recall 和延迟
+    /// latency_us: 本次搜索的真实耗时（微秒），用于 SelfLearning 模型训练。
+    ///             VT1 修复：之前用 1000/reward 近似延迟，污染了自学习引擎。
     #[allow(clippy::too_many_arguments)]
     pub fn feedback_params(
         &mut self,
@@ -258,6 +269,7 @@ impl TransqlEngine {
         total_vectors: usize,
         has_filter: bool,
         filter_count: usize,
+        latency_us: u64,
     ) {
         self.rl_agent.feedback(intent, self.last_arm_idx, reward);
 
@@ -270,7 +282,7 @@ impl TransqlEngine {
             has_filter,
             filter_count,
             &format!("{:?}", intent),
-            (1.0 / reward.max(0.001) * 1000.0) as u64, // 近似延迟
+            latency_us,
             result_count,
             reward, // 真实 recall 值
             total_vectors,

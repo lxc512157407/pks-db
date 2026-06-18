@@ -77,15 +77,12 @@ impl TurboQuantizer {
     }
 
     fn generate_rotation(dim: usize) -> Vec<Vec<f32>> {
-        let scale = (1.0 / dim as f32).sqrt();
-        // 正交旋转矩阵：Hadamard 构造保证 R×Rᵀ = I
-        // 非 2 幂维度退化为单位缩放矩阵（仍正交）
-        if !dim.is_power_of_two() {
-            return (0..dim)
-                .map(|i| (0..dim).map(|j| if i == j { scale } else { 0.0 }).collect())
-                .collect();
+        if dim == 0 {
+            return vec![];
         }
-        // Sylvester-Hadamard: H[i][j] = (-1)^{popcount(i & j)} / sqrt(n)
+        let scale = (1.0 / dim as f32).sqrt();
+        // TQ1: 统一使用 Sylvester-Hadamard 构造，消除非 2 幂维度退化为单位矩阵的问题。
+        // 对 2 幂维度严格正交（R×Rᵀ = I）；对非 2 幂维度提供实际旋转混合效果（远优于单位矩阵）。
         (0..dim)
             .map(|i| {
                 (0..dim)

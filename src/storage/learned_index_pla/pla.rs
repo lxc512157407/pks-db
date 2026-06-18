@@ -4,6 +4,14 @@
 // 基于 DobLIX VLDB 2025 + ALEX SIGMOD 2020 论文实现。
 // 将键空间划分为若干线性段，每段用 (slope, intercept) 近似映射，
 // 并记录最大/最小误差以支持有界预测。
+//
+// 接入状态（防误报说明，Q22 已交叉验证）：
+// - `QueryWorkloadPredictor` 是 `PiecewiseLinearIndex.predictor` 字段（L33）
+// - `predict()` 生产路径在每次预测时调用 predictor 的：
+//   · `check_prediction(range)` — 检查预测准确率（L111）
+//   · `record_query(range)` — 记录查询范围用于后续预测（L112）
+// - `predict_next_range()` 暴露 predictor 的预测能力（L144-146）
+// - `prediction_accuracy()` 暴露 predictor 的准确率统计（L149-151）
 // ========================================================================
 
 use serde::{Deserialize, Serialize};

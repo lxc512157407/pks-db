@@ -24,27 +24,38 @@ impl PqCodec {
     }
 
     /// Encode vector to PQ code (one uint8 per subspace)
+    ///
+    /// H56 修复：根据 metric_code 选择距离函数。
+    /// - L2 (metric_code=0/1)：选择 L2 距离最小的质心
+    /// - Inner Product (metric_code=2)：选择点积最大的质心（与 asymmetric_distance_ip 对齐）
     pub fn encode(&self, vector: &[f32]) -> Vec<u8> {
         assert!(self.trained, "PQ codec must be trained before encoding");
         let num_subspaces = self.config.num_subspaces;
         let sub_dim = self.config.sub_dim();
+        let is_inner_product = self.config.metric_code == 2;
         let mut code = Vec::with_capacity(num_subspaces);
         for s in 0..num_subspaces {
             let offset = s * sub_dim;
             let sub_vec = &vector[offset..offset + sub_dim];
             let mut best_id = 0u8;
-            let mut best_dist = f32::MAX;
+            // IP 场景找最大点积；L2 场景找最小距离
+            let mut best_score: f32 = if is_inner_product { f32::MIN } else { f32::MAX };
             for (cid, centroid) in self.codebooks[s].iter().enumerate() {
                 if cid >= 256 {
                     break;
                 }
-                let dist: f32 = sub_vec
-                    .iter()
-                    .zip(centroid.iter())
-                    .map(|(a, b)| (a - b) * (a - b))
-                    .sum();
-                if dist < best_dist {
-                    best_dist = dist;
+                let score: f32 = if is_inner_product {
+                    sub_vec.iter().zip(centroid.iter()).map(|(a, b)| a * b).sum()
+                } else {
+                    sub_vec
+                        .iter()
+                        .zip(centroid.iter())
+                        .map(|(a, b)| (a - b) * (a - b))
+                        .sum()
+                };
+                let better = if is_inner_product { score > best_score } else { score < best_score };
+                if better {
+                    best_score = score;
                     best_id = cid as u8;
                 }
             }

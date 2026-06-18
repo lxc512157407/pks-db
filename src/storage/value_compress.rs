@@ -4,6 +4,8 @@
 /// LZ4 压缩在 JSON 数据上通常能达到 40-60% 的体积缩减，
 /// 且解压速度极高（~5 GB/s，SIMD 加速）。
 ///
+/// 论文支撑: Collet, Y. (2013). "LZ4: Extremely fast compression algorithm".
+///
 /// 线格式：
 ///   [COMPRESS_MAGIC: u8 = 0xFF][压缩数据]
 ///   或无魔数的原始字节（表示未压缩）

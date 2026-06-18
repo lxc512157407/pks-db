@@ -84,6 +84,7 @@ impl Index {
         let inner = shard.inner.read();
         for idx in inner.probe(h) {
             let slot = &inner.slots[idx];
+            let mut spin_count = 0u32;
             loop {
                 if let Some(snap) = slot.read() {
                     match snap.state {
@@ -98,7 +99,13 @@ impl Index {
                     }
                     break;
                 }
-                std::hint::spin_loop();
+                // IDX1 修复：seqlock 读取失败时添加退避
+                spin_count += 1;
+                if spin_count < 16 {
+                    std::hint::spin_loop();
+                } else {
+                    std::thread::yield_now();
+                }
             }
         }
         None
@@ -108,8 +115,19 @@ impl Index {
     fn get_from_overflow(inner: &ShardInner, hash: u64, key: &[u8]) -> Option<u64> {
         if let Some(entries) = inner.overflow().get(&hash) {
             for (k, off) in entries.iter() {
+                // 精确 key 匹配优先
                 if k == key {
                     return Some(*off);
+                }
+                // H121: 扩容残留的合成 key（16 字节 = hash||offset）无法与真实 key 相等，
+                // 但 offset 已是该条目的文件偏移，调用方稍后会通过 key_verifier 校验，
+                // 这里直接返回 offset 以便读取路径继续走精确比对。
+                if k.len() == 16 {
+                    let embedded_hash = u64::from_le_bytes(k[..8].try_into().unwrap_or([0u8; 8]));
+                    let embedded_off = u64::from_le_bytes(k[8..16].try_into().unwrap_or([0u8; 8]));
+                    if embedded_hash == hash && embedded_off == *off {
+                        return Some(*off);
+                    }
                 }
             }
         }

@@ -9,6 +9,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 ///
 /// 使用 AtomicU64 位图，支持 64 个块的无锁标记。
 /// 超过 64 块时退化为 Vec<bool>（需要锁保护）。
+///
+/// 接入状态（防误报说明，Q27 已交叉验证）：
+/// - 此结构体是 `PaxTable.block_dirty` 字段（pax_backend/pax_table.rs:40）
+/// - `dirty_blocks()` 在 `PaxBackend::save_incremental` 中被调用（pax_backend/mod.rs:95）
+///   直接决定哪些块需要写盘（dirty_blocks 为空时跳过该表）
+/// - `mark_block_dirty/reset/dirty_count` 在 PaxTable flush 路径中被调用
+/// - `#[allow(dead_code)]` 仅用于抑制 `block_count` 字段的 lint
 #[allow(dead_code)]
 pub struct BlockDirtyMap {
     /// bit[i] = 1 表示第 i 块有未刷盘的修改

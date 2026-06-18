@@ -70,18 +70,15 @@ pub(crate) static VECTOR_STORES: once_cell::sync::Lazy<
 pub(crate) static TEXT_INDEXES: once_cell::sync::Lazy<RwLock<HashMap<String, TextPostingIndex>>> =
     once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
 
-#[allow(dead_code)]
 static DEDUP_INDEXES: once_cell::sync::Lazy<RwLock<HashMap<String, TextDedupIndex>>> =
     once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
 
 pub(crate) static GRAPH_INDEXES: once_cell::sync::Lazy<RwLock<HashMap<String, GraphStreamIndex>>> =
     once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
 
-#[allow(dead_code)]
 static ALT_INDEXES: once_cell::sync::Lazy<RwLock<AltIndexManager>> =
     once_cell::sync::Lazy::new(|| RwLock::new(AltIndexManager::new()));
 
-#[allow(dead_code)]
 static CAMAL_TUNERS: once_cell::sync::Lazy<RwLock<HashMap<String, CamalTuner>>> =
     once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
 

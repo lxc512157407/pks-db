@@ -45,6 +45,6 @@ impl TieredStore {
             self.warm_memory -= warm.memory_usage();
             self.remove_from_warm_lru(block_idx);
         }
-        self.cold_blocks.retain(|&x| x != block_idx);
+        self.cold_blocks.remove(&block_idx);
     }
 }

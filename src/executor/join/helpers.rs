@@ -148,7 +148,16 @@ pub(super) fn build_null_row_template(
     }
 }
 
+/// JOIN 结果集行数上限（防止笛卡尔积爆炸）
+///
+/// M13 修复：之前无结果集限制，大表 JOIN 的笛卡尔积可能导致 OOM。
+/// 超过此上限时截断并返回已匹配的结果（调用方可通过 total 字段感知截断）。
+pub(super) const MAX_JOIN_RESULT_ROWS: usize = 100_000;
+
 /// 向量化匹配主表行与目标 hash map（FFX 向量化 JOIN 阶段 3）
+///
+/// M13 修复：添加结果集上限保护，超过 MAX_JOIN_RESULT_ROWS 时停止追加，
+/// 避免笛卡尔积爆炸导致 OOM。
 pub(super) fn match_and_merge_rows(
     main_rows: &[HashMap<String, Value>],
     target_map: &HashMap<Value, Vec<HashMap<String, Value>>>,
@@ -161,16 +170,26 @@ pub(super) fn match_and_merge_rows(
         if let Some(kv) = row.get(join_key) {
             if let Some(matching) = target_map.get(kv) {
                 for matched in matching {
+                    // M13: 结果集上限保护
+                    if result.len() >= MAX_JOIN_RESULT_ROWS {
+                        return result;
+                    }
                     let mut merged = row.clone();
                     merged.extend(matched.clone());
                     result.push(merged);
                 }
             } else if is_left_join {
+                if result.len() >= MAX_JOIN_RESULT_ROWS {
+                    return result;
+                }
                 let mut merged = row.clone();
                 merged.extend(null_row.clone());
                 result.push(merged);
             }
         } else if is_left_join {
+            if result.len() >= MAX_JOIN_RESULT_ROWS {
+                return result;
+            }
             let mut merged = row.clone();
             merged.extend(null_row.clone());
             result.push(merged);

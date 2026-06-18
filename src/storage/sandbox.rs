@@ -22,8 +22,8 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
-use std::time::Instant;
+use std::collections::{HashMap, VecDeque};
+use std::time::{Duration, Instant};
 
 /// 沙箱策略
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -44,8 +44,8 @@ pub struct SandboxPolicy {
 pub struct SandboxState {
     pub policy: SandboxPolicy,
     pub query_count: u64,
-    pub window_start: Instant,
-    pub window_count: u64,
+    /// H70 修复：使用滑动窗口日志记录请求时间，替代固定秒级重置
+    pub request_times: VecDeque<Instant>,
 }
 
 /// 沙箱检查结果
@@ -80,8 +80,7 @@ impl SandboxRegistry {
             SandboxState {
                 policy,
                 query_count: 0,
-                window_start: Instant::now(),
-                window_count: 0,
+                request_times: VecDeque::new(),
             },
         );
     }
@@ -122,19 +121,30 @@ impl SandboxRegistry {
         }
 
         // 检查 QPS 限制
+        // H70 修复：使用滑动窗口日志替代固定秒级重置，防止窗口边界允许 2×max_qps 请求
         if state.policy.max_qps > 0 {
-            let elapsed = state.window_start.elapsed().as_secs();
-            if elapsed >= 1 {
-                state.window_start = Instant::now();
-                state.window_count = 0;
+            let now = Instant::now();
+            let window = Duration::from_secs(1);
+
+            // 移除窗口外的过期请求记录
+            while let Some(&front) = state.request_times.front() {
+                if now.duration_since(front) > window {
+                    state.request_times.pop_front();
+                } else {
+                    break;
+                }
             }
-            state.window_count += 1;
-            if state.window_count > state.policy.max_qps {
+
+            // 检查当前窗口内请求数是否超限
+            if state.request_times.len() as u64 >= state.policy.max_qps {
                 return SandboxCheckResult {
                     allowed: false,
                     reason: format!("超过 QPS 限制 ({})", state.policy.max_qps),
                 };
             }
+
+            // 记录本次请求时间
+            state.request_times.push_back(now);
         }
 
         state.query_count += 1;

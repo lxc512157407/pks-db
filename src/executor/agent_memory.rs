@@ -63,91 +63,109 @@ impl DsqpExecutor {
         let data_map = req.data_map();
         let watch_action = data_map.get("watch_action").and_then(|v| v.as_str());
 
-        // watch push: 从 push 队列取出待推送事件（取出后清空队列）
+        // M9: 拆分 push/stop 分支为独立方法
         if watch_action == Some("push") {
-            let sub_id = data_map
-                .get("subscription_id")
-                .or_else(|| req.filters.get("subscription_id"))
-                .and_then(|v| v.as_u64())
-                .or_else(|| {
-                    data_map
-                        .get("subscription_id")
-                        .and_then(|v| v.as_str())
-                        .and_then(|s| s.parse::<u64>().ok())
-                });
-
-            if let Some(id) = sub_id {
-                let pending_count = has_push_events(id);
-                let events = drain_push_events(id);
-                let data: Vec<HashMap<String, serde_json::Value>> = events
-                    .iter()
-                    .map(|e| {
-                        let mut row = HashMap::new();
-                        row.insert("event_type".into(), json!(format!("{:?}", e.event_type)));
-                        row.insert("table".into(), json!(e.table));
-                        row.insert("id".into(), json!(e.id));
-                        row.insert("timestamp".into(), json!(e.timestamp));
-                        row.insert("data".into(), json!(e.data));
-                        row
-                    })
-                    .collect();
-                let mut meta = HashMap::new();
-                meta.insert("subscription_id".into(), json!(id));
-                meta.insert("events_pushed".into(), json!(data.len()));
-                meta.insert("pending_before".into(), json!(pending_count));
-                return Ok(DsqpResponse {
-                    status: "success".into(),
-                    data: vec![meta],
-                    total: Some(data.len() as u64),
-                    operation: "watch_push".into(),
-                    table: req.table.clone(),
-                    error: None,
-                    error_code: None,
-                    ..Default::default()
-                });
-            } else {
-                return Err(PksError::ValidationError(
-                    "watch push 需要 subscription_id".into(),
-                ));
-            }
+            return self.handle_watch_push(req, &data_map);
         }
-
-        // watch stop: 清理 push 队列 + 取消回调
         if watch_action == Some("stop") {
-            let sub_id = data_map
-                .get("subscription_id")
-                .or_else(|| req.filters.get("subscription_id"))
-                .and_then(|v| v.as_u64())
-                .or_else(|| {
-                    data_map
-                        .get("subscription_id")
-                        .and_then(|v| v.as_str())
-                        .and_then(|s| s.parse::<u64>().ok())
-                });
-
-            if let Some(id) = sub_id {
-                let cancelled = obs::unregister_observer(id);
-                cleanup_push_subscription(id);
-                let mut data = HashMap::new();
-                data.insert("subscription_id".into(), json!(id));
-                data.insert("cancelled".into(), json!(cancelled));
-                return Ok(DsqpResponse {
-                    status: "success".into(),
-                    data: vec![data],
-                    total: Some(1),
-                    operation: "watch_stop".into(),
-                    table: req.table.clone(),
-                    error: None,
-                    error_code: None,
-                    ..Default::default()
-                });
-            } else {
-                return Err(PksError::ValidationError(
-                    "watch stop 需要 subscription_id".into(),
-                ));
-            }
+            return self.handle_watch_stop(req, &data_map);
         }
 
+        // 默认：Pull 模式事件拉取
+        self.handle_subscribe_pull(req)
+    }
+
+    /// M9: 从 push 队列取出待推送事件
+    fn handle_watch_push(
+        &self,
+        req: &DsqpRequest,
+        data_map: &HashMap<String, serde_json::Value>,
+    ) -> PksResult<DsqpResponse> {
+        let sub_id = data_map
+            .get("subscription_id")
+            .or_else(|| req.filters.get("subscription_id"))
+            .and_then(|v| v.as_u64())
+            .or_else(|| {
+                data_map
+                    .get("subscription_id")
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| s.parse::<u64>().ok())
+            });
+
+        let id = sub_id.ok_or_else(|| {
+            PksError::ValidationError("watch push 需要 subscription_id".into())
+        })?;
+
+        let pending_count = has_push_events(id);
+        let events = drain_push_events(id);
+        let data: Vec<HashMap<String, serde_json::Value>> = events
+            .iter()
+            .map(|e| {
+                let mut row = HashMap::new();
+                row.insert("event_type".into(), json!(format!("{:?}", e.event_type)));
+                row.insert("table".into(), json!(e.table));
+                row.insert("id".into(), json!(e.id));
+                row.insert("timestamp".into(), json!(e.timestamp));
+                row.insert("data".into(), json!(e.data));
+                row
+            })
+            .collect();
+        let mut meta = HashMap::new();
+        meta.insert("subscription_id".into(), json!(id));
+        meta.insert("events_pushed".into(), json!(data.len()));
+        meta.insert("pending_before".into(), json!(pending_count));
+        Ok(DsqpResponse {
+            status: "success".into(),
+            data: vec![meta],
+            total: Some(data.len() as u64),
+            operation: "watch_push".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+            ..Default::default()
+        })
+    }
+
+    /// M9: 清理 push 队列 + 取消回调
+    fn handle_watch_stop(
+        &self,
+        req: &DsqpRequest,
+        data_map: &HashMap<String, serde_json::Value>,
+    ) -> PksResult<DsqpResponse> {
+        let sub_id = data_map
+            .get("subscription_id")
+            .or_else(|| req.filters.get("subscription_id"))
+            .and_then(|v| v.as_u64())
+            .or_else(|| {
+                data_map
+                    .get("subscription_id")
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| s.parse::<u64>().ok())
+            });
+
+        let id = sub_id.ok_or_else(|| {
+            PksError::ValidationError("watch stop 需要 subscription_id".into())
+        })?;
+
+        let cancelled = obs::unregister_observer(id);
+        cleanup_push_subscription(id);
+        let mut data = HashMap::new();
+        data.insert("subscription_id".into(), json!(id));
+        data.insert("cancelled".into(), json!(cancelled));
+        Ok(DsqpResponse {
+            status: "success".into(),
+            data: vec![data],
+            total: Some(1),
+            operation: "watch_stop".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+            ..Default::default()
+        })
+    }
+
+    /// M9: Pull 模式事件拉取
+    fn handle_subscribe_pull(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let since = req.since.unwrap_or(0);
         let limit = req
             .pagination

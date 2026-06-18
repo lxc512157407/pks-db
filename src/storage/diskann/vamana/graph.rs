@@ -63,23 +63,23 @@ impl VamanaGraph {
 
     fn random_init_neighbors(&mut self, n: usize, max_degree: usize, rng: &mut SimpleRng) {
         for i in 0..n {
+            // H54: 用 HashSet 去重替代 Vec::contains，将每次查重从 O(degree) 降到 O(1)
             let mut neighbors = Vec::with_capacity(max_degree);
-            for _ in 0..max_degree.min(n - 1) {
-                let mut nb;
-                loop {
-                    nb = (rng.next_u64() as usize) % n;
-                    if nb != i && !neighbors.contains(&(nb as u32)) {
-                        break;
-                    }
+            let mut seen: HashSet<u32> = HashSet::with_capacity(max_degree);
+            while neighbors.len() < max_degree.min(n - 1) {
+                let nb = (rng.next_u64() as usize) % n;
+                if nb != i && seen.insert(nb as u32) {
+                    neighbors.push(nb as u32);
                 }
-                neighbors.push(nb as u32);
             }
             self.nodes[i].neighbors = neighbors;
         }
     }
 
     fn optimize_neighbors(&mut self, n: usize, max_degree: usize) {
-        for _round in 0..2 {
+        // H55: 迭代轮数可配置（默认 2，高维数据可增大以提升收敛性）
+        let rounds = self.config.optimize_rounds.unwrap_or(2);
+        for _round in 0..rounds {
             for i in 0..n {
                 let query_code = self.nodes[i].pq_code.clone();
                 let candidates = self.search_with_pq(&query_code, max_degree * 2);

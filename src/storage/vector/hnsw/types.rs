@@ -45,6 +45,8 @@ pub struct HnswConfig {
     pub dim: usize,
     /// PQ 压缩子空间数（0 = 不压缩）
     pub pq_m: usize,
+    /// L35: SHG 搜索的 patience 参数（连续无改善轮数上限，用于早停）
+    pub search_patience: usize,
 }
 
 impl Default for HnswConfig {
@@ -58,6 +60,7 @@ impl Default for HnswConfig {
             metric: DistanceMetric::Cosine,
             dim: 128,
             pq_m: 0,
+            search_patience: 5,
         }
     }
 }

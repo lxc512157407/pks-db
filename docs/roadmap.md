@@ -1,6 +1,9 @@
 # PKS-DB 优化路线图
 
-> **最新更新**: 2026-06-09 — v3.0 GPU 加速完成 + AI 原生能力路线图（v3.3-v3.6）基于行业事实分析确定。详见下方「AI 原生能力发展路线」。
+> **最新更新**: 2026-06-17 — 论文集成交叉验证，状态修正 + 50+ 篇已采纳论文补全。
+> **完整论文调研**: 详见 [PROJECT_STATUS.md](./PROJECT_STATUS.md)（8 轮调研，120+ 篇论文）。
+> **论文详解**: 详见 [deep-dive/papers.md](./deep-dive/papers.md)（13 篇核心论文实现细节）。
+> **全项目论文分布**: pks-db 90+ 篇 | pks-sandbox 17 篇 | pks-test-autonomy 12 篇 | pks-kernel 1 篇 | pks-self-healing 1 篇
 
 ## 项目定位
 
@@ -16,29 +19,165 @@ PKS-DB 是全球首个原生支持 DSQP (Dynamic-Static Query Protocol) 的 AI A
 
 **基于研究结论设计方案，再动手实现。先研究再动手，站在巨人肩膀上，不要在旧泥潭里重造轮子。**
 
-## 2025-2026 顶会论文调研（最新）
+## 2025-2026 顶会论文调研
 
-> 调研日期：2026-06-08，覆盖 SIGMOD/VLDB/ICDE 2025-2026 最新论文
+> **2026-06-17 交叉验证修正**: 基于代码实际集成情况修正状态标注，补全 50+ 篇已采纳但 roadmap 未记录的论文。
+> 完整 7 轮调研详见 [PROJECT_STATUS.md](./PROJECT_STATUS.md)。
 
-| 论文 | 会议 | 核心思想 | 与 PKS-DB 关联 | 采纳建议 |
-|------|------|----------|----------------|----------|
-| **FFX** | SIGMOD 2026 | Factorized + Vectorized Execution，packed vectors 优化 Join 密集查询 + LLM 语义算子 | 跨表查询优化、语义算子集成 | 📋 远期参考 |
-| **FlashANNS** | SIGMOD 2026 | GPU 异步 I/O 流水线，消除十亿级相似度搜索的存储-计算瓶颈 | HNSW 向量搜索优化 | 📋 远期参考 |
-| **Aeris Filter** | SIGMOD 2026 | 强单调自适应范围过滤器，无需重建 | DSQP 范围查询优化 | ✅ 计划采纳 |
-| **AI Query Approximation** | SIGMOD 2026 | 轻量级代理模型，100x 成本和延迟降低 | 近似查询引擎增强 | 📋 远期参考 |
-| **DBSP** | VLDB 2025 | 自动增量视图维护，信号处理启发的编程语言 | Observe/Subscribe 增强 | 📋 远期参考 |
-| **CMANNS** | SIGMOD 2026 | GPU 加速图索引构建，计算-内存分离架构 | HNSW 构建加速 | 📋 远期参考 |
-| **FAVOR** | SIGMOD 2026 | Filter-Agnostic Vector ANNS，选择性感知排除距离 | 向量搜索 + 结构化过滤 | 📋 远期参考 |
-| **ART That Lasts** | SIGMOD 2026 | 持久化多版本自适应基数树，快速原子范围查询 | 内存索引优化 | 📋 远期参考 |
-| **Dynamic Flat Filter** | SIGMOD 2026 | 可扩展稳定的指纹过滤器 | Bloom/Quotient Filter 增强 | 📋 远期参考 |
-| **Epoch-based OCC** | SIGMOD 2026 | 地理复制数据库的乐观并发控制 | CRDT 并发优化 | 📋 远期参考 |
-| **LAI** | arXiv 2025 | 学习型自适应索引，查询越多索引越完善 | 自适应索引增强 | ✅ 已采纳 |
-| **LITune** | SIGMOD 2025 | RL 自动调优索引参数，98% runtime 缩减 | 索引参数调优 | ✅ 已采纳 |
-| **FlashANNS** | SIGMOD 2026 | FlashAttention 思想做 GPU ANN，分块加载 + 流水线，billion 级 | GPU 向量距离计算 | ✅ 计划采纳 |
-| **GPU-Native IVF-RaBitQ** | SIGMOD 2026 | GPU 原生距离计算，RaBitQ 1-bit 量化 + popcount | GPU 量化距离 | 📋 远期参考 |
-| **PathWeaver** | USENIX ATC 2025 | 多 GPU 图搜索，计算-内存分离 | 多 GPU 扩展 | 📋 远期参考 |
-| **SOTA GPU ANN** | VLDB 2024 | 并行图搜索，超越 CPU/GPU 现有方法 | GPU HNSW 搜索 | 📋 远期参考 |
-| **FAISS GPU** | Meta (持续更新) | 工业级 GPU 向量搜索，IVF-PQ + 批量距离 | GPU 工程参考 | 📋 工程参考 |
+### 向量索引与搜索（22 篇）
+
+| 论文 | 会议 | 核心思想 | 采纳状态 |
+|------|------|----------|----------|
+| **HNSW** | TPAMI 2018 | 分层可导航小世界图 | ✅ v0.4 |
+| **FlashANNS** | SIGMOD 2026 | GPU 分块加载 + 流水线，billion 级 | ✅ v3.0（GPU 批量距离）；v3.8（BatchVectorSearch） |
+| **DABS** | NeurIPS 2025 | 距离自适应束搜索，可证明精度 | ✅ v3.9 |
+| **FAVOR** | SIGMOD 2026 | 选择性感知过滤 ANNS | ✅ v3.8（主链路自动触发，已非远期） |
+| **Ada-ef** | SIGMOD 2026 | 分布感知动态 ef，简单查询快 4x | ✅ v0.7.1 |
+| **NaviX** | VLDB 2025 | 自适应过滤搜索，极端选择率鲁棒 | ✅ v4.0 |
+| **SHG** | VLDB 2025 | 层级快捷导航 + 量化两阶段搜索 | ✅ v5.0 |
+| **FastHNSW** | VLDB 2025 | RNG+NSWG 混合图构建 + 新剪枝策略 | ✅ v5.0 |
+| **Revisiting PG** | VLDB 2025 (CUHK) | RNG 遮挡检测 + 双向连接优先剪枝 | ✅ v0.8.1 |
+| **LEANN** | MLSys 2026 | 按需重算 embedding，索引体积减 50x | ✅ v5.0 |
+| **Norm-Adaptive MIPS** | SIGMOD 2026 | 范数自适应最大内积搜索 | ✅ v4.0 |
+| **HNSW-Merger** | SIGMOD 2026 (Purdue) | 前向搜索+懒回溯直连，合并快 9.6~11.5x | ✅ v3.7 |
+| **Flash (PQ)** | SIGMOD 2025 | HNSW PQ 压缩，内存减 4~8x | ✅ v3.6 |
+| **CrackIVF** | VLDB 2025 | 自适应分区，零延迟冷启动 | ✅ v4.0 |
+| **IVF²** | ICML 2025 | 融合倒排 IVF，过滤 ANNS 快 1.97x | ✅ v5.2 |
+| **Tribase** | SIGMOD 2026 | 三角不等式剪枝 99.4%，比 IVF 快 10x | ✅ v3.9 |
+| **Quake** | SIGMOD 2026 | 按查询负载自动 split/merge 分区 | ✅ v0.7.1 |
+| **PDX** | SIGMOD 2025 (CWI) | 维度垂直存储，比 SIMD 快 40% | ✅ v0.6.2 |
+| **MicroNN** | SIGMOD 2025 (Apple) | 嵌入式混合搜索优化器 | ✅ v0.6.2 |
+| **SVFusion** | VLDB 2026 | CPU-GPU-Disk 协同实时搜索，20.9x 吞吐 | ✅ v5.2 |
+| **DiskANN** | — | 磁盘向量索引（Vamana 图 + PQ） | ✅ v3.7 |
+| **Turbocharging** | VLDB 2025 (首尔大学) | SSD 批量预取 + 空间感知，11.1x 吞吐 | ✅ v3.7 |
+| **AlayaLaser** | SIGMOD 2026 | SSD 向量索引布局优化 | ✅ v4.0 |
+
+### 量化与压缩（5 篇）
+
+| 论文 | 会议 | 核心思想 | 采纳状态 |
+|------|------|----------|----------|
+| **TurboQuant** | ICLR 2026 (Google) | 数据无关 3-bit 量化，内存降 6x | ✅ v0.8.0 |
+| **HPC-ColPali** | KDD 2025 | 多向量 K-Means 压缩，32x 存储 | ✅ v0.8.0 |
+| **Lossless ID Compression** | Meta 2025 | ANS 无损压缩向量 ID，7x 压缩 | ✅ v3.9 |
+| **Ensemble LBF** | ICML 2025 | 多 oracle 降低假阳性率 | ✅ v0.8.0 |
+| **GustANN** | SIGMOD 2025 (清华) | GPU+SSD 协同搜索调度 | ⚠️ 代码完整但 router 未启用 |
+
+### 学习索引与自适应（12 篇）
+
+| 论文 | 会议 | 核心思想 | 采纳状态 |
+|------|------|----------|----------|
+| **LAI** | arXiv 2025 | 学习型自适应索引 | ✅ v0.8 |
+| **LITune** | SIGMOD 2025 | RL 自动调优索引参数 | ✅ v0.8 |
+| **HIRE** | SIGMOD 2026 | 混合学习索引，尾延迟降 98% | ✅ v0.8.0 |
+| **Self-Designing** | SIGMOD 2026 (NUS) | 自动搜索最优索引结构 | ✅ v0.8.0 |
+| **LIPP** | SIGMOD 2021 | 消除 last-mile search | ✅ v0.6.1 |
+| **DobLIX** | VLDB 2025 | 分段线性索引 + RL 调参 | ✅ v0.6.1 |
+| **ALEX** | SIGMOD 2020 | 自适应学习索引 | ✅ v0.6.1 |
+| **WALDEN** | 2026 | 工作负载感知索引 | ✅ v0.6.2 |
+| **ALT-Index** | ICDE 2025 | ART + Learned 混合索引 | ✅ v1.3 |
+| **DOT** | VLDB 2025 (Orange/Inria) | RFECV 参数重要性评估 | ✅ v0.8.1 |
+| **CAMAL** | SIGMOD 2024 | 成本感知自适应学习调优 | ✅ v1.3 |
+| **GPTuner** | SIGMOD Record 2025 | LLM 指导数据库旋钮调优 | ✅ v5.2 |
+
+### 自学习自优化（8 篇）
+
+| 论文 | 会议 | 核心思想 | 采纳状态 |
+|------|------|----------|----------|
+| **ESTune** | SIGMOD 2026 | 贝叶斯早停调优 | ✅ v0.7.0 |
+| **SEFRQO** | SIGMOD 2026 | 自进化查询优化器 | ✅ v0.7.0 |
+| **NeurDB** | CIDR 2025 | 漂移检测 + 自动微调 | ✅ v0.7.0 |
+| **λ-Tune** | SIGMOD 2025 (Cornell) | 工作负载感知调参 | ✅ v0.7.0 |
+| **Gen-DBA** | VLDB 2026 Vision | 统一学习框架 | ✅ v0.7.0 |
+| **Self-Healing MAML** | arXiv 2026 | 少样本适应 | ✅ v0.7.0 |
+| **Lethe** | KDD 2026 | 防灾难性遗忘 | ✅ v0.8.0 |
+| **UTune** | arXiv 2026 (复旦+MSRA) | 不确定性索引调优 | ✅ v0.7.1 |
+
+### 全文检索与混合搜索（6 篇）
+
+| 论文 | 会议 | 核心思想 | 采纳状态 |
+|------|------|----------|----------|
+| **BM25/BM25L/BM25+** | Robertson & Zaragoza 2009 / CIKM 2011 | 概率检索模型三变体 | ✅ v0.6 |
+| **BM25F** | Robertson et al. | 多字段加权 BM25 | ✅ v0.6 |
+| **RRF** | SIGIR 2009 | 多路排名融合 | ✅ v0.6 |
+| **LLACA** | ACL 2025 | AC 自动机中文分词 | ✅ v0.6.3 |
+| **Li-LSR** | SIGIR 2025 | 学习型 term 权重 | ✅ v0.6.3 |
+| **OPH** | SIGMOD 2025 | 文本去重 | ✅ v1.2 |
+
+### 图/RAG/知识图谱（7 篇）
+
+| 论文 | 会议 | 核心思想 | 采纳状态 |
+|------|------|----------|----------|
+| **GraphRAG** | Microsoft 2024 | 向量+KG 推理联动 | ✅ v3.5 |
+| **GNN-RAG** | ACL 2025 | GNN 消息传递多跳推理 | ✅ v0.8.0 |
+| **D-RAG** | EMNLP 2025 | 可微检索，端到端优化 | ✅ v0.8.0 |
+| **DIGRA** | SIGMOD 2025 | 动态图索引 | ✅ v0.8.0 |
+| **TigerVector** | SIGMOD 2025 | 图+向量融合搜索 | ✅ v5.1 |
+| **Atom** | SIGMOD 2025 | KG 算子级批处理 | ✅ v3.7 |
+| **HourglassSketch** | ICDE 2025 | 图流摘要 | ✅ v1.2 |
+
+### Agent 记忆与 AI 原生（8 篇）
+
+| 论文 | 会议 | 核心思想 | 采纳状态 |
+|------|------|----------|----------|
+| **DBSP** | VLDB 2025 | 增量物化视图 | ✅ v3.8（已非远期，DSQP CreateView/QueryView） |
+| **FFX** | SIGMOD 2026 | 向量化 JOIN 执行 | ✅ v3.8（已非远期，主链路 execute_join_inner） |
+| **TranSQL+** | SIGMOD 2025 | LLM 编译为关系查询 | ✅ v5.2 |
+| **SmartCache** | NeurIPS 2025 | 上下文感知多轮缓存 | ✅ v0.7.1 |
+| **R3** | NeurIPS 2025 | RL 优化 RAG 检索 | ✅ v5.0 |
+| **Proximity** | EuroMLsys 2025 | 语义缓存，延迟降 59% | ✅ v5.0 |
+| **VectraFlow** | CIDR 2025 | 向量流处理引擎 | ✅ v5.0 |
+| **MemGPT** | ICLR 2024 | LLM 记忆管理 | ✅ v0.8 |
+
+### 存储引擎与事务（6 篇）
+
+| 论文 | 会议 | 核心思想 | 采纳状态 |
+|------|------|----------|----------|
+| **Bitcask** | Riak 2010 | append-only log + hash index | ✅ v0.3 |
+| **WiscKey** | FAST 2016 | KV 分离 | ✅ v0.3.2 |
+| **ARIES** | SIGMOD 1992 | WAL 标准协议 | ✅ v3.0 |
+| **Saga** | Garcia-Molina 1987 | 跨表事务补偿 | ✅ v0.7.1 |
+| **CRDT** | ICLP 2026 | 无冲突复制数据类型 | ✅ v1.0 |
+| **Aeris Filter** | SIGMOD 2026 (清华) | 自适应范围过滤器 | ✅ v2.3 |
+
+### 安全与权限（2 篇）
+
+| 论文 | 会议 | 核心思想 | 采纳状态 |
+|------|------|----------|----------|
+| **HONEYBEE** | SIGMOD 2025 | 向量级 RBAC 权限控制 | ✅ v5.1 |
+| **Vector Watermarking** | NeurIPS 2025 | 向量水印版权保护 | ✅ v5.1 |
+
+### 过滤器与缓存（4 篇）
+
+| 论文 | 会议 | 核心思想 | 采纳状态 |
+|------|------|----------|----------|
+| **Adaptive Quotient Filters** | SIGMOD 2025 | 比 Bloom 更优的近似过滤器 | ✅ v3.7 |
+| **TinyLFU** | Einziger et al. 2017 | 缓存淘汰策略 | ✅ v2.1 |
+| **ARC** | FAST 2003 | 自适应替换缓存 | ✅ v2.1 |
+| **vCache** | Berkeley | 动态阈值缓存 | ✅ v0.7.1 |
+
+### 未采纳论文（明确排除）
+
+| 论文 | 会议 | 未采纳原因 |
+|------|------|-----------|
+| **CMANNS** | SIGMOD 2026 | 需 multi-GPU，v4.x 远期 |
+| **PathWeaver** | USENIX ATC 2025 | 需 multi-GPU，v4.x 远期 |
+| **GPU-Native IVF-RaBitQ** | SIGMOD 2026 | 1-bit 量化需 GPU popcount 路径，v4.x |
+| **SOTA GPU ANN** | VLDB 2024 | 与 FlashANNS/batch_search 重复 |
+| **FAISS GPU** | Meta | 已有 Vulkan 自研方案 |
+| **ART That Lasts** | SIGMOD 2026 | 与 learned_index 重叠 |
+| **Dynamic Flat Filter** | SIGMOD 2026 | 三层过滤已够（Bloom+AQF+Aeris） |
+| **Epoch-based OCC** | SIGMOD 2026 | 无地理复制场景 |
+| **SSR** | ICML 2026 | 稠密向量已满足需求 |
+| **VecFlow** | SIGMOD 2026 | 需重写 GPU 管线，SVFusion 已覆盖 |
+| **Pacmann** | ICLR 2025 | PIR 实现复杂，国密已满足 |
+| **OmniRet** | CVPR 2026 | 需预训练多模态模型 |
+| **Reward-SQL** | SIGMOD 2026 | PKS-DB 用 DSQP 协议，NL 翻译层多余 |
+| **Bw-Graph** | SIGMOD 2026 | 嵌入式图规模小，CSR 不是瓶颈 |
+| **Representative Sampling** | SIGMOD 2026 | 嵌入式数据量级不大 |
+
+> **论文统计**: 已采纳 **70+ 篇**，未采纳 15 篇，覆盖 SIGMOD/VLDB/ICML/NeurIPS/ICLR/KDD/ACL/EMNLP 等 25+ 个顶会。
+> **全项目论文**: pks-db 90+ 篇 + pks-sandbox 17 篇 + pks-test-autonomy 12 篇 + pks-kernel 1 篇 + pks-self-healing 1 篇 = **120+ 篇**。
+> **docs 遗漏论文**: ROADMAP1.md/DSQP_V05_DESIGN.md/emdb.md 中另有 40+ 篇参考论文，详见 PROJECT_STATUS.md 第八轮调研。
 
 ## v0.6.0 基准测试结果
 
@@ -488,12 +627,9 @@ Columns: [data_count: u32 + encoding: u32 + ColumnValues + null_bitmap + zone_ma
 **日期**: 2026-06-08 ~ 2026-06-09
 
 **论文支撑**：
-- FlashANNS (SIGMOD 2026) — FlashAttention 思想做 GPU ANN，分块加载 + 流水线，billion 级向量
-- GPU-Native IVF-RaBitQ (SIGMOD 2026) — GPU 原生距离计算，RaBitQ 1-bit 量化 + popcount
-- SOTA GPU ANN (VLDB 2024) — 并行图搜索，超越 CPU/GPU 现有方法
-- PathWeaver (USENIX ATC 2025) — 多 GPU 图搜索，计算-内存分离
-- FAISS GPU (Meta) — 工业级 GPU 向量搜索，IVF-PQ + 批量距离
+- FlashANNS (SIGMOD 2026) — GPU 批量距离计算（v3.0）+ BatchVectorSearch（v3.8）
 - ARIES WAL (Mohan et al., 1992) — WAL Group Commit 理论基础
+- SVFusion (VLDB 2026) — CPU-GPU-Disk 协同搜索（v5.2）
 
 **技术选型**：
 - **ash** (Khronos 官方 Rust Vulkan 绑定) — 极轻（+200KB），纯 Rust，信创合规
@@ -662,11 +798,21 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 | **v3.3** | HNSW 持久化（mmap + 增量 WAL 式写入） | DiskANN, FAISS on-disk | ⚠️ vector/persist.rs + hnsw_persist.rs base save/load 已有；未接入 executor；mmap+WAL 方案待开发 |
 | **v3.4** | Auto-Embedding 自动向量化管线 | Weaviate, Qdrant 参考设计 | ⚠️ EmbeddingProvider trait + AutoEmbedConfig API 已完成；insert 路径自动调用待集成 |
 | **v3.5** | GraphRAG 融合 — 向量检索 + KG 推理联动 | Microsoft GraphRAG, Neo4j | ✅ 已完成（GraphRagInsert/Search/Communities 3 个 DSQP 操作已就绪） |
-| **v3.6** | 预过滤优化器 — 选择性感知搜索策略 | FAVOR SIGMOD'26 | 📋 规划中 |
-| **v4.0** | 分布式复制（Raft） + SQL 层 + 完整事务隔离 | Raft, SQL标准 | 📋 远期规划 |
+| **v3.6** | Flash PQ HNSW 压缩 + 预过滤优化器 | Flash SIGMOD'25, FAVOR SIGMOD'26 | ✅ 已完成 |
+| **v3.7** | HNSW-Merger + DiskANN + Atom + Adaptive Quotient Filters + GPU-in-data-path | HNSW-Merger SIGMOD'26, Turbocharging VLDB'25 | ✅ 已完成 |
+| **v3.8** | FAVOR + DBSP + FFX + FlashANNS BatchVectorSearch + AI Query Approximation | 4 篇 SIGMOD'26 + VLDB'25 | ✅ 已完成 |
+| **v3.9** | DABS + Tribase + Lossless ID Compression | NeurIPS'25, SIGMOD'26, Meta'25 | ✅ 已完成 |
+| **v4.0** | CrackIVF + NaviX + Norm-Adaptive MIPS + AlayaLaser | VLDB'25, SIGMOD'26 | ✅ 已完成 |
+| **v5.0** | LEANN + SHG + FastHNSW + VectraFlow + R3 + Proximity | MLSys'26, VLDB'25, CIDR'25, NeurIPS'25 | ✅ 已完成 |
+| **v5.1** | TigerVector + HONEYBEE + Vector Watermarking | SIGMOD'25, NeurIPS'25 | ✅ 已完成 |
+| **v5.2** | IVF² + SVFusion + TranSQL+ + GPTuner | ICML'25, VLDB'26, SIGMOD'25 | ✅ 已完成 |
+| **v3.2** | Bloom Filter 索引（引擎层集成）+ MVCC 多版本并发 | Bloom Filter, PostgreSQL MVCC | ⚠️ PAX + Bitcask Region 端 Bloom 已集成；引擎层 + MVCC 待开发 |
+| **v3.3** | HNSW 持久化（mmap + 增量 WAL 式写入） | DiskANN, FAISS on-disk | ⚠️ vector/persist.rs + hnsw_persist.rs base save/load 已有；未接入 executor；mmap+WAL 方案待开发 |
+| **v3.4** | Auto-Embedding 自动向量化管线 | Weaviate, Qdrant 参考设计 | ⚠️ EmbeddingProvider trait + AutoEmbedConfig API 已完成；insert 路径自动调用待集成 |
+| **v4.x** | 分布式复制（Raft） + DiskANN 十亿级 + 多 GPU | Raft, PathWeaver, CMANNS | 📋 远期规划 |
 
-> **当前版本**: v3.1 已代码完成 + v3.5 GraphRAG 已就绪（2026-06-12 交叉验证确认）。
-> **下一步**: v3.2 MVCC + v3.3 HNSW 持久化集成 + v3.4 Auto-Embedding insert 集成 + v3.5 GraphRAG 打磨。
+> **当前版本**: v5.2（2026-06-17 交叉验证确认）。
+> **下一步**: v3.2 MVCC + v3.3 HNSW 持久化集成 + v3.4 Auto-Embedding insert 集成。
 
 ## AI 原生能力发展路线（v3.3 - v3.6）
 
@@ -914,13 +1060,20 @@ Phase 2: 图谱增强检索
 ### AI 原生能力版本总览
 
 ```
-v3.1 ─── 基础设施（WAL + 压缩 + 并行扫描）     ← 进行中
-v3.2 ─── 并发安全（Bloom Filter + MVCC）
-v3.3 ─── HNSW 持久化（生产可用的向量索引）       ← P0
-v3.4 ─── Auto-Embedding（AI 原生准入条件）       ← P0
-v3.5 ─── GraphRAG 融合（差异化能力）             ← P1
-v3.6 ─── 预过滤优化器（性能提升）                ← P2
-v4.x ─── DiskANN / 分布式 / 多模态              ← 远期
+v3.1 ─── 基础设施（WAL + 压缩 + 并行扫描）           ✅ 已完成
+v3.5 ─── GraphRAG 融合（差异化能力）                   ✅ 已完成
+v3.6 ─── Flash PQ + 预过滤优化器（FAVOR）              ✅ 已完成
+v3.7 ─── HNSW-Merger + DiskANN + AQF + GPU-in-data    ✅ 已完成
+v3.8 ─── FAVOR + DBSP + FFX + FlashANNS BatchSearch    ✅ 已完成
+v3.9 ─── DABS + Tribase + ID Compression               ✅ 已完成
+v4.0 ─── CrackIVF + NaviX + MIPS + AlayaLaser          ✅ 已完成
+v5.0 ─── LEANN + SHG + FastHNSW + VectraFlow           ✅ 已完成
+v5.1 ─── TigerVector + HONEYBEE + Watermarking          ✅ 已完成
+v5.2 ─── IVF² + SVFusion + TranSQL+ + GPTuner           ✅ 已完成
+v3.2 ─── 并发安全（Bloom Filter + MVCC）                ⚠️ 部分完成
+v3.3 ─── HNSW 持久化（生产可用的向量索引）              ⚠️ 部分完成
+v3.4 ─── Auto-Embedding（AI 原生准入条件）              ⚠️ 部分完成
+v4.x ─── 分布式复制 / DiskANN 十亿级 / 多 GPU           📋 远期
 ```
 
 ## v2.0 综合性能基准测试（vs emdb）
@@ -1068,7 +1221,7 @@ v4.x ─── DiskANN / 分布式 / 多模态              ← 远期
 | **HNSW 持久化集成** | v3.3 | P0 | ⚠️ 部分完成 | DiskANN, FAISS on-disk | vector/persist.rs save_store/load_store + hnsw_persist.rs 基础 save/load 已有，未接入 executor；mmap+WAL 方案待开发 |
 | **Auto-Embedding 集成** | v3.4 | P0 | ⚠️ 部分完成 | Weaviate/Qdrant 参考设计 | EmbeddingProvider trait + AutoEmbedConfig API 已完成；insert 路径自动调用待集成 |
 | **GraphRAG 融合** | v3.5 | P1 | ✅ 已完成 | Microsoft GraphRAG | GraphRagInsert/Search/Communities 3 个 DSQP 操作已就绪 |
-| **预过滤优化器** | v3.6 | P2 | 📋 规划中 | FAVOR SIGMOD'26 | 选择性感知搜索策略，延迟降 30-50% |
+| **预过滤优化器** | v3.6 | P2 | ✅ 已采纳 v3.8 | FAVOR SIGMOD'26 | 选择性感知搜索策略（主链路自动触发） |
 
 ### v3.1 优化规划详情 ✅ 已完成
 

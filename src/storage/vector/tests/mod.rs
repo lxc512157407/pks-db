@@ -131,5 +131,6 @@ pub(crate) fn cosine_config(dim: usize, ef_c: usize, ef_s: usize) -> HnswConfig 
         level_mult: 1.0 / (16.0f64).ln(),
         metric: DistanceMetric::Cosine,
         pq_m: 0,
+        search_patience: 5,
     }
 }

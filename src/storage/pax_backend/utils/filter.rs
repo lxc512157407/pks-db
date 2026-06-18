@@ -1,4 +1,8 @@
 //! 过滤工具：SIMD 向量化、key 范围提取、过滤条件解析、行级过滤、原子操作
+//!
+//! 论文支撑: Abadi, D. et al. (2013). "The Design and Implementation of Modern
+//! Column-Oriented Database Systems". 以及 Zukowski, M. et al. (2005).
+//! "Super-Scalar RAM-CPU Cache Compression". 列存向量化过滤思想。
 
 use crate::storage::columnar_store::ColumnValue;
 use crate::storage::gpu::{FilterOp, FilterValue};

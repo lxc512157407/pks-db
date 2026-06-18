@@ -68,23 +68,20 @@ pub struct VectorStore {
     filtered_search_count: u64,
     total_search_count: u64,
 
-    // A24: 布隆过滤器训练用的真实查询特征历史（FIFO 队列，固定容量 32）
+    // A24: 布隆过滤器训练用的真实查询特征历史（M38/L22: VecDeque 替代 Vec::remove(0)）
     pub(crate) recent_query_features: VecDeque<Vec<f32>>,
 
     // A15: 搜索延迟滑动窗口（用于 GPTuner DatasetProfile 运行时估算）
-    pub(crate) recent_latencies_us: Vec<u64>,
+    pub(crate) recent_latencies_us: VecDeque<u64>,
     /// 最近插入时间戳，用于估算数据增长速率
     insert_timestamps: Vec<std::time::Instant>,
 }
 
 impl VectorStore {
-    /// 创建新的向量存储（默认 HNSW，自动路由到 IVF-PQ）
-    pub fn new(dim: usize) -> Self {
+    /// H39: 公共组件初始化（消除构造函数重复代码）
+    fn with_router(router: VectorEngineRouter) -> Self {
         Self {
-            router: VectorEngineRouter::new(RouterConfig {
-                dim,
-                ..Default::default()
-            }),
+            router,
             metadata: HashMap::new(),
             hybrid_optimizer: super::super::hybrid_optimizer::HybridSearchOptimizer::new(),
             pdx_store: None,
@@ -111,9 +108,17 @@ impl VectorStore {
             filtered_search_count: 0,
             total_search_count: 0,
             recent_query_features: VecDeque::with_capacity(32),
-            recent_latencies_us: Vec::with_capacity(64),
+            recent_latencies_us: VecDeque::with_capacity(64),
             insert_timestamps: Vec::with_capacity(64),
         }
+    }
+
+    /// 创建新的向量存储（默认 HNSW，自动路由到 IVF-PQ）
+    pub fn new(dim: usize) -> Self {
+        Self::with_router(VectorEngineRouter::new(RouterConfig {
+            dim,
+            ..Default::default()
+        }))
     }
 
     /// 创建向量存储并自动激活可用优化功能
@@ -134,77 +139,17 @@ impl VectorStore {
 
     /// 使用自定义路由器配置创建
     pub fn with_router_config(config: RouterConfig) -> Self {
-        Self {
-            router: VectorEngineRouter::new(config),
-            metadata: HashMap::new(),
-            hybrid_optimizer: super::super::hybrid_optimizer::HybridSearchOptimizer::new(),
-            pdx_store: None,
-            turbo_quantizer: None,
-            quant_codes: HashMap::new(),
-            bloom_filter: None,
-            smart_cache: super::super::semantic_cache::SmartCacheManager::new(),
-            vcache_threshold: super::super::semantic_cache::VCacheThresholdManager::new(),
-            semantic_cache_optimizer: super::super::semantic_cache::SemanticCacheOptimizer::new(
-                super::super::semantic_cache::SemanticCacheConfig::default(),
-            ),
-            gust_scheduler: super::super::turbo_quant::GustAnnScheduler::default(),
-            self_learning: super::super::self_learning::SelfLearningEngine::new(),
-            rbac: None,
-            gptuner: None,
-            watermark: None,
-            graph_vector: None,
-            ivf2: None,
-            svfusion: None,
-            // A1: 运行时追踪
-            search_timestamps: Vec::with_capacity(64),
-            search_count_since_qps: 0,
-            cached_qps: 100.0,
-            filtered_search_count: 0,
-            total_search_count: 0,
-            recent_query_features: VecDeque::with_capacity(32),
-            recent_latencies_us: Vec::with_capacity(64),
-            insert_timestamps: Vec::with_capacity(64),
-        }
+        Self::with_router(VectorEngineRouter::new(config))
     }
 
     /// 使用 HNSW 配置创建（兼容旧 API）
     pub fn with_config(config: HnswConfig) -> Self {
-        Self {
-            router: VectorEngineRouter::new(RouterConfig {
-                dim: config.dim,
-                metric: config.metric,
-                hnsw_config: config,
-                ..Default::default()
-            }),
-            metadata: HashMap::new(),
-            hybrid_optimizer: super::super::hybrid_optimizer::HybridSearchOptimizer::new(),
-            pdx_store: None,
-            turbo_quantizer: None,
-            quant_codes: HashMap::new(),
-            bloom_filter: None,
-            smart_cache: super::super::semantic_cache::SmartCacheManager::new(),
-            vcache_threshold: super::super::semantic_cache::VCacheThresholdManager::new(),
-            semantic_cache_optimizer: super::super::semantic_cache::SemanticCacheOptimizer::new(
-                super::super::semantic_cache::SemanticCacheConfig::default(),
-            ),
-            gust_scheduler: super::super::turbo_quant::GustAnnScheduler::default(),
-            self_learning: super::super::self_learning::SelfLearningEngine::new(),
-            rbac: None,
-            gptuner: None,
-            watermark: None,
-            graph_vector: None,
-            ivf2: None,
-            svfusion: None,
-            // A1: 运行时追踪
-            search_timestamps: Vec::with_capacity(64),
-            search_count_since_qps: 0,
-            cached_qps: 100.0,
-            filtered_search_count: 0,
-            total_search_count: 0,
-            recent_query_features: VecDeque::with_capacity(32),
-            recent_latencies_us: Vec::with_capacity(64),
-            insert_timestamps: Vec::with_capacity(64),
-        }
+        Self::with_router(VectorEngineRouter::new(RouterConfig {
+            dim: config.dim,
+            metric: config.metric,
+            hnsw_config: config,
+            ..Default::default()
+        }))
     }
 
     /// 插入向量（可选元数据 JSON 字符串）
@@ -245,6 +190,17 @@ impl VectorStore {
         }
         if let Some(ref mut svf) = self.svfusion {
             svf.insert(id, vector.clone());
+        }
+        // Q39/Q55 修复：同步插入到 GraphVectorIndex（TigerVector）
+        // 之前 graph_vector 从未被填充，导致 graph_vector_search 永远返回空结果
+        if let Some(ref mut gv) = self.graph_vector {
+            use super::super::graph_vector::{GraphVectorNode};
+            gv.add_node(GraphVectorNode {
+                id,
+                label: "vector".into(),
+                embedding: vector.clone(),
+                properties: std::collections::HashMap::new(),
+            });
         }
         self.router.insert(id, vector);
         self.record_insert_event();
@@ -369,9 +325,9 @@ impl VectorStore {
     /// A15: 记录搜索延迟样本，避免 GPTuner 长期使用默认延迟
     pub(crate) fn record_query_latency(&mut self, latency_us: u64) {
         if self.recent_latencies_us.len() >= 64 {
-            self.recent_latencies_us.remove(0);
+            self.recent_latencies_us.pop_front();
         }
-        self.recent_latencies_us.push(latency_us);
+        self.recent_latencies_us.push_back(latency_us);
     }
 
     /// A15: 估算内存占用（MB），基于向量数量和维度粗略计算

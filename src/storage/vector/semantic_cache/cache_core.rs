@@ -129,9 +129,11 @@ impl SemanticCacheOptimizer {
     }
 
     /// 简易向量哈希（用于分组缓存桶）
+    ///
+    /// SC1: 遍历所有维度，避免 step_by(4) 丢失 75% 维度信息导致哈希碰撞率过高
     pub(crate) fn hash_vector(&self, v: &[f32]) -> u64 {
         let mut h = self.hash_seed;
-        for &x in v.iter().step_by(4) {
+        for &x in v.iter() {
             h = h.wrapping_mul(31).wrapping_add(x.to_bits() as u64);
         }
         h
@@ -180,21 +182,27 @@ impl SemanticCacheOptimizer {
     ///
     /// 主排序键：last_accessed（最久未访问优先驱逐）
     /// 次级排序：vCache accept 率（低质量条目优先驱逐）
+    ///
+    /// SC2: elapsed 归一化到 [0,1]，避免 accept_rate 贡献被秒级 elapsed 淹没。
     fn evict(&mut self) {
         if self.cache.is_empty() {
             return;
         }
         let mut worst_key = 0u64;
-        // 用 (elapsed_secs, -accept_rate) 作为排序键：
-        // elapsed_secs 越大（越久没访问）越优先驱逐，
-        // accept_rate 越低越优先驱逐。
         let mut worst_priority = f32::MIN;
+        // SC2: 动态获取最大 elapsed 用于归一化，使 LRU 和 accept_rate 权重可比
+        let max_elapsed = self
+            .cache
+            .values()
+            .map(|e| e.last_accessed.elapsed().as_secs_f32())
+            .fold(1.0f32, f32::max);
         for (&key, entry) in &self.cache {
-            let elapsed = entry.last_accessed.elapsed().as_secs_f32();
+            let elapsed_raw = entry.last_accessed.elapsed().as_secs_f32();
+            let elapsed = elapsed_raw / max_elapsed; // 归一化到 [0,1]
             let accept_rate = entry.vcache_accepts as f32
                 / (entry.vcache_accepts + entry.vcache_rejects + 1) as f32;
-            // LRU 为主：elapsed 占主导；accept_rate 作为次要因子（权重 0.1）
-            let priority = elapsed + accept_rate * 0.1;
+            // LRU 为主（权重 0.7），accept_rate 为次（权重 0.3）
+            let priority = elapsed * 0.7 + (1.0 - accept_rate) * 0.3;
             if priority > worst_priority {
                 worst_priority = priority;
                 worst_key = key;

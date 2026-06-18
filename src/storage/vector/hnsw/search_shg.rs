@@ -100,7 +100,8 @@ impl HnswIndex {
         });
 
         // Patience in Proximity: 连续 patience 轮无改善即停止
-        let patience = 5;
+        // L35 修复：从 HnswConfig 读取 patience，不再硬编码
+        let patience = self.config.search_patience;
         let mut no_improve_count = 0usize;
         let mut best_dist = entry_dist;
 

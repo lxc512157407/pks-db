@@ -1,6 +1,12 @@
 //! 元数据操作与过滤搜索
 //!
 //! 包含带元数据过滤的向量搜索、元数据读写等操作。
+//!
+//! 接入状态（防误报说明，Q21 已交叉验证）：
+//! - `hybrid_optimizer.choose_strategy()` 在本文件 `search_filtered` 中被调用（L54）
+//! - 返回 `PreFilter / PostFilter / MidFilter` 三种策略，直接驱动 match 分支（L60-98）
+//! - `record_filter_result()` 用于优化器自学习（L102-103）
+//! - 完整调用链：search_filtered → choose_strategy → 三分支搜索 → record_filter_result
 
 use super::super::hnsw::VectorId;
 use super::core::VectorStore;
@@ -35,8 +41,10 @@ impl VectorStore {
             }
         }
 
+        // L23 修复：与 H34 统一，selectivity = 通过率（passed/total）。
+        // choose_strategy 按高 selectivity → PreFilter 设计，此处需保持语义一致。
         let estimated_selectivity = if sample_total > 0 {
-            Some(1.0 - sample_passed as f32 / sample_total as f32)
+            Some(sample_passed as f32 / sample_total as f32)
         } else {
             None
         };

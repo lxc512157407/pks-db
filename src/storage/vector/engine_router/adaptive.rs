@@ -62,6 +62,7 @@ impl Default for RouterConfig {
                 metric: DistanceMetric::Cosine,
                 dim: 128,
                 pq_m: 0,
+                search_patience: 5,
             },
         }
     }

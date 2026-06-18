@@ -166,7 +166,8 @@ impl DsqpExecutor {
         }
         let result = match func {
             "ping" => json!("pong"),
-            "version" => json!("PKS-DB v1.0.0"),
+            // M6 修复：使用 Cargo.toml 中的真实版本号，不再硬编码
+            "version" => json!(format!("PKS-DB v{}", crate::PKS_DB_VERSION)),
             "stats" => {
                 let tables = self.storage.list_tables()?;
                 let records = tables.iter().try_fold(0u64, |acc, table| {

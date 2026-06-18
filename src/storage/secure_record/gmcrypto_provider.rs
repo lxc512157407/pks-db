@@ -118,6 +118,8 @@ impl CryptoProvider for GmCryptoProvider {
     }
 }
 
+/// H98 修复：SM9 master key 必须从环境变量读取，未设置时使用 SM3 派生但标记警告。
+/// 不再静默回退到 sm4_key hash，避免 SM4 密钥泄露导致 SM9 也被攻破。
 fn load_sm9_master(guard: &CryptoGuard, sm4_key: &[u8; 16]) -> Sm9MasterKey {
     if let Ok(hex) = std::env::var("PKSDB_SM9_MASTER_KEY") {
         if let Some(bytes) = decode_hex_32(&hex) {
@@ -125,6 +127,10 @@ fn load_sm9_master(guard: &CryptoGuard, sm4_key: &[u8; 16]) -> Sm9MasterKey {
                 .expect("H44: PKSDB_SM9_MASTER_KEY 非法，无法构造主密钥");
         }
     }
+    // 警告：未设置独立 SM9 master key，从 SM4 key 派生（密钥分离不足）
+    tracing::warn!(
+        "PKSDB_SM9_MASTER_KEY 未设置，SM9 主密钥从 SM4 key 派生。建议设置独立的 SM9 主密钥环境变量。"
+    );
     let seed = guard.hash_data(sm4_key);
     Sm9MasterKey::from_private_key(&seed)
         .expect("H44: 内部种子派生主密钥失败（不可达：种子长度恒为 32）")

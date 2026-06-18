@@ -26,7 +26,10 @@ pub struct WorkloadProfile {
 }
 
 /// 参数推荐结果
-#[derive(Debug, Clone, Default)]
+///
+/// SL4: Default 的 ef_search 不能为 0，否则 λ-Tune 推荐会被 compute_search_params 丢弃。
+/// 默认值设为 100（与 HnswConfig::ef_search 一致），确保 fallback 路径也能产生有效参数。
+#[derive(Debug, Clone)]
 pub struct TuningRecommendation {
     /// 推荐的 ef_search 值
     pub ef_search: usize,
@@ -40,6 +43,19 @@ pub struct TuningRecommendation {
     pub algorithm: String,
     /// 推荐理由
     pub reason: String,
+}
+
+impl Default for TuningRecommendation {
+    fn default() -> Self {
+        Self {
+            ef_search: 100,
+            nprobe: 8,
+            batch_size: 32,
+            cache_size_mb: 64,
+            algorithm: "search".to_string(),
+            reason: String::new(),
+        }
+    }
 }
 
 /// λ-Tune 工作负载感知调参器

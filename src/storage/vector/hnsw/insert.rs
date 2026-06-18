@@ -21,9 +21,11 @@ impl HnswIndex {
         let level = self.random_level();
         let nid = self.alloc_node_id();
         let pq_code = self.encode_pq(&vector);
+
+        // H36 修复：先存储 node（vector move 进去），再从存储的 node 取引用搜索，避免 clone
         let node = HnswNode {
             id,
-            vector: vector.clone(),
+            vector,
             pq_code,
             neighbors: (0..=level).map(|_| Vec::new()).collect(),
             level,
@@ -47,21 +49,22 @@ impl HnswIndex {
             }
         };
 
-        // 从顶层向下搜索最近邻入口
+        // 从顶层向下搜索最近邻入口（借用已存储 node 的 vector）
         let mut curr_ep = ep;
         for l in ((level + 1)..=self.max_level).rev() {
-            if let Some(nearest) = self.greedy_closest(&vector, curr_ep, l) {
+            let v = &self.nodes[nid as usize].as_ref().unwrap().vector;
+            if let Some(nearest) = self.greedy_closest(v, curr_ep, l) {
                 curr_ep = nearest;
             }
         }
 
         // 从 min(level, max_level) 到 0 层插入连接
         for l in (0..=level.min(self.max_level)).rev() {
-            let candidates = self.search_layer(&vector, curr_ep, self.config.ef_construction, l);
-            let max_conn = if l == 0 {
-                self.config.m0
-            } else {
-                self.config.m
+            let (candidates, max_conn) = {
+                let v = &self.nodes[nid as usize].as_ref().unwrap().vector;
+                let c = self.search_layer(v, curr_ep, self.config.ef_construction, l);
+                let m = if l == 0 { self.config.m0 } else { self.config.m };
+                (c, m)
             };
             let cand_vec: Vec<_> = candidates.iter().copied().collect();
             let neighbors = self.select_neighbors_heuristic(&cand_vec, max_conn);

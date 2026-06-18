@@ -104,6 +104,15 @@ pub struct PdxStore {
     pub(crate) total_vectors: usize,
     pub(crate) dimension_order: Vec<usize>,
     pub(crate) dimension_variance: Vec<f32>,
+    /// PDX1: Welford 持久化状态 — 每维度的 running mean
+    #[serde(default)]
+    pub(crate) welford_mean: Vec<f64>,
+    /// PDX1: Welford 持久化状态 — 每维度的 M2 (sum of squared differences from mean)
+    #[serde(default)]
+    pub(crate) welford_m2: Vec<f64>,
+    /// PDX1: Welford 持久化状态 — 每维度已处理的向量数
+    #[serde(default)]
+    pub(crate) welford_count: Vec<u64>,
 }
 
 impl PdxStore {
@@ -115,6 +124,9 @@ impl PdxStore {
             total_vectors: 0,
             dimension_order: (0..dimensions).collect(),
             dimension_variance: vec![0.0; dimensions],
+            welford_mean: vec![0.0; dimensions],
+            welford_m2: vec![0.0; dimensions],
+            welford_count: vec![0; dimensions],
         }
     }
 
@@ -129,35 +141,35 @@ impl PdxStore {
         self.update_dimension_stats();
     }
 
-    /// 更新维度统计信息（方差 + 排序）
+    /// PDX1: 使用 Welford 算法增量更新维度方差，避免每次 insert_batch 全量重扫所有 block。
+    ///
+    /// 维护持久化的 running mean / M2 / count，每次 insert_batch 只需遍历新 block，
+    /// O(new_vectors × dims) 而非 O(total × dims)。
     fn update_dimension_stats(&mut self) {
-        if self.blocks.is_empty() {
-            return;
-        }
+        let last_block = match self.blocks.last() {
+            Some(b) => b,
+            None => return,
+        };
 
-        let mut sums = vec![0.0f64; self.dimensions];
-        let mut sum_squares = vec![0.0f64; self.dimensions];
-        let mut count = 0usize;
-
-        for block in &self.blocks {
-            for d in 0..self.dimensions {
-                let slice = block.dimension_slice(d);
-                for &v in slice {
-                    sums[d] += v as f64;
-                    sum_squares[d] += (v * v) as f64;
-                }
+        // Welford 增量：直接使用持久化的 mean/M2/count，无需从 variance 反推
+        for d in 0..self.dimensions {
+            let slice = last_block.dimension_slice(d);
+            for &v in slice {
+                let n = self.welford_count[d] + 1;
+                let delta = v as f64 - self.welford_mean[d];
+                self.welford_mean[d] += delta / n as f64;
+                self.welford_m2[d] += delta * (v as f64 - self.welford_mean[d]);
+                self.welford_count[d] = n;
             }
-            count += block.num_vectors;
-        }
 
-        if count > 0 {
-            for d in 0..self.dimensions {
-                let mean = sums[d] / count as f64;
-                let variance = sum_squares[d] / count as f64 - mean * mean;
-                self.dimension_variance[d] = variance.max(0.0) as f32;
+            // 从持久化状态计算方差
+            if self.welford_count[d] > 1 {
+                self.dimension_variance[d] =
+                    (self.welford_m2[d] / (self.welford_count[d] - 1) as f64).max(0.0) as f32;
             }
         }
 
+        // 按方差降序排序维度
         let mut order: Vec<(usize, f32)> = self
             .dimension_variance
             .iter()

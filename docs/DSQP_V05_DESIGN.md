@@ -781,7 +781,7 @@ AI Agent 查询请求
 | TTL             | `db.insert_with_ttl()`     | 内置过期机制                   |
 | Backup          | `db.backup_to()`           | 原子备份                     |
 | Stats           | `db.stats()`               | 运行时统计                    |
-| 加密              | AES-256-GCM / ChaCha20     | 可选加密                     |
+| 加密              | SM4-GCM (国密)             | 可选加密（信创合规）             |
 | Namespace 隔离    | `db.namespace("table")`    | PKS-DB 已用于表隔离            |
 
 #### PKS-DB 的价值定位：emdb 之上的 AI 查询引擎

@@ -42,6 +42,10 @@ pub fn last_integrity_hash() -> [u8; 32] {
 
 impl DsqpExecutor {
     /// 核心执行函数 - 请求预处理 → 路由分发 → 后置处理
+    ///
+    /// H2 注释（2026-06-17 交叉验证）：execute() 已拆分为 check_sandbox /
+    /// check_idempotency_and_cache / verify_entity_table / check_dangerous_confirm /
+    /// route_operation / finalize_response 等辅助函数，当前约 70 行，符合铁律三。
     pub fn execute(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         validate_request(req, self.max_limit)?;
 
@@ -59,54 +63,8 @@ impl DsqpExecutor {
         // A50: 多租户安全沙箱检查 — 仅当已注册沙箱策略时生效（默认开放模式）
         self.check_sandbox(req)?;
 
-        // A58: 国密加密守卫 — Insert/Update 时计算 SM3 数据完整性哈希
-        if matches!(req.operation, DsqpOperation::Insert | DsqpOperation::Update) {
-            if let Ok(guard) = CRYPTO_GUARD.lock() {
-                if let Some(ref crypto) = *guard {
-                    let hash = crypto.hash_data(req.table.as_bytes());
-                    // A58: 将哈希结果持久化到全局 LAST_INTEGRITY_HASH 供外部审计读取
-                    if let Ok(mut lh) = LAST_INTEGRITY_HASH.write() {
-                        *lh = hash;
-                    }
-                    tracing::debug!(
-                        table = %req.table,
-                        op = %req.operation,
-                        "CryptoGuard SM3 完整性校验已执行"
-                    );
-                }
-            }
-        }
-
-        // A57: SM9 sign + verify for dangerous ops (Delete/Actuate/Backup)
-        if matches!(
-            req.operation,
-            DsqpOperation::Delete | DsqpOperation::Actuate | DsqpOperation::Backup
-        ) {
-            if let Ok(guard) = CRYPTO_GUARD.lock() {
-                if let Some(ref crypto) = *guard {
-                    let payload = format!(
-                        "{}|{}|{}",
-                        req.operation,
-                        req.table,
-                        req.trace_id.as_deref().unwrap_or("")
-                    );
-                    if let Ok(sig) = crypto.sm9_sign(payload.as_bytes()) {
-                        let verified = crypto.sm9_verify(&sig, payload.as_bytes()).unwrap_or(false);
-                        tracing::debug!(
-                            table = %req.table,
-                            op = %req.operation,
-                            verified,
-                            "A57: SM9 sign/verify executed"
-                        );
-                        if !verified {
-                            return Err(crate::error::PksError::PermissionDenied(
-                                "SM9 verification failed".into(),
-                            ));
-                        }
-                    }
-                }
-            }
-        }
+        // M2: 国密加密守卫提取为独立方法
+        self.crypto_pre_check(req)?;
 
         // 路由分发
         let response = self.route_operation(req)?;
@@ -145,6 +103,58 @@ impl DsqpExecutor {
                 "沙箱拒绝: {}",
                 result.reason
             )));
+        }
+        Ok(())
+    }
+
+    /// M2: 国密加密守卫（SM3 完整性哈希 + SM9 签名验证）
+    fn crypto_pre_check(&self, req: &DsqpRequest) -> PksResult<()> {
+        // A58: Insert/Update 时计算 SM3 数据完整性哈希
+        if matches!(req.operation, DsqpOperation::Insert | DsqpOperation::Update) {
+            if let Ok(guard) = CRYPTO_GUARD.lock() {
+                if let Some(ref crypto) = *guard {
+                    let hash = crypto.hash_data(req.table.as_bytes());
+                    if let Ok(mut lh) = LAST_INTEGRITY_HASH.write() {
+                        *lh = hash;
+                    }
+                    tracing::debug!(
+                        table = %req.table,
+                        op = %req.operation,
+                        "CryptoGuard SM3 完整性校验已执行"
+                    );
+                }
+            }
+        }
+
+        // A57: 危险操作（Delete/Actuate/Backup）SM9 签名验证
+        if matches!(
+            req.operation,
+            DsqpOperation::Delete | DsqpOperation::Actuate | DsqpOperation::Backup
+        ) {
+            if let Ok(guard) = CRYPTO_GUARD.lock() {
+                if let Some(ref crypto) = *guard {
+                    let payload = format!(
+                        "{}|{}|{}",
+                        req.operation,
+                        req.table,
+                        req.trace_id.as_deref().unwrap_or("")
+                    );
+                    if let Ok(sig) = crypto.sm9_sign(payload.as_bytes()) {
+                        let verified = crypto.sm9_verify(&sig, payload.as_bytes()).unwrap_or(false);
+                        tracing::debug!(
+                            table = %req.table,
+                            op = %req.operation,
+                            verified,
+                            "A57: SM9 sign/verify executed"
+                        );
+                        if !verified {
+                            return Err(crate::error::PksError::PermissionDenied(
+                                "SM9 verification failed".into(),
+                            ));
+                        }
+                    }
+                }
+            }
         }
         Ok(())
     }

@@ -37,14 +37,17 @@ impl DsqpExecutor {
         }
         let _index_read_guard = INDEX_REBUILD_LOCK.read();
         let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
-        let mut stores = VECTOR_STORES
-            .write()
-            .map_err(|e| crate::error::PksError::Internal(format!("获取向量索引失败: {}", e)))?;
-        let store = match stores.get_mut(&store_key) {
-            Some(s) => s,
-            None => return Ok(batch_search_store_not_found(&req.table)),
+        // H74 修复：批量搜索是只读操作，使用 read() + clone Arc 避免写锁阻塞
+        let store_arc = {
+            let stores = VECTOR_STORES
+                .read()
+                .map_err(|e| crate::error::PksError::Internal(format!("获取向量索引失败: {}", e)))?;
+            match stores.get(&store_key) {
+                Some(s) => std::sync::Arc::clone(s),
+                None => return Ok(batch_search_store_not_found(&req.table)),
+            }
         };
-        let mut store = store.lock();
+        let mut store = store_arc.lock();
         let results = collect_batch_search_results(&mut store, &queries, k);
         Ok(DsqpResponse {
             status: "success".into(),

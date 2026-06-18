@@ -10,7 +10,6 @@ use crate::storage::binary_codec::FORMAT_V2;
 use crate::storage::bitcask::format::FORMAT_BINCODE;
 use crate::storage::pks_backend::{CompactValue, Row};
 use serde_json::Value;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::types::{decode_self_describing_payload, encode_self_describing_payload};
@@ -34,8 +33,16 @@ pub(crate) fn serialize_row(row: &Row, table: &str) -> Vec<u8> {
 /// JSON 回退反序列化（仅在格式不匹配时的最后防线）
 #[cold]
 pub(crate) fn deserialize_row_json(bytes: &[u8]) -> Option<Row> {
-    let map: HashMap<String, Value> = serde_json::from_slice(bytes).ok()?;
-    let field_names: Vec<String> = map.keys().cloned().collect();
+    // H95 修复：用 serde_json::Value 反序列化（默认 BTreeMap，字母序确定），
+    // 替代 HashMap<String, Value>（迭代顺序不确定，导致字段顺序不稳定）。
+    // 这样即使配置改变，同一行数据反序列化后的字段顺序也保持一致。
+    let map: serde_json::Map<String, Value> = serde_json::from_slice::<serde_json::Value>(bytes)
+        .ok()?
+        .as_object()
+        .cloned()?;
+    let mut field_names: Vec<String> = map.keys().cloned().collect();
+    // H95: 显式排序，确保跨平台/跨配置下字段顺序确定
+    field_names.sort();
     let values = field_names
         .iter()
         .map(|k| {

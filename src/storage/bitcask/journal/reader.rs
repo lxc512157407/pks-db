@@ -65,7 +65,19 @@ impl Journal {
         let start = offset as usize;
         // 快速路径：offset 在当前 mmap 范围内
         if start < state.mmap.len() {
-            let end = (start + len).min(state.mmap.len());
+            let end = start + len;
+            // H114 修复：请求长度超出 mmap 时返回错误，而非静默截断
+            if end > state.mmap.len() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    format!(
+                        "mmap read truncated: requested {} bytes at offset {}, only {} available",
+                        len,
+                        start,
+                        state.mmap.len() - start
+                    ),
+                ));
+            }
             return Ok(f(&state.mmap[start..end]));
         }
         // 慢速路径：需要刷新 mmap

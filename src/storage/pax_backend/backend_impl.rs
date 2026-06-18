@@ -8,7 +8,6 @@ use crate::entity::EntityDef;
 use crate::storage::pax_wal::PaxWalOp;
 use crate::storage::pks_backend::{CompactValue, Row, StorageBackend, Transaction};
 use std::collections::HashMap;
-use std::io;
 use std::path::Path;
 use std::sync::Arc;
 

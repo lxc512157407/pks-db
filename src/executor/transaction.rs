@@ -26,15 +26,11 @@ impl DsqpExecutor {
     /// - 事务 ID 和状态
     pub fn execute_begin(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         // 1. 获取或生成事务 ID
-        let txn_id = req
-            .data
-            .get("transaction_id")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| {
-                let id = TXN_ID_COUNTER.fetch_add(1, Ordering::SeqCst);
-                format!("txn_{}", id)
-            });
+        // M7 修复：忽略客户端传入的 transaction_id，始终由服务端生成，防止伪造
+        let txn_id = {
+            let id = TXN_ID_COUNTER.fetch_add(1, Ordering::SeqCst);
+            format!("txn_{}", id)
+        };
 
         // 2. 调用存储后端开始事务
         self.storage.begin(&txn_id)?;

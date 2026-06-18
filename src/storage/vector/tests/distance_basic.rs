@@ -45,6 +45,7 @@ fn test_l2_metric() {
         level_mult: 1.0 / (4.0f64).ln(),
         metric: DistanceMetric::L2,
         pq_m: 0,
+        search_patience: 5,
     });
     idx.insert(1, vec![0.0, 0.0]);
     idx.insert(2, vec![1.0, 0.0]);

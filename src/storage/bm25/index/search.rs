@@ -199,8 +199,15 @@ impl TextPostingIndex {
         drop(history);
         let target_b = 0.4 + (avg_query_len / 10.0).min(0.5);
         self.data.params.b = 0.7 * self.data.params.b + 0.3 * target_b;
+        // H61: k1 双向调整 — 根据平均查询长度决定增减方向
+        // 长查询（多 term） → 增大 k1（term 饱和更重要）
+        // 短查询（少 term） → 减小 k1（避免过度饱和惩罚）
         if self.data.query_history.lock().unwrap().len() > 100 {
-            self.data.params.k1 = (self.data.params.k1 * 1.05).min(2.0);
+            if avg_query_len > 5.0 {
+                self.data.params.k1 = (self.data.params.k1 * 1.05).min(2.0);
+            } else {
+                self.data.params.k1 = (self.data.params.k1 * 0.95).max(0.5);
+            }
         }
         self.params = self.data.params.clone();
     }

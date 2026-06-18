@@ -87,10 +87,9 @@ fn decode_hex_16(hex: &str) -> Option<[u8; SM4_KEY_SIZE]> {
     Some(out)
 }
 
+/// H94 修复：移除时间戳回退，OS 随机源失败时 panic（nonce 可预测会导致 GCM 安全性崩溃）。
 fn fill_random(buf: &mut [u8]) {
-    if fill_os_random(buf).is_err() {
-        fill_time_fallback(buf);
-    }
+    fill_os_random(buf).expect("OS 随机源不可用，无法生成安全 nonce");
 }
 
 #[cfg(target_os = "windows")]
@@ -114,17 +113,4 @@ fn fill_os_random(buf: &mut [u8]) -> Result<(), ()> {
     std::fs::File::open("/dev/urandom")
         .and_then(|mut f| f.read_exact(buf))
         .map_err(|_| ())
-}
-
-fn fill_time_fallback(buf: &mut [u8]) {
-    let mut seed = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0x9E37_79B9_7F4A_7C15);
-    for b in buf {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        *b = seed as u8;
-    }
 }

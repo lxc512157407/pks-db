@@ -181,18 +181,20 @@ unsafe fn distance_cosine_simd_avx2(a: &[f32], b: &[f32]) -> f32 {
     _mm256_storeu_ps(norm_b_result.as_mut_ptr(), norm_b);
 
     let mut final_dot = dot_result.iter().sum::<f32>();
-    let mut final_norm_a = norm_a_result.iter().sum::<f32>().sqrt();
-    let mut final_norm_b = norm_b_result.iter().sum::<f32>().sqrt();
+    // H41 修复：scalar tail 需累加到"平方和"而非已 sqrt 的值。
+    // 先合并平方和，最后统一 sqrt，否则非 8 对齐维度 norm 错误。
+    let mut sum_sq_a = norm_a_result.iter().sum::<f32>();
+    let mut sum_sq_b = norm_b_result.iter().sum::<f32>();
 
     while i < n {
         final_dot += a[i] * b[i];
-        final_norm_a += a[i] * a[i];
-        final_norm_b += b[i] * b[i];
+        sum_sq_a += a[i] * a[i];
+        sum_sq_b += b[i] * b[i];
         i += 1;
     }
 
-    final_norm_a = final_norm_a.sqrt();
-    final_norm_b = final_norm_b.sqrt();
+    let final_norm_a = sum_sq_a.sqrt();
+    let final_norm_b = sum_sq_b.sqrt();
 
     if final_norm_a == 0.0 || final_norm_b == 0.0 {
         1.0

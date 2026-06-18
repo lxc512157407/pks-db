@@ -55,14 +55,28 @@ impl DirectIndex {
     }
 
     /// 追加插入：key 由内部自增分配，返回分配的 key
+    ///
+    /// DI1/H125 修复：超出容量时返回 -1（哨兵值），不再静默丢失数据。
+    /// 之前先 fetch_add 再检查 idx，越界时 key 已分配但 offset 未存储，
+    /// 数据永久丢失且无法察觉。现在先检查容量再分配。
     #[inline]
     pub fn append(&self, offset: u64) -> i64 {
-        let key = self.next_key.fetch_add(1, Ordering::AcqRel);
-        let idx = key as usize;
-        if idx < self.offsets.len() {
-            self.offsets[idx].store(offset, Ordering::Release);
+        loop {
+            let cur = self.next_key.load(Ordering::Acquire);
+            if cur as usize >= self.offsets.len() {
+                // DI1/H125: 容量耗尽，返回哨兵 -1 标识失败，调用方应扩容或报错
+                return -1;
+            }
+            if self
+                .next_key
+                .compare_exchange(cur, cur + 1, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                self.offsets[cur as usize].store(offset, Ordering::Release);
+                return cur as i64;
+            }
+            // CAS 失败说明并发竞争，重试
         }
-        key as i64
     }
 
     /// 预分配到指定 key，然后设置 offset
@@ -74,7 +88,9 @@ impl DirectIndex {
         if idx < self.offsets.len() {
             self.offsets[idx].store(offset, Ordering::Release);
         }
+        // DI2 修复：CAS 循环添加退避策略
         let new_next = (key + 1) as u64;
+        let mut spin_count = 0u32;
         loop {
             let cur = self.next_key.load(Ordering::Acquire);
             if new_next <= cur {
@@ -86,6 +102,12 @@ impl DirectIndex {
                 .is_ok()
             {
                 break;
+            }
+            spin_count += 1;
+            if spin_count < 16 {
+                std::hint::spin_loop();
+            } else {
+                std::thread::yield_now();
             }
         }
     }

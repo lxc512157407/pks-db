@@ -41,11 +41,29 @@ pub enum FilterOp {
 /// 最大递归深度，防止恶意构造的深度嵌套 JSON 导致栈溢出
 const MAX_FILTER_DEPTH: usize = 32;
 
+/// PR4 修复：最大总条件数上限，防止宽而浅的过滤器导致内存/CPU 耗尽
+const MAX_TOTAL_CONDITIONS: usize = 10_000;
+
 pub fn parse_filter(key: &str, value: &Value) -> FilterOp {
-    parse_filter_depth(key, value, 0)
+    let mut cond_count = 0usize;
+    parse_filter_depth(key, value, 0, &mut cond_count)
 }
 
-fn parse_filter_depth(key: &str, value: &Value, depth: usize) -> FilterOp {
+fn parse_filter_depth(
+    key: &str,
+    value: &Value,
+    depth: usize,
+    cond_count: &mut usize,
+) -> FilterOp {
+    // PR4: 总条件数限制
+    *cond_count += 1;
+    if *cond_count > MAX_TOTAL_CONDITIONS {
+        tracing::warn!(
+            "filter 总条件数超过 {} 上限，已截断为 Eq",
+            MAX_TOTAL_CONDITIONS
+        );
+        return FilterOp::Eq(value.clone());
+    }
     // B26: 递归深度限制，防止栈溢出
     if depth >= MAX_FILTER_DEPTH {
         tracing::warn!("filter 嵌套深度超过 {} 层，已截断为 Eq", MAX_FILTER_DEPTH);
@@ -59,7 +77,9 @@ fn parse_filter_depth(key: &str, value: &Value, depth: usize) -> FilterOp {
                     .filter_map(|item| {
                         item.as_object().map(|obj| {
                             obj.iter()
-                                .map(|(k, v)| (k.clone(), parse_filter_depth(k, v, depth + 1)))
+                                .map(|(k, v)| {
+                                    (k.clone(), parse_filter_depth(k, v, depth + 1, cond_count))
+                                })
                                 .collect()
                         })
                     })
@@ -75,7 +95,9 @@ fn parse_filter_depth(key: &str, value: &Value, depth: usize) -> FilterOp {
                     .filter_map(|item| {
                         item.as_object().map(|obj| {
                             obj.iter()
-                                .map(|(k, v)| (k.clone(), parse_filter_depth(k, v, depth + 1)))
+                                .map(|(k, v)| {
+                                    (k.clone(), parse_filter_depth(k, v, depth + 1, cond_count))
+                                })
                                 .collect()
                         })
                     })
@@ -91,7 +113,9 @@ fn parse_filter_depth(key: &str, value: &Value, depth: usize) -> FilterOp {
                     .filter_map(|item| {
                         item.as_object().map(|obj| {
                             obj.iter()
-                                .map(|(k, v)| (k.clone(), parse_filter_depth(k, v, depth + 1)))
+                                .map(|(k, v)| {
+                                    (k.clone(), parse_filter_depth(k, v, depth + 1, cond_count))
+                                })
                                 .collect()
                         })
                     })
@@ -111,7 +135,10 @@ fn parse_filter_depth(key: &str, value: &Value, depth: usize) -> FilterOp {
                                 item.as_object().map(|obj| {
                                     obj.iter()
                                         .map(|(k, v)| {
-                                            (k.clone(), parse_filter_depth(k, v, depth + 1))
+                                            (
+                                                k.clone(),
+                                                parse_filter_depth(k, v, depth + 1, cond_count),
+                                            )
                                         })
                                         .collect()
                                 })
@@ -128,7 +155,10 @@ fn parse_filter_depth(key: &str, value: &Value, depth: usize) -> FilterOp {
                                 item.as_object().map(|obj| {
                                     obj.iter()
                                         .map(|(k, v)| {
-                                            (k.clone(), parse_filter_depth(k, v, depth + 1))
+                                            (
+                                                k.clone(),
+                                                parse_filter_depth(k, v, depth + 1, cond_count),
+                                            )
                                         })
                                         .collect()
                                 })
@@ -141,7 +171,9 @@ fn parse_filter_depth(key: &str, value: &Value, depth: usize) -> FilterOp {
                 if let Some(obj) = map.get("$not").and_then(|v| v.as_object()) {
                     return FilterOp::Not(
                         obj.iter()
-                            .map(|(k, v)| (k.clone(), parse_filter_depth(k, v, depth + 1)))
+                            .map(|(k, v)| {
+                                (k.clone(), parse_filter_depth(k, v, depth + 1, cond_count))
+                            })
                             .collect(),
                     );
                 }
@@ -219,7 +251,9 @@ fn parse_filter_depth(key: &str, value: &Value, depth: usize) -> FilterOp {
                         .filter_map(|item| {
                             item.as_object().map(|obj| {
                                 obj.iter()
-                                    .map(|(k, v)| (k.clone(), parse_filter_depth(k, v, depth + 1)))
+                                    .map(|(k, v)| {
+                                        (k.clone(), parse_filter_depth(k, v, depth + 1, cond_count))
+                                    })
                                     .collect()
                             })
                         })

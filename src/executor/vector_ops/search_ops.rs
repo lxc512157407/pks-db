@@ -1,4 +1,4 @@
-//! 向量搜索操作模块
+﻿//! 向量搜索操作模块
 //!
 //! 职责：
 //! 1. 向量相似度搜索（HNSW / 暴力扫描）+ 元数据过滤 + 分页
@@ -14,7 +14,9 @@ use crate::storage::vector::VectorId;
 use crate::storage::vector::{meta_lookup, DistanceMetric, VectorStore};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
+// VT1: 测量真实搜索延迟，用于 RL 反馈（替代之前的 1000/reward 近似）
+use std::time::Instant;
 
 /// 全局 TransQL+ 引擎（持久化 RL 学习状态，跨请求累积优化）
 static TRANSQL_ENGINE: once_cell::sync::Lazy<RwLock<TransqlEngine>> =
@@ -69,26 +71,30 @@ impl DsqpExecutor {
         let _index_read_guard = INDEX_REBUILD_LOCK.read();
         let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
 
-        let mut stores = VECTOR_STORES
-            .write()
-            .map_err(|e| PksError::Internal(format!("获取向量索引失败: {}", e)))?;
-
-        let store = match stores.get_mut(&store_key) {
-            Some(s) => s,
-            None => {
-                return Ok(DsqpResponse {
-                    status: "success".into(),
-                    data: vec![],
-                    total: Some(0),
-                    operation: "VectorSearch".into(),
-                    table: req.table.clone(),
-                    error: None,
-                    error_code: None,
-                    ..Default::default()
-                });
+        // C3 修复：搜索是只读操作，使用 read() 获取 HashMap 读锁，
+        // clone Arc 后立即释放读锁，避免持有写锁阻塞并发搜索。
+        let store_arc = {
+            let stores = VECTOR_STORES
+                .read()
+                .map_err(|e| PksError::Internal(format!("获取向量索引失败: {}", e)))?;
+            match stores.get(&store_key) {
+                Some(s) => Arc::clone(s),
+                None => {
+                    return Ok(DsqpResponse {
+                        status: "success".into(),
+                        data: vec![],
+                        total: Some(0),
+                        operation: "VectorSearch".into(),
+                        table: req.table.clone(),
+                        error: None,
+                        error_code: None,
+                        ..Default::default()
+                    });
+                }
             }
-        };
-        let mut store = store.lock();
+        }; // HashMap 读锁在此释放
+
+        let mut store = store_arc.lock();
 
         // ---- TranSQL+ 数据库内推理 (SIGMOD 2025 + Google Proxy Model SIGMOD 2026) ----
         // 使用全局持久引擎，RL 反馈跨请求累积
@@ -107,23 +113,36 @@ impl DsqpExecutor {
         // 推理 1: 查询意图分类（在线学习 softmax 分类器）
         let intent = transql.classify_query(&features);
 
-        // A12: 消费 index_needs_rebuild 标志 — 漂移检测触发学习索引重建
-        // 当检测到数据分布漂移时，重置分类器并提升探索率，使 RL agent 重新学习最优参数
+        // A12: 消费 index_needs_rebuild 标志 — 漂移检测触发真正的 HNSW 索引重建
+        // 接入 rebuild_hnsw_from_vectors（铁律八：数据流通，漂移检测结果必须被消费）
         if transql.index_needs_rebuild {
             transql.index_needs_rebuild = false;
-            tracing::warn!("A12: 学习索引重建标志已消费，分类器已重置");
+            let vectors = store.snapshot();
+            let cfg = store.config();
+            let dim = cfg.dim;
+            let metric = cfg.metric;
+            let new_hnsw = crate::storage::hnsw_persist::rebuild_hnsw_from_vectors(
+                &vectors,
+                dim,
+                metric,
+            );
+            // 替换底层 HNSW 索引：丢弃旧图（含陈旧邻居/压缩状态），用全新建图接管
+            let _old = std::mem::replace(&mut store.router.hnsw, new_hnsw);
+            tracing::warn!(
+                rebuilt_vectors = vectors.len(),
+                dim,
+                "A12: 漂移触发 HNSW 索引实际重建（rebuild_hnsw_from_vectors）"
+            );
         }
 
         // 推理 2: RL 自动调参（UCB1 多臂老虎机选择最优 ef/nprobe）
         let params = transql.intent_to_params(intent);
 
         // 用 RL 优化后的参数执行搜索（ef_multiplier 影响搜索深度）
-        let expansion = if !req.filters.is_empty() {
-            let base = k.max(10);
-            (base as f32 * params.ef_multiplier.max(1.0)) as usize
-        } else {
-            k
-        };
+        // C5 修复：无过滤场景也应使用 ef_multiplier，否则 RL 调参对纯向量搜索无效。
+        // 有过滤时基于过滤后候选集大小放大，无过滤时基于 k 放大（HNSW ef 参数）。
+        let base = k.max(10);
+        let expansion = (base as f32 * params.ef_multiplier.max(1.0)) as usize;
 
         // 智能路由：根据请求参数和距离度量选择最优搜索算法
         // 路由优先级：via["algorithm"] 显式指定 > WorkloadTuner 智能推荐 > 距离度量自动路由 > 默认 search
@@ -166,6 +185,8 @@ impl DsqpExecutor {
             .unwrap_or_else(|| "search".to_string());
         let algorithm = algorithm.as_str();
 
+        // VT1: 测量搜索阶段真实耗时（含路由、过滤、候选筛选），用于 RL 反馈
+        let search_start = Instant::now();
         let results = if !req.filters.is_empty() {
             // ── 有过滤条件 ──
             let filters = &req.filters;
@@ -238,7 +259,12 @@ impl DsqpExecutor {
         let mut data = build_search_results_raw(ranked_results, req.score_threshold, &store);
 
         // RL 反馈：根据结果质量更新参数（recall 近似 = 有效结果数 / k）
-        let recall = (data.len() as f32 / k as f32).min(1.0);
+        // M12 修复：之前用 data.len()（score_threshold 过滤 + 分页后的数量），
+        // 会低估真实召回率，导致 RL 在 score_threshold 较高时错误判定 ef 不足。
+        // 现在用 results.len()（搜索阶段返回的原始候选数）计算 recall。
+        let recall = (results.len() as f32 / k as f32).min(1.0);
+        // VT1: 用真实测量的搜索耗时替代之前 1000/reward 的近似值
+        let latency_us = search_start.elapsed().as_micros() as u64;
         // A17: 传入真实的 dim/k/total_vectors/has_filter/filter_count
         transql.feedback_params(
             intent,
@@ -248,6 +274,7 @@ impl DsqpExecutor {
             store.len(),
             !req.filters.is_empty(),
             req.filters.len(),
+            latency_us,
         );
 
         // F2: VCache 阈值反馈 — recall > 0.8 表示结果质量好，降低阈值（更宽松）

@@ -27,12 +27,21 @@ use std::sync::RwLock;
 static CAMAL_PARAMS: once_cell::sync::Lazy<RwLock<HashMap<String, BitcaskParams>>> =
     once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
 
+/// H64 修复：记录最近一次写入的表名，使 get_latest_camal_params 返回确定结果。
+/// HashMap 迭代顺序不确定，values().last() 会返回随机表的参数。
+static LATEST_CAMAL_TABLE: std::sync::RwLock<Option<String>> =
+    std::sync::RwLock::new(None);
+
 /// 将调优后的 best_params 存入全局缓存
 ///
 /// 由 executor 层在 auto_tune 完成后调用。
 pub fn store_camal_params(table: &str, params: BitcaskParams) {
     if let Ok(mut cache) = CAMAL_PARAMS.write() {
         cache.insert(table.to_string(), params);
+    }
+    // H64: 同步更新最近写入的表名，保证 get_latest_camal_params 确定性
+    if let Ok(mut latest) = LATEST_CAMAL_TABLE.write() {
+        *latest = Some(table.to_string());
     }
 }
 
@@ -51,11 +60,12 @@ pub fn get_camal_params(table: &str) -> Option<BitcaskParams> {
 ///
 /// 供不持有 table 上下文的底层组件（如 RegionManager）使用，
 /// 返回缓存中最后写入的一组参数。
+///
+/// H64 修复：之前用 HashMap::values().last()，迭代顺序不确定，
+/// 现在通过 LATEST_CAMAL_TABLE 跟踪最近写入的表名，返回确定结果。
 pub fn get_latest_camal_params() -> Option<BitcaskParams> {
-    CAMAL_PARAMS
-        .read()
-        .ok()
-        .and_then(|cache| cache.values().last().cloned())
+    let table = LATEST_CAMAL_TABLE.read().ok().and_then(|t| t.clone())?;
+    get_camal_params(&table)
 }
 
 #[cfg(test)]

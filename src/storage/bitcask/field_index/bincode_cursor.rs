@@ -166,11 +166,14 @@ impl<'a> BincodeCursor<'a> {
                 )
             }
             5 => self.read_string(),
+            // H92 修复：Array(6)/Object(7) 无法用单一规范化字符串表示。
+            // 之前统一返回 "null"，导致所有数组/对象字段被错误索引为 "null"。
+            // 现在返回 None 表示该值不可索引（field_index 应跳过）。
             6 | 7 => {
                 if !self.skip_bincode_value_rest(variant) {
                     return None;
                 }
-                Some("null".to_string())
+                None
             }
             _ => None,
         }

@@ -1,4 +1,4 @@
-﻿//! MCP Session 管理器 — 2025-11-25 Streamable HTTP
+//! MCP Session 管理器 — 2025-11-25 Streamable HTTP
 //!
 //! 管理 Mcp-Session-Id 的创建、查询、删除。
 //! Session ID 使用 UUID v4 格式（纯 Rust 实现，零额外依赖）。
@@ -43,20 +43,19 @@ impl SessionManager {
     }
 }
 
-/// 生成简易 session ID（时间戳 + 随机后缀）
+/// 生成安全的 session ID（使用密码学安全随机数）
 ///
-/// 不引入 uuid 依赖，使用 timestamp + 计数器方式生成唯一 ID。
+/// H81 修复：使用项目内置 CSPRng 生成 128 位随机值，替换可预测的时间戳+计数器方案。
 fn generate_session_id() -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
-
-    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!("mcp-{:016x}-{:04x}", ts, (seq & 0xFFFF) as u32)
+    let mut bytes = [0u8; 16]; // 128 bits
+    crate::crypto::rng::fill_random(&mut bytes).expect("CSPRNG 不可用");
+    format!(
+        "mcp-{:08x}-{:08x}-{:08x}-{:08x}",
+        u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+        u32::from_be_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
+        u32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]),
+        u32::from_be_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]),
+    )
 }
 
 #[cfg(test)]

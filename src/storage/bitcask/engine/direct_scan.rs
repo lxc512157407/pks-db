@@ -249,11 +249,19 @@ impl super::PksEngine {
         Ok(())
     }
 
-    /// A62: 检查是否存在排序索引（用于 ZoneMap 过滤）
+    /// A62/H87: 检查是否存在排序索引（用于 ZoneMap 过滤）
+    ///
+    /// H87 修复：之前只要 field 非空就返回 true，导致无 ZoneMap 数据时
+    /// 也激活 ZoneMap 路径。现在检查 ZoneMap 是否真的存在该字段的统计。
     pub fn has_sorted_index(&self, field: &str) -> bool {
-        // 目前只支持数值字段的 ZoneMap，所有字段在写入时都会更新 ZoneMap
-        // 返回 true 表示可以尝试使用 ZoneMap 过滤
-        !field.is_empty()
+        if field.is_empty() {
+            return false;
+        }
+        // 检查任一 Region 的 ZoneMap 是否包含该字段
+        self.regions
+            .metas()
+            .iter()
+            .any(|m| m.field_zone.fields.contains_key(field))
     }
 
     /// A62: 在给定的偏移列表上迭代读取值

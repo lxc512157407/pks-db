@@ -11,6 +11,13 @@ use std::sync::Arc;
 use std::thread;
 
 /// PAX WAL 管理器
+//
+// 接入状态（防误报说明，Q25 已交叉验证）：
+// - 此结构体是 `PaxBackend.wal` 字段（pax_backend/mod.rs:45）
+// - 被 `PaxBackend::new()` 和 `new_with_wal()` 实例化（pax_backend/mod.rs:57,66）
+// - `wal_append/wal_replay/checkpoint` 等方法在 WAL 持久化路径中被调用
+// - `#[allow(dead_code)]` 仅用于抑制 `checkpoint_running` 字段的 lint
+//   （该字段预留用于未来异步检查点，当前 checkpoint() 是同步实现）
 #[allow(dead_code)]
 pub struct PaxWalManager {
     wal: Option<GroupCommitWal>,

@@ -2,14 +2,15 @@
 //!
 //! 该模块只定义落盘格式常量和轻量结构，保持内部二进制优先。
 
-/// SecureRecord 魔数，避免误解普通行格式。
-pub const SECURE_MAGIC: &[u8; 4] = b"PKSR";
+/// H99 修复：SecureRecord 魔数扩展到 8 字节，降低碰撞概率。
+/// 原 4 字节 "PKSR" 碰撞概率 ~1/2^32，8 字节 "PKSRSEC\0" 碰撞概率 ~1/2^64。
+pub const SECURE_MAGIC: &[u8; 8] = b"PKSRSEC\x00";
 
 /// SecureRecord 当前版本，v2 增加 SM9 DEK 封装字段。
 pub const SECURE_VERSION: u8 = 2;
 
-/// v1 头部长度。
-pub const V1_HEADER_LEN: usize = 4 + 1 + 1 + 1 + 2 + 4 + 32 + 4;
+/// v1 头部长度（H99: 魔数扩展到 8 字节，偏移量 +4）。
+pub const V1_HEADER_LEN: usize = 8 + 1 + 1 + 1 + 2 + 4 + 32 + 4;
 
 /// v2 头部长度。
 pub const V2_HEADER_LEN: usize = V1_HEADER_LEN + 4 + 2;
@@ -49,4 +50,7 @@ pub struct SecureRecord {
     pub sm9_user_id: Vec<u8>,
     /// SM9 封装后的 DEK 材料。
     pub wrapped_dek: Vec<u8>,
+    /// H100 修复：防重放 nonce（16 字节随机值），包含在 hash 计算中。
+    /// 相同明文 + 不同 nonce → 不同 hash，防止重放攻击。
+    pub nonce: Vec<u8>,
 }

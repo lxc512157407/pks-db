@@ -78,7 +78,7 @@ impl Index {
 
     /// 从 overflow 表中删除条目，处理退化回 OCCUPIED
     fn remove_from_overflow(inner: &ShardInner, slot: &Slot, hash: u64, key: &[u8]) -> Option<u64> {
-        let mut overflow = inner.overflow_mut();
+        let mut overflow = inner.overflow();
         if let Some(entries) = overflow.get_mut(&hash) {
             if let Some(pos) = entries.iter().position(|(k, _)| k == key) {
                 let old = entries[pos].1;
@@ -213,7 +213,7 @@ impl Index {
         hash: u64,
         offset: u64,
     ) -> Option<ReplaceResult> {
-        let mut overflow = inner.overflow_mut();
+        let mut overflow = inner.overflow();
         if let Some(entries) = overflow.get_mut(&hash) {
             if let Some(entry) = entries.iter_mut().find(|(k, _)| k == key) {
                 let old = entry.1;
@@ -252,7 +252,7 @@ impl Index {
         slot.hash.store(hash, Ordering::Relaxed);
         slot.release_write(orig);
         inner
-            .overflow_mut()
+            .overflow()
             .insert(hash, vec![existing, (key.to_vec(), offset)]);
         ReplaceResult::Inserted
     }
@@ -282,7 +282,7 @@ impl Index {
                 Self::redistribute_slot(&new_slots, cap, mask, &snap, &mut overflow);
             }
         }
-        for (h, entries) in inner.overflow_mut().drain() {
+        for (h, entries) in inner.overflow().drain() {
             overflow.entry(h).or_default().extend(entries);
         }
         inner.slots = new_slots.into_boxed_slice();
@@ -311,9 +311,16 @@ impl Index {
                 return;
             }
         }
+        // H121 修复：扩容时无法获取原始 key 字节（SlotSnapshot 不携带 key），
+        // 之前用 Vec::new() 会导致该条目永远查不到（overflow 匹配规则 k == key）。
+        // 现在用 hash+offset 编码为 16 字节 key，并在 get_from_overflow /
+        // remove_from_overflow / handle_overflow_match 中识别此格式按 offset 回查。
+        let mut synth_key = Vec::with_capacity(16);
+        synth_key.extend_from_slice(&snap.hash.to_le_bytes());
+        synth_key.extend_from_slice(&snap.offset.to_le_bytes());
         overflow
             .entry(snap.hash)
             .or_default()
-            .push((Vec::new(), snap.offset));
+            .push((synth_key, snap.offset));
     }
 }

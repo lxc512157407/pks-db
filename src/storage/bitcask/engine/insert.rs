@@ -16,12 +16,15 @@ impl super::PksEngine {
                 vref.offset,
                 vref.value_len,
                 0,
-            )
+            )?
         } else {
             format::encode_insert_payload(ns.id, key, value, 0, false)
         }?;
 
         let offset = self.regions.append(&payload)?;
+        // H83: SAFETY — engine_ptr 指向 self（即 PksEngine），其生命周期覆盖整个闭包调用期间。
+        // index.replace 的闭包在当前线程同步执行，不会跨线程或异步逃逸。
+        // self 通过 Arc<PksEngine> 持有，保证在闭包执行期间指针始终有效。
         let engine_ptr = self as *const Self;
         let ns_id = ns.id;
 
@@ -70,7 +73,7 @@ impl super::PksEngine {
                     vref.offset,
                     vref.value_len,
                     0,
-                )
+                )?
             } else {
                 format::encode_insert_payload(ns_id, key, value, 0, false)
             }?;
@@ -86,6 +89,7 @@ impl super::PksEngine {
             .map(|(i, (key, _))| (key.as_slice(), batch.offsets[i]))
             .collect();
 
+        // H83: SAFETY — 同上，engine_ptr 在闭包同步执行期间始终有效
         let engine_ptr = self as *const Self;
         let results = ns
             .index
@@ -169,6 +173,7 @@ impl super::PksEngine {
         let mut count: u64 = 0;
         for (i, (key, _value)) in pairs.iter().enumerate() {
             let offset = batch.offsets[i];
+            // H83: SAFETY — 同上，engine_ptr 在闭包同步执行期间始终有效
             let engine_ptr = self as *const Self;
             let result = ns.index.replace(key, offset, move |old_offset| unsafe {
                 (*engine_ptr).key_at_offset(old_offset, ns_id)

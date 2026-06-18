@@ -22,6 +22,9 @@ const TAG_BOOL: u8 = 0x01;
 const TAG_I64: u8 = 0x02;
 const TAG_F64: u8 = 0x03;
 const TAG_STRING: u8 = 0x04;
+// H110 修复：为 Array/Object 增加专用 tag，避免字符串启发式误解析。
+const TAG_ARRAY: u8 = 0x05;
+const TAG_OBJECT: u8 = 0x06;
 pub const OP_INSERT: u8 = 0x01;
 pub const OP_UPDATE: u8 = 0x02;
 pub const OP_DELETE: u8 = 0x03;
@@ -51,11 +54,16 @@ pub fn encode_value(buf: &mut Vec<u8>, v: &serde_json::Value) {
             buf.extend_from_slice(&(sb.len() as u32).to_le_bytes());
             buf.extend_from_slice(sb);
         }
-        other => {
-            buf.push(TAG_STRING);
-            let json_str = other.to_string();
+        // H110 修复：Array/Object 使用专用 tag，编码为 JSON 字符串体，
+        // 解码端按 tag 还原，不再依赖字符串首字符启发式。
+        array_or_object => {
+            let tag = match array_or_object {
+                serde_json::Value::Array(_) => TAG_ARRAY,
+                _ => TAG_OBJECT,
+            };
+            buf.push(tag);
+            let json_str = array_or_object.to_string();
             let jb = json_str.as_bytes();
-            // B77: 使用 u32 存储字符串长度
             buf.extend_from_slice(&(jb.len() as u32).to_le_bytes());
             buf.extend_from_slice(jb);
         }
@@ -108,12 +116,27 @@ pub fn decode_value(data: &[u8], pos: &mut usize) -> io::Result<serde_json::Valu
             }
             let s = String::from_utf8_lossy(&data[*pos..*pos + len]).to_string();
             *pos += len;
-            if s.starts_with('{') || s.starts_with('[') {
-                if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&s) {
-                    return Ok(parsed);
-                }
-            }
+            // H110 修复：移除字符串首字符启发式（"{} is empty" 会被误解析为对象）。
+            // Array/Object 现在通过 TAG_ARRAY/TAG_OBJECT 还原。
             Ok(serde_json::Value::String(s))
+        }
+        // H110: Array/Object 的专用解码路径
+        TAG_ARRAY | TAG_OBJECT => {
+            if *pos + 4 > data.len() {
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "len"));
+            }
+            let len = u32::from_le_bytes(data[*pos..*pos + 4].try_into().unwrap()) as usize;
+            *pos += 4;
+            if *pos + len > data.len() {
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "json"));
+            }
+            let s = std::str::from_utf8(&data[*pos..*pos + len]).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "json utf8")
+            })?;
+            *pos += len;
+            serde_json::from_str::<serde_json::Value>(s).map_err(|e| {
+                io::Error::new(io::ErrorKind::InvalidData, format!("json decode: {e}"))
+            })
         }
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidData,

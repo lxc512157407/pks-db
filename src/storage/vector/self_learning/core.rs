@@ -30,6 +30,8 @@ pub struct SelfLearningEngine {
     pub lethe: super::super::ensemble_bloom::LetheContinualLearner,
     /// 缓存的 FewShot 预测值（用于 recommend_params 微调 ef_search）
     cached_few_shot_pred: f32,
+    /// H23/SL2: feedback 采样计数器 — 每 N 次查询才执行一次完整 7 模块推理
+    feedback_counter: u64,
 }
 
 impl Default for SelfLearningEngine {
@@ -43,6 +45,7 @@ impl Default for SelfLearningEngine {
             few_shot: FewShotAdapter::new(),
             lethe: super::super::ensemble_bloom::LetheContinualLearner::new(),
             cached_few_shot_pred: 0.0,
+            feedback_counter: 0,
         }
     }
 }
@@ -68,10 +71,20 @@ impl SelfLearningEngine {
         accuracy: f32,
         total_vectors: usize,
     ) {
-        // 1. SEFRQO: 记录查询策略效果
+        // H23/SL2: 每 16 次查询才执行一次完整的 7 模块推理，避免搜索延迟放大 2-10x。
+        // 轻量路径：仅更新 SEFRQO 查询策略记录（O(1)），跳过昂贵的 ML 模块推理。
+        self.feedback_counter += 1;
+        const FEEDBACK_SAMPLE_INTERVAL: u64 = 16;
+        let do_full_feedback = self.feedback_counter % FEEDBACK_SAMPLE_INTERVAL == 0;
+
+        // 1. SEFRQO: 记录查询策略效果（轻量，每次都执行）
         let fp = QueryPlanLearner::fingerprint_query(dim, k, has_filter, filter_count);
         self.query_learner
             .record_execution(fp, strategy, latency_us, result_count);
+
+        if !do_full_feedback {
+            return;
+        }
 
         // 2. NeurDB: 记录准确率和延迟
         self.drift_detector.record_accuracy(accuracy);

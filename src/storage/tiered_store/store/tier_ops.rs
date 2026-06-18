@@ -57,18 +57,19 @@ impl TieredStore {
         let block_idx = self.warm_lru.pop_front()?;
         let warm = self.warm_blocks.remove(&block_idx)?;
         self.warm_memory -= warm.memory_usage();
-        self.cold_blocks.push(block_idx);
+        self.cold_blocks.insert(block_idx);
         self.stats.evictions += 1;
         Some(warm)
     }
 
     /// 晋升一个 Warm 块到 Hot
     pub fn promote_block(&mut self, block_idx: usize) -> Option<PromotedBlock> {
-        let warm = self.warm_blocks.remove(&block_idx)?;
+        let mut warm = self.warm_blocks.remove(&block_idx)?;
         self.warm_memory -= warm.memory_usage();
         self.remove_from_warm_lru(block_idx);
-        let keys = warm.keys.clone();
-        let deleted = warm.deleted.clone();
+        // H58 修复：用 std::mem::take 直接移动 keys/deleted，避免 clone
+        let keys = std::mem::take(&mut warm.keys);
+        let deleted = std::mem::take(&mut warm.deleted);
         let row_count = warm.row_count;
         let estimated_size = warm.original_size;
         let columns = warm.decompress().ok()?;

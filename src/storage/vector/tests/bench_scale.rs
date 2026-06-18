@@ -122,6 +122,7 @@ fn run_l2(b: &Bench, label: &str) {
         level_mult: 1.0 / (16.0f64).ln(),
         metric: DistanceMetric::L2,
         pq_m: 0,
+        search_patience: 5,
     };
     let mut index = HnswIndex::new(cfg);
     insert_all(&mut index, &data);

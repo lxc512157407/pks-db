@@ -6,7 +6,7 @@
 //! HNSW-Merger 论文的前向搜索+回溯在大数据集上理论更省时间，
 //! 但实际测试中 insert 路径因缓存局部性更好而更快。
 
-use super::types::{HnswIndex, VectorId};
+use super::types::HnswIndex;
 
 impl HnswIndex {
     /// 合并另一个 HNSW 索引
@@ -21,16 +21,12 @@ impl HnswIndex {
             return;
         }
 
-        // 直接逐个 insert（最优路径）
-        let other_data: Vec<(VectorId, Vec<f32>)> = other
-            .nodes
-            .iter()
-            .filter_map(|opt| opt.as_ref())
-            .map(|n| (n.id, n.vector.clone()))
-            .collect();
-        for (id, vec) in other_data {
-            if !self.id_map.contains_key(&id) {
-                self.insert(id, vec);
+        // 直接逐个 insert，避免先克隆所有向量到临时 Vec 导致双倍内存峰值
+        for node_opt in &other.nodes {
+            if let Some(n) = node_opt {
+                if !self.id_map.contains_key(&n.id) {
+                    self.insert(n.id, n.vector.clone());
+                }
             }
         }
     }

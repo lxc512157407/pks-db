@@ -6,6 +6,15 @@
 //   将工作负载分成多个时间段，对每个参数配置只跑前几段，
 //   用贝叶斯估计预测最终性能，如果预测结果明显差于当前最优，
 //   则提前停止该配置的评估，调参效率提升 3-5x。
+//
+// 接入状态（防误报说明，Q17 已交叉验证）：
+// - `ESTuneManager` 是 `SelfLearningCore.estune` 字段（core.rs:18）
+// - `record_segment()` 在 `SelfLearningCore::observe_query` 中被调用（core.rs:160）
+// - 返回的 `EarlyStopDecision::Stop` 通过解构读取 early_stop_score（core.rs:162-164）
+// - `complete_config()` 在每次查询后被调用以标记配置完成（core.rs:166）
+// - `stats()` 输出早停/完成统计用于监控（core.rs:168）
+// - 设计语义：早停决策用于"标记配置完成 + 更新最优基线"，而非"终止搜索流程"
+//   （每次查询是独立样本，强行终止会破坏贝叶斯调参流程）
 // ========================================================================
 
 use std::collections::HashMap;

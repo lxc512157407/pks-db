@@ -44,14 +44,19 @@ impl HnswIndex {
                 let mut scored: Vec<(NodeId, f32)> = layer
                     .iter()
                     .map(|&nb| {
-                        let nb_vec = self
+                        // M34 修复：直接在 map 内计算距离，避免 clone 邻居向量
+                        let dist = self
                             .nodes
                             .get(nb as usize)
                             .and_then(|n| n.as_ref())
-                            .map(|n| n.vector.clone())
-                            .unwrap_or_default();
-                        let dist =
-                            super::super::distance::distance(node_vec, &nb_vec, self.config.metric);
+                            .map(|n| {
+                                super::super::distance::distance(
+                                    node_vec,
+                                    &n.vector,
+                                    self.config.metric,
+                                )
+                            })
+                            .unwrap_or(f32::MAX);
                         (nb, dist)
                     })
                     .collect();

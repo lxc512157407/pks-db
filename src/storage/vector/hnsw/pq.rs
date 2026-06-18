@@ -42,7 +42,7 @@ impl HnswIndex {
             let start = sub * sub_dim;
             let end = start + sub_dim;
             let sub_vecs: Vec<Vec<f32>> = all_vecs.iter().map(|v| v[start..end].to_vec()).collect();
-            let codebook = crate::storage::vector::ivf_pq::kmeans_public(&sub_vecs, 256, 10);
+            let codebook = crate::storage::vector::ivf_pq::kmeans_public(&sub_vecs, 256, 50);
             codebooks.push(codebook);
         }
         self.pq_codebooks = Some(codebooks);

@@ -1,4 +1,8 @@
 /// TieredStore 结构定义和基础操作
+///
+/// 论文支撑: O'Neil, E. J. et al. (1993). "The LRU-K Page Replacement Algorithm".
+/// 以及 Megiddo, N. & Modha, D. S. (2003). "ARC: A Self-Tuning, Low Overhead
+/// Replacement Cache". FAST 2003.
 use super::super::config::{Tier, TieredConfig, TieredStats};
 use super::super::warm_block::WarmBlock;
 use std::collections::HashMap;
@@ -166,8 +170,8 @@ pub struct TieredStore {
     pub(crate) warm_lru: IndexLru,
     /// Warm 层总内存
     pub(crate) warm_memory: usize,
-    /// Cold 层块索引集合
-    pub(crate) cold_blocks: Vec<usize>,
+    /// Cold 层块索引集合（H59: HashSet 实现 O(1) 删除）
+    pub(crate) cold_blocks: std::collections::HashSet<usize>,
     /// 统计
     pub(crate) stats: TieredStats,
 }
@@ -182,7 +186,7 @@ impl TieredStore {
             warm_blocks: HashMap::new(),
             warm_lru: IndexLru::new(),
             warm_memory: 0,
-            cold_blocks: Vec::new(),
+            cold_blocks: std::collections::HashSet::new(),
             stats: TieredStats::default(),
         }
     }

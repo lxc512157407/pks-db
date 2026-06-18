@@ -244,6 +244,8 @@ impl StorageBackend for BitcaskBackend {
             .flush()
             .map_err(|e| PksError::StorageError(e.to_string()))?;
         txn.status = TransactionStatus::Committed;
+        // H97 修复：commit 后清理 snapshot，避免 snapshot 内存泄漏
+        txn.snapshot.clear();
         Ok(())
     }
 
@@ -315,6 +317,8 @@ impl StorageBackend for BitcaskBackend {
         }
 
         txn.status = TransactionStatus::RolledBack;
+        // H97 修复：rollback 后清理 snapshot，避免 snapshot 内存泄漏
+        txn.snapshot.clear();
         Ok(())
     }
 }

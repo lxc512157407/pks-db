@@ -73,6 +73,6 @@ fn test_sm2_ecdh() {
 fn test_sm2_export_import() {
     let kp = Sm2KeyPair::generate().unwrap();
     let priv_bytes = kp.export_private_key();
-    let kp2 = Sm2KeyPair::from_private_key(&priv_bytes);
+    let kp2 = Sm2KeyPair::from_private_key(&priv_bytes).unwrap();
     assert_eq!(kp.export_public_key(), kp2.export_public_key());
 }

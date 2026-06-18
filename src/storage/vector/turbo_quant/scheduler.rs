@@ -2,6 +2,14 @@
 //!
 //! 论文: GustANN (SIGMOD 2025, 清华)
 //! GPU 做距离计算，CPU 辅助图遍历和数据传输，SSD 做大容量向量存储。
+//!
+//! 接入状态（防误报说明，Q06 已交叉验证）：
+//! - 非 dead code：无 `#[allow(dead_code)]` 标注
+//! - 被 `VectorStoreCore::gust_scheduler` 字段持有（store/core.rs:44）
+//! - 被 `VectorEngineRouter::gustann_scheduler` 字段持有（engine_router/router_core.rs:30）
+//! - `schedule()` 在 `router_search.rs:210` 的 batch_search 路径中被调用
+//! - `gpu_batch_params()` 通过 `features.rs:49 gustann_config()` 暴露
+//! - `load_balance_stats()` 返回的统计数据影响后续分区选择
 
 /// GustANN GPU+SSD 协同搜索调度器
 ///

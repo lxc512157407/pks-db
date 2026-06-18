@@ -160,38 +160,9 @@ impl super::PksEngine {
         // A62: 策略选择：
         // - 数值查询 + 匹配率 > 阈值 + 有 ZoneMap 候选 → 走 ZoneMap 纯扫描
         // - 否则 → 走倒排索引 + ZoneMap 后过滤
-        let use_zonemap_scan = zone_candidates.is_some() && match_ratio > threshold as f64;
-
-        if use_zonemap_scan {
-            // A62: ZoneMap 纯扫描路径（高匹配率场景）
-            let _start = Instant::now(); // 暂未使用，待 ZoneMap 扫描路径完整实现后启用
-            let num = value.as_f64().unwrap(); // is_some 已保证
-            let candidates = zone_candidates.as_ref().unwrap();
-
-            // 估算需要扫描的行数（候选 Region 占总 Region 数的比例 * 总行数）
-            let region_ratio = candidates.len() as f64 / self.regions.metas().len().max(1) as f64;
-            let estimated_scan_rows = (total_rows as f64 * region_ratio).max(1.0) as usize;
-
-            let _result: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
-            self.for_each_value_in_regions(ns_name, candidates, |value_bytes| {
-                if let Some(v) = self.extract_numeric_field(value_bytes, field) {
-                    if (v - num).abs() < f64::EPSILON {
-                        // 提取 key（从 value_bytes 反序列化整个对象后找 key）
-                        // 简化：这里假设 value_bytes 包含完整行，需要单独解析 key
-                    }
-                }
-            })?;
-
-            // 注意：for_each_value_in_regions 只给 value_bytes，key 单独存储
-            // 当前架构下需要重构接口才能完整返回 (key, value)，先回退到倒排路径
-            // ZoneMap 扫描的性能统计留待后续优化
-            tracing::debug!(
-                match_ratio,
-                threshold,
-                estimated_scan_rows,
-                "A62: 高匹配率查询，ZoneMap 扫描路径待完整实现，回退到倒排路径"
-            );
-        }
+        // H84 修复：原 use_zonemap_scan 分支是未完成的死代码（_result 从未消费，
+        // 且执行流必然继续走下方倒排路径），已移除以避免误导。
+        // ZoneMap 候选在下方的倒排路径中作为 ptr 过滤器使用。
 
         // A62: 倒排索引路径（低匹配率场景）
         let start = Instant::now();

@@ -43,6 +43,13 @@ struct DeltaBlockHeader {
 // ========================================================================
 
 /// 增量检查点管理器
+//
+// 接入状态（防误报说明，Q26 已交叉验证）：
+// - 此结构体是 `PaxBackend.incremental` 字段（pax_backend/mod.rs:47）
+// - `should_merge()` / `dirty_blocks()` 在 `save_incremental` 路径中被调用（pax_backend/mod.rs:95-104）
+// - `mark_block_dirty()` 在 PaxTable flush 时被调用
+// - `#[allow(dead_code)]` 仅用于抑制 `delta_suffix` 字段的 lint
+//   （该字段预留用于未来增量文件命名，当前 save_incremental 用固定路径）
 #[allow(dead_code)]
 pub struct IncrementalCheckpoint {
     /// 脏块位图

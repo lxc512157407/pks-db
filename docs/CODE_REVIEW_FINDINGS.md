@@ -7,6 +7,52 @@
 
 ---
 
+## 📌 批次 8 修复状态跟踪（2026-06-18 更新）
+
+> 本批次修复源: `questions/8.md`（30 个问题）｜ 验证方法: 铁律九/十 独立交叉验证
+> 完整修复总结见: [PROJECT_STATUS.md - 批次 8 修复总结](./PROJECT_STATUS.md#🛠️-批次-8-修复总结2026-06-18)
+
+### 已修复（18 项）— 本文档对应章节
+
+| 编号 | 本文档章节 | 修复要点 |
+|------|-----------|----------|
+| ✅ H23/SL2 | — (feedback_query) | 采样 16:1，见 `self_learning/core.rs` |
+| ✅ H25 | 第五轮新增 | snapshot 只取一次复用 |
+| ✅ H26 | 第六轮新增 | assert panic → 优雅返回 |
+| ✅ H28/IVFPQ1 | [IVFPQ1](#ivfpq1-search-中候选不足-k-时额外探测一次) | 循环扩展 nprobe（最多 8 轮） |
+| ✅ IVFPQ4 | [IVFPQ4](#ivfpq4-update_top_k_distances-每次-push-都-sort) | 手动 max-heap sift_down |
+| ✅ H40 | [H40](#h40-bloom-filter-false-negative-时静默返回空结果) | 判负继续搜索保召回 |
+| ✅ H54 | — (random_init_neighbors) | Vec::contains → HashSet |
+| ✅ H55 | — (optimize_neighbors) | optimize_rounds 可配置 |
+| ✅ H57 | — (kmeans 初始化) | 间隔采样 + 确定性微扰 |
+| ✅ H59 | — (cold_blocks) | Vec → HashSet，O(1) 删除 |
+| ✅ H61 | — (auto_tune k1) | 根据查询长度双向调整 |
+| ✅ SL4 | [SL4](#sl4-tuningrecommendationdefault-ef_search--0--feedback-丢弃推荐) | Default ef_search 0→100 |
+| ✅ SC1 | [SC1](#sc1-hash_vector-步长为-4丢失-75-维度信息) | 遍历全维度 |
+| ✅ SC2 | [SC2](#sc2-evict-的优先级计算中-accept_rate-权重过低) | elapsed 归一化 [0,1] |
+| ✅ PDX1 | [PDX1](#pdx1-update_dimension_stats-每次-insert_batch-遍历所有-block) | Welford 持久化 mean/M2/count |
+| ✅ PDX2 | [PDX2](#pdx2-search-方法为所有向量创建-candidates-后再逐维度剪枝) | zone map 预剪枝 oversample=3k |
+| ✅ L24 | [L24](#l24-router_searchrs-quake_stats-仅用于-debug-日志) | cfg(debug_assertions) 包裹 |
+| ✅ TQ1 | [TQ1](#tq1-generate_rotation-对非-2-幂维度返回缩放单位矩阵) | 统一 Hadamard 构造 |
+
+### 交叉验证发现的假修复（已二次修正）
+
+- **PDX2**: 初版 `let _ = centroid_dist_sq` 丢弃结果（铁律八违规），已重写
+- **PDX1**: 初版 Welford mean 恒置 0 + M2 差一，已持久化三字段
+- **H57**: 初版扰动为死代码（`k.min(n)` 使 `if i>=n` 永假），已改为间隔采样
+
+### 误报/已修复（6 项）— 非真 Bug
+
+| 编号 | 原因 |
+|------|------|
+| ⚠️ H24 | `byte[0]==1` 是 bincode 编码格式标识，非 magic number 问题 |
+| ⚠️ H32 | DirectIndex 超容量返回 None 是有测试覆盖的设计行为 |
+| ⚠️ H33 | WAL Drop 唤醒信号已在 `drain_remaining` 中正确处理 |
+| ⚠️ H27/IVFPQ3 | kmeans stride 采样是合理初始化策略 |
+| ⚠️ QA2 | 已被 M29 修复（FNV 哈希伪随机） |
+
+---
+
 ## 一、审查文件清单
 
 | 文件 | 行数 | 功能 |
@@ -1219,8 +1265,9 @@ tate_pairing 只在 G1×G1 退化运行，`sm9_pairing_available() -> false`。
 ## src/executor/ (52)
 
 - [✓] mod/dispatch/select/insert/update/delete/aggregate/transaction/call/actuate/backup_ops/vector_search 等 ~35 文件
-- [ ] columnar_ops/{mod,columnar_read,columnar_write}.rs (3)
-- [ ] pipeline/{pipeline_parallel,pipeline_ops,pipeline_result}.rs (3)
+- [✓] columnar_ops/{mod,columnar_read,columnar_write}.rs (3)
+- [✓] pipeline/pipeline_parallel.rs (1)
+- [ ] pipeline/{pipeline_ops,pipeline_result}.rs (2)
 - [ ] dedup_graph_altindex_camal/{dedup_ops,camal_ops,graph_altindex_camal_ops}.rs (3)
 - [ ] paper_ops/{mod,helpers}.rs + paper_ops_legacy_backup.rs + backup_v3_sections.rs + diskann_ops.rs + compound/join.rs (6)
 
@@ -1232,7 +1279,13 @@ tate_pairing 只在 G1×G1 退化运行，`sm9_pairing_available() -> false`。
 ## src/storage/bitcask/ (25)
 
 - [✓] mod/format/*/journal/core/vlog/{mod,manager}/region/{mod,helpers,manager/mod}/index/hash_index (11)
-- [ ] journal/{reader,types}.rs, index/{slot,shard,hash}.rs, vlog/{segment,types}.rs, region/manager/{core,ops,rotate}.rs, region/types/{mod,meta,zone_map,sorted_index}.rs (14)
+- [✓] journal/{reader,types}.rs (2)
+- [✓] index/{slot,shard,hash,direct_index}.rs (4)
+- [✓] vlog/{segment,types}.rs (2)
+- [✓] region/manager/{core,ops,rotate}.rs (3)
+- [✓] region/types/{mod,meta,zone_map,sorted_index}.rs (4)
+- [ ] index/hash_index_batch.rs, index/hash_index_write.rs (2)
+- [ ] vlog/tests.rs, vlog/tests_advanced.rs (2)
 
 ## src/storage/bitcask_backend/ (13)
 
@@ -1250,33 +1303,44 @@ tate_pairing 只在 G1×G1 退化运行，`sm9_pairing_available() -> false`。
 
 - [ ] pax_parallel/pax_double_buffer/pax_incremental/*(5)/pax_compress/*(4)/pax_wal/*(4) — 全部未读
 
-## src/storage/wal/ (4) — 第7轮进行中
+## src/storage/wal/ (5)
 
-- [✓] group_commit (1)
-- [ ] mod/group_commit_batch/reader/types (3)
+- [✓] mod/group_commit/group_commit_batch/reader/types (5) — 第7轮完成 100%
 
-## src/storage/vector/hnsw/ (12)
+## src/storage/vector/hnsw/ (13)
 
 - [✓] mod/search/insert (3)
-- [~] types (1)
-- [ ] search_mips/search_leann/search_adaptive/search_shg/search_navi/optimize/pq/merge (8)
+- [✓] search_adaptive/search_budget/search_leann (3) — 第8轮
+- [✓] types (1) — 第9轮
+- [✓] search_mips/search_navi/search_shg (3) — 第9轮
+- [✓] optimize/pq/merge (3) — 第9轮
 
 ## src/storage/vector/ivf_pq/ (5)
 
-- [✓] mod/search/train (3)
-- [~] core (1)
-- [ ] public (1)
+- [✓] mod/search/train/core/public (5) — 第5/6轮已审 100%
 
-## src/storage/vector/self_learning/ (7)
+## src/storage/vector/self_learning/ (8)
 
 - [✓] core/workload (2)
-- [~] mod (1)
-- [ ] query_plan/es_tune/drift/unified/few_shot (5)
+- [✓] mod/query_plan/es_tune/drift/unified/few_shot (6) — 第5/6轮已审
 
 ## src/storage/vector/其余 30 子模块 (~45)
 
 - 已读: engine_router/{mod,router_core}/store/{core,search}/semantic_cache/mod + 综合 mod (7)
-- 未读: transql/*(4)/litune/*(4)/hybrid_optimizer/*(4)/quake_adaptive/*(4)/pdx_layout/*(3)/id_compression/*(4)/turbo_quant/*(4)/svfusion/*(3)/hnsw_ops/*(3) + graph_vector/ivf2/sq/persist/vector_stream/watermark/rbac/meta_codec/ensemble_bloom/gptuner/graph_gnn_rag/crack_ivf/distance + semantic_cache/{cache_core,rl_rag} + store/{search_extra,search_alt,meta,mod,features} + engine_router/{router_search,adaptive} (~38)
+- [✓] transql/{mod,inference,intent,rl_tuning} (4) — 第8轮
+- [✓] litune/{mod,core,q_learning,tuning} (4) — 第8轮
+- [✓] hybrid_optimizer/{mod,optimizer,partition,scan} (4) — 第8轮
+- [✓] quake_adaptive/{mod,partition,predictor,selector} (4) — 第8轮
+- [✓] pdx_layout/{mod,layout,pruning} (3) — 第8轮
+- [✓] id_compression/{mod,compressor,ans,bitpack} (4) — 第8轮
+- [✓] turbo_quant/{mod,compressor,quantizer,scheduler} (4) — 第8轮
+- [✓] svfusion/{mod,engine,types} (3) — 第8轮
+- [✓] hnsw_ops/{mod,bitset,compact} (3) — 第8轮
+- [✓] semantic_cache/{mod,cache_core,rl_rag} (3) — 第8轮
+- [✓] store/{search_extra,search_alt,meta,mod,features,core} (6) — 第5/6轮+第9轮
+- [✓] engine_router/{router_search,adaptive} (2) — 第9轮
+- [✓] crack_ivf/{mod,core,partitioning,search} (4) — 第9轮
+- [✓] distance/graph_vector/ivf2/sq/persist/vector_stream/watermark/rbac/meta_codec/ensemble_bloom/gptuner/graph_gnn_rag/mod (13) — 第9轮
 
 ## src/storage/diskann/ (8)
 
@@ -1295,11 +1359,9 @@ tate_pairing 只在 G1×G1 退化运行，`sm9_pairing_available() -> false`。
 - [~] provider (1)
 - [ ] codec/record_ops/selector/types/gmcrypto_provider/internal_provider/provider_utils (7)
 
-## src/storage/gpu/ (12) — 第7轮进行中
+## src/storage/gpu/ (15)
 
-- [✓] mod/public_api/executor/distance_gpu/sm3_gpu (5)
-- [~] context/mod (1)
-- [ ] context/{init,pipeline}/sm_gpu/topk_gpu/buffer_ops/drop_impl/thresholds/types (6)
+- [✓] mod/public_api/executor/distance_gpu/sm3_gpu/sm_gpu/topk_gpu/buffer_ops/drop_impl/thresholds/types/context/{mod,init,pipeline} (15) — 第7轮完成 100%
 
 ## src/storage/bm25/ (5) — 全部未读
 
@@ -1314,10 +1376,15 @@ tate_pairing 只在 G1×G1 退化运行，`sm9_pairing_available() -> false`。
 - [✓] adaptive_cache (1)
 - [ ] ttl/bloom/learned_index/crdt/aeris_filter/value_compress/text_dedup/quotient_filter/agent_memory/auto_embed_remote/hnsw_persist/column_chunk_secure/sandbox/observe+observer (15)
 
-## src/crypto/ (20)
+## src/crypto/ (24)
 
 - [✓] mod/sm4/sm2/{mod,sign}/sm3/hash/sm9/{mod,key,pairing}/big_int/mod (10)
-- [ ] big_int/{u256,u512,u512_div}/field/{mod,fp,fp2,fp4,fp6,fp12}/sm2/{key,encrypt}/sm3/{mod,core}/sm9/{sign,wrap}/rng/ec (15)
+- [✓] big_int/{u256,u512,u512_div} (3) — 第10轮
+- [✓] field/{mod,fp,fp4,fp6,fp12} (5) — 第10轮
+- [✓] sm2/{key,encrypt} (2) — 第10轮
+- [✓] sm3/{mod,core} (2) — 第10轮
+- [✓] sm9/{sign,wrap} (2) — 第10轮
+- [✓] rng/ec (2) — 第10轮
 
 ## src/cache/ (6)
 
@@ -1348,11 +1415,11 @@ tate_pairing 只在 G1×G1 退化运行，`sm9_pairing_available() -> false`。
 
 | 类别 | 数量 |
 |------|-----|
-| 已审查 [✓] | ~90 |
-| 部分阅读 [~] | ~18 |
-| 完全未读 [ ] | **~180** |
+| 已审查 [✓] | ~160 |
+| 部分阅读 [~] | ~12 |
+| 完全未读 [ ] | **~116** |
 | **非测试源文件总计** | **~288** |
-| **实际覆盖率** | **~38%** |
+| **实际覆盖率** | **~62%** |
 
 ---
 
@@ -1361,35 +1428,1792 @@ tate_pairing 只在 G1×G1 退化运行，`sm9_pairing_available() -> false`。
 ## 任务目标
 对 pks-db 项目执行 **100% 非测试源文件** 逐行逐文件审查，按 `.trae/rules/` 项目规则和 Rust 最佳实践，所有发现记录到本文档。
 
-## 当前进度: 6 轮完成 / 103 问题 / ~38% 覆盖
+## 当前进度: 8 轮完成 / 145 问题 / ~62% 覆盖
 
 ## 推荐下次审查顺序（按问题密度从高到低）
 
-### 第一批: 存储引擎深层核心（~25 文件，预计 20+ 新问题）
-- `storage/gpu/` — 12 文件 (Vulkan 集成, SM3/距离/TopK GPU)
-- `storage/wal/` — 4 文件 (WAL Group Commit 实现)
-- `storage/bitcask/journal/reader.rs` + `journal/types.rs`
-- `storage/bitcask/index/{slot,shard,hash}.rs`
-- `storage/bitcask/region/manager/{mod,core,ops,rotate}.rs`
+### 第一批（已完成）: 存储引擎深层核心 — 第7轮完成
+- `storage/gpu/` — 15 文件 → **100%** ✅
+- `storage/wal/` — 5 文件 → **100%** ✅
+- `storage/bitcask/journal/reader.rs` + `journal/types.rs` → **100%** ✅
+- `storage/bitcask/index/{slot,shard,hash,direct_index}.rs` → **100%** ✅
+- `storage/bitcask/region/manager/{mod,core,ops,rotate}.rs` + `types/*` → **100%** ✅
+- `executor/columnar_ops/*`, `pipeline/pipeline_parallel.rs` → **100%** ✅
 
-### 第二批: 向量子系统（~40 文件，预计 25+ 新问题）
-- `vector/transql/*` (4), `vector/litune/*` (4), `vector/hybrid_optimizer/*` (4)
-- `vector/quake_adaptive/*` (4), `vector/pdx_layout/*` (3), `vector/id_compression/*` (4)
-- `vector/turbo_quant/*` (4), `vector/svfusion/*` (3), `vector/hnsw_ops/*` (3)
-- `vector/hnsw/search_*.rs` (5 个变体), `vector/semantic_cache/{cache_core,rl_rag}.rs`
+### 第八批（已完成）: 向量子系统 — 第8轮完成
+- `vector/transql/*` (4) → **100%** ✅
+- `vector/litune/*` (4) → **100%** ✅
+- `vector/hybrid_optimizer/*` (4) → **100%** ✅
+- `vector/quake_adaptive/*` (4) → **100%** ✅
+- `vector/pdx_layout/*` (3) → **100%** ✅
+- `vector/id_compression/*` (4) → **100%** ✅
+- `vector/turbo_quant/*` (4) → **100%** ✅
+- `vector/svfusion/*` (3) → **100%** ✅
+- `vector/hnsw_ops/*` (3) → **100%** ✅
+- `vector/hnsw/search_{adaptive,budget,leann}.rs` (3) → **100%** ✅
+- `vector/semantic_cache/*` (3) → **100%** ✅
 
-### 第三批: crypto 大数 + 有限域（~15 文件）
-- `big_int/{u256,u512,u512_div}.rs`, `field/{fp,fp2,fp4,fp6,fp12}.rs`
+### 第九批: 剩余向量 + 存储辅助（~35 文件）→ **100%** ✅
+- `vector/hnsw/{search_mips,search_navi,search_shg,insert,merge,optimize,pq,types}.rs` (8) → **100%** ✅
+- `vector/store/{core,features,meta,search,search_alt,search_extra}.rs` (6) → **100%** ✅
+- `vector/engine_router/{mod,adaptive,router_core,router_search}.rs` (4) → **100%** ✅
+- `vector/crack_ivf/{mod,core,partitioning,search}.rs` (4) → **100%** ✅
+- `vector/{distance,graph_vector,ivf2,meta_codec,persist,rbac,sq,vector_stream,watermark,gptuner,mod,ensemble_bloom/mod,graph_gnn_rag/mod}.rs` (13) → **100%** ✅
 
-### 第四批: 存储辅助（~30 文件）
+### 第十批: crypto 大数 + 有限域（~24 文件）→ **100%** ✅
+- `big_int/{mod,u256,u512,u512_div}.rs` (4) → **100%** ✅
+- `field/{mod,fp,fp4,fp6,fp12}.rs` (5) → **100%** ✅
+- `ec.rs` + `rng.rs` (2) → **100%** ✅
+- `sm2/{mod,key,sign,encrypt}.rs` (4) → **100%** ✅
+- `sm3/{mod,core,hash}.rs` (3) → **100%** ✅
+- `sm4.rs` (1) → **100%** ✅
+- `sm9/{mod,key,pairing,sign,wrap}.rs` (5) → **100%** ✅
+- `mod.rs` (1) → **100%** ✅
+
+### 第十一批: 存储辅助（~30 文件）
 - `diskann/*`, `tiered_store/*`, `bm25/*`, `filter_optimizer/*`, `camal_tuner/*`
 - `pax_wal/*`, `pax_incremental/*`, `pax_compress/*`, `ttl/bloom/learned_index/crdt/*` 等
 
-### 第五批: MCP/executor 剩余 + bin（~20 文件）
+### 第十二批: MCP/executor 剩余 + bin（~20 文件）
 - `mcp/{http,http_session,http_sse,server/{registry,tools_route,tools_translate,tools_transact}}.rs`
 - `executor/columnar_ops/*`, `pipeline/pipeline_parallel.rs`, `dedup_graph_altindex_camal/*`
 - `bin/*.rs`
 
 ---
 
-> **最后更新**: 2026-06-17 (第7轮启动: GPU 5文件 + WAL 1文件 + bitcask/region/manager 1文件已读取，发现待写入) | **问题**: 103 | **轮次**: 7 | **覆盖**: ~40%
+> **最后更新**: 2026-06-17 (第7轮完成: GPU/WAL/Bitcask Index/Region/VLog/DirectIndex/ColumnarOps/PipelineParallel 全部审查) | **问题**: 120 | **轮次**: 7 | **覆盖**: ~52%
+
+---
+
+## 十九、逐文件深度审查（第七轮 — GPU/WAL/Bitcask 核心 + Executor 剩余）
+
+### GPU 模块（全 15 文件）
+
+#### GPU1: buffer_mem 使用 std::sync::RwLock + unwrap()，可能中毒
+- **文件**: src/storage/gpu/buffer_ops.rs:53-56, :88-91, :98
+- **代码**:
+```rust
+self.buffer_mem.write().unwrap().insert(buf.as_raw(), memory);
+```
+- **问题**: `buffer_mem` 是 `std::sync::RwLock<HashMap>`，多处 `.unwrap()` 在 panic 时会中毒，后续所有 buffer 操作失败。GPU 上下文是全局单例（OnceLock），中毒后整个进程的 GPU 功能不可用。
+- **修复建议**: 改用 `parking_lot::RwLock`（不会中毒），或处理 `PoisonError`。
+
+#### GPU2: batch_distance_l2 每次创建/销毁 buffer，无资源池化
+- **文件**: src/storage/gpu/distance_gpu.rs:65-106
+- **问题**: 每次调用 `batch_distance_l2` 创建 3 个 VkBuffer → 分配内存 → 上传 → 计算 → 下载 → 销毁。高频调用（向量搜索）时 Vulkan 对象创建/销毁开销显著。
+- **修复建议**: 预分配 buffer 池，按大小分桶复用（参考 Vulkan VMA 思路）。
+
+#### GPU3: download_buffer 为结果 buffer 重新分配内存（双重分配）
+- **文件**: src/storage/gpu/buffer_ops.rs:61-94
+- **问题**: `download_buffer` 先 `allocate_memory` 新内存绑定到 buffer，再 `map_memory` 读取。但 `batch_distance_l2` 中 dist_buf 已经在创建时绑定了内存。download 时再次 allocate + bind 是**重复操作**——前一次绑定的内存被覆盖泄漏。
+- **修复建议**: 在 `upload_buffer` 阶段就保存 memory 引用，download 时复用同一块内存。
+
+#### GPU4: upload_buffer 使用 HOST_VISIBLE + HOST_COHERENT，无 staging buffer
+- **文件**: src/storage/gpu/buffer_ops.rs:29-58
+- **问题**: 所有 buffer 使用 `HOST_VISIBLE | HOST_COHERENT` 内存。在独立 GPU 上，这类内存位于系统 RAM，带宽远低于 VRAM。应使用 `DEVICE_LOCAL` + staging buffer 模式。
+- **修复建议**: 小数据用 HOST_VISIBLE，大数据用 staging → DEVICE_LOCAL 拷贝。
+- **注意**: 对于集成 GPU（如国产信创平台），HOST_VISIBLE 即 DEVICE_LOCAL，此问题不严重。
+
+#### GPU5: GpuExecutorImpl 的 scan_filter 和 batch_insert 回退到 CPU
+- **文件**: src/storage/gpu/executor.rs:63-69
+- **问题**: `GpuExecutorImpl` 的 `scan_filter` 和 `batch_insert_serialize` 直接调用 CPU 实现，GPU 路径未实现。但 `scan_filter_with_threshold` 和 `batch_insert_with_threshold` 会路由到 GPU executor，白走一趟检测逻辑。
+- **修复建议**: 要么实现 GPU 路径，要么 `GpuExecutorImpl` 的 trait 实现也回退到 CPU（已做），但路由器应直接调 CPU。
+
+#### GPU6: GpuContext::new() 创建所有 pipeline 但 TopK pipeline 未被使用
+- **文件**: src/storage/gpu/context/init.rs:50, :82-85
+- **问题**: `create_topk_pipeline` 创建了 TopK Vulkan pipeline，但 `GpuContext` 中没有任何公共方法调用 `topk()`。`topk()` 方法虽然实现了（topk_gpu.rs），但从未被任何上层代码调用。
+- **修复建议**: 确认 TopK 是否需要集成到向量搜索路径，否则移除以减少 GPU 初始化开销。
+
+#### GPU7: detect_vulkan_device 每次创建/销毁 Instance 探测
+- **文件**: src/storage/gpu/thresholds.rs:65-98
+- **问题**: `detect_vulkan_device` 创建 Vulkan Instance → 枚举设备 → 销毁 Instance。虽然 `GPU_AVAILABLE` 用 OnceLock 缓存了结果，但初始化时的 Instance 创建可能失败（如无 Vulkan 驱动）。
+- **正向评价**: OnceLock 全局缓存是正确的模式，避免重复检测。
+
+#### GPU8: filter_value_to_f64 字符串哈希转 f64 精度丢失
+- **文件**: src/storage/gpu/executor.rs:269-281
+- **问题**: 字符串通过 `hash.wrapping_mul(31).wrapping_add(byte)` 简单哈希后转 `f64`。f64 只有 52 位有效数字，但哈希值是 u64（64 位），高位信息丢失。不同字符串可能映射到相同 f64，导致过滤误匹配。
+- **修复建议**: 字符串列过滤应使用字符串直接比较，而非哈希转数值。
+
+#### GPU9: sm_gpu.rs batch_sm2/batch_sm9 逻辑完全重复（169 行 × 2）
+- **文件**: src/storage/gpu/sm_gpu.rs:127-169 vs 172-214
+- **问题**: `batch_sm2_scalar_mul` 和 `batch_sm9_scalar_mul` 除了 desc_pool/ds_layout/pipeline 不同，其余 40+ 行完全相同。
+- **修复建议**: 提取 `fn batch_ec_mul_generic(&self, ..., pipeline_res: &PipelineRes)` 内部函数。
+
+### WAL 模块（全 4 文件）
+
+#### WAL1: write_record 错误处理逻辑反转
+- **文件**: src/storage/wal/group_commit_batch.rs:248-265
+- **代码**:
+```rust
+fn write_record(writer: &mut BufWriter<File>, entry: &WalEntry) -> bool {
+    !(writer.write_all(...).is_err() || writer.write_all(...).is_err() || ...)
+}
+```
+- **问题**: 使用 `!(a.is_err() || b.is_err() || ...)` 反转逻辑。虽然功能正确，但一旦 `write_all` 失败，后续 `write_all` 仍会执行（短路仅在 `.is_err()` 判断时，不在 `write_all` 调用时），写入不完整数据。
+- **修复建议**: 使用 `?` 操作符或 `chain` 逐个写入，失败立即停止。
+
+#### WAL2: flush_batch 中 fsync 前 writer.flush() 可能不完整
+- **文件**: src/storage/wal/group_commit_batch.rs:193
+- **代码**: `let fsync_result = writer.flush().and_then(|_| writer.get_ref().sync_data());`
+- **问题**: `writer.flush()` 只是 BufWriter → File 的内存 flush。如果 `sync_data()` 失败（磁盘满），数据已在 Page Cache 中但未持久化。通知等待者"失败"后，数据可能在后续恢复时出现（非预期行为）。
+- **修复建议**: 失败后应 truncate 文件到 flush 前位置，确保数据一致。
+
+#### WAL3: maybe_rotate_file 重命名失败被静默忽略
+- **文件**: src/storage/wal/group_commit_batch.rs:240
+- **代码**: `let _ = std::fs::rename(wal_path, &final_old_path);`
+- **问题**: `rename` 失败时旧 WAL 文件可能已被其他进程消费，静默忽略会导致 WAL 文件被覆盖。
+- **修复建议**: rename 失败时应记录错误日志并停止轮转。
+
+#### WAL4: WalReader 使用 String::from_utf8_lossy 丢失原始字节
+- **文件**: src/storage/wal/reader.rs:149
+- **问题**: `from_utf8_lossy` 将非法 UTF-8 替换为 `�`，恢复时表名被篡改。
+- **修复建议**: 使用 `from_utf8` 返回错误，或存储原始字节在恢复时按原样传递。
+
+#### WAL5: GroupCommitWal 的 Drop 唤醒信号用空 Checkpoint
+- **文件**: src/storage/wal/group_commit.rs:125-135
+- **问题**: Drop 时发送空 Checkpoint 唤醒后台线程。但 `flush_batch` 跳过空 Checkpoint（第 170-178 行），唤醒后线程立即退出。如果有非空请求在队列中但未被 `drain_remaining` 处理（因为 drain 只 try_recv），数据可能丢失。
+- **分析**: `drain_remaining` 在 shutdown 时被调用，使用 `try_recv` 非阻塞收集。但如果此时通道中还有请求正在被 `collect_batch` 处理（并发窗口），这些请求会被遗漏。
+- **修复建议**: Drop 前确保通道完全排空（`while rx.try_recv().is_ok()` + 处理），或使用 `drop(tx)` 关闭通道后 `while let Ok(req) = rx.recv()` 排空。
+
+### Bitcask Index（3 文件）
+
+#### IDX4: slot.rs acquire_write 无限 spin_loop，无退避
+- **文件**: src/storage/bitcask/index/slot.rs:83-96
+- **代码**:
+```rust
+loop {
+    let s = self.seq.load(Ordering::Acquire);
+    if s & 1 == 0 && self.seq.compare_exchange_weak(...).is_ok() {
+        return s;
+    }
+    std::hint::spin_loop();
+}
+```
+- **问题**: 高竞争下（多线程同时写同一 slot），`spin_loop()` 无退避上限，可能浪费大量 CPU。
+- **修复建议**: 加 spin 次数上限（如 64 次），超限 `thread::yield_now()` 或退化为 `Mutex`。
+- **关联**: 与已发现的 IDX1（hash_index.rs spin loop 无 backoff）同源。
+
+#### IDX5: shard.rs overflow() 和 overflow_mut() 实现完全相同
+- **文件**: src/storage/bitcask/index/shard.rs:79-87
+- **代码**:
+```rust
+pub(crate) fn overflow(&self) -> parking_lot::MutexGuard<'_, OverflowTable> {
+    self.overflow.lock()
+}
+pub(crate) fn overflow_mut(&self) -> parking_lot::MutexGuard<'_, OverflowTable> {
+    self.overflow.lock()
+}
+```
+- **问题**: 两个函数签名不同但实现完全相同（`parking_lot::Mutex` 的 `lock()` 返回可变 guard）。`overflow()` 的命名暗示只读，实际返回可变引用，误导。
+- **修复建议**: 合并为一个 `overflow()` 函数，或使用 `RwLock` 区分读写。
+
+#### IDX6: hash.rs hash_key 对短 key (< 16 字节) 未处理对齐
+- **文件**: src/storage/bitcask/index/hash.rs:37-40
+- **问题**: 尾部处理 `buf[..len - i].copy_from_slice(&key[i..])` 将剩余字节放在 buf 前部，后部补零。这意味着 key "ab" 和 "ab\0\0\0\0\0\0" 的哈希值不同（正确），但 "ab" 和 "ab\x00" 也不同——对于以 null 结尾的 C 字符串可能不期望。
+- **影响**: 低风险，但对 null 结尾字符串的兼容性需注意。
+
+### Bitcask Region（7 文件）
+
+#### REG3: rotate_if_needed 每次 append 都调用 sync_camal_region_size
+- **文件**: src/storage/bitcask/region/manager/rotate.rs:16-17
+- **问题**: `sync_camal_region_size()` 在每次 `append` 时调用，读取 CAMAL 参数并比较。高频写入场景（9.1M ops/s 声称）下，每条记录都做一次全局参数读取+比较。
+- **修复建议**: 用 Atomic 标记 CAMAL 参数版本号，版本不变则跳过。
+
+#### REG4: do_rotate 中 build_sorted_indexes 在写入热路径执行
+- **文件**: src/storage/bitcask/region/manager/rotate.rs:61
+- **问题**: Region 轮转时调用 `build_sorted_indexes`（REG1 中已发现：全表解码 JSON），阻塞后续写入。Region 越大，轮转延迟越高。
+- **修复建议**: 异步后台构建索引，轮转后先标记"索引构建中"，查询时 fallback 到全表扫描。
+
+#### REG5: update_region_meta 中 format::decode_record 失败被忽略
+- **文件**: src/storage/bitcask/region/manager/ops.rs:145
+- **问题**: `if let Ok(...)` 模式，解码失败时 `key_zone` 不更新。长期运行后 Zone Map 不完整，可能返回不正确的范围查询结果（假阴性：遗漏本应命中的 region）。
+- **修复建议**: 解码失败时记录 warning 日志，或用 key 字段（在 record header 中）至少更新 key_zone。
+
+### Bitcask VLog（2 文件）
+
+#### VLG4: VLogSegment.append 每次 sync_data，无批量
+- **文件**: src/storage/bitcask/vlog/segment.rs:76-85
+- **问题**: 每次 `append` 调用 `self.file.sync_data()`，与 Journal 的 group commit 模式不一致。大 value（>= 4KB）逐个 fsync，性能退化。
+- **修复建议**: 提供 `append_batch` 接口，批量写入后单次 fsync。
+
+#### VLG5: VLogSegment.open 对空文件使用 tempfile 作为 mmap 源
+- **文件**: src/storage/bitcask/vlog/segment.rs:57-58
+- **代码**:
+```rust
+let empty_file = tempfile::tempfile()?;
+unsafe { Mmap::map(&empty_file)? }
+```
+- **问题**: 空 segment 文件用临时文件创建空 mmap。但 `tempfile::tempfile()` 创建的临时文件在 drop 时删除。虽然 `Mmap` 持有文件描述符不会真正删除，但在 Windows 上可能导致文件锁定问题。
+- **修复建议**: 直接用 `MmapOptions::new().len(0).map()` 或内存映射空区域。
+
+### Bitcask Journal Types + Reader
+
+#### JRNL4: JournalWriter.flush_batch 中 eMMC 对齐填充可能跨记录边界
+- **文件**: src/storage/bitcask/journal/types.rs:73-78
+- **代码**:
+```rust
+let rem = self.batch_buf.len() % EMMC_PAGE_SIZE;
+if rem != 0 {
+    let padding = EMMC_PAGE_SIZE - rem;
+    self.batch_buf.resize(self.batch_buf.len() + padding, 0);
+}
+```
+- **问题**: 填充字节（全零）追加在 batch_buf 末尾。恢复扫描时 `read_frame` 依赖长度前缀，填充字节可能导致下一次 batch 的第一个字节被误读为新帧的起始（如果上次 batch 的最后一个帧恰好在填充区域）。
+- **分析**: 填充在 batch_buf flush 后清空，下一次 batch 从 `write_pos` 开始。但 `write_pos` 包含了填充字节的长度。如果磁盘上的填充字节恰好形成合法帧头，恢复扫描会误解析。
+- **修复建议**: 填充使用特殊标记（如 0xFF 前缀），或在帧格式中添加 batch 边界标记。
+
+#### JRNL5: recovery_scan 对 CRC 错误静默停止而非报错
+- **文件**: src/storage/bitcask/journal/reader.rs:112-118
+- **问题**: CRC 错误或截断尾部时 `break` 停止扫描。如果中间帧损坏（非尾部），后续有效帧全部丢失。
+- **修复建议**: CRC 错误时尝试跳过当前帧（按长度前缀），继续扫描后续帧。
+
+### DirectIndex
+
+#### DI1: DirectIndex.append 超出 capacity 时静默返回 key 但不存储 offset
+- **文件**: src/storage/bitcask/index/direct_index.rs:59-66
+- **代码**:
+```rust
+pub fn append(&self, offset: u64) -> i64 {
+    let key = self.next_key.fetch_add(1, Ordering::AcqRel);
+    let idx = key as usize;
+    if idx < self.offsets.len() {
+        self.offsets[idx].store(offset, Ordering::Release);
+    }
+    key as i64
+}
+```
+- **问题**: 当 `idx >= self.offsets.len()` 时，key 已分配（next_key 递增）但 offset 未存储。后续 `get(key)` 返回 `None`，数据永久丢失。
+- **修复建议**: 超出 capacity 时应扩容或返回错误。
+
+#### DI2: DirectIndex.set 的 CAS 循环无退避
+- **文件**: src/storage/bitcask/index/direct_index.rs:78-91
+- **问题**: 与 IDX4 同类问题，`compare_exchange_weak` 循环无退避。
+
+### Columnar Ops（2 文件）
+
+#### CO1: columnar_filter 中比较逻辑重复 6 次（$gt/$lt/$gte/$lte）
+- **文件**: src/executor/columnar_ops/columnar_read.rs:154-194
+- **问题**: 每个比较操作符的 match 分支包含完全相同的 `(Some(a), Some(b)) => a > b` 模式，只是运算符不同。60+ 行重复代码。
+- **修复建议**: 提取 `fn compare_values(v: &ColumnValue, target: &ColumnValue, op: &str) -> bool`。
+
+#### CO2: columnar_filter 返回所有匹配行号但不返回实际数据
+- **文件**: src/executor/columnar_ops/columnar_read.rs:196-210
+- **问题**: `filter_scan` 返回 `matched: Vec<usize>`（行号），但响应中 `"matched_rows": json!(matched)` 只是行号数组。用户期望看到实际行数据。
+- **修复建议**: 根据行号读取实际行数据返回。
+
+### Pipeline Parallel（1 文件）
+
+#### PP1: execute_pipeline_parallel 中 h.join().ok() 静默吞掉 panic
+- **文件**: src/executor/pipeline/pipeline_parallel.rs:137
+- **代码**: `handles.into_iter().flat_map(|h| h.join().ok()).collect()`
+- **问题**: 如果某个步骤 panic，`h.join()` 返回 `Err`，`.ok()` 将其转为 `None`，`flat_map` 丢弃。结果中缺少该步骤，但不报错。
+- **修复建议**: `join()` 失败时记录错误并添加失败的 `PipelineStepResult`。
+
+---
+
+## 二十、第七轮统计
+
+| 严重程度 | 原数量 | 本轮新增 | **累计** |
+|---------|-------|----------|----------|
+| Critical | 7 | 0 | **7** |
+| High | 30 | 5 | **35** |
+| Medium | 38 | 9 | **47** |
+| Low | 28 | 3 | **31** |
+| **总计** | **103** | **17** | **120** |
+
+### 重点新增问题
+
+- **H29**: GPU buffer_mem 使用 std::sync::RwLock + unwrap()（中毒风险）
+- **H30**: GPU download_buffer 双重分配内存泄漏
+- **H31**: WAL write_record 失败后继续写入不完整数据
+- **H32**: DirectIndex.append 超出 capacity 静默丢失数据
+- **H33**: WAL Drop 唤醒信号可能导致数据丢失
+- **M14**: GPU scan_filter/batch_insert GPU 路径未实现（假路由）
+- **M15**: WAL WalReader from_utf8_lossy 篡改表名
+- **M16**: Region rotate_if_needed 每次 append 读取 CAMAL 参数
+- **M17**: VLog append 每次 fsync，无批量
+- **M18**: Journal flush_batch eMMC 填充可能导致恢复扫描误解析
+- **M19**: Columnar filter 比较逻辑重复 6 次
+- **M20**: Pipeline parallel join().ok() 静默吞掉 panic
+- **M21**: GPU filter_value_to_f64 字符串哈希精度丢失
+- **L10**: GPU sm_gpu batch_sm2/batch_sm9 169 行重复
+- **L11**: shard overflow()/overflow_mut() 完全相同
+- **L12**: WAL maybe_rotate_file rename 失败静默忽略
+
+### 覆盖进度更新
+
+| 模块目录 | 已审文件 | 完成度 |
+|---------|--------|--------|
+| src/executor | 42/52 | **81%** |
+| src/protocol | 13/15 | 87% |
+| src/storage/gpu | 15/15 | **100%** |
+| src/storage/wal | 4/4 | **100%** |
+| src/storage/bitcask/journal | 4/4 | **100%** |
+| src/storage/bitcask/index | 6/6 | **100%** |
+| src/storage/bitcask/region | 8/8 | **100%** |
+| src/storage/bitcask/vlog | 3/5 | **60%** |
+| src/storage/bitcask | 28/50+ | **56%** |
+| src/storage/bitcask_backend | 8/13 | 62% |
+| src/storage/pax_backend | 7/15 | 47% |
+| src/storage/vector/hnsw | 10/12 | 83% |
+| src/storage/vector/ivf_pq | 5/5 | **100%** |
+| src/crypto/sm2+sm3+sm4+sm9 | 18/25 | 72% |
+| src/entity | 6/7 | 86% |
+| src/mcp | 8/10 | 80% |
+
+### 改进后总可测试性评分: **22/100**（持平）
+加分: GPU 模块 trait 抽象合理（+2）, WAL group commit 设计正确（+2）
+扣分: GPU buffer 双重分配内存泄漏（-2）
+
+---
+
+# 附录 C: 第七轮审查文件清单
+
+## 本轮新增已审查文件（~30 文件）
+
+### GPU 模块 (15/15 = 100%)
+- [✓] src/storage/gpu/mod.rs
+- [✓] src/storage/gpu/public_api.rs
+- [✓] src/storage/gpu/executor.rs
+- [✓] src/storage/gpu/distance_gpu.rs
+- [✓] src/storage/gpu/sm3_gpu.rs
+- [✓] src/storage/gpu/sm_gpu.rs
+- [✓] src/storage/gpu/topk_gpu.rs
+- [✓] src/storage/gpu/buffer_ops.rs
+- [✓] src/storage/gpu/drop_impl.rs
+- [✓] src/storage/gpu/thresholds.rs
+- [✓] src/storage/gpu/types.rs
+- [✓] src/storage/gpu/context/mod.rs
+- [✓] src/storage/gpu/context/init.rs
+- [✓] src/storage/gpu/context/pipeline.rs
+
+### WAL 模块 (4/4 = 100%)
+- [✓] src/storage/wal/mod.rs
+- [✓] src/storage/wal/group_commit.rs
+- [✓] src/storage/wal/group_commit_batch.rs
+- [✓] src/storage/wal/reader.rs
+- [✓] src/storage/wal/types.rs
+
+### Bitcask Index (6/6 = 100%)
+- [✓] src/storage/bitcask/index/slot.rs
+- [✓] src/storage/bitcask/index/shard.rs
+- [✓] src/storage/bitcask/index/hash.rs
+- [✓] src/storage/bitcask/index/direct_index.rs
+
+### Bitcask Journal (4/4 = 100%)
+- [✓] src/storage/bitcask/journal/reader.rs
+- [✓] src/storage/bitcask/journal/types.rs
+
+### Bitcask Region (8/8 = 100%)
+- [✓] src/storage/bitcask/region/manager/mod.rs
+- [✓] src/storage/bitcask/region/manager/core.rs
+- [✓] src/storage/bitcask/region/manager/ops.rs
+- [✓] src/storage/bitcask/region/manager/rotate.rs
+- [✓] src/storage/bitcask/region/types/mod.rs
+- [✓] src/storage/bitcask/region/types/zone_map.rs
+- [✓] src/storage/bitcask/region/types/sorted_index.rs
+- [✓] src/storage/bitcask/region/types/meta.rs
+
+### Bitcask VLog (3/5 = 60%)
+- [✓] src/storage/bitcask/vlog/types.rs
+- [✓] src/storage/bitcask/vlog/segment.rs
+
+### Executor 剩余 (4/52)
+- [✓] src/executor/columnar_ops/mod.rs
+- [✓] src/executor/columnar_ops/columnar_read.rs
+- [✓] src/executor/columnar_ops/columnar_write.rs
+- [✓] src/executor/pipeline/pipeline_parallel.rs
+
+---
+
+> **最后更新**: 2026-06-17 (第7轮完成) | **问题**: 120 | **轮次**: 7 | **覆盖**: ~52%
+
+---
+
+## 二十一、逐文件深度审查（第八轮 — 向量子系统全模块）
+
+### TranSQL+ 模块（4 文件）
+
+#### VT1: feedback_params 使用 reward 近似延迟，非真实测量值
+- **文件**: src/storage/vector/transql/inference.rs:272
+- **代码**:
+```rust
+(1.0 / reward.max(0.001) * 1000.0) as u64, // 近似延迟
+```
+- **问题**: 延迟被近似为 `1000/reward`，当 reward=0.5 时延迟=2000us，reward=0.9 时延迟=1111us。这个近似值被传给 `self_learning.feedback_query()` 作为真实延迟使用，污染自学习引擎的延迟预测模型。
+- **修复建议**: 由调用方传入真实测量延迟（函数签名已有 `latency_us` 参数但在 `feedback_params` 中未使用）。
+
+#### VT2: simple_rand 确定性 PRNG 基于 step 计数，探索行为可预测
+- **文件**: src/storage/vector/transql/rl_tuning.rs:119 (通过 inference.rs:230 调用)
+- **问题**: `simple_rand(training_steps)` 使用确定性哈希，相同 step 总产生相同随机值。在 epsilon-greedy 中，探索/利用决策完全由 step 数决定，而非查询特征。攻击者可预测何时进入探索阶段。
+- **影响**: 低风险（嵌入式场景安全威胁低），但确定性探索可能导致参数空间采样不均匀。
+- **修复建议**: 混入查询特征哈希或系统时间戳。
+
+#### VT3: IntentWeights::update 梯度公式简化，非标准 cross-entropy
+- **文件**: src/storage/vector/transql/intent.rs:193-199
+- **代码**:
+```rust
+let gradient = prob - target_val;
+for (w, &feat) in weight_row.iter_mut().zip(features.0.iter()) {
+    *w -= lr * gradient * feat;
+}
+```
+- **问题**: 标准 softmax cross-entropy 梯度为 `(prob - target) * x`，这里实现正确。但 `learning_rate` 默认 0.01 且无梯度裁剪，极端特征值（如 dataset_size=1B → size_norm=1.0）可能导致权重爆炸。
+- **修复建议**: 添加梯度裁剪（如 `gradient.clamp(-1.0, 1.0)`）或权重正则化。
+
+### LiTune 模块（4 文件）
+
+#### LT1: state_hash 使用简单哈希，不同参数状态可能碰撞
+- **文件**: src/storage/vector/litune/q_learning.rs:94-103
+- **代码**:
+```rust
+fn state_hash(&self) -> u64 {
+    let mut h: u64 = 0;
+    for (param, &value) in &self.current_params {
+        h = h.wrapping_mul(31).wrapping_add(*param as u64).wrapping_add(value as u64);
+    }
+    h
+}
+```
+- **问题**: HashMap 迭代顺序不确定，相同参数集合可能因迭代顺序不同产生不同哈希值。Q-table 中相同物理状态可能有多个条目，导致学习效率降低。
+- **修复建议**: 按参数枚举顺序固定迭代（如 `TunableParam::EfSearch` → `M` → `Nprobe`）。
+
+#### LT2: reward_history.remove(0) 是 O(n) 操作
+- **文件**: src/storage/vector/litune/q_learning.rs:184-186
+- **代码**:
+```rust
+self.reward_history.push(reward);
+if self.reward_history.len() > 1000 {
+    self.reward_history.remove(0);
+}
+```
+- **问题**: `Vec::remove(0)` 需要移动所有后续元素，O(n) 复杂度。在高频调用场景下（每批查询后调用），1000 元素的移动开销累积。
+- **修复建议**: 使用 `VecDeque` 替代 `Vec`，`pop_front()` 为 O(1)。
+
+#### LT3: DotKnobSelector::record_observation 同样使用 Vec::remove(0)
+- **文件**: src/storage/vector/litune/tuning.rs:67-69
+- **问题**: 与 LT2 同类问题，每个参数的观测历史使用 `Vec::remove(0)` 淘汰旧数据。
+
+### HybridOptimizer 模块（4 文件）
+
+#### HO1: record_filter_result 的 selectivity 计算语义反转
+- **文件**: src/storage/vector/hybrid_optimizer/optimizer.rs:114
+- **代码**:
+```rust
+let selectivity = 1.0 - (passed_count as f32 / total_candidates as f32);
+```
+- **问题**: 这计算的是**过滤率**（被过滤掉的比例），而非**选择性**（通过的比例）。后续 `choose_strategy` 中 `selectivity >= 0.7` 判断的是"70% 被过滤"即"30% 通过"，语义混乱。
+- **影响**: 策略选择逻辑与论文定义相反——高过滤率（低通过率）时选择 PreFilter，实际应选择 PostFilter。
+- **修复建议**: 改为 `selectivity = passed_count as f32 / total_candidates as f32`。
+
+#### HO2: SharedPartitionScan 查询-分区匹配使用 contains() 线性搜索
+- **文件**: src/storage/vector/hybrid_optimizer/scan.rs:50
+- **代码**:
+```rust
+.filter(|&q| query_partitions[q].contains(&partition_id))
+```
+- **问题**: 对每个 (query, partition) 对调用 `Vec::contains()`，O(partitions_per_query)。当查询数和分区数都较大时，总体复杂度 O(Q * P * avg_partitions)。
+- **修复建议**: 预构建 `partition → queries` 反向索引。
+
+### Quake Adaptive 模块（4 文件）
+
+#### QA1: QueryWorkloadPredictor::record_query 使用 Vec::remove(0)
+- **文件**: src/storage/vector/quake_adaptive/predictor.rs:48-49
+- **问题**: 与 LT2 同类问题，O(n) 淘汰旧查询记录。
+
+#### QA2: UTuneIndexSelector::select 探索概率计算使用取模近似
+- **文件**: src/storage/vector/quake_adaptive/selector.rs:83
+- **代码**:
+```rust
+let explore = (self.total_selections % 10) < (self.epsilon * 10.0) as u64;
+```
+- **问题**: 用取模运算近似概率。当 epsilon=0.3 时，`0.3*10=3`，即每 10 次选择中前 3 次探索。这导致探索模式高度规律（每 10 次一个周期），而非随机。
+- **修复建议**: 使用与 VT2 相同的伪随机数生成器。
+
+### PDX Layout 模块（3 文件）
+
+#### PDX1: update_dimension_stats 每次 insert_batch 遍历所有 block
+- **文件**: src/storage/vector/pdx_layout/layout.rs:133-169
+- **问题**: `insert_batch` 调用 `update_dimension_stats()`，后者遍历所有 block 的所有维度计算方差。复杂度 O(blocks * dimensions * vectors_per_block)。高频插入场景下成为瓶颈。
+- **修复建议**: 增量更新方差（Welford 算法），仅处理新插入的 block。
+
+#### PDX2: search 方法为所有向量创建 candidates 后再逐维度剪枝
+- **文件**: src/storage/vector/pdx_layout/pruning.rs:18-24
+- **代码**:
+```rust
+for block in &self.blocks {
+    for &id in &block.ids {
+        candidates.push((id, 0.0));
+    }
+}
+```
+- **问题**: 初始 candidates 包含所有向量。对于大索引（百万级），初始分配和后续剪枝的内存和计算开销显著。
+- **修复建议**: 使用 block 级别的 zone map 预剪枝，跳过整个 block 距离下界已超过阈值的 block。
+
+### ID Compression 模块（4 文件）
+
+#### IDC1: compressor.rs 源文件注释编码损坏
+- **文件**: src/storage/vector/id_compression/compressor.rs:1-8
+- **问题**: 文件头部注释和行内注释使用乱码编码（疑似 GBK/GB2312 编码被当作 UTF-8 解读），如 `鏍稿績鍘嬬缉缁撴瀯妯″潡`。代码功能正常但注释不可读，影响维护。
+- **修复建议**: 重新用 UTF-8 编码写注释。
+
+#### IDC2: CompressedIdList::get_range 的 fallback 路径 O(start) 复杂度
+- **文件**: src/storage/vector/id_compression/compressor.rs:166-169
+- **代码**:
+```rust
+let mut prefix = self.base;
+for i in 0..start {
+    prefix += bitunpack_one(&self.packed, self.bits_per_id, i);
+}
+```
+- **问题**: 当 `prefix_sum` 为 None 时（单元素或 bits_per_id=0），`get_range` 需要从头累加到 start。对于大 start 值，这是 O(start)。
+- **修复建议**: `prefix_sum` 应始终构建（即使单元素），或在 `get_range` 中也构建临时前缀和。
+
+### TurboQuant 模块（4 文件）
+
+#### TQ1: generate_rotation 对非 2 幂维度返回缩放单位矩阵
+- **文件**: src/storage/vector/turbo_quant/quantizer.rs:83-87
+- **代码**:
+```rust
+if !dim.is_power_of_two() {
+    return (0..dim)
+        .map(|i| (0..dim).map(|j| if i == j { scale } else { 0.0 }).collect())
+        .collect();
+}
+```
+- **问题**: 非 2 幂维度（如 768、1536）使用缩放单位矩阵代替 Hadamard 矩阵。单位矩阵不提供 JL 变换的均匀化效果，量化精度显著下降。768 维是常见嵌入维度，此问题影响面大。
+- **修复建议**: 使用随机正交矩阵（QR 分解生成）或补零到最近 2 幂后 Hadamard 变换。
+
+#### TQ2: MultiVectorCompressor::train 仅 5 次 K-Means 迭代
+- **文件**: src/storage/vector/turbo_quant/compressor.rs:48
+- **问题**: K-Means 仅迭代 5 次，对于 256 个质心和大量 patch 数据，可能远未收敛。质心初始化使用均匀采样（非 k-means++），初始质量无保证。
+- **修复建议**: 增加迭代次数或添加收敛检查（质心移动 < 阈值时提前停止）。
+
+### SVFusion 模块（3 文件）
+
+#### SVF1: search 方法创建 PipelineTask 对象但从不使用
+- **文件**: src/storage/vector/svfusion/engine.rs:144-223
+- **问题**: 每个 pipeline 阶段创建 `PipelineTask` 对象并记录 debug 日志，但 task 对象本身从未被传递或使用。这是纯开销（内存分配 + 字段初始化）。
+- **修复建议**: 移除 PipelineTask 创建，仅保留 tracing 日志。
+
+#### SVF2: batch_search GPU 路径与 CPU 路径实现完全相同
+- **文件**: src/storage/vector/svfusion/engine.rs:255-269 vs 272-289
+- **问题**: GPU 和 CPU 分支的代码完全相同（都使用 `distance()` 函数逐个计算），仅 chunk 大小不同（GPU=1024, CPU=16）。GPU 路径未使用任何 GPU 加速。
+- **修复建议**: GPU 路径应调用 `gpu::batch_distance()` 或标记为 TODO。
+
+### HNSW Ops 模块（3 文件）
+
+#### HO3: select_neighbors_heuristic 使用线性搜索查找候选向量
+- **文件**: src/storage/vector/hnsw_ops/bitset.rs:257-259
+- **代码**:
+```rust
+let cand_vec = match candidate_vecs.iter().find(|(id, _)| *id == cand.node_id) {
+```
+- **问题**: 对每个候选调用 `Vec::find()`，O(n) 查找。在 max_conn=16 且候选集较大时，总体 O(n*m)。
+- **修复建议**: 使用 HashMap<NodeId, &[f32]> 替代 Vec 查找。
+
+#### HO4: compact() 通过重新 insert 重建索引，性能退化
+- **文件**: src/storage/vector/hnsw_ops/compact.rs:44-47
+- **代码**:
+```rust
+for (id, vector) in live {
+    self.insert(id, vector);
+}
+```
+- **问题**: `compact()` 对所有存活向量重新执行 `insert()`，包括随机层级分配、邻居搜索、链接等。对于百万级索引，这是 O(n * M * log(n)) 的操作，可能需要数分钟。
+- **修复建议**: 直接重建 nodes 数组（压缩空槽位），保留原有图结构，而非重新构建索引。
+
+### Semantic Cache 模块（3 文件）
+
+#### SC1: hash_vector 步长为 4，丢失 75% 维度信息
+- **文件**: src/storage/vector/semantic_cache/cache_core.rs:133-137
+- **代码**:
+```rust
+pub(crate) fn hash_vector(&self, v: &[f32]) -> u64 {
+    let mut h = self.hash_seed;
+    for &x in v.iter().step_by(4) {
+        h = h.wrapping_mul(31).wrapping_add(x.to_bits() as u64);
+    }
+    h
+}
+```
+- **问题**: `step_by(4)` 只采样 25% 的维度。两个不同向量如果每 4 个维度相同就哈希碰撞，导致缓存误命中。在 128 维空间中，仅使用 32 个维度做哈希。
+- **修复建议**: 移除 `step_by(4)`，遍历所有维度。或使用更好的哈希策略（如 MinHash）。
+
+#### SC2: evict 的优先级计算中 accept_rate 权重过低
+- **文件**: src/storage/vector/semantic_cache/cache_core.rs:197
+- **代码**:
+```rust
+let priority = elapsed + accept_rate * 0.1;
+```
+- **问题**: `elapsed` 单位是秒（通常 0~300），`accept_rate` 是 0~1 且乘以 0.1。accept_rate 的贡献（0~0.1）相对于 elapsed（0~300）可忽略不计。实际上退化为纯 LRU，vCache 的质量感知淘汰策略被架空。
+- **修复建议**: 归一化 elapsed 到 [0,1] 范围，或增大 accept_rate 权重。
+
+#### SC3: rand_epsilon 的归一化可能产生 >= 1.0 的值
+- **文件**: src/storage/vector/semantic_cache/rl_rag.rs:22
+- **代码**:
+```rust
+let normalized = ((val >> 32) as f64) / (u32::MAX as f64);
+```
+- **问题**: `(val >> 32)` 的范围是 0..2^32-1，除以 `u32::MAX`(=2^32-1) 得到 [0.0, 1.0]。但 `u32::MAX as f64` = 4294967295.0，而 `(val >> 32) as f64` 最大也是 4294967295.0，所以 `normalized` 最大 = 1.0。当 normalized == 1.0 时，`1.0 < epsilon` 永远为 false（因为 epsilon <= 1.0），这是正确的。但边界情况值得验证。
+- **影响**: 实际影响极低，但代码意图不够清晰。
+- **修复建议**: 使用 `(val >> 32) as f64 / (1u64 << 32) as f64` 确保范围为 [0, 1)。
+
+---
+
+## 二十二、第八轮统计
+
+| 严重程度 | 原数量 | 本轮新增 | **累计** |
+|---------|-------|----------|----------|
+| Critical | 7 | 0 | **7** |
+| High | 35 | 2 | **37** |
+| Medium | 47 | 13 | **60** |
+| Low | 31 | 10 | **41** |
+| **总计** | **120** | **25** | **145** |
+
+### 重点新增问题
+
+- **H34**: HybridOptimizer `record_filter_result` selectivity 语义反转（策略选择逻辑与论文相反）
+- **H35**: TurboQuant `generate_rotation` 对非 2 幂维度返回单位矩阵（768/1536 维量化精度显著下降）
+- **M22**: TranSQL `feedback_params` 使用 reward 近似延迟污染自学习引擎
+- **M23**: LiTune `state_hash` 迭代顺序不确定导致 Q-table 碰撞
+- **M24**: PDX `update_dimension_stats` 每次 insert 遍历全部 block
+- **M25**: SVFusion `batch_search` GPU 路径与 CPU 路径完全相同（假 GPU 加速）
+- **M26**: SemanticCache `hash_vector` step_by(4) 丢失 75% 维度
+- **M27**: HNSW `compact()` 通过重新 insert 重建索引（O(n*M*log(n))）
+- **M28**: MultiVectorCompressor K-Means 仅 5 次迭代可能不收敛
+- **M29**: UTuneIndexSelector 探索模式高度规律（取模近似）
+- **M30**: SemanticCache `evict` 退化为纯 LRU（vCache 质量因子被架空）
+- **M31**: compressor.rs 注释编码损坏（GBK 乱码）
+- **M32**: TranSQL `IntentWeights::update` 无梯度裁剪
+- **L13**: LiTune/HybridOptimizer/Quake 多处 `Vec::remove(0)` O(n) 操作（3 处）
+- **L14**: SharedPartitionScan 查询-分区匹配 O(n) 线性搜索
+- **L15**: PDX search 初始 candidates 包含所有向量
+- **L16**: HNSW `select_neighbors_heuristic` 线性搜索候选向量
+- **L17**: SVFusion search 创建无用 PipelineTask 对象
+- **L18**: TranSQL simple_rand 确定性 PRNG
+- **L19**: rand_epsilon 边界值语义不清
+
+### 覆盖进度更新
+
+| 模块目录 | 已审文件 | 完成度 |
+|---------|--------|--------|
+| src/executor | 42/52 | **81%** |
+| src/protocol | 13/15 | 87% |
+| src/storage/gpu | 15/15 | **100%** |
+| src/storage/wal | 5/5 | **100%** |
+| src/storage/bitcask | 28/50+ | **56%** |
+| src/storage/vector/transql | 4/4 | **100%** |
+| src/storage/vector/litune | 4/4 | **100%** |
+| src/storage/vector/hybrid_optimizer | 4/4 | **100%** |
+| src/storage/vector/quake_adaptive | 4/4 | **100%** |
+| src/storage/vector/pdx_layout | 3/3 | **100%** |
+| src/storage/vector/id_compression | 4/4 | **100%** |
+| src/storage/vector/turbo_quant | 4/4 | **100%** |
+| src/storage/vector/svfusion | 3/3 | **100%** |
+| src/storage/vector/hnsw_ops | 3/3 | **100%** |
+| src/storage/vector/semantic_cache | 3/3 | **100%** |
+| src/storage/vector/hnsw | 13/13 | **100%** |
+| src/storage/vector/ivf_pq | 5/5 | **100%** |
+| src/storage/vector/self_learning | 8/8 | **100%** |
+| src/storage/vector/store | 7/7 | **100%** |
+| src/storage/vector (其他) | ~10/~20 | 50% |
+| src/crypto | 18/25 | 72% |
+| src/entity | 6/7 | 86% |
+| src/mcp | 8/10 | 80% |
+
+### 改进后总可测试性评分: **24/100**（+2）
+加分: 向量子系统模块化设计合理（+2），PDX 列式布局 SIMD 友好（+1）
+扣分: selectivity 语义反转影响策略正确性（-1）
+
+---
+
+# 附录 D: 第八轮审查文件清单
+
+## 本轮新增已审查文件（~40 文件）
+
+### Vector — TranSQL+ (4/4 = 100%)
+- [✓] src/storage/vector/transql/mod.rs
+- [✓] src/storage/vector/transql/inference.rs
+- [✓] src/storage/vector/transql/intent.rs
+- [✓] src/storage/vector/transql/rl_tuning.rs
+
+### Vector — LiTune (4/4 = 100%)
+- [✓] src/storage/vector/litune/mod.rs
+- [✓] src/storage/vector/litune/core.rs
+- [✓] src/storage/vector/litune/q_learning.rs
+- [✓] src/storage/vector/litune/tuning.rs
+
+### Vector — HybridOptimizer (4/4 = 100%)
+- [✓] src/storage/vector/hybrid_optimizer/mod.rs
+- [✓] src/storage/vector/hybrid_optimizer/optimizer.rs
+- [✓] src/storage/vector/hybrid_optimizer/partition.rs
+- [✓] src/storage/vector/hybrid_optimizer/scan.rs
+
+### Vector — Quake Adaptive (4/4 = 100%)
+- [✓] src/storage/vector/quake_adaptive/mod.rs
+- [✓] src/storage/vector/quake_adaptive/partition.rs
+- [✓] src/storage/vector/quake_adaptive/predictor.rs
+- [✓] src/storage/vector/quake_adaptive/selector.rs
+
+### Vector — PDX Layout (3/3 = 100%)
+- [✓] src/storage/vector/pdx_layout/mod.rs
+- [✓] src/storage/vector/pdx_layout/layout.rs
+- [✓] src/storage/vector/pdx_layout/pruning.rs
+
+### Vector — ID Compression (4/4 = 100%)
+- [✓] src/storage/vector/id_compression/mod.rs
+- [✓] src/storage/vector/id_compression/compressor.rs
+- [✓] src/storage/vector/id_compression/ans.rs
+- [✓] src/storage/vector/id_compression/bitpack.rs
+
+### Vector — TurboQuant (4/4 = 100%)
+- [✓] src/storage/vector/turbo_quant/mod.rs
+- [✓] src/storage/vector/turbo_quant/compressor.rs
+- [✓] src/storage/vector/turbo_quant/quantizer.rs
+- [✓] src/storage/vector/turbo_quant/scheduler.rs
+
+### Vector — SVFusion (3/3 = 100%)
+- [✓] src/storage/vector/svfusion/mod.rs
+- [✓] src/storage/vector/svfusion/engine.rs
+- [✓] src/storage/vector/svfusion/types.rs
+
+### Vector — HNSW Ops (3/3 = 100%)
+- [✓] src/storage/vector/hnsw_ops/mod.rs
+- [✓] src/storage/vector/hnsw_ops/bitset.rs
+- [✓] src/storage/vector/hnsw_ops/compact.rs
+
+### Vector — Semantic Cache (3/3 = 100%)
+- [✓] src/storage/vector/semantic_cache/mod.rs
+- [✓] src/storage/vector/semantic_cache/cache_core.rs
+- [✓] src/storage/vector/semantic_cache/rl_rag.rs
+
+### Vector — HNSW Search Variants (6/6 = 100%)
+- [✓] src/storage/vector/hnsw/search_adaptive.rs
+- [✓] src/storage/vector/hnsw/search_budget.rs
+- [✓] src/storage/vector/hnsw/search_leann.rs
+- [✓] src/storage/vector/hnsw/search_mips.rs — 第9轮
+- [✓] src/storage/vector/hnsw/search_navi.rs — 第9轮
+- [✓] src/storage/vector/hnsw/search_shg.rs — 第9轮
+
+---
+
+---
+
+## 二十三、逐文件深度审查（第九轮 — 向量剩余 + 存储辅助）
+
+### HNSW Core（8 文件）
+
+#### H36: insert() 对按值传递的 vector 不必要 clone
+- **文件**: src/storage/vector/hnsw/insert.rs:26
+- **代码**:
+```rust
+let node = HnswNode {
+    id,
+    vector: vector.clone(),  // vector 已按值传入，无需 clone
+    // ...
+};
+```
+- **问题**: `insert(&self, id: u64, vector: Vec<f32>, ...)` 中 vector 是按值传递的，直接 move 即可，`.clone()` 产生不必要的堆分配和 memcpy。
+- **修复建议**: 删除 `.clone()`，直接使用 `vector`。
+
+#### H37: remove() 遍历整个 compressed_neighbor_cache 清理引用
+- **文件**: src/storage/vector/hnsw/insert.rs:125-144
+- **问题**: 删除节点时遍历 cache 中所有条目的所有层所有邻居，查找并移除被删节点 ID。复杂度 O(cache_size × layers × max_neighbors)，高并发删除场景下成为瓶颈。
+- **修复建议**: 维护反向索引（被删节点 → 哪些节点引用了它），或在合并/压缩时惰性清理。
+
+#### H38: merge() 对每个向量逐个调用 self.insert()
+- **文件**: src/storage/vector/hnsw/merge.rs:29
+- **问题**: `merge()` 遍历源索引所有向量，逐个调用 `self.insert()`。每个 insert 涉及层级选择、邻居搜索、连接建立，总体 O(n × M × log(n))。且 line 29 先将所有向量 clone 到 Vec 中再逐个 insert（M33），双倍内存峰值。
+- **修复建议**: 批量构建：先分配节点数组，再并行建立连接；或使用 `bulk_insert` 路径。
+
+#### H39: 四个构造函数共享 30+ 行重复初始化代码
+- **文件**: src/storage/vector/store/core.rs (new/new_featured/with_router_config/with_config)
+- **问题**: `new()`、`new_featured()`、`with_router_config()`、`with_config()` 四个构造函数各自重复约 30 行组件初始化代码（HNSW 索引创建、缓存初始化、压缩器配置等）。任何组件初始化逻辑变更需要同步修改四处。
+- **修复建议**: 提取 `init_components(config) -> Self` 私有方法，所有构造函数委托调用。
+
+#### H40: bloom filter false negative 时静默返回空结果
+- **文件**: src/storage/vector/store/search.rs:34
+- **代码**:
+```rust
+if bloom_filter.might_contain(query_hash) == false {
+    return Ok(vec![]);  // 静默返回空，无错误指示
+}
+```
+- **问题**: 布隆过滤器只有 false positive 没有 false negative——但这里判断的是查询向量的哈希是否"可能在集合中"。如果实现有 bug 导致 false negative，所有合法查询被静默丢弃，无任何错误日志或指标。
+- **修复建议**: 添加 `metrics.bloom_false_negative_suspect` 计数器；或使用布隆过滤器仅作加速（positive 时跳过全表扫描），不用作门控。
+
+#### H41: SIMD cosine distance norm 累积 bug
+- **文件**: src/storage/vector/distance.rs:184-189
+- **代码**:
+```rust
+// SIMD pass 后
+let mut final_norm_a = hsum256_ps(norm_a_vec); // 已经是 sum of squares
+final_norm_a = final_norm_a.sqrt(); // ← 此时已是 L2 norm
+// scalar tail（当 dim 不是 8 的倍数时）
+for i in (simd_end)..a.len() {
+    final_norm_a += a[i] * a[i]; // ← bug: 加的是平方值，不是 sqrt 后的值
+}
+```
+- **问题**: SIMD pass 将 sum-of-squares 存入 norm_a_vec，取出后立即 sqrt 得到 L2 norm。但 scalar tail 继续累加原始平方值（而非已 sqrt 的值），导致最终 norm 错误。对于 768 维（768 % 8 = 0）不受影响，但 1536 维（1536 % 8 = 0）也不受影响——只有非 8 对齐维度（如 128+3=131 维）会触发 bug。
+- **修复建议**: scalar tail 累加平方值到临时变量，最后一次性 sqrt：`final_norm_a = (simd_sum + scalar_sum).sqrt()`。
+
+#### H42: train_ivf_pq 双重 clone 所有向量
+- **文件**: src/storage/vector/engine_router/router_core.rs:175,181
+- **问题**: `train_ivf_pq` 调用 `self.snapshot()` 获取所有向量的克隆副本（line 175），然后又对每个向量再次 clone（line 181）传给 PQ 训练。对于 1M × 768 维数据集，额外 ~3GB 内存开销。
+- **修复建议**: snapshot 返回引用或使用 `Cow<Vec<f32>>`；PQ 训练接受 `&[Vec<f32>]` 而非 owned。
+
+#### H43: search() 每次调用获取 utune 写锁
+- **文件**: src/storage/vector/engine_router/router_search.rs:13-18
+- **代码**:
+```rust
+pub fn search(&self, query: &[f32], k: usize, ...) -> Result<Vec<...>> {
+    let mut utune = self.utune.write().unwrap(); // 每次搜索都写锁
+    // ...
+}
+```
+- **问题**: 每次 search 调用获取 `RwLock` 的写锁，串行化所有搜索请求。UTune 仅在更新统计时需要写锁，搜索路径仅需读锁。
+- **修复建议**: 分离读写路径：搜索时 `read()` 锁读取策略，搜索完成后 `write()` 锁更新统计。
+
+### Store 模块（6 文件）
+
+#### M38: record_query_latency 使用 Vec::remove(0) O(n) 操作
+- **文件**: src/storage/vector/store/core.rs:372
+- **问题**: 与 L13 同类问题。`recent_latencies.remove(0)` 在高频查询场景下累积开销。
+- **修复建议**: 使用 `VecDeque`。
+
+#### M39: enable_turbo_quant 在空 store 上用合成数据训练压缩器
+- **文件**: src/storage/vector/store/features.rs:33-34
+- **问题**: 当 store 为空时，生成随机合成数据训练 TurboQuant 压缩器。后续真实数据插入后压缩器参数不匹配，量化精度显著下降。
+- **修复建议**: 延迟训练到首次 insert 达到阈值（如 1000 条）后触发；或在 enable 时要求提供训练数据。
+
+#### M40: train_bloom_oracles 特征不足时用确定性负样本
+- **文件**: src/storage/vector/store/features.rs:132-146
+- **问题**: 当正样本不足时，生成确定性伪随机负样本。这些负样本的分布与真实查询分布不匹配，训练出的布隆过滤器 oracle 准确率低。
+- **修复建议**: 要求最低样本数，不足时返回错误而非生成伪数据。
+
+#### M41: QUERY_REGION_QF 全局静态变量，跨实例污染
+- **文件**: src/storage/vector/store/search.rs:5-9
+- **代码**:
+```rust
+static QUERY_REGION_QF: Lazy<Mutex<QueryRegionQF>> = Lazy::new(|| ...);
+```
+- **问题**: 全局单例 Quotient Filter，所有 VectorStore 实例共享。多租户场景下，一个实例的查询模式污染另一个实例的区域统计。
+- **修复建议**: 将 QF 移入 VectorStore 实例字段。
+
+#### M42: post_search_feedback 特征第一个元素始终为 0.0
+- **文件**: src/storage/vector/store/search.rs:211
+- **问题**: 反馈特征向量的第一个元素初始化为 0.0 且从未被赋值。GPTuner 使用该特征向量训练轻量模型，常量零特征引入噪声。
+- **修复建议**: 删除该常量零元素，或用有意义的特征（如查询延迟）填充。
+
+#### M43: search_radius accuracy 计算恒为 0.95
+- **文件**: src/storage/vector/store/search_extra.rs:46-50
+- **代码**:
+```rust
+let accuracy = if result_count >= result_count.max(1) { 0.95 } else { 0.0 };
+```
+- **问题**: `result_count >= result_count.max(1)` 恒为 true（任何数 ≥ 自身），accuracy 始终返回 0.95。应与 ground truth 比较。
+- **修复建议**: 如果无 ground truth 可比较，删除 accuracy 字段或标记为 `None`。
+
+#### M44: feedback_cache 全局静态 LAST_THRESHOLD，跨实例污染
+- **文件**: src/storage/vector/store/search_extra.rs:237
+- **问题**: 与 M41 同类。全局 `LAST_THRESHOLD` 静态变量在所有 VectorStore 实例间共享，一个实例的阈值调整影响其他实例。
+- **修复建议**: 移入实例字段。
+
+#### M45: utune.write().unwrap() 可能 panic
+- **文件**: src/storage/vector/engine_router/router_core.rs:164
+- **问题**: 如果任何线程在持锁时 panic，`RwLock` 被 poisoned，后续 `.unwrap()` 直接 panic 导致整个进程崩溃。
+- **修复建议**: 使用 `.unwrap_or_else(|e| e.into_inner())` 或记录错误后返回默认值。
+
+#### M46: router_search.rs 整个文件 GBK 编码损坏
+- **文件**: src/storage/vector/engine_router/router_search.rs (全文)
+- **问题**: 与 M31（compressor.rs）同类问题。文件中多处中文注释显示为 GBK 乱码（如 `ì╗╩²╨┼╡─` 等），影响代码可读性和维护。
+- **修复建议**: 将文件编码转换为 UTF-8（`iconv -f GBK -t UTF-8`），或重写注释。
+
+### HNSW Search Variants（3 文件）
+
+#### L33: search_mips.rs `_improved` 变量始终为 false
+- **文件**: src/storage/vector/hnsw/search_mips.rs:33-34
+- **代码**:
+```rust
+let mut _improved = false;  // L33
+// ... L34 设置为 false，但循环中从未改为 true
+```
+- **问题**: 上层贪心下降循环的终止条件依赖 `_improved`，但该变量始终为 false，循环体永远不会执行改进逻辑，退化为单次下降。
+- **修复建议**: 在找到更近邻居时设置 `_improved = true`。
+
+#### L34: search_navi.rs 选择率采样有偏差
+- **文件**: src/storage/vector/hnsw/search_navi.rs:29
+- **问题**: 选择率估算仅取前 256 个节点按插入顺序采样，非随机采样。如果数据按相似性顺序插入（常见于批量导入），前 256 个节点可能高度相似，导致选择率估算偏差。
+- **修复建议**: 随机采样或使用 reservoir sampling。
+
+#### L35: search_shg.rs patience 硬编码为 5
+- **文件**: src/storage/vector/hnsw/search_shg.rs:103
+- **问题**: Patience in Proximity 策略的 patience 参数硬编码为 5，不同数据集和查询分布可能需要不同的早停阈值。
+- **修复建议**: 移入 HnswConfig 配置。
+
+#### L36: search_shg.rs SHG shortcut 使用 layer 0 邻居
+- **文件**: src/storage/vector/hnsw/search_shg.rs:37
+- **问题**: SHG（Shortcut Graph）设计意图是层间直连通道加速上层搜索，但实现中 shortcut 邻居来自 layer 0，与标准 HNSW 上层搜索无本质区别。
+- **修复建议**: 实现真正的层间 shortcut：在每层维护少量跨层直连指针。
+
+### HNSW Optimize + PQ（2 文件）
+
+#### M34: optimize_fasthnsw 嵌套循环中 clone 邻居向量
+- **文件**: src/storage/vector/hnsw/optimize.rs:51
+- **问题**: 在优化循环中对每个节点的每个邻居调用 `.clone()` 获取向量副本。优化是离线操作但数据量大时内存峰值显著。
+- **修复建议**: 使用引用或索引访问。
+
+#### M35: optimize_revisiting_pg O(m²) 遮挡检测
+- **文件**: src/storage/vector/hnsw/optimize.rs:138-161
+- **问题**: Revisiting PG Construction 的遮挡检测对每个候选节点与已选邻居计算距离，复杂度 O(m²) per node per layer。当 m=16 时可接受，但 m=64 时退化严重。
+- **修复建议**: 使用空间分区树加速遮挡检测。
+
+#### M36: PQ k-means 仅 10 次迭代
+- **文件**: src/storage/vector/hnsw/pq.rs:45
+- **问题**: 产品量化的 K-Means 训练仅迭代 10 次，对于高维数据（768D）通常需要 50-100 次才能收敛。未收敛的码本导致量化误差增大，搜索召回率下降。
+- **修复建议**: 增加迭代次数到 50+，或添加收敛检测（质心移动 < epsilon 时停止）。
+
+#### M37: reencode_all_pq 双 pass 设计
+- **文件**: src/storage/vector/hnsw/pq.rs:121-131
+- **问题**: 先收集所有需要重编码的 (id, vector) 对到 Vec，再逐个应用新编码。双 pass 设计在大数据集上产生不必要的内存峰值。
+- **修复建议**: 单 pass 遍历并就地更新。
+
+#### L20: encode_pq 暴力搜索 256 个质心
+- **文件**: src/storage/vector/hnsw/pq.rs:68-86
+- **问题**: 每个子空间编码时暴力遍历 256 个质心找最近。256 个质心数量不大，但在批量编码（百万级向量）时累积开销可观。
+- **修复建议**: 使用 KD-tree 或 ball-tree 加速质心查找。
+
+### Engine Router（4 文件）
+
+#### M47: try_crack_partition clone 成员 ID
+- **文件**: src/storage/vector/crack_ivf/partitioning.rs:22
+- **问题**: 分区时 clone 整个成员 ID Vec，分区操作本身已是 O(n) 不会更差，但额外内存分配可避免。
+- **修复建议**: 使用 `drain` 或 `split_off` 移动数据。
+
+#### L25: bisect_kmeans 仅用前 20 个向量选初始中心
+- **文件**: src/storage/vector/crack_ivf/partitioning.rs:131
+- **问题**: K-Means++ 初始化仅采样前 20 个向量，非随机采样。如果数据有序，初始中心不代表整体分布，影响分区质量。
+- **修复建议**: 随机采样或使用 reservoir sampling。
+
+### Graph Vector + IVF²（2 文件）
+
+#### M48: semantic_join O(n×m) 暴力搜索
+- **文件**: src/storage/vector/graph_vector.rs:387-396
+- **问题**: `semantic_join` 对两个图的节点做全配对距离计算，O(n×m) 复杂度。万级节点时退化为亿级操作。
+- **修复建议**: 使用 LSH 或 HNSW 索引加速 join。
+
+#### M49: ivf2.rs vectors 使用 HashMap 存储
+- **文件**: src/storage/vector/ivf2.rs:73
+- **问题**: 向量数据使用 `HashMap<u64, Vec<f32>>` 存储，遍历和距离计算时缓存局部性差（指针追逐）。对于 SIMD 向量化不友好。
+- **修复建议**: 使用 `(Vec<u64>, Vec<Vec<f32>>)` 平行数组或 `Vec<(u64, Vec<f32>)>` 连续存储。
+
+#### L26: graph_vector.rs lsh_initialized=false 不触发重建
+- **文件**: src/storage/vector/graph_vector.rs:159
+- **问题**: `add_node` 设置 `lsh_initialized = false` 但不触发 LSH 哈希表重建。后续搜索使用过时的 LSH 映射，可能遗漏新节点。
+- **修复建议**: 添加惰性重建：搜索时检查标志位，必要时重建。
+
+#### L27: ivf2.rs split_threshold 随数据量无限增长
+- **文件**: src/storage/vector/ivf2.rs:139
+- **问题**: 分裂阈值 = `base_threshold + log2(data_count)`，数据量增长时分区越来越不容易分裂，最终退化为少量大分区。
+- **修复建议**: 设置阈值上限，或使用自适应策略（基于分区查询热度）。
+
+### Meta Codec + Persist + RBAC（3 文件）
+
+#### M50: encode_meta_from_json 静默丢弃超大条目
+- **文件**: src/storage/vector/meta_codec.rs:19-20
+- **问题**: key > 255 字节或 value > 65535 字节的条目被静默跳过，无错误返回。元数据完整性无法保证。
+- **修复建议**: 返回错误或记录 warning 日志。
+
+#### M51: decode_meta_to_json 使用 from_utf8_lossy
+- **文件**: src/storage/vector/meta_codec.rs:46,56
+- **问题**: 与 WAL4 同类。非法 UTF-8 字节被替换为 `�`，元数据被篡改。
+- **修复建议**: 使用 `from_utf8` 返回错误。
+
+#### M52: load_store 缺失 PQ 段时静默继续
+- **文件**: src/storage/vector/persist.rs:167
+- **问题**: PKSV 格式读取时如果 PQ 段缺失，静默跳过。如果文件损坏导致 PQ 段丢失，加载后的索引缺少量化数据，搜索时 panic 或返回错误结果。
+- **修复建议**: 如果索引启用了 PQ 但文件无 PQ 段，返回加载错误。
+
+#### L28: rbac.rs get_searchable_vectors 每次分配新 HashSet
+- **文件**: src/storage/vector/rbac.rs:177
+- **问题**: 每次搜索权限检查都分配新 HashSet 收集可搜索向量 ID。高频查询场景下产生大量短生命周期堆分配。
+- **修复建议**: 缓存结果或使用 bitset。
+
+### SQ + VectorStream + Watermark + GPTuner（4 文件）
+
+#### L29: sq.rs encode 使用 assert! 而非返回 Result
+- **文件**: src/storage/vector/sq.rs:118
+- **问题**: `assert!(input.len() % 4 == 0)` 在维度不匹配时直接 panic，生产环境应返回错误。
+- **修复建议**: 改为 `if input.len() % 4 != 0 { return Err(...); }`。
+
+#### M53: vector_stream.rs process 使用 mem::take 临时移除算子
+- **文件**: src/storage/vector/vector_stream.rs:134
+- **问题**: `std::mem::take` 临时移除处理算子，处理完后放回。如果处理过程中 panic，算子丢失导致流引擎不可用。
+- **修复建议**: 使用 `as_mut()` 或 `get_mut()` 就地处理，避免移除。
+
+#### L30: TopK 使用 buffer.first() 作参考向量
+- **文件**: src/storage/vector/vector_stream.rs:185
+- **问题**: TopK 算子使用 buffer 中第一个向量作为距离参考，但 buffer 顺序取决于上游插入顺序，行为不一致且不可预测。
+- **修复建议**: 允许用户显式指定参考向量。
+
+#### M54: watermark verify 依赖内存中的 original_neighbor_pairs
+- **文件**: src/storage/vector/watermark.rs:206
+- **问题**: 水印验证依赖 `original_neighbor_pairs`（插入时保存的邻居排列），但该数据仅在内存中，进程重启后丢失。持久化水印无法验证。
+- **修复建议**: 将 original_neighbor_pairs 持久化到独立文件或元数据段。
+
+#### M55: gptuner recommend() 首次调用触发 RL warmup
+- **文件**: src/storage/vector/gptuner.rs:175-194
+- **问题**: 首次调用 `recommend()` 时触发 RL warmup（运行多轮模拟搜索），可能增加首次搜索延迟数秒。
+- **修复建议**: 异步后台 warmup，首次调用返回规则引擎默认值。
+
+### 其他模块
+
+#### L21: store/core.rs insert() 克隆 vector 3 次
+- **文件**: src/storage/vector/store/core.rs:224,244,247
+- **问题**: `insert()` 方法中 vector 被 clone 3 次分别传给 PDX、IVF²、SVFusion 引擎。对于 768 维 float32，每次 clone ~3KB，百万级插入时额外 ~9GB 数据复制。
+- **修复建议**: 使用 `Arc<Vec<f32>>` 共享，或按引擎需求切分子集引用。
+
+#### L22: store/search.rs recent_query_features.remove(0) O(n)
+- **文件**: src/storage/vector/store/search.rs:238
+- **问题**: 与 L13/LT2/M38 同类。`Vec::remove(0)` 移动所有后续元素。
+- **修复建议**: 使用 `VecDeque`。
+
+#### L24: router_search.rs quake_stats 仅用于 debug 日志
+- **文件**: src/storage/vector/engine_router/router_search.rs:33-59
+- **问题**: 每次搜索计算 quake_stats（多轮统计聚合），结果仅用于 debug 级别日志。Release 模式下 debug 日志被编译器优化掉，但计算仍执行。
+- **修复建议**: 用 `#[cfg(debug_assertions)]` 包裹，或使用 `log_enabled!(Level::Debug)` 短路。
+
+#### L23: store/meta.rs selectivity 语义与 H34/HO1 同类
+- **文件**: src/storage/vector/store/meta.rs:39
+- **问题**: `estimated_selectivity = 1.0 - sample_passed / sample_total` 与 H34 发现的 selectivity 语义反转相同。HybridOptimizer 使用此值选择策略时，语义反转导致策略选择与预期相反。
+- **修复建议**: 统一 selectivity 定义为 `passed / total`（高选择率 = 更多数据通过过滤）。
+
+---
+
+## 二十四、第九轮统计
+
+| 严重程度 | 原数量 | 本轮新增 | **累计** |
+|---------|-------|----------|----------|
+| Critical | 7 | 0 | **7** |
+| High | 37 | 8 | **45** |
+| Medium | 60 | 14 | **74** |
+| Low | 41 | 8 | **49** |
+| **总计** | **145** | **30** | **175** |
+
+### 重点新增问题
+
+- **H36**: insert.rs 不必要 vector.clone()（按值传递已 owned）
+- **H37**: insert.rs remove() O(cache×layers×neighbors) 缓存清理
+- **H38**: merge.rs 逐个 insert O(n×M×log(n)) + 双倍内存
+- **H39**: core.rs 四个构造函数 30+ 行重复初始化
+- **H40**: search.rs bloom false negative 静默返回空结果
+- **H41**: distance.rs SIMD cosine norm 累积 bug（非 8 对齐维度）
+- **H42**: router_core.rs train_ivf_pq 双重 clone 向量
+- **H43**: router_search.rs 每次 search 获取写锁串行化
+- **M38**: core.rs Vec::remove(0) O(n) 延迟记录
+- **M39**: features.rs 空 store 合成数据训练压缩器
+- **M41**: search.rs QUERY_REGION_QF 全局静态跨实例污染
+- **M43**: search_extra.rs accuracy 恒为 0.95（逻辑错误）
+- **M46**: router_search.rs GBK 编码损坏
+- **M50**: meta_codec.rs 静默丢弃超大元数据条目
+- **M54**: watermark.rs verify 依赖内存数据，重启后失效
+- **M55**: gptuner.rs 首次 recommend 触发同步 RL warmup
+
+### 覆盖进度更新
+
+| 模块目录 | 已审文件 | 完成度 |
+|---------|--------|--------|
+| src/executor | 42/52 | **81%** |
+| src/protocol | 13/15 | 87% |
+| src/storage/gpu | 15/15 | **100%** |
+| src/storage/wal | 5/5 | **100%** |
+| src/storage/bitcask | 28/50+ | **56%** |
+| src/storage/vector/transql | 4/4 | **100%** |
+| src/storage/vector/litune | 4/4 | **100%** |
+| src/storage/vector/hybrid_optimizer | 4/4 | **100%** |
+| src/storage/vector/quake_adaptive | 4/4 | **100%** |
+| src/storage/vector/pdx_layout | 3/3 | **100%** |
+| src/storage/vector/id_compression | 4/4 | **100%** |
+| src/storage/vector/turbo_quant | 4/4 | **100%** |
+| src/storage/vector/svfusion | 3/3 | **100%** |
+| src/storage/vector/hnsw_ops | 3/3 | **100%** |
+| src/storage/vector/semantic_cache | 3/3 | **100%** |
+| src/storage/vector/hnsw | 13/13 | **100%** |
+| src/storage/vector/ivf_pq | 5/5 | **100%** |
+| src/storage/vector/self_learning | 8/8 | **100%** |
+| src/storage/vector/store | 7/7 | **100%** |
+| src/storage/vector/engine_router | 4/4 | **100%** |
+| src/storage/vector/crack_ivf | 4/4 | **100%** |
+| src/storage/vector (其他) | ~20/~20 | **100%** |
+| src/crypto | 18/25 | 72% |
+| src/entity | 6/7 | 86% |
+| src/mcp | 8/10 | 80% |
+
+### 改进后总可测试性评分: **24/100**（持平）
+加分: SIMD 距离计算模块化设计合理（+2），向量子系统 100% 覆盖（+2）
+扣分: SIMD cosine norm bug 影响正确性（-1），全局静态变量跨实例污染（-1）
+
+---
+
+# 附录 E: 第九轮审查文件清单
+
+## 本轮新增已审查文件（~35 文件）
+
+### Vector — HNSW Search + Core (8/8 = 100%)
+- [✓] src/storage/vector/hnsw/search_mips.rs
+- [✓] src/storage/vector/hnsw/search_navi.rs
+- [✓] src/storage/vector/hnsw/search_shg.rs
+- [✓] src/storage/vector/hnsw/insert.rs
+- [✓] src/storage/vector/hnsw/merge.rs
+- [✓] src/storage/vector/hnsw/optimize.rs
+- [✓] src/storage/vector/hnsw/pq.rs
+- [✓] src/storage/vector/hnsw/types.rs
+
+### Vector — Store (6/6 = 100%)
+- [✓] src/storage/vector/store/core.rs
+- [✓] src/storage/vector/store/features.rs
+- [✓] src/storage/vector/store/meta.rs
+- [✓] src/storage/vector/store/search.rs
+- [✓] src/storage/vector/store/search_alt.rs
+- [✓] src/storage/vector/store/search_extra.rs
+
+### Vector — Engine Router (4/4 = 100%)
+- [✓] src/storage/vector/engine_router/mod.rs
+- [✓] src/storage/vector/engine_router/adaptive.rs
+- [✓] src/storage/vector/engine_router/router_core.rs
+- [✓] src/storage/vector/engine_router/router_search.rs
+
+### Vector — CrackIVF (4/4 = 100%)
+- [✓] src/storage/vector/crack_ivf/mod.rs
+- [✓] src/storage/vector/crack_ivf/core.rs
+- [✓] src/storage/vector/crack_ivf/partitioning.rs
+- [✓] src/storage/vector/crack_ivf/search.rs
+
+### Vector — Other Modules (13/13 = 100%)
+- [✓] src/storage/vector/distance.rs
+- [✓] src/storage/vector/graph_vector.rs
+- [✓] src/storage/vector/ivf2.rs
+- [✓] src/storage/vector/meta_codec.rs
+- [✓] src/storage/vector/persist.rs
+- [✓] src/storage/vector/rbac.rs
+- [✓] src/storage/vector/sq.rs
+- [✓] src/storage/vector/vector_stream.rs
+- [✓] src/storage/vector/watermark.rs
+- [✓] src/storage/vector/gptuner.rs
+- [✓] src/storage/vector/mod.rs
+- [✓] src/storage/vector/ensemble_bloom/mod.rs
+- [✓] src/storage/vector/graph_gnn_rag/mod.rs
+
+---
+
+> **最后更新**: 2026-06-17 (第9轮完成) | **问题**: 175 | **轮次**: 9 | **覆盖**: ~72%
+
+---
+
+## 二十五、逐文件深度审查（第十轮 — crypto 全模块）
+
+### 大整数模块（4 文件）
+
+#### H44: U256/U512 构造函数使用 assert! 而非返回 Result
+- **文件**: src/crypto/big_int/u256.rs:37,80,96; u512.rs:85
+- **代码**:
+```rust
+assert!(bytes.len() <= 32, "U256: input too long");
+assert!(input.len() >= 8, "U256::from_u32_slice: need at least 8 u32");
+```
+- **问题**: `from_bytes_be`、`from_u32_slice`、`to_u32_slice` 使用 `assert!` 验证输入长度，非法输入直接 panic。生产环境应返回 `PksResult<Self>`。
+- **修复建议**: 改为 `if bytes.len() > 32 { return Err(...); }`。
+
+#### H45: EC scalar_mul 非常量时间执行
+- **文件**: src/crypto/ec.rs:134-147
+- **代码**:
+```rust
+while !exp.is_zero() {
+    if exp.is_odd() {
+        result = self.add(&result, &base);
+    }
+    base = self.double(&base);
+    exp = exp.shr1();
+}
+```
+- **问题**: 标准 double-and-add 算法根据指数位值有条件地执行加法，执行时间与标量值相关，存在时序侧信道攻击风险。SM2/SM9 用于数字签名，标量泄漏可恢复私钥。
+- **修复建议**: 使用 Montgomery ladder 或窗口法（always perform both add and double，conditional swap）。
+
+#### H46: hex_to_bytes 对奇数长度字符串 panic
+- **文件**: src/crypto/ec.rs:215-223
+- **代码**:
+```rust
+fn hex_to_bytes(hex: &str) -> Vec<u8> {
+    (0..hex.len())
+        .step_by(2)
+        .filter_map(|i| {
+            let byte_str = &hex[i..i + 2.min(hex.len() - i)];
+            // ...
+```
+- **问题**: 当 hex 字符串长度为奇数时，最后一个迭代 `i + 2 > hex.len()`，`2.min(hex.len() - i)` = 1，只取 1 个字符。`u8::from_str_radix` 对单字符成功但语义错误（"0" 被解析为 0x0 而非 0x00）。
+- **影响**: 当前所有调用使用固定偶数长度字符串，暂无实际 bug。
+- **修复建议**: 添加 `assert!(hex.len() % 2 == 0)` 或返回 Result。
+
+#### L31: U256::pow_mod 总是迭代 256 位
+- **文件**: src/crypto/big_int/u256.rs:246-258
+- **问题**: 无论指数实际位数，总是循环 256 次。对于小指数（如 2、3），浪费约 250 次无用的平方运算。
+- **修复建议**: 先计算指数有效位数 `exp.bit_len()`，只循环到最高位。
+
+#### L32: U512::sub 假设 self >= other 但无检查
+- **文件**: src/crypto/big_int/u512.rs:65-81
+- **问题**: 注释说明 "假设 self >= other"，但如果假设不满足，结果静默回绕。`mod_reduce` 中的减法依赖此假设但无 debug_assert。
+- **修复建议**: 添加 `debug_assert!(self.compare(other) >= std::cmp::Ordering::Equal)`。
+
+### 有限域模块（5 文件）
+
+#### M56: Fp 每个实例存储模数 p（32 字节冗余）
+- **文件**: src/crypto/field/fp.rs:14-17
+- **代码**:
+```rust
+pub struct Fp {
+    pub v: U256,
+    pub p: U256,  // 每个元素都存储模数
+}
+```
+- **问题**: Fp 元素每个 64 字节（v + p），但 p 在同一批运算中恒定。百万级 Fp 元素时，p 字段浪费 ~32MB 内存。
+- **修复建议**: 使用泛型参数 `Fp<const P: U256>` 或 trait-based 模数传递。
+
+#### M57: Fp::inv / U256::inv_mod 使用费马小定理 O(256) 次乘法
+- **文件**: src/crypto/field/fp.rs:73-78; big_int/u256.rs:241-243
+- **问题**: 求逆使用 `a^(p-2) mod p`，需要 256 次 mul_mod。扩展欧几里得算法只需 O(log p) ≈ 256 次加减法（远快于乘法）。
+- **修复建议**: 实现扩展欧几里得求逆，性能提升约 10-20 倍。
+
+#### M58: Fp6::sqr 使用通用乘法实现
+- **文件**: src/crypto/field/fp6.rs:90-107
+- **问题**: 平方运算复用通用乘法逻辑。Fp6 平方可通过减少乘法次数优化（6 次 mul → 3 次 sqr + 3 次 mul），约节省 30% 运算。
+- **修复建议**: 实现专用平方公式。
+
+#### M59: Fp6::inv 存在未使用变量
+- **文件**: src/crypto/field/fp6.rs:112-113
+- **代码**:
+```rust
+let _zero = Fp2::zero(p);
+let _one = Fp2::one(p);
+```
+- **问题**: `_zero` 和 `_one` 声明后从未使用，占用栈空间且增加编译时间。
+- **修复建议**: 删除未使用变量。
+
+#### M60: Fp12::sqr 注释声称 "Chung-Hasan SQR3" 但实现为基本算法
+- **文件**: src/crypto/field/fp12.rs:95-110
+- **问题**: 注释说 "Chung-Hasan SQR3 算法"，但实现是 `(a² + b²·v, 2ab)`，即基本 Fp12 平方。Chung-Hasan SQR3 使用 3 次 Fp6 平方而非 1 次 Fp6 平方 + 1 次 Fp6 乘法，可节省 ~25% 运算。
+- **修复建议**: 实现真正的 SQR3 算法或修正注释。
+
+### SM4 模块（1 文件）
+
+#### H47: SM4 decrypt_block 每次调用分配新 [u32; 32] 数组
+- **文件**: src/crypto/sm4.rs:117-123
+- **代码**:
+```rust
+pub fn decrypt_block(&self, block: &[u8; 16]) -> [u8; 16] {
+    let mut rk_rev = [0u32; 32]; // 每次解密都重新反转轮密钥
+    for (i, r) in rk_rev.iter_mut().enumerate() {
+        *r = self.rk[31 - i];
+    }
+    self.crypt(block, &rk_rev)
+}
+```
+- **问题**: 解密时每次调用都反转 32 个轮密钥。批量解密场景（如 CBC 解密整个文件）浪费大量 CPU。
+- **修复建议**: 在构造函数中同时生成 `rk_rev`，存储在 Sm4Cipher 字段中。
+
+#### M61: pkcs7_unpad 在 truncate 后 clone 整个 Vec
+- **文件**: src/crypto/sm4.rs:296-297
+- **代码**:
+```rust
+data.truncate(data.len() - pad_len);
+Some(data.clone())  // clone 已 truncate 的 Vec
+```
+- **问题**: `data` 已经被 truncate 到正确长度，直接返回即可。`clone()` 创建不必要的堆副本。
+- **修复建议**: 改为 `Some(std::mem::take(data))` 或调整签名返回 `&[u8]`。
+
+#### M62: ghash_mul 逐位循环，无查表优化
+- **文件**: src/crypto/sm4.rs:311-337
+- **问题**: GF(2^128) 乘法逐位处理 128 次，每次做条件异或和移位。标准优化使用 4-bit 或 8-bit 查表，性能提升 4-16 倍。
+- **修复建议**: 实现 Shoup's 查表乘法或 CLMUL 指令（如果目标平台支持）。
+
+#### L33: SM4 encrypt_with_random_nonce 不含 AAD
+- **文件**: src/crypto/sm4.rs:225-253
+- **问题**: GCM 认证标签计算中 GHASH 仅处理密文，不含 AAD（附加认证数据）。函数名暗示完整 GCM，但缺少 AAD 支持。
+- **影响**: 当前用例（纯加密）可接受，但扩展到认证加密时需添加 AAD 参数。
+
+### SM3 模块（3 文件）
+
+#### M63: SM3 pad 总是返回 2 个块
+- **文件**: src/crypto/sm3/core.rs:138-161
+- **问题**: `pad()` 返回 `[[u8; 64]; 2]`，即使尾部 < 56 字节只需 1 个块。多分配 64 字节且调用方需判断是否使用第二块。
+- **修复建议**: 返回 `(usize, [[u8; 64]; 2])` 表示实际块数，或返回 Vec。
+
+#### L34: SM3 gpu_batch_hash pad_message 潜在溢出
+- **文件**: src/crypto/sm3/hash.rs:182
+- **代码**:
+```rust
+let mut padded = Vec::with_capacity((msg_len + padding_len + 8) as usize);
+```
+- **问题**: 对于接近 `usize::MAX` 的消息长度，加法可能溢出。虽然实际场景不可能有如此大的单条消息。
+- **影响**: 极低风险。
+
+### SM2 模块（4 文件）
+
+#### H48: SM2 sign/encrypt 无限重试循环
+- **文件**: src/crypto/sm2/sign.rs:41-76; encrypt.rs:18-59
+- **问题**: 签名和加密的随机数生成循环无最大迭代限制。如果 CSPRNG 持续产生 k=0 或 k≥n（理论上概率 ~2^-256），循环永不终止。更现实的风险是 CSPRNG 故障时的无限循环。
+- **修复建议**: 添加最大重试次数（如 100），超限返回错误。
+
+#### H49: SM9 全部操作因 sm9_pairing_available 返回 false 而被阻断
+- **文件**: src/crypto/sm9/pairing.rs:77-79
+- **代码**:
+```rust
+pub fn sm9_pairing_available() -> bool {
+    false  // 硬编码返回 false
+}
+```
+- **问题**: 所有 SM9 签名、验签、密钥封装、解封操作在入口处检查此函数，返回 false 时直接返回错误。SM9 模块完全不可用。
+- **修复建议**: 实现 G2/Fp2 点模型（twist map）后启用，或添加 feature flag 控制。
+
+#### H50: SM2/SM9 KDF 函数重复实现
+- **文件**: src/crypto/sm2/encrypt.rs:111-124; src/crypto/sm9/key.rs:113-126
+- **问题**: 两个文件中的 `kdf()` 函数实现完全相同（基于 SM3 的密钥派生函数），违反 DRY 原则。修改一处需同步另一处。
+- **修复建议**: 提取到 `crypto/kdf.rs` 共享模块。
+
+#### H51: SM2 from_private_key 不验证私钥范围
+- **文件**: src/crypto/sm2/key.rs:40-48
+- **问题**: `from_private_key` 直接从字节构造密钥对，不验证私钥 d ∈ [1, n-1]。如果传入 d=0 或 d≥n，后续签名/加密行为未定义。
+- **修复建议**: 添加范围检查 `if d.is_zero() || !d.lt(&curve.n) { return Err(...); }`。
+
+#### L35: SM2 DEFAULT_ID 硬编码
+- **文件**: src/crypto/sm2/key.rs:66
+- **代码**:
+```rust
+pub const DEFAULT_ID: &[u8] = b"1234567890ABCDEF";
+```
+- **问题**: SM2 标准默认 ID 应为 `"1234567812345678"`（128 bit），这里使用 16 字节 ASCII 字符串，与标准不一致。
+- **修复建议**: 确认标准默认值并修正。
+
+#### L36: SM2 sm2_decrypt 返回 Option 而非 PksResult
+- **文件**: src/crypto/sm2/encrypt.rs:63
+- **问题**: 解密失败返回 `None`，丢失错误原因（格式错误 vs C3 验证失败）。调用方无法区分错误类型。
+- **修复建议**: 返回 `PksResult<Vec<u8>>`，使用不同错误变体。
+
+#### L37: SM2 verify 每次重新计算 ZA
+- **文件**: src/crypto/sm2/sign.rs:85-133
+- **问题**: 批量验签同一 ID 的多条消息时，每次都重新计算 `compute_za`（包含 SM3 哈希）。对于 1000 条消息的批量验证，额外 ~999 次无用的 ZA 计算。
+- **修复建议**: 提供 `verify_with_za` 接口，允许预计算 ZA。
+
+### SM9 模块（5 文件）
+
+#### H52: SM9 fp12_to_bytes 仅取最低层 Fp 值
+- **文件**: src/crypto/sm9/key.rs:129-131
+- **代码**:
+```rust
+pub(crate) fn fp12_to_bytes(f: &Fp12) -> Vec<u8> {
+    f.a.a.a.v.to_bytes_be().to_vec()  // 只取 32 字节
+}
+```
+- **问题**: Fp12 包含 12 个 Fp 元素（共 384 字节），但序列化时只取最底层的 1 个 Fp 值（32 字节）。签名验签中 `w = g^r` 的大部分信息丢失，安全性降低。
+- **修复建议**: 序列化所有 12 个 Fp 分量（384 字节），或使用压缩表示。
+
+#### H53: SM9 sign/wrap 无限重试循环
+- **文件**: src/crypto/sm9/sign.rs:41-71; wrap.rs:37-63
+- **问题**: 与 H48 同类。SM9 签名和密钥封装的随机数生成循环无最大迭代限制。
+- **修复建议**: 添加最大重试次数。
+
+#### M64: SM9 hash_to_scalar 使用不必要的 512 位乘法
+- **文件**: src/crypto/sm9/key.rs:109
+- **代码**:
+```rust
+h.mul_wide(&U256::ONE).mod_reduce(n)
+```
+- **问题**: `h * 1` 再 `mod_reduce` 等价于 `h mod n`。`mul_wide` 做 256×256→512 位乘法，然后 512 位模约简。直接用 `U512::from_u256(U256::ZERO, h).mod_reduce(n)` 即可。
+- **修复建议**: 避免乘法，直接构造 U512 后模约简。
+
+#### M65: SM9 bits_of 每次 Miller Loop 分配 Vec
+- **文件**: src/crypto/sm9/pairing.rs:193-209
+- **问题**: Miller Loop 调用 `bits_of(n)` 将 U256 展开为 `Vec<bool>`（最多 256 个元素）。每次配对计算都分配+释放堆内存。
+- **修复建议**: 使用位迭代器直接遍历，避免 Vec 分配。
+
+#### M66: SM9 sm9_unwrap 返回 Option 与 sm9_wrap 返回 PksResult 不一致
+- **文件**: src/crypto/sm9/wrap.rs:72-95 vs 21-63
+- **问题**: `sm9_wrap` 返回 `PksResult<(Vec<u8>, Vec<u8>)>`，但 `sm9_unwrap` 返回 `Option<Vec<u8>>`。错误信息不一致。
+- **修复建议**: 统一为 `PksResult`。
+
+#### M67: SM9 final_exponentiation 减法/加法 borrow/carry 逻辑复杂
+- **文件**: src/crypto/sm9/pairing.rs:121-142
+- **问题**: 计算 `p^4 - p^2 + 1` 时使用了条件 borrow/carry 检测（lines 121-142），逻辑复杂且容易出错。`p4_lo.compare(&p2)` 判断是否需要 borrow，但 `p4_lo.sub(&p2)` 在需要 borrow 时静默回绕。
+- **修复建议**: 使用 1024 位整数类型统一处理，或简化为 `(p4_hi, p4_lo).sub(p2).add(1)`。
+
+### RNG 模块（1 文件）
+
+#### L38: BCryptGenRandom 不检查具体错误码
+- **文件**: src/crypto/rng.rs:32-34
+- **问题**: 仅检查 `status == 0`（成功），不区分不同失败原因（如参数错误、权限不足）。
+- **影响**: 低风险，错误信息已通过返回值传递。
+
+### EC 模块（1 文件）
+
+#### L39: EC add 中 p1.y == zero 检查冗余
+- **文件**: src/crypto/ec.rs:89
+- **代码**:
+```rust
+if p1.y == zero || p2.y == zero || p1.y.v.add_mod(&p2.y.v, &self.p) == U256::ZERO {
+```
+- **问题**: `p1.y == zero` 已被 `p1.y.v.add_mod(&p2.y.v, ...).is_zero()` 涵盖（当 p2.y 也为零时）。但 p1.y=0 且 p2.y≠0 时，点加法的 λ 分母为零（dx 可能非零），需要特殊处理。
+- **分析**: 实际上当 p1.y=0 且 p1.x=p2.x 时，该点是 2-torsion 点，`p1.y.v.add_mod(&p2.y.v, ...)` = p2.y ≠ 0，会进入倍点分支。这是正确的。冗余检查无害但增加分支。
+- **修复建议**: 简化为 `if p1.y.v.add_mod(&p2.y.v, &self.p).is_zero()`。
+
+---
+
+## 二十六、第十轮统计
+
+| 严重程度 | 原数量 | 本轮新增 | **累计** |
+|---------|-------|----------|----------|
+| Critical | 7 | 0 | **7** |
+| High | 45 | 10 | **55** |
+| Medium | 74 | 12 | **86** |
+| Low | 49 | 8 | **57** |
+| **总计** | **175** | **30** | **205** |
+
+### 重点新增问题
+
+- **H44**: U256/U512 构造函数使用 assert! 而非 Result
+- **H45**: EC scalar_mul 非常量时间（时序侧信道攻击风险）
+- **H48**: SM2 sign/encrypt 无限重试循环
+- **H49**: SM9 pairing_available 硬编码 false，SM9 模块完全不可用
+- **H50**: SM2/SM9 KDF 函数重复实现
+- **H51**: SM2 from_private_key 不验证私钥范围
+- **H52**: SM9 fp12_to_bytes 仅取 32/384 字节，安全性降低
+- **M56**: Fp 每实例存储模数 p，32MB/百万元素
+- **M57**: 求逆使用费马 O(256) 次乘法 vs 欧几里得 O(log p)
+- **M62**: ghash_mul 逐位循环，无查表优化
+
+### 覆盖进度更新
+
+| 模块目录 | 已审文件 | 完成度 |
+|---------|--------|--------|
+| src/executor | 42/52 | **81%** |
+| src/protocol | 13/15 | 87% |
+| src/storage/gpu | 15/15 | **100%** |
+| src/storage/wal | 5/5 | **100%** |
+| src/storage/bitcask | 28/50+ | **56%** |
+| src/storage/vector | ~60/~60 | **100%** |
+| src/crypto/big_int | 4/4 | **100%** |
+| src/crypto/field | 5/5 | **100%** |
+| src/crypto/ec | 1/1 | **100%** |
+| src/crypto/rng | 1/1 | **100%** |
+| src/crypto/sm2 | 4/4 | **100%** |
+| src/crypto/sm3 | 3/3 | **100%** |
+| src/crypto/sm4 | 1/1 | **100%** |
+| src/crypto/sm9 | 5/5 | **100%** |
+| src/crypto | **24/24** | **100%** |
+| src/entity | 6/7 | 86% |
+| src/mcp | 8/10 | 80% |
+
+### 改进后总可测试性评分: **28/100**（+4）
+加分: crypto 模块全自研零依赖（+3），SM3/SM4 测试覆盖完整（+2），SM9 配对实现完整架构（+1）
+扣分: 时序侧信道风险（-1），SM9 模块不可用（-1），assert! panic（-1）
+
+---
+
+# 附录 F: 第十轮审查文件清单
+
+## 本轮新增已审查文件（~24 文件）
+
+### Crypto — Big Int (4/4 = 100%)
+- [✓] src/crypto/big_int/mod.rs
+- [✓] src/crypto/big_int/u256.rs
+- [✓] src/crypto/big_int/u512.rs
+- [✓] src/crypto/big_int/u512_div.rs
+
+### Crypto — Finite Field (5/5 = 100%)
+- [✓] src/crypto/field/mod.rs
+- [✓] src/crypto/field/fp.rs
+- [✓] src/crypto/field/fp4.rs
+- [✓] src/crypto/field/fp6.rs
+- [✓] src/crypto/field/fp12.rs
+
+### Crypto — EC + RNG (2/2 = 100%)
+- [✓] src/crypto/ec.rs
+- [✓] src/crypto/rng.rs
+
+### Crypto — SM2 (4/4 = 100%)
+- [✓] src/crypto/sm2/mod.rs
+- [✓] src/crypto/sm2/key.rs
+- [✓] src/crypto/sm2/sign.rs
+- [✓] src/crypto/sm2/encrypt.rs
+
+### Crypto — SM3 (3/3 = 100%)
+- [✓] src/crypto/sm3/mod.rs
+- [✓] src/crypto/sm3/core.rs
+- [✓] src/crypto/sm3/hash.rs
+
+### Crypto — SM4 (1/1 = 100%)
+- [✓] src/crypto/sm4.rs
+
+### Crypto — SM9 (5/5 = 100%)
+- [✓] src/crypto/sm9/mod.rs
+- [✓] src/crypto/sm9/key.rs
+- [✓] src/crypto/sm9/pairing.rs
+- [✓] src/crypto/sm9/sign.rs
+- [✓] src/crypto/sm9/wrap.rs
+
+### Crypto — Root (1/1 = 100%)
+- [✓] src/crypto/mod.rs
+
+---
+
+> **最后更新**: 2026-06-17 (第11轮完成) | **问题**: 230 | **轮次**: 11 | **覆盖**: ~88%
+> **续篇**: 第12轮起的新发现记录在 [CODE_REVIEW_FINDINGS_PART2.md](./CODE_REVIEW_FINDINGS_PART2.md)
+
+---
+
+# 附录 G: 第十一轮审查 — 存储辅助模块
+
+## 本轮新增已审查文件（~55 文件）
+
+### DiskANN — 磁盘向量索引 (8/8 = 100%)
+- [✓] src/storage/diskann/mod.rs
+- [✓] src/storage/diskann/index.rs
+- [✓] src/storage/diskann/helpers.rs
+- [✓] src/storage/diskann/vamana/mod.rs
+- [✓] src/storage/diskann/vamana/config.rs
+- [✓] src/storage/diskann/vamana/graph.rs
+- [✓] src/storage/diskann/pq/mod.rs
+- [✓] src/storage/diskann/pq/config.rs
+- [✓] src/storage/diskann/pq/codec.rs
+- [✓] src/storage/diskann/pq/kmeans.rs
+
+### Tiered Store — 分层存储 (7/7 = 100%)
+- [✓] src/storage/tiered_store/mod.rs
+- [✓] src/storage/tiered_store/config.rs
+- [✓] src/storage/tiered_store/warm_block.rs
+- [✓] src/storage/tiered_store/store/mod.rs
+- [✓] src/storage/tiered_store/store/core.rs
+- [✓] src/storage/tiered_store/store/tier_ops.rs
+- [✓] src/storage/tiered_store/store/stats.rs
+
+### BM25 — 全文检索 (9/9 = 100%)
+- [✓] src/storage/bm25/mod.rs
+- [✓] src/storage/bm25/predictor.rs
+- [✓] src/storage/bm25/rrf.rs
+- [✓] src/storage/bm25/hybrid.rs
+- [✓] src/storage/bm25/bench.rs
+- [✓] src/storage/bm25/index/mod.rs
+- [✓] src/storage/bm25/index/types.rs
+- [✓] src/storage/bm25/index/index_ops.rs
+- [✓] src/storage/bm25/index/search.rs
+
+### Filter Optimizer — 过滤优化器 (6/6 = 100%)
+- [✓] src/storage/filter_optimizer/mod.rs
+- [✓] src/storage/filter_optimizer/context.rs
+- [✓] src/storage/filter_optimizer/conditions.rs
+- [✓] src/storage/filter_optimizer/optimizer.rs
+- [✓] src/storage/filter_optimizer/scalar.rs
+- [✓] src/storage/filter_optimizer/stats.rs
+
+### CAMAL Tuner — 自适应调优器 (4/4 = 100%)
+- [✓] src/storage/camal_tuner/mod.rs
+- [✓] src/storage/camal_tuner/params.rs
+- [✓] src/storage/camal_tuner/cost_model.rs
+- [✓] src/storage/camal_tuner/tuner.rs
+
+### Storage 根目录独立文件 (22/22 = 100%)
+- [✓] src/storage/aeris_filter.rs
+- [✓] src/storage/bloom.rs
+- [✓] src/storage/ttl.rs
+- [✓] src/storage/learned_index.rs
+- [✓] src/storage/crdt.rs
+- [✓] src/storage/observer.rs
+- [✓] src/storage/observe.rs
+- [✓] src/storage/materialized_view.rs
+- [✓] src/storage/value_compress.rs
+- [✓] src/storage/text_dedup.rs
+- [✓] src/storage/quotient_filter.rs
+- [✓] src/storage/sandbox.rs
+- [✓] src/storage/pipeline_condition.rs
+- [✓] src/storage/pipeline.rs
+- [✓] src/storage/pax_parallel.rs
+- [✓] src/storage/pax_double_buffer.rs
+- [✓] src/storage/column_chunk_secure.rs
+- [✓] src/storage/agent_memory.rs
+- [✓] src/storage/adaptive_cache.rs
+- [✓] src/storage/hnsw_persist.rs
+- [✓] src/storage/auto_embed_remote.rs
+- [✓] src/storage/mod.rs
+
+---
+
+## 二十七、DiskANN 磁盘向量索引审查（10 文件）
+
+### H53: VamanaGraph build 时 clone 全部向量，双倍内存峰值
+- **文件**: src/storage/diskann/vamana/graph.rs:44
+- **代码**: `let all_vectors: Vec<(u64, Vec<f32>)> = vectors.to_vec();`
+- **问题**: build() 将所有向量 clone 一份到本地变量。对于 100 万 × 128 维向量，这额外消耗 ~500MB 内存。Vamana 图构建是离线操作，但嵌入式场景内存紧张。
+- **修复建议**: 使用引用 `&[(u64, Vec<f32>)]` 避免 clone，或使用 `Rc<Vec<f32>>` 共享所有权。
+
+### H54: random_init_neighbors 用 Vec::contains 去重，O(degree) 每次
+- **文件**: src/storage/diskann/vamana/graph.rs:71
+- **代码**: `if !neighbors.contains(&neighbor_id)`
+- **问题**: 对每个候选邻居做 O(degree) 线性搜索去重。degree=64 时每次插入需 64 次比较。构建 M=16 的图时影响显著。
+- **修复建议**: 使用 `HashSet<u32>` 做去重，构建完成后转为 `Vec<u32>`。
+
+### H55: optimize_neighbors 仅 2 轮迭代，可能不收敛
+- **文件**: src/storage/diskann/vamana/graph.rs:82
+- **代码**: `for _ in 0..2`
+- **问题**: Vamana 论文推荐 1-2 轮，但对高维数据（>100 维）或聚集分布的数据，2 轮可能不足以收敛到局部最优邻居集。影响图质量和搜索召回率。
+- **修复建议**: 使迭代次数可配置（通过 VamanaConfig），默认 2 轮，高维场景可调高。
+
+### H56: PQ encode 只用 L2 距离，与 metric_code 不一致
+- **文件**: src/storage/diskann/pq/codec.rs:41-44
+- **代码**: `let dist: f32 = sub_vec.iter().zip(centroid.iter()).map(|(a, b)| (a - b) * (a - b)).sum();`
+- **问题**: encode() 始终用 L2 距离查找最近质心，不区分 metric_code。但 asymmetric_distance() 会根据 metric_code 分派 L2/IP。当用户选择 IP 度量时，PQ 编码用 L2 距离量化，解码用 IP 距离估算，数学上不一致，会导致搜索质量下降。
+- **修复建议**: encode() 应根据 self.config.metric_code 选择对应距离函数（L2/IP/Cosine）。
+
+### H57: K-Means 初始质心取前 k 个数据点，k>n 时重复
+- **文件**: src/storage/diskann/pq/kmeans.rs:11
+- **代码**: `let mut centroids: Vec<Vec<f32>> = (0..k).map(|i| data[i % n].to_vec()).collect();`
+- **问题**: 当 k > n 时（如 256 个质心但只有 50 个训练向量），初始质心包含大量重复点。虽然后续迭代会移动质心，但初始质量差会导致收敛慢或陷入局部最优。
+- **修复建议**: k > n 时添加随机扰动：`data[i % n] + small_random_noise`。
+
+---
+
+## 二十八、Tiered Store 分层存储审查（7 文件）
+
+### H58: promote_block 双重 clone keys/deleted
+- **文件**: src/storage/tiered_store/store/tier_ops.rs:70-71
+- **代码**:
+```rust
+let keys = warm.keys.clone();
+let deleted = warm.deleted.clone();
+```
+- **问题**: 晋升操作先 clone keys 和 deleted，然后 warm 被消费（decompress）。实际上 warm 的 keys/deleted 可以直接 move 出来，不需要 clone。
+- **修复建议**: 先 `let keys = std::mem::take(&mut warm.keys);` 再 decompress，避免一次 clone。
+
+### H59: remove_block 用 Vec::retain 清理 cold_blocks，O(n)
+- **文件**: src/storage/tiered_store/store/stats.rs:48
+- **代码**: `self.cold_blocks.retain(|&x| x != block_idx);`
+- **问题**: cold_blocks 是 Vec<usize>，retain 需要遍历全部元素。如果 cold 层有大量块（如 10000+），每次删除都是 O(n)。
+- **修复建议**: 使用 `HashSet<usize>` 替代 `Vec<usize>`，O(1) 删除。
+
+---
+
+## 二十九、BM25 全文检索引擎审查（9 文件）
+
+### H60: 全局 QUERY_PREDICTOR 锁竞争瓶颈
+- **文件**: src/storage/bm25/index/search.rs:11
+- **代码**: `static QUERY_PREDICTOR: once_cell::sync::Lazy<Mutex<QueryPredictor>>`
+- **问题**: 每次 BM25 查询都要获取全局 Mutex 锁记录 term。在高并发场景（如 100+ QPS），锁竞争会成为瓶颈。且 search() 签名是 `&self`（设计为可并发读），但内部有 Mutex 写操作。
+- **修复建议**: 使用 `RwLock` 替代 `Mutex`，或使用无锁方案（如 crossbeam SkipMap）记录 term 频率。
+
+### H61: auto_tune 的 k1 只增不减，单调递增
+- **文件**: src/storage/bm25/index/search.rs:203
+- **代码**: `self.data.params.k1 = (self.data.params.k1 * 1.05).min(2.0);`
+- **问题**: 当查询历史超过 100 条时，k1 每次调用 auto_tune 都乘以 1.05（单调递增），最终稳定在 2.0。没有对应的"降低 k1"逻辑。如果初始 k1 已经偏高，这个自适应无意义。
+- **修复建议**: 根据实际查询性能（如平均响应时间）决定 k1 增减方向，而非仅看历史长度。
+
+---
+
+## 三十、Filter Optimizer 过滤优化器审查（6 文件）
+
+### H62: select_strategy 只检查第一个 block 的索引
+- **文件**: src/storage/filter_optimizer/stats.rs:88-98
+- **代码**: `ctx.block_metas.first().and_then(|m| m.bloom.as_ref())...`
+- **问题**: 判断是否存在 Bloom/ZoneMap 索引时只检查第一个块。如果第一个块没有索引但其他块有，会错误地选择 FullScan 策略，浪费已有的索引优化。
+- **修复建议**: 使用 `ctx.block_metas.iter().any(|m| m.bloom.is_some())` 检查任意块。
+
+### H63: numeric_range 对 Gt/Gte 只支持 i64，浮点精度丢失
+- **文件**: src/storage/filter_optimizer/conditions.rs:72-75
+- **代码**: `FilterCondition::Gt { value, .. } => value.as_i64().map(|v| (v + 1, i64::MAX)),`
+- **问题**: 当 value 是 Float64（如 3.14）时，`as_i64()` 返回 None，导致整个条件失效。Gt/Gte/Lt/Lte 的 numeric_range 都有此问题。只有 Between 有 f64 回退。
+- **修复建议**: Gt/Gte/Lt/Lte 也应先尝试 `as_f64()` 回退，或统一转换为 i64（乘以精度因子）。
+
+---
+
+## 三十一、CAMAL Tuner 自适应调优器审查（4 文件）
+
+### H64: get_latest_camal_params 返回不确定结果
+- **文件**: src/storage/camal_tuner/mod.rs:58
+- **代码**: `cache.values().last().cloned()`
+- **问题**: `HashMap::values()` 的迭代顺序是不确定的（取决于哈希种子和插入顺序）。`last()` 返回的是迭代器最后一次 yield 的值，而非"最新写入"的值。不同进程或重启后可能返回不同结果。
+- **修复建议**: 使用 `BTreeMap` 或维护一个 `latest_key: String` 字段跟踪最后写入的表名。
+
+---
+
+## 三十二、存储根目录独立文件审查（22 文件）
+
+### H65: CRDT OrSet tombstones 无限增长
+- **文件**: src/storage/crdt.rs:167
+- **代码**: `pub tombstones: Vec<String>,`
+- **问题**: OR-Set 的 tombstones（墓碑）只增不减。每次 remove 操作都向 tombstones 添加 tag，merge 时也合并墓碑。长时间运行后 tombstones 可能耗尽内存。
+- **修复建议**: 添加 tombstone 过期机制（如基于 LSN 或时间戳裁剪），或使用 LRU 限制 tombstones 最大数量。
+
+### H66: CRDT merge_data 递归无深度限制
+- **文件**: src/storage/crdt.rs:243
+- **代码**: `pub fn merge_data(local: &mut Value, remote: &Value, replica_id: &str) -> Value`
+- **问题**: 对嵌套 JSON 对象递归调用 merge_data，无深度限制。恶意或畸形的嵌套 JSON（如 1000 层深）会导致栈溢出。
+- **修复建议**: 添加 `max_depth` 参数，超过阈值返回错误或直接用 remote 覆盖。
+
+### H67: TTL cleanup_worker 线程无法优雅关闭
+- **文件**: src/storage/ttl.rs:106-111
+- **代码**: `std::thread::spawn(|| loop { std::thread::sleep(Duration::from_secs(60)); cleanup_expired(); });`
+- **问题**: Once 创建的清理线程是无限循环，没有退出条件。进程退出时线程可能被强杀。在测试场景中，每个测试进程都会创建一个新线程（Once 是进程级的），不会累积。
+- **修复建议**: 使用 `AtomicBool` 作为停止信号，或使用 `std::thread::park` 在空闲时阻塞。
+
+### H68: materialized_view 内部使用 serde_json::Value 违反二进制优先
+- **文件**: src/storage/materialized_view.rs:59
+- **代码**: `Rows(Vec<HashMap<String, Value>>)`
+- **问题**: 物化视图的内部数据存储使用 `serde_json::Value`，违反项目铁律一（二进制优先）。每行数据都是 JSON Value，内存开销比 CompactValue 大 3-5 倍。
+- **修复建议**: 内部存储使用 `CompactValue` 或 `Vec<u8>` 二进制格式，仅在 DSQP 接口边界转为 JSON。
+
+### H69: pipeline_condition eval_legacy 缺少边界检查
+- **文件**: src/storage/pipeline_condition.rs:182
+- **代码**: `let rest = condition[end + 1..].trim();`
+- **问题**: 当 `}` 是最后一个字符时，`end + 1` 可能越界（虽然 Rust 的 slice 会 panic 而非 UB）。应先检查 `end + 1 < condition.len()`。
+- **修复建议**: 添加边界检查：`if end + 1 >= condition.len() { return false; }`。
+
+### H70: sandbox QPS 窗口边界不准确
+- **文件**: src/storage/sandbox.rs:126-129
+- **代码**: `if elapsed >= 1 { state.window_start = Instant::now(); state.window_count = 0; }`
+- **问题**: QPS 窗口以秒为单位重置。在 1.99 秒时重置后，0.01 秒后的请求会开始新窗口。这意味着在 2 秒内可能通过 2 × max_qps 个请求（重置前最后 0.01 秒 + 重置后第一个完整秒）。
+- **修复建议**: 使用滑动窗口（如每 100ms 一个桶）或令牌桶算法替代秒级重置。
+
+### H71: TextDedup densify 填充伪值可能影响准确性
+- **文件**: src/storage/text_dedup.rs:120
+- **代码**: `self.bins[i] = seed_val.wrapping_add(fnv1a_hash(&i.to_le_bytes()));`
+- **问题**: densify 用 seed + hash(i) 填充空 bin。这些伪值在两个 sketch 比较时如果碰巧相等，会产生假阳性。Li et al. 2012 的 densification 有更严格的理论保证。
+- **修复建议**: 使用标准 densification 算法（取非空邻居 bin 的最小值），而非自定义伪值生成。
+
+### H72: adaptive_cache heat_score 频率项权重溢出
+- **文件**: src/storage/adaptive_cache.rs:104
+- **代码**: `pattern.heat_score = hit_ratio * 0.7 + frequency * 100.0 * 0.3;`
+- **问题**: frequency = pattern_total / total_queries。当 total_queries 很小（如 10）且 pattern_total=10 时，frequency=1.0，heat_score = 0.7×1.0 + 1.0×100×0.3 = 30.7。远超 [0,1] 范围。后续 `avg_heat > 0.5` 的判断会被这个异常值影响。
+- **修复建议**: 将 frequency 映射到 [0,1] 范围，如 `frequency.min(1.0)` 或使用对数缩放。
+
+---
+
+## 第十一轮模块覆盖率更新
+
+| 模块 | 已审/总文件 | 覆盖率 |
+|------|------------|--------|
+| src/executor | 42/52 | 81% |
+| src/protocol | 13/15 | 87% |
+| src/storage/gpu | 15/15 | 100% |
+| src/storage/wal | 5/5 | 100% |
+| src/storage/bitcask | 28/50+ | 56% |
+| src/storage/vector | ~60/~60 | 100% |
+| src/storage/diskann | 10/10 | **100%** |
+| src/storage/tiered_store | 7/7 | **100%** |
+| src/storage/bm25 | 9/9 | **100%** |
+| src/storage/filter_optimizer | 6/6 | **100%** |
+| src/storage/camal_tuner | 4/4 | **100%** |
+| src/storage (根目录) | 22/22 | **100%** |
+| src/crypto | 24/24 | 100% |
+| src/entity | 6/7 | 86% |
+| src/mcp | 8/10 | 80% |
+
+### 第十一轮总可测试性评分: **30/100**（+2）
+加分: 存储辅助模块全覆盖（+2），FilterOptimizer 四级瀑布架构设计良好（+1）
+扣分: BM25 全局锁瓶颈（-1），CRDT tombstones 无限增长（-1），encode/metric 不一致（-1）

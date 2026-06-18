@@ -172,6 +172,7 @@ impl WhenCondition {
 
     // ── 旧格式字符串解析（向后兼容）──
 
+    /// H69 修复：添加边界检查，防止 condition[end + 1..] 越界 panic
     fn eval_legacy(condition: &str, ctx: &HashMap<String, Value>) -> bool {
         if condition.is_empty() {
             return true;
@@ -180,7 +181,12 @@ impl WhenCondition {
         if condition.starts_with("${") {
             if let Some(end) = condition.find('}') {
                 let var_path = &condition[2..end];
-                let rest = condition[end + 1..].trim();
+                // H69 修复：检查 end + 1 是否越界
+                let rest = if end + 1 < condition.len() {
+                    condition[end + 1..].trim()
+                } else {
+                    ""
+                };
                 if let Some(val) = Self::resolve_legacy_var(var_path, ctx) {
                     if let Some(eq_idx) = rest.find("==") {
                         return val == rest[eq_idx + 2..].trim();
@@ -188,7 +194,7 @@ impl WhenCondition {
                     if let Some(ne_idx) = rest.find("!=") {
                         return val != rest[ne_idx + 2..].trim();
                     }
-                    return val != "null" && val != "false" && val != "0";
+                    return !rest.is_empty() && val != "null" && val != "false" && val != "0";
                 }
                 return false;
             }

@@ -1,8 +1,9 @@
 # PKS-DB 状态总览与路线图
 
-> **最后更新**: 2026-06-14（Code Review 后修正）
+> **最后更新**: 2026-06-18（批次 8 修复：30 个问题交叉验证 + 18 项真 Bug 修复 + 3 项缺陷二次修复）
 > **交叉验证**: 基于代码验证，避免重复造轮子
-> **源文档整合**: roadmap.md + development-status.md + benchmark_vector_results.md
+> **源文档整合**: roadmap.md + development-status.md + benchmark_vector_results.md + ROADMAP1.md + DSQP_V05_DESIGN.md + emdb.md
+> **论文总览**: pks-db 90+ 篇 + 非 pks-db 模块 30 篇 = **全项目 120+ 篇论文**
 
 ---
 
@@ -154,6 +155,127 @@
 | **Patience in Proximity (质量饱和早停)** | ECIR 2025 (Waterloo) | 追踪候选质量饱和度，连续无改善即早停 | search_layer_from 内嵌 | ✅ 已采纳 v0.8.1 |
 | **Revisiting PG Construction (图构建加速)** | VLDB 2025 (CUHK) | RNG 遮挡检测 + 双向连接优先剪枝 | optimize_revisiting_pg() | ✅ 已采纳 v0.8.1 |
 | **DOT (动态旋钮选择)** | VLDB 2025 (Orange/Inria) | RFECV 参数重要性评估 + 贝叶斯优化 | DotKnobSelector | ✅ 已采纳 v0.8.1 |
+
+### 第八轮调研（2026-06-17）— docs 目录交叉验证补全
+
+> 以下论文散布在 ROADMAP1.md、DSQP_V05_DESIGN.md、emdb.md、binary-codec.md 等文档中，之前未纳入 PROJECT_STATUS.md
+
+#### 存储引擎与过滤器
+
+| 论文 | 来源 | 核心思想 | 采纳状态 |
+|------|------|----------|----------|
+| **Tidehunter** | arXiv 2602, 2026 | 永续 WAL 架构，吞吐量是 RocksDB 8.4x | ✅ 参考验证（Bitcask 架构正确性论证依据） |
+| **ByteStore Discard-Based GC** | FAST 2026 | 字节跳动 Stripe 级 GC，Dead Map 设计 | ✅ 参考验证（GC 设计基础） |
+| **HashKV** | ATC 2018 | 哈希分区 GC 策略 | ✅ 参考验证 |
+| **ARCADE** | SIGMOD 2025 | 统一磁盘二级索引 + Continuous ASYNC | ✅ 参考验证 |
+| **BVLSM** | 2025 | WAL 阶段分离 | ✅ 参考验证 |
+| **Ribbon Filter** | SIGMOD 2022 | 比 Bloom 省 30% 空间 | ✅ 参考验证（阿里 Lindorm 验证） |
+| **Memento Filter** | SIGMOD 2025 | 首个动态范围过滤器 | 📋 远期参考（Aeris 已覆盖范围过滤） |
+| **Hourglass** | SIGMOD 2025 | 自适应范围过滤器，抗关联查询 | 📋 远期参考 |
+| **ChainedFilter** | SIGMOD 2024 | 链式组合过滤理论 | 📋 远期参考 |
+| **SIEVE** | NSDI 2024 | 比 LRU 更高效的缓存淘汰 | 📋 远期参考 |
+| **S3-FIFO** | ATC 2023 | 缓存淘汰策略 | 📋 远期参考 |
+| **TinyUFO** | Rust 2026 | 1.487 亿 ops/s 缓存，比 moka 快 10x | 📋 远期参考 |
+| **FrozenHot Cache** | SIGMOD 2023 | 冷热分离缓存 | 📋 远期参考 |
+| **LZ4** | Collet 2013 | 极速压缩算法 | ✅ 已采纳（value_compress.rs） |
+
+#### 查询优化与 Agent Memory
+
+| 论文 | 来源 | 核心思想 | 采纳状态 |
+|------|------|----------|----------|
+| **APQO** | SIGMOD 2026 (OceanBase/华东师大) | 持续演化的计划缓存，长尾延迟降 3 个数量级 | 📋 远期参考 |
+| **PLARQ** | SIGMOD 2026 (UQ+WHU) | 参数化查询优化，420x 性能提升 | 📋 远期参考 |
+| **SPQO** | 2024 | 安全计划缓存复用 | 📋 远期参考 |
+| **DataSwift** | 2025 | LLM+GNN+Thompson Sampling 安全查询优化 | 📋 远期参考 |
+| **Plan-based AQP** | ICDE 2026 | 磁盘数据库计划缓存价值验证 | 📋 远期参考 |
+| **CompassDB** | arXiv 2024 | Perfect Hash 替代 LSM-Tree，点查 O(1) | ⛔ 不采纳（Bitcask O(1) 已满足） |
+| **GEM** | arXiv 2605, 2026 | Agent 记忆四算子（ingestion/revision/forgetting/retrieval） | 📋 远期参考 |
+| **D-MEM** | arXiv 2026.03 | 多巴胺门控 Agent 记忆，Fast/Slow 路由，token 降 80% | 📋 远期参考 |
+| **Mem0** | 2026 | Graph Memory，P95 延迟降 91% | 📋 远期参考 |
+| **QueryWeaver** | FalkorDB 2026 | 知识图谱做 Text-to-SQL 多表 JOIN 路径推导 | 📋 远期参考 |
+| **CactusDB** | ICDE 2026 | SQL+AI 协同执行框架 | 📋 远期参考 |
+| **ATCC** | arXiv 2026 | 专为 AI Agent 的自适应并发控制 | 📋 远期参考 |
+| **SALI** | SIGMOD 2024 | 自适应学习型索引，64 线程 2.04x | 📋 远期参考 |
+| **SCION** | arXiv 2026 | 在线自动选最优缓存策略 | 📋 远期参考 |
+| **EDBT PGM in LSM** | EDBT 2026 | 学习型索引在大内存下收益递减 | ✅ 参考验证 |
+| **NeurCC** | CIDR 2025/SIGMOD 2026 | RL 并发控制 | ⛔ 不采纳（无地理复制场景） |
+
+#### 列存与 SIMD 优化
+
+| 论文 | 来源 | 核心思想 | 采纳状态 |
+|------|------|----------|----------|
+| **BitWeaving** | SIGMOD 2013 | 按位重排 + SIMD 批量比较 | ✅ 参考验证（SIMD 列存思想已融入 filter.rs） |
+| **ByteSlice** | SIGMOD 2015 | SIMD 友好的列布局 | ✅ 参考验证 |
+| **C-Store / X100** | VLDB 2005 | 列存 + 向量化执行鼻祖 | ✅ 参考验证 |
+| **Lance Columnar** | arXiv 2025 | SSD 优化的列存格式 | ✅ 参考验证 |
+| **L3** | SIGMOD 2026 (清华) | GPU-Native 列存加速 | ✅ 参考验证 |
+| **F3** | SIGMOD 2025 (清华/CMU) | 列存引擎参考 | ✅ 参考验证 |
+| **simdjson** | ATC 2021 | SIMD JSON 解析，3-10 GB/s | 📋 远期参考 |
+
+#### 其他参考
+
+| 论文 | 来源 | 核心思想 | 采纳状态 |
+|------|------|----------|----------|
+| **EncDB-FR3** | IEEE 2025 | 加密数据库故障恢复 | 📋 远期参考 |
+| **SAFENLIDB** | arXiv 2025 | 安全 Text-2-DSQP | 📋 远期参考 |
+| **YantrikDB** | Rust 项目 | 记忆引擎：时间衰减+语义压缩 | ✅ 参考验证 |
+| **SurrealDB 3.0** | Rust 项目 | 关系+图+向量统一引擎参考 | ✅ 参考验证 |
+| **VelesDB** | Rust 项目 | 向量+属性图+列式三引擎参考 | ✅ 参考验证 |
+| **PostgreSQL-V** | CIDR 2026 | 解耦向量索引 | ⛔ 不采纳（pks-db 已是解耦架构） |
+| **TiDB AI-Native** | PingCAP 2026 | "AI agents are the new primary users" | ✅ 参考验证 |
+| **Tiger Data** | 2025.10 | Fluid Storage zero-copy | ✅ 参考验证 |
+| **AgentDB** | 2025 | 数据库即文件 | ✅ 参考验证 |
+| **Bauplan Labs** | 2025 | Git-for-Data | ✅ 参考验证 |
+
+### 非 pks-db 模块论文（2026-06-17 补全）
+
+> 以下论文分布在 pks-sandbox、pks-test-autonomy、pks-kernel、pks-self-healing 模块中
+
+#### pks-sandbox — AI 沙盘模拟引擎（17 篇）
+
+| 论文 | 来源 | 核心思想 | 实现文件 |
+|------|------|----------|----------|
+| **PLOTTER** | arXiv 2026 (CAS/Tencent) | 图推理驱动复杂叙事生成 | `core/narrative_graph.py` |
+| **SNAP** | arXiv 2026 | 计划驱动可控叙事生成 | `core/snap_narrative.py` |
+| **ToM-agent** | arXiv 2025 | LLM 作为心智理论感知 Agent | `core/theory_of_mind.py` |
+| **Self-Evolving Agents Survey** | arXiv 2025 | 自演化 Agent 综述 | `core/adaptive_params.py` |
+| **BDI Mental State** | ACM 2025 | 哲学心智方法论 NPC 行为 | `core/bdi_agent.py` |
+| **Story Sifting** | ACM 2025 | 可组合故事筛选模式 | `core/story_sifter.py` |
+| **Collective Memory** | Park et al. 2024 | Generative Agents II 集体记忆 | `core/collective_memory/` |
+| **Knowledge Graph Narrative** | ACL 2024 | 知识图谱增强叙事生成 | `core/narrative_kg/` |
+| **Intent-Driven Planning** | AAAI 2024/2025 | 意图驱动叙事规划 | `core/intent_planner/` |
+| **Emotional Trajectory** | EMNLP 2024 | 长篇叙事情感轨迹分析 | `core/dramatic_arc/` |
+| **Dramatic Tension** | ICIDS 2024 | 交互叙事张力建模 | `core/dramatic_arc/` |
+| **GLDM** | ICIDS 2024 | 目标驱动戏剧管理 | `core/intent_planner/` |
+| **Neighborly** | CoG 2022 (UCSC) | 模拟涌现叙事沙盒 | `DEV_PLAN_CAUSAL_ENGINE.md` |
+| **Social Planning** | AAAI AIIDE 2008 | 心智理论叙事生成 | `DEV_PLAN_CAUSAL_ENGINE.md` |
+| **StoryBox** | AAAI 2026 | 叙事生成系统 | `CHANGELOG.md` |
+| **DiriGent** | AAAI 2025 | 叙事导演系统 | `CHANGELOG.md` |
+| **BookWorld** | ACL 2025 | 书籍世界模拟 | `CHANGELOG.md` |
+
+#### pks-test-autonomy — AI 自动化测试（12 篇）
+
+| 论文 | 来源 | 核心思想 | 实现文件 |
+|------|------|----------|----------|
+| **AgentAssay** | arXiv:2603.02601, 2026 | 非确定性 Agent 回归测试 | `tools/agent_testing/` |
+| **Structural Testing of LLM Agents** | arXiv:2601.18827, 2026 | LLM Agent 结构化测试 | `tools/agent_testing/` |
+| **RAG for Software Testing** | arXiv:2604.15270, 2026 | RAG 增强软件测试 | `tools/rag/` |
+| **Metamorphic Testing + LLMs** | ACM Comput. Surv. 2026 | 双向赋能变异测试 | `tools/metamorphic/` |
+| **FlakyGuard** | ASE 2025 | Flaky 测试检测 | `tools/flaky/` |
+| **FlakyLens** | OOPSLA 2025 | Flaky 测试根因分析 | `tools/flaky/` |
+| **ASTER** | ICSE 2025 | 测试自然度评估 | `quality/gate/gate16_naturalness.py` |
+| **PALM** | arXiv 2025 | 路径枚举器 | `core/agents/inspector.py` |
+| **Healer** | arXiv:2408.01055, 2024 | 运行时错误恢复 | `pks-self-healing/` |
+| **AI 原生测试 7 层架构** | 2026 奇点智能技术大会 | AI 测试分层架构 | `architecture/` |
+| **CoverUp** | — | 覆盖驱动提示词工程 | `config/prompts/` |
+| **PyTation** | — | 反模式变异测试 | `config/prompts/` |
+
+#### pks-kernel + pks-self-healing（2 篇）
+
+| 论文 | 来源 | 核心思想 | 实现文件 |
+|------|------|----------|----------|
+| **GaaS** | arXiv:2508.18765, 2025 | Governance-as-a-Service 三级执行模式 | `pks-kernel/docs/architecture.md` |
+| **Healer** | arXiv:2408.01055, 2024 | 运行时错误恢复，72.8% 恢复率 | `pks-self-healing/runtime_healer.py` |
 
 > **7 层论文覆盖全部饱和。** 经过多轮搜索确认，各层次已无更高价值的未吸收论文。
 | **TigerVector (图+向量融合)** | SIGMOD 2025 | 图数据库内原生向量搜索，embedding 类型扩展 | GraphRAG 增强版：图关系+语义相似混合查询 | ✅ 已采纳 v5.1 |
@@ -732,6 +854,56 @@
     - HNSW 透明节点水印，IP 保护，查询影响降 75%
     - 向量数据集版权保护（与国密 SM3 哈希结合）
     - 实现：`src/storage/vector/watermark.rs` + Benchmark: 128 bits 水印嵌入，67/128 匹配
+
+---
+
+## 🛠️ 批次 8 修复总结（2026-06-18）
+
+> 修复源: `questions/8.md`（30 个问题）｜ 验证方法: 铁律九/十 独立交叉验证
+
+### 修复成果统计
+
+| 分级 | 数量 | 说明 |
+|------|------|------|
+| ✅ 真正修复 | **18** | 经独立 agent 调用链追溯确认 |
+| ⚠️ 误报/已修复 | **6** | H24/H32/H33/H27/IVFPQ3/QA2，非真 Bug 或已被早期修复 |
+| 📋 架构级优化 | **6** | HNNSW2/HNNSW3/SL3/M48 等，非 Bug，记录待后续评估 |
+
+### 18 项已修复详情
+
+| 编号 | 文件 | 修复内容 |
+|------|------|----------|
+| **H23/SL2** | [core.rs](file:///f:/datachain/pks-db/src/storage/vector/self_learning/core.rs) | feedback 采样 16:1，避免每次搜索触发 7 模块推理 |
+| **H25** | [router_core.rs](file:///f:/datachain/pks-db/src/storage/vector/engine_router/router_core.rs) | snapshot 只取一次复用，消除双倍内存峰值 |
+| **H26** | [train.rs](file:///f:/datachain/pks-db/src/storage/vector/ivf_pq/train.rs) | assert panic → 优雅返回 + error 日志 |
+| **H28/IVFPQ1** | [search.rs](file:///f:/datachain/pks-db/src/storage/vector/ivf_pq/search.rs) | 候选不足时循环扩展 nprobe（最多 8 轮 + 三重终止） |
+| **IVFPQ4** | [search.rs](file:///f:/datachain/pks-db/src/storage/vector/ivf_pq/search.rs) | push+sort → 手动 max-heap sift_down，O(log k) |
+| **H40** | [search.rs](file:///f:/datachain/pks-db/src/storage/vector/store/search.rs) | bloom filter 判负不再返回空，继续搜索保召回 |
+| **H54** | [graph.rs](file:///f:/datachain/pks-db/src/storage/diskann/vamana/graph.rs) | Vec::contains → HashSet O(1) 去重 |
+| **H55** | [config.rs](file:///f:/datachain/pks-db/src/storage/diskann/vamana/config.rs) | optimize_rounds 可配置（默认 2） |
+| **H57** | [kmeans.rs](file:///f:/datachain/pks-db/src/storage/diskann/pq/kmeans.rs) | 间隔采样 + 确定性微扰，消除重复质心（二次修复：原扰动为死代码） |
+| **H59** | [core.rs](file:///f:/datachain/pks-db/src/storage/tiered_store/store/core.rs) | cold_blocks Vec → HashSet，O(n)→O(1) 删除 |
+| **H61** | [search.rs](file:///f:/datachain/pks-db/src/storage/bm25/index/search.rs) | k1 根据查询长度双向调整（长查询增、短查询减） |
+| **SL4** | [workload.rs](file:///f:/datachain/pks-db/src/storage/vector/self_learning/workload.rs) | Default ef_search 0→100，避免推荐被丢弃 |
+| **SC1** | [cache_core.rs](file:///f:/datachain/pks-db/src/storage/vector/semantic_cache/cache_core.rs) | hash_vector 遍历全维度，不再 step_by(4) 丢失 75% 信息 |
+| **SC2** | [cache_core.rs](file:///f:/datachain/pks-db/src/storage/vector/semantic_cache/cache_core.rs) | evict elapsed 归一化到 [0,1]，LRU 与 accept_rate 权重可比 |
+| **PDX1** | [layout.rs](file:///f:/datachain/pks-db/src/storage/vector/pdx_layout/layout.rs) | Welford 持久化 mean/M2/count 三字段（二次修复：原名不副实） |
+| **PDX2** | [pruning.rs](file:///f:/datachain/pks-db/src/storage/vector/pdx_layout/pruning.rs) | block 级 zone map 预剪枝，oversample=3k（二次修复：原 `let _` 丢弃结果） |
+| **L24** | [router_search.rs](file:///f:/datachain/pks-db/src/storage/vector/engine_router/router_search.rs) | quake_stats 用 cfg(debug_assertions) 包裹，Release 零开销 |
+| **TQ1** | [quantizer.rs](file:///f:/datachain/pks-db/src/storage/vector/turbo_quant/quantizer.rs) | 非 2 幂维度统一 Hadamard 构造，消除退化单位矩阵 |
+
+### 交叉验证发现的 3 项假修复（已二次修复）
+
+独立 agent 调用链追溯发现初版修复存在缺陷，已全部修正：
+
+1. **PDX2 假修复**（铁律八违规）：`let _ = centroid_dist_sq` 丢弃计算结果，剪枝率 0%。已重写为质心距离排序 + oversample 选 block。
+2. **PDX1 Welford 名不副实**：mean 恒置 0 + M2 差一。已在 struct 持久化 `welford_mean/welford_m2/welford_count`。
+3. **H57 扰动死代码**：`k.min(n)` 使 `if i >= n` 永假。已改为间隔采样 + 确定性微扰。
+
+### 编译验证
+
+- 18 个修改文件 GetDiagnostics 零错误
+- 存在 1 个 pre-existing 阻断：`src/storage/pax_backend/backend_impl.rs:431` 文件被截断（不在本次修复范围）
 
 ---
 

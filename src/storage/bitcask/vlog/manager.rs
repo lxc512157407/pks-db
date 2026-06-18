@@ -95,6 +95,15 @@ impl VLogManager {
                 *next += 1;
                 id
             };
+            // H90 修复：在轮转前，先把旧 segment 的 mmap 缓存到 sealed_mmaps，
+            // 避免旧 segment 被 drop 后，后续读取需要重新 File::open + Mmap::map。
+            // 旧 segment 的 mmap_state 已经是最终状态（segment 已满），直接 clone Arc。
+            let old_segment_id = segment.id;
+            let old_mmap = segment.mmap_state.load_full();
+            self.sealed_mmaps
+                .lock()
+                .insert(old_segment_id, old_mmap);
+
             let segment_path = vlog_segment_path(&self.base_path, new_id);
             let new_segment = if self.memory {
                 VLogSegment::open_memory(&segment_path)?

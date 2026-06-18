@@ -5,6 +5,8 @@
 
 本文档是 DSQP v1.5 的 **9 个高层操作**的权威参考。v1.5 将原本 60+ 个细粒度操作收敛为 9 个高层操作，通过 MCP `dsqp_execute` 工具统一入口提交，内部自动路由到对应引擎。
 
+> **PR1 更新**：`DsqpOperation` 现已实现 `FromStr` trait，字符串解析和 `Display` 输出统一在 `operation.rs` 单一文件维护。`saga_ops::parse_operation` 委托 `DsqpOperation::from_str`，新增操作无需修改两处。
+
 ---
 
 ## 目录

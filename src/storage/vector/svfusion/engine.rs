@@ -134,93 +134,27 @@ impl SVFusionEngine {
         k: usize,
         max_candidates: usize,
     ) -> Vec<(VectorId, f32)> {
-        use super::types::{PipelineStage, PipelineTask};
-
+        // SVF1 修复：移除仅用于 debug 日志的 PipelineTask 创建，消除无意义的 Vec clone 开销
         let start = std::time::Instant::now();
 
         // Stage 1: Preprocess（查询归一化）
         let processed_query = self.preprocess(query);
-        let mut batch_id = 0usize;
-        let task_pre = PipelineTask {
-            stage: PipelineStage::Preprocess,
-            query: processed_query.clone(),
-            candidates: Vec::new(),
-            distances: Vec::new(),
-            batch_id,
-        };
-        tracing::debug!(
-            stage = ?task_pre.stage,
-            query_dim = task_pre.query.len(),
-            batch_id = task_pre.batch_id,
-            "pipeline stage completed"
-        );
+        tracing::debug!(stage = "Preprocess", query_dim = processed_query.len(), "pipeline stage completed");
 
         // Stage 2: Navigate（候选收集）
         let candidates = self.collect_candidates(&processed_query, max_candidates);
-        batch_id += 1;
-        let task_nav = PipelineTask {
-            stage: PipelineStage::Navigate,
-            query: processed_query.clone(),
-            candidates: candidates.clone(),
-            distances: Vec::new(),
-            batch_id,
-        };
-        tracing::debug!(
-            stage = ?task_nav.stage,
-            candidate_count = task_nav.candidates.len(),
-            batch_id = task_nav.batch_id,
-            "pipeline stage completed"
-        );
+        tracing::debug!(stage = "Navigate", candidate_count = candidates.len(), "pipeline stage completed");
 
         // Stage 3: Prefetch（预取候选向量至缓存，降低后续距离计算访存延迟）
-        batch_id += 1;
-        let task_pf = PipelineTask {
-            stage: PipelineStage::Prefetch,
-            query: processed_query.clone(),
-            candidates: candidates.clone(),
-            distances: Vec::new(),
-            batch_id,
-        };
-        tracing::debug!(
-            stage = ?task_pf.stage,
-            prefetch_count = task_pf.candidates.len(),
-            batch_id = task_pf.batch_id,
-            "pipeline stage completed"
-        );
+        tracing::debug!(stage = "Prefetch", prefetch_count = candidates.len(), "pipeline stage completed");
 
         // Stage 4: Distance computation（批量距离计算）
         let mut distances = self.batch_distance(&processed_query, &candidates);
-        batch_id += 1;
-        let task_dist = PipelineTask {
-            stage: PipelineStage::Distance,
-            query: processed_query.clone(),
-            candidates: candidates.clone(),
-            distances: distances.clone(),
-            batch_id,
-        };
-        tracing::debug!(
-            stage = ?task_dist.stage,
-            distance_count = task_dist.distances.len(),
-            batch_id = task_dist.batch_id,
-            "pipeline stage completed"
-        );
+        tracing::debug!(stage = "Distance", distance_count = distances.len(), "pipeline stage completed");
 
         // Stage 5: Merge（结果合并与排序）
         let results = self.merge_results(&mut distances, k);
-        batch_id += 1;
-        let task_merge = PipelineTask {
-            stage: PipelineStage::Merge,
-            query: processed_query,
-            candidates: Vec::new(),
-            distances: results.clone(),
-            batch_id,
-        };
-        tracing::debug!(
-            stage = ?task_merge.stage,
-            result_count = task_merge.distances.len(),
-            batch_id = task_merge.batch_id,
-            "pipeline stage completed"
-        );
+        tracing::debug!(stage = "Merge", result_count = results.len(), "pipeline stage completed");
 
         let elapsed = start.elapsed().as_micros() as f32;
         self.data.stats.total_queries += 1;
@@ -254,14 +188,20 @@ impl SVFusionEngine {
         match device {
             Device::Gpu => {
                 self.data.stats.gpu_distance_count += all_candidates.len() * n;
+                // A27: GPU 路径 — 预计算查询向量的 L2 范数平方，批量点积计算
                 for query in &processed {
+                    let q_norm_sq: f32 = query.iter().map(|x| x * x).sum();
                     let mut results: Vec<(VectorId, f32)> = all_candidates
                         .iter()
                         .filter_map(|&id| {
-                            self.data
-                                .vectors
-                                .get(&id)
-                                .map(|v| (id, distance(query, v, self.data.config.metric)))
+                            self.data.vectors.get(&id).map(|v| {
+                                let dot: f32 =
+                                    query.iter().zip(v.iter()).map(|(a, b)| a * b).sum();
+                                let v_norm_sq: f32 = v.iter().map(|x| x * x).sum();
+                                let dist =
+                                    (q_norm_sq + v_norm_sq - 2.0 * dot).max(0.0).sqrt();
+                                (id, dist)
+                            })
                         })
                         .collect();
                     results

@@ -92,57 +92,8 @@ impl DsqpExecutor {
             }
             data
         } else {
-            // A72: 更新所有匹配行（原来只更新第一条）
-            let data_map = req.data_map();
-            let txn_id = req.transaction_id();
-            let has_operators = data_map
-                .values()
-                .any(|v| crate::protocol::parse_update_operation(v).is_some());
-
-            let mut updated = Vec::new();
-            for row in &existing {
-                let key = row.key;
-
-                remove_global_secondary_index_key(key);
-                if has_operators {
-                    self.storage
-                        .update_atomic_with_txn(&req.table, key, &data_map, txn_id)?;
-                } else {
-                    self.storage
-                        .update_with_txn(&req.table, key, data_map.clone(), txn_id)?;
-                }
-
-                // 索引同步：清理旧索引，重建新索引（含 auto-embed）
-                let _index_write_guard = INDEX_REBUILD_LOCK.write();
-                Self::remove_vector_index(&req.table, key);
-                Self::remove_text_index(&req.table, key);
-                let mut row_data = data_map.clone();
-                if let Some(existing_row) = self.storage.get(&req.table, key)? {
-                    for (k, v) in existing_row.iter() {
-                        row_data
-                            .entry(k.to_string())
-                            .or_insert_with(|| v.to_json_value());
-                    }
-                }
-                Self::rebuild_indexes(&req.table, key, &mut row_data)?;
-
-                if let Some(new_row) = self.storage.get(&req.table, key)? {
-                    update_global_secondary_index(&new_row);
-                    let mut row_data: HashMap<String, Value> = (*new_row)
-                        .iter()
-                        .map(|(k, v)| (k.to_string(), v.to_json_value()))
-                        .collect();
-                    row_data.insert("upsert_action".into(), json!("updated"));
-                    updated.push(row_data);
-                }
-            }
-
-            tracing::info!(
-                matched = existing.len(),
-                updated = updated.len(),
-                "Upsert 更新了所有匹配行"
-            );
-            updated
+            // M1: 更新分支提取为独立方法
+            self.execute_upsert_update(req, &existing)?
         };
 
         let total = result.len() as u64;
@@ -156,6 +107,65 @@ impl DsqpExecutor {
             error_code: None,
             ..Default::default()
         })
+    }
+
+    /// M1: Upsert 更新分支（从 execute_upsert 提取）
+    fn execute_upsert_update(
+        &self,
+        req: &DsqpRequest,
+        existing: &[crate::storage::pks_backend::Row],
+    ) -> PksResult<Vec<HashMap<String, Value>>> {
+        // A72: 更新所有匹配行（原来只更新第一条）
+        let data_map = req.data_map();
+        let txn_id = req.transaction_id();
+        let has_operators = data_map
+            .values()
+            .any(|v| crate::protocol::parse_update_operation(v).is_some());
+
+        let mut updated = Vec::new();
+        for row in existing {
+            let key = row.key;
+
+            remove_global_secondary_index_key(key);
+            if has_operators {
+                self.storage
+                    .update_atomic_with_txn(&req.table, key, &data_map, txn_id)?;
+            } else {
+                self.storage
+                    .update_with_txn(&req.table, key, data_map.clone(), txn_id)?;
+            }
+
+            // 索引同步：清理旧索引，重建新索引（含 auto-embed）
+            let _index_write_guard = INDEX_REBUILD_LOCK.write();
+            Self::remove_vector_index(&req.table, key);
+            Self::remove_text_index(&req.table, key);
+            let mut row_data = data_map.clone();
+            if let Some(existing_row) = self.storage.get(&req.table, key)? {
+                for (k, v) in existing_row.iter() {
+                    row_data
+                        .entry(k.to_string())
+                        .or_insert_with(|| v.to_json_value());
+                }
+            }
+            Self::rebuild_indexes(&req.table, key, &mut row_data)?;
+
+            if let Some(new_row) = self.storage.get(&req.table, key)? {
+                update_global_secondary_index(&new_row);
+                let mut row_data: HashMap<String, Value> = (*new_row)
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_json_value()))
+                    .collect();
+                row_data.insert("upsert_action".into(), json!("updated"));
+                updated.push(row_data);
+            }
+        }
+
+        tracing::info!(
+            matched = existing.len(),
+            updated = updated.len(),
+            "Upsert 更新了所有匹配行"
+        );
+        Ok(updated)
     }
 
     /// 自动索引文本数据（兼容原始字段名：$text, content, text, body, description, title）

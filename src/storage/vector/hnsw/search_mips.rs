@@ -28,10 +28,10 @@ impl HnswIndex {
         }
 
         // 上层贪心下降（用内积作为度量）
+        // L33 修复：移除死变量 _improved，best_ip 初始化为 curr_ip 后在邻居遍历中真正更新
         let mut curr_ep = ep;
         for l in (1..=self.max_level).rev() {
             loop {
-                let _improved = false;
                 let curr_vec = match self.get_vector(curr_ep) {
                     Some(v) => v,
                     None => break,

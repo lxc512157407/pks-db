@@ -16,6 +16,7 @@ fn build_hybrid_store(dim: usize, n: usize, rng: &mut SimpleRng) -> VectorStore 
         level_mult: 1.0 / (16.0f64).ln(),
         metric: DistanceMetric::Cosine,
         pq_m: 0,
+        search_patience: 5,
     };
     let mut store = VectorStore::with_config(config);
     for i in 0..n as u64 {

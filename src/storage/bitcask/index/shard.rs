@@ -74,15 +74,12 @@ impl ShardInner {
         }
     }
 
-    /// 获取溢出表读锁
+    /// 获取溢出表锁（MutexGuard，可读可写）
+    ///
+    /// IDX5 修复：合并 overflow() 和 overflow_mut()（实现完全相同）。
+    /// Mutex 本身不区分读写，统一用 overflow() 获取锁。
     #[inline]
     pub(crate) fn overflow(&self) -> parking_lot::MutexGuard<'_, OverflowTable> {
-        self.overflow.lock()
-    }
-
-    /// 获取溢出表写锁
-    #[inline]
-    pub(crate) fn overflow_mut(&self) -> parking_lot::MutexGuard<'_, OverflowTable> {
         self.overflow.lock()
     }
 }

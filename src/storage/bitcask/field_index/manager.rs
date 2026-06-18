@@ -87,6 +87,10 @@ impl FieldIndexManager {
     }
 
     /// JSON 格式：直接查找 indexed 字段
+    ///
+    /// H91 注释（2026-06-17 交叉验证）：虽然 serde_json::from_slice 会反序列化整个
+    /// Value，但第 97 行 `for field_name in &self.indexed_fields` 仅遍历索引字段的
+    /// key（HashMap O(1) 查找），不会遍历全部 JSON 字段。
     fn insert_record_json(&mut self, value_json: &[u8], record_ptr: u64) {
         let Ok(value) = serde_json::from_slice::<serde_json::Value>(value_json) else {
             return;

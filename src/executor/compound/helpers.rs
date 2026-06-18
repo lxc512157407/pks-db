@@ -83,12 +83,15 @@ impl DsqpExecutor {
             FilterOp::Nin(values) => !values.contains(val),
             FilterOp::Like(pattern) => {
                 let s = val.as_str().unwrap_or("");
-                let regex_pattern = pattern.replace('%', ".*").replace('_', ".");
+                // H76 修复：先转义正则元字符，再转换 LIKE 通配符，防止 ReDoS
+                let escaped = regex::escape(pattern);
+                let regex_pattern = escaped.replace('%', ".*").replace('_', ".");
                 regex::Regex::new(&format!("^{}$", regex_pattern)).is_ok_and(|re| re.is_match(s))
             }
             FilterOp::NotLike(pattern) => {
                 let s = val.as_str().unwrap_or("");
-                let regex_pattern = pattern.replace('%', ".*").replace('_', ".");
+                let escaped = regex::escape(pattern);
+                let regex_pattern = escaped.replace('%', ".*").replace('_', ".");
                 regex::Regex::new(&format!("^{}$", regex_pattern))
                     .map_or(true, |re| !re.is_match(s))
             }

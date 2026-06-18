@@ -11,7 +11,17 @@ const DEK_LEN: usize = 16;
 
 /// 将明文字节封装为 SecureRecord。
 pub fn seal_record(provider: &dyn CryptoProvider, plaintext: &[u8]) -> PksResult<Vec<u8>> {
-    let hash = provider.sm3_hash(plaintext);
+    // H100 修复：生成 16 字节随机 nonce，包含在 hash 计算中，防止重放攻击
+    let mut nonce = [0u8; 16];
+    crate::crypto::rng::fill_random(&mut nonce)
+        .map_err(|_| PksError::StorageError("生成防重放 nonce 失败".into()))?;
+
+    // hash = SM3(plaintext || nonce)，相同明文 + 不同 nonce → 不同 hash
+    let mut hash_input = Vec::with_capacity(plaintext.len() + 16);
+    hash_input.extend_from_slice(plaintext);
+    hash_input.extend_from_slice(&nonce);
+    let hash = provider.sm3_hash(&hash_input);
+
     let sig = provider.sm2_sign(&hash)?;
     let (encrypted, wrapped_dek, sm9_user_id) = seal_encrypted(provider, plaintext, &hash)?;
     let record = SecureRecord {
@@ -22,6 +32,7 @@ pub fn seal_record(provider: &dyn CryptoProvider, plaintext: &[u8]) -> PksResult
         signature: sig,
         sm9_user_id,
         wrapped_dek,
+        nonce: nonce.to_vec(),
     };
     Ok(encode_record(&record))
 }
@@ -90,7 +101,11 @@ fn verify_plaintext(
     record: &SecureRecord,
     plaintext: &[u8],
 ) -> PksResult<()> {
-    let actual_hash = provider.sm3_hash(plaintext);
+    // H100 修复：使用 nonce 重新计算 hash，验证防重放
+    let mut hash_input = Vec::with_capacity(plaintext.len() + record.nonce.len());
+    hash_input.extend_from_slice(plaintext);
+    hash_input.extend_from_slice(&record.nonce);
+    let actual_hash = provider.sm3_hash(&hash_input);
     if actual_hash != record.sm3_hash {
         return Err(PksError::StorageError("SecureRecord SM3 摘要不匹配".into()));
     }

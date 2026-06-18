@@ -41,16 +41,29 @@ impl CooccurrenceEngine {
         }
     }
 
-    /// 计算 PMI-like 得分: count(ab) / (count(a) * count(b))
-    /// 值越高表示 ab 越可能是一个词
+    /// 计算标准 PMI（Pointwise Mutual Information）得分
+    ///
+    /// H102 修复：之前用 count(ab)/(count(a)*count(b)) 缺少 log2 和总词频归一化，
+    /// 不是真正的 PMI。标准 PMI = log2( P(ab) / (P(a) * P(b)) )，
+    /// 其中 P(x) = count(x) / total。total 用 unigram 总频数近似。
+    /// 值越高表示 ab 越可能是一个词。
     pub(super) fn pmi_score(&self, a: char, b: char) -> f64 {
         let count_ab = *self.bigram_counts.get(&(a, b)).unwrap_or(&0) as f64;
         let count_a = *self.unigram_counts.get(&a).unwrap_or(&0) as f64;
         let count_b = *self.unigram_counts.get(&b).unwrap_or(&0) as f64;
-        if count_a == 0.0 || count_b == 0.0 {
+        if count_ab == 0.0 || count_a == 0.0 || count_b == 0.0 {
             return 0.0;
         }
-        count_ab / (count_a * count_b)
+        // total = unigram 总频数（PMI 的归一化基数）
+        let total: f64 = self.unigram_counts.values().map(|&c| c as f64).sum();
+        if total == 0.0 {
+            return 0.0;
+        }
+        let p_ab = count_ab / total;
+        let p_a = count_a / total;
+        let p_b = count_b / total;
+        // PMI 可能为负（ab 共现频率低于独立预期），此处返回原始值
+        (p_ab / (p_a * p_b)).ln() / std::f64::consts::LN_2
     }
 
     /// 获取所有发现的词（bigram），按 count 降序

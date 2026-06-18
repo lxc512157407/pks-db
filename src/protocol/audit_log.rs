@@ -116,11 +116,20 @@ pub fn audit(
     ip: Option<&str>,
 ) {
     let entry = AuditEntry {
+        // PR5 修复：使用 RFC 3339 / ISO 8601 格式时间戳（UTC）
+        // 格式：YYYY-MM-DDTHH:MM:SS.mmmZ
         timestamp: {
             let dur = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default();
-            format!("{}s+{}ms", dur.as_secs(), dur.subsec_millis())
+            let secs = dur.as_secs();
+            let millis = dur.subsec_millis();
+            // 将 Unix 时间戳转换为 UTC 日历时间（不依赖 chrono）
+            let (year, month, day, hour, minute, second) = unix_to_utc(secs);
+            format!(
+                "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+                year, month, day, hour, minute, second, millis
+            )
         },
         agent_id: agent_id.to_string(),
         operation: operation.to_string(),
@@ -152,6 +161,52 @@ pub fn query_audit_log(limit: usize, table_filter: Option<&str>) -> Vec<AuditEnt
 /// 审计日志总条数
 pub fn audit_log_count() -> usize {
     AUDIT_LOG.read().map(|buf| buf.len()).unwrap_or(0)
+}
+
+/// PR5: 将 Unix 时间戳（秒）转换为 UTC 日历时间组件
+///
+/// 纯算术实现，不依赖 chrono。基于公历历法规则。
+fn unix_to_utc(secs: u64) -> (u32, u32, u32, u32, u32, u32) {
+    let total_days = secs / 86400;
+    let rem_secs = secs % 86400;
+    let hour = (rem_secs / 3600) as u32;
+    let minute = ((rem_secs % 3600) / 60) as u32;
+    let second = (rem_secs % 60) as u32;
+
+    // 从 1970-01-01 开始计算年月日
+    let mut year = 1970u32;
+    let mut days_left = total_days as u32;
+
+    loop {
+        let days_in_year = if is_leap_year(year) { 366 } else { 365 };
+        if days_left < days_in_year {
+            break;
+        }
+        days_left -= days_in_year;
+        year += 1;
+    }
+
+    let month_lens = if is_leap_year(year) {
+        [31u32, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    } else {
+        [31u32, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    };
+
+    let mut month = 1u32;
+    for &ml in &month_lens {
+        if days_left < ml {
+            break;
+        }
+        days_left -= ml;
+        month += 1;
+    }
+    let day = days_left + 1;
+    (year, month, day, hour, minute, second)
+}
+
+/// 判断闰年
+fn is_leap_year(year: u32) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
 }
 
 #[cfg(test)]

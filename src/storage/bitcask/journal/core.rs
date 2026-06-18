@@ -64,14 +64,19 @@ impl Journal {
             return self.append_writethrough(&mut writer, payload);
         }
 
-        // Group commit：缓冲到 batch_buf
+        // Group commit：缓冲到 batch_buf，达到阈值后统一 flush
         let payload_offset =
             writer.write_pos + writer.batch_buf.len() as u64 + format::FRAME_HEADER_SIZE as u64;
         format::encode_frame(&mut writer.batch_buf, payload);
         writer.batch_count += 1;
 
-        // B74: 立即 flush，确保返回的 offset 对应的数据已落盘
-        writer.flush_batch()?;
+        // H89 修复：GroupCommit 模式下达到阈值才 flush，不再每次都 flush，
+        // 让 group commit 优化真正生效。
+        if writer.batch_buf.len() >= writer.batch_max_bytes
+            || writer.batch_count >= writer.batch_max_count
+        {
+            writer.flush_batch()?;
+        }
 
         Ok(payload_offset)
     }

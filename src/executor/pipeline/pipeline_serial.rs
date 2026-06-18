@@ -51,6 +51,8 @@ impl DsqpExecutor {
         let mut context: HashMap<String, serde_json::Value> = HashMap::new();
         // 追踪已成功执行的步骤（用于 Abort 回滚）
         let mut completed_steps: Vec<(usize, &pipe::PipelineStep)> = Vec::new();
+        // H10 修复：捕获每个成功步骤的响应，用于精确回滚（INSERT 需要知道生成的 key）
+        let mut step_responses: Vec<Vec<HashMap<String, serde_json::Value>>> = Vec::new();
 
         for (step_idx, step) in all_steps.iter().enumerate() {
             // 条件检查
@@ -112,6 +114,7 @@ impl DsqpExecutor {
 
                         step_results.push(step_result);
                         completed_steps.push((step_idx, step));
+                        step_responses.push(resp.data.clone()); // H10: 捕获响应用于回滚
                         last_error = None;
                         break;
                     }
@@ -184,12 +187,31 @@ impl DsqpExecutor {
                 if policy == ErrorPolicy::Abort {
                     let mut rollback_results = Vec::new();
                     // 逆序回滚
-                    for &(_, done_step) in completed_steps.iter().rev() {
+                    for (i, &(_, done_step)) in completed_steps.iter().rev().enumerate() {
+                        let rev_idx = completed_steps.len() - 1 - i;
+                        let resp_data = step_responses.get(rev_idx);
+
+                        // H10 修复：对于 INSERT 操作，使用响应中生成的 key 精确定位回滚目标
+                        let mut rollback_filters = done_step.filters.clone();
+                        if done_step.operation.eq_ignore_ascii_case("insert") {
+                            if let Some(data) = resp_data {
+                                // 从响应中提取 id 字段作为精确过滤条件
+                                let keys: Vec<serde_json::Value> = data.iter()
+                                    .filter_map(|row| row.get("id").cloned())
+                                    .collect();
+                                if !keys.is_empty() {
+                                    rollback_filters.insert(
+                                        "id".into(),
+                                        serde_json::json!({"$in": keys}),
+                                    );
+                                }
+                            }
+                        }
+
                         let rollback_req = DsqpRequest {
                             operation: Self::reverse_operation(&done_step.operation),
                             table: done_step.table.clone(),
-                            // 回滚时用步骤执行时的 filters 定位已写入的数据
-                            filters: done_step.filters.clone(),
+                            filters: rollback_filters,
                             data: serde_json::Value::Object(
                                 done_step.data.clone().into_iter().collect(),
                             ),

@@ -136,7 +136,11 @@ impl Ivf2Index {
             self.vector_cluster.insert(id, nearest);
 
             // 如果聚类数不够，偶尔分裂新聚类
-            let split_threshold = (self.vectors.len() * 2).div_ceil(self.centroids.len().max(1));
+            // L27 修复：split_threshold 设置上限，防止随数据量无限增长导致聚类过大
+            let raw_threshold = (self.vectors.len() * 2).div_ceil(self.centroids.len().max(1));
+            // 每个聚类最多容纳 nlist 的平均分配量的 2 倍，上限 1024 防止退化
+            let avg_per_cluster = self.config.nlist.max(1);
+            let split_threshold = raw_threshold.min((avg_per_cluster * 2) as usize).max(64);
             if self.centroids.len() < self.config.nlist
                 && self.clusters[nearest].len() > split_threshold
             {

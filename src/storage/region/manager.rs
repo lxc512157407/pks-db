@@ -115,14 +115,12 @@ impl RegionManager {
     }
 
     /// 在指定 Region 中记录一个死亡条目。
+    ///
+    /// H103 修复：直接获取写锁，消除 read→drop→write 竞态窗口。
     pub fn record_dead(&self, region_id: u32) {
-        let regions = self.regions.read();
-        if let Some(_region) = regions.get(&region_id) {
-            drop(regions);
-            let mut regions = self.regions.write();
-            if let Some(region) = regions.get_mut(&region_id) {
-                region.record_dead();
-            }
+        let mut regions = self.regions.write();
+        if let Some(region) = regions.get_mut(&region_id) {
+            region.record_dead();
         }
     }
 

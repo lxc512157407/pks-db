@@ -93,6 +93,23 @@ impl DsqpExecutor {
         let (kg_triples, text_tables, graph_edges) = self.write_v3_extra_sections(&mut w)?;
         w.flush()
             .map_err(|e| PksError::Internal(format!("刷盘失败: {}", e)))?;
+
+        // M8 修复：写入 SHA256 校验和到文件末尾
+        // 关闭 BufWriter 以确保所有数据写入文件
+        drop(w);
+
+        // 重新读取文件内容计算 SHA256
+        let content = std::fs::read(path).map_err(|e| PksError::Internal(format!("读取备份文件失败: {}", e)))?;
+        let checksum = crate::crypto::sm3::Sm3Hash::hash(&content);
+
+        // 追加校验和到文件末尾
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(path)
+            .map_err(|e| PksError::Internal(format!("打开备份文件失败: {}", e)))?;
+        file.write_all(&checksum).map_err(|e| PksError::Internal(format!("写入校验和失败: {}", e)))?;
+        file.flush().map_err(|e| PksError::Internal(format!("刷盘校验和失败: {}", e)))?;
+
         tracing::info!(
             entities = entity_defs.len(),
             rows = total_kv_rows,
@@ -196,9 +213,21 @@ impl DsqpExecutor {
             .ok_or_else(|| PksError::ValidationError("Restore 需要 backup_path 字段".into()))?;
         let path = Path::new(path_str);
 
-        let file = std::fs::File::open(path)
-            .map_err(|e| PksError::Internal(format!("打开备份文件失败: {}", e)))?;
-        let mut r = std::io::BufReader::new(file);
+        // M8 修复：验证备份文件 SHA256 校验和
+        let all_bytes = std::fs::read(path)
+            .map_err(|e| PksError::Internal(format!("读取备份文件失败: {}", e)))?;
+        if all_bytes.len() < 32 {
+            return Err(PksError::Internal("备份文件过小，无法包含校验和".into()));
+        }
+        let (content, stored_checksum) = all_bytes.split_at(all_bytes.len() - 32);
+        let computed_checksum = crate::crypto::sm3::Sm3Hash::hash(content);
+        if computed_checksum != stored_checksum {
+            return Err(PksError::Internal(
+                "备份文件校验和不匹配，文件可能已损坏或被篡改".into(),
+            ));
+        }
+
+        let mut r = std::io::BufReader::new(std::io::Cursor::new(content));
 
         let mut total_kv_restored = 0u64;
         let mut total_kg_triples = 0u64;

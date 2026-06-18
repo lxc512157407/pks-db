@@ -42,10 +42,28 @@ pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> crate::error::PksR
 }
 
 fn validate_value_depth(val: &Value, max_depth: usize) -> crate::error::PksResult<()> {
-    validate_depth(val, 0, max_depth)
+    // VAL2 修复：增加总节点计数限制，防止宽而浅的 JSON 导致遍历开销过大
+    let mut node_count = 0usize;
+    validate_depth(val, 0, max_depth, &mut node_count)
 }
 
-fn validate_depth(val: &Value, current: usize, max: usize) -> crate::error::PksResult<()> {
+/// VAL2: 总节点数上限，防止宽而浅的 JSON 导致 CPU 耗尽
+const MAX_VALUE_NODES: usize = 100_000;
+
+fn validate_depth(
+    val: &Value,
+    current: usize,
+    max: usize,
+    node_count: &mut usize,
+) -> crate::error::PksResult<()> {
+    *node_count += 1;
+    // VAL2: 超过总节点数上限则拒绝，防止 DoS
+    if *node_count > MAX_VALUE_NODES {
+        return Err(crate::error::PksError::ValidationError(format!(
+            "value node count exceeds {} limit",
+            MAX_VALUE_NODES
+        )));
+    }
     if current > max {
         return Err(crate::error::PksError::ValidationError(format!(
             "nesting exceeds {} levels",
@@ -55,12 +73,12 @@ fn validate_depth(val: &Value, current: usize, max: usize) -> crate::error::PksR
     match val {
         Value::Object(map) => {
             for v in map.values() {
-                validate_depth(v, current + 1, max)?;
+                validate_depth(v, current + 1, max, node_count)?;
             }
         }
         Value::Array(arr) => {
             for v in arr {
-                validate_depth(v, current + 1, max)?;
+                validate_depth(v, current + 1, max, node_count)?;
             }
         }
         _ => {}

@@ -101,7 +101,10 @@ impl QueryTracker {
             0.0
         };
         let frequency = pattern_total / total_queries;
-        pattern.heat_score = hit_ratio * 0.7 + frequency * 100.0 * 0.3;
+        // H72 修复：frequency ∈ [0,1]，×100 后会远大于 hit_ratio(∈[0,1])，
+        // 使 heat_score 几乎只由 frequency 主导，hit_ratio 的 0.7 权重失效。
+        // 改为 frequency 直接参与加权（已归一化到 [0,1]）。
+        pattern.heat_score = hit_ratio * 0.7 + frequency * 0.3;
     }
 
     /// 获取所有查询模式

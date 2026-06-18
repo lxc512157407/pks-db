@@ -67,12 +67,27 @@ impl FilterCondition {
     }
 
     /// 提取数值范围（用于 Aeris/ZoneMap）
+    ///
+    /// H63 修复：Gt/Gte/Lt/Lte 之前只调 as_i64()，浮点值会返回 None 导致条件失效。
+    /// 现在先尝试 i64，失败再尝试 as_f64() 截断（ZoneMap 只需近似范围用于剪枝）。
     pub fn numeric_range(&self) -> Option<(i64, i64)> {
         match self {
-            FilterCondition::Gt { value, .. } => value.as_i64().map(|v| (v + 1, i64::MAX)),
-            FilterCondition::Gte { value, .. } => value.as_i64().map(|v| (v, i64::MAX)),
-            FilterCondition::Lt { value, .. } => value.as_i64().map(|v| (i64::MIN, v - 1)),
-            FilterCondition::Lte { value, .. } => value.as_i64().map(|v| (i64::MIN, v)),
+            FilterCondition::Gt { value, .. } => value
+                .as_i64()
+                .map(|v| (v + 1, i64::MAX))
+                .or_else(|| value.as_f64().map(|f| ((f as i64) + 1, i64::MAX))),
+            FilterCondition::Gte { value, .. } => value
+                .as_i64()
+                .map(|v| (v, i64::MAX))
+                .or_else(|| value.as_f64().map(|f| (f as i64, i64::MAX))),
+            FilterCondition::Lt { value, .. } => value
+                .as_i64()
+                .map(|v| (i64::MIN, v - 1))
+                .or_else(|| value.as_f64().map(|f| (i64::MIN, (f as i64) - 1))),
+            FilterCondition::Lte { value, .. } => value
+                .as_i64()
+                .map(|v| (i64::MIN, v))
+                .or_else(|| value.as_f64().map(|f| (i64::MIN, f as i64))),
             FilterCondition::Between { low, high, .. } => {
                 let lo = low.as_i64().or_else(|| low.as_f64().map(|f| f as i64))?;
                 let hi = high.as_i64().or_else(|| high.as_f64().map(|f| f as i64))?;

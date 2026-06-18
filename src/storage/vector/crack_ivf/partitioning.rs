@@ -19,8 +19,10 @@ impl CrackIvfIndex {
             return;
         }
 
-        let members = self.partitions[pid].members.clone();
+        // M47 修复：用 std::mem::take 直接移动 members，避免 clone
+        let members = std::mem::take(&mut self.partitions[pid].members);
         if members.len() < self.config.split_threshold * 2 {
+            self.partitions[pid].members = members;
             return;
         }
 
@@ -30,6 +32,8 @@ impl CrackIvfIndex {
             .filter_map(|vid| self.vectors.get(vid))
             .collect();
         if vectors.len() < 4 {
+            // M47: 向量不足，恢复原分区
+            self.partitions[pid].members = members;
             return;
         }
 
@@ -52,8 +56,9 @@ impl CrackIvfIndex {
             }
         }
 
-        // 如果裂开无效（一边为空），跳过
+        // 如果裂开无效（一边为空），恢复原分区
         if group_a.is_empty() || group_b.is_empty() {
+            self.partitions[pid].members = members;
             return;
         }
 
@@ -125,16 +130,21 @@ impl CrackIvfIndex {
     /// k=2 k-means（bisect k-means）
     fn bisect_kmeans(&self, vectors: &[&Vec<f32>], dim: usize) -> (Vec<f32>, Vec<f32>) {
         // 用最远两点作为初始中心
+        // L25 修复：跨步采样替代仅前 20 个向量，覆盖整个数据集范围
+        let sample_count = vectors.len().min(20);
+        let stride = (vectors.len() / sample_count).max(1);
         let mut max_dist = 0.0f32;
         let mut best_a = 0;
         let mut best_b = 1;
-        for i in 0..vectors.len().min(20) {
-            for j in (i + 1)..vectors.len().min(20) {
-                let d = distance(vectors[i], vectors[j], self.config.metric);
+        for i in 0..sample_count {
+            for j in (i + 1)..sample_count {
+                let vi = i * stride;
+                let vj = j * stride;
+                let d = distance(vectors[vi], vectors[vj], self.config.metric);
                 if d > max_dist {
                     max_dist = d;
-                    best_a = i;
-                    best_b = j;
+                    best_a = vi;
+                    best_b = vj;
                 }
             }
         }

@@ -138,9 +138,50 @@ impl ColumnarTable {
             let mut result = Vec::new();
             let mut base = 0usize;
             for block in blocks {
-                let _ = &block.zone_map; // Zone Map 剪枝占位
+                // H22/COL1 修复：移除无用的 zone_map 占位符。
+                // 由于 predicate 是任意闭包，无法反推探测值做剪枝。
+                // 如需 zone map 剪枝，请使用 filter_scan_with_range。
                 for (i, val) in block.data.iter().enumerate() {
                     if predicate(val) {
+                        result.push(base + i);
+                    }
+                }
+                base += block.row_count;
+            }
+            result
+        } else {
+            vec![]
+        }
+    }
+
+    /// H22/COL1 修复：带 Zone Map 范围剪枝的过滤扫描
+    ///
+    /// 利用列块的 min/max 统计信息跳过不可能包含目标范围的块，
+    /// 减少不必要的逐行扫描。适用于范围查询场景。
+    pub fn filter_scan_with_range(
+        &self,
+        col_name: &str,
+        low: &ColumnValue,
+        high: &ColumnValue,
+    ) -> Vec<usize> {
+        if let Some(blocks) = self.columns.get(col_name) {
+            let mut result = Vec::new();
+            let mut base = 0usize;
+            for block in blocks {
+                // Zone Map 剪枝：如果块范围与查询范围无交集，跳过整个块
+                if let Some(ref zm) = block.zone_map {
+                    if !zm.overlaps_range(low, high) {
+                        base += block.row_count;
+                        continue;
+                    }
+                }
+                for (i, val) in block.data.iter().enumerate() {
+                    // 逐行检查值是否在 [low, high] 范围内
+                    let in_range = match (val.as_f64(), low.as_f64(), high.as_f64()) {
+                        (Some(v), Some(lo), Some(hi)) => v >= lo && v <= hi,
+                        _ => true, // 非数值类型保守处理
+                    };
+                    if in_range {
                         result.push(base + i);
                     }
                 }

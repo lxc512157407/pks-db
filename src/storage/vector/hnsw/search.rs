@@ -88,32 +88,8 @@ impl HnswIndex {
     ///
     /// 使用 Ada-ef 动态计算最优 ef，多层贪心下降后在底层做 beam search。
     pub fn search(&self, query: &[f32], k: usize) -> Vec<(VectorId, f32)> {
-        let ep = match self.entry_point {
-            Some(ep) => ep,
-            None => return vec![],
-        };
-
-        // Ada-ef (SIGMOD 2026): 动态计算最优 ef
         let ef = self.compute_ada_ef(query, k);
-
-        let mut curr_ep = ep;
-        for l in (1..=self.max_level).rev() {
-            if let Some(nearest) = self.greedy_closest(query, curr_ep, l) {
-                curr_ep = nearest;
-            }
-        }
-
-        let candidates = self.search_layer(query, curr_ep, ef.max(k), 0);
-        let mut result: Vec<(VectorId, f32)> = candidates
-            .iter()
-            .filter_map(|dn| {
-                let node = self.nodes.get(dn.node_id as usize)?.as_ref()?;
-                Some((node.id, dn.dist))
-            })
-            .collect();
-        result.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-        result.truncate(k);
-        result
+        self.search_impl(query, k, ef)
     }
 
     /// 使用指定 ef_search 搜索 top-K（用于自学习参数回灌）
@@ -126,17 +102,26 @@ impl HnswIndex {
         k: usize,
         ef_search: usize,
     ) -> Vec<(VectorId, f32)> {
+        self.search_impl(query, k, ef_search)
+    }
+
+    /// HNSW 底层搜索实现（HNSW1: 消除 search/search_with_ef 重复）
+    ///
+    /// 多层贪心下降 + 底层 beam search，返回 top-K 结果。
+    fn search_impl(&self, query: &[f32], k: usize, ef: usize) -> Vec<(VectorId, f32)> {
         let ep = match self.entry_point {
             Some(ep) => ep,
             None => return vec![],
         };
+
         let mut curr_ep = ep;
         for l in (1..=self.max_level).rev() {
             if let Some(nearest) = self.greedy_closest(query, curr_ep, l) {
                 curr_ep = nearest;
             }
         }
-        let candidates = self.search_layer(query, curr_ep, ef_search.max(k), 0);
+
+        let candidates = self.search_layer(query, curr_ep, ef.max(k), 0);
         let mut result: Vec<(VectorId, f32)> = candidates
             .iter()
             .filter_map(|dn| {

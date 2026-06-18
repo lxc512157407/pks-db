@@ -83,6 +83,8 @@ fn transform_t_prime(a: u32) -> u32 {
 /// SM4 加密器
 pub struct Sm4Cipher {
     rk: [u32; 32],
+    /// H47 修复：预计算逆序轮密钥，避免每次 decrypt_block 重新分配
+    rk_rev: [u32; 32],
 }
 
 impl Sm4Cipher {
@@ -105,7 +107,13 @@ impl Sm4Cipher {
             rk[i] = k[i + 4];
         }
 
-        Self { rk }
+        // H47 修复：预计算逆序轮密钥
+        let mut rk_rev = [0u32; 32];
+        for i in 0..32 {
+            rk_rev[i] = rk[31 - i];
+        }
+
+        Self { rk, rk_rev }
     }
 
     /// 加密单个 128-bit 块
@@ -115,11 +123,8 @@ impl Sm4Cipher {
 
     /// 解密单个 128-bit 块（轮密钥逆序）
     pub fn decrypt_block(&self, block: &[u8; 16]) -> [u8; 16] {
-        let mut rk_rev = [0u32; 32];
-        for (i, r) in rk_rev.iter_mut().enumerate() {
-            *r = self.rk[31 - i];
-        }
-        self.crypt(block, &rk_rev)
+        // H47 修复：使用预计算的 rk_rev，避免每次分配新数组
+        self.crypt(block, &self.rk_rev)
     }
 
     fn crypt(&self, block: &[u8; 16], rk: &[u32; 32]) -> [u8; 16] {
@@ -294,7 +299,8 @@ fn pkcs7_unpad(data: &mut Vec<u8>) -> Option<Vec<u8>> {
         }
     }
     data.truncate(data.len() - pad_len);
-    Some(data.clone())
+    // M61 修复：truncate 后直接移动数据，避免 clone
+    Some(std::mem::take(data))
 }
 
 /// 128-bit 计数器加 1

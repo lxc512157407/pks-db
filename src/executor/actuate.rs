@@ -162,9 +162,25 @@ impl DsqpExecutor {
             .map_err(|e| PksError::Internal(format!("Webhook 写入失败: {}", e)))?;
 
         let mut resp_raw = String::new();
-        stream
-            .read_to_string(&mut resp_raw)
-            .map_err(|e| PksError::Internal(format!("Webhook 读取响应失败: {}", e)))?;
+        // H9 修复：限制响应大小为 1MB，防止内存耗尽
+        let mut buf = [0u8; 8192];
+        let mut total_read = 0;
+        const MAX_RESPONSE_SIZE: usize = 1024 * 1024; // 1MB
+        loop {
+            match stream.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    total_read += n;
+                    if total_read > MAX_RESPONSE_SIZE {
+                        return Err(PksError::Internal("Webhook 响应超过 1MB 限制".into()));
+                    }
+                    resp_raw.push_str(&String::from_utf8_lossy(&buf[..n]));
+                }
+                Err(e) => {
+                    return Err(PksError::Internal(format!("Webhook 读取响应失败: {}", e)));
+                }
+            }
+        }
 
         let status_line = resp_raw.lines().next().unwrap_or("");
         let status_code = status_line

@@ -130,42 +130,11 @@ impl GpuContext {
         base_x: &[u32],
         base_y: &[u32],
     ) -> Result<EcMulResult, String> {
-        let count = scalars.len() / 8;
-        if count == 0 || base_x.len() != 8 || base_y.len() != 8 {
-            return Ok((vec![], vec![], vec![]));
-        }
-        let scalar_bytes = (scalars.len() * 4) as u64;
-        let point_bytes = 32u64;
-        let result_bytes = (count * 8 * 4) as u64;
-        let inf_bytes = (count * 4) as u64;
-        self.wait_fence()?;
-        let bufs = self.create_ec_buffers(scalar_bytes, point_bytes, result_bytes, inf_bytes)?;
-        let ds = self.setup_ec_descriptors(
-            &bufs,
-            self.sm2_desc_pool,
-            &self.sm2_descriptor_set_layout,
-            scalar_bytes,
-            point_bytes,
-            result_bytes,
-            inf_bytes,
-            scalars,
-            base_x,
-            base_y,
-        )?;
-        let wg = (count as u32).div_ceil(64);
-        self.record_dispatch(
-            self.sm2_pipeline,
-            self.sm2_pipeline_layout,
-            &[ds],
-            &(count as u32).to_le_bytes(),
-            wg,
-        )?;
-        self.submit_and_wait()?;
-        let result_x = self.download_buffer_u32(bufs.rx_buf, count * 8)?;
-        let result_y = self.download_buffer_u32(bufs.ry_buf, count * 8)?;
-        let result_inf = self.download_buffer_u32(bufs.inf_buf, count)?;
-        self.destroy_ec_buffers(&bufs);
-        Ok((result_x, result_y, result_inf))
+        self.batch_ec_mul_generic(
+            scalars, base_x, base_y,
+            self.sm2_desc_pool, &self.sm2_descriptor_set_layout,
+            self.sm2_pipeline, self.sm2_pipeline_layout,
+        )
     }
 
     /// GPU 批量 SM9 标量乘法（持久化 SM9 pipeline）
@@ -174,6 +143,24 @@ impl GpuContext {
         scalars: &[u32],
         base_x: &[u32],
         base_y: &[u32],
+    ) -> Result<EcMulResult, String> {
+        self.batch_ec_mul_generic(
+            scalars, base_x, base_y,
+            self.sm9_desc_pool, &self.sm9_descriptor_set_layout,
+            self.sm9_pipeline, self.sm9_pipeline_layout,
+        )
+    }
+
+    /// GPU9: 批量 EC 标量乘法公共实现（消除 batch_sm2/batch_sm9 重复）
+    fn batch_ec_mul_generic(
+        &self,
+        scalars: &[u32],
+        base_x: &[u32],
+        base_y: &[u32],
+        desc_pool: vk::DescriptorPool,
+        ds_layout: &vk::DescriptorSetLayout,
+        pipeline: vk::Pipeline,
+        pipeline_layout: vk::PipelineLayout,
     ) -> Result<EcMulResult, String> {
         let count = scalars.len() / 8;
         if count == 0 || base_x.len() != 8 || base_y.len() != 8 {
@@ -186,25 +173,12 @@ impl GpuContext {
         self.wait_fence()?;
         let bufs = self.create_ec_buffers(scalar_bytes, point_bytes, result_bytes, inf_bytes)?;
         let ds = self.setup_ec_descriptors(
-            &bufs,
-            self.sm9_desc_pool,
-            &self.sm9_descriptor_set_layout,
-            scalar_bytes,
-            point_bytes,
-            result_bytes,
-            inf_bytes,
-            scalars,
-            base_x,
-            base_y,
+            &bufs, desc_pool, ds_layout,
+            scalar_bytes, point_bytes, result_bytes, inf_bytes,
+            scalars, base_x, base_y,
         )?;
         let wg = (count as u32).div_ceil(64);
-        self.record_dispatch(
-            self.sm9_pipeline,
-            self.sm9_pipeline_layout,
-            &[ds],
-            &(count as u32).to_le_bytes(),
-            wg,
-        )?;
+        self.record_dispatch(pipeline, pipeline_layout, &[ds], &(count as u32).to_le_bytes(), wg)?;
         self.submit_and_wait()?;
         let result_x = self.download_buffer_u32(bufs.rx_buf, count * 8)?;
         let result_y = self.download_buffer_u32(bufs.ry_buf, count * 8)?;

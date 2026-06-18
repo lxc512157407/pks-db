@@ -24,11 +24,15 @@ impl HnswIndex {
             return vec![];
         }
 
-        // 阶段 1：快速估算选择率（采样前 256 个节点）
+        // 阶段 1：快速估算选择率
+        // L34 修复：使用跨步采样而非前 N 个节点，避免插入顺序导致的采样偏差
         let sample_size = total.min(256);
+        let stride = (total / sample_size).max(1);
         let passed = (0..sample_size)
             .filter_map(|i| {
-                let node = self.nodes.get(i)?.as_ref()?;
+                // 按固定步长跨节点采样，覆盖整个索引范围
+                let node_idx = i * stride;
+                let node = self.nodes.get(node_idx)?.as_ref()?;
                 Some(filter(node.id))
             })
             .filter(|&p| p)

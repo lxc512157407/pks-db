@@ -82,20 +82,18 @@ pub fn select_strategy(conditions: &FilterGroup, ctx: &TableFilterContext) -> Fi
         .conditions
         .iter()
         .any(|c| c.is_range() && ctx.aeris_filters.contains_key(c.field()));
+    // H62 修复：之前用 block_metas.first() 只检查第一个块是否有 Bloom/ZoneMap，
+    // 导致其他块有索引时被错误判定为 FullScan。改为遍历任意块。
     let has_bloom = conditions.conditions.iter().any(|c| {
         c.is_equality()
-            && ctx
-                .block_metas
-                .first()
-                .and_then(|m| m.bloom.as_ref())
-                .map(|b| b.has_field(c.field()))
-                .unwrap_or(false)
+            && ctx.block_metas.iter().any(|m| {
+                m.bloom.as_ref().is_some_and(|b| b.has_field(c.field()))
+            })
     });
     let has_zone_map = conditions.conditions.iter().any(|c| {
         ctx.block_metas
-            .first()
-            .map(|m| m.zone_maps.contains_key(c.field()))
-            .unwrap_or(false)
+            .iter()
+            .any(|m| m.zone_maps.contains_key(c.field()))
     });
 
     match (has_aeris, has_bloom, has_zone_map) {

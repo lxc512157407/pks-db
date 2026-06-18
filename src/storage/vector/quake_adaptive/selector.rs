@@ -80,7 +80,13 @@ impl UTuneIndexSelector {
         let avg_uncertainty: f32 = uncertainties.values().sum::<f32>() / uncertainties.len() as f32;
         self.epsilon = self.min_epsilon + (self.max_epsilon - self.min_epsilon) * avg_uncertainty;
 
-        let explore = (self.total_selections % 10) < (self.epsilon * 10.0) as u64;
+        // M29 修复：使用 FNV 哈希混合 total_selections 生成伪随机探索决策，
+        // 替代高度规律的 total_selections % 10 模式
+        let mut hash: u64 = 0xcbf29ce484222325;
+        hash ^= self.total_selections.wrapping_mul(0x9e3779b97f4a7c15);
+        hash = hash.wrapping_mul(0x100000001b3);
+        let rand_val = (hash % 1000) as f32 / 1000.0;
+        let explore = rand_val < self.epsilon;
 
         if explore {
             let best = uncertainties

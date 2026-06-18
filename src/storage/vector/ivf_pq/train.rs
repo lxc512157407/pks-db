@@ -20,14 +20,18 @@ impl IvfPqIndex {
 
         // H26 修复：assert 改为安全检查，不满足条件时跳过训练
         if dim % m != 0 {
-            tracing::warn!(dim, m, "IVF-PQ 训练跳过：dim 必须能被 m 整除");
+            tracing::warn!(
+                dim, m, "IVF-PQ train: dim {} 必须能被 m {} 整除，跳过训练", dim, m
+            );
             return;
         }
         if training_data.len() < nlist {
             tracing::warn!(
                 data_len = training_data.len(),
                 nlist,
-                "IVF-PQ 训练跳过：训练数据量不足"
+                "IVF-PQ train: 训练数据量 {} 不足，至少需要 {} 条，跳过训练",
+                training_data.len(),
+                nlist
             );
             return;
         }

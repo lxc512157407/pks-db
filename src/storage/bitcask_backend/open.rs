@@ -43,15 +43,33 @@ impl BitcaskBackend {
     pub fn open_memory() -> PksResult<Self> {
         let engine =
             Arc::new(PksEngine::open_memory().map_err(|e| PksError::StorageError(e.to_string()))?);
+
+        // H15/BT2 修复：内存模式也启用后台 GC，避免 region 只增不减导致内存泄漏
+        // 复用 open_path 中的 GcWorker 启动逻辑，保证一致行为
+        let gc_threshold = Arc::new(AtomicUsize::new(DEFAULT_GC_SEALED_THRESHOLD));
+        let engine_for_check = Arc::clone(&engine);
+        let gc_threshold_for_check = Arc::clone(&gc_threshold);
+        let check_fn = Arc::new(move || {
+            engine_for_check.sealed_region_count()
+                >= gc_threshold_for_check.load(std::sync::atomic::Ordering::Acquire)
+        });
+        let engine_for_compact = Arc::clone(&engine);
+        let compact_fn = Arc::new(move || {
+            if let Err(e) = engine_for_compact.compact() {
+                tracing::warn!("内存模式后台 GC 压缩失败: {:?}", e);
+            }
+        });
+        let gc_worker = GcWorker::start_with_callbacks(check_fn, compact_fn);
+
         Ok(Self {
             engine,
             transactions: RwLock::new(HashMap::new()),
             indexes: RwLock::new(HashMap::new()),
             record_cache: PLRwLock::new(HashMap::new()),
             block_indexes: RwLock::new(HashMap::new()),
-            gc_sealed_threshold: Arc::new(AtomicUsize::new(DEFAULT_GC_SEALED_THRESHOLD)),
+            gc_sealed_threshold: gc_threshold,
             secure_provider: load_secure_provider(),
-            _gc_worker: None,
+            _gc_worker: gc_worker,
         })
     }
 

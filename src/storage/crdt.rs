@@ -165,6 +165,9 @@ pub struct OrSet {
     pub elements: HashMap<String, Vec<String>>,
     /// 已删除的 tags（墓碑）
     pub tombstones: Vec<String>,
+    /// H65: 墓碑数量上限，超过后自动 GC（防止无限增长）
+    /// 默认 4096，可在 gc_tombstones 调用时覆盖
+    pub max_tombstones: usize,
 }
 
 impl Default for OrSet {
@@ -178,6 +181,7 @@ impl OrSet {
         OrSet {
             elements: HashMap::new(),
             tombstones: Vec::new(),
+            max_tombstones: 4096,
         }
     }
 
@@ -193,9 +197,15 @@ impl OrSet {
     }
 
     /// 移除元素（将所有 tag 加入墓碑）
+    /// H65 修复：移除后自动检查并触发墓碑 GC
     pub fn remove(&mut self, element: &str) {
         if let Some(tags) = self.elements.remove(element) {
             self.tombstones.extend(tags);
+            // H65: 超过上限时自动 GC，防止墓碑无限增长
+            if self.tombstones.len() > self.max_tombstones {
+                let limit = self.max_tombstones;
+                self.gc_tombstones(limit);
+            }
         }
     }
 
@@ -229,18 +239,58 @@ impl OrSet {
             tags.retain(|t| !tombstones.contains(t));
         }
         self.elements.retain(|_, tags| !tags.is_empty());
+
+        // H65 修复：merge 后如果墓碑超限，自动触发 GC
+        if self.tombstones.len() > self.max_tombstones {
+            let limit = self.max_tombstones;
+            self.gc_tombstones(limit);
+        }
     }
 
     fn remove_tombstone(&mut self, tag: &str) {
         self.tombstones.retain(|t| t != tag);
+    }
+
+    /// H65 修复：墓碑 GC — 清除已不再被任何元素引用的墓碑，
+    /// 并限制墓碑总数上限防止内存无限增长。
+    pub fn gc_tombstones(&mut self, max_tombstones: usize) {
+        // 收集所有当前元素中引用的 tag
+        let active_tags: std::collections::HashSet<&str> = self
+            .elements
+            .values()
+            .flat_map(|tags| tags.iter().map(|t| t.as_str()))
+            .collect();
+        // 移除不再被引用的墓碑
+        self.tombstones
+            .retain(|t| active_tags.contains(t.as_str()));
+        // 如果仍然超限，移除最旧的墓碑
+        if self.tombstones.len() > max_tombstones {
+            let excess = self.tombstones.len() - max_tombstones;
+            self.tombstones.drain(0..excess);
+        }
+    }
+
+    /// 返回当前墓碑数量
+    pub fn tombstone_count(&self) -> usize {
+        self.tombstones.len()
     }
 }
 
 /// CRDT 数据合并
 ///
 /// 根据 data 中的 CRDT 元数据自动选择合并策略
-#[allow(clippy::only_used_in_recursion)]
+/// H66 修复：添加递归深度限制，防止恶意嵌套 JSON 导致栈溢出
 pub fn merge_data(local: &mut Value, remote: &Value, replica_id: &str) -> Value {
+    merge_data_inner(local, remote, replica_id, 0, 32)
+}
+
+fn merge_data_inner(
+    local: &mut Value,
+    remote: &Value,
+    replica_id: &str,
+    depth: usize,
+    max_depth: usize,
+) -> Value {
     match (local, remote) {
         (Value::Object(local_map), Value::Object(remote_map)) => {
             let mut merged = local_map.clone();
@@ -260,8 +310,12 @@ pub fn merge_data(local: &mut Value, remote: &Value, replica_id: &str) -> Value 
                         *entry = remote_val.clone();
                     }
                     Value::Object(_) | Value::Array(_) => {
-                        // 嵌套结构：递归合并
-                        *entry = merge_data(entry, remote_val, replica_id);
+                        // 嵌套结构：递归合并（带深度限制）
+                        if depth >= max_depth {
+                            *entry = remote_val.clone();
+                        } else {
+                            *entry = merge_data_inner(entry, remote_val, replica_id, depth + 1, max_depth);
+                        }
                     }
                     _ => {
                         *entry = remote_val.clone();

@@ -3,7 +3,7 @@
 //! 使用 seqlock 实现无锁读取，Swiss Table 风格 h2 快速过滤。
 //! 读路径完全无锁（seqlock 自旋等待），写路径通过 CAS 获取写锁。
 
-use std::sync::atomic::{compiler_fence, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 
 // ── 槽位状态 ────────────────────────────────────────────────────────────
 
@@ -54,17 +54,19 @@ impl Slot {
     }
 
     /// Seqlock 读：返回快照或 None（写入中，需重试）
+    ///
+    /// H124 修复：数据字段使用 Acquire ordering，确保 ARM 等弱内存序架构上
+    /// 读取到的数据在 seq 校验通过后对当前线程可见。
     #[inline]
     pub(crate) fn read(&self) -> Option<SlotSnapshot> {
         let s0 = self.seq.load(Ordering::Acquire);
         if s0 & 1 == 1 {
             return None;
         }
-        let state = self.state.load(Ordering::Relaxed);
-        let h2 = self.h2.load(Ordering::Relaxed);
-        let hash = self.hash.load(Ordering::Relaxed);
-        let offset = self.offset.load(Ordering::Relaxed);
-        compiler_fence(Ordering::Acquire);
+        let state = self.state.load(Ordering::Acquire);
+        let h2 = self.h2.load(Ordering::Acquire);
+        let hash = self.hash.load(Ordering::Acquire);
+        let offset = self.offset.load(Ordering::Acquire);
         let s1 = self.seq.load(Ordering::Acquire);
         if s0 == s1 {
             Some(SlotSnapshot {
@@ -79,8 +81,11 @@ impl Slot {
     }
 
     /// 获取 seqlock 写锁（CAS 偶数 → 奇数），返回原始 seq 值
+    ///
+    /// IDX4 修复：添加 spin 退避策略，超过阈值后 yield_now() 避免 CPU 空转。
     #[inline]
     pub(crate) fn acquire_write(&self) -> u64 {
+        let mut spin_count = 0u32;
         loop {
             let s = self.seq.load(Ordering::Acquire);
             if s & 1 == 0
@@ -91,7 +96,12 @@ impl Slot {
             {
                 return s;
             }
-            std::hint::spin_loop();
+            spin_count += 1;
+            if spin_count < 32 {
+                std::hint::spin_loop();
+            } else {
+                std::thread::yield_now();
+            }
         }
     }
 

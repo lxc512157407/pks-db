@@ -111,7 +111,10 @@ impl HybridSearchOptimizer {
             return;
         }
 
-        let selectivity = 1.0 - (passed_count as f32 / total_candidates as f32);
+        // H34/HO1 修复：selectivity 应为通过率（passed/total），而非过滤率。
+        // choose_strategy 依据高 selectivity → PreFilter 的语义设计，
+        // 之前 1.0 - passed/total 会导致策略选择与论文相反。
+        let selectivity = passed_count as f32 / total_candidates as f32;
         let new_stats = FilterStats {
             selectivity,
             sample_count: total_candidates,

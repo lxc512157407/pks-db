@@ -8,7 +8,20 @@ pub(crate) fn kmeans(data: &[&[f32]], dim: usize, k: usize, max_iters: usize) ->
 
     let n = data.len();
     let k = k.min(n);
-    let mut centroids: Vec<Vec<f32>> = (0..k).map(|i| data[i % n].to_vec()).collect();
+    // H57: 均匀间隔采样 + 确定性微扰，避免质心重复
+    // 间隔采样降低相邻相似点碰撞概率；微扰确保即使源数据完全相同质心也不同
+    let step = if k > 0 { n / k } else { 1 };
+    let mut centroids: Vec<Vec<f32>> = (0..k)
+        .map(|i| {
+            let idx = (i * step).min(n - 1);
+            let mut v = data[idx].to_vec();
+            // 基于质心索引和维度的确定性扰动，幅度 ~1e-5 远小于典型向量范数
+            for (d, val) in v.iter_mut().enumerate() {
+                *val += ((i * 7 + d * 13 + 1) as f32) * 1e-5;
+            }
+            v
+        })
+        .collect();
     let mut assignments = vec![0usize; n];
 
     for _ in 0..max_iters {

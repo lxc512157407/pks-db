@@ -10,6 +10,8 @@ pub struct VamanaConfig {
     pub alpha: f32,
     pub(crate) metric_code: u8,
     pub dim: usize,
+    /// H55: 图优化迭代轮数（None=默认 2 轮，高维数据可增大）
+    pub optimize_rounds: Option<usize>,
 }
 
 impl Default for VamanaConfig {
@@ -20,6 +22,7 @@ impl Default for VamanaConfig {
             alpha: 1.2,
             metric_code: 0,
             dim: 128,
+            optimize_rounds: None,
         }
     }
 }
@@ -42,6 +45,7 @@ impl VamanaConfig {
                 DistanceMetric::L2 => 1,
                 DistanceMetric::InnerProduct => 2,
             },
+            optimize_rounds: None,
         }
     }
 

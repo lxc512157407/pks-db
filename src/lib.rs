@@ -59,7 +59,10 @@ pub unsafe extern "C" fn dsqp_init(path_ptr: *const u8, path_len: usize) -> i32 
         PksDb::open_memory()
     } else {
         let path_bytes = std::slice::from_raw_parts(path_ptr, path_len);
-        let path_str = std::str::from_utf8(path_bytes).unwrap_or("");
+        let path_str = match std::str::from_utf8(path_bytes) {
+        Ok(s) => s,
+        Err(_) => return -2, // C1 修复：UTF-8 解析失败返回错误码，不再静默回退
+    };
         if path_str.is_empty() {
             PksDb::open_memory()
         } else {

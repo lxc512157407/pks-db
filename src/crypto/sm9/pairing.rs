@@ -3,7 +3,7 @@
 //! 包含 Miller Loop、Final Exponentiation、椭圆曲线标量乘法等核心运算。
 
 use super::super::big_int::{U256, U512};
-use super::super::ec::{EcPoint, Sm9Curve};
+use super::super::ec::{ec_add_affine, EcPoint, Sm9Curve};
 use super::super::field::{Fp, Fp12, Fp2, Fp6};
 
 /// 椭圆曲线标量乘法（double-and-add）
@@ -27,26 +27,9 @@ pub fn scalar_mul_ec_public(k: &U256, p: &EcPoint) -> EcPoint {
     scalar_mul_ec(k, p, &Sm9Curve::params())
 }
 
-/// 点加法
+/// 点加法（EC1: 委托给 ec::ec_add_affine 公共实现）
 pub fn ec_add(p1: &EcPoint, p2: &EcPoint, curve: &Sm9Curve) -> EcPoint {
-    if p1.is_infinity() {
-        return *p2;
-    }
-    if p2.is_infinity() {
-        return *p1;
-    }
-    if p1.x == p2.x {
-        if p1.y.v.add_mod(&p2.y.v, &curve.p).is_zero() || p1.y.is_zero() {
-            return EcPoint::infinity(curve.p);
-        }
-        return ec_double(p1, curve);
-    }
-    let dy = p2.y.sub(&p1.y);
-    let dx = p2.x.sub(&p1.x);
-    let lambda = dy.mul(&dx.inv());
-    let x3 = lambda.sqr().sub(&p1.x).sub(&p2.x);
-    let y3 = lambda.mul(&p1.x.sub(&x3)).sub(&p1.y);
-    EcPoint::new(x3, y3)
+    ec_add_affine(p1, p2, |p| ec_double(p, curve))
 }
 
 /// 点倍乘

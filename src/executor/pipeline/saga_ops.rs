@@ -15,35 +15,13 @@ impl DsqpExecutor {
     /// 将操作字符串解析为 DsqpOperation
     ///
     /// B13: 未知操作不再静默变为 Select，而是返回错误以便调用方明确处理。
+    /// M11: 补全所有 DsqpOperation 分支（含 v1.3~v4.1 新增操作）。
+    /// PR1 修复：改为委托 DsqpOperation::from_str，消除两处重复维护的 match 表。
+    /// 新增操作只需在 operation.rs 的 FromStr 中添加一行，此处自动同步。
     pub(crate) fn parse_operation(op: &str) -> PksResult<DsqpOperation> {
-        let parsed = match op.to_lowercase().as_str() {
-            "select" => DsqpOperation::Select,
-            "insert" => DsqpOperation::Insert,
-            "update" => DsqpOperation::Update,
-            "delete" => DsqpOperation::Delete,
-            "aggregate" => DsqpOperation::Aggregate,
-            "vectorsearch" | "vector_search" => DsqpOperation::VectorSearch,
-            "textsearch" | "text_search" => DsqpOperation::TextSearch,
-            "hybridsearch" | "hybrid_search" => DsqpOperation::HybridSearch,
-            "observe" => DsqpOperation::Observe,
-            "actuate" => DsqpOperation::Actuate,
-            "subscribe" => DsqpOperation::Subscribe,
-            "remember" => DsqpOperation::Remember,
-            "recall" => DsqpOperation::Recall,
-            "saga" => DsqpOperation::Saga,
-            "pipeline" => DsqpOperation::Pipeline,
-            "call" => DsqpOperation::Call,
-            "begin" => DsqpOperation::Begin,
-            "commit" => DsqpOperation::Commit,
-            "rollback" => DsqpOperation::Rollback,
-            _ => {
-                return Err(PksError::ValidationError(format!(
-                    "未知操作 '{}'（可能是拼写错误）",
-                    op
-                )));
-            }
-        };
-        Ok(parsed)
+        use std::str::FromStr;
+        DsqpOperation::from_str(op)
+            .map_err(|e| PksError::ValidationError(e))
     }
 
     /// 返回操作的逆向操作（用于 Abort 回滚）

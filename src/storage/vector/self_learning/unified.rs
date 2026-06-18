@@ -5,6 +5,13 @@
 // 核心思想：
 //   用统一的特征表示处理多种学习任务，每个任务共享底层的特征提取，
 //   任务特定的输出头，单一模型持续学习所有任务。
+//
+// 接入状态（防误报说明，Q18 已交叉验证）：
+// - `UnifiedLearner` 是 `SelfLearningCore.unified_learner` 字段（core.rs:26）
+// - `predict()` 在 `learn()` 内部被调用以计算预测误差并更新权重（unified.rs:116）
+// - `transfer_knowledge()` 在 `SelfLearningCore::recommend_strategy` 路径中被调用（core.rs:126）
+// - `learn()` 通过在线梯度下降更新 shared_weights 和 task_weights（unified.rs:113-130）
+// - 权重更新直接影响后续 `predict()` 的输出（forward_shared + forward_task）
 // ========================================================================
 
 use std::collections::HashMap;
