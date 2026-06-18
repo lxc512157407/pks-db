@@ -16,6 +16,8 @@ use super::super::distance::DistanceMetric;
 pub type VectorId = u64;
 /// 内部节点 ID
 pub(crate) type NodeId = u32;
+/// LEANN 外部向量加载器回调类型
+pub(crate) type VectorLoader = Arc<dyn Fn(VectorId) -> Option<Vec<f32>> + Send + Sync>;
 
 /// HNSW 图中的一个节点
 #[derive(Debug, Clone)]
@@ -76,8 +78,7 @@ pub struct HnswIndex {
     /// 自上次 optimize_revisiting_pg 以来的插入计数（每 N 次触发一次后置优化）
     pub(crate) insert_count_since_optimize: usize,
     /// B134: LEANN 外部向量加载器 — 当向量被驱逐后，rerank 阶段通过此回调按需加载
-    #[allow(clippy::type_complexity)]
-    pub(crate) vector_loader: Option<Arc<dyn Fn(VectorId) -> Option<Vec<f32>> + Send + Sync>>,
+    pub(crate) vector_loader: Option<VectorLoader>,
     /// B134: LEANN 已驱逐的向量数量（node.vector 已清空，仅保留 pq_code）
     pub(crate) leann_evicted_count: usize,
 }

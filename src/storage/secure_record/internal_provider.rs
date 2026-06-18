@@ -26,12 +26,43 @@ impl InternalProvider {
 
     /// 测试用固定密钥 Provider。
     #[cfg(test)]
-    #[allow(dead_code)]
     pub(crate) fn new_for_test(key: [u8; 16]) -> PksResult<Self> {
         Ok(Self {
             guard: CryptoGuard::new()?,
             sm4_key: key,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_internal_provider_fixed_key_encrypt_decrypt() {
+        let key = [0x42u8; 16];
+        let provider = InternalProvider::new_for_test(key).unwrap();
+        assert_eq!(provider.provider_id(), "internal-sm");
+
+        let plaintext = b"hello pks-db";
+        let aad = b"test-aad";
+        let blob = provider.sm4_gcm_encrypt(plaintext, aad).unwrap();
+        let decrypted = provider.sm4_gcm_decrypt(&blob, aad).unwrap();
+        assert_eq!(decrypted, plaintext);
+    }
+
+    #[test]
+    fn test_internal_provider_sm2_sign_verify() {
+        let key = [0x43u8; 16];
+        let provider = InternalProvider::new_for_test(key).unwrap();
+
+        let data = b"test data for signing";
+        let sig = provider.sm2_sign(data).unwrap();
+        let valid = provider.sm2_verify(data, &sig).unwrap();
+        assert!(valid);
+
+        let invalid = provider.sm2_verify(b"tampered data", &sig).unwrap();
+        assert!(!invalid);
     }
 }
 

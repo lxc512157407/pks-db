@@ -201,7 +201,11 @@ impl Sm2Curve {
     }
 
     /// 常量时间选择：mask==0 选 a，mask==全1 选 b
-    #[allow(dead_code)]
+    ///
+    /// **安全关键**：SM2 签名/验签中的标量乘法应使用此函数替代条件分支，
+    /// 防止时序侧信道攻击。当前标量乘法实现尚未接入此函数，
+    /// 待后续安全加固时集成（参见 roadmap 安全加固项）。
+    #[allow(dead_code)] // 功能未接入：SM2 标量乘法恒时化待集成
     fn select(a: &EcPoint, b: &EcPoint, mask: u64) -> EcPoint {
         let mut result = *a;
         for w in 0..4 {
