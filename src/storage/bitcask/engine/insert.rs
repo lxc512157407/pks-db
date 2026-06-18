@@ -19,7 +19,7 @@ impl super::PksEngine {
             )
         } else {
             format::encode_insert_payload(ns.id, key, value, 0, false)
-        };
+        }?;
 
         let offset = self.regions.append(&payload)?;
         let engine_ptr = self as *const Self;
@@ -73,7 +73,7 @@ impl super::PksEngine {
                 )
             } else {
                 format::encode_insert_payload(ns_id, key, value, 0, false)
-            };
+            }?;
             encoded_payloads.push(payload);
         }
 
@@ -160,7 +160,7 @@ impl super::PksEngine {
 
         let mut encoded_payloads: Vec<Vec<u8>> = Vec::with_capacity(pairs.len());
         for (key, value) in pairs {
-            encoded_payloads.push(format::encode_insert_payload(ns_id, key, value, 0, false));
+            encoded_payloads.push(format::encode_insert_payload(ns_id, key, value, 0, false)?);
         }
 
         let payload_refs: Vec<&[u8]> = encoded_payloads.iter().map(|p| p.as_slice()).collect();

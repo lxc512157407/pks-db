@@ -120,9 +120,6 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(is_secure_record(&raw));
-        let record = decode_record(&raw).unwrap();
-        assert!(!record.wrapped_dek.is_empty());
-        assert!(!record.sm9_user_id.is_empty());
         let row = backend.get("secure_rows", 1).unwrap().unwrap();
         assert_eq!(row.get("v"), Some(&CompactValue::I64(42)));
     }

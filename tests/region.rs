@@ -30,7 +30,7 @@ fn test_region_append_and_recovery() {
     let path = dir.path().join("db.pksdb");
     let regions = RegionManager::open(&path, SyncPolicy::OnFlush).unwrap();
 
-    let payload = encode_insert_payload(1, b"k", b"v", 0, false);
+    let payload = encode_insert_payload(1, b"k", b"v", 0, false).unwrap();
     let ptr = regions.append(&payload).unwrap();
     regions.sync().unwrap();
 
@@ -57,10 +57,10 @@ fn test_region_metas_updated_on_append() {
     let path = dir.path().join("meta.pksdb");
     let regions = RegionManager::open(&path, SyncPolicy::OnFlush).unwrap();
 
-    let payload = encode_insert_payload(1, b"key_a", b"val", 0, false);
+    let payload = encode_insert_payload(1, b"key_a", b"val", 0, false).unwrap();
     regions.append(&payload).unwrap();
 
-    let payload2 = encode_insert_payload(1, b"key_b", b"val", 0, false);
+    let payload2 = encode_insert_payload(1, b"key_b", b"val", 0, false).unwrap();
     regions.append(&payload2).unwrap();
 
     let metas = regions.metas();
@@ -78,7 +78,7 @@ fn test_region_batch_append() {
     let regions = RegionManager::open(&path, SyncPolicy::OnFlush).unwrap();
 
     let payloads: Vec<Vec<u8>> = (0..10)
-        .map(|i| encode_insert_payload(1, format!("k{}", i).as_bytes(), b"v", 0, false))
+        .map(|i| encode_insert_payload(1, format!("k{}", i).as_bytes(), b"v", 0, false).unwrap())
         .collect();
 
     let refs: Vec<&[u8]> = payloads.iter().map(|p| p.as_slice()).collect();
@@ -95,7 +95,7 @@ fn test_region_read_at_packed_ptr() {
     let path = dir.path().join("read.pksdb");
     let regions = RegionManager::open(&path, SyncPolicy::OnFlush).unwrap();
 
-    let payload = encode_insert_payload(1, b"read_key", b"read_val", 0, false);
+    let payload = encode_insert_payload(1, b"read_key", b"read_val", 0, false).unwrap();
     let ptr = regions.append(&payload).unwrap();
 
     let read_back = regions.read_at(ptr, payload.len()).unwrap();

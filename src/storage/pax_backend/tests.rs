@@ -2,6 +2,10 @@
 use super::*;
 use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::storage::pks_backend::StorageBackend;
+use std::sync::Mutex;
+
+/// 串行化环境变量测试，避免并行测试冲突
+static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 fn make_test_entity() -> EntityDef {
     EntityDef {
@@ -161,6 +165,7 @@ fn test_pax_batch_insert() {
 
 #[test]
 fn test_pax_secure_column_chunk_persist_and_load() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     unsafe {
         std::env::set_var("PKSDB_SM4_KEY", "0123456789abcdef0123456789abcdef");
         std::env::set_var("PKSDB_SECURE_RECORD", "1");

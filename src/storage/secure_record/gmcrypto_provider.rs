@@ -121,11 +121,13 @@ impl CryptoProvider for GmCryptoProvider {
 fn load_sm9_master(guard: &CryptoGuard, sm4_key: &[u8; 16]) -> Sm9MasterKey {
     if let Ok(hex) = std::env::var("PKSDB_SM9_MASTER_KEY") {
         if let Some(bytes) = decode_hex_32(&hex) {
-            return Sm9MasterKey::from_private_key(&bytes);
+            return Sm9MasterKey::from_private_key(&bytes)
+                .expect("H44: PKSDB_SM9_MASTER_KEY 非法，无法构造主密钥");
         }
     }
     let seed = guard.hash_data(sm4_key);
     Sm9MasterKey::from_private_key(&seed)
+        .expect("H44: 内部种子派生主密钥失败（不可达：种子长度恒为 32）")
 }
 
 fn load_sm9_user_id() -> Vec<u8> {

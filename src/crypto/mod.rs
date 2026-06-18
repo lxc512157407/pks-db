@@ -1,4 +1,4 @@
-﻿//! 国密算法全自研实现 — 零外部依赖
+//! 国密算法全自研实现 — 零外部依赖
 //!
 //! 基于公开国家标准文档：
 //! - SM3: GB/T 32905-2016（王小云等，清华大学）
@@ -11,6 +11,7 @@
 pub mod big_int;
 pub mod ec;
 pub mod field;
+pub mod kdf;
 pub mod rng;
 pub mod sm2;
 pub mod sm3;

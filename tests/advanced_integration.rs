@@ -874,7 +874,7 @@ fn test_zone_map_pruning() {
         let row =
             serde_json::to_vec(&json!({"temperature": val, "humidity": val as f64 * 0.5})).unwrap();
         let payload =
-            encode_insert_payload(1, format!("sensor_{}", val).as_bytes(), &row, 0, false);
+            encode_insert_payload(1, format!("sensor_{}", val).as_bytes(), &row, 0, false).unwrap();
         regions.append(&payload).expect("append failed");
     }
 

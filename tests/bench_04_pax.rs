@@ -15,9 +15,11 @@ fn make_entity(name: &str) -> EntityDef {
                 primary_key: true,
                 nullable: false,
                 sensitive: false,
+
                 default: None,
                 indexed: true,
                 zone_map: false,
+                ..Default::default()
             },
             FieldDef {
                 name: "value".into(),
@@ -25,9 +27,11 @@ fn make_entity(name: &str) -> EntityDef {
                 primary_key: false,
                 nullable: false,
                 sensitive: false,
+
                 default: None,
                 indexed: false,
                 zone_map: false,
+                ..Default::default()
             },
             FieldDef {
                 name: "category".into(),
@@ -35,9 +39,11 @@ fn make_entity(name: &str) -> EntityDef {
                 primary_key: false,
                 nullable: false,
                 sensitive: false,
+
                 default: None,
                 indexed: false,
                 zone_map: false,
+                ..Default::default()
             },
             FieldDef {
                 name: "label".into(),
@@ -45,9 +51,11 @@ fn make_entity(name: &str) -> EntityDef {
                 primary_key: false,
                 nullable: false,
                 sensitive: false,
+
                 default: None,
                 indexed: false,
                 zone_map: false,
+                ..Default::default()
             },
         ],
         ..Default::default()

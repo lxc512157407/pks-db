@@ -13,7 +13,7 @@ use pks_db::storage::bitcask::format::{
 
 #[test]
 fn test_insert_roundtrip() {
-    let payload = encode_insert_payload(1, b"hello", b"world", 0, false);
+    let payload = encode_insert_payload(1, b"hello", b"world", 0, false).unwrap();
     let record = decode_record(&payload).unwrap();
     match record {
         Record::Insert {
@@ -35,7 +35,7 @@ fn test_insert_roundtrip() {
 
 #[test]
 fn test_frame_roundtrip() {
-    let payload = encode_insert_payload(42, b"key", b"value", 12345, false);
+    let payload = encode_insert_payload(42, b"key", b"value", 12345, false).unwrap();
     let mut buf = Vec::new();
     encode_frame(&mut buf, &payload);
 
@@ -67,7 +67,7 @@ fn test_frame_roundtrip() {
 
 #[test]
 fn test_remove_roundtrip() {
-    let payload = encode_remove_payload(5, b"del_key");
+    let payload = encode_remove_payload(5, b"del_key").unwrap();
     let record = decode_record(&payload).unwrap();
     match record {
         Record::Remove { ns_id, key } => {
@@ -109,13 +109,13 @@ fn test_namespace_with_indexed_fields_roundtrip() {
 
 #[test]
 fn test_space_savings() {
-    let payload = encode_insert_payload(0, b"", b"", 0, false);
+    let payload = encode_insert_payload(0, b"", b"", 0, false).unwrap();
     assert_eq!(payload.len(), 17);
 }
 
 #[test]
 fn test_encrypted_insert_roundtrip() {
-    let payload = encode_insert_payload(7, b"secret_key", b"secret_val", 99999, true);
+    let payload = encode_insert_payload(7, b"secret_key", b"secret_val", 99999, true).unwrap();
     assert_ne!(payload[0] & TAG_ENCRYPTED_BIT, 0);
     assert_eq!(payload[0], TAG_INSERT | TAG_ENCRYPTED_BIT);
 
@@ -136,7 +136,7 @@ fn test_encrypted_insert_roundtrip() {
 
 #[test]
 fn test_vlog_insert_roundtrip() {
-    let payload = encode_vlog_insert_payload(10, b"big_key", 42, 1024, 65536, 50000);
+    let payload = encode_vlog_insert_payload(10, b"big_key", 42, 1024, 65536, 50000).unwrap();
     let record = decode_record(&payload).unwrap();
     match record {
         Record::VLogInsert {

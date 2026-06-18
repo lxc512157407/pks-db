@@ -15,9 +15,11 @@ fn test_binary_insert_single() -> PksResult<()> {
                 primary_key: true,
                 nullable: false,
                 sensitive: false,
+
                 default: None,
                 indexed: true,
                 zone_map: false,
+                ..Default::default()
             },
             FieldDef {
                 name: "name".to_string(),
@@ -25,9 +27,11 @@ fn test_binary_insert_single() -> PksResult<()> {
                 primary_key: false,
                 nullable: false,
                 sensitive: false,
+
                 default: None,
                 indexed: false,
                 zone_map: false,
+                ..Default::default()
             },
             FieldDef {
                 name: "value".to_string(),
@@ -35,9 +39,11 @@ fn test_binary_insert_single() -> PksResult<()> {
                 primary_key: false,
                 nullable: false,
                 sensitive: false,
+
                 default: None,
                 indexed: false,
                 zone_map: false,
+                ..Default::default()
             },
         ],
         ..Default::default()
@@ -75,9 +81,11 @@ fn test_binary_insert_many() -> PksResult<()> {
                 primary_key: true,
                 nullable: false,
                 sensitive: false,
+
                 default: None,
                 indexed: true,
                 zone_map: false,
+                ..Default::default()
             },
             FieldDef {
                 name: "count".to_string(),
@@ -85,9 +93,11 @@ fn test_binary_insert_many() -> PksResult<()> {
                 primary_key: false,
                 nullable: false,
                 sensitive: false,
+
                 default: None,
                 indexed: false,
                 zone_map: false,
+                ..Default::default()
             },
         ],
         ..Default::default()
@@ -124,9 +134,11 @@ fn test_binary_insert_no_json_conversion() -> PksResult<()> {
                 primary_key: true,
                 nullable: false,
                 sensitive: false,
+
                 default: None,
                 indexed: true,
                 zone_map: false,
+                ..Default::default()
             },
             FieldDef {
                 name: "flag".to_string(),
@@ -134,9 +146,11 @@ fn test_binary_insert_no_json_conversion() -> PksResult<()> {
                 primary_key: false,
                 nullable: false,
                 sensitive: false,
+
                 default: None,
                 indexed: false,
                 zone_map: false,
+                ..Default::default()
             },
         ],
         ..Default::default()

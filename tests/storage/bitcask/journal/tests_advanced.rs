@@ -15,7 +15,7 @@ fn test_wal_durability_reopen() {
 
     {
         let journal = Journal::open(&path, SyncPolicy::OnFlush).unwrap();
-        let p1 = format::encode_insert_payload(1, b"durable_key", b"durable_val", 0, false);
+        let p1 = format::encode_insert_payload(1, b"durable_key", b"durable_val", 0, false).unwrap();
         journal.append(&p1).unwrap();
         journal.sync().unwrap();
     }
@@ -42,8 +42,8 @@ fn test_recovery_mixed_record_types() {
     let path = dir.path().join("mixed_records.journal");
     let journal = Journal::open(&path, SyncPolicy::OnFlush).unwrap();
 
-    let p_insert = format::encode_insert_payload(1, b"ins_key", b"ins_val", 0, false);
-    let p_remove = format::encode_remove_payload(2, b"rm_key");
+    let p_insert = format::encode_insert_payload(1, b"ins_key", b"ins_val", 0, false).unwrap();
+    let p_remove = format::encode_remove_payload(2, b"rm_key").unwrap();
     let p_ns = format::encode_namespace_payload(3, b"my_ns", &["f1".to_string()]);
 
     journal.append(&p_insert).unwrap();
@@ -74,7 +74,7 @@ fn test_log_compaction_swap_file() {
         let journal = Journal::open(&path, SyncPolicy::OnFlush).unwrap();
         for i in 0..5 {
             let key = format!("old_key_{}", i);
-            let p = format::encode_insert_payload(1, key.as_bytes(), b"old_val", 0, false);
+            let p = format::encode_insert_payload(1, key.as_bytes(), b"old_val", 0, false).unwrap();
             journal.append(&p).unwrap();
         }
         journal.sync().unwrap();
@@ -83,8 +83,8 @@ fn test_log_compaction_swap_file() {
     let compact_path = dir.path().join("compact_new.journal");
     {
         let compact_journal = Journal::open(&compact_path, SyncPolicy::OnFlush).unwrap();
-        let p3 = format::encode_insert_payload(1, b"old_key_3", b"old_val", 0, false);
-        let p4 = format::encode_insert_payload(1, b"old_key_4", b"old_val", 0, false);
+        let p3 = format::encode_insert_payload(1, b"old_key_3", b"old_val", 0, false).unwrap();
+        let p4 = format::encode_insert_payload(1, b"old_key_4", b"old_val", 0, false).unwrap();
         compact_journal.append(&p3).unwrap();
         compact_journal.append(&p4).unwrap();
         compact_journal.sync().unwrap();
@@ -114,7 +114,7 @@ fn test_group_commit_policy() {
 
     for i in 0..8 {
         let key = format!("gc_{}", i);
-        let p = format::encode_insert_payload(1, key.as_bytes(), b"v", 0, false);
+        let p = format::encode_insert_payload(1, key.as_bytes(), b"v", 0, false).unwrap();
         journal.append(&p).unwrap();
     }
     journal.sync().unwrap();
@@ -143,7 +143,7 @@ fn test_multiple_sync_cycles() {
         for i in 0..10 {
             let key = format!("c{}_k{}", cycle, i);
             let val = format!("c{}_v{}", cycle, i);
-            let p = format::encode_insert_payload(cycle, key.as_bytes(), val.as_bytes(), 0, false);
+            let p = format::encode_insert_payload(cycle, key.as_bytes(), val.as_bytes(), 0, false).unwrap();
             journal.append(&p).unwrap();
         }
         journal.sync().unwrap();
@@ -206,7 +206,7 @@ fn test_reopen_and_append_continuity() {
         let j = Journal::open(&path, SyncPolicy::OnFlush).unwrap();
         for i in 0..3 {
             let key = format!("r1_k{}", i);
-            let p = format::encode_insert_payload(1, key.as_bytes(), b"v", 0, false);
+            let p = format::encode_insert_payload(1, key.as_bytes(), b"v", 0, false).unwrap();
             j.append(&p).unwrap();
         }
         j.sync().unwrap();
@@ -216,7 +216,7 @@ fn test_reopen_and_append_continuity() {
         let j = Journal::open(&path, SyncPolicy::OnFlush).unwrap();
         for i in 0..2 {
             let key = format!("r2_k{}", i);
-            let p = format::encode_insert_payload(2, key.as_bytes(), b"v", 0, false);
+            let p = format::encode_insert_payload(2, key.as_bytes(), b"v", 0, false).unwrap();
             j.append(&p).unwrap();
         }
         j.sync().unwrap();
@@ -256,7 +256,7 @@ fn test_batch_append_large_count() {
         .map(|i| {
             let key = format!("lbk_{:04}", i);
             let val = format!("lbv_{:04}", i);
-            format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), i as u64, false)
+            format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), i as u64, false).unwrap()
         })
         .collect();
 

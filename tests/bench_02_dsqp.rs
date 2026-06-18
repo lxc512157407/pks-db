@@ -19,9 +19,11 @@ fn make_entity() -> EntityDef {
                 primary_key: true,
                 nullable: false,
                 sensitive: false,
+
                 default: None,
                 indexed: true,
                 zone_map: false,
+                ..Default::default()
             },
             FieldDef {
                 name: "name".into(),
@@ -29,9 +31,11 @@ fn make_entity() -> EntityDef {
                 primary_key: false,
                 nullable: false,
                 sensitive: false,
+
                 default: None,
                 indexed: false,
                 zone_map: false,
+                ..Default::default()
             },
             FieldDef {
                 name: "score".into(),
@@ -39,9 +43,11 @@ fn make_entity() -> EntityDef {
                 primary_key: false,
                 nullable: false,
                 sensitive: false,
+
                 default: None,
                 indexed: false,
                 zone_map: false,
+                ..Default::default()
             },
             FieldDef {
                 name: "age".into(),
@@ -49,9 +55,11 @@ fn make_entity() -> EntityDef {
                 primary_key: false,
                 nullable: false,
                 sensitive: false,
+
                 default: None,
                 indexed: false,
                 zone_map: false,
+                ..Default::default()
             },
             FieldDef {
                 name: "city".into(),
@@ -59,9 +67,11 @@ fn make_entity() -> EntityDef {
                 primary_key: false,
                 nullable: false,
                 sensitive: false,
+
                 default: None,
                 indexed: false,
                 zone_map: false,
+                ..Default::default()
             },
         ],
         ..Default::default()

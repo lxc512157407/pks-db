@@ -14,7 +14,7 @@ fn test_basic_arithmetic() {
 #[test]
 fn test_from_bytes_be() {
     // "abc" = 0x616263
-    let val = U256::from_bytes_be(&[0x61, 0x62, 0x63]);
+    let val = U256::from_bytes_be(&[0x61, 0x62, 0x63]).unwrap();
     assert_eq!(val.words[0], 0x616263);
     assert_eq!(
         val.to_hex(),

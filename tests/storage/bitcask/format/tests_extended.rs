@@ -15,7 +15,7 @@ use pks_db::storage::bitcask::format::{
 fn test_large_key_value_roundtrip() {
     let key = vec![0xABu8; u16::MAX as usize];
     let value = vec![0xCDu8; 64 * 1024];
-    let payload = encode_insert_payload(99, &key, &value, 123456, false);
+    let payload = encode_insert_payload(99, &key, &value, 123456, false).unwrap();
     let record = decode_record(&payload).unwrap();
     match record {
         Record::Insert {
@@ -57,7 +57,7 @@ fn test_namespace_with_empty_name() {
 #[test]
 fn test_vlog_insert_max_values() {
     let payload =
-        encode_vlog_insert_payload(u16::MAX, b"max", u16::MAX, u32::MAX, u32::MAX, 0);
+        encode_vlog_insert_payload(u16::MAX, b"max", u16::MAX, u32::MAX, u32::MAX, 0).unwrap();
     let record = decode_record(&payload).unwrap();
     match record {
         Record::VLogInsert {
@@ -76,7 +76,7 @@ fn test_vlog_insert_max_values() {
 
 #[test]
 fn test_insert_max_expires_at() {
-    let payload = encode_insert_payload(0, b"k", b"v", u64::MAX, false);
+    let payload = encode_insert_payload(0, b"k", b"v", u64::MAX, false).unwrap();
     let record = decode_record(&payload).unwrap();
     match record {
         Record::Insert { expires_at, .. } => {
@@ -88,7 +88,7 @@ fn test_insert_max_expires_at() {
 
 #[test]
 fn test_insert_empty_value_roundtrip() {
-    let payload = encode_insert_payload(1, b"key", b"", 100, false);
+    let payload = encode_insert_payload(1, b"key", b"", 100, false).unwrap();
     let record = decode_record(&payload).unwrap();
     match record {
         Record::Insert { ns_id, key, value, expires_at, encrypted } => {
@@ -104,7 +104,7 @@ fn test_insert_empty_value_roundtrip() {
 
 #[test]
 fn test_insert_empty_key_roundtrip() {
-    let payload = encode_insert_payload(0, b"", b"some_value", 0, false);
+    let payload = encode_insert_payload(0, b"", b"some_value", 0, false).unwrap();
     let record = decode_record(&payload).unwrap();
     match record {
         Record::Insert { ns_id, key, value, .. } => {
@@ -120,7 +120,7 @@ fn test_insert_empty_key_roundtrip() {
 fn test_insert_special_chars_in_key_and_value() {
     let key = b"key\nwith\ttabs\0and\"quotes";
     let value = b"value\x01\x02\x03\xff\xfe";
-    let payload = encode_insert_payload(10, key, value, 999, false);
+    let payload = encode_insert_payload(10, key, value, 999, false).unwrap();
     let record = decode_record(&payload).unwrap();
     match record {
         Record::Insert { ns_id, key: k, value: v, expires_at, .. } => {
@@ -137,7 +137,7 @@ fn test_insert_special_chars_in_key_and_value() {
 fn test_insert_unicode_key_value_roundtrip() {
     let key = "键名🔑".as_bytes();
     let value = "值：こんにちは🌍مرحبا한글".as_bytes();
-    let payload = encode_insert_payload(42, key, value, 0, false);
+    let payload = encode_insert_payload(42, key, value, 0, false).unwrap();
     let record = decode_record(&payload).unwrap();
     match record {
         Record::Insert { ns_id, key: k, value: v, .. } => {
@@ -152,7 +152,7 @@ fn test_insert_unicode_key_value_roundtrip() {
 #[test]
 fn test_insert_binary_data_roundtrip() {
     let binary_value: Vec<u8> = (0u8..=255).collect();
-    let payload = encode_insert_payload(5, b"bin_key", &binary_value, 42, false);
+    let payload = encode_insert_payload(5, b"bin_key", &binary_value, 42, false).unwrap();
     let record = decode_record(&payload).unwrap();
     match record {
         Record::Insert { key, value, .. } => {
@@ -168,7 +168,7 @@ fn test_insert_binary_data_roundtrip() {
 fn test_insert_max_u16_key_length_boundary() {
     let key = vec![0xAAu8; u16::MAX as usize];
     let value = b"v";
-    let payload = encode_insert_payload(1, &key, value, 0, false);
+    let payload = encode_insert_payload(1, &key, value, 0, false).unwrap();
     let record = decode_record(&payload).unwrap();
     match record {
         Record::Insert { key: k, value: v, .. } => {
@@ -183,7 +183,7 @@ fn test_insert_max_u16_key_length_boundary() {
 #[test]
 fn test_remove_with_special_chars_key() {
     let key = b"path/to/file\0.json\x0a";
-    let payload = encode_remove_payload(255, key);
+    let payload = encode_remove_payload(255, key).unwrap();
     let record = decode_record(&payload).unwrap();
     match record {
         Record::Remove { ns_id, key: k } => {
@@ -230,7 +230,7 @@ fn test_namespace_unicode_name_roundtrip() {
 #[test]
 fn test_vlog_insert_special_chars_key() {
     let key = b"segment/001\x00\x01\xff";
-    let payload = encode_vlog_insert_payload(0, key, 0, 0, 0, u64::MAX);
+    let payload = encode_vlog_insert_payload(0, key, 0, 0, 0, u64::MAX).unwrap();
     let record = decode_record(&payload).unwrap();
     match record {
         Record::VLogInsert { ns_id, key: k, vlog_segment, vlog_offset, vlog_value_len, expires_at } => {
@@ -274,7 +274,7 @@ fn test_truncated_namespace_in_indexed_fields() {
 
 #[test]
 fn test_encrypted_flag_preserved_across_types() {
-    let payload = encode_insert_payload(1, b"k", b"v", 0, true);
+    let payload = encode_insert_payload(1, b"k", b"v", 0, true).unwrap();
     assert_eq!(payload[0], TAG_INSERT | TAG_ENCRYPTED_BIT);
 
     let record = decode_record(&payload).unwrap();
@@ -283,7 +283,7 @@ fn test_encrypted_flag_preserved_across_types() {
         _ => panic!("expected Insert"),
     }
 
-    let payload2 = encode_insert_payload(1, b"k", b"v", 0, false);
+    let payload2 = encode_insert_payload(1, b"k", b"v", 0, false).unwrap();
     assert_eq!(payload2[0], TAG_INSERT);
     assert_eq!(payload2[0] & TAG_ENCRYPTED_BIT, 0);
 }

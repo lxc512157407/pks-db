@@ -51,6 +51,9 @@ pub enum PksError {
 
     #[error("内部错误: {0}")]
     Internal(String),
+
+    #[error("密码学错误: {0}")]
+    CryptoError(String),
 }
 
 impl From<serde_json::Error> for PksError {

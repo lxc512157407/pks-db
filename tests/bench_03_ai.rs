@@ -37,6 +37,7 @@ fn test_benchmark_hnsw() {
             ef_construction: 200,
             ef_search: 100,
             level_mult: 1.0 / 16f64.ln(),
+            pq_m: 0,
             metric: DistanceMetric::Cosine,
         });
 

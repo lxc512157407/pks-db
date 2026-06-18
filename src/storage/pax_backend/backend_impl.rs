@@ -12,24 +12,20 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
-/// 安全获取写锁，锁中毒时返回错误
+/// 安全获取写锁（parking_lot 不会中毒，直接返回 guard）
 #[inline]
 fn write_tables(
-    tables: &std::sync::RwLock<HashMap<String, PaxTable>>,
-) -> PksResult<std::sync::RwLockWriteGuard<'_, HashMap<String, PaxTable>>> {
-    tables
-        .write()
-        .map_err(|e| PksError::InvalidOperation(format!("write lock poisoned: {}", e)))
+    tables: &parking_lot::RwLock<HashMap<String, PaxTable>>,
+) -> PksResult<parking_lot::RwLockWriteGuard<'_, HashMap<String, PaxTable>>> {
+    Ok(tables.write())
 }
 
-/// 安全获取读锁，锁中毒时返回错误
+/// 安全获取读锁（parking_lot 不会中毒，直接返回 guard）
 #[inline]
 fn read_tables(
-    tables: &std::sync::RwLock<HashMap<String, PaxTable>>,
-) -> PksResult<std::sync::RwLockReadGuard<'_, HashMap<String, PaxTable>>> {
-    tables
-        .read()
-        .map_err(|e| PksError::InvalidOperation(format!("read lock poisoned: {}", e)))
+    tables: &parking_lot::RwLock<HashMap<String, PaxTable>>,
+) -> PksResult<parking_lot::RwLockReadGuard<'_, HashMap<String, PaxTable>>> {
+    Ok(tables.read())
 }
 
 /// 获取指定表的读引用，表不存在时返回错误
@@ -68,10 +64,7 @@ impl PaxBackend {
         let Some(txn_id) = txn_id else {
             return Ok(());
         };
-        let mut txns = self
-            .transactions
-            .write()
-            .map_err(|e| PksError::InvalidOperation(format!("txn lock: {}", e)))?;
+        let mut txns = self.transactions.write();
         let Some(txn) = txns.get_mut(txn_id) else {
             return Ok(());
         };
@@ -413,25 +406,17 @@ impl StorageBackend for PaxBackend {
         };
         self.transactions
             .write()
-            .map_err(|e| PksError::InvalidOperation(format!("txn lock: {}", e)))?
             .insert(txn_id.to_string(), txn.clone());
         Ok(txn)
     }
 
     fn commit(&self, txn_id: &str) -> PksResult<()> {
-        self.transactions
-            .write()
-            .map_err(|e| PksError::InvalidOperation(format!("txn lock: {}", e)))?
-            .remove(txn_id);
+        self.transactions.write().remove(txn_id);
         Ok(())
     }
 
     fn rollback(&self, txn_id: &str) -> PksResult<()> {
-        let txn = self
-            .transactions
-            .write()
-            .map_err(|e| PksError::InvalidOperation(format!("txn lock: {}", e)))?
-            .remove(txn_id);
+        let txn = self.transactions.write().remove(txn_id);
         if let Some(txn) = txn {
             for (snapshot_key, bytes) in txn.snapshot {
                 let Some((table, key_str)) = snapshot_key.split_once(':') else {

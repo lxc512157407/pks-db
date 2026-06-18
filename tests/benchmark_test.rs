@@ -27,9 +27,11 @@ fn create_test_table(db: &BitcaskBackend) {
                 primary_key: true,
                 nullable: false,
                 sensitive: false,
+
                 default: None,
                 indexed: true,
                 zone_map: false,
+                ..Default::default()
             },
             FieldDef {
                 name: "name".to_string(),
@@ -37,9 +39,11 @@ fn create_test_table(db: &BitcaskBackend) {
                 primary_key: false,
                 nullable: false,
                 sensitive: false,
+
                 default: None,
                 indexed: false,
                 zone_map: false,
+                ..Default::default()
             },
             FieldDef {
                 name: "score".to_string(),
@@ -47,9 +51,11 @@ fn create_test_table(db: &BitcaskBackend) {
                 primary_key: false,
                 nullable: false,
                 sensitive: false,
+
                 default: None,
                 indexed: false,
                 zone_map: false,
+                ..Default::default()
             },
         ],
         ..Default::default()

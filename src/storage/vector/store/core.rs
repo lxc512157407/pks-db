@@ -2,7 +2,7 @@
 //!
 //! 向量存储管理器的高层封装，提供向量的插入、删除、维度校验等核心操作。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use super::super::engine_router::{EngineType, RouterConfig, VectorEngineRouter};
 use super::super::hnsw::{HnswConfig, VectorId};
@@ -68,8 +68,8 @@ pub struct VectorStore {
     filtered_search_count: u64,
     total_search_count: u64,
 
-    // A24: 布隆过滤器训练用的真实查询特征历史
-    pub(crate) recent_query_features: Vec<Vec<f32>>,
+    // A24: 布隆过滤器训练用的真实查询特征历史（FIFO 队列，固定容量 32）
+    pub(crate) recent_query_features: VecDeque<Vec<f32>>,
 
     // A15: 搜索延迟滑动窗口（用于 GPTuner DatasetProfile 运行时估算）
     pub(crate) recent_latencies_us: Vec<u64>,
@@ -110,7 +110,7 @@ impl VectorStore {
             cached_qps: 100.0,
             filtered_search_count: 0,
             total_search_count: 0,
-            recent_query_features: Vec::with_capacity(32),
+            recent_query_features: VecDeque::with_capacity(32),
             recent_latencies_us: Vec::with_capacity(64),
             insert_timestamps: Vec::with_capacity(64),
         }
@@ -161,7 +161,7 @@ impl VectorStore {
             cached_qps: 100.0,
             filtered_search_count: 0,
             total_search_count: 0,
-            recent_query_features: Vec::with_capacity(32),
+            recent_query_features: VecDeque::with_capacity(32),
             recent_latencies_us: Vec::with_capacity(64),
             insert_timestamps: Vec::with_capacity(64),
         }
@@ -201,7 +201,7 @@ impl VectorStore {
             cached_qps: 100.0,
             filtered_search_count: 0,
             total_search_count: 0,
-            recent_query_features: Vec::with_capacity(32),
+            recent_query_features: VecDeque::with_capacity(32),
             recent_latencies_us: Vec::with_capacity(64),
             insert_timestamps: Vec::with_capacity(64),
         }

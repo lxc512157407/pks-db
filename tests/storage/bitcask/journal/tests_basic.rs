@@ -11,9 +11,9 @@ fn test_append_and_scan() {
     let path = dir.path().join("test.journal");
     let journal = Journal::open(&path, SyncPolicy::OnFlush).unwrap();
 
-    let p1 = format::encode_insert_payload(1, b"key1", b"val1", 0, false);
-    let p2 = format::encode_insert_payload(1, b"key2", b"val2", 0, false);
-    let p3 = format::encode_insert_payload(2, b"key3", b"val3", 100, false);
+    let p1 = format::encode_insert_payload(1, b"key1", b"val1", 0, false).unwrap();
+    let p2 = format::encode_insert_payload(1, b"key2", b"val2", 0, false).unwrap();
+    let p3 = format::encode_insert_payload(2, b"key3", b"val3", 100, false).unwrap();
 
     journal.append(&p1).unwrap();
     journal.append(&p2).unwrap();
@@ -40,8 +40,8 @@ fn test_batch_append() {
     let path = dir.path().join("batch.journal");
     let journal = Journal::open(&path, SyncPolicy::OnFlush).unwrap();
 
-    let p1 = format::encode_insert_payload(1, b"k1", b"v1", 0, false);
-    let p2 = format::encode_insert_payload(1, b"k2", b"v2", 0, false);
+    let p1 = format::encode_insert_payload(1, b"k1", b"v1", 0, false).unwrap();
+    let p2 = format::encode_insert_payload(1, b"k2", b"v2", 0, false).unwrap();
 
     let result = journal.append_batch(&[&p1, &p2]).unwrap();
     assert_eq!(result.offsets.len(), 2);
@@ -54,7 +54,7 @@ fn test_mmap_read() {
     let path = dir.path().join("mmap.journal");
     let journal = Journal::open(&path, SyncPolicy::OnFlush).unwrap();
 
-    let payload = format::encode_insert_payload(1, b"test", b"data", 0, false);
+    let payload = format::encode_insert_payload(1, b"test", b"data", 0, false).unwrap();
     let offset = journal.append(&payload).unwrap();
     journal.sync().unwrap();
 
@@ -65,7 +65,7 @@ fn test_mmap_read() {
 #[test]
 fn test_memory_mode() {
     let journal = Journal::open_memory().unwrap();
-    let payload = format::encode_insert_payload(1, b"mem", b"test", 0, false);
+    let payload = format::encode_insert_payload(1, b"mem", b"test", 0, false).unwrap();
     let offset = journal.append(&payload).unwrap();
 
     let read_back = journal.read_at(offset, payload.len()).unwrap();
@@ -78,8 +78,8 @@ fn test_write_through_policy() {
     let path = dir.path().join("writethrough.journal");
     let journal = Journal::open(&path, SyncPolicy::WriteThrough).unwrap();
 
-    let p1 = format::encode_insert_payload(1, b"wt1", b"val1", 0, false);
-    let p2 = format::encode_insert_payload(1, b"wt2", b"val2", 0, false);
+    let p1 = format::encode_insert_payload(1, b"wt1", b"val1", 0, false).unwrap();
+    let p2 = format::encode_insert_payload(1, b"wt2", b"val2", 0, false).unwrap();
 
     let off1 = journal.append(&p1).unwrap();
     let off2 = journal.append(&p2).unwrap();
@@ -105,7 +105,7 @@ fn test_multiple_appends_and_recovery() {
     for i in 0..10u32 {
         let key = format!("key_{:04}", i);
         let val = format!("val_{:04}", i);
-        let p = format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), i as u64, false);
+        let p = format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), i as u64, false).unwrap();
         journal.append(&p).unwrap();
         payloads.push(p);
     }
@@ -139,7 +139,7 @@ fn test_read_zero_copy() {
     let path = dir.path().join("zero_copy.journal");
     let journal = Journal::open(&path, SyncPolicy::OnFlush).unwrap();
 
-    let payload = format::encode_insert_payload(1, b"zc", b"data", 0, false);
+    let payload = format::encode_insert_payload(1, b"zc", b"data", 0, false).unwrap();
     let offset = journal.append(&payload).unwrap();
     journal.sync().unwrap();
 
@@ -157,14 +157,14 @@ fn test_write_pos_tracking() {
     let journal = Journal::open(&path, SyncPolicy::OnFlush).unwrap();
     assert_eq!(journal.write_pos(), 0);
 
-    let p1 = format::encode_insert_payload(1, b"k1", b"v1", 0, false);
+    let p1 = format::encode_insert_payload(1, b"k1", b"v1", 0, false).unwrap();
     let off1 = journal.append(&p1).unwrap();
     journal.sync().unwrap();
 
     let pos_after_first = journal.write_pos();
     assert_eq!(pos_after_first, off1 + p1.len() as u64 + format::FRAME_CRC_SIZE as u64);
 
-    let p2 = format::encode_insert_payload(1, b"k2", b"v2", 0, false);
+    let p2 = format::encode_insert_payload(1, b"k2", b"v2", 0, false).unwrap();
     let off2 = journal.append(&p2).unwrap();
     journal.sync().unwrap();
 
@@ -180,13 +180,13 @@ fn test_file_size_tracking() {
     let journal = Journal::open(&path, SyncPolicy::WriteThrough).unwrap();
     assert_eq!(journal.file_size(), 0);
 
-    let p1 = format::encode_insert_payload(1, b"sz1", b"v1", 0, false);
+    let p1 = format::encode_insert_payload(1, b"sz1", b"v1", 0, false).unwrap();
     journal.append(&p1).unwrap();
     let size_after_1 = journal.file_size();
     assert!(size_after_1 > 0);
     assert_eq!(size_after_1, p1.len() as u64 + format::FRAME_OVERHEAD as u64);
 
-    let p2 = format::encode_insert_payload(1, b"sz2", b"v2", 0, false);
+    let p2 = format::encode_insert_payload(1, b"sz2", b"v2", 0, false).unwrap();
     journal.append(&p2).unwrap();
     let size_after_2 = journal.file_size();
     assert_eq!(size_after_2, size_after_1 + p2.len() as u64 + format::FRAME_OVERHEAD as u64);

@@ -85,7 +85,7 @@ fn test_sm9_different_users_different_keys() {
 fn test_sm9_master_key_recovery() {
     let mk1 = Sm9MasterKey::generate().unwrap();
     let priv_bytes = mk1.master_private.to_bytes_be();
-    let mk2 = Sm9MasterKey::from_private_key(&priv_bytes);
+    let mk2 = Sm9MasterKey::from_private_key(&priv_bytes).unwrap();
     assert_eq!(
         mk1.master_public.x.v.to_hex(),
         mk2.master_public.x.v.to_hex()

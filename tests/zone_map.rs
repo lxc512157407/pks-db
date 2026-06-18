@@ -13,11 +13,11 @@ fn test_field_zone_map_built_on_insert() {
 
     // 写入带 JSON value 的记录
     let row1 = serde_json::to_vec(&serde_json::json!({"age": 20, "score": 85.5})).unwrap();
-    let payload1 = encode_insert_payload(1, b"k1", &row1, 0, false);
+    let payload1 = encode_insert_payload(1, b"k1", &row1, 0, false).unwrap();
     regions.append(&payload1).unwrap();
 
     let row2 = serde_json::to_vec(&serde_json::json!({"age": 35, "score": 92.0})).unwrap();
-    let payload2 = encode_insert_payload(1, b"k2", &row2, 0, false);
+    let payload2 = encode_insert_payload(1, b"k2", &row2, 0, false).unwrap();
     regions.append(&payload2).unwrap();
 
     let metas = regions.metas();
@@ -45,7 +45,7 @@ fn test_field_zone_map_may_match() {
     // 写入 age=20~30 的记录
     for age in 20..=30 {
         let row = serde_json::to_vec(&serde_json::json!({"age": age})).unwrap();
-        let payload = encode_insert_payload(1, format!("k{}", age).as_bytes(), &row, 0, false);
+        let payload = encode_insert_payload(1, format!("k{}", age).as_bytes(), &row, 0, false).unwrap();
         regions.append(&payload).unwrap();
     }
 
@@ -74,7 +74,7 @@ fn test_field_zone_map_recovered_on_open() {
     {
         let regions = RegionManager::open(&path, SyncPolicy::OnFlush).unwrap();
         let row = serde_json::to_vec(&serde_json::json!({"value": 42.0})).unwrap();
-        let payload = encode_insert_payload(1, b"k", &row, 0, false);
+        let payload = encode_insert_payload(1, b"k", &row, 0, false).unwrap();
         regions.append(&payload).unwrap();
         regions.sync().unwrap();
     }
@@ -100,7 +100,7 @@ fn test_field_zone_map_ignores_non_numeric() {
     let regions = RegionManager::open(&path, SyncPolicy::OnFlush).unwrap();
 
     let row = serde_json::to_vec(&serde_json::json!({"name": "alice", "age": 25})).unwrap();
-    let payload = encode_insert_payload(1, b"k", &row, 0, false);
+    let payload = encode_insert_payload(1, b"k", &row, 0, false).unwrap();
     regions.append(&payload).unwrap();
 
     let metas = regions.metas();

@@ -117,6 +117,6 @@ pub(crate) fn verify_sm2_signature(
     }
     let mut sig_bytes = [0u8; 64];
     sig_bytes.copy_from_slice(sig);
-    let signature = Sm2Signature::from_bytes(&sig_bytes);
+    let signature = Sm2Signature::from_bytes(&sig_bytes)?;
     Ok(guard.verify(data, &signature))
 }
