@@ -6,10 +6,8 @@ use super::*;
 use std::collections::HashMap;
 use std::time::Instant;
 
-#[allow(dead_code)]
 struct V5Ctx {
     dim: usize,
-    n: usize,
     k: usize,
     rng: SimpleRng,
     all_vectors: Vec<(u64, Vec<f32>)>,
@@ -37,7 +35,6 @@ fn build_v5_ctx() -> V5Ctx {
     let query = random_vector(dim, &mut rng);
     V5Ctx {
         dim,
-        n,
         k,
         rng,
         all_vectors,
