@@ -35,6 +35,7 @@ mod crack_ivf;
 /// - **QuakeAdaptive** — 自适应分区选择
 /// - **VectorStream** — 流式向量处理
 mod distance;
+mod distance_neon;
 mod engine_router;
 pub(crate) mod ensemble_bloom;
 pub(crate) mod gptuner;
@@ -64,6 +65,7 @@ pub(crate) mod watermark;
 
 pub use crack_ivf::{CrackIvfConfig, CrackIvfIndex};
 pub use distance::{distance, normalize, DistanceMetric};
+pub use distance_neon::distance_neon;
 pub use engine_router::{EngineType, RouterConfig, VectorEngineRouter};
 pub use gptuner::{DatasetProfile, GPTuner, GPTunerConfig, GPTunerStats, TuningRecommendation};
 pub use graph_vector::{GraphEdge, GraphVectorIndex, GraphVectorNode, HybridQuery, HybridResult};

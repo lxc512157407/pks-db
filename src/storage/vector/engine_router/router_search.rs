@@ -67,14 +67,16 @@ impl VectorEngineRouter {
                 if total >= self.config.auto_pq_threshold && self.hnsw.is_pq_enabled() {
                     self.hnsw.search_with_rerank(query, k)
                 } else {
-                    self.hnsw.search(query, k)
+                    // OPT-6: 预算控制搜索，防止 ef 过大时单核满载
+                    self.hnsw.search_with_budget(query, k, None)
                 }
             }
             EngineType::IvfPq => {
                 if let Some(ref ivf) = self.ivf_pq {
                     ivf.search(query, k)
                 } else {
-                    self.hnsw.search(query, k)
+                    // OPT-6: 预算控制搜索
+                    self.hnsw.search_with_budget(query, k, None)
                 }
             }
         };
@@ -175,7 +177,8 @@ impl VectorEngineRouter {
                 if use_favor {
                     self.hnsw.search_filtered(query, k, filter)
                 } else {
-                    let candidates = self.hnsw.search(query, k * 5);
+                    // OPT-6: 预算控制搜索
+                    let candidates = self.hnsw.search_with_budget(query, k * 5, None);
                     let mut result: Vec<(VectorId, f32)> = candidates
                         .into_iter()
                         .filter(|(id, _)| filter(*id))

@@ -41,6 +41,23 @@ pub(crate) struct JournalWriter {
 }
 
 impl JournalWriter {
+    /// 确保写入偏移对齐到 eMMC 页大小
+    ///
+    /// eMMC 未对齐写入会触发 Read-Modify-Write，性能极差。
+    /// 对齐到 512 字节（eMMC 通用页大小），消除 RMW 开销。
+    pub(crate) fn ensure_alignment(&mut self) -> std::io::Result<()> {
+        use std::io::Write;
+
+        let align: u64 = 512;
+        let rem = self.write_pos % align;
+        if rem != 0 {
+            let padding = (align - rem) as usize;
+            self.file.write_all(&vec![0u8; padding])?;
+            self.write_pos += padding as u64;
+        }
+        Ok(())
+    }
+
     /// 创建新的写入器
     pub fn new(file: File) -> Self {
         let write_pos = file.metadata().map(|m| m.len()).unwrap_or(0);
@@ -64,18 +81,8 @@ impl JournalWriter {
             return Ok(());
         }
 
-        // OPT-4: eMMC 物理对齐写入
-        //
-        // eMMC 未对齐写入会触发 Read-Modify-Write，性能极差。
-        // 刷盘前补齐到 512 字节边界（eMMC 页大小通用值），
-        // 使每次 fsync 对齐物理页，避免 RMW。
-        // 注意：padding 仅影响文件末尾，不影响记录解析（记录自带长度前缀）。
-        const EMMC_PAGE_SIZE: usize = 512;
-        let rem = self.batch_buf.len() % EMMC_PAGE_SIZE;
-        if rem != 0 {
-            let padding = EMMC_PAGE_SIZE - rem;
-            self.batch_buf.resize(self.batch_buf.len() + padding, 0);
-        }
+        // OPT-4: 确保写入偏移对齐到 eMMC 页边界，消除 RMW 开销
+        self.ensure_alignment()?;
 
         self.file.write_all(&self.batch_buf)?;
         self.file.flush()?;

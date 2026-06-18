@@ -36,6 +36,28 @@ pub struct FilterPlan {
     pub fingerprint: String,
 }
 
+impl FilterPlan {
+    /// 将编译后的过滤计划还原为 HashMap<String, Value> 格式
+    ///
+    /// 兼容现有 executor 管道（extract_table_filters → HashMap）。
+    pub fn to_filters_map(&self) -> HashMap<String, Value> {
+        let mut map = HashMap::with_capacity(self.filters.len());
+        for (field, op) in &self.filters {
+            let v = match op {
+                FilterOp::Eq(val) => val.clone(),
+                FilterOp::Range(lo, hi) => {
+                    serde_json::json!({ "$gte": lo, "$lte": hi })
+                }
+                FilterOp::Gt(lo) => serde_json::json!({ "$gte": lo }),
+                FilterOp::Lt(hi) => serde_json::json!({ "$lte": hi }),
+                FilterOp::In(items) => Value::Array(items.clone()),
+            };
+            map.insert(field.clone(), v);
+        }
+        map
+    }
+}
+
 /// 全局 Filter Plan 缓存（容量 1000，300s TTL）
 static FILTER_PLAN_CACHE: once_cell::sync::Lazy<PlanCache<FilterPlan>> =
     once_cell::sync::Lazy::new(|| PlanCache::new(1000));

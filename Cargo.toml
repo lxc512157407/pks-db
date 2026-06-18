@@ -31,6 +31,8 @@ default = ["gpu"]
 http-server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util"]
 metrics = ["dep:prometheus"]
 gpu = ["dep:ash"]
+# OPT-3: ARM NEON 向量距离加速（嵌入式 ARM 平台）
+neon = []
 remote-embed = ["dep:reqwest"]
 full = ["metrics", "http-server", "remote-embed"]
 

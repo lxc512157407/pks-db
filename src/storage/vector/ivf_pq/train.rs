@@ -18,12 +18,19 @@ impl IvfPqIndex {
         let dim = self.config.dim;
         let sub_dim = dim / m;
 
-        assert_eq!(dim % m, 0, "dim 必须能被 m 整除");
-        assert!(
-            training_data.len() >= nlist,
-            "训练数据量不足，至少需要 {} 条",
-            nlist
-        );
+        // H26 修复：assert 改为安全检查，不满足条件时跳过训练
+        if dim % m != 0 {
+            tracing::warn!(dim, m, "IVF-PQ 训练跳过：dim 必须能被 m 整除");
+            return;
+        }
+        if training_data.len() < nlist {
+            tracing::warn!(
+                data_len = training_data.len(),
+                nlist,
+                "IVF-PQ 训练跳过：训练数据量不足"
+            );
+            return;
+        }
 
         // Step 1: k-means 训练 IVF 聚类中心
         self.centroids = kmeans(
@@ -59,7 +66,7 @@ impl IvfPqIndex {
         self.inverted_lists = vec![Vec::new(); nlist];
 
         // Quake: 训练完成后记录各分区大小
-        let mut qm = self.quake_manager.write().unwrap();
+        let mut qm = self.quake_manager.write();
         for (cid, cluster) in clusters.iter().enumerate() {
             qm.update_size(cid, cluster.len());
         }

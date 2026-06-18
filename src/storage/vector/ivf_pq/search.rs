@@ -18,9 +18,9 @@ impl IvfPqIndex {
 
         // Quake: 记录被查询的分区
         {
-            let mut tick = self.query_tick.write().unwrap();
+            let mut tick = self.query_tick.write();
             *tick += 1;
-            let mut qm = self.quake_manager.write().unwrap();
+            let mut qm = self.quake_manager.write();
             for &cid in &probe_clusters {
                 qm.record_query(cid, *tick);
             }

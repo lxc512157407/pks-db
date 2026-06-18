@@ -40,6 +40,10 @@ impl HnswIndex {
                 .filter_map(|node_opt| node_opt.as_ref())
                 .nth(target_rank)
             {
+                // OPT-3: 启用 neon feature 时使用 NEON 加速距离计算
+                #[cfg(feature = "neon")]
+                let dist = super::super::distance_neon(query, &node.vector, self.config.metric);
+                #[cfg(not(feature = "neon"))]
                 let dist =
                     super::super::distance::distance(query, &node.vector, self.config.metric);
                 distances.push(dist);
@@ -181,7 +185,12 @@ impl HnswIndex {
     ///
     /// 搜索过程中实时剪枝，不满足过滤条件的节点不入候选集
     /// 适用于过滤选择率较高（>30%）的场景
-    fn search_filtered_overfetch<F>(&self, query: &[f32], k: usize, filter: F) -> Vec<(VectorId, f32)>
+    fn search_filtered_overfetch<F>(
+        &self,
+        query: &[f32],
+        k: usize,
+        filter: F,
+    ) -> Vec<(VectorId, f32)>
     where
         F: Fn(VectorId) -> bool,
     {

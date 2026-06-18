@@ -557,7 +557,7 @@ impl BenchSuite {
 
         // 编码
         let start = Instant::now();
-        let _encoded: Vec<Vec<u8>> = vectors.iter().map(|v| codec.encode(v)).collect();
+        let _encoded: Vec<Vec<u8>> = vectors.iter().map(|v| codec.encode(v).unwrap()).collect();
         self.record(
             "SQ 编码 (1万条)",
             start,
@@ -570,9 +570,9 @@ impl BenchSuite {
         );
 
         // 解码
-        let encoded: Vec<Vec<u8>> = vectors.iter().map(|v| codec.encode(v)).collect();
+        let encoded: Vec<Vec<u8>> = vectors.iter().map(|v| codec.encode(v).unwrap()).collect();
         let start = Instant::now();
-        let _decoded: Vec<Vec<f32>> = encoded.iter().map(|e| codec.decode(e)).collect();
+        let _decoded: Vec<Vec<f32>> = encoded.iter().map(|e| codec.decode(e).unwrap()).collect();
         self.record("SQ 解码 (1万条)", start, 10_000, "");
     }
 

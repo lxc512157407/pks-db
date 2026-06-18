@@ -4,7 +4,7 @@
 //! 向量插入、删除等基础操作。
 
 use std::collections::HashMap;
-use std::sync::RwLock;
+use parking_lot::RwLock;
 
 use super::super::distance::{distance, DistanceMetric};
 use super::super::hnsw::VectorId;
@@ -107,7 +107,6 @@ impl IvfPqIndex {
         // Quake: 更新分区大小
         self.quake_manager
             .write()
-            .unwrap()
             .update_size(cid, self.inverted_lists[cid].len());
         true
     }
@@ -154,7 +153,7 @@ impl IvfPqIndex {
 
     /// Quake: 检查分区维护决策
     pub fn check_quake_actions(&self) -> Vec<(usize, PartitionAction)> {
-        self.quake_manager.read().unwrap().decide_actions()
+        self.quake_manager.read().decide_actions()
     }
 
     /// A4: 运行时设置 nprobe 覆盖（由 λ-Tune 推荐驱动）

@@ -5,9 +5,11 @@
 //! 接口层 JSON 转换在此完成（铁律一：数据库内二进制，接口层转换）
 
 /// 将 JSON 对象编码为二进制 KV 格式
+/// M50 修复：超大条目跳过时记录 warn 日志（含 key 名和跳过计数），不再静默丢弃
 pub fn encode_meta_from_json(json_str: &str) -> Option<Vec<u8>> {
     let obj: serde_json::Map<String, serde_json::Value> = serde_json::from_str(json_str).ok()?;
     let mut buf = Vec::new();
+    let mut skipped = 0usize;
     for (key, val) in &obj {
         let value_str = match val {
             serde_json::Value::String(s) => s.clone(),
@@ -17,16 +19,21 @@ pub fn encode_meta_from_json(json_str: &str) -> Option<Vec<u8>> {
         let val_bytes = value_str.as_bytes();
         if key_bytes.len() > 255 || val_bytes.len() > 65535 {
             tracing::warn!(
+                key = %key,
                 key_len = key_bytes.len(),
                 val_len = val_bytes.len(),
-                "meta entry skipped: key or value exceeds size limit (key>255 or val>65535)"
+                "M50: meta entry skipped: key or value exceeds size limit"
             );
+            skipped += 1;
             continue;
         }
         buf.push(key_bytes.len() as u8);
         buf.extend_from_slice(key_bytes);
         buf.extend_from_slice(&(val_bytes.len() as u16).to_le_bytes());
         buf.extend_from_slice(val_bytes);
+    }
+    if skipped > 0 {
+        tracing::warn!(skipped, total = obj.len(), "M50: 部分元数据条目因超大被跳过");
     }
     if buf.is_empty() {
         None

@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::distance::DistanceMetric;
+use crate::error::{PksError, PksResult};
 
 // ========================================================================
 // SQ 配置
@@ -114,10 +115,12 @@ impl SqCodec {
     }
 
     /// 编码：float32 向量 → uint8 向量
-    pub fn encode(&self, vector: &[f32]) -> Vec<u8> {
+    /// L29 修复：未训练时返回 Err，不再 panic 或返回空向量
+    pub fn encode(&self, vector: &[f32]) -> PksResult<Vec<u8>> {
         if !self.trained {
-            tracing::error!("SQ codec 必须先训练才能编码，返回空向量");
-            return Vec::new();
+            return Err(PksError::ValidationError(
+                "SQ codec 必须先训练才能编码".to_string(),
+            ));
         }
         let dim = self.config.dim;
         let mut code = Vec::with_capacity(dim);
@@ -133,19 +136,21 @@ impl SqCodec {
             code.push(normalized.clamp(0.0, 255.0) as u8);
         }
 
-        code
+        Ok(code)
     }
 
     /// 批量编码
-    pub fn encode_batch(&self, vectors: &[Vec<f32>]) -> Vec<Vec<u8>> {
+    pub fn encode_batch(&self, vectors: &[Vec<f32>]) -> PksResult<Vec<Vec<u8>>> {
         vectors.iter().map(|v| self.encode(v)).collect()
     }
 
     /// 解码：uint8 向量 → float32 向量
-    pub fn decode(&self, code: &[u8]) -> Vec<f32> {
+    /// L29 修复：未训练时返回 Err，不再 panic 或返回空向量
+    pub fn decode(&self, code: &[u8]) -> PksResult<Vec<f32>> {
         if !self.trained {
-            tracing::error!("SQ codec 必须先训练才能解码，返回空向量");
-            return Vec::new();
+            return Err(PksError::ValidationError(
+                "SQ codec 必须先训练才能解码".to_string(),
+            ));
         }
         let dim = self.config.dim;
         let mut vector = Vec::with_capacity(dim);
@@ -160,17 +165,14 @@ impl SqCodec {
             vector.push(original);
         }
 
-        vector
+        Ok(vector)
     }
 
     /// 使用量化码估计距离（非对称：query 是原始向量，code 是量化码）
-    pub fn asymmetric_distance(&self, query: &[f32], code: &[u8]) -> f32 {
-        if !self.trained {
-            tracing::error!("SQ codec 未训练，asymmetric_distance 返回 f32::MAX");
-            return f32::MAX;
-        }
-        let decoded = self.decode(code);
-        super::distance::distance(query, &decoded, self.metric())
+    /// L29 修复：未训练时返回 Err，不再 panic 或返回 f32::MAX
+    pub fn asymmetric_distance(&self, query: &[f32], code: &[u8]) -> PksResult<f32> {
+        let decoded = self.decode(code)?;
+        Ok(super::distance::distance(query, &decoded, self.metric()))
     }
 
     /// 获取距离度量类型
@@ -214,8 +216,8 @@ mod tests {
         codec.train(&vectors);
 
         let original = vec![0.5, 1.5, 2.5, 3.5];
-        let code = codec.encode(&original);
-        let decoded = codec.decode(&code);
+        let code = codec.encode(&original).unwrap();
+        let decoded = codec.decode(&code).unwrap();
 
         // 量化误差应小于维度范围 / 256
         for (orig, dec) in original.iter().zip(decoded.iter()) {
@@ -237,7 +239,7 @@ mod tests {
         let vectors: Vec<Vec<f32>> = vec![vec![0.0, 1.0, 2.0, 3.0], vec![1.0, 2.0, 3.0, 4.0]];
         codec.train(&vectors);
 
-        let codes = codec.encode_batch(&vectors);
+        let codes = codec.encode_batch(&vectors).unwrap();
         assert_eq!(codes.len(), 2);
         assert_eq!(codes[0].len(), 4);
     }
