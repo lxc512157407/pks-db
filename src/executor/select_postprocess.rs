@@ -161,11 +161,7 @@ pub(super) fn json_to_column_value(v: &Value) -> Option<ColumnValue> {
         Value::Number(n) => {
             if let Some(i) = n.as_i64() {
                 Some(ColumnValue::Int64(i))
-            } else if let Some(f) = n.as_f64() {
-                Some(ColumnValue::Float64(f))
-            } else {
-                None
-            }
+            } else { n.as_f64().map(ColumnValue::Float64) }
         }
         Value::String(s) => Some(ColumnValue::String(s.clone())),
         _ => None,

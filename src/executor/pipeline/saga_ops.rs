@@ -96,7 +96,7 @@ impl DsqpExecutor {
         if resp.data.is_empty() {
             return None;
         }
-        Some(serde_json::to_value(&resp.data).ok()?)
+        serde_json::to_value(&resp.data).ok()
     }
 
     /// Saga 跨表事务编排（完整实现，含 SagaStepResult 结构化结果）

@@ -30,7 +30,7 @@ pub struct DirtyBitmap {
 impl DirtyBitmap {
     /// 创建支持 num_columns 列的脏标记位图
     pub fn new(num_columns: usize) -> Self {
-        let num_words = (num_columns + 63) / 64;
+        let num_words = num_columns.div_ceil(64);
         let bits = (0..num_words).map(|_| AtomicU64::new(0)).collect();
         DirtyBitmap {
             bits,

@@ -39,7 +39,7 @@ impl BitcaskBackend {
         // A65: 更新 block_indexes (ZoneMap)，为后续列存块级查询加速积累统计
         {
             let mut bm = self.block_indexes.write().unwrap();
-            let zm = bm.entry(table.to_string()).or_insert_with(ZoneMap::new);
+            let zm = bm.entry(table.to_string()).or_default();
             let block = BlockIndex {
                 min_key: row.key,
                 max_key: row.key,

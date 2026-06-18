@@ -16,7 +16,7 @@ use super::sm3::Sm3Hash;
 pub fn kdf(key_material: &[u8], out_len: usize) -> Vec<u8> {
     let mut result = Vec::with_capacity(out_len);
     let mut counter: u32 = 1;
-    let rounds = (out_len + 31) / 32; // 每轮 SM3 输出 32 字节
+    let rounds = out_len.div_ceil(32); // 每轮 SM3 输出 32 字节
 
     for _ in 0..rounds {
         let mut input = Vec::with_capacity(key_material.len() + 4);

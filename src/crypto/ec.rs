@@ -169,7 +169,7 @@ impl Sm2Curve {
             let bit = (k.words[word_idx] >> bit_idx) & 1;
 
             // 无分支 conditional swap：bit==1 时交换 r0 和 r1
-            let swap_mask = (bit as u64).wrapping_neg();
+            let swap_mask = bit.wrapping_neg();
             Self::cswap(&mut r0, &mut r1, swap_mask);
 
             // 无条件执行：R1 = R0 + R1，R0 = 2 * R0
@@ -286,7 +286,7 @@ impl Sm9Curve {
 
 /// H46 修复：处理奇数长度 hex 字符串，前补零对齐
 fn hex_to_bytes(hex: &str) -> Vec<u8> {
-    let aligned = if hex.len() % 2 != 0 {
+    let aligned = if !hex.len().is_multiple_of(2) {
         format!("0{}", hex)
     } else {
         hex.to_string()

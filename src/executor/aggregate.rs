@@ -11,29 +11,62 @@ use crate::storage::pks_backend::Row;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
-// ── 辅助函数 ──────────────────────────────────────────────────────
+// ── 行数据聚合访问抽象 ───────────────────────────────────────────
+//
+// 统一两种行类型的数值字段访问，消除聚合函数的重复实现：
+// - Row（存储层）：get 返回 &CompactValue
+// - HashMap<String, Value>（JOIN 结果）：get 返回 &Value
+//
+// 两者返回类型不同，无法用"返回引用"统一；故 trait 直接返回 Option<f64>，
+// 零堆分配，契合聚合场景只需数值的语义。
 
-/// 对一组行计算单个聚合函数的值
-fn compute_agg_value(
+/// 可聚合的行类型：提供按字段名取数值的能力。
+trait Aggregatable {
+    /// 返回指定字段的 f64 数值；字段缺失或非数值时返回 None。
+    fn numeric_field(&self, field: &str) -> Option<f64>;
+}
+
+// 为存储层 Row 实现（CompactValue → f64）
+impl Aggregatable for Row {
+    #[inline]
+    fn numeric_field(&self, field: &str) -> Option<f64> {
+        self.get(field).and_then(|v| v.as_f64())
+    }
+}
+
+// 为 JOIN 结果行 HashMap<String, Value> 实现（serde Value → f64）
+impl Aggregatable for HashMap<String, Value> {
+    #[inline]
+    fn numeric_field(&self, field: &str) -> Option<f64> {
+        self.get(field).and_then(|v| v.as_f64())
+    }
+}
+
+// ── 聚合计算（泛型实现，消除重复）────────────────────────────────
+
+/// 泛型聚合计算：对任意支持 Aggregatable 的行集合执行单个聚合函数。
+///
+/// 统一了 Row（存储层）和 HashMap<String, Value>（JOIN 结果）两种行类型的聚合逻辑。
+/// 新增行类型只需实现 Aggregatable trait，无需复制聚合代码。
+fn compute_agg_value_generic<R: Aggregatable + ?Sized>(
     function: AggregateFunction,
     field: Option<&str>,
-    group_rows: &[&Row],
+    group_rows: &[&R],
 ) -> Value {
+    let f = field.unwrap_or("");
     match function {
         AggregateFunction::Count => json!(group_rows.len() as u64),
         AggregateFunction::Sum => {
-            let f = field.unwrap_or("");
             let sum: f64 = group_rows
                 .iter()
-                .filter_map(|r| r.get(f).and_then(|v| v.as_f64()))
+                .filter_map(|r| r.numeric_field(f))
                 .sum();
             json!(sum)
         }
         AggregateFunction::Avg => {
-            let f = field.unwrap_or("");
             let values: Vec<f64> = group_rows
                 .iter()
-                .filter_map(|r| r.get(f).and_then(|v| v.as_f64()))
+                .filter_map(|r| r.numeric_field(f))
                 .collect();
             if values.is_empty() {
                 json!(Value::Null)
@@ -42,10 +75,9 @@ fn compute_agg_value(
             }
         }
         AggregateFunction::Max => {
-            let f = field.unwrap_or("");
             let max = group_rows
                 .iter()
-                .filter_map(|r| r.get(f).and_then(|v| v.as_f64()))
+                .filter_map(|r| r.numeric_field(f))
                 .fold(f64::NEG_INFINITY, f64::max);
             if max == f64::NEG_INFINITY {
                 json!(Value::Null)
@@ -54,10 +86,9 @@ fn compute_agg_value(
             }
         }
         AggregateFunction::Min => {
-            let f = field.unwrap_or("");
             let min = group_rows
                 .iter()
-                .filter_map(|r| r.get(f).and_then(|v| v.as_f64()))
+                .filter_map(|r| r.numeric_field(f))
                 .fold(f64::INFINITY, f64::min);
             if min == f64::INFINITY {
                 json!(Value::Null)
@@ -68,55 +99,22 @@ fn compute_agg_value(
     }
 }
 
-/// 对 HashMap<String, Value> 类型的行计算聚合（跨表 JOIN 用）
+/// 对一组 Row 计算聚合值（泛型实现的包装，保持对外签名兼容）
+fn compute_agg_value(
+    function: AggregateFunction,
+    field: Option<&str>,
+    group_rows: &[&Row],
+) -> Value {
+    compute_agg_value_generic(function, field, group_rows)
+}
+
+/// 对 HashMap<String, Value> 类型的行计算聚合（JOIN 场景，泛型实现的包装）
 fn compute_agg_value_joined(
     function: AggregateFunction,
     field: &str,
     group_rows: &[&HashMap<String, Value>],
 ) -> Value {
-    match function {
-        AggregateFunction::Count => json!(group_rows.len() as u64),
-        AggregateFunction::Sum => {
-            let sum: f64 = group_rows
-                .iter()
-                .filter_map(|r| r.get(field).and_then(|v| v.as_f64()))
-                .sum();
-            json!(sum)
-        }
-        AggregateFunction::Avg => {
-            let values: Vec<f64> = group_rows
-                .iter()
-                .filter_map(|r| r.get(field).and_then(|v| v.as_f64()))
-                .collect();
-            if values.is_empty() {
-                json!(Value::Null)
-            } else {
-                json!(values.iter().sum::<f64>() / values.len() as f64)
-            }
-        }
-        AggregateFunction::Max => {
-            let max = group_rows
-                .iter()
-                .filter_map(|r| r.get(field).and_then(|v| v.as_f64()))
-                .fold(f64::NEG_INFINITY, f64::max);
-            if max == f64::NEG_INFINITY {
-                json!(Value::Null)
-            } else {
-                json!(max)
-            }
-        }
-        AggregateFunction::Min => {
-            let min = group_rows
-                .iter()
-                .filter_map(|r| r.get(field).and_then(|v| v.as_f64()))
-                .fold(f64::INFINITY, f64::min);
-            if min == f64::INFINITY {
-                json!(Value::Null)
-            } else {
-                json!(min)
-            }
-        }
-    }
+    compute_agg_value_generic(function, Some(field), group_rows)
 }
 
 /// 检查 HAVING 条件是否匹配（支持 SQL 和 MongoDB 风格运算符）

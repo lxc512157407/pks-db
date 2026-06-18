@@ -68,7 +68,7 @@ impl VectorStore {
         }
 
         // A20: 将搜索结果写入语义缓存供后续复用
-        let cached_results: Vec<(u64, f32)> = raw_results.iter().copied().collect();
+        let cached_results: Vec<(u64, f32)> = raw_results.to_vec();
         self.semantic_cache_optimizer.insert(query, cached_results);
         raw_results
             .into_iter()
@@ -106,7 +106,7 @@ impl VectorStore {
             2
         };
         // A4: extract cache_limit and nprobe for downstream consumption
-        let cache_limit = tuning.cache_size_mb.max(1) as usize * 64;
+        let cache_limit = tuning.cache_size_mb.max(1) * 64;
         let nprobe = if tuning.nprobe > 0 {
             Some(tuning.nprobe)
         } else {

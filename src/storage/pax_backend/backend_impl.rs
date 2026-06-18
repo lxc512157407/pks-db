@@ -103,7 +103,7 @@ impl StorageBackend for PaxBackend {
             .wal_replay(|table, key, op| {
                 // B86: 闭包返回 io::Result，错误传播到 wal_replay 调用方
                 let mut tables = write_tables(tables_ref)
-                    .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
+                    .map_err(|e| io::Error::other(e.to_string()))?;
                 if let Some(t) = tables.get_mut(table) {
                     match op {
                         PaxWalOp::Insert(values) => {

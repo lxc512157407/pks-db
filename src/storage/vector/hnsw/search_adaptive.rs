@@ -267,7 +267,7 @@ impl HnswIndex {
 
                 // B97: 只有通过过滤的节点才加入 result
                 let node = self.nodes.get(nb as usize).and_then(|n| n.as_ref());
-                let passes_filter = node.map_or(false, |n| filter(n.id));
+                let passes_filter = node.is_some_and(|n| filter(n.id));
 
                 if passes_filter {
                     let furthest_dist = result.peek().map_or(f32::MAX, |dn| dn.dist);

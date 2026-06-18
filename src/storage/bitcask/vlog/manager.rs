@@ -212,8 +212,7 @@ impl VLogManager {
                                         let suffix =
                                             &name[prefix.len()..name.len() - ".vlog".len()];
                                         suffix
-                                            .parse::<u16>()
-                                            .map_or(false, |id| id == new_segment_id)
+                                            .parse::<u16>() == Ok(new_segment_id)
                                     };
                                     if !is_new_segment {
                                         let _ = fs::remove_file(entry.path());

@@ -158,11 +158,10 @@ impl ZoneMap {
 
         // Level-1 过滤：检查全局 min/max
         match op {
-            2 | 3 => {
-                if compare_encoded(filter_bytes, &self.level_1_max) == Some(Ordering::Greater) {
+            2 | 3
+                if compare_encoded(filter_bytes, &self.level_1_max) == Some(Ordering::Greater) => {
                     return Vec::new();
                 }
-            }
             4 | 5 if compare_encoded(filter_bytes, &self.level_1_min) == Some(Ordering::Less) => {
                 return Vec::new();
             }

@@ -210,7 +210,7 @@ impl VectorStore {
             // A33: 使用 make_search_filter 生成权限过滤闭包，推入 HNSW 搜索过程
             let filter = rbac.make_search_filter(user_id);
             self.router
-                .search_filtered(query, k, |id| filter(id))
+                .search_filtered(query, k, filter)
                 .into_iter()
                 .map(|(id, score)| SearchResult { id, score })
                 .collect()
