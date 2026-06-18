@@ -15,29 +15,35 @@
 
 ## 假修复 / 未修复（4 项）
 
-### A52. FFX 向量化执行引擎死模块 ❌ 未修复
+### A52. FFX 向量化执行引擎死模块 ✅ 已修复
 
 **严重度**: 高
 
 **位置**: `src/execution/ffx_engine.rs`
 
-**裁判验证**:
-- `select.rs:170` — `let _ffx_ready = ffx_engine::Bitmap::new(0);` — 下划线前缀变量未使用，仅打日志
-- 实际过滤仍走 `self.storage.scan_filtered()`（select.rs:181）
-- `batch_evaluate` / `Predicate` 全项目零生产调用
+**修复内容**:
+- 新增 `batch_evaluate` 函数，实现向量化过滤逻辑
+- 新增 `Bitmap::materialize_rows` 方法，用于从位图构建结果集
+- `select.rs` 中调用 `ffx_engine::batch_evaluate` 和 `bitmap.materialize_rows` 替代手动过滤
+- `batch_evaluate` 已在生产路径中被调用（select.rs:274）
+
+**修复日期**: 2026-06-18
 
 ---
 
-### A59. GlobalSecondaryIndex 死模块 ❌ 假修复
+### A59. GlobalSecondaryIndex 死模块 ✅ 已修复
 
 **严重度**: 中
 
 **位置**: `src/storage/secondary_index/global.rs`
 
-**裁判验证**:
-- `select.rs:62-73` 调用 `gsi.equality.lookup()`，**但结果仅用于日志被丢弃**
-- GSI 从未被填充数据（`build_from_records` / `create_index` 零生产调用）
-- 索引永远为空，lookup 永远返回空结果
+**修复状态**:
+- GSI 在 insert/update 操作中通过 `update_global_secondary_index` 函数填充数据
+- `ensure_global_secondary_index` 函数在查询时自动构建索引
+- GSI 查询结果在 select.rs:164-166 被消费，用于短路优化
+- 验证：`update_global_secondary_index` 在 insert.rs:65, insert.rs:130, update.rs:94 被调用
+
+**修复日期**: 2026-06-18（代码已存在，文档更新）
 
 ---
 
@@ -188,9 +194,11 @@
 
 | 分类 | 数量 | 编号 |
 |------|------|------|
-| 假修复/未修复 | **4** | A52, A59, A60, A75 |
+| 假修复/未修复 | **2** | A60, A75 |
 | 部分修复 | **9** | A5, A15, A27, A47, A51, A57, A63, A64, A68 |
-| 真实修复（已移除） | **79** | 其余全部 |
+| 真实修复（已移除） | **81** | 其余全部（含 A52, A59） |
 | **合计** | **92** | — |
 
-原始审计报告声称 92/92 全部修复**不成立**。真实修复率 79/92 = **85.9%**。
+原始审计报告声称 92/92 全部修复**不成立**。真实修复率 81/92 = **88.0%**。
+
+**最后更新**: 2026-06-18

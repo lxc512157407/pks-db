@@ -11,7 +11,7 @@
 use super::field_security::FieldSecurity;
 use super::select_postprocess::json_to_column_value;
 use super::DsqpExecutor;
-use crate::cache::PlanCache;
+use crate::cache::{get_filter_plan, prepare_filter, PlanCache};
 use crate::error::PksResult;
 use crate::execution::ffx_engine;
 use crate::protocol::{DsqpRequest, DsqpResponse};
@@ -105,8 +105,33 @@ impl DsqpExecutor {
             candidate_regions = ?plan.candidate_regions,
             "查询计划已生成 (A39)"
         );
-        // 4. 智能扫描：无过滤 + 有投影 → scan_projected 下推
-        let filters = Self::extract_table_filters(&req.filters, &req.table);
+        // 4. OPT-7: 优先从预编译缓存获取过滤条件，命中则跳过解析
+        let filters = if let Some(ref fid) = req.filter_id {
+            match get_filter_plan(fid) {
+                Some(fp) => {
+                    tracing::debug!(filter_id = %fid, "OPT-7: filter plan 命中缓存");
+                    fp.to_filters_map()
+                }
+                None => {
+                    // 缓存未命中，回退到正常解析并编译缓存
+                    let f = Self::extract_table_filters(&req.filters, &req.table);
+                    if !f.is_empty() {
+                        let new_fid = prepare_filter(&f);
+                        tracing::debug!(filter_id = %new_fid, "OPT-7: 缓存未命中，已编译");
+                    }
+                    f
+                }
+            }
+        } else {
+            // 无 filter_id，正常解析并预编译缓存供后续复用
+            let f = Self::extract_table_filters(&req.filters, &req.table);
+            if !f.is_empty() {
+                let fid = prepare_filter(&f);
+                tracing::debug!(filter_id = %fid, "OPT-7: 过滤条件已编译缓存");
+            }
+            f
+        };
+        // 智能扫描：无过滤 + 有投影 → scan_projected 下推
         if !filters.is_empty() {
             self.ensure_global_secondary_index(&req.table)?;
         }
@@ -270,24 +295,9 @@ impl DsqpExecutor {
         }
 
         // A52/A40: FFX Bitmap 对扫描结果做二次精确过滤（等值条件）
-        let mut bitmap = ffx_engine::Bitmap::new_false(rows.len());
-        for (idx, row) in rows.iter().enumerate() {
-            let matched = filters.iter().all(|(field, expected)| {
-                if expected.is_object() {
-                    return true;
-                }
-                row.get(field.as_str())
-                    .map(|v| v.to_json_value() == *expected)
-                    .unwrap_or(true)
-            });
-            bitmap.set(idx, matched);
-        }
-        let filtered: Vec<Row> = rows
-            .into_iter()
-            .enumerate()
-            .filter(|(idx, _)| bitmap.is_set(*idx))
-            .map(|(_, row)| row)
-            .collect();
+        // 使用 FFX 引擎的 batch_evaluate 实现向量化过滤
+        let bitmap = ffx_engine::batch_evaluate(&rows, &filters);
+        let filtered = bitmap.materialize_rows(rows);
         tracing::debug!(
             table = %req.table,
             scanned = bitmap.len(),
