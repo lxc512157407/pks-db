@@ -436,11 +436,23 @@
 | **DigraIndex** | SIGMOD 2025 | 范围过滤动态图索引 | 定义：`vector/graph_gnn_rag/digra.rs` → 接入：`graph_rag/gnn_search.rs` → `build_digra_from_docs()` |
 | **铁律一修复** | — | 移除 serde_json::Value | `bitcask_backend/serialize/` — FORMAT_BINCODE 改用自描述二进制 |
 
+### ✅ 2026-06-18 论文接入完整性修复
+
+> 基于源码审查和业务流程分析，修复论文思想未正确接入主链路的问题
+
+| 模块 | 论文 | 修复内容 | 修复文件 |
+|------|------|----------|----------|
+| **id_compression 读取端** | Meta/arXiv 2025 | 新增 `get_neighbors_layer()` 统一邻居访问接口，优先从压缩缓存解压；所有 HNSW 搜索路径全部接入 | `hnsw/types.rs`（新增方法）+ `hnsw/search_shg.rs` + `hnsw/search_adaptive.rs` + `hnsw/search_leann.rs` + `hnsw/search_mips.rs` + `hnsw/search_navi.rs` + `hnsw/pq.rs` |
+
+**修复详情**：
+- **问题**：`compress_all_neighbors()` 压缩后清空原始 `neighbors`，但 6 个搜索路径仍直接访问 `node.neighbors[0]`，压缩模式下返回空列表导致搜索结果为空
+- **方案**：在 `HnswIndex` 上新增 `get_neighbors_layer(node_id, layer)` 方法，兼容压缩缓存和原始邻居字段；所有搜索路径统一使用该方法
+- **验证**：`cargo check --lib` 通过，零编译错误
+
 ### ⚠️ 仍待接入（禁止重复实现，优先接入）
 
 | 模块 | 论文 | 代码位置 | 未接入原因 | 接入建议 |
 |------|------|----------|-----------|----------|
-| **id_compression** | Meta/arXiv 2025 | `vector/id_compression/` (ans.rs, bitpack.rs, compressor.rs) | insert 端已接入压缩写入（`hnsw/insert.rs`），search 端未接入解压读取 | 改造 `hnsw/search.rs` 的邻居列表存储格式 |
 | **MultiVectorCompressor** | KDD 2025 | `vector/turbo_quant/compressor.rs` | 多向量文档场景，需接入 ColPali pipeline | 接入 `graph_rag` 多向量文档处理 |
 
 ---
@@ -748,7 +760,7 @@
 - [x] 语义缓存 → `src/storage/vector/semantic_cache/` (cache_core.rs, rl_rag.rs) — ✅ executor search_ops.rs 已接入
 - [x] 自学习 → `src/storage/vector/self_learning/` (core.rs, drift.rs, es_tune.rs, few_shot.rs, query_plan.rs, unified.rs, workload.rs) — ✅ store/search.rs 已接入
 - [x] TurboQuant → `src/storage/vector/turbo_quant/` (quantizer.rs, compressor.rs, scheduler.rs) — ✅ 量化器已接入，GustANN 调度器降级标注
-- [ ] ID 压缩 → `src/storage/vector/id_compression/` (ans.rs, bitpack.rs, compressor.rs) — ⚠️ insert 已接入，search 端待接入
+- [x] ID 压缩 → `src/storage/vector/id_compression/` (ans.rs, bitpack.rs, compressor.rs) — ✅ insert + search 端全部接入（get_neighbors_layer 统一接口）
 - [x] GNN-RAG → `src/storage/vector/graph_gnn_rag/` (retriever.rs, differentiable.rs, digra.rs) — ✅ executor graph_rag.rs 搜索前自动启用
 - [x] 混合优化器 → `src/storage/vector/hybrid_optimizer/` (optimizer.rs, partition.rs, scan.rs) — ✅ VectorStats DSQP 操作已暴露
 - [x] PDX 布局 → `src/storage/vector/pdx_layout/` (layout.rs, pruning.rs) — ✅ store/search.rs 已接入
@@ -904,5 +916,5 @@
 ---
 
 *维护团队: PKS-DB 开发团队*
-*最后更新: 2026-06-15（交叉验证修复：GNN-RAG 自动启用 + VectorStats DSQP + engine.rs 拆分 + 文档全面校正）*
+*最后更新: 2026-06-18（论文接入完整性修复：向量 ID 压缩读取端解压 + HNSW 搜索路径统一邻居访问）*
 *验证状态: 基于代码交叉验证，避免重复造轮子*

@@ -97,16 +97,13 @@ impl HnswIndex {
                 break;
             }
 
-            let neighbors = match self.nodes.get(cand.node_id as usize) {
-                Some(Some(n)) if !n.neighbors.is_empty() => match n.neighbors.first() {
-                    Some(nbs) => nbs.as_slice(),
-                    None => continue,
-                },
+            let neighbors = match self.get_neighbors_layer(cand.node_id, 0) {
+                Some(neighbors) if !neighbors.is_empty() => neighbors,
                 _ => continue,
             };
 
             let mut improved = false;
-            for &nb in neighbors {
+            for &nb in &neighbors {
                 if visited.set(nb) {
                     continue;
                 }
@@ -243,16 +240,13 @@ impl HnswIndex {
                 break;
             }
 
-            let neighbors = match self.nodes.get(cand.node_id as usize) {
-                Some(Some(n)) if !n.neighbors.is_empty() => match n.neighbors.first() {
-                    Some(nbs) => nbs.as_slice(),
-                    None => continue,
-                },
+            let neighbors = match self.get_neighbors_layer(cand.node_id, 0) {
+                Some(neighbors) if !neighbors.is_empty() => neighbors,
                 _ => continue,
             };
 
             let mut improved = false;
-            for &nb in neighbors {
+            for &nb in &neighbors {
                 if visited.set(nb) {
                     continue;
                 }

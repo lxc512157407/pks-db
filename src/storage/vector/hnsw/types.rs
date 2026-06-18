@@ -115,6 +115,31 @@ impl HnswIndex {
     pub fn config(&self) -> &HnswConfig {
         &self.config
     }
+
+    /// 获取节点邻居列表（兼容压缩缓存）
+    ///
+    /// 优先从 compressed_neighbor_cache 解压，如果缓存不存在或节点不在缓存中，
+    /// 则返回节点的原始 neighbors[0]（底层邻居列表）。
+    /// 这是 ID 压缩功能的接入点，确保搜索路径能正确处理压缩邻居列表。
+    pub(super) fn get_neighbors_layer(&self, node_id: NodeId, layer: usize) -> Option<Vec<u32>> {
+        // 1. 尝试从压缩缓存解压
+        if let Some(cache) = &self.compressed_neighbor_cache {
+            if let Some(cnl) = cache.get(&node_id) {
+                let decompressed = cnl.decompress_layer(layer);
+                if !decompressed.is_empty() {
+                    return Some(decompressed);
+                }
+            }
+        }
+
+        // 2. 降级到原始 neighbors 字段
+        let node = self.nodes.get(node_id as usize)?.as_ref()?;
+        if layer < node.neighbors.len() {
+            Some(node.neighbors[layer].clone())
+        } else {
+            None
+        }
+    }
 }
 
 /// FastHNSW 优化统计

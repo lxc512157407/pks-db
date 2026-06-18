@@ -69,12 +69,12 @@ impl HnswIndex {
                 break;
             }
 
-            let neighbors = match self.nodes.get(cand.node_id as usize) {
-                Some(Some(n)) if !n.neighbors.is_empty() => n.neighbors[0].as_slice(),
+            let neighbors = match self.get_neighbors_layer(cand.node_id, 0) {
+                Some(neighbors) if !neighbors.is_empty() => neighbors,
                 _ => continue,
             };
 
-            for &nb in neighbors {
+            for &nb in &neighbors {
                 if visited.set(nb) {
                     continue;
                 }

@@ -38,14 +38,14 @@ impl HnswIndex {
                 };
                 let curr_ip: f32 = query.iter().zip(curr_vec.iter()).map(|(a, b)| a * b).sum();
 
-                let neighbors = match self.nodes.get(curr_ep as usize) {
-                    Some(Some(n)) if n.neighbors.len() > l => n.neighbors[l].as_slice(),
+                let neighbors = match self.get_neighbors_layer(curr_ep, l) {
+                    Some(neighbors) if !neighbors.is_empty() => neighbors,
                     _ => break,
                 };
 
                 let mut best_ip = curr_ip;
                 let mut best_nb = curr_ep;
-                for &nb in neighbors {
+                for &nb in &neighbors {
                     if let Some(nb_vec) = self.get_vector(nb) {
                         // MIPS 上界剪枝：|q·v| ≤ ||q|| * ||v||
                         let nb_norm: f32 = nb_vec.iter().map(|x| x * x).sum::<f32>().sqrt();
@@ -129,12 +129,12 @@ impl HnswIndex {
                 }
             }
 
-            let neighbors = match self.nodes.get(cand.node_id as usize) {
-                Some(Some(n)) if !n.neighbors.is_empty() => n.neighbors[0].as_slice(),
+            let neighbors = match self.get_neighbors_layer(cand.node_id, 0) {
+                Some(neighbors) if !neighbors.is_empty() => neighbors,
                 _ => continue,
             };
 
-            for &nb in neighbors {
+            for &nb in &neighbors {
                 if visited.set(nb) {
                     continue;
                 }

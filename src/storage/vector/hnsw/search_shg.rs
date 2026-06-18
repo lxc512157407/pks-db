@@ -32,9 +32,9 @@ impl HnswIndex {
                 }
                 // SHG shortcut: 尝试直接从当前层跳到底层附近
                 if l > 1 {
-                    if let Some(node) = self.nodes.get(curr_ep as usize).and_then(|n| n.as_ref()) {
-                        if !node.neighbors.is_empty() && !node.neighbors[0].is_empty() {
-                            for &nb in node.neighbors[0].iter().take(2) {
+                    if let Some(neighbors) = self.get_neighbors_layer(curr_ep, 0) {
+                        if !neighbors.is_empty() {
+                            for &nb in neighbors.iter().take(2) {
                                 if let Some(nb_vec) = self.get_vector(nb) {
                                     let nb_dist = super::super::distance::distance(
                                         query,
@@ -121,12 +121,12 @@ impl HnswIndex {
                 }
             }
 
-            let neighbors = match self.nodes.get(cand.node_id as usize) {
-                Some(Some(n)) if !n.neighbors.is_empty() => n.neighbors[0].as_slice(),
+            let neighbors = match self.get_neighbors_layer(cand.node_id, 0) {
+                Some(neighbors) if !neighbors.is_empty() => neighbors,
                 _ => continue,
             };
 
-            for &nb in neighbors {
+            for &nb in &neighbors {
                 if visited.set(nb) {
                     continue;
                 }
