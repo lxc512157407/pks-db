@@ -54,7 +54,7 @@ fn test_binary_insert_single() -> PksResult<()> {
     let values = vec![
         CompactValue::I64(100),
         CompactValue::String("test_name".to_string()),
-        CompactValue::F64(3.14),
+        CompactValue::F64(std::f64::consts::PI),
     ];
 
     db.insert_binary("test_table", 1, &values)?;
