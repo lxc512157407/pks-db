@@ -22,3 +22,4 @@ mod tuning;
 
 pub use core::{LiTuneConfig, LiTuneStats, ParamRange, QueryObservation, TunableParam};
 pub use q_learning::LiTuneOptimizer;
+pub use tuning::DotKnobSelector;

@@ -46,8 +46,16 @@ pub fn get(fp: &str) -> Option<Arc<DsqpResponse>> {
 }
 
 /// 存入查询结果缓存
-pub fn put(fp: String, response: DsqpResponse, _ttl: Option<Duration>) -> Arc<DsqpResponse> {
-    record_table_fp(&response.table, &fp);
+///
+/// `table_key` 必须与 `invalidate_table` 的 key 一致（即 `cache_table_key` 的返回值），
+/// 否则写操作后缓存无法失效（回归 bug 防护）。
+pub fn put(
+    fp: String,
+    response: DsqpResponse,
+    _ttl: Option<Duration>,
+    table_key: &str,
+) -> Arc<DsqpResponse> {
+    record_table_fp(table_key, &fp);
     // A47: 记录未命中模式（put 表示缓存未命中后回填）
     {
         let (table, operation) = (response.table.clone(), response.operation.clone());
@@ -76,6 +84,8 @@ pub fn put(fp: String, response: DsqpResponse, _ttl: Option<Duration>) -> Arc<Ds
 /// 清空所有查询缓存
 pub fn clear() {
     QUERY_CACHE.invalidate_all();
+    QUERY_CACHE.run_pending_tasks();
+    TABLE_FP_MAPPING.write().unwrap().clear();
 }
 
 /// 使指定表的所有查询缓存失效
@@ -129,7 +139,7 @@ mod tests {
         let _g = CACHE_GUARD.lock();
         let fp = fingerprint("select", "t1", &HashMap::new(), &HashMap::new());
         let resp = DsqpResponse::ok("select", "t1", vec![], Some(0));
-        put(fp.clone(), resp, None);
+        put(fp.clone(), resp, None, "t1");
         let got = get(&fp);
         assert!(got.is_some());
         assert_eq!(got.unwrap().table, "t1");
@@ -150,11 +160,13 @@ mod tests {
             fp_a.clone(),
             DsqpResponse::ok("select", "ta", vec![], None),
             None,
+            "ta",
         );
         put(
             fp_b.clone(),
             DsqpResponse::ok("select", "tb", vec![], None),
             None,
+            "tb",
         );
         invalidate_table("ta");
         assert!(get(&fp_a).is_none());
@@ -170,6 +182,7 @@ mod tests {
             fp.clone(),
             DsqpResponse::ok("select", "x", vec![], None),
             None,
+            "x",
         );
         clear();
         assert!(get(&fp).is_none());
@@ -188,6 +201,7 @@ mod tests {
             fp.clone(),
             DsqpResponse::ok("select", "idem", vec![], None),
             None,
+            "idem",
         );
         invalidate_table("idem");
         invalidate_table("idem");
@@ -201,11 +215,13 @@ mod tests {
             fp.clone(),
             DsqpResponse::ok("select", "ow", vec![], Some(0)),
             None,
+            "ow",
         );
         put(
             fp.clone(),
             DsqpResponse::ok("select", "ow", vec![], Some(42)),
             None,
+            "ow",
         );
         assert_eq!(get(&fp).unwrap().total, Some(42));
         clear();
@@ -219,6 +235,7 @@ mod tests {
             fp.clone(),
             DsqpResponse::ok("select", "arc", vec![], None),
             None,
+            "arc",
         );
         let arc_get = get(&fp).unwrap();
         assert!(Arc::ptr_eq(&arc_put, &arc_get));

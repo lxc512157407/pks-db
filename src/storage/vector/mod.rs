@@ -76,7 +76,9 @@ pub use graph_vector::{GraphEdge, GraphVectorIndex, GraphVectorNode, HybridQuery
 pub use hnsw::{HnswConfig, HnswIndex, SearchBudget, VectorId};
 pub use ivf2::{AttrFilter, AttrValue, Ivf2Config, Ivf2Index};
 pub use ivf_pq::{IvfPqConfig, IvfPqIndex};
-pub use litune::{LiTuneConfig, LiTuneOptimizer, LiTuneStats, QueryObservation, TunableParam};
+pub use litune::{
+    DotKnobSelector, LiTuneConfig, LiTuneOptimizer, LiTuneStats, QueryObservation, TunableParam,
+};
 pub use persist::{load_store, save_store};
 pub use rbac::{Permission, Role, User, VectorRbac};
 pub use semantic_cache::{

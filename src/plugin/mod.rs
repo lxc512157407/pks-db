@@ -11,12 +11,16 @@
 //!
 //! 论文参考：Anarchy in the Database (PVLDB 2025)
 
+pub mod index;
 pub mod observability;
 pub mod optimizer;
 pub mod protocol;
 pub mod registry;
 pub mod security;
 pub mod storage;
-mod index;
 
+pub use index::IndexPlugin;
+pub use protocol::DsqpProtocolPlugin;
 pub use registry::{PluginCategory, PluginRegistry};
+pub use security::SmCryptoPlugin;
+pub use storage::{BitcaskEnginePlugin, PaxEnginePlugin, StorageEnginePlugin};

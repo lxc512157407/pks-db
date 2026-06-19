@@ -52,8 +52,7 @@ fn test_tokenize_single_char() {
 #[test]
 fn test_tokenize_numbers() {
     let tokens = tokenize("12345");
-    // 数字处理方式取决于分词器实现
-    assert!(tokens.is_empty());
+    assert_eq!(tokens, vec!["12345".to_string()]);
 }
 
 /// 测试分词特殊字符

@@ -6,6 +6,7 @@
 /// 3. 写操作事件推送（Observer 模式）
 use super::DsqpExecutor;
 use crate::cache;
+use crate::error::PksResult;
 use crate::protocol::{ChangeEvent, ChangeEventType, DsqpOperation, DsqpRequest, DsqpResponse};
 use crate::storage::approx_query_cache;
 use crate::storage::learned_index::{AdaptiveRouter, QueryType};
@@ -82,7 +83,6 @@ impl DsqpExecutor {
         self.handle_cache_and_idempotent(req, &mut response);
 
         if req.operation == DsqpOperation::Select {
-            // LAI: 使用存储层 count() 提供可靠全表行数，避免缓存未命中退化为 1.0
             let table_total = self
                 .storage
                 .count(&req.table)
@@ -91,15 +91,21 @@ impl DsqpExecutor {
             tracing::debug!(table = %req.table, table_total, "query recorded for LAI");
 
             let all_fields: Vec<String> = req.fields.values().flatten().cloned().collect();
+            let cache_table = self.cache_table_key(&req.table);
             let fp = cache::fingerprint(
                 &req.operation.to_string(),
-                &req.table,
+                &cache_table,
                 &req.filters,
                 &req.fields,
             );
-            let arc = cache::put(fp, response.clone(), Some(Duration::from_secs(60)));
+            let arc = cache::put(
+                fp,
+                response.clone(),
+                Some(Duration::from_secs(60)),
+                &cache_table,
+            );
             approx_query_cache::cache_put(
-                &req.table,
+                &cache_table,
                 &req.filters,
                 &all_fields,
                 response.data.clone(),
@@ -112,7 +118,6 @@ impl DsqpExecutor {
 
     /// 写操作后清除缓存 + 审计日志
     fn handle_write_side_effects(&self, req: &DsqpRequest, response: &DsqpResponse) {
-        // A67: Upsert 也需清除查询缓存
         if matches!(
             req.operation,
             DsqpOperation::Insert
@@ -120,7 +125,7 @@ impl DsqpExecutor {
                 | DsqpOperation::Delete
                 | DsqpOperation::Upsert
         ) {
-            cache::invalidate_table(&req.table);
+            cache::invalidate_table(&self.cache_table_key(&req.table));
         }
 
         if matches!(
@@ -155,10 +160,8 @@ impl DsqpExecutor {
 
     /// 丰富响应元数据：trace_id, has_more, integrity_hash
     fn enrich_response_metadata(&self, req: &DsqpRequest, response: &mut DsqpResponse) {
-        // A58: 填充最新数据完整性哈希（用于外部审计）
         let hash = super::dispatch_guard::last_integrity_hash();
         if hash != [0u8; 32] {
-            // 简单的 hex 编码实现
             const HEX_CHARS: &[u8; 16] = b"0123456789abcdef";
             let mut hex_str = String::with_capacity(64);
             for &byte in &hash {
@@ -172,7 +175,6 @@ impl DsqpExecutor {
             response.trace_id = Some(tid.clone());
         }
 
-        // has_more 计算
         if let (Some(total), Some(page), Some(page_size)) =
             (response.total, response.page, response.page_size)
         {
@@ -186,7 +188,6 @@ impl DsqpExecutor {
     fn handle_cache_and_idempotent(&self, req: &DsqpRequest, response: &mut DsqpResponse) {
         if let Some(ref key) = req.idempotency_key {
             if let Ok(mut cache) = self.idempotency_cache().write() {
-                // A66: 清理过期幂等缓存（超过 24 小时），防止无限增长
                 cache.retain(|_, (_, ts)| ts.elapsed().as_secs() < 86400);
                 cache.insert(key.clone(), (response.clone(), std::time::Instant::now()));
             }
@@ -209,7 +210,6 @@ impl DsqpExecutor {
             _ => return,
         };
 
-        // A61: 遍历所有变更行，而非仅取 first()
         for row in &response.data {
             if let Some(id) = row
                 .get("id")
@@ -225,7 +225,6 @@ impl DsqpExecutor {
                 };
                 dispatch_event(event);
 
-                // A43: 同时广播到 ChangeBus 供 pub/sub 订阅者使用
                 let change_op = match event_type {
                     ChangeEventType::Insert => ChangeOp::Insert,
                     ChangeEventType::Update => ChangeOp::Update,
@@ -237,6 +236,3 @@ impl DsqpExecutor {
         }
     }
 }
-
-// 引入 PksResult（finalize_response 返回类型）
-use crate::error::PksResult;
