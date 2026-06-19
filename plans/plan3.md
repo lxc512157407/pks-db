@@ -438,9 +438,9 @@ match format::decode_record(&payload)? {
    - Plan 3 修复的是 P0 数据正确性（PAX get/WAL/ZoneMap/持久化恢复），属核心模块
    - 执行者实测 tarpaulin（data_correctness + persistence + kv_separation + wal 四套测试）：
      - 全 crate 覆盖率 8.95%（3125/34920 行）——这是单 Plan 测试对全 crate，数值低属正常
-     - **`src/storage/zone_map.rs: 0/12 +0.00%`**（S3.3 提取的公共 ZoneMap，0% 覆盖！无任何测试直接覆盖）
-     - WAL 相关文件覆盖率为负（`wal/reader.rs -92.86%`、`wal/group_commit.rs -89.87%`）
-   - **结论**：核心模块 ≥99% 门禁未达成，覆盖率报告此前从未生成。95 分不含覆盖率维度。
+     - **`src/storage/zone_map.rs: 0/12 +0.00%`**（S3.3 提取的公共 ZoneMap，0% 覆盖）→ **✅ 已修复**：commit `92a6281`，新增 `tests/plan0_zone_map_coverage_tests.rs`（21 个测试覆盖 2 方法全分支），tarpaulin 实测 `12/12 +100.00%`，核心模块 ≥99% 门禁达标。详见 §3.14 遗留项表。
+     - WAL 相关文件覆盖率为负（`wal/reader.rs -92.86%`、`wal/group_commit.rs -89.87%`）→ 待 Plan 13（覆盖率工具链）+ Plan 9（测试基础设施）联合处理
+   - **结论更新**：zone_map.rs 覆盖率门禁已达成（100%）；WAL 相关文件仍需 Plan 9/13 处理。95 分原始评分不含覆盖率维度。
 
 2. **备份文件异常消失（违反铁律 5/6）**
    - §3.12 第 365 行记录备份了 6 个 .back 文件（open.rs.back / mod.rs.back / executor_e2e_tests.rs.back / config_migration_tests.rs.back / plugin_integration_tests.rs.back / common/builder.rs.back）
@@ -455,5 +455,5 @@ match format::decode_record(&payload)? {
 |--------|------|---------|------|
 | `txn16_async_batch_transaction_commit_visible` 并发隔离缺陷 | 全局 `ENTITY_LOCK` + `clear_entities()` 导致 async 测试与其他测试并行时 entity 表被清空；单线程跑 25/25 通过 | Plan 9 S9.R1（测试基础设施） | ⏳ 待 Plan 9 处理 |
 | `register_live_key` 3 参数 | 铁律 3 函数参数 ≤3，临界合规 | 临界可接受（铁律 3 边界） | ✅ 接受 |
-| `zone_map.rs` 0% 覆盖 | S3.3 提取的公共 ZoneMap 无测试直接覆盖 | Plan 9（测试与验证体系）补测试 | ⏳ 待补 |
+| `zone_map.rs` 0% 覆盖 | S3.3 提取的公共 ZoneMap 无测试直接覆盖 | Plan 9（测试与验证体系）补测试 | ✅ 已修复（commit `92a6281`，tarpaulin 实测 12/12 = 100%，21 个测试覆盖 2 方法全分支，核心模块 ≥99% 门禁达标，无需再移交 Plan 9）|
 
