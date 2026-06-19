@@ -158,7 +158,7 @@ pub fn rebuild_hnsw_from_vectors(
 #[cfg(test)]
 mod tests {
     use super::*;
-    
+
     use tempfile::TempDir;
 
     #[test]

@@ -80,10 +80,13 @@ fn setup_memory_db() -> (PksDb, parking_lot::MutexGuard<'static, ()>) {
 // =====================================================================
 #[test]
 fn test_open_memory() {
+    let guard = TEST_LOCK.lock();
+    clear_entities();
     let db = PksDb::open_memory().expect("open_memory should succeed");
     let tables = db.list_tables();
     // 刚创建时没有注册任何表
     assert!(tables.is_empty());
+    drop(guard);
 }
 
 // =====================================================================
@@ -529,4 +532,161 @@ fn test_flush() {
 
     db.flush().expect("flush should succeed");
     drop(guard);
+}
+
+// =====================================================================
+// Plan 4 S4.27: 多实例隔离测试
+// =====================================================================
+
+/// 为隔离测试创建简单表（id + value），返回表名
+fn setup_iso_table(db: &PksDb, table: &str) {
+    let entity = EntityDef {
+        table_name: table.into(),
+        fields: vec![
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "value".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let _ = db.create_table(entity);
+}
+
+/// 核心隔离测试：实例 A 写入的存储数据，实例 B 查不到
+///
+/// 注：通过 executor 层直接操作 storage，绕过全局 entity 注册表
+/// （entity 系统尚未实例化，属 Plan 5 范围）
+#[test]
+fn plan4_two_instances_are_isolated() {
+    use crate::executor::DsqpExecutor;
+    use std::sync::Arc;
+
+    let storage_a: Arc<dyn crate::storage::StorageBackend> =
+        Arc::new(crate::storage::BitcaskBackend::open_memory().unwrap());
+    let storage_b: Arc<dyn crate::storage::StorageBackend> =
+        Arc::new(crate::storage::BitcaskBackend::open_memory().unwrap());
+    let exec_a = DsqpExecutor::new(storage_a);
+    let exec_b = DsqpExecutor::new(storage_b);
+
+    // 实例 A 写入文本索引
+    {
+        let mut indexes = exec_a.text_indexes().write().unwrap();
+        use crate::storage::bm25::TextPostingIndex;
+        let idx = indexes.entry("iso_text".into()).or_insert_with(TextPostingIndex::new);
+        idx.insert_doc(1, "hello world");
+    }
+
+    // 实例 B 的文本索引应为空
+    {
+        let indexes_b = exec_b.text_indexes().read().unwrap();
+        assert!(
+            !indexes_b.contains_key("iso_text"),
+            "实例 B 不应有实例 A 的文本索引"
+        );
+    }
+
+    // 实例 A 的文本索引应有数据
+    {
+        let indexes_a = exec_a.text_indexes().read().unwrap();
+        assert!(
+            indexes_a.contains_key("iso_text"),
+            "实例 A 应有自己的文本索引"
+        );
+    }
+}
+
+/// 向量索引隔离：实例 A 建立的向量索引，实例 B 搜索不到
+#[test]
+fn plan4_vector_index_isolation() {
+    let db_a = PksDb::open_memory().expect("实例 A 创建失败");
+    let db_b = PksDb::open_memory().expect("实例 B 创建失败");
+
+    // 直接用 executor 层插入向量（绕过表实体检查）
+    use crate::executor::DsqpExecutor;
+    use std::sync::Arc;
+    let storage_a: Arc<dyn crate::storage::StorageBackend> =
+        Arc::new(crate::storage::BitcaskBackend::open_memory().unwrap());
+    let exec_a = DsqpExecutor::new(Arc::clone(&storage_a));
+    let storage_b: Arc<dyn crate::storage::StorageBackend> =
+        Arc::new(crate::storage::BitcaskBackend::open_memory().unwrap());
+    let exec_b = DsqpExecutor::new(Arc::clone(&storage_b));
+
+    // 实例 A 插入向量到 vector store
+    {
+        let mut stores = exec_a.vector_stores().write().unwrap();
+        use crate::storage::vector::VectorStore;
+        use parking_lot::Mutex;
+        use std::sync::Arc as Arc2;
+        let store = Arc2::new(Mutex::new(VectorStore::new_featured(4)));
+        store.lock().insert(1, vec![1.0, 0.0, 0.0, 0.0], None);
+        stores.insert("iso_vec".into(), store);
+    }
+
+    // 实例 B 的 vector store 应为空
+    {
+        let stores_b = exec_b.vector_stores().read().unwrap();
+        assert!(
+            !stores_b.contains_key("iso_vec"),
+            "实例 B 不应有实例 A 的向量索引"
+        );
+    }
+
+    // 实例 A 的 vector store 应有数据
+    {
+        let stores_a = exec_a.vector_stores().read().unwrap();
+        assert!(
+            stores_a.contains_key("iso_vec"),
+            "实例 A 应有自己的向量索引"
+        );
+    }
+}
+
+/// 并发安全：8 线程并行各自持有独立 executor，不 data race
+#[test]
+fn plan4_concurrent_instances_no_data_race() {
+    use crate::executor::DsqpExecutor;
+    use std::sync::Arc;
+    let num_threads = 8;
+    let mut handles = Vec::with_capacity(num_threads);
+
+    for tid in 0..num_threads {
+        let handle = std::thread::spawn(move || {
+            let storage: Arc<dyn crate::storage::StorageBackend> =
+                Arc::new(crate::storage::BitcaskBackend::open_memory().unwrap());
+            let exec = DsqpExecutor::new(storage);
+
+            // 每个线程独立写入向量索引
+            let key = format!("ct{}", tid);
+            {
+                let mut stores = exec.vector_stores().write().unwrap();
+                use crate::storage::vector::VectorStore;
+                use parking_lot::Mutex;
+                use std::sync::Arc as Arc2;
+                let store = Arc2::new(Mutex::new(VectorStore::new_featured(2)));
+                store.lock().insert(tid as u64, vec![tid as f32, 0.0], None);
+                stores.insert(key.clone(), store);
+            }
+
+            // 验证自己的数据存在
+            let stores = exec.vector_stores().read().unwrap();
+            assert!(
+                stores.contains_key(&key),
+                "线程 {} 应有自己的索引",
+                tid
+            );
+        });
+        handles.push(handle);
+    }
+
+    for h in handles {
+        h.join().expect("线程不应 panic");
+    }
 }

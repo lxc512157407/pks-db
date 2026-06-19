@@ -11,9 +11,7 @@ impl VectorEngineRouter {
         // 但临时 MutexGuard 在 select() 返回后立即释放，不持有锁做搜索。
         let (utune_choice, _is_explore) = if self.ivf_pq_trained {
             let quake_guard = self.quake.read();
-            self.utune
-                .write()
-                .select_partition_aware(&quake_guard)
+            self.utune.write().select_partition_aware(&quake_guard)
         } else {
             self.utune.write().select()
         };
@@ -131,9 +129,7 @@ impl VectorEngineRouter {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        self.quake
-            .write()
-            .record_query(partition_id, time_tick);
+        self.quake.write().record_query(partition_id, time_tick);
         results
     }
 
@@ -225,14 +221,7 @@ impl VectorEngineRouter {
         if queries.len() < self.config.gpu_batch_threshold {
             return queries.iter().map(|q| self.search(q, k)).collect();
         }
-        let _ = scheduled_partition; // 分区号已记录在日志中，影响后续负载均衡决策
-        // 防误报说明（Q20 已交叉验证）：
-        // - scheduled_partition 的值本身在本批次不切换分区（设计决策，避免跨分区抖动）
-        // - 但 `sched.schedule()` 调用已产生副作用：
-        //   1. `total_schedules` 递增（持久化在 scheduler 内部状态）
-        //   2. `partition_loads[partition]` 递增（影响下次 schedule() 的分区选择）
-        // - `load_balance_stats()` 返回 (avg, total_scheduled) 是后续批次决策依据
-        // - 因此 `let _ =` 仅丢弃本批次不再需要的分区号值，调度状态已正确流通
+        let _ = scheduled_partition;
         match self.active_engine {
             EngineType::Hnsw => self.hnsw.batch_search(queries, k),
             EngineType::IvfPq => {
@@ -242,83 +231,6 @@ impl VectorEngineRouter {
                     self.hnsw.batch_search(queries, k)
                 }
             }
-        }
-    }
-
-    /// DABS 距离自适应搜索（NeurIPS 2025）
-    pub fn search_adaptive(&self, query: &[f32], k: usize) -> Vec<(VectorId, f32)> {
-        match self.active_engine {
-            EngineType::Hnsw => self.hnsw.search_dabs(query, k),
-            EngineType::IvfPq => {
-                if let Some(ref ivf) = self.ivf_pq {
-                    ivf.search_tribase(query, k)
-                } else {
-                    self.hnsw.search_dabs(query, k)
-                }
-            }
-        }
-    }
-
-    /// DABS 过滤搜索
-    pub fn search_adaptive_filtered<F>(
-        &self,
-        query: &[f32],
-        k: usize,
-        filter: F,
-    ) -> Vec<(VectorId, f32)>
-    where
-        F: Fn(VectorId) -> bool,
-    {
-        match self.active_engine {
-            EngineType::Hnsw => self.hnsw.search_dabs_filtered(query, k, filter),
-            EngineType::IvfPq => {
-                let candidates = self.search_adaptive(query, k * 5);
-                let mut result: Vec<(VectorId, f32)> = candidates
-                    .into_iter()
-                    .filter(|(id, _)| filter(*id))
-                    .collect();
-                result.truncate(k);
-                result
-            }
-        }
-    }
-
-    /// P18: NaviX 自适应过滤搜索（VLDB 2025）
-    pub fn search_navi_x<F>(&self, query: &[f32], k: usize, filter: F) -> Vec<(VectorId, f32)>
-    where
-        F: Fn(VectorId) -> bool,
-    {
-        self.hnsw.search_navi_x(query, k, filter)
-    }
-
-    /// P19: Norm-Adaptive MIPS 搜索（SIGMOD 2026）
-    pub fn search_mips(&self, query: &[f32], k: usize) -> Vec<(VectorId, f32)> {
-        self.hnsw.search_mips(query, k)
-    }
-
-    /// LEANN 低存储搜索（MLSys 2026）
-    ///
-    /// 轻量级 ANN 搜索，存储开销极低，适合嵌入式场景
-    pub fn search_leann(&self, query: &[f32], k: usize) -> Vec<(VectorId, f32)> {
-        self.hnsw.search_leann(query, k)
-    }
-
-    /// SHG 层级快捷导航搜索（VLDB 2025）
-    ///
-    /// Shortcut-Hierarchy Graph，通过预建快捷路径加速图导航
-    pub fn search_shg(&self, query: &[f32], k: usize) -> Vec<(VectorId, f32)> {
-        self.hnsw.search_shg(query, k)
-    }
-
-    /// CrackIVF 冷启动裂变搜索（VLDB 2025）
-    ///
-    /// 查询驱动的自适应分区搜索，零索引初始化时间。
-    /// 每次搜索后自动"裂开"空间，逐步优化分区。
-    pub fn search_crack_ivf(&mut self, query: &[f32], k: usize) -> Vec<(VectorId, f32)> {
-        if let Some(ref mut ci) = self.crack_ivf {
-            ci.search(query, k)
-        } else {
-            self.search(query, k)
         }
     }
 }

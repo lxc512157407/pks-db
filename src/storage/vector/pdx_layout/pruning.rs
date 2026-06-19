@@ -23,10 +23,10 @@ impl PdxStore {
             .enumerate()
             .map(|(idx, block)| {
                 let mut dist_sq = 0.0f32;
-                for d in 0..self.dimensions {
+                for (d, &q_val) in query.iter().enumerate().take(self.dimensions) {
                     let slice = block.dimension_slice(d);
                     let mean_d = slice.iter().sum::<f32>() / slice.len().max(1) as f32;
-                    let diff = query[d] - mean_d;
+                    let diff = q_val - mean_d;
                     dist_sq += diff * diff;
                 }
                 (idx, dist_sq)

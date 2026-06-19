@@ -121,7 +121,7 @@ impl GroupCommitWal {
 impl Drop for GroupCommitWal {
     fn drop(&mut self) {
         self.shutdown.store(true, Ordering::SeqCst);
-        // 唤醒后台线程
+        // 唤醒后台线程（发送 Checkpoint 打断 recv_timeout）
         let _ = self.tx.send(WalWriteRequest {
             entry: WalEntry {
                 lsn: 0,
@@ -133,6 +133,12 @@ impl Drop for GroupCommitWal {
             },
             done_tx: None,
         });
+        // WAL5 修复：关闭发送通道，使 drain_remaining 中的 recv() 能正确排空后退出。
+        // 用 dummy 通道替换真实 tx，旧 tx 在此 drop → 通道断开 → recv() 返回 Disconnected。
+        let (dummy_tx, _dummy_rx) = crossbeam_channel::unbounded::<WalWriteRequest>();
+        let _real_tx = std::mem::replace(&mut self.tx, dummy_tx);
+        // _real_tx 在此 drop，关闭原通道
+        drop(_real_tx);
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }

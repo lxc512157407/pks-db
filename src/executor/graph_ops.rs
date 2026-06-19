@@ -9,7 +9,6 @@
 //! - 使用 GraphStreamIndex 存储图结构
 
 use super::DsqpExecutor;
-use super::GRAPH_INDEXES;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::graph_stream::{GraphStreamIndex, HourglassConfig};
@@ -65,7 +64,8 @@ impl DsqpExecutor {
         let weight_u64 = weight_scaled.round() as u64; // 保留3位小数精度
 
         // 2. 写入图索引
-        let mut indexes = GRAPH_INDEXES
+        let mut indexes = self
+            .graph_indexes()
             .write()
             .map_err(|e| PksError::Internal(format!("获取图索引失败: {}", e)))?;
 
@@ -118,7 +118,8 @@ impl DsqpExecutor {
             });
 
         // 2. 查询图索引
-        let indexes = GRAPH_INDEXES
+        let indexes = self
+            .graph_indexes()
             .read()
             .map_err(|e| PksError::Internal(format!("获取图索引失败: {}", e)))?;
 

@@ -12,7 +12,9 @@ impl super::PksEngine {
             ns.live_keys.write().remove(key);
             ns.record_count.fetch_sub(1, Ordering::AcqRel);
             // A90: 使用 fidx_worker 异步更新字段索引，避免阻塞写入
-            let _ = self.fidx_sender.send((ns.id, super::fidx_worker::FidxMsg::Delete(old_offset)));
+            let _ = self
+                .fidx_sender
+                .send((ns.id, super::fidx_worker::FidxMsg::Delete(old_offset)));
             Ok(true)
         } else {
             Ok(false)

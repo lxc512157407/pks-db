@@ -109,11 +109,26 @@ impl Bitmap {
     }
 
     /// 从匹配行构建结果集
-    pub fn materialize_rows(&self, rows: Vec<crate::storage::pks_backend::Row>) -> Vec<crate::storage::pks_backend::Row> {
+    pub fn materialize_rows(
+        &self,
+        rows: Vec<crate::storage::pks_backend::Row>,
+    ) -> Vec<crate::storage::pks_backend::Row> {
         rows.into_iter()
             .enumerate()
             .filter(|(idx, _)| self.is_set(*idx))
             .map(|(_, row)| row)
+            .collect()
+    }
+
+    /// 从匹配行构建结果集（HashMap<String, Value> 版本，JOIN 路径使用）
+    pub fn materialize_hashmap_rows(
+        &self,
+        rows: &[std::collections::HashMap<String, serde_json::Value>],
+    ) -> Vec<std::collections::HashMap<String, serde_json::Value>> {
+        rows.iter()
+            .enumerate()
+            .filter(|(idx, _)| self.is_set(*idx))
+            .map(|(_, row)| row.clone())
             .collect()
     }
 }
@@ -124,7 +139,10 @@ impl Bitmap {
 /// - 遍历所有行，逐行检查谓词条件
 /// - 返回位图标记哪些行匹配
 /// - 未来可优化为列式批量处理（SIMD 友好）
-pub fn batch_evaluate(rows: &[crate::storage::pks_backend::Row], filters: &std::collections::HashMap<String, serde_json::Value>) -> Bitmap {
+pub fn batch_evaluate(
+    rows: &[crate::storage::pks_backend::Row],
+    filters: &std::collections::HashMap<String, serde_json::Value>,
+) -> Bitmap {
     let mut bitmap = Bitmap::new_false(rows.len());
     for (idx, row) in rows.iter().enumerate() {
         let matched = filters.iter().all(|(field, expected)| {
@@ -133,6 +151,28 @@ pub fn batch_evaluate(rows: &[crate::storage::pks_backend::Row], filters: &std::
             }
             row.get(field.as_str())
                 .map(|v| v.to_json_value() == *expected)
+                .unwrap_or(true)
+        });
+        bitmap.set(idx, matched);
+    }
+    bitmap
+}
+
+/// 批量评估谓词（HashMap<String, Value> 版本）：对行列表应用过滤条件，返回匹配位图
+///
+/// 用于 JOIN 路径中对 HashMap<String, Value> 格式的行进行向量化过滤
+pub fn batch_evaluate_hashmap(
+    rows: &[std::collections::HashMap<String, serde_json::Value>],
+    filters: &std::collections::HashMap<String, serde_json::Value>,
+) -> Bitmap {
+    let mut bitmap = Bitmap::new_false(rows.len());
+    for (idx, row) in rows.iter().enumerate() {
+        let matched = filters.iter().all(|(field, expected)| {
+            if expected.is_object() {
+                return true;
+            }
+            row.get(field.as_str())
+                .map(|v| *v == *expected)
                 .unwrap_or(true)
         });
         bitmap.set(idx, matched);

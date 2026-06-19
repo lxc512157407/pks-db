@@ -45,7 +45,8 @@ fn test_field_zone_map_may_match() {
     // 写入 age=20~30 的记录
     for age in 20..=30 {
         let row = serde_json::to_vec(&serde_json::json!({"age": age})).unwrap();
-        let payload = encode_insert_payload(1, format!("k{}", age).as_bytes(), &row, 0, false).unwrap();
+        let payload =
+            encode_insert_payload(1, format!("k{}", age).as_bytes(), &row, 0, false).unwrap();
         regions.append(&payload).unwrap();
     }
 

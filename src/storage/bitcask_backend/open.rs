@@ -1,7 +1,7 @@
 /// Bitcask 后端打开和初始化模块
 use crate::entity;
 use crate::error::{PksError, PksResult};
-use crate::storage::binary_codec::ZoneMap;
+use crate::storage::binary_codec::BlockKeyRangeIndex;
 use crate::storage::bitcask::engine::PksEngine;
 use crate::storage::field_index::FieldIndex;
 use crate::storage::gc_worker::GcWorker;
@@ -15,7 +15,7 @@ use std::path::Path;
 use std::sync::{Arc, RwLock};
 
 /// 已封存 Region 达到此数量时触发 GC 压缩（运行时可被 CAMAL 调整）
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicU64, AtomicUsize};
 
 /// GC 阈值默认值
 const DEFAULT_GC_SEALED_THRESHOLD: usize = 4;
@@ -32,11 +32,14 @@ pub struct BitcaskBackend {
     #[allow(dead_code)]
     pub(crate) indexes: RwLock<HashMap<String, FieldIndex>>,
     pub(crate) record_cache: PLRwLock<HashMap<String, HashMap<i64, Arc<Row>>>>,
-    pub(crate) block_indexes: RwLock<HashMap<String, ZoneMap>>,
+    /// H116/batch10 真修复：block_indexes 改 parking_lot::RwLock，消除 3 处 .unwrap() 中毒风险
+    pub(crate) block_indexes: PLRwLock<HashMap<String, BlockKeyRangeIndex>>,
     /// GC 触发阈值（运行时可被 CAMAL 调整）
     pub(crate) gc_sealed_threshold: Arc<AtomicUsize>,
     pub(crate) secure_provider: Option<SharedCryptoProvider>,
     _gc_worker: Option<GcWorker>,
+    /// Plan 3 S3.2：update_binary 新旧值相同跳过 insert 的累计次数（测试观测用）
+    pub(crate) noop_skip_count: AtomicU64,
 }
 
 impl BitcaskBackend {
@@ -66,10 +69,11 @@ impl BitcaskBackend {
             transactions: RwLock::new(HashMap::new()),
             indexes: RwLock::new(HashMap::new()),
             record_cache: PLRwLock::new(HashMap::new()),
-            block_indexes: RwLock::new(HashMap::new()),
+            block_indexes: PLRwLock::new(HashMap::new()),
             gc_sealed_threshold: gc_threshold,
             secure_provider: load_secure_provider(),
             _gc_worker: gc_worker,
+            noop_skip_count: AtomicU64::new(0),
         })
     }
 
@@ -107,11 +111,21 @@ impl BitcaskBackend {
             transactions: RwLock::new(HashMap::new()),
             indexes: RwLock::new(HashMap::new()),
             record_cache: PLRwLock::new(HashMap::new()),
-            block_indexes: RwLock::new(HashMap::new()),
+            block_indexes: PLRwLock::new(HashMap::new()),
             gc_sealed_threshold: gc_threshold,
             secure_provider: load_secure_provider(),
             _gc_worker: gc_worker,
+            noop_skip_count: AtomicU64::new(0),
         })
+    }
+
+    /// Plan 3 S3.2：返回 update_binary 因新旧值相同而跳过 insert 的累计次数。
+    ///
+    /// 测试观测用（铁律 13）：直接证明空更新路径被触发，而非仅靠行为副作用推断。
+    #[doc(hidden)]
+    pub fn noop_skip_count(&self) -> u64 {
+        self.noop_skip_count
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub(crate) fn ensure_namespace(&self, table: &str) -> PksResult<()> {

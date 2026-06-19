@@ -2,7 +2,8 @@
 
 use super::pax_io::{CV_BOOL, CV_FLOAT64, CV_INT64, CV_NULL, CV_STRING};
 use crate::storage::column_chunk_secure::open_column_chunk_if_secure;
-use crate::storage::columnar_store::{ColumnBlock, ColumnValue, ZoneMap};
+use crate::storage::columnar_store::{ColumnBlock, ColumnValue};
+use crate::storage::zone_map::ZoneMap;
 use std::fs::File;
 use std::io::{self, Read as IoRead};
 

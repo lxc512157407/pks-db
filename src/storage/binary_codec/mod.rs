@@ -25,4 +25,4 @@ pub use decoding::{decode_value_from_bytes, skip_value};
 pub use encoding::{
     compare_encoded, encode_i64_ordered, encode_value_to_bytes, eval_filter_binary,
 };
-pub use zone_map::{BlockIndex, ZoneMap};
+pub use zone_map::{BlockIndex, BlockKeyRangeIndex};

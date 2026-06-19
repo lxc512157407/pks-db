@@ -1,8 +1,9 @@
 //! PAX 持久化：文件写入、序列化、LZ4 压缩
 
 use crate::storage::column_chunk_secure::seal_column_chunk_if_enabled;
-use crate::storage::columnar_store::{ColumnBlock, ColumnValue, ZoneMap, BLOCK_SIZE};
+use crate::storage::columnar_store::{ColumnBlock, ColumnValue, BLOCK_SIZE};
 use crate::storage::pax_backend::pax_blocks::PaxBlock;
+use crate::storage::zone_map::ZoneMap;
 use std::fs::File;
 use std::io::{self, BufWriter, Write as IoWrite};
 use std::path::Path;

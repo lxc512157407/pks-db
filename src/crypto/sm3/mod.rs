@@ -7,8 +7,9 @@
 
 mod core;
 mod hash;
+mod hash_helpers;
 
-/// HMAC-SM3 函数
-pub use hash::hmac_sm3;
 /// SM3 哈希计算实例
 pub use hash::Sm3Hash;
+/// HMAC-SM3 函数
+pub use hash_helpers::hmac_sm3;

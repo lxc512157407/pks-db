@@ -9,7 +9,6 @@
 //! - TextIndex 仅备份表名列表，恢复时从 KV 行扫描重建（避免序列化整个倒排索引）
 //! - GraphIndex 导出 heavy_edges（重量级边），恢复时逐条 add_edge
 
-use super::{GRAPH_INDEXES, KG_GRAPHS, TEXT_INDEXES};
 use super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
 use serde_json::json;
@@ -23,15 +22,16 @@ impl DsqpExecutor {
         &self,
         w: &mut W,
     ) -> PksResult<(u64, u32, u64)> {
-        let kg = Self::write_kg_section(w)?;
-        let text = Self::write_text_index_tables(w)?;
-        let graph = Self::write_graph_edges(w)?;
+        let kg = self.write_kg_section(w)?;
+        let text = self.write_text_index_tables(w)?;
+        let graph = self.write_graph_edges(w)?;
         Ok((kg, text, graph))
     }
 
     /// B14: 写入 KG 三元组段
-    fn write_kg_section<W: Write>(w: &mut W) -> PksResult<u64> {
-        let kg = KG_GRAPHS
+    fn write_kg_section<W: Write>(&self, w: &mut W) -> PksResult<u64> {
+        let kg = self
+            .kg_graphs()
             .read()
             .map_err(|e| PksError::Internal(format!("获取 KG 读锁失败: {}", e)))?;
         let all_triples = kg.export_all_triples();
@@ -49,8 +49,9 @@ impl DsqpExecutor {
     }
 
     /// B14: 写入文本索引表名段（仅表名，恢复时从 KV 重建索引）
-    fn write_text_index_tables<W: Write>(w: &mut W) -> PksResult<u32> {
-        let indexes = TEXT_INDEXES
+    fn write_text_index_tables<W: Write>(&self, w: &mut W) -> PksResult<u32> {
+        let indexes = self
+            .text_indexes()
             .read()
             .map_err(|e| PksError::Internal(format!("获取 TextIndex 读锁失败: {}", e)))?;
         let table_names: Vec<&String> = indexes.keys().collect();
@@ -62,8 +63,9 @@ impl DsqpExecutor {
     }
 
     /// B14: 写入图流索引边段
-    fn write_graph_edges<W: Write>(w: &mut W) -> PksResult<u64> {
-        let indexes = GRAPH_INDEXES
+    fn write_graph_edges<W: Write>(&self, w: &mut W) -> PksResult<u64> {
+        let indexes = self
+            .graph_indexes()
             .read()
             .map_err(|e| PksError::Internal(format!("获取 GraphIndex 读锁失败: {}", e)))?;
         w.write_all(&(indexes.len() as u32).to_le_bytes())?;
@@ -93,13 +95,14 @@ impl DsqpExecutor {
     }
 
     /// B14: 读取 KG 三元组段并恢复
-    pub(super) fn read_kg_section<R: Read>(r: &mut R) -> PksResult<u64> {
+    pub(super) fn read_kg_section<R: Read>(&self, r: &mut R) -> PksResult<u64> {
         let mut buf4 = [0u8; 4];
         r.read_exact(&mut buf4).map_err(Self::io_err)?;
         let num_graphs = u32::from_le_bytes(buf4) as usize;
         let mut total = 0u64;
 
-        let mut kg = KG_GRAPHS
+        let mut kg = self
+            .kg_graphs()
             .write()
             .map_err(|e| PksError::Internal(format!("获取 KG 写锁失败: {}", e)))?;
 
@@ -152,7 +155,8 @@ impl DsqpExecutor {
                 continue;
             }
 
-            let mut indexes = TEXT_INDEXES
+            let mut indexes = self
+                .text_indexes()
                 .write()
                 .map_err(|e| PksError::Internal(format!("获取 TextIndex 写锁失败: {}", e)))?;
             let index = indexes
@@ -176,13 +180,14 @@ impl DsqpExecutor {
     }
 
     /// B14: 读取图流索引边段并恢复
-    pub(super) fn read_graph_edges<R: Read>(r: &mut R) -> PksResult<u64> {
+    pub(super) fn read_graph_edges<R: Read>(&self, r: &mut R) -> PksResult<u64> {
         let mut buf4 = [0u8; 4];
         r.read_exact(&mut buf4).map_err(Self::io_err)?;
         let num_tables = u32::from_le_bytes(buf4) as usize;
         let mut total = 0u64;
 
-        let mut indexes = GRAPH_INDEXES
+        let mut indexes = self
+            .graph_indexes()
             .write()
             .map_err(|e| PksError::Internal(format!("获取 GraphIndex 写锁失败: {}", e)))?;
 

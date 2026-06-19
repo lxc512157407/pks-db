@@ -15,7 +15,31 @@
 | Python SDK | [sdk/python/pksdb/__init__.py](file:///D:/UGit/nnd-all/pks-db/sdk/python/pksdb/__init__.py) | ✅ ctypes 零依赖，PksDb/create_table/execute |
 | 500 万级基准测试 | [bench_result_500w.txt](file:///D:/UGit/nnd-all/pks-db/bench_result_500w.txt) | ✅ 写入 +40%，读取 +33% vs emdb |
 
-### 1. Bitcask 引擎模块化重构
+### 1. 配置系统（Plan 1）
+
+**目标**：建立统一的 `PksConfig` + 分层配置 + 分层错误体系，让所有后续 Plan 有配置可读取、有错误可传递。
+
+**实现结果**：
+
+| 模块 | 文件 | 职责 |
+|------|------|------|
+| `config` | `src/config/mod.rs` | `PksConfig` 定义、TOML 加载/保存、校验 |
+| `config/subconfigs` | `src/config/subconfigs.rs` | Bitcask/HNSW/BM25/语义缓存/学习/安全/插件子配置 |
+| `config/hierarchy` | `src/config/hierarchy.rs` | `ConfigHierarchy` 三级分层：table > instance > global |
+| `config/merge` | `src/config/merge.rs` | 默认值填充 |
+| `engine/config` | `src/engine/config.rs` | `PksDb::open_with_config` / `export_config` |
+
+**关键改进**：
+- 所有可调参数从硬编码迁移到 `PksConfig`
+- 支持 TOML 配置文件导入/导出，便于 A 机 → B 机迁移
+- 分层配置避免多实例/多表场景下的全局冲突
+- `PksError` 新增 `ConfigError`、`PluginError` 等分层错误变体
+
+**测试覆盖**：
+- `tests/config_tests.rs` — 默认值、加载/保存、部分加载、分层覆盖、校验
+- `tests/config_migration_tests.rs` — A 机导出 → B 机导入 → 参数生效
+
+### 2. Bitcask 引擎模块化重构
 
 **目标**：将原 2218 行的 `engine.rs` 按功能拆分为多个子模块，确保文件 ≤ 300 行，函数 ≤ 30 行
 
@@ -46,7 +70,7 @@
 
 ---
 
-### 2. 异步化改造（高并发支持）
+### 3. 异步化改造（高并发支持）
 
 **目标**：所有查询支持异步执行，不阻塞 tokio 运行时
 
@@ -73,7 +97,7 @@ pub async fn execute_batch_transaction_async(&self, batch: DsqpBatchTransaction)
 
 ---
 
-### 2. 多跳 JOIN 支持
+### 4. 多跳 JOIN 支持
 
 **目标**：支持 users → orders → products 的链式关联查询
 
@@ -90,7 +114,7 @@ pub async fn execute_batch_transaction_async(&self, batch: DsqpBatchTransaction)
 
 ---
 
-### 3. BitcaskBackend scan_filtered 修复
+### 5. BitcaskBackend scan_filtered 修复
 
 **问题**：使用 `PksDb::open_memory()`（BitcaskBackend）时，带过滤条件的查询返回空结果
 
@@ -103,7 +127,7 @@ pub async fn execute_batch_transaction_async(&self, batch: DsqpBatchTransaction)
 
 ---
 
-### 4. 测试体系完善
+### 6. 测试体系完善
 
 **测试数量**：130 个单元测试 + 集成测试全部通过
 

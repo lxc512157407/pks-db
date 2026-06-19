@@ -1,4 +1,3 @@
-/// 存储后端
 pub mod adaptive_cache;
 pub mod aeris_filter;
 pub mod agent_memory;
@@ -14,7 +13,10 @@ pub mod bm25;
 pub mod camal_tuner;
 pub mod column_chunk_secure;
 pub mod columnar_store;
+/// 存储后端
+pub mod core;
 pub mod crdt;
+pub mod crdt_merge;
 pub mod crypto_guard;
 pub mod diskann;
 pub mod field_index;
@@ -28,6 +30,7 @@ pub mod kg_reasoner;
 pub mod learned_index;
 pub mod learned_index_pla;
 pub mod materialized_view;
+pub mod materialized_view_helpers;
 pub mod observe;
 pub mod observer;
 pub mod pax_backend;
@@ -54,6 +57,7 @@ pub mod ttl;
 pub mod value_compress;
 pub mod vector;
 pub mod wal;
+pub mod zone_map;
 
 pub use auto_embed::{
     AutoEmbedManager, DummyProvider, EmbedConfig, EmbeddingProvider, PassthroughProvider,
@@ -94,3 +98,4 @@ pub use storage_strategy::{
 pub use tiered_store::{
     estimate_blocks_size, Tier, TieredConfig, TieredStats, TieredStore, WarmBlock,
 };
+pub use zone_map::ZoneMap;

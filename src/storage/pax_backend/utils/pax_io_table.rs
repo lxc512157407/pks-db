@@ -22,12 +22,26 @@ pub fn load_table_from_file(
 
     validate_header(data, &mut pos)?;
 
+    // 跳过 flush_table_to_file 写入的字段名列表 ([len:u32][bytes] × N)
+    for _ in 0..entity.fields.len() {
+        if pos + 4 > data.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "PAX field name length truncated",
+            ));
+        }
+        let name_len = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
+        pos += 4;
+        if pos + name_len > data.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "PAX field name truncated",
+            ));
+        }
+        pos += name_len;
+    }
+
     let field_names: Vec<String> = entity.fields.iter().map(|f| f.name.clone()).collect();
-    let _field_index: std::collections::HashMap<String, usize> = field_names
-        .iter()
-        .enumerate()
-        .map(|(i, name)| (name.clone(), i))
-        .collect();
 
     let mut table = super::super::pax_table::PaxTable::new(entity);
     let num_columns = field_names.len();

@@ -1,4 +1,9 @@
-/// 混合搜索引擎：统一 BM25 + HNSW + RRF
+/// 混合搜索引擎：BM25 + HNSW + RRF 备用实现
+///
+/// 实现成熟度: [Partial]
+/// - 当前仅被 bm25 内部 bench/tests 直接使用。
+/// - 生产 DSQP HybridSearch 路径由 executor/vector_ops/text_hybrid_ops.rs 实现。
+/// - 后续 Plan 8 Phase 2 统一混合搜索实现前，本模块保留为 BM25 组件级备用实现。
 ///
 /// 架构：
 ///   TextIndex ──→ BM25 评分 ──→ top-K 稀疏结果
@@ -15,7 +20,7 @@ use super::index::TextPostingIndex;
 use super::rrf::{reciprocal_rank_fusion, HybridResult, RrfParams};
 use crate::storage::vector::VectorStore;
 
-/// 混合搜索引擎：统一 BM25 + HNSW + RRF
+/// 混合搜索引擎：BM25 + HNSW + RRF 备用实现
 pub struct HybridSearcher {
     /// BM25 全文索引
     bm25: TextPostingIndex,

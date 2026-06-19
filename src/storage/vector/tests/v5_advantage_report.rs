@@ -1,6 +1,13 @@
 //! v5.0~v5.1 AI 原生数据库特色功能量化报告测试模块
 //!
 //! 覆盖语义缓存、RL RAG、向量流、LEANN、SHG、FastHNSW、图+向量融合、RBAC、水印。
+//!
+//! ## 数字诚信声明（Q11-Q14 修复）
+//! - 实现成熟度: [Partial]。本文件用于趋势验证，不承诺固定性能数字可复现。
+//! - 语义缓存 59%：论文声称，当前测试只断言本地命中数 > 0。
+//! - RL RAG ef/nprobe：受 epsilon 探索随机性影响，仅作为单次运行快照。
+//! - LEANN 50x：理论/论文数字，当前测试只采样搜索延迟，不验证索引体积。
+//! - FastHNSW 48000 边：3K 向量单次运行快照，剪枝数量随数据量和参数变化。
 
 use super::*;
 use std::collections::HashMap;
@@ -262,11 +269,14 @@ fn sec8_rbac() {
 }
 
 fn sec9_watermark(ctx: &mut V5Ctx) {
-    let mut wm = VectorWatermark::new(WatermarkConfig {
-        secret_key: 0xCAFE_BABE,
-        capacity: 128,
-        ..Default::default()
-    });
+    let mut wm = VectorWatermark::new(
+        WatermarkConfig {
+            secret_key: 0xCAFE_BABE,
+            capacity: 128,
+            ..Default::default()
+        },
+        None,
+    );
     for _ in 0..100 {
         let q = random_vector(ctx.dim, &mut ctx.rng);
         let _ = ctx.index.search(&q, ctx.k);

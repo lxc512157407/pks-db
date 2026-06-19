@@ -37,25 +37,6 @@ impl Default for SVFusionConfig {
     }
 }
 
-/// 流水线阶段
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PipelineStage {
-    Preprocess,
-    Navigate,
-    Distance,
-    Prefetch,
-    Merge,
-}
-
-/// 流水线任务
-pub(crate) struct PipelineTask {
-    pub(crate) stage: PipelineStage,
-    pub(crate) query: Vec<f32>,
-    pub(crate) candidates: Vec<VectorId>,
-    pub(crate) distances: Vec<(VectorId, f32)>,
-    pub(crate) batch_id: usize,
-}
-
 /// SVFusion 统计
 #[derive(Debug, Clone, Default)]
 pub struct SVFusionStats {

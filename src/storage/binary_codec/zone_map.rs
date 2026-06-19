@@ -85,26 +85,27 @@ impl BlockIndex {
     }
 }
 
-/// 区域映射索引
+/// Bitcask 块级键范围索引（原 ZoneMap，重命名以消除与列级 ZoneMap 同名混淆）
 ///
 /// 维护所有数据块的统计信息，支持两级索引加速过滤。
+/// 注意：此结构与 `crate::storage::zone_map::ZoneMap`（列级 min/max 统计）语义不同。
 #[derive(Debug, Clone)]
-pub struct ZoneMap {
+pub struct BlockKeyRangeIndex {
     blocks: Vec<BlockIndex>,
     level_1_min: Vec<u8>,
     level_1_max: Vec<u8>,
     level_2_blocks: Vec<(u64, u64, Vec<u8>, Vec<u8>)>,
 }
 
-impl Default for ZoneMap {
+impl Default for BlockKeyRangeIndex {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl ZoneMap {
+impl BlockKeyRangeIndex {
     pub fn new() -> Self {
-        ZoneMap {
+        BlockKeyRangeIndex {
             blocks: Vec::new(),
             level_1_min: Vec::new(),
             level_1_max: Vec::new(),
@@ -159,9 +160,10 @@ impl ZoneMap {
         // Level-1 过滤：检查全局 min/max
         match op {
             2 | 3
-                if compare_encoded(filter_bytes, &self.level_1_max) == Some(Ordering::Greater) => {
-                    return Vec::new();
-                }
+                if compare_encoded(filter_bytes, &self.level_1_max) == Some(Ordering::Greater) =>
+            {
+                return Vec::new();
+            }
             4 | 5 if compare_encoded(filter_bytes, &self.level_1_min) == Some(Ordering::Less) => {
                 return Vec::new();
             }

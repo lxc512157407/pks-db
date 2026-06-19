@@ -224,9 +224,8 @@ impl IncrementalCheckpoint {
         }
 
         // 解析头（使用 read_unaligned 避免 packed 结构体的 UB）
-        let header: DeltaFileHeader = unsafe {
-            std::ptr::read_unaligned(data.as_ptr() as *const DeltaFileHeader)
-        };
+        let header: DeltaFileHeader =
+            unsafe { std::ptr::read_unaligned(data.as_ptr() as *const DeltaFileHeader) };
         if &header.magic != DELTA_MAGIC {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,

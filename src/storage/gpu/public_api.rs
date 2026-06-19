@@ -41,6 +41,10 @@ pub fn batch_distance(query: &[f32], data: &[f32], dim: usize) -> Vec<f32> {
 
 /// CPU 回退：标量 L2 距离计算
 pub(crate) fn batch_distance_cpu(query: &[f32], data: &[f32], dim: usize) -> Vec<f32> {
+    // 边界检查：dim=0 时返回空向量
+    if dim == 0 || data.is_empty() {
+        return vec![];
+    }
     let count = data.len() / dim;
     let mut distances = Vec::with_capacity(count);
     for i in 0..count {
@@ -230,6 +234,7 @@ pub fn batch_bm25_score(input: &Bm25BatchInput, params: &Bm25BatchParams) -> Vec
 /// CPU 批量 BM25 评分（chunk 批处理，缓存友好）
 pub(crate) fn batch_bm25_score_cpu(input: &Bm25BatchInput, params: &Bm25BatchParams) -> Vec<f32> {
     let n = input.tf.len();
+    let doc_len_n = input.doc_len.len();
     let mut scores = Vec::with_capacity(n);
     let k1 = params.k1;
     let b = params.b;
@@ -242,7 +247,12 @@ pub(crate) fn batch_bm25_score_cpu(input: &Bm25BatchInput, params: &Bm25BatchPar
         let chunk_end = (chunk_start + CHUNK).min(n);
         for i in chunk_start..chunk_end {
             let tf = input.tf[i];
-            let dl = input.doc_len[i];
+            // 边界检查：doc_len 长度不足时使用默认值
+            let dl = if i < doc_len_n {
+                input.doc_len[i]
+            } else {
+                params.avgdl
+            };
             let norm = one_minus_b + b * (dl / avgdl);
             let score = idf * (tf * k1_plus_1) / (tf + k1 * norm);
             scores.push(score);

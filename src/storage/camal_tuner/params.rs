@@ -7,48 +7,22 @@
 //!   原论文搜索 LSM 参数（size_ratio / compaction_style / bloom_bits）
 //!   本实现搜索 Bitcask 参数（region_size / gc_threshold / batch_buffer / flush_interval）
 //!
+//! S1.23 配置统一：`BitcaskParams` 现为 `crate::config::BitcaskConfig` 的类型别名，
+//! 全项目使用单一来源的 Bitcask 配置定义（字段类型 u64/usize，字段名 gc_threshold_regions）。
+//!
 //! Bitcask 参数空间：
 //!   - region_size_mb: Region 封存阈值 (4~128MB)，控制 rotate 频率
-//!   - gc_sealed_threshold: GC 触发的 sealed region 数量 (2~32)
+//!   - gc_threshold_regions: GC 触发的 sealed region 数量 (2~32)
 //!   - batch_buffer_kb: 写入缓冲区大小 (64KB~4MB)
 //!   - flush_interval_ms: 刷盘间隔 (1~100ms)
 
 use serde::{Deserialize, Serialize};
 
-/// Bitcask 存储引擎配置参数
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BitcaskParams {
-    /// Region 封存阈值（MB）：journal 到此大小触发 rotate，构建列索引
-    ///   小值 → 索引精确、范围查询快，但 rotate 开销大
-    ///   大值 → 写吞吐高，但 Active region 全扫描慢
-    pub region_size_mb: u32,
-
-    /// GC 触发阈值：sealed region 积累到此数量触发 compact
-    ///   低值 → 空间回收快，但 GC 停顿频繁
-    ///   高值 → 吞吐高，但旧版本占空间
-    pub gc_sealed_threshold: u32,
-
-    /// 写入缓冲区大小（KB）：攒批后一次刷盘
-    ///   大值 → 吞吐高、IO 次数少，但 crash 丢数据多
-    ///   小值 → 延迟低、持久性好
-    pub batch_buffer_kb: u32,
-
-    /// 刷盘间隔（ms）：定时强制 flush
-    ///   短 → 持久性好，但 IO 开销大
-    ///   长 → 吞吐高，但 crash 丢数据多
-    pub flush_interval_ms: u32,
-}
-
-impl Default for BitcaskParams {
-    fn default() -> Self {
-        BitcaskParams {
-            region_size_mb: 64,     // 64MB（与 DEFAULT_MAX_REGION_BYTES 一致）
-            gc_sealed_threshold: 8, // 8 个 sealed region 触发 GC
-            batch_buffer_kb: 256,   // 256KB
-            flush_interval_ms: 10,  // 10ms
-        }
-    }
-}
+/// Bitcask 存储引擎配置参数（统一来源：`crate::config::BitcaskConfig`）
+///
+/// S1.23 起 `BitcaskParams` 不再独立定义，而是 `BitcaskConfig` 的类型别名，
+/// 避免配置双写、字段类型/命名漂移。字段定义见 `crate::config::subconfigs`。
+pub type BitcaskParams = crate::config::BitcaskConfig;
 
 /// 工作负载特征（保留原 CAMAL 的负载画像）
 #[derive(Debug, Clone, Serialize, Deserialize)]

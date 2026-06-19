@@ -1,6 +1,9 @@
 //! GPTuner + TranSQL+ + SVFusion 集成测试模块
 //!
 //! 测试 GPTuner 轻量模型驱动调参、TranSQL+ 数据库内推理、SVFusion CPU-GPU 协同搜索。
+//!
+//! ## 数字诚信声明（Q15 修复）
+//! - SVFusion 2.2x 加速：CPU 模拟值（无真实 GPU 硬件调用），GPU 利用率 100% 为标志位计算
 
 use super::*;
 use std::collections::HashMap;

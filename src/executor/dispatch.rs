@@ -5,6 +5,7 @@
 /// 2. 智能路由分发到各操作处理器
 /// 3. 后置处理委托至 dispatch_post.rs
 ///
+/// 安全守卫（沙箱 + 国密）见 `dispatch_guard.rs`
 /// 校验子模块见 `dispatch_validate.rs`（dry_run / explain）
 /// 后置处理见 `dispatch_post.rs`（缓存更新、审计日志、事件推送）
 use super::DsqpExecutor;
@@ -15,30 +16,6 @@ use crate::protocol::{
     validate_request, DsqpErrorCode, DsqpOperation, DsqpRequest, DsqpResponse, DsqpSuggestion,
 };
 use crate::storage::approx_query_cache;
-
-// A50: 多租户安全沙箱注册表 — 当注册了策略后，所有请求需通过沙箱检查
-// pub(crate)：A55 actuate 模块复用此注册表做脚本执行权限检查
-pub(crate) static SANDBOX: once_cell::sync::Lazy<
-    std::sync::Mutex<crate::storage::sandbox::SandboxRegistry>,
-> = once_cell::sync::Lazy::new(|| {
-    std::sync::Mutex::new(crate::storage::sandbox::SandboxRegistry::new())
-});
-
-// A58: 国密加密守卫 — 从环境变量 PKSDB_CRYPTO_GUARD=1 初始化
-static CRYPTO_GUARD: once_cell::sync::Lazy<
-    std::sync::Mutex<Option<crate::storage::crypto_guard::CryptoGuard>>,
-> = once_cell::sync::Lazy::new(|| {
-    std::sync::Mutex::new(crate::storage::crypto_guard::CryptoGuard::from_env().unwrap_or_default())
-});
-
-// A58: 最近一次 SM3 完整性哈希（供外部审计/校验读取）
-static LAST_INTEGRITY_HASH: once_cell::sync::Lazy<std::sync::RwLock<[u8; 32]>> =
-    once_cell::sync::Lazy::new(|| std::sync::RwLock::new([0u8; 32]));
-
-/// A58: 获取最近一次 CryptoGuard SM3 完整性哈希
-pub fn last_integrity_hash() -> [u8; 32] {
-    LAST_INTEGRITY_HASH.read().map(|g| *g).unwrap_or([0u8; 32])
-}
 
 impl DsqpExecutor {
     /// 核心执行函数 - 请求预处理 → 路由分发 → 后置处理
@@ -73,99 +50,13 @@ impl DsqpExecutor {
         self.finalize_response(req, response)
     }
 
-    /// A50: 沙箱权限检查
-    /// 无已注册策略时放行（开放模式）；有策略时按 agent_id（默认 "default"）校验。
-    fn check_sandbox(&self, req: &DsqpRequest) -> PksResult<()> {
-        let mut sandbox = match SANDBOX.lock() {
-            Ok(s) => s,
-            Err(_) => return Ok(()),
-        };
-        // 无已注册策略 = 开放模式，放行
-        if sandbox.list().is_empty() {
-            return Ok(());
-        }
-        // 优先从 via 中提取 agent_id，回退到 "default"
-        let agent_id = req
-            .via
-            .get("agent_id")
-            .cloned()
-            .unwrap_or_else(|| "default".to_string());
-        let result = sandbox.check(&agent_id, &req.operation.to_string(), &req.table);
-        if !result.allowed {
-            tracing::warn!(
-                agent_id = %agent_id,
-                op = %req.operation,
-                table = %req.table,
-                reason = %result.reason,
-                "A50: 沙箱拒绝操作"
-            );
-            return Err(crate::error::PksError::PermissionDenied(format!(
-                "沙箱拒绝: {}",
-                result.reason
-            )));
-        }
-        Ok(())
-    }
-
-    /// M2: 国密加密守卫（SM3 完整性哈希 + SM9 签名验证）
-    fn crypto_pre_check(&self, req: &DsqpRequest) -> PksResult<()> {
-        // A58: Insert/Update 时计算 SM3 数据完整性哈希
-        if matches!(req.operation, DsqpOperation::Insert | DsqpOperation::Update) {
-            if let Ok(guard) = CRYPTO_GUARD.lock() {
-                if let Some(ref crypto) = *guard {
-                    let hash = crypto.hash_data(req.table.as_bytes());
-                    if let Ok(mut lh) = LAST_INTEGRITY_HASH.write() {
-                        *lh = hash;
-                    }
-                    tracing::debug!(
-                        table = %req.table,
-                        op = %req.operation,
-                        "CryptoGuard SM3 完整性校验已执行"
-                    );
-                }
-            }
-        }
-
-        // A57: 危险操作（Delete/Actuate/Backup）SM9 签名验证
-        if matches!(
-            req.operation,
-            DsqpOperation::Delete | DsqpOperation::Actuate | DsqpOperation::Backup
-        ) {
-            if let Ok(guard) = CRYPTO_GUARD.lock() {
-                if let Some(ref crypto) = *guard {
-                    let payload = format!(
-                        "{}|{}|{}",
-                        req.operation,
-                        req.table,
-                        req.trace_id.as_deref().unwrap_or("")
-                    );
-                    if let Ok(sig) = crypto.sm9_sign(payload.as_bytes()) {
-                        let verified = crypto.sm9_verify(&sig, payload.as_bytes()).unwrap_or(false);
-                        tracing::debug!(
-                            table = %req.table,
-                            op = %req.operation,
-                            verified,
-                            "A57: SM9 sign/verify executed"
-                        );
-                        if !verified {
-                            return Err(crate::error::PksError::PermissionDenied(
-                                "SM9 verification failed".into(),
-                            ));
-                        }
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
     // ─── 前置处理 ───
 
     /// 幂等检查 + 缓存查询
     fn check_idempotency_and_cache(&self, req: &DsqpRequest) -> PksResult<Option<DsqpResponse>> {
         // 幂等检查
         if let Some(ref key) = req.idempotency_key {
-            if let Ok(cache) = super::IDEMPOTENCY_CACHE.read() {
+            if let Ok(cache) = self.idempotency_cache().read() {
                 if let Some((cached_resp, ts)) = cache.get(key) {
                     if ts.elapsed().as_secs() < 86400 {
                         let mut resp = cached_resp.clone();

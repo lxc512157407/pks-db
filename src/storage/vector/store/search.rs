@@ -1,20 +1,7 @@
 //! 向量搜索操作（核心） — F6: 扩展方法已拆到 search_extra.rs
 use super::core::VectorStore;
+use super::search_helpers::query_features_fingerprint;
 use super::SearchResult;
-
-static QUERY_REGION_QF: once_cell::sync::Lazy<
-    std::sync::Mutex<crate::storage::quotient_filter::QuotientFilter>,
-> = once_cell::sync::Lazy::new(|| {
-    std::sync::Mutex::new(crate::storage::quotient_filter::QuotientFilter::with_capacity(4096))
-});
-
-fn query_features_fingerprint(features: &[f32]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(features.len() * 4);
-    for f in features {
-        bytes.extend_from_slice(&f.to_le_bytes());
-    }
-    bytes
-}
 
 impl VectorStore {
     pub fn search(&mut self, query: &[f32], k: usize) -> Vec<SearchResult> {
@@ -201,18 +188,18 @@ impl VectorStore {
     ) {
         let result_count = results.len();
         if result_count > 0 {
-            if let Ok(mut qf) = QUERY_REGION_QF.lock() {
-                let dim = query.len();
-                // M42 修复：第一个特征使用 k（搜索的 top_k）而非硬编码 0.0，
-                // 使查询指纹能区分不同 k 值的查询
-                let features: Vec<f32> = vec![
-                    k as f32,
-                    dim as f32,
-                    query.iter().sum::<f32>() / dim.max(1) as f32,
-                    query.iter().map(|x| x * x).sum::<f32>().sqrt(),
-                ];
-                qf.insert(&query_features_fingerprint(&features));
-            }
+            // M41 修复：使用实例字段替代全局 static
+            let dim = query.len();
+            // M42 修复：第一个特征使用 k（搜索的 top_k）而非硬编码 0.0，
+            // 使查询指纹能区分不同 k 值的查询
+            let features: Vec<f32> = vec![
+                k as f32,
+                dim as f32,
+                query.iter().sum::<f32>() / dim.max(1) as f32,
+                query.iter().map(|x| x * x).sum::<f32>().sqrt(),
+            ];
+            self.query_region_qf
+                .insert(&query_features_fingerprint(&features));
         }
         let actual_strategy = match self.engine_type() {
             crate::storage::vector::engine_router::EngineType::Hnsw => "hnsw",
@@ -231,8 +218,12 @@ impl VectorStore {
         );
         self.record_search(false);
         let dim = query.len();
+        // M42 修复（2026-06-18）：第二处特征向量 qf_feat 也使用 k（top_k）作为
+        // 第一个元素，与 QUERY_REGION_QF 的 features 保持一致。
+        // 否则进入 recent_query_features 的样本永远携带 0.0，
+        // 训练 bloom_oracles 时无法区分不同 k 值的查询。
         let qf_feat: Vec<f32> = vec![
-            0.0,
+            k as f32,
             dim as f32,
             query.iter().sum::<f32>() / dim.max(1) as f32,
             query.iter().map(|x| x * x).sum::<f32>().sqrt(),
@@ -253,63 +244,5 @@ impl VectorStore {
 
     pub fn search_with_feedback(&mut self, query: &[f32], k: usize) -> Vec<SearchResult> {
         self.search(query, k)
-    }
-
-    pub fn batch_search(&mut self, queries: &[Vec<f32>], k: usize) -> Vec<Vec<SearchResult>> {
-        let tuning = self.self_learning.recommend_params(
-            &super::super::self_learning::workload::WorkloadProfile {
-                avg_dim: if queries.is_empty() {
-                    0
-                } else {
-                    queries[0].len()
-                },
-                avg_k: k,
-                filter_ratio: self.recent_filter_ratio(),
-                qps: self.estimated_qps(),
-                total_vectors: self.len(),
-                read_ratio: 0.8,
-            },
-        );
-        let start = std::time::Instant::now();
-        // A5: 消费 tuning.ef_search — 有推荐值时逐查询应用 ef 覆盖，否则走批量路径
-        let all_results = if tuning.ef_search > 0 {
-            let ef = Some(tuning.ef_search);
-            queries
-                .iter()
-                .map(|q| self.router.search_with_ef(q, k, ef))
-                .collect()
-        } else {
-            self.router.batch_search(queries, k)
-        };
-        let latency_us = start.elapsed().as_micros() as u64;
-        let per_query_latency = latency_us / queries.len().max(1) as u64;
-        self.record_query_latency(per_query_latency);
-        let total_vectors = self.len();
-        let mut final_results = Vec::with_capacity(queries.len());
-        for (i, raw) in all_results.into_iter().enumerate() {
-            let result_count = raw.len();
-            let accuracy = if result_count >= k {
-                0.95
-            } else {
-                result_count as f32 / k.max(1) as f32
-            };
-            self.self_learning.feedback_query(
-                queries[i].len(),
-                k,
-                false,
-                0,
-                "batch_search",
-                per_query_latency,
-                result_count,
-                accuracy,
-                total_vectors,
-            );
-            final_results.push(
-                raw.into_iter()
-                    .map(|(id, score)| SearchResult { id, score })
-                    .collect(),
-            );
-        }
-        final_results
     }
 }

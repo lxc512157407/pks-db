@@ -1,7 +1,16 @@
-//! DABS 距离自适应束搜索（Distance Adaptive Beam Search — NeurIPS 2025）
+//! DABS 停滞自适应束搜索（Stagnation Adaptive Beam Search — 参考 NeurIPS 2025）
 //!
-//! 替代固定 ef_search 参数，根据当前查询的距离分布动态调整搜索束宽，
+//! 实现成熟度: [Partial]
+//! - 当前为停滞自适应束宽调整，不是论文中的距离分布统计自适应。
+//! - Plan 8 Phase 0 将声明修正为“停滞自适应”，避免夸大为完整 DABS。
+//!
+//! 替代固定 ef_search 参数，根据搜索停滞情况动态调整搜索束宽，
 //! 在保证精度的同时减少不必要的距离计算。
+//!
+//! 实现说明（Q05 修复）：
+//! - 束宽调整依据：连续 max_stale=3 次无改善 → 缩减至 3/4（停滞自适应，非距离分布自适应）
+//! - 距离比率（ratio = cand.dist / furthest.dist）仅用于提前终止判断（ratio > 1.5 → break）
+//! - 终止阈值 1.5 为固定值，非距离分布统计分析
 //!
 //! 包含：
 //! - search_dabs: 标准 DABS 搜索
@@ -10,14 +19,13 @@
 use super::types::{HnswIndex, NodeId, VectorId};
 
 impl HnswIndex {
-    /// DABS: 距离自适应束搜索
+    /// DABS: 停滞自适应束搜索
     ///
     /// 算法流程：
     /// 1. 从入口点逐层下降到第 0 层
     /// 2. 在第 0 层执行自适应 beam search：
-    ///    - 束宽根据候选距离与当前结果分布的比率自适应调整
-    ///    - 候选距离远大于结果最大距离 → 减小束宽（搜索收敛中）
-    ///    - 候选距离接近结果最大距离 → 保持束宽（可能还有近邻）
+    ///    - 束宽根据搜索停滞次数自适应调整（连续 3 次无改善 → 缩减 3/4）
+    ///    - 距离比率仅用于提前终止（cand.dist/furthest.dist > 1.5 → break）
     ///
     /// 优势：
     /// - 无需手动调 ef_search 参数
@@ -138,16 +146,7 @@ impl HnswIndex {
             }
         }
 
-        let mut result_vec: Vec<(VectorId, f32)> = result
-            .iter()
-            .filter_map(|dn| {
-                let node = self.nodes.get(dn.node_id as usize)?.as_ref()?;
-                Some((node.id, dn.dist))
-            })
-            .collect();
-        result_vec.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-        result_vec.truncate(k);
-        result_vec
+        self.collect_dabs_results(&result, k)
     }
 
     /// B97: DABS 过滤搜索：距离自适应 + 搜索时内联过滤
@@ -286,15 +285,6 @@ impl HnswIndex {
         }
 
         // result 已只含过滤后的节点，直接输出
-        let mut result_vec: Vec<(VectorId, f32)> = result
-            .iter()
-            .filter_map(|dn| {
-                let node = self.nodes.get(dn.node_id as usize)?.as_ref()?;
-                Some((node.id, dn.dist))
-            })
-            .collect();
-        result_vec.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-        result_vec.truncate(k);
-        result_vec
+        self.collect_dabs_results(&result, k)
     }
 }

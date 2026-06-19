@@ -6,7 +6,7 @@
 //!
 //! 推理相关操作（路径查询、传递闭包、前向推理、统计）见 kg_reasoning.rs
 
-use super::{DsqpExecutor, KG_GRAPHS};
+use super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::kg_reasoner::{Triple, TriplePattern};
@@ -37,7 +37,8 @@ impl DsqpExecutor {
             .ok_or_else(|| PksError::ValidationError("object 字段不能为空".into()))?;
 
         // 2. 获取知识图谱
-        let mut graphs = KG_GRAPHS
+        let mut graphs = self
+            .kg_graphs()
             .write()
             .map_err(|e| PksError::Internal(format!("获取知识图谱失败: {}", e)))?;
         let graph = graphs.get_or_create(&req.table);
@@ -98,7 +99,8 @@ impl DsqpExecutor {
         };
 
         // 2. 查询知识图谱（只读操作，使用读锁避免串行化并发查询）
-        let graphs = KG_GRAPHS
+        let graphs = self
+            .kg_graphs()
             .read()
             .map_err(|e| PksError::Internal(format!("获取知识图谱失败: {}", e)))?;
 

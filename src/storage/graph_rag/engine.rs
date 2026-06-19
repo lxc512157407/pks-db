@@ -22,7 +22,7 @@ use super::community::{detect_communities, Community};
 use super::extractor::EntityExtractor;
 use super::gnn_search;
 use super::rerank::{graph_rerank, RerankConfig};
-use super::ripple::{semantic_ripple, RippleConfig, RippleEntity};
+// 注：ripple（semantic_ripple / RippleConfig / RippleEntity）已随辅助方法迁至 engine_helpers.rs
 
 /// GraphRAG 搜索结果
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -208,105 +208,38 @@ impl GraphRagEngine {
         self.build_results(reranked, fused, &ripple_scores, &entity_community_map, k)
     }
 
-    /// 从查询文本抽取种子实体
-    fn extract_seed_entities(&self, query: &str) -> Vec<String> {
-        let query_triples = self.extractor.extract(query, None);
-        let mut seeds: Vec<String> = Vec::new();
-        for triple in &query_triples {
-            if !seeds.contains(&triple.subject) {
-                seeds.push(triple.subject.clone());
-            }
-            if !seeds.contains(&triple.object) {
-                seeds.push(triple.object.clone());
-            }
-        }
-        if seeds.is_empty() {
-            let tokens: Vec<&str> = query.split_whitespace().take(3).collect();
-            seeds = tokens.iter().map(|t| t.to_lowercase()).collect();
-        }
-        seeds
-    }
-
-    /// 语义涟漪扩展
-    fn expand_ripple(
-        &self,
-        seeds: &[String],
-    ) -> (Vec<RippleEntity>, Vec<String>, HashMap<String, f64>) {
-        let ripple = semantic_ripple(&self.kg, &self.sketch, seeds, &RippleConfig::default());
-        let mut expanded = seeds.to_vec();
-        for re in &ripple {
-            if !expanded.contains(&re.entity) {
-                expanded.push(re.entity.clone());
-            }
-        }
-        let scores: HashMap<String, f64> = ripple
-            .iter()
-            .map(|r| (r.entity.clone(), r.ripple_score))
-            .collect();
-        (ripple, expanded, scores)
-    }
-
-    /// 实体匹配搜索
-    fn entity_match_search(
-        &self,
-        entities: &[String],
-        ripple_scores: &HashMap<String, f64>,
-    ) -> Vec<(u64, f64)> {
-        let mut scores: HashMap<u64, f64> = HashMap::new();
-        for entity in entities {
-            if let Some(doc_ids) = self.entity_doc_map.get(entity) {
-                let ripple = ripple_scores.get(entity).copied().unwrap_or(0.5);
-                for &doc_id in doc_ids {
-                    *scores.entry(doc_id).or_insert(0.0) += ripple;
-                }
-            }
-        }
-        scores.into_iter().collect()
-    }
-
+    // 注：extract_seed_entities / expand_ripple / entity_match_search 已拆至 engine_helpers.rs
     // 注：build_results 已拆至 engine_build.rs
 
     /// 获取社区缓存（惰性更新）
     ///
     /// B34: 使用 Mutex 实现内部可变性，使 search() 可在 &self 下调用
     pub fn get_communities(&self) -> Vec<Community> {
-        let mut dirty = self.communities_dirty.lock().unwrap_or_else(|e| e.into_inner());
+        let mut dirty = self
+            .communities_dirty
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if *dirty {
-            let mut cache = self.communities_cache.lock().unwrap_or_else(|e| e.into_inner());
+            let mut cache = self
+                .communities_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             *cache = detect_communities(&self.kg);
             *dirty = false;
         }
-        self.communities_cache.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.communities_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// 标记社区缓存需要更新（B34: 线程安全）
     pub fn mark_communities_dirty(&self) {
-        let mut dirty = self.communities_dirty.lock().unwrap_or_else(|e| e.into_inner());
+        let mut dirty = self
+            .communities_dirty
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         *dirty = true;
-    }
-
-    pub fn kg_stats(&self) -> super::super::kg_reasoner::KgStats {
-        self.kg.stats()
-    }
-
-    pub fn hotspot_stats(&self) -> (u64, usize) {
-        (self.sketch.edge_count(), self.sketch.node_count())
-    }
-
-    pub fn doc_count(&self) -> usize {
-        self.doc_entity_map.len()
-    }
-
-    pub fn ripple_search(&self, seeds: &[String], config: &RippleConfig) -> Vec<RippleEntity> {
-        semantic_ripple(&self.kg, &self.sketch, seeds, config)
-    }
-
-    pub fn entity_docs(&self, entity: &str) -> Vec<u64> {
-        self.entity_doc_map.get(entity).cloned().unwrap_or_default()
-    }
-
-    pub fn all_entities(&self) -> Vec<String> {
-        self.entity_doc_map.keys().cloned().collect()
     }
 }
 

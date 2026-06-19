@@ -1,4 +1,4 @@
-﻿//! 向量搜索操作模块
+//! 向量搜索操作模块
 //!
 //! 职责：
 //! 1. 向量相似度搜索（HNSW / 暴力扫描）+ 元数据过滤 + 分页
@@ -6,28 +6,15 @@
 //! 3. 搜索结果构建辅助函数
 
 use super::super::DsqpExecutor;
-use super::super::{INDEX_REBUILD_LOCK, VECTOR_STORES};
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
-use crate::storage::vector::transql::{QueryFeatures, TransqlConfig, TransqlEngine};
+use crate::storage::vector::transql::QueryFeatures;
 use crate::storage::vector::VectorId;
-use crate::storage::vector::{meta_lookup, DistanceMetric, VectorStore};
-use serde_json::{json, Value};
-use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 // VT1: 测量真实搜索延迟，用于 RL 反馈（替代之前的 1000/reward 近似）
 use std::time::Instant;
 
-/// 全局 TransQL+ 引擎（持久化 RL 学习状态，跨请求累积优化）
-static TRANSQL_ENGINE: once_cell::sync::Lazy<RwLock<TransqlEngine>> =
-    once_cell::sync::Lazy::new(|| RwLock::new(TransqlEngine::new(TransqlConfig::default())));
-
-// A77: 全局 WorkloadTuner 实例，避免每次请求重复创建
-static WORKLOAD_TUNER: once_cell::sync::Lazy<
-    crate::storage::vector::self_learning::workload::WorkloadTuner,
-> = once_cell::sync::Lazy::new(|| {
-    crate::storage::vector::self_learning::workload::WorkloadTuner::new()
-});
+use super::search_ops_helpers::*;
 
 impl DsqpExecutor {
     /// 执行向量搜索
@@ -68,13 +55,14 @@ impl DsqpExecutor {
         }
 
         let k = req.top_k.unwrap_or(10);
-        let _index_read_guard = INDEX_REBUILD_LOCK.read();
+        let _index_read_guard = self.index_rebuild_lock.read();
         let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
 
         // C3 修复：搜索是只读操作，使用 read() 获取 HashMap 读锁，
         // clone Arc 后立即释放读锁，避免持有写锁阻塞并发搜索。
         let store_arc = {
-            let stores = VECTOR_STORES
+            let stores = self
+                .vector_stores()
                 .read()
                 .map_err(|e| PksError::Internal(format!("获取向量索引失败: {}", e)))?;
             match stores.get(&store_key) {
@@ -97,8 +85,9 @@ impl DsqpExecutor {
         let mut store = store_arc.lock();
 
         // ---- TranSQL+ 数据库内推理 (SIGMOD 2025 + Google Proxy Model SIGMOD 2026) ----
-        // 使用全局持久引擎，RL 反馈跨请求累积
-        let mut transql = TRANSQL_ENGINE
+        // 使用实例持久引擎，RL 反馈跨请求累积（Plan 4 Phase 3：从全局 static 迁移）
+        let mut transql = self
+            .transql_engine()
             .write()
             .map_err(|e| PksError::Internal(format!("TransQL 引擎锁获取失败: {}", e)))?;
         let query_norm = query.iter().map(|x| x * x).sum::<f32>().sqrt();
@@ -121,11 +110,8 @@ impl DsqpExecutor {
             let cfg = store.config();
             let dim = cfg.dim;
             let metric = cfg.metric;
-            let new_hnsw = crate::storage::hnsw_persist::rebuild_hnsw_from_vectors(
-                &vectors,
-                dim,
-                metric,
-            );
+            let new_hnsw =
+                crate::storage::hnsw_persist::rebuild_hnsw_from_vectors(&vectors, dim, metric);
             // 替换底层 HNSW 索引：丢弃旧图（含陈旧邻居/压缩状态），用全新建图接管
             let _old = std::mem::replace(&mut store.router.hnsw, new_hnsw);
             tracing::warn!(
@@ -156,96 +142,28 @@ impl DsqpExecutor {
             }
         }
 
-        // 用户未显式指定算法时，使用 WorkloadTuner 根据工作负载特征推荐最优算法
-        let workload_algo = if user_algo.is_none() {
-            let profile = crate::storage::vector::self_learning::workload::WorkloadProfile {
-                avg_dim: query.len(),
-                avg_k: k,
-                filter_ratio: if req.filters.is_empty() { 0.0 } else { 0.5 },
-                qps: 0.0, // 工作负载 QPS 由 SelfLearning 统计，此处简化
-                total_vectors: store.len(),
-                read_ratio: 0.8,
-            };
-            let tuner = &*WORKLOAD_TUNER;
-            let rec = tuner.recommend(&profile);
-            tracing::debug!(
-                algo = %rec.algorithm,
-                reason = %rec.reason,
-                "WorkloadTuner 推荐搜索算法"
-            );
-            Some(rec.algorithm)
-        } else {
-            None
-        };
-
-        // 最终使用的算法：显式指定 > WorkloadTuner 推荐
-        let algorithm = user_algo
-            .map(|s| s.to_string())
-            .or(workload_algo)
-            .unwrap_or_else(|| "search".to_string());
-        let algorithm = algorithm.as_str();
+        // H4/M5: 算法选择提取为独立函数（消除主函数过长 + 算法路由分支过多）
+        let algorithm = select_search_algorithm(
+            user_algo,
+            query.len(),
+            k,
+            req.filters.len(),
+            store.len(),
+            self.workload_tuner(),
+        );
 
         // VT1: 测量搜索阶段真实耗时（含路由、过滤、候选筛选），用于 RL 反馈
         let search_start = Instant::now();
-        let results = if !req.filters.is_empty() {
-            // ── 有过滤条件 ──
-            let filters = &req.filters;
-            match algorithm {
-                "navi_x" => {
-                    tracing::debug!(
-                        "vector search: routing to search_navi_x (VLDB 2025, NaviX adaptive filter)"
-                    );
-                    store.search_navi_x(query, k, |_id, meta_bytes| {
-                        match_binary_meta(meta_bytes, filters)
-                    })
-                }
-                "adaptive" | "dabs" => {
-                    tracing::debug!(
-                        "vector search: routing to search_adaptive_filtered (DABS + Tribase)"
-                    );
-                    store.search_adaptive_filtered(query, k, |_id, meta_bytes| {
-                        match_binary_meta(meta_bytes, filters)
-                    })
-                }
-                _ => {
-                    // 默认过滤搜索（使用 RL 优化后的 expansion 参数）
-                    store.search_filtered(
-                        query,
-                        k,
-                        |_id, meta_bytes| match_binary_meta(meta_bytes, filters),
-                        expansion,
-                    )
-                }
-            }
-        } else {
-            // ── 无过滤条件 ──
-            match algorithm {
-                "adaptive" | "dabs" => {
-                    tracing::debug!(
-                        "vector search: routing to search_adaptive (DABS + Tribase, v3.9)"
-                    );
-                    store.search_adaptive(query, k)
-                }
-                "mips" => {
-                    tracing::debug!(
-                        "vector search: routing to search_mips (Norm-Adaptive MIPS, SIGMOD 2026)"
-                    );
-                    store.search_mips(query, k)
-                }
-                _ => {
-                    // 默认：基于距离度量自动路由
-                    if metric == DistanceMetric::InnerProduct {
-                        tracing::debug!(
-                            "vector search: auto-routing to search_mips (InnerProduct metric detected)"
-                        );
-                        store.search_mips(query, k)
-                    } else {
-                        // F2: 无过滤条件默认走 search_cached（SmartCache + VCache 闭环）
-                        store.search_cached(query, k)
-                    }
-                }
-            }
-        };
+        // H4/M5: 搜索执行分发提取为独立函数
+        let results = execute_search_dispatch(
+            &mut store,
+            &algorithm,
+            query,
+            k,
+            &req.filters,
+            expansion,
+            metric,
+        );
 
         // 推理 3: 搜索结果重排序（在线学习权重，params.rerank_enabled 控制是否启用）
         let ranked_results: Vec<(VectorId, f32)> = if params.rerank_enabled && !results.is_empty() {
@@ -314,98 +232,4 @@ impl DsqpExecutor {
             Some(f) => format!("{}::{}", table, f),
         }
     }
-}
-
-// ========================================================================
-// 独立辅助函数（不属于 impl 块）
-// ========================================================================
-
-/// 二进制元数据匹配
-///
-/// 直接在二进制 KV 中查找，无需 JSON 解析。
-/// filters 中的每个 key-value 必须在二进制元数据中存在且值相等。
-fn match_binary_meta(meta_bytes: &[u8], filters: &HashMap<String, Value>) -> bool {
-    if meta_bytes.is_empty() {
-        return false;
-    }
-    for (key, expected) in filters {
-        let key_bytes = key.as_bytes();
-        let actual = match meta_lookup(meta_bytes, key_bytes) {
-            Some(v) => v,
-            None => return false,
-        };
-        let actual_str = std::str::from_utf8(actual).unwrap_or("");
-        if !value_match_str(actual_str, expected) {
-            return false;
-        }
-    }
-    true
-}
-
-/// 值匹配：二进制值（字符串形式）vs JSON Value
-fn value_match_str(actual: &str, expected: &Value) -> bool {
-    match expected {
-        Value::String(s) => actual == s,
-        Value::Number(n) => {
-            if let Ok(f) = actual.parse::<f64>() {
-                if let Some(en) = n.as_f64() {
-                    return (f - en).abs() < f64::EPSILON;
-                }
-            }
-            actual == n.to_string()
-        }
-        Value::Bool(b) => actual == b.to_string(),
-        _ => actual == expected,
-    }
-}
-
-/// 构建向量搜索结果（接口层：二进制 → JSON）
-fn build_search_results(
-    results: Vec<crate::storage::vector::SearchResult>,
-    threshold: Option<f32>,
-    store: &VectorStore,
-) -> Vec<HashMap<String, Value>> {
-    results
-        .into_iter()
-        .filter(|r| threshold.is_none_or(|t| r.score <= t))
-        .map(|r| {
-            let mut row = HashMap::new();
-            row.insert("_id".into(), json!(r.id));
-            row.insert("_score".into(), json!(r.score));
-            if let Some(meta) = store.get_metadata(r.id) {
-                row.insert("_metadata".into(), json!(meta));
-            }
-            row
-        })
-        .collect()
-}
-
-/// TranSQL+ 重排序后的结果构建（接受 (VectorId, f32) 元组）
-fn build_search_results_raw(
-    results: Vec<(crate::storage::vector::VectorId, f32)>,
-    threshold: Option<f32>,
-    store: &VectorStore,
-) -> Vec<HashMap<String, Value>> {
-    results
-        .into_iter()
-        .filter(|(_, score)| threshold.is_none_or(|t| *score <= t))
-        .map(|(id, score)| {
-            let mut row = HashMap::new();
-            row.insert("_id".into(), json!(id));
-            row.insert("_score".into(), json!(score));
-            if let Some(meta) = store.get_metadata(id) {
-                row.insert("_metadata".into(), json!(meta));
-            }
-            row
-        })
-        .collect()
-}
-
-/// 构建向量搜索结果（公共接口，供 vector_search 模块使用）
-pub(crate) fn build_search_results_public(
-    results: Vec<crate::storage::vector::SearchResult>,
-    threshold: Option<f32>,
-    store: &VectorStore,
-) -> Vec<HashMap<String, Value>> {
-    build_search_results(results, threshold, store)
 }

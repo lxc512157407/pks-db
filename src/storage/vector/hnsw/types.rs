@@ -66,6 +66,11 @@ impl Default for HnswConfig {
 }
 
 /// HNSW 向量索引
+///
+/// ER2 修复（2026-06-18）：派生 Clone 以支持后台异步优化。
+/// 后台线程拿到克隆后独立执行 optimize_fasthnsw/optimize_revisiting_pg，
+/// 完成后通过 channel 把优化后的索引回送到前台进行原子替换。
+#[derive(Clone)]
 pub struct HnswIndex {
     pub(crate) nodes: Vec<Option<HnswNode>>,
     pub(crate) id_map: HashMap<VectorId, NodeId>,

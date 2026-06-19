@@ -18,7 +18,7 @@
 /// - 如需移除，需同步移除 tests/v5_advantage_report.rs 中的 sec3_vector_stream
 use std::collections::HashMap;
 
-use super::distance::{distance, DistanceMetric};
+use super::distance::distance;
 use super::hnsw::VectorId;
 
 /// 流处理算子类型
@@ -86,29 +86,8 @@ pub enum StreamResult {
     Noop,
 }
 
-/// 向量流处理引擎配置
-#[derive(Debug, Clone)]
-pub struct VectorStreamConfig {
-    /// 距离度量
-    pub metric: DistanceMetric,
-    /// 维度
-    pub dim: usize,
-    /// 默认过滤阈值
-    pub default_threshold: f32,
-    /// 默认 Top-K 大小
-    pub default_k: usize,
-}
-
-impl Default for VectorStreamConfig {
-    fn default() -> Self {
-        Self {
-            metric: DistanceMetric::Cosine,
-            dim: 128,
-            default_threshold: 0.1,
-            default_k: 10,
-        }
-    }
-}
+// 配置和统计类型已拆到 vector_stream_helpers
+pub use super::vector_stream_helpers::{StreamStats, VectorStreamConfig};
 
 /// 向量流处理引擎
 pub struct VectorStreamEngine {
@@ -134,12 +113,15 @@ impl VectorStreamEngine {
     }
 
     /// 处理流事件，返回所有算子的处理结果
+    ///
+    /// M53 修复：使用 catch_unwind 保护，确保 panic 时算子能恢复
     pub fn process(&mut self, event: StreamEvent) -> Vec<StreamResult> {
         self.processed_count += 1;
         let mut results = Vec::new();
         let mut operators = std::mem::take(&mut self.operators);
 
-        match event {
+        // 使用 catch_unwind 保护，确保 panic 时算子能恢复到 self.operators
+        let panic_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match event {
             StreamEvent::Insert { id, vector } => {
                 for op in &mut operators {
                     results.push(self.process_insert(op, id, &vector));
@@ -161,10 +143,18 @@ impl VectorStreamEngine {
             StreamEvent::Tick => {
                 results.push(StreamResult::Noop);
             }
-        }
+        }));
 
+        // 无论是否 panic，都要恢复算子
         self.operators = operators;
-        results
+
+        match panic_result {
+            Ok(_) => results,
+            Err(e) => {
+                tracing::error!("向量流处理 panic: {:?}", e);
+                vec![StreamResult::Noop]
+            }
+        }
     }
 
     /// 处理插入事件
@@ -283,11 +273,4 @@ impl VectorStreamEngine {
             processed_count: self.processed_count,
         }
     }
-}
-
-/// 流引擎统计
-#[derive(Debug, Clone)]
-pub struct StreamStats {
-    pub operator_count: usize,
-    pub processed_count: u64,
 }

@@ -70,6 +70,10 @@ pub struct WorkloadTuner {
     tuning_history: Vec<(WorkloadProfile, TuningRecommendation, f32)>,
     /// 最大历史记录
     max_history: usize,
+    /// SL3: 分桶索引 — 按 (avg_dim 量化, avg_k 量化) 分桶，加速 find_similar。
+    /// 避免每次查找都 O(n) 暴力扫描全部历史记录。
+    /// 桶 key = (avg_dim / DIM_BUCKET, avg_k / K_BUCKET)，值 = history 中的索引列表
+    bucket_index: std::collections::HashMap<(u32, u32), Vec<usize>>,
 }
 
 impl Default for WorkloadTuner {
@@ -77,6 +81,7 @@ impl Default for WorkloadTuner {
         Self {
             tuning_history: Vec::new(),
             max_history: 1000,
+            bucket_index: std::collections::HashMap::new(),
         }
     }
 }
@@ -141,16 +146,102 @@ impl WorkloadTuner {
         } else {
             0.0
         };
+
+        // SL3: 维护分桶索引
+        let bucket_key = Self::bucket_key(&profile);
+        let new_idx = self.tuning_history.len();
+        self.bucket_index
+            .entry(bucket_key)
+            .or_default()
+            .push(new_idx);
+
         self.tuning_history.push((profile, rec, score));
         if self.tuning_history.len() > self.max_history {
             self.tuning_history.remove(0);
+            // 滑窗移除后重建桶索引（索引偏移）
+            self.rebuild_bucket_index();
+        }
+    }
+
+    /// SL3: 量化 profile 到桶 key
+    /// avg_dim 按 32 维分桶，avg_k 按 10 分桶
+    fn bucket_key(profile: &WorkloadProfile) -> (u32, u32) {
+        let dim_bucket = (profile.avg_dim as u32) / 32;
+        let k_bucket = (profile.avg_k as u32) / 10;
+        (dim_bucket, k_bucket)
+    }
+
+    /// SL3: 滑窗移除后重建桶索引（全部索引减 1）
+    fn rebuild_bucket_index(&mut self) {
+        self.bucket_index.clear();
+        for (i, (profile, _, _)) in self.tuning_history.iter().enumerate() {
+            let key = Self::bucket_key(profile);
+            self.bucket_index.entry(key).or_default().push(i);
         }
     }
 
     /// 在历史记录中查找相似工作负载
+    ///
+    /// SL3: 优先扫描同桶记录（O(桶大小)），未找到再扫描邻近桶，
+    /// 最后 fallback 到全扫描。避免每次都 O(n) 遍历全部历史。
     fn find_similar(&self, profile: &WorkloadProfile) -> Option<TuningRecommendation> {
+        let target_bucket = Self::bucket_key(profile);
+
+        // 第一优先级：同桶记录
+        if let Some(indices) = self.bucket_index.get(&target_bucket) {
+            if let Some(result) = self.find_best_in(profile, indices) {
+                return Some(result);
+            }
+        }
+
+        // 第二优先级：邻近桶（dim±1, k±1），覆盖量化边界
+        for dd in 0..=1 {
+            for dk in 0..=1 {
+                if dd == 0 && dk == 0 {
+                    continue; // 同桶已查过
+                }
+                let neighbor = (
+                    target_bucket.0.saturating_add(dd),
+                    target_bucket.1.saturating_add(dk),
+                );
+                if let Some(indices) = self.bucket_index.get(&neighbor) {
+                    if let Some(result) = self.find_best_in(profile, indices) {
+                        return Some(result);
+                    }
+                }
+                if dd > 0 {
+                    let neighbor = (target_bucket.0.saturating_sub(dd), target_bucket.1);
+                    if let Some(indices) = self.bucket_index.get(&neighbor) {
+                        if let Some(result) = self.find_best_in(profile, indices) {
+                            return Some(result);
+                        }
+                    }
+                }
+                if dk > 0 {
+                    let neighbor = (target_bucket.0, target_bucket.1.saturating_sub(dk));
+                    if let Some(indices) = self.bucket_index.get(&neighbor) {
+                        if let Some(result) = self.find_best_in(profile, indices) {
+                            return Some(result);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Fallback: 全扫描（桶未命中时保证正确性）
+        let all_indices: Vec<usize> = (0..self.tuning_history.len()).collect();
+        self.find_best_in(profile, &all_indices)
+    }
+
+    /// SL3: 在给定索引集合中查找最佳匹配
+    fn find_best_in(
+        &self,
+        profile: &WorkloadProfile,
+        indices: &[usize],
+    ) -> Option<TuningRecommendation> {
         let mut best: Option<(f32, &TuningRecommendation)> = None;
-        for (hist_profile, rec, score) in &self.tuning_history {
+        for &idx in indices {
+            let (hist_profile, rec, score) = &self.tuning_history[idx];
             let sim = self.similarity(profile, hist_profile);
             if sim > 0.8 {
                 match best {
@@ -179,72 +270,5 @@ impl WorkloadTuner {
         let filter_sim = 1.0 - (a.filter_ratio - b.filter_ratio).abs();
         let qps_sim = 1.0 - (a.qps - b.qps).abs() / (a.qps.max(b.qps).max(1.0));
         (dim_sim + k_sim + filter_sim + qps_sim) / 4.0
-    }
-
-    /// 推荐 ef_search 参数
-    fn recommend_ef(&self, profile: &WorkloadProfile) -> usize {
-        let base = 100;
-        let qps_factor = if profile.qps > 100.0 {
-            0.6
-        } else if profile.qps > 10.0 {
-            0.8
-        } else {
-            1.2
-        };
-        let k_factor = 1.0 + (profile.avg_k as f32 / 50.0).min(2.0);
-        let filter_factor = 1.0 + profile.filter_ratio;
-        ((base as f32 * qps_factor * k_factor * filter_factor) as usize).clamp(16, 512)
-    }
-
-    /// 推荐 nprobe 参数
-    fn recommend_nprobe(&self, profile: &WorkloadProfile) -> usize {
-        let base = 20;
-        let vector_factor = (profile.total_vectors as f32 / 100_000.0).ln().max(1.0);
-        ((base as f32 * vector_factor) as usize).clamp(5, 100)
-    }
-
-    /// 推荐 batch_size 参数
-    fn recommend_batch(&self, profile: &WorkloadProfile) -> usize {
-        if profile.qps > 50.0 {
-            64
-        } else if profile.qps > 10.0 {
-            32
-        } else {
-            16
-        }
-    }
-
-    /// 推荐 cache_size 参数
-    fn recommend_cache(&self, profile: &WorkloadProfile) -> usize {
-        let base = 64;
-        let factor = (profile.total_vectors as f32 / 100_000.0).max(1.0);
-        ((base as f32 * factor) as usize).min(1024)
-    }
-
-    /// 根据工作负载特征推荐最优搜索算法
-    ///
-    /// 决策规则：
-    /// - 高过滤率 (>50%) → navi_x（自适应过滤导航）
-    /// - 高 QPS (>50) + 低 k (≤10) → adaptive（DABS 自适应深度）
-    /// - 高维数据 (>512 dim) → adaptive（降维加速）
-    /// - 其他 → search（标准 HNSW）
-    fn recommend_algorithm(&self, profile: &WorkloadProfile) -> String {
-        // 高过滤率场景：navi_x 的自适应过滤导航最优
-        if profile.filter_ratio > 0.5 {
-            return "navi_x".to_string();
-        }
-
-        // 高 QPS + 低 k：adaptive 的 DABS 可以在保证 recall 的前提下加速
-        if profile.qps > 50.0 && profile.avg_k <= 10 {
-            return "adaptive".to_string();
-        }
-
-        // 高维数据：adaptive 的 Tribase 降维加速
-        if profile.avg_dim > 512 {
-            return "adaptive".to_string();
-        }
-
-        // 默认：标准 HNSW 搜索
-        "search".to_string()
     }
 }

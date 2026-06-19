@@ -7,6 +7,7 @@
 /// - `graph`: 图构建和搜索
 mod config;
 mod graph;
+mod graph_helpers;
 
 pub use config::VamanaConfig;
 pub use graph::{VamanaGraph, VamanaNode};

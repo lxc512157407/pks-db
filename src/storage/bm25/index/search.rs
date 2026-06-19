@@ -1,15 +1,16 @@
 /// BM25 搜索和评分实现
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock};
 
 use super::super::super::tokenizer::tokenize;
 use super::super::predictor::QueryPredictor;
 use super::types::{Bm25Params, Bm25Variant, IndexData, Posting};
 
 // A46: 全局查询负载预测器，记录每次 BM25 查询用于预测热门 term
-static QUERY_PREDICTOR: once_cell::sync::Lazy<Mutex<QueryPredictor>> =
-    once_cell::sync::Lazy::new(|| Mutex::new(QueryPredictor::new(64)));
+// H60 修复：改用 RwLock 减少锁竞争，读操作（likely_terms）可并发
+static QUERY_PREDICTOR: once_cell::sync::Lazy<RwLock<QueryPredictor>> =
+    once_cell::sync::Lazy::new(|| RwLock::new(QueryPredictor::new(64)));
 
 /// 全文倒排索引 + BM25 评分引擎
 pub struct TextPostingIndex {
@@ -67,7 +68,7 @@ impl TextPostingIndex {
         }
 
         // A46: 记录查询 term 到预测器，用于预测热门 term（预取索引）
-        if let Ok(mut predictor) = QUERY_PREDICTOR.lock() {
+        if let Ok(mut predictor) = QUERY_PREDICTOR.write() {
             predictor.record(query);
         }
 
@@ -219,7 +220,7 @@ impl TextPostingIndex {
 
     /// A46: 获取查询负载预测器预测的热门 term（可用于预取索引）
     pub fn predicted_likely_terms(&self) -> Vec<String> {
-        match QUERY_PREDICTOR.lock() {
+        match QUERY_PREDICTOR.read() {
             Ok(p) => p.likely_terms(),
             Err(_) => Vec::new(),
         }

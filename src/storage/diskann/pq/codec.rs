@@ -45,7 +45,11 @@ impl PqCodec {
                     break;
                 }
                 let score: f32 = if is_inner_product {
-                    sub_vec.iter().zip(centroid.iter()).map(|(a, b)| a * b).sum()
+                    sub_vec
+                        .iter()
+                        .zip(centroid.iter())
+                        .map(|(a, b)| a * b)
+                        .sum()
                 } else {
                     sub_vec
                         .iter()
@@ -53,7 +57,11 @@ impl PqCodec {
                         .map(|(a, b)| (a - b) * (a - b))
                         .sum()
                 };
-                let better = if is_inner_product { score > best_score } else { score < best_score };
+                let better = if is_inner_product {
+                    score > best_score
+                } else {
+                    score < best_score
+                };
                 if better {
                     best_score = score;
                     best_id = cid as u8;

@@ -130,9 +130,8 @@ pub fn decode_value(data: &[u8], pos: &mut usize) -> io::Result<serde_json::Valu
             if *pos + len > data.len() {
                 return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "json"));
             }
-            let s = std::str::from_utf8(&data[*pos..*pos + len]).map_err(|_| {
-                io::Error::new(io::ErrorKind::InvalidData, "json utf8")
-            })?;
+            let s = std::str::from_utf8(&data[*pos..*pos + len])
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "json utf8"))?;
             *pos += len;
             serde_json::from_str::<serde_json::Value>(s).map_err(|e| {
                 io::Error::new(io::ErrorKind::InvalidData, format!("json decode: {e}"))

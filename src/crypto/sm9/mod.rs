@@ -10,6 +10,7 @@
 //! 配对：e(P, Q) ∈ GT（Fp12 目标群）
 
 pub mod g2;
+mod g2_helpers;
 mod key;
 mod pairing;
 mod sign;
@@ -25,12 +26,12 @@ pub use key::Sm9MasterKey;
 pub use key::Sm9UserKey;
 /// SM9 点加法
 pub use pairing::ec_add;
-/// SM9 配对可用性检查
-pub use pairing::sm9_pairing_available;
 /// SM9 椭圆曲线标量乘法
 pub use pairing::scalar_mul_ec;
 /// SM9 标量乘法（使用默认曲线参数）
 pub use pairing::scalar_mul_ec_public;
+/// SM9 配对可用性检查
+pub use pairing::sm9_pairing_available;
 /// SM9 Tate 配对
 pub use pairing::tate_pairing;
 /// SM9 Tate 配对（G1×G2 版本）

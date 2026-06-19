@@ -1,0 +1,1107 @@
+    Blocking waiting for file lock on build directory
+    Checking pks-db v0.6.0 (F:\datachain\pks-db)
+error: unused variable: `score`
+   --> tests\vector_tests.rs:393:14
+    |
+393 |     for (id, score) in &results {
+    |              ^^^^^ help: if this is intentional, prefix it with an underscore: `_score`
+    |
+    = note: `-D unused-variables` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(unused_variables)]`
+
+error: unused variable: `j`
+   --> tests\vector_tests.rs:434:41
+    |
+434 |     let query: Vec<f32> = (0..384).map(|j| (50.0f32 / 100.0).sin()).collect();
+    |                                         ^ help: if this is intentional, prefix it with an underscore: `_j`
+
+error: field assignment outside of initializer for an instance created with Default::default()
+  --> tests\vector_tests.rs:24:5
+   |
+24 |     config.dim = 4;
+   |     ^^^^^^^^^^^^^^^
+   |
+note: consider initializing the variable with `pks_db::storage::vector::HnswConfig { dim: 4, ..Default::default() }` and removing relevant reassignments
+  --> tests\vector_tests.rs:23:5
+   |
+23 |     let mut config = HnswConfig::default();
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+   = note: `-D clippy::field-reassign-with-default` implied by `-D warnings`
+   = help: to override `-D warnings` add `#[allow(clippy::field_reassign_with_default)]`
+
+error: field assignment outside of initializer for an instance created with Default::default()
+  --> tests\vector_tests.rs:38:5
+   |
+38 |     config.dim = 4;
+   |     ^^^^^^^^^^^^^^^
+   |
+note: consider initializing the variable with `pks_db::storage::vector::HnswConfig { dim: 4, ..Default::default() }` and removing relevant reassignments
+  --> tests\vector_tests.rs:37:5
+   |
+37 |     let mut config = HnswConfig::default();
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+  --> tests\vector_tests.rs:55:5
+   |
+55 |     config.dim = 4;
+   |     ^^^^^^^^^^^^^^^
+   |
+note: consider initializing the variable with `pks_db::storage::vector::HnswConfig { dim: 4, ..Default::default() }` and removing relevant reassignments
+  --> tests\vector_tests.rs:54:5
+   |
+54 |     let mut config = HnswConfig::default();
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: length comparison to one
+  --> tests\vector_tests.rs:64:13
+   |
+64 |     assert!(results.len() >= 1);
+   |             ^^^^^^^^^^^^^^^^^^ help: using `!is_empty` is clearer and more explicit: `!results.is_empty()`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#len_zero
+   = note: `-D clippy::len-zero` implied by `-D warnings`
+   = help: to override `-D warnings` add `#[allow(clippy::len_zero)]`
+
+error: field assignment outside of initializer for an instance created with Default::default()
+  --> tests\vector_tests.rs:78:5
+   |
+78 |     config.dim = 4;
+   |     ^^^^^^^^^^^^^^^
+   |
+note: consider initializing the variable with `pks_db::storage::vector::HnswConfig { dim: 4, ..Default::default() }` and removing relevant reassignments
+  --> tests\vector_tests.rs:77:5
+   |
+77 |     let mut config = HnswConfig::default();
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: length comparison to zero
+  --> tests\vector_tests.rs:84:35
+   |
+84 |     assert!(results.is_empty() || results.len() == 0);
+   |                                   ^^^^^^^^^^^^^^^^^^ help: using `is_empty` is clearer and more explicit: `results.is_empty()`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#len_zero
+
+error: field assignment outside of initializer for an instance created with Default::default()
+  --> tests\vector_tests.rs:91:5
+   |
+91 |     config.dim = 4;
+   |     ^^^^^^^^^^^^^^^
+   |
+note: consider initializing the variable with `pks_db::storage::vector::HnswConfig { dim: 4, ..Default::default() }` and removing relevant reassignments
+  --> tests\vector_tests.rs:90:5
+   |
+90 |     let mut config = HnswConfig::default();
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\vector_tests.rs:105:5
+    |
+105 |     config.dim = 8;
+    |     ^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::vector::HnswConfig { dim: 8, ..Default::default() }` and removing relevant reassignments
+   --> tests\vector_tests.rs:104:5
+    |
+104 |     let mut config = HnswConfig::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\vector_tests.rs:121:5
+    |
+121 |     config.dim = 4;
+    |     ^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::vector::HnswConfig { dim: 4, ..Default::default() }` and removing relevant reassignments
+   --> tests\vector_tests.rs:120:5
+    |
+120 |     let mut config = HnswConfig::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\vector_tests.rs:134:5
+    |
+134 |     config.dim = 4;
+    |     ^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::vector::HnswConfig { dim: 4, ..Default::default() }` and removing relevant reassignments
+   --> tests\vector_tests.rs:133:5
+    |
+133 |     let mut config = HnswConfig::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\vector_tests.rs:153:5
+    |
+153 |     config.dim = 1;
+    |     ^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::vector::HnswConfig { dim: 1, ..Default::default() }` and removing relevant reassignments
+   --> tests\vector_tests.rs:152:5
+    |
+152 |     let mut config = HnswConfig::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\vector_tests.rs:168:5
+    |
+168 |     config.dim = 2;
+    |     ^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::vector::HnswConfig { dim: 2, ..Default::default() }` and removing relevant reassignments
+   --> tests\vector_tests.rs:167:5
+    |
+167 |     let mut config = HnswConfig::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\vector_tests.rs:183:5
+    |
+183 |     config.dim = 8;
+    |     ^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::vector::HnswConfig { dim: 8, ..Default::default() }` and removing relevant reassignments
+   --> tests\vector_tests.rs:182:5
+    |
+182 |     let mut config = HnswConfig::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\vector_tests.rs:199:5
+    |
+199 |     config.dim = 64;
+    |     ^^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::vector::HnswConfig { dim: 64, ..Default::default() }` and removing relevant reassignments
+   --> tests\vector_tests.rs:198:5
+    |
+198 |     let mut config = HnswConfig::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\vector_tests.rs:215:5
+    |
+215 |     config.dim = 128;
+    |     ^^^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::vector::HnswConfig { dim: 128, ..Default::default() }` and removing relevant reassignments
+   --> tests\vector_tests.rs:214:5
+    |
+214 |     let mut config = HnswConfig::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\vector_tests.rs:231:5
+    |
+231 |     config.dim = 256;
+    |     ^^^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::vector::HnswConfig { dim: 256, ..Default::default() }` and removing relevant reassignments
+   --> tests\vector_tests.rs:230:5
+    |
+230 |     let mut config = HnswConfig::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\vector_tests.rs:248:5
+    |
+248 |     config.dim = 512;
+    |     ^^^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::vector::HnswConfig { dim: 512, ..Default::default() }` and removing relevant reassignments
+   --> tests\vector_tests.rs:247:5
+    |
+247 |     let mut config = HnswConfig::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\vector_tests.rs:264:5
+    |
+264 |     config.dim = 1024;
+    |     ^^^^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::vector::HnswConfig { dim: 1024, ..Default::default() }` and removing relevant reassignments
+   --> tests\vector_tests.rs:263:5
+    |
+263 |     let mut config = HnswConfig::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\vector_tests.rs:285:9
+    |
+285 |         config.dim = 8;
+    |         ^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::vector::HnswConfig { dim: 8, m: m, ..Default::default() }` and removing relevant reassignments
+   --> tests\vector_tests.rs:284:9
+    |
+284 |         let mut config = HnswConfig::default();
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\vector_tests.rs:304:9
+    |
+304 |         config.dim = 8;
+    |         ^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::vector::HnswConfig { dim: 8, ef_construction: ef, ..Default::default() }` and removing relevant reassignments
+   --> tests\vector_tests.rs:303:9
+    |
+303 |         let mut config = HnswConfig::default();
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\vector_tests.rs:322:5
+    |
+322 |     config.dim = 8;
+    |     ^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::vector::HnswConfig { dim: 8, ef_search: 50, ..Default::default() }` and removing relevant reassignments
+   --> tests\vector_tests.rs:321:5
+    |
+321 |     let mut config = HnswConfig::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\vector_tests.rs:339:5
+    |
+339 |     config.dim = 4;
+    |     ^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::vector::HnswConfig { dim: 4, metric: DistanceMetric::L2, ..Default::default() }` and removing relevant reassignments
+   --> tests\vector_tests.rs:338:5
+    |
+338 |     let mut config = HnswConfig::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\vector_tests.rs:355:5
+    |
+355 |     config.dim = 4;
+    |     ^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::vector::HnswConfig { dim: 4, metric: DistanceMetric::Cosine, ..Default::default() }` and removing relevant reassignments
+   --> tests\vector_tests.rs:354:5
+    |
+354 |     let mut config = HnswConfig::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\vector_tests.rs:375:5
+    |
+375 |     config.dim = 8;
+    |     ^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::vector::HnswConfig { dim: 8, m: 16, ef_construction: 100, ef_search: 50, ..Default::default() }` and removing relevant reassignments
+   --> tests\vector_tests.rs:374:5
+    |
+374 |     let mut config = HnswConfig::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\vector_tests.rs:402:5
+    |
+402 |     config.dim = 16;
+    |     ^^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::vector::HnswConfig { dim: 16, ..Default::default() }` and removing relevant reassignments
+   --> tests\vector_tests.rs:401:5
+    |
+401 |     let mut config = HnswConfig::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\vector_tests.rs:425:5
+    |
+425 |     config.dim = 384; // 类似 BERT 输出维度
+    |     ^^^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::vector::HnswConfig { dim: 384, ..Default::default() }` and removing relevant reassignments
+   --> tests\vector_tests.rs:424:5
+    |
+424 |     let mut config = HnswConfig::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\vector_tests.rs:445:5
+    |
+445 |     config.dim = 4;
+    |     ^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::vector::HnswConfig { dim: 4, ..Default::default() }` and removing relevant reassignments
+   --> tests\vector_tests.rs:444:5
+    |
+444 |     let mut config = HnswConfig::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: useless use of `vec!`
+  --> tests\vector_tests.rs:30:32
+   |
+30 |     let results = index.search(&vec![1.0f32, 2.0, 3.0, 4.0], 1);
+   |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: you can use a slice directly: `&[1.0f32, 2.0, 3.0, 4.0]`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+   = note: `-D clippy::useless-vec` implied by `-D warnings`
+   = help: to override `-D warnings` add `#[allow(clippy::useless_vec)]`
+
+error: useless use of `vec!`
+  --> tests\vector_tests.rs:83:32
+   |
+83 |     let results = index.search(&vec![1.0f32, 0.0, 0.0, 0.0], 0);
+   |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: you can use a slice directly: `&[1.0f32, 0.0, 0.0, 0.0]`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+
+error: useless use of `vec!`
+  --> tests\vector_tests.rs:97:32
+   |
+97 |     let results = index.search(&vec![0.5f32, 0.5, 0.0, 0.0], 100);
+   |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: you can use a slice directly: `&[0.5f32, 0.5, 0.0, 0.0]`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+
+error: useless use of `vec!`
+   --> tests\vector_tests.rs:113:32
+    |
+113 |     let results = index.search(&vec![250.0f32; 8], 10);
+    |                                ^^^^^^^^^^^^^^^^^^ help: you can use a slice directly: `&[250.0f32; 8]`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+
+error: useless use of `vec!`
+   --> tests\vector_tests.rs:126:32
+    |
+126 |     let results = index.search(&vec![0.0f32; 4], 1);
+    |                                ^^^^^^^^^^^^^^^^ help: you can use a slice directly: `&[0.0f32; 4]`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+
+error: useless use of `vec!`
+   --> tests\vector_tests.rs:140:32
+    |
+140 |     let results = index.search(&vec![-1.0f32, -2.0, -3.0, -4.0], 1);
+    |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: you can use a slice directly: `&[-1.0f32, -2.0, -3.0, -4.0]`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+
+error: useless use of `vec!`
+   --> tests\vector_tests.rs:160:32
+    |
+160 |     let results = index.search(&vec![2.0f32], 2);
+    |                                ^^^^^^^^^^^^^ help: you can use a slice directly: `&[2.0f32]`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+
+error: useless use of `vec!`
+   --> tests\vector_tests.rs:175:32
+    |
+175 |     let results = index.search(&vec![0.1f32, 0.1], 2);
+    |                                ^^^^^^^^^^^^^^^^^^ help: you can use a slice directly: `&[0.1f32, 0.1]`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+
+error: useless use of `vec!`
+   --> tests\vector_tests.rs:191:32
+    |
+191 |     let results = index.search(&vec![5.0f32; 8], 3);
+    |                                ^^^^^^^^^^^^^^^^ help: you can use a slice directly: `&[5.0f32; 8]`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+
+error: useless use of `vec!`
+   --> tests\vector_tests.rs:294:36
+    |
+294 |         let results = index.search(&vec![25.0f32; 8], 5);
+    |                                    ^^^^^^^^^^^^^^^^^ help: you can use a slice directly: `&[25.0f32; 8]`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+
+error: useless use of `vec!`
+   --> tests\vector_tests.rs:313:36
+    |
+313 |         let results = index.search(&vec![15.0f32; 8], 5);
+    |                                    ^^^^^^^^^^^^^^^^^ help: you can use a slice directly: `&[15.0f32; 8]`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+
+error: useless use of `vec!`
+   --> tests\vector_tests.rs:331:32
+    |
+331 |     let results = index.search(&vec![50.0f32; 8], 10);
+    |                                ^^^^^^^^^^^^^^^^^ help: you can use a slice directly: `&[50.0f32; 8]`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+
+error: useless use of `vec!`
+   --> tests\vector_tests.rs:347:32
+    |
+347 |     let results = index.search(&vec![2.0f32, 0.0, 0.0, 0.0], 2);
+    |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: you can use a slice directly: `&[2.0f32, 0.0, 0.0, 0.0]`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+
+error: useless use of `vec!`
+   --> tests\vector_tests.rs:363:32
+    |
+363 |     let results = index.search(&vec![1.0f32, 0.0, 0.0, 0.0], 2);
+    |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: you can use a slice directly: `&[1.0f32, 0.0, 0.0, 0.0]`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+
+error: unused import: `std::collections::HashMap`
+   --> tests\round4_security_tests.rs:562:13
+    |
+562 |         use std::collections::HashMap;
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `-D unused-imports` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(unused_imports)]`
+
+error: could not compile `pks-db` (test "vector_tests") due to 43 previous errors
+warning: build failed, waiting for other jobs to finish...
+error: unused variable: `temp_dir`
+   --> tests\round4_security_tests.rs:288:13
+    |
+288 |         let temp_dir = TempDir::new().unwrap();
+    |             ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_temp_dir`
+    |
+    = note: `-D unused-variables` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(unused_variables)]`
+
+error: unused variable: `ciphertext`
+   --> tests\round4_security_tests.rs:419:25
+    |
+419 |         for (plaintext, ciphertext, decrypted) in results.iter() {
+    |                         ^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_ciphertext`
+
+error: deref which would be done by auto-deref
+   --> tests\round1_sm3_tests.rs:165:42
+    |
+165 |             let expected = Sm3Hash::hash(*message);
+    |                                          ^^^^^^^^ help: try: `message`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#explicit_auto_deref
+    = note: `-D clippy::explicit-auto-deref` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::explicit_auto_deref)]`
+
+error: deref which would be done by auto-deref
+   --> tests\round1_sm3_tests.rs:388:42
+    |
+388 |             let expected = Sm3Hash::hash(*message);
+    |                                          ^^^^^^^^ help: try: `message`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#explicit_auto_deref
+
+error: useless use of `vec!`
+   --> tests\round4_security_tests.rs:472:23
+    |
+472 |             let key = vec![0x42u8; 16];
+    |                       ^^^^^^^^^^^^^^^^ help: you can use an array directly: `[0x42u8; 16]`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+    = note: `-D clippy::useless-vec` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::useless_vec)]`
+
+error: could not compile `pks-db` (test "round1_sm3_tests") due to 2 previous errors
+error: could not compile `pks-db` (test "round4_security_tests") due to 4 previous errors
+error: this comparison involving the minimum or maximum element for this type contains a case that is always true or always false
+  --> tests\tokenizer_tests.rs:56:34
+   |
+56 |     assert!(tokens.is_empty() || tokens.len() >= 0);
+   |                                  ^^^^^^^^^^^^^^^^^
+   |
+   = help: because `0` is the minimum value for this type, this comparison is always true
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#absurd_extreme_comparisons
+   = note: `#[deny(clippy::absurd_extreme_comparisons)]` on by default
+
+error: this comparison involving the minimum or maximum element for this type contains a case that is always true or always false
+  --> tests\tokenizer_tests.rs:63:34
+   |
+63 |     assert!(tokens.is_empty() || tokens.len() >= 0);
+   |                                  ^^^^^^^^^^^^^^^^^
+   |
+   = help: because `0` is the minimum value for this type, this comparison is always true
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#absurd_extreme_comparisons
+
+error: this comparison involving the minimum or maximum element for this type contains a case that is always true or always false
+  --> tests\tokenizer_tests.rs:70:13
+   |
+70 |     assert!(tokens.len() >= 0);
+   |             ^^^^^^^^^^^^^^^^^
+   |
+   = help: because `0` is the minimum value for this type, this comparison is always true
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#absurd_extreme_comparisons
+
+error: this comparison involving the minimum or maximum element for this type contains a case that is always true or always false
+  --> tests\tokenizer_tests.rs:88:35
+   |
+88 |     assert!(!tokens.is_empty() || tokens.len() >= 0);
+   |                                   ^^^^^^^^^^^^^^^^^
+   |
+   = help: because `0` is the minimum value for this type, this comparison is always true
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#absurd_extreme_comparisons
+
+error: this comparison involving the minimum or maximum element for this type contains a case that is always true or always false
+  --> tests\tokenizer_tests.rs:95:13
+   |
+95 |     assert!(tokens.len() >= 0);
+   |             ^^^^^^^^^^^^^^^^^
+   |
+   = help: because `0` is the minimum value for this type, this comparison is always true
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#absurd_extreme_comparisons
+
+error: this comparison involving the minimum or maximum element for this type contains a case that is always true or always false
+   --> tests\tokenizer_tests.rs:102:13
+    |
+102 |     assert!(tokens.len() >= 0);
+    |             ^^^^^^^^^^^^^^^^^
+    |
+    = help: because `0` is the minimum value for this type, this comparison is always true
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#absurd_extreme_comparisons
+
+error: this comparison involving the minimum or maximum element for this type contains a case that is always true or always false
+   --> tests\tokenizer_tests.rs:114:13
+    |
+114 |     assert!(tokens.len() >= 0);
+    |             ^^^^^^^^^^^^^^^^^
+    |
+    = help: because `0` is the minimum value for this type, this comparison is always true
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#absurd_extreme_comparisons
+
+error: this comparison involving the minimum or maximum element for this type contains a case that is always true or always false
+   --> tests\tokenizer_tests.rs:145:13
+    |
+145 |     assert!(tokens.len() >= 0);
+    |             ^^^^^^^^^^^^^^^^^
+    |
+    = help: because `0` is the minimum value for this type, this comparison is always true
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#absurd_extreme_comparisons
+
+error: this comparison involving the minimum or maximum element for this type contains a case that is always true or always false
+   --> tests\tokenizer_tests.rs:153:13
+    |
+153 |     assert!(tokens.len() >= 0);
+    |             ^^^^^^^^^^^^^^^^^
+    |
+    = help: because `0` is the minimum value for this type, this comparison is always true
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#absurd_extreme_comparisons
+
+error: this comparison involving the minimum or maximum element for this type contains a case that is always true or always false
+   --> tests\tokenizer_tests.rs:160:13
+    |
+160 |     assert!(tokens.len() >= 0);
+    |             ^^^^^^^^^^^^^^^^^
+    |
+    = help: because `0` is the minimum value for this type, this comparison is always true
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#absurd_extreme_comparisons
+
+error: comparison is useless due to type limits
+  --> tests\tokenizer_tests.rs:56:34
+   |
+56 |     assert!(tokens.is_empty() || tokens.len() >= 0);
+   |                                  ^^^^^^^^^^^^^^^^^
+   |
+   = note: `-D unused-comparisons` implied by `-D warnings`
+   = help: to override `-D warnings` add `#[allow(unused_comparisons)]`
+
+error: comparison is useless due to type limits
+  --> tests\tokenizer_tests.rs:63:34
+   |
+63 |     assert!(tokens.is_empty() || tokens.len() >= 0);
+   |                                  ^^^^^^^^^^^^^^^^^
+
+error: comparison is useless due to type limits
+  --> tests\tokenizer_tests.rs:70:13
+   |
+70 |     assert!(tokens.len() >= 0);
+   |             ^^^^^^^^^^^^^^^^^
+
+error: comparison is useless due to type limits
+  --> tests\tokenizer_tests.rs:88:35
+   |
+88 |     assert!(!tokens.is_empty() || tokens.len() >= 0);
+   |                                   ^^^^^^^^^^^^^^^^^
+
+error: comparison is useless due to type limits
+  --> tests\tokenizer_tests.rs:95:13
+   |
+95 |     assert!(tokens.len() >= 0);
+   |             ^^^^^^^^^^^^^^^^^
+
+error: comparison is useless due to type limits
+   --> tests\tokenizer_tests.rs:102:13
+    |
+102 |     assert!(tokens.len() >= 0);
+    |             ^^^^^^^^^^^^^^^^^
+
+error: comparison is useless due to type limits
+   --> tests\tokenizer_tests.rs:114:13
+    |
+114 |     assert!(tokens.len() >= 0);
+    |             ^^^^^^^^^^^^^^^^^
+
+error: comparison is useless due to type limits
+   --> tests\tokenizer_tests.rs:145:13
+    |
+145 |     assert!(tokens.len() >= 0);
+    |             ^^^^^^^^^^^^^^^^^
+
+error: comparison is useless due to type limits
+   --> tests\tokenizer_tests.rs:153:13
+    |
+153 |     assert!(tokens.len() >= 0);
+    |             ^^^^^^^^^^^^^^^^^
+
+error: comparison is useless due to type limits
+   --> tests\tokenizer_tests.rs:160:13
+    |
+160 |     assert!(tokens.len() >= 0);
+    |             ^^^^^^^^^^^^^^^^^
+
+error: could not compile `pks-db` (test "tokenizer_tests") due to 20 previous errors
+error: field assignment outside of initializer for an instance created with Default::default()
+  --> tests\config_tests.rs:83:5
+   |
+83 |     cfg.version = 999;
+   |     ^^^^^^^^^^^^^^^^^^
+   |
+note: consider initializing the variable with `pks_db::config::PksConfig { version: 999, ..Default::default() }` and removing relevant reassignments
+  --> tests\config_tests.rs:82:5
+   |
+82 |     let mut cfg = PksConfig::default();
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+   = note: `-D clippy::field-reassign-with-default` implied by `-D warnings`
+   = help: to override `-D warnings` add `#[allow(clippy::field_reassign_with_default)]`
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\config_tests.rs:189:5
+    |
+189 | /     instance_override.hnsw = Some(HnswConfigOverride {
+190 | |         ef_search: Some(80),
+191 | |         ..Default::default()
+192 | |     });
+    | |_______^
+    |
+note: consider initializing the variable with `pks_db::config::ConfigOverride { hnsw: Some(HnswConfigOverride {
+              ef_search: Some(80),
+              ..Default::default()
+          }), ..Default::default() }` and removing relevant reassignments
+   --> tests\config_tests.rs:188:5
+    |
+188 |     let mut instance_override = ConfigOverride::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\config_tests.rs:196:5
+    |
+196 | /     table_override.hnsw = Some(HnswConfigOverride {
+197 | |         ef_search: Some(120),
+198 | |         ..Default::default()
+199 | |     });
+    | |_______^
+    |
+note: consider initializing the variable with `pks_db::config::ConfigOverride { hnsw: Some(HnswConfigOverride {
+              ef_search: Some(120),
+              ..Default::default()
+          }), ..Default::default() }` and removing relevant reassignments
+   --> tests\config_tests.rs:195:5
+    |
+195 |     let mut table_override = ConfigOverride::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\config_tests.rs:219:5
+    |
+219 | /     instance_override.bm25 = Some(Bm25ConfigOverride {
+220 | |         k1: Some(1.5),
+221 | |         ..Default::default()
+222 | |     });
+    | |_______^
+    |
+note: consider initializing the variable with `pks_db::config::ConfigOverride { bm25: Some(Bm25ConfigOverride {
+              k1: Some(1.5),
+              ..Default::default()
+          }), ..Default::default() }` and removing relevant reassignments
+   --> tests\config_tests.rs:218:5
+    |
+218 |     let mut instance_override = ConfigOverride::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\config_tests.rs:237:5
+    |
+237 | /     instance_override.hnsw = Some(HnswConfigOverride {
+238 | |         ef_search: Some(80),
+239 | |         ..Default::default()
+240 | |     });
+    | |_______^
+    |
+note: consider initializing the variable with `pks_db::config::ConfigOverride { hnsw: Some(HnswConfigOverride {
+              ef_search: Some(80),
+              ..Default::default()
+          }), ..Default::default() }` and removing relevant reassignments
+   --> tests\config_tests.rs:236:5
+    |
+236 |     let mut instance_override = ConfigOverride::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: could not compile `pks-db` (test "config_tests") due to 5 previous errors
+error: this expression creates a reference which is immediately dereferenced by the compiler
+   --> tests\round2_bitcask_boundary_tests.rs:740:58
+    |
+740 |         let final_counter: i32 = String::from_utf8_lossy(&final_value.unwrap().as_slice())
+    |                                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `final_value.unwrap().as_slice()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#needless_borrow
+    = note: `-D clippy::needless-borrow` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::needless_borrow)]`
+
+error: casting to the same type is unnecessary (`i32` -> `i32`)
+   --> tests\round2_bitcask_boundary_tests.rs:752:30
+    |
+752 |             final_counter <= expected_max as i32,
+    |                              ^^^^^^^^^^^^^^^^^^^ help: try: `expected_max`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#unnecessary_cast
+    = note: `-D clippy::unnecessary-cast` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::unnecessary_cast)]`
+
+error: useless use of `vec!`
+   --> tests\round2_bitcask_boundary_tests.rs:436:29
+    |
+436 |           let abnormal_keys = vec![
+    |  _____________________________^
+437 | |             vec![0x00],             // null字符
+438 | |             vec![0xFF, 0xFE, 0xFD], // 高字节字符
+439 | |             vec![0x0A, 0x0D, 0x09], // 控制字符
+440 | |             vec![0x7F],             // DEL字符
+441 | |         ];
+    | |_________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+    = note: `-D clippy::useless-vec` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::useless_vec)]`
+help: you can use an array directly
+    |
+436 ~         let abnormal_keys = [vec![0x00],             // null字符
+437 ~             vec![0xFF, 0xFE, 0xFD], // 高字节字符
+438 ~             vec![0x0A, 0x0D, 0x09], // 控制字符
+439 ~             vec![0x7F]];
+    |
+
+error: could not compile `pks-db` (test "round2_bitcask_boundary_tests") due to 3 previous errors
+error: unnecessary use of `get("id").is_some()`
+   --> tests\round6_p0_core_tests.rs:724:26
+    |
+724 |     assert!(resp.data[0].get("id").is_some());
+    |                          ^^^^^^^^^^^^^^^^^^^ help: replace it with: `contains_key("id")`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#unnecessary_get_then_check
+    = note: `-D clippy::unnecessary-get-then-check` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::unnecessary_get_then_check)]`
+
+error: unnecessary use of `get("id").is_some()`
+   --> tests\round6_p0_core_tests.rs:745:26
+    |
+745 |     assert!(resp.data[0].get("id").is_some());
+    |                          ^^^^^^^^^^^^^^^^^^^ help: replace it with: `contains_key("id")`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#unnecessary_get_then_check
+
+error: unused imports: `GpuExecutorRouter`, `batch_distance`, and `types::*`
+ --> tests\gpu_tests.rs:7:23
+  |
+7 |     batch_bm25_score, batch_distance, batch_sm2_scalar_mul, batch_sm3_hash, batch_sm9_scalar_mul,
+  |                       ^^^^^^^^^^^^^^
+8 |     types::*, Bm25BatchInput, Bm25BatchParams, CpuExecutor, GpuExecutor, GpuExecutorRouter,
+  |     ^^^^^^^^                                                             ^^^^^^^^^^^^^^^^^
+  |
+  = note: `-D unused-imports` implied by `-D warnings`
+  = help: to override `-D warnings` add `#[allow(unused_imports)]`
+
+error: unnecessary parentheses around assigned value
+   --> tests\gpu_tests.rs:360:20
+    |
+360 |     let expected = (1.0_f32); // sqrt(0.25*4) = 1
+    |                    ^       ^
+    |
+    = note: `-D unused-parens` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(unused_parens)]`
+help: remove these parentheses
+    |
+360 -     let expected = (1.0_f32); // sqrt(0.25*4) = 1
+360 +     let expected = 1.0_f32; // sqrt(0.25*4) = 1
+    |
+
+error: could not compile `pks-db` (test "round6_p0_core_tests") due to 2 previous errors
+error: you seem to be trying to use `match` for destructuring a single pattern. Consider using `if let`
+   --> tests\round5_integration_tests.rs:728:9
+    |
+728 | /         match invalid_table_resp {
+729 | |             Ok(resp) => assert!(resp.data.is_empty()),
+730 | |             Err(_) => {}
+731 | |         }
+    | |_________^ help: try: `if let Ok(resp) = invalid_table_resp { assert!(resp.data.is_empty()) }`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#single_match
+    = note: `-D clippy::single-match` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::single_match)]`
+
+error: length comparison to one
+   --> tests\round5_integration_tests.rs:940:17
+    |
+940 |                 select_resp.data.len() >= 1,
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: using `!is_empty` is clearer and more explicit: `!select_resp.data.is_empty()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#len_zero
+    = note: `-D clippy::len-zero` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::len_zero)]`
+
+error: could not compile `pks-db` (test "round5_integration_tests") due to 2 previous errors
+error: could not compile `pks-db` (test "gpu_tests") due to 2 previous errors
+error: unused import: `VectorIndexType`
+ --> tests\diskann_tests.rs:5:60
+  |
+5 | use pks_db::storage::diskann::{DiskAnnIndex, VamanaConfig, VectorIndexType};
+  |                                                            ^^^^^^^^^^^^^^^
+  |
+  = note: `-D unused-imports` implied by `-D warnings`
+  = help: to override `-D warnings` add `#[allow(unused_imports)]`
+
+error: useless use of `vec!`
+   --> tests\diskann_tests.rs:134:32
+    |
+134 |     let results = index.search(&vec![1.5f32; 4], 1);
+    |                                ^^^^^^^^^^^^^^^^ help: you can use a slice directly: `&[1.5f32; 4]`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+    = note: `-D clippy::useless-vec` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::useless_vec)]`
+
+error: useless use of `vec!`
+   --> tests\diskann_tests.rs:164:32
+    |
+164 |     let results = index.search(&vec![5.0f32; 8], 1);
+    |                                ^^^^^^^^^^^^^^^^ help: you can use a slice directly: `&[5.0f32; 8]`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+
+error: useless use of `vec!`
+   --> tests\diskann_tests.rs:177:32
+    |
+177 |     let results = index.search(&vec![1.0f32; 8], 1);
+    |                                ^^^^^^^^^^^^^^^^ help: you can use a slice directly: `&[1.0f32; 8]`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+
+error: useless use of `vec!`
+   --> tests\diskann_tests.rs:217:32
+    |
+217 |     let results = index.search(&vec![250.0f32; 8], 10);
+    |                                ^^^^^^^^^^^^^^^^^^ help: you can use a slice directly: `&[250.0f32; 8]`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+
+error: could not compile `pks-db` (test "diskann_tests") due to 5 previous errors
+error: associated function `new_for_test` is never used
+  --> src\storage\secure_record\gmcrypto_provider.rs:50:19
+   |
+23 | impl GmCryptoProvider {
+   | --------------------- associated function in this implementation
+...
+50 |     pub(crate) fn new_for_test(key: [u8; 16]) -> PksResult<Self> {
+   |                   ^^^^^^^^^^^^
+   |
+   = note: `-D dead-code` implied by `-D warnings`
+   = help: to override `-D warnings` add `#[expect(dead_code)]` or `#[allow(dead_code)]`
+
+error: field assignment outside of initializer for an instance created with Default::default()
+  --> src\config\hierarchy.rs:96:9
+   |
+96 | /         instance_override.hnsw = Some(HnswConfigOverride {
+97 | |             ef_search: Some(80),
+98 | |             ..Default::default()
+99 | |         });
+   | |___________^
+   |
+note: consider initializing the variable with `config::r#override::ConfigOverride { hnsw: Some(HnswConfigOverride {
+                  ef_search: Some(80),
+                  ..Default::default()
+              }), ..Default::default() }` and removing relevant reassignments
+  --> src\config\hierarchy.rs:95:9
+   |
+95 |         let mut instance_override = ConfigOverride::default();
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+   = note: `-D clippy::field-reassign-with-default` implied by `-D warnings`
+   = help: to override `-D warnings` add `#[allow(clippy::field_reassign_with_default)]`
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> src\config\hierarchy.rs:102:9
+    |
+102 | /         table_override.hnsw = Some(HnswConfigOverride {
+103 | |             ef_search: Some(120),
+104 | |             ..Default::default()
+105 | |         });
+    | |___________^
+    |
+note: consider initializing the variable with `config::r#override::ConfigOverride { hnsw: Some(HnswConfigOverride {
+                  ef_search: Some(120),
+                  ..Default::default()
+              }), ..Default::default() }` and removing relevant reassignments
+   --> src\config\hierarchy.rs:101:9
+    |
+101 |         let mut table_override = ConfigOverride::default();
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> src\config\hierarchy.rs:128:9
+    |
+128 | /         instance_override.bm25 = Some(Bm25ConfigOverride {
+129 | |             k1: Some(1.5),
+130 | |             ..Default::default()
+131 | |         });
+    | |___________^
+    |
+note: consider initializing the variable with `config::r#override::ConfigOverride { bm25: Some(Bm25ConfigOverride {
+                  k1: Some(1.5),
+                  ..Default::default()
+              }), ..Default::default() }` and removing relevant reassignments
+   --> src\config\hierarchy.rs:127:9
+    |
+127 |         let mut instance_override = ConfigOverride::default();
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> src\config\hierarchy.rs:154:9
+    |
+154 | /         instance_override.hnsw = Some(HnswConfigOverride {
+155 | |             ef_search: Some(80),
+156 | |             ..Default::default()
+157 | |         });
+    | |___________^
+    |
+note: consider initializing the variable with `config::r#override::ConfigOverride { hnsw: Some(HnswConfigOverride {
+                  ef_search: Some(80),
+                  ..Default::default()
+              }), ..Default::default() }` and removing relevant reassignments
+   --> src\config\hierarchy.rs:153:9
+    |
+153 |         let mut instance_override = ConfigOverride::default();
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> src\config\hierarchy.rs:181:9
+    |
+181 | /         instance_override.bm25 = Some(Bm25ConfigOverride {
+182 | |             b: Some(0.0),
+183 | |             k1: Some(1.8),
+184 | |             ..Default::default()
+185 | |         });
+    | |___________^
+    |
+note: consider initializing the variable with `config::r#override::ConfigOverride { bm25: Some(Bm25ConfigOverride {
+                  b: Some(0.0),
+                  k1: Some(1.8),
+                  ..Default::default()
+              }), ..Default::default() }` and removing relevant reassignments
+   --> src\config\hierarchy.rs:179:9
+    |
+179 |         let mut instance_override = ConfigOverride::default();
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> src\config\hierarchy.rs:188:9
+    |
+188 | /         table_override.hnsw = Some(HnswConfigOverride {
+189 | |             ef_search: Some(120),
+190 | |             ..Default::default()
+191 | |         });
+    | |___________^
+    |
+note: consider initializing the variable with `config::r#override::ConfigOverride { hnsw: Some(HnswConfigOverride {
+                  ef_search: Some(120),
+                  ..Default::default()
+              }), ..Default::default() }` and removing relevant reassignments
+   --> src\config\hierarchy.rs:187:9
+    |
+187 |         let mut table_override = ConfigOverride::default();
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> src\config\override.rs:305:9
+    |
+305 | /         o.bm25 = Some(Bm25ConfigOverride {
+306 | |             b: Some(0.0),
+307 | |             ..Default::default()
+308 | |         });
+    | |___________^
+    |
+note: consider initializing the variable with `config::r#override::ConfigOverride { bm25: Some(Bm25ConfigOverride {
+                  b: Some(0.0),
+                  ..Default::default()
+              }), ..Default::default() }` and removing relevant reassignments
+   --> src\config\override.rs:304:9
+    |
+304 |         let mut o = ConfigOverride::default();
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: items after a test module
+   --> src\storage\secure_record\internal_provider.rs:42:1
+    |
+ 42 |   mod tests {
+    |   ^^^^^^^^^
+...
+ 73 |   impl CryptoProvider for InternalProvider {
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+146 | / pub(crate) fn verify_sm2_signature(
+147 | |     guard: &CryptoGuard,
+148 | |     data: &[u8],
+149 | |     sig: &[u8],
+150 | | ) -> PksResult<bool> {
+    | |____________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#items_after_test_module
+    = note: `-D clippy::items-after-test-module` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::items_after_test_module)]`
+    = help: move the items to before the test module was defined
+
+error: could not compile `pks-db` (lib test) due to 9 previous errors

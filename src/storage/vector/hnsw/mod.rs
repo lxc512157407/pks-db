@@ -28,6 +28,7 @@ mod optimize;
 mod pq;
 mod search;
 mod search_adaptive;
+mod search_adaptive_helpers;
 mod search_budget;
 mod search_leann;
 mod search_mips;
@@ -36,6 +37,6 @@ mod search_shg;
 mod types;
 
 // 重导出所有公开类型
-pub(crate) use types::NodeId;
 pub use search_budget::SearchBudget;
+pub(crate) use types::NodeId;
 pub use types::{HnswConfig, HnswIndex, VectorId};

@@ -1,4 +1,4 @@
-﻿//! LITune — RL 自动调参索引优化器 (PACMMOD 2025)
+//! LITune — RL 自动调参索引优化器 (PACMMOD 2025)
 //!
 //! 核心思想：
 //! 用 Deep RL (DRL) 自动调优向量索引参数（ef_search, M, nprobe 等），
@@ -17,6 +17,7 @@
 
 mod core;
 mod q_learning;
+mod q_learning_helpers;
 mod tuning;
 
 pub use core::{LiTuneConfig, LiTuneStats, ParamRange, QueryObservation, TunableParam};

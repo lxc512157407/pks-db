@@ -9,9 +9,12 @@
 //! 所有算法均支持 GPU 批量加速（Vulkan Compute Shader，通过 gpu feature 启用）
 
 pub mod big_int;
+pub mod constant_time;
 pub mod ec;
+mod ec_helpers;
 pub mod field;
 pub mod kdf;
+pub mod retry;
 pub mod rng;
 pub mod sm2;
 pub mod sm3;

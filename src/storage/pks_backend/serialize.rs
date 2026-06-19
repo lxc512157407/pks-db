@@ -33,7 +33,9 @@ pub fn deserialize_row_json(bytes: &[u8]) -> Option<Row> {
             })
         }
         (None, Value::Object(map)) => {
-            let field_names: Vec<String> = map.keys().cloned().collect();
+            // H95 修复：按字段名字母序排序，避免依赖 Map 迭代顺序（BTreeMap/IndexMap 配置敏感）
+            let mut field_names: Vec<String> = map.keys().cloned().collect();
+            field_names.sort();
             let values = field_names
                 .iter()
                 .map(|k| {

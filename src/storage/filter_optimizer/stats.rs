@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::storage::columnar_store::ZoneMap;
+use crate::storage::zone_map::ZoneMap;
 
 use super::conditions::{FilterCondition, FilterGroup};
 use super::context::TableFilterContext;
@@ -86,9 +86,10 @@ pub fn select_strategy(conditions: &FilterGroup, ctx: &TableFilterContext) -> Fi
     // 导致其他块有索引时被错误判定为 FullScan。改为遍历任意块。
     let has_bloom = conditions.conditions.iter().any(|c| {
         c.is_equality()
-            && ctx.block_metas.iter().any(|m| {
-                m.bloom.as_ref().is_some_and(|b| b.has_field(c.field()))
-            })
+            && ctx
+                .block_metas
+                .iter()
+                .any(|m| m.bloom.as_ref().is_some_and(|b| b.has_field(c.field())))
     });
     let has_zone_map = conditions.conditions.iter().any(|c| {
         ctx.block_metas

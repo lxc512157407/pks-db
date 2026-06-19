@@ -1,7 +1,8 @@
 //! Zone Map 计算与块级裁剪
 
-use crate::storage::columnar_store::{ColumnValue, ZoneMap};
+use crate::storage::columnar_store::ColumnValue;
 use crate::storage::pax_backend::pax_blocks::PaxBlock;
+use crate::storage::zone_map::ZoneMap;
 use serde_json::Value;
 use std::collections::HashMap;
 

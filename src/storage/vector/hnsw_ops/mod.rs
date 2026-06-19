@@ -8,6 +8,7 @@
 //! - search_layer 避免 .cloned()，直接引用邻居列表
 
 mod bitset;
+mod bitset_helpers;
 mod compact;
 
 pub(crate) use bitset::BitSet;

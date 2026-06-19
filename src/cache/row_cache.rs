@@ -1,6 +1,7 @@
 /// Row Cache - 行级热缓存 (v2.1)
 ///
 /// NOTE: 此缓存目前未接入执行路径。
+/// 实现成熟度: [Partial] / 备用模块。
 /// BitcaskBackend 内部已有 record_cache 实现行级缓存，
 /// moka 反而增加 ~30ns 开销。
 /// 保留备用：当需要 TTL 淘汰、容量上限、或跨实例共享时可启用。

@@ -11,31 +11,33 @@
 //! 核心原理：quotienting — 将哈希值分为 quotient（商，作为槽位索引）
 //! 和 remainder（余数，存储在槽位中）
 
+mod quotient_filter_helpers;
+
 /// Quotient Filter 槽位
 #[derive(Debug, Clone, Default)]
-struct Slot {
+pub(crate) struct Slot {
     /// 存储的余数
-    remainder: u64,
+    pub(crate) remainder: u64,
     /// 完整哈希值（用于扩容时重新插入）
-    hash_value: u64,
+    pub(crate) hash_value: u64,
     /// 占用标记
-    occupied: bool,
+    pub(crate) occupied: bool,
     /// 连续运行终止标记
-    run_ended: bool,
+    pub(crate) run_ended: bool,
     /// 是否是集群的开始
-    is_shifted: bool,
+    pub(crate) is_shifted: bool,
 }
 
 /// Adaptive Quotient Filter
 pub struct QuotientFilter {
     /// 槽位数组
-    slots: Vec<Slot>,
+    pub(crate) slots: Vec<Slot>,
     /// 商的位数（决定槽位数量 = 2^quotient_bits）
-    quotient_bits: u32,
+    pub(crate) quotient_bits: u32,
     /// 余数的位数
-    remainder_bits: u32,
+    pub(crate) remainder_bits: u32,
     /// 已插入元素数量
-    count: usize,
+    pub(crate) count: usize,
 }
 
 impl QuotientFilter {
@@ -79,7 +81,7 @@ impl QuotientFilter {
     }
 
     /// 分解哈希值为商和余数
-    fn decompose(&self, hash: u64) -> (usize, u64) {
+    pub(crate) fn decompose(&self, hash: u64) -> (usize, u64) {
         let num_slots = self.slots.len();
         let quotient = (hash as usize) % num_slots;
         let remainder_mask = (1u64 << self.remainder_bits) - 1;
@@ -88,7 +90,7 @@ impl QuotientFilter {
     }
 
     /// 查找实际位置（处理集群偏移）
-    fn find_actual_index(&self, quotient: usize) -> usize {
+    pub(crate) fn find_actual_index(&self, quotient: usize) -> usize {
         let num_slots = self.slots.len();
         let mut idx = quotient;
 
@@ -262,44 +264,6 @@ impl QuotientFilter {
     /// 槽位数量
     pub fn capacity(&self) -> usize {
         self.slots.len()
-    }
-
-    /// 使用完整哈希值重新插入到新槽位数组（用于扩容）
-    fn reinsert_from_hash(&mut self, hash: u64) {
-        let (quotient, remainder) = self.decompose(hash);
-        let idx = self.find_actual_index(quotient);
-        let num_slots = self.slots.len();
-        let mut target = idx;
-        for _ in 0..num_slots {
-            if !self.slots[target].occupied {
-                self.slots[target].remainder = remainder;
-                self.slots[target].hash_value = hash;
-                self.slots[target].occupied = true;
-                self.slots[target].run_ended = true;
-                if target != quotient {
-                    self.slots[target].is_shifted = true;
-                }
-                self.count += 1;
-                return;
-            }
-            target = (target + 1) % num_slots;
-        }
-    }
-
-    /// 扩容（2x）
-    fn expand(&mut self) {
-        let old_slots = self.slots.clone();
-        let new_size = self.slots.len() * 2;
-        self.quotient_bits += 1;
-        self.slots = vec![Slot::default(); new_size];
-        self.count = 0;
-
-        // 使用存储的完整哈希值重新插入所有元素
-        for slot in &old_slots {
-            if slot.occupied {
-                self.reinsert_from_hash(slot.hash_value);
-            }
-        }
     }
 
     /// 预估假阳性率

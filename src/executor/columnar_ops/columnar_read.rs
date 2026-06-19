@@ -6,7 +6,6 @@
 //! 3. 列存过滤（$gt/$lt/$eq/$gte/$lte/$ne）
 
 use super::super::DsqpExecutor;
-use super::super::COLUMNAR_TABLES;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::columnar_store::ColumnValue;
@@ -27,7 +26,8 @@ impl DsqpExecutor {
             .ok_or_else(|| PksError::ValidationError("column 字段不能为空".into()))?;
 
         // 2. 获取列存表
-        let tables = COLUMNAR_TABLES
+        let tables = self
+            .columnar_tables()
             .read()
             .map_err(|e| PksError::Internal(format!("获取列存管理器失败: {}", e)))?;
         let table = tables
@@ -90,7 +90,8 @@ impl DsqpExecutor {
             }
         };
 
-        let tables = COLUMNAR_TABLES
+        let tables = self
+            .columnar_tables()
             .read()
             .map_err(|e| PksError::Internal(format!("获取列存管理器锁失败: {}", e)))?;
         let table = tables
@@ -129,7 +130,8 @@ impl DsqpExecutor {
             .as_ref()
             .ok_or_else(|| PksError::ValidationError("filter_value 不能为空".into()))?;
 
-        let tables = COLUMNAR_TABLES
+        let tables = self
+            .columnar_tables()
             .read()
             .map_err(|e| PksError::Internal(format!("获取列存管理器锁失败: {}", e)))?;
         let table = tables
@@ -151,45 +153,26 @@ impl DsqpExecutor {
             Value::Bool(b) => ColumnValue::Bool(*b),
             _ => ColumnValue::Null,
         };
+        // CO1: 提取公共比较逻辑，消除 $gt/$lt/$gte/$lte 4 处重复模式
         let matched = table.filter_scan(col_name, |v| match filter_op {
             "$eq" => v == &target,
             "$ne" | "$neq" => v != &target,
-            "$gt" => match (v.as_f64(), target.as_f64()) {
-                (Some(a), Some(b)) => a > b,
-                (Some(_a), None) => false,
-                (None, Some(_)) => false,
-                (None, None) => v
-                    .as_str()
-                    .map(|a| target.as_str().map(|b| a > b).unwrap_or(false))
-                    .unwrap_or(false),
-            },
-            "$lt" => match (v.as_f64(), target.as_f64()) {
-                (Some(a), Some(b)) => a < b,
-                (Some(_a), None) => false,
-                (None, Some(_)) => false,
-                (None, None) => v
-                    .as_str()
-                    .map(|a| target.as_str().map(|b| a < b).unwrap_or(false))
-                    .unwrap_or(false),
-            },
-            "$gte" => match (v.as_f64(), target.as_f64()) {
-                (Some(a), Some(b)) => a >= b,
-                (Some(_a), None) => false,
-                (None, Some(_)) => false,
-                (None, None) => v
-                    .as_str()
-                    .map(|a| target.as_str().map(|b| a >= b).unwrap_or(false))
-                    .unwrap_or(false),
-            },
-            "$lte" => match (v.as_f64(), target.as_f64()) {
-                (Some(a), Some(b)) => a <= b,
-                (Some(_a), None) => false,
-                (None, Some(_)) => false,
-                (None, None) => v
-                    .as_str()
-                    .map(|a| target.as_str().map(|b| a <= b).unwrap_or(false))
-                    .unwrap_or(false),
-            },
+            "$gt" => matches!(
+                column_value_ordering(v, &target),
+                Some(std::cmp::Ordering::Greater)
+            ),
+            "$lt" => matches!(
+                column_value_ordering(v, &target),
+                Some(std::cmp::Ordering::Less)
+            ),
+            "$gte" => matches!(
+                column_value_ordering(v, &target),
+                Some(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal)
+            ),
+            "$lte" => matches!(
+                column_value_ordering(v, &target),
+                Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+            ),
             _ => false,
         });
 
@@ -208,5 +191,27 @@ impl DsqpExecutor {
             error_code: None,
             ..Default::default()
         })
+    }
+}
+
+// ========================================================================
+// 独立辅助函数（CO1：消除比较逻辑重复）
+// ========================================================================
+
+/// CO1: 列值比较的公共逻辑（消除 $gt/$lt/$gte/$lte 4 处重复模式）
+///
+/// 行为保持与原始内联代码一致：
+/// - 双方均可转为 f64 → 数值比较
+/// - 仅一方可转为 f64 → 返回 None（调用方按 false 处理）
+/// - 双方均不可转为 f64 → 尝试字符串比较
+fn column_value_ordering(v: &ColumnValue, target: &ColumnValue) -> Option<std::cmp::Ordering> {
+    match (v.as_f64(), target.as_f64()) {
+        (Some(a), Some(b)) => a.partial_cmp(&b),
+        // 仅一方为数值时不回退字符串，保持与原实现一致
+        (Some(_), None) | (None, Some(_)) => None,
+        (None, None) => match (v.as_str(), target.as_str()) {
+            (Some(a), Some(b)) => a.partial_cmp(b),
+            _ => None,
+        },
     }
 }

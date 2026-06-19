@@ -2,18 +2,15 @@
 //!
 //! 职责：
 //! 1. Observe：注册观察者
-//! 2. Subscribe：Pull 模式事件拉取
+//! 2. Subscribe：Pull 模式事件拉取（push/stop 分支已拆分到 agent_memory_helpers）
 //! 3. Remember：短期/长期记忆存储
 //! 4. Recall：基于 BM25 的记忆检索
 
-use super::{DsqpExecutor, AUTO_ID, INDEX_REBUILD_LOCK};
+use super::{DsqpExecutor, AUTO_ID};
 use crate::error::{PksError, PksResult};
-use crate::protocol::{ChangeEventType, DsqpOperation, DsqpRequest, DsqpResponse};
+use crate::protocol::{DsqpOperation, DsqpRequest, DsqpResponse};
 use crate::storage::agent_memory;
-use crate::storage::observer::{
-    self as obs, cleanup_push_subscription, drain_push_events, has_push_events, pull_events,
-    register_push_subscription,
-};
+use crate::storage::observer::register_push_subscription;
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
@@ -63,7 +60,7 @@ impl DsqpExecutor {
         let data_map = req.data_map();
         let watch_action = data_map.get("watch_action").and_then(|v| v.as_str());
 
-        // M9: 拆分 push/stop 分支为独立方法
+        // M9: push/stop/pull 分支已拆分到 agent_memory_helpers
         if watch_action == Some("push") {
             return self.handle_watch_push(req, &data_map);
         }
@@ -73,136 +70,6 @@ impl DsqpExecutor {
 
         // 默认：Pull 模式事件拉取
         self.handle_subscribe_pull(req)
-    }
-
-    /// M9: 从 push 队列取出待推送事件
-    fn handle_watch_push(
-        &self,
-        req: &DsqpRequest,
-        data_map: &HashMap<String, serde_json::Value>,
-    ) -> PksResult<DsqpResponse> {
-        let sub_id = data_map
-            .get("subscription_id")
-            .or_else(|| req.filters.get("subscription_id"))
-            .and_then(|v| v.as_u64())
-            .or_else(|| {
-                data_map
-                    .get("subscription_id")
-                    .and_then(|v| v.as_str())
-                    .and_then(|s| s.parse::<u64>().ok())
-            });
-
-        let id = sub_id.ok_or_else(|| {
-            PksError::ValidationError("watch push 需要 subscription_id".into())
-        })?;
-
-        let pending_count = has_push_events(id);
-        let events = drain_push_events(id);
-        let data: Vec<HashMap<String, serde_json::Value>> = events
-            .iter()
-            .map(|e| {
-                let mut row = HashMap::new();
-                row.insert("event_type".into(), json!(format!("{:?}", e.event_type)));
-                row.insert("table".into(), json!(e.table));
-                row.insert("id".into(), json!(e.id));
-                row.insert("timestamp".into(), json!(e.timestamp));
-                row.insert("data".into(), json!(e.data));
-                row
-            })
-            .collect();
-        let mut meta = HashMap::new();
-        meta.insert("subscription_id".into(), json!(id));
-        meta.insert("events_pushed".into(), json!(data.len()));
-        meta.insert("pending_before".into(), json!(pending_count));
-        Ok(DsqpResponse {
-            status: "success".into(),
-            data: vec![meta],
-            total: Some(data.len() as u64),
-            operation: "watch_push".into(),
-            table: req.table.clone(),
-            error: None,
-            error_code: None,
-            ..Default::default()
-        })
-    }
-
-    /// M9: 清理 push 队列 + 取消回调
-    fn handle_watch_stop(
-        &self,
-        req: &DsqpRequest,
-        data_map: &HashMap<String, serde_json::Value>,
-    ) -> PksResult<DsqpResponse> {
-        let sub_id = data_map
-            .get("subscription_id")
-            .or_else(|| req.filters.get("subscription_id"))
-            .and_then(|v| v.as_u64())
-            .or_else(|| {
-                data_map
-                    .get("subscription_id")
-                    .and_then(|v| v.as_str())
-                    .and_then(|s| s.parse::<u64>().ok())
-            });
-
-        let id = sub_id.ok_or_else(|| {
-            PksError::ValidationError("watch stop 需要 subscription_id".into())
-        })?;
-
-        let cancelled = obs::unregister_observer(id);
-        cleanup_push_subscription(id);
-        let mut data = HashMap::new();
-        data.insert("subscription_id".into(), json!(id));
-        data.insert("cancelled".into(), json!(cancelled));
-        Ok(DsqpResponse {
-            status: "success".into(),
-            data: vec![data],
-            total: Some(1),
-            operation: "watch_stop".into(),
-            table: req.table.clone(),
-            error: None,
-            error_code: None,
-            ..Default::default()
-        })
-    }
-
-    /// M9: Pull 模式事件拉取
-    fn handle_subscribe_pull(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let since = req.since.unwrap_or(0);
-        let limit = req
-            .pagination
-            .as_ref()
-            .map(|p| p.limit as usize)
-            .unwrap_or(100);
-        let events = pull_events(&req.table, since, limit);
-        let data: Vec<HashMap<String, serde_json::Value>> = events
-            .iter()
-            .map(|e| {
-                let mut row = HashMap::new();
-                row.insert(
-                    "event_type".into(),
-                    json!(match e.event_type {
-                        ChangeEventType::Insert => "insert",
-                        ChangeEventType::Update => "update",
-                        ChangeEventType::Delete => "delete",
-                    }),
-                );
-                row.insert("table".into(), json!(e.table));
-                row.insert("id".into(), json!(e.id));
-                row.insert("data".into(), json!(e.data));
-                row.insert("timestamp".into(), json!(e.timestamp));
-                row
-            })
-            .collect();
-        let total = data.len() as u64;
-        Ok(DsqpResponse {
-            status: "success".into(),
-            data,
-            total: Some(total),
-            operation: "subscribe".into(),
-            table: req.table.clone(),
-            error: None,
-            error_code: None,
-            ..Default::default()
-        })
     }
 
     /// AI Agent 记忆存储
@@ -260,8 +127,8 @@ impl DsqpExecutor {
         }
 
         if memory_type == agent_memory::MemoryType::LongTerm {
-            let _index_write_guard = INDEX_REBUILD_LOCK.write();
-            Self::index_text_if_present(&req.table, key, &values);
+            let _index_write_guard = self.index_rebuild_lock.write();
+            self.index_text_if_present(&req.table, key, &values);
         }
 
         Ok(DsqpResponse::ok(
@@ -338,9 +205,9 @@ impl DsqpExecutor {
             Some(id) => {
                 self.storage.delete(&req.table, id)?;
                 // 清理索引
-                let _index_write_guard = INDEX_REBUILD_LOCK.write();
-                Self::remove_vector_index(&req.table, id);
-                Self::remove_text_index(&req.table, id);
+                let _index_write_guard = self.index_rebuild_lock.write();
+                self.remove_vector_index(&req.table, id);
+                self.remove_text_index(&req.table, id);
                 let mut data = HashMap::new();
                 data.insert("id".into(), json!(id));
                 data.insert("forgotten".into(), json!(true));

@@ -33,7 +33,11 @@ pub fn encode_meta_from_json(json_str: &str) -> Option<Vec<u8>> {
         buf.extend_from_slice(val_bytes);
     }
     if skipped > 0 {
-        tracing::warn!(skipped, total = obj.len(), "M50: 部分元数据条目因超大被跳过");
+        tracing::warn!(
+            skipped,
+            total = obj.len(),
+            "M50: 部分元数据条目因超大被跳过"
+        );
     }
     if buf.is_empty() {
         None

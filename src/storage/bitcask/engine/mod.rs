@@ -55,12 +55,14 @@ impl Default for ZoneMapStrategyStats {
 
 mod delete;
 mod direct_scan;
+mod direct_scan_helpers;
 mod direct_scan_raw;
 mod error;
 mod fidx_worker;
 mod field_query;
 mod get;
 mod insert;
+mod mod_helpers;
 mod namespace;
 mod namespace_mgmt;
 mod open;
@@ -162,28 +164,27 @@ impl PksEngine {
         // 第二阶段：如果需要重试，用真实长度重新读取
         match retry_info {
             Some(EitherReadResult::Done(kv)) => Ok(kv),
-            Some(EitherReadResult::NeedRetry(needed_len)) => {
-                self.regions
-                    .read_zero_copy(payload_offset, needed_len, |slice| {
-                        let key_len = u16::from_le_bytes([slice[3], slice[4]]) as usize;
-                        let key_end = header_size + key_len;
-                        let value_len = u32::from_le_bytes([
-                            slice[key_end],
-                            slice[key_end + 1],
-                            slice[key_end + 2],
-                            slice[key_end + 3],
-                        ]) as usize;
-                        let value_end = key_end + 4 + value_len;
-                        if slice.len() < value_end {
-                            return None;
-                        }
-                        let key = slice[header_size..key_end].to_vec();
-                        let value = slice[key_end + 4..value_end].to_vec();
-                        Some((key, value))
-                    })
-                    .map_err(EngineError::Io)?
-                    .ok_or(EngineError::KeyNotFound)
-            }
+            Some(EitherReadResult::NeedRetry(needed_len)) => self
+                .regions
+                .read_zero_copy(payload_offset, needed_len, |slice| {
+                    let key_len = u16::from_le_bytes([slice[3], slice[4]]) as usize;
+                    let key_end = header_size + key_len;
+                    let value_len = u32::from_le_bytes([
+                        slice[key_end],
+                        slice[key_end + 1],
+                        slice[key_end + 2],
+                        slice[key_end + 3],
+                    ]) as usize;
+                    let value_end = key_end + 4 + value_len;
+                    if slice.len() < value_end {
+                        return None;
+                    }
+                    let key = slice[header_size..key_end].to_vec();
+                    let value = slice[key_end + 4..value_end].to_vec();
+                    Some((key, value))
+                })
+                .map_err(EngineError::Io)?
+                .ok_or(EngineError::KeyNotFound),
             None => Err(EngineError::KeyNotFound),
         }
     }
@@ -204,78 +205,6 @@ impl PksEngine {
         self.regions.sync()?;
         self.vlog.sync()?;
         Ok(())
-    }
-
-    /// A35: sync CAMAL batch_buffer/flush_interval to JournalWriter
-    fn sync_camal_writer_params(&self) {
-        if let Some(params) = crate::storage::camal_tuner::get_latest_camal_params() {
-            let batch_bytes = params.batch_buffer_kb as usize * 1024;
-            let batch_count = (batch_bytes / 256).clamp(64, 8192);
-            let flush_interval_ms = params.flush_interval_ms as u64;
-            for meta in self.regions.metas() {
-                if let Some(journal) = self.regions.get_journal(meta.id) {
-                    if let Ok(mut writer) = journal.writer.lock() {
-                        let needs_update = writer.batch_max_bytes != batch_bytes
-                            || writer.batch_max_count != batch_count
-                            || writer.flush_interval_ms != flush_interval_ms;
-                        if needs_update {
-                            writer.batch_max_bytes = batch_bytes;
-                            writer.batch_max_count = batch_count;
-                            writer.flush_interval_ms = flush_interval_ms;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// 应用 CAMAL 调优参数到所有 region 的 JournalWriter
-    pub fn apply_camal_config(
-        &self,
-        memtable_size: usize,
-        batch_count: usize,
-        flush_interval_ms: u64,
-    ) -> EngineResult<()> {
-        for meta in self.regions.metas() {
-            if let Some(journal) = self.regions.get_journal(meta.id) {
-                if let Ok(mut writer) = journal.writer.lock() {
-                    // memtable_size 对应 batch 缓冲区大小
-                    writer.batch_max_bytes = memtable_size;
-                    // batch_count 对应单批次最大记录数
-                    writer.batch_max_count = batch_count;
-                    // flush_interval 对应刷盘间隔
-                    writer.flush_interval_ms = flush_interval_ms;
-                }
-            }
-        }
-        tracing::info!(
-            memtable_size,
-            batch_count,
-            flush_interval_ms,
-            "CAMAL 配置已应用到 {} 个 region",
-            self.regions.metas().len()
-        );
-        Ok(())
-    }
-
-    /// 设置 Region 封存阈值（bytes），供 CAMAL 调优使用
-    pub fn set_max_region_bytes(&self, bytes: u64) {
-        self.regions
-            .max_region_bytes
-            .store(bytes, std::sync::atomic::Ordering::Release);
-    }
-
-    pub fn region_count(&self) -> usize {
-        self.regions.metas().len()
-    }
-
-    /// 已封存 Region 数量（GC 触发依据）
-    pub fn sealed_region_count(&self) -> usize {
-        self.regions
-            .metas()
-            .iter()
-            .filter(|m| m.state == super::region::RegionState::Sealed)
-            .count()
     }
 
     pub fn compact(&self) -> EngineResult<()> {

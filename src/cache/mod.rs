@@ -20,8 +20,8 @@ pub struct CacheStats {
 // 重新导出 — 保持 crate::cache::xxx 的公共 API 不变
 // ========================================================================
 
-pub use fingerprint::{fingerprint, pattern_fingerprint};
 pub use filter_plan::{get_filter_plan, prepare_filter, FilterOp, FilterPlan};
+pub use fingerprint::{fingerprint, pattern_fingerprint};
 pub use plan_cache::{get_plan, put_plan, CachedQueryPlan, PlanCache};
 pub use result_cache::{clear, get, invalidate_table, put, record_table_fp, stats};
 pub use row_cache::{get_row, invalidate_row, invalidate_table_rows, put_row, row_cache_stats};

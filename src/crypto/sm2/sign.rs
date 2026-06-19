@@ -3,6 +3,7 @@
 //! 基于 GB/T 32918.2-2016 国家标准。
 
 use super::super::big_int::U256;
+use super::super::constant_time::{constant_time_eq, crypto_retry_backoff};
 use super::super::ec::{EcPoint, Sm2Curve};
 use super::super::rng;
 use super::super::sm3::Sm3Hash;
@@ -24,6 +25,9 @@ impl Sm2Signature {
     }
 
     /// 带用户标识的签名
+    ///
+    /// 使用 CSPRNG 生成随机数 k，按 GB/T 32918.2-2016 第 6.2 节生成签名。
+    /// 添加最大重试次数防止随机源异常导致无限循环。
     pub fn sign_with_id(keypair: &Sm2KeyPair, message: &[u8], id: &[u8]) -> PksResult<Self> {
         let curve = Sm2Curve::params();
         let g = curve.generator();
@@ -31,54 +35,118 @@ impl Sm2Signature {
         // ZA = SM3(ENTL || ID || a || b || Gx || Gy || Px || Py)
         let za = compute_za(&keypair.public_key, id)?;
 
-        // e = SM3(ZA || M)
-        let mut hasher = Sm3Hash::new();
-        hasher.update(&za);
-        hasher.update(message);
-        let e_hash = hasher.finalize();
-        let e = U256::from_bytes_be(&e_hash)?;
+        // e = SM3(ZA || M)，截断到曲线阶 n 对应位宽后约减
+        let e = Self::compute_e(&za, message)?;
 
-        // H48 修复：添加最大重试次数，防止 CSPRNG 故障时无限循环
+        // H48 修复：最大重试次数 100，防止 CSPRNG 故障时无限循环
         const MAX_RETRIES: usize = 100;
-        for _ in 0..MAX_RETRIES {
+        for retry in 0..MAX_RETRIES {
+            // S2.9：指数退避，避免随机源异常时高频忙等
+            crypto_retry_backoff(retry);
+
             // 生成随机数 k ∈ [1, n-1]
             let mut k_bytes = [0u8; 32];
             rng::fill_random(&mut k_bytes)?;
             let k = U256::from_bytes_be(&k_bytes)?;
-            if k.is_zero() || !k.lt(&curve.n) {
-                continue;
+
+            // 计算签名核心数学；r/s 任一为 0 或 r+d=0 时重试
+            if let Some((r, s)) = Self::compute_r_s(&e, &keypair.private_key, &k, &curve, &g) {
+                return Ok(Self { r, s });
             }
-
-            // (x1, y1) = kG
-            let point = curve.scalar_mul(&k, &g);
-            let x1 = point.x.v;
-
-            // r = (e + x1) mod n
-            let r = e.add_mod(&x1, &curve.n);
-            if r.is_zero() {
-                continue;
-            }
-
-            let r_plus_d = r.add_mod(&keypair.private_key, &curve.n);
-            if r_plus_d.is_zero() {
-                continue;
-            }
-
-            // s = ((1 + d)^(-1) * (k - r*d)) mod n
-            let one_plus_d = U256::ONE.add_mod(&keypair.private_key, &curve.n);
-            let one_plus_d_inv = one_plus_d.inv_mod(&curve.n);
-            let r_times_d = r.mul_mod(&keypair.private_key, &curve.n);
-            let k_minus_rd = k.sub_mod(&r_times_d, &curve.n);
-            let s = one_plus_d_inv.mul_mod(&k_minus_rd, &curve.n);
-            if s.is_zero() {
-                continue;
-            }
-
-            return Ok(Self { r, s });
         }
         Err(crate::error::PksError::CryptoError(
             "SM2 签名随机数生成失败（超过最大重试次数）".into(),
         ))
+    }
+
+    /// 用指定的随机数 k 进行签名（确定性签名，仅供 KAT 测试）
+    ///
+    /// GB/T 32918.5-2012 附录 A.2 给出了完整的签名示例，要求对照固定
+    /// (dA, k, M, IDA) → (r, s) 向量逐字节验证。生产代码必须使用
+    /// [`sign`](Self::sign) / [`sign_with_id`](Self::sign_with_id)，
+    /// 它们用 CSPRNG 生成 k，禁止复用。
+    ///
+    /// 标记为 `#[doc(hidden)]` 是因为该接口仅供 KAT 测试调用，不应出现在
+    /// rustdoc 公开文档中（铁律 17 私有函数测试策略方案 2）。
+    #[doc(hidden)]
+    pub fn sign_deterministic(
+        keypair: &Sm2KeyPair,
+        message: &[u8],
+        k: &U256,
+        id: &[u8],
+    ) -> PksResult<Self> {
+        let curve = Sm2Curve::params();
+        let g = curve.generator();
+
+        let za = compute_za(&keypair.public_key, id)?;
+        let e = Self::compute_e(&za, message)?;
+
+        // 标准测试向量按 GB/T 32918.5-2012 A.2 选定合法 k，单次调用必然成功；
+        // 若失败说明实现与标准不一致，必须立即报错而非重试。
+        let (r, s) =
+            Self::compute_r_s(&e, &keypair.private_key, k, &curve, &g).ok_or_else(|| {
+                crate::error::PksError::CryptoError(
+                    "确定性签名 k 不合法（k=0 / k≥n / r=0 / r+d=0 / s=0）".into(),
+                )
+            })?;
+        Ok(Self { r, s })
+    }
+
+    /// 计算 e = SM3(ZA || M) 约减到 U256
+    ///
+    /// SM3 输出 256 位，刚好与 U256 同位宽；高位天然为 0 时直接用，
+    /// 否则截断/约减。SM2 规范要求 e 视为整数参与后续运算。
+    fn compute_e(za: &[u8], message: &[u8]) -> PksResult<U256> {
+        let mut hasher = Sm3Hash::new();
+        hasher.update(za);
+        hasher.update(message);
+        let e_hash = hasher.finalize();
+        U256::from_bytes_be(&e_hash)
+    }
+
+    /// 签名核心数学：由 (e, d, k) 计算 (r, s)
+    ///
+    /// 纯函数，无副作用。返回 None 表示当前 k 不合法（r=0 或 r+d=0 或 s=0
+    /// 或 k 不在 [1, n-1]），按 GB/T 32918.2-2016 要求重新选 k。
+    fn compute_r_s(
+        e: &U256,
+        d: &U256,
+        k: &U256,
+        curve: &Sm2Curve,
+        g: &EcPoint,
+    ) -> Option<(U256, U256)> {
+        // 合法性检查：k ∈ [1, n-1]
+        if k.is_zero() || !k.lt(&curve.n) {
+            return None;
+        }
+
+        // (x1, y1) = kG
+        let point = curve.scalar_mul(k, g);
+        let x1 = point.x.v;
+
+        // r = (e + x1) mod n
+        let r = e.add_mod(&x1, &curve.n);
+        if r.is_zero() {
+            return None;
+        }
+
+        // r + d 必须 ≠ 0 mod n，否则泄露 s 的结构
+        let r_plus_d = r.add_mod(d, &curve.n);
+        if r_plus_d.is_zero() {
+            return None;
+        }
+
+        // s = ((1 + d)^(-1) * (k - r*d)) mod n
+        let one_plus_d = U256::ONE.add_mod(d, &curve.n);
+        let one_plus_d_inv = one_plus_d.inv_mod(&curve.n);
+        let r_times_d = r.mul_mod(d, &curve.n);
+        let k_minus_rd = k.sub_mod(&r_times_d, &curve.n);
+        let s = one_plus_d_inv.mul_mod(&k_minus_rd, &curve.n);
+        if s.is_zero() {
+            return None;
+        }
+
+        Some((r, s))
     }
 
     /// 验签
@@ -136,8 +204,9 @@ impl Sm2Signature {
         }
 
         // 验证 r == (e + x1) mod n
+        // S2.2: 使用常量时间比较，防止时序侧信道攻击
         let expected_r = e.add_mod(&point.x.v, &curve.n);
-        sig.r == expected_r
+        constant_time_eq(&sig.r.to_bytes_be(), &expected_r.to_bytes_be())
     }
 
     /// 转为字节（r || s，各 32 字节）

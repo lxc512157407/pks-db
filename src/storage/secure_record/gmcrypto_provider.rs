@@ -22,29 +22,24 @@ pub struct GmCryptoProvider {
 
 impl GmCryptoProvider {
     /// 从环境变量创建 Provider。
+    ///
+    /// H98 修复：SM9 master key 必须通过 `PKSDB_SM9_MASTER_KEY` 环境变量提供。
+    /// 如果未设置，返回 None（不回退到 SM4 key 派生）。
     pub fn from_env() -> Option<Self> {
         let guard = CryptoGuard::new().ok()?;
         let sm4_key = load_sm4_key_from_env()?;
-        let sm9_master = load_sm9_master(&guard, &sm4_key);
+        let sm9_master = load_sm9_master().or_else(|| {
+            tracing::error!(
+                "PKSDB_SM9_MASTER_KEY 未设置，GmCryptoProvider 无法创建。\
+                 请设置环境变量 PKSDB_SM9_MASTER_KEY（64 字符十六进制字符串）"
+            );
+            None
+        })?;
         let user_id = load_sm9_user_id();
         let sm9_user = sm9_master.generate_user_key(&user_id).ok()?;
         Some(Self {
             guard,
             sm4_key,
-            sm9_master,
-            sm9_user,
-        })
-    }
-
-    /// 测试用固定密钥 Provider。
-    #[cfg(test)]
-    pub(crate) fn new_for_test(key: [u8; 16]) -> PksResult<Self> {
-        let guard = CryptoGuard::new()?;
-        let sm9_master = load_sm9_master(&guard, &key);
-        let sm9_user = sm9_master.generate_user_key(DEFAULT_SM9_USER_ID)?;
-        Ok(Self {
-            guard,
-            sm4_key: key,
             sm9_master,
             sm9_user,
         })
@@ -113,27 +108,25 @@ impl CryptoProvider for GmCryptoProvider {
         if user_id != self.sm9_user.user_id.as_slice() {
             return Err(PksError::StorageError("SM9 用户标识不匹配".into()));
         }
-        sm9_unwrap(&self.sm9_user, wrapped, key_len)
-            .ok_or_else(|| PksError::StorageError("SM9 DEK 解封失败".into()))
+        sm9_unwrap(&self.sm9_master.master_public, wrapped, key_len, user_id)
     }
 }
 
-/// H98 修复：SM9 master key 必须从环境变量读取，未设置时使用 SM3 派生但标记警告。
-/// 不再静默回退到 sm4_key hash，避免 SM4 密钥泄露导致 SM9 也被攻破。
-fn load_sm9_master(guard: &CryptoGuard, sm4_key: &[u8; 16]) -> Sm9MasterKey {
-    if let Ok(hex) = std::env::var("PKSDB_SM9_MASTER_KEY") {
-        if let Some(bytes) = decode_hex_32(&hex) {
-            return Sm9MasterKey::from_private_key(&bytes)
-                .expect("H44: PKSDB_SM9_MASTER_KEY 非法，无法构造主密钥");
-        }
-    }
-    // 警告：未设置独立 SM9 master key，从 SM4 key 派生（密钥分离不足）
-    tracing::warn!(
-        "PKSDB_SM9_MASTER_KEY 未设置，SM9 主密钥从 SM4 key 派生。建议设置独立的 SM9 主密钥环境变量。"
-    );
-    let seed = guard.hash_data(sm4_key);
-    Sm9MasterKey::from_private_key(&seed)
-        .expect("H44: 内部种子派生主密钥失败（不可达：种子长度恒为 32）")
+/// H98 修复：SM9 master key 必须从环境变量读取。
+/// 启用 GmCryptoProvider 时必须设置 `PKSDB_SM9_MASTER_KEY`，否则返回 None。
+/// 这确保了 SM4 key 与 SM9 master key 之间的密钥分离。
+fn load_sm9_master() -> Option<Sm9MasterKey> {
+    let hex = std::env::var("PKSDB_SM9_MASTER_KEY").ok()?;
+    let bytes = decode_hex_32(&hex).or_else(|| {
+        tracing::error!("PKSDB_SM9_MASTER_KEY 格式无效（需要 64 字符十六进制字符串）");
+        None
+    })?;
+    Sm9MasterKey::from_private_key(&bytes)
+        .map_err(|e| {
+            tracing::error!("PKSDB_SM9_MASTER_KEY 无法构造 SM9 主密钥: {}", e);
+            e
+        })
+        .ok()
 }
 
 fn load_sm9_user_id() -> Vec<u8> {

@@ -6,7 +6,7 @@
 //! 3. 前向推理（规则引擎）
 //! 4. 统计信息查询
 
-use super::{DsqpExecutor, KG_GRAPHS};
+use super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use serde_json::json;
@@ -42,7 +42,8 @@ impl DsqpExecutor {
             .collect();
 
         // B36/B75: path_query 现已 &self（query_count 使用原子计数），使用读锁避免阻塞并发查询
-        let graphs = KG_GRAPHS
+        let graphs = self
+            .kg_graphs()
             .read()
             .map_err(|e| PksError::Internal(format!("获取知识图谱锁失败: {}", e)))?;
         if let Some(graph) = graphs.get(&req.table) {
@@ -80,7 +81,8 @@ impl DsqpExecutor {
         let max_depth = req.max_depth.unwrap_or(10);
 
         // B75: transitive_closure 是只读操作，使用读锁
-        let graphs = KG_GRAPHS
+        let graphs = self
+            .kg_graphs()
             .read()
             .map_err(|e| PksError::Internal(format!("获取知识图谱锁失败: {}", e)))?;
         if let Some(graph) = graphs.get(&req.table) {
@@ -109,7 +111,8 @@ impl DsqpExecutor {
 
     /// KG 前向推理
     pub fn execute_kg_forward_reason(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let mut graphs = KG_GRAPHS
+        let mut graphs = self
+            .kg_graphs()
             .write()
             .map_err(|e| PksError::Internal(format!("获取知识图谱锁失败: {}", e)))?;
         if let Some(graph) = graphs.get_mut(&req.table) {
@@ -147,7 +150,8 @@ impl DsqpExecutor {
 
     /// KG 统计信息
     pub fn execute_kg_stats(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let graphs = KG_GRAPHS
+        let graphs = self
+            .kg_graphs()
             .read()
             .map_err(|e| PksError::Internal(format!("获取知识图谱锁失败: {}", e)))?;
         if let Some(graph) = graphs.get(&req.table) {

@@ -10,7 +10,6 @@
 //! - 可复用：被多个模块调用
 
 use super::DsqpExecutor;
-use super::{TEXT_INDEXES, VECTOR_STORES};
 use crate::protocol::DsqpRequest;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -102,8 +101,8 @@ impl DsqpExecutor {
     }
 
     /// 清理向量索引中指定文档
-    pub(super) fn remove_vector_index(table: &str, key: i64) {
-        if let Ok(mut stores) = VECTOR_STORES.write() {
+    pub(super) fn remove_vector_index(&self, table: &str, key: i64) {
+        if let Ok(mut stores) = self.vector_stores().write() {
             // 清理主表索引
             if let Some(vs) = stores.get_mut(table) {
                 vs.lock().remove(key as u64);
@@ -119,8 +118,8 @@ impl DsqpExecutor {
     }
 
     /// 清理文本索引中指定文档
-    pub(super) fn remove_text_index(table: &str, key: i64) {
-        if let Ok(mut indexes) = TEXT_INDEXES.write() {
+    pub(super) fn remove_text_index(&self, table: &str, key: i64) {
+        if let Ok(mut indexes) = self.text_indexes().write() {
             if let Some(idx) = indexes.get_mut(table) {
                 idx.remove_doc(key as u64);
             }
@@ -132,18 +131,19 @@ impl DsqpExecutor {
     /// 更新操作后需要重建索引，因为字段值可能已变化。
     /// 如果更新了 embed 标记的文本字段但未提供 $vector，自动重新嵌入。
     pub(super) fn rebuild_indexes(
+        &self,
         table: &str,
         key: i64,
         data: &mut HashMap<String, Value>,
     ) -> crate::error::PksResult<()> {
         // 如果 data 中没有 $vector，但包含 embed 字段，自动重新嵌入
         if !data.contains_key("$vector") {
-            Self::auto_embed_if_needed(table, data);
+            self.auto_embed_if_needed(table, data);
         }
         // 重建向量索引
-        Self::index_vector_if_present(table, key, data)?;
+        self.index_vector_if_present(table, key, data)?;
         // 重建文本索引
-        Self::index_text_if_present(table, key, data);
+        self.index_text_if_present(table, key, data);
         Ok(())
     }
 
@@ -152,7 +152,7 @@ impl DsqpExecutor {
     /// 优先从 schema 读取 embed: true 的字段，
     /// 若无 schema 配置则回退到全局 embed 常见字段。
     /// 嵌入结果写入 data["$vector"]。
-    pub(super) fn auto_embed_if_needed(table: &str, data: &mut HashMap<String, Value>) {
+    pub(super) fn auto_embed_if_needed(&self, table: &str, data: &mut HashMap<String, Value>) {
         if data.contains_key("$vector") {
             return;
         }
@@ -169,7 +169,8 @@ impl DsqpExecutor {
                 .find_map(|f| data.get(f).and_then(|v| v.as_str()))
         } else {
             // 无 schema 配置：检查全局 embed 是否启用
-            let embed_enabled = super::EMBED_CONFIG
+            let embed_enabled = self
+                .embed_config()
                 .read()
                 .map(|c| c.enabled)
                 .unwrap_or(false);
@@ -188,7 +189,7 @@ impl DsqpExecutor {
 
         if let Some(text) = text {
             if !text.is_empty() {
-                if let Ok(mgr) = super::EMBED_MANAGER.read() {
+                if let Ok(mgr) = self.embed_manager().read() {
                     let embedding = mgr.embed(text);
                     data.insert(
                         "$vector".into(),

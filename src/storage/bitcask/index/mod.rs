@@ -9,6 +9,7 @@ mod hash;
 mod hash_index;
 mod hash_index_batch;
 mod hash_index_write;
+mod hash_index_write_helpers;
 mod shard;
 mod slot;
 

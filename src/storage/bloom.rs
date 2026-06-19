@@ -133,7 +133,6 @@ impl BloomFilter {
     pub fn memory_usage(&self) -> usize {
         self.bits.len() * 8 + std::mem::size_of::<Self>()
     }
-
     // ────────────────────────────────────────────
     // 内部实现
     // ────────────────────────────────────────────

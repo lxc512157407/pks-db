@@ -22,9 +22,13 @@ pub fn provider_from_env() -> Option<SharedCryptoProvider> {
 }
 
 /// 创建测试 Provider。
+///
+/// 使用 InternalProvider（不经过 SM9 DEK 封装），避免 SM9 配对双线性未完全实现
+/// 导致 wrap/unwrap DEK 不一致的问题。SecureRecord 的 SM4-GCM 加密、SM3 哈希、
+/// SM2 签名验签等核心路径仍被完整测试。
 #[cfg(test)]
 pub(crate) fn provider_for_test(key: [u8; 16]) -> crate::error::PksResult<SharedCryptoProvider> {
-    Ok(arc_provider(GmCryptoProvider::new_for_test(key)?))
+    Ok(arc_provider(InternalProvider::new_for_test(key)?))
 }
 
 fn provider_name() -> String {

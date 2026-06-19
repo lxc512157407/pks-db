@@ -4,7 +4,7 @@ use super::*;
 fn test_bitcask_params_default() {
     let p = BitcaskParams::default();
     assert_eq!(p.region_size_mb, 64);
-    assert_eq!(p.gc_sealed_threshold, 8);
+    assert_eq!(p.gc_threshold_regions, 4);
 }
 
 #[test]
@@ -60,11 +60,11 @@ fn test_cost_model_low_gc_threshold_better_space_amp() {
     };
 
     let low_gc = BitcaskParams {
-        gc_sealed_threshold: 2,
+        gc_threshold_regions: 2,
         ..Default::default()
     };
     let high_gc = BitcaskParams {
-        gc_sealed_threshold: 16,
+        gc_threshold_regions: 16,
         ..Default::default()
     };
 
@@ -163,7 +163,7 @@ fn test_camal_high_update_prefers_low_gc() {
     tuner.auto_tune(3);
 
     // 更新频繁 → 低 GC 阈值（快速回收空间）
-    assert!(tuner.best_params().gc_sealed_threshold <= 8);
+    assert!(tuner.best_params().gc_threshold_regions <= 8);
 }
 
 #[test]
@@ -173,7 +173,7 @@ fn test_camal_record_observation() {
 
     let good_params = BitcaskParams {
         region_size_mb: 16,
-        gc_sealed_threshold: 4,
+        gc_threshold_regions: 4,
         batch_buffer_kb: 1024,
         flush_interval_ms: 5,
     };

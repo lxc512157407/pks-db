@@ -1,17 +1,22 @@
 //! SM2 密钥对及用户标识杂凑值计算
 //!
 //! 包含密钥对生成、导入导出、ZA 杂凑值计算等功能。
+//!
+//! S2.15: 使用 `zeroize::ZeroizeOnDrop` 自动在离开作用域时擦除私钥，
+//! 替代手写的 `Drop` + `write_volatile`，保证不遗漏字段并避免被优化掉。
 
 use super::super::big_int::U256;
 use super::super::ec::{EcPoint, Sm2Curve};
 use super::super::rng;
 use super::super::sm3::Sm3Hash;
 use crate::error::{PksError, PksResult};
+use zeroize::ZeroizeOnDrop;
 
 /// SM2 密钥对
-#[derive(Debug)]
+#[derive(Debug, ZeroizeOnDrop)]
 pub struct Sm2KeyPair {
     pub private_key: U256,
+    #[zeroize(skip)]
     pub public_key: EcPoint,
 }
 

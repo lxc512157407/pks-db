@@ -124,16 +124,24 @@ pub fn distance_neon(a: &[f32], b: &[f32], metric: DistanceMetric) -> f32 {
         DistanceMetric::Cosine => {
             #[cfg(target_arch = "aarch64")]
             // SAFETY: aarch64 上 NEON 为标配指令集
-            { unsafe { cosine_distance_neon(a, b) } }
+            {
+                unsafe { cosine_distance_neon(a, b) }
+            }
             #[cfg(not(target_arch = "aarch64"))]
-            { super::distance::distance(a, b, DistanceMetric::Cosine) }
+            {
+                super::distance::distance(a, b, DistanceMetric::Cosine)
+            }
         }
         DistanceMetric::L2 => {
             #[cfg(target_arch = "aarch64")]
             // SAFETY: aarch64 上 NEON 为标配指令集
-            { unsafe { l2_distance_neon(a, b) } }
+            {
+                unsafe { l2_distance_neon(a, b) }
+            }
             #[cfg(not(target_arch = "aarch64"))]
-            { super::distance::distance(a, b, DistanceMetric::L2) }
+            {
+                super::distance::distance(a, b, DistanceMetric::L2)
+            }
         }
         // 内积距离不使用 NEON 优化（收益不明显），委托标准实现
         DistanceMetric::InnerProduct => {

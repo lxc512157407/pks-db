@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use crate::storage::aeris_filter::AerisFilter;
 use crate::storage::bloom::FieldBloomFilters;
-use crate::storage::columnar_store::ZoneMap;
+use crate::storage::zone_map::ZoneMap;
 
 // ========================================================================
 // 块过滤上下文 (Block Filter Context)

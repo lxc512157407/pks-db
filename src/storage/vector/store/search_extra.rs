@@ -42,12 +42,16 @@ impl VectorStore {
         // A6: 搜索后反馈自学习闭环
         let latency_us = start.elapsed().as_micros() as u64;
         let result_count = results.len();
-        let k = result_count.max(1);
-        let accuracy = if result_count >= k {
-            0.95
+        // 范围搜索的准确率：基于距离阈值内的结果密度估算
+        // 如果有结果返回，说明搜索质量可接受；无结果时准确率为 0
+        let accuracy = if result_count > 0 {
+            // 使用对数衰减模型：结果越多准确率越高，但边际收益递减
+            let log_count = (result_count as f32).ln();
+            (log_count / (log_count + 1.0)).min(0.99)
         } else {
-            result_count as f32 / k.max(1) as f32
+            0.0
         };
+        let k = result_count.max(1);
         self.self_learning.feedback_query(
             query.len(),
             k,
@@ -234,10 +238,12 @@ impl VectorStore {
     /// accepted=false 表示用户拒绝，提高阈值（更严格）。
     /// 阈值在上次调整后的基础上继续调整，而非每次从默认值重新开始。
     pub fn feedback_cache(&mut self, accepted: bool) -> f32 {
-        static LAST_THRESHOLD: std::sync::Mutex<f32> = std::sync::Mutex::new(0.85);
-        let mut threshold = LAST_THRESHOLD.lock().unwrap();
-        let new_threshold = self.vcache_threshold.adjust_threshold(*threshold, accepted);
-        *threshold = new_threshold;
+        // M44 修复：从函数内 static（全局共享）改为实例字段，
+        // 每个 VectorStore 独立维护阈值，避免跨实例污染。
+        let new_threshold = self
+            .vcache_threshold
+            .adjust_threshold(self.feedback_threshold, accepted);
+        self.feedback_threshold = new_threshold;
         new_threshold
     }
 

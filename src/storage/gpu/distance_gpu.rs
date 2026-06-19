@@ -1,6 +1,9 @@
 /// GPU 批量 L2/余弦距离计算
 ///
-/// 论文支撑：FlashANNS (SIGMOD 2026) 分块加载 + 流水线
+/// 实现说明：批量上传 + 同步计算（非分块流水线）
+/// 参考：FlashANNS (SIGMOD 2026) 的分块加载 + 流水线重叠思想，
+/// 但当前实现为一次性整体上传 + submit_and_wait 同步等待，
+/// 尚未实现 upload[i] 与 compute[i-1] 的流水线重叠。
 /// 使用 Vulkan Compute Shader 实现批量向量距离计算
 use super::types::GpuContext;
 

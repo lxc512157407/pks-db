@@ -20,7 +20,14 @@ pub fn encode_record(record: &SecureRecord) -> Vec<u8> {
     let user = &record.sm9_user_id;
     let nonce = &record.nonce;
     let mut out = Vec::with_capacity(
-        V2_HEADER_LEN + provider.len() + cipher.len() + sig.len() + wrap.len() + user.len() + 2 + nonce.len(),
+        V2_HEADER_LEN
+            + provider.len()
+            + cipher.len()
+            + sig.len()
+            + wrap.len()
+            + user.len()
+            + 2
+            + nonce.len(),
     );
     write_header(&mut out, record, provider.len(), cipher.len(), sig.len());
     out.extend_from_slice(&(wrap.len() as u32).to_le_bytes());
@@ -67,7 +74,17 @@ fn write_header(
 
 fn decode_v1(data: &[u8]) -> Option<SecureRecord> {
     let (provider_len, cipher_len, hash, sig_len) = read_v1_lengths(data)?;
-    split_record(data, V1_HEADER_LEN, provider_len, cipher_len, sig_len, 0, 0, 0).map(|mut r| {
+    split_record(
+        data,
+        V1_HEADER_LEN,
+        provider_len,
+        cipher_len,
+        sig_len,
+        0,
+        0,
+        0,
+    )
+    .map(|mut r| {
         r.sm3_hash = hash;
         r
     })
@@ -114,6 +131,7 @@ fn read_v1_lengths(data: &[u8]) -> Option<(usize, usize, [u8; 32], usize)> {
     Some((provider_len, cipher_len, hash, sig_len))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn split_record(
     data: &[u8],
     start: usize,

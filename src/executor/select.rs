@@ -9,15 +9,12 @@
 /// - 职责链模式：按顺序执行多个处理步骤
 /// - 短路优化：遇到主键点查直接返回
 use super::field_security::FieldSecurity;
-use super::select_postprocess::json_to_column_value;
 use super::DsqpExecutor;
 use crate::cache::{get_filter_plan, prepare_filter, PlanCache};
 use crate::error::PksResult;
-use crate::execution::ffx_engine;
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::pks_backend::Row;
 use crate::storage::planner::QueryPlanner;
-use crate::storage::{FilterCondition, FilterGroup, FilterOptimizer, TableFilterContext};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -263,49 +260,41 @@ impl DsqpExecutor {
     }
 
     /// 执行过滤扫描，返回匹配的行列表
+    ///
+    /// # 架构说明：块级过滤在哪里生效
+    ///
+    /// 块级过滤（三级瀑布：Aeris → ZoneMap → Bloom）由存储后端在 `scan_filtered` 内部完成，
+    /// 不在 executor 层面调度。各后端实现如下：
+    ///
+    /// - **BitcaskBackend** (`bitcask_backend::scan::filtered_scan`)：
+    ///   - L1: FieldIndex 倒排索引（B68）→ 直接定位候选 key
+    ///   - L2: ZoneMap 块裁剪（A65）→ 跳过 min/max 不匹配的块
+    ///   - L3: 学习索引范围查找 → 按排序索引定位候选指针
+    ///   - L4: 逐行二进制字段匹配（行级过滤）
+    ///
+    /// - **PaxBackend** (`pax_backend::pax_table_scan::scan_filtered`)：
+    ///   - L1: Aeris 候选块筛选 → 范围条件裁剪块
+    ///   - L2: Bloom 块排除 → 等值条件裁剪块
+    ///   - L3: SIMD/标量行级过滤
+    ///   - L4: 缓冲区扫描
+    ///
+    /// # 历史：FilterOptimizer 为何被移除
+    ///
+    /// FilterOptimizer (`filter_optimizer::optimizer`) 设计为 executor 层的统一过滤调度器，
+    /// 通过 `TableFilterContext` 接收块级元数据（ZoneMap/Bloom/Aeris）后执行四级瀑布过滤。
+    /// 但 executor 层从未接入存储后端的真实元数据——`TableFilterContext::new(1)` 创建的是
+    /// 空上下文（1 个块、无元数据），导致 `select_strategy()` 恒返回 `FullScan`，
+    /// L1/L2/L3 三级全部跳过，候选列表恒为 `[0]`，"零候选提前终止"永远不可能触发。
+    ///
+    /// 因此移除了 executor 层的无效 FilterOptimizer 调用，块级过滤完全由存储后端内部负责。
     fn execute_filtered_scan(&self, req: &DsqpRequest) -> PksResult<Vec<Row>> {
         let filters = Self::extract_table_filters(&req.filters, &req.table);
         let rows = self.storage.scan_filtered(&req.table, &filters)?;
-
-        // A40: 用 FilterOptimizer 分析过滤字段 — 构建等值条件组并执行过滤管线
-        let mut filter_group = FilterGroup::new();
-        for (field, value) in &filters {
-            // 等值条件：value 是标量（非操作符对象如 {$gt: ...}）
-            if !value.is_object() {
-                if let Some(cv) = json_to_column_value(value) {
-                    filter_group.conditions.push(FilterCondition::Eq {
-                        field: field.clone(),
-                        value: cv,
-                    });
-                }
-            }
-        }
-        let mut optimizer = FilterOptimizer::new();
-        let ctx = TableFilterContext::new(1);
-        let (candidates, stats) = optimizer.filter(&filter_group, &ctx);
-
-        // A40: 消费 optimizer 结果 — 无候选块时提前返回空（optimizer 判定无数据满足条件）
-        if !filter_group.conditions.is_empty() && candidates.is_empty() {
-            tracing::debug!(
-                table = %req.table,
-                equality_conditions = filter_group.conditions.len(),
-                "A40: FilterOptimizer 零候选，提前终止"
-            );
-            return Ok(Vec::new());
-        }
-
-        // A52/A40: FFX Bitmap 对扫描结果做二次精确过滤（等值条件）
-        // 使用 FFX 引擎的 batch_evaluate 实现向量化过滤
-        let bitmap = ffx_engine::batch_evaluate(&rows, &filters);
-        let filtered = bitmap.materialize_rows(rows);
         tracing::debug!(
             table = %req.table,
-            scanned = bitmap.len(),
-            matched = bitmap.count(),
-            optimizer_candidates = stats.final_candidates,
-            equality_conditions = filter_group.conditions.len(),
-            "A40: FilterOptimizer 分析 + FFX Bitmap 二次过滤"
+            scanned = rows.len(),
+            "H6: scan_filtered 单次过滤（块级+行级均由存储层内部完成）"
         );
-        Ok(filtered)
+        Ok(rows)
     }
 }

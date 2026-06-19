@@ -1,14 +1,24 @@
 //! 自适应分词器，融合 AC 自动机 + 共现统计
+//!
+//! H101 真正修复：使用 RwLock 实现读写分离
+//! - tokenize() 使用 read() 锁，支持并发分词
+//! - feed_text() 使用 write() 锁更新共现统计
+//! - dirty 标志使用 AtomicBool，无锁检查
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::RwLock;
 
 use super::aho_corasick::AhoCorasick;
 use super::char_util::{is_cjk, is_separator};
 use super::cooccurrence::CooccurrenceEngine;
 
 /// 自适应分词器，融合 AC 自动机 + 共现统计
+///
+/// H101 真正修复：使用读写锁分离，tokenize 只需 read() 锁
 pub struct AdaptiveTokenizer {
-    ac: AhoCorasick,
-    cooc: CooccurrenceEngine,
-    dirty: bool, // AC 自动机是否需要重建 fail 链
+    ac: RwLock<AhoCorasick>,
+    cooc: RwLock<CooccurrenceEngine>,
+    dirty: AtomicBool, // AC 自动机是否需要重建 fail 链
 }
 
 impl Default for AdaptiveTokenizer {
@@ -20,59 +30,82 @@ impl Default for AdaptiveTokenizer {
 impl AdaptiveTokenizer {
     pub fn new() -> Self {
         AdaptiveTokenizer {
-            ac: AhoCorasick::new(),
-            cooc: CooccurrenceEngine::new(),
-            dirty: true,
+            ac: RwLock::new(AhoCorasick::new()),
+            cooc: RwLock::new(CooccurrenceEngine::new()),
+            dirty: AtomicBool::new(true),
         }
     }
 
     /// 添加词典词到 AC 自动机
-    pub fn add_dictionary_word(&mut self, word: &str) {
-        self.ac.add_word(word);
-        self.dirty = true;
+    pub fn add_dictionary_word(&self, word: &str) {
+        let mut ac = self.ac.write().unwrap_or_else(|e| e.into_inner());
+        ac.add_word(word);
+        self.dirty.store(true, Ordering::Release);
     }
 
     /// 处理文本更新共现统计
-    pub fn feed_text(&mut self, text: &str) {
-        self.cooc.feed_text(text);
+    pub fn feed_text(&self, text: &str) {
+        let mut cooc = self.cooc.write().unwrap_or_else(|e| e.into_inner());
+        cooc.feed_text(text);
     }
 
     /// 获取自动发现的词
     pub fn get_discovered_words(&self, min_count: usize) -> Vec<(String, u64)> {
-        self.cooc.get_discovered_words(min_count)
+        let cooc = self.cooc.read().unwrap_or_else(|e| e.into_inner());
+        cooc.get_discovered_words(min_count)
     }
 
     /// 自动提升高频 bigram 到词典
-    pub fn promote_to_dictionary(&mut self, min_count: usize) {
+    pub fn promote_to_dictionary(&self, min_count: usize) {
         let threshold = 1e-4; // PMI 阈值
-        let words = self.cooc.get_discovered_words(min_count);
+
+        // 先读取共现统计获取候选词
+        let words = {
+            let cooc = self.cooc.read().unwrap_or_else(|e| e.into_inner());
+            cooc.get_discovered_words(min_count)
+        };
+
+        // 获取写锁添加词典
+        let mut ac = self.ac.write().unwrap_or_else(|e| e.into_inner());
+        let cooc = self.cooc.read().unwrap_or_else(|e| e.into_inner());
+
         for (word, _count) in words {
             let chars: Vec<char> = word.chars().collect();
             if chars.len() == 2 {
                 let a = chars[0];
                 let b = chars[1];
-                if self.cooc.pmi_score(a, b) >= threshold {
-                    self.ac.add_word(&word);
-                    self.dirty = true;
+                if cooc.pmi_score(a, b) >= threshold {
+                    ac.add_word(&word);
+                    self.dirty.store(true, Ordering::Release);
                 }
             }
         }
     }
 
-    /// 确保 fail 链已构建
-    fn ensure_built(&mut self) {
-        if self.dirty {
-            self.ac.build_fail_links();
-            self.dirty = false;
+    /// 确保 fail 链已构建（内部方法，需要已持有写锁）
+    fn ensure_built_locked(ac: &mut AhoCorasick, dirty: &AtomicBool) {
+        if dirty.load(Ordering::Acquire) {
+            ac.build_fail_links();
+            dirty.store(false, Ordering::Release);
         }
     }
 
     /// 使用 AC 自动机 + 单字回退进行分词
-    pub fn tokenize(&mut self, text: &str) -> Vec<String> {
-        self.ensure_built();
+    ///
+    /// H101 真正修复：使用 read() 锁，只在需要重建时获取写锁
+    pub fn tokenize(&self, text: &str) -> Vec<String> {
         if text.is_empty() {
             return vec![];
         }
+
+        // 检查是否需要重建 fail 链
+        if self.dirty.load(Ordering::Acquire) {
+            let mut ac = self.ac.write().unwrap_or_else(|e| e.into_inner());
+            Self::ensure_built_locked(&mut ac, &self.dirty);
+        }
+
+        // 获取 read 锁进行分词
+        let ac = self.ac.read().unwrap_or_else(|e| e.into_inner());
 
         let chars: Vec<char> = text.chars().collect();
         let mut tokens = Vec::new();
@@ -90,7 +123,7 @@ impl AdaptiveTokenizer {
                     i += 1;
                 }
                 let seg: Vec<char> = chars[start..i].to_vec();
-                tokens.extend(self.tokenize_cjk(&seg));
+                tokens.extend(Self::tokenize_cjk_with_ac(&ac, &seg));
             } else {
                 // 拉丁/其他：按空白和标点拆分
                 let start = i;
@@ -107,9 +140,9 @@ impl AdaptiveTokenizer {
         tokens
     }
 
-    /// 对 CJK 段进行分词：AC 最长匹配 + bigram 回退
-    fn tokenize_cjk(&mut self, seg: &[char]) -> Vec<String> {
-        let matches = self.ac.match_longest(seg);
+    /// 对 CJK 段进行分词：AC 最长匹配 + bigram 回退（使用外部 AC 引用）
+    fn tokenize_cjk_with_ac(ac: &AhoCorasick, seg: &[char]) -> Vec<String> {
+        let matches = ac.match_longest(seg);
         if matches.is_empty() {
             return Self::emit_bigram_fallback(seg);
         }

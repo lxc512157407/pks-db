@@ -11,6 +11,7 @@
 //! - 性能优先：SM3 哈希 < 1µs/行，不影响写入吞吐
 
 mod guard;
+mod guard_helpers;
 mod integrity;
 
 pub use guard::{CryptoGuard, SM2_SIG_SIZE, SM3_HASH_SIZE};

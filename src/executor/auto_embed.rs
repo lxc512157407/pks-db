@@ -5,7 +5,7 @@
 //! 2. 查询嵌入状态 → 读取全局 EMBED_CONFIG / EMBED_MANAGER
 //! 3. 执行文本自动向量化 → 通过 EMBED_MANAGER.embed()
 
-use super::{DsqpExecutor, EMBED_CONFIG, EMBED_MANAGER};
+use super::DsqpExecutor;
 use crate::error::PksResult;
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::auto_embed::{AutoEmbedManager, DummyProvider, EmbedConfig};
@@ -48,19 +48,20 @@ impl DsqpExecutor {
 
         // 更新全局状态
         {
-            let mut cfg = EMBED_CONFIG.write().map_err(|e| {
+            let mut cfg = self.embed_config().write().map_err(|e| {
                 crate::error::PksError::Internal(format!("获取嵌入配置锁失败: {}", e))
             })?;
             *cfg = config;
         }
         {
-            let mut mgr = EMBED_MANAGER.write().map_err(|e| {
+            let mut mgr = self.embed_manager().write().map_err(|e| {
                 crate::error::PksError::Internal(format!("获取嵌入管理器锁失败: {}", e))
             })?;
             *mgr = manager;
         }
 
-        let cfg = EMBED_CONFIG
+        let cfg = self
+            .embed_config()
             .read()
             .map_err(|e| crate::error::PksError::Internal(format!("获取嵌入配置锁失败: {}", e)))?;
         Ok(DsqpResponse {
@@ -82,10 +83,11 @@ impl DsqpExecutor {
 
     /// 查询 Auto-Embed 状态
     pub fn execute_auto_embed_status(&self, _req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let cfg = EMBED_CONFIG
+        let cfg = self
+            .embed_config()
             .read()
             .map_err(|e| crate::error::PksError::Internal(format!("获取嵌入配置锁失败: {}", e)))?;
-        let mgr = EMBED_MANAGER.read().map_err(|e| {
+        let mgr = self.embed_manager().read().map_err(|e| {
             crate::error::PksError::Internal(format!("获取嵌入管理器锁失败: {}", e))
         })?;
 
@@ -114,7 +116,7 @@ impl DsqpExecutor {
             .and_then(|v| v.as_str())
             .ok_or_else(|| crate::error::PksError::ValidationError("需要 text 字段".into()))?;
 
-        let mgr = EMBED_MANAGER.read().map_err(|e| {
+        let mgr = self.embed_manager().read().map_err(|e| {
             crate::error::PksError::Internal(format!("获取嵌入管理器锁失败: {}", e))
         })?;
         let embedding = mgr.embed(text);

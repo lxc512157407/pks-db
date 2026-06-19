@@ -6,7 +6,6 @@
 mod helpers;
 
 use super::DsqpExecutor;
-use super::{INDEX_REBUILD_LOCK, VECTOR_STORES};
 use crate::error::PksResult;
 use crate::protocol::{DsqpErrorCode, DsqpRequest, DsqpResponse};
 use crate::storage::pks_backend::Row;
@@ -35,13 +34,13 @@ impl DsqpExecutor {
                 ..Default::default()
             });
         }
-        let _index_read_guard = INDEX_REBUILD_LOCK.read();
+        let _index_read_guard = self.index_rebuild_lock.read();
         let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
         // H74 修复：批量搜索是只读操作，使用 read() + clone Arc 避免写锁阻塞
         let store_arc = {
-            let stores = VECTOR_STORES
-                .read()
-                .map_err(|e| crate::error::PksError::Internal(format!("获取向量索引失败: {}", e)))?;
+            let stores = self.vector_stores().read().map_err(|e| {
+                crate::error::PksError::Internal(format!("获取向量索引失败: {}", e))
+            })?;
             match stores.get(&store_key) {
                 Some(s) => std::sync::Arc::clone(s),
                 None => return Ok(batch_search_store_not_found(&req.table)),
@@ -131,9 +130,9 @@ impl DsqpExecutor {
         target_table: &str,
         vector_field: Option<&str>,
     ) -> usize {
-        let _index_write_guard = INDEX_REBUILD_LOCK.write();
+        let _index_write_guard = self.index_rebuild_lock.write();
         let source_data: Vec<(VectorId, Vec<f32>, Option<Vec<u8>>)> = {
-            let stores = match VECTOR_STORES.read() {
+            let stores = match self.vector_stores().read() {
                 Ok(s) => s,
                 Err(_) => return 0,
             };
@@ -168,7 +167,7 @@ impl DsqpExecutor {
         );
 
         let mut merged = 0usize;
-        if let Ok(mut stores) = VECTOR_STORES.write() {
+        if let Ok(mut stores) = self.vector_stores().write() {
             let target_key = Self::vector_store_key(target_table, vector_field);
             if let Some(store) = stores.get_mut(&target_key) {
                 let mut store = store.lock();

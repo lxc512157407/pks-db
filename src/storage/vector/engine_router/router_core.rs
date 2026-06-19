@@ -1,11 +1,18 @@
 /// 多引擎向量搜索路由器 — 核心结构和基础操作
-use parking_lot::RwLock;
+use std::sync::mpsc;
+
+use parking_lot::{Mutex, RwLock};
 
 use super::super::crack_ivf::{CrackIvfConfig, CrackIvfIndex};
 use super::super::hnsw::{HnswConfig, HnswIndex, VectorId};
 use super::super::ivf_pq::{IvfPqConfig, IvfPqIndex};
 use super::super::quake_adaptive::{IndexCandidate, QuakePartitionManager, UTuneIndexSelector};
 use super::{EngineType, RouterConfig};
+
+/// FastHNSW 触发阈值（每 N 条插入触发一次后台优化）
+const FASTHNSW_THRESHOLD: usize = 5_000;
+/// RevisitingPG 触发阈值（每 N 条插入触发一次后台优化）
+const REVISITING_PG_THRESHOLD: usize = 20_000;
 
 /// 多引擎向量搜索路由器
 pub struct VectorEngineRouter {
@@ -28,6 +35,9 @@ pub struct VectorEngineRouter {
     pub(crate) crack_ivf: Option<CrackIvfIndex>,
     /// A26: GustANN GPU+SSD 协同搜索调度器（用于 batch_search 负载均衡统计）
     pub(crate) gustann_scheduler: std::sync::Mutex<super::super::turbo_quant::GustAnnScheduler>,
+    /// ER2: 后台异步优化的结果接收端（Mutex 包装以满足 Sync；
+    /// 内部 Option::None = 无待应用的优化）
+    pub(crate) pending_optimization: Mutex<Option<mpsc::Receiver<HnswIndex>>>,
 }
 
 impl VectorEngineRouter {
@@ -62,11 +72,14 @@ impl VectorEngineRouter {
             gustann_scheduler: std::sync::Mutex::new(
                 super::super::turbo_quant::GustAnnScheduler::default(),
             ),
+            pending_optimization: Mutex::new(None),
         }
     }
 
     /// 插入向量（自动路由引擎）
     pub fn insert(&mut self, id: VectorId, vector: Vec<f32>) -> bool {
+        // ER2: 先尝试应用上一轮后台优化的结果（非阻塞）
+        self.try_apply_pending_optimization();
         self.hnsw.insert(id, vector.clone());
         if !self.ivf_pq_trained {
             self.training_buffer.push(vector.clone());
@@ -91,21 +104,63 @@ impl VectorEngineRouter {
         if let Some(ref mut ci) = self.crack_ivf {
             ci.insert(id, vector.clone());
         }
-
-        // ER2 修复：降低同步图优化的频率以减少延迟突变。
-        // 原：每 1000 条触发 FastHNSW，每 5000 条触发 RevisitingPG
-        // 修复后：每 5000 条触发 FastHNSW，每 20000 条触发 RevisitingPG
-        // 这减少了 insert 路径中的同步阻塞频率，同时保持图质量。
-        // 长期方案应将优化移至异步后台线程。
-        if total > 0 && total.is_multiple_of(5000) {
-            let stats = self.hnsw.optimize_fasthnsw();
-            tracing::debug!(pruned = stats.pruned_edges, total, "FastHNSW 优化完成");
-        }
-        if total > 0 && total.is_multiple_of(20000) {
-            let stats = self.hnsw.optimize_revisiting_pg();
-            tracing::debug!(pruned = stats.total_pruned, total, "RevisitingPG 优化完成");
-        }
+        // ER2 修复：异步后台优化（不再阻塞 insert 路径）
+        self.maybe_trigger_optimization(total);
         true
+    }
+
+    /// ER2: 根据插入数量触发后台异步图优化
+    fn maybe_trigger_optimization(&mut self, total: usize) {
+        if total == 0 || self.pending_optimization.lock().is_some() {
+            return; // 已有优化在进行中，跳过本轮
+        }
+        if total.is_multiple_of(REVISITING_PG_THRESHOLD) {
+            self.spawn_background_optimization(true);
+        } else if total.is_multiple_of(FASTHNSW_THRESHOLD) {
+            self.spawn_background_optimization(false);
+        }
+    }
+
+    /// ER2: 启动后台线程执行图优化，通过 channel 回送结果
+    fn spawn_background_optimization(&mut self, include_revisiting_pg: bool) {
+        // 克隆当前索引快照供后台线程独立优化（HnswIndex 已派生 Clone）
+        let mut snapshot = self.hnsw.clone();
+        let (tx, rx) = mpsc::channel::<HnswIndex>();
+        std::thread::spawn(move || {
+            let stats = snapshot.optimize_fasthnsw();
+            tracing::debug!(pruned = stats.pruned_edges, "后台 FastHNSW 优化完成");
+            if include_revisiting_pg {
+                let stats = snapshot.optimize_revisiting_pg();
+                tracing::debug!(pruned = stats.total_pruned, "后台 RevisitingPG 优化完成");
+            }
+            // 优化完成后回送（若接收端已丢弃则忽略错误）
+            let _ = tx.send(snapshot);
+        });
+        *self.pending_optimization.lock() = Some(rx);
+    }
+
+    /// ER2: 非阻塞尝试应用后台优化结果（若已完成）
+    fn try_apply_pending_optimization(&mut self) {
+        let mut guard = self.pending_optimization.lock();
+        let Some(rx) = guard.as_mut() else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(new_hnsw) => {
+                // 后台优化完成，原子替换前台索引
+                self.hnsw = new_hnsw;
+                *guard = None;
+                tracing::debug!("应用后台图优化结果");
+            }
+            Err(mpsc::TryRecvError::Empty) => {
+                // 后台仍在执行，保留 receiver 等待下次尝试
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                // 后台线程异常退出，记录告警并丢弃
+                *guard = None;
+                tracing::warn!("后台图优化线程异常退出，丢弃本轮优化");
+            }
+        }
     }
 
     /// 删除向量
@@ -178,8 +233,7 @@ impl VectorEngineRouter {
         }
         // H25: 快照只取一次，避免全量 clone 两次造成双倍内存峰值
         let snapshot: Vec<(VectorId, Vec<f32>)> = self.hnsw.snapshot();
-        let all_vectors: Vec<Vec<f32>> =
-            snapshot.iter().map(|(_, v)| v.clone()).collect();
+        let all_vectors: Vec<Vec<f32>> = snapshot.iter().map(|(_, v)| v.clone()).collect();
         if all_vectors.len() < self.config.ivf_pq_config.nlist {
             return;
         }

@@ -140,7 +140,7 @@ impl Ivf2Index {
             let raw_threshold = (self.vectors.len() * 2).div_ceil(self.centroids.len().max(1));
             // 每个聚类最多容纳 nlist 的平均分配量的 2 倍，上限 1024 防止退化
             let avg_per_cluster = self.config.nlist.max(1);
-            let split_threshold = raw_threshold.min((avg_per_cluster * 2) as usize).max(64);
+            let split_threshold = raw_threshold.min(avg_per_cluster * 2).max(64);
             if self.centroids.len() < self.config.nlist
                 && self.clusters[nearest].len() > split_threshold
             {
@@ -189,7 +189,7 @@ impl Ivf2Index {
     /// 4. 精确排序
     pub fn search(&self, query: &[f32], k: usize, filters: &[AttrFilter]) -> Vec<(VectorId, f32)> {
         // 步骤 1: 属性过滤 — 收集满足所有过滤条件的向量集合
-        let attr_candidates = self.apply_filters(filters);
+        let attr_candidates = super::ivf2_helpers::apply_filters(&self.attr_inverted, filters);
 
         // 步骤 2: IVF 过滤 — 找到最近的 nprobe 个聚类
         let mut cluster_dists: Vec<(usize, f32)> = self
@@ -240,65 +240,6 @@ impl Ivf2Index {
         results.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
         results.truncate(k);
         results
-    }
-
-    /// 应用属性过滤条件，返回候选向量集合
-    fn apply_filters(&self, filters: &[AttrFilter]) -> Option<Vec<VectorId>> {
-        if filters.is_empty() {
-            return None; // 无过滤
-        }
-
-        let mut result: Option<Vec<VectorId>> = None;
-
-        for filter in filters {
-            let candidates = match filter {
-                AttrFilter::Eq(attr_name, attr_value) => {
-                    // 直接查倒排索引
-                    self.attr_inverted
-                        .get(attr_name)
-                        .and_then(|m| m.get(attr_value))
-                        .cloned()
-                        .unwrap_or_default()
-                }
-                AttrFilter::In(attr_name, values) => {
-                    // 多值查询
-                    let mut ids = Vec::new();
-                    if let Some(index) = self.attr_inverted.get(attr_name) {
-                        for v in values {
-                            if let Some(list) = index.get(v) {
-                                ids.extend(list.iter().copied());
-                            }
-                        }
-                    }
-                    ids
-                }
-                AttrFilter::Range(attr_name, min, max) => {
-                    // 范围查询：遍历该属性的所有值
-                    let mut ids = Vec::new();
-                    if let Some(index) = self.attr_inverted.get(attr_name) {
-                        for (value, list) in index {
-                            if let AttrValue::Int(n) = value {
-                                if n >= min && n <= max {
-                                    ids.extend(list.iter().copied());
-                                }
-                            }
-                        }
-                    }
-                    ids
-                }
-            };
-
-            // 取交集
-            match result {
-                None => result = Some(candidates),
-                Some(prev) => {
-                    let set: std::collections::HashSet<VectorId> = candidates.into_iter().collect();
-                    result = Some(prev.into_iter().filter(|id| set.contains(id)).collect());
-                }
-            }
-        }
-
-        result
     }
 
     /// 索引统计

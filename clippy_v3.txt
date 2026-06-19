@@ -1,0 +1,487 @@
+    Checking pks-db v0.6.0 (F:\datachain\pks-db)
+error: unused import: `VectorIndexType`
+ --> tests\diskann_tests.rs:5:60
+  |
+5 | use pks_db::storage::diskann::{DiskAnnIndex, VamanaConfig, VectorIndexType};
+  |                                                            ^^^^^^^^^^^^^^^
+  |
+  = note: `-D unused-imports` implied by `-D warnings`
+  = help: to override `-D warnings` add `#[allow(unused_imports)]`
+
+error: useless use of `vec!`
+   --> tests\diskann_tests.rs:134:32
+    |
+134 |     let results = index.search(&vec![1.5f32; 4], 1);
+    |                                ^^^^^^^^^^^^^^^^ help: you can use a slice directly: `&[1.5f32; 4]`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+    = note: `-D clippy::useless-vec` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::useless_vec)]`
+
+error: useless use of `vec!`
+   --> tests\diskann_tests.rs:164:32
+    |
+164 |     let results = index.search(&vec![5.0f32; 8], 1);
+    |                                ^^^^^^^^^^^^^^^^ help: you can use a slice directly: `&[5.0f32; 8]`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+
+error: useless use of `vec!`
+   --> tests\diskann_tests.rs:177:32
+    |
+177 |     let results = index.search(&vec![1.0f32; 8], 1);
+    |                                ^^^^^^^^^^^^^^^^ help: you can use a slice directly: `&[1.0f32; 8]`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+
+error: useless use of `vec!`
+   --> tests\diskann_tests.rs:217:32
+    |
+217 |     let results = index.search(&vec![250.0f32; 8], 10);
+    |                                ^^^^^^^^^^^^^^^^^^ help: you can use a slice directly: `&[250.0f32; 8]`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+
+error: could not compile `pks-db` (test "diskann_tests") due to 5 previous errors
+warning: build failed, waiting for other jobs to finish...
+error: useless use of `vec!`
+   --> tests\round1_bitcask_insert_tests.rs:244:28
+    |
+244 |           let special_keys = vec![
+    |  ____________________________^
+245 | |             b"key_with_underscore".to_vec(),
+246 | |             b"key-with-dash".to_vec(),
+247 | |             b"key.with.dot".to_vec(),
+...   |
+252 | |             b"key\twith\ttab".to_vec(),
+253 | |         ];
+    | |_________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+    = note: `-D clippy::useless-vec` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::useless_vec)]`
+help: you can use an array directly
+    |
+244 ~         let special_keys = [b"key_with_underscore".to_vec(),
+245 +             b"key-with-dash".to_vec(),
+246 +             b"key.with.dot".to_vec(),
+247 +             b"key:with:colon".to_vec(),
+248 +             b"key/with/slash".to_vec(),
+249 +             b"key with space".to_vec(),
+250 +             b"key\nwith\nnewline".to_vec(),
+251 ~             b"key\twith\ttab".to_vec()];
+    |
+
+error: could not compile `pks-db` (test "round1_bitcask_insert_tests") due to 1 previous error
+error: useless conversion to the same type: `std::string::String`
+  --> tests\data_correctness_tests.rs:62:34
+   |
+62 |             CompactValue::String(format!("user_{i}").into()),
+   |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^ help: consider removing `.into()`: `format!("user_{i}")`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_conversion
+   = note: `-D clippy::useless-conversion` implied by `-D warnings`
+   = help: to override `-D warnings` add `#[allow(clippy::useless_conversion)]`
+
+error: could not compile `pks-db` (test "data_correctness_tests") due to 1 previous error
+error: useless use of `vec!`
+    --> tests\round8_p2_security_tests.rs:1054:22
+     |
+1054 |         let fields = vec!["id", "password", "token", "phone", "name"];
+     |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: you can use an array directly: `["id", "password", "token", "phone", "name"]`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+     = note: `-D clippy::useless-vec` implied by `-D warnings`
+     = help: to override `-D warnings` add `#[allow(clippy::useless_vec)]`
+
+error: useless use of `vec!`
+    --> tests\round8_p2_security_tests.rs:1055:22
+     |
+1055 |           let values = vec![
+     |  ______________________^
+1056 | |             json!(1),
+1057 | |             json!("SuperSecret123!"),
+1058 | |             json!("jwt_token_abc"),
+1059 | |             json!("13900001111"),
+1060 | |             json!("Alice"),
+1061 | |         ];
+     | |_________^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+help: you can use an array directly
+     |
+1055 ~         let values = [json!(1),
+1056 +             json!("SuperSecret123!"),
+1057 +             json!("jwt_token_abc"),
+1058 +             json!("13900001111"),
+1059 ~             json!("Alice")];
+     |
+
+error: this comparison involving the minimum or maximum element for this type contains a case that is always true or always false
+  --> tests\tokenizer_tests.rs:56:34
+   |
+56 |     assert!(tokens.is_empty() || tokens.len() >= 0);
+   |                                  ^^^^^^^^^^^^^^^^^
+   |
+   = help: because `0` is the minimum value for this type, this comparison is always true
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#absurd_extreme_comparisons
+   = note: `#[deny(clippy::absurd_extreme_comparisons)]` on by default
+
+error: this comparison involving the minimum or maximum element for this type contains a case that is always true or always false
+  --> tests\tokenizer_tests.rs:63:34
+   |
+63 |     assert!(tokens.is_empty() || tokens.len() >= 0);
+   |                                  ^^^^^^^^^^^^^^^^^
+   |
+   = help: because `0` is the minimum value for this type, this comparison is always true
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#absurd_extreme_comparisons
+
+error: this comparison involving the minimum or maximum element for this type contains a case that is always true or always false
+  --> tests\tokenizer_tests.rs:70:13
+   |
+70 |     assert!(tokens.len() >= 0);
+   |             ^^^^^^^^^^^^^^^^^
+   |
+   = help: because `0` is the minimum value for this type, this comparison is always true
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#absurd_extreme_comparisons
+
+error: this comparison involving the minimum or maximum element for this type contains a case that is always true or always false
+  --> tests\tokenizer_tests.rs:88:35
+   |
+88 |     assert!(!tokens.is_empty() || tokens.len() >= 0);
+   |                                   ^^^^^^^^^^^^^^^^^
+   |
+   = help: because `0` is the minimum value for this type, this comparison is always true
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#absurd_extreme_comparisons
+
+error: this comparison involving the minimum or maximum element for this type contains a case that is always true or always false
+  --> tests\tokenizer_tests.rs:95:13
+   |
+95 |     assert!(tokens.len() >= 0);
+   |             ^^^^^^^^^^^^^^^^^
+   |
+   = help: because `0` is the minimum value for this type, this comparison is always true
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#absurd_extreme_comparisons
+
+error: this comparison involving the minimum or maximum element for this type contains a case that is always true or always false
+   --> tests\tokenizer_tests.rs:102:13
+    |
+102 |     assert!(tokens.len() >= 0);
+    |             ^^^^^^^^^^^^^^^^^
+    |
+    = help: because `0` is the minimum value for this type, this comparison is always true
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#absurd_extreme_comparisons
+
+error: this comparison involving the minimum or maximum element for this type contains a case that is always true or always false
+   --> tests\tokenizer_tests.rs:114:13
+    |
+114 |     assert!(tokens.len() >= 0);
+    |             ^^^^^^^^^^^^^^^^^
+    |
+    = help: because `0` is the minimum value for this type, this comparison is always true
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#absurd_extreme_comparisons
+
+error: you seem to be trying to use `match` for destructuring a single pattern. Consider using `if let`
+   --> tests\round5_integration_tests.rs:728:9
+    |
+728 | /         match invalid_table_resp {
+729 | |             Ok(resp) => assert!(resp.data.is_empty()),
+730 | |             Err(_) => {}
+731 | |         }
+    | |_________^ help: try: `if let Ok(resp) = invalid_table_resp { assert!(resp.data.is_empty()) }`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#single_match
+    = note: `-D clippy::single-match` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::single_match)]`
+
+error: this comparison involving the minimum or maximum element for this type contains a case that is always true or always false
+   --> tests\tokenizer_tests.rs:145:13
+    |
+145 |     assert!(tokens.len() >= 0);
+    |             ^^^^^^^^^^^^^^^^^
+    |
+    = help: because `0` is the minimum value for this type, this comparison is always true
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#absurd_extreme_comparisons
+
+error: this comparison involving the minimum or maximum element for this type contains a case that is always true or always false
+   --> tests\tokenizer_tests.rs:153:13
+    |
+153 |     assert!(tokens.len() >= 0);
+    |             ^^^^^^^^^^^^^^^^^
+    |
+    = help: because `0` is the minimum value for this type, this comparison is always true
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#absurd_extreme_comparisons
+
+error: this comparison involving the minimum or maximum element for this type contains a case that is always true or always false
+   --> tests\tokenizer_tests.rs:160:13
+    |
+160 |     assert!(tokens.len() >= 0);
+    |             ^^^^^^^^^^^^^^^^^
+    |
+    = help: because `0` is the minimum value for this type, this comparison is always true
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#absurd_extreme_comparisons
+
+error: comparison is useless due to type limits
+  --> tests\tokenizer_tests.rs:56:34
+   |
+56 |     assert!(tokens.is_empty() || tokens.len() >= 0);
+   |                                  ^^^^^^^^^^^^^^^^^
+   |
+   = note: `-D unused-comparisons` implied by `-D warnings`
+   = help: to override `-D warnings` add `#[allow(unused_comparisons)]`
+
+error: comparison is useless due to type limits
+  --> tests\tokenizer_tests.rs:63:34
+   |
+63 |     assert!(tokens.is_empty() || tokens.len() >= 0);
+   |                                  ^^^^^^^^^^^^^^^^^
+
+error: comparison is useless due to type limits
+  --> tests\tokenizer_tests.rs:70:13
+   |
+70 |     assert!(tokens.len() >= 0);
+   |             ^^^^^^^^^^^^^^^^^
+
+error: comparison is useless due to type limits
+  --> tests\tokenizer_tests.rs:88:35
+   |
+88 |     assert!(!tokens.is_empty() || tokens.len() >= 0);
+   |                                   ^^^^^^^^^^^^^^^^^
+
+error: comparison is useless due to type limits
+  --> tests\tokenizer_tests.rs:95:13
+   |
+95 |     assert!(tokens.len() >= 0);
+   |             ^^^^^^^^^^^^^^^^^
+
+error: comparison is useless due to type limits
+   --> tests\tokenizer_tests.rs:102:13
+    |
+102 |     assert!(tokens.len() >= 0);
+    |             ^^^^^^^^^^^^^^^^^
+
+error: comparison is useless due to type limits
+   --> tests\tokenizer_tests.rs:114:13
+    |
+114 |     assert!(tokens.len() >= 0);
+    |             ^^^^^^^^^^^^^^^^^
+
+error: comparison is useless due to type limits
+   --> tests\tokenizer_tests.rs:145:13
+    |
+145 |     assert!(tokens.len() >= 0);
+    |             ^^^^^^^^^^^^^^^^^
+
+error: comparison is useless due to type limits
+   --> tests\tokenizer_tests.rs:153:13
+    |
+153 |     assert!(tokens.len() >= 0);
+    |             ^^^^^^^^^^^^^^^^^
+
+error: comparison is useless due to type limits
+   --> tests\tokenizer_tests.rs:160:13
+    |
+160 |     assert!(tokens.len() >= 0);
+    |             ^^^^^^^^^^^^^^^^^
+
+error: length comparison to one
+   --> tests\round5_integration_tests.rs:940:17
+    |
+940 |                 select_resp.data.len() >= 1,
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: using `!is_empty` is clearer and more explicit: `!select_resp.data.is_empty()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#len_zero
+    = note: `-D clippy::len-zero` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::len_zero)]`
+
+error: useless conversion to the same type: `std::string::String`
+   --> tests\persistence_tests.rs:105:38
+    |
+105 |                 CompactValue::String(format!("user_{i}").into()),
+    |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^ help: consider removing `.into()`: `format!("user_{i}")`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_conversion
+    = note: `-D clippy::useless-conversion` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::useless_conversion)]`
+
+error: could not compile `pks-db` (test "tokenizer_tests") due to 20 previous errors
+error: could not compile `pks-db` (test "round8_p2_security_tests") due to 2 previous errors
+error: could not compile `pks-db` (test "persistence_tests") due to 1 previous error
+error: could not compile `pks-db` (test "round5_integration_tests") due to 2 previous errors
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\bm25_tests.rs:165:5
+    |
+165 |     params.variant = Bm25Variant::Classic;
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::bm25::Bm25Params { variant: Bm25Variant::Classic, ..Default::default() }` and removing relevant reassignments
+   --> tests\bm25_tests.rs:164:5
+    |
+164 |     let mut params = Bm25Params::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+    = note: `-D clippy::field-reassign-with-default` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::field_reassign_with_default)]`
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\bm25_tests.rs:177:5
+    |
+177 |     params.variant = Bm25Variant::BM25L;
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::bm25::Bm25Params { variant: Bm25Variant::BM25L, ..Default::default() }` and removing relevant reassignments
+   --> tests\bm25_tests.rs:176:5
+    |
+176 |     let mut params = Bm25Params::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\bm25_tests.rs:189:5
+    |
+189 |     params.variant = Bm25Variant::BM25Plus;
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::bm25::Bm25Params { variant: Bm25Variant::BM25Plus, ..Default::default() }` and removing relevant reassignments
+   --> tests\bm25_tests.rs:188:5
+    |
+188 |     let mut params = Bm25Params::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\bm25_tests.rs:201:5
+    |
+201 |     params.k1 = 1.2;
+    |     ^^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::bm25::Bm25Params { k1: 1.2, ..Default::default() }` and removing relevant reassignments
+   --> tests\bm25_tests.rs:200:5
+    |
+200 |     let mut params = Bm25Params::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: length comparison to one
+   --> tests\bm25_tests.rs:206:13
+    |
+206 |     assert!(results.len() >= 1);
+    |             ^^^^^^^^^^^^^^^^^^ help: using `!is_empty` is clearer and more explicit: `!results.is_empty()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#len_zero
+    = note: `-D clippy::len-zero` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::len_zero)]`
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\bm25_tests.rs:213:5
+    |
+213 |     params.b = 0.5;
+    |     ^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::bm25::Bm25Params { b: 0.5, ..Default::default() }` and removing relevant reassignments
+   --> tests\bm25_tests.rs:212:5
+    |
+212 |     let mut params = Bm25Params::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: length comparison to one
+   --> tests\bm25_tests.rs:289:13
+    |
+289 |     assert!(cn_results.len() >= 1 || en_results.len() >= 1);
+    |             ^^^^^^^^^^^^^^^^^^^^^ help: using `!is_empty` is clearer and more explicit: `!cn_results.is_empty()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#len_zero
+
+error: length comparison to one
+   --> tests\bm25_tests.rs:289:38
+    |
+289 |     assert!(cn_results.len() >= 1 || en_results.len() >= 1);
+    |                                      ^^^^^^^^^^^^^^^^^^^^^ help: using `!is_empty` is clearer and more explicit: `!en_results.is_empty()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#len_zero
+
+error: could not compile `pks-db` (test "bm25_tests") due to 8 previous errors
+error: this expression creates a reference which is immediately dereferenced by the compiler
+   --> tests\round2_bitcask_boundary_tests.rs:740:58
+    |
+740 |         let final_counter: i32 = String::from_utf8_lossy(&final_value.unwrap().as_slice())
+    |                                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `final_value.unwrap().as_slice()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#needless_borrow
+    = note: `-D clippy::needless-borrow` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::needless_borrow)]`
+
+error: casting to the same type is unnecessary (`i32` -> `i32`)
+   --> tests\round2_bitcask_boundary_tests.rs:752:30
+    |
+752 |             final_counter <= expected_max as i32,
+    |                              ^^^^^^^^^^^^^^^^^^^ help: try: `expected_max`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#unnecessary_cast
+    = note: `-D clippy::unnecessary-cast` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::unnecessary_cast)]`
+
+error: useless use of `vec!`
+   --> tests\round2_bitcask_boundary_tests.rs:436:29
+    |
+436 |           let abnormal_keys = vec![
+    |  _____________________________^
+437 | |             vec![0x00],             // null字符
+438 | |             vec![0xFF, 0xFE, 0xFD], // 高字节字符
+439 | |             vec![0x0A, 0x0D, 0x09], // 控制字符
+440 | |             vec![0x7F],             // DEL字符
+441 | |         ];
+    | |_________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+    = note: `-D clippy::useless-vec` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::useless_vec)]`
+help: you can use an array directly
+    |
+436 ~         let abnormal_keys = [vec![0x00],             // null字符
+437 ~             vec![0xFF, 0xFE, 0xFD], // 高字节字符
+438 ~             vec![0x0A, 0x0D, 0x09], // 控制字符
+439 ~             vec![0x7F]];
+    |
+
+error: it looks like the same item is being pushed into this `Vec`
+   --> tests\round10_p4_utility_tests.rs:181:13
+    |
+181 |             data.push(b'A');
+    |             ^^^^
+    |
+    = help: consider using `vec![b'A';SIZE]`
+    = help: or `data.extend(std::iter::repeat_n(b'A', SIZE))`
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#same_item_push
+    = note: `-D clippy::same-item-push` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::same_item_push)]`
+
+error: this call to `clone` can be replaced with `std::slice::from_ref`
+    --> tests\round10_p4_utility_tests.rs:1054:42
+     |
+1054 |         let size1 = estimate_blocks_size(&[col1.clone()]);
+     |                                          ^^^^^^^^^^^^^^^ help: try: `std::slice::from_ref(&col1)`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#cloned_ref_to_slice_refs
+     = note: `-D clippy::cloned-ref-to-slice-refs` implied by `-D warnings`
+     = help: to override `-D warnings` add `#[allow(clippy::cloned_ref_to_slice_refs)]`
+
+error: this call to `clone` can be replaced with `std::slice::from_ref`
+    --> tests\round10_p4_utility_tests.rs:1055:42
+     |
+1055 |         let size2 = estimate_blocks_size(&[col2.clone()]);
+     |                                          ^^^^^^^^^^^^^^^ help: try: `std::slice::from_ref(&col2)`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#cloned_ref_to_slice_refs
+
+error: could not compile `pks-db` (test "round2_bitcask_boundary_tests") due to 3 previous errors
+error: this call to `clone` can be replaced with `std::slice::from_ref`
+    --> tests\round10_p4_utility_tests.rs:1498:41
+     |
+1498 |         let size = estimate_blocks_size(&[column.clone()]);
+     |                                         ^^^^^^^^^^^^^^^^^ help: try: `std::slice::from_ref(&column)`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#cloned_ref_to_slice_refs
+
+error: could not compile `pks-db` (test "round10_p4_utility_tests") due to 4 previous errors

@@ -169,73 +169,6 @@ impl VamanaGraph {
         selected
     }
 
-    fn pq_distance(&self, code_a: &[u8], code_b: &[u8]) -> f32 {
-        let num_subspaces = self.pq_codec.config.num_subspaces;
-        let sub_dim = self.pq_codec.config.sub_dim();
-        if self.config.metric_code == 2 {
-            let mut total_dot = 0.0f32;
-            for s in 0..num_subspaces {
-                let ca = code_a[s] as usize;
-                let cb = code_b[s] as usize;
-                if ca < self.pq_codec.codebooks[s].len() && cb < self.pq_codec.codebooks[s].len() {
-                    let a = &self.pq_codec.codebooks[s][ca];
-                    let b = &self.pq_codec.codebooks[s][cb];
-                    for i in 0..sub_dim {
-                        total_dot += a[i] * b[i];
-                    }
-                }
-            }
-            return -total_dot;
-        }
-        let mut total = 0.0f32;
-        for s in 0..num_subspaces {
-            let ca = code_a[s] as usize;
-            let cb = code_b[s] as usize;
-            if ca < self.pq_codec.codebooks[s].len() && cb < self.pq_codec.codebooks[s].len() {
-                let a = &self.pq_codec.codebooks[s][ca];
-                let b = &self.pq_codec.codebooks[s][cb];
-                for i in 0..sub_dim {
-                    let diff = a[i] - b[i];
-                    total += diff * diff;
-                }
-            }
-        }
-        if self.config.metric_code == 1 {
-            total.sqrt()
-        } else {
-            total
-        }
-    }
-
-    fn find_medoid(&self) -> u32 {
-        let n = self.nodes.len();
-        if n == 0 {
-            return 0;
-        }
-        let sample_size = n.min(100);
-        let mut best_idx = 0u32;
-        let mut best_total = f32::MAX;
-        for i in 0..sample_size {
-            let mut total = 0.0f32;
-            for j in 0..sample_size {
-                if i != j {
-                    total += self.pq_distance(&self.nodes[i].pq_code, &self.nodes[j].pq_code);
-                }
-            }
-            if total < best_total {
-                best_total = total;
-                best_idx = i as u32;
-            }
-        }
-        best_idx
-    }
-
-    fn best_max_dist(&self, heap: &BinaryHeap<std::cmp::Reverse<(OrderedFloat, u32)>>) -> f32 {
-        heap.peek()
-            .map(|std::cmp::Reverse((OrderedFloat(d), _))| -*d)
-            .unwrap_or(f32::MAX)
-    }
-
     /// Search using PQ code approximate distance
     pub fn search(&self, query: &[f32], k: usize) -> Vec<(u64, f32)> {
         let n = self.nodes.len();
@@ -301,7 +234,9 @@ impl VamanaGraph {
 
     /// B110: 返回指定节点的邻居索引列表（用于 BFS 遍历）
     pub(crate) fn neighbors_of(&self, node_idx: u32) -> &[u32] {
-        self.nodes.get(node_idx as usize).map_or(&[], |n| &n.neighbors)
+        self.nodes
+            .get(node_idx as usize)
+            .map_or(&[], |n| &n.neighbors)
     }
 
     /// B110: 根据向量 ID 查找内部索引

@@ -40,7 +40,6 @@ pub struct BlockStats {
     pub encoding: Encoding,
     pub zone_map: Option<ZoneMap>,
 }
-
 // ========================================================================
 // 列存表
 // ========================================================================
@@ -70,6 +69,8 @@ impl ColumnarTable {
     }
 
     /// 插入一行
+    /// COL2 修复：块满后自动触发 compute_zone_map + auto_encode，
+    /// 不再需要外部显式调用 finalize()。
     pub fn insert_row(&mut self, row: HashMap<String, ColumnValue>) {
         for col_def in &self.schema.columns {
             let value = row.get(&col_def.name).cloned().unwrap_or(ColumnValue::Null);
@@ -81,6 +82,14 @@ impl ColumnarTable {
             }
 
             blocks.last_mut().unwrap().push(value);
+
+            // COL2 修复：如果当前块刚满，自动计算 Zone Map + 选择最优编码
+            if blocks.last().map(|b| b.is_full()).unwrap_or(false) {
+                if let Some(block) = blocks.last_mut() {
+                    block.compute_zone_map();
+                    block.auto_encode();
+                }
+            }
         }
         self.row_count += 1;
     }

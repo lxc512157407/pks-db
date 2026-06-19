@@ -1,0 +1,185 @@
+//! SM4-GCM 认证加密模式
+//!
+//! 基于 GB/T 36624-2018 / NIST SP 800-38D，实现 GCM 模式：
+//! - CTR 模式加密数据
+//! - GHASH 计算认证标签（含 AAD）
+//! - 96-bit 随机 nonce
+//!
+//! S2.6: 强制支持 AAD（关联数据认证），禁止裸 GCM 无 AAD 模式。
+//! S2.18: 从 `sm4.rs` 拆分至本文件，`sm4.rs` ≤ 300 行。
+
+use super::super::constant_time::constant_time_eq;
+use super::super::rng;
+use super::Sm4Cipher;
+use crate::error::PksResult;
+
+impl Sm4Cipher {
+    /// CTR 模式加密（GCM 内部使用）
+    ///
+    /// 返回 (密文, 最终计数器加密块)，后者用于 GHASH 标签计算。
+    pub fn encrypt_ctr(&self, icb: &[u8; 16], data: &[u8]) -> (Vec<u8>, [u8; 16]) {
+        let mut counter = *icb;
+        let mut result = Vec::with_capacity(data.len());
+
+        for chunk in data.chunks(16) {
+            let keystream = self.encrypt_block(&counter);
+            for (i, b) in chunk.iter().enumerate() {
+                result.push(b ^ keystream[i]);
+            }
+            incr_counter(&mut counter);
+        }
+
+        // 最后一个 keystream 块用于 GHASH 的最终计数器
+        let tag_counter = self.encrypt_block(&counter);
+        (result, tag_counter)
+    }
+
+    /// 生成随机 nonce 并 GCM 加密
+    ///
+    /// 输出格式：nonce(12) + tag(16) + ciphertext。
+    ///
+    /// S2.6: 增加 `aad` 参数支持关联数据认证，禁止裸 GCM 无 AAD 模式。
+    /// 若无需 AAD，可传入空切片 `&[]`。
+    pub fn encrypt_with_random_nonce(&self, plaintext: &[u8], aad: &[u8]) -> PksResult<Vec<u8>> {
+        let mut nonce = [0u8; 12];
+        rng::fill_random(&mut nonce)?;
+
+        let mut iv = [0u8; 16];
+        iv[..12].copy_from_slice(&nonce);
+        // GCM IV = nonce || 0x00000001
+        iv[15] = 1;
+
+        let (ciphertext, _) = self.encrypt_ctr(&iv, plaintext);
+
+        // H = E_K(0^128) — GHASH 的密钥
+        let h = self.encrypt_block(&[0u8; 16]);
+        // E_K(J0) — 用于最终标签异或
+        let e_j0 = self.encrypt_block(&iv);
+        let ghash_val = ghash(&h, aad, &ciphertext);
+
+        let mut tag = [0u8; 16];
+        for j in 0..16 {
+            tag[j] = e_j0[j] ^ ghash_val[j];
+        }
+
+        let mut result = Vec::with_capacity(12 + 16 + ciphertext.len());
+        result.extend_from_slice(&nonce);
+        result.extend_from_slice(&tag);
+        result.extend_from_slice(&ciphertext);
+        Ok(result)
+    }
+
+    /// 使用随机 nonce 的 GCM 解密
+    ///
+    /// 输入格式：nonce(12) + tag(16) + ciphertext。
+    /// 验证 GHASH 标签并返回明文；验证失败返回 `None`。
+    ///
+    /// S2.6: `aad` 必须与加密时传入的 AAD 一致。
+    pub fn decrypt_with_random_nonce(&self, ciphertext: &[u8], aad: &[u8]) -> Option<Vec<u8>> {
+        if ciphertext.len() < 12 + 16 {
+            return None;
+        }
+
+        let nonce = &ciphertext[..12];
+        let tag = &ciphertext[12..28];
+        let encrypted = &ciphertext[28..];
+
+        let mut iv = [0u8; 16];
+        iv[..12].copy_from_slice(nonce);
+        iv[15] = 1;
+
+        // CTR 解密与加密同构
+        let (plaintext, _) = self.encrypt_ctr(&iv, encrypted);
+
+        // 重新计算 GHASH 标签
+        let h = self.encrypt_block(&[0u8; 16]);
+        let e_j0 = self.encrypt_block(&iv);
+        let ghash_val = ghash(&h, aad, encrypted);
+
+        let mut computed_tag = [0u8; 16];
+        for j in 0..16 {
+            computed_tag[j] = e_j0[j] ^ ghash_val[j];
+        }
+
+        // 常量时间比较验证标签，避免时序侧信道
+        if constant_time_eq(tag, &computed_tag) {
+            Some(plaintext)
+        } else {
+            None
+        }
+    }
+}
+
+/// 128-bit 计数器加 1（大端）
+fn incr_counter(counter: &mut [u8; 16]) {
+    for byte in counter.iter_mut().rev() {
+        *byte = byte.wrapping_add(1);
+        if *byte != 0 {
+            break;
+        }
+    }
+}
+
+/// GHASH 乘法：GF(2^128) 上的乘法
+///
+/// 使用多项式 x^128 + x^7 + x^2 + x + 1（即 0xe1 << 120）。
+fn ghash_mul(x: &[u8; 16], h: &[u8; 16]) -> [u8; 16] {
+    let mut z = [0u8; 16];
+    let mut v = *h;
+
+    for i in 0..128 {
+        let byte_idx = i / 8;
+        let bit_idx = 7 - (i % 8);
+        let bit = (x[byte_idx] >> bit_idx) & 1;
+
+        if bit == 1 {
+            for (zj, vj) in z.iter_mut().zip(v.iter()) {
+                *zj ^= vj;
+            }
+        }
+
+        let lsb = v[15] & 1;
+        for j in (1..16).rev() {
+            v[j] = (v[j] >> 1) | ((v[j - 1] & 1) << 7);
+        }
+        v[0] >>= 1;
+        if lsb == 1 {
+            v[0] ^= 0xe1;
+        }
+    }
+
+    z
+}
+
+/// 计算 GHASH（支持 AAD）
+///
+/// 按照 GCM 标准处理 AAD || ciphertext || len(AAD)_bits || len(ciphertext)_bits。
+fn ghash(h: &[u8; 16], aad: &[u8], ciphertext: &[u8]) -> [u8; 16] {
+    let mut y = [0u8; 16];
+    ghash_absorb(&mut y, h, aad);
+    ghash_absorb(&mut y, h, ciphertext);
+
+    // 长度块：len(AAD)_bits || len(ciphertext)_bits
+    let mut block = [0u8; 16];
+    let aad_bits = (aad.len() as u64) * 8;
+    let ct_bits = (ciphertext.len() as u64) * 8;
+    block[..8].copy_from_slice(&aad_bits.to_be_bytes());
+    block[8..].copy_from_slice(&ct_bits.to_be_bytes());
+    for (yj, bj) in y.iter_mut().zip(block.iter()) {
+        *yj ^= bj;
+    }
+    ghash_mul(&y, h)
+}
+
+/// GHASH 吸收阶段：对每个 16 字节分块异或并乘以 H
+fn ghash_absorb(y: &mut [u8; 16], h: &[u8; 16], data: &[u8]) {
+    let mut block = [0u8; 16];
+    for chunk in data.chunks(16) {
+        block.fill(0);
+        block[..chunk.len()].copy_from_slice(chunk);
+        for (yj, bj) in y.iter_mut().zip(block.iter()) {
+            *yj ^= bj;
+        }
+        *y = ghash_mul(y, h);
+    }
+}

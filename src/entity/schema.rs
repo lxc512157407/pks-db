@@ -10,7 +10,8 @@ pub const SCHEMA_NAMESPACE: &str = "__schema";
 /// 序列化实体用于存储到 __schema 命名空间。
 /// B28: 使用 bincode 替代 JSON，与 KV 存储格式一致。
 pub fn serialize_entity(def: &EntityDef) -> crate::error::PksResult<Vec<u8>> {
-    bincode::serialize(def).map_err(|e| crate::error::PksError::Internal(format!("bincode 序列化失败: {}", e)))
+    bincode::serialize(def)
+        .map_err(|e| crate::error::PksError::Internal(format!("bincode 序列化失败: {}", e)))
 }
 
 /// 从 __schema 命名空间反序列化实体。
@@ -21,5 +22,6 @@ pub fn deserialize_entity(bytes: &[u8]) -> crate::error::PksResult<EntityDef> {
         return Ok(def);
     }
     // 回退到 JSON（兼容旧数据）
-    serde_json::from_slice(bytes).map_err(|e| crate::error::PksError::Internal(format!("JSON 反序列化失败: {}", e)))
+    serde_json::from_slice(bytes)
+        .map_err(|e| crate::error::PksError::Internal(format!("JSON 反序列化失败: {}", e)))
 }

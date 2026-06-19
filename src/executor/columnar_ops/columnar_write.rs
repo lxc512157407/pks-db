@@ -6,7 +6,6 @@
 //! 3. JSON ↔ ColumnValue 类型转换辅助函数
 
 use super::super::DsqpExecutor;
-use super::super::COLUMNAR_TABLES;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpErrorCode, DsqpRequest, DsqpResponse};
 use crate::storage::columnar_store::{ColumnDef, ColumnType, ColumnValue, ColumnarSchema};
@@ -63,7 +62,8 @@ impl DsqpExecutor {
         let num_cols = schema.columns.len();
 
         // 3. 写入列存管理器
-        let mut tables = COLUMNAR_TABLES
+        let mut tables = self
+            .columnar_tables()
             .write()
             .map_err(|e| PksError::Internal(format!("获取列存管理器失败: {}", e)))?;
         tables.create_table(schema);
@@ -97,7 +97,8 @@ impl DsqpExecutor {
             .ok_or_else(|| PksError::ValidationError("data.rows 不能为空".into()))?;
 
         // 2. 获取列存表
-        let mut tables = COLUMNAR_TABLES
+        let mut tables = self
+            .columnar_tables()
             .write()
             .map_err(|e| PksError::Internal(format!("获取列存管理器失败: {}", e)))?;
         let table = tables

@@ -62,24 +62,24 @@ impl CostModel {
     ///
     /// write_amp = 1.0 (append)
     ///           + compact_freq * survival_ratio
-    ///             where compact_freq = 1 / gc_sealed_threshold
+    ///             where compact_freq = 1 / gc_threshold_regions
     ///             survival_ratio = 1 - update_frequency
     fn estimate_write_amp(&self, params: &BitcaskParams, wl: &WorkloadProfile) -> f64 {
         // append 基础开销恒为 1
         let base = 1.0;
 
-        // compact 频率：gc_sealed_threshold 越大，compact 越少
+        // compact 频率：gc_threshold_regions 越大，compact 越少
         // 每个 region 大小为 region_size_mb，数据总量 data_size
         // 总 region 数 = data_size / region_size_bytes
-        let region_bytes = params.region_size_mb as u64 * 1024 * 1024;
+        let region_bytes = params.region_size_mb * 1024 * 1024;
         let total_regions = if region_bytes > 0 {
             wl.data_size as f64 / region_bytes as f64
         } else {
             1.0
         };
         // compact 次数 = 总 region 数 / gc_threshold（每 gc_threshold 个 region compact 一次）
-        let compact_count = if params.gc_sealed_threshold > 0 {
-            total_regions / params.gc_sealed_threshold as f64
+        let compact_count = if params.gc_threshold_regions > 0 {
+            total_regions / params.gc_threshold_regions as f64
         } else {
             total_regions
         };
@@ -108,7 +108,7 @@ impl CostModel {
     ///
     /// region_size 越大，Active 全扫描越慢
     fn estimate_read_amp(&self, params: &BitcaskParams, wl: &WorkloadProfile) -> f64 {
-        let region_bytes = params.region_size_mb as u64 * 1024 * 1024;
+        let region_bytes = params.region_size_mb * 1024 * 1024;
         let record_size = (wl.key_size + wl.value_size + 16) as u64; // 16 bytes overhead
         let records_per_region = region_bytes.checked_div(record_size).unwrap_or(1);
 
@@ -130,7 +130,7 @@ impl CostModel {
 
         // 混合读放大：按点查 vs 范围查询比例加权
         let point_ratio = 1.0 - wl.range_ratio;
-        let active_ratio = 1.0 / (params.gc_sealed_threshold.max(1) as f64 + 1.0); // Active 占比
+        let active_ratio = 1.0 / (params.gc_threshold_regions.max(1) as f64 + 1.0); // Active 占比
         let sealed_ratio = 1.0 - active_ratio;
 
         point_ratio * point_read_amp
@@ -143,13 +143,13 @@ impl CostModel {
     /// Bitcask 空间放大 = 实际磁盘 / 有效数据
     ///
     /// 旧版本在 compact 前一直占空间：
-    ///   space_amp ≈ 1 + update_frequency * gc_sealed_threshold
+    ///   space_amp ≈ 1 + update_frequency * gc_threshold_regions
     ///
     /// gc_threshold 越大，旧版本积累越多，空间放大越大
     fn estimate_space_amp(&self, params: &BitcaskParams, wl: &WorkloadProfile) -> f64 {
         // 每次更新产生一个旧版本，直到 GC 回收
-        // 平均旧版本数 = update_frequency * gc_sealed_threshold
-        let stale_multiplier = wl.update_frequency * params.gc_sealed_threshold as f64;
+        // 平均旧版本数 = update_frequency * gc_threshold_regions
+        let stale_multiplier = wl.update_frequency * params.gc_threshold_regions as f64;
 
         // 空间放大 = 有效数据(1.0) + 旧版本
         1.0 + stale_multiplier

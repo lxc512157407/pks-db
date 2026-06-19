@@ -4,6 +4,7 @@
 //! 用于 SM2/SM9 椭圆曲线运算和有限域运算。
 
 mod u256;
+mod u256_helpers;
 mod u512;
 mod u512_div;
 

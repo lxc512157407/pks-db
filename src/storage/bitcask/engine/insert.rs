@@ -1,9 +1,35 @@
 use super::error::EngineResult;
+use super::namespace::NamespaceRuntime;
 use crate::storage::bitcask::format;
 use crate::storage::bitcask::index::ReplaceResult;
 use std::sync::atomic::Ordering;
 
 impl super::PksEngine {
+    /// 当 key 为 8 字节 i64 且 namespace 已启用 DirectIndex 时，同步刷新 offset
+    ///
+    /// # 为什么需要这个函数
+    ///
+    /// `ensure_namespace` 会对 I64 主键表自动启用 DirectIndex。此后 `get()` 优先
+    /// 查 DirectIndex。若 update 路径（update_binary / update_atomic / update）
+    /// 仅调用 `engine.insert()` 而不刷新 DirectIndex，则 `get()` 始终返回旧 offset
+    /// 指向的过期数据，导致：
+    /// 1. 更新后读到的仍是旧值
+    /// 2. 空更新比较（old_bytes == new_bytes）永远失败 → 无限写入 → 幂等性失效
+    ///
+    /// 将 DirectIndex 刷新统一放在 engine.insert() 层，所有调用者（insert /
+    /// update_binary / update_atomic）自动受益，无需各自手动维护。
+    fn refresh_direct_index(ns: &NamespaceRuntime, key: &[u8], offset: u64) {
+        if key.len() == 8 {
+            let di_guard = ns.direct_index.read();
+            if let Some(ref di) = *di_guard {
+                // SAFETY: key.len() == 8 已检查，copy_from_slice 不会 panic
+                let mut arr = [0u8; 8];
+                arr.copy_from_slice(key);
+                di.set(i64::from_le_bytes(arr), offset);
+            }
+        }
+    }
+
     pub fn insert(&self, ns_name: &str, key: &[u8], value: &[u8]) -> EngineResult<u64> {
         let ns = self.get_ns_runtime(ns_name)?;
 
@@ -18,8 +44,8 @@ impl super::PksEngine {
                 0,
             )?
         } else {
-            format::encode_insert_payload(ns.id, key, value, 0, false)
-        }?;
+            format::encode_insert_payload(ns.id, key, value, 0, false)?
+        };
 
         let offset = self.regions.append(&payload)?;
         // H83: SAFETY — engine_ptr 指向 self（即 PksEngine），其生命周期覆盖整个闭包调用期间。
@@ -37,15 +63,23 @@ impl super::PksEngine {
                 ns.live_keys.write().insert(key.to_vec());
                 ns.record_count.fetch_add(1, Ordering::AcqRel);
                 // A90: 使用 fidx_worker 异步更新字段索引，避免阻塞写入
-                let _ = self.fidx_sender.send((ns_id, super::fidx_worker::FidxMsg::Insert(value.to_vec(), offset)));
+                let _ = self.fidx_sender.send((
+                    ns_id,
+                    super::fidx_worker::FidxMsg::Insert(value.to_vec(), offset),
+                ));
             }
             ReplaceResult::Replaced(old_offset) => {
                 ns.live_keys.write().insert(key.to_vec());
                 // A90: 使用 fidx_worker 异步更新字段索引，避免阻塞写入
-                let _ = self.fidx_sender.send((ns_id, super::fidx_worker::FidxMsg::Replace(old_offset, value.to_vec(), offset)));
+                let _ = self.fidx_sender.send((
+                    ns_id,
+                    super::fidx_worker::FidxMsg::Replace(old_offset, value.to_vec(), offset),
+                ));
             }
             ReplaceResult::NeedGrow => unreachable!("grow should be handled internally"),
         }
+        // 刷新 DirectIndex：保证 update 路径也能被 get() 正确读到（修复 Plan 3 幂等性 bug）
+        Self::refresh_direct_index(&ns, key, offset);
         Ok(offset)
     }
 
@@ -75,8 +109,8 @@ impl super::PksEngine {
                     0,
                 )?
             } else {
-                format::encode_insert_payload(ns_id, key, value, 0, false)
-            }?;
+                format::encode_insert_payload(ns_id, key, value, 0, false)?
+            };
             encoded_payloads.push(payload);
         }
 
@@ -127,7 +161,11 @@ impl super::PksEngine {
             // A90: 使用 fidx_worker 异步更新字段索引，避免阻塞写入
             let _ = self.fidx_sender.send((
                 ns_id,
-                super::fidx_worker::FidxMsg::Replace(*old_offset, pairs[*pair_idx].1.clone(), *new_offset),
+                super::fidx_worker::FidxMsg::Replace(
+                    *old_offset,
+                    pairs[*pair_idx].1.clone(),
+                    *new_offset,
+                ),
             ));
         }
         for (pair_idx, offset) in &fidx_inserts {
@@ -146,6 +184,11 @@ impl super::PksEngine {
             replace_count = fidx_replaces.len(),
             "insert_many: fidx 同步更新完成"
         );
+
+        // 刷新 DirectIndex：与单条 insert 保持一致，保证批量写入后 get() 路径正确
+        for (i, offset) in batch.offsets.iter().enumerate() {
+            Self::refresh_direct_index(&ns, &pairs[i].0, *offset);
+        }
 
         Ok(batch.offsets.clone())
     }

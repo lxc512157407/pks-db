@@ -27,19 +27,25 @@ impl HnswIndex {
         }
 
         let live_count = self.id_map.len();
+        if live_count == 0 {
+            return base_ef;
+        }
         // OPT-8: SmallVec 栈上分配，避免每次查询的堆分配
         //
         // 采样最多 50 个距离（200 字节），用 SmallVec<[f32; 64]>（256 字节）
         // 完全在栈上，消除堆分配开销。这是每次查询的热路径。
         let mut distances: SmallVec<[f32; 64]> = SmallVec::with_capacity(sample_size);
-        for sample_idx in 0..sample_size {
-            let target_rank = sample_idx * live_count / sample_size;
-            if let Some(node) = self
-                .nodes
-                .iter()
-                .filter_map(|node_opt| node_opt.as_ref())
-                .nth(target_rank)
-            {
+        // HNNSW2: 单次遍历步长采样，替代原先 .nth(target_rank) 的 O(target_rank) 查找。
+        // 原实现总复杂度 O(sample_size × live_count)；修复后 O(live_count) 单次扫描。
+        // 步长 = live_count / sample_size，对存活的节点按步长均匀采样。
+        let stride = (live_count / sample_size).max(1);
+        let mut live_idx = 0usize;
+        for node_opt in &self.nodes {
+            let node = match node_opt {
+                Some(n) => n,
+                None => continue,
+            };
+            if live_idx.is_multiple_of(stride) && distances.len() < sample_size {
                 // OPT-3: 启用 neon feature 时使用 NEON 加速距离计算
                 #[cfg(feature = "neon")]
                 let dist = super::super::distance_neon(query, &node.vector, self.config.metric);
@@ -48,6 +54,7 @@ impl HnswIndex {
                     super::super::distance::distance(query, &node.vector, self.config.metric);
                 distances.push(dist);
             }
+            live_idx += 1;
         }
 
         if distances.is_empty() {

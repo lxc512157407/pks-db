@@ -173,7 +173,7 @@ impl FilterOptimizer {
     fn check_zone_map(
         &self,
         cond: &FilterCondition,
-        zm: &crate::storage::columnar_store::ZoneMap,
+        zm: &crate::storage::zone_map::ZoneMap,
     ) -> bool {
         match cond {
             FilterCondition::Eq { value, .. } => zm.may_contain(value),

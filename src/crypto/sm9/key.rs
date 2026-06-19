@@ -2,6 +2,8 @@
 //!
 //! 包含主密钥（KGC）生成和用户私钥生成。
 //! SM9 是基于标识的密码算法，无需数字证书。
+//!
+//! S2.15/S2.16: 主密钥与用户私钥离开作用域时自动清零（使用 `zeroize`）。
 
 use super::super::big_int::U256;
 use super::super::ec::{EcPoint, Sm9Curve};
@@ -10,15 +12,20 @@ use super::super::rng;
 use super::super::sm3::Sm3Hash;
 use super::g2::{ec2_scalar_mul, g2_generator, EcPoint2};
 use crate::error::{PksError, PksResult};
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// SM9 主密钥（KGC — 密钥生成中心）
 ///
 /// H49: master_public 改为 G2 点（EcPoint2），符合 SM9 标准。
 /// Ppub = [ks]·P2，其中 P2 是 G2 生成元。
-#[derive(Debug)]
+///
+/// S2.15: 使用 `ZeroizeOnDrop` 在 Drop 时擦除主私钥 ks。
+#[derive(Debug, ZeroizeOnDrop)]
 pub struct Sm9MasterKey {
+    #[zeroize(skip)]
     pub master_public: EcPoint2,
     pub master_private: U256,
+    #[zeroize(skip)]
     pub(crate) curve: Sm9Curve,
 }
 
@@ -96,6 +103,8 @@ impl Sm9MasterKey {
 /// SM9 用户私钥
 ///
 /// H49: master_public 改为 EcPoint2（G2 点）。
+///
+/// S2.16: 离开作用域时擦除私钥点与标量，防止用户私钥残留。
 #[derive(Debug, Clone)]
 pub struct Sm9UserKey {
     pub user_id: Vec<u8>,
@@ -106,6 +115,17 @@ pub struct Sm9UserKey {
     pub(crate) private_scalar: U256,
     /// 主公钥（G2 点）
     pub master_public: EcPoint2,
+}
+
+/// S2.16: 用户私钥离开作用域时清零。
+///
+/// 同时清零私钥点（x、y 坐标）与私钥标量，避免敏感数据残留。
+impl Drop for Sm9UserKey {
+    fn drop(&mut self) {
+        self.private_key.x.v.zeroize();
+        self.private_key.y.v.zeroize();
+        self.private_scalar.zeroize();
+    }
 }
 
 /// 将数据哈希为标量（mod n），使用 SM3

@@ -6,7 +6,7 @@
 //! 3. 处理 TTL 过期数据
 
 use super::select::{remove_global_secondary_index_key, update_global_secondary_index};
-use super::{DsqpExecutor, INDEX_REBUILD_LOCK};
+use super::DsqpExecutor;
 use crate::cache;
 use crate::error::PksResult;
 use crate::protocol::{DsqpRequest, DsqpResponse};
@@ -75,9 +75,9 @@ impl DsqpExecutor {
             }
 
             // 5. 同步索引：清理旧索引，重建新索引（含 auto-embed）
-            let _index_write_guard = INDEX_REBUILD_LOCK.write();
-            Self::remove_vector_index(&req.table, row.key);
-            Self::remove_text_index(&req.table, row.key);
+            let _index_write_guard = self.index_rebuild_lock.write();
+            self.remove_vector_index(&req.table, row.key);
+            self.remove_text_index(&req.table, row.key);
             let mut row_data = data_map.clone();
             // 合并已有数据，确保 rebuild 能读到完整字段
             if let Some(existing) = self.storage.get(&req.table, row.key)? {
@@ -87,7 +87,7 @@ impl DsqpExecutor {
                         .or_insert_with(|| v.to_json_value());
                 }
             }
-            Self::rebuild_indexes(&req.table, row.key, &mut row_data)?;
+            self.rebuild_indexes(&req.table, row.key, &mut row_data)?;
 
             // 6. 获取更新后的数据
             if let Some(new_row) = self.storage.get(&req.table, row.key)? {

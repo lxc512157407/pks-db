@@ -241,7 +241,7 @@ mod bitcask_insert_round1_tests {
         let namespace = "special_ns";
         engine.create_namespace(namespace).unwrap();
 
-        let special_keys = vec![
+        let special_keys = [
             b"key_with_underscore".to_vec(),
             b"key-with-dash".to_vec(),
             b"key.with.dot".to_vec(),

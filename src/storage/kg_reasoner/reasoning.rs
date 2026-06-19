@@ -134,7 +134,8 @@ impl KnowledgeGraph {
 
     /// 路径推理：沿谓词链推理
     pub fn path_query(&self, start: &str, predicates: &[String]) -> Vec<String> {
-        self.query_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.query_count
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut current: HashSet<String> = vec![start.to_string()].into_iter().collect();
 
         for pred in predicates {
@@ -165,7 +166,8 @@ impl KnowledgeGraph {
         predicate: &str,
         max_depth: usize,
     ) -> HashSet<String> {
-        self.query_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.query_count
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut visited = HashSet::new();
         visited.insert(start.to_string());
         let mut queue = VecDeque::new();
@@ -193,7 +195,8 @@ impl KnowledgeGraph {
 
     /// 反向链推理
     pub fn backward_chain(&mut self, target: &TriplePattern, max_steps: usize) -> Vec<Triple> {
-        self.query_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.query_count
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut results = Vec::new();
         let mut step = 0;
 

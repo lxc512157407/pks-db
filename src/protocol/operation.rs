@@ -1,6 +1,5 @@
 /// DSQP operation enum and Display implementation
 use serde::{Deserialize, Serialize};
-use std::str::FromStr;
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -76,6 +75,81 @@ pub enum DsqpOperation {
     QueryView,
 }
 
+impl DsqpOperation {
+    /// MCP2 修复：返回所有操作变体的规范名称列表。
+    ///
+    /// 用于 MCP `resources/read` 与 `initialize` 自动派生操作清单，
+    /// 避免硬编码列表与 enum 不同步。
+    pub fn all_operation_names() -> Vec<&'static str> {
+        // 注意：必须与下面 Display 实现的字符串严格一一对应。
+        // 新增 DsqpOperation 变体时只需在此处与 Display 同步添加一行。
+        [
+            "select",
+            "insert",
+            "upsert",
+            "update",
+            "delete",
+            "aggregate",
+            "vectorsearch",
+            "textsearch",
+            "hybridsearch",
+            "observe",
+            "actuate",
+            "subscribe",
+            "remember",
+            "recall",
+            "forget",
+            "saga",
+            "pipeline",
+            "call",
+            "begin",
+            "commit",
+            "rollback",
+            "dedup_check",
+            "dedup_find",
+            "graph_add_edge",
+            "graph_query_edge",
+            "graph_query_degree",
+            "graph_top_nodes",
+            "alt_index_build",
+            "alt_index_lookup",
+            "alt_index_stats",
+            "camal_tune",
+            "camal_status",
+            "kg_add_triple",
+            "kg_query",
+            "kg_path_query",
+            "kg_transitive_closure",
+            "kg_forward_reason",
+            "kg_stats",
+            "columnar_create",
+            "columnar_insert",
+            "columnar_scan",
+            "columnar_aggregate",
+            "columnar_filter",
+            "auto_embed_config",
+            "auto_embed_status",
+            "graph_rag_insert",
+            "graph_rag_search",
+            "graph_rag_communities",
+            "graph_rag_batch_search",
+            "diskann_search",
+            "backup",
+            "restore",
+            "vector_compact",
+            "vector_range_search",
+            "dedup_vector",
+            "batch_vector_search",
+            "vector_merge",
+            "vector_stats",
+            "create_view",
+            "drop_view",
+            "query_view",
+        ]
+        .to_vec()
+    }
+}
+
 impl std::fmt::Display for DsqpOperation {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -141,96 +215,5 @@ impl std::fmt::Display for DsqpOperation {
             Self::DropView => write!(f, "drop_view"),
             Self::QueryView => write!(f, "query_view"),
         }
-    }
-}
-
-/// PR1 修复：统一 parse 入口，消除 Display 和 parse_operation 两处重复维护。
-///
-/// saga_ops::parse_operation 之前独立维护一份 match 表，新增操作需同时改两处。
-/// 现在由 FromStr 提供唯一的反向映射，parse_operation 直接调用本实现。
-impl FromStr for DsqpOperation {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let lower = s.to_lowercase();
-        let op = match lower.as_str() {
-            // 基础 CRUD
-            "select" => Self::Select,
-            "insert" => Self::Insert,
-            "upsert" => Self::Upsert,
-            "update" => Self::Update,
-            "delete" => Self::Delete,
-            "aggregate" => Self::Aggregate,
-            // 向量/文本/混合搜索（含 snake_case 别名）
-            "vectorsearch" | "vector_search" => Self::VectorSearch,
-            "textsearch" | "text_search" => Self::TextSearch,
-            "hybridsearch" | "hybrid_search" => Self::HybridSearch,
-            // Agent Memory
-            "observe" => Self::Observe,
-            "actuate" => Self::Actuate,
-            "subscribe" => Self::Subscribe,
-            "remember" => Self::Remember,
-            "recall" => Self::Recall,
-            "forget" => Self::Forget,
-            // 事务 & 工作流
-            "saga" => Self::Saga,
-            "pipeline" => Self::Pipeline,
-            "call" => Self::Call,
-            "begin" => Self::Begin,
-            "commit" => Self::Commit,
-            "rollback" => Self::Rollback,
-            // 去重
-            "dedup_check" => Self::DedupCheck,
-            "dedup_find" => Self::DedupFind,
-            // 图操作
-            "graph_add_edge" => Self::GraphAddEdge,
-            "graph_query_edge" => Self::GraphQueryEdge,
-            "graph_query_degree" => Self::GraphQueryDegree,
-            "graph_top_nodes" => Self::GraphTopNodes,
-            // ALT-Index + CAMAL
-            "alt_index_build" => Self::AltIndexBuild,
-            "alt_index_lookup" => Self::AltIndexLookup,
-            "alt_index_stats" => Self::AltIndexStats,
-            "camal_tune" => Self::CamalTune,
-            "camal_status" => Self::CamalStatus,
-            // 知识图谱
-            "kg_add_triple" => Self::KgAddTriple,
-            "kg_query" => Self::KgQuery,
-            "kg_path_query" => Self::KgPathQuery,
-            "kg_transitive_closure" => Self::KgTransitiveClosure,
-            "kg_forward_reason" => Self::KgForwardReason,
-            "kg_stats" => Self::KgStats,
-            // 列存引擎
-            "columnar_create" => Self::ColumnarCreate,
-            "columnar_insert" => Self::ColumnarInsert,
-            "columnar_scan" => Self::ColumnarScan,
-            "columnar_aggregate" => Self::ColumnarAggregate,
-            "columnar_filter" => Self::ColumnarFilter,
-            // Auto-Embed + GraphRAG
-            "auto_embed_config" => Self::AutoEmbedConfig,
-            "auto_embed_status" => Self::AutoEmbedStatus,
-            "graph_rag_insert" => Self::GraphRagInsert,
-            "graph_rag_search" => Self::GraphRagSearch,
-            "graph_rag_communities" => Self::GraphRagCommunities,
-            "graph_rag_batch_search" => Self::GraphRagBatchSearch,
-            // DiskANN
-            "diskann_search" => Self::DiskAnnSearch,
-            // 备份/恢复
-            "backup" => Self::Backup,
-            "restore" => Self::Restore,
-            // 索引维护
-            "vector_compact" => Self::VectorCompact,
-            "vector_range_search" => Self::VectorRangeSearch,
-            "dedup_vector" => Self::DedupVector,
-            // v3.8 论文优化
-            "batch_vector_search" => Self::BatchVectorSearch,
-            "vector_merge" => Self::VectorMerge,
-            "vector_stats" => Self::VectorStats,
-            "create_view" => Self::CreateView,
-            "drop_view" => Self::DropView,
-            "query_view" => Self::QueryView,
-            _ => return Err(format!("未知操作 '{}'（可能是拼写错误）", s)),
-        };
-        Ok(op)
     }
 }

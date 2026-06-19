@@ -11,69 +11,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 impl BitcaskBackend {
-    /// 保存到事务快照
-    ///
-    /// A75: 只在 `txn_id` 为 `Some(id)` 时保存到指定事务；
-    /// `None` 时跳过（非事务操作不需要快照）。
-    pub(crate) fn save_to_snapshot(
-        &self,
-        table: &str,
-        key: i64,
-        old_bytes: &[u8],
-        txn_id: Option<&str>,
-    ) -> PksResult<()> {
-        // A75: 非事务操作（txn_id=None）不保存快照
-        let id = match txn_id {
-            Some(id) => id,
-            None => return Ok(()),
-        };
-
-        let snapshot_key = format!("{}\x00{}", table, key);
-        let mut txns = self
-            .transactions
-            .write()
-            .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?;
-        if let Some(txn) = txns.get_mut(id) {
-            if txn.status == crate::storage::pks_backend::TransactionStatus::Active
-                && !txn.snapshot.contains_key(&snapshot_key)
-            {
-                txn.snapshot.insert(snapshot_key, old_bytes.to_vec());
-            }
-        }
-        Ok(())
-    }
-
-    /// A76: 为事务保存插入记录快照（rollback 时删除该行）
-    ///
-    /// snapshot_key 格式 `insert:{table}\x00{key}`，old_bytes 为空。
-    /// A75: 只在 `txn_id` 为 `Some(id)` 时保存；`None` 时跳过。
-    pub(crate) fn save_insert_to_snapshot(
-        &self,
-        table: &str,
-        key: i64,
-        txn_id: Option<&str>,
-    ) -> PksResult<()> {
-        // A75: 非事务操作不保存快照
-        let id = match txn_id {
-            Some(id) => id,
-            None => return Ok(()),
-        };
-
-        let snapshot_key = format!("insert:{}\x00{}", table, key);
-        let mut txns = self
-            .transactions
-            .write()
-            .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?;
-        if let Some(txn) = txns.get_mut(id) {
-            if txn.status == crate::storage::pks_backend::TransactionStatus::Active
-                && !txn.snapshot.contains_key(&snapshot_key)
-            {
-                txn.snapshot.insert(snapshot_key, Vec::new());
-            }
-        }
-        Ok(())
-    }
-
     /// 更新记录
     pub(crate) fn update_impl(
         &self,
@@ -132,6 +69,31 @@ impl BitcaskBackend {
         self.engine
             .insert(table, &key_bytes, &data)
             .map_err(|e| PksError::StorageError(e.to_string()))?;
+
+        // [DIAG] 立即验证 engine.get 是否返回刚写入的 data
+        let verify = self
+            .engine
+            .get(table, &key_bytes)
+            .map_err(|e| PksError::StorageError(e.to_string()))?;
+        match &verify {
+            Some(v) if v == &data => {
+                eprintln!("DIAG_VERIFY: OK — get after insert matches written data");
+            }
+            Some(v) => {
+                eprintln!(
+                    "DIAG_VERIFY: MISMATCH — written {} bytes, got {} bytes. \
+                     written_tail={:02x?} got_tail={:02x?}",
+                    data.len(),
+                    v.len(),
+                    &data[data.len().saturating_sub(6)..],
+                    &v[v.len().saturating_sub(6)..],
+                );
+            }
+            None => {
+                eprintln!("DIAG_VERIFY: GET RETURNED NONE after insert!");
+            }
+        }
+
         self.record_cache
             .write()
             .entry(table.to_string())
@@ -161,45 +123,65 @@ impl BitcaskBackend {
         self.ensure_namespace(table)?;
         let key_bytes = key.to_le_bytes();
 
-        if let Some(old_bytes) = self
+        let old_bytes = self
             .engine
             .get(table, &key_bytes)
-            .map_err(|e| PksError::StorageError(e.to_string()))?
-        {
-            self.save_to_snapshot(table, key, &old_bytes, txn_id)?;
+            .map_err(|e| PksError::StorageError(e.to_string()))?;
+
+        let (row, data) = self.assemble_binary_row(table, key, updates, &old_bytes)?;
+
+        // 新旧值相同则跳过 WAL 空更新（Plan 3 S3.2：禁止无意义的 WAL 写入）
+        if old_bytes.as_ref() == Some(&data) {
+            self.noop_skip_count
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return Ok(());
+        }
+        // [DIAG] 打印字节差异
+        if let Some(ref old) = old_bytes {
+            eprintln!(
+                "DIAG_UPDATE: table={} key={} old_len={} new_len={} \
+                 old_hdr={:02x?} new_hdr={:02x?} \
+                 old_tail={:02x?} new_tail={:02x?}",
+                table,
+                key,
+                old.len(),
+                data.len(),
+                &old[..old.len().min(17)],
+                &data[..data.len().min(17)],
+                &old[old.len().saturating_sub(10)..],
+                &data[data.len().saturating_sub(10)..],
+            );
         }
 
-        let field_names = get_field_names(table);
-        let mut row = if let Some(bytes) = self
-            .engine
-            .get(table, &key_bytes)
-            .map_err(|e| PksError::StorageError(e.to_string()))?
-        {
-            deserialize_row(&bytes, table).unwrap_or_else(|| Row {
-                key,
-                field_names: field_names.clone(),
-                values: SmallVec::new(),
-            })
-        } else {
-            Row {
-                key,
-                field_names: field_names.clone(),
-                values: SmallVec::new(),
-            }
-        };
-
-        for (i, val) in updates.iter().enumerate() {
-            if i < field_names.len() {
-                row.set(&field_names[i], val.clone());
-            }
+        if let Some(ref old) = old_bytes {
+            self.save_to_snapshot(table, key, old, txn_id)?;
         }
 
-        row.key = key;
-        let plain = serialize_row(&row, table);
-        let data = self.seal_value_bytes(&plain)?;
         self.engine
             .insert(table, &key_bytes, &data)
             .map_err(|e| PksError::StorageError(e.to_string()))?;
+
+        // [DIAG] 验证 update 路径的 engine.get 一致性
+        let verify_up = self
+            .engine
+            .get(table, &key_bytes)
+            .map_err(|e| PksError::StorageError(e.to_string()))?;
+        match &verify_up {
+            Some(v) if v == &data => {
+                eprintln!("DIAG_VERIFY_UPDATE: OK len={}", v.len());
+            }
+            Some(v) => {
+                eprintln!(
+                    "DIAG_VERIFY_UPDATE: MISMATCH written={} got={}",
+                    data.len(),
+                    v.len()
+                );
+            }
+            None => {
+                eprintln!("DIAG_VERIFY_UPDATE: NONE");
+            }
+        }
+
         self.record_cache
             .write()
             .entry(table.to_string())

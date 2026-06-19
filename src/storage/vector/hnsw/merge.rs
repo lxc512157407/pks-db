@@ -22,11 +22,9 @@ impl HnswIndex {
         }
 
         // 直接逐个 insert，避免先克隆所有向量到临时 Vec 导致双倍内存峰值
-        for node_opt in &other.nodes {
-            if let Some(n) = node_opt {
-                if !self.id_map.contains_key(&n.id) {
-                    self.insert(n.id, n.vector.clone());
-                }
+        for n in other.nodes.iter().flatten() {
+            if !self.id_map.contains_key(&n.id) {
+                self.insert(n.id, n.vector.clone());
             }
         }
     }

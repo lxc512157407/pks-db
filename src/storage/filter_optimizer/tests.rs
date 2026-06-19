@@ -1,10 +1,11 @@
-﻿//! 测试模块 — filter_optimizer 各组件的单元测试
+//! 测试模块 — filter_optimizer 各组件的单元测试
 
 use std::collections::HashMap;
 
 use crate::storage::aeris_filter::AerisFilter;
 use crate::storage::bloom::FieldBloomFilters;
-use crate::storage::columnar_store::{ColumnValue, ZoneMap};
+use crate::storage::columnar_store::ColumnValue;
+use crate::storage::zone_map::ZoneMap;
 
 use super::conditions::{FilterCondition, FilterGroup};
 use super::context::TableFilterContext;

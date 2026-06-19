@@ -12,8 +12,8 @@ pub const SECURE_VERSION: u8 = 2;
 /// v1 头部长度（H99: 魔数扩展到 8 字节，偏移量 +4）。
 pub const V1_HEADER_LEN: usize = 8 + 1 + 1 + 1 + 2 + 4 + 32 + 4;
 
-/// v2 头部长度。
-pub const V2_HEADER_LEN: usize = V1_HEADER_LEN + 4 + 2;
+/// v2 头部长度（H100: 增加 nonce_len 2 字段）。
+pub const V2_HEADER_LEN: usize = V1_HEADER_LEN + 4 + 2 + 2;
 
 /// 签名算法：无签名。
 pub const SIG_NONE: u8 = 0;

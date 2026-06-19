@@ -9,7 +9,9 @@
 //!   - 点查: key → (block_id, offset) → 每列读一个值 → 组装 Row
 //!   - 全扫: 只读目标列 + zone_map 跳过不匹配块 → 延迟物化
 
+mod backend_helpers;
 mod backend_impl;
+mod mod_helpers;
 mod pax_blocks;
 mod pax_scan_filter;
 mod pax_table;
@@ -25,15 +27,14 @@ pub use pax_table::PaxTable;
 pub use utils::compute_zone_map;
 
 use crate::error::{PksError, PksResult};
-use crate::storage::gpu::{ColumnFilterInput, GpuExecutorRouter};
+use crate::storage::gpu::GpuExecutorRouter;
 use crate::storage::pax_incremental::{IncrementalCheckpoint, IncrementalStats};
 use crate::storage::pax_wal::PaxWalManager;
-use crate::storage::pks_backend::{CompactValue, Row, Transaction};
+use crate::storage::pks_backend::{Row, Transaction};
+use parking_lot::RwLock;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
-use parking_lot::RwLock;
-use std::sync::Arc;
 
 // ========================================================================
 // PaxBackend — PAX 存储引擎
@@ -198,98 +199,6 @@ impl PaxBackend {
             table,
             &result.row_indices,
         ))
-    }
-
-    /// 从过滤条件提取 GPU 所需的列数据
-    fn extract_gpu_column_inputs(
-        table: &PaxTable,
-        filters: &HashMap<String, Value>,
-        total_rows: usize,
-    ) -> Vec<ColumnFilterInput> {
-        let mut inputs = Vec::new();
-        for (name, val) in filters {
-            if let Some(&col_idx) = table.field_index.get(name) {
-                if col_idx >= table.blocks[0].columns.len() {
-                    continue;
-                }
-                let values = Self::collect_column_f64(table, col_idx, total_rows);
-                if let Some(op) = utils::parse_filter_op(val) {
-                    inputs.push(ColumnFilterInput {
-                        column: name.clone(),
-                        values,
-                        op,
-                    });
-                }
-            }
-        }
-        inputs
-    }
-
-    /// 收集指定列的所有 f64 值（跨 block）
-    fn collect_column_f64(table: &PaxTable, col_idx: usize, capacity: usize) -> Vec<f64> {
-        let mut values = Vec::with_capacity(capacity);
-        for block in &table.blocks {
-            if col_idx < block.columns.len() {
-                for cv in &block.columns[col_idx].data {
-                    values.push(utils::column_value_to_f64(cv));
-                }
-            }
-        }
-        values
-    }
-
-    /// 根据 GPU 返回的行索引构建 Row 列表
-    fn build_rows_from_gpu_indices(table: &PaxTable, row_indices: &[u32]) -> Vec<Row> {
-        let mut rows = Vec::with_capacity(row_indices.len());
-        let field_names = &table.field_names;
-        let num_fields = field_names.len();
-
-        for &row_idx in row_indices {
-            let row_idx = row_idx as usize;
-            let Some((block_idx, offset)) = Self::locate_row(table, row_idx) else {
-                continue;
-            };
-            let block = &table.blocks[block_idx];
-            if offset >= block.row_count || block.deleted[offset] {
-                continue;
-            }
-            rows.push(Self::assemble_row(block, offset, field_names, num_fields));
-        }
-        rows
-    }
-
-    /// 定位全局行索引对应的 (block_idx, offset)
-    fn locate_row(table: &PaxTable, mut remaining: usize) -> Option<(usize, usize)> {
-        for (i, block) in table.blocks.iter().enumerate() {
-            if remaining < block.row_count {
-                return Some((i, remaining));
-            }
-            remaining -= block.row_count;
-        }
-        None
-    }
-
-    /// 从 block 的指定 offset 组装一行 Row
-    fn assemble_row(
-        block: &PaxBlock,
-        offset: usize,
-        field_names: &[String],
-        num_fields: usize,
-    ) -> Row {
-        let mut values = smallvec::SmallVec::with_capacity(num_fields);
-        for ci in 0..num_fields {
-            let cv = if ci < block.columns.len() && offset < block.columns[ci].data.len() {
-                utils::column_value_to_compact(&block.columns[ci].data[offset])
-            } else {
-                CompactValue::Null
-            };
-            values.push(cv);
-        }
-        Row {
-            key: block.keys[offset],
-            field_names: Arc::new(field_names.to_vec()),
-            values,
-        }
     }
 }
 

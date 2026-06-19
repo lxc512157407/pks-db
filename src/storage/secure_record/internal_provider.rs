@@ -17,10 +17,14 @@ pub struct InternalProvider {
 
 impl InternalProvider {
     /// 从环境变量创建 Provider。
+    ///
+    /// 使用 SM4 key 作为种子派生确定性 SM2/SM9 密钥，确保相同环境变量
+    /// 产生相同的签名密钥对（save/load 一致性）。
     pub fn from_env() -> Option<Self> {
+        let sm4_key = load_sm4_key_from_env()?;
         Some(Self {
-            guard: CryptoGuard::new().ok()?,
-            sm4_key: load_sm4_key_from_env()?,
+            guard: CryptoGuard::from_seed(&sm4_key).ok()?,
+            sm4_key,
         })
     }
 
@@ -31,38 +35,6 @@ impl InternalProvider {
             guard: CryptoGuard::new()?,
             sm4_key: key,
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_internal_provider_fixed_key_encrypt_decrypt() {
-        let key = [0x42u8; 16];
-        let provider = InternalProvider::new_for_test(key).unwrap();
-        assert_eq!(provider.provider_id(), "internal-sm");
-
-        let plaintext = b"hello pks-db";
-        let aad = b"test-aad";
-        let blob = provider.sm4_gcm_encrypt(plaintext, aad).unwrap();
-        let decrypted = provider.sm4_gcm_decrypt(&blob, aad).unwrap();
-        assert_eq!(decrypted, plaintext);
-    }
-
-    #[test]
-    fn test_internal_provider_sm2_sign_verify() {
-        let key = [0x43u8; 16];
-        let provider = InternalProvider::new_for_test(key).unwrap();
-
-        let data = b"test data for signing";
-        let sig = provider.sm2_sign(data).unwrap();
-        let valid = provider.sm2_verify(data, &sig).unwrap();
-        assert!(valid);
-
-        let invalid = provider.sm2_verify(b"tampered data", &sig).unwrap();
-        assert!(!invalid);
     }
 }
 
@@ -151,4 +123,36 @@ pub(crate) fn verify_sm2_signature(
     sig_bytes.copy_from_slice(sig);
     let signature = Sm2Signature::from_bytes(&sig_bytes)?;
     Ok(guard.verify(data, &signature))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_internal_provider_fixed_key_encrypt_decrypt() {
+        let key = [0x42u8; 16];
+        let provider = InternalProvider::new_for_test(key).unwrap();
+        assert_eq!(provider.provider_id(), "internal-sm");
+
+        let plaintext = b"hello pks-db";
+        let aad = b"test-aad";
+        let blob = provider.sm4_gcm_encrypt(plaintext, aad).unwrap();
+        let decrypted = provider.sm4_gcm_decrypt(&blob, aad).unwrap();
+        assert_eq!(decrypted, plaintext);
+    }
+
+    #[test]
+    fn test_internal_provider_sm2_sign_verify() {
+        let key = [0x43u8; 16];
+        let provider = InternalProvider::new_for_test(key).unwrap();
+
+        let data = b"test data for signing";
+        let sig = provider.sm2_sign(data).unwrap();
+        let valid = provider.sm2_verify(data, &sig).unwrap();
+        assert!(valid);
+
+        let invalid = provider.sm2_verify(b"tampered data", &sig).unwrap();
+        assert!(!invalid);
+    }
 }

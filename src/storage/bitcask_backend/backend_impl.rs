@@ -1,11 +1,8 @@
 use crate::entity::EntityDef;
 use crate::error::{PksError, PksResult};
 use crate::storage::bitcask_backend::open::BitcaskBackend;
-use crate::storage::bitcask_backend::serialize::deserialize_row;
 use crate::storage::bitcask_backend::utils::{get_field_names, hashmap_to_row};
-use crate::storage::pks_backend::{
-    CompactValue, Row, StorageBackend, Transaction, TransactionStatus,
-};
+use crate::storage::pks_backend::{CompactValue, Row, StorageBackend, Transaction};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
@@ -200,125 +197,38 @@ impl StorageBackend for BitcaskBackend {
         Ok(())
     }
 
+    fn set_region_size_mb(&self, mb: u64) -> PksResult<()> {
+        self.engine.set_max_region_bytes(mb * 1024 * 1024);
+        Ok(())
+    }
+
+    fn set_flush_interval_ms(&self, ms: u64) -> PksResult<()> {
+        self.engine.set_flush_interval_ms(ms);
+        Ok(())
+    }
+
+    fn get_region_size_mb(&self) -> u64 {
+        self.engine.max_region_bytes() / (1024 * 1024)
+    }
+
+    fn get_flush_interval_ms(&self) -> u64 {
+        self.engine.flush_interval_ms()
+    }
+
+    fn get_gc_threshold(&self) -> usize {
+        self.gc_sealed_threshold
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
     fn begin(&self, txn_id: &str) -> PksResult<Transaction> {
-        let mut txns = self
-            .transactions
-            .write()
-            .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?;
-
-        if txns.contains_key(txn_id) {
-            return Err(PksError::TransactionError(format!(
-                "事务 {} 已存在",
-                txn_id
-            )));
-        }
-
-        let txn = Transaction {
-            txn_id: txn_id.to_string(),
-            status: TransactionStatus::Active,
-            snapshot: HashMap::new(),
-        };
-
-        txns.insert(txn_id.to_string(), txn.clone());
-        Ok(txn)
+        self.begin_impl(txn_id)
     }
 
     fn commit(&self, txn_id: &str) -> PksResult<()> {
-        let mut txns = self
-            .transactions
-            .write()
-            .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?;
-
-        let txn = txns
-            .get_mut(txn_id)
-            .ok_or_else(|| PksError::TransactionError(format!("事务 {} 不存在", txn_id)))?;
-
-        if txn.status != TransactionStatus::Active {
-            return Err(PksError::TransactionError(format!(
-                "事务 {} 状态无效",
-                txn_id
-            )));
-        }
-
-        self.engine
-            .flush()
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
-        txn.status = TransactionStatus::Committed;
-        // H97 修复：commit 后清理 snapshot，避免 snapshot 内存泄漏
-        txn.snapshot.clear();
-        Ok(())
+        self.commit_impl(txn_id)
     }
 
     fn rollback(&self, txn_id: &str) -> PksResult<()> {
-        let mut txns = self
-            .transactions
-            .write()
-            .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?;
-
-        let txn = txns
-            .get_mut(txn_id)
-            .ok_or_else(|| PksError::TransactionError(format!("事务 {} 不存在", txn_id)))?;
-
-        if txn.status != TransactionStatus::Active {
-            return Err(PksError::TransactionError(format!(
-                "事务 {} 状态无效",
-                txn_id
-            )));
-        }
-
-        // A63: 收集受影响的表，用于后续清理索引副作用
-        let mut affected_tables: std::collections::HashSet<String> = std::collections::HashSet::new();
-
-        for (key, bytes) in &txn.snapshot {
-            let parts: Vec<&str> = key.split('\x00').collect();
-            if parts.len() >= 2 {
-                // A76: insert 快照格式 "insert:{table}\x00{key}" → rollback 时删除该行
-                if parts[0].starts_with("insert:") {
-                    let table = &parts[0]["insert:".len()..];
-                    affected_tables.insert(table.to_string());
-                    if let Ok(key_val) = parts[1].parse::<i64>() {
-                        self.engine
-                            .remove(table, &key_val.to_le_bytes())
-                            .map_err(|e| PksError::StorageError(e.to_string()))?;
-                        if let Some(table_cache) = self.record_cache.write().get_mut(table) {
-                            table_cache.remove(&key_val);
-                        }
-                    }
-                } else if let Ok(key_val) = parts[1].parse::<i64>() {
-                    // 普通更新/删除快照 → 恢复旧值
-                    let table = parts[0];
-                    affected_tables.insert(table.to_string());
-                    self.engine
-                        .insert(table, &key_val.to_le_bytes(), bytes)
-                        .map_err(|e| PksError::StorageError(e.to_string()))?;
-                    if let Some(row) = deserialize_row(bytes, table) {
-                        self.record_cache
-                            .write()
-                            .entry(table.to_string())
-                            .or_default()
-                            .insert(key_val, Arc::new(row));
-                    }
-                }
-            }
-        }
-
-        // A63: 清理受影响表的 block_indexes（ZoneMap），
-        // 因为 insert/update/remove 后 ZoneMap 统计可能过时，清除后下次查询不走块级裁剪（安全降级）
-        if !affected_tables.is_empty() {
-            let mut bm = self.block_indexes.write().unwrap();
-            for table in &affected_tables {
-                bm.remove(table);
-            }
-            tracing::debug!(
-                txn_id,
-                affected_tables = ?affected_tables,
-                "A63: rollback 清理受影响表的 block_indexes"
-            );
-        }
-
-        txn.status = TransactionStatus::RolledBack;
-        // H97 修复：rollback 后清理 snapshot，避免 snapshot 内存泄漏
-        txn.snapshot.clear();
-        Ok(())
+        self.rollback_impl(txn_id)
     }
 }

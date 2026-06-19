@@ -1,3 +1,4 @@
+use super::executor_helpers::{apply_column_filter, apply_column_filter_str};
 use super::public_api::{batch_bm25_score_cpu, batch_distance_cpu};
 use super::thresholds::*;
 /// GpuExecutor 统一加速接口与 CPU 实现
@@ -127,33 +128,25 @@ impl GpuExecutorRouter {
     }
 
     /// 列式扫描过滤（带阈值路由）
+    /// GPU5 修复：scan_filter GPU 路径未实现，路由器直接调 CPU，
+    /// 避免误导性的 GPU 可用性检测。
     pub fn scan_filter_with_threshold(
         &self,
         columns: &[ColumnFilterInput],
         row_count: usize,
     ) -> ScanFilterResult {
-        use std::sync::atomic::Ordering;
-        let threshold = GPU_SCAN_THRESHOLD.load(Ordering::Relaxed);
-        if row_count >= threshold && is_gpu_available() {
-            self.executor().scan_filter(columns, row_count)
-        } else {
-            self.cpu.scan_filter(columns, row_count)
-        }
+        self.cpu.scan_filter(columns, row_count)
     }
 
     /// 批量插入序列化（带阈值路由）
+    /// GPU5 修复：batch_insert GPU 路径未实现，路由器直接调 CPU。
     pub fn batch_insert_with_threshold(&self, input: &BatchInsertInput) -> BatchInsertResult {
-        use std::sync::atomic::Ordering;
-        let threshold = GPU_INSERT_THRESHOLD.load(Ordering::Relaxed);
-        if input.rows.len() >= threshold && is_gpu_available() {
-            self.executor().batch_insert_serialize(input)
-        } else {
-            self.cpu.batch_insert_serialize(input)
-        }
+        self.cpu.batch_insert_serialize(input)
     }
 }
 
 /// CPU 列式扫描过滤（chunk 批处理，缓存友好）
+/// GPU8 修复：优先使用字符串比较（当 str_values 可用时）
 pub(crate) fn scan_filter_cpu(columns: &[ColumnFilterInput], row_count: usize) -> ScanFilterResult {
     if columns.is_empty() || row_count == 0 {
         return ScanFilterResult {
@@ -163,7 +156,13 @@ pub(crate) fn scan_filter_cpu(columns: &[ColumnFilterInput], row_count: usize) -
     }
     let mut bitmap = vec![true; row_count];
     for col in columns {
-        apply_column_filter(&mut bitmap, col, row_count);
+        // GPU8 修复：当 str_values 存在时优先使用字符串精确比较，
+        // 否则回退到 f64 数值比较（字典序场景）
+        if col.str_values.is_some() {
+            apply_column_filter_str(&mut bitmap, col, row_count);
+        } else {
+            apply_column_filter(&mut bitmap, col, row_count);
+        }
     }
     let row_indices: Vec<u32> = bitmap
         .iter()
@@ -173,111 +172,6 @@ pub(crate) fn scan_filter_cpu(columns: &[ColumnFilterInput], row_count: usize) -
         .collect();
     let count = row_indices.len();
     ScanFilterResult { row_indices, count }
-}
-
-/// 对单列应用过滤条件
-fn apply_column_filter(bitmap: &mut [bool], col: &ColumnFilterInput, row_count: usize) {
-    let values = &col.values;
-    if values.len() != row_count {
-        return;
-    }
-    match &col.op {
-        FilterOp::Eq(t) => filter_eq(bitmap, values, t),
-        FilterOp::Ne(t) => filter_ne(bitmap, values, t),
-        FilterOp::Gt(t) => filter_gt(bitmap, values, t),
-        FilterOp::Ge(t) => filter_ge(bitmap, values, t),
-        FilterOp::Lt(t) => filter_lt(bitmap, values, t),
-        FilterOp::Le(t) => filter_le(bitmap, values, t),
-        FilterOp::Range(min, max) => filter_range(bitmap, values, min, max),
-        FilterOp::In(targets) => filter_in(bitmap, values, targets),
-    }
-}
-
-fn filter_eq(bitmap: &mut [bool], values: &[f64], target: &FilterValue) {
-    let t = filter_value_to_f64(target);
-    for (i, &v) in values.iter().enumerate() {
-        if bitmap[i] && (v - t).abs() > f64::EPSILON {
-            bitmap[i] = false;
-        }
-    }
-}
-
-fn filter_ne(bitmap: &mut [bool], values: &[f64], target: &FilterValue) {
-    let t = filter_value_to_f64(target);
-    for (i, &v) in values.iter().enumerate() {
-        if bitmap[i] && (v - t).abs() <= f64::EPSILON {
-            bitmap[i] = false;
-        }
-    }
-}
-
-fn filter_gt(bitmap: &mut [bool], values: &[f64], target: &FilterValue) {
-    let t = filter_value_to_f64(target);
-    for (i, &v) in values.iter().enumerate() {
-        if bitmap[i] && v <= t {
-            bitmap[i] = false;
-        }
-    }
-}
-
-fn filter_ge(bitmap: &mut [bool], values: &[f64], target: &FilterValue) {
-    let t = filter_value_to_f64(target);
-    for (i, &v) in values.iter().enumerate() {
-        if bitmap[i] && v < t {
-            bitmap[i] = false;
-        }
-    }
-}
-
-fn filter_lt(bitmap: &mut [bool], values: &[f64], target: &FilterValue) {
-    let t = filter_value_to_f64(target);
-    for (i, &v) in values.iter().enumerate() {
-        if bitmap[i] && v >= t {
-            bitmap[i] = false;
-        }
-    }
-}
-
-fn filter_le(bitmap: &mut [bool], values: &[f64], target: &FilterValue) {
-    let t = filter_value_to_f64(target);
-    for (i, &v) in values.iter().enumerate() {
-        if bitmap[i] && v > t {
-            bitmap[i] = false;
-        }
-    }
-}
-
-fn filter_range(bitmap: &mut [bool], values: &[f64], min: &FilterValue, max: &FilterValue) {
-    let min_v = filter_value_to_f64(min);
-    let max_v = filter_value_to_f64(max);
-    for (i, &v) in values.iter().enumerate() {
-        if bitmap[i] && (v < min_v || v > max_v) {
-            bitmap[i] = false;
-        }
-    }
-}
-
-fn filter_in(bitmap: &mut [bool], values: &[f64], targets: &[FilterValue]) {
-    let tv: Vec<f64> = targets.iter().map(filter_value_to_f64).collect();
-    for (i, &v) in values.iter().enumerate() {
-        if bitmap[i] && !tv.iter().any(|&t| (v - t).abs() <= f64::EPSILON) {
-            bitmap[i] = false;
-        }
-    }
-}
-
-pub(crate) fn filter_value_to_f64(v: &FilterValue) -> f64 {
-    match v {
-        FilterValue::Int(i) => *i as f64,
-        FilterValue::Float(f) => *f,
-        FilterValue::Str(s) => {
-            let mut hash: u64 = 0;
-            for byte in s.bytes() {
-                hash = hash.wrapping_mul(31).wrapping_add(byte as u64);
-            }
-            hash as f64
-        }
-    }
 }
 
 /// CPU 批量插入序列化（二进制高效编码）

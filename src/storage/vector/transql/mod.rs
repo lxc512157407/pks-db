@@ -1,4 +1,6 @@
 mod inference;
+/// TranSQL+ 推理引擎的无副作用纯函数辅助集合（相似度、打分、投票、参数构造）。
+mod inference_helpers;
 /// TranSQL+ — 数据库内推理引擎 (SIGMOD 2025 + Google Proxy Model SIGMOD 2026)
 ///
 /// 核心思想：

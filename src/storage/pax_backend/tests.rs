@@ -170,7 +170,7 @@ fn test_pax_secure_column_chunk_persist_and_load() {
         std::env::set_var("PKSDB_SM4_KEY", "0123456789abcdef0123456789abcdef");
         std::env::set_var("PKSDB_SECURE_RECORD", "1");
         std::env::set_var("PKSDB_SECURE_PAX", "1");
-        std::env::set_var("PKSDB_CRYPTO_PROVIDER", "gmcrypto");
+        std::env::set_var("PKSDB_CRYPTO_PROVIDER", "internal");
     }
 
     let dir = tempfile::tempdir().unwrap();

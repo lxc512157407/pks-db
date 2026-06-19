@@ -102,23 +102,51 @@ impl OphSketch {
     }
 
     /// 使用 densification 处理空 bin（Li et al. 2012 优化）
+    ///
+    /// H71 修复：使用相邻非空 bin 的值填充空 bin，而非单一种子值。
+    /// 这是标准的 One Permutation Hashing (OPH) densification 算法，
+    /// 参考 Li, Konig, and Gui (2012) "b-Bit Minwise Hashing for Estimating Three-Way Similarities"
     pub fn densify(&mut self) {
-        // 找到第一个非空 bin 的值作为种子
-        let mut seed: Option<u64> = None;
-        for &v in &self.bins {
-            if v != u64::MAX {
-                seed = Some(v);
-                break;
-            }
+        let len = self.bins.len();
+        if len == 0 {
+            return;
         }
-        let Some(seed_val) = seed else {
+
+        // 检查是否有非空 bin
+        let has_non_empty = self.bins.iter().any(|&v| v != u64::MAX);
+        if !has_non_empty {
             return; // 全空，无法 densify
-        };
-        // 用 seed 为空 bin 生成伪值
-        for i in 0..self.bins.len() {
-            if self.bins[i] == u64::MAX {
-                self.bins[i] = seed_val.wrapping_add(fnv1a_hash(&i.to_le_bytes()));
+        }
+
+        // H71: 使用左右最近非空 bin 的值填充空 bin
+        // 这比单一种子值更准确，因为保留了局部哈希分布特性
+        for i in 0..len {
+            if self.bins[i] != u64::MAX {
+                continue;
             }
+
+            // 向右搜索最近的非空 bin
+            let mut right_val = None;
+            for j in 1..len {
+                let idx = (i + j) % len;
+                if self.bins[idx] != u64::MAX {
+                    right_val = Some(self.bins[idx]);
+                    break;
+                }
+            }
+
+            // 向左搜索最近的非空 bin
+            let mut left_val = None;
+            for j in 1..len {
+                let idx = (i + len - j) % len;
+                if self.bins[idx] != u64::MAX {
+                    left_val = Some(self.bins[idx]);
+                    break;
+                }
+            }
+
+            // 使用最近的非空 bin 值（优先右边，因为搜索顺序）
+            self.bins[i] = right_val.or(left_val).unwrap_or(u64::MAX); // 理论上不会走到这里
         }
     }
 }

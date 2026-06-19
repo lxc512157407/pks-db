@@ -13,6 +13,8 @@ mod context;
 mod distance_gpu;
 mod drop_impl;
 mod executor;
+mod executor_helpers;
+pub(crate) mod gpu_threshold_rl;
 mod public_api;
 mod sm3_gpu;
 mod sm_gpu;
@@ -25,9 +27,11 @@ pub mod types;
 // ========================================================================
 
 // 阈值与检测
+pub use thresholds::GPU_SM3_HASH_THRESHOLD;
+pub use thresholds::GPU_SM9_VERIFY_THRESHOLD;
 pub use thresholds::{
-    is_gpu_available, set_gpu_thresholds, GPU_BM25_THRESHOLD, GPU_DISTANCE_THRESHOLD,
-    GPU_INSERT_THRESHOLD, GPU_SCAN_THRESHOLD,
+    is_gpu_available, set_crypto_gpu_thresholds, set_gpu_thresholds, GPU_BM25_THRESHOLD,
+    GPU_DISTANCE_THRESHOLD, GPU_INSERT_THRESHOLD, GPU_SCAN_THRESHOLD, GPU_SM2_VERIFY_THRESHOLD,
 };
 
 // 类型定义

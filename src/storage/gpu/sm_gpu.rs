@@ -131,9 +131,13 @@ impl GpuContext {
         base_y: &[u32],
     ) -> Result<EcMulResult, String> {
         self.batch_ec_mul_generic(
-            scalars, base_x, base_y,
-            self.sm2_desc_pool, &self.sm2_descriptor_set_layout,
-            self.sm2_pipeline, self.sm2_pipeline_layout,
+            scalars,
+            base_x,
+            base_y,
+            self.sm2_desc_pool,
+            &self.sm2_descriptor_set_layout,
+            self.sm2_pipeline,
+            self.sm2_pipeline_layout,
         )
     }
 
@@ -145,13 +149,18 @@ impl GpuContext {
         base_y: &[u32],
     ) -> Result<EcMulResult, String> {
         self.batch_ec_mul_generic(
-            scalars, base_x, base_y,
-            self.sm9_desc_pool, &self.sm9_descriptor_set_layout,
-            self.sm9_pipeline, self.sm9_pipeline_layout,
+            scalars,
+            base_x,
+            base_y,
+            self.sm9_desc_pool,
+            &self.sm9_descriptor_set_layout,
+            self.sm9_pipeline,
+            self.sm9_pipeline_layout,
         )
     }
 
     /// GPU9: 批量 EC 标量乘法公共实现（消除 batch_sm2/batch_sm9 重复）
+    #[allow(clippy::too_many_arguments)]
     fn batch_ec_mul_generic(
         &self,
         scalars: &[u32],
@@ -173,12 +182,25 @@ impl GpuContext {
         self.wait_fence()?;
         let bufs = self.create_ec_buffers(scalar_bytes, point_bytes, result_bytes, inf_bytes)?;
         let ds = self.setup_ec_descriptors(
-            &bufs, desc_pool, ds_layout,
-            scalar_bytes, point_bytes, result_bytes, inf_bytes,
-            scalars, base_x, base_y,
+            &bufs,
+            desc_pool,
+            ds_layout,
+            scalar_bytes,
+            point_bytes,
+            result_bytes,
+            inf_bytes,
+            scalars,
+            base_x,
+            base_y,
         )?;
         let wg = (count as u32).div_ceil(64);
-        self.record_dispatch(pipeline, pipeline_layout, &[ds], &(count as u32).to_le_bytes(), wg)?;
+        self.record_dispatch(
+            pipeline,
+            pipeline_layout,
+            &[ds],
+            &(count as u32).to_le_bytes(),
+            wg,
+        )?;
         self.submit_and_wait()?;
         let result_x = self.download_buffer_u32(bufs.rx_buf, count * 8)?;
         let result_y = self.download_buffer_u32(bufs.ry_buf, count * 8)?;

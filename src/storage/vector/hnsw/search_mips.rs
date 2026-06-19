@@ -31,11 +31,7 @@ impl HnswIndex {
         // L33 修复：移除死变量 _improved，best_ip 初始化为 curr_ip 后在邻居遍历中真正更新
         let mut curr_ep = ep;
         for l in (1..=self.max_level).rev() {
-            loop {
-                let curr_vec = match self.get_vector(curr_ep) {
-                    Some(v) => v,
-                    None => break,
-                };
+            while let Some(curr_vec) = self.get_vector(curr_ep) {
                 let curr_ip: f32 = query.iter().zip(curr_vec.iter()).map(|(a, b)| a * b).sum();
 
                 let neighbors = match self.get_neighbors_layer(curr_ep, l) {

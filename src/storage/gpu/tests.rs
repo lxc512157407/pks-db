@@ -1,4 +1,5 @@
-use super::*;
+
+use super::*;
 use super::executor;
 use super::types;
 use crate::storage::gpu::{FilterOp, FilterValue, GpuExecutorRouter};
@@ -81,6 +82,7 @@ fn test_scan_filter_eq() {
         column: "age".to_string(),
         values: vec![25.0, 30.0, 25.0, 35.0, 25.0],
         op: types::FilterOp::Eq(types::FilterValue::Float(25.0)),
+        str_values: None,
     }];
     let result = executor::scan_filter_cpu(&columns, 5);
     assert_eq!(result.count, 3);
@@ -93,6 +95,7 @@ fn test_scan_filter_range() {
         column: "score".to_string(),
         values: vec![60.0, 75.0, 85.0, 90.0, 55.0],
         op: types::FilterOp::Range(types::FilterValue::Float(70.0), types::FilterValue::Float(90.0)),
+        str_values: None,
     }];
     let result = executor::scan_filter_cpu(&columns, 5);
     assert_eq!(result.count, 3);
@@ -106,11 +109,13 @@ fn test_scan_filter_multi_column() {
             column: "age".to_string(),
             values: vec![25.0, 30.0, 25.0, 35.0, 40.0],
             op: types::FilterOp::Ge(types::FilterValue::Float(30.0)),
+            str_values: None,
         },
         types::ColumnFilterInput {
             column: "score".to_string(),
             values: vec![80.0, 90.0, 70.0, 95.0, 85.0],
             op: types::FilterOp::Gt(types::FilterValue::Float(80.0)),
+            str_values: None,
         },
     ];
     let result = executor::scan_filter_cpu(&columns, 5);
@@ -127,6 +132,7 @@ fn test_scan_filter_in() {
             types::FilterValue::Float(1.0),
             types::FilterValue::Float(3.0),
         ]),
+        str_values: None,
     }];
     let result = executor::scan_filter_cpu(&columns, 5);
     assert_eq!(result.count, 3);
@@ -141,6 +147,7 @@ fn test_scan_filter_large() {
         column: "id".to_string(),
         values,
         op: types::FilterOp::Lt(types::FilterValue::Float(5000.0)),
+        str_values: None,
     }];
     let result = executor::scan_filter_cpu(&columns, n);
     assert_eq!(result.count, 5000);
@@ -193,6 +200,7 @@ fn test_gpu_executor_trait() {
         column: "test".to_string(),
         values: vec![1.0, 2.0, 3.0],
         op: types::FilterOp::Gt(types::FilterValue::Float(1.5)),
+        str_values: None,
     }];
     let result = executor.scan_filter(&columns, 3);
     assert_eq!(result.count, 2);
@@ -216,6 +224,7 @@ fn test_gpu_executor_router() {
         column: "test".to_string(),
         values: vec![1.0, 2.0, 3.0],
         op: types::FilterOp::Lt(types::FilterValue::Float(2.5)),
+        str_values: None,
     }];
     let scan_result = router.scan_filter_with_threshold(&columns, 3);
     assert_eq!(scan_result.count, 2);

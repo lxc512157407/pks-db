@@ -100,9 +100,7 @@ impl VLogManager {
             // 旧 segment 的 mmap_state 已经是最终状态（segment 已满），直接 clone Arc。
             let old_segment_id = segment.id;
             let old_mmap = segment.mmap_state.load_full();
-            self.sealed_mmaps
-                .lock()
-                .insert(old_segment_id, old_mmap);
+            self.sealed_mmaps.lock().insert(old_segment_id, old_mmap);
 
             let segment_path = vlog_segment_path(&self.base_path, new_id);
             let new_segment = if self.memory {
@@ -220,8 +218,7 @@ impl VLogManager {
                                     let is_new_segment = {
                                         let suffix =
                                             &name[prefix.len()..name.len() - ".vlog".len()];
-                                        suffix
-                                            .parse::<u16>() == Ok(new_segment_id)
+                                        suffix.parse::<u16>() == Ok(new_segment_id)
                                     };
                                     if !is_new_segment {
                                         let _ = fs::remove_file(entry.path());

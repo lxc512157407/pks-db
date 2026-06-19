@@ -1,0 +1,297 @@
+    Blocking waiting for file lock on build directory
+   Compiling pks-db v0.6.0 (F:\datachain\pks-db)
+error: unused import: `super::SelfLearningEngine`
+ --> src\storage\vector\self_learning\core\core_tests.rs:6:5
+  |
+6 | use super::SelfLearningEngine;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `-D unused-imports` implied by `-D warnings`
+  = help: to override `-D warnings` add `#[allow(unused_imports)]`
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> src\config\override.rs:180:9
+    |
+180 | /         o.bm25 = Some(Bm25ConfigOverride {
+181 | |             b: Some(0.0),
+182 | |             ..Default::default()
+183 | |         });
+    | |___________^
+    |
+note: consider initializing the variable with `config::r#override::ConfigOverride { bm25: Some(Bm25ConfigOverride {
+                  b: Some(0.0),
+                  ..Default::default()
+              }), ..Default::default() }` and removing relevant reassignments
+   --> src\config\override.rs:179:9
+    |
+179 |         let mut o = ConfigOverride::default();
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+    = note: `-D clippy::field-reassign-with-default` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::field_reassign_with_default)]`
+
+error: useless conversion to the same type: `std::string::String`
+   --> tests\persistence_tests.rs:105:38
+    |
+105 |                 CompactValue::String(format!("user_{i}").into()),
+    |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^ help: consider removing `.into()`: `format!("user_{i}")`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_conversion
+    = note: `-D clippy::useless-conversion` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::useless_conversion)]`
+
+error: unused imports: `GpuExecutorRouter`, `batch_distance`, and `types::*`
+ --> tests\gpu_tests.rs:7:23
+  |
+7 |     batch_bm25_score, batch_distance, batch_sm2_scalar_mul, batch_sm3_hash, batch_sm9_scalar_mul,
+  |                       ^^^^^^^^^^^^^^
+8 |     types::*, Bm25BatchInput, Bm25BatchParams, CpuExecutor, GpuExecutor, GpuExecutorRouter,
+  |     ^^^^^^^^                                                             ^^^^^^^^^^^^^^^^^
+  |
+  = note: `-D unused-imports` implied by `-D warnings`
+  = help: to override `-D warnings` add `#[allow(unused_imports)]`
+
+error: unnecessary parentheses around assigned value
+   --> tests\gpu_tests.rs:360:20
+    |
+360 |     let expected = (1.0_f32); // sqrt(0.25*4) = 1
+    |                    ^       ^
+    |
+    = note: `-D unused-parens` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(unused_parens)]`
+help: remove these parentheses
+    |
+360 -     let expected = (1.0_f32); // sqrt(0.25*4) = 1
+360 +     let expected = 1.0_f32; // sqrt(0.25*4) = 1
+    |
+
+error: could not compile `pks-db` (test "persistence_tests") due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+error: this expression creates a reference which is immediately dereferenced by the compiler
+   --> tests\round2_bitcask_boundary_tests.rs:740:58
+    |
+740 |         let final_counter: i32 = String::from_utf8_lossy(&final_value.unwrap().as_slice())
+    |                                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `final_value.unwrap().as_slice()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#needless_borrow
+    = note: `-D clippy::needless-borrow` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::needless_borrow)]`
+
+error: casting to the same type is unnecessary (`i32` -> `i32`)
+   --> tests\round2_bitcask_boundary_tests.rs:752:30
+    |
+752 |             final_counter <= expected_max as i32,
+    |                              ^^^^^^^^^^^^^^^^^^^ help: try: `expected_max`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#unnecessary_cast
+    = note: `-D clippy::unnecessary-cast` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::unnecessary_cast)]`
+
+error: useless use of `vec!`
+   --> tests\round2_bitcask_boundary_tests.rs:436:29
+    |
+436 |           let abnormal_keys = vec![
+    |  _____________________________^
+437 | |             vec![0x00],             // null字符
+438 | |             vec![0xFF, 0xFE, 0xFD], // 高字节字符
+439 | |             vec![0x0A, 0x0D, 0x09], // 控制字符
+440 | |             vec![0x7F],             // DEL字符
+441 | |         ];
+    | |_________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+    = note: `-D clippy::useless-vec` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::useless_vec)]`
+help: you can use an array directly
+    |
+436 ~         let abnormal_keys = [vec![0x00],             // null字符
+437 ~             vec![0xFF, 0xFE, 0xFD], // 高字节字符
+438 ~             vec![0x0A, 0x0D, 0x09], // 控制字符
+439 ~             vec![0x7F]];
+    |
+
+error: could not compile `pks-db` (test "round2_bitcask_boundary_tests") due to 3 previous errors
+error: could not compile `pks-db` (test "gpu_tests") due to 2 previous errors
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\bm25_tests.rs:165:5
+    |
+165 |     params.variant = Bm25Variant::Classic;
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::bm25::Bm25Params { variant: Bm25Variant::Classic, ..Default::default() }` and removing relevant reassignments
+   --> tests\bm25_tests.rs:164:5
+    |
+164 |     let mut params = Bm25Params::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+    = note: `-D clippy::field-reassign-with-default` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::field_reassign_with_default)]`
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\bm25_tests.rs:177:5
+    |
+177 |     params.variant = Bm25Variant::BM25L;
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::bm25::Bm25Params { variant: Bm25Variant::BM25L, ..Default::default() }` and removing relevant reassignments
+   --> tests\bm25_tests.rs:176:5
+    |
+176 |     let mut params = Bm25Params::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\bm25_tests.rs:189:5
+    |
+189 |     params.variant = Bm25Variant::BM25Plus;
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::bm25::Bm25Params { variant: Bm25Variant::BM25Plus, ..Default::default() }` and removing relevant reassignments
+   --> tests\bm25_tests.rs:188:5
+    |
+188 |     let mut params = Bm25Params::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\bm25_tests.rs:201:5
+    |
+201 |     params.k1 = 1.2;
+    |     ^^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::bm25::Bm25Params { k1: 1.2, ..Default::default() }` and removing relevant reassignments
+   --> tests\bm25_tests.rs:200:5
+    |
+200 |     let mut params = Bm25Params::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: length comparison to one
+   --> tests\bm25_tests.rs:206:13
+    |
+206 |     assert!(results.len() >= 1);
+    |             ^^^^^^^^^^^^^^^^^^ help: using `!is_empty` is clearer and more explicit: `!results.is_empty()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#len_zero
+    = note: `-D clippy::len-zero` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::len_zero)]`
+
+error: field assignment outside of initializer for an instance created with Default::default()
+   --> tests\bm25_tests.rs:213:5
+    |
+213 |     params.b = 0.5;
+    |     ^^^^^^^^^^^^^^^
+    |
+note: consider initializing the variable with `pks_db::storage::bm25::Bm25Params { b: 0.5, ..Default::default() }` and removing relevant reassignments
+   --> tests\bm25_tests.rs:212:5
+    |
+212 |     let mut params = Bm25Params::default();
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#field_reassign_with_default
+
+error: length comparison to one
+   --> tests\bm25_tests.rs:289:13
+    |
+289 |     assert!(cn_results.len() >= 1 || en_results.len() >= 1);
+    |             ^^^^^^^^^^^^^^^^^^^^^ help: using `!is_empty` is clearer and more explicit: `!cn_results.is_empty()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#len_zero
+
+error: length comparison to one
+   --> tests\bm25_tests.rs:289:38
+    |
+289 |     assert!(cn_results.len() >= 1 || en_results.len() >= 1);
+    |                                      ^^^^^^^^^^^^^^^^^^^^^ help: using `!is_empty` is clearer and more explicit: `!en_results.is_empty()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#len_zero
+
+error: you seem to be trying to use `match` for destructuring a single pattern. Consider using `if let`
+   --> tests\round5_integration_tests.rs:728:9
+    |
+728 | /         match invalid_table_resp {
+729 | |             Ok(resp) => assert!(resp.data.is_empty()),
+730 | |             Err(_) => {}
+731 | |         }
+    | |_________^ help: try: `if let Ok(resp) = invalid_table_resp { assert!(resp.data.is_empty()) }`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#single_match
+    = note: `-D clippy::single-match` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::single_match)]`
+
+error: length comparison to one
+   --> tests\round5_integration_tests.rs:940:17
+    |
+940 |                 select_resp.data.len() >= 1,
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: using `!is_empty` is clearer and more explicit: `!select_resp.data.is_empty()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#len_zero
+    = note: `-D clippy::len-zero` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::len_zero)]`
+
+error: useless conversion to the same type: `std::string::String`
+  --> tests\data_correctness_tests.rs:62:34
+   |
+62 |             CompactValue::String(format!("user_{i}").into()),
+   |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^ help: consider removing `.into()`: `format!("user_{i}")`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_conversion
+   = note: `-D clippy::useless-conversion` implied by `-D warnings`
+   = help: to override `-D warnings` add `#[allow(clippy::useless_conversion)]`
+
+error: could not compile `pks-db` (test "bm25_tests") due to 8 previous errors
+error: could not compile `pks-db` (test "round5_integration_tests") due to 2 previous errors
+error: could not compile `pks-db` (test "data_correctness_tests") due to 1 previous error
+error: useless use of `vec!`
+    --> tests\round8_p2_security_tests.rs:1054:22
+     |
+1054 |         let fields = vec!["id", "password", "token", "phone", "name"];
+     |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: you can use an array directly: `["id", "password", "token", "phone", "name"]`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+     = note: `-D clippy::useless-vec` implied by `-D warnings`
+     = help: to override `-D warnings` add `#[allow(clippy::useless_vec)]`
+
+error: useless use of `vec!`
+    --> tests\round8_p2_security_tests.rs:1055:22
+     |
+1055 |           let values = vec![
+     |  ______________________^
+1056 | |             json!(1),
+1057 | |             json!("SuperSecret123!"),
+1058 | |             json!("jwt_token_abc"),
+1059 | |             json!("13900001111"),
+1060 | |             json!("Alice"),
+1061 | |         ];
+     | |_________^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#useless_vec
+help: you can use an array directly
+     |
+1055 ~         let values = [json!(1),
+1056 +             json!("SuperSecret123!"),
+1057 +             json!("jwt_token_abc"),
+1058 +             json!("13900001111"),
+1059 ~             json!("Alice")];
+     |
+
+error: could not compile `pks-db` (test "round8_p2_security_tests") due to 2 previous errors
+error: unnecessary use of `get("id").is_some()`
+   --> tests\round6_p0_core_tests.rs:724:26
+    |
+724 |     assert!(resp.data[0].get("id").is_some());
+    |                          ^^^^^^^^^^^^^^^^^^^ help: replace it with: `contains_key("id")`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#unnecessary_get_then_check
+    = note: `-D clippy::unnecessary-get-then-check` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::unnecessary_get_then_check)]`
+
+error: unnecessary use of `get("id").is_some()`
+   --> tests\round6_p0_core_tests.rs:745:26
+    |
+745 |     assert!(resp.data[0].get("id").is_some());
+    |                          ^^^^^^^^^^^^^^^^^^^ help: replace it with: `contains_key("id")`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.96.0/index.html#unnecessary_get_then_check
+
+error: could not compile `pks-db` (test "round6_p0_core_tests") due to 2 previous errors
+error: could not compile `pks-db` (lib test) due to 2 previous errors

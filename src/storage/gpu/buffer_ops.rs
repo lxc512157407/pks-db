@@ -50,9 +50,7 @@ impl GpuContext {
             std::ptr::copy_nonoverlapping(data.as_ptr(), ptr as *mut f32, data.len());
             self.device.unmap_memory(memory);
         }
-        self.buffer_mem
-            .write()
-            .insert(buf.as_raw(), memory);
+        self.buffer_mem.write().insert(buf.as_raw(), memory);
         Ok(())
     }
 
@@ -84,9 +82,7 @@ impl GpuContext {
                 .map_err(|e| format!("Failed to map memory: {}", e))?;
             let result = std::slice::from_raw_parts(ptr as *const f32, count).to_vec();
             self.device.unmap_memory(memory);
-            self.buffer_mem
-                .write()
-                .insert(buf.as_raw(), memory);
+            self.buffer_mem.write().insert(buf.as_raw(), memory);
             Ok(result)
         }
     }
@@ -145,9 +141,7 @@ impl GpuContext {
             std::ptr::copy_nonoverlapping(data.as_ptr(), ptr as *mut u32, data.len());
             self.device.unmap_memory(memory);
         }
-        self.buffer_mem
-            .write()
-            .insert(buf.as_raw(), memory);
+        self.buffer_mem.write().insert(buf.as_raw(), memory);
         Ok(())
     }
 
@@ -179,9 +173,7 @@ impl GpuContext {
                 .map_err(|e| format!("Failed to map memory: {}", e))?;
             let result = std::slice::from_raw_parts(ptr as *const u32, count).to_vec();
             self.device.unmap_memory(memory);
-            self.buffer_mem
-                .write()
-                .insert(buf.as_raw(), memory);
+            self.buffer_mem.write().insert(buf.as_raw(), memory);
             Ok(result)
         }
     }

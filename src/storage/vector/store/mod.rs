@@ -9,10 +9,13 @@
 
 mod core;
 mod features;
+mod features_helpers;
+mod lifecycle;
 mod meta;
 mod search;
 mod search_alt;
 mod search_extra;
+mod search_helpers;
 
 pub use core::{SearchResult, VectorStore};
 pub use meta::meta_lookup;

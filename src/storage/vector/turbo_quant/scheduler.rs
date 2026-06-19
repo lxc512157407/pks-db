@@ -21,6 +21,19 @@ pub struct GustAnnScheduler {
     pub(crate) total_schedules: u64,
     /// HPC-ColPali 多向量压缩器（KDD 2025 Workshop）
     pub(crate) multi_vector_compressor: super::compressor::MultiVectorCompressor,
+    /// HPC-ColPali 压缩统计（Q19 修复：保存压缩结果而非丢弃）
+    pub(crate) compression_stats: CompressionStats,
+}
+
+/// 多向量压缩统计
+#[derive(Debug, Clone, Default)]
+pub struct CompressionStats {
+    /// 原始 patch 数量
+    pub original_patches: usize,
+    /// 压缩后 patch 数量（剪枝后）
+    pub compressed_patches: usize,
+    /// 压缩比 = original / compressed
+    pub ratio: f32,
 }
 
 impl Default for GustAnnScheduler {
@@ -31,6 +44,7 @@ impl Default for GustAnnScheduler {
             partition_loads: vec![0; 4],
             total_schedules: 0,
             multi_vector_compressor: super::compressor::MultiVectorCompressor::new(),
+            compression_stats: CompressionStats::default(),
         }
     }
 }
@@ -44,14 +58,32 @@ impl GustAnnScheduler {
             partition_loads: vec![0; num_partitions],
             total_schedules: 0,
             multi_vector_compressor: super::compressor::MultiVectorCompressor::new(),
+            compression_stats: CompressionStats::default(),
         }
     }
 
     /// 压缩多向量 patch，在 GPU 批处理前减少数据传输量
     ///
     /// 返回 (码字索引, 重要性分数) 列表，已按重要性排序并剪枝。
+    /// Q19 修复：同时更新压缩统计，避免结果被丢弃。
     pub fn compress_multi_vector(&mut self, patches: &[Vec<f32>]) -> Vec<(usize, f32)> {
-        self.multi_vector_compressor.compress(patches)
+        let original = patches.len();
+        let compressed = self.multi_vector_compressor.compress(patches);
+        self.compression_stats = CompressionStats {
+            original_patches: original,
+            compressed_patches: compressed.len(),
+            ratio: if compressed.is_empty() {
+                0.0
+            } else {
+                original as f32 / compressed.len() as f32
+            },
+        };
+        compressed
+    }
+
+    /// 获取压缩统计（Q19 修复：暴露压缩结果供外部查询）
+    pub fn compression_stats(&self) -> &CompressionStats {
+        &self.compression_stats
     }
 
     /// 训练多向量压缩器的码本

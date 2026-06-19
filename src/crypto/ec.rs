@@ -3,6 +3,7 @@
 /// SM2 曲线：y² = x³ + ax + b (mod p)
 /// SM9 曲线：y² = x³ + b (mod p)
 use super::big_int::U256;
+use super::ec_helpers::hex_to_bytes;
 use super::field::Fp;
 
 /// 椭圆曲线点（仿射坐标）
@@ -53,7 +54,11 @@ impl EcPoint {
 ///
 /// 处理无穷远点、逆元、P==Q 三种特殊情况，
 /// P==Q 时调用调用方提供的 `double_fn` 执行倍点运算。
-pub fn ec_add_affine(p1: &EcPoint, p2: &EcPoint, double_fn: impl Fn(&EcPoint) -> EcPoint) -> EcPoint {
+pub fn ec_add_affine(
+    p1: &EcPoint,
+    p2: &EcPoint,
+    double_fn: impl Fn(&EcPoint) -> EcPoint,
+) -> EcPoint {
     if p1.is_infinity() {
         return *p2;
     }
@@ -61,12 +66,11 @@ pub fn ec_add_affine(p1: &EcPoint, p2: &EcPoint, double_fn: impl Fn(&EcPoint) ->
         return *p1;
     }
     let p = p1.x.p;
-    let zero = Fp::zero(p);
-    // 互为逆元（x 相同，y 相反）
+    // L39: 移除冗余的 p1.y==zero / p2.y==zero 判定（已被 add_mod == ZERO 覆盖）
+    if p1.x == p2.x && p1.y.v.add_mod(&p2.y.v, &p) == U256::ZERO {
+        return EcPoint::infinity(p);
+    }
     if p1.x == p2.x {
-        if p1.y == zero || p2.y == zero || p1.y.v.add_mod(&p2.y.v, &p) == U256::ZERO {
-            return EcPoint::infinity(p);
-        }
         // P == Q → 倍点
         return double_fn(p1);
     }
@@ -286,73 +290,5 @@ impl Sm9Curve {
             ))
             .expect("SM9 gy 参数无效"),
         }
-    }
-}
-
-/// H46 修复：处理奇数长度 hex 字符串，前补零对齐
-fn hex_to_bytes(hex: &str) -> Vec<u8> {
-    let aligned = if !hex.len().is_multiple_of(2) {
-        format!("0{}", hex)
-    } else {
-        hex.to_string()
-    };
-    (0..aligned.len())
-        .step_by(2)
-        .filter_map(|i| u8::from_str_radix(&aligned[i..i + 2], 16).ok())
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_sm2_generator_on_curve() {
-        let curve = Sm2Curve::params();
-        let g = curve.generator();
-        assert!(curve.is_on_curve(&g), "SM2 generator should be on curve");
-    }
-
-    #[test]
-    fn test_sm2_double_generator() {
-        let curve = Sm2Curve::params();
-        let g = curve.generator();
-        let g2 = curve.double(&g);
-        assert!(curve.is_on_curve(&g2), "2G should be on curve");
-        assert_ne!(g2, g, "2G != G");
-    }
-
-    #[test]
-    fn test_sm2_scalar_mul() {
-        let curve = Sm2Curve::params();
-        let g = curve.generator();
-        // 1*G = G
-        let g1 = curve.scalar_mul(&U256::ONE, &g);
-        assert_eq!(g1, g);
-        // 2*G
-        let g2_scalar = curve.scalar_mul(&U256::new(2, 0, 0, 0), &g);
-        let g2_double = curve.double(&g);
-        assert_eq!(g2_scalar, g2_double);
-    }
-
-    #[test]
-    fn test_sm2_add_identity() {
-        let curve = Sm2Curve::params();
-        let g = curve.generator();
-        let inf = EcPoint::infinity(curve.p);
-        // G + O = G
-        assert_eq!(curve.add(&g, &inf), g);
-        // O + G = G
-        assert_eq!(curve.add(&inf, &g), g);
-    }
-
-    #[test]
-    fn test_sm2_neg() {
-        let curve = Sm2Curve::params();
-        let g = curve.generator();
-        let neg_g = curve.neg(&g);
-        // G + (-G) = O
-        let sum = curve.add(&g, &neg_g);
-        assert!(sum.is_infinity());
     }
 }

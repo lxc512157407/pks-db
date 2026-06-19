@@ -1,0 +1,65 @@
+/// PKS-DB 引擎配置接入模块
+///
+/// 提供 PksDb::open_with_config 和 export_config，将 PksConfig 与引擎实例关联。
+use std::sync::Arc;
+
+use crate::config::PksConfig;
+use crate::error::PksResult;
+use crate::storage::bitcask_backend::BitcaskBackend;
+use crate::storage::pks_backend::StorageBackend;
+
+use super::vector_persist;
+use super::PksDb;
+
+impl PksDb {
+    /// 使用指定配置打开持久化数据库
+    ///
+    /// 配置经校验后应用到存储后端，并加载已持久化的向量索引。
+    pub fn open_with_config(path: &std::path::Path, config: PksConfig) -> PksResult<Self> {
+        config.validate()?;
+        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_path(path)?);
+        let executor = Arc::new(crate::executor::DsqpExecutor::new(Arc::clone(&storage)));
+        let db = Self {
+            storage,
+            executor,
+            persist_dir: Some(path.to_path_buf()),
+        };
+        db.apply_config(&config)?;
+        vector_persist::load_vector_stores(&db.persist_dir, &db.executor);
+        Ok(db)
+    }
+
+    /// 导出当前实例实际生效的配置快照
+    ///
+    /// 从存储后端的 getter 读取运行时参数，而非返回默认配置。
+    /// 当前仅 Bitcask 后端的 3 个参数可导出；HNSW/BM25/Learning 等模块的
+    /// getter 需在对应 Plan 接入后补充（见下方 TODO）。
+    pub fn export_config(&self) -> PksResult<PksConfig> {
+        let mut config = PksConfig::default();
+        config.bitcask.region_size_mb = self.storage.get_region_size_mb();
+        config.bitcask.flush_interval_ms = self.storage.get_flush_interval_ms();
+        config.bitcask.gc_threshold_regions = self.storage.get_gc_threshold();
+        Ok(config)
+    }
+
+    /// 将配置应用到存储后端
+    ///
+    /// TODO（S1.24 未消费配置清单）：
+    /// 以下配置段已定义但尚未在运行时消费，需在对应 Plan 接入：
+    /// - `config.hnsw`（HnswConfig）→ 待 HNSW 模块重构（Plan 5/后续）
+    /// - `config.bm25`（Bm25Config）→ 待 BM25 模块重构
+    /// - `config.semantic_cache`（SemanticCacheConfig）→ 待语义缓存重构
+    /// - `config.learning`（LearningConfig）→ 待自学习引擎实例化（Plan 4）
+    /// - `config.security`（SecurityConfig）→ 待安全模块接入（Plan 2）
+    /// - `config.plugins`（PluginConfig）→ 待插件化（Plan 6）
+    /// - `config.bitcask.batch_buffer_kb` → 待 JournalWriter 接入
+    fn apply_config(&self, config: &PksConfig) -> PksResult<()> {
+        self.storage
+            .set_region_size_mb(config.bitcask.region_size_mb)?;
+        self.storage
+            .set_flush_interval_ms(config.bitcask.flush_interval_ms)?;
+        self.storage
+            .set_gc_threshold(config.bitcask.gc_threshold_regions)?;
+        Ok(())
+    }
+}

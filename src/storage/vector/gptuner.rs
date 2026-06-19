@@ -23,26 +23,9 @@ use std::collections::{HashMap, VecDeque};
 
 use super::litune::{LiTuneOptimizer, QueryObservation, TunableParam};
 
-/// 数据集特征画像
-#[derive(Debug, Clone)]
-pub struct DatasetProfile {
-    /// 向量数量
-    pub vector_count: usize,
-    /// 向量维度
-    pub dimensions: usize,
-    /// 平均查询延迟（微秒）
-    pub avg_query_latency_us: f32,
-    /// 目标召回率
-    pub target_recall: f32,
-    /// 过滤选择率（0.0~1.0，1.0=无过滤）
-    pub filter_selectivity: f32,
-    /// 数据增长速率（向量/天）
-    pub growth_rate: usize,
-    /// 是否有 SSD
-    pub has_ssd: bool,
-    /// 可用内存（MB）
-    pub memory_mb: usize,
-}
+// 重导出：保持 gptuner::DatasetProfile 和 gptuner::GPTunerStats 路径不变
+use super::gptuner_helpers::format_count;
+pub use super::gptuner_helpers::{DatasetProfile, GPTunerStats};
 
 /// 参数推荐结果
 #[derive(Debug, Clone)]
@@ -73,7 +56,9 @@ impl Default for GPTunerConfig {
     fn default() -> Self {
         Self {
             enable_rl_finetune: true,
-            rl_warmup_steps: 30,
+            // M55 修复：减少 warmup 步数（30→5），避免首次推荐延迟数秒。
+            // 在线 feedback 会持续优化 RL，初始 5 步已足够建立基本策略。
+            rl_warmup_steps: 5,
             prior_weight: 0.7,
         }
     }
@@ -304,21 +289,4 @@ impl GPTuner {
             last_confidence: self.history.back().map(|r| r.confidence).unwrap_or(0.0),
         }
     }
-}
-
-fn format_count(n: usize) -> String {
-    match n {
-        0..=999 => format!("{}", n),
-        1_000..=999_999 => format!("{:.0}K", n as f32 / 1000.0),
-        _ => format!("{:.1}M", n as f32 / 1_000_000.0),
-    }
-}
-
-/// GPTuner 统计
-#[derive(Debug, Clone)]
-pub struct GPTunerStats {
-    pub recommendation_count: usize,
-    pub initialized: bool,
-    pub best_params: HashMap<TunableParam, usize>,
-    pub last_confidence: f32,
 }

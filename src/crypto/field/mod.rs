@@ -7,8 +7,8 @@
 //! - Fp6：六次扩域（SM9 配对需要）
 //! - Fp12：十二次扩域（SM9 Tate 配对的目标域）
 
-mod fp;
-mod fp12;
+pub mod fp;
+pub mod fp12;
 mod fp4;
 mod fp6;
 

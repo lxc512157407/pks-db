@@ -8,6 +8,7 @@
 
 pub mod helpers;
 pub mod index;
+mod index_helpers;
 pub mod pq;
 pub mod vamana;
 // Re-export all public types for backward compatibility

@@ -178,9 +178,7 @@ impl HnswIndex {
         let mut evicted = 0usize;
         for node in self.nodes.iter_mut().flatten() {
             // 只有当 PQ 编码存在且非空时才驱逐
-            if node.pq_code.as_ref().is_some_and(|c| !c.is_empty())
-                && !node.vector.is_empty()
-            {
+            if node.pq_code.as_ref().is_some_and(|c| !c.is_empty()) && !node.vector.is_empty() {
                 node.vector.clear();
                 node.vector.shrink_to_fit();
                 evicted += 1;

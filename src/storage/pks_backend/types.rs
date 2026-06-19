@@ -212,3 +212,7 @@ pub struct Row {
     /// 值列表（按 field_names 顺序存储），SmallVec 内联避免堆分配
     pub values: SmallVec<[CompactValue; 8]>,
 }
+
+#[cfg(test)]
+#[path = "types_tests.rs"]
+mod tests;

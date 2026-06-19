@@ -3,10 +3,13 @@
 //! 职责：
 //! 1. BM25 文本检索（TextSearch）
 //! 2. 混合检索（向量 + 文本 RRF 融合，HybridSearch）
+//!
+//! 实现成熟度: [Partial]
+//! - 当前这是生产 DSQP HybridSearch 路径，直接读取 executor 内部 BM25/VectorStore 索引。
+//! - storage/bm25/hybrid.rs 是 BM25 组件级备用实现，仅用于 bench/tests。
+//! - Plan 8 Phase 2 会统一两处实现，避免长期重复维护。
 
 use super::super::DsqpExecutor;
-use super::super::TEXT_INDEXES;
-use super::super::{INDEX_REBUILD_LOCK, VECTOR_STORES};
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::bm25::{reciprocal_rank_fusion, RrfParams};
@@ -21,10 +24,11 @@ impl DsqpExecutor {
             .as_ref()
             .ok_or_else(|| PksError::ValidationError("TextSearch 需要 query_text 字段".into()))?;
         let k = req.top_k.unwrap_or(10);
-        let _index_read_guard = INDEX_REBUILD_LOCK.read();
+        let _index_read_guard = self.index_rebuild_lock().read();
 
         // B31: BM25 搜索为只读语义，改用读锁允许并发文本搜索
-        let indexes = TEXT_INDEXES
+        let indexes = self
+            .text_indexes()
             .read()
             .map_err(|e| PksError::Internal(format!("获取文本索引读锁失败: {}", e)))?;
         let idx = match indexes.get(&req.table) {
@@ -79,12 +83,13 @@ impl DsqpExecutor {
             .ok_or_else(|| PksError::ValidationError("HybridSearch 需要 vector 字段".into()))?;
         let k = req.top_k.unwrap_or(10);
         let rrf_k = req.rrf_k.unwrap_or(60);
-        let _index_read_guard = INDEX_REBUILD_LOCK.read();
+        let _index_read_guard = self.index_rebuild_lock().read();
 
         // BM25 稀疏检索
         // B32: TextPostingIndex.search 现已 &self，使用读锁避免阻塞并发文本检索
         let sparse = {
-            let indexes = TEXT_INDEXES
+            let indexes = self
+                .text_indexes()
                 .read()
                 .map_err(|e| PksError::Internal(format!("获取文本索引读锁失败: {}", e)))?;
             match indexes.get(&req.table) {
@@ -95,7 +100,8 @@ impl DsqpExecutor {
 
         // HNSW 稠密检索
         let dense: Vec<(u64, f32)> = {
-            let stores = VECTOR_STORES
+            let stores = self
+                .vector_stores()
                 .read()
                 .map_err(|e| PksError::Internal(format!("获取向量索引读锁失败: {}", e)))?;
             match stores.get(&req.table) {

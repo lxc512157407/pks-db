@@ -1,4 +1,5 @@
 mod engine;
+mod engine_helpers;
 /// SVFusion — CPU-GPU-Disk 协同实时向量搜索模块 (VLDB 2026)
 ///
 /// 模块拆分为：

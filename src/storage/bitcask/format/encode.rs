@@ -34,7 +34,10 @@ pub fn encode_insert_payload(
         clear_encrypted_tag(TAG_INSERT)
     };
     let key_len = u16::try_from(key.len()).map_err(|_| {
-        PksError::ValidationError(format!("key too long: {} bytes exceeds u16::MAX", key.len()))
+        PksError::ValidationError(format!(
+            "key too long: {} bytes exceeds u16::MAX",
+            key.len()
+        ))
     })?;
     let value_len = u32::try_from(value.len()).map_err(|_| {
         PksError::ValidationError(format!(
@@ -56,7 +59,10 @@ pub fn encode_insert_payload(
 /// 编码 Remove payload
 pub fn encode_remove_payload(ns_id: u16, key: &[u8]) -> PksResult<Vec<u8>> {
     let key_len = u16::try_from(key.len()).map_err(|_| {
-        PksError::ValidationError(format!("key too long: {} bytes exceeds u16::MAX", key.len()))
+        PksError::ValidationError(format!(
+            "key too long: {} bytes exceeds u16::MAX",
+            key.len()
+        ))
     })?;
     let mut buf = Vec::with_capacity(1 + 2 + 2 + key.len());
     buf.push(TAG_REMOVE);
@@ -78,7 +84,10 @@ pub fn encode_vlog_insert_payload(
     expires_at: u64,
 ) -> PksResult<Vec<u8>> {
     let key_len = u16::try_from(key.len()).map_err(|_| {
-        PksError::ValidationError(format!("key too long: {} bytes exceeds u16::MAX", key.len()))
+        PksError::ValidationError(format!(
+            "key too long: {} bytes exceeds u16::MAX",
+            key.len()
+        ))
     })?;
     let mut buf = Vec::with_capacity(1 + 2 + 2 + key.len() + 2 + 4 + 4 + 8);
     buf.push(TAG_VLOG_INSERT);

@@ -9,10 +9,7 @@ use std::time::Instant;
 
 fn random_vector(dim: usize, seed: usize) -> Vec<f32> {
     (0..dim)
-        .map(|j| {
-            
-            ((seed * 1337 + j * 7919) as f32).sin() * 0.5
-        })
+        .map(|j| ((seed * 1337 + j * 7919) as f32).sin() * 0.5)
         .collect()
 }
 
@@ -39,6 +36,7 @@ fn test_benchmark_hnsw() {
             level_mult: 1.0 / 16f64.ln(),
             pq_m: 0,
             metric: DistanceMetric::Cosine,
+            search_patience: 5,
         });
 
         // Insert

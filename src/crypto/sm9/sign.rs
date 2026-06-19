@@ -4,6 +4,7 @@
 //! 使用 Tate 配对实现基于标识的数字签名。
 
 use super::super::big_int::U256;
+use super::super::constant_time::{constant_time_eq, crypto_retry_backoff};
 use super::super::ec::{EcPoint, Sm9Curve};
 use super::super::field::Fp;
 use super::super::rng;
@@ -41,8 +42,11 @@ impl Sm9Signature {
 
         // H53 修复：添加最大重试次数，防止无限循环
         const MAX_RETRIES: usize = 100;
-        for _ in 0..MAX_RETRIES {
-            // 2. 生成随机数 r
+        for retry in 0..MAX_RETRIES {
+            // S2.10: 重试添加指数退避，避免随机源异常时高频忙等
+            crypto_retry_backoff(retry);
+
+            // 生成随机数 r
             let mut r_bytes = [0u8; 32];
             rng::fill_random(&mut r_bytes)?;
             let r = U256::from_bytes_be(&r_bytes)?;
@@ -126,7 +130,8 @@ impl Sm9Signature {
             Err(_) => return false,
         };
 
-        sig.h == h_check
+        // S2.3: 使用常量时间比较，防止时序侧信道攻击
+        constant_time_eq(&sig.h.to_bytes_be(), &h_check.to_bytes_be())
     }
 
     /// 批量验证 SM9 签名（自适应 GPU/CPU 路由，A78 修复 B56）

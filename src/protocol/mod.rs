@@ -1,8 +1,10 @@
-/// DSQP protocol v0.5 -- Dynamic Static Query Protocol
 pub mod audit_log;
+/// DSQP protocol v0.5 -- Dynamic Static Query Protocol
+mod audit_log_helpers;
 pub mod event;
 pub mod filter;
 pub mod operation;
+mod operation_helpers;
 pub mod request;
 pub mod response;
 pub mod response_batch;
@@ -27,7 +29,7 @@ pub use types::{
     AggregateField, AggregateFunction, AggregateSpec, OrderBy, Pagination, SortDirection,
     UpdateOperation,
 };
-pub use validate::validate_request;
+pub use validate::{validate_request, validate_request_default, ABSOLUTE_MAX_LIMIT};
 
 #[cfg(test)]
 mod tests {

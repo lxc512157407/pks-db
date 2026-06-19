@@ -1,0 +1,22 @@
+//! 插件化架构模块
+//!
+//! PKS-DB 的核心扩展机制，所有核心能力（协议、存储、索引、安全等）
+//! 均通过 Plugin trait 抽象，由 PluginRegistry 统一注册和管理。
+//!
+//! 设计原则：
+//! - trait 先行：新增能力先定义 trait，再写实现
+//! - 静态注册：当前阶段不做 .so/.dll 动态加载
+//! - 垂直组合：先内部 trait 组合，再考虑跨系统联邦
+//! - 版本声明：每个插件必须声明版本，registry 检测冲突
+//!
+//! 论文参考：Anarchy in the Database (PVLDB 2025)
+
+pub mod observability;
+pub mod optimizer;
+pub mod protocol;
+pub mod registry;
+pub mod security;
+pub mod storage;
+mod index;
+
+pub use registry::{PluginCategory, PluginRegistry};

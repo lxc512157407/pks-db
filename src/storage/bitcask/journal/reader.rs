@@ -109,6 +109,8 @@ impl Journal {
     }
 
     /// 恢复扫描：从文件头遍历所有帧，返回 (payload, payload_offset) 列表
+    ///
+    /// JRNL5 修复：遇到 CRC 错误时记录日志，方便排查数据损坏问题
     pub fn recovery_scan(&self) -> std::io::Result<Vec<(Vec<u8>, u64)>> {
         let file = File::open(&self.path)?;
         let mut reader = BufReader::new(file);
@@ -122,10 +124,17 @@ impl Journal {
                 }
                 Ok(None) => break,
                 Err(e) => {
-                    // CRC 错误或截断尾部 → 停止扫描，前面已读的记录有效
+                    // JRNL5: 记录 CRC 错误或截断尾部的位置，方便排查
                     if e.kind() == std::io::ErrorKind::InvalidData
                         || e.kind() == std::io::ErrorKind::UnexpectedEof
                     {
+                        tracing::warn!(
+                            path = %self.path.display(),
+                            offset,
+                            error = %e,
+                            "recovery_scan 遇到数据损坏，停止扫描（已读 {} 条有效记录）",
+                            results.len()
+                        );
                         break;
                     }
                     return Err(e);

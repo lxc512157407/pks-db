@@ -84,3 +84,20 @@ pub fn values_to_row(key: i64, values: &HashMap<String, Value>, field_names: &[S
         values: row_values,
     }
 }
+
+/// Vec<ColumnValue> → Row (binary path)
+pub fn compact_values_to_row(key: i64, cvs: &[ColumnValue], field_names: &[String]) -> Row {
+    let mut row_values = smallvec::smallvec![];
+    for (i, _fname) in field_names.iter().enumerate() {
+        let cv = cvs
+            .get(i)
+            .map(column_value_to_compact)
+            .unwrap_or(CompactValue::Null);
+        row_values.push(cv);
+    }
+    Row {
+        key,
+        field_names: Arc::new(field_names.to_vec()),
+        values: row_values,
+    }
+}

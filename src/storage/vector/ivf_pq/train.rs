@@ -19,9 +19,13 @@ impl IvfPqIndex {
         let sub_dim = dim / m;
 
         // H26 修复：assert 改为安全检查，不满足条件时跳过训练
-        if dim % m != 0 {
+        if !dim.is_multiple_of(m) {
             tracing::warn!(
-                dim, m, "IVF-PQ train: dim {} 必须能被 m {} 整除，跳过训练", dim, m
+                dim,
+                m,
+                "IVF-PQ train: dim {} 必须能被 m {} 整除，跳过训练",
+                dim,
+                m
             );
             return;
         }
@@ -80,6 +84,10 @@ impl IvfPqIndex {
 // ────────────────── k-means 聚类 ──────────────────
 
 /// k-means 聚类算法
+///
+/// H27/IVFPQ3: 当数据量 > MINI_BATCH_THRESHOLD 时启用 Mini-Batch 采样，
+/// 每轮只处理 batch_size 个样本，将复杂度从 O(n × k × iters) 降到 O(batch × k × iters)。
+/// 100K × 1000 × 10 = 10^9 → 1024 × 1000 × 10 = 10^7（100x 加速）。
 pub(crate) fn kmeans(
     data: &[Vec<f32>],
     k: usize,
@@ -90,6 +98,17 @@ pub(crate) fn kmeans(
         return vec![];
     }
     let dim = data[0].len();
+    let n = data.len();
+
+    // H27/IVFPQ3: 大数据集启用 Mini-Batch 采样
+    const MINI_BATCH_THRESHOLD: usize = 10_000;
+    const MINI_BATCH_SIZE: usize = 1_024;
+    let use_mini_batch = n > MINI_BATCH_THRESHOLD;
+    let batch_size = if use_mini_batch {
+        MINI_BATCH_SIZE.min(n)
+    } else {
+        n
+    };
 
     // 初始化：随机选择 k 个点（使用 stride 采样）
     let stride = (data.len() / k).max(1);
@@ -99,27 +118,46 @@ pub(crate) fn kmeans(
 
     let mut assignments = vec![0usize; data.len()];
 
+    // H27/IVFPQ3: Mini-Batch 采样索引 — 每轮使用确定性步长采样，覆盖全部数据
+    // batch_size 已在上方根据 n 计算：n <= 10K 时 batch_size = n（全量），否则 1024
+    let sample_stride = if batch_size < n {
+        (n / batch_size).max(1)
+    } else {
+        1
+    };
+
     for _ in 0..max_iters {
-        // 分配
+        // 分配 — Mini-Batch 模式只处理采样到的 batch_size 个点
         let mut changed = false;
-        for (i, vec) in data.iter().enumerate() {
-            let best = nearest_centroid(vec, &centroids, metric);
+        let mut sampled = 0usize;
+        for i in 0..n {
+            if use_mini_batch && i % sample_stride != 0 {
+                continue;
+            }
+            let best = nearest_centroid(&data[i], &centroids, metric);
             if assignments[i] != best {
                 assignments[i] = best;
                 changed = true;
+            }
+            sampled += 1;
+            if use_mini_batch && sampled >= batch_size {
+                break;
             }
         }
         if !changed {
             break;
         }
 
-        // 更新中心
+        // 更新中心 — 只基于本轮采样的点
         let mut counts = vec![0usize; k];
         let mut sums = vec![vec![0.0f32; dim]; k];
-        for (i, vec) in data.iter().enumerate() {
+        for i in 0..n {
+            if use_mini_batch && i % sample_stride != 0 {
+                continue;
+            }
             let cid = assignments[i];
             counts[cid] += 1;
-            for (s, v) in sums[cid].iter_mut().zip(vec.iter()) {
+            for (s, v) in sums[cid].iter_mut().zip(data[i].iter()) {
                 *s += v;
             }
         }

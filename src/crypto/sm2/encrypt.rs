@@ -3,6 +3,7 @@
 //! 基于 GB/T 32918.4-2016 国家标准。
 
 use super::super::big_int::U256;
+use super::super::constant_time::{constant_time_eq, crypto_retry_backoff};
 use super::super::ec::{EcPoint, Sm2Curve};
 use super::super::field::Fp;
 use super::super::rng;
@@ -17,7 +18,10 @@ pub fn sm2_encrypt(public_key: &EcPoint, plaintext: &[u8]) -> PksResult<Vec<u8>>
 
     // H48 修复：添加最大重试次数，防止 CSPRNG 故障时无限循环
     const MAX_RETRIES: usize = 100;
-    for _ in 0..MAX_RETRIES {
+    for retry in 0..MAX_RETRIES {
+        // S2.7: 重试添加指数退避，避免随机源异常时高频忙等
+        crypto_retry_backoff(retry);
+
         // 生成随机数 k
         let mut k_bytes = [0u8; 32];
         rng::fill_random(&mut k_bytes)?;
@@ -65,19 +69,23 @@ pub fn sm2_encrypt(public_key: &EcPoint, plaintext: &[u8]) -> PksResult<Vec<u8>>
 }
 
 /// SM2 私钥解密
-pub fn sm2_decrypt(keypair: &Sm2KeyPair, ciphertext: &[u8]) -> Option<Vec<u8>> {
+pub fn sm2_decrypt(keypair: &Sm2KeyPair, ciphertext: &[u8]) -> PksResult<Vec<u8>> {
     if ciphertext.len() < 65 + 32 {
-        return None;
+        return Err(crate::error::PksError::CryptoError(
+            "SM2 密文长度不足（最小 97 字节）".into(),
+        ));
     }
     if ciphertext[0] != 0x04 {
-        return None;
+        return Err(crate::error::PksError::CryptoError(
+            "SM2 密文格式错误：首字节应为 0x04".into(),
+        ));
     }
 
     let curve = Sm2Curve::params();
 
     // 解析 C1
-    let c1_x = U256::from_bytes_be(&ciphertext[1..33]).ok()?;
-    let c1_y = U256::from_bytes_be(&ciphertext[33..65]).ok()?;
+    let c1_x = U256::from_bytes_be(&ciphertext[1..33])?;
+    let c1_y = U256::from_bytes_be(&ciphertext[33..65])?;
     let c1 = EcPoint::new(Fp::new(c1_x, curve.p), Fp::new(c1_y, curve.p));
 
     // S = d * C1
@@ -105,10 +113,13 @@ pub fn sm2_decrypt(keypair: &Sm2KeyPair, ciphertext: &[u8]) -> Option<Vec<u8>> {
     hasher.update(&s.y.v.to_bytes_be());
     let computed_c3 = hasher.finalize();
 
-    if computed_c3.as_slice() == c3 {
-        Some(plaintext)
+    // S2.2: C3 是 MAC 类哈希验证，必须使用常量时间比较防止时序侧信道
+    if constant_time_eq(&computed_c3, c3) {
+        Ok(plaintext)
     } else {
-        None
+        Err(crate::error::PksError::CryptoError(
+            "SM2 解密失败：C3 哈希验证不通过".into(),
+        ))
     }
 }
 

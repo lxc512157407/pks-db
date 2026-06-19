@@ -235,6 +235,31 @@ pub trait StorageBackend: Send + Sync {
         Ok(()) // 默认空实现
     }
 
+    /// 设置 Region 封存阈值（MB），供配置系统外部化使用
+    fn set_region_size_mb(&self, _mb: u64) -> crate::error::PksResult<()> {
+        Ok(()) // 默认空实现
+    }
+
+    /// 设置 Journal 刷盘间隔（毫秒），供配置系统外部化使用
+    fn set_flush_interval_ms(&self, _ms: u64) -> crate::error::PksResult<()> {
+        Ok(()) // 默认空实现
+    }
+
+    /// 读取当前 Region 封存阈值（MB），供 export_config 导出实际生效配置
+    fn get_region_size_mb(&self) -> u64 {
+        0 // 默认实现返回 0，表示后端未跟踪此参数
+    }
+
+    /// 读取当前 Journal 刷盘间隔（毫秒）
+    fn get_flush_interval_ms(&self) -> u64 {
+        0
+    }
+
+    /// 读取当前 GC 触发阈值（sealed region 数量）
+    fn get_gc_threshold(&self) -> usize {
+        0
+    }
+
     /// 事务操作
     fn begin(&self, txn_id: &str) -> crate::error::PksResult<Transaction>;
     fn commit(&self, txn_id: &str) -> crate::error::PksResult<()>;

@@ -116,7 +116,7 @@ impl LiTuneOptimizer {
     fn select_action(&self, state: u64) -> ParamAction {
         let entry = self.q_table.get(&state);
 
-        let rand_val = simple_rand(self.training_steps);
+        let rand_val = super::q_learning_helpers::simple_rand(self.training_steps);
         if rand_val < self.epsilon {
             match self.training_steps % 3 {
                 0 => ParamAction::Increase,
@@ -288,15 +288,4 @@ impl LiTuneOptimizer {
     pub fn param_importance(&self) -> Vec<(TunableParam, f32)> {
         self.dot_selector.ranked_params()
     }
-}
-
-/// 简易伪随机数生成器（不依赖外部 rand 库）
-fn simple_rand(step: usize) -> f32 {
-    let mut h = (step as u64)
-        .wrapping_mul(6364136223846793005)
-        .wrapping_add(1442695040888963407);
-    h ^= h >> 33;
-    h = h.wrapping_mul(0xff51afd7ed558ccd);
-    h ^= h >> 33;
-    (h as f32) / (u64::MAX as f32)
 }

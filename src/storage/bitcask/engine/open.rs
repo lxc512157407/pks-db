@@ -1,7 +1,7 @@
 use super::error::EngineResult;
 use super::fidx_worker::start_fidx_worker;
-use super::ZoneMapStrategyStats;
 use super::PksEngine;
+use super::ZoneMapStrategyStats;
 use crate::storage::bitcask::journal::SyncPolicy;
 use crate::storage::bitcask::region::RegionManager;
 use crate::storage::bitcask::vlog::VLogManager;

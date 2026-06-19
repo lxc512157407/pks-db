@@ -12,6 +12,7 @@
 mod community;
 mod engine;
 mod engine_build;
+mod engine_helpers;
 mod engine_insert;
 mod extractor;
 mod gnn_search;

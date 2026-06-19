@@ -3,7 +3,7 @@
 //! 适用于亿级向量场景，PQ 压缩码在内存中，原始向量在磁盘上
 //! 自适应选择：>1M 向量时自动启用 DiskANN
 
-use super::{DsqpExecutor, INDEX_REBUILD_LOCK};
+use super::DsqpExecutor;
 use crate::error::PksResult;
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::diskann::{DiskAnnIndex, VamanaConfig};
@@ -46,7 +46,7 @@ impl DsqpExecutor {
 
             // 索引为空时从 VectorStore 导入数据构建 Vamana 图
             if index.is_empty() {
-                Self::build_diskann_from_vector_store(index, &req.table);
+                self.build_diskann_from_vector_store(index, &req.table);
             }
         }
 
@@ -84,9 +84,9 @@ impl DsqpExecutor {
     /// 从 VectorStore 导入向量数据构建 DiskANN 索引
     ///
     /// 在 DiskAnnSearch 索引为空时自动触发，确保搜索能返回真实结果。
-    fn build_diskann_from_vector_store(index: &mut DiskAnnIndex, table: &str) {
-        let _index_read_guard = INDEX_REBUILD_LOCK.read();
-        let stores = match super::VECTOR_STORES.read() {
+    fn build_diskann_from_vector_store(&self, index: &mut DiskAnnIndex, table: &str) {
+        let _index_read_guard = self.index_rebuild_lock.read();
+        let stores = match self.vector_stores().read() {
             Ok(s) => s,
             Err(_) => return,
         };

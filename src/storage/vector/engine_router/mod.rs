@@ -9,6 +9,7 @@
 mod adaptive;
 mod router_core;
 mod router_search;
+mod router_search_helpers;
 
 pub use adaptive::{EngineType, RouterConfig};
 pub use router_core::VectorEngineRouter;

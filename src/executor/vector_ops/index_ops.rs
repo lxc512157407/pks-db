@@ -5,7 +5,6 @@
 //! 2. 压缩向量索引（消除删除碎片）
 
 use super::super::DsqpExecutor;
-use super::super::VECTOR_STORES;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::vector::VectorStore;
@@ -17,19 +16,21 @@ use std::sync::Arc;
 impl DsqpExecutor {
     /// 自动索引向量数据（支持 $vector / $vector_<name> 多字段）
     pub(crate) fn index_vector_if_present(
+        &self,
         table: &str,
         key: i64,
         data: &HashMap<String, Value>,
     ) -> PksResult<()> {
         for field_name in data.keys() {
             if field_name == "$vector" || field_name.starts_with("$vector_") {
-                Self::index_single_vector_field(table, key, data, field_name)?;
+                self.index_single_vector_field(table, key, data, field_name)?;
             }
         }
         Ok(())
     }
 
     fn index_single_vector_field(
+        &self,
         table: &str,
         key: i64,
         data: &HashMap<String, Value>,
@@ -57,7 +58,8 @@ impl DsqpExecutor {
             .map(|s| s.to_string());
         let store_key = Self::vector_store_key(table, Some(field_name));
 
-        let mut stores = VECTOR_STORES
+        let mut stores = self
+            .vector_stores()
             .write()
             .map_err(|e| PksError::Internal(format!("获取向量索引写锁失败: {}", e)))?;
         let store = stores
@@ -71,7 +73,8 @@ impl DsqpExecutor {
     pub fn execute_vector_compact(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
 
-        let mut stores = VECTOR_STORES
+        let mut stores = self
+            .vector_stores()
             .write()
             .map_err(|e| PksError::Internal(format!("获取向量索引写锁失败: {}", e)))?;
 
@@ -108,7 +111,8 @@ impl DsqpExecutor {
     pub fn execute_vector_stats(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
 
-        let stores = VECTOR_STORES
+        let stores = self
+            .vector_stores()
             .read()
             .map_err(|e| PksError::Internal(format!("获取向量索引读锁失败: {}", e)))?;
 

@@ -1,0 +1,84 @@
+    Blocking waiting for file lock on build directory
+   Compiling pks-db v0.6.0 (F:\datachain\pks-db)
+error[E0583]: file not found for module `core_tests`
+   --> src\storage\vector\self_learning\core.rs:320:1
+    |
+320 | mod core_tests;
+    | ^^^^^^^^^^^^^^^
+    |
+    = help: to create the module `core_tests`, create file "src\storage\vector\self_learning\core\core_tests.rs" or "src\storage\vector\self_learning\core\core_tests\mod.rs"
+    = note: if there is a `mod core_tests` elsewhere in the crate already, import it with `use crate::...` instead
+
+error[E0432]: unresolved import `super::override_types`
+  --> src\config\override.rs:10:12
+   |
+10 | use super::override_types::*;
+   |            ^^^^^^^^^^^^^^ could not find `override_types` in `super`
+
+error[E0432]: unresolved imports `super::super::r#override::Bm25ConfigOverride`, `super::super::r#override::HnswConfigOverride`
+  --> src\config\hierarchy.rs:87:36
+   |
+87 |     use super::super::r#override::{Bm25ConfigOverride, HnswConfigOverride};
+   |                                    ^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^ no `HnswConfigOverride` in `config::r#override`
+   |                                    |
+   |                                    no `Bm25ConfigOverride` in `config::r#override`
+   |
+help: a similar name exists in the module
+   |
+87 -     use super::super::r#override::{Bm25ConfigOverride, HnswConfigOverride};
+87 +     use super::super::r#override::{ConfigOverride, HnswConfigOverride};
+   |
+help: a similar name exists in the module
+   |
+87 -     use super::super::r#override::{Bm25ConfigOverride, HnswConfigOverride};
+87 +     use super::super::r#override::{Bm25ConfigOverride, ConfigOverride};
+   |
+
+error[E0432]: unresolved imports `r#override::BitcaskConfigOverride`, `r#override::Bm25ConfigOverride`, `r#override::HnswConfigOverride`, `r#override::LearningConfigOverride`, `r#override::PluginConfigOverride`, `r#override::SecurityConfigOverride`, `r#override::SemanticCacheConfigOverride`
+  --> src\config\mod.rs:17:5
+   |
+17 |     BitcaskConfigOverride, Bm25ConfigOverride, ConfigOverride, HnswConfigOverride,
+   |     ^^^^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^                  ^^^^^^^^^^^^^^^^^^ no `HnswConfigOverride` in `config::r#override`
+   |     |                      |
+   |     |                      no `Bm25ConfigOverride` in `config::r#override`
+   |     no `BitcaskConfigOverride` in `config::r#override`
+18 |     LearningConfigOverride, PluginConfigOverride, SecurityConfigOverride,
+   |     ^^^^^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^^^^ no `SecurityConfigOverride` in `config::r#override`
+   |     |                       |
+   |     |                       no `PluginConfigOverride` in `config::r#override`
+   |     no `LearningConfigOverride` in `config::r#override`
+19 |     SemanticCacheConfigOverride,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ no `SemanticCacheConfigOverride` in `config::r#override`
+   |
+help: a similar name exists in the module
+   |
+17 -     BitcaskConfigOverride, Bm25ConfigOverride, ConfigOverride, HnswConfigOverride,
+17 +     ConfigOverride, Bm25ConfigOverride, ConfigOverride, HnswConfigOverride,
+   |
+help: a similar name exists in the module
+   |
+17 -     BitcaskConfigOverride, Bm25ConfigOverride, ConfigOverride, HnswConfigOverride,
+17 +     BitcaskConfigOverride, ConfigOverride, ConfigOverride, HnswConfigOverride,
+   |
+help: a similar name exists in the module
+   |
+17 -     BitcaskConfigOverride, Bm25ConfigOverride, ConfigOverride, HnswConfigOverride,
+17 +     BitcaskConfigOverride, Bm25ConfigOverride, ConfigOverride, ConfigOverride,
+   |
+help: a similar name exists in the module
+   |
+18 -     LearningConfigOverride, PluginConfigOverride, SecurityConfigOverride,
+18 +     LearningConfigOverride, ConfigOverride, SecurityConfigOverride,
+   |
+help: a similar name exists in the module
+   |
+19 -     SemanticCacheConfigOverride,
+19 +     SemanticCacheConfig,
+   |
+
+For more information about this error, try `rustc --explain E0432`.
+error: could not compile `pks-db` (lib) due to 2 previous errors
+warning: build failed, waiting for other jobs to finish...
+Some errors have detailed explanations: E0432, E0583.
+For more information about an error, try `rustc --explain E0432`.
+error: could not compile `pks-db` (lib test) due to 4 previous errors

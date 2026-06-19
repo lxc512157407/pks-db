@@ -41,23 +41,6 @@ pub(crate) struct JournalWriter {
 }
 
 impl JournalWriter {
-    /// 确保写入偏移对齐到 eMMC 页大小
-    ///
-    /// eMMC 未对齐写入会触发 Read-Modify-Write，性能极差。
-    /// 对齐到 512 字节（eMMC 通用页大小），消除 RMW 开销。
-    pub(crate) fn ensure_alignment(&mut self) -> std::io::Result<()> {
-        use std::io::Write;
-
-        let align: u64 = 512;
-        let rem = self.write_pos % align;
-        if rem != 0 {
-            let padding = (align - rem) as usize;
-            self.file.write_all(&vec![0u8; padding])?;
-            self.write_pos += padding as u64;
-        }
-        Ok(())
-    }
-
     /// 创建新的写入器
     pub fn new(file: File) -> Self {
         let write_pos = file.metadata().map(|m| m.len()).unwrap_or(0);
@@ -74,6 +57,13 @@ impl JournalWriter {
     }
 
     /// 将缓冲区中的数据一次性写入文件并 flush
+    ///
+    /// H115 修复：write_all 成功后立即更新 write_pos，确保一致性。
+    /// flush 失败不影响 write_pos（数据已在内核缓冲区，系统会自动持久化）。
+    ///
+    /// 注意：ensure_alignment 已移除——它在 flush 时插入的填充字节会改变
+    /// 文件内偏移，但 append() 中预先计算的 payload_offset 无法感知这些填充，
+    /// 导致后续读取时偏移错位（返回垃圾数据或空值）。
     pub fn flush_batch(&mut self) -> std::io::Result<()> {
         use std::io::Write;
 
@@ -81,12 +71,15 @@ impl JournalWriter {
             return Ok(());
         }
 
-        // OPT-4: 确保写入偏移对齐到 eMMC 页边界，消除 RMW 开销
-        self.ensure_alignment()?;
-
+        // H115: write_all 成功后立即更新 write_pos，确保一致性
+        let buf_len = self.batch_buf.len() as u64;
         self.file.write_all(&self.batch_buf)?;
-        self.file.flush()?;
-        self.write_pos += self.batch_buf.len() as u64;
+        self.write_pos += buf_len;
+
+        // flush 失败不回滚 write_pos（数据已在内核缓冲区）
+        if let Err(e) = self.file.flush() {
+            tracing::warn!("JournalWriter flush 失败（数据已在内核缓冲区）: {}", e);
+        }
 
         self.batch_buf.clear();
         self.batch_count = 0;

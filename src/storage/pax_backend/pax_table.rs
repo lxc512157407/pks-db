@@ -92,7 +92,20 @@ impl PaxTable {
 
     /// 点查
     pub fn get(&self, key: i64) -> Option<Row> {
-        // 先查缓冲区（未旋转的行）
+        // 查询顺序反映数据新鲜度：buffer_compact（二进制路径）> buffer（JSON 路径）> blocks（已旋转列存）。
+        // 二进制路径是 DSQP 协议主路径，写入晚于 JSON 路径，必须先查以保证返回最新值。
+        // 逆序遍历（.rev()）取同 key 的最新写入，符合"后写覆盖先写"语义。
+        for (k, cvs) in self.buffer_compact.iter().rev() {
+            if *k == key {
+                return Some(super::utils::compact_values_to_row(
+                    key,
+                    cvs,
+                    &self.field_names,
+                ));
+            }
+        }
+
+        // JSON 缓冲区：兼容旧路径/测试代码的 insert_row 写入。
         for (k, values) in self.buffer.iter().rev() {
             if *k == key {
                 let row = super::utils::values_to_row(key, values, &self.field_names);
@@ -100,7 +113,7 @@ impl PaxTable {
             }
         }
 
-        // 再查列式块
+        // 已旋转的列式块：key_index 定位 (block_idx, offset)，O(1) 索引 + 单行旋转。
         if let Some(&(block_idx, offset)) = self.key_index.get(&key) {
             if let Some(block) = self.blocks.get(block_idx) {
                 return block.get_row(offset, &self.field_names);

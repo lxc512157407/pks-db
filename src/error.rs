@@ -1,40 +1,56 @@
-/// PKS-DB 错误类型
+/// PKS-DB 分层错误类型
+///
+/// 错误按层级分类：协议/配置/存储/引擎/事务/插件/安全/IO/序列化/内部。
+/// 所有内部错误最终统一为 PksError，供上层以 PksResult<T> 处理。
+///
+/// 铁律 19（错误链 Display/Debug 分离）：
+/// - 带 `#[from]` 的变体自动实现 `source()`，保留完整错误链
+/// - Display 输出用户友好消息（不含内部路径）
+/// - Debug 输出完整结构（含 source 因果链）
 use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum PksError {
+    // 协议与请求层
     #[error("无效的 DSQP 操作: {0}")]
     InvalidOperation(String),
 
+    #[error("DSQP 校验失败: {0}")]
+    ValidationError(String),
+
+    #[error("过滤器格式错误: {0}")]
+    InvalidFilter(String),
+
+    // 配置层
+    /// 纯校验消息（无底层 source）
+    #[error("配置错误: {0}")]
+    ConfigError(String),
+
+    /// 包装 toml 解析错误，保留 source 链（铁律 19）
+    #[error("配置解析错误")]
+    ConfigParse(#[from] toml::de::Error),
+
+    /// 包装 toml 序列化错误，保留 source 链（铁律 19）
+    #[error("配置序列化错误")]
+    ConfigSerialize(#[from] toml::ser::Error),
+
+    /// 包装 bincode 序列化/反序列化错误，保留 source 链（铁律 19）
+    ///
+    /// 用于操作层二进制持久化（ConfigHierarchy::save_binary/load_binary）。
+    /// Display 输出"二进制序列化错误"（用户友好），
+    /// Debug 输出完整 bincode::Error 链（开发者可追溯根因）。
+    #[error("二进制序列化错误")]
+    Bincode(#[from] bincode::Error),
+
+    // 元数据层
     #[error("表不存在: {0}")]
     TableNotFound(String),
 
     #[error("字段不存在: {0}")]
     FieldNotFound(String),
 
-    #[error("过滤器格式错误: {0}")]
-    InvalidFilter(String),
-
-    #[error("DSQP 校验失败: {0}")]
-    ValidationError(String),
-
-    #[error("存储引擎错误: {0}")]
-    StorageError(String),
-
-    #[error("数据库错误: {0}")]
-    DatabaseError(String),
-
-    #[error("事务错误: {0}")]
-    TransactionError(String),
-
     #[error("表定义错误: {0}")]
     TableDefinitionError(String),
-
-    #[error("JSON 序列化错误: {0}")]
-    JsonError(String),
-
-    #[error("IO 错误: {0}")]
-    IoError(String),
 
     #[error("类型不匹配: 字段 {field} 期望 {expected}, 得到 {actual}")]
     TypeMismatch {
@@ -43,28 +59,51 @@ pub enum PksError {
         actual: String,
     },
 
+    // 存储与引擎层
+    #[error("存储引擎错误: {0}")]
+    StorageError(String),
+
+    #[error("数据库错误: {0}")]
+    DatabaseError(String),
+
     #[error("容量超限: {0}")]
     CapacityExceeded(String),
 
+    // 事务层
+    #[error("事务错误: {0}")]
+    TransactionError(String),
+
+    // 插件层（为 Plan 6 插件化预留）
+    #[error("插件错误: {0}")]
+    PluginError(String),
+
+    // 安全层
     #[error("权限不足: {0}")]
     PermissionDenied(String),
 
-    #[error("内部错误: {0}")]
-    Internal(String),
-
     #[error("密码学错误: {0}")]
     CryptoError(String),
-}
 
-impl From<serde_json::Error> for PksError {
-    fn from(e: serde_json::Error) -> Self {
-        PksError::JsonError(e.to_string())
-    }
-}
-impl From<std::io::Error> for PksError {
-    fn from(e: std::io::Error) -> Self {
-        PksError::IoError(e.to_string())
-    }
+    // 序列化与 IO 层
+    /// 带 context 的 JSON 错误消息（手动构造，保留上下文）
+    #[error("JSON 序列化错误: {0}")]
+    JsonError(String),
+
+    /// 包装 serde_json::Error，保留 source 链（铁律 19）
+    #[error("JSON 序列化错误")]
+    Json(#[from] serde_json::Error),
+
+    /// 带 context 的 IO 错误消息（手动构造，保留上下文）
+    #[error("IO 错误: {0}")]
+    IoError(String),
+
+    /// 包装 std::io::Error，保留 source 链（铁律 19）
+    #[error("IO 错误")]
+    Io(#[from] std::io::Error),
+
+    // 内部错误
+    #[error("内部错误: {0}")]
+    Internal(String),
 }
 
 pub type PksResult<T> = Result<T, PksError>;

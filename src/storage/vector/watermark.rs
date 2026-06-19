@@ -1,21 +1,14 @@
-/// 向量水印 (Vector Watermarking — NeurIPS 2025)
+/// 向量水印 (NeurIPS 2025) — HNSW 透明节点水印嵌入/验证
 ///
-/// 在 HNSW 图中嵌入不可见水印，用于:
-/// - 向量数据集版权保护
-/// - 所有权验证
-/// - 侵权检测
-///
-/// 核心思想:
-/// 1. 识别 HNSW 中的"透明节点"（低查询频率的节点）
-/// 2. 在透明节点的邻居列表中嵌入水印信息
-/// 3. 对查询性能影响 < 0.1%（只修改低频访问的节点）
-///
-/// 水印嵌入方式:
-/// - 调整邻居排列顺序编码 bit 信息
-/// - 利用邻居排序的冗余性（排序不影响搜索正确性）
+/// 在低查询频率节点的邻居列表中嵌入 bit 信息，对性能影响 < 0.1%。
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use super::hnsw::{HnswIndex, NodeId};
+
+// 统计类型和哈希函数已拆到 watermark_helpers
+use super::watermark_helpers::simple_hash;
+pub use super::watermark_helpers::WatermarkStats;
 
 /// 水印配置
 #[derive(Debug, Clone)]
@@ -59,25 +52,68 @@ pub struct WatermarkVerifyResult {
 /// 向量水印管理器
 pub struct VectorWatermark {
     config: WatermarkConfig,
-    /// 水印数据
     watermark_data: Vec<u8>,
-    /// 已嵌入水印的节点 ID
     watermarked_nodes: Vec<NodeId>,
     /// B104: 嵌入前记录的原始邻居对，用于验证时判断交换状态
     original_neighbor_pairs: HashMap<NodeId, (NodeId, NodeId)>,
-    /// 查询频率统计（用于识别透明节点）
     query_frequency: HashMap<NodeId, u64>,
+    /// M54: 持久化路径，用于跨进程重启恢复 original_neighbor_pairs
+    state_path: Option<PathBuf>,
 }
 
 impl VectorWatermark {
-    pub fn new(config: WatermarkConfig) -> Self {
-        Self {
+    /// M54: 构造函数，支持从文件恢复状态
+    pub fn new(config: WatermarkConfig, state_path: Option<PathBuf>) -> Self {
+        let mut wm = Self {
             config,
             watermark_data: Vec::new(),
             watermarked_nodes: Vec::new(),
             original_neighbor_pairs: HashMap::new(),
             query_frequency: HashMap::new(),
+            state_path,
+        };
+        let _ = wm.load_state();
+        wm
+    }
+
+    /// M54: 持久化水印状态（original_neighbor_pairs 等）到文件
+    fn save_state(&self) -> Result<(), String> {
+        if let Some(p) = &self.state_path {
+            let state = (
+                &self.original_neighbor_pairs,
+                &self.watermarked_nodes,
+                &self.watermark_data,
+                &self.query_frequency,
+            );
+            let json =
+                serde_json::to_string(&state).map_err(|e| format!("序列化水印状态失败: {}", e))?;
+            std::fs::write(p, json).map_err(|e| format!("写入水印状态失败: {}", e))?;
         }
+        Ok(())
+    }
+
+    /// M54: 从文件恢复水印状态
+    fn load_state(&mut self) -> Result<(), String> {
+        let path = match &self.state_path {
+            Some(p) => p,
+            None => return Ok(()),
+        };
+        if !path.exists() {
+            return Ok(());
+        }
+        let json = std::fs::read_to_string(path).map_err(|e| format!("读取水印状态失败: {}", e))?;
+        #[allow(clippy::type_complexity)]
+        let (pairs, nodes, data, freq): (
+            HashMap<NodeId, (NodeId, NodeId)>,
+            Vec<NodeId>,
+            Vec<u8>,
+            HashMap<NodeId, u64>,
+        ) = serde_json::from_str(&json).map_err(|e| format!("解析水印状态失败: {}", e))?;
+        self.original_neighbor_pairs = pairs;
+        self.watermarked_nodes = nodes;
+        self.watermark_data = data;
+        self.query_frequency = freq;
+        Ok(())
     }
 
     /// 记录查询频率（在每次搜索时调用）
@@ -85,20 +121,17 @@ impl VectorWatermark {
         *self.query_frequency.entry(node_id).or_insert(0) += 1;
     }
 
-    /// 识别透明节点（低查询频率的节点）
-    ///
-    /// NeurIPS 2025 核心发现: HNSW 中大量节点几乎不被查询到
+    /// 识别透明节点（低查询频率、底层邻居 >= 3）
     fn find_transparent_nodes(&self, index: &HnswIndex) -> Vec<NodeId> {
-        let mut transparent = Vec::new();
-        for (nid, node_opt) in index.nodes.iter().enumerate() {
-            if let Some(node) = node_opt {
-                if node.neighbors.is_empty() {
-                    continue;
-                }
-                // 底层邻居数 >= 3 才有嵌入空间
-                let bottom_neighbors = node.neighbors.last().map(|n| n.len()).unwrap_or(0);
-                if bottom_neighbors < 3 {
-                    continue;
+        index
+            .nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(nid, node_opt)| {
+                let node = node_opt.as_ref()?;
+                let bn = node.neighbors.last().map(|n| n.len()).unwrap_or(0);
+                if bn < 3 || node.neighbors.is_empty() {
+                    return None;
                 }
                 let freq = self
                     .query_frequency
@@ -106,11 +139,12 @@ impl VectorWatermark {
                     .copied()
                     .unwrap_or(0);
                 if freq <= self.config.transparency_threshold {
-                    transparent.push(nid as NodeId);
+                    Some(nid as NodeId)
+                } else {
+                    None
                 }
-            }
-        }
-        transparent
+            })
+            .collect()
     }
 
     /// 嵌入水印到 HNSW 索引
@@ -173,6 +207,7 @@ impl VectorWatermark {
 
         self.watermark_data = data.to_vec();
         self.watermarked_nodes = transparent.into_iter().take(embedded_nodes).collect();
+        let _ = self.save_state();
 
         Ok(bit_idx)
     }
@@ -183,45 +218,34 @@ impl VectorWatermark {
             .iter()
             .flat_map(|&b| (0..8).map(move |i| (b >> i) & 1))
             .collect();
-
         let mut extracted_bits = Vec::new();
-        let mut matched = 0;
-        let mut checked = 0;
+        let mut matched = 0usize;
+        let mut checked = 0usize;
 
         for (idx, &nid) in self.watermarked_nodes.iter().enumerate() {
             if idx >= expected_bits.len() {
                 break;
             }
-
             if let Some(Some(node)) = index.nodes.get(nid as usize) {
-                if let Some(bottom_layer) = node.neighbors.last() {
-                    if bottom_layer.len() < 3 {
+                if let Some(bl) = node.neighbors.last() {
+                    if bl.len() < 3 {
                         continue;
                     }
-
                     let hash = simple_hash(self.config.secret_key, nid);
-                    // B104: 通过嵌入时记录的原始邻居对判断交换状态
-                    // 原实现用 bottom_layer[last] > bottom_layer[last-2] 判断，
-                    // 但邻居 ID 大小关系与是否交换无关，导致验证失败。
-                    let extracted_bit = if let Some(&(orig_a, orig_b)) =
-                        self.original_neighbor_pairs.get(&nid)
-                    {
-                        let len = bottom_layer.len();
-                        let curr_a = bottom_layer[len - 2];
-                        let curr_b = bottom_layer[len - 1];
-                        let is_swapped = curr_a == orig_b && curr_b == orig_a;
-                        if is_swapped {
-                            (hash % 2) ^ 1
+                    // B104: 通过原始邻居对判断交换状态
+                    let extracted_bit =
+                        if let Some(&(oa, ob)) = self.original_neighbor_pairs.get(&nid) {
+                            let len = bl.len();
+                            let is_swapped = bl[len - 2] == ob && bl[len - 1] == oa;
+                            if is_swapped {
+                                (hash % 2) ^ 1
+                            } else {
+                                hash % 2
+                            }
                         } else {
                             hash % 2
-                        }
-                    } else {
-                        // 无原始记录，无法可靠提取
-                        hash % 2
-                    };
-
+                        };
                     extracted_bits.push(extracted_bit as u8);
-
                     if extracted_bit as u8 == expected_bits[idx] {
                         matched += 1;
                     }
@@ -230,27 +254,21 @@ impl VectorWatermark {
             }
         }
 
-        // 将提取的 bits 转回 bytes
         let extracted_data: Vec<u8> = extracted_bits
             .chunks(8)
-            .map(|chunk| {
-                let mut byte = 0u8;
-                for (i, &bit) in chunk.iter().enumerate() {
-                    byte |= bit << i;
-                }
-                byte
+            .map(|c| {
+                c.iter()
+                    .enumerate()
+                    .fold(0u8, |b, (i, &bit)| b | (bit << i))
             })
             .collect();
-
         let confidence = if checked > 0 {
             matched as f32 / checked as f32
         } else {
             0.0
         };
-        let detected = confidence > 0.6;
-
         WatermarkVerifyResult {
-            detected,
+            detected: confidence > 0.6,
             extracted_data,
             matched_bits: matched,
             total_bits: checked,
@@ -271,23 +289,4 @@ impl VectorWatermark {
                 .count(),
         }
     }
-}
-
-/// 水印统计
-#[derive(Debug, Clone)]
-pub struct WatermarkStats {
-    pub embedded_nodes: usize,
-    pub watermark_size: usize,
-    pub capacity: usize,
-    pub transparent_count: usize,
-}
-
-/// 简易哈希函数
-fn simple_hash(key: u64, node_id: NodeId) -> u64 {
-    let mut h = key;
-    h = h.wrapping_mul(0x517cc1b727220a95);
-    h ^= node_id as u64;
-    h = h.wrapping_mul(0x517cc1b727220a95);
-    h ^= h >> 32;
-    h
 }

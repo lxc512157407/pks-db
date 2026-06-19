@@ -6,11 +6,10 @@
 
 use super::super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
-use crate::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest, DsqpResponse};
-use crate::storage::saga::{SagaExecutor, SagaResult, SagaStepResult};
-use serde_json::json;
+use crate::protocol::{DsqpOperation, DsqpRequest, DsqpResponse};
+use crate::storage::saga::{SagaExecutor, SagaJournalEntry, SagaStepResult};
 use std::collections::HashMap;
-
+use std::path::Path;
 impl DsqpExecutor {
     /// 将操作字符串解析为 DsqpOperation
     ///
@@ -20,8 +19,7 @@ impl DsqpExecutor {
     /// 新增操作只需在 operation.rs 的 FromStr 中添加一行，此处自动同步。
     pub(crate) fn parse_operation(op: &str) -> PksResult<DsqpOperation> {
         use std::str::FromStr;
-        DsqpOperation::from_str(op)
-            .map_err(|e| PksError::ValidationError(e))
+        DsqpOperation::from_str(op).map_err(PksError::ValidationError)
     }
 
     /// 返回操作的逆向操作（用于 Abort 回滚）
@@ -103,6 +101,19 @@ impl DsqpExecutor {
             });
         }
 
+        // WAL 日志：生成 saga_id，检查未完成 saga
+        let journal_path = Path::new("saga_journal.jsonl");
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or_default();
+        let saga_id = format!("saga_{}", ts);
+        if let Ok(p) = SagaExecutor::recover_incomplete(journal_path) {
+            if !p.is_empty() {
+                tracing::warn!("发现 {} 条未完成 saga 日志", p.len());
+            }
+        }
+
         let mut step_results = Vec::new();
         let mut completed_names: Vec<String> = Vec::new();
         // B12: 为每个写操作捕获执行前的原始数据快照，供补偿时恢复使用
@@ -119,10 +130,7 @@ impl DsqpExecutor {
 
             // B12: 写操作执行前捕获受影响行的原始数据（用于补偿恢复）
             let op_lower = step.operation.to_lowercase();
-            let is_write = matches!(
-                op_lower.as_str(),
-                "update" | "delete" | "upsert"
-            );
+            let is_write = matches!(op_lower.as_str(), "update" | "delete" | "upsert");
             if is_write {
                 let snapshot = self.capture_saga_snapshot(&step_req, &op_lower);
                 if let Some(snap) = snapshot {
@@ -140,6 +148,17 @@ impl DsqpExecutor {
                         error: None,
                     });
                     completed_names.push(step.name.clone());
+                    // WAL: 记录步骤成功
+                    let _ = SagaExecutor::write_journal_entry(
+                        journal_path,
+                        &SagaJournalEntry {
+                            saga_id: saga_id.clone(),
+                            step_name: step.name.clone(),
+                            step_index: completed_names.len(),
+                            success: true,
+                            timestamp: ts as u64,
+                        },
+                    );
                 }
                 Err(e) => {
                     let error_msg = e.to_string();
@@ -160,38 +179,16 @@ impl DsqpExecutor {
                         error_msg,
                         compensation_results,
                     );
-
+                    let _ = SagaExecutor::mark_saga_complete(journal_path, &saga_id);
                     return Ok(Self::build_saga_failure_response(result, &req.table));
                 }
             }
         }
 
         // 全部成功
+        let _ = SagaExecutor::mark_saga_complete(journal_path, &saga_id);
         let result = SagaExecutor::success(step_results);
         Ok(Self::build_saga_success_response(result, &req.table))
-    }
-
-    /// 构建 Saga 成功响应
-    fn build_saga_success_response(result: SagaResult, table: &str) -> DsqpResponse {
-        let mut data = HashMap::new();
-        data.insert("saga_status".into(), json!("completed"));
-        data.insert("total_steps".into(), json!(result.total_steps));
-        data.insert("completed_steps".into(), json!(result.completed_steps));
-        data.insert("compensated".into(), json!(false));
-        data.insert(
-            "step_results".into(),
-            serde_json::to_value(&result.step_results).unwrap_or(json!([])),
-        );
-        DsqpResponse {
-            status: "success".into(),
-            data: vec![data],
-            total: Some(1),
-            operation: "saga".into(),
-            table: table.into(),
-            error: None,
-            error_code: None,
-            ..Default::default()
-        }
     }
 
     /// B12: 逆序执行补偿步骤
@@ -258,31 +255,6 @@ impl DsqpExecutor {
             }))
         } else {
             Ok(None) // 无快照也无补偿，跳过
-        }
-    }
-
-    /// 构建 Saga 失败响应（含补偿结果）
-    fn build_saga_failure_response(result: SagaResult, table: &str) -> DsqpResponse {
-        let mut data = HashMap::new();
-        data.insert("saga_status".into(), json!("compensated"));
-        data.insert("total_steps".into(), json!(result.total_steps));
-        data.insert("completed_steps".into(), json!(result.completed_steps));
-        data.insert("failed_step".into(), json!(result.failed_step));
-        data.insert("error".into(), json!(result.error));
-        data.insert("compensated".into(), json!(result.compensated));
-        data.insert(
-            "step_results".into(),
-            serde_json::to_value(&result.step_results).unwrap_or(json!([])),
-        );
-        DsqpResponse {
-            status: "error".into(),
-            data: vec![data],
-            total: Some(1),
-            operation: "saga".into(),
-            table: table.into(),
-            error: result.error.clone(),
-            error_code: Some(DsqpErrorCode::TransactionConflict),
-            ..Default::default()
         }
     }
 }

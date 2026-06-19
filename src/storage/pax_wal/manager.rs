@@ -177,6 +177,16 @@ impl PaxWalManager {
     }
 
     /// 执行检查点
+    ///
+    /// Plan 3 WAL checkpoint bug 修复（2026-06-19）：
+    /// 历史实现在此处直接 `std::fs::rename(pax.wal → pax.wal.old)`，但
+    /// `GroupCommitWal` 后台线程仍持有原文件句柄，rename 后新写入实际进入
+    /// `pax.wal.old`，而 `wal_replay` 只读 `pax.wal`，导致 save 后再写入的
+    /// 数据重启后无法恢复。
+    ///
+    /// 修复：通过同步 `wal.write(Checkpoint)` 发信号给后台线程；后台线程在
+    /// `flush_batch` 内识别信号后调用 `maybe_rotate_file`（flush→rename→reopen），
+    /// 保证文件句柄同步切换。write 返回后 pax.wal 已是空文件，后续写入安全。
     pub fn checkpoint(&self) -> io::Result<()> {
         if let Some(ref wal) = self.wal {
             let lsn = wal.write(WalEntry {
@@ -188,10 +198,8 @@ impl PaxWalManager {
                 checksum: 0,
             })?;
             self.last_checkpoint_lsn.store(lsn, Ordering::Relaxed);
-            let wal_path = self.data_dir.join("pax.wal");
-            if wal_path.exists() {
-                let _ = std::fs::rename(&wal_path, self.data_dir.join("pax.wal.old"));
-            }
+            // 不再在主线程 rename：由 GroupCommitWal 后台线程在 flush_batch 内
+            // 通过 maybe_rotate_file 完成文件轮转与句柄切换。
         }
         Ok(())
     }

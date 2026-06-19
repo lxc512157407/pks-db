@@ -11,6 +11,7 @@
 //! 零额外依赖，只用 serde_json + tokio。
 
 mod handlers;
+mod handlers_helpers;
 mod jsonrpc;
 mod registry;
 mod tools;

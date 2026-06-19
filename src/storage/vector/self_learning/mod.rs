@@ -28,12 +28,14 @@
 // ========================================================================
 
 pub mod core;
+mod core_helpers;
 pub mod drift;
 pub mod es_tune;
 pub mod few_shot;
 pub mod query_plan;
 pub mod unified;
 pub mod workload;
+mod workload_helpers;
 
 // ---- 重导出所有公开类型，确保外部代码无需改动 ----
 

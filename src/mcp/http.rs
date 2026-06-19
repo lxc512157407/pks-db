@@ -27,6 +27,10 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 
+use super::http_helpers::{
+    health_response, json_response, not_found_response, session_json_response,
+    sse_heartbeat_response,
+};
 use super::http_session::SessionManager;
 use super::http_sse;
 use super::server::McpServer;
@@ -85,19 +89,6 @@ async fn handle_request(
         (Method::DELETE, "/mcp") => handle_mcp_delete(req, sessions).await,
         _ => Ok(not_found_response()),
     }
-}
-
-/// GET /health — 健康检查
-fn health_response() -> Response<Full<Bytes>> {
-    json_response(
-        StatusCode::OK,
-        &json!({
-            "status": "ok",
-            "server": "pks-db-mcp",
-            "version": env!("CARGO_PKG_VERSION"),
-            "protocolVersion": "2025-11-25"
-        }),
-    )
 }
 
 /// POST /mcp — 处理 MCP JSON-RPC 请求
@@ -251,65 +242,4 @@ fn extract_or_create_session(
         }
     }
     sessions.create()
-}
-
-/// SSE 心跳响应（text/event-stream）
-fn sse_heartbeat_response() -> Response<Full<Bytes>> {
-    let body = "event: ping\ndata: {}\n\n";
-    Response::builder()
-        .status(StatusCode::OK)
-        .header("Content-Type", "text/event-stream")
-        .header("Cache-Control", "no-cache")
-        .header("Connection", "keep-alive")
-        .header("Access-Control-Allow-Origin", "*")
-        .body(Full::new(Bytes::from(body.to_string())))
-        .unwrap_or_else(|_| Response::new(Full::new(Bytes::from(body.to_string()))))
-}
-
-/// 404 响应
-fn not_found_response() -> Response<Full<Bytes>> {
-    json_response(
-        StatusCode::NOT_FOUND,
-        &json!({
-            "error": "Not Found",
-            "available_endpoints": ["/mcp", "/health"]
-        }),
-    )
-}
-
-/// JSON 响应（无 session）
-fn json_response(status: StatusCode, body: &serde_json::Value) -> Response<Full<Bytes>> {
-    let json_str = serde_json::to_string(body).unwrap_or_else(|_| "{}".to_string());
-    Response::builder()
-        .status(status)
-        .header("Content-Type", "application/json")
-        .header("Access-Control-Allow-Origin", "*")
-        .header("Access-Control-Allow-Methods", "POST, GET, DELETE, OPTIONS")
-        .header(
-            "Access-Control-Allow-Headers",
-            "Content-Type, Accept, Mcp-Session-Id",
-        )
-        .body(Full::new(Bytes::from(json_str)))
-        .unwrap_or_else(|_| Response::new(Full::new(Bytes::from("{}"))))
-}
-
-/// JSON 响应（带 Mcp-Session-Id header）
-fn session_json_response(
-    status: StatusCode,
-    body: &serde_json::Value,
-    session_id: &str,
-) -> Response<Full<Bytes>> {
-    let json_str = serde_json::to_string(body).unwrap_or_else(|_| "{}".to_string());
-    Response::builder()
-        .status(status)
-        .header("Content-Type", "application/json")
-        .header("Mcp-Session-Id", session_id)
-        .header("Access-Control-Allow-Origin", "*")
-        .header("Access-Control-Allow-Methods", "POST, GET, DELETE, OPTIONS")
-        .header(
-            "Access-Control-Allow-Headers",
-            "Content-Type, Accept, Mcp-Session-Id",
-        )
-        .body(Full::new(Bytes::from(json_str)))
-        .unwrap_or_else(|_| Response::new(Full::new(Bytes::from("{}"))))
 }

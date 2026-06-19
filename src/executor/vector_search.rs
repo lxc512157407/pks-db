@@ -4,7 +4,6 @@
 /// - 范围搜索（epsilon search）
 /// - 近重复检测
 use super::DsqpExecutor;
-use super::{INDEX_REBUILD_LOCK, VECTOR_STORES};
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use serde_json::json;
@@ -28,7 +27,8 @@ impl DsqpExecutor {
         let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
 
         let store_arc = {
-            let stores = VECTOR_STORES
+            let stores = self
+                .vector_stores()
                 .read()
                 .map_err(|e| PksError::Internal(format!("获取向量索引失败: {}", e)))?;
             match stores.get(&store_key) {
@@ -70,18 +70,23 @@ impl DsqpExecutor {
     /// 检查是否存在与给定向量距离小于阈值的向量。
     /// 使用 `score_threshold` 作为重复判定阈值。
     ///
-    /// A81: 使用读锁 + 内部 Mutex，不阻塞并发向量操作。
+    /// C4 修复（2026-06-18）：澄清并发语义。
+    /// 原注释 "使用读锁 + 内部 Mutex，不阻塞并发向量操作" 误导：
+    /// `store_arc.lock()` 仍然会序列化对**同一** VectorStore 的并发访问，
+    /// 仅不会阻塞对**其他**表的向量操作。读锁只是允许并发**查找** store，
+    /// 真正的并发安全需要将 find_near_duplicate 改为只读接口（架构级改造）。
     pub fn execute_vector_dedup(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let query = req
             .vector
             .as_ref()
             .ok_or_else(|| PksError::ValidationError("DedupVector 需要 vector 字段".into()))?;
         let threshold = req.score_threshold.unwrap_or(0.01);
-        let _index_read_guard = INDEX_REBUILD_LOCK.read();
+        let _index_read_guard = self.index_rebuild_lock.read();
         let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
 
         let store_arc = {
-            let stores = VECTOR_STORES
+            let stores = self
+                .vector_stores()
                 .read()
                 .map_err(|e| PksError::Internal(format!("获取向量索引失败: {}", e)))?;
             match stores.get(&store_key) {

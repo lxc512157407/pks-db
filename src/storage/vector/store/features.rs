@@ -36,11 +36,14 @@ impl VectorStore {
                 snapshot.into_iter().map(|(_, v)| v).collect()
             };
             self.gust_scheduler.train_multi_vector_compressor(&patches);
-            let compressed = self.gust_scheduler.compress_multi_vector(&patches);
-            tracing::debug!(
-                original_patches = patches.len(),
-                compressed_patches = compressed.len(),
-                "HPC-ColPali 多向量压缩器已训练"
+            // Q19 修复：压缩结果现在保存在调度器的 compression_stats 中，而非被丢弃
+            let _compressed = self.gust_scheduler.compress_multi_vector(&patches);
+            let stats = self.gust_scheduler.compression_stats();
+            tracing::info!(
+                original_patches = stats.original_patches,
+                compressed_patches = stats.compressed_patches,
+                ratio = %format!("{:.1}x", stats.ratio),
+                "HPC-ColPali 多向量压缩器已训练（压缩比保存于 compression_stats）"
             );
         }
     }
@@ -48,21 +51,6 @@ impl VectorStore {
     /// 获取 GustAnn 调度器的 GPU 批处理参数
     pub fn gustann_config(&self) -> (usize, usize) {
         self.gust_scheduler.gpu_batch_params()
-    }
-
-    /// 启用 PDX 维度垂直存储（SIGMOD 2025）
-    pub fn enable_pdx(&mut self) {
-        if self.pdx_store.is_none() {
-            self.pdx_store = Some(super::super::pdx_layout::PdxStore::new(self.dim()));
-        }
-    }
-
-    /// 启用 Ensemble Learned Bloom Filter（ICML 2025）
-    pub fn enable_bloom_filter(&mut self) {
-        if self.bloom_filter.is_none() {
-            self.bloom_filter =
-                Some(super::super::ensemble_bloom::EnsembleLearnedBloomFilter::new(4, 3, 1024));
-        }
     }
 
     /// 对 IVF-PQ 分区做均衡重分配
@@ -104,103 +92,54 @@ impl VectorStore {
     }
 
     /// 训练布隆过滤器的学习型预言器
+    ///
+    /// M40 修复（2026-06-18）：真实查询特征不足时**跳过训练**而非用确定性合成负样本。
+    /// 原实现即使在 0 个真实样本时也会基于维度生成 10 条"确定性"负样本训练 oracle，
+    /// 导致：
+    /// 1. 学习型过滤器在冷启动阶段就过拟合到合成分布；
+    /// 2. 后续真实查询到来时，oracle 偏置难以纠正。
+    ///
+    /// 现在要求 `recent_query_features.len() >= MIN_REAL_SAMPLES_FOR_BLOOM_TRAIN`
+    /// 才进入训练；否则记录 warn 并保留 oracle 为未训练状态，等真实样本累积后再触发。
     pub fn train_bloom_oracles(&mut self) {
+        const MIN_REAL_SAMPLES_FOR_BLOOM_TRAIN: usize = 5;
+
+        // 提前获取 dim，避免与 self.bloom_filter 的可变借用冲突（E0502）
         let dim = self.dim() as f32;
+
         if let Some(ref mut bf) = self.bloom_filter {
-            let negatives: Vec<Vec<f32>> = if self.recent_query_features.len() >= 5 {
-                let mut negs: Vec<Vec<f32>> = self
-                    .recent_query_features
-                    .iter()
-                    .take(10)
-                    .map(|feat| feat.iter().map(|&x| x + 0.3 - x * 0.2).collect())
-                    .collect();
-                for i in 0..5 {
-                    let base = (i as f32 + 1.0) / 6.0; // 0.17..0.83 均匀分布
-                    negs.push(vec![
-                        base * dim * 0.1,           // 低值区域
-                        dim * 0.8,                  // 固定维度值
-                        base * dim * 0.3 + 0.1,     // 中值区域
-                        ((i % 3 + 1) as f32 * 0.3 + 0.1),
-                    ]);
-                }
-                tracing::info!(
-                    real_features = self.recent_query_features.len(),
-                    generated_negatives = negs.len(),
-                    "A24: 使用真实查询特征生成负样本"
+            if self.recent_query_features.len() < MIN_REAL_SAMPLES_FOR_BLOOM_TRAIN {
+                tracing::warn!(
+                    real_samples = self.recent_query_features.len(),
+                    required_min = MIN_REAL_SAMPLES_FOR_BLOOM_TRAIN,
+                    "M40: 真实查询特征不足，跳过 bloom oracle 训练，等待样本累积后再触发"
                 );
-                negs
-            } else {
-                // A24: 查询特征不足时，使用基于维度的分布估计负样本（不再使用 sin/cos 合成）
-                tracing::debug!("A24: 查询特征不足，使用维度分布估计负样本");
-                (0..10)
-                    .map(|i| {
-                        let base = (i as f32 + 1.0) / 11.0; // 0.09..0.91 均匀分布
-                        vec![
-                            base * dim * 0.1,           // 低值区域
-                            dim * (1.0 - base * 0.2),   // 高值区域
-                            base * dim * 0.3 + 0.1,     // 中值区域
-                            (1.0 - base) * dim * 0.05 + 1.0, // 反向分布
-                        ]
-                    })
-                    .collect()
-            };
-            bf.train_oracles(&negatives);
-        }
-    }
+                return;
+            }
 
-    /// 启用向量级 RBAC 权限控制（HONEYBEE, SIGMOD 2025）
-    pub fn enable_rbac(&mut self) {
-        if self.rbac.is_none() {
-            self.rbac = Some(super::super::rbac::VectorRbac::new());
-        }
-    }
-
-    /// 启用 GPTuner 索引参数优化器（VLDB 2026）
-    pub fn enable_gptuner(&mut self) {
-        if self.gptuner.is_none() {
-            self.gptuner = Some(super::super::gptuner::GPTuner::new(
-                super::super::gptuner::GPTunerConfig::default(),
-            ));
-        }
-    }
-
-    /// 启用图+向量融合索引（TigerVector VLDB 2025）
-    pub fn enable_graph_vector(&mut self) {
-        if self.graph_vector.is_none() {
-            self.graph_vector = Some(super::super::graph_vector::GraphVectorIndex::new(
-                self.dim(),
-                super::super::distance::DistanceMetric::L2,
-            ));
-        }
-    }
-
-    /// 启用 IVF² 属性融合索引（ICML 2025）
-    pub fn enable_ivf2(&mut self) {
-        if self.ivf2.is_none() {
-            self.ivf2 = Some(super::super::ivf2::Ivf2Index::new(
-                super::super::ivf2::Ivf2Config {
-                    dim: self.dim(),
-                    ..Default::default()
-                },
-            ));
-        }
-    }
-
-    /// 启用 SVFusion CPU-GPU 协同引擎（VLDB 2025）
-    pub fn enable_svfusion(&mut self) {
-        if self.svfusion.is_none() {
-            self.svfusion = Some(super::super::svfusion::SVFusionEngine::new(
-                super::super::svfusion::SVFusionConfig::default(),
-            ));
-        }
-    }
-
-    /// 启用向量水印（版权保护）
-    pub fn enable_watermark(&mut self) {
-        if self.watermark.is_none() {
-            self.watermark = Some(super::super::watermark::VectorWatermark::new(
-                super::super::watermark::WatermarkConfig::default(),
-            ));
+            // 真实样本充足：基于真实查询特征派生负样本（保持原有 A24 增强）
+            let mut negs: Vec<Vec<f32>> = self
+                .recent_query_features
+                .iter()
+                .take(10)
+                .map(|feat| feat.iter().map(|&x| x + 0.3 - x * 0.2).collect())
+                .collect();
+            // 用维度分布补充少量边界样本，覆盖真实样本未观察到的区域
+            for i in 0..5 {
+                let base = (i as f32 + 1.0) / 6.0; // 0.17..0.83 均匀分布
+                negs.push(vec![
+                    base * dim * 0.1,       // 低值区域
+                    dim * 0.8,              // 固定维度值
+                    base * dim * 0.3 + 0.1, // 中值区域
+                    ((i % 3 + 1) as f32 * 0.3 + 0.1),
+                ]);
+            }
+            tracing::info!(
+                real_features = self.recent_query_features.len(),
+                generated_negatives = negs.len(),
+                "A24/M40: 使用真实查询特征生成负样本（已过最低样本数门禁）"
+            );
+            bf.train_oracles(&negs);
         }
     }
 

@@ -29,8 +29,7 @@ static CAMAL_PARAMS: once_cell::sync::Lazy<RwLock<HashMap<String, BitcaskParams>
 
 /// H64 修复：记录最近一次写入的表名，使 get_latest_camal_params 返回确定结果。
 /// HashMap 迭代顺序不确定，values().last() 会返回随机表的参数。
-static LATEST_CAMAL_TABLE: std::sync::RwLock<Option<String>> =
-    std::sync::RwLock::new(None);
+static LATEST_CAMAL_TABLE: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
 
 /// 将调优后的 best_params 存入全局缓存
 ///

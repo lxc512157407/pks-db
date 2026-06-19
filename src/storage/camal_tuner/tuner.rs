@@ -145,7 +145,7 @@ impl CamalTuner {
 
     /// region_size 搜索：读多→小 region，写多→大 region
     fn candidates_region_size(&self, base: &BitcaskParams) -> Vec<BitcaskParams> {
-        let sizes: &[u32] = if self.workload.read_ratio > 0.7 {
+        let sizes: &[u64] = if self.workload.read_ratio > 0.7 {
             &[4, 8, 16, 32]
         } else if self.workload.write_ratio > 0.7 {
             &[32, 64, 96, 128]
@@ -163,7 +163,7 @@ impl CamalTuner {
 
     /// gc_threshold 搜索：更新频繁→低阈值，纯插入→高阈值
     fn candidates_gc_threshold(&self, base: &BitcaskParams) -> Vec<BitcaskParams> {
-        let thresholds: &[u32] = if self.workload.update_frequency > 0.5 {
+        let thresholds: &[usize] = if self.workload.update_frequency > 0.5 {
             &[2, 4, 6, 8]
         } else if self.workload.update_frequency < 0.1 {
             &[8, 16, 24, 32]
@@ -173,7 +173,7 @@ impl CamalTuner {
         thresholds
             .iter()
             .map(|&gc| BitcaskParams {
-                gc_sealed_threshold: gc,
+                gc_threshold_regions: gc,
                 ..base.clone()
             })
             .collect()
@@ -181,7 +181,7 @@ impl CamalTuner {
 
     /// batch_buffer 搜索：高吞吐→大缓冲，低延迟→小缓冲
     fn candidates_batch_buffer(&self, base: &BitcaskParams) -> Vec<BitcaskParams> {
-        let sizes: &[u32] = if self.workload.write_ratio > 0.6 {
+        let sizes: &[u64] = if self.workload.write_ratio > 0.6 {
             &[512, 1024, 2048, 4096]
         } else {
             &[64, 128, 256, 512]
@@ -197,7 +197,7 @@ impl CamalTuner {
 
     /// flush_interval 搜索：持久性→短间隔，吞吐→长间隔
     fn candidates_flush_interval(&self, base: &BitcaskParams) -> Vec<BitcaskParams> {
-        let intervals: &[u32] = if self.workload.write_ratio > 0.6 {
+        let intervals: &[u64] = if self.workload.write_ratio > 0.6 {
             &[10, 25, 50, 100]
         } else {
             &[1, 5, 10, 25]
@@ -218,7 +218,7 @@ impl CamalTuner {
         if self.workload.read_ratio > 0.6 && self.workload.range_ratio > 0.3 {
             combos.push(BitcaskParams {
                 region_size_mb: 8,
-                gc_sealed_threshold: 4,
+                gc_threshold_regions: 4,
                 ..base.clone()
             });
         }
@@ -226,7 +226,7 @@ impl CamalTuner {
         if self.workload.write_ratio > 0.6 && self.workload.update_frequency > 0.4 {
             combos.push(BitcaskParams {
                 region_size_mb: 64,
-                gc_sealed_threshold: 4,
+                gc_threshold_regions: 4,
                 batch_buffer_kb: 1024,
                 ..base.clone()
             });
@@ -243,7 +243,7 @@ impl CamalTuner {
             estimate.read_amp,
             estimate.space_amp,
             params.region_size_mb,
-            params.gc_sealed_threshold,
+            params.gc_threshold_regions,
             params.batch_buffer_kb,
             params.flush_interval_ms,
         )

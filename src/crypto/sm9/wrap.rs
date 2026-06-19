@@ -4,11 +4,12 @@
 //! 使用 Tate 配对实现基于标识的密钥封装/解封。
 
 use super::super::big_int::U256;
+use super::super::constant_time::crypto_retry_backoff;
 use super::super::ec::{EcPoint, Sm9Curve};
 use super::super::field::Fp;
 use super::super::rng;
 use super::g2::EcPoint2;
-use super::key::{fp12_to_bytes, kdf, Sm9UserKey};
+use super::key::{fp12_to_bytes, kdf};
 use crate::error::{PksError, PksResult};
 
 /// SM9 密钥封装（加密）
@@ -37,7 +38,10 @@ pub fn sm9_wrap(
 
     // H53 修复：添加最大重试次数，防止无限循环
     const MAX_RETRIES: usize = 100;
-    for _ in 0..MAX_RETRIES {
+    for retry in 0..MAX_RETRIES {
+        // S2.8: 重试添加指数退避，避免随机源异常时高频忙等
+        crypto_retry_backoff(retry);
+
         let mut r_bytes = [0u8; 32];
         rng::fill_random(&mut r_bytes)?;
         let r = U256::from_bytes_be(&r_bytes)?;
@@ -73,12 +77,13 @@ pub fn sm9_wrap(
 ///
 /// 步骤：
 /// 1. 解析 R
-/// 2. w' = e(dB, R)  （dB 是用户私钥点）
+/// 2. w' = e(R, Ppub)  （利用双线性配对的同态性：e([r]·P1, Ppub) = e(P1, Ppub)^r = g^r = w）
 /// 3. K = KDF(w' || ID, klen)
 pub fn sm9_unwrap(
-    user_key: &Sm9UserKey,
+    master_public: &EcPoint2,
     encapsulation: &[u8],
     key_length: usize,
+    user_id: &[u8],
 ) -> PksResult<Vec<u8>> {
     if !super::pairing::sm9_pairing_available() {
         return Err(PksError::InvalidOperation(
@@ -96,11 +101,11 @@ pub fn sm9_unwrap(
     let r_y = U256::from_bytes_be(&encapsulation[33..65])?;
     let r_point = EcPoint::new(Fp::new(r_x, curve.p), Fp::new(r_y, curve.p));
 
-    // 2. w' = e(dB, R)（使用配对运算）
-    let w = super::pairing::tate_pairing(&user_key.private_key, &r_point, &curve);
+    // 2. w' = e(R, Ppub)（G1×G2 配对，与 wrap 中 e(P1, Ppub)^r 一致）
+    let w = super::pairing::tate_pairing_g2(&r_point, master_public, &curve);
 
     // 3. K = KDF(w || ID, klen)
     let w_bytes = fp12_to_bytes(&w);
-    let kdf_input = [w_bytes.as_slice(), user_key.user_id.as_slice()].concat();
+    let kdf_input = [w_bytes.as_slice(), user_id].concat();
     Ok(kdf(&kdf_input, key_length))
 }

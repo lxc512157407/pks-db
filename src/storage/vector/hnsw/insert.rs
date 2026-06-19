@@ -63,7 +63,11 @@ impl HnswIndex {
             let (candidates, max_conn) = {
                 let v = &self.nodes[nid as usize].as_ref().unwrap().vector;
                 let c = self.search_layer(v, curr_ep, self.config.ef_construction, l);
-                let m = if l == 0 { self.config.m0 } else { self.config.m };
+                let m = if l == 0 {
+                    self.config.m0
+                } else {
+                    self.config.m
+                };
                 (c, m)
             };
             let cand_vec: Vec<_> = candidates.iter().copied().collect();

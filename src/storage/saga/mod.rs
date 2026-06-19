@@ -8,5 +8,5 @@
 
 mod executor;
 mod types;
-pub use executor::SagaExecutor;
+pub use executor::{SagaExecutor, SagaJournalEntry};
 pub use types::{SagaResult, SagaStep, SagaStepResult};

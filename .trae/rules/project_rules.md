@@ -1,171 +1,470 @@
-# PKS-DB 项目核心规则
+# PKS-DB 项目规则
 
-## PAX 数据流模式（核心方法论，必须遵守）
+> **完整规则**：`.trae/skills/pks-db-rules/SKILL.md`
 
-PKS-DB 使用 PAX (Partition Attributes Across) 混合存储格式，数据流遵循固定模式：
+## 核心原则
+- 禁止重复造轮子
+- DSQP 协议优先
+- 使用 PksResult<T> 处理错误
+- 避免 unwrap() 和 panic!()
 
+## 质量标准：顶级开源项目
+- 对标对象：TiKV / sled / datafusion / ring / RustCrypto
+- 所有 Plan 的验收标准默认按顶级开源项目级别制定
+- 代码审核必须客观严格，不达标即返修
+
+## 序列化分层原则（DSQP 铁律）
+- **接口层**（用户可见）：TOML / JSON 文本序列化（如 `PksConfig` 读写 `pks.toml`）
+- **操作层**（内部运行）：二进制序列化（如 `bincode`，禁止 TOML/JSON）
+- 任何内部状态持久化必须用二进制，不走文本序列化
+
+## PAX 数据流模式
 ```
-写入路径：Row → Buffer（行格式，快写） → 满了旋转 → ColumnBlock（列格式，存储）
-读取路径：ColumnBlock → 列式处理（快读，cache 友好） → 旋转成 Row → 返回给调用方
-```
-
-### 关键原则
-
-1. **写时行格式**：insert 时以 `HashMap<String, Value>` 行格式写入 buffer，快
-2. **攒满旋转**：buffer 满 1024 行后，`rotate_from_rows` 一次性转成列式 PaxBlock
-3. **读时列格式**：所有扫描/过滤/投影操作都在列格式上进行，逐列处理
-4. **最终旋转成行**：处理完成后，列数据直接旋转成 Row 返回给调用方
-
-### 禁止的操作模式
-
-- ❌ 在过滤/处理过程中逐行组装 Row（这是行式数据库思维）
-- ❌ 先收集到中间 Vec<CompactValue> 再组装成 Row（多余的中间分配）
-- ❌ get_row() 在循环中被大量调用（每次调用都分配 SmallVec + Arc）
-
-### 正确的操作模式
-
-- ✅ 列级过滤：逐列检查条件，构建匹配位图
-- ✅ 列级投影：只读需要的列，跳过不需要的列
-- ✅ 直接旋转：匹配的 offset 直接从列数据旋转成 Row，零中间分配
-- ✅ 批量处理：按列批量操作，不是按行逐条操作
-
-### scan_filtered 正确实现模式
-
-```rust
-// 正确：列级过滤 → 直接旋转成行
-for offset in 0..block.row_count {
-    // 1. 检查过滤条件（列级比较）
-    let matched = filter_cols.iter().all(|(col_idx, _, filter_cv)| {
-        block.columns[*col_idx].data[offset] == *filter_cv
-    });
-    // 2. 匹配时直接旋转成行（列 → 行，零中间分配）
-    if matched {
-        let key = block.keys[offset];
-        let mut values = SmallVec::new();
-        for col in &block.columns {
-            values.push(column_value_to_compact(&col.data[offset]));
-        }
-        rows.push(Row { key, field_names, values });
-    }
-}
-
-// 错误：逐行组装（行式思维）
-for offset in 0..block.row_count {
-    if matched {
-        rows.push(block.get_row(offset)); // ❌ 每次都分配
-    }
-}
+写入路径：Row → Buffer（行格式） → 满了旋转 → ColumnBlock（列格式）
+读取路径：ColumnBlock → 列式处理 → 旋转成 Row → 返回给调用方
 ```
 
 ## 双引擎架构
-
 - **Bitcask 引擎**：OLTP 点查，27ns，行式存储
 - **PAX 引擎**：OLAP 扫描，列式存储，Aeris Filter 优化
-- 按表选择引擎，不混合使用
 
-## 开发铁律（必须遵守，无例外）
+## 开发铁律（21 条）
 
-### 铁律一：二进制优先
-- 只有**接口层**（DSQP 协议边界）使用 JSON 序列化/反序列化
-- 内部存储、传输、处理全部使用**二进制格式**（bincode / 自定义编码）
-- 禁止内部模块之间传递 `serde_json::Value`，用 `CompactValue` / `Vec<u8>` 等紧凑类型
+> 铁律编号为固定标识，不随分组调整。引用时使用编号（如"铁律 18"）。
+> 铁律 4（原"注释规范"）已合并入铁律 21（注释密度与质量强制）。
 
-### 铁律二：文件长度限制
-- **单个文件不超过 500 行**（含空行和注释）
-- 超过 500 行必须按**函数或功能**拆分为多个文件
-- 拆分原则：一个文件只做一件事
+### A. 编码规范（写代码时的硬约束）
 
-### 铁律三：函数长度限制
-- **单个函数不超过 50 行**（含空行和注释）
-- 超过 50 行必须提取子函数
-- 每个子函数有清晰的命名，表达它做什么
+| 铁律 | 内容 |
+|------|------|
+| 2 | 文件长度限制（核心逻辑 ≤400 行；纯数据结构/枚举 ≤600 行） |
+| 3 | 函数长度限制（≤50 行 **AND** 圈复杂度 ≤10；极少数状态机/解析器允许 `#[allow]` 显式豁免） |
+| 21 | **注释密度与质量强制**（含原铁律 4：算法/业务函数必须分段注释"为什么"，4 层注释体系 + CI 检测） |
+| 22 | **代码重复度上限**（>3 处相似代码必须提取公共函数） |
 
-### 铁律四：注释规范
-- **模块级注释**：每个文件顶部必须有模块说明（功能、设计决策、论文支撑）
-- **函数级注释**：公共函数必须有 doc comment（`///`），说明参数、返回值、副作用
-- **关键逻辑注释**：复杂算法、非直觉代码必须有行内注释说明"为什么"
-- 注释语言：中文（与项目文档一致）
+### B. 预防机制
 
-### 铁律五：修改前备份
-- **修改大文件前，先 copy 一份备份**（如 `xxx.rs.bak`）
-- 备份用途：
-  1. 修改过程中**参照备份**，确保没有丢失已有功能
-  2. 防止**误操作**导致代码丢失
-- 修改完成、测试通过后，删除备份文件
+| 铁律 | 内容 |
+|------|------|
+| 15 | **写代码前先查余量**（80% 预警） |
 
-### 铁律六：写后必须验证持久化
-- 使用 `SearchReplace` / `Write` 修改文件后，必须立即 `Read` 回读关键修改片段，确认磁盘内容真的改变。
-- 若 `SearchReplace` / `Write` 返回成功但回读未变化，视为**未持久化**，不得声称修复完成。
-- 在 Windows 环境中，如连续两次专用工具写入未持久化，允许使用 PowerShell 调用 Windows/.NET 文件 API 兜底写盘：
-  - 推荐：`[System.IO.File]::WriteAllText(path, content, [System.Text.Encoding]::UTF8)`
-  - 写入后必须再次 `Read` 或等价方式验证关键修改片段。
-- 涉及审计修复、Bug 修复、报告状态更新时，最终必须运行 `cargo check --lib`，并明确记录是否零错误。
-- 禁止仅凭工具返回“成功”或子代理报告判定已修复，必须以回读源码/编译结果为准。
+### C. 流程规范
 
-### 铁律七：上帝视角全局修复（禁止头痛医头脚痛医脚）
+| 铁律 | 内容 |
+|------|------|
+| 5 | 修改前备份（仅限源码，重命名为 .back） |
+| 6 | 拆分后验证再删除 |
+| 7 | 写后必须验证持久化 |
 
-修复任何问题时，必须站在全局视角审视，禁止局部修补：
+### D. 修复原则
 
-1. **根因分析优先**：发现问题后，先追溯根因，不要急于修补症状。问自己：这个错误的根源在哪里？是签名不一致？是返回类型未同步？是调用链断裂？
-2. **全局影响评估**：修改前必须评估影响范围。一个接口签名变了，所有调用方、所有测试、所有依赖模块都要检查。用 `Grep` 搜索所有引用点，不要只改眼前看到的那一处。
-3. **系统性修复**：同一类问题必须一次性全部修复，不要修一个漏一个。例如：如果 `encode_insert_payload` 返回 `Result`，那么所有调用它的 `insert.rs`、`upsert.rs`、测试文件都要同步修改。
-4. **交叉验证要验证"真的解决了"**：验证修复时，不是检查"文件是否存在"或"编译是否通过"，而是检查"问题是否真的消失了"。例如：
-   - 类型不匹配 → 验证所有调用方的类型都一致
-   - 编译错误 → 验证 `cargo check --lib --tests` 零错误（不只是 `--lib`）
-   - 测试失败 → 验证失败的测试现在通过了，而不是跳过了
-5. **禁止"修了但没完全修"**：如果修复了 10 个同类问题中的 8 个，不要标记为"已修复"。必须全部修复或明确标注剩余项。
+| 铁律 | 内容 |
+|------|------|
+| 8 | 上帝视角全局修复 |
+| 9 | 真正修复问题（禁止掩饰） |
+| 10 | 死代码调查 |
+| 12 | 假修复红线 |
+| 13 | 审计报告诚实原则 |
 
-### 铁律八：真正修复问题（禁止掩饰和逃避）
+### E. 审查规范
 
-修复必须是实质性的代码变更，禁止以下掩饰手段：
+| 铁律 | 内容 |
+|------|------|
+| 11 | 代码审查双维度 |
+| 18 | **CI 自动化强制**（所有验收标准必须翻译为 ci.yml，禁止人眼 review） |
 
-1. **禁止 `#[allow]` 掩饰真正的问题**：`#[allow(dead_code)]` 只能用于确认无用的代码。如果死代码是某个功能未接入，必须接入或明确标注原因。
-2. **禁止跳过失败的测试**：测试失败必须修复根因，不能用 `#[ignore]` 或删除测试来"通过"。
-3. **禁止降低断言标准**：不能把 `assert_eq!(result, expected)` 改成 `assert!(result.is_ok())` 来通过测试。
-4. **禁止注释掉代码**：不要注释掉有问题的代码然后标记为"已修复"。要么修复它，要么删除它并说明原因。
+### F. 测试规范
 
-### 铁律九：死代码调查（不是删除，是理解）
+| 铁律 | 内容 |
+|------|------|
+| 16 | **测试代码与正式代码分离**（集成测试必须放 tests/；私有单元测试可留 src/，测试代码 ≤ 该源文件**正式代码行数**的 30%） |
+| 17 | **Rust 测试编写规范**（分层、命名、AAA 模板、私有函数策略） |
 
-发现死代码时，必须先调查原因，再决定处理方式：
+### G. 工程实践
 
-1. **功能未接入**：如果死代码是某个完整功能的实现（如 `new_for_test`、`select` 函数），先检查：
-   - 这个功能是否在 roadmap 中？
-   - 是否有对应的测试但测试被跳过？
-   - 是否是某个模块的 API 准备好了但调用方还没写？
-   - 如果是功能未接入，**不要删除**，添加 `#[allow(dead_code)]` 并注释原因。
-2. **确认无用**：如果确认是历史遗留、已被替代、或永远不会再用的代码，可以删除。
-3. **禁止盲目删除**：不要因为 clippy 报 dead_code 就删除。先理解它为什么存在。
+| 铁律 | 内容 |
+|------|------|
+| 1 | 二进制优先 |
+| 14 | 智能适配器模式 |
+| 19 | **错误链 Display/Debug 分离**（Display 用户友好不含内部路径；Debug 完整链路；**必须实现 `std::error::Error::source()`**） |
+| 20 | **环境变量覆盖**（`PKS_` 前缀可覆盖 TOML，优先级最高） |
 
-### 铁律十：代码审查双维度（正确性 + 最佳实践）
+### 铁律 15 详解：写代码前先查余量
 
-代码审查和修改时，必须同时关注两个维度：
+在新增任何功能前，必须先检查目标文件当前行数和目标函数当前行数：
 
-1. **正确性维度**（当前是否有 bug）：
-   - 逻辑错误、类型不匹配、边界条件、资源泄漏、并发安全
-2. **最佳实践维度**（代码是否可以更好）：
-   - **命名规范**：变量/函数/类型名是否清晰表达意图？是否遵循 Rust 命名约定（snake_case、SCREAMING_SNAKE_CASE）？
-   - **惯用写法**：是否使用了 Rust 惯用模式？例如：
-     - `if let Some(x) = ...` 而非 `match ... Some(x) => ... None => ()`
-     - `.iter().flatten()` 而非手动 `if let Some`
-     - `.checked_div().unwrap_or()` 而非 `if divisor > 0 { / } else { }`
-     - `.contains_key()` 而非 `.get().is_none()`
-   - **类型设计**：复杂类型是否应定义 type alias？过多参数是否应封装为 config struct？
-   - **代码简洁**：是否有冗余代码？是否可以用更少的行数表达相同逻辑？
-   - **可读性**：函数是否过长？嵌套是否过深？是否需要拆分？
-   - **性能**：是否有不必要的 clone、重复计算、低效数据结构？
-3. **审查清单**：每次代码审查时，按以下顺序检查：
-   - ① 编译通过（`cargo check`）
-   - ② 测试通过（`cargo test`）
-   - ③ Clippy 零警告（`cargo clippy --all-targets`）
-   - ④ 命名是否清晰
-   - ⑤ 是否有惯用写法替代
-   - ⑥ 是否有可提取的类型/函数
-   - ⑦ 是否有性能隐患
-4. **禁止"能跑就行"**：代码不仅要正确，还要优雅。每次修改都是提升代码质量的机会。
+- **核心逻辑文件行数 ≥ 320 行**（400 的 80%）→ 先拆分再加新代码
+- **纯数据结构文件行数 ≥ 480 行**（600 的 80%）→ 先拆分再加新代码
+- **函数行数 ≥ 40 行**（50 的 80%）→ 先提取子函数再加逻辑
+- 拆分完成后必须 `cargo check --lib` 验证，再开始写新功能
+- 目的：预防优于返工，避免"写了再拆"的浪费
 
-## 测试规范
+```powershell
+# 写代码前检查文件余量
+Get-Content <file> | Measure-Object | Select-Object Count
+```
 
-- 运行测试：`cargo test --lib <module_name>`
-- 运行 benchmark：`cargo bench --bench pax_benchmark`
+### 铁律 16 详解：测试代码与正式代码分离（折中版）
+
+**核心原则**：
+- **集成测试**（测对外行为、依赖外部资源）→ **必须**放 `tests/` 目录
+- **私有单元测试**（仅测私有/`pub(crate)` 函数、不依赖外部资源）→ **可保留**在 `src/` 内嵌
+
+**src/ 内嵌测试的 3 个硬性条件**（必须同时满足）：
+1. 仅测试私有或 `pub(crate)` 函数（测试 public API 必须放 `tests/`）
+2. 不依赖文件系统、网络、数据库等外部资源
+3. 测试代码 ≤ 该文件**正式代码行数**的 **30%**（计算基数：不含测试代码的源文件行数。示例：文件正式代码 200 行，测试最多 60 行；文件总计 ≤ 260 行）
+
+**目录规范**：
+
+```
+pks-db/
+├── src/                    # 正式代码 + 严格受限的私有单元测试
+│   ├── config/
+│   │   ├── mod.rs          # 正式代码（私有辅助函数测试可内嵌，≤30%）
+│   │   ├── override.rs     # 正式代码
+│   │   └── ...
+│   └── ...
+├── tests/                  # 所有集成测试统一存放
+│   ├── config_tests.rs     # 配置模块集成测试
+│   ├── config_override_tests.rs  # override 集成测试
+│   ├── crypto_tests.rs     # 密码学集成测试
+│   ├── sm3_kat_tests.rs    # KAT 测试（独立文件）
+│   └── ...
+└── Cargo.toml
+```
+
+**判断流程**：
+1. 测试是否测 public API？→ 是 → 放 `tests/`
+2. 测试是否依赖外部资源（文件/网络/DB）？→ 是 → 放 `tests/`
+3. 测试代码是否超过文件总行数 30%？→ 是 → 放 `tests/`
+4. 以上都为否 → 可保留在 `src/` 内嵌
+
+**例外**：
+- benchmark 代码放在标准位置 `benches/`
+- `#[cfg(test)]` 辅助函数（test fixture builders，无 `#[test]`）可保留在 `src/`
+
+### 铁律 17 详解：Rust 测试编写规范
+
+所有测试代码必须遵循以下规范，确保全项目统一风格，对标 RustCrypto / TiKV 的测试质量。
+
+#### 1. 测试分层
+
+| 层级 | 位置 | 职责 | 命名格式 |
+|------|------|------|---------|
+| 集成测试 | `tests/<module>_tests.rs` | 验证模块对外行为，通过 public API 调用 | `<功能描述>` |
+| 单元粒度集成测试 | `tests/<module>_<sub>_tests.rs` | 当主测试文件 > 300 行时拆分 | 同上 |
+| Benchmark | `benches/<module>_bench.rs` | 性能基准测试 | `<模块名>_bench` |
+| 密码学 KAT | `tests/<algo>_kat_tests.rs` | 已知答案测试，对照国标向量 | `<算法名>_kat_tests` |
+
+#### 2. 禁止事项
+
+| 禁止项 | 原因 | 替代方案 |
+|--------|------|---------|
+| `src/` 中写 `#[cfg(test)] mod tests` | 违反铁律 16 | 放到 `tests/` 目录 |
+| 测试中使用 `.unwrap()` 后不处理 | panic 不等于断言失败 | 用 `?` 传播或 `assert!(result.is_ok())` |
+| 测试用例命名用 `test_xxx` 前缀 | `#[test]` 已标识，前缀冗余 | 用行为描述：`config_preserves_zero_values` |
+| `assert!(true)` 或空断言 | 无意义 | 精确断言：`assert_eq!(actual, expected)` |
+| 测试间共享可变状态 | 测试污染 | 每个测试独立构造 fixture |
+| 依赖工作目录的相对路径 | CI 环境失败 | 用 `env!("CARGO_MANIFEST_DIR")` 或 `tempfile::tempdir()` |
+
+#### 3. 测试模板
+
+```rust
+// tests/config_tests.rs
+use pks_db::config::PksConfig;
+
+/// 每个测试函数必须有 /// doc 注释说明验证意图
+#[test]
+fn config_preserves_zero_bm25_b() {
+    // Arrange — 构造最小 fixture
+    let tmp = tempfile::tempdir().expect("创建临时目录失败");
+    let path = tmp.path().join("test.toml");
+    std::fs::write(&path, "[bm25]\nk1 = 2.0\nb = 0.0\n")
+        .expect("写入测试文件失败");
+
+    // Act — 执行被测行为
+    let cfg = PksConfig::load(&path).expect("配置加载失败");
+
+    // Assert — 精确断言，非模糊检查
+    assert!(
+        (cfg.bm25.b - 0.0).abs() < f32::EPSILON,
+        "bm25.b 应保留合法零值，实际为 {}",
+        cfg.bm25.b
+    );
+}
+```
+
+**Arrange-Act-Assert 三段式**：每个测试必须清晰地分为构造、执行、断言三段，用空行分隔。
+
+#### 4. 私有函数测试策略
+
+优先级从高到低：
+
+1. **通过 public API 间接测试（首选）**：如果私有函数的行为可以通过 public API 完整观察到，不要暴露私有函数，只测 public API。
+2. `#[doc(hidden)] pub`：当私有函数需要精确隔离测试且 public API 覆盖不足时，在声明处加 `#[doc(hidden)] pub`，使其对集成测试可见但不出现在 rustdoc 中。
+3. **禁止** `#[cfg(test)] pub`：集成测试是独立 crate，`#[cfg(test)]` 在集成测试编译中不生效。
+
+判断标准：私有函数 ≤ 5 行且逻辑简单 → 用方案 1；否则用方案 2。
+
+#### 5. 测试命名规范
+
+```
+<被测对象>_<预期行为>[_<条件>]
+
+示例：
+config_preserves_zero_bm25_b          ✓ 行为描述
+config_returns_error_on_invalid_toml   ✓ 错误路径
+sm3_matches_standard_vector            ✓ KAT
+pax_scan_filters_by_zonemap            ✓ 条件场景
+
+test_config_1                          ✗ 无意义前缀 + 数字
+test_load                              ✗ 太模糊
+test_ok                                ✗ 什么都没说
+```
+
+#### 6. 测试质量验收标准
+
+| 维度 | 通过标准 |
+|------|---------|
+| 正常路径 | 每个 public API 至少 1 个测试 |
+| 错误路径 | 每个错误返回分支至少 1 个测试 |
+| 边界值 | 0、最大值、最小值、空值 |
+| KAT（仅密码学） | 至少 2 组国标测试向量 |
+| 独立性 | 无 `static mut`，无测试间依赖 |
+| 断言精度 | `assert_eq!` 或带消息的 `assert!`，禁止裸 `assert!(true)` |
+
+### 铁律 18 详解：CI 自动化强制
+
+**原则**：所有验收标准必须翻译为 CI 可执行的检查脚本，禁止"人眼 review"作为唯一保障。
+
+**必须包含的 CI 步骤**（`.github/workflows/ci.yml`）：
+1. `cargo fmt --check` — 格式化检查
+2. `cargo clippy --all-targets -- -D warnings` — Clippy 零容忍
+3. `cargo check --all-targets` — 全量编译
+4. `cargo test --all-targets` — 全量测试
+5. 文件长度检查脚本（自动扫描 >400/600 行的文件）
+6. `src/` 内嵌测试比例检查（自动扫描 >30% 的文件）
+
+**本地预检**：提供 `justfile` 或 `scripts/pre-commit.sh`，开发者在提交前本地跑通：
+```bash
+just ci   # 等价于运行上述全部检查
+```
+
+**禁止**：任何验收标准只存在于 Markdown 文档中而没有对应的自动化脚本。
+
+**最小 CI 步骤清单**（`.github/workflows/ci.yml` 必须包含）：
+
+```yaml
+check:
+  runs-on: ubuntu-latest
+  steps:
+    - uses: actions/checkout@v4
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        components: rustfmt, clippy
+    - run: cargo fmt --check
+    - run: cargo clippy --all-targets -- -D warnings
+    - run: cargo check --all-targets
+    - run: cargo test --all-targets
+    - run: ./scripts/check-file-length.sh   # 铁律 2（核心≤400/数据结构≤600）
+    - run: ./scripts/check-test-ratio.sh    # 铁律 16（测试≤正式代码30%）
+```
+
+**辅助脚本**：
+- `scripts/check-file-length.sh`：扫描 `src/**/*.rs`，核心逻辑文件 >400 行或数据结构文件 >600 行则失败
+- `scripts/check-test-ratio.sh`：扫描含 `#[cfg(test)]` 的 `src/` 文件，测试代码占比 >30% 则失败
+
+**PR 模板要求**（`.github/PULL_REQUEST_TEMPLATE.md`）：
+> PR 模板必须包含自检清单，开发者在提交 PR 前确认已本地跑通 `just ci` 或等效命令。CI 是事后拦截，PR 自检是事前提醒，两者缺一不可。
+
+### 铁律 19 详解：错误链 Display/Debug 分离
+
+**原则**：`PksError` 的 `Display` 和 `Debug` 输出必须服务于不同受众。
+
+| trait | 受众 | 内容要求 | 示例 |
+|-------|------|---------|------|
+| `Display` | 终端用户 / 日志 | 用户友好，**不暴露**内部文件路径、堆栈、实现细节 | `"配置错误: region_size_mb 不能为 0"` |
+| `Debug` | 开发者 / Bug 报告 | 完整错误链，**包含**源文件、行号、因果链 | `ConfigError { field: "region_size_mb", value: 0, file: "config/mod.rs", line: 42, source: ValidationError }` |
+
+**实现规范**：
+```rust
+// error.rs
+impl fmt::Display for PksError {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            PksError::ConfigError(msg) => write!(f, "配置错误: {}", msg),
+            // ... 用户可读的消息，不含内部文件路径
+        }
+    }
+}
+
+// 必须实现 source() 返回因果链，不能只 derive Debug
+impl std::error::Error for PksError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            PksError::ConfigError(_) => None,
+            PksError::StorageError { source, .. } => Some(source),
+            // ... 包装错误返回 Some(&self.source)
+        }
+    }
+}
+```
+
+**关键禁止**：只 `#[derive(Debug)]` 而不实现 `source()` 是**不合规的**——上层调用 `error.source()` 会返回 `None`，错误链断裂，无法追溯根因。
+
+**日志规范**：
+- `error!()` 使用 `Display`（`{}`）
+- `debug!()` / `trace!()` 使用 `Debug`（`{:?}`）
+
+### 铁律 20 详解：环境变量覆盖
+
+**原则**：支持 `PKS_` 前缀环境变量覆盖 TOML 配置值，优先级最高。
+
+**优先级顺序**（从高到低）：
+```
+环境变量 (PKS_*) > table 配置 > instance 配置 > global TOML > 默认值
+```
+
+**命名规则**：
+```
+PKS_<SECTION>_<FIELD>
+```
+
+**示例**：
+```bash
+PKS_BITCASK_REGION_SIZE_MB=128     # 覆盖 [bitcask].region_size_mb
+PKS_HNSW_EF_SEARCH=200              # 覆盖 [hnsw].ef_search
+PKS_BM25_K1=1.8                     # 覆盖 [bm25].k1
+PKS_SECURITY_TLS_MIN_VERSION=1.2    # 覆盖 [security].tls_min_version
+```
+
+**实现要点**：
+1. `PksConfig::load()` 加载 TOML 后，遍历所有字段，检查对应环境变量是否存在
+2. 环境变量存在则覆盖 TOML 值（类型转换 + 错误处理）
+3. 环境变量值非法时返回 `PksError::ConfigError`，不静默回退
+4. Docker/K8s 部署时通过 `env` 或 `configMap` 注入
+
+**目的**：
+- 云原生部署的标准配置方式（12-Factor App）
+- 容器化场景下无需挂载配置文件
+- 运维人员可快速调整参数而无需修改 TOML 文件
+
+### 铁律 21 详解：注释密度与质量强制
+
+**原则**：算法密集型/业务逻辑函数必须有足够的注释让外部贡献者看懂"为什么这样写"，而不是"写了什么"。
+
+**注释分层规范**：
+
+| 层级 | 位置 | 内容要求 | 示例 |
+|------|------|---------|------|
+| 模块级 | `//!`（文件头） | 模块职责、核心数据流、与谁交互 | `//! PAX 列式存储引擎，负责 OLAP 扫描路径` |
+| 函数级 | `///`（函数上方） | 函数意图、参数含义、返回值、错误条件 | `/// 根据过滤条件剪枝 ZoneMap，跳过不可能命中的数据块` |
+| 段落级 | `//`（代码块上方） | **为什么**这样做（非"做了什么"） | `// 用逆序遍历：buffer_compact 的最新值在尾部` |
+| 行内 | `//`（代码右侧） | 仅在魔法数字/非直觉操作时 | `0.001  // f32 距离精度阈值，由测试向量确定` |
+
+**密度要求**：
+
+| 函数类型 | 最低注释密度 |
+|---------|------------|
+| 密码学算法（SM2/SM3/SM4/SM9） | 每 3-5 行代码 1 条注释（必须解释算法步骤） |
+| 复杂业务逻辑（调度/事务/恢复） | 每 5-8 行代码 1 条段落注释 |
+| 简单 getter/setter/trait | 函数级 `///` 即可，无需段落注释 |
+| 测试函数 | `///` 说明验证意图（非"测试 XXX"） |
+
+**自动化检测**：
+
+```bash
+# 检测无注释的 pub 函数（CI 可执行）
+cargo public-api --no-default-features  # 对比文档覆盖率
+
+# 检测长函数无段落注释（自定义脚本）
+# scripts/check-comment-density.sh：函数 >20 行且内部 0 条 // 注释则报警
+```
+
+**注释密度计算规则**（CI 脚本必须遵循的统一口径）：
+
+> - 统计范围：仅统计非空、非纯符号（`{}`、`;`、`()`）的逻辑代码行
+> - 不统计：空行、仅包含 `}` 的行、仅包含 `;` 的行
+> - 注释行定义：以 `//`、`///`、`//!`、`/*` 开头的行，或包含 `*/` 的行（仅限该行内）
+> - 密度 = 注释行数 / 逻辑代码行数
+> - 计算时不包含测试代码（`#[cfg(test)]` 块）
+
+**CI 策略**：注释密度低于阈值时输出 **Warning**（不阻断 PR），但 `cargo public-api` 检测到的无注释 `pub` 函数为 **Error**（阻断）。防止开发者为了凑密度写废话注释，同时确保公开 API 文档完整。
+
+> **Reviewer 裁量权**：铁律 21 的 CI Warning 不阻断 PR，但 PR Reviewer 有权以"注释不足/质量低"为由拒绝合并。Warning 的意义是"引起注意"，而非"自动放行"——机械达成密度阈值但注释内容为废话的，Reviewer 应直接打回。
+
+**关键禁止**：
+- 禁止"翻译式注释"：`// 遍历 vec` 紧跟 `for x in vec`
+- 禁止无信息注释：`// 处理数据` / `// 返回结果`
+- 禁止过时注释：代码已改但注释未更新
+
+### 铁律 22 详解：代码重复度上限
+
+**原则**：>3 处结构相似的代码块必须提取为公共函数/宏/泛型，禁止复制粘贴。
+
+**判定标准**：
+
+| 相似度 | 行数 | 判定 |
+|--------|------|------|
+| ≥80% 相同 token 序列 | ≥5 行 | 违规 |
+| ≥60% 相同 token 序列 | ≥10 行 | 违规 |
+| 仅变量名/类型不同的重复 | 任意 | 违规 |
+
+**自动化检测**：
+
+```bash
+# 推荐：jscpd（社区广泛使用，免费开源，支持 Rust 语法）
+npx jscpd src/ --threshold 5 --format rust --min-lines 5 --min-tokens 50
+
+# 备选：cargo-duplicates（功能更强，但商业工具）
+cargo install cargo-duplicates
+cargo duplicates --threshold 80 --min-lines 5 src/
+
+# CI 集成（.github/workflows/ci.yml）：
+# - run: npx jscpd src/ --threshold 5 --format rust --min-lines 5
+#   退出码非 0 即视为违规（Error，阻断 PR）
+```
+
+**工具选择说明**：`jscpd` 为首选（开源、社区主流），`cargo-duplicates` 为备选（功能强但商业）。Plan 7 CI 脚本默认集成 `jscpd`。
+
+**注意**：Rust 宏展开可能产生误报，`min-lines` 必须设为 ≥5 以过滤噪声。
+
+**处理方式**：
+
+| 场景 | 解决方案 |
+|------|---------|
+| 多个函数仅参数不同 | 提取泛型函数 + trait bound |
+| 多个结构体仅字段名不同 | 提取宏（如 `impl_override_apply!`） |
+| 多个 test 仅数据不同 | 参数化测试（`rstest` crate）或数据驱动 |
+| 多个 match 分支结构相同 | 提取公共处理函数 |
+
+**对标**：gpu_tests.rs 的 1D-2048D 测试就是违反此铁律的典型案例——12 个测试函数结构完全相同，仅维度数据和预期值不同，应改为参数化测试。
+
+## 测试命令
 - 编译检查：`cargo check --lib`
-- Clippy 检查：`cargo clippy --all-targets`（零错误零警告）
+- 运行测试：`cargo test --lib <module_name>`
+- Clippy 检查（零容忍）：`cargo clippy --all-targets -- -D warnings`
+- 格式化检查：`cargo fmt --check`
+- 运行 benchmark：`cargo bench --bench pax_benchmark`
+- 本地预检（铁律 18）：`just ci` 或 `bash scripts/pre-commit.sh`
+- 代码重复检测（铁律 22）：`cargo duplicates --threshold 80 --min-lines 5 src/`
+
+## Plan 验收原则
+- 每个 Plan 都有独立的验收标准文档（`plans/planN.md`）
+- 验收标准默认对标顶级开源项目
+- 编译失败 = Plan 未完成（零容忍）
+- Clippy warning = Plan 未完成（零容忍）
+- 密码学代码必须有 KAT（Known Answer Test）
+- 迁移功能必须有端到端测试
+- 所有验收项必须有对应的 CI 自动化脚本（铁律 18）
+- 错误信息必须满足 Display/Debug 分离（铁律 19）
+- 配置系统必须支持环境变量覆盖（铁律 20）
+
+## 强制执行声明
+
+> **本规则自 Plan 1（配置系统与错误处理）实施之日起强制执行。所有 CI 阻断、代码 Review 均以此为准。**
+>
+> 铁律 2/3/15/16/17/18/19/20/21/22 已同步到 CI 自动化检查脚本，人眼 review 仅作补充，不作唯一保障。
+>
+> 铁律 21（注释密度，含原铁律 4）和 22（代码重复度）可通过 `cargo public-api` + `jscpd` 自动检测，Plan 7 CI 脚本必须包含这两项检查。

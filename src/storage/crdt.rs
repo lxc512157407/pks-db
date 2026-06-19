@@ -163,11 +163,15 @@ impl LwwRegister {
 pub struct OrSet {
     /// element -> set of unique tags
     pub elements: HashMap<String, Vec<String>>,
-    /// 已删除的 tags（墓碑）
-    pub tombstones: Vec<String>,
+    /// 已删除的 tags + 删除时间戳（墓碑）
+    /// H65 修复：添加时间戳支持过期清理
+    pub tombstones: Vec<(String, u64)>,
     /// H65: 墓碑数量上限，超过后自动 GC（防止无限增长）
     /// 默认 4096，可在 gc_tombstones 调用时覆盖
     pub max_tombstones: usize,
+    /// H65 修复：墓碑过期时间（秒），0 表示不过期
+    #[serde(default)]
+    pub tombstone_ttl_secs: u64,
 }
 
 impl Default for OrSet {
@@ -182,7 +186,14 @@ impl OrSet {
             elements: HashMap::new(),
             tombstones: Vec::new(),
             max_tombstones: 4096,
+            tombstone_ttl_secs: 0,
         }
+    }
+
+    /// H65 修复：设置墓碑过期时间（秒）
+    pub fn with_tombstone_ttl(mut self, ttl_secs: u64) -> Self {
+        self.tombstone_ttl_secs = ttl_secs;
+        self
     }
 
     /// 添加元素（每个添加操作有唯一 tag）
@@ -200,7 +211,10 @@ impl OrSet {
     /// H65 修复：移除后自动检查并触发墓碑 GC
     pub fn remove(&mut self, element: &str) {
         if let Some(tags) = self.elements.remove(element) {
-            self.tombstones.extend(tags);
+            let now = Self::now_secs();
+            for tag in tags {
+                self.tombstones.push((tag, now));
+            }
             // H65: 超过上限时自动 GC，防止墓碑无限增长
             if self.tombstones.len() > self.max_tombstones {
                 let limit = self.max_tombstones;
@@ -216,27 +230,37 @@ impl OrSet {
 
     /// 合并另一个 OR-Set
     pub fn merge(&mut self, other: &OrSet) {
-        // 合并墓碑
-        for tag in &other.tombstones {
-            if !self.tombstones.contains(tag) {
-                self.tombstones.push(tag.clone());
+        // 合并墓碑（保留较新的时间戳）
+        for (tag, ts) in &other.tombstones {
+            if let Some(existing) = self.tombstones.iter_mut().find(|(t, _)| t == tag) {
+                if ts > &existing.1 {
+                    existing.1 = *ts;
+                }
+            } else {
+                self.tombstones.push((tag.clone(), *ts));
             }
         }
 
-        // 合并元素
+        // 合并元素（预计算墓碑状态，避免可变借用与 is_tombstoned 的不可变借用冲突）
         for (element, tags) in &other.elements {
+            let tags_to_add: Vec<_> = tags
+                .iter()
+                .filter(|tag| !self.is_tombstoned(tag))
+                .cloned()
+                .collect();
             let entry = self.elements.entry(element.clone()).or_default();
-            for tag in tags {
-                if !entry.contains(tag) && !self.tombstones.contains(tag) {
+            for tag in &tags_to_add {
+                if !entry.contains(tag) {
                     entry.push(tag.clone());
                 }
             }
         }
 
         // 清理墓碑中的元素
-        let tombstones = self.tombstones.clone();
+        let tombstoned_tags: std::collections::HashSet<String> =
+            self.tombstones.iter().map(|(t, _)| t.clone()).collect();
         for (_, tags) in self.elements.iter_mut() {
-            tags.retain(|t| !tombstones.contains(t));
+            tags.retain(|t| !tombstoned_tags.contains(t));
         }
         self.elements.retain(|_, tags| !tags.is_empty());
 
@@ -247,83 +271,16 @@ impl OrSet {
         }
     }
 
+    /// 检查 tag 是否已被标记为墓碑
+    fn is_tombstoned(&self, tag: &str) -> bool {
+        self.tombstones.iter().any(|(t, _)| t == tag)
+    }
+
     fn remove_tombstone(&mut self, tag: &str) {
-        self.tombstones.retain(|t| t != tag);
-    }
-
-    /// H65 修复：墓碑 GC — 清除已不再被任何元素引用的墓碑，
-    /// 并限制墓碑总数上限防止内存无限增长。
-    pub fn gc_tombstones(&mut self, max_tombstones: usize) {
-        // 收集所有当前元素中引用的 tag
-        let active_tags: std::collections::HashSet<&str> = self
-            .elements
-            .values()
-            .flat_map(|tags| tags.iter().map(|t| t.as_str()))
-            .collect();
-        // 移除不再被引用的墓碑
-        self.tombstones
-            .retain(|t| active_tags.contains(t.as_str()));
-        // 如果仍然超限，移除最旧的墓碑
-        if self.tombstones.len() > max_tombstones {
-            let excess = self.tombstones.len() - max_tombstones;
-            self.tombstones.drain(0..excess);
-        }
-    }
-
-    /// 返回当前墓碑数量
-    pub fn tombstone_count(&self) -> usize {
-        self.tombstones.len()
+        self.tombstones.retain(|(t, _)| t != tag);
     }
 }
 
-/// CRDT 数据合并
-///
-/// 根据 data 中的 CRDT 元数据自动选择合并策略
-/// H66 修复：添加递归深度限制，防止恶意嵌套 JSON 导致栈溢出
-pub fn merge_data(local: &mut Value, remote: &Value, replica_id: &str) -> Value {
-    merge_data_inner(local, remote, replica_id, 0, 32)
-}
-
-fn merge_data_inner(
-    local: &mut Value,
-    remote: &Value,
-    replica_id: &str,
-    depth: usize,
-    max_depth: usize,
-) -> Value {
-    match (local, remote) {
-        (Value::Object(local_map), Value::Object(remote_map)) => {
-            let mut merged = local_map.clone();
-            for (key, remote_val) in remote_map {
-                let entry = merged.entry(key.clone()).or_insert(Value::Null);
-                match entry {
-                    Value::Number(n) => {
-                        // 数字类型：取较大值（G-Counter 语义）
-                        if let Some(rn) = remote_val.as_f64() {
-                            if rn > n.as_f64().unwrap_or(0.0) {
-                                *entry = remote_val.clone();
-                            }
-                        }
-                    }
-                    Value::String(_) => {
-                        // 字符串类型：LWW 语义（remote 覆盖，假设 timestamp 递增）
-                        *entry = remote_val.clone();
-                    }
-                    Value::Object(_) | Value::Array(_) => {
-                        // 嵌套结构：递归合并（带深度限制）
-                        if depth >= max_depth {
-                            *entry = remote_val.clone();
-                        } else {
-                            *entry = merge_data_inner(entry, remote_val, replica_id, depth + 1, max_depth);
-                        }
-                    }
-                    _ => {
-                        *entry = remote_val.clone();
-                    }
-                }
-            }
-            Value::Object(merged)
-        }
-        _ => remote.clone(),
-    }
-}
+/// `merge_data` 实现已移至 `crdt_merge` 模块，此处重新导出以保持
+/// `pks_db::storage::crdt::merge_data` 调用路径不变。
+pub use crate::storage::crdt_merge::merge_data;

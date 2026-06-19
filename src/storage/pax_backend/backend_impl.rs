@@ -2,80 +2,20 @@
 //!
 //! 将 PaxBackend 的 StorageBackend trait 实现从 mod.rs 拆分出来，
 //! 以满足单文件不超过 300 行的架构约束。
+//! 辅助函数和部分方法体已拆至 backend_helpers.rs。
 
+use super::backend_helpers::{
+    apply_atomic_column_update, compact_values_to_map, get_table_read, get_table_write,
+    read_tables, write_tables,
+};
 use super::*;
 use crate::entity::EntityDef;
 use crate::storage::pax_wal::PaxWalOp;
 use crate::storage::pks_backend::{CompactValue, Row, StorageBackend, Transaction};
 use std::collections::HashMap;
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
-
-/// 安全获取写锁（parking_lot 不会中毒，直接返回 guard）
-#[inline]
-fn write_tables(
-    tables: &parking_lot::RwLock<HashMap<String, PaxTable>>,
-) -> PksResult<parking_lot::RwLockWriteGuard<'_, HashMap<String, PaxTable>>> {
-    Ok(tables.write())
-}
-
-/// 安全获取读锁（parking_lot 不会中毒，直接返回 guard）
-#[inline]
-fn read_tables(
-    tables: &parking_lot::RwLock<HashMap<String, PaxTable>>,
-) -> PksResult<parking_lot::RwLockReadGuard<'_, HashMap<String, PaxTable>>> {
-    Ok(tables.read())
-}
-
-/// 获取指定表的读引用，表不存在时返回错误
-fn get_table_read<'a>(
-    tables: &'a HashMap<String, PaxTable>,
-    table: &str,
-) -> PksResult<&'a PaxTable> {
-    tables
-        .get(table)
-        .ok_or_else(|| PksError::StorageError(format!("表 {} 不存在", table)))
-}
-
-/// 获取指定表的写引用，表不存在时返回错误
-fn get_table_write<'a>(
-    tables: &'a mut HashMap<String, PaxTable>,
-    table: &str,
-) -> PksResult<&'a mut PaxTable> {
-    tables
-        .get_mut(table)
-        .ok_or_else(|| PksError::StorageError(format!("表 {} 不存在", table)))
-}
-
-/// 将 Row 转换为回滚快照二进制
-fn row_snapshot_bytes(row: &Row, table: &str) -> Vec<u8> {
-    crate::storage::bitcask_backend::serialize::serialize_row(row, table)
-}
-
-impl PaxBackend {
-    fn save_txn_snapshot(
-        &self,
-        txn_id: Option<&str>,
-        table: &str,
-        key: i64,
-        old_row: Option<Row>,
-    ) -> PksResult<()> {
-        let Some(txn_id) = txn_id else {
-            return Ok(());
-        };
-        let mut txns = self.transactions.write();
-        let Some(txn) = txns.get_mut(txn_id) else {
-            return Ok(());
-        };
-        let snapshot_key = format!("{}:{}", table, key);
-        txn.snapshot.entry(snapshot_key).or_insert_with(|| {
-            old_row
-                .map(|r| row_snapshot_bytes(&r, table))
-                .unwrap_or_default()
-        });
-        Ok(())
-    }
-}
 
 impl StorageBackend for PaxBackend {
     fn open(&self, path: &Path) -> PksResult<()> {
@@ -100,9 +40,14 @@ impl StorageBackend for PaxBackend {
         let tables_ref = &self.tables;
         self.wal
             .wal_replay(|table, key, op| {
-                // B86: 闭包返回 io::Result，错误传播到 wal_replay 调用方
-                let mut tables = write_tables(tables_ref)
-                    .map_err(|e| io::Error::other(e.to_string()))?;
+                let mut tables =
+                    write_tables(tables_ref).map_err(|e| io::Error::other(e.to_string()))?;
+                // 崩溃恢复：表未持久化到 .pax 但 entity 已注册时，从 schema 自动建空表
+                if !tables.contains_key(table) {
+                    if let Some(entity) = crate::entity::get_entity(table) {
+                        tables.insert(table.to_string(), PaxTable::new(&entity));
+                    }
+                }
                 if let Some(t) = tables.get_mut(table) {
                     match op {
                         PaxWalOp::Insert(values) => {
@@ -124,6 +69,7 @@ impl StorageBackend for PaxBackend {
     }
 
     fn create_table(&self, entity: &EntityDef) -> PksResult<()> {
+        crate::entity::register_entity(entity.clone());
         let mut tables = write_tables(&self.tables)?;
         tables.insert(entity.table_name.clone(), PaxTable::new(entity));
         Ok(())
@@ -151,7 +97,6 @@ impl StorageBackend for PaxBackend {
     }
 
     fn insert_many(&self, table: &str, rows: &[(i64, HashMap<String, Value>)]) -> PksResult<()> {
-        // 批量写入 WAL，确保崩溃恢复
         for (key, values) in rows {
             self.wal
                 .wal_append(table, *key, PaxWalOp::Insert(values.clone()))
@@ -166,16 +111,7 @@ impl StorageBackend for PaxBackend {
     }
 
     fn insert_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
-        // 二进制插入也需要 WAL 记录，否则崩溃丢数据
-        let field_names = crate::entity::get_entity(table)
-            .map(|e| e.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>())
-            .unwrap_or_default();
-        let mut map = HashMap::new();
-        for (i, val) in values.iter().enumerate() {
-            if i < field_names.len() {
-                map.insert(field_names[i].clone(), val.to_json_value());
-            }
-        }
+        let map = compact_values_to_map(table, values);
         self.wal
             .wal_append(table, key, PaxWalOp::Insert(map))
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
@@ -187,7 +123,6 @@ impl StorageBackend for PaxBackend {
     fn get_raw(&self, table: &str, key: i64) -> PksResult<Option<Arc<Vec<u8>>>> {
         let tables = read_tables(&self.tables)?;
         let t = get_table_read(&tables, table)?;
-
         if let Some(row) = t.get(key) {
             let mut buf = Vec::with_capacity(row.values.len() * 16);
             for val in row.values.iter() {
@@ -211,18 +146,7 @@ impl StorageBackend for PaxBackend {
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
         let mut tables = write_tables(&self.tables)?;
         let t = get_table_write(&mut tables, table)?;
-
-        let field_names = crate::entity::get_entity(table)
-            .map(|e| e.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>())
-            .unwrap_or_default();
-
-        let mut values = HashMap::new();
-        for (i, val) in updates.iter().enumerate() {
-            if i < field_names.len() {
-                values.insert(field_names[i].clone(), val.to_json_value());
-            }
-        }
-
+        let values = compact_values_to_map(table, updates);
         t.update_row(key, &values);
         Ok(())
     }
@@ -268,30 +192,8 @@ impl StorageBackend for PaxBackend {
         self.save_txn_snapshot(txn_id, table, key, old_row)?;
         let mut tables = write_tables(&self.tables)?;
         let t = get_table_write(&mut tables, table)?;
-
         t.flush_buffer();
-
-        if let Some(&(block_idx, offset)) = t.key_index.get(&key) {
-            if let Some(block) = t.blocks.get_mut(block_idx) {
-                if offset < block.row_count && !block.deleted[offset] {
-                    for (field_name, op_value) in atomic_data {
-                        if let Some(&col_idx) = t.field_index.get(field_name) {
-                            if col_idx < block.columns.len()
-                                && offset < block.columns[col_idx].data.len()
-                            {
-                                let current = &block.columns[col_idx].data[offset];
-                                let new_cv = utils::apply_atomic_op(current, op_value);
-                                block.columns[col_idx].data[offset] = new_cv;
-                                block.columns[col_idx].null_bitmap[offset] = false;
-                                block.columns[col_idx].zone_map =
-                                    Some(utils::compute_zone_map(&block.columns[col_idx].data));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
+        apply_atomic_column_update(t, key, atomic_data);
         Ok(())
     }
 
@@ -311,66 +213,23 @@ impl StorageBackend for PaxBackend {
     }
 
     fn scan(&self, table: &str) -> PksResult<Vec<Row>> {
-        self.promote_warm_blocks(table);
-        let tables = read_tables(&self.tables)?;
-        let t = get_table_read(&tables, table)?;
-        Ok(t.scan_all())
+        self.do_scan(table)
     }
 
     fn scan_projected(&self, table: &str, fields: &[String]) -> PksResult<Vec<Row>> {
-        self.promote_warm_blocks(table);
-        let tables = read_tables(&self.tables)?;
-        let t = get_table_read(&tables, table)?;
-        Ok(t.scan_projected(fields))
+        self.do_scan_projected(table, fields)
     }
 
     fn scan_filtered(&self, table: &str, filters: &HashMap<String, Value>) -> PksResult<Vec<Row>> {
-        self.promote_warm_blocks(table);
-        let tables = read_tables(&self.tables)?;
-        let t = get_table_read(&tables, table)?;
-
-        if let Some(gpu_rows) = self.gpu_scan_filtered(t, filters) {
-            return Ok(gpu_rows);
-        }
-
-        Ok(t.scan_filtered(filters))
+        self.do_scan_filtered(table, filters)
     }
 
     fn scan_raw(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
-        let tables = read_tables(&self.tables)?;
-        let t = get_table_read(&tables, table)?;
-        let rows = t.scan_all();
-        Ok(rows
-            .into_iter()
-            .map(|row| {
-                let key = row.key;
-                let mut buf = Vec::with_capacity(row.values.len() * 16);
-                for val in row.values.iter() {
-                    crate::storage::binary_codec::encode_value_to_bytes(val, &mut buf);
-                }
-                (key, buf)
-            })
-            .collect())
+        self.do_scan_raw(table)
     }
 
     fn scan_range(&self, table: &str, start: i64, end: i64) -> PksResult<Vec<Row>> {
-        self.promote_warm_blocks(table);
-        let tables = read_tables(&self.tables)?;
-        let t = get_table_read(&tables, table)?;
-        // 利用 key_index 做范围查找，避免全表扫描
-        let matched_keys: Vec<i64> = t
-            .key_index
-            .keys()
-            .filter(|&&k| k >= start && k <= end)
-            .copied()
-            .collect();
-        let mut rows = Vec::with_capacity(matched_keys.len());
-        for key in matched_keys {
-            if let Some(row) = t.get(key) {
-                rows.push(row);
-            }
-        }
-        Ok(rows)
+        self.do_scan_range(table, start, end)
     }
 
     fn count(&self, table: &str) -> PksResult<u64> {
@@ -415,25 +274,6 @@ impl StorageBackend for PaxBackend {
     }
 
     fn rollback(&self, txn_id: &str) -> PksResult<()> {
-        let txn = self.transactions.write().remove(txn_id);
-        if let Some(txn) = txn {
-            for (snapshot_key, bytes) in txn.snapshot {
-                let Some((table, key_str)) = snapshot_key.split_once(':') else {
-                    continue;
-                };
-                let Ok(key) = key_str.parse::<i64>() else {
-                    continue;
-                };
-                if bytes.is_empty() {
-                    self.delete_binary(table, key)?;
-                } else if let Some(row) =
-                    crate::storage::bitcask_backend::serialize::deserialize_row(&bytes, table)
-                {
-                    let values: Vec<CompactValue> = row.values.into_vec();
-                    self.insert_binary(table, key, &values)?;
-                }
-            }
-        }
-        Ok(())
+        self.do_rollback(txn_id)
     }
 }

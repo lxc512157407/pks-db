@@ -3,8 +3,8 @@
 //! IVF-PQ 向量索引引擎的核心定义，包含配置、结构体、构造函数、
 //! 向量插入、删除等基础操作。
 
-use std::collections::HashMap;
 use parking_lot::RwLock;
+use std::collections::HashMap;
 
 use super::super::distance::{distance, DistanceMetric};
 use super::super::hnsw::VectorId;
@@ -120,7 +120,10 @@ impl IvfPqIndex {
         // B62: 通过反向映射直接定位聚类，避免线性扫描所有倒排列表
         if let Some(cid) = self.vector_cluster.remove(&id) {
             if cid < self.inverted_lists.len() {
-                if let Some(pos) = self.inverted_lists[cid].iter().position(|(vid, _)| *vid == id) {
+                if let Some(pos) = self.inverted_lists[cid]
+                    .iter()
+                    .position(|(vid, _)| *vid == id)
+                {
                     self.inverted_lists[cid].remove(pos);
                     return true;
                 }

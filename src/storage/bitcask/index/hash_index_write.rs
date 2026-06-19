@@ -1,6 +1,5 @@
-//! 分片 seqlock 哈希索引 — 写操作（单条替换、删除、扩容）
+//! 分片 seqlock 哈希索引 — 写操作（单条替换、删除）
 
-use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 use super::hash::hash_key;
@@ -264,63 +263,5 @@ impl Index {
         slot.h2.store(h2v, Ordering::Relaxed);
         slot.offset.store(offset, Ordering::Relaxed);
         slot.release_write(orig);
-    }
-
-    pub(super) fn grow(inner: &mut ShardInner) {
-        let cap = inner.capacity * 2;
-        let new_slots: Vec<Slot> = (0..cap).map(|_| Slot::new()).collect();
-        let mask = cap - 1;
-        let mut overflow: HashMap<u64, Vec<(Vec<u8>, u64)>> = HashMap::new();
-        for slot in inner.slots.iter() {
-            let snap = loop {
-                if let Some(s) = slot.read() {
-                    break s;
-                }
-                std::hint::spin_loop();
-            };
-            if snap.state == STATE_OCCUPIED || snap.state == STATE_OVERFLOW {
-                Self::redistribute_slot(&new_slots, cap, mask, &snap, &mut overflow);
-            }
-        }
-        for (h, entries) in inner.overflow().drain() {
-            overflow.entry(h).or_default().extend(entries);
-        }
-        inner.slots = new_slots.into_boxed_slice();
-        inner.capacity = cap;
-        inner.tombstones = 0;
-        inner.overflow = parking_lot::Mutex::new(overflow);
-    }
-
-    fn redistribute_slot(
-        new_slots: &[Slot],
-        cap: usize,
-        mask: usize,
-        snap: &SlotSnapshot,
-        overflow: &mut HashMap<u64, Vec<(Vec<u8>, u64)>>,
-    ) {
-        let start = snap.hash as usize & mask;
-        for i in 0..cap {
-            let ns = &new_slots[(start + i) & mask];
-            if ns.seq.load(Ordering::Relaxed) == 0
-                && ns.state.load(Ordering::Relaxed) == STATE_EMPTY
-            {
-                ns.state.store(snap.state, Ordering::Relaxed);
-                ns.hash.store(snap.hash, Ordering::Relaxed);
-                ns.h2.store(snap.h2, Ordering::Relaxed);
-                ns.offset.store(snap.offset, Ordering::Relaxed);
-                return;
-            }
-        }
-        // H121 修复：扩容时无法获取原始 key 字节（SlotSnapshot 不携带 key），
-        // 之前用 Vec::new() 会导致该条目永远查不到（overflow 匹配规则 k == key）。
-        // 现在用 hash+offset 编码为 16 字节 key，并在 get_from_overflow /
-        // remove_from_overflow / handle_overflow_match 中识别此格式按 offset 回查。
-        let mut synth_key = Vec::with_capacity(16);
-        synth_key.extend_from_slice(&snap.hash.to_le_bytes());
-        synth_key.extend_from_slice(&snap.offset.to_le_bytes());
-        overflow
-            .entry(snap.hash)
-            .or_default()
-            .push((synth_key, snap.offset));
     }
 }

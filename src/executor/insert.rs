@@ -11,7 +11,7 @@
 /// - 自动化：ID 生成和索引自动完成
 use super::select::{remove_global_secondary_index_key, update_global_secondary_index};
 use super::DsqpExecutor;
-use super::{AUTO_ID, INDEX_REBUILD_LOCK, TEXT_INDEXES};
+use super::AUTO_ID;
 use crate::cache;
 use crate::error::PksResult;
 use crate::protocol::{DsqpRequest, DsqpResponse};
@@ -39,7 +39,7 @@ impl DsqpExecutor {
                 values.insert(field.clone(), val.clone());
             }
             // Auto-embed：缺失 $vector 时自动生成（统一入口）
-            Self::auto_embed_if_needed(&req.table, &mut values);
+            self.auto_embed_if_needed(&req.table, &mut values);
             batch.push((key, values.clone()));
             results.push(values);
         }
@@ -52,15 +52,15 @@ impl DsqpExecutor {
         }
 
         // 批量写入后逐条处理索引和 TTL
-        let _index_write_guard = INDEX_REBUILD_LOCK.write();
+        let _index_write_guard = self.index_rebuild_lock.write();
         for (key, values) in &batch_refs {
             if let Some(ttl_secs) = req.ttl {
                 if ttl_secs > 0 {
                     cache::register_ttl(&req.table, *key, ttl_secs);
                 }
             }
-            Self::index_vector_if_present(&req.table, *key, values)?;
-            Self::index_text_if_present(&req.table, *key, values);
+            self.index_vector_if_present(&req.table, *key, values)?;
+            self.index_text_if_present(&req.table, *key, values);
             if let Some(row) = self.storage.get(&req.table, *key)? {
                 update_global_secondary_index(&row);
             }
@@ -136,9 +136,9 @@ impl DsqpExecutor {
             }
 
             // 索引同步：清理旧索引，重建新索引（含 auto-embed）
-            let _index_write_guard = INDEX_REBUILD_LOCK.write();
-            Self::remove_vector_index(&req.table, key);
-            Self::remove_text_index(&req.table, key);
+            let _index_write_guard = self.index_rebuild_lock.write();
+            self.remove_vector_index(&req.table, key);
+            self.remove_text_index(&req.table, key);
             let mut row_data = data_map.clone();
             if let Some(existing_row) = self.storage.get(&req.table, key)? {
                 for (k, v) in existing_row.iter() {
@@ -147,7 +147,7 @@ impl DsqpExecutor {
                         .or_insert_with(|| v.to_json_value());
                 }
             }
-            Self::rebuild_indexes(&req.table, key, &mut row_data)?;
+            self.rebuild_indexes(&req.table, key, &mut row_data)?;
 
             if let Some(new_row) = self.storage.get(&req.table, key)? {
                 update_global_secondary_index(&new_row);
@@ -169,7 +169,12 @@ impl DsqpExecutor {
     }
 
     /// 自动索引文本数据（兼容原始字段名：$text, content, text, body, description, title）
-    pub(crate) fn index_text_if_present(table: &str, key: i64, values: &HashMap<String, Value>) {
+    pub(crate) fn index_text_if_present(
+        &self,
+        table: &str,
+        key: i64,
+        values: &HashMap<String, Value>,
+    ) {
         let text_val = values
             .get("$text")
             .or_else(|| values.get("content"))
@@ -180,7 +185,7 @@ impl DsqpExecutor {
         if let Some(text_val) = text_val {
             if let Some(text) = text_val.as_str() {
                 if !text.is_empty() {
-                    if let Ok(mut indexes) = TEXT_INDEXES.write() {
+                    if let Ok(mut indexes) = self.text_indexes.write() {
                         let index = indexes
                             .entry(table.to_string())
                             .or_insert_with(TextPostingIndex::new);

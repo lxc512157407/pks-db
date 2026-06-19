@@ -20,6 +20,7 @@
 
 pub mod group_commit;
 pub mod group_commit_batch;
+pub mod group_commit_io;
 pub mod reader;
 pub mod types;
 

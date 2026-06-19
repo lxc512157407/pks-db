@@ -43,7 +43,8 @@ impl FieldIndexManager {
             return;
         }
 
-        if value_json[0] == 1 {
+        // H24: 使用 FORMAT_BINCODE 常量替代硬编码 1，消除 magic byte 歧义
+        if value_json[0] == super::super::format::FORMAT_BINCODE {
             self.insert_record_bincode(value_json, record_ptr);
         } else {
             self.insert_record_json(value_json, record_ptr);
@@ -116,7 +117,8 @@ impl FieldIndexManager {
         if value_json.is_empty() || self.indexed_fields.is_empty() {
             return;
         }
-        if value_json[0] == 1 {
+        // H24: 使用 FORMAT_BINCODE 常量替代硬编码 1，消除 magic byte 歧义
+        if value_json[0] == super::super::format::FORMAT_BINCODE {
             self.remove_by_ptr(record_ptr);
             return;
         }

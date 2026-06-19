@@ -9,7 +9,7 @@
 //! - 批量事务：通过 DSQP 协议的 transaction 字段
 
 use super::DsqpExecutor;
-use super::TXN_ID_COUNTER;
+use super::{TXN_ID_COUNTER, TXN_TTL_SECS};
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use serde_json::json;
@@ -34,7 +34,13 @@ impl DsqpExecutor {
 
         // 2. 调用存储后端开始事务
         self.storage.begin(&txn_id)?;
-        tracing::info!(txn_id = %txn_id, table = %req.table, "事务已开始 (A63)");
+
+        // L8 修复：记录事务开始时间，用于 commit/rollback 时 TTL 检查
+        if let Ok(mut times) = self.txn_start_times().write() {
+            times.insert(txn_id.clone(), std::time::Instant::now());
+        }
+
+        tracing::info!(txn_id = %txn_id, table = %req.table, "事务已开始 (A63, L8 TTL={}s)", TXN_TTL_SECS);
 
         // 3. 构建响应
         Ok(DsqpResponse {
@@ -42,6 +48,7 @@ impl DsqpExecutor {
             data: vec![HashMap::from([
                 ("transaction_id".into(), json!(txn_id)),
                 ("status".into(), json!("active")),
+                ("ttl_seconds".into(), json!(TXN_TTL_SECS)),
             ])],
             total: Some(1),
             operation: "begin".into(),
@@ -67,8 +74,17 @@ impl DsqpExecutor {
             .and_then(|v| v.as_str())
             .ok_or_else(|| PksError::ValidationError("transaction_id 不能为空".into()))?;
 
+        // L8 修复：TTL 检查 — 僵尸事务拒绝 commit，避免长时间持有快照
+        self.check_txn_ttl(txn_id)?;
+
         // 2. 调用存储后端提交事务
         self.storage.commit(txn_id)?;
+
+        // L8: 提交后清理开始时间
+        if let Ok(mut times) = self.txn_start_times().write() {
+            times.remove(txn_id);
+        }
+
         tracing::info!(txn_id = %txn_id, table = %req.table, "事务已提交 (A63)");
 
         // 3. 构建响应
@@ -102,6 +118,9 @@ impl DsqpExecutor {
             .and_then(|v| v.as_str())
             .ok_or_else(|| PksError::ValidationError("transaction_id 不能为空".into()))?;
 
+        // L8 修复：TTL 检查 — 僵尸事务拒绝 rollback（回滚旧快照可能覆盖新写入）
+        self.check_txn_ttl(txn_id)?;
+
         tracing::info!(
             txn_id = %txn_id,
             table = %req.table,
@@ -110,6 +129,11 @@ impl DsqpExecutor {
 
         // 2. 调用存储后端回滚事务
         self.storage.rollback(txn_id)?;
+
+        // L8: 回滚后清理开始时间
+        if let Ok(mut times) = self.txn_start_times().write() {
+            times.remove(txn_id);
+        }
 
         // 3. 构建响应
         Ok(DsqpResponse {
@@ -125,5 +149,30 @@ impl DsqpExecutor {
             error_code: None,
             ..Default::default()
         })
+    }
+
+    /// L8 修复：检查事务是否超时（僵尸事务）
+    ///
+    /// 超过 TXN_TTL_SECS 秒的事务视为僵尸，拒绝 commit/rollback，
+    /// 避免长时间持有快照/锁导致资源泄漏或数据不一致。
+    /// 注：未在 TXN_START_TIMES 中的事务（如服务重启后残留）跳过检查，
+    /// 交由存储后端自行处理（后端若已 GC 该事务会自然报错）。
+    fn check_txn_ttl(&self, txn_id: &str) -> PksResult<()> {
+        let elapsed = if let Ok(times) = self.txn_start_times().read() {
+            times.get(txn_id).map(|t| t.elapsed())
+        } else {
+            None
+        };
+        if let Some(elapsed) = elapsed {
+            if elapsed.as_secs() > TXN_TTL_SECS {
+                return Err(PksError::InvalidOperation(format!(
+                    "事务 {} 已超时（{}s > TTL {}s），拒绝提交/回滚；请重新开启事务",
+                    txn_id,
+                    elapsed.as_secs(),
+                    TXN_TTL_SECS
+                )));
+            }
+        }
+        Ok(())
     }
 }

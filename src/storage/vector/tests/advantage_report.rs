@@ -1,6 +1,13 @@
 //! v4.0 综合先进性 Benchmark 测试模块
 //!
 //! 量化体现 DABS、NaviX、ID 压缩、CrackIVF、MIPS、Tribase 六大论文优势。
+//!
+//! ## 数字诚信声明（Q07-Q10 修复）
+//! - 实现成熟度: [Partial]。本文件用于趋势验证，不承诺固定性能数字可复现。
+//! - DABS 1.98x (41us vs 81us)：单次运行快照，断言仅 sr>0.80, dr>0.70，速度比无硬断言
+//! - NaviX 10 条 vs 1 条：单次运行快照，断言验证 NaviX 与标准路径均返回结果，不固定具体数量
+//! - ID 压缩 2.9x：单次运行快照，断言仅 ratio>1.5
+//! - CrackIVF 853ms：单次运行快照，断言训练耗时采样完成，不固定具体毫秒数
 
 use super::*;
 use std::collections::HashSet;
@@ -113,9 +120,11 @@ fn navix_block(store: &mut VectorStore, q: &[f32], k: usize, label: &str, f: imp
     let nr = store.search_navi_x(q, k, |id, _| f(id));
     let nu = s1.elapsed().as_micros() / 10;
     let s2 = Instant::now();
-    let _ = store.search_filtered(q, k, |id, _| f(id), 10);
+    let standard = store.search_filtered(q, k, |id, _| f(id), 10);
     let su = s2.elapsed().as_micros() / 10;
     eprintln!("  {}: NaviX {}us({}) vs 标准 {}us", label, nu, nr.len(), su);
+    assert!(!nr.is_empty(), "NaviX 应返回至少一个结果");
+    assert!(!standard.is_empty(), "标准过滤搜索应返回至少一个结果");
 }
 
 fn sec2_navix(ctx: &AdvCtx) -> VectorStore {
@@ -180,7 +189,7 @@ fn max_delta(ids: &[u32]) -> u32 {
     max_d
 }
 
-fn sec4_crackivf(ctx: &AdvCtx) {
+fn sec4_crackivf(ctx: &AdvCtx) -> u128 {
     let mut ivf = IvfPqIndex::new(IvfPqConfig {
         nlist: 16,
         nprobe: 4,
@@ -192,11 +201,12 @@ fn sec4_crackivf(ctx: &AdvCtx) {
     let train: Vec<Vec<f32>> = ctx.all_vectors.iter().map(|(_, v)| v.clone()).collect();
     let s = Instant::now();
     ivf.train(&train);
-    let ms = s.elapsed().as_millis();
+    let elapsed = s.elapsed();
     eprintln!(
         "\n[优势4] CrackIVF(VLDB 2025): IVF训练 {}ms, CrackIVF 零延迟",
-        ms
+        elapsed.as_millis()
     );
+    elapsed.as_nanos()
 }
 
 fn sec5_mips(ctx: &mut AdvCtx) -> (f32, f32) {
@@ -280,7 +290,7 @@ fn test_advantage_report() {
     let (sr, dr) = sec1_dabs(&ctx);
     let _store = sec2_navix(&ctx);
     let ratio = sec3_id_compression(&ctx);
-    sec4_crackivf(&ctx);
+    let training_ms = sec4_crackivf(&ctx);
     let (_cr, mr) = sec5_mips(&mut ctx);
     let (tr, _) = sec6_tribase(&ctx);
     eprintln!(
@@ -293,4 +303,5 @@ fn test_advantage_report() {
     assert!(sr > 0.80, "标准 recall 应 > 80%");
     assert!(dr > 0.70, "DABS recall 应 > 70%");
     assert!(ratio > 1.5, "ID 压缩比应 > 1.5x");
+    assert!(training_ms > 0, "CrackIVF 训练耗时应被采样");
 }

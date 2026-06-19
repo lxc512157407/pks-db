@@ -7,7 +7,7 @@
 
 use std::fmt;
 
-use crate::error::{PksError, PksResult};
+use zeroize::Zeroize;
 
 /// 256-bit 无符号整数（小端序：words[0] 是最低位）
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -18,6 +18,21 @@ pub struct U256 {
 impl fmt::Debug for U256 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "U256({})", self.to_hex())
+    }
+}
+
+/// S2.15: 为 U256 实现安全清零，用于国密私钥/主密钥离开作用域时擦除内存。
+impl Zeroize for U256 {
+    fn zeroize(&mut self) {
+        // 使用 volatile write 逐字清零，防止编译器优化
+        for word in self.words.iter_mut() {
+            // safety: word 指向自身 words 数组的合法元素
+            unsafe {
+                std::ptr::write_volatile(word, 0u64);
+            }
+        }
+        // 编译器屏障，确保清零不被重排到 Drop 之后
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -32,87 +47,6 @@ impl U256 {
         Self {
             words: [a, b, c, d],
         }
-    }
-
-    /// 从字节切片构造（大端序，用于国密标准参数）
-    pub fn from_bytes_be(bytes: &[u8]) -> PksResult<Self> {
-        if bytes.len() > 32 {
-            return Err(PksError::ValidationError(format!(
-                "U256: input too long, expected <= 32 bytes, got {}",
-                bytes.len()
-            )));
-        }
-        let mut padded = [0u8; 32];
-        padded[32 - bytes.len()..].copy_from_slice(bytes);
-        Ok(Self {
-            words: [
-                u64::from_be_bytes([
-                    padded[24], padded[25], padded[26], padded[27], padded[28], padded[29],
-                    padded[30], padded[31],
-                ]),
-                u64::from_be_bytes([
-                    padded[16], padded[17], padded[18], padded[19], padded[20], padded[21],
-                    padded[22], padded[23],
-                ]),
-                u64::from_be_bytes([
-                    padded[8], padded[9], padded[10], padded[11], padded[12], padded[13],
-                    padded[14], padded[15],
-                ]),
-                u64::from_be_bytes([
-                    padded[0], padded[1], padded[2], padded[3], padded[4], padded[5], padded[6],
-                    padded[7],
-                ]),
-            ],
-        })
-    }
-
-    /// 转为 32 字节大端序
-    pub fn to_bytes_be(&self) -> [u8; 32] {
-        let mut out = [0u8; 32];
-        for i in 0..4 {
-            let be = self.words[3 - i].to_be_bytes();
-            out[i * 8..(i + 1) * 8].copy_from_slice(&be);
-        }
-        out
-    }
-
-    /// 转为十六进制字符串
-    pub fn to_hex(&self) -> String {
-        let bytes = self.to_bytes_be();
-        bytes.iter().map(|b| format!("{:02x}", b)).collect()
-    }
-
-    /// 从 8 × u32 小端序切片构造（GPU shader 兼容格式）
-    pub fn from_u32_slice(input: &[u32]) -> PksResult<Self> {
-        if input.len() < 8 {
-            return Err(PksError::ValidationError(format!(
-                "U256::from_u32_slice: need at least 8 u32, got {}",
-                input.len()
-            )));
-        }
-        Ok(Self {
-            words: [
-                (input[1] as u64) << 32 | (input[0] as u64),
-                (input[3] as u64) << 32 | (input[2] as u64),
-                (input[5] as u64) << 32 | (input[4] as u64),
-                (input[7] as u64) << 32 | (input[6] as u64),
-            ],
-        })
-    }
-
-    /// 转为 8 × u32 小端序（GPU shader 兼容格式）
-    pub fn to_u32_slice(&self, output: &mut [u32]) -> PksResult<()> {
-        if output.len() < 8 {
-            return Err(PksError::ValidationError(format!(
-                "U256::to_u32_slice: need at least 8 u32, got {}",
-                output.len()
-            )));
-        }
-        for i in 0..4 {
-            output[i * 2] = self.words[i] as u32;
-            output[i * 2 + 1] = (self.words[i] >> 32) as u32;
-        }
-        Ok(())
     }
 
     /// 是否为零
@@ -257,17 +191,32 @@ impl U256 {
         self.pow_mod(&p.sub_mod256(&U256::new(2, 0, 0, 0)), p)
     }
 
-    /// 模 p 幂运算：self^exp mod p（二进制平方-乘法）
+    /// 模 p 幂运算：self^exp mod p（左到右二进制平方乘法）
+    ///
+    /// 从最高有效位（MSB）开始向 LSB 迭代：
+    /// 1. result 初始化为 self（处理 MSB，已知为 1）
+    /// 2. 对每一位：先 result = result²，若该位为 1 则 result = result * self
     pub fn pow_mod(&self, exp: &U256, p: &Self) -> Self {
-        let mut result = U256::ONE;
-        let mut base = *self;
-        for i in 0..256 {
-            let word_idx = i / 64;
-            let bit_idx = i % 64;
-            if (exp.words[word_idx] >> bit_idx) & 1 == 1 {
-                result = result.mul_mod(&base, p);
+        let mut start_bit: i32 = 255;
+        while start_bit >= 0 {
+            let w = (start_bit as usize) / 64;
+            let b = (start_bit as usize) % 64;
+            if (exp.words[w] >> b) & 1 == 1 {
+                break;
             }
-            base = base.sqr_mod(p);
+            start_bit -= 1;
+        }
+        if start_bit < 0 {
+            return U256::ONE;
+        }
+        let mut result = *self;
+        for i in (0..start_bit).rev() {
+            result = result.sqr_mod(p);
+            let w = (i as usize) / 64;
+            let b = (i as usize) % 64;
+            if (exp.words[w] >> b) & 1 == 1 {
+                result = result.mul_mod(self, p);
+            }
         }
         result
     }

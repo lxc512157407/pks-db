@@ -154,6 +154,7 @@ pub(super) fn compact_value_opt_cmp(
 }
 
 /// A40: 将 serde_json::Value 转换为 ColumnValue（供 FilterOptimizer 条件构建使用）
+#[allow(dead_code)]
 pub(super) fn json_to_column_value(v: &Value) -> Option<ColumnValue> {
     match v {
         Value::Null => Some(ColumnValue::Null),
@@ -161,7 +162,9 @@ pub(super) fn json_to_column_value(v: &Value) -> Option<ColumnValue> {
         Value::Number(n) => {
             if let Some(i) = n.as_i64() {
                 Some(ColumnValue::Int64(i))
-            } else { n.as_f64().map(ColumnValue::Float64) }
+            } else {
+                n.as_f64().map(ColumnValue::Float64)
+            }
         }
         Value::String(s) => Some(ColumnValue::String(s.clone())),
         _ => None,

@@ -21,7 +21,8 @@ impl DsqpExecutor {
             .or_else(|| req.data.get("node").and_then(|v| v.as_str()))
             .ok_or_else(|| PksError::ValidationError("graph_query_degree 需要 node".into()))?;
 
-        let indexes = super::super::GRAPH_INDEXES
+        let indexes = self
+            .graph_indexes()
             .read()
             .map_err(|e| PksError::Internal(format!("获取图索引锁失败: {}", e)))?;
         if let Some(index) = indexes.get(&req.table) {
@@ -56,7 +57,8 @@ impl DsqpExecutor {
     /// Top-K 节点查询
     pub fn execute_graph_top_nodes(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let top_k = req.top_k.unwrap_or(10);
-        let indexes = super::super::GRAPH_INDEXES
+        let indexes = self
+            .graph_indexes()
             .read()
             .map_err(|e| PksError::Internal(format!("获取图索引锁失败: {}", e)))?;
         if let Some(index) = indexes.get(&req.table) {
@@ -106,7 +108,8 @@ impl DsqpExecutor {
             use_art_fallback: true,
         };
 
-        let mut indexes = super::super::ALT_INDEXES
+        let mut indexes = self
+            .alt_indexes()
             .write()
             .map_err(|e| PksError::Internal(format!("获取 ALT 索引锁失败: {}", e)))?;
         let idx = indexes.get_or_create(&req.table, config);
@@ -165,7 +168,8 @@ impl DsqpExecutor {
             .key
             .ok_or_else(|| PksError::ValidationError("key 字段不能为空".into()))?;
 
-        let mut indexes = super::super::ALT_INDEXES
+        let mut indexes = self
+            .alt_indexes()
             .write()
             .map_err(|e| PksError::Internal(format!("获取 ALT 索引锁失败: {}", e)))?;
         if let Some(idx) = indexes.get_mut(&req.table) {
@@ -210,7 +214,8 @@ impl DsqpExecutor {
 
     /// ALT-Index 统计
     pub fn execute_alt_index_stats(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let indexes = super::super::ALT_INDEXES
+        let indexes = self
+            .alt_indexes()
             .read()
             .map_err(|e| PksError::Internal(format!("获取 ALT 索引锁失败: {}", e)))?;
         if let Some(idx) = indexes.get(&req.table) {

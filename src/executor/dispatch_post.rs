@@ -156,7 +156,7 @@ impl DsqpExecutor {
     /// 丰富响应元数据：trace_id, has_more, integrity_hash
     fn enrich_response_metadata(&self, req: &DsqpRequest, response: &mut DsqpResponse) {
         // A58: 填充最新数据完整性哈希（用于外部审计）
-        let hash = super::dispatch::last_integrity_hash();
+        let hash = super::dispatch_guard::last_integrity_hash();
         if hash != [0u8; 32] {
             // 简单的 hex 编码实现
             const HEX_CHARS: &[u8; 16] = b"0123456789abcdef";
@@ -185,7 +185,7 @@ impl DsqpExecutor {
     /// 幂等结果缓存
     fn handle_cache_and_idempotent(&self, req: &DsqpRequest, response: &mut DsqpResponse) {
         if let Some(ref key) = req.idempotency_key {
-            if let Ok(mut cache) = super::IDEMPOTENCY_CACHE.write() {
+            if let Ok(mut cache) = self.idempotency_cache().write() {
                 // A66: 清理过期幂等缓存（超过 24 小时），防止无限增长
                 cache.retain(|_, (_, ts)| ts.elapsed().as_secs() < 86400);
                 cache.insert(key.clone(), (response.clone(), std::time::Instant::now()));

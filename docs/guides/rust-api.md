@@ -54,7 +54,68 @@ let db = PksDb::open_pax_memory()?;
 
 ---
 
-## 3. 创建表（EntityDef）
+## 3. 使用配置文件打开数据库
+
+PKS-DB 提供统一的 `PksConfig` 配置对象，支持从 TOML 文件加载并传入 `open_with_config`。
+
+```rust
+use pks_db::{PksDb, config::PksConfig};
+use std::path::Path;
+
+// 从 TOML 文件加载配置
+let config = PksConfig::load("pks.toml")?;
+
+// 使用配置打开持久化数据库
+let db = PksDb::open_with_config(Path::new("./data/mydb"), config)?;
+```
+
+### 3.1 保存与导出配置
+
+```rust
+use pks_db::config::PksConfig;
+use std::path::Path;
+
+// 使用默认值并微调
+let mut config = PksConfig::default();
+config.bitcask.region_size_mb = 128;
+config.hnsw.ef_construction = 400;
+config.bm25.k1 = 1.8;
+
+// 校验并保存到文件
+config.validate()?;
+config.save(Path::new("pks.toml"))?;
+```
+
+### 3.2 示例 `pks.toml`
+
+```toml
+version = 1
+
+[bitcask]
+region_size_mb = 64
+gc_threshold_regions = 4
+flush_interval_ms = 10
+
+[hnsw]
+m = 16
+ef_construction = 200
+ef_search = 100
+
+[bm25]
+k1 = 1.5
+b = 0.75
+
+[semantic_cache]
+max_entries = 1000
+default_ttl_secs = 300
+```
+
+!!! tip "配置分层"
+    `ConfigHierarchy` 支持 `global > instance > table` 三级覆盖。后续 `PksDbBuilder` 会默认使用分层配置解析。
+
+---
+
+## 4. 创建表（EntityDef）
 
 使用 `EntityDef` 和 `FieldDef` 定义表结构：
 
@@ -102,7 +163,7 @@ db.create_table(EntityDef {
 
 ---
 
-## 4. 执行 DSQP 请求
+## 5. 执行 DSQP 请求
 
 所有操作通过 `DsqpRequest` 结构体描述，`db.execute()` 执行：
 
@@ -204,7 +265,7 @@ Rust API 的 `DsqpOperation` 枚举是内部表示。当 AI Agent 通过 MCP 发
 
 ---
 
-## 5. 处理响应
+## 6. 处理响应
 
 `execute()` 返回 `DsqpResponse`，包含数据和元信息：
 
@@ -233,7 +294,7 @@ if let Some(total) = res.total {
 
 ---
 
-## 6. 错误处理（PksResult）
+## 7. 错误处理（PksResult）
 
 PKS-DB 使用 `PksResult<T>` 作为统一的返回类型，基于 `thiserror`：
 
@@ -281,7 +342,7 @@ fn example(db: &PksDb) -> PksResult<()> {
 
 ---
 
-## 7. 批量执行
+## 8. 批量执行
 
 `execute_batch` 可一次执行多个请求，减少开销：
 
@@ -309,7 +370,7 @@ for (i, res) in results.iter().enumerate() {
 
 ---
 
-## 8. 异步 API
+## 9. 异步 API
 
 PKS-DB 内部使用 Tokio 异步运行时，支持高并发查询：
 
@@ -355,7 +416,7 @@ async fn main() {
 
 ---
 
-## 9. Feature Flags
+## 10. Feature Flags
 
 PKS-DB 通过 Cargo Features 控制可选功能：
 
@@ -396,7 +457,7 @@ cargo build --release --features full
 
 ---
 
-## 10. C ABI 导出
+## 11. C ABI 导出
 
 PKS-DB 编译为动态库（`cdylib`），可供 Python/Go/C# 等语言通过 FFI 调用：
 

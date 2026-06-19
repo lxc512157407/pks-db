@@ -39,7 +39,8 @@ impl IvfPqIndex {
         let mut probed: std::collections::HashSet<usize> = probe_clusters.iter().copied().collect();
         let mut extra_rounds = 0u32;
         while candidates.len() < k && probed.len() < self.config.nlist && extra_rounds < 8 {
-            let extra_clusters = self.find_extra_probe_clusters(query, &probed.iter().copied().collect::<Vec<_>>());
+            let extra_clusters =
+                self.find_extra_probe_clusters(query, &probed.iter().copied().collect::<Vec<_>>());
             if extra_clusters.is_empty() {
                 break;
             }

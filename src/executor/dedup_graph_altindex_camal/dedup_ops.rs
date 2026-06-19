@@ -30,7 +30,8 @@ impl DsqpExecutor {
             ..OphConfig::default()
         };
 
-        let mut indexes = super::super::DEDUP_INDEXES
+        let mut indexes = self
+            .dedup_indexes()
             .write()
             .map_err(|e| PksError::Internal(format!("获取去重索引锁失败: {}", e)))?;
         let index = indexes
@@ -68,7 +69,8 @@ impl DsqpExecutor {
         let threshold = req.dedup_threshold.unwrap_or(0.7);
         let top_k = req.top_k.unwrap_or(10);
 
-        let indexes = super::super::DEDUP_INDEXES
+        let indexes = self
+            .dedup_indexes()
             .read()
             .map_err(|e| PksError::Internal(format!("获取去重索引锁失败: {}", e)))?;
         if let Some(index) = indexes.get(&req.table) {

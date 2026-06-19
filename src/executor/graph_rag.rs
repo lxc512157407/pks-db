@@ -5,10 +5,12 @@
 //! 2. 语义搜索（涟漪扩散 + 向量搜索 + RRF + 图重排序）
 //! 3. 社区发现
 
-use super::{DsqpExecutor, GRAPH_RAG_ENGINES, KG_GRAPHS};
+use super::DsqpExecutor;
 use crate::error::PksResult;
 use crate::protocol::{DsqpRequest, DsqpResponse};
-use crate::storage::graph_rag::{build_communities_response, build_graph_rag_search_response, GraphRagEngine};
+use crate::storage::graph_rag::{
+    build_communities_response, build_graph_rag_search_response, GraphRagEngine,
+};
 use crate::storage::kg_reasoner::Triple;
 use serde_json::json;
 use std::collections::HashMap;
@@ -34,7 +36,7 @@ impl DsqpExecutor {
         // GraphRagEngine.insert_doc 一次性完成实体抽取 + 向量化 + KG 构建，
         // 并返回已抽取的三元组，避免调用方重复抽取（B33）
         let extracted = {
-            let mut engines = GRAPH_RAG_ENGINES.write().map_err(|e| {
+            let mut engines = self.graph_rag_engines().write().map_err(|e| {
                 crate::error::PksError::Internal(format!("获取 GraphRag 引擎锁失败: {}", e))
             })?;
             let engine = engines
@@ -45,7 +47,8 @@ impl DsqpExecutor {
         let entity_count = extracted.len();
 
         // 复用 engine 已抽取的三元组写入 KG_GRAPHS（与 engine 内部 KG 保持一致）
-        let mut kg = KG_GRAPHS
+        let mut kg = self
+            .kg_graphs()
             .write()
             .map_err(|e| crate::error::PksError::Internal(format!("获取知识图谱锁失败: {}", e)))?;
         if let Some(graph) = kg.get_mut(&req.table) {
@@ -87,7 +90,7 @@ impl DsqpExecutor {
 
         let top_k = req.data.get("top_k").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
 
-        let mut engines = GRAPH_RAG_ENGINES.write().map_err(|e| {
+        let mut engines = self.graph_rag_engines().write().map_err(|e| {
             crate::error::PksError::Internal(format!("获取 GraphRag 引擎锁失败: {}", e))
         })?;
 
@@ -101,7 +104,11 @@ impl DsqpExecutor {
         // F4: 搜索前自动启用 GNN-RAG（GNN 多跳推理 + D-RAG 可微检索 + DIGRA 动态图索引）
         // 如果尚未启用 GNN-RAG，则自动初始化，使 search() 增加 GNN 检索作为第三路 RRF 融合
         if !engine.is_gnn_enabled() {
-            let num_layers = req.data.get("gnn_layers").and_then(|v| v.as_u64()).unwrap_or(2) as usize;
+            let num_layers = req
+                .data
+                .get("gnn_layers")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(2) as usize;
             engine.enable_gnn_rag(num_layers);
             tracing::info!(table = %req.table, num_layers, "F4: GNN-RAG 已自动启用");
         }
@@ -131,7 +138,7 @@ impl DsqpExecutor {
 
     /// 执行 GraphRAG 社区发现
     pub fn execute_graph_rag_communities(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let mut engines = GRAPH_RAG_ENGINES.write().map_err(|e| {
+        let mut engines = self.graph_rag_engines().write().map_err(|e| {
             crate::error::PksError::Internal(format!("获取 GraphRag 引擎锁失败: {}", e))
         })?;
 
@@ -177,7 +184,7 @@ impl DsqpExecutor {
 
         let top_k = req.data.get("top_k").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
 
-        let mut engines = GRAPH_RAG_ENGINES.write().map_err(|e| {
+        let mut engines = self.graph_rag_engines().write().map_err(|e| {
             crate::error::PksError::Internal(format!("获取 GraphRag 引擎锁失败: {}", e))
         })?;
 

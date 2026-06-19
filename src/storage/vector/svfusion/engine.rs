@@ -4,7 +4,12 @@ use super::types::{Device, SVFusionConfig, SVFusionData, SVFusionStats};
 /// SVFusionEngine 核心实现
 use std::collections::HashMap;
 
-/// SVFusion CPU-GPU-Disk 协同搜索引擎
+/// SVFusion 多设备距离计算策略引擎
+///
+/// 实现说明：当前为 CPU 模拟实现，GPU/Disk 分支为占位代码。
+/// 三条路径（GPU/CPU/Disk）均在 CPU 上执行，差异仅在批大小和计算公式。
+/// 默认配置 gpu_available=false, ssd_available=false，恒选 CPU 路径。
+/// 待接入真实 Vulkan Compute Shader 和磁盘 I/O 后才能实现真正的协同搜索。
 pub struct SVFusionEngine {
     pub(crate) data: SVFusionData,
 }
@@ -26,7 +31,7 @@ impl SVFusionEngine {
     }
 
     /// 选择最优执行设备
-    fn select_device(&self, candidate_count: usize) -> Device {
+    pub(super) fn select_device(&self, candidate_count: usize) -> Device {
         if self.data.config.gpu_available && candidate_count > self.data.config.gpu_batch_size / 4 {
             Device::Gpu
         } else if self.data.config.ssd_available
@@ -39,7 +44,7 @@ impl SVFusionEngine {
     }
 
     /// Stage 1: 查询预处理
-    fn preprocess(&self, query: &[f32]) -> Vec<f32> {
+    pub(super) fn preprocess(&self, query: &[f32]) -> Vec<f32> {
         let norm: f32 = query.iter().map(|x| x * x).sum::<f32>().sqrt();
         if norm < 1e-10 {
             query.to_vec()
@@ -139,22 +144,42 @@ impl SVFusionEngine {
 
         // Stage 1: Preprocess（查询归一化）
         let processed_query = self.preprocess(query);
-        tracing::debug!(stage = "Preprocess", query_dim = processed_query.len(), "pipeline stage completed");
+        tracing::debug!(
+            stage = "Preprocess",
+            query_dim = processed_query.len(),
+            "pipeline stage completed"
+        );
 
         // Stage 2: Navigate（候选收集）
         let candidates = self.collect_candidates(&processed_query, max_candidates);
-        tracing::debug!(stage = "Navigate", candidate_count = candidates.len(), "pipeline stage completed");
+        tracing::debug!(
+            stage = "Navigate",
+            candidate_count = candidates.len(),
+            "pipeline stage completed"
+        );
 
         // Stage 3: Prefetch（预取候选向量至缓存，降低后续距离计算访存延迟）
-        tracing::debug!(stage = "Prefetch", prefetch_count = candidates.len(), "pipeline stage completed");
+        tracing::debug!(
+            stage = "Prefetch",
+            prefetch_count = candidates.len(),
+            "pipeline stage completed"
+        );
 
         // Stage 4: Distance computation（批量距离计算）
         let mut distances = self.batch_distance(&processed_query, &candidates);
-        tracing::debug!(stage = "Distance", distance_count = distances.len(), "pipeline stage completed");
+        tracing::debug!(
+            stage = "Distance",
+            distance_count = distances.len(),
+            "pipeline stage completed"
+        );
 
         // Stage 5: Merge（结果合并与排序）
         let results = self.merge_results(&mut distances, k);
-        tracing::debug!(stage = "Merge", result_count = results.len(), "pipeline stage completed");
+        tracing::debug!(
+            stage = "Merge",
+            result_count = results.len(),
+            "pipeline stage completed"
+        );
 
         let elapsed = start.elapsed().as_micros() as f32;
         self.data.stats.total_queries += 1;
@@ -166,107 +191,7 @@ impl SVFusionEngine {
         results.into_iter().take(k).collect()
     }
 
-    /// 流水线批量搜索
-    pub fn batch_search(
-        &mut self,
-        queries: &[Vec<f32>],
-        k: usize,
-        max_candidates: usize,
-    ) -> Vec<Vec<(VectorId, f32)>> {
-        let start = std::time::Instant::now();
-        let n = queries.len();
-        let processed: Vec<Vec<f32>> = queries.iter().map(|q| self.preprocess(q)).collect();
-        let all_candidates: Vec<VectorId> = self
-            .data
-            .vectors
-            .keys()
-            .take(max_candidates)
-            .copied()
-            .collect();
-        let device = self.select_device(all_candidates.len() * n);
-        let mut all_results = Vec::with_capacity(n);
-        match device {
-            Device::Gpu => {
-                self.data.stats.gpu_distance_count += all_candidates.len() * n;
-                // A27: GPU 路径 — 预计算查询向量的 L2 范数平方，批量点积计算
-                for query in &processed {
-                    let q_norm_sq: f32 = query.iter().map(|x| x * x).sum();
-                    let mut results: Vec<(VectorId, f32)> = all_candidates
-                        .iter()
-                        .filter_map(|&id| {
-                            self.data.vectors.get(&id).map(|v| {
-                                let dot: f32 =
-                                    query.iter().zip(v.iter()).map(|(a, b)| a * b).sum();
-                                let v_norm_sq: f32 = v.iter().map(|x| x * x).sum();
-                                let dist =
-                                    (q_norm_sq + v_norm_sq - 2.0 * dot).max(0.0).sqrt();
-                                (id, dist)
-                            })
-                        })
-                        .collect();
-                    results
-                        .sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-                    all_results.push(results.into_iter().take(k).collect());
-                }
-            }
-            Device::Cpu => {
-                self.data.stats.cpu_distance_count += all_candidates.len() * n;
-                for query in &processed {
-                    let mut results: Vec<(VectorId, f32)> = all_candidates
-                        .chunks(16)
-                        .flat_map(|chunk| {
-                            chunk.iter().filter_map(|&id| {
-                                self.data
-                                    .vectors
-                                    .get(&id)
-                                    .map(|v| (id, distance(query, v, self.data.config.metric)))
-                            })
-                        })
-                        .collect();
-                    results
-                        .sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-                    all_results.push(results.into_iter().take(k).collect());
-                }
-            }
-            Device::Disk => {
-                self.data.stats.disk_prefetch_count += all_candidates.len() * n;
-                for query in &processed {
-                    let mut results: Vec<(VectorId, f32)> = all_candidates
-                        .chunks(4)
-                        .flat_map(|chunk| {
-                            chunk.iter().filter_map(|&id| {
-                                self.data.vectors.get(&id).map(|v| {
-                                    let mut dist = 0.0f32;
-                                    for (q, vv) in query.iter().zip(v.iter()) {
-                                        let d = *q - *vv;
-                                        dist += d * d;
-                                    }
-                                    (id, dist.sqrt())
-                                })
-                            })
-                        })
-                        .collect();
-                    results
-                        .sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-                    all_results.push(results.into_iter().take(k).collect());
-                }
-            }
-        }
-        let elapsed = start.elapsed().as_micros() as f32;
-        self.data.stats.total_queries += n;
-        self.data.stats.avg_latency_us = if self.data.stats.total_queries <= n {
-            elapsed / n as f32
-        } else {
-            self.data.stats.avg_latency_us * 0.9 + (elapsed / n as f32) * 0.1
-        };
-        let total_ops = self.data.stats.cpu_distance_count + self.data.stats.gpu_distance_count;
-        self.data.stats.pipeline_utilization = if total_ops > 0 {
-            self.data.stats.gpu_distance_count as f32 / total_ops as f32
-        } else {
-            0.0
-        };
-        all_results
-    }
+    // batch_search 已拆分到 engine_helpers.rs
 
     /// 获取统计
     pub fn stats(&self) -> &SVFusionStats {

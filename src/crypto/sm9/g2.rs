@@ -9,6 +9,8 @@ use super::super::big_int::U256;
 use super::super::ec::Sm9Curve;
 use super::super::field::{Fp, Fp2};
 
+use super::g2_helpers::{fp2_sqrt, u256_from_hex};
+
 /// G2 点（扭转曲线 E'(Fp2) 上的点）
 ///
 /// 坐标在 Fp2 上，无穷远点用 infinity 标志表示。
@@ -49,10 +51,7 @@ impl EcPoint2 {
 /// 扭转曲线 E': y² = x³ + 5/ξ
 pub fn twist_xi(p: U256) -> Fp2 {
     // ξ = 2 + i
-    Fp2::new(
-        Fp::new(U256::new(2, 0, 0, 0), p),
-        Fp::one(p),
-    )
+    Fp2::new(Fp::new(U256::new(2, 0, 0, 0), p), Fp::one(p))
 }
 
 /// 扭转曲线参数 b' = 5/ξ
@@ -62,10 +61,7 @@ pub fn twist_b_prime(p: U256) -> Fp2 {
     // 5/(2+i) = 5(2-i)/((2+i)(2-i)) = 5(2-i)/(4+1) = 5(2-i)/5 = 2-i
     // -1 mod p = p - 1
     let neg_one = p.sub_mod256(&U256::ONE);
-    Fp2::new(
-        Fp::new(U256::new(2, 0, 0, 0), p),
-        Fp::new(neg_one, p),
-    )
+    Fp2::new(Fp::new(U256::new(2, 0, 0, 0), p), Fp::new(neg_one, p))
 }
 
 /// G2 点倍乘
@@ -81,14 +77,8 @@ pub fn ec2_double(p: &EcPoint2, curve: &Sm9Curve) -> EcPoint2 {
     }
 
     // λ = 3x²/(2y) — 扭转曲线 a=0
-    let three = Fp2::new(
-        Fp::new(U256::new(3, 0, 0, 0), curve.p),
-        Fp::zero(curve.p),
-    );
-    let two = Fp2::new(
-        Fp::new(U256::new(2, 0, 0, 0), curve.p),
-        Fp::zero(curve.p),
-    );
+    let three = Fp2::new(Fp::new(U256::new(3, 0, 0, 0), curve.p), Fp::zero(curve.p));
+    let two = Fp2::new(Fp::new(U256::new(2, 0, 0, 0), curve.p), Fp::zero(curve.p));
 
     let lambda = p.x.sqr().mul(&three).mul(&two.mul(&p.y).inv());
     let x3 = lambda.sqr().sub(&p.x).sub(&p.x);
@@ -154,30 +144,6 @@ pub fn ec2_scalar_mul(k: &U256, p: &EcPoint2, curve: &Sm9Curve) -> EcPoint2 {
     r0
 }
 
-/// 从十六进制字符串解析 U256（辅助函数）
-fn u256_from_hex(hex: &str) -> U256 {
-    let bytes = hex_to_bytes(hex);
-    U256::from_bytes_be(&bytes).unwrap_or(U256::ZERO)
-}
-
-/// 十六进制字符串转字节（辅助函数）
-fn hex_to_bytes(hex: &str) -> Vec<u8> {
-    let hex = hex.strip_prefix("0x").unwrap_or(hex);
-    let mut bytes = Vec::with_capacity(hex.len() / 2);
-    let mut i = 0;
-    let chars: Vec<char> = hex.chars().collect();
-    if chars.len() % 2 != 0 {
-        bytes.push(u8::from_str_radix(&chars[0..1].iter().collect::<String>(), 16).unwrap_or(0));
-        i = 1;
-    }
-    while i < chars.len() {
-        let byte = u8::from_str_radix(&chars[i..i + 2].iter().collect::<String>(), 16).unwrap_or(0);
-        bytes.push(byte);
-        i += 2;
-    }
-    bytes
-}
-
 /// G2 生成元（SM9 标准参数）
 ///
 /// 来源：GM/T 0044-2016 附录 A
@@ -235,13 +201,9 @@ pub fn hash_to_g2(msg: &[u8], curve: &Sm9Curve) -> EcPoint2 {
         // 从哈希生成 Fp2 元素作为 x 坐标
         // 使用前 32 字节作为 x.a，后 32 字节作为 x.b
         let xa = U256::from_bytes_be(&hash[..32]).unwrap_or(U256::ZERO);
-        let xb = if hash.len() >= 64 {
-            U256::from_bytes_be(&hash[32..64]).unwrap_or(U256::ZERO)
-        } else {
-            // 如果哈希不足 64 字节，用 SM3 再次哈希
-            let hash2 = Sm3Hash::hash(&hash);
-            U256::from_bytes_be(&hash2[..32]).unwrap_or(U256::ZERO)
-        };
+        // SM3 输出固定 32 字节，无法直接取 [32..64]；通过再次哈希得到 x.b
+        let hash2 = Sm3Hash::hash(&hash);
+        let xb = U256::from_bytes_be(&hash2[..32]).unwrap_or(U256::ZERO);
 
         let x = Fp2::new(Fp::new(xa, p), Fp::new(xb, p));
 
@@ -270,113 +232,5 @@ pub fn hash_to_g2(msg: &[u8], curve: &Sm9Curve) -> EcPoint2 {
             // 安全阀：避免无限循环
             return EcPoint2::infinity(curve.p);
         }
-    }
-}
-
-/// Fp2 平方根（尝试性计算）
-///
-/// 返回 Some(sqrt) 如果存在平方根，None 否则。
-/// 使用指数方法：y = x^((p+1)/4)
-/// 适用于 p ≡ 3 (mod 4) 的情况（SM9 满足此条件）
-fn fp2_sqrt(a: &Fp2, curve: &Sm9Curve) -> Option<Fp2> {
-    let p = curve.p;
-
-    // 对于 Fp2 = Fp[i]/(i²+1)，平方根计算更复杂
-    // 使用 norm 方法：如果 N(a) = a * conj(a) 是 Fp 的平方，则 a 是 Fp2 的平方
-    let norm = a.a.sqr().add(&a.b.sqr());
-
-    // 检查 norm 是否为 Fp 的二次剩余
-    let legendre = fp_legendre(&norm, curve);
-    if legendre != 1 {
-        return None;
-    }
-
-    // 计算 norm 的平方根
-    let norm_sqrt = fp_sqrt(&norm, curve)?;
-
-    // 计算 a 的平方根
-    // 方法：(a + norm_sqrt) / 2 的平方根
-    let two_inv = Fp::new(U256::new(2, 0, 0, 0), p).inv();
-
-    // 尝试方法 1：直接计算
-    let alpha = a.a.add(&norm_sqrt).mul(&two_inv);
-
-    // alpha 的平方根
-    let alpha_sqrt = fp_sqrt(&alpha, curve)?;
-
-    let x0 = alpha_sqrt;
-    let x1 = a.b.mul(&two_inv).mul(&x0.inv());
-
-    let result = Fp2::new(x0, x1);
-
-    // 验证
-    if result.sqr() == *a {
-        Some(result)
-    } else {
-        // 尝试另一个根
-        let result2 = Fp2::new(x0.neg(), x1.neg());
-        if result2.sqr() == *a {
-            Some(result2)
-        } else {
-            None
-        }
-    }
-}
-
-/// U256 右移 n 位（辅助函数）
-fn shr_n(x: &U256, n: u32) -> U256 {
-    let mut result = *x;
-    for _ in 0..n {
-        result = result.shr1();
-    }
-    result
-}
-
-/// Fp 平方根（指数方法）
-///
-/// 对于 p ≡ 3 (mod 4)，sqrt(a) = a^((p+1)/4)
-fn fp_sqrt(a: &Fp, curve: &Sm9Curve) -> Option<Fp> {
-    let p = curve.p;
-
-    // 检查是否为零
-    if a.is_zero() {
-        return Some(*a);
-    }
-
-    // 计算 (p+1)/4
-    let p_plus_1 = p.add_mod256(&U256::ONE);
-    let exp = shr_n(&p_plus_1, 2);
-
-    // 使用 U256::pow_mod 代替 mod_pow
-    let result_v = a.v.pow_mod(&exp, &p);
-    let result = Fp::new(result_v, p);
-
-    // 验证
-    if result.sqr() == *a {
-        Some(result)
-    } else {
-        None
-    }
-}
-
-/// Legendre 符号
-///
-/// 返回 1 如果 a 是二次剩余，-1 如果是非剩余，0 如果 a=0
-fn fp_legendre(a: &Fp, curve: &Sm9Curve) -> i32 {
-    let p = curve.p;
-
-    if a.is_zero() {
-        return 0;
-    }
-
-    // 计算 a^((p-1)/2) mod p
-    let p_minus_1 = p.sub_mod256(&U256::ONE);
-    let exp = shr_n(&p_minus_1, 1);
-    let result = a.v.pow_mod(&exp, &p);
-
-    if result == U256::ONE {
-        1
-    } else {
-        -1
     }
 }

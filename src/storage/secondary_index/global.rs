@@ -9,6 +9,7 @@
 use super::equality::EqualityIndex;
 use super::range::RangeIndex;
 use super::types::RecordPtr;
+use std::collections::HashSet;
 
 /// 全局二级索引
 #[derive(Debug, Clone)]
@@ -17,6 +18,8 @@ pub struct GlobalSecondaryIndex {
     pub equality: EqualityIndex,
     /// 范围索引
     pub range: RangeIndex,
+    /// H13 修复：已初始化表集合，避免对后续表跳过全表扫描
+    initialized_tables: HashSet<String>,
 }
 
 impl GlobalSecondaryIndex {
@@ -24,7 +27,18 @@ impl GlobalSecondaryIndex {
         Self {
             equality: EqualityIndex::new(),
             range: RangeIndex::new(),
+            initialized_tables: HashSet::new(),
         }
+    }
+
+    /// H13 修复：按表检查是否已初始化
+    pub fn is_table_initialized(&self, table: &str) -> bool {
+        self.initialized_tables.contains(table)
+    }
+
+    /// H13 修复：标记表已初始化
+    pub fn mark_table_initialized(&mut self, table: &str) {
+        self.initialized_tables.insert(table.to_string());
     }
 
     /// 从 Seal Region 的记录批量构建索引

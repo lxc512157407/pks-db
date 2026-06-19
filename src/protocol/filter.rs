@@ -49,12 +49,7 @@ pub fn parse_filter(key: &str, value: &Value) -> FilterOp {
     parse_filter_depth(key, value, 0, &mut cond_count)
 }
 
-fn parse_filter_depth(
-    key: &str,
-    value: &Value,
-    depth: usize,
-    cond_count: &mut usize,
-) -> FilterOp {
+fn parse_filter_depth(key: &str, value: &Value, depth: usize, cond_count: &mut usize) -> FilterOp {
     // PR4: 总条件数限制
     *cond_count += 1;
     if *cond_count > MAX_TOTAL_CONDITIONS {

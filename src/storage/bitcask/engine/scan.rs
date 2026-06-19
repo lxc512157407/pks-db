@@ -105,14 +105,6 @@ impl super::PksEngine {
         result
     }
 
-    /// A62: 从序列化的行值中提取数值字段
-    ///
-    /// 简单 JSON 解析：假设字段是 f64 类型，返回字段值
-    fn extract_numeric_field(&self, value_bytes: &[u8], field: &str) -> Option<f64> {
-        let value: serde_json::Value = serde_json::from_slice(value_bytes).ok()?;
-        value.get(field)?.as_f64()
-    }
-
     pub fn query_by_field(
         &self,
         ns_name: &str,
@@ -262,7 +254,11 @@ impl super::PksEngine {
         Ok(result)
     }
 
-    pub fn iter_where<F>(&self, ns_name: &str, key_predicate: F) -> EngineResult<Vec<(Vec<u8>, Vec<u8>)>>
+    pub fn iter_where<F>(
+        &self,
+        ns_name: &str,
+        key_predicate: F,
+    ) -> EngineResult<Vec<(Vec<u8>, Vec<u8>)>>
     where
         F: Fn(&[u8]) -> bool,
     {
