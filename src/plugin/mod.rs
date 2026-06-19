@@ -21,6 +21,6 @@ pub mod storage;
 
 pub use index::IndexPlugin;
 pub use protocol::DsqpProtocolPlugin;
-pub use registry::{PluginCategory, PluginRegistry};
+pub use registry::{Plugin, PluginCategory, PluginRegistry};
 pub use security::SmCryptoPlugin;
 pub use storage::{BitcaskEnginePlugin, PaxEnginePlugin, StorageEnginePlugin};
