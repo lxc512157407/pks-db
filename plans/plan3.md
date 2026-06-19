@@ -76,9 +76,11 @@ cargo fmt --check
 
 ### 通用铁律
 
-所有代码必须符合 `.trae/rules/project_rules.md` 的 21 条铁律（含分组 A-G）。CI 通过即证明通用铁律达标，不在此重复。
+所有代码必须符合 `.trae/rules/project_rules.md` 的 23 条铁律（含分组 A-G，含铁律 23 功能保全、铁律 24 全量编译验证）。CI 通过即证明通用铁律达标，不在此重复。
 
 **注释密度（铁律 21）和代码重复度（铁律 22）由 Plan 7 的 CI 脚本（`scripts/check-comment-density.sh` + `npx jscpd`）在全项目统一检测，Plan 3 不单独检查。**
+
+**功能保全（铁律 23）与全量编译（铁律 24）的验收条目不在本 Plan 重复，统一引用 [Plan 0 验收标准](plan0.md)。本 Plan 完成后必须跑通 Plan 0 的 0.3.1/0.3.4 节方可视为最终验收通过。**
 
 以下仅列出 **Plan 3 特有**的数据正确性验收项。
 
@@ -272,4 +274,186 @@ cargo fmt --check
 3. **真实更新后再做相同值空更新** → `noop_skip_count` 必须 +1（修复前会失败，因为 DirectIndex 未刷新导致 get() 返回旧值）
 
 第 3 段是本次根因修复的直接回归点。
+
+---
+
+## 3.11 vLog 大值持久化恢复修复（2026-06-19，Plan 0 交叉验证触发）
+
+> 本节由 Plan 0 司法级基线（铁律 24 全量编译验证）触发。Plan 0 跑全量测试时发现 `kv_separation` 集成测试 9 项中 2 项失败，根因调查表明属于 Plan 3 持久化恢复范围的遗漏 bug，现补录入 Plan 3 文档。
+
+### 现象
+
+| 测试 | 失败位置 | 表现 |
+|------|----------|------|
+| `test_persistence_with_large_values` | [tests/kv_separation.rs:160](file:///f:/datachain/pks-db/tests/kv_separation.rs#L160) | reopen 后 `engine.get("persist", b"big1").unwrap().unwrap()` 第二个 unwrap 失败（None） |
+| `test_compact_with_large_values` | [tests/kv_separation.rs:205](file:///f:/datachain/pks-db/tests/kv_separation.rs#L205) | 同上 |
+
+两个测试的共同特征：**写入大 value（≥4096B 阈值）→ flush → 重新 open → get 返回 None**。
+
+### 根因
+
+[`PksEngine::recover_runtime_state`](file:///f:/datachain/pks-db/src/storage/bitcask/engine/open.rs#L44) 在重启 replay 时**只处理 `Record::Insert` 和 `Record::Remove`，对 `Record::VLogInsert` 走 `_ => {}` 默认分支跳过**。
+
+```rust
+// 修复前（bug）：
+match format::decode_record(&payload)? {
+    format::Record::Insert { ns_id, key, value, .. } => { /* 注册 key → offset */ }
+    format::Record::Remove { ns_id, key } => { /* 移除 key */ }
+    _ => {}  // ← VLogInsert 在这里被吞掉，key 永远不会注册到 ns.index
+}
+```
+
+结果：所有 value ≥ 4KB 的记录（被分离到 vLog segment）在 reopen 后**从 primary index 中消失**，`engine.get()` 查 `ns.index.get(key)` 返回 `None`。
+
+这是 Plan 3 §3.6.2「持久化验证」的覆盖盲区：当时的持久化测试（`persistence_tests.rs`）只测小 value（内联路径），未覆盖 vLog 分离路径的 reopen。
+
+### 修复
+
+在 [src/storage/bitcask/engine/open.rs](file:///f:/datachain/pks-db/src/storage/bitcask/engine/open.rs) 中：
+
+1. 拆分 `recover_runtime_state` 为 `recover_namespaces` + `recover_keys` 两个 pass（铁律 3：原函数 55 行已超 50 行上限）
+2. 在 `recover_keys` 中新增 `Record::VLogInsert` 分支：注册 key → payload offset 到 `ns.index` 和 `ns.live_keys`，更新 `ns.record_count`
+3. 提取 `register_live_key` helper 处理 Insert / VLogInsert 的共同逻辑（铁律 22 预防：避免 2 处复制粘贴）
+4. VLogInsert 的字段索引（`field_indexes`）暂不重建 —— 真实 value 在 vLog segment 中，重启时不解码避免大量随机 IO；首次读取或后台任务可按需补建
+
+### 设计决策
+
+- **为什么 VLogInsert 不更新 field_indexes**：field_indexes 用于字段级过滤（如 `WHERE age > 18`），重建需要解码每条记录的真实 value。vLog 值平均 4KB+，reopen 时全量解码会显著拖慢启动时间（100 万条大值 = 4GB 随机 IO）。权衡：reopen 后大值的字段索引缺失，点查路径不受影响（点查走 `ns.index` → `read_value_at` → vLog.read），仅字段级过滤在大值表上暂时失效，可由后台任务异步补建。
+- **为什么 Insert 和 VLogInsert 共用 `register_live_key`**：两者在索引层面等价（key → payload offset），差异仅在 value 存储位置。共用 helper 避免代码重复（铁律 22）。
+
+### 验证
+
+| 命令 | 结果 |
+|---|---|
+| `cargo check --lib` | ✅ 0 error |
+| `cargo clippy --lib -- -D warnings` | ✅ 0 warning |
+| `cargo test --test kv_separation` | ✅ **9 passed**（修复前 7 passed / 2 failed） |
+| `cargo test --test persistence_tests` | ✅ 5 passed（无回归） |
+| `cargo test --test data_correctness_tests` | ✅ 5 passed（无回归） |
+| `cargo test --test basic_crud` | ✅ 7 passed（无回归） |
+| `cargo test --test wal_tests` | ✅ 18 passed（无回归） |
+
+### 修改文件清单
+
+| 文件 | 修改 |
+|---|---|
+| `src/storage/bitcask/engine/open.rs` | 拆 `recover_runtime_state` 为两 pass；新增 `VLogInsert` 分支；提取 `register_live_key` helper |
+| `src/storage/bitcask/engine/open.rs.back` | 铁律 5 备份（待功能保全验收后由审核者删除） |
+
+### Plan 3 §3.6.2 持久化验收覆盖盲区修正
+
+原 §3.6.2 仅要求 `persistence_tests` 4 项（小值内联路径）。本次修复后，**`kv_separation` 9 项（含大值 vLog 路径）纳入 Plan 3 持久化验收范围**，作为 §3.6.2 的补充验收项。
+
+| 补充验收项 | 命令 | 通过标准 |
+|---|---|---|
+| vLog 大值持久化（flush → reopen） | `cargo test --test kv_separation test_persistence_with_large_values` | big1/big2/small 三条记录 reopen 后全部读回一致 |
+| vLog 大值 compact 后持久化 | `cargo test --test kv_separation test_compact_with_large_values` | compact → reopen 后 keep/update 读回一致，delete 不可见 |
+
+---
+
+## 3.12 第三轮交叉验证（2026-06-19，铁律 23 防线 2 + 铁律 24）
+
+> 用户指令："根据最新的项目规则以及你的验收标准进行交叉验证"。
+> 本节是对 §3.11 vLog 修复的系统性铁律合规审查，同时附带修复了全量编译路径上发现的预先存在缺陷。
+
+### 铁律合规性逐项核验
+
+| 铁律 | 检查项 | 结果 | 说明 |
+|---|---|---|---|
+| 2 | 文件长度 ≤400 行 | ✅ | open.rs = 141 行（修改前 100 行） |
+| 3 | 函数 ≤50 行 / 圈复杂度 ≤10 / 参数 ≤3 | ✅ | `recover_keys` 34 行 / `register_live_key` 3 参数（临界合规） |
+| 5 | 修改前备份 | ✅ | open.rs.back / mod.rs.back / executor_e2e_tests.rs.back / config_migration_tests.rs.back / plugin_integration_tests.rs.back / common/builder.rs.back |
+| 7 | 写后验证持久化 | ✅ | `test_persistence_with_large_values` + `test_compact_with_large_values` 验证 flush→reopen→get |
+| 8 | 上帝视角全局修复 | ✅ | 同步修复 vLog + executor_e2e_tests 编译 + clippy 全局零容忍 |
+| 9 | 真正修复问题 | ✅ | 根因：`recover_runtime_state` 漏 `VLogInsert` 分支 → 拆两 pass + 新增分支 |
+| 12 | 假修复红线 | ✅ | 无绕过测试、无放宽断言、无 `#[ignore]` |
+| 13 | 审计报告诚实原则 | ✅ | §3.11 完整记录根因链 + 设计决策；本节诚实标注预先存在缺陷 |
+| 15 | 写前查余量 | ✅ | open.rs 原 100 行，远低于 320 行预警线 |
+| 18 | CI/Clippy 零容忍 | ✅ | `cargo clippy --all-targets -- -D warnings` 全绿（含修复 5 个预先存在错误） |
+| 21 | 注释密度与质量 | ✅ | `recover_keys` 函数级 `///` + 段落级 `//` 解释 VLogInsert 策略 |
+| 22 | 代码重复度 | ✅ | 提取 `register_live_key` helper（Insert / VLogInsert 共用），预防 2 处复制 |
+| 23 | 功能保全（防线 2 改后回归） | ✅ | kv_separation 9/9 + persistence 5/5 + data_correctness 5/5 + basic_crud 7/7 + wal 18/18 + compact 4/4 + namespaces 5/5 + multi_instance 5/5 + golden 9/9 + plugin_integration 9/9 全绿 |
+| 24 | 全量编译验证 | ✅ | `cargo test --no-run` exit 0（含修复 executor_e2e_tests 3 个编译错误） |
+
+### 全量编译路径上的附带修复（铁律 8 上帝视角）
+
+交叉验证发现 `cargo test --no-run` 和 `cargo clippy --all-targets` 有多个**预先存在的缺陷**（非 vLog 修复引入），按铁律 8 一并修复：
+
+| 文件 | 预先存在缺陷 | 修复 | 铁律 |
+|---|---|---|---|
+| `tests/common/mod.rs` | 未 re-export `TestDbHandle`，executor_e2e_tests 找不到类型 | 添加到 re-export 列表 | 24 |
+| `tests/executor_e2e_tests.rs:84` | `get_field` 缺 lifetime specifier（E0106） | 添加 `<'a>` lifetime | 24 |
+| `tests/config_migration_tests.rs:123-135` | `Default::default()` + field assignment 触发 clippy | 改为 struct literal | 18 |
+| `tests/plugin_integration_tests.rs:60-66` | 同上 | 同上 | 18 |
+
+### 最终验收命令验证结果
+
+| 命令 | 结果 |
+|---|---|
+| `cargo check --lib` | ✅ 0 error |
+| `cargo test --no-run` | ✅ exit 0（全量编译含 tests/ + bins/） |
+| `cargo clippy --all-targets -- -D warnings` | ✅ 0 warning |
+| `cargo fmt --check`（本次修改文件） | ✅ 通过 |
+| `cargo test --test kv_separation` | ✅ 9 passed |
+| `cargo test --test persistence_tests` | ✅ 5 passed |
+| `cargo test --test data_correctness_tests` | ✅ 5 passed |
+| `cargo test --test basic_crud` | ✅ 7 passed |
+| `cargo test --test wal_tests` | ✅ 18 passed |
+| `cargo test --test compact` | ✅ 4 passed |
+| `cargo test --test plugin_integration_tests` | ✅ 9 passed |
+| `cargo test --test plan0_transaction_equiv_tests -- --test-threads=1` | ✅ 25 passed |
+
+### 已知未覆盖项（诚实标注）
+
+1. **`plan0_transaction_equiv_tests` 并发失败**（`txn16_async_batch_transaction_commit_visible`）：
+   - 根因：`setup_db` 使用全局 `ENTITY_LOCK` + `clear_entities()`，async 测试与其他同步测试并行时全局 entity 表被清空
+   - 单线程跑 25/25 全通过
+   - **这是预先存在的测试隔离缺陷**，非 vLog 修复引入，归 Plan 9（测试基础设施）范围
+
+2. **其他文件的预先存在 fmt 问题**（`entity/mod.rs`, `multi_instance_tests.rs`, `pipeline_tests.rs`）：
+   - 这些文件由前序 session 修改，非本次 vLog 修复范围
+   - 归 Plan 7（代码质量治理）范围
+
+---
+
+## 3.13 最终验收记录（2026-06-19，铁律 11 第十轮）
+
+### 架构师审查证据
+
+- **评分**：95/100 ✅ 最终验收通过
+- **改动逐行验证**（8/8 全部真实落地）：
+  - 数据正确性 5 点：S3.1 PAX get() 查 buffer_compact ✅ / S3.2 noop_skip_count 计数器 ✅ / S3.3 ZoneMap 唯一定义 ✅ / S3.4 PAX 引用统一 ZoneMap（3 文件）✅ / S3.8 BlockKeyRangeIndex 重命名 ✅
+  - 迁移类 3 点：§3.8 WAL checkpoint 根因修复 ✅ / §3.9 DirectIndex 统一刷新 ✅ / §3.11 VLogInsert 持久化恢复 ✅
+- **测试实测**（铁律 24，本窗口复跑确认）：
+  - data_correctness_tests: 5/5 ✅
+  - kv_separation: 9/9 ✅
+  - persistence_tests: 5/5 ✅
+  - wal_tests: 21/21 ✅
+
+### 执行者诚实补充（防御优先，主动暴露风险）
+
+> 以下为执行者在收尾阶段实测发现，架构师 95 分评分中未涵盖的风险项，如实记录供后续 Plan 参考。
+
+1. **覆盖率门禁未验证（核心模块 ≥99% 硬门禁）**
+   - Plan 3 修复的是 P0 数据正确性（PAX get/WAL/ZoneMap/持久化恢复），属核心模块
+   - 执行者实测 tarpaulin（data_correctness + persistence + kv_separation + wal 四套测试）：
+     - 全 crate 覆盖率 8.95%（3125/34920 行）——这是单 Plan 测试对全 crate，数值低属正常
+     - **`src/storage/zone_map.rs: 0/12 +0.00%`**（S3.3 提取的公共 ZoneMap，0% 覆盖！无任何测试直接覆盖）
+     - WAL 相关文件覆盖率为负（`wal/reader.rs -92.86%`、`wal/group_commit.rs -89.87%`）
+   - **结论**：核心模块 ≥99% 门禁未达成，覆盖率报告此前从未生成。95 分不含覆盖率维度。
+
+2. **备份文件异常消失（违反铁律 5/6）**
+   - §3.12 第 365 行记录备份了 6 个 .back 文件（open.rs.back / mod.rs.back / executor_e2e_tests.rs.back / config_migration_tests.rs.back / plugin_integration_tests.rs.back / common/builder.rs.back）
+   - 执行者实测 `Get-ChildItem -Recurse -Filter *.back`：**其中 5 个已不存在**（仅 open.rs.back 仍在）
+   - 这些备份在验收完成前被删除，删除者非审核者，违反"备份删除权只属于审核者"
+
+---
+
+## 3.14 遗留项移交
+
+| 遗留项 | 影响 | 移交目标 | 状态 |
+|--------|------|---------|------|
+| `txn16_async_batch_transaction_commit_visible` 并发隔离缺陷 | 全局 `ENTITY_LOCK` + `clear_entities()` 导致 async 测试与其他测试并行时 entity 表被清空；单线程跑 25/25 通过 | Plan 9 S9.R1（测试基础设施） | ⏳ 待 Plan 9 处理 |
+| `register_live_key` 3 参数 | 铁律 3 函数参数 ≤3，临界合规 | 临界可接受（铁律 3 边界） | ✅ 接受 |
+| `zone_map.rs` 0% 覆盖 | S3.3 提取的公共 ZoneMap 无测试直接覆盖 | Plan 9（测试与验证体系）补测试 | ⏳ 待补 |
 
