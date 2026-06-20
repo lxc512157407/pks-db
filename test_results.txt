@@ -1,4 +1,4 @@
 ﻿
-error: test failed, to rerun pass `--test advanced_integration`
+error: test failed, to rerun pass `--test adversarial`
 
 

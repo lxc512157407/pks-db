@@ -16,12 +16,15 @@ fn unique_table(label: &str) -> String {
 
 fn make_backend(table: &str) -> BitcaskBackend {
     let backend = BitcaskBackend::open_memory().expect("open_memory failed");
-    backend
-        .create_table(&EntityDef {
-            table_name: table.into(),
-            ..Default::default()
-        })
-        .expect("create_table failed");
+    let entity = EntityDef {
+        table_name: table.into(),
+        ..Default::default()
+    };
+    // P4.R1：注入 entity_graph（实例级隔离）
+    let entity_graph = std::sync::Arc::new(dashmap::DashMap::new());
+    entity_graph.insert(entity.table_name.clone(), entity.clone());
+    backend.inject_entity_graph(entity_graph);
+    backend.create_table(&entity).expect("create_table failed");
     backend
 }
 
@@ -355,7 +358,23 @@ mod transaction_stress {
     #[test]
     fn test_rollback_after_multiple_updates() {
         let table = unique_table("txn_multi_upd");
-        let backend = make_backend(&table);
+        let backend = {
+            let backend = BitcaskBackend::open_memory().expect("open_memory failed");
+            let entity = EntityDef {
+                table_name: table.clone(),
+                fields: vec![pks_db::entity::FieldDef {
+                    name: "v".into(),
+                    field_type: pks_db::entity::FieldType::String,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let entity_graph = Arc::new(dashmap::DashMap::new());
+            entity_graph.insert(entity.table_name.clone(), entity.clone());
+            backend.inject_entity_graph(entity_graph);
+            backend.create_table(&entity).expect("create_table failed");
+            backend
+        };
 
         // Insert original value
         let mut values = HashMap::new();
@@ -451,7 +470,23 @@ mod transaction_stress {
     #[test]
     fn test_begin_during_active_transaction_same_key() {
         let table = unique_table("txn_nested");
-        let backend = make_backend(&table);
+        let backend = {
+            let backend = BitcaskBackend::open_memory().expect("open_memory failed");
+            let entity = EntityDef {
+                table_name: table.clone(),
+                fields: vec![pks_db::entity::FieldDef {
+                    name: "v".into(),
+                    field_type: pks_db::entity::FieldType::String,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let entity_graph = Arc::new(dashmap::DashMap::new());
+            entity_graph.insert(entity.table_name.clone(), entity.clone());
+            backend.inject_entity_graph(entity_graph);
+            backend.create_table(&entity).expect("create_table failed");
+            backend
+        };
 
         // Insert original value
         let mut values = HashMap::new();
@@ -512,7 +547,23 @@ mod transaction_stress {
     #[test]
     fn test_table_name_with_colon() {
         let table = "my:table";
-        let backend = make_backend(table);
+        let backend = {
+            let backend = BitcaskBackend::open_memory().expect("open_memory failed");
+            let entity = EntityDef {
+                table_name: table.into(),
+                fields: vec![pks_db::entity::FieldDef {
+                    name: "v".into(),
+                    field_type: pks_db::entity::FieldType::String,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let entity_graph = Arc::new(dashmap::DashMap::new());
+            entity_graph.insert(entity.table_name.clone(), entity.clone());
+            backend.inject_entity_graph(entity_graph);
+            backend.create_table(&entity).expect("create_table failed");
+            backend
+        };
 
         // Insert original value
         let mut values = HashMap::new();
