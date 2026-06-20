@@ -1,37 +1,58 @@
-/// 全局实体注册表
+/// 实体注册表 — 实例级 API（替代原全局 ENTITY_GRAPH）
+///
+/// v0.6 变更（Plan 4 P4.R1 收尾）：
+/// - 删除全局 `pub static ENTITY_GRAPH`，消除跨实例污染
+/// - 所有公共函数改为显式接收 `&DashMap<String, EntityDef>` 参数
+/// - 调用方（PksDb / DsqpExecutor）持有自己的 entity_graph 实例
 use dashmap::DashMap;
-use once_cell::sync::Lazy;
 
 use crate::entity::entity_def::EntityDef;
-use crate::entity::graph::RELATION_GRAPH;
+use crate::entity::graph::RelationGraph;
 
-/// 全局实体注册表
-pub static ENTITY_GRAPH: Lazy<DashMap<String, EntityDef>> = Lazy::new(DashMap::new);
-
-/// 注册实体定义，同时更新关系图
-pub fn register_entity(def: EntityDef) {
-    RELATION_GRAPH.register_entity(&def);
-    ENTITY_GRAPH.insert(def.table_name.clone(), def);
+/// 注册实体定义，同时更新关系图（实例级）。
+///
+/// 调用方负责持有 `entity_graph` 和 `relation_graph` 的同源实例，
+/// 确保同一 PksDb 的 schema 与 JOIN 图保持一致。
+pub fn register_entity(
+    entity_graph: &DashMap<String, EntityDef>,
+    relation_graph: &RelationGraph,
+    def: EntityDef,
+) {
+    relation_graph.register_entity(&def);
+    entity_graph.insert(def.table_name.clone(), def);
 }
 
-/// 根据表名获取实体定义
-pub fn get_entity(table: &str) -> Option<dashmap::mapref::one::Ref<'_, String, EntityDef>> {
-    ENTITY_GRAPH.get(table)
+/// 根据表名获取实体定义（实例级）。
+///
+/// 返回 DashMap 的 `Ref`（持有读锁），调用方应在使用完毕后尽快释放，
+/// 避免与写操作死锁。需要长生命周期时请显式 `.clone()`。
+pub fn get_entity<'g>(
+    entity_graph: &'g DashMap<String, EntityDef>,
+    table: &str,
+) -> Option<dashmap::mapref::one::Ref<'g, String, EntityDef>> {
+    entity_graph.get(table)
 }
 
-/// 移除实体定义，同时清理关系图
-pub fn remove_entity(table: &str) {
-    ENTITY_GRAPH.remove(table);
-    RELATION_GRAPH.remove_table(table);
+/// 移除实体定义，同时清理关系图（实例级）。
+pub fn remove_entity(
+    entity_graph: &DashMap<String, EntityDef>,
+    relation_graph: &RelationGraph,
+    table: &str,
+) {
+    entity_graph.remove(table);
+    relation_graph.remove_table(table);
 }
 
-/// 清空所有实体定义（测试用）
-pub fn clear_entities() {
-    ENTITY_GRAPH.clear();
-    RELATION_GRAPH.clear();
+/// 清空所有实体定义（实例级）。
+pub fn clear_entities(
+    entity_graph: &DashMap<String, EntityDef>,
+    relation_graph: &RelationGraph,
+) {
+    entity_graph.clear();
+    relation_graph.clear();
 }
 
-/// 列出所有已注册的实体表名
-pub fn list_entities() -> Vec<String> {
-    ENTITY_GRAPH.iter().map(|r| r.key().clone()).collect()
+/// 列出所有已注册的实体表名（实例级）。
+pub fn list_entities(entity_graph: &DashMap<String, EntityDef>) -> Vec<String> {
+    entity_graph.iter().map(|r| r.key().clone()).collect()
 }

@@ -1,11 +1,15 @@
-/// 关系图 — 邻接表 + 按需 BFS
+/// 关系图 — 邻接表 + 按需 BFS（实例级，替代原全局 RELATION_GRAPH）
 ///
 /// 为什么用邻接表 + BFS 而非 Floyd-Warshall：
 /// - 稀疏图：每张表通常关联 1-3 张其他表 → O(E) 而非 O(V²)
 /// - 新增表 O(1)（加边），而非 O(V³)（重建矩阵）
 /// - 每次查询 BFS 为 O(V+E)，典型 V=5-50, E=10-30 → <1μs
 /// - BFS 结果缓存在 plan cache 中 → 重复查询 O(1)
-use once_cell::sync::Lazy;
+///
+/// v0.6 变更（Plan 4 P4.R1 收尾）：
+/// - 删除全局 `pub static RELATION_GRAPH`
+/// - `RelationGraph::new()` 改为 pub，调用方负责持有实例
+/// - `find_join_path` / `find_join_paths` 改为接收 `&RelationGraph` 参数
 use std::collections::HashMap;
 
 use crate::entity::entity_def::EntityDef;
@@ -27,8 +31,8 @@ pub struct JoinHop {
 }
 
 /// 有向邻接表。每张表映射到其出边。
-pub static RELATION_GRAPH: Lazy<RelationGraph> = Lazy::new(RelationGraph::new);
-
+///
+/// 由 PksDb / DsqpExecutor 持有 `Arc<RelationGraph>` 实例（Plan 4 P4.R1）。
 #[derive(Debug, Default)]
 pub struct RelationGraph {
     /// table_name → 出边列表
@@ -36,7 +40,8 @@ pub struct RelationGraph {
 }
 
 impl RelationGraph {
-    fn new() -> Self {
+    /// 创建空关系图。pub 以便上层实例化（替代原 Lazy 全局变量）。
+    pub fn new() -> Self {
         Self {
             adjacency: parking_lot::RwLock::new(HashMap::new()),
         }
@@ -210,25 +215,27 @@ impl RelationGraph {
 }
 
 // ========================================================================
-// 公共 API
+// 公共 API（实例级，调用方负责传入 relation_graph）
 // ========================================================================
 
-/// 查找从 source 到 target 表的最短 JOIN 路径。
+/// 查找从 source 到 target 表的最短 JOIN 路径（实例级）。
 /// via: 可选消歧映射 { table_name → join_key }。
 pub fn find_join_path(
+    relation_graph: &RelationGraph,
     source: &str,
     target: &str,
     via: Option<&HashMap<String, String>>,
 ) -> Option<Vec<JoinHop>> {
-    RELATION_GRAPH.find_path(source, target, via)
+    relation_graph.find_path(source, target, via)
 }
 
-/// 查找从 source 到多个 target 表的 JOIN 路径。
+/// 查找从 source 到多个 target 表的 JOIN 路径（实例级）。
 /// via: 可选消歧映射。
 pub fn find_join_paths(
+    relation_graph: &RelationGraph,
     source: &str,
     targets: &[String],
     via: Option<&HashMap<String, String>>,
 ) -> HashMap<String, Vec<JoinHop>> {
-    RELATION_GRAPH.find_paths(source, targets, via)
+    relation_graph.find_paths(source, targets, via)
 }
