@@ -7,7 +7,7 @@
 //! 4. executor/insert.rs — 插入操作
 //! 5. executor/select.rs — 查询操作
 
-use pks_db::entity::{clear_entities, EntityDef, FieldDef, FieldType};
+use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{
     DsqpBatchTransaction, DsqpError, DsqpErrorCode, DsqpOperation, DsqpRequest, DsqpResponse,
     DsqpSuggestion,
@@ -27,7 +27,7 @@ static TEST_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 /// 创建内存数据库 + 注册 users 表（id/name/age/email, PK=id）
 fn setup_test_db() -> (PksDb, parking_lot::MutexGuard<'static, ()>) {
     let guard = TEST_LOCK.lock();
-    clear_entities();
+    // Plan 4 P4.R1：实例隔离，open_memory 自带空 entity_graph
     pks_db::cache::clear(); // 清空全局查询缓存，避免跨测试数据泄漏
     pks_db::storage::approx_query_cache::invalidate_table("users"); // 清空近似查询缓存
 
@@ -1909,7 +1909,7 @@ fn test_extract_table_filters_empty() {
 #[test]
 fn test_pksdb_memory_db_convenience() {
     let _guard = TEST_LOCK.lock();
-    clear_entities();
+    // Plan 4 P4.R1：实例隔离，memory_db 自带空 entity_graph
     pks_db::cache::clear();
     let db = pks_db::memory_db().expect("memory_db 应成功");
     assert!(db.list_tables().is_empty());
@@ -2028,7 +2028,7 @@ fn test_absolute_max_limit_value() {
 #[test]
 fn test_integration_multi_table_isolation() {
     let guard = TEST_LOCK.lock();
-    clear_entities();
+    // Plan 4 P4.R1：实例隔离，open_memory 自带空 entity_graph
     pks_db::cache::clear();
     pks_db::storage::approx_query_cache::invalidate_table("users");
     pks_db::storage::approx_query_cache::invalidate_table("items");

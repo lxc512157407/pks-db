@@ -1,6 +1,6 @@
-//! JOIN 辅助函数模块 - 路径验证、行投影、Hash Map 构建等 JOIN 操作辅助函数
+//! JOIN 辅助函数模块 - 路径验证、行投影、Hash map 构建等 JOIN 操作辅助函数
 
-use crate::entity::JoinHop;
+use crate::entity::{JoinHop, RelationGraph};
 use crate::error::{PksError, PksResult};
 use crate::protocol::DsqpResponse;
 use crate::storage::pks_backend::Row;
@@ -8,12 +8,15 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 /// 验证所有关联表都有可达的 JOIN 路径，返回路径映射
+///
+/// 接收实例级 `relation_graph` 以查询 JOIN 路径（Plan 4 P4.R1：替代全局 RELATION_GRAPH）。
 pub(super) fn validate_join_paths(
     source_table: &str,
     join_tables: &[String],
     via: &HashMap<String, String>,
+    relation_graph: &RelationGraph,
 ) -> PksResult<HashMap<String, Vec<JoinHop>>> {
-    let paths = crate::entity::find_join_paths(source_table, join_tables, Some(via));
+    let paths = crate::entity::find_join_paths(relation_graph, source_table, join_tables, Some(via));
     for t in join_tables {
         if !paths.contains_key(t) {
             return Err(PksError::ValidationError(format!(

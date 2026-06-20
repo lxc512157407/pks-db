@@ -25,7 +25,7 @@
 //! ```
 
 use parking_lot::{Mutex, MutexGuard};
-use pks_db::entity::{clear_entities, EntityDef, FieldDef, FieldType};
+use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::PksDb;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -223,19 +223,18 @@ impl TestDbBuilder {
     ///
     /// 步骤：
     /// 1. 获取全局锁（序列化所有触及全局状态的测试）
-    /// 2. 清空 ENTITY_GRAPH、RELATION_GRAPH、查询缓存、近似查询缓存
+    /// 2. 清空查询缓存、近似查询缓存（Plan 4 P4.R1：ENTITY_GRAPH 已实例化到 PksDb）
     /// 3. 创建 PksDb 实例（内存或持久化）
     /// 4. 注册所有通过 with_table* 添加的实体
     pub fn build(self) -> TestDbHandle {
         // 1. 获取全局锁（可重入：同线程多次 build 不会死锁）
         let guard = TEST_LOCK.lock();
 
-        // 2. 清空全局状态
-        clear_entities();
+        // 2. 清空全局缓存（Plan 4 P4.R1：entity_graph 已实例化到 PksDb，无需清全局）
         if self.clear_caches {
             pks_db::cache::clear();
             // 注意：approx_query_cache::invalidate_table 需要逐表调用，
-            // 由于 clear_entities 已清空，此处仅清空整体缓存即可
+            // 由于 PksDb 实例隔离，此处仅清空整体缓存即可
         }
 
         // 3. 创建 PksDb 实例

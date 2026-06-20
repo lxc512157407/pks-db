@@ -4,10 +4,16 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// 从全局 Entity 注册表获取表的字段名顺序
-pub(crate) fn get_field_names(table: &str) -> Arc<Vec<String>> {
+/// 从实例级 entity 注册表获取表的字段名顺序
+///
+/// P4.R1：显式接收 entity_graph（替代原全局 ENTITY_GRAPH 查询）。
+/// 调用方（impl BitcaskBackend 的方法）传入 `&self.entity_graph`。
+pub(crate) fn get_field_names(
+    table: &str,
+    entity_graph: &dashmap::DashMap<String, crate::entity::EntityDef>,
+) -> Arc<Vec<String>> {
     Arc::new(
-        crate::entity::get_entity(table)
+        crate::entity::registry::get_entity(entity_graph, table)
             .map(|e| e.fields.iter().map(|f| f.name.clone()).collect())
             .unwrap_or_default(),
     )

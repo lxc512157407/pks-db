@@ -82,10 +82,10 @@ impl DsqpExecutor {
             total_vectors += snapshot.len();
         }
 
-        let entity_names = crate::entity::list_entities();
+        let entity_names = crate::entity::list_entities(&self.entity_graph);
         let entity_defs: Vec<crate::entity::EntityDef> = entity_names
             .iter()
-            .filter_map(|name| crate::entity::get_entity(name).map(|e| e.clone()))
+            .filter_map(|name| self.entity_graph.get(name).map(|e| e.clone()))
             .collect();
         Self::write_entity_section(&mut w, &entity_defs)?;
         let total_kv_rows = self.write_kv_section(&mut w, &entity_names)?;
@@ -208,14 +208,14 @@ impl DsqpExecutor {
         }
 
         if version >= 2 {
-            Self::read_entity_section(&mut r)?;
+            self.read_entity_section(&mut r)?;
             total_kv_restored = self.read_kv_section(&mut r)?;
         }
 
         // B14: version 3 — 恢复 KG 三元组 + 重建 TextIndex + 恢复 GraphIndex
         if version >= 3 {
             total_kg_triples = self.read_kg_section(&mut r)?;
-            let restored_tables = crate::entity::list_entities();
+            let restored_tables = crate::entity::list_entities(&self.entity_graph);
             total_text_rebuilt = self.rebuild_text_indexes(&mut r, &restored_tables)?;
             total_graph_edges = self.read_graph_edges(&mut r)?;
         }

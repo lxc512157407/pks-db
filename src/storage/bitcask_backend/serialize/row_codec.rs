@@ -15,8 +15,12 @@ use std::sync::Arc;
 use super::types::{decode_self_describing_payload, encode_self_describing_payload};
 
 /// 序列化 Row（根据 schema 选择 V2 或自描述格式）
-pub(crate) fn serialize_row(row: &Row, table: &str) -> Vec<u8> {
-    let schema_fn = super::super::utils::get_field_names(table);
+///
+/// P4.R1：直接复用 row.field_names 作为 schema，避免依赖全局 entity_graph。
+/// row.field_names 在 insert 路径已由 get_field_names(table, &self.entity_graph) 填充，
+/// 此处无需再次查询实例级注册表。
+pub(crate) fn serialize_row(row: &Row, _table: &str) -> Vec<u8> {
+    let schema_fn = row.field_names.as_slice();
     if schema_fn.is_empty() {
         // 自描述格式：[FORMAT_BINCODE][key 8B][payload]
         let payload = encode_self_describing_payload(row);
@@ -26,7 +30,7 @@ pub(crate) fn serialize_row(row: &Row, table: &str) -> Vec<u8> {
         data.extend_from_slice(&payload);
         data
     } else {
-        serialize_row_v2(row, &schema_fn)
+        serialize_row_v2(row, schema_fn)
     }
 }
 
@@ -67,20 +71,38 @@ pub(crate) fn deserialize_row_json(bytes: &[u8]) -> Option<Row> {
     })
 }
 
-/// 反序列化 Row（完整 bytes 含格式标识）
-pub(crate) fn deserialize_row(bytes: &[u8], table: &str) -> Option<Row> {
+/// 反序列化 Row（兼容旧调用：无 schema，V2 格式字段名降级为空）
+///
+/// P4.R1 注：此函数保留是为了不破坏 executor/backup_helpers 等外部调用方。
+/// storage 层应优先使用 `deserialize_row_with_graph` 以获取正确字段名。
+pub(crate) fn deserialize_row(bytes: &[u8], _table: &str) -> Option<Row> {
+    deserialize_row_with_schema(bytes, &Arc::new(Vec::new()))
+}
+
+/// 反序列化 Row（带实例级 entity_graph，storage 层使用）
+///
+/// P4.R1：通过 entity_graph 查询 schema，正确恢复 V2 格式的字段名。
+pub(crate) fn deserialize_row_with_graph(
+    bytes: &[u8],
+    table: &str,
+    entity_graph: &dashmap::DashMap<String, crate::entity::EntityDef>,
+) -> Option<Row> {
+    let shared_fn = super::super::utils::get_field_names(table, entity_graph);
+    deserialize_row_with_schema(bytes, &shared_fn)
+}
+
+/// 反序列化核心逻辑（根据 shared_fn 解析 V2 / 自描述格式）
+fn deserialize_row_with_schema(bytes: &[u8], shared_fn: &Arc<Vec<String>>) -> Option<Row> {
     if bytes.is_empty() {
         return None;
     }
     if bytes[0] == FORMAT_V2 && bytes.len() > 17 {
-        let shared_fn = super::super::utils::get_field_names(table);
         let key = i64::from_le_bytes(bytes[1..9].try_into().unwrap());
-        return super::fast_scan::fast_scan_values_v2(key, &bytes[9..], &shared_fn);
+        return super::fast_scan::fast_scan_values_v2(key, &bytes[9..], shared_fn);
     }
     if bytes[0] == FORMAT_BINCODE && bytes.len() > 13 {
-        let shared_fn = super::super::utils::get_field_names(table);
         let key = i64::from_le_bytes(bytes[1..9].try_into().unwrap());
-        return decode_self_describing_payload(key, &bytes[9..], &shared_fn);
+        return decode_self_describing_payload(key, &bytes[9..], shared_fn);
     }
     deserialize_row_json(bytes)
 }

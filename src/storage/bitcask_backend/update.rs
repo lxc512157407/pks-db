@@ -2,7 +2,7 @@
 use crate::error::{PksError, PksResult};
 use crate::protocol::parse_update_operation;
 use crate::storage::bitcask_backend::open::BitcaskBackend;
-use crate::storage::bitcask_backend::serialize::{deserialize_row, serialize_row};
+use crate::storage::bitcask_backend::serialize::{deserialize_row_with_graph, serialize_row};
 use crate::storage::bitcask_backend::utils::get_field_names;
 use crate::storage::pks_backend::{apply_update_operation_to_value, CompactValue, Row};
 use serde_json::Value;
@@ -46,15 +46,15 @@ impl BitcaskBackend {
             .map_err(|e| PksError::StorageError(e.to_string()))?
         {
             let plain = self.open_value_bytes(&bytes)?;
-            deserialize_row(&plain, table).unwrap_or_else(|| Row {
+            deserialize_row_with_graph(&plain, table, &self.entity_graph).unwrap_or_else(|| Row {
                 key,
-                field_names: get_field_names(table),
+                field_names: get_field_names(table, &self.entity_graph),
                 values: SmallVec::new(),
             })
         } else {
             Row {
                 key,
-                field_names: get_field_names(table),
+                field_names: get_field_names(table, &self.entity_graph),
                 values: SmallVec::new(),
             }
         };
@@ -164,15 +164,15 @@ impl BitcaskBackend {
             .map_err(|e| PksError::StorageError(e.to_string()))?
         {
             let plain = self.open_value_bytes(&bytes)?;
-            deserialize_row(&plain, table).unwrap_or_else(|| Row {
+            deserialize_row_with_graph(&plain, table, &self.entity_graph).unwrap_or_else(|| Row {
                 key,
-                field_names: get_field_names(table),
+                field_names: get_field_names(table, &self.entity_graph),
                 values: SmallVec::new(),
             })
         } else {
             Row {
                 key,
-                field_names: get_field_names(table),
+                field_names: get_field_names(table, &self.entity_graph),
                 values: SmallVec::new(),
             }
         };

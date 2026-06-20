@@ -164,7 +164,7 @@ impl DsqpExecutor {
 
         // 应用隐藏/脱敏策略
         let security =
-            super::super::field_security::FieldSecurity::from_table(&req.table, &req.sensitive);
+            super::super::field_security::FieldSecurity::from_table(&req.table, &req.sensitive, &self.entity_graph);
         response.data = response
             .data
             .into_iter()

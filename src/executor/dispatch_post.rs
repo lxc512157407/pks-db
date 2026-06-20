@@ -7,6 +7,7 @@
 use super::utils::extract_table_filters;
 use super::DsqpExecutor;
 use crate::cache;
+use crate::entity::EntityDef;
 use crate::error::PksResult;
 use crate::protocol::{ChangeEvent, ChangeEventType, DsqpOperation, DsqpRequest, DsqpResponse};
 use crate::storage::approx_query_cache;
@@ -14,6 +15,7 @@ use crate::storage::learned_index::{AdaptiveRouter, QueryType};
 use crate::storage::observer::{self as obs, dispatch_event};
 use crate::storage::ChangeBus;
 use crate::storage::ChangeOp;
+use dashmap::DashMap;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -33,11 +35,12 @@ fn record_lai_query(
     filters: &HashMap<String, Value>,
     matched_total: Option<u64>,
     table_total: u64,
+    entity_graph: &DashMap<String, EntityDef>,
 ) {
     let Ok(mut router) = ADAPTIVE_ROUTER.write() else {
         return;
     };
-    let table_filters = extract_table_filters(filters, table);
+    let table_filters = extract_table_filters(filters, table, entity_graph);
     let query_type = classify_lai_query_type(&table_filters);
     let field = table_filters
         .keys()
@@ -88,7 +91,7 @@ impl DsqpExecutor {
                 .storage
                 .count(&req.table)
                 .unwrap_or_else(|_| response.total.unwrap_or(1));
-            record_lai_query(&req.table, &req.filters, response.total, table_total);
+            record_lai_query(&req.table, &req.filters, response.total, table_total, &self.entity_graph);
             tracing::debug!(table = %req.table, table_total, "query recorded for LAI");
 
             let all_fields: Vec<String> = req.fields.values().flatten().cloned().collect();

@@ -20,7 +20,7 @@ impl StorageBackend for BitcaskBackend {
 
     fn insert_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
         self.ensure_namespace(table)?;
-        let field_names = get_field_names(table);
+        let field_names = get_field_names(table, &self.entity_graph);
         let row = Row {
             key,
             field_names: field_names.clone(),
@@ -34,7 +34,7 @@ impl StorageBackend for BitcaskBackend {
         if rows.is_empty() {
             return Ok(());
         }
-        let field_names = get_field_names(table);
+        let field_names = get_field_names(table, &self.entity_graph);
         let binary_rows: Vec<_> = rows
             .iter()
             .map(|(key, values)| {
@@ -61,7 +61,7 @@ impl StorageBackend for BitcaskBackend {
         txn_id: Option<&str>,
     ) -> PksResult<()> {
         self.ensure_namespace(table)?;
-        let field_names = get_field_names(table);
+        let field_names = get_field_names(table, &self.entity_graph);
         let row = hashmap_to_row(key, &values, &field_names);
         BitcaskBackend::insert_row_with_txn_impl(self, table, &row, txn_id)
     }
@@ -71,7 +71,7 @@ impl StorageBackend for BitcaskBackend {
         if rows.is_empty() {
             return Ok(());
         }
-        let field_names = get_field_names(table);
+        let field_names = get_field_names(table, &self.entity_graph);
         let binary_rows: Vec<_> = rows
             .iter()
             .map(|(k, v)| (*k, hashmap_to_row(*k, v, &field_names)))

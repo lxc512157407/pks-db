@@ -28,11 +28,11 @@ impl super::McpServer {
 
     /// 构建 pks://schema 资源内容（包含完整表结构元信息）
     pub(super) fn resource_schema(&self) -> Value {
-        let tables = crate::entity::list_entities();
+        let tables = self.db.list_tables();
         let schemas: Vec<Value> = tables
             .iter()
             .map(|t| {
-                if let Some(entity) = crate::entity::get_entity(t) {
+                if let Some(entity) = self.db.get_entity(t) {
                     let fields: Vec<Value> = entity
                         .fields
                         .iter()

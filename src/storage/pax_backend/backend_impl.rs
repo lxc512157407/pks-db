@@ -26,7 +26,8 @@ impl StorageBackend for PaxBackend {
                     let p = entry.path();
                     if p.extension().and_then(|e| e.to_str()) == Some("pax") {
                         if let Some(table_name) = p.file_stem().and_then(|s| s.to_str()) {
-                            if let Some(entity) = crate::entity::get_entity(table_name) {
+                            // P4.R1：从实例级 entity_graph 读取 schema，避免全局 static 污染多实例
+                            if let Some(entity) = self.entity_graph.get(table_name) {
                                 if let Ok(table) = utils::load_table_from_file(&p, &entity) {
                                     tables.insert(table_name.to_string(), table);
                                 }
@@ -38,13 +39,15 @@ impl StorageBackend for PaxBackend {
         }
 
         let tables_ref = &self.tables;
+        // P4.R1：闭包外捕获 entity_graph 引用，避免闭包内借用 self 冲突
+        let entity_graph = &self.entity_graph;
         self.wal
             .wal_replay(|table, key, op| {
                 let mut tables =
                     write_tables(tables_ref).map_err(|e| io::Error::other(e.to_string()))?;
                 // 崩溃恢复：表未持久化到 .pax 但 entity 已注册时，从 schema 自动建空表
                 if !tables.contains_key(table) {
-                    if let Some(entity) = crate::entity::get_entity(table) {
+                    if let Some(entity) = entity_graph.get(table) {
                         tables.insert(table.to_string(), PaxTable::new(&entity));
                     }
                 }
@@ -110,7 +113,7 @@ impl StorageBackend for PaxBackend {
     }
 
     fn insert_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
-        let map = compact_values_to_map(table, values);
+        let map = compact_values_to_map(table, values, &self.entity_graph);
         self.wal
             .wal_append(table, key, PaxWalOp::Insert(map))
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
@@ -145,7 +148,7 @@ impl StorageBackend for PaxBackend {
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
         let mut tables = write_tables(&self.tables)?;
         let t = get_table_write(&mut tables, table)?;
-        let values = compact_values_to_map(table, updates);
+        let values = compact_values_to_map(table, updates, &self.entity_graph);
         t.update_row(key, &values);
         Ok(())
     }

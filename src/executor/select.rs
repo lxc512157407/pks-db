@@ -94,7 +94,11 @@ impl DsqpExecutor {
             return Ok(resp);
         }
         // A39: 使用查询计划器生成执行计划（索引选择 / region 裁剪 / JOIN 路径）
-        let planner = QueryPlanner::new(std::sync::Arc::clone(&PLAN_CACHE_VALUE));
+        let planner = QueryPlanner::new(
+            std::sync::Arc::clone(&PLAN_CACHE_VALUE),
+            std::sync::Arc::clone(&self.entity_graph),
+            std::sync::Arc::clone(&self.relation_graph),
+        );
         let plan = planner.plan(req, None);
         tracing::debug!(
             fast_path = plan.fast_path,
@@ -179,7 +183,7 @@ impl DsqpExecutor {
         // 5. 排序
         let sorted_rows = self.apply_sorting(rows, req)?;
         // 6. 投影（A69: 提前到分页前，以便 distinct 在分页前去重）
-        let security = FieldSecurity::from_table(&req.table, &req.sensitive);
+        let security = FieldSecurity::from_table(&req.table, &req.sensitive, &self.entity_graph);
         let mut data = if need_projection {
             self.apply_projection(sorted_rows, req, &security)
         } else {
@@ -224,7 +228,7 @@ impl DsqpExecutor {
     fn try_pk_short_circuit(&self, req: &DsqpRequest) -> PksResult<Option<DsqpResponse>> {
         let filters = self.extract_table_filters(&req.filters, &req.table);
         if let Some(row) = self.try_pk_lookup(&req.table, &filters)? {
-            let security = FieldSecurity::from_table(&req.table, &req.sensitive);
+            let security = FieldSecurity::from_table(&req.table, &req.sensitive, &self.entity_graph);
             let data = vec![self.row_to_json(&row, req, &security)];
             return Ok(Some(DsqpResponse {
                 status: "success".into(),
@@ -247,7 +251,7 @@ impl DsqpExecutor {
         table: &str,
         filters: &HashMap<String, Value>,
     ) -> PksResult<Option<std::sync::Arc<Row>>> {
-        if let Some(entity) = crate::entity::get_entity(table) {
+        if let Some(entity) = self.get_entity(table) {
             if let Some(pk) = entity.primary_key() {
                 if let Some(pk_val) = filters.get(&pk.name) {
                     if let Some(key) = pk_val.as_i64() {

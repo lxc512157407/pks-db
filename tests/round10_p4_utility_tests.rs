@@ -8,7 +8,7 @@
 // - executor/utils.rs                 过滤条件解析、复合查询检测
 // - executor/backup_ops.rs            备份/恢复二进制格式
 
-use pks_db::executor::{extract_table_filters, has_compound_filters, DsqpExecutor};
+use pks_db::executor::DsqpExecutor;
 use pks_db::protocol::{DsqpOperation, DsqpRequest, FilterOp, UpdateOperation};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::columnar_store::{ColumnBlock, ColumnValue};
@@ -1111,7 +1111,7 @@ mod executor_utils_tests {
         filters.insert("users".to_string(), json!({"age": {"$gt": 25}}));
         filters.insert("orders".to_string(), json!({"total": {"$gte": 100}}));
 
-        let result = extract_table_filters(&filters, "users");
+        let result = make_executor().extract_table_filters(&filters, "users");
         assert_eq!(result.len(), 1);
         assert!(result.contains_key("age"));
     }
@@ -1122,7 +1122,7 @@ mod executor_utils_tests {
         filters.insert("name".to_string(), json!("Alice"));
         filters.insert("age".to_string(), json!({"$gt": 20}));
 
-        let result = extract_table_filters(&filters, "users");
+        let result = make_executor().extract_table_filters(&filters, "users");
         assert_eq!(result.len(), 2, "单表格式应保留所有字段");
         assert!(result.contains_key("name"));
         assert!(result.contains_key("age"));
@@ -1134,7 +1134,7 @@ mod executor_utils_tests {
         filters.insert("name".to_string(), json!("Alice"));
         filters.insert("$or".to_string(), json!([{"age": 20}]));
 
-        let result = extract_table_filters(&filters, "users");
+        let result = make_executor().extract_table_filters(&filters, "users");
         assert_eq!(result.len(), 1, "应排除 $ 操作符");
         assert!(result.contains_key("name"));
         assert!(!result.contains_key("$or"));
@@ -1146,14 +1146,14 @@ mod executor_utils_tests {
         filters.insert("users".to_string(), json!("something"));
         filters.insert("name".to_string(), json!("Alice"));
 
-        let result = extract_table_filters(&filters, "users");
+        let result = make_executor().extract_table_filters(&filters, "users");
         assert!(result.contains_key("name"));
     }
 
     #[test]
     fn test_extract_table_filters_empty() {
         let filters: HashMap<String, Value> = HashMap::new();
-        let result = extract_table_filters(&filters, "users");
+        let result = make_executor().extract_table_filters(&filters, "users");
         assert!(result.is_empty());
     }
 
@@ -1161,28 +1161,28 @@ mod executor_utils_tests {
     fn test_has_compound_filters_with_or() {
         let mut filters = HashMap::new();
         filters.insert("$or".to_string(), json!([{"a": 1}, {"b": 2}]));
-        assert!(has_compound_filters(&filters));
+        assert!(make_executor().has_compound_filters(&filters));
     }
 
     #[test]
     fn test_has_compound_filters_with_and() {
         let mut filters = HashMap::new();
         filters.insert("$and".to_string(), json!([{"a": 1}]));
-        assert!(has_compound_filters(&filters));
+        assert!(make_executor().has_compound_filters(&filters));
     }
 
     #[test]
     fn test_has_compound_filters_with_not() {
         let mut filters = HashMap::new();
         filters.insert("$not".to_string(), json!({"a": 1}));
-        assert!(has_compound_filters(&filters));
+        assert!(make_executor().has_compound_filters(&filters));
     }
 
     #[test]
     fn test_has_compound_filters_with_nor() {
         let mut filters = HashMap::new();
         filters.insert("$nor".to_string(), json!([{"a": 1}]));
-        assert!(has_compound_filters(&filters));
+        assert!(make_executor().has_compound_filters(&filters));
     }
 
     #[test]
@@ -1190,13 +1190,13 @@ mod executor_utils_tests {
         let mut filters = HashMap::new();
         filters.insert("name".to_string(), json!("Alice"));
         filters.insert("age".to_string(), json!({"$gt": 20}));
-        assert!(!has_compound_filters(&filters));
+        assert!(!make_executor().has_compound_filters(&filters));
     }
 
     #[test]
     fn test_has_compound_filters_empty() {
         let filters: HashMap<String, Value> = HashMap::new();
-        assert!(!has_compound_filters(&filters));
+        assert!(!make_executor().has_compound_filters(&filters));
     }
 
     #[test]

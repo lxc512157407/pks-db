@@ -10,14 +10,17 @@
 //! - 可复用：被多个模块调用
 
 use super::DsqpExecutor;
+use crate::entity::EntityDef;
 use crate::protocol::DsqpRequest;
+use dashmap::DashMap;
 use serde_json::Value;
 use std::collections::HashMap;
 
-/// 独立函数：提取单表过滤条件（不需要实例）
+/// 独立函数：提取单表过滤条件（不需要实例，但需要 entity_graph 判定表名归属）
 pub fn extract_table_filters(
     filters: &HashMap<String, Value>,
     table: &str,
+    entity_graph: &DashMap<String, EntityDef>,
 ) -> HashMap<String, Value> {
     // 1. 多表格式：filters 以表名为 key
     match filters.get(table) {
@@ -29,7 +32,7 @@ pub fn extract_table_filters(
                 .filter(|(k, v)| {
                     *k != table
                         && !k.starts_with('$')
-                        && !(crate::entity::get_entity(k).is_some() && v.is_object())
+                        && !(entity_graph.contains_key(k.clone()) && v.is_object())
                 })
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect()
@@ -51,7 +54,7 @@ impl DsqpExecutor {
         filters: &HashMap<String, Value>,
         table: &str,
     ) -> HashMap<String, Value> {
-        extract_table_filters(filters, table)
+        extract_table_filters(filters, table, &self.entity_graph)
     }
 
     /// 实例方法：检测是否包含复合查询条件
@@ -141,7 +144,8 @@ impl DsqpExecutor {
         }
 
         // 优先从 schema 读取 embed: true 的字段
-        let embed_field_names: Vec<String> = crate::entity::registry::get_entity(table)
+        let embed_field_names: Vec<String> = self
+            .get_entity(table)
             .map(|e| e.embed_fields().iter().map(|f| f.name.clone()).collect())
             .unwrap_or_default();
 

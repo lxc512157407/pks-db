@@ -17,7 +17,7 @@ static TEST_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 /// 创建内存 PksDb 并注册测试表（users / orders），返回 (db, guard)。
 fn setup_memory_db() -> (PksDb, parking_lot::MutexGuard<'static, ()>) {
     let guard = TEST_LOCK.lock();
-    clear_entities();
+    // Plan 4 P4.R1：ENTITY_GRAPH 已实例化到 PksDb，open_memory 自带空 entity_graph
     let db = PksDb::open_memory().expect("open_memory failed");
     db.create_table(user_entity())
         .expect("create users table failed");
@@ -63,7 +63,7 @@ fn field(name: &str, field_type: FieldType, primary_key: bool) -> FieldDef {
 #[test]
 fn test_open_memory() {
     let guard = TEST_LOCK.lock();
-    clear_entities();
+    // Plan 4 P4.R1：实例隔离，open_memory 自带空 entity_graph
     let db = PksDb::open_memory().expect("open_memory should succeed");
     assert!(db.list_tables().is_empty());
     drop(guard);
@@ -72,7 +72,7 @@ fn test_open_memory() {
 #[test]
 fn test_open_path() {
     let guard = TEST_LOCK.lock();
-    clear_entities();
+    // Plan 4 P4.R1：实例隔离，open_path 自带空 entity_graph
     let dir = tempfile::tempdir().expect("tempdir failed");
     let db_path = dir.path().join("test_open.pksdb");
     let db = PksDb::open_path(&db_path).expect("open_path should succeed");
@@ -104,7 +104,7 @@ fn test_open_path() {
 #[test]
 fn test_create_table() {
     let guard = TEST_LOCK.lock();
-    clear_entities();
+    // Plan 4 P4.R1：实例隔离，open_memory 自带空 entity_graph
     let db = PksDb::open_memory().expect("open_memory failed");
     let entity = EntityDef {
         table_name: "products".into(),

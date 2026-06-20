@@ -36,6 +36,7 @@ use parking_lot::RwLock;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
 // ========================================================================
 // PaxBackend — PAX 存储引擎
@@ -49,6 +50,8 @@ pub struct PaxBackend {
     transactions: RwLock<HashMap<String, Transaction>>,
     incremental: IncrementalCheckpoint,
     incremental_stats: parking_lot::Mutex<IncrementalStats>,
+    /// P4.R1：实例级 entity 注册表（替代全局 ENTITY_GRAPH，消除跨实例污染）
+    pub(crate) entity_graph: Arc<dashmap::DashMap<String, crate::entity::EntityDef>>,
 }
 
 impl PaxBackend {
@@ -61,6 +64,7 @@ impl PaxBackend {
             transactions: RwLock::new(HashMap::new()),
             incremental: IncrementalCheckpoint::new(),
             incremental_stats: parking_lot::Mutex::new(IncrementalStats::default()),
+            entity_graph: Arc::new(dashmap::DashMap::new()),
         }
     }
 
@@ -74,7 +78,20 @@ impl PaxBackend {
             transactions: RwLock::new(HashMap::new()),
             incremental: IncrementalCheckpoint::new(),
             incremental_stats: parking_lot::Mutex::new(IncrementalStats::default()),
+            entity_graph: Arc::new(dashmap::DashMap::new()),
         })
+    }
+
+    /// P4.R1：注入外部 entity_graph 实例，支持多实例隔离。
+    ///
+    /// 构造后默认持有空 DashMap；上层创建 PaxBackend 后调用此方法注入与自身同源的
+    /// entity_graph，确保 schema 与存储实例绑定。
+    pub fn with_entity_graph(
+        mut self,
+        eg: Arc<dashmap::DashMap<String, crate::entity::EntityDef>>,
+    ) -> Self {
+        self.entity_graph = eg;
+        self
     }
 
     /// 增量持久化

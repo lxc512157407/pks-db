@@ -1,7 +1,8 @@
 use super::planner_core::QueryPlanner;
 use crate::cache::PlanCache;
-use crate::entity::clear_entities;
+use crate::entity::{EntityDef, RelationGraph};
 use crate::protocol::{DsqpOperation, DsqpRequest};
+use dashmap::DashMap;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -9,8 +10,20 @@ use std::sync::Arc;
 // STATIC_OK: 测试串行锁
 static ENTITY_GUARD: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
-fn make_planner() -> QueryPlanner {
-    QueryPlanner::new(Arc::new(PlanCache::<Value>::new(100)))
+/// 创建带本地 entity_graph / relation_graph 的 planner（Plan 4 P4.R1：实例隔离）。
+fn make_planner() -> (
+    QueryPlanner,
+    Arc<DashMap<String, EntityDef>>,
+    Arc<RelationGraph>,
+) {
+    let eg: Arc<DashMap<String, EntityDef>> = Arc::new(DashMap::new());
+    let rg: Arc<RelationGraph> = Arc::new(RelationGraph::new());
+    let planner = QueryPlanner::new(
+        Arc::new(PlanCache::<Value>::new(100)),
+        Arc::clone(&eg),
+        Arc::clone(&rg),
+    );
+    (planner, eg, rg)
 }
 
 fn make_request(
@@ -30,9 +43,8 @@ fn make_request(
 #[test]
 fn test_invalid_table_no_indexed_fields() {
     let _guard = ENTITY_GUARD.lock();
-    clear_entities();
-
-    let planner = make_planner();
+    // Plan 4 P4.R1：本地空 entity_graph，未知表不应有 indexed_fields
+    let (planner, _eg, _rg) = make_planner();
     let req = make_request(
         DsqpOperation::Select,
         "nonexistent_table_xyz",
@@ -50,7 +62,7 @@ fn test_invalid_table_no_indexed_fields() {
 // 21. 空查询处理
 #[test]
 fn test_empty_query_handling() {
-    let planner = make_planner();
+    let (planner, _eg, _rg) = make_planner();
     let req = make_request(DsqpOperation::Select, "users", HashMap::new());
     let plan = planner.plan(&req, None);
     assert!(plan.fast_path);
@@ -65,7 +77,7 @@ fn test_empty_query_handling() {
 // 22. extract_tables 去重验证
 #[test]
 fn test_extract_tables_dedup() {
-    let planner = make_planner();
+    let (planner, _eg, _rg) = make_planner();
     let req = make_request(
         DsqpOperation::Select,
         "users",
@@ -83,7 +95,10 @@ fn test_extract_tables_dedup() {
 // 23. Plan Cache 容量压力测试
 #[test]
 fn test_plan_cache_eviction() {
-    let planner = QueryPlanner::new(Arc::new(PlanCache::<Value>::new(2)));
+    // Plan 4 P4.R1：QueryPlanner::new 需要 3 参数（plan_cache + entity_graph + relation_graph）
+    let eg = Arc::new(DashMap::<String, EntityDef>::new());
+    let rg = Arc::new(RelationGraph::new());
+    let planner = QueryPlanner::new(Arc::new(PlanCache::<Value>::new(2)), eg, rg);
     let req1 = make_request(
         DsqpOperation::Select,
         "table1",
@@ -111,7 +126,7 @@ fn test_plan_cache_eviction() {
 // 24. 不同操作类型的 plan 独立缓存
 #[test]
 fn test_cached_plan_independent_per_operation() {
-    let planner = make_planner();
+    let (planner, _eg, _rg) = make_planner();
     let select_req = make_request(
         DsqpOperation::Select,
         "users",

@@ -19,14 +19,17 @@ impl PksDb {
         let registry = Arc::new(PluginRegistry::from_config(&config.plugins));
         let storage = registry.create_persistent_backend_by("bitcask", path)?;
         let entity_graph = Arc::new(dashmap::DashMap::new());
+        let relation_graph = Arc::new(crate::entity::RelationGraph::new());
         let executor = Arc::new(
             crate::executor::DsqpExecutor::new(Arc::clone(&storage))
-                .with_entity_graph(Arc::clone(&entity_graph)),
+                .with_entity_graph(Arc::clone(&entity_graph))
+                .with_relation_graph(Arc::clone(&relation_graph)),
         );
         let db = Self {
             storage,
             executor,
             entity_graph,
+            relation_graph,
             persist_dir: Some(path.to_path_buf()),
             registry,
         };

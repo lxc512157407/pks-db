@@ -1,20 +1,36 @@
 use crate::cache;
 use crate::cache::PlanCache;
-use crate::entity::{find_join_paths, get_entity};
+use crate::entity::{find_join_paths, EntityDef, RelationGraph};
 use crate::protocol::DsqpRequest;
 use crate::storage::region::{RegionManager, ZoneMapCondition};
+use dashmap::DashMap;
 use serde_json::Value;
 use std::sync::Arc;
 
 use super::types::{JoinStep, QueryPlan};
 
+/// 查询规划器 — 将 DSQP 请求编译为最优执行计划
+///
+/// v0.6（Plan 4 P4.R1）：持有实例级 `entity_graph` / `relation_graph`，
+/// 替代原全局 ENTITY_GRAPH / RELATION_GRAPH，支持多实例隔离。
 pub struct QueryPlanner {
     pub(crate) plan_cache: Arc<PlanCache<Value>>,
+    pub(crate) entity_graph: Arc<DashMap<String, EntityDef>>,
+    pub(crate) relation_graph: Arc<RelationGraph>,
 }
 
 impl QueryPlanner {
-    pub fn new(plan_cache: Arc<PlanCache<Value>>) -> Self {
-        Self { plan_cache }
+    /// 创建查询规划器，注入实例级 entity / relation 图（Plan 4 P4.R1）
+    pub fn new(
+        plan_cache: Arc<PlanCache<Value>>,
+        entity_graph: Arc<DashMap<String, EntityDef>>,
+        relation_graph: Arc<RelationGraph>,
+    ) -> Self {
+        Self {
+            plan_cache,
+            entity_graph,
+            relation_graph,
+        }
     }
 
     /// Build a query plan for the given DSQP request.
@@ -112,7 +128,7 @@ impl QueryPlanner {
         let primary = &req.table;
         let targets: Vec<String> = tables.iter().filter(|t| *t != primary).cloned().collect();
 
-        let paths = find_join_paths(primary, &targets, None);
+        let paths = find_join_paths(&self.relation_graph, primary, &targets, None);
         for (_target, hops) in paths {
             for hop in hops {
                 all_hops.push(JoinStep {
@@ -204,7 +220,7 @@ impl QueryPlanner {
 
     /// Find fields in filters that have indexes (indexed: true in EntitySchema).
     pub(crate) fn find_indexed_fields(&self, req: &DsqpRequest) -> Vec<String> {
-        let Some(entity) = get_entity(&req.table) else {
+        let Some(entity) = self.entity_graph.get(&req.table) else {
             return vec![];
         };
         let indexed_names: std::collections::HashSet<String> = entity

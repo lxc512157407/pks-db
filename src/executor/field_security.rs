@@ -8,7 +8,10 @@
 /// 与 schema 层的 hidden 合并生效。
 use std::collections::HashSet;
 
+use dashmap::DashMap;
 use serde_json::Value;
+
+use crate::entity::EntityDef;
 
 /// 对字符串值执行智能掩码
 ///
@@ -78,11 +81,17 @@ pub struct FieldSecurity {
 
 impl FieldSecurity {
     /// 从表名和请求层 sensitive 列表构建策略
-    pub fn from_table(table: &str, req_sensitive: &[String]) -> Self {
+    ///
+    /// 接收实例级 `entity_graph` 以查找 schema（Plan 4 P4.R1：替代全局 ENTITY_GRAPH）。
+    pub fn from_table(
+        table: &str,
+        req_sensitive: &[String],
+        entity_graph: &DashMap<String, EntityDef>,
+    ) -> Self {
         let mut hidden = HashSet::new();
         let mut sensitive = HashSet::new();
 
-        if let Some(entity) = crate::entity::get_entity(table) {
+        if let Some(entity) = entity_graph.get(table) {
             for f in &entity.fields {
                 if f.hidden {
                     hidden.insert(f.name.clone());

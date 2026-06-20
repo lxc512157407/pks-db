@@ -19,7 +19,7 @@ impl BitcaskBackend {
             })
             .map_err(|e| PksError::StorageError(e.to_string()))?;
 
-        let shared_fn = get_field_names(table);
+        let shared_fn = get_field_names(table, &self.entity_graph);
         let mut rows: Vec<Row> = Vec::with_capacity(values.len());
         for value_bytes in &values {
             let plain = self.open_value_bytes(value_bytes)?;

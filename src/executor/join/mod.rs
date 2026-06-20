@@ -34,7 +34,7 @@ impl DsqpExecutor {
         join_tables: &[String],
         is_left_join: bool,
     ) -> PksResult<DsqpResponse> {
-        let paths = validate_join_paths(&req.table, join_tables, &req.via)?;
+        let paths = validate_join_paths(&req.table, join_tables, &req.via, &self.relation_graph)?;
         let main_rows = self.scan_main_table_filtered(req)?;
         let join_keys = collect_join_keys(&paths);
         let main_fields = req.fields.get(&req.table).filter(|f| !f.is_empty());

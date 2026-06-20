@@ -29,7 +29,6 @@ static TEST_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 /// 创建内存 PksDb 并注册 users / orders / products 三张表
 fn setup_full_db() -> (PksDb, parking_lot::MutexGuard<'static, ()>) {
     let guard = TEST_LOCK.lock();
-    clear_entities();
 
     let db = PksDb::open_memory().expect("open_memory failed");
 
@@ -480,8 +479,6 @@ async fn test_batch_operations() {
 #[tokio::test]
 async fn test_data_persistence_across_reopen() {
     let guard = TEST_LOCK.lock();
-    clear_entities();
-
     let dir = tempfile::tempdir().expect("tempdir failed");
     let db_path = dir.path().join("persist_test.pksdb");
 
@@ -527,7 +524,6 @@ async fn test_data_persistence_across_reopen() {
     }
 
     // 第二阶段: 重新打开并验证
-    clear_entities();
     {
         let db = PksDb::open_path(&db_path).expect("reopen failed");
 
@@ -932,8 +928,6 @@ fn test_zone_map_pruning() {
 #[test]
 fn test_field_index_query() {
     let guard = TEST_LOCK.lock();
-    clear_entities();
-
     let engine = pks_db::storage::bitcask::PksEngine::open_memory().expect("open_memory failed");
     engine
         .create_namespace_with_index("indexed_users", &["status".into(), "city".into()])
@@ -1015,8 +1009,6 @@ fn test_field_index_query() {
 #[test]
 fn test_kv_separation_large_value() {
     let guard = TEST_LOCK.lock();
-    clear_entities();
-
     let engine = pks_db::storage::bitcask::PksEngine::open_memory().expect("open_memory failed");
     engine
         .create_namespace("blob_store")
@@ -1088,7 +1080,6 @@ fn test_kv_separation_large_value() {
 #[test]
 fn test_compact_data_consistency() {
     let guard = TEST_LOCK.lock();
-    clear_entities();
 
     let dir = tempfile::tempdir().expect("tempdir failed");
     let path = dir.path().join("compact_test.pksdb");

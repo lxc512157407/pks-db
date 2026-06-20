@@ -1,18 +1,20 @@
+use dashmap::DashMap;
+use pks_db::entity::graph::RelationGraph;
 use pks_db::entity::registry::*;
 use pks_db::entity::relation::{AccessLevel, NamespaceMode, RelationDef};
 use pks_db::entity::schema::{deserialize_entity, serialize_entity};
-use pks_db::entity::{find_join_path, find_join_paths, RELATION_GRAPH};
+use pks_db::entity::{find_join_path, find_join_paths};
 /// 实体模块测试
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use std::collections::HashMap;
 
-/// 全局测试互斥锁，防止并行测试操作 ENTITY_GRAPH 时互相干扰
-static TEST_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
-
-fn setup_test_entities() -> parking_lot::MutexGuard<'static, ()> {
-    let guard = TEST_LOCK.lock();
-    ENTITY_GRAPH.clear();
-    RELATION_GRAPH.adjacency.write().clear();
+/// 构造本地 entity_graph + relation_graph 实例并注册测试表。
+///
+/// 实例化后无需全局锁：每个测试持有独立的 DashMap/RelationGraph，
+/// 彼此隔离（Plan 4 P4.R1：删除全局 ENTITY_GRAPH/RELATION_GRAPH）。
+fn setup_test_entities() -> (DashMap<String, EntityDef>, RelationGraph) {
+    let eg: DashMap<String, EntityDef> = DashMap::new();
+    let rg = RelationGraph::new();
 
     let users = EntityDef {
         table_name: "users".into(),
@@ -128,18 +130,18 @@ fn setup_test_entities() -> parking_lot::MutexGuard<'static, ()> {
         ..Default::default()
     };
 
-    register_entity(users);
-    register_entity(orders);
-    register_entity(products);
-    register_entity(roles);
+    register_entity(&eg, &rg, users);
+    register_entity(&eg, &rg, orders);
+    register_entity(&eg, &rg, products);
+    register_entity(&eg, &rg, roles);
 
-    guard
+    (eg, rg)
 }
 
 #[test]
 fn test_field_attributes() {
-    let _guard = setup_test_entities();
-    let users = get_entity("users").unwrap();
+    let (eg, _rg) = setup_test_entities();
+    let users = get_entity(&eg, "users").unwrap();
     let indexed: Vec<&str> = users
         .indexed_fields()
         .iter()
@@ -156,8 +158,8 @@ fn test_field_attributes() {
 
 #[test]
 fn test_direct_join() {
-    let _guard = setup_test_entities();
-    let path = find_join_path("users", "orders", None).unwrap();
+    let (_eg, rg) = setup_test_entities();
+    let path = find_join_path(&rg, "users", "orders", None).unwrap();
     assert_eq!(path.len(), 1);
     assert_eq!(path[0].table, "orders");
     assert_eq!(path[0].source_key, "id");
@@ -166,9 +168,9 @@ fn test_direct_join() {
 
 #[test]
 fn test_transitive_join() {
-    let _guard = setup_test_entities();
+    let (_eg, rg) = setup_test_entities();
     // users → orders → products (2 hops)
-    let path = find_join_path("users", "products", None).unwrap();
+    let path = find_join_path(&rg, "users", "products", None).unwrap();
     assert_eq!(path.len(), 2);
     assert_eq!(path[0].table, "orders");
     assert_eq!(path[1].table, "products");
@@ -176,23 +178,24 @@ fn test_transitive_join() {
 
 #[test]
 fn test_no_path() {
-    let _guard = setup_test_entities();
+    let (_eg, rg) = setup_test_entities();
     // products 没有到 roles 的出边
-    let path = find_join_path("products", "roles", None);
+    let path = find_join_path(&rg, "products", "roles", None);
     assert!(path.is_none());
 }
 
 #[test]
 fn test_same_table() {
-    let _guard = setup_test_entities();
-    let path = find_join_path("users", "users", None).unwrap();
+    let (_eg, rg) = setup_test_entities();
+    let path = find_join_path(&rg, "users", "users", None).unwrap();
     assert!(path.is_empty());
 }
 
 #[test]
 fn test_multi_target_paths() {
-    let _guard = setup_test_entities();
+    let (_eg, rg) = setup_test_entities();
     let paths = find_join_paths(
+        &rg,
         "users",
         &["orders".into(), "products".into(), "roles".into()],
         None,
@@ -205,12 +208,12 @@ fn test_multi_target_paths() {
 
 #[test]
 fn test_add_remove_entity() {
-    let _guard = setup_test_entities();
+    let (eg, rg) = setup_test_entities();
     // 移除 orders → users到products的路径应断开
-    remove_entity("orders");
-    assert!(find_join_path("users", "products", None).is_none());
+    remove_entity(&eg, &rg, "orders");
+    assert!(find_join_path(&rg, "users", "products", None).is_none());
     // 到 roles 的直连路径仍可用
-    assert!(find_join_path("users", "roles", None).is_some());
+    assert!(find_join_path(&rg, "users", "roles", None).is_some());
 }
 
 #[test]

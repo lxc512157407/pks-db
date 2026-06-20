@@ -4,7 +4,7 @@
 /// 1. DsqpExecutor 缁撴瀯浣撳畾涔夛紙瀛楁澹版槑锛?
 /// 2. 鏋勯€犲嚱鏁?new()
 /// 3. 瀹炰緥瀛楁璁块棶鍣ㄦ柟娉?
-use crate::entity::EntityDef;
+use crate::entity::{EntityDef, RelationGraph};
 use crate::error::PksResult;
 use crate::protocol::{DsqpBatchTransaction, DsqpRequest, DsqpResponse};
 use crate::storage::alt_index::AltIndexManager;
@@ -36,7 +36,12 @@ pub struct DsqpExecutor {
     /// 鐢?PksDb 鎸佹湁鍏变韩 `Arc<DashMap>`锛屾墍鏈夎鐢熸墽琛屽櫒锛坅sync/backup/restore锛?
     /// 閫氳繃 `with_entity_graph` 娉ㄥ叆鍚屼竴浠藉紩鐢紝纭繚瀹炰緥鍐呬竴鑷淬€佽法瀹炰緥闅旂銆?
     pub(crate) entity_graph: Arc<DashMap<String, EntityDef>>,
-    /// 瀹炰緥绾х紦瀛樺懡鍚嶇┖闂?ID锛岄殧绂诲叏灞€鏌ヨ缂撳瓨涓殑鍚屽悕琛ㄦ煡璇紙Plan 4 澶氬疄渚嬪畨鍏級
+    /// 关系图实例（实例级隔离，Plan 4 P4.R1：替代全局 RELATION_GRAPH）
+    ///
+    /// 与 entity_graph 同源，由 PksDb 持有共享 Arc，所有衍生 executor 通过
+    /// with_relation_graph 注入同一份引用，确保 JOIN 路径查询实例内一致。
+    pub(crate) relation_graph: Arc<RelationGraph>,
+    /// 瀹炰緥绾х紦瀛樺懡鍚嶇┖闂?ID锛岄殧绂诲叏灞€鏌ヨ缂撳瓨涓殑鍚屽悕琛ㄦ煡锛紙Plan 4 澶氬疄測嬪畨鍏級
     pub(crate) instance_id: u64,
     /// 鍗曟鏌ヨ鏈€澶ц繑鍥炴潯鏁帮紙闃叉鍐呭瓨婧㈠嚭锛?
     pub(crate) max_limit: u64,
@@ -79,6 +84,7 @@ impl DsqpExecutor {
         Self {
             storage,
             entity_graph: Arc::new(DashMap::new()),
+            relation_graph: Arc::new(RelationGraph::new()),
             instance_id: EXECUTOR_INSTANCE_ID.fetch_add(1, Ordering::Relaxed),
             max_limit: 1000,
             vector_stores: RwLock::new(HashMap::new()),
@@ -108,6 +114,12 @@ impl DsqpExecutor {
     /// 鍚﹀垯璇ユ墽琛屽櫒灏嗕娇鐢ㄨ嚜甯︾殑绌烘敞鍐岃〃锛屽鑷?`verify_entity_table` 鍏ㄩ儴澶辫触銆?
     pub fn with_entity_graph(mut self, entity_graph: Arc<DashMap<String, EntityDef>>) -> Self {
         self.entity_graph = entity_graph;
+        self
+    }
+
+    /// 注入共享关系图实例（构造器模式，Plan 4 P4.R1 实例隔离）
+    pub fn with_relation_graph(mut self, relation_graph: Arc<RelationGraph>) -> Self {
+        self.relation_graph = relation_graph;
         self
     }
 

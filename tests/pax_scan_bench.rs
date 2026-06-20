@@ -1,12 +1,11 @@
 use pks_db::engine::PksDb;
 use pks_db::entity::relation::NamespaceMode;
-use pks_db::entity::{clear_entities, EntityDef, FieldDef, FieldType};
+use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::storage::pks_backend::StorageBackend;
 use std::collections::HashMap;
 use std::time::Instant;
 
 fn setup() -> (PksDb, PksDb) {
-    clear_entities();
     let entity = EntityDef {
         table_name: "users".into(),
         fields: vec![
@@ -49,7 +48,6 @@ fn setup() -> (PksDb, PksDb) {
     let db_bc = PksDb::open_memory().unwrap();
     db_bc.create_table(entity.clone()).unwrap();
 
-    clear_entities();
     let db_pax = PksDb::open_pax_memory().unwrap();
     db_pax.create_table(entity.clone()).unwrap();
 

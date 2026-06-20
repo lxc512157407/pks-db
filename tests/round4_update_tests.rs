@@ -1,5 +1,5 @@
 /// 第4轮：更新和删除高级测试
-use pks_db::entity::{clear_entities, EntityDef, FieldDef, FieldType};
+use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest, OrderBy, Pagination, SortDirection};
 use pks_db::PksDb;
 use serde_json::json;
@@ -9,7 +9,6 @@ static TEST_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
 fn setup_db() -> (PksDb, parking_lot::MutexGuard<'static, ()>) {
     let guard = TEST_LOCK.lock();
-    clear_entities();
     let db = PksDb::open_memory().expect("open_memory failed");
     let entity = EntityDef {
         table_name: "test".into(),

@@ -141,7 +141,9 @@ impl DsqpExecutor {
     }
 
     /// 从主备份文件读取 Entity 定义段
-    pub(super) fn read_entity_section<R: Read>(r: &mut R) -> PksResult<()> {
+    ///
+    /// 接收 `&self` 以访问实例级 entity_graph / relation_graph（Plan 4 P4.R1）。
+    pub(super) fn read_entity_section<R: Read>(&self, r: &mut R) -> PksResult<()> {
         let mut buf4 = [0u8; 4];
         r.read_exact(&mut buf4).map_err(Self::io_err)?;
         let count = u32::from_le_bytes(buf4) as usize;
@@ -152,7 +154,7 @@ impl DsqpExecutor {
             r.read_exact(&mut json).map_err(Self::io_err)?;
             let def: crate::entity::EntityDef = serde_json::from_slice(&json)
                 .map_err(|e| PksError::Internal(format!("Entity 反序列化失败: {}", e)))?;
-            crate::entity::register_entity(def);
+            crate::entity::register_entity(&self.entity_graph, &self.relation_graph, def);
         }
         Ok(())
     }

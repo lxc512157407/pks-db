@@ -4,7 +4,7 @@
 //! trait 实现仅做薄委托，保持 StorageBackend impl 块简洁。
 use crate::error::{PksError, PksResult};
 use crate::storage::bitcask_backend::open::BitcaskBackend;
-use crate::storage::bitcask_backend::serialize::deserialize_row;
+use crate::storage::bitcask_backend::serialize::deserialize_row_with_graph;
 use crate::storage::pks_backend::{Transaction, TransactionStatus};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -104,7 +104,7 @@ impl BitcaskBackend {
                     self.engine
                         .insert(table, &key_val.to_le_bytes(), bytes)
                         .map_err(|e| PksError::StorageError(e.to_string()))?;
-                    if let Some(row) = deserialize_row(bytes, table) {
+                    if let Some(row) = deserialize_row_with_graph(bytes, table, &self.entity_graph) {
                         self.record_cache
                             .write()
                             .entry(table.to_string())

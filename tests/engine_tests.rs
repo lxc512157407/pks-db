@@ -1,5 +1,5 @@
 #![allow(clippy::await_holding_lock)]
-use pks_db::entity::{clear_entities, EntityDef, FieldDef, FieldType};
+use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpBatchTransaction, DsqpOperation, DsqpRequest};
 /// PKS-DB 引擎测试
 use pks_db::PksDb;
@@ -13,8 +13,6 @@ static TEST_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 /// 创建内存 PksDb 并注册测试表（users / orders），返回 (db, guard)
 fn setup_memory_db() -> (PksDb, parking_lot::MutexGuard<'static, ()>) {
     let guard = TEST_LOCK.lock();
-    clear_entities();
-
     let db = PksDb::open_memory().expect("open_memory failed");
 
     let user_entity = EntityDef {
@@ -92,7 +90,6 @@ fn test_open_memory() {
 #[test]
 fn test_open_path() {
     let guard = TEST_LOCK.lock();
-    clear_entities();
     let dir = tempfile::tempdir().expect("tempdir failed");
     let db_path = dir.path().join("test_open.pksdb");
     let db = PksDb::open_path(&db_path).expect("open_path should succeed");
@@ -137,7 +134,6 @@ fn test_open_path() {
 #[test]
 fn test_create_table() {
     let guard = TEST_LOCK.lock();
-    clear_entities();
     let db = PksDb::open_memory().expect("open_memory failed");
 
     let entity = EntityDef {
@@ -388,7 +384,6 @@ async fn test_execute_batch_transaction_async() {
 #[test]
 fn test_list_tables() {
     let guard = TEST_LOCK.lock();
-    clear_entities();
     let db = PksDb::open_memory().expect("open_memory failed");
 
     let entity_a = EntityDef {
@@ -502,7 +497,6 @@ fn test_storage() {
 #[test]
 fn test_flush() {
     let guard = TEST_LOCK.lock();
-    clear_entities();
     let dir = tempfile::tempdir().expect("tempdir failed");
     let db_path = dir.path().join("test_flush.pksdb");
     let db = PksDb::open_path(&db_path).expect("open_path failed");

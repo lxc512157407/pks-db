@@ -1,5 +1,4 @@
 /// 过滤扫描辅助函数
-use crate::entity;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{parse_filter, FilterOp};
 use crate::storage::bitcask_backend::open::BitcaskBackend;
@@ -44,7 +43,7 @@ impl BitcaskBackend {
             if !is_primitive {
                 return false;
             }
-            if let Some(entity) = entity::get_entity(table) {
+            if let Some(entity) = self.entity_graph.get(table) {
                 entity.fields.iter().any(|f| f.indexed && f.name == **field)
             } else {
                 false
@@ -59,7 +58,7 @@ impl BitcaskBackend {
         let remaining_filters: Vec<(String, CompactValue, FilterOp)> = filters
             .iter()
             .filter(|(field, _val)| {
-                if let Some(entity) = entity::get_entity(table) {
+                if let Some(entity) = self.entity_graph.get(table) {
                     !entity.fields.iter().any(|f| f.indexed && f.name == **field)
                 } else {
                     true
@@ -72,7 +71,7 @@ impl BitcaskBackend {
             })
             .collect();
 
-        let shared_fn = get_field_names(table);
+        let shared_fn = get_field_names(table, &self.entity_graph);
         let entries = self
             .engine
             .query_by_field(table, idx_field, idx_val)

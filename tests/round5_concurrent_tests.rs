@@ -1,5 +1,5 @@
 /// 第5轮：并发和性能测试
-use pks_db::entity::{clear_entities, EntityDef, FieldDef, FieldType};
+use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::PksDb;
 use serde_json::json;
@@ -10,7 +10,7 @@ static TEST_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
 fn setup_db() -> (Arc<PksDb>, parking_lot::MutexGuard<'static, ()>) {
     let guard = TEST_LOCK.lock();
-    clear_entities();
+    // Plan 4 P4.R1：实例隔离，open_memory 自带空 entity_graph
     let db = PksDb::open_memory().expect("open_memory failed");
     let entity = EntityDef {
         table_name: "concurrent_test".into(),

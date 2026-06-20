@@ -76,11 +76,11 @@ impl super::McpServer {
 
     /// list_tables：列出所有表
     pub fn call_list_tables(&self) -> Result<String, String> {
-        let tables = crate::entity::list_entities();
+        let tables = self.db.list_tables();
         let table_info: Vec<Value> = tables
             .iter()
             .map(|t| {
-                if let Some(entity) = crate::entity::get_entity(t) {
+                if let Some(entity) = self.db.get_entity(t) {
                     let fields: Vec<Value> = entity
                         .fields
                         .iter()

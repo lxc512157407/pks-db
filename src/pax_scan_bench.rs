@@ -1,13 +1,13 @@
 #[cfg(test)]
 mod pax_scan_bench {
     use crate::engine::PksDb;
-    use crate::entity::{clear_entities, EntityDef, FieldDef, FieldType, NamespaceMode};
+    use crate::entity::{EntityDef, FieldDef, FieldType, NamespaceMode};
     use crate::storage::pks_backend::StorageBackend;
     use std::collections::HashMap;
     use std::time::Instant;
 
     fn setup() -> (PksDb, PksDb) {
-        clear_entities();
+        // Plan 4 P4.R1：实例隔离，PksDb 各自持有空 entity_graph
         let entity = EntityDef {
             table_name: "users".into(),
             fields: vec![
@@ -25,7 +25,6 @@ mod pax_scan_bench {
         let db_bc = PksDb::open_memory().unwrap();
         db_bc.create_table(entity.clone()).unwrap();
 
-        clear_entities();
         let db_pax = PksDb::open_pax_memory().unwrap();
         db_pax.create_table(entity.clone()).unwrap();
 

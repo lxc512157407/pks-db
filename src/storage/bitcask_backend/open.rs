@@ -40,6 +40,8 @@ pub struct BitcaskBackend {
     _gc_worker: Option<GcWorker>,
     /// Plan 3 S3.2：update_binary 新旧值相同跳过 insert 的累计次数（测试观测用）
     pub(crate) noop_skip_count: AtomicU64,
+    /// P4.R1：实例级 entity 注册表（替代全局 ENTITY_GRAPH，消除跨实例污染）
+    pub(crate) entity_graph: Arc<dashmap::DashMap<String, crate::entity::EntityDef>>,
 }
 
 impl BitcaskBackend {
@@ -74,6 +76,7 @@ impl BitcaskBackend {
             secure_provider: load_secure_provider(),
             _gc_worker: gc_worker,
             noop_skip_count: AtomicU64::new(0),
+            entity_graph: Arc::new(dashmap::DashMap::new()),
         })
     }
 
@@ -116,6 +119,7 @@ impl BitcaskBackend {
             secure_provider: load_secure_provider(),
             _gc_worker: gc_worker,
             noop_skip_count: AtomicU64::new(0),
+            entity_graph: Arc::new(dashmap::DashMap::new()),
         })
     }
 
@@ -128,9 +132,23 @@ impl BitcaskBackend {
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// P4.R1：注入外部 entity_graph 实例，支持多实例隔离。
+    ///
+    /// 构造后默认持有空 DashMap；上层（PksDb/DsqpExecutor）创建 BitcaskBackend 后
+    /// 调用此方法注入与自身同源的 entity_graph，确保 schema 与存储实例绑定。
+    pub fn with_entity_graph(
+        mut self,
+        eg: Arc<dashmap::DashMap<String, crate::entity::EntityDef>>,
+    ) -> Self {
+        self.entity_graph = eg;
+        self
+    }
+
     pub(crate) fn ensure_namespace(&self, table: &str) -> PksResult<()> {
         if self.engine.namespace_id(table).is_err() {
-            let indexed: Vec<String> = entity::get_entity(table)
+            let indexed: Vec<String> = self
+                .entity_graph
+                .get(table)
                 .map(|e| {
                     e.fields
                         .iter()
@@ -149,7 +167,7 @@ impl BitcaskBackend {
                     .map_err(|e| PksError::StorageError(e.to_string()))?;
             }
 
-            if let Some(ent) = entity::get_entity(table) {
+            if let Some(ent) = self.entity_graph.get(table) {
                 if let Some(pk) = ent.primary_key() {
                     if pk.field_type == entity::FieldType::I64 {
                         let cap = 65536;

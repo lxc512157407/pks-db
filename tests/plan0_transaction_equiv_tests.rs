@@ -11,7 +11,7 @@
 //! 参考：铁律 17（AAA 三段式）、铁律 23（功能保全）、铁律 13（诚实原则）。
 
 use pks_db::engine::PksDb;
-use pks_db::entity::{clear_entities, EntityDef};
+use pks_db::entity::EntityDef;
 use pks_db::protocol::{DsqpBatchTransaction, DsqpOperation, DsqpRequest};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pks_backend::StorageBackend;
@@ -29,7 +29,6 @@ static ENTITY_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 /// 创建内存 BitcaskBackend 并注册指定表名（无字段定义，字段从 data 推断）。
 fn setup_backend(table: &str) -> (BitcaskBackend, parking_lot::MutexGuard<'static, ()>) {
     let guard = ENTITY_LOCK.lock();
-    clear_entities();
     let backend = BitcaskBackend::open_memory().expect("open_memory 失败");
     backend
         .create_table(&EntityDef {
@@ -43,7 +42,6 @@ fn setup_backend(table: &str) -> (BitcaskBackend, parking_lot::MutexGuard<'stati
 /// 创建内存 PksDb 并注册指定表名。
 fn setup_db(table: &str) -> (PksDb, parking_lot::MutexGuard<'static, ()>) {
     let guard = ENTITY_LOCK.lock();
-    clear_entities();
     let db = PksDb::open_memory().expect("open_memory 失败");
     db.create_table(EntityDef {
         table_name: table.into(),
@@ -780,7 +778,6 @@ fn scenario7_commit_survives_restart() {
     // Phase 1：写入并 commit
     {
         let _g = ENTITY_LOCK.lock();
-        clear_entities();
         let db = PksDb::open_path(&path).expect("open_path 失败");
         db.create_table(EntityDef {
             table_name: "persist_t".into(),
@@ -851,7 +848,6 @@ fn scenario7_rollback_not_visible_after_flush() {
     // Phase 1：预置数据 + 事务内 update → rollback
     {
         let _g = ENTITY_LOCK.lock();
-        clear_entities();
         let db = PksDb::open_path(&path).expect("open_path");
         db.create_table(EntityDef {
             table_name: "rb_t".into(),

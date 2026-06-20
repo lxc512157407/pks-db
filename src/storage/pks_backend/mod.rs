@@ -72,9 +72,9 @@ pub trait StorageBackend: Send + Sync {
         values: std::collections::HashMap<String, serde_json::Value>,
         _txn_id: Option<&str>,
     ) -> crate::error::PksResult<()> {
-        let field_names = crate::entity::get_entity(table)
-            .map(|e| e.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>())
-            .unwrap_or_else(|| values.keys().cloned().collect());
+        // P4.R1：trait 默认实现无实例级 entity_graph，直接以 values 键序为字段序。
+        // 具体后端（BitcaskBackend/PaxBackend）会覆盖此方法并使用自身 entity_graph。
+        let field_names: Vec<String> = values.keys().cloned().collect();
         let compact_values = utils::values_to_compact(&values, &field_names);
         self.insert_binary(table, key, &compact_values)
     }
@@ -88,9 +88,9 @@ pub trait StorageBackend: Send + Sync {
         if rows.is_empty() {
             return Ok(());
         }
-        let field_names = crate::entity::get_entity(table)
-            .map(|e| e.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>())
-            .unwrap_or_else(|| rows[0].1.keys().cloned().collect());
+        // P4.R1：trait 默认实现无实例级 entity_graph，直接以首行 keys 为字段序。
+        // 具体后端会覆盖此方法并使用自身 entity_graph 保证字段顺序一致性。
+        let field_names: Vec<String> = rows[0].1.keys().cloned().collect();
 
         let binary_rows: Vec<(i64, Vec<CompactValue>)> = rows
             .iter()

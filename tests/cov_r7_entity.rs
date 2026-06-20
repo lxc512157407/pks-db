@@ -1,15 +1,15 @@
 /// 第7轮：Entity 实体定义测试
+use dashmap::DashMap;
+use pks_db::entity::graph::RelationGraph;
 use pks_db::entity::{
     clear_entities, get_entity, register_entity, remove_entity, EntityDef, FieldDef, FieldType,
 };
-use std::sync::Mutex;
 
-static TEST_LOCK: Mutex<()> = Mutex::new(());
-
-fn setup() -> std::sync::MutexGuard<'static, ()> {
-    let guard = TEST_LOCK.lock().unwrap();
-    clear_entities();
-    guard
+/// 构造本地 entity_graph + relation_graph 实例（Plan 4 P4.R1：实例隔离）。
+fn setup() -> (DashMap<String, EntityDef>, RelationGraph) {
+    let eg: DashMap<String, EntityDef> = DashMap::new();
+    let rg = RelationGraph::new();
+    (eg, rg)
 }
 
 #[test]
@@ -79,7 +79,7 @@ fn test_entity_def_fields() {
 
 #[test]
 fn test_register_and_get() {
-    let _g = setup();
+    let (eg, rg) = setup();
     let e = EntityDef {
         table_name: "test_t".into(),
         fields: vec![FieldDef {
@@ -90,20 +90,20 @@ fn test_register_and_get() {
         }],
         ..Default::default()
     };
-    register_entity(e);
-    assert!(get_entity("test_t").is_some());
-    assert_eq!(get_entity("test_t").unwrap().table_name, "test_t");
+    register_entity(&eg, &rg, e);
+    assert!(get_entity(&eg, "test_t").is_some());
+    assert_eq!(get_entity(&eg, "test_t").unwrap().table_name, "test_t");
 }
 
 #[test]
 fn test_get_nonexistent() {
-    let _g = setup();
-    assert!(get_entity("no_such").is_none());
+    let (eg, _rg) = setup();
+    assert!(get_entity(&eg, "no_such").is_none());
 }
 
 #[test]
 fn test_remove_entity() {
-    let _g = setup();
+    let (eg, rg) = setup();
     let e = EntityDef {
         table_name: "temp".into(),
         fields: vec![FieldDef {
@@ -114,36 +114,40 @@ fn test_remove_entity() {
         }],
         ..Default::default()
     };
-    register_entity(e);
-    assert!(get_entity("temp").is_some());
-    remove_entity("temp");
-    assert!(get_entity("temp").is_none());
+    register_entity(&eg, &rg, e);
+    assert!(get_entity(&eg, "temp").is_some());
+    remove_entity(&eg, &rg, "temp");
+    assert!(get_entity(&eg, "temp").is_none());
 }
 
 #[test]
 fn test_clear_entities() {
-    let _g = setup();
+    let (eg, rg) = setup();
     for i in 0..5 {
-        register_entity(EntityDef {
-            table_name: format!("t_{}", i),
-            fields: vec![FieldDef {
-                name: "id".into(),
-                field_type: FieldType::I64,
-                primary_key: true,
+        register_entity(
+            &eg,
+            &rg,
+            EntityDef {
+                table_name: format!("t_{}", i),
+                fields: vec![FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                }],
                 ..Default::default()
-            }],
-            ..Default::default()
-        });
+            },
+        );
     }
-    clear_entities();
+    clear_entities(&eg, &rg);
     for i in 0..5 {
-        assert!(get_entity(&format!("t_{}", i)).is_none());
+        assert!(get_entity(&eg, &format!("t_{}", i)).is_none());
     }
 }
 
 #[test]
 fn test_indexed_field() {
-    let _g = setup();
+    let (eg, rg) = setup();
     let e = EntityDef {
         table_name: "idx_test".into(),
         fields: vec![
@@ -162,83 +166,95 @@ fn test_indexed_field() {
         ],
         ..Default::default()
     };
-    register_entity(e);
-    let r = get_entity("idx_test").unwrap();
+    register_entity(&eg, &rg, e);
+    let r = get_entity(&eg, "idx_test").unwrap();
     assert!(r.fields[1].indexed);
     assert!(!r.fields[0].indexed);
 }
 
 #[test]
 fn test_multi_field_entity() {
-    let _g = setup();
-    register_entity(EntityDef {
-        table_name: "complex".into(),
-        fields: vec![
-            FieldDef {
-                name: "id".into(),
-                field_type: FieldType::I64,
-                primary_key: true,
-                ..Default::default()
-            },
-            FieldDef {
-                name: "name".into(),
-                field_type: FieldType::String,
-                ..Default::default()
-            },
-            FieldDef {
-                name: "age".into(),
-                field_type: FieldType::I64,
-                ..Default::default()
-            },
-            FieldDef {
-                name: "score".into(),
-                field_type: FieldType::F64,
-                ..Default::default()
-            },
-            FieldDef {
-                name: "active".into(),
-                field_type: FieldType::Bool,
-                ..Default::default()
-            },
-        ],
-        ..Default::default()
-    });
-    let r = get_entity("complex").unwrap();
+    let (eg, rg) = setup();
+    register_entity(
+        &eg,
+        &rg,
+        EntityDef {
+            table_name: "complex".into(),
+            fields: vec![
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "name".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "age".into(),
+                    field_type: FieldType::I64,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "score".into(),
+                    field_type: FieldType::F64,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "active".into(),
+                    field_type: FieldType::Bool,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+    );
+    let r = get_entity(&eg, "complex").unwrap();
     assert_eq!(r.fields.len(), 5);
     assert!(r.fields[0].primary_key);
 }
 
 #[test]
 fn test_register_overwrite() {
-    let _g = setup();
-    register_entity(EntityDef {
-        table_name: "overwrite".into(),
-        fields: vec![FieldDef {
-            name: "id".into(),
-            field_type: FieldType::I64,
-            primary_key: true,
-            ..Default::default()
-        }],
-        ..Default::default()
-    });
-    register_entity(EntityDef {
-        table_name: "overwrite".into(),
-        fields: vec![
-            FieldDef {
+    let (eg, rg) = setup();
+    register_entity(
+        &eg,
+        &rg,
+        EntityDef {
+            table_name: "overwrite".into(),
+            fields: vec![FieldDef {
                 name: "id".into(),
                 field_type: FieldType::I64,
                 primary_key: true,
                 ..Default::default()
-            },
-            FieldDef {
-                name: "extra".into(),
-                field_type: FieldType::String,
-                ..Default::default()
-            },
-        ],
-        ..Default::default()
-    });
-    let r = get_entity("overwrite").unwrap();
+            }],
+            ..Default::default()
+        },
+    );
+    register_entity(
+        &eg,
+        &rg,
+        EntityDef {
+            table_name: "overwrite".into(),
+            fields: vec![
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "extra".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+    );
+    let r = get_entity(&eg, "overwrite").unwrap();
     assert_eq!(r.fields.len(), 2);
 }
 

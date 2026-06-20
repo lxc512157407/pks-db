@@ -7,7 +7,7 @@ use std::sync::Arc;
 #[test]
 fn test_list_tables() {
     let guard = TEST_LOCK.lock();
-    clear_entities();
+    // Plan 4 P4.R1：实例隔离，open_memory 自带空 entity_graph
     let db = PksDb::open_memory().expect("open_memory failed");
 
     let entity_a = EntityDef {
@@ -121,7 +121,7 @@ fn test_storage() {
 #[test]
 fn test_flush() {
     let guard = TEST_LOCK.lock();
-    clear_entities();
+    // Plan 4 P4.R1：实例隔离，open_path 自带空 entity_graph
     let dir = tempfile::tempdir().expect("tempdir failed");
     let db_path = dir.path().join("test_flush.pksdb");
     let db = PksDb::open_path(&db_path).expect("open_path failed");

@@ -57,11 +57,16 @@ pub(super) fn row_snapshot_bytes(row: &Row, table: &str) -> Vec<u8> {
 // ========================================================================
 
 /// CompactValue 数组转 HashMap（字段名由 entity 定义）
+///
+/// P4.R1：接收实例级 entity_graph 参数，避免依赖全局 static ENTITY_GRAPH。
+/// 保留原 unwrap_or_default 行为：schema 未注册时返回空 map（CompactValue
+/// 不携带字段名，无法 fallback 到值自带字段名）。
 pub(super) fn compact_values_to_map(
     table: &str,
     values: &[CompactValue],
+    entity_graph: &dashmap::DashMap<String, crate::entity::EntityDef>,
 ) -> HashMap<String, Value> {
-    let field_names = crate::entity::get_entity(table)
+    let field_names = crate::entity::registry::get_entity(entity_graph, table)
         .map(|e| e.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>())
         .unwrap_or_default();
     let mut map = HashMap::new();
