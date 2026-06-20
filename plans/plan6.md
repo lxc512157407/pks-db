@@ -107,6 +107,27 @@
 
 ---
 
+> **✅ 审核者最终签字（2026-06-21，验收通过并关闭）**
+>
+> **状态**：✅ **验收通过，关闭**
+>
+> **核心验收结果**：
+> - P6.R1 ✅：config.rs open_with_config 接入 registry（L19: from_config，L20: create_persistent_backend_by，L36: registry 填充）
+> - P6.R1 ✅：export_config 读 plugins 状态（L55-58: registry.contains(...)）
+> - P6.R2 ✅：测试文件 #![cfg(any())] 已全部移除
+> - P6.R3 ✅：config.rs TODO 已清理
+> - P6.R4 ✅：lib.rs 声明 pub mod plugin
+>
+> **验证命令全部通过**：
+> - `cargo check --lib` → exit 0
+> - `cargo clippy --all-targets -- -D warnings` → exit 0
+> - `cargo test --test plugin_integration_tests` → 11 passed
+> - `cargo test --test plugin_registry_tests` → 27 passed
+> - `grep "BitcaskBackend::open_|PaxBackend::new" src/engine/` → 0 处
+> - `grep "create_memory_backend" src/engine/` → 3 处
+
+---
+
 ## 6.0 审核者返修任务清单（必须全部完成才能关闭 Plan 6）
 
 ### P6.R1 🚨 引擎接入插件（核心，最关键）
