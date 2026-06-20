@@ -18,9 +18,20 @@ impl StorageBackend for BitcaskBackend {
         Ok(())
     }
 
+    /// P4.R1：接收 PksDb 创建的 entity_graph Arc，替换自身空 DashMap。
+    ///
+    /// 使 storage 层的 schema 查询（get_field_names/deserialize_row_with_graph）
+    /// 能看到 create_table 写入的实体定义，修复 entity_graph 不同步问题。
+    fn inject_entity_graph(
+        &self,
+        entity_graph: std::sync::Arc<dashmap::DashMap<String, EntityDef>>,
+    ) {
+        *self.entity_graph.write() = entity_graph;
+    }
+
     fn insert_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
         self.ensure_namespace(table)?;
-        let field_names = get_field_names(table, &self.entity_graph);
+        let field_names = get_field_names(table, &self.entity_graph_arc());
         let row = Row {
             key,
             field_names: field_names.clone(),
@@ -34,7 +45,7 @@ impl StorageBackend for BitcaskBackend {
         if rows.is_empty() {
             return Ok(());
         }
-        let field_names = get_field_names(table, &self.entity_graph);
+        let field_names = get_field_names(table, &self.entity_graph_arc());
         let binary_rows: Vec<_> = rows
             .iter()
             .map(|(key, values)| {
@@ -61,7 +72,7 @@ impl StorageBackend for BitcaskBackend {
         txn_id: Option<&str>,
     ) -> PksResult<()> {
         self.ensure_namespace(table)?;
-        let field_names = get_field_names(table, &self.entity_graph);
+        let field_names = get_field_names(table, &self.entity_graph_arc());
         let row = hashmap_to_row(key, &values, &field_names);
         BitcaskBackend::insert_row_with_txn_impl(self, table, &row, txn_id)
     }
@@ -71,7 +82,7 @@ impl StorageBackend for BitcaskBackend {
         if rows.is_empty() {
             return Ok(());
         }
-        let field_names = get_field_names(table, &self.entity_graph);
+        let field_names = get_field_names(table, &self.entity_graph_arc());
         let binary_rows: Vec<_> = rows
             .iter()
             .map(|(k, v)| (*k, hashmap_to_row(*k, v, &field_names)))

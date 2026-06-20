@@ -28,7 +28,7 @@ impl BitcaskBackend {
         };
 
         let bytes = self.open_value_bytes(&bytes)?;
-        let row = deserialize_row_with_graph(&bytes, table, &self.entity_graph);
+        let row = deserialize_row_with_graph(&bytes, table, &self.entity_graph_arc());
         if let Some(row) = row {
             self.record_cache
                 .write()

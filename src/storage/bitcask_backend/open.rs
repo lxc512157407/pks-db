@@ -41,7 +41,12 @@ pub struct BitcaskBackend {
     /// Plan 3 S3.2：update_binary 新旧值相同跳过 insert 的累计次数（测试观测用）
     pub(crate) noop_skip_count: AtomicU64,
     /// P4.R1：实例级 entity 注册表（替代全局 ENTITY_GRAPH，消除跨实例污染）
-    pub(crate) entity_graph: Arc<dashmap::DashMap<String, crate::entity::EntityDef>>,
+    ///
+    /// 使用 RwLock<Arc<DashMap>> 以支持构造后注入（inject_entity_graph）。
+    /// PksDb::from_components 创建 entity_graph 后调用 inject_entity_graph
+    /// 将同一份 Arc 注入到此处，使 storage 层与 PksDb 共享 schema 注册表。
+    pub(crate) entity_graph:
+        parking_lot::RwLock<Arc<dashmap::DashMap<String, crate::entity::EntityDef>>>,
 }
 
 impl BitcaskBackend {
@@ -76,7 +81,7 @@ impl BitcaskBackend {
             secure_provider: load_secure_provider(),
             _gc_worker: gc_worker,
             noop_skip_count: AtomicU64::new(0),
-            entity_graph: Arc::new(dashmap::DashMap::new()),
+            entity_graph: parking_lot::RwLock::new(Arc::new(dashmap::DashMap::new())),
         })
     }
 
@@ -119,7 +124,7 @@ impl BitcaskBackend {
             secure_provider: load_secure_provider(),
             _gc_worker: gc_worker,
             noop_skip_count: AtomicU64::new(0),
-            entity_graph: Arc::new(dashmap::DashMap::new()),
+            entity_graph: parking_lot::RwLock::new(Arc::new(dashmap::DashMap::new())),
         })
     }
 
@@ -140,14 +145,25 @@ impl BitcaskBackend {
         mut self,
         eg: Arc<dashmap::DashMap<String, crate::entity::EntityDef>>,
     ) -> Self {
-        self.entity_graph = eg;
+        // mut self 拥有独占访问权，用 get_mut 免锁替换内部 Arc
+        *self.entity_graph.get_mut() = eg;
         self
+    }
+
+    /// 获取 entity_graph 的 Arc 引用（读锁后 clone Arc，避免长期持有读锁）。
+    ///
+    /// 调用方拿到 Arc 后可直接 `.get(table)` 或通过 deref 传给接受 `&DashMap` 的函数。
+    /// 临时 Arc 的生命周期由调用点的语句/块作用域保证。
+    pub(crate) fn entity_graph_arc(
+        &self,
+    ) -> Arc<dashmap::DashMap<String, crate::entity::EntityDef>> {
+        self.entity_graph.read().clone()
     }
 
     pub(crate) fn ensure_namespace(&self, table: &str) -> PksResult<()> {
         if self.engine.namespace_id(table).is_err() {
             let indexed: Vec<String> = self
-                .entity_graph
+                .entity_graph_arc()
                 .get(table)
                 .map(|e| {
                     e.fields
@@ -167,7 +183,7 @@ impl BitcaskBackend {
                     .map_err(|e| PksError::StorageError(e.to_string()))?;
             }
 
-            if let Some(ent) = self.entity_graph.get(table) {
+            if let Some(ent) = self.entity_graph_arc().get(table) {
                 if let Some(pk) = ent.primary_key() {
                     if pk.field_type == entity::FieldType::I64 {
                         let cap = 65536;

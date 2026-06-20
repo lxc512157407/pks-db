@@ -264,4 +264,16 @@ pub trait StorageBackend: Send + Sync {
     fn begin(&self, txn_id: &str) -> crate::error::PksResult<Transaction>;
     fn commit(&self, txn_id: &str) -> crate::error::PksResult<()>;
     fn rollback(&self, txn_id: &str) -> crate::error::PksResult<()>;
+
+    /// P4.R1：注入实例级 entity_graph，让 storage 层与 PksDb 共享同一份注册表。
+    ///
+    /// 默认空实现（不关心 entity 的后端无需覆盖）。
+    /// BitcaskBackend/PaxBackend 覆盖此方法，将传入的 Arc 存储到自身字段，
+    /// 使 create_table 写入的 schema 在存储层可见（修复 entity_graph 不同步问题）。
+    fn inject_entity_graph(
+        &self,
+        _entity_graph: std::sync::Arc<dashmap::DashMap<String, crate::entity::EntityDef>>,
+    ) {
+        // 默认空实现
+    }
 }

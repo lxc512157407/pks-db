@@ -46,15 +46,15 @@ impl BitcaskBackend {
             .map_err(|e| PksError::StorageError(e.to_string()))?
         {
             let plain = self.open_value_bytes(&bytes)?;
-            deserialize_row_with_graph(&plain, table, &self.entity_graph).unwrap_or_else(|| Row {
+            deserialize_row_with_graph(&plain, table, &self.entity_graph_arc()).unwrap_or_else(|| Row {
                 key,
-                field_names: get_field_names(table, &self.entity_graph),
+                field_names: get_field_names(table, &self.entity_graph_arc()),
                 values: SmallVec::new(),
             })
         } else {
             Row {
                 key,
-                field_names: get_field_names(table, &self.entity_graph),
+                field_names: get_field_names(table, &self.entity_graph_arc()),
                 values: SmallVec::new(),
             }
         };
@@ -164,15 +164,15 @@ impl BitcaskBackend {
             .map_err(|e| PksError::StorageError(e.to_string()))?
         {
             let plain = self.open_value_bytes(&bytes)?;
-            deserialize_row_with_graph(&plain, table, &self.entity_graph).unwrap_or_else(|| Row {
+            deserialize_row_with_graph(&plain, table, &self.entity_graph_arc()).unwrap_or_else(|| Row {
                 key,
-                field_names: get_field_names(table, &self.entity_graph),
+                field_names: get_field_names(table, &self.entity_graph_arc()),
                 values: SmallVec::new(),
             })
         } else {
             Row {
                 key,
-                field_names: get_field_names(table, &self.entity_graph),
+                field_names: get_field_names(table, &self.entity_graph_arc()),
                 values: SmallVec::new(),
             }
         };

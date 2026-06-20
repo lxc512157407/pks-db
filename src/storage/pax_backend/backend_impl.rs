@@ -27,7 +27,7 @@ impl StorageBackend for PaxBackend {
                     if p.extension().and_then(|e| e.to_str()) == Some("pax") {
                         if let Some(table_name) = p.file_stem().and_then(|s| s.to_str()) {
                             // P4.R1：从实例级 entity_graph 读取 schema，避免全局 static 污染多实例
-                            if let Some(entity) = self.entity_graph.get(table_name) {
+                            if let Some(entity) = self.entity_graph_arc().get(table_name) {
                                 if let Ok(table) = utils::load_table_from_file(&p, &entity) {
                                     tables.insert(table_name.to_string(), table);
                                 }
@@ -39,8 +39,8 @@ impl StorageBackend for PaxBackend {
         }
 
         let tables_ref = &self.tables;
-        // P4.R1：闭包外捕获 entity_graph 引用，避免闭包内借用 self 冲突
-        let entity_graph = &self.entity_graph;
+        // P4.R1：闭包外捕获 entity_graph Arc，避免闭包内借用 self 冲突
+        let entity_graph = self.entity_graph_arc();
         self.wal
             .wal_replay(|table, key, op| {
                 let mut tables =
@@ -75,6 +75,17 @@ impl StorageBackend for PaxBackend {
         let mut tables = write_tables(&self.tables)?;
         tables.insert(entity.table_name.clone(), PaxTable::new(entity));
         Ok(())
+    }
+
+    /// P4.R1：接收 PksDb 创建的 entity_graph Arc，替换自身空 DashMap。
+    ///
+    /// 使 storage 层的 schema 查询（compact_values_to_map / WAL 重放建表）
+    /// 能看到 create_table 写入的实体定义，修复 entity_graph 不同步问题。
+    fn inject_entity_graph(
+        &self,
+        entity_graph: Arc<dashmap::DashMap<String, EntityDef>>,
+    ) {
+        *self.entity_graph.write() = entity_graph;
     }
 
     fn insert(&self, table: &str, key: i64, values: HashMap<String, Value>) -> PksResult<()> {
@@ -113,7 +124,7 @@ impl StorageBackend for PaxBackend {
     }
 
     fn insert_binary(&self, table: &str, key: i64, values: &[CompactValue]) -> PksResult<()> {
-        let map = compact_values_to_map(table, values, &self.entity_graph);
+        let map = compact_values_to_map(table, values, &self.entity_graph_arc());
         self.wal
             .wal_append(table, key, PaxWalOp::Insert(map))
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
@@ -148,7 +159,7 @@ impl StorageBackend for PaxBackend {
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
         let mut tables = write_tables(&self.tables)?;
         let t = get_table_write(&mut tables, table)?;
-        let values = compact_values_to_map(table, updates, &self.entity_graph);
+        let values = compact_values_to_map(table, updates, &self.entity_graph_arc());
         t.update_row(key, &values);
         Ok(())
     }

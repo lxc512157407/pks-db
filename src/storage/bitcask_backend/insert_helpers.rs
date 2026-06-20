@@ -8,7 +8,7 @@ use std::collections::HashMap;
 impl BitcaskBackend {
     /// 更新单条记录的字段索引（仅对 EntityDef 中标记 indexed 的字段生效）。
     pub(crate) fn update_index(&self, table: &str, key: i64, values: &HashMap<String, Value>) {
-        let indexed_fields: Vec<String> = if let Some(entity) = self.entity_graph.get(table) {
+        let indexed_fields: Vec<String> = if let Some(entity) = self.entity_graph_arc().get(table) {
             entity
                 .fields
                 .iter()
@@ -42,7 +42,7 @@ impl BitcaskBackend {
 
     /// 批量更新多条记录的字段索引（与 update_index 语义一致，减少锁获取次数）。
     pub(crate) fn update_index_batch(&self, table: &str, rows: &[(i64, HashMap<String, Value>)]) {
-        let indexed_fields: Vec<String> = if let Some(entity) = self.entity_graph.get(table) {
+        let indexed_fields: Vec<String> = if let Some(entity) = self.entity_graph_arc().get(table) {
             entity
                 .fields
                 .iter()

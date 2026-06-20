@@ -43,6 +43,10 @@ impl PksDb {
         Self::validate_pipeline_components()?;
         let entity_graph = Arc::new(dashmap::DashMap::new());
         let relation_graph = Arc::new(RelationGraph::new());
+        // P4.R1：把 entity_graph 注入到 storage 后端，使其与 PksDb 共享同一份注册表。
+        // 这样 create_table 写入的 schema 在 storage 层的 get_field_names /
+        // deserialize_row_with_graph 查询中可见，修复 entity_graph 不同步问题。
+        storage.inject_entity_graph(Arc::clone(&entity_graph));
         let executor = Arc::new(
             DsqpExecutor::new(Arc::clone(&storage))
                 .with_entity_graph(Arc::clone(&entity_graph))

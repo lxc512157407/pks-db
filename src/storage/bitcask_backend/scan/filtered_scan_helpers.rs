@@ -43,7 +43,7 @@ impl BitcaskBackend {
             if !is_primitive {
                 return false;
             }
-            if let Some(entity) = self.entity_graph.get(table) {
+            if let Some(entity) = self.entity_graph_arc().get(table) {
                 entity.fields.iter().any(|f| f.indexed && f.name == **field)
             } else {
                 false
@@ -58,7 +58,7 @@ impl BitcaskBackend {
         let remaining_filters: Vec<(String, CompactValue, FilterOp)> = filters
             .iter()
             .filter(|(field, _val)| {
-                if let Some(entity) = self.entity_graph.get(table) {
+                if let Some(entity) = self.entity_graph_arc().get(table) {
                     !entity.fields.iter().any(|f| f.indexed && f.name == **field)
                 } else {
                     true
@@ -71,7 +71,7 @@ impl BitcaskBackend {
             })
             .collect();
 
-        let shared_fn = get_field_names(table, &self.entity_graph);
+        let shared_fn = get_field_names(table, &self.entity_graph_arc());
         let entries = self
             .engine
             .query_by_field(table, idx_field, idx_val)

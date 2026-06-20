@@ -79,9 +79,9 @@ impl BitcaskBackend {
         updates: &[CompactValue],
         old_bytes: &Option<Vec<u8>>,
     ) -> PksResult<(Row, Vec<u8>)> {
-        let field_names = get_field_names(table, &self.entity_graph);
+        let field_names = get_field_names(table, &self.entity_graph_arc());
         let mut row = if let Some(ref bytes) = old_bytes {
-            deserialize_row_with_graph(bytes, table, &self.entity_graph).unwrap_or_else(|| Row {
+            deserialize_row_with_graph(bytes, table, &self.entity_graph_arc()).unwrap_or_else(|| Row {
                 key,
                 field_names: field_names.clone(),
                 values: SmallVec::new(),

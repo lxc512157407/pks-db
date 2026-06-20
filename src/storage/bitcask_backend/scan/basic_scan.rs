@@ -16,7 +16,7 @@ impl BitcaskBackend {
                 return Ok(rows);
             }
         }
-        let shared_fn = get_field_names(table, &self.entity_graph);
+        let shared_fn = get_field_names(table, &self.entity_graph_arc());
         let capacity = self.engine.count(table).unwrap_or(0) as usize;
         if capacity == 0 {
             return Ok(Vec::new());
@@ -45,7 +45,7 @@ impl BitcaskBackend {
         if fields.is_empty() {
             return self.scan_impl(table);
         }
-        let shared_fn = get_field_names(table, &self.entity_graph);
+        let shared_fn = get_field_names(table, &self.entity_graph_arc());
         let field_indices: Vec<usize> = fields
             .iter()
             .filter_map(|f| shared_fn.iter().position(|s| s == f))

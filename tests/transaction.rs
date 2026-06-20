@@ -6,15 +6,19 @@ use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pks_backend::{CompactValue, StorageBackend};
 use serde_json::json;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 fn make_backend() -> BitcaskBackend {
     let backend = BitcaskBackend::open_memory().unwrap();
-    backend
-        .create_table(&EntityDef {
-            table_name: "accounts".into(),
-            ..Default::default()
-        })
-        .unwrap();
+    let entity = EntityDef {
+        table_name: "accounts".into(),
+        ..Default::default()
+    };
+    // P4.R1：创建 entity_graph 并注入到 backend（实例级隔离）
+    let entity_graph = Arc::new(dashmap::DashMap::new());
+    entity_graph.insert(entity.table_name.clone(), entity.clone());
+    backend.inject_entity_graph(entity_graph);
+    backend.create_table(&entity).unwrap();
     backend
 }
 

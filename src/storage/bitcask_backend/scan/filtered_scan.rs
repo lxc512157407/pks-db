@@ -99,7 +99,7 @@ impl BitcaskBackend {
             return self.scan_impl(table);
         }
 
-        let shared_fn = get_field_names(table, &self.entity_graph);
+        let shared_fn = get_field_names(table, &self.entity_graph_arc());
         let capacity = self.engine.count(table).unwrap_or(0) as usize;
         let mut rows: Vec<Row> = Vec::with_capacity(capacity);
 

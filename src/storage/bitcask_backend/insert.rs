@@ -189,7 +189,7 @@ impl BitcaskBackend {
         if rows.is_empty() {
             return Ok(());
         }
-        let field_names = get_field_names(table, &self.entity_graph);
+        let field_names = get_field_names(table, &self.entity_graph_arc());
         let binary_rows: Vec<_> = rows
             .iter()
             .map(|(key, values)| {

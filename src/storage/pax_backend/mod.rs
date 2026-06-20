@@ -51,7 +51,12 @@ pub struct PaxBackend {
     incremental: IncrementalCheckpoint,
     incremental_stats: parking_lot::Mutex<IncrementalStats>,
     /// P4.R1：实例级 entity 注册表（替代全局 ENTITY_GRAPH，消除跨实例污染）
-    pub(crate) entity_graph: Arc<dashmap::DashMap<String, crate::entity::EntityDef>>,
+    ///
+    /// 使用 RwLock<Arc<DashMap>> 以支持构造后注入（inject_entity_graph）。
+    /// PksDb::from_components 创建 entity_graph 后调用 inject_entity_graph
+    /// 将同一份 Arc 注入到此处，使 storage 层与 PksDb 共享 schema 注册表。
+    pub(crate) entity_graph:
+        parking_lot::RwLock<Arc<dashmap::DashMap<String, crate::entity::EntityDef>>>,
 }
 
 impl PaxBackend {
@@ -64,7 +69,7 @@ impl PaxBackend {
             transactions: RwLock::new(HashMap::new()),
             incremental: IncrementalCheckpoint::new(),
             incremental_stats: parking_lot::Mutex::new(IncrementalStats::default()),
-            entity_graph: Arc::new(dashmap::DashMap::new()),
+            entity_graph: parking_lot::RwLock::new(Arc::new(dashmap::DashMap::new())),
         }
     }
 
@@ -78,7 +83,7 @@ impl PaxBackend {
             transactions: RwLock::new(HashMap::new()),
             incremental: IncrementalCheckpoint::new(),
             incremental_stats: parking_lot::Mutex::new(IncrementalStats::default()),
-            entity_graph: Arc::new(dashmap::DashMap::new()),
+            entity_graph: parking_lot::RwLock::new(Arc::new(dashmap::DashMap::new())),
         })
     }
 
@@ -90,8 +95,18 @@ impl PaxBackend {
         mut self,
         eg: Arc<dashmap::DashMap<String, crate::entity::EntityDef>>,
     ) -> Self {
-        self.entity_graph = eg;
+        // mut self 拥有独占访问权，用 get_mut 免锁替换内部 Arc
+        *self.entity_graph.get_mut() = eg;
         self
+    }
+
+    /// 获取 entity_graph 的 Arc 引用（读锁后 clone Arc，避免长期持有读锁）。
+    ///
+    /// 调用方拿到 Arc 后可直接 `.get(table)` 或通过 deref 传给接受 `&DashMap` 的函数。
+    pub(crate) fn entity_graph_arc(
+        &self,
+    ) -> Arc<dashmap::DashMap<String, crate::entity::EntityDef>> {
+        self.entity_graph.read().clone()
     }
 
     /// 增量持久化
