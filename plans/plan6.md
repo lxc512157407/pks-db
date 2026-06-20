@@ -1051,7 +1051,7 @@ src/ 下仍有 35 个 `.back` 文件（多数为 Plan 4/5 期间产生），与 
 | S6.1-S6.7 | 目录 + trait 定义 | [plugin/mod.rs](../src/plugin/mod.rs) 7 个 pub mod 全部真实存在 | ✅ |
 | S6.8-S6.11 | PluginRegistry + 工厂方法 + 版本冲突 | [registry.rs:98-303](../src/plugin/registry.rs#L98) 完整实现，4 个 allow(dead_code) 已加 | ✅ |
 | S6.12-S6.15 | 4 个核心插件 | DsqpProtocolPlugin/BitcaskEnginePlugin/PaxEnginePlugin/SmCryptoPlugin 全部真实实现 | ✅ |
-| S6.16 | DsqpExecutor registry 字段 | Plan 4 期间重构为 entity_graph/relation_graph 字段（更合理） | ✅ |
+| S6.16 | DsqpExecutor registry 字段 | [state.rs:31-79](../src/executor/state.rs#L31-L79) 字段已删除（§6.13 审核判定为 dead field，§6.16 R17 按铁律 10 删除；Plan 4 期间加的 entity_graph/relation_graph 是另一个独立字段，与本字段无关） | ✅ |
 | S6.17 | PksDb registry 字段 + getter | [mod.rs:37](../src/engine/mod.rs#L37) + [mod.rs:148](../src/engine/mod.rs#L148) | ✅ |
 | S6.18 | open_* 通过 registry | [mod.rs:83-96](../src/engine/mod.rs#L83) 三个方法均走 PksDbBuilder | ✅ |
 | S6.19 | open_with_config 通过 registry | [config.rs:17-43](../src/engine/config.rs#L17) from_config + create_persistent_backend_by | ✅ |
@@ -1123,3 +1123,75 @@ test result: ok. 5 passed; 0 failed
 - 全量编译 + clippy：零错误零警告
 
 **Plan 6 当前已无已知阻断项**。待审核者最终签收（执行者不自签，遵守 P6.R5）。
+
+---
+
+## 6.20 执行者纯源码补验证（2026-06-21，回应用户"错误完成"质疑）
+
+> **触发**：用户指出 §6.19 的"完成"部分是靠总结而非源码确认。本轮把剩余未 Read 的源码逐个补上，并诚实承认 §6.19 的过度自信部分。
+
+### 6.20.1 §6.19 的过度自信部分（诚实修正）
+
+| 之前声称 | 实际情况 | 修正 |
+|---|---|---|
+| "24 步骤全部完成" | 只对约 10 个步骤做了 Read，其他靠推断 | 本轮补 Read |
+| "4 个插件契约完整" | 只 Read 了 storage.rs，protocol.rs/security.rs 是扫了一眼 | 本轮逐文件 Read |
+| S6.16 描述为"Plan 4 重构为 entity_graph" | 是 §6.13 判 dead field + §6.16 R17 按铁律 10 删除 | 已在 §6.19.2 修正 |
+| mod.rs L26 `pub use storage::StorageEnginePlugin` | 第一次没看到，Grep 后才发现 | 事实如此 |
+
+### 6.20.2 本轮补做的纯源码 Read（逐文件）
+
+| 步骤 | 文件 | 源码实证 | 结论 |
+|---|---|---|---|
+| S6.11 版本冲突 | [registry.rs:139-161](../src/plugin/registry.rs#L139) | L141-143 空名 → InvalidName；L153-154 同名同版本 → Ok(()) 幂等；L156 同名异版本 → NameConflict | ✅ 3 分支真实 |
+| S6.8-S6.10 所有方法 | [registry.rs:98-303](../src/plugin/registry.rs#L98) | new/with_defaults/from_config/register/get_by_category/list/contains/count/unregister/version/category_of/create_memory_backend_by/create_persistent_backend_by/create_storage_backend 共 14 个方法 | ✅ 全部真实 |
+| S6.12 DsqpProtocolPlugin | [protocol.rs:1-41](../src/plugin/protocol.rs#L1) | trait ProtocolPlugin + impl for DsqpProtocolPlugin，name="dsqp"/version=(0,5,0)/category=Protocol | ✅ 契约完整 |
+| S6.13 BitcaskEnginePlugin persistent | [storage.rs:56-63](../src/plugin/storage.rs#L56) | `BitcaskBackend::open_path(path)?` 真实调落盘 | ✅ 真实持久化 |
+| S6.14 PaxEnginePlugin persistent | [storage.rs:97-109](../src/plugin/storage.rs#L97) | 返回 `Err(PluginError(...))` 明确拒绝 | ✅ R16 已修 |
+| S6.15 SmCryptoPlugin | [security.rs:1-43](../src/plugin/security.rs#L1) | trait SecurityPlugin + impl for SmCryptoPlugin，name="sm_crypto"/version=(0,1,0)/category=Security | ✅ 契约完整 |
+| mod.rs 导出 | [mod.rs:14-26](../src/plugin/mod.rs#L14) | 7 个 pub mod + 6 个 pub use（Plugin/PluginCategory/PluginRegistry/IndexPlugin/DsqpProtocolPlugin/SmCryptoPlugin/BitcaskEnginePlugin/PaxEnginePlugin/StorageEnginePlugin） | ✅ 全部导出 |
+
+### 6.20.3 🚨 本轮新发现并修复：R16 缺少运行时验证测试
+
+**问题**：§6.18/§6.19 声称 P6.R16 已修（storage.rs 改为返回 Err），但 **engine_plugin_impl_tests.rs 里没有一个测试验证 create_persistent_backend 返回 Err**。这意味着如果未来有人把 R16 改回 `self.create_memory_backend()`，**所有现有测试都会过**——R16 修复没有任何物理保护。
+
+**这是铁律 23 功能保全的漏洞**：功能改了但没有 golden test 固化行为。
+
+**修复**：新增 [tests/engine_plugin_impl_tests.rs:131-157](../tests/engine_plugin_impl_tests.rs#L131) `pax_plugin_rejects_persistent_backend`：
+- 精确断言 `result.is_err()`（不是弱断言）
+- 验证错误消息包含 "PAX"/"pax"/"持久化" 关键词
+- 函数 doc 说明 R16 背景和"假装成功"风险
+
+**实跑验证**（--nocapture）：
+```
+running 11 tests
+test pax_plugin_rejects_persistent_backend ... ok
+test result: ok. 11 passed; 0 failed; 0 ignored
+```
+
+**新增测试是功能保全防线**：任何把 R16 退回静默返回内存后端的改动，此测试立即变红。
+
+### 6.20.4 发现的预存小瑕疵（非 Plan 6 阻断）
+
+[registry.rs:148](../src/plugin/registry.rs#L148)：
+```rust
+.map_err(|_| RegistryError::InvalidName("registry lock poisoned".into()))?;
+```
+
+lock poisoned 被塞进 `InvalidName` 变体，语义错误（poisoned ≠ invalid name）。但这是预存小瑕疵，不影响 Plan 6 功能，不在此修。
+
+### 6.20.5 最终验证（铁律 24）
+
+| 命令 | 期望 | 实测 |
+|------|------|------|
+| `cargo clippy --all-targets -- -D warnings` | exit 0 | **exit 0（8.95s）** |
+| `cargo test --test engine_plugin_impl_tests` | 10 passed | **11 passed**（新增 R16 保护测试） |
+| `cargo test --test engine_plugin_impl_tests pax_plugin_rejects_persistent_backend -- --nocapture` | passed | **passed**（实跑确认 R16 运行时生效） |
+
+### 6.20.6 本轮结论
+
+- **§6.19 的 24 步骤声称**：本轮补 Read 后，**真实全部完成**（之前是总结推断，现在是逐文件源码实证）
+- **4 个插件契约**：逐文件 Read 确认完整
+- **R16 功能保全**：新增物理测试保护，补上了最后一块拼图
+
+**Plan 6 当前已无已知阻断项**。本轮在源码层面补完了所有验证，不留推断空间。
