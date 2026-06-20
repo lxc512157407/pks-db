@@ -81,11 +81,11 @@ impl DsqpExecutor {
     /// 执行查询操作 - 智能路由入口
     pub fn execute_select(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         // 1. 复合查询检测（$or/$and/$not）
-        if Self::has_compound_filters(&req.filters) {
+        if self.has_compound_filters(&req.filters) {
             return self.execute_compound_query(req);
         }
         // 2. JOIN 检测（跨表关联）
-        let join_tables = Self::detect_join_tables(req);
+        let join_tables = self.detect_join_tables(req);
         if !join_tables.is_empty() {
             return self.execute_select_joined(req, &join_tables);
         }
@@ -111,7 +111,7 @@ impl DsqpExecutor {
                 }
                 None => {
                     // 缓存未命中，回退到正常解析并编译缓存
-                    let f = Self::extract_table_filters(&req.filters, &req.table);
+                    let f = self.extract_table_filters(&req.filters, &req.table);
                     if !f.is_empty() {
                         let new_fid = prepare_filter(&f);
                         tracing::debug!(filter_id = %new_fid, "OPT-7: 缓存未命中，已编译");
@@ -121,7 +121,7 @@ impl DsqpExecutor {
             }
         } else {
             // 无 filter_id，正常解析并预编译缓存供后续复用
-            let f = Self::extract_table_filters(&req.filters, &req.table);
+            let f = self.extract_table_filters(&req.filters, &req.table);
             if !f.is_empty() {
                 let fid = prepare_filter(&f);
                 tracing::debug!(filter_id = %fid, "OPT-7: 过滤条件已编译缓存");
@@ -222,7 +222,7 @@ impl DsqpExecutor {
 
     /// 尝试主键点查短路
     fn try_pk_short_circuit(&self, req: &DsqpRequest) -> PksResult<Option<DsqpResponse>> {
-        let filters = Self::extract_table_filters(&req.filters, &req.table);
+        let filters = self.extract_table_filters(&req.filters, &req.table);
         if let Some(row) = self.try_pk_lookup(&req.table, &filters)? {
             let security = FieldSecurity::from_table(&req.table, &req.sensitive);
             let data = vec![self.row_to_json(&row, req, &security)];
@@ -288,7 +288,7 @@ impl DsqpExecutor {
     ///
     /// 因此移除了 executor 层的无效 FilterOptimizer 调用，块级过滤完全由存储后端内部负责。
     fn execute_filtered_scan(&self, req: &DsqpRequest) -> PksResult<Vec<Row>> {
-        let filters = Self::extract_table_filters(&req.filters, &req.table);
+        let filters = self.extract_table_filters(&req.filters, &req.table);
         let rows = self.storage.scan_filtered(&req.table, &filters)?;
         tracing::debug!(
             table = %req.table,

@@ -29,7 +29,7 @@ impl DsqpExecutor {
     /// - 如果提供了 filters 但解析不出条件，拒绝删除（防止误删全表）
     pub fn execute_delete(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         // 1. 提取过滤条件
-        let filters = Self::extract_table_filters(&req.filters, &req.table);
+        let filters = self.extract_table_filters(&req.filters, &req.table);
 
         // 2. 安全检查：防止误删全表
         if !req.filters.is_empty() && filters.is_empty() {

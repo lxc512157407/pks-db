@@ -21,7 +21,7 @@ impl DsqpExecutor {
     /// - 更新成功的记录列表（更新后的数据）
     pub fn execute_update(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         // 1. 提取过滤条件
-        let filters = Self::extract_table_filters(&req.filters, &req.table);
+        let filters = self.extract_table_filters(&req.filters, &req.table);
 
         // A71: 全表保护 — 空 filters 时拒绝执行（防止误更新全表）
         if filters.is_empty() && req.filters.is_empty() {

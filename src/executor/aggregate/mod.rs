@@ -21,13 +21,13 @@ impl DsqpExecutor {
         })?;
 
         // A60: 检测并执行跨表 JOIN 聚合
-        let join_tables = Self::detect_join_tables(req);
+        let join_tables = self.detect_join_tables(req);
         if !join_tables.is_empty() {
             return self.execute_aggregate_joined_route(req, agg_spec, &join_tables);
         }
 
         // MM 快速路径：简单 COUNT(*) 无 GROUP BY 无 filter 无 HAVING → O(1)
-        let stf = Self::extract_table_filters(&req.filters, &req.table);
+        let stf = self.extract_table_filters(&req.filters, &req.table);
         if stf.is_empty()
             && agg_spec.group_by.is_empty()
             && agg_spec.having.is_empty()
