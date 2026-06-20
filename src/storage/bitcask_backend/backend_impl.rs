@@ -21,6 +21,16 @@ impl StorageBackend for BitcaskBackend {
         Ok(())
     }
 
+    fn drop_table(&self, table: &str) -> PksResult<()> {
+        // 清理 entity_graph 注册（Plan 4 核心：删除实例级 schema 记录）
+        self.entity_graph.read().remove(table);
+        // 清理行缓存与块索引，防止已删除表的残留查询
+        self.record_cache.write().remove(table);
+        self.block_indexes.write().remove(table);
+        // 注意：物理数据由 compaction/GC 回收，PksEngine 不提供 drop_namespace
+        Ok(())
+    }
+
     /// P4.R1：接收 PksDb 创建的 entity_graph Arc，替换自身空 DashMap。
     ///
     /// 使 storage 层的 schema 查询（get_field_names/deserialize_row_with_graph）

@@ -33,6 +33,7 @@ pub use utils::{apply_update_operation_to_value, eval_filter_op, filter_rows, pr
 pub trait StorageBackend: Send + Sync {
     fn open(&self, path: &std::path::Path) -> crate::error::PksResult<()>;
     fn create_table(&self, entity: &crate::entity::EntityDef) -> crate::error::PksResult<()>;
+    fn drop_table(&self, table: &str) -> crate::error::PksResult<()>;
 
     /// 全二进制写入（核心接口）
     fn insert_binary(

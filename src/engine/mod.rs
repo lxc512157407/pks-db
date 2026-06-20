@@ -113,6 +113,20 @@ impl PksDb {
         Ok(())
     }
 
+    /// 删除表（同时清理内存和持久化）
+    ///
+    /// P4.R1：删除 entity_graph 和 relation_graph 中的记录，
+    /// 同时删除 schema 文件，reopen 后不会重现。
+    pub fn drop_table(&self, table: &str) -> PksResult<()> {
+        // 删除 storage 中的表
+        self.storage.drop_table(table)?;
+        // 删除内存中的 entity 和 relation
+        crate::entity::remove_entity(&self.entity_graph, &self.relation_graph, table);
+        // 删除持久化的 schema 文件
+        entity_persist::delete_entity_schema(&self.persist_dir, table);
+        Ok(())
+    }
+
     /// 执行 DSQP 请求
     pub fn execute(&self, request: &DsqpRequest) -> PksResult<crate::protocol::DsqpResponse> {
         self.executor.execute(request)

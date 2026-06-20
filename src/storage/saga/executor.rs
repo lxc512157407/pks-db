@@ -61,7 +61,9 @@ impl SagaExecutor {
         }
     }
 
-    /// 追加一条日志条目到 WAL 日志文件
+    /// 追加一条日志条目到 WAL 日志文件（bincode 二进制格式，铁律 1 DSQP 协议）
+    ///
+    /// 格式：[4 字节 LE u32 长度前缀][bincode 序列化数据]
     pub fn write_journal_entry(
         journal_path: &Path,
         entry: &SagaJournalEntry,
@@ -71,12 +73,17 @@ impl SagaExecutor {
             .append(true)
             .open(journal_path)
             .map_err(|e| format!("打开日志文件失败: {}", e))?;
-        let line =
-            serde_json::to_string(entry).map_err(|e| format!("序列化日志条目失败: {}", e))?;
-        writeln!(file, "{}", line).map_err(|e| format!("写入日志文件失败: {}", e))
+        // 铁律 1：操作层用二进制序列化（禁止 JSON 文本）
+        let encoded =
+            bincode::serialize(entry).map_err(|e| format!("序列化日志条目失败: {}", e))?;
+        let len = encoded.len() as u32;
+        file.write_all(&len.to_le_bytes())
+            .map_err(|e| format!("写入日志长度失败: {}", e))?;
+        file.write_all(&encoded)
+            .map_err(|e| format!("写入日志数据失败: {}", e))
     }
 
-    /// 标记 saga 完成（写入完成标记行）
+    /// 标记 saga 完成（写入完成标记条目）
     pub fn mark_saga_complete(journal_path: &Path, saga_id: &str) -> Result<(), String> {
         let entry = SagaJournalEntry {
             saga_id: saga_id.to_string(),
@@ -88,20 +95,32 @@ impl SagaExecutor {
         Self::write_journal_entry(journal_path, &entry)
     }
 
-    /// 读取日志，返回未完成 saga 的所有步骤条目
+    /// 读取日志，返回未完成 saga 的所有步骤条目（bincode 二进制格式解析）
     pub fn recover_incomplete(journal_path: &Path) -> Result<Vec<SagaJournalEntry>, String> {
-        let content = std::fs::read_to_string(journal_path)
-            .map_err(|e| format!("读取日志文件失败: {}", e))?;
+        let data = std::fs::read(journal_path).map_err(|e| format!("读取日志文件失败: {}", e))?;
 
         let mut entries: Vec<SagaJournalEntry> = Vec::new();
         let mut completed_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut offset = 0;
 
-        for line in content.lines() {
-            if line.trim().is_empty() {
-                continue;
+        // 按长度前缀逐条解析 bincode 记录
+        while offset + 4 <= data.len() {
+            let len = u32::from_le_bytes([
+                data[offset],
+                data[offset + 1],
+                data[offset + 2],
+                data[offset + 3],
+            ]) as usize;
+            offset += 4;
+
+            if offset + len > data.len() {
+                return Err("日志文件损坏：记录长度超出文件边界".into());
             }
-            let entry: SagaJournalEntry =
-                serde_json::from_str(line).map_err(|e| format!("解析日志行失败: {}", e))?;
+
+            let entry: SagaJournalEntry = bincode::deserialize(&data[offset..offset + len])
+                .map_err(|e| format!("反序列化日志条目失败: {}", e))?;
+            offset += len;
+
             if entry.step_name == "__completed__" {
                 completed_ids.insert(entry.saga_id.clone());
             }

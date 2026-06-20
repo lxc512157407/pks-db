@@ -107,3 +107,43 @@ pub fn load_entity_graph(
 
     Ok(())
 }
+
+/// 删除单个 entity 的 schema 文件
+pub fn delete_entity_schema(persist_dir: &Option<std::path::PathBuf>, table: &str) {
+    let dir = match persist_dir {
+        Some(d) => {
+            if d.is_file() {
+                match d.parent() {
+                    Some(p) => p.to_path_buf(),
+                    None => return,
+                }
+            } else {
+                d.clone()
+            }
+        }
+        None => return,
+    };
+    let schema_path = dir.join("schemas").join(format!("{}.json", table));
+    let _ = std::fs::remove_file(&schema_path);
+}
+
+/// 清空所有 entity 的 schema 文件
+pub fn clear_entity_schemas(persist_dir: &Option<std::path::PathBuf>) {
+    let dir = match persist_dir {
+        Some(d) => {
+            if d.is_file() {
+                match d.parent() {
+                    Some(p) => p.to_path_buf(),
+                    None => return,
+                }
+            } else {
+                d.clone()
+            }
+        }
+        None => return,
+    };
+    let schemas_dir = dir.join("schemas");
+    if schemas_dir.exists() {
+        let _ = std::fs::remove_dir_all(&schemas_dir);
+    }
+}

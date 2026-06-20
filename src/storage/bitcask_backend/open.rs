@@ -11,7 +11,7 @@ use crate::storage::secure_record::provider_for_test;
 use crate::storage::secure_record::{provider_from_env, SharedCryptoProvider};
 use parking_lot::RwLock as PLRwLock;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 /// 已封存 Region 达到此数量时触发 GC 压缩（运行时可被 CAMAL 调整）
@@ -28,6 +28,7 @@ fn load_secure_provider() -> Option<SharedCryptoProvider> {
 #[allow(dead_code)]
 pub struct BitcaskBackend {
     pub(crate) engine: Arc<PksEngine>,
+    pub(crate) path: Option<PathBuf>,
     pub(crate) transactions: RwLock<HashMap<String, crate::storage::pks_backend::Transaction>>,
     #[allow(dead_code)]
     pub(crate) indexes: RwLock<HashMap<String, FieldIndex>>,
@@ -73,6 +74,7 @@ impl BitcaskBackend {
 
         Ok(Self {
             engine,
+            path: None,
             transactions: RwLock::new(HashMap::new()),
             indexes: RwLock::new(HashMap::new()),
             record_cache: PLRwLock::new(HashMap::new()),
@@ -116,6 +118,7 @@ impl BitcaskBackend {
 
         Ok(Self {
             engine,
+            path: Some(path.to_path_buf()),
             transactions: RwLock::new(HashMap::new()),
             indexes: RwLock::new(HashMap::new()),
             record_cache: PLRwLock::new(HashMap::new()),

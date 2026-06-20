@@ -206,9 +206,8 @@ impl PaxBackend {
             let name = entry.key().clone();
             let entity = entry.value().clone();
             let schema_path = schemas_dir.join(format!("{}.json", name));
-            let json = serde_json::to_string_pretty(&entity).map_err(|e| {
-                PksError::Internal(format!("序列化 entity {} 失败: {}", name, e))
-            })?;
+            let json = serde_json::to_string_pretty(&entity)
+                .map_err(|e| PksError::Internal(format!("序列化 entity {} 失败: {}", name, e)))?;
             std::fs::write(&schema_path, json)?;
         }
         drop(eg);

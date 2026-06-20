@@ -30,7 +30,9 @@ impl StorageBackend for PaxBackend {
                         if p.extension().and_then(|e| e.to_str()) == Some("json") {
                             if let Some(table_name) = p.file_stem().and_then(|s| s.to_str()) {
                                 if let Ok(json) = std::fs::read_to_string(&p) {
-                                    if let Ok(entity) = serde_json::from_str::<crate::entity::EntityDef>(&json) {
+                                    if let Ok(entity) =
+                                        serde_json::from_str::<crate::entity::EntityDef>(&json)
+                                    {
                                         eg.insert(table_name.to_string(), entity);
                                     }
                                 }
@@ -109,6 +111,20 @@ impl StorageBackend for PaxBackend {
                     let _ = std::fs::write(&schema_path, json);
                 }
             }
+        }
+        Ok(())
+    }
+
+    fn drop_table(&self, table: &str) -> PksResult<()> {
+        // 清理 entity_graph 注册
+        self.entity_graph.read().remove(table);
+        // 删除内存表
+        let mut tables = write_tables(&self.tables)?;
+        tables.remove(table);
+        // 删除物理文件（.pax 数据 + schemas/{table}.json 定义）
+        if !self.data_dir.as_os_str().is_empty() {
+            let _ = std::fs::remove_file(self.data_dir.join(format!("{}.pax", table)));
+            let _ = std::fs::remove_file(self.data_dir.join("schemas").join(format!("{}.json", table)));
         }
         Ok(())
     }
