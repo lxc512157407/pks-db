@@ -1,0 +1,66 @@
+{
+  "module": "BM25",
+  "description": "全文检索 BM25 行为基线 — DSQP 协议层（PksDb + DsqpRequest）",
+  "layer": "DSQP",
+  "api": "PksDb::execute(DsqpRequest)",
+  "test_file": "tests/golden_test.rs::golden_bm25_textsearch_returns_relevant_docs",
+  "entity": {
+    "table_name": "docs",
+    "fields": [
+      { "name": "id", "type": "I64", "primary_key": true },
+      { "name": "title", "type": "String" },
+      { "name": "content", "type": "String" }
+    ]
+  },
+  "operations": [
+    {
+      "step": 1,
+      "action": "Insert",
+      "operation": "DsqpOperation::Insert",
+      "data": { "title": "Doc0", "content": "the quick brown fox jumps over the lazy dog" },
+      "expected_status": "success"
+    },
+    {
+      "step": 2,
+      "action": "Insert",
+      "operation": "DsqpOperation::Insert",
+      "data": { "title": "Doc1", "content": "the slow brown turtle crawls under the lazy cat" },
+      "expected_status": "success"
+    },
+    {
+      "step": 3,
+      "action": "Insert",
+      "operation": "DsqpOperation::Insert",
+      "data": { "title": "Doc2", "content": "quick fox quick fox quick fox" },
+      "expected_status": "success"
+    },
+    {
+      "step": 4,
+      "action": "Insert",
+      "operation": "DsqpOperation::Insert",
+      "data": { "title": "Doc3", "content": "a brown dog runs fast" },
+      "expected_status": "success"
+    },
+    {
+      "step": 5,
+      "action": "Insert",
+      "operation": "DsqpOperation::Insert",
+      "data": { "title": "Doc4", "content": "lazy cat sleeps all day" },
+      "expected_status": "success"
+    },
+    {
+      "step": 6,
+      "action": "TextSearch",
+      "operation": "DsqpOperation::TextSearch",
+      "data": { "$text": "fox" },
+      "expected_status": "success",
+      "expected_results_contain_any": ["Doc0", "Doc2"],
+      "comment": "fox 出现在 Doc0 和 Doc2；Doc2 词频更高应排名靠前"
+    }
+  ],
+  "low_level_baseline": {
+    "api": "TextPostingIndex",
+    "test_file": "tests/golden_tests.rs",
+    "comment": "低层 BM25 引擎基线保留在 golden_tests.rs"
+  }
+}

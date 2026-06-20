@@ -11,20 +11,6 @@ use crate::storage::pks_backend::{CompactValue, Row};
 use serde_json::Value;
 use std::collections::HashMap;
 
-/// 判断过滤操作是否支持二进制匹配
-pub(super) fn is_binary_supported_op(op: &FilterOp) -> bool {
-    matches!(
-        op,
-        FilterOp::Eq(_)
-            | FilterOp::Ne(_)
-            | FilterOp::Gt(_)
-            | FilterOp::Gte(_)
-            | FilterOp::Lt(_)
-            | FilterOp::Lte(_)
-            | FilterOp::IsNull(_)
-    )
-}
-
 /// 从过滤值和 FilterOp 中提取用于二进制比较的 CompactValue
 ///
 /// 对范围运算符（$gt/$gte/$lt/$lte/$between），提取内部数值而非整个 JSON 对象。
@@ -37,56 +23,6 @@ pub(super) fn extract_filter_cv(val: &Value, op: &FilterOp) -> CompactValue {
         FilterOp::Between(lo, _hi) => CompactValue::I64(*lo as i64),
         _ => CompactValue::from_json_value(val.clone()),
     }
-}
-
-/// 从过滤条件中提取首个数值范围条件
-///
-/// 返回 (字段名, 候选下界, 候选上界)，用于 find_range_sorted。
-/// 候选范围为闭区间的超集，精确过滤由调用方完成。
-///
-/// 支持的操作符：$gt, $gte, $lt, $lte, $between
-/// - $lte/$between 的上界做 +1.0 扩展，确保候选集是精确匹配集的超集
-pub(super) fn extract_range_condition(
-    filters: &HashMap<String, Value>,
-) -> Option<(String, f64, f64)> {
-    for (field, val) in filters {
-        let obj = match val.as_object() {
-            Some(o) => o,
-            None => continue,
-        };
-        let mut low = f64::MIN;
-        let mut high = f64::MAX;
-        let mut found = false;
-
-        if let Some(v) = obj.get("$gt").and_then(|v| v.as_f64()) {
-            low = low.max(v);
-            found = true;
-        }
-        if let Some(v) = obj.get("$gte").and_then(|v| v.as_f64()) {
-            low = low.max(v);
-            found = true;
-        }
-        if let Some(v) = obj.get("$lt").and_then(|v| v.as_f64()) {
-            high = high.min(v);
-            found = true;
-        }
-        if let Some(v) = obj.get("$lte").and_then(|v| v.as_f64()) {
-            high = high.min(v + 1.0);
-            found = true;
-        }
-        if let Some(arr) = obj.get("$between").and_then(|v| v.as_array()) {
-            if arr.len() >= 2 {
-                low = low.max(arr[0].as_f64().unwrap_or(f64::MIN));
-                high = high.min(arr[1].as_f64().unwrap_or(f64::MAX) + 1.0);
-                found = true;
-            }
-        }
-
-        if found {
-            return Some((field.clone(), low, high));
-        }
-    }
-    None
 }
 
 #[allow(dead_code)]

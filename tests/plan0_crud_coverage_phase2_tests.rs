@@ -37,10 +37,7 @@ fn open_record_passes_through_plain_data_without_provider() {
     let result = open_record(None, plain).expect("明文应透传成功");
 
     // Assert — 原样返回，无修改
-    assert_eq!(
-        result, plain,
-        "明文数据应原样透传，不应被修改"
-    );
+    assert_eq!(result, plain, "明文数据应原样透传，不应被修改");
 }
 
 /// CRUD-06/17 分支 2：SecureRecord 数据存在但 provider 为 None 时必须返回错误。
@@ -118,10 +115,7 @@ fn open_record_handles_empty_data_as_plain() {
     let empty: &[u8] = &[];
 
     // 前置断言：空数据不是 SecureRecord
-    assert!(
-        !is_secure_record(empty),
-        "空数据不应被识别为 SecureRecord"
-    );
+    assert!(!is_secure_record(empty), "空数据不应被识别为 SecureRecord");
 
     // Act
     let result = open_record(None, empty).expect("空数据应透传");

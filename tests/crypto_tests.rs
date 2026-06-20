@@ -125,7 +125,10 @@ fn constant_time_eq_is_statistically_constant() {
     let measure = |b: &[u8]| -> u128 {
         let start = Instant::now();
         for _ in 0..N {
-            std::hint::black_box(constant_time_eq(std::hint::black_box(&a), std::hint::black_box(b)));
+            std::hint::black_box(constant_time_eq(
+                std::hint::black_box(&a),
+                std::hint::black_box(b),
+            ));
         }
         start.elapsed().as_nanos()
     };
@@ -142,7 +145,10 @@ fn constant_time_eq_is_statistically_constant() {
     assert!(
         ratio < 2.0,
         "常量时间失败：相等={}ns 首差={}ns 末差={}ns 比值={:.2}（应 < 2.0）",
-        t_equal, t_first, t_last, ratio
+        t_equal,
+        t_first,
+        t_last,
+        ratio
     );
 }
 

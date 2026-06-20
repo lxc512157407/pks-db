@@ -72,7 +72,7 @@ impl DsqpExecutor {
 
     /// 执行 Upsert 操作（主键点查短路优化）
     pub fn execute_upsert(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let filters = Self::extract_table_filters(&req.filters, &req.table);
+        let filters = self.extract_table_filters(&req.filters, &req.table);
 
         // 主键点查短路：避免 scan_filtered 全表扫描
         let existing = if filters.is_empty() {

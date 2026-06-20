@@ -69,7 +69,6 @@ impl StorageBackend for PaxBackend {
     }
 
     fn create_table(&self, entity: &EntityDef) -> PksResult<()> {
-        crate::entity::register_entity(entity.clone());
         let mut tables = write_tables(&self.tables)?;
         tables.insert(entity.table_name.clone(), PaxTable::new(entity));
         Ok(())

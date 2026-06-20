@@ -51,7 +51,6 @@ impl BitcaskBackend {
                             v.as_i64().unwrap_or(0),
                         )
                         .to_le_bytes()
-                        .to_vec()
                     })
                     .collect(),
                 max_values: row
@@ -62,7 +61,6 @@ impl BitcaskBackend {
                             v.as_i64().unwrap_or(0),
                         )
                         .to_le_bytes()
-                        .to_vec()
                     })
                     .collect(),
                 offset,

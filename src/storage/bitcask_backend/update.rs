@@ -70,30 +70,6 @@ impl BitcaskBackend {
             .insert(table, &key_bytes, &data)
             .map_err(|e| PksError::StorageError(e.to_string()))?;
 
-        // [DIAG] 立即验证 engine.get 是否返回刚写入的 data
-        let verify = self
-            .engine
-            .get(table, &key_bytes)
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
-        match &verify {
-            Some(v) if v == &data => {
-                eprintln!("DIAG_VERIFY: OK — get after insert matches written data");
-            }
-            Some(v) => {
-                eprintln!(
-                    "DIAG_VERIFY: MISMATCH — written {} bytes, got {} bytes. \
-                     written_tail={:02x?} got_tail={:02x?}",
-                    data.len(),
-                    v.len(),
-                    &data[data.len().saturating_sub(6)..],
-                    &v[v.len().saturating_sub(6)..],
-                );
-            }
-            None => {
-                eprintln!("DIAG_VERIFY: GET RETURNED NONE after insert!");
-            }
-        }
-
         self.record_cache
             .write()
             .entry(table.to_string())
@@ -136,22 +112,6 @@ impl BitcaskBackend {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             return Ok(());
         }
-        // [DIAG] 打印字节差异
-        if let Some(ref old) = old_bytes {
-            eprintln!(
-                "DIAG_UPDATE: table={} key={} old_len={} new_len={} \
-                 old_hdr={:02x?} new_hdr={:02x?} \
-                 old_tail={:02x?} new_tail={:02x?}",
-                table,
-                key,
-                old.len(),
-                data.len(),
-                &old[..old.len().min(17)],
-                &data[..data.len().min(17)],
-                &old[old.len().saturating_sub(10)..],
-                &data[data.len().saturating_sub(10)..],
-            );
-        }
 
         if let Some(ref old) = old_bytes {
             self.save_to_snapshot(table, key, old, txn_id)?;
@@ -160,27 +120,6 @@ impl BitcaskBackend {
         self.engine
             .insert(table, &key_bytes, &data)
             .map_err(|e| PksError::StorageError(e.to_string()))?;
-
-        // [DIAG] 验证 update 路径的 engine.get 一致性
-        let verify_up = self
-            .engine
-            .get(table, &key_bytes)
-            .map_err(|e| PksError::StorageError(e.to_string()))?;
-        match &verify_up {
-            Some(v) if v == &data => {
-                eprintln!("DIAG_VERIFY_UPDATE: OK len={}", v.len());
-            }
-            Some(v) => {
-                eprintln!(
-                    "DIAG_VERIFY_UPDATE: MISMATCH written={} got={}",
-                    data.len(),
-                    v.len()
-                );
-            }
-            None => {
-                eprintln!("DIAG_VERIFY_UPDATE: NONE");
-            }
-        }
 
         self.record_cache
             .write()

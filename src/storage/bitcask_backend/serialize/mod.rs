@@ -21,10 +21,7 @@ pub(crate) use types::decode_self_describing_payload;
 pub(crate) use row_codec::{deserialize_row, deserialize_row_shared, serialize_row};
 
 // 从 fast_scan 重导出
-pub(crate) use fast_scan::{
-    deserialize_row_projected_opt, fast_scan_row, fast_scan_values_v1_projected,
-    fast_scan_values_v2, fast_scan_values_v2_projected,
-};
+pub(crate) use fast_scan::{deserialize_row_projected_opt, fast_scan_row};
 
 // 从 field_match 重导出
 pub(crate) use field_match::raw_field_matches_binary;

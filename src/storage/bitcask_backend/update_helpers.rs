@@ -10,10 +10,10 @@ use crate::storage::pks_backend::{CompactValue, Row};
 use smallvec::SmallVec;
 
 impl BitcaskBackend {
-    /// 保存到事务快照
+    /// 保存旧值快照到显式事务；未传 txn_id 时写入所有活跃事务。
     ///
-    /// A75: 只在 `txn_id` 为 `Some(id)` 时保存到指定事务；
-    /// `None` 时跳过（非事务操作不需要快照）。
+    /// 直接 StorageBackend API 没有 txn 上下文参数，因此 begin 后的 update/delete
+    /// 需要通过活跃事务集合补齐快照归属；无活跃事务时自然跳过。
     pub(crate) fn save_to_snapshot(
         &self,
         table: &str,
@@ -21,22 +21,20 @@ impl BitcaskBackend {
         old_bytes: &[u8],
         txn_id: Option<&str>,
     ) -> PksResult<()> {
-        // A75: 非事务操作（txn_id=None）不保存快照
-        let id = match txn_id {
-            Some(id) => id,
-            None => return Ok(()),
-        };
-
         let snapshot_key = format!("{}\x00{}", table, key);
         let mut txns = self
             .transactions
             .write()
             .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?;
-        if let Some(txn) = txns.get_mut(id) {
-            if txn.status == crate::storage::pks_backend::TransactionStatus::Active
+
+        for (id, txn) in txns.iter_mut() {
+            let explicit_match = txn_id.is_some_and(|target| target == id);
+            if (txn_id.is_none() || explicit_match)
+                && txn.status == crate::storage::pks_backend::TransactionStatus::Active
                 && !txn.snapshot.contains_key(&snapshot_key)
             {
-                txn.snapshot.insert(snapshot_key, old_bytes.to_vec());
+                txn.snapshot
+                    .insert(snapshot_key.clone(), old_bytes.to_vec());
             }
         }
         Ok(())
@@ -45,29 +43,26 @@ impl BitcaskBackend {
     /// A76: 为事务保存插入记录快照（rollback 时删除该行）
     ///
     /// snapshot_key 格式 `insert:{table}\x00{key}`，old_bytes 为空。
-    /// A75: 只在 `txn_id` 为 `Some(id)` 时保存；`None` 时跳过。
+    /// 未传 txn_id 时写入所有活跃事务，以支持直接 StorageBackend API。
     pub(crate) fn save_insert_to_snapshot(
         &self,
         table: &str,
         key: i64,
         txn_id: Option<&str>,
     ) -> PksResult<()> {
-        // A75: 非事务操作不保存快照
-        let id = match txn_id {
-            Some(id) => id,
-            None => return Ok(()),
-        };
-
         let snapshot_key = format!("insert:{}\x00{}", table, key);
         let mut txns = self
             .transactions
             .write()
             .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?;
-        if let Some(txn) = txns.get_mut(id) {
-            if txn.status == crate::storage::pks_backend::TransactionStatus::Active
+
+        for (id, txn) in txns.iter_mut() {
+            let explicit_match = txn_id.is_some_and(|target| target == id);
+            if (txn_id.is_none() || explicit_match)
+                && txn.status == crate::storage::pks_backend::TransactionStatus::Active
                 && !txn.snapshot.contains_key(&snapshot_key)
             {
-                txn.snapshot.insert(snapshot_key, Vec::new());
+                txn.snapshot.insert(snapshot_key.clone(), Vec::new());
             }
         }
         Ok(())

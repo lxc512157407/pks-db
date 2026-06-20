@@ -98,9 +98,11 @@ impl VectorEngineRouter {
                 if obs.is_empty() {
                     None
                 } else {
+                    // VecDeque 不支持切片索引，用迭代器 skip 取最近 20 条计算平均召回率
                     let start_idx = obs.len().saturating_sub(20);
-                    let window = &obs[start_idx..];
-                    let avg = window.iter().map(|o| o.recall).sum::<f32>() / window.len() as f32;
+                    let count = obs.len() - start_idx;
+                    let recall_sum: f32 = obs.iter().skip(start_idx).map(|o| o.recall).sum();
+                    let avg = recall_sum / count as f32;
                     Some(avg)
                 }
             })

@@ -4,6 +4,8 @@
 //! 学习型自适应索引 + 查询负载预测。
 //! 核心思想：边查询边建索引，用历史查询预测未来查询并预构建索引。
 
+use std::collections::VecDeque;
+
 /// 查询范围（简化为 [low, high]）
 #[derive(Debug, Clone, Copy)]
 pub struct QueryRange {
@@ -17,7 +19,7 @@ pub struct QueryRange {
 /// 预先构建即将被查询的索引区域。比被动自适应索引快 1.2-5.6x。
 #[derive(Debug, Clone)]
 pub struct QueryWorkloadPredictor {
-    pub(crate) recent_queries: Vec<QueryRange>,
+    pub(crate) recent_queries: VecDeque<QueryRange>,
     pub(crate) window_size: usize,
     pub(crate) predicted_range: Option<QueryRange>,
     pub(crate) prediction_hits: u64,
@@ -27,7 +29,7 @@ pub struct QueryWorkloadPredictor {
 impl Default for QueryWorkloadPredictor {
     fn default() -> Self {
         Self {
-            recent_queries: Vec::new(),
+            recent_queries: VecDeque::new(),
             window_size: 20,
             predicted_range: None,
             prediction_hits: 0,
@@ -44,9 +46,9 @@ impl QueryWorkloadPredictor {
 
     /// 记录一个查询范围
     pub fn record_query(&mut self, range: QueryRange) {
-        self.recent_queries.push(range);
+        self.recent_queries.push_back(range);
         if self.recent_queries.len() > self.window_size {
-            self.recent_queries.remove(0);
+            self.recent_queries.pop_front();
         }
     }
 

@@ -14,7 +14,6 @@ impl StorageBackend for BitcaskBackend {
     }
 
     fn create_table(&self, entity: &EntityDef) -> PksResult<()> {
-        crate::entity::register_entity(entity.clone());
         self.ensure_namespace(&entity.table_name)?;
         Ok(())
     }

@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-
+// STATIC_OK: 原子内存ID生成器
 static MEMORY_ID: AtomicU64 = AtomicU64::new(1);
 
 /// 记忆类型

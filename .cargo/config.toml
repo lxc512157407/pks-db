@@ -1,0 +1,6 @@
+[build]
+target-dir = "D:/pks-cache/pks-db/target"
+
+[env]
+TEMP = "D:/pks-cache/pks-db/tmp"
+TMP = "D:/pks-cache/pks-db/tmp"

@@ -48,6 +48,8 @@
 | S7.17 | 添加 `CONTRIBUTING.md` 贡献指南 | `CONTRIBUTING.md` | ⬜ | 见返修说明 P8 |
 | S7.18 | 添加 `rust-toolchain.toml` 固定工具链版本 | `rust-toolchain.toml` | ⬜ | 见返修说明 P9 |
 | **S7.19** | **CI 脚本自测覆盖**：`scripts/` 下所有检查脚本必须有对应的测试，防止 Rust 版本升级后脚本失效 | `tests/ci_scripts_tests.rs` | ⬜ | 见返修说明 P10（新增） |
+| **S7.20** | **仓库级格式化收敛**：修复当前 `cargo fmt --check` 全项目 diff，不得由业务 Plan 顺手批量格式化 | 全项目 | ⬜ | 见返修说明 P11（新增） |
+| **S7.21** | **质量门禁归属规则落地**：Plan 7 负责 fmt/文件长度/Clippy/CI，Plan 9 负责测试比例迁移 | `plans/plan5.md`, `plans/plan7.md`, `plans/plan9.md` | ⬜ | 防止业务 Plan 混修历史债 |
 
 ---
 
@@ -164,10 +166,71 @@ components = ["clippy", "rustfmt"]
 
 | 验收项 | 检查方式 | 通过标准 | 当前状态 |
 |---|---|---|---|
-| 无 `.back` 文件 | 全项目搜索 | 0 个 | 需验证 |
-| 无 `*.tmp` 文件 | 全项目搜索 | 0 个 | 需验证 |
-| 无 `debug_*` 文件 | 全项目搜索 | 0 个 | 需验证 |
-| `.gitignore` 包含 target/ | 读 .gitignore | 已忽略构建产物 | 需验证 |
+| 无 `.back` 文件 | 全项目搜索 | 0 个 | ⚠️ 待清理（见下方清单） |
+| 无 `*.tmp` 文件 | 全项目搜索 | 0 个 | ✅ 无 |
+| 无 `debug_*` 文件 | 全项目搜索 | 0 个 | ✅ 无 |
+| `.gitignore` 包含 target/ | 读 .gitignore | 已忽略构建产物 | ✅ 已包含 |
+
+#### 备份文件清单（待审核通过后清理）
+
+| 序号 | 文件路径 | 用途 | 可删除条件 |
+|------|----------|------|-----------|
+| 1 | `.github/workflows/ci.yml.back` | CI 配置备份 | 新 CI 配置验证通过 |
+| 2 | `baseline/original/src/executor/dispatch.rs.back` | Plan 0 基线备份 | Plan 0 验收通过 |
+| 3 | `baseline/original/src/executor/dispatch_post.rs.back` | Plan 0 基线备份 | Plan 0 验收通过 |
+| 4 | `baseline/original/src/executor/state.rs.back` | Plan 0 基线备份 | Plan 0 验收通过 |
+| 5 | `baseline/original/src/storage/bitcask_backend/get.rs.back` | Plan 0 基线备份 | Plan 0 验收通过 |
+| 6 | `baseline/original/src/storage/bitcask_backend/insert.rs.back` | Plan 0 基线备份 | Plan 0 验收通过 |
+| 7 | `baseline/original/src/storage/bitcask_backend/open.rs.back` | Plan 0 基线备份 | Plan 0 验收通过 |
+| 8 | `benches/dsqp_benchmark.rs.back` | Benchmark 备份 | 新 benchmark 验证通过 |
+| 9 | `benches/full_benchmark.rs.back` | Benchmark 备份 | 新 benchmark 验证通过 |
+| 10 | `benches/optimization_benchmark.rs.back` | Benchmark 备份 | 新 benchmark 验证通过 |
+| 11 | `benches/pax_fair_benchmark.rs.back` | Benchmark 备份 | 新 benchmark 验证通过 |
+| 12 | `src/engine_admin_tests.rs.back` | 测试文件备份 | 新测试验证通过 |
+| 13 | `src/lib.rs.back` | 库入口备份 | 新入口验证通过 |
+| 14 | `src/bin/benchmark.rs.back` | 二进制备份 | 新二进制验证通过 |
+| 15 | `src/bin/bench_v38.rs.back` | 二进制备份 | 新二进制验证通过 |
+| 16 | `src/bin/bench_v38/tail.rs.back` | 二进制模块备份 | 新模块验证通过 |
+| 17 | `src/cache/result_cache.rs.back` | 缓存模块备份 | 新缓存验证通过 |
+| 18 | `src/engine/config.rs.back` | 引擎配置备份 | 新配置验证通过 |
+| 19 | `src/engine/mod.rs.back` | 引擎入口备份 | 新入口验证通过 |
+| 20 | `src/executor/dispatch_post.rs.back` | 执行器模块备份 | 新模块验证通过 |
+| 21 | `src/executor/mod.rs.back` | 执行器入口备份 | 新入口验证通过 |
+| 22 | `src/plugin/mod.rs.back` | 插件模块备份 | 新模块验证通过 |
+| 23 | `src/plugin/protocol.rs.back` | 插件协议备份 | 新协议验证通过 |
+| 24 | `src/plugin/registry.rs.back` | 插件注册备份 | 新注册验证通过 |
+| 25 | `src/plugin/security.rs.back` | 插件安全备份 | 新安全验证通过 |
+| 26 | `src/plugin/storage.rs.back` | 插件存储备份 | 新存储验证通过 |
+| 27 | `src/protocol/request.rs.back` | 协议请求备份 | 新请求验证通过 |
+| 28 | `src/storage/mod.rs.back` | 存储入口备份 | 新入口验证通过 |
+| 29 | `src/storage/bitcask/mod.rs.back` | Bitcask 模块备份 | 新模块验证通过 |
+| 30 | `src/storage/bitcask/engine/open.rs.back` | Bitcask 引擎备份 | 新引擎验证通过 |
+| 31 | `src/storage/bitcask_backend/get.rs.back` | Bitcask 后端备份 | 新后端验证通过 |
+| 32 | `src/storage/bitcask_backend/insert.rs.back` | Bitcask 后端备份 | 新后端验证通过 |
+| 33 | `src/storage/bitcask_backend/open.rs.back` | Bitcask 后端备份 | 新后端验证通过 |
+| 34 | `src/storage/bitcask_backend/update_helpers.rs.back` | Bitcask 助手备份 | 新助手验证通过 |
+| 35 | `src/storage/bitcask_backend/scan/basic_scan.rs.back` | Bitcask 扫描备份 | 新扫描验证通过 |
+| 36 | `src/storage/bitcask_backend/scan/filtered_scan.rs.back` | Bitcask 扫描备份 | 新扫描验证通过 |
+| 37 | `src/storage/storage_strategy/profile.rs.back` | 存储策略备份 | 新策略验证通过 |
+| 38 | `src/storage/vector/crack_ivf/mod.rs.back` | IVF 模块备份 | 新模块验证通过 |
+| 39 | `src/storage/vector/graph_gnn_rag/digra.rs.back` | GNN RAG 备份 | 新模块验证通过 |
+| 40 | `src/storage/vector/hybrid_optimizer/mod.rs.back` | 混合优化备份 | 新优化验证通过 |
+| 41 | `src/storage/vector/id_compression/compressor.rs.back` | ID 压缩备份 | 新压缩验证通过 |
+| 42 | `src/storage/vector/id_compression/mod.rs.back` | ID 压缩模块备份 | 新模块验证通过 |
+| 43 | `src/storage/vector/pdx_layout/pruning.rs.back` | PDX 剪枝备份 | 新剪枝验证通过 |
+| 44 | `src/storage/vector/quake_adaptive/mod.rs.back` | Quake 自适应备份 | 新自适应验证通过 |
+| 45 | `src/storage/vector/self_learning/core.rs.back` | 自学习备份 | 新模块验证通过 |
+| 46 | `src/storage/vector/store/search_extra.rs.back` | 搜索扩展备份 | 新扩展验证通过 |
+| 47 | `src/storage/vector/tests/bench_hybrid.rs.back` | 向量测试备份 | 新测试验证通过 |
+| 48 | `src/storage/vector/tests/mod.rs.back` | 向量测试模块备份 | 新模块验证通过 |
+| 49 | `src/storage/vector/turbo_quant/scheduler.rs.back` | Turbo Quant 备份 | 新调度验证通过 |
+| 50 | `src/storage/wal/group_commit.rs.back` | WAL 组提交备份 | 新提交验证通过 |
+| 51 | `tests/multi_instance_tests.rs.back` | 多实例测试备份 | 新测试验证通过 |
+
+**清理命令**（审核通过后执行）：
+```powershell
+Get-ChildItem -Recurse -Filter "*.back" | Remove-Item -Force
+```
 
 ### 7.6.5 具体阻塞修复（Plan 7 独有）
 
@@ -364,6 +427,26 @@ fn check_file_length_handles_empty_directory() {
 - 测试使用 `tempfile::tempdir()` 创建临时目录，不依赖工作目录（铁律 17）
 - 脚本必须有 `set -euo pipefail`（bash 严格模式）
 
+### P11 — 仓库级格式化收敛（新增）
+
+**归属规则**：`cargo fmt --check` 的全项目历史 drift 归 Plan 7，业务 Plan 不得为了关闭自身验收而批量格式化无关文件。
+
+**执行规则**：
+1. 先运行 `cargo fmt --check` 保存 diff 清单。
+2. 对 Plan 7 执行时，可运行 `cargo fmt` 一次性收敛全仓库格式。
+3. 格式化后必须运行 `cargo fmt --check`、`cargo check --all-targets`、`cargo clippy --all-targets -- -D warnings`。
+4. 若格式化触碰大量无关文件，提交说明必须明确这是 Plan 7 S7.20，不得混入业务语义改动。
+
+### P12 — 质量门禁归属规则（新增）
+
+| 门禁 | 负责 Plan | 规则 |
+|---|---|---|
+| `cargo fmt --check` | Plan 7 | 全仓库格式 drift 统一在 S7.20 处理 |
+| `scripts/check-file-length.sh` | Plan 7 | 全项目文件长度治理；业务 Plan 只负责自己新增/修改文件 |
+| `cargo clippy --all-targets -- -D warnings` | Plan 7 | 全项目零 warning 收敛；业务 Plan 不得新增 warning |
+| `scripts/check-test-ratio.sh` | Plan 9 | 铁律 16 测试迁移专项；Plan 7 只保证脚本进入 CI |
+| CI 脚本自测 | Plan 7 | `tests/ci_scripts_tests.rs` 覆盖脚本行为 |
+
 ---
 
 ## 7.8 返修优先级排序
@@ -380,6 +463,8 @@ fn check_file_length_handles_empty_directory() {
 | **P3** | S7.17 CONTRIBUTING.md | 社区入口 |
 | **P3** | S7.18 rust-toolchain.toml | 环境一致性 |
 | **P3** | S7.19 CI 脚本自测覆盖 | 确保 CI 本身不失效 |
+| **P2** | S7.20 仓库级格式化收敛 | 当前 `cargo fmt --check` 已失败，必须由 Plan 7 统一处理 |
+| **P2** | S7.21 质量门禁归属规则 | 防止业务 Plan 混修历史债 |
 
 ---
 
@@ -389,3 +474,44 @@ fn check_file_length_handles_empty_directory() {
 - S7.6 `crypto/retry.rs` 已存在，但需验证是否所有重试逻辑都统一使用了它
 - 当前 `cargo check --lib` 失败是 Plan 1（S1.23 统一 BitcaskConfig）和 Plan 7 的交叉问题
 - CI 配置和 CONTRIBUTING.md 是开源冲刺 60 分的必备项
+
+---
+
+## 7.10 审核者第一轮验收（2026-06-20，纯源码视角）
+
+> **触发原因**：用户要求审核 Plan 7。本轮仅核查 §7.7-§7.21 步骤清单与源码是否一致。
+
+### 7.10.1 🚨 虚假声明（违反铁律 9/13）
+
+plan7.md 有 3 处声称与源码不符：
+
+| §7.x 声称 | 文档状态 | 本轮源码实测 | 性质 |
+|---|---|---|---|
+| S7.7/S7.8 "cargo check --lib 当前失败" | ❌ 未完成 | **`cargo check --lib` exit 0** | 🚨 **虚假声明** |
+| S7.9 "camal_ops.rs 引用 gc_sealed_threshold" | ⬜ 未完成 | `grep gc_sealed_threshold` **0 匹配**，已全部改为 `gc_threshold_regions` | 🚨 **虚假声明** |
+| S7.15 ".bak = 0" | ✅ 完成 | **40 个 .back 文件**（src/ 下） | 🚨 **虚假声明** |
+
+### 7.10.2 已真实完成（5 项）
+
+| 步骤 | 源码实测 | 结论 |
+|---|---|---|
+| S7.14 cargo fmt | `cargo fmt --check` exit 0 | ✅ |
+| S7.12 clippy | `cargo clippy --lib -- -D warnings` exit 0 | ✅ |
+| S7.16 CI 配置 | ci.yml 80 行，check + coverage + rust-cache | ✅ |
+| S7.17 CONTRIBUTING.md | 67 行，含开发环境/代码规范/提交规范/PR流程/测试要求 | ✅ |
+| S7.18 rust-toolchain.toml | channel=stable + clippy + rustfmt | ✅ |
+
+### 7.10.3 未完成项（4 项）
+
+| # | 步骤 | 严重度 |
+|---|---|---|
+| P7.R1 | tests/ci_scripts_tests.rs 不存在 | 🚨 阻断 |
+| P7.R2 | check-comment-density.sh 不存在 | 🚨 阻断 |
+| P7.R3 | ci.yml 缺 check-comment-density 调用 | 🚨 阻断 |
+| P7.R4 | CONTRIBUTING.md 内容错误（300行应为400/600，14条应为23条） | 阻断 |
+
+> **.back 文件（40 个）归审核者删除（决策 8），不作为执行者返修任务**。
+
+### 7.10.4 签收判定
+
+**Plan 7 当前状态：❌ 不能签收**（P7.R1-R4 未完成）。.back 文件由审核者逐步清理。

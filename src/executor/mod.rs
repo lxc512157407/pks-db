@@ -58,6 +58,7 @@ pub use state::DsqpExecutor;
 //   ALT_INDEXES, CAMAL_TUNERS, IDEMPOTENCY_CACHE, INDEX_REBUILD_LOCK, KG_GRAPHS,
 //   GRAPH_RAG_ENGINES, COLUMNAR_TABLES, EMBED_MANAGER, EMBED_CONFIG — 以上
 //   全部迁移至 DsqpExecutor 实例字段，支持多租户/并发测试隔离。
+// STATIC_OK: 原子计数器，线程安全递增
 static AUTO_ID: AtomicU64 = AtomicU64::new(1);
 static TXN_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 

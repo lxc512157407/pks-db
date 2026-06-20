@@ -6,7 +6,7 @@
 /// 用途：
 /// - 预测热门 term（用于预取索引）
 /// - 为自适应调参提供依据
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use super::super::tokenizer::tokenize;
 
@@ -15,7 +15,7 @@ pub struct QueryPredictor {
     /// term → 出现次数
     term_freq: HashMap<String, u32>,
     /// 最近 N 条查询
-    window: Vec<Vec<String>>,
+    window: VecDeque<Vec<String>>,
     /// 窗口大小
     window_size: usize,
 }
@@ -25,7 +25,7 @@ impl QueryPredictor {
     pub fn new(window_size: usize) -> Self {
         Self {
             term_freq: HashMap::new(),
-            window: Vec::new(),
+            window: VecDeque::new(),
             window_size,
         }
     }
@@ -36,14 +36,15 @@ impl QueryPredictor {
         for token in &tokens {
             *self.term_freq.entry(token.clone()).or_insert(0) += 1;
         }
-        self.window.push(tokens);
+        self.window.push_back(tokens);
         if self.window.len() > self.window_size {
-            let old = self.window.remove(0);
-            for token in &old {
-                if let Some(count) = self.term_freq.get_mut(token) {
-                    *count = count.saturating_sub(1);
-                    if *count == 0 {
-                        self.term_freq.remove(token);
+            if let Some(old) = self.window.pop_front() {
+                for token in &old {
+                    if let Some(count) = self.term_freq.get_mut(token) {
+                        *count = count.saturating_sub(1);
+                        if *count == 0 {
+                            self.term_freq.remove(token);
+                        }
                     }
                 }
             }

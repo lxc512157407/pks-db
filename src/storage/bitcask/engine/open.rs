@@ -1,14 +1,16 @@
 use super::error::EngineResult;
 use super::fidx_worker::start_fidx_worker;
+use super::namespace::NamespaceRuntime;
 use super::PksEngine;
 use super::ZoneMapStrategyStats;
+use crate::storage::bitcask::format;
 use crate::storage::bitcask::journal::SyncPolicy;
 use crate::storage::bitcask::region::RegionManager;
 use crate::storage::bitcask::vlog::VLogManager;
 use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 impl PksEngine {
@@ -20,7 +22,7 @@ impl PksEngine {
         let regions = RegionManager::open(path, sync_policy)?;
         let vlog = VLogManager::open(path)?;
         let namespaces = Arc::new(RwLock::new(HashMap::new()));
-        let (sender, handle) = start_fidx_worker(namespaces.clone());
+        let (sender, handle) = start_fidx_worker();
         let engine = Self {
             regions,
             vlog,
@@ -35,14 +37,68 @@ impl PksEngine {
             zone_map_threshold: std::sync::atomic::AtomicU32::new(0.3f32.to_bits()),
             zone_map_stats: std::sync::Mutex::new(ZoneMapStrategyStats::default()),
         };
+        engine.recover_runtime_state()?;
         Ok(engine)
+    }
+
+    /// 从持久化 journal 恢复 namespace、hash index、live_keys、record_count 和字段索引。
+    fn recover_runtime_state(&self) -> EngineResult<()> {
+        use crate::storage::bitcask::index::ReplaceResult;
+
+        let records = self.regions.recovery_scan()?;
+        for (payload, _) in &records {
+            if let format::Record::Namespace {
+                ns_id,
+                name,
+                indexed_fields,
+            } = format::decode_record(payload)?
+            {
+                let rt = Arc::new(NamespaceRuntime::new_with_indexed_fields(
+                    ns_id,
+                    String::from_utf8_lossy(name).to_string(),
+                    &indexed_fields,
+                ));
+                self.namespaces.write().insert(ns_id, Arc::clone(&rt));
+                self.namespace_names.write().insert(rt.name.clone(), ns_id);
+                self.next_ns_id
+                    .fetch_max(ns_id as u64 + 1, Ordering::AcqRel);
+            }
+        }
+
+        for (payload, offset) in records {
+            match format::decode_record(&payload)? {
+                format::Record::Insert {
+                    ns_id, key, value, ..
+                } => {
+                    if let Some(ns) = self.namespaces.read().get(&ns_id).cloned() {
+                        let result = ns.index.replace(key, offset, |_| None);
+                        ns.live_keys.write().insert(key.to_vec());
+                        if matches!(result, ReplaceResult::Inserted) {
+                            ns.record_count.fetch_add(1, Ordering::AcqRel);
+                        }
+                        ns.field_indexes.write().insert_record(value, offset);
+                    }
+                }
+                format::Record::Remove { ns_id, key } => {
+                    if let Some(ns) = self.namespaces.read().get(&ns_id).cloned() {
+                        if let Some(old_offset) = ns.index.remove(key, |_| true) {
+                            ns.field_indexes.write().remove_by_ptr(old_offset);
+                            ns.live_keys.write().remove(key);
+                            ns.record_count.fetch_sub(1, Ordering::AcqRel);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     pub fn open_memory() -> EngineResult<Self> {
         let regions = RegionManager::open_memory()?;
         let vlog = VLogManager::open_memory()?;
         let namespaces = Arc::new(RwLock::new(HashMap::new()));
-        let (sender, handle) = start_fidx_worker(namespaces.clone());
+        let (sender, handle) = start_fidx_worker();
         Ok(Self {
             regions,
             vlog,

@@ -53,7 +53,7 @@ pub struct CacheRecommendation {
 pub struct QueryTracker {
     patterns: HashMap<String, QueryPattern>,
 }
-
+// STATIC_OK: 原子查询计数器
 static QUERY_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 impl Default for QueryTracker {

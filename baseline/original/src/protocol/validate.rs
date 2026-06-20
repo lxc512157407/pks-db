@@ -1,0 +1,103 @@
+/// Request validation logic
+use serde_json::Value;
+
+use super::operation::DsqpOperation;
+use super::request::DsqpRequest;
+
+/// VAL1 修复：绝对上限，即使调用方误传 u64::MAX 也能限制。
+///
+/// 单次查询返回 100 万条记录已足以覆盖所有合理场景；
+/// 超过此值几乎必然是调用方错误或恶意请求。
+pub const ABSOLUTE_MAX_LIMIT: u64 = 1_000_000;
+
+/// VAL1：带默认限值的校验入口（推荐使用）。
+///
+/// 使用 `ABSOLUTE_MAX_LIMIT` 作为既定上限，调用方无需传参，
+/// 也无法通过传入 u64::MAX 让限制形同虚设。
+pub fn validate_request_default(req: &DsqpRequest) -> crate::error::PksResult<()> {
+    validate_request(req, ABSOLUTE_MAX_LIMIT)
+}
+
+pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> crate::error::PksResult<()> {
+    if req.table.is_empty() {
+        return Err(crate::error::PksError::ValidationError(
+            "table is empty".into(),
+        ));
+    }
+    // VAL1：绝对上限兜底 — 即使调用方传入 u64::MAX，也按 ABSOLUTE_MAX_LIMIT 截断
+    let effective_limit = max_limit.min(ABSOLUTE_MAX_LIMIT);
+    if let Some(pag) = &req.pagination {
+        if pag.limit == 0 || pag.limit > effective_limit {
+            return Err(crate::error::PksError::CapacityExceeded(format!(
+                "limit must be 1-{} (absolute max enforced)",
+                effective_limit
+            )));
+        }
+    }
+    for (key, val) in &req.filters {
+        if key.starts_with('_') || key.starts_with('$') {
+            continue;
+        }
+        validate_value_depth(val, 4)?;
+    }
+    if req.operation == DsqpOperation::Aggregate && req.aggregate.is_none() {
+        return Err(crate::error::PksError::ValidationError(
+            "Aggregate requires aggregate spec".into(),
+        ));
+    }
+    // B19: data payload 大小校验，防止超大请求导致内存耗尽
+    const MAX_DATA_SIZE: usize = 16 * 1024 * 1024; // 16 MB
+    let data_size = serde_json::to_vec(&req.data).map(|v| v.len()).unwrap_or(0);
+    if data_size > MAX_DATA_SIZE {
+        return Err(crate::error::PksError::CapacityExceeded(format!(
+            "data payload size {} bytes exceeds limit {} bytes",
+            data_size, MAX_DATA_SIZE
+        )));
+    }
+    Ok(())
+}
+
+fn validate_value_depth(val: &Value, max_depth: usize) -> crate::error::PksResult<()> {
+    // VAL2 修复：增加总节点计数限制，防止宽而浅的 JSON 导致遍历开销过大
+    let mut node_count = 0usize;
+    validate_depth(val, 0, max_depth, &mut node_count)
+}
+
+/// VAL2: 总节点数上限，防止宽而浅的 JSON 导致 CPU 耗尽
+const MAX_VALUE_NODES: usize = 100_000;
+
+fn validate_depth(
+    val: &Value,
+    current: usize,
+    max: usize,
+    node_count: &mut usize,
+) -> crate::error::PksResult<()> {
+    *node_count += 1;
+    // VAL2: 超过总节点数上限则拒绝，防止 DoS
+    if *node_count > MAX_VALUE_NODES {
+        return Err(crate::error::PksError::ValidationError(format!(
+            "value node count exceeds {} limit",
+            MAX_VALUE_NODES
+        )));
+    }
+    if current > max {
+        return Err(crate::error::PksError::ValidationError(format!(
+            "nesting exceeds {} levels",
+            max
+        )));
+    }
+    match val {
+        Value::Object(map) => {
+            for v in map.values() {
+                validate_depth(v, current + 1, max, node_count)?;
+            }
+        }
+        Value::Array(arr) => {
+            for v in arr {
+                validate_depth(v, current + 1, max, node_count)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}

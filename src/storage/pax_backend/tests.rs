@@ -4,6 +4,7 @@ use crate::entity::{EntityDef, FieldDef, FieldType};
 use crate::storage::pks_backend::StorageBackend;
 use std::sync::Mutex;
 
+// STATIC_OK: 测试串行锁
 /// 串行化环境变量测试，避免并行测试冲突
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 

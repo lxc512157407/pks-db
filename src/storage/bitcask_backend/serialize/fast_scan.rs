@@ -93,16 +93,6 @@ pub(crate) fn fast_scan_values_v2_projected(
     Some(Row::with_shared_fields(key, projected_fn.clone(), values))
 }
 
-/// 自描述格式投影解码（data 是 payload，不含格式标识和 key）
-pub(crate) fn fast_scan_values_v1_projected(
-    key: i64,
-    data: &[u8],
-    field_indices: &[usize],
-    projected_fn: &Arc<Vec<String>>,
-) -> Option<Row> {
-    project_fields_from_self_describing(key, data, field_indices, projected_fn)
-}
-
 /// 格式感知投影反序列化（bytes 含格式标识）
 #[inline(never)]
 pub(crate) fn deserialize_row_projected_opt(

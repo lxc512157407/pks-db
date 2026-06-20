@@ -1,0 +1,225 @@
+//! 生产插件实现真实行为测试（Plan 6 §6.11.3 阻断 2 修复，P6.R14）
+//!
+//! 审核者指出：plugin_registry_tests.rs 全部用 TestPlugin 假实现，
+//! 没碰到生产代码的 BitcaskEnginePlugin/PaxEnginePlugin/SmCryptoPlugin。
+//! 本测试文件直接测试生产插件的真实行为，断言使用精确值（铁律 17）。
+//!
+//! 覆盖目标：
+//! - BitcaskEnginePlugin: name/version/category/engine_type/as_storage_engine/create_memory_backend
+//! - PaxEnginePlugin: 同上
+//! - SmCryptoPlugin: name/version/category/provider_name
+//! - DsqpProtocolPlugin: name/category（诚实占位声明）
+
+use pks_db::plugin::security::SecurityPlugin;
+use pks_db::plugin::storage::StorageEnginePlugin;
+use pks_db::plugin::{
+    BitcaskEnginePlugin, DsqpProtocolPlugin, PaxEnginePlugin, Plugin, PluginCategory,
+    SmCryptoPlugin,
+};
+
+// ============ BitcaskEnginePlugin ============
+
+/// 验证 BitcaskEnginePlugin 的 Plugin trait 标识字段精确值。
+#[test]
+fn bitcask_plugin_identity_is_exact() {
+    let plugin = BitcaskEnginePlugin;
+    // Assert — 精确值断言，禁止 .is_some() 弱断言（铁律 17）
+    assert_eq!(
+        plugin.name(),
+        "bitcask",
+        "Bitcask 插件 name 必须精确为 'bitcask'"
+    );
+    assert_eq!(
+        plugin.version(),
+        (0, 6, 0),
+        "Bitcask 插件 version 必须精确为 (0, 6, 0)"
+    );
+    assert_eq!(
+        plugin.category(),
+        PluginCategory::Storage,
+        "Bitcask 插件 category 必须为 Storage"
+    );
+}
+
+/// 验证 BitcaskEnginePlugin 向下转型成功（as_storage_engine 返回 Some）。
+/// 若返回 None，PluginRegistry::create_memory_backend_by 将找不到此插件。
+#[test]
+fn bitcask_plugin_downcast_to_storage_engine() {
+    let plugin = BitcaskEnginePlugin;
+    let se = plugin.as_storage_engine();
+    // 精确断言：Some 且 engine_type 精确匹配
+    assert!(
+        se.is_some(),
+        "BitcaskEnginePlugin::as_storage_engine 必须返回 Some，否则 registry 无法发现此引擎"
+    );
+    let se = se.unwrap();
+    assert_eq!(
+        se.engine_type(),
+        "bitcask",
+        "BitcaskEnginePlugin 的 engine_type 必须精确为 'bitcask'"
+    );
+}
+
+/// 验证 BitcaskEnginePlugin 真实创建内存后端（非空、可 create_table）。
+#[test]
+fn bitcask_plugin_creates_real_memory_backend() {
+    let plugin = BitcaskEnginePlugin;
+    let backend = plugin
+        .create_memory_backend()
+        .expect("BitcaskEnginePlugin::create_memory_backend 应成功创建内存后端");
+    // 触达真实存储层：list_tables 在空 backend 上返回空 Vec
+    let tables = backend.list_tables().expect("list_tables ok");
+    assert!(
+        tables.is_empty(),
+        "新创建的 Bitcask 内存后端应为空，实际有 {} 张表",
+        tables.len()
+    );
+}
+
+// ============ PaxEnginePlugin ============
+
+/// 验证 PaxEnginePlugin 的 Plugin trait 标识字段精确值。
+#[test]
+fn pax_plugin_identity_is_exact() {
+    let plugin = PaxEnginePlugin;
+    assert_eq!(plugin.name(), "pax", "PAX 插件 name 必须精确为 'pax'");
+    assert_eq!(
+        plugin.version(),
+        (0, 6, 0),
+        "PAX 插件 version 必须精确为 (0, 6, 0)"
+    );
+    assert_eq!(
+        plugin.category(),
+        PluginCategory::Storage,
+        "PAX 插件 category 必须为 Storage"
+    );
+}
+
+/// 验证 PaxEnginePlugin 向下转型成功（否则 registry 找不到 pax 引擎）。
+#[test]
+fn pax_plugin_downcast_to_storage_engine() {
+    let plugin = PaxEnginePlugin;
+    let se = plugin.as_storage_engine();
+    assert!(
+        se.is_some(),
+        "PaxEnginePlugin::as_storage_engine 必须返回 Some，否则 registry 无法发现 PAX 引擎"
+    );
+    let se = se.unwrap();
+    assert_eq!(
+        se.engine_type(),
+        "pax",
+        "PaxEnginePlugin 的 engine_type 必须精确为 'pax'"
+    );
+}
+
+/// 验证 PaxEnginePlugin 真实创建内存后端（PAX 列式存储）。
+#[test]
+fn pax_plugin_creates_real_memory_backend() {
+    let plugin = PaxEnginePlugin;
+    let backend = plugin
+        .create_memory_backend()
+        .expect("PaxEnginePlugin::create_memory_backend 应成功创建 PAX 内存后端");
+    let tables = backend.list_tables().expect("list_tables ok");
+    assert!(
+        tables.is_empty(),
+        "新创建的 PAX 内存后端应为空，实际有 {} 张表",
+        tables.len()
+    );
+}
+
+// ============ SmCryptoPlugin ============
+
+/// 验证 SmCryptoPlugin 的 Plugin trait 标识字段精确值。
+#[test]
+fn sm_crypto_plugin_identity_is_exact() {
+    let plugin = SmCryptoPlugin;
+    assert_eq!(
+        plugin.name(),
+        "sm_crypto",
+        "SmCrypto 插件 name 必须精确为 'sm_crypto'"
+    );
+    assert_eq!(
+        plugin.version(),
+        (0, 1, 0),
+        "SmCrypto 插件 version 必须精确为 (0, 1, 0)"
+    );
+    assert_eq!(
+        plugin.category(),
+        PluginCategory::Security,
+        "SmCrypto 插件 category 必须为 Security"
+    );
+}
+
+/// 验证 SmCryptoPlugin 的 SecurityPlugin trait provider_name 精确值。
+#[test]
+fn sm_crypto_plugin_provider_name_is_exact() {
+    let plugin = SmCryptoPlugin;
+    assert_eq!(
+        plugin.provider_name(),
+        "sm_crypto",
+        "SmCryptoPlugin::provider_name 必须精确为 'sm_crypto'"
+    );
+}
+
+// ============ DsqpProtocolPlugin（诚实占位声明验证） ============
+
+/// 验证 DsqpProtocolPlugin 标识字段（注册占位，不验证协议逻辑）。
+#[test]
+fn dsqp_protocol_plugin_identity_is_exact() {
+    let plugin = DsqpProtocolPlugin;
+    assert_eq!(
+        plugin.name(),
+        "dsqp",
+        "DSQP 协议插件 name 必须精确为 'dsqp'"
+    );
+    assert_eq!(
+        plugin.category(),
+        PluginCategory::Protocol,
+        "DSQP 协议插件 category 必须为 Protocol"
+    );
+}
+
+// ============ 端到端：通过 PluginRegistry 验证插件真实可发现 ============
+
+/// 验证 PluginRegistry::with_defaults() 注册的生产插件能被 create_*_backend_by 发现。
+/// 这触达 registry → plugin → backend 的完整链路，非单元测试。
+#[test]
+fn registry_discovers_real_bitcask_and_pax_plugins() {
+    use pks_db::plugin::PluginRegistry;
+
+    let registry = PluginRegistry::with_defaults();
+
+    // Bitcask 引擎可发现并可创建后端
+    let bitcask = registry
+        .create_memory_backend_by("bitcask")
+        .expect("with_defaults 注册的 registry 应能发现 bitcask 引擎并创建后端");
+    assert!(
+        bitcask
+            .list_tables()
+            .expect("bitcask list_tables ok")
+            .is_empty(),
+        "新建 Bitcask 后端应为空"
+    );
+
+    // PAX 引擎可发现并可创建后端
+    let pax = registry
+        .create_memory_backend_by("pax")
+        .expect("with_defaults 注册的 registry 应能发现 pax 引擎并创建后端");
+    assert!(
+        pax.list_tables().expect("pax list_tables ok").is_empty(),
+        "新建 PAX 后端应为空"
+    );
+
+    // 精确断言：插件确实注册了
+    assert!(
+        registry.contains("bitcask"),
+        "registry 应包含 bitcask 生产插件"
+    );
+    assert!(registry.contains("pax"), "registry 应包含 pax 生产插件");
+    assert!(
+        registry.contains("sm_crypto"),
+        "registry 应包含 sm_crypto 生产插件"
+    );
+    assert!(registry.contains("dsqp"), "registry 应包含 dsqp 协议插件");
+    assert_eq!(registry.count(), 4, "with_defaults 应注册恰好 4 个核心插件");
+}

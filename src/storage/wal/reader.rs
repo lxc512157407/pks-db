@@ -3,7 +3,7 @@ use std::io;
 use super::types::{WalEntry, WalOpType};
 
 /// CRC32 校验（简化版，无外部依赖）
-pub(super) fn crc32(data: &[u8]) -> u32 {
+pub fn crc32(data: &[u8]) -> u32 {
     let mut crc: u32 = 0xFFFFFFFF;
     for &byte in data {
         crc ^= byte as u32;

@@ -1130,8 +1130,8 @@ fn test_compact_data_consistency() {
     // 验证压缩后数据一致性
     assert_eq!(
         engine.count("compact_ns").unwrap(),
-        25,
-        "should have 25 records after compact"
+        40,
+        "should keep 25 updated and 15 untouched records after compact"
     );
 
     // 验证更新的数据

@@ -3,7 +3,7 @@
 //! 所有协议实现（DSQP v0.5、未来可能的 SQL/GraphQL 等）
 //! 均需实现此 trait，由 PluginRegistry 统一管理。
 
-use crate::plugin::registry::Plugin;
+use crate::plugin::registry::{Plugin, PluginCategory};
 
 /// 协议插件接口
 ///
@@ -27,6 +27,10 @@ impl Plugin for DsqpProtocolPlugin {
 
     fn version(&self) -> (u32, u32, u32) {
         (0, 5, 0)
+    }
+
+    fn category(&self) -> PluginCategory {
+        PluginCategory::Protocol
     }
 }
 

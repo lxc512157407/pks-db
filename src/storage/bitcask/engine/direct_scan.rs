@@ -42,6 +42,20 @@ impl super::PksEngine {
                     }
                     let key_len = u16::from_le_bytes([slice[3], slice[4]]) as usize;
 
+                    // Tombstone 过滤：Bitcask append-only 设计下，sorted_index / ZoneMap
+                    // 返回的 ptr 可能在 remove 后仍指向旧记录（remove 只更新 hash_index
+                    // 和 live_keys，不更新 region 的 sorted_index）。若不在此过滤，
+                    // 已删除的数据会"复活"在范围查询 / ZoneMap 块扫描结果中。
+                    //
+                    // 修复 golden_test CRUD 回归：Delete Bob 后 Select(age>0) 经
+                    // find_range_sorted → for_each_value_at_ptrs 路径仍返回 Bob。
+                    if header_size + key_len <= slice.len() {
+                        let key_bytes = &slice[header_size..header_size + key_len];
+                        if !ns.live_keys.read().contains(key_bytes) {
+                            return;
+                        }
+                    }
+
                     if record_type == format::TAG_VLOG_INSERT {
                         let vlog_ref_start = header_size + key_len;
                         let Some(vref) = VLogRef::decode(&slice[vlog_ref_start..]) else {
@@ -130,6 +144,20 @@ impl super::PksEngine {
                     return;
                 }
                 let key_len = u16::from_le_bytes([slice[3], slice[4]]) as usize;
+
+                // Tombstone 过滤：Bitcask append-only 设计下，sorted_index / ZoneMap
+                // 返回的 ptr 可能在 remove 后仍指向旧记录（remove 只更新 hash_index
+                // 和 live_keys，不更新 region 的 sorted_index）。若不在此过滤，
+                // 已删除的数据会"复活"在范围查询 / ZoneMap 块扫描结果中。
+                //
+                // 修复 golden_test CRUD 回归：Delete Bob 后 Select(age>0) 经
+                // find_range_sorted → for_each_value_at_ptrs 路径仍返回 Bob。
+                if header_size + key_len <= slice.len() {
+                    let key_bytes = &slice[header_size..header_size + key_len];
+                    if !ns.live_keys.read().contains(key_bytes) {
+                        return;
+                    }
+                }
 
                 if record_type == format::TAG_VLOG_INSERT {
                     let vlog_ref_start = header_size + key_len;

@@ -155,6 +155,20 @@ pub struct DsqpRequest {
     /// memory 作用域: session / agent / user
     #[serde(default)]
     pub scope: Option<String>,
+    /// 执行预算：为预算感知执行预留的节点/时间上限。
+    #[serde(default)]
+    pub budget: Option<RequestBudget>,
+}
+
+/// DSQP 请求级执行预算。
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct RequestBudget {
+    /// 最多访问节点数。
+    #[serde(default)]
+    pub max_nodes: Option<usize>,
+    /// 最大执行时间（毫秒）。
+    #[serde(default)]
+    pub max_ms: Option<u64>,
 }
 
 impl Default for DsqpRequest {
@@ -213,6 +227,7 @@ impl Default for DsqpRequest {
             idempotency_key: None,
             confirm: None,
             scope: None,
+            budget: None,
         }
     }
 }

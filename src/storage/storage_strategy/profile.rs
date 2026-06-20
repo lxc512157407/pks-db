@@ -158,7 +158,7 @@ impl ResolvedConfig {
 // ========================================================================
 // 全局配置单例
 // ========================================================================
-
+// STATIC_OK: OnceLock全局配置，初始化后只读
 static GLOBAL_CONFIG: OnceLock<ResolvedConfig> = OnceLock::new();
 
 /// 获取全局已解析配置
@@ -207,6 +207,7 @@ fn total_memory_mb() -> u64 {
                 }
             }
         }
+        2048
     }
     #[cfg(target_os = "windows")]
     {

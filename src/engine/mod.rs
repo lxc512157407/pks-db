@@ -2,65 +2,88 @@
 use crate::entity::EntityDef;
 use crate::error::PksResult;
 use crate::executor::DsqpExecutor;
+use crate::plugin::PluginRegistry;
 use crate::protocol::DsqpRequest;
-use crate::storage::bitcask_backend::BitcaskBackend;
-use crate::storage::pax_backend::PaxBackend;
+use crate::storage::pipeline_core::builder::PipelineBuilder;
 use crate::storage::pks_backend::StorageBackend;
 use std::sync::Arc;
 use tokio::task::JoinSet;
 
+mod builder;
 mod config;
 mod vector_persist;
+
+pub use builder::PksDbBuilder;
 
 /// PKS-DB 数据库引擎
 pub struct PksDb {
     storage: Arc<dyn StorageBackend>,
     /// 持久化的 DSQP 执行器实例（承载所有实例级状态）
-    executor: Arc<DsqpExecutor>,
+    pub(crate) executor: Arc<DsqpExecutor>,
+    /// 实体注册表（实例级隔离，Plan 4 P4.R1）
+    ///
+    /// 共享给所有衍生 DsqpExecutor（async/backup/restore），替代全局 ENTITY_GRAPH。
+    /// `create_table` 时同步写入此处与 storage 层（后者仍写全局 registry 以向后兼容）。
+    entity_graph: Arc<dashmap::DashMap<String, EntityDef>>,
     /// 向量索引持久化目录（open_path 时设置）
     persist_dir: Option<std::path::PathBuf>,
+    /// 插件注册中心（Plan 6 插件化架构）
+    registry: Arc<PluginRegistry>,
 }
 
 impl PksDb {
-    /// 创建内存数据库（自研 Bitcask 引擎）
-    pub fn open_memory() -> PksResult<Self> {
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory()?);
-        let executor = Arc::new(DsqpExecutor::new(Arc::clone(&storage)));
+    pub(crate) fn from_components(
+        storage: Arc<dyn StorageBackend>,
+        registry: Arc<PluginRegistry>,
+        persist_dir: Option<std::path::PathBuf>,
+    ) -> PksResult<Self> {
+        Self::validate_pipeline_components()?;
+        let entity_graph = Arc::new(dashmap::DashMap::new());
+        let executor = Arc::new(
+            DsqpExecutor::new(Arc::clone(&storage)).with_entity_graph(Arc::clone(&entity_graph)),
+        );
         Ok(Self {
             storage,
             executor,
-            persist_dir: None,
+            entity_graph,
+            persist_dir,
+            registry,
         })
+    }
+
+    fn validate_pipeline_components() -> PksResult<()> {
+        let core = Box::new(crate::storage::pax_backend::core::PaxCore::new());
+        let pipeline = PipelineBuilder::new().with_in_memory_wal().build(core);
+        crate::storage::core::StorageCore::put_raw(&pipeline, b"__startup_probe__", b"ok")?;
+        let _ = crate::storage::core::StorageCore::get_raw(&pipeline, b"__startup_probe__")?;
+        Ok(())
+    }
+
+    /// 创建内存数据库（自研 Bitcask 引擎）
+    pub fn open_memory() -> PksResult<Self> {
+        PksDbBuilder::memory().build()
     }
 
     /// 创建持久化数据库（自动加载向量索引）
     pub fn open_path(path: &std::path::Path) -> PksResult<Self> {
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_path(path)?);
-        let executor = Arc::new(DsqpExecutor::new(Arc::clone(&storage)));
-        let db = Self {
-            storage,
-            executor,
-            persist_dir: Some(path.to_path_buf()),
-        };
-        // 自动加载已持久化的向量索引
+        let db = PksDbBuilder::persistent(path).build()?;
         vector_persist::load_vector_stores(&db.persist_dir, &db.executor);
         Ok(db)
     }
 
     /// 创建 PAX 内存数据库（PAX 存储引擎，读写都快）
     pub fn open_pax_memory() -> PksResult<Self> {
-        let storage: Arc<dyn StorageBackend> = Arc::new(PaxBackend::new());
-        let executor = Arc::new(DsqpExecutor::new(Arc::clone(&storage)));
-        Ok(Self {
-            storage,
-            executor,
-            persist_dir: None,
-        })
+        PksDbBuilder::memory().with_engine("pax").build()
     }
 
     /// 创建表（注册实体）
+    ///
+    /// P4.R1：在 storage 层注册（向后兼容全局 registry）之外，同步写入实例级
+    /// `entity_graph`，使本实例的 `verify_entity_table` 不再依赖全局状态。
     pub fn create_table(&self, entity: EntityDef) -> PksResult<()> {
-        self.storage.create_table(&entity)
+        self.storage.create_table(&entity)?;
+        self.entity_graph.insert(entity.table_name.clone(), entity);
+        Ok(())
     }
 
     /// 执行 DSQP 请求
@@ -83,14 +106,22 @@ impl PksDb {
         crate::cache::clear();
     }
 
-    /// 列出所有已注册实体
+    /// 列出本实例已注册的所有实体表名（实例隔离，Plan 6 P6.R19）
+    ///
+    /// 必须读 `self.entity_graph` 而非全局 `crate::entity::list_entities()`，
+    /// 否则实例 A 创建的表会被实例 B 的 list_tables 看见（隔离失效）。
     pub fn list_tables(&self) -> Vec<String> {
-        crate::entity::list_entities()
+        self.entity_graph.iter().map(|r| r.key().clone()).collect()
     }
 
     /// 获取底层存储后端引用（供基准测试直接测试存储层）
     pub fn storage(&self) -> Arc<dyn StorageBackend> {
         Arc::clone(&self.storage)
+    }
+
+    /// 获取插件注册中心引用（Plan 6）
+    pub fn registry(&self) -> Arc<PluginRegistry> {
+        Arc::clone(&self.registry)
     }
 
     /// 手动刷盘（KV 刷盘 + 向量索引持久化）
@@ -107,7 +138,8 @@ impl PksDb {
             backup_path: Some(path.to_string()),
             ..Default::default()
         };
-        let executor = DsqpExecutor::new(Arc::clone(&self.storage));
+        let executor = DsqpExecutor::new(Arc::clone(&self.storage))
+            .with_entity_graph(Arc::clone(&self.entity_graph));
         executor.execute(&request)
     }
 
@@ -118,7 +150,8 @@ impl PksDb {
             backup_path: Some(path.to_string()),
             ..Default::default()
         };
-        let executor = DsqpExecutor::new(Arc::clone(&self.storage));
+        let executor = DsqpExecutor::new(Arc::clone(&self.storage))
+            .with_entity_graph(Arc::clone(&self.entity_graph));
         executor.execute(&request)
     }
 
@@ -131,8 +164,9 @@ impl PksDb {
         request: DsqpRequest,
     ) -> PksResult<crate::protocol::DsqpResponse> {
         let storage = Arc::clone(&self.storage);
+        let entity_graph = Arc::clone(&self.entity_graph);
         tokio::task::spawn_blocking(move || {
-            let executor = DsqpExecutor::new(storage);
+            let executor = DsqpExecutor::new(storage).with_entity_graph(entity_graph);
             executor.execute(&request)
         })
         .await
@@ -153,14 +187,16 @@ impl PksDb {
         requests: Vec<DsqpRequest>,
     ) -> Vec<crate::protocol::DsqpResponse> {
         let storage = Arc::clone(&self.storage);
+        let entity_graph = Arc::clone(&self.entity_graph);
         let mut join_set = JoinSet::new();
         let total = requests.len();
 
         // 使用索引标记每个任务，保证结果顺序与输入一致
         for (idx, req) in requests.into_iter().enumerate() {
             let storage = Arc::clone(&storage);
+            let eg = Arc::clone(&entity_graph);
             join_set.spawn_blocking(move || {
-                let executor = DsqpExecutor::new(storage);
+                let executor = DsqpExecutor::new(storage).with_entity_graph(eg);
                 let resp = executor
                     .execute(&req)
                     .unwrap_or_else(|e| Self::error_response(&req, e));
@@ -231,8 +267,9 @@ impl PksDb {
         batch: crate::protocol::DsqpBatchTransaction,
     ) -> PksResult<Vec<crate::protocol::DsqpResponse>> {
         let storage = Arc::clone(&self.storage);
+        let entity_graph = Arc::clone(&self.entity_graph);
         tokio::task::spawn_blocking(move || {
-            let executor = DsqpExecutor::new(storage);
+            let executor = DsqpExecutor::new(storage).with_entity_graph(entity_graph);
             executor.execute_batch_transaction(&batch)
         })
         .await

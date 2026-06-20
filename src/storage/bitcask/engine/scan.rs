@@ -1,7 +1,5 @@
 use super::error::EngineResult;
-use crate::storage::bitcask::format;
-use crate::storage::bitcask::vlog::{ScanMode, VLogRef};
-use crate::storage::secure_record::provider_utils::clear_encrypted_tag;
+use crate::storage::bitcask::vlog::ScanMode;
 use serde_json;
 use std::time::Instant;
 
@@ -36,9 +34,6 @@ impl super::PksEngine {
         sorted_offsets.sort_unstable();
 
         let expected_ns = ns.id;
-        let header_size = 1 + 2 + 2;
-        let read_size = header_size + 256 + 4 + 4096;
-
         const PREFETCH_DIST: usize = 2;
         for i in 0..sorted_offsets.len() {
             for j in 1..=PREFETCH_DIST {
@@ -46,50 +41,9 @@ impl super::PksEngine {
                     self.regions.prefetch_at(sorted_offsets[i + j]);
                 }
             }
-            let offset = sorted_offsets[i];
-            let _: std::io::Result<()> = self.regions.read_zero_copy(offset, read_size, |slice| {
-                if slice.len() < header_size {
-                    return;
-                }
-                let tag = slice[0];
-                let record_type = clear_encrypted_tag(tag);
-                let ns_id = u16::from_le_bytes([slice[1], slice[2]]);
-                if ns_id != expected_ns {
-                    return;
-                }
-                let key_len = u16::from_le_bytes([slice[3], slice[4]]) as usize;
-
-                if record_type == format::TAG_VLOG_INSERT {
-                    let vlog_ref_start = header_size + key_len;
-                    let Some(vref) = VLogRef::decode(&slice[vlog_ref_start..]) else {
-                        return;
-                    };
-                    if let Ok(v) = self.vlog.read(&vref) {
-                        f(&v);
-                    }
-                    return;
-                }
-
-                if record_type != format::TAG_INSERT {
-                    return;
-                }
-
-                let value_len_offset = header_size + key_len;
-                let value_start = value_len_offset + 4;
-                if slice.len() < value_start {
-                    return;
-                }
-                let value_len = u32::from_le_bytes([
-                    slice[value_len_offset],
-                    slice[value_len_offset + 1],
-                    slice[value_len_offset + 2],
-                    slice[value_len_offset + 3],
-                ]) as usize;
-                let value_end = value_start + value_len;
-                if slice.len() >= value_end {
-                    f(&slice[value_start..value_end]);
-                }
-            });
+            if let Some(value) = self.read_value_at(sorted_offsets[i], expected_ns)? {
+                f(&value);
+            }
         }
         Ok(())
     }

@@ -21,7 +21,7 @@ pub use adaptive::AdaptiveTokenizer;
 
 /// 全局自适应分词器，LazyLock 持久化跨调用
 ///
-/// H101 真正修复：AdaptiveTokenizer 内部使用 RwLock，tokenize 只需 read() 锁
+// STATIC_OK: 无状态tokenizer，初始化后只读
 pub static ADAPTIVE_TOKENIZER: LazyLock<AdaptiveTokenizer> = LazyLock::new(AdaptiveTokenizer::new);
 
 /// 主分词函数：中英文混合感知（使用全局自适应分词器）

@@ -204,10 +204,7 @@ fn overlaps_range_zone_non_numeric_returns_true() {
 #[test]
 fn overlaps_range_partial_numeric_returns_true() {
     let zm = numeric_zone(10, 20);
-    assert!(zm.overlaps_range(
-        &ColumnValue::Int64(10),
-        &ColumnValue::String("z".into())
-    ));
+    assert!(zm.overlaps_range(&ColumnValue::Int64(10), &ColumnValue::String("z".into())));
 }
 
 // ============ 序列化（serde derive） ============

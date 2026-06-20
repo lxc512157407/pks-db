@@ -1,0 +1,198 @@
+/// 插入模块 - 负责处理 Insert 和 Upsert 操作
+///
+/// 职责：
+/// 1. 数据验证和转换
+/// 2. 自动生成主键（ID）
+/// 3. 调用存储后端写入数据
+/// 4. 触发自动索引（向量/文本）
+///
+/// 设计原则：
+/// - 单一职责：只负责写入，不关心查询
+/// - 自动化：ID 生成和索引自动完成
+use super::select::{remove_global_secondary_index_key, update_global_secondary_index};
+use super::DsqpExecutor;
+use super::AUTO_ID;
+use crate::cache;
+use crate::error::PksResult;
+use crate::protocol::{DsqpRequest, DsqpResponse};
+use crate::storage::bm25::TextPostingIndex;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::atomic::Ordering;
+
+impl DsqpExecutor {
+    /// 执行插入操作（批量优化）
+    pub fn execute_insert(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let rows = req.data_array();
+        if rows.is_empty() {
+            return Ok(DsqpResponse::ok("insert", &req.table, vec![], Some(0)));
+        }
+
+        // 批量生成 key 和构建 values
+        let mut results = Vec::with_capacity(rows.len());
+        let mut batch = Vec::with_capacity(rows.len());
+        for row_data in &rows {
+            let key = AUTO_ID.fetch_add(1, Ordering::SeqCst) as i64;
+            let mut values = HashMap::new();
+            values.insert("id".into(), json!(key));
+            for (field, val) in row_data {
+                values.insert(field.clone(), val.clone());
+            }
+            // Auto-embed：缺失 $vector 时自动生成（统一入口）
+            self.auto_embed_if_needed(&req.table, &mut values);
+            batch.push((key, values.clone()));
+            results.push(values);
+        }
+
+        // 写入时携带事务 ID，避免快照污染其他活跃事务
+        let batch_refs: Vec<(i64, HashMap<String, Value>)> = batch;
+        for (key, values) in &batch_refs {
+            self.storage
+                .insert_with_txn(&req.table, *key, values.clone(), req.transaction_id())?;
+        }
+
+        // 批量写入后逐条处理索引和 TTL
+        let _index_write_guard = self.index_rebuild_lock.write();
+        for (key, values) in &batch_refs {
+            if let Some(ttl_secs) = req.ttl {
+                if ttl_secs > 0 {
+                    cache::register_ttl(&req.table, *key, ttl_secs);
+                }
+            }
+            self.index_vector_if_present(&req.table, *key, values)?;
+            self.index_text_if_present(&req.table, *key, values);
+            if let Some(row) = self.storage.get(&req.table, *key)? {
+                update_global_secondary_index(&row);
+            }
+        }
+
+        let total = results.len() as u64;
+        Ok(DsqpResponse::ok("insert", &req.table, results, Some(total)))
+    }
+
+    /// 执行 Upsert 操作（主键点查短路优化）
+    pub fn execute_upsert(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let filters = Self::extract_table_filters(&req.filters, &req.table);
+
+        // 主键点查短路：避免 scan_filtered 全表扫描
+        let existing = if filters.is_empty() {
+            vec![]
+        } else if let Some(arc_row) = self.try_pk_lookup(&req.table, &filters)? {
+            // 点查命中，Arc -> Row（upsert 后续逻辑需要 Vec<Row>）
+            vec![(*arc_row).clone()]
+        } else {
+            self.storage.scan_filtered(&req.table, &filters)?
+        };
+
+        let result = if existing.is_empty() {
+            let insert_resp = self.execute_insert(req)?;
+            let mut data = insert_resp.data;
+            for row in &mut data {
+                row.insert("upsert_action".into(), json!("inserted"));
+            }
+            data
+        } else {
+            // M1: 更新分支提取为独立方法
+            self.execute_upsert_update(req, &existing)?
+        };
+
+        let total = result.len() as u64;
+        Ok(DsqpResponse {
+            status: "success".into(),
+            data: result,
+            total: Some(total),
+            operation: "upsert".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+            ..Default::default()
+        })
+    }
+
+    /// M1: Upsert 更新分支（从 execute_upsert 提取）
+    fn execute_upsert_update(
+        &self,
+        req: &DsqpRequest,
+        existing: &[crate::storage::pks_backend::Row],
+    ) -> PksResult<Vec<HashMap<String, Value>>> {
+        // A72: 更新所有匹配行（原来只更新第一条）
+        let data_map = req.data_map();
+        let txn_id = req.transaction_id();
+        let has_operators = data_map
+            .values()
+            .any(|v| crate::protocol::parse_update_operation(v).is_some());
+
+        let mut updated = Vec::new();
+        for row in existing {
+            let key = row.key;
+
+            remove_global_secondary_index_key(key);
+            if has_operators {
+                self.storage
+                    .update_atomic_with_txn(&req.table, key, &data_map, txn_id)?;
+            } else {
+                self.storage
+                    .update_with_txn(&req.table, key, data_map.clone(), txn_id)?;
+            }
+
+            // 索引同步：清理旧索引，重建新索引（含 auto-embed）
+            let _index_write_guard = self.index_rebuild_lock.write();
+            self.remove_vector_index(&req.table, key);
+            self.remove_text_index(&req.table, key);
+            let mut row_data = data_map.clone();
+            if let Some(existing_row) = self.storage.get(&req.table, key)? {
+                for (k, v) in existing_row.iter() {
+                    row_data
+                        .entry(k.to_string())
+                        .or_insert_with(|| v.to_json_value());
+                }
+            }
+            self.rebuild_indexes(&req.table, key, &mut row_data)?;
+
+            if let Some(new_row) = self.storage.get(&req.table, key)? {
+                update_global_secondary_index(&new_row);
+                let mut row_data: HashMap<String, Value> = (*new_row)
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_json_value()))
+                    .collect();
+                row_data.insert("upsert_action".into(), json!("updated"));
+                updated.push(row_data);
+            }
+        }
+
+        tracing::info!(
+            matched = existing.len(),
+            updated = updated.len(),
+            "Upsert 更新了所有匹配行"
+        );
+        Ok(updated)
+    }
+
+    /// 自动索引文本数据（兼容原始字段名：$text, content, text, body, description, title）
+    pub(crate) fn index_text_if_present(
+        &self,
+        table: &str,
+        key: i64,
+        values: &HashMap<String, Value>,
+    ) {
+        let text_val = values
+            .get("$text")
+            .or_else(|| values.get("content"))
+            .or_else(|| values.get("text"))
+            .or_else(|| values.get("body"))
+            .or_else(|| values.get("description"))
+            .or_else(|| values.get("title"));
+        if let Some(text_val) = text_val {
+            if let Some(text) = text_val.as_str() {
+                if !text.is_empty() {
+                    if let Ok(mut indexes) = self.text_indexes.write() {
+                        let index = indexes
+                            .entry(table.to_string())
+                            .or_insert_with(TextPostingIndex::new);
+                        index.insert_doc(key as u64, text);
+                    }
+                }
+            }
+        }
+    }
+}

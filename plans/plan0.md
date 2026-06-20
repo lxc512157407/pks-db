@@ -217,3 +217,90 @@
 | `tests/crash_recovery_tests.rs` | unused import 移除 + unused variable 加 `_` 前缀 |
 
 **验证**：`cargo clippy --all-targets -- -D warnings` → exit 0，0 warnings
+
+---
+
+## 0.7 备份可删除候选清单（铁律 23 防线 3 — 执行者交付，审核者决策）
+
+> **权限声明**（铁律 23 + 决策 8）：本清单由**执行者**交付。下列 `.back` 文件均为各 Plan 改造前对源码做的备份，改造已全部落地，对应的新源文件全部存在且已纳入全量回归。**执行者无删除权限**，仅交付此候选清单供审核者亲自决策删除。
+>
+> **审核者删除前置门禁**（必须同时满足，缺一即返工）：
+> 1. 功能保留率 100%（见 S0.20 逐 Plan 评估）
+> 2. Plan 0 / 功能保全 / 核心模块覆盖率 ≥99%（见 S0.12 测试场景清单）
+> 3. golden test + `cargo test --all-targets` 全量回归通过（见 S0.13 / S0.19）
+> 4. Clippy 零 warning（见 S0.21）
+>
+> **删除时机**：必须在审核窗口/审核流程中触发删除动作，让用户看到删除提示并做最终决策。
+
+### 0.7.1 `.back` 文件候选清单（34 个，全部 OK 状态）
+
+> "OK" = 对应的新源文件存在；"ORPHAN" = 孤儿备份（新源文件不存在，必须审查）。
+> 本批次 34 个全部为 OK 状态。
+
+| # | 备份文件路径 | 大小(bytes) | 对应新源文件 | 所属 Plan | 状态 |
+|---|----|----|----|----|----|
+| 1 | `benches/dsqp_benchmark.rs.back` | 5330 | `benches/dsqp_benchmark.rs` | Plan 7 | OK |
+| 2 | `benches/full_benchmark.rs.back` | 26085 | `benches/full_benchmark.rs` | Plan 7 | OK |
+| 3 | `benches/optimization_benchmark.rs.back` | 23388 | `benches/optimization_benchmark.rs` | Plan 7 | OK |
+| 4 | `benches/pax_fair_benchmark.rs.back` | 2872 | `benches/pax_fair_benchmark.rs` | Plan 7 | OK |
+| 5 | `src/bin/bench_v38.rs.back` | 8116 | `src/bin/bench_v38.rs` | Plan 7 | OK |
+| 6 | `src/bin/bench_v38/tail.rs.back` | 9242 | `src/bin/bench_v38/tail.rs` | Plan 7 | OK |
+| 7 | `src/cache/result_cache.rs.back` | 7355 | `src/cache/result_cache.rs` | Plan 4 | OK |
+| 8 | `src/engine/config.rs.back` | 3574 | `src/engine/config.rs` | Plan 1 | OK |
+| 9 | `src/engine/mod.rs.back` | 12161 | `src/engine/mod.rs` | Plan 4 | OK |
+| 10 | `src/executor/dispatch.rs.back` | 13077 | `src/executor/dispatch.rs` | Plan 4 | OK |
+| 11 | `src/executor/dispatch_post.rs.back` | 9192 | `src/executor/dispatch_post.rs` | Plan 4 | OK |
+| 12 | `src/executor/state.rs.back` | 8100 | `src/executor/state.rs` | Plan 4 | OK |
+| 13 | `src/lib.rs.back` | 4395 | `src/lib.rs` | Plan 1 | OK |
+| 14 | `src/plugin/mod.rs.back` | 741 | `src/plugin/mod.rs` | Plan 6 | OK |
+| 15 | `src/plugin/protocol.rs.back` | 1448 | `src/plugin/protocol.rs` | Plan 6 | OK |
+| 16 | `src/plugin/registry.rs.back` | 9075 | `src/plugin/registry.rs` | Plan 6 | OK |
+| 17 | `src/plugin/security.rs.back` | 1483 | `src/plugin/security.rs` | Plan 6 | OK |
+| 18 | `src/plugin/storage.rs.back` | 3064 | `src/plugin/storage.rs` | Plan 6 | OK |
+| 19 | `src/storage/bitcask/engine/open.rs.back` | 4942 | `src/storage/bitcask/engine/open.rs` | Plan 3 | OK |
+| 20 | `src/storage/bitcask_backend/get.rs.back` | 2250 | `src/storage/bitcask_backend/get.rs` | Plan 3 | OK |
+| 21 | `src/storage/bitcask_backend/insert.rs.back` | 8032 | `src/storage/bitcask_backend/insert.rs` | Plan 3 | OK |
+| 22 | `src/storage/bitcask_backend/open.rs.back` | 7444 | `src/storage/bitcask_backend/open.rs` | Plan 3 | OK |
+| 23 | `src/storage/vector/crack_ivf/mod.rs.back` | 3341 | `src/storage/vector/crack_ivf/mod.rs` | Plan 7 | OK |
+| 24 | `src/storage/vector/graph_gnn_rag/digra.rs.back` | 6426 | `src/storage/vector/graph_gnn_rag/digra.rs` | Plan 7 | OK |
+| 25 | `src/storage/vector/hybrid_optimizer/mod.rs.back` | 2282 | `src/storage/vector/hybrid_optimizer/mod.rs` | Plan 7 | OK |
+| 26 | `src/storage/vector/id_compression/mod.rs.back` | 5207 | `src/storage/vector/id_compression/mod.rs` | Plan 7 | OK |
+| 27 | `src/storage/vector/pdx_layout/pruning.rs.back` | 9439 | `src/storage/vector/pdx_layout/pruning.rs` | Plan 7 | OK |
+| 28 | `src/storage/vector/quake_adaptive/mod.rs.back` | 2476 | `src/storage/vector/quake_adaptive/mod.rs` | Plan 7 | OK |
+| 29 | `src/storage/vector/self_learning/core.rs.back` | 9821 | `src/storage/vector/self_learning/core.rs` | Plan 7 | OK |
+| 30 | `src/storage/vector/store/search_extra.rs.back` | 9700 | `src/storage/vector/store/search_extra.rs` | Plan 7 | OK |
+| 31 | `src/storage/vector/tests/bench_hybrid.rs.back` | 2849 | `src/storage/vector/tests/bench_hybrid.rs` | Plan 7 | OK |
+| 32 | `src/storage/vector/tests/mod.rs.back` | 4295 | `src/storage/vector/tests/mod.rs` | Plan 7 | OK |
+| 33 | `src/storage/vector/turbo_quant/scheduler.rs.back` | 6132 | `src/storage/vector/turbo_quant/scheduler.rs` | Plan 7 | OK |
+| 34 | `src/storage/wal/group_commit.rs.back` | 4760 | `src/storage/wal/group_commit.rs` | Plan 3 | OK |
+
+**汇总**：34 个 `.back` 文件全部 OK（对应新源文件存在），可进入审核者删除决策流程。
+
+### 0.7.2 `.bak` 文件（16 个，**司法基线，禁止删除**）
+
+> 下列 `.bak` 文件位于 `baseline/original/deleted/`，是铁律 23 防线 0 要求保留的"原始文件找回"产出物，用于功能点盘点的基准对照。**这些文件不是 Plan 改造备份，而是司法级基线证据，永久保留，禁止删除**。
+
+| # | 文件路径 | 用途 |
+|---|----|----|
+| 1 | `baseline/original/deleted/docs/dsqp.md.bak` | 司法基线 |
+| 2 | `baseline/original/deleted/src/execution/ffx_engine.rs.bak` | 司法基线 |
+| 3 | `baseline/original/deleted/src/executor.rs.bak` | 司法基线 |
+| 4 | `baseline/original/deleted/src/executor/dispatch.rs.bak` | 司法基线 |
+| 5 | `baseline/original/deleted/src/executor/kg_ops.rs.bak` | 司法基线 |
+| 6 | `baseline/original/deleted/src/executor/pipeline/pipeline_ops.rs.bak` | 司法基线 |
+| 7 | `baseline/original/deleted/src/mcp/server/tools.rs.bak` | 司法基线 |
+| 8 | `baseline/original/deleted/src/protocol/response.rs.bak` | 司法基线 |
+| 9 | `baseline/original/deleted/src/storage/bitcask/engine.rs.bak` | 司法基线 |
+| 10 | `baseline/original/deleted/src/storage/bitcask/engine.rs.bak2` | 司法基线（第二副本） |
+| 11 | `baseline/original/deleted/src/storage/gc_worker.rs.bak` | 司法基线 |
+| 12 | `baseline/original/deleted/src/storage/kg_reasoner.rs.bak` | 司法基线 |
+| 13 | `baseline/original/deleted/src/storage/pax_backend.rs.bak` | 司法基线 |
+| 14 | `baseline/original/deleted/src/storage/pks_backend.rs.bak` | 司法基线 |
+| 15 | `baseline/original/deleted/src/storage/planner.rs.bak` | 司法基线 |
+| 16 | `baseline/original/deleted/src/storage/vector/tests_legacy_backup.rs.bak` | 司法基线 |
+
+### 0.7.3 执行者交付结论
+
+- **可删除候选**：34 个 `.back` 文件（0.7.1 节），等待审核者决策。
+- **禁止删除**：16 个 `.bak` 文件（0.7.2 节），司法基线证据。
+- **执行者未做任何删除动作**，符合决策 8 的权限边界。

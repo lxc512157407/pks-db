@@ -5,7 +5,7 @@
 //! - 状态哈希、奖励计算、动作选择（epsilon-greedy）
 //! - Q 值更新、参数动作应用、预热训练
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use super::core::{LiTuneConfig, LiTuneStats, QueryObservation, TunableParam};
 
@@ -44,7 +44,7 @@ pub struct LiTuneOptimizer {
     /// 当前探索率
     epsilon: f32,
     /// 奖励历史（滑动窗口）
-    reward_history: Vec<f32>,
+    reward_history: VecDeque<f32>,
     /// DOT 旋钮选择器：自动识别重要参数（VLDB 2025）
     dot_selector: super::tuning::DotKnobSelector,
 }
@@ -65,7 +65,7 @@ impl LiTuneOptimizer {
             last_observation: None,
             total_reward: 0.0,
             training_steps: 0,
-            reward_history: Vec::new(),
+            reward_history: VecDeque::new(),
             dot_selector: super::tuning::DotKnobSelector::new(),
         }
     }
@@ -180,9 +180,9 @@ impl LiTuneOptimizer {
     pub fn observe_and_update(&mut self, observation: QueryObservation) {
         let reward = self.compute_reward(&observation);
         self.total_reward += reward;
-        self.reward_history.push(reward);
+        self.reward_history.push_back(reward);
         if self.reward_history.len() > 1000 {
-            self.reward_history.remove(0);
+            self.reward_history.pop_front();
         }
 
         // DOT: 记录每个参数的当前值与延迟观测

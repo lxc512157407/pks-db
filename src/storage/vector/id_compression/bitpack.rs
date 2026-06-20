@@ -13,7 +13,7 @@
 ///
 /// 每个值用 bits_per_value 位存储，紧凑排列在 u64 数组中，
 /// 支持跨 word 边界的值存储。
-pub(crate) fn bitpack(values: &[u64], bits_per_value: u8) -> Vec<u64> {
+pub fn bitpack(values: &[u64], bits_per_value: u8) -> Vec<u64> {
     if bits_per_value == 0 || values.is_empty() {
         return Vec::new();
     }
@@ -46,7 +46,7 @@ pub(crate) fn bitpack(values: &[u64], bits_per_value: u8) -> Vec<u64> {
 }
 
 /// 从位打包数据中解包所有值
-pub(crate) fn bitunpack(packed: &[u64], bits_per_value: u8, count: usize) -> Vec<u64> {
+pub fn bitunpack(packed: &[u64], bits_per_value: u8, count: usize) -> Vec<u64> {
     if bits_per_value == 0 || count == 0 {
         return vec![0; count];
     }

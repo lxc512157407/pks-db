@@ -7,7 +7,7 @@
 //! - HNSW 索引主结构及构造方法
 //! - 优化统计结构（FastHnswStats, RevisitingPgStats）
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use super::super::distance::DistanceMetric;
@@ -89,6 +89,9 @@ pub struct HnswIndex {
     pub(crate) vector_loader: Option<VectorLoader>,
     /// B134: LEANN 已驱逐的向量数量（node.vector 已清空，仅保留 pq_code）
     pub(crate) leann_evicted_count: usize,
+    /// 已删除节点的墓碑集合（惰性清理：remove 时不扫描 compressed_neighbor_cache，
+    /// 而是在解压邻居列表时过滤；compress_all_neighbors 时统一清理）
+    pub(crate) tombstoned_nodes: HashSet<NodeId>,
 }
 
 impl HnswIndex {
@@ -106,6 +109,7 @@ impl HnswIndex {
             insert_count_since_optimize: 0,
             vector_loader: None,
             leann_evicted_count: 0,
+            tombstoned_nodes: HashSet::new(),
         }
     }
 
@@ -117,6 +121,12 @@ impl HnswIndex {
     /// 返回索引是否为空
     pub fn is_empty(&self) -> bool {
         self.id_map.is_empty()
+    }
+
+    /// 根据外部 ID 获取存储的向量引用（用于减少 clone）
+    pub fn get(&self, id: VectorId) -> Option<&Vec<f32>> {
+        let nid = self.id_map.get(&id)?;
+        self.nodes.get(*nid as usize)?.as_ref().map(|n| &n.vector)
     }
 
     /// 返回当前索引的配置引用
@@ -133,7 +143,11 @@ impl HnswIndex {
         // 1. 尝试从压缩缓存解压
         if let Some(cache) = &self.compressed_neighbor_cache {
             if let Some(cnl) = cache.get(&node_id) {
-                let decompressed = cnl.decompress_layer(layer);
+                let mut decompressed = cnl.decompress_layer(layer);
+                // 惰性清理：过滤已删除节点的引用
+                if !self.tombstoned_nodes.is_empty() {
+                    decompressed.retain(|x| !self.tombstoned_nodes.contains(x));
+                }
                 if !decompressed.is_empty() {
                     return Some(decompressed);
                 }

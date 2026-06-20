@@ -1,0 +1,151 @@
+use super::*;
+use std::sync::Arc;
+
+// =====================================================================
+// 11. list_tables 列出表
+// =====================================================================
+#[test]
+fn test_list_tables() {
+    let guard = TEST_LOCK.lock();
+    clear_entities();
+    let db = PksDb::open_memory().expect("open_memory failed");
+
+    let entity_a = EntityDef {
+        table_name: "alpha".into(),
+        fields: vec![FieldDef {
+            name: "id".into(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let entity_b = EntityDef {
+        table_name: "beta".into(),
+        fields: vec![FieldDef {
+            name: "id".into(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    db.create_table(entity_a).expect("create alpha failed");
+    db.create_table(entity_b).expect("create beta failed");
+
+    let tables = db.list_tables();
+    assert!(tables.contains(&"alpha".to_string()));
+    assert!(tables.contains(&"beta".to_string()));
+    assert_eq!(tables.len(), 2, "should have exactly 2 tables");
+    drop(guard);
+}
+
+// =====================================================================
+// 12. cache_stats 缓存统计
+// =====================================================================
+#[test]
+fn test_cache_stats() {
+    let (db, _guard) = setup_memory_db();
+
+    // 先清除缓存，确保从干净状态开始
+    db.clear_cache();
+
+    let stats = db.cache_stats();
+    // 清空后 entries 应为 0
+    assert_eq!(stats.entries, 0, "cache should be empty after clear");
+
+    // 执行一次查询以填充缓存
+    let req = DsqpRequest {
+        operation: DsqpOperation::Select,
+        table: "users".into(),
+        ..Default::default()
+    };
+    let _ = db.execute(&req);
+
+    let stats_after = db.cache_stats();
+    let _ = stats_after.entries;
+    let _ = stats_after.total_hits;
+}
+
+// =====================================================================
+// 13. clear_cache 清除缓存
+// =====================================================================
+#[test]
+fn test_clear_cache() {
+    let (db, _guard) = setup_memory_db();
+
+    let req = DsqpRequest {
+        operation: DsqpOperation::Select,
+        table: "users".into(),
+        ..Default::default()
+    };
+    let _ = db.execute(&req);
+
+    db.clear_cache();
+    let stats = db.cache_stats();
+    assert_eq!(stats.entries, 0, "cache should be empty after clear_cache");
+}
+
+// =====================================================================
+// 14. storage 获取存储后端
+// =====================================================================
+#[test]
+fn test_storage() {
+    let (db, _guard) = setup_memory_db();
+
+    let backend = db.storage();
+    let entity = EntityDef {
+        table_name: "via_storage".into(),
+        fields: vec![FieldDef {
+            name: "id".into(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    backend
+        .create_table(&entity)
+        .expect("storage.create_table should work");
+
+    let backend2 = db.storage();
+    assert!(
+        Arc::ptr_eq(&backend, &backend2),
+        "multiple storage() calls should return same Arc"
+    );
+}
+
+// =====================================================================
+// 15. flush 刷盘
+// =====================================================================
+#[test]
+fn test_flush() {
+    let guard = TEST_LOCK.lock();
+    clear_entities();
+    let dir = tempfile::tempdir().expect("tempdir failed");
+    let db_path = dir.path().join("test_flush.pksdb");
+    let db = PksDb::open_path(&db_path).expect("open_path failed");
+
+    let entity = EntityDef {
+        table_name: "flush_test".into(),
+        fields: vec![FieldDef {
+            name: "id".into(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    db.create_table(entity).expect("create table failed");
+
+    let req = DsqpRequest {
+        operation: DsqpOperation::Insert,
+        table: "flush_test".into(),
+        data: json!({"id": 42}),
+        ..Default::default()
+    };
+    db.execute(&req).expect("insert failed");
+
+    db.flush().expect("flush should succeed");
+    drop(guard);
+}

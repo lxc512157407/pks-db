@@ -4,8 +4,8 @@
 //! - HPC-ColPali (KDD 2025 Workshop): 多向量文档 K-Means 压缩
 //! - GustANN (SIGMOD 2025, 清华): GPU+SSD 协同搜索调度
 
-mod compressor;
-mod quantizer;
+pub mod compressor;
+pub mod quantizer;
 mod scheduler;
 
 pub use quantizer::TurboQuantizer;

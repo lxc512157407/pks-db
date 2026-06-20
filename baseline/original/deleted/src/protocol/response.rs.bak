@@ -1,0 +1,480 @@
+/// DSQP v1.5 response, error types, warnings, and batch transaction structures
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashMap;
+
+use super::operation::DsqpOperation;
+use super::request::DsqpRequest;
+
+// ========================================================================
+// Batch Transactions
+// ========================================================================
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct DsqpBatchTransaction {
+    #[serde(rename = "transaction")]
+    pub operations: Vec<DsqpRequest>,
+    #[serde(default)]
+    pub isolation_level: Option<String>,
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct DsqpInteractiveTransaction {
+    pub transaction_id: String,
+    pub operation: DsqpOperation,
+    #[serde(default)]
+    pub isolation_level: Option<String>,
+    #[serde(default)]
+    pub batch: Vec<DsqpRequest>,
+}
+
+// ========================================================================
+// Warning (闈為樆濉炶鍛?
+// ========================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DsqpWarning {
+    /// 璀﹀憡鐮? AMBIGUOUS_FIELD / RESULT_TRUNCATED / TYPE_APPROXIMATE / PERFORMANCE_HINT
+    pub code: String,
+    /// 浜虹被鍙鐨勮鍛婃弿杩?    pub message: String,
+    /// 娑夊強鐨勫瓧娈靛垪琛紙濡傛涔夊瓧娈靛悕锛?    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fields: Option<Vec<String>>,
+}
+
+impl DsqpWarning {
+    pub fn ambiguous_field(field: &str, tables: &[&str]) -> Self {
+        let fields: Vec<String> = tables.iter().map(|t| format!("{}.{}", t, field)).collect();
+        Self {
+            code: "AMBIGUOUS_FIELD".into(),
+            message: format!(
+                "瀛楁 '{}' 鍦ㄥ涓〃涓瓨鍦紝宸插叏閮ㄨ繑鍥?,
+                field
+            ),
+            fields: Some(fields),
+        }
+    }
+
+    pub fn result_truncated(limit: usize) -> Self {
+        Self {
+            code: "RESULT_TRUNCATED".into(),
+            message: format!("缁撴灉瓒呰繃涓婇檺琚埅鏂紝浠呰繑鍥?{} 鏉?, limit),
+            fields: None,
+        }
+    }
+}
+
+// ========================================================================
+// Suggestion (鏅鸿兘淇寤鸿)
+// ========================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DsqpSuggestion {
+    /// 淇寤鸿鏂囨湰
+    pub message: String,
+    /// 淇鍚庣殑瀹屾暣璇锋眰锛圓I 鍙洿鎺ラ噸鍙戯級
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub corrected_query: Option<Value>,
+}
+
+// ========================================================================
+// Structured Error 鈥?DSQP v1.5 鏍囧噯閿欒鐮?// ========================================================================
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum DsqpErrorCode {
+    // 4xx 瀹㈡埛绔敊璇?    TableNotFound,
+    FieldNotFound,
+    OperationNotSupported,
+    InvalidFilter,
+    InvalidType,
+    MissingRequired,
+    DuplicateKey,
+    NotFound,
+    InvalidRequest,
+    CapacityExceeded,
+    ForeignKeyViolation,
+    NotNullViolation,
+    TransactionNotFound,
+    TransactionConflict,
+    TransactionTimeout,
+    ActionNotAllowed,
+    SsrfBlocked,
+    ConfirmRequired,
+    BatchLimitExceeded,
+    VectorDimLimit,
+    ResultTruncated,
+    RateLimited,
+    // 鐗堟湰鍗忓晢涓嶅尮閰?(搂9.5.5)
+    NotSupported,
+    // 5xx 鏈嶅姟绔敊璇?    EngineError,
+    Timeout,
+    ServiceUnavailable,
+    CacheStale,
+    InternalError,
+}
+
+impl DsqpErrorCode {
+    /// 搴忓垪鍖栦负 SCREAMING_SNAKE_CASE 瀛楃涓?    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::TableNotFound => "TABLE_NOT_FOUND",
+            Self::FieldNotFound => "FIELD_NOT_FOUND",
+            Self::OperationNotSupported => "OPERATION_NOT_SUPPORTED",
+            Self::InvalidFilter => "INVALID_FILTER",
+            Self::InvalidType => "INVALID_TYPE",
+            Self::MissingRequired => "MISSING_REQUIRED",
+            Self::DuplicateKey => "DUPLICATE_KEY",
+            Self::NotFound => "NOT_FOUND",
+            Self::InvalidRequest => "INVALID_REQUEST",
+            Self::CapacityExceeded => "CAPACITY_EXCEEDED",
+            Self::ForeignKeyViolation => "FOREIGN_KEY_VIOLATION",
+            Self::NotNullViolation => "NOT_NULL_VIOLATION",
+            Self::TransactionNotFound => "TRANSACTION_NOT_FOUND",
+            Self::TransactionConflict => "TRANSACTION_CONFLICT",
+            Self::TransactionTimeout => "TRANSACTION_TIMEOUT",
+            Self::ActionNotAllowed => "ACTION_NOT_ALLOWED",
+            Self::SsrfBlocked => "SSRF_BLOCKED",
+            Self::ConfirmRequired => "CONFIRM_REQUIRED",
+            Self::BatchLimitExceeded => "BATCH_LIMIT_EXCEEDED",
+            Self::VectorDimLimit => "VECTOR_DIM_LIMIT",
+            Self::ResultTruncated => "RESULT_TRUNCATED",
+            Self::RateLimited => "RATE_LIMITED",
+            Self::NotSupported => "NOT_SUPPORTED",
+            Self::EngineError => "ENGINE_ERROR",
+            Self::Timeout => "TIMEOUT",
+            Self::ServiceUnavailable => "SERVICE_UNAVAILABLE",
+            Self::CacheStale => "CACHE_STALE",
+            Self::InternalError => "INTERNAL_ERROR",
+        }
+    }
+
+    /// 鏄惁鍙噸璇曪紙AI 鍙笉淇敼璇锋眰鐩存帴閲嶈瘯锛?    pub fn retryable(&self) -> bool {
+        matches!(
+            self,
+            Self::ConfirmRequired
+                | Self::EngineError
+                | Self::Timeout
+                | Self::ServiceUnavailable
+                | Self::CacheStale
+                | Self::RateLimited
+                | Self::TransactionConflict
+                | Self::TransactionTimeout
+        )
+    }
+}
+
+impl Serialize for DsqpErrorCode {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for DsqpErrorCode {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = String::deserialize(deserializer)?;
+        match s.as_str() {
+            "TABLE_NOT_FOUND" => Ok(Self::TableNotFound),
+            "FIELD_NOT_FOUND" => Ok(Self::FieldNotFound),
+            "OPERATION_NOT_SUPPORTED" => Ok(Self::OperationNotSupported),
+            "INVALID_FILTER" => Ok(Self::InvalidFilter),
+            "INVALID_TYPE" => Ok(Self::InvalidType),
+            "MISSING_REQUIRED" => Ok(Self::MissingRequired),
+            "DUPLICATE_KEY" => Ok(Self::DuplicateKey),
+            "NOT_FOUND" => Ok(Self::NotFound),
+            "INVALID_REQUEST" => Ok(Self::InvalidRequest),
+            "CAPACITY_EXCEEDED" => Ok(Self::CapacityExceeded),
+            "FOREIGN_KEY_VIOLATION" => Ok(Self::ForeignKeyViolation),
+            "NOT_NULL_VIOLATION" => Ok(Self::NotNullViolation),
+            "TRANSACTION_NOT_FOUND" => Ok(Self::TransactionNotFound),
+            "TRANSACTION_CONFLICT" => Ok(Self::TransactionConflict),
+            "TRANSACTION_TIMEOUT" => Ok(Self::TransactionTimeout),
+            "ACTION_NOT_ALLOWED" => Ok(Self::ActionNotAllowed),
+            "SSRF_BLOCKED" => Ok(Self::SsrfBlocked),
+            "CONFIRM_REQUIRED" => Ok(Self::ConfirmRequired),
+            "BATCH_LIMIT_EXCEEDED" => Ok(Self::BatchLimitExceeded),
+            "VECTOR_DIM_LIMIT" => Ok(Self::VectorDimLimit),
+            "RESULT_TRUNCATED" => Ok(Self::ResultTruncated),
+            "RATE_LIMITED" => Ok(Self::RateLimited),
+            "NOT_SUPPORTED" => Ok(Self::NotSupported),
+            "ENGINE_ERROR" => Ok(Self::EngineError),
+            "TIMEOUT" => Ok(Self::Timeout),
+            "SERVICE_UNAVAILABLE" => Ok(Self::ServiceUnavailable),
+            "CACHE_STALE" => Ok(Self::CacheStale),
+            "INTERNAL_ERROR" => Ok(Self::InternalError),
+            // 鍚戝悗鍏煎锛氭棫鐨?snake_case/PascalCase 鍛藉悕
+            "table_not_found" | "TableNotFound" => Ok(Self::TableNotFound),
+            "field_not_found" | "FieldNotFound" => Ok(Self::FieldNotFound),
+            "invalid_filter" | "InvalidFilter" => Ok(Self::InvalidFilter),
+            "type_mismatch" | "TypeMismatch" => Ok(Self::InvalidType),
+            "validation_failed" | "ValidationFailed" => Ok(Self::MissingRequired),
+            "unique_violation" | "UniqueViolation" => Ok(Self::DuplicateKey),
+            "not_null_violation" | "NotNullViolation" => Ok(Self::NotNullViolation),
+            "foreign_key_violation" | "ForeignKeyViolation" => Ok(Self::ForeignKeyViolation),
+            "transaction_not_found" | "TransactionNotFound" => Ok(Self::TransactionNotFound),
+            "transaction_conflict" | "TransactionConflict" => Ok(Self::TransactionConflict),
+            "transaction_timeout" | "TransactionTimeout" => Ok(Self::TransactionTimeout),
+            "storage_error" | "StorageError" => Ok(Self::EngineError),
+            "permission_denied" | "PermissionDenied" => Ok(Self::ActionNotAllowed),
+            "invalid_operation" | "InvalidOperation" => Ok(Self::OperationNotSupported),
+            "invalid_request" | "InvalidRequest" => Ok(Self::InvalidRequest),
+            "capacity_exceeded" | "CapacityExceeded" => Ok(Self::CapacityExceeded),
+            "internal_error" | "InternalError" => Ok(Self::InternalError),
+            _ => Ok(Self::InternalError),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct DsqpError {
+    pub code: DsqpErrorCode,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<Value>,
+    /// 淇寤鸿锛堝彲閫夛級
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggestion: Option<DsqpSuggestion>,
+}
+
+impl DsqpError {
+    pub fn new(code: DsqpErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            detail: None,
+            suggestion: None,
+        }
+    }
+    pub fn with_detail(
+        code: DsqpErrorCode,
+        message: impl Into<String>,
+        detail: Value,
+    ) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            detail: Some(detail),
+            suggestion: None,
+        }
+    }
+    pub fn with_suggestion(
+        code: DsqpErrorCode,
+        message: impl Into<String>,
+        suggestion: DsqpSuggestion,
+    ) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            detail: None,
+            suggestion: Some(suggestion),
+        }
+    }
+    /// 鏄惁鍙噸璇?    pub fn retryable(&self) -> bool {
+        self.code.retryable()
+    }
+}
+
+impl std::fmt::Display for DsqpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.code.as_str(), self.message)
+    }
+}
+
+// ========================================================================
+// DSQP v1.5 Response
+// ========================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DsqpResponse {
+    /// 鍝嶅簲鐘舵€? "success" | "error"
+    pub status: String,
+    pub data: Vec<HashMap<String, Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<u64>,
+    pub operation: String,
+    pub table: String,
+    // 鈹€鈹€ 鍒嗛〉 鈹€鈹€
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_size: Option<u64>,
+    // 鈹€鈹€ 閿欒 鈹€鈹€
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<DsqpErrorCode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retryable: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggestion: Option<DsqpSuggestion>,
+    // 鈹€鈹€ 璀﹀憡 鈹€鈹€
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub warnings: Vec<DsqpWarning>,
+    // 鈹€鈹€ explain / dry_run 鈹€鈹€
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub explain: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub valid: Option<bool>,
+    // 鈹€鈹€ 杩借釜 (搂10.3.11) 鈹€鈹€
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trace_id: Option<String>,
+    // 鈹€鈹€ 鍒嗛〉鏇村鏍囪 鈹€鈹€
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_more: Option<bool>,
+}
+
+impl Default for DsqpResponse {
+    fn default() -> Self {
+        Self {
+            status: "success".into(),
+            data: vec![],
+            total: None,
+            operation: String::new(),
+            table: String::new(),
+            page: None,
+            page_size: None,
+            error: None,
+            error_code: None,
+            retryable: None,
+            suggestion: None,
+            warnings: Vec::new(),
+            explain: None,
+            valid: None,
+            trace_id: None,
+            has_more: None,
+        }
+    }
+}
+
+impl DsqpResponse {
+    pub fn ok(
+        operation: &str,
+        table: &str,
+        data: Vec<HashMap<String, Value>>,
+        total: Option<u64>,
+    ) -> Self {
+        Self {
+            status: "success".into(),
+            data,
+            total,
+            operation: operation.into(),
+            table: table.into(),
+            page: None,
+            page_size: None,
+            error: None,
+            error_code: None,
+            retryable: None,
+            suggestion: None,
+            warnings: Vec::new(),
+            explain: None,
+            valid: None,
+            trace_id: None,
+            has_more: None,
+        }
+    }
+
+    pub fn ok_with_pagination(
+        operation: &str,
+        table: &str,
+        data: Vec<HashMap<String, Value>>,
+        total: Option<u64>,
+        page: u64,
+        page_size: u64,
+    ) -> Self {
+        let mut resp = Self::ok(operation, table, data, total);
+        resp.page = Some(page);
+        resp.page_size = Some(page_size);
+        resp
+    }
+
+    pub fn ok_with_warnings(
+        operation: &str,
+        table: &str,
+        data: Vec<HashMap<String, Value>>,
+        total: Option<u64>,
+        warnings: Vec<DsqpWarning>,
+    ) -> Self {
+        let mut resp = Self::ok(operation, table, data, total);
+        resp.warnings = warnings;
+        resp
+    }
+
+    pub fn err(operation: &str, table: &str, err: DsqpError) -> Self {
+        let retryable = err.retryable();
+        Self {
+            status: "error".into(),
+            data: vec![],
+            total: None,
+            operation: operation.into(),
+            table: table.into(),
+            page: None,
+            page_size: None,
+            error: Some(err.message),
+            error_code: Some(err.code),
+            retryable: Some(retryable),
+            suggestion: err.suggestion,
+            warnings: Vec::new(),
+            explain: None,
+            valid: None,
+            trace_id: None,
+            has_more: None,
+        }
+    }
+
+    /// dry_run 鏍￠獙缁撴灉
+    pub fn dry_run_result(valid: bool, errors: Vec<Value>, warnings: Vec<DsqpWarning>) -> Self {
+        Self {
+            status: if valid { "success" } else { "error" }.into(),
+            data: vec![],
+            total: None,
+            operation: "dry_run".into(),
+            table: String::new(),
+            page: None,
+            page_size: None,
+            error: if valid {
+                None
+            } else {
+                Some("Validation failed".into())
+            },
+            error_code: if valid {
+                None
+            } else {
+                Some(DsqpErrorCode::InvalidRequest)
+            },
+            retryable: Some(false),
+            suggestion: None,
+            warnings,
+            explain: None,
+            valid: Some(valid),
+            trace_id: None,
+            has_more: None,
+        }
+    }
+
+    /// explain 鎵ц璁″垝缁撴灉
+    pub fn explain_result(operation: &str, table: &str, plan: Value) -> Self {
+        Self {
+            status: "success".into(),
+            data: vec![],
+            total: None,
+            operation: operation.into(),
+            table: table.into(),
+            page: None,
+            page_size: None,
+            error: None,
+            error_code: None,
+            retryable: None,
+            suggestion: None,
+            warnings: Vec::new(),
+            explain: Some(plan),
+            valid: None,
+            trace_id: None,
+            has_more: None,
+        }
+    }
+}

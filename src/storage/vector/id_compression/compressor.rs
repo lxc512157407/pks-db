@@ -17,7 +17,7 @@ pub struct CompressedIdList {
     /// 位打包数据：每个差分值用 bits_per_id 位存储
     pub(super) packed: Vec<u64>,
     /// 每个差分值的位数
-    pub(super) bits_per_id: u8,
+    pub bits_per_id: u8,
     /// 元素数量
     pub(super) len: u32,
     /// O(1) 访问前缀和缓存（compress 时一次性构建）
@@ -257,6 +257,11 @@ impl PrefixSumIndex {
     /// 返回元素数量
     pub fn len(&self) -> usize {
         self.prefix_sums.len()
+    }
+
+    /// 返回是否为空
+    pub fn is_empty(&self) -> bool {
+        self.prefix_sums.is_empty()
     }
 }
 

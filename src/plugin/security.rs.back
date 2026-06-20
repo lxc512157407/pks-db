@@ -1,0 +1,48 @@
+//! 安全插件 trait — 国密算法和安全策略的可插拔扩展
+//!
+//! 当前实现：SmCryptoPlugin（SM2/SM3/SM4/SM9 国密算法）
+//! 预留：SecurityPolicyPlugin（策略权限控制）
+
+use crate::plugin::registry::{Plugin, PluginCategory};
+
+/// 安全插件接口
+pub trait SecurityPlugin: Plugin {
+    /// 安全提供者名称（如 "sm_crypto"、"tls"）
+    fn provider_name(&self) -> &str;
+}
+
+/// 国密算法插件实现（注册占位，逻辑未收拢）
+///
+/// **当前状态**：国密算法（SM2/SM3/SM4/SM9）实现在 `crypto/` 模块中，
+/// 此插件仅作为 PluginRegistry 的注册入口，不持有/不调度任何密码学逻辑。
+/// `SecurityPlugin::provider_name()` 返回 "sm_crypto" 仅用于标签识别。
+///
+/// **收拢计划**：Plan 8 中将逐步把 `crypto/` 模块的调用点统一通过此插件代理，
+/// 实现安全提供者的可插拔替换（如切换到硬件 HSM 或纯软件回退）。
+pub struct SmCryptoPlugin;
+
+impl Plugin for SmCryptoPlugin {
+    fn name(&self) -> &str {
+        "sm_crypto"
+    }
+
+    fn version(&self) -> (u32, u32, u32) {
+        (0, 1, 0)
+    }
+
+    fn category(&self) -> PluginCategory {
+        PluginCategory::Security
+    }
+}
+
+impl SecurityPlugin for SmCryptoPlugin {
+    fn provider_name(&self) -> &str {
+        "sm_crypto"
+    }
+}
+
+/// 安全策略插件（预留，Tier 2/3）
+pub trait SecurityPolicyPlugin: Plugin {
+    /// 策略名称
+    fn policy_name(&self) -> &str;
+}

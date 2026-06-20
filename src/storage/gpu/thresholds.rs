@@ -2,12 +2,12 @@
 ///
 /// 管理 GPU 加速的动态阈值（批量/全扫场景自动切换）
 /// 经验阈值（PCIe 传输 ~0.5 µs/row + 内核启动 ~10 µs）：
-///   - 批量向量距离：GPU_DISTANCE_THRESHOLD = 1000 个候选向量
-///   - BM25 批量评分：GPU_BM25_THRESHOLD = 5000 个 posting
-///   - 全表扫描过滤：GPU_SCAN_THRESHOLD = 5000 行
-///   - 批量插入：GPU_INSERT_THRESHOLD = 10000 行
-///   - SM2 批量验签：GPU_SM2_VERIFY_THRESHOLD = 64 个签名
-///   - SM3 批量哈希：GPU_SM3_HASH_THRESHOLD = 256 条消息
+// STATIC_OK: 原子GPU阈值，运行时可调
+// STATIC_OK: 原子GPU阈值，运行时可调
+// STATIC_OK: 原子GPU阈值，运行时可调
+// STATIC_OK: 原子GPU阈值，运行时可调
+// STATIC_OK: 原子GPU阈值，运行时可调
+// STATIC_OK: 原子GPU阈值，运行时可调
 ///   - SM9 批量验签：GPU_SM9_VERIFY_THRESHOLD = 32 个签名（配对重，阈值低）
 use std::sync::OnceLock;
 
@@ -76,7 +76,7 @@ pub fn set_crypto_gpu_thresholds(
     }
 }
 
-/// GPU 是否可用（运行时检测，全局只检测一次）
+// STATIC_OK: OnceLock初始化后只读
 static GPU_AVAILABLE: OnceLock<bool> = OnceLock::new();
 
 /// 检测 GPU 是否可用

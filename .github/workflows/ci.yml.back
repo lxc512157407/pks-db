@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Compile
+        run: cargo check --all-targets
+
+      - name: Test
+        run: cargo test --all-targets
+
+      - name: Check file lengths (铁律 2)
+        run: bash scripts/check-file-length.sh
+
+      - name: Check test ratio (铁律 16)
+        run: bash scripts/check-test-ratio.sh
+
+      # Plan 3 特有验收（铁律 18：验收标准必须翻译为 CI 步骤）
+      # 数据正确性 + 持久化回归 + WAL checkpoint 修复路径
+      - name: Plan 3 - Data correctness regression
+        run: cargo test --test data_correctness_tests
+
+      - name: Plan 3 - Persistence & WAL recovery
+        run: cargo test --test persistence_tests

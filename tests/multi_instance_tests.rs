@@ -4,18 +4,35 @@
 //! 1. 数据隔离：实例 A 写入的数据，实例 B 查不到
 //! 2. 学习状态隔离：TransQL 引擎的 RL 反馈不串实例
 //! 3. 并发安全：多线程并行不 data race
+//!
+//! P4.R1：实体注册表已迁移到实例级 `entity_graph`（DsqpExecutor 字段），
+//! 每个实例必须独立 `create_table` 才能在本实例注册表中建立表。
+//! 两实例均创建同名表 → 仅数据隔离，验证语义更严格。
 
+use pks_db::entity::EntityDef;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::PksDb;
 use serde_json::json;
 use std::thread;
 
+/// 构造最小实体定义（仅表名，字段为空，用于隔离测试建表）。
+fn minimal_entity(table: &str) -> EntityDef {
+    EntityDef {
+        table_name: table.into(),
+        ..Default::default()
+    }
+}
+
 /// 核心隔离测试：实例 A 写入，实例 B 查不到
 #[test]
 fn two_instances_are_isolated() {
-    // 两个独立内存实例
+    // 两个独立内存实例，各自建同名表（验证数据隔离，而非 schema 隔离）
     let db_a = PksDb::open_memory().expect("实例 A 创建失败");
     let db_b = PksDb::open_memory().expect("实例 B 创建失败");
+    db_a.create_table(minimal_entity("test_table"))
+        .expect("实例 A 建表失败");
+    db_b.create_table(minimal_entity("test_table"))
+        .expect("实例 B 建表失败");
 
     // 实例 A 插入数据
     let insert_req = DsqpRequest {
@@ -54,15 +71,36 @@ fn two_instances_are_isolated() {
 fn vector_index_isolation() {
     let db_a = PksDb::open_memory().expect("实例 A 创建失败");
     let db_b = PksDb::open_memory().expect("实例 B 创建失败");
+    db_a.create_table(minimal_entity("vectors"))
+        .expect("实例 A 建表失败");
+    db_b.create_table(minimal_entity("vectors"))
+        .expect("实例 B 建表失败");
 
-    // 实例 A 插入向量数据
-    let insert_req = DsqpRequest {
-        operation: DsqpOperation::Insert,
+    // 实例 A 插入向量数据（多条，排除 HNSW 最小节点数问题）
+    for i in 0..10 {
+        let insert_req = DsqpRequest {
+            operation: DsqpOperation::Insert,
+            table: "vectors".into(),
+            data: json!({"key": format!("vec{}", i), "$vector": [i as f32, 0.0, 0.0, 0.0]}),
+            ..Default::default()
+        };
+        let resp = db_a.execute(&insert_req).expect("插入应成功");
+        assert!(resp.error.is_none(), "插入不应有错误: {:?}", resp.error);
+    }
+
+    // 验证数据确实存储了（Select 查询）
+    let select_req = DsqpRequest {
+        operation: DsqpOperation::Select,
         table: "vectors".into(),
-        data: json!({"key": "vec1", "$vector": [1.0, 0.0, 0.0, 0.0]}),
         ..Default::default()
     };
-    db_a.execute(&insert_req).expect("插入应成功");
+    let select_resp = db_a.execute(&select_req).expect("Select 应成功");
+    assert!(
+        select_resp.total.unwrap_or(0) > 0,
+        "Select 应返回插入的数据, total={:?}, error={:?}",
+        select_resp.total,
+        select_resp.error
+    );
 
     // 实例 B 向量搜索
     let search_req = DsqpRequest {
@@ -87,6 +125,10 @@ fn vector_index_isolation() {
 fn learning_state_does_not_leak_between_instances() {
     let db_a = PksDb::open_memory().expect("实例 A 创建失败");
     let db_b = PksDb::open_memory().expect("实例 B 创建失败");
+    db_a.create_table(minimal_entity("learn"))
+        .expect("实例 A 建表失败");
+    db_b.create_table(minimal_entity("learn"))
+        .expect("实例 B 建表失败");
 
     // 实例 A 先插入向量
     let insert_req = DsqpRequest {
@@ -121,6 +163,9 @@ fn learning_state_does_not_leak_between_instances() {
 }
 
 /// 并发安全：8 线程并行各自持有独立实例，不 data race
+///
+/// P4.R1：每个线程的实例只注册自己的表 `t{thread_id}`，查询其他线程的表名
+/// 会因实例级 entity_graph 未注册而返回 Err（TableNotFound），证明强隔离。
 #[test]
 fn concurrent_instances_no_data_race() {
     let num_threads = 8;
@@ -129,11 +174,14 @@ fn concurrent_instances_no_data_race() {
     for thread_id in 0..num_threads {
         let handle = thread::spawn(move || {
             let db = PksDb::open_memory().expect("创建实例失败");
+            let table_name = format!("t{}", thread_id);
+            db.create_table(minimal_entity(&table_name))
+                .expect("建表失败");
 
             // 每个线程独立写入
             let insert_req = DsqpRequest {
                 operation: DsqpOperation::Insert,
-                table: format!("t{}", thread_id),
+                table: table_name.clone(),
                 data: json!({"key": format!("k{}", thread_id), "val": thread_id}),
                 ..Default::default()
             };
@@ -142,7 +190,7 @@ fn concurrent_instances_no_data_race() {
             // 查询自己的数据
             let select_req = DsqpRequest {
                 operation: DsqpOperation::Select,
-                table: format!("t{}", thread_id),
+                table: table_name,
                 ..Default::default()
             };
             let resp = db.execute(&select_req).expect("查询应成功");
@@ -153,18 +201,18 @@ fn concurrent_instances_no_data_race() {
                 thread_id
             );
 
-            // 查询其他线程的表（应查不到）
+            // 查询其他线程的表（实例级强隔离：未在本实例注册 → TableNotFound）
             let other_req = DsqpRequest {
                 operation: DsqpOperation::Select,
                 table: format!("t{}", (thread_id + 1) % num_threads),
                 ..Default::default()
             };
-            let other_resp = db.execute(&other_req).expect("查询应成功");
-            assert_eq!(
-                other_resp.total.unwrap_or(1),
-                0,
-                "线程 {} 不应查到其他线程的数据",
-                thread_id
+            let other_result = db.execute(&other_req);
+            assert!(
+                other_result.is_err(),
+                "线程 {} 查询其他线程的表应失败（实例级隔离），实际: {:?}",
+                thread_id,
+                other_result
             );
         });
         handles.push(handle);

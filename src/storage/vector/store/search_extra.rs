@@ -214,22 +214,29 @@ impl VectorStore {
         // A21: 上下文年龄 = 上下文窗口中的历史查询数
         let ctx_age = self.smart_cache.context_window.len().saturating_sub(1);
 
-        // vCache 动态阈值过滤
+        // vCache 是质量过滤器，不允许把底层可召回结果全部误杀。
+        // 若阈值过滤后为空但底层搜索非空，回退到底层结果以保证召回率。
         let threshold = self.vcache_threshold.default_threshold();
         let filtered: Vec<SearchResult> = raw
-            .into_iter()
+            .iter()
             .filter(|r| {
                 let score = self.smart_cache.context_aware_score(r.score, ctx_age);
                 score >= threshold
             })
+            .cloned()
             .collect();
+        let results = if filtered.is_empty() && !raw.is_empty() {
+            raw
+        } else {
+            filtered
+        };
 
-        // A20: 将结果写入语义缓存供后续复用
+        // A20: 将最终结果写入语义缓存供后续复用
         let cached_results: Vec<(VectorId, f32)> =
-            filtered.iter().map(|r| (r.id, r.score)).collect();
+            results.iter().map(|r| (r.id, r.score)).collect();
         self.semantic_cache_optimizer.insert(query, cached_results);
 
-        filtered
+        results
     }
 
     /// 用户反馈：调整 vCache 阈值

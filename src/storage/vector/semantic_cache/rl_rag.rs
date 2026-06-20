@@ -4,6 +4,8 @@
 //! - vCache (Berkeley): 每个缓存条目独立学习最优相似度阈值
 //! - SmartCache (NeurIPS 2025): 上下文感知多轮对话缓存
 
+use std::collections::VecDeque;
+
 /// 简易 epsilon-greedy 随机决策（不依赖外部 rand 库）
 ///
 /// B93: 使用 AtomicU64 保证线程安全；修正归一化使结果落在 [0, 1)。
@@ -66,7 +68,7 @@ impl VCacheThresholdManager {
 
 #[derive(Debug, Clone)]
 pub struct SmartCacheManager {
-    pub(crate) context_window: Vec<Vec<f32>>,
+    pub(crate) context_window: VecDeque<Vec<f32>>,
     pub(crate) context_size: usize,
     pub(crate) context_weight: f32,
 }
@@ -74,7 +76,7 @@ pub struct SmartCacheManager {
 impl Default for SmartCacheManager {
     fn default() -> Self {
         Self {
-            context_window: Vec::new(),
+            context_window: VecDeque::new(),
             context_size: 5,
             context_weight: 0.3,
         }
@@ -87,9 +89,9 @@ impl SmartCacheManager {
     }
 
     pub fn push_context(&mut self, query: &[f32]) {
-        self.context_window.push(query.to_vec());
+        self.context_window.push_back(query.to_vec());
         if self.context_window.len() > self.context_size {
-            self.context_window.remove(0);
+            self.context_window.pop_front();
         }
     }
 

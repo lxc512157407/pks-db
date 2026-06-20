@@ -198,7 +198,7 @@ impl Default for GpuThresholdRLManager {
 // ====================================================================
 
 use std::sync::{Mutex, OnceLock};
-
+// STATIC_OK: OnceLock单例RL管理器
 static RL_MANAGER: OnceLock<Mutex<GpuThresholdRLManager>> = OnceLock::new();
 
 /// 获取全局 RL 管理器（首次调用时初始化）

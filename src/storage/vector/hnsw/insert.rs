@@ -126,29 +126,13 @@ impl HnswIndex {
             }
         }
 
-        // B60: 清理压缩邻居缓存中的被删节点，以及其他节点缓存里的反向引用
+        // B60: 清理压缩邻居缓存中的被删节点，将反向引用清理改为惰性方式
+        // 通过 tombstoned_nodes 集合标记已删除节点，在解压时过滤
         if let Some(cache) = self.compressed_neighbor_cache.as_mut() {
             cache.remove(&nid);
-            let keys: Vec<_> = cache.keys().copied().collect();
-            for key in keys {
-                if let Some(compressed) = cache.get(&key) {
-                    let mut layers: Vec<Vec<u32>> = (0..compressed.num_layers())
-                        .map(|layer| compressed.decompress_layer(layer))
-                        .collect();
-                    let mut changed = false;
-                    for layer in &mut layers {
-                        let before = layer.len();
-                        layer.retain(|&x| x != nid);
-                        changed |= layer.len() != before;
-                    }
-                    if changed {
-                        let recompressed =
-                            super::super::id_compression::CompressedNeighborList::compress_neighbors(&layers);
-                        cache.insert(key, recompressed);
-                    }
-                }
-            }
         }
+        // 标记为墓碑节点，get_neighbors_layer 解压时自动过滤
+        self.tombstoned_nodes.insert(nid);
 
         if self.entry_point == Some(nid) {
             self.entry_point = self.find_any_alive(nid);
@@ -186,8 +170,17 @@ impl HnswIndex {
             if node.neighbors.is_empty() {
                 continue;
             }
-            let neighbor_refs: Vec<Vec<u32>> =
-                node.neighbors.iter().map(|layer| layer.to_vec()).collect();
+            let neighbor_refs: Vec<Vec<u32>> = node
+                .neighbors
+                .iter()
+                .map(|layer| {
+                    layer
+                        .iter()
+                        .filter(|&&x| !self.tombstoned_nodes.contains(&x))
+                        .copied()
+                        .collect()
+                })
+                .collect();
             let compressed =
                 super::super::id_compression::CompressedNeighborList::compress_neighbors(
                     &neighbor_refs,
@@ -209,6 +202,8 @@ impl HnswIndex {
         }
 
         self.compressed_neighbor_cache = Some(cache);
+        // 压缩完成后，所有墓碑节点引用已被清理，清空墓碑集合
+        self.tombstoned_nodes.clear();
         total_saved
     }
 

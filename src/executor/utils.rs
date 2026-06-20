@@ -14,77 +14,60 @@ use crate::protocol::DsqpRequest;
 use serde_json::Value;
 use std::collections::HashMap;
 
+/// 独立函数：提取单表过滤条件（不需要实例）
+pub fn extract_table_filters(
+    filters: &HashMap<String, Value>,
+    table: &str,
+) -> HashMap<String, Value> {
+    // 1. 多表格式：filters 以表名为 key
+    match filters.get(table) {
+        Some(Value::Object(map)) => map.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        _ => {
+            // 2. 单表格式：filters 以字段名为 key
+            filters
+                .iter()
+                .filter(|(k, v)| {
+                    *k != table
+                        && !k.starts_with('$')
+                        && !(crate::entity::get_entity(k).is_some() && v.is_object())
+                })
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        }
+    }
+}
+
+/// 独立函数：检测是否包含复合查询条件（不需要实例）
+pub fn has_compound_filters(filters: &HashMap<String, Value>) -> bool {
+    filters
+        .keys()
+        .any(|k| k == "$or" || k == "$and" || k == "$not" || k == "$nor")
+}
+
 impl DsqpExecutor {
-    /// 提取单表过滤条件
-    ///
-    /// # 参数
-    /// - `filters`: 原始过滤条件（可能是多表格式）
-    /// - `table`: 目标表名
-    ///
-    /// # 返回
-    /// - 单表格式的过滤条件
-    ///
-    /// # 示例
-    /// ```json
-    /// // 输入（多表格式）：
-    /// { "users": {"age": {"$gt": 25}}, "$or": [...] }
-    /// // 输出（单表格式）：
-    /// { "age": {"$gt": 25} }
-    /// ```
+    /// 实例方法：提取单表过滤条件
     pub fn extract_table_filters(
+        &self,
         filters: &HashMap<String, Value>,
         table: &str,
     ) -> HashMap<String, Value> {
-        // 1. 多表格式：filters 以表名为 key
-        match filters.get(table) {
-            Some(Value::Object(map)) => map.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-            _ => {
-                // 2. 单表格式：filters 以字段名为 key
-                // 只保留非表名、非 $ 操作符的字段
-                // A85: 字段名与表名同名时，仅在值是 Object（表名引用）时排除，
-                // 标量字段（如 age=30）应保留
-                filters
-                    .iter()
-                    .filter(|(k, v)| {
-                        *k != table
-                            && !k.starts_with('$')
-                            && !(crate::entity::get_entity(k).is_some() && v.is_object())
-                    })
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect()
-            }
-        }
+        extract_table_filters(filters, table)
     }
 
-    /// 检测是否包含复合查询条件
-    ///
-    /// # 参数
-    /// - `filters`: 过滤条件
-    ///
-    /// # 返回
-    /// - true: 包含 $or/$and/$not
-    /// - false: 不包含
-    pub fn has_compound_filters(filters: &HashMap<String, Value>) -> bool {
-        filters
-            .keys()
-            .any(|k| k == "$or" || k == "$and" || k == "$not" || k == "$nor")
+    /// 实例方法：检测是否包含复合查询条件
+    pub fn has_compound_filters(&self, filters: &HashMap<String, Value>) -> bool {
+        has_compound_filters(filters)
     }
 
-    /// 检测是否需要 JOIN（跨表查询）
-    ///
-    /// # 参数
-    /// - `req`: DSQP 请求
-    ///
-    /// # 返回
-    /// - 需要 JOIN 的表名列表
-    pub fn detect_join_tables(req: &DsqpRequest) -> Vec<String> {
+    /// 实例方法：检测是否需要 JOIN（跨表查询）
+    pub fn detect_join_tables(&self, req: &DsqpRequest) -> Vec<String> {
         let mut join_tables = Vec::new();
 
         // 1. 从 filters 中检测非主表
         for key in req.filters.keys() {
             if key != &req.table
                 && !key.starts_with('$')
-                && crate::entity::get_entity(key).is_some()
+                && self.get_entity(key).is_some()
             {
                 join_tables.push(key.clone());
             }

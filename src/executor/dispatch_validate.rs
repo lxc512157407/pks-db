@@ -13,7 +13,7 @@ impl DsqpExecutor {
         let warnings: Vec<DsqpWarning> = Vec::new();
 
         // 检查表是否存在（已知不会命中 TableNotFound 因为前面已检查）
-        let entity = crate::entity::get_entity(&req.table);
+        let entity = self.get_entity(&req.table);
 
         // 检查 filters 字段名是否在 schema 中
         if let Some(ref entity) = entity {
@@ -168,7 +168,7 @@ impl DsqpExecutor {
     /// 解析索引使用情况
     fn resolve_indexes(&self, req: &DsqpRequest) -> Vec<serde_json::Value> {
         let mut indexes = Vec::new();
-        if let Some(ref entity) = crate::entity::get_entity(&req.table) {
+        if let Some(ref entity) = self.get_entity(&req.table) {
             if let Some(pk) = entity.primary_key() {
                 let has_pk = req.filters.keys().any(|k| k == &pk.name);
                 if has_pk {

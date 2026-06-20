@@ -1,0 +1,39 @@
+warning: unused import: `Value`
+  --> tests\hybrid_engine_tests.rs:15:24
+   |
+15 | use serde_json::{json, Value};
+   |                        ^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: methods `persisted_at` and `keep_caches` are never used
+   --> tests\common\builder.rs:108:12
+    |
+ 91 | impl TestDbBuilder {
+    | ------------------ methods in this implementation
+...
+108 |     pub fn persisted_at(mut self, dir: PathBuf) -> Self {
+    |            ^^^^^^^^^^^^
+...
+120 |     pub fn keep_caches(mut self) -> Self {
+    |            ^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `db` is never used
+   --> tests\common\builder.rs:288:12
+    |
+278 | impl TestDbHandle {
+    | ----------------- method in this implementation
+...
+288 |     pub fn db(&self) -> &PksDb {
+    |            ^^
+
+warning: unused variable: `resp`
+   --> tests\executor_e2e_tests.rs:249:9
+    |
+249 |     let resp = handle.db.execute(&req).expect("update should not crash");
+    |         ^^^^ help: if this is intentional, prefix it with an underscore: `_resp`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+

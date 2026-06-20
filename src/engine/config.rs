@@ -5,8 +5,7 @@ use std::sync::Arc;
 
 use crate::config::PksConfig;
 use crate::error::PksResult;
-use crate::storage::bitcask_backend::BitcaskBackend;
-use crate::storage::pks_backend::StorageBackend;
+use crate::plugin::PluginRegistry;
 
 use super::vector_persist;
 use super::PksDb;
@@ -17,12 +16,19 @@ impl PksDb {
     /// 配置经校验后应用到存储后端，并加载已持久化的向量索引。
     pub fn open_with_config(path: &std::path::Path, config: PksConfig) -> PksResult<Self> {
         config.validate()?;
-        let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_path(path)?);
-        let executor = Arc::new(crate::executor::DsqpExecutor::new(Arc::clone(&storage)));
+        let registry = Arc::new(PluginRegistry::from_config(&config.plugins));
+        let storage = registry.create_persistent_backend_by("bitcask", path)?;
+        let entity_graph = Arc::new(dashmap::DashMap::new());
+        let executor = Arc::new(
+            crate::executor::DsqpExecutor::new(Arc::clone(&storage))
+                .with_entity_graph(Arc::clone(&entity_graph)),
+        );
         let db = Self {
             storage,
             executor,
+            entity_graph,
             persist_dir: Some(path.to_path_buf()),
+            registry,
         };
         db.apply_config(&config)?;
         vector_persist::load_vector_stores(&db.persist_dir, &db.executor);
@@ -39,6 +45,11 @@ impl PksDb {
         config.bitcask.region_size_mb = self.storage.get_region_size_mb();
         config.bitcask.flush_interval_ms = self.storage.get_flush_interval_ms();
         config.bitcask.gc_threshold_regions = self.storage.get_gc_threshold();
+        // Plan 6: 从 registry 实际注册状态推导插件开关
+        config.plugins.dsqp_enabled = self.registry.contains("dsqp");
+        config.plugins.bitcask_enabled = self.registry.contains("bitcask");
+        config.plugins.pax_enabled = self.registry.contains("pax");
+        config.plugins.crypto_enabled = self.registry.contains("sm_crypto");
         Ok(config)
     }
 
@@ -51,7 +62,6 @@ impl PksDb {
     /// - `config.semantic_cache`（SemanticCacheConfig）→ 待语义缓存重构
     /// - `config.learning`（LearningConfig）→ 待自学习引擎实例化（Plan 4）
     /// - `config.security`（SecurityConfig）→ 待安全模块接入（Plan 2）
-    /// - `config.plugins`（PluginConfig）→ 待插件化（Plan 6）
     /// - `config.bitcask.batch_buffer_kb` → 待 JournalWriter 接入
     fn apply_config(&self, config: &PksConfig) -> PksResult<()> {
         self.storage

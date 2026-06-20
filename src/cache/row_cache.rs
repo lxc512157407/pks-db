@@ -14,6 +14,7 @@ use std::time::Duration;
 use super::CacheStats;
 
 // A42: 行缓存命中计数器
+// STATIC_OK: 原子命中计数器
 static ROW_HIT_COUNT: AtomicU64 = AtomicU64::new(0);
 
 static ROW_CACHE: once_cell::sync::Lazy<Cache<(String, i64), Arc<Row>>> =

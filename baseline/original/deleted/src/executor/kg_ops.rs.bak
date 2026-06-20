@@ -1,0 +1,310 @@
+/// 鐭ヨ瘑鍥捐氨妯″潡 - 璐熻矗涓夊厓缁勫瓨鍌ㄥ拰鏌ヨ
+///
+/// 鑱岃矗锛?/// 1. 娣诲姞涓夊厓缁勶紙Subject-Predicate-Object锛?/// 2. 鏌ヨ涓夊厓缁勶紙妯″紡鍖归厤锛?/// 3. 璺緞鎺ㄧ悊锛堜紶閫掗棴鍖咃級
+///
+/// 璁捐鎬濇兂锛?/// - 鐭ヨ瘑鍥捐氨鏄涔夌綉缁滅殑杞戒綋
+/// - 涓夊厓缁勬槸鐭ヨ瘑鐨勬渶灏忓崟鍏?
+use super::DsqpExecutor;
+use super::KG_GRAPHS;
+use crate::error::{PksError, PksResult};
+use crate::protocol::{DsqpRequest, DsqpResponse};
+use crate::storage::kg_reasoner::{Triple, TriplePattern};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+
+impl DsqpExecutor {
+    /// 娣诲姞涓夊厓缁勫埌鐭ヨ瘑鍥捐氨
+    ///
+    /// # 鍙傛暟
+    /// - `req`: 鍖呭惈 subject銆乸redicate銆乷bject
+    ///
+    /// # 杩斿洖
+    /// - 娣诲姞鎴愬姛鐨勪笁鍏冪粍鏁伴噺
+    pub fn execute_kg_add_triple(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        // 1. 瑙ｆ瀽鍙傛暟
+        let subject = req
+            .subject
+            .as_deref()
+            .ok_or_else(|| PksError::ValidationError("subject 瀛楁涓嶈兘涓虹┖".into()))?;
+        let predicate = req
+            .predicate
+            .as_deref()
+            .ok_or_else(|| PksError::ValidationError("predicate 瀛楁涓嶈兘涓虹┖".into()))?;
+        let object = req
+            .object
+            .as_deref()
+            .ok_or_else(|| PksError::ValidationError("object 瀛楁涓嶈兘涓虹┖".into()))?;
+
+        // 2. 鑾峰彇鐭ヨ瘑鍥捐氨
+        let mut graphs = KG_GRAPHS
+            .write()
+            .map_err(|e| PksError::Internal(format!("鑾峰彇鐭ヨ瘑鍥捐氨澶辫触: {}", e)))?;
+        let graph = graphs.get_or_create(&req.table);
+
+        // 3. 鎵归噺娣诲姞锛堝鏋滃寘鍚?entries锛?        let mut added = 0;
+        if let Some(entries) = req.data.get("entries").and_then(|v| v.as_array()) {
+            for entry in entries {
+                if let Some(map) = entry.as_object() {
+                    let s = map.get("subject").and_then(|v| v.as_str()).unwrap_or(subject);
+                    let p = map.get("predicate").and_then(|v| v.as_str()).unwrap_or(predicate);
+                    let o = map.get("object").and_then(|v| v.as_str()).unwrap_or(object);
+                    if graph.add_triple(Triple::new(s, p, o)) {
+                        added += 1;
+                    }
+                }
+            }
+        }
+
+        // 4. 娣诲姞鍗曚釜涓夊厓缁?        if graph.add_triple(Triple::new(subject, predicate, object)) {
+            added += 1;
+        }
+
+        // 5. 鏋勫缓鍝嶅簲
+        Ok(DsqpResponse {
+            status: "success".into(),
+            data: vec![HashMap::from([("added".into(), json!(added))])],
+            total: Some(added as u64),
+            operation: "kg_add_triple".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+            ..Default::default()
+        })
+    }
+
+    /// 鏌ヨ鐭ヨ瘑鍥捐氨涓夊厓缁?    ///
+    /// # 鍙傛暟
+    /// - `req`: 鍖呭惈 subject銆乸redicate銆乷bject锛堝潎鍙€夛紝鐢ㄤ簬妯″紡鍖归厤锛?    ///
+    /// # 杩斿洖
+    /// - 鍖归厤鐨勪笁鍏冪粍鍒楄〃
+    pub fn execute_kg_query(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        // 1. 鏋勫缓鏌ヨ妯″紡
+        let pattern = TriplePattern {
+            subject: req.subject.clone(),
+            predicate: req.predicate.clone(),
+            object: req.object.clone(),
+        };
+
+        // 2. 鏌ヨ鐭ヨ瘑鍥捐氨锛坬uery 闇€瑕佹洿鏂扮粺璁★紝浣跨敤鍐欓攣锛?        let mut graphs = KG_GRAPHS
+            .write()
+            .map_err(|e| PksError::Internal(format!("鑾峰彇鐭ヨ瘑鍥捐氨澶辫触: {}", e)))?;
+
+        if let Some(graph) = graphs.get_mut(&req.table) {
+            // 3. 鎵ц鏌ヨ
+            let triples = graph.query(&pattern);
+            let count = triples.len();
+
+            let data: Vec<HashMap<String, Value>> = triples
+                .iter()
+                .map(|t| {
+                    HashMap::from([
+                        ("subject".into(), json!(t.subject)),
+                        ("predicate".into(), json!(t.predicate)),
+                        ("object".into(), json!(t.object)),
+                    ])
+                })
+                .collect();
+
+            // 4. 鏋勫缓鍝嶅簲
+            Ok(DsqpResponse {
+                status: "success".into(),
+                data,
+                total: Some(count as u64),
+                operation: "kg_query".into(),
+                table: req.table.clone(),
+                error: None,
+                error_code: None,
+                ..Default::default()
+            })
+        } else {
+            // 鐭ヨ瘑鍥捐氨涓嶅瓨鍦?            Ok(DsqpResponse {
+                status: "error".into(),
+                data: vec![],
+                total: Some(0),
+                operation: "kg_query".into(),
+                table: req.table.clone(),
+                error: Some("鐭ヨ瘑鍥捐氨涓嶅瓨鍦?.into()),
+                error_code: None,
+                ..Default::default()
+            })
+        }
+    }
+
+    /// KG 璺緞鏌ヨ
+    pub fn execute_kg_path_query(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let subject = req.subject.as_deref().ok_or_else(|| {
+            PksError::ValidationError("subject 瀛楁涓嶈兘涓虹┖".into())
+        })?;
+        let predicates_str = req.predicates.as_deref().ok_or_else(|| {
+            PksError::ValidationError("predicates 瀛楁涓嶈兘涓虹┖锛堥€楀彿鍒嗛殧璋撹瘝閾撅級".into())
+        })?;
+        let predicates: Vec<String> = predicates_str
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .collect();
+
+        let mut graphs = super::KG_GRAPHS.write().map_err(|e| {
+            PksError::Internal(format!("鑾峰彇鐭ヨ瘑鍥捐氨閿佸け璐? {}", e))
+        })?;
+        if let Some(graph) = graphs.get_mut(&req.table) {
+            let targets = graph.path_query(subject, &predicates);
+            Ok(DsqpResponse {
+                status: "success".into(),
+                data: vec![HashMap::from([
+                    ("subject".into(), json!(subject)),
+                    ("path".into(), json!(predicates.join("->"))),
+                    ("targets".into(), json!(targets)),
+                    ("count".into(), json!(targets.len())),
+                ])],
+                total: Some(targets.len() as u64),
+                operation: "kg_path_query".into(),
+                table: req.table.clone(),
+                error: None,
+                error_code: None,
+                ..Default::default()
+            })
+        } else {
+            Ok(DsqpResponse {
+                status: "error".into(),
+                data: vec![],
+                total: Some(0),
+                operation: "kg_path_query".into(),
+                table: req.table.clone(),
+                error: Some("鐭ヨ瘑鍥捐氨涓嶅瓨鍦?.into()),
+                error_code: None,
+                ..Default::default()
+            })
+        }
+    }
+
+    /// KG 浼犻€掗棴鍖?    pub fn execute_kg_transitive_closure(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let subject = req.subject.as_deref().ok_or_else(|| {
+            PksError::ValidationError("subject 瀛楁涓嶈兘涓虹┖".into())
+        })?;
+        let predicate = req.predicate.as_deref().ok_or_else(|| {
+            PksError::ValidationError("predicate 瀛楁涓嶈兘涓虹┖".into())
+        })?;
+        let max_depth = req.max_depth.unwrap_or(10);
+
+        let mut graphs = super::KG_GRAPHS.write().map_err(|e| {
+            PksError::Internal(format!("鑾峰彇鐭ヨ瘑鍥捐氨閿佸け璐? {}", e))
+        })?;
+        if let Some(graph) = graphs.get_mut(&req.table) {
+            let closure = graph.transitive_closure(subject, predicate, max_depth);
+            let targets: Vec<String> = closure.into_iter().collect();
+            Ok(DsqpResponse {
+                status: "success".into(),
+                data: vec![HashMap::from([
+                    ("subject".into(), json!(subject)),
+                    ("predicate".into(), json!(format!("{}*", predicate))),
+                    ("closure".into(), json!(targets)),
+                    ("count".into(), json!(targets.len())),
+                    ("max_depth".into(), json!(max_depth)),
+                ])],
+                total: Some(targets.len() as u64),
+                operation: "kg_transitive_closure".into(),
+                table: req.table.clone(),
+                error: None,
+                error_code: None,
+                ..Default::default()
+            })
+        } else {
+            Ok(DsqpResponse {
+                status: "error".into(),
+                data: vec![],
+                total: Some(0),
+                operation: "kg_transitive_closure".into(),
+                table: req.table.clone(),
+                error: Some("鐭ヨ瘑鍥捐氨涓嶅瓨鍦?.into()),
+                error_code: None,
+                ..Default::default()
+            })
+        }
+    }
+
+    /// KG 鍓嶅悜鎺ㄧ悊
+    pub fn execute_kg_forward_reason(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let mut graphs = super::KG_GRAPHS.write().map_err(|e| {
+            PksError::Internal(format!("鑾峰彇鐭ヨ瘑鍥捐氨閿佸け璐? {}", e))
+        })?;
+        if let Some(graph) = graphs.get_mut(&req.table) {
+            if let Some(rules) = req.data.get("rules").and_then(|v| v.as_array()) {
+                for rule_val in rules {
+                    if let Ok(rule) =
+                        serde_json::from_value::<crate::storage::kg_reasoner::InferenceRule>(
+                            rule_val.clone(),
+                        )
+                    {
+                        graph.add_rule(rule);
+                    }
+                }
+            }
+            let derived = graph.forward_reason();
+            let stats = graph.stats();
+            Ok(DsqpResponse {
+                status: "success".into(),
+                data: vec![HashMap::from([
+                    ("derived_triples".into(), json!(derived)),
+                    ("total_triples".into(), json!(stats.num_triples)),
+                    ("num_rules".into(), json!(stats.num_rules)),
+                    ("num_derived".into(), json!(stats.num_derived)),
+                ])],
+                total: Some(derived as u64),
+                operation: "kg_forward_reason".into(),
+                table: req.table.clone(),
+                error: None,
+                error_code: None,
+                ..Default::default()
+            })
+        } else {
+            Ok(DsqpResponse {
+                status: "error".into(),
+                data: vec![],
+                total: Some(0),
+                operation: "kg_forward_reason".into(),
+                table: req.table.clone(),
+                error: Some("鐭ヨ瘑鍥捐氨涓嶅瓨鍦?.into()),
+                error_code: None,
+                ..Default::default()
+            })
+        }
+    }
+
+    /// KG 缁熻淇℃伅
+    pub fn execute_kg_stats(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let graphs = super::KG_GRAPHS.read().map_err(|e| {
+            PksError::Internal(format!("鑾峰彇鐭ヨ瘑鍥捐氨閿佸け璐? {}", e))
+        })?;
+        if let Some(graph) = graphs.get(&req.table) {
+            let stats = graph.stats();
+            Ok(DsqpResponse {
+                status: "success".into(),
+                data: vec![HashMap::from([
+                    ("num_triples".into(), json!(stats.num_triples)),
+                    ("num_entities".into(), json!(stats.num_entities)),
+                    ("num_predicates".into(), json!(stats.num_predicates)),
+                    ("num_rules".into(), json!(stats.num_rules)),
+                    ("num_derived".into(), json!(stats.num_derived)),
+                    ("queries_processed".into(), json!(stats.queries_processed)),
+                ])],
+                total: Some(1),
+                operation: "kg_stats".into(),
+                table: req.table.clone(),
+                error: None,
+                error_code: None,
+                ..Default::default()
+            })
+        } else {
+            Ok(DsqpResponse {
+                status: "error".into(),
+                data: vec![],
+                total: Some(0),
+                operation: "kg_stats".into(),
+                table: req.table.clone(),
+                error: Some("鐭ヨ瘑鍥捐氨涓嶅瓨鍦?.into()),
+                error_code: None,
+                ..Default::default()
+            })
+        }
+    }
+}

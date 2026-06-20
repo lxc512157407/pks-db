@@ -18,10 +18,10 @@ pub struct BlockIndex {
     pub min_key: i64,
     /// 块内最大键值（有序编码后）
     pub max_key: i64,
-    /// 各列的最小值（二进制编码）
-    pub min_values: Vec<Vec<u8>>,
-    /// 各列的最大值（二进制编码）
-    pub max_values: Vec<Vec<u8>>,
+    /// 各列的最小值（二进制编码，8 字节定长）
+    pub min_values: Vec<[u8; 8]>,
+    /// 各列的最大值（二进制编码，8 字节定长）
+    pub max_values: Vec<[u8; 8]>,
     /// 块在文件中的偏移量
     pub offset: u64,
     /// 块的字节长度

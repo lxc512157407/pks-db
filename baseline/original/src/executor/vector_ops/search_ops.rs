@@ -1,0 +1,235 @@
+//! 向量搜索操作模块
+//!
+//! 职责：
+//! 1. 向量相似度搜索（HNSW / 暴力扫描）+ 元数据过滤 + 分页
+//! 2. 二进制元数据匹配辅助函数
+//! 3. 搜索结果构建辅助函数
+
+use super::super::DsqpExecutor;
+use crate::error::{PksError, PksResult};
+use crate::protocol::{DsqpRequest, DsqpResponse};
+use crate::storage::vector::transql::QueryFeatures;
+use crate::storage::vector::VectorId;
+use std::sync::Arc;
+// VT1: 测量真实搜索延迟，用于 RL 反馈（替代之前的 1000/reward 近似）
+use std::time::Instant;
+
+use super::search_ops_helpers::*;
+
+impl DsqpExecutor {
+    /// 执行向量搜索
+    ///
+    /// 支持三种增强功能：
+    /// - `filters`: 元数据过滤（二进制 KV 匹配，无需 JSON 解析）
+    /// - `pagination`: 分页（offset + limit）
+    /// - `vector_field`: 多向量字段选择
+    pub fn execute_vector_search(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        // OPT-5: 零预处理管道 — 优先使用客户端已归一化的向量，跳过服务端归一化
+        //
+        // 客户端提供 vector_normalized 时直接用于搜索，减少 5-10% 延迟。
+        // 否则回退到原始 vector 字段（向后兼容）。
+        let query = req
+            .vector_normalized
+            .as_ref()
+            .or(req.vector.as_ref())
+            .ok_or_else(|| PksError::ValidationError("VectorSearch 需要 vector 字段".into()))?;
+
+        // §10.3.3: 向量维度上限检查
+        const MAX_VECTOR_DIM: usize = 4096;
+        if query.len() > MAX_VECTOR_DIM {
+            return Ok(DsqpResponse {
+                status: "error".into(),
+                data: vec![],
+                total: None,
+                operation: "VectorSearch".into(),
+                table: req.table.clone(),
+                error: Some(format!(
+                    "向量维度 {} 超过上限 {}",
+                    query.len(),
+                    MAX_VECTOR_DIM
+                )),
+                error_code: Some(crate::protocol::DsqpErrorCode::VectorDimLimit),
+                retryable: Some(false),
+                ..Default::default()
+            });
+        }
+
+        let k = req.top_k.unwrap_or(10);
+        let _index_read_guard = self.index_rebuild_lock.read();
+        let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
+
+        // C3 修复：搜索是只读操作，使用 read() 获取 HashMap 读锁，
+        // clone Arc 后立即释放读锁，避免持有写锁阻塞并发搜索。
+        let store_arc = {
+            let stores = self
+                .vector_stores()
+                .read()
+                .map_err(|e| PksError::Internal(format!("获取向量索引失败: {}", e)))?;
+            match stores.get(&store_key) {
+                Some(s) => Arc::clone(s),
+                None => {
+                    return Ok(DsqpResponse {
+                        status: "success".into(),
+                        data: vec![],
+                        total: Some(0),
+                        operation: "VectorSearch".into(),
+                        table: req.table.clone(),
+                        error: None,
+                        error_code: None,
+                        ..Default::default()
+                    });
+                }
+            }
+        }; // HashMap 读锁在此释放
+
+        let mut store = store_arc.lock();
+
+        // ---- TranSQL+ 数据库内推理 (SIGMOD 2025 + Google Proxy Model SIGMOD 2026) ----
+        // 使用实例持久引擎，RL 反馈跨请求累积（Plan 4 Phase 3：从全局 static 迁移）
+        let mut transql = self
+            .transql_engine()
+            .write()
+            .map_err(|e| PksError::Internal(format!("TransQL 引擎锁获取失败: {}", e)))?;
+        let query_norm = query.iter().map(|x| x * x).sum::<f32>().sqrt();
+        let features = QueryFeatures {
+            query_norm,
+            filter_count: req.filters.len(),
+            top_k: k,
+            dataset_size: store.len(),
+            dimensions: query.len(),
+        };
+
+        // 推理 1: 查询意图分类（在线学习 softmax 分类器）
+        let intent = transql.classify_query(&features);
+
+        // A12: 消费 index_needs_rebuild 标志 — 漂移检测触发真正的 HNSW 索引重建
+        // 接入 rebuild_hnsw_from_vectors（铁律八：数据流通，漂移检测结果必须被消费）
+        if transql.index_needs_rebuild {
+            transql.index_needs_rebuild = false;
+            let vectors = store.snapshot();
+            let cfg = store.config();
+            let dim = cfg.dim;
+            let metric = cfg.metric;
+            let new_hnsw =
+                crate::storage::hnsw_persist::rebuild_hnsw_from_vectors(&vectors, dim, metric);
+            // 替换底层 HNSW 索引：丢弃旧图（含陈旧邻居/压缩状态），用全新建图接管
+            let _old = std::mem::replace(&mut store.router.hnsw, new_hnsw);
+            tracing::warn!(
+                rebuilt_vectors = vectors.len(),
+                dim,
+                "A12: 漂移触发 HNSW 索引实际重建（rebuild_hnsw_from_vectors）"
+            );
+        }
+
+        // 推理 2: RL 自动调参（UCB1 多臂老虎机选择最优 ef/nprobe）
+        let params = transql.intent_to_params(intent);
+
+        // 用 RL 优化后的参数执行搜索（ef_multiplier 影响搜索深度）
+        // C5 修复：无过滤场景也应使用 ef_multiplier，否则 RL 调参对纯向量搜索无效。
+        // 有过滤时基于过滤后候选集大小放大，无过滤时基于 k 放大（HNSW ef 参数）。
+        let base = k.max(10);
+        let expansion = (base as f32 * params.ef_multiplier.max(1.0)) as usize;
+
+        // 智能路由：根据请求参数和距离度量选择最优搜索算法
+        // 路由优先级：via["algorithm"] 显式指定 > WorkloadTuner 智能推荐 > 距离度量自动路由 > 默认 search
+        let user_algo = req.via.get("algorithm").map(|s| s.as_str());
+        let metric = store.config().metric;
+
+        // 检查请求参数中是否指定 inner_product / ip 度量（MIPS 路径可用）
+        if let Some(m) = req.via.get("metric").map(|s| s.as_str()) {
+            if m == "inner_product" || m == "ip" {
+                tracing::info!("MIPS path available via store.search_mips()");
+            }
+        }
+
+        // H4/M5: 算法选择提取为独立函数（消除主函数过长 + 算法路由分支过多）
+        let algorithm = select_search_algorithm(
+            user_algo,
+            query.len(),
+            k,
+            req.filters.len(),
+            store.len(),
+            self.workload_tuner(),
+        );
+
+        // VT1: 测量搜索阶段真实耗时（含路由、过滤、候选筛选），用于 RL 反馈
+        let search_start = Instant::now();
+        // H4/M5: 搜索执行分发提取为独立函数
+        let results = execute_search_dispatch(
+            &mut store,
+            &algorithm,
+            query,
+            k,
+            &req.filters,
+            expansion,
+            metric,
+        );
+
+        // 推理 3: 搜索结果重排序（在线学习权重，params.rerank_enabled 控制是否启用）
+        let ranked_results: Vec<(VectorId, f32)> = if params.rerank_enabled && !results.is_empty() {
+            let raw: Vec<(VectorId, f32)> = results.iter().map(|r| (r.id, r.score)).collect();
+            let features_map = std::collections::HashMap::new();
+            transql.rerank(&raw, &features_map)
+        } else {
+            results.iter().map(|r| (r.id, r.score)).collect()
+        };
+
+        let mut data = build_search_results_raw(ranked_results, req.score_threshold, &store);
+
+        // RL 反馈：根据结果质量更新参数（recall 近似 = 有效结果数 / k）
+        // M12 修复：之前用 data.len()（score_threshold 过滤 + 分页后的数量），
+        // 会低估真实召回率，导致 RL 在 score_threshold 较高时错误判定 ef 不足。
+        // 现在用 results.len()（搜索阶段返回的原始候选数）计算 recall。
+        let recall = (results.len() as f32 / k as f32).min(1.0);
+        // VT1: 用真实测量的搜索耗时替代之前 1000/reward 的近似值
+        let latency_us = search_start.elapsed().as_micros() as u64;
+        // A17: 传入真实的 dim/k/total_vectors/has_filter/filter_count
+        transql.feedback_params(
+            intent,
+            recall,
+            query.len(),
+            k,
+            store.len(),
+            !req.filters.is_empty(),
+            req.filters.len(),
+            latency_us,
+        );
+
+        // F2: VCache 阈值反馈 — recall > 0.8 表示结果质量好，降低阈值（更宽松）
+        let _ = store.feedback_cache(recall > 0.8);
+
+        // A78: 在分页前记录 total（分页后不应改变总匹配数）
+        let total = data.len() as u64;
+
+        // 分页处理
+        if let Some(ref pag) = req.pagination {
+            let offset = pag.offset as usize;
+            let limit = pag.limit as usize;
+            if offset < data.len() {
+                data = data[offset..].to_vec();
+                data.truncate(limit);
+            } else {
+                data.clear();
+            }
+        }
+
+        Ok(DsqpResponse {
+            status: "success".into(),
+            data,
+            total: Some(total),
+            operation: "VectorSearch".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+            ..Default::default()
+        })
+    }
+
+    /// 构造向量存储的复合键
+    pub(crate) fn vector_store_key(table: &str, field: Option<&str>) -> String {
+        match field {
+            None | Some("$vector") => table.to_string(),
+            Some(f) => format!("{}::{}", table, f),
+        }
+    }
+}

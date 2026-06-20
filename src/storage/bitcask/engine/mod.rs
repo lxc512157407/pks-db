@@ -85,7 +85,7 @@ pub struct PksEngine {
     sync_policy: SyncPolicy,
     #[allow(dead_code)]
     path: Option<PathBuf>,
-    fidx_sender: std::sync::mpsc::SyncSender<(u16, fidx_worker::FidxMsg)>,
+    fidx_sender: std::sync::mpsc::SyncSender<fidx_worker::FidxMsg>,
     _fidx_worker: Option<std::thread::JoinHandle<()>>,
     /// A62: ZoneMap 自适应阈值学习器
     ///
@@ -100,7 +100,7 @@ pub struct PksEngine {
 
 impl Drop for PksEngine {
     fn drop(&mut self) {
-        let _ = self.fidx_sender.send((0, fidx_worker::FidxMsg::Shutdown));
+        let _ = self.fidx_sender.send(fidx_worker::FidxMsg::Shutdown);
     }
 }
 
@@ -108,6 +108,62 @@ impl PksEngine {
     #[inline]
     pub(crate) fn key_at_offset(&self, offset: u64, ns_id: u16) -> Option<Vec<u8>> {
         self.read_kv_at(offset, ns_id).ok().map(|(k, _)| k)
+    }
+
+    fn decode_kv_probe(
+        slice: &[u8],
+        header_size: usize,
+        expected_ns: u16,
+    ) -> Option<EitherReadResult> {
+        if slice.len() < header_size || clear_encrypted_tag(slice[0]) != format::TAG_INSERT {
+            return None;
+        }
+        if u16::from_le_bytes([slice[1], slice[2]]) != expected_ns {
+            return None;
+        }
+        let key_len = u16::from_le_bytes([slice[3], slice[4]]) as usize;
+        let key_end = header_size + key_len;
+        if slice.len() < key_end + 4 {
+            return None;
+        }
+        let value_len = u32::from_le_bytes([
+            slice[key_end],
+            slice[key_end + 1],
+            slice[key_end + 2],
+            slice[key_end + 3],
+        ]) as usize;
+        let value_end = key_end + 4 + value_len;
+        if slice.len() >= value_end {
+            let key = slice[header_size..key_end].to_vec();
+            let value = slice[key_end + 4..value_end].to_vec();
+            Some(EitherReadResult::Done((key, value)))
+        } else {
+            Some(EitherReadResult::NeedRetry(value_end))
+        }
+    }
+
+    fn read_kv_fallback(
+        &self,
+        payload_offset: u64,
+        expected_ns: u16,
+        header_size: usize,
+    ) -> EngineResult<(Vec<u8>, Vec<u8>)> {
+        let header = self.regions.read_at(payload_offset, header_size)?;
+        if clear_encrypted_tag(header[0]) != format::TAG_INSERT {
+            return Err(EngineError::KeyNotFound);
+        }
+        if u16::from_le_bytes([header[1], header[2]]) != expected_ns {
+            return Err(EngineError::KeyNotFound);
+        }
+        let key_len = u16::from_le_bytes([header[3], header[4]]) as usize;
+        let key = self
+            .regions
+            .read_at(payload_offset + header_size as u64, key_len)?;
+        let value_len_offset = payload_offset + header_size as u64 + key_len as u64;
+        let len_bytes = self.regions.read_at(value_len_offset, 4)?;
+        let value_len = u32::from_le_bytes(len_bytes.as_slice().try_into().unwrap()) as usize;
+        let value = self.regions.read_at(value_len_offset + 4, value_len)?;
+        Ok((key, value))
     }
 
     #[inline]
@@ -122,44 +178,18 @@ impl PksEngine {
         // 如果 value 实际更长，则用真实长度重试。
         let probe_read = header_size + 256 + 4 + 4096;
 
-        // 第一阶段：探测读取，解析 header 和 value_len
-        let retry_info: Option<EitherReadResult> = self
+        // 短文件中 probe_read 可能超过 mmap 长度，必须回退到精确长度读取。
+        let retry_info = match self
             .regions
             .read_zero_copy(payload_offset, probe_read, |slice| {
-                if slice.len() < header_size {
-                    return None;
-                }
-                let tag = slice[0];
-                let record_type = clear_encrypted_tag(tag);
-                if record_type != format::TAG_INSERT {
-                    return None;
-                }
-                let ns_id = u16::from_le_bytes([slice[1], slice[2]]);
-                if ns_id != expected_ns {
-                    return None;
-                }
-                let key_len = u16::from_le_bytes([slice[3], slice[4]]) as usize;
-                let key_end = header_size + key_len;
-                if slice.len() < key_end + 4 {
-                    return None;
-                }
-                let value_len = u32::from_le_bytes([
-                    slice[key_end],
-                    slice[key_end + 1],
-                    slice[key_end + 2],
-                    slice[key_end + 3],
-                ]) as usize;
-                let value_end = key_end + 4 + value_len;
-                // 如果当前 slice 足够覆盖整个 value，直接返回结果
-                if slice.len() >= value_end {
-                    let key = slice[header_size..key_end].to_vec();
-                    let value = slice[key_end + 4..value_end].to_vec();
-                    return Some(EitherReadResult::Done((key, value)));
-                }
-                // C6: value 超过 probe_read，返回需要重试的真实长度
-                Some(EitherReadResult::NeedRetry(value_end))
-            })
-            .map_err(EngineError::Io)?;
+                Self::decode_kv_probe(slice, header_size, expected_ns)
+            }) {
+            Ok(result) => result,
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                return self.read_kv_fallback(payload_offset, expected_ns, header_size);
+            }
+            Err(e) => return Err(EngineError::Io(e)),
+        };
 
         // 第二阶段：如果需要重试，用真实长度重新读取
         match retry_info {

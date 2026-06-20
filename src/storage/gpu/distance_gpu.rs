@@ -1,9 +1,11 @@
 /// GPU 批量 L2/余弦距离计算
 ///
-/// 实现说明：批量上传 + 同步计算（非分块流水线）
-/// 参考：FlashANNS (SIGMOD 2026) 的分块加载 + 流水线重叠思想，
-/// 但当前实现为一次性整体上传 + submit_and_wait 同步等待，
-/// 尚未实现 upload[i] 与 compute[i-1] 的流水线重叠。
+/// 实现说明：批量上传 + 同步计算
+/// - `batch_distance_l2`: 一次性整体上传 + submit_and_wait（适合中等数据集）
+/// - `batch_distance_l2_chunked`: 分块上传 + 逐块计算（适合大向量集，降低显存峰值）
+///
+/// 参考 FlashANNS (SIGMOD 2026) 的分块加载 + 流水线重叠思想，
+/// 流水线重叠（upload[i] || compute[i-1]）见 DualBufferPipeline。
 /// 使用 Vulkan Compute Shader 实现批量向量距离计算
 use super::types::GpuContext;
 
@@ -156,5 +158,38 @@ impl GpuContext {
         self.destroy_buffer(data_buf);
         self.destroy_buffer(dist_buf);
         Ok(result)
+    }
+
+    /// GPU 分块 L2 距离计算（降低显存峰值）
+    ///
+    /// 将 data 按 `chunk_size` 个向量一组拆分，逐块调用 `batch_distance_l2`。
+    /// 适合 >100K 向量的场景，避免一次性整体上传导致显存不足。
+    ///
+    /// 当前为同步逐块执行；upload/compute 流水线重叠见 `DualBufferPipeline`。
+    pub fn batch_distance_l2_chunked(
+        &self,
+        query: &[f32],
+        data: &[f32],
+        dim: usize,
+        chunk_size: usize,
+    ) -> Result<Vec<f32>, String> {
+        let total_count = data.len() / dim;
+        if total_count == 0 {
+            return Ok(vec![]);
+        }
+        let chunk_vecs = chunk_size.max(1);
+        let num_chunks = total_count.div_ceil(chunk_vecs);
+        // 按最大 100K 向量预分配，避免过大
+        let reserve = total_count.min(100_000);
+        let mut all_distances = Vec::with_capacity(reserve);
+
+        for chunk_idx in 0..num_chunks {
+            let start = chunk_idx * chunk_vecs * dim;
+            let end = ((chunk_idx + 1) * chunk_vecs * dim).min(data.len());
+            let chunk_data = &data[start..end];
+            let chunk_distances = self.batch_distance_l2(query, chunk_data, dim)?;
+            all_distances.extend(chunk_distances);
+        }
+        Ok(all_distances)
     }
 }

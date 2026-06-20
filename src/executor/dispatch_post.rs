@@ -4,6 +4,7 @@
 /// 1. 写操作后清除缓存 + 审计日志
 /// 2. 丰富响应元数据（trace_id, has_more, 幂等缓存）
 /// 3. 写操作事件推送（Observer 模式）
+use super::utils::extract_table_filters;
 use super::DsqpExecutor;
 use crate::cache;
 use crate::error::PksResult;
@@ -36,7 +37,7 @@ fn record_lai_query(
     let Ok(mut router) = ADAPTIVE_ROUTER.write() else {
         return;
     };
-    let table_filters = DsqpExecutor::extract_table_filters(filters, table);
+    let table_filters = extract_table_filters(filters, table);
     let query_type = classify_lai_query_type(&table_filters);
     let field = table_filters
         .keys()

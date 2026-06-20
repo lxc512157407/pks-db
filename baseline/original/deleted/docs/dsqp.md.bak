@@ -1,0 +1,216 @@
+# DSQP 鍗忚
+
+**Data System Query Protocol** 鈥?AI Agent 鐨勭粨鏋勫寲鏌ヨ璇█
+
+## 璁捐鍔ㄦ満
+
+DSQP 灏嗘煡璇㈠畾涔変粠 SQL 瀛楃涓叉彁鍗囦负 JSON 缁撴瀯銆傚ソ澶勶細
+
+1. **AI Agent 鍙洿鎺ユ瀯閫?* 鈥?涓嶉渶瑕?prompt 妯℃澘鎷兼帴 SQL
+2. **鍗忚灞傞獙璇?* 鈥?鍐呮牳鍦ㄦ墽琛屽墠楠岃瘉鎿嶄綔鍚堟硶鎬?3. **鏃犳敞鍏ラ闄?* 鈥?涓嶅瓨鍦?SQL 娉ㄥ叆闂
+4. **缁熶竴鎺ュ彛** 鈥?19 绉嶆搷浣滐紝涓€濂楄姹?鍝嶅簲鏍煎紡
+
+## 璇锋眰鏍煎紡
+
+```json
+{
+  "operation": "select",
+  "table": "users",
+  "filters": {"age": {"$gt": 18}},
+  "fields": ["name", "age"],
+  "order_by": [{"field": "age", "direction": "desc"}],
+  "pagination": {"limit": 10, "offset": 0},
+  "ttl": null,
+  "top_k": null,
+  "query_text": null,
+  "query_vector": null
+}
+```
+
+## 鍝嶅簲鏍煎紡
+
+```json
+{
+  "status": "ok",
+  "operation": "select",
+  "table": "users",
+  "data": [{"name": "寮犱笁", "age": 25}],
+  "count": 1
+}
+```
+
+## 19 绉嶆搷浣?
+### 鏌ヨ鎿嶄綔
+
+#### Select 鈥?鏉′欢鏌ヨ
+
+```json
+{"operation": "select", "table": "users", "filters": {"name": "寮犱笁"}}
+```
+
+鏀寔鐨勮繃婊ゆ搷浣滅锛歚$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$contains`, `$or`, `$and`, `$not`
+
+#### Aggregate 鈥?鑱氬悎缁熻
+
+```json
+{"operation": "aggregate", "table": "orders", "aggregation": {"function": "sum", "field": "amount"}}
+```
+
+鏀寔鍑芥暟锛歚count`, `sum`, `avg`, `min`, `max`, `group_by`
+
+#### VectorSearch 鈥?鍚戦噺妫€绱?
+```json
+{"operation": "vector_search", "table": "docs", "query_vector": [0.1, 0.2, 0.3], "top_k": 5}
+```
+
+搴曞眰锛欻NSW 绠楁硶锛孫(log N) 妫€绱㈠鏉傚害銆?
+#### TextSearch 鈥?鍏ㄦ枃妫€绱?
+```json
+{"operation": "text_search", "table": "articles", "query_text": "Rust 鏁版嵁搴?, "top_k": 10}
+```
+
+搴曞眰锛欱M25 璇勫垎 + 鑷€傚簲涓枃鍒嗚瘝銆?
+#### HybridSearch 鈥?娣峰悎妫€绱?
+```json
+{"operation": "hybrid_search", "table": "docs", "query_text": "Rust", "query_vector": [0.1, 0.2], "top_k": 10}
+```
+
+搴曞眰锛欱M25 + HNSW 鈫?RRF (Reciprocal Rank Fusion) 铻嶅悎銆?
+### 鍐欏叆鎿嶄綔
+
+#### Insert 鈥?鎻掑叆锛堟敮鎸佹壒閲忥級
+
+```json
+// 鍗曟潯
+{"operation": "insert", "table": "users", "data": {"name": "寮犱笁"}}
+
+// 鎵归噺
+{"operation": "insert", "table": "users", "data": [{"name": "寮犱笁"}, {"name": "鏉庡洓"}]}
+```
+
+#### Upsert 鈥?瀛樺湪鍒欐洿鏂帮紝涓嶅瓨鍦ㄥ垯鎻掑叆
+
+```json
+{"operation": "upsert", "table": "users", "filters": {"name": "寮犱笁"}, "data": {"age": 26}}
+```
+
+#### Update 鈥?鏉′欢鏇存柊
+
+```json
+{"operation": "update", "table": "users", "filters": {"name": "寮犱笁"}, "data": {"age": 26}}
+```
+
+#### Delete 鈥?鏉′欢鍒犻櫎
+
+```json
+{"operation": "delete", "table": "users", "filters": {"name": "寮犱笁"}}
+```
+
+### 浜嬪姟鎿嶄綔
+
+#### Begin / Commit / Rollback
+
+```json
+{"operation": "begin"}
+// 鈫?{"tx_id": 1}
+
+{"operation": "insert", "table": "orders", "data": {"item": "book"}, "tx_id": 1}
+
+{"operation": "commit", "tx_id": 1}
+// 鎴?{"operation": "rollback", "tx_id": 1}
+```
+
+#### BatchTransaction 鈥?鎵归噺浜嬪姟
+
+```json
+{
+  "operation": "batch_transaction",
+  "operations": [
+    {"operation": "update", "table": "accounts", "filters": {"id": 1}, "data": {"balance": {"$sub": 100}}},
+    {"operation": "insert", "table": "orders", "data": {"item": "book", "amount": 100}}
+  ]
+}
+```
+
+鍏ㄩ儴鎴愬姛鎵嶆彁浜わ紝浠讳竴澶辫触鍒欏叏閮ㄥ洖婊氥€?
+#### Saga 鈥?璺ㄨ〃浜嬪姟缂栨帓锛堥€愭琛ュ伩锛?
+```json
+{
+  "operation": "saga",
+  "steps": [
+    {"name": "deduct", "operation": "update", "table": "accounts", "filters": {"id": 1}, "data": {"balance": {"$sub": 100}}},
+    {"name": "create_order", "operation": "insert", "table": "orders", "data": {"amount": 100}}
+  ],
+  "compensations": {
+    "deduct": {"name": "refund", "operation": "update", "table": "accounts", "filters": {"id": 1}, "data": {"balance": {"$add": 100}}}
+  }
+}
+```
+
+澶辫触鏃堕€嗗簭鎵ц compensations銆?
+### 宸ヤ綔娴佹搷浣?
+#### Pipeline 鈥?澶氭楠ゅ伐浣滄祦
+
+```json
+{
+  "operation": "pipeline",
+  "pipeline_steps": [
+    {"name": "get_user", "operation": "select", "table": "users", "filters": {"id": 1}},
+    {"name": "check_vip", "operation": "select", "table": "vip", "when": "${get_user.result[0].level} == premium"},
+    {"name": "create_order", "operation": "insert", "table": "orders", "data": {"item": "book"}, "retry": {"max_attempts": 3}}
+  ],
+  "error_policy": "fail_fast"
+}
+```
+
+鏀寔锛氭潯浠惰矾鐢憋紙when锛夈€佸彉閲忓紩鐢紙${step.result}锛夈€侀噸璇曪紙retry锛夈€侀敊璇瓥鐣ワ紙fail_fast/continue锛夈€?
+#### Call 鈥?璋冪敤瀛愭搷浣?
+```json
+{"operation": "call", "table": "users", "call_operation": "select", "filters": {"id": 1}}
+```
+
+### 瀹炴椂鎿嶄綔
+
+#### Observe 鈥?娉ㄥ唽瑙傚療鑰?
+```json
+{"operation": "observe", "table": "messages"}
+// 鈫?{"subscription_id": 42, "table": "messages"}
+```
+
+#### Subscribe 鈥?澧為噺鎷夊彇浜嬩欢
+
+```json
+{"operation": "subscribe", "table": "messages", "since": 42, "pagination": {"limit": 50}}
+```
+
+#### Actuate 鈥?鎵ц鍔ㄤ綔
+
+```json
+{"operation": "actuate", "table": "devices", "data": {"action": "turn_on", "device_id": "light-1"}}
+```
+
+### 璁板繂鎿嶄綔
+
+#### Remember 鈥?AI Agent 璁板繂瀛樺偍
+
+```json
+// 鐭湡璁板繂锛圱TL 杩囨湡锛?{"operation": "remember", "table": "mem", "data": {"content": "鐢ㄦ埛鍠滄Python"}, "ttl": 3600}
+
+// 闀挎湡璁板繂锛圔M25 绱㈠紩锛?{"operation": "remember", "table": "mem", "data": {"content": "鐢ㄦ埛鏄伐绋嬪笀", "importance": 0.8}}
+```
+
+#### Recall 鈥?AI Agent 璁板繂妫€绱?
+```json
+{"operation": "recall", "table": "mem", "query_text": "鐢ㄦ埛鍠滄浠€涔?, "top_k": 5}
+```
+
+鎸夐噸瑕佹€ф帓搴忚繑鍥炵粨鏋溿€?
+## TTL 鑷姩杩囨湡
+
+浠讳綍鍐欏叆鎿嶄綔閮藉彲甯?`ttl` 鍙傛暟锛堢锛夛細
+
+```json
+{"operation": "insert", "table": "sessions", "data": {"user": "agent-1"}, "ttl": 1800}
+```
+
+鏁版嵁灏嗗湪 1800 绉掑悗鑷姩杩囨湡锛屾煡璇㈡椂鑷姩璺宠繃銆?

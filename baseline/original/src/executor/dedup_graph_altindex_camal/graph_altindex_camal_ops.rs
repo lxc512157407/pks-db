@@ -1,0 +1,255 @@
+//! 图操作、ALT-Index 模块
+//!
+//! 职责：
+//! 1. GraphQueryDegree/GraphTopNodes：图流扩展操作
+//! 2. AltIndexBuild/Lookup/Stats：替代索引
+
+use super::super::DsqpExecutor;
+use crate::error::{PksError, PksResult};
+use crate::protocol::{DsqpErrorCode, DsqpRequest, DsqpResponse};
+use crate::storage::alt_index::AltIndexConfig;
+use crate::storage::graph_stream as gs;
+use serde_json::json;
+use std::collections::HashMap;
+
+impl DsqpExecutor {
+    /// 图节点度数查询
+    pub fn execute_graph_query_degree(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let node = req
+            .node
+            .as_deref()
+            .or_else(|| req.data.get("node").and_then(|v| v.as_str()))
+            .ok_or_else(|| PksError::ValidationError("graph_query_degree 需要 node".into()))?;
+
+        let indexes = self
+            .graph_indexes()
+            .read()
+            .map_err(|e| PksError::Internal(format!("获取图索引锁失败: {}", e)))?;
+        if let Some(index) = indexes.get(&req.table) {
+            let result = index.query_degree(node);
+            let resp = gs::build_degree_query_response(&req.table, &result);
+            let map: HashMap<String, serde_json::Value> =
+                serde_json::from_value(resp).unwrap_or_else(|_| HashMap::new());
+            Ok(DsqpResponse {
+                status: "success".into(),
+                data: vec![map],
+                total: Some(1),
+                operation: "graph_query_degree".into(),
+                table: req.table.clone(),
+                error: None,
+                error_code: None,
+                ..Default::default()
+            })
+        } else {
+            Ok(DsqpResponse {
+                status: "error".into(),
+                data: vec![],
+                total: Some(0),
+                operation: "graph_query_degree".into(),
+                table: req.table.clone(),
+                error: Some("图流索引不存在".into()),
+                error_code: None,
+                ..Default::default()
+            })
+        }
+    }
+
+    /// Top-K 节点查询
+    pub fn execute_graph_top_nodes(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let top_k = req.top_k.unwrap_or(10);
+        let indexes = self
+            .graph_indexes()
+            .read()
+            .map_err(|e| PksError::Internal(format!("获取图索引锁失败: {}", e)))?;
+        if let Some(index) = indexes.get(&req.table) {
+            let results = index.top_nodes(top_k);
+            let maps: Vec<HashMap<String, serde_json::Value>> = results
+                .iter()
+                .map(|r| {
+                    let resp = gs::build_degree_query_response(&req.table, r);
+                    serde_json::from_value(resp).unwrap_or_default()
+                })
+                .collect();
+            let total = maps.len() as u64;
+            Ok(DsqpResponse {
+                status: "success".into(),
+                data: maps,
+                total: Some(total),
+                operation: "graph_top_nodes".into(),
+                table: req.table.clone(),
+                error: None,
+                error_code: None,
+                ..Default::default()
+            })
+        } else {
+            Ok(DsqpResponse {
+                status: "error".into(),
+                data: vec![],
+                total: Some(0),
+                operation: "graph_top_nodes".into(),
+                table: req.table.clone(),
+                error: Some("图流索引不存在".into()),
+                error_code: None,
+                ..Default::default()
+            })
+        }
+    }
+
+    /// ALT-Index 构建
+    pub fn execute_alt_index_build(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let max_error = req
+            .data
+            .get("max_error")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(8) as usize;
+
+        let config = AltIndexConfig {
+            max_error,
+            use_art_fallback: true,
+        };
+
+        let mut indexes = self
+            .alt_indexes()
+            .write()
+            .map_err(|e| PksError::Internal(format!("获取 ALT 索引锁失败: {}", e)))?;
+        let idx = indexes.get_or_create(&req.table, config);
+
+        if let Some(entries) = req.data.get("entries").and_then(|v| v.as_array()) {
+            const MAX_ENTRIES: usize = 100_000;
+            if entries.len() > MAX_ENTRIES {
+                return Ok(DsqpResponse {
+                    status: "error".into(),
+                    error: Some(format!(
+                        "entries 数量 {} 超过上限 {}",
+                        entries.len(),
+                        MAX_ENTRIES
+                    )),
+                    error_code: Some(DsqpErrorCode::BatchLimitExceeded),
+                    ..Default::default()
+                });
+            }
+            for entry in entries {
+                if let Some(map) = entry.as_object() {
+                    if let (Some(k), Some(v)) = (
+                        map.get("key").and_then(|v| v.as_i64()),
+                        map.get("value").and_then(|v| v.as_u64()),
+                    ) {
+                        idx.insert(k, v as usize);
+                    }
+                }
+            }
+        }
+
+        if let (Some(k), Some(v)) = (req.key, req.value) {
+            idx.insert(k, v);
+        }
+
+        idx.build();
+
+        let stats = idx.stats();
+        Ok(DsqpResponse {
+            status: "success".into(),
+            data: vec![HashMap::from([
+                ("segments".into(), json!(stats.num_segments)),
+                ("keys".into(), json!(stats.num_keys)),
+            ])],
+            total: Some(1),
+            operation: "alt_index_build".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+            ..Default::default()
+        })
+    }
+
+    /// ALT-Index 查询
+    pub fn execute_alt_index_lookup(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let key = req
+            .key
+            .ok_or_else(|| PksError::ValidationError("key 字段不能为空".into()))?;
+
+        let mut indexes = self
+            .alt_indexes()
+            .write()
+            .map_err(|e| PksError::Internal(format!("获取 ALT 索引锁失败: {}", e)))?;
+        if let Some(idx) = indexes.get_mut(&req.table) {
+            match idx.lookup(key) {
+                Some(value) => Ok(DsqpResponse {
+                    status: "success".into(),
+                    data: vec![HashMap::from([
+                        ("key".into(), json!(key)),
+                        ("value".into(), json!(value)),
+                    ])],
+                    total: Some(1),
+                    operation: "alt_index_lookup".into(),
+                    table: req.table.clone(),
+                    error: None,
+                    error_code: None,
+                    ..Default::default()
+                }),
+                None => Ok(DsqpResponse {
+                    status: "error".into(),
+                    data: vec![],
+                    total: Some(0),
+                    operation: "alt_index_lookup".into(),
+                    table: req.table.clone(),
+                    error: Some(format!("键 {} 未找到", key)),
+                    error_code: None,
+                    ..Default::default()
+                }),
+            }
+        } else {
+            Ok(DsqpResponse {
+                status: "error".into(),
+                data: vec![],
+                total: Some(0),
+                operation: "alt_index_lookup".into(),
+                table: req.table.clone(),
+                error: Some("ALT-Index 不存在".into()),
+                error_code: None,
+                ..Default::default()
+            })
+        }
+    }
+
+    /// ALT-Index 统计
+    pub fn execute_alt_index_stats(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let indexes = self
+            .alt_indexes()
+            .read()
+            .map_err(|e| PksError::Internal(format!("获取 ALT 索引锁失败: {}", e)))?;
+        if let Some(idx) = indexes.get(&req.table) {
+            let stats = idx.stats();
+            Ok(DsqpResponse {
+                status: "success".into(),
+                data: vec![HashMap::from([
+                    ("num_segments".into(), json!(stats.num_segments)),
+                    ("num_keys".into(), json!(stats.num_keys)),
+                    ("learned_hits".into(), json!(stats.learned_hits)),
+                    ("art_hits".into(), json!(stats.art_hits)),
+                    (
+                        "learned_ratio".into(),
+                        json!(format!("{:.2}%", stats.learned_ratio * 100.0)),
+                    ),
+                ])],
+                total: Some(1),
+                operation: "alt_index_stats".into(),
+                table: req.table.clone(),
+                error: None,
+                error_code: None,
+                ..Default::default()
+            })
+        } else {
+            Ok(DsqpResponse {
+                status: "error".into(),
+                data: vec![],
+                total: Some(0),
+                operation: "alt_index_stats".into(),
+                table: req.table.clone(),
+                error: Some("ALT-Index 不存在".into()),
+                error_code: None,
+                ..Default::default()
+            })
+        }
+    }
+}

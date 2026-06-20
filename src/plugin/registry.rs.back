@@ -1,0 +1,274 @@
+//! 插件注册中心
+//!
+//! 统一管理所有插件的注册、查询、版本冲突检测。
+//! 使用 RwLock 保证线程安全（符合铁律 4：状态移入实例字段）。
+//!
+//! 设计参考：Anarchy in the Database (PVLDB 2025)
+
+use std::collections::HashMap;
+use std::sync::RwLock;
+
+/// 插件基础 trait
+///
+/// 所有插件必须实现此 trait。
+/// 子 trait（ProtocolPlugin、StorageEnginePlugin 等）需继承 Plugin。
+/// trait object 安全：全部方法接收 &self，无泛型参数。
+pub trait Plugin: Send + Sync {
+    /// 插件唯一名称（如 "dsqp"、"bitcask"、"pax"）
+    fn name(&self) -> &str;
+
+    /// 语义化版本 (major, minor, patch)
+    fn version(&self) -> (u32, u32, u32);
+
+    /// 插件分类
+    fn category(&self) -> PluginCategory;
+
+    /// 如果此插件也是存储引擎，返回 StorageEnginePlugin 引用。
+    /// 默认返回 None（非存储引擎插件）。
+    /// 子 trait 实现者应重写此方法返回 Some(self)。
+    fn as_storage_engine(&self) -> Option<&dyn crate::plugin::StorageEnginePlugin> {
+        None
+    }
+}
+
+/// 插件分类枚举
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PluginCategory {
+    /// 协议插件（DSQP 等）
+    Protocol,
+    /// 存储引擎插件（Bitcask、PAX 等）
+    Storage,
+    /// 安全插件（国密、TLS 等）
+    Security,
+    /// 可观测性插件（metrics、tracing 等）
+    Observability,
+    /// 查询优化器插件
+    Optimizer,
+    /// 索引插件（HNSW、DiskANN、BM25 等）
+    Index,
+}
+
+/// 插件注册中心错误
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RegistryError {
+    /// 同名插件已注册（名称，已有版本，新版本）
+    NameConflict(String, (u32, u32, u32), (u32, u32, u32)),
+    /// 插件未找到
+    NotFound(String),
+    /// 无效的插件名称
+    InvalidName(String),
+}
+
+impl std::fmt::Display for RegistryError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NameConflict(name, old, new) => write!(
+                f,
+                "插件名称冲突: '{}'(已有 v{}.{}.{}，尝试注册 v{}.{}.{})",
+                name, old.0, old.1, old.2, new.0, new.1, new.2
+            ),
+            Self::NotFound(name) => write!(f, "插件未找到: '{}'", name),
+            Self::InvalidName(name) => write!(f, "无效的插件名称: '{}'", name),
+        }
+    }
+}
+
+// 铁律 19：错误链必须显式实现 source()，禁止空 impl {}
+impl std::error::Error for RegistryError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        // 叶子错误：RegistryError 所有变体均为注册表自身产生，无内层错误
+        None
+    }
+}
+
+/// 插件注册中心
+///
+/// 线程安全（内部 RwLock），支持并发读写。
+/// 每个 PksDb 实例拥有独立的 PluginRegistry。
+pub struct PluginRegistry {
+    plugins: RwLock<HashMap<String, Box<dyn Plugin>>>,
+}
+
+impl Default for PluginRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PluginRegistry {
+    /// 创建空的注册中心
+    pub fn new() -> Self {
+        Self {
+            plugins: RwLock::new(HashMap::new()),
+        }
+    }
+
+    /// 使用默认核心插件预填充。
+    pub fn with_defaults() -> Self {
+        let registry = Self::new();
+        let _ = registry.register(Box::new(crate::plugin::DsqpProtocolPlugin));
+        let _ = registry.register(Box::new(crate::plugin::BitcaskEnginePlugin));
+        let _ = registry.register(Box::new(crate::plugin::PaxEnginePlugin));
+        let _ = registry.register(Box::new(crate::plugin::SmCryptoPlugin));
+        registry
+    }
+
+    /// 根据配置启用/禁用核心插件构建注册中心。
+    pub fn from_config(config: &crate::config::PluginConfig) -> Self {
+        let registry = Self::new();
+        if config.dsqp_enabled {
+            let _ = registry.register(Box::new(crate::plugin::DsqpProtocolPlugin));
+        }
+        if config.bitcask_enabled {
+            let _ = registry.register(Box::new(crate::plugin::BitcaskEnginePlugin));
+        }
+        if config.pax_enabled {
+            let _ = registry.register(Box::new(crate::plugin::PaxEnginePlugin));
+        }
+        if config.crypto_enabled {
+            let _ = registry.register(Box::new(crate::plugin::SmCryptoPlugin));
+        }
+        registry
+    }
+
+    /// 注册插件
+    ///
+    /// - 同名同版本 → 幂等成功
+    /// - 同名异版本 → 返回 NameConflict 错误
+    /// - 空名称 → 返回 InvalidName
+    pub fn register(&self, plugin: Box<dyn Plugin>) -> Result<(), RegistryError> {
+        let name = plugin.name().to_string();
+        if name.is_empty() {
+            return Err(RegistryError::InvalidName(name));
+        }
+
+        let mut plugins = self
+            .plugins
+            .write()
+            .map_err(|_| RegistryError::InvalidName("registry lock poisoned".into()))?;
+
+        if let Some(existing) = plugins.get(&name) {
+            let ev = existing.version();
+            let nv = plugin.version();
+            if ev == nv {
+                return Ok(()); // 幂等
+            }
+            return Err(RegistryError::NameConflict(name, ev, nv));
+        }
+
+        plugins.insert(name, plugin);
+        Ok(())
+    }
+
+    /// 按分类查询所有匹配的插件名称列表
+    pub fn get_by_category(&self, category: PluginCategory) -> Vec<String> {
+        let plugins = match self.plugins.read() {
+            Ok(p) => p,
+            Err(_) => return vec![],
+        };
+        plugins
+            .iter()
+            .filter(|(_, p)| p.category() == category)
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
+    /// 列出所有已注册插件名称
+    pub fn list(&self) -> Vec<String> {
+        let plugins = match self.plugins.read() {
+            Ok(p) => p,
+            Err(_) => return vec![],
+        };
+        plugins.keys().cloned().collect()
+    }
+
+    /// 查询插件是否已注册
+    pub fn contains(&self, name: &str) -> bool {
+        let plugins = match self.plugins.read() {
+            Ok(p) => p,
+            Err(_) => return false,
+        };
+        plugins.contains_key(name)
+    }
+
+    /// 已注册插件总数
+    pub fn count(&self) -> usize {
+        let plugins = match self.plugins.read() {
+            Ok(p) => p,
+            Err(_) => return 0,
+        };
+        plugins.len()
+    }
+
+    /// 注销指定插件
+    pub fn unregister(&self, name: &str) -> Result<(), RegistryError> {
+        let mut plugins = self
+            .plugins
+            .write()
+            .map_err(|_| RegistryError::InvalidName("registry lock poisoned".into()))?;
+        if plugins.remove(name).is_some() {
+            Ok(())
+        } else {
+            Err(RegistryError::NotFound(name.to_string()))
+        }
+    }
+
+    /// 获取插件的版本信息
+    pub fn version(&self, name: &str) -> Option<(u32, u32, u32)> {
+        let plugins = self.plugins.read().ok()?;
+        plugins.get(name).map(|p| p.version())
+    }
+
+    /// 获取插件分类
+    pub fn category_of(&self, name: &str) -> Option<PluginCategory> {
+        let guard = self.plugins.read().ok()?;
+        guard.get(name).map(|p| p.category())
+    }
+
+    /// 按引擎类型查找存储引擎插件，并创建内存后端。
+    pub fn create_memory_backend_by(
+        &self,
+        engine_type: &str,
+    ) -> crate::error::PksResult<Arc<dyn crate::storage::pks_backend::StorageBackend>> {
+        let guard = self
+            .plugins
+            .read()
+            .map_err(|_| crate::error::PksError::DatabaseError("registry lock poisoned".into()))?;
+        for plugin in guard.values() {
+            if plugin.category() == PluginCategory::Storage {
+                if let Some(se) = plugin.as_storage_engine() {
+                    if se.engine_type() == engine_type {
+                        return se.create_memory_backend();
+                    }
+                }
+            }
+        }
+        Err(crate::error::PksError::DatabaseError(format!(
+            "存储引擎 '{engine_type}' 未注册"
+        )))
+    }
+
+    /// 按引擎类型查找存储引擎插件，并创建持久化后端。
+    pub fn create_persistent_backend_by(
+        &self,
+        engine_type: &str,
+        path: &std::path::Path,
+    ) -> crate::error::PksResult<Arc<dyn crate::storage::pks_backend::StorageBackend>> {
+        let guard = self
+            .plugins
+            .read()
+            .map_err(|_| crate::error::PksError::DatabaseError("registry lock poisoned".into()))?;
+        for plugin in guard.values() {
+            if plugin.category() == PluginCategory::Storage {
+                if let Some(se) = plugin.as_storage_engine() {
+                    if se.engine_type() == engine_type {
+                        return se.create_persistent_backend(path);
+                    }
+                }
+            }
+        }
+        Err(crate::error::PksError::DatabaseError(format!(
+            "存储引擎 '{engine_type}' 未注册"
+        )))
+    }
+}

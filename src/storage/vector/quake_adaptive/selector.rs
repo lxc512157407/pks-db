@@ -4,7 +4,7 @@
 //! 不确定性感知的在线索引调优。
 //! 核心思想：在有限执行反馈下，量化模型不确定性，指导索引选择。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use super::partition::QuakePartitionManager;
 
@@ -30,7 +30,7 @@ pub(crate) struct IndexObservation {
 /// 高不确定性 → 更多探索；低不确定性 → 利用当前最优。
 #[derive(Debug, Clone)]
 pub struct UTuneIndexSelector {
-    pub(crate) observations: HashMap<IndexCandidate, Vec<IndexObservation>>,
+    pub(crate) observations: HashMap<IndexCandidate, VecDeque<IndexObservation>>,
     pub(crate) epsilon: f32,
     pub(crate) min_epsilon: f32,
     pub(crate) max_epsilon: f32,
@@ -122,14 +122,14 @@ impl UTuneIndexSelector {
     /// 记录索引执行结果
     pub fn record_result(&mut self, index_type: IndexCandidate, latency_us: u64, recall: f32) {
         let obs = self.observations.entry(index_type).or_default();
-        obs.push(IndexObservation {
+        obs.push_back(IndexObservation {
             index_type,
             latency_us,
             recall,
         });
 
         if obs.len() > 100 {
-            obs.remove(0);
+            obs.pop_front();
         }
     }
 
@@ -141,7 +141,7 @@ impl UTuneIndexSelector {
                 continue;
             }
             // 读取 index_type 字段，验证观测记录与索引键的一致性
-            if let Some(first) = obs.first() {
+            if let Some(first) = obs.front() {
                 if first.index_type != idx {
                     continue;
                 }

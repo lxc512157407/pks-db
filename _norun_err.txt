@@ -1,0 +1,55 @@
+warning: output filename collision at F:\datachain\pks-db\target\plan0-verify\debug\deps\pks_db.pdb
+  |
+  = note: the bin target `pks-db` in package `pks-db v0.6.0 (F:\datachain\pks-db)` has the same output filename as the lib target `pks_db` in package `pks-db v0.6.0 (F:\datachain\pks-db)`
+  = note: if this looks unexpected, it may be a bug in Cargo. Please file a bug report at https://github.com/rust-lang/cargo/issues/ with as much information as you can provide.
+  = note: cargo 1.96.0 (30a34c682 2026-05-25) running on `x86_64-pc-windows-msvc` target `x86_64-pc-windows-msvc`
+  = note: first unit: Unit { pkg: Package { id: PackageId { name: "pks-db", version: "0.6.0", source: "F:\\datachain\\pks-db" }, ..: ".." }, target: TargetInner { name: "pks-db", doc: true, ..: with_path("F:\\datachain\\pks-db\\src\\main.rs", Edition2021) }, profile: Profile { name: "test", opt_level: "1", debuginfo: Resolved(Full), debug_assertions: true, overflow_checks: true, ..: default() }, kind: Host, mode: Build, features: ["default", "gpu"], rustflags: [], rustdocflags: [], links_overrides: {}, artifact: false, artifact_target_for_features: None, is_std: false, dep_hash: 11690979776408001683 }
+  = note: second unit: Unit { pkg: Package { id: PackageId { name: "pks-db", version: "0.6.0", source: "F:\\datachain\\pks-db" }, ..: ".." }, target: TargetInner { ..: lib_target("pks_db", ["lib", "cdylib"], "F:\\datachain\\pks-db\\src\\lib.rs", Edition2021) }, profile: Profile { name: "test", opt_level: "1", debuginfo: Resolved(Full), debug_assertions: true, overflow_checks: true, ..: default() }, kind: Host, mode: Build, features: ["default", "gpu"], rustflags: [], rustdocflags: [], links_overrides: {}, artifact: false, artifact_target_for_features: None, is_std: false, dep_hash: 9410748878435390672 }
+   Compiling pks-db v0.6.0 (F:\datachain\pks-db)
+warning: unused import: `crate::storage::BitcaskBackend`
+ --> src\engine\mod.rs:8:5
+  |
+8 | use crate::storage::BitcaskBackend;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `crate::storage::PaxBackend`
+ --> src\engine\mod.rs:9:5
+  |
+9 | use crate::storage::PaxBackend;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0599]: no method named `find_storage_engine` found for struct `std::sync::Arc<PluginRegistry>` in the current scope
+  --> src\engine\mod.rs:32:14
+   |
+31 |           let storage: Arc<dyn StorageBackend> = registry
+   |  ________________________________________________-
+32 | |             .find_storage_engine("bitcask")
+   | |             -^^^^^^^^^^^^^^^^^^^ method not found in `std::sync::Arc<PluginRegistry>`
+   | |_____________|
+   |
+
+error[E0599]: no method named `find_storage_engine` found for struct `std::sync::Arc<PluginRegistry>` in the current scope
+  --> src\engine\mod.rs:51:14
+   |
+50 |           let storage: Arc<dyn StorageBackend> = registry
+   |  ________________________________________________-
+51 | |             .find_storage_engine("bitcask")
+   | |             -^^^^^^^^^^^^^^^^^^^ method not found in `std::sync::Arc<PluginRegistry>`
+   | |_____________|
+   |
+
+error[E0599]: no method named `find_storage_engine` found for struct `std::sync::Arc<PluginRegistry>` in the current scope
+  --> src\engine\mod.rs:73:14
+   |
+72 |           let storage: Arc<dyn StorageBackend> = registry
+   |  ________________________________________________-
+73 | |             .find_storage_engine("pax")
+   | |             -^^^^^^^^^^^^^^^^^^^ method not found in `std::sync::Arc<PluginRegistry>`
+   | |_____________|
+   |
+
+For more information about this error, try `rustc --explain E0599`.
+warning: `pks-db` (lib test) generated 2 warnings
+error: could not compile `pks-db` (lib test) due to 3 previous errors; 2 warnings emitted

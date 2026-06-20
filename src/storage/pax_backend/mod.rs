@@ -11,6 +11,7 @@
 
 mod backend_helpers;
 mod backend_impl;
+pub mod core;
 mod mod_helpers;
 mod pax_blocks;
 mod pax_scan_filter;

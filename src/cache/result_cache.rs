@@ -11,6 +11,7 @@ use std::time::Duration;
 use super::CacheStats;
 
 // A42: 全局命中计数器 - 追踪结果缓存命中次数
+// STATIC_OK: 原子命中计数器
 static HIT_COUNT: AtomicU64 = AtomicU64::new(0);
 
 // A47: 自适应缓存模式追踪器 - 记录表/操作命中模式，用于推荐缓存策略

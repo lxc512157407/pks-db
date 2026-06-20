@@ -17,11 +17,11 @@ use std::collections::HashMap as StdMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Once, RwLock};
 use std::time::{Duration, Instant};
-
+// STATIC_OK: 进程级单次初始化守护
 static CLEANUP_WORKER: Once = Once::new();
 
 /// H67 修复：cleanup worker 的停止信号
-/// set_shutdown() 设置后，worker 会在下次唤醒时优雅退出
+// STATIC_OK: 原子关闭标志
 static SHUTDOWN_FLAG: std::sync::atomic::AtomicBool = AtomicBool::new(false);
 
 /// TTL 注册表 — key: "table:key", value: 过期时间点

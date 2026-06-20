@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// 保护全局实体图的测试互斥锁（避免并行测试互相干扰）
+// STATIC_OK: 测试串行锁
 static ENTITY_GUARD: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
 fn make_planner() -> QueryPlanner {

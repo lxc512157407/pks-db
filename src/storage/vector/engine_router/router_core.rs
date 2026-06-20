@@ -77,12 +77,24 @@ impl VectorEngineRouter {
     }
 
     /// 插入向量（自动路由引擎）
+    ///
+    /// P4.1 优化：先 move vector 到 HNSW（主存储），
+    /// 其余消费者从 HNSW 检索后 clone，减少重复 clone 次数。
     pub fn insert(&mut self, id: VectorId, vector: Vec<f32>) -> bool {
         // ER2: 先尝试应用上一轮后台优化的结果（非阻塞）
         self.try_apply_pending_optimization();
-        self.hnsw.insert(id, vector.clone());
+
+        // 先存入 HNSW（主索引），move 而非 clone
+        self.hnsw.insert(id, vector);
+
+        // 其余消费者从 HNSW 存储中检索后 clone
+        let stored = match self.hnsw.get(id) {
+            Some(v) => v.clone(),
+            None => return false,
+        };
+
         if !self.ivf_pq_trained {
-            self.training_buffer.push(vector.clone());
+            self.training_buffer.push(stored.clone());
         }
         let total = self.hnsw.len();
         if !self.ivf_pq_trained && total >= self.config.ivf_pq_threshold {
@@ -97,12 +109,12 @@ impl VectorEngineRouter {
         }
         if self.ivf_pq_trained {
             if let Some(ref mut ivf) = self.ivf_pq {
-                ivf.insert(id, vector.clone());
+                ivf.insert(id, stored.clone());
             }
         }
         // CrackIVF: 同步插入（零冷启动搜索）
         if let Some(ref mut ci) = self.crack_ivf {
-            ci.insert(id, vector.clone());
+            ci.insert(id, stored);
         }
         // ER2 修复：异步后台优化（不再阻塞 insert 路径）
         self.maybe_trigger_optimization(total);
@@ -216,6 +228,11 @@ impl VectorEngineRouter {
     }
     pub fn ivf_pq_index(&self) -> Option<&IvfPqIndex> {
         self.ivf_pq.as_ref()
+    }
+
+    /// 根据外部 ID 获取存储的向量引用（用于减少 clone）
+    pub fn get(&self, id: VectorId) -> Option<&Vec<f32>> {
+        self.hnsw.get(id)
     }
 
     /// UTune: 获取各索引的平均延迟统计

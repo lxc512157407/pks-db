@@ -4,9 +4,9 @@
 //! - D-RAG (EMNLP 2025): 检索器+生成器端到端联合优化
 //! - DIGRA (SIGMOD 2025): 范围过滤 ANN 搜索的动态图索引
 
-mod differentiable;
+pub mod differentiable;
 mod digra;
-mod retriever;
+pub mod retriever;
 
 pub use differentiable::DifferentiableRetriever;
 pub use digra::{DigraIndex, RangeFilter};

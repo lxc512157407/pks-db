@@ -1,0 +1,60 @@
+
+running 18 tests
+...... 6/18
+filter_rows_nor_excludes_all_matching_groups --- FAILED
+filter_rows_or_matches_any_group --- FAILED
+.. 10/18
+filter_rows_and_requires_all_groups --- FAILED
+.... 15/18
+filter_rows_not_negates_sub_conditions --- FAILED
+. 17/18
+filter_rows_nested_or_and_combination --- FAILED
+
+failures:
+
+---- filter_rows_nor_excludes_all_matching_groups stdout ----
+
+thread 'filter_rows_nor_excludes_all_matching_groups' (35852) panicked at tests\plan0_filter_coverage_tests.rs:359:5:
+assertion `left == right` failed: $nor 应排除匹配任一组的行
+  left: []
+ right: [2]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- filter_rows_or_matches_any_group stdout ----
+
+thread 'filter_rows_or_matches_any_group' (43612) panicked at tests\plan0_filter_coverage_tests.rs:312:5:
+assertion `left == right` failed: $or 应匹配两组条件中的任一组
+  left: []
+ right: [1, 3]
+
+---- filter_rows_and_requires_all_groups stdout ----
+
+thread 'filter_rows_and_requires_all_groups' (44676) panicked at tests\plan0_filter_coverage_tests.rs:335:5:
+assertion `left == right` failed: $and 要求两组条件同时满足
+  left: []
+ right: [1]
+
+---- filter_rows_not_negates_sub_conditions stdout ----
+
+thread 'filter_rows_not_negates_sub_conditions' (42456) panicked at tests\plan0_filter_coverage_tests.rs:379:5:
+assertion `left == right` failed: $not 应排除 age < 30 的行
+  left: []
+ right: [2]
+
+---- filter_rows_nested_or_and_combination stdout ----
+
+thread 'filter_rows_nested_or_and_combination' (47420) panicked at tests\plan0_filter_coverage_tests.rs:406:5:
+assertion `left == right` failed: 嵌套 $or+$and 应匹配 key 1 和 3
+  left: []
+ right: [1, 3]
+
+
+failures:
+    filter_rows_and_requires_all_groups
+    filter_rows_nested_or_and_combination
+    filter_rows_nor_excludes_all_matching_groups
+    filter_rows_not_negates_sub_conditions
+    filter_rows_or_matches_any_group
+
+test result: FAILED. 13 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+

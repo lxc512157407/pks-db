@@ -1,0 +1,31 @@
+
+running 28 tests
+......... 9/28
+full_crud_lifecycle_insert_select_update_delete --- FAILED
+................. 27/28
+upsert_same_primary_key_overwrites --- FAILED
+
+failures:
+
+---- full_crud_lifecycle_insert_select_update_delete stdout ----
+
+thread 'full_crud_lifecycle_insert_select_update_delete' (47124) panicked at tests\executor_e2e_tests.rs:333:5:
+assertion `left == right` failed
+  left: Number(30)
+ right: Number(31)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- upsert_same_primary_key_overwrites stdout ----
+
+thread 'upsert_same_primary_key_overwrites' (31888) panicked at tests\executor_e2e_tests.rs:522:5:
+assertion `left == right` failed: 相同 PK 应覆盖不应重复
+  left: 2
+ right: 1
+
+
+failures:
+    full_crud_lifecycle_insert_select_update_delete
+    upsert_same_primary_key_overwrites
+
+test result: FAILED. 26 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.07s
+

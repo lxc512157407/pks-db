@@ -2,7 +2,7 @@
 //!
 //! 语义缓存条目定义、缓存操作（查找、插入、驱逐）。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 
 use super::super::distance::{distance, DistanceMetric};
@@ -44,7 +44,7 @@ pub struct SemanticCacheStats {
 pub(crate) struct RetrievalState {
     pub(crate) ef_search: usize,
     pub(crate) nprobe: usize,
-    pub(crate) reward_history: Vec<f32>,
+    pub(crate) reward_history: VecDeque<f32>,
     pub(crate) epsilon: f32,
 }
 
@@ -114,7 +114,7 @@ impl SemanticCacheOptimizer {
             rl_state: RetrievalState {
                 ef_search: ef,
                 nprobe,
-                reward_history: Vec::new(),
+                reward_history: VecDeque::new(),
                 epsilon: 0.3,
             },
             hash_seed: 42,
@@ -218,10 +218,10 @@ impl SemanticCacheOptimizer {
 
     /// 根据检索效果反馈更新 RL 状态
     pub fn update_retrieval_reward(&mut self, reward: f32) {
-        self.rl_state.reward_history.push(reward);
+        self.rl_state.reward_history.push_back(reward);
 
         if self.rl_state.reward_history.len() > self.config.reward_window {
-            self.rl_state.reward_history.remove(0);
+            self.rl_state.reward_history.pop_front();
         }
 
         let action = if super::rl_rag::rand_epsilon(self.rl_state.epsilon) {
@@ -231,9 +231,10 @@ impl SemanticCacheOptimizer {
                 _ => RetrievalAction::Hold,
             }
         } else {
-            let recent = &self.rl_state.reward_history
-                [self.rl_state.reward_history.len().saturating_sub(10)..];
-            let avg = recent.iter().sum::<f32>() / recent.len() as f32;
+            // VecDeque 不支持切片索引，用 make_contiguous 转为连续切片
+            let slice = self.rl_state.reward_history.make_contiguous();
+            let start = slice.len().saturating_sub(10);
+            let avg = slice[start..].iter().sum::<f32>() / (slice.len() - start) as f32;
             if avg < 0.7 {
                 RetrievalAction::Increase
             } else if avg > 0.9 {

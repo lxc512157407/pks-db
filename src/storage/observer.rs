@@ -15,6 +15,7 @@ use std::sync::{Arc, RwLock};
 
 use crate::protocol::ChangeEvent;
 
+// STATIC_OK: 原子事件序列号
 static EVENT_SEQ: AtomicU64 = AtomicU64::new(1);
 
 static EVENT_BUFFER: once_cell::sync::Lazy<RwLock<HashMap<String, Vec<ChangeEvent>>>> =

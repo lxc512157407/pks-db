@@ -1,4 +1,4 @@
-﻿//! DOT 动态旋钮选择与 RFECV 剪枝模块 (VLDB 2025, Orange/Inria)
+//! DOT 动态旋钮选择与 RFECV 剪枝模块 (VLDB 2025, Orange/Inria)
 //!
 //! 核心思想：
 //! - 数据库有数百个可调参数，但只有少数对性能有显著影响
@@ -11,7 +11,7 @@
 //! - DOT 先剪掉不重要的参数，再交给 LITune 搜索
 //! - 两阶段：DOT 剪枝 → LITune 精调
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use super::core::TunableParam;
 
@@ -21,7 +21,7 @@ pub struct DotKnobSelector {
     /// 参数重要性分数
     importance_scores: HashMap<TunableParam, f32>,
     /// 每个参数的性能观测（参数值 → 延迟）
-    observations: HashMap<TunableParam, Vec<(usize, f32)>>,
+    observations: HashMap<TunableParam, VecDeque<(usize, f32)>>,
     /// 重要参数阈值（高于此值的参数被认为重要）
     importance_threshold: f32,
     /// 是否已完成初始评估
@@ -41,7 +41,7 @@ impl Default for DotKnobSelector {
             TunableParam::PqM,
         ] {
             importance_scores.insert(param, 1.0);
-            observations.insert(param, Vec::new());
+            observations.insert(param, VecDeque::new());
         }
 
         Self {
@@ -62,10 +62,10 @@ impl DotKnobSelector {
     /// 记录一次参数-性能观测
     pub fn record_observation(&mut self, param: TunableParam, value: usize, latency_us: f32) {
         if let Some(obs) = self.observations.get_mut(&param) {
-            obs.push((value, latency_us));
+            obs.push_back((value, latency_us));
             // 只保留最近 50 条
             if obs.len() > 50 {
-                obs.remove(0);
+                obs.pop_front();
             }
         }
     }

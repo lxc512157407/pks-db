@@ -1,11 +1,7 @@
 /// 全表扫描和投影扫描实现
 use crate::error::{PksError, PksResult};
-use crate::storage::binary_codec::FORMAT_V2;
 use crate::storage::bitcask_backend::open::BitcaskBackend;
-use crate::storage::bitcask_backend::serialize::{
-    decode_self_describing_payload, deserialize_row_projected_opt, fast_scan_row,
-    fast_scan_values_v1_projected, fast_scan_values_v2, fast_scan_values_v2_projected,
-};
+use crate::storage::bitcask_backend::serialize::{deserialize_row_projected_opt, fast_scan_row};
 use crate::storage::bitcask_backend::utils::get_field_names;
 use crate::storage::pks_backend::Row;
 use std::sync::Arc;
@@ -13,51 +9,31 @@ use std::sync::Arc;
 #[allow(dead_code)]
 impl BitcaskBackend {
     pub(crate) fn scan_impl(&self, table: &str) -> PksResult<Vec<Row>> {
+        if let Some(table_cache) = self.record_cache.read().get(table) {
+            if !table_cache.is_empty() {
+                let mut rows: Vec<Row> = table_cache.values().map(|row| (**row).clone()).collect();
+                rows.sort_unstable_by_key(|r| r.key);
+                return Ok(rows);
+            }
+        }
         let shared_fn = get_field_names(table);
-        let has_direct = self.secure_provider.is_none()
-            && self
-                .engine
-                .get_ns_runtime_arc(table)
-                .and_then(|ns| ns.direct_index.read().as_ref().map(|_| true))
-                .unwrap_or(false);
         let capacity = self.engine.count(table).unwrap_or(0) as usize;
         if capacity == 0 {
             return Ok(Vec::new());
         }
         let mut rows: Vec<Row> = Vec::with_capacity(capacity);
-        // B67: 使用安全的 Vec::push 替代 unsafe ptr::write + set_len
-        let used_direct = if has_direct {
-            let result = self.engine.scan_direct_foreach(table, |key, fmt, data| {
-                if rows.len() >= capacity {
-                    return;
-                }
-                let row = if fmt == FORMAT_V2 {
-                    fast_scan_values_v2(key, data, &shared_fn)
-                } else {
-                    decode_self_describing_payload(key, data, &shared_fn)
-                };
-                if let Some(row) = row {
-                    rows.push(row);
-                }
-            });
-            result.is_ok()
-        } else {
-            false
-        };
-        if !used_direct {
-            self.engine
-                .for_each_value_direct(table, |value_bytes| {
-                    if let Ok(plain) = self.open_value_bytes(value_bytes) {
-                        if let Some(row) = fast_scan_row(&plain, &shared_fn) {
-                            rows.push(row);
-                        }
+
+        // 正确性优先：顺序扫描 live value 视图，避免 direct index 残留旧 offset 导致漏读。
+        self.engine
+            .for_each_value(table, |value_bytes| {
+                if let Ok(plain) = self.open_value_bytes(value_bytes) {
+                    if let Some(row) = fast_scan_row(&plain, &shared_fn) {
+                        rows.push(row);
                     }
-                })
-                .map_err(|e| PksError::StorageError(e.to_string()))?;
-        }
-        if !has_direct {
-            rows.sort_unstable_by_key(|r| r.key);
-        }
+                }
+            })
+            .map_err(|e| PksError::StorageError(e.to_string()))?;
+        rows.sort_unstable_by_key(|r| r.key);
         Ok(rows)
     }
 
@@ -83,56 +59,26 @@ impl BitcaskBackend {
                 .map(|&i| shared_fn[i].clone())
                 .collect(),
         );
-        let has_direct = self.secure_provider.is_none()
-            && self
-                .engine
-                .get_ns_runtime_arc(table)
-                .and_then(|ns| ns.direct_index.read().as_ref().map(|_| true))
-                .unwrap_or(false);
         let capacity = self.engine.count(table).unwrap_or(0) as usize;
         if capacity == 0 {
             return Ok(Vec::new());
         }
         let mut rows: Vec<Row> = Vec::with_capacity(capacity);
-        // B67: 使用安全的 Vec::push 替代 unsafe ptr::write + set_len
-        let used_direct = if has_direct {
-            let pf = &projected_fn;
-            let fi = &field_indices;
-            let sf = &shared_fn;
-            let result = self.engine.scan_direct_foreach(table, |key, fmt, data| {
-                if rows.len() >= capacity {
-                    return;
-                }
-                let row = if fmt == FORMAT_V2 {
-                    fast_scan_values_v2_projected(key, data, sf, fi, pf)
-                } else {
-                    fast_scan_values_v1_projected(key, data, fi, pf)
-                };
-                if let Some(row) = row {
-                    rows.push(row);
-                }
-            });
-            result.is_ok()
-        } else {
-            false
-        };
-        if !used_direct {
-            let pf = &projected_fn;
-            let fi = &field_indices;
-            let sf = &shared_fn;
-            self.engine
-                .for_each_value_direct(table, |value_bytes| {
-                    if let Ok(plain) = self.open_value_bytes(value_bytes) {
-                        if let Some(row) = deserialize_row_projected_opt(&plain, sf, fi, pf) {
-                            rows.push(row);
-                        }
+        let pf = &projected_fn;
+        let fi = &field_indices;
+        let sf = &shared_fn;
+
+        // 与 scan_impl 保持一致，基于 live value 视图投影，避免 direct index 旧 offset 漏读。
+        self.engine
+            .for_each_value(table, |value_bytes| {
+                if let Ok(plain) = self.open_value_bytes(value_bytes) {
+                    if let Some(row) = deserialize_row_projected_opt(&plain, sf, fi, pf) {
+                        rows.push(row);
                     }
-                })
-                .map_err(|e| PksError::StorageError(e.to_string()))?;
-        }
-        if !has_direct {
-            rows.sort_unstable_by_key(|r| r.key);
-        }
+                }
+            })
+            .map_err(|e| PksError::StorageError(e.to_string()))?;
+        rows.sort_unstable_by_key(|r| r.key);
         Ok(rows)
     }
 

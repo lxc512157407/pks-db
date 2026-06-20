@@ -163,6 +163,9 @@ impl VectorStore {
     /// 插入向量（可选元数据 JSON 字符串）
     ///
     /// 返回 false 表示维度不匹配
+    ///
+    /// P4.1 优化：先 move vector 到 router（主存储），
+    /// 其余消费者从 router 检索后 clone，避免多次 clone 原始向量。
     pub fn insert(&mut self, id: VectorId, vector: Vec<f32>, meta: Option<String>) -> bool {
         if vector.len() != self.dim() {
             return false;
@@ -172,16 +175,8 @@ impl VectorStore {
                 self.metadata.insert(id, binary);
             }
         }
-        // PDX: 维度垂直存储
-        if let Some(ref mut pdx) = self.pdx_store {
-            pdx.insert_batch(&[(id, vector.clone())]);
-        }
-        // TurboQuant: 量化压缩
-        if let Some(ref tq) = self.turbo_quantizer {
-            let (codes, norm) = tq.quantize(&vector);
-            self.quant_codes.insert(id, (codes, norm));
-        }
-        // Ensemble LBF: 布隆过滤器
+
+        // Bloom Filter 特征计算（不 clone，仅引用）
         if let Some(ref mut bf) = self.bloom_filter {
             let dim = vector.len();
             let features: Vec<f32> = vec![
@@ -192,25 +187,48 @@ impl VectorStore {
             ];
             bf.insert(&features);
         }
-        // IVF² / SVFusion: 同步插入
+
+        // TurboQuant 量化（引用即可，不 clone）
+        if let Some(ref tq) = self.turbo_quantizer {
+            let (codes, norm) = tq.quantize(&vector);
+            self.quant_codes.insert(id, (codes, norm));
+        }
+
+        // 先存入 router（主索引），move 而非 clone
+        self.router.insert(id, vector);
+
+        // 从 router 检索存储的向量引用，子系统 clone 自此处
+        let stored = match self.router.get(id).cloned() {
+            Some(v) => v,
+            None => {
+                // router 存储失败（不应发生），但 insert 记录已完成
+                self.record_insert_event();
+                return true;
+            }
+        };
+
+        // PDX: 维度垂直存储（自 router 检索 clone）
+        if let Some(ref mut pdx) = self.pdx_store {
+            pdx.insert_batch(&[(id, stored.clone())]);
+        }
+        // IVF² / SVFusion: 同步插入（自 router 检索 clone）
         if let Some(ref mut ivf2) = self.ivf2 {
-            ivf2.insert(id, vector.clone(), std::collections::HashMap::new());
+            ivf2.insert(id, stored.clone(), std::collections::HashMap::new());
         }
         if let Some(ref mut svf) = self.svfusion {
-            svf.insert(id, vector.clone());
+            svf.insert(id, stored.clone());
         }
         // Q39/Q55 修复：同步插入到 GraphVectorIndex（TigerVector）
-        // 之前 graph_vector 从未被填充，导致 graph_vector_search 永远返回空结果
         if let Some(ref mut gv) = self.graph_vector {
             use super::super::graph_vector::GraphVectorNode;
             gv.add_node(GraphVectorNode {
                 id,
                 label: "vector".into(),
-                embedding: vector.clone(),
+                embedding: stored.clone(),
                 properties: std::collections::HashMap::new(),
             });
         }
-        self.router.insert(id, vector);
+
         self.record_insert_event();
 
         // A34: 向量水印嵌入 — 启用水印后在插入路径中刷新水印（版权保护）

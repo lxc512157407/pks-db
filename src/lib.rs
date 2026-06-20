@@ -26,6 +26,7 @@ pub mod execution;
 pub mod executor;
 pub mod ffi;
 pub mod mcp;
+pub mod plugin;
 pub mod protocol;
 pub mod storage;
 
@@ -47,7 +48,7 @@ use parking_lot::Mutex;
 #[cfg(test)]
 mod engine_tests;
 
-/// 遗留全局数据库实例（仅旧 API 使用，新代码应使用 handle 模式）
+// STATIC_OK: C ABI 向后兼容，新代码禁用
 static GLOBAL_DB: Mutex<Option<PksDb>> = parking_lot::const_mutex(None);
 
 // ---------------------------------------------------------------------------

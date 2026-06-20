@@ -798,7 +798,9 @@ mod saga_tests {
 // ========================================================================
 mod field_security_tests {
     use super::*;
-    use pks_db::entity::{clear_entities, register_entity, EntityDef, FieldDef, FieldType};
+    use pks_db::entity::{
+        clear_entities, register_entity, EntityDef, FieldDef, FieldType, ENTITY_GRAPH,
+    };
     use pks_db::executor::field_security::{mask_value, FieldSecurity};
     use std::sync::Mutex;
 
@@ -950,7 +952,7 @@ mod field_security_tests {
     #[test]
     fn test_field_security_empty_for_unknown_table() {
         let _guard = TEST_LOCK.lock();
-        let sec = FieldSecurity::from_table("nonexistent_table_xyz", &[]);
+        let sec = FieldSecurity::from_table("nonexistent_table_xyz", &[], &ENTITY_GRAPH);
         assert!(sec.is_empty(), "未知表不应有安全策略");
     }
 
@@ -959,7 +961,7 @@ mod field_security_tests {
         let _guard = TEST_LOCK.lock();
         clear_entities();
         let table = setup_entity_with_security();
-        let sec = FieldSecurity::from_table(&table, &[]);
+        let sec = FieldSecurity::from_table(&table, &[], &ENTITY_GRAPH);
 
         assert!(sec.is_hidden("password"), "password 应被隐藏");
         assert!(sec.is_hidden("token"), "token 应被隐藏");
@@ -975,7 +977,7 @@ mod field_security_tests {
         let _guard = TEST_LOCK.lock();
         clear_entities();
         let table = setup_entity_with_security();
-        let sec = FieldSecurity::from_table(&table, &[]);
+        let sec = FieldSecurity::from_table(&table, &[], &ENTITY_GRAPH);
 
         assert!(sec.is_sensitive("phone"), "phone 应被脱敏");
         assert!(sec.is_sensitive("id_card"), "id_card 应被脱敏");
@@ -990,7 +992,7 @@ mod field_security_tests {
         clear_entities();
         let table = setup_entity_with_security();
         let extra = vec!["nickname".to_string(), "avatar".to_string()];
-        let sec = FieldSecurity::from_table(&table, &extra);
+        let sec = FieldSecurity::from_table(&table, &extra, &ENTITY_GRAPH);
 
         // 请求层的 sensitive 列表应作为额外隐藏
         assert!(sec.is_hidden("nickname"), "请求层 sensitive 应转为 hidden");
@@ -1003,7 +1005,7 @@ mod field_security_tests {
         let _guard = TEST_LOCK.lock();
         clear_entities();
         let table = setup_entity_with_security();
-        let sec = FieldSecurity::from_table(&table, &[]);
+        let sec = FieldSecurity::from_table(&table, &[], &ENTITY_GRAPH);
 
         let result = sec.apply("password", &json!("my_secret"));
         assert!(result.is_none(), "hidden 字段应返回 None（过滤移除）");
@@ -1014,7 +1016,7 @@ mod field_security_tests {
         let _guard = TEST_LOCK.lock();
         clear_entities();
         let table = setup_entity_with_security();
-        let sec = FieldSecurity::from_table(&table, &[]);
+        let sec = FieldSecurity::from_table(&table, &[], &ENTITY_GRAPH);
 
         let result = sec.apply("phone", &json!("13812345678"));
         assert!(result.is_some(), "sensitive 字段应返回 Some(掩码值)");
@@ -1026,7 +1028,7 @@ mod field_security_tests {
         let _guard = TEST_LOCK.lock();
         clear_entities();
         let table = setup_entity_with_security();
-        let sec = FieldSecurity::from_table(&table, &[]);
+        let sec = FieldSecurity::from_table(&table, &[], &ENTITY_GRAPH);
 
         let result = sec.apply("name", &json!("Alice"));
         assert_eq!(result, Some(json!("Alice")), "普通字段应原样返回");
@@ -1037,7 +1039,7 @@ mod field_security_tests {
         let _guard = TEST_LOCK.lock();
         clear_entities();
         let table = setup_entity_with_security();
-        let sec = FieldSecurity::from_table(&table, &[]);
+        let sec = FieldSecurity::from_table(&table, &[], &ENTITY_GRAPH);
         assert!(!sec.is_empty(), "有 hidden/sensitive 字段的表不应为空");
     }
 
@@ -1048,7 +1050,7 @@ mod field_security_tests {
         let _guard = TEST_LOCK.lock();
         clear_entities();
         let table = setup_entity_with_security();
-        let sec = FieldSecurity::from_table(&table, &[]);
+        let sec = FieldSecurity::from_table(&table, &[], &ENTITY_GRAPH);
 
         // 模拟一组返回的字段值
         let fields = ["id", "password", "token", "phone", "name"];
@@ -1088,7 +1090,7 @@ mod field_security_tests {
         clear_entities();
         let table = setup_entity_with_security();
         // 动态请求隐藏 "name" 字段
-        let sec = FieldSecurity::from_table(&table, &["name".to_string()]);
+        let sec = FieldSecurity::from_table(&table, &["name".to_string()], &ENTITY_GRAPH);
 
         assert!(
             sec.is_hidden("name"),
@@ -1103,7 +1105,7 @@ mod field_security_tests {
         let _guard = TEST_LOCK.lock();
         clear_entities();
         let table = setup_entity_with_security();
-        let sec = FieldSecurity::from_table(&table, &[]);
+        let sec = FieldSecurity::from_table(&table, &[], &ENTITY_GRAPH);
 
         // 应用到所有已知字段
         let test_fields = vec![

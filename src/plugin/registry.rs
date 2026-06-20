@@ -161,6 +161,9 @@ impl PluginRegistry {
     }
 
     /// 按分类查询所有匹配的插件名称列表
+    ///
+    /// 预留 API（Plan 10+ 管理面将使用），当前零外部调用，禁止删除。
+    #[allow(dead_code)]
     pub fn get_by_category(&self, category: PluginCategory) -> Vec<String> {
         let plugins = match self.plugins.read() {
             Ok(p) => p,
@@ -214,12 +217,18 @@ impl PluginRegistry {
     }
 
     /// 获取插件的版本信息
+    ///
+    /// 预留 API（Plan 10+ 管理面将使用），当前零外部调用，禁止删除。
+    #[allow(dead_code)]
     pub fn version(&self, name: &str) -> Option<(u32, u32, u32)> {
         let plugins = self.plugins.read().ok()?;
         plugins.get(name).map(|p| p.version())
     }
 
     /// 获取插件分类
+    ///
+    /// 预留 API（Plan 10+ 管理面将使用），当前零外部调用，禁止删除。
+    #[allow(dead_code)]
     pub fn category_of(&self, name: &str) -> Option<PluginCategory> {
         let guard = self.plugins.read().ok()?;
         guard.get(name).map(|p| p.category())
@@ -276,6 +285,11 @@ impl PluginRegistry {
     ///
     /// 委托给 create_memory_backend_by 或 create_persistent_backend_by，
     /// 避免调用方在 guard 作用域外持有存储引擎引用（铁律 9：真正修复借用问题）。
+    /// 统一存储后端工厂入口（Option<Path> 自动分派 memory/persistent）。
+    ///
+    /// 预留 API：当前调用方直接用 create_memory_backend_by / create_persistent_backend_by
+    /// 二分法（更明确），此统一入口待 Plan 10+ 动态路由场景启用。禁止删除。
+    #[allow(dead_code)]
     pub fn create_storage_backend(
         &self,
         engine_type: &str,

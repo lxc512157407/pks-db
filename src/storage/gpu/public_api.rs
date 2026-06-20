@@ -10,6 +10,7 @@ use super::types::{Bm25BatchInput, Bm25BatchParams, Sm2MulResult, Sm9MulResult};
 
 /// 静态 GPU 上下文缓存（全局单例，初始化一次）
 #[cfg(feature = "gpu")]
+// STATIC_OK: OnceLock GPU上下文初始化后只读
 static GPU_CTX: std::sync::OnceLock<Result<super::types::GpuContext, String>> =
     std::sync::OnceLock::new();
 

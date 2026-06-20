@@ -1,0 +1,10 @@
+warning: output filename collision at F:\datachain\pks-db\target\plan0-no-run-2\debug\deps\pks_db.pdb
+  |
+  = note: the bin target `pks-db` in package `pks-db v0.6.0 (F:\datachain\pks-db)` has the same output filename as the lib target `pks_db` in package `pks-db v0.6.0 (F:\datachain\pks-db)`
+  = note: if this looks unexpected, it may be a bug in Cargo. Please file a bug report at https://github.com/rust-lang/cargo/issues/ with as much information as you can provide.
+  = note: cargo 1.96.0 (30a34c682 2026-05-25) running on `x86_64-pc-windows-msvc` target `x86_64-pc-windows-msvc`
+  = note: first unit: Unit { pkg: Package { id: PackageId { name: "pks-db", version: "0.6.0", source: "F:\\datachain\\pks-db" }, ..: ".." }, target: TargetInner { name: "pks-db", doc: true, ..: with_path("F:\\datachain\\pks-db\\src\\main.rs", Edition2021) }, profile: Profile { name: "test", opt_level: "1", debuginfo: Resolved(Full), debug_assertions: true, overflow_checks: true, ..: default() }, kind: Host, mode: Build, features: ["default", "gpu"], rustflags: [], rustdocflags: [], links_overrides: {}, artifact: false, artifact_target_for_features: None, is_std: false, dep_hash: 7717101932990444686 }
+  = note: second unit: Unit { pkg: Package { id: PackageId { name: "pks-db", version: "0.6.0", source: "F:\\datachain\\pks-db" }, ..: ".." }, target: TargetInner { ..: lib_target("pks_db", ["lib", "cdylib"], "F:\\datachain\\pks-db\\src\\lib.rs", Edition2021) }, profile: Profile { name: "test", opt_level: "1", debuginfo: Resolved(Full), debug_assertions: true, overflow_checks: true, ..: default() }, kind: Host, mode: Build, features: ["default", "gpu"], rustflags: [], rustdocflags: [], links_overrides: {}, artifact: false, artifact_target_for_features: None, is_std: false, dep_hash: 7166380400676259774 }
+   Compiling pks-db v0.6.0 (F:\datachain\pks-db)
+    Finished `test` profile [optimized + debuginfo] target(s) in 1.39s
+  Executable tests\plan0_filter_coverage_tests.rs (target\plan0-no-run-2\debug\deps\plan0_filter_coverage_tests-4f0074bc964e6a5c.exe)

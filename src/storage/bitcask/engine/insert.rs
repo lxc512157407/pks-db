@@ -62,19 +62,13 @@ impl super::PksEngine {
             ReplaceResult::Inserted => {
                 ns.live_keys.write().insert(key.to_vec());
                 ns.record_count.fetch_add(1, Ordering::AcqRel);
-                // A90: 使用 fidx_worker 异步更新字段索引，避免阻塞写入
-                let _ = self.fidx_sender.send((
-                    ns_id,
-                    super::fidx_worker::FidxMsg::Insert(value.to_vec(), offset),
-                ));
+                ns.field_indexes.write().insert_record(value, offset);
             }
             ReplaceResult::Replaced(old_offset) => {
                 ns.live_keys.write().insert(key.to_vec());
-                // A90: 使用 fidx_worker 异步更新字段索引，避免阻塞写入
-                let _ = self.fidx_sender.send((
-                    ns_id,
-                    super::fidx_worker::FidxMsg::Replace(old_offset, value.to_vec(), offset),
-                ));
+                let mut fidx = ns.field_indexes.write();
+                fidx.remove_by_ptr(old_offset);
+                fidx.insert_record(value, offset);
             }
             ReplaceResult::NeedGrow => unreachable!("grow should be handled internally"),
         }
@@ -157,27 +151,17 @@ impl super::PksEngine {
                 .fetch_add(new_key_indices.len() as u64, Ordering::AcqRel);
         }
 
-        for (old_offset, pair_idx, new_offset) in &fidx_replaces {
-            // A90: 使用 fidx_worker 异步更新字段索引，避免阻塞写入
-            let _ = self.fidx_sender.send((
-                ns_id,
-                super::fidx_worker::FidxMsg::Replace(
-                    *old_offset,
-                    pairs[*pair_idx].1.clone(),
-                    *new_offset,
-                ),
-            ));
-        }
-        for (pair_idx, offset) in &fidx_inserts {
-            // A90: 使用 fidx_worker 异步更新字段索引，避免阻塞写入
-            let _ = self.fidx_sender.send((
-                ns_id,
-                super::fidx_worker::FidxMsg::Insert(pairs[*pair_idx].1.clone(), *offset),
-            ));
+        {
+            let mut fidx = ns.field_indexes.write();
+            for (old_offset, pair_idx, new_offset) in &fidx_replaces {
+                fidx.remove_by_ptr(*old_offset);
+                fidx.insert_record(&pairs[*pair_idx].1, *new_offset);
+            }
+            for (pair_idx, offset) in &fidx_inserts {
+                fidx.insert_record(&pairs[*pair_idx].1, *offset);
+            }
         }
 
-        // A92: insert_many 现已通过 fidx_worker 异步更新 field_indexes，与单条 insert 行为一致。
-        // 批量插入后立即可通过二级索引查询到新数据（最终一致性）。
         tracing::debug!(
             ns_id,
             insert_count = fidx_inserts.len(),

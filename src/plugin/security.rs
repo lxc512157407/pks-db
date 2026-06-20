@@ -3,7 +3,7 @@
 //! 当前实现：SmCryptoPlugin（SM2/SM3/SM4/SM9 国密算法）
 //! 预留：SecurityPolicyPlugin（策略权限控制）
 
-use crate::plugin::registry::Plugin;
+use crate::plugin::registry::{Plugin, PluginCategory};
 
 /// 安全插件接口
 pub trait SecurityPlugin: Plugin {
@@ -23,6 +23,10 @@ impl Plugin for SmCryptoPlugin {
 
     fn version(&self) -> (u32, u32, u32) {
         (0, 1, 0)
+    }
+
+    fn category(&self) -> PluginCategory {
+        PluginCategory::Security
     }
 }
 

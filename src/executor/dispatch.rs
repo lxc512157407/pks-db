@@ -10,7 +10,6 @@
 /// 后置处理见 `dispatch_post.rs`（缓存更新、审计日志、事件推送）
 use super::DsqpExecutor;
 use crate::cache;
-use crate::entity::ENTITY_GRAPH;
 use crate::error::PksResult;
 use crate::protocol::{
     validate_request, DsqpErrorCode, DsqpOperation, DsqpRequest, DsqpResponse, DsqpSuggestion,
@@ -121,7 +120,8 @@ impl DsqpExecutor {
         }
         // B22: 向量操作（VectorCompact/VectorRangeSearch/DedupVector/BatchVectorSearch/VectorMerge）
         // 仍需验证表存在，避免对不存在的表执行产生不确定行为
-        ENTITY_GRAPH.get(&req.table).is_some()
+        // P4.R1：改为查询实例级 entity_graph，杜绝跨实例共享全局注册表
+        self.entity_graph.get(&req.table).is_some()
     }
 
     /// 危险操作二次确认 + dry_run / explain 分发
