@@ -67,11 +67,19 @@ fn make_user_entity(table: &str) -> EntityDef {
 }
 
 /// 创建内存 BitcaskBackend 并注册指定表名的用户实体
+///
+/// 注入 entity_graph 是为了修复 P4.R1 根因：storage 层的 get_field_names /
+/// deserialize_row_with_graph 依赖 entity_graph 才能读到字段定义。若不注入，
+/// create_table 仅创建命名空间，字段 schema 在存储层不可见，get/update 等
+/// 依赖字段名查找的操作会走错路径。
 fn make_backend(table: &str) -> BitcaskBackend {
     let backend = BitcaskBackend::open_memory().expect("创建内存后端失败");
-    backend
-        .create_table(&make_user_entity(table))
-        .expect("建表失败");
+    let entity = make_user_entity(table);
+    // 构造实例级 entity_graph 并注册当前实体，再注入到 backend
+    let entity_graph = std::sync::Arc::new(dashmap::DashMap::new());
+    entity_graph.insert(entity.table_name.clone(), entity.clone());
+    backend.inject_entity_graph(entity_graph);
+    backend.create_table(&entity).expect("建表失败");
     backend
 }
 
@@ -97,8 +105,13 @@ fn pksdb_open_memory_supports_full_crud_cycle() {
     // Arrange — 通过 PksDb 高层入口创建内存数据库
     let db = PksDb::open_memory().expect("PksDb::open_memory 失败");
     let storage = db.storage();
+    // 注入实例级 entity_graph，使存储层能按字段定义反序列化（P4.R1 根因修复）
+    let entity = make_user_entity("equiv_users_01");
+    let entity_graph = std::sync::Arc::new(dashmap::DashMap::new());
+    entity_graph.insert(entity.table_name.clone(), entity.clone());
+    storage.inject_entity_graph(entity_graph);
     storage
-        .create_table(&make_user_entity("equiv_users_01"))
+        .create_table(&entity)
         .expect("建表失败");
 
     let values = vec![
@@ -137,8 +150,13 @@ fn pksdb_open_path_creates_persistent_database() {
     // Act — 通过持久化路径打开
     let db = PksDb::open_path(&data_path).expect("PksDb::open_path 失败");
     let storage = db.storage();
+    // 注入实例级 entity_graph，使存储层能按字段定义反序列化（P4.R1 根因修复）
+    let entity = make_user_entity("equiv_persist_03");
+    let entity_graph = std::sync::Arc::new(dashmap::DashMap::new());
+    entity_graph.insert(entity.table_name.clone(), entity.clone());
+    storage.inject_entity_graph(entity_graph);
     storage
-        .create_table(&make_user_entity("equiv_persist_03"))
+        .create_table(&entity)
         .expect("建表失败");
 
     let values = vec![
@@ -547,9 +565,16 @@ fn flush_and_reopen_preserves_all_data() -> PksResult<()> {
     let row2 = user_values("bob", 25);
     let rows: Vec<(i64, &[CompactValue])> = vec![(1, &row1), (2, &row2)];
 
+    // 构造实例级 entity_graph，两次 open_path 的 backend 共享同一份字段定义
+    // （P4.R1 根因修复：reopen 后也需注入 entity_graph 才能按字段定义反序列化）
+    let entity = make_user_entity("equiv_flush");
+    let entity_graph = std::sync::Arc::new(dashmap::DashMap::new());
+    entity_graph.insert(entity.table_name.clone(), entity.clone());
+
     {
         let backend = BitcaskBackend::open_path(&data_path).expect("open_path 失败");
-        backend.create_table(&make_user_entity("equiv_flush"))?;
+        backend.inject_entity_graph(entity_graph.clone());
+        backend.create_table(&entity)?;
         backend.insert_many_binary("equiv_flush", &rows)?;
 
         // Act — flush 刷盘
@@ -559,8 +584,9 @@ fn flush_and_reopen_preserves_all_data() -> PksResult<()> {
 
     // Assert — 重新打开并验证
     let reopened = BitcaskBackend::open_path(&data_path).expect("重新 open_path 失败");
-    // 重新注册实体（全局注册表是内存态，进程内需重新注册）
-    reopened.create_table(&make_user_entity("equiv_flush"))?;
+    // 注入同一份 entity_graph，确保 reopen 后能按字段定义反序列化
+    reopened.inject_entity_graph(entity_graph);
+    reopened.create_table(&entity)?;
 
     let row = reopened
         .get("equiv_flush", 1)

@@ -12,6 +12,11 @@ fn make_backend() -> BitcaskBackend {
     let backend = BitcaskBackend::open_memory().unwrap();
     let entity = EntityDef {
         table_name: "accounts".into(),
+        fields: vec![pks_db::entity::FieldDef {
+            name: "balance".into(),
+            field_type: pks_db::entity::FieldType::I64,
+            ..Default::default()
+        }],
         ..Default::default()
     };
     // P4.R1：创建 entity_graph 并注入到 backend（实例级隔离）

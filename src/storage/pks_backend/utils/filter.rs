@@ -61,6 +61,40 @@ pub fn eval_filter_op(v: &CompactValue, op: &FilterOp) -> bool {
     }
 }
 
+/// 对组合逻辑操作符（$or/$and/$nor/$not）求值。
+///
+/// 这些操作符的 filter key 是逻辑关键字（如 "$or"）而非字段名，
+/// `row.get(key)` 必然返回 None，因此不能走字段级求值路径，
+/// 需直接对子条件（引用 row 内的真实字段）求值。
+/// 提取为公共函数以消除 filter_rows 中 4 处重复结构（铁律 22）。
+fn eval_logical_op(row: &Row, op: &FilterOp) -> bool {
+    match op {
+        // $or: 任一条件组全部满足即通过
+        FilterOp::Or(groups) => groups.iter().any(|conds| {
+            conds
+                .iter()
+                .all(|(k, c)| row.get(k).is_some_and(|v| eval_filter_op(v, c)))
+        }),
+        // $and: 所有条件组都必须全部满足
+        FilterOp::And(groups) => groups.iter().all(|conds| {
+            conds
+                .iter()
+                .all(|(k, c)| row.get(k).is_some_and(|v| eval_filter_op(v, c)))
+        }),
+        // $nor: 所有条件组都不满足（任一组全满足则排除该行）
+        FilterOp::Nor(groups) => !groups.iter().any(|conds| {
+            conds
+                .iter()
+                .all(|(k, c)| row.get(k).is_some_and(|v| eval_filter_op(v, c)))
+        }),
+        // $not: 子条件取反（子条件全为真时该操作符返回 false）
+        FilterOp::Not(conds) => !conds
+            .iter()
+            .all(|(k, c)| row.get(k).is_some_and(|v| eval_filter_op(v, c))),
+        _ => false,
+    }
+}
+
 /// 在内存中过滤行数据
 pub fn filter_rows(rows: Vec<Row>, filters: &HashMap<String, Value>) -> Vec<Row> {
     if filters.is_empty() {
@@ -78,70 +112,66 @@ pub fn filter_rows(rows: Vec<Row>, filters: &HashMap<String, Value>) -> Vec<Row>
     }
     rows.into_iter()
         .filter(|row| {
-            filters.iter().all(|(key, val)| match row.get(key) {
-                Some(row_val) => match parse_filter(key, val) {
-                    FilterOp::Eq(ref v) => row_val.eq_json(v),
-                    FilterOp::Ne(ref v) => !row_val.eq_json(v),
-                    FilterOp::Gt(n) => row_val.as_f64().is_some_and(|f| f > n),
-                    FilterOp::Gte(n) => row_val.as_f64().is_some_and(|f| f >= n),
-                    FilterOp::Lt(n) => row_val.as_f64().is_some_and(|f| f < n),
-                    FilterOp::Lte(n) => row_val.as_f64().is_some_and(|f| f <= n),
-                    FilterOp::In(ref arr) => arr.iter().any(|v| row_val.eq_json(v)),
-                    FilterOp::Nin(ref arr) => !arr.iter().any(|v| row_val.eq_json(v)),
-                    FilterOp::Like(ref pattern) => {
-                        row_val.as_str().is_some_and(|s| wildcard_match(s, pattern))
-                    }
-                    FilterOp::NotLike(ref pattern) => {
-                        row_val.as_str().is_none_or(|s| !wildcard_match(s, pattern))
-                    }
-                    FilterOp::IsNull(is_null) => {
-                        if is_null {
-                            row_val.is_null()
-                        } else {
-                            !row_val.is_null()
+            filters.iter().all(|(key, val)| {
+                let op = parse_filter(key, val);
+                // 组合操作符（$or/$and/$nor/$not）：filter key 是逻辑关键字，
+                // 不对应 row 内字段，row.get(key) 必然 None。
+                // 必须前置分支直接求值，否则会落入 None 分支被误判为不匹配。
+                if matches!(
+                    &op,
+                    FilterOp::Or(_) | FilterOp::And(_) | FilterOp::Nor(_) | FilterOp::Not(_)
+                ) {
+                    return eval_logical_op(row, &op);
+                }
+                match row.get(key) {
+                    Some(row_val) => match op {
+                        FilterOp::Eq(ref v) => row_val.eq_json(v),
+                        FilterOp::Ne(ref v) => !row_val.eq_json(v),
+                        FilterOp::Gt(n) => row_val.as_f64().is_some_and(|f| f > n),
+                        FilterOp::Gte(n) => row_val.as_f64().is_some_and(|f| f >= n),
+                        FilterOp::Lt(n) => row_val.as_f64().is_some_and(|f| f < n),
+                        FilterOp::Lte(n) => row_val.as_f64().is_some_and(|f| f <= n),
+                        FilterOp::In(ref arr) => arr.iter().any(|v| row_val.eq_json(v)),
+                        FilterOp::Nin(ref arr) => !arr.iter().any(|v| row_val.eq_json(v)),
+                        FilterOp::Like(ref pattern) => {
+                            row_val.as_str().is_some_and(|s| wildcard_match(s, pattern))
                         }
-                    }
-                    FilterOp::Exists(exists) => {
-                        if exists {
-                            true
-                        } else {
-                            row_val.is_null()
+                        FilterOp::NotLike(ref pattern) => {
+                            row_val.as_str().is_none_or(|s| !wildcard_match(s, pattern))
                         }
-                    }
-                    FilterOp::Regex(ref pattern) => row_val
-                        .as_str()
-                        .is_some_and(|s| regex_cache.get(pattern).is_some_and(|re| re.is_match(s))),
-                    FilterOp::Between(lo, hi) => {
-                        row_val.as_f64().is_some_and(|v| v >= lo && v <= hi)
-                    }
-                    FilterOp::Contains(ref substr) => row_val
-                        .as_str()
-                        .is_some_and(|s| s.contains(substr.as_str())),
-                    FilterOp::Not(conditions) => !conditions
-                        .iter()
-                        .all(|(k, op)| row.get(k).is_some_and(|v| eval_filter_op(v, op))),
-                    FilterOp::Or(condition_groups) => condition_groups.iter().any(|conditions| {
-                        conditions
-                            .iter()
-                            .all(|(k, op)| row.get(k).is_some_and(|v| eval_filter_op(v, op)))
-                    }),
-                    FilterOp::And(condition_groups) => condition_groups.iter().all(|conditions| {
-                        conditions
-                            .iter()
-                            .all(|(k, op)| row.get(k).is_some_and(|v| eval_filter_op(v, op)))
-                    }),
-                    FilterOp::Nor(condition_groups) => !condition_groups.iter().any(|conditions| {
-                        conditions
-                            .iter()
-                            .all(|(k, op)| row.get(k).is_some_and(|v| eval_filter_op(v, op)))
-                    }),
-                    FilterOp::Type(ref type_name) => {
-                        eval_filter_op(row_val, &FilterOp::Type(type_name.clone()))
-                    }
-                    FilterOp::All(ref arr) => eval_filter_op(row_val, &FilterOp::All(arr.clone())),
-                    FilterOp::Size(n) => eval_filter_op(row_val, &FilterOp::Size(n)),
-                },
-                None => matches!(parse_filter(key, val), FilterOp::IsNull(true)),
+                        FilterOp::IsNull(is_null) => {
+                            if is_null {
+                                row_val.is_null()
+                            } else {
+                                !row_val.is_null()
+                            }
+                        }
+                        FilterOp::Exists(exists) => {
+                            if exists {
+                                true
+                            } else {
+                                row_val.is_null()
+                            }
+                        }
+                        FilterOp::Regex(ref pattern) => row_val
+                            .as_str()
+                            .is_some_and(|s| regex_cache.get(pattern).is_some_and(|re| re.is_match(s))),
+                        FilterOp::Between(lo, hi) => {
+                            row_val.as_f64().is_some_and(|v| v >= lo && v <= hi)
+                        }
+                        FilterOp::Contains(ref substr) => row_val
+                            .as_str()
+                            .is_some_and(|s| s.contains(substr.as_str())),
+                        // 组合操作符已在前置 if 分支处理，此处不可达，保留以满足穷尽匹配
+                        FilterOp::Not(_) | FilterOp::Or(_) | FilterOp::And(_) | FilterOp::Nor(_) => false,
+                        FilterOp::Type(ref type_name) => {
+                            eval_filter_op(row_val, &FilterOp::Type(type_name.clone()))
+                        }
+                        FilterOp::All(ref arr) => eval_filter_op(row_val, &FilterOp::All(arr.clone())),
+                        FilterOp::Size(n) => eval_filter_op(row_val, &FilterOp::Size(n)),
+                    },
+                    None => matches!(op, FilterOp::IsNull(true)),
+                }
             })
         })
         .collect()

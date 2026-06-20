@@ -12,6 +12,16 @@ impl super::PksEngine {
             ns.live_keys.write().remove(key);
             ns.record_count.fetch_sub(1, Ordering::AcqRel);
             ns.field_indexes.write().remove_by_ptr(old_offset);
+            // 必须同步清理 direct_index：get 路径优先查 direct_index，
+            // 若不清理，删除后 get 仍会通过 di 里的旧 offset 读到已删除的值。
+            // 仅 i64 主键（8 字节）且 direct_index 已启用时才需处理。
+            if key.len() == 8 {
+                let di_guard = ns.direct_index.read();
+                if let Some(ref di) = *di_guard {
+                    let k = i64::from_le_bytes(key.try_into().unwrap());
+                    di.mark_removed(k);
+                }
+            }
             Ok(true)
         } else {
             Ok(false)

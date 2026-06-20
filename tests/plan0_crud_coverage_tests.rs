@@ -50,11 +50,19 @@ fn make_user_entity(table: &str) -> EntityDef {
 }
 
 /// 创建内存 BitcaskBackend 并注册指定表名的用户实体
+///
+/// 注入 entity_graph 是为了修复 P4.R1 根因：storage 层的 get_field_names /
+/// deserialize_row_with_graph 依赖 entity_graph 才能读到字段定义。若不注入，
+/// create_table 仅创建命名空间，字段 schema 在存储层不可见，update_atomic
+/// 等依赖字段名查找的操作会走错路径。
 fn make_backend(table: &str) -> BitcaskBackend {
     let backend = BitcaskBackend::open_memory().expect("创建内存后端失败");
-    backend
-        .create_table(&make_user_entity(table))
-        .expect("建表失败");
+    let entity = make_user_entity(table);
+    // 构造实例级 entity_graph 并注册当前实体，再注入到 backend
+    let entity_graph = std::sync::Arc::new(dashmap::DashMap::new());
+    entity_graph.insert(entity.table_name.clone(), entity.clone());
+    backend.inject_entity_graph(entity_graph);
+    backend.create_table(&entity).expect("建表失败");
     backend
 }
 
