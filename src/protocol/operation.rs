@@ -73,6 +73,8 @@ pub enum DsqpOperation {
     CreateView,
     DropView,
     QueryView,
+    /// 删除表（DROP TABLE）：清理 schema + 内存表 + namespace 注册
+    DropTable,
 }
 
 impl DsqpOperation {
@@ -145,6 +147,7 @@ impl DsqpOperation {
             "create_view",
             "drop_view",
             "query_view",
+            "drop_table",
         ]
         .to_vec()
     }
@@ -214,6 +217,7 @@ impl std::fmt::Display for DsqpOperation {
             Self::CreateView => write!(f, "create_view"),
             Self::DropView => write!(f, "drop_view"),
             Self::QueryView => write!(f, "query_view"),
+            Self::DropTable => write!(f, "drop_table"),
         }
     }
 }

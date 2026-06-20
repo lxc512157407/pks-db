@@ -115,6 +115,7 @@ impl DsqpExecutor {
                 | DsqpOperation::CreateView
                 | DsqpOperation::DropView
                 | DsqpOperation::QueryView
+                | DsqpOperation::DropTable
         ) {
             return true;
         }
@@ -272,6 +273,7 @@ impl DsqpExecutor {
             DsqpOperation::CreateView => self.execute_create_view(req)?,
             DsqpOperation::DropView => self.execute_drop_view(req)?,
             DsqpOperation::QueryView => self.execute_query_view(req)?,
+            DsqpOperation::DropTable => self.execute_drop_table(req)?,
 
             // 未实现操作
             op => DsqpResponse {
