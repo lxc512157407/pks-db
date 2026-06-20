@@ -20,6 +20,26 @@ use std::sync::Arc;
 impl StorageBackend for PaxBackend {
     fn open(&self, path: &Path) -> PksResult<()> {
         if path.exists() {
+            // P4.R1 修复：从 schemas 目录加载 entity 定义
+            let schemas_dir = path.join("schemas");
+            if schemas_dir.exists() {
+                if let Ok(entries) = std::fs::read_dir(&schemas_dir) {
+                    let eg = self.entity_graph_arc();
+                    for entry in entries.flatten() {
+                        let p = entry.path();
+                        if p.extension().and_then(|e| e.to_str()) == Some("json") {
+                            if let Some(table_name) = p.file_stem().and_then(|s| s.to_str()) {
+                                if let Ok(json) = std::fs::read_to_string(&p) {
+                                    if let Ok(entity) = serde_json::from_str::<crate::entity::EntityDef>(&json) {
+                                        eg.insert(table_name.to_string(), entity);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             let mut tables = write_tables(&self.tables)?;
             if let Ok(entries) = std::fs::read_dir(path) {
                 for entry in entries.flatten() {
@@ -74,6 +94,22 @@ impl StorageBackend for PaxBackend {
     fn create_table(&self, entity: &EntityDef) -> PksResult<()> {
         let mut tables = write_tables(&self.tables)?;
         tables.insert(entity.table_name.clone(), PaxTable::new(entity));
+        // 注册到 entity_graph（PAX backend 层也需要维护 entity 注册表）
+        let eg = self.entity_graph.read();
+        eg.insert(entity.table_name.clone(), entity.clone());
+        // P4.R1 修复：同步持久化 entity 定义到 data_dir/schemas/（支持 WAL replay 无需 save）
+        if !self.data_dir.as_os_str().is_empty() {
+            let schemas_dir = self.data_dir.join("schemas");
+            if let Err(e) = std::fs::create_dir_all(&schemas_dir) {
+                // 忽略创建失败（可能权限问题或 data_dir 为空）
+                let _ = e;
+            } else {
+                let schema_path = schemas_dir.join(format!("{}.json", entity.table_name));
+                if let Ok(json) = serde_json::to_string_pretty(entity) {
+                    let _ = std::fs::write(&schema_path, json);
+                }
+            }
+        }
         Ok(())
     }
 

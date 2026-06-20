@@ -15,6 +15,9 @@ impl StorageBackend for BitcaskBackend {
 
     fn create_table(&self, entity: &EntityDef) -> PksResult<()> {
         self.ensure_namespace(&entity.table_name)?;
+        // 注册到 entity_graph（storage 层也需要维护 entity 注册表）
+        let eg = self.entity_graph.read();
+        eg.insert(entity.table_name.clone(), entity.clone());
         Ok(())
     }
 

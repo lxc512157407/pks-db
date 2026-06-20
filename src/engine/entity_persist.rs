@@ -56,10 +56,12 @@ pub fn save_entity_graph(
 
     let snapshot = EntityGraphSnapshot { entities };
     let path = schema_dir.join("entity_graph.json");
-    let json = serde_json::to_string_pretty(&snapshot)
-        .map_err(|e| crate::error::PksError::Internal(format!("序列化 entity_graph 失败: {}", e)))?;
-    std::fs::write(&path, json)
-        .map_err(|e| crate::error::PksError::IoError(format!("写入 entity_graph.json 失败: {}", e)))?;
+    let json = serde_json::to_string_pretty(&snapshot).map_err(|e| {
+        crate::error::PksError::Internal(format!("序列化 entity_graph 失败: {}", e))
+    })?;
+    std::fs::write(&path, json).map_err(|e| {
+        crate::error::PksError::IoError(format!("写入 entity_graph.json 失败: {}", e))
+    })?;
 
     Ok(())
 }
@@ -89,10 +91,12 @@ pub fn load_entity_graph(
         return Ok(());
     }
 
-    let json = std::fs::read_to_string(&path)
-        .map_err(|e| crate::error::PksError::IoError(format!("读取 entity_graph.json 失败: {}", e)))?;
-    let snapshot: EntityGraphSnapshot = serde_json::from_str(&json)
-        .map_err(|e| crate::error::PksError::Internal(format!("反序列化 entity_graph 失败: {}", e)))?;
+    let json = std::fs::read_to_string(&path).map_err(|e| {
+        crate::error::PksError::IoError(format!("读取 entity_graph.json 失败: {}", e))
+    })?;
+    let snapshot: EntityGraphSnapshot = serde_json::from_str(&json).map_err(|e| {
+        crate::error::PksError::Internal(format!("反序列化 entity_graph 失败: {}", e))
+    })?;
 
     // 恢复到 entity_graph
     for entity in snapshot.entities {

@@ -35,7 +35,7 @@ use crate::storage::pks_backend::{Row, Transaction};
 use parking_lot::RwLock;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 // ========================================================================
@@ -47,6 +47,8 @@ pub struct PaxBackend {
     tables: RwLock<HashMap<String, PaxTable>>,
     gpu_router: GpuExecutorRouter,
     wal: PaxWalManager,
+    /// data_dir 用于 entity schema 持久化（在 save/open 时自动保存/加载）
+    data_dir: PathBuf,
     transactions: RwLock<HashMap<String, Transaction>>,
     incremental: IncrementalCheckpoint,
     incremental_stats: parking_lot::Mutex<IncrementalStats>,
@@ -66,6 +68,7 @@ impl PaxBackend {
             tables: RwLock::new(HashMap::new()),
             gpu_router: GpuExecutorRouter::new(),
             wal: PaxWalManager::new_in_memory(),
+            data_dir: PathBuf::new(),
             transactions: RwLock::new(HashMap::new()),
             incremental: IncrementalCheckpoint::new(),
             incremental_stats: parking_lot::Mutex::new(IncrementalStats::default()),
@@ -76,10 +79,12 @@ impl PaxBackend {
     /// 创建带 WAL 持久化的引擎
     pub fn new_with_wal(data_dir: impl AsRef<Path>) -> std::io::Result<Self> {
         let wal = PaxWalManager::new_with_wal(&data_dir)?;
+        let data_dir = data_dir.as_ref().to_path_buf();
         Ok(PaxBackend {
             tables: RwLock::new(HashMap::new()),
             gpu_router: GpuExecutorRouter::new(),
             wal,
+            data_dir,
             transactions: RwLock::new(HashMap::new()),
             incremental: IncrementalCheckpoint::new(),
             incremental_stats: parking_lot::Mutex::new(IncrementalStats::default()),
@@ -190,6 +195,23 @@ impl PaxBackend {
     /// 将所有表 flush 到磁盘
     pub fn save(&self, path: &Path) -> PksResult<()> {
         let _ = std::fs::create_dir_all(path);
+
+        // 保存 entity_graph 到 schemas 目录
+        let schemas_dir = path.join("schemas");
+        if !schemas_dir.exists() {
+            std::fs::create_dir_all(&schemas_dir)?;
+        }
+        let eg = self.entity_graph.read();
+        for entry in eg.iter() {
+            let name = entry.key().clone();
+            let entity = entry.value().clone();
+            let schema_path = schemas_dir.join(format!("{}.json", name));
+            let json = serde_json::to_string_pretty(&entity).map_err(|e| {
+                PksError::Internal(format!("序列化 entity {} 失败: {}", name, e))
+            })?;
+            std::fs::write(&schema_path, json)?;
+        }
+        drop(eg);
 
         let mut tables = self.tables.write();
         for (name, table) in tables.iter_mut() {
