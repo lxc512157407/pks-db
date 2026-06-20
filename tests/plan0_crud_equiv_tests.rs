@@ -110,9 +110,7 @@ fn pksdb_open_memory_supports_full_crud_cycle() {
     let entity_graph = std::sync::Arc::new(dashmap::DashMap::new());
     entity_graph.insert(entity.table_name.clone(), entity.clone());
     storage.inject_entity_graph(entity_graph);
-    storage
-        .create_table(&entity)
-        .expect("建表失败");
+    storage.create_table(&entity).expect("建表失败");
 
     let values = vec![
         CompactValue::I64(1),
@@ -155,9 +153,7 @@ fn pksdb_open_path_creates_persistent_database() {
     let entity_graph = std::sync::Arc::new(dashmap::DashMap::new());
     entity_graph.insert(entity.table_name.clone(), entity.clone());
     storage.inject_entity_graph(entity_graph);
-    storage
-        .create_table(&entity)
-        .expect("建表失败");
+    storage.create_table(&entity).expect("建表失败");
 
     let values = vec![
         CompactValue::I64(10),

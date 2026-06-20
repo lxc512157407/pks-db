@@ -104,7 +104,9 @@ impl BitcaskBackend {
                     self.engine
                         .insert(table, &key_val.to_le_bytes(), bytes)
                         .map_err(|e| PksError::StorageError(e.to_string()))?;
-                    if let Some(row) = deserialize_row_with_graph(bytes, table, &self.entity_graph_arc()) {
+                    if let Some(row) =
+                        deserialize_row_with_graph(bytes, table, &self.entity_graph_arc())
+                    {
                         self.record_cache
                             .write()
                             .entry(table.to_string())

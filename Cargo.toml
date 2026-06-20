@@ -31,6 +31,7 @@ default = ["gpu"]
 http-server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util"]
 metrics = ["dep:prometheus"]
 gpu = ["dep:ash"]
+manual-bench = []
 # OPT-3: ARM NEON 向量距离加速（嵌入式 ARM 平台）
 neon = []
 remote-embed = ["dep:reqwest"]
@@ -124,6 +125,11 @@ harness = false
 name = "pax_benchmark"
 path = "benches/pax_fair_benchmark.rs"
 harness = false
+
+[[bench]]
+name = "pks_db_10w_benchmark"
+harness = false
+required-features = ["manual-bench"]
 
 [profile.release]
 opt-level = 3

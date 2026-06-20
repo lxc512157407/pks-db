@@ -153,9 +153,9 @@ pub fn filter_rows(rows: Vec<Row>, filters: &HashMap<String, Value>) -> Vec<Row>
                                 row_val.is_null()
                             }
                         }
-                        FilterOp::Regex(ref pattern) => row_val
-                            .as_str()
-                            .is_some_and(|s| regex_cache.get(pattern).is_some_and(|re| re.is_match(s))),
+                        FilterOp::Regex(ref pattern) => row_val.as_str().is_some_and(|s| {
+                            regex_cache.get(pattern).is_some_and(|re| re.is_match(s))
+                        }),
                         FilterOp::Between(lo, hi) => {
                             row_val.as_f64().is_some_and(|v| v >= lo && v <= hi)
                         }
@@ -163,11 +163,16 @@ pub fn filter_rows(rows: Vec<Row>, filters: &HashMap<String, Value>) -> Vec<Row>
                             .as_str()
                             .is_some_and(|s| s.contains(substr.as_str())),
                         // 组合操作符已在前置 if 分支处理，此处不可达，保留以满足穷尽匹配
-                        FilterOp::Not(_) | FilterOp::Or(_) | FilterOp::And(_) | FilterOp::Nor(_) => false,
+                        FilterOp::Not(_)
+                        | FilterOp::Or(_)
+                        | FilterOp::And(_)
+                        | FilterOp::Nor(_) => false,
                         FilterOp::Type(ref type_name) => {
                             eval_filter_op(row_val, &FilterOp::Type(type_name.clone()))
                         }
-                        FilterOp::All(ref arr) => eval_filter_op(row_val, &FilterOp::All(arr.clone())),
+                        FilterOp::All(ref arr) => {
+                            eval_filter_op(row_val, &FilterOp::All(arr.clone()))
+                        }
                         FilterOp::Size(n) => eval_filter_op(row_val, &FilterOp::Size(n)),
                     },
                     None => matches!(op, FilterOp::IsNull(true)),

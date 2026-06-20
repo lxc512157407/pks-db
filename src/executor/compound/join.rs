@@ -163,8 +163,11 @@ impl DsqpExecutor {
         response.data = response.data.into_iter().skip(offset).take(limit).collect();
 
         // 应用隐藏/脱敏策略
-        let security =
-            super::super::field_security::FieldSecurity::from_table(&req.table, &req.sensitive, &self.entity_graph);
+        let security = super::super::field_security::FieldSecurity::from_table(
+            &req.table,
+            &req.sensitive,
+            &self.entity_graph,
+        );
         response.data = response
             .data
             .into_iter()

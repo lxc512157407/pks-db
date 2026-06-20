@@ -36,6 +36,9 @@ jobs:
       - name: Check test ratio
         run: bash scripts/check-test-ratio.sh
 
+      - name: Check comment density
+        run: bash scripts/check-comment-density.sh
+
       - name: Plan 3 - Data correctness regression
         run: cargo test --test data_correctness_tests
 

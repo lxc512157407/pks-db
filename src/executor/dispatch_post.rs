@@ -91,7 +91,13 @@ impl DsqpExecutor {
                 .storage
                 .count(&req.table)
                 .unwrap_or_else(|_| response.total.unwrap_or(1));
-            record_lai_query(&req.table, &req.filters, response.total, table_total, &self.entity_graph);
+            record_lai_query(
+                &req.table,
+                &req.filters,
+                response.total,
+                table_total,
+                &self.entity_graph,
+            );
             tracing::debug!(table = %req.table, table_total, "query recorded for LAI");
 
             let all_fields: Vec<String> = req.fields.values().flatten().cloned().collect();

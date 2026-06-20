@@ -273,8 +273,7 @@ fn bench_pks_db_hot_query(records: &[TestRecord]) -> (std::time::Duration, f64) 
     (duration, rate)
 }
 
-#[test]
-fn test_pks_db_benchmark_10w() {
+fn main() {
     let row_count = 100_000;
     let data_path = "test_data_10w.json";
 

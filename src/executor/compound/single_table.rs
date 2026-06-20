@@ -141,8 +141,11 @@ impl DsqpExecutor {
         rows = rows.into_iter().skip(offset).take(limit).collect();
 
         // 投影 + 应用隐藏/脱敏策略
-        let security =
-            super::super::field_security::FieldSecurity::from_table(&req.table, &req.sensitive, &self.entity_graph);
+        let security = super::super::field_security::FieldSecurity::from_table(
+            &req.table,
+            &req.sensitive,
+            &self.entity_graph,
+        );
         let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
         let data: Vec<HashMap<String, Value>> = rows
             .into_iter()

@@ -32,7 +32,7 @@ pub fn extract_table_filters(
                 .filter(|(k, v)| {
                     *k != table
                         && !k.starts_with('$')
-                        && !(entity_graph.contains_key(k.clone()) && v.is_object())
+                        && !(entity_graph.contains_key(*k) && v.is_object())
                 })
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect()
@@ -68,10 +68,7 @@ impl DsqpExecutor {
 
         // 1. 从 filters 中检测非主表
         for key in req.filters.keys() {
-            if key != &req.table
-                && !key.starts_with('$')
-                && self.get_entity(key).is_some()
-            {
+            if key != &req.table && !key.starts_with('$') && self.get_entity(key).is_some() {
                 join_tables.push(key.clone());
             }
         }

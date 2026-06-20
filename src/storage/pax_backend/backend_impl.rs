@@ -81,10 +81,7 @@ impl StorageBackend for PaxBackend {
     ///
     /// 使 storage 层的 schema 查询（compact_values_to_map / WAL 重放建表）
     /// 能看到 create_table 写入的实体定义，修复 entity_graph 不同步问题。
-    fn inject_entity_graph(
-        &self,
-        entity_graph: Arc<dashmap::DashMap<String, EntityDef>>,
-    ) {
+    fn inject_entity_graph(&self, entity_graph: Arc<dashmap::DashMap<String, EntityDef>>) {
         *self.entity_graph.write() = entity_graph;
     }
 

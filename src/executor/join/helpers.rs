@@ -16,7 +16,8 @@ pub(super) fn validate_join_paths(
     via: &HashMap<String, String>,
     relation_graph: &RelationGraph,
 ) -> PksResult<HashMap<String, Vec<JoinHop>>> {
-    let paths = crate::entity::find_join_paths(relation_graph, source_table, join_tables, Some(via));
+    let paths =
+        crate::entity::find_join_paths(relation_graph, source_table, join_tables, Some(via));
     for t in join_tables {
         if !paths.contains_key(t) {
             return Err(PksError::ValidationError(format!(

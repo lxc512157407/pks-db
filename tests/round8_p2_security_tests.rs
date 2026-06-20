@@ -802,10 +802,6 @@ mod field_security_tests {
     use pks_db::entity::graph::RelationGraph;
     use pks_db::entity::{register_entity, EntityDef, FieldDef, FieldType};
     use pks_db::executor::field_security::{mask_value, FieldSecurity};
-    use std::sync::Mutex;
-
-    // 全局锁防止并行测试时 entity 注册冲突
-    static TEST_LOCK: Mutex<()> = Mutex::new(());
 
     /// 构造本地 entity_graph + relation_graph 并注册带安全策略的测试表。
     ///

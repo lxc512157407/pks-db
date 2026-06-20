@@ -44,10 +44,7 @@ pub fn remove_entity(
 }
 
 /// 清空所有实体定义（实例级）。
-pub fn clear_entities(
-    entity_graph: &DashMap<String, EntityDef>,
-    relation_graph: &RelationGraph,
-) {
+pub fn clear_entities(entity_graph: &DashMap<String, EntityDef>, relation_graph: &RelationGraph) {
     entity_graph.clear();
     relation_graph.clear();
 }

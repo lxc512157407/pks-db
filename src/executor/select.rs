@@ -228,7 +228,8 @@ impl DsqpExecutor {
     fn try_pk_short_circuit(&self, req: &DsqpRequest) -> PksResult<Option<DsqpResponse>> {
         let filters = self.extract_table_filters(&req.filters, &req.table);
         if let Some(row) = self.try_pk_lookup(&req.table, &filters)? {
-            let security = FieldSecurity::from_table(&req.table, &req.sensitive, &self.entity_graph);
+            let security =
+                FieldSecurity::from_table(&req.table, &req.sensitive, &self.entity_graph);
             let data = vec![self.row_to_json(&row, req, &security)];
             return Ok(Some(DsqpResponse {
                 status: "success".into(),

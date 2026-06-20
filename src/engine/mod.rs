@@ -6,11 +6,14 @@ use crate::plugin::PluginRegistry;
 use crate::protocol::DsqpRequest;
 use crate::storage::pipeline_core::builder::PipelineBuilder;
 use crate::storage::pks_backend::StorageBackend;
+use crate::storage::table::TableHandle;
 use std::sync::Arc;
 use tokio::task::JoinSet;
 
 mod builder;
 mod config;
+mod config_holder;
+mod table_handles;
 mod vector_persist;
 
 pub use builder::PksDbBuilder;
@@ -32,6 +35,10 @@ pub struct PksDb {
     persist_dir: Option<std::path::PathBuf>,
     /// 插件注册中心（Plan 6 插件化架构）
     registry: Arc<PluginRegistry>,
+    /// 当前配置快照（Plan 5 S5.20：ArcSwap 热切换）
+    config_holder: config_holder::ConfigHolder,
+    /// 表级组合句柄（Plan 5 S5.14/S5.15）
+    table_handles: dashmap::DashMap<String, Arc<TableHandle>>,
 }
 
 impl PksDb {
@@ -59,6 +66,8 @@ impl PksDb {
             relation_graph,
             persist_dir,
             registry,
+            config_holder: config_holder::ConfigHolder::default(),
+            table_handles: dashmap::DashMap::new(),
         })
     }
 
@@ -93,11 +102,8 @@ impl PksDb {
     pub fn create_table(&self, entity: EntityDef) -> PksResult<()> {
         self.storage.create_table(&entity)?;
         // 实例级注册：entity_graph + relation_graph 同步更新
-        crate::entity::register_entity(
-            &self.entity_graph,
-            &self.relation_graph,
-            entity,
-        );
+        crate::entity::register_entity(&self.entity_graph, &self.relation_graph, entity.clone());
+        self.register_table_handle(entity);
         Ok(())
     }
 

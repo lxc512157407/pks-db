@@ -1,17 +1,19 @@
 #!/bin/bash
 # 铁律 16：src/ 内嵌测试比例检查
 # 测试代码不得超过正式代码行数的 30%
-# 用法: bash scripts/check-test-ratio.sh
+# 用法: bash scripts/check-test-ratio.sh [目录]
+# 默认检查 src/ 目录，可传入自定义目录用于测试
 #
 # 注意：#[cfg(test)] mod xxx; 是外部模块引用（测试已分离），
 #       不算内嵌测试；只有 #[cfg(test)] mod xxx { ... } 才算内嵌测试。
 
 set -euo pipefail
 
+TARGET_DIR="${1:-src}"
 MAX_RATIO=30
 FAILED=0
 
-for file in $(find src -name '*.rs' -not -name '*.back' -exec grep -l '#\[cfg(test)\]' {} \;); do
+for file in $(find "$TARGET_DIR" -name '*.rs' -not -name '*.back' -exec grep -l '#\[cfg(test)\]' {} \;); do
     total=$(wc -l < "$file" | tr -d ' ')
 
     # 找到 #[cfg(test)] 行号

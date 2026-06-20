@@ -1,10 +1,12 @@
 #!/bin/bash
 # 铁律 2：文件长度检查
 # 核心逻辑文件 ≤ 400 行；纯数据结构/枚举文件 ≤ 600 行
-# 用法: bash scripts/check-file-length.sh
+# 用法: bash scripts/check-file-length.sh [目录]
+# 默认检查 src/ 目录，可传入自定义目录用于测试
 
 set -euo pipefail
 
+TARGET_DIR="${1:-src}"
 MAX_CORE=400
 MAX_STRUCT=600
 FAILED=0
@@ -19,7 +21,7 @@ is_struct_file() {
     esac
 }
 
-for file in $(find src -name '*.rs' -not -name '*.back'); do
+for file in $(find "$TARGET_DIR" -name '*.rs' -not -name '*.back'); do
     lines=$(wc -l < "$file" | tr -d ' ')
     max=$MAX_CORE
     if is_struct_file "$file"; then

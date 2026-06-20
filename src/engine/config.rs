@@ -34,6 +34,8 @@ impl PksDb {
             relation_graph,
             persist_dir: Some(path.to_path_buf()),
             registry,
+            config_holder: super::config_holder::ConfigHolder::new(config.clone()),
+            table_handles: dashmap::DashMap::new(),
         };
         db.apply_config(&config)?;
         vector_persist::load_vector_stores(&db.persist_dir, &db.executor);
@@ -42,11 +44,10 @@ impl PksDb {
 
     /// 导出当前实例实际生效的配置快照
     ///
-    /// 从存储后端的 getter 读取运行时参数，而非返回默认配置。
-    /// 当前仅 Bitcask 后端的 3 个参数可导出；HNSW/BM25/Learning 等模块的
-    /// getter 需在对应 Plan 接入后补充（见下方 TODO）。
+    /// 先读取 ArcSwap 中的配置快照，再用存储后端 getter 覆盖运行时参数。
+    /// 这样热切换后的非存储配置不会因导出默认值而丢失。
     pub fn export_config(&self) -> PksResult<PksConfig> {
-        let mut config = PksConfig::default();
+        let mut config = self.config_holder.load().as_ref().clone();
         config.bitcask.region_size_mb = self.storage.get_region_size_mb();
         config.bitcask.flush_interval_ms = self.storage.get_flush_interval_ms();
         config.bitcask.gc_threshold_regions = self.storage.get_gc_threshold();
@@ -56,6 +57,19 @@ impl PksDb {
         config.plugins.pax_enabled = self.registry.contains("pax");
         config.plugins.crypto_enabled = self.registry.contains("sm_crypto");
         Ok(config)
+    }
+
+    /// 原子切换配置并应用到存储后端。
+    pub fn update_config(&self, config: PksConfig) -> PksResult<()> {
+        config.validate()?;
+        self.apply_config(&config)?;
+        self.config_holder.store(config);
+        Ok(())
+    }
+
+    /// 获取当前配置快照。
+    pub fn config(&self) -> Arc<PksConfig> {
+        self.config_holder.load()
     }
 
     /// 将配置应用到存储后端
