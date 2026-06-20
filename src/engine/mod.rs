@@ -13,6 +13,7 @@ use tokio::task::JoinSet;
 mod builder;
 mod config;
 mod config_holder;
+mod entity_persist;
 mod table_handles;
 mod vector_persist;
 
@@ -84,10 +85,12 @@ impl PksDb {
         PksDbBuilder::memory().build()
     }
 
-    /// 创建持久化数据库（自动加载向量索引）
+    /// 创建持久化数据库（自动加载向量索引 + entity 定义）
     pub fn open_path(path: &std::path::Path) -> PksResult<Self> {
         let db = PksDbBuilder::persistent(path).build()?;
         vector_persist::load_vector_stores(&db.persist_dir, &db.executor);
+        // P4.R1 修复：从磁盘恢复 entity_graph（reopen 后表定义不丢失）
+        entity_persist::load_entity_graph(&db.persist_dir, &db.entity_graph, &db.relation_graph)?;
         Ok(db)
     }
 
@@ -99,11 +102,14 @@ impl PksDb {
     /// 创建表（注册实体）
     ///
     /// P4.R1：写入实例级 entity_graph + relation_graph，替代全局 registry。
+    /// P4.R1 修复：同时持久化 entity_graph 到磁盘，reopen 时恢复。
     pub fn create_table(&self, entity: EntityDef) -> PksResult<()> {
         self.storage.create_table(&entity)?;
         // 实例级注册：entity_graph + relation_graph 同步更新
         crate::entity::register_entity(&self.entity_graph, &self.relation_graph, entity.clone());
-        self.register_table_handle(entity);
+        self.register_table_handle(entity.clone());
+        // 持久化 entity_graph 到磁盘（reopen 时恢复）
+        entity_persist::save_entity_graph(&self.persist_dir, &self.entity_graph)?;
         Ok(())
     }
 

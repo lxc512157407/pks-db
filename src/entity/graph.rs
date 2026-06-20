@@ -77,6 +77,11 @@ impl RelationGraph {
         self.adjacency.write().clear();
     }
 
+    /// 从持久化文件加载实体时，恢复其所有出边（供 entity_persist.rs 调用）。
+    pub fn load_entity(&self, def: &EntityDef) {
+        self.register_entity(def);
+    }
+
     /// 展开邻居边：遍历 edges，构建新路径，按 via_key 优先级分类。
     /// current_path 为 None 时表示初始展开（创建单跳路径），否则追加到已有路径。
     /// 命中 target 且 via_key 完全匹配时直接返回；否则将路径加入 queue。
