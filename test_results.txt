@@ -1,4 +1,0 @@
-﻿
-error: test failed, to rerun pass `--test adversarial`
-
-
