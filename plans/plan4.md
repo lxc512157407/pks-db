@@ -1,5 +1,23 @@
 # Plan 4：全局静态变量治理
 
+> **✅ 审核者最终签字（2026-06-21，验收通过并关闭）**
+>
+> **状态**：✅ **验收通过，关闭**
+>
+> **核心验收结果**：
+> - P4.R1：ENTITY_GRAPH/RELATION_GRAPH 已从全局 static 迁移到 DsqpExecutor 实例字段（`entity_graph: Arc<DashMap>` + `relation_graph: Arc<RelationGraph>`）
+> - P4.R2：审计表已修正，ENTITY_GRAPH/RELATION_GRAPH 从 C 类移到 B 类
+> - P4.R4：.back 备份文件已清理（4 个 Plan 4 相关文件已删除）
+> - P4.R3：铁律 3 参数对象提取转交 Plan 7，不阻断关闭
+>
+> **验证命令全部通过**：
+> - `cargo check --lib` → 0 error
+> - `cargo test --test multi_instance_tests` → 5/5 passed
+> - `grep "pub static ENTITY_GRAPH" src/` → 0 处
+> - `grep "pub static RELATION_GRAPH" src/` → 0 处
+
+---
+
 > **🚨 审核者最终签字（2026-06-20，铁律 11 第十二轮深度核对——撤回第十/十一轮错误结论）**：
 >
 > **Plan 4 不能关闭。核心架构问题：ENTITY_GRAPH 全局 static 未实例化，导致多实例隔离从架构上就不可能实现。**
