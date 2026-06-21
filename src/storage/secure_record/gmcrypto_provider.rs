@@ -9,15 +9,24 @@ use super::types::{EncryptedBlob, ENC_SM4_GCM};
 use crate::crypto::sm9::{sm9_unwrap, sm9_wrap, Sm9MasterKey, Sm9UserKey};
 use crate::error::{PksError, PksResult};
 use crate::storage::CryptoGuard;
+use zeroize::Zeroize;
 
 const DEFAULT_SM9_USER_ID: &[u8] = b"pksdb-storage";
 
 /// 基于 gmcrypto-core 的纯 Rust Provider。
+///
+/// 安全：sm4_key 在 Drop 时清零；guard/sm9_master/sm9_user 通过各自的 Drop 自动级联清零。
 pub struct GmCryptoProvider {
     guard: CryptoGuard,
     sm4_key: [u8; 16],
     sm9_master: Sm9MasterKey,
     sm9_user: Sm9UserKey,
+}
+
+impl Drop for GmCryptoProvider {
+    fn drop(&mut self) {
+        self.sm4_key.zeroize();
+    }
 }
 
 impl GmCryptoProvider {

@@ -12,6 +12,7 @@ use crate::crypto::sm2::{Sm2KeyPair, Sm2Signature};
 use crate::crypto::sm3::Sm3Hash;
 use crate::crypto::sm9::Sm9MasterKey;
 use crate::error::PksResult;
+use zeroize::ZeroizeOnDrop;
 
 /// SM3 哈希大小
 pub const SM3_HASH_SIZE: usize = 32;
@@ -20,6 +21,9 @@ pub const SM3_HASH_SIZE: usize = 32;
 pub const SM2_SIG_SIZE: usize = 64;
 
 /// 国密加密守卫
+///
+/// 安全：sm2_keypair / sm9_master 在 Drop 时通过 ZeroizeOnDrop 自动清零。
+#[derive(ZeroizeOnDrop)]
 pub struct CryptoGuard {
     /// SM2 签名密钥对
     sm2_keypair: Sm2KeyPair,

@@ -28,7 +28,7 @@
 - **Bitcask 引擎**：OLTP 点查，27ns，行式存储
 - **PAX 引擎**：OLAP 扫描，列式存储，Aeris Filter 优化
 
-## 开发铁律（21 条）
+## 开发铁律（25 条）
 
 > 铁律编号为固定标识，不随分组调整。引用时使用编号（如"铁律 18"）。
 > 铁律 4（原"注释规范"）已合并入铁律 21（注释密度与质量强制）。
@@ -88,6 +88,7 @@
 | 14 | 智能适配器模式 |
 | 19 | **错误链 Display/Debug 分离**（Display 用户友好不含内部路径；Debug 完整链路；**必须实现 `std::error::Error::source()`**） |
 | 20 | **环境变量覆盖**（`PKS_` 前缀可覆盖 TOML，优先级最高） |
+| 25 | **插件命名规范强制**（`Plugin::name()` 必须为 `<category>:<vendor>.<name>` 格式，CI 自动检查） |
 
 ### 铁律 15 详解：写代码前先查余量
 
@@ -441,6 +442,69 @@ cargo duplicates --threshold 80 --min-lines 5 src/
 
 **对标**：gpu_tests.rs 的 1D-2048D 测试就是违反此铁律的典型案例——12 个测试函数结构完全相同，仅维度数据和预期值不同，应改为参数化测试。
 
+### 铁律 25 详解：插件命名规范强制
+
+**原则**：所有 `Plugin::name()` 实现必须遵循统一的三段式命名格式，CI 自动检查阻断不合规代码。
+
+**命名格式**：
+```
+<category>:<vendor>.<name>
+```
+
+**字段约束**：
+
+| 字段 | 允许值 | 示例 |
+|------|--------|------|
+| `<category>` | 6 选 1：`protocol` / `storage` / `security` / `observability` / `optimizer` / `index` | `storage` |
+| `<vendor>` | 官方 `pks`，第三方用 vendor id（小写字母+数字+下划线） | `pks` / `acme` |
+| `<name>` | snake_case 具体名（小写字母+数字+下划线） | `bitcask` / `sm_crypto` |
+
+**正则校验规则**（CI 脚本使用）：
+```
+^(protocol|storage|security|observability|optimizer|index):[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$
+```
+
+**命名示例**：
+
+| 插件 | 合规 name() |
+|------|------------|
+| 官方 Bitcask | `storage:pks.bitcask` ✓ |
+| 官方 PAX | `storage:pks.pax` ✓ |
+| 官方 SM Crypto | `security:pks.sm_crypto` ✓ |
+| 官方 DSQP | `protocol:pks.dsqp` ✓ |
+| 第三方 FAISS | `index:acme.faiss` ✓ |
+
+**违规示例**：
+
+| name() | 违规原因 |
+|--------|---------|
+| `"bitcask"` | 缺少 `category:` 前缀 |
+| `"GPU:bitcask"` | category 必须小写 |
+| `"storage:pks.BitCask"` | name 必须全小写 snake_case |
+| `"storage:Pks.bitcask"` | vendor 必须全小写 |
+
+**兼容层**：`PluginRegistry::get_compatible()` 提供旧格式裸名自动补全，现有调用点（如 `create_persistent_backend_by("bitcask")`）零改动即可工作。
+
+**CI 自动化**（`.github/workflows/ci.yml`）：
+```yaml
+- name: Check plugin naming (铁律 25)
+  run: |
+    # 扫描 src/plugin/ 所有 fn name(&self) 实现
+    # 提取字符串字面量，正则校验格式
+    grep -rA1 'fn name(&self) -> &str {' src/plugin/ \
+      | grep -oE '"[^"]+"' | tr -d '"' \
+      | while read name; do
+          echo "$name" | grep -qE '<正则>' || exit 1
+        done
+```
+
+**关键禁止**：
+- 禁止裸名（如 `"bitcask"`）——跨类别同名会冲突
+- 禁止大写——命名一致性
+- 禁止省略 `vendor`——无法区分官方 vs 第三方
+
+**设计来源**：Plan 18 §18.1（命名规范）+ ADR-011（插件化判定矩阵）。
+
 ## 测试命令
 - 编译检查：`cargo check --lib`
 - 运行测试：`cargo test --lib <module_name>`
@@ -465,6 +529,6 @@ cargo duplicates --threshold 80 --min-lines 5 src/
 
 > **本规则自 Plan 1（配置系统与错误处理）实施之日起强制执行。所有 CI 阻断、代码 Review 均以此为准。**
 >
-> 铁律 2/3/15/16/17/18/19/20/21/22 已同步到 CI 自动化检查脚本，人眼 review 仅作补充，不作唯一保障。
+> 铁律 2/3/15/16/17/18/19/20/21/22/25 已同步到 CI 自动化检查脚本，人眼 review 仅作补充，不作唯一保障。
 >
 > 铁律 21（注释密度，含原铁律 4）和 22（代码重复度）可通过 `cargo public-api` + `jscpd` 自动检测，Plan 7 CI 脚本必须包含这两项检查。

@@ -6,6 +6,7 @@
 
 use pks_db::plugin::registry::{Plugin, PluginCategory, PluginRegistry, RegistryError};
 use std::error::Error;
+use std::sync::Arc;
 
 /// 测试用模拟插件
 struct TestPlugin {
@@ -40,7 +41,7 @@ fn make_plugin(name: &'static str, version: (u32, u32, u32), cat: PluginCategory
 fn test_register_and_contains() {
     let reg = PluginRegistry::new();
     let p = make_plugin("test", (1, 0, 0), PluginCategory::Storage);
-    reg.register(Box::new(p)).unwrap();
+    reg.register(Arc::new(p)).unwrap();
     assert!(reg.contains("test"));
     assert_eq!(reg.count(), 1);
 }
@@ -48,13 +49,13 @@ fn test_register_and_contains() {
 #[test]
 fn test_register_multiple_different_names() {
     let reg = PluginRegistry::new();
-    reg.register(Box::new(make_plugin(
+    reg.register(Arc::new(make_plugin(
         "a",
         (1, 0, 0),
         PluginCategory::Storage,
     )))
     .unwrap();
-    reg.register(Box::new(make_plugin("b", (1, 0, 0), PluginCategory::Index)))
+    reg.register(Arc::new(make_plugin("b", (1, 0, 0), PluginCategory::Index)))
         .unwrap();
     assert_eq!(reg.count(), 2);
 }
@@ -62,19 +63,19 @@ fn test_register_multiple_different_names() {
 #[test]
 fn test_get_by_category() {
     let reg = PluginRegistry::new();
-    reg.register(Box::new(make_plugin(
+    reg.register(Arc::new(make_plugin(
         "bitcask",
         (1, 0, 0),
         PluginCategory::Storage,
     )))
     .unwrap();
-    reg.register(Box::new(make_plugin(
+    reg.register(Arc::new(make_plugin(
         "pax",
         (1, 0, 0),
         PluginCategory::Storage,
     )))
     .unwrap();
-    reg.register(Box::new(make_plugin(
+    reg.register(Arc::new(make_plugin(
         "hnsw",
         (1, 0, 0),
         PluginCategory::Index,
@@ -110,13 +111,13 @@ fn test_empty_registry_list() {
 #[test]
 fn test_same_name_same_version_idempotent() {
     let reg = PluginRegistry::new();
-    reg.register(Box::new(make_plugin(
+    reg.register(Arc::new(make_plugin(
         "dup",
         (1, 0, 0),
         PluginCategory::Protocol,
     )))
     .unwrap();
-    let result = reg.register(Box::new(make_plugin(
+    let result = reg.register(Arc::new(make_plugin(
         "dup",
         (1, 0, 0),
         PluginCategory::Protocol,
@@ -128,13 +129,13 @@ fn test_same_name_same_version_idempotent() {
 #[test]
 fn test_same_name_different_version_conflict() {
     let reg = PluginRegistry::new();
-    reg.register(Box::new(make_plugin(
+    reg.register(Arc::new(make_plugin(
         "dup",
         (1, 0, 0),
         PluginCategory::Protocol,
     )))
     .unwrap();
-    let result = reg.register(Box::new(make_plugin(
+    let result = reg.register(Arc::new(make_plugin(
         "dup",
         (2, 0, 0),
         PluginCategory::Protocol,
@@ -149,7 +150,7 @@ fn test_same_name_different_version_conflict() {
 #[test]
 fn test_register_empty_name() {
     let reg = PluginRegistry::new();
-    let result = reg.register(Box::new(make_plugin(
+    let result = reg.register(Arc::new(make_plugin(
         "",
         (1, 0, 0),
         PluginCategory::Protocol,
@@ -160,7 +161,7 @@ fn test_register_empty_name() {
 #[test]
 fn test_unregister_existing() {
     let reg = PluginRegistry::new();
-    reg.register(Box::new(make_plugin(
+    reg.register(Arc::new(make_plugin(
         "bye",
         (1, 0, 0),
         PluginCategory::Storage,
@@ -182,7 +183,7 @@ fn test_unregister_nonexistent() {
 #[test]
 fn test_version_query() {
     let reg = PluginRegistry::new();
-    reg.register(Box::new(make_plugin(
+    reg.register(Arc::new(make_plugin(
         "p",
         (2, 3, 4),
         PluginCategory::Security,
@@ -195,7 +196,7 @@ fn test_version_query() {
 #[test]
 fn test_category_query() {
     let reg = PluginRegistry::new();
-    reg.register(Box::new(make_plugin(
+    reg.register(Arc::new(make_plugin(
         "s",
         (1, 0, 0),
         PluginCategory::Storage,
@@ -208,37 +209,37 @@ fn test_category_query() {
 #[test]
 fn test_register_many_different_categories() {
     let reg = PluginRegistry::new();
-    reg.register(Box::new(make_plugin(
+    reg.register(Arc::new(make_plugin(
         "p1",
         (1, 0, 0),
         PluginCategory::Protocol,
     )))
     .unwrap();
-    reg.register(Box::new(make_plugin(
+    reg.register(Arc::new(make_plugin(
         "s1",
         (1, 0, 0),
         PluginCategory::Storage,
     )))
     .unwrap();
-    reg.register(Box::new(make_plugin(
+    reg.register(Arc::new(make_plugin(
         "sec1",
         (1, 0, 0),
         PluginCategory::Security,
     )))
     .unwrap();
-    reg.register(Box::new(make_plugin(
+    reg.register(Arc::new(make_plugin(
         "o1",
         (1, 0, 0),
         PluginCategory::Observability,
     )))
     .unwrap();
-    reg.register(Box::new(make_plugin(
+    reg.register(Arc::new(make_plugin(
         "opt1",
         (1, 0, 0),
         PluginCategory::Optimizer,
     )))
     .unwrap();
-    reg.register(Box::new(make_plugin(
+    reg.register(Arc::new(make_plugin(
         "i1",
         (1, 0, 0),
         PluginCategory::Index,
@@ -263,7 +264,7 @@ fn test_concurrent_registration_no_conflict() {
     let reg1 = reg.clone();
     let h1 = std::thread::spawn(move || {
         for i in 0..50 {
-            reg1.register(Box::new(make_plugin(
+            reg1.register(Arc::new(make_plugin(
                 Box::leak(format!("p1_{}", i).into_boxed_str()),
                 (1, 0, 0),
                 PluginCategory::Protocol,
@@ -274,7 +275,7 @@ fn test_concurrent_registration_no_conflict() {
     let reg2 = reg.clone();
     let h2 = std::thread::spawn(move || {
         for i in 0..50 {
-            reg2.register(Box::new(make_plugin(
+            reg2.register(Arc::new(make_plugin(
                 Box::leak(format!("p2_{}", i).into_boxed_str()),
                 (1, 0, 0),
                 PluginCategory::Storage,
@@ -297,14 +298,14 @@ fn concurrent_same_name_race_one_wins() {
     let reg_b = reg.clone();
 
     let h_a = std::thread::spawn(move || {
-        reg_a.register(Box::new(make_plugin(
+        reg_a.register(Arc::new(make_plugin(
             "race",
             (1, 0, 0),
             PluginCategory::Storage,
         )))
     });
     let h_b = std::thread::spawn(move || {
-        reg_b.register(Box::new(make_plugin(
+        reg_b.register(Arc::new(make_plugin(
             "race",
             (2, 0, 0),
             PluginCategory::Storage,
@@ -331,7 +332,7 @@ fn concurrent_mixed_ops_no_deadlock() {
     let reg = std::sync::Arc::new(PluginRegistry::new());
     // 预先注册一些插件供 unregister/contains 操作
     for i in 0..10 {
-        reg.register(Box::new(make_plugin(
+        reg.register(Arc::new(make_plugin(
             Box::leak(format!("base_{}", i).into_boxed_str()),
             (1, 0, 0),
             PluginCategory::Protocol,
@@ -342,7 +343,7 @@ fn concurrent_mixed_ops_no_deadlock() {
     let reg_w = reg.clone();
     let writer = std::thread::spawn(move || {
         for i in 0..50 {
-            let _ = reg_w.register(Box::new(make_plugin(
+            let _ = reg_w.register(Arc::new(make_plugin(
                 Box::leak(format!("new_{}", i).into_boxed_str()),
                 (1, 0, 0),
                 PluginCategory::Index,
@@ -356,7 +357,7 @@ fn concurrent_mixed_ops_no_deadlock() {
             let name = format!("base_{}", i);
             let _ = reg_u.unregister(&name);
             // 重新注册（可能已注销，幂等忽略结果）
-            let _ = reg_u.register(Box::new(make_plugin(
+            let _ = reg_u.register(Arc::new(make_plugin(
                 Box::leak(name.into_boxed_str()),
                 (1, 0, 0),
                 PluginCategory::Protocol,
@@ -397,7 +398,7 @@ fn concurrent_mixed_ops_no_deadlock() {
 fn bulk_register_500_plugins() {
     let reg = PluginRegistry::new();
     for i in 0..500 {
-        reg.register(Box::new(make_plugin(
+        reg.register(Arc::new(make_plugin(
             Box::leak(format!("bulk_{}", i).into_boxed_str()),
             (1, 0, 0),
             PluginCategory::Optimizer,
@@ -494,7 +495,7 @@ fn long_plugin_name_does_not_panic() {
     let reg = PluginRegistry::new();
     let long_name = "a".repeat(2048);
     // 当前 registry 不限制名称长度，应正常注册
-    let result = reg.register(Box::new(make_plugin(
+    let result = reg.register(Arc::new(make_plugin(
         Box::leak(long_name.into_boxed_str()),
         (1, 0, 0),
         PluginCategory::Storage,
@@ -507,7 +508,7 @@ fn long_plugin_name_does_not_panic() {
 fn unicode_plugin_name_supported() {
     let reg = PluginRegistry::new();
     let name = "データベース📊";
-    reg.register(Box::new(make_plugin(
+    reg.register(Arc::new(make_plugin(
         name,
         (1, 0, 0),
         PluginCategory::Protocol,
@@ -522,14 +523,14 @@ fn unicode_plugin_name_supported() {
 fn special_char_plugin_name_safe() {
     let reg = PluginRegistry::new();
     // 包含路径分隔符的名称：当前不限制，但至少不应 panic
-    let _ = reg.register(Box::new(make_plugin(
+    let _ = reg.register(Arc::new(make_plugin(
         "plugin/v1",
         (1, 0, 0),
         PluginCategory::Security,
     )));
     // null 字符：Rust String 不允许 \0，由类型系统保证安全
     // 路径遍历攻击：当前不限制，但 name 仅用作 HashMap key，无文件系统操作
-    let _ = reg.register(Box::new(make_plugin(
+    let _ = reg.register(Arc::new(make_plugin(
         "../escape",
         (1, 0, 0),
         PluginCategory::Security,

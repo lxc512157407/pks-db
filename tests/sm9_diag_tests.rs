@@ -3,7 +3,7 @@
 use pks_db::crypto::big_int::U256;
 use pks_db::crypto::ec::Sm9Curve;
 use pks_db::crypto::field::{Fp, Fp2};
-use pks_db::crypto::sm9::{ec2_is_on_curve, ec2_double, g2_generator, twist_b_prime, twist_xi};
+use pks_db::crypto::sm9::{ec2_is_on_curve, ec2_double, g2_generator, twist_b_prime};
 
 fn curve() -> Sm9Curve {
     Sm9Curve::params()

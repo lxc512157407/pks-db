@@ -39,6 +39,8 @@ manual-bench = []
 # OPT-3: ARM NEON 向量距离加速（嵌入式 ARM 平台）
 neon = []
 remote-embed = ["dep:reqwest"]
+# Plan 14 §S14.7：信创合规增强插件（待 pks-plugin-core 解耦后启用）
+# sec-xinchuang = ["dep:pks-plugin-sec-xinchuang"]
 full = ["metrics", "http-server", "remote-embed"]
 
 [dependencies]
@@ -60,6 +62,10 @@ sha2 = "0.10"
 # sm4-gcm 已移除：统一使用 gmcrypto-core 的 SM4-GCM 后端
 # 纯 Rust 国密 Provider（默认 SecureRecord SM4-GCM 后端）
 gmcrypto-core = { version = "1.8", features = ["sm4-aead"] }
+
+# RustCrypto 大数运算（safegcd 模逆 / 常量时间原语）
+# Plan 14 §S14.6：替代自研 safegcd，用已知正确实现（铁律：禁止重复造轮子）
+crypto-bigint = "0.7"
 # GPU 加速 — ash Vulkan 绑定（可选，默认不启用）
 ash = { version = "0.38", optional = true }
 # 自研 Bitcask 引擎依赖
@@ -103,6 +109,11 @@ prometheus = { version = "0.13", optional = true }
 
 # 远程嵌入 API 调用（可选）
 reqwest = { version = "0.12", features = ["json", "blocking"], optional = true }
+
+# ⚠️ S14.7 信创插件暂不在此声明（避免循环依赖：pks-db ↔ pks-plugin-sec-xinchuang）
+# 待 Plan 18 抽出 pks-plugin-core crate 后，改为：
+#   pks-plugin-sec-xinchuang = { path = "plugins/sec-xinchuang", optional = true }
+# 当前插件 crate 以独立方式存在：cargo build --manifest-path plugins/sec-xinchuang/Cargo.toml
 
 [dev-dependencies]
 criterion = { version = "0.5", features = ["html_reports"] }

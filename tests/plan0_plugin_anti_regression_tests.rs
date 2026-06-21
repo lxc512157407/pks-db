@@ -78,7 +78,7 @@ fn open_memory_fails_when_pax_plugin_missing() {
 fn pksdb_open_memory_registers_bitcask_plugin() {
     let db = pks_db::PksDb::open_memory().expect("open_memory 应成功（bitcask 默认注册）");
     assert!(
-        db.registry().contains("bitcask"),
+        db.registry().contains("storage:pks.bitcask"),
         "PksDb 启动后 registry 里必须有 bitcask 插件（铁律 11 验证集成深度）"
     );
 }

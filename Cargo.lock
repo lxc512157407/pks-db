@@ -376,6 +376,7 @@ dependencies = [
  "ctutils",
  "hybrid-array",
  "num-traits",
+ "rand_core",
  "subtle",
  "zeroize",
 ]
@@ -1291,6 +1292,7 @@ dependencies = [
  "crc32fast",
  "criterion",
  "crossbeam-channel",
+ "crypto-bigint",
  "dashmap",
  "gmcrypto-core",
  "http-body-util",

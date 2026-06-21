@@ -1,4 +1,4 @@
-/// DSQP 执行器 v0.4 - 智能适配器模式 (Smart Adapter Pattern)
+﻿/// DSQP 执行器 v0.4 - 智能适配器模式 (Smart Adapter Pattern)
 ///
 /// 设计思想:
 /// 1. 外部极简：上层只需调用 execute(req) 即可完成所有操作
@@ -65,6 +65,7 @@ pub use state::DsqpExecutor;
 //   全部迁移至 DsqpExecutor 实例字段，支持多租户/并发测试隔离。
 // STATIC_OK: 原子计数器，线程安全递增
 static AUTO_ID: AtomicU64 = AtomicU64::new(1);
+// STATIC_OK: 原子事务ID计数器，线程安全递增
 static TXN_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 /// L8: 事务 TTL（秒）。僵尸事务阈值，超过则拒绝 commit/rollback。

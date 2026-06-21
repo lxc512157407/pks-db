@@ -14,7 +14,7 @@ use std::sync::{Arc, RwLock};
 /// 子 trait（ProtocolPlugin、StorageEnginePlugin 等）需继承 Plugin。
 /// trait object 安全：全部方法接收 &self，无泛型参数。
 pub trait Plugin: Send + Sync {
-    /// 插件唯一名称（如 "dsqp"、"bitcask"、"pax"）
+    /// 插件唯一名称，格式 "<category>:<vendor>.<name>"（如 "protocol:pks.dsqp"、"storage:pks.bitcask"）
     fn name(&self) -> &str;
 
     /// 语义化版本 (major, minor, patch)
@@ -86,7 +86,9 @@ impl std::error::Error for RegistryError {
 /// 线程安全（内部 RwLock），支持并发读写。
 /// 每个 PksDb 实例拥有独立的 PluginRegistry。
 pub struct PluginRegistry {
-    plugins: RwLock<HashMap<String, Box<dyn Plugin>>>,
+    // 使用 Arc<dyn Plugin> 而非 Box<dyn Plugin>：Arc 允许 PluginRegistry 在需要时
+    // 向外部返回插件的共享引用（如 get 方法），避免 RwLockReadGuard 生命周期陷阱。
+    plugins: RwLock<HashMap<String, Arc<dyn Plugin>>>,
 }
 
 impl Default for PluginRegistry {
@@ -106,10 +108,10 @@ impl PluginRegistry {
     /// 使用默认核心插件预填充。
     pub fn with_defaults() -> Self {
         let registry = Self::new();
-        let _ = registry.register(Box::new(crate::plugin::DsqpProtocolPlugin));
-        let _ = registry.register(Box::new(crate::plugin::BitcaskEnginePlugin));
-        let _ = registry.register(Box::new(crate::plugin::PaxEnginePlugin));
-        let _ = registry.register(Box::new(crate::plugin::SmCryptoPlugin));
+        let _ = registry.register(Arc::new(crate::plugin::DsqpProtocolPlugin));
+        let _ = registry.register(Arc::new(crate::plugin::BitcaskEnginePlugin));
+        let _ = registry.register(Arc::new(crate::plugin::PaxEnginePlugin));
+        let _ = registry.register(Arc::new(crate::plugin::SmCryptoPlugin));
         registry
     }
 
@@ -117,16 +119,16 @@ impl PluginRegistry {
     pub fn from_config(config: &crate::config::PluginConfig) -> Self {
         let registry = Self::new();
         if config.dsqp_enabled {
-            let _ = registry.register(Box::new(crate::plugin::DsqpProtocolPlugin));
+            let _ = registry.register(Arc::new(crate::plugin::DsqpProtocolPlugin));
         }
         if config.bitcask_enabled {
-            let _ = registry.register(Box::new(crate::plugin::BitcaskEnginePlugin));
+            let _ = registry.register(Arc::new(crate::plugin::BitcaskEnginePlugin));
         }
         if config.pax_enabled {
-            let _ = registry.register(Box::new(crate::plugin::PaxEnginePlugin));
+            let _ = registry.register(Arc::new(crate::plugin::PaxEnginePlugin));
         }
         if config.crypto_enabled {
-            let _ = registry.register(Box::new(crate::plugin::SmCryptoPlugin));
+            let _ = registry.register(Arc::new(crate::plugin::SmCryptoPlugin));
         }
         registry
     }
@@ -136,7 +138,7 @@ impl PluginRegistry {
     /// - 同名同版本 → 幂等成功
     /// - 同名异版本 → 返回 NameConflict 错误
     /// - 空名称 → 返回 InvalidName
-    pub fn register(&self, plugin: Box<dyn Plugin>) -> Result<(), RegistryError> {
+    pub fn register(&self, plugin: Arc<dyn Plugin>) -> Result<(), RegistryError> {
         let name = plugin.name().to_string();
         if name.is_empty() {
             return Err(RegistryError::InvalidName(name));

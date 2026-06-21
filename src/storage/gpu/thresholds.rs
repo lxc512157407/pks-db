@@ -30,6 +30,7 @@ pub static GPU_SM2_VERIFY_THRESHOLD: std::sync::atomic::AtomicUsize =
 pub static GPU_SM3_HASH_THRESHOLD: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(256);
 /// GPU SM9 批量验签阈值（签名数）：Tate 配对极重，少量即可受益于 GPU
+// STATIC_OK: 原子GPU阈值，运行时可调
 pub static GPU_SM9_VERIFY_THRESHOLD: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(32);
 

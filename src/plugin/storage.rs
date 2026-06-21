@@ -27,7 +27,7 @@ pub struct BitcaskEnginePlugin;
 
 impl Plugin for BitcaskEnginePlugin {
     fn name(&self) -> &str {
-        "bitcask"
+        "storage:pks.bitcask"
     }
 
     fn version(&self) -> (u32, u32, u32) {
@@ -72,7 +72,7 @@ pub struct PaxEnginePlugin;
 
 impl Plugin for PaxEnginePlugin {
     fn name(&self) -> &str {
-        "pax"
+        "storage:pks.pax"
     }
 
     fn version(&self) -> (u32, u32, u32) {

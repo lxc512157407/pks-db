@@ -26,11 +26,11 @@ fn open_memory_registers_four_core_plugins() {
 
     // Assert
     let registry = db.registry();
-    assert!(registry.contains("dsqp"), "默认应注册 dsqp 协议插件");
-    assert!(registry.contains("bitcask"), "默认应注册 bitcask 存储插件");
-    assert!(registry.contains("pax"), "默认应注册 pax 存储插件");
+    assert!(registry.contains("protocol:pks.dsqp"), "默认应注册 dsqp 协议插件");
+    assert!(registry.contains("storage:pks.bitcask"), "默认应注册 bitcask 存储插件");
+    assert!(registry.contains("storage:pks.pax"), "默认应注册 pax 存储插件");
     assert!(
-        registry.contains("sm_crypto"),
+        registry.contains("security:pks.sm_crypto"),
         "默认应注册 sm_crypto 安全插件"
     );
     assert_eq!(registry.count(), 4, "默认应恰好 4 个核心插件");
@@ -50,12 +50,12 @@ fn config_plugin_switch_disables_dsqp() {
     // Assert
     let registry = db.registry();
     assert!(
-        !registry.contains("dsqp"),
+        !registry.contains("protocol:pks.dsqp"),
         "dsqp_enabled=false 时 dsqp 不应注册"
     );
-    assert!(registry.contains("bitcask"), "bitcask 仍应注册");
-    assert!(registry.contains("pax"), "pax 仍应注册");
-    assert!(registry.contains("sm_crypto"), "sm_crypto 仍应注册");
+    assert!(registry.contains("storage:pks.bitcask"), "bitcask 仍应注册");
+    assert!(registry.contains("storage:pks.pax"), "pax 仍应注册");
+    assert!(registry.contains("security:pks.sm_crypto"), "sm_crypto 仍应注册");
     assert_eq!(registry.count(), 3, "禁用 dsqp 后应有 3 个插件");
 }
 
@@ -138,10 +138,10 @@ fn open_pax_memory_registers_four_core_plugins() {
 
     // Assert
     let registry = db.registry();
-    assert!(registry.contains("dsqp"));
-    assert!(registry.contains("bitcask"));
-    assert!(registry.contains("pax"));
-    assert!(registry.contains("sm_crypto"));
+    assert!(registry.contains("protocol:pks.dsqp"));
+    assert!(registry.contains("storage:pks.bitcask"));
+    assert!(registry.contains("storage:pks.pax"));
+    assert!(registry.contains("security:pks.sm_crypto"));
     assert_eq!(registry.count(), 4);
 }
 
@@ -158,13 +158,13 @@ fn plugin_registry_drop_no_cycle_leak() {
     let registry = db.registry();
 
     // 确认 registry 可访问
-    assert!(registry.contains("dsqp"));
+    assert!(registry.contains("protocol:pks.dsqp"));
 
     // Act：drop db（registry 的另一个 Arc 引用随之释放）
     drop(db);
 
     // Assert：registry（最后一个 Arc 引用）仍可访问（因为 clone 了 Arc）
-    assert!(registry.contains("dsqp"), "drop db 后 registry 仍应可用");
+    assert!(registry.contains("protocol:pks.dsqp"), "drop db 后 registry 仍应可用");
     // 此处 registry 是最后一个强引用，函数结束后自动释放
 }
 
@@ -179,7 +179,7 @@ fn plugin_list_not_persisted_across_restart() {
     {
         let db = PksDb::open_path(&db_path).expect("第一次 open_path 失败");
         let registry = db.registry();
-        assert!(registry.contains("dsqp"));
+        assert!(registry.contains("protocol:pks.dsqp"));
 
         // 验证自定义名称不存在
         assert!(!registry.contains("my_custom_plugin"));
@@ -190,10 +190,10 @@ fn plugin_list_not_persisted_across_restart() {
     {
         let db2 = PksDb::open_path(&db_path).expect("第二次 open_path 失败");
         let registry2 = db2.registry();
-        assert!(registry2.contains("dsqp"), "核心插件应保留");
-        assert!(registry2.contains("bitcask"));
-        assert!(registry2.contains("pax"));
-        assert!(registry2.contains("sm_crypto"));
+        assert!(registry2.contains("protocol:pks.dsqp"), "核心插件应保留");
+        assert!(registry2.contains("storage:pks.bitcask"));
+        assert!(registry2.contains("storage:pks.pax"));
+        assert!(registry2.contains("security:pks.sm_crypto"));
         assert_eq!(
             registry2.count(),
             4,
@@ -213,8 +213,8 @@ fn plugin_state_not_persisted_across_restart() {
     let (v1, cat1) = {
         let db = PksDb::open_path(&db_path).expect("第一次 open_path 失败");
         let registry = db.registry();
-        let v = registry.version("sm_crypto");
-        let c = registry.category_of("sm_crypto");
+        let v = registry.version("security:pks.sm_crypto");
+        let c = registry.category_of("security:pks.sm_crypto");
         (v, c)
     };
 
@@ -222,8 +222,8 @@ fn plugin_state_not_persisted_across_restart() {
     let (v2, cat2) = {
         let db2 = PksDb::open_path(&db_path).expect("第二次 open_path 失败");
         let registry2 = db2.registry();
-        let v = registry2.version("sm_crypto");
-        let c = registry2.category_of("sm_crypto");
+        let v = registry2.version("security:pks.sm_crypto");
+        let c = registry2.category_of("security:pks.sm_crypto");
         (v, c)
     };
 
@@ -250,8 +250,8 @@ fn two_open_memory_have_independent_registries() {
     assert_eq!(r2.count(), 4);
 
     // 验证它们是不同实例：在一个中注册新插件不影响另一个
-    assert!(r1.contains("dsqp"));
-    assert!(r2.contains("dsqp"));
+    assert!(r1.contains("protocol:pks.dsqp"));
+    assert!(r2.contains("protocol:pks.dsqp"));
 }
 
 // === 6.7 集成层真实接入验证（S6.R6） ===
@@ -287,10 +287,10 @@ fn plugin_actually_creates_storage() {
 
     // Assert
     assert!(
-        db.registry().contains("bitcask"),
+        db.registry().contains("storage:pks.bitcask"),
         "registry 应包含 bitcask 插件"
     );
-    assert!(!db.registry().contains("pax"), "pax 应未注册");
+    assert!(!db.registry().contains("storage:pks.pax"), "pax 应未注册");
     assert!(db.list_tables().is_empty(), "新数据库应无表");
     drop(db);
 

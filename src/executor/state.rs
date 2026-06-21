@@ -1,4 +1,4 @@
-/// 鎵ц鍣ㄧ姸鎬佺鐞嗘ā鍧?
+﻿/// 鎵ц鍣ㄧ姸鎬佺鐞嗘ā鍧?
 ///
 /// 鑱岃矗锛?
 /// 1. DsqpExecutor 缁撴瀯浣撳畾涔夛紙瀛楁澹版槑锛?
@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
 /// 鎵ц鍣ㄥ疄渚?ID 鐢熸垚鍣紙Plan 4锛氭瘡涓?DsqpExecutor 瀹炰緥鑾峰緱鍞竴 ID锛岄殧绂诲叏灞€缂撳瓨鍛藉悕绌洪棿锛?
+// STATIC_OK: 原子实例ID计数器，线程安全递增
 static EXECUTOR_INSTANCE_ID: AtomicU64 = AtomicU64::new(1);
 
 /// DSQP 鎵ц鍣?- 鏅鸿兘閫傞厤鍣?

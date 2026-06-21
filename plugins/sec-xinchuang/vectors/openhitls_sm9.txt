@@ -1,0 +1,37 @@
+# openHiTLS / GM/T 0044-2025 SM9 黄金参考向量
+#
+# 数据来源（计划）：
+#   - GM/T 0044-2025《SM9 标识密码算法》
+#   - openHiTLS（https://github.com/openHiTLS/openHiTLS）使用相同国标向量
+#
+# 用途（Plan 14 §S14.7 + Plan 16 + Plan 15 §S15.4）：
+#   作为三路对照基准（PKS-DB ↔ Tongsuo ↔ openHiTLS），
+#   三个独立实现对相同输入必须产生完全相同的签名/加解密结果。
+#
+# ⚠️ 当前状态：SM9 配对为 [Stub]（tests/sm9_kat_tests.rs 确认）
+#   - 主密钥生成可用，但 sign/verify/encrypt 的确定性 KAT 无法验证
+#   - 当前 tests/sm9_kat_tests.rs 仅覆盖功能路径 + 错误路径，无国标逐字节对照
+#   - 待 Plan 16（SM9 合规）完成配对实现后，回填以下确定性 KAT 向量
+#
+# 待补向量清单（Plan 16 落地后从 GM/T 0044-2025 附录提取）：
+#
+# [CASE-1] SM9 签名确定性 KAT
+#   master_private = <待补>
+#   master_public = <待补>
+#   user_id = <待补>
+#   message = <待补>
+#   expected_signature_h = <待补>
+#   expected_signature_s = <待补>
+#   source = GM/T 0044-2025 附录
+#
+# [CASE-2] SM9 加密/解密确定性 KAT
+#   master_public = <待补>
+#   user_id = <待补>
+#   message = <待补>
+#   expected_ciphertext = <待补>
+#   source = GM/T 0044-2025 附录
+#
+# [CASE-3] SM9 密钥交换确定性 KAT
+#   （待 Plan 16 落地后提取）
+#
+# 阻断依赖：Plan 16（SM9 合规）必须先完成配对实现

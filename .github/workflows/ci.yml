@@ -39,6 +39,32 @@ jobs:
       - name: Check comment density
         run: bash scripts/check-comment-density.sh
 
+      # 铁律 25 / Plan 18 P1.5：插件命名规范强制检查
+      # 所有 Plugin::name() 实现必须符合 "<category>:<vendor>.<name>" 格式
+      # category ∈ {protocol, storage, security, observability, optimizer, index}
+      - name: Check plugin naming (Plan 18 P1.5)
+        run: |
+          set -euo pipefail
+          FAILED=0
+          # 精确匹配 impl 实现行（带 {），排除 trait 声明（带 ;）
+          # -A1 捕获下一行的字符串字面量
+          while IFS= read -r name; do
+            [ -z "$name" ] && continue
+            if ! echo "$name" | grep -qE '^(protocol|storage|security|observability|optimizer|index):[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$'; then
+              echo "FAIL: 插件 name '$name' 不符合 <category>:<vendor>.<name> 格式"
+              FAILED=1
+            fi
+          done < <(grep -rA1 'fn name(&self) -> &str {' src/plugin/ | grep -oE '"[^"]+"' | tr -d '"')
+
+          if [ "$FAILED" -eq 0 ]; then
+            echo "OK: 所有插件 name() 符合 <category>:<vendor>.<name> 格式"
+          else
+            echo ""
+            echo "铁律 25 违规：插件命名必须为 <category>:<vendor>.<name>"
+            echo "category ∈ {protocol, storage, security, observability, optimizer, index}"
+            exit 1
+          fi
+
       - name: Plan 3 - Data correctness regression
         run: cargo test --test data_correctness_tests
 
@@ -81,3 +107,53 @@ jobs:
           name: coverage-html-linux
           path: coverage_report/html
           retention-days: 30
+
+  # Plan 14 S14.5：dudect 时序泄露 CI 门禁
+  # 检测密码学原语是否存在数据依赖执行时间（常量时间违规）
+  # 通过标准：所有 bench 输出 |tau| < 0.20（Reparaz et al. 2017）
+  # 注意：dudect bench 在 plugins/sec-xinchuang crate 中（避免主 crate 循环依赖），
+  #       通过 --manifest-path 运行，而非 --features sec-xinchuang
+  dudect-timing:
+    name: Dudect Timing Leak Detection
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Build dudect benches (release)
+        run: cargo build --release --manifest-path plugins/sec-xinchuang/Cargo.toml --benches
+
+      - name: Create reports directory
+        run: mkdir -p target/dudect-reports
+
+      - name: Run SM4 timing bench
+        run: |
+          DUDECT_SAMPLES=10000 cargo bench --manifest-path plugins/sec-xinchuang/Cargo.toml \
+            --bench sm4_timing --release > target/dudect-reports/sm4_timing.txt 2>&1
+          python3 scripts/parse_dudect.py target/dudect-reports/sm4_timing.txt --threshold 0.20
+
+      - name: Run SM2/SM3 timing bench
+        run: |
+          DUDECT_SAMPLES=10000 cargo bench --manifest-path plugins/sec-xinchuang/Cargo.toml \
+            --bench sm2_timing --release > target/dudect-reports/sm2_timing.txt 2>&1
+          python3 scripts/parse_dudect.py target/dudect-reports/sm2_timing.txt --threshold 0.20
+
+      - name: Run SM2 sign timing bench
+        run: |
+          DUDECT_SAMPLES=10000 cargo bench --manifest-path plugins/sec-xinchuang/Cargo.toml \
+            --bench sm2_sign_timing --release > target/dudect-reports/sm2_sign_timing.txt 2>&1
+          python3 scripts/parse_dudect.py target/dudect-reports/sm2_sign_timing.txt --threshold 0.20
+
+      - name: Upload dudect reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dudect-timing-reports
+          path: target/dudect-reports/
+          retention-days: 90

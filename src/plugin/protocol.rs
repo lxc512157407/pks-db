@@ -22,7 +22,7 @@ pub struct DsqpProtocolPlugin;
 
 impl Plugin for DsqpProtocolPlugin {
     fn name(&self) -> &str {
-        "dsqp"
+        "protocol:pks.dsqp"
     }
 
     fn version(&self) -> (u32, u32, u32) {

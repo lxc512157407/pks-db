@@ -11,9 +11,14 @@
 //! S2.18: 将 GCM/GHASH 逻辑拆分到 `sm4/gcm.rs`，本文件仅保留
 //! SM4 核心（S 盒、轮函数、密钥扩展、块加密）与 CBC 模式。
 //!
+//! S14.4: Sm4Cipher 派生 Zeroize + ZeroizeOnDrop，Drop 时自动清零轮密钥。
+//!
 //! 实现成熟度: [Full]
 
 mod gcm;
+mod sbox_bitsliced;
+
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// 系统参数 FK
 const FK: [u32; 4] = [0xA3B1BAC6, 0x56AA3350, 0x677D9197, 0xB27022DC];
@@ -26,7 +31,11 @@ const CK: [u32; 32] = [
     0xa0a7aeb5, 0xbcc3cad1, 0xd8dfe6ed, 0xf4fb0209, 0x10171e25, 0x2c333a41, 0x484f565d, 0x646b7279,
 ];
 
-/// SM4 S 盒（GB/T 32907-2016 表 1，来自 Linux kernel crypto/sm4.c）
+/// SM4 S 盒国标表（GB/T 32907-2016 表 1）。
+///
+/// S14.1 后仅用于 KAT 测试和穷尽对照：生产路径（tau）已切换为 bitsliced 常量时间实现，
+/// 本表不再参与加密/解密运算中的数据依赖内存访问。
+#[cfg(test)]
 const SBOX: [u8; 256] = [
     0xd6, 0x90, 0xe9, 0xfe, 0xcc, 0xe1, 0x3d, 0xb7, 0x16, 0xb6, 0x14, 0xc2, 0x28, 0xfb, 0x2c, 0x05,
     0x2b, 0x67, 0x9a, 0x76, 0x2a, 0xbe, 0x04, 0xc3, 0xaa, 0x44, 0x13, 0x26, 0x49, 0x86, 0x06, 0x99,
@@ -51,13 +60,16 @@ fn rotl32(x: u32, n: u32) -> u32 {
     x.rotate_left(n)
 }
 
-/// 非线性变换 τ：4 个 S 盒并行查表
+/// 非线性变换 τ：4 个 S 盒并行替换（S14.1 常量时间 bitsliced 实现）。
+///
+/// 使用 GF(2^8) Itoh-Tsujii 求逆 + 仿射变换，无内存查表、无数据依赖分支，
+/// 抵御 cache-timing 侧信道攻击。原始 SBOX 表保留供 KAT 穷尽对照测试。
 #[inline]
 fn tau(a: u32) -> u32 {
-    let b0 = SBOX[(a >> 24) as usize] as u32;
-    let b1 = SBOX[((a >> 16) & 0xFF) as usize] as u32;
-    let b2 = SBOX[((a >> 8) & 0xFF) as usize] as u32;
-    let b3 = SBOX[(a & 0xFF) as usize] as u32;
+    let b0 = sbox_bitsliced::sbox_ct((a >> 24) as u8) as u32;
+    let b1 = sbox_bitsliced::sbox_ct(((a >> 16) & 0xFF) as u8) as u32;
+    let b2 = sbox_bitsliced::sbox_ct(((a >> 8) & 0xFF) as u8) as u32;
+    let b3 = sbox_bitsliced::sbox_ct((a & 0xFF) as u8) as u32;
     (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
 }
 
@@ -86,6 +98,10 @@ fn transform_t_prime(a: u32) -> u32 {
 }
 
 /// SM4 加密器
+///
+/// 安全：`rk` / `rk_rev` 含有从主密钥派生的轮密钥明文，Drop 时通过 ZeroizeOnDrop 自动清零，
+/// 防止 core dump / swap 残留 / cold boot 攻击还原主密钥。
+#[derive(Zeroize, ZeroizeOnDrop)]
 pub struct Sm4Cipher {
     rk: [u32; 32],
     /// H47 修复：预计算逆序轮密钥，避免每次 decrypt_block 重新分配
@@ -245,4 +261,22 @@ fn pkcs7_unpad(data: &mut Vec<u8>) -> Option<Vec<u8>> {
     data.truncate(data.len() - pad_len);
     // M61 修复：truncate 后直接移动数据，避免 clone
     Some(std::mem::take(data))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zeroize::Zeroize;
+
+    /// 验证 Sm4Cipher 轮密钥在 zeroize 后被清零（S14.4）
+    #[test]
+    fn sm4_cipher_round_key_zeroized() {
+        let mut cipher = Sm4Cipher::new(&[0x42; 16]);
+        assert!(cipher.rk.iter().any(|&w| w != 0), "rk 初始应为非零");
+        assert!(cipher.rk_rev.iter().any(|&w| w != 0), "rk_rev 初始应为非零");
+        cipher.rk.zeroize();
+        cipher.rk_rev.zeroize();
+        assert!(cipher.rk.iter().all(|&w| w == 0), "rk 清零后应为零");
+        assert!(cipher.rk_rev.iter().all(|&w| w == 0), "rk_rev 清零后应为零");
+    }
 }

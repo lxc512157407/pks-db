@@ -26,8 +26,8 @@ fn bitcask_plugin_identity_is_exact() {
     // Assert — 精确值断言，禁止 .is_some() 弱断言（铁律 17）
     assert_eq!(
         plugin.name(),
-        "bitcask",
-        "Bitcask 插件 name 必须精确为 'bitcask'"
+        "storage:pks.bitcask",
+        "Bitcask 插件 name 必须精确为 'storage:pks.bitcask'"
     );
     assert_eq!(
         plugin.version(),
@@ -82,7 +82,7 @@ fn bitcask_plugin_creates_real_memory_backend() {
 #[test]
 fn pax_plugin_identity_is_exact() {
     let plugin = PaxEnginePlugin;
-    assert_eq!(plugin.name(), "pax", "PAX 插件 name 必须精确为 'pax'");
+    assert_eq!(plugin.name(), "storage:pks.pax", "PAX 插件 name 必须精确为 'storage:pks.pax'");
     assert_eq!(
         plugin.version(),
         (0, 6, 0),
@@ -165,8 +165,8 @@ fn sm_crypto_plugin_identity_is_exact() {
     let plugin = SmCryptoPlugin;
     assert_eq!(
         plugin.name(),
-        "sm_crypto",
-        "SmCrypto 插件 name 必须精确为 'sm_crypto'"
+        "security:pks.sm_crypto",
+        "SmCrypto 插件 name 必须精确为 'security:pks.sm_crypto'"
     );
     assert_eq!(
         plugin.version(),
@@ -199,8 +199,8 @@ fn dsqp_protocol_plugin_identity_is_exact() {
     let plugin = DsqpProtocolPlugin;
     assert_eq!(
         plugin.name(),
-        "dsqp",
-        "DSQP 协议插件 name 必须精确为 'dsqp'"
+        "protocol:pks.dsqp",
+        "DSQP 协议插件 name 必须精确为 'protocol:pks.dsqp'"
     );
     assert_eq!(
         plugin.category(),
@@ -242,14 +242,14 @@ fn registry_discovers_real_bitcask_and_pax_plugins() {
 
     // 精确断言：插件确实注册了
     assert!(
-        registry.contains("bitcask"),
+        registry.contains("storage:pks.bitcask"),
         "registry 应包含 bitcask 生产插件"
     );
-    assert!(registry.contains("pax"), "registry 应包含 pax 生产插件");
+    assert!(registry.contains("storage:pks.pax"), "registry 应包含 pax 生产插件");
     assert!(
-        registry.contains("sm_crypto"),
+        registry.contains("security:pks.sm_crypto"),
         "registry 应包含 sm_crypto 生产插件"
     );
-    assert!(registry.contains("dsqp"), "registry 应包含 dsqp 协议插件");
+    assert!(registry.contains("protocol:pks.dsqp"), "registry 应包含 dsqp 协议插件");
     assert_eq!(registry.count(), 4, "with_defaults 应注册恰好 4 个核心插件");
 }

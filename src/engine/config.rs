@@ -52,10 +52,11 @@ impl PksDb {
         config.bitcask.flush_interval_ms = self.storage.get_flush_interval_ms();
         config.bitcask.gc_threshold_regions = self.storage.get_gc_threshold();
         // Plan 6: 从 registry 实际注册状态推导插件开关
-        config.plugins.dsqp_enabled = self.registry.contains("dsqp");
-        config.plugins.bitcask_enabled = self.registry.contains("bitcask");
-        config.plugins.pax_enabled = self.registry.contains("pax");
-        config.plugins.crypto_enabled = self.registry.contains("sm_crypto");
+        // Plan 18 P1.1: name() 已升级为 "<category>:<vendor>.<name>" 格式
+        config.plugins.dsqp_enabled = self.registry.contains("protocol:pks.dsqp");
+        config.plugins.bitcask_enabled = self.registry.contains("storage:pks.bitcask");
+        config.plugins.pax_enabled = self.registry.contains("storage:pks.pax");
+        config.plugins.crypto_enabled = self.registry.contains("security:pks.sm_crypto");
         Ok(config)
     }
 

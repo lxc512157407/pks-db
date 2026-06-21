@@ -161,12 +161,21 @@ impl Sm2Curve {
         EcPoint::new(x3, y3)
     }
 
-    /// 标量乘法：kP（Montgomery ladder，常量时间执行）
+    /// Scalar multiplication: kP (Montgomery ladder + RCB complete formula, constant-time)
     ///
-    /// H45 修复：使用无分支 Montgomery ladder，
-    /// 每次迭代无条件执行 1 次 add + 1 次 double，
-    /// 通过前后两次无分支 conditional swap 消除时序差异。
+    /// S14.2 upgrade: Uses Renes-Costello-Batina complete addition formulas (eprint 2015/1060),
+    /// eliminating the 4 data-dependent branches in `ec_add_affine` (P=O / P=-Q / P==Q / general add).
+    /// Single code path is naturally constant-time, resists timing side-channel attacks.
     pub fn scalar_mul(&self, k: &U256, p: &EcPoint) -> EcPoint {
+        crate::crypto::ec_rcb::scalar_mul_rcb(k, p, self.p, self.b)
+    }
+
+    /// Scalar multiplication (Legacy impl, affine coordinates + ec_add_affine)
+    ///
+    /// For S14.2 equivalence testing only: compares against RCB version output.
+    /// Production code should use `scalar_mul` (RCB complete formula version).
+    #[cfg(test)]
+    pub(crate) fn scalar_mul_legacy(&self, k: &U256, p: &EcPoint) -> EcPoint {
         let mut r0 = EcPoint::infinity(self.p);
         let mut r1 = *p;
 
@@ -175,23 +184,21 @@ impl Sm2Curve {
             let bit_idx = i % 64;
             let bit = (k.words[word_idx] >> bit_idx) & 1;
 
-            // 无分支 conditional swap：bit==1 时交换 r0 和 r1
             let swap_mask = bit.wrapping_neg();
             Self::cswap(&mut r0, &mut r1, swap_mask);
 
-            // 无条件执行：R1 = R0 + R1，R0 = 2 * R0
             let sum = self.add(&r0, &r1);
             let dbl = self.double(&r0);
             r1 = sum;
             r0 = dbl;
 
-            // 恢复 swap
             Self::cswap(&mut r0, &mut r1, swap_mask);
         }
         r0
     }
 
     /// 条件交换：当 mask 为全 1 时交换 a 和 b，mask 为全 0 时不交换
+    #[cfg(test)]
     fn cswap(a: &mut EcPoint, b: &mut EcPoint, mask: u64) {
         // 对每个坐标分量的 U256 words 执行无分支条件交换
         for w in 0..4 {

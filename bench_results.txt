@@ -7,100 +7,100 @@
   测试不同大小 JSON 文档的压缩/解压性能和压缩比
 
   原始: 291B → 压缩: 233B (ratio: 80.1%)
-  compress_291b                        0.42 µs/op       2361275 ops/s  (10000 iters)
-  decompress_291b                      0.09 µs/op      10638298 ops/s  (10000 iters)
+  compress_291b                        0.44 µs/op       2247696 ops/s  (10000 iters)
+  decompress_291b                      0.09 µs/op      10660981 ops/s  (10000 iters)
 
   原始: 491B → 压缩: 233B (ratio: 47.5%)
-  compress_491b                        0.45 µs/op       2215821 ops/s  (10000 iters)
-  decompress_491b                      0.16 µs/op       6321113 ops/s  (10000 iters)
+  compress_491b                        0.48 µs/op       2097755 ops/s  (10000 iters)
+  decompress_491b                      0.18 µs/op       5473454 ops/s  (10000 iters)
 
   原始: 751B → 压缩: 234B (ratio: 31.2%)
-  compress_751b                        0.52 µs/op       1939112 ops/s  (10000 iters)
-  decompress_751b                      0.25 µs/op       4074980 ops/s  (10000 iters)
+  compress_751b                        0.54 µs/op       1840604 ops/s  (10000 iters)
+  decompress_751b                      0.28 µs/op       3603604 ops/s  (10000 iters)
 
   原始: 2286B → 压缩: 240B (ratio: 10.5%)
-  compress_2286b                       0.88 µs/op       1138693 ops/s  (10000 iters)
-  decompress_2286b                     0.65 µs/op       1530456 ops/s  (10000 iters)
+  compress_2286b                       0.90 µs/op       1107420 ops/s  (10000 iters)
+  decompress_2286b                     0.85 µs/op       1180080 ops/s  (10000 iters)
 
   原始: 8431B → 压缩: 265B (ratio: 3.1%)
-  compress_8431b                       2.29 µs/op        436758 ops/s  (10000 iters)
-  decompress_8431b                     2.35 µs/op        425913 ops/s  (10000 iters)
+  compress_8431b                       2.70 µs/op        369713 ops/s  (10000 iters)
+  decompress_8431b                     3.44 µs/op        290867 ops/s  (10000 iters)
 
   原始: 33006B → 压缩: 361B (ratio: 1.1%)
-  compress_33006b                      7.97 µs/op        125469 ops/s  (10000 iters)
-  decompress_33006b                    9.28 µs/op        107711 ops/s  (10000 iters)
+  compress_33006b                      8.21 µs/op        121739 ops/s  (10000 iters)
+  decompress_33006b                   12.22 µs/op         81844 ops/s  (10000 iters)
 
 ━━━ 2. SM4-CBC 信创加密 ━━━
   测试不同大小数据的加密/解密性能和开销
 
   明文: 64B → 密文: 80B (overhead: 16B = PKCS7 padding)
-  sm4_encrypt_64b                      0.66 µs/op       1505117 ops/s  (10000 iters)
-  sm4_decrypt_64b                      0.65 µs/op       1547509 ops/s  (10000 iters)
+  sm4_encrypt_64b                     37.91 µs/op         26376 ops/s  (10000 iters)
+  sm4_decrypt_64b                     38.55 µs/op         25941 ops/s  (10000 iters)
 
   明文: 256B → 密文: 272B (overhead: 16B = PKCS7 padding)
-  sm4_encrypt_256b                     2.16 µs/op        463714 ops/s  (10000 iters)
-  sm4_decrypt_256b                     2.10 µs/op        476009 ops/s  (10000 iters)
+  sm4_encrypt_256b                   130.00 µs/op          7692 ops/s  (10000 iters)
+  sm4_decrypt_256b                   134.13 µs/op          7456 ops/s  (10000 iters)
 
   明文: 1024B → 密文: 1040B (overhead: 16B = PKCS7 padding)
-  sm4_encrypt_1024b                    8.12 µs/op        123171 ops/s  (10000 iters)
-  sm4_decrypt_1024b                    7.94 µs/op        125946 ops/s  (10000 iters)
+  sm4_encrypt_1024b                  618.69 µs/op          1616 ops/s  (10000 iters)
+  sm4_decrypt_1024b                  501.64 µs/op          1993 ops/s  (10000 iters)
 
   明文: 4096B → 密文: 4112B (overhead: 16B = PKCS7 padding)
-  sm4_encrypt_4096b                   31.88 µs/op         31370 ops/s  (10000 iters)
-  sm4_decrypt_4096b                   31.34 µs/op         31912 ops/s  (10000 iters)
+  sm4_encrypt_4096b                 1944.18 µs/op           514 ops/s  (10000 iters)
+  sm4_decrypt_4096b                 1901.09 µs/op           526 ops/s  (10000 iters)
 
   明文: 16384B → 密文: 16400B (overhead: 16B = PKCS7 padding)
-  sm4_encrypt_16384b                 127.98 µs/op          7814 ops/s  (10000 iters)
-  sm4_decrypt_16384b                 125.18 µs/op          7989 ops/s  (10000 iters)
+  sm4_encrypt_16384b                7573.66 µs/op           132 ops/s  (10000 iters)
+  sm4_decrypt_16384b                7571.13 µs/op           132 ops/s  (10000 iters)
 
   明文: 65536B → 密文: 65552B (overhead: 16B = PKCS7 padding)
-  sm4_encrypt_65536b                 519.66 µs/op          1924 ops/s  (10000 iters)
-  sm4_decrypt_65536b                 505.27 µs/op          1979 ops/s  (10000 iters)
+  sm4_encrypt_65536b               31020.02 µs/op            32 ops/s  (10000 iters)
+  sm4_decrypt_65536b               30200.18 µs/op            33 ops/s  (10000 iters)
 
 ━━━ 3. Field Index vs 全表扫描 ━━━
   等值查询: status=1 (1/3 数据命中)
   直接测试 storage.scan_filtered()，绕过 Plan Cache
 
-  full_scan_n=100                      7.32 µs/op        136687 ops/s  (1000 iters)
-  scan_filter_n=100                   11.18 µs/op         89469 ops/s  (1000 iters)
-  indexed_eq_n=100                    24.41 µs/op         40968 ops/s  (1000 iters)
-  indexed_and_n=100                   32.56 µs/op         30710 ops/s  (1000 iters)
-  → Field Index vs 全表扫描+过滤: 0.46x
+  full_scan_n=100                      6.87 µs/op        145539 ops/s  (1000 iters)
+  scan_filter_n=100                    9.16 µs/op        109111 ops/s  (1000 iters)
+  indexed_eq_n=100                    21.11 µs/op         47373 ops/s  (1000 iters)
+  indexed_and_n=100                   28.43 µs/op         35170 ops/s  (1000 iters)
+  → Field Index vs 全表扫描+过滤: 0.43x
 
-  full_scan_n=500                     35.52 µs/op         28150 ops/s  (1000 iters)
-  scan_filter_n=500                   46.09 µs/op         21695 ops/s  (1000 iters)
-  indexed_eq_n=500                    99.36 µs/op         10065 ops/s  (1000 iters)
-  indexed_and_n=500                  142.67 µs/op          7009 ops/s  (1000 iters)
-  → Field Index vs 全表扫描+过滤: 0.46x
+  full_scan_n=500                     42.17 µs/op         23716 ops/s  (1000 iters)
+  scan_filter_n=500                   53.67 µs/op         18632 ops/s  (1000 iters)
+  indexed_eq_n=500                   108.20 µs/op          9242 ops/s  (1000 iters)
+  indexed_and_n=500                  144.90 µs/op          6901 ops/s  (1000 iters)
+  → Field Index vs 全表扫描+过滤: 0.50x
 
-  full_scan_n=2000                   213.70 µs/op          4680 ops/s  (1000 iters)
-  scan_filter_n=2000                 278.51 µs/op          3591 ops/s  (1000 iters)
-  indexed_eq_n=2000                  514.89 µs/op          1942 ops/s  (1000 iters)
-  indexed_and_n=2000                 649.93 µs/op          1539 ops/s  (1000 iters)
-  → Field Index vs 全表扫描+过滤: 0.54x
+  full_scan_n=2000                   204.62 µs/op          4887 ops/s  (1000 iters)
+  scan_filter_n=2000                 277.41 µs/op          3605 ops/s  (1000 iters)
+  indexed_eq_n=2000                  492.99 µs/op          2028 ops/s  (1000 iters)
+  indexed_and_n=2000                 629.71 µs/op          1588 ops/s  (1000 iters)
+  → Field Index vs 全表扫描+过滤: 0.56x
 
 ━━━ 4. Zone Map 剪枝 ━━━
   范围查询: age > N (不同选择性)
   直接测试 storage.scan_filtered()，绕过 Plan Cache
 
-  scan_filter_wide_n=500              46.97 µs/op         21292 ops/s  (1000 iters)
-  range_wide_n=500                   125.99 µs/op          7937 ops/s  (1000 iters)
-  range_mid_n=500                    125.64 µs/op          7959 ops/s  (1000 iters)
-  range_narrow_n=500                 125.53 µs/op          7966 ops/s  (1000 iters)
+  scan_filter_wide_n=500              54.19 µs/op         18454 ops/s  (1000 iters)
+  range_wide_n=500                   130.43 µs/op          7667 ops/s  (1000 iters)
+  range_mid_n=500                    131.60 µs/op          7599 ops/s  (1000 iters)
+  range_narrow_n=500                 130.73 µs/op          7649 ops/s  (1000 iters)
   → 窄范围 vs 宽范围加速比: 1.00x
 
-  scan_filter_wide_n=2000            266.65 µs/op          3750 ops/s  (1000 iters)
-  range_wide_n=2000                  570.50 µs/op          1753 ops/s  (1000 iters)
-  range_mid_n=2000                   613.61 µs/op          1630 ops/s  (1000 iters)
-  range_narrow_n=2000                596.33 µs/op          1677 ops/s  (1000 iters)
-  → 窄范围 vs 宽范围加速比: 0.96x
+  scan_filter_wide_n=2000            228.46 µs/op          4377 ops/s  (1000 iters)
+  range_wide_n=2000                  528.52 µs/op          1892 ops/s  (1000 iters)
+  range_mid_n=2000                   526.72 µs/op          1899 ops/s  (1000 iters)
+  range_narrow_n=2000                558.71 µs/op          1790 ops/s  (1000 iters)
+  → 窄范围 vs 宽范围加速比: 0.95x
 
 ━━━ 5. Plan Cache ━━━
   重复查询模式: 首次规划 vs 缓存命中
 
-  plan_cache_miss                    558.55 µs/op          1790 ops/s  (5000 iters)
-  plan_cache_hit                     588.26 µs/op          1700 ops/s  (5000 iters)
-  → 缓存命中加速比: 0.95x
+  plan_cache_miss                    469.37 µs/op          2131 ops/s  (5000 iters)
+  plan_cache_hit                     523.81 µs/op          1909 ops/s  (5000 iters)
+  → 缓存命中加速比: 0.90x
   缓存统计: entries=1, total_hits=0
 
 ━━━ 6. 自适应存储策略 ━━━
@@ -116,21 +116,21 @@
 ━━━ 7. 端到端 DSQP 综合性能 ━━━
   含压缩+可能加密的完整读写路径
 
-  e2e_insert                          10.50 µs/op         95265 ops/s  (5000 iters)
-  e2e_scan_all                      5111.03 µs/op           196 ops/s  (1000 iters)
-  e2e_select_filtered               3217.69 µs/op           311 ops/s  (2000 iters)
-  e2e_select_range                  2364.83 µs/op           423 ops/s  (2000 iters)
-  e2e_update                        1327.67 µs/op           753 ops/s  (3000 iters)
-  e2e_delete                        1260.94 µs/op           793 ops/s  (2000 iters)
+  e2e_insert                          10.54 µs/op         94862 ops/s  (5000 iters)
+  e2e_scan_all                      5216.79 µs/op           192 ops/s  (1000 iters)
+  e2e_select_filtered               3226.33 µs/op           310 ops/s  (2000 iters)
+  e2e_select_range                  2397.43 µs/op           417 ops/s  (2000 iters)
+  e2e_update                        2274.49 µs/op           440 ops/s  (3000 iters)
+  e2e_delete                        1321.92 µs/op           756 ops/s  (2000 iters)
 
 ━━━ 8. 点查性能（get by key）━━━
   测试主键点查: record_cache 缓存反序列化 Row
 
-  get_cold_cache                       0.12 µs/op       8000000 ops/s  (5000 iters)
-  get_hot_cache                        0.11 µs/op       9000900 ops/s  (10000 iters)
-  e2e_get_by_pk                      115.42 µs/op          8664 ops/s  (5000 iters)
-  scan_for_1_of_1000                 116.53 µs/op          8582 ops/s  (1000 iters)
-  → 热缓存 vs 冷缓存加速比: 1.13x
+  get_cold_cache                       0.12 µs/op       8264463 ops/s  (5000 iters)
+  get_hot_cache                        0.11 µs/op       9099181 ops/s  (10000 iters)
+  e2e_get_by_pk                      115.93 µs/op          8626 ops/s  (5000 iters)
+  scan_for_1_of_1000                 116.19 µs/op          8606 ops/s  (1000 iters)
+  → 热缓存 vs 冷缓存加速比: 1.10x
 
 ━━━ 汇总 ━━━
   本次测试覆盖 Phase 5-7 全部优化项:

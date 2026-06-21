@@ -342,7 +342,7 @@ impl GpuContext {
         let mut chunk_bufs: Vec<Option<ChunkBufs>> = Vec::with_capacity(num_chunks);
         let mut results: Vec<Vec<f32>> = vec![Vec::new(); num_chunks];
 
-        for chunk_idx in 0..num_chunks {
+        for (chunk_idx, desc_set) in descriptor_sets.iter().enumerate().take(num_chunks) {
             let slot = chunk_idx % 2;
 
             if chunk_idx >= 2 {
@@ -375,7 +375,7 @@ impl GpuContext {
             let writes: Vec<_> = (0..3)
                 .map(|i| {
                     vk::WriteDescriptorSet::default()
-                        .dst_set(descriptor_sets[chunk_idx])
+                        .dst_set(*desc_set)
                         .dst_binding(i as u32)
                         .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
                         .buffer_info(std::slice::from_ref(&infos[i]))
@@ -385,7 +385,7 @@ impl GpuContext {
 
             let push = [(dim as u32).to_le_bytes(), (chunk_count as u32).to_le_bytes()].concat();
             let wg = (chunk_count as u32).div_ceil(256);
-            record_slot(slot, descriptor_sets[chunk_idx], &push, wg)?;
+            record_slot(slot, *desc_set, &push, wg)?;
             submit_slot(slot)?;
 
             chunk_bufs.push(Some(ChunkBufs { data_buf, dist_buf, count: chunk_count }));

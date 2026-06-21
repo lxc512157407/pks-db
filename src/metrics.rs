@@ -30,11 +30,9 @@ pub struct MetricsSnapshot {
 impl MetricsSnapshot {
     /// 平均延迟（微秒）；无查询时返回 0 避免除零
     pub fn avg_latency_us(&self) -> u64 {
-        if self.query_count == 0 {
-            0
-        } else {
-            self.total_latency_us / self.query_count
-        }
+        self.total_latency_us
+            .checked_div(self.query_count)
+            .unwrap_or(0)
     }
 }
 

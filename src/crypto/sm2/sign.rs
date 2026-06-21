@@ -7,7 +7,6 @@
 use super::super::big_int::U256;
 use super::super::constant_time::{constant_time_eq, crypto_retry_backoff};
 use super::super::ec::{EcPoint, Sm2Curve};
-use super::super::rng;
 use super::super::sm3::Sm3Hash;
 use super::key::Sm2KeyPair;
 use super::key::{compute_za, DEFAULT_ID};
@@ -28,7 +27,7 @@ impl Sm2Signature {
 
     /// 带用户标识的签名
     ///
-    /// 使用 CSPRNG 生成随机数 k，按 GB/T 32918.2-2016 第 6.2 节生成签名。
+    /// 使用 hedged nonce 生成随机数 k，按 GB/T 32918.2-2016 第 6.2 节生成签名。
     /// 添加最大重试次数防止随机源异常导致无限循环。
     pub fn sign_with_id(keypair: &Sm2KeyPair, message: &[u8], id: &[u8]) -> PksResult<Self> {
         let curve = Sm2Curve::params();
@@ -46,10 +45,13 @@ impl Sm2Signature {
             // S2.9：指数退避，避免随机源异常时高频忙等
             crypto_retry_backoff(retry);
 
-            // 生成随机数 k ∈ [1, n-1]
-            let mut k_bytes = [0u8; 32];
-            rng::fill_random(&mut k_bytes)?;
-            let k = U256::from_bytes_be(&k_bytes)?;
+            // S14.3：hedged nonce（确定性前缀 + 随机扰动）
+            // 抗 bad RNG：即使 CSPRNG 失效，确定性前缀仍提供熵
+            // 抗故障注入：每次签名 k 不同（aux_random 每次刷新）
+            let k = crate::crypto::hedged_nonce::generate_hedged_nonce(
+                &keypair.private_key,
+                message,
+            )?;
 
             // 计算签名核心数学；r/s 任一为 0 或 r+d=0 时重试
             if let Some((r, s)) = Self::compute_r_s(&e, &keypair.private_key, &k, &curve, &g) {
@@ -66,7 +68,7 @@ impl Sm2Signature {
     /// GB/T 32918.5-2012 附录 A.2 给出了完整的签名示例，要求对照固定
     /// (dA, k, M, IDA) → (r, s) 向量逐字节验证。生产代码必须使用
     /// [`sign`](Self::sign) / [`sign_with_id`](Self::sign_with_id)，
-    /// 它们用 CSPRNG 生成 k，禁止复用。
+    /// 它们用 hedged nonce 生成 k，禁止复用。
     ///
     /// 标记为 `#[doc(hidden)]` 是因为该接口仅供 KAT 测试调用，不应出现在
     /// rustdoc 公开文档中（铁律 17 私有函数测试策略方案 2）。

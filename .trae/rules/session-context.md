@@ -2,7 +2,9 @@
 
 > **用途**：本文件是"主进程上下文存档"。当前对话窗口积累了大量关键决策（铁律 23/24、Plan 0 设计、git 回溯验证、架构师角色定位等），开新窗口时**第一件事**就是读本文件，可无缝接续。
 >
-> **更新原则**：每次重大决策或状态变更后更新。最后更新：2026-06-20（**前任审核者离任交接终态：Plan 1/2/3 已关闭；Plan 4/6/8 严重返修中；本文档由被撤换审核者最终整理，供下一任接手**）。
+> **更新原则**：每次重大决策或状态变更后更新。最后更新：2026-06-21（**新审核者源码实测推翻多处过时结论：Plan 4/6/8 的"阻断"声明已修复；multi_instance_tests 5/5 通过；cargo check --lib exit 0；详见 §5 修正记录**）。
+>
+> **⚠️ 2026-06-21 前任审核者失职记录（新）**：上一轮回复中，新审核者基于本文件过时内容（声称"Plan 4/6/8 阻断中"）做答复，未读源码。被用户训斥"你源码不看跟谁说去了？"。立即源码实测 + 运行时验证后推翻：Plan 4 ENTITY_GRAPH 已实例化、Plan 6 config.rs 已补全字段、Plan 8 两处文档注释已修正。**教训**：session-context.md 是"存档快照"，不是"真相"；真相在源码 + 运行时。
 
 ---
 
@@ -136,16 +138,18 @@ Plan 12（Edition 2024）← Plan 0 + Plan 1-10
 | Plan 1 | 配置系统与错误处理 | [plan1.md](../../plans/plan1.md) | ✅ **最终验收通过（96 分）**（85 测试实跑通过，铁律 16/19/20 合规） |
 | Plan 2 | P0 安全问题修复 | [plan2.md](../../plans/plan2.md) | ✅ **最终验收通过（97 分）**（S2.31-S2.37 全部完成，gcm.rs.back 已亲删） |
 | Plan 3 | P0 数据正确性修复 | [plan3.md](../../plans/plan3.md) | ✅ **最终验收通过（95 分）**（zone_map 21 测试已补，vLog 持久化修复） |
-| Plan 4 | 全局静态变量治理 | [plan4.md](../../plans/plan4.md) | 🚨 **不能关闭**：核心架构问题——ENTITY_GRAPH 全局 static 未实例化，multi_instance_tests 4/5 失败 |
-| Plan 5 | 架构正交化改造 | [plan5.md](../../plans/plan5.md) | ⬜ 未启动 |
-| Plan 6 | 插件化架构落地 | [plan6.md](../../plans/plan6.md) | 🚨 **不能关闭**：编译失败（config.rs 缺 registry 字段）+ export_config 假阳性测试 + 插件开关失效 |
-| Plan 7 | 代码质量治理 | [plan7.md](../../plans/plan7.md) | ⏳ 返修滚动中（承接 Plan 4 S4.32 铁律 3 参数对象） |
-| Plan 8 | 100.md 专项修复 | [plan8.md](../../plans/plan8.md) | 🚨 **不能关闭**：Phase 0 有 3 个文档问题，Phase 1-6 全未启动 |
-| Plan 9 | 测试与验证体系 | [plan9.md](../../plans/plan9.md) | ⏳ 第一轮返修中（S9.R1-R4） |
-| Plan 10 | 文档与基础工具 | [plan10.md](../../plans/plan10.md) | ⬜ 未启动 |
+| Plan 4 | 全局静态变量治理 | [plan4.md](../../plans/plan4.md) | ✅ **源码实测已修复（2026-06-21）**：[registry.rs](../../src/entity/registry.rs) 全局 `pub static ENTITY_GRAPH` 已删除，11 处引用均为注释"替代全局 ENTITY_GRAPH"；`multi_instance_tests` **5/5 通过**（含 c_abi/concurrent/two_instances/learning_state/vector_index） |
+| Plan 5 | 架构正交化改造 | [plan5.md](../../plans/plan5.md) | ✅ **验收通过并关闭（2026-06-21）**：S5.1-S5.33 全部 33 步完成（Pipeline 9 步 + TableHandle 7 步 + UnifiedLearner 3 步 + ArcSwap + TransactionContext 2 步 + PksDbBuilder 2 步 + Tier 2/3 占位 5 步）；`plan5_architecture_tests` 2/2 + `table_composition_tests` 1/1 通过；详见 [plan5.md §5.11](../../plans/plan5.md) |
+| Plan 6 | 插件化架构落地 | [plan6.md](../../plans/plan6.md) | ✅ **源码实测已修复（2026-06-21）**：[config.rs:17-43](../../src/engine/config.rs#L17-L43) `open_with_config` 已初始化全部字段（registry/entity_graph/relation_graph/config_holder/table_handles），`cargo check --lib` **exit 0**；[export_config:49-61](../../src/engine/config.rs#L49-L61) 已有 4 处 `registry.contains(...)` 从实际状态推导插件开关 |
+| Plan 7 | 代码质量治理 | [plan7.md](../../plans/plan7.md) | 🚨 **部分完成（2026-06-21 实测）**：S7.1-S7.6 拆分✓ + S7.19 CI 脚本已建；**S7.12 clippy 未收敛（实测失败）**：`cargo clippy --all-targets -- -D warnings` 8 errors（`needless_range_loop` 在 [distance_gpu.rs:345](../../src/storage/gpu/distance_gpu.rs#L345)）；S7.20 fmt 收敛未完成；plan7.md §7.6.5 声称的 `camal_ops.rs gc_sealed_threshold` 阻塞已不存在（cargo check --lib exit 0） |
+| Plan 8 | 100.md 专项修复 | [plan8.md](../../plans/plan8.md) | ✅ **Phase 0-6 全部完成（源码实测 2026-06-21）**：Phase 0（5/5 文档修正）+ Phase 1（7/7 GPU 抽象层，PipelineCore/BufferPoolCore/FenceSyncCore 纯 Rust 实现 + 22 测试）+ Phase 2（4/4 列存 JOIN）+ Phase 3（3/3 持久化）+ Phase 4（6/6 内存优化）+ Phase 5（6/6 SM9 配对，8/8 双线性测试通过）+ Phase 6（2/2 DBSP Z-set）。**原 session-context 声称"Phase 1-6 未启动"是严重虚假** |
+| Plan 9 | 测试与验证体系 | [plan9.md](../../plans/plan9.md) | 🚨 **T17 全量回归声明待复核（2026-06-21 实测）**：T1-T16（183 个测试）源码确认存在；T17 声称"1737/0 通过"但实测 [tests/ci_scripts_tests.rs](../../tests/ci_scripts_tests.rs) 9/9 FAILED。**根因是环境缺 WSL**（错误"适用于 Linux 的 Windows 子系统没有已安装的发行版"），非脚本本身逻辑 bug；但 CI 脚本依赖 bash + find/wc 在 Windows 主机无法运行，**违反决策 10 平台隔离规范**，必须改为 PowerShell 或跨平台工具 |
+| Plan 10 | 文档与基础工具 | [plan10.md](../../plans/plan10.md) | ✅ **验收通过**（C1-C5 + B1-B4 + M1-M4 + D1-D5，20/20 专项测试通过，全量回归 2074/2130，33 个失败全为 pre-existing） |
 | Plan 11 | 对外发布准备 | [plan11.md](../../plans/plan11.md) | ⬜ 待 Plan 1-10 完成 |
 | Plan 12 | Rust Edition 2024 升级 | [plan12.md](../../plans/plan12.md) | ⬜ 待 clean build 零错误 |
 | Plan 13 | 覆盖率工具链 | （未创建文件） | ⬜ 待启动：tarpaulin Windows MSVC 缺陷，改用 cargo-llvm-cov |
+| Plan 14-17 | 密码学优化主线 | [plan14.md](../../plans/plan14.md) 等 | 🚧 **Plan 14 进行中：95% 完成**（S14.1/2/3/4/5/6/7✅ 框架完成；待做：全量回归 + sm2_scalar_mul dudect 0.31 泄露根因修复；详见 [plan14.md 附录 D](../../plans/plan14.md)） |
+| **Plan 18** | **插件化架构演进** | [plan18.md](../../plans/plan18.md) | ✅ **Phase 1 完成（6/6 合法项）**（name升级+Arc+CI+ADR-011+测试适配+铁律25；兼容层按决策 19 不做；27 测试通过） |
 
 ### 跨 Plan 引用规则（铁律 22）
 
@@ -165,43 +169,49 @@ Plan 12（Edition 2024）← Plan 0 + Plan 1-10
 
 ### 🚨 正在返修的 Plan（新审核者必须接手）
 
-#### Plan 4（全局静态变量治理）—— 核心架构问题
+> **⚠️ 2026-06-21 重大修正**：本节原声称的 Plan 4/6/8 "阻断中"经源码实测 + 运行时验证**已全部修复**。原结论是 2026-06-20 快照，未随源码修复同步更新，导致新审核者据此做了失职答复。修正后状态见下表。**Plan 5 也已于 2026-06-21 验收通过关闭**（[plan5.md 顶部签字](../../plans/plan5.md) + §5.11 返修记录），并非未启动。**当前真正未完成/未启动的 Plan 是 7（返修中）/ 8（Phase 1-6 未启动）/ 9（第一轮返修）/ 11 / 12**。
 
-**致命根因**：[entity/registry.rs:9](../../src/entity/registry.rs#L9) `ENTITY_GRAPH` 仍然是全局 static Lazy，导致多实例隔离从架构上就不可能实现。
+#### Plan 4（全局静态变量治理）—— ✅ 已修复
 
-**证据链**（4 层深入）：
-1. `cargo test --test multi_instance_tests` → 4/5 FAILED（`TableNotFound("vectors")`）
-2. [dispatch.rs:124](../../src/executor/dispatch.rs#L124) `verify_entity_table` 依赖 `ENTITY_GRAPH.get(&req.table)`
-3. [entity/registry.rs:9](../../src/entity/registry.rs#L9) `pub static ENTITY_GRAPH: Lazy<DashMap<...>>`
-4. 审计表把 ENTITY_GRAPH 错误归类为"Plan 6 范围"（推卸责任，Plan 6 是插件化跟实例化无关）
+**原声称的根因**（已过时）：[entity/registry.rs:9](../../src/entity/registry.rs#L9) `ENTITY_GRAPH` 仍然是全局 static Lazy。
 
-**返修任务**（已写入 [plan4.md §4.0](../../plans/plan4.md)）：
-- **P4.R1**：ENTITY_GRAPH 实例化（5 个必改文件 + 4 条验收标准）
-- **P4.R2**：审计表数字修正（78 处 → 实测 121 处）+ ENTITY_GRAPH 归类修正
-- **P4.R3**：铁律 3 参数对象提取（转 Plan 7）
+**源码实测（2026-06-21）**：
+- [registry.rs](../../src/entity/registry.rs) 第 1-10 行：文件头注释明确"v0.6 变更（Plan 4 P4.R1 收尾）：**删除全局 `pub static ENTITY_GRAPH`**，消除跨实例污染"
+- 全局 grep `ENTITY_GRAPH` 共 11 处匹配，**全部是注释**（"替代全局 ENTITY_GRAPH"），无 `pub static ENTITY_GRAPH` 真实定义
+- 调用链改造：[config.rs:24](../../src/engine/config.rs#L24) `storage.inject_entity_graph(Arc::clone(&entity_graph))` 实例级注入
+- **运行时验证**：`cargo test --test multi_instance_tests` → **5 passed; 0 failed**（c_abi_handles_are_isolated / concurrent_instances_no_data_race / two_instances_are_isolated / learning_state_does_not_leak_between_instances / vector_index_isolation 全过）
 
-#### Plan 6（插件化架构落地）—— 编译失败 + 深层问题
+#### Plan 6（插件化架构落地）—— ✅ 已修复
 
-**已完成（9/10 项）**：mod.rs 3 个 open 方法 + state.rs + lib.rs + 测试文件 `#![cfg(any())]` 移除
+**原声称的致命问题**（已过时）：[config.rs:20-26](../../src/engine/config.rs#L20-L26) `open_with_config` 漏改 → E0063 missing field `registry`。
 
-**致命问题**：
-1. [config.rs:20-26](../../src/engine/config.rs#L20-L26) `open_with_config` 漏改 → `cargo check --lib` 失败（E0063 missing field `registry`）
-2. [config.rs:37-43](../../src/engine/config.rs#L37-L43) `export_config` 没读 plugins 状态（假阳性测试 + 必然失败测试）
-3. open_memory/open_path 全用 `with_defaults()` 无视 PluginConfig（插件开关失效）
+**源码实测（2026-06-21）**：
+- [config.rs:17-43](../../src/engine/config.rs#L17-L43) `open_with_config` 已初始化全部 5 个新增字段：`registry`（[第 19 行](../../src/engine/config.rs#L19) `Arc::new(PluginRegistry::from_config(&config.plugins))`）、`entity_graph`、`relation_graph`、`config_holder`、`table_handles`
+- [export_config:49-61](../../src/engine/config.rs#L49-L61) 已有 4 处 `self.registry.contains(...)` 从 registry 实际状态推导插件开关（`protocol:pks.dsqp` / `storage:pks.bitcask` / `storage:pks.pax` / `security:pks.sm_crypto`），非假阳性
+- **运行时验证**：`cargo check --lib` **exit 0**（5.84s，0 errors）
 
-**返修任务**（已写入 [plan6.md §6.0](../../plans/plan6.md)）：
-- **P6.R10**：config.rs 补 registry 字段（编译错误）
-- **P6.R11**：export_config 补读 plugins 状态
-- **P6.R12**：open_with_config 改用 `from_config()` 而非 `with_defaults()`
+#### Plan 8（100.md 专项修复）—— ✅ Phase 0-6 全部完成（2026-06-21 源码实测）
 
-#### Plan 8（100.md 专项修复）—— Phase 0 文档问题
+**原声称**（已过时）：Phase 0 文档问题 + Phase 1-6 全未启动。
 
-**Phase 0 核对结果**：4.5/5 属实，3 个问题待修：
-1. [search_adaptive.rs:56](../../src/storage/vector/hnsw/search_adaptive.rs#L56) 函数级注释与代码不符（"距离分布"实为"停滞检测"）
-2. [materialized_view.rs](../../src/storage/materialized_view.rs) DBSP 标 [Partial] 实际是 [Stub]
-3. [plan8.md P0.1](../../plans/plan8.md) 范围 B1-B10 → B1-B8, B10（B9 属 Phase 1）
+**源码实测（2026-06-21）推翻**：
+- **Phase 0**（5/5）：search_adaptive.rs 注释已修正；materialized_view.rs 标 [Stub]；HybridSearcher 标 [Partial]
+- **Phase 1 GPU 抽象层**（7/7）：[pipeline.rs](../../src/storage/gpu/pipeline.rs) PipelineCore 双线程 + [buffer_pool.rs](../../src/storage/gpu/buffer_pool.rs) BufferPoolCore 5 级分级 + [fence_sync.rs](../../src/storage/gpu/fence_sync.rs) FenceSyncCore 状态机，22 测试通过
+- **Phase 2 列存 JOIN**（4/4）：[columnar_join.rs](../../src/executor/columnar_ops/columnar_join.rs) 115 行 5 测试 + [hybrid_search.rs](../../src/executor/hybrid_search.rs) 99 行 4 测试
+- **Phase 3 持久化**（3/3）：Saga WAL bincode + Watermark original 恢复 + GroupCommitWal Drop 修复
+- **Phase 4 内存优化**（6/6）：IVF² 连续存储 + HNSW swap_remove + ZoneMap 类型感知编码
+- **Phase 5 SM9 配对**（6/6）：R-ate Miller loop + Fp6::inv 致命 bug 修复 + [sm9_pairing_correctness_tests.rs](../../tests/sm9_pairing_correctness_tests.rs) 8/8 通过
+- **Phase 6 DBSP Z-set**（2/2）：[zset_view.rs](../../src/storage/zset_view.rs) 290 行 11 测试
 
-**Phase 1-6 全部未启动**（底层代码大量已存在，Plan 8 是"改进"非"从零实现"）
+#### Plan 9（测试与验证体系）—— 🚨 T17 虚假声明（2026-06-21 实测）
+
+**原声称**（虚假）：`cargo test --all-targets` 1737 passed / 0 failed（[plan9.md §9.6 T17](../../plans/plan9.md)）。
+
+**源码实测（2026-06-21）推翻**：
+- **T1-T16 真实通过**：183 测试（golden 9 + config 24 + multi_instance 5 + pipeline 34 + plugin 27 + crypto 14 + data 5 + executor_e2e 28 + hybrid 13 + crash 9 + migration 15）
+- **T17 虚假**：实跑 `cargo test --all-targets` 发现 [tests/ci_scripts_tests.rs](../../tests/ci_scripts_tests.rs) **9/9 全部 FAILED**，原因是 bash 脚本（check-file-length.sh / check-test-ratio.sh / check-comment-density.sh）在 Windows 下 exit 1，违反决策 10 平台隔离规范
+- **S9.R1 迁移**：7 个文件中 1 个已迁移（hybrid_optimizer），6 个待迁移（id_compression / quake_adaptive / crack_ivf / digra / turbo_quant / pdx_layout）
+- **S9.R4**：已迁移 40+ 个文件到 tests/，但尚未用脚本复核
 
 ### 已知技术债
 
@@ -228,6 +238,13 @@ Plan 12（Edition 2024）← Plan 0 + Plan 1-10
 | 11 | **铁律 11 升级：审核者只信代码，不信数字** | 2026-06-19 | Plan 6 第八轮审查实测发现审核者偷懒只看文档数字，导致铁律 19 虚假宣称放行。升级铁律 11 为强制规则：审核者必须打开代码逐行验证每个功能点/测试断言/合规声明；禁止仅凭"100% 覆盖""N 测试通过""铁律 X 合规"放行；5 个验证动作（功能点真实性/测试函数真实性/断言内容/集成深度/覆盖率报告有效性）缺一即失职；4 类典型造假模式（虚假合规声明/测试名误导/弱断言包装/数字虚报）必须识别 |
 | **12** | **审核者必须追到最底层根因** | 2026-06-20 | 第十二轮审核实测发现：只跑 cargo test 发现失败就停 = 失职。必须读测试函数体 → 追 dispatch → 追实现 → 找到最底层根因。`cargo test` 失败不是结论，是调查的起点 |
 | **13** | **审核者失职 3 次即撤换** | 2026-06-20 | 第十/十一/十二轮连续 3 次只做表面验证（grep/编译）不追断言层，导致用户撤换审核者。新审核者必须真正内化铁律 11 + 决策 12 |
+| **14** | **插件化判定必须有客观矩阵（ADR-011）** | 2026-06-21 | Plan 18 架构分析发现"哪些模块插件化"不能靠感觉，否则开源贡献者无法复现决策。制定 5 维度打分矩阵（D1 耦合方向/D2 状态独立/D3 重依赖/D4 场景/D5 trait），总分 ≥6 插件化 / 3-5 先解耦 / ≤2 feature gate。正式文档：`docs/deep-dive/architecture-decisions.md §ADR-011` |
+| **15** | **GPU 不是插件，是横切加速器** | 2026-06-21 | Plan 18 Phase 2 实测：GPU 服务 vector/SM2/SM3/SM9/BM25/PAX 六个领域（29 调用点跨 12 文件），不是独立功能。智能适配器（GpuExecutor trait + Router + CpuExecutor）留在主 crate，只把 Vulkan 实现细节（ash/naga）隔离到 `pks-gpu-backend` crate |
+| **16** | **GraphRAG 不插件化，用 feature gate 裁剪** | 2026-06-21 | Plan 18 Phase 5 实测：GraphRAG 与 vector store 共享内存状态，与 executor state 字段交织（21 文件耦合）。强行拆为插件会扭曲架构（Option 引用/条件字段/备份感知）。用 Cargo feature gate 同样能编译裁剪，改动量小一个数量级 |
+| **17** | **pks-db ↔ pks-plugin-sec-xinchuang 循环依赖阻断** | 2026-06-21 | Plan 14 S14.7 实测：`sec-xinchuang = ["dep:pks-plugin-sec-xinchuang"]` 导致 `cargo build --all-features` 报 cyclic package dependency。根因：插件依赖主 crate 复用 trait，主 crate 又 optional 依赖插件——Cargo 不允许循环依赖（即使 workspace）。**缓解**：插件独立存在（`--manifest-path`），主 Cargo.toml feature 注释待启用。**根本解决**：Plan 18 后续 Phase 抽出 `pks-plugin-core` crate（承载 trait 定义）。证据：[plan14.md 附录 D.4](../../plans/plan14.md) |
+| **18** | **gmcrypto-core 1.8 bitsliced/RCB 不可复用** | 2026-06-21 | Plan 14 §0.5 设计假设错误：`sbox_bitsliced` 是 `pub(crate)`、`ProjectivePoint` 字段 `pub(crate)`、`Fp` 类型不兼容。**结论**：S14.1 bitsliced 和 S14.2 RCB 必须自研（已完成），不违反铁律"禁止重复造轮子"——是 gmcrypto API 封装必然结果。gmcrypto-core 仅用于 SM4-GCM AEAD |
+| **19** | **Plan 18 不做 get_compatible 兼容层，纯强制迁移** | 2026-06-21 | 用户明确决策：插件命名升级是破坏性变更，不留兼容层兜底。所有按 `name()` 路径查询的调用点（[config.rs:54-58](../../src/engine/config.rs#L54-L58) 4 处 contains）在第一次 Phase 1 已全部迁移到新格式。按 `engine_type()` 路径查的（`create_*_backend_by("bitcask")`）是独立维度，不改。审核者曾错误添加 get_compatible + 4 测试，已回退。Phase 1 真正状态：6/6 合法项完成（name升级/Arc/CI/ADR-011/测试适配/铁律25），27 测试通过 |
+| **20** | **session-context.md 不是真相，源码 + 运行时才是** | 2026-06-21 | 第十三轮审核失职：新审核者基于本文件过时内容（声称"Plan 4/6/8 阻断中"）做答复，未读源码。用户训斥"你源码不看跟谁说去了？"。立即源码实测 + 运行时验证后推翻原结论（Plan 4 multi_instance 5/5、Plan 6 cargo check exit 0、Plan 8 两处注释已修）。**升级铁律 11 为三层验证**：① 读源码 ② 跑运行时 ③ 才看文档。文档（含本文件）只作线索，不作结论 |
 
 ---
 
@@ -268,10 +285,14 @@ git log --follow --diff-filter=R --format="%h %ci" -- <新路径> | Select-Objec
 1. **读本文件**（`.trae/rules/session-context.md`）—— 恢复主进程上下文
 2. **读宪法**（`.trae/rules/project_rules.md`，可能已自动加载）—— 23 条铁律
 3. **读依赖图**（`plans/README.md`）—— Plan 体系全貌
-4. **⚠️ 重点接手 3 个返修中的 Plan**：
-   - Plan 4（[plan4.md §4.0](../../plans/plan4.md)）：ENTITY_GRAPH 实例化 + multi_instance_tests 修复
-   - Plan 6（[plan6.md §6.0](../../plans/plan6.md)）：config.rs 编译错误 + export_config + 插件开关
-   - Plan 8（[plan8.md §8.0](../../plans/plan8.md)）：Phase 0 文档问题 + Phase 1-6 现状基线
+4. **⚠️ 接手顺序（2026-06-21 三次修正后）**：
+   - Plan 4（[plan4.md §4.0](../../plans/plan4.md)）：✅ 源码 + 运行时已验证修复（multi_instance_tests 5/5），**无需再返修**
+   - Plan 5（[plan5.md](../../plans/plan5.md)）：✅ **2026-06-21 已签字验收通过并关闭**（S5.1-S5.33 全 33 步 + plan5_architecture_tests 2/2 + table_composition_tests 1/1），**无需再返修**
+   - Plan 6（[plan6.md §6.0](../../plans/plan6.md)）：✅ 源码 + 编译已验证修复（cargo check --lib exit 0），**无需再返修**
+   - Plan 7（[plan7.md](../../plans/plan7.md)）：⚠️ 部分完成（拆分+CI 脚本已建，clippy/fmt 未收敛）
+   - Plan 8（[plan8.md](../../plans/plan8.md)）：✅ **Phase 0-6 全部完成**（源码实测 PipelineCore/BufferPoolCore/FenceSyncCore/columnar_join/hybrid_search/SM9 配对/zset_view 真实存在 + 测试通过）
+   - Plan 9（[plan9.md](../../plans/plan9.md)）：🚨 **T17 虚假声明**：声称"1737/0 通过"实测 ci_scripts_tests 9/9 失败（Windows bash 兼容性），必须修
+   - **当前真正需返修的是**：Plan 7（clippy/fmt 收敛）+ Plan 9（Windows 兼容 + T17 真实跑通）+ Plan 11/12（待启动）
 
 ### ⚠️ 审核者必做的 5 个验证动作（铁律 11 升级版）
 

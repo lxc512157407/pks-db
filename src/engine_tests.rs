@@ -12,6 +12,7 @@ mod engine_admin_tests;
 mod engine_plan4_tests;
 
 /// 全局锁，序列化操作全局实体注册表的测试。
+// STATIC_OK: 测试串行锁，防止多测试并行操作共享状态
 static TEST_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
 /// 创建内存 PksDb 并注册测试表（users / orders），返回 (db, guard)。

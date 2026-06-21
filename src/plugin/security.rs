@@ -18,7 +18,7 @@ pub struct SmCryptoPlugin;
 
 impl Plugin for SmCryptoPlugin {
     fn name(&self) -> &str {
-        "sm_crypto"
+        "security:pks.sm_crypto"
     }
 
     fn version(&self) -> (u32, u32, u32) {

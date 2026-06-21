@@ -12,6 +12,7 @@ pub mod big_int;
 pub mod constant_time;
 pub mod ec;
 mod ec_helpers;
+pub mod ec_rcb;
 pub mod field;
 pub mod kdf;
 pub mod retry;
@@ -20,6 +21,12 @@ pub mod sm2;
 pub mod sm3;
 pub mod sm4;
 pub mod sm9;
+
+// safegcd 模逆（S14.6）— 基于 crypto-bigint 0.7 的 thin wrapper，常驻主 crate
+pub mod safegcd;
+
+// hedged nonce（S14.3）— 确定性 + 随机扰动，抗 bad RNG + 抗故障注入
+pub mod hedged_nonce;
 
 // 重新导出核心类型
 pub use sm2::Sm2KeyPair;

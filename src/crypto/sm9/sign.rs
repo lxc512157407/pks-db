@@ -9,7 +9,6 @@ use super::super::big_int::U256;
 use super::super::constant_time::{constant_time_eq, crypto_retry_backoff};
 use super::super::ec::{EcPoint, Sm9Curve};
 use super::super::field::Fp;
-use super::super::rng;
 use super::g2::{ec2_add, ec2_scalar_mul, g2_generator, EcPoint2};
 use super::key::{fp12_to_bytes, hash_to_scalar, Sm9UserKey};
 use crate::error::{PksError, PksResult};
@@ -48,10 +47,13 @@ impl Sm9Signature {
             // S2.10: 重试添加指数退避，避免随机源异常时高频忙等
             crypto_retry_backoff(retry);
 
-            // 生成随机数 r
-            let mut r_bytes = [0u8; 32];
-            rng::fill_random(&mut r_bytes)?;
-            let r = U256::from_bytes_be(&r_bytes)?;
+            // S14.3：hedged nonce（确定性前缀 + 随机扰动）
+            // 种子为用户私钥标量 t2 = (ks + h1)^{-1} mod n（dB 的离散对数）
+            // 抗 bad RNG / 抗故障注入，与 SM2 sign 保持一致（铁律 8 全局修复）
+            let r = crate::crypto::hedged_nonce::generate_hedged_nonce(
+                &user_key.private_scalar,
+                message,
+            )?;
             if r.is_zero() || !r.lt(&curve.n) {
                 continue;
             }

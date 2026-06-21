@@ -46,8 +46,8 @@ impl BitcaskBackend {
             let block = BlockIndex {
                 min_key: row.key,
                 max_key: row.key,
-                min_values: row.values.iter().map(|v| encode_value_for_zonemap(v)).collect(),
-                max_values: row.values.iter().map(|v| encode_value_for_zonemap(v)).collect(),
+                min_values: row.values.iter().map(encode_value_for_zonemap).collect(),
+                max_values: row.values.iter().map(encode_value_for_zonemap).collect(),
                 offset,
                 length: data.len() as u32,
                 row_count: 1,

@@ -86,7 +86,7 @@ pub fn tate_pairing_g2(p: &EcPoint, q: &EcPoint2, curve: &Sm9Curve) -> Fp12 {
 //   - Fp12::inv 不返回 Option（零元无意义，整个配对已退化）
 
 /// SM9 最终幂硬部分常量 A3 = 6s + 5
-const SM9_A3: u128 = 0x2400_0000_0021_5D941;
+const SM9_A3: u128 = 0x0002_4000_0000_0215_D941;
 
 /// SM9 最终幂硬部分常量 A2（128 位，源自标准参数推导）
 const SM9_A2: u128 = 0xD800_0000_0190_62ED_0000_B98B_0CB2_7659;
@@ -218,7 +218,7 @@ fn for_each_bit_after_top<F: FnMut(usize, bool)>(n: &U256, mut f: F) {
 /// T 的来源：BN 曲线参数 s 满足 p = p(s)，n = n(s)，T = 6s+2。
 /// SM9 选择的 s 使得 T = 0x2400000000215D93E（66 位）。
 /// 循环 T 的二进制位（跳过最高位 bit 65），然后做 Frobenius 收尾两步。
-const T_LOOP_PARAM: u128 = 0x2400_0000_0021_5D93E;
+const T_LOOP_PARAM: u128 = 0x0002_4000_0000_0215_D93E;
 
 /// T_LOOP_PARAM 的有效位数（不含最高位），用于 Miller loop 循环范围
 /// 0x2400000000215D93E 的 bit_length = 66，跳过最高位后循环 65 步

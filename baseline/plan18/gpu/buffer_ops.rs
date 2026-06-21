@@ -1,0 +1,314 @@
+/// GPU Buffer 管理与命令提交辅助方法
+///
+/// 提供 GpuContext 的 buffer 创建/上传/下载/销毁操作
+/// 以及通用的 GPU 命令录制和提交辅助方法
+use super::types::GpuContext;
+
+#[cfg(feature = "gpu")]
+use ash::vk;
+#[cfg(feature = "gpu")]
+use ash::vk::Handle;
+
+#[cfg(feature = "gpu")]
+impl GpuContext {
+    /// 创建 Vulkan Buffer
+    pub(crate) fn create_buffer(
+        &self,
+        size: u64,
+        usage: vk::BufferUsageFlags,
+    ) -> Result<vk::Buffer, String> {
+        let buf_info = vk::BufferCreateInfo::default()
+            .size(size)
+            .usage(usage)
+            .sharing_mode(vk::SharingMode::EXCLUSIVE);
+        unsafe { self.device.create_buffer(&buf_info, None) }
+            .map_err(|e| format!("Failed to create buffer: {}", e))
+    }
+
+    /// 上传 f32 数据到 GPU buffer
+    pub(crate) fn upload_buffer(&self, buf: vk::Buffer, data: &[f32]) -> Result<(), String> {
+        let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
+        let mem_type = self
+            .find_memory_type(
+                mem_reqs.memory_type_bits,
+                vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+            )
+            .ok_or("No suitable memory type")?;
+        let alloc_info = vk::MemoryAllocateInfo::default()
+            .allocation_size(mem_reqs.size)
+            .memory_type_index(mem_type);
+        let memory = unsafe { self.device.allocate_memory(&alloc_info, None) }
+            .map_err(|e| format!("Failed to allocate memory: {}", e))?;
+        unsafe {
+            self.device
+                .bind_buffer_memory(buf, memory, 0)
+                .map_err(|e| format!("Failed to bind memory: {}", e))?;
+            let ptr = self
+                .device
+                .map_memory(memory, 0, mem_reqs.size, vk::MemoryMapFlags::empty())
+                .map_err(|e| format!("Failed to map memory: {}", e))?;
+            std::ptr::copy_nonoverlapping(data.as_ptr(), ptr as *mut f32, data.len());
+            self.device.unmap_memory(memory);
+        }
+        self.buffer_mem.write().insert(buf.as_raw(), memory);
+        Ok(())
+    }
+
+    /// 从 GPU buffer 下载 f32 数据
+    ///
+    /// 若 buffer 已 bind memory（在 buffer_mem 中有记录），直接 map 读取；
+    /// 否则分配+bind 新 memory（向后兼容旧调用路径）。
+    pub(crate) fn download_buffer(
+        &self,
+        buf: vk::Buffer,
+        count: usize,
+    ) -> Result<Vec<f32>, String> {
+        use ash::vk::Handle;
+        let raw = buf.as_raw();
+        let existing = self.buffer_mem.read().get(&raw).copied();
+        let memory = if let Some(m) = existing {
+            m
+        } else {
+            // 旧路径：buffer 尚未 bind memory，这里分配并 bind
+            let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
+            let mem_type = self
+                .find_memory_type(
+                    mem_reqs.memory_type_bits,
+                    vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+                )
+                .ok_or("No suitable memory type")?;
+            let alloc_info = vk::MemoryAllocateInfo::default()
+                .allocation_size(mem_reqs.size)
+                .memory_type_index(mem_type);
+            let memory = unsafe { self.device.allocate_memory(&alloc_info, None) }
+                .map_err(|e| format!("Failed to allocate memory: {}", e))?;
+            unsafe {
+                self.device
+                    .bind_buffer_memory(buf, memory, 0)
+                    .map_err(|e| format!("Failed to bind memory: {}", e))?;
+            }
+            self.buffer_mem.write().insert(raw, memory);
+            memory
+        };
+        let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
+        unsafe {
+            let ptr = self
+                .device
+                .map_memory(memory, 0, mem_reqs.size, vk::MemoryMapFlags::empty())
+                .map_err(|e| format!("Failed to map memory: {}", e))?;
+            let result = std::slice::from_raw_parts(ptr as *const f32, count).to_vec();
+            self.device.unmap_memory(memory);
+            Ok(result)
+        }
+    }
+
+    /// 释放 buffer 及其关联的 device memory
+    pub(crate) fn destroy_buffer(&self, buf: vk::Buffer) {
+        let mem = self.buffer_mem.write().remove(&buf.as_raw());
+        unsafe {
+            self.device.destroy_buffer(buf, None);
+            if let Some(m) = mem {
+                self.device.free_memory(m, None);
+            }
+        }
+    }
+
+    /// 给 buffer 分配并 bind HOST_VISIBLE|HOST_COHERENT memory（默认属性）
+    ///
+    /// 用于 GPU 写入目标 buffer（如 dist_buf），必须在使用前完成 bind。
+    pub(crate) fn bind_buffer_memory_default(&self, buf: vk::Buffer) -> Result<(), String> {
+        let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
+        let mem_type = self
+            .find_memory_type(
+                mem_reqs.memory_type_bits,
+                vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+            )
+            .ok_or("No suitable memory type")?;
+        let alloc_info = vk::MemoryAllocateInfo::default()
+            .allocation_size(mem_reqs.size)
+            .memory_type_index(mem_type);
+        let memory = unsafe { self.device.allocate_memory(&alloc_info, None) }
+            .map_err(|e| format!("Failed to allocate memory: {}", e))?;
+        unsafe {
+            self.device
+                .bind_buffer_memory(buf, memory, 0)
+                .map_err(|e| format!("Failed to bind memory: {}", e))?;
+        }
+        self.buffer_mem.write().insert(buf.as_raw(), memory);
+        Ok(())
+    }
+
+    /// 查找满足属性的内存类型索引
+    pub(crate) fn find_memory_type(
+        &self,
+        type_bits: u32,
+        properties: vk::MemoryPropertyFlags,
+    ) -> Option<u32> {
+        let mem_props = unsafe {
+            self.instance
+                .get_physical_device_memory_properties(self.physical_device)
+        };
+        (0..mem_props.memory_type_count).find(|&i| {
+            (type_bits & (1 << i)) != 0
+                && mem_props.memory_types[i as usize]
+                    .property_flags
+                    .contains(properties)
+        })
+    }
+
+    /// 上传 u32 数据到 GPU buffer
+    pub(crate) fn upload_buffer_u32(&self, buf: vk::Buffer, data: &[u32]) -> Result<(), String> {
+        let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
+        let mem_type = self
+            .find_memory_type(
+                mem_reqs.memory_type_bits,
+                vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+            )
+            .ok_or("No suitable memory type")?;
+        let alloc_info = vk::MemoryAllocateInfo::default()
+            .allocation_size(mem_reqs.size)
+            .memory_type_index(mem_type);
+        let memory = unsafe { self.device.allocate_memory(&alloc_info, None) }
+            .map_err(|e| format!("Failed to allocate memory: {}", e))?;
+        unsafe {
+            self.device
+                .bind_buffer_memory(buf, memory, 0)
+                .map_err(|e| format!("Failed to bind memory: {}", e))?;
+            let ptr = self
+                .device
+                .map_memory(memory, 0, mem_reqs.size, vk::MemoryMapFlags::empty())
+                .map_err(|e| format!("Failed to map memory: {}", e))?;
+            std::ptr::copy_nonoverlapping(data.as_ptr(), ptr as *mut u32, data.len());
+            self.device.unmap_memory(memory);
+        }
+        self.buffer_mem.write().insert(buf.as_raw(), memory);
+        Ok(())
+    }
+
+    /// 从 GPU buffer 下载 u32 数据
+    ///
+    /// 若 buffer 已 bind memory，直接 map 读取；否则分配+bind（向后兼容）。
+    pub(crate) fn download_buffer_u32(
+        &self,
+        buf: vk::Buffer,
+        count: usize,
+    ) -> Result<Vec<u32>, String> {
+        use ash::vk::Handle;
+        let raw = buf.as_raw();
+        let existing = self.buffer_mem.read().get(&raw).copied();
+        let memory = if let Some(m) = existing {
+            m
+        } else {
+            let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
+            let mem_type = self
+                .find_memory_type(
+                    mem_reqs.memory_type_bits,
+                    vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+                )
+                .ok_or("No suitable memory type")?;
+            let alloc_info = vk::MemoryAllocateInfo::default()
+                .allocation_size(mem_reqs.size)
+                .memory_type_index(mem_type);
+            let memory = unsafe { self.device.allocate_memory(&alloc_info, None) }
+                .map_err(|e| format!("Failed to allocate memory: {}", e))?;
+            unsafe {
+                self.device
+                    .bind_buffer_memory(buf, memory, 0)
+                    .map_err(|e| format!("Failed to bind memory: {}", e))?;
+            }
+            self.buffer_mem.write().insert(raw, memory);
+            memory
+        };
+        let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
+        unsafe {
+            let ptr = self
+                .device
+                .map_memory(memory, 0, mem_reqs.size, vk::MemoryMapFlags::empty())
+                .map_err(|e| format!("Failed to map memory: {}", e))?;
+            let result = std::slice::from_raw_parts(ptr as *const u32, count).to_vec();
+            self.device.unmap_memory(memory);
+            Ok(result)
+        }
+    }
+
+    /// 等待 fence（确保上一次 GPU 操作完成）
+    pub(crate) fn wait_fence(&self) -> Result<(), String> {
+        unsafe {
+            self.device
+                .wait_for_fences(&[self.fence], true, u64::MAX)
+                .map_err(|e| format!("Failed to wait fence: {}", e))
+        }
+    }
+
+    /// 重置 fence + 提交命令 + 等待完成
+    pub(crate) fn submit_and_wait(&self) -> Result<(), String> {
+        unsafe {
+            self.device
+                .reset_fences(&[self.fence])
+                .map_err(|e| format!("Failed to reset fence: {}", e))?;
+            let submit_info =
+                vk::SubmitInfo::default().command_buffers(std::slice::from_ref(&self.cmd_buf));
+            self.device
+                .queue_submit(self.queue, &[submit_info], self.fence)
+                .map_err(|e| format!("Failed to submit: {}", e))?;
+            self.device
+                .wait_for_fences(&[self.fence], true, u64::MAX)
+                .map_err(|e| format!("Failed to wait fence: {}", e))
+        }
+    }
+
+    /// 录制 compute dispatch 命令（含 memory barrier）
+    pub(crate) fn record_dispatch(
+        &self,
+        pipeline: vk::Pipeline,
+        pipeline_layout: vk::PipelineLayout,
+        descriptor_sets: &[vk::DescriptorSet],
+        push_data: &[u8],
+        workgroup_count: u32,
+    ) -> Result<(), String> {
+        unsafe {
+            self.device
+                .reset_command_buffer(self.cmd_buf, vk::CommandBufferResetFlags::RELEASE_RESOURCES)
+                .map_err(|e| format!("Failed to reset cmd buf: {}", e))?;
+            let begin_info = vk::CommandBufferBeginInfo::default()
+                .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+            self.device
+                .begin_command_buffer(self.cmd_buf, &begin_info)
+                .map_err(|e| format!("Failed to begin command buffer: {}", e))?;
+            self.device
+                .cmd_bind_pipeline(self.cmd_buf, vk::PipelineBindPoint::COMPUTE, pipeline);
+            self.device.cmd_bind_descriptor_sets(
+                self.cmd_buf,
+                vk::PipelineBindPoint::COMPUTE,
+                pipeline_layout,
+                0,
+                descriptor_sets,
+                &[],
+            );
+            self.device.cmd_push_constants(
+                self.cmd_buf,
+                pipeline_layout,
+                vk::ShaderStageFlags::COMPUTE,
+                0,
+                push_data,
+            );
+            self.device
+                .cmd_dispatch(self.cmd_buf, workgroup_count, 1, 1);
+            let barrier = vk::MemoryBarrier::default()
+                .src_access_mask(vk::AccessFlags::SHADER_WRITE)
+                .dst_access_mask(vk::AccessFlags::TRANSFER_READ);
+            self.device.cmd_pipeline_barrier(
+                self.cmd_buf,
+                vk::PipelineStageFlags::COMPUTE_SHADER,
+                vk::PipelineStageFlags::TRANSFER,
+                vk::DependencyFlags::empty(),
+                &[barrier],
+                &[],
+                &[],
+            );
+            self.device
+                .end_command_buffer(self.cmd_buf)
+                .map_err(|e| format!("Failed to end command buffer: {}", e))
+        }
+    }
+}

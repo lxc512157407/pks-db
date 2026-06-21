@@ -13,9 +13,10 @@ use std::collections::BTreeMap;
 /// public API（AltIndex）不足以覆盖 ART 的 Inner 分裂/Leaf 冲突等内部路径，
 /// 因此放宽可见性以满足 tests/alt_index_art_tests.rs 的隔离测试需求。
 #[doc(hidden)]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub enum ArtNode {
     /// 空节点
+    #[default]
     Empty,
     /// 叶子节点
     Leaf { key: i64, value: usize },
@@ -24,6 +25,7 @@ pub enum ArtNode {
         children: BTreeMap<u8, Box<ArtNode>>,
     },
 }
+
 
 impl ArtNode {
     /// 创建空节点

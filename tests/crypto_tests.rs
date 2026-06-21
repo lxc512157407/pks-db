@@ -13,6 +13,7 @@
 
 use pks_db::crypto::constant_time::constant_time_eq;
 use pks_db::crypto::sm2::{Sm2KeyPair, Sm2Signature};
+use pks_db::crypto::sm4::Sm4Cipher;
 use pks_db::crypto::sm9::Sm9MasterKey;
 use zeroize::Zeroize;
 
@@ -82,6 +83,13 @@ fn sm2_keypair_implements_zeroize_on_drop() {
 fn sm9_master_key_implements_zeroize_on_drop() {
     fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
     assert_zeroize_on_drop::<Sm9MasterKey>();
+}
+
+/// Sm4Cipher 实现 ZeroizeOnDrop（编译期 trait 约束验证）
+#[test]
+fn sm4_cipher_implements_zeroize_on_drop() {
+    fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
+    assert_zeroize_on_drop::<Sm4Cipher>();
 }
 
 // ============================================================================

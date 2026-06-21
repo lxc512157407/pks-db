@@ -112,8 +112,7 @@ pub struct Sm9UserKey {
     pub user_id: Vec<u8>,
     /// 私钥点 dB（G1 椭圆曲线上的点）
     pub private_key: EcPoint,
-    /// 私钥标量 t2 = (ks + h1)^{-1} mod n（用于密钥解封等运算）
-    #[allow(dead_code)]
+    /// 私钥标量 t2 = (ks + h1)^{-1} mod n（S14.3 hedged nonce 种子 + 密钥解封运算）
     pub(crate) private_scalar: U256,
     /// 主公钥（G2 点）
     pub master_public: EcPoint2,

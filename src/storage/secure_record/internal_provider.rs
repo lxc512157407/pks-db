@@ -8,8 +8,12 @@ use super::types::{EncryptedBlob, ENC_SM4_GCM};
 use crate::crypto::sm2::Sm2Signature;
 use crate::error::{PksError, PksResult};
 use crate::storage::CryptoGuard;
+use zeroize::ZeroizeOnDrop;
 
 /// 项目内置 Provider。
+///
+/// 安全：sm4_key / guard 在 Drop 时通过 ZeroizeOnDrop 自动清零。
+#[derive(ZeroizeOnDrop)]
 pub struct InternalProvider {
     guard: CryptoGuard,
     sm4_key: [u8; 16],
