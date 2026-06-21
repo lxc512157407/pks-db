@@ -1,3 +1,5 @@
+//! 实现成熟度: [Partial]
+//!
 /// One Permutation Hashing (OPH) 文本去重
 ///
 /// 论文: "Near-Duplicate Text Alignment with One Permutation Hashing"

@@ -20,6 +20,8 @@
 //! - rrf: RRF 融合算法 + 混合查询模式选择
 //! - hybrid: 混合搜索引擎（BM25 + HNSW + RRF）
 //! - predictor: 查询负载预测器
+//!
+//! 实现成熟度: [Full]
 
 mod hybrid;
 mod index;

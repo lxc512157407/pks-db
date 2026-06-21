@@ -1,5 +1,7 @@
 //! HPC-ColPali 多向量文档压缩器
 //!
+//! 实现成熟度: [Partial]
+//!
 //! 论文: HPC-ColPali (KDD 2025 Workshop)
 //! K-Means 量化将 patch 嵌入压缩为 1-byte 码字索引，
 //! 注意力引导剪枝只保留 top-p% 最重要的 patch。

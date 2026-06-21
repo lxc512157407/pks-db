@@ -1,5 +1,7 @@
 //! PQ（Product Quantization）压缩相关功能
 //!
+//! 实现成熟度: [Full]
+//!
 //! 包含：
 //! - enable_pq: 启用 PQ 压缩（训练码本并编码所有向量）
 //! - encode_pq: 编码单个向量

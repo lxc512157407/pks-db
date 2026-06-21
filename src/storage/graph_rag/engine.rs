@@ -7,6 +7,8 @@
 //!   4. RRF 融合（文本 + 向量）
 //!   5. 图感知重排序
 //!   6. 返回增强结果
+//!
+//! 实现成熟度: [Partial]
 
 use std::collections::HashMap;
 use std::sync::Mutex;

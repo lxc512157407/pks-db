@@ -2,6 +2,8 @@
 //!
 //! 这些函数服务于 `g2` 模块的生成元构造与 hash-to-curve 流程，
 //! 不属于 G2 对外公开的运算接口，故独立于此文件。
+//!
+//! 实现成熟度: [Partial]（辅助 G2 运算，与 `g2.rs` 同属 SM9 配对链路，整体成熟度受 `ec2_double` bug 影响）
 
 use super::super::big_int::U256;
 use super::super::ec::Sm9Curve;

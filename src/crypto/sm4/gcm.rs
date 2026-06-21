@@ -7,6 +7,8 @@
 //!
 //! S2.6: 强制支持 AAD（关联数据认证），禁止裸 GCM 无 AAD 模式。
 //! S2.18: 从 `sm4.rs` 拆分至本文件，`sm4.rs` ≤ 300 行。
+//!
+//! 实现成熟度: [Full]
 
 use super::super::constant_time::constant_time_eq;
 use super::super::rng;

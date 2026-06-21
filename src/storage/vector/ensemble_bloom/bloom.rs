@@ -1,5 +1,7 @@
 //! Ensemble Learned Bloom Filter
 //!
+//! 实现成熟度: [Partial]
+//!
 //! 论文: Ensemble Learned Bloom Filter (ICML 2025)
 //! 多个小模型代替一个大模型，假阳性率显著降低。
 

@@ -1,5 +1,7 @@
 //! 引擎类型定义与路由配置
 //!
+//! 实现成熟度: [Partial]
+//!
 //! 包含引擎类型枚举、路由器配置结构体及其默认值实现。
 
 use super::super::distance::DistanceMetric;

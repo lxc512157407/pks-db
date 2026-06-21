@@ -4,6 +4,8 @@
 //!
 //! S2.15: 使用 `zeroize::ZeroizeOnDrop` 自动在离开作用域时擦除私钥，
 //! 替代手写的 `Drop` + `write_volatile`，保证不遗漏字段并避免被优化掉。
+//!
+//! 实现成熟度: [Full]
 
 use super::super::big_int::U256;
 use super::super::ec::{EcPoint, Sm2Curve};

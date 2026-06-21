@@ -1,6 +1,8 @@
 //! 近似聚合函数
 //!
 //! 提供近似 COUNT、SUM、AVG 聚合计算。
+//!
+//! 实现成熟度: [Partial]
 
 use super::sampling::{calculate_sample_size, uniform_sample, ApproxParams};
 use serde::{Deserialize, Serialize};

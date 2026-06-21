@@ -2,6 +2,8 @@
 //!
 //! 使用主动学习（Active Learning）搜索 Bitcask 引擎最优参数。
 //! 成本模型基于 Bitcask 物理特性（append 写、rotate 构建列索引、GC 全量重写）。
+//!
+//! 实现成熟度: [Partial]
 
 use serde::{Deserialize, Serialize};
 

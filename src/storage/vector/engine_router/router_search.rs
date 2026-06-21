@@ -1,3 +1,4 @@
+//! 实现成熟度: [Partial]
 /// 多引擎向量搜索路由器 — 搜索操作
 use super::super::hnsw::VectorId;
 use super::super::quake_adaptive::IndexCandidate;

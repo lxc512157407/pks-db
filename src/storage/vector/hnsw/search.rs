@@ -1,5 +1,7 @@
 //! HNSW 标准搜索和 FAVOR 过滤搜索
 //!
+//! 实现成熟度: [Partial]
+//!
 //! 标准搜索（search）：Ada-ef 动态 ef 计算 + 多层贪心下降 + 底层 beam search
 //! FAVOR 过滤搜索（search_filtered）：向量搜索 + 结构化过滤融合（SIGMOD 2026）
 

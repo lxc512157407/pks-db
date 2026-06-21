@@ -1,5 +1,8 @@
+//! 实现成熟度: [Partial]
+//!
+//! Vamana 图配置
+
 use crate::storage::vector::DistanceMetric;
-/// Vamana 图配置
 use serde::{Deserialize, Serialize};
 
 /// Vamana graph configuration

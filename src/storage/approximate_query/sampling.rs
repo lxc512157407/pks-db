@@ -1,6 +1,8 @@
 //! 采样策略与参数定义
 //!
 //! 包含采样策略枚举、近似查询参数和基础采样函数。
+//!
+//! 实现成熟度: [Partial]
 
 use serde::{Deserialize, Serialize};
 

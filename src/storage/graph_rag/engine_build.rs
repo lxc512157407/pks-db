@@ -1,6 +1,8 @@
 //! GraphRAG Engine — 结果构建与响应序列化
 //!
 //! 从 engine.rs 拆出：build_results + build_entity_community_map + 响应构建函数
+//!
+//! 实现成熟度: [Partial]
 
 use std::collections::HashMap;
 

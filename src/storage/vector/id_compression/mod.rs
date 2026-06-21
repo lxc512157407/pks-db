@@ -1,5 +1,7 @@
 //! 向量 ID 无损压缩模块（Lossless Vector ID Compression — Meta/arXiv 2025）
 //!
+//! 实现成熟度: [Partial]
+//!
 //! 核心思想：HNSW 邻居列表和 IVF 倒排列表中的向量 ID（u32/u64）
 //! 存在大量冗余，利用以下特性进行无损压缩：
 //! 1. **排序无关性**：邻居/倒排列表中的 ID 顺序不影响搜索结果

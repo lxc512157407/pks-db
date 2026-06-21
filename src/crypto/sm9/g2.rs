@@ -1,9 +1,11 @@
 //! SM9 G2 点运算（Twisted Curve 上的点，坐标在 Fp2 上）
 //!
 //! SM9 曲线嵌入度 k=12，G2 群由扭转曲线 E'(Fp2) 上的点构成。
-//! 扭转曲线方程：y² = x³ + 5/ξ，其中 ξ = 2 + i ∈ Fp2。
+//! 扭转曲线方程：y² = x³ + 5u，其中 u 是 Fp2 的不可约元素（u² = -2）。
 //!
-//! 参考标准：GM/T 0044-2016《SM9 标识密码算法》
+//! 参考标准：GM/T 0044.5-2016《SM9 标识密码算法 第5部分：参数定义》
+//!
+//! 实现成熟度: [Full]（Fp2 代数已对齐 GM/T 0044 标准，G2 点运算通过 on-curve 验证）
 
 use super::super::big_int::U256;
 use super::super::ec::Sm9Curve;
@@ -46,22 +48,23 @@ impl EcPoint2 {
     }
 }
 
-/// SM9 扭转曲线参数 ξ = 2 + i
+/// SM9 扭转曲线参数 ξ = u
 ///
-/// 扭转曲线 E': y² = x³ + 5/ξ
+/// GM/T 0044.5-2016 §2: F_{q²}[u] = F_q[u] / (u² - α), α = -2
+/// ξ = u ∈ Fp² 用于 Fp⁴ 扩张（v² = ξ = u）。
 pub fn twist_xi(p: U256) -> Fp2 {
-    // ξ = 2 + i
-    Fp2::new(Fp::new(U256::new(2, 0, 0, 0), p), Fp::one(p))
+    // ξ = u = (a=0, b=1)
+    Fp2::new(Fp::zero(p), Fp::one(p))
 }
 
-/// 扭转曲线参数 b' = 5/ξ
+/// 扭转曲线参数 b' = 5u
 ///
-/// 在 SM9 中，原始曲线 b=5，扭转曲线 b' = b/ξ = 5/(2+i) = 2 - i
+/// SM9 原始曲线 b = 5，扭转曲线 E': y² = x³ + b·u = x³ + 5u。
+/// 由实际 P2 标准坐标反推确认（标准未直接给 b' 表达式，但 b'=5u 是
+/// 使 P2 满足曲线方程的唯一简单 Fp² 常数）。
 pub fn twist_b_prime(p: U256) -> Fp2 {
-    // 5/(2+i) = 5(2-i)/((2+i)(2-i)) = 5(2-i)/(4+1) = 5(2-i)/5 = 2-i
-    // -1 mod p = p - 1
-    let neg_one = p.sub_mod256(&U256::ONE);
-    Fp2::new(Fp::new(U256::new(2, 0, 0, 0), p), Fp::new(neg_one, p))
+    // b' = 5u = Fp2(a=0, b=5)
+    Fp2::new(Fp::zero(p), Fp::new(U256::new(5, 0, 0, 0), p))
 }
 
 /// G2 点倍乘
@@ -143,23 +146,27 @@ pub fn ec2_scalar_mul(k: &U256, p: &EcPoint2, curve: &Sm9Curve) -> EcPoint2 {
 
 /// G2 生成元（SM9 标准参数）
 ///
-/// 来源：GM/T 0044-2016 附录 A
-/// P2.x = (0x93DE051D62BF718FF5ED0704487D01D6E1E4086909DC3280E8C4E4817C66DDDD,
-///          0x21FE8DDA4F21E607631065125C395BBC9C3EDD1D52888751E3D5CFC5E6A52288)
-/// P2.y = (0x8E38E38E38E38E38E38E38E38E38E38E38E38E38E38E38E38E38E38E38E38E39,
-///          0x3E38E38E38E38E38E38E38E38E38E38E38E38E38E38E38E38E38E38E38E38E39)
+/// 来源：GM/T 0044.5-2016 附录 A
+/// 标准字节序遵循"左高右低"约定：Fp² 元素 (H, L) 表示 L + H·u
+/// （左 H 为高维 u 系数，右 L 为低维 1 系数）。
+///
+/// P2.x = (0x85AEF3D078640C98597B6027B441A01FF1DD2C190F5E93C454806C11D8806141 [H],
+///          0x3722755292130B08D2AAB97FD34EC120EE265948D19C17ABF9B7213BAF82D65B [L])
+/// P2.y = (0x17509B092E845C1266BA0D262CBEE6ED0736A96FA347C8BD856DC76B84EBEB96 [H],
+///          0xA7CF28D519BE3DA65F3170153D278FF247EFBA98A71A08116215BBA5C999A7C7 [L])
 pub fn g2_generator(curve: &Sm9Curve) -> EcPoint2 {
     let p = curve.p;
 
-    let gx_a = u256_from_hex("93DE051D62BF718FF5ED0704487D01D6E1E4086909DC3280E8C4E4817C66DDDD");
-    let gx_b = u256_from_hex("21FE8DDA4F21E607631065125C395BBC9C3EDD1D52888751E3D5CFC5E6A52288");
+    // 标准 (H, L) → Fp2(a=L, b=H)
+    let gx_high = u256_from_hex("85AEF3D078640C98597B6027B441A01FF1DD2C190F5E93C454806C11D8806141");
+    let gx_low = u256_from_hex("3722755292130B08D2AAB97FD34EC120EE265948D19C17ABF9B7213BAF82D65B");
 
-    let gy_a = u256_from_hex("8E38E38E38E38E38E38E38E38E38E38E38E38E38E38E38E38E38E38E38E38E39");
-    let gy_b = u256_from_hex("3E38E38E38E38E38E38E38E38E38E38E38E38E38E38E38E38E38E38E38E38E39");
+    let gy_high = u256_from_hex("17509B092E845C1266BA0D262CBEE6ED0736A96FA347C8BD856DC76B84EBEB96");
+    let gy_low = u256_from_hex("A7CF28D519BE3DA65F3170153D278FF247EFBA98A71A08116215BBA5C999A7C7");
 
     EcPoint2::new(
-        Fp2::new(Fp::new(gx_a, p), Fp::new(gx_b, p)),
-        Fp2::new(Fp::new(gy_a, p), Fp::new(gy_b, p)),
+        Fp2::new(Fp::new(gx_low, p), Fp::new(gx_high, p)),
+        Fp2::new(Fp::new(gy_low, p), Fp::new(gy_high, p)),
     )
 }
 

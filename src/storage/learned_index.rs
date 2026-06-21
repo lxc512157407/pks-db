@@ -9,6 +9,8 @@
 //!   - LAI (Learned Adaptive Index, SIGMOD'25) — 学习型索引结构
 //!   - VEGA (ICDE'24) — 自适应向量索引
 //!   - The Case for Learned Index Structures (Kraska et al., SIGMOD'18)
+//!
+//! 实现成熟度: [Partial]
 
 mod learned_index_helpers;
 

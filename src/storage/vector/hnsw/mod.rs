@@ -1,5 +1,7 @@
 //! HNSW (Hierarchical Navigable Small World) 向量索引核心
 //!
+//! 实现成熟度: [Full]
+//!
 //! 用于 AI Agent 的语义搜索和相似度检索。纯 Rust 自研实现。
 //!
 //! 核心算法（参考 Malkov & Yashunin, TPAMI 2018）：

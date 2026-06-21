@@ -1,5 +1,8 @@
+//! 实现成熟度: [Partial]
+//!
+//! PQ 配置和编解码器结构定义
+
 use crate::storage::vector::DistanceMetric;
-/// PQ 配置和编解码器结构定义
 use serde::{Deserialize, Serialize};
 
 /// PQ configuration

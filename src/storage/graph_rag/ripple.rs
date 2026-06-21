@@ -2,6 +2,8 @@
 //!
 //! 从种子实体出发，沿知识图谱边向外扩散。
 //! 每跳衰减权重，热点实体（HourglassSketch）获得加成。
+//!
+//! 实现成熟度: [Partial]
 
 use std::collections::{HashMap, VecDeque};
 

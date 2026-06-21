@@ -1,5 +1,7 @@
 //! GNN-RAG 图神经检索器
 //!
+//! 实现成熟度: [Partial]
+//!
 //! 论文: GNN-RAG (ACL Findings 2025, UMN)
 //! GNN 学习节点重要性，多跳推理 F1 提升 8.9-15.5%。
 

@@ -1,8 +1,11 @@
+//! 实现成熟度: [Partial]
+//!
+//! Vamana 图构建和搜索
+
 use super::super::helpers::{OrderedFloat, SimpleRng};
 use super::super::pq::PqCodec;
 use super::config::VamanaConfig;
 use serde::{Deserialize, Serialize};
-/// Vamana 图构建和搜索
 use std::collections::{BinaryHeap, HashSet};
 
 /// Vamana graph node

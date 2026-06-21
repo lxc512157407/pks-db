@@ -9,6 +9,8 @@
 //! - 透明集成，上层无需感知
 //! - 可选启用（环境变量 PKSDB_CRYPTO_GUARD=1）
 //! - 性能优先：SM3 哈希 < 1µs/行，不影响写入吞吐
+//!
+//! 实现成熟度: [Partial]
 
 mod guard;
 mod guard_helpers;

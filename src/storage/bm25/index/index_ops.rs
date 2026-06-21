@@ -1,3 +1,5 @@
+//! 实现成熟度: [Full]
+//!
 /// BM25 索引文档插入/删除操作
 use std::collections::HashMap;
 

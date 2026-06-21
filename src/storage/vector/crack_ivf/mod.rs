@@ -1,5 +1,7 @@
 //! CrackIVF: 自适应分区索引（Cracking Vector Index — VLDB 2025）
 //!
+//! 实现成熟度: [Partial]
+//!
 //! 核心思想：传统 IVF 需要预先训练聚类中心，冷启动时无法搜索。
 //! CrackIVF 将"数据库 cracking"思想引入向量索引：
 //! 1. 初始状态：不训练，直接暴力搜索（零索引延迟）

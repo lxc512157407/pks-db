@@ -6,6 +6,8 @@
 //! - 公钥加密（Part 4）
 //!
 //! 依赖：big_int、field、ec、sm3（全部自研）
+//!
+//! 实现成熟度: [Full]
 
 mod encrypt;
 mod key;

@@ -1,3 +1,5 @@
+//! 实现成熟度: [Full]
+///
 /// 标量量化 (Scalar Quantization) 模块
 ///
 /// 将 float32 向量压缩为 int8 向量，压缩比 4:1。

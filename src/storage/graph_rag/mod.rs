@@ -8,6 +8,8 @@
 //!   - engine: GraphRagEngine 统一编排
 //!   - gnn_search: GNN 增强搜索（GNN-RAG + D-RAG + DIGRA）
 //!   - tests: 单元测试
+//!
+//! 实现成熟度: [Partial]
 
 mod community;
 mod engine;

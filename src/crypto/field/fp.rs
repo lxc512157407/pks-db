@@ -1,7 +1,9 @@
 //! 素数域 GF(p) 和二次扩域 GF(p^2) 实现
 //!
 //! - Fp：素数域元素（SM2/SM9 共用）
-//! - Fp2：二次扩域元素 a + b·i，i² = -1（SM9 配对需要）
+//! - Fp2：二次扩域元素 a + b·u，u² = -2（SM9 配对需要，GM/T 0044.5-2016 §2）
+//!
+//! 实现成熟度: [Full]（Fp/Fp2 域算术已完整实现并有 KAT 覆盖）
 
 use super::super::big_int::U256;
 
@@ -91,14 +93,14 @@ impl Fp {
 }
 
 // ═══════════════════════════════════════════════════════════════
-// Fp2 — 二次扩域 GF(p^2)，元素形式 a + b·i，i² = -1
+// Fp2 — 二次扩域 GF(p^2)，元素形式 a + b·u，u² = -2（GM/T 0044.5-2016 §2）
 // ═══════════════════════════════════════════════════════════════
 
-/// 二次扩域元素 a + b·i
+/// 二次扩域元素 a + b·u（u² = -2）
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fp2 {
-    pub a: Fp, // 实部
-    pub b: Fp, // 虚部
+    pub a: Fp, // 1 的系数（低维分量）
+    pub b: Fp, // u 的系数（高维分量）
 }
 
 impl Fp2 {
@@ -144,25 +146,28 @@ impl Fp2 {
         }
     }
 
-    /// 乘法：(a + bi)(c + di) = (ac - bd) + (ad + bc)i，因为 i² = -1
+    /// 乘法：(a + bu)(c + du) = (ac - 2bd) + (ad + bc)u，因为 u² = -2
     pub fn mul(&self, other: &Self) -> Self {
         let ac = self.a.mul(&other.a);
         let bd = self.b.mul(&other.b);
         let ad = self.a.mul(&other.b);
         let bc = self.b.mul(&other.a);
+        let two = Fp::new(U256::new(2, 0, 0, 0), self.a.p);
         Self {
-            a: ac.sub(&bd), // ac - bd
-            b: ad.add(&bc), // ad + bc
+            a: ac.sub(&bd.mul(&two)), // ac - 2bd（u² = -2）
+            b: ad.add(&bc),           // ad + bc
         }
     }
 
-    /// 平方：(a + bi)² = (a² - b²) + 2abi
+    /// 平方：(a + bu)² = (a² - 2b²) + 2abu
     pub fn sqr(&self) -> Self {
         let ab = self.a.mul(&self.b);
-        let a2_b2 = self.a.sqr().sub(&self.b.sqr());
+        let a2 = self.a.sqr();
+        let b2 = self.b.sqr();
+        let two = Fp::new(U256::new(2, 0, 0, 0), self.a.p);
         Self {
-            a: a2_b2,
-            b: ab.add(&ab), // 2ab
+            a: a2.sub(&b2.mul(&two)), // a² - 2b²
+            b: ab.add(&ab),           // 2ab
         }
     }
 
@@ -174,20 +179,28 @@ impl Fp2 {
         }
     }
 
-    /// 乘法逆元：(a + bi)^(-1) = (a - bi) / (a² + b²)
+    /// 乘法逆元：(a + bu)^(-1) = (a - bu) / (a² + 2b²)
+    ///
+    /// 推导：(a + bu)(a - bu) = a² - b²u² = a² - b²(-2) = a² + 2b²
     pub fn inv(&self) -> Self {
-        let norm_inv = self.a.sqr().add(&self.b.sqr()).inv();
+        let two = Fp::new(U256::new(2, 0, 0, 0), self.a.p);
+        let norm = self.a.sqr().add(&self.b.sqr().mul(&two)); // a² + 2b²
+        let norm_inv = norm.inv();
         Self {
             a: self.a.mul(&norm_inv),
             b: self.b.neg().mul(&norm_inv),
         }
     }
 
-    /// 乘以 i（即 Fp2(0,1)）：(a + bi) * i = -b + ai
+    /// 乘以 u（即 Fp2(0,1)）：(a + bu) * u = au + bu² = -2b + au
+    ///
+    /// 方法名保留 `mul_by_i` 以避免破坏现有调用点（fp6.rs 等），
+    /// 但语义已改为 u-乘法（u² = -2）。
     pub fn mul_by_i(&self) -> Self {
+        let two = Fp::new(U256::new(2, 0, 0, 0), self.a.p);
         Self {
-            a: self.b.neg(),
-            b: self.a,
+            a: self.b.neg().mul(&two), // -2b（u² = -2）
+            b: self.a,                 // a·u
         }
     }
 }

@@ -4,6 +4,8 @@
 //! SM9 是基于标识的密码算法，无需数字证书。
 //!
 //! S2.15/S2.16: 主密钥与用户私钥离开作用域时自动清零（使用 `zeroize`）。
+//!
+//! 实现成熟度: [Partial]（主密钥生成不依赖配对已可用；用户私钥生成依赖 G2 标量乘法，配对链路完整但 KAT 仅覆盖错误路径）
 
 use super::super::big_int::U256;
 use super::super::ec::{EcPoint, Sm9Curve};

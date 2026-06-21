@@ -1,5 +1,7 @@
 //! Q-learning 强化学习模块
 //!
+//! 实现成熟度: [Partial]
+//!
 //! 实现 LITune 的核心 RL 自动调参逻辑：
 //! - LiTuneOptimizer: Q-learning 优化器主体
 //! - 状态哈希、奖励计算、动作选择（epsilon-greedy）

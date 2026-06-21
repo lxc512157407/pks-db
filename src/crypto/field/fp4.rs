@@ -2,6 +2,8 @@
 //!
 //! 元素形式 a + b·v，v² = i（即 v² = -1 的平方根）
 //! SM9 配对运算需要此类型。
+//!
+//! 实现成熟度: [Partial]（域算术已实现，独立 KAT 较少，正确性依赖 SM9 配对链路验证）
 
 use super::super::big_int::U256;
 use super::fp::Fp2;

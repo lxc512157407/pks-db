@@ -22,39 +22,39 @@
 
 | 步骤 | 任务 | 文件 | 状态 | 完成日期 |
 |------|------|------|------|----------|
-| D1 | 所有引用论文模块加 `[Full]/[Partial]/[Stub]` 标记 | 各模块 | ⬜ | |
-| D2 | Benchmark 数字加"单次运行快照"或"未本地验证"标记 | `tests/` 报告 | ⬜ | |
-| D3 | 备用模块标注 | `src/cache/row_cache.rs` 等 | ⬜ | |
-| D4 | 更新 `PROJECT_STATUS.md` 中各模块成熟度 | `docs/PROJECT_STATUS.md` | ⬜ | |
-| D5 | 更新 `roadmap.md` 完成状态 | `docs/roadmap.md` | ⬜ | |
+| D1 | 所有引用论文模块加 `[Full]/[Partial]/[Stub]` 标记 | 各模块 | ✅ | 2026-06-21 |
+| D2 | Benchmark 数字加"单次运行快照"或"未本地验证"标记 | `tests/` 报告 | ✅ | 2026-06-21 |
+| D3 | 备用模块标注 | `src/cache/row_cache.rs` 等 | ✅ | 2026-06-21 |
+| D4 | 更新 `PROJECT_STATUS.md` 中各模块成熟度 | `docs/PROJECT_STATUS.md` | ✅ | 2026-06-21 |
+| D5 | 更新 `roadmap.md` 完成状态 | `docs/roadmap.md` | ✅ | 2026-06-21 |
 
 ### 10.2.2 最小 CLI 雏形
 
 | 步骤 | 任务 | 文件 | 状态 | 完成日期 |
 |------|------|------|------|----------|
-| C1 | 新建 `src/cli/main.rs` | `src/cli/main.rs` | ⬜ | |
-| C2 | 实现 `pks-cli init <path>` | `src/cli/main.rs` | ⬜ | |
-| C3 | 实现 `pks-cli exec <path> <dsqp.json>` | `src/cli/main.rs` | ⬜ | |
-| C4 | 实现 `pks-cli stats <path>` | `src/cli/main.rs` | ⬜ | |
-| C5 | CLI 基础测试 | `tests/cli_tests.rs` | ⬜ | |
+| C1 | 新建 `src/cli/main.rs` | `src/cli/main.rs` | ✅ | 2026-06-21 |
+| C2 | 实现 `pks-cli init <path>` | `src/cli/mod.rs` | ✅ | 2026-06-21 |
+| C3 | 实现 `pks-cli exec <path> <dsqp.json>` | `src/cli/mod.rs` | ✅ | 2026-06-21 |
+| C4 | 实现 `pks-cli stats <path>` | `src/cli/mod.rs` | ✅ | 2026-06-21 |
+| C5 | CLI 基础测试 | `tests/cli_tests.rs`（10/10 通过） | ✅ | 2026-06-21 |
 
 ### 10.2.3 二进制快照备份格式
 
 | 步骤 | 任务 | 文件 | 状态 | 完成日期 |
 |------|------|------|------|----------|
-| B1 | 定义 `BackupSnapshot` 结构体 | `src/storage/backup.rs` | ⬜ | |
-| B2 | 实现 `backup(db_path, output)` | `src/storage/backup.rs` | ⬜ | |
-| B3 | 实现 `restore(from, db_path)` | `src/storage/backup.rs` | ⬜ | |
-| B4 | 备份/恢复测试 | `tests/backup_tests.rs` | ⬜ | |
+| B1 | 定义 `BackupSnapshot` 结构体 | `src/executor/backup_ops.rs` | ✅ | 2026-06-21 |
+| B2 | 实现 `backup(db_path, output)` | `src/executor/backup_ops.rs` | ✅ | 2026-06-21 |
+| B3 | 实现 `restore(from, db_path)` | `src/executor/backup_ops.rs` + `backup_helpers.rs`（**关键 bug 修复**：`deserialize_row` → `deserialize_row_with_graph`，恢复 V2 格式字段名） | ✅ | 2026-06-21 |
+| B4 | 备份/恢复测试 | `tests/backup_tests.rs`（4/4 通过，含字段值精确断言） | ✅ | 2026-06-21 |
 
 ### 10.2.4 基础监控埋点
 
 | 步骤 | 任务 | 文件 | 状态 | 完成日期 |
 |------|------|------|------|----------|
-| M1 | 定义 `PksMetrics` 结构体 | `src/metrics.rs` | ⬜ | |
-| M2 | 在 `DsqpExecutor` 层记录查询延迟 | `src/executor/mod.rs` | ⬜ | |
-| M3 | 通过 DSQP `admin` 操作暴露 metrics | `src/executor/admin.rs` | ⬜ | |
-| M4 | metrics 单元测试 | `tests/metrics_tests.rs` | ⬜ | |
+| M1 | 定义 `PksMetrics` 结构体 | `src/metrics.rs`（AtomicU64 无锁计数器） | ✅ | 2026-06-21 |
+| M2 | 在 `DsqpExecutor` 层记录查询延迟 | `src/executor/dispatch.rs`（execute + execute_dispatch 拆分） | ✅ | 2026-06-21 |
+| M3 | 通过 DSQP `admin` 操作暴露 metrics | `src/executor/admin.rs`（execute_metrics 返回快照） | ✅ | 2026-06-21 |
+| M4 | metrics 单元测试 | `tests/metrics_tests.rs`（6/6 通过） | ✅ | 2026
 
 ---
 

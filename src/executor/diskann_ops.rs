@@ -2,6 +2,8 @@
 //!
 //! 适用于亿级向量场景，PQ 压缩码在内存中，原始向量在磁盘上
 //! 自适应选择：>1M 向量时自动启用 DiskANN
+//!
+//! 实现成熟度: [Partial]
 
 use super::DsqpExecutor;
 use crate::error::PksResult;

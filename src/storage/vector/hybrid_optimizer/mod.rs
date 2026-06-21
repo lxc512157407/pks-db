@@ -1,5 +1,7 @@
 //! HybridSearchOptimizer — 混合搜索查询优化器
 //!
+//! 实现成熟度: [Partial]
+//!
 //! 论文: MicroNN (SIGMOD 2025, Apple)
 //! 根据元数据过滤的选择性自动选择最优执行策略：
 //! - 高选择性 → pre-filter：先过滤再搜索

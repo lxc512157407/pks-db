@@ -1,5 +1,7 @@
 //! CrackIVF 分区裂开与聚类模块
 //!
+//! 实现成熟度: [Partial]
+//!
 //! 实现自适应分区裂开（cracking）逻辑：
 //! - try_crack_partition: 查询后尝试裂开被访问的分区
 //! - crack_all: 初始全局裂开

@@ -1,5 +1,7 @@
 //! 训练与 k-means 聚类逻辑
 //!
+//! 实现成熟度: [Full]
+//!
 //! IVF-PQ 索引的训练流程，包括 IVF 聚类中心训练和 PQ 码本训练。
 
 use super::super::distance::{distance, DistanceMetric};

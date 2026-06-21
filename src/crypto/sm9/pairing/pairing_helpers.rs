@@ -1,4 +1,6 @@
 //! 配对辅助函数：线函数计算、twist 映射、GPU 批量运算
+//!
+//! 实现成熟度: [Partial]（线函数与 twist 映射已实现，服务于 SM9 Tate 配对；整体配对正确性受 G2 运算 bug 影响）
 
 use super::super::super::big_int::U256;
 use super::super::super::ec::{EcPoint, Sm9Curve};

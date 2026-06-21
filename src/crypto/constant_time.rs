@@ -6,6 +6,8 @@
 //! S2.14: 常量时间比较底层委托给 `subtle` crate（dalek-cryptography 维护，
 //! 密码学界广泛使用的常量时间实现库），避免手写 XOR-OR 循环在编译器
 //! 优化下被意外短路。
+//!
+//! 实现成熟度: [Full]
 
 use std::thread;
 use std::time::Duration;

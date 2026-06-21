@@ -1,5 +1,7 @@
 //! PDX 维度剪枝搜索
 //!
+//! 实现成熟度: [Partial]
+//!
 //! PDX-BOND 精确距离搜索（维度剪枝优化）和 ADSampling 风格近似搜索。
 
 use std::cmp::Ordering;

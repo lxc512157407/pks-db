@@ -1,5 +1,7 @@
 //! TurboQuant 数据无关向量量化器
 //!
+//! 实现成熟度: [Partial]
+//!
 //! 论文: TurboQuant (ICLR 2026, Google)
 //! 核心思想：随机旋转向量使其分布均匀化，数据无关量化，3-bit 压缩。
 

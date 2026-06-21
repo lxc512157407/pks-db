@@ -1,5 +1,7 @@
 //! IVF-PQ 向量索引引擎
 //!
+//! 实现成熟度: [Full]
+//!
 //! IVF (Inverted File Index)：将向量空间分成 nlist 个聚类（Voronoi cells），
 //! 搜索时只扫描最近 nprobe 个聚类，大幅减少距离计算量。
 //!

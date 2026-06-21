@@ -1,3 +1,4 @@
+//! 实现成熟度: [Partial]
 /// RL 自动调参模块 (DobLIX VLDB 2025)
 ///
 /// 用 Multi-Armed Bandit (UCB1) 算法自动优化搜索参数。

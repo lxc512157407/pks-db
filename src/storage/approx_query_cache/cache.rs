@@ -1,6 +1,8 @@
 //! 近似查询缓存内部实现
 //!
 //! 包含 CacheEntry、ApproxCache 和二进制行编码。
+//!
+//! 实现成熟度: [Partial]
 
 use serde_json::Value;
 use std::collections::HashMap;

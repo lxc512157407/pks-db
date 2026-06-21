@@ -16,6 +16,8 @@
 //! // 合并（自动 CRDT merge）
 //! {"operation": "merge", "table": "shared", "data": {...}, "replica_id": "agent-2"}
 //! ```
+//!
+//! 实现成熟度: [Partial]
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

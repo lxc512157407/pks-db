@@ -1,7 +1,11 @@
 //! 六次扩域 GF(p^6) 实现
 //!
-//! Fp6 = Fp2[v]/(v³ - i)，元素形式 a + b·v + c·v²
+//! Fp6 = Fp2[v]/(v³ - u)，元素形式 a + b·v + c·v²
 //! SM9 配对运算中 Fp12 的组成部分。
+//!
+//! 注意：u 是 Fp2 的不可约元素（u² = -2），v³ = u 用于 Fp6 扩张。
+//!
+//! 实现成熟度: [Partial]（域算术已实现，独立 KAT 较少，正确性依赖 SM9 配对链路验证）
 
 use super::super::big_int::U256;
 use super::fp::Fp2;
@@ -65,7 +69,7 @@ impl Fp6 {
         }
     }
 
-    /// Fp6 乘法：v³ = i
+    /// Fp6 乘法：v³ = u（Fp2 的不可约元素，u² = -2）
     pub fn mul(&self, other: &Self) -> Self {
         let aa = self.a.mul(&other.a);
         let bb = self.b.mul(&other.b);
@@ -75,13 +79,10 @@ impl Fp6 {
         let t1 = self.a.mul(&other.c).add(&self.c.mul(&other.a)).add(&bb);
         let t2 = self.b.mul(&other.c).add(&self.c.mul(&other.b));
 
-        // 乘以 i：Fp2(a,b) * i = Fp2(-b, a)
-        let t2_i = Fp2::new(t2.b.neg(), t2.a);
-        let cc_i = Fp2::new(cc.b.neg(), cc.a);
-
+        // 乘以 u：调用 Fp2::mul_by_i（语义为 u-乘法，u² = -2）
         Self {
-            a: aa.add(&t2_i),
-            b: t0.add(&cc_i),
+            a: aa.add(&t2.mul_by_i()),
+            b: t0.add(&cc.mul_by_i()),
             c: t1,
         }
     }
@@ -96,12 +97,9 @@ impl Fp6 {
         let s3 = bc.add(&bc);
         let s4 = self.c.sqr();
 
-        let s3_i = Fp2::new(s3.b.neg(), s3.a);
-        let s4_i = Fp2::new(s4.b.neg(), s4.a);
-
         Self {
-            a: s0.add(&s3_i),
-            b: s1.add(&s4_i),
+            a: s0.add(&s3.mul_by_i()),
+            b: s1.add(&s4.mul_by_i()),
             c: s1.add(&s2).add(&s3).sub(&s0).sub(&s4),
         }
     }

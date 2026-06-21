@@ -5,6 +5,8 @@
 //!   2. PQ 压缩（乘积量化）：32:1 压缩比，PQ 编码在内存，原始向量在磁盘
 //!   3. 自适应索引选择：<10K 暴力搜索，10K-1M HNSW，>1M DiskANN
 //!   4. 非对称距离估算：查询不做压缩，通过 PQ 编码查表计算距离
+//!
+//! 实现成熟度: [Partial] —— Vamana 图为简化版 build，PQ 与索引管理可用，未达生产级十亿规模。
 
 pub mod helpers;
 pub mod index;

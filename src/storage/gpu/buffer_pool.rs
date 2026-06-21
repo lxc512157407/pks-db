@@ -94,7 +94,9 @@ pub struct BufferPoolCore {
     /// 每级最大缓存数量（防止内存泄漏）
     max_per_class: usize,
     /// 空闲池：class → 可用 buffer 列表
-    free_pool: HashMap<BufferSizeClass, Vec<PooledBuffer>>,
+    // 仅集成测试可见：池容量边界测试需要直接观察 free_pool 的内部长度
+    #[doc(hidden)]
+    pub free_pool: HashMap<BufferSizeClass, Vec<PooledBuffer>>,
     /// 下一个 buffer ID（单调递增）
     next_id: u64,
     /// 统计
@@ -221,90 +223,4 @@ impl GpuBufferPool {
     }
     #[allow(dead_code)]
     pub fn release(&mut self, _buf: PooledBuffer) {}
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// acquire 同 size 二次应命中池（reuse_count=1）
-    #[test]
-    fn test_acquire_reuse_on_second_call() {
-        let mut pool = BufferPoolCore::new();
-        let buf = pool.acquire(1024); // Tiny
-        pool.release(buf);
-        let _buf2 = pool.acquire(1024); // 应命中
-        assert_eq!(pool.stats().alloc_count, 1, "首次应分配");
-        assert_eq!(pool.stats().reuse_count, 1, "二次应复用");
-    }
-
-    /// 不同 size 分到不同 class
-    #[test]
-    fn test_classify_sizes() {
-        assert_eq!(BufferSizeClass::classify(512), BufferSizeClass::Tiny);
-        assert_eq!(BufferSizeClass::classify(1024), BufferSizeClass::Tiny);
-        assert_eq!(BufferSizeClass::classify(1025), BufferSizeClass::Small);
-        assert_eq!(BufferSizeClass::classify(65536), BufferSizeClass::Small);
-        assert_eq!(BufferSizeClass::classify(65537), BufferSizeClass::Medium);
-        assert_eq!(BufferSizeClass::classify(1_048_576), BufferSizeClass::Medium);
-        assert_eq!(BufferSizeClass::classify(16_777_217), BufferSizeClass::Huge);
-    }
-
-    /// 不同 class 不互相干扰
-    #[test]
-    fn test_different_classes_independent() {
-        let mut pool = BufferPoolCore::new();
-        let tiny = pool.acquire(512); // Tiny
-        pool.release(tiny);
-        let small = pool.acquire(65536); // Small
-        assert_eq!(pool.stats().alloc_count, 2, "不同 class 各自分配");
-        assert_eq!(pool.stats().reuse_count, 0, "Small 无可复用 Tiny");
-        pool.release(small);
-    }
-
-    /// 超过 max_per_class 时丢弃多余 buffer
-    #[test]
-    fn test_overflow_drops_excess() {
-        let mut pool = BufferPoolCore::with_capacity(2);
-        let b1 = pool.acquire(1024);
-        let b2 = pool.acquire(1024);
-        let b3 = pool.acquire(1024);
-        // 归还 3 个但 max=2，第 3 个应被丢弃
-        pool.release(b1);
-        pool.release(b2);
-        pool.release(b3);
-        let pool_ref = pool.free_pool.get(&BufferSizeClass::Tiny).unwrap();
-        assert_eq!(pool_ref.len(), 2, "不应超过 max_per_class");
-    }
-
-    /// 命中率计算正确
-    #[test]
-    fn test_hit_rate() {
-        let mut pool = BufferPoolCore::new();
-        assert_eq!(pool.stats().hit_rate(), 0.0);
-        let buf = pool.acquire(1024);
-        pool.release(buf);
-        let _buf2 = pool.acquire(1024); // reuse=1, alloc=1
-        assert_eq!(pool.stats().hit_rate(), 0.5);
-    }
-
-    /// clear 清空空闲池
-    #[test]
-    fn test_clear_empties_pool() {
-        let mut pool = BufferPoolCore::new();
-        let buf = pool.acquire(1024);
-        pool.release(buf);
-        assert!(!pool.free_pool.is_empty());
-        pool.clear();
-        assert!(pool.free_pool.is_empty());
-    }
-
-    /// 每个 PooledBuffer 有唯一 id
-    #[test]
-    fn test_unique_ids() {
-        let mut pool = BufferPoolCore::new();
-        let b1 = pool.acquire(1024);
-        let b2 = pool.acquire(1024);
-        assert_ne!(b1.id, b2.id, "每个 buffer id 应唯一");
-    }
 }

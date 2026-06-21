@@ -2,6 +2,8 @@
 //!
 //! 基于 GM/T 0044-2025 国家标准。
 //! 使用 Tate 配对实现基于标识的密钥封装/解封。
+//!
+//! 实现成熟度: [Partial]（算法已实现并带 `sm9_pairing_available` 守卫，但 G2 运算存在已知 bug，配对正常路径未充分验证）
 
 use super::super::big_int::U256;
 use super::super::constant_time::crypto_retry_backoff;

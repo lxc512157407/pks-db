@@ -1,4 +1,9 @@
 # PKS-DB Performance Benchmark Report
+
+> **数据可信度**: 单次运行快照 — 以下数字来自特定硬件 + release 编译的单次运行，
+> 不同环境/编译选项/数据分布下结果会显著波动。**请勿视为承诺性能**，
+> 建议在目标环境用 `cargo bench` 自行验证。
+
 **Data**: test_data_500w.txt (5M rows, using first 1000000 rows)
 **Timestamp**: 1781156756 (unix)
 **CPU cores**: 32

@@ -1,9 +1,10 @@
 # PKS-DB 优化路线图
 
-> **最新更新**: 2026-06-17 — 论文集成交叉验证，状态修正 + 50+ 篇已采纳论文补全。
+> **最新更新**: 2026-06-21 — Plan 10 文档诚实化 + CLI/备份/监控雏形完成。
 > **完整论文调研**: 详见 [PROJECT_STATUS.md](./PROJECT_STATUS.md)（8 轮调研，120+ 篇论文）。
 > **论文详解**: 详见 [deep-dive/papers.md](./deep-dive/papers.md)（13 篇核心论文实现细节）。
 > **全项目论文分布**: pks-db 90+ 篇 | pks-sandbox 17 篇 | pks-test-autonomy 12 篇 | pks-kernel 1 篇 | pks-self-healing 1 篇
+> **模块成熟度**: 134 个论文实现文件已标记 [Full] 33 / [Partial] 100 / [Stub] 1（详见 PROJECT_STATUS.md Plan 10 章节）
 
 ## 项目定位
 
@@ -966,6 +967,40 @@ DSQP 的 `$gt/$lt/$gte/$lte` 范围过滤可使用自适应过滤器：
 
 > **当前版本**: v5.2（2026-06-17 交叉验证确认）。
 > **下一步**: v3.2 MVCC + v3.3 HNSW 持久化集成 + v3.4 Auto-Embedding insert 集成。
+
+## Plan 10 完成总结（2026-06-21，Tier 1 收尾）
+
+> **计划文档**: [plans/plan10.md](../plans/plan10.md)
+> **依赖**: Plan 5（Pipeline，已关闭）、Plan 6（插件化，已关闭）
+
+### 完成清单
+
+| 类别 | 步骤 | 状态 | 关键产出 |
+|------|------|------|----------|
+| 文档诚实化 | D1 | ✅ | 134 个论文实现文件标记 [Full]/[Partial]/[Stub]（33/100/1） |
+| Benchmark 警告 | D2 | ✅ | 4 个 benchmark 文档添加数字可信度警告 |
+| 备用模块标注 | D3 | ✅ | row_cache 等备用模块已标注 |
+| 状态文档同步 | D4 | ✅ | [PROJECT_STATUS.md](./PROJECT_STATUS.md) 加入 Plan 10 章节 + 成熟度统计表 |
+| Roadmap 同步 | D5 | ✅ | 本节 |
+| 最小 CLI 雏形 | C1-C5 | ✅ | `src/cli/mod.rs` + `src/cli/main.rs`（薄包装），10/10 测试通过 |
+| 二进制快照备份 | B1-B4 | ✅ | PKSB v3 格式 + 关键 bug 修复（`deserialize_row_with_graph`），4/4 测试通过 |
+| 基础监控埋点 | M1-M4 | ✅ | `src/metrics.rs`（AtomicU64 无锁）+ dispatch.rs 埋点 + admin.rs 暴露，6/6 测试通过 |
+
+### 关键 Bug 修复（铁律 9 真正修复）
+
+[src/executor/backup_helpers.rs](../src/executor/backup_helpers.rs) restore 读取 V2 行格式时字段名全部丢失：
+
+- **根因**：`deserialize_row` 传空 schema，V2 格式 `[FORMAT_V2 1B][key 8B][bitmap 8B][values...]` 不含字段名
+- **症状**：restore 后 Select 返回空行 `{}`（round10 旧测试只 `assert!(is_ok)` 漏检）
+- **修复**：改用 `deserialize_row_with_graph(&row_bytes, &table_name, &self.entity_graph)`
+- **验证**：`tests/backup_tests.rs` TS-BACK-04 严格断言 `names.contains(&"alpha")`
+
+### 工程决策记录
+
+1. **CLI 逻辑放 lib 内**（非 bin）：集成测试直接调用 `pks_db::cli::run()`，绕过子进程沙箱限制（Windows os error 5）
+2. **init 只创建父目录**：Bitcask region 0 journal 期望 db_path 是文件，先 mkdir 会导致冲突
+3. **危险操作二次确认**：Backup/Restore 需 `confirm: "yes"`，dispatch.rs `check_dangerous_confirm`
+4. **validate.rs 豁免列表**：Backup/Restore/Metrics 是实例级操作，不绑定具体 table
 
 ## AI 原生能力发展路线（v3.3 - v3.6）
 

@@ -1,6 +1,8 @@
 //! GraphRAG Engine — 文档插入逻辑
 //!
 //! 从 engine.rs 拆出：insert_doc + 三元组插入 + 实体/文档向量化
+//!
+//! 实现成熟度: [Partial]
 
 use super::super::kg_reasoner::Triple;
 use super::engine::GraphRagEngine;

@@ -1,4 +1,6 @@
-﻿//! 高层压缩结构模块
+//! 高层压缩结构模块
+//!
+//! 实现成熟度: [Partial]
 //!
 //! 包含 CompressedNeighborList（HNSW 节点级别的邻居压缩，NodeId = u32 版本）
 //! 和 CompressedInvertedList（IVF 倒排列表的压缩存储）。

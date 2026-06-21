@@ -1,6 +1,8 @@
 //! 数据完整性记录与 SM9 密钥派生
 //!
 //! IntegrityRecord 附加在每行数据后面，包含 SM3 哈希和可选的 SM2 签名。
+//!
+//! 实现成熟度: [Partial]
 
 use super::guard::{SM2_SIG_SIZE, SM3_HASH_SIZE};
 

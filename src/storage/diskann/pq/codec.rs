@@ -1,4 +1,7 @@
-/// PQ 编解码和距离计算实现
+//! 实现成熟度: [Partial]
+//!
+//! PQ 编解码和距离计算实现
+
 use super::config::PqCodec;
 use super::kmeans::kmeans;
 

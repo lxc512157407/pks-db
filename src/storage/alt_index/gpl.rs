@@ -2,6 +2,8 @@
 //!
 //! 基于 ICDE'25 "ALT-Index: A Hybrid Learned Index with Adaptive
 //! Radix Tree" (Yuxin Yang et al., 华中科技大学)
+//!
+//! 实现成熟度: [Partial]
 
 use serde::{Deserialize, Serialize};
 

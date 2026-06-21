@@ -1,5 +1,8 @@
-mod codec;
+//! 实现成熟度: [Partial]
+//!
 /// Product Quantization (PQ) 模块 — DiskANN 向量压缩
+
+mod codec;
 ///
 /// PQ 通过将向量分割为子空间，每个子空间量化到 256 个质心，
 /// 每个子空间存储一个字节，实现约 32:1 压缩。

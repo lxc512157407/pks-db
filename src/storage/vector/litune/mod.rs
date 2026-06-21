@@ -1,5 +1,7 @@
 //! LITune — RL 自动调参索引优化器 (PACMMOD 2025)
 //!
+//! 实现成熟度: [Partial]
+//!
 //! 核心思想：
 //! 用 Deep RL (DRL) 自动调优向量索引参数（ef_search, M, nprobe 等），
 //! 不需要人工经验，不需要大量训练数据。

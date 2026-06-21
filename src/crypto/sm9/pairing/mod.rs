@@ -2,6 +2,8 @@
 //!
 //! 包含 Miller Loop、Final Exponentiation、椭圆曲线标量乘法等核心运算。
 //! 线函数和 twist 映射辅助函数见 `pairing_helpers` 模块。
+//!
+//! 实现成熟度: [Partial]（Miller Loop + Final Exponentiation 已完整实现；`sm9_pairing_available` 返回 true，但 G2 运算 bug 导致双线性测试部分 `#[ignore]`）
 
 mod pairing_helpers;
 

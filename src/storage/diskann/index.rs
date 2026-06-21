@@ -1,3 +1,5 @@
+//! 实现成熟度: [Partial]
+//!
 // DiskANN Index - High-level Manager
 //
 // Provides in-memory and disk-mode DiskANN index with:

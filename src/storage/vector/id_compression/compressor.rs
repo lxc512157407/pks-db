@@ -1,5 +1,7 @@
 //! 核心压缩结构模块
 //!
+//! 实现成熟度: [Partial]
+//!
 //! 包含 CompressedIdList（排序差分 + 位打包压缩列表）、
 //! PrefixSumIndex（前缀和加速随机访问索引）和 CompressedIdIter（迭代器）。
 //!

@@ -6,6 +6,8 @@
 //!
 //! `merge_data` 通过 `crate::storage::crdt::merge_data` 重新导出，
 //! 保持外部调用路径不变。
+//!
+//! 实现成熟度: [Partial]
 
 use serde_json::Value;
 

@@ -1,3 +1,4 @@
+//! 实现成熟度: [Partial]
 use super::super::distance::DistanceMetric;
 use super::super::hnsw::VectorId;
 /// SVFusion 类型定义

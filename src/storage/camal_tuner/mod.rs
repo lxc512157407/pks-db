@@ -7,6 +7,8 @@
 //!   - 成本模型基于 Bitcask 物理特性（append 写、rotate 构建列索引、GC 全量重写）
 //!   - 参数空间：region_size / gc_threshold / batch_buffer / flush_interval
 //!   - 成本维度：写放大、读放大、空间放大
+//!
+//! 实现成熟度: [Partial]
 
 pub mod cost_model;
 pub mod params;

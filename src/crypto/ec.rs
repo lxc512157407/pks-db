@@ -1,7 +1,10 @@
-/// 椭圆曲线基础运算 — SM2/SM9 共用
-///
-/// SM2 曲线：y² = x³ + ax + b (mod p)
-/// SM9 曲线：y² = x³ + b (mod p)
+//! 椭圆曲线基础运算 — SM2/SM9 共用
+//!
+//! SM2 曲线：y² = x³ + ax + b (mod p)
+//! SM9 曲线：y² = x³ + b (mod p)
+//!
+//! 实现成熟度: [Full]
+
 use super::big_int::U256;
 use super::ec_helpers::hex_to_bytes;
 use super::field::Fp;
@@ -273,16 +276,16 @@ impl Sm9Curve {
     pub fn params() -> Self {
         Self {
             p: U256::from_bytes_be(&hex_to_bytes(
-                "B640000002A3A6F1D603AB4FF58EC74521F168014206B526DBD90F209994C521",
+                "B640000002A3A6F1D603AB4FF58EC74521F2934B1A7AEEDBE56F9B27E351457D",
             ))
             .expect("SM9 p 参数无效"),
             b: U256::from_bytes_be(&hex_to_bytes("00000005")).expect("SM9 b 参数无效"),
             n: U256::from_bytes_be(&hex_to_bytes(
-                "B640000002A3A6F1D603AB4FF58EC74421F168014206B526DBD90F20B3D57A5",
+                "B640000002A3A6F1D603AB4FF58EC74449F2934B18EA8BEEE56EE19CD69ECF25",
             ))
             .expect("SM9 n 参数无效"),
             gx: U256::from_bytes_be(&hex_to_bytes(
-                "93DE051D62BF718FF5ED0704487D01D6E1E4086909DC3280E8C4E4817C66DDDF",
+                "93DE051D62BF718FF5ED0704487D01D6E1E4086909DC3280E8C4E4817C66DDDD",
             ))
             .expect("SM9 gx 参数无效"),
             gy: U256::from_bytes_be(&hex_to_bytes(

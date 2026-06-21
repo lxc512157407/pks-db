@@ -7,6 +7,8 @@
 //!   1. 社区匹配：文档实体与查询实体在同一社区 → boost
 //!   2. 连接度：高连接度的实体更可靠 → log(degree+1) boost
 //!   3. 路径验证：查询实体与文档实体间有短路径 → boost
+//!
+//! 实现成熟度: [Partial]
 
 use std::collections::{HashMap, HashSet, VecDeque};
 

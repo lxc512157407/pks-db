@@ -1,3 +1,4 @@
+//! 实现成熟度: [Partial]
 /// 查询意图分类与在线学习模块
 ///
 /// 实现在线学习的线性分类器（Google Proxy Model — SIGMOD 2026）。

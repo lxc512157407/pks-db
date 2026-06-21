@@ -1,3 +1,5 @@
+//! 实现成熟度: [Full]
+//!
 /// BM25 内部数据结构和参数定义
 use std::collections::HashMap;
 

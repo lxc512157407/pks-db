@@ -1,3 +1,5 @@
+//! 实现成熟度: [Full]
+//!
 mod index_ops;
 mod search;
 /// BM25 倒排索引模块

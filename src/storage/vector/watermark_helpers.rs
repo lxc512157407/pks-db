@@ -1,5 +1,7 @@
 //! 向量水印辅助类型与函数（从 watermark.rs 拆分）
 //!
+//! 实现成熟度: [Partial]
+//!
 //! 统计结构和哈希函数独立存放。
 
 use super::hnsw::NodeId;

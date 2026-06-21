@@ -1,5 +1,7 @@
 //! RL-RAG 检索优化与 vCache 动态阈值管理
 //!
+//! 实现成熟度: [Partial]
+//!
 //! - R3 (NeurIPS 2025): RL 训练检索器
 //! - vCache (Berkeley): 每个缓存条目独立学习最优相似度阈值
 //! - SmartCache (NeurIPS 2025): 上下文感知多轮对话缓存

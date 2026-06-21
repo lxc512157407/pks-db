@@ -15,6 +15,8 @@
 //!   - SIGMOD 2026 FFX — 列式向量化执行
 //!   - DuckDB vectorized execution
 //!   - MonetDB vectorized processing
+//!
+//! 实现成熟度: [Partial]
 
 use crate::storage::columnar_store::ColumnValue;
 

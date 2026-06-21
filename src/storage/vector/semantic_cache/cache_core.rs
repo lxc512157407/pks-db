@@ -1,5 +1,7 @@
 //! 语义缓存核心
 //!
+//! 实现成熟度: [Partial]
+//!
 //! 语义缓存条目定义、缓存操作（查找、插入、驱逐）。
 
 use std::collections::{HashMap, VecDeque};

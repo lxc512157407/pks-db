@@ -3,6 +3,8 @@
 //! 基于 SIGMOD 2026 论文 "A Strongly and Monotonically Adaptive Range Filter"
 //! 核心：分段线性模型 y = k*x + b，将 key 值映射到块索引
 //! 查询时用模型预测候选块，跳过不可能包含目标值的块
+//!
+//! 实现成熟度: [Partial]
 
 /// 分段线性模型
 #[derive(Debug, Clone)]

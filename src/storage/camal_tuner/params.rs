@@ -15,6 +15,8 @@
 //!   - gc_threshold_regions: GC 触发的 sealed region 数量 (2~32)
 //!   - batch_buffer_kb: 写入缓冲区大小 (64KB~4MB)
 //!   - flush_interval_ms: 刷盘间隔 (1~100ms)
+//!
+//! 实现成熟度: [Partial]
 
 use serde::{Deserialize, Serialize};
 

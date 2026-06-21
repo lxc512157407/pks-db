@@ -2,6 +2,8 @@
 //!
 //! 提供 Sm3Hash 结构体，支持流式更新和一次性哈希。
 //! 同时包含 HMAC-SM3 实现。
+//!
+//! 实现成熟度: [Full]
 
 use super::core::{compress, pad, IV};
 

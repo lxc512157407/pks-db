@@ -1,6 +1,6 @@
 # PKS-DB 状态总览与路线图
 
-> **最后更新**: 2026-06-18（批次 8 修复：30 个问题交叉验证 + 18 项真 Bug 修复 + 3 项缺陷二次修复）
+> **最后更新**: 2026-06-21（Plan 10 文档诚实化 + 最小 CLI 雏形 + 二进制快照备份 + 基础监控埋点）
 > **交叉验证**: 基于代码验证，避免重复造轮子
 > **源文档整合**: roadmap.md + development-status.md + benchmark_vector_results.md + ROADMAP1.md + DSQP_V05_DESIGN.md + emdb.md
 > **论文总览**: pks-db 90+ 篇 + 非 pks-db 模块 30 篇 = **全项目 120+ 篇论文**
@@ -11,7 +11,7 @@
 
 | 维度 | 状态 | 说明 |
 |------|------|------|
-| **当前版本** | v5.2 + v0.8.1 + 铁律合规修复 | v3.9~v5.2 论文已实现，v0.6.1~v0.8.1 新增模块接入查询流水线 |
+| **当前版本** | v5.2 + v0.8.1 + 铁律合规修复 + Plan 10 | v3.9~v5.2 论文已实现，v0.6.1~v0.8.1 新增模块接入查询流水线，Plan 10 完成文档诚实化 + CLI/备份/监控雏形 |
 | **代码完整性** | ✅ 编译零错误 | `cargo check --lib` 零错误，9 个 warnings（dead code） |
 | **铁律一合规** | ✅ 已修复 | 数据库内部已移除 serde_json::Value，全部使用 CompactValue 二进制编码 |
 | **铁律二合规** | ✅ 已修复 | 核心文件已拆分：paper_ops(509→238+200)、core.rs(482→279+266)、aggregate 函数重构 |
@@ -21,6 +21,8 @@
 | **功能完整性** | ✅ 核心功能已集成 | v3.1~v3.8 交叉验证确认已集成 |
 | **测试覆盖** | ✅ 全功能测试 | 269 个单元测试通过（cargo test --lib），4 个预存失败（cache/pax/bench，与业务无关） |
 | **生产就绪** | ✅ HNSW 持久化已集成 | flush/open_path 自动保存/加载向量索引 |
+| **文档诚实化** | ✅ Plan 10 D1-D5 完成 | 134 个论文实现文件标记 [Full]/[Partial]/[Stub]（33/100/1） |
+| **基础工具** | ✅ Plan 10 完成 | pks-cli 二进制 + PKSB v3 备份格式 + PksMetrics 无锁计数器 |
 
 ---
 
@@ -907,6 +909,80 @@
 
 ---
 
+## 📝 Plan 10 完成总结（2026-06-21）
+
+> **目标**：Tier 1 收尾——文档诚实化、最小 CLI 雏形、二进制快照备份格式、基础监控埋点
+> **计划文档**：[plans/plan10.md](../plans/plan10.md)
+
+### 步骤完成情况
+
+| 类别 | 步骤 | 状态 | 验证 |
+|------|------|------|------|
+| 文档诚实化 | D1-D5 | ✅ | 134 文件标记 + 4 benchmark 文档加警告 + 状态文档同步 |
+| 最小 CLI 雏形 | C1-C5 | ✅ | `tests/cli_tests.rs` 10/10 通过 |
+| 二进制快照备份 | B1-B4 | ✅ | `tests/backup_tests.rs` 4/4 通过（含 V2 字段名恢复 bug 修复） |
+| 基础监控埋点 | M1-M4 | ✅ | `tests/metrics_tests.rs` 6/6 通过 |
+
+### D1：论文实现模块成熟度标记
+
+按铁律 11 要求，每个引用论文的模块文件必须标注实现成熟度，避免"声称已采纳但代码不完整"的虚假合规。
+
+**统计（基于 src/ 实际扫描）**：
+
+| 标记 | 含义 | 文件数 | 占比 | 代表模块 |
+|------|------|--------|------|----------|
+| `[Full]` | 论文核心算法完整实现 + 已接入主链路 + 有测试 | **33** | 24.6% | SM2/SM3/SM4、HNSW 核心（mod/insert/pq/types）、IVF-PQ 全套、BM25 核心、bloom、pax_parallel、sq |
+| `[Partial]` | 论文思想已实现但未完全接入或测试覆盖不足 | **100** | 74.6% | SM9、HNSW 搜索变体（DABS/SHG/LEANN/MIPS/NaviX）、DiskANN、learned_index、GraphRAG、FFX、Aeris、IVF²、TurboQuant、semantic_cache、self_learning、transql、svfusion 等 |
+| `[Stub]` | 仅占位骨架，未实现论文核心逻辑 | **1** | 0.8% | materialized_view.rs（DBSP 增量视图） |
+| **总计** | | **134** | 100% | |
+
+**分布特点**：
+- 国密基础（SM2/SM3/SM4）100% [Full]，符合信创合规核心要求
+- HNSW 核心数据结构（types/mod/insert/pq）[Full]，搜索变体 [Partial]（因部分未接入主链路）
+- IVF-PQ 全套 5 个文件 [Full]，搜索/训练/核心齐备
+- BM25 核心（index/types/search/mod/rrf）[Full]，倒排索引可用
+- 高级 RAG/推理类模块普遍 [Partial]，因依赖外部模型或未完成端到端集成
+- DBSP 物化视图 [Stub]，仅占位（诚实标注，不掩盖）
+
+### D2：Benchmark 数字可信度标记
+
+在 4 个含性能数字的文档头部添加"单次运行快照"或"未本地验证的对比快照"警告：
+
+| 文档 | 警告类型 |
+|------|----------|
+| [docs/benchmark_results.md](./benchmark_results.md) | 单次运行快照（环境/版本变化会偏移） |
+| [docs/benchmark_vector_results.md](./benchmark_vector_results.md) | 单次运行快照 |
+| [docs/performance_comparison.md](./performance_comparison.md) | 未本地验证的对比快照（来自论文/竞品文档） |
+| [docs/guides/performance.md](./guides/performance.md) | `!!! warning` 块明确标注数字可信度 |
+
+### C1-C5：pks-cli 最小 CLI 雏形
+
+- **二进制**：`src/cli/main.rs`（薄包装）+ `src/cli/mod.rs`（核心逻辑）
+- **子命令**：`init <path>` / `exec <path> <dsqp.json>` / `stats <path>`
+- **架构决策**：CLI 逻辑放 lib 内（非 bin），集成测试直接调用 `pks_db::cli::run()`，绕过子进程沙箱限制（Windows os error 5）
+- **init 关键修复**：只创建父目录，不创建 db_path 本身（Bitcask region 0 journal 是文件不是目录）
+- **测试**：10/10 通过（init/exec/stats/help/错误处理全覆盖）
+
+### B1-B4：PKSB v3 二进制快照备份格式
+
+- **格式**：`magic[4] + version[4] + num_tables[4] + sections + SM3 checksum[32]`
+- **API**：DSQP `Backup` / `Restore` 操作（需 `confirm: "yes"` 二次确认）
+- **关键 Bug 修复**：[backup_helpers.rs:185](../src/executor/backup_helpers.rs) `deserialize_row` → `deserialize_row_with_graph`
+  - **根因**：V2 行格式 `[FORMAT_V2 1B][key 8B][bitmap 8B][values...]` 不含字段名，必须用 entity_graph 查 schema
+  - **症状**：restore 后 Select 返回空行 `{}`（round10 旧测试只 `assert!(is_ok)` 漏检）
+  - **修复后**：`tests/backup_tests.rs` TS-BACK-04 严格断言 `names.contains(&"alpha")`
+- **测试**：4/4 通过（往返完整性 + 字段值精确断言）
+
+### M1-M4：基础监控埋点
+
+- **计数器**：[src/metrics.rs](../src/metrics.rs) `PksMetrics`（AtomicU64 无锁）+ `MetricsSnapshot`
+- **埋点位置**：[src/executor/dispatch.rs](../src/executor/dispatch.rs) `execute()` → `execute_dispatch()` 拆分，统一在 `execute()` 末尾记录延迟/操作计数
+- **暴露方式**：DSQP `Metrics` 操作 → [src/executor/admin.rs](../src/executor/admin.rs) `execute_metrics` 返回快照
+- **validate.rs 修复**：Backup/Restore/Metrics 加入 table 校验豁免列表（实例级操作不绑定表）
+- **测试**：6/6 通过
+
+---
+
 ## 📋 避免重复造轮子的检查清单
 
 在开发新功能前，**必须检查**以下代码是否已存在：
@@ -1088,5 +1164,5 @@
 ---
 
 *维护团队: PKS-DB 开发团队*
-*最后更新: 2026-06-18（论文接入完整性修复：向量 ID 压缩读取端解压 + HNSW 搜索路径统一邻居访问）*
+*最后更新: 2026-06-21（Plan 10 文档诚实化 + 最小 CLI 雏形 + 二进制快照备份 + 基础监控埋点）*
 *验证状态: 基于代码交叉验证，避免重复造轮子*

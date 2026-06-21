@@ -1,5 +1,7 @@
 //! IVF² 辅助函数（从 ivf2.rs 拆分）
 //!
+//! 实现成熟度: [Partial]
+//!
 //! 属性过滤逻辑独立为自由函数，避免 Ivf2Index impl 过大。
 
 use std::collections::{HashMap, HashSet};

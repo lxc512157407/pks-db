@@ -35,7 +35,10 @@ fn init_creates_openable_db() {
     // 验证路径确实存在且可被重新打开
     assert!(db_path.exists(), "init 后数据库目录应存在");
     let reopened = PksDb::open_path(&db_path);
-    assert!(reopened.is_ok(), "init 创建的数据库应可被 PksDb::open_path 重新打开");
+    assert!(
+        reopened.is_ok(),
+        "init 创建的数据库应可被 PksDb::open_path 重新打开"
+    );
 }
 
 // ─── TS-CLI-02：边界值（已存在目录） ───
@@ -77,8 +80,7 @@ fn exec_runs_dsqp_json() {
     let db_path = tmp.path().join("execdb");
 
     // 先 init
-    run(&args("pks-cli", &["init", db_path.to_str().unwrap()]))
-        .expect("init 失败");
+    run(&args("pks-cli", &["init", db_path.to_str().unwrap()])).expect("init 失败");
 
     // 用 lib API 建表并持久化（cmd_exec 会重新 open_path，entity_graph 从磁盘恢复）
     use pks_db::entity::{EntityDef, FieldDef, FieldType};
@@ -97,13 +99,24 @@ fn exec_runs_dsqp_json() {
 
     // 写一个 DSQP JSON（Insert 请求）
     let json_path = tmp.path().join("req.json");
-    std::fs::write(&json_path, r#"{
+    std::fs::write(
+        &json_path,
+        r#"{
         "operation": "insert",
         "table": "users",
         "data": {"name": "Alice"}
-    }"#).expect("写入 JSON 失败");
+    }"#,
+    )
+    .expect("写入 JSON 失败");
 
-    let result = run(&args("pks-cli", &["exec", db_path.to_str().unwrap(), json_path.to_str().unwrap()]));
+    let result = run(&args(
+        "pks-cli",
+        &[
+            "exec",
+            db_path.to_str().unwrap(),
+            json_path.to_str().unwrap(),
+        ],
+    ));
     assert!(result.is_ok(), "exec 应成功，实际: {:?}", result.err());
 }
 
@@ -114,13 +127,18 @@ fn exec_runs_dsqp_json() {
 fn exec_missing_json_file_fails() {
     let tmp = tempfile::tempdir().expect("创建临时目录失败");
     let db_path = tmp.path().join("missingdb");
-    run(&args("pks-cli", &["init", db_path.to_str().unwrap()]))
-        .expect("init 失败");
+    run(&args("pks-cli", &["init", db_path.to_str().unwrap()])).expect("init 失败");
 
-    let result = run(&args("pks-cli", &["exec", db_path.to_str().unwrap(), "/nonexistent/file.json"]));
+    let result = run(&args(
+        "pks-cli",
+        &["exec", db_path.to_str().unwrap(), "/nonexistent/file.json"],
+    ));
     assert!(result.is_err(), "exec 不存在的文件必须失败");
     match result.unwrap_err() {
-        CliError::Exec(msg) => assert!(msg.contains("读取") || msg.contains("read"), "应提示文件不可读"),
+        CliError::Exec(msg) => assert!(
+            msg.contains("读取") || msg.contains("read"),
+            "应提示文件不可读"
+        ),
         other => panic!("期望 Exec 错误，实际: {:?}", other),
     }
 }
@@ -130,13 +148,19 @@ fn exec_missing_json_file_fails() {
 fn exec_invalid_json_fails_gracefully() {
     let tmp = tempfile::tempdir().expect("创建临时目录失败");
     let db_path = tmp.path().join("invaliddb");
-    run(&args("pks-cli", &["init", db_path.to_str().unwrap()]))
-        .expect("init 失败");
+    run(&args("pks-cli", &["init", db_path.to_str().unwrap()])).expect("init 失败");
 
     let json_path = tmp.path().join("bad.json");
     std::fs::write(&json_path, "this is not json {{{").expect("写入失败");
 
-    let result = run(&args("pks-cli", &["exec", db_path.to_str().unwrap(), json_path.to_str().unwrap()]));
+    let result = run(&args(
+        "pks-cli",
+        &[
+            "exec",
+            db_path.to_str().unwrap(),
+            json_path.to_str().unwrap(),
+        ],
+    ));
     assert!(result.is_err(), "非法 JSON 必须失败");
     match result.unwrap_err() {
         CliError::Exec(msg) => {
@@ -158,8 +182,7 @@ fn stats_succeeds_on_initialized_db() {
     let tmp = tempfile::tempdir().expect("创建临时目录失败");
     let db_path = tmp.path().join("statsdb");
 
-    run(&args("pks-cli", &["init", db_path.to_str().unwrap()]))
-        .expect("init 失败");
+    run(&args("pks-cli", &["init", db_path.to_str().unwrap()])).expect("init 失败");
 
     // stats 内部调用 DsqpOperation::Metrics 获取计数器
     let result = run(&args("pks-cli", &["stats", db_path.to_str().unwrap()]));

@@ -65,7 +65,9 @@ pub fn run(args: &[String]) -> Result<(), CliError> {
 
 /// `pks-cli init <path>` — 初始化/打开持久化数据库
 pub fn cmd_init(args: &[String]) -> Result<(), CliError> {
-    let path = args.get(2).ok_or_else(|| CliError::Usage("init 需要参数 <path>".into()))?;
+    let path = args
+        .get(2)
+        .ok_or_else(|| CliError::Usage("init 需要参数 <path>".into()))?;
     let db_path = Path::new(path);
 
     // 只创建父目录（如 pks-cli init /a/b/c/db 时确保 /a/b/c 存在）。
@@ -73,13 +75,18 @@ pub fn cmd_init(args: &[String]) -> Result<(), CliError> {
     // 若先 mkdir 会导致 Windows os error 5（目录不能当文件 open）。
     if let Some(parent) = db_path.parent() {
         if !parent.as_os_str().is_empty() && !parent.exists() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| CliError::Exec(format!("无法创建目录 '{}': {}", parent.display(), friendly_io_err(&e))))?;
+            std::fs::create_dir_all(parent).map_err(|e| {
+                CliError::Exec(format!(
+                    "无法创建目录 '{}': {}",
+                    parent.display(),
+                    friendly_io_err(&e)
+                ))
+            })?;
         }
     }
 
-    let db = PksDb::open_path(db_path)
-        .map_err(|e| CliError::Exec(format!("打开数据库失败: {}", e)))?;
+    let db =
+        PksDb::open_path(db_path).map_err(|e| CliError::Exec(format!("打开数据库失败: {}", e)))?;
 
     println!("已初始化 PKS-DB 数据库: {}", path);
     println!("已注册表数: {}", db.list_tables().len());
@@ -88,12 +95,20 @@ pub fn cmd_init(args: &[String]) -> Result<(), CliError> {
 
 /// `pks-cli exec <path> <dsqp.json>` — 执行 DSQP JSON 文件
 pub fn cmd_exec(args: &[String]) -> Result<(), CliError> {
-    let path = args.get(2).ok_or_else(|| CliError::Usage("exec 需要参数 <path>".into()))?;
-    let json_file = args.get(3)
+    let path = args
+        .get(2)
+        .ok_or_else(|| CliError::Usage("exec 需要参数 <path>".into()))?;
+    let json_file = args
+        .get(3)
         .ok_or_else(|| CliError::Usage("exec 需要参数 <dsqp.json>".into()))?;
 
-    let json_str = std::fs::read_to_string(json_file)
-        .map_err(|e| CliError::Exec(format!("无法读取文件 '{}': {}", json_file, friendly_io_err(&e))))?;
+    let json_str = std::fs::read_to_string(json_file).map_err(|e| {
+        CliError::Exec(format!(
+            "无法读取文件 '{}': {}",
+            json_file,
+            friendly_io_err(&e)
+        ))
+    })?;
 
     let req: DsqpRequest = serde_json::from_str(&json_str)
         .map_err(|e| CliError::Exec(format!("DSQP JSON 解析失败: {}", e)))?;
@@ -101,7 +116,8 @@ pub fn cmd_exec(args: &[String]) -> Result<(), CliError> {
     let db = PksDb::open_path(Path::new(path))
         .map_err(|e| CliError::Exec(format!("打开数据库失败: {}", e)))?;
 
-    let resp = db.execute(&req)
+    let resp = db
+        .execute(&req)
         .map_err(|e| CliError::Exec(format!("执行失败: {}", e)))?;
 
     let output = serde_json::to_string_pretty(&resp)
@@ -112,11 +128,13 @@ pub fn cmd_exec(args: &[String]) -> Result<(), CliError> {
 
 /// `pks-cli stats <path>` — 输出 cache_stats + metrics
 pub fn cmd_stats(args: &[String]) -> Result<(), CliError> {
-    let path = args.get(2).ok_or_else(|| CliError::Usage("stats 需要参数 <path>".into()))?;
+    let path = args
+        .get(2)
+        .ok_or_else(|| CliError::Usage("stats 需要参数 <path>".into()))?;
     let db_path = Path::new(path);
 
-    let db = PksDb::open_path(db_path)
-        .map_err(|e| CliError::Exec(format!("打开数据库失败: {}", e)))?;
+    let db =
+        PksDb::open_path(db_path).map_err(|e| CliError::Exec(format!("打开数据库失败: {}", e)))?;
 
     let cache = db.cache_stats();
     let tables = db.list_tables();
@@ -126,7 +144,8 @@ pub fn cmd_stats(args: &[String]) -> Result<(), CliError> {
         operation: DsqpOperation::Metrics,
         ..Default::default()
     };
-    let metrics_resp = db.execute(&metrics_req)
+    let metrics_resp = db
+        .execute(&metrics_req)
         .map_err(|e| CliError::Exec(format!("获取 metrics 失败: {}", e)))?;
 
     println!("=== PKS-DB 状态 ===");
@@ -135,9 +154,20 @@ pub fn cmd_stats(args: &[String]) -> Result<(), CliError> {
     println!("缓存条目: {}", cache.entries);
     println!("缓存命中: {}", cache.total_hits);
     if let Some(row) = metrics_resp.data.first() {
-        println!("查询总数: {}", row.get("query_count").and_then(|v| v.as_u64()).unwrap_or(0));
-        println!("错误总数: {}", row.get("error_count").and_then(|v| v.as_u64()).unwrap_or(0));
-        println!("平均延迟: {} us", row.get("avg_latency_us").and_then(|v| v.as_u64()).unwrap_or(0));
+        println!(
+            "查询总数: {}",
+            row.get("query_count").and_then(|v| v.as_u64()).unwrap_or(0)
+        );
+        println!(
+            "错误总数: {}",
+            row.get("error_count").and_then(|v| v.as_u64()).unwrap_or(0)
+        );
+        println!(
+            "平均延迟: {} us",
+            row.get("avg_latency_us")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0)
+        );
     }
     Ok(())
 }

@@ -1,3 +1,5 @@
+//! 实现成熟度: [Partial]
+//!
 /// v3.8 论文优化操作执行器
 ///
 /// - BatchVectorSearch: GPU 批量向量搜索（FlashANNS）

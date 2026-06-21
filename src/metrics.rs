@@ -69,7 +69,8 @@ impl PksMetrics {
             self.error_count.fetch_add(1, Ordering::Relaxed);
         }
         // 延迟累加放最后：即使 latency 溢出也不影响前两个计数器
-        self.total_latency_us.fetch_add(latency_us, Ordering::Relaxed);
+        self.total_latency_us
+            .fetch_add(latency_us, Ordering::Relaxed);
     }
 
     /// 获取当前指标快照

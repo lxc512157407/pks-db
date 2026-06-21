@@ -2,6 +2,8 @@
 //!
 //! 元素形式 a + b·w，w² = v（即 w⁶ = i）
 //! SM9 Tate 配对的目标域。
+//!
+//! 实现成熟度: [Partial]（域算术已实现，独立 KAT 较少，正确性依赖 SM9 配对链路验证）
 
 use super::super::big_int::U256;
 use super::fp::Fp2;

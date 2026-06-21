@@ -1,5 +1,7 @@
 //! Norm-Adaptive MIPS 搜索（SIGMOD 2026）
 //!
+//! 实现成熟度: [Partial]
+//!
 //! 最大内积搜索（Maximum Inner Product Search）的图索引优化。
 //! 标准HNSW基于L2/Cosine距离设计，直接用于内积搜索效果差，
 //! 因为内积不满足三角不等式。

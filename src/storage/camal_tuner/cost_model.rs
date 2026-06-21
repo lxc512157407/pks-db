@@ -7,6 +7,8 @@
 //!   写放大：append 1x + rotate 构建 0x + compact 重写存活数据
 //!   读放大：Active 全扫描 + Sealed ZoneMap 裁剪 + 点查 1x
 //!   空间放大：旧版本积累直到 GC 回收
+//!
+//! 实现成熟度: [Partial]
 
 use serde::{Deserialize, Serialize};
 

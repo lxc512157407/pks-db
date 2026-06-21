@@ -21,6 +21,8 @@
 //! {"operation": "graph_query_edge", "table": "relations", "data": {"src": "user:1", "dst": "order:5"}}
 //! {"operation": "graph_query_degree", "table": "relations", "data": {"node": "user:1"}}
 //! ```
+//!
+//! 实现成熟度: [Partial]
 
 pub mod index;
 pub mod sketch;

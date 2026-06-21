@@ -4,6 +4,8 @@
 //! 支持 GPU 加速的批量操作。
 //!
 //! GPU 批量算法（batch_sign / batch_wrap_key）的实现已拆分到 guard_helpers.rs。
+//!
+//! 实现成熟度: [Partial]
 
 use super::guard_helpers;
 use crate::crypto::sm2::{Sm2KeyPair, Sm2Signature};

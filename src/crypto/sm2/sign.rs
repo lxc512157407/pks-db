@@ -1,6 +1,8 @@
 //! SM2 数字签名（签名与验签）
 //!
 //! 基于 GB/T 32918.2-2016 国家标准。
+//!
+//! 实现成熟度: [Full]
 
 use super::super::big_int::U256;
 use super::super::constant_time::{constant_time_eq, crypto_retry_backoff};

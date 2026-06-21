@@ -1,5 +1,7 @@
 //! FastHNSW 优化和 Revisiting PG Construction
 //!
+//! 实现成熟度: [Partial]
+//!
 //! FastHNSW（VLDB 2025）：
 //! - RNG+NSWG 混合图构建策略
 //! - 对已有索引执行后置邻居重排，提升图质量和搜索效率

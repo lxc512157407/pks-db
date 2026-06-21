@@ -1,5 +1,7 @@
 //! 公共 k-means 接口
 //!
+//! 实现成熟度: [Full]
+//!
 //! 提供供外部模块（如 HNSW PQ 压缩）复用的 k-means 聚类接口。
 
 use super::super::distance::DistanceMetric;

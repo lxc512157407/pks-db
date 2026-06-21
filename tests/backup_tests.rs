@@ -90,17 +90,27 @@ fn restore_preserves_kv_data() {
     // Arrange：源数据库建表 + 插入 2 条数据
     let src = PksDb::open_memory().expect("打开源数据库失败");
     src.create_table(make_product_entity()).expect("建表失败");
-    src.execute(&insert_req("products", "widget", 99)).expect("插入失败");
-    src.execute(&insert_req("products", "gadget", 199)).expect("插入失败");
+    src.execute(&insert_req("products", "widget", 99))
+        .expect("插入失败");
+    src.execute(&insert_req("products", "gadget", 199))
+        .expect("插入失败");
 
     // Act：backup
     let backup_resp = src.execute(&backup_req(&path_str));
-    assert!(backup_resp.is_ok(), "backup 应成功: {:?}", backup_resp.err());
+    assert!(
+        backup_resp.is_ok(),
+        "backup 应成功: {:?}",
+        backup_resp.err()
+    );
 
     // Act：restore 到全新实例
     let dst = PksDb::open_memory().expect("打开目标数据库失败");
     let restore_resp = dst.execute(&restore_req(&path_str));
-    assert!(restore_resp.is_ok(), "restore 应成功: {:?}", restore_resp.err());
+    assert!(
+        restore_resp.is_ok(),
+        "restore 应成功: {:?}",
+        restore_resp.err()
+    );
 
     // Assert：Select 应返回 2 条数据
     let select_resp = dst.execute(&select_req("products")).expect("Select 失败");
@@ -122,9 +132,12 @@ fn backup_response_reports_accurate_counts() {
 
     let db = PksDb::open_memory().expect("打开数据库失败");
     db.create_table(make_product_entity()).expect("建表失败");
-    db.execute(&insert_req("products", "item1", 10)).expect("插入失败");
-    db.execute(&insert_req("products", "item2", 20)).expect("插入失败");
-    db.execute(&insert_req("products", "item3", 30)).expect("插入失败");
+    db.execute(&insert_req("products", "item1", 10))
+        .expect("插入失败");
+    db.execute(&insert_req("products", "item2", 20))
+        .expect("插入失败");
+    db.execute(&insert_req("products", "item3", 30))
+        .expect("插入失败");
 
     let resp = db.execute(&backup_req(&path_str)).expect("backup 失败");
 
@@ -139,7 +152,11 @@ fn backup_response_reports_accurate_counts() {
         .and_then(|v| v.as_u64())
         .expect("响应应有 kv_rows 字段");
 
-    assert!(entities >= 1, "entities 应 >= 1（至少 products 表），实际 {}", entities);
+    assert!(
+        entities >= 1,
+        "entities 应 >= 1（至少 products 表），实际 {}",
+        entities
+    );
     assert_eq!(kv_rows, 3, "kv_rows 应为 3（插入 3 条），实际 {}", kv_rows);
 }
 
@@ -160,11 +177,19 @@ fn backup_file_has_pksb_magic_and_version() {
     // 读取文件前 12 字节（magic[4] + version[4] + num_tables[4]）
     // 注意：文件末尾有 32 字节 SM3 校验和，但头部不受影响
     let content = std::fs::read(&backup_path).expect("读取备份文件失败");
-    assert!(content.len() >= 12, "备份文件至少 12 字节，实际 {}", content.len());
+    assert!(
+        content.len() >= 12,
+        "备份文件至少 12 字节，实际 {}",
+        content.len()
+    );
 
     assert_eq!(&content[0..4], b"PKSB", "magic 应为 'PKSB'");
     let version = u32::from_le_bytes(content[4..8].try_into().unwrap());
-    assert_eq!(version, 3, "版本应为 3（支持 KG/TextIndex/GraphIndex），实际 {}", version);
+    assert_eq!(
+        version, 3,
+        "版本应为 3（支持 KG/TextIndex/GraphIndex），实际 {}",
+        version
+    );
 }
 
 // ─── TS-BACK-04：恢复到全新实例后多条数据完整 ───
@@ -178,9 +203,12 @@ fn restore_preserves_all_inserted_values() {
     // Arrange：插入 3 条不同数据
     let src = PksDb::open_memory().expect("打开源数据库失败");
     src.create_table(make_product_entity()).expect("建表失败");
-    src.execute(&insert_req("products", "alpha", 100)).expect("插入失败");
-    src.execute(&insert_req("products", "beta", 200)).expect("插入失败");
-    src.execute(&insert_req("products", "gamma", 300)).expect("插入失败");
+    src.execute(&insert_req("products", "alpha", 100))
+        .expect("插入失败");
+    src.execute(&insert_req("products", "beta", 200))
+        .expect("插入失败");
+    src.execute(&insert_req("products", "gamma", 300))
+        .expect("插入失败");
 
     // backup
     src.execute(&backup_req(&path_str)).expect("backup 失败");
@@ -191,7 +219,12 @@ fn restore_preserves_all_inserted_values() {
 
     // Assert：Select 结果应包含所有 3 个 name 值
     let resp = dst.execute(&select_req("products")).expect("Select 失败");
-    assert_eq!(resp.data.len(), 3, "应恢复 3 条数据，实际 {}", resp.data.len());
+    assert_eq!(
+        resp.data.len(),
+        3,
+        "应恢复 3 条数据，实际 {}",
+        resp.data.len()
+    );
 
     // P10/B4：验证字段值完整（之前因 deserialize_row 传空 schema 导致字段名丢失）
     let names: Vec<String> = resp
@@ -204,7 +237,19 @@ fn restore_preserves_all_inserted_values() {
                 .to_string()
         })
         .collect();
-    assert!(names.contains(&"alpha".to_string()), "应包含 alpha，实际: {:?}", names);
-    assert!(names.contains(&"beta".to_string()), "应包含 beta，实际: {:?}", names);
-    assert!(names.contains(&"gamma".to_string()), "应包含 gamma，实际: {:?}", names);
+    assert!(
+        names.contains(&"alpha".to_string()),
+        "应包含 alpha，实际: {:?}",
+        names
+    );
+    assert!(
+        names.contains(&"beta".to_string()),
+        "应包含 beta，实际: {:?}",
+        names
+    );
+    assert!(
+        names.contains(&"gamma".to_string()),
+        "应包含 gamma，实际: {:?}",
+        names
+    );
 }

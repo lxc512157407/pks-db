@@ -26,7 +26,11 @@ fn fresh_metrics_are_zero() {
     assert_eq!(snap.query_count, 0, "新计数器 query_count 必须 0");
     assert_eq!(snap.error_count, 0, "新计数器 error_count 必须 0");
     assert_eq!(snap.total_latency_us, 0, "新计数器 total_latency_us 必须 0");
-    assert_eq!(snap.avg_latency_us(), 0, "无查询时 avg_latency 必须 0（不能除零）");
+    assert_eq!(
+        snap.avg_latency_us(),
+        0,
+        "无查询时 avg_latency 必须 0（不能除零）"
+    );
 }
 
 // ─── TS-METRICS-02：成功 query 递增计数 ───
@@ -103,9 +107,17 @@ fn concurrent_record_no_loss() {
     }
 
     let snap = metrics.snapshot();
-    assert_eq!(snap.query_count, 800, "8×100 并发累加后必须精确 800，实际 {}", snap.query_count);
+    assert_eq!(
+        snap.query_count, 800,
+        "8×100 并发累加后必须精确 800，实际 {}",
+        snap.query_count
+    );
     assert_eq!(snap.error_count, 0, "全部 success=true，error_count 必须 0");
-    assert_eq!(snap.total_latency_us, 8000, "8×100×10us=8000us，实际 {}", snap.total_latency_us);
+    assert_eq!(
+        snap.total_latency_us, 8000,
+        "8×100×10us=8000us，实际 {}",
+        snap.total_latency_us
+    );
 }
 
 // ─── TS-METRICS-05：DSQP metrics 响应结构稳定 ───
@@ -121,7 +133,12 @@ fn metrics_response_has_stable_schema() {
     assert_eq!(resp.data.len(), 1, "metrics 必须返回 1 行数据");
 
     let row = &resp.data[0];
-    for key in &["query_count", "error_count", "total_latency_us", "avg_latency_us"] {
+    for key in &[
+        "query_count",
+        "error_count",
+        "total_latency_us",
+        "avg_latency_us",
+    ] {
         assert!(
             row.contains_key(*key),
             "metrics 响应必须包含字段 '{}'，实际字段: {:?}",

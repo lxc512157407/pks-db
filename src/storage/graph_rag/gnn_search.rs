@@ -7,6 +7,8 @@
 //!
 //! 接入 GraphRagEngine.search()：当 GNN 启用后，
 //! 增加 GNN 检索作为第三路 RRF 融合输入，并用 D-RAG 反馈优化权重。
+//!
+//! 实现成熟度: [Partial]
 
 use std::collections::HashMap;
 

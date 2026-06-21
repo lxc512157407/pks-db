@@ -1,4 +1,6 @@
-﻿//! LITune 核心类型与配置定义
+//! LITune 核心类型与配置定义
+//!
+//! 实现成熟度: [Partial]
 //!
 //! 定义 RL 自动调参所需的基础类型：
 //! - TunableParam: 可调参数枚举（ef_search、M、nprobe、pq_m）

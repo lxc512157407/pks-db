@@ -1,5 +1,7 @@
 //! 搜索方法
 //!
+//! 实现成熟度: [Full]
+//!
 //! 包含标准 IVF-PQ 搜索、批量搜索和 Tribase 三角不等式剪枝搜索。
 
 use super::super::distance::distance;

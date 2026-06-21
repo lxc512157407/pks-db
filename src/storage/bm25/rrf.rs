@@ -1,3 +1,5 @@
+//! 实现成熟度: [Full]
+//!
 /// RRF 融合算法 + 混合查询模式选择
 ///
 /// RRF (Reciprocal Rank Fusion) 是混合检索的 SOTA 融合方法

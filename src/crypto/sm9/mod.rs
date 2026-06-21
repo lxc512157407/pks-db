@@ -8,6 +8,8 @@
 //! 数学基础：椭圆曲线上的 Tate 配对
 //! 曲线：y² = x³ + b (mod p)，嵌入次数 k=12
 //! 配对：e(P, Q) ∈ GT（Fp12 目标群）
+//!
+//! 实现成熟度: [Partial]（配对核心算法已实现，但 G2 群运算存在已知 bug，依赖配对的正常路径测试部分 `#[ignore]`）
 
 pub mod g2;
 mod g2_helpers;
@@ -19,7 +21,7 @@ mod wrap;
 /// SM9 G2 点类型
 pub use g2::EcPoint2;
 /// SM9 G2 点运算
-pub use g2::{ec2_add, ec2_double, ec2_is_on_curve, ec2_scalar_mul, g2_generator, hash_to_g2};
+pub use g2::{ec2_add, ec2_double, ec2_is_on_curve, ec2_scalar_mul, g2_generator, hash_to_g2, twist_b_prime, twist_xi};
 /// SM9 主密钥（KGC）
 pub use key::Sm9MasterKey;
 /// SM9 用户私钥

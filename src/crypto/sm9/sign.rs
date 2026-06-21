@@ -2,6 +2,8 @@
 //!
 //! 基于 GM/T 0044-2025 国家标准。
 //! 使用 Tate 配对实现基于标识的数字签名。
+//!
+//! 实现成熟度: [Partial]（算法已实现，依赖 G2/配对运算，配对正确性测试部分 `#[ignore]`）
 
 use super::super::big_int::U256;
 use super::super::constant_time::{constant_time_eq, crypto_retry_backoff};

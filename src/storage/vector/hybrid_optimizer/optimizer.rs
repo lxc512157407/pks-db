@@ -1,5 +1,7 @@
 //! 混合搜索优化器
 //!
+//! 实现成熟度: [Partial]
+//!
 //! 论文: MicroNN (SIGMOD 2025, Apple)
 //! 根据元数据过滤的选择性（selectivity）自动选择最优执行策略。
 

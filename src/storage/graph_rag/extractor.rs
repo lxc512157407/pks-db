@@ -3,6 +3,8 @@
 //! 策略 1：共现窗口 — 滑动窗口内相邻的显著词对 → co_occurs_with 关系
 //! 策略 2：模式匹配 — "A verb B" 模式 → (A, verb, B)
 //! 策略 3：大写实体 — 连续大写词序列作为实体
+//!
+//! 实现成熟度: [Partial]
 
 use std::collections::HashSet;
 

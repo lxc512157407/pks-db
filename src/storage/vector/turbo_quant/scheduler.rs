@@ -1,5 +1,7 @@
 //! GustANN GPU+SSD 协同搜索调度器
 //!
+//! 实现成熟度: [Partial]
+//!
 //! 论文: GustANN (SIGMOD 2025, 清华)
 //! GPU 做距离计算，CPU 辅助图遍历和数据传输，SSD 做大容量向量存储。
 //!

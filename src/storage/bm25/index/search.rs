@@ -1,3 +1,5 @@
+//! 实现成熟度: [Full]
+//!
 /// BM25 搜索和评分实现
 use std::cmp::Ordering;
 use std::collections::HashMap;
