@@ -10,9 +10,7 @@
 //! - 空追踪器无推荐
 //! - QueryPattern 序列化包含字段
 
-use pks_db::storage::adaptive_cache::{
-    CacheStrategy, QueryPattern, QueryTracker,
-};
+use pks_db::storage::adaptive_cache::{CacheStrategy, QueryPattern, QueryTracker};
 
 /// 单表 hit+miss 各一次时，统计应准确
 #[test]

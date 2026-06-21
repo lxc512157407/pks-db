@@ -2,9 +2,7 @@
 //!
 //! 覆盖 SandboxRegistry 的注册/检查/限流/查询计数行为。
 
-use pks_db::storage::sandbox::{
-    SandboxCheckResult, SandboxPolicy, SandboxRegistry,
-};
+use pks_db::storage::sandbox::{SandboxCheckResult, SandboxPolicy, SandboxRegistry};
 
 fn test_policy() -> SandboxPolicy {
     SandboxPolicy {

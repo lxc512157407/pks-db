@@ -101,10 +101,8 @@ fn hedged_nonce_reliable_across_100_calls() {
     // Act + Assert
     for i in 0..100u32 {
         let msg = format!("reliability test {i}");
-        let k =
-            generate_hedged_nonce(&keypair.private_key, msg.as_bytes()).unwrap_or_else(|e| {
-                panic!("第 {i} 次 hedged nonce 生成失败: {e:?}")
-            });
+        let k = generate_hedged_nonce(&keypair.private_key, msg.as_bytes())
+            .unwrap_or_else(|e| panic!("第 {i} 次 hedged nonce 生成失败: {e:?}"));
         assert!(!k.is_zero(), "第 {i} 次 nonce 为零");
         assert!(k.lt(&curve.n), "第 {i} 次 nonce >= n");
     }

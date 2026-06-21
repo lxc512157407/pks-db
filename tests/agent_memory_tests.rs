@@ -17,12 +17,7 @@ use serde_json::json;
 /// 短期记忆应保留 content 与类型，访问计数初始化为 0
 #[test]
 fn agent_memory_create_short_term_preserves_content_and_type() {
-    let mem = create_memory(
-        "用户喜欢Python",
-        MemoryType::ShortTerm,
-        0.5,
-        HashMap::new(),
-    );
+    let mem = create_memory("用户喜欢Python", MemoryType::ShortTerm, 0.5, HashMap::new());
     assert_eq!(mem.memory_type, MemoryType::ShortTerm);
     assert_eq!(mem.content, "用户喜欢Python");
     assert_eq!(mem.access_count, 0);

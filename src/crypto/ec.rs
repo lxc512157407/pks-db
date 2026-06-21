@@ -132,9 +132,15 @@ impl Sm2Curve {
         EcPoint::new(Fp::new(self.gx, self.p), Fp::new(self.gy, self.p))
     }
 
-    /// 点加法：P + Q（EC1: 委托给 ec_add_affine 公共实现）
+    /// 点加法：P + Q（RCB 完备公式，常量时间路径）
     pub fn add(&self, p1: &EcPoint, p2: &EcPoint) -> EcPoint {
-        ec_add_affine(p1, p2, |p| self.double(p))
+        let b_fp = Fp::new(self.b, self.p);
+        let p1_proj = crate::crypto::ec_rcb::ProjectivePoint::from_affine(p1);
+        let p2_proj = crate::crypto::ec_rcb::ProjectivePoint::from_affine(p2);
+        p1_proj
+            .add_rcb(&p2_proj, &b_fp)
+            .to_affine()
+            .unwrap_or_else(|| EcPoint::infinity(self.p))
     }
 
     /// 点倍乘：2P

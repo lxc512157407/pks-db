@@ -136,7 +136,10 @@ fn fp12_frobenius_galois_order_is_twelve() {
         acc = acc.frobenius();
     }
 
-    assert_eq!(acc, x, "Fp12: Frobenius 应用 12 次必须回到原点（伽罗瓦群阶=12）");
+    assert_eq!(
+        acc, x,
+        "Fp12: Frobenius 应用 12 次必须回到原点（伽罗瓦群阶=12）"
+    );
 }
 
 /// Fp12 共轭（conj）必须等于 Fp12 的 6 次 Frobenius
@@ -154,5 +157,8 @@ fn fp12_conjugate_equals_sixth_frobenius() {
         frob6 = frob6.frobenius();
     }
 
-    assert_eq!(conj, frob6, "Fp12: conj(x) must equal pow(x, p^6) = 6x Frobenius");
+    assert_eq!(
+        conj, frob6,
+        "Fp12: conj(x) must equal pow(x, p^6) = 6x Frobenius"
+    );
 }

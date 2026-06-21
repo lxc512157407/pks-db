@@ -15,14 +15,32 @@ use tempfile::tempdir;
 /// 脚本根目录（相对于 CARGO_MANIFEST_DIR）
 const SCRIPTS_DIR: &str = "scripts";
 
-/// 运行指定的 bash 脚本，传入目标目录参数，返回 (退出码, stdout, stderr)
+/// 运行现有 pre-commit.ps1 的单项检查入口，避免依赖 Windows 上可能不存在的 bash/WSL。
 fn run_script(script_name: &str, target_dir: &str) -> (i32, String, String) {
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let script_path = format!("{}/{}", manifest_dir, script_name);
+    let script_path = format!("{}/scripts/pre-commit.ps1", manifest_dir);
+    let check = if script_name.contains("check-file-length") {
+        "file-length"
+    } else if script_name.contains("check-test-ratio") {
+        "test-ratio"
+    } else if script_name.contains("check-comment-density") {
+        "comment-density"
+    } else {
+        panic!("未知脚本: {}", script_name);
+    };
 
-    let output = Command::new("bash")
-        .arg(&script_path)
-        .arg(target_dir)
+    let output = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            &script_path,
+            "-Check",
+            check,
+            "-TargetDir",
+            target_dir,
+        ])
         .output()
         .unwrap_or_else(|e| panic!("运行脚本 {} 失败: {}", script_path, e));
 
@@ -227,7 +245,7 @@ fn check_comment_density_passes_high_density_file() {
         exit_code
     );
     assert!(
-        stdout.contains("检查完成"),
+        stdout.contains("检查完成") || stdout.contains("check complete"),
         "stdout 应包含完成标记，实际: {}",
         stdout
     );
@@ -280,7 +298,7 @@ fn check_comment_density_handles_empty_directory() {
     // Assert — 空目录无文件可检查，应正常退出
     assert_eq!(exit_code, 0, "空目录应返回退出码 0，实际 {}", exit_code);
     assert!(
-        stdout.contains("检查完成"),
+        stdout.contains("检查完成") || stdout.contains("check complete"),
         "stdout 应包含完成标记，实际: {}",
         stdout
     );

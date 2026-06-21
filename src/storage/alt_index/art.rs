@@ -26,7 +26,6 @@ pub enum ArtNode {
     },
 }
 
-
 impl ArtNode {
     /// 创建空节点
     pub fn new() -> Self {
@@ -100,5 +99,3 @@ impl ArtNode {
         }
     }
 }
-
-

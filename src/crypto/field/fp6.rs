@@ -114,9 +114,9 @@ impl Fp6 {
     ///   x · conj(x) 展开后 v³ 项贡献 (b·t2 + c·t1)·u，不是平凡的 b·t2 + c·t1。
     ///   原实现漏了 mul_by_i()，导致 t ≠ N(x)，inv 结果错误。
     pub fn inv(&self) -> Self {
-        let t0 = self.a.sqr().sub(&self.b.mul(&self.c).mul_by_i());    // a² - bc·u
-        let t1 = self.c.sqr().mul_by_i().sub(&self.a.mul(&self.b));    // c²·u - ab
-        let t2 = self.b.sqr().sub(&self.a.mul(&self.c));                // b² - ac
+        let t0 = self.a.sqr().sub(&self.b.mul(&self.c).mul_by_i()); // a² - bc·u
+        let t1 = self.c.sqr().mul_by_i().sub(&self.a.mul(&self.b)); // c²·u - ab
+        let t2 = self.b.sqr().sub(&self.a.mul(&self.c)); // b² - ac
 
         // N(x) = a·t0 + (b·t2 + c·t1)·u（v³规约后的范数，必须是 Fp2 元素）
         let bt2_plus_ct1 = self.b.mul(&t2).add(&self.c.mul(&t1));

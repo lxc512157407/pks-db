@@ -176,14 +176,14 @@ impl Fp12 {
         let p = self.a.a.a.p;
         let line_fp12 = Fp12 {
             a: Fp6 {
-                a: l.a,            // 1 槽
+                a: l.a, // 1 槽
                 b: Fp2::zero(p),
                 c: Fp2::zero(p),
             },
             b: Fp6 {
                 a: Fp2::zero(p),
-                b: l.b,            // v·w 槽
-                c: l.c,            // v²·w 槽
+                b: l.b, // v·w 槽
+                c: l.c, // v²·w 槽
             },
         };
         self.mul(&line_fp12)

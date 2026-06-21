@@ -66,5 +66,3 @@ pub fn fuse_rrf(
 pub fn oversample_count(k: usize, oversample: usize) -> usize {
     k.saturating_mul(oversample)
 }
-
-

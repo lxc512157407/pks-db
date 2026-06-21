@@ -118,10 +118,7 @@ fn test_watermark_no_state_path_skips_persistence() {
 
     // Assert — 嵌入有效但未落盘
     assert!(bits > 0, "嵌入应成功，返回嵌入 bit 数");
-    assert!(
-        !untouched.exists(),
-        "state_path = None 时不应创建任何文件"
-    );
+    assert!(!untouched.exists(), "state_path = None 时不应创建任何文件");
 }
 
 /// 测试 3：`state_path` 指向不存在文件时 `new()` 不 panic 不报错。

@@ -5,7 +5,9 @@
 //! - adaptive_threshold 在不同核心数下都 >= 1
 //! - parallel_scan_blocks 在多块输入下能完整汇齐所有行
 
-use pks_db::storage::pax_parallel::{adaptive_threshold, available_parallelism, parallel_scan_blocks};
+use pks_db::storage::pax_parallel::{
+    adaptive_threshold, available_parallelism, parallel_scan_blocks,
+};
 use pks_db::storage::pks_backend::{CompactValue, Row};
 use std::sync::Arc;
 

@@ -128,4 +128,3 @@ pub(crate) fn verify_sm2_signature(
     let signature = Sm2Signature::from_bytes(&sig_bytes)?;
     Ok(guard.verify(data, &signature))
 }
-

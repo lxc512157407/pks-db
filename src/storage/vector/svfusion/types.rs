@@ -85,7 +85,9 @@ fn try_vulkan() -> bool {
     };
     let has_compute = devices.iter().any(|&pd| {
         let props = unsafe { instance.get_physical_device_queue_family_properties(pd) };
-        props.iter().any(|q| q.queue_flags.contains(ash::vk::QueueFlags::COMPUTE))
+        props
+            .iter()
+            .any(|q| q.queue_flags.contains(ash::vk::QueueFlags::COMPUTE))
     });
     unsafe { instance.destroy_instance(None) };
     has_compute
@@ -158,7 +160,10 @@ mod tests {
         let ctx_result = crate::storage::gpu::types::GpuContext::new();
         // 如果 detect_gpu 返回 true，GpuContext::new 也应成功
         if detected {
-            assert!(ctx_result.is_ok(), "detect_gpu=true 但 GpuContext::new 失败");
+            assert!(
+                ctx_result.is_ok(),
+                "detect_gpu=true 但 GpuContext::new 失败"
+            );
         }
         // 反过来不严格断言（Vulkan 可能因驱动问题失败，但 wmic 能检测到显卡）
     }

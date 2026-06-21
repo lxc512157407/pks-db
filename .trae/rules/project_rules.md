@@ -28,7 +28,7 @@
 - **Bitcask 引擎**：OLTP 点查，27ns，行式存储
 - **PAX 引擎**：OLAP 扫描，列式存储，Aeris Filter 优化
 
-## 开发铁律（25 条）
+## 开发铁律（26 条）
 
 > 铁律编号为固定标识，不随分组调整。引用时使用编号（如"铁律 18"）。
 > 铁律 4（原"注释规范"）已合并入铁律 21（注释密度与质量强制）。
@@ -89,6 +89,7 @@
 | 19 | **错误链 Display/Debug 分离**（Display 用户友好不含内部路径；Debug 完整链路；**必须实现 `std::error::Error::source()`**） |
 | 20 | **环境变量覆盖**（`PKS_` 前缀可覆盖 TOML，优先级最高） |
 | 25 | **插件命名规范强制**（`Plugin::name()` 必须为 `<category>:<vendor>.<name>` 格式，CI 自动检查） |
+| 26 | **IDE 缓冲区写入验证强制**（修改现有文件后必须用 PowerShell 直读磁盘验证；工具回显不算落盘） |
 
 ### 铁律 15 详解：写代码前先查余量
 
@@ -483,7 +484,7 @@ cargo duplicates --threshold 80 --min-lines 5 src/
 | `"storage:pks.BitCask"` | name 必须全小写 snake_case |
 | `"storage:Pks.bitcask"` | vendor 必须全小写 |
 
-**兼容层**：`PluginRegistry::get_compatible()` 提供旧格式裸名自动补全，现有调用点（如 `create_persistent_backend_by("bitcask")`）零改动即可工作。
+**兼容层决策（2026-06-21）**：不做 `PluginRegistry::get_compatible()` 兼容层。`Plugin::name()` 是破坏性强制迁移，所有按 `name()` 路径查询的旧裸名必须迁移到新格式；按 `engine_type()` 路径（如 `create_persistent_backend_by("bitcask")`）是独立维度，不属于插件 name 查询，不改。
 
 **CI 自动化**（`.github/workflows/ci.yml`）：
 ```yaml
@@ -504,6 +505,41 @@ cargo duplicates --threshold 80 --min-lines 5 src/
 - 禁止省略 `vendor`——无法区分官方 vs 第三方
 
 **设计来源**：Plan 18 §18.1（命名规范）+ ADR-011（插件化判定矩阵）。
+
+### 铁律 26 详解：IDE 缓冲区写入验证强制
+
+**触发背景（2026-06-21 实测）**：在 Trae IDE 中，`Write` / `SearchReplace` 工具可能对已打开的现有文件出现"工具回显成功，但磁盘内容被 IDE buffer 旧版本回写覆盖"的情况。典型症状：
+- 工具返回的 diff / cat 片段显示已修改
+- 但 PowerShell `Get-Content <file> -Raw` 直读磁盘仍是旧内容
+- `LastWriteTime` 变化但文件内容/大小仍是旧版本
+- 新建文件通常正常，问题主要发生在已打开/被 Read 多次的现有文件
+
+**强制规则**：
+1. 修改现有源码文件后，必须用 PowerShell 直读磁盘验证关键字符串：
+   ```powershell
+   $c = Get-Content <file> -Raw
+   $c -match "关键新代码"
+   $c -match "应删除的旧代码"
+   ```
+2. **工具回显、Read 工具、IDE 展示都不算持久化证据**；只有 PowerShell / cargo 编译 / git diff 直读磁盘结果算证据。
+3. 若现有文件写入反复丢失，必须采用可靠写入流程：
+   - Write 到 `<file>.new`（新文件路径，避开 IDE buffer）
+   - PowerShell 验证 `<file>.new` 内容正确
+   - `Move-Item <file>.new <file> -Force` 原子替换
+   - PowerShell 再次验证目标文件
+   - 编译/测试验证
+4. 对安全关键文件（crypto / storage / plugin / config）修改后，必须同时记录：
+   - 关键字符串存在
+   - 旧字符串不存在
+   - `cargo check --lib` 或对应测试通过
+
+**禁止**：
+- 禁止仅凭 `Write` 工具返回"updated"就宣称落盘成功。
+- 禁止用 `Read` 工具作为唯一验证，因为它可能读到 IDE buffer 而非磁盘真实内容。
+- 禁止在发现写入丢失后继续用同一种写入方式反复尝试；必须切换到 `.new + Move-Item` 原子替换流程。
+
+**事故来源**：Plan 14 S14.3 `sm2/sign.rs`、`sm9/sign.rs` hedged nonce 改动两次丢失，最终定位为 IDE buffer 覆盖；通过 `.new` 临时文件 + PowerShell `Move-Item -Force` 解决。
+
 
 ## 测试命令
 - 编译检查：`cargo check --lib`

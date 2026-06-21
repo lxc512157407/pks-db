@@ -147,4 +147,3 @@ impl SandboxRegistry {
         self.sandboxes.get(agent_id).map(|s| s.query_count)
     }
 }
-

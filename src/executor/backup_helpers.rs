@@ -190,7 +190,8 @@ impl DsqpExecutor {
                         &row_bytes,
                         &table_name,
                         &self.entity_graph,
-                    ) {
+                    )
+                {
                     let values: Vec<crate::storage::pks_backend::CompactValue> =
                         row.values.into_vec();
                     self.storage.insert_binary(&table_name, key, &values)?;

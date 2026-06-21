@@ -170,36 +170,24 @@ impl U512 {
                 }
             }
 
-            // 如果 r >= shifted，则 r -= shifted
-            if cmp_u512(&r, &shifted) >= 0 {
-                sub_u512(&mut r, &shifted);
+            // S14.5：常量时间条件减法，避免 scalar_mul 经 mul_mod 泄露时序。
+            // 先无条件计算 candidate = r - shifted，再用 borrow 生成 mask 选择。
+            // borrow == 0 表示 r >= shifted，应提交 candidate；否则保留原 r。
+            let mut candidate = [0u64; 8];
+            let mut borrow = 0u64;
+            for j in 0..8 {
+                let (diff1, b1) = r[j].overflowing_sub(shifted[j]);
+                let (diff2, b2) = diff1.overflowing_sub(borrow);
+                candidate[j] = diff2;
+                borrow = (b1 as u64) | (b2 as u64);
+            }
+
+            let ge_mask = 0u64.wrapping_sub(1 ^ borrow);
+            for j in 0..8 {
+                r[j] = (candidate[j] & ge_mask) | (r[j] & !ge_mask);
             }
         }
 
         U256::new(r[0], r[1], r[2], r[3])
-    }
-}
-
-/// 比较两个 U512：返回 1 (a > b), 0 (a == b), -1 (a < b)
-pub(crate) fn cmp_u512(a: &[u64; 8], b: &[u64; 8]) -> i32 {
-    for i in (0..8).rev() {
-        if a[i] > b[i] {
-            return 1;
-        }
-        if a[i] < b[i] {
-            return -1;
-        }
-    }
-    0
-}
-
-/// U512 减法：a -= b（假设 a >= b）
-pub(crate) fn sub_u512(a: &mut [u64; 8], b: &[u64; 8]) {
-    let mut borrow = 0u64;
-    for i in 0..8 {
-        let (diff1, b1) = a[i].overflowing_sub(b[i]);
-        let (diff2, b2) = diff1.overflowing_sub(borrow);
-        a[i] = diff2;
-        borrow = (b1 as u64) + (b2 as u64);
     }
 }

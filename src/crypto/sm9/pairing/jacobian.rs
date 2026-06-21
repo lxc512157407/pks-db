@@ -73,9 +73,9 @@ impl G2Jacobian {
         // — 线函数系数 —
         let z1sq = z1.sqr();
         let line = LineEval {
-            a: z3.mul(&z1sq).mul_by_i(), // 2Y₁Z₁·Z₁²·u = 2Y₁Z₁³·u
+            a: z3.mul(&z1sq).mul_by_i(),   // 2Y₁Z₁·Z₁²·u = 2Y₁Z₁³·u
             b: x1.mul(&e).sub(&b.add(&b)), // X₁·E - 2B = 3X₁³ - 2Y₁²
-            c: e.mul(&z1sq).neg(), // -E·Z₁² = -3X₁²Z₁²
+            c: e.mul(&z1sq).neg(),         // -E·Z₁² = -3X₁²Z₁²
         };
 
         (
@@ -115,9 +115,9 @@ impl G2Jacobian {
 
         // — 线函数系数 —
         let line = LineEval {
-            a: z3.mul_by_i(), // H·Z₁·u
+            a: z3.mul_by_i(),                       // H·Z₁·u
             b: x1.mul(z1).mul(y2).sub(&x2.mul(y1)), // X₁·Y₂·Z₁ - X₂·Y₁
-            c: r.neg(), // -R
+            c: r.neg(),                             // -R
         };
 
         (

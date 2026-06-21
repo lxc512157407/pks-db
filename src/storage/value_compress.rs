@@ -88,4 +88,3 @@ pub fn decompress(data: &[u8]) -> Option<Vec<u8>> {
 pub fn is_compressed(data: &[u8]) -> bool {
     !data.is_empty() && data[0] == COMPRESS_MAGIC
 }
-

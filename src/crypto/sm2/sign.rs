@@ -48,10 +48,8 @@ impl Sm2Signature {
             // S14.3：hedged nonce（确定性前缀 + 随机扰动）
             // 抗 bad RNG：即使 CSPRNG 失效，确定性前缀仍提供熵
             // 抗故障注入：每次签名 k 不同（aux_random 每次刷新）
-            let k = crate::crypto::hedged_nonce::generate_hedged_nonce(
-                &keypair.private_key,
-                message,
-            )?;
+            let k =
+                crate::crypto::hedged_nonce::generate_hedged_nonce(&keypair.private_key, message)?;
 
             // 计算签名核心数学；r/s 任一为 0 或 r+d=0 时重试
             if let Some((r, s)) = Self::compute_r_s(&e, &keypair.private_key, &k, &curve, &g) {

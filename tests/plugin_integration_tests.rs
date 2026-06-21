@@ -26,9 +26,18 @@ fn open_memory_registers_four_core_plugins() {
 
     // Assert
     let registry = db.registry();
-    assert!(registry.contains("protocol:pks.dsqp"), "默认应注册 dsqp 协议插件");
-    assert!(registry.contains("storage:pks.bitcask"), "默认应注册 bitcask 存储插件");
-    assert!(registry.contains("storage:pks.pax"), "默认应注册 pax 存储插件");
+    assert!(
+        registry.contains("protocol:pks.dsqp"),
+        "默认应注册 dsqp 协议插件"
+    );
+    assert!(
+        registry.contains("storage:pks.bitcask"),
+        "默认应注册 bitcask 存储插件"
+    );
+    assert!(
+        registry.contains("storage:pks.pax"),
+        "默认应注册 pax 存储插件"
+    );
     assert!(
         registry.contains("security:pks.sm_crypto"),
         "默认应注册 sm_crypto 安全插件"
@@ -55,7 +64,10 @@ fn config_plugin_switch_disables_dsqp() {
     );
     assert!(registry.contains("storage:pks.bitcask"), "bitcask 仍应注册");
     assert!(registry.contains("storage:pks.pax"), "pax 仍应注册");
-    assert!(registry.contains("security:pks.sm_crypto"), "sm_crypto 仍应注册");
+    assert!(
+        registry.contains("security:pks.sm_crypto"),
+        "sm_crypto 仍应注册"
+    );
     assert_eq!(registry.count(), 3, "禁用 dsqp 后应有 3 个插件");
 }
 
@@ -164,7 +176,10 @@ fn plugin_registry_drop_no_cycle_leak() {
     drop(db);
 
     // Assert：registry（最后一个 Arc 引用）仍可访问（因为 clone 了 Arc）
-    assert!(registry.contains("protocol:pks.dsqp"), "drop db 后 registry 仍应可用");
+    assert!(
+        registry.contains("protocol:pks.dsqp"),
+        "drop db 后 registry 仍应可用"
+    );
     // 此处 registry 是最后一个强引用，函数结束后自动释放
 }
 

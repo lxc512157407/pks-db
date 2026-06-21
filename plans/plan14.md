@@ -1325,11 +1325,11 @@ S14.7 (插件骨架)        ──┼──→ S14.3 (hedged nonce)
 | **S14.2** SM2 RCB | ✅ 完成 | 100% | `src/crypto/ec_rcb.rs`（217 行）；`ec.rs scalar_mul` 委托 `scalar_mul_rcb`；legacy 保留为 `#[cfg(test)]`；1024 点等价性测试通过（382s）；SM2 KAT 7/7 通过 |
 | **S14.3** hedged nonce | ✅ 完成 | 100%（密码学修正范围） | `src/crypto/hedged_nonce.rs`（60 行）+ SM2 sign + SM9 sign 均集成 hedged；5 集成测试通过；**范围修正**：SM2 encrypt / SM9 wrap 排除（加密方无私钥，破坏 IND-CPA）；**策略变更**：hedged 常驻主 crate（非插件 feature gate），因循环依赖阻断（D.4 问题 1）；统计时序测试转 S14.5 dudect |
 | **S14.4** SM4 ZeroizeOnDrop | ✅ 完成 | 100% | `Sm4Cipher` 派生 `#[derive(Zeroize, ZeroizeOnDrop)]`；CryptoGuard / InternalProvider / GmCryptoProvider 三处补全（铁律 8 全局扫描） |
-| **S14.5** dudect CI | ✅ 完成 | 100%（框架） | `plugins/sec-xinchuang/benches/dudect_common.rs`（自研 Welch t-test + 交织采样）+ sm4_timing.rs + sm2_timing.rs + sm2_sign_timing.rs + Cargo.toml `[[bench]] harness=false`；`scripts/run-dudect.sh` 修正为 `--manifest-path`（绕循环依赖）+ `.github/workflows/ci.yml` dudect-timing job + `justfile` dudect 任务；smoke test（1000 样本）：sm2_ec_add PASS (0.13) / sm3_hash PASS (0.01) / sm2_scalar_mul FAIL (0.31) — 框架正确检出 scalar_mul 泄露，移交后续修复；CI 用 10000 样本 + 90 天 artifact |
+| **S14.5** dudect CI | 🚧 阻断中 | 90%（框架完成，scalar_mul 未过） | `plugins/sec-xinchuang/benches/dudect_common.rs` 已修复 fixed/random 内存地址局部性假阳性（两组都 clone 到局部 sample 后计时）；`src/crypto/big_int/u512_div.rs::mod_reduce`、`src/crypto/big_int/u256.rs::add_mod/sub_mod` 已改为固定路径条件选择；`src/crypto/ec.rs::Sm2Curve::add` 已切 RCB。smoke test（1000 样本，2026-06-21）：sm3_hash PASS (0.0745→0.0273/0.0745)、sm2_ec_add 已从 FAIL 0.3527 修到 PASS 0.1467，**sm2_scalar_mul 仍 FAIL 0.7222**，说明 RCB ladder 仍有更深层真实时序信号。Plan 14 不能关闭。 |
 | **S14.6** safegcd | ✅ 完成 | 100% | `src/crypto/safegcd.rs`（77 行，crypto-bigint 0.7 thin wrapper）+ `tests/safegcd_tests.rs`（6 测试：5 基础 + 1 个 1024 点 KAT 交叉验证 vs Fermat）；**策略变更**：放弃自研 divstep_62，改用 crypto-bigint 已知正确 safegcd（铁律：禁止重复造轮子） |
 | **S14.7** 插件骨架 | ✅ 完成 | 100%（骨架） | `plugins/sec-xinchuang/` crate 独立编译通过；`XinchuangPlugin::name() == "security:pks.xinchuang"`（Plan 18 规范）；三道门禁 A/B/C 全过；4 个 openHiTLS 向量占位文件；**待补**：hedged/safegcd 模块 + KAT 向量提取 |
 
-**Plan 14 整体完成度：约 95%**（7/7 Section 框架完成；待做：全量回归 + sm2_scalar_mul dudect 0.31 泄露根因修复）
+**Plan 14 整体完成度：约 90%**（7/7 Section 框架完成；S14.5 仍被 sm2_scalar_mul dudect 0.7222 阻断；待做：继续追 scalar_mul 深层时序信号 + 全量回归）
 
 ### D.2 本轮（2026-06-21）新增交付物
 

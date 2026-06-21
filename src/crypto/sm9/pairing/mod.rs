@@ -101,11 +101,11 @@ const SM9_NINE: u128 = 9;
 ///     （Fp6 是 Fp12 的 p^6 固定子域，f^{p^6} 把 Fp6 系数固定，把 w 翻为 -w，即共轭）
 ///   - 然后 (f^{p^6-1})^{p^2+1} = t^{p^2} · t，其中 t = f^{p^6-1}
 fn final_exp_easy(f: &Fp12) -> Fp12 {
-    let f_conj = f.conj();                  // f^{p^6}
-    let f_inv = f.inv();                    // f^{-1}
-    let t = f_conj.mul(&f_inv);             // t = f^{p^6-1}
-    let t_p2 = t.frobenius_p2();            // t^{p^2}
-    t_p2.mul(&t)                            // t^{p^2+1} = f^{(p^6-1)(p^2+1)}
+    let f_conj = f.conj(); // f^{p^6}
+    let f_inv = f.inv(); // f^{-1}
+    let t = f_conj.mul(&f_inv); // t = f^{p^6-1}
+    let t_p2 = t.frobenius_p2(); // t^{p^2}
+    t_p2.mul(&t) // t^{p^2+1} = f^{(p^6-1)(p^2+1)}
 }
 
 /// 在 GT 群中计算 f^n（n 为 u128），使用标准 Fp12 平方
@@ -126,32 +126,32 @@ fn cyclotomic_pow(f: &Fp12, n: u128) -> Fp12 {
 /// 中间变量命名约定：`f_<exponent>`，指数以可读形式给出。
 fn final_exp_hard(f: &Fp12) -> Fp12 {
     // ── 第一组：A3 相关项（提供 -A3·(p+2) 因子）──
-    let f_a3 = cyclotomic_pow(f, SM9_A3);        // f^{A3}
-    let f_neg_a3 = f_a3.inv();                   // f^{-A3}
-    let f_neg_a3_p = f_neg_a3.frobenius_p();     // f^{-A3·p}
+    let f_a3 = cyclotomic_pow(f, SM9_A3); // f^{A3}
+    let f_neg_a3 = f_a3.inv(); // f^{-A3}
+    let f_neg_a3_p = f_neg_a3.frobenius_p(); // f^{-A3·p}
     let f_neg_a3_p1 = f_neg_a3_p.mul(&f_neg_a3); // f^{-A3·(p+1)}
-    let f_neg_a3_p2 = f_neg_a3_p1.mul(&f_neg_a3);// f^{-A3·(p+2)}
+    let f_neg_a3_p2 = f_neg_a3_p1.mul(&f_neg_a3); // f^{-A3·(p+2)}
 
     // ── 第二组：9·(p+1) 相关项 ──
-    let f_p = f.frobenius_p();                   // f^p
-    let f_p1 = f.mul(&f_p);                      // f^{p+1}
-    let f_9_p1 = cyclotomic_pow(&f_p1, SM9_NINE);// f^{9·(p+1)}
+    let f_p = f.frobenius_p(); // f^p
+    let f_p1 = f.mul(&f_p); // f^{p+1}
+    let f_9_p1 = cyclotomic_pow(&f_p1, SM9_NINE); // f^{9·(p+1)}
 
     // ── 第三组：l = f^{4 - A3·(p+2) + 9·(p+1)} ──
-    let f_2 = f.sqr();                           // f²
-    let f_4 = f_2.sqr();                         // f⁴
+    let f_2 = f.sqr(); // f²
+    let f_4 = f_2.sqr(); // f⁴
     let f_l = f_4.mul(&f_neg_a3_p2).mul(&f_9_p1);
 
     // ── 第四组：A2·(p^2 - A3·(p+1) + 2p) 相关项 ──
-    let f_2p = f_p.sqr();                        // f^{2p}
-    let f_m = f_neg_a3_p1.mul(&f_2p);            // f^{-A3·(p+1)+2p}
-    let f_p2 = f.frobenius_p2();                 // f^{p^2}
-    let f_p_var = f_p2.mul(&f_m);                // f^{p^2-A3·(p+1)+2p}
-    let f_q = cyclotomic_pow(&f_p_var, SM9_A2);  // ...^{A2}
+    let f_2p = f_p.sqr(); // f^{2p}
+    let f_m = f_neg_a3_p1.mul(&f_2p); // f^{-A3·(p+1)+2p}
+    let f_p2 = f.frobenius_p2(); // f^{p^2}
+    let f_p_var = f_p2.mul(&f_m); // f^{p^2-A3·(p+1)+2p}
+    let f_q = cyclotomic_pow(&f_p_var, SM9_A2); // ...^{A2}
 
     // ── 第五组：最终合成 + p^3 贡献（来自 Frobenius_p3）──
     let f_r = f_q.mul(&f_l);
-    let f_p3 = f.frobenius_p3();                 // f^{p^3}
+    let f_p3 = f.frobenius_p3(); // f^{p^3}
     f_p3.mul(&f_r)
 }
 

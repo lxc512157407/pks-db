@@ -22,9 +22,7 @@ use super::super::g2_helpers::u256_from_hex;
 fn g2_frob_x1_inv(p: U256) -> Fp2 {
     Fp2::new(
         Fp::new(
-            u256_from_hex(
-                "B640000002A3A6F0E303AB4FF2EB2052A9F02115CAEF75E70F738991676AF24A",
-            ),
+            u256_from_hex("B640000002A3A6F0E303AB4FF2EB2052A9F02115CAEF75E70F738991676AF24A"),
             p,
         ),
         Fp::zero(p),
@@ -35,9 +33,7 @@ fn g2_frob_x1_inv(p: U256) -> Fp2 {
 fn g2_frob_y1_inv(p: U256) -> Fp2 {
     Fp2::new(
         Fp::new(
-            u256_from_hex(
-                "49DB721A269967C4E0A8DEBC0783182F82555233139E9D63EFBD7B54092C756C",
-            ),
+            u256_from_hex("49DB721A269967C4E0A8DEBC0783182F82555233139E9D63EFBD7B54092C756C"),
             p,
         ),
         Fp::zero(p),
@@ -48,9 +44,7 @@ fn g2_frob_y1_inv(p: U256) -> Fp2 {
 fn g2_frob_x2_inv(p: U256) -> Fp2 {
     Fp2::new(
         Fp::new(
-            u256_from_hex(
-                "B640000002A3A6F0E303AB4FF2EB2052A9F02115CAEF75E70F738991676AF249",
-            ),
+            u256_from_hex("B640000002A3A6F0E303AB4FF2EB2052A9F02115CAEF75E70F738991676AF249"),
             p,
         ),
         Fp::zero(p),

@@ -76,15 +76,14 @@ impl OnlineStats {
 /// 计算 Cohen's d 效果量（|tau| 的来源）。
 ///
 /// d = |mean1 - mean2| / pooled_std
-fn cohen_d(s1: &OnlineStats, s2:&OnlineStats) -> f64 {
+fn cohen_d(s1: &OnlineStats, s2: &OnlineStats) -> f64 {
     let n1 = s1.n as f64;
     let n2 = s2.n as f64;
     if n1 < 2.0 || n2 < 2.0 {
         return 0.0;
     }
     let mean_diff = (s1.mean - s2.mean).abs();
-    let pooled_var =
-        ((n1 - 1.0) * s1.variance() + (n2 - 1.0) * s2.variance()) / (n1 + n2 - 2.0);
+    let pooled_var = ((n1 - 1.0) * s1.variance() + (n2 - 1.0) * s2.variance()) / (n1 + n2 - 2.0);
     if pooled_var < f64::MIN_POSITIVE {
         // 两组方差为 0：若均值相同则常量时间（tau=0），否则泄露（tau=∞）
         return if mean_diff < f64::EPSILON { 0.0 } else { 1e6 };
@@ -138,12 +137,14 @@ pub fn run_dudect<T, I, F>(
     samples: usize,
 ) -> f64
 where
+    T: Clone,
     I: Iterator<Item = T>,
     F: Fn(&T),
 {
     // 预热：1000 次 fixed 操作让 CPU 进入热稳定状态（频率/缓存）
     for _ in 0..1000 {
-        op(fixed_input);
+        let sample = fixed_input.clone();
+        op(&sample);
     }
 
     let mut stats_fixed = OnlineStats::new();
@@ -162,22 +163,22 @@ where
             false
         };
 
-        let t = if use_fixed {
-            let start = Instant::now();
-            op(fixed_input);
-            start.elapsed().as_nanos() as f64
+        // 两组都 clone 到局部 sample 再计时，避免 fixed 组反复访问同一内存地址、
+        // random 组访问新对象导致 cache/地址局部性假阳性。clone 不计入 timing。
+        let sample = if use_fixed {
+            fixed_input.clone()
         } else {
-            // 延迟生成 random input，确保采集 timing 包含 input 准备开销之外的 op 时间
-            let input = random_buf.take().unwrap_or_else(|| {
-                random_inputs.next().expect("random_inputs 迭代器耗尽")
-            });
-            let start = Instant::now();
-            op(&input);
-            let t = start.elapsed().as_nanos() as f64;
-            // 缓存下一个 random input 准备（不在 timing 内）
+            // 延迟生成 random input，确保采集 timing 只覆盖 op 本身。
+            let input = random_buf
+                .take()
+                .unwrap_or_else(|| random_inputs.next().expect("random_inputs 迭代器耗尽"));
             random_buf = random_inputs.next();
-            t
+            input
         };
+
+        let start = Instant::now();
+        op(&sample);
+        let t = start.elapsed().as_nanos() as f64;
 
         if use_fixed {
             stats_fixed.add(t);

@@ -16,7 +16,11 @@ fn executor_learning_state_transql_engine_accessible() {
     let state = TableLearningState::new();
 
     // Act — 取出引擎写锁并执行一次意图分类
-    let mut engine = state.transql.engine.write().expect("TransQL 引擎写锁获取失败");
+    let mut engine = state
+        .transql
+        .engine
+        .write()
+        .expect("TransQL 引擎写锁获取失败");
     let features = QueryFeatures {
         query_norm: 1.0,
         filter_count: 0,

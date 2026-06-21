@@ -20,7 +20,10 @@ impl DsqpExecutor {
         let mut row: HashMap<String, Value> = HashMap::new();
         row.insert("query_count".into(), Value::from(snap.query_count));
         row.insert("error_count".into(), Value::from(snap.error_count));
-        row.insert("total_latency_us".into(), Value::from(snap.total_latency_us));
+        row.insert(
+            "total_latency_us".into(),
+            Value::from(snap.total_latency_us),
+        );
         row.insert("avg_latency_us".into(), Value::from(snap.avg_latency_us()));
         Ok(DsqpResponse {
             status: "ok".into(),

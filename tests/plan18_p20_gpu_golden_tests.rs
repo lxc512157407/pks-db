@@ -17,7 +17,7 @@
 use pks_db::storage::gpu::buffer_pool::{BufferPoolCore, BufferSizeClass};
 use pks_db::storage::gpu::fence_sync::{FenceState, FenceSyncCore};
 use pks_db::storage::gpu::{
-    Bm25BatchInput, Bm25BatchParams, BatchInsertInput, ColumnFilterInput, CpuExecutor, FilterOp,
+    BatchInsertInput, Bm25BatchInput, Bm25BatchParams, ColumnFilterInput, CpuExecutor, FilterOp,
     FilterValue, GpuExecutor,
 };
 

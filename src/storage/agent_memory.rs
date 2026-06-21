@@ -113,5 +113,3 @@ pub fn relevance_score(content: &str, query: &str) -> f32 {
         .count();
     matched as f32 / query_terms.len() as f32
 }
-
-

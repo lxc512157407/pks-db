@@ -106,7 +106,9 @@ impl PipelineCore {
         }
 
         // 等待 Producer 线程结束
-        producer_handle.join().map_err(|_| "Producer 线程 panic".to_string())?;
+        producer_handle
+            .join()
+            .map_err(|_| "Producer 线程 panic".to_string())?;
 
         // 按序排序（channel 可能乱序，但 sync_channel 保证 FIFO，这里仍保险排序）
         results.sort_by_key(|r| r.index);

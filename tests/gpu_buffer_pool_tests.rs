@@ -3,7 +3,7 @@
 //! 迁移自 `src/storage/gpu/buffer_pool.rs` 内嵌测试（铁律 16：测试代码与正式代码分离）。
 //! 覆盖 VMA 式分级 buffer 池的复用/分配/容量边界行为。
 
-use pks_db::storage::gpu::buffer_pool::{BufferSizeClass, BufferPoolCore};
+use pks_db::storage::gpu::buffer_pool::{BufferPoolCore, BufferSizeClass};
 
 /// acquire 同 size 二次应命中池（reuse_count=1）
 #[test]
@@ -24,7 +24,10 @@ fn buffer_pool_classifies_sizes_correctly() {
     assert_eq!(BufferSizeClass::classify(1025), BufferSizeClass::Small);
     assert_eq!(BufferSizeClass::classify(65536), BufferSizeClass::Small);
     assert_eq!(BufferSizeClass::classify(65537), BufferSizeClass::Medium);
-    assert_eq!(BufferSizeClass::classify(1_048_576), BufferSizeClass::Medium);
+    assert_eq!(
+        BufferSizeClass::classify(1_048_576),
+        BufferSizeClass::Medium
+    );
     assert_eq!(BufferSizeClass::classify(16_777_217), BufferSizeClass::Huge);
 }
 

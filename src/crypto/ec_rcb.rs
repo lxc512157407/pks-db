@@ -127,7 +127,11 @@ impl ProjectivePoint {
         let z3_tmp = yz2.mul(&yy);
         let z3 = z3_tmp.add(&z3_tmp).add(&z3_tmp).add(&z3_tmp);
 
-        Self { x: x3, y: y3, z: z3 }
+        Self {
+            x: x3,
+            y: y3,
+            z: z3,
+        }
     }
 
     /// 取负：(X:Y:Z) → (X:-Y:Z)。
@@ -313,10 +317,6 @@ mod tests {
         }
 
         // 必须真正测试够 1000 组（防止 LCG 退化导致空跑）
-        assert!(
-            tested >= 1000,
-            "实际测试点数 {} 不足 1000",
-            tested
-        );
+        assert!(tested >= 1000, "实际测试点数 {} 不足 1000", tested);
     }
 }

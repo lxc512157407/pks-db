@@ -82,7 +82,11 @@ fn bitcask_plugin_creates_real_memory_backend() {
 #[test]
 fn pax_plugin_identity_is_exact() {
     let plugin = PaxEnginePlugin;
-    assert_eq!(plugin.name(), "storage:pks.pax", "PAX 插件 name 必须精确为 'storage:pks.pax'");
+    assert_eq!(
+        plugin.name(),
+        "storage:pks.pax",
+        "PAX 插件 name 必须精确为 'storage:pks.pax'"
+    );
     assert_eq!(
         plugin.version(),
         (0, 6, 0),
@@ -245,11 +249,17 @@ fn registry_discovers_real_bitcask_and_pax_plugins() {
         registry.contains("storage:pks.bitcask"),
         "registry 应包含 bitcask 生产插件"
     );
-    assert!(registry.contains("storage:pks.pax"), "registry 应包含 pax 生产插件");
+    assert!(
+        registry.contains("storage:pks.pax"),
+        "registry 应包含 pax 生产插件"
+    );
     assert!(
         registry.contains("security:pks.sm_crypto"),
         "registry 应包含 sm_crypto 生产插件"
     );
-    assert!(registry.contains("protocol:pks.dsqp"), "registry 应包含 dsqp 协议插件");
+    assert!(
+        registry.contains("protocol:pks.dsqp"),
+        "registry 应包含 dsqp 协议插件"
+    );
     assert_eq!(registry.count(), 4, "with_defaults 应注册恰好 4 个核心插件");
 }

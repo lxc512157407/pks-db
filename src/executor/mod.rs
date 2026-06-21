@@ -1,4 +1,4 @@
-﻿/// DSQP 执行器 v0.4 - 智能适配器模式 (Smart Adapter Pattern)
+/// DSQP 执行器 v0.4 - 智能适配器模式 (Smart Adapter Pattern)
 ///
 /// 设计思想:
 /// 1. 外部极简：上层只需调用 execute(req) 即可完成所有操作
@@ -9,9 +9,9 @@ use std::sync::atomic::AtomicU64;
 // 引入子模块（拆分的功能模块）
 mod actuate;
 mod actuate_helpers;
+mod admin;
 mod agent_memory;
 mod agent_memory_helpers;
-mod admin;
 mod aggregate;
 mod auto_embed;
 mod backup_helpers;

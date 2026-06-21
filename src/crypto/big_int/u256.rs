@@ -104,20 +104,33 @@ impl U256 {
 
     /// 模 2^256 减法
     pub fn sub_mod256(&self, other: &Self) -> Self {
+        let (result, _) = Self::sub_words(&self.words, &other.words);
+        Self { words: result }
+    }
+
+    /// 固定路径 256-bit 减法，返回 (a-b mod 2^256, borrow)。
+    ///
+    /// 用 `overflowing_sub` 的 carry flag 表示借位，避免基于私有中间值分支。
+    fn sub_words(a: &[u64; 4], b: &[u64; 4]) -> ([u64; 4], u64) {
         let mut borrow = 0u64;
         let mut result = [0u64; 4];
-        for ((r, &a), &b) in result.iter_mut().zip(&self.words).zip(&other.words) {
-            let a = a as u128;
-            let b = b as u128 + borrow as u128;
-            if a >= b {
-                *r = (a - b) as u64;
-                borrow = 0;
-            } else {
-                *r = ((a + (1u128 << 64)) - b) as u64;
-                borrow = 1;
-            }
+        for i in 0..4 {
+            let (diff1, b1) = a[i].overflowing_sub(b[i]);
+            let (diff2, b2) = diff1.overflowing_sub(borrow);
+            result[i] = diff2;
+            borrow = (b1 as u64) | (b2 as u64);
         }
-        Self { words: result }
+        (result, borrow)
+    }
+
+    /// 固定路径条件选择：mask=全 1 选 a，mask=0 选 b。
+    fn select_words(a: &[u64; 4], b: &[u64; 4], mask: u64) -> [u64; 4] {
+        [
+            (a[0] & mask) | (b[0] & !mask),
+            (a[1] & mask) | (b[1] & !mask),
+            (a[2] & mask) | (b[2] & !mask),
+            (a[3] & mask) | (b[3] & !mask),
+        ]
     }
 
     /// 比较：self < other
@@ -140,22 +153,40 @@ impl U256 {
 
     /// 模 p 加法：(self + other) mod p
     pub fn add_mod(&self, other: &Self, p: &Self) -> Self {
-        let sum = self.add_mod256(other);
-        // 如果溢出（即 sum < self），或者 sum >= p，则减 p
-        if sum.lt(self) || !sum.lt(p) {
-            sum.sub_mod256(p)
-        } else {
-            sum
+        let mut carry = 0u64;
+        let mut sum_words = [0u64; 4];
+        for (i, out) in sum_words.iter_mut().enumerate() {
+            let sum = self.words[i] as u128 + other.words[i] as u128 + carry as u128;
+            *out = sum as u64;
+            carry = (sum >> 64) as u64;
+        }
+
+        // 无条件计算 sum - p；若没有借位或原加法有进位，则选择 reduced。
+        let (reduced, borrow) = Self::sub_words(&sum_words, &p.words);
+        let reduce = carry | (1 ^ borrow);
+        let mask = 0u64.wrapping_sub(reduce);
+        Self {
+            words: Self::select_words(&reduced, &sum_words, mask),
         }
     }
 
     /// 模 p 减法：(self - other) mod p
     pub fn sub_mod(&self, other: &Self, p: &Self) -> Self {
-        if !self.lt(other) {
-            self.sub_mod256(other)
-        } else {
-            // self < other，先加 p 再减
-            p.sub_mod256(other).add_mod256(self)
+        let (diff, borrow) = Self::sub_words(&self.words, &other.words);
+
+        // 若 self < other，则 diff 是 2^256 下的借位结果，需要加回 p。
+        // 两条路径都计算，再按 borrow mask 选择，避免私有值分支。
+        let mut carry = 0u64;
+        let mut wrapped = [0u64; 4];
+        for (i, out) in wrapped.iter_mut().enumerate() {
+            let sum = diff[i] as u128 + p.words[i] as u128 + carry as u128;
+            *out = sum as u64;
+            carry = (sum >> 64) as u64;
+        }
+
+        let mask = 0u64.wrapping_sub(borrow);
+        Self {
+            words: Self::select_words(&wrapped, &diff, mask),
         }
     }
 

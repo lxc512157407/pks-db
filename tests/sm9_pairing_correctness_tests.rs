@@ -12,7 +12,7 @@
 //! - Fp2 改用 u²=-2（GM/T 0044.5-2016 §2 定义）
 //! - twist_b_prime 改为 5u（由标准 P2 反推确认）
 //! - g2_generator 字节序修正为 (a=low, b=high) 匹配标准"左高右低"约定
-//! G2 与 2*G2 on-curve 已通过 sm9_diag_tests 验证，#[ignore] 全部取消。
+//! - G2 与 2*G2 on-curve 已通过 sm9_diag_tests 验证，#[ignore] 全部取消。
 
 use pks_db::crypto::big_int::U256;
 use pks_db::crypto::ec::{EcPoint, Sm9Curve};

@@ -33,7 +33,9 @@ fn journal_append_and_scan() {
 
     let r1 = format::decode_record(&records[0].0).unwrap();
     match r1 {
-        format::Record::Insert { ns_id, key, value, .. } => {
+        format::Record::Insert {
+            ns_id, key, value, ..
+        } => {
             assert_eq!(ns_id, 1);
             assert_eq!(key, b"key1");
             assert_eq!(value, b"val1");
@@ -113,7 +115,8 @@ fn journal_multiple_appends_and_recovery() {
     for i in 0..10u32 {
         let key = format!("key_{:04}", i);
         let val = format!("val_{:04}", i);
-        let p = format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), i as u64, false).unwrap();
+        let p = format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), i as u64, false)
+            .unwrap();
         journal.append(&p).unwrap();
         payloads.push(p);
     }
@@ -151,10 +154,12 @@ fn journal_read_zero_copy() {
     let offset = journal.append(&payload).unwrap();
     journal.sync().unwrap();
 
-    let result = journal.read_zero_copy(offset, payload.len(), |slice| {
-        assert_eq!(slice, &payload[..]);
-        slice.to_vec()
-    }).unwrap();
+    let result = journal
+        .read_zero_copy(offset, payload.len(), |slice| {
+            assert_eq!(slice, &payload[..]);
+            slice.to_vec()
+        })
+        .unwrap();
     assert_eq!(result, payload);
 }
 
@@ -170,7 +175,10 @@ fn journal_write_pos_tracking() {
     journal.sync().unwrap();
 
     let pos_after_first = journal.write_pos();
-    assert_eq!(pos_after_first, off1 + p1.len() as u64 + format::FRAME_CRC_SIZE as u64);
+    assert_eq!(
+        pos_after_first,
+        off1 + p1.len() as u64 + format::FRAME_CRC_SIZE as u64
+    );
 
     let p2 = format::encode_insert_payload(1, b"k2", b"v2", 0, false).unwrap();
     let off2 = journal.append(&p2).unwrap();
@@ -178,7 +186,10 @@ fn journal_write_pos_tracking() {
 
     assert!(off2 > off1);
     let pos_after_second = journal.write_pos();
-    assert_eq!(pos_after_second, off2 + p2.len() as u64 + format::FRAME_CRC_SIZE as u64);
+    assert_eq!(
+        pos_after_second,
+        off2 + p2.len() as u64 + format::FRAME_CRC_SIZE as u64
+    );
 }
 
 #[test]
@@ -192,12 +203,18 @@ fn journal_file_size_tracking() {
     journal.append(&p1).unwrap();
     let size_after_1 = journal.file_size();
     assert!(size_after_1 > 0);
-    assert_eq!(size_after_1, p1.len() as u64 + format::FRAME_OVERHEAD as u64);
+    assert_eq!(
+        size_after_1,
+        p1.len() as u64 + format::FRAME_OVERHEAD as u64
+    );
 
     let p2 = format::encode_insert_payload(1, b"sz2", b"v2", 0, false).unwrap();
     journal.append(&p2).unwrap();
     let size_after_2 = journal.file_size();
-    assert_eq!(size_after_2, size_after_1 + p2.len() as u64 + format::FRAME_OVERHEAD as u64);
+    assert_eq!(
+        size_after_2,
+        size_after_1 + p2.len() as u64 + format::FRAME_OVERHEAD as u64
+    );
 }
 
 #[test]
@@ -228,7 +245,8 @@ fn journal_wal_durability_reopen() {
 
     {
         let journal = Journal::open(&path, SyncPolicy::OnFlush).unwrap();
-        let p1 = format::encode_insert_payload(1, b"durable_key", b"durable_val", 0, false).unwrap();
+        let p1 =
+            format::encode_insert_payload(1, b"durable_key", b"durable_val", 0, false).unwrap();
         journal.append(&p1).unwrap();
         journal.sync().unwrap();
     }
@@ -239,7 +257,9 @@ fn journal_wal_durability_reopen() {
 
     let r = format::decode_record(&records[0].0).unwrap();
     match r {
-        format::Record::Insert { ns_id, key, value, .. } => {
+        format::Record::Insert {
+            ns_id, key, value, ..
+        } => {
             assert_eq!(ns_id, 1);
             assert_eq!(key, b"durable_key");
             assert_eq!(value, b"durable_val");
@@ -320,10 +340,7 @@ fn journal_log_compaction_swap_file() {
 fn journal_group_commit_policy() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("group_commit.journal");
-    let journal = Journal::open(
-        &path,
-        SyncPolicy::GroupCommit { max_batch: 4 },
-    ).unwrap();
+    let journal = Journal::open(&path, SyncPolicy::GroupCommit { max_batch: 4 }).unwrap();
 
     for i in 0..8 {
         let key = format!("gc_{}", i);
@@ -334,8 +351,8 @@ fn journal_group_commit_policy() {
 
     let records = journal.recovery_scan().unwrap();
     assert_eq!(records.len(), 8);
-    for i in 0..8 {
-        let r = format::decode_record(&records[i].0).unwrap();
+    for (i, record) in records.iter().enumerate() {
+        let r = format::decode_record(&record.0).unwrap();
         match r {
             format::Record::Insert { key, .. } => {
                 assert_eq!(key, format!("gc_{}", i).as_bytes());
@@ -356,7 +373,8 @@ fn journal_multiple_sync_cycles() {
         for i in 0..10 {
             let key = format!("c{}_k{}", cycle, i);
             let val = format!("c{}_v{}", cycle, i);
-            let p = format::encode_insert_payload(cycle, key.as_bytes(), val.as_bytes(), 0, false).unwrap();
+            let p = format::encode_insert_payload(cycle, key.as_bytes(), val.as_bytes(), 0, false)
+                .unwrap();
             journal.append(&p).unwrap();
         }
         journal.sync().unwrap();
@@ -391,7 +409,8 @@ fn journal_namespace_record() {
     let path = dir.path().join("ns_journal.journal");
     let journal = Journal::open(&path, SyncPolicy::OnFlush).unwrap();
 
-    let p_ns = format::encode_namespace_payload(10, b"users", &["email".to_string(), "name".to_string()]);
+    let p_ns =
+        format::encode_namespace_payload(10, b"users", &["email".to_string(), "name".to_string()]);
     journal.append(&p_ns).unwrap();
     journal.sync().unwrap();
 
@@ -400,7 +419,11 @@ fn journal_namespace_record() {
 
     let r = format::decode_record(&records[0].0).unwrap();
     match r {
-        format::Record::Namespace { ns_id, name, indexed_fields } => {
+        format::Record::Namespace {
+            ns_id,
+            name,
+            indexed_fields,
+        } => {
             assert_eq!(ns_id, 10);
             assert_eq!(name, b"users");
             assert_eq!(indexed_fields, vec!["email", "name"]);
@@ -469,7 +492,8 @@ fn journal_batch_append_large_count() {
         .map(|i| {
             let key = format!("lbk_{:04}", i);
             let val = format!("lbv_{:04}", i);
-            format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), i as u64, false).unwrap()
+            format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), i as u64, false)
+                .unwrap()
         })
         .collect();
 
@@ -514,7 +538,8 @@ fn journal_stress_many_entries() {
     for i in 0..count {
         let key = format!("stress_{:06}", i);
         let val = format!("value_{:06}", i);
-        let p = format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), i as u64, false).unwrap();
+        let p = format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), i as u64, false)
+            .unwrap();
         journal.append(&p).unwrap();
     }
     journal.sync().unwrap();
@@ -524,7 +549,12 @@ fn journal_stress_many_entries() {
 
     let first = format::decode_record(&records[0].0).unwrap();
     match first {
-        format::Record::Insert { key, value, expires_at, .. } => {
+        format::Record::Insert {
+            key,
+            value,
+            expires_at,
+            ..
+        } => {
             assert_eq!(key, b"stress_000000");
             assert_eq!(value, b"value_000000");
             assert_eq!(expires_at, 0);
@@ -534,7 +564,12 @@ fn journal_stress_many_entries() {
 
     let last = format::decode_record(&records[count - 1].0).unwrap();
     match last {
-        format::Record::Insert { key, value, expires_at, .. } => {
+        format::Record::Insert {
+            key,
+            value,
+            expires_at,
+            ..
+        } => {
             assert_eq!(key, b"stress_000999");
             assert_eq!(value, b"value_000999");
             assert_eq!(expires_at, 999);
@@ -557,7 +592,8 @@ fn journal_concurrent_writes() {
             for i in 0..25 {
                 let key = format!("t{}_k{}", t, i);
                 let val = format!("t{}_v{}", t, i);
-                let p = format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), 0, false).unwrap();
+                let p = format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), 0, false)
+                    .unwrap();
                 j.append(&p).unwrap();
             }
         }));
@@ -688,7 +724,9 @@ fn journal_read_zero_copy_slow_path() {
     let off2 = journal.append(&p2).unwrap();
     journal.sync().unwrap();
 
-    let result = journal.read_zero_copy(off2, p2.len(), |slice| slice.to_vec()).unwrap();
+    let result = journal
+        .read_zero_copy(off2, p2.len(), |slice| slice.to_vec())
+        .unwrap();
     assert_eq!(result, p2);
 
     let new_state = journal.load_mmap();
@@ -708,7 +746,12 @@ fn journal_append_only_offsets_strictly_increasing() {
         let val = format!("ao_val_{}", i);
         let p = format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), 0, false).unwrap();
         let offset = journal.append(&p).unwrap();
-        assert!(offset > prev_offset, "offset {} not greater than {}", offset, prev_offset);
+        assert!(
+            offset > prev_offset,
+            "offset {} not greater than {}",
+            offset,
+            prev_offset
+        );
         prev_offset = offset;
     }
     journal.sync().unwrap();
@@ -784,7 +827,13 @@ fn journal_file_size_monotonic_growth() {
         let p = format::encode_insert_payload(1, key.as_bytes(), b"v", 0, false).unwrap();
         journal.append(&p).unwrap();
         let cur_size = journal.file_size();
-        assert!(cur_size > prev_size, "size {} not greater than {} at step {}", cur_size, prev_size, i);
+        assert!(
+            cur_size > prev_size,
+            "size {} not greater than {} at step {}",
+            cur_size,
+            prev_size,
+            i
+        );
         prev_size = cur_size;
     }
 }

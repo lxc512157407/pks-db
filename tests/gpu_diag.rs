@@ -9,7 +9,12 @@ fn cpu_l2(query: &[f32], data: &[f32], dim: usize) -> Vec<f32> {
     (0..count)
         .map(|i| {
             let v = &data[i * dim..(i + 1) * dim];
-            query.iter().zip(v.iter()).map(|(a, b)| (a - b).powi(2)).sum::<f32>().sqrt()
+            query
+                .iter()
+                .zip(v.iter())
+                .map(|(a, b)| (a - b).powi(2))
+                .sum::<f32>()
+                .sqrt()
         })
         .collect()
 }
@@ -31,10 +36,16 @@ fn diag_pipelined_correctness() {
     let dim = 64;
     let query = make_data(dim, dim, 10);
     let data = make_data(5000, dim, 20);
-    let gpu = ctx.batch_distance_l2_pipelined(&query, &data, dim, 1024).expect("pipelined");
+    let gpu = ctx
+        .batch_distance_l2_pipelined(&query, &data, dim, 1024)
+        .expect("pipelined");
     let cpu = cpu_l2(&query, &data, dim);
     assert_eq!(gpu.len(), cpu.len());
-    let max_diff = gpu.iter().zip(cpu.iter()).map(|(g, c)| (g - c).abs()).fold(0.0_f32, f32::max);
+    let max_diff = gpu
+        .iter()
+        .zip(cpu.iter())
+        .map(|(g, c)| (g - c).abs())
+        .fold(0.0_f32, f32::max);
     assert!(max_diff < 0.01, "max_diff={}", max_diff);
 }
 
@@ -43,7 +54,9 @@ fn diag_pipelined_correctness() {
 #[ignore]
 fn diag_pipelined_empty() {
     let ctx = GpuContext::new().expect("GPU init");
-    let result = ctx.batch_distance_l2_pipelined(&[1.0; 32], &[], 32, 1024).unwrap();
+    let result = ctx
+        .batch_distance_l2_pipelined(&[1.0; 32], &[], 32, 1024)
+        .unwrap();
     assert!(result.is_empty());
 }
 
@@ -55,12 +68,20 @@ fn diag_pipelined_uneven_tail() {
     let dim = 32;
     let query = make_data(dim, dim, 100);
     let data = make_data(2500, dim, 200);
-    let gpu = ctx.batch_distance_l2_pipelined(&query, &data, dim, 1024).expect("pipelined");
+    let gpu = ctx
+        .batch_distance_l2_pipelined(&query, &data, dim, 1024)
+        .expect("pipelined");
     let cpu = cpu_l2(&query, &data, dim);
     assert_eq!(gpu.len(), 2500);
     // 验证尾部 chunk（452 个）
     for i in 2048..2500 {
-        assert!((gpu[i] - cpu[i]).abs() < 0.01, "tail[{}] gpu={} cpu={}", i, gpu[i], cpu[i]);
+        assert!(
+            (gpu[i] - cpu[i]).abs() < 0.01,
+            "tail[{}] gpu={} cpu={}",
+            i,
+            gpu[i],
+            cpu[i]
+        );
     }
 }
 
@@ -72,7 +93,9 @@ fn diag_pipelined_chunk_size_1() {
     let dim = 16;
     let query = make_data(dim, dim, 300);
     let data = make_data(10, dim, 400);
-    let gpu = ctx.batch_distance_l2_pipelined(&query, &data, dim, 1).expect("pipelined");
+    let gpu = ctx
+        .batch_distance_l2_pipelined(&query, &data, dim, 1)
+        .expect("pipelined");
     let cpu = cpu_l2(&query, &data, dim);
     assert_eq!(gpu.len(), 10);
     for (i, (g, c)) in gpu.iter().zip(cpu.iter()).enumerate() {
@@ -88,11 +111,19 @@ fn diag_pipelined_ten_chunks() {
     let dim = 128;
     let query = make_data(dim, dim, 500);
     let data = make_data(10240, dim, 600);
-    let gpu = ctx.batch_distance_l2_pipelined(&query, &data, dim, 1024).expect("pipelined");
+    let gpu = ctx
+        .batch_distance_l2_pipelined(&query, &data, dim, 1024)
+        .expect("pipelined");
     let cpu = cpu_l2(&query, &data, dim);
     assert_eq!(gpu.len(), 10240);
     for &i in &[0, 1, 1023, 1024, 2047, 2048, 5120, 9215, 10239] {
-        assert!((gpu[i] - cpu[i]).abs() < 0.01, "sample[{}] gpu={} cpu={}", i, gpu[i], cpu[i]);
+        assert!(
+            (gpu[i] - cpu[i]).abs() < 0.01,
+            "sample[{}] gpu={} cpu={}",
+            i,
+            gpu[i],
+            cpu[i]
+        );
     }
 }
 
@@ -104,10 +135,18 @@ fn diag_pipelined_repeated_stable() {
     let dim = 64;
     let query = make_data(dim, dim, 700);
     let data = make_data(2048, dim, 800);
-    let r1 = ctx.batch_distance_l2_pipelined(&query, &data, dim, 512).expect("call 1");
-    let r5 = ctx.batch_distance_l2_pipelined(&query, &data, dim, 512).expect("call 5");
+    let r1 = ctx
+        .batch_distance_l2_pipelined(&query, &data, dim, 512)
+        .expect("call 1");
+    let r5 = ctx
+        .batch_distance_l2_pipelined(&query, &data, dim, 512)
+        .expect("call 5");
     assert_eq!(r1.len(), r5.len());
-    let max_diff = r1.iter().zip(r5.iter()).map(|(a, b)| (a - b).abs()).fold(0.0_f32, f32::max);
+    let max_diff = r1
+        .iter()
+        .zip(r5.iter())
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0_f32, f32::max);
     assert!(max_diff < 1e-4, "repeated max_diff={}", max_diff);
 }
 
@@ -119,10 +158,16 @@ fn diag_batch_l2_correctness() {
     let dim = 64;
     let query = make_data(dim, dim, 1);
     let data = make_data(1024, dim, 2);
-    let gpu = ctx.batch_distance_l2(&query, &data, dim).expect("batch_distance_l2");
+    let gpu = ctx
+        .batch_distance_l2(&query, &data, dim)
+        .expect("batch_distance_l2");
     let cpu = cpu_l2(&query, &data, dim);
     assert_eq!(gpu.len(), cpu.len());
-    let max_diff = gpu.iter().zip(cpu.iter()).map(|(g, c)| (g - c).abs()).fold(0.0_f32, f32::max);
+    let max_diff = gpu
+        .iter()
+        .zip(cpu.iter())
+        .map(|(g, c)| (g - c).abs())
+        .fold(0.0_f32, f32::max);
     assert!(max_diff < 0.01, "batch max_diff={}", max_diff);
 }
 
@@ -134,6 +179,8 @@ fn diag_batch_cosine_correctness() {
     let dim = 64;
     let query = make_data(dim, dim, 1);
     let data = make_data(1024, dim, 2);
-    let gpu = ctx.batch_distance_cosine(&query, &data, dim).expect("batch_distance_cosine");
+    let gpu = ctx
+        .batch_distance_cosine(&query, &data, dim)
+        .expect("batch_distance_cosine");
     assert_eq!(gpu.len(), 1024);
 }

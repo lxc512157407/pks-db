@@ -12,10 +12,7 @@ fn row_cache_put_and_get() {
     let row = Row {
         key: 42,
         field_names: Arc::new(vec!["name".into(), "age".into()]),
-        values: smallvec::smallvec![
-            CompactValue::String("Alice".into()),
-            CompactValue::I64(30),
-        ],
+        values: smallvec::smallvec![CompactValue::String("Alice".into()), CompactValue::I64(30),],
     };
     let arc = put_row("users", 42, row);
     let got = get_row("users", 42);

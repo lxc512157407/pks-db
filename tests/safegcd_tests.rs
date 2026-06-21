@@ -96,10 +96,7 @@ fn safegcd_inverse_of_zero_is_none() {
 fn safegcd_rejects_even_modulus() {
     let a = U256::new(3, 0, 0, 0);
     let even_p = U256::new(0xFFFFFFFFFFFFFFFE, 0, 0, 0);
-    assert!(
-        safegcd_modinv(&a, &even_p).is_none(),
-        "偶数模数应返回 None"
-    );
+    assert!(safegcd_modinv(&a, &even_p).is_none(), "偶数模数应返回 None");
 }
 
 /// safegcd 对 SM2 阶 n 的求逆（验证阶参数路径）
@@ -139,16 +136,10 @@ fn safegcd_matches_fermat_on_1024_random_points() {
         let inv_fermat = a.inv_mod(&p);
 
         // 两条独立算法路径必须产生相同结果
-        assert_eq!(
-            inv_sg, inv_fermat,
-            "迭代 {i}: safegcd 与 Fermat 结果不一致"
-        );
+        assert_eq!(inv_sg, inv_fermat, "迭代 {i}: safegcd 与 Fermat 结果不一致");
 
         // 乘法逆元定义验证：a * inv ≡ 1 (mod p)
         let product = a.mul_mod(&inv_sg, &p);
-        assert_eq!(
-            product, U256::ONE,
-            "迭代 {i}: a * safegcd_inv mod p != 1"
-        );
+        assert_eq!(product, U256::ONE, "迭代 {i}: a * safegcd_inv mod p != 1");
     }
 }
