@@ -14,8 +14,12 @@ use crate::storage::vector::transql::{TransqlConfig, TransqlEngine};
 use std::sync::RwLock;
 
 /// TransQL+ 引擎包装器（持久化 RL 学习状态，跨请求累积优化）
-pub(crate) struct TransqlEngineState {
-    pub(crate) engine: RwLock<TransqlEngine>,
+// 铁律 17 方案 2：集成测试需直接读写 engine 字段以验证实例隔离性，
+// 公共 API 无法表达此场景，故通过 #[doc(hidden)] pub 暴露给 tests/
+#[doc(hidden)]
+pub struct TransqlEngineState {
+    #[doc(hidden)]
+    pub engine: RwLock<TransqlEngine>,
 }
 
 impl TransqlEngineState {
@@ -34,8 +38,11 @@ impl Default for TransqlEngineState {
 }
 
 /// WorkloadTuner 状态包装器（A77: 避免每次请求重复创建）
-pub(crate) struct WorkloadTunerState {
-    pub(crate) tuner: WorkloadTuner,
+// 铁律 17 方案 2：TableLearningState 的 workload 字段需要外部可见类型
+#[doc(hidden)]
+pub struct WorkloadTunerState {
+    #[doc(hidden)]
+    pub tuner: WorkloadTuner,
 }
 
 impl WorkloadTunerState {
@@ -60,9 +67,12 @@ impl Default for WorkloadTunerState {
 /// Tier 2 组件（SmartCacheManager / SemanticCacheOptimizer）预留接口，冻结实现。
 pub struct TableLearningState {
     /// TransQL+ 数据库内推理引擎
-    pub(crate) transql: TransqlEngineState,
+    // 铁律 17 方案 2：集成测试需访问 transql.engine 验证实例隔离
+    #[doc(hidden)]
+    pub transql: TransqlEngineState,
     /// 负载调优器
-    pub(crate) workload: WorkloadTunerState,
+    #[doc(hidden)]
+    pub workload: WorkloadTunerState,
 }
 
 impl TableLearningState {
@@ -78,42 +88,5 @@ impl TableLearningState {
 impl Default for TableLearningState {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_table_learning_state_creation() {
-        let state = TableLearningState::new();
-        // 验证 TransQL 引擎可读
-        let mut engine = state.transql.engine.write().unwrap();
-        let _ = engine.classify_query(&crate::storage::vector::transql::QueryFeatures {
-            query_norm: 1.0,
-            filter_count: 0,
-            top_k: 10,
-            dataset_size: 100,
-            dimensions: 128,
-        });
-        drop(engine);
-    }
-
-    #[test]
-    fn test_table_learning_state_isolation() {
-        // 两个独立实例不应共享状态
-        let state1 = TableLearningState::new();
-        let state2 = TableLearningState::new();
-
-        // 修改 state1 的 TransQL 引擎
-        {
-            let mut engine1 = state1.transql.engine.write().unwrap();
-            engine1.index_needs_rebuild = true;
-        }
-
-        // state2 不应受影响
-        let engine2 = state2.transql.engine.read().unwrap();
-        assert!(!engine2.index_needs_rebuild);
     }
 }

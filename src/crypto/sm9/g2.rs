@@ -124,24 +124,21 @@ pub fn ec2_add(p1: &EcPoint2, p2: &EcPoint2, curve: &Sm9Curve) -> EcPoint2 {
 ///
 /// 在扭转曲线 E'(Fp2) 上计算 k*P。
 pub fn ec2_scalar_mul(k: &U256, p: &EcPoint2, curve: &Sm9Curve) -> EcPoint2 {
-    let mut r0 = EcPoint2::infinity(curve.p);
-    let mut r1 = *p;
+    // 标准 double-and-add（与 G1 scalar_mul_ec 一致）
+    // 之前使用 Montgomery ladder 但不变式维护有误，导致结果不在曲线上。
+    let mut result = EcPoint2::infinity(curve.p);
+    let mut base = *p;
 
-    for i in (0..256).rev() {
+    for i in 0..256 {
         let word_idx = i / 64;
         let bit_idx = i % 64;
-        let bit = (k.words[word_idx] >> bit_idx) & 1 == 1;
-
-        if bit {
-            r0 = ec2_add(&r0, &r1, curve);
-            r1 = ec2_double(&r1, curve);
-        } else {
-            r1 = ec2_add(&r0, &r1, curve);
-            r0 = ec2_double(&r0, curve);
+        if (k.words[word_idx] >> bit_idx) & 1 == 1 {
+            result = ec2_add(&result, &base, curve);
         }
+        base = ec2_double(&base, curve);
     }
 
-    r0
+    result
 }
 
 /// G2 生成元（SM9 标准参数）

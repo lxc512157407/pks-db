@@ -55,11 +55,68 @@ impl GpuContext {
     }
 
     /// 从 GPU buffer 下载 f32 数据
+    ///
+    /// 若 buffer 已 bind memory（在 buffer_mem 中有记录），直接 map 读取；
+    /// 否则分配+bind 新 memory（向后兼容旧调用路径）。
     pub(crate) fn download_buffer(
         &self,
         buf: vk::Buffer,
         count: usize,
     ) -> Result<Vec<f32>, String> {
+        use ash::vk::Handle;
+        let raw = buf.as_raw();
+        let existing = self.buffer_mem.read().get(&raw).copied();
+        let memory = if let Some(m) = existing {
+            m
+        } else {
+            // 旧路径：buffer 尚未 bind memory，这里分配并 bind
+            let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
+            let mem_type = self
+                .find_memory_type(
+                    mem_reqs.memory_type_bits,
+                    vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+                )
+                .ok_or("No suitable memory type")?;
+            let alloc_info = vk::MemoryAllocateInfo::default()
+                .allocation_size(mem_reqs.size)
+                .memory_type_index(mem_type);
+            let memory = unsafe { self.device.allocate_memory(&alloc_info, None) }
+                .map_err(|e| format!("Failed to allocate memory: {}", e))?;
+            unsafe {
+                self.device
+                    .bind_buffer_memory(buf, memory, 0)
+                    .map_err(|e| format!("Failed to bind memory: {}", e))?;
+            }
+            self.buffer_mem.write().insert(raw, memory);
+            memory
+        };
+        let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
+        unsafe {
+            let ptr = self
+                .device
+                .map_memory(memory, 0, mem_reqs.size, vk::MemoryMapFlags::empty())
+                .map_err(|e| format!("Failed to map memory: {}", e))?;
+            let result = std::slice::from_raw_parts(ptr as *const f32, count).to_vec();
+            self.device.unmap_memory(memory);
+            Ok(result)
+        }
+    }
+
+    /// 释放 buffer 及其关联的 device memory
+    pub(crate) fn destroy_buffer(&self, buf: vk::Buffer) {
+        let mem = self.buffer_mem.write().remove(&buf.as_raw());
+        unsafe {
+            self.device.destroy_buffer(buf, None);
+            if let Some(m) = mem {
+                self.device.free_memory(m, None);
+            }
+        }
+    }
+
+    /// 给 buffer 分配并 bind HOST_VISIBLE|HOST_COHERENT memory（默认属性）
+    ///
+    /// 用于 GPU 写入目标 buffer（如 dist_buf），必须在使用前完成 bind。
+    pub(crate) fn bind_buffer_memory_default(&self, buf: vk::Buffer) -> Result<(), String> {
         let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
         let mem_type = self
             .find_memory_type(
@@ -76,26 +133,9 @@ impl GpuContext {
             self.device
                 .bind_buffer_memory(buf, memory, 0)
                 .map_err(|e| format!("Failed to bind memory: {}", e))?;
-            let ptr = self
-                .device
-                .map_memory(memory, 0, mem_reqs.size, vk::MemoryMapFlags::empty())
-                .map_err(|e| format!("Failed to map memory: {}", e))?;
-            let result = std::slice::from_raw_parts(ptr as *const f32, count).to_vec();
-            self.device.unmap_memory(memory);
-            self.buffer_mem.write().insert(buf.as_raw(), memory);
-            Ok(result)
         }
-    }
-
-    /// 释放 buffer 及其关联的 device memory
-    pub(crate) fn destroy_buffer(&self, buf: vk::Buffer) {
-        let mem = self.buffer_mem.write().remove(&buf.as_raw());
-        unsafe {
-            self.device.destroy_buffer(buf, None);
-            if let Some(m) = mem {
-                self.device.free_memory(m, None);
-            }
-        }
+        self.buffer_mem.write().insert(buf.as_raw(), memory);
+        Ok(())
     }
 
     /// 查找满足属性的内存类型索引
@@ -146,34 +186,47 @@ impl GpuContext {
     }
 
     /// 从 GPU buffer 下载 u32 数据
+    ///
+    /// 若 buffer 已 bind memory，直接 map 读取；否则分配+bind（向后兼容）。
     pub(crate) fn download_buffer_u32(
         &self,
         buf: vk::Buffer,
         count: usize,
     ) -> Result<Vec<u32>, String> {
+        use ash::vk::Handle;
+        let raw = buf.as_raw();
+        let existing = self.buffer_mem.read().get(&raw).copied();
+        let memory = if let Some(m) = existing {
+            m
+        } else {
+            let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
+            let mem_type = self
+                .find_memory_type(
+                    mem_reqs.memory_type_bits,
+                    vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+                )
+                .ok_or("No suitable memory type")?;
+            let alloc_info = vk::MemoryAllocateInfo::default()
+                .allocation_size(mem_reqs.size)
+                .memory_type_index(mem_type);
+            let memory = unsafe { self.device.allocate_memory(&alloc_info, None) }
+                .map_err(|e| format!("Failed to allocate memory: {}", e))?;
+            unsafe {
+                self.device
+                    .bind_buffer_memory(buf, memory, 0)
+                    .map_err(|e| format!("Failed to bind memory: {}", e))?;
+            }
+            self.buffer_mem.write().insert(raw, memory);
+            memory
+        };
         let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
-        let mem_type = self
-            .find_memory_type(
-                mem_reqs.memory_type_bits,
-                vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
-            )
-            .ok_or("No suitable memory type")?;
-        let alloc_info = vk::MemoryAllocateInfo::default()
-            .allocation_size(mem_reqs.size)
-            .memory_type_index(mem_type);
-        let memory = unsafe { self.device.allocate_memory(&alloc_info, None) }
-            .map_err(|e| format!("Failed to allocate memory: {}", e))?;
         unsafe {
-            self.device
-                .bind_buffer_memory(buf, memory, 0)
-                .map_err(|e| format!("Failed to bind memory: {}", e))?;
             let ptr = self
                 .device
                 .map_memory(memory, 0, mem_reqs.size, vk::MemoryMapFlags::empty())
                 .map_err(|e| format!("Failed to map memory: {}", e))?;
             let result = std::slice::from_raw_parts(ptr as *const u32, count).to_vec();
             self.device.unmap_memory(memory);
-            self.buffer_mem.write().insert(buf.as_raw(), memory);
             Ok(result)
         }
     }

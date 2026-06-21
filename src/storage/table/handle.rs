@@ -62,24 +62,3 @@ impl TableHandle {
         Ok(row)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::storage::table::NoopStatsCollector;
-
-    #[test]
-    fn table_handle_exposes_composed_metadata() {
-        let handle = TableHandle::new(
-            EntityDef {
-                table_name: "t".to_string(),
-                ..Default::default()
-            },
-            Arc::new(crate::storage::BitcaskBackend::open_memory().expect("创建存储失败")),
-            Vec::new(),
-            Arc::new(NoopStatsCollector::default()),
-        );
-        assert_eq!(handle.table_name(), "t");
-        assert_eq!(handle.index_count(), 0);
-    }
-}

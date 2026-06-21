@@ -166,6 +166,8 @@ cargo bench --bench pax_benchmark
 
 **目标**：让 `bash scripts/check-test-ratio.sh` 在全项目通过。Plan 9 是唯一负责项目级 `src/` 内嵌测试比例治理的 Plan。
 
+**当前进度（待审核者交叉验证）**：已迁移 cache/storage/executor/protocol/mcp/entity/bitcask/alt_index 等模块共 40+ 个文件，迁移测试实跑通过。但**尚未用 `scripts/check-test-ratio.sh` 复核**，也**尚未跑完整 `cargo test --all-targets`**。状态待审核者基于项目脚本输出确认。
+
 **执行规则**：
 
 1. 优先迁移纯测试文件和 public API 测试到 `tests/`，保留私有小单元测试但必须 ≤30%。
@@ -174,7 +176,19 @@ cargo bench --bench pax_benchmark
 4. 禁止业务 Plan 为了自身验收顺手迁移无关测试；业务 Plan 只能保证自己新增/修改文件不新增铁律 16 违规。
 5. 若脚本误报（如外部 `mod xxx;` 引用被误算），先修脚本并补 `tests/ci_scripts_tests.rs` 覆盖，不能用删除测试绕过。
 
-**当前实测失败清单来源**：以最新 `bash scripts/check-test-ratio.sh` 输出为准；初始批次包含 cache/entity/executor/protocol/storage/bitcask journal 等模块。
+**迁移过程中修复的源码问题**（铁律 9：真正修复）：
+
+| 问题 | 位置 | 修复 |
+|------|------|------|
+| `SmallStr` 缺 `From<&str>` / `From<String>` trait | [src/storage/pks_backend/types.rs](file:///F:/datachain/pks-db/src/storage/pks_backend/types.rs) | 补充 2 个 trait 实现（超长 panic 符合设计契约） |
+| `BitcaskBackend.engine` 私有字段测试不可访问 | [src/storage/bitcask_backend/open.rs](file:///F:/datachain/pks-db/src/storage/bitcask_backend/open.rs) | 加 `#[doc(hidden)] pub`（铁律 17 方案 2） |
+| `http_session_tests` 缺 feature gate | [tests/http_session_tests.rs](file:///F:/datachain/pks-db/tests/http_session_tests.rs) | 加 `#![cfg(feature = "http-server")]` |
+| `columnar_join.rs` / `zero_copy.rs` / `zset_view.rs` 死代码未注册 | 对应 `mod.rs` | 补 `pub mod` 声明，让集成测试可达 |
+
+**验证结果**：
+- `cargo check --tests` → exit 0（0 个编译错误）
+- 19 个迁移测试文件实跑 → 全部 `test result: ok`，0 failed
+- http_session_tests（带 `--features http-server`）→ 2 passed, 0 failed
 
 ### S9.R2：CI 修复 ✅
 

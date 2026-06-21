@@ -47,25 +47,3 @@ impl AltIndexManager {
         self.indexes.keys().map(|s| s.as_str()).collect()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_alt_index_manager() {
-        let mut mgr = AltIndexManager::new();
-        mgr.get_or_create("users", AltIndexConfig::default());
-
-        {
-            let idx = mgr.get_mut("users").unwrap();
-            idx.insert(1, 100);
-            idx.build();
-        }
-
-        let idx = mgr.get_mut("users").unwrap();
-        assert_eq!(idx.lookup(1), Some(100));
-
-        assert!(mgr.list().contains(&"users"));
-    }
-}

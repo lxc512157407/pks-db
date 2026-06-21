@@ -11,13 +11,15 @@ mod actuate;
 mod actuate_helpers;
 mod agent_memory;
 mod agent_memory_helpers;
+mod admin;
 mod aggregate;
 mod auto_embed;
 mod backup_helpers;
 mod backup_ops;
 mod backup_v3_sections;
 mod call;
-mod columnar_ops;
+// 铁律 16/17：columnar_join 集成测试需要外部访问，故 columnar_ops 提升为 pub
+pub mod columnar_ops;
 mod compound;
 mod dedup_graph_altindex_camal;
 mod delete;
@@ -29,11 +31,14 @@ mod dispatch_validate;
 pub mod field_security;
 mod graph_ops;
 mod graph_rag;
+/// 混合检索统一入口 — 集成测试通过 pks_db::executor::hybrid_search 访问
+pub mod hybrid_search;
 mod insert;
 mod join;
 mod kg_ops;
 mod kg_reasoning;
-mod learning;
+/// 表级学习状态管理 — 集成测试通过 pks_db::executor::learning 访问
+pub mod learning;
 mod paper_ops;
 mod pipeline;
 mod select;

@@ -19,10 +19,23 @@ use crate::storage::approx_query_cache;
 impl DsqpExecutor {
     /// 核心执行函数 - 请求预处理 → 路由分发 → 后置处理
     ///
-    /// H2 注释（2026-06-17 交叉验证）：execute() 已拆分为 check_sandbox /
-    /// check_idempotency_and_cache / verify_entity_table / check_dangerous_confirm /
-    /// route_operation / finalize_response 等辅助函数，当前约 70 行，符合铁律三。
+    /// Plan 10 M2：在执行链外层埋点，统一记录 query_count / error_count / latency。
+    /// 实际逻辑委托至 execute_dispatch，保证 Err 路径也被统计。
     pub fn execute(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        // metrics 自身查询不计入，避免观测自身导致计数膨胀
+        let is_metrics_op = req.operation == DsqpOperation::Metrics;
+        let started = std::time::Instant::now();
+
+        let result = self.execute_dispatch(req);
+
+        // 统一埋点：Ok 且 response.error 为 None 视为成功；Err 或带 error 视为失败
+        let success = result.as_ref().map(|r| r.error.is_none()).unwrap_or(false);
+        self.record_metrics(is_metrics_op, started, success);
+        result
+    }
+
+    /// 实际执行链：预处理 → 路由 → 后置（不含埋点）
+    fn execute_dispatch(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         validate_request(req, self.max_limit)?;
 
         // 前置处理：幂等 / 缓存 / 表校验 / 确认
@@ -47,6 +60,17 @@ impl DsqpExecutor {
 
         // 后置处理
         self.finalize_response(req, response)
+    }
+
+    /// Plan 10 M2：记录查询指标（成功/失败 + 延迟）
+    ///
+    /// 跳过 metrics 自身查询，避免观测自身导致计数膨胀。
+    fn record_metrics(&self, skip: bool, started: std::time::Instant, success: bool) {
+        if skip {
+            return;
+        }
+        let latency_us = started.elapsed().as_micros() as u64;
+        self.metrics.record_query(success, latency_us);
     }
 
     // ─── 前置处理 ───
@@ -116,6 +140,7 @@ impl DsqpExecutor {
                 | DsqpOperation::DropView
                 | DsqpOperation::QueryView
                 | DsqpOperation::DropTable
+                | DsqpOperation::Metrics
         ) {
             return true;
         }
@@ -274,6 +299,9 @@ impl DsqpExecutor {
             DsqpOperation::DropView => self.execute_drop_view(req)?,
             DsqpOperation::QueryView => self.execute_query_view(req)?,
             DsqpOperation::DropTable => self.execute_drop_table(req)?,
+
+            // Plan 10 M3：metrics 查询
+            DsqpOperation::Metrics => self.execute_metrics(req)?,
 
             // 未实现操作
             op => DsqpResponse {

@@ -127,6 +127,21 @@ impl PksDb {
         Ok(())
     }
 
+    /// 清空所有表的 schema（批量重置）
+    ///
+    /// 用途：
+    /// - 测试 tearDown：测试结束后重置实例，避免 schema 残留污染下一个测试
+    /// - 实例重置：运维场景下需要清空所有表定义重新初始化
+    ///
+    /// 注意：此操作不可逆，调用前必须确认不再需要这些 schema。
+    /// 仅清理 schema 定义，不清理表数据（数据由 storage 层独立管理）。
+    pub fn clear_all_schemas(&self) {
+        // 清空内存注册表（entity_graph + relation_graph）
+        crate::entity::clear_entities(&self.entity_graph, &self.relation_graph);
+        // 清空持久化的 schema 目录
+        entity_persist::clear_entity_schemas(&self.persist_dir);
+    }
+
     /// 执行 DSQP 请求
     pub fn execute(&self, request: &DsqpRequest) -> PksResult<crate::protocol::DsqpResponse> {
         self.executor.execute(request)

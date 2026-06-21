@@ -128,6 +128,11 @@ pub fn delete_entity_schema(persist_dir: &Option<std::path::PathBuf>, table: &st
 }
 
 /// 清空所有 entity 的 schema 文件
+///
+/// 用途：测试 setUp/tearDown 时重置环境，或强制重置实例的全部 schema。
+/// 注意：调用前必须确认不再需要这些 schema，操作不可逆。
+///
+/// 调用方：PksDb::clear_all_schemas()
 pub fn clear_entity_schemas(persist_dir: &Option<std::path::PathBuf>) {
     let dir = match persist_dir {
         Some(d) => {

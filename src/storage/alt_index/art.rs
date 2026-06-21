@@ -1,12 +1,18 @@
-﻿//! ART (Adaptive Radix Tree) — 自适应基数树
+//! ART (Adaptive Radix Tree) — 自适应基数树
 //!
 //! 简化实现，用于 ALT-Index 的下层精确映射。
 
 use std::collections::BTreeMap;
 
 /// ART 节点
+///
+/// `#[doc(hidden)] pub`：铁律 17 方案 2 —— ArtNode 是 ALT-Index 的内部数据结构，
+/// 不应出现在 rustdoc 公开文档中；但集成测试需要直接构造与断言其行为，
+/// public API（AltIndex）不足以覆盖 ART 的 Inner 分裂/Leaf 冲突等内部路径，
+/// 因此放宽可见性以满足 tests/alt_index_art_tests.rs 的隔离测试需求。
+#[doc(hidden)]
 #[derive(Debug, Clone)]
-pub(crate) enum ArtNode {
+pub enum ArtNode {
     /// 空节点
     Empty,
     /// 叶子节点
@@ -91,32 +97,4 @@ impl ArtNode {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn test_art_insert_lookup() {
-        let mut art = ArtNode::new();
-        art.insert(100, 1, 0);
-        art.insert(200, 2, 0);
-        art.insert(300, 3, 0);
-
-        assert_eq!(art.lookup(100, 0), Some(1));
-        assert_eq!(art.lookup(200, 0), Some(2));
-        assert_eq!(art.lookup(300, 0), Some(3));
-        assert_eq!(art.lookup(400, 0), None);
-    }
-
-    #[test]
-    fn test_art_conflict_keys() {
-        let mut art = ArtNode::new();
-        art.insert(0x0001_0000i64, 10, 0);
-        art.insert(0x0001_0001i64, 20, 0);
-        art.insert(0x0002_0000i64, 30, 0);
-
-        assert_eq!(art.lookup(0x0001_0000i64, 0), Some(10));
-        assert_eq!(art.lookup(0x0001_0001i64, 0), Some(20));
-        assert_eq!(art.lookup(0x0002_0000i64, 0), Some(30));
-    }
-}

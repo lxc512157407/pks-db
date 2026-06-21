@@ -46,7 +46,10 @@ impl SessionManager {
 /// 生成安全的 session ID（使用密码学安全随机数）
 ///
 /// H81 修复：使用项目内置 CSPRng 生成 128 位随机值，替换可预测的时间戳+计数器方案。
-fn generate_session_id() -> String {
+// 铁律 17 方案 2：集成测试需独立验证 ID 格式（mcp- 前缀 + 长度），
+// 公共 API（create）不暴露生成的 ID 内部结构，故通过 #[doc(hidden)] pub 暴露
+#[doc(hidden)]
+pub fn generate_session_id() -> String {
     let mut bytes = [0u8; 16]; // 128 bits
     crate::crypto::rng::fill_random(&mut bytes).expect("CSPRNG 不可用");
     format!(
@@ -56,26 +59,4 @@ fn generate_session_id() -> String {
         u32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]),
         u32::from_be_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_session_create_and_check() {
-        let mgr = SessionManager::new();
-        let id = mgr.create();
-        assert!(mgr.has(&id));
-        assert!(!mgr.has("nonexistent"));
-        mgr.remove(&id);
-        assert!(!mgr.has(&id));
-    }
-
-    #[test]
-    fn test_session_id_format() {
-        let id = generate_session_id();
-        assert!(id.starts_with("mcp-"));
-        assert!(id.len() > 10);
-    }
 }

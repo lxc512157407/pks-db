@@ -74,8 +74,13 @@ pub struct DsqpExecutor {
     pub(crate) embed_config: RwLock<crate::storage::auto_embed::EmbedConfig>,
     /// 浜嬪姟寮€濮嬫椂闂存槧灏?(txn_id 鈫?Instant)
     pub(crate) txn_start_times: RwLock<HashMap<String, std::time::Instant>>,
-    /// 瀹炰緥绾у涔犵姸鎬侊紙Plan 4 Phase 3锛歍ransQL寮曟搸 + WorkloadTuner锛?
+    /// 瀹炰緥绾х浆涔犵姸鎬侊紙Plan 4 Phase 3锛欶ransQL寮曟搸 + WorkloadTuner锛?
     pub(crate) learning_state: super::learning::TableLearningState,
+    /// 基础监控计数器（Plan 10 M1/M2：实例级查询数 + 延迟累计）
+    ///
+    /// 通过 execute() 入口/出口埋点记录，避免侵入各操作处理器。
+    /// 多实例隔离：每个 DsqpExecutor 持有独立计数器，不共享全局状态。
+    pub(crate) metrics: crate::metrics::PksMetrics,
 }
 
 impl DsqpExecutor {
@@ -104,6 +109,7 @@ impl DsqpExecutor {
             embed_config: RwLock::new(crate::storage::auto_embed::EmbedConfig::default()),
             txn_start_times: RwLock::new(HashMap::new()),
             learning_state: super::learning::TableLearningState::new(),
+            metrics: crate::metrics::PksMetrics::new(),
         }
     }
 

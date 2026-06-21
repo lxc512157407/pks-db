@@ -17,6 +17,7 @@
 //! const uint8_t* result = dsqp_execute(input, len);
 //! ```
 pub mod cache;
+pub mod cli;
 pub mod config;
 pub mod crypto;
 pub mod engine;
@@ -26,6 +27,7 @@ pub mod execution;
 pub mod executor;
 pub mod ffi;
 pub mod mcp;
+pub mod metrics;
 pub mod plugin;
 pub mod protocol;
 pub mod storage;

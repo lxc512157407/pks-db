@@ -6,7 +6,6 @@ use crate::storage::bitcask::engine::PksEngine;
 use crate::storage::field_index::FieldIndex;
 use crate::storage::gc_worker::GcWorker;
 use crate::storage::pks_backend::Row;
-#[cfg(test)]
 use crate::storage::secure_record::provider_for_test;
 use crate::storage::secure_record::{provider_from_env, SharedCryptoProvider};
 use parking_lot::RwLock as PLRwLock;
@@ -27,7 +26,10 @@ fn load_secure_provider() -> Option<SharedCryptoProvider> {
 /// BitcaskBackend 存储后端
 #[allow(dead_code)]
 pub struct BitcaskBackend {
-    pub(crate) engine: Arc<PksEngine>,
+    // 铁律 17 方案 2：secure_record 集成测试需读 engine 验证落盘字节为 SecureRecord 格式，
+    // public API 不暴露原始字节，故通过 #[doc(hidden)] pub 让测试可见
+    #[doc(hidden)]
+    pub engine: Arc<PksEngine>,
     pub(crate) path: Option<PathBuf>,
     pub(crate) transactions: RwLock<HashMap<String, crate::storage::pks_backend::Transaction>>,
     #[allow(dead_code)]
@@ -87,8 +89,9 @@ impl BitcaskBackend {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn open_memory_secure_for_test() -> PksResult<Self> {
+    /// 测试专用：打开带固定 SecureRecord provider 的内存后端（铁律 16/17：迁移到 tests/ 后必须可访问）。
+    #[doc(hidden)]
+    pub fn open_memory_secure_for_test() -> PksResult<Self> {
         let mut backend = Self::open_memory()?;
         backend.secure_provider = Some(provider_for_test([7u8; 16])?);
         Ok(backend)

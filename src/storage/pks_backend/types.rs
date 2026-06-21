@@ -78,6 +78,23 @@ impl std::fmt::Display for SmallStr {
     }
 }
 
+// 铁律 17：测试和内部代码用 .into() 构造 SmallStr。
+// 超过 22 字节时 panic，因为 SmallStr 设计契约就是只存短字符串；
+// 调用方应确保传入的字符串 ≤22 字节，否则用 CompactValue::String 变体。
+impl From<&str> for SmallStr {
+    #[inline]
+    fn from(s: &str) -> Self {
+        SmallStr::new(s).expect("SmallStr 只支持 ≤22 字节的字符串")
+    }
+}
+
+impl From<String> for SmallStr {
+    #[inline]
+    fn from(s: String) -> Self {
+        SmallStr::new(&s).expect("SmallStr 只支持 ≤22 字节的字符串")
+    }
+}
+
 /// 紧凑值表示 — 替代 serde_json::Value，消除堆分配开销
 /// - SmallStr 内联 ≤22 字节字符串
 /// - i64/u64/f64 直接存储，无 Number 包装

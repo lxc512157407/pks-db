@@ -330,11 +330,7 @@ impl DsqpExecutor {
                 )),
                 error_code: Some(DsqpErrorCode::TableNotFound),
                 suggestion: Some(DsqpSuggestion {
-                    message: format!(
-                        "需先解除依赖关系：{} → {}",
-                        dependents.join(", "),
-                        table
-                    ),
+                    message: format!("需先解除依赖关系：{} → {}", dependents.join(", "), table),
                     corrected_query: None,
                 }),
                 ..Default::default()

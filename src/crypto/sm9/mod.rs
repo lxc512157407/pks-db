@@ -19,7 +19,7 @@ mod wrap;
 /// SM9 G2 点类型
 pub use g2::EcPoint2;
 /// SM9 G2 点运算
-pub use g2::{ec2_add, ec2_double, ec2_scalar_mul, g2_generator, hash_to_g2};
+pub use g2::{ec2_add, ec2_double, ec2_is_on_curve, ec2_scalar_mul, g2_generator, hash_to_g2};
 /// SM9 主密钥（KGC）
 pub use key::Sm9MasterKey;
 /// SM9 用户私钥

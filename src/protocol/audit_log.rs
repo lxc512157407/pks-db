@@ -37,14 +37,23 @@ pub static AUDIT_LOG: once_cell::sync::Lazy<RwLock<AuditLogBuffer>> =
 
 /// 环形缓冲区
 pub struct AuditLogBuffer {
-    entries: Vec<AuditEntry>,
-    capacity: usize,
-    head: usize,
-    len: usize,
+    // 铁律 17 方案 2：集成测试（tests/audit_log_tests.rs）需直接操作底层字段
+    // 来精确复现环形覆盖场景（capacity=3 + 写入 5 条），公共 API 无法表达此场景。
+    #[doc(hidden)]
+    pub entries: Vec<AuditEntry>,
+    #[doc(hidden)]
+    pub capacity: usize,
+    #[doc(hidden)]
+    pub head: usize,
+    #[doc(hidden)]
+    pub len: usize,
 }
 
 impl AuditLogBuffer {
-    fn new() -> Self {
+    // 铁律 17 方案 2：集成测试需精确控制 capacity 以验证环形覆盖行为，
+    // 公共 API 无法覆盖此场景，故通过 #[doc(hidden)] pub 暴露给 tests/
+    #[doc(hidden)]
+    pub fn new() -> Self {
         Self {
             entries: Vec::with_capacity(10000),
             capacity: 10000,
@@ -161,105 +170,4 @@ pub fn query_audit_log(limit: usize, table_filter: Option<&str>) -> Vec<AuditEnt
 /// 审计日志总条数
 pub fn audit_log_count() -> usize {
     AUDIT_LOG.read().map(|buf| buf.len()).unwrap_or(0)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_audit_log_push_and_recent() {
-        let mut buf = AuditLogBuffer::new();
-        for i in 0..5 {
-            buf.push(AuditEntry {
-                timestamp: format!("2026-01-0{}", i + 1),
-                agent_id: "test".into(),
-                operation: "insert".into(),
-                table: "users".into(),
-                filters: Value::Null,
-                result: "success".into(),
-                rows_affected: i,
-                trace_id: None,
-                ip: None,
-            });
-        }
-        let recent = buf.recent(3);
-        assert_eq!(recent.len(), 3);
-        // 最新的是 rows_affected=4
-        assert_eq!(recent[0].rows_affected, 4);
-        assert_eq!(recent[2].rows_affected, 2);
-    }
-
-    #[test]
-    fn test_audit_log_circular() {
-        let mut buf = AuditLogBuffer::new();
-        buf.capacity = 3;
-        buf.entries = Vec::with_capacity(3);
-        for i in 0..5 {
-            if buf.len < buf.capacity {
-                buf.entries.push(AuditEntry {
-                    timestamp: format!("t{}", i),
-                    agent_id: "t".into(),
-                    operation: "insert".into(),
-                    table: "t".into(),
-                    filters: Value::Null,
-                    result: "success".into(),
-                    rows_affected: i,
-                    trace_id: None,
-                    ip: None,
-                });
-                buf.len += 1;
-            } else {
-                buf.entries[buf.head] = AuditEntry {
-                    timestamp: format!("t{}", i),
-                    agent_id: "t".into(),
-                    operation: "insert".into(),
-                    table: "t".into(),
-                    filters: Value::Null,
-                    result: "success".into(),
-                    rows_affected: i,
-                    trace_id: None,
-                    ip: None,
-                };
-                buf.head = (buf.head + 1) % buf.capacity;
-            }
-        }
-        // 容量 3，写了 5 条，应该只剩最后 3 条
-        assert_eq!(buf.len, 3);
-        let recent = buf.recent(10);
-        assert_eq!(recent.len(), 3);
-        // 最新的是 rows_affected=4
-        assert_eq!(recent[0].rows_affected, 4);
-    }
-
-    #[test]
-    fn test_audit_filter_by_table() {
-        let mut buf = AuditLogBuffer::new();
-        buf.push(AuditEntry {
-            timestamp: "t1".into(),
-            agent_id: "a".into(),
-            operation: "insert".into(),
-            table: "users".into(),
-            filters: Value::Null,
-            result: "success".into(),
-            rows_affected: 1,
-            trace_id: None,
-            ip: None,
-        });
-        buf.push(AuditEntry {
-            timestamp: "t2".into(),
-            agent_id: "a".into(),
-            operation: "delete".into(),
-            table: "orders".into(),
-            filters: Value::Null,
-            result: "success".into(),
-            rows_affected: 1,
-            trace_id: None,
-            ip: None,
-        });
-
-        let users_logs = buf.filter_by_table("users", 10);
-        assert_eq!(users_logs.len(), 1);
-        assert_eq!(users_logs[0].table, "users");
-    }
 }

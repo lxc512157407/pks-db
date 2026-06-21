@@ -53,7 +53,8 @@ impl HnswIndex {
     ///
     /// 与标准 search_layer 的区别：
     /// - 标准：固定 ef 参数，始终收集 ef 个候选
-    /// - DABS：根据距离分布动态调整 ef，提前终止以减少计算量
+    /// - DABS：停滞自适应束搜索——当候选集质量停滞（top-k 距离无改善）时，
+    ///   动态调整 ef 或提前终止以减少计算量
     fn dabs_search_layer(&self, query: &[f32], entry: NodeId, k: usize) -> Vec<(VectorId, f32)> {
         use super::super::distance::{DistNode, DistNodeMin};
         use crate::storage::vector::hnsw_ops::BitSet;

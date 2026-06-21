@@ -124,7 +124,11 @@ impl StorageBackend for PaxBackend {
         // 删除物理文件（.pax 数据 + schemas/{table}.json 定义）
         if !self.data_dir.as_os_str().is_empty() {
             let _ = std::fs::remove_file(self.data_dir.join(format!("{}.pax", table)));
-            let _ = std::fs::remove_file(self.data_dir.join("schemas").join(format!("{}.json", table)));
+            let _ = std::fs::remove_file(
+                self.data_dir
+                    .join("schemas")
+                    .join(format!("{}.json", table)),
+            );
         }
         Ok(())
     }

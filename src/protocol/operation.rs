@@ -75,6 +75,8 @@ pub enum DsqpOperation {
     QueryView,
     /// 删除表（DROP TABLE）：清理 schema + 内存表 + namespace 注册
     DropTable,
+    /// 查询基础监控指标（Plan 10 M3：返回 query_count/error_count/latency 快照）
+    Metrics,
 }
 
 impl DsqpOperation {
@@ -148,6 +150,7 @@ impl DsqpOperation {
             "drop_view",
             "query_view",
             "drop_table",
+            "metrics",
         ]
         .to_vec()
     }
@@ -218,6 +221,7 @@ impl std::fmt::Display for DsqpOperation {
             Self::DropView => write!(f, "drop_view"),
             Self::QueryView => write!(f, "query_view"),
             Self::DropTable => write!(f, "drop_table"),
+            Self::Metrics => write!(f, "metrics"),
         }
     }
 }

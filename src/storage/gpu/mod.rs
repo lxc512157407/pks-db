@@ -9,13 +9,16 @@
 //! 信创合规：纯 Rust，无 CUDA 依赖，支持国产 GPU（摩尔线程、景嘉微）
 
 mod buffer_ops;
+pub mod buffer_pool;
 mod context;
 mod distance_gpu;
 mod drop_impl;
 mod executor;
 mod executor_helpers;
 pub(crate) mod gpu_threshold_rl;
+pub mod fence_sync;
 mod public_api;
+pub mod pipeline;
 mod sm3_gpu;
 mod sm_gpu;
 pub mod thresholds;

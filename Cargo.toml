@@ -26,6 +26,10 @@ path = "src/bin/benchmark.rs"
 name = "bench_vector"
 path = "src/bin/bench_vector.rs"
 
+[[bin]]
+name = "pks-cli"
+path = "src/cli/main.rs"
+
 [features]
 default = ["gpu"]
 http-server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util"]

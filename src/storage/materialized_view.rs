@@ -1,8 +1,11 @@
 //! 增量物化视图（基于 Observer 事件系统）
 //!
+//! 实现成熟度: [Stub]
+//!
 //! 实现说明：使用 Observe/Subscribe 事件回调 + 计数器维护增量视图，
 //! 非 DBSP Z-set 代数实现。DBSP (VLDB 2025) 提供了差分计算的理论框架，
 //! 但本模块仅为命令式增量维护，无 Z-set/差分运算/integrate/differentiate。
+//! DBSP Z-set 代数的真正实现见 `src/storage/zset_view.rs`（成熟度: [Partial]）。
 //!
 //! 基于 Observe/Subscribe 事件系统实现增量视图维护：
 //! 1. 定义视图（查询规则 + 聚合/投影）

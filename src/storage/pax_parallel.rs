@@ -87,34 +87,3 @@ pub fn adaptive_threshold() -> usize {
         _ => 2,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_adaptive_threshold() {
-        let threshold = adaptive_threshold();
-        assert!(threshold >= 1);
-    }
-
-    #[test]
-    fn test_parallelism_detection() {
-        let cores = available_parallelism();
-        assert!(cores >= 1);
-    }
-
-    #[test]
-    fn test_parallel_scan_blocks() {
-        let results = parallel_scan_blocks(10, |i| {
-            vec![Row {
-                key: i as i64,
-                field_names: std::sync::Arc::new(vec!["id".to_string()]),
-                values: smallvec::smallvec![crate::storage::pks_backend::CompactValue::I64(
-                    i as i64
-                )],
-            }]
-        });
-        assert_eq!(results.len(), 10);
-    }
-}

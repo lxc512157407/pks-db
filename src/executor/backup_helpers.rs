@@ -182,10 +182,15 @@ impl DsqpExecutor {
                 let row_len = u32::from_le_bytes(buf4) as usize;
                 let mut row_bytes = vec![0u8; row_len];
                 r.read_exact(&mut row_bytes).map_err(Self::io_err)?;
-                if let Some(row) = crate::storage::bitcask_backend::serialize::deserialize_row(
-                    &row_bytes,
-                    &table_name,
-                ) {
+                // P10/B4 修复：必须用 deserialize_row_with_graph 恢复字段名。
+                // 旧代码用 deserialize_row（传空 schema），导致 V2 格式的字段名全丢失，
+                // restore 后 Select 返回空行 {}。
+                if let Some(row) =
+                    crate::storage::bitcask_backend::serialize::deserialize_row_with_graph(
+                        &row_bytes,
+                        &table_name,
+                        &self.entity_graph,
+                    ) {
                     let values: Vec<crate::storage::pks_backend::CompactValue> =
                         row.values.into_vec();
                     self.storage.insert_binary(&table_name, key, &values)?;

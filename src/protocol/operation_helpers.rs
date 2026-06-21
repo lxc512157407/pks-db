@@ -91,6 +91,8 @@ impl FromStr for DsqpOperation {
             "create_view" => Self::CreateView,
             "drop_view" => Self::DropView,
             "query_view" => Self::QueryView,
+            "drop_table" => Self::DropTable,
+            "metrics" => Self::Metrics,
             _ => return Err(format!("未知操作 '{}'（可能是拼写错误）", s)),
         };
         Ok(op)

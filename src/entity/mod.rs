@@ -20,6 +20,3 @@ pub use graph::{find_join_path, find_join_paths, JoinHop, RelationEdge, Relation
 pub use registry::{clear_entities, get_entity, list_entities, register_entity, remove_entity};
 pub use relation::{AccessLevel, NamespaceMode, RelationDef};
 pub use schema::{deserialize_entity, serialize_entity, SCHEMA_NAMESPACE};
-
-#[cfg(test)]
-mod tests;

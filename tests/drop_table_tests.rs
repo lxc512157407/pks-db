@@ -64,7 +64,8 @@ fn drop_table_allows_recreate_same_name() {
     db.create_table(make_entity("temp_dt3")).expect("建表失败");
     db.drop_table("temp_dt3").expect("drop_table 失败");
 
-    db.create_table(make_entity("temp_dt3")).expect("重新建表失败");
+    db.create_table(make_entity("temp_dt3"))
+        .expect("重新建表失败");
 
     let req = DsqpRequest {
         operation: DsqpOperation::Insert,
@@ -80,8 +81,10 @@ fn drop_table_allows_recreate_same_name() {
 #[test]
 fn drop_table_preserves_other_tables() {
     let db = PksDb::open_memory().expect("创建内存引擎失败");
-    db.create_table(make_entity("keep_dt4")).expect("建表 keep 失败");
-    db.create_table(make_entity("drop_dt4")).expect("建表 drop 失败");
+    db.create_table(make_entity("keep_dt4"))
+        .expect("建表 keep 失败");
+    db.create_table(make_entity("drop_dt4"))
+        .expect("建表 drop 失败");
     let insert_keep = DsqpRequest {
         operation: DsqpOperation::Insert,
         table: "keep_dt4".into(),
@@ -146,8 +149,7 @@ fn drop_table_empty_succeeds_without_force() {
     let resp = db.execute(&req).expect("execute 失败");
 
     assert_eq!(
-        resp.status,
-        "success",
+        resp.status, "success",
         "空表应可直接删除，实际 error: {:?}",
         resp.error
     );
@@ -192,7 +194,8 @@ fn drop_table_with_data_requires_force() {
 #[test]
 fn drop_table_with_data_and_force_succeeds() {
     let db = PksDb::open_memory().expect("创建内存引擎失败");
-    db.create_table(make_entity("forced_dt10")).expect("建表失败");
+    db.create_table(make_entity("forced_dt10"))
+        .expect("建表失败");
 
     // 插入 3 条数据
     for i in 1..=3 {
@@ -228,4 +231,31 @@ fn drop_table_with_data_and_force_succeeds() {
     };
     let after = db.execute(&select);
     assert!(after.is_err(), "删除后查询应返回 Err");
+}
+
+/// 验证 clear_all_schemas 清空所有表的 schema 定义
+#[test]
+fn clear_all_schemas_removes_all_entity_registrations() {
+    let db = PksDb::open_memory().expect("创建内存引擎失败");
+    db.create_table(make_entity("t_a")).expect("建表 t_a 失败");
+    db.create_table(make_entity("t_b")).expect("建表 t_b 失败");
+    db.create_table(make_entity("t_c")).expect("建表 t_c 失败");
+
+    // Act — 清空所有 schema
+    db.clear_all_schemas();
+
+    // Assert — 三张表都不再可查询
+    for table in &["t_a", "t_b", "t_c"] {
+        let req = DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: (*table).into(),
+            ..Default::default()
+        };
+        let result = db.execute(&req);
+        assert!(
+            result.is_err(),
+            "clear_all_schemas 后表 '{}' 应不可查询",
+            table
+        );
+    }
 }

@@ -117,7 +117,8 @@ impl HnswIndex {
                         for &nb in &node.neighbors[l] {
                             if let Some(Some(ref mut nb_node)) = self.nodes.get_mut(nb as usize) {
                                 if l <= nb_node.level {
-                                    nb_node.neighbors[l].retain(|&x| x != nid);
+                                    // P4.5: swap_remove 替代 retain（只删一个元素时 O(1) 移动 vs O(n) 移动）
+                                    swap_remove_neighbor(&mut nb_node.neighbors[l], nid);
                                 }
                             }
                         }
@@ -274,5 +275,57 @@ impl HnswIndex {
         compressed
             .build_prefix_sum()
             .map(|prefix| (compressed, prefix))
+    }
+}
+
+/// P4.5: 用 swap_remove 从邻居列表中删除单个元素
+///
+/// 相比 `vec.retain(|&x| x != target)`：
+/// - retain 需移动所有后续元素 O(n)
+/// - swap_remove 只需一次交换 O(1)（查找仍是 O(n)，但移动成本为 O(1)）
+///
+/// 注意：HNSW 邻居列表是无序的（按距离排序是搜索时做的），所以顺序变化不影响正确性。
+fn swap_remove_neighbor(neighbors: &mut Vec<super::types::NodeId>, target: super::types::NodeId) {
+    if let Some(pos) = neighbors.iter().position(|&x| x == target) {
+        neighbors.swap_remove(pos);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// P4.5: swap_remove_neighbor 正确删除目标元素
+    #[test]
+    fn test_swap_remove_neighbor_removes_target() {
+        let mut v = vec![1u32, 2, 3, 4, 5];
+        swap_remove_neighbor(&mut v, 3);
+        assert!(!v.contains(&3));
+        assert_eq!(v.len(), 4);
+    }
+
+    /// P4.5: 删除不存在的元素不应 panic
+    #[test]
+    fn test_swap_remove_neighbor_missing_noop() {
+        let mut v = vec![1u32, 2, 3];
+        swap_remove_neighbor(&mut v, 99);
+        assert_eq!(v.len(), 3);
+    }
+
+    /// P4.5: 删除空列表不 panic
+    #[test]
+    fn test_swap_remove_neighbor_empty() {
+        let mut v: Vec<u32> = vec![];
+        swap_remove_neighbor(&mut v, 1);
+        assert!(v.is_empty());
+    }
+
+    /// P4.5: 删除首元素
+    #[test]
+    fn test_swap_remove_neighbor_first() {
+        let mut v = vec![10u32, 20, 30];
+        swap_remove_neighbor(&mut v, 10);
+        assert!(!v.contains(&10));
+        assert_eq!(v.len(), 2);
     }
 }

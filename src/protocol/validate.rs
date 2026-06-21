@@ -19,7 +19,14 @@ pub fn validate_request_default(req: &DsqpRequest) -> crate::error::PksResult<()
 }
 
 pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> crate::error::PksResult<()> {
-    if req.table.is_empty() {
+    // Plan 10 M3/B4：以下操作是实例级/全库管理操作，不绑定具体表，跳过 table 校验：
+    // - Metrics：实例级监控查询（M3）
+    // - Backup/Restore：全库快照操作，由 backup_path 字段指定路径（B1-B3）
+    let needs_table = !matches!(
+        req.operation,
+        DsqpOperation::Metrics | DsqpOperation::Backup | DsqpOperation::Restore
+    );
+    if needs_table && req.table.is_empty() {
         return Err(crate::error::PksError::ValidationError(
             "table is empty".into(),
         ));

@@ -18,6 +18,7 @@ pub mod block;
 pub mod manager;
 pub mod table;
 pub mod types;
+pub mod zero_copy;
 pub mod zone_map;
 
 // 重新导出所有公共接口，保持对外接口不变

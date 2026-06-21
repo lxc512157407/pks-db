@@ -98,35 +98,3 @@ impl StorageCore for BitcaskCore {
         "bitcask_core"
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_bitcask_core_basic() {
-        let core = BitcaskCore::open_memory().unwrap();
-        core.put_raw(b"key1", b"hello world").unwrap();
-        assert_eq!(
-            core.get_raw(b"key1").unwrap(),
-            Some(b"hello world".to_vec())
-        );
-    }
-
-    #[test]
-    fn test_bitcask_core_delete() {
-        let core = BitcaskCore::open_memory().unwrap();
-        core.put_raw(b"k1", b"v1").unwrap();
-        assert!(core.exists_raw(b"k1").unwrap());
-        core.delete_raw(b"k1").unwrap();
-        assert!(!core.exists_raw(b"k1").unwrap());
-    }
-
-    #[test]
-    fn test_bitcask_core_overwrite() {
-        let core = BitcaskCore::open_memory().unwrap();
-        core.put_raw(b"k1", b"old").unwrap();
-        core.put_raw(b"k1", b"new").unwrap();
-        assert_eq!(core.get_raw(b"k1").unwrap(), Some(b"new".to_vec()));
-    }
-}
