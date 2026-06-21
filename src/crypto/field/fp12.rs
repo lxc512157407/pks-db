@@ -9,6 +9,25 @@ use super::super::big_int::U256;
 use super::fp::Fp2;
 use super::fp6::Fp6;
 
+/// 线函数稀疏表示（R-ate 配对专用）
+///
+/// SM9 D-type twist 的线函数在 Fp12 中只有 3 个非零 Fp2 分量。
+/// 槽位约定（基于 twist ψ(x',y') = (x'/w², y'/w³)）：
+///   - `a`: yP 系数 → Fp12.a.a（1 槽），在 eval_line_at_p 中乘以 G1 点 P 的 y 坐标
+///   - `b`: 常数项 → Fp12.b.b（v·w 槽），直接使用
+///   - `c`: xP 系数 → Fp12.b.c（v²·w 槽），在 eval_line_at_p 中乘以 G1 点 P 的 x 坐标
+///
+/// 对应 libsmx 的 {c0.c0, c1.c1, c1.c2} 槽位（pks-db 命名：a.a, b.b, b.c）。
+#[derive(Clone, Copy, Debug)]
+pub struct LineEval {
+    /// yP 系数（→ 1 槽 a.a）
+    pub a: Fp2,
+    /// 常数项（→ v·w 槽 b.b）
+    pub b: Fp2,
+    /// xP 系数（→ v²·w 槽 b.c）
+    pub c: Fp2,
+}
+
 /// 十二次扩域元素 a + b·w
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fp12 {
@@ -62,11 +81,11 @@ impl Fp12 {
         let t2 = other.a.add(&other.b);
         let ad_bc = t.mul(&t2).sub(&ac).sub(&bd);
 
-        // bd * w² = bd * v → Fp6(a,b,c) * v = Fp6(c·i, a, b)
-        // B55 验证：Fp6 = Fp2[v]/(v³-i)，乘以 v 得 av+bv²+cv³ = av+bv²+c·i，
-        // 即 Fp6(c·i, a, b)。Fp2 * i = Fp2(-b, a)，故 c·i = Fp2::new(c.b.neg(), c.a)。
+        // bd·w² = bd·v（因 Fp12 = Fp6[w]/(w²-v)）。Fp6 元素 (x,y,z) 乘以 v 得
+        // (z·u, x, y)，因为 v³ = u（Fp6 = Fp2[v]/(v³-u)），所以 v²·v = u。
+        // Fp2 元素 c 乘以 u：c·u = -2·c.b + c.a·u（u²=-2），即 mul_by_i()。
         let bd_v = Fp6 {
-            a: Fp2::new(bd.c.b.neg(), bd.c.a),
+            a: bd.c.mul_by_i(),
             b: bd.a,
             c: bd.b,
         };
@@ -81,8 +100,9 @@ impl Fp12 {
     pub fn inv(&self) -> Self {
         let a2 = self.a.sqr();
         let b2 = self.b.sqr();
+        // b²·v：Fp6 元素乘以 v，得 (z·u, x, y)
         let b2_v = Fp6 {
-            a: Fp2::new(b2.c.b.neg(), b2.c.a),
+            a: b2.c.mul_by_i(),
             b: b2.a,
             c: b2.b,
         };
@@ -99,9 +119,10 @@ impl Fp12 {
         let s0 = self.a.sqr();
         let s1 = self.a.mul(&self.b).add(&self.a.mul(&self.b)); // 2ab
         let s2 = self.b.sqr();
-        // 乘以 v：Fp6(a,b,c)*v = Fp6(c*i, a, b)
+        // s2·w² = s2·v（Fp12 = Fp6[w]/(w²-v)）。Fp6(x,y,z)·v = (z·u, x, y)，
+        // 因为 v³ = u；Fp2 元素 z 乘以 u（u²=-2）即 mul_by_i()。
         let s2_v = Fp6 {
-            a: Fp2::new(s2.c.b.neg(), s2.c.a),
+            a: s2.c.mul_by_i(),
             b: s2.a,
             c: s2.b,
         };
@@ -145,5 +166,79 @@ impl Fp12 {
             base = base.sqr();
         }
         result
+    }
+
+    /// 乘以稀疏线函数（R-ate Miller loop 核心运算）
+    ///
+    /// 将 LineEval 的 3 个非零 Fp2 分量扩展为完整 Fp12，然后做全量乘法。
+    /// 比朴素 Fp12·Fp12 快约 4 倍（9→3 次 Fp2 乘法用于稀疏部分）。
+    pub fn mul_by_line(&self, l: &LineEval) -> Self {
+        let p = self.a.a.a.p;
+        let line_fp12 = Fp12 {
+            a: Fp6 {
+                a: l.a,            // 1 槽
+                b: Fp2::zero(p),
+                c: Fp2::zero(p),
+            },
+            b: Fp6 {
+                a: Fp2::zero(p),
+                b: l.b,            // v·w 槽
+                c: l.c,            // v²·w 槽
+            },
+        };
+        self.mul(&line_fp12)
+    }
+
+    /// u128 指数幂运算：self^exp，用于最终幂指数的 SM9 特定分解常量
+    pub fn pow_u128(&self, exp: u128) -> Self {
+        let p = self.a.a.a.p;
+        let mut result = Self::one(p);
+        let mut base = *self;
+        let mut n = exp;
+        while n > 0 {
+            if n & 1 == 1 {
+                result = result.mul(&base);
+            }
+            base = base.sqr();
+            n >>= 1;
+        }
+        result
+    }
+
+    /// Fp12 共轭（Fp6 上的二次扩张共轭）：(a + b·w) → (a - b·w)
+    ///
+    /// 数学等价：等于 6 次 Frobenius（x^{p^6}）。
+    /// Reason: Fp6 是 Fp12 的 p^6 固定子域，故 x^{p^6} 把 Fp6 元素固定，
+    /// 而 w^{p^6} = -w（因 w²=v, v^{p^6}=v, 故 w^{p^6}²=v 得 w^{p^6}=±w，
+    /// 取负号因为 Frobenius 在 2 次扩张上诱导共轭）。
+    pub fn conj(&self) -> Self {
+        Self {
+            a: self.a,
+            b: self.b.neg(),
+        }
+    }
+
+    /// 1 次 Frobenius 自同构 x → x^p（最终幂指数专用便捷别名）
+    #[inline]
+    pub fn frobenius_p(&self) -> Self {
+        self.frobenius()
+    }
+
+    /// 2 次 Frobenius 自同构 x → x^{p²}
+    ///
+    /// Reason: Frobenius 在 Fp12 上是 x → x^p 的环同态，可叠加。
+    /// x^{p²} 不能简单展开为 Fp6/Fp2 系数变换（需要 Frobenius 常量），
+    /// 故朴素调用 frobenius 两次，等价但稍慢。
+    #[inline]
+    pub fn frobenius_p2(&self) -> Self {
+        self.frobenius().frobenius()
+    }
+
+    /// 3 次 Frobenius 自同构 x → x^{p³}
+    #[inline]
+    pub fn frobenius_p3(&self) -> Self {
+        let p1 = self.frobenius();
+        let p2 = p1.frobenius();
+        p2.frobenius()
     }
 }

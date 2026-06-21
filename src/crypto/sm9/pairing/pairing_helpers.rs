@@ -129,114 +129,17 @@ pub fn add_and_line(v: &EcPoint, p: &EcPoint, q: &EcPoint, curve: &Sm9Curve) -> 
 }
 
 // ═══════════════════════════════════════════════════════════════
-// G2 线函数（Fp2 上的 Q 点）
+// G2 线函数（已废弃 — R-ate Miller loop 改用 jacobian.rs）
 // ═══════════════════════════════════════════════════════════════
-
-/// Twist 映射：将 Fp2 元素嵌入到 Fp12
-fn twist_embed_fp2(val: &Fp2, p: U256) -> Fp12 {
-    Fp12 {
-        a: Fp6 {
-            a: *val,
-            b: Fp2::zero(p),
-            c: Fp2::zero(p),
-        },
-        b: Fp6::zero(p),
-    }
-}
-
-/// Twist 映射：将 Fp2 元素嵌入到 Fp12 的 a.b 分量
-fn twist_embed_fp2_b(val: &Fp2, p: U256) -> Fp12 {
-    Fp12 {
-        a: Fp6 {
-            a: Fp2::zero(p),
-            b: *val,
-            c: Fp2::zero(p),
-        },
-        b: Fp6::zero(p),
-    }
-}
-
-/// 垂直线函数 v_X(Q) = xQ - xX（G2 版本）
-pub fn vertical_line_g2(x: &EcPoint, q: &EcPoint2, p: U256) -> Fp12 {
-    if x.is_infinity() {
-        return Fp12::one(p);
-    }
-    let x_fp2 = Fp2::new(x.x, Fp::zero(p));
-    let v_val = q.x.sub(&x_fp2);
-    twist_embed_fp2_b(&v_val, p)
-}
-
-/// 点倍乘 + 计算切线方程在 Q 处的求值（G2 版本）
-pub fn double_and_line_g2(v: &EcPoint, q: &EcPoint2, curve: &Sm9Curve) -> (Fp12, EcPoint) {
-    let p_val = curve.p;
-
-    if v.is_infinity() || v.y.is_zero() {
-        return (Fp12::one(p_val), ec_double(v, curve));
-    }
-
-    let three = Fp::new(U256::new(3, 0, 0, 0), p_val);
-    let two = Fp::new(U256::new(2, 0, 0, 0), p_val);
-    let lambda = v.x.sqr().mul(&three).mul(&two.mul(&v.y).inv());
-
-    let x2 = lambda.sqr().sub(&v.x).sub(&v.x);
-    let y2 = lambda.mul(&v.x.sub(&x2)).sub(&v.y);
-    let v2 = EcPoint::new(x2, y2);
-
-    let x_fp2 = Fp2::new(v.x, Fp::zero(p_val));
-    let y_fp2 = Fp2::new(v.y, Fp::zero(p_val));
-    let lambda_fp2 = Fp2::new(lambda, Fp::zero(p_val));
-
-    let dx = q.x.sub(&x_fp2);
-    let dy = q.y.sub(&y_fp2);
-    let l_val = lambda_fp2.mul(&dx).sub(&dy);
-
-    let l_fp12 = twist_embed_fp2(&l_val, p_val);
-
-    (l_fp12, v2)
-}
-
-/// 点加法 + 计算割线方程在 Q 处的求值（G2 版本）
-pub fn add_and_line_g2(
-    v: &EcPoint,
-    p: &EcPoint,
-    q: &EcPoint2,
-    curve: &Sm9Curve,
-) -> (Fp12, EcPoint) {
-    let p_val = curve.p;
-
-    if v.is_infinity() {
-        return (Fp12::one(p_val), *p);
-    }
-    if p.is_infinity() {
-        return (Fp12::one(p_val), *v);
-    }
-    if v.x == p.x {
-        if v.y.v.add_mod(&p.y.v, &p_val).is_zero() || v.y.is_zero() {
-            return (Fp12::one(p_val), EcPoint::infinity(p_val));
-        }
-        return double_and_line_g2(v, q, curve);
-    }
-
-    let dy = p.y.sub(&v.y);
-    let dx = p.x.sub(&v.x);
-    let lambda = dy.mul(&dx.inv());
-
-    let x3 = lambda.sqr().sub(&v.x).sub(&p.x);
-    let y3 = lambda.mul(&v.x.sub(&x3)).sub(&v.y);
-    let v_new = EcPoint::new(x3, y3);
-
-    let x_fp2 = Fp2::new(v.x, Fp::zero(p_val));
-    let y_fp2 = Fp2::new(v.y, Fp::zero(p_val));
-    let lambda_fp2 = Fp2::new(lambda, Fp::zero(p_val));
-
-    let dxq = q.x.sub(&x_fp2);
-    let dyq = q.y.sub(&y_fp2);
-    let l_val = lambda_fp2.mul(&dxq).sub(&dyq);
-
-    let l_fp12 = twist_embed_fp2(&l_val, p_val);
-
-    (l_fp12, v_new)
-}
+//
+// 历史：早期 Tate 朴素实现尝试用 ψ(Q) ∈ E(Fp12) 稀疏嵌入 + 直接 G1 加法
+//       追求线函数（a.a, a.c, b.b）3 槽位的稀疏乘优化。
+// 失败：朴素 Tate 在 SM9 BN256 上无法收敛到 n 阶根（已验证双线性不成立），
+//       原因是 Tate 需要的循环长度 = n（256 位）远比 R-ate 的 T=6s+2（66 位）长。
+// 取舍：改用 R-ate + Jacobian G2 倍点线函数（见 jacobian.rs）。
+//       本块 dead code 已删除（铁律 10：死代码调查）。
+//
+// 算法资料（ψ 嵌入、稀疏线函数系数分解）可从 git 历史找回，作为教学参考。
 
 // ═══════════════════════════════════════════════════════════════
 // GPU 批量运算

@@ -14,7 +14,27 @@ Plan 2 ──┤                │                          │
 Plan 3 ──┘                                           │
                                                      │
 Plan 7 ──────────────────────────────────────────────┘
+
+Plan 0（司法级 Tier 0，阻断一切）
+
+─── 密码学优化主线（2026-06-21 新增）───
+
+Plan 14（P0 安全红线）──→ Plan 15（铁律 1 合规：gmcrypto feature 扩展）
+        │
+        └──→ Plan 16（SM9 差异化深化）──→ Plan 17（颠覆性机会：预研）
+
+Plan 11（对外发布）← Plan 0 + Plan 1 + Plan 4 + Plan 7 + Plan 14 + Plan 15
+Plan 12（Edition 2024）← Plan 0 + Plan 1-10
 ```
+
+### Plan 14-17 战略定位
+
+| Plan | 名称 | 定位 | 优先级 |
+|------|------|------|--------|
+| [plan14.md](plan14.md) | P0 安全红线修复 | 消除 SM4 cache-timing / SM2 点加分支 / SM4 无 ZeroizeOnDrop / SM2 retry 早返回 / 缺 dudect CI 门禁 | **P0 阻断** |
+| [plan15.md](plan15.md) | 铁律 1 合规（gmcrypto feature 扩展）| 启用 bitsliced/SIMD/ASN.1/PKCS#8/XTS/CCM + 删除被替代的自研代码 | P1 |
+| [plan16.md](plan16.md) | SM9 差异化深化 | Fp Montgomery / Cyclotomic Square / 稀疏 mul_by_line / Multi-Miller / H1-H2 合规 / safegcd | P1（护城河）|
+| [plan17.md](plan17.md) | 颠覆性机会（预研） | fiat-crypto 形式化验证 / GLV 自同态 / 并行 SM3 / SM9-ZK 接口 | P2-P3（长期）|
 
 ---
 
@@ -32,6 +52,10 @@ Plan 7 ────────────────────────�
 | [plan8.md](plan8.md) | 100.md 专项修复 | GPU/列存/持久化/内存/SM9/DBSP | 3-4 周 | Plan 2, 3, 5, 6 |
 | [plan9.md](plan9.md) | 测试与验证体系 | 独立测试/CI/全量回归 | 贯穿全程 | Plan 1, 4 |
 | [plan10.md](plan10.md) | 文档与基础工具 | 诚实标记/CLI/备份/metrics | 1 周 | Plan 5, 6 |
+| [plan14.md](plan14.md) | P0 安全红线修复 | SM4 bitsliced/SM2 RCB/Zeroize/dudect CI | 3-5 天 | Plan 0 |
+| [plan15.md](plan15.md) | 铁律 1 合规（gmcrypto feature 扩展）| bitsliced SIMD/ASN.1/PKCS#8/XTS/CCM + 删除自研 | 1 周 | Plan 14 |
+| [plan16.md](plan16.md) | SM9 差异化深化 | Montgomery/Cyclotomic Square/稀疏 mul/H1-H2 合规 | 2-3 周 | Plan 0, Plan 8 Phase 5 |
+| [plan17.md](plan17.md) | 颠覆性机会（预研） | fiat-crypto/GLV/并行 SM3/SM9-ZK | 长期 | Plan 14, Plan 16 |
 
 ---
 
@@ -80,4 +104,5 @@ Plan 7 ────────────────────────�
 
 ## 总步骤数
 
-10 个 Plan 合计 **154 个步骤**，与 [`LANDING_PLAN.md`](../LANDING_PLAN.md) 保持一致。
+10 个主线 Plan 合计 **154 个步骤**，与 [`LANDING_PLAN.md`](../LANDING_PLAN.md) 保持一致。
+密码学优化主线 Plan 14-17 合计 **19 个 Section**（P0 安全 5 + 铁律 1 合规 4 + SM9 深化 6 + 颠覆性机会 4）。

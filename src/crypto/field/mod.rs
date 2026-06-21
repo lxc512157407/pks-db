@@ -18,6 +18,8 @@ pub use fp::Fp;
 pub use fp::Fp2;
 /// 十二次扩域元素
 pub use fp12::Fp12;
+/// 配对线函数稀疏表示
+pub use fp12::LineEval;
 /// 四次扩域元素
 pub use fp4::Fp4;
 /// 六次扩域元素

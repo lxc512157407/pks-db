@@ -105,13 +105,22 @@ impl Fp6 {
     }
 
     /// 乘法逆元
+    ///
+    /// 数学推导：1/x = conj(x) / N(x)，其中
+    ///   - conj(x) = t0 + t1·v + t2·v²（代数共轭，满足 x·conj(x) = N(x)）
+    ///   - N(x) = a·t0 + (b·t2 + c·t1)·u ∈ Fp2（Fp6 → Fp2 范数）
+    ///
+    /// Reason: 关键修正——t 的第二项必须乘以 u（因 v³=u 规约）。
+    ///   x · conj(x) 展开后 v³ 项贡献 (b·t2 + c·t1)·u，不是平凡的 b·t2 + c·t1。
+    ///   原实现漏了 mul_by_i()，导致 t ≠ N(x)，inv 结果错误。
     pub fn inv(&self) -> Self {
-        // 使用扩展欧几里得算法求逆
-        let t0 = self.a.sqr().sub(&self.b.mul(&self.c).mul_by_i());
-        let t1 = self.c.sqr().mul_by_i().sub(&self.a.mul(&self.b));
-        let t2 = self.b.sqr().sub(&self.a.mul(&self.c));
+        let t0 = self.a.sqr().sub(&self.b.mul(&self.c).mul_by_i());    // a² - bc·u
+        let t1 = self.c.sqr().mul_by_i().sub(&self.a.mul(&self.b));    // c²·u - ab
+        let t2 = self.b.sqr().sub(&self.a.mul(&self.c));                // b² - ac
 
-        let t = self.a.mul(&t0).add(&self.c.mul(&t1)).add(&self.b.mul(&t2));
+        // N(x) = a·t0 + (b·t2 + c·t1)·u（v³规约后的范数，必须是 Fp2 元素）
+        let bt2_plus_ct1 = self.b.mul(&t2).add(&self.c.mul(&t1));
+        let t = self.a.mul(&t0).add(&bt2_plus_ct1.mul_by_i());
         let t_actual_inv = t.inv();
 
         Self {

@@ -80,14 +80,154 @@
 
 ### Phase 5：国密 SM9 配对
 
-> **2026-06-21 交叉验证**：P5.1-P5.4 代码实现真实存在（7 文件 ~1344 行），但配对正确性测试发现底层 bug：G2 生成元不在扭转曲线上、ec2_double Fp2 运算有误（2*G2 不在曲线上）。8 个测试中 3 个通过（available=true、k=0、k=1），5 个标记 #[ignore] 待底层修复。sm9_pairing_available()=true 是无测试背书的乐观声明。
+> **2026-06-21 交叉验证 → 2026-06-21 最终修复完成**：
+> - 初始审查发现底层 bug（G2 生成元不在扭转曲线、ec2_double Fp2 运算有误、Tate 配对无法收敛）
+> - **5 个致命 bug 全部修复**：①Sm9Curve p/n 参数修正；②Fp2 不可约多项式改为 u²=-2；③G2 生成元重算（twist_b_prime=5u）；④Tate→R-ate Miller loop（T=6s+2=66 位 + Frobenius 收尾）；⑤**Fp6::inv 漏 ·u 因子致命 bug 修复**
+> - **final_exponentiation 重写**：朴素 U512 除法 → SM9 特定分解（SM9_A2/A3/NINE + cyclotomic_pow）
+> - **配对正确性已固化**：`tests/sm9_pairing_correctness_tests.rs` **8/8 通过**（含双线性 e(aP,Q)==e(P,Q)^a）
+> - **回归测试已建**：`tests/sm9_field_algebra_tests.rs` 永久守护 Fp6::inv / Fp12 代数恒等式（防 bug 重现）
+> - **dead code 清理**：`pairing_helpers.rs` G2 线函数（vertical_line_g2 / double_and_line_g2 / add_and_line_g2 / fp_mul_fp2）已删除（R-ate 用 jacobian.rs）
 
 | 步骤 | 任务 | 文件 | 状态 | 完成日期 |
 |------|------|------|------|----------|
-| P5.1 | G2/Fp2 点模型 | `src/crypto/sm9/g2.rs` (EcPoint2 + ec2_double/add/scalar_mul) | ⚠️ 代码存在但有 bug：ec2_scalar_mul 已从 Montgomery ladder 改为 double-and-add；ec2_double 的 Fp2 运算仍有误（2*G2 不在曲线上） | 2026-06-21 |
-| P5.2 | twist map 实现 | `src/crypto/sm9/pairing/pairing_helpers.rs` (twist_embed_fp2/fp2_b) | ✅ 代码存在，待 P5.1 修复后验证 | — |
-| P5.3 | tate pairing 实现 | `src/crypto/sm9/pairing/mod.rs` (miller_loop + final_exp) | ⚠️ 代码存在但无法验证正确性（依赖 ec2_double）；双线性测试标记 #[ignore] | 2026-06-21 |
-| P5.4 | `sm9_pairing_available()` 启用 | 已返回 `true` | ✅ 测试验证 returns true；但配对正确性未经 KAT 验证 | 2026-06-21 |
+| P5.1 | G2/Fp2 点模型 | `src/crypto/sm9/g2.rs` (EcPoint2 + ec2_double/add/scalar_mul) | ✅ 已修复：twist_b_prime=5u，g2_generator 在扭转曲线上；Fp2 用 u²=-2 | 2026-06-21 |
+| P5.2 | twist map 实现 | `src/crypto/sm9/pairing/pairing_helpers.rs` + `frobenius.rs` | ✅ 已修复：3 个 Frobenius 常量函数 + g2_frobenius_p/p2_neg | 2026-06-21 |
+| P5.3 | R-ate pairing 实现 | `src/crypto/sm9/pairing/mod.rs` + `jacobian.rs` | ✅ 已修复：R-ate Miller loop（T=6s+2，66 位）+ SM9 特定 final_exponentiation；双线性测试全部通过 | 2026-06-21 |
+| P5.4 | `sm9_pairing_available()` 启用 | 已返回 `true` | ✅ 8/8 测试背书（含 e(aP,Q)==e(P,Q)^a 双线性） | 2026-06-21 |
+| P5.5 | Fp6::inv 致命 bug 修复 | `src/crypto/field/fp6.rs` | ✅ 漏 ·u 因子（v³=u 规约）已补；Fp12::inv / final_exp 链路全部恢复 | 2026-06-21 |
+| P5.6 | 回归测试 | `tests/sm9_field_algebra_tests.rs` | ✅ 7 个代数恒等式测试（Fp6::inv / Fp12 sqr/frobenius/conj） | 2026-06-21 |
+
+#### Phase 5 附录：SM9 配对修复参考报告（libsmx 对比）
+
+> **来源**：2026-06-21 审核者基于 libsmx v0.3.0（Apache-2.0，`f:\tmp\libsmx\`）对比整理
+> **参考标准**：GB/T 38635.1-2-2020
+> **验证目标**：`tests/sm9_pairing_correctness_tests.rs` 8/8 通过（当前 6/8）
+
+**A. 总览：算法路径根本不同**
+
+| 维度 | pks-db 当前实现 | libsmx 参考实现 | 差异性质 |
+|------|---------------|----------------|---------|
+| 配对类型 | **Tate** 配对（朴素版） | **R-ate** 配对（SM9 标准） | **致命** |
+| Miller loop 参数 | 循环 `n`（256 位群阶） | 循环 `T = 6s+2`（66 位） | **致命** |
+| 坐标系 | 仿射坐标 | Jacobian 射影坐标 | 性能 + 正确性 |
+| 线函数嵌入槽位 | 只用 `c0.c0` 和 `c0.c1` | 用 `c0.c0`/`c1.c1`/`c1.c2` 三槽 | **致命** |
+| Miller 收尾步骤 | **缺失** | `T += π₁(Q)`, `T += -π₂(Q)` | **致命** |
+| Frobenius 实现 | `pow(p)`（256 次方） | 系数乘法（编译期常量） | 性能差 256x |
+| 最终幂指数 | 通用 `(p¹²-1)/n`（768 位大指数） | SM9 特定分解（A2/A3/NINE 常量） | 性能差 10x+ |
+
+**B. Bug 1：Miller loop 循环参数错误（致命）**
+
+pks-db [`src/crypto/sm9/pairing/mod.rs:127-148`](../src/crypto/sm9/pairing/mod.rs) 循环 `n`（256 位群阶），每步还做垂直线函数求逆 `v_line.inv()`。
+
+libsmx [`src/sm9/pairing.rs:78-120`](file:///f:/tmp/libsmx/src/sm9/pairing.rs) 用 `T_LOOP_PARAM = 0x2400000000215D93E`（66 位，6s+2），迭代 65 步，用稀疏乘法 `fp12_mul_by_line` 替代求逆。
+
+```rust
+// libsmx 正确实现
+const T_LOOP_PARAM: u128 = 0x2400000000215D93E; // 6 * SM9_SEED + 2
+const BITS: u32 = 65;
+for i in (0..BITS).rev() {
+    f = fp12_square(&f);
+    let (t2, line) = t.double_with_line();
+    t = t2;
+    f = fp12_mul_by_line(&f, &eval_line_at_p(&line, px, py));
+    if (T_LOOP_PARAM >> i) & 1 == 1 {
+        let (t_new, line2) = t.add_with_line(q);
+        t = t_new;
+        f = fp12_mul_by_line(&f, &eval_line_at_p(&line2, px, py));
+    }
+}
+```
+
+**C. Bug 2：线函数 twist 嵌入槽位错误（致命）**
+
+pks-db [`src/crypto/sm9/pairing/pairing_helpers.rs:136-157`](../src/crypto/sm9/pairing/pairing_helpers.rs) 的 `twist_embed_fp2` / `twist_embed_fp2_b` 只用了 Fp12 的 `c0.c0` 和 `c0.c1` 两个槽位，`c1`（Fp6 第二分量）完全为零。
+
+libsmx [`src/sm9/fields/fp12.rs:514-528`](file:///f:/tmp/libsmx/src/sm9/fields/fp12.rs) 的 `fp12_mul_by_line` 用三个槽位：
+
+```rust
+pub fn fp12_mul_by_line(f: &Fp12, l: &LineEval) -> Fp12 {
+    let line_fp12 = Fp12 {
+        c0: Fp6 { c0: l.a, c1: ZERO, c2: ZERO },  // c0.c0 = a 系数（×yP）
+        c1: Fp6 { c0: ZERO, c1: l.b, c2: l.c },    // c1.c1=b 常数, c1.c2=c 系数（×xP）
+    };
+    fp12_mul(f, &line_fp12)
+}
+```
+
+线函数三系数正确推导（libsmx [`src/sm9/groups/g2.rs:145-196`](file:///f:/tmp/libsmx/src/sm9/groups/g2.rs)）：
+- Double step: `a = 2Y₁Z₁³·u`, `b = 3X₁³-2Y₁²`, `c = -3X₁²Z₁²`
+- Add step: `a = H·Z₁·u`, `b = X₁Y₂Z₁-X₂Y₁`, `c = -(Y₂Z₁³-Y₁)`
+
+**D. Bug 3：Miller loop 缺少 Frobenius 收尾步骤（致命）**
+
+pks-db 循环结束后直接返回 `f`，无收尾。
+
+libsmx [`src/sm9/pairing.rs:108-117`](file:///f:/tmp/libsmx/src/sm9/pairing.rs) 在循环末尾加两步：
+
+```rust
+let q1 = g2_frobenius_p(q);       // π₁(Q)
+let q2 = g2_frobenius_p2_neg(q);  // -π₂(Q)
+let (t_new, line_q1) = t.add_with_line(&q1);
+f = fp12_mul_by_line(&f, &eval_line_at_p(&line_q1, px, py));
+let (_t_final, line_q2) = t.add_with_line(&q2);
+f = fp12_mul_by_line(&f, &eval_line_at_p(&line_q2, px, py));
+```
+
+Frobenius 映射实现（libsmx [`src/sm9/pairing.rs:35-54`](file:///f:/tmp/libsmx/src/sm9/pairing.rs)）：
+
+```rust
+fn g2_frobenius_p(q: &G2Affine) -> G2Affine {
+    G2Affine {
+        x: fp2_mul(&fp2_frobenius(&q.x), &G2_FROB_X1_INV),
+        y: fp2_mul(&fp2_frobenius(&q.y), &G2_FROB_Y1_INV),
+    }
+}
+fn g2_frobenius_p2_neg(q: &G2Affine) -> G2Affine {
+    G2Affine {
+        x: fp2_mul(&q.x, &G2_FROB_X2_INV),
+        y: q.y,
+    }
+}
+```
+
+**E. Bug 4：Frobenius 自同构实现极慢（性能）**
+
+pks-db [`src/crypto/field/fp12.rs:116-119`](../src/crypto/field/fp12.rs) 用 `pow(p)` 实现 Frobenius，O(256) 次域运算。
+
+libsmx [`src/sm9/fields/fp12.rs:443-448`](file:///f:/tmp/libsmx/src/sm9/fields/fp12.rs) 用编译期常量系数乘法，O(1)。
+
+**F. Bug 5：最终幂指数未用 SM9 特定分解（性能）**
+
+pks-db [`src/crypto/sm9/pairing/mod.rs:71-124`](../src/crypto/sm9/pairing/mod.rs) 用通用 `(p¹²-1)/n`（768 位大指数）。
+
+libsmx [`src/sm9/pairing.rs:125-195`](file:///f:/tmp/libsmx/src/sm9/pairing.rs) 用 SM9 特定分解常量：
+
+```rust
+const SM9_A3: u128 = 0x2400000000215d941;
+const SM9_A2: u128 = 0xd8000000019062ed0000b98b0cb27659;
+const SM9_NINE: u128 = 9;
+```
+
+**G. 所需 Frobenius 常量（从 libsmx 拷贝 hex 值）**
+
+| 常量名 | 值（hex） | 含义 |
+|--------|----------|------|
+| `G2_FROB_X1_INV` | `B640000002A3A6F0E303AB4FF2EB2052A9F02115CAEF75E70F738991676AF24A` | u^{(p-1)/3} 的逆 |
+| `G2_FROB_Y1_INV` | `49DB721A269967C4E0A8DEBC0783182F82555233139E9D63EFBD7B54092C756C` | u^{(p-1)/2} 的逆 |
+| `G2_FROB_X2_INV` | `B640000002A3A6F0E303AB4FF2EB2052A9F02115CAEF75E70F738991676AF249` | u^{2(p-1)/3} 的逆 |
+| `FROB_V1_0` | `0000000000000000F300000002A3A6F2780272354F8B78F4D5FC11967BE65334` | Fp6 Frobenius γ_{1,1} |
+| `FROB_V1_1` | `0000000000000000F300000002A3A6F2780272354F8B78F4D5FC11967BE65333` | Fp6 Frobenius γ_{2,1} |
+| `FROB_W1` | `3F23EA58E5720BDB843C6CFA9C08674947C5C86E0DDD04EDA91D8354377B698B` | Fp12 Frobenius δ_{1,1} |
+| `T_LOOP_PARAM` | `0x2400000000215D93E` | Miller loop 参数 6s+2 |
+
+**H. 修复路径建议（最小改动）**
+
+1. 新增常量（从上表拷贝 hex 值）
+2. 重写 G2 点运算为 Jacobian 坐标（参考 libsmx [`src/sm9/groups/g2.rs`](file:///f:/tmp/libsmx/src/sm9/groups/g2.rs)），`double_with_line` / `add_with_line` 返回 `LineEval{a,b,c}`
+3. 重写 `miller_loop`（循环 T=6s+2，66 位）+ Frobenius 收尾两步
+4. 重写 `final_exp` 用 SM9 特定分解
+5. 新增 `fp12_mul_by_line` 稀疏乘法（在 [`src/crypto/field/fp12.rs`](../src/crypto/field/fp12.rs)）
+6. 保留现有类型（`Fp`/`Fp2`/`Fp6`/`Fp12`/`U256`），只改 SM9 pairing 层
 
 ### Phase 6：DBSP 增量物化视图
 

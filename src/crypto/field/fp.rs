@@ -203,4 +203,16 @@ impl Fp2 {
             b: self.a,                 // a·u
         }
     }
+
+    /// 共轭（Frobenius 自同构 σ_p）：(a + b·u)^p = a - b·u
+    ///
+    /// 推导：a^p = a（Fp 元素固定）；u^p = u·(u²)^((p-1)/2) = u·(-2)^((p-1)/2)。
+    /// 因 u²=-2 定义了 Fp2 扩张，-2 不是 p 的二次剩余，故 (-2)^((p-1)/2) = -1，
+    /// 得 u^p = -u。因此 (a+b·u)^p = a - b·u = 共轭。
+    pub fn conj(&self) -> Self {
+        Self {
+            a: self.a,
+            b: self.b.neg(),
+        }
+    }
 }
