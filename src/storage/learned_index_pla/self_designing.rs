@@ -102,8 +102,8 @@ impl SelfDesigningIndex {
         lipp.train(keys, positions);
         // 用训练数据做 lookup，驱动 total_lookups 统计以测量真实精确命中率，
         // 否则 exact_hit_rate() 在 total_lookups==0 时返回 0.0，导致 lipp_error 恒为 1.0。
-        for i in 0..keys.len() {
-            let _ = lipp.lookup(keys[i]);
+        for &key in keys {
+            let _ = lipp.lookup(key);
         }
         let lipp_error = 1.0 - lipp.exact_hit_rate();
         let lipp_memory = keys.len() * 24; // 估算
@@ -154,9 +154,7 @@ impl SelfDesigningIndex {
             IndexType::Pla => self.pla_index = Some(pla),
             IndexType::Lipp => self.lipp_index = Some(lipp),
             IndexType::Linear => self.linear_model = Some(linear_model_params),
-            IndexType::BinarySearch => {
-                self.binary_data = Some((keys.to_vec(), positions.to_vec()))
-            }
+            IndexType::BinarySearch => self.binary_data = Some((keys.to_vec(), positions.to_vec())),
         }
         self.trained = true;
     }

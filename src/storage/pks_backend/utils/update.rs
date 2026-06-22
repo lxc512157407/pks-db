@@ -8,40 +8,42 @@ pub fn apply_update_operation_to_value(
     value: &mut CompactValue,
     op: &UpdateOperation,
 ) -> PksResult<()> {
-    let result = match op {
-        UpdateOperation::Set(v) => Some(CompactValue::from_json_value(v.clone())),
-        UpdateOperation::Unset => Some(CompactValue::Null),
-        UpdateOperation::Add(v) => value.as_f64().map(|f| CompactValue::F64(f + v)),
-        UpdateOperation::Sub(v) => value.as_f64().and_then(|f| {
-            let new_val = f - v;
-            if new_val < 0.0 {
-                None
-            } else {
-                Some(CompactValue::F64(new_val))
-            }
-        }),
-        UpdateOperation::Mul(v) => value.as_f64().map(|f| CompactValue::F64(f * v)),
+    let new_value = match op {
+        UpdateOperation::Set(v) => CompactValue::from_json_value(v.clone()),
+        UpdateOperation::Unset => CompactValue::Null,
+        UpdateOperation::Add(v) => numeric_update(value, |f| Ok(f + v))?,
+        UpdateOperation::Sub(v) => numeric_update(value, |f| checked_non_negative(f - v))?,
+        UpdateOperation::Mul(v) => numeric_update(value, |f| Ok(f * v))?,
         UpdateOperation::Div(v) => {
             if *v == 0.0 {
                 return Err(PksError::ValidationError("除数不能为零".into()));
             }
-            value.as_f64().map(|f| CompactValue::F64(f / v))
+            numeric_update(value, |f| Ok(f / v))?
         }
-        UpdateOperation::Inc => value.as_f64().map(|f| CompactValue::F64(f + 1.0)),
-        UpdateOperation::Dec => value.as_f64().and_then(|f| {
-            let new_val = f - 1.0;
-            if new_val < 0.0 {
-                None
-            } else {
-                Some(CompactValue::F64(new_val))
-            }
-        }),
+        UpdateOperation::Inc => numeric_update(value, |f| Ok(f + 1.0))?,
+        UpdateOperation::Dec => numeric_update(value, |f| checked_non_negative(f - 1.0))?,
     };
-    if let Some(new_value) = result {
-        *value = new_value;
-        Ok(())
+
+    *value = new_value;
+    Ok(())
+}
+
+fn numeric_update<F>(value: &CompactValue, f: F) -> PksResult<CompactValue>
+where
+    F: FnOnce(f64) -> PksResult<f64>,
+{
+    let Some(number) = value.as_f64() else {
+        return Err(PksError::ValidationError("不支持的原子操作类型".into()));
+    };
+
+    f(number).map(CompactValue::F64)
+}
+
+fn checked_non_negative(value: f64) -> PksResult<f64> {
+    if value < 0.0 {
+        Err(PksError::ValidationError("数值操作结果不能为负数".into()))
     } else {
-        Err(PksError::ValidationError("不支持的原子操作类型".into()))
+        Ok(value)
     }
 }
 

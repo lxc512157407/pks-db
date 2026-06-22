@@ -11,6 +11,13 @@ use super::super::big_int::U256;
 // Fp — 素数域 GF(p)
 // ═══════════════════════════════════════════════════════════════
 
+const SM9_P: U256 = U256::new(
+    0xE56F9B27E351457D,
+    0x21F2934B1A7AEEDB,
+    0xD603AB4FF58EC745,
+    0xB640000002A3A6F1,
+);
+
 /// 素数域元素（SM2/SM9 共用）
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fp {
@@ -57,20 +64,22 @@ impl Fp {
 
     /// 乘法
     pub fn mul(&self, other: &Self) -> Self {
-        // 使用 Barrett 约简快速路径（O(n) 乘法）替代二进制长除法（O(n²) 除法）
-        // x86_64 + BMI2 时还叠加 MULX 指令加速宽乘
-        Self {
-            v: super::montgomery::mul_mod_fast(&self.v, &other.v, &self.p),
-            p: self.p,
-        }
+        let v = if self.p == SM9_P {
+            super::montgomery::mul_mod_fast(&self.v, &other.v, &self.p)
+        } else {
+            self.v.mul_mod(&other.v, &self.p)
+        };
+        Self { v, p: self.p }
     }
 
     /// 平方
     pub fn sqr(&self) -> Self {
-        Self {
-            v: super::montgomery::sqr_mod_fast(&self.v, &self.p),
-            p: self.p,
-        }
+        let v = if self.p == SM9_P {
+            super::montgomery::sqr_mod_fast(&self.v, &self.p)
+        } else {
+            self.v.sqr_mod(&self.p)
+        };
+        Self { v, p: self.p }
     }
 
     /// 乘法逆元

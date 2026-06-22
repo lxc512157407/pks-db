@@ -3,15 +3,11 @@
 //! 用法: cargo run --release --bin sm9_benchmark [iterations]
 //! 输出: sm9_bench_result.txt
 
-use std::time::Instant;
-use std::io::Write;
-use std::fs::OpenOptions;
-use pks_db::crypto::field::Fp;
 use pks_db::crypto::ec::{EcPoint, Sm9Curve};
-use pks_db::crypto::sm9::{
-    Sm9MasterKey, Sm9Signature,
-    sm9_wrap, sm9_unwrap, sm9_pairing,
-};
+use pks_db::crypto::field::Fp;
+use pks_db::crypto::sm9::{sm9_pairing, sm9_unwrap, sm9_wrap, Sm9MasterKey, Sm9Signature};
+use std::io::Write;
+use std::time::Instant;
 
 const DEFAULT_ITER: u32 = 10;
 
@@ -42,12 +38,22 @@ fn main() {
     let klen: usize = 32;
 
     // 1. 主密钥生成
-    bench("主密钥生成", iters, || Sm9MasterKey::generate().ok(), &mut f);
+    bench(
+        "主密钥生成",
+        iters,
+        || Sm9MasterKey::generate().ok(),
+        &mut f,
+    );
 
     // 2. 用户密钥派生
     {
         let m = &master;
-        bench("用户密钥派生", iters, || m.generate_user_key(uid).ok(), &mut f);
+        bench(
+            "用户密钥派生",
+            iters,
+            || m.generate_user_key(uid).ok(),
+            &mut f,
+        );
     }
 
     // 3. 签名
@@ -57,9 +63,10 @@ fn main() {
         let mut durs = Vec::new();
         for _ in 0..iters {
             let t0 = Instant::now();
-            match Sm9Signature::sign(&ukey, msg) {
-                Ok(s) => { durs.push(t0.elapsed()); ok += 1; sig = Some(s); }
-                Err(_) => {}
+            if let Ok(s) = Sm9Signature::sign(&ukey, msg) {
+                durs.push(t0.elapsed());
+                ok += 1;
+                sig = Some(s);
             }
         }
         write_row(&mut f, "签名", &durs, ok, iters);
@@ -69,7 +76,12 @@ fn main() {
     if let Some(ref s) = sig {
         let mp = &master.master_public;
         let sc = s.clone();
-        bench("验签", iters, || Some(Sm9Signature::verify(mp, uid, msg, &sc)), &mut f);
+        bench(
+            "验签",
+            iters,
+            || Some(Sm9Signature::verify(mp, uid, msg, &sc)),
+            &mut f,
+        );
     } else {
         p!("验签 SKIP");
     }
@@ -81,9 +93,10 @@ fn main() {
         let mut durs = Vec::new();
         for _ in 0..iters {
             let t0 = Instant::now();
-            match sm9_wrap(&master.master_public, uid, klen) {
-                Ok((_, e)) => { durs.push(t0.elapsed()); ok += 1; enc = Some(e); }
-                Err(_) => {}
+            if let Ok((_, e)) = sm9_wrap(&master.master_public, uid, klen) {
+                durs.push(t0.elapsed());
+                ok += 1;
+                enc = Some(e);
             }
         }
         write_row(&mut f, "加密(wrap)", &durs, ok, iters);
@@ -93,7 +106,13 @@ fn main() {
     if let Some(ref e) = enc {
         let mp = &master.master_public;
         let ec = e.clone();
-        bench_val("解密(unwrap)", iters, &ec, |d| sm9_unwrap(mp, d, klen, uid).ok(), &mut f);
+        bench_val(
+            "解密(unwrap)",
+            iters,
+            &ec,
+            |d| sm9_unwrap(mp, d, klen, uid).ok(),
+            &mut f,
+        );
     } else {
         p!("解密(unwrap) SKIP");
     }
@@ -106,7 +125,15 @@ fn main() {
         let c = &curve;
         let g1r = &g1;
         let g2r = &g2;
-        bench("R-ate配对", iters, || { sm9_pairing(g1r, g2r, c); Some(true) }, &mut f);
+        bench(
+            "R-ate配对",
+            iters,
+            || {
+                sm9_pairing(g1r, g2r, c);
+                Some(true)
+            },
+            &mut f,
+        );
     }
 
     p!("");
@@ -116,32 +143,46 @@ fn main() {
 }
 
 fn bench<F, T>(name: &str, iters: u32, mut f: F, out: &mut std::fs::File)
-where F: FnMut() -> Option<T>
+where
+    F: FnMut() -> Option<T>,
 {
     let mut ok = 0u32;
     let mut durs = Vec::new();
     for _ in 0..iters {
         let t0 = Instant::now();
-        if f().is_some() { durs.push(t0.elapsed()); ok += 1; }
+        if f().is_some() {
+            durs.push(t0.elapsed());
+            ok += 1;
+        }
     }
     write_row(out, name, &durs, ok, iters);
 }
 
 fn bench_val<F, T, V>(name: &str, iters: u32, val: &V, mut f: F, out: &mut std::fs::File)
-where F: FnMut(&V) -> Option<T>
+where
+    F: FnMut(&V) -> Option<T>,
 {
     let mut ok = 0u32;
     let mut durs = Vec::new();
     for _ in 0..iters {
         let t0 = Instant::now();
-        if f(val).is_some() { durs.push(t0.elapsed()); ok += 1; }
+        if f(val).is_some() {
+            durs.push(t0.elapsed());
+            ok += 1;
+        }
     }
     write_row(out, name, &durs, ok, iters);
 }
 
-fn write_row(out: &mut std::fs::File, name: &str, durs: &[std::time::Duration], ok: u32, total: u32) {
+fn write_row(
+    out: &mut std::fs::File,
+    name: &str,
+    durs: &[std::time::Duration],
+    ok: u32,
+    total: u32,
+) {
     if durs.is_empty() {
-        let _ = writeln!(out, "{}: 0/{} (no samples)", name, ok, total);
+        let _ = writeln!(out, "{}: {}/{} (no samples)", name, ok, total);
         let _ = out.flush();
         eprintln!("  {}: SKIP", name);
         return;
@@ -151,13 +192,22 @@ fn write_row(out: &mut std::fs::File, name: &str, durs: &[std::time::Duration], 
     let n = vals.len();
     let sum: f64 = vals.iter().sum();
     let avg = sum / n as f64;
-    let med = if n % 2 == 0 { (vals[n/2-1] + vals[n/2]) / 2.0 } else { vals[n/2] };
+    let med = if n.is_multiple_of(2) {
+        (vals[n / 2 - 1] + vals[n / 2]) / 2.0
+    } else {
+        vals[n / 2]
+    };
     let min = vals[0];
     let max = vals[n - 1];
 
-    let _ = writeln!(out, "{}: med={:.1}ms avg={:.1}ms min={:.1}ms max={:.1}ms {}/{}",
-        name, med, avg, min, max, ok, total);
+    let _ = writeln!(
+        out,
+        "{}: med={:.1}ms avg={:.1}ms min={:.1}ms max={:.1}ms {}/{}",
+        name, med, avg, min, max, ok, total
+    );
     let _ = out.flush();
-    eprintln!("  {}: med={:.1}ms avg={:.1}ms min={:.1}ms max={:.1}ms {}/{}",
-        name, med, avg, min, max, ok, total);
+    eprintln!(
+        "  {}: med={:.1}ms avg={:.1}ms min={:.1}ms max={:.1}ms {}/{}",
+        name, med, avg, min, max, ok, total
+    );
 }

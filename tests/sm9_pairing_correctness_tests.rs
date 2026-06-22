@@ -18,8 +18,8 @@ use pks_db::crypto::big_int::U256;
 use pks_db::crypto::ec::{EcPoint, Sm9Curve};
 use pks_db::crypto::field::{Fp, Fp12};
 use pks_db::crypto::sm9::{
-    ec2_is_on_curve, ec2_scalar_mul, g2_generator, scalar_mul_ec, sm9_pairing_available,
-    sm9_pairing,
+    ec2_is_on_curve, ec2_scalar_mul, g2_generator, scalar_mul_ec, sm9_pairing,
+    sm9_pairing_available,
 };
 
 fn curve() -> Sm9Curve {

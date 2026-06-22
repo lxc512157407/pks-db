@@ -179,10 +179,7 @@ impl VectorEngineRouter {
                 // 但 A-49/A-61 审计范围仅为插入丢失，先解决致命数据丢失。
                 let delta = std::mem::take(&mut self.optimization_delta_log);
                 if !delta.is_empty() {
-                    tracing::debug!(
-                        replayed = delta.len(),
-                        "重放优化期间的前台插入到新索引"
-                    );
+                    tracing::debug!(replayed = delta.len(), "重放优化期间的前台插入到新索引");
                     for (id, vector) in delta {
                         new_hnsw.insert(id, vector);
                     }

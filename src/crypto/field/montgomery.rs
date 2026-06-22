@@ -105,19 +105,13 @@ fn sub_512(a: &[u64; 8], b: &[u64; 8]) -> [u64; 8] {
 // ═══════════════════════════════════════════════════════════════
 
 #[inline]
+#[cfg(all(target_arch = "x86_64", not(target_env = "msvc")))]
 fn has_bmi2() -> bool {
-    #[cfg(target_arch = "x86_64")]
-    {
-        std::arch::is_x86_feature_detected!("bmi2")
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        false
-    }
+    std::arch::is_x86_feature_detected!("bmi2")
 }
 
 /// MULX 加速 256x256 → 512 宽乘 (x86_64 + BMI2)
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(target_env = "msvc")))]
 #[target_feature(enable = "bmi2")]
 unsafe fn mul_wide_mulx_unchecked(a: &[u64; 4], b: &[u64; 4]) -> [u64; 8] {
     let mut result = [0u64; 8];
@@ -209,7 +203,7 @@ unsafe fn mul_wide_mulx_unchecked(a: &[u64; 4], b: &[u64; 4]) -> [u64; 8] {
 
 /// 256x256 → 512 宽乘（平台加速）
 pub fn mul_wide_fast(a: &U256, b: &U256) -> [u64; 8] {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(target_env = "msvc")))]
     {
         if has_bmi2() {
             unsafe {

@@ -5,6 +5,10 @@
 //! 实现成熟度: [Partial]
 
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+static SAMPLE_NONCE: AtomicU64 = AtomicU64::new(0);
 
 /// 采样策略
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -76,14 +80,24 @@ pub fn uniform_sample(data: &[serde_json::Value], sample_size: usize) -> Vec<ser
         return data.to_vec();
     }
 
+    uniform_sample_with_seed(data, sample_size, fresh_sample_seed())
+}
+
+#[doc(hidden)]
+pub fn uniform_sample_with_seed(
+    data: &[serde_json::Value],
+    sample_size: usize,
+    mut seed: u64,
+) -> Vec<serde_json::Value> {
+    if data.len() <= sample_size {
+        return data.to_vec();
+    }
+
     let mut result = Vec::with_capacity(sample_size);
     let step = data.len() / sample_size;
-    let mut seed = 42u64;
 
     for i in 0..sample_size {
-        seed = seed
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
+        seed = splitmix64(seed);
         let offset = (seed as usize) % step;
         let idx = i * step + offset;
         if idx < data.len() {
@@ -91,4 +105,21 @@ pub fn uniform_sample(data: &[serde_json::Value], sample_size: usize) -> Vec<ser
         }
     }
     result
+}
+
+fn fresh_sample_seed() -> u64 {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let nonce = SAMPLE_NONCE.fetch_add(1, Ordering::Relaxed);
+
+    splitmix64(now ^ nonce.rotate_left(17))
+}
+
+fn splitmix64(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
 }

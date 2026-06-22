@@ -1,6 +1,6 @@
 use pks_db::storage::approximate_query::{
-    ApproxParams, ApproxResult, SamplingStrategy, approx_avg, approx_count, approx_sum,
-    calculate_sample_size, uniform_sample,
+    approx_avg, approx_count, approx_sum, calculate_sample_size, uniform_sample,
+    uniform_sample_with_seed, ApproxParams, ApproxResult, SamplingStrategy,
 };
 use serde_json::json;
 use serde_json::Value;
@@ -25,11 +25,35 @@ fn test_sample_size_high_confidence() {
     assert!(n2 > n1); // higher confidence → larger sample
 }
 
+/// 验证默认均匀采样不再使用固定种子，连续调用应产生不同样本。
 #[test]
-fn test_uniform_sample() {
+fn uniform_sample_uses_fresh_seed_per_call() {
+    // Arrange
+    let data = make_test_data(1_000);
+
+    // Act
+    let first = uniform_sample(&data, 100);
+    let second = uniform_sample(&data, 100);
+
+    // Assert
+    assert_eq!(first.len(), 100);
+    assert_eq!(second.len(), 100);
+    assert_ne!(first, second, "uniform_sample 不能重复固定种子采样结果");
+}
+
+/// 验证显式种子入口保持可复现，便于回归测试和问题复现。
+#[test]
+fn uniform_sample_with_seed_is_reproducible() {
+    // Arrange
     let data = make_test_data(100);
-    let sample = uniform_sample(&data, 10);
-    assert_eq!(sample.len(), 10);
+
+    // Act
+    let first = uniform_sample_with_seed(&data, 10, 42);
+    let second = uniform_sample_with_seed(&data, 10, 42);
+
+    // Assert
+    assert_eq!(first.len(), 10);
+    assert_eq!(first, second, "显式种子采样应保持可复现");
 }
 
 #[test]

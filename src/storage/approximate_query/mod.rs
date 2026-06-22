@@ -13,4 +13,6 @@ mod aggregation;
 mod sampling;
 
 pub use aggregation::{approx_avg, approx_count, approx_sum, ApproxResult};
-pub use sampling::{calculate_sample_size, uniform_sample, ApproxParams, SamplingStrategy};
+pub use sampling::{
+    calculate_sample_size, uniform_sample, uniform_sample_with_seed, ApproxParams, SamplingStrategy,
+};

@@ -801,10 +801,14 @@ fn apply_update_set_unset_and_error_paths() {
     let result = apply_update_operation_to_value(&mut num, &UpdateOperation::Div(0.0));
     assert!(result.is_err(), "Div(0.0) 必须返回错误，禁止静默成功");
 
-    // Sub 导致负值应返回错误（当前实现：Sub 结果 < 0 时返回 None → ValidationError）
+    // Sub 导致负值应返回明确错误，不能伪装成“不支持的原子操作类型”
     let mut small = CompactValue::F64(5.0);
     let result = apply_update_operation_to_value(&mut small, &UpdateOperation::Sub(10.0));
-    assert!(result.is_err(), "Sub 导致负值应返回错误");
+    let err = result.expect_err("Sub 导致负值必须返回错误");
+    assert!(
+        err.to_string().contains("数值操作结果不能为负数"),
+        "Sub 负结果应返回明确的负数错误，实际为 {err}"
+    );
 
     // 类型冲突：对字符串执行 Add 应返回错误
     let mut str_val = CompactValue::String("text".into());

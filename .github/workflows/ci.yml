@@ -39,31 +39,9 @@ jobs:
       - name: Check comment density
         run: bash scripts/check-comment-density.sh
 
-      # 铁律 25 / Plan 18 P1.5：插件命名规范强制检查
-      # 所有 Plugin::name() 实现必须符合 "<category>:<vendor>.<name>" 格式
-      # category ∈ {protocol, storage, security, observability, optimizer, index}
+      # 铁律 25 / Plan 18 P1.5：复用统一脚本检查插件命名规范，避免 CI 内联重复实现
       - name: Check plugin naming (Plan 18 P1.5)
-        run: |
-          set -euo pipefail
-          FAILED=0
-          # 精确匹配 impl 实现行（带 {），排除 trait 声明（带 ;）
-          # -A1 捕获下一行的字符串字面量
-          while IFS= read -r name; do
-            [ -z "$name" ] && continue
-            if ! echo "$name" | grep -qE '^(protocol|storage|security|observability|optimizer|index):[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$'; then
-              echo "FAIL: 插件 name '$name' 不符合 <category>:<vendor>.<name> 格式"
-              FAILED=1
-            fi
-          done < <(grep -rA1 'fn name(&self) -> &str {' src/plugin/ | grep -oE '"[^"]+"' | tr -d '"')
-
-          if [ "$FAILED" -eq 0 ]; then
-            echo "OK: 所有插件 name() 符合 <category>:<vendor>.<name> 格式"
-          else
-            echo ""
-            echo "铁律 25 违规：插件命名必须为 <category>:<vendor>.<name>"
-            echo "category ∈ {protocol, storage, security, observability, optimizer, index}"
-            exit 1
-          fi
+        run: bash scripts/check-plugin-naming.sh
 
       - name: Plan 3 - Data correctness regression
         run: cargo test --test data_correctness_tests

@@ -25,8 +25,7 @@ mod wrap;
 pub use g2::EcPoint2;
 /// SM9 G2 点运算
 pub use g2::{
-    ec2_add, ec2_double, ec2_is_on_curve, ec2_scalar_mul, g2_generator, hash_to_g2, twist_b_prime,
-    twist_xi,
+    ec2_add, ec2_double, ec2_is_on_curve, ec2_scalar_mul, g2_generator, twist_b_prime, twist_xi,
 };
 /// SM9 主密钥（KGC）
 pub use key::Sm9MasterKey;
@@ -38,12 +37,12 @@ pub use pairing::ec_add;
 pub use pairing::scalar_mul_ec;
 /// SM9 标量乘法（使用默认曲线参数）
 pub use pairing::scalar_mul_ec_public;
+/// SM9 R-ate 配对 e(P, Q)：G1 × G2 → GT
+pub use pairing::sm9_pairing;
 /// SM9 配对可用性检查
 pub use pairing::sm9_pairing_available;
 /// SM9 R-ate 配对（G1×G1，调试用）
 pub use pairing::sm9_pairing_g1;
-/// SM9 R-ate 配对 e(P, Q)：G1 × G2 → GT
-pub use pairing::sm9_pairing;
 /// SM9 签名
 pub use sign::Sm9Signature;
 /// SM9 密钥解封

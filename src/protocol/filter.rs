@@ -238,7 +238,10 @@ fn parse_filter_depth(key: &str, value: &Value, depth: usize, cond_count: &mut u
                     (Some(lo), Some(hi)) => FilterOp::Between(lo, hi),
                     _ => {
                         // A-82-2: 参数无效降级为 Eq(Null) 而非 Eq(整个过滤器对象)
-                        tracing::error!("$between 需要两个数字参数，实际: {:?}，降级为 Eq(Null)（永不匹配）", arr);
+                        tracing::error!(
+                            "$between 需要两个数字参数，实际: {:?}，降级为 Eq(Null)（永不匹配）",
+                            arr
+                        );
                         FilterOp::Eq(Value::Null)
                     }
                 }

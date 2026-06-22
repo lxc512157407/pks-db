@@ -549,7 +549,11 @@ mod storage_utils_tests {
     fn test_update_sub_underflow() {
         let mut val = CompactValue::I64(5);
         let result = apply_update_operation_to_value(&mut val, &UpdateOperation::Sub(10.0));
-        assert!(result.is_err(), "减法结果为负应返回错误");
+        let err = result.expect_err("减法结果为负应返回错误");
+        assert!(
+            err.to_string().contains("数值操作结果不能为负数"),
+            "减法负结果应返回明确错误，实际为 {err}"
+        );
     }
 
     #[test]
@@ -591,7 +595,11 @@ mod storage_utils_tests {
     fn test_update_dec_underflow() {
         let mut val = CompactValue::I64(0);
         let result = apply_update_operation_to_value(&mut val, &UpdateOperation::Dec);
-        assert!(result.is_err(), "减至负数应返回错误");
+        let err = result.expect_err("减至负数应返回错误");
+        assert!(
+            err.to_string().contains("数值操作结果不能为负数"),
+            "Dec 负结果应返回明确错误，实际为 {err}"
+        );
     }
 
     #[test]

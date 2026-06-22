@@ -176,50 +176,6 @@ impl Sm2Curve {
         crate::crypto::ec_rcb::scalar_mul_rcb(k, p, self.p, self.b)
     }
 
-    /// Scalar multiplication (Legacy impl, affine coordinates + ec_add_affine)
-    ///
-    /// For S14.2 equivalence testing only: compares against RCB version output.
-    /// Production code should use `scalar_mul` (RCB complete formula version).
-    #[cfg(test)]
-    pub(crate) fn scalar_mul_legacy(&self, k: &U256, p: &EcPoint) -> EcPoint {
-        let mut r0 = EcPoint::infinity(self.p);
-        let mut r1 = *p;
-
-        for i in (0..256).rev() {
-            let word_idx = i / 64;
-            let bit_idx = i % 64;
-            let bit = (k.words[word_idx] >> bit_idx) & 1;
-
-            let swap_mask = bit.wrapping_neg();
-            Self::cswap(&mut r0, &mut r1, swap_mask);
-
-            let sum = self.add(&r0, &r1);
-            let dbl = self.double(&r0);
-            r1 = sum;
-            r0 = dbl;
-
-            Self::cswap(&mut r0, &mut r1, swap_mask);
-        }
-        r0
-    }
-
-    /// 条件交换：当 mask 为全 1 时交换 a 和 b，mask 为全 0 时不交换
-    #[cfg(test)]
-    fn cswap(a: &mut EcPoint, b: &mut EcPoint, mask: u64) {
-        // 对每个坐标分量的 U256 words 执行无分支条件交换
-        for w in 0..4 {
-            let swap_x = (a.x.v.words[w] ^ b.x.v.words[w]) & mask;
-            a.x.v.words[w] ^= swap_x;
-            b.x.v.words[w] ^= swap_x;
-            let swap_y = (a.y.v.words[w] ^ b.y.v.words[w]) & mask;
-            a.y.v.words[w] ^= swap_y;
-            b.y.v.words[w] ^= swap_y;
-        }
-        let swap_inf = (a.infinity as u64 ^ b.infinity as u64) & mask;
-        a.infinity = (a.infinity as u64 ^ swap_inf) != 0;
-        b.infinity = (b.infinity as u64 ^ swap_inf) != 0;
-    }
-
     /// 常量时间选择：mask==0 选 a，mask==全1 选 b
     ///
     /// **安全关键**：SM2 签名/验签中的标量乘法应使用此函数替代条件分支，
