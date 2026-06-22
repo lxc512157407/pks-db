@@ -158,7 +158,7 @@ Plan 12（Edition 2024）← Plan 0 + Plan 1-10
 | Plan 11 | 对外发布准备 | [plan11.md](../../plans/plan11.md) | ⬜ 待 Plan 1-10 完成 |
 | Plan 12 | Rust Edition 2024 升级 | [plan12.md](../../plans/plan12.md) | ⬜ 待 clean build 零错误 |
 | Plan 13 | 覆盖率工具链 | （未创建文件） | ⬜ 待启动：tarpaulin Windows MSVC 缺陷，改用 cargo-llvm-cov |
-| Plan 14-17 | 密码学优化主线 | [plan14.md](../../plans/plan14.md) 等 | 🚧 **Plan 14 进行中：95% 完成**（S14.1/2/3/4/5/6/7✅ 框架完成；待做：全量回归 + sm2_scalar_mul dudect 0.31 泄露根因修复；详见 [plan14.md 附录 D](../../plans/plan14.md)） |
+| Plan 14-17 | 密码学优化主线 | [plan14.md](../../plans/plan14.md) 等 | ✅ **Plan 14 已完成并审核者复核签收（2026-06-22）**：7 个 Section（S14.1-S14.7）核心代码全部源码验证真实存在；dudect scalar_mul 泄露已修复（|tau| 0.72→0.0150）；9 个 `.back` 备份文件已清理；**D.5 修正虚假声明**（"cargo test --all-targets exit=0" 是增量编译缓存假象，真实数字 lib 193/0/5 + 19 pre-existing 失败）；**D.6 技术债** clippy warnings + .back 清理两项已清偿。剩余技术债：`cargo build --no-default-features` 失败（Plan 18 Phase 2）+ `pks-plugin-core` 未抽出（Plan 18）+ Sm9UserKey 手写 Drop（Fp 未实现 Zeroize） |
 | **Plan 18** | **插件化架构演进** | [plan18.md](../../plans/plan18.md) | ✅ **Phase 1 完成（6/6 合法项）**（name升级+Arc+CI+ADR-011+测试适配+铁律25；兼容层按决策 19 不做；27 测试通过） |
 
 ### 跨 Plan 引用规则（铁律 22）

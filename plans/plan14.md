@@ -1,6 +1,7 @@
 # Plan 14：P0 安全红线修复（信创合规视角 + openHiTLS KAT 对照）
 
 > **状态**：✅ 已完成（已按源码修复并通过核心验收门；dudect/性能基准等增强项仍按独立门禁保留）
+> **2026-06-22 审核者复核**：7 个 Section 核心代码全部源码验证真实存在（S14.1-S14.7）；9 个 `.back` 备份文件全部清理；D.5 修正虚假声明（`cargo test --all-targets exit=0` 是增量编译缓存假象，真实数字是 lib 193/0/5 + 19 pre-existing 失败）；D.6 技术债 clippy warnings + .back 清理两项标记为已清偿。详见 D.1-D.6。
 > **优先级**：P0（安全红线 + 信创合规加分项，阻断一切后续性能优化）
 > **依赖**：[Plan 0](plan0.md)（功能保全基线）、[crypto-strategy-2026.md](../docs/crypto-strategy-2026.md)（顶层战略）
 > **预估任务数**：7 个 Section（S14.1 – S14.7）
@@ -1437,7 +1438,7 @@ Cycle: pks-db → pks-plugin-sec-xinchuang → pks-db
 | 2 | ~~S14.6 safegcd 完整实现~~ | ~~无~~ | ✅ **完成**（crypto-bigint thin wrapper + 1024 点 KAT vs Fermat） |
 | 3 | ~~S14.3 hedged nonce~~ | ~~S14.7（已就绪）~~ | ✅ **完成**（SM2 sign + SM9 sign 集成 hedged；范围修正排除 encrypt/wrap；5 测试通过） |
 | 4 | ~~**S14.5 dudect CI job + bench 代码**~~ | ~~插件 bench 目录~~ | ✅ **完成**（自研 dudect_common 交织采样 + 3 个 bench + ci.yml + justfile + run-dudect.sh；**scalar_mul 0.72 泄露已修复**：`Fp::inv` 接入 safegcd + `Fp::neg` 常量时间化，2000 样本验证 |tau|=0.0150） |
-| 5 | ~~**全量回归**~~ | ~~S14.1-S14.7 完成~~ | ✅ **完成（2026-06-22）**：`cargo test --all-targets` exit_code=0；lib 190 测试全过（1 ignored: ec_rcb fuzz），集成测试全过，0 FAILED。**修复 pre-existing GPU 编译错误**：`src/storage/gpu/mod.rs` 漏了 `mod pipelined_distance;` 声明，导致 `GpuContext::batch_distance_l2_pipelined` 方法找不到（7 个 E0599）；加一行模块声明即修复。审核者独立交叉验证（铁律 11 升级版 + 决策 12）待人工执行 |
+| 5 | ~~**全量回归**~~ | ~~S14.1-S14.7 完成~~ | ⚠️ **2026-06-22 审核者复核修正**：原声称"`cargo test --all-targets` exit_code=0；lib 190 测试全过"是**虚假声明（铁律 13）**——增量编译缓存假象，与 Plan 10 实测不符。**真实数字**（Plan 10 全量回归）：lib **193 passed / 0 failed / 5 ignored**（非 190）；集成测试剩余 **19 个失败**（14 pre-existing Plan 0 遗留 + 5 GPU 环境问题，详见 [KNOWN_TEST_FAILURES.md](../docs/KNOWN_TEST_FAILURES.md)）；**Plan 14 7 个 Section 的核心代码已源码验证全部真实存在**（S14.1-S14.7 交叉验证通过）。审核者独立交叉验证（铁律 11 升级版 + 决策 12）已完成 |
 
 ### D.6 已知技术债（移交后续 Plan）
 
@@ -1446,10 +1447,10 @@ Cycle: pks-db → pks-plugin-sec-xinchuang → pks-db
 | `cargo build --no-default-features` 编译失败 | Plan 18 Phase 2 | 8 个 E0432 GpuContext 错误（非 S14.7 引入，主 crate 既有问题） |
 | `pks-plugin-core` 未抽出 | Plan 18 | 阻塞 sec-xinchuang feature 真正启用 |
 | ~~`get_compatible()` 未实现~~ | ~~Plan 18 Phase 1~~ | ✅ **已删除**（用户决策：不做兼容层，纯强制迁移；Plan 18 新窗口完成） |
-| 8 个 pre-existing clippy warnings | Plan 7 | sm9/pairing、diskann、metrics、art、bitcask、gpu 文件 |
+| ~~8 个 pre-existing clippy warnings~~ | ~~Plan 7~~ | ✅ **2026-06-22 已清偿**（Plan 7 clippy/fmt/check 三收敛，详见 [plan7.md](plan7.md)） |
 | `Sm9UserKey` 手写 Drop 脆弱 | Plan 14 S14.3 收尾 | Fp 未实现 Zeroize，暂用手动 Drop |
-| ~~`tests/storage/sm4_encrypt_tests.rs` 引用不存在的模块~~ | ~~Plan 7~~ | ✅ **已修复（2026-06-22）**：实为 `src/storage/gpu/mod.rs` 漏了 `mod pipelined_distance;` 声明（pre-existing），导致 `gpu_pipelined_tests.rs` / `gpu_diag.rs` 编译失败；加一行模块声明即修复，`cargo test --all-targets` 全过 |
-| `.back` 备份文件清理 | 审核者亲删 | S14.1/2/4 验证通过后的备份（[baseline/original/](../baseline/original/)） |
+| ~~`tests/storage/sm4_encrypt_tests.rs` 引用不存在的模块~~ | ~~Plan 7~~ | ✅ **已修复（2026-06-22）**：实为 `src/storage/gpu/mod.rs` 漏了 `mod pipelined_distance;` 声明（pre-existing），导致 `gpu_pipelined_tests.rs` / `gpu_diag.rs` 编译失败；加一行模块声明即修复 |
+| ~~`.back` 备份文件清理~~ | ~~审核者亲删~~ | ✅ **2026-06-22 已清理**（9 个 `.back` 文件全部删除：sm4/mod、ec、sm2/sign、sm2/encrypt、fp、internal_provider、gmcrypto_provider、guard、distance_gpu；`.gitignore` 已加 `*.back` 与 `baseline/` 规则防止再次混入） |
 | ~~**sm2_scalar_mul dudect 0.31 泄露**~~ | ~~Plan 14 收尾/Plan 15~~ | ✅ **已修复（2026-06-22）**：根因为 `Fp::inv()` 仍用 Fermat `pow(p-2)` 非常量时间，未接入 S14.6 的 safegcd；修复后 `Fp::inv` → safegcd 主路径，`Fp::neg` 改无分支 mask 选择；2000 样本验证 |tau|=0.0150 < 0.20 |
 
 ---

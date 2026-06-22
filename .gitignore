@@ -9,6 +9,8 @@ db_comparison_results.txt
 _*.txt
 _*.tmp
 test_results.txt
+*.back
+baseline/
 .DS_Store
 __pycache__/
 *.pyc
