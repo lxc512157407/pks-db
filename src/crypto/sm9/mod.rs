@@ -13,6 +13,7 @@
 
 pub mod g2;
 mod g2_helpers;
+pub(crate) mod hash;
 mod key;
 mod pairing;
 mod sign;

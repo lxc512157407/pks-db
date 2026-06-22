@@ -12,15 +12,23 @@
 use crate::entity::EntityDef;
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::PksDb;
-use std::cell::RefCell;
+use once_cell::sync::Lazy;
+use parking_lot::Mutex;
 
 /// 数据库句柄类型（C 侧视为不透明指针）
 pub type PksDbHandle = *mut PksDb;
 
-// 线程局部结果缓冲区（C ABI 返回数据用）
-thread_local! {
-    pub(crate) static RESULT_BUFFER: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
-}
+// 全局结果缓冲区（C ABI 返回数据用）
+//
+// 设计说明（A-83-1 修复）：
+// 历史实现使用 thread_local + 返回裸指针，存在两类 UB：
+//   1. 同线程再次调用 store_result 会 drop 旧 Vec，前一次返回的指针成为悬垂指针（use-after-free）
+//   2. 跨线程访问 thread_local 指针是未定义行为
+// 现改为进程级全局缓冲区 + parking_lot::Mutex 保护：
+//   - 跨线程访问有明确语义（Mutex 保证内存可见性，不再是 UB）
+//   - 同线程复用导致的失效问题，通过 Safety 契约交给 C 侧调用方处理（见 store_result 文档）
+//   - 这是 FFI 的常见契约，对 C ABI 兼容性影响最小
+static RESULT_BUFFER: Lazy<Mutex<Vec<u8>>> = Lazy::new(|| Mutex::new(Vec::new()));
 
 /// 打开数据库，返回句柄
 ///
@@ -117,9 +125,15 @@ pub unsafe extern "C" fn pks_db_close(handle: PksDbHandle) {
 }
 
 /// 获取上次执行结果的字节长度
+///
+/// # Safety（结果一致性）
+///
+/// 返回的长度对应**当前**全局缓冲区内容。与 [`pks_db_execute`] 返回的指针一样，
+/// 必须在同一线程内、未发起下一次 `pks_db_*` / `dsqp_*` 调用前读取，否则可能
+/// 反映新结果而非旧结果的长度。
 #[no_mangle]
 pub extern "C" fn pks_db_result_len() -> usize {
-    RESULT_BUFFER.with(|buf| buf.borrow().len())
+    RESULT_BUFFER.lock().len()
 }
 
 /// 在指定数据库上执行请求并返回序列化字节数组
@@ -160,11 +174,26 @@ pub(crate) fn serialize_error_response(operation: &str, table: &str, error_msg: 
     .unwrap_or_else(|_| format!("{{\"error\":\"{}\"}}", error_msg).into_bytes())
 }
 
-/// 将结果存入线程局部缓冲区并返回指针
+/// 将结果存入全局缓冲区并返回指针
+///
+/// # Safety
+///
+/// 返回的指针指向进程全局缓冲区，**仅在下一次调用任何 `pks_db_*` / `dsqp_*` 函数前有效**。
+/// 调用方必须：
+/// 1. 立即复制结果到自己的缓冲区（在调用任何其他 `pks_db_*` / `dsqp_*` 函数之前）
+/// 2. 不要在多线程间共享此指针（并发调用会通过内部 Mutex 串行化，但指针复用语义
+///    仍是“单次有效”，跨线程持有无意义）
+/// 3. 不要释放此指针（Rust 拥有所有权）
+///
+/// 违反这些规则会导致 use-after-free（下一次调用会覆盖缓冲区，使旧指针失效）。
+///
+/// 说明：历史上此函数使用 `thread_local` 缓冲区，跨线程访问返回的指针是纯 UB；
+/// 现改为全局 `Mutex` 保护，跨线程访问有明确的内存可见性语义，但“单次有效”
+/// 复用语义不变，仍需遵守上述契约。
 pub(crate) fn store_result(response: Vec<u8>) -> *const u8 {
-    RESULT_BUFFER.with(|buf| {
-        let mut b = buf.borrow_mut();
-        *b = response;
-        b.as_ptr()
-    })
+    let mut guard = RESULT_BUFFER.lock();
+    *guard = response;
+    let ptr = guard.as_ptr();
+    debug_assert!(!ptr.is_null() || guard.is_empty());
+    ptr
 }

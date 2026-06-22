@@ -345,7 +345,28 @@ pub async fn execute_batch_transaction_async(&self, batch: DsqpBatchTransaction)
 
 ---
 
-## 六、交叉验证记录（2026-06-12）
+## 六、迭代更新记录
+
+### 2026-06-18 提交记录
+
+**更新人**：开发者  
+**更新时间**：2026-06-18 15:30:00  
+**更新内容**：向量引擎优化、测试文件及规则更新
+
+**提交哈希**：a2a3597  
+**提交信息**：feat: 向量引擎优化、测试文件及规则更新
+
+**主要变更**：
+- 向量引擎相关优化（HNSW、IVF_PQ、距离计算等）
+- 新增测试文件（round1-round5 测试覆盖）
+- 规则文件更新（pks-db-rules.md、project_rules.md）
+- 文档更新（CROSS_VALIDATION_BATCH2_20260618.md）
+
+**影响范围**：29 files changed, 6459 insertions(+), 70 deletions(-)
+
+---
+
+## 七、交叉验证记录（2026-06-12）
 
 > **验证方法**：grep + readfiles 代码级逐项核查，不依赖文档声明。
 

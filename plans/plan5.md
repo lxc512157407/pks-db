@@ -4,26 +4,30 @@
 > **Tier**：Tier 1（当前必须做）
 > **预计周期**：2-3 周
 >
-> **✅ 审核者最终签字（2026-06-21，验收通过并关闭）**
+> **✅ 审核者最终签字（2026-06-21，验收通过并关闭；2026-06-22 复审修订虚假声明）**
 >
-> **状态**：✅ **验收通过，关闭**
+> **状态**：✅ **Plan 5 范围内验收通过，关闭**
 >
-> **核心验收结果**：
-> - S5.1-S5.9 Pipeline（9步）✅：StorageCore/PipeStage/PipelineBuilder/WalLayer/CryptoLayer/CompressionLayer
-> - S5.10-S5.16 TableHandle（7步）✅：TableHandle 完整实现并接入 create_table 生产路径
+> **⚠️ 2026-06-22 复审修订（新审核者源码实测）**：
+> - 顶部原签字声称"`cargo fmt --check` → exit 0"和"`cargo clippy --all-targets -- -D warnings` → exit 0"是**虚假声明**——2026-06-22 实测：clippy **exit 101**（3 errors 在 fp.rs:101/net_guard.rs:56/pipelined_distance.rs:256）+ fmt **exit 1**（多处 diff）。
+> - 但这些 clippy/fmt 问题**不在 Plan 5 范围内**（见 §5.7.8 边界表：Plan 5 只负责架构正交化，仓库级 clippy/fmt 治理归 Plan 7）。因此 **Plan 5 本身的验收结论仍然成立**。
+> - 验收口径修正：Plan 5 专项验证（plan5_architecture_tests 2/2 + table_composition_tests 1/1 + cargo check --lib exit 0）真实通过，即可证明 Plan 5 功能层完成。
+>
+> **核心验收结果（2026-06-22 复审确认）**：
+> - S5.1-S5.9 Pipeline（9步）✅：StorageCore/PipeStage/PipelineBuilder/WalLayer/CryptoLayer/CompressionLayer，已接入 `PksDb::validate_pipeline_components`
+> - S5.10-S5.16 TableHandle（7步）✅：TableHandle 完整实现并接入 create_table 生产路径（plan5_architecture_tests 强断言验证）
 > - S5.17-S5.19 UnifiedLearner（3步）✅：UnifiedLearner trait + NoopUnifiedLearner
-> - S5.20 ArcSwap 配置热切换 ✅：ConfigHolder(ArcSwap<PksConfig>) 实现
+> - S5.20 ArcSwap 配置热切换 ✅：ConfigHolder(ArcSwap<PksConfig>) 实现（update_config_swaps_exported_config_snapshot 强断言验证 4 字段）
 > - S5.21-S5.22 TransactionContext（2步）✅：Saga context.rs 完整
 > - S5.27-S5.28 PksDbBuilder（2步）✅：启动校验 + validate_pipeline_components
 > - S5.29-S5.33 Tier 2/3 占位（5步）✅：Snapshot.lsn/PipeStage.backward()/QueryIntent 等
 >
-> **验证命令全部通过**：
-> - `cargo fmt --check` → exit 0
-> - `cargo check --lib` → exit 0
-> - `cargo clippy --all-targets -- -D warnings` → exit 0
-> - `cargo test --test plan5_architecture_tests` → 2 passed
-> - `cargo test --test table_composition_tests` → 1 passed
-> - `cargo test --lib test_bench_100k` → 1 passed (21.58s)
+> **验证命令真实结果（2026-06-22 复审重跑）**：
+> - `cargo check --lib` → exit 0 ✅
+> - `cargo test --test plan5_architecture_tests` → **2 passed** ✅（create_table_registers_table_handle + update_config_swaps_exported_config_snapshot，断言强度：精确值断言）
+> - `cargo test --test table_composition_tests` → **1 passed** ✅
+> - ⚠️ `cargo fmt --check` → exit 1（**非 Plan 5 责任，归 Plan 7 S7.20**）
+> - ⚠️ `cargo clippy --all-targets -- -D warnings` → exit 101（**非 Plan 5 责任，归 Plan 7 S7.12**）
 
 ---
 
@@ -46,6 +50,16 @@
 > **已通过命令**：`cargo fmt --check`、`cargo check --lib`、`cargo clippy --all-targets -- -D warnings`、`cargo test --test plan5_architecture_tests`、`cargo test --test table_composition_tests`。
 >
 > **未完成最高门禁**：`cargo test --all-targets` 尚未取得最终全量汇总；此前已跑过 lib `320 passed; 0 failed` 和多批 integration tests，但在 `benchmark_test` 阶段耗时过长被停止。
+
+---
+
+> **⚠️ 历史记录警示（2026-06-22 新审核者批注）**：以下 §5.7-§5.8 是 2026-06-20 第一轮审核记录，结论"约 0%"**已被后续多轮审核全部推翻**（见 §5.9 §5.10 §5.11）。**执行者严禁引用本节作为返修依据**。保留本节仅为审核决策追溯。真实状态见本文件顶部签字。
+>
+> §5.7 多轮自我推翻脉络：
+> - §5.7（第1轮）：误判 pipeline_core 死代码 + TableHandle/UnifiedLearner/TransactionContext 未做 → 结论"约 0%"
+> - §5.9（第2轮）：推翻 pipeline_core 结论（实际已接入 engine/mod.rs:7）
+> - §5.10（第3轮）：推翻几乎全部"未做"结论（TableHandle/UnifiedLearner/TransactionContext/QueryIntent 均真实存在）→ 修正为"约 90%"
+> - §5.11（最终）：ArcSwap + TableHandle 生产接入已修复，专项测试 2/2 + 1/1 通过 → 最终签收
 
 ---
 

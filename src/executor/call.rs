@@ -99,6 +99,9 @@ impl DsqpExecutor {
             )));
         }
 
+        // A-84-1：SSRF 防护——拦截内网/回环/云元数据地址
+        crate::net_guard::validate_safe_url(url)?;
+
         #[cfg(feature = "remote-embed")]
         {
             use std::time::Duration;

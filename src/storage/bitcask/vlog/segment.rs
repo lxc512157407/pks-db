@@ -28,7 +28,7 @@ pub enum ScanMode {
 }
 
 /// vLog segment 文件中每条记录的头大小
-const VLOG_ENTRY_HEADER: usize = 4; // value_len: u32
+pub(super) const VLOG_ENTRY_HEADER: usize = 4; // value_len: u32
 
 /// 单个 vLog segment
 pub(super) struct VLogSegment {

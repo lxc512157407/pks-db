@@ -74,6 +74,7 @@ fn insert_data(storage: &dyn StorageBackend, n: i64) {
 }
 
 #[test]
+#[ignore = "性能基准：cargo test --release --test pax_scan_bench -- --ignored，详见 bench.md"]
 fn compare_scan_performance() {
     let (db_bc, db_pax) = setup();
     let storage_bc = db_bc.storage();

@@ -70,6 +70,7 @@ fn report_hybrid(dim: usize, n: usize, insert_dur: Duration, avg_us: f64, avg_re
 }
 
 #[test]
+#[ignore = "性能基准测试：需单独运行 `cargo test --lib -- --ignored bench_` 避免拖慢 CI"]
 fn test_bench_hybrid_query() {
     let dim = 64;
     let n = 50_000;

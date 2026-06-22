@@ -17,7 +17,7 @@ use memmap2::Mmap;
 use moka::sync::Cache;
 use parking_lot::Mutex;
 
-use super::segment::{discover_latest_segment, vlog_segment_path, VLogSegment};
+use super::segment::{discover_latest_segment, vlog_segment_path, VLogSegment, VLOG_ENTRY_HEADER};
 use super::types::{VLogRef, SEPARATION_THRESHOLD};
 
 /// vLog segment 管理器
@@ -152,7 +152,7 @@ impl VLogManager {
             }
         };
 
-        let start = vlog_ref.offset as usize;
+        let start = vlog_ref.offset as usize + VLOG_ENTRY_HEADER;
         let end = start + vlog_ref.value_len as usize;
         if end > mmap.len() {
             return Err(std::io::Error::new(

@@ -143,10 +143,9 @@ fn load_blocks(
             table.key_index.insert(key, (block_idx, offset));
         }
 
-        if let (Some(&min_key), Some(&max_key)) = (block.keys.first(), block.keys.last()) {
-            table
-                .aeris
-                .add_block(min_key.min(max_key), min_key.max(max_key));
+        if let (Some(&min_key), Some(&max_key)) = (block.keys.iter().min(), block.keys.iter().max())
+        {
+            table.aeris.add_block(min_key, max_key);
         }
 
         table.total_rows += block.row_count;

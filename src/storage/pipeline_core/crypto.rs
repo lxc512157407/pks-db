@@ -30,16 +30,27 @@ impl Encryptor for PassthroughEncryptor {
     }
 }
 
+/// XorEncryptor 仅做字节级异或，不提供任何密码学安全性。
+/// 保留仅为向后兼容和测试，生产环境请使用 Sm4CbcEncryptor。
+#[deprecated(note = "XorEncryptor 不提供安全性，请使用 Sm4CbcEncryptor")]
 pub struct XorEncryptor {
     key: Vec<u8>,
 }
 
+#[allow(deprecated)]
 impl XorEncryptor {
-    pub fn new(key: Vec<u8>) -> Self {
-        Self { key }
+    /// 创建 XorEncryptor，key 不能为空（空 key 会导致 encrypt/decrypt 除零 panic）。
+    pub fn new(key: Vec<u8>) -> PksResult<Self> {
+        if key.is_empty() {
+            return Err(crate::error::PksError::ValidationError(
+                "XorEncryptor key 不能为空".to_string(),
+            ));
+        }
+        Ok(Self { key })
     }
 }
 
+#[allow(deprecated)]
 impl Encryptor for XorEncryptor {
     fn encrypt(&self, plaintext: &[u8]) -> PksResult<Vec<u8>> {
         let mut result = Vec::with_capacity(plaintext.len());
@@ -56,6 +67,9 @@ impl Encryptor for XorEncryptor {
 
 pub struct Sm4CbcEncryptor {
     cipher: Sm4Cipher,
+    // A-71：固定 IV 会导致相同明文产生相同密文（模式泄露）。
+    // 保留字段仅为兼容 `new(key, iv)` 构造签名；encrypt/decrypt 不再使用它。
+    #[allow(dead_code)]
     iv: [u8; 16],
 }
 
@@ -77,12 +91,28 @@ impl Sm4CbcEncryptor {
 
 impl Encryptor for Sm4CbcEncryptor {
     fn encrypt(&self, plaintext: &[u8]) -> PksResult<Vec<u8>> {
-        Ok(self.cipher.encrypt_cbc(&self.iv, plaintext))
+        // A-71 修复：每次加密生成随机 IV，作为密文前缀传输。
+        // CBC 固定 IV 是密码学致命错误：相同明文 → 相同密文 + 模式泄露。
+        let mut iv = [0u8; 16];
+        crate::crypto::rng::fill_random(&mut iv)?;
+        let ct = self.cipher.encrypt_cbc(&iv, plaintext);
+        let mut result = Vec::with_capacity(16 + ct.len());
+        result.extend_from_slice(&iv);
+        result.extend_from_slice(&ct);
+        Ok(result)
     }
 
     fn decrypt(&self, ciphertext: &[u8]) -> PksResult<Vec<u8>> {
+        // A-71：密文前 16 字节为随机 IV，其余为实际密文。
+        if ciphertext.len() < 16 {
+            return Err(crate::error::PksError::StorageError(
+                "SM4 解密失败：密文长度不足 16 字节（缺少 IV 前缀）".to_string(),
+            ));
+        }
+        let mut iv = [0u8; 16];
+        iv.copy_from_slice(&ciphertext[..16]);
         self.cipher
-            .decrypt_cbc(&self.iv, ciphertext)
+            .decrypt_cbc(&iv, &ciphertext[16..])
             .ok_or_else(|| crate::error::PksError::StorageError("SM4 解密失败".to_string()))
     }
 }

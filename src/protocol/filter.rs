@@ -53,16 +53,24 @@ fn parse_filter_depth(key: &str, value: &Value, depth: usize, cond_count: &mut u
     // PR4: 总条件数限制
     *cond_count += 1;
     if *cond_count > MAX_TOTAL_CONDITIONS {
-        tracing::warn!(
-            "filter 总条件数超过 {} 上限，已截断为 Eq",
+        // A-82-2 修复：降级时不应该把整个过滤器对象作为 Eq 值（会静默匹配错误行或返回空），
+        // 改为 Eq(Value::Null)：正常业务数据极少为 null，等价于"几乎不匹配"，避免数据污染。
+        // 同时升级为 error! 级别，让运维能监控过滤器被截断的事件。
+        tracing::error!(
+            key = %key,
+            "filter 总条件数超过 {} 上限，已降级为 Eq(Null)（永不匹配正常数据）",
             MAX_TOTAL_CONDITIONS
         );
-        return FilterOp::Eq(value.clone());
+        return FilterOp::Eq(Value::Null);
     }
     // B26: 递归深度限制，防止栈溢出
     if depth >= MAX_FILTER_DEPTH {
-        tracing::warn!("filter 嵌套深度超过 {} 层，已截断为 Eq", MAX_FILTER_DEPTH);
-        return FilterOp::Eq(value.clone());
+        tracing::error!(
+            key = %key,
+            "filter 嵌套深度超过 {} 层，已降级为 Eq(Null)（永不匹配正常数据）",
+            MAX_FILTER_DEPTH
+        );
+        return FilterOp::Eq(Value::Null);
     }
     if key == "$or" {
         if let Some(items) = value.as_array() {
@@ -177,32 +185,33 @@ fn parse_filter_depth(key: &str, value: &Value, depth: usize, cond_count: &mut u
                 match op.as_f64() {
                     Some(v) => FilterOp::Gt(v),
                     None => {
-                        tracing::warn!("$gt 值不是有效数字，回退为 Eq");
-                        FilterOp::Eq(value.clone())
+                        // A-82-2: 类型不匹配降级为 Eq(Null) 而非 Eq(整个过滤器对象)
+                        tracing::error!("$gt 值不是有效数字，降级为 Eq(Null)（永不匹配）");
+                        FilterOp::Eq(Value::Null)
                     }
                 }
             } else if let Some(op) = map.get("$gte") {
                 match op.as_f64() {
                     Some(v) => FilterOp::Gte(v),
                     None => {
-                        tracing::warn!("$gte 值不是有效数字，回退为 Eq");
-                        FilterOp::Eq(value.clone())
+                        tracing::error!("$gte 值不是有效数字，降级为 Eq(Null)（永不匹配）");
+                        FilterOp::Eq(Value::Null)
                     }
                 }
             } else if let Some(op) = map.get("$lt") {
                 match op.as_f64() {
                     Some(v) => FilterOp::Lt(v),
                     None => {
-                        tracing::warn!("$lt 值不是有效数字，回退为 Eq");
-                        FilterOp::Eq(value.clone())
+                        tracing::error!("$lt 值不是有效数字，降级为 Eq(Null)（永不匹配）");
+                        FilterOp::Eq(Value::Null)
                     }
                 }
             } else if let Some(op) = map.get("$lte") {
                 match op.as_f64() {
                     Some(v) => FilterOp::Lte(v),
                     None => {
-                        tracing::warn!("$lte 值不是有效数字，回退为 Eq");
-                        FilterOp::Eq(value.clone())
+                        tracing::error!("$lte 值不是有效数字，降级为 Eq(Null)（永不匹配）");
+                        FilterOp::Eq(Value::Null)
                     }
                 }
             } else if let Some(op) = map.get("$in") {
@@ -228,8 +237,9 @@ fn parse_filter_depth(key: &str, value: &Value, depth: usize, cond_count: &mut u
                 match (lo, hi) {
                     (Some(lo), Some(hi)) => FilterOp::Between(lo, hi),
                     _ => {
-                        tracing::warn!("$between 需要两个数字参数，实际: {:?}", arr);
-                        FilterOp::Eq(value.clone())
+                        // A-82-2: 参数无效降级为 Eq(Null) 而非 Eq(整个过滤器对象)
+                        tracing::error!("$between 需要两个数字参数，实际: {:?}，降级为 Eq(Null)（永不匹配）", arr);
+                        FilterOp::Eq(Value::Null)
                     }
                 }
             } else if let Some(op) = map.get("$contains") {

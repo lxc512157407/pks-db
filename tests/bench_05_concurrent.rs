@@ -59,6 +59,7 @@ fn make_values(i: usize) -> Vec<CompactValue> {
 }
 
 #[test]
+#[ignore = "性能基准：cargo test --release --test bench_05_concurrent -- --ignored，详见 bench.md"]
 fn test_benchmark_concurrent() {
     let row_count = 10_000;
     let sep = "=".repeat(70);

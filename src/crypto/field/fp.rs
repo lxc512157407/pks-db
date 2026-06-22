@@ -72,22 +72,38 @@ impl Fp {
     }
 
     /// 乘法逆元
+    ///
+    /// S14.6：使用 safegcd（Bernstein-Yang 2019，常量时间）替代 Fermat 小定理。
+    /// safegcd 比 Fermat 快约 4×，且天然常量时间（divstep 数量固定，不依赖输入值）。
+    /// 若 safegcd 返回 None（a 为零或与 p 不互素），fallback 到 Fermat。
     pub fn inv(&self) -> Self {
-        Self {
-            v: self.v.inv_mod(&self.p),
-            p: self.p,
+        if let Some(inv_v) = crate::crypto::safegcd::safegcd_modinv(&self.v, &self.p) {
+            Self {
+                v: inv_v,
+                p: self.p,
+            }
+        } else {
+            // Fallback：Fermat 小定理（仅在 safegcd 失败时，如 a=0）
+            Self {
+                v: self.v.inv_mod(&self.p),
+                p: self.p,
+            }
         }
     }
 
     /// 加法逆元（取负）
+    /// 加法逆元（取负）— 常量时间实现
+    ///
+    /// S14.5：消除 `if self.is_zero()` 数据依赖分支。
+    /// 无条件计算 `p - v`，再用 mask 选择（v==0 时选 0，否则选 p-v）。
     pub fn neg(&self) -> Self {
-        if self.is_zero() {
-            *self
-        } else {
-            Self {
-                v: self.p.sub_mod256(&self.v),
-                p: self.p,
-            }
+        let neg_v = self.p.sub_mod256(&self.v);
+        // is_zero 时 mask=0xFFFF...F（选 self.v=0），否则 mask=0（选 neg_v）
+        let mask = 0u64.wrapping_sub(self.is_zero() as u64);
+        let words = std::array::from_fn(|i| (self.v.words[i] & mask) | (neg_v.words[i] & !mask));
+        Self {
+            v: U256 { words },
+            p: self.p,
         }
     }
 }

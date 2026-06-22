@@ -78,6 +78,7 @@ fn make_values(i: usize) -> HashMap<String, serde_json::Value> {
 }
 
 #[test]
+#[ignore = "性能基准：cargo test --release --test bench_04_pax -- --ignored，详见 bench.md"]
 fn test_benchmark_pax() {
     let row_count = 5_000;
     let sep = "=".repeat(70);

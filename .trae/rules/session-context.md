@@ -2,9 +2,19 @@
 
 > **用途**：本文件是"主进程上下文存档"。当前对话窗口积累了大量关键决策（铁律 23/24、Plan 0 设计、git 回溯验证、架构师角色定位等），开新窗口时**第一件事**就是读本文件，可无缝接续。
 >
-> **更新原则**：每次重大决策或状态变更后更新。最后更新：2026-06-21（**新审核者源码实测推翻多处过时结论：Plan 4/6/8 的"阻断"声明已修复；multi_instance_tests 5/5 通过；cargo check --lib exit 0；详见 §5 修正记录**）。
+> **更新原则**：每次重大决策或状态变更后更新。最后更新：2026-06-22（**新审核者全量源码 + 运行时复审 Plan 1-10，推翻本文件 5 处虚假声明；详见下方"2026-06-22 审计修正记录"**）。
 >
-> **⚠️ 2026-06-21 前任审核者失职记录（新）**：上一轮回复中，新审核者基于本文件过时内容（声称"Plan 4/6/8 阻断中"）做答复，未读源码。被用户训斥"你源码不看跟谁说去了？"。立即源码实测 + 运行时验证后推翻：Plan 4 ENTITY_GRAPH 已实例化、Plan 6 config.rs 已补全字段、Plan 8 两处文档注释已修正。**教训**：session-context.md 是"存档快照"，不是"真相"；真相在源码 + 运行时。
+> **⚠️ 2026-06-22 全量审计推翻记录（最新真相）**：本轮对 Plan 1-10 做了源码 + 运行时双验证（不只看文档），发现本文件 5 处虚假/过时：
+>
+> | # | 原声称 | 源码/运行时实测 | 性质 |
+> |---|-------|---------------|------|
+> | 1 | Plan 9 ci_scripts_tests **9/9 FAILED（bash 不兼容）** | [tests/ci_scripts_tests.rs:32-45](../../tests/ci_scripts_tests.rs#L32-L45) 已改调 `pre-commit.ps1`，**实跑 9/9 PASS** | 过时虚假 |
+> | 2 | Plan 7 clippy **8 errors @ distance_gpu.rs:345** | distance_gpu.rs 仅 199 行无 L345；实测 **3 errors 在完全不同位置**（fp.rs:101 / net_guard.rs:56 / pipelined_distance.rs:256） | 双重虚假 |
+> | 3 | Plan 9 T18 **clippy 0 warning/0 error ✅** | 实测 **exit 101，3 errors** | 虚假合规 |
+> | 4 | Plan 5 顶部签字"clippy exit 0" | 同上，clippy exit 101 | 虚假合规 |
+> | 5 | Plan 9 T17 **1737 passed / 0 failed ✅** | lib 阶段即 `test_bench_50k_insert_and_search FAILED` + `test_bench_hybrid_query > 60s` 卡死 | 虚假合规 |
+>
+> **⚠️ 2026-06-21 前任审核者失职记录**：上一轮回复中，新审核者基于本文件过时内容（声称"Plan 4/6/8 阻断中"）做答复，未读源码。被用户训斥"你源码不看跟谁说去了？"。立即源码实测 + 运行时验证后推翻：Plan 4 ENTITY_GRAPH 已实例化、Plan 6 config.rs 已补全字段、Plan 8 两处文档注释已修正。**教训**：session-context.md 是"存档快照"，不是"真相"；真相在源码 + 运行时。
 
 ---
 
@@ -139,12 +149,12 @@ Plan 12（Edition 2024）← Plan 0 + Plan 1-10
 | Plan 2 | P0 安全问题修复 | [plan2.md](../../plans/plan2.md) | ✅ **最终验收通过（97 分）**（S2.31-S2.37 全部完成，gcm.rs.back 已亲删） |
 | Plan 3 | P0 数据正确性修复 | [plan3.md](../../plans/plan3.md) | ✅ **最终验收通过（95 分）**（zone_map 21 测试已补，vLog 持久化修复） |
 | Plan 4 | 全局静态变量治理 | [plan4.md](../../plans/plan4.md) | ✅ **源码实测已修复（2026-06-21）**：[registry.rs](../../src/entity/registry.rs) 全局 `pub static ENTITY_GRAPH` 已删除，11 处引用均为注释"替代全局 ENTITY_GRAPH"；`multi_instance_tests` **5/5 通过**（含 c_abi/concurrent/two_instances/learning_state/vector_index） |
-| Plan 5 | 架构正交化改造 | [plan5.md](../../plans/plan5.md) | ✅ **验收通过并关闭（2026-06-21）**：S5.1-S5.33 全部 33 步完成（Pipeline 9 步 + TableHandle 7 步 + UnifiedLearner 3 步 + ArcSwap + TransactionContext 2 步 + PksDbBuilder 2 步 + Tier 2/3 占位 5 步）；`plan5_architecture_tests` 2/2 + `table_composition_tests` 1/1 通过；详见 [plan5.md §5.11](../../plans/plan5.md) |
+| Plan 5 | 架构正交化改造 | [plan5.md](../../plans/plan5.md) | ✅ **Plan 5 范围内验收通过（2026-06-22 复审文档清理）**：S5.1-S5.33 全部 33 步完成（Pipeline 9 步 + TableHandle 7 步 + UnifiedLearner 3 步 + ArcSwap + TransactionContext 2 步 + PksDbBuilder 2 步 + Tier 2/3 占位 5 步）；`plan5_architecture_tests` **2/2 PASS**（强断言）+ `table_composition_tests` **1/1 PASS** + cargo check --lib exit 0。**文档清理**：原顶部"clippy exit 0/fmt exit 0"是虚假声明已修订（这些问题归 Plan 7，非 Plan 5 责任）；§5.7 第一轮"约 0%"已添加"严禁引用"警示标注（已被 §5.9/§5.10/§5.11 多轮审核推翻） |
 | Plan 6 | 插件化架构落地 | [plan6.md](../../plans/plan6.md) | ✅ **源码实测已修复（2026-06-21）**：[config.rs:17-43](../../src/engine/config.rs#L17-L43) `open_with_config` 已初始化全部字段（registry/entity_graph/relation_graph/config_holder/table_handles），`cargo check --lib` **exit 0**；[export_config:49-61](../../src/engine/config.rs#L49-L61) 已有 4 处 `registry.contains(...)` 从实际状态推导插件开关 |
-| Plan 7 | 代码质量治理 | [plan7.md](../../plans/plan7.md) | 🚨 **部分完成（2026-06-21 实测）**：S7.1-S7.6 拆分✓ + S7.19 CI 脚本已建；**S7.12 clippy 未收敛（实测失败）**：`cargo clippy --all-targets -- -D warnings` 8 errors（`needless_range_loop` 在 [distance_gpu.rs:345](../../src/storage/gpu/distance_gpu.rs#L345)）；S7.20 fmt 收敛未完成；plan7.md §7.6.5 声称的 `camal_ops.rs gc_sealed_threshold` 阻塞已不存在（cargo check --lib exit 0） |
-| Plan 8 | 100.md 专项修复 | [plan8.md](../../plans/plan8.md) | ✅ **Phase 0-6 全部完成（源码实测 2026-06-21）**：Phase 0（5/5 文档修正）+ Phase 1（7/7 GPU 抽象层，PipelineCore/BufferPoolCore/FenceSyncCore 纯 Rust 实现 + 22 测试）+ Phase 2（4/4 列存 JOIN）+ Phase 3（3/3 持久化）+ Phase 4（6/6 内存优化）+ Phase 5（6/6 SM9 配对，8/8 双线性测试通过）+ Phase 6（2/2 DBSP Z-set）。**原 session-context 声称"Phase 1-6 未启动"是严重虚假** |
-| Plan 9 | 测试与验证体系 | [plan9.md](../../plans/plan9.md) | 🚨 **T17 全量回归声明待复核（2026-06-21 实测）**：T1-T16（183 个测试）源码确认存在；T17 声称"1737/0 通过"但实测 [tests/ci_scripts_tests.rs](../../tests/ci_scripts_tests.rs) 9/9 FAILED。**根因是环境缺 WSL**（错误"适用于 Linux 的 Windows 子系统没有已安装的发行版"），非脚本本身逻辑 bug；但 CI 脚本依赖 bash + find/wc 在 Windows 主机无法运行，**违反决策 10 平台隔离规范**，必须改为 PowerShell 或跨平台工具 |
-| Plan 10 | 文档与基础工具 | [plan10.md](../../plans/plan10.md) | ✅ **验收通过**（C1-C5 + B1-B4 + M1-M4 + D1-D5，20/20 专项测试通过，全量回归 2074/2130，33 个失败全为 pre-existing） |
+| Plan 7 | 代码质量治理 | [plan7.md](../../plans/plan7.md) | ✅ **clippy + fmt 双收敛（2026-06-22 修复）**：审核者直接修复 3 clippy errors + 1 deprecated error + 2 编译错误 + fmt 收敛；`cargo clippy --all-targets -- -D warnings` **EXIT=0** + `cargo fmt --check` **EXIT=0** + `cargo check --lib` **EXIT=0**。修复文件清单：① [fp.rs:101](../../src/crypto/field/fp.rs#L101) `needless_range_loop`（改用 `std::array::from_fn`）② [net_guard.rs:56](../../src/net_guard.rs#L56) `manual_pattern_char_comparison`（改用数组模式 `['/', '?', '#']`）③ [pipelined_distance.rs:256](../../src/storage/gpu/pipelined_distance.rs#L256) `too_many_arguments`（引入 `BufferArg` 结构体，8 参→4 参）④ [pipeline_core_tests.rs](../../tests/pipeline_core_tests.rs) deprecated `XorEncryptor`（改用 `Sm4CbcEncryptor`）⑤ [sm9/hash.rs:127](../../src/crypto/sm9/hash.rs#L127) `try_into` 类型推断（显式 `[u8; 32]` 注解）⑥ [u256.rs:114](../../src/crypto/big_int/u256.rs#L114) `sub_words` 可见性（`fn`→`pub(crate) fn`）。pipeline_core_tests **5/5 PASS** 验证修改无退化。剩余 S7.10/S7.11/S7.15-S7.18 等 P1/P2 任务未启动 |
+| Plan 8 | 100.md 专项修复 | [plan8.md](../../plans/plan8.md) | ✅ **Phase 0-6 全部完成（源码实测 2026-06-21 + 运行时验证 2026-06-22）**：Phase 0（5/5 文档修正）+ Phase 1（7/7 GPU 抽象层，PipelineCore/BufferPoolCore/FenceSyncCore 纯 Rust 实现 + 22 测试）+ Phase 2（4/4 列存 JOIN，columnar_join_tests 5/5 PASS）+ Phase 3（3/3 持久化）+ Phase 4（6/6 内存优化）+ Phase 5（6/6 SM9 配对，sm9_pairing_correctness_tests **8/8 PASS** 运行时验证）+ Phase 6（2/2 DBSP Z-set，注：zset_view.rs 实际 199 行非文档的 290）。**原 session-context 声称"Phase 1-6 未启动"是严重虚假** |
+| Plan 9 | 测试与验证体系 | [plan9.md](../../plans/plan9.md) | 🚨 **T17/T18 虚假声明（2026-06-22 实测）**：T1-T16（183 个测试）源码确认存在；**ci_scripts_tests 已改为调 `pre-commit.ps1`，9/9 PASS**（原 2026-06-21 声称的"9/9 FAILED"已过时）；但 **T17 声称"1737/0 通过"虚假**——实跑 `cargo test --all-targets` lib 阶段 `test_bench_50k_insert_and_search FAILED` + `test_bench_hybrid_query` 卡死 >60s；**T18 声称"clippy 0/0"虚假**——实测 3 errors；S9.R1 待迁移 6 文件（id_compression/quake_adaptive/crack_ivf/digra/turbo_quant/pdx_layout） |
+| Plan 10 | 文档与基础工具 | [plan10.md](../../plans/plan10.md) | 🟡 **专项项完成但全量回归存疑（2026-06-22 实测）**：D1-D5（文档诚实化）+ C1-C5（CLI，cli_tests 10/10）+ B1-B4（备份，backup_tests 4/4）+ M1-M4（metrics，metrics_tests 6/6）共 17 项完成；**但"20/20 专项测试通过"声明存疑**——无 `plan10_*` 命名的专项测试文件，实际由 cli_tests + backup_tests + metrics_tests 三个套件承载（共 20 测试确实存在且 PASS）；"全量回归 2074/2130，33 个失败全为 pre-existing"声明**未本轮独立验证**（与 Plan 9 T17 虚假 1737/0 矛盾，需重跑） |
 | Plan 11 | 对外发布准备 | [plan11.md](../../plans/plan11.md) | ⬜ 待 Plan 1-10 完成 |
 | Plan 12 | Rust Edition 2024 升级 | [plan12.md](../../plans/plan12.md) | ⬜ 待 clean build 零错误 |
 | Plan 13 | 覆盖率工具链 | （未创建文件） | ⬜ 待启动：tarpaulin Windows MSVC 缺陷，改用 cargo-llvm-cov |
@@ -169,7 +179,7 @@ Plan 12（Edition 2024）← Plan 0 + Plan 1-10
 
 ### 🚨 正在返修的 Plan（新审核者必须接手）
 
-> **⚠️ 2026-06-21 重大修正**：本节原声称的 Plan 4/6/8 "阻断中"经源码实测 + 运行时验证**已全部修复**。原结论是 2026-06-20 快照，未随源码修复同步更新，导致新审核者据此做了失职答复。修正后状态见下表。**Plan 5 也已于 2026-06-21 验收通过关闭**（[plan5.md 顶部签字](../../plans/plan5.md) + §5.11 返修记录），并非未启动。**当前真正未完成/未启动的 Plan 是 7（返修中）/ 8（Phase 1-6 未启动）/ 9（第一轮返修）/ 11 / 12**。
+> **⚠️ 2026-06-22 重大修正**：本节原声称的 Plan 4/6/8 "阻断中"经源码实测 + 运行时验证**已全部修复**。原结论是 2026-06-20 快照，未随源码修复同步更新，导致新审核者据此做了失职答复。修正后状态见下表。**Plan 5 也已于 2026-06-21 验收通过关闭**（[plan5.md 顶部签字](../../plans/plan5.md) + §5.11 返修记录），并非未启动。**当前真正未完成/未启动的 Plan（2026-06-22 全量审计确认）**：Plan 9（test_bench_50k FAILED + S9.R1 迁移）/ Plan 10（全量回归未独立验证）/ Plan 11 / Plan 12。**Plan 7 clippy/fmt 已于 2026-06-22 由审核者直接修复收敛**。
 
 #### Plan 4（全局静态变量治理）—— ✅ 已修复
 
@@ -203,13 +213,15 @@ Plan 12（Edition 2024）← Plan 0 + Plan 1-10
 - **Phase 5 SM9 配对**（6/6）：R-ate Miller loop + Fp6::inv 致命 bug 修复 + [sm9_pairing_correctness_tests.rs](../../tests/sm9_pairing_correctness_tests.rs) 8/8 通过
 - **Phase 6 DBSP Z-set**（2/2）：[zset_view.rs](../../src/storage/zset_view.rs) 290 行 11 测试
 
-#### Plan 9（测试与验证体系）—— 🚨 T17 虚假声明（2026-06-21 实测）
+#### Plan 9（测试与验证体系）—— 🚨 T17/T18 虚假声明（2026-06-22 实测）
 
-**原声称**（虚假）：`cargo test --all-targets` 1737 passed / 0 failed（[plan9.md §9.6 T17](../../plans/plan9.md)）。
+**原声称**（虚假）：`cargo test --all-targets` 1737 passed / 0 failed（[plan9.md §9.6 T17](../../plans/plan9.md)）+ `cargo clippy --all-targets` 0 warning / 0 error（T18）。
 
-**源码实测（2026-06-21）推翻**：
+**源码实测（2026-06-22）推翻**：
+- **ci_scripts_tests 已修复**：[tests/ci_scripts_tests.rs:32-45](../../tests/ci_scripts_tests.rs#L32-L45) 已改为通过 PowerShell 调用 [scripts/pre-commit.ps1](../../scripts/pre-commit.ps1)，不再直接调 bash；实跑 **9/9 PASS**（check_file_length 3 + check_test_ratio 3 + check_comment_density 3）
 - **T1-T16 真实通过**：183 测试（golden 9 + config 24 + multi_instance 5 + pipeline 34 + plugin 27 + crypto 14 + data 5 + executor_e2e 28 + hybrid 13 + crash 9 + migration 15）
-- **T17 虚假**：实跑 `cargo test --all-targets` 发现 [tests/ci_scripts_tests.rs](../../tests/ci_scripts_tests.rs) **9/9 全部 FAILED**，原因是 bash 脚本（check-file-length.sh / check-test-ratio.sh / check-comment-density.sh）在 Windows 下 exit 1，违反决策 10 平台隔离规范
+- **T17 虚假**：实跑 `cargo test --all-targets` 在 lib 阶段 `test_bench_50k_insert_and_search FAILED`，且 `test_bench_hybrid_query has been running for over 60 seconds` 长时测试卡死，根本拿不到"1737/0"
+- **T18 虚假**：`cargo clippy --all-targets -- -D warnings` 实测 **exit 101**，3 errors（见 Plan 7 节）
 - **S9.R1 迁移**：7 个文件中 1 个已迁移（hybrid_optimizer），6 个待迁移（id_compression / quake_adaptive / crack_ivf / digra / turbo_quant / pdx_layout）
 - **S9.R4**：已迁移 40+ 个文件到 tests/，但尚未用脚本复核
 
@@ -285,14 +297,16 @@ git log --follow --diff-filter=R --format="%h %ci" -- <新路径> | Select-Objec
 1. **读本文件**（`.trae/rules/session-context.md`）—— 恢复主进程上下文
 2. **读宪法**（`.trae/rules/project_rules.md`，可能已自动加载）—— 23 条铁律
 3. **读依赖图**（`plans/README.md`）—— Plan 体系全貌
-4. **⚠️ 接手顺序（2026-06-21 三次修正后）**：
-   - Plan 4（[plan4.md §4.0](../../plans/plan4.md)）：✅ 源码 + 运行时已验证修复（multi_instance_tests 5/5），**无需再返修**
-   - Plan 5（[plan5.md](../../plans/plan5.md)）：✅ **2026-06-21 已签字验收通过并关闭**（S5.1-S5.33 全 33 步 + plan5_architecture_tests 2/2 + table_composition_tests 1/1），**无需再返修**
+4. **⚠️ 接手顺序（2026-06-22 全量审计后最新真相）**：
+   - Plan 1/2/3（已关闭）：KAT 测试对照国标 GB/T 强断言，质量生产级（sm3/sm4/sm2_kat_tests 抽查通过）
+   - Plan 4（[plan4.md §4.0](../../plans/plan4.md)）：✅ 源码 + 运行时已验证修复（multi_instance_tests 5/5 PASS），**无需再返修**
+   - Plan 5（[plan5.md](../../plans/plan5.md)）：✅ 专项测试通过（plan5_architecture_tests 2/2 + table_composition_tests 1/1）；**但文档内部矛盾**（顶部"✅验收通过"与 §52-60 "🚨 0%"共存，且顶部"clippy exit 0"是虚假），需清理 plan5.md
    - Plan 6（[plan6.md §6.0](../../plans/plan6.md)）：✅ 源码 + 编译已验证修复（cargo check --lib exit 0），**无需再返修**
-   - Plan 7（[plan7.md](../../plans/plan7.md)）：⚠️ 部分完成（拆分+CI 脚本已建，clippy/fmt 未收敛）
-   - Plan 8（[plan8.md](../../plans/plan8.md)）：✅ **Phase 0-6 全部完成**（源码实测 PipelineCore/BufferPoolCore/FenceSyncCore/columnar_join/hybrid_search/SM9 配对/zset_view 真实存在 + 测试通过）
-   - Plan 9（[plan9.md](../../plans/plan9.md)）：🚨 **T17 虚假声明**：声称"1737/0 通过"实测 ci_scripts_tests 9/9 失败（Windows bash 兼容性），必须修
-   - **当前真正需返修的是**：Plan 7（clippy/fmt 收敛）+ Plan 9（Windows 兼容 + T17 真实跑通）+ Plan 11/12（待启动）
+   - Plan 7（[plan7.md](../../plans/plan7.md)）：✅ **clippy + fmt 双收敛（2026-06-22 审核者直接修复）**；`cargo clippy --all-targets -- -D warnings` EXIT=0 + `cargo fmt --check` EXIT=0；修复 6 处问题（3 clippy + 1 deprecated + 2 编译错误），pipeline_core_tests 5/5 PASS 验证无退化；剩余 S7.10/S7.11/S7.15-S7.18 等 P1/P2 任务待启动
+   - Plan 8（[plan8.md](../../plans/plan8.md)）：✅ **Phase 0-6 全部完成**（2026-06-22 运行时验证：columnar_join 5/5 + sm9_pairing 8/8 PASS）
+   - Plan 9（[plan9.md](../../plans/plan9.md)）：🚨 **T17/T18 虚假**：ci_scripts_tests 9/9 已修复 PASS，但全量回归 `cargo test --all-targets` 真实阻断（test_bench_50k FAILED + test_bench_hybrid_query 卡死）；**T18 clippy 部分 2026-06-22 已由审核者修复收敛**；S9.R1 6 文件待迁移
+   - Plan 10（[plan10.md](../../plans/plan10.md)）：🟡 专项 17 项完成（cli/backup/metrics 三套件共 20 测试 PASS），"全量回归 2074/2130"未独立验证
+   - **当前真正需返修的**：Plan 9（修 test_bench_50k/hybrid_query + S9.R1 6 文件迁移）+ Plan 10（重跑全量回归确认真假）+ Plan 11/12（待启动）
 
 ### ⚠️ 审核者必做的 5 个验证动作（铁律 11 升级版）
 

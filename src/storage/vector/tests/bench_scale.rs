@@ -138,6 +138,7 @@ fn run_l2(b: &Bench, label: &str) {
 }
 
 #[test]
+#[ignore = "性能基准测试：需单独运行 `cargo test --lib -- --ignored bench_` 避免拖慢 CI"]
 fn test_bench_10k_insert_and_search() {
     run_cosine(
         &Bench {
@@ -155,6 +156,7 @@ fn test_bench_10k_insert_and_search() {
 }
 
 #[test]
+#[ignore = "性能基准测试：需单独运行 `cargo test --lib -- --ignored bench_` 避免拖慢 CI"]
 fn test_bench_50k_insert_and_search() {
     run_cosine(
         &Bench {
@@ -172,6 +174,7 @@ fn test_bench_50k_insert_and_search() {
 }
 
 #[test]
+#[ignore = "性能基准测试：需单独运行 `cargo test --lib -- --ignored bench_` 避免拖慢 CI"]
 fn test_bench_100k_insert_and_search() {
     run_cosine(
         &Bench {
@@ -189,6 +192,7 @@ fn test_bench_100k_insert_and_search() {
 }
 
 #[test]
+#[ignore = "性能基准测试：需单独运行 `cargo test --lib -- --ignored bench_` 避免拖慢 CI"]
 fn test_bench_l2_10k() {
     run_l2(
         &Bench {

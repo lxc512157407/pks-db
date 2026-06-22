@@ -14,6 +14,14 @@ struct ChunkBufs {
     count: usize,
 }
 
+/// 描述符绑定的 buffer 参数（buffer 句柄 + 字节数）。
+/// 用于避免 `update_distance_descriptor` 超过铁律 3 的 7 参数上限。
+#[cfg(feature = "gpu")]
+struct BufferArg {
+    buf: vk::Buffer,
+    bytes: u64,
+}
+
 #[cfg(feature = "gpu")]
 impl GpuContext {
     /// 双缓冲流水线 L2 距离计算（P1.5）
@@ -88,19 +96,17 @@ impl GpuContext {
                 self.wait_distance_slot(slot, &fences)?;
             }
 
-            let chunk_buf = self.submit_distance_chunk(
-                DistanceChunkJob {
-                    query_bytes,
-                    chunk_idx,
-                    chunk_vecs,
-                    dim,
-                    data,
-                    query_buf,
-                    desc_set: *desc_set,
-                    cmd_buf: cmd_bufs[slot],
-                    fence: fences[slot],
-                },
-            )?;
+            let chunk_buf = self.submit_distance_chunk(DistanceChunkJob {
+                query_bytes,
+                chunk_idx,
+                chunk_vecs,
+                dim,
+                data,
+                query_buf,
+                desc_set: *desc_set,
+                cmd_buf: cmd_bufs[slot],
+                fence: fences[slot],
+            })?;
             chunk_bufs.push(Some(chunk_buf));
         }
 
@@ -160,12 +166,18 @@ impl GpuContext {
 
         self.update_distance_descriptor(
             job.desc_set,
-            job.query_buf,
-            job.query_bytes,
-            data_buf,
-            data_bytes,
-            dist_buf,
-            dist_bytes,
+            BufferArg {
+                buf: job.query_buf,
+                bytes: job.query_bytes,
+            },
+            BufferArg {
+                buf: data_buf,
+                bytes: data_bytes,
+            },
+            BufferArg {
+                buf: dist_buf,
+                bytes: dist_bytes,
+            },
         );
         let push = [
             (job.dim as u32).to_le_bytes(),
@@ -256,26 +268,23 @@ impl GpuContext {
     fn update_distance_descriptor(
         &self,
         desc_set: vk::DescriptorSet,
-        query_buf: vk::Buffer,
-        query_bytes: u64,
-        data_buf: vk::Buffer,
-        data_bytes: u64,
-        dist_buf: vk::Buffer,
-        dist_bytes: u64,
+        query: BufferArg,
+        data: BufferArg,
+        dist: BufferArg,
     ) {
         let infos = [
             vk::DescriptorBufferInfo::default()
-                .buffer(query_buf)
+                .buffer(query.buf)
                 .offset(0)
-                .range(query_bytes),
+                .range(query.bytes),
             vk::DescriptorBufferInfo::default()
-                .buffer(data_buf)
+                .buffer(data.buf)
                 .offset(0)
-                .range(data_bytes),
+                .range(data.bytes),
             vk::DescriptorBufferInfo::default()
-                .buffer(dist_buf)
+                .buffer(dist.buf)
                 .offset(0)
-                .range(dist_bytes),
+                .range(dist.bytes),
         ];
         let writes: Vec<_> = (0..3)
             .map(|i| {

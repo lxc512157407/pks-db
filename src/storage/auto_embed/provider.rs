@@ -165,12 +165,15 @@ pub struct RemoteProvider {
 
 impl RemoteProvider {
     pub fn new(config: RemoteProviderConfig) -> Self {
+        // 先取出 timeout_ms，避免 config move 进结构体后再使用（E0382）
+        #[cfg(feature = "remote-embed")]
+        let timeout_ms = config.timeout_ms;
         RemoteProvider {
             config,
             cache: Mutex::new(HashMap::new()),
             #[cfg(feature = "remote-embed")]
             client: reqwest::blocking::Client::builder()
-                .timeout(Duration::from_millis(config.timeout_ms))
+                .timeout(Duration::from_millis(timeout_ms))
                 .build()
                 .unwrap_or_default(),
         }
@@ -184,6 +187,9 @@ impl RemoteProvider {
     #[cfg(feature = "remote-embed")]
     fn call_remote_api(&self, text: &str) -> Result<Vec<f32>, String> {
         use serde_json::json;
+
+        // A-76：SSRF 防护——拦截内网/回环/云元数据地址
+        crate::net_guard::validate_safe_url(&self.config.endpoint).map_err(|e| e.to_string())?;
 
         let body = json!({
             "input": text,

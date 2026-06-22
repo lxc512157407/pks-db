@@ -1,4 +1,4 @@
-﻿//! 双缓冲管理器 — 读写零竞争
+//! 双缓冲管理器 — 读写零竞争
 //!
 //! 原理：
 //!   - 正常状态：Active 接受写入，读操作也读 Active
@@ -77,17 +77,18 @@ impl<T: Clone> DoubleBuffer<T> {
 
     /// 开始 checkpoint：clone active → stable
     ///
-    /// 返回 stable 快照的引用，供后台线程写入磁盘
+    /// 返回 snapshot 供后台线程写入磁盘。
+    /// A-67 修复：在持有写锁期间完成所有操作，避免释放锁后另一线程调用
+    /// end_checkpoint 将 stable 置 None 导致二次读 .unwrap() panic。
     pub fn begin_checkpoint(&self) -> T {
-        let active = self.active.read();
-        let snapshot = active.clone();
-        drop(active);
-
-        *self.stable.write() = Some(snapshot);
+        let snapshot = {
+            let active = self.active.read();
+            active.clone()
+        };
+        *self.stable.write() = Some(snapshot.clone());
         self.state.store(true, Ordering::Release);
         self.checkpoint_count.fetch_add(1, Ordering::Relaxed);
-
-        self.stable.read().as_ref().unwrap().clone()
+        snapshot
     }
 
     /// 结束 checkpoint：释放 stable 快照

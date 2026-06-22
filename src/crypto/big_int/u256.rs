@@ -111,7 +111,7 @@ impl U256 {
     /// 固定路径 256-bit 减法，返回 (a-b mod 2^256, borrow)。
     ///
     /// 用 `overflowing_sub` 的 carry flag 表示借位，避免基于私有中间值分支。
-    fn sub_words(a: &[u64; 4], b: &[u64; 4]) -> ([u64; 4], u64) {
+    pub(crate) fn sub_words(a: &[u64; 4], b: &[u64; 4]) -> ([u64; 4], u64) {
         let mut borrow = 0u64;
         let mut result = [0u64; 4];
         for i in 0..4 {

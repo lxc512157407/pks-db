@@ -2,7 +2,12 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
-#[serde(rename_all = "lowercase")]
+// A-82-1 修复：rename_all 从 "lowercase" 改为 "snake_case"，使多词变体
+// (DedupCheck/GraphAddEdge/...) 的 serde 序列化结果与 Display 实现一致。
+// 对单词变体 (Select/Insert/...) snake_case 等价于 lowercase，无影响。
+// 对 Display 中未按下划线拆分的变体 (VectorSearch/DiskAnnSearch 等)，
+// 用下方显式 #[serde(rename=..., alias=...)] 保持与 Display 一致并兼容旧客户端。
+#[serde(rename_all = "snake_case")]
 pub enum DsqpOperation {
     Select,
     Insert,
@@ -10,8 +15,13 @@ pub enum DsqpOperation {
     Update,
     Delete,
     Aggregate,
+    // A-82-1: Display 输出 "vectorsearch"（无下划线），snake_case 会生成 "vector_search"，
+    // 用显式 rename 匹配 Display，alias 保持旧/新两种形式均可反序列化。
+    #[serde(rename = "vectorsearch", alias = "vector_search")]
     VectorSearch,
+    #[serde(rename = "textsearch", alias = "text_search")]
     TextSearch,
+    #[serde(rename = "hybridsearch", alias = "hybrid_search")]
     HybridSearch,
     Observe,
     Actuate,
@@ -58,6 +68,8 @@ pub enum DsqpOperation {
     GraphRagCommunities,
     GraphRagBatchSearch,
     // DiskANN 磁盘向量搜索
+    // A-82-1: Display 输出 "diskann_search"，snake_case 会生成 "disk_ann_search"。
+    #[serde(rename = "diskann_search", alias = "disk_ann_search")]
     DiskAnnSearch,
     // v4.0: 备份/恢复
     Backup,

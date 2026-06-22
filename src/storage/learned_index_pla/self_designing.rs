@@ -45,6 +45,10 @@ pub struct SelfDesigningIndex {
     pla_index: Option<PiecewiseLinearIndex>,
     /// LIPP 索引实例
     lipp_index: Option<LippIndex>,
+    /// 线性索引模型 (slope, intercept)，选中 Linear 时持久化
+    linear_model: Option<(f64, f64)>,
+    /// 二分查找数据 (keys, positions)，选中 BinarySearch 时持久化
+    binary_data: Option<(Vec<f64>, Vec<u64>)>,
     /// 是否已训练
     trained: bool,
 }
@@ -55,6 +59,8 @@ impl Default for SelfDesigningIndex {
             selected: IndexType::BinarySearch,
             pla_index: None,
             lipp_index: None,
+            linear_model: None,
+            binary_data: None,
             trained: false,
         }
     }
@@ -70,6 +76,8 @@ impl SelfDesigningIndex {
     pub fn auto_train(&mut self, keys: &[f64], positions: &[u64]) {
         if keys.len() < 10 {
             self.selected = IndexType::BinarySearch;
+            // 样本不足时退化为二分查找，仍需持久化数据以支持 lookup
+            self.binary_data = Some((keys.to_vec(), positions.to_vec()));
             self.trained = true;
             return;
         }
@@ -92,6 +100,11 @@ impl SelfDesigningIndex {
         // LIPP
         let mut lipp = LippIndex::new(10);
         lipp.train(keys, positions);
+        // 用训练数据做 lookup，驱动 total_lookups 统计以测量真实精确命中率，
+        // 否则 exact_hit_rate() 在 total_lookups==0 时返回 0.0，导致 lipp_error 恒为 1.0。
+        for i in 0..keys.len() {
+            let _ = lipp.lookup(keys[i]);
+        }
         let lipp_error = 1.0 - lipp.exact_hit_rate();
         let lipp_memory = keys.len() * 24; // 估算
         results.push(IndexEvalResult {
@@ -102,7 +115,7 @@ impl SelfDesigningIndex {
         });
 
         // 线性（仅对近似线性数据有效）
-        let linear_error = Self::eval_linear_error(keys, positions);
+        let (linear_error, linear_model_params) = Self::eval_linear_error(keys, positions);
         results.push(IndexEvalResult {
             index_type: IndexType::Linear,
             avg_error: linear_error,
@@ -140,7 +153,10 @@ impl SelfDesigningIndex {
         match best {
             IndexType::Pla => self.pla_index = Some(pla),
             IndexType::Lipp => self.lipp_index = Some(lipp),
-            _ => {}
+            IndexType::Linear => self.linear_model = Some(linear_model_params),
+            IndexType::BinarySearch => {
+                self.binary_data = Some((keys.to_vec(), positions.to_vec()))
+            }
         }
         self.trained = true;
     }
@@ -162,10 +178,22 @@ impl SelfDesigningIndex {
                 pos as usize
             }),
             IndexType::Linear => {
-                // 简单线性预测（假设已训练）
-                None // 实际需要存 slope/intercept
+                // 用持久化的 (slope, intercept) 计算预测位置；未训练则返回 None
+                self.linear_model.map(|(slope, intercept)| {
+                    let pos = slope * key + intercept;
+                    pos.round().max(0.0) as usize
+                })
             }
-            IndexType::BinarySearch => None,
+            IndexType::BinarySearch => {
+                // 用持久化的 (keys, positions) 做二分查找；未训练则返回 None
+                self.binary_data.as_ref().and_then(|(keys, positions)| {
+                    keys.binary_search_by(|k| {
+                        k.partial_cmp(&key).unwrap_or(std::cmp::Ordering::Equal)
+                    })
+                    .ok()
+                    .map(|idx| positions[idx] as usize)
+                })
+            }
         }
     }
 
@@ -187,9 +215,10 @@ impl SelfDesigningIndex {
         }
     }
 
-    fn eval_linear_error(keys: &[f64], positions: &[u64]) -> f64 {
+    /// 评估线性索引误差，同时返回拟合得到的 (slope, intercept) 模型参数
+    fn eval_linear_error(keys: &[f64], positions: &[u64]) -> (f64, (f64, f64)) {
         if keys.len() < 2 {
-            return f64::MAX;
+            return (f64::MAX, (0.0, 0.0));
         }
         // 用首尾两点拟合线性
         let slope = (positions[keys.len() - 1] as f64 - positions[0] as f64)
@@ -206,10 +235,11 @@ impl SelfDesigningIndex {
             total_error += error;
             count += 1;
         }
-        if count > 0 {
+        let avg_error = if count > 0 {
             total_error / count as f64
         } else {
             f64::MAX
-        }
+        };
+        (avg_error, (slope, intercept))
     }
 }

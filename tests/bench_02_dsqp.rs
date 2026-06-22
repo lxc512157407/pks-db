@@ -79,6 +79,7 @@ fn make_entity() -> EntityDef {
 }
 
 #[test]
+#[ignore = "性能基准：cargo test --release --test bench_02_dsqp -- --ignored，详见 bench.md"]
 fn test_benchmark_dsqp() {
     let row_count = 5_000;
     let sep = "=".repeat(70);

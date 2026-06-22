@@ -18,6 +18,7 @@ mod executor_helpers;
 pub mod fence_sync;
 pub(crate) mod gpu_threshold_rl;
 pub mod pipeline;
+mod pipelined_distance;
 mod public_api;
 mod sm3_gpu;
 mod sm_gpu;

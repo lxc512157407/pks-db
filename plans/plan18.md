@@ -41,7 +41,7 @@ Plan 6 验收通过 ──→ Plan 14-17 密码学主线完成
 | Phase | 前置条件 | 当前状态 |
 |-------|----------|----------|
 | Phase 1（命名规范） | 无 | ✅ 可立即启动 |
-| Phase 2（GPU 外迁） | ① Plan 6 验收通过 ② Plan 14-17 完成 | ⏳ 等待中 |
+| Phase 2（GPU 外迁） | ① Plan 6 验收通过 ② Plan 14 完成（密码学侧信道修复闭环） | ⏳ Plan 6 待验收 / Plan 14 已 98% |
 | Phase 3（MCP） | Phase 2 完成 | ⏳ |
 | Phase 4（BM25） | Phase 2 完成 | ⏳ |
 | Phase 5（GraphRAG） | Phase 2 完成 | ⏳ |
@@ -566,7 +566,7 @@ GpuExecutor trait（抽象接口，留在主 crate）
 
 | 插件 | trait | 优先级 | 说明 |
 |------|-------|--------|------|
-| `plugins/obs-prometheus/` | ObservabilityPlugin | **P0** | 读 PksMetrics → Prometheus 文本格式 → `/metrics` HTTP 端点。Plan 10 监控的自然延伸 |
+| `plugins/obs-prometheus/` | ObservabilityPlugin | **P0** ✅ | 读 PksMetrics → Prometheus 0.0.4 文本格式。**已完成**（2026-06-22）：12 测试全过，零外部依赖，零密码学依赖 |
 | `plugins/proto-sql/` | ProtocolPlugin | P1 | 解析简化 SQL（SELECT/WHERE/INSERT）→ DsqpRequest |
 | `plugins/sec-rbac/` | SecurityPlugin | P1 | 用户/角色/权限三元组，DSQP 请求拦截鉴权 |
 

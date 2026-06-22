@@ -230,6 +230,7 @@ fn encode_str_prefix(bytes: &[u8]) -> [u8; 8] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::pks_backend::SmallStr;
 
     /// P4.6: 数值列编码应保持有序性
     #[test]
@@ -251,7 +252,9 @@ mod tests {
     /// P4.6: 字符串前缀不足 8 字节时补 0
     #[test]
     fn test_encode_short_string() {
-        let encoded = encode_value_for_zonemap(&CompactValue::SmallStr("ab".into()));
+        let encoded = encode_value_for_zonemap(&CompactValue::SmallStr(
+            SmallStr::new("ab").expect("内部调用保证 ≤22 字节"),
+        ));
         assert_eq!(encoded[0], b'a');
         assert_eq!(encoded[1], b'b');
         assert_eq!(encoded[2..], [0u8; 6]);

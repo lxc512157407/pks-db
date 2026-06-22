@@ -186,26 +186,25 @@ impl QueryPlanner {
         for (field, cond) in fields {
             if let Value::Object(ops) = cond {
                 for (op, val) in ops {
+                    // 过滤 NaN/Infinity：serde_json::Number 不支持这些值，
+                    // from_f64 会返回 None。原代码 unwrap 会导致 panic（A-66 修复）。
+                    // 语义：非有限数值的条件直接视为无 ZoneMap 约束（不裁剪区域）。
                     let zc = match op.as_str() {
-                        "$gt" => val.as_f64().map(|n| {
-                            ZoneMapCondition::Gt(Value::Number(
-                                serde_json::Number::from_f64(n).unwrap(),
-                            ))
+                        "$gt" => val.as_f64().filter(|n| n.is_finite()).and_then(|n| {
+                            serde_json::Number::from_f64(n)
+                                .map(|num| ZoneMapCondition::Gt(Value::Number(num)))
                         }),
-                        "$gte" => val.as_f64().map(|n| {
-                            ZoneMapCondition::Gte(Value::Number(
-                                serde_json::Number::from_f64(n).unwrap(),
-                            ))
+                        "$gte" => val.as_f64().filter(|n| n.is_finite()).and_then(|n| {
+                            serde_json::Number::from_f64(n)
+                                .map(|num| ZoneMapCondition::Gte(Value::Number(num)))
                         }),
-                        "$lt" => val.as_f64().map(|n| {
-                            ZoneMapCondition::Lt(Value::Number(
-                                serde_json::Number::from_f64(n).unwrap(),
-                            ))
+                        "$lt" => val.as_f64().filter(|n| n.is_finite()).and_then(|n| {
+                            serde_json::Number::from_f64(n)
+                                .map(|num| ZoneMapCondition::Lt(Value::Number(num)))
                         }),
-                        "$lte" => val.as_f64().map(|n| {
-                            ZoneMapCondition::Lte(Value::Number(
-                                serde_json::Number::from_f64(n).unwrap(),
-                            ))
+                        "$lte" => val.as_f64().filter(|n| n.is_finite()).and_then(|n| {
+                            serde_json::Number::from_f64(n)
+                                .map(|num| ZoneMapCondition::Lte(Value::Number(num)))
                         }),
                         _ => None,
                     };

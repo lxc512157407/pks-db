@@ -3,7 +3,7 @@ use pks_db::storage::core::StorageCore;
 use pks_db::storage::pax_backend::core::PaxCore;
 use pks_db::storage::pipeline_core::builder::{DynPipeline, PipelineBuilder};
 use pks_db::storage::pipeline_core::compress::{Compressor, RleCompressor};
-use pks_db::storage::pipeline_core::crypto::XorEncryptor;
+use pks_db::storage::pipeline_core::crypto::Sm4CbcEncryptor;
 use pks_db::storage::pipeline_core::wal::{InMemoryWal, WalLayer, WalOp, WalStore};
 use std::sync::Arc;
 
@@ -14,7 +14,10 @@ fn pipeline_core_roundtrip_with_bitcask_core() {
     let core = BitcaskCore::open_memory().expect("创建 BitcaskCore 失败");
     let pipeline = DynPipeline::build()
         .with_in_memory_wal()
-        .with_crypto(Box::new(XorEncryptor::new(b"plan5-key".to_vec())))
+        .with_crypto(Box::new(
+            Sm4CbcEncryptor::new(b"plan5-key-16byte", &[0u8; 16])
+                .expect("测试密钥 16 字节 + IV 16 字节"),
+        ))
         .with_compression(Box::new(RleCompressor::new()))
         .build(Box::new(core));
 

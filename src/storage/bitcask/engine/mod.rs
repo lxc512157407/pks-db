@@ -262,9 +262,16 @@ impl PksEngine {
 
         drop(nss);
 
+        // TODO(A-44): 当前 compact 仅追加去重后的记录，未清除旧 region 数据。
+        // 压缩后文件包含旧记录（全部）+ 新记录（去重后），导致文件膨胀。
+        // 需要 region 回收机制（rotate + truncate 或 tombstone GC）来真正回收旧空间。
+        tracing::warn!(
+            "compact(A-44): 仅追加去重记录，未回收旧 region 空间，文件可能膨胀"
+        );
+
         for ((ns_id, key), value) in latest {
             if let Some(ns) = self.namespaces.read().get(&ns_id) {
-                let _ = self.insert(&ns.name, &key, &value);
+                self.insert(&ns.name, &key, &value)?;
             }
         }
 

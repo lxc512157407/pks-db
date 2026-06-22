@@ -12,7 +12,7 @@ autobenches = false
 
 [lib]
 name = "pks_db"
-crate-type = ["lib", "cdylib"]
+crate-type = ["rlib", "cdylib"]
 
 [[bin]]
 name = "pks-db"
@@ -39,9 +39,9 @@ manual-bench = []
 # OPT-3: ARM NEON 向量距离加速（嵌入式 ARM 平台）
 neon = []
 remote-embed = ["dep:reqwest"]
-# Plan 14 §S14.7：信创合规增强插件（待 pks-plugin-core 解耦后启用）
-# sec-xinchuang = ["dep:pks-plugin-sec-xinchuang"]
-full = ["metrics", "http-server", "remote-embed"]
+# Plan 14 §S14.7：信创合规增强门禁。插件 crate 独立构建，主 crate 提供 feature 门禁入口。
+sec-xinchuang = []
+full = ["metrics", "http-server", "remote-embed", "sec-xinchuang"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

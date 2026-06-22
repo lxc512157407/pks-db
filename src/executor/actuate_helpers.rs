@@ -41,6 +41,8 @@ impl DsqpExecutor {
     /// HTTP URL：用 std::net::TcpStream 发送原始 HTTP 请求（零额外依赖）
     /// HTTPS URL：当启用 `remote-embed` feature 时用 reqwest，否则返回明确错误
     pub(crate) fn execute_webhook(&self, url: &str, payload: &Value) -> PksResult<Value> {
+        // A-72：SSRF 防护——拦截内网/回环/云元数据地址
+        crate::net_guard::validate_safe_url(url)?;
         if !url.starts_with("http://") && !url.starts_with("https://") {
             return Err(PksError::ValidationError("无效的 Webhook URL".into()));
         }

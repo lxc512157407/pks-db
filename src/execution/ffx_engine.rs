@@ -148,12 +148,16 @@ pub fn batch_evaluate(
     let mut bitmap = Bitmap::new_false(rows.len());
     for (idx, row) in rows.iter().enumerate() {
         let matched = filters.iter().all(|(field, expected)| {
+            // 已知限制：复杂过滤器（Object 类型，如 {"$gt": 5}）在此处被跳过（视为匹配）。
+            // 简单等值过滤器的完整语义请走 filter.rs 的 parse_filter 路径。
             if expected.is_object() {
                 return true;
             }
+            // A-82-5 修复：字段不存在时按 SQL 语义返回 false（WHERE age=5 对 age IS NULL 不匹配）。
+            // 原先 unwrap_or(true) 会导致缺失字段被误判为匹配，返回错误结果集。
             row.get(field.as_str())
                 .map(|v| v.to_json_value() == *expected)
-                .unwrap_or(true)
+                .unwrap_or(false)
         });
         bitmap.set(idx, matched);
     }
@@ -170,12 +174,14 @@ pub fn batch_evaluate_hashmap(
     let mut bitmap = Bitmap::new_false(rows.len());
     for (idx, row) in rows.iter().enumerate() {
         let matched = filters.iter().all(|(field, expected)| {
+            // 已知限制：复杂过滤器（Object 类型）在此处被跳过（视为匹配）。
             if expected.is_object() {
                 return true;
             }
+            // A-82-5 修复：字段不存在时按 SQL 语义返回 false。
             row.get(field.as_str())
                 .map(|v| *v == *expected)
-                .unwrap_or(true)
+                .unwrap_or(false)
         });
         bitmap.set(idx, matched);
     }

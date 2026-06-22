@@ -24,8 +24,12 @@ impl PartialEq for CompactValue {
             (CompactValue::SmallStr(a), CompactValue::String(b)) => a.as_str() == b.as_str(),
             (CompactValue::String(a), CompactValue::SmallStr(b)) => a.as_str() == b.as_str(),
             (CompactValue::Json(a), CompactValue::Json(b)) => a == b,
-            (CompactValue::I64(a), CompactValue::U64(b)) => *a as u64 == *b,
-            (CompactValue::U64(a), CompactValue::I64(b)) => *a == *b as u64,
+            // A-75 修复：I64 与 U64 跨类型比较时，负数永远不等于无符号数。
+            // 原先 `*a as u64 == *b` 会把 I64(-1) 的补码 0xFFFF_FFFF_FFFF_FFFF
+            // 视为等于 U64(u64::MAX)，数学上 -1 != 18446744073709551615。
+            // 修复：仅当 I64 值非负且转换后相等才返回 true。
+            (CompactValue::I64(a), CompactValue::U64(b)) => *a >= 0 && (*a as u64) == *b,
+            (CompactValue::U64(a), CompactValue::I64(b)) => *b >= 0 && *a == (*b as u64),
             (CompactValue::I64(a), CompactValue::F64(b)) => (*a as f64) == *b,
             (CompactValue::U64(a), CompactValue::F64(b)) => (*a as f64) == *b,
             (CompactValue::F64(a), CompactValue::I64(b)) => *a == (*b as f64),

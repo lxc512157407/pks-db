@@ -84,6 +84,7 @@ fn insert_data(storage: &dyn StorageBackend, n: i64) {
 
 /// 对比 Bitcask（行式）与 PAX（列式）在全扫、投影扫、过滤扫的耗时。
 #[test]
+#[ignore = "性能基准：cargo test --release --test pax_scan_bench_tests -- --ignored，详见 bench.md"]
 fn compare_scan_performance() {
     let (db_bc, db_pax) = setup();
     let storage_bc = db_bc.storage();

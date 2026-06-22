@@ -84,9 +84,9 @@ impl super::PaxTable {
         }
 
         // 更新 Aeris Filter
-        if let (Some(&min_key), Some(&max_key)) = (block.keys.first(), block.keys.last()) {
-            self.aeris
-                .add_block(min_key.min(max_key), min_key.max(max_key));
+        if let (Some(&min_key), Some(&max_key)) = (block.keys.iter().min(), block.keys.iter().max())
+        {
+            self.aeris.add_block(min_key, max_key);
         }
 
         self.total_rows += block.row_count;

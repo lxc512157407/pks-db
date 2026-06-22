@@ -52,6 +52,7 @@ fn create_test_table(db: &BitcaskBackend) {
 }
 
 #[test]
+#[ignore = "性能基准：cargo test --release --test quick_perf_test -- --ignored，详见 bench.md"]
 fn test_performance_comparison() {
     let row_count = 10_000;
 

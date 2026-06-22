@@ -358,6 +358,7 @@ fn verify_select_full_1k() {
 }
 
 #[test]
+#[ignore = "性能基准：cargo test --release --test bench_verify -- --ignored，详见 bench.md"]
 fn verify_select_filter_1k() {
     section!("2d. Select filter (age > 40, WITH create_table)");
     let db = PksDb::open_memory().unwrap();
@@ -392,6 +393,7 @@ fn verify_select_filter_1k() {
 }
 
 #[test]
+#[ignore = "性能基准：cargo test --release --test bench_verify -- --ignored，详见 bench.md"]
 fn verify_update() {
     section!("2e. Update (WITH create_table)");
     let db = PksDb::open_memory().unwrap();
@@ -508,6 +510,7 @@ fn verify_upsert() {
 }
 
 #[test]
+#[ignore = "性能基准：cargo test --release --test bench_verify -- --ignored，详见 bench.md"]
 fn verify_aggregate_count_1k() {
     section!("2h. Aggregate count on 1K (WITH create_table)");
     let db = PksDb::open_memory().unwrap();
@@ -571,6 +574,7 @@ fn verify_text_search_500() {
 }
 
 #[test]
+#[ignore = "性能基准：cargo test --release --test bench_verify -- --ignored，详见 bench.md"]
 fn verify_remember_recall() {
     section!("2j. Remember + Recall (WITH create_table)");
     let db = PksDb::open_memory().unwrap();
@@ -612,6 +616,7 @@ fn verify_remember_recall() {
 }
 
 #[test]
+#[ignore = "性能基准：cargo test --release --test bench_verify -- --ignored，详见 bench.md"]
 fn verify_observe() {
     section!("2k. Observe (WITH create_table)");
     let db = PksDb::open_memory().unwrap();
@@ -669,6 +674,7 @@ fn verify_pipeline() {
 // ─── Multi-iteration timing (real ops) ────────────────────────────────
 
 #[test]
+#[ignore = "性能基准：cargo test --release --test bench_verify -- --ignored，详见 bench.md"]
 fn verify_multi_iteration_timing() {
     section!("Multi-iteration timing (REAL operations, WITH create_table)");
 

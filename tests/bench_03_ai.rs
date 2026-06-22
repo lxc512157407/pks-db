@@ -15,6 +15,7 @@ fn random_vector(dim: usize, seed: usize) -> Vec<f32> {
 
 // ========== HNSW 向量搜索 ==========
 #[test]
+#[ignore = "性能基准：cargo test --release --test bench_03_ai -- --ignored，详见 bench.md"]
 fn test_benchmark_hnsw() {
     let dims = 64;
     let row_counts = [1_000, 5_000, 10_000];

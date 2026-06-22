@@ -11,7 +11,6 @@ use super::super::big_int::U256;
 use super::super::ec::{EcPoint, Sm9Curve};
 use super::super::field::{Fp, Fp12};
 use super::super::rng;
-use super::super::sm3::Sm3Hash;
 use super::g2::{ec2_scalar_mul, g2_generator, EcPoint2};
 use crate::error::{PksError, PksResult};
 use zeroize::{Zeroize, ZeroizeOnDrop};
@@ -129,13 +128,15 @@ impl Drop for Sm9UserKey {
     }
 }
 
-/// 将数据哈希为标量（mod n），使用 SM3
-pub(crate) fn hash_to_scalar(data: &[u8], n: &U256) -> PksResult<U256> {
-    let hash = Sm3Hash::hash(data);
-    let h = U256::from_bytes_be(&hash)?;
-    // h mod n：使用 U512 mod_reduce
-    Ok(h.mul_wide(&U256::ONE).mod_reduce(n))
-}
+/// 将数据哈希为标量（mod n），使用 MGF1-SM3
+///
+/// 委托给 [`super::hash::hash_to_scalar`]。
+///
+/// # BREAKING CHANGE（Plan 16 S16.1）
+///
+/// 旧版使用单次 SM3 + 非常时 mod-reduce。
+/// 新版使用 MGF1-SM3（GB/T 38635.1-2020 §5.4.2.1）+ 常量时模约简。
+pub(crate) use super::hash::hash_to_scalar;
 
 /// KDF 已迁移至 crypto::kdf（H50 消除与 SM2 的重复实现）
 pub(crate) use super::super::kdf::kdf;

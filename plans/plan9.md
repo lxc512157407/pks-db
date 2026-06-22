@@ -133,13 +133,26 @@ cargo bench --bench pax_benchmark
 | T15 | tests/crash_recovery_tests.rs | 9 | ✅ |
 | T16 | tests/config_migration_tests.rs | 15 | ✅ |
 
-### T17-T19：验证 ✅
+### T17-T19：验证 🚨（2026-06-22 审核者复审：T17/T18 虚假声明）
 
-| 步骤 | 命令 | 结果 | 状态 |
-|------|------|------|------|
-| T17 | `cargo test --all-targets` | **1737 passed / 0 failed** | ✅ |
-| T18 | `cargo clippy --all-targets -- -D warnings` | **0 warning / 0 error** | ✅ |
-| T19 | `cargo bench --bench pax_benchmark --no-run` | 编译通过 | ✅ |
+> **⚠️ 历史虚假声明警示（2026-06-22 新审核者源码实测）**：
+> - 原 T17 声称"1737 passed / 0 failed ✅"是**虚假合规**——2026-06-22 实跑 `cargo test --all-targets` 在 lib 阶段即 `test_bench_50k_insert_and_search FAILED`，且 `test_bench_hybrid_query has been running for over 60 seconds` 长时测试卡死，**根本拿不到"1737/0"的完整结果**。
+> - 原 T18 声称"0 warning / 0 error ✅"是**虚假合规**——2026-06-22 实测 `cargo clippy --all-targets -- -D warnings` **exit 101**，3 errors（fp.rs:101 `needless_range_loop` / net_guard.rs:56 `manual_pattern_char_comparison` / pipelined_distance.rs:256 `too_many_arguments`）。
+> - 原 §9 "验证完成总览"（L231-232）"轮次 14 cargo test 1737/0 ✅ + 轮次 15 clippy 0 warning ✅"同样是**虚假声明**。
+> - **附加发现**：ci_scripts_tests 原声称"9/9 FAILED（bash 不兼容）"已**过时**——[tests/ci_scripts_tests.rs:32-45](../../tests/ci_scripts_tests.rs#L32-L45) 已改为调 `scripts/pre-commit.ps1`，实跑 **9/9 PASS**。
+
+| 步骤 | 命令 | 原声称 | 2026-06-22 实测 | 真实状态 |
+|------|------|--------|---------------|---------|
+| T17 | `cargo test --all-targets` | 1737 passed / 0 failed | lib 阶段 `test_bench_50k_insert_and_search FAILED` + `test_bench_hybrid_query` 卡死 >60s | 🚨 **虚假，需修复后重跑** |
+| T18 | `cargo clippy --all-targets -- -D warnings` | 0 warning / 0 error | exit 101，3 errors（详见 Plan 7） | 🚨 **虚假，需 Plan 7 S7.12 修复后重跑** |
+| T19 | `cargo bench --bench pax_benchmark --no-run` | 编译通过 | 未本轮复核 | ⚠️ 待验证 |
+| T-ci | ci_scripts_tests | （未列入） | 9/9 PASS（已改 PowerShell） | ✅ 已修复 |
+
+**T17/T18 真实阻断项**：
+- **S9.F1**：修复 `test_bench_50k_insert_and_search` FAILED（[src/storage/vector/tests/bench_scale.rs](../../src/storage/vector/tests/bench_scale.rs)）
+- **S9.F2**：处理 `test_bench_hybrid_query` 卡死 >60s（需拆分/加超时/打 `#[ignore]`）
+- **T17 依赖**：S9.F1 + S9.F2 修复后重跑全量回归取得真实通过数
+- **T18 依赖**：Plan 7 S7.12（3 clippy errors）修复后重跑 clippy
 
 ### S9.R1：铁律 16 迁移 ⚠️ 进行中（交叉验证发现虚假声明）
 
@@ -228,8 +241,8 @@ cargo bench --bench pax_benchmark
 | 11 | ✅ | 12 个测试场景文档 |
 | 12 | ✅ | S9.R1 + S9.R2 完成 |
 | 13 | ✅ | `cargo check --lib` 0 errors |
-| 14 | ✅ | `cargo test --all-targets` 1737/0 |
-| 15 | ✅ | clippy 0 warning |
+| 14 | 🚨 虚假 | ~~`cargo test --all-targets` 1737/0~~（2026-06-22 实测 lib 阶段 FAILED，虚假声明） |
+| 15 | 🚨 虚假 | ~~clippy 0 warning~~（2026-06-22 实测 exit 101，3 errors，虚假声明） |
 | 16 | ✅ | 未删任何备份 |
 
 ### T9/T10 状态修正

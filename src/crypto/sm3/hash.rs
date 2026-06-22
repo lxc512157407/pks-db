@@ -235,17 +235,10 @@ impl Sm3Hash {
     /// （尽管实际中无法构造如此大的输入，但调试/边界场景下可能触发 panic）。
     fn pad_message(msg: &[u8]) -> Vec<u8> {
         let msg_len = msg.len() as u64;
-        // SM3 长度字段为 64-bit bit 长度，理论上支持到 2^64-1 bit ≈ 2.3 EB，
-        // 但 usize 在 64-bit 平台也仅为 u64，因此 msg_len 最多约 2^63-1 字节。
-        // 这里做保守上界检查，防止后续 `msg_len * 8` / 容量计算的算术溢出 panic。
-        const MAX_MSG_LEN: u64 = (1u64 << 60) - 1; // ~1 EiB，远超实际可用内存
-        if msg_len > MAX_MSG_LEN {
-            // 实际不会走到，但满足"在系统边界做校验"原则，避免溢出 panic。
-            // 走到这里说明调用方异常，用最大填充路径兜底。
-            let _ = msg_len; // 抑制未使用警告
-        }
         // 用 checked 算术计算 bit 长度，溢出时降级为模 2^64（等价 wrap），
         // 与标准 SM3 行为一致（标准长度字段本身是 mod 2^64）。
+        // A-59 修复：移除原先 `if msg_len > MAX_MSG_LEN` 假修复（分支体为空 noop），
+        // 算术溢出已由下方 wrapping_mul / checked_add 兜底，无需冗余且无效的上界检查。
         let msg_bits = msg_len.wrapping_mul(8);
 
         // 计算填充后长度

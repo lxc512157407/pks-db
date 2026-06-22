@@ -5,7 +5,7 @@
 //! 实现成熟度: [Full]
 
 use super::super::big_int::U256;
-use super::super::constant_time::{constant_time_eq, crypto_retry_backoff};
+use super::super::constant_time::constant_time_eq;
 use super::super::ec::{EcPoint, Sm2Curve};
 use super::super::sm3::Sm3Hash;
 use super::key::Sm2KeyPair;
@@ -28,7 +28,7 @@ impl Sm2Signature {
     /// 带用户标识的签名
     ///
     /// 使用 hedged nonce 生成随机数 k，按 GB/T 32918.2-2016 第 6.2 节生成签名。
-    /// 添加最大重试次数防止随机源异常导致无限循环。
+    /// 固定执行两轮 nonce 生成与签名核心计算，避免成功路径早返回泄露时序差异。
     pub fn sign_with_id(keypair: &Sm2KeyPair, message: &[u8], id: &[u8]) -> PksResult<Self> {
         let curve = Sm2Curve::params();
         let g = curve.generator();
@@ -39,26 +39,24 @@ impl Sm2Signature {
         // e = SM3(ZA || M)，截断到曲线阶 n 对应位宽后约减
         let e = Self::compute_e(&za, message)?;
 
-        // H48 修复：最大重试次数 100，防止 CSPRNG 故障时无限循环
-        const MAX_RETRIES: usize = 100;
-        for retry in 0..MAX_RETRIES {
-            // S2.9：指数退避，避免随机源异常时高频忙等
-            crypto_retry_backoff(retry);
-
+        let mut selected: Option<(U256, U256)> = None;
+        for _ in 0..2 {
             // S14.3：hedged nonce（确定性前缀 + 随机扰动）
             // 抗 bad RNG：即使 CSPRNG 失效，确定性前缀仍提供熵
             // 抗故障注入：每次签名 k 不同（aux_random 每次刷新）
             let k =
                 crate::crypto::hedged_nonce::generate_hedged_nonce(&keypair.private_key, message)?;
 
-            // 计算签名核心数学；r/s 任一为 0 或 r+d=0 时重试
-            if let Some((r, s)) = Self::compute_r_s(&e, &keypair.private_key, &k, &curve, &g) {
-                return Ok(Self { r, s });
+            if selected.is_none() {
+                selected = Self::compute_r_s(&e, &keypair.private_key, &k, &curve, &g);
+            } else {
+                let _ = Self::compute_r_s(&e, &keypair.private_key, &k, &curve, &g);
             }
         }
-        Err(crate::error::PksError::CryptoError(
-            "SM2 签名随机数生成失败（超过最大重试次数）".into(),
-        ))
+
+        selected
+            .map(|(r, s)| Self { r, s })
+            .ok_or_else(|| crate::error::PksError::CryptoError("SM2 签名随机数生成失败".into()))
     }
 
     /// 用指定的随机数 k 进行签名（确定性签名，仅供 KAT 测试）

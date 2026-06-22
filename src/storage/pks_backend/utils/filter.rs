@@ -187,34 +187,41 @@ pub(crate) fn wildcard_match(s: &str, pattern: &str) -> bool {
     if !pattern.contains('%') && !pattern.contains('_') {
         return s == pattern;
     }
-    let mut si = 0;
-    let mut pi = 0;
+    // 收集 s 中每个 UTF-8 字符的起始字节位置，确保 &s[pos..] 切片始终落在合法字符边界。
+    // 直接用字节索引 si+=1 会在多字节字符（如中文）中间切片，触发 panic。
+    let s_bounds: Vec<usize> = s.char_indices().map(|(i, _)| i).collect();
     let s_bytes = s.as_bytes();
     let p_bytes = pattern.as_bytes();
-    while si < s_bytes.len() && pi < p_bytes.len() {
+
+    let mut ci = 0; // 字符维度索引（对应 s_bounds）
+    let mut pi = 0; // pattern 字节索引
+    while ci < s_bounds.len() && pi < p_bytes.len() {
+        let si = s_bounds[ci];
         match p_bytes[pi] {
             b'%' => {
                 pi += 1;
                 if pi == p_bytes.len() {
                     return true;
                 }
-                while si < s_bytes.len() {
-                    if wildcard_match(&s[si..], &pattern[pi..]) {
+                // % 匹配零到多个字符，按字符维度逐个尝试递归
+                while ci < s_bounds.len() {
+                    if wildcard_match(&s[s_bounds[ci]..], &pattern[pi..]) {
                         return true;
                     }
-                    si += 1;
+                    ci += 1;
                 }
                 return false;
             }
             b'_' => {
-                si += 1;
+                // _ 匹配单个字符（不论字节长度）
+                ci += 1;
                 pi += 1;
             }
             pc => {
                 if s_bytes[si] != pc {
                     return false;
                 }
-                si += 1;
+                ci += 1;
                 pi += 1;
             }
         }
@@ -222,5 +229,5 @@ pub(crate) fn wildcard_match(s: &str, pattern: &str) -> bool {
     while pi < p_bytes.len() && p_bytes[pi] == b'%' {
         pi += 1;
     }
-    si == s_bytes.len() && pi == p_bytes.len()
+    ci == s_bounds.len() && pi == p_bytes.len()
 }
