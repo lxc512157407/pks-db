@@ -27,6 +27,10 @@ name = "bench_vector"
 path = "src/bin/bench_vector.rs"
 
 [[bin]]
+name = "sm9_benchmark"
+path = "src/bin/sm9_benchmark.rs"
+
+[[bin]]
 name = "pks-cli"
 path = "src/cli/main.rs"
 

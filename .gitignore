@@ -6,6 +6,9 @@
 test_output.txt
 bench_results.txt
 db_comparison_results.txt
+_*.txt
+_*.tmp
+test_results.txt
 .DS_Store
 __pycache__/
 *.pyc
