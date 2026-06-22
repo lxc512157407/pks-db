@@ -108,12 +108,14 @@ impl KnowledgeGraph {
         s
     }
 
-    /// 获取所有实体（subjects + objects）
+    /// 获取所有实体（subjects + objects）— 走索引而非全扫描
     pub fn entities(&self) -> BTreeSet<String> {
         let mut entities = BTreeSet::new();
-        for t in &self.triples {
-            entities.insert(t.subject.clone());
-            entities.insert(t.object.clone());
+        for key in self.subject_index.keys() {
+            entities.insert(key.clone());
+        }
+        for key in self.object_index.keys() {
+            entities.insert(key.clone());
         }
         entities
     }
@@ -126,5 +128,33 @@ impl KnowledgeGraph {
     /// 导出所有三元组
     pub fn all_triples(&self) -> Vec<&Triple> {
         self.triples.iter().collect()
+    }
+
+    /// 按 subject 查找三元组（走 subject_index，O(1) + 命中集大小）
+    pub fn find_by_subject(&self, subject: &str) -> Vec<&Triple> {
+        self.subject_index
+            .get(subject)
+            .map(|s| s.iter().collect())
+            .unwrap_or_default()
+    }
+
+    /// 按 object 查找三元组（走 object_index，O(1) + 命中集大小）
+    pub fn find_by_object(&self, object: &str) -> Vec<&Triple> {
+        self.object_index
+            .get(object)
+            .map(|s| s.iter().collect())
+            .unwrap_or_default()
+    }
+
+    /// 查找实体的所有邻居三元组（合并 subject+object 索引，避免全扫描）
+    pub fn find_neighbors(&self, entity: &str) -> Vec<&Triple> {
+        let mut result = Vec::new();
+        if let Some(s) = self.subject_index.get(entity) {
+            result.extend(s.iter());
+        }
+        if let Some(o) = self.object_index.get(entity) {
+            result.extend(o.iter());
+        }
+        result
     }
 }

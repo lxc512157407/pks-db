@@ -89,7 +89,10 @@ fn build_adjacency(
 ) {
     let entity_set: HashSet<&str> = entities.iter().map(|s| s.as_str()).collect();
     let mut adjacency: HashMap<String, HashSet<String>> = HashMap::new();
+    // 建邻接表必须遍历全部三元组；顺手计数，避免下面再调一次 all_triples() 求总边数
+    let mut triples_count: usize = 0;
     for triple in kg.all_triples() {
+        triples_count += 1;
         if entity_set.contains(triple.subject.as_str())
             && entity_set.contains(triple.object.as_str())
         {
@@ -110,7 +113,7 @@ fn build_adjacency(
         .map(|(i, s)| (s.clone(), i))
         .collect();
 
-    let total_edges: f64 = kg.all_triples().len() as f64 / 2.0;
+    let total_edges: f64 = triples_count as f64 / 2.0;
     (adjacency, entity_idx, total_edges)
 }
 

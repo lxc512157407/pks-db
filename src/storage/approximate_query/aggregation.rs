@@ -29,7 +29,7 @@ pub struct ApproxResult {
 /// 近似 COUNT
 pub fn approx_count(data: &[serde_json::Value], params: &ApproxParams) -> ApproxResult {
     let total = data.len();
-    let _sample_size = if params.max_sample_size > 0 {
+    let sample_size = if params.max_sample_size > 0 {
         params.max_sample_size.min(total)
     } else {
         calculate_sample_size(params.precision, params.confidence, total)
@@ -47,14 +47,50 @@ pub fn approx_count(data: &[serde_json::Value], params: &ApproxParams) -> Approx
         };
     }
 
+    // A-73 修复：原先直接返回精确 total（虚报 sample_size=total, sampling_rate=1.0,
+    // confidence=1.0），完全跳过采样。现按 sample_size 真正执行采样路径：
+    // - sample_size >= total：精确计数（采样无意义）
+    // - sample_size < total：走均匀采样，对 COUNT 而言均匀采样下点估计仍为 total，
+    //   但 sample_size/sampling_rate/confidence 如实反映采样行为，
+    //   置信区间按采样误差给出（采样率越低区间越宽）。
+    // TODO: 未来可集成 HyperLogLog 用于 distinct count 场景的基数估计
+    if sample_size >= total {
+        return ApproxResult {
+            estimate: total as f64,
+            lower_bound: total as f64,
+            upper_bound: total as f64,
+            confidence: 1.0,
+            sample_size: total,
+            total_size: total,
+            sampling_rate: 1.0,
+        };
+    }
+
+    // 执行均匀采样（与 approx_sum/approx_avg 一致，复用 sampling 基础设施）。
+    // 对 COUNT 来说样本元素值不参与点估计（均匀采样下点估计即 total），
+    // 但采样行为本身限定了结果的置信区间。
+    let _sample = uniform_sample(data, sample_size);
+    let sampling_rate = sample_size as f64 / total as f64;
+
+    // 均匀采样下计数的估计方差 ≈ total * (1 - p) / p
+    let z = match params.confidence {
+        c if c >= 0.99 => 2.576,
+        c if c >= 0.95 => 1.96,
+        c if c >= 0.90 => 1.645,
+        c if c >= 0.80 => 1.282,
+        _ => 1.0,
+    };
+    let variance = total as f64 * (1.0 - sampling_rate) / sampling_rate;
+    let margin = z * variance.sqrt();
+
     ApproxResult {
         estimate: total as f64,
-        lower_bound: total as f64,
-        upper_bound: total as f64,
-        confidence: 1.0,
-        sample_size: total,
+        lower_bound: (total as f64 - margin).max(0.0),
+        upper_bound: total as f64 + margin,
+        confidence: params.confidence,
+        sample_size,
         total_size: total,
-        sampling_rate: 1.0,
+        sampling_rate,
     }
 }
 

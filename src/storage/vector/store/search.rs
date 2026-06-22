@@ -201,6 +201,17 @@ impl VectorStore {
             self.query_region_qf
                 .insert(&query_features_fingerprint(&features));
         }
+        // A-50/A-53 修复：估算 recall 下界，替代原先硬编码的 1.0。
+        // 由于 HNSW/IVF 引擎未暴露 visited_count/ef_search 实际探索信号，
+        // 用 `min(result_count, k) / k` 作为 recall 的下界估计：
+        // - 结果不足 k 个 → 召回不完整，recall < 1.0
+        // - 结果 >= k 个 → 下界为 1.0（真实 recall 可能更低但此处无法测量）
+        // TODO: 引擎层若能返回 visited_count 等信号，可替换为更精确的估算
+        let estimated_recall = if k > 0 {
+            (result_count.min(k) as f32) / (k as f32)
+        } else {
+            1.0
+        };
         let actual_strategy = match self.engine_type() {
             crate::storage::vector::engine_router::EngineType::Hnsw => "hnsw",
             crate::storage::vector::engine_router::EngineType::IvfPq => "ivf_pq_search",
@@ -213,7 +224,7 @@ impl VectorStore {
             actual_strategy,
             latency_us,
             result_count,
-            1.0,
+            estimated_recall,
             self.len(),
         );
         self.record_search(false);
@@ -236,7 +247,7 @@ impl VectorStore {
         if let Some(ref mut gp) = self.gptuner {
             let _ = gp.feedback(super::super::litune::QueryObservation {
                 latency_us: latency_us as f32,
-                recall: 1.0,
+                recall: estimated_recall,
                 query_count: result_count,
             });
         }

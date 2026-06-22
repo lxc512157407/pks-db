@@ -148,7 +148,8 @@ fn expand_neighbors(
     visited: &HashMap<String, (f64, usize)>,
     queue: &mut VecDeque<(String, f64, usize)>,
 ) {
-    for triple in kg.all_triples() {
+    // 走 subject+object 索引，避免对全图谱做 O(N) 扫描
+    for triple in kg.find_neighbors(entity) {
         let neighbor = if triple.subject == entity {
             triple.object.clone()
         } else if triple.object == entity {

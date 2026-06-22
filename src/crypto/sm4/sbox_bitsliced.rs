@@ -29,7 +29,7 @@ const AFFINE_B: u8 = 0xD3;
 ///
 /// 循环边界为公开常量 8，内部 `if` 对公开循环计数器无数据依赖，天然常量时间。
 #[inline]
-const fn gf_mul(mut a: u8, mut b: u8) -> u8 {
+pub const fn gf_mul(mut a: u8, mut b: u8) -> u8 {
     let mut r: u8 = 0;
     let mut i = 0;
     while i < 8 {
@@ -61,7 +61,7 @@ const fn gf_sq(x: u8) -> u8 {
 /// 254 = 11111110₂，通过链式平方-乘法：x^2, x^4, ..., x^128 共 7 次平方 + 6 次乘法。
 /// 约定 INV(0) = 0。
 #[inline]
-const fn gf_inv(x: u8) -> u8 {
+pub const fn gf_inv(x: u8) -> u8 {
     let x2 = gf_sq(x);
     let x4 = gf_sq(x2);
     let x8 = gf_sq(x4);
@@ -82,7 +82,7 @@ const fn gf_inv(x: u8) -> u8 {
 ///
 /// 8 次无分支迭代，popcount 编译为 POPCNT 指令（x86-64/aarch64 常量时间）。
 #[inline]
-const fn affine_a(x: u8) -> u8 {
+pub const fn affine_a(x: u8) -> u8 {
     let mut out: u8 = 0;
     let mut i = 0u32;
     while i < 8 {
@@ -103,52 +103,4 @@ pub const fn sbox_ct(x: u8) -> u8 {
     let pre = affine_a(x) ^ AFFINE_B;
     let inv = gf_inv(pre);
     affine_a(inv) ^ AFFINE_B
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::crypto::sm4::SBOX;
-
-    /// 穷尽测试：bitsliced S-box 与国标查表 S-box 在所有 256 个输入上字节级一致。
-    #[test]
-    fn sbox_ct_matches_table_all_bytes() {
-        for x in 0u8..=255 {
-            assert_eq!(
-                sbox_ct(x),
-                SBOX[x as usize],
-                "bitsliced S-box 与国标表不一致 at 0x{x:02x}: ct=0x{:02x}, table=0x{:02x}",
-                sbox_ct(x),
-                SBOX[x as usize]
-            );
-        }
-    }
-
-    /// gf_inv 对非零元自逆：inv(inv(x)) == x。
-    #[test]
-    fn gf_inv_self_inverse() {
-        assert_eq!(gf_inv(0), 0, "INV(0) 应为 0");
-        for x in 1u8..=255 {
-            assert_eq!(gf_inv(gf_inv(x)), x, "gf_inv 自逆失败 at 0x{x:02x}");
-        }
-    }
-
-    /// gf_mul(x, gf_inv(x)) == 1 对所有非零 x。
-    #[test]
-    fn gf_mul_inv_identity() {
-        for x in 1u8..=255 {
-            assert_eq!(gf_mul(x, gf_inv(x)), 1, "x·inv(x) != 1 at 0x{x:02x}");
-        }
-    }
-
-    /// affine_a 是双射（不会将两个不同输入映射到同一输出）。
-    #[test]
-    fn affine_a_is_bijection() {
-        let mut seen = [false; 256];
-        for x in 0u8..=255 {
-            let y = affine_a(x);
-            assert!(!seen[y as usize], "affine_a 将两个输入映射到 0x{y:02x}");
-            seen[y as usize] = true;
-        }
-    }
 }

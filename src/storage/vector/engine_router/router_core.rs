@@ -39,6 +39,11 @@ pub struct VectorEngineRouter {
     /// ER2: 后台异步优化的结果接收端（Mutex 包装以满足 Sync；
     /// 内部 Option::None = 无待应用的优化）
     pub(crate) pending_optimization: Mutex<Option<mpsc::Receiver<HnswIndex>>>,
+    /// A-49/A-61 修复：优化期间累积的前台插入增量日志。
+    /// 仅在 `pending_optimization.is_some()` 时累积；
+    /// `try_apply_pending_optimization` 替换索引前重放，避免静默丢数据。
+    /// 注：本字段只从 `&mut self` 路径访问，无需同步原语。
+    pub(crate) optimization_delta_log: Vec<(VectorId, Vec<f32>)>,
 }
 
 impl VectorEngineRouter {
@@ -74,6 +79,7 @@ impl VectorEngineRouter {
                 super::super::turbo_quant::GustAnnScheduler::default(),
             ),
             pending_optimization: Mutex::new(None),
+            optimization_delta_log: Vec::new(),
         }
     }
 
@@ -93,6 +99,12 @@ impl VectorEngineRouter {
             Some(v) => v.clone(),
             None => return false,
         };
+
+        // A-49/A-61 修复：若后台优化进行中，同步记录增量，替换时重放，
+        // 防止 `try_apply_pending_optimization` 用过期快照覆盖前台索引丢数据。
+        if self.pending_optimization.lock().is_some() {
+            self.optimization_delta_log.push((id, stored.clone()));
+        }
 
         if !self.ivf_pq_trained {
             self.training_buffer.push(stored.clone());
@@ -159,7 +171,22 @@ impl VectorEngineRouter {
             return;
         };
         match rx.try_recv() {
-            Ok(new_hnsw) => {
+            Ok(mut new_hnsw) => {
+                // A-49/A-61 修复：重放优化期间累积的前台插入到新索引，
+                // 防止用后台快照（旧版本）覆盖前台索引丢失插入数据。
+                // TODO: 当前仅追踪 insert；优化期间的 remove 在替换后可能"复活"
+                // 已删除向量（snapshot 早于 remove）。完整修复需引入 tombstone 集，
+                // 但 A-49/A-61 审计范围仅为插入丢失，先解决致命数据丢失。
+                let delta = std::mem::take(&mut self.optimization_delta_log);
+                if !delta.is_empty() {
+                    tracing::debug!(
+                        replayed = delta.len(),
+                        "重放优化期间的前台插入到新索引"
+                    );
+                    for (id, vector) in delta {
+                        new_hnsw.insert(id, vector);
+                    }
+                }
                 // 后台优化完成，原子替换前台索引
                 self.hnsw = new_hnsw;
                 *guard = None;
@@ -171,6 +198,8 @@ impl VectorEngineRouter {
             Err(mpsc::TryRecvError::Disconnected) => {
                 // 后台线程异常退出，记录告警并丢弃
                 *guard = None;
+                // 后台已无产出，之前累积的 delta 已落入前台 self.hnsw，无需重放
+                self.optimization_delta_log.clear();
                 tracing::warn!("后台图优化线程异常退出，丢弃本轮优化");
             }
         }

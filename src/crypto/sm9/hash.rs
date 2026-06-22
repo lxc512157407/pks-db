@@ -28,7 +28,7 @@ use crate::crypto::Sm3Hash;
 ///
 /// # 返回
 /// 长度为 `output_len` 的字节序列，由 T0 || T1 || ... 拼接后截断。
-pub(crate) fn mgf1_sm3(seed: &[u8], output_len: usize) -> Vec<u8> {
+pub fn mgf1_sm3(seed: &[u8], output_len: usize) -> Vec<u8> {
     let hlen = 32; // SM3 输出 32 字节
     let mut output = Vec::with_capacity(output_len);
     let mut counter: u32 = 0;
@@ -53,7 +53,7 @@ pub(crate) fn mgf1_sm3(seed: &[u8], output_len: usize) -> Vec<u8> {
 
 /// 常量时间 256-bit 减法（返回 (diff, borrow)）
 /// 与 [`U256::sub_words`] 相同逻辑，但公开供本模块使用。
-fn sub_words(a: &[u64; 4], b: &[u64; 4]) -> ([u64; 4], u64) {
+pub fn sub_words(a: &[u64; 4], b: &[u64; 4]) -> ([u64; 4], u64) {
     let mut borrow = 0u64;
     let mut result = [0u64; 4];
     for i in 0..4 {
@@ -71,7 +71,7 @@ fn sub_words(a: &[u64; 4], b: &[u64; 4]) -> ([u64; 4], u64) {
 ///
 /// 最多执行 2 次减法（h ∈ [0, 2^256)，n 约 2^255），
 /// 两次减法保证结果 ∈ [0, n)。
-pub(crate) fn ct_mod_reduce_u256(h: &U256, n: &U256) -> U256 {
+pub fn ct_mod_reduce_u256(h: &U256, n: &U256) -> U256 {
     // 第一次减法：diff1 = h - n
     let (diff1, borrow1) = sub_words(&h.words, &n.words);
 
@@ -122,7 +122,7 @@ pub(crate) fn ct_mod_reduce_u256(h: &U256, n: &U256) -> U256 {
 /// 对 GB/T 38635.1-2020 §5.4.2.1：
 /// H1(ID || hid) 和 H2(M || ID || w) 使用 MGF1-SM3 产生足够位串，
 /// 取高 32 字节构造整数后做常量时间模约简。
-pub(crate) fn hash_to_scalar(data: &[u8], n: &U256) -> crate::PksResult<U256> {
+pub fn hash_to_scalar(data: &[u8], n: &U256) -> crate::PksResult<U256> {
     // MGF1-SM3：5 轮产生 160 字节，远大于 32 字节 U256 所需
     let mgf_output = mgf1_sm3(data, 160);
     let bytes: [u8; 32] = (&mgf_output[..32])
@@ -130,89 +130,4 @@ pub(crate) fn hash_to_scalar(data: &[u8], n: &U256) -> crate::PksResult<U256> {
         .map_err(|_| crate::PksError::Internal("MGF1 output too short".into()))?;
     let h = U256::from_bytes_be(&bytes)?;
     Ok(ct_mod_reduce_u256(&h, n))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// MGF1-SM3 空种子的确定性验证
-    #[test]
-    fn mgf1_sm3_empty_seed_produces_output() {
-        let result = mgf1_sm3(b"", 64);
-        assert_eq!(result.len(), 64);
-        // 非全零
-        assert_ne!(result, vec![0u8; 64]);
-        // 确定性
-        let result2 = mgf1_sm3(b"", 64);
-        assert_eq!(result, result2);
-    }
-
-    /// MGF1-SM3 不同种子产生不同输出
-    #[test]
-    fn mgf1_sm3_different_seeds_different_outputs() {
-        let a = mgf1_sm3(b"alice", 32);
-        let b = mgf1_sm3(b"bob", 32);
-        assert_ne!(a, b);
-    }
-
-    /// MGF1-SM3 输出可配置长度
-    #[test]
-    fn mgf1_sm3_output_length_is_configurable() {
-        for len in [1, 16, 32, 33, 64, 100, 160] {
-            let out = mgf1_sm3(b"test", len);
-            assert_eq!(out.len(), len, "MGF1 output_len={len}");
-        }
-    }
-
-    /// MGF1-SM3 多次迭代产生跨块输出
-    #[test]
-    fn mgf1_sm3_multi_block_consistency() {
-        // 160 字节需要 5 块 SM3
-        let out = mgf1_sm3(b"multi-block", 160);
-        assert_eq!(out.len(), 160);
-
-        // 前 32 字节应与单块一致
-        let single = mgf1_sm3(b"multi-block", 32);
-        assert_eq!(&out[..32], &single[..]);
-    }
-
-    /// ct_mod_reduce 在 h < n 时返回 h
-    #[test]
-    fn ct_mod_reduce_returns_h_when_h_less_than_n() {
-        let n = U256::from_bytes_be(&[0xffu8; 32]).unwrap();
-        let h = U256::from_bytes_be(&[0x7fu8; 32]).unwrap();
-        let result = ct_mod_reduce_u256(&h, &n);
-        assert_eq!(result, h);
-    }
-
-    /// ct_mod_reduce 在 n ≤ h < 2n 时返回 h - n
-    /// 0xFE/0x80 = 1.984 < 2，h mod n = h - n
-    #[test]
-    fn ct_mod_reduce_subtracts_n() {
-        let n = U256::from_bytes_be(&[0x80u8; 32]).unwrap();
-        let h = U256::from_bytes_be(&[0xfeu8; 32]).unwrap();
-        let result = ct_mod_reduce_u256(&h, &n);
-        // h / n = 0xFE / 0x80 = 1.984 < 2, so h mod n = h - n
-        let (expected, _) = sub_words(&h.words, &n.words);
-        assert_eq!(result, U256 { words: expected });
-    }
-
-    /// hash_to_scalar 确定性（同一输入同一输出）
-    #[test]
-    fn hash_to_scalar_deterministic() {
-        let curve = crate::crypto::ec::Sm9Curve::params();
-        let a = hash_to_scalar(b"test-id", &curve.n).unwrap();
-        let b = hash_to_scalar(b"test-id", &curve.n).unwrap();
-        assert_eq!(a, b);
-    }
-
-    /// hash_to_scalar 不同输入产生不同输出
-    #[test]
-    fn hash_to_scalar_different_inputs_different_outputs() {
-        let curve = crate::crypto::ec::Sm9Curve::params();
-        let a = hash_to_scalar(b"alice", &curve.n).unwrap();
-        let b = hash_to_scalar(b"bob", &curve.n).unwrap();
-        assert_ne!(a, b, "不同标识应产生不同哈希值");
-    }
 }

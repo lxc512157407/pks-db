@@ -16,7 +16,7 @@
 //! 实现成熟度: [Full]
 
 mod gcm;
-mod sbox_bitsliced;
+pub mod sbox_bitsliced;
 
 use zeroize::{Zeroize, ZeroizeOnDrop};
 

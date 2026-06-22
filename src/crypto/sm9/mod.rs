@@ -9,11 +9,13 @@
 //! 曲线：y² = x³ + b (mod p)，嵌入次数 k=12
 //! 配对：e(P, Q) ∈ GT（Fp12 目标群）
 //!
-//! 实现成熟度: [Partial]（配对核心算法已实现，但 G2 群运算存在已知 bug，依赖配对的正常路径测试部分 `#[ignore]`）
+//! 实现成熟度: [Partial]（配对核心算法已实现；G2 群运算已修复并通过 on-curve
+//! 验证。hash_to_g2 仍未乘 cofactor，见 A-57，已 `#[deprecated]` 标注；依赖
+//! 配对的正常路径测试部分 `#[ignore]`）
 
 pub mod g2;
 mod g2_helpers;
-pub(crate) mod hash;
+pub mod hash;
 mod key;
 mod pairing;
 mod sign;

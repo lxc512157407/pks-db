@@ -76,7 +76,7 @@ pub(crate) fn raw_field_matches_binary_opt(
         let mut filter_bytes = Vec::new();
         encode_value_to_bytes(filter_cv, &mut filter_bytes);
         Some(eval_filter_binary(&data[pos..], &filter_bytes, op_code))
-    } else if bytes[0] == FORMAT_BINCODE && bytes.len() > 12 {
+    } else if bytes[0] == FORMAT_BINCODE && bytes.len() > 13 {
         let op_code = match op {
             FilterOp::Eq(_) => 0,
             FilterOp::Ne(_) => 1,
@@ -86,8 +86,12 @@ pub(crate) fn raw_field_matches_binary_opt(
             FilterOp::Lte(_) => 5,
             _ => return None,
         };
+        // A-14 修复：VLog 格式为 [FORMAT_BINCODE 1B][key 8B][payload]，
+        // match_field_in_self_describing 期望 data 是 payload（不含格式标识和 key），
+        // 因此必须跳过前 9 字节，而非仅跳过 1 字节格式标识。
+        // 边界也与 row_codec.rs 对齐：bytes.len() > 13（1+8+4=13B 起步）。
         Some(match_field_in_self_describing(
-            &bytes[1..],
+            &bytes[9..],
             field,
             filter_cv,
             op_code,

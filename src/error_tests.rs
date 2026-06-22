@@ -95,7 +95,8 @@ fn test_display_permission_denied() {
 fn test_from_serde_json_error() {
     let json_err = serde_json::from_str::<serde_json::Value>("not json").unwrap_err();
     let pks_err: PksError = json_err.into();
-    assert!(matches!(pks_err, PksError::JsonError(_)));
+    // 铁律 19：#[from] 转换到 Json 变体（保留 source 链）
+    assert!(matches!(pks_err, PksError::Json(_)));
     assert!(pks_err.to_string().contains("JSON 序列化错误"));
 }
 
@@ -103,7 +104,8 @@ fn test_from_serde_json_error() {
 fn test_from_io_error() {
     let io_err = std::io::Error::new(std::io::ErrorKind::NotFound, "file gone");
     let pks_err: PksError = io_err.into();
-    assert!(matches!(pks_err, PksError::IoError(_)));
+    // 铁律 19：#[from] 转换到 Io 变体（保留 source 链）
+    assert!(matches!(pks_err, PksError::Io(_)));
     assert!(pks_err.to_string().contains("IO 错误"));
 }
 
@@ -220,7 +222,8 @@ fn test_error_propagation_with_question_mark() {
     let result = inner_io_fail();
     assert!(result.is_err());
     let err = result.unwrap_err();
-    assert!(matches!(err, PksError::IoError(_)));
+    // 铁律 19：? 运算符通过 #[from] 转换到 Io 变体
+    assert!(matches!(err, PksError::Io(_)));
     assert!(err.to_string().contains("IO 错误"));
 }
 
@@ -232,7 +235,8 @@ fn test_error_propagation_json_with_question_mark() {
     }
     let result = inner_json_fail();
     assert!(result.is_err());
-    assert!(matches!(result.unwrap_err(), PksError::JsonError(_)));
+    // 铁律 19：? 运算符通过 #[from] 转换到 Json 变体
+    assert!(matches!(result.unwrap_err(), PksError::Json(_)));
 }
 
 #[test]

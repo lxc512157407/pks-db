@@ -1280,8 +1280,8 @@ fn test_pks_error_from_serde_json() {
     let json_err = serde_json::from_str::<serde_json::Value>("invalid").unwrap_err();
     let pks_err: PksError = json_err.into();
     match pks_err {
-        PksError::JsonError(_) => {}
-        other => panic!("期望 JsonError, 实际: {:?}", other),
+        PksError::Json(_) => {} // 铁律 19：#[from] 转换到 Json 变体
+        other => panic!("期望 Json, 实际: {:?}", other),
     }
 }
 
@@ -1290,8 +1290,8 @@ fn test_pks_error_from_io_error() {
     let io_err = std::io::Error::new(std::io::ErrorKind::NotFound, "file missing");
     let pks_err: PksError = io_err.into();
     match pks_err {
-        PksError::IoError(_) => {}
-        other => panic!("期望 IoError, 实际: {:?}", other),
+        PksError::Io(_) => {} // 铁律 19：#[from] 转换到 Io 变体
+        other => panic!("期望 Io, 实际: {:?}", other),
     }
 }
 

@@ -189,6 +189,14 @@ pub fn ec2_is_on_curve(point: &EcPoint2, curve: &Sm9Curve) -> bool {
 ///
 /// 使用 try-and-increment 方法将任意长度字节映射到 G2 点。
 /// 参考：GM/T 0044-2016 第 5.4.3 节
+///
+/// ⚠️ 已知缺陷（A-57）：本函数仅验证点在扭转曲线 E'(Fp2) 上，但**未乘
+/// G2 余因子 h2**（GM/T 0044 要求）。因此返回的点可能落在错误子群里，
+/// 导致配对结果坍缩为单位元，存在子群攻击风险。
+///
+/// 当前实现未在 sign/verify/wrap/unwrap 路径中调用（仅作为 pub API 导出）。
+/// 待补充 cofactor 清除（[h2]·P）后再移除 `#[deprecated]`。
+#[deprecated(note = "未乘 cofactor h2，存在子群攻击风险，待修复；详见 A-57")]
 pub fn hash_to_g2(msg: &[u8], curve: &Sm9Curve) -> EcPoint2 {
     use super::super::sm3::Sm3Hash;
 
@@ -224,9 +232,9 @@ pub fn hash_to_g2(msg: &[u8], curve: &Sm9Curve) -> EcPoint2 {
 
             // 验证点在曲线上
             if ec2_is_on_curve(&point, curve) {
-                // 乘以余因子确保点在 G2 子群中
-                // SM9 余因子 h2 = (p^4 - p^2 + 1) / n
-                // 由于计算复杂，这里使用标量乘法验证
+                // TODO(A-57): 此处应当乘以 G2 余因子 h2 = (p^4 - p^2 + 1) / n
+                // 将点投影到 G2 子群中。h2 是 ~256 位大数，需要先实现 h2 的常量
+                // 与 ec2_scalar_mul 的兼容。未修复前不可接入任何密码学操作。
                 return point;
             }
         }

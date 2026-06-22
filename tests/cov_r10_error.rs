@@ -205,14 +205,16 @@ fn test_pks_error_table_def() {
 fn test_pks_error_from_io() {
     let io = std::io::Error::new(std::io::ErrorKind::NotFound, "f");
     let e: PksError = io.into();
-    assert!(matches!(e, PksError::IoError(_)));
+    // 铁律 19：#[from] 转换到 Io 变体（保留 source 链），而非手动 IoError(String)
+    assert!(matches!(e, PksError::Io(_)));
 }
 
 #[test]
 fn test_pks_error_from_serde() {
     let je = serde_json::from_str::<serde_json::Value>("x").unwrap_err();
     let e: PksError = je.into();
-    assert!(matches!(e, PksError::JsonError(_)));
+    // 铁律 19：#[from] 转换到 Json 变体（保留 source 链），而非手动 JsonError(String)
+    assert!(matches!(e, PksError::Json(_)));
 }
 
 #[test]

@@ -99,12 +99,8 @@ fn calc_doc_boost(
             }
         }
 
-        // 连接度
-        let degree = kg
-            .all_triples()
-            .iter()
-            .filter(|t| t.subject == *entity || t.object == *entity)
-            .count();
+        // 连接度 — 走邻居索引，避免对全图谱 O(N) filter
+        let degree = kg.find_neighbors(entity).len();
         if degree > 0 {
             boost += config.degree_boost * (degree as f64 + 1.0).ln();
         }
@@ -149,7 +145,8 @@ pub(crate) fn has_path(kg: &KnowledgeGraph, start: &str, target: &str, max_depth
             continue;
         }
 
-        for triple in kg.all_triples() {
+        // 走邻居索引，避免每层 BFS 都对全图谱做 O(N) 扫描
+        for triple in kg.find_neighbors(&entity) {
             let neighbor = if triple.subject == entity {
                 triple.object.clone()
             } else if triple.object == entity {

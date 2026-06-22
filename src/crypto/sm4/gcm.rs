@@ -18,9 +18,13 @@ use crate::error::PksResult;
 impl Sm4Cipher {
     /// CTR 模式加密（GCM 内部使用）
     ///
-    /// 返回 (密文, 最终计数器加密块)，后者用于 GHASH 标签计算。
+    /// 遵循 NIST SP 800-38D §6.2：从 inc(J0) 开始加密，J0 保留给 tag 异或。
+    /// 返回 (密文, 最终计数器加密块)，后者保留用于兼容性（外层 GCM 标签
+    /// 计算的 E_K(J0) 由 encrypt_with_random_nonce 单独算出，避免密钥流重用）。
     pub fn encrypt_ctr(&self, icb: &[u8; 16], data: &[u8]) -> (Vec<u8>, [u8; 16]) {
         let mut counter = *icb;
+        // GCM 规范：第一块 keystream 必须从 inc(J0) 开始，J0 留给 tag
+        incr_counter(&mut counter);
         let mut result = Vec::with_capacity(data.len());
 
         for chunk in data.chunks(16) {
@@ -31,7 +35,7 @@ impl Sm4Cipher {
             incr_counter(&mut counter);
         }
 
-        // 最后一个 keystream 块用于 GHASH 的最终计数器
+        // 最后一个计数器块（兼容性返回值，外层 GCM 不依赖此值算 tag）
         let tag_counter = self.encrypt_block(&counter);
         (result, tag_counter)
     }
@@ -51,11 +55,13 @@ impl Sm4Cipher {
         // GCM IV = nonce || 0x00000001
         iv[15] = 1;
 
+        // encrypt_ctr 从 inc(J0) 开始，因此此处 E_K(J0) 仅用于 tag 异或，
+        // 与密文 keystream（首块为 E_K(inc(J0))）不再重合，避免密钥流重用。
         let (ciphertext, _) = self.encrypt_ctr(&iv, plaintext);
 
         // H = E_K(0^128) — GHASH 的密钥
         let h = self.encrypt_block(&[0u8; 16]);
-        // E_K(J0) — 用于最终标签异或
+        // E_K(J0) — 仅用于最终标签异或（与 keystream 不重合）
         let e_j0 = self.encrypt_block(&iv);
         let ghash_val = ghash(&h, aad, &ciphertext);
 
@@ -112,11 +118,14 @@ impl Sm4Cipher {
     }
 }
 
-/// 128-bit 计数器加 1（大端）
+/// GCM 计数器加 1（仅递增低 32 位，遵循 NIST SP 800-38D §6.2 inc_s）
+///
+/// 规范定义：inc_s(X) = MSB_{n-32}(X) || [int(LSB_32(X)) + 1 mod 2^32]。
+/// 高 96 位（含 nonce）保持不变，避免长消息下进位污染 nonce 字段。
 fn incr_counter(counter: &mut [u8; 16]) {
-    for byte in counter.iter_mut().rev() {
-        *byte = byte.wrapping_add(1);
-        if *byte != 0 {
+    for i in (12..16).rev() {
+        counter[i] = counter[i].wrapping_add(1);
+        if counter[i] != 0 {
             break;
         }
     }

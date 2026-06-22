@@ -55,7 +55,9 @@ impl GpuContext {
         k_clamped: usize,
     ) -> Result<(vk::Buffer, vk::Buffer, vk::Buffer, vk::Buffer, u64, u64), String> {
         let values_bytes = (n * 4) as u64;
-        let indices_bytes = (n * 8) as u64;
+        // A-62 修复：indices 在 upload_topk_inputs 中以 f32 上传（见 indices_data: Vec<f32>），
+        // shader 端也声明为 float，故分配应与 values 一致使用 n*4，原先 n*8（u64）浪费 50% 显存。
+        let indices_bytes = (n * 4) as u64;
         let topk_idx_bytes = ((n / 256 + 1) * k_clamped * 4) as u64;
         let topk_val_bytes = ((n / 256 + 1) * k_clamped * 4) as u64;
         let storage = vk::BufferUsageFlags::STORAGE_BUFFER;
@@ -91,7 +93,8 @@ impl GpuContext {
         let (v_buf, i_buf, ti_buf, tv_buf, ti_bytes, tv_bytes) =
             self.create_topk_buffers(n, k_clamped)?;
         self.upload_topk_inputs(v_buf, values, i_buf, n)?;
-        let ranges = [(n * 4) as u64, (n * 8) as u64, ti_bytes, tv_bytes];
+        // A-62 修复：descriptor range 与 indices buffer 实际大小（n*4）保持一致
+        let ranges = [(n * 4) as u64, (n * 4) as u64, ti_bytes, tv_bytes];
         let ds = self.allocate_topk_descriptors([v_buf, i_buf, ti_buf, tv_buf], ranges)?;
         let push = [(n as u32).to_le_bytes(), (k_clamped as u32).to_le_bytes()].concat();
         let wg = (n as u32).div_ceil(256);
