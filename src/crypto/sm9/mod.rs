@@ -5,7 +5,7 @@
 //! - 基于标识的密钥封装/解封
 //! - 基于标识的密钥交换
 //!
-//! 数学基础：椭圆曲线上的 Tate 配对
+//! 数学基础：椭圆曲线上的 R-ate 配对
 //! 曲线：y² = x³ + b (mod p)，嵌入次数 k=12
 //! 配对：e(P, Q) ∈ GT（Fp12 目标群）
 //!
@@ -40,10 +40,10 @@ pub use pairing::scalar_mul_ec;
 pub use pairing::scalar_mul_ec_public;
 /// SM9 配对可用性检查
 pub use pairing::sm9_pairing_available;
-/// SM9 Tate 配对
-pub use pairing::tate_pairing;
-/// SM9 Tate 配对（G1×G2 版本）
-pub use pairing::tate_pairing_g2;
+/// SM9 R-ate 配对（G1×G1，调试用）
+pub use pairing::sm9_pairing_g1;
+/// SM9 R-ate 配对 e(P, Q)：G1 × G2 → GT
+pub use pairing::sm9_pairing;
 /// SM9 签名
 pub use sign::Sm9Signature;
 /// SM9 密钥解封

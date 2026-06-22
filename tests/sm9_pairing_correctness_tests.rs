@@ -19,7 +19,7 @@ use pks_db::crypto::ec::{EcPoint, Sm9Curve};
 use pks_db::crypto::field::{Fp, Fp12};
 use pks_db::crypto::sm9::{
     ec2_is_on_curve, ec2_scalar_mul, g2_generator, scalar_mul_ec, sm9_pairing_available,
-    tate_pairing_g2,
+    sm9_pairing,
 };
 
 fn curve() -> Sm9Curve {
@@ -86,7 +86,7 @@ fn test_pairing_non_degenerate() {
     let curve = curve();
     let g1 = g1_generator(&curve);
     let g2 = g2_generator(&curve);
-    let result = tate_pairing_g2(&g1, &g2, &curve);
+    let result = sm9_pairing(&g1, &g2, &curve);
     let one = Fp12::one(curve.p);
     assert!(result != one, "配对 e(G1, G2) 不应等于单位元");
 }
@@ -99,8 +99,8 @@ fn test_pairing_bilinearity_g1_side() {
     let g2 = g2_generator(&curve);
     let a = u256(7);
     let ag1 = scalar_mul_ec(&a, &g1, &curve);
-    let left = tate_pairing_g2(&ag1, &g2, &curve);
-    let base = tate_pairing_g2(&g1, &g2, &curve);
+    let left = sm9_pairing(&ag1, &g2, &curve);
+    let base = sm9_pairing(&g1, &g2, &curve);
     let right = base.pow(&a);
     assert_eq!(left, right, "配对双线性 e(aP, Q) == e(P, Q)^a");
 }
@@ -113,8 +113,8 @@ fn test_pairing_bilinearity_g2_side() {
     let g2 = g2_generator(&curve);
     let b = u256(11);
     let bg2 = ec2_scalar_mul(&b, &g2, &curve);
-    let left = tate_pairing_g2(&g1, &bg2, &curve);
-    let base = tate_pairing_g2(&g1, &g2, &curve);
+    let left = sm9_pairing(&g1, &bg2, &curve);
+    let base = sm9_pairing(&g1, &g2, &curve);
     let right = base.pow(&b);
     assert_eq!(left, right, "配对双线性 e(P, bQ) == e(P, Q)^b");
 }

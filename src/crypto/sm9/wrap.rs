@@ -1,7 +1,7 @@
 //! SM9 密钥封装与解封
 //!
 //! 基于 GM/T 0044-2025 国家标准。
-//! 使用 Tate 配对实现基于标识的密钥封装/解封。
+//! 使用 R-ate 配对实现基于标识的密钥封装/解封。
 //!
 //! 实现成熟度: [Partial]（算法已实现并带 `sm9_pairing_available` 守卫，但 G2 运算存在已知 bug，配对正常路径未充分验证）
 
@@ -36,7 +36,7 @@ pub fn sm9_wrap(
     let g1 = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
 
     // 1. g = e(P1, Ppub) — H49 修复：使用 G2 版本配对
-    let g_gt = super::pairing::tate_pairing_g2(&g1, master_public, &curve);
+    let g_gt = super::pairing::sm9_pairing(&g1, master_public, &curve);
 
     // H53 修复：添加最大重试次数，防止无限循环
     const MAX_RETRIES: usize = 100;
@@ -104,7 +104,7 @@ pub fn sm9_unwrap(
     let r_point = EcPoint::new(Fp::new(r_x, curve.p), Fp::new(r_y, curve.p));
 
     // 2. w' = e(R, Ppub)（G1×G2 配对，与 wrap 中 e(P1, Ppub)^r 一致）
-    let w = super::pairing::tate_pairing_g2(&r_point, master_public, &curve);
+    let w = super::pairing::sm9_pairing(&r_point, master_public, &curve);
 
     // 3. K = KDF(w || ID, klen)
     let w_bytes = fp12_to_bytes(&w);

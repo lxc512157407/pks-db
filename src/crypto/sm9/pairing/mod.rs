@@ -43,7 +43,7 @@ pub fn ec_add(p1: &EcPoint, p2: &EcPoint, curve: &Sm9Curve) -> EcPoint {
 }
 
 // ═══════════════════════════════════════════════════════════════
-// Tate 配对实现
+// SM9 R-ate 配对 API
 // ═══════════════════════════════════════════════════════════════
 
 /// 当前构建是否具备标准 SM9 G1×G2 非退化配对能力。
@@ -51,8 +51,8 @@ pub fn sm9_pairing_available() -> bool {
     true
 }
 
-/// Tate 配对实现（Miller Loop + Final Exponentiation）。
-pub fn tate_pairing(p: &EcPoint, q: &EcPoint, curve: &Sm9Curve) -> Fp12 {
+/// SM9 配对 G1×G1（主要用于调试/内部测试，标准 SM9 操作使用 G1×G2 版本）。
+pub fn sm9_pairing_g1(p: &EcPoint, q: &EcPoint, curve: &Sm9Curve) -> Fp12 {
     let f = miller_loop(p, q, &curve.n, curve);
     final_exponentiation(&f, curve)
 }
@@ -61,7 +61,7 @@ pub fn tate_pairing(p: &EcPoint, q: &EcPoint, curve: &Sm9Curve) -> Fp12 {
 ///
 /// P ∈ G1（Fp 点），Q ∈ G2（Fp2 点）。
 /// 算法：R-ate Miller loop（循环 T=6s+2，66 位）+ Frobenius 收尾两步 + 最终幂指数。
-pub fn tate_pairing_g2(p: &EcPoint, q: &EcPoint2, curve: &Sm9Curve) -> Fp12 {
+pub fn sm9_pairing(p: &EcPoint, q: &EcPoint2, curve: &Sm9Curve) -> Fp12 {
     let f = miller_loop_r_ate(q, p, curve);
     final_exponentiation(&f, curve)
 }

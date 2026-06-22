@@ -1,7 +1,7 @@
 //! SM9 数字签名（签名与验签）
 //!
 //! 基于 GM/T 0044-2025 国家标准。
-//! 使用 Tate 配对实现基于标识的数字签名。
+//! 使用 R-ate 配对实现基于标识的数字签名。
 //!
 //! 实现成熟度: [Partial]（算法已实现，依赖 G2/配对运算，配对正确性测试部分 `#[ignore]`）
 
@@ -39,7 +39,7 @@ impl Sm9Signature {
         let g1 = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
 
         // 1. g = e(P1, Ppub) — H49: Ppub ∈ G2，使用 G2 配对
-        let g_gt = super::pairing::tate_pairing_g2(&g1, &user_key.master_public, &curve);
+        let g_gt = super::pairing::sm9_pairing(&g1, &user_key.master_public, &curve);
 
         // H53 修复：添加最大重试次数，防止无限循环
         const MAX_RETRIES: usize = 100;
@@ -105,7 +105,7 @@ impl Sm9Signature {
         let g1 = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
 
         // 1. g = e(P1, Ppub) — P1 ∈ G1, Ppub ∈ G2
-        let g_gt = super::pairing::tate_pairing_g2(&g1, master_public, &curve);
+        let g_gt = super::pairing::sm9_pairing(&g1, master_public, &curve);
 
         // 2. t = g^h
         let t = g_gt.pow(&sig.h);
@@ -122,7 +122,7 @@ impl Sm9Signature {
         let p_point = ec2_add(&h1_p2, master_public, &curve);
 
         // 5. u = e(S, P) — S ∈ G1, P ∈ G2
-        let u = super::pairing::tate_pairing_g2(&sig.s, &p_point, &curve);
+        let u = super::pairing::sm9_pairing(&sig.s, &p_point, &curve);
 
         // 6. w' = u · t
         let w_prime = u.mul(&t);

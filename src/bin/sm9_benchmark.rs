@@ -10,7 +10,7 @@ use pks_db::crypto::field::Fp;
 use pks_db::crypto::ec::{EcPoint, Sm9Curve};
 use pks_db::crypto::sm9::{
     Sm9MasterKey, Sm9Signature,
-    sm9_wrap, sm9_unwrap, tate_pairing_g2,
+    sm9_wrap, sm9_unwrap, sm9_pairing,
 };
 
 const DEFAULT_ITER: u32 = 10;
@@ -98,7 +98,7 @@ fn main() {
         p!("解密(unwrap) SKIP");
     }
 
-    // 7. Tate 配对
+    // 7. R-ate 配对
     {
         let curve = Sm9Curve::params();
         let g1 = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
@@ -106,7 +106,7 @@ fn main() {
         let c = &curve;
         let g1r = &g1;
         let g2r = &g2;
-        bench("Tate配对", iters, || { tate_pairing_g2(g1r, g2r, c); Some(true) }, &mut f);
+        bench("R-ate配对", iters, || { sm9_pairing(g1r, g2r, c); Some(true) }, &mut f);
     }
 
     p!("");

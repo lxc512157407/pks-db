@@ -57,8 +57,10 @@ impl Fp {
 
     /// 乘法
     pub fn mul(&self, other: &Self) -> Self {
+        // 使用 Barrett 约简快速路径（O(n) 乘法）替代二进制长除法（O(n²) 除法）
+        // x86_64 + BMI2 时还叠加 MULX 指令加速宽乘
         Self {
-            v: self.v.mul_mod(&other.v, &self.p),
+            v: super::montgomery::mul_mod_fast(&self.v, &other.v, &self.p),
             p: self.p,
         }
     }
@@ -66,7 +68,7 @@ impl Fp {
     /// 平方
     pub fn sqr(&self) -> Self {
         Self {
-            v: self.v.sqr_mod(&self.p),
+            v: super::montgomery::sqr_mod_fast(&self.v, &self.p),
             p: self.p,
         }
     }

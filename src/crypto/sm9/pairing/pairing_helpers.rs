@@ -145,12 +145,12 @@ pub fn add_and_line(v: &EcPoint, p: &EcPoint, q: &EcPoint, curve: &Sm9Curve) -> 
 // GPU 批量运算
 // ═══════════════════════════════════════════════════════════════
 
-/// GPU 批量 Tate 配对
+/// GPU 批量 SM9 配对
 ///
 /// 并行执行 Miller Loop + Final Exponentiation，批量计算多组点的配对值。
 #[cfg(feature = "gpu")]
 #[allow(dead_code)]
-pub fn gpu_batch_tate_pairing(
+pub fn gpu_batch_pairing(
     points_p: &[EcPoint],
     points_q: &[EcPoint],
     curve: &Sm9Curve,
