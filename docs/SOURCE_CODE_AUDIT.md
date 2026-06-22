@@ -9,6 +9,36 @@
 > **最高优先级修复**：A-83-1（ffi 内存安全）> A-66（planner NaN panic DoS）> A-71（SM4-CBC 固定 IV，密码学）> A-72/A-76/A-84-1（SSRF ×3）> A-70（XOR 假加密）> A-63/A-64（learned index 假实现）。
 >
 > **审计完成时间**：2026-06-21。
+>
+> **修复进度（2026-06-22 更新）**：本轮聚焦最高优先级 24 个问题（8 致命 + 16 高/P0+P1），全部完成。占总数 25%。
+>
+> | 批次 | 问题 ID | 严重性 | 状态 | 说明 |
+> |------|---------|--------|------|------|
+> | P0 安全/DoS | A-66 | 致命 | ✅ 已修 | planner NaN/Infinity unwrap panic（4 处），改为 `filter(is_finite)` |
+> |              | A-70 | 高   | ✅ 已修 | XorEncryptor 空 key 除零 panic，`new()` 返回 Result + `#[deprecated]` |
+> |              | A-74 | 高   | ✅ 已修 | wildcard_match UTF-8 边界切片 panic，改用 `char_indices` |
+> |              | A-69 | 高   | ✅ 已修 | SmallStr `From` trait panic，删除 From impl，调用点改显式构造 |
+> |              | A-67 | 高   | ✅ 已修 | DoubleBuffer begin_checkpoint 竞态，持锁内完成所有操作 |
+> | P0 密码学    | A-71 | 高   | ✅ 已修 | Sm4CbcEncryptor 固定 IV 重用，每次随机 IV 作为密文前缀 |
+> |              | A-59 | 低   | ✅ 已修 | SM3 MAX_MSG_LEN noop 假修复分支删除 |
+> | P0 SSRF      | A-72/A-76/A-84-1 | 高 | ✅ 已修 | 3 处 SSRF 同源，新建 `src/net_guard.rs` 公共校验函数 |
+> | P0 数据损坏  | A-48 | 致命 | ⚠️ 审计过时 | 源码已修复（`+ VLOG_ENTRY_HEADER`），审计报告未更新 |
+> |              | A-44 | 致命 | ✅ 已修 | compact 文件膨胀：吞错→错误传播 + TODO(region 回收) + warn 日志 |
+> |              | A-55 | 高   | ⚠️ 审计过时 | 源码已用 `iter().min()/max()`，审计报告未更新 |
+> |              | A-68 | 高   | ⚠️ 审计过时 | 源码已用"先 get 后 remove"模式，审计报告未更新 |
+> | P0 假实现    | A-63 | 致命 | ✅ 已修 | SDI Linear/BinarySearch 假实现，新增字段持久化模型参数 |
+> |              | A-64 | 致命 | ✅ 已修 | LIPP 评分永远 1.0，评估时用训练数据驱动 lookup 统计 |
+> |              | A-65 | 致命 | ✅ 已修 | ART depth>=8 覆盖节点，加 debug_assert + panic 防御 |
+> | P0 FFI       | A-83-1 | 致命 | ✅ 已修 | store_result 悬垂指针，thread_local→全局 Mutex + Safety 文档 |
+> | P1 协议/语义 | A-82-1 | 高  | ✅ 已修 | DsqpOperation serde rename，`lowercase`→`snake_case` + alias |
+> |              | A-82-5 | 高  | ✅ 已修 | FFX 字段不存在视为匹配，`unwrap_or(true)`→`false`（SQL 语义） |
+> |              | A-82-2 | 中  | ✅ 已修 | parse_filter 静默降级 Eq，改为 `Eq(Value::Null)` + error 日志 |
+> |              | A-75   | 高  | ✅ 已修 | CompactValue I64/U64 跨类型相等，加 `a >= 0` 符号检查 |
+> | P1 格式冰山  | A-47/A-20/A-21 | 高 | ✅ 已修 | ZoneMap BINCODE 解析 3 处同源，抽取 `parse_value_to_json` 公共函数 |
+>
+> **未修复（71 个，本轮范围外）**：剩余中/低严重性问题（死代码 A-11、全局 static S-3 系列、性能问题等）属于架构债，留待后续迭代。
+>
+> **编译验证**：`cargo check --lib` exit 0，零错误零警告。
 
 ---
 

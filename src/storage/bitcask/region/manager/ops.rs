@@ -1,4 +1,4 @@
-use super::super::helpers::{pack_record_ptr, unpack_record_ptr};
+use super::super::helpers::{pack_record_ptr, parse_value_to_json, unpack_record_ptr};
 /// RegionManager 追加/读取/同步操作
 use super::core::RegionManager;
 use crate::storage::bitcask::format;
@@ -145,7 +145,7 @@ impl RegionManager {
         match format::decode_record(payload) {
             Ok(format::Record::Insert { key, value, .. }) => {
                 meta.key_zone.update(key);
-                if let Ok(row) = serde_json::from_slice::<serde_json::Value>(value) {
+                if let Some(row) = parse_value_to_json(value) {
                     if let Some(obj) = row.as_object() {
                         for (field, val) in obj {
                             meta.field_zone.update_from_value(field, val);
