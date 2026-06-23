@@ -3,9 +3,10 @@
 //! 用法: cargo run --release --bin sm9_benchmark [iterations]
 //! 输出: sm9_bench_result.txt
 
+use pks_db::crypto::big_int::U256;
 use pks_db::crypto::ec::{EcPoint, Sm9Curve};
-use pks_db::crypto::field::Fp;
-use pks_db::crypto::sm9::{sm9_pairing, sm9_unwrap, sm9_wrap, Sm9MasterKey, Sm9Signature};
+use pks_db::crypto::field::{montgomery, Fp};
+use pks_db::crypto::sm9::{sm9_pairing, sm9_unwrap, Sm9MasterKey, Sm9Session, Sm9Signature};
 use std::io::Write;
 use std::time::Instant;
 
@@ -82,6 +83,25 @@ fn main() {
             || Some(Sm9Signature::verify(mp, uid, msg, &sc)),
             &mut f,
         );
+
+        // Phase 3E：事务级重复验签缓存对比。
+        // 踩坑记录：这里不会缓存签名结果，也不会跳过 pairing/final exponentiation；
+        // 只复用同一事务内确定性的 H1(ID) 与 Q_ID=[H1]P2+Ppub，用于量化服务端重复 ID 场景收益。
+        let mut session = Sm9Session::new(&master);
+        let sc = s.clone();
+        bench(
+            "验签(Sm9Session重复ID)",
+            iters,
+            || Some(session.verify(uid, msg, &sc)),
+            &mut f,
+        );
+        let stats = session.stats();
+        let _ = writeln!(
+            f,
+            "Sm9Session stats: id_hits={} id_misses={}",
+            stats.id_hits, stats.id_misses
+        );
+        let _ = f.flush();
     } else {
         p!("验签 SKIP");
     }
@@ -93,7 +113,7 @@ fn main() {
         let mut durs = Vec::new();
         for _ in 0..iters {
             let t0 = Instant::now();
-            if let Ok((_, e)) = sm9_wrap(&master.master_public, uid, klen) {
+            if let Ok((_, e)) = master.wrap_key(uid, klen) {
                 durs.push(t0.elapsed());
                 ok += 1;
                 enc = Some(e);
@@ -136,10 +156,61 @@ fn main() {
         );
     }
 
+    // 8. Fp 微基准：用于 Phase 3C 接入评估。
+    // 踩坑记录：当前 Montgomery 路径是“语义正确优先基线”，内部用普通模乘表达 a·b·R⁻¹，
+    // 不是最终 CIOS hot loop。这里的结果只用于判断“现在是否值得替换主路径”。
+    bench_fp_micro(iters, &mut f);
+
     p!("");
     p!("Done.");
     drop(f);
     eprintln!("Done. See sm9_bench_result.txt");
+}
+
+fn bench_fp_micro(iters: u32, out: &mut std::fs::File) {
+    let curve = Sm9Curve::params();
+    let p = curve.p;
+    let a = U256::new(
+        0x0123_4567_89AB_CDEF,
+        0xFEDC_BA98_7654_3210,
+        0x0F0F_F0F0_AAAA_5555,
+        0x1234_5678_9ABC_DEF0,
+    );
+    let b = U256::new(
+        0x1111_2222_3333_4444,
+        0x5555_6666_7777_8888,
+        0x9999_AAAA_BBBB_CCCC,
+        0x0DDD_EEEE_FFFF_0001,
+    );
+    let inner = 1_000u32;
+
+    bench(
+        "Fp Barrett mul x1000",
+        iters,
+        || {
+            let mut acc = a;
+            for _ in 0..inner {
+                acc = montgomery::mul_mod_fast(&acc, &b, &p);
+            }
+            Some(acc)
+        },
+        out,
+    );
+
+    let am = montgomery::to_montgomery(&a, &p);
+    let bm = montgomery::to_montgomery(&b, &p);
+    bench(
+        "Fp Montgomery semantic mul x1000",
+        iters,
+        || {
+            let mut acc = am;
+            for _ in 0..inner {
+                acc = montgomery::montgomery_mul_cios(&acc, &bm, &p);
+            }
+            Some(montgomery::from_montgomery(&acc, &p))
+        },
+        out,
+    );
 }
 
 fn bench<F, T>(name: &str, iters: u32, mut f: F, out: &mut std::fs::File)

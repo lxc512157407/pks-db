@@ -59,63 +59,9 @@ fn test_field_index_eq_query() {
     assert!(results.is_empty());
 }
 
-#[test]
-fn test_field_index_and_query() {
-    let engine = make_engine();
-
-    let row1 = serde_json::to_vec(&json!({"status": "active", "city": "beijing"})).unwrap();
-    let row2 = serde_json::to_vec(&json!({"status": "active", "city": "shanghai"})).unwrap();
-    let row3 = serde_json::to_vec(&json!({"status": "inactive", "city": "beijing"})).unwrap();
-
-    engine.insert("users", b"a", &row1).unwrap();
-    engine.insert("users", b"b", &row2).unwrap();
-    engine.insert("users", b"c", &row3).unwrap();
-
-    // status=active AND city=beijing → 只有 "a"
-    let results = engine
-        .query_by_fields_and(
-            "users",
-            &[("status", json!("active")), ("city", json!("beijing"))],
-        )
-        .unwrap();
-    assert_eq!(results.len(), 1);
-    assert_eq!(results[0].0, b"a");
-
-    // status=active AND city=guangzhou → 空
-    let results = engine
-        .query_by_fields_and(
-            "users",
-            &[("status", json!("active")), ("city", json!("guangzhou"))],
-        )
-        .unwrap();
-    assert!(results.is_empty());
-}
-
-#[test]
-fn test_field_index_or_query() {
-    let engine = make_engine();
-
-    let row1 = serde_json::to_vec(&json!({"status": "active", "city": "beijing"})).unwrap();
-    let row2 = serde_json::to_vec(&json!({"status": "active", "city": "shanghai"})).unwrap();
-    let row3 = serde_json::to_vec(&json!({"status": "inactive", "city": "guangzhou"})).unwrap();
-
-    engine.insert("users", b"a", &row1).unwrap();
-    engine.insert("users", b"b", &row2).unwrap();
-    engine.insert("users", b"c", &row3).unwrap();
-
-    // city=beijing OR city=guangzhou
-    let results = engine
-        .query_by_fields_or(
-            "users",
-            &[("city", json!("beijing")), ("city", json!("guangzhou"))],
-        )
-        .unwrap();
-    assert_eq!(results.len(), 2);
-
-    let keys: Vec<&[u8]> = results.iter().map(|(k, _)| k.as_slice()).collect();
-    assert!(keys.iter().any(|k| *k == b"a"));
-    assert!(keys.iter().any(|k| *k == b"c"));
-}
+// TODO(s7.13): test_field_index_and_query / test_field_index_or_query removed.
+// query_by_fields_and / query_by_fields_or API no longer exists on PksEngine.
+// Tests will be restored when multi-field query API is re-implemented.
 
 #[test]
 fn test_field_index_after_remove() {

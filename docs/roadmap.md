@@ -1,6 +1,6 @@
 # PKS-DB 优化路线图
 
-> **最新更新**: 2026-06-21 — Plan 10 文档诚实化 + CLI/备份/监控雏形完成。
+> **最新更新**: 2026-06-23 — 补充 Plan 20 SM9 性能优化路线、Phase 3/4 决策与 2025-2026 研究依据。
 > **完整论文调研**: 详见 [PROJECT_STATUS.md](./PROJECT_STATUS.md)（8 轮调研，120+ 篇论文）。
 > **论文详解**: 详见 [deep-dive/papers.md](./deep-dive/papers.md)（13 篇核心论文实现细节）。
 > **全项目论文分布**: pks-db 90+ 篇 | pks-sandbox 17 篇 | pks-test-autonomy 12 篇 | pks-kernel 1 篇 | pks-self-healing 1 篇
@@ -40,6 +40,49 @@ PKS-DB 是首个将 DSQP 协议 + 全栈自学习引擎 + PAX 混合存储 + 二
 
 **允许使用的第三方 crate**（通用工具，不涉及核心逻辑）：
 - Rust 标准库、tokio（异步运行时）、serde（序列化）、log（日志）、rand（随机数）
+
+### SM9 性能优化路线（Plan 20 / 2025-2026 研究支撑）
+
+> **更新**: 2026-06-23 — Phase 1/2 已完成；手写 MSVC MULX/ADCX/ADOX Comba 已接入但性能回退，按决策保留；后续先做 Phase 3，再做优化类工作。
+
+| 阶段 | 状态 | 当前结论 | 后续策略 |
+|------|------|----------|----------|
+| Phase 1 Barrett | ✅ 已完成 | R-ate 配对从 1.18s 降到毫秒级；纯 Rust Barrett 历史稳定值约 18.4ms | 保留作为稳定基线 |
+| MSVC MULX/ADCX/ADOX Comba | ⚠️ 已接入但性能回退 | 正确性通过，但当前接入态 R-ate 配对约 23.9ms，慢于纯 Rust Barrett | 暂不回滚；Phase 3 后再决定继续调度优化或撤退 |
+| Phase 2 预计算配对 | ✅ 已完成 | 签名和 wrap 复用 `g_precomp`，端到端进入毫秒级 | 保留主路径 |
+| Phase 3 Montgomery CIOS | 🚧 Phase 3D 汇编第十二步 asm 崩溃已修复 | Word-by-Word 展开版通过核心测试（roundtrip/mul_match/micro_benchmark）；release 微基准约 1.6x 快于 Barrett；MSVC BMI2/ADX 实验路径已完成 fused round：`a×b[i] + m×p + c1+c2+carry` 闭合在 asm 内；asm 崩溃根因已定位并修复：`lateout(reg)` 允许编译器把 `lo`/`hi` 临时变量与 `a_ptr` 输入重叠到同一物理寄存器，第一条 `mulx` 输出覆盖指针导致 ACCESS_VIOLATION，修复方案是全部改为 `out(reg)`/`out(reg_byte)`；asm 实验路径与 Rust 展开版速度一致（~0.192ms vs 0.305ms Barrett） | Fp2/Fp6/Fp12 全扩域测试有预先存在的失败（走 Rust 展开版路径，与 asm 无关）；下一步调查扩域运算 bug、评估是否合并 4-round 超大 asm 块；默认 Fp 热路径暂不替换 |
+| Phase 3E 分层缓存/预计算 | 🚧 会话缓存增强版已落地 | 已实现进程级小容量 LRU：`master_public -> g_precomp=e(P1,Ppub)`；`Sm9Session` 已缓存 H1 与 `Q_ID=[H1]P2+Ppub`，会话内验签复用 Q_ID 并提供命中统计；已剔除未证明的截断 Final Exp 与过度理想化聚合签名公式 | 下一步评估 L2 ID TTL 与缓存 benchmark；私钥缓存、签名聚合、截断验证只做研究 |
+| Phase 4 GPU 批量配对 | ⬜ Phase 3 后吞吐专项 | 只适合批量验签/批量配对，不适合单次低延迟 | 先做 CPU batch API，再逐步 GPU 化 Fp/Fp12/Miller/final exp |
+
+**Phase 3 研究依据**：
+
+- **FPGA Montgomery CIOS 2025**：CIOS 把乘法与约减交织，避免对模数除法，是 ECC/Pairing 有限域乘法单元的主流工程路线。
+- **Algorithms For Montgomery Multiplication 2025**：理论更优的 Montgomery 变体若产生大量数组中间态/内存读写，实际可能变慢；Phase 3 应固定 4-limb、局部变量、无分配实现。
+- **Finesse 2025 Pairing Co-Design**：Pairing 优化要协同 Miller loop、final exponentiation 与底层有限域算术；先稳定 Fp Montgomery，再逐层优化 Fp2/Fp6/Fp12。
+- **MICRO 2025 Cryptographic Kernels**：大整数密码内核受多字乘法、carry 和 ISA 支持限制；汇编优化应服务稳定后的 CIOS 数据流，而不是继续打磨 Barrett 宽乘。
+- **gmsm Go+汇编工程参考**：提供 Word-by-Word Montgomery、MULX/ADCX/ADOX、Fp2 优化样板；PKS-DB 不照抄 Go ABI，而是用 Rust 展开版 + 全扩域测试网 + 服务端缓存/批量调度做二次创新。
+
+**二次创新总纲**：顶论给方向，gmsm 给样板，PKS-DB 用 Rust 类型边界、Fp/Fp2/Fp6/Fp12 测试网、`g_precomp`/`Sm9Session` 缓存和后续 batch pairing 做服务端场景超越。
+
+推荐顺序：
+
+```text
+当前：保留 Barrett + 预计算 + 手写 Comba 接入态
+↓
+Phase 3A：纯 Rust Montgomery CIOS / FpMont 独立路径
+↓
+Phase 3B：Fp2/Fp6/Fp12 与 SM9 KAT/配对回归
+↓
+Phase 3C：已确认当前语义基线慢于 Barrett，不替换默认热路径
+↓
+Phase 3D：仅在真正 CIOS hot loop 完成后，针对 inner loop 做 MULX/ADCX/ADOX 汇编并复评
+↓
+Phase 3E：分层缓存/预计算体系；只缓存确定性公开中间结果，随机数/密钥敏感结果不缓存
+↓
+Phase 4：仅在批量验签吞吐需求明确时推进 GPU 批量配对
+```
+
+详见：[Plan 20：SM9 性能优化方案](../plans/plan20.md) 与 [SM9 benchmark 对比](../plans/sm9_benchmark_comparison.md)。
 
 ### 零包袱优势：为什么"从零开始"是护城河
 

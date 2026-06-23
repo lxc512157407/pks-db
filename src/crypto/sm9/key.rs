@@ -13,15 +13,67 @@ use super::super::field::{Fp, Fp12};
 use super::super::rng;
 use super::g2::{ec2_scalar_mul, g2_generator, EcPoint2};
 use crate::error::{PksError, PksResult};
+use std::sync::{Mutex, OnceLock};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-/// 计算预计算配对值 g = e(P₁, P_pub)，用于签名加速
+const G_PRECOMP_CACHE_CAP: usize = 8;
+type GPrecompCacheKey = [u64; 16];
+
+static G_PRECOMP_CACHE: OnceLock<Mutex<Vec<(GPrecompCacheKey, Fp12)>>> = OnceLock::new();
+
+fn g_precomp_cache_key(master_public: &EcPoint2) -> GPrecompCacheKey {
+    let x = &master_public.x;
+    let y = &master_public.y;
+    [
+        x.a.v.words[0],
+        x.a.v.words[1],
+        x.a.v.words[2],
+        x.a.v.words[3],
+        x.b.v.words[0],
+        x.b.v.words[1],
+        x.b.v.words[2],
+        x.b.v.words[3],
+        y.a.v.words[0],
+        y.a.v.words[1],
+        y.a.v.words[2],
+        y.a.v.words[3],
+        y.b.v.words[0],
+        y.b.v.words[1],
+        y.b.v.words[2],
+        y.b.v.words[3],
+    ]
+}
+
+/// 计算预计算配对值 g = e(P₁, P_pub)，用于签名加速。
 ///
 /// P₁ 是 G1 生成元（固定值），P_pub 是主公钥（G2 点）。
-/// 预计算后签名不再需要运行配对运算（1.2s → 0.05s）。
-fn compute_g_precomp(curve: &Sm9Curve, master_public: &EcPoint2) -> Fp12 {
+/// Phase 3E 增加了进程级小缓存：缓存键只包含公开主公钥坐标，不包含随机数、
+/// 密文、会话密钥或用户私钥材料。
+///
+/// 踩坑记录：SM9 加密/签名协议本身含随机数，不能缓存最终签名、密文或 KDF 会话密钥；
+/// 这里只缓存确定性的公开 pairing 中间值 `e(P₁, P_pub)`，和 Phase 2 的 master-key
+/// 生命周期缓存语义一致，用于避免 `from_private_key()` / `verify()` / `wrap()` 重复计算同一值。
+pub(crate) fn compute_g_precomp(curve: &Sm9Curve, master_public: &EcPoint2) -> Fp12 {
+    let key = g_precomp_cache_key(master_public);
+    let cache = G_PRECOMP_CACHE.get_or_init(|| Mutex::new(Vec::new()));
+
+    if let Ok(mut entries) = cache.lock() {
+        if let Some(pos) = entries.iter().position(|(cached_key, _)| *cached_key == key) {
+            let (_, value) = entries.remove(pos);
+            entries.insert(0, (key, value));
+            return value;
+        }
+    }
+
     let g1 = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
-    super::pairing::sm9_pairing(&g1, master_public, curve)
+    let value = super::pairing::sm9_pairing(&g1, master_public, curve);
+
+    if let Ok(mut entries) = cache.lock() {
+        entries.insert(0, (key, value));
+        entries.truncate(G_PRECOMP_CACHE_CAP);
+    }
+
+    value
 }
 
 /// SM9 主密钥（KGC — 密钥生成中心）
@@ -72,6 +124,11 @@ impl Sm9MasterKey {
                 g_precomp,
             });
         }
+    }
+
+    /// 使用预计算配对值进行 SM9 密钥封装
+    pub fn wrap_key(&self, id: &[u8], key_length: usize) -> PksResult<(Vec<u8>, Vec<u8>)> {
+        super::wrap::sm9_wrap_with_g_precomp(&self.g_precomp, id, key_length)
     }
 
     /// 为用户标识生成私钥

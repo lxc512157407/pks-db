@@ -8,7 +8,7 @@
 use super::super::big_int::U256;
 use super::super::constant_time::crypto_retry_backoff;
 use super::super::ec::{EcPoint, Sm9Curve};
-use super::super::field::Fp;
+use super::super::field::{Fp, Fp12};
 use super::super::rng;
 use super::g2::EcPoint2;
 use super::key::{fp12_to_bytes, kdf};
@@ -35,9 +35,34 @@ pub fn sm9_wrap(
     let curve = Sm9Curve::params();
     let g1 = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
 
-    // 1. g = e(P1, Ppub) — H49 修复：使用 G2 版本配对
-    let g_gt = super::pairing::sm9_pairing(&g1, master_public, &curve);
+    // 1. g = e(P1, Ppub) — H49 修复：使用 G2 版本配对。
+    // Phase 3E：该值只依赖公开主公钥，确定且无随机数，走进程级小缓存。
+    let g_gt = super::key::compute_g_precomp(&curve, master_public);
+    sm9_wrap_with_g(&g1, &g_gt, id, key_length, &curve)
+}
 
+pub(crate) fn sm9_wrap_with_g_precomp(
+    g_precomp: &Fp12,
+    id: &[u8],
+    key_length: usize,
+) -> PksResult<(Vec<u8>, Vec<u8>)> {
+    if !super::pairing::sm9_pairing_available() {
+        return Err(PksError::InvalidOperation(
+            "SM9 密钥封装需要标准 G1×G2 非退化配对，当前构建未实现 G2/Fp2 点模型".into(),
+        ));
+    }
+    let curve = Sm9Curve::params();
+    let g1 = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
+    sm9_wrap_with_g(&g1, g_precomp, id, key_length, &curve)
+}
+
+fn sm9_wrap_with_g(
+    g1: &EcPoint,
+    g_gt: &Fp12,
+    id: &[u8],
+    key_length: usize,
+    curve: &Sm9Curve,
+) -> PksResult<(Vec<u8>, Vec<u8>)> {
     // H53 修复：添加最大重试次数，防止无限循环
     const MAX_RETRIES: usize = 100;
     for retry in 0..MAX_RETRIES {

@@ -8,7 +8,7 @@
 
 use pks_db::crypto::big_int::U256;
 use pks_db::crypto::ec::Sm9Curve;
-use pks_db::crypto::field::{Fp, Fp12, Fp2, Fp6};
+use pks_db::crypto::field::{montgomery, Fp, Fp12, Fp2, Fp6};
 
 fn curve() -> Sm9Curve {
     Sm9Curve::params()
@@ -20,6 +20,10 @@ fn fp(p: U256, v: u64) -> Fp {
 
 fn fp2(p: U256, a: u64, b: u64) -> Fp2 {
     Fp2::new(fp(p, a), fp(p, b))
+}
+
+fn u256_words(w0: u64, w1: u64, w2: u64, w3: u64) -> U256 {
+    U256::new(w0, w1, w2, w3)
 }
 
 fn fp6(p: U256, ax: u64, ay: u64, bx: u64, by: u64, cx: u64, cy: u64) -> Fp6 {
@@ -35,6 +39,449 @@ fn sample_fp12(p: U256) -> Fp12 {
     Fp12 {
         a: fp6(p, 1, 2, 3, 4, 5, 6),
         b: fp6(p, 7, 8, 9, 10, 11, 12),
+    }
+}
+
+// ═════════════════════════════════════════════════════════════════
+// 快速宽乘回归测试（MULX/Barrett 基础）
+// ═════════════════════════════════════════════════════════════════
+
+#[test]
+fn montgomery_mul_wide_fast_matches_reference() {
+    let cases = [
+        (u256_words(0, 0, 0, 0), u256_words(0, 0, 0, 0)),
+        (u256_words(1, 0, 0, 0), u256_words(u64::MAX, 0, 0, 0)),
+        (
+            u256_words(u64::MAX, u64::MAX, u64::MAX, u64::MAX),
+            u256_words(u64::MAX, u64::MAX, u64::MAX, u64::MAX),
+        ),
+        (
+            u256_words(
+                0x0123_4567_89AB_CDEF,
+                0xFEDC_BA98_7654_3210,
+                0x0F0F_F0F0_AAAA_5555,
+                0xDEAD_BEEF_CAFE_BABE,
+            ),
+            u256_words(
+                0x1111_2222_3333_4444,
+                0x5555_6666_7777_8888,
+                0x9999_AAAA_BBBB_CCCC,
+                0xDDDD_EEEE_FFFF_0001,
+            ),
+        ),
+    ];
+
+    for (a, b) in cases {
+        let fast = montgomery::mul_wide_fast(&a, &b);
+        let reference = a.mul_wide(&b).words;
+        assert_eq!(
+            fast, reference,
+            "mul_wide_fast 必须与 U256::mul_wide 完全一致"
+        );
+    }
+}
+
+fn montgomery_cases(p: U256) -> [U256; 10] {
+    [
+        U256::ZERO,
+        U256::ONE,
+        u256_words(2, 0, 0, 0),
+        p.sub_mod256(&U256::ONE),
+        p.sub_mod256(&u256_words(2, 0, 0, 0)),
+        u256_words(
+            0x0123_4567_89AB_CDEF,
+            0xFEDC_BA98_7654_3210,
+            0x0F0F_F0F0_AAAA_5555,
+            0x1234_5678_9ABC_DEF0,
+        ),
+        u256_words(
+            0x1111_2222_3333_4444,
+            0x5555_6666_7777_8888,
+            0x9999_AAAA_BBBB_CCCC,
+            0x0DDD_EEEE_FFFF_0001,
+        ),
+        u256_words(
+            0xDEAD_BEEF_CAFE_BABE,
+            0x0123_4567_89AB_CDEF,
+            0x2222_3333_4444_5555,
+            0x0888_9999_AAAA_BBBB,
+        ),
+        u256_words(
+            0xAAAA_AAAA_5555_5555,
+            0x3333_3333_CCCC_CCCC,
+            0x7777_7777_8888_8888,
+            0x0111_1111_2222_2222,
+        ),
+        u256_words(
+            0x1357_9BDF_2468_ACE0,
+            0x0ACE_2468_1357_9BDF,
+            0x55AA_55AA_AA55_AA55,
+            0x0999_8888_7777_6666,
+        ),
+    ]
+}
+
+#[test]
+fn montgomery_cios_roundtrip_and_mul_match_reference() {
+    let p = curve().p;
+    let cases = montgomery_cases(p);
+
+    for x in cases {
+        let mont = montgomery::to_montgomery(&x, &p);
+        let back = montgomery::from_montgomery(&mont, &p);
+        assert_eq!(back, x, "Montgomery roundtrip 必须保持原值");
+    }
+
+    for a in cases {
+        for b in cases {
+            let am = montgomery::to_montgomery(&a, &p);
+            let bm = montgomery::to_montgomery(&b, &p);
+            let product_m = montgomery::montgomery_mul_cios(&am, &bm, &p);
+            let product = montgomery::from_montgomery(&product_m, &p);
+            let reference = a.mul_mod(&b, &p);
+            assert_eq!(product, reference, "Montgomery CIOS 乘法必须等于普通模乘");
+
+            let product_exp_m = montgomery::montgomery_mul_cios_asm_experiment(&am, &bm, &p);
+            assert_eq!(
+                product_exp_m, product_m,
+                "Montgomery 汇编实验入口必须与 Rust 展开版保持一致"
+            );
+
+            let sqr_m = montgomery::montgomery_sqr_cios(&am, &p);
+            let sqr = montgomery::from_montgomery(&sqr_m, &p);
+            let sqr_reference = a.sqr_mod(&p);
+            assert_eq!(sqr, sqr_reference, "Montgomery CIOS 平方必须等于普通模平方");
+        }
+    }
+}
+
+#[test]
+fn fp_mont_operations_match_fp_reference() {
+    let p = curve().p;
+    let cases = montgomery_cases(p);
+
+    assert_eq!(montgomery::FpMont::zero(p).to_u256(), U256::ZERO);
+    assert_eq!(montgomery::FpMont::one(p).to_u256(), U256::ONE);
+
+    for a in cases {
+        for b in cases {
+            let am = montgomery::FpMont::new(a, p);
+            let bm = montgomery::FpMont::new(b, p);
+            let af = Fp::new(a, p);
+            let bf = Fp::new(b, p);
+
+            assert_eq!(
+                am.add(&bm).to_u256(),
+                af.add(&bf).v,
+                "FpMont add 必须匹配 Fp"
+            );
+            assert_eq!(
+                am.sub(&bm).to_u256(),
+                af.sub(&bf).v,
+                "FpMont sub 必须匹配 Fp"
+            );
+            assert_eq!(
+                am.mul(&bm).to_u256(),
+                a.mul_mod(&b, &p),
+                "FpMont mul 必须匹配数学模乘"
+            );
+            assert_eq!(
+                am.sqr().to_u256(),
+                a.sqr_mod(&p),
+                "FpMont sqr 必须匹配数学模平方"
+            );
+            assert_eq!(am.neg().to_u256(), af.neg().v, "FpMont neg 必须匹配 Fp");
+        }
+    }
+}
+
+#[test]
+fn fp2_mont_operations_match_fp2_reference() {
+    let p = curve().p;
+    let cases = montgomery_cases(p);
+
+    assert_eq!(
+        montgomery::Fp2Mont::zero(p).to_u256_pair(),
+        (U256::ZERO, U256::ZERO)
+    );
+    assert_eq!(
+        montgomery::Fp2Mont::one(p).to_u256_pair(),
+        (U256::ONE, U256::ZERO)
+    );
+
+    for i in 0..cases.len() {
+        let a0 = cases[i];
+        let a1 = cases[(i + 1) % cases.len()];
+        let b0 = cases[(i + 2) % cases.len()];
+        let b1 = cases[(i + 3) % cases.len()];
+
+        let am = montgomery::Fp2Mont::new(a0, a1, p);
+        let bm = montgomery::Fp2Mont::new(b0, b1, p);
+        let af = Fp2::new(Fp::new(a0, p), Fp::new(a1, p));
+        let bf = Fp2::new(Fp::new(b0, p), Fp::new(b1, p));
+
+        let assert_fp2 = |got: (U256, U256), expected: Fp2, op: &str| {
+            assert_eq!(
+                got,
+                (expected.a.v, expected.b.v),
+                "Fp2Mont {op} 必须匹配 Fp2"
+            );
+        };
+
+        assert_fp2(am.add(&bm).to_u256_pair(), af.add(&bf), "add");
+        assert_fp2(am.sub(&bm).to_u256_pair(), af.sub(&bf), "sub");
+        assert_fp2(am.neg().to_u256_pair(), af.neg(), "neg");
+        assert_fp2(am.mul(&bm).to_u256_pair(), af.mul(&bf), "mul");
+        assert_fp2(am.sqr().to_u256_pair(), af.sqr(), "sqr");
+        assert_fp2(am.mul_by_i().to_u256_pair(), af.mul_by_i(), "mul_by_i");
+        assert_fp2(am.conj().to_u256_pair(), af.conj(), "conj");
+    }
+}
+
+fn fp2_from_pair(p: U256, x: (U256, U256)) -> Fp2 {
+    Fp2::new(Fp::new(x.0, p), Fp::new(x.1, p))
+}
+
+fn fp6_from_triple(p: U256, x: ((U256, U256), (U256, U256), (U256, U256))) -> Fp6 {
+    Fp6 {
+        a: fp2_from_pair(p, x.0),
+        b: fp2_from_pair(p, x.1),
+        c: fp2_from_pair(p, x.2),
+    }
+}
+
+fn fp6_to_triple(x: Fp6) -> ((U256, U256), (U256, U256), (U256, U256)) {
+    ((x.a.a.v, x.a.b.v), (x.b.a.v, x.b.b.v), (x.c.a.v, x.c.b.v))
+}
+
+#[test]
+fn fp6_mont_operations_match_fp6_reference() {
+    let p = curve().p;
+    let cases = montgomery_cases(p);
+
+    assert_eq!(
+        montgomery::Fp6Mont::zero(p).to_u256_triple(),
+        (
+            (U256::ZERO, U256::ZERO),
+            (U256::ZERO, U256::ZERO),
+            (U256::ZERO, U256::ZERO)
+        )
+    );
+    assert_eq!(
+        montgomery::Fp6Mont::one(p).to_u256_triple(),
+        (
+            (U256::ONE, U256::ZERO),
+            (U256::ZERO, U256::ZERO),
+            (U256::ZERO, U256::ZERO)
+        )
+    );
+
+    for i in 0..cases.len() {
+        let a = (
+            (cases[i], cases[(i + 1) % cases.len()]),
+            (cases[(i + 2) % cases.len()], cases[(i + 3) % cases.len()]),
+            (cases[(i + 4) % cases.len()], cases[(i + 5) % cases.len()]),
+        );
+        let b = (
+            (cases[(i + 1) % cases.len()], cases[(i + 3) % cases.len()]),
+            (cases[(i + 5) % cases.len()], cases[(i + 2) % cases.len()]),
+            (cases[(i + 4) % cases.len()], cases[i]),
+        );
+
+        let am = montgomery::Fp6Mont::new(a.0, a.1, a.2, p);
+        let bm = montgomery::Fp6Mont::new(b.0, b.1, b.2, p);
+        let af = fp6_from_triple(p, a);
+        let bf = fp6_from_triple(p, b);
+
+        let assert_fp6 =
+            |got: ((U256, U256), (U256, U256), (U256, U256)), expected: Fp6, op: &str| {
+                assert_eq!(got, fp6_to_triple(expected), "Fp6Mont {op} 必须匹配 Fp6");
+            };
+
+        assert_fp6(am.add(&bm).to_u256_triple(), af.add(&bf), "add");
+        assert_fp6(am.sub(&bm).to_u256_triple(), af.sub(&bf), "sub");
+        assert_fp6(am.neg().to_u256_triple(), af.neg(), "neg");
+        assert_fp6(am.mul(&bm).to_u256_triple(), af.mul(&bf), "mul");
+        assert_fp6(am.sqr().to_u256_triple(), af.sqr(), "sqr");
+        assert_fp6(am.inv().to_u256_triple(), af.inv(), "inv");
+
+        let af_v = Fp6 {
+            a: af.c.mul_by_i(),
+            b: af.a,
+            c: af.b,
+        };
+        assert_fp6(am.mul_by_v().to_u256_triple(), af_v, "mul_by_v");
+    }
+}
+
+type Fp6Triple = ((U256, U256), (U256, U256), (U256, U256));
+
+fn fp12_from_pair(p: U256, x: (Fp6Triple, Fp6Triple)) -> Fp12 {
+    Fp12 {
+        a: fp6_from_triple(p, x.0),
+        b: fp6_from_triple(p, x.1),
+    }
+}
+
+fn fp12_to_pair(x: Fp12) -> (Fp6Triple, Fp6Triple) {
+    (fp6_to_triple(x.a), fp6_to_triple(x.b))
+}
+
+#[test]
+fn montgomery_phase3c_micro_benchmark() {
+    let p = curve().p;
+    let a = u256_words(
+        0x0123_4567_89AB_CDEF,
+        0xFEDC_BA98_7654_3210,
+        0x0F0F_F0F0_AAAA_5555,
+        0x1234_5678_9ABC_DEF0,
+    );
+    let b = u256_words(
+        0x1111_2222_3333_4444,
+        0x5555_6666_7777_8888,
+        0x9999_AAAA_BBBB_CCCC,
+        0x0DDD_EEEE_FFFF_0001,
+    );
+    let loops = 10_000u32;
+
+    let t0 = std::time::Instant::now();
+    let mut acc = a;
+    for _ in 0..loops {
+        acc = montgomery::mul_mod_fast(&acc, &b, &p);
+    }
+    let barrett = t0.elapsed();
+
+    let am = montgomery::to_montgomery(&a, &p);
+    let bm = montgomery::to_montgomery(&b, &p);
+    let t0 = std::time::Instant::now();
+    let mut acc_m = am;
+    for _ in 0..loops {
+        acc_m = montgomery::montgomery_mul_cios(&acc_m, &bm, &p);
+    }
+    let mont = t0.elapsed();
+
+    // Phase 3D 第十二小步：额外测 asm 实验路径（MSVC BMI2/ADX fused round），
+    // 对比 Rust 展开版，验证 inline asm 是否带来真实加速。
+    // 注意 asm 实验路径在非 MSVC 平台回退到 Rust 展开版，两者可能一致。
+    let t0 = std::time::Instant::now();
+    let mut acc_asm = am;
+    for _ in 0..loops {
+        acc_asm = montgomery::montgomery_mul_cios_asm_experiment(&acc_asm, &bm, &p);
+    }
+    let asm = t0.elapsed();
+    assert_eq!(
+        acc_m, acc_asm,
+        "asm 实验路径必须与 Rust 展开版一致"
+    );
+
+    assert_ne!(acc, U256::ZERO);
+    assert_ne!(montgomery::from_montgomery(&acc_m, &p), U256::ZERO);
+    eprintln!(
+        "Phase3D micro: Barrett x{} = {:.3}ms, Montgomery Word-by-Word unrolled x{} = {:.3}ms, asm experiment x{} = {:.3}ms",
+        loops,
+        barrett.as_secs_f64() * 1000.0,
+        loops,
+        mont.as_secs_f64() * 1000.0,
+        loops,
+        asm.as_secs_f64() * 1000.0
+    );
+}
+
+#[test]
+fn fp12_mont_operations_match_fp12_reference() {
+    let p = curve().p;
+    let cases = montgomery_cases(p);
+
+    let zero = (
+        (U256::ZERO, U256::ZERO),
+        (U256::ZERO, U256::ZERO),
+        (U256::ZERO, U256::ZERO),
+    );
+    let one = (
+        (U256::ONE, U256::ZERO),
+        (U256::ZERO, U256::ZERO),
+        (U256::ZERO, U256::ZERO),
+    );
+    assert_eq!(montgomery::Fp12Mont::zero(p).to_u256_pair(), (zero, zero));
+    assert_eq!(montgomery::Fp12Mont::one(p).to_u256_pair(), (one, zero));
+
+    for i in 0..cases.len() {
+        let a = (
+            (
+                (cases[i], cases[(i + 1) % cases.len()]),
+                (cases[(i + 2) % cases.len()], cases[(i + 3) % cases.len()]),
+                (cases[(i + 4) % cases.len()], cases[(i + 5) % cases.len()]),
+            ),
+            (
+                (cases[(i + 1) % cases.len()], cases[(i + 2) % cases.len()]),
+                (cases[(i + 3) % cases.len()], cases[(i + 4) % cases.len()]),
+                (cases[(i + 5) % cases.len()], cases[i]),
+            ),
+        );
+        let b = (
+            (
+                (cases[(i + 2) % cases.len()], cases[(i + 4) % cases.len()]),
+                (cases[i], cases[(i + 5) % cases.len()]),
+                (cases[(i + 1) % cases.len()], cases[(i + 3) % cases.len()]),
+            ),
+            (
+                (cases[(i + 5) % cases.len()], cases[(i + 1) % cases.len()]),
+                (cases[(i + 4) % cases.len()], cases[(i + 2) % cases.len()]),
+                (cases[(i + 3) % cases.len()], cases[i]),
+            ),
+        );
+
+        let am = montgomery::Fp12Mont::new(a.0, a.1, p);
+        let bm = montgomery::Fp12Mont::new(b.0, b.1, p);
+        let af = fp12_from_pair(p, a);
+        let bf = fp12_from_pair(p, b);
+
+        let assert_fp12 = |got: (Fp6Triple, Fp6Triple), expected: Fp12, op: &str| {
+            assert_eq!(got, fp12_to_pair(expected), "Fp12Mont {op} 必须匹配 Fp12");
+        };
+
+        let ac_m = am.a.mul(&bm.a);
+        let bd_m = am.b.mul(&bm.b);
+        let t_m = am.a.add(&am.b);
+        let t2_m = bm.a.add(&bm.b);
+        let ad_bc_m = t_m.mul(&t2_m).sub(&ac_m).sub(&bd_m);
+
+        let ac_f = af.a.mul(&bf.a);
+        let bd_f = af.b.mul(&bf.b);
+        let t_f = af.a.add(&af.b);
+        let t2_f = bf.a.add(&bf.b);
+        let ad_bc_f = t_f.mul(&t2_f).sub(&ac_f).sub(&bd_f);
+        assert_eq!(
+            ac_m.to_u256_triple(),
+            fp6_to_triple(ac_f),
+            "Fp12Mont mul/ac 中间态必须匹配"
+        );
+        assert_eq!(
+            bd_m.to_u256_triple(),
+            fp6_to_triple(bd_f),
+            "Fp12Mont mul/bd 中间态必须匹配"
+        );
+        assert_eq!(
+            bd_m.mul_by_v().to_u256_triple(),
+            fp6_to_triple(Fp6 {
+                a: bd_f.c.mul_by_i(),
+                b: bd_f.a,
+                c: bd_f.b
+            }),
+            "Fp12Mont mul/bd·v 中间态必须匹配"
+        );
+        assert_eq!(
+            ad_bc_m.to_u256_triple(),
+            fp6_to_triple(ad_bc_f),
+            "Fp12Mont mul/ad+bc 中间态必须匹配"
+        );
+
+        assert_fp12(am.add(&bm).to_u256_pair(), af.add(&bf), "add");
+        assert_fp12(am.sub(&bm).to_u256_pair(), af.sub(&bf), "sub");
+        assert_fp12(am.mul(&bm).to_u256_pair(), af.mul(&bf), "mul");
+        assert_fp12(am.sqr().to_u256_pair(), af.sqr(), "sqr");
+        assert_fp12(am.conj().to_u256_pair(), af.conj(), "conj");
+        assert_fp12(am.inv().to_u256_pair(), af.inv(), "inv");
     }
 }
 

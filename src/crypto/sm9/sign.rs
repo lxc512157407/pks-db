@@ -8,7 +8,7 @@
 use super::super::big_int::U256;
 use super::super::constant_time::{constant_time_eq, crypto_retry_backoff};
 use super::super::ec::{EcPoint, Sm9Curve};
-use super::super::field::Fp;
+use super::super::field::Fp12;
 use super::g2::{ec2_add, ec2_scalar_mul, g2_generator, EcPoint2};
 use super::key::{fp12_to_bytes, hash_to_scalar, Sm9UserKey};
 use crate::error::{PksError, PksResult};
@@ -18,6 +18,40 @@ use crate::error::{PksError, PksResult};
 pub struct Sm9Signature {
     pub h: U256,
     pub s: EcPoint,
+}
+
+pub(crate) fn verify_with_precomputed_p(
+    g_precomp: &Fp12,
+    p_point: &EcPoint2,
+    id: &[u8],
+    message: &[u8],
+    sig: &Sm9Signature,
+) -> bool {
+    if !super::pairing::sm9_pairing_available() {
+        return false;
+    }
+    let curve = Sm9Curve::params();
+
+    // 2. t = g^h，其中 g=e(P1,Ppub) 可由 master/session 缓存提供。
+    let t = g_precomp.pow(&sig.h);
+
+    // 5. u = e(S, P) — S ∈ G1, P ∈ G2。
+    // 踩坑记录：这里仍然做完整 pairing + final exponentiation；g.md 中提到的
+    // “截断 final exp”没有安全证明前不能接入，否则可能造成验签绕过。
+    let u = super::pairing::sm9_pairing(&sig.s, p_point, &curve);
+
+    // 6. w' = u · t
+    let w_prime = u.mul(&t);
+
+    // 7. 验证 h == H2(M || w')
+    let w_bytes = fp12_to_bytes(&w_prime);
+    let h_check = match hash_to_scalar(&[id, message, w_bytes.as_slice()].concat(), &curve.n) {
+        Ok(h) => h,
+        Err(_) => return false,
+    };
+
+    // S2.3: 使用常量时间比较，防止时序侧信道攻击
+    constant_time_eq(&sig.h.to_bytes_be(), &h_check.to_bytes_be())
 }
 
 impl Sm9Signature {
@@ -101,40 +135,21 @@ impl Sm9Signature {
             return false;
         }
         let curve = Sm9Curve::params();
-        let g1 = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
 
-        // 1. g = e(P1, Ppub) — P1 ∈ G1, Ppub ∈ G2
-        let g_gt = super::pairing::sm9_pairing(&g1, master_public, &curve);
+        // 1. g = e(P1, Ppub) — P1 ∈ G1, Ppub ∈ G2。
+        // Phase 3E：该值只依赖公开主公钥，确定且无随机数，走进程级小缓存。
+        let g_gt = super::key::compute_g_precomp(&curve, master_public);
 
-        // 2. t = g^h
-        let t = g_gt.pow(&sig.h);
-
-        // 3. h1 = H1(ID)
+        // 3-4. H1(ID) 与 Q_ID = [H1]P2 + Ppub
         let h1 = match hash_to_scalar(id, &curve.n) {
             Ok(h) => h,
             Err(_) => return false,
         };
-
-        // 4. P = [h1]·P2 + Ppub（P2 和 Ppub 都在 G2 上）
         let p2 = g2_generator(&curve);
         let h1_p2 = ec2_scalar_mul(&h1, &p2, &curve);
         let p_point = ec2_add(&h1_p2, master_public, &curve);
 
-        // 5. u = e(S, P) — S ∈ G1, P ∈ G2
-        let u = super::pairing::sm9_pairing(&sig.s, &p_point, &curve);
-
-        // 6. w' = u · t
-        let w_prime = u.mul(&t);
-
-        // 7. 验证 h == H2(M || w')
-        let w_bytes = fp12_to_bytes(&w_prime);
-        let h_check = match hash_to_scalar(&[id, message, w_bytes.as_slice()].concat(), &curve.n) {
-            Ok(h) => h,
-            Err(_) => return false,
-        };
-
-        // S2.3: 使用常量时间比较，防止时序侧信道攻击
-        constant_time_eq(&sig.h.to_bytes_be(), &h_check.to_bytes_be())
+        verify_with_precomputed_p(&g_gt, &p_point, id, message, sig)
     }
 
     /// 批量验证 SM9 签名（自适应 GPU/CPU 路由，A78 修复 B56）

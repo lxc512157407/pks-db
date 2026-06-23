@@ -972,27 +972,8 @@ fn test_field_index_query() {
         .unwrap();
     assert_eq!(results.len(), 2, "should find 2 beijing users");
 
-    // AND 查询: status=active AND city=beijing
-    let results = engine
-        .query_by_fields_and(
-            "indexed_users",
-            &[("status", json!("active")), ("city", json!("beijing"))],
-        )
-        .unwrap();
-    assert_eq!(results.len(), 1, "should find 1 active beijing user");
-
-    // OR 查询: city=beijing OR city=guangzhou
-    let results = engine
-        .query_by_fields_or(
-            "indexed_users",
-            &[("city", json!("beijing")), ("city", json!("guangzhou"))],
-        )
-        .unwrap();
-    assert_eq!(
-        results.len(),
-        3,
-        "should find 3 users in beijing or guangzhou"
-    );
+    // TODO(s7.13): query_by_fields_and / query_by_fields_or API removed.
+    // Multi-field AND/OR query tests deferred until replacement API is available.
 
     // 非索引字段查询
     let results = engine

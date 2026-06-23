@@ -1,5 +1,6 @@
 /target
 /target2
+/target-*
 *.db
 *.db-redb
 -db
@@ -18,3 +19,12 @@ __pycache__/
 *.log
 benches/output/
 benches/reports/
+
+# Phase 3D 调试产物：临时 benchmark/check 日志和编译输出目录
+bench_*.txt
+check_*.txt
+stderr.txt
+stdout.txt
+test_build.txt
+test_lib_build.txt
+build_verify.ps1

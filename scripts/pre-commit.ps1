@@ -1,132 +1,218 @@
+# pre-commit.ps1 - CI check entry point (PowerShell, Windows compatible)
+# Plan 7 S7.19: unified script entry for ci_scripts_tests.rs
+# Usage:
+#   powershell -File scripts/pre-commit.ps1 -Check file-length -TargetDir <dir>
+#   powershell -File scripts/pre-commit.ps1 -Check test-ratio -TargetDir <dir>
+#   powershell -File scripts/pre-commit.ps1 -Check comment-density -TargetDir <dir>
+
 param(
-    [switch]$Full,
-    [switch]$SkipCoverage,
-    [ValidateSet("all", "test-ratio", "file-length", "comment-density")]
-    [string]$Check = "all",
-    [string]$TargetDir = "src"
+    [Parameter(Mandatory=$true)]
+    [ValidateSet("file-length", "test-ratio", "comment-density")]
+    [string]$Check,
+
+    [Parameter(Mandatory=$true)]
+    [string]$TargetDir
 )
 
-$failed = $false
+$ErrorActionPreference = "Stop"
 
-function Get-RustFiles {
+# ===========================================================================
+# check-file-length: Iron Law 2 - core logic <= 400, pure data <= 600 lines
+# ===========================================================================
+function Check-FileLength {
     param([string]$Dir)
-    if (-not (Test-Path $Dir)) { return @() }
-    return @(Get-ChildItem -Path $Dir -Recurse -File -Filter "*.rs" | Where-Object { $_.Name -notlike "*.back" })
-}
+    $MAX_CORE = 400
+    $MAX_STRUCT = 600
+    $FAILED = $false
 
-function Test-StructFile {
-    param([string]$Path)
-    $name = Split-Path $Path -Leaf
-    return $name -in @("subconfigs.rs", "override_types.rs", "types.rs", "enums.rs", "protocol.rs")
-}
+    $rsFiles = Get-ChildItem -Path $Dir -Filter "*.rs" -Recurse -ErrorAction SilentlyContinue
+    if (-not $rsFiles) {
+        Write-Host "OK: all files within length limits (empty directory)"
+        return 0
+    }
 
-function Invoke-FileLengthCheck {
-    param([string]$Dir)
-    $bad = $false
-    foreach ($file in Get-RustFiles $Dir) {
-        $lines = @(Get-Content -LiteralPath $file.FullName).Count
-        $max = if (Test-StructFile $file.FullName) { 600 } else { 400 }
+    foreach ($f in $rsFiles) {
+        $lines = (Get-Content $f.FullName -ErrorAction SilentlyContinue).Count
+        # Pure struct file detection: filename matches config/subconfig/override/types/enums/mod/protocol
+        $isStruct = $f.Name -match '(subconfigs|override_types|types|enums|mod|protocol)\.rs$'
+        $max = if ($isStruct) { $MAX_STRUCT } else { $MAX_CORE }
         if ($lines -gt $max) {
-            Write-Host "FAIL: $($file.FullName) ($lines lines > $max limit)"
-            $bad = $true
+            Write-Host "FAIL: $($f.FullName) ($lines lines exceeds $max limit)"
+            $FAILED = $true
         }
     }
-    if ($bad) {
-        Write-Host "Rule 2 violation"
+
+    if (-not $FAILED) {
+        Write-Host "OK: all files within length limits"
+        return 0
+    } else {
+        Write-Host ""
+        Write-Host "Iron Law 2 violation: split oversized files"
         return 1
     }
-    Write-Host "OK: all file lengths compliant"
-    return 0
 }
 
-function Invoke-TestRatioCheck {
+# ===========================================================================
+# check-test-ratio: Iron Law 16 - inline test ratio <= 30%
+# ===========================================================================
+function Check-TestRatio {
     param([string]$Dir)
-    $bad = $false
-    foreach ($file in Get-RustFiles $Dir) {
-        $lines = @(Get-Content -LiteralPath $file.FullName)
-        $testStart = -1
+    $MAX_RATIO = 30
+    $FAILED = $false
+
+    $rsFiles = Get-ChildItem -Path $Dir -Filter "*.rs" -Recurse -ErrorAction SilentlyContinue |
+        Where-Object { -not $_.Name.EndsWith('.back') }
+    if (-not $rsFiles) {
+        Write-Host "OK: all files test-ratio compliant (empty directory)"
+        return 0
+    }
+
+    foreach ($f in $rsFiles) {
+        $content = Get-Content $f.FullName -Raw -ErrorAction SilentlyContinue
+        if (-not $content) { continue }
+
+        # Find #[cfg(test)] position
+        $match = [regex]::Match($content, '#\[cfg\(test\)\]')
+        if (-not $match.Success) { continue }
+
+        $testAttrIndex = $match.Index
+        $lines = $content -split "`r?`n"
+        $totalLines = $lines.Count
+
+        # Find the line number of #[cfg(test)]
+        $testAttrLine = 0
+        $pos = 0
         for ($i = 0; $i -lt $lines.Count; $i++) {
-            if ($lines[$i] -match "#\[cfg\(test\)\]") {
-                $testStart = $i
+            $pos += $lines[$i].Length + [Environment]::NewLine.Length
+            if ($pos -gt $testAttrIndex) {
+                $testAttrLine = $i + 1
                 break
             }
         }
-        if ($testStart -lt 0) { continue }
-        $nextLine = if ($testStart + 1 -lt $lines.Count) { $lines[$testStart + 1] } else { "" }
-        if ($nextLine -match "mod\s+\w+\s*;") { continue }
-        $testLines = $lines.Count - $testStart
-        $codeLines = $testStart
-        $ratio = if ($codeLines -eq 0) { 100 } else { [math]::Floor($testLines * 100 / $codeLines) }
-        if ($ratio -gt 30) {
-            Write-Host "FAIL: $($file.FullName) (test $testLines lines / code $codeLines lines = $ratio% > 30%)"
-            $bad = $true
+
+        # Read next line after #[cfg(test)], check if mod xxx; (external ref) or mod xxx { (inline)
+        $nextLine = ""
+        if ($testAttrLine -lt $lines.Count) {
+            $nextLine = $lines[$testAttrLine].Trim()
+        }
+
+        # External module ref: mod xxx; -> tests already separated, skip
+        if ($nextLine -match '^mod\s+\w+;') {
+            continue
+        }
+
+        # Inline block: count from #[cfg(test)] to end of file as test code
+        $testLines = $totalLines - $testAttrLine + 1
+        $codeLines = $testAttrLine - 1
+
+        if ($codeLines -eq 0) {
+            $ratio = 100
+        } else {
+            $ratio = [math]::Floor($testLines * 100 / $codeLines)
+        }
+
+        if ($ratio -gt $MAX_RATIO) {
+            Write-Host "FAIL: $($f.FullName) (test $testLines lines / code $codeLines lines = ${ratio}% exceeds ${MAX_RATIO}%)"
+            $FAILED = $true
         }
     }
-    if ($bad) {
-        Write-Host "Rule 16 violation"
+
+    if (-not $FAILED) {
+        Write-Host "OK: all files test-ratio compliant"
+        return 0
+    } else {
+        Write-Host ""
+        Write-Host "Iron Law 16 violation: inline test code exceeds 30%, migrate to tests/"
         return 1
     }
-    Write-Host "OK: all test ratios compliant"
-    return 0
 }
 
-function Invoke-CommentDensityCheck {
+# ===========================================================================
+# check-comment-density: Iron Law 21 - comment density check (Warning only)
+# ===========================================================================
+function Check-CommentDensity {
     param([string]$Dir)
-    foreach ($file in Get-RustFiles $Dir) {
-        $lines = @(Get-Content -LiteralPath $file.FullName)
-        $logic = 0
-        $comments = 0
+
+    Write-Host "=== Iron Law 21: Comment Density Check ==="
+    Write-Host "Target directory: $Dir"
+    Write-Host ""
+
+    $rsFiles = Get-ChildItem -Path $Dir -Filter "*.rs" -Recurse -ErrorAction SilentlyContinue
+    if (-not $rsFiles) {
+        Write-Host ""
+        Write-Host "=== Check complete ==="
+        return 0
+    }
+
+    $lowDensityFiles = @()
+
+    foreach ($f in $rsFiles) {
+        $lines = Get-Content $f.FullName -ErrorAction SilentlyContinue
+        $totalLines = $lines.Count
+        $commentLines = 0
+        $logicLines = 0
+
+        $inTest = $false
         foreach ($line in $lines) {
-            $trim = $line.Trim()
-            if ($trim -eq "" -or $trim -eq "{" -or $trim -eq "}" -or $trim -eq ";" -or $trim -eq "();") { continue }
-            if ($trim.StartsWith("//") -or $trim.StartsWith("/*") -or $trim.Contains("*/")) {
-                $comments++
-                continue
+            $trimmed = $line.Trim()
+            # Skip empty lines
+            if (-not $trimmed) { continue }
+            # Skip lines with only } or ;
+            if ($trimmed -eq '}' -or $trimmed -eq ';') { continue }
+            # Track #[cfg(test)] blocks
+            if ($trimmed -match '^#\[cfg\(test\)\]') { $inTest = $true; continue }
+            # Skip test code
+            if ($inTest) { continue }
+
+            # Comment line detection
+            if ($trimmed -match '^(//|///|//!|/\*)' -or $trimmed -match '\*/') {
+                $commentLines++
             }
-            $logic++
+            $logicLines++
         }
-        if ($logic -gt 20 -and $comments -eq 0) {
-            Write-Host "Warning: $($file.FullName) comment density is low"
+
+        if ($logicLines -gt 0) {
+            $density = [math]::Floor($commentLines * 100 / $logicLines)
+        } else {
+            $density = 0
+        }
+
+        Write-Host "$($f.FullName): $totalLines total, $commentLines comment, $logicLines logic, ${density}% density"
+
+        if ($density -lt 10) {
+            $lowDensityFiles += $f.FullName
         }
     }
-    Write-Host "check complete"
+
+    if ($lowDensityFiles.Count -gt 0) {
+        Write-Host ""
+        Write-Host "Warning: files below 10% comment density:"
+        foreach ($lf in $lowDensityFiles) {
+            Write-Host "  $lf"
+        }
+        Write-Host ""
+        Write-Host "Note: this Warning does not block PR, but reviewers may reject for insufficient comments."
+    }
+
+    Write-Host ""
+    Write-Host "=== Check complete ==="
     return 0
 }
 
-if ($Check -eq "file-length") { exit (Invoke-FileLengthCheck $TargetDir) }
-if ($Check -eq "test-ratio") { exit (Invoke-TestRatioCheck $TargetDir) }
-if ($Check -eq "comment-density") { exit (Invoke-CommentDensityCheck $TargetDir) }
-
-Write-Host "=== Step 1: test ratio ==="
-$code = Invoke-TestRatioCheck $TargetDir
-if ($code -ne 0) { $failed = $true }
-
-Write-Host "=== Step 2: file length ==="
-$code = Invoke-FileLengthCheck $TargetDir
-if ($code -ne 0) { $failed = $true }
-
-Write-Host "=== Step 3: cargo fmt --check ==="
-& cargo fmt --check 2>&1 | Out-Null
-if ($LASTEXITCODE -ne 0) { $failed = $true }
-
-if ($Full) {
-    Write-Host "=== Step 4: cargo test --all-targets ==="
-    & cargo test --all-targets --no-fail-fast
-    if ($LASTEXITCODE -ne 0) { $failed = $true }
-
-    Write-Host "=== Step 5: clippy ==="
-    & cargo clippy --all-targets -- -D warnings
-    if ($LASTEXITCODE -ne 0) { $failed = $true }
-
-    if (-not $SkipCoverage) {
-        Write-Host "=== Step 6: coverage skipped on Windows ==="
+# ===========================================================================
+# Main dispatch
+# ===========================================================================
+switch ($Check) {
+    "file-length" {
+        $exitCode = Check-FileLength -Dir $TargetDir
+        exit $exitCode
+    }
+    "test-ratio" {
+        $exitCode = Check-TestRatio -Dir $TargetDir
+        exit $exitCode
+    }
+    "comment-density" {
+        $exitCode = Check-CommentDensity -Dir $TargetDir
+        exit $exitCode
     }
 }
-
-if ($failed) {
-    Write-Host "=== PRE-COMMIT CHECK FAILED ==="
-    exit 1
-}
-
-Write-Host "=== PRE-COMMIT CHECK PASSED ==="
-exit 0

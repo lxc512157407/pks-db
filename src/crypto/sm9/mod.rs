@@ -19,6 +19,7 @@ pub mod hash;
 mod key;
 mod pairing;
 mod sign;
+mod session;
 mod wrap;
 
 /// SM9 G2 点类型
@@ -43,6 +44,8 @@ pub use pairing::sm9_pairing;
 pub use pairing::sm9_pairing_available;
 /// SM9 R-ate 配对（G1×G1，调试用）
 pub use pairing::sm9_pairing_g1;
+/// SM9 事务级短生命周期缓存上下文
+pub use session::Sm9Session;
 /// SM9 签名
 pub use sign::Sm9Signature;
 /// SM9 密钥解封

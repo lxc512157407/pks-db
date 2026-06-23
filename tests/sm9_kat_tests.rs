@@ -5,7 +5,7 @@
 //! 测试必须覆盖错误路径，证明错误被正确传播而非 panic。
 //! Plan 8 修复配对后回填正常路径。
 
-use pks_db::crypto::sm9::{Sm9MasterKey, Sm9Signature};
+use pks_db::crypto::sm9::{Sm9MasterKey, Sm9Session, Sm9Signature};
 
 /// SM9 主密钥生成成功（不依赖配对）
 #[test]
@@ -81,4 +81,32 @@ fn sm9_empty_id_returns_error_without_panic() {
 
     // Assert — 空 ID 应返回错误或正常处理，不 panic
     let _ = result;
+}
+
+/// Phase 3E：事务级缓存应复用同一 ID 的 H1/Q_ID，并支持清理。
+#[test]
+fn sm9_session_reuses_id_public_cache_and_clear_resets_stats() {
+    let master = Sm9MasterKey::generate().expect("主密钥生成应成功");
+    let mut session = Sm9Session::new(&master);
+    let user_id = b"cache-user@example.com";
+
+    let h1_first = session.h1(user_id).expect("首次 H1 应可计算");
+    let q_first = session.q_id(user_id).expect("首次 Q_ID 应可计算");
+    let stats = session.stats();
+    assert_eq!(stats.id_misses, 1, "首次访问同一 ID 应记录一次 miss");
+    assert_eq!(stats.id_hits, 1, "H1 后紧接 Q_ID 应复用同一缓存项");
+
+    let h1_second = session.h1(user_id).expect("重复 H1 应命中缓存");
+    let q_second = session.q_id(user_id).expect("重复 Q_ID 应命中缓存");
+    assert_eq!(h1_first, h1_second, "H1 缓存值必须稳定");
+    assert_eq!(q_first, q_second, "Q_ID 缓存值必须稳定");
+
+    let stats = session.stats();
+    assert_eq!(stats.id_misses, 1, "重复访问不应增加 miss");
+    assert!(stats.id_hits >= 3, "重复访问应增加 hit 计数");
+
+    session.clear();
+    let stats = session.stats();
+    assert_eq!(stats.id_misses, 0, "clear 后 miss 统计应归零");
+    assert_eq!(stats.id_hits, 0, "clear 后 hit 统计应归零");
 }

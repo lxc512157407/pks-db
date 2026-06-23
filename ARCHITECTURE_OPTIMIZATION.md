@@ -199,7 +199,7 @@ Storage:        llkv-column-map + llkv-storage + simd-r-drive
 | 2 | **配置外部化，可序列化可迁移** | EdgeStore/CMU Self-Driving | 学习率等参数硬编码 |
 | 3 | **Result 统一错误处理，零 unwrap** | SurrealDB/Cloudflare事故 | 961 处 unwrap/panic |
 | 4 | **trait 抽象层，依赖倒置** | DataFusion TableProvider | 模块间直接耦合 |
-| 5 | **单文件 ≤300 行，单函数 ≤30 行** | 项目铁律 + LLKV 实践 | 多个文件超标 |
+| 5 | **核心逻辑 ≤400 行，数据结构 ≤600 行；函数 ≤50 行** | 项目铁律 + LLKV 实践 | 多个文件超标 |
 | 6 | **不重复造轮子** | RisingWave 用 DataFusion | Zone Map/常量时间比较重复实现 |
 
 ### 3.2 目标模块分层（对标 LLKV 的 15-crate 架构）
@@ -795,8 +795,8 @@ impl VectorStore {
 | P5.3 | 提取 crypto/retry.rs（统一重试逻辑） | ⬜ | |
 | P5.4 | 删除 .back/.bak 备份文件 | ⬜ | |
 | P5.5 | cargo clippy --all-targets 零 warning | ⬜ | |
-| P5.6 | 所有文件 ≤300 行检查 | ⬜ | |
-| P5.7 | 所有函数 ≤30 行检查 | ⬜ | |
+| P5.6 | 核心逻辑 ≤400 行，数据结构 ≤600 行检查 | ⬜ | |
+| P5.7 | 所有函数 ≤50 行检查 | ⬜ | |
 
 ---
 
@@ -828,8 +828,8 @@ cargo test --lib
 # 3. Clippy 检查
 cargo clippy --all-targets
 
-# 4. 文件长度检查（所有 .rs 文件 ≤300 行）
-find src -name "*.rs" -exec wc -l {} + | awk '$1 > 300 {print}'
+# 4. 文件长度检查（核心逻辑 ≤400 行，数据结构 ≤600 行）
+find src -name "*.rs" -exec wc -l {} + | awk '$1 > 400 {print}'
 
 # 5. unwrap 残留检查（Phase 2 后应为 0）
 grep -rn "\.unwrap()" src/ --include="*.rs" | wc -l

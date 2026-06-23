@@ -161,3 +161,6 @@ strip = true
 
 [profile.dev]
 opt-level = 1
+
+[lints.clippy]
+cognitive_complexity = "deny"
