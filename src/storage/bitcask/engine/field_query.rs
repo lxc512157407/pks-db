@@ -2,7 +2,6 @@ use super::error::EngineResult;
 use crate::storage::bitcask::format;
 use crate::storage::bitcask::vlog::VLogRef;
 use crate::storage::secure_record::provider_utils::clear_encrypted_tag;
-use serde_json;
 use std::collections::HashSet;
 
 impl super::PksEngine {
@@ -94,53 +93,5 @@ impl super::PksEngine {
             });
         }
         Ok(())
-    }
-
-    pub fn query_by_fields_and(
-        &self,
-        ns_name: &str,
-        conditions: &[(&str, serde_json::Value)],
-    ) -> EngineResult<Vec<(Vec<u8>, Vec<u8>)>> {
-        let ns = self.get_ns_runtime(ns_name)?;
-        let refs: Vec<(&str, &serde_json::Value)> =
-            conditions.iter().map(|(f, v)| (*f, v)).collect();
-        let matched_ptrs = ns.field_indexes.read().query_and(&refs);
-        if matched_ptrs.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let mut result = Vec::with_capacity(matched_ptrs.len());
-        for ptr in matched_ptrs {
-            if let Some(value_bytes) = self.read_value_at(ptr, ns.id)? {
-                if let Some(key) = self.key_at_offset(ptr, ns.id) {
-                    result.push((key, value_bytes));
-                }
-            }
-        }
-        Ok(result)
-    }
-
-    pub fn query_by_fields_or(
-        &self,
-        ns_name: &str,
-        conditions: &[(&str, serde_json::Value)],
-    ) -> EngineResult<Vec<(Vec<u8>, Vec<u8>)>> {
-        let ns = self.get_ns_runtime(ns_name)?;
-        let refs: Vec<(&str, &serde_json::Value)> =
-            conditions.iter().map(|(f, v)| (*f, v)).collect();
-        let matched_ptrs = ns.field_indexes.read().query_or(&refs);
-        if matched_ptrs.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let mut result = Vec::with_capacity(matched_ptrs.len());
-        for ptr in matched_ptrs {
-            if let Some(value_bytes) = self.read_value_at(ptr, ns.id)? {
-                if let Some(key) = self.key_at_offset(ptr, ns.id) {
-                    result.push((key, value_bytes));
-                }
-            }
-        }
-        Ok(result)
     }
 }

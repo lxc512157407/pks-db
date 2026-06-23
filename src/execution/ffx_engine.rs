@@ -48,31 +48,38 @@ pub enum Predicate {
 /// 位图：标记哪些行匹配
 #[derive(Debug, Clone)]
 pub struct Bitmap {
-    bits: Vec<bool>,
+    words: Vec<u64>,
+    len: usize,
     count: usize,
 }
 
 impl Bitmap {
+    const WORD_BITS: usize = u64::BITS as usize;
+
     pub fn new(len: usize) -> Self {
-        Bitmap {
-            bits: vec![true; len],
+        let mut bitmap = Bitmap {
+            words: vec![u64::MAX; Self::word_len(len)],
+            len,
             count: len,
-        }
+        };
+        bitmap.mask_tail();
+        bitmap
     }
 
     pub fn new_false(len: usize) -> Self {
         Bitmap {
-            bits: vec![false; len],
+            words: vec![0; Self::word_len(len)],
+            len,
             count: 0,
         }
     }
 
     pub fn len(&self) -> usize {
-        self.bits.len()
+        self.len
     }
 
     pub fn is_empty(&self) -> bool {
-        self.bits.is_empty()
+        self.len == 0
     }
 
     pub fn count(&self) -> usize {
@@ -80,13 +87,26 @@ impl Bitmap {
     }
 
     pub fn is_set(&self, idx: usize) -> bool {
-        self.bits[idx]
+        self.get(idx)
+    }
+
+    pub fn get(&self, idx: usize) -> bool {
+        let word_idx = idx / Self::WORD_BITS;
+        let bit_idx = idx % Self::WORD_BITS;
+        (self.words[word_idx] & (1u64 << bit_idx)) != 0
     }
 
     /// 设置指定位
     pub fn set(&mut self, idx: usize, val: bool) {
-        let old = self.bits[idx];
-        self.bits[idx] = val;
+        let word_idx = idx / Self::WORD_BITS;
+        let bit_idx = idx % Self::WORD_BITS;
+        let mask = 1u64 << bit_idx;
+        let old = (self.words[word_idx] & mask) != 0;
+        if val {
+            self.words[word_idx] |= mask;
+        } else {
+            self.words[word_idx] &= !mask;
+        }
         if val && !old {
             self.count += 1;
         } else if !val && old {
@@ -96,18 +116,73 @@ impl Bitmap {
 
     /// AND 操作：与另一个 bitmap 取交集
     pub fn and(&mut self, other: &Bitmap) {
-        for i in 0..self.bits.len().min(other.bits.len()) {
-            self.bits[i] = self.bits[i] && other.bits[i];
+        let min_len = self.len.min(other.len);
+        let full_words = min_len / Self::WORD_BITS;
+        for i in 0..full_words {
+            self.words[i] &= other.words[i];
         }
-        self.count = self.bits.iter().filter(|&&b| b).count();
+        let tail_bits = min_len % Self::WORD_BITS;
+        if tail_bits > 0 {
+            let tail_mask = Self::tail_mask(tail_bits);
+            self.words[full_words] = (self.words[full_words] & !tail_mask)
+                | ((self.words[full_words] & other.words[full_words]) & tail_mask);
+        }
+        self.mask_tail();
+        self.count = self.count_ones();
     }
 
     /// OR 操作：与另一个 bitmap 取并集
     pub fn or(&mut self, other: &Bitmap) {
-        for i in 0..self.bits.len().min(other.bits.len()) {
-            self.bits[i] = self.bits[i] || other.bits[i];
+        let min_len = self.len.min(other.len);
+        let full_words = min_len / Self::WORD_BITS;
+        for i in 0..full_words {
+            self.words[i] |= other.words[i];
         }
-        self.count = self.bits.iter().filter(|&&b| b).count();
+        let tail_bits = min_len % Self::WORD_BITS;
+        if tail_bits > 0 {
+            let tail_mask = Self::tail_mask(tail_bits);
+            self.words[full_words] = (self.words[full_words] & !tail_mask)
+                | ((self.words[full_words] | other.words[full_words]) & tail_mask);
+        }
+        self.mask_tail();
+        self.count = self.count_ones();
+    }
+
+    pub fn count_ones(&self) -> usize {
+        let last_idx = match self.words.len().checked_sub(1) {
+            Some(idx) => idx,
+            None => return 0,
+        };
+        self.words
+            .iter()
+            .enumerate()
+            .map(|(idx, word)| {
+                let word = if idx == last_idx {
+                    *word & Self::tail_mask(self.len % Self::WORD_BITS)
+                } else {
+                    *word
+                };
+                word.count_ones() as usize
+            })
+            .sum()
+    }
+
+    fn word_len(len: usize) -> usize {
+        len / Self::WORD_BITS + usize::from(len % Self::WORD_BITS != 0)
+    }
+
+    fn tail_mask(bits: usize) -> u64 {
+        if bits == 0 {
+            u64::MAX
+        } else {
+            (1u64 << bits) - 1
+        }
+    }
+
+    fn mask_tail(&mut self) {
+        if let Some(last) = self.words.last_mut() {
+            *last &= Self::tail_mask(self.len % Self::WORD_BITS);
+        }
     }
 
     /// 从匹配行构建结果集

@@ -6,7 +6,6 @@ mod backend_impl;
 mod delete;
 mod get;
 mod insert;
-mod insert_helpers;
 mod open;
 mod scan;
 mod secure;

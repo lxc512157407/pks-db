@@ -1,5 +1,4 @@
 use super::error::EngineResult;
-use super::fidx_worker::start_fidx_worker;
 use super::namespace::NamespaceRuntime;
 use super::PksEngine;
 use super::ZoneMapStrategyStats;
@@ -22,7 +21,6 @@ impl PksEngine {
         let regions = RegionManager::open(path, sync_policy)?;
         let vlog = VLogManager::open(path)?;
         let namespaces = Arc::new(RwLock::new(HashMap::new()));
-        let (sender, handle) = start_fidx_worker();
         let engine = Self {
             regions,
             vlog,
@@ -31,8 +29,6 @@ impl PksEngine {
             next_ns_id: AtomicU64::new(1),
             sync_policy,
             path: Some(path.to_path_buf()),
-            fidx_sender: sender,
-            _fidx_worker: Some(handle),
             // A62: ZoneMap 自适应阈值初始化（0.3f32 的位模式）
             zone_map_threshold: std::sync::atomic::AtomicU32::new(0.3f32.to_bits()),
             zone_map_stats: std::sync::Mutex::new(ZoneMapStrategyStats::default()),
@@ -98,7 +94,6 @@ impl PksEngine {
         let regions = RegionManager::open_memory()?;
         let vlog = VLogManager::open_memory()?;
         let namespaces = Arc::new(RwLock::new(HashMap::new()));
-        let (sender, handle) = start_fidx_worker();
         Ok(Self {
             regions,
             vlog,
@@ -107,8 +102,6 @@ impl PksEngine {
             next_ns_id: AtomicU64::new(1),
             sync_policy: SyncPolicy::OnFlush,
             path: None,
-            fidx_sender: sender,
-            _fidx_worker: Some(handle),
             // A62: ZoneMap 自适应阈值初始化（0.3f32 的位模式）
             zone_map_threshold: std::sync::atomic::AtomicU32::new(0.3f32.to_bits()),
             zone_map_stats: std::sync::Mutex::new(ZoneMapStrategyStats::default()),

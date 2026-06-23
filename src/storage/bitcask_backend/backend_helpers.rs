@@ -117,20 +117,6 @@ impl BitcaskBackend {
             }
         }
 
-        // A63: 清理受影响表的 block_indexes（ZoneMap），
-        // 因为 insert/update/remove 后 ZoneMap 统计可能过时，清除后下次查询不走块级裁剪（安全降级）
-        if !affected_tables.is_empty() {
-            let mut bm = self.block_indexes.write();
-            for table in &affected_tables {
-                bm.remove(table);
-            }
-            tracing::debug!(
-                txn_id,
-                affected_tables = ?affected_tables,
-                "A63: rollback 清理受影响表的 block_indexes"
-            );
-        }
-
         txn.status = TransactionStatus::RolledBack;
         // H97 修复：rollback 后清理 snapshot，避免 snapshot 内存泄漏
         txn.snapshot.clear();

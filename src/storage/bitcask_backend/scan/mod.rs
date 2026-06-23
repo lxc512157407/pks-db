@@ -7,5 +7,4 @@
 /// - `range_scan`: 范围扫描和辅助操作
 mod basic_scan;
 mod filtered_scan;
-mod filtered_scan_helpers;
 mod range_scan;

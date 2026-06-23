@@ -13,7 +13,6 @@ pub mod bincode_decode;
 pub mod decoding;
 pub mod encoding;
 pub mod simd;
-pub mod zone_map;
 
 /// 二进制格式版本号
 pub const FORMAT_V2: u8 = 0x02;
@@ -25,4 +24,3 @@ pub use decoding::{decode_value_from_bytes, skip_value};
 pub use encoding::{
     compare_encoded, encode_i64_ordered, encode_value_to_bytes, eval_filter_binary,
 };
-pub use zone_map::{BlockIndex, BlockKeyRangeIndex};

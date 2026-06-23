@@ -1,9 +1,7 @@
 /// Bitcask 后端打开和初始化模块
 use crate::entity;
 use crate::error::{PksError, PksResult};
-use crate::storage::binary_codec::BlockKeyRangeIndex;
 use crate::storage::bitcask::engine::PksEngine;
-use crate::storage::field_index::FieldIndex;
 use crate::storage::gc_worker::GcWorker;
 use crate::storage::pks_backend::Row;
 use crate::storage::secure_record::provider_for_test;
@@ -11,7 +9,7 @@ use crate::storage::secure_record::{provider_from_env, SharedCryptoProvider};
 use parking_lot::RwLock as PLRwLock;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 /// 已封存 Region 达到此数量时触发 GC 压缩（运行时可被 CAMAL 调整）
 use std::sync::atomic::{AtomicU64, AtomicUsize};
@@ -31,12 +29,9 @@ pub struct BitcaskBackend {
     #[doc(hidden)]
     pub engine: Arc<PksEngine>,
     pub(crate) path: Option<PathBuf>,
-    pub(crate) transactions: RwLock<HashMap<String, crate::storage::pks_backend::Transaction>>,
-    #[allow(dead_code)]
-    pub(crate) indexes: RwLock<HashMap<String, FieldIndex>>,
+    pub(crate) transactions:
+        std::sync::RwLock<HashMap<String, crate::storage::pks_backend::Transaction>>,
     pub(crate) record_cache: PLRwLock<HashMap<String, HashMap<i64, Arc<Row>>>>,
-    /// H116/batch10 真修复：block_indexes 改 parking_lot::RwLock，消除 3 处 .unwrap() 中毒风险
-    pub(crate) block_indexes: PLRwLock<HashMap<String, BlockKeyRangeIndex>>,
     /// GC 触发阈值（运行时可被 CAMAL 调整）
     pub(crate) gc_sealed_threshold: Arc<AtomicUsize>,
     pub(crate) secure_provider: Option<SharedCryptoProvider>,
@@ -77,10 +72,8 @@ impl BitcaskBackend {
         Ok(Self {
             engine,
             path: None,
-            transactions: RwLock::new(HashMap::new()),
-            indexes: RwLock::new(HashMap::new()),
+            transactions: std::sync::RwLock::new(HashMap::new()),
             record_cache: PLRwLock::new(HashMap::new()),
-            block_indexes: PLRwLock::new(HashMap::new()),
             gc_sealed_threshold: gc_threshold,
             secure_provider: load_secure_provider(),
             _gc_worker: gc_worker,
@@ -122,10 +115,8 @@ impl BitcaskBackend {
         Ok(Self {
             engine,
             path: Some(path.to_path_buf()),
-            transactions: RwLock::new(HashMap::new()),
-            indexes: RwLock::new(HashMap::new()),
+            transactions: std::sync::RwLock::new(HashMap::new()),
             record_cache: PLRwLock::new(HashMap::new()),
-            block_indexes: PLRwLock::new(HashMap::new()),
             gc_sealed_threshold: gc_threshold,
             secure_provider: load_secure_provider(),
             _gc_worker: gc_worker,

@@ -58,7 +58,6 @@ mod direct_scan;
 mod direct_scan_helpers;
 mod direct_scan_raw;
 mod error;
-mod fidx_worker;
 mod field_query;
 mod get;
 mod insert;
@@ -85,8 +84,6 @@ pub struct PksEngine {
     sync_policy: SyncPolicy,
     #[allow(dead_code)]
     path: Option<PathBuf>,
-    fidx_sender: std::sync::mpsc::SyncSender<fidx_worker::FidxMsg>,
-    _fidx_worker: Option<std::thread::JoinHandle<()>>,
     /// A62: ZoneMap 自适应阈值学习器
     ///
     /// 当前最佳 ZoneMap 扫描阈值（匹配率超过该值时用 ZoneMap 纯扫描）
@@ -96,12 +93,6 @@ pub struct PksEngine {
     /// A62: 策略切换统计（用于在线学习调整阈值）
     /// 记录两种策略的相对性能采样，平滑更新阈值
     pub(crate) zone_map_stats: std::sync::Mutex<ZoneMapStrategyStats>,
-}
-
-impl Drop for PksEngine {
-    fn drop(&mut self) {
-        let _ = self.fidx_sender.send(fidx_worker::FidxMsg::Shutdown);
-    }
 }
 
 impl PksEngine {

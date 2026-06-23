@@ -10,7 +10,7 @@
 >
 > **审计完成时间**：2026-06-21。
 >
-> **修复进度（2026-06-22 更新，十一轮）**：聚焦最高优先级与运行风险项，已完成/处理 73/95（77%）。
+> **修复进度（2026-06-22 更新，十二轮）**：聚焦最高优先级与运行风险项，已完成/处理 81/95（85%）。
 >
 > ### 第一轮：P0+P1 致命/高优先级批次（21 项）
 >
@@ -140,10 +140,22 @@
 > | alt_index | ART clone 深拷贝 | 低 | ✅ 已修 | `ArtNode` children 改为 `Arc<ArtNode>`，插入使用 `Arc::make_mut` |
 > | auto_embed | DummyProvider 无 salt | 低 | ✅ 已修 | `DummyProvider` 新增实例级 salt，hash_to_vector 混入 salt |
 >
-> ### 未修复（22 个，后续迭代）
+> ### 第十二轮：死代码清理与 Bitmap 位压缩（8 项）
 >
-> - **架构债 10 个**（A-81/A-82-3/A-82-4）：上帝对象、Bitmap Vec<bool>、S-1 unwrap 泛滥、S-2 缓存无失效、S-3 全局 static 27 处
-> - **死代码/重复 8 个**（A-11/A-12/A-13/A-18/A-19/A-24/A-30 等）
+> | 批次 | 问题 | 严重性 | 状态 | 说明 |
+> |------|------|--------|------|------|
+> | A-82-4 | FFX Bitmap `Vec<bool>` | 中 | ✅ 已修 | `Bitmap` 改为 `Vec<u64>` 位压缩实现，AND/OR 使用 word 级批量运算 |
+> | A-11 | `find_and_scan_by_index` 死代码 | 高 | ✅ 已修 | 删除未调用的 `filtered_scan_helpers.rs` 和模块导出 |
+> | A-12 | `scan_candidates_filtered` 死代码 | 高 | ✅ 已修 | 删除未调用函数并清理相关导入 |
+> | A-13 | `bitcask_backend/field_match.rs` 重复死代码 | 高 | ✅ 已修 | 删除未被 `mod` 引入且与有效 `serialize/field_match.rs` 重复的文件 |
+> | A-18 | 复合倒排索引查询死代码 | 中 | ✅ 已修 | 删除 `query_by_fields_and/or` 死代码，源码反向搜索无残留 |
+> | A-19 | `fidx_worker` 空壳 worker | 中 | ✅ 已修 | 删除空壳 worker 模块和 engine 中 sender/handle 字段 |
+> | A-24 | `BitcaskBackend.indexes` 只写不读 | 中 | ✅ 已修 | 移除只写不读字段、`insert_helpers` 和插入路径索引写入 |
+> | A-30 | `BlockKeyRangeIndex` 读取路径死代码 | 中 | ✅ 已修/部分过时 | 删除只写不读 BlockKeyRangeIndex；确认当前 `storage::ZoneMap` 已接入读取路径 |
+>
+> ### 未修复（14 个，后续迭代）
+>
+> - **架构债 10 个**（A-81/A-82-3）：上帝对象、S-1 unwrap 泛滥、S-2 缓存无失效、S-3 全局 static 27 处
 > - **剩余中风险 4 个**：已归入架构债/设计债跟踪，后续按模块重构处理
 >
 > **编译验证**：`cargo check --lib` exit 0，零错误零警告。
