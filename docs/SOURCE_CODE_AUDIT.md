@@ -181,6 +181,86 @@
 
 ---
 
+## 第十六轮：交叉验证（2026-06-23）
+
+> 对全部 95 个修复项逐一直读源码核查，发现 **2 个假修复 + 6 个部分修复 + 19 个新 bug**，共计 **27 个问题**。
+
+### CV-0：编译阻塞（非审计引入，但必须先修）
+
+| ID | 描述 | 位置 | 严重性 |
+|----|------|------|--------|
+| CV-0 | montgomery.rs 未提交 SM9 改动有 6 个编译错误（`round_sum`/`cf`/`of` 被 `lateout` 声明但在模板中引用） | src/crypto/field/montgomery.rs:807-811,858 | **BLOCKER** |
+
+### CV-1：假修复（声称已修但实际没修）
+
+| ID | 原审计 | 描述 | 位置 | 严重性 |
+|----|--------|------|------|--------|
+| CV-1-1 | A-44 | compact 文件膨胀——仅加 TODO+warn，compact 逻辑完全不变，每次调用文件反而更大 | src/storage/bitcask/engine/mod.rs:263-272 | **致命** |
+| CV-1-2 | A-56 | DiskANN layout_order 计算并存储但从未被任何写入/持久化路径消费，AlayaLaser 布局优化是空操作 | src/storage/diskann/index.rs:31-33, index_helpers.rs:147-149 | **高** |
+
+### CV-2：部分修复（修了一半，残留风险）
+
+| ID | 原审计 | 已修部分 | 残留风险 | 位置 | 严重性 |
+|----|--------|----------|----------|------|--------|
+| CV-2-1 | A-72 | 建了 net_guard + 三处接线 | net_guard `check_ipv4` 仅识别精确 4 段点分十进制，十进制整数(`2130706433`)、十六进制(`0x7f`)、IPv6-mapped(`::ffff:127.0.0.1`)均可绕过 SSRF 校验 | src/net_guard.rs:99-124 | **高** |
+| CV-2-2 | A-49/61 | delta log 追踪 insert | remove 未追踪，优化期间删除的向量在替换后会"复活" | src/storage/vector/engine_router/router_core.rs:177-179 | **中** |
+| CV-2-3 | A-51 | 训练侧 features[0] 统一为 k/10.0 | 预测查询侧 `search.rs:14` 仍为 `0.0`，bloom filter 预筛完全失效 | src/storage/vector/store/search.rs:13-18 | **中** |
+| CV-2-4 | A-57 | 加了 `#[deprecated]` 标注 | cofactor 乘法仍未实现，函数仍可被调用 | src/crypto/sm9/g2.rs:199,235-238 | **中** |
+| CV-2-5 | A-73 | 加了采样+置信区间逻辑 | 采样结果 `_sample` 被丢弃，对 estimate 无影响 | src/storage/approximate_query/aggregation.rs:134 | **低** |
+| CV-2-6 | A-82-4 | 位压缩实现正确 | AND/OR 是死代码，零外部调用 | src/execution/ffx_engine.rs:118-149 | **低** |
+
+### CV-3：修复时新引入的 bug（回归）
+
+| ID | 由哪次修复引入 | 描述 | 位置 | 严重性 |
+|----|---------------|------|------|--------|
+| CV-3-1 | S-1（第十三轮） | `encode_namespace_payload` 改返回 PksResult 后，7 处测试调用未加 `.unwrap()`，**测试无法编译** | tests_frame.rs:14,130 / tests_extended.rs:42,197,215 / tests_basic.rs:80,95 | **CRITICAL** |
+| CV-3-2 | A-73（第九轮） | `test_approx_count` 断言 `confidence==1.0`，修复后实际返回 0.95，**测试会失败** | tests/storage/approximate_query_tests.rs:67-73 | **高** |
+| CV-3-3 | A-60（第四轮） | `insert_raw_meta` 漏加 `semantic_cache_optimizer.clear()`，恢复/导入后缓存返回陈旧结果 | src/storage/vector/store/core.rs:255-270 | **高** |
+| CV-3-4 | learned_index（第八轮） | pla.rs RwLock `.write().unwrap()`/`.read().unwrap()` 中毒后二次 panic | src/storage/learned_index_pla/pla.rs:227,266,271 | **中** |
+| CV-3-5 | S-1（第十三轮） | encode.rs 内部 `serde_json::to_vec` 失败时 `unwrap_or_else` 返回空 Vec，与 PksResult 签名矛盾 | src/storage/bitcask/format/encode.rs:118-121 | **中** |
+| CV-3-6 | A-82-6（第十四轮） | pks.toml 格式错误时 `if let Ok` 静默忽略，无日志告知用户 | src/engine/builder.rs:74 | **中** |
+| CV-3-7 | A-60（第四轮） | `search_cached` 双重 lookup + 双重 insert，浪费桶容量 | src/storage/vector/store/search_extra.rs:199-240 | **中** |
+| CV-3-8 | crypto_guard（第九轮） | `split_key_version` 对长度 (65,69) 区间密文误判为 legacy 版本 0 | src/storage/crypto_guard/guard.rs:249-262 | **中** |
+| CV-3-9 | A-82-4（第十二轮） | Bitmap `and()`/`or()` 在 `self.len != other.len` 时不符合 SQL 语义（潜伏） | src/execution/ffx_engine.rs:118-149 | **中** |
+| CV-3-10 | pax_incremental（第九轮） | BitPatch/BitFlip 是死代码，审计文档虚假声明"支持 BitPatch 表示" | src/storage/pax_incremental/delta.rs:13-67 | **中** |
+| CV-3-11 | S-1（第十三轮） | gpu_threshold_rl `select()` 空 arms 回退 idx=0，但 `decide_and_apply` 第 158 行 `arms[idx]` 仍越界 panic | src/storage/gpu/gpu_threshold_rl.rs:158 | **低** |
+
+### CV-4：全新发现的 bug（审计未覆盖）
+
+| ID | 描述 | 位置 | 严重性 |
+|----|------|------|--------|
+| CV-4-1 | IncrementalCheckpoint `write_delta` 非原子写入（直接 File::create 覆盖），崩溃导致 delta 损坏 | src/storage/pax_incremental/incremental_checkpoint.rs:144 | **中** |
+| CV-4-2 | adaptive_cache heat_score 淘汰 O(N) 全表扫描，高频写入下性能瓶颈 | src/storage/adaptive_cache.rs:80-88 | **低** |
+| CV-4-3 | SM3 pad_message `expect` 在极端输入(接近 2^64 字节)下 panic | src/crypto/sm3/hash.rs:255 | **低** |
+| CV-4-4 | auto_embed_remote.rs 死代码无 SSRF 防护（当前未编译但潜在隐患） | src/storage/auto_embed_remote.rs:63-78 | **低** |
+| CV-4-5 | crypto_guard `rotate_key`/`unwrap_key`/`wrap_key_versioned` 零测试覆盖 | src/storage/crypto_guard/guard.rs 全文件 | **低** |
+| CV-4-6 | pax_incremental delta 测试用 5 字节负载，从未触发 run-length 编解码路径 | tests/pax_incremental_tests.rs:105-145 | **低** |
+| CV-4-7 | ffx_engine::Bitmap 零单元测试覆盖 | src/execution/ffx_engine.rs 全文件 | **低** |
+| CV-4-8 | `search_cached` 双重缓存操作暴露了缓存冗余设计问题 | src/storage/vector/store/search_extra.rs:199-240 | **低** |
+
+### 修复优先级排序
+
+**P0（必须立即修）**：CV-0 → CV-3-1 → CV-1-1 → CV-2-1
+
+**P1（高优先）**：CV-1-2 → CV-3-2 → CV-3-3 → CV-2-2
+
+**P2（中优先）**：CV-2-3 → CV-3-4 → CV-3-5 → CV-3-7 → CV-3-8 → CV-3-9 → CV-4-1
+
+**P3（低优先）**：CV-2-4 → CV-2-5 → CV-2-6 → CV-3-6 → CV-3-10 → CV-3-11 → CV-4-2~CV-4-8
+
+### 教训记录
+
+> 第 1-15 轮审计修复的核心失误：
+> 1. **改签名不跟进调用方**（CV-3-1 测试无法编译）
+> 2. **写新校验代码没验证逻辑完整性**（CV-2-1 SSRF 绕过）
+> 3. **声称修了但只加注释**（CV-1-1/CV-1-2 假修复）
+> 4. **修一处漏一处**（CV-3-3 insert_raw_meta 遗漏）
+> 5. **追求修复数量和百分比，忽略质量验证**
+>
+> 纠正措施：后续每个修复必须 `cargo check` + `cargo test --no-run` 验证，不再追求百分比。
+
+---
+
 ## 审核覆盖率追踪
 
 | Plan | 总文件数 | 已读文件数 | 覆盖率 | 状态 |
