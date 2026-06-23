@@ -63,58 +63,88 @@ impl DsqpExecutor {
         // 先刷盘 KV 数据
         self.storage.flush()?;
 
-        // 写入二进制备份文件
-        let file = std::fs::File::create(path)
-            .map_err(|e| PksError::Internal(format!("创建备份文件失败: {}", e)))?;
-        let mut w = std::io::BufWriter::new(file);
+        // 写入临时文件，全部成功后 rename 到目标路径，避免 checkpoint 中途崩溃留下半写入文件。
+        let tmp_path = path.with_extension(format!(
+            "{}.tmp",
+            path.extension().and_then(|s| s.to_str()).unwrap_or("pksb")
+        ));
+        let write_result: PksResult<(usize, usize, u64, u64, u32, u64)> = (|| {
+            let file = std::fs::File::create(&tmp_path)
+                .map_err(|e| PksError::Internal(format!("创建备份临时文件失败: {}", e)))?;
+            let mut w = std::io::BufWriter::new(file);
 
-        // 写入头部（B14: version 3 支持 KG/TextIndex/GraphIndex）
-        w.write_all(b"PKSB")?;
-        w.write_all(&3u32.to_le_bytes())?;
-        w.write_all(&(stores.len() as u32).to_le_bytes())?;
+            // 写入头部（B14: version 3 支持 KG/TextIndex/GraphIndex）
+            w.write_all(b"PKSB")?;
+            w.write_all(&3u32.to_le_bytes())?;
+            w.write_all(&(stores.len() as u32).to_le_bytes())?;
 
-        let mut total_vectors = 0usize;
-        for (table_name, store) in stores.iter() {
-            let store = store.lock();
-            let snapshot = store.snapshot();
-            let dim = store.dim();
-            Self::write_table_section(&mut w, table_name, dim, &snapshot, &store)?;
-            total_vectors += snapshot.len();
+            let mut total_vectors = 0usize;
+            for (table_name, store) in stores.iter() {
+                let store = store.lock();
+                let snapshot = store.snapshot();
+                let dim = store.dim();
+                Self::write_table_section(&mut w, table_name, dim, &snapshot, &store)?;
+                total_vectors += snapshot.len();
+            }
+
+            let entity_names = crate::entity::list_entities(&self.entity_graph);
+            let entity_defs: Vec<crate::entity::EntityDef> = entity_names
+                .iter()
+                .filter_map(|name| self.entity_graph.get(name).map(|e| e.clone()))
+                .collect();
+            Self::write_entity_section(&mut w, &entity_defs)?;
+            let total_kv_rows = self.write_kv_section(&mut w, &entity_names)?;
+            // B14: 写入 v3 扩展段（KG 三元组 + 文本索引表名 + 图流边）
+            let (kg_triples, text_tables, graph_edges) = self.write_v3_extra_sections(&mut w)?;
+            w.flush()
+                .map_err(|e| PksError::Internal(format!("刷盘失败: {}", e)))?;
+
+            // M8 修复：写入 SHA256 校验和到文件末尾
+            // 关闭 BufWriter 以确保所有数据写入文件
+            drop(w);
+
+            // 重新读取临时文件内容计算 SHA256
+            let content = std::fs::read(&tmp_path)
+                .map_err(|e| PksError::Internal(format!("读取备份临时文件失败: {}", e)))?;
+            let checksum = crate::crypto::sm3::Sm3Hash::hash(&content);
+
+            // 追加校验和到临时文件末尾
+            let mut file = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&tmp_path)
+                .map_err(|e| PksError::Internal(format!("打开备份临时文件失败: {}", e)))?;
+            file.write_all(&checksum)
+                .map_err(|e| PksError::Internal(format!("写入校验和失败: {}", e)))?;
+            file.flush()
+                .map_err(|e| PksError::Internal(format!("刷盘校验和失败: {}", e)))?;
+            drop(file);
+
+            Ok((
+                total_vectors,
+                entity_defs.len(),
+                total_kv_rows,
+                kg_triples,
+                text_tables,
+                graph_edges,
+            ))
+        })();
+
+        let (total_vectors, entity_count, total_kv_rows, kg_triples, text_tables, graph_edges) =
+            match write_result {
+                Ok(stats) => stats,
+                Err(e) => {
+                    let _ = std::fs::remove_file(&tmp_path);
+                    return Err(e);
+                }
+            };
+
+        if let Err(e) = std::fs::rename(&tmp_path, path) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(PksError::Internal(format!("原子替换备份文件失败: {}", e)));
         }
 
-        let entity_names = crate::entity::list_entities(&self.entity_graph);
-        let entity_defs: Vec<crate::entity::EntityDef> = entity_names
-            .iter()
-            .filter_map(|name| self.entity_graph.get(name).map(|e| e.clone()))
-            .collect();
-        Self::write_entity_section(&mut w, &entity_defs)?;
-        let total_kv_rows = self.write_kv_section(&mut w, &entity_names)?;
-        // B14: 写入 v3 扩展段（KG 三元组 + 文本索引表名 + 图流边）
-        let (kg_triples, text_tables, graph_edges) = self.write_v3_extra_sections(&mut w)?;
-        w.flush()
-            .map_err(|e| PksError::Internal(format!("刷盘失败: {}", e)))?;
-
-        // M8 修复：写入 SHA256 校验和到文件末尾
-        // 关闭 BufWriter 以确保所有数据写入文件
-        drop(w);
-
-        // 重新读取文件内容计算 SHA256
-        let content = std::fs::read(path)
-            .map_err(|e| PksError::Internal(format!("读取备份文件失败: {}", e)))?;
-        let checksum = crate::crypto::sm3::Sm3Hash::hash(&content);
-
-        // 追加校验和到文件末尾
-        let mut file = std::fs::OpenOptions::new()
-            .append(true)
-            .open(path)
-            .map_err(|e| PksError::Internal(format!("打开备份文件失败: {}", e)))?;
-        file.write_all(&checksum)
-            .map_err(|e| PksError::Internal(format!("写入校验和失败: {}", e)))?;
-        file.flush()
-            .map_err(|e| PksError::Internal(format!("刷盘校验和失败: {}", e)))?;
-
         tracing::info!(
-            entities = entity_defs.len(),
+            entities = entity_count,
             rows = total_kv_rows,
             "实体和 KV 行数据已写入主备份文件"
         );
@@ -126,7 +156,7 @@ impl DsqpExecutor {
                 ("tables".into(), json!(stores.len())),
                 ("vectors".into(), json!(total_vectors)),
                 ("path".into(), json!(path_str)),
-                ("entities".into(), json!(entity_defs.len())),
+                ("entities".into(), json!(entity_count)),
                 ("kv_rows".into(), json!(total_kv_rows)),
                 ("kg_triples".into(), json!(kg_triples)),
                 ("text_tables".into(), json!(text_tables)),

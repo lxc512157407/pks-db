@@ -5,7 +5,7 @@
 /// 列级压缩结果
 #[derive(Debug, Clone)]
 pub struct CompressedColumn {
-    /// LZ4 压缩后的字节
+    /// 压缩后的字节
     pub data: Vec<u8>,
     /// 原始行数
     pub row_count: usize,
@@ -17,6 +17,9 @@ pub struct CompressedColumn {
     pub ratio: f64,
 }
 
+pub const DEFAULT_COMPRESSION_LEVEL: i32 = 3;
+pub const MAX_DECOMPRESS_SIZE: usize = 256 * 1024 * 1024;
+
 /// 压缩阈值配置
 #[derive(Clone)]
 pub struct CompressConfig {
@@ -26,6 +29,10 @@ pub struct CompressConfig {
     pub min_ratio: f64,
     /// 是否启用压缩
     pub enabled: bool,
+    /// 压缩级别
+    pub compression_level: i32,
+    /// 最大解压大小（字节）
+    pub max_decompress_size: usize,
 }
 
 impl Default for CompressConfig {
@@ -34,6 +41,8 @@ impl Default for CompressConfig {
             min_size: 256,
             min_ratio: 0.85,
             enabled: true,
+            compression_level: DEFAULT_COMPRESSION_LEVEL,
+            max_decompress_size: MAX_DECOMPRESS_SIZE,
         }
     }
 }
@@ -52,6 +61,7 @@ impl CompressConfig {
             min_size: 128,
             min_ratio: 0.9,
             enabled: true,
+            ..Self::default()
         }
     }
 }

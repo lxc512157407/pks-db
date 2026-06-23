@@ -89,6 +89,8 @@ tempfile = "3"
 crossbeam-channel = "0.5"
 # PAX 列级压缩 — LZ4: 极速解压 (4GB/s+)，列存压缩首选 (StarRocks/DuckDB 默认)
 lz4_flex = "0.11"
+# pax_compress 列级压缩 — Zstd: 可配置压缩级别，兼顾速度与压缩比
+zstd = "0.13"
 # 并行扫描 — rayon: 数据并行，多核扫描自动负载均衡
 rayon = "1.10"
 tracing = "0.1"

@@ -10,7 +10,7 @@
 >
 > **审计完成时间**：2026-06-21。
 >
-> **修复进度（2026-06-22 更新，三轮）**：聚焦最高优先级，已完成 32/95（34%）。
+> **修复进度（2026-06-22 更新，五轮）**：聚焦最高优先级与运行风险项，已完成/处理 44/95（46%）。
 >
 > ### 第一轮：P0+P1 致命/高优先级批次（21 项）
 >
@@ -70,9 +70,20 @@
 > | DiskANN 布局  | A-56 | 中 | ✅ 已修 | `reorder_by_access_pattern` 重排 HashMap 无意义（SipHash 随机），改为 `layout_order: Vec<u64>` 保存真正顺序；假数据 `0.35` 改为 `0.0` |
 > | 静默降级      | A-76 | 高 | ✅ 已修 | `RemoteProvider` 未启用 `remote-embed` feature 时静默降级 DummyProvider，增加 `tracing::error!` 日志告知用户 |
 >
-> ### 未修复（57 个，后续迭代）
+> ### 第五轮：A-79 运行风险项（6 项）
 >
-> - **中严重性 24 个**（A-79 系列）：graph_stream 无背压、plan_cache 无失效、crypto_guard 无密钥轮换、tokenizer CJK bigram 等
+> | 批次 | 问题 | 严重性 | 状态 | 说明 |
+> |------|------|--------|------|------|
+> | graph_stream | 无背压控制 | 中 | ⚠️ 审计过时 | 当前 `src/storage/graph_stream` 无 channel/queue 生产者消费者实现，未新增死代码 |
+> | checkpoint | checkpoint 不原子 | 中 | ✅ 已修 | 关联备份写入改为同目录 `.tmp` 临时文件 + 成功后 `rename` 原子替换，失败清理 tmp |
+> | pax_compress | 压缩级别硬编码 | 中 | ✅ 已修 | `CompressConfig` 新增 `compression_level`，压缩调用使用配置级别 |
+> | pax_compress | 解压预分配无上限 | 中 | ✅ 已修 | 新增 `MAX_DECOMPRESS_SIZE=256MB` + `max_decompress_size`，解压前校验 original_size |
+> | pks_backend | utils 路径校验不严格 | 中 | ⚠️ 审计过时 | 指定 `utils/path.rs` 当前不存在，未发现对应路径校验实现 |
+> | pipeline_core | 错误 source 丢失 | 中 | ⚠️ 审计过时 | 当前无 `PipelineError`，全局 `PksError` 使用 `thiserror::Error` + `#[from]` 保留 source 链 |
+>
+> ### 未修复（51 个，后续迭代）
+>
+> - **中严重性 18 个**（A-79 剩余）：plan_cache 无失效、crypto_guard 无密钥轮换、tokenizer CJK bigram、graph_stream 其他架构项等
 > - **低严重性 15 个**（A-80 系列）：日志级别误用、unwrap_or_default 掩盖错误、注释过时 等
 > - **架构债 10 个**（A-81/A-82-3/A-82-4）：上帝对象、Bitmap Vec<bool>、S-1 unwrap 泛滥、S-2 缓存无失效、S-3 全局 static 27 处
 > - **死代码/重复 8 个**（A-11/A-12/A-13/A-18/A-19/A-24/A-30 等）
