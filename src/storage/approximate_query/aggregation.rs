@@ -26,6 +26,21 @@ pub struct ApproxResult {
     pub sampling_rate: f64,
 }
 
+const T_CRITICAL_95: [f64; 29] = [
+    12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201,
+    2.179, 2.160, 2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086, 2.080, 2.074,
+    2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045,
+];
+
+fn critical_value_95(sample_size: usize) -> f64 {
+    if sample_size >= 30 {
+        1.96
+    } else {
+        let df = sample_size.saturating_sub(1).max(1);
+        T_CRITICAL_95[df - 1]
+    }
+}
+
 /// 近似 COUNT
 pub fn approx_count(data: &[serde_json::Value], params: &ApproxParams) -> ApproxResult {
     let total = data.len();
@@ -75,7 +90,7 @@ pub fn approx_count(data: &[serde_json::Value], params: &ApproxParams) -> Approx
     // 均匀采样下计数的估计方差 ≈ total * (1 - p) / p
     let z = match params.confidence {
         c if c >= 0.99 => 2.576,
-        c if c >= 0.95 => 1.96,
+        c if c >= 0.95 => critical_value_95(sample_size),
         c if c >= 0.90 => 1.645,
         c if c >= 0.80 => 1.282,
         _ => 1.0,
@@ -152,7 +167,7 @@ pub fn approx_sum(data: &[serde_json::Value], field: &str, params: &ApproxParams
     }
     variance /= count as f64;
 
-    let z = 1.96;
+    let z = critical_value_95(count);
     let margin = z * variance.sqrt() / (count as f64).sqrt() * total as f64;
 
     ApproxResult {
@@ -215,7 +230,7 @@ pub fn approx_avg(data: &[serde_json::Value], field: &str, params: &ApproxParams
 
     let avg = sum / count as f64;
     let variance: f64 = values.iter().map(|v| (v - avg).powi(2)).sum::<f64>() / count as f64;
-    let z = 1.96;
+    let z = critical_value_95(count);
     let margin = z * variance.sqrt() / (count as f64).sqrt();
 
     ApproxResult {

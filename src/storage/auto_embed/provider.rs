@@ -3,8 +3,10 @@
 //! 包含 EmbeddingProvider trait、PassthroughProvider（默认透传）
 //! 和 DummyProvider（简单哈希嵌入，纯 Rust 实现）。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
+
+const MAX_EMBED_CACHE_ENTRIES: usize = 10_000;
 #[cfg(feature = "remote-embed")]
 use std::time::Duration;
 
@@ -134,6 +136,40 @@ impl EmbeddingProvider for DummyProvider {
 // RemoteProvider — 远程 API 嵌入
 // ========================================================================
 
+struct EmbedCache {
+    entries: HashMap<u64, Vec<f32>>,
+    order: VecDeque<u64>,
+}
+
+impl EmbedCache {
+    fn new() -> Self {
+        Self {
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+        }
+    }
+
+    fn get(&mut self, hash: u64) -> Option<Vec<f32>> {
+        let cached = self.entries.get(&hash).cloned()?;
+        self.order.retain(|&key| key != hash);
+        self.order.push_back(hash);
+        Some(cached)
+    }
+
+    fn insert(&mut self, hash: u64, vec: Vec<f32>) {
+        if self.entries.contains_key(&hash) {
+            self.order.retain(|&key| key != hash);
+        } else if self.entries.len() >= MAX_EMBED_CACHE_ENTRIES {
+            if let Some(oldest) = self.order.pop_front() {
+                self.entries.remove(&oldest);
+            }
+        }
+
+        self.order.push_back(hash);
+        self.entries.insert(hash, vec);
+    }
+}
+
 /// 远程 API 嵌入 Provider 配置
 pub struct RemoteProviderConfig {
     /// API 端点 URL
@@ -158,7 +194,7 @@ pub struct RemoteProviderConfig {
 pub struct RemoteProvider {
     config: RemoteProviderConfig,
     /// 缓存：text hash → vector（避免重复调用 API）
-    cache: Mutex<HashMap<u64, Vec<f32>>>,
+    cache: Mutex<EmbedCache>,
     #[cfg(feature = "remote-embed")]
     client: reqwest::blocking::Client,
 }
@@ -170,7 +206,7 @@ impl RemoteProvider {
         let timeout_ms = config.timeout_ms;
         RemoteProvider {
             config,
-            cache: Mutex::new(HashMap::new()),
+            cache: Mutex::new(EmbedCache::new()),
             #[cfg(feature = "remote-embed")]
             client: reqwest::blocking::Client::builder()
                 .timeout(Duration::from_millis(timeout_ms))
@@ -244,8 +280,8 @@ impl EmbeddingProvider for RemoteProvider {
         let hash = Self::text_hash(text);
 
         // 检查缓存
-        if let Some(cached) = self.cache.lock().unwrap().get(&hash) {
-            return cached.clone();
+        if let Some(cached) = self.cache.lock().unwrap().get(hash) {
+            return cached;
         }
 
         // 实际 HTTP 调用（需要 remote-embed feature）

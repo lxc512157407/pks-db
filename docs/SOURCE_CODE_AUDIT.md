@@ -10,7 +10,7 @@
 >
 > **审计完成时间**：2026-06-21。
 >
-> **修复进度（2026-06-22 更新，五轮）**：聚焦最高优先级与运行风险项，已完成/处理 44/95（46%）。
+> **修复进度（2026-06-22 更新，六轮）**：聚焦最高优先级与运行风险项，已完成/处理 47/95（49%）。
 >
 > ### 第一轮：P0+P1 致命/高优先级批次（21 项）
 >
@@ -81,9 +81,17 @@
 > | pks_backend | utils 路径校验不严格 | 中 | ⚠️ 审计过时 | 指定 `utils/path.rs` 当前不存在，未发现对应路径校验实现 |
 > | pipeline_core | 错误 source 丢失 | 中 | ⚠️ 审计过时 | 当前无 `PipelineError`，全局 `PksError` 使用 `thiserror::Error` + `#[from]` 保留 source 链 |
 >
-> ### 未修复（51 个，后续迭代）
+> ### 第六轮：A-79 缓存/统计/超时项（3 项）
 >
-> - **中严重性 18 个**（A-79 剩余）：plan_cache 无失效、crypto_guard 无密钥轮换、tokenizer CJK bigram、graph_stream 其他架构项等
+> | 批次 | 问题 | 严重性 | 状态 | 说明 |
+> |------|------|--------|------|------|
+> | pax_wal | group commit 无超时 | 中 | ⚠️ 审计过时 | 通用 `GroupCommitWal` 已有 `max_batch_wait` + `recv_timeout`，默认 1ms 超时刷盘 |
+> | auto_embed | 缓存无上限 | 中 | ✅ 已修 | `RemoteProvider` 缓存新增 `MAX_EMBED_CACHE_ENTRIES=10000`，HashMap+VecDeque LRU 淘汰 |
+> | approximate_query | 小样本置信区间不准确 | 中 | ✅ 已修 | 新增 `T_CRITICAL_95` 和 `critical_value_95()`，样本数 <30 使用 t 临界值 |
+>
+> ### 未修复（48 个，后续迭代）
+>
+> - **中严重性 15 个**（A-79 剩余）：plan_cache 无失效、crypto_guard 无密钥轮换、tokenizer CJK bigram、alt_index COW 等
 > - **低严重性 15 个**（A-80 系列）：日志级别误用、unwrap_or_default 掩盖错误、注释过时 等
 > - **架构债 10 个**（A-81/A-82-3/A-82-4）：上帝对象、Bitmap Vec<bool>、S-1 unwrap 泛滥、S-2 缓存无失效、S-3 全局 static 27 处
 > - **死代码/重复 8 个**（A-11/A-12/A-13/A-18/A-19/A-24/A-30 等）
