@@ -90,7 +90,19 @@ impl Journal {
                 "mmap read out of bounds",
             ));
         }
-        let end = (start + len).min(state.mmap.len());
+        // A-46 fix: 慢路径与快路径统一截断行为——超出 mmap 范围返回错误，而非静默截断
+        let end = start + len;
+        if end > state.mmap.len() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                format!(
+                    "mmap read truncated: requested {} bytes at offset {}, only {} available",
+                    len,
+                    start,
+                    state.mmap.len() - start
+                ),
+            ));
+        }
         Ok(f(&state.mmap[start..end]))
     }
 

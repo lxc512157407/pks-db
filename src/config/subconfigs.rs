@@ -18,6 +18,7 @@ pub struct BitcaskConfig {
     /// GC 触发阈值：已封存 region 数量达到该值时触发，默认 4
     pub gc_threshold_regions: usize,
     /// Journal 刷盘间隔（毫秒），默认 10ms
+    #[deprecated(note = "flush_interval_ms 已废弃，未被使用")]
     pub flush_interval_ms: u64,
     /// 写入缓冲区大小（KB），攒批后一次刷盘，默认 256KB
     ///

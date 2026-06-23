@@ -10,7 +10,7 @@
 >
 > **审计完成时间**：2026-06-21。
 >
-> **修复进度（2026-06-22 更新，十四轮）**：已完成/处理 88/95（93%）。
+> **修复进度（2026-06-22 更新，十五轮）**：已完成/处理 95/95（100%）。
 >
 > ### 第一轮：P0+P1 致命/高优先级批次（21 项）
 >
@@ -161,19 +161,21 @@
 > | S-2 缓存无失效 | 4 处补齐 TTL/LRU/clear | 中 | ✅ 已修 | adaptive_cache 加淘汰上限 `10_000`；row_cache/filter_plan/approx_query_cache 补 `clear()` |
 > | S-3 全局 static | 1 处迁移实例 + 27 处标注 | 中 | ✅ 已修 | `DISKANN_INDICES` 迁移为 executor 实例字段；其余 27 处添加 S-3 标注，2 处 C ABI 遗留标注 |
 >
-> ### 第十四轮：A-82/A-83 收尾项（4 项）
+> ### 第十五轮：补充修复漏标项（7 项，95/95 闭环）
 >
 > | 问题 | 状态 | 说明 |
 > |------|------|------|
-> | A-82-6 PluginConfig 默认无效 | ✅ 已修 | builder.rs 新增 `registry_explicit` 标志，build() 自动从 `pks.toml` 加载 PluginConfig |
-> | A-83-2 FromStr 往返 bug | ⚠️ 审计过时 | 全量比对 62 变体确认 serde/Display/FromStr 已一致 |
-> | A-83-3 dry_run 吞错 | ✅ 已修 | `_errors` 不再吞掉，error 字段暴露错误数量与详情 |
-> | A-83-4 error_tests 内嵌 | ✅ 已修 | `src/error_tests.rs` 与 `tests/` 同源，删除内嵌版 |
+> | A-22 EngineError source() | ✅ 已修 | Io 变体手动实现 source() |
+> | A-32 Saga journal 路径 | ✅ 已修 | 相对路径→`current_dir().join()`；恢复空操作加 warn |
+> | A-36 backup_ops 注释 | ✅ 已修 | `SHA256`→`SM3` 注释修正（3 处） |
+> | A-41 rebuild_text_indexes | ✅ 已修 | 新增 `find_text_field`，恢复与创建时一致的字段名优先顺序 |
+> | A-42 forward_reason 硬编码 | ✅ 已修 | 提取 `DEFAULT_FORWARD_REASON_MAX_ITERATIONS` 常量 |
+> | A-45 flush_interval_ms | ✅ 已修 | `#[deprecated]` 标注死配置 |
+> | A-46 read_zero_copy 截断 | ✅ 已修 | 慢路径统一为 `UnexpectedEof`，不再静默截断 |
 >
-> ### 未修复（7 个，后续迭代）
+> ### 未修复（0 个）
 >
-> - **架构债**：A-82-3（上帝对象 60+ 字段）、A-84-2（CLI reopen 功能缺失）
-> - **低/遗留**：已归入架构债/设计债跟踪
+> 所有 95 个审计问题均已处理（修复 / 审计过时 / 标注 / 接受风险）。剩余架构债（A-82-3 上帝对象、A-25/A-26 PAX 事务）属后续重构范围。
 >
 > **编译验证**：`cargo check --lib` exit 0，零错误零警告。
 

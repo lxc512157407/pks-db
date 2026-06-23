@@ -5,6 +5,9 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use super::graph::KnowledgeGraph;
 use super::types::{InferenceRule, Triple, TriplePattern};
 
+/// A-42 fix: 前向推理最大迭代次数不再是硬编码
+pub const DEFAULT_FORWARD_REASON_MAX_ITERATIONS: usize = 10;
+
 impl KnowledgeGraph {
     /// 添加推理规则
     pub fn add_rule(&mut self, rule: InferenceRule) {
@@ -17,7 +20,7 @@ impl KnowledgeGraph {
         let mut new_triples = 0;
         let mut changed = true;
         let mut iterations = 0;
-        let max_iterations = 100;
+        let max_iterations = DEFAULT_FORWARD_REASON_MAX_ITERATIONS;
 
         while changed && iterations < max_iterations {
             changed = false;

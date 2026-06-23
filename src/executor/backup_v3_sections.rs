@@ -135,7 +135,6 @@ impl DsqpExecutor {
     pub(super) fn rebuild_text_indexes<R: Read>(
         &self,
         r: &mut R,
-        all_tables: &[String],
     ) -> PksResult<u32> {
         let mut buf4 = [0u8; 4];
         r.read_exact(&mut buf4).map_err(Self::io_err)?;
@@ -164,19 +163,31 @@ impl DsqpExecutor {
                 .or_insert_with(crate::storage::bm25::TextPostingIndex::new);
 
             for row in &rows {
-                let text = row
-                    .values
-                    .iter()
-                    .find_map(|v| v.as_str().filter(|s| !s.is_empty()));
+                // A-41: 使用与 index_text_if_present 一致的字段名优先顺序查找文本字段
+                let text = Self::find_text_field(row);
                 if let Some(text) = text {
-                    index.insert_doc(row.key as u64, text);
+                    index.insert_doc(row.key as u64, &text);
                 }
             }
             rebuilt += 1;
         }
 
-        let _ = all_tables;
         Ok(rebuilt)
+    }
+
+    /// A-41: 使用与 index_text_if_present 一致的字段名优先顺序查找文本字段
+    fn find_text_field<'a>(row: &'a crate::storage::pks_backend::Row) -> Option<&'a str> {
+        const PRIORITY_FIELDS: &[&str] = &["$text", "content", "text", "body", "description", "title"];
+        for &field in PRIORITY_FIELDS {
+            if let Some(idx) = row.field_names.iter().position(|n| n == field) {
+                if let Some(v) = row.values.get(idx).and_then(|v| v.as_str()) {
+                    if !v.is_empty() {
+                        return Some(v);
+                    }
+                }
+            }
+        }
+        None
     }
 
     /// B14: 读取图流索引边段并恢复

@@ -99,11 +99,11 @@ impl DsqpExecutor {
             w.flush()
                 .map_err(|e| PksError::Internal(format!("刷盘失败: {}", e)))?;
 
-            // M8 修复：写入 SHA256 校验和到文件末尾
+            // M8 修复：写入 SM3 校验和到文件末尾
             // 关闭 BufWriter 以确保所有数据写入文件
             drop(w);
 
-            // 重新读取临时文件内容计算 SHA256
+            // 重新读取临时文件内容计算 SM3
             let content = std::fs::read(&tmp_path)
                 .map_err(|e| PksError::Internal(format!("读取备份临时文件失败: {}", e)))?;
             let checksum = crate::crypto::sm3::Sm3Hash::hash(&content);
@@ -174,7 +174,7 @@ impl DsqpExecutor {
             .ok_or_else(|| PksError::ValidationError("Restore 需要 backup_path 字段".into()))?;
         let path = Path::new(path_str);
 
-        // M8 修复：验证备份文件 SHA256 校验和
+        // M8 修复：验证备份文件 SM3 校验和
         let all_bytes = std::fs::read(path)
             .map_err(|e| PksError::Internal(format!("读取备份文件失败: {}", e)))?;
         if all_bytes.len() < 32 {
@@ -245,8 +245,7 @@ impl DsqpExecutor {
         // B14: version 3 — 恢复 KG 三元组 + 重建 TextIndex + 恢复 GraphIndex
         if version >= 3 {
             total_kg_triples = self.read_kg_section(&mut r)?;
-            let restored_tables = crate::entity::list_entities(&self.entity_graph);
-            total_text_rebuilt = self.rebuild_text_indexes(&mut r, &restored_tables)?;
+            total_text_rebuilt = self.rebuild_text_indexes(&mut r)?;
             total_graph_edges = self.read_graph_edges(&mut r)?;
         }
 

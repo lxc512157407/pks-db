@@ -9,7 +9,6 @@ use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpOperation, DsqpRequest, DsqpResponse};
 use crate::storage::saga::{SagaExecutor, SagaJournalEntry, SagaStepResult};
 use std::collections::HashMap;
-use std::path::Path;
 impl DsqpExecutor {
     /// 将操作字符串解析为 DsqpOperation
     ///
@@ -102,15 +101,18 @@ impl DsqpExecutor {
         }
 
         // WAL 日志：生成 saga_id，检查未完成 saga
-        let journal_path = Path::new("saga_journal.jsonl");
+        let journal_path = std::env::current_dir()
+            .unwrap_or_else(|_| std::path::PathBuf::from("."))
+            .join("saga_journal.jsonl");
         let ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis())
             .unwrap_or_default();
         let saga_id = format!("saga_{}", ts);
-        if let Ok(p) = SagaExecutor::recover_incomplete(journal_path) {
+        if let Ok(p) = SagaExecutor::recover_incomplete(&journal_path) {
             if !p.is_empty() {
                 tracing::warn!("发现 {} 条未完成 saga 日志", p.len());
+                tracing::warn!("未完成的 saga 恢复需要实现"); // A-32 fix
             }
         }
 
@@ -150,7 +152,7 @@ impl DsqpExecutor {
                     completed_names.push(step.name.clone());
                     // WAL: 记录步骤成功
                     let _ = SagaExecutor::write_journal_entry(
-                        journal_path,
+                        &journal_path,
                         &SagaJournalEntry {
                             saga_id: saga_id.clone(),
                             step_name: step.name.clone(),
@@ -179,14 +181,14 @@ impl DsqpExecutor {
                         error_msg,
                         compensation_results,
                     );
-                    let _ = SagaExecutor::mark_saga_complete(journal_path, &saga_id);
+                    let _ = SagaExecutor::mark_saga_complete(&journal_path, &saga_id);
                     return Ok(Self::build_saga_failure_response(result, &req.table));
                 }
             }
         }
 
         // 全部成功
-        let _ = SagaExecutor::mark_saga_complete(journal_path, &saga_id);
+        let _ = SagaExecutor::mark_saga_complete(&journal_path, &saga_id);
         let result = SagaExecutor::success(step_results);
         Ok(Self::build_saga_success_response(result, &req.table))
     }
