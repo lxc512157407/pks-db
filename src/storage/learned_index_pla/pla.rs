@@ -21,6 +21,8 @@ use std::sync::RwLock;
 
 use crate::storage::vector::quake_adaptive::{QueryRange, QueryWorkloadPredictor};
 
+const DEFAULT_REBUILD_THRESHOLD: usize = 64;
+
 /// 线性段
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LinearSegment {
@@ -38,6 +40,14 @@ pub struct PiecewiseLinearIndex {
     segments: Vec<LinearSegment>,
     max_error: i64,
     trained_samples: usize,
+    #[serde(default)]
+    training_keys: Vec<f64>,
+    #[serde(default)]
+    training_positions: Vec<u64>,
+    #[serde(default)]
+    pending_updates: Vec<(f64, u64)>,
+    #[serde(default = "default_rebuild_threshold")]
+    rebuild_threshold: usize,
     /// LAI v2 查询负载预测器（arXiv 2025）
     #[serde(skip, default = "default_predictor")]
     predictor: RwLock<QueryWorkloadPredictor>,
@@ -49,6 +59,10 @@ impl Clone for PiecewiseLinearIndex {
             segments: self.segments.clone(),
             max_error: self.max_error,
             trained_samples: self.trained_samples,
+            training_keys: self.training_keys.clone(),
+            training_positions: self.training_positions.clone(),
+            pending_updates: self.pending_updates.clone(),
+            rebuild_threshold: self.rebuild_threshold,
             predictor: RwLock::new(QueryWorkloadPredictor::new()),
         }
     }
@@ -58,6 +72,10 @@ fn default_predictor() -> RwLock<QueryWorkloadPredictor> {
     RwLock::new(QueryWorkloadPredictor::new())
 }
 
+fn default_rebuild_threshold() -> usize {
+    DEFAULT_REBUILD_THRESHOLD
+}
+
 impl PiecewiseLinearIndex {
     /// 创建指定最大误差的 PLA 索引
     pub fn new(max_error: i64) -> Self {
@@ -65,27 +83,42 @@ impl PiecewiseLinearIndex {
             segments: Vec::new(),
             max_error,
             trained_samples: 0,
+            training_keys: Vec::new(),
+            training_positions: Vec::new(),
+            pending_updates: Vec::new(),
+            rebuild_threshold: DEFAULT_REBUILD_THRESHOLD,
             predictor: RwLock::new(QueryWorkloadPredictor::new()),
         }
     }
 
     /// 用 (key, position) 对训练分段线性模型
     pub fn train(&mut self, keys: &[f64], positions: &[u64]) {
-        if keys.is_empty() {
+        self.training_keys = keys.to_vec();
+        self.training_positions = positions.to_vec();
+        self.pending_updates.clear();
+        self.rebuild_segments(keys, positions);
+    }
+
+    fn rebuild_segments(&mut self, keys: &[f64], positions: &[u64]) {
+        if keys.is_empty() || positions.is_empty() {
+            self.segments.clear();
+            self.trained_samples = 0;
             return;
         }
         self.segments.clear();
-        self.trained_samples = keys.len();
-        let n = keys.len();
+        self.trained_samples = keys.len().min(positions.len());
+        let n = self.trained_samples;
+        let monotonic_positions = Self::pava_monotonic_positions(&positions[..n]);
         let mut i = 0;
         while i < n {
             let end_idx = (i + 1).min(n - 1);
             let slope = if (keys[end_idx] - keys[i]).abs() > 1e-15 {
-                (positions[end_idx] as f64 - positions[i] as f64) / (keys[end_idx] - keys[i])
+                ((monotonic_positions[end_idx] - monotonic_positions[i]) / (keys[end_idx] - keys[i]))
+                    .max(0.0)
             } else {
                 0.0
             };
-            let intercept = positions[i] as f64 - slope * keys[i];
+            let intercept = monotonic_positions[i] - slope * keys[i];
             let mut min_err = 0i64;
             let mut max_err = 0i64;
             for j in i..=end_idx {
@@ -103,6 +136,83 @@ impl PiecewiseLinearIndex {
             });
             i = end_idx + 1;
         }
+    }
+
+    fn pava_monotonic_positions(positions: &[u64]) -> Vec<f64> {
+        let mut levels: Vec<f64> = Vec::new();
+        let mut weights: Vec<usize> = Vec::new();
+        for &position in positions {
+            levels.push(position as f64);
+            weights.push(1);
+            while levels.len() >= 2 {
+                let last = levels.len() - 1;
+                if levels[last - 1] <= levels[last] {
+                    break;
+                }
+                let total_weight = weights[last - 1] + weights[last];
+                let pooled = (levels[last - 1] * weights[last - 1] as f64
+                    + levels[last] * weights[last] as f64)
+                    / total_weight as f64;
+                levels[last - 1] = pooled;
+                weights[last - 1] = total_weight;
+                levels.pop();
+                weights.pop();
+            }
+        }
+
+        let mut monotonic = Vec::with_capacity(positions.len());
+        for (level, weight) in levels.into_iter().zip(weights.into_iter()) {
+            monotonic.extend(std::iter::repeat(level).take(weight));
+        }
+        monotonic
+    }
+
+    /// 增量更新一个 (key, position)，先写入 pending buffer，达到阈值后重建 PLA。
+    pub fn update(&mut self, key: f64, position: u64) {
+        self.pending_updates.push((key, position));
+        if self.pending_updates.len() >= self.rebuild_threshold {
+            self.rebuild_with_pending_updates();
+        }
+    }
+
+    /// 增量插入一个 (key, position)，复用在线学习 pending buffer。
+    pub fn insert(&mut self, key: f64, position: u64) {
+        self.update(key, position);
+    }
+
+    fn rebuild_with_pending_updates(&mut self) {
+        if self.pending_updates.is_empty() {
+            return;
+        }
+        self.training_keys
+            .extend(self.pending_updates.iter().map(|(key, _)| *key));
+        self.training_positions
+            .extend(self.pending_updates.iter().map(|(_, position)| *position));
+        self.pending_updates.clear();
+
+        let mut samples: Vec<(f64, u64)> = self
+            .training_keys
+            .iter()
+            .copied()
+            .zip(self.training_positions.iter().copied())
+            .collect();
+        samples.sort_by(|a, b| a.0.total_cmp(&b.0));
+        self.training_keys = samples.iter().map(|(key, _)| *key).collect();
+        self.training_positions = samples.iter().map(|(_, position)| *position).collect();
+
+        let keys = self.training_keys.clone();
+        let positions = self.training_positions.clone();
+        self.rebuild_segments(&keys, &positions);
+    }
+
+    /// 手动刷新 pending_updates，适用于未达到阈值但需要立即纳入模型的在线学习场景。
+    pub fn flush_pending_updates(&mut self) {
+        self.rebuild_with_pending_updates();
+    }
+
+    /// 返回 pending buffer 中尚未触发重建的增量数量。
+    pub fn pending_update_count(&self) -> usize {
+        self.pending_updates.len()
     }
 
     /// 预测 key 对应的位置及误差上界

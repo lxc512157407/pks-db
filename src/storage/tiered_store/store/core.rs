@@ -232,4 +232,10 @@ impl TieredStore {
     pub fn warm_over_budget(&self) -> bool {
         self.warm_memory > self.config.warm_budget
     }
+
+    /// Size-aware 晋升保护：单块不得超过可用 Hot 空间的一半
+    pub(crate) fn size_aware_promote_allowed(&self, size_bytes: usize) -> bool {
+        let available = self.config.hot_budget.saturating_sub(self.hot_memory);
+        size_bytes <= available / 2
+    }
 }

@@ -14,11 +14,12 @@ impl AltIndex {
     pub fn new(config: AltIndexConfig) -> Self {
         AltIndex {
             data: AltIndexData {
-                segments: Vec::new(),
-                art: ArtNode::new(),
+                active_segments: Vec::new(),
+                active_art: ArtNode::new(),
                 data: BTreeMap::new(),
                 config,
                 dirty: false,
+                rebuilding: false,
                 learned_hits: 0,
                 art_hits: 0,
             },
@@ -33,24 +34,32 @@ impl AltIndex {
 
     /// 批量构建索引
     pub fn build(&mut self) {
-        if self.data.data.is_empty() {
-            self.data.segments.clear();
-            self.data.art = ArtNode::new();
-            self.data.dirty = false;
+        if self.data.rebuilding {
             return;
         }
-        let sorted: Vec<(i64, usize)> = self.data.data.iter().map(|(&k, &v)| (k, v)).collect();
-        self.data.segments = gpl_segment(&sorted, self.data.config.max_error);
-        self.data.art = ArtNode::new();
-        for seg in &self.data.segments {
-            for (&k, &v) in self.data.data.range(seg.start_key..=seg.end_key) {
-                let predicted = seg.predict(k);
-                if predicted != v {
-                    self.data.art.insert(k, v, 0);
+        self.data.rebuilding = true;
+
+        let (building_segments, building_art) = if self.data.data.is_empty() {
+            (Vec::new(), ArtNode::new())
+        } else {
+            let sorted: Vec<(i64, usize)> = self.data.data.iter().map(|(&k, &v)| (k, v)).collect();
+            let building_segments = gpl_segment(&sorted, self.data.config.max_error);
+            let mut building_art = ArtNode::new();
+            for seg in &building_segments {
+                for (&k, &v) in self.data.data.range(seg.start_key..=seg.end_key) {
+                    let predicted = seg.predict(k);
+                    if predicted != v {
+                        building_art.insert(k, v, 0);
+                    }
                 }
             }
-        }
+            (building_segments, building_art)
+        };
+
+        let _old_segments = std::mem::replace(&mut self.data.active_segments, building_segments);
+        let _old_art = std::mem::replace(&mut self.data.active_art, building_art);
         self.data.dirty = false;
+        self.data.rebuilding = false;
     }
 
     /// 精确查找
@@ -58,7 +67,7 @@ impl AltIndex {
         if self.data.dirty {
             self.build();
         }
-        for seg in &self.data.segments {
+        for seg in &self.data.active_segments {
             if key >= seg.start_key && key <= seg.end_key {
                 let predicted = seg.predict(key);
                 if let Some(&actual) = self.data.data.get(&key) {
@@ -71,9 +80,11 @@ impl AltIndex {
             }
         }
         if self.data.config.use_art_fallback {
-            if let Some(value) = self.data.art.lookup(key, 0) {
-                self.data.art_hits += 1;
-                return Some(value);
+            if let Some(value) = self.data.active_art.lookup(key, 0) {
+                if self.data.data.get(&key).copied() == Some(value) {
+                    self.data.art_hits += 1;
+                    return Some(value);
+                }
             }
         }
         self.data.data.get(&key).copied()
@@ -93,14 +104,14 @@ impl AltIndex {
 
     /// 获取分段信息
     pub fn segments(&self) -> &[LinearSegment] {
-        &self.data.segments
+        &self.data.active_segments
     }
 
     /// 获取统计信息
     pub fn stats(&self) -> AltIndexStats {
         let total = self.data.learned_hits + self.data.art_hits;
         AltIndexStats {
-            num_segments: self.data.segments.len(),
+            num_segments: self.data.active_segments.len(),
             num_keys: self.data.data.len(),
             learned_hits: self.data.learned_hits,
             art_hits: self.data.art_hits,

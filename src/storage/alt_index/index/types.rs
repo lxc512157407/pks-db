@@ -34,16 +34,18 @@ pub struct AltIndexStats {
 
 /// ALT-Index 内部数据
 pub(crate) struct AltIndexData {
-    /// GPL 分割得到的线性段
-    pub(crate) segments: Vec<LinearSegment>,
-    /// ART 层
-    pub(crate) art: ArtNode,
+    /// 当前可供查询使用的 GPL 分割线性段
+    pub(crate) active_segments: Vec<LinearSegment>,
+    /// 当前可供查询使用的 ART 层
+    pub(crate) active_art: ArtNode,
     /// 原始数据
     pub(crate) data: BTreeMap<i64, usize>,
     /// 配置
     pub(crate) config: AltIndexConfig,
     /// 是否需要重建索引
     pub(crate) dirty: bool,
+    /// 是否正在重建新索引
+    pub(crate) rebuilding: bool,
     /// 统计：学习型索引命中次数
     pub(crate) learned_hits: u64,
     /// 统计：ART 回退次数

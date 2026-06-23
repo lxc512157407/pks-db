@@ -66,11 +66,16 @@ impl TieredStore {
     pub fn promote_block(&mut self, block_idx: usize) -> Option<PromotedBlock> {
         // A-68 修复：先 get 验证解压成功，再 remove，避免解压失败导致数据永久丢失
         let warm = self.warm_blocks.get(&block_idx)?;
+        let size_bytes = warm.original_size;
+        if !self.size_aware_promote_allowed(size_bytes) {
+            self.warm_lru.touch(block_idx);
+            return None;
+        }
         let columns = warm.decompress().ok()?;
         let keys = warm.keys.clone();
         let deleted = warm.deleted.clone();
         let row_count = warm.row_count;
-        let estimated_size = warm.original_size;
+        let estimated_size = size_bytes;
 
         // 所有数据准备就绪后才移除 warm 块
         let warm = self.warm_blocks.remove(&block_idx)?;
