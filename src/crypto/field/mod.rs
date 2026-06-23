@@ -12,7 +12,6 @@ pub mod fp12;
 mod fp4;
 mod fp6;
 pub mod montgomery;
-mod montgomery_types;
 
 /// 素数域元素
 pub use fp::Fp;

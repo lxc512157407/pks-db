@@ -5,6 +5,7 @@
 //!
 //! 环境变量值非法时返回 PksError::ConfigError，不静默回退。
 use crate::error::{PksError, PksResult};
+use crate::storage::vector::DistanceMetric;
 
 use super::subconfigs::*;
 
@@ -17,6 +18,9 @@ pub fn apply_env_overrides(config: &mut super::PksConfig) -> PksResult<()> {
     apply_bm25_env(&mut config.bm25)?;
     apply_semantic_cache_env(&mut config.semantic_cache)?;
     apply_security_env(&mut config.security)?;
+    // B57: 补齐 LearningConfig 和 PluginConfig 的环境变量覆盖
+    apply_learning_env(&mut config.learning)?;
+    apply_plugin_env(&mut config.plugins)?;
     Ok(())
 }
 
@@ -68,6 +72,36 @@ fn apply_hnsw_env(cfg: &mut HnswConfig) -> PksResult<()> {
     if let Some(v) = read_env::<usize>("hnsw", "m")? {
         cfg.m = v;
     }
+    // B57: 补齐遗漏字段
+    if let Some(v) = read_env::<usize>("hnsw", "m0")? {
+        cfg.m0 = v;
+    }
+    if let Some(v) = read_env::<f64>("hnsw", "level_mult")? {
+        cfg.level_mult = v;
+    }
+    if let Some(v) = read_env::<usize>("hnsw", "dim")? {
+        cfg.dim = v;
+    }
+    if let Some(v) = read_env::<usize>("hnsw", "pq_m")? {
+        cfg.pq_m = v;
+    }
+    if let Some(v) = read_env::<usize>("hnsw", "search_patience")? {
+        cfg.search_patience = v;
+    }
+    // metric 枚举需要手动解析
+    if let Some(v) = read_env::<String>("hnsw", "metric")? {
+        cfg.metric = match v.to_lowercase().as_str() {
+            "cosine" => DistanceMetric::Cosine,
+            "l2" | "euclidean" => DistanceMetric::L2,
+            "inner_product" | "innerproduct" | "dot" => DistanceMetric::InnerProduct,
+            _ => {
+                return Err(PksError::ConfigError(format!(
+                    "环境变量 PKS_HNSW_METRIC 值 '{}' 无效，可选: cosine/l2/inner_product",
+                    v
+                )))
+            }
+        };
+    }
     Ok(())
 }
 
@@ -77,6 +111,23 @@ fn apply_bm25_env(cfg: &mut Bm25Config) -> PksResult<()> {
     }
     if let Some(v) = read_env::<f32>("bm25", "b")? {
         cfg.b = v;
+    }
+    // B57: 补齐 delta 和 variant
+    if let Some(v) = read_env::<f32>("bm25", "delta")? {
+        cfg.delta = v;
+    }
+    if let Some(v) = read_env::<String>("bm25", "variant")? {
+        cfg.variant = match v.to_lowercase().as_str() {
+            "classic" => Bm25Variant::Classic,
+            "bm25l" => Bm25Variant::Bm25L,
+            "bm25+" | "bm25plus" => Bm25Variant::Bm25Plus,
+            _ => {
+                return Err(PksError::ConfigError(format!(
+                    "环境变量 PKS_BM25_VARIANT 值 '{}' 无效，可选: classic/bm25l/bm25plus",
+                    v
+                )))
+            }
+        };
     }
     Ok(())
 }
@@ -88,6 +139,38 @@ fn apply_semantic_cache_env(cfg: &mut SemanticCacheConfig) -> PksResult<()> {
     if let Some(v) = read_env::<f32>("semantic_cache", "similarity_threshold")? {
         cfg.similarity_threshold = v;
     }
+    // B57: 补齐 7 个遗漏字段
+    if let Some(v) = read_env::<u64>("semantic_cache", "default_ttl_secs")? {
+        cfg.default_ttl_secs = v;
+    }
+    if let Some(v) = read_env::<f32>("semantic_cache", "learning_rate")? {
+        cfg.learning_rate = v;
+    }
+    if let Some(v) = read_env::<f32>("semantic_cache", "initial_epsilon")? {
+        cfg.initial_epsilon = v;
+    }
+    if let Some(v) = read_env::<f32>("semantic_cache", "epsilon_decay")? {
+        cfg.epsilon_decay = v;
+    }
+    if let Some(v) = read_env::<f32>("semantic_cache", "min_epsilon")? {
+        cfg.min_epsilon = v;
+    }
+    if let Some(v) = read_env::<usize>("semantic_cache", "reward_window")? {
+        cfg.reward_window = v;
+    }
+    if let Some(v) = read_env::<String>("semantic_cache", "metric")? {
+        cfg.metric = match v.to_lowercase().as_str() {
+            "cosine" => DistanceMetric::Cosine,
+            "l2" | "euclidean" => DistanceMetric::L2,
+            "inner_product" | "innerproduct" | "dot" => DistanceMetric::InnerProduct,
+            _ => {
+                return Err(PksError::ConfigError(format!(
+                    "环境变量 PKS_SEMANTIC_CACHE_METRIC 值 '{}' 无效",
+                    v
+                )))
+            }
+        };
+    }
     Ok(())
 }
 
@@ -97,6 +180,63 @@ fn apply_security_env(cfg: &mut SecurityConfig) -> PksResult<()> {
     }
     if let Some(v) = read_env::<bool>("security", "key_zeroize")? {
         cfg.key_zeroize = v;
+    }
+    // B57: 补齐 actuate_whitelist
+    // B75: 校验 actuate_whitelist 每个元素格式（仅允许字母/数字/下划线/连字符/点号/逗号）
+    if let Some(v) = read_env::<String>("security", "actuate_whitelist")? {
+        for item in v.split(',') {
+            let trimmed = item.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if !trimmed
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+            {
+                return Err(PksError::ConfigError(format!(
+                    "actuate_whitelist 包含非法元素 '{}'（仅允许字母、数字、下划线、连字符、点号）",
+                    trimmed
+                )));
+            }
+        }
+        cfg.actuate_whitelist = v;
+    }
+    Ok(())
+}
+
+/// B57: 自学习引擎环境变量覆盖（5 个学习率字段）
+fn apply_learning_env(cfg: &mut LearningConfig) -> PksResult<()> {
+    if let Some(v) = read_env::<f32>("learning", "unified_learning_rate")? {
+        cfg.unified_learning_rate = v;
+    }
+    if let Some(v) = read_env::<f32>("learning", "litune_learning_rate")? {
+        cfg.litune_learning_rate = v;
+    }
+    if let Some(v) = read_env::<f32>("learning", "transql_learning_rate")? {
+        cfg.transql_learning_rate = v;
+    }
+    if let Some(v) = read_env::<f32>("learning", "gnn_learning_rate")? {
+        cfg.gnn_learning_rate = v;
+    }
+    if let Some(v) = read_env::<f32>("learning", "cache_learning_rate")? {
+        cfg.cache_learning_rate = v;
+    }
+    Ok(())
+}
+
+/// B57: 插件开关环境变量覆盖（4 个布尔字段）
+fn apply_plugin_env(cfg: &mut PluginConfig) -> PksResult<()> {
+    if let Some(v) = read_env::<bool>("plugin", "dsqp_enabled")? {
+        cfg.dsqp_enabled = v;
+    }
+    if let Some(v) = read_env::<bool>("plugin", "bitcask_enabled")? {
+        cfg.bitcask_enabled = v;
+    }
+    if let Some(v) = read_env::<bool>("plugin", "pax_enabled")? {
+        cfg.pax_enabled = v;
+    }
+    if let Some(v) = read_env::<bool>("plugin", "crypto_enabled")? {
+        cfg.crypto_enabled = v;
     }
     Ok(())
 }

@@ -30,27 +30,16 @@ impl DsqpExecutor {
             let resp = gs::build_degree_query_response(&req.table, &result);
             let map: HashMap<String, serde_json::Value> =
                 serde_json::from_value(resp).unwrap_or_else(|_| HashMap::new());
-            Ok(DsqpResponse {
-                status: "success".into(),
-                data: vec![map],
-                total: Some(1),
-                operation: "graph_query_degree".into(),
-                table: req.table.clone(),
-                error: None,
-                error_code: None,
-                ..Default::default()
-            })
+            // B70: 使用 DsqpResponse::ok 消除手写字面量
+            Ok(DsqpResponse::ok("graph_query_degree", &req.table, vec![map], Some(1)))
         } else {
-            Ok(DsqpResponse {
-                status: "error".into(),
-                data: vec![],
-                total: Some(0),
-                operation: "graph_query_degree".into(),
-                table: req.table.clone(),
-                error: Some("图流索引不存在".into()),
-                error_code: None,
-                ..Default::default()
-            })
+            // B70: 使用 DsqpResponse::err_simple 消除手写字面量
+            Ok(DsqpResponse::err_simple(
+                "graph_query_degree",
+                &req.table,
+                DsqpErrorCode::EngineError,
+                "图流索引不存在",
+            ))
         }
     }
 
@@ -168,6 +157,8 @@ impl DsqpExecutor {
             .key
             .ok_or_else(|| PksError::ValidationError("key 字段不能为空".into()))?;
 
+        // NOTE: lookup() 需要 &mut self（内部可能触发 build() + 更新统计），
+        // 因此必须使用 write() 锁。若未来拆分纯只读查询路径，可改用 read()。
         let mut indexes = self
             .alt_indexes()
             .write()

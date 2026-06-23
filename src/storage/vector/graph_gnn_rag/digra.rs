@@ -62,6 +62,13 @@ impl DigraIndex {
 
         // 检查是否需要重建图索引
         if self.should_rebuild() {
+            // B102: 空数据集边界处理 — fold(INFINITY) 在空集时返回 ±inf，
+            // 导致 rebuild_for_range(+inf, -inf) 过滤掉所有数据。
+            // 空数据集时跳过重建（保持现有图结构不变）。
+            if self.field_values.is_empty() {
+                tracing::debug!("B102: 空数据集，跳过 DIGRA 索引重建");
+                return;
+            }
             // 查询感知图重构：按当前数据范围重建
             let low = self
                 .field_values

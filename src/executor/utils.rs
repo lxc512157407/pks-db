@@ -85,7 +85,19 @@ impl DsqpExecutor {
 
     /// 清理向量索引中指定文档
     pub(super) fn remove_vector_index(&self, table: &str, key: i64) {
-        if let Ok(mut stores) = self.vector_stores().write() {
+        // B130: 锁失败时记录 error，而非静默忽略导致索引残留
+        let mut stores = match self.vector_stores().write() {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::error!(
+                    error = %e,
+                    table,
+                    key,
+                    "B130: vector_stores 写锁中毒，索引清理未执行（索引残留）"
+                );
+                return;
+            }
+        };
             // 清理主表索引
             if let Some(vs) = stores.get_mut(table) {
                 vs.lock().remove(key as u64);
@@ -97,7 +109,6 @@ impl DsqpExecutor {
                     vs.lock().remove(key as u64);
                 }
             }
-        }
     }
 
     /// 清理文本索引中指定文档

@@ -9,6 +9,9 @@ const DELTA_PAYLOAD_MAGIC: &[u8; 4] = b"PDR2";
 const TAG_RUN_LENGTH: u8 = 1;
 const MIN_REPEAT_RUN: usize = 4;
 
+/// #28 FIX: delta payload 最大允许长度，防止恶意数据触发 OOM
+const MAX_DELTA_PAYLOAD_LEN: usize = 256 * 1024 * 1024; // 256MB
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum RunLength {
     Literal(Vec<u8>),
@@ -63,6 +66,13 @@ pub(crate) fn decode_delta_payload(stored: &[u8]) -> io::Result<Vec<u8>> {
 
     let original_len = u32::from_le_bytes(stored[5..9].try_into().unwrap()) as usize;
     let run_count = u32::from_le_bytes(stored[9..13].try_into().unwrap()) as usize;
+    // #28 FIX: 校验 original_len 上限，防止恶意数据触发 OOM
+    if original_len > MAX_DELTA_PAYLOAD_LEN {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("delta payload original_len {} exceeds max {}", original_len, MAX_DELTA_PAYLOAD_LEN),
+        ));
+    }
     let mut pos = 13;
     let mut out = Vec::with_capacity(original_len);
 

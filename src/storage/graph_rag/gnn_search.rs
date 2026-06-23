@@ -39,7 +39,16 @@ pub(crate) fn build_gnn_from_kg(
     let mut retriever = GnnRagRetriever::new(num_layers);
 
     // 同步实体节点（用已有 embedding 或零向量占位）
-    let dim = embeddings.values().next().map(|v| v.len()).unwrap_or(1);
+    // B91: 空嵌入边界处理 — embeddings 为空时跳过而非创建无效 1 维零向量
+    if embeddings.is_empty() {
+        tracing::warn!("B91: build_gnn_from_kg 接收到空嵌入映射，所有节点将使用零向量占位");
+    }
+    let dim = embeddings.values().next().map(|v| v.len()).unwrap_or(0);
+    // B91: dim==0 时无有效嵌入维度，跳过节点添加避免创建无效图结构
+    if dim == 0 {
+        tracing::warn!("B91: 嵌入维度为 0，跳过 GNN 节点初始化（返回空检索器）");
+        return retriever;
+    }
     for entity in kg.entities() {
         let eid = entity_hash(&entity);
         let emb = embeddings
@@ -121,9 +130,14 @@ pub(crate) fn apply_diff_feedback(
     result_doc_ids: &[u64],
     accepted: bool,
 ) {
+    // B92: 改用基于位置的均匀分布初始分数（替代 id hash），
+    // 原 `id as f32 % 100.0 / 100.0` 用文档 ID 哈希值而非相关性，
+    // 与 D-RAG 论文设计不符。这里用结果排名倒数作为初始相关度（rank-1 → 1.0, rank-2 → 0.5...），
+    // 让 gumbel_softmax 采样更符合相关性语义。
     let scores: Vec<f32> = result_doc_ids
         .iter()
-        .map(|&id| id as f32 % 100.0 / 100.0)
+        .enumerate()
+        .map(|(i, _)| 1.0 / (i + 1) as f32)
         .collect();
     let probs = diff.gumbel_softmax_sample(&scores);
     let labels: Vec<f32> = probs

@@ -138,7 +138,8 @@ impl Fp12 {
     /// Fp12 平方 — Chung-Hasan SQR3 算法
     pub fn sqr(&self) -> Self {
         let s0 = self.a.sqr();
-        let s1 = self.a.mul(&self.b).add(&self.a.mul(&self.b)); // 2ab
+        let ab = self.a.mul(&self.b);
+        let s1 = ab.add(&ab); // 2ab
         let s2 = self.b.sqr();
         // s2·w² = s2·v（Fp12 = Fp6[w]/(w²-v)）。Fp6(x,y,z)·v = (z·u, x, y)，
         // 因为 v³ = u；Fp2 元素 z 乘以 u（u²=-2）即 mul_by_i()。

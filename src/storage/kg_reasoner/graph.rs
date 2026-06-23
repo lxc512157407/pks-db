@@ -17,6 +17,12 @@ pub struct KgStats {
 }
 
 /// 知识图谱 — 三元组存储 + 推理引擎
+///
+/// B87: 并发安全约束 — 本结构体**非线程安全**（内部字段无锁保护），
+/// 所有修改操作（add_triple/remove/infer）要求 `&mut self`。
+/// `query_count` 使用 `AtomicU64` 仅为支持 `&self` 路径的只读统计，
+/// **不意味着其他字段可并发写**。跨线程共享时必须由外部 `RwLock<KnowledgeGraph>`
+/// 或 `Arc<Mutex<KnowledgeGraph>>` 保护（如 `KgManager` 的使用模式）。
 pub struct KnowledgeGraph {
     /// 三元组集合
     pub(crate) triples: HashSet<Triple>,

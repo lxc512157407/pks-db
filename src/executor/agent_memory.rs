@@ -127,7 +127,7 @@ impl DsqpExecutor {
         }
 
         if memory_type == agent_memory::MemoryType::LongTerm {
-            let _index_write_guard = self.index_rebuild_lock.write();
+            let _index_write_guard = self.index_rebuild_lock.write().map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
             self.index_text_if_present(&req.table, key, &values);
         }
 
@@ -180,7 +180,13 @@ impl DsqpExecutor {
                 });
                 Ok(resp)
             }
-            Err(_) => {
+            Err(e) => {
+                // B84: recall 降级 fallback 必须记录原因，便于排查 TextSearch 失败
+                tracing::warn!(
+                    error = %e,
+                    table = %req.table,
+                    "B84: execute_recall TextSearch 失败，降级到 Select 模式"
+                );
                 let fallback = DsqpRequest {
                     operation: DsqpOperation::Select,
                     table: req.table.clone(),
@@ -205,7 +211,7 @@ impl DsqpExecutor {
             Some(id) => {
                 self.storage.delete(&req.table, id)?;
                 // 清理索引
-                let _index_write_guard = self.index_rebuild_lock.write();
+                let _index_write_guard = self.index_rebuild_lock.write().map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
                 self.remove_vector_index(&req.table, id);
                 self.remove_text_index(&req.table, id);
                 let mut data = HashMap::new();

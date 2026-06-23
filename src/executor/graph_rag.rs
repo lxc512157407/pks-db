@@ -198,13 +198,33 @@ impl DsqpExecutor {
         let mut all_results = Vec::with_capacity(queries.len());
         for q in queries {
             if let Some(query_str) = q.as_str() {
-                let results = engine.search(query_str, top_k);
-                let resp = build_graph_rag_search_response(&results);
-                all_results.push(json!({
-                    "query": query_str,
-                    "results": resp,
-                    "count": results.len(),
+                // B85: 单个 query 搜索用 catch_unwind 包装，避免一个 query panic
+                // 导致整个批量搜索中断、已构建的 responses 丢失（优雅降级）
+                let search_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    engine.search(query_str, top_k)
                 }));
+                match search_result {
+                    Ok(results) => {
+                        let resp = build_graph_rag_search_response(&results);
+                        all_results.push(json!({
+                            "query": query_str,
+                            "results": resp,
+                            "count": results.len(),
+                        }));
+                    }
+                    Err(_) => {
+                        tracing::error!(
+                            query = query_str,
+                            "B85: 单个 query 搜索触发 panic，已跳过该 query"
+                        );
+                        all_results.push(json!({
+                            "query": query_str,
+                            "results": [],
+                            "count": 0,
+                            "error": "search panicked for this query"
+                        }));
+                    }
+                }
             }
         }
 

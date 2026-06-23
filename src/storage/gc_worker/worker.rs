@@ -68,12 +68,12 @@ impl GcWorker {
         );
 
         loop {
-            // Interruptible sleep
-            if shutdown.load(Ordering::Relaxed) {
+            // B42: Acquire 配合 shutdown 的 Release，保证可见性
+            if shutdown.load(Ordering::Acquire) {
                 break;
             }
             std::thread::park_timeout(interval);
-            if shutdown.load(Ordering::Relaxed) {
+            if shutdown.load(Ordering::Acquire) {
                 break;
             }
 
@@ -150,11 +150,12 @@ impl GcWorker {
         );
 
         loop {
-            if shutdown.load(Ordering::Relaxed) {
+            // B42: Acquire 配合 shutdown 的 Release
+            if shutdown.load(Ordering::Acquire) {
                 break;
             }
             std::thread::park_timeout(interval);
-            if shutdown.load(Ordering::Relaxed) {
+            if shutdown.load(Ordering::Acquire) {
                 break;
             }
 
@@ -173,7 +174,12 @@ impl GcWorker {
 
     /// Signal the worker to stop (non-blocking).
     pub fn shutdown(&self) {
-        self.shutdown.store(true, Ordering::Relaxed);
+        // B42: 改 Release 配合 worker 侧 Acquire，保证 ARM 弱内存模型可见性
+        self.shutdown.store(true, Ordering::Release);
+        // B42: unpark 唤醒可能正在 park_timeout 的 worker，避免 Drop 阻塞一个完整 interval
+        if let Some(ref handle) = self.thread {
+            let _ = handle.thread().unpark();
+        }
     }
 
     /// A49: 获取 GC 触发总次数（GCounter CRDT 聚合值，可跨副本合并）
@@ -187,8 +193,10 @@ impl GcWorker {
 
 impl Drop for GcWorker {
     fn drop(&mut self) {
-        self.shutdown.store(true, Ordering::Relaxed);
+        // B42: Release + unpark 让 worker 立即响应关闭
+        self.shutdown.store(true, Ordering::Release);
         if let Some(handle) = self.thread.take() {
+            let _ = handle.thread().unpark();
             let _ = handle.join();
         }
     }

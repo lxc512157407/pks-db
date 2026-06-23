@@ -198,3 +198,17 @@ pub(crate) fn store_result(response: Vec<u8>) -> *const u8 {
     debug_assert!(!ptr.is_null() || guard.is_empty());
     ptr
 }
+
+/// #35 FIX: 原子返回 (指针, 长度)，减少 C 侧竞态窗口
+///
+/// 与 `store_result` + `pks_db_result_len` 分两步调用相比，
+/// 此函数在同一个 Mutex 锁内返回长度，避免两步之间的缓冲区被覆盖。
+#[allow(dead_code)]
+pub(crate) fn store_result_with_len(response: Vec<u8>) -> (*const u8, usize) {
+    let mut guard = RESULT_BUFFER.lock();
+    let len = response.len();
+    *guard = response;
+    let ptr = guard.as_ptr();
+    debug_assert!(!ptr.is_null() || guard.is_empty());
+    (ptr, len)
+}

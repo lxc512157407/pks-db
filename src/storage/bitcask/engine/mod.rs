@@ -265,15 +265,43 @@ impl PksEngine {
         Ok(())
     }
 
+    /// 返回命名空间当前存活记录数。
+    ///
+    /// 直接读取 NamespaceRuntime 的 `record_count` 原子计数器，
+    /// 该值在 insert/remove/compact 路径中以 AcqRel 语义维护。
+    ///
+    /// - `ns_name`：命名空间名称
+    ///
+    /// # 返回
+    ///
+    /// 成功返回记录数；命名空间不存在时返回 `NamespaceNotFound`。
     pub fn count(&self, ns_name: &str) -> EngineResult<u64> {
         let ns = self.get_ns_runtime(ns_name)?;
         Ok(ns.record_count.load(std::sync::atomic::Ordering::Acquire))
     }
 
+    /// [`count`](Self::count) 的语义别名，返回命名空间存活记录数。
+    ///
+    /// 保留独立 API 以便上层在语义上区分"统计接口"与"存储引擎接口"。
+    ///
+    /// - `ns_name`：命名空间名称
+    ///
+    /// # 返回
+    ///
+    /// 成功返回记录数；命名空间不存在时返回 `NamespaceNotFound`。
     pub fn record_count(&self, ns_name: &str) -> EngineResult<u64> {
         self.count(ns_name)
     }
 
+    /// 将 Region 与 VLog 的脏页强制刷盘。
+    ///
+    /// 刷盘前先同步 CAMAL writer 参数（A35），随后对 Region 与 VLog
+    /// 分别调用 `sync`。适用于需要确保持久化截断点（如事务提交、
+    /// 优雅关闭）的场景。
+    ///
+    /// # 错误
+    ///
+    /// Region 或 VLog 的 fsync 失败时透传底层 IO 错误。
     pub fn flush(&self) -> EngineResult<()> {
         // A35: flush before sync CAMAL batch/flush params
         self.sync_camal_writer_params();
@@ -283,6 +311,22 @@ impl PksEngine {
         Ok(())
     }
 
+    /// 对 Region 日志进行物理压缩，消除已删除/覆盖的旧版本数据。
+    ///
+    /// 压缩流程：
+    /// 1. 对 Region 做 recovery_scan，重放所有记录得到每个 (ns_id, key) 的最新值
+    /// 2. 将最新版本写入临时 `.compact.tmp` journal 并 fsync
+    /// 3. 用临时文件原子替换原 Region 文件
+    /// 4. 调用 `rebuild_runtime_indexes` 重建内存索引（主键/字段/DirectIndex/live_keys）
+    ///
+    /// # 错误
+    ///
+    /// recovery_scan、临时 journal 写入、文件替换或索引重建任一失败即返回错误；
+    /// 失败时原 Region 文件不会被替换。
+    ///
+    /// # 注意
+    ///
+    /// 压缩期间会持有 namespaces 读锁进行扫描，期间写入会被阻塞。
     pub fn compact(&self) -> EngineResult<()> {
         self.regions.sync()?;
 

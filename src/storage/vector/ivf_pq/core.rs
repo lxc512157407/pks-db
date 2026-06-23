@@ -209,6 +209,20 @@ impl IvfPqIndex {
     /// PQ 编码：将向量编码为 m 个字节
     pub(crate) fn encode_pq(&self, vector: &[f32]) -> Vec<u8> {
         let m = self.config.m;
+        // B98: 验证维度整除性，dim % m != 0 时 PQ 编码不完整（丢失尾部维度）
+        debug_assert!(
+            self.config.dim % m == 0,
+            "B98: dim={} 不能被 m={} 整除，PQ 编码将丢失尾部维度",
+            self.config.dim,
+            m
+        );
+        if self.config.dim % m != 0 {
+            tracing::error!(
+                dim = self.config.dim,
+                m,
+                "B98: 维度整除性校验失败，PQ 编码不完整（配置错误）"
+            );
+        }
         let sub_dim = self.config.dim / m;
         let mut code = Vec::with_capacity(m);
 
@@ -250,6 +264,17 @@ impl IvfPqIndex {
             let start = sub * sub_dim;
             let end = start + sub_dim;
             let sub_query = &query[start..end];
+            // B99: 码本索引越界检查，codebook 大小非 256 时防止 panic
+            let codebook_size = self.codebooks.get(sub).map_or(0, |c| c.len());
+            if code_byte as usize >= codebook_size {
+                tracing::error!(
+                    sub,
+                    code_byte,
+                    codebook_size,
+                    "B99: 码本索引越界，跳过该子空间"
+                );
+                continue;
+            }
             let centroid = &self.codebooks[sub][code_byte as usize];
             let d: f32 = sub_query
                 .iter()

@@ -60,6 +60,8 @@ pub fn calculate_sample_size(precision: f64, confidence: f64, population: usize)
         _ => 1.0,
     };
 
+    // B4 FIX: clamp precision to (0,1) to avoid e=0 division by zero
+    let precision = precision.clamp(1e-9, 1.0 - 1e-9);
     let e = 1.0 - precision;
     let p = 0.5;
     let n = (z * z * p * (1.0 - p)) / (e * e);

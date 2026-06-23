@@ -50,9 +50,12 @@ impl BenchSuite {
     }
 
     fn record(&mut self, name: &str, start: Instant, count: usize, extra: &str) {
-        let elapsed = start.elapsed().as_millis() as u64;
-        let ops = if elapsed > 0 {
-            count as f64 / (elapsed as f64 / 1000.0)
+        // L31 修复：亚毫秒操作用 nanos 避免 0 elapsed
+        let elapsed_nanos = start.elapsed().as_nanos() as u64;
+        let elapsed = elapsed_nanos / 1_000_000; // 保留毫秒用于显示
+        let ops = if elapsed_nanos > 0 {
+            // 用纳秒精度计算 ops/s
+            count as f64 * 1_000_000_000.0 / elapsed_nanos as f64
         } else {
             0.0
         };

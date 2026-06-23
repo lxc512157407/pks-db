@@ -40,6 +40,13 @@ pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> crate::error::PksR
                 effective_limit
             )));
         }
+        // M24 修复：offset 上限校验，防止 u64::MAX 透传到下游扫描层
+        if pag.offset > ABSOLUTE_MAX_LIMIT {
+            return Err(crate::error::PksError::CapacityExceeded(format!(
+                "offset {} exceeds absolute max {} (use a smaller page)",
+                pag.offset, ABSOLUTE_MAX_LIMIT
+            )));
+        }
     }
     for (key, val) in &req.filters {
         if key.starts_with('_') || key.starts_with('$') {

@@ -91,6 +91,14 @@ impl GpuContext {
             memory
         };
         let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
+        // #32 FIX: 校验 count 不超过 buffer 实际内存容量
+        let max_f32_count = (mem_reqs.size / std::mem::size_of::<f32>() as u64) as usize;
+        if count > max_f32_count {
+            return Err(format!(
+                "download_buffer count {} exceeds buffer capacity {} (size={})",
+                count, max_f32_count, mem_reqs.size
+            ));
+        }
         unsafe {
             let ptr = self
                 .device
@@ -220,6 +228,14 @@ impl GpuContext {
             memory
         };
         let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
+        // #32 FIX: 校验 count 不超过 buffer 实际内存容量
+        let max_u32_count = (mem_reqs.size / std::mem::size_of::<u32>() as u64) as usize;
+        if count > max_u32_count {
+            return Err(format!(
+                "download_buffer_u32 count {} exceeds buffer capacity {} (size={})",
+                count, max_u32_count, mem_reqs.size
+            ));
+        }
         unsafe {
             let ptr = self
                 .device

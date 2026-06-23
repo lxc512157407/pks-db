@@ -148,7 +148,20 @@ impl OphSketch {
             }
 
             // 使用最近的非空 bin 值（优先右边，因为搜索顺序）
-            self.bins[i] = right_val.or(left_val).unwrap_or(u64::MAX); // 理论上不会走到这里
+            // B82: 防御性检查 — 若左右都失败填 MAX 会污染后续 Jaccard 计算
+            let filled = right_val.or(left_val);
+            debug_assert!(
+                filled.is_some(),
+                "densify: 左右搜索均失败，bins[{}] 填充 u64::MAX",
+                i
+            );
+            if filled.is_none() {
+                tracing::warn!(
+                    bin_index = i,
+                    "B82: densify 左右搜索均失败，填充 u64::MAX，后续 Jaccard 计算可能异常"
+                );
+            }
+            self.bins[i] = filled.unwrap_or(u64::MAX);
         }
     }
 }
@@ -220,7 +233,17 @@ impl TextDedupIndex {
             })
             .collect();
 
-        results.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        // B83: Jaccard NaN 检测 — NaN 排序不稳定且无告警
+        results.sort_by(|a, b| {
+            if let Some(cmp) = b.1.partial_cmp(&a.1) {
+                cmp
+            } else {
+                tracing::warn!(
+                    "B83: Jaccard 相似度排序中检测到 NaN，降级为 Equal 保持稳定"
+                );
+                std::cmp::Ordering::Equal
+            }
+        });
         results.truncate(top_k);
         results
     }

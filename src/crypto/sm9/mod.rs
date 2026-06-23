@@ -10,8 +10,8 @@
 //! 配对：e(P, Q) ∈ GT（Fp12 目标群）
 //!
 //! 实现成熟度: [Partial]（配对核心算法已实现；G2 群运算已修复并通过 on-curve
-//! 验证。hash_to_g2 仍未乘 cofactor，见 A-57，已 `#[deprecated]` 标注；依赖
-//! 配对的正常路径测试部分 `#[ignore]`）
+//! 验证。hash_to_g2 已移除（A-57 / CV-2-4），需 cofactor 清除先于再引入；
+//! 依赖配对的正常路径测试部分 `#[ignore]`）
 
 pub mod g2;
 mod g2_helpers;

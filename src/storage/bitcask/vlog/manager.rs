@@ -37,6 +37,11 @@ pub struct VLogManager {
     memory: bool,
 }
 
+/// B48: sealed_mmaps LRU 淘汰上限——最多保留 N 个 mmap 映射
+/// 每个 mmap 映射整个 segment（上限 256MB），长期高写入下虚拟地址空间持续增长。
+/// 保留最近活跃的 64 个（约 16GB 虚拟地址空间上限），超出的淘汰。
+const MAX_SEALED_MMAPS: usize = 64;
+
 impl VLogManager {
     /// 打开 vLog 管理器
     pub fn open(path: &Path) -> std::io::Result<Self> {
@@ -100,7 +105,20 @@ impl VLogManager {
             // 旧 segment 的 mmap_state 已经是最终状态（segment 已满），直接 clone Arc。
             let old_segment_id = segment.id;
             let old_mmap = segment.mmap_state.load_full();
-            self.sealed_mmaps.lock().insert(old_segment_id, old_mmap);
+            let mut sealed = self.sealed_mmaps.lock();
+            sealed.insert(old_segment_id, old_mmap);
+
+            // B48: LRU 淘汰——sealed_mmaps 超过 MAX_SEALED_MMAPS 时移除最旧的
+            // segment id 单调递增，最小的 id 即最旧（最不可能再被读取）
+            while sealed.len() > MAX_SEALED_MMAPS {
+                let oldest = *sealed.keys().min().expect("HashMap 非空（len > MAX）");
+                sealed.remove(&oldest);
+                tracing::debug!(
+                    segment_id = oldest,
+                    evicted_to = sealed.len(),
+                    "B48: sealed_mmaps LRU 淘汰旧 segment mmap"
+                );
+            }
 
             let segment_path = vlog_segment_path(&self.base_path, new_id);
             let new_segment = if self.memory {

@@ -11,7 +11,7 @@
 use super::select::remove_global_secondary_index_key;
 use super::DsqpExecutor;
 use crate::cache;
-use crate::error::PksResult;
+use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -65,7 +65,7 @@ impl DsqpExecutor {
         let table = &req.table;
         let txn_id = req.transaction_id();
         let mut deleted_keys: Vec<i64> = Vec::with_capacity(count);
-        let _index_write_guard = self.index_rebuild_lock.write();
+        let _index_write_guard = self.index_rebuild_lock.write().map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
         for row in rows {
             deleted_keys.push(row.key);
             remove_global_secondary_index_key(row.key);

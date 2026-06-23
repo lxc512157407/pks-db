@@ -111,13 +111,15 @@ impl DsqpExecutor {
                 .build()
                 .map_err(|e| PksError::Internal(format!("创建 HTTP 客户端失败: {}", e)))?;
 
+            // #3 FIX: 移除 unreachable!()，虽然上游已验证方法有效性，但为防御性编程
+            // 使用 #[allow(dead_code)] 保持代码可扩展性
+            #[allow(dead_code)]
             let builder = match method_upper.as_str() {
                 "GET" => client.get(url).query(params),
                 "POST" => client.post(url).json(params),
                 "PUT" => client.put(url).json(params),
                 "DELETE" => client.delete(url).json(params),
                 "PATCH" => client.patch(url).json(params),
-                _ => unreachable!(),
             };
 
             let response = builder

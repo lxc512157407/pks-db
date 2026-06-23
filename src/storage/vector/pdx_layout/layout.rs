@@ -69,12 +69,24 @@ impl PdxBlock {
     /// 获取第 v 个向量的第 d 维值
     #[inline]
     pub fn get(&self, d: usize, v: usize) -> f32 {
+        // M27 修复：越界检查，防止 panic
+        debug_assert!(
+            d < self.dimensions && v < self.num_vectors,
+            "PdxBlock::get 越界: d={}, v={}, dimensions={}, num_vectors={}",
+            d, v, self.dimensions, self.num_vectors
+        );
         self.data[d * self.num_vectors + v]
     }
 
     /// 获取第 d 维的所有值（连续内存切片，SIMD 友好）
     #[inline]
     pub fn dimension_slice(&self, d: usize) -> &[f32] {
+        // M27 修复：越界检查
+        debug_assert!(
+            d < self.dimensions,
+            "PdxBlock::dimension_slice 越界: d={}, dimensions={}",
+            d, self.dimensions
+        );
         let start = d * self.num_vectors;
         &self.data[start..start + self.num_vectors]
     }

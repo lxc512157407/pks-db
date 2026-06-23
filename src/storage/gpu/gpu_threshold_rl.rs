@@ -260,7 +260,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_ucb1_converges_to_high_throughput_arm() {
+    fn ucb1_converges_to_high_throughput_arm() {
         // 模拟：阈值 32 时吞吐最高（10000），其他较低
         let mut agent = CryptoThresholdAgent::new(CryptoOp::Sm2Verify);
         for _ in 0..100 {
@@ -279,7 +279,7 @@ mod tests {
     }
 
     #[test]
-    fn test_manager_apply_writes_to_atomic() {
+    fn manager_apply_writes_to_atomic() {
         let mut mgr = GpuThresholdRLManager::new();
         mgr.decide_and_apply();
         // 验证全局原子被写入（值在候选范围内）

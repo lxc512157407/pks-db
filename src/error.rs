@@ -7,6 +7,12 @@
 /// - 带 `#[from]` 的变体自动实现 `source()`，保留完整错误链
 /// - Display 输出用户友好消息（不含内部路径）
 /// - Debug 输出完整结构（含 source 因果链）
+///
+/// B64 设计决策（铁律 19 审查结论）：
+/// - `StorageError(String)` 等 String 变体是叶子错误——底层错误信息已通过
+///   `format!("{}", e)` 拍平为人类可读消息，不需要保留 source 对象
+/// - `Io(#[from] std::io::Error)` 等 `#[from]` 变体保留完整 source 链
+/// - 若需保留底层 error 对象的 source 链，应使用 `#[from]` 变体而非 String 变体
 use thiserror::Error;
 
 #[derive(Error, Debug)]
@@ -104,6 +110,10 @@ pub enum PksError {
     // 内部错误
     #[error("内部错误: {0}")]
     Internal(String),
+
+    /// 功能未实现（用于 trait 默认实现）
+    #[error("功能未实现: {0}")]
+    NotImplemented(String),
 }
 
 pub type PksResult<T> = Result<T, PksError>;

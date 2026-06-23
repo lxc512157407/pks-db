@@ -106,10 +106,16 @@ pub fn create_view(definition: ViewDefinition) -> Result<String, String> {
     let obs_name = view_name.clone();
     let obs_view_type = view_type.clone();
     let observer_id = register_observer(&source_table, move |event| {
-        if let Ok(mut views) = VIEWS.write() {
-            if let Some(state) = views.get_mut(&obs_name) {
-                incremental_update(&mut state.data, &obs_view_type, event);
+        // B122: 锁失败时记录 error，而非静默忽略导致视图更新丢失
+        let mut views = match VIEWS.write() {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::error!(error = %e, "B122: 物化视图 write 锁中毒，增量更新丢失");
+                return;
             }
+        };
+        if let Some(state) = views.get_mut(&obs_name) {
+            incremental_update(&mut state.data, &obs_view_type, event);
         }
     });
 
@@ -119,9 +125,15 @@ pub fn create_view(definition: ViewDefinition) -> Result<String, String> {
         data: initial_data,
     };
 
-    if let Ok(mut views) = VIEWS.write() {
-        views.insert(view_name.clone(), state);
-    }
+    // B122: 锁失败时记录 error，而非静默忽略导致视图创建丢失
+    let mut views = match VIEWS.write() {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::error!(error = %e, "B122: 物化视图 create_view write 锁中毒");
+            return Ok(format!("警告: 物化视图 '{}' 创建失败（锁中毒）", view_name));
+        }
+    };
+    views.insert(view_name.clone(), state);
 
     Ok(format!(
         "物化视图 '{}' 创建成功，监听表 '{}'",
@@ -133,8 +145,15 @@ pub fn create_view(definition: ViewDefinition) -> Result<String, String> {
 ///
 /// H68: 查询输出时将 CompactValue 转回 serde_json::Value（输出边界转换）
 pub fn query_view(name: &str) -> Option<ViewQueryResult> {
-    if let Ok(views) = VIEWS.read() {
-        views.get(name).map(|state| match &state.data {
+    // B122: 锁失败时记录 error 并返回 None，而非静默忽略
+    let views = match VIEWS.read() {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::error!(error = %e, view = name, "B122: 物化视图 query_view read 锁中毒");
+            return None;
+        }
+    };
+    views.get(name).map(|state| match &state.data {
             ViewData::Rows(rows) => {
                 // H68: CompactValue → Value（输出边界）
                 let json_rows: Vec<HashMap<String, Value>> = rows
@@ -157,9 +176,6 @@ pub fn query_view(name: &str) -> Option<ViewQueryResult> {
                 ViewQueryResult::Aggregate(result)
             }
         })
-    } else {
-        None
-    }
 }
 
 /// 查询结果

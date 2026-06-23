@@ -36,9 +36,11 @@ impl DsqpExecutor {
         self.storage.begin(&txn_id)?;
 
         // L8 修复：记录事务开始时间，用于 commit/rollback 时 TTL 检查
-        if let Ok(mut times) = self.txn_start_times().write() {
-            times.insert(txn_id.clone(), std::time::Instant::now());
-        }
+        // B76: 锁失败必须传播错误，否则 TTL 僵尸检测失效
+        self.txn_start_times()
+            .write()
+            .map_err(|e| PksError::TransactionError(format!("获取事务时间表锁失败（begin）: {}", e)))?
+            .insert(txn_id.clone(), std::time::Instant::now());
 
         tracing::info!(txn_id = %txn_id, table = %req.table, "事务已开始 (A63, L8 TTL={}s)", TXN_TTL_SECS);
 
@@ -81,9 +83,11 @@ impl DsqpExecutor {
         self.storage.commit(txn_id)?;
 
         // L8: 提交后清理开始时间
-        if let Ok(mut times) = self.txn_start_times().write() {
-            times.remove(txn_id);
-        }
+        // B76: 锁失败必须传播错误，避免僵尸时间残留污染后续 TTL 检查
+        self.txn_start_times()
+            .write()
+            .map_err(|e| PksError::TransactionError(format!("获取事务时间表锁失败（commit）: {}", e)))?
+            .remove(txn_id);
 
         tracing::info!(txn_id = %txn_id, table = %req.table, "事务已提交 (A63)");
 
@@ -131,9 +135,11 @@ impl DsqpExecutor {
         self.storage.rollback(txn_id)?;
 
         // L8: 回滚后清理开始时间
-        if let Ok(mut times) = self.txn_start_times().write() {
-            times.remove(txn_id);
-        }
+        // B76: 锁失败必须传播错误
+        self.txn_start_times()
+            .write()
+            .map_err(|e| PksError::TransactionError(format!("获取事务时间表锁失败（rollback）: {}", e)))?
+            .remove(txn_id);
 
         // 3. 构建响应
         Ok(DsqpResponse {

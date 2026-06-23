@@ -35,6 +35,20 @@ impl super::McpServer {
             .and_then(|v| v.as_str())
             .ok_or("missing 'operation' field. Expected one of: insert|query|update|delete|transact|memory|watch|graph|actuate")?;
 
+        // B74: MCP 入口操作级鉴权 — 通过环境变量 PKS_MCP_ALLOWED_OPS 收紧
+        // 默认（未设置）为全开放，保持向后兼容；运维设置后仅允许白名单内操作
+        // 例：PKS_MCP_ALLOWED_OPS="query,select" 将拒绝 write 类操作
+        if let Ok(allowed) = std::env::var("PKS_MCP_ALLOWED_OPS") {
+            let allowed_set: std::collections::HashSet<&str> =
+                allowed.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+            if !allowed_set.is_empty() && !allowed_set.contains(op_str) {
+                return Err(format!(
+                    "操作 '{}' 不在 MCP 允许列表中（PKS_MCP_ALLOWED_OPS={}）",
+                    op_str, allowed
+                ));
+            }
+        }
+
         let is_v2 = matches!(
             op_str,
             "insert"
@@ -140,21 +154,28 @@ impl super::McpServer {
         };
 
         // ── 公共可选字段 ──
+        // B53: top_k/page_size 上界限制，防止恶意大值 OOM
         if let Some(v) = args.get("top_k").and_then(|v| v.as_u64()) {
-            req.top_k = Some(v as usize);
+            req.top_k = Some((v as usize).min(10000));
         }
         if let Some(v) = args.get("query_text").and_then(|v| v.as_str()) {
             req.query_text = Some(v.to_string());
         }
         if let Some(vec) = args.get("vector").and_then(|v| v.as_array()) {
+            // B55: 过滤非有限值（inf/NaN），防止距离计算污染
             req.vector = Some(
                 vec.iter()
-                    .filter_map(|v| v.as_f64().map(|f| f as f32))
+                    .filter_map(|v| v.as_f64())
+                    .filter(|f| f.is_finite())
+                    .map(|f| f as f32)
                     .collect(),
             );
         }
         if let Some(v) = args.get("score_threshold").and_then(|v| v.as_f64()) {
-            req.score_threshold = Some(v as f32);
+            // B55: 非有限值不设置阈值
+            if v.is_finite() {
+                req.score_threshold = Some(v as f32);
+            }
         }
         if let Some(v) = args.get("distinct").and_then(|v| v.as_bool()) {
             req.distinct = v;
@@ -168,7 +189,12 @@ impl super::McpServer {
 
         // 分页（page/page_size 或旧版 limit/offset）
         let page = args.get("page").and_then(|v| v.as_u64()).unwrap_or(1);
-        let page_size = args.get("page_size").and_then(|v| v.as_u64()).unwrap_or(20);
+        // B53: page_size 上界限制（最多 1000），防止恶意大值 OOM
+        let page_size = args
+            .get("page_size")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(20)
+            .min(1000);
         if let Some(limit) = args.get("limit").and_then(|v| v.as_u64()) {
             let offset = args.get("offset").and_then(|v| v.as_u64()).unwrap_or(0);
             req.pagination = Some(Pagination { limit, offset });

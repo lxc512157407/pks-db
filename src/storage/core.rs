@@ -35,14 +35,23 @@ pub trait StorageCore: Send + Sync {
         Ok(())
     }
 
-    /// 扫描所有 key-value（默认空实现，引擎按需覆盖）
+    /// 扫描所有 key-value（默认返回 NotImplemented 错误，引擎必须覆盖）
+    ///
+    /// **警告**：未覆盖此方法的引擎会导致调用方误以为范围内无数据（静默数据丢失）。
+    /// 引擎实现必须显式覆盖此方法，不能依赖默认实现。
     fn scan_raw(&self) -> PksResult<Vec<(Vec<u8>, Vec<u8>)>> {
-        Ok(Vec::new())
+        Err(crate::error::PksError::NotImplemented(
+            format!("{}: scan_raw not implemented", self.engine_name())
+        ))
     }
 
-    /// 范围扫描 [start, end)（默认空实现）
+    /// 范围扫描 [start, end)（默认返回 NotImplemented 错误，引擎必须覆盖）
+    ///
+    /// **警告**：未覆盖此方法的引擎会导致调用方误以为范围内无数据（静默数据丢失）。
     fn scan_range_raw(&self, _start: &[u8], _end: &[u8]) -> PksResult<Vec<(Vec<u8>, Vec<u8>)>> {
-        Ok(Vec::new())
+        Err(crate::error::PksError::NotImplemented(
+            format!("{}: scan_range_raw not implemented", self.engine_name())
+        ))
     }
 
     /// 刷盘持久化

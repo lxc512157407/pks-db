@@ -48,6 +48,9 @@ impl GroupCommitWal {
     }
 
     /// 文件大小超过阈值时执行轮转：重命名旧文件，创建新文件
+    ///
+    /// B113: 轮转过程中任何步骤失败都记录 error 并停止后续操作，
+    /// 防止在损坏的文件上继续写入导致数据不一致。
     pub(super) fn maybe_rotate_file(
         writer: &mut BufWriter<File>,
         file_size: &mut u64,
@@ -57,8 +60,9 @@ impl GroupCommitWal {
         if *file_size < max_size {
             return;
         }
+        // B113: pre-rotate sync 失败时停止，避免未落盘数据在 rename 后丢失
         if let Err(e) = writer.flush().and_then(|_| writer.get_ref().sync_data()) {
-            tracing::error!(error = %e, path = ?wal_path, "WAL pre-rotate sync failed");
+            tracing::error!(error = %e, path = ?wal_path, "B113: WAL pre-rotate sync failed, aborting rotation");
             return;
         }
         let old_path = wal_path.with_extension("wal.old");
@@ -71,22 +75,51 @@ impl GroupCommitWal {
         } else {
             old_path
         };
+        // B113: rename 失败时停止，继续写原文件会导致新旧数据混杂
         if let Err(e) = std::fs::rename(wal_path, &final_old_path) {
-            tracing::error!(error = %e, old = ?wal_path, new = ?final_old_path, "WAL rename failed");
+            tracing::error!(
+                error = %e,
+                old = ?wal_path,
+                new = ?final_old_path,
+                "B113: WAL rename failed, aborting rotation to prevent data corruption"
+            );
             return;
         }
-        if let Ok(new_file) = OpenOptions::new().create(true).append(true).open(wal_path) {
-            let old_writer =
-                std::mem::replace(writer, BufWriter::with_capacity(64 * 1024, new_file));
-            drop(old_writer);
-            *file_size = 0;
+        // B113: 新文件创建失败时记录 error，不静默继续使用旧 writer（此时 writer 仍指向已 rename 的文件）
+        match OpenOptions::new().create(true).append(true).open(wal_path) {
+            Ok(new_file) => {
+                let old_writer =
+                    std::mem::replace(writer, BufWriter::with_capacity(64 * 1024, new_file));
+                drop(old_writer);
+                *file_size = 0;
+            }
+            Err(e) => {
+                tracing::error!(
+                    error = %e,
+                    path = ?wal_path,
+                    "B113: WAL 新文件创建失败，后续写入将失败（writer 仍指向已 rename 的旧文件）"
+                );
+            }
         }
     }
 
     /// 写单条 WAL 记录到 writer
     pub(super) fn write_record(writer: &mut BufWriter<File>, entry: &WalEntry) -> bool {
         let table_bytes = entry.table.as_bytes();
-        let record_len: u32 = (8 + 1 + 2 + table_bytes.len() + 8 + 4 + entry.data.len() + 4) as u32;
+        // #30 FIX: 使用 u64 计算长度，校验是否超出 u32 范围后再转换
+        // 避免 `as u32` 截断导致写入错误的长度值
+        let record_len_u64 =
+            8u64 + 1 + 2 + table_bytes.len() as u64 + 8 + 4 + entry.data.len() as u64 + 4;
+        if record_len_u64 > u32::MAX as u64 {
+            tracing::error!(
+                record_len = record_len_u64,
+                table = %entry.table,
+                data_len = entry.data.len(),
+                "WAL record length exceeds u32::MAX, skipping write"
+            );
+            return false;
+        }
+        let record_len = record_len_u64 as u32;
 
         let mut write_all = || -> std::io::Result<()> {
             writer.write_all(&record_len.to_le_bytes())?;

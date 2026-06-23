@@ -10,6 +10,7 @@ use super::backend_helpers::{
 };
 use super::*;
 use crate::entity::EntityDef;
+use crate::error::PksError;
 use crate::storage::pax_wal::PaxWalOp;
 use crate::storage::pks_backend::{CompactValue, Row, StorageBackend, Transaction};
 use std::collections::HashMap;
@@ -107,9 +108,17 @@ impl StorageBackend for PaxBackend {
                 let _ = e;
             } else {
                 let schema_path = schemas_dir.join(format!("{}.json", entity.table_name));
-                if let Ok(json) = serde_json::to_string_pretty(entity) {
-                    let _ = std::fs::write(&schema_path, json);
-                }
+                let json = serde_json::to_string_pretty(entity).map_err(|e| {
+                    PksError::StorageError(format!("schema 序列化失败: {}", e))
+                })?;
+                // B50: 写失败必须返回错误（铁律 7），否则 WAL replay 找不到 schema 导致数据错乱
+                std::fs::write(&schema_path, json).map_err(|e| {
+                    PksError::StorageError(format!(
+                        "schema 持久化失败 {}: {}",
+                        schema_path.display(),
+                        e
+                    ))
+                })?;
             }
         }
         Ok(())

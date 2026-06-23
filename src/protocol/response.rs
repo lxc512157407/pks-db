@@ -134,4 +134,47 @@ impl DsqpResponse {
             has_more: None,
         }
     }
+
+    // B59: 便捷构造器（铁律 22），消除 124 处手写 DsqpResponse 字面量重复
+
+    /// 构造空数据成功响应（无 total）
+    pub fn ok_empty(operation: &str, table: &str) -> Self {
+        Self::ok(operation, table, vec![], None)
+    }
+
+    /// 构造带 operation+table 的简单错误响应（消除 124 处重复的 err 字面量）
+    pub fn err_simple(operation: &str, table: &str, code: DsqpErrorCode, msg: &str) -> Self {
+        Self {
+            status: "error".into(),
+            data: vec![],
+            total: None,
+            operation: operation.into(),
+            table: table.into(),
+            integrity_hash: None,
+            page: None,
+            page_size: None,
+            error: Some(msg.into()),
+            error_code: Some(code),
+            retryable: Some(false),
+            suggestion: None,
+            warnings: Vec::new(),
+            explain: None,
+            valid: None,
+            trace_id: None,
+            has_more: None,
+        }
+    }
+
+    /// 从 PksError 构造错误响应（统一 error_code 映射）
+    pub fn from_error(operation: &str, table: &str, e: &crate::error::PksError) -> Self {
+        use super::response_error_code::DsqpErrorCode;
+        let code = match e {
+            crate::error::PksError::TableNotFound(_) => DsqpErrorCode::TableNotFound,
+            crate::error::PksError::PermissionDenied(_) => DsqpErrorCode::ActionNotAllowed,
+            crate::error::PksError::InvalidOperation(_) => DsqpErrorCode::OperationNotSupported,
+            crate::error::PksError::ValidationError(_) => DsqpErrorCode::InvalidRequest,
+            _ => DsqpErrorCode::EngineError,
+        };
+        Self::err_simple(operation, table, code, &e.to_string())
+    }
 }

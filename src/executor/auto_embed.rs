@@ -8,7 +8,7 @@
 use super::DsqpExecutor;
 use crate::error::PksResult;
 use crate::protocol::{DsqpRequest, DsqpResponse};
-use crate::storage::auto_embed::{AutoEmbedManager, DummyProvider, EmbedConfig};
+use crate::storage::auto_embed::EmbedConfig;
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -33,18 +33,15 @@ impl DsqpExecutor {
             provider_type: provider.to_string(),
             dimension,
             target_fields: Vec::new(),
-            remote_endpoint: None,
+            remote_endpoint: req
+                .data
+                .get("remote_endpoint")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
         };
 
-        // 根据 provider 类型创建对应的 AutoEmbedManager
-        let manager: AutoEmbedManager = match provider {
-            "dummy" => AutoEmbedManager::new_dummy(dimension),
-            _ => {
-                let mut mgr = AutoEmbedManager::new();
-                mgr.set_provider(Box::new(DummyProvider::new(dimension)));
-                mgr
-            }
-        };
+        // 根据 config 正确创建对应的 AutoEmbedManager
+        let manager = config.create_manager();
 
         // 更新全局状态
         {

@@ -166,7 +166,18 @@ impl GnnRagRetriever {
             .node_embeddings
             .iter()
             .map(|(&id, emb)| {
-                let sim = cosine_similarity(query, emb);
+                // B103: 余弦相似度维度一致性校验
+                let sim = if query.len() != emb.len() {
+                    tracing::warn!(
+                        id,
+                        query_dim = query.len(),
+                        emb_dim = emb.len(),
+                        "B103: 查询向量与节点嵌入维度不匹配，相似度置 0.0"
+                    );
+                    0.0
+                } else {
+                    cosine_similarity(query, emb)
+                };
                 let importance = self.importance_scores.get(&id).copied().unwrap_or(1.0);
                 (id, sim * importance)
             })

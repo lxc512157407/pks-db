@@ -35,10 +35,23 @@ fn merge_data_inner(
                 let entry = merged.entry(key.clone()).or_insert(Value::Null);
                 match entry {
                     Value::Number(n) => {
-                        // 数字类型：取较大值（G-Counter 语义）
-                        if let Some(rn) = remote_val.as_f64() {
-                            if rn > n.as_f64().unwrap_or(0.0) {
-                                *entry = remote_val.clone();
+                        // B90: 数字类型取较大值（G-Counter 语义）
+                        // 优先用 u64 比较避免大整数经 f64 转换丢失精度
+                        let local_u = n.as_u64();
+                        let remote_u = remote_val.as_u64();
+                        match (local_u, remote_u) {
+                            (Some(l), Some(r)) => {
+                                if r > l {
+                                    *entry = remote_val.clone();
+                                }
+                            }
+                            _ => {
+                                // 非整数回退到 f64 比较
+                                if let Some(rn) = remote_val.as_f64() {
+                                    if rn > n.as_f64().unwrap_or(0.0) {
+                                        *entry = remote_val.clone();
+                                    }
+                                }
                             }
                         }
                     }

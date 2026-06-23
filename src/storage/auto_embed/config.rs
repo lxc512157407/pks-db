@@ -4,6 +4,7 @@
 //! 用户可通过 DSQP 语句配置自动嵌入策略。
 
 use super::manager::AutoEmbedManager;
+use super::provider::PassthroughProvider;
 
 /// 嵌入配置
 ///
@@ -69,13 +70,56 @@ impl EmbedConfig {
     }
 
     /// 根据配置创建 AutoEmbedManager
+    ///
+    /// 正确路由到对应的 Provider 实现：
+    ///   - "dummy" → DummyProvider（哈希嵌入，零依赖）
+    ///   - "passthrough" → PassthroughProvider（透传用户向量）
+    ///   - "remote" → RemoteProvider（远程 API 调用）
+    ///   - 未知类型 → PassthroughProvider + 警告日志
     pub fn create_manager(&self) -> AutoEmbedManager {
         if !self.enabled {
             return AutoEmbedManager::new();
         }
         match self.provider_type.as_str() {
             "dummy" => AutoEmbedManager::new_dummy(self.dimension),
-            _ => AutoEmbedManager::new(),
+            "passthrough" => {
+                let mut mgr = AutoEmbedManager::new();
+                mgr.set_provider(Box::new(PassthroughProvider));
+                mgr
+            }
+            "remote" => {
+                // 需要 remote_endpoint 才能创建 RemoteProvider
+                if let Some(ref endpoint) = self.remote_endpoint {
+                    let rc = super::provider::RemoteProviderConfig {
+                        endpoint: endpoint.clone(),
+                        api_key: String::new(),
+                        model: String::new(),
+                        dimension: self.dimension,
+                        timeout_ms: 5000,
+                    };
+                    let mut mgr = AutoEmbedManager::new();
+                    mgr.set_provider(Box::new(super::provider::RemoteProvider::new(rc)));
+                    mgr
+                } else {
+                    // 缺少 endpoint → 回退 DummyProvider 并记录
+                    eprintln!(
+                        "WARNING: remote provider configured but no remote_endpoint set, \
+                         falling back to dummy"
+                    );
+                    AutoEmbedManager::new_dummy(self.dimension)
+                }
+            }
+            other => {
+                // B129: 未知 provider_type 记录 warn（配置可能拼写错误），回退到 Passthrough
+                tracing::warn!(
+                    provider_type = other,
+                    "B129: 未知的 provider_type '{}'，回退到 Passthrough（请检查配置是否拼写错误）",
+                    other
+                );
+                let mut mgr = AutoEmbedManager::new();
+                mgr.set_provider(Box::new(PassthroughProvider));
+                mgr
+            }
         }
     }
 }

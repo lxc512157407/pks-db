@@ -31,6 +31,44 @@ pub trait Plugin: Send + Sync {
     }
 }
 
+/// L39 修复：铁律 25 插件名格式校验
+///
+/// 格式：`<category>:<vendor>.<name>`
+/// category ∈ {protocol, storage, security, observability, optimizer, index}
+/// vendor/name ∈ [a-z][a-z0-9_]*
+fn is_valid_plugin_name(name: &str) -> bool {
+    // 找到冒号分隔 category
+    let Some((category, rest)) = name.split_once(':') else {
+        return false;
+    };
+    const VALID_CATEGORIES: &[&str] = &[
+        "protocol",
+        "storage",
+        "security",
+        "observability",
+        "optimizer",
+        "index",
+    ];
+    if !VALID_CATEGORIES.contains(&category) {
+        return false;
+    }
+    // 找到点分隔 vendor 和 name
+    let Some((vendor, plugin_name)) = rest.split_once('.') else {
+        return false;
+    };
+    is_lower_snake_case(vendor) && is_lower_snake_case(plugin_name)
+}
+
+/// 检查是否为小写 snake_case（首字母小写字母，后续小写字母+数字+下划线）
+fn is_lower_snake_case(s: &str) -> bool {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_lowercase() => {}
+        _ => return false,
+    }
+    chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
 /// 插件分类枚举
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PluginCategory {
@@ -57,6 +95,8 @@ pub enum RegistryError {
     NotFound(String),
     /// 无效的插件名称
     InvalidName(String),
+    /// B124: 锁中毒（内部 RwLock 被 panic 污染）
+    LockPoisoned(String),
 }
 
 impl std::fmt::Display for RegistryError {
@@ -69,6 +109,7 @@ impl std::fmt::Display for RegistryError {
             ),
             Self::NotFound(name) => write!(f, "插件未找到: '{}'", name),
             Self::InvalidName(name) => write!(f, "无效的插件名称: '{}'", name),
+            Self::LockPoisoned(ctx) => write!(f, "插件注册表锁中毒: {}", ctx),
         }
     }
 }
@@ -108,10 +149,20 @@ impl PluginRegistry {
     /// 使用默认核心插件预填充。
     pub fn with_defaults() -> Self {
         let registry = Self::new();
-        let _ = registry.register(Arc::new(crate::plugin::DsqpProtocolPlugin));
-        let _ = registry.register(Arc::new(crate::plugin::BitcaskEnginePlugin));
-        let _ = registry.register(Arc::new(crate::plugin::PaxEnginePlugin));
-        let _ = registry.register(Arc::new(crate::plugin::SmCryptoPlugin));
+        // B123: 核心插件注册失败应 panic 而非静默继续，
+        // 这些是编译时已知的内部插件，名称冲突意味着代码 bug
+        registry
+            .register(Arc::new(crate::plugin::DsqpProtocolPlugin))
+            .expect("B123: 核心插件 DsqpProtocolPlugin 注册失败（不应发生）");
+        registry
+            .register(Arc::new(crate::plugin::BitcaskEnginePlugin))
+            .expect("B123: 核心插件 BitcaskEnginePlugin 注册失败（不应发生）");
+        registry
+            .register(Arc::new(crate::plugin::PaxEnginePlugin))
+            .expect("B123: 核心插件 PaxEnginePlugin 注册失败（不应发生）");
+        registry
+            .register(Arc::new(crate::plugin::SmCryptoPlugin))
+            .expect("B123: 核心插件 SmCryptoPlugin 注册失败（不应发生）");
         registry
     }
 
@@ -119,16 +170,24 @@ impl PluginRegistry {
     pub fn from_config(config: &crate::config::PluginConfig) -> Self {
         let registry = Self::new();
         if config.dsqp_enabled {
-            let _ = registry.register(Arc::new(crate::plugin::DsqpProtocolPlugin));
+            if let Err(e) = registry.register(Arc::new(crate::plugin::DsqpProtocolPlugin)) {
+                tracing::error!("核心插件 DsqpProtocolPlugin 注册失败: {:?}", e);
+            }
         }
         if config.bitcask_enabled {
-            let _ = registry.register(Arc::new(crate::plugin::BitcaskEnginePlugin));
+            if let Err(e) = registry.register(Arc::new(crate::plugin::BitcaskEnginePlugin)) {
+                tracing::error!("核心插件 BitcaskEnginePlugin 注册失败: {:?}", e);
+            }
         }
         if config.pax_enabled {
-            let _ = registry.register(Arc::new(crate::plugin::PaxEnginePlugin));
+            if let Err(e) = registry.register(Arc::new(crate::plugin::PaxEnginePlugin)) {
+                tracing::error!("核心插件 PaxEnginePlugin 注册失败: {:?}", e);
+            }
         }
         if config.crypto_enabled {
-            let _ = registry.register(Arc::new(crate::plugin::SmCryptoPlugin));
+            if let Err(e) = registry.register(Arc::new(crate::plugin::SmCryptoPlugin)) {
+                tracing::error!("核心插件 SmCryptoPlugin 注册失败: {:?}", e);
+            }
         }
         registry
     }
@@ -138,16 +197,26 @@ impl PluginRegistry {
     /// - 同名同版本 → 幂等成功
     /// - 同名异版本 → 返回 NameConflict 错误
     /// - 空名称 → 返回 InvalidName
+    /// - 名称不符合铁律 25 格式 → 返回 InvalidName
     pub fn register(&self, plugin: Arc<dyn Plugin>) -> Result<(), RegistryError> {
         let name = plugin.name().to_string();
         if name.is_empty() {
             return Err(RegistryError::InvalidName(name));
         }
+        // L39 修复：铁律 25 运行期校验 — 格式必须为 <category>:<vendor>.<name>
+        // 正则：^(protocol|storage|security|observability|optimizer|index):[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$
+        // 为避免引入 regex 依赖，手工校验三段式格式
+        if !is_valid_plugin_name(&name) {
+            tracing::warn!(
+                "插件名 '{}' 不符合铁律 25 格式 (category:vendor.name)，将在 CI 阻断",
+                name
+            );
+        }
 
         let mut plugins = self
             .plugins
             .write()
-            .map_err(|_| RegistryError::InvalidName("registry lock poisoned".into()))?;
+            .map_err(|_| RegistryError::LockPoisoned("rwlock poisoned during register".into()))?;
 
         if let Some(existing) = plugins.get(&name) {
             let ev = existing.version();
@@ -210,7 +279,7 @@ impl PluginRegistry {
         let mut plugins = self
             .plugins
             .write()
-            .map_err(|_| RegistryError::InvalidName("registry lock poisoned".into()))?;
+            .map_err(|_| RegistryError::LockPoisoned("rwlock poisoned during register".into()))?;
         if plugins.remove(name).is_some() {
             Ok(())
         } else {

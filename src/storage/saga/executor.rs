@@ -8,9 +8,16 @@
 
 use super::types::SagaStepResult;
 use serde::{Deserialize, Serialize};
-use std::fs::OpenOptions;
+use std::collections::HashMap;
+use std::fs::{File, OpenOptions};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+// B44: 全局缓存已打开的 journal 文件句柄，避免每次写日志都 open/close
+// 键为规范化路径，值为已打开的 File（以 append 模式）
+static JOURNAL_FILE_CACHE: once_cell::sync::Lazy<Mutex<HashMap<PathBuf, File>>> =
+    once_cell::sync::Lazy::new(|| Mutex::new(HashMap::new()));
 
 /// Saga 执行日志条目（用于崩溃恢复）
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -65,19 +72,34 @@ impl SagaExecutor {
     ///
     /// 格式：[4 字节 LE u32 长度前缀][bincode 序列化数据]
     /// P3.1：写入后 sync_all() 保证落盘（WAL 持久化核心保证）
+    ///
+    /// B44: 使用全局文件句柄缓存，避免每次写日志都 open/close 造成 fd 压力
     pub fn write_journal_entry(
         journal_path: &Path,
         entry: &SagaJournalEntry,
     ) -> Result<(), String> {
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(journal_path)
-            .map_err(|e| format!("打开日志文件失败: {}", e))?;
+        let canonical = journal_path
+            .canonicalize()
+            .unwrap_or_else(|_| journal_path.to_path_buf());
+
         // 铁律 1：操作层用二进制序列化（禁止 JSON 文本）
         let encoded =
             bincode::serialize(entry).map_err(|e| format!("序列化日志条目失败: {}", e))?;
         let len = encoded.len() as u32;
+
+        let mut cache = JOURNAL_FILE_CACHE
+            .lock()
+            .map_err(|e| format!("journal 缓存锁中毒: {}", e))?;
+
+        // 若路径不在缓存中，打开文件并缓存句柄
+        let file = cache.entry(canonical).or_insert(
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(journal_path)
+                .map_err(|e| format!("打开日志文件失败: {}", e))?,
+        );
+
         file.write_all(&len.to_le_bytes())
             .map_err(|e| format!("写入日志长度失败: {}", e))?;
         file.write_all(&encoded)
@@ -101,29 +123,43 @@ impl SagaExecutor {
 
     /// 读取日志，返回未完成 saga 的所有步骤条目（bincode 二进制格式解析）
     pub fn recover_incomplete(journal_path: &Path) -> Result<Vec<SagaJournalEntry>, String> {
-        let data = std::fs::read(journal_path).map_err(|e| format!("读取日志文件失败: {}", e))?;
+        // B107: 改用 BufReader 流式读取，避免大日志文件全量加载导致 OOM
+        let file = std::fs::File::open(journal_path)
+            .map_err(|e| format!("打开日志文件失败: {}", e))?;
+        let mut reader = std::io::BufReader::new(file);
 
         let mut entries: Vec<SagaJournalEntry> = Vec::new();
         let mut completed_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
-        let mut offset = 0;
 
-        // 按长度前缀逐条解析 bincode 记录
-        while offset + 4 <= data.len() {
-            let len = u32::from_le_bytes([
-                data[offset],
-                data[offset + 1],
-                data[offset + 2],
-                data[offset + 3],
-            ]) as usize;
-            offset += 4;
+        // 按长度前缀逐条流式解析 bincode 记录
+        loop {
+            // 读取 4 字节长度前缀
+            use std::io::Read;
+            let mut len_buf = [0u8; 4];
+            match reader.read_exact(&mut len_buf) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                Err(e) => return Err(format!("读取日志长度前缀失败: {}", e)),
+            }
+            let len = u32::from_le_bytes(len_buf) as usize;
 
-            if offset + len > data.len() {
-                return Err("日志文件损坏：记录长度超出文件边界".into());
+            // B107: 单条记录大小上限（256MB），防止损坏的 len 字段导致巨型分配
+            const MAX_ENTRY_SIZE: usize = 256 * 1024 * 1024;
+            if len > MAX_ENTRY_SIZE {
+                return Err(format!(
+                    "日志记录长度 {} 超出上限 {}，文件可能已损坏",
+                    len, MAX_ENTRY_SIZE
+                ));
             }
 
-            let entry: SagaJournalEntry = bincode::deserialize(&data[offset..offset + len])
+            // 读取记录体
+            let mut data = vec![0u8; len];
+            reader
+                .read_exact(&mut data)
+                .map_err(|e| format!("读取日志记录体失败: {}", e))?;
+
+            let entry: SagaJournalEntry = bincode::deserialize(&data)
                 .map_err(|e| format!("反序列化日志条目失败: {}", e))?;
-            offset += len;
 
             if entry.step_name == "__completed__" {
                 completed_ids.insert(entry.saga_id.clone());

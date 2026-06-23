@@ -71,7 +71,10 @@ pub(crate) fn remove_global_secondary_index_key(key: i64) {
 impl DsqpExecutor {
     /// 清空查询计划缓存。schema/table 变更后调用，避免复用陈旧计划。
     pub(crate) fn clear_plan_cache(&self) {
+        // B81: 同时清理两个全局缓存（select.rs 的 PLAN_CACHE_VALUE 和 plan_cache.rs 的 PLAN_CACHE），
+        // 确保 schema 变更后旧 plan 立即失效而非等待 300s TTL
         PLAN_CACHE_VALUE.clear();
+        crate::cache::plan_cache::invalidate_all_plans();
     }
 
     /// 确保 GSI 在冷启动或恢复后有可用索引数据
@@ -153,8 +156,24 @@ impl DsqpExecutor {
                     if !keys.is_empty() {
                         tracing::debug!(hits = keys.len(), field = %field, "A59: GSI hit, point lookup");
                         for &key in keys {
-                            if let Ok(Some(arc_row)) = self.storage.get(&req.table, key as i64) {
-                                hit_rows.push((*arc_row).clone());
+                            // B79: GSI 查找 Err 必须记录，避免数据不完整时无告警
+                            match self.storage.get(&req.table, key as i64) {
+                                Ok(Some(arc_row)) => hit_rows.push((*arc_row).clone()),
+                                Ok(None) => {
+                                    tracing::warn!(
+                                        table = %req.table,
+                                        key,
+                                        "B79: GSI 命中但底层 storage.get 返回 None（键可能已被删除但 GSI 未同步）"
+                                    );
+                                }
+                                Err(e) => {
+                                    tracing::warn!(
+                                        table = %req.table,
+                                        key,
+                                        error = %e,
+                                        "B79: GSI 命中但底层 storage.get 返回错误，该行被跳过"
+                                    );
+                                }
                             }
                         }
                     }

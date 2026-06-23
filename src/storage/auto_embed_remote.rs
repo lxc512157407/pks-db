@@ -118,7 +118,7 @@ impl EmbeddingProvider for RemoteProvider {
         let hash = Self::text_hash(text);
 
         // 检查缓存
-        if let Some(cached) = self.cache.lock().unwrap().get(&hash) {
+        if let Some(cached) = crate::lock_util::lock_or_recover(&self.cache).get(&hash) {
             return cached.clone();
         }
 
@@ -127,7 +127,7 @@ impl EmbeddingProvider for RemoteProvider {
         {
             match self.call_remote_api(text) {
                 Ok(vec) => {
-                    self.cache.lock().unwrap().insert(hash, vec.clone());
+                    crate::lock_util::lock_or_recover(&self.cache).insert(hash, vec.clone());
                     return vec;
                 }
                 Err(e) => {
@@ -141,7 +141,7 @@ impl EmbeddingProvider for RemoteProvider {
         let vec = dummy.embed(text);
 
         // 缓存结果
-        self.cache.lock().unwrap().insert(hash, vec.clone());
+        crate::lock_util::lock_or_recover(&self.cache).insert(hash, vec.clone());
 
         vec
     }

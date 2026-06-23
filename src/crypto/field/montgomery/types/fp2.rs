@@ -60,15 +60,26 @@ impl Fp2Mont {
         }
     }
 
+    /// Karatsuba 乘法（3 次 FpMont::mul），u² = -2
+    ///
+    /// 性能要点：2bd 用 `bd.add(&bd)` 替代 `bd.mul(&FpMont::new(2,p))`。
+    /// Montgomery 域中加法天然正确（(xR)+(xR)=(2x)R），避免每次 mul
+    /// 触发 `to_montgomery → montgomery_r2_mod_p → r.mul_mod` 的昂贵路径。
     pub fn mul(&self, other: &Self) -> Self {
         let ac = self.a.mul(&other.a);
         let bd = self.b.mul(&other.b);
-        let ad = self.a.mul(&other.b);
-        let bc = self.b.mul(&other.a);
-        let two = FpMont::new(U256::new(2, 0, 0, 0), self.p);
+        // Karatsuba 中项：(a+b)(c+d) - ac - bd = ad + bc
+        let ad_bc = self
+            .a
+            .add(&self.b)
+            .mul(&other.a.add(&other.b))
+            .sub(&ac)
+            .sub(&bd);
+        // 2bd 用加法替代乘法
+        let two_bd = bd.add(&bd);
         Self {
-            a: ac.sub(&bd.mul(&two)),
-            b: ad.add(&bc),
+            a: ac.sub(&two_bd), // ac - 2bd（u² = -2）
+            b: ad_bc,
             p: self.p,
         }
     }
@@ -77,19 +88,21 @@ impl Fp2Mont {
         let ab = self.a.mul(&self.b);
         let a2 = self.a.sqr();
         let b2 = self.b.sqr();
-        let two = FpMont::new(U256::new(2, 0, 0, 0), self.p);
+        // 2b² 用加法替代乘法，避免 to_montgomery
+        let two_b2 = b2.add(&b2);
         Self {
-            a: a2.sub(&b2.mul(&two)),
-            b: ab.add(&ab),
+            a: a2.sub(&two_b2), // a² - 2b²（u² = -2）
+            b: ab.add(&ab),     // 2ab
             p: self.p,
         }
     }
 
     pub fn mul_by_i(&self) -> Self {
-        let two = FpMont::new(U256::new(2, 0, 0, 0), self.p);
+        // -2b 用加法替代乘法，避免 to_montgomery
+        let neg_b = self.b.neg();
         Self {
-            a: self.b.neg().mul(&two),
-            b: self.a,
+            a: neg_b.add(&neg_b), // -2b（u² = -2）
+            b: self.a,            // a·u
             p: self.p,
         }
     }
@@ -103,13 +116,32 @@ impl Fp2Mont {
     }
 
     pub fn inv(&self) -> Self {
-        let two = FpMont::new(U256::new(2, 0, 0, 0), self.p);
-        let norm = self.a.sqr().add(&self.b.sqr().mul(&two));
+        // 2b² 用加法替代乘法，避免 to_montgomery
+        let b2 = self.b.sqr();
+        let two_b2 = b2.add(&b2);
+        let norm = self.a.sqr().add(&two_b2); // a² + 2b²
         let norm_inv = norm.inv();
         Self {
             a: self.a.mul(&norm_inv),
             b: self.b.neg().mul(&norm_inv),
             p: self.p,
         }
+    }
+
+    /// U256 指数幂运算（朴素 square-and-multiply）
+    ///
+    /// 仅在预计算 Frobenius 常数时调用一次，不进入热路径。
+    pub fn pow_u256(&self, exp: &U256) -> Self {
+        let mut result = Self::one(self.p);
+        let mut base = *self;
+        for i in 0..256 {
+            let word_idx = i / 64;
+            let bit_idx = i % 64;
+            if (exp.words[word_idx] >> bit_idx) & 1 == 1 {
+                result = result.mul(&base);
+            }
+            base = base.sqr();
+        }
+        result
     }
 }

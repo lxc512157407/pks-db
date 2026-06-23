@@ -55,7 +55,11 @@ impl McpServer {
                         continue;
                     }
                     let response = self.handle_raw(trimmed);
-                    let json_str = serde_json::to_string(&response).unwrap();
+                    // B51: 序列化失败回退而非 panic（铁律 9），防止主循环崩溃
+                    let json_str = serde_json::to_string(&response).unwrap_or_else(|e| {
+                        tracing::error!(error = %e, "MCP 响应序列化失败，回退为 internal error");
+                        "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32603,\"message\":\"internal error\"},\"id\":null}".to_string()
+                    });
                     let _ = writeln!(stdout, "{}", json_str);
                     let _ = stdout.flush();
                 }

@@ -44,6 +44,10 @@ impl Ord for OrderedFloat {
 }
 
 /// 范围索引: field_name → BTreeMap<sortable_value, [record_ptr, ...]>
+///
+/// B111: 并发安全约束 — 本结构体**非线程安全**（内部使用 BTreeMap/HashMap 无锁保护）。
+/// 所有修改操作要求 `&mut self`。跨线程共享时必须由外部锁保护，
+/// 当前由 `DsqpExecutor` 中的 `parking_lot::Mutex<GlobalSecondaryIndex>` 统一加锁。
 #[derive(Debug, Clone)]
 pub struct RangeIndex {
     /// field_name → BTreeMap<sort_key, record_ptrs>

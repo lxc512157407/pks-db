@@ -14,6 +14,10 @@ use super::types::{Bm25BatchInput, Bm25BatchParams, Sm2MulResult, Sm9MulResult};
 static GPU_CTX: std::sync::OnceLock<Result<super::types::GpuContext, String>> =
     std::sync::OnceLock::new();
 
+/// GPU 操作互斥锁（Vulkan handle 不支持并发使用，必须串行化 GPU 调用）
+#[cfg(feature = "gpu")]
+static GPU_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// 获取全局 GPU 上下文
 #[cfg(feature = "gpu")]
 fn get_gpu_ctx() -> Option<&'static super::types::GpuContext> {
@@ -23,17 +27,35 @@ fn get_gpu_ctx() -> Option<&'static super::types::GpuContext> {
         .ok()
 }
 
+/// 在 GPU 锁保护下执行操作（防止并发 Vulkan 调用）
+///
+/// 锁中毒时回退 None → 调用方自动降级到 CPU
+#[cfg(feature = "gpu")]
+fn with_gpu_lock<F, R>(f: F) -> Option<R>
+where
+    F: FnOnce(&super::types::GpuContext) -> R,
+{
+    // 锁中毒 → 回退 CPU（比静默使用损坏状态安全）
+    let _guard = GPU_LOCK.lock().ok()?;
+    let ctx = get_gpu_ctx()?;
+    Some(f(ctx))
+}
+
 // ========================================================================
 // 向量距离计算
 // ========================================================================
 
 /// GPU 批量距离计算（静态缓存 GPU 上下文，无重复创建开销）
 pub fn batch_distance(query: &[f32], data: &[f32], dim: usize) -> Vec<f32> {
+    // 边界检查：dim=0 时返回空向量（防止 GPU 除零 panic）
+    if dim == 0 || data.is_empty() {
+        return vec![];
+    }
     #[cfg(feature = "gpu")]
     {
-        if let Some(ctx) = get_gpu_ctx() {
-            if let Ok(result) = ctx.batch_distance_l2(query, data, dim) {
-                return result;
+        if let Some(result) = with_gpu_lock(|ctx| ctx.batch_distance_l2(query, data, dim)) {
+            if let Ok(distances) = result {
+                return distances;
             }
         }
     }
@@ -70,8 +92,8 @@ pub(crate) fn batch_distance_cpu(query: &[f32], data: &[f32], dim: usize) -> Vec
 pub fn batch_sm2_scalar_mul(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> Sm2MulResult {
     #[cfg(feature = "gpu")]
     {
-        if let Some(ctx) = get_gpu_ctx() {
-            if let Ok((rx, ry, ri)) = ctx.batch_sm2_scalar_mul(scalars, base_x, base_y) {
+        if let Some(result) = with_gpu_lock(|ctx| ctx.batch_sm2_scalar_mul(scalars, base_x, base_y)) {
+            if let Ok((rx, ry, ri)) = result {
                 return Sm2MulResult {
                     result_x: rx,
                     result_y: ry,
@@ -129,8 +151,8 @@ fn batch_sm2_scalar_mul_cpu(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> 
 pub fn batch_sm9_scalar_mul(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> Sm9MulResult {
     #[cfg(feature = "gpu")]
     {
-        if let Some(ctx) = get_gpu_ctx() {
-            if let Ok((rx, ry, ri)) = ctx.batch_sm9_scalar_mul(scalars, base_x, base_y) {
+        if let Some(result) = with_gpu_lock(|ctx| ctx.batch_sm9_scalar_mul(scalars, base_x, base_y)) {
+            if let Ok((rx, ry, ri)) = result {
                 return Sm9MulResult {
                     result_x: rx,
                     result_y: ry,
@@ -188,9 +210,9 @@ fn batch_sm9_scalar_mul_cpu(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> 
 pub fn batch_sm3_hash(messages: &[u32]) -> Vec<u32> {
     #[cfg(feature = "gpu")]
     {
-        if let Some(ctx) = get_gpu_ctx() {
-            if let Ok(result) = ctx.batch_sm3_hash(messages) {
-                return result;
+        if let Some(result) = with_gpu_lock(|ctx| ctx.batch_sm3_hash(messages)) {
+            if let Ok(hashes) = result {
+                return hashes;
             }
         }
     }

@@ -13,7 +13,7 @@ pub struct Fp6Mont {
     pub a: Fp2Mont,
     pub b: Fp2Mont,
     pub c: Fp2Mont,
-    p: U256,
+    pub p: U256,
 }
 
 impl Fp6Mont {
@@ -131,5 +131,49 @@ impl Fp6Mont {
             c: self.b,
             p: self.p,
         }
+    }
+
+    /// Fp6 乘以 Fp2 标量（逐分量乘），用于 mul_by_line 的稠密×标量部分。
+    pub fn mul_by_fp2(&self, c: &Fp2Mont) -> Self {
+        Self {
+            a: self.a.mul(c),
+            b: self.b.mul(c),
+            c: self.c.mul(c),
+            p: self.p,
+        }
+    }
+
+    /// Fp6 乘以稀疏 Fp6（形如 y1·v + y2·v²，仅 b/c 槽非零），用于 mul_by_line。
+    ///
+    /// Reason: R-ate 线函数的虚部只占 v·w 和 v²·w 两个槽，用稀疏乘避免
+    /// 完整 Fp6 乘法的 6 次 Fp2 mul，降到 5 次。
+    pub fn mul_by_sparse_v_v2(&self, y1: &Fp2Mont, y2: &Fp2Mont) -> Self {
+        let b0 = self.b.mul(y2).add(&self.c.mul(y1));
+        let b1 = self.a.mul(y1).add(&self.c.mul(y2).mul_by_i());
+        let b2 = self.a.mul(y2).add(&self.b.mul(y1));
+        // v³=u 规约：a 槽贡献的 v³ 项需乘 u（mul_by_i）
+        Self {
+            a: b0.mul_by_i(),
+            b: b1,
+            c: b2,
+            p: self.p,
+        }
+    }
+
+    /// U256 指数幂运算（朴素 square-and-multiply）
+    ///
+    /// 仅在预计算 Frobenius 常数时调用一次，不进入热路径。
+    pub fn pow_u256(&self, exp: &U256) -> Self {
+        let mut result = Self::one(self.p);
+        let mut base = *self;
+        for i in 0..256 {
+            let word_idx = i / 64;
+            let bit_idx = i % 64;
+            if (exp.words[word_idx] >> bit_idx) & 1 == 1 {
+                result = result.mul(&base);
+            }
+            base = base.sqr();
+        }
+        result
     }
 }

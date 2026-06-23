@@ -8,7 +8,7 @@
 use super::select::{remove_global_secondary_index_key, update_global_secondary_index};
 use super::DsqpExecutor;
 use crate::cache;
-use crate::error::PksResult;
+use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 
 impl DsqpExecutor {
@@ -75,7 +75,7 @@ impl DsqpExecutor {
             }
 
             // 5. 同步索引：清理旧索引，重建新索引（含 auto-embed）
-            let _index_write_guard = self.index_rebuild_lock.write();
+            let _index_write_guard = self.index_rebuild_lock.write().map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
             self.remove_vector_index(&req.table, row.key);
             self.remove_text_index(&req.table, row.key);
             let mut row_data = data_map.clone();

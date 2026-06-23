@@ -2,9 +2,13 @@ use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread;
+use std::time::Duration;
 
 use super::reader::crc32;
 use super::types::{WalConfig, WalEntry, WalOpType, WalWriteRequest};
+
+/// B38: WAL 同步写入超时（30s）—— 防止后台 fsync hang 导致调用方永久阻塞
+const WAL_SYNC_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Group Commit WAL
 ///
@@ -31,7 +35,9 @@ impl GroupCommitWal {
             std::fs::create_dir_all(parent)?;
         }
 
-        let (tx, rx) = crossbeam_channel::unbounded::<WalWriteRequest>();
+        // B41: 改 bounded channel 利用背压限流，防止慢消费者 OOM
+        // 容量 10000：足够吸收批量导入突发，同时在 fsync 落后时让生产者阻塞等待
+        let (tx, rx) = crossbeam_channel::bounded::<WalWriteRequest>(10000);
         let shutdown = Arc::new(AtomicBool::new(false));
         let lsn = Arc::new(AtomicU64::new(1));
 
@@ -84,10 +90,14 @@ impl GroupCommitWal {
             .send(req)
             .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "WAL channel closed"))?;
 
-        match done_rx.recv() {
+        match done_rx.recv_timeout(WAL_SYNC_TIMEOUT) {
             Ok(Ok(lsn)) => Ok(lsn),
             Ok(Err(e)) => Err(io::Error::other(e)),
-            Err(_) => Err(io::Error::new(
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "WAL fsync 超时 30s，后台线程可能已 hang",
+            )),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(io::Error::new(
                 io::ErrorKind::BrokenPipe,
                 "WAL done channel closed",
             )),
@@ -135,7 +145,8 @@ impl Drop for GroupCommitWal {
         });
         // WAL5 修复：关闭发送通道，使 drain_remaining 中的 recv() 能正确排空后退出。
         // 用 dummy 通道替换真实 tx，旧 tx 在此 drop → 通道断开 → recv() 返回 Disconnected。
-        let (dummy_tx, _dummy_rx) = crossbeam_channel::unbounded::<WalWriteRequest>();
+        // B41: dummy 也用 bounded 保持一致（占位用途，bounded(1) 足够）
+        let (dummy_tx, _dummy_rx) = crossbeam_channel::bounded::<WalWriteRequest>(1);
         let _real_tx = std::mem::replace(&mut self.tx, dummy_tx);
         // _real_tx 在此 drop，关闭原通道
         drop(_real_tx);

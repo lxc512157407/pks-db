@@ -52,7 +52,16 @@ impl AerisFilter {
     }
 
     /// 从块元数据构建
+    ///
+    /// B119: 校验 block_mins 和 block_maxs 长度一致性，防止索引越界 panic
     pub fn build(block_mins: Vec<i64>, block_maxs: Vec<i64>) -> Self {
+        assert_eq!(
+            block_mins.len(),
+            block_maxs.len(),
+            "B119: block_mins.len()={} 与 block_maxs.len()={} 不一致",
+            block_mins.len(),
+            block_maxs.len()
+        );
         let num = block_mins.len();
         let mut f = AerisFilter {
             segments: Vec::new(),
@@ -71,6 +80,18 @@ impl AerisFilter {
     /// 因为查询 key 可能落在 [mins[i], maxs[i]] 范围内，
     /// 仅用 mins 训练会导致对靠 maxs 端的 key 预测偏差超过 max_error。
     fn train(&mut self) {
+        // B120: 校验内部数据一致性，防止 num_blocks 与实际数组长度不匹配导致越界
+        let mins_len = self.block_mins.len();
+        let maxs_len = self.block_maxs.len();
+        if mins_len != maxs_len || self.num_blocks > mins_len {
+            tracing::error!(
+                num_blocks = self.num_blocks,
+                mins_len,
+                maxs_len,
+                "B120: AerisFilter 内部数据不一致，跳过训练"
+            );
+            return;
+        }
         self.segments.clear();
         if self.num_blocks < 2 {
             if self.num_blocks == 1 {
@@ -204,48 +225,5 @@ impl AerisFilter {
     /// 返回当前管理的块数量
     pub fn num_blocks(&self) -> usize {
         self.num_blocks
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_empty() {
-        let f = AerisFilter::new();
-        assert!(f.query_range(0, 100).is_empty());
-    }
-
-    #[test]
-    fn test_single_block() {
-        let f = AerisFilter::build(vec![0], vec![100]);
-        assert_eq!(f.query_point(50), vec![0]);
-        assert!(f.query_point(200).is_empty());
-    }
-
-    #[test]
-    fn test_ten_blocks() {
-        let mins: Vec<i64> = (0..10).map(|i| i * 100).collect();
-        let maxs: Vec<i64> = (0..10).map(|i| i * 100 + 99).collect();
-        let f = AerisFilter::build(mins, maxs);
-
-        // 查询 [250, 350] 应该只返回块 2, 3
-        let c = f.query_range(250, 350);
-        assert!(c.contains(&2));
-        assert!(c.contains(&3));
-        assert!(!c.contains(&0));
-        assert!(!c.contains(&9));
-    }
-
-    #[test]
-    fn test_incremental() {
-        let mut f = AerisFilter::new();
-        for i in 0..10 {
-            f.add_block(i * 100, i * 100 + 99);
-        }
-        let c = f.query_range(250, 350);
-        assert!(c.contains(&2));
-        assert!(c.contains(&3));
     }
 }

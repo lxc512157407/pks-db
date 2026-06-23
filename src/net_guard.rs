@@ -87,8 +87,17 @@ fn is_unsafe_host(host: &str) -> bool {
         return is_unsafe_ip(ip);
     }
 
-    // 内网域名后缀
-    if h.ends_with(".internal") || h.ends_with(".local") || h.ends_with(".localhost") {
+    // B112: 内网域名后缀 — 扩展列表防止 SSRF 绕过
+    // 原 .internal/.local/.localhost 遗漏 .corp/.lan/.intranet/.home/.arpa 等
+    if h.ends_with(".internal")
+        || h.ends_with(".local")
+        || h.ends_with(".localhost")
+        || h.ends_with(".corp")
+        || h.ends_with(".lan")
+        || h.ends_with(".intranet")
+        || h.ends_with(".home")
+        || h.ends_with(".home.arpa")
+    {
         return true;
     }
 

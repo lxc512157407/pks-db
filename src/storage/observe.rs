@@ -66,10 +66,11 @@ pub struct ChangeBus {
 
 struct ChangeBusInner {
     /// 所有活跃的订阅者
-    subscribers: Vec<mpsc::Sender<ChangeEvent>>,
+    /// #9 FIX: 使用 SyncSender 替代 Sender 实现有界 channel
+    subscribers: Vec<mpsc::SyncSender<ChangeEvent>>,
     /// 可选：按表过滤的订阅者
     /// (table_name, sender)
-    table_subscribers: Vec<(String, mpsc::Sender<ChangeEvent>)>,
+    table_subscribers: Vec<(String, mpsc::SyncSender<ChangeEvent>)>,
 }
 
 impl ChangeBus {
@@ -85,8 +86,10 @@ impl ChangeBus {
     }
 
     /// 订阅所有表的变更
+    ///
+    /// #9 FIX: 使用有界 channel（容量 4096）替代无界 channel，防止慢消费者导致 OOM
     pub fn subscribe(&self) -> ChangeObserver {
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(4096);
         if let Ok(mut inner) = self.inner.lock() {
             inner.subscribers.push(tx);
         }
@@ -94,8 +97,10 @@ impl ChangeBus {
     }
 
     /// 订阅指定表的变更
+    ///
+    /// #9 FIX: 使用有界 channel（容量 4096）替代无界 channel，防止慢消费者导致 OOM
     pub fn subscribe_table(&self, table: &str) -> ChangeObserver {
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(4096);
         if let Ok(mut inner) = self.inner.lock() {
             inner.table_subscribers.push((table.to_string(), tx));
         }
@@ -113,15 +118,15 @@ impl ChangeBus {
         };
 
         if let Ok(mut inner) = self.inner.lock() {
-            // 广播给全局订阅者，清理已断开的
+            // #9 FIX: 有界 channel 满时用 try_send 非阻塞发送，失败则移除慢消费者
             inner
                 .subscribers
-                .retain(|tx| tx.send(event.clone()).is_ok());
+                .retain(|tx| tx.try_send(event.clone()).is_ok());
 
             // 广播给表级订阅者
             inner.table_subscribers.retain(|(t, tx)| {
                 if t == table {
-                    tx.send(event.clone()).is_ok()
+                    tx.try_send(event.clone()).is_ok()
                 } else {
                     true // 保留非匹配的订阅者
                 }

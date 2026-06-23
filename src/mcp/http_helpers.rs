@@ -33,6 +33,17 @@ pub(super) fn sse_heartbeat_response() -> Response<Full<Bytes>> {
         .unwrap_or_else(|_| Response::new(Full::new(Bytes::from(body.to_string()))))
 }
 
+/// 401 未授权响应
+pub(super) fn unauthorized_response() -> Response<Full<Bytes>> {
+    json_response(
+        StatusCode::UNAUTHORIZED,
+        &json!({
+            "error": "Unauthorized",
+            "message": "Missing or invalid API key. Set Authorization: Bearer <key>"
+        }),
+    )
+}
+
 /// 404 响应
 pub(super) fn not_found_response() -> Response<Full<Bytes>> {
     json_response(
@@ -54,7 +65,7 @@ pub(super) fn json_response(status: StatusCode, body: &serde_json::Value) -> Res
         .header("Access-Control-Allow-Methods", "POST, GET, DELETE, OPTIONS")
         .header(
             "Access-Control-Allow-Headers",
-            "Content-Type, Accept, Mcp-Session-Id",
+            "Content-Type, Accept, Mcp-Session-Id, Authorization",
         )
         .body(Full::new(Bytes::from(json_str)))
         .unwrap_or_else(|_| Response::new(Full::new(Bytes::from("{}"))))
@@ -75,7 +86,7 @@ pub(super) fn session_json_response(
         .header("Access-Control-Allow-Methods", "POST, GET, DELETE, OPTIONS")
         .header(
             "Access-Control-Allow-Headers",
-            "Content-Type, Accept, Mcp-Session-Id",
+            "Content-Type, Accept, Mcp-Session-Id, Authorization",
         )
         .body(Full::new(Bytes::from(json_str)))
         .unwrap_or_else(|_| Response::new(Full::new(Bytes::from("{}"))))

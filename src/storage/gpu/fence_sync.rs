@@ -7,7 +7,7 @@
 //! - GPU 集成层在启用 gpu feature 后接入真实 vk::Fence + vkQueueSubmit
 //!
 //! 状态机：submit(op_id) → Unsigned；signal_complete(op_id) → Signed + 触发回调。
-//! wait_all 阻塞直到所有 pending 都变 Signed。
+//! unsigned_count 返回未完成的 pending 数量（非阻塞）。
 
 use std::collections::HashMap;
 
@@ -31,7 +31,7 @@ pub type CompletionCallback = Box<dyn FnOnce(Result<(), String>) + Send + 'stati
 /// 管理 pending 操作的状态转换 + 回调通知：
 /// - submit()：注册新操作，返回 op_id，状态=Unsigned
 /// - signal_complete()：标记操作完成，状态=Signed，触发回调
-/// - wait_all()：阻塞直到所有 Unsigned→Signed（真实 GPU 下对应 vkWaitForFences）
+/// - unsigned_count()：返回 Unsigned 状态数量（真实 GPU 下可扩展为 vkWaitForFences 阻塞等待）
 ///
 /// 回调在 signal_complete 时同步触发（模拟 GPU 完成通知）。
 pub struct FenceSyncCore {
@@ -85,13 +85,11 @@ impl FenceSyncCore {
         }
     }
 
-    /// 等待所有 pending 操作完成
+    /// B47: 统计未完成的 pending 操作数（非阻塞）
     ///
-    /// 在纯 Rust 模式下，这要求调用方先 signal_complete 所有 pending op。
-    /// 真实 GPU 集成下会替换为 vkWaitForFences。
-    ///
-    /// 返回剩余未完成的 op 数（0 表示全部完成）。
-    pub fn wait_all(&self) -> usize {
+    /// 原名 `wait_all` 语义误导——此方法不阻塞等待，仅返回 Unsigned 状态的数量。
+    /// 若需阻塞等待，调用方应轮询此方法或使用 Condvar。
+    pub fn unsigned_count(&self) -> usize {
         self.pending
             .values()
             .filter(|(s, _)| *s == FenceState::Unsigned)
@@ -168,9 +166,9 @@ impl FenceSync {
         self.core.signal_complete(op_id)
     }
 
-    /// 等待所有 pending 操作完成
-    pub fn wait_all(&self) -> Result<usize, String> {
-        Ok(self.core.wait_all())
+    /// B47: 统计未完成的 pending 操作数（非阻塞，返回 Unsigned 数量）
+    pub fn unsigned_count(&self) -> Result<usize, String> {
+        Ok(self.core.unsigned_count())
     }
 }
 
@@ -188,8 +186,9 @@ impl FenceSync {
             core: FenceSyncCore::new(),
         }
     }
+    /// B47: 统计未完成的 pending 操作数（non-gpu 空实现）
     #[allow(dead_code)]
-    pub fn wait_all(&mut self) -> Result<(), String> {
+    pub fn unsigned_count(&mut self) -> Result<(), String> {
         Ok(())
     }
 }

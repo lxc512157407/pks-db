@@ -104,7 +104,12 @@ impl HnswIndex {
             let start = sub * sub_dim;
             let end = start + sub_dim;
             let sub_query = &query[start..end];
-            let centroid = &codebooks[sub][code[sub] as usize];
+            // B14: guard against corrupted PQ code out of bounds
+            let code_val = code[sub] as usize;
+            if code_val >= codebooks[sub].len() {
+                continue;
+            }
+            let centroid = &codebooks[sub][code_val];
             let d: f32 = sub_query
                 .iter()
                 .zip(centroid.iter())
@@ -178,7 +183,11 @@ impl HnswIndex {
         let pq_dist = |code: &[u8]| -> f32 {
             let mut dist = 0.0f32;
             for sub in 0..pq_m {
-                dist += query_tables[sub][code[sub] as usize];
+                // B14: 防御损坏的 PQ 码越界
+                let code_val = code[sub] as usize;
+                if code_val < query_tables[sub].len() {
+                    dist += query_tables[sub][code_val];
+                }
             }
             dist
         };

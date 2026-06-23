@@ -170,6 +170,14 @@ impl VectorStore {
         if vector.len() != self.dim() {
             return false;
         }
+        // B97: 校验向量不含 NaN/inf，非法值拒绝插入防止静默数据损坏
+        if vector.iter().any(|x| !x.is_finite()) {
+            tracing::warn!(
+                id,
+                "B97: 向量含 NaN/inf，拒绝插入防止污染索引和量化器"
+            );
+            return false;
+        }
         if let Some(m) = meta {
             if let Some(binary) = meta_codec::encode_meta_from_json(&m) {
                 self.metadata.insert(id, binary);
@@ -187,7 +195,8 @@ impl VectorStore {
             let features: Vec<f32> = vec![
                 DEFAULT_BLOOM_TRAIN_K,
                 dim as f32,
-                vector.iter().sum::<f32>() / dim as f32,
+                // B96: dim.max(1) 防御除零（与 search.rs L21 保持一致）
+                vector.iter().sum::<f32>() / dim.max(1) as f32,
                 vector.iter().map(|x| x * x).sum::<f32>().sqrt(),
             ];
             bf.insert(&features);

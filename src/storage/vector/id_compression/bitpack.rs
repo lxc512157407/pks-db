@@ -11,6 +11,18 @@
 //! - `bitunpack_one`: 解包单个值（O(1) 随机访问）
 //! - `bitunpack_range`: 解包指定范围的值
 
+/// #27 FIX: 安全计算位掩码
+/// 当 bits_per_value >= 64 时，`1u64 << 64` 是移位溢出（debug panic / release UB）。
+/// bits_per_value == 64 时 mask 应为 u64::MAX（所有位有效）。
+#[inline]
+fn safe_mask(bits_per_value: u8) -> u64 {
+    if bits_per_value >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << bits_per_value) - 1
+    }
+}
+
 /// 将值数组位打包为 u64 数组
 ///
 /// 每个值用 bits_per_value 位存储，紧凑排列在 u64 数组中，
@@ -24,12 +36,13 @@ pub fn bitpack(values: &[u64], bits_per_value: u8) -> Vec<u64> {
     let num_words = total_bits.div_ceil(64);
     let mut packed = vec![0u64; num_words];
 
+    let mask = safe_mask(bits_per_value);
+
     for (i, &val) in values.iter().enumerate() {
         let bit_offset = i * bits_per_value as usize;
         let word_idx = bit_offset / 64;
         let bit_in_word = bit_offset % 64;
 
-        let mask = (1u64 << bits_per_value) - 1;
         let v = val & mask;
 
         packed[word_idx] |= v << bit_in_word;
@@ -53,7 +66,7 @@ pub fn bitunpack(packed: &[u64], bits_per_value: u8, count: usize) -> Vec<u64> {
         return vec![0; count];
     }
 
-    let mask = (1u64 << bits_per_value) - 1;
+    let mask = safe_mask(bits_per_value);
     let mut result = Vec::with_capacity(count);
 
     for i in 0..count {
@@ -91,7 +104,7 @@ pub(crate) fn bitunpack_one(packed: &[u64], bits_per_value: u8, index: usize) ->
         return 0;
     }
 
-    let mask = (1u64 << bits_per_value) - 1;
+    let mask = safe_mask(bits_per_value);
     let bit_offset = index * bits_per_value as usize;
     let word_idx = bit_offset / 64;
     let bit_in_word = bit_offset % 64;
@@ -121,6 +134,10 @@ pub(crate) fn bitunpack_range(
     start: usize,
     end: usize,
 ) -> Vec<u64> {
+    // #31 FIX: end < start 时减法下溢 panic（debug）/ UB（release）
+    if start >= end {
+        return Vec::new();
+    }
     if bits_per_value == 0 {
         return vec![0; end - start];
     }

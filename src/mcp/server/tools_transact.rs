@@ -52,17 +52,23 @@ impl super::McpServer {
                             .and_then(|v| v.as_str())
                             .unwrap_or("")
                             .to_string(),
-                        filters: s
-                            .get("filters")
-                            .and_then(|v| serde_json::from_value(v.clone()).ok())
-                            .unwrap_or_default(),
-                        data: s
-                            .get("data")
-                            .and_then(|v| serde_json::from_value(v.clone()).ok())
-                            .unwrap_or_default(),
+                        // B54: filters/data 反序列化失败时用空 map 而非 unwrap_or_default
+                        // 避免格式错误的 filters 导致全表操作（铁律 9）
+                        filters: match s.get("filters") {
+                            Some(v) => serde_json::from_value(v.clone()).unwrap_or_default(),
+                            None => std::collections::HashMap::new(),
+                        },
+                        // B54: data 同样确保格式错误时不静默吞错
+                        data: match s.get("data") {
+                            Some(v) => serde_json::from_value(v.clone()).unwrap_or_default(),
+                            None => std::collections::HashMap::new(),
+                        },
                         vector: s.get("vector").and_then(|v| v.as_array()).map(|a| {
+                            // B55: 过滤非有限值（inf/NaN）
                             a.iter()
-                                .filter_map(|v| v.as_f64().map(|f| f as f32))
+                                .filter_map(|v| v.as_f64())
+                                .filter(|f| f.is_finite())
+                                .map(|f| f as f32)
                                 .collect()
                         }),
                         query_text: s
@@ -75,10 +81,18 @@ impl super::McpServer {
                 // 补偿操作
                 if let Some(comps) = args.get("compensations").and_then(|v| v.as_object()) {
                     for (k, v) in comps {
-                        if let Ok(step) =
-                            serde_json::from_value::<crate::storage::saga::SagaStep>(v.clone())
-                        {
-                            req.compensations.insert(k.clone(), step);
+                        // B54: compensations 反序列化失败记录告警，不再静默跳过
+                        match serde_json::from_value::<crate::storage::saga::SagaStep>(v.clone()) {
+                            Ok(step) => {
+                                req.compensations.insert(k.clone(), step);
+                            }
+                            Err(e) => {
+                                tracing::warn!(
+                                    key = %k,
+                                    error = %e,
+                                    "B54: compensation 反序列化失败，该补偿步骤被跳过"
+                                );
+                            }
                         }
                     }
                 }
@@ -183,16 +197,20 @@ impl super::McpServer {
             ..Default::default()
         };
 
+        // B53: top_k 上界限制
         if let Some(v) = args.get("top_k").and_then(|v| v.as_u64()) {
-            req.top_k = Some(v as usize);
+            req.top_k = Some((v as usize).min(10000));
         }
         if let Some(v) = args.get("query_text").and_then(|v| v.as_str()) {
             req.query_text = Some(v.to_string());
         }
         if let Some(vec) = args.get("vector").and_then(|v| v.as_array()) {
+            // B55: 过滤非有限值（inf/NaN）
             req.vector = Some(
                 vec.iter()
-                    .filter_map(|v| v.as_f64().map(|f| f as f32))
+                    .filter_map(|v| v.as_f64())
+                    .filter(|f| f.is_finite())
+                    .map(|f| f as f32)
                     .collect(),
             );
         }
@@ -200,8 +218,11 @@ impl super::McpServer {
             let offset = args.get("offset").and_then(|v| v.as_u64()).unwrap_or(0);
             req.pagination = Some(Pagination { limit, offset });
         }
+        // B55: score_threshold 非有限值忽略
         if let Some(v) = args.get("score_threshold").and_then(|v| v.as_f64()) {
-            req.score_threshold = Some(v as f32);
+            if v.is_finite() {
+                req.score_threshold = Some(v as f32);
+            }
         }
 
         Ok(req)

@@ -373,7 +373,14 @@ fn montgomery_phase3c_micro_benchmark() {
     let t0 = std::time::Instant::now();
     let mut acc_m = am;
     for _ in 0..loops {
-        acc_m = montgomery::montgomery_mul_cios(&acc_m, &bm, &p);
+        #[cfg(feature = "manual-bench")]
+        {
+            acc_m = montgomery::montgomery_mul_cios_rust_baseline(&acc_m, &bm, &p);
+        }
+        #[cfg(not(feature = "manual-bench"))]
+        {
+            acc_m = montgomery::montgomery_mul_cios(&acc_m, &bm, &p);
+        }
     }
     let mont = t0.elapsed();
 
@@ -382,21 +389,46 @@ fn montgomery_phase3c_micro_benchmark() {
     for _ in 0..loops {
         let lhs = montgomery::to_montgomery(&acc_roundtrip, &p);
         let rhs = montgomery::to_montgomery(&b, &p);
+        #[cfg(feature = "manual-bench")]
+        let product = montgomery::montgomery_mul_cios_rust_baseline(&lhs, &rhs, &p);
+        #[cfg(not(feature = "manual-bench"))]
         let product = montgomery::montgomery_mul_cios(&lhs, &rhs, &p);
         acc_roundtrip = montgomery::from_montgomery(&product, &p);
     }
     let mont_roundtrip = t0.elapsed();
 
-    // Phase 3D 第十二小步：额外测 asm 实验路径（MSVC BMI2/ADX fused round），
-    // 对比 Rust 展开版，验证 inline asm 是否带来真实加速。
-    // 注意 asm 实验路径在非 MSVC 平台回退到 Rust 展开版，两者可能一致。
+    // Phase 3D：显式对比 Rust CIOS baseline 和 MSVC BMI2 experiment。
+    // `montgomery_mul_cios()` 在 manual-bench/MSVC 下会走 experiment，不能作为 baseline。
     let t0 = std::time::Instant::now();
     let mut acc_asm = am;
     for _ in 0..loops {
         acc_asm = montgomery::montgomery_mul_cios_asm_experiment(&acc_asm, &bm, &p);
     }
     let asm = t0.elapsed();
-    assert_eq!(acc_m, acc_asm, "asm 实验路径必须与 Rust 展开版一致");
+    assert_eq!(acc_m, acc_asm, "asm 实验路径必须与 Rust baseline 一致");
+
+    // 分段版：只汇编化 4-limb 乘加链原语，用于定位 fused asm 慢的根因
+    // （寄存器压力 vs 乘加链无收益）。
+    #[cfg(feature = "manual-bench")]
+    {
+        let t0 = std::time::Instant::now();
+        let mut acc_blocked = am;
+        for _ in 0..loops {
+            acc_blocked = montgomery::montgomery_mul_cios_blocked_experiment(&acc_blocked, &bm, &p);
+        }
+        let blocked = t0.elapsed();
+        assert_eq!(
+            acc_m, acc_blocked,
+            "分段版（乘加链 asm + Rust glue）必须与 Rust baseline 一致"
+        );
+        eprintln!(
+            "Phase3D blocked: x{} = {:.3}ms (fused asm {:.3}ms, Rust baseline {:.3}ms)",
+            loops,
+            blocked.as_secs_f64() * 1000.0,
+            asm.as_secs_f64() * 1000.0,
+            mont.as_secs_f64() * 1000.0,
+        );
+    }
 
     assert_ne!(acc, U256::ZERO);
     assert_eq!(

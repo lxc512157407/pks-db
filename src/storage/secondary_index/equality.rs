@@ -7,6 +7,10 @@ use super::types::RecordPtr;
 use std::collections::HashMap;
 
 /// 等值索引: field_name → value → [record_ptr, ...]
+///
+/// B110: 并发安全约束 — 本结构体**非线程安全**（内部使用 HashMap 无锁保护）。
+/// 所有修改操作要求 `&mut self`。跨线程共享时必须由外部锁保护，
+/// 当前由 `DsqpExecutor` 中的 `parking_lot::Mutex<GlobalSecondaryIndex>` 统一加锁。
 #[derive(Debug, Clone)]
 pub struct EqualityIndex {
     /// field_name → (value → record_ptrs)

@@ -1,4 +1,4 @@
-﻿//! 轻量级位图实现
+//! 轻量级位图实现
 //!
 //! 紧凑位图，支持最多 65536 条记录（Region 容量）。
 //! 使用 Vec<u64> = 1024 × 8 bytes = 8 KB 最大每位图。
@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 pub struct Bitmap {
     bits: Vec<u64>,
 }
+
+/// #33 FIX: 文档声称支持最多 65536 条记录，定义容量上限常量
+const MAX_BITMAP_BITS: u32 = 65536;
 
 impl Default for Bitmap {
     fn default() -> Self {
@@ -23,7 +26,15 @@ impl Bitmap {
     }
 
     /// 设置指定位
+    ///
+    /// #33 FIX: 超过 MAX_BITMAP_BITS 时记录告警但不 panic（避免数据路径中断）
     pub fn set(&mut self, pos: u32) {
+        debug_assert!(
+            pos < MAX_BITMAP_BITS,
+            "Bitmap::set pos {} exceeds max {}",
+            pos,
+            MAX_BITMAP_BITS
+        );
         let word = pos as usize / 64;
         let bit = pos as usize % 64;
         while self.bits.len() <= word {

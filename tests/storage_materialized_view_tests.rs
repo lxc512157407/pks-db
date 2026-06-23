@@ -1,0 +1,88 @@
+//! MaterializedView 集成测试（铁律 17：每个 public API 至少 1 个测试）
+//!
+//! materialized_view.rs 原为零测试覆盖。
+
+use pks_db::storage::materialized_view::*;
+use std::collections::HashMap;
+
+/// 投影视图创建后应可通过名称查询
+#[test]
+fn create_projection_view_then_query() {
+    let def = ViewDefinition {
+        name: "test_proj_view".into(),
+        source_table: "test_source".into(),
+        view_type: ViewType::Projection {
+            fields: vec!["id".into(), "name".into()],
+        },
+    };
+    let result = create_view(def);
+    assert!(result.is_ok(), "创建投影视图应成功");
+
+    let query_result = query_view("test_proj_view");
+    assert!(query_result.is_some(), "查询已创建的视图应返回 Some");
+
+    drop_view("test_proj_view");
+}
+
+/// 聚合视图创建后应返回初始零值
+#[test]
+fn create_aggregate_view_returns_initial_zero() {
+    let def = ViewDefinition {
+        name: "test_agg_view".into(),
+        source_table: "test_source".into(),
+        view_type: ViewType::Aggregate {
+            field: "amount".into(),
+            function: AggFn::Count,
+        },
+    };
+    create_view(def).unwrap();
+
+    let result = query_view("test_agg_view");
+    assert!(result.is_some());
+
+    drop_view("test_agg_view");
+}
+
+/// 删除已存在的视图应返回 true，删除不存在的视图应返回 false
+#[test]
+fn drop_view_returns_true_for_existing_false_for_missing() {
+    let def = ViewDefinition {
+        name: "test_drop_view".into(),
+        source_table: "test_source".into(),
+        view_type: ViewType::Projection {
+            fields: vec!["id".into()],
+        },
+    };
+    create_view(def).unwrap();
+
+    assert!(drop_view("test_drop_view"), "删除存在的视图应返回 true");
+    assert!(!drop_view("test_drop_view"), "再次删除应返回 false");
+}
+
+/// list_views 应包含已创建的视图
+#[test]
+fn list_views_includes_created_view() {
+    let view_name = "test_list_view";
+    let def = ViewDefinition {
+        name: view_name.into(),
+        source_table: "test_source".into(),
+        view_type: ViewType::Filter {
+            condition: HashMap::new(),
+        },
+    };
+    create_view(def).unwrap();
+
+    let views = list_views();
+    assert!(
+        views.iter().any(|v| v.name == view_name),
+        "list_views 应包含刚创建的视图"
+    );
+
+    drop_view(view_name);
+}
+
+/// 查询不存在的视图应返回 None
+#[test]
+fn query_nonexistent_view_returns_none() {
+    assert!(query_view("nonexistent_view_xyz").is_none());
+}

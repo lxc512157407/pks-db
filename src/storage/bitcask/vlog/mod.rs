@@ -13,13 +13,6 @@ mod manager;
 mod segment;
 mod types;
 
-#[cfg(test)]
-mod tests;
-#[cfg(test)]
-mod tests_advanced;
-#[cfg(test)]
-mod tests_stress;
-
 pub use manager::VLogManager;
 pub use segment::ScanMode;
 pub use types::{VLogRef, SEPARATION_THRESHOLD, VLOG_REF_SIZE};

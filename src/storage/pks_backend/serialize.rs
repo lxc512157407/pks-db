@@ -56,6 +56,8 @@ pub fn deserialize_row_json(bytes: &[u8]) -> Option<Row> {
 }
 
 /// 将 Row 序列化为 JSON 字节（新格式）
+///
+/// 序列化失败时返回空 Vec 并记录错误日志，而非静默返回默认值。
 pub fn row_to_json_bytes(row: &Row) -> Vec<u8> {
     let values: Vec<Value> = row.values.iter().map(|cv| cv.to_json_value()).collect();
     let obj = serde_json::json!({
@@ -63,7 +65,13 @@ pub fn row_to_json_bytes(row: &Row) -> Vec<u8> {
         "field_names": &*row.field_names,
         "values": values,
     });
-    serde_json::to_vec(&obj).unwrap_or_default()
+    match serde_json::to_vec(&obj) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            tracing::error!("Row JSON 序列化失败 (key={}): {}", row.key, e);
+            Vec::new()
+        }
+    }
 }
 
 /// 从二进制字节反序列化为 Row

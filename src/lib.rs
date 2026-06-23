@@ -26,6 +26,7 @@ pub mod error;
 pub mod execution;
 pub mod executor;
 pub mod ffi;
+pub mod lock_util;
 pub mod mcp;
 pub mod metrics;
 // SSRF 防护：出站 URL 安全校验（A-72/A-76/A-84-1 公共收敛点）

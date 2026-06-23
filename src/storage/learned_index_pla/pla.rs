@@ -217,9 +217,13 @@ impl PiecewiseLinearIndex {
     }
 
     /// 预测 key 对应的位置及误差上界
+    ///
+    /// 返回 (预测位置, 误差上界)。
+    /// **注意**：空索引返回 (0, i64::MAX) 表示"未训练"，调用方应检查误差值。
     pub fn predict(&self, key: f64) -> (u64, i64) {
         if self.segments.is_empty() {
-            return (0, 0);
+            // M26 修复：空索引返回最大误差标记"未训练"状态
+            return (0, i64::MAX);
         }
 
         // LAI v2: 记录查询范围并检查预测

@@ -197,16 +197,20 @@ impl Fp2 {
         }
     }
 
-    /// 乘法：(a + bu)(c + du) = (ac - 2bd) + (ad + bc)u，因为 u² = -2
+    /// 乘法：Karatsuba，3 次 Fp mul 替代 4 次
+    /// (a+bu)(c+du) = (ac - 2bd) + ((a+b)(c+d) - ac - bd)u，因为 u² = -2
     pub fn mul(&self, other: &Self) -> Self {
         let ac = self.a.mul(&other.a);
         let bd = self.b.mul(&other.b);
-        let ad = self.a.mul(&other.b);
-        let bc = self.b.mul(&other.a);
-        let two = Fp::new(U256::new(2, 0, 0, 0), self.a.p);
+        // (a+b)(c+d) - ac - bd = ad + bc（Karatsuba 中项）
+        let apb = self.a.add(&self.b);
+        let cpd = other.a.add(&other.b);
+        let ad_bc = apb.mul(&cpd).sub(&ac).sub(&bd);
+        // 2bd 用加法替代乘法，省一次 mul_mod_fast
+        let two_bd = bd.add(&bd);
         Self {
-            a: ac.sub(&bd.mul(&two)), // ac - 2bd（u² = -2）
-            b: ad.add(&bc),           // ad + bc
+            a: ac.sub(&two_bd), // ac - 2bd（u² = -2）
+            b: ad_bc,           // ad + bc
         }
     }
 
@@ -215,10 +219,11 @@ impl Fp2 {
         let ab = self.a.mul(&self.b);
         let a2 = self.a.sqr();
         let b2 = self.b.sqr();
-        let two = Fp::new(U256::new(2, 0, 0, 0), self.a.p);
+        // 2b²、2ab 用加法替代乘法，省两次 Fp 构造+乘法
+        let two_b2 = b2.add(&b2);
         Self {
-            a: a2.sub(&b2.mul(&two)), // a² - 2b²
-            b: ab.add(&ab),           // 2ab
+            a: a2.sub(&two_b2), // a² - 2b²
+            b: ab.add(&ab),     // 2ab
         }
     }
 

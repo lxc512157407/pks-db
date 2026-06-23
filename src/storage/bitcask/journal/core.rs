@@ -4,6 +4,7 @@
 //! 以及 Drop 实现和简单的访问器方法。
 
 use super::types::{BatchResult, Journal, JournalWriter, MmapState, SyncPolicy};
+use crate::lock_util::lock_or_recover;
 use crate::storage::bitcask::format;
 use crate::storage::bitcask::vlog::ScanMode;
 use arc_swap::ArcSwap;
@@ -57,7 +58,7 @@ impl Journal {
     ///
     /// Group commit 模式下：先编码到 batch_buf，达到阈值后一次性 write_all + fsync
     pub fn append(&self, payload: &[u8]) -> std::io::Result<u64> {
-        let mut writer = self.writer.lock().unwrap();
+        let mut writer = lock_or_recover(&self.writer);
 
         // WriteThrough 模式：直接 write + fsync，不缓冲
         if matches!(self.sync_policy, SyncPolicy::WriteThrough) {
@@ -104,7 +105,7 @@ impl Journal {
             });
         }
 
-        let mut writer = self.writer.lock().unwrap();
+        let mut writer = lock_or_recover(&self.writer);
 
         // WriteThrough 模式：直接写
         if matches!(self.sync_policy, SyncPolicy::WriteThrough) {
@@ -153,7 +154,7 @@ impl Journal {
 
     /// 刷盘：先 flush 缓冲，再 fsync
     pub fn sync(&self) -> std::io::Result<()> {
-        let mut writer = self.writer.lock().unwrap();
+        let mut writer = lock_or_recover(&self.writer);
         writer.flush_batch()?;
         writer.file.sync_data()?;
         Ok(())
@@ -161,7 +162,7 @@ impl Journal {
 
     /// 原子替换底层文件（用于 compact）
     pub fn swap_file(&self, replacement_path: &Path) -> std::io::Result<()> {
-        let mut writer = self.writer.lock().unwrap();
+        let mut writer = lock_or_recover(&self.writer);
         writer.flush_batch()?;
 
         // 关闭旧文件句柄（Windows 上 rename 要求目标文件未被打开）
@@ -203,7 +204,7 @@ impl Journal {
 
     /// 获取当前写入位置
     pub fn write_pos(&self) -> u64 {
-        self.writer.lock().unwrap().write_pos
+        lock_or_recover(&self.writer).write_pos
     }
 
     /// 获取文件路径
@@ -213,7 +214,7 @@ impl Journal {
 
     /// 文件大小
     pub fn file_size(&self) -> u64 {
-        self.writer.lock().unwrap().write_pos
+        lock_or_recover(&self.writer).write_pos
     }
 
     /// 根据 ScanMode 设置 mmap 预取策略（eMMC 读优化）

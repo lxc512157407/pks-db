@@ -48,8 +48,14 @@ pub fn register_observer(
         filters: None,
         callback: Arc::new(callback),
     };
-    if let Ok(mut observers) = OBSERVERS.write() {
-        observers.push(entry);
+    match OBSERVERS.write() {
+        Ok(mut observers) => {
+            observers.push(entry);
+        }
+        Err(poisoned) => {
+            tracing::error!("OBSERVERS 锁中毒，恢复并继续注册观察者");
+            poisoned.into_inner().push(entry);
+        }
     }
     id
 }
@@ -71,8 +77,14 @@ pub fn register_filtered_observer(
         filters: Some(filters),
         callback: Arc::new(callback),
     };
-    if let Ok(mut observers) = OBSERVERS.write() {
-        observers.push(entry);
+    match OBSERVERS.write() {
+        Ok(mut observers) => {
+            observers.push(entry);
+        }
+        Err(poisoned) => {
+            tracing::error!("OBSERVERS 锁中毒，恢复并继续注册观察者");
+            poisoned.into_inner().push(entry);
+        }
     }
     id
 }
@@ -81,12 +93,19 @@ pub fn register_filtered_observer(
 ///
 /// 根据 ID 移除观察者，返回是否成功移除。
 pub fn unregister_observer(observer_id: u64) -> bool {
-    if let Ok(mut observers) = OBSERVERS.write() {
-        let len_before = observers.len();
-        observers.retain(|entry| entry.id != observer_id);
-        observers.len() != len_before
-    } else {
-        false
+    match OBSERVERS.write() {
+        Ok(mut observers) => {
+            let len_before = observers.len();
+            observers.retain(|entry| entry.id != observer_id);
+            observers.len() != len_before
+        }
+        Err(poisoned) => {
+            tracing::error!("OBSERVERS 锁中毒，恢复并继续取消注册观察者");
+            let mut observers = poisoned.into_inner();
+            let len_before = observers.len();
+            observers.retain(|entry| entry.id != observer_id);
+            observers.len() != len_before
+        }
     }
 }
 
@@ -112,43 +131,89 @@ const MAX_EVENTS_PER_TABLE: usize = 10000;
 /// 分派变更事件到所有匹配的观察者和事件缓冲区
 pub fn dispatch_event(event: ChangeEvent) {
     {
-        if let Ok(mut buffer) = EVENT_BUFFER.write() {
-            let evts = buffer.entry(event.table.clone()).or_default();
-            evts.push(event.clone());
-            // 自动裁剪
-            if evts.len() > MAX_EVENTS_PER_TABLE {
-                evts.drain(0..evts.len() - MAX_EVENTS_PER_TABLE);
+        match EVENT_BUFFER.write() {
+            Ok(mut buffer) => {
+                let evts = buffer.entry(event.table.clone()).or_default();
+                evts.push(event.clone());
+                // 自动裁剪
+                if evts.len() > MAX_EVENTS_PER_TABLE {
+                    evts.drain(0..evts.len() - MAX_EVENTS_PER_TABLE);
+                }
+            }
+            Err(poisoned) => {
+                tracing::error!("EVENT_BUFFER 锁中毒，恢复并继续分派事件");
+                let mut buffer = poisoned.into_inner();
+                let evts = buffer.entry(event.table.clone()).or_default();
+                evts.push(event.clone());
+                if evts.len() > MAX_EVENTS_PER_TABLE {
+                    evts.drain(0..evts.len() - MAX_EVENTS_PER_TABLE);
+                }
             }
         }
     }
-    if let Ok(observers) = OBSERVERS.read() {
-        for entry in &*observers {
-            if entry.table == event.table {
-                if let Some(ref filters) = entry.filters {
-                    if !event_matches_filters(&event, filters) {
-                        continue;
-                    }
-                }
-                (entry.callback)(&event);
-            }
+    // B40: 先持读锁收集匹配的 callback，释放锁后再调用
+    // 防止回调慢阻塞 register/unregister，且避免回调内再次 dispatch 形成死锁
+    let matched_callbacks: Vec<ObserverCallback> = match OBSERVERS.read() {
+        Ok(observers) => observers
+            .iter()
+            .filter(|entry| entry.table == event.table)
+            .filter(|entry| {
+                entry
+                    .filters
+                    .as_ref()
+                    .map_or(true, |f| event_matches_filters(&event, f))
+            })
+            .map(|entry| entry.callback.clone())
+            .collect(),
+        Err(poisoned) => {
+            tracing::error!("OBSERVERS 锁中毒，恢复并继续触发观察者回调");
+            poisoned
+                .into_inner()
+                .iter()
+                .filter(|entry| entry.table == event.table)
+                .filter(|entry| {
+                    entry
+                        .filters
+                        .as_ref()
+                        .map_or(true, |f| event_matches_filters(&event, f))
+                })
+                .map(|entry| entry.callback.clone())
+                .collect()
         }
+    };
+    // 释放读锁后安全调用外部回调
+    for callback in matched_callbacks {
+        callback(&event);
     }
 }
 
 /// Pull events (Pull/Subscribe mode) - returns events since timestamp
 pub fn pull_events(table: &str, since: u64, limit: usize) -> Vec<ChangeEvent> {
-    if let Ok(buffer) = EVENT_BUFFER.read() {
-        match buffer.get(table) {
-            Some(evts) => evts
-                .iter()
-                .filter(|e| e.timestamp > since)
-                .take(limit)
-                .cloned()
-                .collect(),
-            None => vec![],
+    match EVENT_BUFFER.read() {
+        Ok(buffer) => {
+            match buffer.get(table) {
+                Some(evts) => evts
+                    .iter()
+                    .filter(|e| e.timestamp > since)
+                    .take(limit)
+                    .cloned()
+                    .collect(),
+                None => vec![],
+            }
         }
-    } else {
-        vec![]
+        Err(poisoned) => {
+            tracing::error!("EVENT_BUFFER 锁中毒，恢复并继续拉取事件");
+            let buffer = poisoned.into_inner();
+            match buffer.get(table) {
+                Some(evts) => evts
+                    .iter()
+                    .filter(|e| e.timestamp > since)
+                    .take(limit)
+                    .cloned()
+                    .collect(),
+                None => vec![],
+            }
+        }
     }
 }
 
@@ -254,6 +319,3 @@ pub fn prune_events(table: &str, keep_last: usize) {
     }
 }
 
-#[cfg(test)]
-#[path = "observer_tests.rs"]
-mod tests;

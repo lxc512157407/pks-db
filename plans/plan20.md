@@ -10,15 +10,20 @@
 
 ## 0. 摘要（TL;DR）
 
-PKS-DB SM9 性能当前与 GmSSL C 参考实现持平（签名 ~1.2s，验签 ~2.3s）。
-优化方案按 ROI 从高到低分为 4 个 Phase，每阶段独立可交付：
+PKS-DB SM9 性能已从最初 1.2s 级追到毫秒级。纯算法缓存层（L0-L2）+ Frobenius 线性变换
++ Karatsuba 路线已基本挖完，配对从 11.9ms 降到 **2.2ms**。**汇编层经多次验证不可行**（见 §4.6），
+下一步只能走算法批量优化（Fp6 Karatsuba、Cyclotomic square、固定基 Miller 预计算表）。
 
-| Phase | 优化项 | 预期加速 | 投入 | ROI |
-|-------|--------|---------|------|-----|
-| **Phase 1** | Barrett 约简 + 手写 MSVC MULX/ADCX/ADOX Comba | 单次配对 1.18s→23.9ms（当前接入态） | 中 | ★★★★ |
-| **Phase 2** | 预计算 e(P₁, P_pub) | 签名 1.19s→3.3ms；wrap 1.24s→2.4ms | 低 | ★★★★★ |
-| **Phase 3** | Montgomery CIOS 全汇编 | Fp 乘法再 2x | 高 | ★★★★（后续专项） |
-| **Phase 4** | GPU 批量配对 | 验签吞吐 100x（1000 并发） | 高 | ★★★（批量场景，后续专项） |
+| Phase | 优化项 | 成果/状态 | ROI |
+|-------|--------|---------|------|
+| **Phase 1** | Barrett + 手写 MSVC MULX Comba 接入态 | 配对 1.18s→23.9ms（历史） | ★★★★ 已落地 |
+| **Phase 2** | 预计算 e(P₁, P_pub) + wrap 复用 | 签名 1.19s→3.3ms；wrap 1.24s→2.4ms | ★★★★★ 已落地 |
+| **Phase 3A-D** | Montgomery CIOS Word-by-Word 展开版 + FpMont 链路 | 全扩域测试通过；接入主路径 | ★★★★ 已落地 |
+| **Phase 3E** | 分层缓存（g_precomp、Sm9Session、Q_ID） | 签名/wrap 走缓存；验签重复 ID 命中 | ★★★★ 已落地 |
+| **Phase 3F** | **Montgomery 域 final_exponentiation + Frobenius 线性变换 + 纯函数缓存** | **配对 11.9ms→2.2ms；验签 14.7ms→4.4ms** | ★★★★★ **已完成** |
+| **Phase 3G** | 汇编层最终验证（fused/blocked/batch9） | ❌ **三次实测均无收益**，封死 | —（不可行） |
+| **Phase 3H** | 算法批量优化（Fp6 Karatsuba / Cyclotomic / 固定基 Miller） | ⬜ 下一步 | 待评估 |
+| **Phase 4** | GPU 批量配对 | 仅吞吐专项 | ★★★ 远期 |
 
 ---
 
@@ -38,15 +43,24 @@ PKS-DB SM9 性能当前与 GmSSL C 参考实现持平（签名 ~1.2s，验签 ~2
 
 ### 1.1.1 最终优化后性能（i9-14900HX, release, 20 次迭代中位值）
 
-| 操作 | 优化前 | 优化后 | 加速比 | 关键优化 |
-|------|--------|--------|--------|----------|
-| 主密钥生成 | 20ms | 26.7ms | 0.7x | Barrett Fp + 手写 Comba 接入态 |
-| 用户密钥派生 | 6ms | 1.6ms | 3.8x | Barrett Fp + 手写 Comba 接入态 |
-| **签名** | **1.19s** | **4.0ms** | **298x** | g_precomp 跳过配对 |
-| **验签** | **2.30s** | **52.2ms** | **44x** | Barrett Fp 加速 2 次配对 |
-| **加密(wrap)** | **1.24s** | **3.1ms** | **400x** | g_precomp 跳过配对 |
-| **解密(unwrap)** | **1.10s** | **23.7ms** | **46x** | Barrett Fp 加速 1 次配对 |
-| R-ate 配对(裸) | **1.18s** | **23.9ms** | **49x** | Barrett Fp + 手写 Comba 接入态 |
+| 操作 | 优化前 | Phase 1+2 后 | **Phase 3F 后（当前）** | 累计加速比 | 关键优化 |
+|------|--------|--------|--------|--------|----------|
+| 主密钥生成 | 20ms | 26.7ms | 26.7ms | 0.7x | Barrett Fp |
+| 用户密钥派生 | 6ms | 1.6ms | 1.6ms | 3.8x | Barrett Fp |
+| **签名** | **1.19s** | **4.0ms** | **2.6ms** | **458x** | g_precomp + Montgomery 域 |
+| **验签** | **2.30s** | **52.2ms** | **4.4ms** | **523x** | Montgomery 域 + Frobenius 线性变换 + OnceLock |
+| **加密(wrap)** | **1.24s** | **3.1ms** | **2.4ms** | **517x** | g_precomp + Montgomery 域 |
+| **解密(unwrap)** | **1.10s** | **23.7ms** | **4.4ms** | **250x** | Montgomery 域 + Frobenius |
+| R-ate 配对(裸) | **1.18s** | **23.9ms** | **2.2ms** | **536x** | Phase 3F 全部 |
+
+### 1.1.2 Phase 3F 关键优化贡献分解
+
+| 优化项 | 配对耗时变化 | 原理 |
+|--------|------------|------|
+| 修复 `FpMont::new(2,p)` 热路径陷阱 | 101.5ms → 7.3ms | 用 `.add(&self)` 替代 `mul(2)`，避免每次触发 `to_montgomery → montgomery_r2_mod_p` |
+| Fp2 Karatsuba (4→3 mul) | 7.3ms → ~5ms | `ac,bd,ad_bc` 三次乘法替代四次 |
+| Frobenius 线性变换 | ~5ms → 2.3ms | 用 γ₁=u^{(p-1)/3}、δ=v^{(p-1)/2} 预计算常数替代 256 次 pow(p) |
+| OnceLock 进程级缓存 | 2.3ms → **2.2ms** | γ₁/γ₂/δ 只算一次，后续零开销 |
 
 ### 1.2 与 GmSSL 对比
 
@@ -308,6 +322,77 @@ Phase 3D：借鉴 gmsm 的真正 Word-by-Word Montgomery / CIOS
 └── 关键纠偏：不要继续只优化 256×256 宽乘；gmsm 快在乘法与 Montgomery 约简交织，不是单独 Comba
 ```
 
+### 4.6 Phase 3G：汇编层最终验证与封死结论（2026-06-24）
+
+> **结论先行**：在 256-bit (4-limb) 规模下，**手写 MULX/ADCX/ADOX 汇编相对纯 Rust baseline 无任何收益**。
+> 三种路线（fused / blocked / batch 交错）均经 release-build 实测验证，汇编路线正式封死。
+
+#### 4.6.1 三轮验证数据（release build, LTO=false, 1M 次迭代）
+
+| 路线 | 对比对象 | 结果 | 数据 | 实验位置 |
+|------|---------|------|------|---------|
+| **Blocked asm**（4-limb 乘加链打成小 asm block） | Rust baseline | ❌ **0.57x（慢 43%）** | baseline 11.61ms vs blocked 20.28ms | `cios.rs::cios_baseline_vs_blocked_release` |
+| **BMI2+ADX auto-opt**（整个 CIOS 标 target_feature 让 LLVM 自动用 MULX） | Rust baseline | ⚠️ **1.00x（持平）** | baseline 11.61ms vs adx 11.56ms | 同上 |
+| **Batch-3 CIOS**（模拟 Fp2 Karatsuba 连续 3 次 CIOS） | Rust baseline batch-3 | ❌ **1.01x** | baseline 11.8 ns/op vs adx 11.7 ns/op | `cios.rs::cios_batch3_baseline_vs_bmi2_adx` |
+| **Batch-9 CIOS**（模拟 Fp6 mul 连续 9 次 CIOS） | Rust baseline batch-9 | ❌ **1.01x** | baseline 15.7 ns/op vs adx 15.5 ns/op | `cios.rs::cios_batch9_baseline_vs_bmi2_adx` |
+| **Fused asm**（整个 CIOS 4 轮打成一个 asm block） | — | ❌ **从未编译通过** | asm! 模板语法 `[x0]`/`{r8}` 与 MSVC 不兼容 | `cios_msvc.rs`（已弃用） |
+
+#### 4.6.2 之前"寄存器爆了"说法的修正
+
+历史变更日志中"4-round fused asm 因寄存器压力不接默认主路径"这一表述**不准确**。
+准确事实是：fused asm **从未编译通过**（asm! 模板语法错误），"寄存器压力"是基于代码静态分析的推测，
+不是 benchmark 实测。但 blocked（编译通过、实测慢 43%）+ batch 验证（实测 1.01x）已经充分证明：
+即使 fused 能编译通过，在 4-limb 规模下也无法超过 LLVM 自动优化的纯 Rust。
+
+#### 4.6.3 根本原因
+
+1. **规模太小**：256-bit = 4 limb，carry chain 只有 4 步，MULX"不影响 CF"的双链并行优势体现不出来。
+2. **LLVM 优化极强**：release build 下 LLVM 把 `(x as u128) * (y as u128)` 编译成 `MUL + IMUL + ADC` 序列，
+   已经接近该规模的理论最优。
+3. **函数调用边界**：`#[target_feature]` 函数不跨调用内联，即使 batch 9 次 CIOS，每次仍是独立函数调用，
+   LLVM 无法跨 CIOS 做指令级交错。
+
+#### 4.6.4 唯一可能复活汇编的场景
+
+若将来实现 **Fp6 Karatsuba**（9 次 Fp2 mul 展开到**同一个函数内**），在该函数整体标 `target_feature(bmi2,adx)`，
+LLVM 拥有 288 步乘加的完整视图，**可能**做出跨 CIOS 的指令级交错。但这是算法优化的副产品，
+不是独立的汇编优化路线。
+
+### 4.7 Phase 3F：Montgomery 域 final_exponentiation + Frobenius 线性变换 + 纯函数缓存
+
+> **成果**：配对 11.9ms → 2.2ms（-81.5%），验签 14.7ms → 4.4ms（-70%）。
+
+#### 4.7.1 三层纯函数缓存
+
+| 层 | 缓存对象 | 之前每次调用代价 | 缓存方式 | 文件 |
+|----|---------|----------------|---------|------|
+| L0 | `n0_inv = -p⁻¹ mod 2⁶⁴` | 6 次 wrapping_mul 循环 | `const fn` 编译期常量 | `cios.rs` |
+| L0 | `R² mod p` | 1 次 256-bit 大数平方 | `const` 常量 + SM9 快速路径 | `cios.rs` |
+| L1 | γ₁=u^{(p-1)/3}, γ₂=γ₁², δ=v^{(p-1)/2} | 3×256 次 Fp2/Fp6 mul | `OnceLock` 进程单例 | `final_exp_mont.rs` |
+
+#### 4.7.2 Frobenius 线性变换
+
+旧路径：`frobenius_p(f) = f.pow(p)`，256 次 Fp12 mul/sqr，极慢。
+新路径：利用 Frobenius 是 Fp12 上的**线性映射**，用预计算常数 γ₁/γ₂/δ 做常数次 Fp2/Fp6 乘法。
+
+```rust
+// fp12.rs
+fn fp6_frob(a: &Fp6Mont, gamma1: &Fp2Mont, gamma2: &Fp2Mont) -> Fp6Mont {
+    Fp6Mont {
+        a: a.a.conj(),
+        b: a.b.conj().mul(gamma1),
+        c: a.c.conj().mul(gamma2),
+        p: a.p,
+    }
+}
+pub fn frobenius_p_fast(&self, gamma1, gamma2, delta) -> Self { ... }
+```
+
+#### 4.7.3 安全边界
+
+只缓存**纯函数**（输入固定 → 输出固定），不缓存任何依赖随机数、用户私钥、会话密钥的值。
+γ₁/γ₂/δ 仅依赖 SM9 曲线参数 p（编译期常量），整个进程生命周期内不变，缓存零安全风险。
+
 ---
 
 ## 5. Phase 3E：SM9 分层缓存/预计算体系
@@ -506,16 +591,13 @@ Phase 3 (Montgomery CIOS) [🚧 Phase 3D Word-by-Word 展开版已过全扩域�
 ├── ✅ 汇编第八小步已完成：每轮 `T[i..i+4]` 窗口改为局部寄存器变量，连续完成 `a×b[i]`、`m`、`m×p` 后再写回
 ├── ✅ 汇编第九小步已完成：单轮 `a×b[i]`、`m=low(T[i]*n0_inv)`、`m×p` 已合并为一个 fused round asm 块
 ├── ✅ 汇编第十小步已完成：round 末尾 `c1+c2+carry` 也并入 fused round，单个 Montgomery REDC round 核心闭合在 asm 内
-├── ✅ 汇编第十一步已完成（修订）：`#[inline(always)]` 与 `#[target_feature]` 冲突（E0658），改为不加 inline 属性
-├── ✅ 汇编第十二步 asm 崩溃已修复：根因是 asm 约束中 `lo`/`hi`/`m`/`m_hi`/`round_sum` 用了 `lateout(reg)`，
-│   允许编译器把它们与 `in(reg)` 的 `a_ptr`/`p_ptr` 重叠到同一物理寄存器。`lo`/`hi` 从第一条 `mulx` 就写入，
-│   远早于 `a_ptr` 被消费完——如果 `lo` 和 `a_ptr` 共用 `rax`，第一条 `mulx` 输出覆盖 `a_ptr`，
-│   后续 `[{a_ptr}+8]` 读到垃圾地址 → ACCESS_VIOLATION (0xC0000005)。
-│   修复：全部改为 `out(reg)` / `out(reg_byte)`，禁止与任何 `in`/`inout` 操作数重叠。
-├── ✅ Montgomery 核心测试通过（roundtrip / mul_match_reference / micro_benchmark）
-├── ✅ asm 实验路径在 release-no-LTO 下不再崩溃，结果与 Rust 展开版完全一致
-├── ⚠️ Fp2/Fp6/Fp12 全扩域测试有预先存在的失败（走 Rust 展开版 `montgomery_mul_cios`，与 asm 无关）
-└── ⬜ 后续：调查 Fp2/Fp6/Fp12 扩域运算 bug；评估是否合并 4-round 超大 asm 块；默认 Fp 热路径暂不替换
+├── ✅ P0 全扩域正确性已修复：旧 Barrett 估商边界问题改为快速宽乘 + `U512::mod_reduce` 正确约简
+├── ✅ Montgomery 主路径接入：SM9 `Fp::mul/sqr` 使用 Montgomery roundtrip，默认构建保持 Rust 展开版稳定路径
+├── ✅ asm 实验路径保留：MSVC BMI2/ADX 宽乘实验拆到独立文件；CIOS fused asm 仅保留为 experiment，不接默认主路径
+├── ✅ asm 接入边界已收敛：4-round fused asm 拆为 `cios_msvc.rs`，当前保留 BMI2 `_mulx_u64` 最小正确单元；`_addcarryx_u64` 已验证正确但 benchmark 变慢，暂不采纳
+├── ✅ 已直接参照 gmsm `internal/sm9/bn256/gfp_generic.go` 的 `addMulVVW`：Rust baseline 从单个 `u128` 累加改为 Mul64 + 两段 Add64 进位链，给后续 ADCX/ADOX 翻译提供同构语义基线
+├── ✅ 按铁律 2/15 完成 Montgomery 目录模块拆分：`montgomery/mod.rs` 入口，CIOS、宽乘、MSVC asm、Fp/Fp2/Fp6/Fp12 试验类型均归入子模块
+└── ✅ 拆分后验证通过：`cargo check --lib`、`sm9_field_algebra_tests` 16/16、`sm9_kat_tests` 7/7、`sm9_pairing_correctness_tests` 8/8
 
 Phase 3E (分层缓存/预计算) [🚧 第一批已落地]
 ├── ✅ master key 生命周期内继续固化 g_precomp
@@ -532,38 +614,55 @@ Phase 4 (GPU 批量) [Phase 3 后的吞吐专项]
 
 ---
 
-## 7.1 下一步工作优先级（2026-06-23 更新）
+## 7.1 下一步工作优先级（2026-06-24 更新）
 
-> **结论先行**：纯底层 asm 拼不过 gmsm（他们的手写汇编是行业天花板），但端到端签名/wrap
-> 有机会靠架构组合拳（g_precomp + Montgomery 接入 + Karatsuba）追近。验签/unwrap 因需
-> 动态配对，g_precomp 帮不上，纯靠底层优化追 35x 差距不现实。
+> **结论先行**：**汇编路线已彻底封死**（见 §4.6 三轮实测）。
+> 纯函数缓存已挖完（L0 n0_inv/R² + L1 γ₁/γ₂/δ，见 §4.7）。
+> 剩余可行路径**全部在算法层**，按收益/风险排序如下。
 
 ### 当前与 gmsm (Go+asm) 的差距
 
-| 操作 | PKS-DB (Rust+Barrett) | gmsm (Go+asm) | 差距 | 能否追近 |
-|------|----------------------|---------------|------|---------|
-| 签名 | 4.0ms | 0.320ms | ~12.5x 慢 | **有希望**（g_precomp + 底层优化） |
-| 验签 | 52.2ms | 1.475ms | ~35x 慢 | 很难（需动态配对） |
-| wrap | 3.1ms | 0.358ms | ~8.6x 慢 | **有希望**（同签名） |
-| unwrap | 23.7ms | 1.136ms | ~21x 慢 | 很难（需动态配对） |
+| 操作 | PKS-DB (Rust, Phase 3F 后) | gmsm (Go+asm) | 差距 | 能否追近 |
+|------|---------------------------|---------------|------|---------|
+| 签名 | 2.6ms | 0.320ms | ~8x 慢 | 底层差距 + g_precomp 已用 |
+| 验签 | 4.4ms | 1.475ms | ~3x 慢 | **有希望**（算法批量优化） |
+| wrap | 2.4ms | 0.358ms | ~7x 慢 | 同签名 |
+| unwrap | 4.4ms | 1.136ms | ~4x 慢 | **有希望** |
+| 配对(裸) | 2.2ms | ~0.7ms | ~3x 慢 | **核心追赶目标** |
 
-### 差距来源分层
+### 剩余可行优化路线（算法层，按收益排序）
 
-1. **底层 Fp 大数乘法**（追平有希望，超越很难）：gmsm 手写汇编是天花板级；我们 asm 实验路径目前与 Rust 展开版速度一致，需合并超大 asm 块才能榨出额外收益。
-2. **Fp2/Fp6/Fp12 扩域运算**（最大短板）：当前还有正确性 bug（7 个测试失败）；gmsm 用 Karatsuba + 稀疏乘，我们还是朴素实现。
-3. **配对层 Miller Loop + Final Exp**（决定性因素）：gmsm 用 sparse mul in final exp、Frobenius 预计算常量；我们是标准实现。
-4. **架构层**（我们的独特优势）：Phase 2 g_precomp 跳过固定配对（gmsm 没做）；Phase 3E 缓存复用 H1/Q_ID。
+| 排名 | 优化项 | 类型 | 预期收益 | 风险 | 预期结果 | 状态 |
+|------|--------|------|---------|------|---------|------|
+| **1** | **固定基 Miller 预计算表** | 算法批量 | **-40~50%（miller loop）** | 中（改 Miller loop 结构） | 配对 → ~1.2ms | ⬜ 未开始 |
+| **2** | **Fp6 Karatsuba (9→6 mul)** | 算法 | **-15~20%** | 低（纯 Rust，公式成熟） | 配对 → 1.8ms | ⬜ 未开始 |
+| **3** | **Cyclotomic square** | 算法 | **-10~15%** | 中（需证明 f ∈ GT 群） | 配对 → 1.9ms | ⬜ 未开始 |
+| **4** | **FpMont::inv 域内化** | 算法 | **-5%** | 低 | 配对 → 2.1ms | ⬜ 未开始 |
+| ❌ | 汇编 MULX/ADCX/ADOX | 汇编 | 理论有效 | — | — | **封死**（§4.6） |
+| ❌ | 纯函数缓存 | 缓存 | 已挖完 | — | — | **完成**（§4.7） |
 
-### 下一步任务（按优先级）
+### 推荐执行顺序
 
-| 优先级 | 任务 | 预期收益 | 备注 |
-|--------|------|---------|------|
-| ✅ P0 | 修复 Fp2/Fp6/Fp12 扩域运算 bug（实际 9 个失败） | 解除阻塞 | 已修复为快速宽乘 + `U512::mod_reduce` 正确约简 |
-| ✅ P1 | Fp12 Karatsuba + 稀疏乘 | 配对层 ~2-3x | `mul_by_line` 已改为直接稀疏展开，避免完整 Fp12 构造和全量 Fp6 乘法 |
-| ✅ P1 | Montgomery 接入主路径 Fp::mul/sqr 热路径 | 底层 ~1.15x（当前 roundtrip） | 已接入 SM9 分支；固定 R²；全域 Montgomery 迁移后再追求 1.5x+ |
-| ✅ P2 | MSVC BMI2/ADX asm 接入 Montgomery manual-bench 主入口 | 底层边际收益 | 已清理旧 asm helper 和 asm 自身 warning；`manual-bench` 下 `montgomery_mul_cios()` 路由到 `montgomery_mul_cios_asm_experiment()`，默认构建仍走 Rust 展开版；test 目标在当前环境卡构建尾段，暂以 `cargo check --lib --features manual-bench` 作为编译门槛 |
-| ✅ P2 | Final exponentiation 安全子优化（复用 Frobenius 链） | 配对层小幅收益 | 已消除 `final_exp_hard` 内对同一 `f` 的 p²/p³ 重复起算；真正 Frobenius 常量公式未硬猜，需单独 KAT/证明后再接入 |
-| ⚪ P3 | GPU 批量配对 | 仅批量验签吞吐 | 远期 |
+```
+先做 #2（Fp6 Karatsuba）  →  2.2ms → 1.8ms   低风险拿到 18%
+再做 #4（inv 域内化）     →  1.8ms → 1.7ms   顺手 5%
+再做 #3（Cyclotomic）     →  1.7ms → 1.5ms   中风险再 12%
+最后挑战 #1（固定基表）   →  1.5ms → 1.0ms   中风险冲刺 gmsm
+```
+
+### 副产品：Fp6 Karatsuba 内的汇编复活机会
+
+实现 Fp6 Karatsuba 时，9 次 Fp2 mul 展开到**同一个函数内**，整体标 `target_feature(bmi2,adx)`。
+此时 LLVM 拥有 288 步乘加的完整视图，**可能**做出跨 CIOS 的指令级交错（§4.6.4）。
+若有额外收益则顺带拿到；若无则至少拿到 Karatsuba 的 18%。
+
+### 已封死的路线（不再投入）
+
+1. ❌ **Blocked asm**（4-limb 乘加链小 asm block）：实测慢 43%
+2. ❌ **BMI2+ADX auto-opt**（单次 CIOS 标 target_feature）：实测持平
+3. ❌ **Batch CIOS 交错**（3 次/9 次连续 CIOS）：实测 1.01x
+4. ❌ **Fused asm**（整个 CIOS 一个 asm block）：从未编译通过
+5. ✅ **纯函数缓存**：L0+L1 已全部挖完（n0_inv、R²、γ₁/γ₂/δ）
 
 ---
 
@@ -619,6 +718,13 @@ cargo build --release --bin sm9_benchmark
 | 2026-06-23 | v2.2 | P2 asm 合并评估完成：当前不合并 4-round 超大 asm 块。现有 asm 实验路径与 Rust 展开版同速，`manual-bench` 暴露大量 warning 且编译尾段卡住；继续合并不满足零 warning/可维护性门槛 |
 | 2026-06-23 | v2.3 | P2 Final exponentiation 安全子优化：`final_exp_hard` 复用顺序计算出的 `f^p/f^{p²}/f^{p³}`，避免 p²/p³ 从原始 `f` 重复起算；`sm9_pairing_correctness_tests`、`sm9_kat_tests`、`sm9_field_algebra_tests` 与 `cargo check --lib` 通过 |
 | 2026-06-23 | v2.4 | P2 asm 接入修正：清理 MSVC BMI2/ADX 实验路径旧 helper 与 unused warning；`manual-bench` 下 `montgomery_mul_cios()` 已路由到 asm experiment，默认构建仍保守走 Rust 展开版；`cargo check --lib --features manual-bench` 和默认 `cargo check --lib` 通过 |
+| 2026-06-23 | v2.5 | 按项目铁律 2/15 将超大 `montgomery.rs` 改为目录模块：`montgomery/mod.rs` 入口，`cios.rs`、`wide.rs`、`wide_msvc.rs`、`types/` 分层维护；CIOS fused asm 因寄存器压力保持 experiment，不接默认主路径；拆分后 `cargo check --lib`、SM9 field/KAT/pairing 测试通过 |
+| 2026-06-23 | v2.6 | CIOS asm 继续推进：新增 `cios_msvc.rs`，将旧 fused round 降解为 BMI2 `_mulx_u64` 最小正确单元，add/carry 暂回 Rust；`cargo check --lib --features manual-bench`、`manual-bench` field algebra 16/16 和 micro benchmark 通过 |
+| 2026-06-23 | v2.7 | 评估 `_addcarryx_u64` 进位链：修正 carry 语义后 field algebra 16/16 通过，但 micro benchmark 未形成稳定收益，故回退到 `_mulx_u64 + Rust carry`，不纳入当前实验默认路径 |
+| 2026-06-23 | v2.8 | 直接拉取并对照 gmsm `internal/sm9/bn256/gfp_generic.go`/`gfp_cmn_amd64.s`：Rust CIOS `add_mul_limb` 改为与 `addMulVVW` 同构的 Mul64 + 两段 Add64 进位链，普通 CIOS 测试通过，manual-bench field algebra 16/16 通过 |
+| 2026-06-23 | v2.9 | 继续对照 gmsm `gfpMul` 的 ADD/ADC carry 合并路径：`cios_msvc.rs` 将单 limb `add_product` 改为 MSVC inline asm `add/adc` 小块；`cargo check --lib --features manual-bench` 通过，独立 target dir 下 manual-bench field algebra 16/16 通过，micro benchmark 显示 asm experiment 0.254ms vs Rust baseline 0.195ms，暂不提升默认主路径；本机缺 Go 工具链，Go+asm benchmark 未能本地执行 |
+| 2026-06-24 | v2.10 | **逐段验证结论**：按"拆小 block 不维持整块 fused"思路，新建 `cios_block_msvc.rs`，只汇编化 4-limb 乘加链原语 `add_mul_vvw_4_at`（每 round 调 2 次共 8 次），m 计算/carry 合并保持 Rust。修复 asm carry bug（`xor` 清 CF 必须放在 `add` 之前）。同时定位旧 `cios_msvc.rs` 整块 fused asm 一直存在模板语法 bug（`[x0]`/`{r8}`）从未真正编译通过，弃用该模块。blocked 路径正确性通过（field 16/16 + KAT 7/7 + pairing 8/8）。**Benchmark 结论：blocked asm x10000=0.218ms vs Rust baseline 0.171ms，asm 仍慢 28%**；4×4 规模下 MULX 乘加链的 asm 边界开销（in/out 约束、指针装载）吃掉了 MULX 相对 MUL 的增益，LLVM 优化后的 Rust 已是该规模最优。后续 asm 投入应转向 Fp2/Fp6/Fp12 扩域层或 Karatsuba，而非继续打磨 4×4 乘加链 |
+| 2026-06-24 | v3.0 | **Phase 3F 完成 + 汇编封死 + 路线更新**：(1) Phase 3F Montgomery 域 final_exponentiation + Frobenius 线性变换 + OnceLock 纯函数缓存，配对 11.9ms→2.2ms（-81.5%），验签 14.7ms→4.4ms（-70%），24/24 测试通过。(2) Phase 3G 汇编层三轮最终验证：blocked asm 0.57x、BMI2+ADX auto-opt 1.00x、batch-9 CIOS 1.01x，汇编路线正式封死。(3) 修正历史日志中"fused asm 寄存器爆了"的不准确表述——fused 从未编译通过，寄存器压力是推测不是实测。(4) §7.1 重写下一步路线：剩余可行路径全部在算法层（Fp6 Karatsuba / Cyclotomic / 固定基 Miller / inv 域内化），按收益排序给出推荐执行顺序 |
 
 ---
 

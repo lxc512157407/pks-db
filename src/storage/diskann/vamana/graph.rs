@@ -97,6 +97,10 @@ impl VamanaGraph {
         if n == 0 {
             return vec![];
         }
+        // B13: 防御 entry_point 越界（磁盘反序列化的脏数据）
+        if (self.entry_point as usize) >= n {
+            return vec![];
+        }
         let mut visited = HashSet::new();
         let mut best: BinaryHeap<std::cmp::Reverse<(OrderedFloat, u32)>> = BinaryHeap::new();
         let mut candidates: BinaryHeap<(OrderedFloat, u32)> = BinaryHeap::new();
@@ -114,7 +118,15 @@ impl VamanaGraph {
                     }
                 }
             }
+            // B13: 防御 node_idx 越界
+            if (node_idx as usize) >= n {
+                continue;
+            }
             for &nb in &self.nodes[node_idx as usize].neighbors {
+                // B13: 防御 neighbor 索引越界
+                if (nb as usize) >= n {
+                    continue;
+                }
                 if visited.insert(nb) {
                     let nb_dist = self.pq_distance(query_code, &self.nodes[nb as usize].pq_code);
                     if best.len() < k || nb_dist < self.best_max_dist(&best) {
@@ -136,12 +148,17 @@ impl VamanaGraph {
     fn alpha_select(&self, query_idx: u32, candidates: &[(u32, f32)]) -> Vec<u32> {
         let alpha = self.config.alpha;
         let max_degree = self.config.max_degree;
+        let n = self.nodes.len();
         let mut selected: Vec<u32> = Vec::with_capacity(max_degree);
         for &(cand_idx, cand_dist) in candidates {
             if selected.len() >= max_degree {
                 break;
             }
             if cand_idx == query_idx {
+                continue;
+            }
+            // B13: 防御 cand_idx 越界
+            if (cand_idx as usize) >= n {
                 continue;
             }
             let cand_code = &self.nodes[cand_idx as usize].pq_code;
@@ -178,6 +195,10 @@ impl VamanaGraph {
         if n == 0 {
             return vec![];
         }
+        // B13: 防御 entry_point 越界
+        if (self.entry_point as usize) >= n {
+            return vec![];
+        }
         let dist_table = self.pq_codec.distance_table(query);
         let mut visited = HashSet::new();
         let mut best: BinaryHeap<std::cmp::Reverse<(OrderedFloat, u32)>> = BinaryHeap::new();
@@ -197,7 +218,15 @@ impl VamanaGraph {
                     }
                 }
             }
+            // B13: 防御 node_idx 越界
+            if (node_idx as usize) >= n {
+                continue;
+            }
             for &nb in &self.nodes[node_idx as usize].neighbors {
+                // B13: 防御 neighbor 索引越界
+                if (nb as usize) >= n {
+                    continue;
+                }
                 if visited.insert(nb) {
                     let nb_dist =
                         PqCodec::distance_with_table(&dist_table, &self.nodes[nb as usize].pq_code);
@@ -213,7 +242,10 @@ impl VamanaGraph {
         }
         best.into_sorted_vec()
             .into_iter()
-            .map(|std::cmp::Reverse((OrderedFloat(d), idx))| (self.nodes[idx as usize].id, -d))
+            .filter_map(|std::cmp::Reverse((OrderedFloat(d), idx))| {
+                // B13: 防御 best heap 中残留的越界 idx
+                self.nodes.get(idx as usize).map(|node| (node.id, -d))
+            })
             .collect()
     }
 

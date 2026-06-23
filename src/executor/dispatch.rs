@@ -201,7 +201,11 @@ impl DsqpExecutor {
     // ─── 路由分发 ───
 
     /// 智能路由分发：按操作类型分发到对应处理器
-    #[allow(unreachable_patterns)]
+    // B80: match 已穷尽所有 DsqpOperation 变体，`op =>` 兜底分支在当前代码中
+    // 是 unreachable。但保留它是为了**向前兼容防御**：新增枚举变体时若忘记添加
+    // match 分支，兜底会返回"尚未实现"错误而非编译失败，避免破坏性变更。
+    // 因此保留 #[allow(unreachable_patterns)] 并在此明确记录设计意图。
+    #[allow(unreachable_patterns, clippy::too_many_lines)]
     fn route_operation(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         Ok(match &req.operation {
             // 基础 CRUD

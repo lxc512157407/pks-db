@@ -30,22 +30,53 @@ impl super::PksEngine {
         }
     }
 
-    pub fn insert(&self, ns_name: &str, key: &[u8], value: &[u8]) -> EngineResult<u64> {
-        let ns = self.get_ns_runtime(ns_name)?;
-
-        let payload = if self.vlog.should_separate(value.len()) {
+    /// B69: 提取 VLog 分离判断 + payload 编码（消除 insert 与 insert_many 重复）
+    fn encode_single_payload(
+        &self,
+        ns_id: u16,
+        key: &[u8],
+        value: &[u8],
+    ) -> EngineResult<Vec<u8>> {
+        if self.vlog.should_separate(value.len()) {
             let vref = self.vlog.append(value)?;
-            format::encode_vlog_insert_payload(
-                ns.id,
+            Ok(format::encode_vlog_insert_payload(
+                ns_id,
                 key,
                 vref.segment_id,
                 vref.offset,
                 vref.value_len,
                 0,
-            )?
+            )?)
         } else {
-            format::encode_insert_payload(ns.id, key, value, 0, false)?
-        };
+            Ok(format::encode_insert_payload(ns_id, key, value, 0, false)?)
+        }
+    }
+
+    /// 向命名空间插入单条 key-value 记录。
+    ///
+    /// 写入路径：
+    /// 1. 根据 value 长度决定走 VLog 分离存储或行内存储
+    /// 2. 将编码后的 payload append 到 Region 日志
+    /// 3. 通过 `index.replace` 更新主键哈希索引，区分新增/覆盖两种结果
+    /// 4. 同步维护 live_keys、record_count、字段倒排索引
+    /// 5. 若 namespace 启用了 DirectIndex 且 key 为 8 字节 i64，刷新 DirectIndex
+    ///
+    /// - `ns_name`：目标命名空间
+    /// - `key`：主键字节序列
+    /// - `value`：值字节序列
+    ///
+    /// # 返回
+    ///
+    /// 成功返回该记录在 Region 中的起始 offset；命名空间不存在或底层写入失败时返回错误。
+    ///
+    /// # 覆盖语义
+    ///
+    /// 若 key 已存在，旧 offset 被新 offset 覆盖，并从字段索引中移除旧记录。
+    pub fn insert(&self, ns_name: &str, key: &[u8], value: &[u8]) -> EngineResult<u64> {
+        let ns = self.get_ns_runtime(ns_name)?;
+
+        // B69: 调用公共编码方法
+        let payload = self.encode_single_payload(ns.id, key, value)?;
 
         let offset = self.regions.append(&payload)?;
         // H83: SAFETY — engine_ptr 指向 self（即 PksEngine），其生命周期覆盖整个闭包调用期间。
@@ -77,6 +108,24 @@ impl super::PksEngine {
         Ok(offset)
     }
 
+    /// 批量插入多条 key-value 记录，并同步维护字段倒排索引。
+    ///
+    /// 与逐条 [`insert`](Self::insert) 的差异：
+    /// - 使用 `append_batch` 一次性提交所有 payload，减少 fsync/系统调用次数
+    /// - 使用 `replace_batch` 批量更新主键索引
+    /// - 一次性更新 live_keys、record_count、字段索引
+    ///
+    /// - `ns_name`：目标命名空间
+    /// - `pairs`：待插入的 `(key, value)` 切片
+    ///
+    /// # 返回
+    ///
+    /// 成功返回每条记录对应的 offset 列表（顺序与 `pairs` 一致）；
+    /// 输入为空时返回空 Vec；命名空间不存在或底层写入失败时返回错误。
+    ///
+    /// # 覆盖语义
+    ///
+    /// 已存在的 key 会被覆盖，旧 offset 对应的字段索引记录先 remove 再 insert。
     pub fn insert_many(
         &self,
         ns_name: &str,
@@ -91,20 +140,8 @@ impl super::PksEngine {
 
         let mut encoded_payloads: Vec<Vec<u8>> = Vec::with_capacity(pairs.len());
         for (key, value) in pairs {
-            // A88: 批量插入也检查 VLog 分离，与单条 insert 保持一致
-            let payload = if self.vlog.should_separate(value.len()) {
-                let vref = self.vlog.append(value)?;
-                format::encode_vlog_insert_payload(
-                    ns_id,
-                    key,
-                    vref.segment_id,
-                    vref.offset,
-                    vref.value_len,
-                    0,
-                )?
-            } else {
-                format::encode_insert_payload(ns_id, key, value, 0, false)?
-            };
+            // B69: 调用公共编码方法
+            let payload = self.encode_single_payload(ns_id, key, value)?;
             encoded_payloads.push(payload);
         }
 
@@ -177,6 +214,23 @@ impl super::PksEngine {
         Ok(batch.offsets.clone())
     }
 
+    /// 批量插入多条 key-value 记录（轻量版，不维护字段倒排索引）。
+    ///
+    /// 与 [`insert_many`](Self::insert_many) 的差异：
+    /// - 不检查 VLog 分离，所有 value 行内存储
+    /// - 不维护 live_keys、字段倒排索引
+    /// - 仅更新主键哈希索引与 record_count
+    ///
+    /// 适合导入阶段或后续通过 [`build_secondary_indexes`](Self::build_secondary_indexes)
+    /// 统一重建索引的场景。
+    ///
+    /// - `ns_name`：目标命名空间
+    /// - `pairs`：待插入的 `(key, value)` 切片
+    ///
+    /// # 返回
+    ///
+    /// 成功返回**新增**（非覆盖）的记录数；输入为空时返回 0；
+    /// 命名空间不存在或底层写入失败时返回错误。
     pub fn insert_many_raw(
         &self,
         ns_name: &str,
@@ -217,6 +271,18 @@ impl super::PksEngine {
         Ok(count)
     }
 
+    /// 扫描命名空间所有现存记录，重建字段倒排索引与 live_keys 集合。
+    ///
+    /// 遍历 `index` 中的每个 entry，读取其对应的 (key, value)，将 value
+    /// 重新插入 `field_indexes`，并将 key 加入 `live_keys`。
+    /// 适用于通过 [`insert_many_raw`](Self::insert_many_raw) 批量导入后
+    /// 补建二级索引，或索引损坏后的修复场景。
+    ///
+    /// - `ns_name`：目标命名空间
+    ///
+    /// # 返回
+    ///
+    /// 成功返回重建的记录条数；命名空间不存在或读取失败时返回错误。
     pub fn build_secondary_indexes(&self, ns_name: &str) -> EngineResult<u64> {
         let ns = self.get_ns_runtime(ns_name)?;
         let ns_id = ns.id;

@@ -73,7 +73,9 @@ impl VectorWatermark {
             query_frequency: HashMap::new(),
             state_path,
         };
-        let _ = wm.load_state();
+        let _ = wm.load_state().inspect_err(|e| {
+            tracing::warn!("水印状态加载失败，将以空白状态启动: {}", e);
+        });
         wm
     }
 

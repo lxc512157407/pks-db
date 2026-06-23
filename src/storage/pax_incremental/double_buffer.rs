@@ -54,8 +54,9 @@ impl<T: Clone> DoubleBuffer<T> {
     where
         F: Fn(&T) -> R,
     {
-        if self.state.load(Ordering::Relaxed) {
-            // Checkpointing 中，读 stable 快照
+        // #10 FIX: 使用 Acquire 与 begin/end_checkpoint 的 Release 配对
+        // Relaxed 不保证 happens-before，可能导致读线程看到陈旧的 state 值
+        if self.state.load(Ordering::Acquire) {
             let stable = self.stable.read();
             if let Some(ref data) = *stable {
                 return f(data);
@@ -99,7 +100,8 @@ impl<T: Clone> DoubleBuffer<T> {
 
     /// 当前状态
     pub fn state(&self) -> DoubleBufferState {
-        if self.state.load(Ordering::Relaxed) {
+        // #10 FIX: Acquire 与 Release store 配对
+        if self.state.load(Ordering::Acquire) {
             DoubleBufferState::Checkpointing
         } else {
             DoubleBufferState::Normal

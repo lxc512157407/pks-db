@@ -139,6 +139,27 @@ impl QueryTracker {
         pattern.heat_score = hit_ratio * 0.7 + frequency * 0.3;
         self.heat_index
             .push(Reverse((HeatKey(pattern.heat_score), key)));
+
+        // 压缩 heat_index：当堆大小超过 max_patterns * 2 时清理陈旧条目
+        // 防止内存泄漏（S12 修复）
+        if self.heat_index.len() > self.max_patterns * 2 {
+            self.compress_heat_index();
+        }
+    }
+
+    /// 压缩 heat_index：移除与 patterns 中不匹配或分数陈旧的条目
+    fn compress_heat_index(&mut self) {
+        let mut valid_entries = Vec::new();
+        while let Some(Reverse((heat, key))) = self.heat_index.pop() {
+            if let Some(pattern) = self.patterns.get(&key) {
+                // 只保留分数匹配的条目（陈旧条目丢弃）
+                if HeatKey(pattern.heat_score) == heat {
+                    valid_entries.push(Reverse((heat, key)));
+                }
+            }
+        }
+        // 重建堆
+        self.heat_index = BinaryHeap::from(valid_entries);
     }
 
     fn evict_coldest_pattern(&mut self) {
@@ -218,5 +239,6 @@ impl QueryTracker {
     /// A-81 S-2: 清空所有追踪的模式数据。
     pub fn clear(&mut self) {
         self.patterns.clear();
+        self.heat_index.clear(); // AC-02 修复：同步清空 heat_index
     }
 }

@@ -114,7 +114,7 @@ impl Bitmap {
         }
     }
 
-    /// AND 操作：与另一个 bitmap 取交集
+    /// AND 操作：与另一个 bitmap 取交集（缺失行按 false 处理）
     pub fn and(&mut self, other: &Bitmap) {
         let min_len = self.len.min(other.len);
         self.resize_to_len(self.len.max(other.len));
@@ -135,7 +135,7 @@ impl Bitmap {
         self.count = self.count_ones();
     }
 
-    /// OR 操作：与另一个 bitmap 取并集
+    /// OR 操作：与另一个 bitmap 取并集（结果覆盖双侧全集）
     pub fn or(&mut self, other: &Bitmap) {
         self.resize_to_len(self.len.max(other.len));
 
@@ -150,6 +150,29 @@ impl Bitmap {
 
         self.mask_tail();
         self.count = self.count_ones();
+    }
+
+    fn apply_tail_and(&mut self, other: &Bitmap, min_len: usize) {
+        let word_idx = min_len / Self::WORD_BITS;
+        let tail_mask = Self::tail_mask(min_len % Self::WORD_BITS);
+        self.words[word_idx] = (self.words[word_idx] & !tail_mask)
+            | ((self.words[word_idx] & other.words[word_idx]) & tail_mask);
+    }
+
+    fn resize_to_len(&mut self, len: usize) {
+        if len <= self.len {
+            return;
+        }
+        self.words.resize(Self::word_len(len), 0);
+        self.len = len;
+    }
+
+    fn clear_range(&mut self, start: usize, end: usize) {
+        for idx in start..end {
+            let word_idx = idx / Self::WORD_BITS;
+            let bit_idx = idx % Self::WORD_BITS;
+            self.words[word_idx] &= !(1u64 << bit_idx);
+        }
     }
 
     pub fn count_ones(&self) -> usize {
@@ -180,29 +203,6 @@ impl Bitmap {
             u64::MAX
         } else {
             (1u64 << bits) - 1
-        }
-    }
-
-    fn apply_tail_and(&mut self, other: &Bitmap, min_len: usize) {
-        let word_idx = min_len / Self::WORD_BITS;
-        let tail_mask = Self::tail_mask(min_len % Self::WORD_BITS);
-        self.words[word_idx] = (self.words[word_idx] & !tail_mask)
-            | ((self.words[word_idx] & other.words[word_idx]) & tail_mask);
-    }
-
-    fn resize_to_len(&mut self, len: usize) {
-        if len <= self.len {
-            return;
-        }
-        self.words.resize(Self::word_len(len), 0);
-        self.len = len;
-    }
-
-    fn clear_range(&mut self, start: usize, end: usize) {
-        for idx in start..end {
-            let word_idx = idx / Self::WORD_BITS;
-            let bit_idx = idx % Self::WORD_BITS;
-            self.words[word_idx] &= !(1u64 << bit_idx);
         }
     }
 

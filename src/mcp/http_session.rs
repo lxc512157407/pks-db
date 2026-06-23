@@ -11,6 +11,9 @@ use once_cell::sync::Lazy;
 // S-3 TODO: instance-ize — global static 破坏多实例隔离
 static SESSIONS: Lazy<DashSet<String>> = Lazy::new(DashSet::new);
 
+/// B106: 最大活跃 session 数，防止攻击者创建大量 session 导致内存耗尽
+const MAX_SESSIONS: usize = 10_000;
+
 /// Session 管理器（零大小类型，操作委托给全局 DashSet）
 pub struct SessionManager;
 
@@ -21,7 +24,19 @@ impl SessionManager {
     }
 
     /// 创建新 session，返回 session ID
+    ///
+    /// B106: 超过 MAX_SESSIONS 时拒绝创建，防止内存耗尽 DoS
     pub fn create(&self) -> String {
+        // B106: 容量检查 — 超限时拒绝创建并记录告警
+        if SESSIONS.len() >= MAX_SESSIONS {
+            tracing::error!(
+                active = SESSIONS.len(),
+                max = MAX_SESSIONS,
+                "B106: Session 容量已满，拒绝创建新 session"
+            );
+            // 返回空字符串表示失败，调用方应检查
+            return String::new();
+        }
         let id = generate_session_id();
         SESSIONS.insert(id.clone());
         id

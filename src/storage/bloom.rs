@@ -52,7 +52,14 @@ impl BloomFilter {
     }
 
     /// 从已知参数直接构建（恢复持久化数据）
+    ///
+    /// #36 FIX: 校验 num_bits > 0 防止后续 insert/might_contain 除零 panic
     pub fn from_raw(bits: Vec<u64>, num_bits: u32, num_hashes: u8, count: u32) -> Self {
+        // #36 FIX: num_bits == 0 时 bit_index 的 `% self.num_bits` 会除零 panic
+        if num_bits == 0 {
+            // 回退到安全默认值而非保留非法状态
+            return BloomFilter::new(1, 0.01);
+        }
         BloomFilter {
             bits,
             num_bits,

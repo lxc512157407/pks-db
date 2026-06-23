@@ -14,6 +14,10 @@
 ///   - 会话创建与关闭
 ///   - CORS 支持
 ///
+/// 安全限制：
+///   - MAX_BODY_SIZE: 32MB（防止内存耗尽 DoS）
+///   - MAX_BATCH_COUNT: 1000（防止批量请求耗尽线程池）
+///
 /// 用法：pks-db --mcp-http 0.0.0.0:3000
 use crate::engine::PksDb;
 use http_body_util::{BodyExt, Full};
@@ -29,19 +33,44 @@ use tokio::net::TcpListener;
 
 use super::http_helpers::{
     health_response, json_response, not_found_response, session_json_response,
-    sse_heartbeat_response,
+    sse_heartbeat_response, unauthorized_response,
 };
 use super::http_session::SessionManager;
 use super::http_sse;
 use super::server::McpServer;
 
+/// 最大请求体大小（32MB）
+const MAX_BODY_SIZE: usize = 32 * 1024 * 1024;
+
+/// 最大批量请求数量
+const MAX_BATCH_COUNT: usize = 1000;
+
+/// B39: 最大并发连接数（防止 Slowloris / 连接数 OOM）
+const MAX_CONCURRENT_CONNECTIONS: usize = 1024;
+
 /// 启动 MCP Streamable HTTP Server（阻塞运行）
+///
+/// 安全：通过 `PKS_MCP_API_KEY` 环境变量配置 API Key 认证（铁律 20）。
+/// 未设置时输出警告但仍可连接（便于开发环境调试）。
+///
+/// B39: 支持 Ctrl+C 优雅关闭 + Semaphore 限制最大并发连接数。
 pub async fn serve_http(
     db: PksDb,
     addr: SocketAddr,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let server = Arc::new(McpServer::new(db));
     let sessions = Arc::new(SessionManager::new());
+
+    // 铁律 20：从环境变量读取 API Key
+    let api_key = std::env::var("PKS_MCP_API_KEY").ok();
+    if api_key.is_some() {
+        eprintln!("  Authentication: API Key enabled (PKS_MCP_API_KEY)");
+    } else {
+        eprintln!("  WARNING: PKS_MCP_API_KEY not set — running without authentication!");
+        eprintln!("           Set PKS_MCP_API_KEY=<secret> to enable Bearer token auth.");
+    }
+    let api_key = Arc::new(api_key);
+
     let listener = TcpListener::bind(addr).await?;
 
     eprintln!(
@@ -53,24 +82,86 @@ pub async fn serve_http(
     eprintln!("  DELETE /mcp   → Close session");
     eprintln!("  GET  /health  → Health check");
 
-    loop {
-        let (stream, _remote) = listener.accept().await?;
-        let io = TokioIo::new(stream);
-        let server = Arc::clone(&server);
-        let sessions = Arc::clone(&sessions);
+    // B39: Semaphore 限制最大并发连接数，防止无限 spawn 导致 OOM
+    let semaphore = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_CONNECTIONS));
 
-        tokio::spawn(async move {
-            let service = service_fn(move |req| {
+    // B39: 监听 Ctrl+C 优雅关闭信号
+    let shutdown = tokio::signal::ctrl_c();
+    tokio::pin!(shutdown);
+
+    loop {
+        // B39: select! 监听 accept 和 shutdown 信号
+        tokio::select! {
+            biased;
+            _ = &mut shutdown => {
+                eprintln!("MCP HTTP Server: received shutdown signal, stopping...");
+                break;
+            }
+            accept_result = listener.accept() => {
+                let (stream, _remote) = accept_result?;
+                let io = TokioIo::new(stream);
                 let server = Arc::clone(&server);
                 let sessions = Arc::clone(&sessions);
-                async move { handle_request(req, &server, &sessions).await }
-            });
+                let api_key = Arc::clone(&api_key);
+                let permit = Arc::clone(&semaphore);
 
-            if let Err(err) = http1::Builder::new().serve_connection(io, service).await {
-                eprintln!("HTTP connection error: {}", err);
+                tokio::spawn(async move {
+                    // B39: 获取 permit，超过 MAX_CONCURRENT_CONNECTIONS 则等待
+                    let _permit = match permit.acquire_owned().await {
+                        Ok(p) => p,
+                        Err(_) => {
+                            eprintln!("HTTP connection rejected: semaphore closed");
+                            return;
+                        }
+                    };
+
+                    let service = service_fn(move |req| {
+                        let server = Arc::clone(&server);
+                        let sessions = Arc::clone(&sessions);
+                        let api_key = Arc::clone(&api_key);
+                        async move { handle_request(req, &server, &sessions, &api_key).await }
+                    });
+
+                    if let Err(err) = http1::Builder::new().serve_connection(io, service).await {
+                        eprintln!("HTTP connection error: {}", err);
+                    }
+                });
             }
-        });
+        }
     }
+
+    eprintln!("MCP HTTP Server: shutdown complete.");
+    Ok(())
+}
+
+/// 检查 API Key 认证（常量时间比较，防止计时侧信道）
+///
+/// 返回 true 表示通过（或未启用认证），false 表示拒绝
+fn check_auth(req: &Request<hyper::body::Incoming>, api_key: &Option<String>) -> bool {
+    // 未配置 API Key 时允许通过（开发模式）
+    let expected = match api_key {
+        Some(k) => k.as_bytes(),
+        None => return true,
+    };
+
+    // 提取 Authorization: Bearer <key>
+    let auth_header = req
+        .headers()
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+
+    // 支持 "Bearer <key>" 格式
+    let provided = if let Some(token) = auth_header.strip_prefix("Bearer ") {
+        token.as_bytes()
+    } else {
+        // 也支持原始 key（无 Bearer 前缀，向后兼容）
+        auth_header.as_bytes()
+    };
+
+    // 常量时间比较，防止计时侧信道攻击
+    use subtle::ConstantTimeEq;
+    provided.ct_eq(expected).into()
 }
 
 /// 主请求路由：根据 method + path 分发
@@ -78,15 +169,33 @@ async fn handle_request(
     req: Request<hyper::body::Incoming>,
     server: &McpServer,
     sessions: &SessionManager,
+    api_key: &Option<String>,
 ) -> Result<Response<Full<Bytes>>, hyper::Error> {
     let path = req.uri().path();
     let method = req.method().clone();
 
     match (method, path) {
         (Method::GET, "/health") => Ok(health_response()),
-        (Method::POST, "/mcp") => handle_mcp_post(req, server, sessions).await,
-        (Method::GET, "/mcp") => handle_mcp_get_sse(req, sessions).await,
-        (Method::DELETE, "/mcp") => handle_mcp_delete(req, sessions).await,
+        (Method::OPTIONS, "/mcp") => Ok(json_response(StatusCode::NO_CONTENT, &json!({}))),
+        (Method::POST, "/mcp") => {
+            // 认证检查（/health 不需要认证）
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            handle_mcp_post(req, server, sessions).await
+        }
+        (Method::GET, "/mcp") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            handle_mcp_get_sse(req, sessions).await
+        }
+        (Method::DELETE, "/mcp") => {
+            if !check_auth(&req, api_key) {
+                return Ok(unauthorized_response());
+            }
+            handle_mcp_delete(req, sessions).await
+        }
         _ => Ok(not_found_response()),
     }
 }
@@ -110,11 +219,41 @@ async fn handle_mcp_post(
         .unwrap_or("application/json")
         .to_string();
     let want_sse = accept.contains("text/event-stream");
+    
+    // 检查 Content-Length 是否超过上限（防止内存耗尽）
+    if let Some(content_len) = req.headers().get("content-length") {
+        if let Ok(len_str) = content_len.to_str() {
+            if let Ok(len) = len_str.parse::<usize>() {
+                if len > MAX_BODY_SIZE {
+                    return Ok(json_response(
+                        StatusCode::BAD_REQUEST,
+                        &json!({
+                            "jsonrpc": "2.0", "id": null,
+                            "error": { "code": -32700, "message": format!("Body too large: {} bytes (max {})", len, MAX_BODY_SIZE) }
+                        }),
+                    ));
+                }
+            }
+        }
+    }
+    
     let session_id = extract_or_create_session(&req, sessions);
 
-    // 再读取 body
+    // 再读取 body（限制最大大小）
     let body = match req.collect().await {
-        Ok(collected) => collected.to_bytes(),
+        Ok(collected) => {
+            let bytes = collected.to_bytes();
+            if bytes.len() > MAX_BODY_SIZE {
+                return Ok(json_response(
+                    StatusCode::BAD_REQUEST,
+                    &json!({
+                        "jsonrpc": "2.0", "id": null,
+                        "error": { "code": -32700, "message": format!("Body too large: {} bytes (max {})", bytes.len(), MAX_BODY_SIZE) }
+                    }),
+                ));
+            }
+            bytes
+        }
         Err(e) => {
             return Ok(json_response(
                 StatusCode::BAD_REQUEST,
@@ -215,6 +354,14 @@ fn handle_batch(body_str: &str, server: &McpServer) -> serde_json::Value {
             });
         }
     };
+
+    // 检查批量请求数量上限
+    if requests.len() > MAX_BATCH_COUNT {
+        return json!({
+            "jsonrpc": "2.0", "id": null,
+            "error": { "code": -32603, "message": format!("Batch too large: {} requests (max {})", requests.len(), MAX_BATCH_COUNT) }
+        });
+    }
 
     let responses: Vec<serde_json::Value> = requests
         .iter()

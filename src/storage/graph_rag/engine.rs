@@ -44,11 +44,17 @@ pub struct ScoreBreakdown {
     pub ripple_boost: f64,
 }
 
-/// GraphRAG 引擎
+/// GraphRagEngine
 ///
 /// B34: communities_cache 使用 Mutex 实现内部可变性，
 /// 使 search() 方法可以在 &self 下惰性更新社区缓存，
 /// 从而允许调用方使用读锁而非写锁。
+///
+/// B89: 并发模型说明 — `search` 方法签名为 `&mut self`，但内部通过 Mutex
+/// 实现"读锁下的惰性更新"。这是有意的设计：调用方持有 `Arc<RwLock<GraphRagEngine>>`，
+/// 写锁路径用于惰性重建社区缓存，读锁路径用于纯查询。两个 Mutex 字段
+/// (`communities_cache`/`communities_dirty`) 确保写锁下也不会与其他读者竞争。
+/// 若未来移除 `&mut self` 要求，需确保所有字段都通过 Mutex/RwLock 保护。
 pub struct GraphRagEngine {
     pub(crate) kg: KnowledgeGraph,
     pub(crate) sketch: HourglassSketch,

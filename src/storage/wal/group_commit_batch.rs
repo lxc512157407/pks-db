@@ -86,7 +86,20 @@ impl GroupCommitWal {
                 wal_path,
             );
         }
-        let _ = writer.flush();
+        // #1 FIX: WAL 关闭前的最终 flush 失败必须被记录
+        // 若 flush 失败（磁盘满/IO错误），已 ack 的 LSN 实际未落盘，崩溃恢复时丢失数据
+        if let Err(e) = writer.flush() {
+            tracing::error!(
+                error = %e,
+                file_size,
+                "WAL 最终 flush 失败，可能丢失已 ack 的数据"
+            );
+            // 暴露指标供健康检查感知
+            #[cfg(feature = "metrics")]
+            {
+                metrics::counter!("wal_drain_flush_failed", 1);
+            }
+        }
     }
 
     /// OPT-2: 估算 batch 的总字节数（用于 eMMC 自适应刷盘决策）

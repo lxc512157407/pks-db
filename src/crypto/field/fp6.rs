@@ -69,28 +69,41 @@ impl Fp6 {
         }
     }
 
-    /// Fp6 乘法：v³ = u（Fp2 的不可约元素，u² = -2）
+    /// Fp6 乘法：Karatsuba，6 次 Fp2 mul 替代 9 次 schoolbook
+    /// v³ = u（u² = -2）。组装：
+    ///   c0 = m0 + (m4-m1-m2)·u
+    ///   c1 = (m3-m0-m1) + m2·u
+    ///   c2 = (m5-m0-m2) + m1
     pub fn mul(&self, other: &Self) -> Self {
-        let aa = self.a.mul(&other.a);
-        let bb = self.b.mul(&other.b);
-        let cc = self.c.mul(&other.c);
+        // 6 次 Fp2 mul（schoolbook 需 9 次）
+        let m0 = self.a.mul(&other.a); // a·a'
+        let m1 = self.b.mul(&other.b); // b·b'
+        let m2 = self.c.mul(&other.c); // c·c'
+        let m3 = self.a.add(&self.b).mul(&other.a.add(&other.b)); // (a+b)(a'+b')
+        let m4 = self.b.add(&self.c).mul(&other.b.add(&other.c)); // (b+c)(b'+c')
+        let m5 = self.a.add(&self.c).mul(&other.a.add(&other.c)); // (a+c)(a'+c')
 
-        let t0 = self.a.mul(&other.b).add(&self.b.mul(&other.a));
-        let t1 = self.a.mul(&other.c).add(&self.c.mul(&other.a)).add(&bb);
-        let t2 = self.b.mul(&other.c).add(&self.c.mul(&other.b));
+        // 中项推导：
+        //   a·b'+b·a' = m3 - m0 - m1
+        //   b·c'+c·b' = m4 - m1 - m2
+        //   a·c'+c·a' = m5 - m0 - m2
+        let ab_ba = m3.sub(&m0).sub(&m1);
+        let bc_cb = m4.sub(&m1).sub(&m2);
+        let ac_ca = m5.sub(&m0).sub(&m2);
 
-        // 乘以 u：调用 Fp2::mul_by_i（语义为 u-乘法，u² = -2）
+        // 组装（v³=u）：c0 含 bc_cb·u，c1 含 m2·u
         Self {
-            a: aa.add(&t2.mul_by_i()),
-            b: t0.add(&cc.mul_by_i()),
-            c: t1,
+            a: m0.add(&bc_cb.mul_by_i()), // a·a' + (b·c'+c·b')·u
+            b: ab_ba.add(&m2.mul_by_i()), // (a·b'+b·a') + c·c'·u
+            c: ac_ca.add(&m1),            // (a·c'+c·a') + b·b'
         }
     }
 
     /// 平方运算
     pub fn sqr(&self) -> Self {
         let s0 = self.a.sqr();
-        let s1 = self.a.mul(&self.b).add(&self.a.mul(&self.b));
+        let ab = self.a.mul(&self.b);
+        let s1 = ab.add(&ab);
         let s2 = self.a.sub(&self.b).add(&self.c);
         let s2 = s2.sqr();
         let bc = self.b.mul(&self.c);

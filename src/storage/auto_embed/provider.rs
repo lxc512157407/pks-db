@@ -94,7 +94,15 @@ impl DummyProvider {
     fn generate_salt() -> u64 {
         let duration = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
+            .unwrap_or_else(|e| {
+                // B128: 系统时间异常时记录告警，依赖 counter 保证盐值唯一性
+                tracing::warn!(
+                    error = %e,
+                    "B128: 系统时间异常，DummyProvider 盐值依赖原子计数器保证唯一性"
+                );
+                std::time::Duration::ZERO
+            });
+        // B128: counter 是单调递增的原子计数器，即使 duration 为零也能保证盐值唯一
         let counter = DUMMY_PROVIDER_SALT_COUNTER.fetch_add(1, Ordering::Relaxed);
         Self::fnv1a_hash(
             &[
@@ -325,29 +333,31 @@ impl EmbeddingProvider for RemoteProvider {
                     return vec;
                 }
                 Err(e) => {
-                    tracing::warn!("Remote embedding failed: {}, falling back to dummy", e);
+                    // M18 修复：远程 API 失败时不缓存降级结果，防止缓存投毒
+                    tracing::error!(
+                        "Remote embedding failed: {}, 降级为 DummyProvider（不缓存降级结果）",
+                        e
+                    );
+                    let dummy = DummyProvider::new(self.config.dimension);
+                    return dummy.embed(text);
                 }
             }
         }
 
-        // 回退到 Dummy 实现
-        // A-76: 未启用 remote-embed feature 时静默降级，用户不知情
+        // 回退到 Dummy 实现（仅 feature 未启用时）
         #[cfg(not(feature = "remote-embed"))]
         {
             tracing::error!(
                 "RemoteProvider 已配置但 remote-embed feature 未启用，静默降级为 DummyProvider。请在 Cargo.toml 启用 remote-embed feature 或更换 provider 配置"
             );
+            let dummy = DummyProvider::new(self.config.dimension);
+            let vec = dummy.embed(text);
+            // feature 未启用时的降级可以缓存（不是 API 故障）
+            if let Ok(mut cache) = self.cache.lock() {
+                cache.insert(hash, vec.clone());
+            }
+            return vec;
         }
-
-        let dummy = DummyProvider::new(self.config.dimension);
-        let vec = dummy.embed(text);
-
-        // 缓存结果
-        if let Ok(mut cache) = self.cache.lock() {
-            cache.insert(hash, vec.clone());
-        }
-
-        vec
     }
 
     fn dimension(&self) -> usize {

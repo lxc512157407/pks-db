@@ -378,6 +378,12 @@ impl PksDb {
 
 impl Drop for PksDb {
     fn drop(&mut self) {
-        let _ = self.flush();
+        // B56: flush 失败必须记录日志，防止运维无法感知静默丢数据
+        if let Err(e) = self.flush() {
+            tracing::error!(error = %e, "B56: PksDb drop flush 失败，可能丢数据");
+        }
+        // B46: 显式关闭全局后台线程（TTL worker 是全局单例，不会被 Arc 引用计数释放）
+        // GC worker / WAL 由 storage 内部管理，Arc 归零时自然 Drop
+        crate::storage::ttl::shutdown();
     }
 }

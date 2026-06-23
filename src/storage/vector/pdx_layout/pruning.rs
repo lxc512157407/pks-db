@@ -149,6 +149,11 @@ impl PdxStore {
                 }
             }
 
+            // L43 修复：防止 sample_dims=0 导致除零
+            if dims_to_use == 0 {
+                tracing::warn!("search_approx: sample_dims=0, 跳过近似搜索");
+                continue;
+            }
             let scale = self.dimensions as f32 / dims_to_use as f32;
             for (v_idx, &id) in block.ids.iter().enumerate() {
                 candidates.push((id, (distances[v_idx] * scale).sqrt()));

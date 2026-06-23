@@ -41,6 +41,31 @@ impl ActionType {
 }
 
 impl DsqpExecutor {
+    /// B72: 校验 actuate target 是否安全（拒绝命令注入/路径遍历字符）。
+    ///
+    /// 所有 actuate 类型（webhook/trigger/notify/script）共用此入口校验，
+    /// 防止 `target` 携带 shell 元字符（`;` `|` `&` ``` ` ``` `$`）或路径遍历（`..`）。
+    fn validate_actuate_target(target: &str) -> PksResult<()> {
+        if target.is_empty() {
+            return Err(PksError::ValidationError("actuate target 不能为空".into()));
+        }
+        // B73: 拒绝 shell 注入字符和路径遍历
+        const FORBIDDEN_CHARS: &[char] = &[';', '|', '&', '$', '`', '\n', '\r', '\0'];
+        if target.chars().any(|c| FORBIDDEN_CHARS.contains(&c)) {
+            return Err(PksError::ValidationError(format!(
+                "actuate target 包含非法字符（禁止 ; | & $ ` 换行等 shell 元字符）: {:?}",
+                target
+            )));
+        }
+        if target.contains("..") {
+            return Err(PksError::ValidationError(format!(
+                "actuate target 包含路径遍历序列 '..': {:?}",
+                target
+            )));
+        }
+        Ok(())
+    }
+
     /// 执行 Actuate 操作
     pub fn execute_actuate(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         let action_type = req
@@ -54,6 +79,9 @@ impl DsqpExecutor {
             .get("target")
             .and_then(|v| v.as_str())
             .ok_or_else(|| PksError::ValidationError("Actuate 需要 target 字段".into()))?;
+
+        // B72: 入口统一鉴权 — 所有 actuate 类型都必须通过 target 安全校验
+        Self::validate_actuate_target(target)?;
 
         let payload = req.data.get("payload").cloned().unwrap_or(Value::Null);
 
@@ -169,7 +197,19 @@ impl DsqpExecutor {
         if name.is_empty() {
             return Err(PksError::ValidationError("脚本名称不能为空".into()));
         }
-        let dangerous = ["rm", "del", "format", "shutdown"];
+        // B73: 严格白名单模式 — 只允许 [a-zA-Z0-9_-] 字符，防止命令注入
+        // 原来的 dangerous 黑名单（rm/del/format/shutdown）可被改名绕过，
+        // 白名单从根本上拒绝任何 shell 元字符和路径分隔符
+        if !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            return Err(PksError::ValidationError(format!(
+                "脚本名称包含非法字符（仅允许字母、数字、下划线、连字符）: {:?}",
+                name
+            )));
+        }
+        let dangerous = ["rm", "del", "format", "shutdown", "reboot", "kill", "halt"];
         if dangerous.contains(&name) {
             return Err(PksError::ValidationError(format!(
                 "禁止执行危险脚本: {}",

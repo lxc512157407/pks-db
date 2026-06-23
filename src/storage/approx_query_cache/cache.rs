@@ -50,11 +50,25 @@ pub fn encode_rows_binary(rows: &[HashMap<String, Value>]) -> Vec<u8> {
 
         for (key, val) in row {
             let key_bytes = key.as_bytes();
+            // L42 修复：超长 key 记录警告而非静默截断
+            if key_bytes.len() > 255 {
+                tracing::warn!(
+                    "encode_rows_binary: key 被截断 {} -> 255 字节",
+                    key_bytes.len()
+                );
+            }
             buf.push(key_bytes.len().min(255) as u8);
             buf.extend_from_slice(&key_bytes[..key_bytes.len().min(255)]);
 
             let val_str = val.to_string();
             let val_bytes = val_str.as_bytes();
+            // L42 修复：超长 value 记录警告
+            if val_bytes.len() > 65535 {
+                tracing::warn!(
+                    "encode_rows_binary: value 被截断 {} -> 65535 字节",
+                    val_bytes.len()
+                );
+            }
             let val_len = val_bytes.len().min(65535) as u16;
             buf.extend_from_slice(&val_len.to_le_bytes());
             buf.extend_from_slice(&val_bytes[..val_bytes.len().min(65535)]);

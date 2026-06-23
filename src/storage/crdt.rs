@@ -243,6 +243,15 @@ impl OrSet {
             }
         }
 
+        // B88: 先清理本地元素中的墓碑，再合并 remote tags
+        // 原顺序是先添加 remote tags 再清理墓碑，可能导致墓碑中的 tag 被临时添加后 retain 遗漏
+        let tombstoned_tags: std::collections::HashSet<String> =
+            self.tombstones.iter().map(|(t, _)| t.clone()).collect();
+        for (_, tags) in self.elements.iter_mut() {
+            tags.retain(|t| !tombstoned_tags.contains(t));
+        }
+        self.elements.retain(|_, tags| !tags.is_empty());
+
         // 合并元素（预计算墓碑状态，避免可变借用与 is_tombstoned 的不可变借用冲突）
         for (element, tags) in &other.elements {
             let tags_to_add: Vec<_> = tags
@@ -257,14 +266,6 @@ impl OrSet {
                 }
             }
         }
-
-        // 清理墓碑中的元素
-        let tombstoned_tags: std::collections::HashSet<String> =
-            self.tombstones.iter().map(|(t, _)| t.clone()).collect();
-        for (_, tags) in self.elements.iter_mut() {
-            tags.retain(|t| !tombstoned_tags.contains(t));
-        }
-        self.elements.retain(|_, tags| !tags.is_empty());
 
         // H65 修复：merge 后如果墓碑超限，自动触发 GC
         if self.tombstones.len() > self.max_tombstones {

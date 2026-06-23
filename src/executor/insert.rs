@@ -13,7 +13,7 @@ use super::select::{remove_global_secondary_index_key, update_global_secondary_i
 use super::DsqpExecutor;
 use super::AUTO_ID;
 use crate::cache;
-use crate::error::PksResult;
+use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::bm25::TextPostingIndex;
 use serde_json::{json, Value};
@@ -52,7 +52,7 @@ impl DsqpExecutor {
         }
 
         // 批量写入后逐条处理索引和 TTL
-        let _index_write_guard = self.index_rebuild_lock.write();
+        let _index_write_guard = self.index_rebuild_lock.write().map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
         for (key, values) in &batch_refs {
             if let Some(ttl_secs) = req.ttl {
                 if ttl_secs > 0 {
@@ -136,7 +136,7 @@ impl DsqpExecutor {
             }
 
             // 索引同步：清理旧索引，重建新索引（含 auto-embed）
-            let _index_write_guard = self.index_rebuild_lock.write();
+            let _index_write_guard = self.index_rebuild_lock.write().map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
             self.remove_vector_index(&req.table, key);
             self.remove_text_index(&req.table, key);
             let mut row_data = data_map.clone();

@@ -178,8 +178,8 @@ pub fn global_config() -> &'static ResolvedConfig {
 
 /// 强制设置全局配置（用于测试）
 pub fn set_global_config(config: ResolvedConfig) -> &'static ResolvedConfig {
-    let _ = GLOBAL_CONFIG.set(config);
-    GLOBAL_CONFIG.get().unwrap()
+    GLOBAL_CONFIG.set(config).expect("set_global_config: global config already initialized");
+    GLOBAL_CONFIG.get().expect("set succeeded, get must succeed")
 }
 
 // ========================================================================

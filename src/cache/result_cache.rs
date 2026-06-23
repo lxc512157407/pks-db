@@ -89,24 +89,24 @@ pub fn put(
 pub fn clear() {
     QUERY_CACHE.invalidate_all();
     QUERY_CACHE.run_pending_tasks();
-    TABLE_FP_MAPPING.write().unwrap().clear();
+    crate::lock_util::write_or_recover(&TABLE_FP_MAPPING).clear();
 }
 
 /// 使指定表的所有查询缓存失效
 pub fn invalidate_table(table: &str) {
     let fps = {
-        let mapping = TABLE_FP_MAPPING.read().unwrap();
+        let mapping = crate::lock_util::read_or_recover(&TABLE_FP_MAPPING);
         mapping.get(table).cloned().unwrap_or_default()
     };
     for fp in fps {
         QUERY_CACHE.invalidate(&fp);
     }
-    TABLE_FP_MAPPING.write().unwrap().remove(table);
+    crate::lock_util::write_or_recover(&TABLE_FP_MAPPING).remove(table);
 }
 
 /// 记录表与指纹的映射关系
 pub fn record_table_fp(table: &str, fp: &str) {
-    let mut mapping = TABLE_FP_MAPPING.write().unwrap();
+    let mut mapping = crate::lock_util::write_or_recover(&TABLE_FP_MAPPING);
     let fps = mapping.entry(table.to_string()).or_default();
     if !fps.iter().any(|existing| existing == fp) {
         fps.push(fp.to_string());

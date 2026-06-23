@@ -15,18 +15,18 @@ impl BenchSuite {
             })
             .collect();
 
-        let start = Instant::now();
+        let compress_start = Instant::now();
         let lz4_compressed = lz4_compress(&test_data);
-        let lz4_time = start.elapsed().as_millis() as u64;
+        let lz4_time = compress_start.elapsed().as_millis() as u64;
         let lz4_ratio = lz4_compressed.len() as f64 / test_data.len() as f64;
 
-        let start = Instant::now();
+        let decomp_start = Instant::now();
         let _lz4_decompressed = lz4_decompress(&lz4_compressed);
-        let lz4_decomp_time = start.elapsed().as_millis() as u64;
+        let lz4_decomp_time = decomp_start.elapsed().as_millis() as u64;
 
         self.record(
             "LZ4 compress (100K JSON bytes)",
-            start,
+            compress_start,
             test_data.len(),
             &format!(
                 "compressed={}KB ratio={:.1}%",
@@ -204,7 +204,9 @@ fn bench_l2_distance(
         let _ = distance(query, &data[offset..offset + dim], DistanceMetric::L2);
     }
     let l2_time = start.elapsed().as_millis();
-    let l2_ops = 1000.0 / l2_time as f64;
+    // M29 修复：count 次操作耗时 l2_time ms，ops/s = count / (l2_time/1000) = count*1000/l2_time
+    // 标注为 K ops/s 则除以 1000：count / l2_time
+    let l2_ops = if l2_time > 0 { count as f64 / l2_time as f64 } else { 0.0 };
 
     suite.record(
         "Vector L2 distance (100K x 768dim)",
@@ -228,7 +230,8 @@ fn bench_cosine_distance(
         let _ = distance(query, &data[offset..offset + dim], DistanceMetric::Cosine);
     }
     let cos_time = start.elapsed().as_millis();
-    let cos_ops = 1000.0 / cos_time as f64;
+    // M29 修复：与 L2 相同的正确计算方式
+    let cos_ops = if cos_time > 0 { count as f64 / cos_time as f64 } else { 0.0 };
 
     suite.record(
         "Vector Cosine distance (100K x 768dim)",
