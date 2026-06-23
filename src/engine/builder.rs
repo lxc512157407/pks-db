@@ -14,6 +14,9 @@ pub struct PksDbBuilder {
     path: Option<PathBuf>,
     engine: String,
     registry: Arc<PluginRegistry>,
+    /// 用户是否已显式设置 registry（via with_registry / with_plugin_config）。
+    /// false → build() 会尝试从数据目录的 pks.toml 加载 PluginConfig 自动注册。
+    registry_explicit: bool,
 }
 
 impl PksDbBuilder {
@@ -23,6 +26,7 @@ impl PksDbBuilder {
             path: None,
             engine: "bitcask".to_string(),
             registry: Arc::new(PluginRegistry::with_defaults()),
+            registry_explicit: false,
         }
     }
 
@@ -32,6 +36,7 @@ impl PksDbBuilder {
             path: Some(path.as_ref().to_path_buf()),
             engine: "bitcask".to_string(),
             registry: Arc::new(PluginRegistry::with_defaults()),
+            registry_explicit: false,
         }
     }
 
@@ -44,6 +49,7 @@ impl PksDbBuilder {
     /// 使用已有注册中心。
     pub fn with_registry(mut self, registry: Arc<PluginRegistry>) -> Self {
         self.registry = registry;
+        self.registry_explicit = true;
         self
     }
 
@@ -54,11 +60,23 @@ impl PksDbBuilder {
     /// 在所有 open_* 入口（不限于 open_with_config）都生效。
     pub fn with_plugin_config(mut self, config: &crate::config::PluginConfig) -> Self {
         self.registry = Arc::new(PluginRegistry::from_config(config));
+        self.registry_explicit = true;
         self
     }
 
     /// 构建 PksDb。
-    pub fn build(self) -> PksResult<PksDb> {
+    pub fn build(mut self) -> PksResult<PksDb> {
+        // A-82-6: 若用户未显式设置 registry，尝试从数据目录的 pks.toml 加载 PluginConfig。
+        if !self.registry_explicit {
+            if let Some(ref path) = self.path {
+                let cfg_path = path.join("pks.toml");
+                if cfg_path.exists() {
+                    if let Ok(config) = crate::config::PksConfig::load(&cfg_path) {
+                        self.registry = Arc::new(PluginRegistry::from_config(&config.plugins));
+                    }
+                }
+            }
+        }
         let storage = self.create_storage()?;
         PksDb::from_components(storage, self.registry, self.path)
     }
