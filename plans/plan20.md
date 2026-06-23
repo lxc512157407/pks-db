@@ -532,6 +532,41 @@ Phase 4 (GPU 批量) [Phase 3 后的吞吐专项]
 
 ---
 
+## 7.1 下一步工作优先级（2026-06-23 更新）
+
+> **结论先行**：纯底层 asm 拼不过 gmsm（他们的手写汇编是行业天花板），但端到端签名/wrap
+> 有机会靠架构组合拳（g_precomp + Montgomery 接入 + Karatsuba）追近。验签/unwrap 因需
+> 动态配对，g_precomp 帮不上，纯靠底层优化追 35x 差距不现实。
+
+### 当前与 gmsm (Go+asm) 的差距
+
+| 操作 | PKS-DB (Rust+Barrett) | gmsm (Go+asm) | 差距 | 能否追近 |
+|------|----------------------|---------------|------|---------|
+| 签名 | 4.0ms | 0.320ms | ~12.5x 慢 | **有希望**（g_precomp + 底层优化） |
+| 验签 | 52.2ms | 1.475ms | ~35x 慢 | 很难（需动态配对） |
+| wrap | 3.1ms | 0.358ms | ~8.6x 慢 | **有希望**（同签名） |
+| unwrap | 23.7ms | 1.136ms | ~21x 慢 | 很难（需动态配对） |
+
+### 差距来源分层
+
+1. **底层 Fp 大数乘法**（追平有希望，超越很难）：gmsm 手写汇编是天花板级；我们 asm 实验路径目前与 Rust 展开版速度一致，需合并超大 asm 块才能榨出额外收益。
+2. **Fp2/Fp6/Fp12 扩域运算**（最大短板）：当前还有正确性 bug（7 个测试失败）；gmsm 用 Karatsuba + 稀疏乘，我们还是朴素实现。
+3. **配对层 Miller Loop + Final Exp**（决定性因素）：gmsm 用 sparse mul in final exp、Frobenius 预计算常量；我们是标准实现。
+4. **架构层**（我们的独特优势）：Phase 2 g_precomp 跳过固定配对（gmsm 没做）；Phase 3E 缓存复用 H1/Q_ID。
+
+### 下一步任务（按优先级）
+
+| 优先级 | 任务 | 预期收益 | 备注 |
+|--------|------|---------|------|
+| 🔴 P0 | 修复 Fp2/Fp6/Fp12 扩域运算 bug（7 个测试失败） | 解除阻塞 | 当前卡点，走 Rust 展开版路径，与 asm 无关 |
+| 🟡 P1 | Fp12 Karatsuba + 稀疏乘 | 配对层 ~2-3x | 差距最大处，gmsm 已用 |
+| 🟡 P1 | Montgomery 接入主路径 Fp::mul/sqr 热路径 | 底层 ~1.5x | 需先修 P0 |
+| 🟢 P2 | 评估合并 4-round 超大 asm 块 | 底层边际收益 | 当前 asm 与 Rust 展开版一致 |
+| 🟢 P2 | Final exponentiation 专项优化（Frobenius 常量） | 配对层 ~1.5x | |
+| ⚪ P3 | GPU 批量配对 | 仅批量验签吞吐 | 远期 |
+
+---
+
 ## 8. 验证方法
 
 ### 8.1 正确性
@@ -578,6 +613,8 @@ cargo build --release --bin sm9_benchmark
 | 2026-06-23 | v1.6 | Phase 3B 增加 Fp6Mont 试验类型，验证 v³=u 下的 add/sub/neg/mul/sqr/inv；修正第一版 CIOS 简化进位导致 Fp6 中间值失败的问题 |
 | 2026-06-23 | v1.7 | Phase 3B 增加 Fp12Mont 试验类型，验证 w²=v 下的 add/sub/mul/sqr/conj/inv；定位并记录 Montgomery limb 流简化进位坑，改用语义基线先钉住全链路正确性 |
 | 2026-06-23 | v1.8 | 完成 Phase 3C 接入评估：FpMont/Fp2Mont/Fp6Mont/Fp12Mont 语义链路通过；微基准确认当前 Montgomery semantic 明显慢于 Barrett，决定不替换默认 Fp 热路径 |
+| 2026-06-23 | v1.9 | Phase 3D 完成 Word-by-Word 4-limb 展开版（约 1.55x 快于 Barrett）；推进 MSVC BMI2/ADX inline asm 实验路径到完整 fused round |
+| 2026-06-23 | v2.0 | Phase 3D asm 崩溃根因定位与修复：`lateout(reg)` 允许编译器把临时变量与指针输入重叠到同一寄存器，第一条 mulx 覆盖指针导致 ACCESS_VIOLATION；全部改为 `out(reg)` 修复。Montgomery 核心测试通过，asm 与 Rust 展开版速度一致 |
 
 ---
 

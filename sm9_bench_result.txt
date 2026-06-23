@@ -1,11 +1,15 @@
-=== PKS-DB SM9 benchmark (iters=5) ===
+=== PKS-DB SM9 benchmark (iters=1) ===
 
-主密钥生成: med=17.5ms avg=17.6ms min=17.3ms max=18.1ms 5/5
-用户密钥派生: med=1.5ms avg=1.5ms min=1.4ms max=1.6ms 5/5
-签名: med=3.3ms avg=3.5ms min=2.9ms max=4.8ms 5/5
-验签: med=36.9ms avg=37.1ms min=36.7ms max=37.9ms 5/5
-加密(wrap): med=19.2ms avg=19.5ms min=18.7ms max=20.9ms 5/5
-解密(unwrap): med=16.6ms avg=17.2ms min=16.2ms max=19.5ms 5/5
-R-ate配对: med=17.2ms avg=17.1ms min=16.4ms max=17.9ms 5/5
+主密钥生成: med=34.3ms avg=34.3ms min=34.3ms max=34.3ms 1/1
+用户密钥派生: med=2.0ms avg=2.0ms min=2.0ms max=2.0ms 1/1
+签名: med=5.2ms avg=5.2ms min=5.2ms max=5.2ms 1/1
+验签: med=36.0ms avg=36.0ms min=36.0ms max=36.0ms 1/1
+验签(Sm9Session重复ID): med=35.3ms avg=35.3ms min=35.3ms max=35.3ms 1/1
+Sm9Session stats: id_hits=0 id_misses=1
+加密(wrap): med=4.0ms avg=4.0ms min=4.0ms max=4.0ms 1/1
+解密(unwrap): med=30.6ms avg=30.6ms min=30.6ms max=30.6ms 1/1
+R-ate配对: med=30.9ms avg=30.9ms min=30.9ms max=30.9ms 1/1
+Fp Barrett mul x1000: med=0.1ms avg=0.1ms min=0.1ms max=0.1ms 1/1
+Fp Montgomery semantic mul x1000: med=0.0ms avg=0.0ms min=0.0ms max=0.0ms 1/1
 
 Done.
