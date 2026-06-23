@@ -103,7 +103,8 @@ fn pax_incremental_checkpoint_respects_merge_threshold() {
 
 #[test]
 fn pax_incremental_delta_file_round_trip() {
-    let dir = std::env::temp_dir().join("pks_delta_test");
+    let dir = std::path::PathBuf::from("D:/pks-tmp/pks_delta_test");
+    let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(&dir);
     let pax_path = dir.join("test.pax");
 
@@ -111,10 +112,11 @@ fn pax_incremental_delta_file_round_trip() {
     ckpt.mark_block_dirty(1);
     ckpt.mark_block_dirty(3);
 
-    // 写增量文件
+    // 写入含长重复段的载荷，确保触发 run-length 编码路径。
     ckpt.write_delta(&pax_path, 5, |w, block_idx| {
         w.write_all(&[0xAB])?;
         w.write_all(&(block_idx as u32).to_le_bytes())?;
+        w.write_all(&[0xCD; 32])?;
         Ok(())
     })
     .unwrap();
@@ -129,13 +131,15 @@ fn pax_incremental_delta_file_round_trip() {
             assert_eq!(data[0], 0xAB);
             let idx = u32::from_le_bytes(data[1..5].try_into().unwrap());
             assert_eq!(idx as usize, block_idx);
+            assert_eq!(&data[5..37], &[0xCD; 32]);
             read_blocks.push(block_idx);
-            Ok(5) // 1 字节标记 + 4 字节索引
+            Ok(37) // 1 字节标记 + 4 字节索引 + 32 字节重复段
         })
         .unwrap();
 
     assert_eq!(dirty, vec![1, 3]);
     assert_eq!(read_blocks, vec![1, 3]);
+    assert!(!pax_path.with_extension("pax_delta.tmp").exists());
 
     // 清理
     ckpt.remove_delta(&pax_path).unwrap();

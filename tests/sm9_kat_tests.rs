@@ -5,7 +5,9 @@
 //! 测试必须覆盖错误路径，证明错误被正确传播而非 panic。
 //! Plan 8 修复配对后回填正常路径。
 
-use pks_db::crypto::sm9::{Sm9MasterKey, Sm9Session, Sm9Signature};
+use pks_db::crypto::ec::{EcPoint, Sm9Curve};
+use pks_db::crypto::field::Fp;
+use pks_db::crypto::sm9::{g2_generator, Sm9MasterKey, Sm9Session, Sm9Signature};
 
 /// SM9 主密钥生成成功（不依赖配对）
 #[test]
@@ -109,4 +111,66 @@ fn sm9_session_reuses_id_public_cache_and_clear_resets_stats() {
     let stats = session.stats();
     assert_eq!(stats.id_misses, 0, "clear 后 miss 统计应归零");
     assert_eq!(stats.id_hits, 0, "clear 后 hit 统计应归零");
+}
+
+/// Phase 3E：G1 未压缩编码 API 应写入调用方缓冲区并保持标准顺序。
+#[test]
+fn sm9_g1_uncompressed_encoding_writes_into_caller_buffer() {
+    // Arrange
+    let curve = Sm9Curve::params();
+    let point = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
+    let mut out = [0u8; 65];
+
+    // Act
+    point.to_uncompressed_bytes_into(&mut out);
+
+    // Assert
+    assert_eq!(out[0], 0x04, "G1 未压缩编码必须使用 0x04 前缀");
+    assert_eq!(&out[1..33], &curve.gx.to_bytes_be(), "G1 x 坐标顺序应稳定");
+    assert_eq!(&out[33..65], &curve.gy.to_bytes_be(), "G1 y 坐标顺序应稳定");
+    assert_eq!(
+        out,
+        point.to_uncompressed_bytes(),
+        "into 与返回数组 API 应一致"
+    );
+}
+
+/// Phase 3E：G2 未压缩编码 API 应显式写入 Fp2 四个分量。
+#[test]
+fn sm9_g2_uncompressed_encoding_writes_fp2_components() {
+    // Arrange
+    let curve = Sm9Curve::params();
+    let point = g2_generator(&curve);
+    let mut out = [0u8; 129];
+
+    // Act
+    point.to_uncompressed_bytes_into(&mut out);
+
+    // Assert
+    assert_eq!(out[0], 0x04, "G2 未压缩编码必须使用 0x04 前缀");
+    assert_eq!(
+        &out[1..33],
+        &point.x.a.v.to_bytes_be(),
+        "G2 x.a 分量顺序应稳定"
+    );
+    assert_eq!(
+        &out[33..65],
+        &point.x.b.v.to_bytes_be(),
+        "G2 x.b 分量顺序应稳定"
+    );
+    assert_eq!(
+        &out[65..97],
+        &point.y.a.v.to_bytes_be(),
+        "G2 y.a 分量顺序应稳定"
+    );
+    assert_eq!(
+        &out[97..129],
+        &point.y.b.v.to_bytes_be(),
+        "G2 y.b 分量顺序应稳定"
+    );
+    assert_eq!(
+        out,
+        point.to_uncompressed_bytes(),
+        "into 与返回数组 API 应一致"
+    );
 }

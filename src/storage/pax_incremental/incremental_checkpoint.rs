@@ -4,9 +4,9 @@
 //! 合并时机：脏块超过阈值或显式调用 compact()。
 //! 收益：update 只改 1 块时，IO 从 1000 块降到 1 块。
 
-use std::fs::File;
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::block_dirty_map::BlockDirtyMap;
 use super::delta::{decode_delta_payload, encode_delta_payload};
@@ -123,6 +123,10 @@ impl IncrementalCheckpoint {
         self.delta_path(pax_path).exists()
     }
 
+    fn delta_temp_path(&self, delta_path: &Path) -> PathBuf {
+        delta_path.with_extension("pax_delta.tmp")
+    }
+
     /// 写增量文件（只包含脏块的完整数据）
     ///
     /// 调用方需要提供 write_block_fn 回调来序列化每个脏块
@@ -141,18 +145,34 @@ impl IncrementalCheckpoint {
         }
 
         let delta_path = self.delta_path(pax_path);
-        let file = File::create(&delta_path)?;
+        let temp_path = self.delta_temp_path(&delta_path);
+        if temp_path.exists() {
+            fs::remove_file(&temp_path)?;
+        }
+
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)?;
         let mut w = BufWriter::new(file);
 
-        // 写头
+        // 先完整写入同目录临时文件，避免崩溃时覆盖旧 delta。
         self.write_delta_header(&mut w, &dirty, total_blocks)?;
-
-        // 写每个脏块
         for &block_idx in &dirty {
             self.write_delta_block(&mut w, block_idx, &write_block_fn)?;
         }
-
         w.flush()?;
+        w.get_ref().sync_all()?;
+        drop(w);
+
+        fs::rename(&temp_path, &delta_path).or_else(|err| {
+            if delta_path.exists() {
+                fs::remove_file(&delta_path)?;
+                fs::rename(&temp_path, &delta_path)
+            } else {
+                Err(err)
+            }
+        })?;
         Ok(())
     }
 

@@ -5,8 +5,8 @@
 
 use std::io;
 
-use super::*;
 use super::constants::*;
+use super::*;
 
 #[test]
 fn test_insert_roundtrip() {
@@ -38,8 +38,7 @@ fn test_frame_roundtrip() {
 
     let mut offset = 0u64;
     let mut cursor = std::io::Cursor::new(&buf);
-    let (decoded_payload, payload_offset) =
-        read_frame(&mut cursor, &mut offset).unwrap().unwrap();
+    let (decoded_payload, payload_offset) = read_frame(&mut cursor, &mut offset).unwrap().unwrap();
 
     assert_eq!(payload_offset, FRAME_HEADER_SIZE as u64);
     assert_eq!(decoded_payload, payload);
@@ -77,10 +76,14 @@ fn test_remove_roundtrip() {
 
 #[test]
 fn test_namespace_roundtrip() {
-    let payload = encode_namespace_payload(100, b"users", &[]);
+    let payload = encode_namespace_payload(100, b"users", &[]).unwrap();
     let record = decode_record(&payload).unwrap();
     match record {
-        Record::Namespace { ns_id, name, indexed_fields } => {
+        Record::Namespace {
+            ns_id,
+            name,
+            indexed_fields,
+        } => {
             assert_eq!(ns_id, 100);
             assert_eq!(name, b"users");
             assert!(indexed_fields.is_empty());
@@ -92,10 +95,14 @@ fn test_namespace_roundtrip() {
 #[test]
 fn test_namespace_with_indexed_fields_roundtrip() {
     let fields = vec!["status".to_string(), "city".to_string()];
-    let payload = encode_namespace_payload(1, b"users", &fields);
+    let payload = encode_namespace_payload(1, b"users", &fields).unwrap();
     let record = decode_record(&payload).unwrap();
     match record {
-        Record::Namespace { ns_id, name, indexed_fields } => {
+        Record::Namespace {
+            ns_id,
+            name,
+            indexed_fields,
+        } => {
             assert_eq!(ns_id, 1);
             assert_eq!(name, b"users");
             assert_eq!(indexed_fields, vec!["status", "city"]);
@@ -119,7 +126,11 @@ fn test_encrypted_insert_roundtrip() {
     let record = decode_record(&payload).unwrap();
     match record {
         Record::Insert {
-            ns_id, key, value, expires_at, encrypted,
+            ns_id,
+            key,
+            value,
+            expires_at,
+            encrypted,
         } => {
             assert_eq!(ns_id, 7);
             assert_eq!(key, b"secret_key");
@@ -137,7 +148,12 @@ fn test_vlog_insert_roundtrip() {
     let record = decode_record(&payload).unwrap();
     match record {
         Record::VLogInsert {
-            ns_id, key, vlog_segment, vlog_offset, vlog_value_len, expires_at,
+            ns_id,
+            key,
+            vlog_segment,
+            vlog_offset,
+            vlog_value_len,
+            expires_at,
         } => {
             assert_eq!(ns_id, 10);
             assert_eq!(key, b"big_key");

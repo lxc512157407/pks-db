@@ -208,8 +208,15 @@ impl VectorStore {
         // 记录查询到 SmartCache 上下文窗口
         self.smart_cache.push_context(query);
 
-        // 执行底层搜索
-        let raw = self.search(query, k);
+        let (ef_search, batch_factor, nprobe, _) = self.compute_search_params(query, k);
+        let search_start = std::time::Instant::now();
+        let raw_results = self.execute_search(query, k, ef_search, batch_factor, nprobe);
+        let latency_us = search_start.elapsed().as_micros() as u64;
+        self.post_search_feedback(query, k, &raw_results, latency_us);
+        let raw: Vec<SearchResult> = raw_results
+            .into_iter()
+            .map(|(id, score)| SearchResult { id, score })
+            .collect();
 
         // A21: 上下文年龄 = 上下文窗口中的历史查询数
         let ctx_age = self.smart_cache.context_window.len().saturating_sub(1);

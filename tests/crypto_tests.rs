@@ -13,8 +13,10 @@
 
 use pks_db::crypto::constant_time::constant_time_eq;
 use pks_db::crypto::sm2::{Sm2KeyPair, Sm2Signature};
+use pks_db::crypto::sm3::Sm3Hash;
 use pks_db::crypto::sm4::Sm4Cipher;
 use pks_db::crypto::sm9::Sm9MasterKey;
+use pks_db::storage::CryptoGuard;
 use zeroize::Zeroize;
 
 // ============================================================================
@@ -226,4 +228,103 @@ fn zeroized_memory_is_not_reused() {
         }
     }
     assert_eq!(collisions, 0, "Zeroize 后新密钥碰撞 {} 次", collisions);
+}
+
+// ============================================================================
+// CryptoGuard SM9 key version 生命周期
+// ============================================================================
+
+/// versioned wrap 产出的头部版本必须能被 unwrap_key 正确消费。
+#[test]
+fn crypto_guard_versioned_wrap_round_trips_through_unwrap() {
+    // Arrange
+    let guard = CryptoGuard::from_seed(b"crypto-guard-versioned-wrap").expect("守卫创建应成功");
+    let user_id = b"alice@example.com";
+
+    // Act
+    let (wrapped_key, encapsulation, version) = guard
+        .wrap_key_versioned(user_id, 32)
+        .expect("带版本密钥封装应成功");
+    let unwrapped_key = guard
+        .unwrap_key(user_id, &encapsulation, 32)
+        .expect("带版本密钥解封应成功");
+
+    // Assert
+    assert_eq!(version, guard.current_key_version());
+    assert_eq!(encapsulation.len(), 69, "4 字节版本头 + 65 字节 SM9 点");
+    assert_eq!(&encapsulation[..4], &version.to_be_bytes());
+    assert_eq!(encapsulation[4], 0x04, "SM9 点编码必须紧跟版本头");
+    assert_eq!(unwrapped_key, wrapped_key);
+}
+
+/// rotate_key 后新版本递增，且旧版本封装仍可通过 key ring 解封。
+#[test]
+fn crypto_guard_rotate_key_preserves_old_version_unwrap() {
+    // Arrange
+    let mut guard = CryptoGuard::from_seed(b"crypto-guard-rotate-key").expect("守卫创建应成功");
+    let user_id = b"bob@example.com";
+    let (old_key, old_encapsulation, old_version) = guard
+        .wrap_key_versioned(user_id, 32)
+        .expect("旧版本封装应成功");
+    let new_material = Sm3Hash::hash(b"crypto-guard-rotated-sm9-master");
+
+    // Act
+    let new_version = guard.rotate_key(&new_material).expect("密钥轮换应成功");
+    let (new_key, new_encapsulation, wrapped_version) = guard
+        .wrap_key_versioned(user_id, 32)
+        .expect("新版本封装应成功");
+    let restored_old_key = guard
+        .unwrap_key(user_id, &old_encapsulation, 32)
+        .expect("轮换后旧版本仍应可解封");
+    let restored_new_key = guard
+        .unwrap_key(user_id, &new_encapsulation, 32)
+        .expect("轮换后新版本应可解封");
+
+    // Assert
+    assert_eq!(old_version + 1, new_version);
+    assert_eq!(wrapped_version, new_version);
+    assert_eq!(&new_encapsulation[..4], &new_version.to_be_bytes());
+    assert_eq!(restored_old_key, old_key);
+    assert_eq!(restored_new_key, new_key);
+}
+
+/// rotate_key 必须拒绝非 32 字节主私钥，避免写入无效 key ring 条目。
+#[test]
+fn crypto_guard_rotate_key_rejects_invalid_key_length() {
+    // Arrange
+    let mut guard = CryptoGuard::from_seed(b"crypto-guard-invalid-rotate").expect("守卫创建应成功");
+    let version_before = guard.current_key_version();
+
+    // Act
+    let result = guard.rotate_key(b"too-short");
+
+    // Assert
+    assert!(result.is_err(), "非 32 字节主私钥必须返回错误");
+    assert_eq!(guard.current_key_version(), version_before);
+}
+
+/// unwrap_key 只接受明确的 65 字节 legacy 或 69 字节 versioned SM9 点格式。
+#[test]
+fn crypto_guard_unwrap_rejects_ambiguous_versioned_encapsulation() {
+    // Arrange
+    let guard = CryptoGuard::from_seed(b"crypto-guard-version-boundary").expect("守卫创建应成功");
+    let user_id = b"carol@example.com";
+    let (wrapped_key, encapsulation, _) = guard
+        .wrap_key_versioned(user_id, 32)
+        .expect("带版本密钥封装应成功");
+    let legacy_body = &encapsulation[4..];
+    let mut bad_marker = encapsulation.clone();
+    bad_marker[4] = 0x05;
+
+    // Act
+    let legacy_key = guard
+        .unwrap_key(user_id, legacy_body, 32)
+        .expect("65 字节 legacy 封装应继续兼容");
+    let truncated = guard.unwrap_key(user_id, &encapsulation[..68], 32);
+    let malformed = guard.unwrap_key(user_id, &bad_marker, 32);
+
+    // Assert
+    assert_eq!(legacy_key, wrapped_key);
+    assert!(truncated.is_err(), "68 字节截断 versioned 封装必须被拒绝");
+    assert!(malformed.is_err(), "69 字节但点标记错误的封装必须被拒绝");
 }

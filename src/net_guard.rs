@@ -6,6 +6,7 @@
 //! 修复 A-72 / A-76 / A-84-1：3 处同源 SSRF 漏洞统一收敛至此。
 
 use crate::error::{PksError, PksResult};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// 校验用户提供的 URL 是否指向安全（非内网）目标。
 ///
@@ -82,9 +83,8 @@ fn is_unsafe_host(host: &str) -> bool {
         return true;
     }
 
-    // 点分十进制 IPv4 私有/保留段
-    if let Some(true) = check_ipv4(&h) {
-        return true;
+    if let Some(ip) = parse_host_ip(&h) {
+        return is_unsafe_ip(ip);
     }
 
     // 内网域名后缀
@@ -95,32 +95,51 @@ fn is_unsafe_host(host: &str) -> bool {
     false
 }
 
-/// 若 host 是点分十进制 IPv4，返回 `Some(是否受限)`；否则返回 `None`。
-fn check_ipv4(host: &str) -> Option<bool> {
-    let parts: Vec<&str> = host.split('.').collect();
-    if parts.len() != 4 {
-        return None;
+fn parse_host_ip(host: &str) -> Option<IpAddr> {
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return Some(normalize_ip(ip));
     }
-    let octets: Vec<u8> = parts.iter().filter_map(|p| p.parse::<u8>().ok()).collect();
-    if octets.len() != 4 {
-        return None;
+    parse_ipv4_integer(host).map(|ip| IpAddr::V4(Ipv4Addr::from(ip)))
+}
+
+fn normalize_ip(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => v6
+            .to_ipv4_mapped()
+            .map(IpAddr::V4)
+            .unwrap_or(IpAddr::V6(v6)),
+        other => other,
     }
-    let [a, b] = [octets[0], octets[1]];
-    Some(match a {
-        // 0.0.0.0/8 — 本网络
-        0 => true,
-        // 10.0.0.0/8 — 私有
-        10 => true,
-        // 127.0.0.0/8 — 回环（兜底整个段）
-        127 => true,
-        // 169.254.0.0/16 — link-local（含云元数据 169.254.169.254）
-        169 if b == 254 => true,
-        // 172.16.0.0/12 — 私有（172.16 - 172.31）
-        172 if (16..=31).contains(&b) => true,
-        // 192.168.0.0/16 — 私有
-        192 if b == 168 => true,
-        _ => false,
-    })
+}
+
+fn parse_ipv4_integer(host: &str) -> Option<u32> {
+    let value = if let Some(hex) = host.strip_prefix("0x") {
+        u32::from_str_radix(hex, 16).ok()?
+    } else if host.chars().all(|c| c.is_ascii_digit()) {
+        host.parse::<u32>().ok()?
+    } else {
+        return None;
+    };
+    Some(value)
+}
+
+fn is_unsafe_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => is_unsafe_ipv4(ip),
+        IpAddr::V6(ip) => is_unsafe_ipv6(ip),
+    }
+}
+
+fn is_unsafe_ipv4(ip: Ipv4Addr) -> bool {
+    ip.is_loopback()
+        || ip.is_private()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        || ip.octets()[0] == 0
+}
+
+fn is_unsafe_ipv6(ip: Ipv6Addr) -> bool {
+    ip.is_loopback() || ip.is_unspecified() || ip.is_unique_local() || ip.is_unicast_link_local()
 }
 
 #[cfg(test)]
@@ -139,6 +158,10 @@ mod tests {
         assert!(validate_safe_url("http://172.31.255.255").is_err());
         assert!(validate_safe_url("http://host.internal").is_err());
         assert!(validate_safe_url("http://host.local").is_err());
+        assert!(validate_safe_url("http://2130706433").is_err());
+        assert!(validate_safe_url("http://0x7f000001").is_err());
+        assert!(validate_safe_url("http://[::ffff:127.0.0.1]").is_err());
+        assert!(validate_safe_url("http://[fc00::1]").is_err());
     }
 
     #[test]

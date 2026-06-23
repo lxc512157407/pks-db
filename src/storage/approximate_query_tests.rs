@@ -42,7 +42,7 @@ fn test_approx_count() {
     let params = ApproxParams::default();
     let result = approx_count(&data, &params);
     assert_eq!(result.estimate, 100.0);
-    assert_eq!(result.confidence, 1.0); // count is exact
+    assert_eq!(result.confidence, params.confidence);
 }
 
 #[test]

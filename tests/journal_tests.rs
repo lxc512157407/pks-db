@@ -277,7 +277,7 @@ fn journal_recovery_mixed_record_types() {
 
     let p_insert = format::encode_insert_payload(1, b"ins_key", b"ins_val", 0, false).unwrap();
     let p_remove = format::encode_remove_payload(2, b"rm_key").unwrap();
-    let p_ns = format::encode_namespace_payload(3, b"my_ns", &["f1".to_string()]);
+    let p_ns = format::encode_namespace_payload(3, b"my_ns", &["f1".to_string()]).unwrap();
 
     journal.append(&p_insert).unwrap();
     journal.append(&p_remove).unwrap();
@@ -410,7 +410,8 @@ fn journal_namespace_record() {
     let journal = Journal::open(&path, SyncPolicy::OnFlush).unwrap();
 
     let p_ns =
-        format::encode_namespace_payload(10, b"users", &["email".to_string(), "name".to_string()]);
+        format::encode_namespace_payload(10, b"users", &["email".to_string(), "name".to_string()])
+            .unwrap();
     journal.append(&p_ns).unwrap();
     journal.sync().unwrap();
 

@@ -5,8 +5,8 @@
 
 use std::io;
 
-use super::*;
 use super::constants::*;
+use super::*;
 
 #[test]
 fn test_large_key_value_roundtrip() {
@@ -16,7 +16,11 @@ fn test_large_key_value_roundtrip() {
     let record = decode_record(&payload).unwrap();
     match record {
         Record::Insert {
-            ns_id, key: k, value: v, expires_at, encrypted,
+            ns_id,
+            key: k,
+            value: v,
+            expires_at,
+            encrypted,
         } => {
             assert_eq!(ns_id, 99);
             assert_eq!(k.len(), u16::MAX as usize);
@@ -39,10 +43,14 @@ fn test_large_key_value_roundtrip() {
 
 #[test]
 fn test_namespace_with_empty_name() {
-    let payload = encode_namespace_payload(0, b"", &[]);
+    let payload = encode_namespace_payload(0, b"", &[]).unwrap();
     let record = decode_record(&payload).unwrap();
     match record {
-        Record::Namespace { ns_id, name, indexed_fields } => {
+        Record::Namespace {
+            ns_id,
+            name,
+            indexed_fields,
+        } => {
             assert_eq!(ns_id, 0);
             assert_eq!(name, b"");
             assert!(indexed_fields.is_empty());
@@ -58,7 +66,12 @@ fn test_vlog_insert_max_values() {
     let record = decode_record(&payload).unwrap();
     match record {
         Record::VLogInsert {
-            ns_id, key, vlog_segment, vlog_offset, vlog_value_len, expires_at,
+            ns_id,
+            key,
+            vlog_segment,
+            vlog_offset,
+            vlog_value_len,
+            expires_at,
         } => {
             assert_eq!(ns_id, u16::MAX);
             assert_eq!(key, b"max");
@@ -88,7 +101,13 @@ fn test_insert_empty_value_roundtrip() {
     let payload = encode_insert_payload(1, b"key", b"", 100, false).unwrap();
     let record = decode_record(&payload).unwrap();
     match record {
-        Record::Insert { ns_id, key, value, expires_at, encrypted } => {
+        Record::Insert {
+            ns_id,
+            key,
+            value,
+            expires_at,
+            encrypted,
+        } => {
             assert_eq!(ns_id, 1);
             assert_eq!(key, b"key");
             assert_eq!(value, b"");
@@ -104,7 +123,9 @@ fn test_insert_empty_key_roundtrip() {
     let payload = encode_insert_payload(0, b"", b"some_value", 0, false).unwrap();
     let record = decode_record(&payload).unwrap();
     match record {
-        Record::Insert { ns_id, key, value, .. } => {
+        Record::Insert {
+            ns_id, key, value, ..
+        } => {
             assert_eq!(ns_id, 0);
             assert_eq!(key, b"");
             assert_eq!(value, b"some_value");
@@ -120,7 +141,13 @@ fn test_insert_special_chars_in_key_and_value() {
     let payload = encode_insert_payload(10, key, value, 999, false).unwrap();
     let record = decode_record(&payload).unwrap();
     match record {
-        Record::Insert { ns_id, key: k, value: v, expires_at, .. } => {
+        Record::Insert {
+            ns_id,
+            key: k,
+            value: v,
+            expires_at,
+            ..
+        } => {
             assert_eq!(ns_id, 10);
             assert_eq!(k, key);
             assert_eq!(v, value);
@@ -137,7 +164,12 @@ fn test_insert_unicode_key_value_roundtrip() {
     let payload = encode_insert_payload(42, key, value, 0, false).unwrap();
     let record = decode_record(&payload).unwrap();
     match record {
-        Record::Insert { ns_id, key: k, value: v, .. } => {
+        Record::Insert {
+            ns_id,
+            key: k,
+            value: v,
+            ..
+        } => {
             assert_eq!(ns_id, 42);
             assert_eq!(k, key);
             assert_eq!(v, value);
@@ -168,7 +200,9 @@ fn test_insert_max_u16_key_length_boundary() {
     let payload = encode_insert_payload(1, &key, value, 0, false).unwrap();
     let record = decode_record(&payload).unwrap();
     match record {
-        Record::Insert { key: k, value: v, .. } => {
+        Record::Insert {
+            key: k, value: v, ..
+        } => {
             assert_eq!(k.len(), u16::MAX as usize);
             assert!(k.iter().all(|&b| b == 0xAA));
             assert_eq!(v, b"v");
@@ -194,10 +228,14 @@ fn test_remove_with_special_chars_key() {
 #[test]
 fn test_namespace_many_indexed_fields_roundtrip() {
     let fields: Vec<String> = (0..50).map(|i| format!("field_{:04}", i)).collect();
-    let payload = encode_namespace_payload(200, b"large_ns", &fields);
+    let payload = encode_namespace_payload(200, b"large_ns", &fields).unwrap();
     let record = decode_record(&payload).unwrap();
     match record {
-        Record::Namespace { ns_id, name, indexed_fields } => {
+        Record::Namespace {
+            ns_id,
+            name,
+            indexed_fields,
+        } => {
             assert_eq!(ns_id, 200);
             assert_eq!(name, b"large_ns");
             assert_eq!(indexed_fields.len(), 50);
@@ -212,10 +250,14 @@ fn test_namespace_many_indexed_fields_roundtrip() {
 fn test_namespace_unicode_name_roundtrip() {
     let name = "用户集合".as_bytes();
     let fields = vec!["邮箱".to_string(), "手机号".to_string()];
-    let payload = encode_namespace_payload(10, name, &fields);
+    let payload = encode_namespace_payload(10, name, &fields).unwrap();
     let record = decode_record(&payload).unwrap();
     match record {
-        Record::Namespace { ns_id, name: n, indexed_fields } => {
+        Record::Namespace {
+            ns_id,
+            name: n,
+            indexed_fields,
+        } => {
             assert_eq!(ns_id, 10);
             assert_eq!(n, name);
             assert_eq!(indexed_fields, vec!["邮箱", "手机号"]);
@@ -230,7 +272,14 @@ fn test_vlog_insert_special_chars_key() {
     let payload = encode_vlog_insert_payload(0, key, 0, 0, 0, u64::MAX).unwrap();
     let record = decode_record(&payload).unwrap();
     match record {
-        Record::VLogInsert { ns_id, key: k, vlog_segment, vlog_offset, vlog_value_len, expires_at } => {
+        Record::VLogInsert {
+            ns_id,
+            key: k,
+            vlog_segment,
+            vlog_offset,
+            vlog_value_len,
+            expires_at,
+        } => {
             assert_eq!(ns_id, 0);
             assert_eq!(k, key);
             assert_eq!(vlog_segment, 0);

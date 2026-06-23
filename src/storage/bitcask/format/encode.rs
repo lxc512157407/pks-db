@@ -115,10 +115,7 @@ pub fn encode_namespace_payload(
     let index_meta = if indexed_fields.is_empty() {
         Vec::new()
     } else {
-        serde_json::to_vec(indexed_fields).unwrap_or_else(|e| {
-            eprintln!("[pks-db] indexed_fields 序列化失败: {}", e);
-            Vec::new()
-        })
+        serde_json::to_vec(indexed_fields)?
     };
     let name_len = u16::try_from(name.len()).map_err(|_| {
         PksError::ValidationError(format!(

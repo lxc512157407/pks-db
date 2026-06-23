@@ -8,7 +8,7 @@
 
 use pks_db::crypto::big_int::U256;
 use pks_db::crypto::ec::Sm9Curve;
-use pks_db::crypto::field::{montgomery, Fp, Fp12, Fp2, Fp6};
+use pks_db::crypto::field::{montgomery, Fp, Fp12, Fp2, Fp6, LineEval};
 
 fn curve() -> Sm9Curve {
     Sm9Curve::params()
@@ -45,6 +45,23 @@ fn sample_fp12(p: U256) -> Fp12 {
 // ═════════════════════════════════════════════════════════════════
 // 快速宽乘回归测试（MULX/Barrett 基础）
 // ═════════════════════════════════════════════════════════════════
+
+#[test]
+fn montgomery_mul_mod_fast_handles_modulus_minus_one_boundary() {
+    // Arrange
+    let p = curve().p;
+    let minus_one = p.sub_mod256(&U256::ONE);
+
+    // Act
+    let fast = montgomery::mul_mod_fast(&minus_one, &minus_one, &p);
+
+    // Assert
+    assert_eq!(
+        fast,
+        U256::ONE,
+        "mul_mod_fast 必须正确处理 (p-1)² mod p 的估商边界"
+    );
+}
 
 #[test]
 fn montgomery_mul_wide_fast_matches_reference() {
@@ -360,6 +377,16 @@ fn montgomery_phase3c_micro_benchmark() {
     }
     let mont = t0.elapsed();
 
+    let t0 = std::time::Instant::now();
+    let mut acc_roundtrip = a;
+    for _ in 0..loops {
+        let lhs = montgomery::to_montgomery(&acc_roundtrip, &p);
+        let rhs = montgomery::to_montgomery(&b, &p);
+        let product = montgomery::montgomery_mul_cios(&lhs, &rhs, &p);
+        acc_roundtrip = montgomery::from_montgomery(&product, &p);
+    }
+    let mont_roundtrip = t0.elapsed();
+
     // Phase 3D 第十二小步：额外测 asm 实验路径（MSVC BMI2/ADX fused round），
     // 对比 Rust 展开版，验证 inline asm 是否带来真实加速。
     // 注意 asm 实验路径在非 MSVC 平台回退到 Rust 展开版，两者可能一致。
@@ -369,19 +396,22 @@ fn montgomery_phase3c_micro_benchmark() {
         acc_asm = montgomery::montgomery_mul_cios_asm_experiment(&acc_asm, &bm, &p);
     }
     let asm = t0.elapsed();
-    assert_eq!(
-        acc_m, acc_asm,
-        "asm 实验路径必须与 Rust 展开版一致"
-    );
+    assert_eq!(acc_m, acc_asm, "asm 实验路径必须与 Rust 展开版一致");
 
     assert_ne!(acc, U256::ZERO);
+    assert_eq!(
+        acc_roundtrip, acc,
+        "普通域 roundtrip Montgomery 乘法必须匹配 mul_mod_fast"
+    );
     assert_ne!(montgomery::from_montgomery(&acc_m, &p), U256::ZERO);
     eprintln!(
-        "Phase3D micro: Barrett x{} = {:.3}ms, Montgomery Word-by-Word unrolled x{} = {:.3}ms, asm experiment x{} = {:.3}ms",
+        "Phase3D micro: mul_mod_fast x{} = {:.3}ms, Montgomery-domain x{} = {:.3}ms, Montgomery roundtrip x{} = {:.3}ms, asm experiment x{} = {:.3}ms",
         loops,
         barrett.as_secs_f64() * 1000.0,
         loops,
         mont.as_secs_f64() * 1000.0,
+        loops,
+        mont_roundtrip.as_secs_f64() * 1000.0,
         loops,
         asm.as_secs_f64() * 1000.0
     );
@@ -536,6 +566,41 @@ fn fp12_square_equals_self_mul() {
     let mul = x.mul(&x);
 
     assert_eq!(sq, mul, "Fp12: sqr(x) 必须等于 mul(x, x)");
+}
+
+/// Fp12::mul_by_line 必须等价于完整 Fp12 乘法
+///
+/// Reason: Miller loop 热路径使用稀疏线乘优化；此测试固定其槽位语义，
+/// 防止后续优化破坏 LineEval 的 a.a / b.b / b.c 三槽映射。
+#[test]
+fn fp12_sparse_line_mul_matches_full_mul() {
+    // Arrange
+    let p = curve().p;
+    let x = sample_fp12(p);
+    let line = LineEval {
+        a: fp2(p, 13, 14),
+        b: fp2(p, 15, 16),
+        c: fp2(p, 17, 18),
+    };
+    let full_line = Fp12 {
+        a: Fp6 {
+            a: line.a,
+            b: Fp2::zero(p),
+            c: Fp2::zero(p),
+        },
+        b: Fp6 {
+            a: Fp2::zero(p),
+            b: line.b,
+            c: line.c,
+        },
+    };
+
+    // Act
+    let sparse = x.mul_by_line(&line);
+    let full = x.mul(&full_line);
+
+    // Assert
+    assert_eq!(sparse, full, "Fp12: 稀疏线乘必须等价于完整槽位乘法");
 }
 
 /// Fp12 必须满足 (a+b)² = a² + 2ab + b²

@@ -117,33 +117,37 @@ impl Bitmap {
     /// AND 操作：与另一个 bitmap 取交集
     pub fn and(&mut self, other: &Bitmap) {
         let min_len = self.len.min(other.len);
+        self.resize_to_len(self.len.max(other.len));
+
         let full_words = min_len / Self::WORD_BITS;
         for i in 0..full_words {
             self.words[i] &= other.words[i];
         }
-        let tail_bits = min_len % Self::WORD_BITS;
-        if tail_bits > 0 {
-            let tail_mask = Self::tail_mask(tail_bits);
-            self.words[full_words] = (self.words[full_words] & !tail_mask)
-                | ((self.words[full_words] & other.words[full_words]) & tail_mask);
+
+        if min_len < self.len {
+            self.clear_range(min_len, self.len);
         }
+        if min_len % Self::WORD_BITS != 0 {
+            self.apply_tail_and(other, min_len);
+        }
+
         self.mask_tail();
         self.count = self.count_ones();
     }
 
     /// OR 操作：与另一个 bitmap 取并集
     pub fn or(&mut self, other: &Bitmap) {
-        let min_len = self.len.min(other.len);
-        let full_words = min_len / Self::WORD_BITS;
+        self.resize_to_len(self.len.max(other.len));
+
+        let full_words = other.len / Self::WORD_BITS;
         for i in 0..full_words {
             self.words[i] |= other.words[i];
         }
-        let tail_bits = min_len % Self::WORD_BITS;
-        if tail_bits > 0 {
-            let tail_mask = Self::tail_mask(tail_bits);
-            self.words[full_words] = (self.words[full_words] & !tail_mask)
-                | ((self.words[full_words] | other.words[full_words]) & tail_mask);
+        if other.len % Self::WORD_BITS != 0 {
+            let tail_mask = Self::tail_mask(other.len % Self::WORD_BITS);
+            self.words[full_words] |= other.words[full_words] & tail_mask;
         }
+
         self.mask_tail();
         self.count = self.count_ones();
     }
@@ -176,6 +180,29 @@ impl Bitmap {
             u64::MAX
         } else {
             (1u64 << bits) - 1
+        }
+    }
+
+    fn apply_tail_and(&mut self, other: &Bitmap, min_len: usize) {
+        let word_idx = min_len / Self::WORD_BITS;
+        let tail_mask = Self::tail_mask(min_len % Self::WORD_BITS);
+        self.words[word_idx] = (self.words[word_idx] & !tail_mask)
+            | ((self.words[word_idx] & other.words[word_idx]) & tail_mask);
+    }
+
+    fn resize_to_len(&mut self, len: usize) {
+        if len <= self.len {
+            return;
+        }
+        self.words.resize(Self::word_len(len), 0);
+        self.len = len;
+    }
+
+    fn clear_range(&mut self, start: usize, end: usize) {
+        for idx in start..end {
+            let word_idx = idx / Self::WORD_BITS;
+            let bit_idx = idx % Self::WORD_BITS;
+            self.words[word_idx] &= !(1u64 << bit_idx);
         }
     }
 

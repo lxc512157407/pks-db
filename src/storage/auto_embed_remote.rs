@@ -1,4 +1,4 @@
-﻿//! RemoteProvider — 远程 API 嵌入
+//! RemoteProvider — 远程 API 嵌入
 //!
 //! 调用 OpenAI / Cohere / 自建 embedding API。
 //! 使用 HTTP POST 请求，支持 OpenAI 兼容格式。
@@ -63,13 +63,16 @@ impl RemoteProvider {
     fn call_remote_api(&self, text: &str) -> Result<Vec<f32>, String> {
         use serde_json::json;
 
+        crate::net_guard::validate_safe_url(&self.config.endpoint).map_err(|e| e.to_string())?;
+
         let body = json!({
             "input": text,
             "model": self.config.model,
             "encoding_format": "float"
         });
 
-        let resp = self.client
+        let resp = self
+            .client
             .post(&self.config.endpoint)
             .header("Authorization", format!("Bearer {}", self.config.api_key))
             .header("Content-Type", "application/json")
@@ -81,7 +84,8 @@ impl RemoteProvider {
             return Err(format!("API returned status: {}", resp.status()));
         }
 
-        let resp_json: serde_json::Value = resp.json()
+        let resp_json: serde_json::Value = resp
+            .json()
             .map_err(|e| format!("Failed to parse response: {}", e))?;
 
         // 解析 OpenAI 兼容格式: {"data": [{"embedding": [...]}]}
@@ -148,8 +152,12 @@ impl EmbeddingProvider for RemoteProvider {
 
     fn name(&self) -> &str {
         #[cfg(feature = "remote-embed")]
-        { "remote-api" }
+        {
+            "remote-api"
+        }
         #[cfg(not(feature = "remote-embed"))]
-        { "remote-api-fallback" }
+        {
+            "remote-api-fallback"
+        }
     }
 }

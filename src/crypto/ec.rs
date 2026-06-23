@@ -38,6 +38,23 @@ impl EcPoint {
         self.infinity
     }
 
+    /// 将有限仿射点按未压缩格式写入调用方缓冲区。
+    ///
+    /// 输出格式为 `0x04 || x || y`，总长 65 字节。显式传入缓冲区是为了避免
+    /// 在 SM9 wrap/sign 热路径上反复创建临时 `Vec`。
+    pub fn to_uncompressed_bytes_into(&self, out: &mut [u8; 65]) {
+        out[0] = 0x04;
+        out[1..33].copy_from_slice(&self.x.v.to_bytes_be());
+        out[33..65].copy_from_slice(&self.y.v.to_bytes_be());
+    }
+
+    /// 返回未压缩点编码。
+    pub fn to_uncompressed_bytes(&self) -> [u8; 65] {
+        let mut out = [0u8; 65];
+        self.to_uncompressed_bytes_into(&mut out);
+        out
+    }
+
     /// 无分支选择：当 mask 为全 1 时返回 a，mask 为全 0 时返回 b
     pub fn select(a: &EcPoint, b: &EcPoint, mask: u64) -> Self {
         let mut result = *b;

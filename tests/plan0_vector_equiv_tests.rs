@@ -519,6 +519,30 @@ fn vectorstore_search_empty_store_returns_empty() {
     assert!(results.is_empty(), "空索引搜索应返回空结果");
 }
 
+/// search_cached 命中缓存时应返回同一结果；插入新向量后缓存必须失效。
+#[test]
+fn vectorstore_search_cached_reuses_and_invalidates_semantic_cache() {
+    // Arrange
+    let mut store = VectorStore::new(4);
+    store.insert(1, vec![1.0, 0.0, 0.0, 0.0], None);
+    let query = [1.0, 0.0, 0.0, 0.0];
+
+    // Act
+    let first = store.search_cached(&query, 1);
+    let cached = store.search_cached(&query, 1);
+    store.insert(2, vec![1.0, 0.0, 0.0, 0.0], None);
+    let refreshed = store.search_cached(&query, 2);
+
+    // Assert
+    assert_eq!(first.len(), 1);
+    assert_eq!(cached.len(), first.len(), "第二次查询应复用缓存结果");
+    assert_eq!(cached[0].id, first[0].id);
+    assert!(
+        refreshed.iter().any(|r| r.id == 2),
+        "插入新向量后 semantic cache 必须失效并返回新数据"
+    );
+}
+
 // ============================================================================
 // 审核者场景 5: Cosine/L2 在同一数据集下排序差异的精确断言
 // ============================================================================

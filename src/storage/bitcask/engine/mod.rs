@@ -12,6 +12,7 @@
 /// 架构：Append-only Log + 内存哈希索引 + mmap 零拷贝读
 use parking_lot::RwLock;
 use std::collections::HashMap;
+use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
@@ -217,6 +218,53 @@ impl PksEngine {
         }
     }
 
+    fn rebuild_runtime_indexes(
+        &self,
+        rebuilt: HashMap<(u16, Vec<u8>), (Vec<u8>, u64)>,
+    ) -> EngineResult<()> {
+        for ns in self.namespaces.read().values() {
+            if let Some(di) = ns.direct_index.read().as_ref() {
+                for key in ns.live_keys.read().iter().filter(|key| key.len() == 8) {
+                    let direct_key =
+                        i64::from_le_bytes(key.as_slice().try_into().map_err(|_| {
+                            EngineError::InvalidConfig(
+                                "direct index key length mismatch".to_string(),
+                            )
+                        })?);
+                    di.mark_removed(direct_key);
+                }
+            }
+            ns.index.clear();
+            ns.live_keys.write().clear();
+            ns.field_indexes.write().clear();
+            ns.record_count
+                .store(0, std::sync::atomic::Ordering::Release);
+        }
+
+        for ((ns_id, key), (value, offset)) in rebuilt {
+            let Some(ns) = self.namespaces.read().get(&ns_id).cloned() else {
+                continue;
+            };
+            ns.index.replace(&key, offset, |_| None);
+            if key.len() == 8 {
+                if let Some(di) = ns.direct_index.read().as_ref() {
+                    let direct_key =
+                        i64::from_le_bytes(key.as_slice().try_into().map_err(|_| {
+                            EngineError::InvalidConfig(
+                                "direct index key length mismatch".to_string(),
+                            )
+                        })?);
+                    di.set(direct_key, offset);
+                }
+            }
+            ns.live_keys.write().insert(key);
+            ns.field_indexes.write().insert_record(&value, offset);
+            ns.record_count
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        }
+        Ok(())
+    }
+
     pub fn count(&self, ns_name: &str) -> EngineResult<u64> {
         let ns = self.get_ns_runtime(ns_name)?;
         Ok(ns.record_count.load(std::sync::atomic::Ordering::Acquire))
@@ -260,16 +308,26 @@ impl PksEngine {
 
         drop(nss);
 
-        // TODO(A-44): 当前 compact 仅追加去重后的记录，未清除旧 region 数据。
-        // 压缩后文件包含旧记录（全部）+ 新记录（去重后），导致文件膨胀。
-        // 需要 region 回收机制（rotate + truncate 或 tombstone GC）来真正回收旧空间。
-        tracing::warn!("compact(A-44): 仅追加去重记录，未回收旧 region 空间，文件可能膨胀");
-
-        for ((ns_id, key), value) in latest {
-            if let Some(ns) = self.namespaces.read().get(&ns_id) {
-                self.insert(&ns.name, &key, &value)?;
-            }
+        let compact_path = self.regions.path().with_extension("compact.tmp");
+        if compact_path.exists() {
+            fs::remove_file(&compact_path)?;
         }
+        let compact_journal = crate::storage::bitcask::journal::Journal::open(
+            &compact_path,
+            crate::storage::bitcask::journal::SyncPolicy::WriteThrough,
+        )?;
+
+        let mut rebuilt = HashMap::with_capacity(latest.len());
+        for ((ns_id, key), value) in &latest {
+            let payload = format::encode_insert_payload(*ns_id, key, value, 0, false)?;
+            let offset = compact_journal.append(&payload)?;
+            rebuilt.insert((*ns_id, key.clone()), (value.clone(), offset));
+        }
+        compact_journal.sync()?;
+        drop(compact_journal);
+
+        self.regions.swap_file(&compact_path)?;
+        self.rebuild_runtime_indexes(rebuilt)?;
 
         Ok(())
     }

@@ -208,7 +208,7 @@ impl CryptoGuard {
         encapsulation: &[u8],
         key_length: usize,
     ) -> PksResult<Vec<u8>> {
-        let (key_version, body) = self.split_key_version(encapsulation);
+        let (key_version, body) = self.split_key_version(encapsulation)?;
         let key_material = self.key_ring.get(&key_version).ok_or_else(|| {
             PksError::CryptoError(format!("未知 crypto_guard key_version: {}", key_version))
         })?;
@@ -246,19 +246,22 @@ impl CryptoGuard {
         self.key_version
     }
 
-    fn split_key_version<'a>(&self, encapsulation: &'a [u8]) -> (u32, &'a [u8]) {
-        if encapsulation.len() == 65 {
-            return (0, encapsulation);
+    fn split_key_version<'a>(&self, encapsulation: &'a [u8]) -> PksResult<(u32, &'a [u8])> {
+        match encapsulation.len() {
+            65 if encapsulation[0] == 0x04 => Ok((0, encapsulation)),
+            69 if encapsulation[KEY_VERSION_HEADER_SIZE] == 0x04 => {
+                let mut buf = [0u8; KEY_VERSION_HEADER_SIZE];
+                buf.copy_from_slice(&encapsulation[..KEY_VERSION_HEADER_SIZE]);
+                Ok((
+                    u32::from_be_bytes(buf),
+                    &encapsulation[KEY_VERSION_HEADER_SIZE..],
+                ))
+            }
+            _ => Err(PksError::CryptoError(
+                "crypto_guard 封装数据格式错误：仅支持 65 字节 legacy 或 69 字节 versioned SM9 点"
+                    .into(),
+            )),
         }
-        if encapsulation.len() >= KEY_VERSION_HEADER_SIZE + 65 {
-            let mut buf = [0u8; KEY_VERSION_HEADER_SIZE];
-            buf.copy_from_slice(&encapsulation[..KEY_VERSION_HEADER_SIZE]);
-            return (
-                u32::from_be_bytes(buf),
-                &encapsulation[KEY_VERSION_HEADER_SIZE..],
-            );
-        }
-        (0, encapsulation)
     }
 
     /// 批量 SM9 密钥封装（GPU 加速）— 实现见 guard_helpers::batch_wrap_key_impl

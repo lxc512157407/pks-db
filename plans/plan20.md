@@ -1,6 +1,6 @@
 # Plan 20：SM9 性能优化方案（逐步迭代）
 
-> **状态**：✅ 已完成可安全落地优化（Phase 1 Barrett + Phase 2/Wrap 预计算配对）；Phase 3/4 作为后续高风险专项保留
+> **状态**：✅ 已完成可安全落地优化（Phase 1 快速宽乘 + 已验证 512-bit 约简，Phase 2/Wrap 预计算配对）；Phase 3/4 作为后续高风险专项保留
 > **优先级**：P2（性能增强，非合规红线）
 > **依赖**：Plan 8 Phase 5（SM9 配对正确性已固化，8/8 配对测试通过）
 > **执行策略**：按投入产出比（ROI）分阶段实施，每阶段独立可验证
@@ -141,11 +141,11 @@ p = 0xB640000002A3A6F1D603AB4FF58EC74521F2934B1A7AEEDBE56F9B27E351457D
 
 ### 2.6 当前状态
 
-- ✅ 纯 Rust Barrett 路径已接入 `Fp::mul()` / `Fp::sqr()`
-- ✅ `cargo check` / release benchmark 通过
-- ✅ 纯 Rust Barrett 稳定路径：单次 R-ate 配对从 1.18s 降至 18.4ms（历史最优稳定值）
-- ✅ 已接入 MSVC/Windows 手写 MULX + ADCX/ADOX Comba 4×4 宽乘路径，并通过 `mul_wide_fast == U256::mul_wide`、内部 256 组 LCG 样本和 SM9 release 测试
-- ⚠️ 当前手写 Comba 接入态正确但比纯 Rust Barrett 慢：R-ate 配对 18.4ms → 23.9ms；按用户要求暂不回滚，待 Phase 3 后再做汇编优化或决定撤退
+- ✅ P0 正确性修复：旧 Barrett 约简在 `(p-1)*(p-1) mod p` 等边界上会因估商偏大产生负余数截断，已退出默认路径
+- ✅ P1 Montgomery 主路径接入：SM9 `Fp::mul()` / `Fp::sqr()` 已切到 Montgomery roundtrip，并使用固定 `R² mod p` 避免动态常量计算
+- ✅ `cargo check --lib` 通过；`sm9_field_algebra_tests` 16/16 通过；`sm9_kat_tests` 7/7 通过；`sm9_pairing_correctness_tests` 8/8 通过
+- ✅ 已接入 MSVC/Windows 手写 MULX + ADCX/ADOX Comba 4×4 宽乘实验路径，并通过 `mul_wide_fast == U256::mul_wide`、内部样本和 SM9 测试
+- ⚠️ 当前默认路径保留快速宽乘 + 正确约简；Barrett 约简需重写并补边界 KAT 后才能重新接入
 - 原因分析：当前手写 Comba 虽使用 `ADCX/ADOX`，但没有真正形成两条独立且高效的 carry chain；每个部分积后立即执行 `adcx r9, 0` / `adox r10, 0` / `adcx r10, 0` 归并 CF/OF 到高位累加器，增加了 flag 依赖和指令数。4×4 规模较小，纯 Rust/u128 路径经 LLVM 优化后已接近理想，手写版还存在寄存器搬移和 `mov rdx` 装载开销
 
 ---
@@ -297,9 +297,9 @@ Phase 3B：FpMont 试验路径
 └── SM9 pairing/sign/verify/wrap/unwrap KAT
 
 Phase 3C：接入主热路径评估
-├── benchmark 对比 Barrett 与 Montgomery semantic
-├── 结论：当前语义基线明显慢于 Barrett，不替换默认路径
-└── 保留 FpMont/Fp2Mont/Fp6Mont/Fp12Mont 作为后续 CIOS/汇编正确性基线
+├── benchmark 对比 mul_mod_fast 与 Montgomery roundtrip
+├── 结论：固定 R² 后 SM9 roundtrip 路径小幅快于 mul_mod_fast，已接入 `Fp::mul/sqr` 的 SM9 分支
+└── 保留 FpMont/Fp2Mont/Fp6Mont/Fp12Mont 作为后续全域 Montgomery 迁移正确性基线
 
 Phase 3D：借鉴 gmsm 的真正 Word-by-Word Montgomery / CIOS
 ├── 先实现纯 Rust Gueron Word-by-Word Montgomery：每轮 a×b[i] 后立刻用 T[i]·n0' 消低 limb
@@ -373,7 +373,7 @@ Phase 3D：借鉴 gmsm 的真正 Word-by-Word Montgomery / CIOS
 1. ✅ Sm9Session 事务级短生命周期缓存增强版（H1 + Q_ID + g_precomp 复用 + 命中统计）
 2. L2 ID 级 LRU/TTL（key 使用 ID 哈希，不落盘）
 3. 会话/全局缓存 benchmark：统计重复 ID 验签和 wrap 命中收益
-4. G1/G2 零拷贝显式编码 API（避免裸结构 bytemuck）
+4. ✅ G1/G2 零拷贝显式编码 API（避免裸结构 bytemuck）：已提供 `to_uncompressed_bytes_into()` / `to_uncompressed_bytes()`，wrap 路径复用 G1 编码
 5. 点压缩 KAT + on-curve/sqrt 验证
 
 并行保持底层路线：
@@ -558,11 +558,11 @@ Phase 4 (GPU 批量) [Phase 3 后的吞吐专项]
 
 | 优先级 | 任务 | 预期收益 | 备注 |
 |--------|------|---------|------|
-| 🔴 P0 | 修复 Fp2/Fp6/Fp12 扩域运算 bug（7 个测试失败） | 解除阻塞 | 当前卡点，走 Rust 展开版路径，与 asm 无关 |
-| 🟡 P1 | Fp12 Karatsuba + 稀疏乘 | 配对层 ~2-3x | 差距最大处，gmsm 已用 |
-| 🟡 P1 | Montgomery 接入主路径 Fp::mul/sqr 热路径 | 底层 ~1.5x | 需先修 P0 |
-| 🟢 P2 | 评估合并 4-round 超大 asm 块 | 底层边际收益 | 当前 asm 与 Rust 展开版一致 |
-| 🟢 P2 | Final exponentiation 专项优化（Frobenius 常量） | 配对层 ~1.5x | |
+| ✅ P0 | 修复 Fp2/Fp6/Fp12 扩域运算 bug（实际 9 个失败） | 解除阻塞 | 已修复为快速宽乘 + `U512::mod_reduce` 正确约简 |
+| ✅ P1 | Fp12 Karatsuba + 稀疏乘 | 配对层 ~2-3x | `mul_by_line` 已改为直接稀疏展开，避免完整 Fp12 构造和全量 Fp6 乘法 |
+| ✅ P1 | Montgomery 接入主路径 Fp::mul/sqr 热路径 | 底层 ~1.15x（当前 roundtrip） | 已接入 SM9 分支；固定 R²；全域 Montgomery 迁移后再追求 1.5x+ |
+| ✅ P2 | MSVC BMI2/ADX asm 接入 Montgomery manual-bench 主入口 | 底层边际收益 | 已清理旧 asm helper 和 asm 自身 warning；`manual-bench` 下 `montgomery_mul_cios()` 路由到 `montgomery_mul_cios_asm_experiment()`，默认构建仍走 Rust 展开版；test 目标在当前环境卡构建尾段，暂以 `cargo check --lib --features manual-bench` 作为编译门槛 |
+| ✅ P2 | Final exponentiation 安全子优化（复用 Frobenius 链） | 配对层小幅收益 | 已消除 `final_exp_hard` 内对同一 `f` 的 p²/p³ 重复起算；真正 Frobenius 常量公式未硬猜，需单独 KAT/证明后再接入 |
 | ⚪ P3 | GPU 批量配对 | 仅批量验签吞吐 | 远期 |
 
 ---
@@ -615,6 +615,10 @@ cargo build --release --bin sm9_benchmark
 | 2026-06-23 | v1.8 | 完成 Phase 3C 接入评估：FpMont/Fp2Mont/Fp6Mont/Fp12Mont 语义链路通过；微基准确认当前 Montgomery semantic 明显慢于 Barrett，决定不替换默认 Fp 热路径 |
 | 2026-06-23 | v1.9 | Phase 3D 完成 Word-by-Word 4-limb 展开版（约 1.55x 快于 Barrett）；推进 MSVC BMI2/ADX inline asm 实验路径到完整 fused round |
 | 2026-06-23 | v2.0 | Phase 3D asm 崩溃根因定位与修复：`lateout(reg)` 允许编译器把临时变量与指针输入重叠到同一寄存器，第一条 mulx 覆盖指针导致 ACCESS_VIOLATION；全部改为 `out(reg)` 修复。Montgomery 核心测试通过，asm 与 Rust 展开版速度一致 |
+| 2026-06-23 | v2.1 | P1 Montgomery 主路径接入：SM9 `Fp::mul/sqr` 切到 Montgomery roundtrip，新增固定 `R² mod p` 常量避免动态计算；`sm9_field_algebra_tests` 16/16、`sm9_kat_tests` 7/7、`sm9_pairing_correctness_tests` 8/8 通过 |
+| 2026-06-23 | v2.2 | P2 asm 合并评估完成：当前不合并 4-round 超大 asm 块。现有 asm 实验路径与 Rust 展开版同速，`manual-bench` 暴露大量 warning 且编译尾段卡住；继续合并不满足零 warning/可维护性门槛 |
+| 2026-06-23 | v2.3 | P2 Final exponentiation 安全子优化：`final_exp_hard` 复用顺序计算出的 `f^p/f^{p²}/f^{p³}`，避免 p²/p³ 从原始 `f` 重复起算；`sm9_pairing_correctness_tests`、`sm9_kat_tests`、`sm9_field_algebra_tests` 与 `cargo check --lib` 通过 |
+| 2026-06-23 | v2.4 | P2 asm 接入修正：清理 MSVC BMI2/ADX 实验路径旧 helper 与 unused warning；`manual-bench` 下 `montgomery_mul_cios()` 已路由到 asm experiment，默认构建仍保守走 Rust 展开版；`cargo check --lib --features manual-bench` 和默认 `cargo check --lib` 通过 |
 
 ---
 

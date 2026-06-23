@@ -11,7 +11,7 @@ impl VectorStore {
         if let Some(ref bf) = self.bloom_filter {
             let dim = query.len();
             let query_features: Vec<f32> = vec![
-                0.0,
+                k as f32,
                 dim as f32,
                 query.iter().sum::<f32>() / dim as f32,
                 (query.iter().map(|x| x * x).sum::<f32>() / dim as f32).sqrt(),
@@ -63,7 +63,7 @@ impl VectorStore {
             .collect()
     }
 
-    fn compute_search_params(
+    pub(super) fn compute_search_params(
         &mut self,
         _query: &[f32],
         k: usize,
@@ -127,7 +127,7 @@ impl VectorStore {
         (ef_search, batch_factor, nprobe, cache_limit)
     }
 
-    fn execute_search(
+    pub(super) fn execute_search(
         &mut self,
         query: &[f32],
         k: usize,
@@ -179,7 +179,7 @@ impl VectorStore {
         self.router.search_with_ef(query, k, ef_search)
     }
 
-    fn post_search_feedback(
+    pub(super) fn post_search_feedback(
         &mut self,
         query: &[f32],
         k: usize,

@@ -71,9 +71,8 @@ impl PksDbBuilder {
             if let Some(ref path) = self.path {
                 let cfg_path = path.join("pks.toml");
                 if cfg_path.exists() {
-                    if let Ok(config) = crate::config::PksConfig::load(&cfg_path) {
-                        self.registry = Arc::new(PluginRegistry::from_config(&config.plugins));
-                    }
+                    let config = crate::config::PksConfig::load(&cfg_path)?;
+                    self.registry = Arc::new(PluginRegistry::from_config(&config.plugins));
                 }
             }
         }

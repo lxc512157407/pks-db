@@ -103,3 +103,28 @@ fn adaptive_cache_pattern_serialize_contains_fields() {
     assert!(json_str.contains("users"));
     assert!(json_str.contains("select"));
 }
+
+/// 容量满时应淘汰堆索引中记录的最冷模式，而不是每次全表扫描。
+#[test]
+fn adaptive_cache_evicts_coldest_when_capacity_is_full() {
+    // Arrange
+    let mut tracker = QueryTracker::with_max_patterns(2);
+    for _ in 0..5 {
+        tracker.track("hot", "select", true, 10);
+    }
+    tracker.track("cold", "select", false, 10);
+
+    // Act
+    tracker.track("new", "select", true, 10);
+
+    // Assert
+    let keys: Vec<String> = tracker
+        .get_patterns()
+        .into_iter()
+        .map(|p| format!("{}:{}", p.table, p.operation))
+        .collect();
+    assert_eq!(keys.len(), 2);
+    assert!(keys.contains(&"hot:select".to_string()));
+    assert!(keys.contains(&"new:select".to_string()));
+    assert!(!keys.contains(&"cold:select".to_string()));
+}

@@ -3,15 +3,15 @@
 //! 覆盖多帧读取、CRC 校验、截断帧、偏移跟踪、
 //! 压力测试、混合记录类型帧、零长度 payload 帧等场景。
 
-use super::*;
 use super::constants::*;
+use super::*;
 
 #[test]
 fn test_multiple_frames_roundtrip() {
     let mut buf = Vec::new();
     let payload1 = encode_insert_payload(1, b"k1", b"v1", 100, false).unwrap();
     let payload2 = encode_remove_payload(2, b"k2").unwrap();
-    let payload3 = encode_namespace_payload(3, b"ns3", &[]);
+    let payload3 = encode_namespace_payload(3, b"ns3", &[]).unwrap();
     encode_frame(&mut buf, &payload1);
     encode_frame(&mut buf, &payload2);
     encode_frame(&mut buf, &payload3);
@@ -29,8 +29,8 @@ fn test_multiple_frames_roundtrip() {
     assert_eq!(off2, expected_off2);
     assert_eq!(dec2, payload2);
 
-    let expected_off3 = expected_off2 + payload2.len() as u64 + FRAME_CRC_SIZE as u64
-        + FRAME_HEADER_SIZE as u64;
+    let expected_off3 =
+        expected_off2 + payload2.len() as u64 + FRAME_CRC_SIZE as u64 + FRAME_HEADER_SIZE as u64;
     let (dec3, off3) = read_frame(&mut cursor, &mut offset).unwrap().unwrap();
     assert_eq!(off3, expected_off3);
     assert_eq!(dec3, payload3);
@@ -67,7 +67,10 @@ fn test_truncated_frame_returns_eof() {
     let mut cursor = std::io::Cursor::new(&buf);
     let result = read_frame(&mut cursor, &mut offset);
     assert!(result.is_err());
-    assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::UnexpectedEof);
+    assert_eq!(
+        result.unwrap_err().kind(),
+        std::io::ErrorKind::UnexpectedEof
+    );
 }
 
 #[test]
@@ -98,7 +101,9 @@ fn test_roundtrip_stress_many_records() {
     for i in 0u16..1000 {
         let key = format!("stress_key_{}", i);
         let value = format!("value_{}", i);
-        let payload = encode_insert_payload(i, key.as_bytes(), value.as_bytes(), i as u64, i % 2 == 0).unwrap();
+        let payload =
+            encode_insert_payload(i, key.as_bytes(), value.as_bytes(), i as u64, i % 2 == 0)
+                .unwrap();
         encode_frame(&mut buf, &payload);
     }
 
@@ -108,7 +113,13 @@ fn test_roundtrip_stress_many_records() {
         let (dec_payload, _) = read_frame(&mut cursor, &mut offset).unwrap().unwrap();
         let record = decode_record(&dec_payload).unwrap();
         match record {
-            Record::Insert { ns_id, key, value, expires_at, encrypted } => {
+            Record::Insert {
+                ns_id,
+                key,
+                value,
+                expires_at,
+                encrypted,
+            } => {
                 assert_eq!(ns_id, i);
                 assert_eq!(key, format!("stress_key_{}", i).as_bytes());
                 assert_eq!(value, format!("value_{}", i).as_bytes());
@@ -127,7 +138,7 @@ fn test_mixed_record_types_frame_roundtrip() {
 
     let p_insert = encode_insert_payload(1, b"k1", b"v1", 10, false).unwrap();
     let p_remove = encode_remove_payload(2, b"k2").unwrap();
-    let p_ns = encode_namespace_payload(3, b"ns3", &["idx".to_string()]);
+    let p_ns = encode_namespace_payload(3, b"ns3", &["idx".to_string()]).unwrap();
     let p_vlog = encode_vlog_insert_payload(4, b"k4", 1, 100, 200, 300).unwrap();
 
     encode_frame(&mut buf, &p_insert);
@@ -139,16 +150,28 @@ fn test_mixed_record_types_frame_roundtrip() {
     let mut cursor = std::io::Cursor::new(&buf);
 
     let (dec, _) = read_frame(&mut cursor, &mut offset).unwrap().unwrap();
-    assert!(matches!(decode_record(&dec).unwrap(), Record::Insert { ns_id: 1, .. }));
+    assert!(matches!(
+        decode_record(&dec).unwrap(),
+        Record::Insert { ns_id: 1, .. }
+    ));
 
     let (dec, _) = read_frame(&mut cursor, &mut offset).unwrap().unwrap();
-    assert!(matches!(decode_record(&dec).unwrap(), Record::Remove { ns_id: 2, .. }));
+    assert!(matches!(
+        decode_record(&dec).unwrap(),
+        Record::Remove { ns_id: 2, .. }
+    ));
 
     let (dec, _) = read_frame(&mut cursor, &mut offset).unwrap().unwrap();
-    assert!(matches!(decode_record(&dec).unwrap(), Record::Namespace { ns_id: 3, .. }));
+    assert!(matches!(
+        decode_record(&dec).unwrap(),
+        Record::Namespace { ns_id: 3, .. }
+    ));
 
     let (dec, _) = read_frame(&mut cursor, &mut offset).unwrap().unwrap();
-    assert!(matches!(decode_record(&dec).unwrap(), Record::VLogInsert { ns_id: 4, .. }));
+    assert!(matches!(
+        decode_record(&dec).unwrap(),
+        Record::VLogInsert { ns_id: 4, .. }
+    ));
 
     assert!(read_frame(&mut cursor, &mut offset).unwrap().is_none());
 }

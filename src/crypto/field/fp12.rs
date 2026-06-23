@@ -35,6 +35,27 @@ pub struct Fp12 {
     pub b: Fp6, // 虚部
 }
 
+fn fp6_mul_by_fp2(x: &Fp6, c: &Fp2) -> Fp6 {
+    Fp6 {
+        a: x.a.mul(c),
+        b: x.b.mul(c),
+        c: x.c.mul(c),
+    }
+}
+
+fn fp6_mul_by_sparse_v_v2(x: &Fp6, y1: &Fp2, y2: &Fp2) -> Fp6 {
+    let b0 = x.b.mul(y2).add(&x.c.mul(y1));
+    let b1 = x.a.mul(y1).add(&x.c.mul(y2).mul_by_i());
+    let b2 = x.a.mul(y2).add(&x.b.mul(y1));
+
+    // 稀疏乘数为 y1·v + y2·v²；v³ 项按 v³=u 规约到 Fp2 的 u-乘法。
+    Fp6 {
+        a: b0.mul_by_i(),
+        b: b1,
+        c: b2,
+    }
+}
+
 impl Fp12 {
     /// 零元
     pub fn zero(p: U256) -> Self {
@@ -170,23 +191,26 @@ impl Fp12 {
 
     /// 乘以稀疏线函数（R-ate Miller loop 核心运算）
     ///
-    /// 将 LineEval 的 3 个非零 Fp2 分量扩展为完整 Fp12，然后做全量乘法。
-    /// 比朴素 Fp12·Fp12 快约 4 倍（9→3 次 Fp2 乘法用于稀疏部分）。
+    /// LineEval 仅占 `a.a`、`b.b`、`b.c` 三个 Fp2 槽位，直接按稀疏形状展开，
+    /// 避免构造完整 Fp12 后触发三次全量 Fp6 乘法。
     pub fn mul_by_line(&self, l: &LineEval) -> Self {
-        let p = self.a.a.a.p;
-        let line_fp12 = Fp12 {
-            a: Fp6 {
-                a: l.a, // 1 槽
-                b: Fp2::zero(p),
-                c: Fp2::zero(p),
-            },
-            b: Fp6 {
-                a: Fp2::zero(p),
-                b: l.b, // v·w 槽
-                c: l.c, // v²·w 槽
-            },
+        let ac = fp6_mul_by_fp2(&self.a, &l.a);
+        let bd = fp6_mul_by_sparse_v_v2(&self.b, &l.b, &l.c);
+        let ad = fp6_mul_by_sparse_v_v2(&self.a, &l.b, &l.c);
+        let bc = fp6_mul_by_fp2(&self.b, &l.a);
+
+        // Fp12 中 w²=v，故实部需要把 bd 额外乘以 v：
+        // (x,y,z)·v = (z·u, x, y)，其中 Fp2 的 u-乘法由 mul_by_i 表示。
+        let bd_v = Fp6 {
+            a: bd.c.mul_by_i(),
+            b: bd.a,
+            c: bd.b,
         };
-        self.mul(&line_fp12)
+
+        Self {
+            a: ac.add(&bd_v),
+            b: ad.add(&bc),
+        }
     }
 
     /// u128 指数幂运算：self^exp，用于最终幂指数的 SM9 特定分解常量

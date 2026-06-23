@@ -134,6 +134,8 @@ fn final_exp_hard(f: &Fp12) -> Fp12 {
 
     // ── 第二组：9·(p+1) 相关项 ──
     let f_p = f.frobenius_p(); // f^p
+    let f_p2 = f_p.frobenius_p(); // f^{p^2}
+    let f_p3 = f_p2.frobenius_p(); // f^{p^3}
     let f_p1 = f.mul(&f_p); // f^{p+1}
     let f_9_p1 = cyclotomic_pow(&f_p1, SM9_NINE); // f^{9·(p+1)}
 
@@ -145,13 +147,11 @@ fn final_exp_hard(f: &Fp12) -> Fp12 {
     // ── 第四组：A2·(p^2 - A3·(p+1) + 2p) 相关项 ──
     let f_2p = f_p.sqr(); // f^{2p}
     let f_m = f_neg_a3_p1.mul(&f_2p); // f^{-A3·(p+1)+2p}
-    let f_p2 = f.frobenius_p2(); // f^{p^2}
     let f_p_var = f_p2.mul(&f_m); // f^{p^2-A3·(p+1)+2p}
     let f_q = cyclotomic_pow(&f_p_var, SM9_A2); // ...^{A2}
 
     // ── 第五组：最终合成 + p^3 贡献（来自 Frobenius_p3）──
     let f_r = f_q.mul(&f_l);
-    let f_p3 = f.frobenius_p3(); // f^{p^3}
     f_p3.mul(&f_r)
 }
 

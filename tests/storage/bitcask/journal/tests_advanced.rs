@@ -2,7 +2,6 @@
 ///
 /// 覆盖日志压缩/swap_file、多种记录类型恢复、WAL 持久化、
 /// Group commit 策略、多次 sync 循环、namespace 记录等场景。
-
 use pks_db::storage::bitcask::format;
 use pks_db::storage::bitcask::journal::{Journal, SyncPolicy};
 use std::sync::Arc;
@@ -15,7 +14,8 @@ fn test_wal_durability_reopen() {
 
     {
         let journal = Journal::open(&path, SyncPolicy::OnFlush).unwrap();
-        let p1 = format::encode_insert_payload(1, b"durable_key", b"durable_val", 0, false).unwrap();
+        let p1 =
+            format::encode_insert_payload(1, b"durable_key", b"durable_val", 0, false).unwrap();
         journal.append(&p1).unwrap();
         journal.sync().unwrap();
     }
@@ -26,7 +26,9 @@ fn test_wal_durability_reopen() {
 
     let r = format::decode_record(&records[0].0).unwrap();
     match r {
-        format::Record::Insert { ns_id, key, value, .. } => {
+        format::Record::Insert {
+            ns_id, key, value, ..
+        } => {
             assert_eq!(ns_id, 1);
             assert_eq!(key, b"durable_key");
             assert_eq!(value, b"durable_val");
@@ -44,7 +46,7 @@ fn test_recovery_mixed_record_types() {
 
     let p_insert = format::encode_insert_payload(1, b"ins_key", b"ins_val", 0, false).unwrap();
     let p_remove = format::encode_remove_payload(2, b"rm_key").unwrap();
-    let p_ns = format::encode_namespace_payload(3, b"my_ns", &["f1".to_string()]);
+    let p_ns = format::encode_namespace_payload(3, b"my_ns", &["f1".to_string()]).unwrap();
 
     journal.append(&p_insert).unwrap();
     journal.append(&p_remove).unwrap();
@@ -107,10 +109,7 @@ fn test_log_compaction_swap_file() {
 fn test_group_commit_policy() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("group_commit.journal");
-    let journal = Journal::open(
-        &path,
-        SyncPolicy::GroupCommit { max_batch: 4 },
-    ).unwrap();
+    let journal = Journal::open(&path, SyncPolicy::GroupCommit { max_batch: 4 }).unwrap();
 
     for i in 0..8 {
         let key = format!("gc_{}", i);
@@ -143,7 +142,8 @@ fn test_multiple_sync_cycles() {
         for i in 0..10 {
             let key = format!("c{}_k{}", cycle, i);
             let val = format!("c{}_v{}", cycle, i);
-            let p = format::encode_insert_payload(cycle, key.as_bytes(), val.as_bytes(), 0, false).unwrap();
+            let p = format::encode_insert_payload(cycle, key.as_bytes(), val.as_bytes(), 0, false)
+                .unwrap();
             journal.append(&p).unwrap();
         }
         journal.sync().unwrap();
@@ -178,7 +178,9 @@ fn test_namespace_record_in_journal() {
     let path = dir.path().join("ns_journal.journal");
     let journal = Journal::open(&path, SyncPolicy::OnFlush).unwrap();
 
-    let p_ns = format::encode_namespace_payload(10, b"users", &["email".to_string(), "name".to_string()]);
+    let p_ns =
+        format::encode_namespace_payload(10, b"users", &["email".to_string(), "name".to_string()])
+            .unwrap();
     journal.append(&p_ns).unwrap();
     journal.sync().unwrap();
 
@@ -187,7 +189,11 @@ fn test_namespace_record_in_journal() {
 
     let r = format::decode_record(&records[0].0).unwrap();
     match r {
-        format::Record::Namespace { ns_id, name, indexed_fields } => {
+        format::Record::Namespace {
+            ns_id,
+            name,
+            indexed_fields,
+        } => {
             assert_eq!(ns_id, 10);
             assert_eq!(name, b"users");
             assert_eq!(indexed_fields, vec!["email", "name"]);
@@ -256,7 +262,8 @@ fn test_batch_append_large_count() {
         .map(|i| {
             let key = format!("lbk_{:04}", i);
             let val = format!("lbv_{:04}", i);
-            format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), i as u64, false).unwrap()
+            format::encode_insert_payload(1, key.as_bytes(), val.as_bytes(), i as u64, false)
+                .unwrap()
         })
         .collect();
 

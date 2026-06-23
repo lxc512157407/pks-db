@@ -224,7 +224,10 @@ impl PiecewiseLinearIndex {
 
         // LAI v2: 记录查询范围并检查预测
         {
-            let mut pred = self.predictor.write().unwrap();
+            let mut pred = self
+                .predictor
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             let range = QueryRange {
                 low: key as f32 - 1.0,
                 high: key as f32 + 1.0,
@@ -263,11 +266,17 @@ impl PiecewiseLinearIndex {
 
     /// LAI v2: 预测下一个查询范围（用于预构建索引区域）
     pub fn predict_next_range(&self) -> Option<QueryRange> {
-        self.predictor.write().unwrap().predict()
+        self.predictor
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .predict()
     }
 
     /// LAI v2: 获取预测准确率
     pub fn prediction_accuracy(&self) -> f32 {
-        self.predictor.read().unwrap().accuracy()
+        self.predictor
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .accuracy()
     }
 }

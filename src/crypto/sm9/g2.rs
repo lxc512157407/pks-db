@@ -46,6 +46,25 @@ impl EcPoint2 {
     pub fn is_infinity(&self) -> bool {
         self.infinity
     }
+
+    /// 将 G2 有限仿射点按未压缩格式写入调用方缓冲区。
+    ///
+    /// 输出格式为 `0x04 || x.a || x.b || y.a || y.b`，总长 129 字节。
+    /// 该顺序与内部 `Fp2(a, b)` 表示保持一致，供缓存键、测试和后续显式序列化复用。
+    pub fn to_uncompressed_bytes_into(&self, out: &mut [u8; 129]) {
+        out[0] = 0x04;
+        out[1..33].copy_from_slice(&self.x.a.v.to_bytes_be());
+        out[33..65].copy_from_slice(&self.x.b.v.to_bytes_be());
+        out[65..97].copy_from_slice(&self.y.a.v.to_bytes_be());
+        out[97..129].copy_from_slice(&self.y.b.v.to_bytes_be());
+    }
+
+    /// 返回 G2 未压缩点编码。
+    pub fn to_uncompressed_bytes(&self) -> [u8; 129] {
+        let mut out = [0u8; 129];
+        self.to_uncompressed_bytes_into(&mut out);
+        out
+    }
 }
 
 /// SM9 扭转曲线参数 ξ = u
@@ -185,19 +204,15 @@ pub fn ec2_is_on_curve(point: &EcPoint2, curve: &Sm9Curve) -> bool {
     y2 == x3_b
 }
 
-/// 哈希到 G2 点（SM9 标准 hash-to-curve）
+/// 哈希到 G2 点（SM9 标准 hash-to-curve）的未完成内部实现。
 ///
 /// 使用 try-and-increment 方法将任意长度字节映射到 G2 点。
-/// 参考：GM/T 0044-2016 第 5.4.3 节
+/// 参考：GM/T 0044-2016 第 5.4.3 节。
 ///
-/// ⚠️ 已知缺陷（A-57）：本函数仅验证点在扭转曲线 E'(Fp2) 上，但**未乘
-/// G2 余因子 h2**（GM/T 0044 要求）。因此返回的点可能落在错误子群里，
-/// 导致配对结果坍缩为单位元，存在子群攻击风险。
-///
-/// 当前实现未在 sign/verify/wrap/unwrap 路径中调用（仅作为 pub API 导出）。
-/// 待补充 cofactor 清除（[h2]·P）后再移除 `#[deprecated]`。
-#[deprecated(note = "未乘 cofactor h2，存在子群攻击风险，待修复；详见 A-57")]
-pub fn hash_to_g2(msg: &[u8], curve: &Sm9Curve) -> EcPoint2 {
+/// 本函数仅验证点在扭转曲线 E'(Fp2) 上，但未乘 G2 余因子 h2，不能作为
+/// 公开密码学 API 使用。保留为 crate 内部实现草稿，直到补齐 cofactor 清除。
+#[allow(dead_code)]
+pub(crate) fn hash_to_g2(msg: &[u8], curve: &Sm9Curve) -> EcPoint2 {
     use super::super::sm3::Sm3Hash;
 
     let p = curve.p;

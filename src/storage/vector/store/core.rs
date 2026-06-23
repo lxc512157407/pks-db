@@ -266,6 +266,7 @@ impl VectorStore {
         }
         self.router.insert(id, vector);
         self.record_insert_event();
+        self.semantic_cache_optimizer.clear();
         true
     }
 

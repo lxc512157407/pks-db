@@ -1,76 +1,12 @@
-//! Fp 快速模乘 — Barrett 约简 + MULX 加速宽乘
+﻿//! Fp 快速模乘 — 平台宽乘 + 已验证 512-bit 约简
 //!
 //! 策略:
 //!   - x86_64 + BMI2: MULX 指令加速 256×256→512 宽乘
-//!   - 所有平台: Barrett 约简 (O(n) 乘法) 替代二进制长除法 (O(n²) 除法)
-//!
-//! Barrett 约简原理:
-//!   μ = ⌊2^512 / p⌋,  w = a·b (512-bit)
-//!   q = ⌊(w ≫ 256)·μ ≫ 256⌋,  r = w - q·p,  r ∈ [0, 3p)
-//!   最多减 2 次 p
+//!   - 默认约简复用 `U512::mod_reduce`，避免 Barrett 估商偏大时产生负余数截断
 
 use super::super::big_int::{U256, U512};
 
-// ═══════════════════════════════════════════════════════════════
-// Barrett 常量（SM9 BN256 模数 p）
-// ═══════════════════════════════════════════════════════════════
-
-/// μ = ⌊2^512 / p⌋，p 为 SM9 BN256 素数
-///
-/// p = 0xB6400000_02A3A6F1_D603AB4F_F58EC745_21F2934B_1A7AEEDB_E56F9B27_E351457D
-///
-/// μ 为 257 位，存储为 [u64; 5]（低 64 位在前）
-const MU: [u64; 5] = [
-    0x5A691106F4BDE2FE,
-    0x46C17FEFB6518782,
-    0x08F32AEADEDB35EF,
-    0x9FC52B32F84B49AA,
-    0x0000000000000001,
-];
-
-// ═══════════════════════════════════════════════════════════════
-// Barrett 约简
-// ═══════════════════════════════════════════════════════════════
-
-/// Barrett 约简：给定 512-bit w，返回 w mod p
-fn barrett_reduce(w: &U512, p: &U256, mu: &[u64; 5]) -> U256 {
-    // q = ⌊(w ≫ 256) · μ ≫ 256⌋
-    let w_hi = U256::new(w.words[4], w.words[5], w.words[6], w.words[7]);
-    let q = barrett_quotient(&w_hi, mu);
-
-    // r = w - q * p（512-bit 减法）
-    let qp = mul_256x256(&q, p);
-    let r = sub_512(&w.words, &qp);
-
-    // r < 3p，减至 < p
-    let mut ru = U256::new(r[0], r[1], r[2], r[3]);
-    let has_hi = r[4] != 0 || r[5] != 0 || r[6] != 0 || r[7] != 0;
-    if has_hi || !ru.lt(p) {
-        let (sub, _) = U256::sub_words(&ru.words, &p.words);
-        ru = U256::new(sub[0], sub[1], sub[2], sub[3]);
-    }
-    if !ru.lt(p) {
-        let (sub, _) = U256::sub_words(&ru.words, &p.words);
-        ru = U256::new(sub[0], sub[1], sub[2], sub[3]);
-    }
-    ru
-}
-
-/// q = ⌊w_hi · μ ≫ 256⌋（256 × 257 → 513 bits，取高 256 位）
-fn barrett_quotient(w_hi: &U256, mu: &[u64; 5]) -> U256 {
-    let mut prod = [0u64; 9];
-    for i in 0..4 {
-        let mut carry: u128 = 0;
-        for j in 0..5 {
-            let p = (w_hi.words[i] as u128) * (mu[j] as u128) + (prod[i + j] as u128) + carry;
-            prod[i + j] = p as u64;
-            carry = p >> 64;
-        }
-        prod[i + 4] = (prod[i + 4] as u128 + carry) as u64;
-    }
-    // ⌊prod / 2^256⌋ = prod[4..8]
-    U256::new(prod[4], prod[5], prod[6], prod[7])
-}
+pub use super::montgomery_types::{Fp12Mont, Fp2Mont, Fp6Mont, FpMont};
 
 /// 256×256 → 512 宽乘（纯 Rust）
 fn mul_256x256(a: &U256, b: &U256) -> [u64; 8] {
@@ -87,19 +23,6 @@ fn mul_256x256(a: &U256, b: &U256) -> [u64; 8] {
     r
 }
 
-/// 512 - 512 减法
-fn sub_512(a: &[u64; 8], b: &[u64; 8]) -> [u64; 8] {
-    let mut result = [0u64; 8];
-    let mut borrow = 0u64;
-    for i in 0..8 {
-        let (d1, b1) = a[i].overflowing_sub(b[i]);
-        let (d2, b2) = d1.overflowing_sub(borrow);
-        result[i] = d2;
-        borrow = (b1 as u64) | (b2 as u64);
-    }
-    result
-}
-
 // ═══════════════════════════════════════════════════════════════
 // x86_64 MULX 加速宽乘
 // ═══════════════════════════════════════════════════════════════
@@ -111,7 +34,7 @@ fn has_bmi2() -> bool {
 }
 
 #[inline]
-#[cfg(all(target_arch = "x86_64", target_env = "msvc"))]
+#[cfg(all(feature = "manual-bench", target_arch = "x86_64", target_env = "msvc"))]
 fn has_bmi2_adx() -> bool {
     std::arch::is_x86_feature_detected!("bmi2") && std::arch::is_x86_feature_detected!("adx")
 }
@@ -538,143 +461,12 @@ fn add_mul_limb(acc_limb: &mut u64, x: u64, y: u64, carry: u64) -> u64 {
     (acc >> 64) as u64
 }
 
-#[cfg(all(target_arch = "x86_64", target_env = "msvc"))]
-#[target_feature(enable = "bmi2,adx")]
-unsafe fn add_mul_limb_mulx_msvc(acc_limb: &mut u64, x: u64, y: u64, carry: u64) -> u64 {
-    let old = *acc_limb;
-    let sum: u64;
-    let new_carry: u64;
-    std::arch::asm!(
-        "mov rdx, {x}",
-        "mulx {sum}, {new_carry}, {y}",
-        "xor ecx, ecx",
-        "adcx {sum}, {old}",
-        "adox {sum}, {carry}",
-        "adcx {new_carry}, rcx",
-        "adox {new_carry}, rcx",
-        x = in(reg) x,
-        y = in(reg) y,
-        old = in(reg) old,
-        carry = in(reg) carry,
-        sum = out(reg) sum,
-        new_carry = out(reg) new_carry,
-        out("rdx") _,
-        out("rcx") _,
-        options(nostack),
-    );
-
-    *acc_limb = sum;
-    new_carry
-}
-
 #[inline(always)]
 fn add_mul_vvw_4_at<const O: usize>(t: &mut [u64; 8], x: &[u64; 4], y: u64) -> u64 {
     let c0 = add_mul_limb(&mut t[O], x[0], y, 0);
     let c1 = add_mul_limb(&mut t[O + 1], x[1], y, c0);
     let c2 = add_mul_limb(&mut t[O + 2], x[2], y, c1);
     add_mul_limb(&mut t[O + 3], x[3], y, c2)
-}
-
-#[cfg(all(target_arch = "x86_64", target_env = "msvc"))]
-#[target_feature(enable = "bmi2,adx")]
-unsafe fn add_mul_vvw_4_window_mulx_msvc(
-    t0: &mut u64,
-    t1: &mut u64,
-    t2: &mut u64,
-    t3: &mut u64,
-    x: &[u64; 4],
-    y: u64,
-) -> u64 {
-    let mut w0 = *t0;
-    let mut w1 = *t1;
-    let mut w2 = *t2;
-    let mut w3 = *t3;
-    let mut c = 0u64;
-    let lo: u64;
-    let hi: u64;
-
-    std::arch::asm!(
-        "mov rdx, {y}",
-        "xor ecx, ecx",
-
-        "mulx {lo}, {hi}, {x0}",
-        "adcx {lo}, {w0}",
-        "adox {lo}, {c}",
-        "adcx {hi}, rcx",
-        "adox {hi}, rcx",
-        "mov {w0}, {lo}",
-        "mov {c}, {hi}",
-        "xor ecx, ecx",
-
-        "mulx {lo}, {hi}, {x1}",
-        "adcx {lo}, {w1}",
-        "adox {lo}, {c}",
-        "adcx {hi}, rcx",
-        "adox {hi}, rcx",
-        "mov {w1}, {lo}",
-        "mov {c}, {hi}",
-        "xor ecx, ecx",
-
-        "mulx {lo}, {hi}, {x2}",
-        "adcx {lo}, {w2}",
-        "adox {lo}, {c}",
-        "adcx {hi}, rcx",
-        "adox {hi}, rcx",
-        "mov {w2}, {lo}",
-        "mov {c}, {hi}",
-        "xor ecx, ecx",
-
-        "mulx {lo}, {hi}, {x3}",
-        "adcx {lo}, {w3}",
-        "adox {lo}, {c}",
-        "adcx {hi}, rcx",
-        "adox {hi}, rcx",
-        "mov {w3}, {lo}",
-        "mov {c}, {hi}",
-
-        y = in(reg) y,
-        x0 = in(reg) x[0],
-        x1 = in(reg) x[1],
-        x2 = in(reg) x[2],
-        x3 = in(reg) x[3],
-        w0 = inout(reg) w0,
-        w1 = inout(reg) w1,
-        w2 = inout(reg) w2,
-        w3 = inout(reg) w3,
-        c = inout(reg) c,
-        lo = out(reg) lo,
-        hi = out(reg) hi,
-        out("rdx") _,
-        out("rcx") _,
-        options(nostack),
-    );
-
-    *t0 = w0;
-    *t1 = w1;
-    *t2 = w2;
-    *t3 = w3;
-    c
-}
-
-#[cfg(all(target_arch = "x86_64", target_env = "msvc"))]
-#[target_feature(enable = "bmi2,adx")]
-unsafe fn add_mul_vvw_4_at_mulx_msvc<const O: usize>(
-    t: &mut [u64; 8],
-    x: &[u64; 4],
-    y: u64,
-) -> u64 {
-    // Phase 3D 汇编第五小步：把原来 4 次单 limb helper 合并为一个 4-limb asm 块。
-    // 主要思路是保留 Word-by-Word 的语义，同时减少 Rust 函数边界和寄存器搬移。
-    let mut t0 = t[O];
-    let mut t1 = t[O + 1];
-    let mut t2 = t[O + 2];
-    let mut t3 = t[O + 3];
-    let c = add_mul_vvw_4_window_mulx_msvc(&mut t0, &mut t1, &mut t2, &mut t3, x, y);
-    t[O] = t0;
-    t[O + 1] = t1;
-    t[O + 2] = t2;
-    t[O + 3] = t3;
-    c
 }
 
 #[inline(always)]
@@ -698,7 +490,7 @@ fn montgomery_wbw_round<const I: usize>(
 // 也不能加 #[inline]——release-no-LTO 下 LLVM 可能不内联，导致 #[target_feature]
 // 函数边界处 asm 寄存器约束处理异常（ACCESS_VIOLATION）。改为不加 inline 属性，
 // 让它作为独立函数调用。函数调用开销（~3-5 cycles）远小于 4-limb MULX+ADX 工作量。
-#[cfg(all(target_arch = "x86_64", target_env = "msvc"))]
+#[cfg(all(feature = "manual-bench", target_arch = "x86_64", target_env = "msvc"))]
 #[target_feature(enable = "bmi2,adx")]
 unsafe fn montgomery_wbw_round_fused_mulx_msvc(
     t0: &mut u64,
@@ -719,12 +511,6 @@ unsafe fn montgomery_wbw_round_fused_mulx_msvc(
     let mut w1 = *t1;
     let mut w2 = *t2;
     let mut w3 = *t3;
-    let mut c1 = 0u64;
-    let mut c2 = 0u64;
-    let lo: u64;
-    let hi: u64;
-    let m: u64;
-    let m_hi: u64;
     let round_sum: u64;
     let cf: u8;
     let of: u8;
@@ -823,8 +609,8 @@ unsafe fn montgomery_wbw_round_fused_mulx_msvc(
         w1 = inout(reg) w1,
         w2 = inout(reg) w2,
         w3 = inout(reg) w3,
-        c1 = inout(reg) c1,
-        c2 = inout(reg) c2,
+        c1 = inout(reg) 0u64 => _,
+        c2 = inout(reg) 0u64 => _,
         // Phase 3D 踩坑修复：lo/hi/m/m_hi/round_sum 必须用 out(reg) 而非 lateout(reg)。
         // lateout 允许编译器把它们与 in(reg) 输入（如 a_ptr）重叠到同一物理寄存器。
         // 但 lo/hi 从第一条 mulx 就开始写入，远早于 a_ptr 被消费完——
@@ -833,10 +619,10 @@ unsafe fn montgomery_wbw_round_fused_mulx_msvc(
         // out(reg) 禁止与任何 in/inout 操作数重叠，彻底消除该隐患。
         // cf/of 同理改为 out(reg_byte)，防止 setc/seto 的字节写入破坏
         // 与其他操作数共享的完整寄存器。
-        lo = out(reg) lo,
-        hi = out(reg) hi,
-        m = out(reg) m,
-        m_hi = out(reg) m_hi,
+        lo = out(reg) _,
+        hi = out(reg) _,
+        m = out(reg) _,
+        m_hi = out(reg) _,
         round_sum = out(reg) round_sum,
         cf = out(reg_byte) cf,
         of = out(reg_byte) of,
@@ -852,7 +638,7 @@ unsafe fn montgomery_wbw_round_fused_mulx_msvc(
     (round_sum, (cf | of) as u64)
 }
 
-#[cfg(all(target_arch = "x86_64", target_env = "msvc"))]
+#[cfg(all(feature = "manual-bench", target_arch = "x86_64", target_env = "msvc"))]
 #[target_feature(enable = "bmi2,adx")]
 unsafe fn montgomery_wbw_round_mulx_msvc<const I: usize>(
     t: &mut [u64; 8],
@@ -885,49 +671,6 @@ fn add64_with_carry(a: u64, b: u64, carry: u64) -> (u64, u64) {
     let (s1, c1) = a.overflowing_add(b);
     let (s2, c2) = s1.overflowing_add(carry);
     (s2, (c1 as u64) | (c2 as u64))
-}
-
-#[cfg(all(target_arch = "x86_64", target_env = "msvc"))]
-#[target_feature(enable = "bmi2")]
-unsafe fn mul_low_mulx_msvc(a: u64, b: u64) -> u64 {
-    let lo: u64;
-    let hi: u64;
-    std::arch::asm!(
-        "mov rdx, {a}",
-        "mulx {lo}, {hi}, {b}",
-        a = in(reg) a,
-        b = in(reg) b,
-        lo = out(reg) lo,
-        hi = out(reg) hi,
-        out("rdx") _,
-        options(nostack),
-    );
-    lo
-}
-
-#[cfg(all(target_arch = "x86_64", target_env = "msvc"))]
-#[target_feature(enable = "adx")]
-unsafe fn add64_with_carry_adx_msvc(a: u64, b: u64, carry: u64) -> (u64, u64) {
-    let sum: u64;
-    let cf: u8;
-    let of: u8;
-    std::arch::asm!(
-        "xor ecx, ecx",
-        "mov {sum}, {a}",
-        "adcx {sum}, {b}",
-        "adox {sum}, {carry}",
-        "setc {cf}",
-        "seto {of}",
-        a = in(reg) a,
-        b = in(reg) b,
-        carry = in(reg) carry,
-        sum = out(reg) sum,
-        cf = out(reg_byte) cf,
-        of = out(reg_byte) of,
-        out("rcx") _,
-        options(nostack),
-    );
-    (sum, (cf | of) as u64)
 }
 
 fn subtract_p_with_head(x: [u64; 4], head: u64, p: &U256) -> U256 {
@@ -1026,7 +769,7 @@ fn montgomery_mul_cios_unrolled_rust(a: &U256, b: &U256, p: &U256) -> U256 {
     subtract_p_with_head([t[4], t[5], t[6], t[7]], carry, p)
 }
 
-#[cfg(all(target_arch = "x86_64", target_env = "msvc"))]
+#[cfg(all(feature = "manual-bench", target_arch = "x86_64", target_env = "msvc"))]
 #[target_feature(enable = "bmi2,adx")]
 #[allow(dead_code)]
 unsafe fn montgomery_mul_cios_msvc_asm_unchecked(a: &U256, b: &U256, p: &U256) -> U256 {
@@ -1060,7 +803,7 @@ pub fn montgomery_mul_cios_asm_experiment(a: &U256, b: &U256, p: &U256) -> U256 
     // 允许编译器把它们与 in(reg) 的 a_ptr/p_ptr 重叠到同一物理寄存器，
     // 导致中途 mulx 输出覆盖指针 → ACCESS_VIOLATION。
     // 修复：全部改为 out(reg)/out(reg_byte)，禁止与任何输入重叠。
-    #[cfg(all(target_arch = "x86_64", target_env = "msvc"))]
+    #[cfg(all(feature = "manual-bench", target_arch = "x86_64", target_env = "msvc"))]
     {
         if has_bmi2_adx() {
             unsafe {
@@ -1073,7 +816,15 @@ pub fn montgomery_mul_cios_asm_experiment(a: &U256, b: &U256, p: &U256) -> U256 
 }
 
 pub fn montgomery_mul_cios(a: &U256, b: &U256, p: &U256) -> U256 {
-    montgomery_mul_cios_unrolled_rust(a, b, p)
+    #[cfg(all(feature = "manual-bench", target_arch = "x86_64", target_env = "msvc"))]
+    {
+        montgomery_mul_cios_asm_experiment(a, b, p)
+    }
+
+    #[cfg(not(all(feature = "manual-bench", target_arch = "x86_64", target_env = "msvc")))]
+    {
+        montgomery_mul_cios_unrolled_rust(a, b, p)
+    }
 }
 
 /// 转入 Montgomery 域：x → xR mod p。
@@ -1090,461 +841,6 @@ pub fn from_montgomery(x: &U256, p: &U256) -> U256 {
 /// Montgomery 域平方：a²R⁻¹ mod p。
 pub fn montgomery_sqr_cios(a: &U256, p: &U256) -> U256 {
     montgomery_mul_cios(a, a, p)
-}
-
-/// Phase 3B 试验类型：Montgomery 域 Fp。
-///
-/// `v` 始终保存 `xR mod p`。该类型暂不接入主 `Fp` 路径，
-/// 只用于验证 Montgomery 表示在 Fp 层的完整语义。
-///
-/// 主要思路：先把域表示边界显式化，所有出入口都通过 `new()` / `to_u256()`。
-/// 这样后续迁移 Fp2/Fp6/Fp12 时，测试能立刻发现“普通域和 Montgomery 域混用”的问题。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FpMont {
-    v: U256,
-    p: U256,
-}
-
-impl FpMont {
-    pub fn new(x: U256, p: U256) -> Self {
-        Self {
-            v: to_montgomery(&x, &p),
-            p,
-        }
-    }
-
-    pub fn zero(p: U256) -> Self {
-        Self::new(U256::ZERO, p)
-    }
-
-    pub fn one(p: U256) -> Self {
-        Self::new(U256::ONE, p)
-    }
-
-    pub fn from_montgomery_raw(v: U256, p: U256) -> Self {
-        Self { v, p }
-    }
-
-    pub fn to_u256(&self) -> U256 {
-        from_montgomery(&self.v, &self.p)
-    }
-
-    pub fn add(&self, other: &Self) -> Self {
-        Self {
-            v: self.v.add_mod(&other.v, &self.p),
-            p: self.p,
-        }
-    }
-
-    pub fn sub(&self, other: &Self) -> Self {
-        Self {
-            v: self.v.sub_mod(&other.v, &self.p),
-            p: self.p,
-        }
-    }
-
-    pub fn neg(&self) -> Self {
-        Self {
-            v: U256::ZERO.sub_mod(&self.v, &self.p),
-            p: self.p,
-        }
-    }
-
-    pub fn mul(&self, other: &Self) -> Self {
-        Self {
-            v: montgomery_mul_cios(&self.v, &other.v, &self.p),
-            p: self.p,
-        }
-    }
-
-    pub fn sqr(&self) -> Self {
-        Self {
-            v: montgomery_sqr_cios(&self.v, &self.p),
-            p: self.p,
-        }
-    }
-
-    pub fn inv(&self) -> Self {
-        Self::new(self.to_u256().inv_mod(&self.p), self.p)
-    }
-}
-
-/// Phase 3B 试验类型：Montgomery 域 Fp2，元素为 a + b·u，u² = -2。
-///
-/// 踩坑记录：SM9 这里的二次扩域不是常见的 `i²=-1`，而是 `u²=-2`。
-/// 之前 Fp6/Fp12 曾因扩域规约因子漏乘导致配对双线性失败，所以 Fp2Mont
-/// 必须逐项对照现有 Fp2 的 `mul/sqr/mul_by_i/conj` 语义，不能只测加减法。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Fp2Mont {
-    a: FpMont,
-    b: FpMont,
-    p: U256,
-}
-
-impl Fp2Mont {
-    pub fn new(a: U256, b: U256, p: U256) -> Self {
-        Self {
-            a: FpMont::new(a, p),
-            b: FpMont::new(b, p),
-            p,
-        }
-    }
-
-    pub fn zero(p: U256) -> Self {
-        Self::new(U256::ZERO, U256::ZERO, p)
-    }
-
-    pub fn one(p: U256) -> Self {
-        Self::new(U256::ONE, U256::ZERO, p)
-    }
-
-    pub fn to_u256_pair(&self) -> (U256, U256) {
-        (self.a.to_u256(), self.b.to_u256())
-    }
-
-    pub fn add(&self, other: &Self) -> Self {
-        Self {
-            a: self.a.add(&other.a),
-            b: self.b.add(&other.b),
-            p: self.p,
-        }
-    }
-
-    pub fn sub(&self, other: &Self) -> Self {
-        Self {
-            a: self.a.sub(&other.a),
-            b: self.b.sub(&other.b),
-            p: self.p,
-        }
-    }
-
-    pub fn neg(&self) -> Self {
-        Self {
-            a: self.a.neg(),
-            b: self.b.neg(),
-            p: self.p,
-        }
-    }
-
-    pub fn mul(&self, other: &Self) -> Self {
-        let ac = self.a.mul(&other.a);
-        let bd = self.b.mul(&other.b);
-        let ad = self.a.mul(&other.b);
-        let bc = self.b.mul(&other.a);
-        let two = FpMont::new(U256::new(2, 0, 0, 0), self.p);
-        Self {
-            a: ac.sub(&bd.mul(&two)),
-            b: ad.add(&bc),
-            p: self.p,
-        }
-    }
-
-    pub fn sqr(&self) -> Self {
-        let ab = self.a.mul(&self.b);
-        let a2 = self.a.sqr();
-        let b2 = self.b.sqr();
-        let two = FpMont::new(U256::new(2, 0, 0, 0), self.p);
-        Self {
-            a: a2.sub(&b2.mul(&two)),
-            b: ab.add(&ab),
-            p: self.p,
-        }
-    }
-
-    pub fn mul_by_i(&self) -> Self {
-        let two = FpMont::new(U256::new(2, 0, 0, 0), self.p);
-        Self {
-            a: self.b.neg().mul(&two),
-            b: self.a,
-            p: self.p,
-        }
-    }
-
-    pub fn conj(&self) -> Self {
-        Self {
-            a: self.a,
-            b: self.b.neg(),
-            p: self.p,
-        }
-    }
-
-    pub fn inv(&self) -> Self {
-        let two = FpMont::new(U256::new(2, 0, 0, 0), self.p);
-        let norm = self.a.sqr().add(&self.b.sqr().mul(&two));
-        let norm_inv = norm.inv();
-        Self {
-            a: self.a.mul(&norm_inv),
-            b: self.b.neg().mul(&norm_inv),
-            p: self.p,
-        }
-    }
-}
-
-/// Phase 3B 试验类型：Montgomery 域 Fp6，元素为 a + b·v + c·v²，v³ = u。
-///
-/// 踩坑记录：Fp6 的规约不是 `v³=1`，而是 `v³=u`，其中 u 是 Fp2 的虚部基元。
-/// 之前 Fp6::inv 漏掉范数里的 `·u` 规约，直接导致 Fp12::inv 和配对双线性失败。
-/// 所以这里即使只是试验类型，也必须实现并测试 `inv()`，不能只验证乘法/平方。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Fp6Mont {
-    pub a: Fp2Mont,
-    pub b: Fp2Mont,
-    pub c: Fp2Mont,
-    p: U256,
-}
-
-impl Fp6Mont {
-    pub fn new(a: (U256, U256), b: (U256, U256), c: (U256, U256), p: U256) -> Self {
-        Self {
-            a: Fp2Mont::new(a.0, a.1, p),
-            b: Fp2Mont::new(b.0, b.1, p),
-            c: Fp2Mont::new(c.0, c.1, p),
-            p,
-        }
-    }
-
-    pub fn zero(p: U256) -> Self {
-        Self::new(
-            (U256::ZERO, U256::ZERO),
-            (U256::ZERO, U256::ZERO),
-            (U256::ZERO, U256::ZERO),
-            p,
-        )
-    }
-
-    pub fn one(p: U256) -> Self {
-        Self::new(
-            (U256::ONE, U256::ZERO),
-            (U256::ZERO, U256::ZERO),
-            (U256::ZERO, U256::ZERO),
-            p,
-        )
-    }
-
-    pub fn to_u256_triple(&self) -> ((U256, U256), (U256, U256), (U256, U256)) {
-        (
-            self.a.to_u256_pair(),
-            self.b.to_u256_pair(),
-            self.c.to_u256_pair(),
-        )
-    }
-
-    pub fn add(&self, other: &Self) -> Self {
-        Self {
-            a: self.a.add(&other.a),
-            b: self.b.add(&other.b),
-            c: self.c.add(&other.c),
-            p: self.p,
-        }
-    }
-
-    pub fn sub(&self, other: &Self) -> Self {
-        Self {
-            a: self.a.sub(&other.a),
-            b: self.b.sub(&other.b),
-            c: self.c.sub(&other.c),
-            p: self.p,
-        }
-    }
-
-    pub fn neg(&self) -> Self {
-        Self {
-            a: self.a.neg(),
-            b: self.b.neg(),
-            c: self.c.neg(),
-            p: self.p,
-        }
-    }
-
-    pub fn mul(&self, other: &Self) -> Self {
-        let aa = self.a.mul(&other.a);
-        let bb = self.b.mul(&other.b);
-        let cc = self.c.mul(&other.c);
-        let t0 = self.a.mul(&other.b).add(&self.b.mul(&other.a));
-        let t1 = self.a.mul(&other.c).add(&self.c.mul(&other.a)).add(&bb);
-        let t2 = self.b.mul(&other.c).add(&self.c.mul(&other.b));
-        Self {
-            a: aa.add(&t2.mul_by_i()),
-            b: t0.add(&cc.mul_by_i()),
-            c: t1,
-            p: self.p,
-        }
-    }
-
-    pub fn sqr(&self) -> Self {
-        let s0 = self.a.mul(&self.a);
-        let s1 = self.a.mul(&self.b).add(&self.a.mul(&self.b));
-        let s2 = self.a.sub(&self.b).add(&self.c).sqr();
-        let bc = self.b.mul(&self.c);
-        let s3 = bc.add(&bc);
-        let s4 = self.c.sqr();
-        Self {
-            a: s0.add(&s3.mul_by_i()),
-            b: s1.add(&s4.mul_by_i()),
-            c: s1.add(&s2).add(&s3).sub(&s0).sub(&s4),
-            p: self.p,
-        }
-    }
-
-    pub fn inv(&self) -> Self {
-        let t0 = self.a.sqr().sub(&self.b.mul(&self.c).mul_by_i());
-        let t1 = self.c.sqr().mul_by_i().sub(&self.a.mul(&self.b));
-        let t2 = self.b.sqr().sub(&self.a.mul(&self.c));
-        let bt2_plus_ct1 = self.b.mul(&t2).add(&self.c.mul(&t1));
-        let t = self.a.mul(&t0).add(&bt2_plus_ct1.mul_by_i());
-        let t_inv = t.inv();
-        Self {
-            a: t0.mul(&t_inv),
-            b: t1.mul(&t_inv),
-            c: t2.mul(&t_inv),
-            p: self.p,
-        }
-    }
-
-    pub fn mul_by_v(&self) -> Self {
-        Self {
-            a: self.c.mul_by_i(),
-            b: self.a,
-            c: self.b,
-            p: self.p,
-        }
-    }
-}
-
-/// Phase 3B 试验类型：Montgomery 域 Fp12，元素为 a + b·w，w² = v。
-///
-/// 踩坑记录：Fp12 的二次扩张不是 `w²=-1`，而是 `w²=v`。
-/// 因此 `bd·w²` / `b²·w²` 需要在 Fp6 中执行 `·v`，槽位变换为
-/// `(x,y,z)·v = (z·u, x, y)`。这条链路同时依赖 Fp2 的 `u²=-2` 和
-/// Fp6 的 `v³=u`，是配对/Frobenius/final exponentiation 的核心风险点。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Fp12Mont {
-    pub a: Fp6Mont,
-    pub b: Fp6Mont,
-    p: U256,
-}
-
-impl Fp12Mont {
-    pub fn new(
-        a: ((U256, U256), (U256, U256), (U256, U256)),
-        b: ((U256, U256), (U256, U256), (U256, U256)),
-        p: U256,
-    ) -> Self {
-        Self {
-            a: Fp6Mont::new(a.0, a.1, a.2, p),
-            b: Fp6Mont::new(b.0, b.1, b.2, p),
-            p,
-        }
-    }
-
-    pub fn zero(p: U256) -> Self {
-        Self::new(
-            (
-                (U256::ZERO, U256::ZERO),
-                (U256::ZERO, U256::ZERO),
-                (U256::ZERO, U256::ZERO),
-            ),
-            (
-                (U256::ZERO, U256::ZERO),
-                (U256::ZERO, U256::ZERO),
-                (U256::ZERO, U256::ZERO),
-            ),
-            p,
-        )
-    }
-
-    pub fn one(p: U256) -> Self {
-        Self::new(
-            (
-                (U256::ONE, U256::ZERO),
-                (U256::ZERO, U256::ZERO),
-                (U256::ZERO, U256::ZERO),
-            ),
-            (
-                (U256::ZERO, U256::ZERO),
-                (U256::ZERO, U256::ZERO),
-                (U256::ZERO, U256::ZERO),
-            ),
-            p,
-        )
-    }
-
-    pub fn to_u256_pair(
-        &self,
-    ) -> (
-        ((U256, U256), (U256, U256), (U256, U256)),
-        ((U256, U256), (U256, U256), (U256, U256)),
-    ) {
-        (self.a.to_u256_triple(), self.b.to_u256_triple())
-    }
-
-    pub fn add(&self, other: &Self) -> Self {
-        Self {
-            a: self.a.add(&other.a),
-            b: self.b.add(&other.b),
-            p: self.p,
-        }
-    }
-
-    pub fn sub(&self, other: &Self) -> Self {
-        Self {
-            a: self.a.sub(&other.a),
-            b: self.b.sub(&other.b),
-            p: self.p,
-        }
-    }
-
-    pub fn neg(&self) -> Self {
-        Self {
-            a: self.a.neg(),
-            b: self.b.neg(),
-            p: self.p,
-        }
-    }
-
-    pub fn mul(&self, other: &Self) -> Self {
-        let ac = self.a.mul(&other.a);
-        let bd = self.b.mul(&other.b);
-        let t = self.a.add(&self.b);
-        let t2 = other.a.add(&other.b);
-        let ad_bc = t.mul(&t2).sub(&ac).sub(&bd);
-        Self {
-            a: ac.add(&bd.mul_by_v()),
-            b: ad_bc,
-            p: self.p,
-        }
-    }
-
-    pub fn sqr(&self) -> Self {
-        let s0 = self.a.sqr();
-        let s1 = self.a.mul(&self.b).add(&self.a.mul(&self.b));
-        let s2 = self.b.sqr();
-        Self {
-            a: s0.add(&s2.mul_by_v()),
-            b: s1,
-            p: self.p,
-        }
-    }
-
-    pub fn inv(&self) -> Self {
-        let a2 = self.a.sqr();
-        let b2 = self.b.sqr();
-        let norm = a2.sub(&b2.mul_by_v());
-        let norm_inv = norm.inv();
-        Self {
-            a: self.a.mul(&norm_inv),
-            b: self.b.neg().mul(&norm_inv),
-            p: self.p,
-        }
-    }
-
-    pub fn conj(&self) -> Self {
-        Self {
-            a: self.a,
-            b: self.b.neg(),
-            p: self.p,
-        }
-    }
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -1565,17 +861,17 @@ pub fn mul_wide_fast(a: &U256, b: &U256) -> [u64; 8] {
     // 踩坑记录：MSVC 的 MULX/ADCX/ADOX Comba 实验路径已验证正确，
     // 但当前 4×4 宽乘规模太小，手写版没有形成长距离双 carry chain，
     // 还引入了额外 flag 依赖和寄存器搬移，benchmark 慢于 LLVM 生成的纯 Rust/u128 路径。
-    // 按 plan20 决策：默认热路径先保持稳定 Barrett，Phase 3 CIOS 稳定后再做汇编优化。
+    // 按 plan20 决策：默认热路径保留快速宽乘，约简交给已验证的 U512::mod_reduce。
     mul_256x256(a, b)
 }
 
 /// 快速模乘：(a · b) mod p
 ///
-/// x86_64 + BMI2: MULX 加速宽乘 + Barrett 约简
-/// 其他平台: 纯 Rust Barrett 约简
+/// x86_64 + BMI2/MSVC fallback 仍复用快速 256×256 宽乘；约简阶段使用
+/// 已验证的 `U512::mod_reduce`，避免 Barrett 估商偏大时产生负余数截断。
 pub fn mul_mod_fast(a: &U256, b: &U256, p: &U256) -> U256 {
     let wide = mul_wide_fast(a, b);
-    barrett_reduce(&U512 { words: wide }, p, &MU)
+    U512 { words: wide }.mod_reduce(p)
 }
 
 /// 快速模平方：(a²) mod p
@@ -1592,7 +888,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(all(target_arch = "x86_64", target_env = "msvc"))]
+    #[cfg(all(feature = "manual-bench", target_arch = "x86_64", target_env = "msvc"))]
     fn msvc_mulx_adx_comba_matches_reference() {
         if !std::arch::is_x86_feature_detected!("bmi2")
             || !std::arch::is_x86_feature_detected!("adx")

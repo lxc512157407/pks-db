@@ -64,6 +64,7 @@ impl DiskAnnIndex {
     /// Build index from vectors
     pub fn build(&mut self, vectors: &[(u64, Vec<f32>)]) {
         self.vectors.clear();
+        self.layout_order = vectors.iter().map(|(id, _)| *id).collect();
         if self.keep_vectors_in_memory {
             for (id, vec) in vectors {
                 self.vectors.insert(*id, vec.clone());
@@ -155,11 +156,45 @@ impl DiskAnnIndex {
         self.graph.pq_codec.config.compression_ratio()
     }
 
+    /// 返回 SSD 写入/预取应使用的节点布局顺序。
+    pub fn layout_order(&self) -> &[u64] {
+        &self.layout_order
+    }
+
     /// Save index to file
     pub fn save(&self, path: &Path) -> io::Result<()> {
+        let ordered = self.with_vectors_in_layout_order();
         let file = std::fs::File::create(path)?;
         let writer = std::io::BufWriter::new(file);
-        serde_json::to_writer(writer, self).map_err(io::Error::other)
+        serde_json::to_writer(writer, &ordered).map_err(io::Error::other)
+    }
+
+    fn with_vectors_in_layout_order(&self) -> Self {
+        if self.layout_order.is_empty() || self.vectors.is_empty() {
+            return self.clone_for_save();
+        }
+        let mut ordered = HashMap::with_capacity(self.vectors.len());
+        for id in &self.layout_order {
+            if let Some(vector) = self.vectors.get(id) {
+                ordered.insert(*id, vector.clone());
+            }
+        }
+        for (id, vector) in &self.vectors {
+            ordered.entry(*id).or_insert_with(|| vector.clone());
+        }
+        let mut saved = self.clone_for_save();
+        saved.vectors = ordered;
+        saved
+    }
+
+    fn clone_for_save(&self) -> Self {
+        Self {
+            graph: self.graph.clone(),
+            vectors: self.vectors.clone(),
+            config: self.config.clone(),
+            keep_vectors_in_memory: self.keep_vectors_in_memory,
+            layout_order: self.layout_order.clone(),
+        }
     }
 
     /// Load index from file

@@ -88,10 +88,7 @@ fn sm9_wrap_with_g(
         let key = kdf(&kdf_input, key_length);
 
         // 5. 封装数据 = R 的编码（65 字节）
-        let mut encapsulation = Vec::with_capacity(65);
-        encapsulation.push(0x04);
-        encapsulation.extend_from_slice(&r_point.x.v.to_bytes_be());
-        encapsulation.extend_from_slice(&r_point.y.v.to_bytes_be());
+        let encapsulation = r_point.to_uncompressed_bytes().to_vec();
 
         return Ok((key, encapsulation));
     }

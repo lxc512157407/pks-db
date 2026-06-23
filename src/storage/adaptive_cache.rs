@@ -11,7 +11,8 @@
 //!   - ARC (Megiddo & Modha, FAST'03) — 自适应替换缓存
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// 查询模式统计
@@ -52,8 +53,26 @@ pub struct CacheRecommendation {
 /// 查询追踪器
 ///
 /// A-81 S-2: 增加 max_patterns 上限（默认 10_000），达到上限后驱逐 heat_score 最低的条目。
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct HeatKey(f32);
+
+impl Eq for HeatKey {}
+
+impl PartialOrd for HeatKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for HeatKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.0.total_cmp(&other.0)
+    }
+}
+
 pub struct QueryTracker {
     patterns: HashMap<String, QueryPattern>,
+    heat_index: BinaryHeap<Reverse<(HeatKey, String)>>,
     max_patterns: usize,
 }
 // STATIC_OK: 原子查询计数器
@@ -67,9 +86,15 @@ impl Default for QueryTracker {
 
 impl QueryTracker {
     pub fn new() -> Self {
+        Self::with_max_patterns(10_000)
+    }
+
+    #[doc(hidden)]
+    pub fn with_max_patterns(max_patterns: usize) -> Self {
         QueryTracker {
             patterns: HashMap::new(),
-            max_patterns: 10_000,
+            heat_index: BinaryHeap::new(),
+            max_patterns,
         }
     }
 
@@ -77,18 +102,7 @@ impl QueryTracker {
     pub fn track(&mut self, table: &str, operation: &str, cache_hit: bool, response_size: u64) {
         let key = format!("{}:{}", table, operation);
         if !self.patterns.contains_key(&key) && self.patterns.len() >= self.max_patterns {
-            if let Some(evict_key) = self
-                .patterns
-                .iter()
-                .min_by(|a, b| {
-                    a.1.heat_score
-                        .partial_cmp(&b.1.heat_score)
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                })
-                .map(|(k, _)| k.clone())
-            {
-                self.patterns.remove(&evict_key);
-            }
+            self.evict_coldest_pattern();
         }
         let pattern = self.patterns.entry(key.clone()).or_insert(QueryPattern {
             table: table.to_string(),
@@ -123,6 +137,21 @@ impl QueryTracker {
         // 使 heat_score 几乎只由 frequency 主导，hit_ratio 的 0.7 权重失效。
         // 改为 frequency 直接参与加权（已归一化到 [0,1]）。
         pattern.heat_score = hit_ratio * 0.7 + frequency * 0.3;
+        self.heat_index
+            .push(Reverse((HeatKey(pattern.heat_score), key)));
+    }
+
+    fn evict_coldest_pattern(&mut self) {
+        while let Some(Reverse((heat, key))) = self.heat_index.pop() {
+            if self
+                .patterns
+                .get(&key)
+                .is_some_and(|pattern| HeatKey(pattern.heat_score) == heat)
+            {
+                self.patterns.remove(&key);
+                return;
+            }
+        }
     }
 
     /// 获取所有查询模式

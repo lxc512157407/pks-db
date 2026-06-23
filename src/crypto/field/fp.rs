@@ -18,6 +18,30 @@ const SM9_P: U256 = U256::new(
     0xB640000002A3A6F1,
 );
 
+const SM9_MONT_R2: U256 = U256::new(
+    0x27DEA312B417E2D2,
+    0x88F8105FAE1A5D3F,
+    0xE479B522D6706E7B,
+    0x2EA795A656F62FBD,
+);
+
+fn sm9_to_montgomery(x: &U256) -> U256 {
+    super::montgomery::montgomery_mul_cios(x, &SM9_MONT_R2, &SM9_P)
+}
+
+fn sm9_montgomery_mul_roundtrip(a: &U256, b: &U256) -> U256 {
+    let lhs = sm9_to_montgomery(a);
+    let rhs = sm9_to_montgomery(b);
+    let product = super::montgomery::montgomery_mul_cios(&lhs, &rhs, &SM9_P);
+    super::montgomery::from_montgomery(&product, &SM9_P)
+}
+
+fn sm9_montgomery_sqr_roundtrip(a: &U256) -> U256 {
+    let x = sm9_to_montgomery(a);
+    let square = super::montgomery::montgomery_sqr_cios(&x, &SM9_P);
+    super::montgomery::from_montgomery(&square, &SM9_P)
+}
+
 /// 素数域元素（SM2/SM9 共用）
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fp {
@@ -65,7 +89,7 @@ impl Fp {
     /// 乘法
     pub fn mul(&self, other: &Self) -> Self {
         let v = if self.p == SM9_P {
-            super::montgomery::mul_mod_fast(&self.v, &other.v, &self.p)
+            sm9_montgomery_mul_roundtrip(&self.v, &other.v)
         } else {
             self.v.mul_mod(&other.v, &self.p)
         };
@@ -75,7 +99,7 @@ impl Fp {
     /// 平方
     pub fn sqr(&self) -> Self {
         let v = if self.p == SM9_P {
-            super::montgomery::sqr_mod_fast(&self.v, &self.p)
+            sm9_montgomery_sqr_roundtrip(&self.v)
         } else {
             self.v.sqr_mod(&self.p)
         };

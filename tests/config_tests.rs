@@ -348,3 +348,18 @@ fn config_valid_file_has_no_unknown_fields() {
     // Assert — 字段一致，无异常
     assert_eq!(reloaded.version, PKS_CONFIG_VERSION);
 }
+
+/// Builder 遇到损坏的 pks.toml 必须返回错误，不能静默用默认插件配置继续启动。
+#[test]
+fn builder_rejects_invalid_pks_toml() {
+    // Arrange
+    let dir = tempfile::tempdir().expect("创建临时目录失败");
+    std::fs::write(dir.path().join("pks.toml"), "[plugins\ninvalid = true")
+        .expect("写入损坏配置失败");
+
+    // Act
+    let result = pks_db::engine::PksDbBuilder::persistent(dir.path()).build();
+
+    // Assert
+    assert!(result.is_err(), "损坏的 pks.toml 不应被静默忽略");
+}
