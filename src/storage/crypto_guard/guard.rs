@@ -11,8 +11,9 @@ use super::guard_helpers;
 use crate::crypto::sm2::{Sm2KeyPair, Sm2Signature};
 use crate::crypto::sm3::Sm3Hash;
 use crate::crypto::sm9::Sm9MasterKey;
-use crate::error::PksResult;
-use zeroize::ZeroizeOnDrop;
+use crate::error::{PksError, PksResult};
+use std::collections::BTreeMap;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// SM3 哈希大小
 pub const SM3_HASH_SIZE: usize = 32;
@@ -20,27 +21,59 @@ pub const SM3_HASH_SIZE: usize = 32;
 /// SM2 签名大小
 pub const SM2_SIG_SIZE: usize = 64;
 
+const CURRENT_KEY_VERSION: u32 = 1;
+const KEY_VERSION_HEADER_SIZE: usize = 4;
+
 /// 国密加密守卫
 ///
 /// 安全：sm2_keypair / sm9_master 在 Drop 时通过 ZeroizeOnDrop 自动清零。
-#[derive(ZeroizeOnDrop)]
 pub struct CryptoGuard {
     /// SM2 签名密钥对
     sm2_keypair: Sm2KeyPair,
     /// SM9 主密钥
     sm9_master: Sm9MasterKey,
+    key_ring: BTreeMap<u32, [u8; 32]>,
+    key_version: u32,
     /// 是否启用完整性校验
     integrity_enabled: bool,
     /// 是否启用签名
     sign_enabled: bool,
 }
 
+impl Zeroize for CryptoGuard {
+    fn zeroize(&mut self) {
+        for key in self.key_ring.values_mut() {
+            key.zeroize();
+        }
+        self.key_version.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for CryptoGuard {}
+
+impl Drop for CryptoGuard {
+    fn drop(&mut self) {
+        self.zeroize();
+    }
+}
+
 impl CryptoGuard {
+    fn new_key_ring(key_version: u32, sm9_master: &Sm9MasterKey) -> BTreeMap<u32, [u8; 32]> {
+        let mut key_ring = BTreeMap::new();
+        key_ring.insert(key_version, sm9_master.master_private.to_bytes_be());
+        key_ring.insert(0, sm9_master.master_private.to_bytes_be());
+        key_ring
+    }
+
     /// 创建新的加密守卫（随机密钥）
     pub fn new() -> PksResult<Self> {
+        let sm9_master = Sm9MasterKey::generate()?;
+        let key_ring = Self::new_key_ring(CURRENT_KEY_VERSION, &sm9_master);
         Ok(Self {
             sm2_keypair: Sm2KeyPair::generate()?,
-            sm9_master: Sm9MasterKey::generate()?,
+            sm9_master,
+            key_ring,
+            key_version: CURRENT_KEY_VERSION,
             integrity_enabled: true,
             sign_enabled: false,
         })
@@ -53,9 +86,13 @@ impl CryptoGuard {
     pub fn from_seed(seed: &[u8]) -> PksResult<Self> {
         let sm2_priv = Sm3Hash::hash(&[seed, b"sm2"].concat());
         let sm9_priv = Sm3Hash::hash(&[seed, b"sm9"].concat());
+        let sm9_master = Sm9MasterKey::from_private_key(&sm9_priv)?;
+        let key_ring = Self::new_key_ring(0, &sm9_master);
         Ok(Self {
             sm2_keypair: Sm2KeyPair::from_private_key(&sm2_priv)?,
-            sm9_master: Sm9MasterKey::from_private_key(&sm9_priv)?,
+            sm9_master,
+            key_ring,
+            key_version: 0,
             integrity_enabled: true,
             sign_enabled: false,
         })
@@ -147,7 +184,72 @@ impl CryptoGuard {
 
     /// SM9 密钥封装
     pub fn wrap_key(&self, user_id: &[u8], key_length: usize) -> PksResult<(Vec<u8>, Vec<u8>)> {
-        crate::crypto::sm9::sm9_wrap(&self.sm9_master.master_public, user_id, key_length)
+        self.wrap_key_versioned(user_id, key_length)
+            .map(|(key, encapsulation, _)| (key, encapsulation))
+    }
+
+    /// 带 key_version 头的 SM9 密钥封装
+    pub fn wrap_key_versioned(
+        &self,
+        user_id: &[u8],
+        key_length: usize,
+    ) -> PksResult<(Vec<u8>, Vec<u8>, u32)> {
+        let (key, mut encapsulation) =
+            crate::crypto::sm9::sm9_wrap(&self.sm9_master.master_public, user_id, key_length)?;
+        let mut versioned = Vec::with_capacity(KEY_VERSION_HEADER_SIZE + encapsulation.len());
+        versioned.extend_from_slice(&self.key_version.to_be_bytes());
+        versioned.append(&mut encapsulation);
+        Ok((key, versioned, self.key_version))
+    }
+
+    pub fn unwrap_key(
+        &self,
+        user_id: &[u8],
+        encapsulation: &[u8],
+        key_length: usize,
+    ) -> PksResult<Vec<u8>> {
+        let (key_version, body) = self.split_key_version(encapsulation);
+        let key_material = self.key_ring.get(&key_version).ok_or_else(|| {
+            PksError::CryptoError(format!("未知 crypto_guard key_version: {}", key_version))
+        })?;
+        let sm9_master = Sm9MasterKey::from_private_key(key_material)?;
+        crate::crypto::sm9::sm9_unwrap(&sm9_master.master_public, body, key_length, user_id)
+    }
+
+    pub fn rotate_key(&mut self, new_key: &[u8]) -> PksResult<u32> {
+        if new_key.len() != 32 {
+            return Err(PksError::CryptoError(
+                "crypto_guard rotate_key 需要 32 字节 SM9 主私钥".into(),
+            ));
+        }
+        let sm9_master = Sm9MasterKey::from_private_key(new_key)?;
+        let new_version = self.key_version.checked_add(1).ok_or_else(|| {
+            PksError::CryptoError("crypto_guard key_version 已达到上限".into())
+        })?;
+        self.key_ring
+            .insert(self.key_version, self.sm9_master.master_private.to_bytes_be());
+        self.key_ring.insert(new_version, new_key.try_into().map_err(|_| {
+            PksError::CryptoError("crypto_guard rotate_key 需要 32 字节 SM9 主私钥".into())
+        })?);
+        self.sm9_master = sm9_master;
+        self.key_version = new_version;
+        Ok(new_version)
+    }
+
+    pub fn current_key_version(&self) -> u32 {
+        self.key_version
+    }
+
+    fn split_key_version<'a>(&self, encapsulation: &'a [u8]) -> (u32, &'a [u8]) {
+        if encapsulation.len() == 65 {
+            return (0, encapsulation);
+        }
+        if encapsulation.len() >= KEY_VERSION_HEADER_SIZE + 65 {
+            let mut buf = [0u8; KEY_VERSION_HEADER_SIZE];
+            buf.copy_from_slice(&encapsulation[..KEY_VERSION_HEADER_SIZE]);
+            return (u32::from_be_bytes(buf), &encapsulation[KEY_VERSION_HEADER_SIZE..]);
+        }
+        (0, encapsulation)
     }
 
     /// 批量 SM9 密钥封装（GPU 加速）— 实现见 guard_helpers::batch_wrap_key_impl
@@ -156,7 +258,27 @@ impl CryptoGuard {
         user_ids: &[&[u8]],
         key_length: usize,
     ) -> PksResult<Vec<(Vec<u8>, Vec<u8>)>> {
-        guard_helpers::batch_wrap_key_impl(&self.sm9_master, user_ids, key_length)
+        self.batch_wrap_key_versioned(user_ids, key_length)
+            .map(|items| items.into_iter().map(|(key, enc, _)| (key, enc)).collect())
+    }
+
+    pub fn batch_wrap_key_versioned(
+        &self,
+        user_ids: &[&[u8]],
+        key_length: usize,
+    ) -> PksResult<Vec<(Vec<u8>, Vec<u8>, u32)>> {
+        guard_helpers::batch_wrap_key_impl(&self.sm9_master, user_ids, key_length).map(|items| {
+            items
+                .into_iter()
+                .map(|(key, mut encapsulation)| {
+                    let mut versioned =
+                        Vec::with_capacity(KEY_VERSION_HEADER_SIZE + encapsulation.len());
+                    versioned.extend_from_slice(&self.key_version.to_be_bytes());
+                    versioned.append(&mut encapsulation);
+                    (key, versioned, self.key_version)
+                })
+                .collect()
+        })
     }
 
     /// 获取 SM2 公钥

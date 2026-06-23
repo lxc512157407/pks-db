@@ -57,6 +57,8 @@ pub enum UpdateOperation {
 #[serde(rename_all = "lowercase")]
 pub enum AggregateFunction {
     Count,
+    #[serde(rename = "count_distinct")]
+    CountDistinct,
     Sum,
     Avg,
     Max,

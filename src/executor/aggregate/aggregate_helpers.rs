@@ -1,10 +1,12 @@
 //! 聚合辅助函数 - 从 aggregate.rs 拆分出的纯函数
 
 use crate::protocol::{AggregateFunction, AggregateSpec};
-use crate::storage::approximate_query::{approx_avg, approx_count, approx_sum, ApproxParams};
+use crate::storage::approximate_query::{
+    approx_avg, approx_count, approx_count_distinct, approx_sum, ApproxParams,
+};
 use crate::storage::pks_backend::Row;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 // ── 行数据聚合访问抽象 ───────────────────────────────────────────
 
@@ -15,6 +17,7 @@ pub(super) type GroupedRows<'a> = HashMap<Vec<(String, Value)>, Vec<&'a HashMap<
 trait Aggregatable {
     /// 返回指定字段的 f64 数值；字段缺失或非数值时返回 None。
     fn numeric_field(&self, field: &str) -> Option<f64>;
+    fn json_field(&self, field: &str) -> Option<Value>;
 }
 
 impl Aggregatable for Row {
@@ -22,12 +25,22 @@ impl Aggregatable for Row {
     fn numeric_field(&self, field: &str) -> Option<f64> {
         self.get(field).and_then(|v| v.as_f64())
     }
+
+    #[inline]
+    fn json_field(&self, field: &str) -> Option<Value> {
+        self.get(field).map(|v| v.to_json_value())
+    }
 }
 
 impl Aggregatable for HashMap<String, Value> {
     #[inline]
     fn numeric_field(&self, field: &str) -> Option<f64> {
         self.get(field).and_then(|v| v.as_f64())
+    }
+
+    #[inline]
+    fn json_field(&self, field: &str) -> Option<Value> {
+        self.get(field).cloned()
     }
 }
 
@@ -42,6 +55,14 @@ fn compute_agg_value_generic<R: Aggregatable + ?Sized>(
     let f = field.unwrap_or("");
     match function {
         AggregateFunction::Count => json!(group_rows.len() as u64),
+        AggregateFunction::CountDistinct => {
+            let distinct: HashSet<String> = group_rows
+                .iter()
+                .filter_map(|r| r.json_field(f))
+                .filter_map(|v| serde_json::to_string(&v).ok())
+                .collect();
+            json!(distinct.len() as u64)
+        }
         AggregateFunction::Sum => {
             let values: Vec<f64> = group_rows
                 .iter()
@@ -178,6 +199,9 @@ pub(super) fn build_approx_results(
         });
         let value = match agg.function {
             AggregateFunction::Count => json!(approx_count(&data, &params).estimate),
+            AggregateFunction::CountDistinct => json!(
+                approx_count_distinct(&data, agg.field.as_deref().unwrap_or(""), &params).estimate
+            ),
             AggregateFunction::Sum => {
                 json!(approx_sum(&data, agg.field.as_deref().unwrap_or(""), &params).estimate)
             }

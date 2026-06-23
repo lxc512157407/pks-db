@@ -4,6 +4,7 @@
 //!
 //! 牺牲少量精度换取数量级的速度提升：
 //! - 采样聚合：对大数据集进行随机采样后计算
+//! - COUNT DISTINCT：基于轻量 HyperLogLog 估算基数
 //! - 置信区间：基于中心极限定理估计误差范围
 //! - 自适应采样：根据数据分布自动调整采样率
 //!
@@ -12,7 +13,7 @@
 mod aggregation;
 mod sampling;
 
-pub use aggregation::{approx_avg, approx_count, approx_sum, ApproxResult};
+pub use aggregation::{approx_avg, approx_count, approx_count_distinct, approx_sum, ApproxResult};
 pub use sampling::{
     calculate_sample_size, uniform_sample, uniform_sample_with_seed, ApproxParams, SamplingStrategy,
 };

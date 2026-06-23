@@ -119,7 +119,8 @@ pub(crate) fn parse_select(select: &[Value], main_table: &str) -> HashMap<String
 
 pub(crate) fn parse_agg_func(s: &str) -> AggregateFunction {
     match s.to_lowercase().as_str() {
-        "count" | "count_distinct" => AggregateFunction::Count,
+        "count" => AggregateFunction::Count,
+        "count_distinct" => AggregateFunction::CountDistinct,
         "sum" => AggregateFunction::Sum,
         "avg" | "average" | "mean" => AggregateFunction::Avg,
         "max" => AggregateFunction::Max,

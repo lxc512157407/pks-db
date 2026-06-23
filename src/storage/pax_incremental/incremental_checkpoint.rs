@@ -9,6 +9,7 @@ use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
 use super::block_dirty_map::BlockDirtyMap;
+use super::delta::{decode_delta_payload, encode_delta_payload};
 
 // ========================================================================
 // 增量文件格式常量与结构体
@@ -35,7 +36,7 @@ struct DeltaFileHeader {
 #[derive(Clone, Copy)]
 struct DeltaBlockHeader {
     block_index: u32,
-    row_count: u32,
+    payload_len: u32,
 }
 
 // ========================================================================
@@ -132,7 +133,7 @@ impl IncrementalCheckpoint {
         write_block_fn: F,
     ) -> io::Result<()>
     where
-        F: Fn(&mut BufWriter<File>, usize) -> io::Result<()>,
+        F: Fn(&mut Vec<u8>, usize) -> io::Result<()>,
     {
         let dirty = self.block_dirty.dirty_blocks();
         if dirty.is_empty() {
@@ -187,11 +188,14 @@ impl IncrementalCheckpoint {
         write_block_fn: &F,
     ) -> io::Result<()>
     where
-        F: Fn(&mut BufWriter<File>, usize) -> io::Result<()>,
+        F: Fn(&mut Vec<u8>, usize) -> io::Result<()>,
     {
+        let mut raw_payload = Vec::new();
+        write_block_fn(&mut raw_payload, block_idx)?;
+        let payload = encode_delta_payload(&raw_payload);
         let bh = DeltaBlockHeader {
             block_index: block_idx as u32,
-            row_count: 0, // 由回调填充实际数据
+            payload_len: payload.len() as u32,
         };
         unsafe {
             let bh_bytes = std::slice::from_raw_parts(
@@ -200,7 +204,7 @@ impl IncrementalCheckpoint {
             );
             w.write_all(bh_bytes)?;
         }
-        write_block_fn(w, block_idx)
+        w.write_all(&payload)
     }
 
     /// 读增量文件，返回脏块索引列表
@@ -260,8 +264,27 @@ impl IncrementalCheckpoint {
             pos += bh_size;
 
             let block_idx = bh.block_index as usize;
-            let consumed = read_block_fn(block_idx, &data[pos..])?;
-            pos += consumed;
+            let payload_len = bh.payload_len as usize;
+            if payload_len > 0 {
+                if pos + payload_len > data.len() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "delta block payload truncated",
+                    ));
+                }
+                let payload = decode_delta_payload(&data[pos..pos + payload_len])?;
+                let consumed = read_block_fn(block_idx, &payload)?;
+                if consumed > payload.len() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "delta block over-read",
+                    ));
+                }
+                pos += payload_len;
+            } else {
+                let consumed = read_block_fn(block_idx, &data[pos..])?;
+                pos += consumed;
+            }
             dirty_indices.push(block_idx);
         }
 

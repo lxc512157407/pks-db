@@ -15,6 +15,7 @@
 //!    - 收益：读写零竞争，写密集场景吞吐量提升 2-5x
 
 pub mod block_dirty_map;
+pub(crate) mod delta;
 pub mod double_buffer;
 pub mod incremental_checkpoint;
 pub mod stats;

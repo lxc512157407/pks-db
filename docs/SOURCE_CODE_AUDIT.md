@@ -10,7 +10,7 @@
 >
 > **审计完成时间**：2026-06-21。
 >
-> **修复进度（2026-06-22 更新，八轮）**：聚焦最高优先级与运行风险项，已完成/处理 53/95（56%）。
+> **修复进度（2026-06-22 更新，九轮）**：聚焦最高优先级与运行风险项，已完成/处理 58/95（61%）。
 >
 > ### 第一轮：P0+P1 致命/高优先级批次（21 项）
 >
@@ -105,9 +105,19 @@
 > | alt_index | 重建期间无 COW | 中 | ✅ 已修 | `build()` 使用 building 索引完整构建后 `std::mem::replace` 切换 active，查询只读 active 并校验 ART 结果 |
 > | learned_index_pla | 单调训练 + 在线学习 | 中 | ✅ 已修 | 新增 PAVA 单调化、`slope >= 0`、`pending_updates` 在线更新 buffer 与阈值重建 |
 >
-> ### 未修复（42 个，后续迭代）
+> ### 第九轮：A-79 中严重性收敛项（5 项）
 >
-> - **中严重性 9 个**（A-79 剩余）：crypto_guard 无密钥轮换、graph_stream/pipeline 其他架构项、COUNT DISTINCT 等
+> | 批次 | 问题 | 严重性 | 状态 | 说明 |
+> |------|------|--------|------|------|
+> | pax_incremental | delta 字节级 diff | 中 | ✅ 已修 | 新增 `delta.rs`，支持 `BitPatch` 表示与 run-length 载荷压缩，`read_delta` 透明解码 |
+> | pipeline_core | stage 间无反压 | 中 | ⚠️ 审计过时 | 当前 `pipeline_core` 是同步装饰器链，stage 间无 channel/queue |
+> | crypto_guard | 密钥轮换不支持 | 中 | ✅ 已修 | `CryptoGuard` 新增 `rotate_key()`，新写入使用新版本密钥 |
+> | crypto_guard | 无密钥版本管理 | 中 | ✅ 已修 | 密文头新增 `key_version`，`key_ring` 保留旧密钥并兼容旧无版本密文 |
+> | approximate_query | 无 COUNT DISTINCT | 中 | ✅ 已修 | 新增轻量 `HyperLogLog` + `approx_count_distinct`，接入协议、执行器与 MCP 翻译 |
+>
+> ### 未修复（37 个，后续迭代）
+>
+> - **中严重性 4 个**（A-79 剩余）：region ZoneMap 并发写锁粒度、table schema 变更路径、以及少量已归入架构债的 graph_stream/pipeline 扩展项
 > - **低严重性 13 个**（A-80 剩余）：日志级别误用、unwrap_or_default 掩盖错误、注释过时 等
 > - **架构债 10 个**（A-81/A-82-3/A-82-4）：上帝对象、Bitmap Vec<bool>、S-1 unwrap 泛滥、S-2 缓存无失效、S-3 全局 static 27 处
 > - **死代码/重复 8 个**（A-11/A-12/A-13/A-18/A-19/A-24/A-30 等）

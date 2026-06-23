@@ -8,6 +8,11 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write as IoWrite};
 use std::path::Path;
 
+pub(crate) trait PaxBlockWriter: IoWrite {}
+
+impl PaxBlockWriter for BufWriter<File> {}
+impl PaxBlockWriter for Vec<u8> {}
+
 // ========================================================================
 // 常量与文件头
 // ========================================================================
@@ -112,7 +117,7 @@ fn write_field_names(w: &mut BufWriter<File>, field_names: &[String]) -> io::Res
 }
 
 /// 写一个 PaxBlock 到文件
-pub(crate) fn write_pax_block(w: &mut BufWriter<File>, block: &PaxBlock) -> io::Result<()> {
+pub(crate) fn write_pax_block<W: PaxBlockWriter>(w: &mut W, block: &PaxBlock) -> io::Result<()> {
     w.write_all(&(block.row_count as u32).to_le_bytes())?;
     for &key in &block.keys {
         w.write_all(&key.to_le_bytes())?;
@@ -127,7 +132,7 @@ pub(crate) fn write_pax_block(w: &mut BufWriter<File>, block: &PaxBlock) -> io::
 }
 
 /// 写一个列块（含 LZ4 压缩尝试）
-fn write_column_block(w: &mut BufWriter<File>, col: &ColumnBlock) -> io::Result<()> {
+fn write_column_block<W: PaxBlockWriter>(w: &mut W, col: &ColumnBlock) -> io::Result<()> {
     let mut raw_col = Vec::new();
     raw_col.extend_from_slice(&(col.data.len() as u32).to_le_bytes());
 
@@ -173,7 +178,7 @@ fn write_zone_map_to_vec(buf: &mut Vec<u8>, zm: &Option<ZoneMap>) -> io::Result<
 }
 
 /// 尝试 LZ4 压缩写入
-fn try_write_lz4(w: &mut BufWriter<File>, raw_col: &[u8]) -> io::Result<()> {
+fn try_write_lz4<W: PaxBlockWriter>(w: &mut W, raw_col: &[u8]) -> io::Result<()> {
     let payload = if raw_col.len() >= LZ4_COMPRESS_THRESHOLD {
         let compressed = lz4_flex::compress(raw_col);
         let ratio = compressed.len() as f64 / raw_col.len() as f64;

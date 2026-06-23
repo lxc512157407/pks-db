@@ -1,11 +1,13 @@
 //! 近似聚合函数
 //!
-//! 提供近似 COUNT、SUM、AVG 聚合计算。
+//! 提供近似 COUNT、COUNT DISTINCT、SUM、AVG 聚合计算。
 //!
 //! 实现成熟度: [Partial]
 
 use super::sampling::{calculate_sample_size, uniform_sample, ApproxParams};
 use serde::{Deserialize, Serialize};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 
 /// 近似查询结果
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -27,10 +29,14 @@ pub struct ApproxResult {
 }
 
 const T_CRITICAL_95: [f64; 29] = [
-    12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201,
-    2.179, 2.160, 2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086, 2.080, 2.074,
-    2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045,
+    12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179, 2.160,
+    2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086, 2.080, 2.074, 2.069, 2.064, 2.060, 2.056,
+    2.052, 2.048, 2.045,
 ];
+
+const HLL_PRECISION: u8 = 12;
+const HLL_REGISTER_COUNT: usize = 1 << HLL_PRECISION;
+const HLL_ALPHA: f64 = 0.7213 / (1.0 + 1.079 / HLL_REGISTER_COUNT as f64);
 
 fn critical_value_95(sample_size: usize) -> f64 {
     if sample_size >= 30 {
@@ -39,6 +45,48 @@ fn critical_value_95(sample_size: usize) -> f64 {
         let df = sample_size.saturating_sub(1).max(1);
         T_CRITICAL_95[df - 1]
     }
+}
+
+struct HyperLogLog {
+    registers: Vec<u8>,
+}
+
+impl HyperLogLog {
+    fn new() -> Self {
+        Self {
+            registers: vec![0; HLL_REGISTER_COUNT],
+        }
+    }
+
+    fn insert(&mut self, value: &serde_json::Value) {
+        let hash = hash_json_value(value);
+        let idx = (hash >> (64 - HLL_PRECISION)) as usize;
+        let remaining = hash << HLL_PRECISION;
+        let rank = (remaining.leading_zeros() + 1).min(64 - HLL_PRECISION as u32 + 1) as u8;
+        self.registers[idx] = self.registers[idx].max(rank);
+    }
+
+    fn estimate(&self) -> f64 {
+        let m = HLL_REGISTER_COUNT as f64;
+        let sum: f64 = self.registers.iter().map(|&r| 2f64.powi(-(r as i32))).sum();
+        let raw = HLL_ALPHA * m * m / sum;
+        let zeros = self.registers.iter().filter(|&&r| r == 0).count();
+
+        if raw <= 2.5 * m && zeros > 0 {
+            m * (m / zeros as f64).ln()
+        } else {
+            raw
+        }
+    }
+}
+
+fn hash_json_value(value: &serde_json::Value) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    match serde_json::to_string(value) {
+        Ok(encoded) => encoded.hash(&mut hasher),
+        Err(_) => format!("{:?}", value).hash(&mut hasher),
+    }
+    hasher.finish()
 }
 
 /// 近似 COUNT
@@ -68,7 +116,6 @@ pub fn approx_count(data: &[serde_json::Value], params: &ApproxParams) -> Approx
     // - sample_size < total：走均匀采样，对 COUNT 而言均匀采样下点估计仍为 total，
     //   但 sample_size/sampling_rate/confidence 如实反映采样行为，
     //   置信区间按采样误差给出（采样率越低区间越宽）。
-    // TODO: 未来可集成 HyperLogLog 用于 distinct count 场景的基数估计
     if sample_size >= total {
         return ApproxResult {
             estimate: total as f64,
@@ -106,6 +153,69 @@ pub fn approx_count(data: &[serde_json::Value], params: &ApproxParams) -> Approx
         sample_size,
         total_size: total,
         sampling_rate,
+    }
+}
+
+/// 近似 COUNT DISTINCT
+pub fn approx_count_distinct(
+    data: &[serde_json::Value],
+    field: &str,
+    params: &ApproxParams,
+) -> ApproxResult {
+    let total = data.len();
+
+    if total == 0 {
+        return ApproxResult {
+            estimate: 0.0,
+            lower_bound: 0.0,
+            upper_bound: 0.0,
+            confidence: params.confidence,
+            sample_size: 0,
+            total_size: 0,
+            sampling_rate: 0.0,
+        };
+    }
+
+    let mut hll = HyperLogLog::new();
+    let mut count = 0;
+    for item in data {
+        if let Some(value) = item.get(field) {
+            hll.insert(value);
+            count += 1;
+        }
+    }
+
+    if count == 0 {
+        return ApproxResult {
+            estimate: 0.0,
+            lower_bound: 0.0,
+            upper_bound: 0.0,
+            confidence: params.confidence,
+            sample_size: 0,
+            total_size: total,
+            sampling_rate: 0.0,
+        };
+    }
+
+    let estimate = hll.estimate();
+    let relative_error = 1.04 / (HLL_REGISTER_COUNT as f64).sqrt();
+    let z = match params.confidence {
+        c if c >= 0.99 => 2.576,
+        c if c >= 0.95 => 1.96,
+        c if c >= 0.90 => 1.645,
+        c if c >= 0.80 => 1.282,
+        _ => 1.0,
+    };
+    let margin = estimate * relative_error * z;
+
+    ApproxResult {
+        estimate,
+        lower_bound: (estimate - margin).max(0.0),
+        upper_bound: estimate + margin,
+        confidence: params.confidence,
+        sample_size: count,
+        total_size: total,
+        sampling_rate: count as f64 / total as f64,
     }
 }
 
