@@ -108,6 +108,7 @@ impl PksDb {
         // 实例级注册：entity_graph + relation_graph 同步更新
         crate::entity::register_entity(&self.entity_graph, &self.relation_graph, entity.clone());
         self.register_table_handle(entity.clone());
+        self.executor.clear_plan_cache();
         // 持久化 entity_graph 到磁盘（reopen 时恢复）
         entity_persist::save_entity_graph(&self.persist_dir, &self.entity_graph)?;
         Ok(())
@@ -122,6 +123,7 @@ impl PksDb {
         self.storage.drop_table(table)?;
         // 删除内存中的 entity 和 relation
         crate::entity::remove_entity(&self.entity_graph, &self.relation_graph, table);
+        self.executor.clear_plan_cache();
         // 删除持久化的 schema 文件
         entity_persist::delete_entity_schema(&self.persist_dir, table);
         Ok(())
@@ -138,6 +140,7 @@ impl PksDb {
     pub fn clear_all_schemas(&self) {
         // 清空内存注册表（entity_graph + relation_graph）
         crate::entity::clear_entities(&self.entity_graph, &self.relation_graph);
+        self.executor.clear_plan_cache();
         // 清空持久化的 schema 目录
         entity_persist::clear_entity_schemas(&self.persist_dir);
     }

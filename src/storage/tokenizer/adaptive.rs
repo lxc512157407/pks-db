@@ -12,6 +12,56 @@ use super::aho_corasick::AhoCorasick;
 use super::char_util::{is_cjk, is_separator};
 use super::cooccurrence::CooccurrenceEngine;
 
+const CJK_DICTIONARY: &[&str] = &[
+    "人工智能",
+    "机器学习",
+    "深度学习",
+    "神经网络",
+    "向量数据库",
+    "全文检索",
+    "分词器",
+    "停用词",
+    "倒排索引",
+    "相似度",
+    "数据存储",
+    "查询引擎",
+    "执行引擎",
+    "事务处理",
+    "并发控制",
+    "知识库",
+    "语义搜索",
+    "自然语言",
+    "数据库",
+    "索引",
+    "文档",
+    "查询",
+    "检索",
+    "向量",
+    "存储",
+    "计算",
+    "模型",
+    "算法",
+    "系统",
+    "项目",
+    "用户",
+    "数据",
+    "性能",
+    "安全",
+    "配置",
+    "服务",
+    "协议",
+    "节点",
+    "集群",
+];
+
+const STOP_WORDS: &[&str] = &[
+    "的", "了", "和", "是", "在", "有", "与", "及", "或", "而", "并", "中", "上", "下", "为", "被",
+    "把", "将", "就", "都", "也", "很", "更", "最", "这", "那", "一个", "一种", "我们", "你们", "他们", "它们",
+    "the", "a", "an", "and", "or", "but", "is", "are", "was", "were", "be", "been", "being", "in", "on",
+    "at", "to", "for", "of", "with", "by", "from", "as", "that", "this", "these", "those", "it", "its", "we",
+    "you", "they", "he", "she", "not", "no",
+];
+
 /// 自适应分词器，融合 AC 自动机 + 共现统计
 ///
 /// H101 真正修复：使用读写锁分离，tokenize 只需 read() 锁
@@ -29,8 +79,12 @@ impl Default for AdaptiveTokenizer {
 
 impl AdaptiveTokenizer {
     pub fn new() -> Self {
+        let mut ac = AhoCorasick::new();
+        for word in CJK_DICTIONARY {
+            ac.add_word(word);
+        }
         AdaptiveTokenizer {
-            ac: RwLock::new(AhoCorasick::new()),
+            ac: RwLock::new(ac),
             cooc: RwLock::new(CooccurrenceEngine::new()),
             dirty: AtomicBool::new(true),
         }
@@ -137,7 +191,18 @@ impl AdaptiveTokenizer {
                 tokens.extend(Self::tokenize_latin_segment(&chars, start, i));
             }
         }
+        Self::filter_stop_words(tokens)
+    }
+
+    fn is_stop_word(token: &str) -> bool {
+        STOP_WORDS.contains(&token)
+    }
+
+    fn filter_stop_words(tokens: Vec<String>) -> Vec<String> {
         tokens
+            .into_iter()
+            .filter(|token| !Self::is_stop_word(token.as_str()))
+            .collect()
     }
 
     /// 对 CJK 段进行分词：AC 最长匹配 + bigram 回退（使用外部 AC 引用）

@@ -87,7 +87,7 @@ impl std::fmt::Display for SmallStr {
 /// - SmallStr 内联 ≤22 字节字符串
 /// - i64/u64/f64 直接存储，无 Number 包装
 /// - Array/Object 保留 serde_json::Value（罕见，不值得优化）
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub enum CompactValue {
     Null,
     Bool(bool),
@@ -97,6 +97,36 @@ pub enum CompactValue {
     SmallStr(SmallStr),
     String(String),
     Json(Value),
+}
+
+impl std::fmt::Debug for CompactValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CompactValue::Null => f.write_str("Null"),
+            CompactValue::Bool(v) => f.debug_tuple("Bool").field(v).finish(),
+            CompactValue::I64(v) => f.debug_tuple("I64").field(v).finish(),
+            CompactValue::U64(v) => f.debug_tuple("U64").field(v).finish(),
+            CompactValue::F64(v) => f.debug_tuple("F64").field(v).finish(),
+            CompactValue::SmallStr(v) => f.debug_tuple("SmallStr").field(v).finish(),
+            CompactValue::String(v) => f.debug_tuple("String").field(v).finish(),
+            CompactValue::Json(v) => write!(f, "Json({})", v),
+        }
+    }
+}
+
+impl std::fmt::Display for CompactValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CompactValue::Null => f.write_str("null"),
+            CompactValue::Bool(v) => write!(f, "{}", v),
+            CompactValue::I64(v) => write!(f, "{}", v),
+            CompactValue::U64(v) => write!(f, "{}", v),
+            CompactValue::F64(v) => write!(f, "{}", v),
+            CompactValue::SmallStr(v) => f.write_str(v.as_str()),
+            CompactValue::String(v) => f.write_str(v),
+            CompactValue::Json(v) => write!(f, "{}", v),
+        }
+    }
 }
 
 impl CompactValue {

@@ -343,6 +343,7 @@ impl DsqpExecutor {
         self.storage.drop_table(table)?;
         self.entity_graph.remove(table);
         crate::entity::remove_entity(&self.entity_graph, &self.relation_graph, table);
+        self.clear_plan_cache();
 
         if let Ok(mut vs) = self.vector_stores.write() {
             vs.remove(table);

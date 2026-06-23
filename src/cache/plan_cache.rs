@@ -60,6 +60,12 @@ impl<T: Clone + Send + Sync + 'static> PlanCache<T> {
         self.cache.get(fingerprint).map(|arc| (*arc).clone())
     }
 
+    /// 清空所有缓存计划。schema/table 变更后必须调用，避免返回陈旧计划。
+    pub fn clear(&self) {
+        self.cache.invalidate_all();
+        self.cache.run_pending_tasks();
+    }
+
     /// 缓存条目数
     pub fn len(&self) -> usize {
         self.cache.entry_count() as usize

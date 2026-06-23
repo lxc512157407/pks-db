@@ -79,6 +79,11 @@ impl QueryPlanner {
             .and_then(|v| serde_json::from_value(v).ok())
     }
 
+    /// Clear all cached plans. Must be called after schema/table changes to avoid stale plans.
+    pub fn clear_plan_cache(&self) {
+        self.plan_cache.clear();
+    }
+
     /// Extract all table names from the request.
     pub(crate) fn extract_tables(&self, req: &DsqpRequest) -> Vec<String> {
         let mut tables = vec![req.table.clone()];
@@ -87,9 +92,69 @@ impl QueryPlanner {
                 tables.push(key.clone());
             }
         }
+        self.extract_tables_from_value(&req.data, &mut tables);
+        self.extract_tables_from_value(&Value::Object(req.filters.clone().into_iter().collect()), &mut tables);
+        if let Some(query_text) = &req.query_text {
+            self.extract_tables_from_sql(query_text, &mut tables);
+        }
         tables.sort();
         tables.dedup();
         tables
+    }
+
+    fn extract_tables_from_value(&self, value: &Value, tables: &mut Vec<String>) {
+        match value {
+            Value::Object(map) => {
+                if let Some(table) = map.get("table").and_then(Value::as_str) {
+                    tables.push(table.to_string());
+                }
+                if let Some(table) = map.get("from").and_then(Value::as_str) {
+                    tables.push(table.to_string());
+                }
+                for key in ["query", "subquery", "select", "source"] {
+                    if let Some(nested) = map.get(key) {
+                        self.extract_tables_from_value(nested, tables);
+                    }
+                }
+                for value in map.values() {
+                    if let Some(sql) = value.as_str() {
+                        self.extract_tables_from_sql(sql, tables);
+                    } else {
+                        self.extract_tables_from_value(value, tables);
+                    }
+                }
+            }
+            Value::Array(values) => {
+                for value in values {
+                    self.extract_tables_from_value(value, tables);
+                }
+            }
+            Value::String(sql) => self.extract_tables_from_sql(sql, tables),
+            _ => {}
+        }
+    }
+
+    fn extract_tables_from_sql(&self, sql: &str, tables: &mut Vec<String>) {
+        let tokens: Vec<&str> = sql
+            .split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ',' | ';'))
+            .filter(|token| !token.is_empty())
+            .collect();
+        for window in tokens.windows(2) {
+            let keyword = window[0].to_ascii_lowercase();
+            if keyword == "from" || keyword == "join" {
+                let table = window[1].trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '.');
+                if !table.is_empty() && !Self::is_sql_keyword(table) {
+                    tables.push(table.to_string());
+                }
+            }
+        }
+    }
+
+    fn is_sql_keyword(token: &str) -> bool {
+        matches!(
+            token.to_ascii_lowercase().as_str(),
+            "select" | "where" | "on" | "inner" | "left" | "right" | "full" | "outer" | "join"
+        )
     }
 
     /// Fast path: single-table + equality/comparison filters only.

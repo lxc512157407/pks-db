@@ -67,6 +67,11 @@ pub(crate) fn remove_global_secondary_index_key(key: i64) {
 }
 
 impl DsqpExecutor {
+    /// 清空查询计划缓存。schema/table 变更后调用，避免复用陈旧计划。
+    pub(crate) fn clear_plan_cache(&self) {
+        PLAN_CACHE_VALUE.clear();
+    }
+
     /// 确保 GSI 在冷启动或恢复后有可用索引数据
     fn ensure_global_secondary_index(&self, table: &str) -> PksResult<()> {
         if GSI.lock().total_entries() > 0 {
