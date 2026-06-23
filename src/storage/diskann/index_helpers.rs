@@ -53,7 +53,7 @@ impl DiskAnnIndex {
         AlayaLayoutStats {
             nodes_reordered,
             pages_optimized,
-            estimated_latency_improvement: if nodes_reordered > 0 { 0.35 } else { 0.0 },
+            estimated_latency_improvement: 0.0, // A-56: 原硬编码 0.35 是假数据，实际优化效果未经验证
         }
     }
 
@@ -101,8 +101,9 @@ impl DiskAnnIndex {
 
     /// B111: 按 BFS 深度重排向量存储布局
     ///
-    /// 将 vectors HashMap 中的条目按深度排序后重建，
-    /// 确保浅层（高频访问）节点排在前面。
+    /// 将排序后的 ID 顺序保存到 `layout_order`，
+    /// 后续 SSD 写入路径应遍历 `layout_order` 而非 `vectors.iter()`。
+    /// HashMap 迭代顺序与插入顺序无关（SipHash），重插 HashMap 无意义。
     /// 返回被重排的节点数量。
     fn reorder_by_access_pattern(&mut self, depths: &HashMap<u64, usize>) -> usize {
         if self.vectors.is_empty() {
@@ -117,35 +118,35 @@ impl DiskAnnIndex {
             .collect();
         id_depth.sort_by_key(|&(_, d)| d);
 
-        // 检查有多少节点的相对顺序发生了变化
-        let original_order: Vec<u64> = self.vectors.keys().copied().collect();
+        // 新的有序 ID 列表
         let new_order: Vec<u64> = id_depth.iter().map(|(id, _)| *id).collect();
 
-        let mut reordered = 0;
-        // 简单统计：新旧顺序中位置变化超过 1 的节点
-        let old_positions: HashMap<u64, usize> = original_order
-            .iter()
-            .enumerate()
-            .map(|(i, id)| (*id, i))
-            .collect();
-        for (new_pos, id) in new_order.iter().enumerate() {
-            if let Some(&old_pos) = old_positions.get(id) {
-                if old_pos.abs_diff(new_pos) > 1 {
-                    reordered += 1;
-                }
-            }
-        }
+        // 检查有多少节点的相对顺序发生了变化
+        let reordered = if self.layout_order.is_empty() {
+            // 首次排序，所有节点都算"重排"
+            new_order.len()
+        } else {
+            let old_positions: HashMap<u64, usize> = self
+                .layout_order
+                .iter()
+                .enumerate()
+                .map(|(i, id)| (*id, i))
+                .collect();
+            new_order
+                .iter()
+                .enumerate()
+                .filter(|(new_pos, id)| {
+                    old_positions
+                        .get(id)
+                        .map(|&old_pos| old_pos.abs_diff(*new_pos) > 1)
+                        .unwrap_or(true)
+                })
+                .count()
+        };
 
-        // 实际重排：按深度顺序重建 vectors HashMap
-        // HashMap 不保证顺序，但此操作确保数据完整且为后续 SSD 写入提供有序迭代
-        let ordered_vecs: Vec<(u64, Vec<f32>)> = id_depth
-            .iter()
-            .filter_map(|(id, _)| self.vectors.get(id).map(|v| (*id, v.clone())))
-            .collect();
-        self.vectors.clear();
-        for (id, vec) in ordered_vecs {
-            self.vectors.insert(id, vec);
-        }
+        // A-56: 保存真正的布局顺序到 layout_order
+        // 不再重插 HashMap（HashMap 迭代顺序由 SipHash 决定，与插入顺序无关）
+        self.layout_order = new_order;
 
         reordered
     }

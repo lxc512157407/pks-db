@@ -28,6 +28,9 @@ pub struct DiskAnnIndex {
     pub(crate) vectors: HashMap<u64, Vec<f32>>,
     pub(crate) config: VamanaConfig,
     keep_vectors_in_memory: bool,
+    /// A-56: 按 AlayaLaser BFS 深度排序的向量 ID 顺序
+    /// HashMap 迭代顺序与插入顺序无关，必须用独立 Vec 保存真正的布局顺序
+    pub(crate) layout_order: Vec<u64>,
 }
 
 impl DiskAnnIndex {
@@ -40,6 +43,7 @@ impl DiskAnnIndex {
             vectors: HashMap::new(),
             config,
             keep_vectors_in_memory: true,
+            layout_order: Vec::new(),
         }
     }
 
@@ -53,6 +57,7 @@ impl DiskAnnIndex {
             vectors: HashMap::new(),
             config,
             keep_vectors_in_memory: false,
+            layout_order: Vec::new(),
         }
     }
 

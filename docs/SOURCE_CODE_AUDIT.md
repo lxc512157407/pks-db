@@ -59,9 +59,19 @@
 > | 数据正确性 | A-78 | 高 | ✅ 已修 | Sub/Dec 负结果返回明确 `数值操作结果不能为负数`，避免伪装成“不支持的类型”；补充错误消息断言 |
 > | 统计安全 | A-77 | 高 | ✅ 已修 | `uniform_sample` 移除固定种子 42，默认每次调用生成新种子；新增显式种子入口用于可复现回归测试 |
 >
-> ### 未修复（63 个，后续迭代）
+> ### 第四轮：向量缓存一致性 + GraphRAG 性能 + DiskANN 布局 + 静默降级（6 项）
 >
-> - **高严重性 6 个**（下轮优先）：A-54 GraphRAG O(N²)、A-60 语义缓存无失效、A-76 auto_embed 静默降级、A-51 bloom 特征不一致、A-52 哈希桶冲突、A-56 DiskANN reorder 无意义
+> | 批次 | 问题 ID | 严重性 | 状态 | 说明 |
+> |------|---------|--------|------|------|
+> | 向量缓存一致性 | A-51 | 高 | ✅ 已修 | bloom filter 特征不一致（search/insert 用 0.0 vs feedback 用 k），统一为 `k as f32` + `DEFAULT_BLOOM_TRAIN_K` |
+> |               | A-52 | 中 | ✅ 已修 | 语义缓存哈希桶冲突无处理，`HashMap<u64, Entry>` → `HashMap<u64, Vec<Entry>>`，桶内 LRU 淘汰 |
+> |               | A-60 | 高 | ✅ 已修 | 语义缓存无失效机制，新增 `clear()` + insert/remove 调用清缓存 + lookup 加 TTL 检查 |
+> | GraphRAG 性能 | A-54 | 高 | ✅ 已修 | 新增 `degree()` API，`calc_doc_boost` 从 O(N) 全扫描降为 O(1) 索引查询（大部分已在远程修复） |
+> | DiskANN 布局  | A-56 | 中 | ✅ 已修 | `reorder_by_access_pattern` 重排 HashMap 无意义（SipHash 随机），改为 `layout_order: Vec<u64>` 保存真正顺序；假数据 `0.35` 改为 `0.0` |
+> | 静默降级      | A-76 | 高 | ✅ 已修 | `RemoteProvider` 未启用 `remote-embed` feature 时静默降级 DummyProvider，增加 `tracing::error!` 日志告知用户 |
+>
+> ### 未修复（57 个，后续迭代）
+>
 > - **中严重性 24 个**（A-79 系列）：graph_stream 无背压、plan_cache 无失效、crypto_guard 无密钥轮换、tokenizer CJK bigram 等
 > - **低严重性 15 个**（A-80 系列）：日志级别误用、unwrap_or_default 掩盖错误、注释过时 等
 > - **架构债 10 个**（A-81/A-82-3/A-82-4）：上帝对象、Bitmap Vec<bool>、S-1 unwrap 泛滥、S-2 缓存无失效、S-3 全局 static 27 处

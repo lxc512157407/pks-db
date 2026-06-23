@@ -263,6 +263,16 @@ impl EmbeddingProvider for RemoteProvider {
         }
 
         // 回退到 Dummy 实现
+        // A-76: 未启用 remote-embed feature 时，静默降级为 Dummy，用户不知情
+        #[cfg(not(feature = "remote-embed"))]
+        {
+            tracing::error!(
+                "RemoteProvider 被 configured 但 'remote-embed' feature 未启用，\
+                 静默降级为 DummyProvider（返回确定性哈希向量，非真实嵌入）。\
+                 请在 Cargo.toml 中启用 remote-embed feature 或更换 provider 配置"
+            );
+        }
+
         let dummy = DummyProvider::new(self.config.dimension);
         let vec = dummy.embed(text);
 

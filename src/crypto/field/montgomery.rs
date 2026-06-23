@@ -203,6 +203,7 @@ unsafe fn mul_wide_mulx_unchecked(a: &[u64; 4], b: &[u64; 4]) -> [u64; 8] {
 
 /// 256x256 → 512 宽乘（平台加速）
 pub fn mul_wide_fast(a: &U256, b: &U256) -> [u64; 8] {
+    // 智能路由：运行时检测 BMI2 硬件支持，有则走 MULX 加速，无则 fallback 到纯软件实现
     #[cfg(all(target_arch = "x86_64", not(target_env = "msvc")))]
     {
         if has_bmi2() {

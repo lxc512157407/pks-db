@@ -177,10 +177,15 @@ impl VectorStore {
         }
 
         // Bloom Filter 特征计算（不 clone，仅引用）
+        // A-51 修复：insert 路径无 k（top_k）概念，这里用与查询侧一致的默认 k（=10，
+        // 与 VectorStreamConfig::default_k 对齐）作为 features[0]，使 bloom filter
+        // 的正样本（features[0]≈k）与 search 预筛/训练用的查询特征（features[0]=k）
+        // 处于同一特征空间，避免 [0.0,...] 正样本被 oracle 误判为负类。
+        const DEFAULT_BLOOM_TRAIN_K: f32 = 10.0;
         if let Some(ref mut bf) = self.bloom_filter {
             let dim = vector.len();
             let features: Vec<f32> = vec![
-                0.0,
+                DEFAULT_BLOOM_TRAIN_K,
                 dim as f32,
                 vector.iter().sum::<f32>() / dim as f32,
                 vector.iter().map(|x| x * x).sum::<f32>().sqrt(),
@@ -203,6 +208,8 @@ impl VectorStore {
             None => {
                 // router 存储失败（不应发生），但 insert 记录已完成
                 self.record_insert_event();
+                // A-60: router.insert 已完成（数据已变更），使语义缓存失效
+                self.semantic_cache_optimizer.clear();
                 return true;
             }
         };
@@ -238,6 +245,9 @@ impl VectorStore {
             }
         }
 
+        // A-60: 数据插入使语义缓存失效，清空缓存
+        self.semantic_cache_optimizer.clear();
+
         true
     }
 
@@ -262,7 +272,12 @@ impl VectorStore {
     /// 删除向量
     pub fn remove(&mut self, id: VectorId) -> bool {
         self.metadata.remove(&id);
-        self.router.remove(id)
+        let removed = self.router.remove(id);
+        if removed {
+            // A-60: 数据删除使语义缓存失效，清空缓存
+            self.semantic_cache_optimizer.clear();
+        }
+        removed
     }
 
     pub fn len(&self) -> usize {

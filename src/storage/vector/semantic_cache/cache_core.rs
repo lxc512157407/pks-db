@@ -16,8 +16,7 @@ pub(crate) struct SemanticCacheEntry {
     pub query_vector: Vec<f32>,
     /// 缓存的检索结果 (id, score)
     pub results: Vec<(u64, f32)>,
-    /// 创建时间
-    #[allow(dead_code)]
+    /// 创建时间（A-60: 用于 lookup 的 TTL 失效检查）
     pub created_at: Instant,
     /// 最近一次访问时间（A11: 用于 LRU 淘汰）
     pub last_accessed: Instant,
@@ -100,7 +99,9 @@ impl Default for SemanticCacheConfig {
 /// 语义缓存 + RL 检索优化器
 pub struct SemanticCacheOptimizer {
     pub(crate) config: SemanticCacheConfig,
-    pub(crate) cache: HashMap<u64, SemanticCacheEntry>,
+    /// A-52: 同一哈希桶内用 Vec 存放多个 entry，解决哈希桶冲突——原先每桶只存
+    /// 一个 entry，insert 同桶直接覆盖、lookup 同桶距离远则返回 None。
+    pub(crate) cache: HashMap<u64, Vec<SemanticCacheEntry>>,
     pub(crate) rl_state: RetrievalState,
     pub(crate) hash_seed: u64,
 }
@@ -130,6 +131,19 @@ impl SemanticCacheOptimizer {
         }
     }
 
+    /// A-60: 清空全部语义缓存。
+    ///
+    /// 数据写入/删除后调用，使语义缓存失效，避免命中已过时（数据已变更）的结果。
+    /// 更精细的按桶失效可作为后续优化，当前为简单且安全的全量清空。
+    pub fn clear(&mut self) {
+        self.cache.clear();
+    }
+
+    /// 当前缓存条目总数（A-52: 所有桶内 Vec 长度之和）
+    fn total_entries(&self) -> usize {
+        self.cache.values().map(Vec::len).sum()
+    }
+
     /// 简易向量哈希（用于分组缓存桶）
     ///
     /// SC1: 遍历所有维度，避免 step_by(4) 丢失 75% 维度信息导致哈希碰撞率过高
@@ -142,45 +156,89 @@ impl SemanticCacheOptimizer {
     }
 
     /// 查找语义缓存
+    ///
+    /// A-52: 同一哈希桶内可能存在多个 entry（桶内 Vec），遍历所有 entry，在各自
+    /// similarity_threshold 内选取距离最近者命中；若均未命中，则在距离最近的 entry
+    /// 上记录 vCache 拒绝信号（原先每桶只取单个 entry，距离远就直接返回 None）。
+    /// A-60: 命中前先按 default_ttl_secs 淘汰桶内过期 entry，过期则视为未命中。
     pub fn lookup(&mut self, query: &[f32]) -> Option<Vec<(u64, f32)>> {
         let bucket = self.hash_vector(query);
-        let entry = self.cache.get_mut(&bucket)?;
-        let dist = distance(query, &entry.query_vector, self.config.metric);
-        if dist <= entry.similarity_threshold {
+        let ttl = self.config.default_ttl_secs;
+
+        // A-60: TTL 清理——移除桶内过期 entry
+        let became_empty = {
+            let entries = self.cache.get_mut(&bucket)?;
+            entries.retain(|e| e.created_at.elapsed().as_secs() <= ttl);
+            entries.is_empty()
+        };
+        if became_empty {
+            self.cache.remove(&bucket);
+            return None;
+        }
+
+        let entries = self.cache.get_mut(&bucket).expect("桶刚刚已确认非空");
+        // A-52: 遍历桶内所有 entry
+        let mut hit_idx: Option<usize> = None;
+        let mut hit_dist = f32::INFINITY;
+        let mut nearest_idx = 0usize;
+        let mut nearest_dist = f32::INFINITY;
+        for (i, entry) in entries.iter().enumerate() {
+            let dist = distance(query, &entry.query_vector, self.config.metric);
+            if dist < nearest_dist {
+                nearest_dist = dist;
+                nearest_idx = i;
+            }
+            if dist <= entry.similarity_threshold && dist < hit_dist {
+                hit_dist = dist;
+                hit_idx = Some(i);
+            }
+        }
+        if let Some(i) = hit_idx {
+            let entry = &mut entries[i];
             entry.hits += 1;
             entry.vcache_accepts += 1;
             entry.last_accessed = Instant::now(); // A11: LRU — 更新最近访问时间
             entry.similarity_threshold = (entry.similarity_threshold * 1.001).min(0.1);
             Some(entry.results.clone())
         } else {
-            entry.vcache_rejects += 1;
+            entries[nearest_idx].vcache_rejects += 1;
             None
         }
     }
 
     /// 插入语义缓存
+    ///
+    /// A-52: 追加到桶内 Vec 而非直接覆盖；桶内超过 MAX_BUCKET_SIZE 时按 LRU
+    /// （last_accessed 最旧）淘汰一个，避免单桶无限膨胀。
     pub fn insert(&mut self, query: &[f32], results: Vec<(u64, f32)>) {
+        const MAX_BUCKET_SIZE: usize = 8;
         let bucket = self.hash_vector(query);
-        if self.cache.len() >= self.config.max_entries {
+        if self.total_entries() >= self.config.max_entries {
             self.evict();
         }
         let now = Instant::now();
-        self.cache.insert(
-            bucket,
-            SemanticCacheEntry {
-                query_vector: query.to_vec(),
-                results,
-                created_at: now,
-                last_accessed: now, // A11: LRU — 初始化最近访问时间
-                hits: 0,
-                similarity_threshold: self.config.similarity_threshold,
-                vcache_accepts: 0,
-                vcache_rejects: 0,
-            },
-        );
+        let new_entry = SemanticCacheEntry {
+            query_vector: query.to_vec(),
+            results,
+            created_at: now,
+            last_accessed: now, // A11: LRU — 初始化最近访问时间
+            hits: 0,
+            similarity_threshold: self.config.similarity_threshold,
+            vcache_accepts: 0,
+            vcache_rejects: 0,
+        };
+        let entries = self.cache.entry(bucket).or_default();
+        entries.push(new_entry);
+        if entries.len() > MAX_BUCKET_SIZE {
+            // LRU within bucket：淘汰桶内最久未访问的 entry
+            let oldest_idx = (0..entries.len())
+                .min_by_key(|&i| entries[i].last_accessed)
+                .unwrap_or(0);
+            entries.swap_remove(oldest_idx);
+        }
     }
 
-    /// A11: LRU 驱逐策略
+    /// A11: LRU 驱逐策略（A-52: 适配桶内 Vec 结构）
     ///
     /// 主排序键：last_accessed（最久未访问优先驱逐）
     /// 次级排序：vCache accept 率（低质量条目优先驱逐）
@@ -190,27 +248,39 @@ impl SemanticCacheOptimizer {
         if self.cache.is_empty() {
             return;
         }
-        let mut worst_key = 0u64;
+        let mut worst_bucket = 0u64;
+        let mut worst_idx = 0usize;
         let mut worst_priority = f32::MIN;
         // SC2: 动态获取最大 elapsed 用于归一化，使 LRU 和 accept_rate 权重可比
         let max_elapsed = self
             .cache
             .values()
+            .flatten()
             .map(|e| e.last_accessed.elapsed().as_secs_f32())
             .fold(1.0f32, f32::max);
-        for (&key, entry) in &self.cache {
-            let elapsed_raw = entry.last_accessed.elapsed().as_secs_f32();
-            let elapsed = elapsed_raw / max_elapsed; // 归一化到 [0,1]
-            let accept_rate = entry.vcache_accepts as f32
-                / (entry.vcache_accepts + entry.vcache_rejects + 1) as f32;
-            // LRU 为主（权重 0.7），accept_rate 为次（权重 0.3）
-            let priority = elapsed * 0.7 + (1.0 - accept_rate) * 0.3;
-            if priority > worst_priority {
-                worst_priority = priority;
-                worst_key = key;
+        for (&bucket, entries) in &self.cache {
+            for (i, entry) in entries.iter().enumerate() {
+                let elapsed_raw = entry.last_accessed.elapsed().as_secs_f32();
+                let elapsed = elapsed_raw / max_elapsed; // 归一化到 [0,1]
+                let accept_rate = entry.vcache_accepts as f32
+                    / (entry.vcache_accepts + entry.vcache_rejects + 1) as f32;
+                // LRU 为主（权重 0.7），accept_rate 为次（权重 0.3）
+                let priority = elapsed * 0.7 + (1.0 - accept_rate) * 0.3;
+                if priority > worst_priority {
+                    worst_priority = priority;
+                    worst_bucket = bucket;
+                    worst_idx = i;
+                }
             }
         }
-        self.cache.remove(&worst_key);
+        if let Some(entries) = self.cache.get_mut(&worst_bucket) {
+            if worst_idx < entries.len() {
+                entries.swap_remove(worst_idx);
+            }
+            if entries.is_empty() {
+                self.cache.remove(&worst_bucket);
+            }
+        }
     }
 
     /// 获取 RL 优化后的检索参数
@@ -269,8 +339,8 @@ impl SemanticCacheOptimizer {
 
     /// 缓存统计
     pub fn stats(&self) -> SemanticCacheStats {
-        let total_hits: u64 = self.cache.values().map(|e| e.hits).sum();
-        let total_entries = self.cache.len();
+        let total_hits: u64 = self.cache.values().flatten().map(|e| e.hits).sum();
+        let total_entries: usize = self.cache.values().map(Vec::len).sum();
         SemanticCacheStats {
             total_entries,
             total_hits,

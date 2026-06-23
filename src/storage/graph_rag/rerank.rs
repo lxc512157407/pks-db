@@ -99,8 +99,8 @@ fn calc_doc_boost(
             }
         }
 
-        // 连接度 — 走邻居索引，避免对全图谱 O(N) filter
-        let degree = kg.find_neighbors(entity).len();
+        // 连接度 — O(1) 索引查询，无需 Vec 分配
+        let degree = kg.degree(entity);
         if degree > 0 {
             boost += config.degree_boost * (degree as f64 + 1.0).ln();
         }

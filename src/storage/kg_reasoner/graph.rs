@@ -157,4 +157,11 @@ impl KnowledgeGraph {
         }
         result
     }
+
+    /// 计算实体度数（走索引，O(1)，无需全扫描）
+    pub fn degree(&self, entity: &str) -> usize {
+        let s = self.subject_index.get(entity).map(|s| s.len()).unwrap_or(0);
+        let o = self.object_index.get(entity).map(|s| s.len()).unwrap_or(0);
+        s + o
+    }
 }
