@@ -1,11 +1,11 @@
-=== PKS-DB SM9 基准测试 (3 次迭代) ===
+=== PKS-DB SM9 benchmark (iters=5) ===
 
-操作                                 中位(ms)     均值(ms)     最小(ms)     最大(ms)       成功
-主密钥生成                                19.9       19.8       19.4       20.0      3/3
-用户密钥派生                                5.2        5.2        5.2        5.3      3/3
-签名                                 1234.9     1237.3     1228.9     1248.3      3/3
-验签                                 2323.9     2334.0     2318.8     2359.4      3/3
-加密(wrap)                           1214.2     1220.0     1207.8     1238.0      3/3
-解密(unwrap)                         1069.6     1069.4     1068.1     1070.6      3/3
-Tate配对                             1120.1     1124.3     1113.8     1138.9      3/3
+主密钥生成: med=17.5ms avg=17.6ms min=17.3ms max=18.1ms 5/5
+用户密钥派生: med=1.5ms avg=1.5ms min=1.4ms max=1.6ms 5/5
+签名: med=3.3ms avg=3.5ms min=2.9ms max=4.8ms 5/5
+验签: med=36.9ms avg=37.1ms min=36.7ms max=37.9ms 5/5
+加密(wrap): med=19.2ms avg=19.5ms min=18.7ms max=20.9ms 5/5
+解密(unwrap): med=16.6ms avg=17.2ms min=16.2ms max=19.5ms 5/5
+R-ate配对: med=17.2ms avg=17.1ms min=16.4ms max=17.9ms 5/5
 
+Done.

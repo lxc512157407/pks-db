@@ -36,10 +36,9 @@ impl Sm9Signature {
             ));
         }
         let curve = Sm9Curve::params();
-        let g1 = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
 
-        // 1. g = e(P1, Ppub) — H49: Ppub ∈ G2，使用 G2 配对
-        let g_gt = super::pairing::sm9_pairing(&g1, &user_key.master_public, &curve);
+        // 1. g = e(P1, Ppub) — 使用预计算值（generate_user_key 时已计算），跳过配对
+        let g_gt = user_key.g_precomp;
 
         // H53 修复：添加最大重试次数，防止无限循环
         const MAX_RETRIES: usize = 100;
