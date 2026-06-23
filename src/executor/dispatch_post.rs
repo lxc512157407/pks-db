@@ -149,6 +149,7 @@ impl DsqpExecutor {
                 | DsqpOperation::Pipeline
                 | DsqpOperation::Restore
                 | DsqpOperation::DropView
+                | DsqpOperation::DropTable
                 | DsqpOperation::VectorCompact
         ) {
             crate::protocol::audit_log::audit(

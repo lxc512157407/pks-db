@@ -8,10 +8,12 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 /// 管理单个命名空间（表）的所有 Region。
 ///
 /// 线程安全：热路径使用原子计数器（record_count, current_region），
-/// Region 列表变更使用 RwLock。
+/// Region 列表变更使用 RwLock，Zone Map 统计使用独立锁避免裁剪/更新占用 region 大锁。
 pub struct RegionManager {
     /// 所有 region，以 region_id 为索引。
     regions: parking_lot::RwLock<HashMap<u32, RegionMeta>>,
+    /// 已封印 Region 的 Zone Map 统计，独立于 region 元数据锁。
+    zone_map_stats: parking_lot::RwLock<HashMap<u32, Vec<StripeStats>>>,
     /// 当前活跃 Region 的 ID。
     active_region_id: AtomicU32,
     /// 下一个要分配的 Region ID。
@@ -47,6 +49,7 @@ impl RegionManager {
 
         Self {
             regions: parking_lot::RwLock::new(regions),
+            zone_map_stats: parking_lot::RwLock::new(HashMap::new()),
             active_region_id: AtomicU32::new(initial_id),
             next_region_id: AtomicU32::new(1),
             region_capacity,
@@ -99,6 +102,10 @@ impl RegionManager {
 
     /// 完成封印：将 region 标记为完全封印并附带构建好的统计。
     pub fn complete_seal(&self, region_id: u32, stripe_stats: Vec<StripeStats>) {
+        self.zone_map_stats
+            .write()
+            .insert(region_id, stripe_stats.clone());
+
         let mut regions = self.regions.write();
         if let Some(region) = regions.get_mut(&region_id) {
             region.state = RegionState::Sealed;
@@ -126,18 +133,33 @@ impl RegionManager {
 
     /// 获取指定 Region 的元数据（用于查询规划）。
     pub fn get_region(&self, region_id: u32) -> Option<RegionMeta> {
-        let regions = self.regions.read();
-        regions.get(&region_id).cloned()
+        let mut region = {
+            let regions = self.regions.read();
+            regions.get(&region_id).cloned()
+        }?;
+        if let Some(stats) = self.zone_map_stats.read().get(&region_id) {
+            region.stripe_stats = stats.clone();
+        }
+        Some(region)
     }
 
     /// 获取所有已封印的 Region（用于 Zone Map 裁剪查询规划）。
     pub fn sealed_regions(&self) -> Vec<RegionMeta> {
-        let regions = self.regions.read();
+        let mut regions: Vec<RegionMeta> = {
+            let regions = self.regions.read();
+            regions
+                .values()
+                .filter(|r| r.state == RegionState::Sealed)
+                .cloned()
+                .collect()
+        };
+        let zone_map_stats = self.zone_map_stats.read();
+        for region in &mut regions {
+            if let Some(stats) = zone_map_stats.get(&region.region_id) {
+                region.stripe_stats = stats.clone();
+            }
+        }
         regions
-            .values()
-            .filter(|r| r.state == RegionState::Sealed)
-            .cloned()
-            .collect()
     }
 
     /// 获取活跃 Region 的元数据。
@@ -170,21 +192,30 @@ impl RegionManager {
     /// 使用 Zone Map 对已封印 Region 进行裁剪。
     /// 返回可能包含匹配记录的 Region ID 列表。
     pub fn prune_by_zone_map(&self, field: &str, condition: &ZoneMapCondition) -> Vec<u32> {
-        let regions = self.regions.read();
+        let region_states: Vec<(u32, RegionState)> = {
+            let regions = self.regions.read();
+            regions
+                .values()
+                .map(|region| (region.region_id, region.state))
+                .collect()
+        };
+        let zone_map_stats = self.zone_map_stats.read();
         let mut result = Vec::new();
 
-        for region in regions.values() {
-            match region.state {
+        for (region_id, state) in region_states {
+            match state {
                 RegionState::Active => {
-                    result.push(region.region_id);
+                    result.push(region_id);
                 }
-                RegionState::Sealed => {
-                    if self.region_might_match(region, field, condition) {
-                        result.push(region.region_id);
+                RegionState::Sealed => match zone_map_stats.get(&region_id) {
+                    Some(stats) if Self::region_might_match(stats, field, condition) => {
+                        result.push(region_id);
                     }
-                }
+                    Some(_) => {}
+                    None => result.push(region_id),
+                },
                 RegionState::Sealing => {
-                    result.push(region.region_id);
+                    result.push(region_id);
                 }
             }
         }
@@ -193,12 +224,11 @@ impl RegionManager {
 
     /// 检查已封印 Region 中是否有 Stripe 可能匹配条件。
     fn region_might_match(
-        &self,
-        region: &RegionMeta,
+        stripe_stats: &[StripeStats],
         field: &str,
         condition: &ZoneMapCondition,
     ) -> bool {
-        for stripe in &region.stripe_stats {
+        for stripe in stripe_stats {
             let min = stripe.field_min.get(field);
             let max = stripe.field_max.get(field);
 

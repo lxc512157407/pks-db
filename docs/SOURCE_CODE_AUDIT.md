@@ -10,7 +10,7 @@
 >
 > **审计完成时间**：2026-06-21。
 >
-> **修复进度（2026-06-22 更新，九轮）**：聚焦最高优先级与运行风险项，已完成/处理 58/95（61%）。
+> **修复进度（2026-06-22 更新，十轮）**：聚焦最高优先级与运行风险项，已完成/处理 67/95（71%）。
 >
 > ### 第一轮：P0+P1 致命/高优先级批次（21 项）
 >
@@ -115,12 +115,26 @@
 > | crypto_guard | 无密钥版本管理 | 中 | ✅ 已修 | 密文头新增 `key_version`，`key_ring` 保留旧密钥并兼容旧无版本密文 |
 > | approximate_query | 无 COUNT DISTINCT | 中 | ✅ 已修 | 新增轻量 `HyperLogLog` + `approx_count_distinct`，接入协议、执行器与 MCP 翻译 |
 >
-> ### 未修复（37 个，后续迭代）
+> ### 第十轮：A-79/A-80 低中风险收敛项（9 项）
 >
-> - **中严重性 4 个**（A-79 剩余）：region ZoneMap 并发写锁粒度、table schema 变更路径、以及少量已归入架构债的 graph_stream/pipeline 扩展项
-> - **低严重性 13 个**（A-80 剩余）：日志级别误用、unwrap_or_default 掩盖错误、注释过时 等
+> | 批次 | 问题 | 严重性 | 状态 | 说明 |
+> |------|------|--------|------|------|
+> | region | ZoneMap 并发写锁粒度 | 中 | ✅ 已修 | `RegionManager` 新增独立 `zone_map_stats` 锁，ZoneMap 裁剪避免在 region 大锁内执行 |
+> | table | schema 变更通知 executor | 中 | ⚠️ 部分过时 | 当前无 ALTER/add/drop column；create/drop/clear schema 已接入 plan cache 清理 |
+> | table | schema 变更无审计日志 | 低 | ✅ 已修 | create/drop/clear schema 与 DSQP DropTable 接入 `audit_log::audit` |
+> | graph_stream | 高频 info 日志 | 低 | ⚠️ 审计过时 | 当前 graph_stream 无每边 info/debug/trace 日志 |
+> | pax_compress | unwrap_or_default 吞错 | 低 | ⚠️ 审计过时 | 当前解压返回 `io::Result` 并传播错误，无 `unwrap_or_default` |
+> | crypto_guard | 日志打印密钥前缀 | 低 | ⚠️ 审计过时 | 当前无 `key prefix` 或密钥前缀日志 |
+> | planner | debug 打印完整 req | 低 | ✅ 已修 | planner debug 改为 operation/table/filter_count/field_count 摘要 |
+> | region | ZoneMap Debug 过长 | 低 | ✅ 已修 | `ZoneMap`/`StripeStats`/`RegionMeta` 手写截断 Debug |
+> | learned_index_pla | 段数估算粗糙 | 低 | ✅ 已修 | `segment_count()*32` 改为 `size_of::<LinearSegment>()` |
+>
+> ### 未修复（28 个，后续迭代）
+>
+> - **低严重性 6 个**（A-80 剩余）：pax_incremental 注释、pax_wal fd、pipeline stage 名、tiered_store LRU 命名、alt_index ART clone、auto_embed salt
 > - **架构债 10 个**（A-81/A-82-3/A-82-4）：上帝对象、Bitmap Vec<bool>、S-1 unwrap 泛滥、S-2 缓存无失效、S-3 全局 static 27 处
 > - **死代码/重复 8 个**（A-11/A-12/A-13/A-18/A-19/A-24/A-30 等）
+> - **剩余中风险 4 个**：已归入架构债/设计债跟踪，后续按模块重构处理
 >
 > **编译验证**：`cargo check --lib` exit 0，零错误零警告。
 

@@ -111,6 +111,16 @@ impl PksDb {
         self.executor.clear_plan_cache();
         // 持久化 entity_graph 到磁盘（reopen 时恢复）
         entity_persist::save_entity_graph(&self.persist_dir, &self.entity_graph)?;
+        crate::protocol::audit_log::audit(
+            "system",
+            "create_table",
+            &entity.table_name,
+            &std::collections::HashMap::new(),
+            "success",
+            0,
+            None,
+            None,
+        );
         Ok(())
     }
 
@@ -126,6 +136,16 @@ impl PksDb {
         self.executor.clear_plan_cache();
         // 删除持久化的 schema 文件
         entity_persist::delete_entity_schema(&self.persist_dir, table);
+        crate::protocol::audit_log::audit(
+            "system",
+            "drop_table",
+            table,
+            &std::collections::HashMap::new(),
+            "success",
+            0,
+            None,
+            None,
+        );
         Ok(())
     }
 
@@ -143,6 +163,16 @@ impl PksDb {
         self.executor.clear_plan_cache();
         // 清空持久化的 schema 目录
         entity_persist::clear_entity_schemas(&self.persist_dir);
+        crate::protocol::audit_log::audit(
+            "system",
+            "clear_all_schemas",
+            "*",
+            &std::collections::HashMap::new(),
+            "success",
+            0,
+            None,
+            None,
+        );
     }
 
     /// 执行 DSQP 请求

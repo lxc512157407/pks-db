@@ -1,6 +1,7 @@
 use crate::storage::bloom::FieldBloomFilters;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::fmt;
 
 // ========================================================================
 // 常量
@@ -36,7 +37,7 @@ pub enum RegionState {
 
 /// 已封印 Region 中单条 Stripe 的统计信息。
 /// 用于 Zone Map 裁剪：如果查询条件落在 [min, max] 之外，跳过此 Stripe。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct StripeStats {
     /// Region 内的 Stripe 索引。
     pub stripe_id: u32,
@@ -50,12 +51,24 @@ pub struct StripeStats {
     pub field_null_count: HashMap<String, u32>,
 }
 
+impl fmt::Debug for StripeStats {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StripeStats")
+            .field("stripe_id", &self.stripe_id)
+            .field("record_count", &self.record_count)
+            .field("field_min_count", &self.field_min.len())
+            .field("field_max_count", &self.field_max.len())
+            .field("field_null_count", &self.field_null_count.len())
+            .finish()
+    }
+}
+
 // ========================================================================
 // Region 元数据
 // ========================================================================
 
 /// 单个 Region 的元数据。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct RegionMeta {
     /// Region ID（在命名空间内单调递增）。
     pub region_id: u32,
@@ -78,6 +91,23 @@ pub struct RegionMeta {
     /// 每字段布隆过滤器（在封印时构建，v0.4）。
     #[serde(default)]
     pub bloom_filters: FieldBloomFilters,
+}
+
+impl fmt::Debug for RegionMeta {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RegionMeta")
+            .field("region_id", &self.region_id)
+            .field("state", &self.state)
+            .field("record_count", &self.record_count)
+            .field("capacity", &self.capacity)
+            .field("stripe_size", &self.stripe_size)
+            .field("stripe_stats_count", &self.stripe_stats.len())
+            .field("dead_count", &self.dead_count)
+            .field("avg_value_size", &self.avg_value_size)
+            .field("total_bytes", &self.total_bytes)
+            .field("bloom_filter_fields", &self.bloom_filters.fields().len())
+            .finish()
+    }
 }
 
 impl RegionMeta {

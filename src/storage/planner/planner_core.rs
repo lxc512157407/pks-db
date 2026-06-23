@@ -41,6 +41,13 @@ impl QueryPlanner {
         let join_hops = self.derive_join_hops(req, &tables);
         let candidate_regions = self.prune_regions(req, region_mgr);
         let indexed_fields = self.find_indexed_fields(req);
+        tracing::debug!(
+            operation = %req.operation,
+            table = %req.table,
+            filter_count = req.filters.len(),
+            field_count = req.fields.values().map(Vec::len).sum::<usize>(),
+            "查询规划请求摘要"
+        );
 
         let fingerprint = cache::fingerprint(
             &format!("{:?}", req.operation),

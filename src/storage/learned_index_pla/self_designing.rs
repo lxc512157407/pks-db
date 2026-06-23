@@ -12,7 +12,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::lipp::LippIndex;
-use super::pla::PiecewiseLinearIndex;
+use super::pla::{LinearSegment, PiecewiseLinearIndex};
 
 /// 索引类型候选
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -89,7 +89,7 @@ impl SelfDesigningIndex {
         let mut pla = PiecewiseLinearIndex::new(10);
         pla.train(keys, positions);
         let pla_error = Self::eval_pla_error(&pla, keys, positions);
-        let pla_memory = pla.segment_count() * 32; // 估算
+        let pla_memory = pla.segment_count() * std::mem::size_of::<LinearSegment>();
         results.push(IndexEvalResult {
             index_type: IndexType::Pla,
             avg_error: pla_error,

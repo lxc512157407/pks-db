@@ -8,14 +8,36 @@
 
 use crate::storage::columnar_store::ColumnValue;
 use serde::{Deserialize, Serialize};
+use std::fmt;
 
 /// Zone Map：列块的 min/max 统计信息
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct ZoneMap {
     pub min: ColumnValue,
     pub max: ColumnValue,
     pub null_count: usize,
     pub distinct_count: usize,
+}
+
+impl fmt::Debug for ZoneMap {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ZoneMap")
+            .field("min", &debug_column_value(&self.min))
+            .field("max", &debug_column_value(&self.max))
+            .field("null_count", &self.null_count)
+            .field("distinct_count", &self.distinct_count)
+            .finish()
+    }
+}
+
+fn debug_column_value(value: &ColumnValue) -> String {
+    match value {
+        ColumnValue::String(s) if s.chars().count() > 64 => {
+            let prefix: String = s.chars().take(64).collect();
+            format!("{}...(chars={})", prefix, s.chars().count())
+        }
+        _ => format!("{value:?}"),
+    }
 }
 
 impl ZoneMap {
