@@ -4,9 +4,12 @@
 //! 和 DummyProvider（简单哈希嵌入，纯 Rust 实现）。
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_EMBED_CACHE_ENTRIES: usize = 10_000;
+static DUMMY_PROVIDER_SALT_COUNTER: AtomicU64 = AtomicU64::new(0);
 #[cfg(feature = "remote-embed")]
 use std::time::Duration;
 
@@ -72,16 +75,34 @@ impl EmbeddingProvider for PassthroughProvider {
 /// 不用于生产环境，但可以验证 Auto-Embedding 管线是否工作。
 ///
 /// 特性：
-///   - 确定性：相同文本 → 相同向量
+///   - 实例内确定性：同一 Provider 实例中相同文本 → 相同向量
 ///   - 快速：~10µs/text
 ///   - 零依赖：纯 Rust 实现
 pub struct DummyProvider {
     dim: usize,
+    salt: u64,
 }
 
 impl DummyProvider {
     pub fn new(dim: usize) -> Self {
-        DummyProvider { dim }
+        DummyProvider {
+            dim,
+            salt: Self::generate_salt(),
+        }
+    }
+
+    fn generate_salt() -> u64 {
+        let duration = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        let counter = DUMMY_PROVIDER_SALT_COUNTER.fetch_add(1, Ordering::Relaxed);
+        Self::fnv1a_hash(
+            &[
+                duration.as_nanos().to_le_bytes().as_slice(),
+                counter.to_le_bytes().as_slice(),
+            ]
+            .concat(),
+        )
     }
 
     /// FNV-1a 哈希
@@ -99,8 +120,15 @@ impl DummyProvider {
         let bytes = text.as_bytes();
         let mut vec = Vec::with_capacity(self.dim);
         for i in 0..self.dim {
-            // 每个维度用不同的 seed
-            let seed = Self::fnv1a_hash(&[(i as u64).to_le_bytes().as_slice(), bytes].concat());
+            // 每个维度用不同的 seed，并混入实例级 salt，避免跨实例指纹一致。
+            let seed = Self::fnv1a_hash(
+                &[
+                    self.salt.to_le_bytes().as_slice(),
+                    (i as u64).to_le_bytes().as_slice(),
+                    bytes,
+                ]
+                .concat(),
+            );
             // 映射到 [-1, 1] 然后乘以权重
             let val = ((seed as f64) / (u64::MAX as f64) * 2.0 - 1.0) as f32;
             vec.push(val);

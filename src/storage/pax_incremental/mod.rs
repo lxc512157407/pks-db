@@ -11,8 +11,8 @@
 //! 2. 双缓冲 PaxBlock (Double Buffer)
 //!    - 传统：update 持写锁，scan 持读锁，互相阻塞
 //!    - 我们：写操作在 Active 缓冲区修改（clone 块），读操作读 Stable 快照
-//!    - 原子 swap：checkpoint 时 Active → Stable，读操作永远无锁
-//!    - 收益：读写零竞争，写密集场景吞吐量提升 2-5x
+//!    - 快照切换：checkpoint 时 clone Active 到 Stable，读操作在短暂锁保护下选择快照
+//!    - 收益：checkpoint 期间读写竞争显著降低
 
 pub mod block_dirty_map;
 pub(crate) mod delta;

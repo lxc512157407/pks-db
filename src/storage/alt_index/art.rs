@@ -5,6 +5,7 @@
 //! 实现成熟度: [Partial]
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// ART 节点
 ///
@@ -22,7 +23,7 @@ pub enum ArtNode {
     Leaf { key: i64, value: usize },
     /// 内部节点
     Inner {
-        children: BTreeMap<u8, Box<ArtNode>>,
+        children: BTreeMap<u8, Arc<ArtNode>>,
     },
 }
 
@@ -77,9 +78,9 @@ impl ArtNode {
             ArtNode::Inner { children } => {
                 let byte = key_bytes[depth];
                 if let Some(child) = children.get_mut(&byte) {
-                    child.insert(key, value, depth + 1);
+                    Arc::make_mut(child).insert(key, value, depth + 1);
                 } else {
-                    children.insert(byte, Box::new(ArtNode::Leaf { key, value }));
+                    children.insert(byte, Arc::new(ArtNode::Leaf { key, value }));
                 }
             }
         }

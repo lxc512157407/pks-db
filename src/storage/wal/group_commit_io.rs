@@ -57,7 +57,10 @@ impl GroupCommitWal {
         if *file_size < max_size {
             return;
         }
-        let _ = writer.flush();
+        if let Err(e) = writer.flush().and_then(|_| writer.get_ref().sync_data()) {
+            tracing::error!(error = %e, path = ?wal_path, "WAL pre-rotate sync failed");
+            return;
+        }
         let old_path = wal_path.with_extension("wal.old");
         let final_old_path = if old_path.exists() {
             let ts = std::time::SystemTime::now()
@@ -73,7 +76,8 @@ impl GroupCommitWal {
             return;
         }
         if let Ok(new_file) = OpenOptions::new().create(true).append(true).open(wal_path) {
-            *writer = BufWriter::with_capacity(64 * 1024, new_file);
+            let old_writer = std::mem::replace(writer, BufWriter::with_capacity(64 * 1024, new_file));
+            drop(old_writer);
             *file_size = 0;
         }
     }

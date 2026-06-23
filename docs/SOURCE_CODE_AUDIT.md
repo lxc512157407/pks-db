@@ -10,7 +10,7 @@
 >
 > **审计完成时间**：2026-06-21。
 >
-> **修复进度（2026-06-22 更新，十轮）**：聚焦最高优先级与运行风险项，已完成/处理 67/95（71%）。
+> **修复进度（2026-06-22 更新，十一轮）**：聚焦最高优先级与运行风险项，已完成/处理 73/95（77%）。
 >
 > ### 第一轮：P0+P1 致命/高优先级批次（21 项）
 >
@@ -129,9 +129,19 @@
 > | region | ZoneMap Debug 过长 | 低 | ✅ 已修 | `ZoneMap`/`StripeStats`/`RegionMeta` 手写截断 Debug |
 > | learned_index_pla | 段数估算粗糙 | 低 | ✅ 已修 | `segment_count()*32` 改为 `size_of::<LinearSegment>()` |
 >
-> ### 未修复（28 个，后续迭代）
+> ### 第十一轮：A-80 剩余低风险项（6 项）
 >
-> - **低严重性 6 个**（A-80 剩余）：pax_incremental 注释、pax_wal fd、pipeline stage 名、tiered_store LRU 命名、alt_index ART clone、auto_embed salt
+> | 批次 | 问题 | 严重性 | 状态 | 说明 |
+> |------|------|--------|------|------|
+> | pax_incremental | 注释与代码不符 | 低 | ✅ 已修 | 修正双缓冲注释，不再声称无锁/原子提交 |
+> | pax_wal | rotate 旧文件句柄释放 | 低 | ✅ 已修 | rotate 前 `flush + sync_data`，重开 writer 使用 `std::mem::replace` 并显式 `drop(old_writer)` |
+> | pipeline_core | stage 名硬编码 | 低 | ⚠️ 审计过时 | 反向搜索无 `stage_0/stage_1`，当前使用语义层名 |
+> | tiered_store | warm_lru 命名误导 | 低 | ⚠️ 审计过时 | 当前 `warm_lru: IndexLru`，`touch` 会移动到尾部，淘汰头部，语义为真 LRU |
+> | alt_index | ART clone 深拷贝 | 低 | ✅ 已修 | `ArtNode` children 改为 `Arc<ArtNode>`，插入使用 `Arc::make_mut` |
+> | auto_embed | DummyProvider 无 salt | 低 | ✅ 已修 | `DummyProvider` 新增实例级 salt，hash_to_vector 混入 salt |
+>
+> ### 未修复（22 个，后续迭代）
+>
 > - **架构债 10 个**（A-81/A-82-3/A-82-4）：上帝对象、Bitmap Vec<bool>、S-1 unwrap 泛滥、S-2 缓存无失效、S-3 全局 static 27 处
 > - **死代码/重复 8 个**（A-11/A-12/A-13/A-18/A-19/A-24/A-30 等）
 > - **剩余中风险 4 个**：已归入架构债/设计债跟踪，后续按模块重构处理

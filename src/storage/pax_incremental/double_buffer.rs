@@ -1,4 +1,4 @@
-//! 双缓冲管理器 — 读写零竞争
+//! 双缓冲管理器 — 降低 checkpoint 期间的读写竞争
 //!
 //! 原理：
 //!   - 正常状态：Active 接受写入，读操作也读 Active
@@ -24,8 +24,8 @@ pub enum DoubleBufferState {
 
 /// 双缓冲管理器
 ///
-/// 写操作在 Active 缓冲区修改（clone 块），读操作读 Stable 快照。
-/// 原子 swap：checkpoint 时 Active → Stable，读操作永远无锁。
+/// 写操作在 Active 缓冲区修改，checkpoint 时 clone Active 到 Stable 快照。
+/// 读操作在短暂锁保护下选择 Stable 或 Active，当前实现不提供无锁读或提交原子性。
 pub struct DoubleBuffer<T: Clone> {
     /// 活跃缓冲区（接受写入）
     active: parking_lot::RwLock<T>,
@@ -47,7 +47,7 @@ impl<T: Clone> DoubleBuffer<T> {
         }
     }
 
-    /// 读操作（无锁读，不阻塞写入）
+    /// 读操作（根据 checkpoint 状态选择快照）
     ///
     /// Checkpointing 时读 stable 快照，否则读 active
     pub fn read<F, R>(&self, f: F) -> R
