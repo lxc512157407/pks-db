@@ -97,11 +97,11 @@ fn deserialize_row_with_schema(bytes: &[u8], shared_fn: &Arc<Vec<String>>) -> Op
         return None;
     }
     if bytes[0] == FORMAT_V2 && bytes.len() > 17 {
-        let key = i64::from_le_bytes(bytes[1..9].try_into().unwrap());
+        let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
         return super::fast_scan::fast_scan_values_v2(key, &bytes[9..], shared_fn);
     }
     if bytes[0] == FORMAT_BINCODE && bytes.len() > 13 {
-        let key = i64::from_le_bytes(bytes[1..9].try_into().unwrap());
+        let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
         return decode_self_describing_payload(key, &bytes[9..], shared_fn);
     }
     deserialize_row_json(bytes)
@@ -113,11 +113,11 @@ pub(crate) fn deserialize_row_shared(bytes: &[u8], shared_fn: &Arc<Vec<String>>)
         return None;
     }
     if bytes[0] == FORMAT_V2 && bytes.len() > 17 {
-        let key = i64::from_le_bytes(bytes[1..9].try_into().unwrap());
+        let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
         return super::fast_scan::fast_scan_values_v2(key, &bytes[9..], shared_fn);
     }
     if bytes[0] == FORMAT_BINCODE && bytes.len() > 13 {
-        let key = i64::from_le_bytes(bytes[1..9].try_into().unwrap());
+        let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
         return decode_self_describing_payload(key, &bytes[9..], shared_fn);
     }
     deserialize_row_json(bytes)

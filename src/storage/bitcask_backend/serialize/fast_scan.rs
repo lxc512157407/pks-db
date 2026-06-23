@@ -18,11 +18,11 @@ pub(crate) fn fast_scan_row(bytes: &[u8], shared_fn: &Arc<Vec<String>>) -> Optio
     }
     match bytes[0] {
         FORMAT_BINCODE if bytes.len() > 13 => {
-            let key = i64::from_le_bytes(bytes[1..9].try_into().unwrap());
+            let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
             decode_self_describing_payload(key, &bytes[9..], shared_fn)
         }
         FORMAT_V2 if bytes.len() > 17 => {
-            let key = i64::from_le_bytes(bytes[1..9].try_into().unwrap());
+            let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
             fast_scan_values_v2(key, &bytes[9..], shared_fn)
         }
         _ => None,
@@ -39,7 +39,7 @@ pub(crate) fn fast_scan_values_v2(
     if data.len() < 8 {
         return None;
     }
-    let bitmap = u64::from_le_bytes(data[0..8].try_into().unwrap());
+    let bitmap = u64::from_le_bytes(data[0..8].try_into().ok()?);
     let num_fields = shared_fn.len();
     let mut pos = 8;
     let mut values = SmallVec::with_capacity(num_fields);
@@ -68,7 +68,7 @@ pub(crate) fn fast_scan_values_v2_projected(
     if data.len() < 8 {
         return None;
     }
-    let bitmap = u64::from_le_bytes(data[0..8].try_into().unwrap());
+    let bitmap = u64::from_le_bytes(data[0..8].try_into().ok()?);
     let num_fields = full_fn.len();
     let mut pos = 8;
     let mut values = SmallVec::with_capacity(field_indices.len());
@@ -106,11 +106,11 @@ pub(crate) fn deserialize_row_projected_opt(
     }
     match bytes[0] {
         FORMAT_V2 if bytes.len() > 9 => {
-            let key = i64::from_le_bytes(bytes[1..9].try_into().unwrap());
+            let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
             fast_scan_values_v2_projected(key, &bytes[9..], full_fn, field_indices, projected_fn)
         }
         FORMAT_BINCODE if bytes.len() > 13 => {
-            let key = i64::from_le_bytes(bytes[1..9].try_into().unwrap());
+            let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
             project_fields_from_self_describing(key, &bytes[9..], field_indices, projected_fn)
         }
         _ => None,

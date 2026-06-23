@@ -91,7 +91,10 @@ impl VLogSegment {
             return Ok(());
         }
         // B73: 使用 Mutex 串行化 mmap 创建，防止竞态条件
-        let _guard = self.mmap_lock.lock().unwrap();
+        let _guard = self
+            .mmap_lock
+            .lock()
+            .map_err(|_| std::io::Error::other("vlog mmap lock poisoned"))?;
         // Double-check: 可能在等待锁期间其他线程已完成 mmap 更新
         let mmap = self.mmap_state.load();
         if mmap.len() >= needed_end {

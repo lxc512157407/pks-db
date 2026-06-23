@@ -8,6 +8,7 @@ use crate::error::PksResult;
 use crate::protocol::{DsqpOperation, DsqpRequest};
 
 // A50: 多租户安全沙箱注册表
+// S-3 TODO: instance-ize — global static 破坏多实例隔离
 pub(crate) static SANDBOX: once_cell::sync::Lazy<
     std::sync::Mutex<crate::storage::sandbox::SandboxRegistry>,
 > = once_cell::sync::Lazy::new(|| {
@@ -15,6 +16,7 @@ pub(crate) static SANDBOX: once_cell::sync::Lazy<
 });
 
 // A58: 国密加密守卫
+// S-3 TODO: instance-ize — global static 破坏多实例隔离
 static CRYPTO_GUARD: once_cell::sync::Lazy<
     std::sync::Mutex<Option<crate::storage::crypto_guard::CryptoGuard>>,
 > = once_cell::sync::Lazy::new(|| {
@@ -22,6 +24,7 @@ static CRYPTO_GUARD: once_cell::sync::Lazy<
 });
 
 // A58: 最近一次 SM3 完整性哈希
+// S-3 TODO: instance-ize — global static 破坏多实例隔离
 static LAST_INTEGRITY_HASH: once_cell::sync::Lazy<std::sync::RwLock<[u8; 32]>> =
     once_cell::sync::Lazy::new(|| std::sync::RwLock::new([0u8; 32]));
 

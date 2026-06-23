@@ -14,7 +14,10 @@ impl BitcaskBackend {
                 if key.len() != 8 {
                     return false;
                 }
-                let key = i64::from_le_bytes(key.try_into().unwrap());
+                let key = match key.try_into() {
+                    Ok(key) => i64::from_le_bytes(key),
+                    Err(_) => return false,
+                };
                 key >= start && key < end
             })
             .map_err(|e| PksError::StorageError(e.to_string()))?;

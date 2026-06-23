@@ -111,7 +111,7 @@ pub(crate) fn match_field_in_self_describing(
     if data.len() < 4 {
         return false;
     }
-    let num_fields = u32::from_le_bytes(data[0..4].try_into().unwrap()) as usize;
+    let num_fields = u32::from_le_bytes([data[0], data[1], data[2], data[3]]) as usize;
     let mut pos = 4;
 
     let mut filter_bytes = Vec::new();
@@ -121,7 +121,7 @@ pub(crate) fn match_field_in_self_describing(
         if pos + 2 > data.len() {
             return false;
         }
-        let name_len = u16::from_le_bytes(data[pos..pos + 2].try_into().unwrap()) as usize;
+        let name_len = u16::from_le_bytes([data[pos], data[pos + 1]]) as usize;
         pos += 2;
         if pos + name_len > data.len() {
             return false;

@@ -34,7 +34,7 @@ impl super::PksEngine {
                 ns_id
             }
         };
-        let payload = format::encode_namespace_payload(ns_id, name.as_bytes(), &[]);
+        let payload = format::encode_namespace_payload(ns_id, name.as_bytes(), &[])?;
         self.regions.append(&payload)?;
 
         let rt = Arc::new(NamespaceRuntime::new(ns_id, name.to_string()));
@@ -75,7 +75,7 @@ impl super::PksEngine {
                 ns_id
             }
         };
-        let payload = format::encode_namespace_payload(ns_id, name.as_bytes(), indexed_fields);
+        let payload = format::encode_namespace_payload(ns_id, name.as_bytes(), indexed_fields)?;
         self.regions.append(&payload)?;
 
         let rt = Arc::new(NamespaceRuntime::new_with_indexed_fields(

@@ -123,14 +123,23 @@ fn require_len(data: &[u8], pos: usize, len: usize, msg: &str) -> io::Result<()>
 
 fn read_u32_from(data: &[u8], pos: &mut usize, msg: &str) -> io::Result<u32> {
     require_len(data, *pos, 4, msg)?;
-    let value = u32::from_le_bytes(data[*pos..*pos + 4].try_into().unwrap());
+    let value = u32::from_le_bytes([data[*pos], data[*pos + 1], data[*pos + 2], data[*pos + 3]]);
     *pos += 4;
     Ok(value)
 }
 
 fn read_u64_from(data: &[u8], pos: &mut usize, msg: &str) -> io::Result<u64> {
     require_len(data, *pos, 8, msg)?;
-    let value = u64::from_le_bytes(data[*pos..*pos + 8].try_into().unwrap());
+    let value = u64::from_le_bytes([
+        data[*pos],
+        data[*pos + 1],
+        data[*pos + 2],
+        data[*pos + 3],
+        data[*pos + 4],
+        data[*pos + 5],
+        data[*pos + 6],
+        data[*pos + 7],
+    ]);
     *pos += 8;
     Ok(value)
 }
@@ -262,17 +271,21 @@ pub fn read_cv_from_slice(data: &[u8]) -> io::Result<(ColumnValue, usize)> {
         CV_NULL => Ok((ColumnValue::Null, 1)),
         CV_INT64 => {
             require_len(data, 1, 8, "PAX int64 value truncated")?;
-            let v = i64::from_le_bytes(data[1..9].try_into().unwrap());
+            let v = i64::from_le_bytes([
+                data[1], data[2], data[3], data[4], data[5], data[6], data[7], data[8],
+            ]);
             Ok((ColumnValue::Int64(v), 9))
         }
         CV_FLOAT64 => {
             require_len(data, 1, 8, "PAX float64 value truncated")?;
-            let v = f64::from_le_bytes(data[1..9].try_into().unwrap());
+            let v = f64::from_le_bytes([
+                data[1], data[2], data[3], data[4], data[5], data[6], data[7], data[8],
+            ]);
             Ok((ColumnValue::Float64(v), 9))
         }
         CV_STRING => {
             require_len(data, 1, 4, "PAX string length truncated")?;
-            let slen = u32::from_le_bytes(data[1..5].try_into().unwrap()) as usize;
+            let slen = u32::from_le_bytes([data[1], data[2], data[3], data[4]]) as usize;
             require_len(data, 5, slen, "PAX string payload truncated")?;
             let s = String::from_utf8(data[5..5 + slen].to_vec()).map_err(io::Error::other)?;
             Ok((ColumnValue::String(s), 5 + slen))

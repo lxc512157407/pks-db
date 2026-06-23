@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 // A49: 使用 GCounter CRDT 记录 GC 触发次数（支持多副本合并统计）
+// S-3 TODO: instance-ize — global static 破坏多实例隔离
 static GC_COUNTER: once_cell::sync::Lazy<Mutex<crate::storage::crdt::GCounter>> =
     once_cell::sync::Lazy::new(|| Mutex::new(crate::storage::crdt::GCounter::new()));
 

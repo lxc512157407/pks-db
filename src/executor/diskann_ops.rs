@@ -12,10 +12,6 @@ use crate::storage::diskann::{DiskAnnIndex, VamanaConfig};
 use crate::storage::vector::DistanceMetric;
 use serde_json::json;
 use std::collections::HashMap;
-use std::sync::RwLock;
-
-static DISKANN_INDICES: once_cell::sync::Lazy<RwLock<HashMap<String, DiskAnnIndex>>> =
-    once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
 
 impl DsqpExecutor {
     /// 执行 DiskANN 搜索
@@ -36,7 +32,8 @@ impl DsqpExecutor {
         }
 
         {
-            let mut indices = DISKANN_INDICES.write().map_err(|e| {
+            // S-3: migrated from global static to instance field
+            let mut indices = self.diskann_indices.write().map_err(|e| {
                 crate::error::PksError::Internal(format!("获取 DiskANN 索引写锁失败: {}", e))
             })?;
 
@@ -52,7 +49,7 @@ impl DsqpExecutor {
             }
         }
 
-        let indices = DISKANN_INDICES.read().map_err(|e| {
+        let indices = self.diskann_indices.read().map_err(|e| {
             crate::error::PksError::Internal(format!("获取 DiskANN 索引读锁失败: {}", e))
         })?;
         let results = indices

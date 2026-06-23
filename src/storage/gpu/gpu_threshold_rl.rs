@@ -89,6 +89,7 @@ impl CryptoThresholdAgent {
     }
 
     /// UCB1 选择最优 arm（阈值）
+    /// A-81 S-1 fix: arms 为空时返回默认臂 0 并记录错误，不再 panic。
     pub fn select(&mut self) -> usize {
         self.total_pulls += 1;
         let total = self.total_pulls;
@@ -98,7 +99,10 @@ impl CryptoThresholdAgent {
             .enumerate()
             .map(|(i, arm)| (i, arm.ucb_score(total)))
             .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
-            .expect("arms 非空");
+            .unwrap_or_else(|| {
+                tracing::error!("A-81 S-1: CryptoThresholdAgent.arms 意外为空，回退到阈值 0");
+                (0, 0.0)
+            });
         self.current_arm = idx;
         idx
     }

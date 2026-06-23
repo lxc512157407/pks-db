@@ -205,7 +205,9 @@ impl VectorEngineRouter {
         }
         // A26: 使用 GustAnnScheduler 做负载均衡分区调度
         let scheduled_partition = {
-            let mut sched = self.gustann_scheduler.lock().unwrap();
+            let Ok(mut sched) = self.gustann_scheduler.lock() else {
+                return queries.iter().map(|q| self.search(q, k)).collect();
+            };
             let partition = sched.schedule();
             let (gpu_batch, num_parts) = sched.gpu_batch_params();
             let (avg_load, total_scheduled) = sched.load_balance_stats();

@@ -11,10 +11,12 @@ use std::collections::HashMap;
 use std::sync::RwLock;
 
 /// 全局近似查询缓存
+// S-3 TODO: instance-ize — global static 破坏多实例隔离
 static APPROX_CACHE: once_cell::sync::Lazy<RwLock<ApproxCache>> =
     once_cell::sync::Lazy::new(|| RwLock::new(ApproxCache::new(60, 1000)));
 
 /// 已注册 observer 的表
+// S-3 TODO: instance-ize — global static 破坏多实例隔离
 static REGISTERED_TABLES: once_cell::sync::Lazy<RwLock<Vec<String>>> =
     once_cell::sync::Lazy::new(|| RwLock::new(Vec::new()));
 
@@ -106,5 +108,12 @@ pub fn cache_configure(ttl_secs: u64, max_entries: usize) {
     if let Ok(mut cache) = APPROX_CACHE.write() {
         cache.default_ttl = ttl_secs;
         cache.max_entries = max_entries;
+    }
+}
+
+/// A-81 S-2: 清空全部近似查询缓存。
+pub fn cache_clear() {
+    if let Ok(mut cache) = APPROX_CACHE.write() {
+        cache.clear();
     }
 }

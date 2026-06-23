@@ -82,7 +82,9 @@ impl BitcaskBackend {
                 }
                 let mut result = Vec::with_capacity(rows.len());
                 for h in handles {
-                    result.extend(h.join().unwrap());
+                    if let Ok(batch) = h.join() {
+                        result.extend(batch);
+                    }
                 }
                 result
             })

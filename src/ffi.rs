@@ -28,6 +28,7 @@ pub type PksDbHandle = *mut PksDb;
 //   - 跨线程访问有明确语义（Mutex 保证内存可见性，不再是 UB）
 //   - 同线程复用导致的失效问题，通过 Safety 契约交给 C 侧调用方处理（见 store_result 文档）
 //   - 这是 FFI 的常见契约，对 C ABI 兼容性影响最小
+// S-3: C ABI 必须的共享缓冲区，多实例场景下共享（遗留兼容）
 static RESULT_BUFFER: Lazy<Mutex<Vec<u8>>> = Lazy::new(|| Mutex::new(Vec::new()));
 
 /// 打开数据库，返回句柄

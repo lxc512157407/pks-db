@@ -106,7 +106,12 @@ pub fn encode_vlog_insert_payload(
 /// name 之后可选地追加 indexed_fields 信息：
 ///   [index_meta_len:2][index_meta_bytes]
 /// 其中 index_meta_bytes 是 JSON 编码的 Vec<String>
-pub fn encode_namespace_payload(ns_id: u16, name: &[u8], indexed_fields: &[String]) -> Vec<u8> {
+/// A-81 S-1 fix: 返回 PksResult，姓名或 index_meta 超长时传播错误而非 panic。
+pub fn encode_namespace_payload(
+    ns_id: u16,
+    name: &[u8],
+    indexed_fields: &[String],
+) -> PksResult<Vec<u8>> {
     let index_meta = if indexed_fields.is_empty() {
         Vec::new()
     } else {
@@ -115,8 +120,18 @@ pub fn encode_namespace_payload(ns_id: u16, name: &[u8], indexed_fields: &[Strin
             Vec::new()
         })
     };
-    let name_len = u16::try_from(name.len()).expect("namespace name too long: exceeds u16::MAX");
-    let meta_len = u16::try_from(index_meta.len()).expect("index_meta too long: exceeds u16::MAX");
+    let name_len = u16::try_from(name.len()).map_err(|_| {
+        PksError::ValidationError(format!(
+            "namespace name too long: {} bytes exceeds u16::MAX",
+            name.len()
+        ))
+    })?;
+    let meta_len = u16::try_from(index_meta.len()).map_err(|_| {
+        PksError::ValidationError(format!(
+            "index_meta too long: {} bytes exceeds u16::MAX",
+            index_meta.len()
+        ))
+    })?;
     let mut buf = Vec::with_capacity(1 + 2 + 2 + name.len() + 2 + index_meta.len());
     buf.push(TAG_NAMESPACE);
     buf.extend_from_slice(&ns_id.to_le_bytes());
@@ -124,5 +139,5 @@ pub fn encode_namespace_payload(ns_id: u16, name: &[u8], indexed_fields: &[Strin
     buf.extend_from_slice(name);
     buf.extend_from_slice(&meta_len.to_le_bytes());
     buf.extend_from_slice(&index_meta);
-    buf
+    Ok(buf)
 }

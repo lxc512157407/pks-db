@@ -76,7 +76,8 @@ impl GroupCommitWal {
             return;
         }
         if let Ok(new_file) = OpenOptions::new().create(true).append(true).open(wal_path) {
-            let old_writer = std::mem::replace(writer, BufWriter::with_capacity(64 * 1024, new_file));
+            let old_writer =
+                std::mem::replace(writer, BufWriter::with_capacity(64 * 1024, new_file));
             drop(old_writer);
             *file_size = 0;
         }

@@ -15,10 +15,12 @@ use super::CacheStats;
 static HIT_COUNT: AtomicU64 = AtomicU64::new(0);
 
 // A47: 自适应缓存模式追踪器 - 记录表/操作命中模式，用于推荐缓存策略
+// S-3 TODO: instance-ize — global static 破坏多实例隔离
 static PATTERN_TRACKER: once_cell::sync::Lazy<Mutex<crate::storage::adaptive_cache::QueryTracker>> =
     once_cell::sync::Lazy::new(|| Mutex::new(crate::storage::adaptive_cache::QueryTracker::new()));
 
 /// 全局查询缓存 - moka TinyLFU + 内置 TTL + 线程安全
+// S-3 TODO: instance-ize — global static 破坏多实例隔离
 static QUERY_CACHE: once_cell::sync::Lazy<Cache<String, Arc<DsqpResponse>>> =
     once_cell::sync::Lazy::new(|| {
         Cache::builder()
@@ -29,6 +31,7 @@ static QUERY_CACHE: once_cell::sync::Lazy<Cache<String, Arc<DsqpResponse>>> =
     });
 
 /// 表 → 指纹映射（用于 invalidate_table 批量失效）
+// S-3 TODO: instance-ize — global static 破坏多实例隔离
 static TABLE_FP_MAPPING: once_cell::sync::Lazy<StdRwLock<HashMap<String, Vec<String>>>> =
     once_cell::sync::Lazy::new(|| StdRwLock::new(HashMap::new()));
 

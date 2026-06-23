@@ -56,10 +56,10 @@ const CJK_DICTIONARY: &[&str] = &[
 
 const STOP_WORDS: &[&str] = &[
     "的", "了", "和", "是", "在", "有", "与", "及", "或", "而", "并", "中", "上", "下", "为", "被",
-    "把", "将", "就", "都", "也", "很", "更", "最", "这", "那", "一个", "一种", "我们", "你们", "他们", "它们",
-    "the", "a", "an", "and", "or", "but", "is", "are", "was", "were", "be", "been", "being", "in", "on",
-    "at", "to", "for", "of", "with", "by", "from", "as", "that", "this", "these", "those", "it", "its", "we",
-    "you", "they", "he", "she", "not", "no",
+    "把", "将", "就", "都", "也", "很", "更", "最", "这", "那", "一个", "一种", "我们", "你们",
+    "他们", "它们", "the", "a", "an", "and", "or", "but", "is", "are", "was", "were", "be", "been",
+    "being", "in", "on", "at", "to", "for", "of", "with", "by", "from", "as", "that", "this",
+    "these", "those", "it", "its", "we", "you", "they", "he", "she", "not", "no",
 ];
 
 /// 自适应分词器，融合 AC 自动机 + 共现统计

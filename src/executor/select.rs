@@ -19,11 +19,13 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 /// A39: 全局查询计划缓存（供 QueryPlanner 复用计划指纹）
+// S-3 TODO: instance-ize — global static 破坏多实例隔离
 static PLAN_CACHE_VALUE: once_cell::sync::Lazy<std::sync::Arc<PlanCache<Value>>> =
     once_cell::sync::Lazy::new(|| std::sync::Arc::new(PlanCache::new(512)));
 
 // A59: 全局二级索引 — 跨 Region 等值/范围查询加速
 // 使用 parking_lot::Mutex 避免锁中毒问题
+// S-3 TODO: instance-ize — global static 破坏多实例隔离
 static GSI: once_cell::sync::Lazy<
     parking_lot::Mutex<crate::storage::secondary_index::GlobalSecondaryIndex>,
 > = once_cell::sync::Lazy::new(|| {

@@ -80,7 +80,12 @@ impl WalReader {
         if end > self.data.len() {
             return Err(Self::unexpected_eof("WAL record length truncated"));
         }
-        let record_len = u32::from_le_bytes(self.data[self.pos..end].try_into().unwrap()) as usize;
+        let record_len = u32::from_le_bytes([
+            self.data[self.pos],
+            self.data[self.pos + 1],
+            self.data[self.pos + 2],
+            self.data[self.pos + 3],
+        ]) as usize;
         self.pos = end;
         if self.pos + record_len > self.data.len() {
             return Err(Self::unexpected_eof("WAL record truncated"));
@@ -118,7 +123,16 @@ impl WalReader {
     /// 读取 u64 并推进位置
     fn read_u64(&mut self, end: usize) -> io::Result<u64> {
         self.ensure_remaining(end, 8, "WAL u64 field truncated")?;
-        let val = u64::from_le_bytes(self.data[self.pos..self.pos + 8].try_into().unwrap());
+        let val = u64::from_le_bytes([
+            self.data[self.pos],
+            self.data[self.pos + 1],
+            self.data[self.pos + 2],
+            self.data[self.pos + 3],
+            self.data[self.pos + 4],
+            self.data[self.pos + 5],
+            self.data[self.pos + 6],
+            self.data[self.pos + 7],
+        ]);
         self.pos += 8;
         Ok(val)
     }
@@ -126,7 +140,16 @@ impl WalReader {
     /// 读取 i64 并推进位置
     fn read_i64(&mut self, end: usize) -> io::Result<i64> {
         self.ensure_remaining(end, 8, "WAL i64 field truncated")?;
-        let val = i64::from_le_bytes(self.data[self.pos..self.pos + 8].try_into().unwrap());
+        let val = i64::from_le_bytes([
+            self.data[self.pos],
+            self.data[self.pos + 1],
+            self.data[self.pos + 2],
+            self.data[self.pos + 3],
+            self.data[self.pos + 4],
+            self.data[self.pos + 5],
+            self.data[self.pos + 6],
+            self.data[self.pos + 7],
+        ]);
         self.pos += 8;
         Ok(val)
     }
@@ -134,7 +157,12 @@ impl WalReader {
     /// 读取 u32 并推进位置
     fn read_u32(&mut self, end: usize) -> io::Result<u32> {
         self.ensure_remaining(end, 4, "WAL u32 field truncated")?;
-        let val = u32::from_le_bytes(self.data[self.pos..self.pos + 4].try_into().unwrap());
+        let val = u32::from_le_bytes([
+            self.data[self.pos],
+            self.data[self.pos + 1],
+            self.data[self.pos + 2],
+            self.data[self.pos + 3],
+        ]);
         self.pos += 4;
         Ok(val)
     }
@@ -142,8 +170,7 @@ impl WalReader {
     /// 读取 table 字符串并推进位置
     fn read_table_string(&mut self, end: usize) -> io::Result<String> {
         self.ensure_remaining(end, 2, "WAL table length truncated")?;
-        let table_len =
-            u16::from_le_bytes(self.data[self.pos..self.pos + 2].try_into().unwrap()) as usize;
+        let table_len = u16::from_le_bytes([self.data[self.pos], self.data[self.pos + 1]]) as usize;
         self.pos += 2;
         self.ensure_remaining(end, table_len, "WAL table string truncated")?;
         let table = std::str::from_utf8(&self.data[self.pos..self.pos + table_len])

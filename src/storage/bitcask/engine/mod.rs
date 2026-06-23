@@ -152,7 +152,14 @@ impl PksEngine {
             .read_at(payload_offset + header_size as u64, key_len)?;
         let value_len_offset = payload_offset + header_size as u64 + key_len as u64;
         let len_bytes = self.regions.read_at(value_len_offset, 4)?;
-        let value_len = u32::from_le_bytes(len_bytes.as_slice().try_into().unwrap()) as usize;
+        if len_bytes.len() != 4 {
+            return Err(EngineError::Corrupted {
+                offset: value_len_offset,
+                reason: "value length truncated".to_string(),
+            });
+        }
+        let value_len =
+            u32::from_le_bytes([len_bytes[0], len_bytes[1], len_bytes[2], len_bytes[3]]) as usize;
         let value = self.regions.read_at(value_len_offset + 4, value_len)?;
         Ok((key, value))
     }

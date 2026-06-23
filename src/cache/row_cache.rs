@@ -17,6 +17,7 @@ use super::CacheStats;
 // STATIC_OK: 原子命中计数器
 static ROW_HIT_COUNT: AtomicU64 = AtomicU64::new(0);
 
+// S-3 TODO: instance-ize — global static 破坏多实例隔离
 static ROW_CACHE: once_cell::sync::Lazy<Cache<(String, i64), Arc<Row>>> =
     once_cell::sync::Lazy::new(|| {
         Cache::builder()
@@ -60,4 +61,10 @@ pub fn row_cache_stats() -> CacheStats {
         entries: ROW_CACHE.entry_count() as usize,
         total_hits: ROW_HIT_COUNT.load(Ordering::Relaxed),
     }
+}
+
+/// A-81 S-2: 清空全部行缓存
+pub fn clear_row_cache() {
+    ROW_CACHE.invalidate_all();
+    ROW_CACHE.run_pending_tasks();
 }

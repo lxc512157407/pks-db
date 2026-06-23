@@ -11,6 +11,7 @@ use super::types::{Bm25Params, Bm25Variant, IndexData, Posting};
 
 // A46: 全局查询负载预测器，记录每次 BM25 查询用于预测热门 term
 // H60 修复：改用 RwLock 减少锁竞争，读操作（likely_terms）可并发
+// S-3 TODO: instance-ize — global static 破坏多实例隔离
 static QUERY_PREDICTOR: once_cell::sync::Lazy<RwLock<QueryPredictor>> =
     once_cell::sync::Lazy::new(|| RwLock::new(QueryPredictor::new(64)));
 
@@ -61,12 +62,13 @@ impl TextPostingIndex {
     pub fn search(&self, query: &str, k: usize) -> Vec<(u64, f32)> {
         const MAX_QUERY_HISTORY: usize = 1000;
         {
-            let mut history = self.data.query_history.lock().unwrap();
-            if history.len() >= MAX_QUERY_HISTORY {
-                let drain_count = history.len() - MAX_QUERY_HISTORY + 1;
-                history.drain(0..drain_count);
+            if let Ok(mut history) = self.data.query_history.lock() {
+                if history.len() >= MAX_QUERY_HISTORY {
+                    let drain_count = history.len() - MAX_QUERY_HISTORY + 1;
+                    history.drain(0..drain_count);
+                }
+                history.push(query.to_string());
             }
-            history.push(query.to_string());
         }
 
         // A46: 记录查询 term 到预测器，用于预测热门 term（预取索引）
@@ -186,13 +188,20 @@ impl TextPostingIndex {
 
     /// 获取查询历史长度
     pub fn history_len(&self) -> usize {
-        self.data.query_history.lock().unwrap().len()
+        self.data
+            .query_history
+            .lock()
+            .map(|history| history.len())
+            .unwrap_or(0)
     }
 
     /// 自适应调参
     pub fn auto_tune(&mut self) {
         self.sync_params();
-        let history = self.data.query_history.lock().unwrap();
+        let history = match self.data.query_history.lock() {
+            Ok(history) => history,
+            Err(_) => return,
+        };
         if history.len() < 10 {
             return;
         }
@@ -205,7 +214,13 @@ impl TextPostingIndex {
         // H61: k1 双向调整 — 根据平均查询长度决定增减方向
         // 长查询（多 term） → 增大 k1（term 饱和更重要）
         // 短查询（少 term） → 减小 k1（避免过度饱和惩罚）
-        if self.data.query_history.lock().unwrap().len() > 100 {
+        if self
+            .data
+            .query_history
+            .lock()
+            .map(|history| history.len() > 100)
+            .unwrap_or(false)
+        {
             if avg_query_len > 5.0 {
                 self.data.params.k1 = (self.data.params.k1 * 1.05).min(2.0);
             } else {

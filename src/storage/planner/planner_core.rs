@@ -100,7 +100,10 @@ impl QueryPlanner {
             }
         }
         self.extract_tables_from_value(&req.data, &mut tables);
-        self.extract_tables_from_value(&Value::Object(req.filters.clone().into_iter().collect()), &mut tables);
+        self.extract_tables_from_value(
+            &Value::Object(req.filters.clone().into_iter().collect()),
+            &mut tables,
+        );
         if let Some(query_text) = &req.query_text {
             self.extract_tables_from_sql(query_text, &mut tables);
         }
@@ -149,7 +152,8 @@ impl QueryPlanner {
         for window in tokens.windows(2) {
             let keyword = window[0].to_ascii_lowercase();
             if keyword == "from" || keyword == "join" {
-                let table = window[1].trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '.');
+                let table =
+                    window[1].trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '.');
                 if !table.is_empty() && !Self::is_sql_keyword(table) {
                     tables.push(table.to_string());
                 }

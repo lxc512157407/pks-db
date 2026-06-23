@@ -27,15 +27,17 @@ pub fn load_sm4_key_from_env() -> Option<[u8; SM4_KEY_SIZE]> {
 }
 
 /// 生成 12 字节 GCM nonce。
-pub fn generate_nonce() -> [u8; SM4_NONCE_SIZE] {
+/// A-81 S-1 fix: 返回 PksResult 传播 OS 随机源失败，不再 panic。
+pub fn generate_nonce() -> PksResult<[u8; SM4_NONCE_SIZE]> {
     let mut nonce = [0u8; SM4_NONCE_SIZE];
-    fill_random(&mut nonce);
-    nonce
+    fill_random(&mut nonce)?;
+    Ok(nonce)
 }
 
 /// SM4-GCM 加密，返回 nonce + ciphertext + tag。
+/// A-81 S-1 fix: generate_nonce 返回 PksResult，通过 ? 传播 OS 随机源错误。
 pub fn sm4_gcm_encrypt(key: &[u8; 16], plaintext: &[u8], aad: &[u8]) -> PksResult<Vec<u8>> {
-    let nonce = generate_nonce();
+    let nonce = generate_nonce()?;
     let (ciphertext, tag) = mode_gcm::encrypt(key, &nonce, aad, plaintext)
         .ok_or_else(|| PksError::StorageError("SM4-GCM 明文超过长度上限".into()))?;
     let mut out = Vec::with_capacity(SM4_NONCE_SIZE + ciphertext.len() + tag.len());
@@ -87,9 +89,12 @@ fn decode_hex_16(hex: &str) -> Option<[u8; SM4_KEY_SIZE]> {
     Some(out)
 }
 
-/// H94 修复：移除时间戳回退，OS 随机源失败时 panic（nonce 可预测会导致 GCM 安全性崩溃）。
-fn fill_random(buf: &mut [u8]) {
-    fill_os_random(buf).expect("OS 随机源不可用，无法生成安全 nonce");
+/// A-81 S-1 fix: OS 随机源失败时传播错误而非 panic，
+/// 由上层调用者决定安全策略（调用方应拒绝继续加密操作）。
+fn fill_random(buf: &mut [u8]) -> PksResult<()> {
+    fill_os_random(buf).map_err(|_| {
+        PksError::Internal("OS 随机源不可用，无法生成安全 nonce".into())
+    })
 }
 
 #[cfg(target_os = "windows")]

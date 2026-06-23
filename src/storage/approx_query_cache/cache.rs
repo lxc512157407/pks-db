@@ -273,4 +273,9 @@ impl ApproxCache {
         let total_hits: u64 = self.entries.values().map(|e| e.hits).sum();
         (self.entries.len(), total_hits)
     }
+
+    /// A-81 S-2: 清空全部近似查询缓存条目。
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
 }

@@ -12,6 +12,7 @@ mod api;
 mod cache;
 
 pub use api::{
-    cache_configure, cache_get, cache_put, cache_stats, invalidate_table, query_fingerprint,
+    cache_clear, cache_configure, cache_get, cache_put, cache_stats, invalidate_table,
+    query_fingerprint,
 };
 pub use cache::decode_rows_binary;

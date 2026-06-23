@@ -90,7 +90,16 @@ pub fn decode_value(data: &[u8], pos: &mut usize) -> io::Result<serde_json::Valu
             if *pos + 8 > data.len() {
                 return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "i64"));
             }
-            let v = i64::from_le_bytes(data[*pos..*pos + 8].try_into().unwrap());
+            let v = i64::from_le_bytes([
+                data[*pos],
+                data[*pos + 1],
+                data[*pos + 2],
+                data[*pos + 3],
+                data[*pos + 4],
+                data[*pos + 5],
+                data[*pos + 6],
+                data[*pos + 7],
+            ]);
             *pos += 8;
             Ok(serde_json::Value::Number(v.into()))
         }
@@ -98,7 +107,16 @@ pub fn decode_value(data: &[u8], pos: &mut usize) -> io::Result<serde_json::Valu
             if *pos + 8 > data.len() {
                 return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "f64"));
             }
-            let v = f64::from_le_bytes(data[*pos..*pos + 8].try_into().unwrap());
+            let v = f64::from_le_bytes([
+                data[*pos],
+                data[*pos + 1],
+                data[*pos + 2],
+                data[*pos + 3],
+                data[*pos + 4],
+                data[*pos + 5],
+                data[*pos + 6],
+                data[*pos + 7],
+            ]);
             *pos += 8;
             Ok(serde_json::Number::from_f64(v)
                 .map(serde_json::Value::Number)
@@ -109,7 +127,9 @@ pub fn decode_value(data: &[u8], pos: &mut usize) -> io::Result<serde_json::Valu
             if *pos + 4 > data.len() {
                 return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "len"));
             }
-            let len = u32::from_le_bytes(data[*pos..*pos + 4].try_into().unwrap()) as usize;
+            let len =
+                u32::from_le_bytes([data[*pos], data[*pos + 1], data[*pos + 2], data[*pos + 3]])
+                    as usize;
             *pos += 4;
             if *pos + len > data.len() {
                 return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "str"));
@@ -125,7 +145,9 @@ pub fn decode_value(data: &[u8], pos: &mut usize) -> io::Result<serde_json::Valu
             if *pos + 4 > data.len() {
                 return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "len"));
             }
-            let len = u32::from_le_bytes(data[*pos..*pos + 4].try_into().unwrap()) as usize;
+            let len =
+                u32::from_le_bytes([data[*pos], data[*pos + 1], data[*pos + 2], data[*pos + 3]])
+                    as usize;
             *pos += 4;
             if *pos + len > data.len() {
                 return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "json"));
@@ -161,14 +183,14 @@ pub fn decode_fields(
     if *pos + 2 > data.len() {
         return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "nfields"));
     }
-    let num = u16::from_le_bytes(data[*pos..*pos + 2].try_into().unwrap()) as usize;
+    let num = u16::from_le_bytes([data[*pos], data[*pos + 1]]) as usize;
     *pos += 2;
     let mut fields = HashMap::with_capacity(num);
     for _ in 0..num {
         if *pos + 2 > data.len() {
             return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "nlen"));
         }
-        let nlen = u16::from_le_bytes(data[*pos..*pos + 2].try_into().unwrap()) as usize;
+        let nlen = u16::from_le_bytes([data[*pos], data[*pos + 1]]) as usize;
         *pos += 2;
         if *pos + nlen > data.len() {
             return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "name"));

@@ -25,6 +25,7 @@ static CLEANUP_WORKER: Once = Once::new();
 static SHUTDOWN_FLAG: std::sync::atomic::AtomicBool = AtomicBool::new(false);
 
 /// TTL 注册表 — key: "table:key", value: 过期时间点
+// S-3 TODO: instance-ize — global static 破坏多实例隔离
 static EXPIRY_MAP: once_cell::sync::Lazy<RwLock<StdMap<String, Instant>>> =
     once_cell::sync::Lazy::new(|| RwLock::new(StdMap::new()));
 

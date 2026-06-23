@@ -30,7 +30,8 @@ pub fn load_table_from_file(
                 "PAX field name length truncated",
             ));
         }
-        let name_len = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
+        let name_len =
+            u32::from_le_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]) as usize;
         pos += 4;
         if pos + name_len > data.len() {
             return Err(io::Error::new(

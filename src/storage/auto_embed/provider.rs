@@ -308,8 +308,10 @@ impl EmbeddingProvider for RemoteProvider {
         let hash = Self::text_hash(text);
 
         // 检查缓存
-        if let Some(cached) = self.cache.lock().unwrap().get(hash) {
-            return cached;
+        if let Ok(mut cache) = self.cache.lock() {
+            if let Some(cached) = cache.get(hash) {
+                return cached;
+            }
         }
 
         // 实际 HTTP 调用（需要 remote-embed feature）
@@ -317,7 +319,9 @@ impl EmbeddingProvider for RemoteProvider {
         {
             match self.call_remote_api(text) {
                 Ok(vec) => {
-                    self.cache.lock().unwrap().insert(hash, vec.clone());
+                    if let Ok(mut cache) = self.cache.lock() {
+                        cache.insert(hash, vec.clone());
+                    }
                     return vec;
                 }
                 Err(e) => {
@@ -339,7 +343,9 @@ impl EmbeddingProvider for RemoteProvider {
         let vec = dummy.embed(text);
 
         // 缓存结果
-        self.cache.lock().unwrap().insert(hash, vec.clone());
+        if let Ok(mut cache) = self.cache.lock() {
+            cache.insert(hash, vec.clone());
+        }
 
         vec
     }

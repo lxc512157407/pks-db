@@ -21,6 +21,7 @@ fn main() {
 }
 
 /// MCP stdio 模式：启动 JSON-RPC over stdio
+// A-81 S-1 fix: 移除 expect，改用错误日志 + 退出，避免进程崩溃 trace 不友好。
 fn run_mcp_mode(args: &[String]) -> bool {
     if !args.iter().any(|a| a == "--mcp") {
         return false;
@@ -29,13 +30,18 @@ fn run_mcp_mode(args: &[String]) -> bool {
         "PKS-DB v{} — MCP Server (stdio, protocol 2025-11-25)",
         pks_db::PKS_DB_VERSION
     );
-    let db = PksDb::open_memory().expect("MCP: 打开数据库失败");
+    let db = PksDb::open_memory().unwrap_or_else(|e| {
+        tracing::error!(error = %e, "A-81 S-1: MCP stdio 模式打开数据库失败");
+        eprintln!("致命错误: 打开数据库失败: {}", e);
+        std::process::exit(1);
+    });
     let server = pks_db::mcp::McpServer::new(db);
     server.serve();
     true
 }
 
 /// MCP HTTP 模式：启动 Hyper HTTP Server
+// A-81 S-1 fix: 移除 expect，改用错误日志 + 退出。
 #[cfg(feature = "http-server")]
 fn run_mcp_http_mode(args: &[String]) -> bool {
     let http_arg = match args.iter().find(|a| a.starts_with("--mcp-http")) {
@@ -43,15 +49,27 @@ fn run_mcp_http_mode(args: &[String]) -> bool {
         None => return false,
     };
     let addr_str = parse_http_addr(http_arg, args).unwrap_or("0.0.0.0:3000");
-    let addr: std::net::SocketAddr = addr_str
-        .parse()
-        .expect("无效的 --mcp-http 地址，请使用 host:port 格式");
-    let db = PksDb::open_memory().expect("HTTP: 打开数据库失败");
-    let rt = tokio::runtime::Runtime::new().expect("创建 tokio runtime 失败");
+    let addr: std::net::SocketAddr = addr_str.parse().unwrap_or_else(|e| {
+        tracing::error!(error = %e, addr = addr_str, "A-81 S-1: 无效的 --mcp-http 地址");
+        eprintln!("致命错误: 无效的 --mcp-http 地址 '{}': {}", addr_str, e);
+        std::process::exit(1);
+    });
+    let db = PksDb::open_memory().unwrap_or_else(|e| {
+        tracing::error!(error = %e, "A-81 S-1: HTTP 模式打开数据库失败");
+        eprintln!("致命错误: 打开数据库失败: {}", e);
+        std::process::exit(1);
+    });
+    let rt = tokio::runtime::Runtime::new().unwrap_or_else(|e| {
+        tracing::error!(error = %e, "A-81 S-1: 创建 tokio runtime 失败");
+        eprintln!("致命错误: 创建 tokio runtime 失败: {}", e);
+        std::process::exit(1);
+    });
     rt.block_on(async {
-        pks_db::mcp::http::serve_http(db, addr)
-            .await
-            .expect("HTTP server 错误");
+        pks_db::mcp::http::serve_http(db, addr).await.unwrap_or_else(|e| {
+            tracing::error!(error = %e, "A-81 S-1: HTTP server 致命错误");
+            eprintln!("致命错误: HTTP server 启动失败: {}", e);
+            std::process::exit(1);
+        });
     });
     true
 }
@@ -70,9 +88,14 @@ fn parse_http_addr<'a>(http_arg: &'a str, args: &'a [String]) -> Option<&'a str>
 }
 
 /// 演示模式：创建表、插入数据、查询
+// A-81 S-1 fix: 移除 expect，改用错误日志 + 退出。
 fn run_demo() {
     println!("PKS-DB v{}", pks_db::PKS_DB_VERSION);
-    let db = PksDb::open_memory().expect("演示: 打开数据库失败");
+    let db = PksDb::open_memory().unwrap_or_else(|e| {
+        tracing::error!(error = %e, "A-81 S-1: 演示模式打开数据库失败");
+        eprintln!("致命错误: 打开数据库失败: {}", e);
+        std::process::exit(1);
+    });
 
     create_demo_table(&db);
     insert_demo_data(&db);
@@ -87,6 +110,7 @@ fn run_demo() {
 }
 
 /// 创建演示用的 users 表
+// A-81 S-1 fix: 移除 expect。
 fn create_demo_table(db: &PksDb) {
     db.create_table(EntityDef {
         table_name: "users".into(),
@@ -110,10 +134,15 @@ fn create_demo_table(db: &PksDb) {
         ],
         ..Default::default()
     })
-    .expect("创建演示表失败");
+    .unwrap_or_else(|e| {
+        tracing::error!(error = %e, "A-81 S-1: 创建演示表失败");
+        eprintln!("致命错误: 创建演示表失败: {}", e);
+        std::process::exit(1);
+    });
 }
 
 /// 插入演示数据
+// A-81 S-1 fix: 移除 expect。
 fn insert_demo_data(db: &PksDb) {
     for (name, age) in [("Alice", 28), ("Bob", 35), ("Carol", 24)] {
         let req = DsqpRequest {
@@ -122,17 +151,26 @@ fn insert_demo_data(db: &PksDb) {
             data: json!({"name": name, "age": age}),
             ..Default::default()
         };
-        db.execute(&req).expect("演示插入失败");
+        db.execute(&req).unwrap_or_else(|e| {
+            tracing::error!(error = %e, "A-81 S-1: 演示插入失败");
+            eprintln!("致命错误: 演示插入失败: {}", e);
+            std::process::exit(1);
+        });
     }
 }
 
 /// 查询并打印演示数据
+// A-81 S-1 fix: 移除 expect。
 fn query_demo_data(db: &PksDb) {
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "users".into(),
         ..Default::default()
     };
-    let res = db.execute(&req).expect("演示查询失败");
+    let res = db.execute(&req).unwrap_or_else(|e| {
+        tracing::error!(error = %e, "A-81 S-1: 演示查询失败");
+        eprintln!("致命错误: 演示查询失败: {}", e);
+        std::process::exit(1);
+    });
     println!("users: {} rows", res.total.unwrap_or(0));
 }

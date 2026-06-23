@@ -25,6 +25,7 @@ pub struct PlanCache<T: Clone + Send + Sync + 'static = CachedQueryPlan> {
 }
 
 /// 全局查询计划缓存
+// S-3 TODO: instance-ize — global static 破坏多实例隔离
 static PLAN_CACHE: once_cell::sync::Lazy<PlanCache<CachedQueryPlan>> =
     once_cell::sync::Lazy::new(|| PlanCache::new(512));
 

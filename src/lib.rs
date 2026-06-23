@@ -53,6 +53,7 @@ use parking_lot::Mutex;
 mod engine_tests;
 
 // STATIC_OK: C ABI 向后兼容，新代码禁用
+// S-3: 遗留单实例模式，新代码应通过 pks_db_open 使用 handle 模式
 static GLOBAL_DB: Mutex<Option<PksDb>> = parking_lot::const_mutex(None);
 
 // ---------------------------------------------------------------------------

@@ -82,6 +82,7 @@ pub(crate) enum ViewData {
 }
 
 /// 全局视图注册表
+// S-3 TODO: instance-ize — global static 破坏多实例隔离
 static VIEWS: once_cell::sync::Lazy<RwLock<HashMap<String, MaterializedViewState>>> =
     once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
 

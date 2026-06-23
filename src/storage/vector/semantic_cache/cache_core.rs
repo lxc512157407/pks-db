@@ -176,7 +176,7 @@ impl SemanticCacheOptimizer {
             return None;
         }
 
-        let entries = self.cache.get_mut(&bucket).expect("桶刚刚已确认非空");
+        let entries = self.cache.get_mut(&bucket)?;
         // A-52: 遍历桶内所有 entry
         let mut hit_idx: Option<usize> = None;
         let mut hit_dist = f32::INFINITY;

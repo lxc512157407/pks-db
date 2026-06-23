@@ -46,7 +46,7 @@ pub(crate) fn raw_field_matches_binary_opt(
         if data.len() < 16 {
             return Some(false);
         }
-        let bitmap = u64::from_le_bytes(data[8..16].try_into().unwrap());
+        let bitmap = u64::from_le_bytes(data[8..16].try_into().ok()?);
         let field_idx = match shared_fn.iter().position(|f| f == field) {
             Some(idx) => idx,
             None => return Some(false),

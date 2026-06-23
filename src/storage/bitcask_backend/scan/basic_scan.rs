@@ -97,9 +97,11 @@ impl BitcaskBackend {
                     && value_bytes[0] == crate::storage::bitcask::format::FORMAT_BINCODE
                     && value_bytes.len() > 9
                 {
-                    let key = i64::from_le_bytes(value_bytes[1..9].try_into().unwrap());
-                    let raw = value_bytes[9..].to_vec();
-                    result.push((key, raw));
+                    if let Ok(key_bytes) = value_bytes[1..9].try_into() {
+                        let key = i64::from_le_bytes(key_bytes);
+                        let raw = value_bytes[9..].to_vec();
+                        result.push((key, raw));
+                    }
                 } else if !value_bytes.is_empty() {
                     if let Ok(val) = serde_json::from_slice::<serde_json::Value>(value_bytes) {
                         if let Some(key) = val.get("key").and_then(|k| k.as_i64()) {

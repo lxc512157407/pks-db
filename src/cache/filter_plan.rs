@@ -59,6 +59,7 @@ impl FilterPlan {
 }
 
 /// 全局 Filter Plan 缓存（容量 1000，300s TTL）
+// S-3 TODO: instance-ize — global static 破坏多实例隔离
 static FILTER_PLAN_CACHE: once_cell::sync::Lazy<PlanCache<FilterPlan>> =
     once_cell::sync::Lazy::new(|| PlanCache::new(1000));
 
@@ -106,6 +107,11 @@ pub fn prepare_filter(filters: &HashMap<String, Value>) -> String {
 /// 返回 None 表示 filter_id 未命中缓存，调用方需回退到正常解析路径。
 pub fn get_filter_plan(filter_id: &str) -> Option<FilterPlan> {
     FILTER_PLAN_CACHE.get_plan(filter_id)
+}
+
+/// A-81 S-2: 清空全部过滤计划缓存。
+pub fn clear_filter_plan_cache() {
+    FILTER_PLAN_CACHE.clear();
 }
 
 /// 编译单个过滤条件为 FilterOp

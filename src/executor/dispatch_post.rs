@@ -22,10 +22,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// LAI 自适应路由器全局实例（进程级单例）
+// S-3 TODO: instance-ize — global static 破坏多实例隔离
 static ADAPTIVE_ROUTER: once_cell::sync::Lazy<std::sync::RwLock<AdaptiveRouter>> =
     once_cell::sync::Lazy::new(|| std::sync::RwLock::new(AdaptiveRouter::new()));
 
 /// A43: 全局变更广播总线（pub/sub 模式，与 observer callback 并行）
+// S-3 TODO: instance-ize — global static 破坏多实例隔离
 static CHANGE_BUS: once_cell::sync::Lazy<std::sync::Arc<ChangeBus>> =
     once_cell::sync::Lazy::new(ChangeBus::new);
 

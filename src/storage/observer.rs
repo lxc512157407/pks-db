@@ -18,11 +18,13 @@ use crate::protocol::ChangeEvent;
 // STATIC_OK: 原子事件序列号
 static EVENT_SEQ: AtomicU64 = AtomicU64::new(1);
 
+// S-3 TODO: instance-ize — global static 破坏多实例隔离
 static EVENT_BUFFER: once_cell::sync::Lazy<RwLock<HashMap<String, Vec<ChangeEvent>>>> =
     once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
 
 type ObserverCallback = Arc<dyn Fn(&ChangeEvent) + Send + Sync>;
 
+// S-3 TODO: instance-ize — global static 破坏多实例隔离
 static OBSERVERS: once_cell::sync::Lazy<RwLock<Vec<ObserverEntry>>> =
     once_cell::sync::Lazy::new(|| RwLock::new(Vec::new()));
 
@@ -157,10 +159,12 @@ pub fn current_timestamp() -> u64 {
 
 // ─── Push 通知队列 ───
 // 每个 subscription_id 有一个独立的通知队列，dispatch_event 时自动写入
+// S-3 TODO: instance-ize — global static 破坏多实例隔离
 static PUSH_QUEUES: once_cell::sync::Lazy<RwLock<HashMap<u64, Vec<ChangeEvent>>>> =
     once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
 
 // B44: 跟踪 push subscription_id → observer_id 的映射，cleanup 时同时注销 observer 回调
+// S-3 TODO: instance-ize — global static 破坏多实例隔离
 static PUSH_OBSERVER_MAP: once_cell::sync::Lazy<RwLock<HashMap<u64, u64>>> =
     once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
 

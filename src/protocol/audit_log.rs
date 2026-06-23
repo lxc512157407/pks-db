@@ -32,6 +32,8 @@ pub struct AuditEntry {
 }
 
 /// 全局审计日志缓冲区（环形缓冲，保留最近 10000 条）
+// S-3 TODO: instance-ize — global static 破坏多实例隔离
+#[doc(hidden)]
 pub static AUDIT_LOG: once_cell::sync::Lazy<RwLock<AuditLogBuffer>> =
     once_cell::sync::Lazy::new(|| RwLock::new(AuditLogBuffer::new()));
 

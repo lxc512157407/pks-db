@@ -113,7 +113,8 @@ impl PiecewiseLinearIndex {
         while i < n {
             let end_idx = (i + 1).min(n - 1);
             let slope = if (keys[end_idx] - keys[i]).abs() > 1e-15 {
-                ((monotonic_positions[end_idx] - monotonic_positions[i]) / (keys[end_idx] - keys[i]))
+                ((monotonic_positions[end_idx] - monotonic_positions[i])
+                    / (keys[end_idx] - keys[i]))
                     .max(0.0)
             } else {
                 0.0

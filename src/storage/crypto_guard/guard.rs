@@ -223,14 +223,20 @@ impl CryptoGuard {
             ));
         }
         let sm9_master = Sm9MasterKey::from_private_key(new_key)?;
-        let new_version = self.key_version.checked_add(1).ok_or_else(|| {
-            PksError::CryptoError("crypto_guard key_version 已达到上限".into())
-        })?;
-        self.key_ring
-            .insert(self.key_version, self.sm9_master.master_private.to_bytes_be());
-        self.key_ring.insert(new_version, new_key.try_into().map_err(|_| {
-            PksError::CryptoError("crypto_guard rotate_key 需要 32 字节 SM9 主私钥".into())
-        })?);
+        let new_version = self
+            .key_version
+            .checked_add(1)
+            .ok_or_else(|| PksError::CryptoError("crypto_guard key_version 已达到上限".into()))?;
+        self.key_ring.insert(
+            self.key_version,
+            self.sm9_master.master_private.to_bytes_be(),
+        );
+        self.key_ring.insert(
+            new_version,
+            new_key.try_into().map_err(|_| {
+                PksError::CryptoError("crypto_guard rotate_key 需要 32 字节 SM9 主私钥".into())
+            })?,
+        );
         self.sm9_master = sm9_master;
         self.key_version = new_version;
         Ok(new_version)
@@ -247,7 +253,10 @@ impl CryptoGuard {
         if encapsulation.len() >= KEY_VERSION_HEADER_SIZE + 65 {
             let mut buf = [0u8; KEY_VERSION_HEADER_SIZE];
             buf.copy_from_slice(&encapsulation[..KEY_VERSION_HEADER_SIZE]);
-            return (u32::from_be_bytes(buf), &encapsulation[KEY_VERSION_HEADER_SIZE..]);
+            return (
+                u32::from_be_bytes(buf),
+                &encapsulation[KEY_VERSION_HEADER_SIZE..],
+            );
         }
         (0, encapsulation)
     }

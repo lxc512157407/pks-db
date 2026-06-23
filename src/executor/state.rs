@@ -1,4 +1,4 @@
-﻿/// 鎵ц鍣ㄧ姸鎬佺鐞嗘ā鍧?
+/// 鎵ц鍣ㄧ姸鎬佺鐞嗘ā鍧?
 ///
 /// 鑱岃矗锛?
 /// 1. DsqpExecutor 缁撴瀯浣撳畾涔夛紙瀛楁澹版槑锛?
@@ -75,6 +75,10 @@ pub struct DsqpExecutor {
     pub(crate) embed_config: RwLock<crate::storage::auto_embed::EmbedConfig>,
     /// 浜嬪姟寮€濮嬫椂闂存槧灏?(txn_id 鈫?Instant)
     pub(crate) txn_start_times: RwLock<HashMap<String, std::time::Instant>>,
+    /// DiskANN indices mapped by table name — S-3: instance-ized from global static
+    pub(crate) diskann_indices: RwLock<
+        HashMap<String, crate::storage::diskann::DiskAnnIndex>,
+    >,
     /// 瀹炰緥绾х浆涔犵姸鎬侊紙Plan 4 Phase 3锛欶ransQL寮曟搸 + WorkloadTuner锛?
     pub(crate) learning_state: super::learning::TableLearningState,
     /// 基础监控计数器（Plan 10 M1/M2：实例级查询数 + 延迟累计）
@@ -109,6 +113,7 @@ impl DsqpExecutor {
             )),
             embed_config: RwLock::new(crate::storage::auto_embed::EmbedConfig::default()),
             txn_start_times: RwLock::new(HashMap::new()),
+            diskann_indices: RwLock::new(HashMap::new()),
             learning_state: super::learning::TableLearningState::new(),
             metrics: crate::metrics::PksMetrics::new(),
         }

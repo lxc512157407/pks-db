@@ -26,11 +26,13 @@ use std::sync::RwLock;
 ///
 /// auto_tune 完成后将 best_params 写入此缓存，
 /// 存储层（RegionManager / JournalWriter 等）可在 rotate/flush 时读取。
+// S-3 TODO: instance-ize — global static 破坏多实例隔离
 static CAMAL_PARAMS: once_cell::sync::Lazy<RwLock<HashMap<String, BitcaskParams>>> =
     once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
 
 /// H64 修复：记录最近一次写入的表名，使 get_latest_camal_params 返回确定结果。
 /// HashMap 迭代顺序不确定，values().last() 会返回随机表的参数。
+// S-3 TODO: instance-ize — global static 破坏多实例隔离
 static LATEST_CAMAL_TABLE: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
 
 /// 将调优后的 best_params 存入全局缓存
