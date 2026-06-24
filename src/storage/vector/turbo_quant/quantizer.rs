@@ -54,20 +54,7 @@ impl TurboQuantizer {
     pub fn dequantize(&self, codes: &[u8], norm: f32) -> Vec<f32> {
         let rotated: Vec<f32> = codes
             .iter()
-            .map(|&c| {
-                // B100: 非法码值用 warn 记录而非静默返回零（防止数据损坏无告警）
-                match self.codebook.get(c as usize) {
-                    Some(v) => *v,
-                    None => {
-                        tracing::warn!(
-                            code = c,
-                            codebook_len = self.codebook.len(),
-                            "B100: 非法量化码值，返回 0.0（数据可能已损坏）"
-                        );
-                        0.0
-                    }
-                }
-            })
+            .map(|&c| self.codebook[c as usize])
             .collect();
         let normalized = Self::apply_rotation_inv(&self.rotation_matrix, &rotated);
         normalized.iter().map(|x| x * norm).collect()
@@ -75,6 +62,14 @@ impl TurboQuantizer {
 
     /// 计算量化向量与查询的距离（近似）
     pub fn asymmetric_distance(&self, query: &[f32], codes: &[u8], norm: f32) -> f32 {
+        let max_code = self.codebook.len() as u8;
+        if codes.iter().any(|&c| c >= max_code) {
+            tracing::error!(
+                codebook_len = self.codebook.len(),
+                "B100: 非法量化码值，返回 f32::MAX（损坏向量不参与近邻）"
+            );
+            return f32::MAX;
+        }
         let reconstructed = self.dequantize(codes, norm);
         // B101: 维度不匹配返回最大距离（最不相似），而非截断计算错误距离
         if query.len() != reconstructed.len() {

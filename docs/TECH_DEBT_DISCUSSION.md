@@ -96,10 +96,10 @@
 
 ### #25 — 测试中修改全局原子后未恢复原值
 
-- **位置**：测试代码中的全局原子操作
+- **位置**：[gpu_threshold_rl.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/gpu/gpu_threshold_rl.rs)
 - **问题**：测试修改全局状态后不恢复，可能导致测试间污染
-- **修复**：save → modify → assert → restore 四步
-- **状态**：待修复
+- **修复**：已使用 Drop guard 保存并恢复 `GPU_SM2_VERIFY_THRESHOLD` / `GPU_SM3_HASH_THRESHOLD` / `GPU_SM9_VERIFY_THRESHOLD`，测试函数已去除 `test_` 前缀
+- **状态**：已实施
 
 ### #47 — 字段重命名 `unsigned_count` vs 文档中的 `pending_count`
 

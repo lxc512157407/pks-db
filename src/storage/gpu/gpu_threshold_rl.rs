@@ -253,7 +253,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_ucb1_converges_to_high_throughput_arm() {
+    fn ucb1_converges_to_high_throughput_arm() {
         // 模拟：阈值 32 时吞吐最高（10000），其他较低
         let mut agent = CryptoThresholdAgent::new(CryptoOp::Sm2Verify);
         for _ in 0..100 {
@@ -272,10 +272,24 @@ mod tests {
     }
 
     #[test]
-    fn test_manager_apply_writes_to_atomic() {
+    fn manager_apply_writes_to_atomic_and_restores_globals() {
+        struct ThresholdGuard(usize, usize, usize);
+        impl Drop for ThresholdGuard {
+            fn drop(&mut self) {
+                super::super::GPU_SM2_VERIFY_THRESHOLD.store(self.0, Ordering::Relaxed);
+                super::super::GPU_SM3_HASH_THRESHOLD.store(self.1, Ordering::Relaxed);
+                super::super::GPU_SM9_VERIFY_THRESHOLD.store(self.2, Ordering::Relaxed);
+            }
+        }
+
+        let _guard = ThresholdGuard(
+            super::super::GPU_SM2_VERIFY_THRESHOLD.load(Ordering::Relaxed),
+            super::super::GPU_SM3_HASH_THRESHOLD.load(Ordering::Relaxed),
+            super::super::GPU_SM9_VERIFY_THRESHOLD.load(Ordering::Relaxed),
+        );
+
         let mut mgr = GpuThresholdRLManager::new();
         mgr.decide_and_apply();
-        // 验证全局原子被写入（值在候选范围内）
         let sm2 = super::super::GPU_SM2_VERIFY_THRESHOLD.load(Ordering::Relaxed);
         assert!([16, 32, 64, 128, 256].contains(&sm2));
     }

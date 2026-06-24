@@ -80,7 +80,8 @@ fn test_embed_config() {
 }
 
 #[test]
-fn test_remote_provider_caching() {
+#[should_panic(expected = "B127")]
+fn remote_provider_without_feature_does_not_fallback_to_dummy() {
     let config = RemoteProviderConfig {
         endpoint: "http://localhost:8080/embed".to_string(),
         api_key: "test".to_string(),
@@ -89,8 +90,5 @@ fn test_remote_provider_caching() {
         timeout_ms: 5000,
     };
     let p = RemoteProvider::new(config);
-    let v1 = p.embed("hello");
-    let v2 = p.embed("hello");
-    assert_eq!(v1, v2, "cached result should be identical");
-    assert_eq!(v1.len(), 32);
+    let _ = p.embed("hello");
 }

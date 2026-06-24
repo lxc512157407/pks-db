@@ -70,6 +70,14 @@ pub struct IvfPqIndex {
 impl IvfPqIndex {
     /// 创建新的 IVF-PQ 索引
     pub fn new(config: IvfPqConfig) -> Self {
+        // B98: 维度整除性必须在 release 下也保证（debug_assert 热路径无效）
+        // 数据损坏不可逆，创建阶段直接失败远优于热路径静默计算错误向量。
+        assert!(
+            config.dim % config.m == 0,
+            "B98: dim={} 必须被 m={} 整除，否则 PQ 编码丢失尾部维度",
+            config.dim,
+            config.m
+        );
         let nlist = config.nlist;
         Self {
             config,
@@ -209,20 +217,6 @@ impl IvfPqIndex {
     /// PQ 编码：将向量编码为 m 个字节
     pub(crate) fn encode_pq(&self, vector: &[f32]) -> Vec<u8> {
         let m = self.config.m;
-        // B98: 验证维度整除性，dim % m != 0 时 PQ 编码不完整（丢失尾部维度）
-        debug_assert!(
-            self.config.dim % m == 0,
-            "B98: dim={} 不能被 m={} 整除，PQ 编码将丢失尾部维度",
-            self.config.dim,
-            m
-        );
-        if self.config.dim % m != 0 {
-            tracing::error!(
-                dim = self.config.dim,
-                m,
-                "B98: 维度整除性校验失败，PQ 编码不完整（配置错误）"
-            );
-        }
         let sub_dim = self.config.dim / m;
         let mut code = Vec::with_capacity(m);
 

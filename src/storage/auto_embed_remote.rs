@@ -32,13 +32,15 @@ pub struct RemoteProviderConfig {
 /// 使用 HTTP POST 请求，支持 OpenAI 兼容格式。
 ///
 /// 需要启用 feature "remote-embed"（引入 reqwest 依赖）。
-/// 未启用时回退到 DummyProvider 实现。
+/// 未启用时拒绝执行，避免静默降级。
 pub struct RemoteProvider {
     config: RemoteProviderConfig,
     /// 缓存：text hash → vector（避免重复调用 API）
     cache: Mutex<HashMap<u64, Vec<f32>>>,
     #[cfg(feature = "remote-embed")]
     client: reqwest::blocking::Client,
+    /// B127: 远程嵌入失败状态，供健康检查/测试读取
+    pub degraded: std::sync::atomic::AtomicBool,
 }
 
 impl RemoteProvider {
@@ -51,6 +53,7 @@ impl RemoteProvider {
                 .timeout(Duration::from_millis(config.timeout_ms))
                 .build()
                 .unwrap_or_default(),
+            degraded: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -131,19 +134,19 @@ impl EmbeddingProvider for RemoteProvider {
                     return vec;
                 }
                 Err(e) => {
-                    tracing::warn!("Remote embedding failed: {}, falling back to dummy", e);
+                    self.degraded.store(true, std::sync::atomic::Ordering::Relaxed);
+                    panic!("B127: Remote embedding failed，禁止静默降级为 DummyProvider: {}", e);
                 }
             }
         }
 
-        // 回退到 Dummy 实现
-        let dummy = DummyProvider::new(self.config.dimension);
-        let vec = dummy.embed(text);
-
-        // 缓存结果
-        crate::lock_util::lock_or_recover(&self.cache).insert(hash, vec.clone());
-
-        vec
+        #[cfg(not(feature = "remote-embed"))]
+        {
+            self.degraded.store(true, std::sync::atomic::Ordering::Relaxed);
+            panic!(
+                "B127: RemoteProvider 已配置但 remote-embed feature 未启用，禁止静默降级为 DummyProvider"
+            );
+        }
     }
 
     fn dimension(&self) -> usize {

@@ -20,7 +20,9 @@ pub(crate) static SANDBOX: once_cell::sync::Lazy<
 static CRYPTO_GUARD: once_cell::sync::Lazy<
     std::sync::Mutex<Option<crate::storage::crypto_guard::CryptoGuard>>,
 > = once_cell::sync::Lazy::new(|| {
-    std::sync::Mutex::new(crate::storage::crypto_guard::CryptoGuard::from_env().unwrap_or_default())
+    let guard = crate::storage::crypto_guard::CryptoGuard::from_env()
+        .expect("B2: CryptoGuard 配置非法，禁止静默降级为未启用状态");
+    std::sync::Mutex::new(guard)
 });
 
 // A58: 最近一次 SM3 完整性哈希

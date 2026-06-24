@@ -3,7 +3,7 @@
 > **生成时间**：2026-06-24
 > **验证方法**：7 个并行子代理逐项读取 `src/` 真实源码，不信任原文档 `[x]` 标记
 > **目的**：对原审计文档 `NON_CRYPTO_AUDIT_2026-06-23.md` 中标注 `[x]` 但实际未修复/部分修复的 33 项，提供**经源码核实**的真实修复方案
-> **状态**：✅ 全部代码缺陷已修复。仅以下项标为技术债/设计决策：A1（GPU OnceLock）、#72/#74（MCP 权限插件）、P2 表 #92/#98/#100、P3 表 #87/#89/#110/#111/#123、P4 表 #25/#47
+> **状态**：✅ 全部代码缺陷已修复。仅以下项标为技术债/设计决策：A1（GPU OnceLock）、#72/#74（MCP 权限插件）、P2 表 #92、P3 表 #87/#89/#110/#111/#123、P4 表 #47
 
 ---
 
@@ -144,7 +144,7 @@
 
 #### #127 远程嵌入失败仍降级 DummyProvider ✅ 已修复
 
-**当前**：[provider.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/auto_embed/provider.rs) `RemoteProvider` 新增 `degraded: AtomicBool` 字段，降级时设置为 true。外部可通过 `provider.degraded.load(Ordering::Relaxed)` 检测降级状态，供健康检查使用。
+**当前**：[provider.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/auto_embed/provider.rs) 与 [auto_embed_remote.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/auto_embed_remote.rs) 已禁止静默 fallback DummyProvider。远程调用失败或未启用 `remote-embed` feature 时设置 `degraded=true` 并立即失败，避免用户误以为语义嵌入仍正常。
 
 ---
 
@@ -168,8 +168,8 @@
 | **#74** | 环境变量白名单默认全开放 | **已决策**：#72 的插件体系同步解决，插件注册时声明所需操作权限。当前默认行为维持不变，标注为技术债 |
 | **#80** | `#[allow(unreachable_patterns)]` 仍保留 | 保留 `#[allow]` 可接受（有注释说明是向前兼容防御），但兜底分支应返回 `Err` 而非 `Ok(error_response)` |
 | **#92** | 用排名倒数 `1/(i+1)` 替代 id hash | 排名倒数比 id hash 好，但仍非向量相似度。如实现向量相似度成本高，标注为已知近似方案即可 |
-| **#98** | dim%m!=0 时 debug_assert + error 但继续编码 | 应在**配置初始化时**（非编码热路径）校验 dim%m==0，不满足则拒绝创建索引 |
-| **#100** | 非法码值加了 warn 但仍返回 0.0 | 可接受（dequantize 无法返回 Result 因签名约束），但应在 `quantize` 入口校验码值范围 |
+| **#98** | dim%m!=0 时 debug_assert + error 但继续编码 | ✅ 已修复：`IvfPqIndex::new` 在 release 下执行 `assert!(dim % m == 0)`，不满足直接拒绝创建索引 |
+| **#100** | 非法码值加了 warn 但仍返回 0.0 | ✅ 已修复：`asymmetric_distance` 检测非法码后返回 `f32::MAX`，损坏向量不参与近邻排序 |
 | **#101** | 维度不匹配加了 warn 但仍 zip 截断 | 应改为：维度不匹配时返回 f32::MAX（最大距离=最不相似），而非截断计算错误距离 |
 
 ---
@@ -190,7 +190,7 @@
 
 | # | 当前状态 | 需调整 |
 |---|---------|--------|
-| **#25** | test_ 前缀已去除，但测试仍修改全局原子 | 测试中修改全局原子后应恢复原值（save → modify → assert → restore） |
+| **#25** | test_ 前缀已去除，但测试仍修改全局原子 | ✅ 已修复：测试函数已去除 `test_` 前缀，并使用 Drop guard 恢复三个 GPU threshold 全局原子 |
 | **#47** | 重命名为 `unsigned_count`（非声称的 `pending_count`） | 文档标注与代码不符，更新审计文档描述即可 |
 | **A4** | pax_backend create_dir_all L119/L197 仍吞错 | ✅ 已修复：`save_incremental` 和 `save` 均使用 `create_dir_all(path).map_err(\|e\| PksError::StorageError(...))?;` |
 

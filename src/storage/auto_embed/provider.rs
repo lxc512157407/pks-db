@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(feature = "remote-embed")]
 const MAX_EMBED_CACHE_ENTRIES: usize = 10_000;
 static DUMMY_PROVIDER_SALT_COUNTER: AtomicU64 = AtomicU64::new(0);
 #[cfg(feature = "remote-embed")]
@@ -184,6 +185,7 @@ impl EmbedCache {
         Some(cached)
     }
 
+    #[cfg(feature = "remote-embed")]
     fn insert(&mut self, hash: u64, vec: Vec<f32>) {
         if self.entries.contains_key(&hash) {
             self.order.retain(|&key| key != hash);
@@ -225,7 +227,7 @@ pub struct RemoteProvider {
     cache: Mutex<EmbedCache>,
     #[cfg(feature = "remote-embed")]
     client: reqwest::blocking::Client,
-    /// B127: 降级标记 — 远程 API 不可用时使用 dummy 降级则置 true
+    /// B127: 降级标记 — 远程 API 不可用或 feature 未启用时置 true，并立即失败
     pub degraded: std::sync::atomic::AtomicBool,
 }
 
@@ -328,31 +330,19 @@ impl EmbeddingProvider for RemoteProvider {
                     return vec;
                 }
                 Err(e) => {
-                    tracing::warn!("Remote embedding failed: {}, falling back to dummy", e);
+                    self.degraded.store(true, std::sync::atomic::Ordering::Relaxed);
+                    panic!("B127: Remote embedding failed，禁止静默降级为 DummyProvider: {}", e);
                 }
             }
         }
 
-        // 回退到 Dummy 实现
-        // B127: 标记降级状态，供健康检查感知
-        self.degraded.store(true, std::sync::atomic::Ordering::Relaxed);
-        // A-76: 未启用 remote-embed feature 时静默降级，用户不知情
         #[cfg(not(feature = "remote-embed"))]
         {
-            tracing::error!(
-                "RemoteProvider 已配置但 remote-embed feature 未启用，静默降级为 DummyProvider。请在 Cargo.toml 启用 remote-embed feature 或更换 provider 配置"
+            self.degraded.store(true, std::sync::atomic::Ordering::Relaxed);
+            panic!(
+                "B127: RemoteProvider 已配置但 remote-embed feature 未启用，禁止静默降级为 DummyProvider"
             );
         }
-
-        let dummy = DummyProvider::new(self.config.dimension);
-        let vec = dummy.embed(text);
-
-        // 缓存结果
-        if let Ok(mut cache) = self.cache.lock() {
-            cache.insert(hash, vec.clone());
-        }
-
-        vec
     }
 
     fn dimension(&self) -> usize {
