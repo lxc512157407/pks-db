@@ -220,7 +220,7 @@ pub struct RemoteProviderConfig {
 /// 使用 HTTP POST 请求，支持 OpenAI 兼容格式。
 ///
 /// 需要启用 feature "remote-embed"（引入 reqwest 依赖）。
-/// 未启用时回退到 DummyProvider 实现。
+/// 未启用时拒绝执行，避免静默降级。
 pub struct RemoteProvider {
     config: RemoteProviderConfig,
     /// 缓存：text hash → vector（避免重复调用 API）
