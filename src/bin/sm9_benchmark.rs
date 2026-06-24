@@ -12,6 +12,9 @@ use std::time::Instant;
 
 const DEFAULT_ITER: u32 = 10;
 
+/// Build 标识：每次修改 benchmark 后递增，用于确认输出来自当前代码
+const BENCH_BUILD_TAG: &str = "v5-montpair-20260624";
+
 fn main() {
     let iters: u32 = std::env::args()
         .nth(1)
@@ -28,7 +31,11 @@ fn main() {
         }};
     }
 
+    // Build 标识：确认输出来自当前编译的 binary，而非旧 exe
     p!("=== PKS-DB SM9 benchmark (iters={}) ===", iters);
+    p!("BENCH_BUILD_TAG: {}", BENCH_BUILD_TAG);
+    p!("pkg_version: {}", env!("CARGO_PKG_VERSION"));
+    p!("arch: {} | os: {}", std::env::consts::ARCH, std::env::consts::OS);
     p!("");
 
     // Init
@@ -137,7 +144,7 @@ fn main() {
         p!("解密(unwrap) SKIP");
     }
 
-    // 7. R-ate 配对
+    // 7. R-ate 配对（旧路径：普通域 Fp12 Miller + final exp）
     {
         let curve = Sm9Curve::params();
         let g1 = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
@@ -146,10 +153,30 @@ fn main() {
         let g1r = &g1;
         let g2r = &g2;
         bench(
-            "R-ate配对",
+            "R-ate配对(旧-普通域)",
             iters,
             || {
                 sm9_pairing(g1r, g2r, c);
+                Some(true)
+            },
+            &mut f,
+        );
+    }
+
+    // 7b. 全链路 Montgomery 配对（验签真实热路径：multi-miller + 预计算 + cyclotomic_sqr）
+    {
+        let curve = Sm9Curve::params();
+        let g1 = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
+        let g2 = pks_db::crypto::sm9::g2::g2_generator(&curve);
+        let bench_fn = pks_db::crypto::sm9::bench_verify_pairing_mont;
+        let c = &curve;
+        let g1r = &g1;
+        let g2r = &g2;
+        bench(
+            "配对(Mont全链路)",
+            iters,
+            || {
+                bench_fn(g1r, g2r, g1r, g2r, c);
                 Some(true)
             },
             &mut f,

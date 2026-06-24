@@ -194,6 +194,24 @@ pub fn sm9_pairing(p: &EcPoint, q: &EcPoint2, curve: &Sm9Curve) -> Fp12 {
     final_exp_mont::final_exponentiation_mont(&f)
 }
 
+/// Benchmark 专用：验签真实热路径配对（Montgomery 全链路）。
+///
+/// 普通域 `sm9_pairing` 走的是 `miller_loop_r_ate`（Fp12 普通域），
+/// 不是验签的真实路径。此函数走验签实际使用的 Montgomery multi-miller
+/// （第一条动态 + 第二条预计算 line 表）+ cyclotomic_sqr final exp，
+/// 用于 benchmark 对比两条路径的性能差异。
+#[doc(hidden)]
+pub fn bench_verify_pairing_mont(
+    s: &EcPoint,
+    q_id: &EcPoint2,
+    h_p1: &EcPoint,
+    ppub: &EcPoint2,
+    curve: &Sm9Curve,
+) -> Fp12 {
+    let ppub_lines = cached_miller_lines(ppub, curve);
+    multi_miller_pairing_with_precomputed_second(s, q_id, h_p1, &ppub_lines, curve)
+}
+
 /// Multi-Miller 配对乘积：`e(p1,q1) · e(p2,q2)`（一次最终幂）。
 ///
 /// **优化原理（顶论 ePrint 2024/640 (c) "Multi-Miller Loop"）**：

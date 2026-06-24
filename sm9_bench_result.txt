@@ -1,26 +1,19 @@
-=== PKS-DB SM9 benchmark (v3.18 复核中：benchmark 可信度告警) ===
+=== PKS-DB SM9 benchmark (iters=100) ===
+BENCH_BUILD_TAG: v5-montpair-20260624
+pkg_version: 0.6.0
+arch: x86_64 | os: windows
 
-重要更正：
-用户指出 v3.17 与 v3.18 benchmark 数字 100% 一样，这不应简单解释为“持平”。复查后确认这是一个可信度告警：
+主密钥生成: med=2.898ms avg=2.899ms min=2.844ms max=3.015ms 100/100
+用户密钥派生: med=1.367ms avg=1.369ms min=1.346ms max=1.447ms 100/100
+签名: med=2.668ms avg=2.875ms min=2.573ms max=5.799ms 100/100
+验签: med=1.845ms avg=1.896ms min=1.824ms max=6.696ms 100/100
+验签(Sm9Session重复ID): med=1.523ms avg=1.532ms min=1.512ms max=1.925ms 100/100
+Sm9Session stats: id_hits=99 id_misses=1
+加密(wrap): med=0.140ms avg=0.329ms min=0.121ms max=1.772ms 100/100
+解密(unwrap): med=1.408ms avg=1.411ms min=1.388ms max=1.504ms 100/100
+R-ate配对(旧-普通域): med=1.936ms avg=1.941ms min=1.919ms max=2.086ms 100/100
+配对(Mont全链路): med=1.681ms avg=1.687ms min=1.662ms max=1.950ms 100/100
+Fp Barrett mul x1000: med=1.743ms avg=1.744ms min=1.726ms max=1.796ms 100/100
+Fp Montgomery semantic mul x1000: med=0.016ms avg=0.017ms min=0.016ms max=0.029ms 100/100
 
-1. 主工作区与隔离 worktree 的代码都包含 `cyclotomic_sqr()` 接入：
-   - `final_exp_mont::cyclotomic_pow_mont()` 中调用 `result.cyclotomic_sqr()`
-   - `Fp12Mont::cyclotomic_sqr()` 已实现
-
-2. 但 benchmark 输出链路出现异常：
-   - 临时把隔离 worktree 的 `sm9_benchmark.rs` 输出格式从 `{:.1}ms` 改为 `{:.3}ms`
-   - 运行结果仍显示 1 位小数
-   - 这说明该次 benchmark 很可能跑到了旧 binary、旧 target 或旧输出文件，不能作为 v3.18 性能结论
-
-3. 因此撤回此前“v3.18 与 v3.17 持平”的性能判断。
-
-当前有效结论：
-- 正确性：`cyclotomic_sqr()` 的 GT 元素等价测试通过，KAT/pairing 测试通过。
-- 性能：v3.18 benchmark 需要重新建立可信执行链路后再测。
-
-下一步必须先修 benchmark 流程：
-- benchmark 输出至少保留 3 位小数；
-- 每次输出构建标识/源码标识；
-- build 失败时不得继续执行旧 exe；
-- 运行前删除旧 exe 或使用 `cargo run --release --bin sm9_benchmark -- <iters>`；
-- 复测 v3.17/v3.18 差异。
+Done.
