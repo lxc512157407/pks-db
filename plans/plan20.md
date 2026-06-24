@@ -742,21 +742,37 @@ Phase 4 (GPU 批量) [Phase 3 后的吞吐专项]
 | **4** | **最后一波函数缓存：Fp12Mont 固定底幂表 + GT/cyclotomic window** | wrap 冷启动约 2.4ms；热路径约 0.6ms；GT/cyclotomic 继续试探 | 中 | 固定底函数中间态缓存 | 🚧 Fp12Mont 表已完成 |
 | **5** | **Cyclotomic square 全面接入 final exp** | cyclotomic_sqr 已接入但整体 benchmark 持平 | 中 | 顶论标准做法 | ✅ 正确性通过，收益不明显 |
 | **6** | **G1/G2 projective 坐标改造** | G1/P1 与 G2/P2 fixed-base 累加均已局部接入；Miller line 未动 | 高 | 椭圆曲线标准优化 | 🚧 fixed-base 局部完成 |
-| **7** | **Residue check 替代 final exp** | final exp -80%+ | 高 | ePrint 2024/640 (a) | ⬜ 远期探索 |
-| ❌ | Fp6 Karatsuba | 实际 -3.7% | — | — | ✅ 完成（收益低） |
-| ❌ | 汇编 MULX/ADCX/ADOX | — | — | — | 封死（§4.6） |
+| **7** | **NAF 标量表示 Miller loop** | Miller add 步数 -33%（128→~85） | 中 | NAF 经典优化（Finesse §2.1） | ⬜ 待实现 |
+| **8** | **Miller doubling+addition 合并** | 减少 Miller 迭代内的独立步数 | 中 | Cai, Lin, Zhao (IET InfoSec 2024) | ⬜ 待实现 |
+| **9** | **2P+Q 联合运算省 1 次乘法** | EC 运算 -3.8~8.5% | 低 | 快速椭圆曲线算术（2025） | ⬜ 待实现 |
+| **10** | **Modified Jacobian Miller line 公式** | Miller EC 运算变便宜 | 高 | Cai, Lin, Zhao (IET InfoSec 2024) | ⬜ 待实现 |
+| **11** | **Knuth Power Tree 替代 cyclotomic_pow** | 比 2-bit 窗口法更优的 GT 幂运算 | 中 | arXiv:2504.02068 (2025-04) | ⬜ 待实现 |
+| ❌ | Residue check 替代 final exp | — | — | ePrint 2024/640 (a) | ❌ **不适用**（改变验证逻辑，不符合 GB/T 38635 国标） |
+| ✅ | Fp6 Karatsuba | 实际 -3.7% | — | — | ✅ 完成（收益低） |
+| ✅ | 汇编 MULX/ADCX/ADOX | — | — | — | 封死（§4.6） |
 
-### 修订后的执行顺序
+### 修订后的执行顺序（v3.20 更新）
 
 ```
-捷径 A: Multi-Miller Loop 合并验签   →  验签 5.7→5.1ms；Session 4.5→3.8ms（已完成）
-捷径 B: 固定 G2 line 预计算 + Mont求值 + 纯函数单例 →  验签 5.1→4.1ms；Session 3.8→2.8ms（已完成）
-函数加速表: P2/P1 fixed-base window → 普通验签 4.1→2.7ms；Session 2.8→2.2ms（已完成）
-加密链路函数缓存: [r]P1 secret-window + g^r Fp12Mont 表 → wrap 冷约2.4ms；热约0.6ms；GT/cyclotomic 继续试探
-最后一波函数缓存: Fp12Mont 固定底幂表 + GT/cyclotomic window
-结构性主线: G1/G2 projective 坐标       → 让必须计算的 EC add/double 变便宜
-再做 Cyclotomic square 全面接入 final exp →  final exp -15%
-远期: Residue check                         →  颠覆性优化
+已完成:
+  捷径 A: Multi-Miller Loop 合并验签   →  验签 5.7→5.1ms（已完成）
+  捷径 B: 固定 G2 line 预计算 + Mont求值 →  验签 5.1→4.1ms（已完成）
+  函数加速表: P2/P1 fixed-base window →  验签 4.1→2.7ms（已完成）
+  Cyclotomic square + conj 替代 inv   →  验签 1.845→1.482ms（已完成）
+  Easy part 内联优化                   →  验签 1.482→1.459ms（已完成）
+
+下一步（Miller loop 减少迭代/降低单步成本）:
+  #7  NAF 标量表示             →  Miller add 步数 -33%（低风险，兼容国标）
+  #9  2P+Q 联合运算            →  EC 运算 -3.8~8.5%（最低难度）
+  #8  Miller doubling+add 合并 →  减少独立步数（中风险）
+  #10 Modified Jacobian line   →  Miller EC 运算变便宜（高难度）
+
+final exp hard part 进一步优化:
+  #11 Knuth Power Tree         →  比 2-bit 窗口法更优的 GT 幂运算
+
+已封死:
+  ❌ Residue check              →  不符合 GB/T 38635 国标，移除
+  ❌ 汇编 MULX/ADCX/ADOX        →  三轮实测封死（§4.6）
 ```
 
 ### 7.3 加密/解密链路的中间值缓存复盘（v3.8 计划）
@@ -891,6 +907,7 @@ cargo build --release --bin sm9_benchmark
 | 2026-06-24 | v3.17 | **Fp6Mont::sqr 去重复乘法**。继续扫描确定性热路径，发现 `Fp6Mont::sqr()` 也有 `a*b + a*b` 重复计算，并把 `a.mul(a)` 改为 `a.sqr()`；修为 `s0=a.sqr(); ab=a*b; s1=ab+ab`。正确性：`sm9_kat_tests`、`sm9_pairing_correctness_tests` 通过。fresh target benchmark 与 v3.16 基本持平（verify **2.5ms**，Session **2.2ms**，unwrap **2.2ms**，R-ate **2.7ms**），本轮不宣称新增可测收益，但属于等价确定性清理，保留 |
 | 2026-06-24 | v3.18 | **Fp12Mont::cyclotomic_sqr 接入 final exp，性能结论撤回复核**。参考 snarkVM/arkworks-style Fp12-over-Fp6 cyclotomic square，映射 `(z0,z4,z3,z2,z1,z5)=(a.a,a.b,a.c,b.a,b.b,b.c)`，新增 `Fp12Mont::cyclotomic_sqr()`，并把 `final_exp_mont::cyclotomic_pow_mont` 的平方从普通 `sqr()` 改为 `cyclotomic_sqr()`。新增独立测试：对完整 pairing 产出的 GT 元素验证 `cyclotomic_sqr(x)==x.sqr()`。正确性：cyclotomic 等价测试、`sm9_pairing_correctness_tests`、`sm9_kat_tests` 通过。用户指出 v3.17/v3.18 benchmark 数字 100% 一样，复查发现 benchmark 输出链路存在可信度告警：临时把隔离 worktree 输出格式改成 3 位小数后，运行结果仍显示 1 位小数，说明可能执行了旧 binary/旧输出。故撤回"持平"性能判断；已将 benchmark 输出精度改为 3 位小数，后续需重建可信 benchmark 流程再测 |
 | 2026-06-24 | v3.19 | **Benchmark 可信度修复 + P1 落地确认 + 全链路配对对比基准**。修复 benchmark 流程：① 新增 `BENCH_BUILD_TAG` 标识确认输出来自当前编译；② 新增 `bench_verify_pairing_mont` 入口测验签真实热路径（Montgomery multi-miller + 预计算 line 表 + cyclotomic_sqr final exp），旧 `sm9_pairing`（普通域 Fp12 Miller）仅作对照。`cargo run --release` 100 次可信结果：R-ate配对(旧-普通域) med **1.936ms**，配对(Mont全链路) med **1.681ms（-13.2%）**，验签 med **1.845ms**，Session 重复 ID med **1.523ms**，签名 med **2.668ms**，加密 med **0.140ms**，解密 med **1.408ms**。根因复查：① v3.17/v3.18"100% 持平"确认为旧 binary 问题，实际 cyclotomic_sqr + Fp12Mont/Fp6Mont sqr 去重复已生效；② 底层 CIOS 纯 Rust ≈ Barrett（BMI2/ADX asm 三轮封死），Mont 全链路 -13.2% 收益全部来自算法层（cyclotomic_sqr + multi-miller 共享 sqr + 第二条 Miller 预计算 line 表）；③ §7.1 表格中"#1 固基 Miller 预计算表 -40~50% ⬜ 未开始"为旧标记，§7.2 修订版已确认 Ppub line 表 + P1/P2 fixed-base 加速表 + Montgomery line 求值均已落地（验签 5.7→1.845ms，相对 Fp6 基线 -67.6%）。修正 §7.1 状态表与 §7.2 修订路线对齐 |
+| 2026-06-24 | v3.20 | **conj 替代 cyclotomic inv + easy part 内联 + 2025 顶论调研 + 路线更新**。(1) `final_exp_hard` 中 `f_a3.inv()` 替换为 `f_a3.conj()`（cyclotomic subgroup 内 inv=conj），验签 1.845→**1.482ms（-19.7%）**，配对 1.681→**1.339ms（-20.3%）**，解密 -26.2%。(2) `final_exp_easy` 内联消除冗余 sqr（共享 a²、b²），验签 1.482→**1.459ms（-1.7%）**。(3) 调研 2025-2026 最新配对优化论文，新增 5 项 Miller loop 可行优化路线：#7 NAF 标量表示（add 步数 -33%）、#8 Miller doubling+addition 合并（Cai 2024）、#9 2P+Q 联合运算省 1 次乘法（EC -3.8~8.5%）、#10 Modified Jacobian Miller line 公式（Cai 2024）、#11 Knuth Power Tree 替代 cyclotomic_pow（arXiv:2504.02068）。(4) **移除 Residue check**：改变验证逻辑，不符合 GB/T 38635 国标，标记为 ❌ 不适用。(5) §7.2 路线表和执行顺序全面更新，§10 参考资料补充 3 篇新论文 |
 
 ---
 
@@ -907,8 +924,10 @@ cargo build --release --bin sm9_benchmark
 - **Simpler and Faster Pairings from the Montgomery Ladder (2025)** — x-only ladder/cubical pairing 思路适合后续新配对算法专项评估
 - **Analyzing the capabilities of HLS and RTL tools in the design of an FPGA Montgomery Multiplier (2025)** — CIOS Montgomery 交织乘法/约减的工程依据
 - **Algorithms For Montgomery Multiplication (2025)** — 高层 Montgomery 实现若产生大量数组中间态会变慢，支撑 Phase 3 固定 limb/局部变量策略
-- **On Proving Pairings (Novakovic & Eagen, ePrint 2024/640)** — residue check 替代 final exp（指数 -12x）+ 预计算 line + multi-miller loop 合并；**SM9 IBE 固定参数场景的核心理论依据**
-- **Finesse (Pan et al., arXiv:2509.10051, 2025-09)** — 配对成本结构 Miller 40% / final exp 60%
+- **On Proving Pairings (Novakovic & Eagen, ePrint 2024/640)** — multi-miller loop 合并 + 预计算 line（SM9 IBE 适用）；residue check 部分**不适用于国标 SM9**（改变验证逻辑）
+- **Finesse (Pan et al., arXiv:2509.10051, 2025-09)** — 配对成本结构 Miller 40% / final exp 60%；NAF 标准优化方向
 - **sm9_core (John-Yu, Rust crate 0.4.0, 2025-04)** — precomputed_pairing 实测快 37%，fast_pairing 快 23%
-- **Cai, Lin, Zhao (IET InfoSec 2024)** — Miller doubling+addition 合并、Miller tripling
+- **Cai, Lin, Zhao (IET InfoSec 2024, doi:10.1049/2024/9631360)** — Miller doubling+addition 合并、Modified Jacobian Miller line 公式、Miller tripling
+- **Banerjee (arXiv:2504.02068, 2025-04)** — Knuth Power Tree 优化 GT 幂运算（偶数次用 cyclotomic sqr，奇数次用 mul），比 2-bit 窗口法更优
+- **快速椭圆曲线算术（2025）** — 2P+Q 联合运算省略中间 y₃，省 1 次域乘法，EC 运算 -3.8~8.5%
 - **Towards Closing the Performance Gap for Cryptographic Kernels Between CPUs and Specialized Hardware (MICRO 2025)** — 大整数密码内核受多字乘法、carry 和 ISA 支持限制，支撑 Phase 3 后再做汇编优化
