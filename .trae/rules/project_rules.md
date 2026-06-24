@@ -568,6 +568,12 @@ cargo duplicates --threshold 80 --min-lines 5 src/
 - 错误信息必须满足 Display/Debug 分离（铁律 19）
 - 配置系统必须支持环境变量覆盖（铁律 20）
 
+## 技术债务与设计决策
+
+> **技术债务文档**：[`docs/TECH_DEBT_DISCUSSION.md`](file:///d:/UGit/nnd-all/pks-db/docs/TECH_DEBT_DISCUSSION.md)
+>
+> 所有已知技术债务和设计决策类待议事项统一记录在技术债务讨论文档中。任何 AI 发现需要讨论/决策的问题（非 bug、非立即修复项）时，应追加到该文档对应分类下，而非直接修改代码或审计报告。
+
 ## 强制执行声明
 
 > **本规则自 Plan 1（配置系统与错误处理）实施之日起强制执行。所有 CI 阻断、代码 Review 均以此为准。**

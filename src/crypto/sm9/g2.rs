@@ -11,7 +11,7 @@ use super::super::big_int::U256;
 use super::super::ec::Sm9Curve;
 use super::super::field::{Fp, Fp2};
 
-use super::g2_helpers::u256_from_hex;
+use super::g2_helpers::{fp2_sqrt, u256_from_hex};
 
 /// G2 点（扭转曲线 E'(Fp2) 上的点）
 ///
@@ -45,25 +45,6 @@ impl EcPoint2 {
     /// 是否为无穷远点
     pub fn is_infinity(&self) -> bool {
         self.infinity
-    }
-
-    /// 将 G2 有限仿射点按未压缩格式写入调用方缓冲区。
-    ///
-    /// 输出格式为 `0x04 || x.a || x.b || y.a || y.b`，总长 129 字节。
-    /// 该顺序与内部 `Fp2(a, b)` 表示保持一致，供缓存键、测试和后续显式序列化复用。
-    pub fn to_uncompressed_bytes_into(&self, out: &mut [u8; 129]) {
-        out[0] = 0x04;
-        out[1..33].copy_from_slice(&self.x.a.v.to_bytes_be());
-        out[33..65].copy_from_slice(&self.x.b.v.to_bytes_be());
-        out[65..97].copy_from_slice(&self.y.a.v.to_bytes_be());
-        out[97..129].copy_from_slice(&self.y.b.v.to_bytes_be());
-    }
-
-    /// 返回 G2 未压缩点编码。
-    pub fn to_uncompressed_bytes(&self) -> [u8; 129] {
-        let mut out = [0u8; 129];
-        self.to_uncompressed_bytes_into(&mut out);
-        out
     }
 }
 
@@ -204,6 +185,64 @@ pub fn ec2_is_on_curve(point: &EcPoint2, curve: &Sm9Curve) -> bool {
     y2 == x3_b
 }
 
-// A-57 / CV-2-4: hash_to_g2 已移除。
-// 该函数缺少 G2 余因子 h2 乘法，不能安全映射到 G2 子群，属于未完成实现。
-// 如需 SM9 hash-to-G2，请参照 GM/T 0044-2016 §5.4.3 完整实现，包括 cofactor 清除。
+/// 哈希到 G2 点（SM9 标准 hash-to-curve）
+///
+/// 使用 try-and-increment 方法将任意长度字节映射到 G2 点。
+/// 参考：GM/T 0044-2016 第 5.4.3 节
+///
+/// ⚠️ 已知缺陷（A-57）：本函数仅验证点在扭转曲线 E'(Fp2) 上，但**未乘
+/// G2 余因子 h2**（GM/T 0044 要求）。因此返回的点可能落在错误子群里，
+/// 导致配对结果坍缩为单位元，存在子群攻击风险。
+///
+/// 当前实现未在 sign/verify/wrap/unwrap 路径中调用（仅作为 pub API 导出）。
+/// 待补充 cofactor 清除（[h2]·P）后再移除 `#[deprecated]`。
+#[deprecated(note = "未乘 cofactor h2，存在子群攻击风险，待修复；详见 A-57")]
+pub fn hash_to_g2(msg: &[u8], curve: &Sm9Curve) -> EcPoint2 {
+    use super::super::sm3::Sm3Hash;
+
+    let p = curve.p;
+    let mut counter = 0u32;
+
+    loop {
+        // 构造哈希输入：msg || counter
+        let mut input = msg.to_vec();
+        input.extend_from_slice(&counter.to_be_bytes());
+
+        let hash = Sm3Hash::hash(&input);
+
+        // 从哈希生成 Fp2 元素作为 x 坐标
+        // 使用前 32 字节作为 x.a，后 32 字节作为 x.b
+        let xa = U256::from_bytes_be(&hash[..32]).unwrap_or(U256::ZERO);
+        // SM3 输出固定 32 字节，无法直接取 [32..64]；通过再次哈希得到 x.b
+        let hash2 = Sm3Hash::hash(&hash);
+        let xb = U256::from_bytes_be(&hash2[..32]).unwrap_or(U256::ZERO);
+
+        let x = Fp2::new(Fp::new(xa, p), Fp::new(xb, p));
+
+        // 计算 y² = x³ + b'
+        let b_prime = twist_b_prime(p);
+        let y2 = x.sqr().mul(&x).add(&b_prime);
+
+        // 尝试求平方根（Tonelli-Shanks 或直接尝试）
+        if let Some(y) = fp2_sqrt(&y2, curve) {
+            // 确保 y 的第一分量为偶数（规范化）
+            let y = if y.a.v.is_odd() { y.neg() } else { y };
+
+            let point = EcPoint2::new(x, y);
+
+            // 验证点在曲线上
+            if ec2_is_on_curve(&point, curve) {
+                // TODO(A-57): 此处应当乘以 G2 余因子 h2 = (p^4 - p^2 + 1) / n
+                // 将点投影到 G2 子群中。h2 是 ~256 位大数，需要先实现 h2 的常量
+                // 与 ec2_scalar_mul 的兼容。未修复前不可接入任何密码学操作。
+                return point;
+            }
+        }
+
+        counter += 1;
+        if counter > 1000 {
+            // 安全阀：避免无限循环
+            return EcPoint2::infinity(curve.p);
+        }
+    }
+}

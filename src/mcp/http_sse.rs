@@ -65,24 +65,11 @@ fn build_single_sse(body_str: &str, server: &McpServer) -> String {
 
 /// 构建批量请求的 SSE 响应体
 fn build_batch_sse(body_str: &str, server: &McpServer) -> String {
-    let requests: Vec<serde_json::Value> = match serde_json::from_str(body_str) {
-        Ok(arr) => arr,
-        Err(e) => {
-            let err = serde_json::json!({
-                "jsonrpc": "2.0", "id": null,
-                "error": { "code": -32700, "message": format!("Parse error: {}", e) }
-            });
-            return format_sse_event("message", &err.to_string());
-        }
-    };
-
-    let mut body = String::new();
-    for req in &requests {
-        let response = server.handle_raw(&req.to_string());
-        let json_str = serde_json::to_string(&response).unwrap_or_default();
-        body.push_str(&format_sse_event("message", &json_str));
-    }
-    body
+    let response = super::http::handle_batch(body_str, server);
+    let json_str = serde_json::to_string(&response).unwrap_or_else(|_| {
+        r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32603,"message":"serialization failed"}}"#.to_string()
+    });
+    format_sse_event("message", &json_str)
 }
 
 /// 格式化 SSE event

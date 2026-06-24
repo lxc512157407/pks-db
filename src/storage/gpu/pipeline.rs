@@ -65,6 +65,9 @@ impl PipelineCore {
     where
         F: Fn(&[f32]) -> Result<Vec<f32>, String> + Send + Sync + 'static,
     {
+        if dim == 0 {
+            return Err("PipelineCore::run: dim must be > 0".to_string());
+        }
         let total_vecs = data.len() / dim;
         if total_vecs == 0 || chunk_size == 0 {
             return Ok(vec![]);
@@ -151,6 +154,9 @@ impl DualBufferPipeline {
         data: &[f32],
         dim: usize,
     ) -> Result<Vec<f32>, String> {
+        if dim == 0 {
+            return Err("DualBufferPipeline::compute_chunked: dim must be > 0".to_string());
+        }
         let total_count = data.len() / dim;
         if total_count == 0 {
             return Ok(vec![]);

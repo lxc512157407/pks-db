@@ -36,47 +36,51 @@ impl super::McpServer {
 
                 let saga_steps: Vec<crate::storage::saga::SagaStep> = steps_arr
                     .iter()
-                    .map(|s| crate::storage::saga::SagaStep {
-                        name: s
+                    .map(|s| {
+                        let step_name = s
                             .get("name")
                             .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .to_string(),
-                        operation: s
-                            .get("operation")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .to_string(),
-                        table: s
-                            .get("table")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .to_string(),
-                        // B54: filters/data 反序列化失败时用空 map 而非 unwrap_or_default
-                        // 避免格式错误的 filters 导致全表操作（铁律 9）
-                        filters: match s.get("filters") {
-                            Some(v) => serde_json::from_value(v.clone()).unwrap_or_default(),
-                            None => std::collections::HashMap::new(),
-                        },
-                        // B54: data 同样确保格式错误时不静默吞错
-                        data: match s.get("data") {
-                            Some(v) => serde_json::from_value(v.clone()).unwrap_or_default(),
-                            None => std::collections::HashMap::new(),
-                        },
-                        vector: s.get("vector").and_then(|v| v.as_array()).map(|a| {
-                            // B55: 过滤非有限值（inf/NaN）
-                            a.iter()
-                                .filter_map(|v| v.as_f64())
-                                .filter(|f| f.is_finite())
-                                .map(|f| f as f32)
-                                .collect()
-                        }),
-                        query_text: s
-                            .get("query_text")
-                            .and_then(|v| v.as_str())
-                            .map(|s| s.to_string()),
+                            .unwrap_or("");
+                        // B54: filters/data 反序列化失败必须拒绝请求，避免静默全表操作
+                        let filters: HashMap<String, Value> = match s.get("filters") {
+                            Some(v) => serde_json::from_value(v.clone())
+                                .map_err(|e| format!("step '{}' filters 反序列化失败: {}", step_name, e))?,
+                            None => HashMap::new(),
+                        };
+                        let data: HashMap<String, Value> = match s.get("data") {
+                            Some(v) => serde_json::from_value(v.clone())
+                                .map_err(|e| format!("step '{}' data 反序列化失败: {}", step_name, e))?,
+                            None => HashMap::new(),
+                        };
+                        Ok(crate::storage::saga::SagaStep {
+                            name: step_name.to_string(),
+                            operation: s
+                                .get("operation")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            table: s
+                                .get("table")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            filters,
+                            data,
+                            vector: s.get("vector").and_then(|v| v.as_array()).map(|a| {
+                                // B55: 过滤非有限值（inf/NaN）
+                                a.iter()
+                                    .filter_map(|v| v.as_f64())
+                                    .filter(|f| f.is_finite())
+                                    .map(|f| f as f32)
+                                    .collect()
+                            }),
+                            query_text: s
+                                .get("query_text")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string()),
+                        })
                     })
-                    .collect();
+                    .collect::<Result<Vec<_>, String>>()?;
 
                 // 补偿操作
                 if let Some(comps) = args.get("compensations").and_then(|v| v.as_object()) {
@@ -116,39 +120,46 @@ impl super::McpServer {
 
                 let pipe_steps: Vec<crate::storage::pipeline::PipelineStep> = steps_arr
                     .iter()
-                    .map(|s| crate::storage::pipeline::PipelineStep {
-                        name: s
+                    .map(|s| {
+                        let step_name = s
                             .get("name")
                             .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .to_string(),
-                        operation: s
-                            .get("operation")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .to_string(),
-                        table: s
-                            .get("table")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .to_string(),
-                        filters: s
-                            .get("filters")
-                            .and_then(|v| serde_json::from_value(v.clone()).ok())
-                            .unwrap_or_default(),
-                        data: s
-                            .get("data")
-                            .and_then(|v| serde_json::from_value(v.clone()).ok())
-                            .unwrap_or_default(),
-                        when: s
-                            .get("when")
-                            .and_then(|v| serde_json::from_value(v.clone()).ok()),
-                        retry: None,
-                        repeat: None,
-                        vector: None,
-                        query_text: None,
+                            .unwrap_or("");
+                        // B54: filters/data 反序列化失败必须拒绝请求
+                        let filters: HashMap<String, Value> = match s.get("filters") {
+                            Some(v) => serde_json::from_value(v.clone())
+                                .map_err(|e| format!("step '{}' filters 反序列化失败: {}", step_name, e))?,
+                            None => HashMap::new(),
+                        };
+                        let data: HashMap<String, Value> = match s.get("data") {
+                            Some(v) => serde_json::from_value(v.clone())
+                                .map_err(|e| format!("step '{}' data 反序列化失败: {}", step_name, e))?,
+                            None => HashMap::new(),
+                        };
+                        Ok(crate::storage::pipeline::PipelineStep {
+                            name: step_name.to_string(),
+                            operation: s
+                                .get("operation")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            table: s
+                                .get("table")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            filters,
+                            data,
+                            when: s
+                                .get("when")
+                                .and_then(|v| serde_json::from_value(v.clone()).ok()),
+                            retry: None,
+                            repeat: None,
+                            vector: None,
+                            query_text: None,
+                        })
                     })
-                    .collect();
+                    .collect::<Result<Vec<_>, String>>()?;
 
                 req.pipeline_steps = pipe_steps;
                 req.error_policy = args
@@ -179,10 +190,12 @@ impl super::McpServer {
             .unwrap_or("")
             .to_string();
         let data = args.get("data").cloned().unwrap_or(json!({}));
-        let filters: HashMap<String, Value> = args
-            .get("filters")
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-            .unwrap_or_default();
+        // B54: legacy filters 反序列化失败必须拒绝请求
+        let filters: HashMap<String, Value> = match args.get("filters") {
+            Some(v) => serde_json::from_value(v.clone())
+                .map_err(|e| format!("filters 反序列化失败: {}", e))?,
+            None => HashMap::new(),
+        };
         let fields: HashMap<String, Vec<String>> = args
             .get("fields")
             .and_then(|v| serde_json::from_value(v.clone()).ok())
@@ -216,7 +229,11 @@ impl super::McpServer {
         }
         if let Some(limit) = args.get("limit").and_then(|v| v.as_u64()) {
             let offset = args.get("offset").and_then(|v| v.as_u64()).unwrap_or(0);
-            req.pagination = Some(Pagination { limit, offset });
+            // B53: limit 上界限制（与 v2 路径 page_size.min(1000) 一致）
+            req.pagination = Some(Pagination {
+                limit: limit.min(1000),
+                offset,
+            });
         }
         // B55: score_threshold 非有限值忽略
         if let Some(v) = args.get("score_threshold").and_then(|v| v.as_f64()) {

@@ -8,7 +8,7 @@
 use super::super::big_int::U256;
 use super::super::constant_time::{constant_time_eq, crypto_retry_backoff};
 use super::super::ec::{EcPoint, Sm9Curve};
-use super::super::field::Fp12;
+use super::super::field::{Fp, Fp12};
 use super::g2::{ec2_add, ec2_scalar_mul, g2_generator, EcPoint2};
 use super::key::{fp12_to_bytes, hash_to_scalar, Sm9UserKey};
 use crate::error::{PksError, PksResult};
@@ -20,6 +20,11 @@ pub struct Sm9Signature {
     pub s: EcPoint,
 }
 
+/// 对照/回退验签路径（单配对 + `g^h` GT 幂）。
+///
+/// 保留作学习对照与回退：multi-miller 路径（[`verify_with_multi_miller`]）若在某个
+/// 平台出现正确性回归，可临时切回本函数。正常情况下请用 multi-miller。
+#[allow(dead_code)]
 pub(crate) fn verify_with_precomputed_p(
     g_precomp: &Fp12,
     p_point: &EcPoint2,
@@ -33,6 +38,15 @@ pub(crate) fn verify_with_precomputed_p(
     let curve = Sm9Curve::params();
 
     // 2. t = g^h，其中 g=e(P1,Ppub) 可由 master/session 缓存提供。
+    //
+    // 踩坑记录 / 性能瓶颈：这里的 `g^h` 走 `Fp12::pow`（field/fp12.rs），是 naive 的
+    // 256-bit square-and-multiply，且用 *通用* Fp12 mul/sqr（未走 cyclotomic 优化），
+    // 单次约 256 次 Fp12-sqr + 128 次 Fp12-mul ≈ 3ms —— 是验签非配对部分的主要开销，
+    // 比 `e(S,P)` 配对本身（~2.6ms）还重。
+    //
+    // 捷径 A（multi-miller，见 [`verify_with_multi_miller`]）正是为了干掉这个 `g^h`：
+    // 用双线性性把 `g^h = e(P1,Ppub)^h` 改写为 `e(P1,[h]Ppub)`，与 `e(S,P)` 合并进
+    // 一次 multi-miller + 一次 final exp。本函数保留作为对照/回退路径。
     let t = g_precomp.pow(&sig.h);
 
     // 5. u = e(S, P) — S ∈ G1, P ∈ G2。
@@ -51,6 +65,54 @@ pub(crate) fn verify_with_precomputed_p(
     };
 
     // S2.3: 使用常量时间比较，防止时序侧信道攻击
+    constant_time_eq(&sig.h.to_bytes_be(), &h_check.to_bytes_be())
+}
+
+/// Multi-Miller 合并验签（捷径 A，顶论 ePrint 2024/640 (c)）。
+///
+/// 把验签等式 `w' = e(S,P)·e(P1,Ppub)^h` 用双线性性改写为
+/// `w' = e(S,P)·e([h]P1,Ppub)`，两个 G1×G2 配对合并进一次 multi-miller +
+/// 一次 final exponentiation（[`super::pairing::multi_miller_pairing`]）。
+///
+/// 相比 [`verify_with_precomputed_p`]，本路径：
+/// - **省掉**昂贵的 256-bit Fp12 幂 `g^h`（≈3ms），代之以一次 G1 标量乘 `[h]P1`
+///   + 一个额外 Miller loop；
+/// - **不再依赖** `g_precomp` 缓存（验签自洽，sign/wrap 仍用缓存）。
+///
+/// 踩坑记录：第一版把 `h` 乘到 G2 主公钥上（`e(P1,[h]Ppub)`），数学也对，
+/// 但 G2 标量乘明显比 G1 重，几乎抵消了省掉 `g^h` 的收益。SM9 配对双线性允许
+/// 把同一个标量移到任一参数上；这里选择 `[h]P1` 是更低成本路径。
+///
+/// 参数：`p1`=G1 生成元 P1，`ppub`=主公钥 P_pub∈G2，`p_point`=P=[H1(ID)]P2+Ppub∈G2。
+pub(crate) fn verify_with_multi_miller(
+    p1: &EcPoint,
+    ppub: &EcPoint2,
+    p_point: &EcPoint2,
+    id: &[u8],
+    message: &[u8],
+    sig: &Sm9Signature,
+) -> bool {
+    if !super::pairing::sm9_pairing_available() {
+        return false;
+    }
+    let curve = Sm9Curve::params();
+
+    // [h]P1 ∈ G1（双线性性：e(P1,Ppub)^h = e([h]P1,Ppub)）。
+    // 选择 G1 标量乘而不是 G2 标量乘，避免把优化收益吃掉。
+    let h_p1 = super::pairing::scalar_mul_ec(&sig.h, p1, &curve);
+
+    // w' = e(S, P) · e([h]P1, Ppub) —— 一次 multi-miller + 一次 final exp。
+    let w_prime =
+        super::pairing::multi_miller_pairing(&sig.s, p_point, &h_p1, ppub, &curve);
+
+    // 验证 h == H2(M || w')
+    let w_bytes = fp12_to_bytes(&w_prime);
+    let h_check = match hash_to_scalar(&[id, message, w_bytes.as_slice()].concat(), &curve.n) {
+        Ok(h) => h,
+        Err(_) => return false,
+    };
+
+    // 常量时间比较，防止时序侧信道攻击
     constant_time_eq(&sig.h.to_bytes_be(), &h_check.to_bytes_be())
 }
 
@@ -136,11 +198,10 @@ impl Sm9Signature {
         }
         let curve = Sm9Curve::params();
 
-        // 1. g = e(P1, Ppub) — P1 ∈ G1, Ppub ∈ G2。
-        // Phase 3E：该值只依赖公开主公钥，确定且无随机数，走进程级小缓存。
-        let g_gt = super::key::compute_g_precomp(&curve, master_public);
+        // P1 ∈ G1（系统生成元），multi-miller 第二个配对的 G1 参数。
+        let p1 = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
 
-        // 3-4. H1(ID) 与 Q_ID = [H1]P2 + Ppub
+        // 3-4. H1(ID) 与 P = [H1]P2 + Ppub
         let h1 = match hash_to_scalar(id, &curve.n) {
             Ok(h) => h,
             Err(_) => return false,
@@ -149,7 +210,8 @@ impl Sm9Signature {
         let h1_p2 = ec2_scalar_mul(&h1, &p2, &curve);
         let p_point = ec2_add(&h1_p2, master_public, &curve);
 
-        verify_with_precomputed_p(&g_gt, &p_point, id, message, sig)
+        // 捷径 A：multi-miller 合并验签（不再需要 g_precomp）。
+        verify_with_multi_miller(&p1, master_public, &p_point, id, message, sig)
     }
 
     /// 批量验证 SM9 签名（自适应 GPU/CPU 路由，A78 修复 B56）

@@ -308,16 +308,13 @@ impl DsqpExecutor {
             DsqpOperation::Metrics => self.execute_metrics(req)?,
 
             // 未实现操作
-            op => DsqpResponse {
-                status: "error".into(),
-                data: vec![],
-                total: None,
-                operation: op.to_string(),
-                table: req.table.clone(),
-                error: Some(format!("操作 '{}' 尚未实现", op)),
-                error_code: None,
-                ..Default::default()
-            },
+            // B80: 兜底分支返回 Err 而非 Ok(error_response)，让调用方能区分"成功执行但返回错误状态"和"操作不支持"
+            op => {
+                return Err(crate::error::PksError::InvalidOperation(format!(
+                    "操作 '{}' 尚未实现",
+                    op
+                )));
+            }
         })
     }
 

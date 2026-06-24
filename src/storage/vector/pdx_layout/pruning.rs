@@ -66,7 +66,10 @@ impl PdxStore {
 
             for &idx in &active_indices {
                 let block = &self.blocks[idx];
-                let dim_slice = block.dimension_slice(d);
+                let Some(dim_slice) = block.try_dimension_slice(d) else {
+                    offset += block.num_vectors;
+                    continue;
+                };
 
                 #[allow(clippy::needless_range_loop)]
                 for v_idx in 0..block.num_vectors {
@@ -141,7 +144,9 @@ impl PdxStore {
                     break;
                 }
                 let q_d = query[d];
-                let dim_slice = block.dimension_slice(d);
+                let Some(dim_slice) = block.try_dimension_slice(d) else {
+                    continue;
+                };
 
                 for v_idx in 0..block.num_vectors {
                     let diff = dim_slice[v_idx] - q_d;

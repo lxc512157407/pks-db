@@ -62,8 +62,43 @@ pub fn sm9_pairing_g1(p: &EcPoint, q: &EcPoint, curve: &Sm9Curve) -> Fp12 {
 ///
 /// P ∈ G1（Fp 点），Q ∈ G2（Fp2 点）。
 /// 算法：R-ate Miller loop（循环 T=6s+2，66 位）+ Frobenius 收尾两步 + 最终幂指数。
+///
+/// 成本结构（Finesse, arXiv:2509.10051）：Miller loop ≈ 40%，final exp ≈ 60%。
+/// 当前 final exp 在 Montgomery 域内做（final_exp_mont），已是单次配对的成本下限；
+/// 要进一步降本只能从「合并多次 Miller loop 共享一次 final exp」入手（见
+/// [`multi_miller_pairing`]）。
 pub fn sm9_pairing(p: &EcPoint, q: &EcPoint2, curve: &Sm9Curve) -> Fp12 {
     let f = miller_loop_r_ate(q, p, curve);
+    final_exp_mont::final_exponentiation_mont(&f)
+}
+
+/// Multi-Miller 配对乘积：`e(p1,q1) · e(p2,q2)`（一次最终幂）。
+///
+/// **优化原理（顶论 ePrint 2024/640 (c) "Multi-Miller Loop"）**：
+/// 配对的乘积 = 乘积的 Miller loop：`e(a,b)·e(c,d) = final_exp(ML(a,b)·ML(c,d))`。
+/// 两个 Miller loop 共用同一个 Fp12 累加器 `f` 和同一条 `T_LOOP_PARAM` 位扫描轨迹，
+/// 每轮把两条线函数都乘进 `f`，最后只做 **一次** final exponentiation，
+/// 从而省掉第二个配对各自的 final exp（占单次配对 ~60%）。
+///
+/// **SM9 验签应用**：`w' = e(S,P)·e(P1,Ppub)^h`。
+/// 由双线性性 `e(P1,Ppub)^h = e([h]P1,Ppub)`（缩放 G1 参数），上式改写为
+/// `w' = e(S,P)·e([h]P1,Ppub)`，两个 G1×G2 配对合并进 multi-miller。
+/// 相比当前路径（`e(S,P)` 完整配对 + `g^h` 昂贵的 256-bit Fp12 幂），multi-miller
+/// 用「一次 G1 标量乘 + 一个额外 Miller loop」替代了 naive square-and-multiply 的
+/// `g^h`（≈3ms），且验签不再依赖 `g_precomp` 缓存。
+///
+/// 踩坑记录：也可以写作 `e(P1,[h]Ppub)`，但这会引入更贵的 G2 标量乘，
+/// 在当前实现里会吞掉大部分收益；因此验签路径应优先把标量放到 G1 侧。
+///
+/// 参数顺序与 [`sm9_pairing`] 一致：p*∈G1，q*∈G2。
+pub fn multi_miller_pairing(
+    p1: &EcPoint,
+    q1: &EcPoint2,
+    p2: &EcPoint,
+    q2: &EcPoint2,
+    curve: &Sm9Curve,
+) -> Fp12 {
+    let f = multi_miller_loop_r_ate(q1, p1, q2, p2, curve);
     final_exp_mont::final_exponentiation_mont(&f)
 }
 
@@ -287,6 +322,71 @@ fn miller_loop_r_ate(q: &EcPoint2, p: &EcPoint, curve: &Sm9Curve) -> Fp12 {
 
     let (_t_final, line_q2) = t_after_q1.add_with_line(&q2);
     f = f.mul_by_line(&eval_line_at_p(&line_q2, &p.x, &p.y));
+
+    f
+}
+
+/// 合并两个 R-ate Miller loop（不做最终幂），供 multi-miller 优化使用。
+///
+/// 返回 `ML(q1,p1) · ML(q2,p2)`，调用方再补一次 [`final_exp_mont::final_exponentiation_mont`]
+/// 即得 `e(p1,q1) · e(p2,q2)`。
+///
+/// 实现要点（与单 Miller loop [`miller_loop_r_ate`] 对照）：
+/// - 两个 G2 Jacobian 累加器 `t1/t2` 各自跟踪自己的基点，**互不干扰**；
+/// - 每轮 `f = f²` 只做一次（两个 loop 共享），随后两条 double/add 线函数
+///   都乘进同一个 `f`；
+/// - Frobenius 收尾两步也各自独立（每个 loop 用自己的 T 累加器做 +π₁(Q)/-π₂(Q)），
+///   因为两条 Miller 轨迹在代数上完全独立。
+fn multi_miller_loop_r_ate(
+    q1: &EcPoint2,
+    p1: &EcPoint,
+    q2: &EcPoint2,
+    p2: &EcPoint,
+    curve: &Sm9Curve,
+) -> Fp12 {
+    let p_val = curve.p;
+    let mut t1 = jacobian::G2Jacobian::from_affine(q1);
+    let mut t2 = jacobian::G2Jacobian::from_affine(q2);
+    let mut f = Fp12::one(p_val);
+
+    // — 主循环：两条轨迹同步扫描 T_LOOP_PARAM 的 bit 64..0 —
+    for i in (0..T_BITS).rev() {
+        f = f.sqr();
+
+        let (t, line) = t1.double_with_line();
+        t1 = t;
+        f = f.mul_by_line(&eval_line_at_p(&line, &p1.x, &p1.y));
+
+        let (t, line) = t2.double_with_line();
+        t2 = t;
+        f = f.mul_by_line(&eval_line_at_p(&line, &p2.x, &p2.y));
+
+        if (T_LOOP_PARAM >> i) & 1 == 1 {
+            let (t, line) = t1.add_with_line(q1);
+            t1 = t;
+            f = f.mul_by_line(&eval_line_at_p(&line, &p1.x, &p1.y));
+
+            let (t, line) = t2.add_with_line(q2);
+            t2 = t;
+            f = f.mul_by_line(&eval_line_at_p(&line, &p2.x, &p2.y));
+        }
+    }
+
+    // — Frobenius 收尾：两条轨迹各自独立做两步（各自用自己的 T 累加器）—
+    let q1_f1 = frobenius::g2_frobenius_p(q1, p_val);
+    let q1_f2 = frobenius::g2_frobenius_p2_neg(q1, p_val);
+    let q2_f1 = frobenius::g2_frobenius_p(q2, p_val);
+    let q2_f2 = frobenius::g2_frobenius_p2_neg(q2, p_val);
+
+    let (t1a, line) = t1.add_with_line(&q1_f1);
+    f = f.mul_by_line(&eval_line_at_p(&line, &p1.x, &p1.y));
+    let (_t1_final, line) = t1a.add_with_line(&q1_f2);
+    f = f.mul_by_line(&eval_line_at_p(&line, &p1.x, &p1.y));
+
+    let (t2a, line) = t2.add_with_line(&q2_f1);
+    f = f.mul_by_line(&eval_line_at_p(&line, &p2.x, &p2.y));
+    let (_t2_final, line) = t2a.add_with_line(&q2_f2);
+    f = f.mul_by_line(&eval_line_at_p(&line, &p2.x, &p2.y));
 
     f
 }

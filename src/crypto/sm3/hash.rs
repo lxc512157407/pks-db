@@ -81,7 +81,10 @@ impl Sm3Hash {
 
     /// 完成哈希计算，返回 32 字节摘要
     pub fn finalize(mut self) -> [u8; 32] {
-        let total = self.total_len + self.buf_len as u64;
+        let total = self
+            .total_len
+            .checked_add(self.buf_len as u64)
+            .expect("SM3 message length exceeds u64::MAX bytes");
         let blocks = pad(&self.buf[..self.buf_len], total);
 
         // 第一块总是需要处理
@@ -186,10 +189,7 @@ impl Sm3Hash {
         let mut hash_offsets: Vec<usize> = Vec::new();
 
         for msg in messages {
-            let Some(padded) = Self::pad_message(msg) else {
-                tracing::warn!("SM3 GPU 预处理填充长度溢出，回退 CPU 批量哈希");
-                return Self::batch_hash(messages);
-            };
+            let padded = Self::pad_message(msg);
             let num_blocks = padded.len() / 64;
 
             // 记录此消息的哈希结果偏移量
@@ -236,22 +236,25 @@ impl Sm3Hash {
     /// L34 修复：消息长度用 u64 计算，并显式校验长度上界，
     /// 避免 `msg_len * 8` 在 msg_len ≥ 2^61 时发生算术溢出
     /// （尽管实际中无法构造如此大的输入，但调试/边界场景下可能触发 panic）。
-    fn pad_message(msg: &[u8]) -> Option<Vec<u8>> {
+    fn pad_message(msg: &[u8]) -> Vec<u8> {
         let msg_len = msg.len() as u64;
-        // 长度字段按 SM3 标准保留低 64 位；容量计算仍必须显式失败而不是 panic。
-        let msg_bits = msg_len.wrapping_mul(8);
+        let msg_bits = msg_len
+            .checked_mul(8)
+            .expect("SM3 message length exceeds 2^64-1 bits");
 
+        // 计算填充后长度
         let padding_len = if (msg_len % 64) < 56 {
             56 - (msg_len % 64)
         } else {
             64 + 56 - (msg_len % 64)
         };
 
+        // L34: 用 checked_add 校验总容量，防止 usize 加法溢出 panic
         let total = msg_len
             .checked_add(padding_len)
-            .and_then(|s| s.checked_add(8))?;
-        let total = usize::try_from(total).ok()?;
-        let mut padded = Vec::with_capacity(total);
+            .and_then(|s| s.checked_add(8))
+            .expect("L34: SM3 pad_message total length overflow (msg > 2^64)");
+        let mut padded = Vec::with_capacity(total as usize);
         padded.extend_from_slice(msg);
 
         // 添加 '1' bit 后跟 '0' bits
@@ -262,7 +265,7 @@ impl Sm3Hash {
         let len_bytes = msg_bits.to_be_bytes();
         padded.extend_from_slice(&len_bytes);
 
-        Some(padded)
+        padded
     }
 }
 

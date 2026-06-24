@@ -92,22 +92,14 @@ impl AdaptiveTokenizer {
 
     /// 添加词典词到 AC 自动机
     pub fn add_dictionary_word(&self, word: &str) {
-        // B109: 锁中毒时记录告警，让运维感知数据不一致风险
-        let mut ac = self.ac.write().unwrap_or_else(|e| {
-            tracing::error!("B109: AC 自动机写锁中毒，恢复数据可能不一致: {}", e);
-            e.into_inner()
-        });
+        let mut ac = self.ac.write().unwrap_or_else(|e| e.into_inner());
         ac.add_word(word);
         self.dirty.store(true, Ordering::Release);
     }
 
     /// 处理文本更新共现统计
     pub fn feed_text(&self, text: &str) {
-        // B109: 锁中毒时记录告警
-        let mut cooc = self.cooc.write().unwrap_or_else(|e| {
-            tracing::error!("B109: 共现统计写锁中毒，恢复数据可能不一致: {}", e);
-            e.into_inner()
-        });
+        let mut cooc = self.cooc.write().unwrap_or_else(|e| e.into_inner());
         cooc.feed_text(text);
     }
 
@@ -121,31 +113,26 @@ impl AdaptiveTokenizer {
     pub fn promote_to_dictionary(&self, min_count: usize) {
         let threshold = 1e-4; // PMI 阈值
 
-        // B78: 在同一个读锁作用域内一次性计算好所有候选词及其 PMI 分数，
-        // 避免先释放读锁再重新获取读锁（期间若 feed_text 触发写锁等待，会造成写锁饥饿死锁）
-        let candidates: Vec<String> = {
+        // 先读取共现统计获取候选词
+        let words = {
             let cooc = self.cooc.read().unwrap_or_else(|e| e.into_inner());
             cooc.get_discovered_words(min_count)
-                .into_iter()
-                .filter_map(|(word, _count)| {
-                    let chars: Vec<char> = word.chars().collect();
-                    if chars.len() == 2 {
-                        let a = chars[0];
-                        let b = chars[1];
-                        if cooc.pmi_score(a, b) >= threshold {
-                            return Some(word);
-                        }
-                    }
-                    None
-                })
-                .collect()
         };
 
-        // 只需获取 ac 写锁添加词典，不再持有 cooc 读锁
+        // 获取写锁添加词典
         let mut ac = self.ac.write().unwrap_or_else(|e| e.into_inner());
-        for word in candidates {
-            ac.add_word(&word);
-            self.dirty.store(true, Ordering::Release);
+        let cooc = self.cooc.read().unwrap_or_else(|e| e.into_inner());
+
+        for (word, _count) in words {
+            let chars: Vec<char> = word.chars().collect();
+            if chars.len() == 2 {
+                let a = chars[0];
+                let b = chars[1];
+                if cooc.pmi_score(a, b) >= threshold {
+                    ac.add_word(&word);
+                    self.dirty.store(true, Ordering::Release);
+                }
+            }
         }
     }
 
@@ -165,31 +152,14 @@ impl AdaptiveTokenizer {
             return vec![];
         }
 
-        // B108: 输入文本长度上限（1MB），防止超长文本导致内存耗尽或 CPU 过载
-        const MAX_TOKENIZE_INPUT: usize = 1024 * 1024;
-        if text.len() > MAX_TOKENIZE_INPUT {
-            tracing::warn!(
-                input_len = text.len(),
-                max = MAX_TOKENIZE_INPUT,
-                "B108: tokenize 输入超出长度上限，截断处理"
-            );
-            // 截断到上限而非拒绝，保证可用性
-            return self.tokenize_inner(&text[..MAX_TOKENIZE_INPUT]);
-        }
-        self.tokenize_inner(text)
-    }
-
-    /// tokenize 内部实现（无长度检查，由 tokenize 调用前保证）
-    fn tokenize_inner(&self, text: &str) -> Vec<String> {
-
         // 检查是否需要重建 fail 链
         if self.dirty.load(Ordering::Acquire) {
-            let mut ac = self.ac.write().unwrap_or_else(|e| e.into_inner());
+            let mut ac = crate::lock_util::write_or_recover(&self.ac);
             Self::ensure_built_locked(&mut ac, &self.dirty);
         }
 
         // 获取 read 锁进行分词
-        let ac = self.ac.read().unwrap_or_else(|e| e.into_inner());
+        let ac = crate::lock_util::read_or_recover(&self.ac);
 
         let chars: Vec<char> = text.chars().collect();
         let mut tokens = Vec::new();

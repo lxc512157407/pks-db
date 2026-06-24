@@ -7,6 +7,7 @@
 use crate::entity::{EntityDef, RelationGraph};
 use crate::error::PksResult;
 use crate::protocol::{DsqpBatchTransaction, DsqpRequest, DsqpResponse};
+use serde_json::Value;
 use crate::storage::alt_index::AltIndexManager;
 use crate::storage::bm25::TextPostingIndex;
 use crate::storage::camal_tuner::CamalTuner;
@@ -86,6 +87,12 @@ pub struct DsqpExecutor {
     /// 通过 execute() 入口/出口埋点记录，避免侵入各操作处理器。
     /// 多实例隔离：每个 DsqpExecutor 持有独立计数器，不共享全局状态。
     pub(crate) metrics: crate::metrics::PksMetrics,
+    /// B81: 实例级查询计划缓存（替代全局 PLAN_CACHE_VALUE）
+    pub(crate) plan_cache: Arc<crate::cache::PlanCache<Value>>,
+    /// B81: 实例级全局二级索引（替代全局 GSI）
+    pub(crate) gsi: parking_lot::Mutex<crate::storage::secondary_index::GlobalSecondaryIndex>,
+    /// B126: 实例级观察者系统（替代全局 observer statics）
+    pub(crate) observers: Arc<crate::storage::observer::ObserverSystem>,
 }
 
 impl DsqpExecutor {
@@ -116,6 +123,11 @@ impl DsqpExecutor {
             diskann_indices: RwLock::new(HashMap::new()),
             learning_state: super::learning::TableLearningState::new(),
             metrics: crate::metrics::PksMetrics::new(),
+            plan_cache: Arc::new(crate::cache::PlanCache::new(512)),
+            gsi: parking_lot::Mutex::new(
+                crate::storage::secondary_index::GlobalSecondaryIndex::new(),
+            ),
+            observers: Arc::new(crate::storage::observer::ObserverSystem::new()),
         }
     }
 

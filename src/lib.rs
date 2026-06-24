@@ -26,6 +26,7 @@ pub mod error;
 pub mod execution;
 pub mod executor;
 pub mod ffi;
+/// B109: 锁中毒统一恢复工具
 pub mod lock_util;
 pub mod mcp;
 pub mod metrics;

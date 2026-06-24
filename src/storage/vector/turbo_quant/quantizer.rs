@@ -76,13 +76,14 @@ impl TurboQuantizer {
     /// 计算量化向量与查询的距离（近似）
     pub fn asymmetric_distance(&self, query: &[f32], codes: &[u8], norm: f32) -> f32 {
         let reconstructed = self.dequantize(codes, norm);
-        // B101: 维度一致性校验，不匹配时 warn 并截断到较短维度
+        // B101: 维度不匹配返回最大距离（最不相似），而非截断计算错误距离
         if query.len() != reconstructed.len() {
             tracing::warn!(
                 query_dim = query.len(),
                 recon_dim = reconstructed.len(),
-                "B101: 查询向量与重建向量维度不匹配，截断到较短维度"
+                "B101: 查询向量与重建向量维度不匹配，返回 f32::MAX（最大距离）"
             );
+            return f32::MAX;
         }
         let mut dist = 0.0f32;
         for (a, b) in query.iter().zip(reconstructed.iter()) {

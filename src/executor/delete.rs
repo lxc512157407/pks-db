@@ -8,7 +8,6 @@
 /// 安全机制：
 /// - 空过滤条件拒绝删除全表（防止误操作）
 /// - TTL 过期数据自动跳过
-use super::select::remove_global_secondary_index_key;
 use super::DsqpExecutor;
 use crate::cache;
 use crate::error::{PksError, PksResult};
@@ -68,7 +67,7 @@ impl DsqpExecutor {
         let _index_write_guard = self.index_rebuild_lock.write().map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
         for row in rows {
             deleted_keys.push(row.key);
-            remove_global_secondary_index_key(row.key);
+            self.gsi_remove(row.key);
             self.storage.delete_with_txn(table, row.key, txn_id)?;
             self.remove_vector_index(table, row.key);
             self.remove_text_index(table, row.key);

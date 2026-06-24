@@ -666,6 +666,71 @@ Phase 4 (GPU 批量) [Phase 3 后的吞吐专项]
 3. ❌ **Batch CIOS 交错**（3 次/9 次连续 CIOS）：实测 1.01x
 4. ❌ **Fused asm**（整个 CIOS 一个 asm block）：从未编译通过
 5. ✅ **纯函数缓存**：L0+L1 已全部挖完（n0_inv、R²、γ₁/γ₂/δ）
+6. ⚠️ **Fp6 Karatsuba**：已完成但收益仅 -3.7%（实际 vs 预测 -15~20%），说明 Fp6Mont::mul 不是瓶颈
+
+---
+
+## 7.2 顶论调研与配对成本结构（2026-06-24 更新）
+
+### 配对成本占比（Finesse, arXiv:2509.10051, 2025-09）
+
+| 阶段 | 占总配对成本 | 含义 |
+|------|------------|------|
+| **Miller loop** | ~40% | 65 轮 double+line + 18 轮 add+line |
+| **Final exponentiation** | ~60% | f^((p¹²-1)/n)，含 easy part + hard part |
+
+**关键启示**：final exp 占比更大，但 Miller loop 通过预计算有更大的压缩空间。
+
+### 顶论核心发现
+
+#### ① "On Proving Pairings"（ePrint 2024/640）—— 最关键的 shortcut
+
+论文提供三个层次的 fast path：
+
+**(a) Residue check 替代 Final Exponentiation**
+- 用 `x·c^r = y` 验证替代 `x^((q^k-1)/r)`，指数从 (q^k-1)/r 缩短到 r
+- BN 曲线：指数缩短 **12 倍**，且可融入 Miller loop
+- 难度：高（需设计见证协议）
+
+**(b) 预计算 Line 系数（固定基场景）**
+- 当配对第二参数固定时，预计算全部 line 系数，跳过 Miller loop 中的点运算
+- **SM9 的 P_pub、P₁、P₂ 全是系统常量 → 完美匹配**
+- sm9_core (Rust, 2025-04) 实测：1.147ms → **0.724ms（快 37%）**
+
+**(c) Multi-Miller Loop 合并**
+- 多个配对合并：`ML₁ × ML₂ → 一次 final exp`（而非两次 Miller + 两次 final exp）
+- **SM9 验签 = `e(h·P₁+P_pub, S) · e(P₁, P_pub)^{-w}`**，天然适用
+- final exp 占 60%，省掉一次直接快 **~30%+**
+
+#### ② Finesse (2025) 成本结构确认
+- Miller loop 40% / final exp 60% 的比例确认了 final exp 是最大靶点
+- 但 residue check 技术尚未工程成熟，当前优先做预计算 + multi-miller
+
+#### ③ SM9 IBE 特有结构优势
+- P_pub / P₁ / P₂ 固定 → 可深度预计算 line 表
+- 解密时 `e(C, d_user)` 中 d_user 固定 → 可预计算
+- 验签的两次配对天然适合 multi-miller loop 合并
+
+### 修订后的优化路线（按收益/风险比排序）
+
+| 排名 | 优化项 | 预期收益 | 难度 | 依据 | 状态 |
+|------|--------|---------|------|------|------|
+| **1** | **Multi-Miller Loop 合并验签** | 实测无明显提升 | 低 | ePrint 2024/640 (c) | ✅ 已实现（正确性通过，性能收益低） |
+| **2** | **固定基预计算表（P_pub/P₁/P₂）** | **配对 -37%** | 中 | sm9_core 实测 | ⬜ 下一步 |
+| **3** | **Cyclotomic square** | final exp -15% | 中 | 顶论标准做法 | ⬜ |
+| **4** | **Residue check 替代 final exp** | final exp -80%+ | 高 | ePrint 2024/640 (a) | ⬜ 远期探索 |
+| ❌ | Fp6 Karatsuba | 实际 -3.7% | — | — | ✅ 完成（收益低） |
+| ❌ | 汇编 MULX/ADCX/ADOX | — | — | — | 封死（§4.6） |
+
+### 修订后的执行顺序
+
+```
+捷径 A: Multi-Miller Loop 合并验签   →  验签 5.7→~3.5ms  （-30%+，低风险）
+捷径 B: 固定基预计算表               →  配对 2.6→~1.6ms  （-37%，中风险）
+叠加 A+B 后验签预期 → ~2.5ms
+再做 Cyclotomic square              →  final exp -15%
+远期: Residue check                  →  颠覆性优化
+```
 
 ---
 
@@ -729,6 +794,8 @@ cargo build --release --bin sm9_benchmark
 | 2026-06-24 | v2.10 | **逐段验证结论**：按"拆小 block 不维持整块 fused"思路，新建 `cios_block_msvc.rs`，只汇编化 4-limb 乘加链原语 `add_mul_vvw_4_at`（每 round 调 2 次共 8 次），m 计算/carry 合并保持 Rust。修复 asm carry bug（`xor` 清 CF 必须放在 `add` 之前）。同时定位旧 `cios_msvc.rs` 整块 fused asm 一直存在模板语法 bug（`[x0]`/`{r8}`）从未真正编译通过，弃用该模块。blocked 路径正确性通过（field 16/16 + KAT 7/7 + pairing 8/8）。**Benchmark 结论：blocked asm x10000=0.218ms vs Rust baseline 0.171ms，asm 仍慢 28%**；4×4 规模下 MULX 乘加链的 asm 边界开销（in/out 约束、指针装载）吃掉了 MULX 相对 MUL 的增益，LLVM 优化后的 Rust 已是该规模最优。后续 asm 投入应转向 Fp2/Fp6/Fp12 扩域层或 Karatsuba，而非继续打磨 4×4 乘加链 |
 | 2026-06-24 | v3.0 | **Phase 3F 完成 + 汇编封死 + 路线更新**：(1) Phase 3F Montgomery 域 final_exponentiation + Frobenius 线性变换 + OnceLock 纯函数缓存，配对 11.9ms→2.2ms（-81.5%），验签 14.7ms→4.4ms（-70%），24/24 测试通过。(2) Phase 3G 汇编层三轮最终验证：blocked asm 0.57x、BMI2+ADX auto-opt 1.00x、batch-9 CIOS 1.01x，汇编路线正式封死。(3) 修正历史日志中"fused asm 寄存器爆了"的不准确表述——fused 从未编译通过，寄存器压力是推测不是实测。(4) §7.1 重写下一步路线：剩余可行路径全部在算法层（Fp6 Karatsuba / Cyclotomic / 固定基 Miller / inv 域内化），按收益排序给出推荐执行顺序 |
 | 2026-06-24 | v3.1 | **Phase 3H 启动：Fp6 Karatsuba 完成**。将 `Fp6Mont::mul`（`montgomery/types/fp6.rs`）从朴素 9-mul schoolbook 改为 6-mul Karatsuba（公式与普通域 `Fp6::mul` 完全一致）。正确性：21/21 测试全通过（field algebra + KAT 7 + Fp12 等价性 6 + pairing 8）。Benchmark（LTO）：配对 2.7→2.6ms（-3.7%），签名 3.6→3.4ms（-5.6%），验签 5.9→5.7ms（-3.4%），wrap/unwrap 持平。实际收益远低于预测 -15~20%——根因：Fp6Mont::mul 不是配对瓶颈，主要时间在 Miller loop 点运算和 final exp。下一步重心转向 #1 固定基 Miller 预计算表（预期 -40~50%） |
+| 2026-06-24 | v3.2 | **顶论调研 + 路线修订**。新增 §7.2：调研 2024-2026 顶论发现 SM9 IBE 的固定参数（P_pub/P₁/P₂）天然适合"预计算 line 系数"（ePrint 2024/640）和"multi-miller loop 合并验签"。配对成本结构 Miller 40% / final exp 60%（Finesse 2025）。修订优化路线：捷径 A（multi-miller 合并验签 -30%+）优先，捷径 B（固定基预计算表 -37%）其次 |
+| 2026-06-24 | v3.3 | **捷径 A：Multi-Miller Loop 合并验签——实现并验证**。新增 `pairing::multi_miller_pairing`（合并两个 R-ate Miller loop 共享一次 final exp）+ `multi_miller_loop_r_ate`；`sign.rs` 新增 `verify_with_multi_miller`（用双线性性把 `g^h` 改写为 `e(P1,[h]Ppub)`），`sign::verify` 与 `session::verify` 切到 multi-miller 路径，`verify_with_precomputed_p` 保留为带踩坑注释的对照回退路径。新增正确性回归测试 `sm9_multi_miller_verify_correctness`（合法通过/篡改消息失败/篡改ID失败/换签名失败）。隔离 worktree（基于 a154413，只复制 SM9 改动）验证：正确性测试通过；benchmark（10 次）验签 med 仍约 5.7ms、Session 重复 ID med 约 4.5ms，与 Fp6 Karatsuba 后基线基本一致。结论：multi-miller 数学正确，但当前实现中新增 `[h]Ppub` G2 标量乘 + 第二条 Miller loop 抵消了省掉 `g^h` 的收益；下一步应优先做固定基 line 预计算 / G2 标量乘优化，而不是继续期待单纯 multi-miller 带来 -30% |
 
 ---
 
@@ -745,4 +812,8 @@ cargo build --release --bin sm9_benchmark
 - **Simpler and Faster Pairings from the Montgomery Ladder (2025)** — x-only ladder/cubical pairing 思路适合后续新配对算法专项评估
 - **Analyzing the capabilities of HLS and RTL tools in the design of an FPGA Montgomery Multiplier (2025)** — CIOS Montgomery 交织乘法/约减的工程依据
 - **Algorithms For Montgomery Multiplication (2025)** — 高层 Montgomery 实现若产生大量数组中间态会变慢，支撑 Phase 3 固定 limb/局部变量策略
+- **On Proving Pairings (Novakovic & Eagen, ePrint 2024/640)** — residue check 替代 final exp（指数 -12x）+ 预计算 line + multi-miller loop 合并；**SM9 IBE 固定参数场景的核心理论依据**
+- **Finesse (Pan et al., arXiv:2509.10051, 2025-09)** — 配对成本结构 Miller 40% / final exp 60%
+- **sm9_core (John-Yu, Rust crate 0.4.0, 2025-04)** — precomputed_pairing 实测快 37%，fast_pairing 快 23%
+- **Cai, Lin, Zhao (IET InfoSec 2024)** — Miller doubling+addition 合并、Miller tripling
 - **Towards Closing the Performance Gap for Cryptographic Kernels Between CPUs and Specialized Hardware (MICRO 2025)** — 大整数密码内核受多字乘法、carry 和 ISA 支持限制，支撑 Phase 3 后再做汇编优化

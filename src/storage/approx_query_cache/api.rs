@@ -5,10 +5,10 @@
 //! 实现成熟度: [Partial]
 
 use super::cache::{encode_rows_binary, ApproxCache};
-use crate::storage::observer::register_observer;
+use crate::storage::observer::ObserverSystem;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 
 /// 全局近似查询缓存
 // S-3 TODO: instance-ize — global static 破坏多实例隔离
@@ -58,6 +58,7 @@ pub fn cache_get(
 
 /// 写入缓存（二进制序列化 + 智能适配）
 pub fn cache_put(
+    observers: &Arc<ObserverSystem>,
     table: &str,
     filters: &HashMap<String, Value>,
     fields: &[String],
@@ -77,7 +78,7 @@ pub fn cache_put(
 
     if let Ok(mut tables) = REGISTERED_TABLES.write() {
         if !tables.iter().any(|t| t == table) {
-            let _observer_id = register_observer(table, move |event| {
+            let _observer_id = observers.register_observer(table, move |event| {
                 if let Ok(mut cache) = APPROX_CACHE.write() {
                     cache.invalidate_table(&event.table);
                 }

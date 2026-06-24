@@ -73,6 +73,9 @@ impl GpuContext {
         data: &[f32],
         dim: usize,
     ) -> Result<Vec<f32>, String> {
+        if dim == 0 {
+            return Err("GPU batch_distance_l2: dim must be > 0".to_string());
+        }
         let count = data.len() / dim;
         if count == 0 {
             return Ok(vec![]);
@@ -119,6 +122,9 @@ impl GpuContext {
         data: &[f32],
         dim: usize,
     ) -> Result<Vec<f32>, String> {
+        if dim == 0 {
+            return Err("GPU batch_distance_cosine: dim must be > 0".to_string());
+        }
         let count = data.len() / dim;
         if count == 0 {
             return Ok(vec![]);
@@ -177,6 +183,9 @@ impl GpuContext {
         dim: usize,
         chunk_size: usize,
     ) -> Result<Vec<f32>, String> {
+        if dim == 0 {
+            return Err("batch_distance_l2_chunked: dim must be > 0".to_string());
+        }
         let total_count = data.len() / dim;
         if total_count == 0 {
             return Ok(vec![]);

@@ -1,7 +1,8 @@
 //! 增量 delta 载荷编码
 //!
 //! 对已有 `write_delta` 回调产生的块载荷做轻量压缩：连续相同字节用
-//! run-length 表示。当前文件格式不携带基线块，因此只实现可独立解码的 RLE。
+//! run-length 表示；单 bit/少量 bit 变化可由 BitPatch 表示，供后续有基线
+//! 数据的路径复用。
 
 use std::io;
 
@@ -9,8 +10,61 @@ const DELTA_PAYLOAD_MAGIC: &[u8; 4] = b"PDR2";
 const TAG_RUN_LENGTH: u8 = 1;
 const MIN_REPEAT_RUN: usize = 4;
 
-/// #28 FIX: delta payload 最大允许长度，防止恶意数据触发 OOM
-const MAX_DELTA_PAYLOAD_LEN: usize = 256 * 1024 * 1024; // 256MB
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BitPatch {
+    pub(crate) len: usize,
+    pub(crate) flips: Vec<BitFlip>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BitFlip {
+    pub(crate) byte_offset: u32,
+    pub(crate) bit_mask: u8,
+}
+
+impl BitPatch {
+    #[allow(dead_code)]
+    pub(crate) fn diff(base: &[u8], target: &[u8]) -> Option<Self> {
+        if base.len() != target.len() {
+            return None;
+        }
+
+        let flips = base
+            .iter()
+            .zip(target.iter())
+            .enumerate()
+            .filter_map(|(idx, (&old, &new))| {
+                let bit_mask = old ^ new;
+                (bit_mask != 0).then_some(BitFlip {
+                    byte_offset: idx as u32,
+                    bit_mask,
+                })
+            })
+            .collect();
+
+        Some(Self {
+            len: base.len(),
+            flips,
+        })
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn apply(&self, base: &[u8]) -> Option<Vec<u8>> {
+        if base.len() != self.len {
+            return None;
+        }
+
+        let mut out = base.to_vec();
+        for flip in &self.flips {
+            let idx = flip.byte_offset as usize;
+            if idx >= out.len() {
+                return None;
+            }
+            out[idx] ^= flip.bit_mask;
+        }
+        Some(out)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum RunLength {
@@ -66,13 +120,6 @@ pub(crate) fn decode_delta_payload(stored: &[u8]) -> io::Result<Vec<u8>> {
 
     let original_len = u32::from_le_bytes(stored[5..9].try_into().unwrap()) as usize;
     let run_count = u32::from_le_bytes(stored[9..13].try_into().unwrap()) as usize;
-    // #28 FIX: 校验 original_len 上限，防止恶意数据触发 OOM
-    if original_len > MAX_DELTA_PAYLOAD_LEN {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("delta payload original_len {} exceeds max {}", original_len, MAX_DELTA_PAYLOAD_LEN),
-        ));
-    }
     let mut pos = 13;
     let mut out = Vec::with_capacity(original_len);
 

@@ -9,7 +9,6 @@
 /// 设计原则：
 /// - 单一职责：只负责写入，不关心查询
 /// - 自动化：ID 生成和索引自动完成
-use super::select::{remove_global_secondary_index_key, update_global_secondary_index};
 use super::DsqpExecutor;
 use super::AUTO_ID;
 use crate::cache;
@@ -62,7 +61,7 @@ impl DsqpExecutor {
             self.index_vector_if_present(&req.table, *key, values)?;
             self.index_text_if_present(&req.table, *key, values);
             if let Some(row) = self.storage.get(&req.table, *key)? {
-                update_global_secondary_index(&row);
+                self.gsi_update(&row);
             }
         }
 
@@ -126,7 +125,7 @@ impl DsqpExecutor {
         for row in existing {
             let key = row.key;
 
-            remove_global_secondary_index_key(key);
+            self.gsi_remove(key);
             if has_operators {
                 self.storage
                     .update_atomic_with_txn(&req.table, key, &data_map, txn_id)?;
@@ -150,7 +149,7 @@ impl DsqpExecutor {
             self.rebuild_indexes(&req.table, key, &mut row_data)?;
 
             if let Some(new_row) = self.storage.get(&req.table, key)? {
-                update_global_secondary_index(&new_row);
+                self.gsi_update(&new_row);
                 let mut row_data: HashMap<String, Value> = (*new_row)
                     .iter()
                     .map(|(k, v)| (k.to_string(), v.to_json_value()))

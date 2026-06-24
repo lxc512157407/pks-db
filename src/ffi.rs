@@ -69,6 +69,13 @@ pub unsafe extern "C" fn pks_db_open(path_ptr: *const u8, path_len: usize) -> Pk
 /// # Safety
 /// `handle` 必须是 `pks_db_open` 返回的有效指针；
 /// `input_ptr` 必须指向长度为 `input_len` 的有效内存
+///
+/// # 线程安全约束
+///
+/// 返回的指针指向**线程局部缓冲区**，不跨线程共享。调用方必须：
+/// - 在同一线程中先调 `pks_db_execute`，再调 `pks_db_result_len` 获取长度
+/// - 中间不得在同一线程调用其他 `pks_db_*` 函数（会覆写缓冲区）
+/// - 多线程并发调用由内部全局 Mutex 串行化，但返回指针不可跨线程传递
 #[no_mangle]
 pub unsafe extern "C" fn pks_db_execute(
     handle: PksDbHandle,
@@ -197,18 +204,4 @@ pub(crate) fn store_result(response: Vec<u8>) -> *const u8 {
     let ptr = guard.as_ptr();
     debug_assert!(!ptr.is_null() || guard.is_empty());
     ptr
-}
-
-/// #35 FIX: 原子返回 (指针, 长度)，减少 C 侧竞态窗口
-///
-/// 与 `store_result` + `pks_db_result_len` 分两步调用相比，
-/// 此函数在同一个 Mutex 锁内返回长度，避免两步之间的缓冲区被覆盖。
-#[allow(dead_code)]
-pub(crate) fn store_result_with_len(response: Vec<u8>) -> (*const u8, usize) {
-    let mut guard = RESULT_BUFFER.lock();
-    let len = response.len();
-    *guard = response;
-    let ptr = guard.as_ptr();
-    debug_assert!(!ptr.is_null() || guard.is_empty());
-    (ptr, len)
 }

@@ -10,7 +10,7 @@
 /// - 短路优化：遇到主键点查直接返回
 use super::field_security::FieldSecurity;
 use super::DsqpExecutor;
-use crate::cache::{get_filter_plan, prepare_filter, PlanCache};
+use crate::cache::{get_filter_plan, prepare_filter};
 use crate::error::PksResult;
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::pks_backend::Row;
@@ -18,27 +18,23 @@ use crate::storage::planner::QueryPlanner;
 use serde_json::Value;
 use std::collections::HashMap;
 
-/// A39: 全局查询计划缓存（供 QueryPlanner 复用计划指纹）
-// S-3 TODO: instance-ize — global static 破坏多实例隔离
-static PLAN_CACHE_VALUE: once_cell::sync::Lazy<std::sync::Arc<PlanCache<Value>>> =
-    once_cell::sync::Lazy::new(|| std::sync::Arc::new(PlanCache::new(512)));
-
-// A59: 全局二级索引 — 跨 Region 等值/范围查询加速
-// 使用 parking_lot::Mutex 避免锁中毒问题
-// S-3 TODO: instance-ize — global static 破坏多实例隔离
-static GSI: once_cell::sync::Lazy<
-    parking_lot::Mutex<crate::storage::secondary_index::GlobalSecondaryIndex>,
-> = once_cell::sync::Lazy::new(|| {
-    parking_lot::Mutex::new(crate::storage::secondary_index::GlobalSecondaryIndex::new())
-});
+/// A39: 实例级查询计划缓存已迁移至 DsqpExecutor.plan_cache（B81 实例化）
+/// A59: 实例级全局二级索引已迁移至 DsqpExecutor.gsi（B81 实例化）
 
 /// 将主键编码为 GSI RecordPtr（region 置 0，低 48 位保存 key）
 fn gsi_record_ptr(key: i64) -> crate::storage::secondary_index::RecordPtr {
     key.max(0) as u64 & 0x0000_FFFF_FFFF_FFFF
 }
 
-/// 将一行数据增量写入全局二级索引
-pub(crate) fn update_global_secondary_index(row: &Row) {
+/// 将一行数据提取为 GSI 记录（B81: 已实例化，通过 executor 方法调用）
+fn build_gsi_records(
+    row: &Row,
+) -> Vec<(
+    String,
+    String,
+    Option<f64>,
+    crate::storage::secondary_index::RecordPtr,
+)> {
     let mut records = Vec::with_capacity(row.field_names.len());
     for field in row.field_names.iter() {
         if field == "_id" || field == "id" {
@@ -58,32 +54,36 @@ pub(crate) fn update_global_secondary_index(row: &Row) {
             ));
         }
     }
-    if !records.is_empty() {
-        GSI.lock().build_from_records(records);
-    }
-}
-
-/// 删除指定主键的 GSI 条目
-pub(crate) fn remove_global_secondary_index_key(key: i64) {
-    GSI.lock().remove_ptr(gsi_record_ptr(key));
+    records
 }
 
 impl DsqpExecutor {
+    /// B81: 实例级 GSI — 写入一行数据的索引记录
+    pub(crate) fn gsi_update(&self, row: &Row) {
+        let records = build_gsi_records(row);
+        if !records.is_empty() {
+            self.gsi.lock().build_from_records(records);
+        }
+    }
+
+    /// B81: 实例级 GSI — 删除指定主键的索引条目
+    pub(crate) fn gsi_remove(&self, key: i64) {
+        self.gsi.lock().remove_ptr(gsi_record_ptr(key));
+    }
+
     /// 清空查询计划缓存。schema/table 变更后调用，避免复用陈旧计划。
     pub(crate) fn clear_plan_cache(&self) {
-        // B81: 同时清理两个全局缓存（select.rs 的 PLAN_CACHE_VALUE 和 plan_cache.rs 的 PLAN_CACHE），
-        // 确保 schema 变更后旧 plan 立即失效而非等待 300s TTL
-        PLAN_CACHE_VALUE.clear();
-        crate::cache::plan_cache::invalidate_all_plans();
+        // B81: 清理实例级 plan_cache
+        self.plan_cache.clear();
     }
 
     /// 确保 GSI 在冷启动或恢复后有可用索引数据
     fn ensure_global_secondary_index(&self, table: &str) -> PksResult<()> {
-        if GSI.lock().total_entries() > 0 {
+        if self.gsi.lock().total_entries() > 0 {
             return Ok(());
         }
         for row in self.storage.scan(table)? {
-            update_global_secondary_index(&row);
+            self.gsi_update(&row);
         }
         Ok(())
     }
@@ -105,7 +105,7 @@ impl DsqpExecutor {
         }
         // A39: 使用查询计划器生成执行计划（索引选择 / region 裁剪 / JOIN 路径）
         let planner = QueryPlanner::new(
-            std::sync::Arc::clone(&PLAN_CACHE_VALUE),
+            std::sync::Arc::clone(&self.plan_cache),
             std::sync::Arc::clone(&self.entity_graph),
             std::sync::Arc::clone(&self.relation_graph),
         );
@@ -148,7 +148,7 @@ impl DsqpExecutor {
         }
         // A59: GSI point query short-circuit
         let gsi_hit_rows: Option<Vec<Row>> = if !filters.is_empty() {
-            let gsi = GSI.lock();
+            let gsi = self.gsi.lock();
             let mut hit_rows = Vec::new();
             for (field, value) in &filters {
                 if let Some(val_str) = value.as_str() {
@@ -156,24 +156,8 @@ impl DsqpExecutor {
                     if !keys.is_empty() {
                         tracing::debug!(hits = keys.len(), field = %field, "A59: GSI hit, point lookup");
                         for &key in keys {
-                            // B79: GSI 查找 Err 必须记录，避免数据不完整时无告警
-                            match self.storage.get(&req.table, key as i64) {
-                                Ok(Some(arc_row)) => hit_rows.push((*arc_row).clone()),
-                                Ok(None) => {
-                                    tracing::warn!(
-                                        table = %req.table,
-                                        key,
-                                        "B79: GSI 命中但底层 storage.get 返回 None（键可能已被删除但 GSI 未同步）"
-                                    );
-                                }
-                                Err(e) => {
-                                    tracing::warn!(
-                                        table = %req.table,
-                                        key,
-                                        error = %e,
-                                        "B79: GSI 命中但底层 storage.get 返回错误，该行被跳过"
-                                    );
-                                }
+                            if let Ok(Some(arc_row)) = self.storage.get(&req.table, key as i64) {
+                                hit_rows.push((*arc_row).clone());
                             }
                         }
                     }

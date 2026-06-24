@@ -225,20 +225,6 @@ impl KnowledgeGraph {
             if new_triples.is_empty() {
                 break;
             }
-            // B93: 单次迭代派生三元组上限，防止规则链爆炸导致内存/时间耗尽
-            const MAX_DERIVED_PER_STEP: usize = 10_000;
-            if results.len() + new_triples.len() > MAX_DERIVED_PER_STEP {
-                tracing::warn!(
-                    step,
-                    total = results.len() + new_triples.len(),
-                    limit = MAX_DERIVED_PER_STEP,
-                    "B93: backward_chain 单次迭代达到三元组上限，提前终止防止资源耗尽"
-                );
-                results.extend(new_triples.into_iter().take(
-                    MAX_DERIVED_PER_STEP.saturating_sub(results.len()),
-                ));
-                break;
-            }
             results.extend(new_triples);
             step += 1;
         }

@@ -116,7 +116,10 @@ impl PaxBackend {
 
     /// 增量持久化
     pub fn save_incremental(&self, path: &Path) -> PksResult<()> {
-        let _ = std::fs::create_dir_all(path);
+        // A4: create_dir_all 失败必须传播，否则后续写入静默失败
+        std::fs::create_dir_all(path).map_err(|e| {
+            crate::error::PksError::StorageError(format!("创建目录失败 {}: {}", path.display(), e))
+        })?;
         let mut tables = self.tables.write();
 
         for (name, table) in tables.iter_mut() {
@@ -194,7 +197,10 @@ impl PaxBackend {
 
     /// 将所有表 flush 到磁盘
     pub fn save(&self, path: &Path) -> PksResult<()> {
-        let _ = std::fs::create_dir_all(path);
+        // A4: create_dir_all 失败必须传播
+        std::fs::create_dir_all(path).map_err(|e| {
+            crate::error::PksError::StorageError(format!("创建目录失败 {}: {}", path.display(), e))
+        })?;
 
         // 保存 entity_graph 到 schemas 目录
         let schemas_dir = path.join("schemas");

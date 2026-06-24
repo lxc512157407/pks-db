@@ -5,34 +5,21 @@ use super::SearchResult;
 
 impl VectorStore {
     pub fn search(&mut self, query: &[f32], k: usize) -> Vec<SearchResult> {
-        // B52: 空 query 提前返回，避免后续 bloom 特征计算除零
-        if query.is_empty() || k == 0 {
-            return Vec::new();
-        }
         // A24: Ensemble Learned Bloom Filter 预筛（ICML 2025）
         // H40: 学习型布隆过滤器存在假阴性风险，不能据此直接返回空结果。
         // 预测为负时仅记录信号，仍继续执行搜索，保证召回率不被误杀。
         if let Some(ref bf) = self.bloom_filter {
             let dim = query.len();
-            // B95: 特征计算前过滤 NaN/inf，防止污染语义缓存特征空间
-            let sum: f32 = query.iter().sum();
-            let sq_sum: f32 = query.iter().map(|x| x * x).sum();
-            // 若查询向量含 NaN/inf，跳过 Bloom Filter 预筛（降级为全扫描）
-            if sum.is_finite() && sq_sum.is_finite() {
-                let query_features: Vec<f32> = vec![
-                    k as f32,
-                    dim as f32,
-                    // B52: dim.max(1) 防御除零（与 L198 保持一致）
-                    sum / dim.max(1) as f32,
-                    (sq_sum / dim.max(1) as f32).sqrt(),
-                ];
-                if !bf.contains(&query_features) {
-                    tracing::debug!(
-                        "H40: Bloom Filter 预测查询为负，但学习型过滤器存在假阴性风险，继续执行搜索"
-                    );
-                }
-            } else {
-                tracing::warn!("B95: 查询向量含 NaN/inf，跳过 Bloom Filter 预筛");
+            let query_features: Vec<f32> = vec![
+                0.0,
+                dim as f32,
+                query.iter().sum::<f32>() / dim as f32,
+                (query.iter().map(|x| x * x).sum::<f32>() / dim as f32).sqrt(),
+            ];
+            if !bf.contains(&query_features) {
+                tracing::debug!(
+                    "H40: Bloom Filter 预测查询为负，但学习型过滤器存在假阴性风险，继续执行搜索"
+                );
             }
         }
 
@@ -76,7 +63,7 @@ impl VectorStore {
             .collect()
     }
 
-    pub(super) fn compute_search_params(
+    pub(crate) fn compute_search_params(
         &mut self,
         _query: &[f32],
         k: usize,
@@ -140,7 +127,7 @@ impl VectorStore {
         (ef_search, batch_factor, nprobe, cache_limit)
     }
 
-    pub(super) fn execute_search(
+    pub(crate) fn execute_search(
         &mut self,
         query: &[f32],
         k: usize,
@@ -192,7 +179,7 @@ impl VectorStore {
         self.router.search_with_ef(query, k, ef_search)
     }
 
-    pub(super) fn post_search_feedback(
+    pub(crate) fn post_search_feedback(
         &mut self,
         query: &[f32],
         k: usize,

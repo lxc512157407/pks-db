@@ -113,10 +113,16 @@ impl DsqpExecutor {
 
     /// 清理文本索引中指定文档
     pub(super) fn remove_text_index(&self, table: &str, key: i64) {
-        if let Ok(mut indexes) = self.text_indexes().write() {
-            if let Some(idx) = indexes.get_mut(table) {
-                idx.remove_doc(key as u64);
+        // B130: 锁中毒必须记录，否则索引残留无告警
+        let mut indexes = match self.text_indexes().write() {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::error!(error = ?e, table = table, "B130: text_indexes 写锁中毒，文本索引清理未执行");
+                return;
             }
+        };
+        if let Some(idx) = indexes.get_mut(table) {
+            idx.remove_doc(key as u64);
         }
     }
 

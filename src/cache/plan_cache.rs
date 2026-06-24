@@ -39,15 +39,6 @@ pub fn put_plan(pattern_fp: String, plan: CachedQueryPlan) {
     PLAN_CACHE.insert_plan(pattern_fp, plan);
 }
 
-/// B81: 全局失效——schema/table 变更后必须调用，清理所有实例共享的缓存。
-///
-/// 当前架构使用全局 static 缓存（S-3 TODO: instance-ize），
-/// 多实例共享同一缓存。DDL 操作（drop_table/create_table/alter）后调用此函数，
-/// 确保旧 plan 最长存活时间从 300s TTL 降为立即失效。
-pub fn invalidate_all_plans() {
-    PLAN_CACHE.clear();
-}
-
 impl<T: Clone + Send + Sync + 'static> PlanCache<T> {
     /// 创建指定容量的计划缓存
     pub fn new(max_capacity: usize) -> Self {

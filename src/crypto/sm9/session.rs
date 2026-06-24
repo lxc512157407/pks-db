@@ -9,11 +9,12 @@
 
 use super::g2::{ec2_add, ec2_scalar_mul, g2_generator};
 use super::key::{hash_to_scalar, Sm9MasterKey};
-use super::sign::{verify_with_precomputed_p, Sm9Signature};
+use super::sign::{verify_with_multi_miller, Sm9Signature};
 use super::wrap::sm9_wrap_with_g_precomp;
 use super::EcPoint2;
 use crate::crypto::big_int::U256;
-use crate::crypto::ec::Sm9Curve;
+use crate::crypto::ec::{EcPoint, Sm9Curve};
+use crate::crypto::field::Fp;
 use crate::error::PksResult;
 
 const SESSION_CACHE_CAP: usize = 32;
@@ -97,13 +98,25 @@ impl<'a> Sm9Session<'a> {
     /// 会话内验签。
     ///
     /// 复用事务级 `Q_ID` 缓存，避免同一事务内重复执行 `H1(ID)`、`[H1]P2` 和
-    /// `+ Ppub`。仍然执行完整 pairing/final exponentiation，不做未证明的截断验证。
+    /// `+ Ppub`。走 multi-miller 合并验签（捷径 A），不再需要 `g_precomp`。
     pub fn verify(&mut self, id: &[u8], message: &[u8], sig: &Sm9Signature) -> bool {
         let q_id = match self.q_id(id) {
             Ok(q_id) => q_id,
             Err(_) => return false,
         };
-        verify_with_precomputed_p(&self.master.g_precomp, &q_id, id, message, sig)
+        // P1 ∈ G1（系统生成元）。
+        let p1 = EcPoint::new(
+            Fp::new(self.master.curve.gx, self.master.curve.p),
+            Fp::new(self.master.curve.gy, self.master.curve.p),
+        );
+        verify_with_multi_miller(
+            &p1,
+            &self.master.master_public,
+            &q_id,
+            id,
+            message,
+            sig,
+        )
     }
 
     pub fn master_public(&self) -> &EcPoint2 {

@@ -69,26 +69,45 @@ impl PdxBlock {
     /// 获取第 v 个向量的第 d 维值
     #[inline]
     pub fn get(&self, d: usize, v: usize) -> f32 {
-        // M27 修复：越界检查，防止 panic
-        debug_assert!(
-            d < self.dimensions && v < self.num_vectors,
-            "PdxBlock::get 越界: d={}, v={}, dimensions={}, num_vectors={}",
-            d, v, self.dimensions, self.num_vectors
-        );
-        self.data[d * self.num_vectors + v]
+        self.try_get(d, v).unwrap_or(0.0)
+    }
+
+    /// 安全获取第 v 个向量的第 d 维值
+    #[inline]
+    pub fn try_get(&self, d: usize, v: usize) -> Option<f32> {
+        if d >= self.dimensions || v >= self.num_vectors {
+            tracing::warn!(
+                d,
+                v,
+                dimensions = self.dimensions,
+                num_vectors = self.num_vectors,
+                "PdxBlock::try_get 越界"
+            );
+            return None;
+        }
+        self.data.get(d * self.num_vectors + v).copied()
     }
 
     /// 获取第 d 维的所有值（连续内存切片，SIMD 友好）
     #[inline]
     pub fn dimension_slice(&self, d: usize) -> &[f32] {
-        // M27 修复：越界检查
-        debug_assert!(
-            d < self.dimensions,
-            "PdxBlock::dimension_slice 越界: d={}, dimensions={}",
-            d, self.dimensions
-        );
-        let start = d * self.num_vectors;
-        &self.data[start..start + self.num_vectors]
+        self.try_dimension_slice(d).unwrap_or(&[])
+    }
+
+    /// 安全获取第 d 维的所有值（连续内存切片，SIMD 友好）
+    #[inline]
+    pub fn try_dimension_slice(&self, d: usize) -> Option<&[f32]> {
+        if d >= self.dimensions {
+            tracing::warn!(
+                d,
+                dimensions = self.dimensions,
+                "PdxBlock::try_dimension_slice 越界"
+            );
+            return None;
+        }
+        let start = d.checked_mul(self.num_vectors)?;
+        let end = start.checked_add(self.num_vectors)?;
+        self.data.get(start..end)
     }
 }
 

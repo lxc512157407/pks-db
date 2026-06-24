@@ -59,7 +59,7 @@ impl JournalWriter {
     /// 将缓冲区中的数据一次性写入文件并 flush
     ///
     /// H115 修复：write_all 成功后立即更新 write_pos，确保一致性。
-    /// flush 失败不影响 write_pos（数据已在内核缓冲区，系统会自动持久化）。
+    /// M17 修复：flush 失败必须返回 Err，调用方不能误认为已落盘。
     ///
     /// 注意：ensure_alignment 已移除——它在 flush 时插入的填充字节会改变
     /// 文件内偏移，但 append() 中预先计算的 payload_offset 无法感知这些填充，
@@ -76,10 +76,7 @@ impl JournalWriter {
         self.file.write_all(&self.batch_buf)?;
         self.write_pos += buf_len;
 
-        // flush 失败不回滚 write_pos（数据已在内核缓冲区）
-        if let Err(e) = self.file.flush() {
-            tracing::warn!("JournalWriter flush 失败（数据已在内核缓冲区）: {}", e);
-        }
+        self.file.flush()?;
 
         self.batch_buf.clear();
         self.batch_count = 0;

@@ -73,7 +73,7 @@ fn test_embed_config() {
     assert_eq!(config.dimension, 64);
     assert_eq!(config.target_fields, vec!["content", "title"]);
 
-    let mgr = config.create_manager();
+    let mgr = config.create_manager().expect("create_manager should succeed for valid config");
     assert!(mgr.is_enabled());
 }
 

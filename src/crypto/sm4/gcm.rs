@@ -13,7 +13,19 @@
 use super::super::constant_time::constant_time_eq;
 use super::super::rng;
 use super::Sm4Cipher;
-use crate::error::PksResult;
+use crate::error::{PksError, PksResult};
+
+fn gcm_bit_len(len: usize) -> PksResult<u64> {
+    (len as u64)
+        .checked_mul(8)
+        .ok_or_else(|| PksError::ValidationError("GCM input length exceeds 2^64-1 bits".into()))
+}
+
+fn validate_gcm_lengths(aad: &[u8], data: &[u8]) -> PksResult<()> {
+    gcm_bit_len(aad.len())?;
+    gcm_bit_len(data.len())?;
+    Ok(())
+}
 
 impl Sm4Cipher {
     /// CTR 模式加密（GCM 内部使用）
@@ -91,6 +103,9 @@ impl Sm4Cipher {
         let nonce = &ciphertext[..12];
         let tag = &ciphertext[12..28];
         let encrypted = &ciphertext[28..];
+        if validate_gcm_lengths(aad, encrypted).is_err() {
+            return None;
+        }
 
         let mut iv = [0u8; 16];
         iv[..12].copy_from_slice(nonce);
@@ -172,8 +187,12 @@ fn ghash(h: &[u8; 16], aad: &[u8], ciphertext: &[u8]) -> [u8; 16] {
 
     // 长度块：len(AAD)_bits || len(ciphertext)_bits
     let mut block = [0u8; 16];
-    let aad_bits = (aad.len() as u64) * 8;
-    let ct_bits = (ciphertext.len() as u64) * 8;
+    let aad_bits = (aad.len() as u64)
+        .checked_mul(8)
+        .expect("GCM AAD length exceeds 2^64-1 bits");
+    let ct_bits = (ciphertext.len() as u64)
+        .checked_mul(8)
+        .expect("GCM ciphertext length exceeds 2^64-1 bits");
     block[..8].copy_from_slice(&aad_bits.to_be_bytes());
     block[8..].copy_from_slice(&ct_bits.to_be_bytes());
     for (yj, bj) in y.iter_mut().zip(block.iter()) {

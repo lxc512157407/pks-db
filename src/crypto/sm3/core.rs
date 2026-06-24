@@ -146,8 +146,10 @@ pub(crate) fn pad(tail: &[u8], total_len: u64) -> [[u8; 64]; 2] {
     // 追加 0x80（1 bit）
     blocks[0][tail_len] = 0x80;
 
-    // 64 位大端长度（bit 数）
-    let bit_len = total_len * 8;
+    // 64 位大端长度（bit 数）。超出 SM3 可编码长度时显式失败，禁止 release wrap。
+    let bit_len = total_len
+        .checked_mul(8)
+        .expect("SM3 message length exceeds 2^64-1 bits");
     let len_bytes = bit_len.to_be_bytes();
 
     if tail_len < 56 {

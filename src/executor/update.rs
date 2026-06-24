@@ -5,7 +5,6 @@
 //! 2. 执行更新操作（支持原子操作符）
 //! 3. 处理 TTL 过期数据
 
-use super::select::{remove_global_secondary_index_key, update_global_secondary_index};
 use super::DsqpExecutor;
 use crate::cache;
 use crate::error::{PksError, PksResult};
@@ -60,7 +59,7 @@ impl DsqpExecutor {
         let txn_id = req.transaction_id();
 
         for row in rows {
-            remove_global_secondary_index_key(row.key);
+            self.gsi_remove(row.key);
             // 检查是否包含原子操作符（如 $inc, $set）
             let has_operators = data_map
                 .values()
@@ -91,7 +90,7 @@ impl DsqpExecutor {
 
             // 6. 获取更新后的数据
             if let Some(new_row) = self.storage.get(&req.table, row.key)? {
-                update_global_secondary_index(&new_row);
+                self.gsi_update(&new_row);
                 updated.push(
                     (*new_row)
                         .iter()

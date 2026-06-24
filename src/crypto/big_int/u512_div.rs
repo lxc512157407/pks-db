@@ -68,11 +68,22 @@ impl U512 {
     }
 
     /// 1024/256 除法：1024 位被除数 (hi, lo) 除以 256 位 divisor
-    /// 返回 (商的低 512 位, 余数)
-    /// B51 修复：原实现使用移位+回绕算法且有截断 bug。
-    /// 改为标准二进制长除法，并添加 debug_assert 检测商溢出。
+    /// 返回 (商的低 512 位, 余数)。若商超过 512 位则 panic，避免 release 静默截断。
     #[allow(clippy::needless_range_loop)]
     pub fn div_rem_1024(hi: &U512, lo: &U512, divisor: &U256) -> (U512, U256) {
+        Self::try_div_rem_1024(hi, lo, divisor)
+            .expect("div_rem_1024: quotient exceeds 512 bits")
+    }
+
+    /// 1024/256 除法的可恢复版本。
+    ///
+    /// M4 修复：release 下显式检查商是否超过 512 位，禁止静默截断。
+    #[allow(clippy::needless_range_loop)]
+    pub fn try_div_rem_1024(
+        hi: &U512,
+        lo: &U512,
+        divisor: &U256,
+    ) -> Result<(U512, U256), String> {
         // 将 1024-bit 被除数表示为 [u64; 16]
         let mut dividend = [0u64; 16];
         dividend[0..8].copy_from_slice(&lo.words);
@@ -128,10 +139,12 @@ impl U512 {
         }
 
         // 检测商是否超过 512 位（低 8 word 不足以表示）
-        debug_assert!(
-            quot[8..16].iter().all(|&w| w == 0),
-            "div_rem_1024: quotient exceeds 512 bits — caller must ensure dividend < divisor * 2^512"
-        );
+        if quot[8..16].iter().any(|&w| w != 0) {
+            return Err(
+                "div_rem_1024: quotient exceeds 512 bits — caller must ensure dividend < divisor * 2^512"
+                    .to_string(),
+            );
+        }
 
         let q_lo = U512 {
             words: [
@@ -139,7 +152,7 @@ impl U512 {
             ],
         };
         let remainder = U256::new(rem[0], rem[1], rem[2], rem[3]);
-        (q_lo, remainder)
+        Ok((q_lo, remainder))
     }
 
     /// 模约简：使用逐字减法实现 512-bit mod 256-bit

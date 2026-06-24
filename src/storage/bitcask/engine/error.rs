@@ -9,6 +9,7 @@ pub enum EngineError {
     InvalidConfig(String),
     NamespaceNotFound(String),
     NamespaceExists(String),
+    NamespaceIdExhausted,
     KeyNotFound,
 }
 
@@ -22,6 +23,7 @@ impl fmt::Display for EngineError {
             Self::InvalidConfig(s) => write!(f, "invalid config: {}", s),
             Self::NamespaceNotFound(s) => write!(f, "namespace not found: {}", s),
             Self::NamespaceExists(s) => write!(f, "namespace already exists: {}", s),
+            Self::NamespaceIdExhausted => write!(f, "namespace id exhausted"),
             Self::KeyNotFound => write!(f, "key not found"),
         }
     }

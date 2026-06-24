@@ -7,7 +7,7 @@
 
 use super::super::big_int::U256;
 use super::super::ec::Sm9Curve;
-use super::super::field::{Fp, Fp2};
+use super::super::field::Fp2;
 
 /// 从十六进制字符串解析 U256
 pub(crate) fn u256_from_hex(hex: &str) -> U256 {
@@ -33,6 +33,9 @@ fn hex_to_bytes(hex: &str) -> Vec<u8> {
     bytes
 }
 
-// A-57 / CV-2-4: fp2_sqrt, fp_sqrt, fp_legendre, shr_n 已移除 —
-// 均仅被已删除的 hash_to_g2 使用，现无调用方。
-// 如需恢复 SM9 hash-to-G2，请参照 GM/T 0044-2016 §5.4.3 完整实现。
+// A-57 / CV-2-4: 完整 hash-to-G2 仍需按 GM/T 0044-2016 §5.4.3 重做。
+// 为保持 deprecated `hash_to_g2` 的编译兼容性，这里保留占位 sqrt，
+// 不允许把该路径接入任何密码学操作。
+pub(crate) fn fp2_sqrt(_v: &Fp2, _curve: &Sm9Curve) -> Option<Fp2> {
+    None
+}

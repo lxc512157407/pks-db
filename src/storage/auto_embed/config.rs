@@ -75,12 +75,12 @@ impl EmbedConfig {
     ///   - "dummy" → DummyProvider（哈希嵌入，零依赖）
     ///   - "passthrough" → PassthroughProvider（透传用户向量）
     ///   - "remote" → RemoteProvider（远程 API 调用）
-    ///   - 未知类型 → PassthroughProvider + 警告日志
-    pub fn create_manager(&self) -> AutoEmbedManager {
+    ///   - 未知类型 → 返回错误（B129: 不再静默回退）
+    pub fn create_manager(&self) -> Result<AutoEmbedManager, String> {
         if !self.enabled {
-            return AutoEmbedManager::new();
+            return Ok(AutoEmbedManager::new());
         }
-        match self.provider_type.as_str() {
+        Ok(match self.provider_type.as_str() {
             "dummy" => AutoEmbedManager::new_dummy(self.dimension),
             "passthrough" => {
                 let mut mgr = AutoEmbedManager::new();
@@ -102,24 +102,19 @@ impl EmbedConfig {
                     mgr
                 } else {
                     // 缺少 endpoint → 回退 DummyProvider 并记录
-                    eprintln!(
-                        "WARNING: remote provider configured but no remote_endpoint set, \
-                         falling back to dummy"
+                    tracing::warn!(
+                        "remote provider configured but no remote_endpoint set, falling back to dummy"
                     );
                     AutoEmbedManager::new_dummy(self.dimension)
                 }
             }
             other => {
-                // B129: 未知 provider_type 记录 warn（配置可能拼写错误），回退到 Passthrough
-                tracing::warn!(
-                    provider_type = other,
-                    "B129: 未知的 provider_type '{}'，回退到 Passthrough（请检查配置是否拼写错误）",
+                // B129: 未知 provider_type 返回错误，不再静默回退
+                return Err(format!(
+                    "未知的 provider_type '{}'，支持的类型：dummy / passthrough / remote",
                     other
-                );
-                let mut mgr = AutoEmbedManager::new();
-                mgr.set_provider(Box::new(PassthroughProvider));
-                mgr
+                ));
             }
-        }
+        })
     }
 }

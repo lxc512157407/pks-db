@@ -8,7 +8,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::thread;
 
 /// PAX WAL 管理器
 //
@@ -18,6 +17,7 @@ use std::thread;
 // - `wal_append/wal_replay/checkpoint` 等方法在 WAL 持久化路径中被调用
 // - `#[allow(dead_code)]` 仅用于抑制 `checkpoint_running` 字段的 lint
 //   （该字段预留用于未来异步检查点，当前 checkpoint() 是同步实现）
+// - A3 FIX: 已删除死代码 checkpoint_handle / shutdown 字段及对应 Drop impl
 #[allow(dead_code)]
 pub struct PaxWalManager {
     wal: Option<GroupCommitWal>,
@@ -25,8 +25,6 @@ pub struct PaxWalManager {
     subscribers: Vec<Arc<dyn ChangeSubscriber>>,
     checkpoint_running: AtomicBool,
     last_checkpoint_lsn: AtomicU64,
-    checkpoint_handle: Option<thread::JoinHandle<()>>,
-    shutdown: Arc<AtomicBool>,
 }
 
 impl PaxWalManager {
@@ -38,8 +36,6 @@ impl PaxWalManager {
             subscribers: Vec::new(),
             checkpoint_running: AtomicBool::new(false),
             last_checkpoint_lsn: AtomicU64::new(0),
-            checkpoint_handle: None,
-            shutdown: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -54,8 +50,6 @@ impl PaxWalManager {
             subscribers: Vec::new(),
             checkpoint_running: AtomicBool::new(false),
             last_checkpoint_lsn: AtomicU64::new(0),
-            checkpoint_handle: None,
-            shutdown: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -150,15 +144,30 @@ impl PaxWalManager {
         }
         let reader = WalReader::open(&wal_path)?;
         let mut count = 0;
-        for entry in reader {
-            let entry = match entry {
-                Ok(e) => e,
-                Err(_) => continue,
-            };
-            let pax_entry = match PaxWalEntry::decode(&entry.data) {
-                Ok(e) => e,
-                Err(_) => continue,
-            };
+        for (entry_index, entry) in reader.enumerate() {
+            let entry = entry.map_err(|e| {
+                io::Error::new(
+                    e.kind(),
+                    format!(
+                        "WAL replay 读取失败: path={}, entry_index={}, error={}",
+                        wal_path.display(),
+                        entry_index,
+                        e
+                    ),
+                )
+            })?;
+            let pax_entry = PaxWalEntry::decode(&entry.data).map_err(|e| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "WAL replay 解码失败: path={}, entry_index={}, lsn={}, error={}",
+                        wal_path.display(),
+                        entry_index,
+                        entry.lsn,
+                        e
+                    ),
+                )
+            })?;
             // B86: 传播闭包内部错误，而非静默吞没
             apply_fn(&pax_entry.table, pax_entry.key, &pax_entry.op)?;
             count += 1;
@@ -207,14 +216,5 @@ impl PaxWalManager {
     /// 获取数据目录
     pub fn data_dir(&self) -> &Path {
         &self.data_dir
-    }
-}
-
-impl Drop for PaxWalManager {
-    fn drop(&mut self) {
-        self.shutdown.store(true, Ordering::Relaxed);
-        if let Some(h) = self.checkpoint_handle.take() {
-            let _ = h.join();
-        }
     }
 }

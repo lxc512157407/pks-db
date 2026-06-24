@@ -6,9 +6,6 @@
 use super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{ChangeEventType, DsqpRequest, DsqpResponse};
-use crate::storage::observer::{
-    self as obs, cleanup_push_subscription, drain_push_events, has_push_events, pull_events,
-};
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -34,8 +31,8 @@ impl DsqpExecutor {
         let id = sub_id
             .ok_or_else(|| PksError::ValidationError("watch push 需要 subscription_id".into()))?;
 
-        let pending_count = has_push_events(id);
-        let events = drain_push_events(id);
+        let pending_count = self.observers.has_push_events(id);
+        let events = self.observers.drain_push_events(id);
         let data: Vec<HashMap<String, serde_json::Value>> = events
             .iter()
             .map(|e| {
@@ -84,8 +81,8 @@ impl DsqpExecutor {
         let id = sub_id
             .ok_or_else(|| PksError::ValidationError("watch stop 需要 subscription_id".into()))?;
 
-        let cancelled = obs::unregister_observer(id);
-        cleanup_push_subscription(id);
+        let cancelled = self.observers.unregister_observer(id);
+        self.observers.cleanup_push_subscription(id);
         let mut data = HashMap::new();
         data.insert("subscription_id".into(), json!(id));
         data.insert("cancelled".into(), json!(cancelled));
@@ -109,7 +106,7 @@ impl DsqpExecutor {
             .as_ref()
             .map(|p| p.limit as usize)
             .unwrap_or(100);
-        let events = pull_events(&req.table, since, limit);
+        let events = self.observers.pull_events(&req.table, since, limit);
         let data: Vec<HashMap<String, serde_json::Value>> = events
             .iter()
             .map(|e| {

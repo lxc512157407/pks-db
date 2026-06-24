@@ -112,7 +112,17 @@ impl RegionManager {
         if !self.memory {
             self.cleanup_old_regions();
         }
-        self.rebuild_region0_meta(&region0);
+        let file_size = region0.file_size();
+        let mut metas = self.metas.write();
+        metas.clear();
+        metas.insert(
+            0,
+            super::super::types::RegionMeta::new(
+                0,
+                super::super::types::RegionState::Open,
+                file_size,
+            ),
+        );
         self.active_region.store(0, Ordering::Release);
         Ok(())
     }
@@ -160,36 +170,6 @@ impl RegionManager {
         for id in old_ids {
             regions.remove(&id);
             let _ = std::fs::remove_file(super::super::helpers::region_path(&self.base_path, id));
-        }
-    }
-
-    fn rebuild_region0_meta(&self, journal: &Journal) {
-        let mut meta = super::super::types::RegionMeta::new(
-            0,
-            super::super::types::RegionState::Open,
-            journal.file_size(),
-        );
-        if let Ok(records) = journal.recovery_scan() {
-            for (payload, _) in records {
-                Self::apply_payload_to_meta(&mut meta, &payload);
-            }
-        }
-        let mut metas = self.metas.write();
-        metas.clear();
-        metas.insert(0, meta);
-    }
-
-    fn apply_payload_to_meta(meta: &mut super::super::types::RegionMeta, payload: &[u8]) {
-        meta.record_count += 1;
-        if let Ok(format::Record::Insert { key, value, .. }) = format::decode_record(payload) {
-            meta.key_zone.update(key);
-            if let Some(row) = parse_value_to_json(value) {
-                if let Some(obj) = row.as_object() {
-                    for (field, val) in obj {
-                        meta.field_zone.update_from_value(field, val);
-                    }
-                }
-            }
         }
     }
 }

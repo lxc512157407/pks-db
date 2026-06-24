@@ -48,7 +48,10 @@ fn run_mcp_http_mode(args: &[String]) -> bool {
         Some(a) => a,
         None => return false,
     };
-    let addr_str = parse_http_addr(http_arg, args).unwrap_or("0.0.0.0:3000");
+    let env_addr = std::env::var("PKS_MCP_HOST").ok();
+    let addr_str = parse_http_addr(http_arg, args)
+        .or(env_addr.as_deref())
+        .unwrap_or("127.0.0.1:3000");
     let addr: std::net::SocketAddr = addr_str.parse().unwrap_or_else(|e| {
         tracing::error!(error = %e, addr = addr_str, "A-81 S-1: 无效的 --mcp-http 地址");
         eprintln!("致命错误: 无效的 --mcp-http 地址 '{}': {}", addr_str, e);

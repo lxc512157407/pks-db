@@ -12,7 +12,6 @@ use crate::error::PksResult;
 use crate::protocol::{ChangeEvent, ChangeEventType, DsqpOperation, DsqpRequest, DsqpResponse};
 use crate::storage::approx_query_cache;
 use crate::storage::learned_index::{AdaptiveRouter, QueryType};
-use crate::storage::observer::{self as obs, dispatch_event};
 use crate::storage::ChangeBus;
 use crate::storage::ChangeOp;
 use dashmap::DashMap;
@@ -117,6 +116,7 @@ impl DsqpExecutor {
                 &cache_table,
             );
             approx_query_cache::cache_put(
+                &self.observers,
                 &cache_table,
                 &req.filters,
                 &all_fields,
@@ -234,9 +234,9 @@ impl DsqpExecutor {
                     table: req.table.clone(),
                     id,
                     data: req.data_map(),
-                    timestamp: obs::current_timestamp(),
+                    timestamp: self.observers.current_timestamp(),
                 };
-                dispatch_event(event);
+                self.observers.dispatch_event(event);
 
                 let change_op = match event_type {
                     ChangeEventType::Insert => ChangeOp::Insert,

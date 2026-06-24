@@ -72,36 +72,58 @@ fn parse_filter_depth(key: &str, value: &Value, depth: usize, cond_count: &mut u
         );
         return FilterOp::Eq(Value::Null);
     }
-    // M22 修复：$or/$and/$nor 值非数组时退化为 Eq(Null)（永不匹配），
-    // 而非 fall-through 到 Eq(真实值) 导致数据污染。
-    if key == "$or" || key == "$and" || key == "$nor" {
+    if key == "$or" {
         if let Some(items) = value.as_array() {
-            let parsed: Vec<Vec<(String, FilterOp)>> = items
-                .iter()
-                .filter_map(|item| {
-                    item.as_object().map(|obj| {
-                        obj.iter()
-                            .map(|(k, v)| {
-                                (k.clone(), parse_filter_depth(k, v, depth + 1, cond_count))
-                            })
-                            .collect()
+            return FilterOp::Or(
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        item.as_object().map(|obj| {
+                            obj.iter()
+                                .map(|(k, v)| {
+                                    (k.clone(), parse_filter_depth(k, v, depth + 1, cond_count))
+                                })
+                                .collect()
+                        })
                     })
-                })
-                .collect();
-            return match key {
-                "$or" => FilterOp::Or(parsed),
-                "$and" => FilterOp::And(parsed),
-                "$nor" => FilterOp::Nor(parsed),
-                _ => unreachable!(),
-            };
-        } else {
-            // 值不是数组，安全退化
-            tracing::error!(
-                key = %key,
-                "{} 的值不是数组，降级为 Eq(Null)（永不匹配）",
-                key
+                    .collect(),
             );
-            return FilterOp::Eq(Value::Null);
+        }
+    }
+    if key == "$and" {
+        if let Some(items) = value.as_array() {
+            return FilterOp::And(
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        item.as_object().map(|obj| {
+                            obj.iter()
+                                .map(|(k, v)| {
+                                    (k.clone(), parse_filter_depth(k, v, depth + 1, cond_count))
+                                })
+                                .collect()
+                        })
+                    })
+                    .collect(),
+            );
+        }
+    }
+    if key == "$nor" {
+        if let Some(items) = value.as_array() {
+            return FilterOp::Nor(
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        item.as_object().map(|obj| {
+                            obj.iter()
+                                .map(|(k, v)| {
+                                    (k.clone(), parse_filter_depth(k, v, depth + 1, cond_count))
+                                })
+                                .collect()
+                        })
+                    })
+                    .collect(),
+            );
         }
     }
     match value {
@@ -203,11 +225,9 @@ fn parse_filter_depth(key: &str, value: &Value, depth: usize, cond_count: &mut u
             } else if let Some(op) = map.get("$not_like") {
                 FilterOp::NotLike(op.as_str().unwrap_or("").to_string())
             } else if let Some(op) = map.get("$is_null") {
-                // M23 修复：非 bool 值默认 false（安全：不匹配 null），而非 true（错误匹配）
-                FilterOp::IsNull(op.as_bool().unwrap_or(false))
+                FilterOp::IsNull(op.as_bool().unwrap_or(true))
             } else if let Some(op) = map.get("$exists") {
-                // M23 修复：非 bool 值默认 false（安全：视为不存在），而非 true
-                FilterOp::Exists(op.as_bool().unwrap_or(false))
+                FilterOp::Exists(op.as_bool().unwrap_or(true))
             } else if let Some(op) = map.get("$regex") {
                 FilterOp::Regex(op.as_str().unwrap_or("").to_string())
             } else if let Some(arr) = map.get("$between").and_then(|v| v.as_array()) {

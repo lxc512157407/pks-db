@@ -4,6 +4,7 @@
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use pks_db::storage::{
@@ -93,22 +94,47 @@ fn fmt_ops(ops: f64) -> String {
     }
 }
 
-fn rand_simple() -> f32 {
+static BENCH_RNG_STATE: AtomicU64 = AtomicU64::new(0);
+
+fn init_bench_seed() -> u64 {
     use std::time::{SystemTime, UNIX_EPOCH};
     let seed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("系统时间应晚于 UNIX_EPOCH")
         .as_nanos() as u64;
-    ((seed.wrapping_mul(1103515245).wrapping_add(12345)) % (1 << 31)) as f32 / (1 << 30) as f32
+    seed.max(1)
+}
+
+fn next_rand_u64() -> u64 {
+    let mut state = BENCH_RNG_STATE.load(Ordering::Relaxed);
+    if state == 0 {
+        let seed = init_bench_seed();
+        let _ = BENCH_RNG_STATE.compare_exchange(0, seed, Ordering::Relaxed, Ordering::Relaxed);
+        state = BENCH_RNG_STATE.load(Ordering::Relaxed);
+    }
+
+    loop {
+        let next = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        match BENCH_RNG_STATE.compare_exchange_weak(
+            state,
+            next,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            Ok(_) => return next,
+            Err(current) => state = current,
+        }
+    }
+}
+
+fn rand_simple() -> f32 {
+    ((next_rand_u64() >> 33) as f32) / ((1u64 << 31) as f32)
 }
 
 fn rand_i64() -> i64 {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let seed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("系统时间应晚于 UNIX_EPOCH")
-        .as_nanos() as u64;
-    ((seed.wrapping_mul(1103515245).wrapping_add(12345)) % (1 << 63)) as i64
+    (next_rand_u64() >> 1) as i64
 }
 
 fn rand_f64() -> f64 {

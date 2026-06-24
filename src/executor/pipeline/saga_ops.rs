@@ -150,8 +150,8 @@ impl DsqpExecutor {
                         error: None,
                     });
                     completed_names.push(step.name.clone());
-                    // WAL: 记录步骤成功
-                    let _ = SagaExecutor::write_journal_entry(
+                    // WAL: 记录步骤成功。持久化失败必须触发补偿并返回错误，禁止静默继续。
+                    if let Err(journal_err) = SagaExecutor::write_journal_entry(
                         &journal_path,
                         &SagaJournalEntry {
                             saga_id: saga_id.clone(),
@@ -160,7 +160,15 @@ impl DsqpExecutor {
                             success: true,
                             timestamp: ts as u64,
                         },
-                    );
+                    ) {
+                        let compensation_results =
+                            self.run_saga_compensations(req, &completed_names, &snapshots)?;
+                        let complete_result = SagaExecutor::mark_saga_complete(&journal_path, &saga_id);
+                        return Err(PksError::StorageError(format!(
+                            "saga journal 写入失败: {}; compensation_results={:?}; mark_complete={:?}",
+                            journal_err, compensation_results, complete_result
+                        )));
+                    }
                 }
                 Err(e) => {
                     let error_msg = e.to_string();
@@ -181,14 +189,18 @@ impl DsqpExecutor {
                         error_msg,
                         compensation_results,
                     );
-                    let _ = SagaExecutor::mark_saga_complete(&journal_path, &saga_id);
+                    SagaExecutor::mark_saga_complete(&journal_path, &saga_id).map_err(|e| {
+                        PksError::StorageError(format!("saga 完成标记写入失败: {}", e))
+                    })?;
                     return Ok(Self::build_saga_failure_response(result, &req.table));
                 }
             }
         }
 
         // 全部成功
-        let _ = SagaExecutor::mark_saga_complete(&journal_path, &saga_id);
+        SagaExecutor::mark_saga_complete(&journal_path, &saga_id).map_err(|e| {
+            PksError::StorageError(format!("saga 完成标记写入失败: {}", e))
+        })?;
         let result = SagaExecutor::success(step_results);
         Ok(Self::build_saga_success_response(result, &req.table))
     }

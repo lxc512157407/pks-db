@@ -210,7 +210,10 @@ impl VectorWatermark {
 
         self.watermark_data = data.to_vec();
         self.watermarked_nodes = transparent.into_iter().take(embedded_nodes).collect();
-        let _ = self.save_state();
+        // B15: save_state 失败必须记录，否则重启后无法验证水印且无告警
+        if let Err(e) = self.save_state() {
+            tracing::warn!(error = %e, "B15: 水印状态持久化失败，重启后可能无法验证水印");
+        }
 
         Ok(bit_idx)
     }

@@ -7,11 +7,6 @@ use crate::storage::zone_map::ZoneMap;
 use std::fs::File;
 use std::io::{self, Read as IoRead};
 
-/// #29 FIX: PAX 列块最大行数，防止恶意文件触发 OOM
-const MAX_COLUMN_ROW_COUNT: usize = 10_000_000; // 1000万行
-/// #29 FIX: 单个字符串值最大长度
-const MAX_STRING_VALUE_LEN: usize = 64 * 1024 * 1024; // 64MB
-
 // ========================================================================
 // File-based 列读取
 // ========================================================================
@@ -25,13 +20,6 @@ pub fn read_column_block(r: &mut File) -> io::Result<ColumnBlock> {
 
     r.read_exact(&mut buf4)?;
     let data_count = u32::from_le_bytes(buf4) as usize;
-    // #29 FIX: 校验 data_count 上限，防止恶意文件触发 OOM
-    if data_count > MAX_COLUMN_ROW_COUNT {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("PAX column data_count {} exceeds max {}", data_count, MAX_COLUMN_ROW_COUNT),
-        ));
-    }
 
     r.read_exact(&mut buf4)?;
     let _encoding = u32::from_le_bytes(buf4);
@@ -103,13 +91,6 @@ pub fn read_cv(r: &mut File) -> io::Result<ColumnValue> {
         CV_STRING => {
             r.read_exact(&mut buf4)?;
             let slen = u32::from_le_bytes(buf4) as usize;
-            // #29 FIX: 校验字符串长度上限，防止恶意文件触发 OOM
-            if slen > MAX_STRING_VALUE_LEN {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("PAX string len {} exceeds max {}", slen, MAX_STRING_VALUE_LEN),
-                ));
-            }
             let mut sbytes = vec![0u8; slen];
             r.read_exact(&mut sbytes)?;
             Ok(ColumnValue::String(
@@ -173,10 +154,6 @@ pub fn read_column_block_from_slice(data: &[u8]) -> io::Result<(ColumnBlock, usi
     let mut pos = 0;
 
     let data_count = read_u32_from(data, &mut pos, "PAX column data_count truncated")? as usize;
-    // #29 FIX: 校验 data_count 上限
-    if data_count > MAX_COLUMN_ROW_COUNT {
-        return Err(eof("PAX column data_count exceeds max"));
-    }
     let enc_tag = read_u32_from(data, &mut pos, "PAX column encoding truncated")?;
 
     // LZ4 压缩列

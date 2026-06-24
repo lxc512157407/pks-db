@@ -41,7 +41,9 @@ impl DsqpExecutor {
         };
 
         // 根据 config 正确创建对应的 AutoEmbedManager
-        let manager = config.create_manager();
+        let manager = config.create_manager().map_err(|e| {
+            crate::error::PksError::ConfigError(format!("嵌入配置错误: {}", e))
+        })?;
 
         // 更新全局状态
         {

@@ -60,12 +60,6 @@ impl SmallStr {
 
     #[inline]
     pub fn as_str(&self) -> &str {
-        // #34 FIX: 添加 debug_assert 防御 #[repr(C)] 布局绕过构造器的场景
-        // release 模式下 from_utf8_unchecked 仍保持零开销
-        debug_assert!(
-            std::str::from_utf8(self.as_bytes()).is_ok(),
-            "SmallStr invariant violated: buf is not valid UTF-8"
-        );
         // 安全：new() / from_bytes() 已保证 buf[..len] 是合法 UTF-8
         unsafe { std::str::from_utf8_unchecked(self.as_bytes()) }
     }
@@ -154,9 +148,6 @@ impl CompactValue {
     }
 
     /// 提取 f64 值（聚合/排序/过滤专用，零分配）
-    ///
-    /// #37 FIX: 大整数转 f64 会有精度损失，但这是聚合/排序场景的已知折衷。
-    /// 使用 try_from 语义保留，调用方应知晓 I64/U64 → F64 可能丢精度。
     #[inline]
     pub fn as_f64(&self) -> Option<f64> {
         match self {
@@ -178,14 +169,11 @@ impl CompactValue {
     }
 
     /// 提取 i64 值
-    ///
-    /// #37 FIX: U64 → I64 当 v > i64::MAX 时静默截断为负数
-    /// 使用 try_from 安全转换，溢出时返回 None
     #[inline]
     pub fn as_i64(&self) -> Option<i64> {
         match self {
             CompactValue::I64(v) => Some(*v),
-            CompactValue::U64(v) => i64::try_from(*v).ok(),
+            CompactValue::U64(v) => Some(*v as i64),
             _ => None,
         }
     }

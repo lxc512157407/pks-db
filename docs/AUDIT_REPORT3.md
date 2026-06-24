@@ -3,26 +3,34 @@
 > 审计范围：约 120 个模块，八轮端到端源码审计  
 > 发现问题：84 个（12 严重 + 30 中等 + 42 低风险）
 
-## 修复状态总览（2026-06-23 更新）
+## 修复状态总览（2026-06-23 更新，2026-06-24 源码复核更正）
 
-| 优先级 | 已修复 | 暂缓 | 证伪 | 总计 |
-|--------|--------|------|------|------|
-| 严重 | 12 | 0 | 0 | 12 |
-| 中等 | 14 | 0 | 0 | 14 |
-| 低风险 | 16 | 0 | 0 | 16 |
-| **合计** | **42** | **0** | **0** | **42** |
+> **2026-06-24 复核结论**：原“42 个全部已修复”的总览不可信。按项目铁律 26（源码直读 + 调用链交叉验证）复核后，当前状态为“已修 / 部分修 / 假修 / 仍存在 / 误报”混合。本文档后半部分新增“真实修复方案（待审核）”，审核通过前不得继续动源码。
 
-**验证**：`cargo check --lib` 通过，`cargo test --lib` **172 passed / 0 failed**，集成测试无新增失败（仅 2 个 pre-existing ART 失败，见 KNOWN_TEST_FAILURES.md）。
+| 优先级 | 已真实修复 | 部分修复/假修 | 仍存在 | 误报/描述错误 | 待复核 | 总计 |
+|--------|------------|---------------|--------|---------------|--------|------|
+| 严重 | 4 | 8 | 0 | 0 | 0 | 12 |
+| 中等 | 6 | 7 | 9 | 1 | 7 | 30 |
+| 低风险 | 2 | 3 | 5 | 0 | 32 | 42 |
+| **合计** | **12** | **18** | **14** | **1** | **39** | **84** |
 
-### 全部暂缓项已修复
+**验证更正**：原文中的 `cargo check --lib` / `cargo test --lib 172 passed` 只能证明测试通过，不能证明缺陷真实修复。所有关闭项必须同时满足：
 
-| # | 问题 | 修复方式 |
-|---|------|---------|
-| S7 | MCP HTTP 零认证 | `PKS_MCP_API_KEY` 环境变量 + Bearer token 常量时间比较 |
-| S8 | GPU 并发竞争 | `GPU_LOCK: Mutex<()>` 串行化所有 Vulkan 调用 |
-| M19 | Embedding provider 路由 | `create_manager()` 正确路由 dummy/passthrough/remote |
-| M20 | Embedding provider 热重载 | `execute_auto_embed_config` 使用 `config.create_manager()` |
-| L32 | 7 个未接入的 bench 文件 | 保留（可能为预留/重构中代码，不删除） |
+1. 源码实现覆盖主路径和旁路调用链；
+2. release 构建仍有效，不能只靠 `debug_assert!`；
+3. 错误不能静默吞掉，必须返回错误或至少 error 级日志；
+4. 安全边界默认安全，不能依赖用户“记得配置”；
+5. 有针对性单元/集成/回归测试覆盖。
+
+### 原“全部暂缓项已修复”更正
+
+| # | 原声明 | 复核结论 |
+|---|--------|----------|
+| S7 | MCP HTTP 零认证已修 | **部分修复**：有 `PKS_MCP_API_KEY`，但未配置时默认放行，且默认监听 `0.0.0.0:3000`。默认部署仍不安全。 |
+| S8 | GPU 并发竞争已修 | **部分修复**：`public_api` 有 `GPU_LOCK`，但其它 `GpuContext` 直接路径未统一加锁。 |
+| M19 | Embedding provider 路由已修 | **基本修复**：`remote` 已正确创建 `RemoteProvider`，缺 endpoint 时仍降级 dummy，需要配置错误策略再确认。 |
+| M20 | Embedding provider 热重载已修 | **已修复**：`execute_auto_embed_config` 使用 `config.create_manager()`。 |
+| L32 | bench 死代码保留 | **暂缓/待复核**：可保留，但必须明确“不编译、不计入质量闭环”，不能当作已修。 |
 
 ---
 
@@ -433,3 +441,155 @@ key > 255 字节截断、value > 65535 截断，无错误。
 #### L43：PDX search_approx 除零风险
 **文件**：`src/storage/vector/pdx_layout/pruning.rs:152`  
 sample_dims=0 时 `dimensions / 0` = inf/NaN 污染。
+
+---
+
+## 九、2026-06-24 源码复核：真实修复状态与待审核修复方案
+
+> 本节是对前文“已修复”结论的纠偏。原则：不看注释、不看总结、不看测试通过数字，只看源码实际行为、release 行为、旁路调用链和错误传播。
+>
+> **执行状态**：第一批已开始实施并完成 S1/S2/S6/S7/L35/L36 的代码修复；其余批次仍需按本节方案逐项审核和实施。
+
+### 9.1 修复完成判定标准
+
+一个问题只有同时满足以下条件，才能标记为“已真实修复”：
+
+1. **覆盖所有入口**：直接 public API、内部 executor/router/pipeline、feature-gated 路径、SSE/JSON 双分支都覆盖。
+2. **release 有效**：不能只依赖 `debug_assert!`、测试专用 cfg、注释或文档。
+3. **失败显式化**：安全、持久化、恢复、事务、索引构建失败必须返回 `Err` 或至少 `error!`，禁止 `let _ =`、`if let Ok` 后静默继续。
+4. **默认安全**：网络监听、认证、session、CORS/TLS 等安全边界默认安全，开发便利必须显式 opt-in。
+5. **回归测试**：每个关闭项必须有能复现旧问题的测试，且测试能证明修复覆盖旁路。
+
+### 9.2 严重项真实状态与修复方案
+
+| ID | 当前真实状态 | 正确修复方案（待审核） | 必须补的验证 |
+|----|--------------|------------------------|--------------|
+| S1 | **第一批已修复**。`register_push_subscription` 已改为 `PksResult<u64>` 并传播到 Agent Memory；`PUSH_QUEUES`、`PUSH_OBSERVER_MAP`、`prune_events` 已从 `if let Ok` 改为显式 poisoned 处理。 | 新增统一锁恢复策略：对 observer 内全部 RwLock 使用 `match`；poisoned 时先 `error!`，再根据数据类型选择恢复策略：事件缓冲/队列可保守清空或标记 degraded，observer 注册表可 `into_inner()` 后继续但必须记录“可能不一致”。`register_push_subscription` 建议改为 `PksResult<u64>`；已确认调用方主要是 `agent_memory.rs` 和 `agent_memory_helpers.rs`，需要同步传播错误，禁止返回看似有效的 subscription。 | 构造 panic 回调使 push 锁中毒，验证 register/drain/cleanup/prune 不静默返回成功；验证 agent memory watch/stop 能收到错误。 |
+| S2 | **第一批已修复**。`dispatch_guard.rs` 与 `actuate.rs::execute_script` 两处 `SANDBOX.lock()` 均已使用 `match`，poisoned 时 error 日志 + `into_inner()` 后继续权限检查。 | 抽出单一沙箱检查函数，禁止 `actuate.rs` 自己重复检查。若必须保留第二检查点，也必须 `match SANDBOX.lock()`，poisoned 时 `error! + into_inner()` 后继续检查；检查失败返回 `PermissionDenied`。 | 注入 poisoned `SANDBOX` 后执行 script，应仍执行策略检查并拒绝未授权脚本；grep 验证无新增直接 `SANDBOX.lock()`。 |
+| S3/S4 | **已修复**。Fp4 `mul` / `inv` 已使用 `mul_by_i()`。 | 保持现状。补充 Fp4 乘法/逆元代数性质测试，防止回退到手写 `Fp2::new(-b,a)`。 | Fp4 随机性质测试：`x * inv(x) == 1`，SM9 pairing KAT。 |
+| S5 | **第二批已修复**。HTTP POST body 已改为 `BodyExt::frame()` 流式读取，累计超过 `MAX_BODY_SIZE` 立即拒绝；不再先 `collect()` 完整请求体。 | 使用 hyper 1.x 兼容的 `BodyExt::frame()` 或等价流式读取，累计字节数超过 `MAX_BODY_SIZE` 立即停止并返回 413/JSON-RPC parse error；不要先 collect 完整 body。 | 无 Content-Length / chunked 的超大 body 测试，确认不会分配超过上限。 |
+| S6 | **第一批已修复**。SSE batch 已不再自行解析无界 Vec，改为复用 `http::handle_batch()` 的统一 `MAX_BATCH_COUNT` 限制，并用 SSE `message` 包装响应。 | 抽出 `parse_batch_limited()`，JSON 和 SSE 共用；SSE 不能直接返回 JSON 错误，必须包装为标准 SSE `message` 事件，错误码/消息与 JSON 分支一致。 | `Accept: text/event-stream` + 1001 条 batch 必须拒绝，不得循环处理；同时验证 JSON 与 SSE 错误语义一致。 |
+| S7 | **第一批已修复**。默认监听已改为 `127.0.0.1:3000`；非 loopback 监听若未设置 `PKS_MCP_API_KEY` 会启动失败；支持 `PKS_MCP_HOST` 和显式 `PKS_MCP_ALLOW_INSECURE`。 | 生产默认必须安全：默认监听改为 `127.0.0.1:3000`；支持 `PKS_MCP_HOST` / `--mcp-http=<addr>` 给 Docker/容器显式绑定；若监听非 loopback 且未设置 `PKS_MCP_API_KEY`，启动失败。若要无认证开发模式，必须显式 `PKS_MCP_ALLOW_INSECURE=1` 或 `--mcp-insecure-dev`。 | 启动参数测试：公网监听+无 key 必须失败；localhost+无 key 可按策略决定是否允许并 warn；容器绑定必须配 key。 |
+| S8 | **部分修复**。`public_api` 有 `GPU_LOCK`，但直接持有 `GpuContext` 的 executor/pipeline 路径没有统一锁。 | 不允许分散锁。推荐把全局初始化改为 `OnceLock<Arc<Mutex<GpuContext>>>` 或 `Mutex<Option<GpuContext>>`，使 `public_api`、`GpuExecutorRouter`、`DualBufferPipeline` 共享同一同步边界；若不重构全局结构，则必须把锁下沉到 `GpuContext` 方法内部。 | 多线程并发调用 `public_api`、`GpuExecutorRouter`、`DualBufferPipeline`，不得交错 reset/submit。 |
+| S9 | **已修复**。Drop 已销毁 cos/topk/sm3/sm9/sm2/base。 | 保持现状。可补 Vulkan handle 析构顺序注释和 drop smoke test。 | GPU feature 下创建/销毁上下文不泄漏验证。 |
+| S10 | **第二批已修复**。GPU L2/cosine、chunked、pipelined、PipelineCore、DualBufferPipeline、GpuExecutorRouter 均已在除法前处理 `dim == 0`。 | dim 校验优先下沉到 `GpuContext` 所有公开/准公开计算入口；pipeline/router 也必须在计算 count 前做前置检查，作为双保险。CPU/GPU 行为保持一致：用户输入路径返回 `Err` 或空结果，不允许 panic。 | 直接调用底层、pipeline、router 的 dim=0 测试，必须返回空或 Err，不能 panic。 |
+| S11 | **已修复**。`scan_raw` / `scan_range_raw` 默认返回 `NotImplemented`。 | 保持现状，但需要专项 grep/审查调用方：凡是 scan 结果进入恢复、迁移、索引构建、查询结果路径，必须传播 `NotImplemented`，不得 `unwrap_or_default()` 掩盖。 | 未覆盖 scan 的 mock engine 调用应返回 Err；新增调用方测试确认不把 Err 当空结果。 |
+| S12 | **已修复**。`heat_index` 超阈值压缩陈旧条目。 | 保持现状。补充长期 track 压力测试，确认堆大小有界。 | 10 万次 track 后 heap 长度不超过设计阈值。 |
+
+### 9.3 中风险残留与修复方案
+
+| ID | 当前真实状态 | 正确修复方案（待审核） |
+|----|--------------|------------------------|
+| M1 | **第四批已修复**。命名空间 ID 分配已抽为 `allocate_namespace_id()`；全满时返回 `NamespaceIdExhausted`，不再 fallback 到冲突 ID。 | `allocate_namespace_id()` 改为返回 `EngineResult<u16>`；全满时返回 `NamespaceIdExhausted`，禁止 fallback 到冲突 ID。 |
+| M3 | **误报/描述错误**。`try_into().unwrap()` 位于固定长度切片解析，不是 Debug，长度恒 8。 | 不作为缺陷修。可改为 helper 消除噪音，但不是安全修复优先级。 |
+| M4 | **第二批已修复**。新增 `try_div_rem_1024()` 返回 `Result`；原 `div_rem_1024()` 在 release 下也会显式失败，不再静默截断商高位。 | release 下也检查 `quot[8..16]`。优先将除法核心改为 `Result`，因为恶意/异常大数输入是可预见错误，不应依赖 panic；若个别内部不变量路径保留 panic，必须由上层先验证。 |
+| M5 | **第四批已修复**。SM3 core/finalize/pad_message 的长度计算改为 checked 算术；超出可编码长度时显式失败，不再 release wrapping。 | 按 SM3/SHA 类规范，消息 bit 长度字段为 64 位；建议对超过可编码长度的输入返回错误，不建议 wrapping 掩盖非法超长消息。同一模块只能有一种长度语义。 |
+| M6 | **仍存在**。GHASH 有数据依赖分支。 | 改为掩码选择：`mask = 0u8.wrapping_sub(bit)`，用 `z ^= v & mask`；`lsb` 处理同样掩码化。 |
+| M7 | **第四批已修复**。SM4-GCM AAD/密文 bit 长度改为 checked 算术；加密入口返回 `ValidationError`，解密入口返回 `None`。 | 使用 `checked_mul(8)` 并返回 `InvalidInput` / 加密错误；AAD/密文超过 2^61 字节在本实现中应视为非法输入，不建议 wrapping。 |
+| M9 | **仍存在**。DiskANN 只在 index empty 时从 VectorStore 构建，后续插入不进入索引。 | 写入路径维护 dirty generation。优先选择“search 前检测 dirty 后批量重建”作为第一阶段，正确性优先；增量插入作为后续优化，必须证明 Vamana/DiskANN 结构一致性。禁止永不过期快照。 |
+| M10 | **部分修复**。begin/commit/rollback 锁错误传播，但 `check_txn_ttl()` 读锁失败返回 None，放过 TTL。 | `check_txn_ttl()` 读锁失败不能跳过 TTL。优先采用 `error! + poisoned.into_inner()` 继续检查；若恢复数据被判定不可信，则返回 `TransactionError`。禁止把锁错误映射成 `None`。 |
+| M11 | **第三批已修复**。Saga step journal 写入失败会触发补偿并返回 `StorageError`；`mark_saga_complete` 失败会向上传播，不再 `let _ =` 吞错。 | 统一持久化策略：默认严格。步骤成功日志写失败视为 saga 持久化失败，应立即进入补偿并返回错误；`mark_saga_complete` 失败不能返回纯 success，至少返回错误或带 `durability_warning` 的非完全成功状态。具体选择需与 WAL/M17 一致。 |
+| M12 | **第三批已修复**。WAL replay 读取/解码失败返回 `io::Error`，错误包含 path、entry_index、lsn，不再 `continue` 静默跳过。 | WAL replay 遇到损坏条目必须 error 日志并返回恢复错误；新增 `RecoveryMode::{Strict, BestEffort}`，默认 Strict。错误中必须包含 WAL path、entry index/offset（若 reader 暴露）、decode/apply 阶段，便于人工修复。 |
+| M13 | **仍存在**。`ADAPTIVE_ROUTER`、`CHANGE_BUS` 等全局 static 破坏多实例隔离。 | 分阶段迁移：第一阶段为 static 增加实例隔离 key 或测试隔离门禁，阻止继续扩散；第二阶段移入 `PksDb` / executor 实例字段，通过依赖注入传递；第三阶段删除全局 static。每阶段都要有双实例互不影响测试。 |
+| M17 | **第三批已修复**。`JournalWriter::flush_batch()` 现在传播 `file.flush()` 错误，不再 warn 后返回 `Ok(())`。 | 优先改为传播 `flush` 错误并返回 `Result`，因为调用方当前通过 `?` 认为 flush 成功。若确需 best-effort，必须改名/改返回类型并向调用方暴露 durability 状态；不得继续用 `Ok(())` 表示不确定落盘。 |
+| M18 | **部分修复**。远程失败不再缓存 dummy，但仍静默降级为 Dummy 向量。 | remote provider 失败默认返回 Err，不写 `$vector`；新增配置 `allow_dummy_fallback=false`，仅测试/开发显式开启时才降级。降级时必须在响应 metadata 或日志中携带 warning，禁止伪装成真实 remote embedding。 |
+| M21 | **仍存在**。`embed_and_attach` 不校验维度。 | manager 暴露 expected dimension；写入 `$vector` 前校验维度，不一致返回 `ValidationError`，错误信息必须包含 expected/actual dimension。用户直接传入 `$vector` 的路径也必须做同样校验。 |
+| M27 | **第二批已修复**。`PdxBlock` 新增 `try_get()` / `try_dimension_slice()`；原 `get()` / `dimension_slice()` 不再依赖 `debug_assert!`，搜索路径已迁移到安全 slice 获取。 | 优先把 `get()` / `dimension_slice()` 改为 `Option` 或 `Result`，用类型系统强制调用方处理越界；若短期影响面过大，允许先保留 unsafe-fast 内部函数，但必须新增安全 wrapper 并迁移所有外部调用。不能用 debug_assert 当修复。 |
+
+### 9.4 低风险残留与修复方案
+
+| ID | 当前真实状态 | 正确修复方案（待审核） |
+|----|--------------|------------------------|
+| L30 | **第四批已修复**。benchmark RNG 改为一次性时间 seed + `AtomicU64` LCG 状态推进，不再每次调用重新 seed。 | 使用一次性 seed 的 PRNG 状态，例如 `StdRng` / 项目内 RNG；seed 必须在循环外生成，循环内只 advance state。修复后旧 benchmark_results.md 需标注“不可信/历史数据”，重新跑基准后再发布。 |
+| L31 | **已修复**。ops/s 使用 nanos 计算。 | 保持现状。 |
+| L35 | **第一批已修复**。Session 存储已从 `DashSet<String>` 改为带 `created_at/last_seen` 的 `DashMap`，创建/访问/count 时清理过期 session。 | session 存储改为 `{id, created_at, last_seen}`；每次访问刷新 last_seen。清理策略采用惰性清理 + 后台 reaper 组合：创建/访问时 opportunistic cleanup，服务运行时周期性清理。 |
+| L36 | **第一批已修复**。CSPRNG 失败默认拒绝创建 session ID；仅显式 `PKS_MCP_ALLOW_INSECURE=1/true` 时允许非安全回退并记录告警。 | 对公网/认证场景，CSPRNG 失败必须拒绝创建 session；仅显式 insecure 开发模式（例如 `PKS_MCP_ALLOW_INSECURE=1` 且 loopback 监听）可 fallback，并必须 error/warn 记录。 |
+| L42 | **部分修复**。已 warn，但仍截断 key/value。 | 缓存编码遇超长字段应返回 Err 或跳过整行缓存，并将该行/查询标记为“不可缓存”；调用方必须知道缓存跳过原因，不能静默丢一行或生成碰撞 key。 |
+| L43 | **已修复**。`sample_dims=0` 时跳过近似搜索。 | 保持现状，补测试。 |
+
+### 9.5 推荐修复顺序（审核后执行）
+
+1. **第一批：安全边界、事件可靠性与远程攻击面**
+   - S2 `actuate.rs` 沙箱锁中毒绕过；
+   - S6 SSE batch 无上限；
+   - S7 MCP 默认公网无认证；
+   - S1 Observer push 队列锁中毒（长期运行会导致事件/Agent Memory 不可用，需前置）；
+   - L35/L36 session 生命周期和 CSPRNG 失败策略。
+
+2. **第二批：panic/DoS 与 release 假修复**
+   - S10 GPU dim=0 所有入口；
+   - M27 PDX `debug_assert!` 假修复；
+   - M4 U512 release 前置条件；
+   - S5 HTTP body 流式上限。
+
+3. **第三批：数据持久化与恢复正确性**
+   - M11 Saga journal 写入失败；
+   - M12 WAL replay 静默跳过；
+   - M17 Journal flush 语义。
+
+4. **第四批：数据一致性与索引正确性**
+   - M9 DiskANN 快照过期；
+   - M21 embedding 维度校验；
+   - M1 namespace ID 全满错误；
+   - M13 多实例隔离。
+
+5. **第五批：密码学边界与基准可信度**
+   - M5/M6/M7 SM3/SM4-GCM 长度与恒定时间；
+   - L30 benchmark RNG；
+   - 其余待复核低风险项。
+
+### 9.6 禁止的“乱修”模式
+
+以下修改不得再作为修复提交：
+
+- 只在注释中写“已修复”，但 runtime 行为不变；
+- 只加 `debug_assert!` 处理用户输入、文件损坏、网络请求、维度越界；
+- 主路径修了，SSE/feature-gated/internal executor 旁路不修；
+- `let _ =` 吞掉持久化、恢复、事务、权限相关错误；
+- 未配置安全参数时 warn 后继续以不安全模式运行公网服务；
+- 用 dummy/passthrough fallback 掩盖 remote/provider/索引构建失败；
+- 改签名风险很大时不写迁移方案，直接返回 0/空 Vec/默认值。
+
+### 9.7 审核前待确认问题
+
+1. MCP HTTP 是否允许本地开发无认证？如果允许，建议仅限 `127.0.0.1`，公网监听必须强制 API key。
+2. `register_push_subscription` 是否允许改签名为 `PksResult<u64>`？如果不能改，需定义失败 sentinel 和调用方处理策略。
+3. Saga journal 写失败时是立即失败并补偿，还是允许业务成功但返回 durability warning？建议默认失败。
+4. WAL replay 是否允许 best-effort 模式？建议默认严格失败，best-effort 只能显式配置。
+5. Remote embedding 失败是否允许 dummy fallback？建议默认禁止，仅测试/开发显式开启。
+6. GPU `GpuContext` 是否允许重构为 `Arc<Mutex<_>>`？如果不允许，必须把锁下沉到所有方法内部。
+7. PDX `get()` 是否可改为 `Option<f32>`？若影响面太大，先在所有调用方增加前置边界校验并保留内部硬检查。
+
+### 9.8 本轮审核意见采纳记录（2026-06-24）
+
+| 审核意见 | 处理结论 | 文档调整 |
+|----------|----------|----------|
+| 锁中毒恢复后数据可能不一致，不能只 `into_inner()` | **采纳** | S1/M10 增加“按数据类型选择恢复策略”：可清空、degraded、继续但标记不一致；禁止静默继续。 |
+| `actuate.rs` 需确认是否还有其它 `SANDBOX.lock()` | **采纳并核验** | 源码 grep 仅发现 `dispatch_guard.rs` 和 `actuate.rs` 两处，S2 增加后续 grep 验证要求。 |
+| S5 需注意 hyper 版本和 chunked 场景 | **采纳并核验** | Cargo.toml 确认为 hyper 1.x + http-body-util 0.1；S5 明确使用 hyper 1.x 兼容流式读取，并补无 Content-Length/chunked 测试。 |
+| S6 SSE 错误格式必须和 JSON 语义一致 | **采纳** | S6 改为 `parse_batch_limited()` 共用，并要求 SSE 包装为标准 `message` 事件。 |
+| S7 需兼顾 Docker/容器环境 | **采纳** | S7 增加 `PKS_MCP_HOST` / 显式地址绑定，同时公网绑定强制 API key。 |
+| S8 `Arc<Mutex<GpuContext>>` 需要明确全局初始化形态 | **采纳** | S8 增加 `OnceLock<Arc<Mutex<GpuContext>>>` 或 `Mutex<Option<GpuContext>>` 迁移方向。 |
+| S10 应优先在 `GpuContext` 公共入口统一校验 | **采纳** | S10 调整为“校验下沉到 GpuContext + pipeline/router 双保险”。 |
+| S11 需审查调用方是否吞 `NotImplemented` | **采纳** | S11 增加专项 grep/调用方测试要求。 |
+| M4/M5/M7 不建议 wrapping，应返回错误 | **采纳** | M4 改为优先 `Result`；M5/M7 改为超长输入返回错误。 |
+| M9 需明确增量还是重建 | **采纳** | M9 明确第一阶段选择 dirty 后批量重建，增量作为后续优化。 |
+| M11/M12/M17 需统一持久化容错策略 | **采纳** | M11/M12/M17 均改为“默认严格，best-effort 必须显式配置/改类型”。 |
+| M13 影响面大，需要迁移计划 | **采纳** | M13 增加三阶段迁移：隔离 key/门禁 → 实例字段 → 删除 static。 |
+| M18 需配置 `allow_dummy_fallback` | **采纳** | M18 增加默认 false 的配置要求和 warning metadata。 |
+| M21 错误需包含 expected/actual dimension | **采纳** | M21 增加错误信息要求，并覆盖用户直接传 `$vector` 路径。 |
+| M27 应优先用类型系统保证安全 | **采纳** | M27 改为优先 `Option` / `Result`，短期 wrapper 过渡。 |
+| L30 修复后旧 benchmark 数据需撤回/标注 | **采纳** | L30 增加旧 benchmark_results.md 标注和重新发布要求。 |
+| S1 应提升到第一批 | **采纳** | 9.5 第一批增加 S1，第三批移除 S1。 |
+
+**未采纳/修正点**：
+
+- “S1 和 S10 均提到 `into_inner()`”这一表述不准确：S10 是 GPU dim=0 校验问题，不涉及锁中毒恢复。已吸收其“统一入口校验”的实质建议，但不把 S10 纳入锁恢复策略。
+- “SM3 长度一定不能 wrapping”需结合现有 API 是否能返回错误；文档已改为建议报错，但实际实现时若签名无法改，需要先评估 API 迁移。
+
+### 9.9 编译阻断修复记录（2026-06-24）
+
+| 项 | 修复内容 | 验证 |
+|----|----------|------|
+| SM9 G2 helper | 恢复 deprecated `hash_to_g2` 依赖的 `fp2_sqrt` 占位函数，保持编译兼容；该路径仍明确禁止接入密码学操作。 | `cargo check --lib` 通过。 |
+| VectorStore search 扩展 | `search_extra.rs` 复用的 `compute_search_params`、`execute_search`、`post_search_feedback` 调整为 `pub(crate)`，保持模块内拆分后的可见性。 | `cargo check --lib` 通过。 |

@@ -35,6 +35,9 @@ impl GpuContext {
         dim: usize,
         chunk_size: usize,
     ) -> Result<Vec<f32>, String> {
+        if dim == 0 {
+            return Err("batch_distance_l2_pipelined: dim must be > 0".to_string());
+        }
         let total_count = data.len() / dim;
         if total_count == 0 {
             return Ok(vec![]);

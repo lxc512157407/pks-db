@@ -1,6 +1,5 @@
 //! 实现成熟度: [Partial]
 /// 多引擎向量搜索路由器 — 核心结构和基础操作
-use std::collections::HashSet;
 use std::sync::mpsc;
 
 use parking_lot::{Mutex, RwLock};
@@ -40,15 +39,11 @@ pub struct VectorEngineRouter {
     /// ER2: 后台异步优化的结果接收端（Mutex 包装以满足 Sync；
     /// 内部 Option::None = 无待应用的优化）
     pub(crate) pending_optimization: Mutex<Option<mpsc::Receiver<HnswIndex>>>,
-    /// B43: 后台优化线程句柄，用于 Drop 时等待线程退出避免 detached
-    pub(crate) optimization_thread: Mutex<Option<std::thread::JoinHandle<()>>>,
     /// A-49/A-61 修复：优化期间累积的前台插入增量日志。
     /// 仅在 `pending_optimization.is_some()` 时累积；
     /// `try_apply_pending_optimization` 替换索引前重放，避免静默丢数据。
     /// 注：本字段只从 `&mut self` 路径访问，无需同步原语。
     pub(crate) optimization_delta_log: Vec<(VectorId, Vec<f32>)>,
-    /// CV-2-2: 优化期间删除的向量 tombstone，防止后台快照替换后复活。
-    pub(crate) optimization_remove_log: HashSet<VectorId>,
 }
 
 impl VectorEngineRouter {
@@ -84,9 +79,7 @@ impl VectorEngineRouter {
                 super::super::turbo_quant::GustAnnScheduler::default(),
             ),
             pending_optimization: Mutex::new(None),
-            optimization_thread: Mutex::new(None),
             optimization_delta_log: Vec::new(),
-            optimization_remove_log: HashSet::new(),
         }
     }
 
@@ -158,8 +151,7 @@ impl VectorEngineRouter {
         // 克隆当前索引快照供后台线程独立优化（HnswIndex 已派生 Clone）
         let mut snapshot = self.hnsw.clone();
         let (tx, rx) = mpsc::channel::<HnswIndex>();
-        // B43: 保存 JoinHandle 避免 detached，Drop 时可等待线程退出
-        let handle = std::thread::spawn(move || {
+        std::thread::spawn(move || {
             let stats = snapshot.optimize_fasthnsw();
             tracing::debug!(pruned = stats.pruned_edges, "后台 FastHNSW 优化完成");
             if include_revisiting_pg {
@@ -170,7 +162,6 @@ impl VectorEngineRouter {
             let _ = tx.send(snapshot);
         });
         *self.pending_optimization.lock() = Some(rx);
-        *self.optimization_thread.lock() = Some(handle);
     }
 
     /// ER2: 非阻塞尝试应用后台优化结果（若已完成）
@@ -181,18 +172,16 @@ impl VectorEngineRouter {
         };
         match rx.try_recv() {
             Ok(mut new_hnsw) => {
-                let removed = std::mem::take(&mut self.optimization_remove_log);
-                for id in &removed {
-                    new_hnsw.remove(*id);
-                }
-
+                // A-49/A-61 修复：重放优化期间累积的前台插入到新索引，
+                // 防止用后台快照（旧版本）覆盖前台索引丢失插入数据。
+                // TODO: 当前仅追踪 insert；优化期间的 remove 在替换后可能"复活"
+                // 已删除向量（snapshot 早于 remove）。完整修复需引入 tombstone 集，
+                // 但 A-49/A-61 审计范围仅为插入丢失，先解决致命数据丢失。
                 let delta = std::mem::take(&mut self.optimization_delta_log);
                 if !delta.is_empty() {
                     tracing::debug!(replayed = delta.len(), "重放优化期间的前台插入到新索引");
                     for (id, vector) in delta {
-                        if !removed.contains(&id) {
-                            new_hnsw.insert(id, vector);
-                        }
+                        new_hnsw.insert(id, vector);
                     }
                 }
                 // 后台优化完成，原子替换前台索引
@@ -206,9 +195,8 @@ impl VectorEngineRouter {
             Err(mpsc::TryRecvError::Disconnected) => {
                 // 后台线程异常退出，记录告警并丢弃
                 *guard = None;
-                // 后台已无产出，之前累积的 delta/remove 已落入前台 self.hnsw，无需重放
+                // 后台已无产出，之前累积的 delta 已落入前台 self.hnsw，无需重放
                 self.optimization_delta_log.clear();
-                self.optimization_remove_log.clear();
                 tracing::warn!("后台图优化线程异常退出，丢弃本轮优化");
             }
         }
@@ -217,11 +205,6 @@ impl VectorEngineRouter {
     /// 删除向量
     pub fn remove(&mut self, id: VectorId) -> bool {
         let hnsw_ok = self.hnsw.remove(id);
-        if self.pending_optimization.lock().is_some() {
-            self.optimization_remove_log.insert(id);
-            self.optimization_delta_log
-                .retain(|(delta_id, _)| *delta_id != id);
-        }
         if self.ivf_pq_trained {
             if let Some(ref mut ivf) = self.ivf_pq {
                 ivf.remove(id);

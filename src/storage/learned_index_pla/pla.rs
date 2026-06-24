@@ -217,21 +217,14 @@ impl PiecewiseLinearIndex {
     }
 
     /// 预测 key 对应的位置及误差上界
-    ///
-    /// 返回 (预测位置, 误差上界)。
-    /// **注意**：空索引返回 (0, i64::MAX) 表示"未训练"，调用方应检查误差值。
     pub fn predict(&self, key: f64) -> (u64, i64) {
         if self.segments.is_empty() {
-            // M26 修复：空索引返回最大误差标记"未训练"状态
-            return (0, i64::MAX);
+            return (0, 0);
         }
 
         // LAI v2: 记录查询范围并检查预测
         {
-            let mut pred = self
-                .predictor
-                .write()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut pred = self.predictor.write().unwrap();
             let range = QueryRange {
                 low: key as f32 - 1.0,
                 high: key as f32 + 1.0,
@@ -270,17 +263,11 @@ impl PiecewiseLinearIndex {
 
     /// LAI v2: 预测下一个查询范围（用于预构建索引区域）
     pub fn predict_next_range(&self) -> Option<QueryRange> {
-        self.predictor
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .predict()
+        self.predictor.write().unwrap().predict()
     }
 
     /// LAI v2: 获取预测准确率
     pub fn prediction_accuracy(&self) -> f32 {
-        self.predictor
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .accuracy()
+        self.predictor.read().unwrap().accuracy()
     }
 }

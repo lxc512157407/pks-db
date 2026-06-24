@@ -10,7 +10,6 @@ use super::{DsqpExecutor, AUTO_ID};
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpOperation, DsqpRequest, DsqpResponse};
 use crate::storage::agent_memory;
-use crate::storage::observer::register_push_subscription;
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
@@ -33,7 +32,7 @@ impl DsqpExecutor {
         };
 
         // 使用 push 订阅：回调自动将事件写入 PUSH_QUEUES
-        let sub_id = register_push_subscription(&table, filters);
+        let sub_id = self.observers.register_push_subscription(&table, filters)?;
 
         let mut data = HashMap::new();
         data.insert("subscription_id".into(), json!(sub_id));
@@ -127,7 +126,10 @@ impl DsqpExecutor {
         }
 
         if memory_type == agent_memory::MemoryType::LongTerm {
-            let _index_write_guard = self.index_rebuild_lock.write().map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
+            let _index_write_guard = self
+                .index_rebuild_lock
+                .write()
+                .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
             self.index_text_if_present(&req.table, key, &values);
         }
 
@@ -211,7 +213,10 @@ impl DsqpExecutor {
             Some(id) => {
                 self.storage.delete(&req.table, id)?;
                 // 清理索引
-                let _index_write_guard = self.index_rebuild_lock.write().map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
+                let _index_write_guard = self
+                    .index_rebuild_lock
+                    .write()
+                    .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
                 self.remove_vector_index(&req.table, id);
                 self.remove_text_index(&req.table, id);
                 let mut data = HashMap::new();

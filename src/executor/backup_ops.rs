@@ -204,23 +204,8 @@ impl DsqpExecutor {
         let mut buf4 = [0u8; 4];
         r.read_exact(&mut buf4).map_err(Self::io_err)?;
         let version = u32::from_le_bytes(buf4);
-        // B116: 校验版本号合法性（V1-V3），防止恶意文件绕过
-        if version == 0 || version > 3 {
-            return Err(PksError::Internal(format!(
-                "B116: 不支持的备份版本号 {}（仅支持 1-3）",
-                version
-            )));
-        }
         r.read_exact(&mut buf4).map_err(Self::io_err)?;
         let num_tables = u32::from_le_bytes(buf4) as usize;
-        // B114: num_tables 上限校验，防止恶意备份文件导致内存分配失败
-        const MAX_RESTORE_TABLES: usize = 10_000;
-        if num_tables > MAX_RESTORE_TABLES {
-            return Err(PksError::Internal(format!(
-                "B114: 备份文件声明 {} 张表，超出上限 {}（文件可能已损坏）",
-                num_tables, MAX_RESTORE_TABLES
-            )));
-        }
 
         // 恢复向量索引
         let mut stores = self
@@ -229,16 +214,8 @@ impl DsqpExecutor {
             .map_err(|e| PksError::Internal(format!("获取向量索引写锁失败: {}", e)))?;
 
         let mut total_restored = 0usize;
-        // B115: 两阶段恢复 — 先读取所有表段到内存（失败则提前返回，旧数据未动），
-        // 全部读取成功后再清除旧数据并写入新数据，防止 partial restore 导致数据丢失
-        let mut table_sections: Vec<(String, usize, Vec<(crate::storage::vector::VectorId, Vec<f32>)>, Vec<Option<Vec<u8>>>)> = Vec::with_capacity(num_tables);
         for _ in 0..num_tables {
-            let section = Self::read_table_section(&mut r)?;
-            table_sections.push(section);
-        }
-
-        // 所有表段读取成功，开始写入（清除旧数据 + 插入新数据）
-        for (table_name, dim, vectors, metas) in table_sections {
+            let (table_name, dim, vectors, metas) = Self::read_table_section(&mut r)?;
             let store_entry = stores.entry(table_name.clone()).or_insert_with(|| {
                 Arc::new(PLMutex::new(
                     crate::storage::vector::VectorStore::new_featured(dim),
@@ -246,7 +223,7 @@ impl DsqpExecutor {
             });
             let mut store = store_entry.lock();
 
-            // B115: 此时所有表段已读取成功，清除旧数据是安全的
+            // 清除旧数据
             let old_snapshot = store.snapshot();
             for (id, _) in old_snapshot {
                 store.remove(id);

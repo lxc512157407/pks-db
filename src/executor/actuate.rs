@@ -217,24 +217,28 @@ impl DsqpExecutor {
             )));
         }
 
-        if let Ok(mut sandbox) = SANDBOX.lock() {
-            let agent_ids: Vec<String> =
-                sandbox.list().iter().map(|p| p.agent_id.clone()).collect();
-            if !agent_ids.is_empty() {
-                let mut allowed = false;
-                for agent_id in &agent_ids {
-                    let result = sandbox.check(agent_id, "actuate_script", "script_log");
-                    if result.allowed {
-                        allowed = true;
-                        break;
-                    }
+        let mut sandbox = match SANDBOX.lock() {
+            Ok(sandbox) => sandbox,
+            Err(poisoned) => {
+                tracing::error!("SANDBOX 锁中毒，恢复并继续 actuate_script 权限检查");
+                poisoned.into_inner()
+            }
+        };
+        let agent_ids: Vec<String> = sandbox.list().iter().map(|p| p.agent_id.clone()).collect();
+        if !agent_ids.is_empty() {
+            let mut allowed = false;
+            for agent_id in &agent_ids {
+                let result = sandbox.check(agent_id, "actuate_script", "script_log");
+                if result.allowed {
+                    allowed = true;
+                    break;
                 }
-                if !allowed {
-                    return Err(PksError::PermissionDenied(format!(
-                        "沙箱拒绝执行脚本: {}（无任何策略授权 actuate_script 操作）",
-                        name
-                    )));
-                }
+            }
+            if !allowed {
+                return Err(PksError::PermissionDenied(format!(
+                    "沙箱拒绝执行脚本: {}（无任何策略授权 actuate_script 操作）",
+                    name
+                )));
             }
         }
 

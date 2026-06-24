@@ -18,12 +18,12 @@
 //! - 过滤视图（条件匹配）
 
 use crate::storage::materialized_view_helpers::incremental_update;
-use crate::storage::observer::{register_observer, unregister_observer};
+use crate::storage::observer::ObserverSystem;
 use crate::storage::pks_backend::CompactValue;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 
 /// 物化视图定义
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -87,7 +87,10 @@ static VIEWS: once_cell::sync::Lazy<RwLock<HashMap<String, MaterializedViewState
     once_cell::sync::Lazy::new(|| RwLock::new(HashMap::new()));
 
 /// 创建物化视图
-pub fn create_view(definition: ViewDefinition) -> Result<String, String> {
+pub fn create_view(
+    observers: &Arc<ObserverSystem>,
+    definition: ViewDefinition,
+) -> Result<String, String> {
     let view_name = definition.name.clone();
     let source_table = definition.source_table.clone();
     let view_type = definition.view_type.clone();
@@ -105,17 +108,11 @@ pub fn create_view(definition: ViewDefinition) -> Result<String, String> {
     // 注册 observer：源表变更时增量更新视图
     let obs_name = view_name.clone();
     let obs_view_type = view_type.clone();
-    let observer_id = register_observer(&source_table, move |event| {
-        // B122: 锁失败时记录 error，而非静默忽略导致视图更新丢失
-        let mut views = match VIEWS.write() {
-            Ok(v) => v,
-            Err(e) => {
-                tracing::error!(error = %e, "B122: 物化视图 write 锁中毒，增量更新丢失");
-                return;
+    let observer_id = observers.register_observer(&source_table, move |event| {
+        if let Ok(mut views) = VIEWS.write() {
+            if let Some(state) = views.get_mut(&obs_name) {
+                incremental_update(&mut state.data, &obs_view_type, event);
             }
-        };
-        if let Some(state) = views.get_mut(&obs_name) {
-            incremental_update(&mut state.data, &obs_view_type, event);
         }
     });
 
@@ -125,15 +122,9 @@ pub fn create_view(definition: ViewDefinition) -> Result<String, String> {
         data: initial_data,
     };
 
-    // B122: 锁失败时记录 error，而非静默忽略导致视图创建丢失
-    let mut views = match VIEWS.write() {
-        Ok(v) => v,
-        Err(e) => {
-            tracing::error!(error = %e, "B122: 物化视图 create_view write 锁中毒");
-            return Ok(format!("警告: 物化视图 '{}' 创建失败（锁中毒）", view_name));
-        }
-    };
-    views.insert(view_name.clone(), state);
+    if let Ok(mut views) = VIEWS.write() {
+        views.insert(view_name.clone(), state);
+    }
 
     Ok(format!(
         "物化视图 '{}' 创建成功，监听表 '{}'",
@@ -145,15 +136,8 @@ pub fn create_view(definition: ViewDefinition) -> Result<String, String> {
 ///
 /// H68: 查询输出时将 CompactValue 转回 serde_json::Value（输出边界转换）
 pub fn query_view(name: &str) -> Option<ViewQueryResult> {
-    // B122: 锁失败时记录 error 并返回 None，而非静默忽略
-    let views = match VIEWS.read() {
-        Ok(v) => v,
-        Err(e) => {
-            tracing::error!(error = %e, view = name, "B122: 物化视图 query_view read 锁中毒");
-            return None;
-        }
-    };
-    views.get(name).map(|state| match &state.data {
+    if let Ok(views) = VIEWS.read() {
+        views.get(name).map(|state| match &state.data {
             ViewData::Rows(rows) => {
                 // H68: CompactValue → Value（输出边界）
                 let json_rows: Vec<HashMap<String, Value>> = rows
@@ -176,6 +160,9 @@ pub fn query_view(name: &str) -> Option<ViewQueryResult> {
                 ViewQueryResult::Aggregate(result)
             }
         })
+    } else {
+        None
+    }
 }
 
 /// 查询结果
@@ -186,24 +173,30 @@ pub enum ViewQueryResult {
 }
 
 /// 删除物化视图
-pub fn drop_view(name: &str) -> bool {
-    if let Ok(mut views) = VIEWS.write() {
-        if let Some(state) = views.remove(name) {
-            unregister_observer(state.observer_id);
-            true
-        } else {
+pub fn drop_view(observers: &Arc<ObserverSystem>, name: &str) -> bool {
+    match VIEWS.write() {
+        Ok(mut views) => {
+            if let Some(state) = views.remove(name) {
+                observers.unregister_observer(state.observer_id);
+                true
+            } else {
+                false
+            }
+        }
+        Err(e) => {
+            tracing::error!(error = ?e, view = name, "B122: drop_view 写锁中毒，视图未删除");
             false
         }
-    } else {
-        false
     }
 }
 
 /// 列出所有视图
 pub fn list_views() -> Vec<ViewDefinition> {
-    if let Ok(views) = VIEWS.read() {
-        views.values().map(|s| s.definition.clone()).collect()
-    } else {
-        vec![]
+    match VIEWS.read() {
+        Ok(views) => views.values().map(|s| s.definition.clone()).collect(),
+        Err(e) => {
+            tracing::error!(error = ?e, "B122: list_views 读锁中毒，返回空列表");
+            vec![]
+        }
     }
 }

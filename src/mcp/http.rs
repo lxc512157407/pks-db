@@ -18,7 +18,7 @@
 ///   - MAX_BODY_SIZE: 32MB（防止内存耗尽 DoS）
 ///   - MAX_BATCH_COUNT: 1000（防止批量请求耗尽线程池）
 ///
-/// 用法：pks-db --mcp-http 0.0.0.0:3000
+/// 用法：pks-db --mcp-http 127.0.0.1:3000
 use crate::engine::PksDb;
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
@@ -43,7 +43,7 @@ use super::server::McpServer;
 const MAX_BODY_SIZE: usize = 32 * 1024 * 1024;
 
 /// 最大批量请求数量
-const MAX_BATCH_COUNT: usize = 1000;
+pub(super) const MAX_BATCH_COUNT: usize = 1000;
 
 /// B39: 最大并发连接数（防止 Slowloris / 连接数 OOM）
 const MAX_CONCURRENT_CONNECTIONS: usize = 1024;
@@ -61,13 +61,23 @@ pub async fn serve_http(
     let server = Arc::new(McpServer::new(db));
     let sessions = Arc::new(SessionManager::new());
 
-    // 铁律 20：从环境变量读取 API Key
+    // 铁律 20：从环境变量读取 API Key。非 loopback 监听默认必须认证。
     let api_key = std::env::var("PKS_MCP_API_KEY").ok();
+    let insecure_dev = std::env::var("PKS_MCP_ALLOW_INSECURE")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    if api_key.is_none() && !addr.ip().is_loopback() && !insecure_dev {
+        return Err(Box::new(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "PKS_MCP_API_KEY is required when MCP HTTP listens on a non-loopback address",
+        )));
+    }
     if api_key.is_some() {
         eprintln!("  Authentication: API Key enabled (PKS_MCP_API_KEY)");
+    } else if insecure_dev {
+        eprintln!("  WARNING: PKS_MCP_ALLOW_INSECURE enabled — running without authentication!");
     } else {
-        eprintln!("  WARNING: PKS_MCP_API_KEY not set — running without authentication!");
-        eprintln!("           Set PKS_MCP_API_KEY=<secret> to enable Bearer token auth.");
+        eprintln!("  Authentication: disabled for loopback-only development server");
     }
     let api_key = Arc::new(api_key);
 
@@ -239,29 +249,33 @@ async fn handle_mcp_post(
     
     let session_id = extract_or_create_session(&req, sessions);
 
-    // 再读取 body（限制最大大小）
-    let body = match req.collect().await {
-        Ok(collected) => {
-            let bytes = collected.to_bytes();
-            if bytes.len() > MAX_BODY_SIZE {
+    // 流式读取 body：累计超过上限立即拒绝，避免 collect() 先聚合完整请求体
+    let mut body = Vec::new();
+    let mut incoming = req.into_body();
+    while let Some(frame_result) = incoming.frame().await {
+        let frame = match frame_result {
+            Ok(frame) => frame,
+            Err(e) => {
                 return Ok(json_response(
                     StatusCode::BAD_REQUEST,
                     &json!({
                         "jsonrpc": "2.0", "id": null,
-                        "error": { "code": -32700, "message": format!("Body too large: {} bytes (max {})", bytes.len(), MAX_BODY_SIZE) }
+                        "error": { "code": -32700, "message": format!("Body read error: {}", e) }
                     }),
                 ));
             }
-            bytes
-        }
-        Err(e) => {
-            return Ok(json_response(
-                StatusCode::BAD_REQUEST,
-                &json!({
-                    "jsonrpc": "2.0", "id": null,
-                    "error": { "code": -32700, "message": format!("Body read error: {}", e) }
-                }),
-            ));
+        };
+        if let Some(chunk) = frame.data_ref() {
+            if body.len().saturating_add(chunk.len()) > MAX_BODY_SIZE {
+                return Ok(json_response(
+                    StatusCode::BAD_REQUEST,
+                    &json!({
+                        "jsonrpc": "2.0", "id": null,
+                        "error": { "code": -32700, "message": format!("Body too large: exceeds {} bytes", MAX_BODY_SIZE) }
+                    }),
+                ));
+            }
+            body.extend_from_slice(chunk);
         }
     };
     let body_str = match std::str::from_utf8(&body) {
@@ -344,7 +358,7 @@ async fn handle_mcp_delete(
 }
 
 /// 处理批量 JSON-RPC 请求
-fn handle_batch(body_str: &str, server: &McpServer) -> serde_json::Value {
+pub(super) fn handle_batch(body_str: &str, server: &McpServer) -> serde_json::Value {
     let requests: Vec<serde_json::Value> = match serde_json::from_str(body_str) {
         Ok(arr) => arr,
         Err(e) => {

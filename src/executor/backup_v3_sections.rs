@@ -9,22 +9,6 @@
 //! - TextIndex 仅备份表名列表，恢复时从 KV 行扫描重建（避免序列化整个倒排索引）
 //! - GraphIndex 导出 heavy_edges（重量级边），恢复时逐条 add_edge
 
-/// B117: name_len 上限（64KB），防止恶意备份文件导致内存分配攻击
-const MAX_NAME_LEN: usize = 64 * 1024;
-/// B118: json_len 上限（100MB），防止恶意备份文件导致堆内存耗尽
-const MAX_JSON_LEN: usize = 100 * 1024 * 1024;
-
-/// B117/B118: 校验长度字段是否在上限范围内
-fn check_len(len: usize, max: usize, field: &str) -> PksResult<()> {
-    if len > max {
-        return Err(PksError::Internal(format!(
-            "B117/B118: {} 长度 {} 超出上限 {}（文件可能已损坏）",
-            field, len, max
-        )));
-    }
-    Ok(())
-}
-
 use super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
 use serde_json::json;
@@ -125,7 +109,6 @@ impl DsqpExecutor {
         for _ in 0..num_graphs {
             r.read_exact(&mut buf4).map_err(Self::io_err)?;
             let name_len = u32::from_le_bytes(buf4) as usize;
-            check_len(name_len, MAX_NAME_LEN, "KG graph name_len")?;
             let mut name_buf = vec![0u8; name_len];
             r.read_exact(&mut name_buf).map_err(Self::io_err)?;
             let graph_name = String::from_utf8(name_buf)
@@ -133,7 +116,6 @@ impl DsqpExecutor {
 
             r.read_exact(&mut buf4).map_err(Self::io_err)?;
             let json_len = u32::from_le_bytes(buf4) as usize;
-            check_len(json_len, MAX_JSON_LEN, "KG json_len")?;
             let mut json_buf = vec![0u8; json_len];
             r.read_exact(&mut json_buf).map_err(Self::io_err)?;
 
@@ -162,7 +144,6 @@ impl DsqpExecutor {
         for _ in 0..num_tables {
             r.read_exact(&mut buf4).map_err(Self::io_err)?;
             let name_len = u32::from_le_bytes(buf4) as usize;
-            check_len(name_len, MAX_NAME_LEN, "Text table name_len")?;
             let mut name_buf = vec![0u8; name_len];
             r.read_exact(&mut name_buf).map_err(Self::io_err)?;
             let table_name = String::from_utf8(name_buf)
@@ -224,7 +205,6 @@ impl DsqpExecutor {
         for _ in 0..num_tables {
             r.read_exact(&mut buf4).map_err(Self::io_err)?;
             let name_len = u32::from_le_bytes(buf4) as usize;
-            check_len(name_len, MAX_NAME_LEN, "Graph table name_len")?;
             let mut name_buf = vec![0u8; name_len];
             r.read_exact(&mut name_buf).map_err(Self::io_err)?;
             let table_name = String::from_utf8(name_buf)
@@ -232,7 +212,6 @@ impl DsqpExecutor {
 
             r.read_exact(&mut buf4).map_err(Self::io_err)?;
             let json_len = u32::from_le_bytes(buf4) as usize;
-            check_len(json_len, MAX_JSON_LEN, "Graph json_len")?;
             let mut json_buf = vec![0u8; json_len];
             r.read_exact(&mut json_buf).map_err(Self::io_err)?;
 

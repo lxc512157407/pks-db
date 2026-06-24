@@ -118,6 +118,9 @@ impl GpuExecutorRouter {
         dim: usize,
     ) -> Vec<f32> {
         use std::sync::atomic::Ordering;
+        if dim == 0 {
+            return Vec::new();
+        }
         let count = data.len() / dim;
         let threshold = GPU_DISTANCE_THRESHOLD.load(Ordering::Relaxed);
         if count >= threshold && is_gpu_available() {

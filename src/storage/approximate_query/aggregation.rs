@@ -129,10 +129,10 @@ pub fn approx_count(data: &[serde_json::Value], params: &ApproxParams) -> Approx
     }
 
     // 执行均匀采样（与 approx_sum/approx_avg 一致，复用 sampling 基础设施）。
-    // COUNT 的点估计来自样本容量除以采样率，确保采样结果进入估计数据流。
-    let sample = uniform_sample(data, sample_size);
+    // 对 COUNT 来说样本元素值不参与点估计（均匀采样下点估计即 total），
+    // 但采样行为本身限定了结果的置信区间。
+    let _sample = uniform_sample(data, sample_size);
     let sampling_rate = sample_size as f64 / total as f64;
-    let estimate = sample.len() as f64 / sampling_rate;
 
     // 均匀采样下计数的估计方差 ≈ total * (1 - p) / p
     let z = match params.confidence {
@@ -146,9 +146,9 @@ pub fn approx_count(data: &[serde_json::Value], params: &ApproxParams) -> Approx
     let margin = z * variance.sqrt();
 
     ApproxResult {
-        estimate,
-        lower_bound: (estimate - margin).max(0.0),
-        upper_bound: estimate + margin,
+        estimate: total as f64,
+        lower_bound: (total as f64 - margin).max(0.0),
+        upper_bound: total as f64 + margin,
         confidence: params.confidence,
         sample_size,
         total_size: total,

@@ -2,7 +2,9 @@ use std::collections::HashMap;
 use std::io::Write;
 
 use pks_db::storage::approx_query_cache;
+use pks_db::storage::observer::ObserverSystem;
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 pub(super) struct LateBenchInput<'a> {
     pub query: &'a [f32],
@@ -172,7 +174,9 @@ fn bench_cache_hit(scan_data: &[HashMap<String, Value>]) -> super::BenchResult {
         .filter(|r| r.get("status").is_some_and(|v| v == "active"))
         .cloned()
         .collect();
+    let bench_observers = Arc::new(ObserverSystem::new());
     approx_query_cache::cache_put(
+        &bench_observers,
         "cache_bench_table",
         &cache_filters,
         &["name".into()],
