@@ -6,10 +6,11 @@
 /// - VectorMerge: HNSW 索引合并（HNSW-Merger）
 /// - CreateView / DropView / QueryView: 增量物化视图（DBSP）
 mod helpers;
+mod drop_table;
 
 use super::DsqpExecutor;
 use crate::error::PksResult;
-use crate::protocol::{DsqpErrorCode, DsqpRequest, DsqpResponse, DsqpSuggestion};
+use crate::protocol::{DsqpErrorCode, DsqpRequest, DsqpResponse};
 use crate::storage::pks_backend::Row;
 use crate::storage::vector::VectorId;
 
@@ -240,138 +241,8 @@ impl DsqpExecutor {
             ..Default::default()
         })
     }
-
-    /// 删除表（DROP TABLE）— 带安全检查
-    ///
-    /// 三层安全检查：
-    /// 1. 表存在性检查：表不存在则返回 TableNotFound
-    /// 2. 数据量检查：表有数据时要求 confirm="force"
-    /// 3. 依赖检查：其他表通过 relation_graph 引用本表时拒绝删除
-    pub fn execute_drop_table(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
-        let table = &req.table;
-
-        if table.is_empty() {
-            return Ok(DsqpResponse {
-                status: "error".into(),
-                data: vec![],
-                total: Some(0),
-                operation: "drop_table".into(),
-                table: String::new(),
-                error: Some("表名不能为空".into()),
-                error_code: Some(DsqpErrorCode::TableNotFound),
-                ..Default::default()
-            });
-        }
-
-        if self.entity_graph.get(table).is_none() {
-            return Ok(DsqpResponse {
-                status: "error".into(),
-                data: vec![],
-                total: Some(0),
-                operation: "drop_table".into(),
-                table: table.clone(),
-                error: Some(format!("表 '{}' 不存在，无法删除", table)),
-                error_code: Some(DsqpErrorCode::TableNotFound),
-                ..Default::default()
-            });
-        }
-
-        let row_count = self.storage.count(table).unwrap_or(0);
-        let confirm = req.confirm.as_deref().unwrap_or("");
-
-        if row_count > 0 && confirm != "force" {
-            return Ok(DsqpResponse {
-                status: "error".into(),
-                data: vec![],
-                total: Some(row_count),
-                operation: "drop_table".into(),
-                table: table.clone(),
-                error: Some(format!(
-                    "表 '{}' 包含 {} 条数据，删除将永久丢失。如确认删除，请添加 \"confirm\": \"force\"",
-                    table, row_count
-                )),
-                error_code: Some(DsqpErrorCode::ConfirmRequired),
-                retryable: Some(true),
-                suggestion: Some(DsqpSuggestion {
-                    message: format!(
-                        "表 {} 有 {} 条数据，如需强制删除请设置 confirm=force",
-                        table, row_count
-                    ),
-                    corrected_query: None,
-                }),
-                ..Default::default()
-            });
-        }
-
-        // 检查关系依赖
-        let dependents: Vec<String> = {
-            let adj = self.relation_graph.adjacency.read();
-            adj.iter()
-                .filter(|(src, _)| src.as_str() != table)
-                .filter_map(|(src, edges)| {
-                    if edges.iter().any(|e| &e.target_table == table) {
-                        Some(src.clone())
-                    } else {
-                        None
-                    }
-                })
-                .collect()
-        };
-
-        if !dependents.is_empty() {
-            return Ok(DsqpResponse {
-                status: "error".into(),
-                data: vec![],
-                total: Some(dependents.len() as u64),
-                operation: "drop_table".into(),
-                table: table.clone(),
-                error: Some(format!(
-                    "表 '{}' 被以下表引用：{}，请先删除这些表的关系定义",
-                    table,
-                    dependents.join(", ")
-                )),
-                error_code: Some(DsqpErrorCode::TableNotFound),
-                suggestion: Some(DsqpSuggestion {
-                    message: format!("需先解除依赖关系：{} → {}", dependents.join(", "), table),
-                    corrected_query: None,
-                }),
-                ..Default::default()
-            });
-        }
-
-        // 执行删除
-        self.storage.drop_table(table)?;
-        self.entity_graph.remove(table);
-        crate::entity::remove_entity(&self.entity_graph, &self.relation_graph, table);
-        self.clear_plan_cache();
-
-        if let Ok(mut vs) = self.vector_stores.write() {
-            vs.remove(table);
-        }
-        if let Ok(mut ti) = self.text_indexes.write() {
-            ti.remove(table);
-        }
-        if let Ok(mut di) = self.dedup_indexes.write() {
-            di.remove(table);
-        }
-
-        let mut result = HashMap::new();
-        result.insert("table".into(), json!(table));
-        result.insert("dropped".into(), json!(true));
-        result.insert("rows_deleted".into(), json!(row_count));
-
-        Ok(DsqpResponse {
-            status: "success".into(),
-            data: vec![result],
-            total: Some(1),
-            operation: "drop_table".into(),
-            table: table.clone(),
-            error: None,
-            error_code: None,
-            ..Default::default()
-        })
-    }
-
+    // B62: execute_drop_table moved to drop_table.rs (tie-lv 3, 56 lines)
+    // Removed 122-line inline impl to eliminate duplication (tie-lv 22)
     /// 查询物化视图（O(1) 直接返回缓存结果）
     pub fn execute_query_view(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         use crate::storage::materialized_view;

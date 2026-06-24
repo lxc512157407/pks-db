@@ -3,7 +3,7 @@
 > **生成时间**：2026-06-24
 > **验证方法**：7 个并行子代理逐项读取 `src/` 真实源码，不信任原文档 `[x]` 标记
 > **目的**：对原审计文档 `NON_CRYPTO_AUDIT_2026-06-23.md` 中标注 `[x]` 但实际未修复/部分修复的 33 项，提供**经源码核实**的真实修复方案
-> **状态**：✅ 全部代码缺陷已修复。仅以下项标为技术债/设计决策：A1（GPU OnceLock）、#72/#74（MCP 权限插件）、P2 表 #92、P3 表 #87/#89/#110/#111/#123、P4 表 #47
+> **状态**：✅ 本文档中已标代码修复项经二次审查后补齐真实修复；A1（GPU OnceLock）、#72/#74（MCP 权限插件）、P2 表 #92、P3 表 #87/#89/#110/#111/#123、P4 表 #47 仍按技术债/设计决策跟踪。
 
 ---
 
@@ -31,7 +31,7 @@
 
 ### #54 Saga/Pipeline filters `unwrap_or_default` 全表操作 ✅ 已修复
 
-**当前真实状态**：[tools_transact.rs:45-83](file:///d:/UGit/nnd-all/pks-db/src/mcp/server/tools_transact.rs) Saga 分支和 [tools_transact.rs:122-144](file:///d:/UGit/nnd-all/pks-db/src/mcp/server/tools_transact.rs) Pipeline 分支均已将 `unwrap_or_default()` 改为 `map_err(...)?` 模式，反序列化失败时拒绝整个请求。
+**当前真实状态**：[tools_transact.rs:45-83](file:///f:/datachain/pks-db/src/mcp/server/tools_transact.rs) Saga 分支和 [tools_transact.rs:122-144](file:///f:/datachain/pks-db/src/mcp/server/tools_transact.rs) Pipeline 分支均已将 `unwrap_or_default()` 改为 `map_err(...)?` 模式；Saga `compensations` 反序列化失败也会返回错误，拒绝整个请求。
 
 ---
 
@@ -96,7 +96,7 @@
 
 #### #15 水印 save_state 仍静默吞错 ✅ 已修复
 
-**当前**：[watermark.rs:213-216](file:///d:/UGit/nnd-all/pks-db/src/storage/vector/watermark.rs) `let _ = self.save_state()` 已改为 `if let Err(e) = ... { tracing::warn!(...); }`。
+**当前**：[watermark.rs:213-216](file:///f:/datachain/pks-db/src/storage/vector/watermark.rs) `embed()` 已改为 `self.save_state()?`，水印状态持久化失败会向调用方传播错误，不再仅记录日志后继续成功。
 
 ---
 
@@ -168,8 +168,8 @@
 | **#74** | 环境变量白名单默认全开放 | **已决策**：#72 的插件体系同步解决，插件注册时声明所需操作权限。当前默认行为维持不变，标注为技术债 |
 | **#80** | `#[allow(unreachable_patterns)]` 仍保留 | 保留 `#[allow]` 可接受（有注释说明是向前兼容防御），但兜底分支应返回 `Err` 而非 `Ok(error_response)` |
 | **#92** | 用排名倒数 `1/(i+1)` 替代 id hash | 排名倒数比 id hash 好，但仍非向量相似度。如实现向量相似度成本高，标注为已知近似方案即可 |
-| **#98** | dim%m!=0 时 debug_assert + error 但继续编码 | ✅ 已修复：`IvfPqIndex::new` 在 release 下执行 `assert!(dim % m == 0)`，不满足直接拒绝创建索引 |
-| **#100** | 非法码值加了 warn 但仍返回 0.0 | ✅ 已修复：`asymmetric_distance` 检测非法码后返回 `f32::MAX`，损坏向量不参与近邻排序 |
+| **#98** | dim%m!=0 时 debug_assert/assert 触发 panic | ✅ 已修复：`IvfPqIndex::new` 返回 `Result<Self, String>`；配置非法返回 `Err`，router 禁用 IVF-PQ 并回退 HNSW-only，不再 panic |
+| **#100** | 非法码值加了 warn 但仍返回 0.0 | ✅ 已修复：`turbo_quant` 与 `diskann/pq` 两处 `asymmetric_distance` 均检测非法码后返回 `f32::MAX`，损坏向量不参与近邻排序 |
 | **#101** | 维度不匹配加了 warn 但仍 zip 截断 | 应改为：维度不匹配时返回 f32::MAX（最大距离=最不相似），而非截断计算错误距离 |
 
 ---

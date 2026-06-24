@@ -81,8 +81,24 @@ impl PqCodec {
     }
 
     /// Asymmetric distance estimation (query not compressed, PQ code lookup)
+    ///
+    /// B100 全局修复（铁律 8）：非法量化码必须返回最大距离 f32::MAX，
+    /// 使损坏向量不参与近邻排序。原实现静默跳过 → total_dist=0.0（最相似），
+    /// 导致损坏数据被错误地排在最前。
     pub fn asymmetric_distance(&self, query: &[f32], code: &[u8]) -> f32 {
         assert!(self.trained);
+        // B100: 先检测非法码，任一码值越界即返回最大距离
+        for (s, &code_byte) in code.iter().enumerate().take(self.config.num_subspaces) {
+            if (code_byte as usize) >= self.codebooks[s].len() {
+                tracing::error!(
+                    subspace = s,
+                    code_byte = code_byte,
+                    codebook_len = self.codebooks[s].len(),
+                    "B100: 非法量化码值，返回 f32::MAX（损坏向量不参与近邻）"
+                );
+                return f32::MAX;
+            }
+        }
         if self.config.metric_code == 2 {
             return self.asymmetric_distance_ip(query, code);
         }
@@ -92,20 +108,19 @@ impl PqCodec {
         for (s, &code_byte) in code.iter().enumerate().take(num_subspaces) {
             let offset = s * sub_dim;
             let sub_query = &query[offset..offset + sub_dim];
-            let centroid_id = code_byte as usize;
-            if centroid_id < self.codebooks[s].len() {
-                let centroid = &self.codebooks[s][centroid_id];
-                total_dist += sub_query
-                    .iter()
-                    .zip(centroid.iter())
-                    .map(|(a, b)| (a - b) * (a - b))
-                    .sum::<f32>();
-            }
+            let centroid = &self.codebooks[s][code_byte as usize];
+            total_dist += sub_query
+                .iter()
+                .zip(centroid.iter())
+                .map(|(a, b)| (a - b) * (a - b))
+                .sum::<f32>();
         }
         total_dist
     }
 
     /// 内积距离的非对称距离估计（-dot product）
+    ///
+    /// 调用方已通过 asymmetric_distance 的 B100 检查，此处无需重复校验。
     fn asymmetric_distance_ip(&self, query: &[f32], code: &[u8]) -> f32 {
         let num_subspaces = self.config.num_subspaces;
         let sub_dim = self.config.sub_dim();
@@ -113,15 +128,12 @@ impl PqCodec {
         for (s, &code_byte) in code.iter().enumerate().take(num_subspaces) {
             let offset = s * sub_dim;
             let sub_query = &query[offset..offset + sub_dim];
-            let centroid_id = code_byte as usize;
-            if centroid_id < self.codebooks[s].len() {
-                let centroid = &self.codebooks[s][centroid_id];
-                total_dot += sub_query
-                    .iter()
-                    .zip(centroid.iter())
-                    .map(|(a, b)| a * b)
-                    .sum::<f32>();
-            }
+            let centroid = &self.codebooks[s][code_byte as usize];
+            total_dot += sub_query
+                .iter()
+                .zip(centroid.iter())
+                .map(|(a, b)| a * b)
+                .sum::<f32>();
         }
         -total_dot
     }

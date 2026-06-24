@@ -32,6 +32,9 @@ pub use g2::{
 pub use key::Sm9MasterKey;
 /// SM9 用户私钥
 pub use key::Sm9UserKey;
+/// Benchmark 专用：验签热路径 Montgomery 全链路配对
+#[doc(hidden)]
+pub use pairing::bench_verify_pairing_mont;
 /// SM9 点加法
 pub use pairing::ec_add;
 /// SM9 椭圆曲线标量乘法
@@ -40,9 +43,6 @@ pub use pairing::scalar_mul_ec;
 pub use pairing::scalar_mul_ec_public;
 /// SM9 R-ate 配对 e(P, Q)：G1 × G2 → GT
 pub use pairing::sm9_pairing;
-/// Benchmark 专用：验签热路径 Montgomery 全链路配对
-#[doc(hidden)]
-pub use pairing::bench_verify_pairing_mont;
 /// SM9 配对可用性检查
 pub use pairing::sm9_pairing_available;
 /// SM9 R-ate 配对（G1×G1，调试用）

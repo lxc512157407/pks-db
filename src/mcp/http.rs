@@ -229,7 +229,7 @@ async fn handle_mcp_post(
         .unwrap_or("application/json")
         .to_string();
     let want_sse = accept.contains("text/event-stream");
-    
+
     // 检查 Content-Length 是否超过上限（防止内存耗尽）
     if let Some(content_len) = req.headers().get("content-length") {
         if let Ok(len_str) = content_len.to_str() {
@@ -246,7 +246,7 @@ async fn handle_mcp_post(
             }
         }
     }
-    
+
     let session_id = extract_or_create_session(&req, sessions);
 
     // 流式读取 body：累计超过上限立即拒绝，避免 collect() 先聚合完整请求体
@@ -277,7 +277,7 @@ async fn handle_mcp_post(
             }
             body.extend_from_slice(chunk);
         }
-    };
+    }
     let body_str = match std::str::from_utf8(&body) {
         Ok(s) => s,
         Err(_) => {

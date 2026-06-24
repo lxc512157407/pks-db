@@ -4,7 +4,7 @@
 //! 使用 HTTP POST 请求，支持 OpenAI 兼容格式。
 //!
 //! 需要启用 feature "remote-embed"（引入 reqwest 依赖）。
-//! 未启用时回退到 DummyProvider 实现。
+//! 未启用时返回错误，禁止静默回退或 panic。
 
 use super::*;
 use std::collections::HashMap;
@@ -117,12 +117,12 @@ impl RemoteProvider {
 }
 
 impl EmbeddingProvider for RemoteProvider {
-    fn embed(&self, text: &str) -> Vec<f32> {
+    fn embed(&self, text: &str) -> Result<Vec<f32>, String> {
         let hash = Self::text_hash(text);
 
         // 检查缓存
         if let Some(cached) = crate::lock_util::lock_or_recover(&self.cache).get(&hash) {
-            return cached.clone();
+            return Ok(cached.clone());
         }
 
         // 实际 HTTP 调用（需要 remote-embed feature）
@@ -131,11 +131,14 @@ impl EmbeddingProvider for RemoteProvider {
             match self.call_remote_api(text) {
                 Ok(vec) => {
                     crate::lock_util::lock_or_recover(&self.cache).insert(hash, vec.clone());
-                    return vec;
+                    Ok(vec)
                 }
                 Err(e) => {
                     self.degraded.store(true, std::sync::atomic::Ordering::Relaxed);
-                    panic!("B127: Remote embedding failed，禁止静默降级为 DummyProvider: {}", e);
+                    Err(format!(
+                        "B127: Remote embedding failed，禁止静默降级为 DummyProvider: {}",
+                        e
+                    ))
                 }
             }
         }
@@ -143,9 +146,7 @@ impl EmbeddingProvider for RemoteProvider {
         #[cfg(not(feature = "remote-embed"))]
         {
             self.degraded.store(true, std::sync::atomic::Ordering::Relaxed);
-            panic!(
-                "B127: RemoteProvider 已配置但 remote-embed feature 未启用，禁止静默降级为 DummyProvider"
-            );
+            Err("B127: RemoteProvider 已配置但 remote-embed feature 未启用，禁止静默降级为 DummyProvider".to_string())
         }
     }
 

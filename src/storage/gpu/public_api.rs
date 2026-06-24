@@ -93,7 +93,8 @@ pub(crate) fn batch_distance_cpu(query: &[f32], data: &[f32], dim: usize) -> Vec
 pub fn batch_sm2_scalar_mul(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> Sm2MulResult {
     #[cfg(feature = "gpu")]
     {
-        if let Some(result) = with_gpu_lock(|ctx| ctx.batch_sm2_scalar_mul(scalars, base_x, base_y)) {
+        if let Some(result) = with_gpu_lock(|ctx| ctx.batch_sm2_scalar_mul(scalars, base_x, base_y))
+        {
             if let Ok((rx, ry, ri)) = result {
                 return Sm2MulResult {
                     result_x: rx,
@@ -152,7 +153,8 @@ fn batch_sm2_scalar_mul_cpu(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> 
 pub fn batch_sm9_scalar_mul(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> Sm9MulResult {
     #[cfg(feature = "gpu")]
     {
-        if let Some(result) = with_gpu_lock(|ctx| ctx.batch_sm9_scalar_mul(scalars, base_x, base_y)) {
+        if let Some(result) = with_gpu_lock(|ctx| ctx.batch_sm9_scalar_mul(scalars, base_x, base_y))
+        {
             if let Ok((rx, ry, ri)) = result {
                 return Sm9MulResult {
                     result_x: rx,

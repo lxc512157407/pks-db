@@ -37,19 +37,18 @@ impl super::McpServer {
                 let saga_steps: Vec<crate::storage::saga::SagaStep> = steps_arr
                     .iter()
                     .map(|s| {
-                        let step_name = s
-                            .get("name")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("");
+                        let step_name = s.get("name").and_then(|v| v.as_str()).unwrap_or("");
                         // B54: filters/data 反序列化失败必须拒绝请求，避免静默全表操作
                         let filters: HashMap<String, Value> = match s.get("filters") {
-                            Some(v) => serde_json::from_value(v.clone())
-                                .map_err(|e| format!("step '{}' filters 反序列化失败: {}", step_name, e))?,
+                            Some(v) => serde_json::from_value(v.clone()).map_err(|e| {
+                                format!("step '{}' filters 反序列化失败: {}", step_name, e)
+                            })?,
                             None => HashMap::new(),
                         };
                         let data: HashMap<String, Value> = match s.get("data") {
-                            Some(v) => serde_json::from_value(v.clone())
-                                .map_err(|e| format!("step '{}' data 反序列化失败: {}", step_name, e))?,
+                            Some(v) => serde_json::from_value(v.clone()).map_err(|e| {
+                                format!("step '{}' data 反序列化失败: {}", step_name, e)
+                            })?,
                             None => HashMap::new(),
                         };
                         Ok(crate::storage::saga::SagaStep {
@@ -121,19 +120,18 @@ impl super::McpServer {
                 let pipe_steps: Vec<crate::storage::pipeline::PipelineStep> = steps_arr
                     .iter()
                     .map(|s| {
-                        let step_name = s
-                            .get("name")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("");
+                        let step_name = s.get("name").and_then(|v| v.as_str()).unwrap_or("");
                         // B54: filters/data 反序列化失败必须拒绝请求
                         let filters: HashMap<String, Value> = match s.get("filters") {
-                            Some(v) => serde_json::from_value(v.clone())
-                                .map_err(|e| format!("step '{}' filters 反序列化失败: {}", step_name, e))?,
+                            Some(v) => serde_json::from_value(v.clone()).map_err(|e| {
+                                format!("step '{}' filters 反序列化失败: {}", step_name, e)
+                            })?,
                             None => HashMap::new(),
                         };
                         let data: HashMap<String, Value> = match s.get("data") {
-                            Some(v) => serde_json::from_value(v.clone())
-                                .map_err(|e| format!("step '{}' data 反序列化失败: {}", step_name, e))?,
+                            Some(v) => serde_json::from_value(v.clone()).map_err(|e| {
+                                format!("step '{}' data 反序列化失败: {}", step_name, e)
+                            })?,
                             None => HashMap::new(),
                         };
                         Ok(crate::storage::pipeline::PipelineStep {

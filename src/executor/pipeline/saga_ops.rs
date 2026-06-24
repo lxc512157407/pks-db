@@ -17,7 +17,10 @@ impl DsqpExecutor {
         if pending.is_empty() {
             return Ok(());
         }
-        tracing::error!("L10: 发现 {} 条未完成 saga 日志，拒绝启动新 saga", pending.len());
+        tracing::error!(
+            "L10: 发现 {} 条未完成 saga 日志，拒绝启动新 saga",
+            pending.len()
+        );
         Err(PksError::TransactionError(format!(
             "发现 {} 条未完成 saga 日志，请先完成恢复后再执行新 saga",
             pending.len()
@@ -172,7 +175,8 @@ impl DsqpExecutor {
                     ) {
                         let compensation_results =
                             self.run_saga_compensations(req, &completed_names, &snapshots)?;
-                        let complete_result = SagaExecutor::mark_saga_complete(&journal_path, &saga_id);
+                        let complete_result =
+                            SagaExecutor::mark_saga_complete(&journal_path, &saga_id);
                         return Err(PksError::StorageError(format!(
                             "saga journal 写入失败: {}; compensation_results={:?}; mark_complete={:?}",
                             journal_err, compensation_results, complete_result
@@ -207,9 +211,8 @@ impl DsqpExecutor {
         }
 
         // 全部成功
-        SagaExecutor::mark_saga_complete(&journal_path, &saga_id).map_err(|e| {
-            PksError::StorageError(format!("saga 完成标记写入失败: {}", e))
-        })?;
+        SagaExecutor::mark_saga_complete(&journal_path, &saga_id)
+            .map_err(|e| PksError::StorageError(format!("saga 完成标记写入失败: {}", e)))?;
         let result = SagaExecutor::success(step_results);
         Ok(Self::build_saga_success_response(result, &req.table))
     }

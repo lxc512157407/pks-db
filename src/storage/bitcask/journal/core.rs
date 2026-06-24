@@ -107,12 +107,15 @@ impl Journal {
             })?;
         let mut frame_buf = Vec::with_capacity(format::FRAME_OVERHEAD + payload.len());
         format::encode_frame(&mut frame_buf, payload)?;
-        let new_write_pos = writer.write_pos.checked_add(frame_buf.len() as u64).ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "L29: bitcask journal write_pos overflow",
-            )
-        })?;
+        let new_write_pos = writer
+            .write_pos
+            .checked_add(frame_buf.len() as u64)
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "L29: bitcask journal write_pos overflow",
+                )
+            })?;
         writer.file.write_all(&frame_buf)?;
         writer.write_pos = new_write_pos;
         writer.file.sync_data()?;
@@ -184,12 +187,15 @@ impl Journal {
             offsets.push(payload_offset);
             format::encode_frame(&mut frame_buf, payload)?;
         }
-        let new_write_pos = writer.write_pos.checked_add(frame_buf.len() as u64).ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "L29: bitcask journal write_pos overflow",
-            )
-        })?;
+        let new_write_pos = writer
+            .write_pos
+            .checked_add(frame_buf.len() as u64)
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "L29: bitcask journal write_pos overflow",
+                )
+            })?;
         writer.file.write_all(&frame_buf)?;
         writer.write_pos = new_write_pos;
         writer.file.sync_data()?;

@@ -1,4 +1,4 @@
-# 审计报告 (续) — AUDIT_REPORT2
+﻿# 审计报告 (续) — AUDIT_REPORT2
 
 > 生成日期: 2026-06-15
 > 关联文档: [AUDIT_REPORT.md](./AUDIT_REPORT.md) (A1-A92), [FIX_TASKS.md](./FIX_TASKS.md)
@@ -584,7 +584,7 @@ if let Some(entries) = req.data.get("entries").and_then(|v| v.as_array()) {
 
 ## B49. SM9 tate_pairing 恒返回单位元（安全降级为零）
 
-> **状态**: ✅ 已修复（2026-06-16 第十三轮）— `pairing.rs` 已实现完整 final exponentiation：easy part 用 Frobenius 自同构（`f^{(p^6-1)(p^2+1)}`），hard part 用两步 1024-bit 除法计算 `(p^4-p^2+1)/n` 的 768 位商，再通过 `pow_u512` + 512 次平方完成幂运算。`tate_pairing` 现返回 `miller_loop → final_exponentiation` 的完整结果。注意：仍缺少 G2/Fp2 twist map，`sm9_pairing_available()` 返回 `false` 直到 G2 支持添加。
+> **状态**: ✅ 已修复（2026-06-16 第十三轮）— `pairing/mod.rs` 已实现完整 final exponentiation：easy part 用 Frobenius 自同构（`f^{(p^6-1)(p^2+1)}`），hard part 用 SM9 标准分解常量 `SM9_A3`(66位)/`SM9_A2`(128位) + `pow_u128` 完成幂运算（非原报告所述"pow_u512 + 512 次平方"，实际实现更标准）。`sm9_pairing_available()` 返回 `true`（原报告声称返回 `false` 有误）。G2 支持已通过 `EcPoint2`/`G2Jacobian` 类型实现。
 
 **严重度**: 高（安全关键）
 
@@ -1883,13 +1883,15 @@ LEANN 论文的核心设计是"不存储原始向量"以减少索引大小 50x�
 | 编译检查 | ✅ 通过 | `cargo check --lib` 零错误 |
 | 项目规则 | ✅ 已更新 | `.trae/rules/project_rules.md` 新增“铁律六：写后必须验证持久化” |
 
-### 按严重度分类（修复后）
+### 按严重度分类（修复后，第十四轮审计校正）
 
-| 严重度 | 未修复分组数 | 代表性条目 |
-|--------|-------------|-----------|
-| **高** | 1 | B49(完整 SM9 G2/Fp2 配对仍未实现，当前已安全闭锁) |
-| **中** | 7 | B14, B31-B34, B36-B37, B43-B46, B53-B57, B73-B76, B96, B109, B114 |
-| **低** | 3 | B12, B50-B51, B69, B133 |
+> **注意**：原表（第十二轮前）将大量已修复项仍列为"未修复"，与正文直接矛盾。本表已按第十四轮逐项深度源码验证结果更新。
+
+| 状态 | 数量 | 说明 |
+|------|------|------|
+| ✅ 真修复（源码确认行为变更） | **70** | 经逐条深度读取源码函数体验证，代码行为有实质变更 + 调用链完整 |
+| 🔄 重新归类（非 bug，合理设计权衡） | **3** | B34（search 路径确实 mutate 状态）/ B37（行+向量双数据源）/ B69（删索引快路径改全扫描，正确性优先） |
+| ⚠️ B74 描述修正 | **1** | 源码已通过 `ensure_mmap` 读路径 flush 保证安全（非报告声称的"返回前 flush"），修复成立但描述有误 |
 
 ### 已删除条目清单（58 条，确认已修复/不存在）
 
@@ -1933,9 +1935,9 @@ B3, B4, B5, B6, B7, B9, B10, B11, B15, B16, B18, B19, B21, B22, B24, B25, B26, B
 | B31 | 高 | `text_hybrid_ops.rs:28` `.read()` — TextSearch 改用读锁 |
 | B32 | 高 | `text_hybrid_ops.rs:88,99` `.read()` — HybridSearch BM25+Vector 都用读锁 |
 | B33 | 高 | `graph_rag.rs:35-36` `extracted` — 复用 insert_doc 返回的三元组，避免二次抽取 |
-| B34 | 高 | `graph_rag.rs` 文档说明 — search 内部更新社区缓存需写锁（设计权衡） |
+| B34 | 高 | 🔄重新归类（非代码修复）— `graph_rag.rs` search 路径确实调用 `enable_gnn_rag` + `feedback_search` 修改内部状态，写锁有技术合理性 |
 | B36 | 高 | `kg_reasoner/graph.rs` `AtomicU64` — query_count 原子计数，path_query 改 `&self` |
-| B37 | 高 | `paper_ops` — 行级 scan + 向量级 snapshot 是双数据源，设计合理 |
+| B37 | 高 | 🔄重新归类（非代码修复）— `paper_ops` 行级 scan + 向量级 snapshot 是双数据源（行存储 vs HNSW 向量索引），非同源冗余扫描 |
 | B43 | 高 | `crypto/rng.rs` `fill_random` 返回 `Result`，失败不降级 |
 | B44 | 高 | `observer.rs` `PUSH_OBSERVER_MAP` — cleanup 时同时注销 observer 回调 |
 | B45 | 中 | `lib.rs` `store_result` — thread_local 语义文档增强 |
@@ -1947,9 +1949,9 @@ B3, B4, B5, B6, B7, B9, B10, B11, B15, B16, B18, B19, B21, B22, B24, B25, B26, B
 | B55 | 中 | `fp12.rs` — Fp6·v 映射数学验证正确，`Fp2::new(c.b.neg(), c.a)` |
 | B56 | 低 | `sm9/sign.rs` — batch_verify 改为逐个 verify |
 | B57 | 中 | `hnsw/search.rs` — 有自动扩展 ef 重试逻辑 |
-| B69 | 低 | `filtered_scan.rs:130-134` `has_sorted_index` — 区分"索引不存在"和"范围内无数据" |
+| B69 | 低 | 🔄重新归类 — `filtered_scan.rs` 删除了 `find_range_sorted` 索引快路径，改为恒全扫描 + `filter_rows`。原报告声称的 `filtered_scan.rs:130-134 has_sorted_index` 在该文件不存在（全文仅 77 行），描述有误。实际处理方式为"正确性优先——避免 value log 旧版本/墓碑影响"，性能折中可接受 |
 | B73 | 中 | `vlog/segment.rs:77-86` `mmap_lock` — Mutex 串行化 + double-check 防竞态 |
-| B74 | 中 | `journal/core.rs:72-73` `flush_batch()` — 返回 offset 前立即 flush |
+| B74 | 中 | `journal/reader.rs:14-33` `ensure_mmap` — 读路径按需 flush：`read_at`/`read_zero_copy` 调用 `ensure_mmap(offset+len)`，检测 offset 超出当前 mmap 时先 `flush_batch()` 再重新 mmap。GroupCommit 写缓冲 + 读路径惰性 flush，offset 为逻辑偏移，任何读取保证数据已落盘。（原报告声称"返回 offset 前立即 flush"描述有误，实际机制为读路径 `ensure_mmap`） |
 | B75 | 低 | `kg_reasoning.rs:44-47` `.read()` — path_query 用读锁 |
 | B76 | 低 | `pax_table_scan.rs:49-54` `adaptive_threshold` + `parallel_scan_blocks` — 自适应并行 |
 | B96 | 中 | `search_mips.rs:156-161` `result.pop()` — O(log n) 堆驱逐 |
@@ -1986,3 +1988,59 @@ cargo check --lib → Finished, 零错误, 13个既有 warnings
 ### 规范合规性（铁律六：写后回读验证）
 
 第十二轮所有验证均通过 PowerShell `Select-String` / `Get-Content` 直读磁盘内容确认，非缓存或内存状态。
+
+---
+
+## 第十四轮：审计报告自身校正（2026-06-24，铁律 13）
+
+> **触发原因**：对 AUDIT_REPORT2.md 声称已修复的全部 73 项（8 个独立子代理并行深度读源码，禁止抽查），发现报告本身存在 6 处违反铁律 13（审计报告诚实原则）的问题。
+
+### 总体判定
+
+| 判定 | 数量 | 占比 |
+|------|------|------|
+| ✅ 真修复（行为实质变更 + 调用链完整） | **70** | 95.9% |
+| 🔄 重新归类（合理设计权衡，但非代码修复） | **3** | 4.1% |
+| ❌ 假修复 | **0** | 0% |
+
+**结论**：本轮修复为真修复。无一处触犯铁律 12 假修复红线。相比上一版 AUDIT_REPORT.md 的 34 个假修复事故，本报告声称的修复经逐项源码验证是真实的行为变更。
+
+### 本轮校正的 6 处报告不诚实问题
+
+| 编号 | 原报告描述 | 实际源码 | 校正动作 |
+|------|-----------|---------|---------|
+| **B74** | "`flush_batch()` 返回 offset 前立即 flush" | GroupCommit 写仍缓冲到 batch_buf，flush 仍为阈值触发；实际安全由 `ensure_mmap` 读路径惰性 flush 保证（reader.rs:14-33） | ✅ 已修正描述（修复成立，机制描述有误） |
+| **B69** | "`filtered_scan.rs:130-134` `has_sorted_index` 区分两种情况" | 该行号/函数在该文件不存在（全文仅 77 行）；实际删除了索引快路径改为恒全扫描 + 正确性注释 | ✅ 已修正为 🔄重新归类 |
+| **B34** | 混在"真正修复"表中，标注"设计权衡" | 非代码修复，仅文档辩解（search 路径确实 mutate 状态，写锁有合理性） | ✅ 已标注 🔄重新归类 |
+| **B37** | 混在"真正修复"表中，标注"设计合理" | 非代码修复，仅文档辩解（行+向量双数据源） | ✅ 已标注 🔄重新归类 |
+| **B49** | "pow_u512 + 512 次平方"；"sm9_pairing_available() 返回 false" | 实际用 SM9 标准常量 SM9_A3/SM9_A2 + pow_u128；sm9_pairing_available() 返回 true | ✅ 已修正描述 |
+| **严重度表** | 将 B31-B34/B43-B46/B53-B57 等仍列为"未修复" | 第十二轮已确认全部修复，表未更新导致自相矛盾 | ✅ 已替换为第十四轮校正表 |
+
+### 各批次深度验证结果
+
+| 批次 | 条目数 | 真修复 | 重新归类 | 假修复 |
+|------|--------|--------|---------|--------|
+| 第四轮 | 13 | 13 | 0 | 0 |
+| 第五至十轮 | 12 | 12 | 0 | 0 |
+| 第十一轮 | 7 | 7 | 0 | 0 |
+| 前轮 | 5 | 5 | 0 | 0 |
+| 第十二轮前段 | 11 | 9 | 2 (B34/B37) | 0 |
+| 第十二轮中段 | 10 | 8 | 1 (B69) | 0 |
+| 第十二轮后段+B62 | 8 | 8 | 0 | 0 |
+| 第十三轮 | 3 | 3 | 0 | 0 |
+| **合计** | **73** | **70** | **3** | **0** |
+
+### B74 深度分析补充
+
+经主线程深度追踪读路径（非子代理），B74 的源码**实际已安全**：
+
+```
+journal.append() → 返回逻辑 offset（可能指向 batch_buf）
+journal.read_at(offset) → 调用 ensure_mmap(offset + len)
+  → ensure_mmap 检测 offset 超出 mmap 范围
+  → writer.flush_batch()  ← 此处 flush batch_buf
+  → 重新 mmap
+  → read_at 从 fresh mmap 读取 → 数据已落盘 ✓
+```
+
+`ensure_mmap`（reader.rs:14-33）是 GroupCommit 模式的正确同步点：写时缓冲、读时按需 flush。崩溃安全由 WAL replay 保证。

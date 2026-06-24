@@ -7,7 +7,6 @@
 use crate::entity::{EntityDef, RelationGraph};
 use crate::error::PksResult;
 use crate::protocol::{DsqpBatchTransaction, DsqpRequest, DsqpResponse};
-use serde_json::Value;
 use crate::storage::alt_index::AltIndexManager;
 use crate::storage::bm25::TextPostingIndex;
 use crate::storage::camal_tuner::CamalTuner;
@@ -16,11 +15,12 @@ use crate::storage::graph_stream::GraphStreamIndex;
 use crate::storage::kg_reasoner::KgManager;
 use crate::storage::learned_index::AdaptiveRouter;
 use crate::storage::pks_backend::StorageBackend;
-use crate::storage::ChangeBus;
 use crate::storage::text_dedup::TextDedupIndex;
 use crate::storage::vector::VectorStore;
+use crate::storage::ChangeBus;
 use dashmap::DashMap;
 use parking_lot::Mutex as PLMutex;
+use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
@@ -79,9 +79,7 @@ pub struct DsqpExecutor {
     /// 浜嬪姟寮€濮嬫椂闂存槧灏?(txn_id 鈫?Instant)
     pub(crate) txn_start_times: RwLock<HashMap<String, std::time::Instant>>,
     /// DiskANN indices mapped by table name — S-3: instance-ized from global static
-    pub(crate) diskann_indices: RwLock<
-        HashMap<String, crate::storage::diskann::DiskAnnIndex>,
-    >,
+    pub(crate) diskann_indices: RwLock<HashMap<String, crate::storage::diskann::DiskAnnIndex>>,
     /// 瀹炰緥绾х浆涔犵姸鎬侊紙Plan 4 Phase 3锛欶ransQL寮曟搸 + WorkloadTuner锛?
     pub(crate) learning_state: super::learning::TableLearningState,
     /// 基础监控计数器（Plan 10 M1/M2：实例级查询数 + 延迟累计）

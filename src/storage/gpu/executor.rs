@@ -98,7 +98,9 @@ impl GpuExecutorRouter {
             gpu: if is_gpu_available() {
                 super::types::GpuContext::new()
                     .ok()
-                    .map(|ctx| GpuExecutorImpl { ctx: std::sync::Mutex::new(ctx) })
+                    .map(|ctx| GpuExecutorImpl {
+                        ctx: std::sync::Mutex::new(ctx),
+                    })
             } else {
                 None
             },

@@ -16,7 +16,7 @@ impl Drop for GpuContext {
             let fences = [self.fence];
             let wait_result = self.device.wait_for_fences(
                 &fences,
-                true,                  // wait_all
+                true, // wait_all
                 GPU_DROP_WAIT_TIMEOUT.as_nanos() as u64,
             );
             if let Err(e) = wait_result {

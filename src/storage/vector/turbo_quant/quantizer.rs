@@ -52,10 +52,7 @@ impl TurboQuantizer {
 
     /// 从量化码重建向量（近似）
     pub fn dequantize(&self, codes: &[u8], norm: f32) -> Vec<f32> {
-        let rotated: Vec<f32> = codes
-            .iter()
-            .map(|&c| self.codebook[c as usize])
-            .collect();
+        let rotated: Vec<f32> = codes.iter().map(|&c| self.codebook[c as usize]).collect();
         let normalized = Self::apply_rotation_inv(&self.rotation_matrix, &rotated);
         normalized.iter().map(|x| x * norm).collect()
     }

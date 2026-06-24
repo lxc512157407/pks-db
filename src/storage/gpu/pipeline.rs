@@ -168,7 +168,10 @@ impl DualBufferPipeline {
             let start = chunk_idx * chunk_vecs * dim;
             let end = ((chunk_idx + 1) * chunk_vecs * dim).min(data.len());
             let chunk_data = &data[start..end];
-            let ctx = self.ctx.lock().map_err(|e| format!("GPU context mutex poisoned: {}", e))?;
+            let ctx = self
+                .ctx
+                .lock()
+                .map_err(|e| format!("GPU context mutex poisoned: {}", e))?;
             let chunk_distances = ctx.batch_distance_l2(query, chunk_data, dim)?;
             drop(ctx);
             all_distances.extend(chunk_distances);

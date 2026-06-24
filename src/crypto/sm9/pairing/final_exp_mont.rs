@@ -161,10 +161,10 @@ fn final_exp_easy_mont(f: &Fp12Mont, fc: &FrobeniusConsts) -> Fp12Mont {
     // 优化：t = f^{p^6-1} = conj(f) / f = conj(f)² / norm(f)
     // norm(f) = a² - b²·v ∈ Fp6
     // 内联计算消除冗余 sqr（conj(f)² 和 norm 共享 a²、b²）
-    let a_sq = f.a.sqr();               // 1 Fp6 sqr
-    let b_sq = f.b.sqr();               // 1 Fp6 sqr
-    let b_sq_v = b_sq.mul_by_v();       // b²·v
-    let ab = f.a.mul(&f.b);             // 1 Fp6 mul
+    let a_sq = f.a.sqr(); // 1 Fp6 sqr
+    let b_sq = f.b.sqr(); // 1 Fp6 sqr
+    let b_sq_v = b_sq.mul_by_v(); // b²·v
+    let ab = f.a.mul(&f.b); // 1 Fp6 mul
 
     // conj(f)² = (a - b·w)² = (a² + b²·v, -2ab)
     let conj_sq_a = a_sq.add(&b_sq_v);
@@ -172,14 +172,10 @@ fn final_exp_easy_mont(f: &Fp12Mont, fc: &FrobeniusConsts) -> Fp12Mont {
 
     // norm(f) = a² - b²·v
     let norm = a_sq.sub(&b_sq_v);
-    let norm_inv = norm.inv();          // Fp6 逆
+    let norm_inv = norm.inv(); // Fp6 逆
 
     // t = conj(f)² / norm(f)
-    let t = Fp12Mont::from_fp6(
-        conj_sq_a.mul(&norm_inv),
-        conj_sq_b.mul(&norm_inv),
-        f.p(),
-    );
+    let t = Fp12Mont::from_fp6(conj_sq_a.mul(&norm_inv), conj_sq_b.mul(&norm_inv), f.p());
     // t^{p²}：线性变换替代 pow(p²) 的 512 次循环
     let t_p2 = t.frobenius_p2_fast(&fc.gamma1, &fc.gamma2, &fc.delta);
     t_p2.mul(&t)

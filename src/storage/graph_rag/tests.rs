@@ -159,16 +159,16 @@ fn test_graph_rerank() {
 #[test]
 fn test_graph_rag_engine_insert_and_search() {
     let mut engine = GraphRagEngine::new(32);
-    engine.insert_doc(1, "machine learning uses neural networks for deep learning");
-    engine.insert_doc(2, "rust programming language uses ownership model");
-    engine.insert_doc(3, "database contains records and uses indexing");
-    engine.insert_doc(4, "neural networks enables machine learning applications");
-    engine.insert_doc(5, "deep learning is part of machine learning");
+    engine.insert_doc(1, "machine learning uses neural networks for deep learning").expect("insert_doc 应成功");
+    engine.insert_doc(2, "rust programming language uses ownership model").expect("insert_doc 应成功");
+    engine.insert_doc(3, "database contains records and uses indexing").expect("insert_doc 应成功");
+    engine.insert_doc(4, "neural networks enables machine learning applications").expect("insert_doc 应成功");
+    engine.insert_doc(5, "deep learning is part of machine learning").expect("insert_doc 应成功");
 
     assert!(engine.doc_count() >= 5);
     assert!(engine.kg_stats().num_triples > 0, "should have extracted triples");
 
-    let results = engine.search("machine learning neural networks", 3);
+    let results = engine.search("machine learning neural networks", 3).expect("search 应成功");
     assert!(!results.is_empty(), "should return results");
 
     let found_ids: Vec<u64> = results.iter().map(|r| r.doc_id).collect();
@@ -179,10 +179,10 @@ fn test_graph_rag_engine_insert_and_search() {
 #[test]
 fn test_graph_rag_engine_communities() {
     let mut engine = GraphRagEngine::new(32);
-    engine.insert_doc(1, "rust uses ownership and borrowing");
-    engine.insert_doc(2, "ownership is part of rust memory safety");
-    engine.insert_doc(3, "database indexing uses b-tree structures");
-    engine.insert_doc(4, "b-tree is common in database systems");
+    engine.insert_doc(1, "rust uses ownership and borrowing").expect("insert_doc 应成功");
+    engine.insert_doc(2, "ownership is part of rust memory safety").expect("insert_doc 应成功");
+    engine.insert_doc(3, "database indexing uses b-tree structures").expect("insert_doc 应成功");
+    engine.insert_doc(4, "b-tree is common in database systems").expect("insert_doc 应成功");
 
     let communities = engine.get_communities();
     assert!(!communities.is_empty(), "should detect communities");
@@ -193,10 +193,10 @@ fn test_graph_rag_engine_communities() {
 #[test]
 fn test_graph_rag_result_score_breakdown() {
     let mut engine = GraphRagEngine::new(32);
-    engine.insert_doc(1, "rust programming language");
-    engine.insert_doc(2, "python programming language");
+    engine.insert_doc(1, "rust programming language").expect("insert_doc 应成功");
+    engine.insert_doc(2, "python programming language").expect("insert_doc 应成功");
 
-    let results = engine.search("rust programming", 2);
+    let results = engine.search("rust programming", 2).expect("search 应成功");
     if !results.is_empty() {
         assert!(results[0].score > 0.0);
         assert!(results[0].score_breakdown.rrf_score >= 0.0);
@@ -233,8 +233,8 @@ fn test_build_responses() {
 #[test]
 fn test_ripple_search_api() {
     let mut engine = GraphRagEngine::new(32);
-    engine.insert_doc(1, "alpha connects to beta");
-    engine.insert_doc(2, "beta connects to gamma");
+    engine.insert_doc(1, "alpha connects to beta").expect("insert_doc 应成功");
+    engine.insert_doc(2, "beta connects to gamma").expect("insert_doc 应成功");
 
     let ripple = engine.ripple_search(&["alpha".to_string()], &RippleConfig { max_hops: 3, ..Default::default() });
     assert!(!ripple.is_empty());
@@ -243,8 +243,8 @@ fn test_ripple_search_api() {
 #[test]
 fn test_entity_docs_api() {
     let mut engine = GraphRagEngine::new(32);
-    engine.insert_doc(1, "rust programming");
-    engine.insert_doc(2, "rust memory safety");
+    engine.insert_doc(1, "rust programming").expect("insert_doc 应成功");
+    engine.insert_doc(2, "rust memory safety").expect("insert_doc 应成功");
 
     let docs = engine.entity_docs("rust");
     assert!(!docs.is_empty(), "rust should be linked to docs");

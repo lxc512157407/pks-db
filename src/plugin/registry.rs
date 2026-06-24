@@ -59,7 +59,10 @@ mod tests {
             .register(Arc::new(RegistryTestPlugin))
             .expect("test plugin registration should succeed");
         let _ = catch_unwind(AssertUnwindSafe(|| {
-            let _guard = registry.plugins.write().expect("write lock should be available");
+            let _guard = registry
+                .plugins
+                .write()
+                .expect("write lock should be available");
             panic!("poison plugin registry lock");
         }));
         registry
@@ -312,7 +315,9 @@ impl PluginRegistry {
         let plugins = match self.plugins.read() {
             Ok(p) => p,
             Err(poisoned) => {
-                tracing::error!("L2: plugin registry read lock poisoned in list; recovering inner state");
+                tracing::error!(
+                    "L2: plugin registry read lock poisoned in list; recovering inner state"
+                );
                 poisoned.into_inner()
             }
         };
@@ -324,7 +329,9 @@ impl PluginRegistry {
         let plugins = match self.plugins.read() {
             Ok(p) => p,
             Err(poisoned) => {
-                tracing::error!("L2: plugin registry read lock poisoned in contains; recovering inner state");
+                tracing::error!(
+                    "L2: plugin registry read lock poisoned in contains; recovering inner state"
+                );
                 poisoned.into_inner()
             }
         };
@@ -336,7 +343,9 @@ impl PluginRegistry {
         let plugins = match self.plugins.read() {
             Ok(p) => p,
             Err(poisoned) => {
-                tracing::error!("L2: plugin registry read lock poisoned in count; recovering inner state");
+                tracing::error!(
+                    "L2: plugin registry read lock poisoned in count; recovering inner state"
+                );
                 poisoned.into_inner()
             }
         };
@@ -364,7 +373,9 @@ impl PluginRegistry {
         let plugins = match self.plugins.read() {
             Ok(p) => p,
             Err(poisoned) => {
-                tracing::error!("L2: plugin registry read lock poisoned in version; recovering inner state");
+                tracing::error!(
+                    "L2: plugin registry read lock poisoned in version; recovering inner state"
+                );
                 poisoned.into_inner()
             }
         };
@@ -379,7 +390,9 @@ impl PluginRegistry {
         let guard = match self.plugins.read() {
             Ok(p) => p,
             Err(poisoned) => {
-                tracing::error!("L2: plugin registry read lock poisoned in category_of; recovering inner state");
+                tracing::error!(
+                    "L2: plugin registry read lock poisoned in category_of; recovering inner state"
+                );
                 poisoned.into_inner()
             }
         };

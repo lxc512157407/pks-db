@@ -31,12 +31,7 @@ impl super::PksEngine {
     }
 
     /// B69: 提取 VLog 分离判断 + payload 编码（消除 insert 与 insert_many 重复）
-    fn encode_single_payload(
-        &self,
-        ns_id: u16,
-        key: &[u8],
-        value: &[u8],
-    ) -> EngineResult<Vec<u8>> {
+    fn encode_single_payload(&self, ns_id: u16, key: &[u8], value: &[u8]) -> EngineResult<Vec<u8>> {
         if self.vlog.should_separate(value.len()) {
             let vref = self.vlog.append(value)?;
             Ok(format::encode_vlog_insert_payload(

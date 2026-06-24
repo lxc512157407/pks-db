@@ -24,10 +24,12 @@ use std::time::Duration;
 /// 调用方通过 `embed()` / `embed_batch()` 获取向量。
 pub trait EmbeddingProvider: Send + Sync {
     /// 嵌入单条文本，返回向量
-    fn embed(&self, text: &str) -> Vec<f32>;
+    ///
+    /// B127 真正修复：远程嵌入失败必须通过 Result 传播，禁止 panic 或静默降级。
+    fn embed(&self, text: &str) -> Result<Vec<f32>, String>;
 
     /// 批量嵌入（攒批推理更高效）
-    fn embed_batch(&self, texts: &[&str]) -> Vec<Vec<f32>> {
+    fn embed_batch(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
         texts.iter().map(|t| self.embed(t)).collect()
     }
 
@@ -49,12 +51,12 @@ pub trait EmbeddingProvider: Send + Sync {
 pub struct PassthroughProvider;
 
 impl EmbeddingProvider for PassthroughProvider {
-    fn embed(&self, _text: &str) -> Vec<f32> {
-        Vec::new()
+    fn embed(&self, _text: &str) -> Result<Vec<f32>, String> {
+        Ok(Vec::new())
     }
 
-    fn embed_batch(&self, _texts: &[&str]) -> Vec<Vec<f32>> {
-        Vec::new()
+    fn embed_batch(&self, _texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
+        Ok(Vec::new())
     }
 
     fn dimension(&self) -> usize {
@@ -148,8 +150,8 @@ impl DummyProvider {
 }
 
 impl EmbeddingProvider for DummyProvider {
-    fn embed(&self, text: &str) -> Vec<f32> {
-        self.hash_to_vector(text)
+    fn embed(&self, text: &str) -> Result<Vec<f32>, String> {
+        Ok(self.hash_to_vector(text))
     }
 
     fn dimension(&self) -> usize {
@@ -309,13 +311,13 @@ impl RemoteProvider {
 }
 
 impl EmbeddingProvider for RemoteProvider {
-    fn embed(&self, text: &str) -> Vec<f32> {
+    fn embed(&self, text: &str) -> Result<Vec<f32>, String> {
         let hash = Self::text_hash(text);
 
         // 检查缓存
         if let Ok(mut cache) = self.cache.lock() {
             if let Some(cached) = cache.get(hash) {
-                return cached;
+                return Ok(cached);
             }
         }
 
@@ -327,21 +329,24 @@ impl EmbeddingProvider for RemoteProvider {
                     if let Ok(mut cache) = self.cache.lock() {
                         cache.insert(hash, vec.clone());
                     }
-                    return vec;
+                    Ok(vec)
                 }
                 Err(e) => {
-                    self.degraded.store(true, std::sync::atomic::Ordering::Relaxed);
-                    panic!("B127: Remote embedding failed，禁止静默降级为 DummyProvider: {}", e);
+                    self.degraded
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                    Err(format!(
+                        "B127: Remote embedding failed，禁止静默降级为 DummyProvider: {}",
+                        e
+                    ))
                 }
             }
         }
 
         #[cfg(not(feature = "remote-embed"))]
         {
-            self.degraded.store(true, std::sync::atomic::Ordering::Relaxed);
-            panic!(
-                "B127: RemoteProvider 已配置但 remote-embed feature 未启用，禁止静默降级为 DummyProvider"
-            );
+            self.degraded
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            Err("B127: RemoteProvider 已配置但 remote-embed feature 未启用，禁止静默降级为 DummyProvider".to_string())
         }
     }
 

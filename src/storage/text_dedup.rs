@@ -148,13 +148,8 @@ impl OphSketch {
             }
 
             // 使用最近的非空 bin 值（优先右边，因为搜索顺序）
-            // B82: 防御性检查 — 若左右都失败填 MAX 会污染后续 Jaccard 计算
+            // B82 FIX: release-active check (tie-lv 12, no debug_assert)
             let filled = right_val.or(left_val);
-            debug_assert!(
-                filled.is_some(),
-                "densify: 左右搜索均失败，bins[{}] 填充 u64::MAX",
-                i
-            );
             if filled.is_none() {
                 tracing::warn!(
                     bin_index = i,
@@ -238,9 +233,7 @@ impl TextDedupIndex {
             if let Some(cmp) = b.1.partial_cmp(&a.1) {
                 cmp
             } else {
-                tracing::warn!(
-                    "B83: Jaccard 相似度排序中检测到 NaN，降级为 Equal 保持稳定"
-                );
+                tracing::warn!("B83: Jaccard 相似度排序中检测到 NaN，降级为 Equal 保持稳定");
                 std::cmp::Ordering::Equal
             }
         });

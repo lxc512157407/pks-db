@@ -92,9 +92,8 @@ fn decode_hex_16(hex: &str) -> Option<[u8; SM4_KEY_SIZE]> {
 /// A-81 S-1 fix: OS 随机源失败时传播错误而非 panic，
 /// 由上层调用者决定安全策略（调用方应拒绝继续加密操作）。
 fn fill_random(buf: &mut [u8]) -> PksResult<()> {
-    fill_os_random(buf).map_err(|_| {
-        PksError::Internal("OS 随机源不可用，无法生成安全 nonce".into())
-    })
+    fill_os_random(buf)
+        .map_err(|_| PksError::Internal("OS 随机源不可用，无法生成安全 nonce".into()))
 }
 
 #[cfg(target_os = "windows")]

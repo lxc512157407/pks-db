@@ -14,7 +14,11 @@ fn serialize_step_results<T: Serialize>(results: &T, audit_id: &str) -> Value {
     match serde_json::to_value(results) {
         Ok(val) => val,
         Err(e) => {
-            tracing::error!("{}: step_results 序列化失败: {}; step_results 不可用", audit_id, e);
+            tracing::error!(
+                "{}: step_results 序列化失败: {}; step_results 不可用",
+                audit_id,
+                e
+            );
             json!({"error": format!("step_results unavailable: {}", e)})
         }
     }

@@ -161,8 +161,8 @@ impl SagaExecutor {
                 .read_exact(&mut data)
                 .map_err(|e| format!("读取日志记录体失败: {}", e))?;
 
-            let entry: SagaJournalEntry = bincode::deserialize(&data)
-                .map_err(|e| format!("反序列化日志条目失败: {}", e))?;
+            let entry: SagaJournalEntry =
+                bincode::deserialize(&data).map_err(|e| format!("反序列化日志条目失败: {}", e))?;
 
             if entry.step_name == "__completed__" {
                 completed_ids.insert(entry.saga_id.clone());

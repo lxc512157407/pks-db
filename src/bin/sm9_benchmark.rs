@@ -35,7 +35,11 @@ fn main() {
     p!("=== PKS-DB SM9 benchmark (iters={}) ===", iters);
     p!("BENCH_BUILD_TAG: {}", BENCH_BUILD_TAG);
     p!("pkg_version: {}", env!("CARGO_PKG_VERSION"));
-    p!("arch: {} | os: {}", std::env::consts::ARCH, std::env::consts::OS);
+    p!(
+        "arch: {} | os: {}",
+        std::env::consts::ARCH,
+        std::env::consts::OS
+    );
     p!("");
 
     // Init

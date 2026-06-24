@@ -134,7 +134,9 @@ impl super::PksEngine {
         field: &str,
         value: &serde_json::Value,
     ) -> Option<std::collections::HashSet<u16>> {
-        value.as_f64().map(|num| self.zone_map_candidates(field, num))
+        value
+            .as_f64()
+            .map(|num| self.zone_map_candidates(field, num))
     }
 
     /// B61: 用 ZoneMap 候选 Region 过滤倒排索引匹配的指针列表。
@@ -175,11 +177,7 @@ impl super::PksEngine {
     }
 
     /// B61: 将记录指针解引用为 `(key, value)` 键值对列表。
-    fn load_ptrs_to_kv(
-        &self,
-        ptrs: &[u64],
-        ns_id: u16,
-    ) -> EngineResult<Vec<(Vec<u8>, Vec<u8>)>> {
+    fn load_ptrs_to_kv(&self, ptrs: &[u64], ns_id: u16) -> EngineResult<Vec<(Vec<u8>, Vec<u8>)>> {
         let mut result = Vec::with_capacity(ptrs.len());
         for &ptr in ptrs {
             if let Some(value_bytes) = self.read_value_at(ptr, ns_id)? {
@@ -213,8 +211,10 @@ impl super::PksEngine {
             // 限制阈值范围 [0.05, 0.8]
             let clamped_threshold = new_threshold.clamp(0.05, 0.8);
 
-            self.zone_map_threshold
-                .store(clamped_threshold.to_bits(), std::sync::atomic::Ordering::Release);
+            self.zone_map_threshold.store(
+                clamped_threshold.to_bits(),
+                std::sync::atomic::Ordering::Release,
+            );
 
             tracing::debug!(
                 samples = stats.samples,
@@ -287,12 +287,8 @@ impl super::PksEngine {
         // ZoneMap 候选在下方的倒排路径中作为 ptr 过滤器使用。
 
         // B61: ZoneMap 过滤指针
-        let filtered_ptrs = Self::filter_ptrs_by_zonemap(
-            matched_ptrs,
-            &zone_candidates,
-            match_ratio,
-            threshold,
-        );
+        let filtered_ptrs =
+            Self::filter_ptrs_by_zonemap(matched_ptrs, &zone_candidates, match_ratio, threshold);
 
         // B61: 加载 kv 对 + 在线学习更新阈值
         let start = Instant::now();

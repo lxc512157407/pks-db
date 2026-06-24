@@ -210,9 +210,16 @@ impl VectorWatermark {
 
         self.watermark_data = data.to_vec();
         self.watermarked_nodes = transparent.into_iter().take(embedded_nodes).collect();
-        // B15: save_state 失败必须记录，否则重启后无法验证水印且无告警
+        // B15 真修复（铁律 9）：save_state 失败必须向上传播，让调用方决定是否回滚内存状态。
+        // 原实现仅 warn 日志后返回 Ok，导致内存水印已更新但持久化失败，重启后 verify 永远失败。
         if let Err(e) = self.save_state() {
-            tracing::warn!(error = %e, "B15: 水印状态持久化失败，重启后可能无法验证水印");
+            // 持久化失败：回滚内存状态，保证 in-memory 与磁盘一致
+            self.watermark_data.clear();
+            self.watermarked_nodes.clear();
+            return Err(format!(
+                "B15: 水印状态持久化失败，已回滚内存状态: {}",
+                e
+            ));
         }
 
         Ok(bit_idx)

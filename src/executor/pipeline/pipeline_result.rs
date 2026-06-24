@@ -14,7 +14,10 @@ fn serialize_pipeline_step_results<T: Serialize>(results: &T) -> Value {
     match serde_json::to_value(results) {
         Ok(val) => val,
         Err(e) => {
-            tracing::error!("L9: pipeline step_results 序列化失败: {}; step_results 不可用", e);
+            tracing::error!(
+                "L9: pipeline step_results 序列化失败: {}; step_results 不可用",
+                e
+            );
             json!({"error": format!("step_results unavailable: {}", e)})
         }
     }
@@ -32,7 +35,9 @@ mod tests {
         where
             S: Serializer,
         {
-            Err(serde::ser::Error::custom("forced pipeline serialization failure"))
+            Err(serde::ser::Error::custom(
+                "forced pipeline serialization failure",
+            ))
         }
     }
 

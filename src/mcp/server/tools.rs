@@ -39,8 +39,11 @@ impl super::McpServer {
         // 默认（未设置）为全开放，保持向后兼容；运维设置后仅允许白名单内操作
         // 例：PKS_MCP_ALLOWED_OPS="query,select" 将拒绝 write 类操作
         if let Ok(allowed) = std::env::var("PKS_MCP_ALLOWED_OPS") {
-            let allowed_set: std::collections::HashSet<&str> =
-                allowed.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+            let allowed_set: std::collections::HashSet<&str> = allowed
+                .split(',')
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .collect();
             if !allowed_set.is_empty() && !allowed_set.contains(op_str) {
                 return Err(format!(
                     "操作 '{}' 不在 MCP 允许列表中（PKS_MCP_ALLOWED_OPS={}）",

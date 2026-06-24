@@ -127,12 +127,12 @@ impl BenchSuite {
 
         let start = Instant::now();
         for text in &text_refs {
-            let _vec = mgr.embed(text);
+            let _vec = mgr.embed(text).expect("dummy embed 应成功");
         }
         self.record("Auto-Embed single (10K)", start, 10_000, "dim=64, FNV-1a hash");
 
         let start = Instant::now();
-        let batch = mgr.embed_batch(&text_refs);
+        let batch = mgr.embed_batch(&text_refs).expect("dummy batch embed 应成功");
         self.record("Auto-Embed batch (10K)", start, batch.len(), "dim=64, batch mode");
     }
 }
@@ -147,7 +147,7 @@ impl BenchSuite {
         let provider = DummyProvider::new(64);
         let vectors: Vec<(u64, Vec<f32>)> = self.data.iter().take(10_000).map(|r| {
             let text = format!("{}_{}", r.name, r.city);
-            (r.id as u64, provider.embed(&text))
+            (r.id as u64, provider.embed(&text).expect("dummy embed 应成功"))
         }).collect();
 
         let config = VamanaConfig::new(64, 16, 4, 1.2, DistanceMetric::Cosine);

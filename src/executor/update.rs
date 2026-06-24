@@ -74,7 +74,10 @@ impl DsqpExecutor {
             }
 
             // 5. 同步索引：清理旧索引，重建新索引（含 auto-embed）
-            let _index_write_guard = self.index_rebuild_lock.write().map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
+            let _index_write_guard = self
+                .index_rebuild_lock
+                .write()
+                .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
             self.remove_vector_index(&req.table, row.key);
             self.remove_text_index(&req.table, row.key);
             let mut row_data = data_map.clone();

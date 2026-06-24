@@ -39,7 +39,9 @@ impl DsqpExecutor {
         // B76: 锁失败必须传播错误，否则 TTL 僵尸检测失效
         self.txn_start_times()
             .write()
-            .map_err(|e| PksError::TransactionError(format!("获取事务时间表锁失败（begin）: {}", e)))?
+            .map_err(|e| {
+                PksError::TransactionError(format!("获取事务时间表锁失败（begin）: {}", e))
+            })?
             .insert(txn_id.clone(), std::time::Instant::now());
 
         tracing::info!(txn_id = %txn_id, table = %req.table, "事务已开始 (A63, L8 TTL={}s)", TXN_TTL_SECS);
@@ -86,7 +88,9 @@ impl DsqpExecutor {
         // B76: 锁失败必须传播错误，避免僵尸时间残留污染后续 TTL 检查
         self.txn_start_times()
             .write()
-            .map_err(|e| PksError::TransactionError(format!("获取事务时间表锁失败（commit）: {}", e)))?
+            .map_err(|e| {
+                PksError::TransactionError(format!("获取事务时间表锁失败（commit）: {}", e))
+            })?
             .remove(txn_id);
 
         tracing::info!(txn_id = %txn_id, table = %req.table, "事务已提交 (A63)");
@@ -138,7 +142,9 @@ impl DsqpExecutor {
         // B76: 锁失败必须传播错误
         self.txn_start_times()
             .write()
-            .map_err(|e| PksError::TransactionError(format!("获取事务时间表锁失败（rollback）: {}", e)))?
+            .map_err(|e| {
+                PksError::TransactionError(format!("获取事务时间表锁失败（rollback）: {}", e))
+            })?
             .remove(txn_id);
 
         // 3. 构建响应

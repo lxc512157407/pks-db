@@ -118,7 +118,7 @@ impl DsqpExecutor {
         let mgr = self.embed_manager().read().map_err(|e| {
             crate::error::PksError::Internal(format!("获取嵌入管理器锁失败: {}", e))
         })?;
-        let embedding = mgr.embed(text);
+        let embedding = mgr.embed(text)?;
         let provider_name = mgr.provider_name().to_string();
         let dim = mgr.dimension();
 
