@@ -22,7 +22,7 @@ PKS-DB SM9 性能已从最初 1.2s 级追到毫秒级。纯算法缓存层（L0-
 | **Phase 3E** | 分层缓存（g_precomp、Sm9Session、Q_ID） | 签名/wrap 走缓存；验签重复 ID 命中 | ★★★★ 已落地 |
 | **Phase 3F** | **Montgomery 域 final_exponentiation + Frobenius 线性变换 + 纯函数缓存** | **配对 11.9ms→2.2ms；验签 14.7ms→4.4ms** | ★★★★★ **已完成** |
 | **Phase 3G** | 汇编层最终验证（fused/blocked/batch9） | ❌ **三次实测均无收益**，封死 | —（不可行） |
-| **Phase 3H** | 算法批量优化（Fp6 Karatsuba / Cyclotomic / 固定基 Miller） | ⬜ 下一步 | 待评估 |
+| **Phase 3H** | 算法批量优化（Fp6 Karatsuba / Cyclotomic / 固定基 Miller） | 🚧 Fp6 Karatsuba 已完成（配对 2.7→2.6ms -3.7%，低于预期 -15~20%）；Cyclotomic/固定基 Miller 待评估 | 进行中 |
 | **Phase 4** | GPU 批量配对 | 仅吞吐专项 | ★★★ 远期 |
 
 ---
@@ -635,7 +635,7 @@ Phase 4 (GPU 批量) [Phase 3 后的吞吐专项]
 | 排名 | 优化项 | 类型 | 预期收益 | 风险 | 预期结果 | 状态 |
 |------|--------|------|---------|------|---------|------|
 | **1** | **固定基 Miller 预计算表** | 算法批量 | **-40~50%（miller loop）** | 中（改 Miller loop 结构） | 配对 → ~1.2ms | ⬜ 未开始 |
-| **2** | **Fp6 Karatsuba (9→6 mul)** | 算法 | **-15~20%** | 低（纯 Rust，公式成熟） | 配对 → 1.8ms | ⬜ 未开始 |
+| **2** | **Fp6 Karatsuba (9→6 mul)** | 算法 | 预期 -15~20% / **实际 -3.7%** | 低（纯 Rust，公式成熟） | 配对 2.7→2.6ms | ✅ **已完成** |
 | **3** | **Cyclotomic square** | 算法 | **-10~15%** | 中（需证明 f ∈ GT 群） | 配对 → 1.9ms | ⬜ 未开始 |
 | **4** | **FpMont::inv 域内化** | 算法 | **-5%** | 低 | 配对 → 2.1ms | ⬜ 未开始 |
 | ❌ | 汇编 MULX/ADCX/ADOX | 汇编 | 理论有效 | — | — | **封死**（§4.6） |
@@ -644,10 +644,13 @@ Phase 4 (GPU 批量) [Phase 3 后的吞吐专项]
 ### 推荐执行顺序
 
 ```
-先做 #2（Fp6 Karatsuba）  →  2.2ms → 1.8ms   低风险拿到 18%
-再做 #4（inv 域内化）     →  1.8ms → 1.7ms   顺手 5%
-再做 #3（Cyclotomic）     →  1.7ms → 1.5ms   中风险再 12%
-最后挑战 #1（固定基表）   →  1.5ms → 1.0ms   中风险冲刺 gmsm
+✅ #2 Fp6 Karatsuba 已完成  →  配对 2.7→2.6ms（-3.7%）
+   实际收益低于预期（-3.7% vs 预测 -15~20%），原因：Fp6Mont::mul 不是配对主瓶颈，
+   主要时间在 Miller loop 点运算和 final exp。
+   下一步应优先做 #1（固定基 Miller）——它直接优化 Miller loop 结构，预期 -40~50%。
+再做 #4（inv 域内化）     →  ~5% 顺手
+再做 #3（Cyclotomic）     →  ~10~15% 中风险
+最后挑战 #1（固定基表）   →  已提升为首要目标
 ```
 
 ### 副产品：Fp6 Karatsuba 内的汇编复活机会
@@ -725,6 +728,7 @@ cargo build --release --bin sm9_benchmark
 | 2026-06-23 | v2.9 | 继续对照 gmsm `gfpMul` 的 ADD/ADC carry 合并路径：`cios_msvc.rs` 将单 limb `add_product` 改为 MSVC inline asm `add/adc` 小块；`cargo check --lib --features manual-bench` 通过，独立 target dir 下 manual-bench field algebra 16/16 通过，micro benchmark 显示 asm experiment 0.254ms vs Rust baseline 0.195ms，暂不提升默认主路径；本机缺 Go 工具链，Go+asm benchmark 未能本地执行 |
 | 2026-06-24 | v2.10 | **逐段验证结论**：按"拆小 block 不维持整块 fused"思路，新建 `cios_block_msvc.rs`，只汇编化 4-limb 乘加链原语 `add_mul_vvw_4_at`（每 round 调 2 次共 8 次），m 计算/carry 合并保持 Rust。修复 asm carry bug（`xor` 清 CF 必须放在 `add` 之前）。同时定位旧 `cios_msvc.rs` 整块 fused asm 一直存在模板语法 bug（`[x0]`/`{r8}`）从未真正编译通过，弃用该模块。blocked 路径正确性通过（field 16/16 + KAT 7/7 + pairing 8/8）。**Benchmark 结论：blocked asm x10000=0.218ms vs Rust baseline 0.171ms，asm 仍慢 28%**；4×4 规模下 MULX 乘加链的 asm 边界开销（in/out 约束、指针装载）吃掉了 MULX 相对 MUL 的增益，LLVM 优化后的 Rust 已是该规模最优。后续 asm 投入应转向 Fp2/Fp6/Fp12 扩域层或 Karatsuba，而非继续打磨 4×4 乘加链 |
 | 2026-06-24 | v3.0 | **Phase 3F 完成 + 汇编封死 + 路线更新**：(1) Phase 3F Montgomery 域 final_exponentiation + Frobenius 线性变换 + OnceLock 纯函数缓存，配对 11.9ms→2.2ms（-81.5%），验签 14.7ms→4.4ms（-70%），24/24 测试通过。(2) Phase 3G 汇编层三轮最终验证：blocked asm 0.57x、BMI2+ADX auto-opt 1.00x、batch-9 CIOS 1.01x，汇编路线正式封死。(3) 修正历史日志中"fused asm 寄存器爆了"的不准确表述——fused 从未编译通过，寄存器压力是推测不是实测。(4) §7.1 重写下一步路线：剩余可行路径全部在算法层（Fp6 Karatsuba / Cyclotomic / 固定基 Miller / inv 域内化），按收益排序给出推荐执行顺序 |
+| 2026-06-24 | v3.1 | **Phase 3H 启动：Fp6 Karatsuba 完成**。将 `Fp6Mont::mul`（`montgomery/types/fp6.rs`）从朴素 9-mul schoolbook 改为 6-mul Karatsuba（公式与普通域 `Fp6::mul` 完全一致）。正确性：21/21 测试全通过（field algebra + KAT 7 + Fp12 等价性 6 + pairing 8）。Benchmark（LTO）：配对 2.7→2.6ms（-3.7%），签名 3.6→3.4ms（-5.6%），验签 5.9→5.7ms（-3.4%），wrap/unwrap 持平。实际收益远低于预测 -15~20%——根因：Fp6Mont::mul 不是配对瓶颈，主要时间在 Miller loop 点运算和 final exp。下一步重心转向 #1 固定基 Miller 预计算表（预期 -40~50%） |
 
 ---
 

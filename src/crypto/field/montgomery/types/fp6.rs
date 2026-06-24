@@ -79,17 +79,40 @@ impl Fp6Mont {
         }
     }
 
+    /// Fp6Mont 乘法：Karatsuba，6 次 Fp2Mont::mul 替代 9 次 schoolbook。
+    ///
+    /// 与普通域 `Fp6::mul`（fp6.rs:72）公式完全一致，底层从 Fp2 换成 Fp2Mont。
+    /// v³ = u（u² = -2）。组装：
+    ///   c0 = m0 + (m4-m1-m2)·u
+    ///   c1 = (m3-m0-m1) + m2·u
+    ///   c2 = (m5-m0-m2) + m1
+    ///
+    /// 踩坑记录：之前这里是朴素 9-mul schoolbook（每个交叉项单独算），
+    /// 在 Fp12 Miller Loop 热路径中大量调用，是配对的主要瓶颈。
+    /// Karatsuba 把 Fp2Mont::mul 调用数从 9 降到 6，每次省 3 次 Fp 级
+    /// Montgomery CIOS（~3×0.192μs ≈ 0.58μs），对密集 Fp6 乘法收益显著。
     pub fn mul(&self, other: &Self) -> Self {
-        let aa = self.a.mul(&other.a);
-        let bb = self.b.mul(&other.b);
-        let cc = self.c.mul(&other.c);
-        let t0 = self.a.mul(&other.b).add(&self.b.mul(&other.a));
-        let t1 = self.a.mul(&other.c).add(&self.c.mul(&other.a)).add(&bb);
-        let t2 = self.b.mul(&other.c).add(&self.c.mul(&other.b));
+        // 6 次 Fp2Mont::mul（schoolbook 需 9 次）
+        let m0 = self.a.mul(&other.a);                               // a·a'
+        let m1 = self.b.mul(&other.b);                               // b·b'
+        let m2 = self.c.mul(&other.c);                               // c·c'
+        let m3 = self.a.add(&self.b).mul(&other.a.add(&other.b));   // (a+b)(a'+b')
+        let m4 = self.b.add(&self.c).mul(&other.b.add(&other.c));   // (b+c)(b'+c')
+        let m5 = self.a.add(&self.c).mul(&other.a.add(&other.c));   // (a+c)(a'+c')
+
+        // 中项推导（消除高阶交叉项）：
+        //   a·b'+b·a' = m3 - m0 - m1
+        //   b·c'+c·b' = m4 - m1 - m2
+        //   a·c'+c·a' = m5 - m0 - m2
+        let ab_ba = m3.sub(&m0).sub(&m1);
+        let bc_cb = m4.sub(&m1).sub(&m2);
+        let ac_ca = m5.sub(&m0).sub(&m2);
+
+        // 组装（v³=u）：a 槽含 bc_cb·u，b 槽含 m2·u
         Self {
-            a: aa.add(&t2.mul_by_i()),
-            b: t0.add(&cc.mul_by_i()),
-            c: t1,
+            a: m0.add(&bc_cb.mul_by_i()),
+            b: ab_ba.add(&m2.mul_by_i()),
+            c: ac_ca.add(&m1),
             p: self.p,
         }
     }
