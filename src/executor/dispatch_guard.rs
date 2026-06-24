@@ -40,7 +40,10 @@ impl DsqpExecutor {
     pub(crate) fn check_sandbox(&self, req: &DsqpRequest) -> PksResult<()> {
         let mut sandbox = match SANDBOX.lock() {
             Ok(s) => s,
-            Err(_) => return Ok(()),
+            Err(poisoned) => {
+                tracing::error!("SANDBOX 锁中毒，恢复并继续沙箱权限检查");
+                poisoned.into_inner()
+            }
         };
         if sandbox.list().is_empty() {
             return Ok(());
@@ -83,53 +86,61 @@ impl DsqpExecutor {
 
     /// SM3 数据完整性哈希
     fn sm3_integrity_hash(&self, req: &DsqpRequest) {
-        if let Ok(guard) = CRYPTO_GUARD.lock() {
-            if let Some(ref crypto) = *guard {
-                let hash = crypto.hash_data(req.table.as_bytes());
-                if let Ok(mut lh) = LAST_INTEGRITY_HASH.write() {
-                    *lh = hash;
-                }
-                tracing::debug!(
-                    table = %req.table,
-                    op = %req.operation,
-                    "CryptoGuard SM3 完整性校验已执行"
-                );
+        let guard = match CRYPTO_GUARD.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => {
+                tracing::error!("CRYPTO_GUARD 锁中毒，恢复并继续 SM3 完整性检查");
+                poisoned.into_inner()
             }
+        };
+        if let Some(ref crypto) = *guard {
+            let hash = crypto.hash_data(req.table.as_bytes());
+            *crate::lock_util::write_or_recover(&LAST_INTEGRITY_HASH) = hash;
+            tracing::debug!(
+                table = %req.table,
+                op = %req.operation,
+                "CryptoGuard SM3 完整性校验已执行"
+            );
         }
     }
 
     /// SM9 签名验证
     fn sm9_signature_verify(&self, req: &DsqpRequest) -> PksResult<()> {
-        if let Ok(guard) = CRYPTO_GUARD.lock() {
-            if let Some(ref crypto) = *guard {
-                let payload = format!(
-                    "{}|{}|{}",
-                    req.operation,
-                    req.table,
-                    req.trace_id.as_deref().unwrap_or("")
-                );
-                match crypto.sm9_sign(payload.as_bytes()) {
-                    Ok(sig) => {
-                        let verified = crypto.sm9_verify(&sig, payload.as_bytes()).unwrap_or(false);
-                        tracing::debug!(
-                            table = %req.table,
-                            op = %req.operation,
-                            verified,
-                            "A57: SM9 sign/verify executed"
-                        );
-                        if !verified {
-                            return Err(crate::error::PksError::PermissionDenied(
-                                "SM9 verification failed".into(),
-                            ));
-                        }
+        let guard = match CRYPTO_GUARD.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => {
+                tracing::error!("CRYPTO_GUARD 锁中毒，恢复并继续 SM9 签名验证");
+                poisoned.into_inner()
+            }
+        };
+        if let Some(ref crypto) = *guard {
+            let payload = format!(
+                "{}|{}|{}",
+                req.operation,
+                req.table,
+                req.trace_id.as_deref().unwrap_or("")
+            );
+            match crypto.sm9_sign(payload.as_bytes()) {
+                Ok(sig) => {
+                    let verified = crypto.sm9_verify(&sig, payload.as_bytes()).unwrap_or(false);
+                    tracing::debug!(
+                        table = %req.table,
+                        op = %req.operation,
+                        verified,
+                        "A57: SM9 sign/verify executed"
+                    );
+                    if !verified {
+                        return Err(crate::error::PksError::PermissionDenied(
+                            "SM9 verification failed".into(),
+                        ));
                     }
-                    Err(_) => {
-                        tracing::warn!(
-                            table = %req.table,
-                            op = %req.operation,
-                            "A57: SM9 签名不可用（G2/Fp2 点模型未实现），跳过"
-                        );
-                    }
+                }
+                Err(_) => {
+                    tracing::warn!(
+                        table = %req.table,
+                        op = %req.operation,
+                        "A57: SM9 签名不可用（G2/Fp2 点模型未实现），跳过"
+                    );
                 }
             }
         }
