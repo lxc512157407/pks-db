@@ -92,20 +92,21 @@ impl AdaptiveTokenizer {
 
     /// 添加词典词到 AC 自动机
     pub fn add_dictionary_word(&self, word: &str) {
-        let mut ac = self.ac.write().unwrap_or_else(|e| e.into_inner());
+        // B109: unified lock recovery, consistent with tokenize()
+        let mut ac = crate::lock_util::write_or_recover(&self.ac);
         ac.add_word(word);
         self.dirty.store(true, Ordering::Release);
     }
 
     /// 处理文本更新共现统计
     pub fn feed_text(&self, text: &str) {
-        let mut cooc = self.cooc.write().unwrap_or_else(|e| e.into_inner());
+        let mut cooc = crate::lock_util::write_or_recover(&self.cooc);
         cooc.feed_text(text);
     }
 
     /// 获取自动发现的词
     pub fn get_discovered_words(&self, min_count: usize) -> Vec<(String, u64)> {
-        let cooc = self.cooc.read().unwrap_or_else(|e| e.into_inner());
+        let cooc = crate::lock_util::read_or_recover(&self.cooc);
         cooc.get_discovered_words(min_count)
     }
 
@@ -115,13 +116,13 @@ impl AdaptiveTokenizer {
 
         // 先读取共现统计获取候选词
         let words = {
-            let cooc = self.cooc.read().unwrap_or_else(|e| e.into_inner());
+            let cooc = crate::lock_util::read_or_recover(&self.cooc);
             cooc.get_discovered_words(min_count)
         };
 
         // 获取写锁添加词典
-        let mut ac = self.ac.write().unwrap_or_else(|e| e.into_inner());
-        let cooc = self.cooc.read().unwrap_or_else(|e| e.into_inner());
+        let mut ac = crate::lock_util::write_or_recover(&self.ac);
+        let cooc = crate::lock_util::read_or_recover(&self.cooc);
 
         for (word, _count) in words {
             let chars: Vec<char> = word.chars().collect();

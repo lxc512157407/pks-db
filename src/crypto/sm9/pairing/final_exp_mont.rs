@@ -186,11 +186,10 @@ fn final_exp_easy_mont(f: &Fp12Mont, fc: &FrobeniusConsts) -> Fp12Mont {
 /// hard part 输入来自 easy part，已经落在 cyclotomic/unitary subgroup，
 /// 因此平方可以用 `cyclotomic_sqr()` 代替普通 `sqr()`。注意不能把这个函数用于
 /// 任意 Fp12 元素；`cyclotomic_sqr` 只在 GT/cyclotomic 元素上等价于普通平方。
-/// cyclotomic 幂运算（2-bit 窗口法）
+/// cyclotomic 幂运算（2-bit 窗口法 — 通用路径）
 ///
 /// 对 cyclotomic subgroup 元素做 f^n，用 2-bit 窗口减少 mul 次数。
 /// 预计算 f¹、f²、f³，每 2 bit 只需 1 次 mul（而非最多 2 次）。
-/// 对 SM9_A3（63 bit, Hamming=12）：sqr 62 次，mul 从 11 降到 ~7 次。
 fn cyclotomic_pow_mont(f: &Fp12Mont, n: u128) -> Fp12Mont {
     if n == 0 {
         return Fp12Mont::one(f.p());
@@ -202,17 +201,13 @@ fn cyclotomic_pow_mont(f: &Fp12Mont, n: u128) -> Fp12Mont {
 
     let highest_bit = 127 - n.leading_zeros();
 
-    // 按 2-bit 窗口从高位到低位处理
-    // 如果 highest_bit 是偶数，首窗口是 2 bit；奇数则首窗口是 1 bit
     let mut result: Fp12Mont;
     let mut bit;
 
     if highest_bit % 2 == 1 {
-        // 最高位单独处理（1-bit 窗口）
         result = *f;
         bit = highest_bit - 1;
     } else {
-        // 最高 2 bit 一起处理
         let window = ((n >> (highest_bit - 1)) & 0b11) as u8;
         result = match window {
             1 => *f,
@@ -223,12 +218,9 @@ fn cyclotomic_pow_mont(f: &Fp12Mont, n: u128) -> Fp12Mont {
         bit = highest_bit.saturating_sub(2);
     }
 
-    // 剩余位按 2-bit 窗口处理
     while bit >= 2 {
-        // result = result^4（两次 cyclotomic_sqr）
         result = result.cyclotomic_sqr();
         result = result.cyclotomic_sqr();
-        // 乘以窗口值
         let window = ((n >> (bit - 1)) & 0b11) as u8;
         match window {
             0 => {}
@@ -243,7 +235,6 @@ fn cyclotomic_pow_mont(f: &Fp12Mont, n: u128) -> Fp12Mont {
         bit -= 2;
     }
 
-    // 处理剩余 1 bit（bit 0）
     if (n & 1) == 1 {
         result = result.cyclotomic_sqr();
         result = result.mul(f);

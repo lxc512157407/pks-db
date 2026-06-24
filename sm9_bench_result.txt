@@ -3,17 +3,17 @@ BENCH_BUILD_TAG: v5-montpair-20260624
 pkg_version: 0.6.0
 arch: x86_64 | os: windows
 
-主密钥生成: med=2.501ms avg=2.502ms min=2.448ms max=2.572ms 100/100
-用户密钥派生: med=1.310ms avg=1.314ms min=1.296ms max=1.597ms 100/100
-签名: med=2.640ms avg=2.790ms min=2.516ms max=4.220ms 100/100
-验签: med=1.459ms avg=1.509ms min=1.447ms max=6.300ms 100/100
-验签(Sm9Session重复ID): med=1.132ms avg=1.137ms min=1.123ms max=1.501ms 100/100
+主密钥生成: med=2.579ms avg=2.587ms min=2.514ms max=2.884ms 100/100
+用户密钥派生: med=1.378ms avg=1.385ms min=1.362ms max=1.450ms 100/100
+签名: med=2.674ms avg=2.766ms min=2.561ms max=3.977ms 100/100
+验签: med=1.512ms avg=1.565ms min=1.499ms max=6.454ms 100/100
+验签(Sm9Session重复ID): med=1.184ms avg=1.196ms min=1.173ms max=1.560ms 100/100
 Sm9Session stats: id_hits=99 id_misses=1
-加密(wrap): med=0.132ms avg=0.301ms min=0.119ms max=1.813ms 100/100
-解密(unwrap): med=1.018ms avg=1.024ms min=1.005ms max=1.120ms 100/100
-R-ate配对(旧-普通域): med=1.559ms avg=1.568ms min=1.540ms max=1.651ms 100/100
-配对(Mont全链路): med=1.316ms avg=1.331ms min=1.299ms max=1.771ms 100/100
-Fp Barrett mul x1000: med=1.696ms avg=1.699ms min=1.675ms max=1.743ms 100/100
-Fp Montgomery semantic mul x1000: med=0.016ms avg=0.016ms min=0.016ms max=0.016ms 100/100
+加密(wrap): med=0.140ms avg=0.356ms min=0.123ms max=2.237ms 100/100
+解密(unwrap): med=1.053ms avg=1.055ms min=1.043ms max=1.103ms 100/100
+R-ate配对(旧-普通域): med=1.589ms avg=1.592ms min=1.572ms max=1.653ms 100/100
+配对(Mont全链路): med=1.348ms avg=1.352ms min=1.335ms max=1.582ms 100/100
+Fp Barrett mul x1000: med=1.738ms avg=1.742ms min=1.718ms max=1.780ms 100/100
+Fp Montgomery semantic mul x1000: med=0.016ms avg=0.016ms min=0.016ms max=0.017ms 100/100
 
 Done.
