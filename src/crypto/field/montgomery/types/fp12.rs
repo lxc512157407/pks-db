@@ -23,6 +23,11 @@ impl Fp12Mont {
         self.p
     }
 
+    /// 从两个 Fp6Mont 分量构造 Fp12Mont = a + b·w
+    pub fn from_fp6(a: Fp6Mont, b: Fp6Mont, p: U256) -> Self {
+        Self { a, b, p }
+    }
+
     pub fn new(
         a: ((U256, U256), (U256, U256), (U256, U256)),
         b: ((U256, U256), (U256, U256), (U256, U256)),
