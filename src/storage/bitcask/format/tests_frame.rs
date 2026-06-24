@@ -12,9 +12,9 @@ fn test_multiple_frames_roundtrip() {
     let payload1 = encode_insert_payload(1, b"k1", b"v1", 100, false).unwrap();
     let payload2 = encode_remove_payload(2, b"k2").unwrap();
     let payload3 = encode_namespace_payload(3, b"ns3", &[]).unwrap();
-    encode_frame(&mut buf, &payload1);
-    encode_frame(&mut buf, &payload2);
-    encode_frame(&mut buf, &payload3);
+    encode_frame(&mut buf, &payload1).unwrap();
+    encode_frame(&mut buf, &payload2).unwrap();
+    encode_frame(&mut buf, &payload3).unwrap();
 
     let mut offset = 0u64;
     let mut cursor = std::io::Cursor::new(&buf);
@@ -42,7 +42,7 @@ fn test_multiple_frames_roundtrip() {
 fn test_crc_corruption_detected() {
     let payload = encode_insert_payload(1, b"key", b"val", 0, false).unwrap();
     let mut buf = Vec::new();
-    encode_frame(&mut buf, &payload);
+    encode_frame(&mut buf, &payload).unwrap();
 
     let payload_start = FRAME_HEADER_SIZE;
     buf[payload_start] ^= 0xFF;
@@ -60,7 +60,7 @@ fn test_crc_corruption_detected() {
 fn test_truncated_frame_returns_eof() {
     let payload = encode_insert_payload(1, b"key", b"val", 0, false).unwrap();
     let mut buf = Vec::new();
-    encode_frame(&mut buf, &payload);
+    encode_frame(&mut buf, &payload).unwrap();
     buf.truncate(FRAME_HEADER_SIZE + 2);
 
     let mut offset = 0u64;
@@ -78,8 +78,8 @@ fn test_frame_offset_tracking() {
     let mut buf = Vec::new();
     let p1 = encode_insert_payload(1, b"a", b"b", 0, false).unwrap();
     let p2 = encode_remove_payload(2, b"c").unwrap();
-    encode_frame(&mut buf, &p1);
-    encode_frame(&mut buf, &p2);
+    encode_frame(&mut buf, &p1).unwrap();
+    encode_frame(&mut buf, &p2).unwrap();
 
     let mut file_offset = 0u64;
     let mut cursor = std::io::Cursor::new(&buf);
@@ -104,7 +104,7 @@ fn test_roundtrip_stress_many_records() {
         let payload =
             encode_insert_payload(i, key.as_bytes(), value.as_bytes(), i as u64, i % 2 == 0)
                 .unwrap();
-        encode_frame(&mut buf, &payload);
+        encode_frame(&mut buf, &payload).unwrap();
     }
 
     let mut offset = 0u64;
@@ -141,10 +141,10 @@ fn test_mixed_record_types_frame_roundtrip() {
     let p_ns = encode_namespace_payload(3, b"ns3", &["idx".to_string()]).unwrap();
     let p_vlog = encode_vlog_insert_payload(4, b"k4", 1, 100, 200, 300).unwrap();
 
-    encode_frame(&mut buf, &p_insert);
-    encode_frame(&mut buf, &p_remove);
-    encode_frame(&mut buf, &p_ns);
-    encode_frame(&mut buf, &p_vlog);
+    encode_frame(&mut buf, &p_insert).unwrap();
+    encode_frame(&mut buf, &p_remove).unwrap();
+    encode_frame(&mut buf, &p_ns).unwrap();
+    encode_frame(&mut buf, &p_vlog).unwrap();
 
     let mut offset = 0u64;
     let mut cursor = std::io::Cursor::new(&buf);
@@ -179,7 +179,7 @@ fn test_mixed_record_types_frame_roundtrip() {
 #[test]
 fn test_frame_with_zero_length_payload() {
     let mut buf = Vec::new();
-    encode_frame(&mut buf, &[]);
+    encode_frame(&mut buf, &[]).unwrap();
 
     let mut offset = 0u64;
     let mut cursor = std::io::Cursor::new(&buf);

@@ -7,14 +7,19 @@
 //! KDF 会话密钥或用户私钥材料。本模块只缓存 `H1(ID)` 这类确定性哈希结果，
 //! 以及复用 master key 已有的公开 `g_precomp`，事务结束后随 `Sm9Session` 丢弃。
 
-use super::g2::{ec2_add, ec2_scalar_mul, g2_generator};
+use std::sync::Arc;
+
+use super::g2::{ec2_add, ec2_scalar_mul_p2_public};
 use super::key::{hash_to_scalar, Sm9MasterKey};
-use super::sign::{verify_with_multi_miller, Sm9Signature};
+use super::pairing::{
+    cached_miller_lines, multi_miller_pairing_with_precomputed_lines, scalar_mul_p1_public,
+    MillerLineTable,
+};
+use super::sign::Sm9Signature;
 use super::wrap::sm9_wrap_with_g_precomp;
 use super::EcPoint2;
 use crate::crypto::big_int::U256;
-use crate::crypto::ec::{EcPoint, Sm9Curve};
-use crate::crypto::field::Fp;
+use crate::crypto::ec::Sm9Curve;
 use crate::error::PksResult;
 
 const SESSION_CACHE_CAP: usize = 32;
@@ -24,6 +29,7 @@ struct CachedIdPublic {
     id: Vec<u8>,
     h1: U256,
     q_id: EcPoint2,
+    q_id_lines: Arc<MillerLineTable>,
 }
 
 #[derive(Default, Debug, Clone, Copy)]
@@ -61,13 +67,17 @@ impl<'a> Sm9Session<'a> {
 
         self.stats.id_misses = self.stats.id_misses.saturating_add(1);
         let h1 = hash_to_scalar(id, &self.master.curve.n)?;
-        let p2 = g2_generator(&self.master.curve);
-        let h1_p2 = ec2_scalar_mul(&h1, &p2, &self.master.curve);
+        // H1(ID) 是公开标量，可安全使用 P2 fixed-base 窗口表；这里不缓存 ID 结果到全局。
+        let h1_p2 = ec2_scalar_mul_p2_public(&h1, &self.master.curve);
         let q_id = ec2_add(&h1_p2, &self.master.master_public, &self.master.curve);
+        // Q_ID 在同一事务/会话内会重复用于验签，缓存它的 Miller line 表，
+        // 后续重复 ID 可跳过第一条 Miller loop 的 G2 点运算与 line 生成。
+        let q_id_lines = cached_miller_lines(&q_id, &self.master.curve);
         let entry = CachedIdPublic {
             id: id.to_vec(),
             h1,
             q_id,
+            q_id_lines,
         };
 
         self.id_cache.insert(0, entry.clone());
@@ -88,6 +98,13 @@ impl<'a> Sm9Session<'a> {
         Ok(self.cached_id_public(id)?.q_id)
     }
 
+    /// 获取 Q_ID 对应的 Miller line 表。
+    ///
+    /// 与 `q_id` 同生命周期缓存，用于重复验签跳过 G2 点运算与 line 生成。
+    fn q_id_lines(&mut self, id: &[u8]) -> PksResult<Arc<MillerLineTable>> {
+        Ok(Arc::clone(&self.cached_id_public(id)?.q_id_lines))
+    }
+
     /// 会话内封装：复用 master key 生命周期内的 `g_precomp`。
     ///
     /// 注意：每次 wrap 仍会生成新的随机数 `r`，不会缓存最终密钥或密文。
@@ -99,24 +116,40 @@ impl<'a> Sm9Session<'a> {
     ///
     /// 复用事务级 `Q_ID` 缓存，避免同一事务内重复执行 `H1(ID)`、`[H1]P2` 和
     /// `+ Ppub`。走 multi-miller 合并验签（捷径 A），不再需要 `g_precomp`。
+    ///
+    /// 为什么 Session 路径更快：普通 verify 的 `Q_ID` 多半只用一次，预计算 line 表
+    /// 只能稳定命中 `Ppub`；Session 重复 ID 时 `Q_ID` 也稳定，两条 Miller 轨迹都能
+    /// 使用 line 表和 Montgomery 求值，所以收益比普通 verify 更明显。
     pub fn verify(&mut self, id: &[u8], message: &[u8], sig: &Sm9Signature) -> bool {
-        let q_id = match self.q_id(id) {
-            Ok(q_id) => q_id,
+        let q_id_lines = match self.q_id_lines(id) {
+            Ok(lines) => lines,
             Err(_) => return false,
         };
-        // P1 ∈ G1（系统生成元）。
-        let p1 = EcPoint::new(
-            Fp::new(self.master.curve.gx, self.master.curve.p),
-            Fp::new(self.master.curve.gy, self.master.curve.p),
+
+        // h 是签名里的公开挑战值，可安全使用 P1 fixed-base 窗口表；秘密标量不要走这条路径。
+        let h_p1 = scalar_mul_p1_public(&sig.h, &self.master.curve);
+
+        // Ppub 也是 master key 生命周期内固定 G2 点，走全局 line 表缓存。
+        let ppub_lines = cached_miller_lines(&self.master.master_public, &self.master.curve);
+
+        let w_prime = multi_miller_pairing_with_precomputed_lines(
+            &sig.s,
+            &q_id_lines,
+            &h_p1,
+            &ppub_lines,
+            &self.master.curve,
         );
-        verify_with_multi_miller(
-            &p1,
-            &self.master.master_public,
-            &q_id,
-            id,
-            message,
-            sig,
-        )
+
+        let w_bytes = super::key::fp12_to_bytes(&w_prime);
+        let h_check = match hash_to_scalar(
+            &[id, message, w_bytes.as_slice()].concat(),
+            &self.master.curve.n,
+        ) {
+            Ok(h) => h,
+            Err(_) => return false,
+        };
+
+        crate::crypto::constant_time::constant_time_eq(&sig.h.to_bytes_be(), &h_check.to_bytes_be())
     }
 
     pub fn master_public(&self) -> &EcPoint2 {

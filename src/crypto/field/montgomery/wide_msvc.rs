@@ -155,19 +155,44 @@ mod tests {
         let mut cases = vec![
             (u256(0, 0, 0, 0), u256(0, 0, 0, 0)),
             (u256(1, 0, 0, 0), u256(u64::MAX, 0, 0, 0)),
-            (u256(u64::MAX, u64::MAX, u64::MAX, u64::MAX), u256(u64::MAX, u64::MAX, u64::MAX, u64::MAX)),
+            (
+                u256(u64::MAX, u64::MAX, u64::MAX, u64::MAX),
+                u256(u64::MAX, u64::MAX, u64::MAX, u64::MAX),
+            ),
             (u256(1, 0, 0, 0), u256(1, 0, 0, 0)),
             (
-                u256(0x0123_4567_89AB_CDEF, 0xFEDC_BA98_7654_3210, 0x0F0F_F0F0_AAAA_5555, 0xDEAD_BEEF_CAFE_BABE),
-                u256(0x1111_2222_3333_4444, 0x5555_6666_7777_8888, 0x9999_AAAA_BBBB_CCCC, 0xDDDD_EEEE_FFFF_0001),
+                u256(
+                    0x0123_4567_89AB_CDEF,
+                    0xFEDC_BA98_7654_3210,
+                    0x0F0F_F0F0_AAAA_5555,
+                    0xDEAD_BEEF_CAFE_BABE,
+                ),
+                u256(
+                    0x1111_2222_3333_4444,
+                    0x5555_6666_7777_8888,
+                    0x9999_AAAA_BBBB_CCCC,
+                    0xDDDD_EEEE_FFFF_0001,
+                ),
             ),
         ];
         let mut x = 0x9E37_79B9_7F4A_7C15u64;
         for _ in 0..256 {
-            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            let a = u256(x, x.rotate_left(17) ^ 0xA5A5_A5A5_A5A5_A5A5, x.rotate_left(31) ^ 0x3C3C_3C3C_3C3C_3C3C, x.rotate_left(47) ^ 0xF0F0_F0F0_F0F0_F0F0);
+            x = x
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let a = u256(
+                x,
+                x.rotate_left(17) ^ 0xA5A5_A5A5_A5A5_A5A5,
+                x.rotate_left(31) ^ 0x3C3C_3C3C_3C3C_3C3C,
+                x.rotate_left(47) ^ 0xF0F0_F0F0_F0F0_F0F0,
+            );
             x = x.wrapping_mul(2862933555777941757).wrapping_add(3037000493);
-            let b = u256(x ^ 0xFFFF_0000_FFFF_0000, x.rotate_left(13), x.rotate_left(29), x.rotate_left(43));
+            let b = u256(
+                x ^ 0xFFFF_0000_FFFF_0000,
+                x.rotate_left(13),
+                x.rotate_left(29),
+                x.rotate_left(43),
+            );
             cases.push((a, b));
         }
         cases
@@ -177,7 +202,9 @@ mod tests {
     #[test]
     #[cfg(all(feature = "manual-bench", target_arch = "x86_64", target_env = "msvc"))]
     fn msvc_mulx_intrinsic_matches_reference() {
-        if !std::arch::is_x86_feature_detected!("bmi2") { return; }
+        if !std::arch::is_x86_feature_detected!("bmi2") {
+            return;
+        }
         for (a, b) in gen_cases() {
             let got = unsafe { mul_wide_bmi2_adx_msvc_unchecked(&a.words, &b.words) };
             let expected = a.mul_wide(&b).words;
@@ -189,7 +216,9 @@ mod tests {
     #[test]
     #[cfg(all(feature = "manual-bench", target_arch = "x86_64", target_env = "msvc"))]
     fn msvc_mulx_single_chain_matches_reference() {
-        if !std::arch::is_x86_feature_detected!("bmi2") { return; }
+        if !std::arch::is_x86_feature_detected!("bmi2") {
+            return;
+        }
         for (a, b) in gen_cases() {
             let got = unsafe { mul_wide_mulx_msvc_unchecked(&a.words, &b.words) };
             let expected = a.mul_wide(&b).words;
@@ -201,7 +230,9 @@ mod tests {
     #[test]
     #[cfg(all(feature = "manual-bench", target_arch = "x86_64", target_env = "msvc"))]
     fn msvc_two_asm_versions_agree() {
-        if !std::arch::is_x86_feature_detected!("bmi2") { return; }
+        if !std::arch::is_x86_feature_detected!("bmi2") {
+            return;
+        }
         for (a, b) in gen_cases() {
             let r1 = unsafe { mul_wide_bmi2_adx_msvc_unchecked(&a.words, &b.words) };
             let r2 = unsafe { mul_wide_mulx_msvc_unchecked(&a.words, &b.words) };
@@ -213,7 +244,9 @@ mod tests {
     #[test]
     #[cfg(all(feature = "manual-bench", target_arch = "x86_64", target_env = "msvc"))]
     fn msvc_mulx_microbenchmark() {
-        if !std::arch::is_x86_feature_detected!("bmi2") { return; }
+        if !std::arch::is_x86_feature_detected!("bmi2") {
+            return;
+        }
 
         let cases = gen_cases();
         let iters = 100_000;

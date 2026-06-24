@@ -43,10 +43,8 @@ impl DsqpExecutor {
                 DiskAnnIndex::new_in_memory(config)
             });
 
-            // 索引为空时从 VectorStore 导入数据构建 Vamana 图
-            if index.is_empty() {
-                self.build_diskann_from_vector_store(index, &req.table);
-            }
+            // M9: 搜索前从 VectorStore 重建，避免后续插入/更新后 DiskANN 快照过期。
+            self.build_diskann_from_vector_store(index, &req.table);
         }
 
         let indices = self.diskann_indices.read().map_err(|e| {

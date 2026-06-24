@@ -8,14 +8,136 @@
 
 mod final_exp_mont;
 mod frobenius;
-mod jacobian;
+pub(crate) mod jacobian;
 mod pairing_helpers;
+
+use std::sync::{Arc, Mutex, OnceLock};
 
 use super::super::big_int::U256;
 use super::super::ec::{ec_add_affine, EcPoint, Sm9Curve};
+use super::super::field::montgomery::{Fp12Mont, Fp2Mont, FpMont, LineEvalMont};
 use super::super::field::{Fp, Fp12, Fp2, LineEval};
 use super::g2::EcPoint2;
+use jacobian::G1Jacobian;
 use pairing_helpers::{add_and_line, double_and_line, ec_double, vertical_line};
+
+static SM9_G1_GENERATOR: OnceLock<EcPoint> = OnceLock::new();
+
+/// SM9 G1 标准生成元 P1。
+///
+/// 为什么缓存：P1 是标准固定点，很多路径都手写 `EcPoint::new(Fp::new(gx), Fp::new(gy))`。
+/// 这虽不是大瓶颈，但统一成一个 OnceLock helper 可以避免重复构造、减少复制粘贴错误，
+/// 也让读代码的人知道这里用的是系统生成元而不是业务临时点。
+pub(crate) fn g1_generator(curve: &Sm9Curve) -> EcPoint {
+    *SM9_G1_GENERATOR
+        .get_or_init(|| EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p)))
+}
+
+const G1_FIXED_WINDOW_BITS: usize = 4;
+const G1_FIXED_WINDOWS: usize = 256 / G1_FIXED_WINDOW_BITS;
+const G1_FIXED_TABLE_SIZE: usize = 1 << G1_FIXED_WINDOW_BITS;
+static SM9_P1_FIXED_BASE_TABLE: OnceLock<Vec<[EcPoint; G1_FIXED_TABLE_SIZE]>> = OnceLock::new();
+
+fn p1_fixed_base_table(curve: &Sm9Curve) -> &'static Vec<[EcPoint; G1_FIXED_TABLE_SIZE]> {
+    SM9_P1_FIXED_BASE_TABLE.get_or_init(|| {
+        let mut windows = Vec::with_capacity(G1_FIXED_WINDOWS);
+        let mut base = g1_generator(curve);
+
+        for _ in 0..G1_FIXED_WINDOWS {
+            let mut table = [EcPoint::infinity(curve.p); G1_FIXED_TABLE_SIZE];
+            table[1] = base;
+            for digit in 2..G1_FIXED_TABLE_SIZE {
+                table[digit] = ec_add(&table[digit - 1], &base, curve);
+            }
+            windows.push(table);
+
+            for _ in 0..G1_FIXED_WINDOW_BITS {
+                base = ec_double(&base, curve);
+            }
+        }
+
+        windows
+    })
+}
+
+/// 固定基 P1 的 G1 标量乘（仅用于公开标量）。
+///
+/// 当前用于验签里的 `[h]P1`，其中 `h` 是签名中公开的挑战值。不要把本函数用于
+/// 用户私钥派生里的秘密标量 `t2`：窗口表查询不是常量时间，秘密标量仍走
+/// [`scalar_mul_ec`]。
+///
+/// 为什么 P1 也值得做：multi-miller 把 `g^h` 改写成 `e([h]P1,Ppub)` 后，
+/// `[h]P1` 成了每次验签必经的公开标量乘。P1 固定、h 变化且公开，正好符合
+/// fixed-base window 的安全边界。它不缓存签名 h 的结果，只缓存 P1 的窗口表。
+///
+/// 踩坑记录（v3.7）：fixed-base 的收益必须放在完整优化栈里测。第一次隔离 benchmark
+/// 漏同步 v3.5/v3.6 的 Mont line 文件，出现假负面；完整同步后普通验签 4.1ms→2.7ms。
+pub(crate) fn scalar_mul_p1_public(k: &U256, curve: &Sm9Curve) -> EcPoint {
+    let table = p1_fixed_base_table(curve);
+    let mut result = G1Jacobian::identity(curve.p);
+
+    for (window_idx, window_table) in table.iter().enumerate() {
+        let bit = window_idx * G1_FIXED_WINDOW_BITS;
+        let word_idx = bit / 64;
+        let bit_idx = bit % 64;
+        let digit = ((k.words[word_idx] >> bit_idx) & 0xF) as usize;
+        if digit != 0 {
+            result = result.add_affine(&window_table[digit]);
+        }
+    }
+
+    result.to_affine()
+}
+
+fn ct_eq_mask_usize(a: usize, b: usize) -> u64 {
+    let x = (a ^ b) as u64;
+    let is_nonzero = (x | x.wrapping_neg()) >> 63;
+    0u64.wrapping_sub(is_nonzero ^ 1)
+}
+
+fn select_g1_window_point(
+    window_table: &[EcPoint; G1_FIXED_TABLE_SIZE],
+    digit: usize,
+    p: U256,
+) -> EcPoint {
+    let mut selected = EcPoint::infinity(p);
+    for (idx, candidate) in window_table.iter().enumerate() {
+        let mask = ct_eq_mask_usize(idx, digit);
+        selected = EcPoint::select(candidate, &selected, mask);
+    }
+    selected
+}
+
+/// 固定基 P1 的 secret 标量乘加速路径。
+///
+/// 用于 wrap 里的 `[r]P1`：r 是秘密随机数，不能像公开标量 `[h]P1` 那样
+/// `table[digit]` 直接索引。这里对每个窗口扫描完整 16 项，用 mask-select 选点，
+/// 避免通过表下标泄露 digit。
+///
+/// 重要边界：窗口选择仍按完整扫描避免直接秘密下标；累加阶段已改为 G1 Jacobian
+/// mixed-add，把多次仿射 add 的 inversion 推迟到最后一次归一化。它仍不是完整恒时
+/// scalar mul，因为 digit=0 仍会跳过无效加法，和原 `scalar_mul_ec` 的安全等级一致。
+/// 真正完整恒时还需要 complete/addition formula。
+///
+/// 性能实验边界：原 `scalar_mul_ec` 本身也会按 bit 分支；为了先验证 fixed-base 是否
+/// 有工程收益，这里在 digit=0 时跳过无效加法，避免 64 次固定 mixed-add 把收益吃掉。
+pub(crate) fn scalar_mul_p1_secret_window(k: &U256, curve: &Sm9Curve) -> EcPoint {
+    let table = p1_fixed_base_table(curve);
+    let mut result = G1Jacobian::identity(curve.p);
+
+    for (window_idx, window_table) in table.iter().enumerate() {
+        let bit = window_idx * G1_FIXED_WINDOW_BITS;
+        let word_idx = bit / 64;
+        let bit_idx = bit % 64;
+        let digit = ((k.words[word_idx] >> bit_idx) & 0xF) as usize;
+        if digit != 0 {
+            let selected = select_g1_window_point(window_table, digit, curve.p);
+            result = result.add_affine(&selected);
+        }
+    }
+
+    result.to_affine()
+}
 
 /// 椭圆曲线标量乘法（double-and-add）
 pub fn scalar_mul_ec(k: &U256, p: &EcPoint, curve: &Sm9Curve) -> EcPoint {
@@ -100,6 +222,346 @@ pub fn multi_miller_pairing(
 ) -> Fp12 {
     let f = multi_miller_loop_r_ate(q1, p1, q2, p2, curve);
     final_exp_mont::final_exponentiation_mont(&f)
+}
+
+/// Miller loop 预计算 line 表。
+///
+/// **为什么可以预计算？**
+/// R-ate Miller loop 每一轮的 `double/add` 轨迹只由 G2 点 `q` 和固定循环参数
+/// `T_LOOP_PARAM` 决定；G1 点 `p` 只在最后把 line 系数求值成
+/// `line.a * yP` / `line.c * xP`。因此固定或长期稳定的 G2 点（如 `Ppub`、
+/// Session 内重复的 `Q_ID`）可以提前算好全部 line 系数。
+///
+/// **为什么这样更快？**
+/// 原始 Miller loop 每次都做 65 次 G2 double、16 次 G2 add、2 次 Frobenius
+/// 收尾 add，并同步生成 line。预计算后运行时跳过这些 G2 点运算，只保留
+/// `f.sqr()` + sparse line multiply，这是 ePrint 2024/640 / sm9_core 所说的
+/// fixed-base line precompute 快路径。
+///
+/// **为什么同时存普通域和 Montgomery 域？**
+/// 普通域 `LineEval` 保留给对照/回退路径；热路径使用 `LineEvalMont`，避免每轮
+/// `LineEval -> LineEvalMont` 的边界转换。v3.5 踩坑：只把 Fp12 accumulator 改成
+/// Montgomery 还不够，line 求值若仍在普通域做，收益会被转换成本抵消。
+#[derive(Clone)]
+pub(crate) struct MillerLineTable {
+    /// 普通域 line 表：主要用于对照/回退，方便排查 Montgomery 路径正确性。
+    main: Vec<(LineEval, Option<LineEval>)>,
+    /// Montgomery 域 line 表：验签热路径使用，避免每轮重复转换 line 系数。
+    main_mont: Vec<(LineEvalMont, Option<LineEvalMont>)>,
+    tail1: LineEval,
+    tail2: LineEval,
+    tail1_mont: LineEvalMont,
+    tail2_mont: LineEvalMont,
+}
+
+type MillerLineCacheKey = [u64; 16];
+const MILLER_LINE_CACHE_CAP: usize = 16;
+static MILLER_LINE_CACHE: OnceLock<Mutex<Vec<(MillerLineCacheKey, Arc<MillerLineTable>)>>> =
+    OnceLock::new();
+
+fn miller_line_cache_key(q: &EcPoint2) -> MillerLineCacheKey {
+    let x = &q.x;
+    let y = &q.y;
+    [
+        x.a.v.words[0],
+        x.a.v.words[1],
+        x.a.v.words[2],
+        x.a.v.words[3],
+        x.b.v.words[0],
+        x.b.v.words[1],
+        x.b.v.words[2],
+        x.b.v.words[3],
+        y.a.v.words[0],
+        y.a.v.words[1],
+        y.a.v.words[2],
+        y.a.v.words[3],
+        y.b.v.words[0],
+        y.b.v.words[1],
+        y.b.v.words[2],
+        y.b.v.words[3],
+    ]
+}
+
+/// 预计算固定 G2 点的 Miller line 表（不含 G1 点求值）。
+///
+/// 这里故意不把 `p.x/p.y` 乘进去，因为同一个 G2 点可能和不同 G1 点配对：
+/// - 普通验签里 `Ppub` 固定，但 `[h]P1` 每个签名不同；
+/// - Session 里 `Q_ID` 固定，但签名点 `S` 每次不同。
+///
+/// 所以预计算边界应停在“只依赖 G2 的 line 系数”。运行时再用具体 G1 点求值，
+/// 这样缓存命中率最高，也不会把消息/签名相关数据放进全局缓存。
+pub(crate) fn precompute_miller_lines(q: &EcPoint2, curve: &Sm9Curve) -> MillerLineTable {
+    let p_val = curve.p;
+    let mut t = jacobian::G2Jacobian::from_affine(q);
+    let mut main = Vec::with_capacity(T_BITS as usize);
+    let mut main_mont = Vec::with_capacity(T_BITS as usize);
+
+    for i in (0..T_BITS).rev() {
+        let (t2, dbl_line) = t.double_with_line();
+        t = t2;
+
+        let add_line = if (T_LOOP_PARAM >> i) & 1 == 1 {
+            let (t_new, line) = t.add_with_line(q);
+            t = t_new;
+            Some(line)
+        } else {
+            None
+        };
+        main_mont.push((
+            line_to_mont(&dbl_line, p_val),
+            add_line.as_ref().map(|line| line_to_mont(line, p_val)),
+        ));
+        main.push((dbl_line, add_line));
+    }
+
+    let q1 = frobenius::g2_frobenius_p(q, p_val);
+    let q2 = frobenius::g2_frobenius_p2_neg(q, p_val);
+    let (t_after_q1, tail1) = t.add_with_line(&q1);
+    let (_t_final, tail2) = t_after_q1.add_with_line(&q2);
+
+    let tail1_mont = line_to_mont(&tail1, p_val);
+    let tail2_mont = line_to_mont(&tail2, p_val);
+
+    MillerLineTable {
+        main,
+        main_mont,
+        tail1,
+        tail2,
+        tail1_mont,
+        tail2_mont,
+    }
+}
+
+/// 进程级 LRU 缓存固定 G2 点 line 表。
+///
+/// 适用对象：P_pub、会话内重复 Q_ID 等公开确定性点。缓存不包含随机数、消息或私钥。
+pub(crate) fn cached_miller_lines(q: &EcPoint2, curve: &Sm9Curve) -> Arc<MillerLineTable> {
+    let key = miller_line_cache_key(q);
+    let cache = MILLER_LINE_CACHE.get_or_init(|| Mutex::new(Vec::new()));
+
+    if let Ok(mut entries) = cache.lock() {
+        if let Some(pos) = entries
+            .iter()
+            .position(|(cached_key, _)| *cached_key == key)
+        {
+            let (_, value) = entries.remove(pos);
+            entries.insert(0, (key, Arc::clone(&value)));
+            return value;
+        }
+    }
+
+    let value = Arc::new(precompute_miller_lines(q, curve));
+
+    if let Ok(mut entries) = cache.lock() {
+        entries.insert(0, (key, Arc::clone(&value)));
+        entries.truncate(MILLER_LINE_CACHE_CAP);
+    }
+
+    value
+}
+
+/// 固定 G2 line 表执行 Miller loop（不做最终幂）。
+fn miller_loop_with_precomputed_lines(
+    table: &MillerLineTable,
+    p: &EcPoint,
+    curve: &Sm9Curve,
+) -> Fp12 {
+    let mut f = Fp12::one(curve.p);
+
+    for (dbl_line, add_line) in &table.main {
+        f = f.sqr();
+        f = f.mul_by_line(&eval_line_at_p(dbl_line, &p.x, &p.y));
+        if let Some(line) = add_line {
+            f = f.mul_by_line(&eval_line_at_p(line, &p.x, &p.y));
+        }
+    }
+
+    f = f.mul_by_line(&eval_line_at_p(&table.tail1, &p.x, &p.y));
+    f = f.mul_by_line(&eval_line_at_p(&table.tail2, &p.x, &p.y));
+    f
+}
+
+/// 单配对：G2 使用预计算 line 表。
+///
+/// 适用 unwrap：`w = e(R, Ppub)` 中 `R` 每个密文不同，但 `Ppub` 是 master key
+/// 生命周期内固定 G2 点。这里缓存的是 Ppub 的 Miller line 中间轨迹，不缓存
+/// `R -> e(R,Ppub)` 的最终结果，因此不包含随机数、密钥或用户 ID。
+pub(crate) fn pairing_with_precomputed_g2(
+    p: &EcPoint,
+    q_lines: &MillerLineTable,
+    curve: &Sm9Curve,
+) -> Fp12 {
+    let f = miller_loop_with_precomputed_lines_mont(q_lines, p, curve);
+    final_exp_mont::final_exponentiation_from_mont(&f)
+}
+
+fn miller_loop_with_precomputed_lines_mont(
+    table: &MillerLineTable,
+    p: &EcPoint,
+    curve: &Sm9Curve,
+) -> Fp12Mont {
+    let mut f = Fp12Mont::one(curve.p);
+    let px_mont = FpMont::new(p.x.v, curve.p);
+    let py_mont = FpMont::new(p.y.v, curve.p);
+
+    for (dbl_line, add_line) in &table.main_mont {
+        f = f.sqr();
+        f = f.mul_by_line(&eval_mont_line_at_p_mont(dbl_line, &px_mont, &py_mont));
+        if let Some(line) = add_line {
+            f = f.mul_by_line(&eval_mont_line_at_p_mont(line, &px_mont, &py_mont));
+        }
+    }
+
+    f = f.mul_by_line(&eval_mont_line_at_p_mont(
+        &table.tail1_mont,
+        &px_mont,
+        &py_mont,
+    ));
+    f = f.mul_by_line(&eval_mont_line_at_p_mont(
+        &table.tail2_mont,
+        &px_mont,
+        &py_mont,
+    ));
+    f
+}
+
+/// Multi-Miller：第一条动态计算，第二条使用固定 G2 line 表。
+pub(crate) fn multi_miller_pairing_with_precomputed_second(
+    p1: &EcPoint,
+    q1: &EcPoint2,
+    p2: &EcPoint,
+    q2_lines: &MillerLineTable,
+    curve: &Sm9Curve,
+) -> Fp12 {
+    let f = multi_miller_loop_with_precomputed_second_mont(q1, p1, q2_lines, p2, curve);
+    final_exp_mont::final_exponentiation_from_mont(&f)
+}
+
+/// Multi-Miller：两条都使用固定 G2 line 表（Session 重复 ID 场景）。
+pub(crate) fn multi_miller_pairing_with_precomputed_lines(
+    p1: &EcPoint,
+    q1_lines: &MillerLineTable,
+    p2: &EcPoint,
+    q2_lines: &MillerLineTable,
+    curve: &Sm9Curve,
+) -> Fp12 {
+    let f = multi_miller_loop_with_precomputed_lines_mont(q1_lines, p1, q2_lines, p2, curve);
+    final_exp_mont::final_exponentiation_from_mont(&f)
+}
+
+/// 同步 multi-miller：第一条动态轨迹 + 第二条预计算 line 表。
+///
+/// 适用普通验签：`e(S, Q_ID)` 的 `Q_ID` 对单次 verify 通常是临时点，现场算更划算；
+/// `e([h]P1, Ppub)` 的 `Ppub` 是 master key 生命周期内固定点，使用 line 表缓存。
+///
+/// 注意：不能分别计算 `ML1 * ML2`，否则会各自做一套 `f.sqr()`，丢掉 multi-miller
+/// “共享平方链”的核心收益。必须共用同一个 Fp12 accumulator。
+///
+/// 为什么 accumulator 用 `Fp12Mont`？Miller loop 热路径是反复 `sqr + mul_by_line`。
+/// 放在 Montgomery 域内可以避免每次 Fp 乘法的普通域 roundtrip；同时 line 表也
+/// 存成 `LineEvalMont`，否则每轮转换 line 会把收益吃掉。
+fn multi_miller_loop_with_precomputed_second_mont(
+    q1: &EcPoint2,
+    p1: &EcPoint,
+    q2_lines: &MillerLineTable,
+    p2: &EcPoint,
+    curve: &Sm9Curve,
+) -> Fp12Mont {
+    let mut t1 = jacobian::G2Jacobian::from_affine(q1);
+    let mut f = Fp12Mont::one(curve.p);
+    let p2x_mont = FpMont::new(p2.x.v, curve.p);
+    let p2y_mont = FpMont::new(p2.y.v, curve.p);
+
+    for (i, (dbl2, add2)) in (0..T_BITS).rev().zip(q2_lines.main_mont.iter()) {
+        f = f.sqr();
+
+        let (t, line) = t1.double_with_line();
+        t1 = t;
+        f = f.mul_by_line(&eval_line_at_p_mont(&line, &p1.x, &p1.y, curve.p));
+        f = f.mul_by_line(&eval_mont_line_at_p_mont(dbl2, &p2x_mont, &p2y_mont));
+
+        if (T_LOOP_PARAM >> i) & 1 == 1 {
+            let (t, line) = t1.add_with_line(q1);
+            t1 = t;
+            f = f.mul_by_line(&eval_line_at_p_mont(&line, &p1.x, &p1.y, curve.p));
+            if let Some(line2) = add2 {
+                f = f.mul_by_line(&eval_mont_line_at_p_mont(line2, &p2x_mont, &p2y_mont));
+            }
+        }
+    }
+
+    let q1_f1 = frobenius::g2_frobenius_p(q1, curve.p);
+    let q1_f2 = frobenius::g2_frobenius_p2_neg(q1, curve.p);
+    let (t1a, line) = t1.add_with_line(&q1_f1);
+    f = f.mul_by_line(&eval_line_at_p_mont(&line, &p1.x, &p1.y, curve.p));
+    let (_t1_final, line) = t1a.add_with_line(&q1_f2);
+    f = f.mul_by_line(&eval_line_at_p_mont(&line, &p1.x, &p1.y, curve.p));
+
+    f = f.mul_by_line(&eval_mont_line_at_p_mont(
+        &q2_lines.tail1_mont,
+        &p2x_mont,
+        &p2y_mont,
+    ));
+    f = f.mul_by_line(&eval_mont_line_at_p_mont(
+        &q2_lines.tail2_mont,
+        &p2x_mont,
+        &p2y_mont,
+    ));
+    f
+}
+
+/// 同步 multi-miller：两条轨迹都使用预计算 line 表。
+///
+/// 适用 `Sm9Session` 重复 ID 场景：`Q_ID = [H1(ID)]P2 + Ppub` 在同一会话内稳定，
+/// `Ppub` 也稳定，因此两条 Miller 轨迹都能跳过 G2 点运算。实测这也是收益最大的
+/// 路径：Session 验签从 4.5ms 降到 2.9ms。
+fn multi_miller_loop_with_precomputed_lines_mont(
+    q1_lines: &MillerLineTable,
+    p1: &EcPoint,
+    q2_lines: &MillerLineTable,
+    p2: &EcPoint,
+    curve: &Sm9Curve,
+) -> Fp12Mont {
+    let mut f = Fp12Mont::one(curve.p);
+    let p1x_mont = FpMont::new(p1.x.v, curve.p);
+    let p1y_mont = FpMont::new(p1.y.v, curve.p);
+    let p2x_mont = FpMont::new(p2.x.v, curve.p);
+    let p2y_mont = FpMont::new(p2.y.v, curve.p);
+
+    for ((dbl1, add1), (dbl2, add2)) in q1_lines.main_mont.iter().zip(q2_lines.main_mont.iter()) {
+        f = f.sqr();
+        f = f.mul_by_line(&eval_mont_line_at_p_mont(dbl1, &p1x_mont, &p1y_mont));
+        f = f.mul_by_line(&eval_mont_line_at_p_mont(dbl2, &p2x_mont, &p2y_mont));
+
+        if let Some(line1) = add1 {
+            f = f.mul_by_line(&eval_mont_line_at_p_mont(line1, &p1x_mont, &p1y_mont));
+        }
+        if let Some(line2) = add2 {
+            f = f.mul_by_line(&eval_mont_line_at_p_mont(line2, &p2x_mont, &p2y_mont));
+        }
+    }
+
+    f = f.mul_by_line(&eval_mont_line_at_p_mont(
+        &q1_lines.tail1_mont,
+        &p1x_mont,
+        &p1y_mont,
+    ));
+    f = f.mul_by_line(&eval_mont_line_at_p_mont(
+        &q1_lines.tail2_mont,
+        &p1x_mont,
+        &p1y_mont,
+    ));
+    f = f.mul_by_line(&eval_mont_line_at_p_mont(
+        &q2_lines.tail1_mont,
+        &p2x_mont,
+        &p2y_mont,
+    ));
+    f = f.mul_by_line(&eval_mont_line_at_p_mont(
+        &q2_lines.tail2_mont,
+        &p2x_mont,
+        &p2y_mont,
+    ));
+    f
 }
 
 // ═════════════════════════════════════════════════════════════════
@@ -279,7 +741,28 @@ fn eval_line_at_p(line: &LineEval, px: &Fp, py: &Fp) -> LineEval {
     }
 }
 
-/// SM9 R-ate Miller loop
+fn line_to_mont(line: &LineEval, p: U256) -> LineEvalMont {
+    LineEvalMont {
+        a: Fp2Mont::new(line.a.a.v, line.a.b.v, p),
+        b: Fp2Mont::new(line.b.a.v, line.b.b.v, p),
+        c: Fp2Mont::new(line.c.a.v, line.c.b.v, p),
+    }
+}
+
+fn eval_line_at_p_mont(line: &LineEval, px: &Fp, py: &Fp, p: U256) -> LineEvalMont {
+    let evaluated = eval_line_at_p(line, px, py);
+    line_to_mont(&evaluated, p)
+}
+
+fn eval_mont_line_at_p_mont(line: &LineEvalMont, px: &FpMont, py: &FpMont) -> LineEvalMont {
+    LineEvalMont {
+        a: line.a.mul_fp(py),
+        b: line.b,
+        c: line.c.mul_fp(px),
+    }
+}
+
+/// R-ate Miller loop（不做最终幂）。loop
 ///
 /// 计算 f = MillerLoop(Q, P)，其中 Q ∈ G2（倍乘），P ∈ G1（求值点）。
 ///

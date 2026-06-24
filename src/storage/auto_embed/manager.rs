@@ -1,9 +1,10 @@
-﻿//! 自动嵌入管理器
+//! 自动嵌入管理器
 //!
 //! 持有当前激活的 EmbeddingProvider，提供统一的嵌入接口。
 //! 默认 Passthrough（不做嵌入），可切换为 Dummy/Remote/自定义。
 
 use super::provider::{DummyProvider, EmbeddingProvider, PassthroughProvider};
+use crate::error::{PksError, PksResult};
 
 /// 自动嵌入管理器
 ///
@@ -38,6 +39,20 @@ impl AutoEmbedManager {
     /// 嵌入单条文本
     pub fn embed(&self, text: &str) -> Vec<f32> {
         self.provider.embed(text)
+    }
+
+    /// 嵌入单条文本并校验 provider 维度。
+    pub fn try_embed(&self, text: &str) -> PksResult<Vec<f32>> {
+        let embedding = self.provider.embed(text);
+        let expected = self.provider.dimension();
+        if expected > 0 && embedding.len() != expected {
+            return Err(PksError::ValidationError(format!(
+                "embedding dimension mismatch: expected {}, actual {}",
+                expected,
+                embedding.len()
+            )));
+        }
+        Ok(embedding)
     }
 
     /// 批量嵌入

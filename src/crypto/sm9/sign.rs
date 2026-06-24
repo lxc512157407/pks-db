@@ -8,8 +8,8 @@
 use super::super::big_int::U256;
 use super::super::constant_time::{constant_time_eq, crypto_retry_backoff};
 use super::super::ec::{EcPoint, Sm9Curve};
-use super::super::field::{Fp, Fp12};
-use super::g2::{ec2_add, ec2_scalar_mul, g2_generator, EcPoint2};
+use super::super::field::Fp12;
+use super::g2::{ec2_add, ec2_scalar_mul_p2_public, EcPoint2};
 use super::key::{fp12_to_bytes, hash_to_scalar, Sm9UserKey};
 use crate::error::{PksError, PksResult};
 
@@ -45,7 +45,7 @@ pub(crate) fn verify_with_precomputed_p(
     // 比 `e(S,P)` 配对本身（~2.6ms）还重。
     //
     // 捷径 A（multi-miller，见 [`verify_with_multi_miller`]）正是为了干掉这个 `g^h`：
-    // 用双线性性把 `g^h = e(P1,Ppub)^h` 改写为 `e(P1,[h]Ppub)`，与 `e(S,P)` 合并进
+    // 用双线性性把 `g^h = e(P1,Ppub)^h` 改写为 `e([h]P1,Ppub)`，与 `e(S,P)` 合并进
     // 一次 multi-miller + 一次 final exp。本函数保留作为对照/回退路径。
     let t = g_precomp.pow(&sig.h);
 
@@ -83,9 +83,8 @@ pub(crate) fn verify_with_precomputed_p(
 /// 但 G2 标量乘明显比 G1 重，几乎抵消了省掉 `g^h` 的收益。SM9 配对双线性允许
 /// 把同一个标量移到任一参数上；这里选择 `[h]P1` 是更低成本路径。
 ///
-/// 参数：`p1`=G1 生成元 P1，`ppub`=主公钥 P_pub∈G2，`p_point`=P=[H1(ID)]P2+Ppub∈G2。
+/// 参数：`ppub`=主公钥 P_pub∈G2，`p_point`=P=[H1(ID)]P2+Ppub∈G2。
 pub(crate) fn verify_with_multi_miller(
-    p1: &EcPoint,
     ppub: &EcPoint2,
     p_point: &EcPoint2,
     id: &[u8],
@@ -98,12 +97,21 @@ pub(crate) fn verify_with_multi_miller(
     let curve = Sm9Curve::params();
 
     // [h]P1 ∈ G1（双线性性：e(P1,Ppub)^h = e([h]P1,Ppub)）。
-    // 选择 G1 标量乘而不是 G2 标量乘，避免把优化收益吃掉。
-    let h_p1 = super::pairing::scalar_mul_ec(&sig.h, p1, &curve);
+    // h 是签名里的公开挑战值，可安全使用 P1 fixed-base 窗口表；秘密标量不要走这条路径。
+    let h_p1 = super::pairing::scalar_mul_p1_public(&sig.h, &curve);
+
+    // Ppub 是 master key 生命周期内固定 G2 点，使用 line 表缓存跳过第二条 Miller 的
+    // G2 Jacobian 点运算与 line 生成，只保留 f.sqr + sparse line multiply。
+    let ppub_lines = super::pairing::cached_miller_lines(ppub, &curve);
 
     // w' = e(S, P) · e([h]P1, Ppub) —— 一次 multi-miller + 一次 final exp。
-    let w_prime =
-        super::pairing::multi_miller_pairing(&sig.s, p_point, &h_p1, ppub, &curve);
+    let w_prime = super::pairing::multi_miller_pairing_with_precomputed_second(
+        &sig.s,
+        p_point,
+        &h_p1,
+        &ppub_lines,
+        &curve,
+    );
 
     // 验证 h == H2(M || w')
     let w_bytes = fp12_to_bytes(&w_prime);
@@ -198,20 +206,17 @@ impl Sm9Signature {
         }
         let curve = Sm9Curve::params();
 
-        // P1 ∈ G1（系统生成元），multi-miller 第二个配对的 G1 参数。
-        let p1 = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
-
         // 3-4. H1(ID) 与 P = [H1]P2 + Ppub
         let h1 = match hash_to_scalar(id, &curve.n) {
             Ok(h) => h,
             Err(_) => return false,
         };
-        let p2 = g2_generator(&curve);
-        let h1_p2 = ec2_scalar_mul(&h1, &p2, &curve);
+        // H1(ID) 是公开标量，固定基 P2 可走窗口预计算表；不要把该路径用于 master secret。
+        let h1_p2 = ec2_scalar_mul_p2_public(&h1, &curve);
         let p_point = ec2_add(&h1_p2, master_public, &curve);
 
         // 捷径 A：multi-miller 合并验签（不再需要 g_precomp）。
-        verify_with_multi_miller(&p1, master_public, &p_point, id, message, sig)
+        verify_with_multi_miller(master_public, &p_point, id, message, sig)
     }
 
     /// 批量验证 SM9 签名（自适应 GPU/CPU 路由，A78 修复 B56）

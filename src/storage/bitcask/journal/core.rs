@@ -66,9 +66,17 @@ impl Journal {
         }
 
         // Group commit：缓冲到 batch_buf，达到阈值后统一 flush
-        let payload_offset =
-            writer.write_pos + writer.batch_buf.len() as u64 + format::FRAME_HEADER_SIZE as u64;
-        format::encode_frame(&mut writer.batch_buf, payload);
+        let payload_offset = writer
+            .write_pos
+            .checked_add(writer.batch_buf.len() as u64)
+            .and_then(|offset| offset.checked_add(format::FRAME_HEADER_SIZE as u64))
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "L29: bitcask journal payload offset overflow",
+                )
+            })?;
+        format::encode_frame(&mut writer.batch_buf, payload)?;
         writer.batch_count += 1;
 
         // H89 修复：GroupCommit 模式下达到阈值才 flush，不再每次都 flush，
@@ -88,11 +96,25 @@ impl Journal {
         writer: &mut JournalWriter,
         payload: &[u8],
     ) -> std::io::Result<u64> {
-        let payload_offset = writer.write_pos + format::FRAME_HEADER_SIZE as u64;
+        let payload_offset = writer
+            .write_pos
+            .checked_add(format::FRAME_HEADER_SIZE as u64)
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "L29: bitcask journal payload offset overflow",
+                )
+            })?;
         let mut frame_buf = Vec::with_capacity(format::FRAME_OVERHEAD + payload.len());
-        format::encode_frame(&mut frame_buf, payload);
+        format::encode_frame(&mut frame_buf, payload)?;
+        let new_write_pos = writer.write_pos.checked_add(frame_buf.len() as u64).ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "L29: bitcask journal write_pos overflow",
+            )
+        })?;
         writer.file.write_all(&frame_buf)?;
-        writer.write_pos += frame_buf.len() as u64;
+        writer.write_pos = new_write_pos;
         writer.file.sync_data()?;
         Ok(payload_offset)
     }
@@ -115,10 +137,18 @@ impl Journal {
         // Group commit：缓冲
         let mut offsets = Vec::with_capacity(payloads.len());
         for payload in payloads {
-            let payload_offset =
-                writer.write_pos + writer.batch_buf.len() as u64 + format::FRAME_HEADER_SIZE as u64;
+            let payload_offset = writer
+                .write_pos
+                .checked_add(writer.batch_buf.len() as u64)
+                .and_then(|offset| offset.checked_add(format::FRAME_HEADER_SIZE as u64))
+                .ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "L29: bitcask journal payload offset overflow",
+                    )
+                })?;
             offsets.push(payload_offset);
-            format::encode_frame(&mut writer.batch_buf, payload);
+            format::encode_frame(&mut writer.batch_buf, payload)?;
             writer.batch_count += 1;
         }
 
@@ -141,13 +171,27 @@ impl Journal {
         let mut offsets = Vec::with_capacity(payloads.len());
         let mut frame_buf = Vec::with_capacity(payloads.len() * 64);
         for payload in payloads {
-            let payload_offset =
-                writer.write_pos + frame_buf.len() as u64 + format::FRAME_HEADER_SIZE as u64;
+            let payload_offset = writer
+                .write_pos
+                .checked_add(frame_buf.len() as u64)
+                .and_then(|offset| offset.checked_add(format::FRAME_HEADER_SIZE as u64))
+                .ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "L29: bitcask journal payload offset overflow",
+                    )
+                })?;
             offsets.push(payload_offset);
-            format::encode_frame(&mut frame_buf, payload);
+            format::encode_frame(&mut frame_buf, payload)?;
         }
+        let new_write_pos = writer.write_pos.checked_add(frame_buf.len() as u64).ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "L29: bitcask journal write_pos overflow",
+            )
+        })?;
         writer.file.write_all(&frame_buf)?;
-        writer.write_pos += frame_buf.len() as u64;
+        writer.write_pos = new_write_pos;
         writer.file.sync_data()?;
         Ok(BatchResult { offsets })
     }

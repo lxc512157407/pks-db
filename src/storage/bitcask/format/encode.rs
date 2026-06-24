@@ -10,14 +10,25 @@ use super::constants::*;
 use crate::error::{PksError, PksResult};
 use crate::storage::secure_record::provider_utils::{clear_encrypted_tag, set_encrypted_tag};
 
-/// 将完整帧写入 buf，返回写入的字节数
-pub fn encode_frame(buf: &mut Vec<u8>, payload: &[u8]) {
+pub(crate) fn checked_frame_payload_len(len: usize) -> std::io::Result<u32> {
+    u32::try_from(len).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "L29: bitcask frame payload length exceeds u32::MAX",
+        )
+    })
+}
+
+/// 将完整帧写入 buf，返回写入结果
+pub fn encode_frame(buf: &mut Vec<u8>, payload: &[u8]) -> std::io::Result<()> {
+    let payload_len = checked_frame_payload_len(payload.len())?;
     let start = buf.len();
     buf.extend_from_slice(&MAGIC.to_le_bytes());
-    buf.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    buf.extend_from_slice(&payload_len.to_le_bytes());
     buf.extend_from_slice(payload);
     let crc = crc32fast::hash(&buf[start..]);
     buf.extend_from_slice(&crc.to_le_bytes());
+    Ok(())
 }
 
 /// 编码 Insert payload

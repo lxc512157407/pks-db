@@ -7,7 +7,7 @@
 
 use pks_db::crypto::ec::{EcPoint, Sm9Curve};
 use pks_db::crypto::field::Fp;
-use pks_db::crypto::sm9::{g2_generator, Sm9MasterKey, Sm9Session, Sm9Signature};
+use pks_db::crypto::sm9::{g2_generator, sm9_unwrap, Sm9MasterKey, Sm9Session, Sm9Signature};
 
 /// SM9 主密钥生成成功（不依赖配对）
 #[test]
@@ -133,6 +133,20 @@ fn sm9_g1_uncompressed_encoding_writes_into_caller_buffer() {
         point.to_uncompressed_bytes(),
         "into 与返回数组 API 应一致"
     );
+}
+
+/// v3.8：wrap/unwrap roundtrip 覆盖 unwrap 的 Ppub line 表缓存路径。
+#[test]
+fn sm9_wrap_unwrap_roundtrip_uses_precomputed_ppub_lines() {
+    let master = Sm9MasterKey::generate().expect("主密钥生成应成功");
+    let user_id = b"wrap-cache@example.com";
+    let key_len = 32;
+
+    let (wrapped_key, encapsulation) = master.wrap_key(user_id, key_len).expect("SM9 wrap 应成功");
+    let unwrapped_key = sm9_unwrap(&master.master_public, &encapsulation, key_len, user_id)
+        .expect("SM9 unwrap 应成功");
+
+    assert_eq!(wrapped_key, unwrapped_key, "解封结果必须等于封装出的密钥");
 }
 
 /// Phase 3E：G2 未压缩编码 API 应显式写入 Fp2 四个分量。

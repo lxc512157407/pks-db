@@ -74,13 +74,29 @@ impl VLogSegment {
 
     /// 追加写入 value，返回写入偏移
     pub(super) fn append(&mut self, value: &[u8]) -> std::io::Result<u64> {
+        let value_len = u32::try_from(value.len()).map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "L29: bitcask vlog value length exceeds u32::MAX",
+            )
+        })?;
+        let new_write_pos = self
+            .write_pos
+            .checked_add(VLOG_ENTRY_HEADER as u64)
+            .and_then(|pos| pos.checked_add(value.len() as u64))
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "L29: bitcask vlog write_pos overflow",
+                )
+            })?;
         let offset = self.write_pos;
         let mut buf = Vec::with_capacity(VLOG_ENTRY_HEADER + value.len());
-        buf.extend_from_slice(&(value.len() as u32).to_le_bytes());
+        buf.extend_from_slice(&value_len.to_le_bytes());
         buf.extend_from_slice(value);
         self.file.write_all(&buf)?;
         self.file.sync_data()?;
-        self.write_pos += buf.len() as u64;
+        self.write_pos = new_write_pos;
         Ok(offset)
     }
 

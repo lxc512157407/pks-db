@@ -1,3 +1,38 @@
+#[cfg(test)]
+mod tests {
+    use super::record_lai_query;
+    use crate::entity::EntityDef;
+    use crate::storage::learned_index::AdaptiveRouter;
+    use dashmap::DashMap;
+    use serde_json::Value;
+    use std::collections::HashMap;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::sync::RwLock;
+
+    #[test]
+    fn l1_record_lai_query_recovers_from_poisoned_router_lock() {
+        let router = RwLock::new(AdaptiveRouter::new());
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            let _guard = router.write().expect("write lock should be available");
+            panic!("poison adaptive router lock");
+        }));
+
+        let filters: HashMap<String, Value> = HashMap::new();
+        let entity_graph: DashMap<String, EntityDef> = DashMap::new();
+        record_lai_query(&router, "orders", &filters, Some(1), 10, &entity_graph);
+
+        let guard = match router.read() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let features = guard.learner().get_features();
+        assert_eq!(features.len(), 1);
+        assert_eq!(features[0].table, "orders");
+        assert_eq!(features[0].field, "_pk");
+        assert_eq!(features[0].query_count, 1);
+    }
+}
+
 /// 请求后置处理模块 - 缓存刷新、审计日志、事件推送
 ///
 /// 职责：
@@ -11,8 +46,7 @@ use crate::entity::EntityDef;
 use crate::error::PksResult;
 use crate::protocol::{ChangeEvent, ChangeEventType, DsqpOperation, DsqpRequest, DsqpResponse};
 use crate::storage::approx_query_cache;
-use crate::storage::learned_index::{AdaptiveRouter, QueryType};
-use crate::storage::ChangeBus;
+use crate::storage::learned_index::QueryType;
 use crate::storage::ChangeOp;
 use dashmap::DashMap;
 use serde_json::Value;
@@ -20,26 +54,21 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// LAI 自适应路由器全局实例（进程级单例）
-// S-3 TODO: instance-ize — global static 破坏多实例隔离
-static ADAPTIVE_ROUTER: once_cell::sync::Lazy<std::sync::RwLock<AdaptiveRouter>> =
-    once_cell::sync::Lazy::new(|| std::sync::RwLock::new(AdaptiveRouter::new()));
-
-/// A43: 全局变更广播总线（pub/sub 模式，与 observer callback 并行）
-// S-3 TODO: instance-ize — global static 破坏多实例隔离
-static CHANGE_BUS: once_cell::sync::Lazy<std::sync::Arc<ChangeBus>> =
-    once_cell::sync::Lazy::new(ChangeBus::new);
-
 /// 记录查询模式到 LAI AdaptiveRouter
 fn record_lai_query(
+    router: &std::sync::RwLock<crate::storage::learned_index::AdaptiveRouter>,
     table: &str,
     filters: &HashMap<String, Value>,
     matched_total: Option<u64>,
     table_total: u64,
     entity_graph: &DashMap<String, EntityDef>,
 ) {
-    let Ok(mut router) = ADAPTIVE_ROUTER.write() else {
-        return;
+    let mut router = match router.write() {
+        Ok(router) => router,
+        Err(poisoned) => {
+            tracing::error!("L1: AdaptiveRouter lock poisoned; recovering inner state");
+            poisoned.into_inner()
+        }
     };
     let table_filters = extract_table_filters(filters, table, entity_graph);
     let query_type = classify_lai_query_type(&table_filters);
@@ -93,6 +122,7 @@ impl DsqpExecutor {
                 .count(&req.table)
                 .unwrap_or_else(|_| response.total.unwrap_or(1));
             record_lai_query(
+                &self.adaptive_router,
                 &req.table,
                 &req.filters,
                 response.total,
@@ -244,7 +274,8 @@ impl DsqpExecutor {
                     ChangeEventType::Delete => ChangeOp::Delete,
                 };
                 let key = id.to_string();
-                CHANGE_BUS.notify(&req.table, key.as_bytes(), change_op);
+                self.change_bus
+                    .notify(&req.table, key.as_bytes(), change_op);
             }
         }
     }

@@ -98,17 +98,17 @@ impl DsqpExecutor {
                 return;
             }
         };
-            // 清理主表索引
-            if let Some(vs) = stores.get_mut(table) {
+        // 清理主表索引
+        if let Some(vs) = stores.get_mut(table) {
+            vs.lock().remove(key as u64);
+        }
+        // A86: 清理多向量字段索引（table::field 格式）
+        let prefix = format!("{}::", table);
+        for (store_key, vs) in stores.iter_mut() {
+            if store_key.starts_with(&prefix) {
                 vs.lock().remove(key as u64);
             }
-            // A86: 清理多向量字段索引（table::field 格式）
-            let prefix = format!("{}::", table);
-            for (store_key, vs) in stores.iter_mut() {
-                if store_key.starts_with(&prefix) {
-                    vs.lock().remove(key as u64);
-                }
-            }
+        }
     }
 
     /// 清理文本索引中指定文档
@@ -191,16 +191,22 @@ impl DsqpExecutor {
         if let Some(text) = text {
             if !text.is_empty() {
                 if let Ok(mgr) = self.embed_manager().read() {
-                    let embedding = mgr.embed(text);
-                    data.insert(
-                        "$vector".into(),
-                        Value::Array(
-                            embedding
-                                .into_iter()
-                                .map(|f| serde_json::json!(f))
-                                .collect(),
-                        ),
-                    );
+                    match mgr.try_embed(text) {
+                        Ok(embedding) => {
+                            data.insert(
+                                "$vector".into(),
+                                Value::Array(
+                                    embedding
+                                        .into_iter()
+                                        .map(|f| serde_json::json!(f))
+                                        .collect(),
+                                ),
+                            );
+                        }
+                        Err(e) => {
+                            tracing::error!(error = %e, "自动嵌入失败，跳过写入 $vector");
+                        }
+                    }
                 }
             }
         }

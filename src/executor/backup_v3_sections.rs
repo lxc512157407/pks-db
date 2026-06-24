@@ -132,10 +132,7 @@ impl DsqpExecutor {
     ///
     /// 读取备份时记录的表名列表，然后扫描每个表的所有行，
     /// 提取文本字段重建 BM25 索引。
-    pub(super) fn rebuild_text_indexes<R: Read>(
-        &self,
-        r: &mut R,
-    ) -> PksResult<u32> {
+    pub(super) fn rebuild_text_indexes<R: Read>(&self, r: &mut R) -> PksResult<u32> {
         let mut buf4 = [0u8; 4];
         r.read_exact(&mut buf4).map_err(Self::io_err)?;
         let num_tables = u32::from_le_bytes(buf4) as usize;
@@ -177,7 +174,8 @@ impl DsqpExecutor {
 
     /// A-41: 使用与 index_text_if_present 一致的字段名优先顺序查找文本字段
     fn find_text_field<'a>(row: &'a crate::storage::pks_backend::Row) -> Option<&'a str> {
-        const PRIORITY_FIELDS: &[&str] = &["$text", "content", "text", "body", "description", "title"];
+        const PRIORITY_FIELDS: &[&str] =
+            &["$text", "content", "text", "body", "description", "title"];
         for &field in PRIORITY_FIELDS {
             if let Some(idx) = row.field_names.iter().position(|n| n == field) {
                 if let Some(v) = row.values.get(idx).and_then(|v| v.as_str()) {

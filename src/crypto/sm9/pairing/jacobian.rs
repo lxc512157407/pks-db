@@ -6,8 +6,118 @@
 //!
 //! 线函数槽位约定见 `field::fp12::LineEval`。
 
-use super::super::super::field::{Fp2, LineEval};
+use super::super::super::ec::EcPoint;
+use super::super::super::field::{Fp, Fp2, LineEval};
 use super::super::g2::EcPoint2;
+
+/// G1 Jacobian 射影坐标点 (X:Y:Z)，仿射坐标为 x=X/Z², y=Y/Z³。
+///
+/// 为什么先放在 pairing::jacobian：当前主要服务 SM9 的 P1 fixed-base 路径，
+/// 目标是把 64 次窗口累加中的仿射 inversion 推迟到最后一次归一化。
+#[derive(Clone, Copy, Debug)]
+pub struct G1Jacobian {
+    pub x: Fp,
+    pub y: Fp,
+    pub z: Fp,
+}
+
+impl G1Jacobian {
+    pub fn identity(p: super::super::super::big_int::U256) -> Self {
+        Self {
+            x: Fp::zero(p),
+            y: Fp::one(p),
+            z: Fp::zero(p),
+        }
+    }
+
+    pub fn from_affine(p: &EcPoint) -> Self {
+        if p.is_infinity() {
+            return Self::identity(p.x.p);
+        }
+        Self {
+            x: p.x,
+            y: p.y,
+            z: Fp::one(p.x.p),
+        }
+    }
+
+    pub fn is_infinity(&self) -> bool {
+        self.z.is_zero()
+    }
+
+    pub fn to_affine(&self) -> EcPoint {
+        if self.is_infinity() {
+            return EcPoint::infinity(self.x.p);
+        }
+        let z_inv = self.z.inv();
+        let z2_inv = z_inv.sqr();
+        let z3_inv = z2_inv.mul(&z_inv);
+        EcPoint::new(self.x.mul(&z2_inv), self.y.mul(&z3_inv))
+    }
+
+    /// a=0 曲线的 Jacobian 倍点公式。SM9 G1 为 y²=x³+5，所以可省去 aZ⁴ 项。
+    pub fn double(&self) -> Self {
+        if self.is_infinity() || self.y.is_zero() {
+            return Self::identity(self.x.p);
+        }
+
+        let xx = self.x.sqr();
+        let yy = self.y.sqr();
+        let yyyy = yy.sqr();
+        let t = self.x.add(&yy).sqr().sub(&xx).sub(&yyyy);
+        let s = t.add(&t);
+        let m = xx.add(&xx).add(&xx);
+        let x3 = m.sqr().sub(&s.add(&s));
+        let two_yyyy = yyyy.add(&yyyy);
+        let four_yyyy = two_yyyy.add(&two_yyyy);
+        let eight_yyyy = four_yyyy.add(&four_yyyy);
+        let y3 = m.mul(&s.sub(&x3)).sub(&eight_yyyy);
+        let yz = self.y.mul(&self.z);
+        let z3 = yz.add(&yz);
+
+        Self {
+            x: x3,
+            y: y3,
+            z: z3,
+        }
+    }
+
+    /// Jacobian + affine mixed add。常规路径假设 q 来自 fixed-base 表。
+    pub fn add_affine(&self, q: &EcPoint) -> Self {
+        if q.is_infinity() {
+            return *self;
+        }
+        if self.is_infinity() {
+            return Self::from_affine(q);
+        }
+
+        let z1z1 = self.z.sqr();
+        let u2 = q.x.mul(&z1z1);
+        let s2 = q.y.mul(&self.z.mul(&z1z1));
+        let h = u2.sub(&self.x);
+        let r = s2.sub(&self.y);
+
+        if h.is_zero() {
+            if r.is_zero() {
+                return self.double();
+            }
+            return Self::identity(self.x.p);
+        }
+
+        let hh = h.sqr();
+        let hhh = h.mul(&hh);
+        let v = self.x.mul(&hh);
+        let x3 = r.sqr().sub(&hhh).sub(&v.add(&v));
+        let y3 = r.mul(&v.sub(&x3)).sub(&self.y.mul(&hhh));
+        let z3 = self.z.mul(&h);
+
+        Self {
+            x: x3,
+            y: y3,
+            z: z3,
+        }
+    }
+}
 
 /// G2 Jacobian 射影坐标点 (X:Y:Z)，Z=0 表示无穷远点
 #[derive(Clone, Copy, Debug)]
@@ -43,6 +153,65 @@ impl G2Jacobian {
     #[allow(dead_code)]
     pub fn is_infinity(&self) -> bool {
         self.z.is_zero()
+    }
+
+    pub fn to_affine(&self) -> EcPoint2 {
+        if self.is_infinity() {
+            return EcPoint2::infinity(self.x.a.p);
+        }
+        let z_inv = self.z.inv();
+        let z2_inv = z_inv.sqr();
+        let z3_inv = z2_inv.mul(&z_inv);
+        EcPoint2::new(self.x.mul(&z2_inv), self.y.mul(&z3_inv))
+    }
+
+    /// 纯点倍：复用已验证的 Miller Jacobian 倍点公式，只丢弃线函数。
+    pub fn double(&self) -> Self {
+        self.double_with_line().0
+    }
+
+    /// Jacobian + affine mixed add：仅返回点，不生成 Miller line。
+    ///
+    /// 这个函数用于 P2 fixed-base 的运行时累加。它不参与 Miller loop，因此不需要
+    /// 线函数系数；正常路径避免仿射 add 的 Fp2 inversion，只在最终 `to_affine` 时归一化。
+    pub fn add_affine(&self, q: &EcPoint2) -> Self {
+        if q.is_infinity() {
+            return *self;
+        }
+        if self.is_infinity() {
+            return Self::from_affine(q);
+        }
+
+        let (x1, y1, z1) = (&self.x, &self.y, &self.z);
+        let z1sq = z1.sqr();
+        let u2 = q.x.mul(&z1sq);
+        let s2 = q.y.mul(&z1.mul(&z1sq));
+        let h = u2.sub(x1);
+        let r = s2.sub(y1);
+
+        if h.is_zero() {
+            if r.is_zero() {
+                return self.double();
+            }
+            return Self {
+                x: Fp2::one(self.x.a.p),
+                y: Fp2::one(self.x.a.p),
+                z: Fp2::zero(self.x.a.p),
+            };
+        }
+
+        let h2 = h.sqr();
+        let h3 = h.mul(&h2);
+        let x1h2 = x1.mul(&h2);
+        let x3 = r.sqr().sub(&h3).sub(&x1h2.add(&x1h2));
+        let y3 = r.mul(&x1h2.sub(&x3)).sub(&y1.mul(&h3));
+        let z3 = h.mul(z1);
+
+        Self {
+            x: x3,
+            y: y3,
+            z: z3,
+        }
     }
 
     /// 点倍 + 切线线函数（SM9 G2 曲线 a=0 专用公式）

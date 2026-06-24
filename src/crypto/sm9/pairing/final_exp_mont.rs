@@ -166,9 +166,25 @@ fn final_exp_easy_mont(f: &Fp12Mont, fc: &FrobeniusConsts) -> Fp12Mont {
     t_p2.mul(&t)
 }
 
-/// GT 群幂运算（朴素平方乘法），Montgomery 域内运算
+/// GT cyclotomic subgroup 幂运算，Montgomery 域内运算。
+///
+/// hard part 输入来自 easy part，已经落在 cyclotomic/unitary subgroup，
+/// 因此平方可以用 `cyclotomic_sqr()` 代替普通 `sqr()`。注意不能把这个函数用于
+/// 任意 Fp12 元素；`cyclotomic_sqr` 只在 GT/cyclotomic 元素上等价于普通平方。
 fn cyclotomic_pow_mont(f: &Fp12Mont, n: u128) -> Fp12Mont {
-    f.pow_u128(n)
+    if n == 0 {
+        return Fp12Mont::one(f.p());
+    }
+
+    let highest_bit = 127 - n.leading_zeros();
+    let mut result = *f;
+    for bit in (0..highest_bit).rev() {
+        result = result.cyclotomic_sqr();
+        if ((n >> bit) & 1) == 1 {
+            result = result.mul(f);
+        }
+    }
+    result
 }
 
 /// 硬部分 f^{(p^4-p^2+1)/n}，Montgomery 域内运算
@@ -215,8 +231,24 @@ pub fn final_exponentiation_mont(f: &Fp12) -> Fp12 {
     debug_assert_eq!(p, SM9_P, "final_exp_mont 仅支持 SM9 素数 p");
 
     let f_mont = fp12_to_mont(f);
+    final_exponentiation_from_mont(&f_mont)
+}
+
+/// Montgomery 域输入的最终幂指数。
+///
+/// Miller loop 若已在 Montgomery 域内累加，可直接调用本函数，避免先转普通域、
+/// 再由 [`final_exponentiation_mont`] 重新转回 Montgomery 域的双重边界转换。
+///
+/// 为什么这一步有价值：v3.5 以后预计算 multi-miller 的 accumulator 已经是
+/// `Fp12Mont`。如果仍调用 `final_exponentiation_mont(&Fp12)`，就必须先把 Miller
+/// 结果转回普通域，再在 final exp 入口转回 Montgomery 域；这两个边界转换没有
+/// 数学意义，只是实现历史遗留。这里提供 Montgomery 入口，让 Miller loop 和
+/// final exponentiation 在同一个域表示里衔接。
+pub fn final_exponentiation_from_mont(f_mont: &Fp12Mont) -> Fp12 {
+    debug_assert_eq!(f_mont.p(), SM9_P, "final_exp_mont 仅支持 SM9 素数 p");
+
     let fc = get_frobenius_consts();
-    let f_easy = final_exp_easy_mont(&f_mont, fc);
+    let f_easy = final_exp_easy_mont(f_mont, fc);
     let f_hard = final_exp_hard_mont(&f_easy, fc);
     fp12_from_mont(&f_hard)
 }

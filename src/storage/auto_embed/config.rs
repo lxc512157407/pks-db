@@ -101,11 +101,10 @@ impl EmbedConfig {
                     mgr.set_provider(Box::new(super::provider::RemoteProvider::new(rc)));
                     mgr
                 } else {
-                    // 缺少 endpoint → 回退 DummyProvider 并记录
-                    tracing::warn!(
-                        "remote provider configured but no remote_endpoint set, falling back to dummy"
+                    return Err(
+                        "remote provider configured but remote_endpoint is missing; dummy fallback is disabled"
+                            .to_string(),
                     );
-                    AutoEmbedManager::new_dummy(self.dimension)
                 }
             }
             other => {

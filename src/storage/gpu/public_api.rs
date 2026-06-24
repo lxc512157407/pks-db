@@ -11,34 +11,35 @@ use super::types::{Bm25BatchInput, Bm25BatchParams, Sm2MulResult, Sm9MulResult};
 /// 静态 GPU 上下文缓存（全局单例，初始化一次）
 #[cfg(feature = "gpu")]
 // STATIC_OK: OnceLock GPU上下文初始化后只读
-static GPU_CTX: std::sync::OnceLock<Result<super::types::GpuContext, String>> =
+static GPU_CTX: std::sync::OnceLock<Result<std::sync::Mutex<super::types::GpuContext>, String>> =
     std::sync::OnceLock::new();
-
-/// GPU 操作互斥锁（Vulkan handle 不支持并发使用，必须串行化 GPU 调用）
-#[cfg(feature = "gpu")]
-static GPU_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// 获取全局 GPU 上下文
 #[cfg(feature = "gpu")]
-fn get_gpu_ctx() -> Option<&'static super::types::GpuContext> {
+fn get_gpu_ctx() -> Option<&'static std::sync::Mutex<super::types::GpuContext>> {
     GPU_CTX
-        .get_or_init(super::types::GpuContext::new)
+        .get_or_init(|| super::types::GpuContext::new().map(std::sync::Mutex::new))
         .as_ref()
         .ok()
 }
 
-/// 在 GPU 锁保护下执行操作（防止并发 Vulkan 调用）
+/// 在 GPU 上下文锁保护下执行操作（防止并发 Vulkan 调用）
 ///
-/// 锁中毒时回退 None → 调用方自动降级到 CPU
+/// 锁中毒时恢复 inner 继续串行执行，避免绕过统一锁边界。
 #[cfg(feature = "gpu")]
 fn with_gpu_lock<F, R>(f: F) -> Option<R>
 where
     F: FnOnce(&super::types::GpuContext) -> R,
 {
-    // 锁中毒 → 回退 CPU（比静默使用损坏状态安全）
-    let _guard = GPU_LOCK.lock().ok()?;
     let ctx = get_gpu_ctx()?;
-    Some(f(ctx))
+    let guard = match ctx.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            tracing::error!("GPU context mutex poisoned; recovering inner context");
+            poisoned.into_inner()
+        }
+    };
+    Some(f(&guard))
 }
 
 // ========================================================================

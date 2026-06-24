@@ -711,25 +711,104 @@ Phase 4 (GPU 批量) [Phase 3 后的吞吐专项]
 - 解密时 `e(C, d_user)` 中 d_user 固定 → 可预计算
 - 验签的两次配对天然适合 multi-miller loop 合并
 
+### 7.2.1 代码审查复盘：为什么两次优化没有达到理论叠加 50%
+
+**结论**：不是理论错，而是前两次落地没有命中顶论假设里的主热路径。
+
+1. **Fp6 Karatsuba 收益低的代码原因**
+   - Miller loop 热路径是 `Fp12::mul_by_line()`，内部调用 `fp6_mul_by_fp2()` / `fp6_mul_by_sparse_v_v2()` 稀疏乘法。
+   - 也就是说，Miller loop 大量线函数乘法 **不走** `Fp6Mont::mul()`。
+   - `Fp6Mont::mul()` 主要影响 final exponentiation 的 Montgomery Fp12 全量乘法/平方，所以实际只带来小幅收益。
+
+2. **Multi-Miller 收益低于 -30% 的代码原因**
+   - 论文中的 multi-miller 典型收益是“两次完整 pairing → 两次 Miller + 一次 final exp”。
+   - 但当前 SM9 验签基线已经有 `g_precomp = e(P1,Ppub)` 缓存，并不是两次完整 pairing。
+   - 因此 multi-miller 实际替换的是 `g^h`，并额外引入 `[h]P1` 标量乘 + 第二条 Miller loop。
+   - 第一版还误把标量放在 G2 侧（`[h]Ppub`），数学正确但太慢；修正为 `[h]P1` 后才得到 10%~15% 收益。
+
+3. **顶论缺口已部分补上：固定 G2 line 预计算**
+   - v3.4 已对 `Ppub` 与 `Sm9Session` 的 `Q_ID` 实现 line 表缓存；v3.5 又把 line 表和求值路径升级为 Montgomery 形式。
+   - 普通验签仍只有第二条 `e([h]P1,Ppub)` 能稳定命中 `Ppub` line 表；第一条 `e(S,Q_ID)` 的 `Q_ID` 对普通 verify 是临时点，单次预计算收益有限。
+   - Session 重复 ID 能同时命中 `Q_ID` 与 `Ppub` 两张 line 表，因此收益更明显。
+   - 后续如果要继续逼近 sm9_core / Go 汇编，需要把更多固定/长期 G2 点路径（解密私钥、wrap/unwrap 等）统一接入预计算，并继续优化 final exp 的 cyclotomic square。
+
 ### 修订后的优化路线（按收益/风险比排序）
 
 | 排名 | 优化项 | 预期收益 | 难度 | 依据 | 状态 |
 |------|--------|---------|------|------|------|
-| **1** | **Multi-Miller Loop 合并验签** | 实测无明显提升 | 低 | ePrint 2024/640 (c) | ✅ 已实现（正确性通过，性能收益低） |
-| **2** | **固定基预计算表（P_pub/P₁/P₂）** | **配对 -37%** | 中 | sm9_core 实测 | ⬜ 下一步 |
-| **3** | **Cyclotomic square** | final exp -15% | 中 | 顶论标准做法 | ⬜ |
-| **4** | **Residue check 替代 final exp** | final exp -80%+ | 高 | ePrint 2024/640 (a) | ⬜ 远期探索 |
+| **1** | **Multi-Miller Loop 合并验签** | 验签 5.7→5.1ms（-10.5%）；Session 4.5→3.8ms（-15.6%） | 低 | ePrint 2024/640 (c) | ✅ 已完成 |
+| **2** | **固定 G2 line 预计算表 + Montgomery line 求值 + 纯函数单例整理** | 验签 5.7→4.1ms（-28.1%）；Session 4.5→2.8ms（-37.8%） | 中 | sm9_core / 顶论 line precompute | ✅ 已完成（Ppub + Session Q_ID + Mont line + OnceLock 常量） |
+| **3** | **P2/P1 fixed-base 函数加速表** | 验签 4.1→2.7ms；Session 2.8→2.2ms | 中 | 固定基窗口乘法 | ✅ 已完成（仅公开标量 H1/h） |
+| **4** | **最后一波函数缓存：Fp12Mont 固定底幂表 + GT/cyclotomic window** | wrap 冷启动约 2.4ms；热路径约 0.6ms；GT/cyclotomic 继续试探 | 中 | 固定底函数中间态缓存 | 🚧 Fp12Mont 表已完成 |
+| **5** | **Cyclotomic square 全面接入 final exp** | cyclotomic_sqr 已接入但整体 benchmark 持平 | 中 | 顶论标准做法 | ✅ 正确性通过，收益不明显 |
+| **6** | **G1/G2 projective 坐标改造** | G1/P1 与 G2/P2 fixed-base 累加均已局部接入；Miller line 未动 | 高 | 椭圆曲线标准优化 | 🚧 fixed-base 局部完成 |
+| **7** | **Residue check 替代 final exp** | final exp -80%+ | 高 | ePrint 2024/640 (a) | ⬜ 远期探索 |
 | ❌ | Fp6 Karatsuba | 实际 -3.7% | — | — | ✅ 完成（收益低） |
 | ❌ | 汇编 MULX/ADCX/ADOX | — | — | — | 封死（§4.6） |
 
 ### 修订后的执行顺序
 
 ```
-捷径 A: Multi-Miller Loop 合并验签   →  验签 5.7→~3.5ms  （-30%+，低风险）
-捷径 B: 固定基预计算表               →  配对 2.6→~1.6ms  （-37%，中风险）
-叠加 A+B 后验签预期 → ~2.5ms
-再做 Cyclotomic square              →  final exp -15%
-远期: Residue check                  →  颠覆性优化
+捷径 A: Multi-Miller Loop 合并验签   →  验签 5.7→5.1ms；Session 4.5→3.8ms（已完成）
+捷径 B: 固定 G2 line 预计算 + Mont求值 + 纯函数单例 →  验签 5.1→4.1ms；Session 3.8→2.8ms（已完成）
+函数加速表: P2/P1 fixed-base window → 普通验签 4.1→2.7ms；Session 2.8→2.2ms（已完成）
+加密链路函数缓存: [r]P1 secret-window + g^r Fp12Mont 表 → wrap 冷约2.4ms；热约0.6ms；GT/cyclotomic 继续试探
+最后一波函数缓存: Fp12Mont 固定底幂表 + GT/cyclotomic window
+结构性主线: G1/G2 projective 坐标       → 让必须计算的 EC add/double 变便宜
+再做 Cyclotomic square 全面接入 final exp →  final exp -15%
+远期: Residue check                         →  颠覆性优化
+```
+
+### 7.3 加密/解密链路的中间值缓存复盘（v3.8 计划）
+
+SM9 wrap/unwrap 的优化不能只看“完整结果缓存”，还要看中间态是否满足“固定输入 + 变化输入”的可复用结构。
+
+#### wrap 当前链路
+
+```text
+wrap(master_public, ID, klen)
+1. g = e(P1, Ppub)              // 已缓存：g_precomp
+2. 生成随机 r
+3. R = [r]P1                    // 秘密随机标量，不能用非恒定时间表
+4. w = g^r                      // 固定底 g + 秘密指数 r
+5. K = KDF(fp12_to_bytes(w) || ID)
+6. 输出 K, R
+```
+
+可优化点：
+
+| 优先级 | 中间值/结构 | 是否可缓存 | 安全边界 | 状态 |
+|--------|-------------|------------|----------|------|
+| 1 | `g=e(P1,Ppub)` | 已缓存 | 公开 master public | ✅ 已完成 |
+| 2 | KDF 输入 buffer `fp12_bytes || ID` | 可复用构造方式 | 不缓存结果，只减少分配 | ✅ 已完成 |
+| 3 | `[r]P1` 的 P1 fixed-base 表 | 可做，但必须常量时间选择 | `r` 是秘密随机数 | ⬜ 后续 |
+| 4 | `g^r` 的固定底 GT pow 表 | 可做，但必须常量时间选择 | `r` 是秘密随机数 | ⬜ 后续 |
+
+#### unwrap 当前链路
+
+```text
+unwrap(master_public, R, klen, ID)
+1. 解析 R
+2. w = e(R, Ppub)
+3. K = KDF(fp12_to_bytes(w) || ID)
+```
+
+关键观察：`Ppub` 是固定 G2 点，`R` 是每个密文变化的 G1 点，结构和验签里的 `e([h]P1,Ppub)` 一样。因此可以缓存 **Ppub 的 Miller line 表**，运行时只用动态 G1 点 R 求值：
+
+```text
+Ppub_lines = cached_miller_lines(Ppub)
+w = pairing_with_precomputed_g2(R, Ppub_lines)
+```
+
+这不是缓存 `R -> e(R,Ppub)` 的完整结果，而是缓存 G2 Miller 轨迹这一中间结构；不包含随机数、密钥或用户 ID。
+
+#### 执行顺序
+
+```text
+1. unwrap 接入 Ppub Miller line 表缓存        → 已完成；结构接入成功，med 基本持平
+2. wrap/unwrap KDF 输入缓冲复用              → 已完成；减少 fp12_to_bytes + concat 分配
+3. 常量时间 P1 fixed-base 支持 [r]P1          → 后续，注意秘密标量
+4. 常量时间 GT fixed-base pow 支持 g^r        → 后续，潜力大但复杂
 ```
 
 ---
@@ -795,7 +874,22 @@ cargo build --release --bin sm9_benchmark
 | 2026-06-24 | v3.0 | **Phase 3F 完成 + 汇编封死 + 路线更新**：(1) Phase 3F Montgomery 域 final_exponentiation + Frobenius 线性变换 + OnceLock 纯函数缓存，配对 11.9ms→2.2ms（-81.5%），验签 14.7ms→4.4ms（-70%），24/24 测试通过。(2) Phase 3G 汇编层三轮最终验证：blocked asm 0.57x、BMI2+ADX auto-opt 1.00x、batch-9 CIOS 1.01x，汇编路线正式封死。(3) 修正历史日志中"fused asm 寄存器爆了"的不准确表述——fused 从未编译通过，寄存器压力是推测不是实测。(4) §7.1 重写下一步路线：剩余可行路径全部在算法层（Fp6 Karatsuba / Cyclotomic / 固定基 Miller / inv 域内化），按收益排序给出推荐执行顺序 |
 | 2026-06-24 | v3.1 | **Phase 3H 启动：Fp6 Karatsuba 完成**。将 `Fp6Mont::mul`（`montgomery/types/fp6.rs`）从朴素 9-mul schoolbook 改为 6-mul Karatsuba（公式与普通域 `Fp6::mul` 完全一致）。正确性：21/21 测试全通过（field algebra + KAT 7 + Fp12 等价性 6 + pairing 8）。Benchmark（LTO）：配对 2.7→2.6ms（-3.7%），签名 3.6→3.4ms（-5.6%），验签 5.9→5.7ms（-3.4%），wrap/unwrap 持平。实际收益远低于预测 -15~20%——根因：Fp6Mont::mul 不是配对瓶颈，主要时间在 Miller loop 点运算和 final exp。下一步重心转向 #1 固定基 Miller 预计算表（预期 -40~50%） |
 | 2026-06-24 | v3.2 | **顶论调研 + 路线修订**。新增 §7.2：调研 2024-2026 顶论发现 SM9 IBE 的固定参数（P_pub/P₁/P₂）天然适合"预计算 line 系数"（ePrint 2024/640）和"multi-miller loop 合并验签"。配对成本结构 Miller 40% / final exp 60%（Finesse 2025）。修订优化路线：捷径 A（multi-miller 合并验签 -30%+）优先，捷径 B（固定基预计算表 -37%）其次 |
-| 2026-06-24 | v3.3 | **捷径 A：Multi-Miller Loop 合并验签——实现并验证**。新增 `pairing::multi_miller_pairing`（合并两个 R-ate Miller loop 共享一次 final exp）+ `multi_miller_loop_r_ate`；`sign.rs` 新增 `verify_with_multi_miller`（用双线性性把 `g^h` 改写为 `e(P1,[h]Ppub)`），`sign::verify` 与 `session::verify` 切到 multi-miller 路径，`verify_with_precomputed_p` 保留为带踩坑注释的对照回退路径。新增正确性回归测试 `sm9_multi_miller_verify_correctness`（合法通过/篡改消息失败/篡改ID失败/换签名失败）。隔离 worktree（基于 a154413，只复制 SM9 改动）验证：正确性测试通过；benchmark（10 次）验签 med 仍约 5.7ms、Session 重复 ID med 约 4.5ms，与 Fp6 Karatsuba 后基线基本一致。结论：multi-miller 数学正确，但当前实现中新增 `[h]Ppub` G2 标量乘 + 第二条 Miller loop 抵消了省掉 `g^h` 的收益；下一步应优先做固定基 line 预计算 / G2 标量乘优化，而不是继续期待单纯 multi-miller 带来 -30% |
+| 2026-06-24 | v3.3 | **捷径 A：Multi-Miller Loop 合并验签——实现并验证**。新增 `pairing::multi_miller_pairing`（合并两个 R-ate Miller loop 共享一次 final exp）+ `multi_miller_loop_r_ate`；`sign.rs` 新增 `verify_with_multi_miller`（用双线性性把 `g^h` 改写为 `e([h]P1,Ppub)`），`sign::verify` 与 `session::verify` 切到 multi-miller 路径，`verify_with_precomputed_p` 保留为带踩坑注释的对照回退路径。新增正确性回归测试 `sm9_multi_miller_verify_correctness`（合法通过/篡改消息失败/篡改ID失败/换签名失败）。踩坑修正：第一版写成 `e(P1,[h]Ppub)`，数学正确但引入 G2 标量乘，收益被抵消；最终改为 `[h]P1` 的 G1 标量乘。隔离 worktree（基于 a154413，只复制 SM9 改动）验证：正确性测试通过；benchmark（30 次）验签 med **5.7→5.1ms（-10.5%）**，`Sm9Session` 重复 ID med **4.5→3.8ms（-15.6%）**，R-ate 配对 med 2.6→2.3ms（硬件波动/同轮基线）。下一步继续做固定基 line 预计算，重点跳过 Miller loop 的 G2 点运算 |
+| 2026-06-24 | v3.4 | **捷径 B：固定 G2 line 预计算——实现并验证**。新增 `MillerLineTable`、`precompute_miller_lines`、`cached_miller_lines`（进程级 LRU，缓存公开确定性 G2 点 line 系数）；普通验签对 `Ppub` 使用 line 表缓存，跳过第二条 Miller 的 G2 Jacobian 点运算和 line 生成；`Sm9Session` 的 `CachedIdPublic` 新增 `q_id_lines`，重复 ID 验签时 `Q_ID` 与 `Ppub` 两条 G2 轨迹都走预计算 line 表。踩坑修正：预计算版 multi-miller 不能分别算 `ML1 * ML2`，否则会多做一套平方链；已改为同步扫描同一个 Fp12 accumulator。隔离 worktree 验证：正确性测试通过；benchmark（30 次）普通验签 med **4.9ms**，`Sm9Session` 重复 ID med **3.4ms**。相对 Fp6 后基线 5.7/4.5ms：普通验签 **-14%**，Session **-24%**；相对 v3.3：普通验签 5.1→4.9ms，Session 3.8→3.4ms |
+| 2026-06-24 | v3.5 | **Miller line 求值 Montgomery 化——实现并验证**。`MillerLineTable` 同时缓存普通域 line 与 `LineEvalMont`；新增 `Fp2Mont::mul_fp`，预计算 multi-miller 运行时用 Montgomery 形式的 `px/py` 直接求值，避免每轮 `LineEval -> LineEvalMont` 的边界转换；新增 `final_exponentiation_from_mont`，Miller loop 的 `Fp12Mont` accumulator 可直接进入 final exp。踩坑记录：第一版只把 accumulator 改成 `Fp12Mont`，但每轮仍在普通域求值再转换，收益被抵消；补上 line 表 Montgomery 缓存后才有效。隔离 worktree 验证：正确性测试通过；benchmark（30 次）普通验签 med **4.3ms**，`Sm9Session` 重复 ID med **2.9ms**。相对 v3.4：普通验签 4.9→4.3ms，Session 3.4→2.9ms；相对 Fp6 后基线 5.7/4.5ms：普通验签 **-24.6%**，Session **-35.6%** |
+| 2026-06-24 | v3.6 | **纯函数缓存分层整理**。按“OnceLock=全进程唯一标准常量 / LRU或Session=带Key运行时缓存”的原则补齐低风险缓存：`g2_generator()` 的 SM9 G2 标准生成元 P2 改为 `OnceLock<EcPoint2>`；新增 `pairing::g1_generator()` 缓存 G1 标准生成元 P1，并替换 sign/session/key/wrap 中重复构造；`pairing::frobenius` 的 G2 Frobenius 修正因子 `x1_inv/y1_inv/x2_inv` 改为 `OnceLock` 单例。明确不把 `H1(ID)`、`Q_ID` 这类用户输入相关值放进全局 OnceLock，继续留在 `Sm9Session`/LRU 层。隔离 worktree 验证通过；benchmark（30 次）普通验签 med **4.1ms**，Session 重复 ID med **2.8ms**，R-ate 配对 med **2.4ms** |
+| 2026-06-24 | v3.7 | **函数性 fixed-base 加速表整理**。新增 P2 固定基 G2 4-bit 窗口表，仅用于公开标量 `[H1(ID)]P2`，普通 verify 与 Session miss 接入；新增 P1 固定基 G1 4-bit 窗口表，仅用于公开签名挑战 `[h]P1`。特别注明：窗口表查询不是常量时间，master private `ks`、用户私钥派生 `t2`、签名随机相关标量仍走通用 scalar mul，不使用 fixed-base 表。第一次隔离 benchmark 因漏同步 v3.5/v3.6 文件出现假负面（验签 4.9ms），完整同步后正确性测试通过；benchmark（30 次）普通验签 med **2.7ms**，Session 重复 ID med **2.2ms**。相对 v3.6：普通验签 4.1→2.7ms，Session 2.8→2.2ms；相对 Fp6 后基线 5.7/4.5ms：普通验签 **-52.6%**，Session **-51.1%** |
+| 2026-06-24 | v3.8 | **加密/解密链路中间值缓存整理**。新增 §7.3，从 wrap/unwrap 全链路分析“固定输入 + 变化输入”的中间态复用：wrap 中 `g=e(P1,Ppub)` 已缓存，`[r]P1` 与 `g^r` 因 r 为秘密随机数只能作为后续常量时间 fixed-base 方向；unwrap 中 `e(R,Ppub)` 的 Ppub 是固定 G2 点，已新增 `pairing_with_precomputed_g2` 复用 Ppub Miller line 表；新增 `fp12_extend_bytes` 与 wrap 内 `kdf_from_gt_and_id`，把 `fp12_to_bytes(w) || ID` 从多次分配改为一次 buffer 追加。新增 roundtrip 测试 `sm9_wrap_unwrap_roundtrip_uses_precomputed_ppub_lines`，验证 unwrap line 表路径。隔离 worktree 正确性通过；benchmark（30 次）wrap med **2.5→2.2ms**，unwrap med **2.5ms 持平**，验签受同轮波动/缓存热身为 **2.4ms**、Session **2.0ms**。结论：KDF buffer 小优化有效，unwrap line 表结构接入成功但单次 med 未明显改善，后续重点转向秘密标量的常量时间 fixed-base/Pow 表 |
+| 2026-06-24 | v3.9 | **G2 抽离审查 + secret P1 fixed-base 修正**。根据 `plans/g2.md` 重新审查 G2 抽离边界，修正文档中把 `Q_ID=[H1]P2+Ppub` 误写进 wrap 链路的问题，明确当前 wrap 使用 `g=e(P1,Ppub)`；补充 G2 类型/基础运算、P2 fixed-base、Miller line 表分别属于 G2 层与 pairing 层的边界。修正 `ec2_scalar_mul` 注释为 double-and-add。保留并修正 `scalar_mul_p1_secret_window`：第一版完整扫描后每窗都做仿射 add，digit=0 也 add，导致 wrap 退化；修正为完整扫描选点但 digit=0 跳过无效 add，与现有 `scalar_mul_ec` 安全等级一致。隔离 worktree roundtrip 测试通过；benchmark（30 次）wrap med **2.2→1.6ms**，unwrap **2.5→1.9ms**，普通验签 **2.6ms**，Session **2.2ms**。注意：该 secret-window 仍不是完整恒时，因为底层 G1 add 是仿射分支公式，后续完整恒时需 projective/complete-add |
+| 2026-06-24 | v3.10 | **`g^r` 固定底 GT 幂表实验**。wrap 中 `w=g^r` 改为 `gt_fixed_pow_secret`：缓存确定性底数 `g=e(P1,Ppub)` 的 4-bit 窗口幂表，进程级小 LRU，不缓存随机 `r` 或最终 `w`；运行时窗口值用完整扫描 `select_fp12` 选择，避免直接秘密下标访问。正确性：wrap/unwrap roundtrip 通过。benchmark（30 次）wrap med **1.6ms**，unwrap **1.8ms**，普通验签 **2.4ms**，Session **2.1ms**。结论：该实验路径没有继续降低 wrap med，主要收益仍来自 v3.9 的 `[r]P1` fixed-base 修正；后续若继续压 `g^r`，应考虑 Fp12Mont/GT cyclotomic 表，而不是普通域 Fp12 窗口表继续堆复杂度 |
+| 2026-06-24 | v3.11 | **最后一波函数缓存与后续结构性路线整理**。在 `plans/g2.md` 中新增 §5.1~§5.3：明确最后一波函数缓存只做中间结构缓存，包括 `g^r` 的 Fp12Mont 固定底幂表、GT/cyclotomic window、final exp hard part cyclotomic square，以及可选但需业务确认的 `(Ppub,ID)->Q_ID+line table` 容量受控 LRU；同时明确函数缓存之后的主线应转向 G1/G2 projective/Jacobian 坐标、projective fixed-base 表、Miller projective line 公式和底层 FpMont 乘法。更新本文件优化路线表和执行顺序，形成“最后一波函数缓存 → projective 坐标改造 → final exp cyclotomic → residue check”的后续计划 |
+| 2026-06-24 | v3.12 | **`g^r` Fp12Mont 固定底幂表复查**。将 v3.10 的普通 `Fp12` 窗口表升级为 `Fp12Mont`：入口把 `g=e(P1,Ppub)` 转入 Montgomery 域，预计算和运行时窗口乘法都留在 Montgomery 域，只在出口把 `w` 转回普通 Fp12 供 KDF 序列化。新增 `FpMont/Fp2Mont/Fp6Mont/Fp12Mont::select`，用于窗口值完整扫描选择，避免直接秘密 digit 下标访问；仍不缓存随机 `r` 或最终 `g^r`。补充单测 `gt_fixed_pow_mont_matches_normal_pow`，确认 Mont 表结果等于普通 `g.pow(r)`；roundtrip 测试通过。重新区分冷/热路径：冷启动单次 `iters=1` wrap **2.4ms**（包含首次建表）；同进程 30 次 hot-path wrap med **0.3~0.6ms**（表命中）。针对用户指出的 verify/unwrap 退化，复查调用链：`gt_fixed_pow_secret` 只在 wrap 调用，`Fp12Mont::select` 链也只被 wrap 的 GT fixed pow 使用；同时 R-ate/Fp micro 也同步变慢，判断本轮其它指标主要是 benchmark 环境/热身波动，不作为代码回归结论。结论：0.5/0.6ms 是热缓存路径真实结果，不是首次调用成本；此前直接写成总体 wrap 成本不严谨，已更正 |
+| 2026-06-24 | v3.13 | **final exp hard part MSB 幂链前置**。把 `final_exp_mont::cyclotomic_pow_mont` 从 LSB `pow_u128` 改成 MSB 扫描幂链：以 `result=f` 起步，从最高有效位向低位扫描，避免最高位处理后的无效 square，并为后续把 `result.sqr()` 替换成真正 `result.cyclotomic_sqr()` 铺路。注意：本轮尚未实现 cyclotomic square 公式，因此不宣称 final exp 性能收益。正确性：`sm9_pairing_correctness_tests` 与 wrap/unwrap roundtrip 通过。benchmark（30 次）R-ate med **3.1ms**，verify **3.4ms**，Session **3.0ms**，wrap 热路径 **0.4ms**；当前噪声下未见明确收益，记录为结构性前置改造 |
+| 2026-06-24 | v3.14 | **G1 Jacobian fixed-base 累加局部接入**。停止继续堆缓存，进入结构/公式优化。新增 `G1Jacobian`，在 P1 fixed-base 的公开 `[h]P1` 和 secret `[r]P1` 路径中，把窗口累加从仿射 `ec_add` 改为 Jacobian mixed-add，窗口表仍为仿射点，最后一次归一化回仿射。正确性：`sm9_kat_tests` 和 wrap/unwrap roundtrip 通过。benchmark（30 次）verify **3.4ms**，Session **3.0ms**，wrap 热路径 **0.4ms**，unwrap **2.4ms**，未见明确收益；随后做生效性复查：主工作区和隔离 worktree 均确认 `scalar_mul_p1_public` / `scalar_mul_p1_secret_window` 已实际调用 `G1Jacobian::{identity,add_affine,to_affine}`，并使用全新 target 强制重编，结果仍相同。因此不是没生效，而是生效后无可测收益。判断 P1 fixed-base 累加阶段已不是当前主瓶颈，暂不扩大到通用 `scalar_mul_ec`，后续更优先 G2 projective 或真正 `cyclotomic_sqr` |
+| 2026-06-24 | v3.15 | **G2 Jacobian P2 fixed-base 累加局部接入**。在现有 `G2Jacobian` 上补 `to_affine` / `add_affine`，把 P2 fixed-base 运行时累加从仿射 `ec2_add` 改为 Jacobian mixed-add；窗口表仍为仿射点，最后一次归一化。Miller line 的 `double_with_line/add_with_line` 未改，避免扰动配对主循环。正确性：`sm9_kat_tests`、`sm9_pairing_correctness_tests` 通过。fresh target benchmark（30 次）verify **3.1ms**，Session **2.7ms**，wrap 热路径 **0.2ms**，unwrap **2.4ms**；相比 v3.14，verify/session 有小幅正向信号，保留该改动；R-ate 不走 P2 fixed-base，本轮变化视为噪声。下一步优先真正 `Fp12Mont::cyclotomic_sqr()` |
+| 2026-06-24 | v3.16 | **Fp12Mont::sqr 去重复乘法**。审查 cyclotomic square 前先发现确定热路径问题：`Fp12Mont::sqr()` 中 `a*b + a*b` 实际做了两次 `Fp6Mont::mul`，改为 `ab=a*b; ab+ab`。这影响 final exp hard part、`g^r` Fp12Mont 固定底幂表和所有 Montgomery Fp12 square。正确性：`sm9_kat_tests`、`sm9_pairing_correctness_tests` 通过。fresh target benchmark（30 次）verify **2.5ms**，Session **2.2ms**，unwrap **2.2ms**，R-ate **2.7ms**；相比 v3.15 收益明显。真正 `cyclotomic_sqr` 仍待做，但必须先有独立等价测试，避免 Fp12/Fp6 系数布局写错 |
+| 2026-06-24 | v3.17 | **Fp6Mont::sqr 去重复乘法**。继续扫描确定性热路径，发现 `Fp6Mont::sqr()` 也有 `a*b + a*b` 重复计算，并把 `a.mul(a)` 改为 `a.sqr()`；修为 `s0=a.sqr(); ab=a*b; s1=ab+ab`。正确性：`sm9_kat_tests`、`sm9_pairing_correctness_tests` 通过。fresh target benchmark 与 v3.16 基本持平（verify **2.5ms**，Session **2.2ms**，unwrap **2.2ms**，R-ate **2.7ms**），本轮不宣称新增可测收益，但属于等价确定性清理，保留 |
+| 2026-06-24 | v3.18 | **Fp12Mont::cyclotomic_sqr 接入 final exp，性能结论撤回复核**。参考 snarkVM/arkworks-style Fp12-over-Fp6 cyclotomic square，映射 `(z0,z4,z3,z2,z1,z5)=(a.a,a.b,a.c,b.a,b.b,b.c)`，新增 `Fp12Mont::cyclotomic_sqr()`，并把 `final_exp_mont::cyclotomic_pow_mont` 的平方从普通 `sqr()` 改为 `cyclotomic_sqr()`。新增独立测试：对完整 pairing 产出的 GT 元素验证 `cyclotomic_sqr(x)==x.sqr()`。正确性：cyclotomic 等价测试、`sm9_pairing_correctness_tests`、`sm9_kat_tests` 通过。用户指出 v3.17/v3.18 benchmark 数字 100% 一样，复查发现 benchmark 输出链路存在可信度告警：临时把隔离 worktree 输出格式改成 3 位小数后，运行结果仍显示 1 位小数，说明可能执行了旧 binary/旧输出。故撤回“持平”性能判断；已将 benchmark 输出精度改为 3 位小数，后续需重建可信 benchmark 流程再测 |
 
 ---
 

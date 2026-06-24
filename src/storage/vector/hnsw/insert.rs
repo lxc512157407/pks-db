@@ -141,6 +141,9 @@ impl HnswIndex {
             self.entry_point = self.find_any_alive(nid);
         }
         self.free_list.push(nid);
+        if self.nodes.len() >= 64 && self.free_list.len() * 2 > self.nodes.len() {
+            self.compact();
+        }
         true
     }
 
@@ -329,5 +332,38 @@ mod tests {
         swap_remove_neighbor(&mut v, 10);
         assert!(!v.contains(&10));
         assert_eq!(v.len(), 2);
+    }
+
+    #[test]
+    fn l17_first_insert_creates_searchable_entry_point() {
+        let config = super::super::types::HnswConfig {
+            dim: 2,
+            ..Default::default()
+        };
+        let mut index = super::super::types::HnswIndex::new(config);
+        index.insert(1, vec![1.0, 0.0]);
+
+        assert_eq!(index.len(), 1);
+        assert!(index.entry_point.is_some());
+        assert_eq!(index.search(&[1.0, 0.0], 1), vec![(1, 0.0)]);
+    }
+
+    #[test]
+    fn l18_reused_node_id_is_removed_from_tombstones() {
+        let config = super::super::types::HnswConfig {
+            dim: 2,
+            ..Default::default()
+        };
+        let mut index = super::super::types::HnswIndex::new(config);
+        index.insert(1, vec![1.0, 0.0]);
+        assert!(index.remove(1));
+        assert_eq!(index.len(), 0);
+
+        index.insert(2, vec![0.0, 1.0]);
+
+        assert_eq!(index.len(), 1);
+        let nid = *index.id_map.get(&2).expect("reinserted node should exist");
+        assert!(!index.tombstoned_nodes.contains(&nid));
+        assert_eq!(index.search(&[0.0, 1.0], 1), vec![(2, 0.0)]);
     }
 }

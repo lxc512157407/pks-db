@@ -176,7 +176,7 @@ use super::types::GpuContext;
 pub struct GpuBufferPool {
     /// GPU 上下文
     #[allow(dead_code)]
-    ctx: std::sync::Arc<GpuContext>,
+    ctx: std::sync::Arc<std::sync::Mutex<GpuContext>>,
     /// 池化算法核心
     core: BufferPoolCore,
 }
@@ -184,7 +184,7 @@ pub struct GpuBufferPool {
 #[cfg(feature = "gpu")]
 impl GpuBufferPool {
     /// 创建 buffer 池
-    pub fn new(ctx: std::sync::Arc<GpuContext>) -> Self {
+    pub fn new(ctx: std::sync::Arc<std::sync::Mutex<GpuContext>>) -> Self {
         Self {
             ctx,
             core: BufferPoolCore::new(),

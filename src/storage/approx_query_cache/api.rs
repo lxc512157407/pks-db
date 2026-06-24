@@ -70,7 +70,13 @@ pub fn cache_put(
     }
 
     let key = query_fingerprint(table, filters, fields);
-    let binary = encode_rows_binary(&data);
+    let binary = match encode_rows_binary(&data) {
+        Ok(binary) => binary,
+        Err(reason) => {
+            tracing::warn!(table = %table, reason = %reason, "approx query cache 跳过写入");
+            return;
+        }
+    };
     let feature_vec = ApproxCache::filters_to_features(filters);
     if let Ok(mut cache) = APPROX_CACHE.write() {
         cache.put_binary(key, binary, total, feature_vec);

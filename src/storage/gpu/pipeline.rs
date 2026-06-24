@@ -133,7 +133,7 @@ use super::types::GpuContext;
 #[cfg(feature = "gpu")]
 pub struct DualBufferPipeline {
     /// GPU 上下文
-    ctx: std::sync::Arc<GpuContext>,
+    ctx: std::sync::Arc<std::sync::Mutex<GpuContext>>,
     /// 每块最大向量数
     chunk_size: usize,
 }
@@ -141,7 +141,7 @@ pub struct DualBufferPipeline {
 #[cfg(feature = "gpu")]
 impl DualBufferPipeline {
     /// 创建双缓冲流水线
-    pub fn new(ctx: std::sync::Arc<GpuContext>, chunk_size: usize) -> Self {
+    pub fn new(ctx: std::sync::Arc<std::sync::Mutex<GpuContext>>, chunk_size: usize) -> Self {
         Self { ctx, chunk_size }
     }
 
@@ -168,7 +168,9 @@ impl DualBufferPipeline {
             let start = chunk_idx * chunk_vecs * dim;
             let end = ((chunk_idx + 1) * chunk_vecs * dim).min(data.len());
             let chunk_data = &data[start..end];
-            let chunk_distances = self.ctx.batch_distance_l2(query, chunk_data, dim)?;
+            let ctx = self.ctx.lock().map_err(|e| format!("GPU context mutex poisoned: {}", e))?;
+            let chunk_distances = ctx.batch_distance_l2(query, chunk_data, dim)?;
+            drop(ctx);
             all_distances.extend(chunk_distances);
         }
         Ok(all_distances)
@@ -187,6 +189,9 @@ impl DualBufferPipeline {
         let ctx = self.ctx.clone();
         let query_owned = query.to_vec();
         let results = PipelineCore::run(data, self.chunk_size, dim, move |chunk_data| {
+            let ctx = ctx
+                .lock()
+                .map_err(|e| format!("GPU context mutex poisoned: {}", e))?;
             ctx.batch_distance_l2(&query_owned, chunk_data, dim)
         })?;
         // 展平结果

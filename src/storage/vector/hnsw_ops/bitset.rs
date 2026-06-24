@@ -248,7 +248,9 @@ impl HnswIndex {
     }
 
     pub(crate) fn alloc_node_id(&mut self) -> NodeId {
-        self.free_list.pop().unwrap_or(self.nodes.len() as NodeId)
+        let nid = self.free_list.pop().unwrap_or(self.nodes.len() as NodeId);
+        self.tombstoned_nodes.remove(&nid);
+        nid
     }
 
     pub(crate) fn find_any_alive(&self, excluded: NodeId) -> Option<NodeId> {

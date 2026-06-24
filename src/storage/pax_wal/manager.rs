@@ -28,6 +28,22 @@ pub struct PaxWalManager {
 }
 
 impl PaxWalManager {
+    fn notify_subscribers_async(&self, notification: ChangeNotification) {
+        for subscriber in &self.subscribers {
+            let subscriber = Arc::clone(subscriber);
+            let notification = notification.clone();
+            std::thread::spawn(move || {
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    subscriber.on_change(&notification);
+                }))
+                .is_err()
+                {
+                    tracing::error!("L11: PAX WAL change subscriber panicked");
+                }
+            });
+        }
+    }
+
     /// 创建内存模式（无 WAL）
     pub fn new_in_memory() -> Self {
         PaxWalManager {
@@ -87,9 +103,7 @@ impl PaxWalManager {
                     op: entry.op,
                     lsn,
                 };
-                for s in &self.subscribers {
-                    s.on_change(&n);
-                }
+                self.notify_subscribers_async(n);
             }
             return Ok(lsn);
         }
@@ -123,9 +137,7 @@ impl PaxWalManager {
                         op: entry.op,
                         lsn: last_lsn,
                     };
-                    for s in &self.subscribers {
-                        s.on_change(&n);
-                    }
+                    self.notify_subscribers_async(n);
                 }
             }
             return Ok(last_lsn);

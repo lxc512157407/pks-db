@@ -103,7 +103,7 @@ subtle = "2"
 zeroize = { version = "1", features = ["zeroize_derive"] }
 
 # 异步运行时（核心依赖，支持高并发查询）
-tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "macros", "net"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "macros", "net", "signal"] }
 
 # HTTP 服务器（可选）
 hyper = { version = "1", features = ["server", "http1"], optional = true }

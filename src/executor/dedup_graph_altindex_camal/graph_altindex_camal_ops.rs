@@ -31,7 +31,12 @@ impl DsqpExecutor {
             let map: HashMap<String, serde_json::Value> =
                 serde_json::from_value(resp).unwrap_or_else(|_| HashMap::new());
             // B70: 使用 DsqpResponse::ok 消除手写字面量
-            Ok(DsqpResponse::ok("graph_query_degree", &req.table, vec![map], Some(1)))
+            Ok(DsqpResponse::ok(
+                "graph_query_degree",
+                &req.table,
+                vec![map],
+                Some(1),
+            ))
         } else {
             // B70: 使用 DsqpResponse::err_simple 消除手写字面量
             Ok(DsqpResponse::err_simple(

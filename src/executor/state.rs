@@ -14,7 +14,9 @@ use crate::storage::camal_tuner::CamalTuner;
 use crate::storage::columnar_store::ColumnarManager;
 use crate::storage::graph_stream::GraphStreamIndex;
 use crate::storage::kg_reasoner::KgManager;
+use crate::storage::learned_index::AdaptiveRouter;
 use crate::storage::pks_backend::StorageBackend;
+use crate::storage::ChangeBus;
 use crate::storage::text_dedup::TextDedupIndex;
 use crate::storage::vector::VectorStore;
 use dashmap::DashMap;
@@ -93,6 +95,10 @@ pub struct DsqpExecutor {
     pub(crate) gsi: parking_lot::Mutex<crate::storage::secondary_index::GlobalSecondaryIndex>,
     /// B126: 实例级观察者系统（替代全局 observer statics）
     pub(crate) observers: Arc<crate::storage::observer::ObserverSystem>,
+    /// M13: 实例级 LAI 自适应路由器，替代全局 ADAPTIVE_ROUTER。
+    pub(crate) adaptive_router: RwLock<AdaptiveRouter>,
+    /// M13: 实例级变更广播总线，替代全局 CHANGE_BUS。
+    pub(crate) change_bus: Arc<ChangeBus>,
 }
 
 impl DsqpExecutor {
@@ -128,6 +134,8 @@ impl DsqpExecutor {
                 crate::storage::secondary_index::GlobalSecondaryIndex::new(),
             ),
             observers: Arc::new(crate::storage::observer::ObserverSystem::new()),
+            adaptive_router: RwLock::new(AdaptiveRouter::new()),
+            change_bus: ChangeBus::new(),
         }
     }
 

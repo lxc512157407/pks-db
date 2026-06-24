@@ -51,7 +51,10 @@ impl DsqpExecutor {
         }
 
         // 批量写入后逐条处理索引和 TTL
-        let _index_write_guard = self.index_rebuild_lock.write().map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
+        let _index_write_guard = self
+            .index_rebuild_lock
+            .write()
+            .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
         for (key, values) in &batch_refs {
             if let Some(ttl_secs) = req.ttl {
                 if ttl_secs > 0 {
@@ -135,7 +138,10 @@ impl DsqpExecutor {
             }
 
             // 索引同步：清理旧索引，重建新索引（含 auto-embed）
-            let _index_write_guard = self.index_rebuild_lock.write().map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
+            let _index_write_guard = self
+                .index_rebuild_lock
+                .write()
+                .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
             self.remove_vector_index(&req.table, key);
             self.remove_text_index(&req.table, key);
             let mut row_data = data_map.clone();

@@ -1,4 +1,4 @@
-﻿//! pax_wal 模块测试
+//! pax_wal 模块测试
 
 use super::*;
 use tempfile::TempDir;
@@ -79,7 +79,49 @@ fn test_knowledge_stream() {
     let sub = Arc::new(Mock { n: std::sync::Mutex::new(Vec::new()) });
     mgr.subscribe(sub.clone());
     mgr.wal_append("users", 1, PaxWalOp::Insert(HashMap::from([("name".into(), serde_json::json!("test"))]))).unwrap();
+    for _ in 0..20 {
+        if sub.n.lock().unwrap().len() == 1 {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     assert_eq!(sub.n.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn l11_slow_subscriber_does_not_block_wal_append() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct SlowSubscriber {
+        called: AtomicBool,
+    }
+
+    impl ChangeSubscriber for SlowSubscriber {
+        fn on_change(&self, _e: &ChangeNotification) {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            self.called.store(true, Ordering::SeqCst);
+        }
+    }
+
+    let dir = TempDir::new().unwrap();
+    let mut mgr = PaxWalManager::new_with_wal(dir.path()).unwrap();
+    let sub = Arc::new(SlowSubscriber { called: AtomicBool::new(false) });
+    mgr.subscribe(sub.clone());
+
+    let started = std::time::Instant::now();
+    mgr.wal_append("users", 7, PaxWalOp::Delete).unwrap();
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(150),
+        "wal_append should not wait for slow subscriber"
+    );
+
+    for _ in 0..30 {
+        if sub.called.load(Ordering::SeqCst) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(sub.called.load(Ordering::SeqCst));
 }
 
 #[test]

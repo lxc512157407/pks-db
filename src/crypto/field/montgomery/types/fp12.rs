@@ -76,6 +76,14 @@ impl Fp12Mont {
         (self.a.to_u256_triple(), self.b.to_u256_triple())
     }
 
+    pub(crate) fn select(a: &Self, b: &Self, mask: u64) -> Self {
+        Self {
+            a: Fp6Mont::select(&a.a, &b.a, mask),
+            b: Fp6Mont::select(&a.b, &b.b, mask),
+            p: a.p,
+        }
+    }
+
     pub fn add(&self, other: &Self) -> Self {
         Self {
             a: self.a.add(&other.a),
@@ -115,7 +123,8 @@ impl Fp12Mont {
 
     pub fn sqr(&self) -> Self {
         let s0 = self.a.sqr();
-        let s1 = self.a.mul(&self.b).add(&self.a.mul(&self.b));
+        let ab = self.a.mul(&self.b);
+        let s1 = ab.add(&ab);
         let s2 = self.b.sqr();
         Self {
             a: s0.add(&s2.mul_by_v()),
@@ -132,6 +141,94 @@ impl Fp12Mont {
         Self {
             a: self.a.mul(&norm_inv),
             b: self.b.neg().mul(&norm_inv),
+            p: self.p,
+        }
+    }
+
+    /// Cyclotomic subgroup square for Fp12 elements after final-exp easy part.
+    ///
+    /// Layout mapping follows the common Fp12-over-Fp6 formula used by snarkVM/arkworks-style
+    /// towers: `Fp12 = c0 + c1*w`, `Fp6 = c0 + c1*v + c2*v²`, with the coefficient order
+    /// `(z0,z4,z3,z2,z1,z5) = (a.a,a.b,a.c,b.a,b.b,b.c)`.
+    ///
+    /// Important: this formula is only algebraically equivalent to ordinary square inside the
+    /// cyclotomic/unitary subgroup. Do not use it as a general `sqr()` replacement.
+    pub fn cyclotomic_sqr(&self) -> Self {
+        let mut z0 = self.a.a;
+        let mut z4 = self.a.b;
+        let mut z3 = self.a.c;
+        let mut z2 = self.b.a;
+        let mut z1 = self.b.b;
+        let mut z5 = self.b.c;
+
+        // t0 + t1*y = (z0 + z1*y)^2
+        let mut tmp = z0.mul(&z1);
+        let t0 = z0
+            .add(&z1)
+            .mul(&z0.add(&z1.mul_by_i()))
+            .sub(&tmp)
+            .sub(&tmp.mul_by_i());
+        let t1 = tmp.add(&tmp);
+
+        // t2 + t3*y = (z2 + z3*y)^2
+        tmp = z2.mul(&z3);
+        let t2 = z2
+            .add(&z3)
+            .mul(&z2.add(&z3.mul_by_i()))
+            .sub(&tmp)
+            .sub(&tmp.mul_by_i());
+        let t3 = tmp.add(&tmp);
+
+        // t4 + t5*y = (z4 + z5*y)^2
+        tmp = z4.mul(&z5);
+        let t4 = z4
+            .add(&z5)
+            .mul(&z4.add(&z5.mul_by_i()))
+            .sub(&tmp)
+            .sub(&tmp.mul_by_i());
+        let t5 = tmp.add(&tmp);
+
+        // A block
+        z0 = t0.sub(&z0);
+        z0 = z0.add(&z0);
+        let c0c0 = z0.add(&t0);
+
+        z1 = t1.add(&z1);
+        z1 = z1.add(&z1);
+        let c1c1 = z1.add(&t1);
+
+        // B block
+        tmp = t5.mul_by_i();
+        z2 = tmp.add(&z2);
+        z2 = z2.add(&z2);
+        let c1c0 = z2.add(&tmp);
+
+        z3 = t4.sub(&z3);
+        z3 = z3.add(&z3);
+        let c0c2 = z3.add(&t4);
+
+        // C block
+        z4 = t2.sub(&z4);
+        z4 = z4.add(&z4);
+        let c0c1 = z4.add(&t2);
+
+        z5 = t3.add(&z5);
+        z5 = z5.add(&z5);
+        let c1c2 = z5.add(&t3);
+
+        Self {
+            a: Fp6Mont {
+                a: c0c0,
+                b: c0c1,
+                c: c0c2,
+                p: self.p,
+            },
+            b: Fp6Mont {
+                a: c1c0,
+                b: c1c1,
+                c: c1c2,
+                p: self.p,
+            },
             p: self.p,
         }
     }

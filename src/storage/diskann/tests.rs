@@ -15,6 +15,23 @@ fn random_vector(dim: usize, rng: &mut SimpleRng) -> Vec<f32> {
 }
 
 #[test]
+fn l12_rebuild_replaces_index_state_only_after_new_state_is_ready() {
+    let config = VamanaConfig::new(4, DistanceMetric::L2);
+    let mut index = DiskAnnIndex::new_in_memory(config);
+    let first = vec![(1, vec![1.0, 0.0, 0.0, 0.0]), (2, vec![0.0, 1.0, 0.0, 0.0])];
+    index.build(&first);
+    assert_eq!(index.layout_order, vec![1, 2]);
+    assert!(index.vectors.contains_key(&1));
+
+    let second = vec![(3, vec![0.0, 0.0, 1.0, 0.0])];
+    index.build(&second);
+
+    assert_eq!(index.layout_order, vec![3]);
+    assert!(!index.vectors.contains_key(&1));
+    assert!(index.vectors.contains_key(&3));
+}
+
+#[test]
 fn test_pq_codec_train_and_encode() {
     let dim = 16;
     let config = PqConfig::new(dim, 4, DistanceMetric::L2);

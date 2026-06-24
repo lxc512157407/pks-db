@@ -77,6 +77,14 @@ impl FpMont {
         }
     }
 
+    pub(crate) fn select(a: &Self, b: &Self, mask: u64) -> Self {
+        let words = std::array::from_fn(|i| (a.v.words[i] & mask) | (b.v.words[i] & !mask));
+        Self {
+            v: U256 { words },
+            p: a.p,
+        }
+    }
+
     pub fn inv(&self) -> Self {
         Self::new(self.to_u256().inv_mod(&self.p), self.p)
     }

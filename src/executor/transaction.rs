@@ -164,10 +164,12 @@ impl DsqpExecutor {
     /// 注：未在 TXN_START_TIMES 中的事务（如服务重启后残留）跳过检查，
     /// 交由存储后端自行处理（后端若已 GC 该事务会自然报错）。
     fn check_txn_ttl(&self, txn_id: &str) -> PksResult<()> {
-        let elapsed = if let Ok(times) = self.txn_start_times().read() {
-            times.get(txn_id).map(|t| t.elapsed())
-        } else {
-            None
+        let elapsed = match self.txn_start_times().read() {
+            Ok(times) => times.get(txn_id).map(|t| t.elapsed()),
+            Err(poisoned) => {
+                tracing::error!(txn_id = %txn_id, "事务时间表读锁中毒，恢复后继续 TTL 检查");
+                poisoned.into_inner().get(txn_id).map(|t| t.elapsed())
+            }
         };
         if let Some(elapsed) = elapsed {
             if elapsed.as_secs() > TXN_TTL_SECS {

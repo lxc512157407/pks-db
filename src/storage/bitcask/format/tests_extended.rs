@@ -34,7 +34,7 @@ fn test_large_key_value_roundtrip() {
     }
 
     let mut buf = Vec::new();
-    encode_frame(&mut buf, &payload);
+    encode_frame(&mut buf, &payload).unwrap();
     let mut offset = 0u64;
     let mut cursor = std::io::Cursor::new(&buf);
     let (dec, _) = read_frame(&mut cursor, &mut offset).unwrap().unwrap();

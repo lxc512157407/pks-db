@@ -39,28 +39,50 @@ pub struct ApproxCache {
 
 /// 二进制行编码格式：
 /// [row_count: u32] [for each row: [field_count: u16] [for each field: [key_len: u8] [key_bytes] [val_len: u16] [val_bytes]]]
-pub fn encode_rows_binary(rows: &[HashMap<String, Value>]) -> Vec<u8> {
+pub fn encode_rows_binary(rows: &[HashMap<String, Value>]) -> Result<Vec<u8>, String> {
     let mut buf = Vec::with_capacity(4 + rows.len() * 64);
-    let count = rows.len() as u32;
+    let count = u32::try_from(rows.len())
+        .map_err(|_| format!("row_count {} exceeds u32::MAX", rows.len()))?;
     buf.extend_from_slice(&count.to_le_bytes());
 
-    for row in rows {
-        let field_count = row.len() as u16;
+    for (row_idx, row) in rows.iter().enumerate() {
+        let field_count = u16::try_from(row.len()).map_err(|_| {
+            format!(
+                "row {} field_count {} exceeds u16::MAX; skip approx cache",
+                row_idx,
+                row.len()
+            )
+        })?;
         buf.extend_from_slice(&field_count.to_le_bytes());
 
         for (key, val) in row {
             let key_bytes = key.as_bytes();
-            buf.push(key_bytes.len().min(255) as u8);
-            buf.extend_from_slice(&key_bytes[..key_bytes.len().min(255)]);
+            let key_len = u8::try_from(key_bytes.len()).map_err(|_| {
+                format!(
+                    "row {} key length {} exceeds u8::MAX for key {:?}; skip approx cache",
+                    row_idx,
+                    key_bytes.len(),
+                    key
+                )
+            })?;
+            buf.push(key_len);
+            buf.extend_from_slice(key_bytes);
 
             let val_str = val.to_string();
             let val_bytes = val_str.as_bytes();
-            let val_len = val_bytes.len().min(65535) as u16;
+            let val_len = u16::try_from(val_bytes.len()).map_err(|_| {
+                format!(
+                    "row {} value length {} exceeds u16::MAX for key {:?}; skip approx cache",
+                    row_idx,
+                    val_bytes.len(),
+                    key
+                )
+            })?;
             buf.extend_from_slice(&val_len.to_le_bytes());
-            buf.extend_from_slice(&val_bytes[..val_bytes.len().min(65535)]);
+            buf.extend_from_slice(val_bytes);
         }
     }
-    buf
+    Ok(buf)
 }
 
 /// 二进制行解码：将紧凑二进制还原为行数据

@@ -273,12 +273,12 @@ fn write_row(
 
     let _ = writeln!(
         out,
-        "{}: med={:.1}ms avg={:.1}ms min={:.1}ms max={:.1}ms {}/{}",
+        "{}: med={:.3}ms avg={:.3}ms min={:.3}ms max={:.3}ms {}/{}",
         name, med, avg, min, max, ok, total
     );
     let _ = out.flush();
     eprintln!(
-        "  {}: med={:.1}ms avg={:.1}ms min={:.1}ms max={:.1}ms {}/{}",
+        "  {}: med={:.3}ms avg={:.3}ms min={:.3}ms max={:.3}ms {}/{}",
         name, med, avg, min, max, ok, total
     );
 }

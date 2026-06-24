@@ -31,6 +31,63 @@ pub trait Plugin: Send + Sync {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::{Plugin, PluginCategory, PluginRegistry};
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::sync::Arc;
+
+    struct RegistryTestPlugin;
+
+    impl Plugin for RegistryTestPlugin {
+        fn name(&self) -> &str {
+            "index:pks.registry_test"
+        }
+
+        fn version(&self) -> (u32, u32, u32) {
+            (1, 0, 0)
+        }
+
+        fn category(&self) -> PluginCategory {
+            PluginCategory::Index
+        }
+    }
+
+    fn poisoned_registry_with_plugin() -> PluginRegistry {
+        let registry = PluginRegistry::new();
+        registry
+            .register(Arc::new(RegistryTestPlugin))
+            .expect("test plugin registration should succeed");
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            let _guard = registry.plugins.write().expect("write lock should be available");
+            panic!("poison plugin registry lock");
+        }));
+        registry
+    }
+
+    #[test]
+    fn l2_list_recovers_from_poisoned_read_lock() {
+        let registry = poisoned_registry_with_plugin();
+        assert_eq!(registry.count(), 1);
+        assert!(registry.contains("index:pks.registry_test"));
+        assert_eq!(registry.list(), vec!["index:pks.registry_test".to_string()]);
+    }
+
+    #[test]
+    fn l2_category_queries_recover_from_poisoned_read_lock() {
+        let registry = poisoned_registry_with_plugin();
+        assert_eq!(registry.version("index:pks.registry_test"), Some((1, 0, 0)));
+        assert_eq!(
+            registry.category_of("index:pks.registry_test"),
+            Some(PluginCategory::Index)
+        );
+        assert_eq!(
+            registry.get_by_category(PluginCategory::Index),
+            vec!["index:pks.registry_test".to_string()]
+        );
+    }
+}
+
 /// L39 修复：铁律 25 插件名格式校验
 ///
 /// 格式：`<category>:<vendor>.<name>`
@@ -238,7 +295,10 @@ impl PluginRegistry {
     pub fn get_by_category(&self, category: PluginCategory) -> Vec<String> {
         let plugins = match self.plugins.read() {
             Ok(p) => p,
-            Err(_) => return vec![],
+            Err(poisoned) => {
+                tracing::error!("L2: plugin registry read lock poisoned in get_by_category; recovering inner state");
+                poisoned.into_inner()
+            }
         };
         plugins
             .iter()
@@ -251,7 +311,10 @@ impl PluginRegistry {
     pub fn list(&self) -> Vec<String> {
         let plugins = match self.plugins.read() {
             Ok(p) => p,
-            Err(_) => return vec![],
+            Err(poisoned) => {
+                tracing::error!("L2: plugin registry read lock poisoned in list; recovering inner state");
+                poisoned.into_inner()
+            }
         };
         plugins.keys().cloned().collect()
     }
@@ -260,7 +323,10 @@ impl PluginRegistry {
     pub fn contains(&self, name: &str) -> bool {
         let plugins = match self.plugins.read() {
             Ok(p) => p,
-            Err(_) => return false,
+            Err(poisoned) => {
+                tracing::error!("L2: plugin registry read lock poisoned in contains; recovering inner state");
+                poisoned.into_inner()
+            }
         };
         plugins.contains_key(name)
     }
@@ -269,7 +335,10 @@ impl PluginRegistry {
     pub fn count(&self) -> usize {
         let plugins = match self.plugins.read() {
             Ok(p) => p,
-            Err(_) => return 0,
+            Err(poisoned) => {
+                tracing::error!("L2: plugin registry read lock poisoned in count; recovering inner state");
+                poisoned.into_inner()
+            }
         };
         plugins.len()
     }
@@ -292,7 +361,13 @@ impl PluginRegistry {
     /// 预留 API（Plan 10+ 管理面将使用），当前零外部调用，禁止删除。
     #[allow(dead_code)]
     pub fn version(&self, name: &str) -> Option<(u32, u32, u32)> {
-        let plugins = self.plugins.read().ok()?;
+        let plugins = match self.plugins.read() {
+            Ok(p) => p,
+            Err(poisoned) => {
+                tracing::error!("L2: plugin registry read lock poisoned in version; recovering inner state");
+                poisoned.into_inner()
+            }
+        };
         plugins.get(name).map(|p| p.version())
     }
 
@@ -301,7 +376,13 @@ impl PluginRegistry {
     /// 预留 API（Plan 10+ 管理面将使用），当前零外部调用，禁止删除。
     #[allow(dead_code)]
     pub fn category_of(&self, name: &str) -> Option<PluginCategory> {
-        let guard = self.plugins.read().ok()?;
+        let guard = match self.plugins.read() {
+            Ok(p) => p,
+            Err(poisoned) => {
+                tracing::error!("L2: plugin registry read lock poisoned in category_of; recovering inner state");
+                poisoned.into_inner()
+            }
+        };
         guard.get(name).map(|p| p.category())
     }
 

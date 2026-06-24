@@ -68,11 +68,13 @@ fn run_mcp_http_mode(args: &[String]) -> bool {
         std::process::exit(1);
     });
     rt.block_on(async {
-        pks_db::mcp::http::serve_http(db, addr).await.unwrap_or_else(|e| {
-            tracing::error!(error = %e, "A-81 S-1: HTTP server 致命错误");
-            eprintln!("致命错误: HTTP server 启动失败: {}", e);
-            std::process::exit(1);
-        });
+        pks_db::mcp::http::serve_http(db, addr)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::error!(error = %e, "A-81 S-1: HTTP server 致命错误");
+                eprintln!("致命错误: HTTP server 启动失败: {}", e);
+                std::process::exit(1);
+            });
     });
     true
 }

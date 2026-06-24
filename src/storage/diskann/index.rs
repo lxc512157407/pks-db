@@ -63,14 +63,26 @@ impl DiskAnnIndex {
 
     /// Build index from vectors
     pub fn build(&mut self, vectors: &[(u64, Vec<f32>)]) {
-        self.vectors.clear();
-        self.layout_order = vectors.iter().map(|(id, _)| *id).collect();
+        let mut new_vectors = HashMap::new();
         if self.keep_vectors_in_memory {
             for (id, vec) in vectors {
-                self.vectors.insert(*id, vec.clone());
+                new_vectors.insert(*id, vec.clone());
             }
         }
-        self.graph.build(vectors);
+        let new_layout_order: Vec<u64> = vectors.iter().map(|(id, _)| *id).collect();
+
+        let pq_config = PqConfig::new(
+            self.config.dim,
+            (self.config.dim / 4).clamp(1, 64),
+            self.config.metric(),
+        );
+        let pq_codec = PqCodec::new(pq_config);
+        let mut new_graph = VamanaGraph::new(self.config.clone(), pq_codec);
+        new_graph.build(vectors);
+
+        self.vectors = new_vectors;
+        self.layout_order = new_layout_order;
+        self.graph = new_graph;
     }
 
     /// Search (PQ approximate)

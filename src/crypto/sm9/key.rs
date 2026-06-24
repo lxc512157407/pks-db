@@ -9,9 +9,10 @@
 
 use super::super::big_int::U256;
 use super::super::ec::{EcPoint, Sm9Curve};
-use super::super::field::{Fp, Fp12};
+use super::super::field::Fp12;
 use super::super::rng;
 use super::g2::{ec2_scalar_mul, g2_generator, EcPoint2};
+use super::pairing::g1_generator;
 use crate::error::{PksError, PksResult};
 use std::sync::{Mutex, OnceLock};
 use zeroize::{Zeroize, ZeroizeOnDrop};
@@ -58,14 +59,17 @@ pub(crate) fn compute_g_precomp(curve: &Sm9Curve, master_public: &EcPoint2) -> F
     let cache = G_PRECOMP_CACHE.get_or_init(|| Mutex::new(Vec::new()));
 
     if let Ok(mut entries) = cache.lock() {
-        if let Some(pos) = entries.iter().position(|(cached_key, _)| *cached_key == key) {
+        if let Some(pos) = entries
+            .iter()
+            .position(|(cached_key, _)| *cached_key == key)
+        {
             let (_, value) = entries.remove(pos);
             entries.insert(0, (key, value));
             return value;
         }
     }
 
-    let g1 = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
+    let g1 = g1_generator(curve);
     let value = super::pairing::sm9_pairing(&g1, master_public, curve);
 
     if let Ok(mut entries) = cache.lock() {
@@ -135,7 +139,7 @@ impl Sm9MasterKey {
     /// dB = [(ks + h1)^{-1} mod n] · G
     pub fn generate_user_key(&self, id: &[u8]) -> PksResult<Sm9UserKey> {
         let curve = &self.curve;
-        let g = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
+        let g = g1_generator(curve);
 
         // h1 = H1(ID)
         let h1 = hash_to_scalar(id, &curve.n)?;
@@ -227,8 +231,12 @@ pub(crate) use super::super::kdf::kdf;
 /// Fp12 = Fp6[w]/(w²-v)，Fp6 = Fp2[v]/(v³-i)，Fp2 = Fp[i]/(i²+1)。
 /// 序列化顺序：a.a.a, a.a.b, a.b.a, a.b.b, a.c.a, a.c.b,
 ///             b.a.a, b.a.b, b.b.a, b.b.b, b.c.a, b.c.b
-pub(crate) fn fp12_to_bytes(f: &Fp12) -> Vec<u8> {
-    let mut out = Vec::with_capacity(384);
+/// 将 Fp12 追加到调用方提供的 buffer。
+///
+/// wrap/unwrap/sign/verify 都会做 `fp12_to_bytes(w) || ID/消息`。如果先生成
+/// `Vec<384>` 再 `concat()`，会多一次分配和拷贝；这个 helper 允许调用方一次性
+/// 预留 `384 + tail.len()`，把 `a*b+c / a*b+d` 式的公共中间序列化步骤复用掉。
+pub(crate) fn fp12_extend_bytes(f: &Fp12, out: &mut Vec<u8>) {
     // Fp6 a
     out.extend_from_slice(&f.a.a.a.v.to_bytes_be());
     out.extend_from_slice(&f.a.a.b.v.to_bytes_be());
@@ -243,5 +251,10 @@ pub(crate) fn fp12_to_bytes(f: &Fp12) -> Vec<u8> {
     out.extend_from_slice(&f.b.b.b.v.to_bytes_be());
     out.extend_from_slice(&f.b.c.a.v.to_bytes_be());
     out.extend_from_slice(&f.b.c.b.v.to_bytes_be());
+}
+
+pub(crate) fn fp12_to_bytes(f: &Fp12) -> Vec<u8> {
+    let mut out = Vec::with_capacity(384);
+    fp12_extend_bytes(f, &mut out);
     out
 }

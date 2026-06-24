@@ -4,10 +4,49 @@
 
 use crate::protocol::{DsqpErrorCode, DsqpResponse};
 use crate::storage::saga::SagaResult;
-use serde_json::json;
+use serde::Serialize;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 
 use super::super::DsqpExecutor;
+
+fn serialize_step_results<T: Serialize>(results: &T, audit_id: &str) -> Value {
+    match serde_json::to_value(results) {
+        Ok(val) => val,
+        Err(e) => {
+            tracing::error!("{}: step_results 序列化失败: {}; step_results 不可用", audit_id, e);
+            json!({"error": format!("step_results unavailable: {}", e)})
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::serialize_step_results;
+    use serde::ser::{Serialize, Serializer};
+
+    struct FailingStepResults;
+
+    impl Serialize for FailingStepResults {
+        fn serialize<S>(&self, _serializer: S) -> Result<S::Ok, S::Error>
+        where
+            S: Serializer,
+        {
+            Err(serde::ser::Error::custom("forced serialization failure"))
+        }
+    }
+
+    #[test]
+    fn l8_step_results_serialization_failure_is_explicit() {
+        let value = serialize_step_results(&FailingStepResults, "L8");
+        let message = value
+            .get("error")
+            .and_then(|v| v.as_str())
+            .expect("error object should be returned");
+        assert!(message.contains("step_results unavailable"));
+        assert!(message.contains("forced serialization failure"));
+    }
+}
 
 impl DsqpExecutor {
     /// 构建 Saga 成功响应
@@ -19,7 +58,7 @@ impl DsqpExecutor {
         data.insert("compensated".into(), json!(false));
         data.insert(
             "step_results".into(),
-            serde_json::to_value(&result.step_results).unwrap_or(json!([])),
+            serialize_step_results(&result.step_results, "L8"),
         );
         DsqpResponse {
             status: "success".into(),
@@ -44,7 +83,7 @@ impl DsqpExecutor {
         data.insert("compensated".into(), json!(result.compensated));
         data.insert(
             "step_results".into(),
-            serde_json::to_value(&result.step_results).unwrap_or(json!([])),
+            serialize_step_results(&result.step_results, "L8"),
         );
         DsqpResponse {
             status: "error".into(),

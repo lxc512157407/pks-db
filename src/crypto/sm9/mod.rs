@@ -18,8 +18,8 @@ mod g2_helpers;
 pub mod hash;
 mod key;
 mod pairing;
-mod sign;
 mod session;
+mod sign;
 mod wrap;
 
 /// SM9 G2 点类型

@@ -158,20 +158,17 @@ fn ghash_mul(x: &[u8; 16], h: &[u8; 16]) -> [u8; 16] {
         let bit_idx = 7 - (i % 8);
         let bit = (x[byte_idx] >> bit_idx) & 1;
 
-        if bit == 1 {
-            for (zj, vj) in z.iter_mut().zip(v.iter()) {
-                *zj ^= vj;
-            }
+        let bit_mask = 0u8.wrapping_sub(bit);
+        for (zj, vj) in z.iter_mut().zip(v.iter()) {
+            *zj ^= vj & bit_mask;
         }
 
-        let lsb = v[15] & 1;
+        let lsb_mask = 0u8.wrapping_sub(v[15] & 1);
         for j in (1..16).rev() {
             v[j] = (v[j] >> 1) | ((v[j - 1] & 1) << 7);
         }
         v[0] >>= 1;
-        if lsb == 1 {
-            v[0] ^= 0xe1;
-        }
+        v[0] ^= 0xe1 & lsb_mask;
     }
 
     z

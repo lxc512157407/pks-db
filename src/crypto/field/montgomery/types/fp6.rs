@@ -52,6 +52,15 @@ impl Fp6Mont {
         )
     }
 
+    pub(crate) fn select(a: &Self, b: &Self, mask: u64) -> Self {
+        Self {
+            a: Fp2Mont::select(&a.a, &b.a, mask),
+            b: Fp2Mont::select(&a.b, &b.b, mask),
+            c: Fp2Mont::select(&a.c, &b.c, mask),
+            p: a.p,
+        }
+    }
+
     pub fn add(&self, other: &Self) -> Self {
         Self {
             a: self.a.add(&other.a),
@@ -93,12 +102,12 @@ impl Fp6Mont {
     /// Montgomery CIOS（~3×0.192μs ≈ 0.58μs），对密集 Fp6 乘法收益显著。
     pub fn mul(&self, other: &Self) -> Self {
         // 6 次 Fp2Mont::mul（schoolbook 需 9 次）
-        let m0 = self.a.mul(&other.a);                               // a·a'
-        let m1 = self.b.mul(&other.b);                               // b·b'
-        let m2 = self.c.mul(&other.c);                               // c·c'
-        let m3 = self.a.add(&self.b).mul(&other.a.add(&other.b));   // (a+b)(a'+b')
-        let m4 = self.b.add(&self.c).mul(&other.b.add(&other.c));   // (b+c)(b'+c')
-        let m5 = self.a.add(&self.c).mul(&other.a.add(&other.c));   // (a+c)(a'+c')
+        let m0 = self.a.mul(&other.a); // a·a'
+        let m1 = self.b.mul(&other.b); // b·b'
+        let m2 = self.c.mul(&other.c); // c·c'
+        let m3 = self.a.add(&self.b).mul(&other.a.add(&other.b)); // (a+b)(a'+b')
+        let m4 = self.b.add(&self.c).mul(&other.b.add(&other.c)); // (b+c)(b'+c')
+        let m5 = self.a.add(&self.c).mul(&other.a.add(&other.c)); // (a+c)(a'+c')
 
         // 中项推导（消除高阶交叉项）：
         //   a·b'+b·a' = m3 - m0 - m1
@@ -118,8 +127,9 @@ impl Fp6Mont {
     }
 
     pub fn sqr(&self) -> Self {
-        let s0 = self.a.mul(&self.a);
-        let s1 = self.a.mul(&self.b).add(&self.a.mul(&self.b));
+        let s0 = self.a.sqr();
+        let ab = self.a.mul(&self.b);
+        let s1 = ab.add(&ab);
         let s2 = self.a.sub(&self.b).add(&self.c).sqr();
         let bc = self.b.mul(&self.c);
         let s3 = bc.add(&bc);

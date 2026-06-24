@@ -10,6 +10,20 @@ use crate::protocol::{DsqpOperation, DsqpRequest, DsqpResponse};
 use crate::storage::saga::{SagaExecutor, SagaJournalEntry, SagaStepResult};
 use std::collections::HashMap;
 impl DsqpExecutor {
+    fn ensure_no_incomplete_saga(journal_path: &std::path::Path) -> PksResult<()> {
+        let pending = SagaExecutor::recover_incomplete(journal_path).map_err(|e| {
+            PksError::TransactionError(format!("L10: saga 日志恢复检查失败: {}", e))
+        })?;
+        if pending.is_empty() {
+            return Ok(());
+        }
+        tracing::error!("L10: 发现 {} 条未完成 saga 日志，拒绝启动新 saga", pending.len());
+        Err(PksError::TransactionError(format!(
+            "发现 {} 条未完成 saga 日志，请先完成恢复后再执行新 saga",
+            pending.len()
+        )))
+    }
+
     /// 将操作字符串解析为 DsqpOperation
     ///
     /// B13: 未知操作不再静默变为 Select，而是返回错误以便调用方明确处理。
@@ -109,12 +123,7 @@ impl DsqpExecutor {
             .map(|d| d.as_millis())
             .unwrap_or_default();
         let saga_id = format!("saga_{}", ts);
-        if let Ok(p) = SagaExecutor::recover_incomplete(&journal_path) {
-            if !p.is_empty() {
-                tracing::warn!("发现 {} 条未完成 saga 日志", p.len());
-                tracing::warn!("未完成的 saga 恢复需要实现"); // A-32 fix
-            }
-        }
+        Self::ensure_no_incomplete_saga(&journal_path)?;
 
         let mut step_results = Vec::new();
         let mut completed_names: Vec<String> = Vec::new();
@@ -270,5 +279,48 @@ impl DsqpExecutor {
         } else {
             Ok(None) // 无快照也无补偿，跳过
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn l10_allows_start_when_no_incomplete_saga() {
+        let dir = tempdir().expect("创建临时目录失败");
+        let journal_path = dir.path().join("saga_journal.jsonl");
+        std::fs::File::create(&journal_path).expect("创建空 saga journal 失败");
+
+        DsqpExecutor::ensure_no_incomplete_saga(&journal_path)
+            .expect("没有未完成 saga 日志时应允许启动新 saga");
+    }
+
+    #[test]
+    fn l10_rejects_start_when_incomplete_saga_exists() {
+        let dir = tempdir().expect("创建临时目录失败");
+        let journal_path = dir.path().join("saga_journal.jsonl");
+
+        SagaExecutor::write_journal_entry(
+            &journal_path,
+            &SagaJournalEntry {
+                saga_id: "saga_l10_incomplete".to_string(),
+                step_name: "step1".to_string(),
+                step_index: 1,
+                success: true,
+                timestamp: 1,
+            },
+        )
+        .expect("写入未完成 saga journal 失败");
+
+        let err = DsqpExecutor::ensure_no_incomplete_saga(&journal_path)
+            .expect_err("存在未完成 saga 日志时应拒绝启动新 saga");
+
+        assert!(
+            err.to_string().contains("未完成 saga 日志"),
+            "unexpected error: {}",
+            err
+        );
     }
 }

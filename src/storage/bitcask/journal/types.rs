@@ -73,8 +73,14 @@ impl JournalWriter {
 
         // H115: write_all 成功后立即更新 write_pos，确保一致性
         let buf_len = self.batch_buf.len() as u64;
+        let new_write_pos = self.write_pos.checked_add(buf_len).ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "L29: bitcask journal write_pos overflow",
+            )
+        })?;
         self.file.write_all(&self.batch_buf)?;
-        self.write_pos += buf_len;
+        self.write_pos = new_write_pos;
 
         self.file.flush()?;
 

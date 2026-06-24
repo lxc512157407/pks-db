@@ -10,8 +10,10 @@
 use super::super::big_int::U256;
 use super::super::ec::Sm9Curve;
 use super::super::field::{Fp, Fp2};
+use std::sync::OnceLock;
 
 use super::g2_helpers::{fp2_sqrt, u256_from_hex};
+use super::pairing::jacobian::G2Jacobian;
 
 /// G2 点（扭转曲线 E'(Fp2) 上的点）
 ///
@@ -123,12 +125,13 @@ pub fn ec2_add(p1: &EcPoint2, p2: &EcPoint2, curve: &Sm9Curve) -> EcPoint2 {
     EcPoint2::new(x3, y3)
 }
 
-/// G2 标量乘法（Montgomery ladder）
+/// G2 标量乘法（double-and-add）
 ///
 /// 在扭转曲线 E'(Fp2) 上计算 k*P。
 pub fn ec2_scalar_mul(k: &U256, p: &EcPoint2, curve: &Sm9Curve) -> EcPoint2 {
-    // 标准 double-and-add（与 G1 scalar_mul_ec 一致）
-    // 之前使用 Montgomery ladder 但不变式维护有误，导致结果不在曲线上。
+    // 当前生产路径使用已验证的标准 double-and-add。
+    // 早期 Montgomery ladder 版本不变式维护有误，曾导致结果不在曲线上；
+    // 因此注释和实现都明确为 double-and-add，避免学习者误解。
     let mut result = EcPoint2::infinity(curve.p);
     let mut base = *p;
 
@@ -144,6 +147,70 @@ pub fn ec2_scalar_mul(k: &U256, p: &EcPoint2, curve: &Sm9Curve) -> EcPoint2 {
     result
 }
 
+const G2_FIXED_WINDOW_BITS: usize = 4;
+const G2_FIXED_WINDOWS: usize = 256 / G2_FIXED_WINDOW_BITS;
+const G2_FIXED_TABLE_SIZE: usize = 1 << G2_FIXED_WINDOW_BITS;
+
+static SM9_P2_FIXED_BASE_TABLE: OnceLock<Vec<[EcPoint2; G2_FIXED_TABLE_SIZE]>> = OnceLock::new();
+
+fn p2_fixed_base_table(curve: &Sm9Curve) -> &'static Vec<[EcPoint2; G2_FIXED_TABLE_SIZE]> {
+    SM9_P2_FIXED_BASE_TABLE.get_or_init(|| {
+        let mut windows = Vec::with_capacity(G2_FIXED_WINDOWS);
+        let mut base = g2_generator(curve);
+
+        for _ in 0..G2_FIXED_WINDOWS {
+            let mut table = [EcPoint2::infinity(curve.p); G2_FIXED_TABLE_SIZE];
+            table[1] = base;
+            for digit in 2..G2_FIXED_TABLE_SIZE {
+                table[digit] = ec2_add(&table[digit - 1], &base, curve);
+            }
+            windows.push(table);
+
+            // 下一窗基点 = 当前基点 * 16。
+            // 预计算阶段做 4 次 double，运行时就不再需要每个 bit 都 double。
+            for _ in 0..G2_FIXED_WINDOW_BITS {
+                base = ec2_double(&base, curve);
+            }
+        }
+
+        windows
+    })
+}
+
+/// 固定基 P2 的 G2 标量乘（仅用于公开标量）。
+///
+/// 为什么只用于公开标量：窗口表查询会根据标量 nibble 访问不同下标，
+/// 不是常量时间。`H1(ID)` 来源于公开 ID，可用；master private `ks` 这类秘密标量
+/// 仍必须走通用 `ec2_scalar_mul`，不能调用本函数。
+///
+/// 为什么更快：`[H1]P2` 是普通 verify / Session miss 的公共热点，P2 固定。
+/// 预计算 64 个 4-bit 窗口后，运行时从“256 次 double + 若干 add”变成
+/// “最多 64 次 add + 表查询”。v3.15 起运行时累加改用 G2 Jacobian mixed-add，
+/// 把多次 Fp2 inversion 推迟到最后一次归一化；仍不缓存任何用户 ID 或 H1 结果。
+///
+/// 复盘记录（v3.7）：这类“函数性缓存”不是把 `k -> [k]P2` 的结果记下来，
+/// 而是把固定基点 P2 的计算结构记下来。它比普通 OnceLock 常量缓存更有效，
+/// 因为它改变了函数执行形态：少做大量 G2 double/add。完整同步 benchmark 中，
+/// 配合 P1 fixed-base 后普通验签 4.1ms→2.7ms，Session 2.8ms→2.2ms。
+pub(crate) fn ec2_scalar_mul_p2_public(k: &U256, curve: &Sm9Curve) -> EcPoint2 {
+    let table = p2_fixed_base_table(curve);
+    let mut result = G2Jacobian::from_affine(&EcPoint2::infinity(curve.p));
+
+    for (window_idx, window_table) in table.iter().enumerate() {
+        let bit = window_idx * G2_FIXED_WINDOW_BITS;
+        let word_idx = bit / 64;
+        let bit_idx = bit % 64;
+        let digit = ((k.words[word_idx] >> bit_idx) & 0xF) as usize;
+        if digit != 0 {
+            result = result.add_affine(&window_table[digit]);
+        }
+    }
+
+    result.to_affine()
+}
+
+static SM9_G2_GENERATOR: OnceLock<EcPoint2> = OnceLock::new();
+
 /// G2 生成元（SM9 标准参数）
 ///
 /// 来源：GM/T 0044.5-2016 附录 A
@@ -154,20 +221,30 @@ pub fn ec2_scalar_mul(k: &U256, p: &EcPoint2, curve: &Sm9Curve) -> EcPoint2 {
 ///          0x3722755292130B08D2AAB97FD34EC120EE265948D19C17ABF9B7213BAF82D65B [L])
 /// P2.y = (0x17509B092E845C1266BA0D262CBEE6ED0736A96FA347C8BD856DC76B84EBEB96 [H],
 ///          0xA7CF28D519BE3DA65F3170153D278FF247EFBA98A71A08116215BBA5C999A7C7 [L])
+///
+/// 为什么用 OnceLock：P2 是 SM9 固定标准参数，原实现每次调用都解析 4 个 256-bit
+/// hex 字符串。普通 verify、Session miss、master key 生成都会触发它；缓存后只在首次
+/// 调用解析一次，之后返回 Copy 出来的公开常量点。
 pub fn g2_generator(curve: &Sm9Curve) -> EcPoint2 {
     let p = curve.p;
 
-    // 标准 (H, L) → Fp2(a=L, b=H)
-    let gx_high = u256_from_hex("85AEF3D078640C98597B6027B441A01FF1DD2C190F5E93C454806C11D8806141");
-    let gx_low = u256_from_hex("3722755292130B08D2AAB97FD34EC120EE265948D19C17ABF9B7213BAF82D65B");
+    *SM9_G2_GENERATOR.get_or_init(|| {
+        // 标准 (H, L) → Fp2(a=L, b=H)
+        let gx_high =
+            u256_from_hex("85AEF3D078640C98597B6027B441A01FF1DD2C190F5E93C454806C11D8806141");
+        let gx_low =
+            u256_from_hex("3722755292130B08D2AAB97FD34EC120EE265948D19C17ABF9B7213BAF82D65B");
 
-    let gy_high = u256_from_hex("17509B092E845C1266BA0D262CBEE6ED0736A96FA347C8BD856DC76B84EBEB96");
-    let gy_low = u256_from_hex("A7CF28D519BE3DA65F3170153D278FF247EFBA98A71A08116215BBA5C999A7C7");
+        let gy_high =
+            u256_from_hex("17509B092E845C1266BA0D262CBEE6ED0736A96FA347C8BD856DC76B84EBEB96");
+        let gy_low =
+            u256_from_hex("A7CF28D519BE3DA65F3170153D278FF247EFBA98A71A08116215BBA5C999A7C7");
 
-    EcPoint2::new(
-        Fp2::new(Fp::new(gx_low, p), Fp::new(gx_high, p)),
-        Fp2::new(Fp::new(gy_low, p), Fp::new(gy_high, p)),
-    )
+        EcPoint2::new(
+            Fp2::new(Fp::new(gx_low, p), Fp::new(gx_high, p)),
+            Fp2::new(Fp::new(gy_low, p), Fp::new(gy_high, p)),
+        )
+    })
 }
 
 /// 检查 G2 点是否在扭转曲线上

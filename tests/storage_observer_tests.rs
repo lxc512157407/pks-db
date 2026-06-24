@@ -4,8 +4,8 @@
 //! 测试全部 public API 且使用 test_ 前缀，违反铁律 16 和 17。
 //! 此处通过 crate public API 调用，重命名为行为描述式。
 
-use pks_db::storage::observer::*;
 use pks_db::protocol::{ChangeEvent, ChangeEventType};
+use pks_db::storage::observer::*;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;

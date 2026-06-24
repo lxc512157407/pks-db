@@ -34,7 +34,7 @@ fn test_insert_roundtrip() {
 fn test_frame_roundtrip() {
     let payload = encode_insert_payload(42, b"key", b"value", 12345, false).unwrap();
     let mut buf = Vec::new();
-    encode_frame(&mut buf, &payload);
+    encode_frame(&mut buf, &payload).unwrap();
 
     let mut offset = 0u64;
     let mut cursor = std::io::Cursor::new(&buf);
@@ -59,6 +59,14 @@ fn test_frame_roundtrip() {
         }
         _ => panic!("expected Insert"),
     }
+}
+
+#[test]
+fn l29_frame_payload_len_rejects_u32_overflow() {
+    let err = super::encode::checked_frame_payload_len(u32::MAX as usize + 1)
+        .expect_err("oversized frame payload must be rejected");
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    assert!(err.to_string().contains("payload length exceeds"));
 }
 
 #[test]

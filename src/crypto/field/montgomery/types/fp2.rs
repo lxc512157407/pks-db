@@ -36,6 +36,14 @@ impl Fp2Mont {
         (self.a.to_u256(), self.b.to_u256())
     }
 
+    pub(crate) fn select(a: &Self, b: &Self, mask: u64) -> Self {
+        Self {
+            a: FpMont::select(&a.a, &b.a, mask),
+            b: FpMont::select(&a.b, &b.b, mask),
+            p: a.p,
+        }
+    }
+
     pub fn add(&self, other: &Self) -> Self {
         Self {
             a: self.a.add(&other.a),
@@ -103,6 +111,20 @@ impl Fp2Mont {
         Self {
             a: neg_b.add(&neg_b), // -2b（u² = -2）
             b: self.a,            // a·u
+            p: self.p,
+        }
+    }
+
+    /// 乘以 FpMont 标量：用于 Miller line 求值中的 `line.a * yP` / `line.c * xP`。
+    ///
+    /// 为什么需要这个小函数：line 表已经缓存成 `LineEvalMont`，G1 的 `px/py` 也只需
+    /// 在每次 Miller loop 开始时转一次 `FpMont`。之后每轮求值都可以直接做
+    /// Montgomery 域内乘法。如果没有它，就会退回普通域求值再转回 Montgomery，
+    /// v3.5 实测这会抵消 accumulator Montgomery 化的收益。
+    pub fn mul_fp(&self, c: &FpMont) -> Self {
+        Self {
+            a: self.a.mul(c),
+            b: self.b.mul(c),
             p: self.p,
         }
     }

@@ -71,19 +71,14 @@ impl U512 {
     /// 返回 (商的低 512 位, 余数)。若商超过 512 位则 panic，避免 release 静默截断。
     #[allow(clippy::needless_range_loop)]
     pub fn div_rem_1024(hi: &U512, lo: &U512, divisor: &U256) -> (U512, U256) {
-        Self::try_div_rem_1024(hi, lo, divisor)
-            .expect("div_rem_1024: quotient exceeds 512 bits")
+        Self::try_div_rem_1024(hi, lo, divisor).expect("div_rem_1024: quotient exceeds 512 bits")
     }
 
     /// 1024/256 除法的可恢复版本。
     ///
     /// M4 修复：release 下显式检查商是否超过 512 位，禁止静默截断。
     #[allow(clippy::needless_range_loop)]
-    pub fn try_div_rem_1024(
-        hi: &U512,
-        lo: &U512,
-        divisor: &U256,
-    ) -> Result<(U512, U256), String> {
+    pub fn try_div_rem_1024(hi: &U512, lo: &U512, divisor: &U256) -> Result<(U512, U256), String> {
         // 将 1024-bit 被除数表示为 [u64; 16]
         let mut dividend = [0u64; 16];
         dividend[0..8].copy_from_slice(&lo.words);

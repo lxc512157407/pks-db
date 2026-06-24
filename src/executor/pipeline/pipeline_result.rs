@@ -1,4 +1,4 @@
-﻿//! Pipeline 结果转换模块
+//! Pipeline 结果转换模块
 //!
 //! 职责：
 //! 将 PipelineResult 转换为 HashMap<String, serde_json::Value>，
@@ -6,8 +6,47 @@
 
 use super::super::DsqpExecutor;
 use crate::storage::pipeline::{PipelineResult, PipelineStatus};
-use serde_json::json;
+use serde::Serialize;
+use serde_json::{json, Value};
 use std::collections::HashMap;
+
+fn serialize_pipeline_step_results<T: Serialize>(results: &T) -> Value {
+    match serde_json::to_value(results) {
+        Ok(val) => val,
+        Err(e) => {
+            tracing::error!("L9: pipeline step_results 序列化失败: {}; step_results 不可用", e);
+            json!({"error": format!("step_results unavailable: {}", e)})
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::serialize_pipeline_step_results;
+    use serde::ser::{Serialize, Serializer};
+
+    struct FailingStepResults;
+
+    impl Serialize for FailingStepResults {
+        fn serialize<S>(&self, _serializer: S) -> Result<S::Ok, S::Error>
+        where
+            S: Serializer,
+        {
+            Err(serde::ser::Error::custom("forced pipeline serialization failure"))
+        }
+    }
+
+    #[test]
+    fn l9_pipeline_step_results_serialization_failure_is_explicit() {
+        let value = serialize_pipeline_step_results(&FailingStepResults);
+        let message = value
+            .get("error")
+            .and_then(|v| v.as_str())
+            .expect("error object should be returned");
+        assert!(message.contains("step_results unavailable"));
+        assert!(message.contains("forced pipeline serialization failure"));
+    }
+}
 
 impl DsqpExecutor {
     /// 将 PipelineResult 转换为 HashMap
@@ -36,7 +75,7 @@ impl DsqpExecutor {
         );
         data.insert(
             "step_results".into(),
-            serde_json::to_value(&result.step_results).unwrap_or(json!([])),
+            serialize_pipeline_step_results(&result.step_results),
         );
         data
     }

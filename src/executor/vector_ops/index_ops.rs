@@ -43,8 +43,16 @@ impl DsqpExecutor {
         let vector: Vec<f32> = match vector_val.as_array() {
             Some(arr) => arr
                 .iter()
-                .filter_map(|v| v.as_f64().map(|f| f as f32))
-                .collect(),
+                .enumerate()
+                .map(|(idx, v)| {
+                    v.as_f64().map(|f| f as f32).ok_or_else(|| {
+                        PksError::ValidationError(format!(
+                            "{}[{}] 必须是数字，实际值为 {}",
+                            field_name, idx, v
+                        ))
+                    })
+                })
+                .collect::<PksResult<Vec<_>>>()?,
             None => return Ok(()),
         };
         if vector.is_empty() {
@@ -65,7 +73,15 @@ impl DsqpExecutor {
         let store = stores
             .entry(store_key)
             .or_insert_with(|| Arc::new(PLMutex::new(VectorStore::new_featured(dim))));
-        store.lock().insert(key as u64, vector, meta);
+        let mut store = store.lock();
+        let expected = store.dim();
+        if expected != dim {
+            return Err(PksError::ValidationError(format!(
+                "{} 维度不匹配: expected {}, actual {}",
+                field_name, expected, dim
+            )));
+        }
+        store.insert(key as u64, vector, meta);
         Ok(())
     }
 

@@ -46,14 +46,20 @@ impl GpuExecutor for CpuExecutor {
 #[cfg(feature = "gpu")]
 pub struct GpuExecutorImpl {
     #[allow(dead_code)]
-    ctx: super::types::GpuContext,
+    ctx: std::sync::Mutex<super::types::GpuContext>,
 }
 
 #[cfg(feature = "gpu")]
 impl GpuExecutor for GpuExecutorImpl {
     fn batch_distance(&self, query: &[f32], data: &[f32], dim: usize) -> Vec<f32> {
-        self.ctx
-            .batch_distance_l2(query, data, dim)
+        let ctx = match self.ctx.lock() {
+            Ok(ctx) => ctx,
+            Err(poisoned) => {
+                tracing::error!("GPU executor context mutex poisoned; recovering inner context");
+                poisoned.into_inner()
+            }
+        };
+        ctx.batch_distance_l2(query, data, dim)
             .unwrap_or_else(|_| batch_distance_cpu(query, data, dim))
     }
 
@@ -92,7 +98,7 @@ impl GpuExecutorRouter {
             gpu: if is_gpu_available() {
                 super::types::GpuContext::new()
                     .ok()
-                    .map(|ctx| GpuExecutorImpl { ctx })
+                    .map(|ctx| GpuExecutorImpl { ctx: std::sync::Mutex::new(ctx) })
             } else {
                 None
             },

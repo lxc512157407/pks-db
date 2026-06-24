@@ -23,6 +23,9 @@ impl HnswIndex {
             self.free_list.clear();
             self.entry_point = None;
             self.max_level = 0;
+            self.compressed_neighbor_cache = None;
+            self.tombstoned_nodes.clear();
+            self.insert_count_since_optimize = 0;
             return 0.0;
         }
 
@@ -40,6 +43,9 @@ impl HnswIndex {
         self.entry_point = None;
         self.max_level = 0;
         self.config = config;
+        self.compressed_neighbor_cache = None;
+        self.tombstoned_nodes.clear();
+        self.insert_count_since_optimize = 0;
 
         for (id, vector) in live {
             self.insert(id, vector);

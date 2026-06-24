@@ -4,8 +4,10 @@
 //! 跑相同运算后比较结果。正确性标准：Montgomery to_u256 输出 == 普通域直接值。
 
 use pks_db::crypto::big_int::U256;
+use pks_db::crypto::ec::{EcPoint, Sm9Curve};
 use pks_db::crypto::field::montgomery::{Fp12Mont, Fp2Mont, LineEvalMont};
 use pks_db::crypto::field::{Fp, Fp12, Fp2, Fp6, LineEval};
+use pks_db::crypto::sm9::{g2_generator, sm9_pairing};
 
 // SM9 素域 p（与 src/crypto/field/fp.rs SM9_P 一致）
 const SM9_P: U256 = U256::new(
@@ -97,11 +99,27 @@ fn make_line_mont(vals: [u64; 3]) -> LineEvalMont {
     }
 }
 
+fn fp12_to_mont(x: &Fp12) -> Fp12Mont {
+    Fp12Mont::new(
+        (
+            (x.a.a.a.v, x.a.a.b.v),
+            (x.a.b.a.v, x.a.b.b.v),
+            (x.a.c.a.v, x.a.c.b.v),
+        ),
+        (
+            (x.b.a.a.v, x.b.a.b.v),
+            (x.b.b.a.v, x.b.b.b.v),
+            (x.b.c.a.v, x.b.c.b.v),
+        ),
+        x.a.a.a.p,
+    )
+}
+
 /// 提取普通域 Fp12 的 12 个 U256 分量
 fn fp12_to_u256s(x: &Fp12) -> [U256; 12] {
     [
-        x.a.a.a.v, x.a.a.b.v, x.a.b.a.v, x.a.b.b.v, x.a.c.a.v, x.a.c.b.v,
-        x.b.a.a.v, x.b.a.b.v, x.b.b.a.v, x.b.b.b.v, x.b.c.a.v, x.b.c.b.v,
+        x.a.a.a.v, x.a.a.b.v, x.a.b.a.v, x.a.b.b.v, x.a.c.a.v, x.a.c.b.v, x.b.a.a.v, x.b.a.b.v,
+        x.b.b.a.v, x.b.b.b.v, x.b.c.a.v, x.b.c.b.v,
     ]
 }
 
@@ -109,8 +127,8 @@ fn fp12_to_u256s(x: &Fp12) -> [U256; 12] {
 fn fp12_mont_to_u256s(x: &Fp12Mont) -> [U256; 12] {
     let (a, b) = x.to_u256_pair();
     [
-        a.0.0, a.0.1, a.1.0, a.1.1, a.2.0, a.2.1,
-        b.0.0, b.0.1, b.1.0, b.1.1, b.2.0, b.2.1,
+        a.0 .0, a.0 .1, a.1 .0, a.1 .1, a.2 .0, a.2 .1, b.0 .0, b.0 .1, b.1 .0, b.1 .1, b.2 .0,
+        b.2 .1,
     ]
 }
 
@@ -210,4 +228,24 @@ fn fp12_mul_by_line_equivalence() {
     let result_mont = a_mont.mul_by_line(&line_mont);
 
     assert_fp12_eq("mul_by_line", &result_plain, &result_mont);
+}
+
+/// Cyclotomic square 只对 GT/cyclotomic 元素等价于普通 square。
+/// 这里用完整配对结果作为 GT 元素，避免拿普通随机 Fp12 元素误测。
+#[test]
+fn fp12_cyclotomic_sqr_matches_sqr_on_gt_element() {
+    let curve = Sm9Curve::params();
+    let p1 = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
+    let p2 = g2_generator(&curve);
+    let gt = sm9_pairing(&p1, &p2, &curve);
+    let gt_mont = fp12_to_mont(&gt);
+
+    let normal = gt_mont.sqr();
+    let cyclo = gt_mont.cyclotomic_sqr();
+
+    assert_eq!(
+        fp12_mont_to_u256s(&normal),
+        fp12_mont_to_u256s(&cyclo),
+        "cyclotomic_sqr must match ordinary sqr on GT elements"
+    );
 }

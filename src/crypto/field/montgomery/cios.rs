@@ -219,8 +219,9 @@ pub fn montgomery_mul_cios_asm_experiment(a: &U256, b: &U256, p: &U256) -> U256 
     {
         if std::arch::is_x86_feature_detected!("bmi2") {
             let n0_inv = montgomery_n0_inv(p);
-            let (x, head) =
-                unsafe { cios_block_msvc::montgomery_mul_cios_msvc_blocked_unchecked(a, b, p, n0_inv) };
+            let (x, head) = unsafe {
+                cios_block_msvc::montgomery_mul_cios_msvc_blocked_unchecked(a, b, p, n0_inv)
+            };
             return subtract_p_with_head(x, head, p);
         }
     }
@@ -240,8 +241,9 @@ pub fn montgomery_mul_cios_blocked_experiment(a: &U256, b: &U256, p: &U256) -> U
     {
         if std::arch::is_x86_feature_detected!("bmi2") {
             let n0_inv = montgomery_n0_inv(p);
-            let (x, head) =
-                unsafe { cios_block_msvc::montgomery_mul_cios_msvc_blocked_unchecked(a, b, p, n0_inv) };
+            let (x, head) = unsafe {
+                cios_block_msvc::montgomery_mul_cios_msvc_blocked_unchecked(a, b, p, n0_inv)
+            };
             return subtract_p_with_head(x, head, p);
         }
     }
@@ -351,7 +353,12 @@ pub unsafe fn montgomery_mul_cios_bmi2_adx(a: &U256, b: &U256, p: &U256) -> U256
 ///
 /// 关键：必须在 `--release` 下跑，debug build 下 LLVM 优化被禁用，
 /// u128 乘法退化为函数调用，MULX asm 的对比数据完全不可信。
-#[cfg(all(test, feature = "manual-bench", target_arch = "x86_64", target_env = "msvc"))]
+#[cfg(all(
+    test,
+    feature = "manual-bench",
+    target_arch = "x86_64",
+    target_env = "msvc"
+))]
 mod bench {
     use super::*;
     use std::time::Instant;
@@ -361,7 +368,12 @@ mod bench {
         if !std::arch::is_x86_feature_detected!("bmi2") {
             return;
         }
-        let p = U256::new(SM9_P_WORDS[0], SM9_P_WORDS[1], SM9_P_WORDS[2], SM9_P_WORDS[3]);
+        let p = U256::new(
+            SM9_P_WORDS[0],
+            SM9_P_WORDS[1],
+            SM9_P_WORDS[2],
+            SM9_P_WORDS[3],
+        );
         let a = U256::new(
             0x0123_4567_89AB_CDEF,
             0xFEDC_BA98_7654_3210,
@@ -379,9 +391,8 @@ mod bench {
 
         // 正确性验证（直接调底层，绕过 asm_experiment 的每次算 n0_inv）
         let r1 = montgomery_mul_cios_rust_baseline(&a, &b, &p);
-        let (x, head) = unsafe {
-            cios_block_msvc::montgomery_mul_cios_msvc_blocked_unchecked(&a, &b, &p, n0)
-        };
+        let (x, head) =
+            unsafe { cios_block_msvc::montgomery_mul_cios_msvc_blocked_unchecked(&a, &b, &p, n0) };
         let r2 = subtract_p_with_head(x, head, &p);
         assert_eq!(r1.words, r2.words, "CIOS baseline vs blocked 结果不一致");
         let r3 = unsafe { montgomery_mul_cios_bmi2_adx(&a, &b, &p) };
@@ -432,7 +443,12 @@ mod bench {
     /// BMI2+ADX 应该明显快于 baseline。
     #[test]
     fn cios_batch3_baseline_vs_bmi2_adx() {
-        let p = U256::new(SM9_P_WORDS[0], SM9_P_WORDS[1], SM9_P_WORDS[2], SM9_P_WORDS[3]);
+        let p = U256::new(
+            SM9_P_WORDS[0],
+            SM9_P_WORDS[1],
+            SM9_P_WORDS[2],
+            SM9_P_WORDS[3],
+        );
         let a = U256::new(
             0x0123_4567_89AB_CDEF,
             0xFEDC_BA98_7654_3210,
@@ -489,11 +505,31 @@ mod bench {
     /// 如果批量 3 有收益，批量 9 应该收益更大。
     #[test]
     fn cios_batch9_baseline_vs_bmi2_adx() {
-        let p = U256::new(SM9_P_WORDS[0], SM9_P_WORDS[1], SM9_P_WORDS[2], SM9_P_WORDS[3]);
+        let p = U256::new(
+            SM9_P_WORDS[0],
+            SM9_P_WORDS[1],
+            SM9_P_WORDS[2],
+            SM9_P_WORDS[3],
+        );
         let inputs = [
-            U256::new(0x0123_4567_89AB_CDEF, 0xFEDC_BA98_7654_3210, 0x0F0F_F0F0_AAAA_5555, 0xDEAD_BEEF_CAFE_BABE),
-            U256::new(0x1111_2222_3333_4444, 0x5555_6666_7777_8888, 0x9999_AAAA_BBBB_CCCC, 0xDDDD_EEEE_FFFF_0001),
-            U256::new(0x2222_3333_4444_5555, 0x6666_7777_8888_9999, 0xAAAA_BBBB_CCCC_DDDD, 0xEEEE_FFFF_0001_1234),
+            U256::new(
+                0x0123_4567_89AB_CDEF,
+                0xFEDC_BA98_7654_3210,
+                0x0F0F_F0F0_AAAA_5555,
+                0xDEAD_BEEF_CAFE_BABE,
+            ),
+            U256::new(
+                0x1111_2222_3333_4444,
+                0x5555_6666_7777_8888,
+                0x9999_AAAA_BBBB_CCCC,
+                0xDDDD_EEEE_FFFF_0001,
+            ),
+            U256::new(
+                0x2222_3333_4444_5555,
+                0x6666_7777_8888_9999,
+                0xAAAA_BBBB_CCCC_DDDD,
+                0xEEEE_FFFF_0001_1234,
+            ),
         ];
         let iters = 500_000;
 
