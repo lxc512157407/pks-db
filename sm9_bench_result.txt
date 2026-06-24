@@ -1,19 +1,19 @@
-=== PKS-DB SM9 benchmark (iters=50) ===
+=== PKS-DB SM9 benchmark (iters=100) ===
 BENCH_BUILD_TAG: v5-montpair-20260624
 pkg_version: 0.6.0
 arch: x86_64 | os: windows
 
-主密钥生成: med=2.524ms avg=2.527ms min=2.491ms max=2.623ms 50/50
-用户密钥派生: med=1.284ms avg=1.286ms min=1.273ms max=1.334ms 50/50
-签名: med=2.637ms avg=2.757ms min=2.560ms max=3.938ms 50/50
-验签: med=1.485ms avg=1.583ms min=1.470ms max=6.300ms 50/50
-验签(Sm9Session重复ID): med=1.159ms avg=1.179ms min=1.149ms max=1.677ms 50/50
-Sm9Session stats: id_hits=49 id_misses=1
-加密(wrap): med=0.140ms avg=0.259ms min=0.119ms max=1.714ms 50/50
-解密(unwrap): med=1.035ms avg=1.049ms min=1.026ms max=1.565ms 50/50
-R-ate配对(旧-普通域): med=1.572ms avg=1.576ms min=1.551ms max=1.670ms 50/50
-配对(Mont全链路): med=1.334ms avg=1.341ms min=1.323ms max=1.596ms 50/50
-Fp Barrett mul x1000: med=1.725ms avg=1.727ms min=1.712ms max=1.779ms 50/50
-Fp Montgomery semantic mul x1000: med=0.016ms avg=0.016ms min=0.016ms max=0.024ms 50/50
+主密钥生成: med=2.515ms avg=2.516ms min=2.456ms max=2.582ms 100/100
+用户密钥派生: med=1.317ms avg=1.320ms min=1.305ms max=1.356ms 100/100
+签名: med=2.594ms avg=2.703ms min=2.482ms max=4.644ms 100/100
+验签: med=1.485ms avg=1.544ms min=1.457ms max=6.328ms 100/100
+验签(Sm9Session重复ID): med=1.146ms avg=1.153ms min=1.136ms max=1.530ms 100/100
+Sm9Session stats: id_hits=99 id_misses=1
+加密(wrap): med=0.133ms avg=0.377ms min=0.120ms max=3.087ms 100/100
+解密(unwrap): med=1.015ms avg=1.019ms min=1.006ms max=1.079ms 100/100
+R-ate配对(旧-普通域): med=1.556ms avg=1.561ms min=1.542ms max=2.017ms 100/100
+配对(Mont全链路): med=1.314ms avg=1.318ms min=1.305ms max=1.578ms 100/100
+Fp Barrett mul x1000: med=1.714ms avg=1.724ms min=1.691ms max=2.117ms 100/100
+Fp Montgomery semantic mul x1000: med=0.016ms avg=0.023ms min=0.016ms max=0.033ms 100/100
 
 Done.
