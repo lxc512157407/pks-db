@@ -24,6 +24,7 @@ use super::community::{detect_communities, Community};
 use super::extractor::EntityExtractor;
 use super::gnn_search;
 use super::rerank::{graph_rerank, RerankConfig};
+use crate::error::PksResult;
 // 注：ripple（semantic_ripple / RippleConfig / RippleEntity）已随辅助方法迁至 engine_helpers.rs
 
 /// GraphRAG 搜索结果
@@ -116,11 +117,11 @@ impl GraphRagEngine {
     /// 从当前 KG 同步实体和关系到 GnnRagRetriever，
     /// 初始化 DifferentiableRetriever 和 DigraIndex。
     /// 启用后 search() 会增加 GNN 检索作为第三路 RRF 融合。
-    pub fn enable_gnn_rag(&mut self, num_layers: usize) {
+    pub fn enable_gnn_rag(&mut self, num_layers: usize) -> PksResult<()> {
         // 生成实体 embedding（复用已有 embed_manager）
         let mut embeddings = HashMap::new();
         for entity in self.kg.entities() {
-            embeddings.insert(entity.clone(), self.embed_manager.embed(&entity));
+            embeddings.insert(entity.clone(), self.embed_manager.embed(&entity)?);
         }
         // 构建 GNN 检索器
         self.gnn_retriever = Some(gnn_search::build_gnn_from_kg(
@@ -133,6 +134,7 @@ impl GraphRagEngine {
         self.diff_retriever = Some(DifferentiableRetriever::new(doc_count));
         // 构建动态图索引
         self.digra_index = Some(gnn_search::build_digra_from_docs(&self.entity_doc_map));
+        Ok(())
     }
 
     /// 提交搜索反馈：用 D-RAG 可微检索器更新文档权重
@@ -148,13 +150,13 @@ impl GraphRagEngine {
     // 已拆至 engine_insert.rs
 
     /// GraphRAG 搜索
-    pub fn search(&mut self, query: &str, k: usize) -> Vec<GraphRagResult> {
+    pub fn search(&mut self, query: &str, k: usize) -> PksResult<Vec<GraphRagResult>> {
         let seed_entities = self.extract_seed_entities(query);
         let (_ripple_entities, expanded_entities, ripple_scores) =
             self.expand_ripple(&seed_entities);
 
         // 向量搜索
-        let query_vec = self.embed_manager.embed(query);
+        let query_vec = self.embed_manager.embed(query)?;
         let vector_results: Vec<(u64, f64)> = if !query_vec.is_empty() {
             self.doc_vectors
                 .search(&query_vec, k * 3)
@@ -213,7 +215,7 @@ impl GraphRagEngine {
 
         // 构建最终结果
         let entity_community_map = super::engine_build::build_entity_community_map(&communities);
-        self.build_results(reranked, fused, &ripple_scores, &entity_community_map, k)
+        Ok(self.build_results(reranked, fused, &ripple_scores, &entity_community_map, k))
     }
 
     // 注：extract_seed_entities / expand_ripple / entity_match_search 已拆至 engine_helpers.rs

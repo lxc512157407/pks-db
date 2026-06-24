@@ -191,7 +191,9 @@ fn cyclotomic_pow_mont(f: &Fp12Mont, n: u128) -> Fp12Mont {
 fn final_exp_hard_mont(f: &Fp12Mont, fc: &FrobeniusConsts) -> Fp12Mont {
     // ── 第一组：A3 相关项 ──
     let f_a3 = cyclotomic_pow_mont(f, SM9_A3);
-    let f_neg_a3 = f_a3.inv();
+    // 优化：f ∈ cyclotomic subgroup（easy part 输出），f_a3 = f^A3 仍在其中，
+    // 对 cyclotomic 元素 inv = conj（共轭），省掉整个 Fp6Mont::inv + mul 链。
+    let f_neg_a3 = f_a3.conj();
     let f_neg_a3_p = f_neg_a3.frobenius_p_fast(&fc.gamma1, &fc.gamma2, &fc.delta);
     let f_neg_a3_p1 = f_neg_a3_p.mul(&f_neg_a3);
     let f_neg_a3_p2 = f_neg_a3_p1.mul(&f_neg_a3);

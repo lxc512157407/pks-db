@@ -42,7 +42,7 @@ impl DsqpExecutor {
             let engine = engines
                 .entry(req.table.clone())
                 .or_insert_with(|| GraphRagEngine::new(DEFAULT_DIM));
-            engine.insert_doc(doc_id, text)
+            engine.insert_doc(doc_id, text)?
         };
         let entity_count = extracted.len();
 
@@ -109,11 +109,11 @@ impl DsqpExecutor {
                 .get("gnn_layers")
                 .and_then(|v| v.as_u64())
                 .unwrap_or(2) as usize;
-            engine.enable_gnn_rag(num_layers);
+            engine.enable_gnn_rag(num_layers)?;
             tracing::info!(table = %req.table, num_layers, "F4: GNN-RAG 已自动启用");
         }
 
-        let results = engine.search(query, top_k);
+        let results = engine.search(query, top_k)?;
         // A53: 提交搜索反馈，用 D-RAG 可微检索器更新文档权重
         let result_doc_ids: Vec<u64> = results.iter().map(|r| r.doc_id).collect();
         engine.feedback_search(&result_doc_ids, true);
@@ -204,12 +204,25 @@ impl DsqpExecutor {
                     engine.search(query_str, top_k)
                 }));
                 match search_result {
-                    Ok(results) => {
+                    Ok(Ok(results)) => {
                         let resp = build_graph_rag_search_response(&results);
                         all_results.push(json!({
                             "query": query_str,
                             "results": resp,
                             "count": results.len(),
+                        }));
+                    }
+                    Ok(Err(e)) => {
+                        tracing::error!(
+                            error = %e,
+                            query = query_str,
+                            "B127: 单个 query 嵌入失败，已记录错误结果"
+                        );
+                        all_results.push(json!({
+                            "query": query_str,
+                            "results": [],
+                            "count": 0,
+                            "error": e.to_string()
                         }));
                     }
                     Err(_) => {
