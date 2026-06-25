@@ -13,18 +13,20 @@
 
 | 维度 | 工具 | 用途 | 优先级 | 状态 |
 |------|------|------|--------|------|
-| **安全扫描** | cargo-audit | 依赖漏洞扫描（CVE） | P0 | ✅ 已安装 |
-| **安全扫描** | cargo-geiger | unsafe 代码检测 | P0 | ✅ 已安装 |
-| **安全扫描** | semgrep | 安全规则扫描（SQL注入等） | P0 | ⏳ 安装中 |
-| **安全扫描** | cargo-deny | 依赖许可检查 | P1 | ⏳ 安装中 |
-| **安全扫描** | cargo-cyclonedx | SBOM 供应链安全 | P1 | 待安装 |
-| **内存安全** | cargo-miri | 内存安全 + 数据竞争检测 | P0 | ⚠️ Windows 需 nightly |
-| **边界测试** | cargo-fuzz | 模糊测试（边界输入） | P0 | 待安装 |
-| **边界测试** | proptest | 属性测试框架 | P1 | 待安装 |
-| **并发测试** | loom | 并发调度枚举 | P1 | 待安装 |
+| **安全扫描** | cargo-audit | 依赖漏洞扫描（CVE） | P0 | ✅ 0.22.2 |
+| **安全扫描** | cargo-geiger | unsafe 代码检测 | P0 | ✅ 0.13.0 |
+| **安全扫描** | semgrep | 安全规则扫描（SQL注入等） | P0 | ❌ pip 安装失败 |
+| **安全扫描** | cargo-deny | 依赖许可检查 | P1 | ✅ 已配置 |
+| **安全扫描** | cargo-cyclonedx | SBOM 供应链安全 | P1 | ✅ 0.5.9 |
+| **内存安全** | cargo-miri | 内存安全 + 数据竞争检测 | P0 | ⏳ nightly 安装中 |
+| **边界测试** | cargo-fuzz | 模糊测试（边界输入） | P0 | ✅ 已安装 |
+| **边界测试** | proptest | 属性测试框架 | P1 | 待添加依赖 |
+| **并发测试** | loom | 并发调度枚举 | P1 | 待添加依赖 |
 | **性能分析** | criterion | 基准测试框架 | P1 | ✅ 已有 |
-| **性能分析** | cargo-flamegraph | 火焰图 | P1 | 待安装 |
-| **覆盖率** | cargo-llvm-cov | 代码覆盖率 | P0 | ✅ 已有（Plan 13） |
+| **性能分析** | flamegraph | 火焰图 | P1 | ✅ 已安装 |
+| **覆盖率** | cargo-llvm-cov | 代码覆盖率 | P0 | ✅ 0.8.7（Plan 13） |
+
+> **评估报告**：[docs/code-quality/quality-assessment-2026-06-25.md](../docs/code-quality/quality-assessment-2026-06-25.md) — 当前评级 **D级（30/100）**
 
 ---
 
