@@ -244,12 +244,11 @@ pub fn approx_sum(data: &[serde_json::Value], field: &str, params: &ApproxParams
     let mut sample_sum = 0.0;
     let mut count = 0;
     for item in &sample {
-        if let Some(val) = item.get(field) {
-            if let Some(num) = val.as_f64() {
+        if let Some(val) = item.get(field)
+            && let Some(num) = val.as_f64() {
                 sample_sum += num;
                 count += 1;
             }
-        }
     }
 
     if count == 0 {
@@ -269,11 +268,10 @@ pub fn approx_sum(data: &[serde_json::Value], field: &str, params: &ApproxParams
 
     let mut variance = 0.0;
     for item in &sample {
-        if let Some(val) = item.get(field) {
-            if let Some(num) = val.as_f64() {
+        if let Some(val) = item.get(field)
+            && let Some(num) = val.as_f64() {
                 variance += (num - avg).powi(2);
             }
-        }
     }
     variance /= count as f64;
 
@@ -317,13 +315,12 @@ pub fn approx_avg(data: &[serde_json::Value], field: &str, params: &ApproxParams
     let mut count = 0;
     let mut values = Vec::new();
     for item in &sample {
-        if let Some(val) = item.get(field) {
-            if let Some(num) = val.as_f64() {
+        if let Some(val) = item.get(field)
+            && let Some(num) = val.as_f64() {
                 sum += num;
                 count += 1;
                 values.push(num);
             }
-        }
     }
 
     if count == 0 {

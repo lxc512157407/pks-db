@@ -84,12 +84,12 @@ pub(super) fn apply_atomic_column_update(
     key: i64,
     atomic_data: &HashMap<String, Value>,
 ) {
-    if let Some(&(block_idx, offset)) = table.key_index.get(&key) {
-        if let Some(block) = table.blocks.get_mut(block_idx) {
-            if offset < block.row_count && !block.deleted[offset] {
+    if let Some(&(block_idx, offset)) = table.key_index.get(&key)
+        && let Some(block) = table.blocks.get_mut(block_idx)
+            && offset < block.row_count && !block.deleted[offset] {
                 for (field_name, op_value) in atomic_data {
-                    if let Some(&col_idx) = table.field_index.get(field_name) {
-                        if col_idx < block.columns.len()
+                    if let Some(&col_idx) = table.field_index.get(field_name)
+                        && col_idx < block.columns.len()
                             && offset < block.columns[col_idx].data.len()
                         {
                             let current = &block.columns[col_idx].data[offset];
@@ -99,11 +99,8 @@ pub(super) fn apply_atomic_column_update(
                             block.columns[col_idx].zone_map =
                                 Some(utils::compute_zone_map(&block.columns[col_idx].data));
                         }
-                    }
                 }
             }
-        }
-    }
 }
 
 // ========================================================================
@@ -218,13 +215,9 @@ impl PaxBackend {
                 if bytes.is_empty() {
                     self.delete_binary(table, key)?;
                 } else {
-                    match crate::storage::bitcask_backend::serialize::deserialize_row(&bytes, table)
-                    {
-                        Some(row) => {
-                            let values: Vec<CompactValue> = row.values.into_vec();
-                            self.insert_binary(table, key, &values)?;
-                        }
-                        _ => {}
+                    if let Some(row) = crate::storage::bitcask_backend::serialize::deserialize_row(&bytes, table) {
+                        let values: Vec<CompactValue> = row.values.into_vec();
+                        self.insert_binary(table, key, &values)?;
                     }
                 }
             }

@@ -148,15 +148,22 @@ unsafe fn mul_wide_mulx_msvc_unchecked(a: &[u64; 4], b: &[u64; 4]) -> [u64; 8] {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    #[cfg(all(feature = "manual-bench", target_arch = "x86_64", target_env = "msvc"))]
     use crate::crypto::big_int::U256;
+
+    #[cfg(all(feature = "manual-bench", target_arch = "x86_64", target_env = "msvc"))]
+    use super::*;
+
+    #[cfg(all(feature = "manual-bench", target_arch = "x86_64", target_env = "msvc"))]
     use std::time::Instant;
 
+    #[cfg(all(feature = "manual-bench", target_arch = "x86_64", target_env = "msvc"))]
     fn u256(w0: u64, w1: u64, w2: u64, w3: u64) -> U256 {
         U256::new(w0, w1, w2, w3)
     }
 
     /// 边界值 + 随机 256 组的正确性测试向量
+    #[cfg(all(feature = "manual-bench", target_arch = "x86_64", target_env = "msvc"))]
     fn gen_cases() -> Vec<(U256, U256)> {
         let mut cases = vec![
             (u256(0, 0, 0, 0), u256(0, 0, 0, 0)),

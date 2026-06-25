@@ -94,11 +94,6 @@ impl GroupCommitWal {
                 file_size,
                 "WAL 最终 flush 失败，可能丢失已 ack 的数据"
             );
-            // 暴露指标供健康检查感知
-            #[cfg(feature = "metrics")]
-            {
-                metrics::counter!("wal_drain_flush_failed", 1);
-            }
         }
     }
 

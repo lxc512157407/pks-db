@@ -133,51 +133,87 @@ impl SortedFieldIndex {
     }
 
     /// 精确值查找
+    ///
+    /// 编排逻辑（满足铁律 3）：按 walden → lipp → hire → 二分回退 顺序查询，
+    /// 每个学习索引的查找委托给 `find_via_*`，命中即返回；全未命中走二分。
     pub fn find_exact(&mut self, value: f64) -> Vec<u64> {
-        if let Some(ref mut walden) = self.walden_index {
-            let (pos, needs_search) = walden.lookup(value);
-            if !needs_search && pos > 0 {
-                let idx = pos as usize;
-                if idx < self.entries.len() && (self.entries[idx].0 - value).abs() < 1e-10 {
-                    if walden.total_lookups() % 1000 == 0 {
-                        walden.reorder_by_workload();
-                    }
-                    return vec![self.entries[idx].1];
-                }
-            }
+        // 学习索引优先（按已启用顺序），任一命中即返回。
+        if let Some(hit) = self.find_via_walden(value) {
+            return hit;
         }
-        if let Some(ref mut lipp) = self.lipp_index {
-            let (pos, needs_last_mile) = lipp.lookup(value);
-            if !needs_last_mile && pos > 0 {
-                let idx = pos as usize;
-                if idx < self.entries.len() && (self.entries[idx].0 - value).abs() < 1e-10 {
-                    return vec![self.entries[idx].1];
-                }
-            }
+        if let Some(hit) = self.find_via_lipp(value) {
+            return hit;
         }
-        if let Some(ref hire) = self.hire_index {
-            let keys: Vec<f64> = self.entries.iter().map(|(v, _)| *v).collect();
-            let (pos, used_learned) = hire.write().unwrap().lookup(value, &keys);
-            if pos < self.entries.len() && (self.entries[pos].0 - value).abs() < 1e-10 {
-                return vec![self.entries[pos].1];
-            }
-            if used_learned {
-                let search_start = pos.saturating_sub(16);
-                let search_end = std::cmp::min(pos + 16, self.entries.len());
-                for entry in &self.entries[search_start..search_end] {
-                    if (entry.0 - value).abs() < 1e-10 {
-                        return vec![entry.1];
-                    }
-                }
-            }
+        if let Some(hit) = self.find_via_hire(value) {
+            return hit;
         }
+        // 回退：二分定位起始位置，线性收集所有相等项。
         let idx = self.entries.partition_point(|(v, _)| *v < value);
-        let mut result = Vec::new();
-        let mut i = idx;
-        while i < self.entries.len() && (self.entries[i].0 - value).abs() < 1e-10 {
-            result.push(self.entries[i].1);
-            i += 1;
-        }
-        result
+        collect_equal_from(&self.entries, idx, value)
     }
+
+    /// 通过 walden 学习索引查找。命中返回 `Some(ptrs)`，未启用/未命中返回 None。
+    fn find_via_walden(&mut self, value: f64) -> Option<Vec<u64>> {
+        let walden = self.walden_index.as_mut()?;
+        let (pos, needs_search) = walden.lookup(value);
+        if needs_search || pos == 0 {
+            return None;
+        }
+        let idx = pos as usize;
+        // 命中：周期性按工作负载重排，返回单条 ptr。
+        if idx < self.entries.len() && (self.entries[idx].0 - value).abs() < 1e-10 {
+            if walden.total_lookups() % 1000 == 0 {
+                walden.reorder_by_workload();
+            }
+            return Some(vec![self.entries[idx].1]);
+        }
+        None
+    }
+
+    /// 通过 lipp 学习索引查找。命中返回 `Some(ptrs)`，未启用/未命中返回 None。
+    fn find_via_lipp(&mut self, value: f64) -> Option<Vec<u64>> {
+        let lipp = self.lipp_index.as_mut()?;
+        let (pos, needs_last_mile) = lipp.lookup(value);
+        if needs_last_mile || pos == 0 {
+            return None;
+        }
+        let idx = pos as usize;
+        if idx < self.entries.len() && (self.entries[idx].0 - value).abs() < 1e-10 {
+            return Some(vec![self.entries[idx].1]);
+        }
+        None
+    }
+
+    /// 通过 hire 学习索引查找（含 ±16 邻域回退搜索）。
+    fn find_via_hire(&mut self, value: f64) -> Option<Vec<u64>> {
+        let hire = self.hire_index.as_ref()?;
+        let keys: Vec<f64> = self.entries.iter().map(|(v, _)| *v).collect();
+        let (pos, used_learned) = hire.write().unwrap().lookup(value, &keys);
+        // 精确命中。
+        if pos < self.entries.len() && (self.entries[pos].0 - value).abs() < 1e-10 {
+            return Some(vec![self.entries[pos].1]);
+        }
+        // 学习索引近似命中：在 ±16 邻域内扫描。
+        if used_learned {
+            let search_start = pos.saturating_sub(16);
+            let search_end = std::cmp::min(pos + 16, self.entries.len());
+            for entry in &self.entries[search_start..search_end] {
+                if (entry.0 - value).abs() < 1e-10 {
+                    return Some(vec![entry.1]);
+                }
+            }
+        }
+        None
+    }
+}
+
+/// 从 `entries[start_idx..]` 起连续收集所有与 `value` 相等（容差 1e-10）的 ptr。
+fn collect_equal_from(entries: &[(f64, u64)], start_idx: usize, value: f64) -> Vec<u64> {
+    let mut result = Vec::new();
+    let mut i = start_idx;
+    while i < entries.len() && (entries[i].0 - value).abs() < 1e-10 {
+        result.push(entries[i].1);
+        i += 1;
+    }
+    result
 }

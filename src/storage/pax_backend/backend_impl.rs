@@ -23,40 +23,34 @@ impl StorageBackend for PaxBackend {
         if path.exists() {
             // P4.R1 修复：从 schemas 目录加载 entity 定义
             let schemas_dir = path.join("schemas");
-            if schemas_dir.exists() {
-                if let Ok(entries) = std::fs::read_dir(&schemas_dir) {
+            if schemas_dir.exists()
+                && let Ok(entries) = std::fs::read_dir(&schemas_dir) {
                     let eg = self.entity_graph_arc();
                     for entry in entries.flatten() {
                         let p = entry.path();
-                        if p.extension().and_then(|e| e.to_str()) == Some("json") {
-                            if let Some(table_name) = p.file_stem().and_then(|s| s.to_str()) {
-                                if let Ok(json) = std::fs::read_to_string(&p) {
-                                    if let Ok(entity) =
+                        if p.extension().and_then(|e| e.to_str()) == Some("json")
+                            && let Some(table_name) = p.file_stem().and_then(|s| s.to_str())
+                                && let Ok(json) = std::fs::read_to_string(&p)
+                                    && let Ok(entity) =
                                         serde_json::from_str::<crate::entity::EntityDef>(&json)
                                     {
                                         eg.insert(table_name.to_string(), entity);
                                     }
-                                }
-                            }
-                        }
                     }
                 }
-            }
 
             let mut tables = write_tables(&self.tables)?;
             if let Ok(entries) = std::fs::read_dir(path) {
                 for entry in entries.flatten() {
                     let p = entry.path();
-                    if p.extension().and_then(|e| e.to_str()) == Some("pax") {
-                        if let Some(table_name) = p.file_stem().and_then(|s| s.to_str()) {
+                    if p.extension().and_then(|e| e.to_str()) == Some("pax")
+                        && let Some(table_name) = p.file_stem().and_then(|s| s.to_str()) {
                             // P4.R1：从实例级 entity_graph 读取 schema，避免全局 static 污染多实例
-                            if let Some(entity) = self.entity_graph_arc().get(table_name) {
-                                if let Ok(table) = utils::load_table_from_file(&p, &entity) {
+                            if let Some(entity) = self.entity_graph_arc().get(table_name)
+                                && let Ok(table) = utils::load_table_from_file(&p, &entity) {
                                     tables.insert(table_name.to_string(), table);
                                 }
-                            }
                         }
-                    }
                 }
             }
         }
@@ -69,11 +63,10 @@ impl StorageBackend for PaxBackend {
                 let mut tables =
                     write_tables(tables_ref).map_err(|e| io::Error::other(e.to_string()))?;
                 // 崩溃恢复：表未持久化到 .pax 但 entity 已注册时，从 schema 自动建空表
-                if !tables.contains_key(table) {
-                    if let Some(entity) = entity_graph.get(table) {
+                if !tables.contains_key(table)
+                    && let Some(entity) = entity_graph.get(table) {
                         tables.insert(table.to_string(), PaxTable::new(&entity));
                     }
-                }
                 if let Some(t) = tables.get_mut(table) {
                     match op {
                         PaxWalOp::Insert(values) => {

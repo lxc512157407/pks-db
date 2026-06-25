@@ -1,19 +1,24 @@
-//! Bincode 二进制游标
+//! Legacy bincode v1 wire-format 游标（历史遗留只读路径）
 //!
-//! 手工实现 bincode v1 默认配置的序列化格式解码。
+//! 手工实现 bincode v1 默认配置的序列化格式解码，用于扫描 FORMAT_BINCODE
+//! 标识的自描述行 payload（注意：实际写入路径已切换到自研紧凑编码，
+//! 本游标解码的 bincode v1 wire format 与新写入格式存在不匹配——
+//! 详见 `manager.rs` 中的 `insert_record_bincode` 与已登记技术债）。
+//!
 //! 变体 tag 用 u32 LE，string 长度用 u64 LE，array 长度用 u64 LE。
 //!
 //! ⚠️ 版本耦合警告
-//! 如果升级 `bincode` crate 版本（如 v2），必须同步更新此解码器。
-//! 建议在 Cargo.toml 中锁定 bincode 版本：`bincode = "~1.3"`
+//! 该游标与 bincode v1 wire format 强耦合。bincode crate 已从项目中移除，
+//! 本文件不依赖 bincode crate（纯手工字节解析），但保留对历史字节流的
+//! 兼容性读取能力。
 
-/// Bincode 格式流式读取游标
-pub(super) struct BincodeCursor<'a> {
+/// Legacy bincode v1 wire-format 流式读取游标
+pub(super) struct LegacyWireCursor<'a> {
     pub(super) data: &'a [u8],
     pub(super) pos: usize,
 }
 
-impl<'a> BincodeCursor<'a> {
+impl<'a> LegacyWireCursor<'a> {
     #[inline]
     pub(super) fn read_u64(&mut self) -> Option<u64> {
         if self.pos + 8 > self.data.len() {

@@ -2,7 +2,7 @@
 use crate::error::{PksError, PksResult};
 use crate::protocol::parse_update_operation;
 use crate::storage::bitcask_backend::open::BitcaskBackend;
-use crate::storage::bitcask_backend::serialize::{deserialize_row_with_graph, serialize_row};
+use crate::storage::bitcask_backend::serialize::{deserialize_row_with_graph, serialize_row, serialize_row_safe};
 use crate::storage::bitcask_backend::utils::get_field_names;
 use crate::storage::pks_backend::{CompactValue, Row, apply_update_operation_to_value};
 use serde_json::Value;
@@ -66,7 +66,13 @@ impl BitcaskBackend {
         }
 
         row.key = key;
-        let plain = serialize_row(&row, table);
+        // 无注册 schema 时强制自描述格式（同 insert 路径，事务回滚 bug 修复）
+        let schema_ok = !get_field_names(table, &self.entity_graph_arc()).is_empty();
+        let plain = if schema_ok {
+            serialize_row(&row, table)
+        } else {
+            serialize_row_safe(&row, false)
+        };
         let data = self.seal_value_bytes(&plain)?;
         self.engine
             .insert(table, &key_bytes, &data)
@@ -192,7 +198,13 @@ impl BitcaskBackend {
         }
 
         row.key = key;
-        let plain = serialize_row(&row, table);
+        // 无注册 schema 时强制自描述格式（同 insert 路径，事务回滚 bug 修复）
+        let schema_ok = !get_field_names(table, &self.entity_graph_arc()).is_empty();
+        let plain = if schema_ok {
+            serialize_row(&row, table)
+        } else {
+            serialize_row_safe(&row, false)
+        };
         let data = self.seal_value_bytes(&plain)?;
         self.engine
             .insert(table, &key_bytes, &data)

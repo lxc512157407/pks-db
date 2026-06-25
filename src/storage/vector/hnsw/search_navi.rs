@@ -94,13 +94,8 @@ impl HnswIndex {
         use std::collections::BinaryHeap;
 
         // 找到一个满足过滤的起始节点
-        let start_node = match self
-            .nodes
-            .iter()
-            .enumerate()
-            .find(|(_, opt)| opt.as_ref().is_some_and(|n| filter(n.id)))
-        {
-            Some((idx, _)) => idx as NodeId,
+        let start_node = match self.find_filtered_start_node(filter) {
+            Some(idx) => idx,
             None => return vec![],
         };
 
@@ -118,56 +113,135 @@ impl HnswIndex {
             dist: start_dist,
             node_id: start_node,
         });
-        if let Some(Some(node)) = self.nodes.get(start_node as usize) {
-            if filter(node.id) {
-                result.push(DistNode {
-                    dist: start_dist,
-                    node_id: start_node,
-                });
-            }
+        if let Some(Some(node)) = self.nodes.get(start_node as usize)
+            && filter(node.id)
+        {
+            result.push(DistNode {
+                dist: start_dist,
+                node_id: start_node,
+            });
         }
 
         let ef = (self.config.ef_search * 5).max(k * 10);
 
         while let Some(cand) = candidates.pop() {
-            if result.len() >= ef {
-                let furthest = result.peek().map_or(f32::MAX, |dn| dn.dist);
-                if cand.dist > furthest * 1.5 {
-                    break;
-                }
+            if self.should_stop_filtered_search(&result, &cand, ef) {
+                break;
             }
+            self.expand_filtered_neighbors(
+                cand.node_id,
+                query,
+                filter,
+                &mut visited,
+                &mut candidates,
+                &mut result,
+                k,
+            );
+        }
 
-            let neighbors = match self.get_neighbors_layer(cand.node_id, 0) {
-                Some(neighbors) if !neighbors.is_empty() => neighbors,
-                _ => continue,
-            };
+        self.collect_filtered_results(&result, k)
+    }
 
+    /// 查找第一个满足过滤条件的节点作为搜索起点
+    fn find_filtered_start_node<F>(&self, filter: &F) -> Option<NodeId>
+    where
+        F: Fn(VectorId) -> bool,
+    {
+        self.nodes
+            .iter()
+            .enumerate()
+            .find(|(_, opt)| opt.as_ref().is_some_and(|n| filter(n.id)))
+            .map(|(idx, _)| idx as NodeId)
+    }
+
+    /// 判断过滤搜索是否应停止（结果已满且候选距离远超当前最远）
+    ///
+    /// 当结果集大小达到 ef 且候选距离超过当前最远距离的 1.5 倍时停止，
+    /// 避免在低选择率下持续收集大量无效候选。
+    fn should_stop_filtered_search(
+        &self,
+        result: &std::collections::BinaryHeap<super::super::distance::DistNode>,
+        cand: &super::super::distance::DistNodeMin,
+        ef: usize,
+    ) -> bool {
+        if result.len() < ef {
+            return false;
+        }
+        let furthest = result.peek().map_or(f32::MAX, |dn| dn.dist);
+        cand.dist > furthest * 1.5
+    }
+
+    /// 扩展单个候选的邻居：遍历邻居并入队候选/结果集
+    ///
+    /// 邻居满足过滤条件时同时进入结果集（按 k*3 容量维护）。
+    fn expand_filtered_neighbors<F>(
+        &self,
+        node_id: NodeId,
+        query: &[f32],
+        filter: &F,
+        visited: &mut crate::storage::vector::hnsw_ops::BitSet,
+        candidates: &mut std::collections::BinaryHeap<super::super::distance::DistNodeMin>,
+        result: &mut std::collections::BinaryHeap<super::super::distance::DistNode>,
+        k: usize,
+    ) where
+        F: Fn(VectorId) -> bool,
+    {
+        if let Some(neighbors) = self.get_neighbors_layer(node_id, 0)
+            && !neighbors.is_empty()
+        {
             for &nb in &neighbors {
-                if visited.set(nb) {
-                    continue;
-                }
-                let v = match self.get_vector(nb) {
-                    Some(v) => v,
-                    None => continue,
-                };
-                let dist = super::super::distance::distance(query, v, self.config.metric);
+                self.try_add_filtered_candidate(
+                    nb, query, filter, visited, candidates, result, k,
+                );
+            }
+        }
+    }
 
-                candidates.push(DistNodeMin { dist, node_id: nb });
+    /// 尝试将单个邻居加入过滤搜索的候选集，满足过滤则同时加入结果集
+    fn try_add_filtered_candidate<F>(
+        &self,
+        nb: NodeId,
+        query: &[f32],
+        filter: &F,
+        visited: &mut crate::storage::vector::hnsw_ops::BitSet,
+        candidates: &mut std::collections::BinaryHeap<super::super::distance::DistNodeMin>,
+        result: &mut std::collections::BinaryHeap<super::super::distance::DistNode>,
+        k: usize,
+    ) where
+        F: Fn(VectorId) -> bool,
+    {
+        use super::super::distance::{DistNode, DistNodeMin};
 
-                if let Some(Some(node)) = self.nodes.get(nb as usize) {
-                    if filter(node.id) {
-                        let furthest = result.peek().map_or(f32::MAX, |dn| dn.dist);
-                        if result.len() < k * 3 || dist < furthest {
-                            result.push(DistNode { dist, node_id: nb });
-                            if result.len() > k * 3 {
-                                result.pop();
-                            }
-                        }
-                    }
+        if visited.set(nb) {
+            return;
+        }
+        let v = match self.get_vector(nb) {
+            Some(v) => v,
+            None => return,
+        };
+        let dist = super::super::distance::distance(query, v, self.config.metric);
+
+        candidates.push(DistNodeMin { dist, node_id: nb });
+
+        if let Some(Some(node)) = self.nodes.get(nb as usize)
+            && filter(node.id)
+        {
+            let furthest = result.peek().map_or(f32::MAX, |dn| dn.dist);
+            if result.len() < k * 3 || dist < furthest {
+                result.push(DistNode { dist, node_id: nb });
+                if result.len() > k * 3 {
+                    result.pop();
                 }
             }
         }
+    }
 
+    /// 收集过滤搜索结果并按距离排序、截断至 k 个
+    fn collect_filtered_results(
+        &self,
+        result: &std::collections::BinaryHeap<super::super::distance::DistNode>,
+        k: usize,
+    ) -> Vec<(VectorId, f32)> {
         let mut result_vec: Vec<(VectorId, f32)> = result
             .iter()
             .filter_map(|dn| {

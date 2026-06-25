@@ -123,34 +123,38 @@ impl Bitmap {
     }
 
     /// AND 操作：与另一个 bitmap 取交集
+    /// 不同长度时，缺失行按 false 处理（self 中超出 other.len 的位清零）
     pub fn and(&mut self, other: &Bitmap) {
         let min_len = self.len.min(other.len);
-        let full_words = min_len / Self::WORD_BITS;
-        for i in 0..full_words {
-            self.words[i] &= other.words[i];
+        // 逐字 AND 重叠区域：other 已 mask_tail，高位为 0，AND 后 self 高位自动清零
+        let min_word_len = Self::word_len(min_len);
+        for i in 0..min_word_len {
+            if i < other.words.len() {
+                self.words[i] &= other.words[i];
+            }
         }
-        let tail_bits = min_len % Self::WORD_BITS;
-        if tail_bits > 0 {
-            let tail_mask = Self::tail_mask(tail_bits);
-            self.words[full_words] = (self.words[full_words] & !tail_mask)
-                | ((self.words[full_words] & other.words[full_words]) & tail_mask);
+        // 清零 [min_len, self.len) 范围：缺失行 = false
+        for i in min_word_len..self.words.len() {
+            self.words[i] = 0;
         }
         self.mask_tail();
         self.count = self.count_ones();
     }
 
     /// OR 操作：与另一个 bitmap 取并集
+    /// 不同长度时，结果扩展到 max(self.len, other.len)
     pub fn or(&mut self, other: &Bitmap) {
-        let min_len = self.len.min(other.len);
-        let full_words = min_len / Self::WORD_BITS;
-        for i in 0..full_words {
-            self.words[i] |= other.words[i];
+        let max_len = self.len.max(other.len);
+        // 扩展 self 到 max_len（新增位初始化为 0）
+        if self.len < max_len {
+            self.words.resize(Self::word_len(max_len), 0);
+            self.len = max_len;
         }
-        let tail_bits = min_len % Self::WORD_BITS;
-        if tail_bits > 0 {
-            let tail_mask = Self::tail_mask(tail_bits);
-            self.words[full_words] = (self.words[full_words] & !tail_mask)
-                | ((self.words[full_words] | other.words[full_words]) & tail_mask);
+        // 逐字 OR：other 已 mask_tail，超出 other.len 的位为 0，不影响结果
+        for i in 0..self.words.len() {
+            if i < other.words.len() {
+                self.words[i] |= other.words[i];
+            }
         }
         self.mask_tail();
         self.count = self.count_ones();
@@ -176,7 +180,7 @@ impl Bitmap {
     }
 
     fn word_len(len: usize) -> usize {
-        len / Self::WORD_BITS + usize::from(len % Self::WORD_BITS != 0)
+        len / Self::WORD_BITS + usize::from(!len.is_multiple_of(Self::WORD_BITS))
     }
 
     fn tail_mask(bits: usize) -> u64 {

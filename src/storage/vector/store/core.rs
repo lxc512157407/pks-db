@@ -166,38 +166,17 @@ impl VectorStore {
     ///
     /// P4.1 优化：先 move vector 到 router（主存储），
     /// 其余消费者从 router 检索后 clone，避免多次 clone 原始向量。
+    ///
+    /// 编排逻辑（满足铁律 3）：元数据/Bloom/量化/二级索引/水印各阶段
+    /// 分别委托给 `store_metadata_if_present` / `update_bloom_filter` /
+    /// `quantize_with_turbo` / `propagate_to_secondary_indexes` / `try_embed_watermark`。
     pub fn insert(&mut self, id: VectorId, vector: Vec<f32>, meta: Option<String>) -> bool {
         if vector.len() != self.dim() {
             return false;
         }
-        if let Some(m) = meta {
-            if let Some(binary) = meta_codec::encode_meta_from_json(&m) {
-                self.metadata.insert(id, binary);
-            }
-        }
-
-        // Bloom Filter 特征计算（不 clone，仅引用）
-        // A-51 修复：insert 路径无 k（top_k）概念，这里用与查询侧一致的默认 k（=10，
-        // 与 VectorStreamConfig::default_k 对齐）作为 features[0]，使 bloom filter
-        // 的正样本（features[0]≈k）与 search 预筛/训练用的查询特征（features[0]=k）
-        // 处于同一特征空间，避免 [0.0,...] 正样本被 oracle 误判为负类。
-        const DEFAULT_BLOOM_TRAIN_K: f32 = 10.0;
-        if let Some(ref mut bf) = self.bloom_filter {
-            let dim = vector.len();
-            let features: Vec<f32> = vec![
-                DEFAULT_BLOOM_TRAIN_K,
-                dim as f32,
-                vector.iter().sum::<f32>() / dim as f32,
-                vector.iter().map(|x| x * x).sum::<f32>().sqrt(),
-            ];
-            bf.insert(&features);
-        }
-
-        // TurboQuant 量化（引用即可，不 clone）
-        if let Some(ref tq) = self.turbo_quantizer {
-            let (codes, norm) = tq.quantize(&vector);
-            self.quant_codes.insert(id, (codes, norm));
-        }
+        self.store_metadata_if_present(id, meta);
+        self.update_bloom_filter(&vector);
+        self.quantize_with_turbo(id, &vector);
 
         // 先存入 router（主索引），move 而非 clone
         self.router.insert(id, vector);
@@ -214,16 +193,63 @@ impl VectorStore {
             }
         };
 
+        self.propagate_to_secondary_indexes(id, &stored);
+        self.record_insert_event();
+        self.try_embed_watermark(id);
+
+        // A-60: 数据插入使语义缓存失效，清空缓存
+        self.semantic_cache_optimizer.clear();
+
+        true
+    }
+
+    /// 编码并存储元数据（仅当 meta 存在且可成功编码为二进制）
+    fn store_metadata_if_present(&mut self, id: VectorId, meta: Option<String>) {
+        if let Some(m) = meta
+            && let Some(binary) = meta_codec::encode_meta_from_json(&m) {
+                self.metadata.insert(id, binary);
+            }
+    }
+
+    /// 计算 Bloom Filter 特征并训练（A-51 修复：与查询侧 k=10 对齐）
+    /// insert 路径无 k（top_k）概念，这里用与查询侧一致的默认 k（=10，
+    /// 与 VectorStreamConfig::default_k 对齐）作为 features[0]，使 bloom filter
+    /// 的正样本（features[0]≈k）与 search 预筛/训练用的查询特征（features[0]=k）
+    /// 处于同一特征空间，避免 [0.0,...] 正样本被 oracle 误判为负类。
+    fn update_bloom_filter(&mut self, vector: &[f32]) {
+        const DEFAULT_BLOOM_TRAIN_K: f32 = 10.0;
+        if let Some(ref mut bf) = self.bloom_filter {
+            let dim = vector.len();
+            let features: Vec<f32> = vec![
+                DEFAULT_BLOOM_TRAIN_K,
+                dim as f32,
+                vector.iter().sum::<f32>() / dim as f32,
+                vector.iter().map(|x| x * x).sum::<f32>().sqrt(),
+            ];
+            bf.insert(&features);
+        }
+    }
+
+    /// TurboQuant 量化并存储量化码（引用即可，不 clone 原始向量）
+    fn quantize_with_turbo(&mut self, id: VectorId, vector: &[f32]) {
+        if let Some(ref tq) = self.turbo_quantizer {
+            let (codes, norm) = tq.quantize(vector);
+            self.quant_codes.insert(id, (codes, norm));
+        }
+    }
+
+    /// 将向量传播到二级索引（PDX 维度垂直 / IVF² / SVFusion / GraphVector）
+    fn propagate_to_secondary_indexes(&mut self, id: VectorId, stored: &[f32]) {
         // PDX: 维度垂直存储（自 router 检索 clone）
         if let Some(ref mut pdx) = self.pdx_store {
-            pdx.insert_batch(&[(id, stored.clone())]);
+            pdx.insert_batch(&[(id, stored.to_vec())]);
         }
         // IVF² / SVFusion: 同步插入（自 router 检索 clone）
         if let Some(ref mut ivf2) = self.ivf2 {
-            ivf2.insert(id, stored.clone(), std::collections::HashMap::new());
+            ivf2.insert(id, stored.to_vec(), std::collections::HashMap::new());
         }
         if let Some(ref mut svf) = self.svfusion {
-            svf.insert(id, stored.clone());
+            svf.insert(id, stored.to_vec());
         }
         // Q39/Q55 修复：同步插入到 GraphVectorIndex（TigerVector）
         if let Some(ref mut gv) = self.graph_vector {
@@ -231,24 +257,18 @@ impl VectorStore {
             gv.add_node(GraphVectorNode {
                 id,
                 label: "vector".into(),
-                embedding: stored.clone(),
+                embedding: stored.to_vec(),
                 properties: std::collections::HashMap::new(),
             });
         }
+    }
 
-        self.record_insert_event();
-
-        // A34: 向量水印嵌入 — 启用水印后在插入路径中刷新水印（版权保护）
-        if self.watermark.is_some() {
-            if let Ok(bits) = self.embed_watermark(super::features::WATERMARK_PAYLOAD) {
+    /// A34: 向量水印嵌入 — 启用水印后在插入路径中刷新水印（版权保护）
+    fn try_embed_watermark(&mut self, id: VectorId) {
+        if self.watermark.is_some()
+            && let Ok(bits) = self.embed_watermark(super::features::WATERMARK_PAYLOAD) {
                 tracing::debug!(vector_id = id, watermark_bits = bits, "A34: 向量水印已嵌入");
             }
-        }
-
-        // A-60: 数据插入使语义缓存失效，清空缓存
-        self.semantic_cache_optimizer.clear();
-
-        true
     }
 
     /// 插入向量（直接使用二进制元数据，用于恢复）

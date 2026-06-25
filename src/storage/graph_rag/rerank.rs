@@ -93,11 +93,10 @@ fn calc_doc_boost(
     let mut boost = 0.0;
     for entity in doc_entities {
         // 社区匹配
-        if let Some(&comm_id) = entity_community.get(entity.as_str()) {
-            if query_communities.contains(&comm_id) {
+        if let Some(&comm_id) = entity_community.get(entity.as_str())
+            && query_communities.contains(&comm_id) {
                 boost += config.community_boost;
             }
-        }
 
         // 连接度 — O(1) 索引查询，无需 Vec 分配
         let degree = kg.degree(entity);

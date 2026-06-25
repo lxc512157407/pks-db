@@ -12,11 +12,10 @@ impl BitcaskBackend {
     pub(crate) fn get_impl(&self, table: &str, key: i64) -> PksResult<Option<Arc<Row>>> {
         let key_bytes = key.to_le_bytes();
 
-        if let Some(table_cache) = self.record_cache.read().get(table) {
-            if let Some(row) = table_cache.get(&key) {
+        if let Some(table_cache) = self.record_cache.read().get(table)
+            && let Some(row) = table_cache.get(&key) {
                 return Ok(Some(row.clone()));
             }
-        }
 
         let bytes = match self
             .engine

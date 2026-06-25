@@ -111,13 +111,11 @@ impl VamanaGraph {
         best.push(std::cmp::Reverse((OrderedFloat(-entry_dist), entry)));
         while let Some((OrderedFloat(neg_dist), node_idx)) = candidates.pop() {
             let dist = -neg_dist;
-            if best.len() >= k {
-                if let Some(std::cmp::Reverse((OrderedFloat(furthest), _))) = best.peek() {
-                    if dist > -*furthest {
+            if best.len() >= k
+                && let Some(std::cmp::Reverse((OrderedFloat(furthest), _))) = best.peek()
+                    && dist > -*furthest {
                         break;
                     }
-                }
-            }
             // B13: 防御 node_idx 越界
             if (node_idx as usize) >= n {
                 continue;
@@ -145,48 +143,64 @@ impl VamanaGraph {
             .collect()
     }
 
+    /// Vamana alpha-select：在满足多样性约束下选取近邻
     fn alpha_select(&self, query_idx: u32, candidates: &[(u32, f32)]) -> Vec<u32> {
         let alpha = self.config.alpha;
         let max_degree = self.config.max_degree;
         let n = self.nodes.len();
         let mut selected: Vec<u32> = Vec::with_capacity(max_degree);
+        // 第一遍：贪心选取满足 alpha 多样性约束的候选
         for &(cand_idx, cand_dist) in candidates {
             if selected.len() >= max_degree {
                 break;
             }
-            if cand_idx == query_idx {
+            // 跳过自身与越界索引（B13 防御）
+            if cand_idx == query_idx || (cand_idx as usize) >= n {
                 continue;
             }
-            // B13: 防御 cand_idx 越界
-            if (cand_idx as usize) >= n {
-                continue;
-            }
-            let cand_code = &self.nodes[cand_idx as usize].pq_code;
-            let mut diverse = true;
-            for &sel_idx in &selected {
-                let sel_code = &self.nodes[sel_idx as usize].pq_code;
-                let inter_dist = self.pq_distance(cand_code, sel_code);
-                if inter_dist < alpha * cand_dist {
-                    diverse = false;
-                    break;
-                }
-            }
-            if diverse {
+            if self.is_diverse(cand_idx, cand_dist, &selected, alpha) {
                 selected.push(cand_idx);
             }
         }
+        // 第二遍：多样性选取不足时，用未入选候选填充至 max_degree
         if selected.len() < max_degree.min(candidates.len()) {
-            let sel_set: HashSet<u32> = selected.iter().copied().collect();
-            for &(cand_idx, _) in candidates {
-                if selected.len() >= max_degree {
-                    break;
-                }
-                if cand_idx != query_idx && !sel_set.contains(&cand_idx) {
-                    selected.push(cand_idx);
-                }
-            }
+            Self::fill_to_max_degree(&mut selected, candidates, query_idx, max_degree);
         }
         selected
+    }
+
+    /// 检查候选点相对已选集合是否满足 alpha 多样性约束
+    ///
+    /// 仅当候选与所有已选点的 PQ 距离均 >= alpha * cand_dist 时视为"多样"。
+    /// B13：调用方已保证 cand_idx 及 selected 中索引均未越界。
+    fn is_diverse(&self, cand_idx: u32, cand_dist: f32, selected: &[u32], alpha: f32) -> bool {
+        let cand_code = &self.nodes[cand_idx as usize].pq_code;
+        for &sel_idx in selected {
+            let sel_code = &self.nodes[sel_idx as usize].pq_code;
+            let inter_dist = self.pq_distance(cand_code, sel_code);
+            if inter_dist < alpha * cand_dist {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// 多样性选取不足时，用尚未入选的候选填充至最大度数
+    fn fill_to_max_degree(
+        selected: &mut Vec<u32>,
+        candidates: &[(u32, f32)],
+        query_idx: u32,
+        max_degree: usize,
+    ) {
+        let sel_set: HashSet<u32> = selected.iter().copied().collect();
+        for &(cand_idx, _) in candidates {
+            if selected.len() >= max_degree {
+                break;
+            }
+            if cand_idx != query_idx && !sel_set.contains(&cand_idx) {
+                selected.push(cand_idx);
+            }
+        }
     }
 
     /// Search using PQ code approximate distance
@@ -211,13 +225,11 @@ impl VamanaGraph {
         best.push(std::cmp::Reverse((OrderedFloat(-entry_dist), entry)));
         while let Some((OrderedFloat(neg_dist), node_idx)) = candidates.pop() {
             let dist = -neg_dist;
-            if best.len() >= k {
-                if let Some(std::cmp::Reverse((OrderedFloat(furthest), _))) = best.peek() {
-                    if dist > -*furthest {
+            if best.len() >= k
+                && let Some(std::cmp::Reverse((OrderedFloat(furthest), _))) = best.peek()
+                    && dist > -*furthest {
                         break;
                     }
-                }
-            }
             // B13: 防御 node_idx 越界
             if (node_idx as usize) >= n {
                 continue;

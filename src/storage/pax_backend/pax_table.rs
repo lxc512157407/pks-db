@@ -114,11 +114,10 @@ impl PaxTable {
         }
 
         // 已旋转的列式块：key_index 定位 (block_idx, offset)，O(1) 索引 + 单行旋转。
-        if let Some(&(block_idx, offset)) = self.key_index.get(&key) {
-            if let Some(block) = self.blocks.get(block_idx) {
+        if let Some(&(block_idx, offset)) = self.key_index.get(&key)
+            && let Some(block) = self.blocks.get(block_idx) {
                 return block.get_row(offset, &self.field_names);
             }
-        }
 
         None
     }
@@ -127,12 +126,12 @@ impl PaxTable {
     pub fn update_row(&mut self, key: i64, updates: &HashMap<String, Value>) -> bool {
         self.flush_buffer();
 
-        if let Some(&(block_idx, offset)) = self.key_index.get(&key) {
-            if let Some(block) = self.blocks.get_mut(block_idx) {
-                if offset < block.row_count && !block.deleted[offset] {
+        if let Some(&(block_idx, offset)) = self.key_index.get(&key)
+            && let Some(block) = self.blocks.get_mut(block_idx)
+                && offset < block.row_count && !block.deleted[offset] {
                     for (field_name, new_value) in updates {
-                        if let Some(&col_idx) = self.field_index.get(field_name) {
-                            if col_idx < block.columns.len() {
+                        if let Some(&col_idx) = self.field_index.get(field_name)
+                            && col_idx < block.columns.len() {
                                 let col = &mut block.columns[col_idx];
                                 let cv = super::utils::json_to_column_value(new_value);
                                 if offset < col.data.len() {
@@ -142,13 +141,10 @@ impl PaxTable {
                                     self.dirty.mark_dirty(col_idx);
                                 }
                             }
-                        }
                     }
                     self.block_dirty.mark_block_dirty(block_idx);
                     return true;
                 }
-            }
-        }
         false
     }
 
@@ -156,16 +152,14 @@ impl PaxTable {
     pub fn delete_row(&mut self, key: i64) -> bool {
         self.flush_buffer();
 
-        if let Some(&(block_idx, offset)) = self.key_index.get(&key) {
-            if let Some(block) = self.blocks.get_mut(block_idx) {
-                if offset < block.row_count && !block.deleted[offset] {
+        if let Some(&(block_idx, offset)) = self.key_index.get(&key)
+            && let Some(block) = self.blocks.get_mut(block_idx)
+                && offset < block.row_count && !block.deleted[offset] {
                     block.deleted[offset] = true;
                     self.key_index.remove(&key);
                     self.block_dirty.mark_block_dirty(block_idx);
                     return true;
                 }
-            }
-        }
         false
     }
 }

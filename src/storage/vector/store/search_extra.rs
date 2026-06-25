@@ -76,8 +76,8 @@ impl VectorStore {
         k: usize,
         sample_dims: usize,
     ) -> Vec<SearchResult> {
-        if let Some(ref pdx) = self.pdx_store {
-            if !pdx.is_empty() {
+        if let Some(ref pdx) = self.pdx_store
+            && !pdx.is_empty() {
                 return pdx
                     .search_approx(query, k, sample_dims)
                     .into_iter()
@@ -87,7 +87,6 @@ impl VectorStore {
                     })
                     .collect();
             }
-        }
         vec![]
     }
 
@@ -267,11 +266,10 @@ impl VectorStore {
     /// 无需访问原始向量，适用于粗排预筛场景。
     pub fn pq_approx_distance(&self, query: &[f32], id: VectorId) -> Option<f32> {
         let hnsw = self.router.get_hnsw();
-        if let Some(node) = hnsw.nodes.iter().flatten().find(|n| n.id == id) {
-            if let Some(ref pq_code) = node.pq_code {
+        if let Some(node) = hnsw.nodes.iter().flatten().find(|n| n.id == id)
+            && let Some(ref pq_code) = node.pq_code {
                 return hnsw.pq_distance(query, pq_code);
             }
-        }
         None
     }
 }

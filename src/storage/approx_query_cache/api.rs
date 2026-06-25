@@ -82,8 +82,8 @@ pub fn cache_put(
         cache.put_binary(key, binary, total, feature_vec);
     }
 
-    if let Ok(mut tables) = REGISTERED_TABLES.write() {
-        if !tables.iter().any(|t| t == table) {
+    if let Ok(mut tables) = REGISTERED_TABLES.write()
+        && !tables.iter().any(|t| t == table) {
             let _observer_id = observers.register_observer(table, move |event| {
                 if let Ok(mut cache) = APPROX_CACHE.write() {
                     cache.invalidate_table(&event.table);
@@ -91,7 +91,6 @@ pub fn cache_put(
             });
             tables.push(table.to_string());
         }
-    }
 }
 
 /// 失效指定表的所有缓存

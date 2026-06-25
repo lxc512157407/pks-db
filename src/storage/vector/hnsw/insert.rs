@@ -5,7 +5,7 @@
 //! 实现向量的插入（多层图构建）、删除（节点移除 + 邻居清理）、
 //! 快照导出（持久化用）等核心写入操作。
 
-use super::types::{HnswIndex, HnswNode, VectorId};
+use super::types::{HnswIndex, HnswNode, NodeId, VectorId};
 
 use std::collections::HashMap;
 
@@ -33,15 +33,9 @@ impl HnswIndex {
             level,
             neighbors_compressed: false,
         };
+        self.store_node_at(nid, id, node);
 
-        if (nid as usize) < self.nodes.len() {
-            self.nodes[nid as usize] = Some(node);
-        } else {
-            debug_assert_eq!(nid as usize, self.nodes.len());
-            self.nodes.push(Some(node));
-        }
-        self.id_map.insert(id, nid);
-
+        // 首个节点成为入口点，无需连接邻居
         let ep = match self.entry_point {
             Some(ep) => ep,
             None => {
@@ -52,19 +46,44 @@ impl HnswIndex {
         };
 
         // 从顶层向下搜索最近邻入口（借用已存储 node 的 vector）
+        let curr_ep = self.descend_entry_for_insert(nid, ep, level);
+        // 从 min(level, max_level) 到 0 层插入连接
+        self.connect_node_at_layers(nid, curr_ep, level);
+        // 必要时更新入口点，并按批触发后置优化
+        self.finalize_insert_entry_point(nid, level);
+    }
+
+    /// 将新节点写入槽位（复用已释放的 ID 或追加），并登记外部 ID 映射
+    fn store_node_at(&mut self, nid: NodeId, id: VectorId, node: HnswNode) {
+        if (nid as usize) < self.nodes.len() {
+            self.nodes[nid as usize] = Some(node);
+        } else {
+            debug_assert_eq!(nid as usize, self.nodes.len());
+            self.nodes.push(Some(node));
+        }
+        self.id_map.insert(id, nid);
+    }
+
+    /// 在 level+1..=max_level 各层贪心下降，定位插入起始入口点
+    fn descend_entry_for_insert(&self, nid: NodeId, ep: NodeId, level: usize) -> NodeId {
         let mut curr_ep = ep;
         for l in ((level + 1)..=self.max_level).rev() {
+            // 借用已存储 node 的 vector 做距离比较，避免 clone
             let v = &self.nodes[nid as usize].as_ref().unwrap().vector;
             if let Some(nearest) = self.greedy_closest(v, curr_ep, l) {
                 curr_ep = nearest;
             }
         }
+        curr_ep
+    }
 
-        // 从 min(level, max_level) 到 0 层插入连接
+    /// 从 min(level, max_level) 到第 0 层逐层建立邻居连接（搜索候选 + 启发式选邻 + 双向链接）
+    fn connect_node_at_layers(&mut self, nid: NodeId, mut curr_ep: NodeId, level: usize) {
         for l in (0..=level.min(self.max_level)).rev() {
             let (candidates, max_conn) = {
                 let v = &self.nodes[nid as usize].as_ref().unwrap().vector;
                 let c = self.search_layer(v, curr_ep, self.config.ef_construction, l);
+                // 第 0 层使用更宽的 m0，上层使用 m
                 let m = if l == 0 {
                     self.config.m0
                 } else {
@@ -88,7 +107,10 @@ impl HnswIndex {
                 curr_ep = closest;
             }
         }
+    }
 
+    /// 插入收尾：若新节点层级更高则提升为入口点，并按插入批阈值触发后置优化
+    fn finalize_insert_entry_point(&mut self, nid: NodeId, level: usize) {
         if level > self.max_level {
             self.entry_point = Some(nid);
             self.max_level = level;
@@ -112,22 +134,19 @@ impl HnswIndex {
             None => return false,
         };
 
-        if let Some(node_opt) = self.nodes.get_mut(nid as usize) {
-            if let Some(node) = node_opt.take() {
-                if !node.neighbors.is_empty() {
+        if let Some(node_opt) = self.nodes.get_mut(nid as usize)
+            && let Some(node) = node_opt.take()
+                && !node.neighbors.is_empty() {
                     for l in 0..=node.level {
                         for &nb in &node.neighbors[l] {
-                            if let Some(Some(nb_node)) = self.nodes.get_mut(nb as usize) {
-                                if l <= nb_node.level {
+                            if let Some(Some(nb_node)) = self.nodes.get_mut(nb as usize)
+                                && l <= nb_node.level {
                                     // P4.5: swap_remove 替代 retain（只删一个元素时 O(1) 移动 vs O(n) 移动）
                                     swap_remove_neighbor(&mut nb_node.neighbors[l], nid);
                                 }
-                            }
                         }
                     }
                 }
-            }
-        }
 
         // B60: 清理压缩邻居缓存中的被删节点，将反向引用清理改为惰性方式
         // 通过 tombstoned_nodes 集合标记已删除节点，在解压时过滤

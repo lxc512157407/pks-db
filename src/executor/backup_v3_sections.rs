@@ -163,7 +163,7 @@ impl DsqpExecutor {
                 // A-41: 使用与 index_text_if_present 一致的字段名优先顺序查找文本字段
                 let text = Self::find_text_field(row);
                 if let Some(text) = text {
-                    index.insert_doc(row.key as u64, &text);
+                    index.insert_doc(row.key as u64, text);
                 }
             }
             rebuilt += 1;
@@ -173,17 +173,15 @@ impl DsqpExecutor {
     }
 
     /// A-41: 使用与 index_text_if_present 一致的字段名优先顺序查找文本字段
-    fn find_text_field<'a>(row: &'a crate::storage::pks_backend::Row) -> Option<&'a str> {
+    fn find_text_field(row: &crate::storage::pks_backend::Row) -> Option<&str> {
         const PRIORITY_FIELDS: &[&str] =
             &["$text", "content", "text", "body", "description", "title"];
         for &field in PRIORITY_FIELDS {
-            if let Some(idx) = row.field_names.iter().position(|n| n == field) {
-                if let Some(v) = row.values.get(idx).and_then(|v| v.as_str()) {
-                    if !v.is_empty() {
+            if let Some(idx) = row.field_names.iter().position(|n| n == field)
+                && let Some(v) = row.values.get(idx).and_then(|v| v.as_str())
+                    && !v.is_empty() {
                         return Some(v);
                     }
-                }
-            }
         }
         None
     }

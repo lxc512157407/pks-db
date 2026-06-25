@@ -1,7 +1,7 @@
 /// Bitcask 后端插入操作模块
 use crate::error::{PksError, PksResult};
 use crate::storage::bitcask_backend::open::BitcaskBackend;
-use crate::storage::bitcask_backend::serialize::serialize_row;
+use crate::storage::bitcask_backend::serialize::{serialize_row, serialize_row_safe};
 use crate::storage::bitcask_backend::utils::get_field_names;
 use crate::storage::pks_backend::{CompactValue, Row};
 use smallvec::SmallVec;
@@ -20,7 +20,13 @@ impl BitcaskBackend {
         row: &Row,
         txn_id: Option<&str>,
     ) -> PksResult<()> {
-        let plain = serialize_row(row, table);
+        // 无注册 schema 时强制自描述格式，避免 rollback 时丢字段名
+        let schema_ok = !get_field_names(table, &self.entity_graph_arc()).is_empty();
+        let plain = if schema_ok {
+            serialize_row(row, table)
+        } else {
+            serialize_row_safe(row, false)
+        };
         let data = self.seal_value_bytes(&plain)?;
         let key_bytes = row.key.to_le_bytes();
         let offset = self
@@ -55,10 +61,16 @@ impl BitcaskBackend {
         rows: &[(i64, Row)],
         txn_id: Option<&str>,
     ) -> PksResult<()> {
+        // 批量路径同样需要 schema-aware 序列化
+        let schema_ok = !get_field_names(table, &self.entity_graph_arc()).is_empty();
         let pairs: Vec<(Vec<u8>, Vec<u8>)> = if rows.len() <= 1024 {
             rows.iter()
                 .map(|(key, row)| {
-                    let data = serialize_row(row, table);
+                    let data = if schema_ok {
+                        serialize_row(row, table)
+                    } else {
+                        serialize_row_safe(row, false)
+                    };
                     (key.to_le_bytes().to_vec(), data)
                 })
                 .collect()
@@ -74,7 +86,11 @@ impl BitcaskBackend {
                     handles.push(s.spawn(move || {
                         let mut local = Vec::with_capacity(chunk.len());
                         for (key, row) in chunk {
-                            let data = serialize_row(row, table);
+                            let data = if schema_ok {
+                                serialize_row(row, table)
+                            } else {
+                                serialize_row_safe(row, false)
+                            };
                             local.push((key.to_le_bytes().to_vec(), data));
                         }
                         local

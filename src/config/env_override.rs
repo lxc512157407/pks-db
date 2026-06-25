@@ -4,92 +4,125 @@
 //! 优先级：环境变量 > table 配置 > instance 配置 > global TOML > 默认值。
 //!
 //! 环境变量值非法时返回 PksError::ConfigError，不静默回退。
+//!
+//! 【架构设计】
+//! 使用可注入的 `EnvReader` trait 封装环境变量读取，正式代码传 `StdEnv`（读
+//! `std::env::var`），测试代码传 `MockEnv`（纯内存 HashMap）。这样测试完全不
+//! 碰真实环境变量，天然并行安全，无需 serial_test crate。
 use crate::error::{PksError, PksResult};
 use crate::storage::vector::DistanceMetric;
 
 use super::subconfigs::*;
 
-/// 将 `PKS_<SECTION>_<FIELD>` 环境变量应用到配置
+/// 可注入的环境变量读取 trait（铁律 20 架构化设计）
+///
+/// - 正式运行：使用 [`StdEnv`]，内部调用 `std::env::var()`
+/// - 单元/集成测试：使用 MockEnv（HashMap），完全不碰全局环境变量
+///
+/// 这样设计的好处：测试天然并行安全，无需 serial_test 序列化宏。
+pub trait EnvReader {
+    /// 读取指定环境变量，返回 `None` 表示变量不存在
+    fn get_var(&self, key: &str) -> Option<String>;
+}
+
+/// 正式运行使用的环境变量读取器，直接调用 `std::env::var`
+pub struct StdEnv;
+
+impl EnvReader for StdEnv {
+    fn get_var(&self, key: &str) -> Option<String> {
+        std::env::var(key).ok()
+    }
+}
+
+/// 将 `PKS_<SECTION>_<FIELD>` 环境变量应用到配置（正式入口，使用 [`StdEnv`]）
 ///
 /// 仅覆盖已设置的环境变量，未设置的字段保持不变。
 pub fn apply_env_overrides(config: &mut super::PksConfig) -> PksResult<()> {
-    apply_bitcask_env(&mut config.bitcask)?;
-    apply_hnsw_env(&mut config.hnsw)?;
-    apply_bm25_env(&mut config.bm25)?;
-    apply_semantic_cache_env(&mut config.semantic_cache)?;
-    apply_security_env(&mut config.security)?;
+    apply_env_overrides_with(config, &StdEnv)
+}
+
+/// 将 `PKS_<SECTION>_<FIELD>` 环境变量应用到配置（可注入 `EnvReader` 版本）
+///
+/// 测试时传 `MockEnv` 即可完全隔离全局环境变量，实现并行测试。
+pub fn apply_env_overrides_with<R: EnvReader>(
+    config: &mut super::PksConfig,
+    env: &R,
+) -> PksResult<()> {
+    apply_bitcask_env(&mut config.bitcask, env)?;
+    apply_hnsw_env(&mut config.hnsw, env)?;
+    apply_bm25_env(&mut config.bm25, env)?;
+    apply_semantic_cache_env(&mut config.semantic_cache, env)?;
+    apply_security_env(&mut config.security, env)?;
     // B57: 补齐 LearningConfig 和 PluginConfig 的环境变量覆盖
-    apply_learning_env(&mut config.learning)?;
-    apply_plugin_env(&mut config.plugins)?;
+    apply_learning_env(&mut config.learning, env)?;
+    apply_plugin_env(&mut config.plugins, env)?;
     Ok(())
 }
 
 /// 读取 `PKS_<SECTION>_<FIELD>` 环境变量并解析为目标类型
-fn read_env<T>(section: &str, field: &str) -> PksResult<Option<T>>
+///
+/// 通过 `EnvReader` trait 读取，正式代码传 `StdEnv`，测试传 `MockEnv`。
+fn read_env<T, R: EnvReader>(env: &R, section: &str, field: &str) -> PksResult<Option<T>>
 where
     T: std::str::FromStr,
     <T as std::str::FromStr>::Err: std::fmt::Display,
 {
     let key = format!("PKS_{}_{}", section.to_uppercase(), field.to_uppercase());
-    match std::env::var(&key) {
-        Ok(val) => {
+    match env.get_var(&key) {
+        Some(val) => {
             let parsed = val.parse::<T>().map_err(|e| {
                 PksError::ConfigError(format!("环境变量 {} 值 '{}' 解析失败: {}", key, val, e))
             })?;
             Ok(Some(parsed))
         }
-        Err(std::env::VarError::NotPresent) => Ok(None),
-        Err(std::env::VarError::NotUnicode(_)) => Err(PksError::ConfigError(format!(
-            "环境变量 {} 包含非 Unicode 字符",
-            key
-        ))),
+        None => Ok(None),
     }
 }
 
-fn apply_bitcask_env(cfg: &mut BitcaskConfig) -> PksResult<()> {
-    if let Some(v) = read_env::<u64>("bitcask", "region_size_mb")? {
+fn apply_bitcask_env<R: EnvReader>(cfg: &mut BitcaskConfig, env: &R) -> PksResult<()> {
+    if let Some(v) = read_env::<_, R>(env, "bitcask", "region_size_mb")? {
         cfg.region_size_mb = v;
     }
-    if let Some(v) = read_env::<u64>("bitcask", "flush_interval_ms")? {
+    if let Some(v) = read_env::<_, R>(env, "bitcask", "flush_interval_ms")? {
         cfg.flush_interval_ms = v;
     }
-    if let Some(v) = read_env::<usize>("bitcask", "gc_threshold_regions")? {
+    if let Some(v) = read_env::<_, R>(env, "bitcask", "gc_threshold_regions")? {
         cfg.gc_threshold_regions = v;
     }
-    if let Some(v) = read_env::<u64>("bitcask", "batch_buffer_kb")? {
+    if let Some(v) = read_env::<_, R>(env, "bitcask", "batch_buffer_kb")? {
         cfg.batch_buffer_kb = v;
     }
     Ok(())
 }
 
-fn apply_hnsw_env(cfg: &mut HnswConfig) -> PksResult<()> {
-    if let Some(v) = read_env::<usize>("hnsw", "ef_search")? {
+fn apply_hnsw_env<R: EnvReader>(cfg: &mut HnswConfig, env: &R) -> PksResult<()> {
+    if let Some(v) = read_env::<_, R>(env, "hnsw", "ef_search")? {
         cfg.ef_search = v;
     }
-    if let Some(v) = read_env::<usize>("hnsw", "ef_construction")? {
+    if let Some(v) = read_env::<_, R>(env, "hnsw", "ef_construction")? {
         cfg.ef_construction = v;
     }
-    if let Some(v) = read_env::<usize>("hnsw", "m")? {
+    if let Some(v) = read_env::<_, R>(env, "hnsw", "m")? {
         cfg.m = v;
     }
     // B57: 补齐遗漏字段
-    if let Some(v) = read_env::<usize>("hnsw", "m0")? {
+    if let Some(v) = read_env::<_, R>(env, "hnsw", "m0")? {
         cfg.m0 = v;
     }
-    if let Some(v) = read_env::<f64>("hnsw", "level_mult")? {
+    if let Some(v) = read_env::<_, R>(env, "hnsw", "level_mult")? {
         cfg.level_mult = v;
     }
-    if let Some(v) = read_env::<usize>("hnsw", "dim")? {
+    if let Some(v) = read_env::<_, R>(env, "hnsw", "dim")? {
         cfg.dim = v;
     }
-    if let Some(v) = read_env::<usize>("hnsw", "pq_m")? {
+    if let Some(v) = read_env::<_, R>(env, "hnsw", "pq_m")? {
         cfg.pq_m = v;
     }
-    if let Some(v) = read_env::<usize>("hnsw", "search_patience")? {
+    if let Some(v) = read_env::<_, R>(env, "hnsw", "search_patience")? {
         cfg.search_patience = v;
     }
     // metric 枚举需要手动解析
-    if let Some(v) = read_env::<String>("hnsw", "metric")? {
+    if let Some(v) = read_env::<String, R>(env, "hnsw", "metric")? {
         cfg.metric = match v.to_lowercase().as_str() {
             "cosine" => DistanceMetric::Cosine,
             "l2" | "euclidean" => DistanceMetric::L2,
@@ -105,18 +138,18 @@ fn apply_hnsw_env(cfg: &mut HnswConfig) -> PksResult<()> {
     Ok(())
 }
 
-fn apply_bm25_env(cfg: &mut Bm25Config) -> PksResult<()> {
-    if let Some(v) = read_env::<f32>("bm25", "k1")? {
+fn apply_bm25_env<R: EnvReader>(cfg: &mut Bm25Config, env: &R) -> PksResult<()> {
+    if let Some(v) = read_env::<_, R>(env, "bm25", "k1")? {
         cfg.k1 = v;
     }
-    if let Some(v) = read_env::<f32>("bm25", "b")? {
+    if let Some(v) = read_env::<_, R>(env, "bm25", "b")? {
         cfg.b = v;
     }
     // B57: 补齐 delta 和 variant
-    if let Some(v) = read_env::<f32>("bm25", "delta")? {
+    if let Some(v) = read_env::<_, R>(env, "bm25", "delta")? {
         cfg.delta = v;
     }
-    if let Some(v) = read_env::<String>("bm25", "variant")? {
+    if let Some(v) = read_env::<String, R>(env, "bm25", "variant")? {
         cfg.variant = match v.to_lowercase().as_str() {
             "classic" => Bm25Variant::Classic,
             "bm25l" => Bm25Variant::Bm25L,
@@ -132,33 +165,33 @@ fn apply_bm25_env(cfg: &mut Bm25Config) -> PksResult<()> {
     Ok(())
 }
 
-fn apply_semantic_cache_env(cfg: &mut SemanticCacheConfig) -> PksResult<()> {
-    if let Some(v) = read_env::<usize>("semantic_cache", "max_entries")? {
+fn apply_semantic_cache_env<R: EnvReader>(cfg: &mut SemanticCacheConfig, env: &R) -> PksResult<()> {
+    if let Some(v) = read_env::<_, R>(env, "semantic_cache", "max_entries")? {
         cfg.max_entries = v;
     }
-    if let Some(v) = read_env::<f32>("semantic_cache", "similarity_threshold")? {
+    if let Some(v) = read_env::<_, R>(env, "semantic_cache", "similarity_threshold")? {
         cfg.similarity_threshold = v;
     }
     // B57: 补齐 7 个遗漏字段
-    if let Some(v) = read_env::<u64>("semantic_cache", "default_ttl_secs")? {
+    if let Some(v) = read_env::<_, R>(env, "semantic_cache", "default_ttl_secs")? {
         cfg.default_ttl_secs = v;
     }
-    if let Some(v) = read_env::<f32>("semantic_cache", "learning_rate")? {
+    if let Some(v) = read_env::<_, R>(env, "semantic_cache", "learning_rate")? {
         cfg.learning_rate = v;
     }
-    if let Some(v) = read_env::<f32>("semantic_cache", "initial_epsilon")? {
+    if let Some(v) = read_env::<_, R>(env, "semantic_cache", "initial_epsilon")? {
         cfg.initial_epsilon = v;
     }
-    if let Some(v) = read_env::<f32>("semantic_cache", "epsilon_decay")? {
+    if let Some(v) = read_env::<_, R>(env, "semantic_cache", "epsilon_decay")? {
         cfg.epsilon_decay = v;
     }
-    if let Some(v) = read_env::<f32>("semantic_cache", "min_epsilon")? {
+    if let Some(v) = read_env::<_, R>(env, "semantic_cache", "min_epsilon")? {
         cfg.min_epsilon = v;
     }
-    if let Some(v) = read_env::<usize>("semantic_cache", "reward_window")? {
+    if let Some(v) = read_env::<_, R>(env, "semantic_cache", "reward_window")? {
         cfg.reward_window = v;
     }
-    if let Some(v) = read_env::<String>("semantic_cache", "metric")? {
+    if let Some(v) = read_env::<String, R>(env, "semantic_cache", "metric")? {
         cfg.metric = match v.to_lowercase().as_str() {
             "cosine" => DistanceMetric::Cosine,
             "l2" | "euclidean" => DistanceMetric::L2,
@@ -174,16 +207,16 @@ fn apply_semantic_cache_env(cfg: &mut SemanticCacheConfig) -> PksResult<()> {
     Ok(())
 }
 
-fn apply_security_env(cfg: &mut SecurityConfig) -> PksResult<()> {
-    if let Some(v) = read_env::<String>("security", "tls_min_version")? {
+fn apply_security_env<R: EnvReader>(cfg: &mut SecurityConfig, env: &R) -> PksResult<()> {
+    if let Some(v) = read_env::<String, R>(env, "security", "tls_min_version")? {
         cfg.tls_min_version = v;
     }
-    if let Some(v) = read_env::<bool>("security", "key_zeroize")? {
+    if let Some(v) = read_env::<_, R>(env, "security", "key_zeroize")? {
         cfg.key_zeroize = v;
     }
     // B57: 补齐 actuate_whitelist
     // B75: 校验 actuate_whitelist 每个元素格式（仅允许字母/数字/下划线/连字符/点号/逗号）
-    if let Some(v) = read_env::<String>("security", "actuate_whitelist")? {
+    if let Some(v) = read_env::<String, R>(env, "security", "actuate_whitelist")? {
         for item in v.split(',') {
             let trimmed = item.trim();
             if trimmed.is_empty() {
@@ -205,37 +238,37 @@ fn apply_security_env(cfg: &mut SecurityConfig) -> PksResult<()> {
 }
 
 /// B57: 自学习引擎环境变量覆盖（5 个学习率字段）
-fn apply_learning_env(cfg: &mut LearningConfig) -> PksResult<()> {
-    if let Some(v) = read_env::<f32>("learning", "unified_learning_rate")? {
+fn apply_learning_env<R: EnvReader>(cfg: &mut LearningConfig, env: &R) -> PksResult<()> {
+    if let Some(v) = read_env::<_, R>(env, "learning", "unified_learning_rate")? {
         cfg.unified_learning_rate = v;
     }
-    if let Some(v) = read_env::<f32>("learning", "litune_learning_rate")? {
+    if let Some(v) = read_env::<_, R>(env, "learning", "litune_learning_rate")? {
         cfg.litune_learning_rate = v;
     }
-    if let Some(v) = read_env::<f32>("learning", "transql_learning_rate")? {
+    if let Some(v) = read_env::<_, R>(env, "learning", "transql_learning_rate")? {
         cfg.transql_learning_rate = v;
     }
-    if let Some(v) = read_env::<f32>("learning", "gnn_learning_rate")? {
+    if let Some(v) = read_env::<_, R>(env, "learning", "gnn_learning_rate")? {
         cfg.gnn_learning_rate = v;
     }
-    if let Some(v) = read_env::<f32>("learning", "cache_learning_rate")? {
+    if let Some(v) = read_env::<_, R>(env, "learning", "cache_learning_rate")? {
         cfg.cache_learning_rate = v;
     }
     Ok(())
 }
 
 /// B57: 插件开关环境变量覆盖（4 个布尔字段）
-fn apply_plugin_env(cfg: &mut PluginConfig) -> PksResult<()> {
-    if let Some(v) = read_env::<bool>("plugin", "dsqp_enabled")? {
+fn apply_plugin_env<R: EnvReader>(cfg: &mut PluginConfig, env: &R) -> PksResult<()> {
+    if let Some(v) = read_env::<_, R>(env, "plugin", "dsqp_enabled")? {
         cfg.dsqp_enabled = v;
     }
-    if let Some(v) = read_env::<bool>("plugin", "bitcask_enabled")? {
+    if let Some(v) = read_env::<_, R>(env, "plugin", "bitcask_enabled")? {
         cfg.bitcask_enabled = v;
     }
-    if let Some(v) = read_env::<bool>("plugin", "pax_enabled")? {
+    if let Some(v) = read_env::<_, R>(env, "plugin", "pax_enabled")? {
         cfg.pax_enabled = v;
     }
-    if let Some(v) = read_env::<bool>("plugin", "crypto_enabled")? {
+    if let Some(v) = read_env::<_, R>(env, "plugin", "crypto_enabled")? {
         cfg.crypto_enabled = v;
     }
     Ok(())

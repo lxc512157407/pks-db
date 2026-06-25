@@ -47,21 +47,19 @@ impl ZoneMap {
             return true;
         }
         // 简化比较：仅支持数值类型
-        if let (Some(v), Some(min)) = (value.as_f64(), self.min.as_f64()) {
-            if let Some(max) = self.max.as_f64() {
+        if let (Some(v), Some(min)) = (value.as_f64(), self.min.as_f64())
+            && let Some(max) = self.max.as_f64() {
                 return v >= min && v <= max;
             }
-        }
         true // 保守估计
     }
 
     /// 检查是否与范围有交集
     pub fn overlaps_range(&self, low: &ColumnValue, high: &ColumnValue) -> bool {
-        if let (Some(lo), Some(hi)) = (low.as_f64(), high.as_f64()) {
-            if let (Some(min), Some(max)) = (self.min.as_f64(), self.max.as_f64()) {
+        if let (Some(lo), Some(hi)) = (low.as_f64(), high.as_f64())
+            && let (Some(min), Some(max)) = (self.min.as_f64(), self.max.as_f64()) {
                 return min <= hi && max >= lo;
             }
-        }
         true
     }
 }

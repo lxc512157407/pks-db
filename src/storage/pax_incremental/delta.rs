@@ -153,7 +153,7 @@ pub(crate) fn decode_delta_payload(stored: &[u8]) -> io::Result<Vec<u8>> {
                         "delta repeat run truncated",
                     ));
                 }
-                out.extend(std::iter::repeat(stored[pos]).take(len));
+                out.extend(std::iter::repeat_n(stored[pos], len));
                 pos += 1;
             }
             _ => {

@@ -43,16 +43,6 @@ impl EqualityIndex {
             .unwrap_or(&[])
     }
 
-    /// 检查某字段是否有索引
-    pub fn has_field(&self, field: &str) -> bool {
-        self.index.contains_key(field)
-    }
-
-    /// 所有已索引字段名
-    pub fn fields(&self) -> Vec<&str> {
-        self.index.keys().map(|s| s.as_str()).collect()
-    }
-
     /// 删除指定记录指针
     pub fn remove_ptr(&mut self, record_ptr: RecordPtr) {
         for field_map in self.index.values_mut() {
@@ -74,13 +64,8 @@ impl EqualityIndex {
         }
     }
 
-    /// 条目总数
-    pub fn total_entries(&self) -> usize {
-        self.index
-            .values()
-            .map(|m| m.values().map(|v| v.len()).sum::<usize>())
-            .sum()
-    }
+    // has_field / fields / total_entries 由宏统一生成（铁律 22：消除 equality/range 重复）
+    crate::impl_secondary_index_meta_methods!();
 }
 
 impl Default for EqualityIndex {

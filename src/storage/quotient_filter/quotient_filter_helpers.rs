@@ -13,14 +13,7 @@ impl QuotientFilter {
         let mut target = idx;
         for _ in 0..num_slots {
             if !self.slots[target].occupied {
-                self.slots[target].remainder = remainder;
-                self.slots[target].hash_value = hash;
-                self.slots[target].occupied = true;
-                self.slots[target].run_ended = true;
-                if target != quotient {
-                    self.slots[target].is_shifted = true;
-                }
-                self.count += 1;
+                self.place_at(target, hash, remainder, quotient);
                 return;
             }
             target = (target + 1) % num_slots;

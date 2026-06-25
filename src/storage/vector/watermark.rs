@@ -89,8 +89,8 @@ impl VectorWatermark {
                 &self.query_frequency,
             );
             let json =
-                serde_json::to_string(&state).map_err(|e| format!("序列化水印状态失败: {}", e))?;
-            std::fs::write(p, json).map_err(|e| format!("写入水印状态失败: {}", e))?;
+                serde_json::to_string(&state).map_err(|e| format!("序列化水印状态失败: {e}"))?;
+            std::fs::write(p, json).map_err(|e| format!("写入水印状态失败: {e}"))?;
         }
         Ok(())
     }
@@ -104,14 +104,14 @@ impl VectorWatermark {
         if !path.exists() {
             return Ok(());
         }
-        let json = std::fs::read_to_string(path).map_err(|e| format!("读取水印状态失败: {}", e))?;
+        let json = std::fs::read_to_string(path).map_err(|e| format!("读取水印状态失败: {e}"))?;
         #[allow(clippy::type_complexity)]
         let (pairs, nodes, data, freq): (
             HashMap<NodeId, (NodeId, NodeId)>,
             Vec<NodeId>,
             Vec<u8>,
             HashMap<NodeId, u64>,
-        ) = serde_json::from_str(&json).map_err(|e| format!("解析水印状态失败: {}", e))?;
+        ) = serde_json::from_str(&json).map_err(|e| format!("解析水印状态失败: {e}"))?;
         self.original_neighbor_pairs = pairs;
         self.watermarked_nodes = nodes;
         self.watermark_data = data;
@@ -181,30 +181,30 @@ impl VectorWatermark {
                 break;
             }
 
-            if let Some(Some(node)) = index.nodes.get_mut(nid as usize) {
-                if let Some(bottom_layer) = node.neighbors.last_mut() {
-                    if bottom_layer.len() < 3 {
-                        continue;
-                    }
-
-                    // 利用伪随机排列确定基准排序
-                    let hash = simple_hash(self.config.secret_key, nid);
-                    let bit = bits[bit_idx];
-
-                    // B104: 记录嵌入前的原始邻居对（交换前）
-                    let len = bottom_layer.len();
-                    self.original_neighbor_pairs
-                        .insert(nid, (bottom_layer[len - 2], bottom_layer[len - 1]));
-
-                    // 编码方式: 如果 hash % 2 != bit，则交换最后两个邻居
-                    // 这改变了排列的奇偶性，编码了 1 bit
-                    if (hash % 2) as u8 != bit {
-                        bottom_layer.swap(len - 1, len - 2);
-                    }
-
-                    bit_idx += 1;
-                    embedded_nodes += 1;
+            if let Some(Some(node)) = index.nodes.get_mut(nid as usize)
+                && let Some(bottom_layer) = node.neighbors.last_mut()
+            {
+                if bottom_layer.len() < 3 {
+                    continue;
                 }
+
+                // 利用伪随机排列确定基准排序
+                let hash = simple_hash(self.config.secret_key, nid);
+                let bit = bits[bit_idx];
+
+                // B104: 记录嵌入前的原始邻居对（交换前）
+                let len = bottom_layer.len();
+                self.original_neighbor_pairs
+                    .insert(nid, (bottom_layer[len - 2], bottom_layer[len - 1]));
+
+                // 编码方式: 如果 hash % 2 != bit，则交换最后两个邻居
+                // 这改变了排列的奇偶性，编码了 1 bit
+                if (hash % 2) as u8 != bit {
+                    bottom_layer.swap(len - 1, len - 2);
+                }
+
+                bit_idx += 1;
+                embedded_nodes += 1;
             }
         }
 
@@ -216,7 +216,7 @@ impl VectorWatermark {
             // 持久化失败：回滚内存状态，保证 in-memory 与磁盘一致
             self.watermark_data.clear();
             self.watermarked_nodes.clear();
-            return Err(format!("B15: 水印状态持久化失败，已回滚内存状态: {}", e));
+            return Err(format!("B15: 水印状态持久化失败，已回滚内存状态: {e}"));
         }
 
         Ok(bit_idx)
@@ -236,27 +236,27 @@ impl VectorWatermark {
             if idx >= expected_bits.len() {
                 break;
             }
-            if let Some(Some(node)) = index.nodes.get(nid as usize) {
-                if let Some(bl) = node.neighbors.last() {
-                    if bl.len() < 3 {
-                        continue;
-                    }
-                    let hash = simple_hash(self.config.secret_key, nid);
-                    // B104: 通过原始邻居对判断交换状态
-                    let extracted_bit =
-                        if let Some(&(oa, ob)) = self.original_neighbor_pairs.get(&nid) {
-                            let len = bl.len();
-                            let is_swapped = bl[len - 2] == ob && bl[len - 1] == oa;
-                            if is_swapped { (hash % 2) ^ 1 } else { hash % 2 }
-                        } else {
-                            hash % 2
-                        };
-                    extracted_bits.push(extracted_bit as u8);
-                    if extracted_bit as u8 == expected_bits[idx] {
-                        matched += 1;
-                    }
-                    checked += 1;
+            if let Some(Some(node)) = index.nodes.get(nid as usize)
+                && let Some(bl) = node.neighbors.last()
+            {
+                if bl.len() < 3 {
+                    continue;
                 }
+                let hash = simple_hash(self.config.secret_key, nid);
+                // B104: 通过原始邻居对判断交换状态
+                let extracted_bit = if let Some(&(oa, ob)) = self.original_neighbor_pairs.get(&nid)
+                {
+                    let len = bl.len();
+                    let is_swapped = bl[len - 2] == ob && bl[len - 1] == oa;
+                    if is_swapped { (hash % 2) ^ 1 } else { hash % 2 }
+                } else {
+                    hash % 2
+                };
+                extracted_bits.push(extracted_bit as u8);
+                if extracted_bit as u8 == expected_bits[idx] {
+                    matched += 1;
+                }
+                checked += 1;
             }
         }
 

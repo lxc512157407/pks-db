@@ -40,21 +40,18 @@ pub struct TriplePattern {
 impl TriplePattern {
     /// 匹配三元组（`?` 前缀的字段视为变量通配符）
     pub fn matches(&self, triple: &Triple) -> bool {
-        if let Some(ref s) = self.subject {
-            if !s.starts_with('?') && s != &triple.subject {
+        if let Some(ref s) = self.subject
+            && !s.starts_with('?') && s != &triple.subject {
                 return false;
             }
-        }
-        if let Some(ref p) = self.predicate {
-            if !p.starts_with('?') && p != &triple.predicate {
+        if let Some(ref p) = self.predicate
+            && !p.starts_with('?') && p != &triple.predicate {
                 return false;
             }
-        }
-        if let Some(ref o) = self.object {
-            if !o.starts_with('?') && o != &triple.object {
+        if let Some(ref o) = self.object
+            && !o.starts_with('?') && o != &triple.object {
                 return false;
             }
-        }
         true
     }
 

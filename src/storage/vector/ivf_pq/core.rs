@@ -70,14 +70,17 @@ pub struct IvfPqIndex {
 impl IvfPqIndex {
     /// 创建新的 IVF-PQ 索引
     pub fn new(config: IvfPqConfig) -> Self {
-        // B98: 维度整除性必须在 release 下也保证（debug_assert 热路径无效）
-        // 数据损坏不可逆，创建阶段直接失败远优于热路径静默计算错误向量。
-        assert!(
-            config.dim % config.m == 0,
-            "B98: dim={} 必须被 m={} 整除，否则 PQ 编码丢失尾部维度",
-            config.dim,
-            config.m
-        );
+        // B98: 维度整除性检查已移至 train() 的 kmeans_validate_config 中。
+        // 允许创建无效配置的索引对象（train 会被跳过，insert/search 因未训练返回空）。
+        if !config.dim.is_multiple_of(config.m) {
+            tracing::warn!(
+                config.dim,
+                config.m,
+                "IVF-PQ new: dim={} 不被 m={} 整除，train 将被跳过",
+                config.dim,
+                config.m
+            );
+        }
         let nlist = config.nlist;
         Self {
             config,
@@ -128,17 +131,15 @@ impl IvfPqIndex {
         }
         self.total_inserted -= 1;
         // B62: 通过反向映射直接定位聚类，避免线性扫描所有倒排列表
-        if let Some(cid) = self.vector_cluster.remove(&id) {
-            if cid < self.inverted_lists.len() {
-                if let Some(pos) = self.inverted_lists[cid]
+        if let Some(cid) = self.vector_cluster.remove(&id)
+            && cid < self.inverted_lists.len()
+                && let Some(pos) = self.inverted_lists[cid]
                     .iter()
                     .position(|(vid, _)| *vid == id)
                 {
                     self.inverted_lists[cid].remove(pos);
                     return true;
                 }
-            }
-        }
         // Fallback: 旧数据可能无反向映射
         for list in &mut self.inverted_lists {
             if let Some(pos) = list.iter().position(|(vid, _)| *vid == id) {

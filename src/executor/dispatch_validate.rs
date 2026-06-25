@@ -4,6 +4,7 @@
 /// 1. dry_run: 仅校验不执行，检查表名/字段名/过滤条件格式/数据类型
 /// 2. explain: 返回执行计划（引擎选择、估算行数、索引使用），不执行
 use super::DsqpExecutor;
+use crate::entity::EntityDef;
 use crate::protocol::{DsqpOperation, DsqpRequest, DsqpResponse, DsqpWarning};
 
 impl DsqpExecutor {
@@ -15,74 +16,110 @@ impl DsqpExecutor {
         // 检查表是否存在（已知不会命中 TableNotFound 因为前面已检查）
         let entity = self.get_entity(&req.table);
 
-        // 检查 filters 字段名是否在 schema 中
+        // 仅当表 schema 已加载时，校验字段名与运算符
         if let Some(ref entity) = entity {
-            for (key, val) in &req.filters {
-                if key.starts_with('$') {
-                    continue;
-                }
-                // 检查字段名是否存在于 schema
-                let field_name = key.split('.').next_back().unwrap_or(key);
-                let exists = entity.fields.iter().any(|f| f.name == field_name);
+            Self::validate_filters_against_schema(entity, req, &mut errors);
+            Self::validate_select_fields_against_schema(entity, req, &mut errors);
+        }
+
+        // 校验操作相关的必填项（data / filters）
+        Self::validate_operation_requirements(req, &mut errors);
+
+        let valid = errors.is_empty();
+        DsqpResponse::dry_run_result(valid, errors, warnings)
+    }
+
+    /// 校验 filters 中的字段名是否在 schema 中，并检查运算符合法性
+    fn validate_filters_against_schema(
+        entity: &EntityDef,
+        req: &DsqpRequest,
+        errors: &mut Vec<serde_json::Value>,
+    ) {
+        for (key, val) in &req.filters {
+            if key.starts_with('$') {
+                continue;
+            }
+            // 检查字段名是否存在于 schema（支持 a.b.c 路径，取末段名）
+            let field_name = key.split('.').next_back().unwrap_or(key);
+            let exists = entity.fields.iter().any(|f| f.name == field_name);
+            if !exists {
+                errors.push(serde_json::json!({
+                    "field": key,
+                    "issue": format!("字段 '{}' 不在表 '{}' 的 schema 中", key, req.table),
+                    "code": "FIELD_NOT_FOUND"
+                }));
+            }
+
+            // 校验 filters 运算符格式
+            Self::validate_filter_operator_keys(key, val, errors);
+        }
+    }
+
+    /// 校验单个 filter 值对象中的运算符 key 是否在合法集合内
+    fn validate_filter_operator_keys(
+        key: &str,
+        val: &serde_json::Value,
+        errors: &mut Vec<serde_json::Value>,
+    ) {
+        let Some(obj) = val.as_object() else {
+            return;
+        };
+        let valid_ops: &[&str] = &[
+            "$gt",
+            "$gte",
+            "$lt",
+            "$lte",
+            "$eq",
+            "$ne",
+            "$in",
+            "$nin",
+            "$contains",
+            "$regex",
+            "$like",
+            "$not_like",
+            "$between",
+            "$is_null",
+            "$exists",
+            "$or",
+            "$and",
+            "$not",
+        ];
+        for op in obj.keys() {
+            if op.starts_with('$') && !valid_ops.contains(&op.as_str()) {
+                errors.push(serde_json::json!({
+                    "field": key,
+                    "issue": format!("未知的过滤运算符 '{}'，支持的运算符: {}", op, valid_ops.join(", ")),
+                    "code": "INVALID_FILTER_OPERATOR"
+                }));
+            }
+        }
+    }
+
+    /// 校验 select 字段列表是否都在当前表的 schema 中
+    fn validate_select_fields_against_schema(
+        entity: &EntityDef,
+        req: &DsqpRequest,
+        errors: &mut Vec<serde_json::Value>,
+    ) {
+        for (table_name, field_list) in &req.fields {
+            if table_name.as_str() != req.table {
+                continue;
+            }
+            for field in field_list {
+                let exists = entity.fields.iter().any(|f| &f.name == field);
                 if !exists {
                     errors.push(serde_json::json!({
-                        "field": key,
-                        "issue": format!("字段 '{}' 不在表 '{}' 的 schema 中", key, req.table),
+                        "field": field,
+                        "issue": format!("select 字段 '{}' 不在表 '{}' 中", field, req.table),
                         "code": "FIELD_NOT_FOUND"
                     }));
                 }
-
-                // 校验 filters 运算符格式
-                if let Some(obj) = val.as_object() {
-                    let valid_ops: &[&str] = &[
-                        "$gt",
-                        "$gte",
-                        "$lt",
-                        "$lte",
-                        "$eq",
-                        "$ne",
-                        "$in",
-                        "$nin",
-                        "$contains",
-                        "$regex",
-                        "$like",
-                        "$not_like",
-                        "$between",
-                        "$is_null",
-                        "$exists",
-                        "$or",
-                        "$and",
-                        "$not",
-                    ];
-                    for op in obj.keys() {
-                        if op.starts_with('$') && !valid_ops.contains(&op.as_str()) {
-                            errors.push(serde_json::json!({
-                                "field": key,
-                                "issue": format!("未知的过滤运算符 '{}'，支持的运算符: {}", op, valid_ops.join(", ")),
-                                "code": "INVALID_FILTER_OPERATOR"
-                            }));
-                        }
-                    }
-                }
-            }
-
-            // 检查 select 字段是否存在于 schema
-            for (table_name, field_list) in &req.fields {
-                if table_name.as_str() == req.table {
-                    for field in field_list {
-                        let exists = entity.fields.iter().any(|f| &f.name == field);
-                        if !exists {
-                            errors.push(serde_json::json!({
-                                "field": field,
-                                "issue": format!("select 字段 '{}' 不在表 '{}' 中", field, req.table),
-                                "code": "FIELD_NOT_FOUND"
-                            }));
-                        }
-                    }
-                }
             }
         }
+    }
 
+    /// 校验操作级别的必填项：insert/update 需要 data；update/delete 需要 filters
+    fn validate_operation_requirements(req: &DsqpRequest, errors: &mut Vec<serde_json::Value>) {
         // 检查 data 必填字段（insert/update）
         if matches!(req.operation, DsqpOperation::Insert | DsqpOperation::Update) {
             let data_map = req.data_map();
@@ -103,9 +140,6 @@ impl DsqpExecutor {
                 "issue": "filters 为空，update/delete 操作需要 filters 限定范围"
             }));
         }
-
-        let valid = errors.is_empty();
-        DsqpResponse::dry_run_result(valid, errors, warnings)
     }
 
     /// explain 执行计划：返回引擎选择、估算行数、索引使用情况，不执行

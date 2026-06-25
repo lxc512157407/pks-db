@@ -179,10 +179,27 @@ pub fn murmur3_64(key: &[u8], seed: u64) -> u64 {
         i += 16;
     }
 
-    // 处理尾部
-    let mut k1: u64 = 0;
-    let mut k2: u64 = 0;
+    // 处理尾部：分别处理高 8 字节 (k2) 和低 8 字节 (k1)
     let remaining = key.len() - i;
+    h = murmur3_k2_tail(key, i, remaining, h, c1, c2);
+    h = murmur3_k1_tail(key, i, remaining, h, c1, c2);
+
+    // finalize — 使用固定非零常量避免空键产生 0
+    h ^= (key.len() as u64).wrapping_add(0x9e3779b97f4a7c15);
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xff51afd7ed558ccd);
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xc4ceb9fe1a85ec53);
+    h ^= h >> 33;
+    h
+}
+
+/// Murmur3 尾部处理：字节 9-15 (k2 半块)，按小端序拼装后混合进 h。
+fn murmur3_k2_tail(key: &[u8], i: usize, remaining: usize, mut h: u64, c1: u64, c2: u64) -> u64 {
+    if remaining < 9 {
+        return h;
+    }
+    let mut k2: u64 = 0;
     if remaining >= 15 {
         k2 ^= (key[i + 14] as u64) << 48;
     }
@@ -201,11 +218,18 @@ pub fn murmur3_64(key: &[u8], seed: u64) -> u64 {
     if remaining >= 10 {
         k2 ^= (key[i + 9] as u64) << 8;
     }
-    if remaining >= 9 {
-        k2 ^= key[i + 8] as u64;
-        k2 = k2.wrapping_mul(c2).rotate_left(33).wrapping_mul(c1);
-        h ^= k2;
+    k2 ^= key[i + 8] as u64;
+    k2 = k2.wrapping_mul(c2).rotate_left(33).wrapping_mul(c1);
+    h ^= k2;
+    h
+}
+
+/// Murmur3 尾部处理：字节 1-8 (k1 半块)，按小端序拼装后混合进 h。
+fn murmur3_k1_tail(key: &[u8], i: usize, remaining: usize, mut h: u64, c1: u64, c2: u64) -> u64 {
+    if remaining < 1 {
+        return h;
     }
+    let mut k1: u64 = 0;
     if remaining >= 8 {
         k1 ^= (key[i + 7] as u64) << 56;
     }
@@ -227,19 +251,9 @@ pub fn murmur3_64(key: &[u8], seed: u64) -> u64 {
     if remaining >= 2 {
         k1 ^= (key[i + 1] as u64) << 8;
     }
-    if remaining >= 1 {
-        k1 ^= key[i] as u64;
-        k1 = k1.wrapping_mul(c1).rotate_left(31).wrapping_mul(c2);
-        h ^= k1;
-    }
-
-    // finalize — 使用固定非零常量避免空键产生 0
-    h ^= (key.len() as u64).wrapping_add(0x9e3779b97f4a7c15);
-    h ^= h >> 33;
-    h = h.wrapping_mul(0xff51afd7ed558ccd);
-    h ^= h >> 33;
-    h = h.wrapping_mul(0xc4ceb9fe1a85ec53);
-    h ^= h >> 33;
+    k1 ^= key[i] as u64;
+    k1 = k1.wrapping_mul(c1).rotate_left(31).wrapping_mul(c2);
+    h ^= k1;
     h
 }
 

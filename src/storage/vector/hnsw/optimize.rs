@@ -23,16 +23,10 @@ impl HnswIndex {
     /// 本方法不修改 insert 路径，而是提供后置优化。
     pub fn optimize_fasthnsw(&mut self) -> FastHnswStats {
         let m = self.config.m;
+        let total_edges = self.count_all_edges();
         let mut pruned_edges = 0usize;
-        let total_edges: usize = self
-            .nodes
-            .iter()
-            .filter_map(|n| n.as_ref())
-            .map(|n| n.neighbors.iter().map(|l| l.len()).sum::<usize>())
-            .sum();
-
-        // Collect pruning decisions first (no borrow conflict)
         let mut pruning: Vec<(usize, usize, Vec<NodeId>)> = Vec::new();
+
         for (nid, node_opt) in self.nodes.iter().enumerate() {
             let node = match node_opt {
                 Some(n) => n,
@@ -43,10 +37,12 @@ impl HnswIndex {
                     continue;
                 }
                 let node_vec = &node.vector;
+                // M34 修复：直接在 map 内计算距离，避免 clone 邻居向量
+                // 注意：此处保留缺失邻居为 f32::MAX（与 RNG 路径的 filter_map 不同），
+                // 以保证 take(m) 时邻居数量语义与原实现一致。
                 let mut scored: Vec<(NodeId, f32)> = layer
                     .iter()
                     .map(|&nb| {
-                        // M34 修复：直接在 map 内计算距离，避免 clone 邻居向量
                         let dist = self
                             .nodes
                             .get(nb as usize)
@@ -69,16 +65,7 @@ impl HnswIndex {
             }
         }
 
-        // Apply pruning
-        for (nid, layer_idx, new_neighbors) in pruning {
-            if let Some(Some(node)) = self.nodes.get_mut(nid) {
-                if let Some(layer) = node.neighbors.get_mut(layer_idx) {
-                    if layer.len() > m {
-                        *layer = new_neighbors;
-                    }
-                }
-            }
-        }
+        self.apply_neighbor_pruning(pruning, m);
 
         FastHnswStats {
             pruned_edges,
@@ -95,15 +82,9 @@ impl HnswIndex {
     /// 3. 构建加速：减少不必要的邻居搜索，构建速度提升 5.6x
     pub fn optimize_revisiting_pg(&mut self) -> RevisitingPgStats {
         let m = self.config.m;
+        let total_edges = self.count_all_edges();
         let mut total_pruned = 0usize;
         let mut total_bidirectional = 0usize;
-        let total_edges: usize = self
-            .nodes
-            .iter()
-            .filter_map(|n| n.as_ref())
-            .map(|n| n.neighbors.iter().map(|l| l.len()).sum::<usize>())
-            .sum();
-
         let mut all_pruning: Vec<(usize, usize, Vec<NodeId>)> = Vec::new();
 
         for (nid, node_opt) in self.nodes.iter().enumerate() {
@@ -112,103 +93,146 @@ impl HnswIndex {
                 None => continue,
             };
             let node_vec = &node.vector;
-
             for (layer_idx, layer) in node.neighbors.iter().enumerate() {
                 if layer.len() <= m {
                     continue;
                 }
-
-                // 阶段 1: 计算所有邻居的距离
-                let mut neighbors_with_dist: Vec<(NodeId, f32)> = layer
-                    .iter()
-                    .filter_map(|&nb| {
-                        let nb_vec = self.nodes.get(nb as usize)?.as_ref()?;
-                        let dist = super::super::distance::distance(
-                            node_vec,
-                            &nb_vec.vector,
-                            self.config.metric,
-                        );
-                        Some((nb, dist))
-                    })
-                    .collect();
-                neighbors_with_dist
-                    .sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-
-                // 阶段 2: RNG 遮挡检测
-                let mut retained = Vec::new();
-                for (nb, dist_ab) in &neighbors_with_dist {
-                    if retained.len() >= m {
-                        break;
-                    }
-
-                    let mut occluded = false;
-                    for &(retained_nb, dist_ac) in &retained {
-                        let nb_vec = match self.nodes.get(*nb as usize).and_then(|n| n.as_ref()) {
-                            Some(n) => n,
-                            None => continue,
-                        };
-                        let retained_vec = match self
-                            .nodes
-                            .get(retained_nb as usize)
-                            .and_then(|n| n.as_ref())
-                        {
-                            Some(n) => n,
-                            None => continue,
-                        };
-                        let dist_cb = super::super::distance::distance(
-                            &nb_vec.vector,
-                            &retained_vec.vector,
-                            self.config.metric,
-                        );
-
-                        if dist_ac + dist_cb < dist_ab * 1.2 {
-                            occluded = true;
-                            break;
-                        }
-                    }
-
-                    if !occluded {
-                        let is_bidirectional = self
-                            .nodes
-                            .get(*nb as usize)
-                            .and_then(|n| n.as_ref())
-                            .map(|n| {
-                                n.neighbors
-                                    .get(layer_idx)
-                                    .map(|l| l.contains(&(nid as NodeId)))
-                                    .unwrap_or(false)
-                            })
-                            .unwrap_or(false);
-
-                        if is_bidirectional {
-                            total_bidirectional += 1;
-                        }
-                        retained.push((*nb, *dist_ab));
-                    }
-                }
-
-                total_pruned += layer.len().saturating_sub(retained.len());
-                let retained_ids: Vec<NodeId> = retained.into_iter().map(|(nb, _)| nb).collect();
+                // 阶段 1: 计算所有邻居的距离（缺失邻居被跳过）
+                let neighbors_with_dist = self.collect_neighbors_with_dist(node_vec, layer);
+                // 阶段 2: RNG 遮挡检测 + 双向连接统计
+                let (retained_ids, bidirectional) =
+                    self.rng_prune_layer(&neighbors_with_dist, m, nid, layer_idx);
+                total_pruned += layer.len().saturating_sub(retained_ids.len());
+                total_bidirectional += bidirectional;
                 all_pruning.push((nid, layer_idx, retained_ids));
             }
         }
 
         // 应用剪枝
-        for (nid, layer_idx, new_neighbors) in all_pruning {
-            if let Some(Some(node)) = self.nodes.get_mut(nid) {
-                if let Some(layer) = node.neighbors.get_mut(layer_idx) {
-                    if layer.len() > m {
-                        *layer = new_neighbors;
-                    }
-                }
-            }
-        }
+        self.apply_neighbor_pruning(all_pruning, m);
 
         RevisitingPgStats {
             total_pruned,
             total_bidirectional,
             total_edges,
         }
+    }
+
+    /// 统计全图所有层的邻居边总数（FastHNSW 与 Revisiting PG 共用，铁律 22）
+    fn count_all_edges(&self) -> usize {
+        self.nodes
+            .iter()
+            .filter_map(|n| n.as_ref())
+            .map(|n| n.neighbors.iter().map(|l| l.len()).sum::<usize>())
+            .sum()
+    }
+
+    /// 将收集好的剪枝决策写回各节点的邻居列表（仅当该层仍超 M 时替换）
+    fn apply_neighbor_pruning(&mut self, pruning: Vec<(usize, usize, Vec<NodeId>)>, m: usize) {
+        for (nid, layer_idx, new_neighbors) in pruning {
+            if let Some(Some(node)) = self.nodes.get_mut(nid)
+                && let Some(layer) = node.neighbors.get_mut(layer_idx)
+                    && layer.len() > m {
+                        *layer = new_neighbors;
+                    }
+        }
+    }
+
+    /// 计算一层所有邻居到 node_vec 的距离，并按距离升序排序（Revisiting PG 阶段 1）
+    ///
+    /// 与 FastHNSW 的评分不同：此处用 filter_map 跳过缺失邻居，
+    /// 与 optimize_revisiting_pg 原实现语义一致。
+    fn collect_neighbors_with_dist(
+        &self,
+        node_vec: &[f32],
+        layer: &[NodeId],
+    ) -> Vec<(NodeId, f32)> {
+        let mut neighbors_with_dist: Vec<(NodeId, f32)> = layer
+            .iter()
+            .filter_map(|&nb| {
+                let nb_vec = self.nodes.get(nb as usize)?.as_ref()?;
+                let dist = super::super::distance::distance(
+                    node_vec,
+                    &nb_vec.vector,
+                    self.config.metric,
+                );
+                Some((nb, dist))
+            })
+            .collect();
+        neighbors_with_dist
+            .sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        neighbors_with_dist
+    }
+
+    /// Revisiting PG 阶段 2：对已按距离排序的邻居执行 RNG 遮挡剪枝
+    ///
+    /// 返回 (保留的邻居 ID 列表, 命中的双向连接数)。
+    /// 双向连接仅作统计，不作为保留/剪除依据（与原实现一致）。
+    fn rng_prune_layer(
+        &self,
+        neighbors_with_dist: &[(NodeId, f32)],
+        m: usize,
+        nid: usize,
+        layer_idx: usize,
+    ) -> (Vec<NodeId>, usize) {
+        let mut retained: Vec<(NodeId, f32)> = Vec::new();
+        let mut bidirectional = 0usize;
+
+        for (nb, dist_ab) in neighbors_with_dist {
+            if retained.len() >= m {
+                break;
+            }
+            // RNG 遮挡：若已有保留邻居 C 使 dist(A,C)+dist(C,B) < dist(A,B)*1.2，则 B 被遮挡
+            if self.is_rng_occluded(*nb, *dist_ab, &retained) {
+                continue;
+            }
+            // 统计双向连接（B 是否在 layer_idx 层反向连接回 A）
+            if self.is_bidirectional(*nb, nid as NodeId, layer_idx) {
+                bidirectional += 1;
+            }
+            retained.push((*nb, *dist_ab));
+        }
+
+        let retained_ids: Vec<NodeId> = retained.into_iter().map(|(nb, _)| nb).collect();
+        (retained_ids, bidirectional)
+    }
+
+    /// 判断候选 nb 是否被已保留邻居集合遮挡（RNG 遮挡检测）
+    fn is_rng_occluded(&self, nb: NodeId, dist_ab: f32, retained: &[(NodeId, f32)]) -> bool {
+        for &(retained_nb, dist_ac) in retained {
+            let nb_vec = match self.nodes.get(nb as usize).and_then(|n| n.as_ref()) {
+                Some(n) => n,
+                None => continue,
+            };
+            let retained_vec = match self.nodes.get(retained_nb as usize).and_then(|n| n.as_ref()) {
+                Some(n) => n,
+                None => continue,
+            };
+            let dist_cb = super::super::distance::distance(
+                &nb_vec.vector,
+                &retained_vec.vector,
+                self.config.metric,
+            );
+            // 三角遮挡阈值 1.2：允许少量次优边以维持图连通性
+            if dist_ac + dist_cb < dist_ab * 1.2 {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// 判断 nb 是否在 layer_idx 层反向连接回 nid（双向边）
+    fn is_bidirectional(&self, nb: NodeId, nid: NodeId, layer_idx: usize) -> bool {
+        self.nodes
+            .get(nb as usize)
+            .and_then(|n| n.as_ref())
+            .map(|n| {
+                n.neighbors
+                    .get(layer_idx)
+                    .map(|l| l.contains(&nid))
+                    .unwrap_or(false)
+            })
+            .unwrap_or(false)
     }
 
     /// 批量插入后自动触发后置优化（Revisiting PG Construction）

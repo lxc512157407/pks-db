@@ -36,12 +36,10 @@ impl ArtNode {
                 key: leaf_key,
                 value: leaf_value,
             } = self
-            {
-                if *leaf_key == key {
+                && *leaf_key == key {
                     *leaf_value = value;
                     return;
                 }
-            }
             panic!(
                 "ART depth overflow: key {} at depth 8 (invariant violated, i64 has only 8 bytes)",
                 key

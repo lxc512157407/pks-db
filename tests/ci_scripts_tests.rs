@@ -245,7 +245,7 @@ fn check_comment_density_passes_high_density_file() {
         exit_code
     );
     assert!(
-        stdout.contains("检查完成") || stdout.contains("check complete"),
+        stdout.contains("检查完成") || stdout.contains("Check complete"),
         "stdout 应包含完成标记，实际: {}",
         stdout
     );
@@ -298,7 +298,7 @@ fn check_comment_density_handles_empty_directory() {
     // Assert — 空目录无文件可检查，应正常退出
     assert_eq!(exit_code, 0, "空目录应返回退出码 0，实际 {}", exit_code);
     assert!(
-        stdout.contains("检查完成") || stdout.contains("check complete"),
+        stdout.contains("检查完成") || stdout.contains("Check complete"),
         "stdout 应包含完成标记，实际: {}",
         stdout
     );

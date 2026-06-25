@@ -37,7 +37,6 @@ path = "src/cli/main.rs"
 [features]
 default = ["gpu"]
 http-server = ["dep:hyper", "dep:hyper-util", "dep:http-body-util"]
-metrics = ["dep:prometheus"]
 gpu = ["dep:ash"]
 manual-bench = []
 # OPT-3: ARM NEON 向量距离加速（嵌入式 ARM 平台）
@@ -45,7 +44,9 @@ neon = []
 remote-embed = ["dep:reqwest"]
 # Plan 14 §S14.7：信创合规增强门禁。插件 crate 独立构建，主 crate 提供 feature 门禁入口。
 sec-xinchuang = []
-full = ["metrics", "http-server", "remote-embed", "sec-xinchuang"]
+# metrics feature 已移除（2026-06-26）：prometheus crate 为死依赖，metrics feature 启用即编译失败
+# （group_commit_batch.rs 调了不存在的 metrics::counter!）。obs-prometheus 插件零依赖手拼文本，不走此 crate。
+full = ["http-server", "remote-embed", "sec-xinchuang"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -54,8 +55,11 @@ serde_json = "1"
 serde_ignored = "0.1"
 # TOML 配置文件解析
 toml = "0.8"
-# 高性能二进制序列化 (替代 JSON 用于内部存储)
-bincode = "1.3"
+# 操作层二进制编解码（铁律 1 + 铁律 14 适配层）
+# postcard：serde 兼容、no_std、wire format 已冻结、活跃维护、无 RUSTSEC 记录
+# 替代已停止维护的 bincode（仅限操作层结构化序列化：saga 日志 / config 层级 / schema 元数据）
+# bincode crate 已完全移除（项目无旧数据包袱，FORMAT_BINCODE 常量仅为磁盘格式标识，不依赖 crate）
+postcard = { version = "1.1", default-features = false, features = ["alloc"] }
 # emdb 已移除，自研 Bitcask 引擎已完全替代
 moka = { version = "0.12", features = ["sync"] }
 dashmap = "6"
@@ -73,7 +77,7 @@ crypto-bigint = "0.7"
 # GPU 加速 — ash Vulkan 绑定（可选，默认不启用）
 ash = { version = "0.38", optional = true }
 # 自研 Bitcask 引擎依赖
-memmap2 = "0.9"
+memmap2 = "0.9.11"  # 0.9.10 有 unsound 指针漏洞（RUSTSEC-2026-0186），0.9.11 已修复
 crc32fast = "1"
 arc-swap = "1"
 # Value compression — Snappy: fast compress/decompress, ideal for JSON documents
@@ -111,7 +115,9 @@ hyper-util = { version = "0.1", features = ["tokio"], optional = true }
 http-body-util = { version = "0.1", optional = true }
 
 # 可观测性（可选）
-prometheus = { version = "0.13", optional = true }
+# prometheus crate 已移除（2026-06-26，铁律 10 死代码调查）：全项目无 use prometheus 调用，
+# obs-prometheus 插件零依赖手拼 Prometheus 0.0.4 文本格式（见 plugins/obs-prometheus/src/exporter.rs）。
+# 如未来需要直用 prometheus 客户端库，再按需引入。
 
 # 远程嵌入 API 调用（可选）
 reqwest = { version = "0.12", features = ["json", "blocking"], optional = true }
@@ -125,27 +131,38 @@ reqwest = { version = "0.12", features = ["json", "blocking"], optional = true }
 criterion = { version = "0.5", features = ["html_reports"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
 chrono = "0.4"
+# Plan 22 §S22.7：属性测试框架（密码学模块的确定性/可逆性属性测试）
+proptest = "1.0"
+# Plan 22 §S22.8：并发调度枚举（Bitcask/WAL 无锁结构的线程安全验证）
+loom = "0.5"
 
 [build-dependencies]
 # GLSL → SPIR-V 编译（纯 Rust，gpu feature 启用时使用）
 naga = { version = "24", features = ["glsl-in", "spv-out"] }
 
+# 铁律 15/CI 优化：所有 benchmark 统一门控 manual-bench feature，
+# 默认（cargo test / cargo check）不编译 benchmark，避免全量测试被拖慢。
+# 跑 benchmark：cargo bench --features manual-bench
 [[bench]]
 name = "dsqp_benchmark"
 harness = false
+required-features = ["manual-bench"]
 
 [[bench]]
 name = "optimization_benchmark"
 harness = false
+required-features = ["manual-bench"]
 
 [[bench]]
 name = "full_benchmark"
 harness = false
+required-features = ["manual-bench"]
 
 [[bench]]
 name = "pax_benchmark"
 path = "benches/pax_fair_benchmark.rs"
 harness = false
+required-features = ["manual-bench"]
 
 [[bench]]
 name = "pks_db_10w_benchmark"

@@ -72,10 +72,10 @@ impl QuotientFilter {
 
     /// 哈希函数（FNV-1a 简化版）
     fn hash(&self, data: &[u8]) -> u64 {
-        let mut hash: u64 = 0xcbf29ce484222325;
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
         for &byte in data {
             hash ^= byte as u64;
-            hash = hash.wrapping_mul(0x100000001b3);
+            hash = hash.wrapping_mul(0x1_0000_0001_b3);
         }
         hash
     }
@@ -116,47 +116,79 @@ impl QuotientFilter {
         }
 
         let hash = self.hash(data);
+        if let Some(true) = self.try_place(hash) {
+            return; // 已成功放置（或重复元素已存在）
+        }
+
+        // 没有空位，强制扩容后重试（重试时只放置，不再去重判断）
+        self.expand();
+        let (quotient, _) = self.decompose(hash);
+        let idx = self.find_actual_index(quotient);
+        // 扩容后必然有空槽，直接线性探测放置
+        self.place_first_free(idx, hash, false);
+    }
+
+    /// 在 quotient run 内尝试放置或判重。
+    ///
+    /// 返回值语义：
+    /// - `Some(true)`：成功放置，或发现相同 remainder 已存在（去重）
+    /// - `Some(false)`：不可能（保留枚举完整性）
+    /// - `None`：本轮没有空位（调用方触发扩容后重试）
+    ///
+    /// 设计原因：`insert()` 原本在"首次尝试"和"扩容后重试"中重复了相同的放置循环，
+    /// 现统一在此实现；`dedup_check` 控制是否做 remainder 去重（仅首次需要）。
+    fn try_place(&mut self, hash: u64) -> Option<bool> {
         let (quotient, remainder) = self.decompose(hash);
         let idx = self.find_actual_index(quotient);
-
-        // 简化的插入：直接在计算的位置插入
         let num_slots = self.slots.len();
         let mut target = idx;
+        for _ in 0..num_slots {
+            if !self.slots[target].occupied {
+                self.place_at(target, hash, remainder, quotient);
+                return Some(true);
+            }
+            // 同一 quotient 的 run 内若已有相同 remainder，视为已存在
+            if self.slots[target].remainder == remainder {
+                return Some(true); // 已存在，去重
+            }
+            target = (target + 1) % num_slots;
+        }
+        None // 本轮无空位
+    }
+
+    /// 写入指定槽位并更新计数（放置共享逻辑，消除多处重复字段赋值）。
+    fn place_at(&mut self, target: usize, hash: u64, remainder: u64, quotient: usize) {
+        self.slots[target].remainder = remainder;
+        self.slots[target].hash_value = hash;
+        self.slots[target].occupied = true;
+        self.slots[target].run_ended = true;
+        if target != quotient {
+            self.slots[target].is_shifted = true;
+        }
+        self.count += 1;
+    }
+
+    /// 从 `start` 开始线性探测，找到第一个空槽放置（不做去重判断）。
+    /// 用于扩容后重试场景——扩容必然产生空槽，故无需处理满载。
+    fn place_first_free(&mut self, start: usize, hash: u64, mark_shifted: bool) {
+        let (quotient, remainder) = self.decompose(hash);
+        let num_slots = self.slots.len();
+        let mut target = start;
         for _ in 0..num_slots {
             if !self.slots[target].occupied {
                 self.slots[target].remainder = remainder;
                 self.slots[target].hash_value = hash;
                 self.slots[target].occupied = true;
                 self.slots[target].run_ended = true;
-                if target != quotient {
+                if mark_shifted && target != quotient {
                     self.slots[target].is_shifted = true;
                 }
                 self.count += 1;
                 return;
             }
-            // 如果同一个 quotient 的 run，检查是否匹配
-            if self.slots[target].occupied && self.slots[target].remainder == remainder {
-                return; // 已存在
-            }
             target = (target + 1) % num_slots;
         }
-
-        // 没有空位，强制扩容后重试
-        self.expand();
-        let (quotient, remainder) = self.decompose(hash);
-        let idx = self.find_actual_index(quotient);
-        let mut target = idx;
-        for _ in 0..self.slots.len() {
-            if !self.slots[target].occupied {
-                self.slots[target].remainder = remainder;
-                self.slots[target].hash_value = hash;
-                self.slots[target].occupied = true;
-                self.slots[target].run_ended = true;
-                self.count += 1;
-                return;
-            }
-            target = (target + 1) % self.slots.len();
-        }
+        // 扩容后理论上必有空槽；若走到这里说明扩容失败，静默放弃以保证不死循环。
     }
 
     /// 查询元素是否可能存在

@@ -1,11 +1,12 @@
 //! InternalProvider：项目内置自研国密实现
 //!
-//! 使用现有 CryptoGuard 的 SM3/SM2，SM4-GCM 委托 provider_utils 共享实现。
+//! 使用现有 CryptoGuard 的 SM3/SM2，SM4-GCM 与 SM2 验签委托 provider_utils 共享实现。
 
 use super::provider::CryptoProvider;
-use super::provider_utils::{load_sm4_key_from_env, sm4_gcm_decrypt, sm4_gcm_encrypt};
-use super::types::{ENC_SM4_GCM, EncryptedBlob};
-use crate::crypto::sm2::Sm2Signature;
+use super::provider_utils::{
+    load_sm4_key_from_env, sm4_gcm_decrypt_blob, sm4_gcm_encrypt_blob, verify_sm2_signature,
+};
+use super::types::EncryptedBlob;
 use crate::error::{PksError, PksResult};
 use crate::storage::CryptoGuard;
 use zeroize::ZeroizeOnDrop;
@@ -52,17 +53,11 @@ impl CryptoProvider for InternalProvider {
     }
 
     fn sm4_gcm_encrypt(&self, plaintext: &[u8], aad: &[u8]) -> PksResult<EncryptedBlob> {
-        Ok(EncryptedBlob {
-            alg: ENC_SM4_GCM,
-            ciphertext: sm4_gcm_encrypt(&self.sm4_key, plaintext, aad)?,
-        })
+        sm4_gcm_encrypt_blob(&self.sm4_key, plaintext, aad)
     }
 
     fn sm4_gcm_decrypt(&self, blob: &EncryptedBlob, aad: &[u8]) -> PksResult<Vec<u8>> {
-        if blob.alg != ENC_SM4_GCM {
-            return Err(PksError::StorageError("不支持的加密算法".into()));
-        }
-        sm4_gcm_decrypt(&self.sm4_key, aad, &blob.ciphertext)
+        sm4_gcm_decrypt_blob(&self.sm4_key, blob, aad)
     }
 
     fn sm4_gcm_encrypt_with_key(
@@ -71,10 +66,7 @@ impl CryptoProvider for InternalProvider {
         plaintext: &[u8],
         aad: &[u8],
     ) -> PksResult<EncryptedBlob> {
-        Ok(EncryptedBlob {
-            alg: ENC_SM4_GCM,
-            ciphertext: sm4_gcm_encrypt(key, plaintext, aad)?,
-        })
+        sm4_gcm_encrypt_blob(key, plaintext, aad)
     }
 
     fn sm4_gcm_decrypt_with_key(
@@ -83,10 +75,7 @@ impl CryptoProvider for InternalProvider {
         blob: &EncryptedBlob,
         aad: &[u8],
     ) -> PksResult<Vec<u8>> {
-        if blob.alg != ENC_SM4_GCM {
-            return Err(PksError::StorageError("不支持的加密算法".into()));
-        }
-        sm4_gcm_decrypt(key, aad, &blob.ciphertext)
+        sm4_gcm_decrypt_blob(key, blob, aad)
     }
 
     fn sm2_sign(&self, data: &[u8]) -> PksResult<Vec<u8>> {
@@ -113,18 +102,4 @@ impl CryptoProvider for InternalProvider {
             "internal Provider 未启用 SM9 DEK 解封".into(),
         ))
     }
-}
-
-pub(crate) fn verify_sm2_signature(
-    guard: &CryptoGuard,
-    data: &[u8],
-    sig: &[u8],
-) -> PksResult<bool> {
-    if sig.len() != 64 {
-        return Ok(false);
-    }
-    let mut sig_bytes = [0u8; 64];
-    sig_bytes.copy_from_slice(sig);
-    let signature = Sm2Signature::from_bytes(&sig_bytes)?;
-    Ok(guard.verify(data, &signature))
 }

@@ -24,13 +24,11 @@ pub(super) fn graph_traversal_bfs(
         }
         visited.insert(node_id, depth);
 
-        if let Some(label) = label_filter {
-            if let Some(node) = nodes.get(&node_id) {
-                if node.label != *label {
+        if let Some(label) = label_filter
+            && let Some(node) = nodes.get(&node_id)
+                && node.label != *label {
                     continue;
                 }
-            }
-        }
 
         candidates.insert(node_id, (depth as f32, path.clone()));
 

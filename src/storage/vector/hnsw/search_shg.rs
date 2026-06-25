@@ -33,9 +33,9 @@ impl HnswIndex {
                     curr_ep = nearest;
                 }
                 // SHG shortcut: 尝试直接从当前层跳到底层附近
-                if l > 1 {
-                    if let Some(neighbors) = self.get_neighbors_layer(curr_ep, 0) {
-                        if !neighbors.is_empty() {
+                if l > 1
+                    && let Some(neighbors) = self.get_neighbors_layer(curr_ep, 0)
+                        && !neighbors.is_empty() {
                             for &nb in neighbors.iter().take(2) {
                                 if let Some(nb_vec) = self.get_vector(nb) {
                                     let nb_dist = super::super::distance::distance(
@@ -57,8 +57,6 @@ impl HnswIndex {
                                 }
                             }
                         }
-                    }
-                }
             }
         }
 
@@ -108,47 +106,115 @@ impl HnswIndex {
         let mut best_dist = entry_dist;
 
         while let Some(cand) = candidates.pop() {
-            let furthest = result.peek().map_or(f32::MAX, |dn| dn.dist);
-            if result.len() >= ef && cand.dist > furthest {
+            if self.should_break_by_ef(&result, &cand, ef) {
                 break;
             }
 
             // Patience in Proximity: 检查质量是否饱和
-            if cand.dist < best_dist {
-                best_dist = cand.dist;
-                no_improve_count = 0;
-            } else {
-                no_improve_count += 1;
-                if no_improve_count >= patience {
-                    break;
-                }
+            let (new_best, new_count, should_break) =
+                Self::update_patience_state(cand.dist, best_dist, no_improve_count, patience);
+            best_dist = new_best;
+            no_improve_count = new_count;
+            if should_break {
+                break;
             }
 
-            let neighbors = match self.get_neighbors_layer(cand.node_id, 0) {
-                Some(neighbors) if !neighbors.is_empty() => neighbors,
-                _ => continue,
-            };
-
-            for &nb in &neighbors {
-                if visited.set(nb) {
-                    continue;
-                }
-                let v = match self.get_vector(nb) {
-                    Some(v) => v,
-                    None => continue,
-                };
-                let dist = super::super::distance::distance(query, v, self.config.metric);
-                let furthest = result.peek().map_or(f32::MAX, |dn| dn.dist);
-                if result.len() < ef || dist < furthest {
-                    candidates.push(DistNodeMin { dist, node_id: nb });
-                    result.push(DistNode { dist, node_id: nb });
-                    if result.len() > ef {
-                        result.pop();
-                    }
-                }
-            }
+            self.expand_shg_neighbors(
+                cand.node_id,
+                query,
+                &mut visited,
+                &mut candidates,
+                &mut result,
+                ef,
+            );
         }
 
+        self.collect_shg_results(&result, k)
+    }
+
+    /// 判断是否应因结果集已满且候选过远而停止搜索
+    fn should_break_by_ef(
+        &self,
+        result: &std::collections::BinaryHeap<super::super::distance::DistNode>,
+        cand: &super::super::distance::DistNodeMin,
+        ef: usize,
+    ) -> bool {
+        let furthest = result.peek().map_or(f32::MAX, |dn| dn.dist);
+        result.len() >= ef && cand.dist > furthest
+    }
+
+    /// 更新 Patience in Proximity 状态（关联函数，无需 self）
+    ///
+    /// 返回 (新最优距离, 新无改善计数, 是否触发早停)。
+    fn update_patience_state(
+        cand_dist: f32,
+        best_dist: f32,
+        no_improve_count: usize,
+        patience: usize,
+    ) -> (f32, usize, bool) {
+        if cand_dist < best_dist {
+            (cand_dist, 0, false)
+        } else {
+            let count = no_improve_count + 1;
+            (best_dist, count, count >= patience)
+        }
+    }
+
+    /// 扩展单个候选的邻居：遍历邻居并入队候选/结果集
+    fn expand_shg_neighbors(
+        &self,
+        node_id: NodeId,
+        query: &[f32],
+        visited: &mut crate::storage::vector::hnsw_ops::BitSet,
+        candidates: &mut std::collections::BinaryHeap<super::super::distance::DistNodeMin>,
+        result: &mut std::collections::BinaryHeap<super::super::distance::DistNode>,
+        ef: usize,
+    ) {
+        if let Some(neighbors) = self.get_neighbors_layer(node_id, 0)
+            && !neighbors.is_empty()
+        {
+            for &nb in &neighbors {
+                self.try_add_shg_candidate(nb, query, visited, candidates, result, ef);
+            }
+        }
+    }
+
+    /// 尝试将单个邻居加入 SHG 搜索的候选集与结果集
+    fn try_add_shg_candidate(
+        &self,
+        nb: NodeId,
+        query: &[f32],
+        visited: &mut crate::storage::vector::hnsw_ops::BitSet,
+        candidates: &mut std::collections::BinaryHeap<super::super::distance::DistNodeMin>,
+        result: &mut std::collections::BinaryHeap<super::super::distance::DistNode>,
+        ef: usize,
+    ) {
+        use super::super::distance::{DistNode, DistNodeMin};
+
+        if visited.set(nb) {
+            return;
+        }
+        let v = match self.get_vector(nb) {
+            Some(v) => v,
+            None => return,
+        };
+        let dist = super::super::distance::distance(query, v, self.config.metric);
+        let furthest = result.peek().map_or(f32::MAX, |dn| dn.dist);
+        if result.len() < ef || dist < furthest {
+            candidates.push(DistNodeMin { dist, node_id: nb });
+            result.push(DistNode { dist, node_id: nb });
+            if result.len() > ef {
+                result.pop();
+            }
+        }
+    }
+
+    /// 收集 SHG 搜索结果并按距离排序、截断至 k 个
+    fn collect_shg_results(
+        &self,
+        result: &std::collections::BinaryHeap<super::super::distance::DistNode>,
+        k: usize,
+    ) -> Vec<(VectorId, f32)> {
         let mut result_vec: Vec<(VectorId, f32)> = result
             .iter()
             .filter_map(|dn| {

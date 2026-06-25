@@ -178,8 +178,8 @@ impl WhenCondition {
             return true;
         }
         // 解析 ${var.path} == value
-        if condition.starts_with("${") {
-            if let Some(end) = condition.find('}') {
+        if condition.starts_with("${")
+            && let Some(end) = condition.find('}') {
                 let var_path = &condition[2..end];
                 // H69 修复：检查 end + 1 是否越界
                 let rest = if end + 1 < condition.len() {
@@ -198,7 +198,6 @@ impl WhenCondition {
                 }
                 return false;
             }
-        }
         condition == "true"
     }
 

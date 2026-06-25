@@ -180,14 +180,13 @@ impl QueryPlanner {
             }
             if let Value::Object(fields) = conditions {
                 for (_field, cond) in fields {
-                    if let Value::Object(_) = cond {
-                        if cond.get("$or").is_some()
+                    if let Value::Object(_) = cond
+                        && (cond.get("$or").is_some()
                             || cond.get("$and").is_some()
-                            || cond.get("$not").is_some()
+                            || cond.get("$not").is_some())
                         {
                             return false;
                         }
-                    }
                 }
             }
         }

@@ -145,13 +145,12 @@ impl RegionManager {
         match format::decode_record(payload) {
             Ok(format::Record::Insert { key, value, .. }) => {
                 meta.key_zone.update(key);
-                if let Some(row) = parse_value_to_json(value) {
-                    if let Some(obj) = row.as_object() {
+                if let Some(row) = parse_value_to_json(value)
+                    && let Some(obj) = row.as_object() {
                         for (field, val) in obj {
                             meta.field_zone.update_from_value(field, val);
                         }
                     }
-                }
             }
             Ok(_) => {}
             Err(e) => {

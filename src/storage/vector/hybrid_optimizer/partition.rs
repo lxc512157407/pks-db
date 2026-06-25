@@ -51,8 +51,8 @@ impl BalancedPartition {
                 }
             }
 
-            if !assigned {
-                if let Some(min_part) = partition_counts
+            if !assigned
+                && let Some(min_part) = partition_counts
                     .iter()
                     .enumerate()
                     .min_by_key(|&(_, &c)| c)
@@ -61,7 +61,6 @@ impl BalancedPartition {
                     partition_counts[min_part] += 1;
                     results.push((assignments[orig_idx].0, min_part));
                 }
-            }
         }
 
         results

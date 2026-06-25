@@ -58,8 +58,8 @@ pub(crate) fn compute_g_precomp(curve: &Sm9Curve, master_public: &EcPoint2) -> F
     let key = g_precomp_cache_key(master_public);
     let cache = G_PRECOMP_CACHE.get_or_init(|| Mutex::new(Vec::new()));
 
-    if let Ok(mut entries) = cache.lock() {
-        if let Some(pos) = entries
+    if let Ok(mut entries) = cache.lock()
+        && let Some(pos) = entries
             .iter()
             .position(|(cached_key, _)| *cached_key == key)
         {
@@ -67,7 +67,6 @@ pub(crate) fn compute_g_precomp(curve: &Sm9Curve, master_public: &EcPoint2) -> F
             entries.insert(0, (key, value));
             return value;
         }
-    }
 
     let g1 = g1_generator(curve);
     let value = super::pairing::sm9_pairing(&g1, master_public, curve);
@@ -137,12 +136,16 @@ impl Sm9MasterKey {
 
     /// 为用户标识生成私钥
     /// dB = [(ks + h1)^{-1} mod n] · G
+    ///
+    /// 国标要求 h1 = H1(ID || hid)，hid=0x01 为签名标识（GB/T 38635.1-2020 §6.2）
     pub fn generate_user_key(&self, id: &[u8]) -> PksResult<Sm9UserKey> {
         let curve = &self.curve;
         let g = g1_generator(curve);
 
-        // h1 = H1(ID)
-        let h1 = hash_to_scalar(id, &curve.n)?;
+        // h1 = H1(ID || hid)，hid=0x01 为签名场景标识
+        let mut h1_input = id.to_vec();
+        h1_input.push(0x01);
+        let h1 = hash_to_scalar(&h1_input, &curve.n)?;
 
         // t1 = ks + h1 mod n
         let t1 = self.master_private.add_mod(&h1, &curve.n);

@@ -60,22 +60,40 @@ impl TextPostingIndex {
     /// BM25 搜索：返回 top-K (doc_id, score) 按分数降序
     /// B31/B32: 改为 &self 让多个并发搜索可共享 read 锁。
     pub fn search(&self, query: &str, k: usize) -> Vec<(u64, f32)> {
+        self.record_query_history(query);
+
+        let tokens = self.tokenize_and_expand(query);
+        if tokens.is_empty() {
+            return vec![];
+        }
+
+        let scores = self.collect_term_scores(&tokens);
+
+        let mut result: Vec<(u64, f32)> = scores.into_iter().collect();
+        result.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(Ordering::Equal));
+        result.truncate(k);
+        result
+    }
+
+    /// 记录查询历史（环形截断）并同步到全局查询预测器。
+    fn record_query_history(&self, query: &str) {
         const MAX_QUERY_HISTORY: usize = 1000;
-        {
-            if let Ok(mut history) = self.data.query_history.lock() {
-                if history.len() >= MAX_QUERY_HISTORY {
-                    let drain_count = history.len() - MAX_QUERY_HISTORY + 1;
-                    history.drain(0..drain_count);
-                }
-                history.push(query.to_string());
+        if let Ok(mut history) = self.data.query_history.lock() {
+            if history.len() >= MAX_QUERY_HISTORY {
+                let drain_count = history.len() - MAX_QUERY_HISTORY + 1;
+                history.drain(0..drain_count);
             }
+            history.push(query.to_string());
         }
 
         // A46: 记录查询 term 到预测器，用于预测热门 term（预取索引）
         if let Ok(mut predictor) = QUERY_PREDICTOR.write() {
             predictor.record(query);
         }
+    }
 
+    /// 分词、去重，并用预测的热门 term 做查询扩展，返回最终 term 列表。
+    fn tokenize_and_expand(&self, query: &str) -> Vec<String> {
         let tokens = tokenize(query);
         if tokens.is_empty() {
             return vec![];
@@ -94,67 +112,87 @@ impl TextPostingIndex {
                 tokens.push(term);
             }
         }
+        tokens
+    }
 
+    /// 遍历所有 term 的 posting list，计算 BM25 分数并汇总到 scores map。
+    fn collect_term_scores(&self, tokens: &[String]) -> HashMap<u64, f32> {
         let mut scores: HashMap<u64, f32> = HashMap::new();
-
-        for term in &tokens {
-            let posting_list = match self.data.postings.get(term) {
-                Some(p) => p,
-                None => continue,
+        for term in tokens {
+            let Some(posting_list) = self.data.postings.get(term) else {
+                continue;
             };
             let df = posting_list.len() as f64;
             let n = self.data.total_docs as f64;
             let idf = ((n - df + 0.5) / (df + 0.5) + 1.0).ln() as f32;
-
-            let threshold =
-                crate::storage::gpu::GPU_BM25_THRESHOLD.load(std::sync::atomic::Ordering::Relaxed);
-
-            if posting_list.len() >= threshold && self.params.variant == Bm25Variant::Classic {
-                let mut tf_vec = Vec::with_capacity(posting_list.len());
-                let mut dl_vec = Vec::with_capacity(posting_list.len());
-                let mut valid_postings: Vec<&Posting> = Vec::with_capacity(posting_list.len());
-                for posting in posting_list {
-                    let doc_len = match self.data.docs.get(&posting.doc_id) {
-                        Some(d) => d.len as f32,
-                        None => continue,
-                    };
-                    tf_vec.push(posting.tf as f32);
-                    dl_vec.push(doc_len);
-                    valid_postings.push(posting);
-                }
-                let batch_input = crate::storage::gpu::Bm25BatchInput {
-                    tf: tf_vec,
-                    doc_len: dl_vec,
-                };
-                let batch_params = crate::storage::gpu::Bm25BatchParams {
-                    k1: self.params.k1,
-                    b: self.params.b,
-                    avgdl: self.data.avg_doc_len as f32,
-                    idf,
-                };
-                let batch_scores =
-                    crate::storage::gpu::batch_bm25_score(&batch_input, &batch_params);
-                for (i, posting) in valid_postings.iter().enumerate() {
-                    *scores.entry(posting.doc_id).or_insert(0.0) += batch_scores[i];
-                }
-            } else {
-                for posting in posting_list {
-                    let doc_len = match self.data.docs.get(&posting.doc_id) {
-                        Some(d) => d.len as f32,
-                        None => continue,
-                    };
-                    let tf = posting.tf as f32;
-                    let avgdl = self.data.avg_doc_len as f32;
-                    let score = self.bm25_score(tf, doc_len, avgdl, idf);
-                    *scores.entry(posting.doc_id).or_insert(0.0) += score;
-                }
-            }
+            self.score_term(posting_list, idf, &mut scores);
         }
+        scores
+    }
 
-        let mut result: Vec<(u64, f32)> = scores.into_iter().collect();
-        result.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(Ordering::Equal));
-        result.truncate(k);
-        result
+    /// 对单个 term 的 posting list 评分：posting 量超阈值且 Classic 变体走 GPU 批量路径，否则走 CPU 标量路径。
+    fn score_term(&self, posting_list: &[Posting], idf: f32, scores: &mut HashMap<u64, f32>) {
+        let threshold =
+            crate::storage::gpu::GPU_BM25_THRESHOLD.load(std::sync::atomic::Ordering::Relaxed);
+
+        if posting_list.len() >= threshold && self.params.variant == Bm25Variant::Classic {
+            self.score_term_via_gpu(posting_list, idf, scores);
+        } else {
+            self.score_term_via_cpu(posting_list, idf, scores);
+        }
+    }
+
+    /// GPU 批量评分路径：收集 tf/doc_len 向量后调用批量 BM25 内核。
+    fn score_term_via_gpu(
+        &self,
+        posting_list: &[Posting],
+        idf: f32,
+        scores: &mut HashMap<u64, f32>,
+    ) {
+        let mut tf_vec = Vec::with_capacity(posting_list.len());
+        let mut dl_vec = Vec::with_capacity(posting_list.len());
+        let mut valid_postings: Vec<&Posting> = Vec::with_capacity(posting_list.len());
+        for posting in posting_list {
+            let Some(d) = self.data.docs.get(&posting.doc_id) else {
+                continue;
+            };
+            tf_vec.push(posting.tf as f32);
+            dl_vec.push(d.len as f32);
+            valid_postings.push(posting);
+        }
+        let batch_input = crate::storage::gpu::Bm25BatchInput {
+            tf: tf_vec,
+            doc_len: dl_vec,
+        };
+        let batch_params = crate::storage::gpu::Bm25BatchParams {
+            k1: self.params.k1,
+            b: self.params.b,
+            avgdl: self.data.avg_doc_len as f32,
+            idf,
+        };
+        let batch_scores = crate::storage::gpu::batch_bm25_score(&batch_input, &batch_params);
+        for (i, posting) in valid_postings.iter().enumerate() {
+            *scores.entry(posting.doc_id).or_insert(0.0) += batch_scores[i];
+        }
+    }
+
+    /// CPU 标量评分路径：逐条计算 BM25 分数。
+    fn score_term_via_cpu(
+        &self,
+        posting_list: &[Posting],
+        idf: f32,
+        scores: &mut HashMap<u64, f32>,
+    ) {
+        let avgdl = self.data.avg_doc_len as f32;
+        for posting in posting_list {
+            let Some(d) = self.data.docs.get(&posting.doc_id) else {
+                continue;
+            };
+            let tf = posting.tf as f32;
+            let doc_len = d.len as f32;
+            let score = self.bm25_score(tf, doc_len, avgdl, idf);
+            *scores.entry(posting.doc_id).or_insert(0.0) += score;
+        }
     }
 
     fn bm25_score(&self, tf: f32, doc_len: f32, avgdl: f32, idf: f32) -> f32 {

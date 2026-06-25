@@ -33,6 +33,9 @@ pub(crate) fn serialize_row(row: &Row, _table: &str) -> Vec<u8> {
 /// 即使 `row.field_names` 非空（可能由 `hashmap_to_row` 从数据推断而来），
 /// 也强制使用自描述格式（FORMAT_BINCODE），确保字段名内嵌于字节流中，
 /// rollback/重启后无需外部 schema 即可正确恢复。
+// 铁律 10 调查结论：已被 insert/update 路径调用（schema-aware 序列化）。
+// 当表无注册 schema 时，调用方传 schema_available=false 强制自描述格式，
+// 避免 rollback/重启后 V2 格式因无 schema 而丢字段名。
 pub(crate) fn serialize_row_safe(row: &Row, schema_available: bool) -> Vec<u8> {
     serialize_row_inner(row, schema_available)
 }

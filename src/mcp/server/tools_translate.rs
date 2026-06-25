@@ -26,8 +26,8 @@ pub(crate) fn translate_filter_value(v: &Value) -> Value {
         Value::Object(map) => {
             // 逻辑运算符 $and/$or/$nor：递归翻译嵌套元素
             for logical in &["$and", "$or", "$nor"] {
-                if map.len() == 1 && map.contains_key(*logical) {
-                    if let Some(arr) = map[*logical].as_array() {
+                if map.len() == 1 && map.contains_key(*logical)
+                    && let Some(arr) = map[*logical].as_array() {
                         let new_arr: Vec<Value> = arr
                             .iter()
                             .map(|item| match item {
@@ -46,7 +46,6 @@ pub(crate) fn translate_filter_value(v: &Value) -> Value {
                         new_map.insert((*logical).to_string(), Value::Array(new_arr));
                         return Value::Object(new_map);
                     }
-                }
             }
 
             // $not：递归翻译

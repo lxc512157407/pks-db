@@ -174,7 +174,7 @@ impl WalReader {
         self.pos += 2;
         self.ensure_remaining(end, table_len, "WAL table string truncated")?;
         let table = std::str::from_utf8(&self.data[self.pos..self.pos + table_len])
-            .map_err(|e| Self::invalid_data(&format!("WAL table string invalid UTF-8: {}", e)))?
+            .map_err(|e| Self::invalid_data(&format!("WAL table string invalid UTF-8: {e}")))?
             .to_string();
         self.pos += table_len;
         Ok(table)

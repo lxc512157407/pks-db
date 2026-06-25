@@ -67,16 +67,14 @@ impl PksDbBuilder {
     /// 构建 PksDb。
     pub fn build(mut self) -> PksResult<PksDb> {
         // A-82-6: 若用户未显式设置 registry，尝试从数据目录的 pks.toml 加载 PluginConfig。
-        if !self.registry_explicit {
-            if let Some(ref path) = self.path {
+        if !self.registry_explicit
+            && let Some(ref path) = self.path {
                 let cfg_path = path.join("pks.toml");
-                if cfg_path.exists() {
-                    if let Ok(config) = crate::config::PksConfig::load(&cfg_path) {
+                if cfg_path.exists()
+                    && let Ok(config) = crate::config::PksConfig::load(&cfg_path) {
                         self.registry = Arc::new(PluginRegistry::from_config(&config.plugins));
                     }
-                }
             }
-        }
         let storage = self.create_storage()?;
         PksDb::from_components(storage, self.registry, self.path)
     }

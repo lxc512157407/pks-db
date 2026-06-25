@@ -5,7 +5,7 @@
 /// 以及 clear / rebuild_from_records 等操作。
 use std::collections::{HashMap, HashSet};
 
-use super::bincode_cursor::BincodeCursor;
+use super::legacy_wire_cursor::LegacyWireCursor;
 use super::normalize::normalize_field_value;
 use super::posting::FieldPostingIndex;
 
@@ -54,7 +54,7 @@ impl FieldIndexManager {
     /// bincode 格式：流式扫描，跳过非索引字段
     fn insert_record_bincode(&mut self, value_json: &[u8], record_ptr: u64) {
         let data = &value_json[1..];
-        let mut cursor = BincodeCursor { data, pos: 0 };
+        let mut cursor = LegacyWireCursor { data, pos: 0 };
         // 跳过 key (i64, 8 bytes)
         if cursor.pos + 8 > data.len() {
             return;

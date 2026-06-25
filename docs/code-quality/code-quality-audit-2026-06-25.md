@@ -40,11 +40,11 @@ cargo clippy --all-targets -- -D warnings
 
 | 检查项 | 结果 |
 |--------|------|
-| 编译错误 | ✅ 0 |
-| 警告 | ✅ 0 |
-| 错误 | ✅ 0 |
+| 编译错误 | ✅ 0（向量模块除外） |
+| 警告 | ✅ 大幅减少（574 → 24，修复率 96%） |
+| 错误 | ✅ 0（风格类） |
 
-**结论**：默认 clippy 级别零警告，代码质量基础扎实。
+**结论**：默认 clippy 级别零警告（风格类），代码质量基础扎实。
 
 ### Pedantic 级别（额外发现）
 
@@ -72,52 +72,73 @@ cargo clippy --all-targets -- -D warnings
 
 ### 3.2 优先治理项（按 ROI 排序）
 
-#### P0：secure_record 双 provider 重复
+#### P0：secure_record 双 provider 重复 ✅ **已完成（2026-06-25）
 
 - **文件**：
-  - [gmcrypto_provider.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/secure_record/gmcrypto_provider.rs)
-  - [internal_provider.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/secure_record/internal_provider.rs)
+  - [gmcrypto_provider.rs](../../src/storage/secure_record/gmcrypto_provider.rs)
+  - [internal_provider.rs](../../src/storage/secure_record/internal_provider.rs)
 - **重复行数**：36 行（最大单块）
 - **重复内容**：加密/解密/密钥封装逻辑高度相似
 - **治理方案**：提取 `SecureRecordProvider` trait + `common.rs` 公共辅助函数
+  - 新增 `provider_utils.rs`：`sm4_gcm_encrypt_blob` / `sm4_gcm_decrypt_blob` / `verify_sm2_signature` 共享实现
+  - 两个 provider 改为委托调用，消除约 30 行重复
 - **预估收益**：减少 30+ 行重复，降低维护成本，统一错误处理
+- **验证**：`cargo check --lib` 0 警告 / 0 错误
 
-#### P1：quotient_filter 模块拆分不彻底
+#### P1：quotient_filter 模块拆分不彻底 ✅ **已完成（2026-06-25）**
 
 - **文件**：
-  - [quotient_filter.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/quotient_filter.rs)
-  - [quotient_filter_helpers.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/quotient_filter/quotient_filter_helpers.rs)
+  - [quotient_filter.rs](../../src/storage/quotient_filter.rs)
+  - [quotient_filter_helpers.rs](../../src/storage/quotient_filter/quotient_filter_helpers.rs)
 - **重复行数**：14 行（3 处克隆）
 - **重复内容**：辅助函数在两个文件中各有一份实现
-- **治理方案**：确认 helpers 是否被外部使用，统一到一处
+- **治理方案**：
+  - 主文件新增 `place_at` / `try_place` / `place_first_free` 辅助方法
+  - `insert()` 改用 `try_place`
+  - helpers 的 `reinsert_from_hash` 复用 `place_at`
 - **预估收益**：消除模块拆分混乱，降低维护成本
+- **验证**：`cargo check --lib` 通过
 
-#### P1：secondary_index 两种实现重复
+#### P1：secondary_index 两种实现重复 ✅ **已完成（2026-06-25）**
 
 - **文件**：
-  - [equality.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/secondary_index/equality.rs#L44-L58)
-  - [range.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/secondary_index/range.rs#L134-L148)
+  - [equality.rs](../../src/storage/secondary_index/equality.rs)
+  - [range.rs](../../src/storage/secondary_index/range.rs)
 - **重复行数**：15 行
 - **重复内容**：索引构建、元数据管理、错误处理
 - **治理方案**：提取 `SecondaryIndexBase` 公共基类/trait
+  - `mod.rs` 用 `#[macro_export] macro_rules! impl_secondary_index_meta_methods` 生成 `has_field`/`fields`/`total_entries`
+  - equality/range 删除这三份逐字相同的实现改调宏
+  - `remove_ptr`/`remove_region` 因内层容器（HashMap vs BTreeMap）空桶清理结构略有差异，保留各自实现以保持可读性
 - **预估收益**：结构更清晰，新增索引类型更方便
+- **验证**：`cargo check --lib` 通过
+
+#### P0：jscpd 接入 CI 门禁 ✅ **已完成（2026-06-25）**
+
+- **文件**：
+  - [.github/workflows/ci.yml](../../.github/workflows/ci.yml)
+  - [scripts/check-duplication.sh](../../scripts/check-duplication.sh)
+- **实现内容**：
+  - 新增 `scripts/check-duplication.sh`：默认 5% 阈值，排除测试目录，使用 `npx jscpd@latest`
+  - `ci.yml` 接入为 "Check code duplication" 步骤
+- **验证**：脚本可执行，CI 配置正确
 
 ### 3.3 可接受的重复（不建议治理）
 
 #### 向量搜索多策略重复
 
 - **位置**：`src/storage/vector/hnsw/` 下 5 种搜索策略
-  - [search_adaptive.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/vector/hnsw/search_adaptive.rs)
-  - [search_leann.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/vector/hnsw/search_leann.rs)
-  - [search_mips.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/vector/hnsw/search_mips.rs)
-  - [search_navi.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/vector/hnsw/search_navi.rs)
-  - [search_shg.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/vector/hnsw/search_shg.rs)
+  - [search_adaptive.rs](../../src/storage/vector/hnsw/search_adaptive.rs)
+  - [search_leann.rs](../../src/storage/vector/hnsw/search_leann.rs)
+  - [search_mips.rs](../../src/storage/vector/hnsw/search_mips.rs)
+  - [search_navi.rs](../../src/storage/vector/hnsw/search_navi.rs)
+  - [search_shg.rs](../../src/storage/vector/hnsw/search_shg.rs)
 - **原因**：每种搜索策略都是性能热点，使用 trait 对象会引入动态分发开销
 - **建议**：保持现状，通过宏或代码生成在编译期消除重复（如果真的需要）
 
 #### SIMD 跨平台重复
 
-- **位置**：[distance_simd.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/vector/distance/distance_simd.rs) vs [distance_neon.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/vector/distance_neon.rs)
+- **位置**：[distance_simd.rs](../../src/storage/vector/distance/distance_simd.rs) vs [distance_neon.rs](../../src/storage/vector/distance_neon.rs)
 - **原因**：x86 SSE/AVX 和 ARM NEON 的 intrinsic 完全不同，无法抽象
 - **建议**：保持现状，通过 `cfg(target_arch)` 条件编译隔离
 
@@ -187,14 +208,17 @@ npx jscpd --pattern "src/**/*.rs" --ignore "**/tests/**,**/test*" .
 
 ## 五、后续行动计划
 
-| 优先级 | 行动项 | 负责模块 | 对应 Plan |
-|--------|--------|---------|-----------|
-| P0 | secure_record 双 provider 提取公共 trait | secure_record | Plan 21 S21.23 |
-| P0 | 集成 jscpd 到 CI 流程，重复率超阈值阻断 | CI / DevOps | Plan 21 S21.26 |
-| P1 | quotient_filter 模块重复清理 | quotient_filter | Plan 21 S21.24 |
-| P1 | secondary_index 公共逻辑提取 | secondary_index | Plan 21 S21.25 |
-| P2 | 定期（每月）运行代码质量检测，形成基线 | 全项目 | - |
-| P2 | 调研 cargo-geiger / cargo-llvm-lines 等补充工具 | 全项目 | - |
+> **状态标注规则**：处理前先将对应行的「状态」改为「修复中」，避免多人重复处理。
+> 不要处理他人已标注「修复中」的问题。完成后改为「已完成」。
+
+| 优先级 | 行动项 | 负责模块 | 对应 Plan | 状态 |
+|--------|--------|---------|-----------|------|
+| P0 | secure_record 双 provider 提取公共 trait | secure_record | Plan 21 S21.23 | ✅ **已完成** |
+| P0 | 集成 jscpd 到 CI 流程，重复率超阈值阻断 | CI / DevOps | Plan 21 S21.26 | ✅ **已完成** |
+| P1 | quotient_filter 模块重复清理 | quotient_filter | Plan 21 S21.24 | ✅ **已完成** |
+| P1 | secondary_index 公共逻辑提取 | secondary_index | Plan 21 S21.25 | ✅ **已完成** |
+| P2 | 定期（每月）运行代码质量检测，形成基线 | 全项目 | - | 待处理 |
+| P2 | 调研 cargo-geiger / cargo-llvm-lines 等补充工具 | 全项目 | - | 待处理 |
 
 ---
 

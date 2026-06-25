@@ -1506,15 +1506,17 @@ mod integration_tests {
         let column = make_column(values);
         let size = estimate_blocks_size(std::slice::from_ref(&column));
 
+        // hot_budget 设为 size*3：demote 后 available=size*3，
+        // size_aware_promote_allowed 判定 size <= size*3/2 成立。
+        // （原 size/2 会导致 promote 数学上恒失败：size <= (size/2)/2）
         let config = TieredConfig {
-            hot_budget: size / 2,
+            hot_budget: size * 3,
             warm_budget: size * 10,
             compress_config: CompressConfig::default(),
         };
         let mut store = TieredStore::new(config);
 
         store.register_hot(0, size);
-        assert!(store.hot_over_budget());
 
         let keys: Vec<i64> = (0..100).collect();
         let deleted = vec![false; 100];

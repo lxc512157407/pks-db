@@ -42,15 +42,15 @@ impl HourglassSketch {
     /// 为 Stage 1 的第 r 行计算列索引
     fn stage1_col(&self, r: usize, edge_key: &str) -> usize {
         let seed = match r {
-            0 => 0xcbf29ce484222325,
-            1 => 0x9e3779b97f4a7c15,
-            2 => 0xc6a4a7935bd1e995,
-            _ => (0x100000001b3_u64).wrapping_add(r as u64),
+            0 => 0xcbf2_9ce4_8422_2325,
+            1 => 0x9e37_79b9_7f4a_7c15,
+            2 => 0xc6a4_a793_5bd1_e995,
+            _ => (0x1_0000_0001_b3_u64).wrapping_add(r as u64),
         };
         let mut hash = seed;
         for &byte in edge_key.as_bytes() {
             hash ^= byte as u64;
-            hash = hash.wrapping_mul(0x100000001b3);
+            hash = hash.wrapping_mul(0x1_0000_0001_b3);
         }
         (hash % self.config.cols as u64) as usize
     }
@@ -58,15 +58,15 @@ impl HourglassSketch {
     /// 为 Stage 2 的第 r 行计算列索引
     fn stage2_col(&self, r: usize, edge_key: &str) -> usize {
         let seed = match r {
-            0 => 0x9e3779b97f4a7c15,
-            1 => 0xcbf29ce484222325,
-            2 => 0xdeadbeefdeadbeef,
-            _ => 0xc6a4a7935bd1e995_u64.wrapping_add(r as u64),
+            0 => 0x9e37_79b9_7f4a_7c15,
+            1 => 0xcbf2_9ce4_8422_2325,
+            2 => 0xdead_beef_dead_beef,
+            _ => 0xc6a4_a793_5bd1_e995_u64.wrapping_add(r as u64),
         };
         let mut hash = seed;
         for &byte in edge_key.as_bytes() {
             hash ^= byte as u64;
-            hash = hash.wrapping_mul(0x100000001b3);
+            hash = hash.wrapping_mul(0x1_0000_0001_b3);
         }
         (hash % self.config.heavy_cols as u64) as usize
     }
@@ -143,11 +143,10 @@ impl HourglassSketch {
         // 先查 Stage 2（精确）
         for r in 0..self.config.heavy_rows {
             let c = self.stage2_col(r, &key);
-            if let Some(entry) = &self.stage2[r][c] {
-                if entry.src == src && entry.dst == dst {
+            if let Some(entry) = &self.stage2[r][c]
+                && entry.src == src && entry.dst == dst {
                     return entry.weight;
                 }
-            }
         }
 
         // Stage 1: 取最小值（CM Sketch 标准查询）
@@ -171,8 +170,8 @@ impl HourglassSketch {
         // 检查 Stage 2
         for r in 0..self.config.heavy_rows {
             let c = self.stage2_col(r, &key);
-            if let Some(entry) = &self.stage2[r][c] {
-                if entry.src == src && entry.dst == dst {
+            if let Some(entry) = &self.stage2[r][c]
+                && entry.src == src && entry.dst == dst {
                     return EdgeQueryResult {
                         src: src.to_string(),
                         dst: dst.to_string(),
@@ -180,7 +179,6 @@ impl HourglassSketch {
                         is_heavy: true,
                     };
                 }
-            }
         }
 
         let est = self.query_edge_weight(src, dst);

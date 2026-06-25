@@ -93,11 +93,10 @@ impl super::PksEngine {
                         f(&slice[value_start..value_end]);
                     }
                 });
-            if res.is_err() {
-                if let Ok(Some(value)) = self.read_value_at(offset, expected_ns) {
+            if res.is_err()
+                && let Ok(Some(value)) = self.read_value_at(offset, expected_ns) {
                     f(&value);
                 }
-            }
         }
         Ok(())
     }

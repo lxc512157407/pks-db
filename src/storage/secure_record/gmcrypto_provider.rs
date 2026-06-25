@@ -1,11 +1,13 @@
 //! GmCryptoProvider：纯 Rust 国密库 Provider
 //!
 //! 使用 gmcrypto-core 的 SM4-GCM，保留项目内置 CryptoGuard 的 SM3/SM2，并接入 SM9 DEK 封装/解封。
+//! SM4-GCM blob 封装与 SM2 验签委托 provider_utils 共享实现（铁律 22）。
 
-use super::internal_provider::verify_sm2_signature;
 use super::provider::CryptoProvider;
-use super::provider_utils::{load_sm4_key_from_env, sm4_gcm_decrypt, sm4_gcm_encrypt};
-use super::types::{ENC_SM4_GCM, EncryptedBlob};
+use super::provider_utils::{
+    load_sm4_key_from_env, sm4_gcm_decrypt_blob, sm4_gcm_encrypt_blob, verify_sm2_signature,
+};
+use super::types::EncryptedBlob;
 use crate::crypto::sm9::{Sm9MasterKey, Sm9UserKey, sm9_unwrap, sm9_wrap};
 use crate::error::{PksError, PksResult};
 use crate::storage::CryptoGuard;
@@ -78,10 +80,7 @@ impl CryptoProvider for GmCryptoProvider {
         plaintext: &[u8],
         aad: &[u8],
     ) -> PksResult<EncryptedBlob> {
-        Ok(EncryptedBlob {
-            alg: ENC_SM4_GCM,
-            ciphertext: sm4_gcm_encrypt(key, plaintext, aad)?,
-        })
+        sm4_gcm_encrypt_blob(key, plaintext, aad)
     }
 
     fn sm4_gcm_decrypt_with_key(
@@ -90,10 +89,7 @@ impl CryptoProvider for GmCryptoProvider {
         blob: &EncryptedBlob,
         aad: &[u8],
     ) -> PksResult<Vec<u8>> {
-        if blob.alg != ENC_SM4_GCM {
-            return Err(PksError::StorageError("不支持的加密算法".into()));
-        }
-        sm4_gcm_decrypt(key, aad, &blob.ciphertext)
+        sm4_gcm_decrypt_blob(key, blob, aad)
     }
 
     fn sm2_sign(&self, data: &[u8]) -> PksResult<Vec<u8>> {

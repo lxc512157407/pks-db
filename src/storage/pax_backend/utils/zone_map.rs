@@ -111,16 +111,14 @@ pub fn block_may_match(
     field_index: &HashMap<String, usize>,
 ) -> bool {
     for (field_name, filter_value) in filters {
-        if let Some(&col_idx) = field_index.get(field_name) {
-            if col_idx < block.columns.len() {
-                if let Some(ref zm) = block.columns[col_idx].zone_map {
+        if let Some(&col_idx) = field_index.get(field_name)
+            && col_idx < block.columns.len()
+                && let Some(ref zm) = block.columns[col_idx].zone_map {
                     let cv = json_to_column_value(filter_value);
                     if !zm.may_contain(&cv) {
                         return false;
                     }
                 }
-            }
-        }
     }
     true
 }

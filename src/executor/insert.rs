@@ -56,11 +56,10 @@ impl DsqpExecutor {
             .write()
             .map_err(|e| PksError::Internal(format!("获取索引重建写锁失败: {}", e)))?;
         for (key, values) in &batch_refs {
-            if let Some(ttl_secs) = req.ttl {
-                if ttl_secs > 0 {
+            if let Some(ttl_secs) = req.ttl
+                && ttl_secs > 0 {
                     cache::register_ttl(&req.table, *key, ttl_secs);
                 }
-            }
             self.index_vector_if_present(&req.table, *key, values)?;
             self.index_text_if_present(&req.table, *key, values);
             if let Some(row) = self.storage.get(&req.table, *key)? {
@@ -190,17 +189,14 @@ impl DsqpExecutor {
             .or_else(|| values.get("body"))
             .or_else(|| values.get("description"))
             .or_else(|| values.get("title"));
-        if let Some(text_val) = text_val {
-            if let Some(text) = text_val.as_str() {
-                if !text.is_empty() {
-                    if let Ok(mut indexes) = self.text_indexes.write() {
+        if let Some(text_val) = text_val
+            && let Some(text) = text_val.as_str()
+                && !text.is_empty()
+                    && let Ok(mut indexes) = self.text_indexes.write() {
                         let index = indexes
                             .entry(table.to_string())
                             .or_insert_with(TextPostingIndex::new);
                         index.insert_doc(key as u64, text);
                     }
-                }
-            }
-        }
     }
 }

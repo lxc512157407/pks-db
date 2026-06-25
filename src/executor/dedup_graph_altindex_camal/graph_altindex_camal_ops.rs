@@ -123,14 +123,13 @@ impl DsqpExecutor {
                 });
             }
             for entry in entries {
-                if let Some(map) = entry.as_object() {
-                    if let (Some(k), Some(v)) = (
+                if let Some(map) = entry.as_object()
+                    && let (Some(k), Some(v)) = (
                         map.get("key").and_then(|v| v.as_i64()),
                         map.get("value").and_then(|v| v.as_u64()),
                     ) {
                         idx.insert(k, v as usize);
                     }
-                }
             }
         }
 

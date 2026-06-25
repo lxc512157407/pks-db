@@ -85,6 +85,9 @@ impl RelationGraph {
     /// 展开邻居边：遍历 edges，构建新路径，按 via_key 优先级分类。
     /// current_path 为 None 时表示初始展开（创建单跳路径），否则追加到已有路径。
     /// 命中 target 且 via_key 完全匹配时直接返回；否则将路径加入 queue。
+    ///
+    /// 编排逻辑（满足铁律 3）：路径构造委托给 `append_hop`，命中/分流判定
+    /// 委托给 `classify_path`，入队委托给 `enqueue_paths`，本函数仅做循环与短路。
     fn expand_neighbors(
         edges: &[RelationEdge],
         current_path: Option<&[JoinHop]>,
@@ -96,61 +99,85 @@ impl RelationGraph {
         let mut preferred = Vec::new();
         let mut others = Vec::new();
         for e in edges {
+            // 已有路径且目标表已访问 → 跳过防环。
             if current_path.is_some() && visited.contains(&e.target_table) {
                 continue;
             }
-            let new_path = match current_path {
-                Some(cp) => {
-                    let mut p = cp.to_vec();
-                    p.push(JoinHop {
-                        table: e.target_table.clone(),
-                        source_key: e.source_key.clone(),
-                        target_key: e.target_key.clone(),
-                    });
-                    p
-                }
-                None => vec![JoinHop {
-                    table: e.target_table.clone(),
-                    source_key: e.source_key.clone(),
-                    target_key: e.target_key.clone(),
-                }],
-            };
-            // 命中目标表
-            if e.target_table == target {
-                if let Some(vk) = via_key {
-                    if e.source_key == vk {
-                        return Some(new_path);
-                    }
-                    preferred.push(new_path);
-                    continue;
-                }
-                return Some(new_path);
-            }
-            // 按 via_key 分流
-            if let Some(vk) = via_key {
-                if e.source_key == vk {
-                    preferred.push(new_path);
-                } else {
-                    others.push(new_path);
-                }
-            } else {
-                others.push(new_path);
+            let new_path = append_hop(current_path, e);
+            // 按 (是否命中 target, via_key 匹配) 分流；命中且完全匹配则直接返回。
+            if let Some(hit) = classify_path(&new_path, e, target, via_key, &mut preferred, &mut others) {
+                return Some(hit);
             }
         }
-        // 优先路径入队
-        for p in preferred {
-            visited.insert(p.last().unwrap().table.clone());
-            queue.push_back(p);
-        }
-        // 普通路径去重入队
-        for p in others {
-            if !visited.contains(&p.last().unwrap().table) {
-                visited.insert(p.last().unwrap().table.clone());
-                queue.push_back(p);
-            }
-        }
+        enqueue_paths(preferred, true, visited, queue);
+        enqueue_paths(others, false, visited, queue);
         None
     }
+}
+
+/// 追加一跳到 current_path（None 时创建单跳路径）。
+fn append_hop(current_path: Option<&[JoinHop]>, e: &RelationEdge) -> Vec<JoinHop> {
+    let hop = JoinHop {
+        table: e.target_table.clone(),
+        source_key: e.source_key.clone(),
+        target_key: e.target_key.clone(),
+    };
+    match current_path {
+        Some(cp) => {
+            let mut p = cp.to_vec();
+            p.push(hop);
+            p
+        }
+        None => vec![hop],
+    }
+}
+
+/// 判定一条新路径的归属：命中 target 且 via_key 完全匹配 → 返回该路径（直接命中）；
+/// 否则按 via_key 分流到 preferred/others。返回 Some 表示命中，None 表示继续。
+fn classify_path(
+    new_path: &[JoinHop],
+    e: &RelationEdge,
+    target: &str,
+    via_key: Option<&str>,
+    preferred: &mut Vec<Vec<JoinHop>>,
+    others: &mut Vec<Vec<JoinHop>>,
+) -> Option<Vec<JoinHop>> {
+    // 命中目标表。
+    if e.target_table == target {
+        if let Some(vk) = via_key {
+            if e.source_key == vk {
+                return Some(new_path.to_vec());
+            }
+            preferred.push(new_path.to_vec());
+            return None;
+        }
+        return Some(new_path.to_vec());
+    }
+    // 非命中：按 via_key 分流到优先或普通队列。
+    match via_key {
+        Some(vk) if e.source_key == vk => preferred.push(new_path.to_vec()),
+        _ => others.push(new_path.to_vec()),
+    }
+    None
+}
+
+/// 将路径批量入队，可选强制标记 visited（preferred 总是入队，others 需去重）。
+fn enqueue_paths(
+    paths: Vec<Vec<JoinHop>>,
+    force: bool,
+    visited: &mut std::collections::HashSet<String>,
+    queue: &mut std::collections::VecDeque<Vec<JoinHop>>,
+) {
+    for p in paths {
+        let dest = p.last().expect("路径至少含一跳").table.clone();
+        if force || !visited.contains(&dest) {
+            visited.insert(dest);
+            queue.push_back(p);
+        }
+    }
+}
+
+impl RelationGraph {
 
     /// BFS 查找从 source 到 target 的最短 JOIN 路径。
     /// via: 可选消歧映射 { table_name → join_key }，多条边可达时优先匹配 via 指定的 key。

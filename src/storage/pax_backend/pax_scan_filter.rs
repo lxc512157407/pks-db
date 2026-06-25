@@ -165,13 +165,12 @@ impl super::PaxTable {
         // 尝试 SIMD 路径
         if filter_cols.len() == 1 {
             let (col_idx, ref filter_cv) = filter_cols[0];
-            if let ColumnValue::Int64(target) = filter_cv {
-                if let Some(rows) =
+            if let ColumnValue::Int64(target) = filter_cv
+                && let Some(rows) =
                     Self::simd_scan_block(block, col_idx, *target, field_names_arc, num_fields)
                 {
                     return rows;
                 }
-            }
         }
         Self::scalar_scan_block(block, filter_cols, field_names_arc, num_fields)
     }

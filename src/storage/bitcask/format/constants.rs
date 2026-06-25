@@ -36,7 +36,11 @@ pub const TAG_VLOG_INSERT: u8 = 0x03;
 /// bit 7 = 加密标志
 pub const TAG_ENCRYPTED_BIT: u8 = 0x80;
 
-/// Value 格式标记：bincode 序列化（存于 value 第 1 字节）
+/// Value 格式标记：自描述行格式（存于 value 第 1 字节）
+///
+/// 历史命名：源自早期 bincode crate 序列化。当前写入路径已切换为自研紧凑编码
+///（`encode_self_describing_payload`：u32 num_fields + u16 name_len + CompactValue），
+/// 不再依赖 bincode crate。常量名保留以避免破坏磁盘格式标识的稳定性。
 pub const FORMAT_BINCODE: u8 = 0x01;
 /// Value 格式标记：V2 紧凑格式（无字段名 + bitmap，存于 value 第 1 字节）
 pub const FORMAT_V2: u8 = 0x02;

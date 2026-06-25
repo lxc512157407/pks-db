@@ -39,8 +39,6 @@ impl PksEngine {
 
     /// 从持久化 journal 恢复 namespace、hash index、live_keys、record_count 和字段索引。
     fn recover_runtime_state(&self) -> EngineResult<()> {
-        use crate::storage::bitcask::index::ReplaceResult;
-
         let records = self.regions.recovery_scan()?;
         for (payload, _) in &records {
             if let format::Record::Namespace {
@@ -63,17 +61,8 @@ impl PksEngine {
 
         for (payload, offset) in records {
             match format::decode_record(&payload)? {
-                format::Record::Insert {
-                    ns_id, key, value, ..
-                } => {
-                    if let Some(ns) = self.namespaces.read().get(&ns_id).cloned() {
-                        let result = ns.index.replace(key, offset, |_| None);
-                        ns.live_keys.write().insert(key.to_vec());
-                        if matches!(result, ReplaceResult::Inserted) {
-                            ns.record_count.fetch_add(1, Ordering::AcqRel);
-                        }
-                        ns.field_indexes.write().insert_record(value, offset);
-                    }
+                format::Record::Insert { ns_id, key, value, .. } => {
+                    self.apply_insert_recovery(ns_id, key, value, offset);
                 }
                 format::Record::VLogInsert {
                     ns_id,
@@ -83,35 +72,72 @@ impl PksEngine {
                     vlog_value_len,
                     ..
                 } => {
-                    if let Some(ns) = self.namespaces.read().get(&ns_id).cloned() {
-                        let result = ns.index.replace(key, offset, |_| None);
-                        ns.live_keys.write().insert(key.to_vec());
-                        if matches!(result, ReplaceResult::Inserted) {
-                            ns.record_count.fetch_add(1, Ordering::AcqRel);
-                        }
-                        let vref = crate::storage::bitcask::vlog::VLogRef {
-                            segment_id: vlog_segment,
-                            offset: vlog_offset,
-                            value_len: vlog_value_len,
-                        };
-                        if let Ok(vlog_value) = self.vlog.read(&vref) {
-                            ns.field_indexes.write().insert_record(&vlog_value, offset);
-                        }
-                    }
+                    self.apply_vlog_insert_recovery(
+                        ns_id, key, offset, vlog_segment, vlog_offset, vlog_value_len,
+                    );
                 }
                 format::Record::Remove { ns_id, key } => {
-                    if let Some(ns) = self.namespaces.read().get(&ns_id).cloned() {
-                        if let Some(old_offset) = ns.index.remove(key, |_| true) {
-                            ns.field_indexes.write().remove_by_ptr(old_offset);
-                            ns.live_keys.write().remove(key);
-                            ns.record_count.fetch_sub(1, Ordering::AcqRel);
-                        }
-                    }
+                    self.apply_remove_recovery(ns_id, key);
                 }
                 _ => {}
             }
         }
         Ok(())
+    }
+
+    /// 恢复 Insert 记录：重建索引、live_keys、record_count、字段索引。
+    fn apply_insert_recovery(&self, ns_id: u16, key: &[u8], value: &[u8], offset: u64) {
+        use crate::storage::bitcask::index::ReplaceResult;
+        let Some(ns) = self.namespaces.read().get(&ns_id).cloned() else {
+            return;
+        };
+        let result = ns.index.replace(key, offset, |_| None);
+        ns.live_keys.write().insert(key.to_vec());
+        if matches!(result, ReplaceResult::Inserted) {
+            ns.record_count.fetch_add(1, Ordering::AcqRel);
+        }
+        ns.field_indexes.write().insert_record(value, offset);
+    }
+
+    /// 恢复 VLogInsert 记录：索引同 Insert，值从 vlog 读取后再建字段索引。
+    fn apply_vlog_insert_recovery(
+        &self,
+        ns_id: u16,
+        key: &[u8],
+        offset: u64,
+        vlog_segment: u16,
+        vlog_offset: u32,
+        vlog_value_len: u32,
+    ) {
+        use crate::storage::bitcask::index::ReplaceResult;
+        let Some(ns) = self.namespaces.read().get(&ns_id).cloned() else {
+            return;
+        };
+        let result = ns.index.replace(key, offset, |_| None);
+        ns.live_keys.write().insert(key.to_vec());
+        if matches!(result, ReplaceResult::Inserted) {
+            ns.record_count.fetch_add(1, Ordering::AcqRel);
+        }
+        let vref = crate::storage::bitcask::vlog::VLogRef {
+            segment_id: vlog_segment,
+            offset: vlog_offset,
+            value_len: vlog_value_len,
+        };
+        if let Ok(vlog_value) = self.vlog.read(&vref) {
+            ns.field_indexes.write().insert_record(&vlog_value, offset);
+        }
+    }
+
+    /// 恢复 Remove 记录：从索引/live_keys 移除并递减计数。
+    fn apply_remove_recovery(&self, ns_id: u16, key: &[u8]) {
+        let Some(ns) = self.namespaces.read().get(&ns_id).cloned() else {
+            return;
+        };
+        if let Some(old_offset) = ns.index.remove(key, |_| true) {
+            ns.field_indexes.write().remove_by_ptr(old_offset);
+            ns.live_keys.write().remove(key);
+            ns.record_count.fetch_sub(1, Ordering::AcqRel);
+        }
     }
 
     pub fn open_memory() -> EngineResult<Self> {

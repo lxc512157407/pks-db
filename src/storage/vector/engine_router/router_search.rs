@@ -7,7 +7,22 @@ use super::router_core::VectorEngineRouter;
 
 impl VectorEngineRouter {
     /// 搜索 top-K（自动选择引擎）
+    ///
+    /// 编排逻辑（满足铁律 3）：引擎选择、搜索执行、统计更新分别委托给
+    /// `select_utune_engine` / `run_engine_search` / `finalize_search_stats`，
+    /// 本函数只负责串联流程。
     pub fn search(&self, query: &[f32], k: usize) -> Vec<(VectorId, f32)> {
+        let (effective_engine, utune_choice) = self.select_utune_engine();
+        self.log_quake_stats_debug(effective_engine);
+        let start = std::time::Instant::now();
+        let results = self.run_engine_search(effective_engine, query, k);
+        let latency_us = start.elapsed().as_micros() as u64;
+        self.finalize_search_stats(effective_engine, utune_choice, &results, k, latency_us);
+        results
+    }
+
+    /// 通过 UTune 选择生效引擎与候选索引（partition-aware 或普通 select）
+    fn select_utune_engine(&self) -> (EngineType, IndexCandidate) {
         // H43: select 需要 &mut self 更新 total_selections/epsilon，
         // 但临时 MutexGuard 在 select() 返回后立即释放，不持有锁做搜索。
         let (utune_choice, _is_explore) = if self.ivf_pq_trained {
@@ -21,46 +36,65 @@ impl VectorEngineRouter {
             IndexCandidate::IvfPq => EngineType::IvfPq,
             IndexCandidate::Flat => EngineType::Hnsw,
         };
-        let effective_engine = if utune_engine == EngineType::IvfPq && self.ivf_pq_trained {
+        let effective_engine = self.resolve_effective_engine(utune_engine);
+        (effective_engine, utune_choice)
+    }
+
+    /// 根据 utune 引擎与 IVF-PQ 训练状态解析最终生效引擎
+    fn resolve_effective_engine(&self, utune_engine: EngineType) -> EngineType {
+        if utune_engine == EngineType::IvfPq && self.ivf_pq_trained {
             EngineType::IvfPq
         } else if utune_engine == EngineType::Hnsw {
             EngineType::Hnsw
         } else {
             self.active_engine
-        };
-        // L24: quake_stats 仅用于 debug 日志，Release 模式下跳过计算避免热路径开销
-        #[cfg(debug_assertions)]
-        {
-            let quake_stats = self.quake.read().partition_stats();
-            let total_queries: u64 = quake_stats.iter().map(|s| s.query_count).sum();
-            let total_vectors: usize = quake_stats.iter().map(|s| s.vector_count).sum();
-            let max_distance = quake_stats
-                .iter()
-                .map(|s| s.avg_distance)
-                .fold(0.0f32, f32::max);
-            let hot_pid = quake_stats
-                .iter()
-                .max_by_key(|s| s.query_count)
-                .map(|s| s.partition_id)
-                .unwrap_or(0);
-            let latest_query = quake_stats
-                .iter()
-                .map(|s| s.last_query_time)
-                .max()
-                .unwrap_or(0);
-            tracing::debug!(
-                partition_count = quake_stats.len(),
-                total_queries,
-                total_vectors,
-                max_distance,
-                hot_partition_id = hot_pid,
-                latest_query_time = latest_query,
-                selected_engine = ?effective_engine,
-                "quake 分区统计与引擎选择"
-            );
         }
-        let start = std::time::Instant::now();
-        let results = match effective_engine {
+    }
+
+    /// Debug 模式下输出 quake 分区统计与引擎选择日志
+    /// L24: quake_stats 仅用于 debug 日志，Release 模式下跳过计算避免热路径开销
+    #[cfg(debug_assertions)]
+    fn log_quake_stats_debug(&self, effective_engine: EngineType) {
+        let quake_stats = self.quake.read().partition_stats();
+        let total_queries: u64 = quake_stats.iter().map(|s| s.query_count).sum();
+        let total_vectors: usize = quake_stats.iter().map(|s| s.vector_count).sum();
+        let max_distance = quake_stats
+            .iter()
+            .map(|s| s.avg_distance)
+            .fold(0.0f32, f32::max);
+        let hot_pid = quake_stats
+            .iter()
+            .max_by_key(|s| s.query_count)
+            .map(|s| s.partition_id)
+            .unwrap_or(0);
+        let latest_query = quake_stats
+            .iter()
+            .map(|s| s.last_query_time)
+            .max()
+            .unwrap_or(0);
+        tracing::debug!(
+            partition_count = quake_stats.len(),
+            total_queries,
+            total_vectors,
+            max_distance,
+            hot_partition_id = hot_pid,
+            latest_query_time = latest_query,
+            selected_engine = ?effective_engine,
+            "quake 分区统计与引擎选择"
+        );
+    }
+
+    #[cfg(not(debug_assertions))]
+    fn log_quake_stats_debug(&self, _effective_engine: EngineType) {}
+
+    /// 执行指定引擎的 top-K 搜索（HNSW 自动 PQ 重排 / 预算控制；IVF-PQ 回退）
+    fn run_engine_search(
+        &self,
+        effective_engine: EngineType,
+        query: &[f32],
+        k: usize,
+    ) -> Vec<(VectorId, f32)> {
+        match effective_engine {
             EngineType::Hnsw => {
                 let total = self.hnsw.len();
                 if total >= self.config.auto_pq_threshold && self.hnsw.is_pq_enabled() {
@@ -78,8 +112,18 @@ impl VectorEngineRouter {
                     self.hnsw.search_with_budget(query, k, None)
                 }
             }
-        };
-        let latency_us = start.elapsed().as_micros() as u64;
+        }
+    }
+
+    /// 估算召回率并更新 UTune/Quake 统计（A28 动态召回率估计 + 分区路由统计）
+    fn finalize_search_stats(
+        &self,
+        effective_engine: EngineType,
+        utune_choice: IndexCandidate,
+        results: &[(VectorId, f32)],
+        k: usize,
+        latency_us: u64,
+    ) {
         // A28: 动态召回率估计 — 基础值随引擎类型、结果数、k 的关系调整
         // HNSW 通常召回更高 (base 0.92)，IVF-PQ 略低 (base 0.85)
         // A28: dynamic recall base from UTune sliding-window history (replaces hardcoded base)
@@ -103,8 +147,7 @@ impl VectorEngineRouter {
                     let start_idx = obs.len().saturating_sub(20);
                     let count = obs.len() - start_idx;
                     let recall_sum: f32 = obs.iter().skip(start_idx).map(|o| o.recall).sum();
-                    let avg = recall_sum / count as f32;
-                    Some(avg)
+                    Some(recall_sum / count as f32)
                 }
             })
             .unwrap_or(fallback_base);
@@ -133,7 +176,6 @@ impl VectorEngineRouter {
             .unwrap_or_default()
             .as_secs();
         self.quake.write().record_query(partition_id, time_tick);
-        results
     }
 
     /// 搜索 top-K（支持 ef_search 覆盖，用于自学习参数回灌）
@@ -158,11 +200,10 @@ impl VectorEngineRouter {
     /// 智能过滤搜索
     /// A4: runtime nprobe override (from lambda-Tune)
     pub fn set_runtime_nprobe(&mut self, nprobe: usize) {
-        if nprobe > 0 {
-            if let Some(ref mut ivf) = self.ivf_pq {
+        if nprobe > 0
+            && let Some(ref mut ivf) = self.ivf_pq {
                 ivf.set_nprobe(nprobe);
             }
-        }
     }
 
     pub fn search_filtered<F>(&self, query: &[f32], k: usize, filter: F) -> Vec<(VectorId, f32)>

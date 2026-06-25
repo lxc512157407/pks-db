@@ -69,8 +69,8 @@ pub fn load_vector_stores(persist_dir: &Option<std::path::PathBuf>, executor: &D
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().is_some_and(|e| e == "pksv") {
-            if let Ok(store) = crate::storage::vector::load_store(&path) {
+        if path.extension().is_some_and(|e| e == "pksv")
+            && let Ok(store) = crate::storage::vector::load_store(&path) {
                 let key = path
                     .file_stem()
                     .and_then(|s| s.to_str())
@@ -79,6 +79,5 @@ pub fn load_vector_stores(persist_dir: &Option<std::path::PathBuf>, executor: &D
                 let store = Arc::new(PLMutex::new(store));
                 stores.insert(key, store);
             }
-        }
     }
 }

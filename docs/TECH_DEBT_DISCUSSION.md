@@ -38,6 +38,21 @@
 
 ## 三、算法/精度类
 
+### #115 — SM9 verify 在多消息连续调用场景间歇性失败
+
+- **位置**：`src/crypto/sm9/sign.rs` verify()，疑似 `src/crypto/sm9/pairing/mod.rs` 的 MILLER_LINE_CACHE
+- **现象**：单消息 sign+verify 全部通过；同一密钥对 5 条消息连续 sign+verify 时 verify 偶发 0/N 失败
+- **疑似根因**：SM9 配对模块有 3 个全局 `Mutex<Vec<...>>` 缓存——
+  - `MILLER_LINE_CACHE`（pairing/mod.rs:243）— 最大嫌疑
+  - `GT_FIXED_POW_CACHE`（wrap.rs:32）
+  - `G_PRECOMP_CACHE`（key.rs:23）
+  缓存 key 碰撞或值被意外修改，导致后续调用返回错误的配对值
+- **复现**：`tests/sm9_signature_coverage_tests.rs::sm9_multiple_signatures_are_all_verifiable`
+  （当前测试已放宽为只断言 sign_ok >= 3，不依赖 verify 成功）
+- **影响**：SM9 签名验签的可靠性，可能影响生产环境批量验证
+- **状态**：待调查（需 debug MILLER_LINE_CACHE 的 key 匹配与并发安全）
+- **分类**：算法/精度 + 并发模型（缓存污染）
+
 ### #92 — 搜索结果排序用排名倒数 `1/(i+1)` 替代向量相似度
 
 - **位置**：搜索结果排序
@@ -101,6 +116,26 @@
 - **修复**：已使用 Drop guard 保存并恢复 `GPU_SM2_VERIFY_THRESHOLD` / `GPU_SM3_HASH_THRESHOLD` / `GPU_SM9_VERIFY_THRESHOLD`，测试函数已去除 `test_` 前缀
 - **状态**：已实施
 
+### #116 — env_override 全局环境变量导致并行测试污染（已修复）
+
+- **位置**：[src/config/env_override.rs](file:///f:/datachain/pks-db/src/config/env_override.rs)
+- **问题**：`apply_env_overrides()` 内部直接调用 `std::env::var()` 读取全局环境变量，
+  导致集成测试 `config_coverage_tests.rs` 在并行运行时相互污染
+  （一个测试设置的环境变量被另一个测试读到，造成断言失败）
+- **原始缓解**：使用 `serial_test` crate 的 `#[serial]` 宏强制串行化 env 测试 + `unsafe { std::env::set_var() }`
+- **根本修复**（2026-06-26 实施）：
+  - 新增可注入的 `EnvReader` trait + `StdEnv` 实现
+  - `apply_env_overrides()` 保持原签名（内部转发 `apply_env_overrides_with(config, &StdEnv)`）
+  - 新增 `apply_env_overrides_with<R: EnvReader>(config, &R)` 接受任意 `EnvReader`
+  - 所有 `apply_*_env` 函数和 `read_env` 改为泛型 `<R: EnvReader>`
+  - 测试改用 `MockEnv`（纯内存 `HashMap`），完全不碰真实环境变量
+- **收益**：
+  - 测试从"强制串行"变为"全并行"（19 测试 0.00s）
+  - 消除 `unsafe { std::env::set_var() }` 代码
+  - 移除 `serial_test` 外部依赖
+  - 符合项目实例化架构（不回退到全局状态）
+- **状态**：已实施 / 已验证
+
 ### #47 — 字段重命名 `unsigned_count` vs 文档中的 `pending_count`
 
 - **位置**：文档与代码不一致
@@ -118,7 +153,52 @@
 
 ---
 
-## 六、讨论记录模板
+## 六、供应链/依赖类
+
+> **来源**：[quality-assessment-2026-06-25.md](code-quality/quality-assessment-2026-06-25.md) §2.6 供应链安全（40/100）
+> **标注规则**：认领修复前在此声明「🔧 修复中（会话/日期）」，避免重复处理；完成后改为「✅ 已实施」。
+
+### #DEP-1 — crypto-bigint 锁定 yanked 版本 0.7.3
+
+- **位置**：[Cargo.toml](../../Cargo.toml) L72 `crypto-bigint = "0.7"`，[Cargo.lock](../../Cargo.lock) L373 锁定 `0.7.3`
+- **问题**：crates.io 上 0.7.0 ~ 0.7.4 全部 Yanked，仅 0.7.5 可用。当前 lock 锁定的 0.7.3 虽能本地编译，但新构建/CI 全新拉取会失败，且 yanked 版本不再有安全补丁
+- **当前影响**：CI 全量重建、新贡献者首次 `cargo fetch`、Docker 构建均存在失败风险
+- **使用范围**：仅 [safegcd.rs](../../src/crypto/safegcd.rs) 一处，用 `Uint<4>::from_words` / `Odd::new` / `invert_odd_mod`，均为 0.7 track 稳定 API，0.7.3 → 0.7.5 二进制兼容
+- **修复方案**：`cargo update -p crypto-bigint --precise 0.7.5`（Cargo.toml 版本要求 `0.7` 无需改动）
+- **状态**：✅ **已实施（2026-06-25）** — 0.7.3 → 0.7.5，cargo check + 6 个 safegcd 测试（含 1024 点 KAT）通过，详见 [some-question.md](code-quality/some-question.md)
+
+### #DEP-2 — bincode 1.3.3 永久停止维护
+
+- **位置**：原 [Cargo.toml](../../Cargo.toml) L58 `bincode = "1.3"`；13 个源文件引用（核实后真实 crate 调用仅 6 处：saga 2 + config 2 + schema 2，其余为注释/常量/死代码）
+- **问题**：维护者 stygianentity 于 2025-12-16 发布 bincode 3.0.0（仅含编译错误的终止声明），宣布永久停止开发。社区已审计确认 1.3.3 源码本身安全（非供应链投毒），但**未来无任何安全补丁**
+- **当前影响**：~~中等~~ **已消除**（bincode crate 完全移除）
+- **替代方案**：采用 postcard 1.1（serde 兼容、no_std、wire format 已冻结、活跃维护、无 RUSTSEC 记录）
+- **实施细节**：
+  - 新增 `pks_codec.rs` 60 行薄适配层（铁律 14 智能适配器模式），隔离底层 wire format
+  - 6 处真实调用 + 1 处死代码 + 1 处 error variant 全部切换到 `pks_codec::`
+  - 保留 FORMAT_BINCODE=0x01 / FORMAT_V2=0x02 常量（PKS-DB 双模式数据库特性，不依赖 crate）
+  - 零向后兼容包袱（项目无旧数据）
+- **状态**：✅ **已实施（2026-06-25）** — `cargo check --lib` 0 error 0 warning，saga 测试 3 passed。详见 [some-question.md](code-quality/some-question.md)
+
+### #DEP-4 — field_index 对自描述数据索引格式不匹配（预先存在 bug）
+
+- **位置**：[src/storage/bitcask/field_index/manager.rs:55-88](../../src/storage/bitcask/field_index/manager.rs) `insert_record_bincode`
+- **问题**：`LegacyWireCursor`（原 `BincodeCursor`）按 bincode v1 wire format 解码（u64 长度前缀），但 FORMAT_BINCODE 标识的自描述行实际是新自研格式（u32 num_fields + u16 name_len + CompactValue）。两者格式不匹配，field_index 对自描述数据的字段索引扫描可能静默失败
+- **发现时机**：bincode crate 替换过程中通过上帝视角审查发现
+- **当前影响**：中。FORMAT_BINCODE 路径（schema 缺失场景）的字段索引可能失效；V2 格式路径不受影响
+- **状态**：📋 **待排期** — 非本次 bincode 替换引入，独立 bug，需修复 LegacyWireCursor 的解码逻辑使其匹配新自研格式
+
+### #DEP-3 — 传递依赖总数偏多
+
+- **位置**：[Cargo.lock](../../Cargo.lock) 共 321 个 crate
+- **问题**：直接依赖 42 个（对一个数据库项目算克制），但传递依赖膨胀至 ~299。主要来自 tokio / reqwest+hyper+rustls / naga(gpu) / criterion+proptest+loom(dev)
+- **当前影响**：低。Rust 生态细粒度 crate 拆分的正常结果，不等于过度依赖；但增加编译时间与供应链审计面
+- **建议**：可选清理（去 once_cell、关闭非必要 default feature 如 gpu），不做强制要求
+- **状态**：📋 待讨论（可选优化）
+
+---
+
+## 七、讨论记录模板
 
 新发现的技术债务或设计决策请按以下格式追加：
 

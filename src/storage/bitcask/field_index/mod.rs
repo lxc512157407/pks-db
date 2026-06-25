@@ -1,4 +1,4 @@
-mod bincode_cursor;
+mod legacy_wire_cursor;
 mod manager;
 mod normalize;
 /// 字段索引模块

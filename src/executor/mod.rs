@@ -42,6 +42,7 @@ pub mod learning;
 mod paper_ops;
 mod pipeline;
 mod select;
+mod select_gsi;
 mod select_postprocess;
 mod state;
 mod transaction;

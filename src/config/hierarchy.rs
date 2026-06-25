@@ -2,7 +2,7 @@
 ///
 /// 序列化分层（DSQP 铁律：接口层文本、操作层二进制）：
 /// - `PksConfig` 的 `load/save` 走 TOML（接口层，给用户看）
-/// - `ConfigHierarchy` 的 `save_binary/load_binary` 走 bincode（操作层，内部落盘）
+/// - `ConfigHierarchy` 的 `save_binary/load_binary` 走 `pks_codec`（操作层，内部落盘）
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::PksConfig;
 use super::r#override::ConfigOverride;
 use crate::error::PksResult;
+use crate::storage::binary_codec::pks_codec;
 
 /// 分层配置：支持 global / instance / table 三级覆盖
 ///
@@ -60,24 +61,24 @@ impl ConfigHierarchy {
             .unwrap_or(with_instance)
     }
 
-    /// 将分层配置以二进制（bincode）写入文件（操作层接口）
+    /// 将分层配置以二进制（pks_codec / postcard）写入文件（操作层接口）
     ///
     /// 用于持久化 instance/table 级覆盖，重启后可由 `load_binary` 恢复。
     /// 不走 TOML/JSON 文本格式——操作层铁律：序列化只在接口层发生。
-    /// 错误通过 #[from] Bincode 传播，保留完整 source 链（铁律 19）。
+    /// 错误通过 #[from] Postcard 传播，保留完整 source 链（铁律 19）。
     pub fn save_binary<P: AsRef<Path>>(&self, path: P) -> PksResult<()> {
-        let bytes = bincode::serialize(self)?;
+        let bytes = pks_codec::serialize(self)?;
         std::fs::write(path.as_ref(), bytes)?;
         Ok(())
     }
 
-    /// 从二进制（bincode）文件加载分层配置（操作层接口）
+    /// 从二进制（pks_codec / postcard）文件加载分层配置（操作层接口）
     ///
     /// 与 `save_binary` 配对，恢复此前落盘的 global + instance + table 三级状态。
-    /// 错误通过 #[from] Bincode 传播，保留完整 source 链（铁律 19）。
+    /// 错误通过 #[from] Postcard 传播，保留完整 source 链（铁律 19）。
     pub fn load_binary<P: AsRef<Path>>(path: P) -> PksResult<Self> {
         let bytes = std::fs::read(path.as_ref())?;
-        let hierarchy: ConfigHierarchy = bincode::deserialize(&bytes)?;
+        let hierarchy: ConfigHierarchy = pks_codec::deserialize(&bytes)?;
         Ok(hierarchy)
     }
 }

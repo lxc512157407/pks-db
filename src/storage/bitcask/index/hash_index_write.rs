@@ -78,8 +78,8 @@ impl Index {
     /// 从 overflow 表中删除条目，处理退化回 OCCUPIED
     fn remove_from_overflow(inner: &ShardInner, slot: &Slot, hash: u64, key: &[u8]) -> Option<u64> {
         let mut overflow = inner.overflow();
-        if let Some(entries) = overflow.get_mut(&hash) {
-            if let Some(pos) = entries.iter().position(|(k, _)| k == key) {
+        if let Some(entries) = overflow.get_mut(&hash)
+            && let Some(pos) = entries.iter().position(|(k, _)| k == key) {
                 let old = entries[pos].1;
                 entries.remove(pos);
                 if entries.is_empty() {
@@ -97,7 +97,6 @@ impl Index {
                 }
                 return Some(old);
             }
-        }
         None
     }
 

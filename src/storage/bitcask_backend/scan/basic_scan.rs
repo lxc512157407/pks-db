@@ -9,13 +9,12 @@ use std::sync::Arc;
 #[allow(dead_code)]
 impl BitcaskBackend {
     pub(crate) fn scan_impl(&self, table: &str) -> PksResult<Vec<Row>> {
-        if let Some(table_cache) = self.record_cache.read().get(table) {
-            if !table_cache.is_empty() {
+        if let Some(table_cache) = self.record_cache.read().get(table)
+            && !table_cache.is_empty() {
                 let mut rows: Vec<Row> = table_cache.values().map(|row| (**row).clone()).collect();
                 rows.sort_unstable_by_key(|r| r.key);
                 return Ok(rows);
             }
-        }
         let shared_fn = get_field_names(table, &self.entity_graph_arc());
         let capacity = self.engine.count(table).unwrap_or(0) as usize;
         if capacity == 0 {
@@ -26,11 +25,10 @@ impl BitcaskBackend {
         // 正确性优先：顺序扫描 live value 视图，避免 direct index 残留旧 offset 导致漏读。
         self.engine
             .for_each_value(table, |value_bytes| {
-                if let Ok(plain) = self.open_value_bytes(value_bytes) {
-                    if let Some(row) = fast_scan_row(&plain, &shared_fn) {
+                if let Ok(plain) = self.open_value_bytes(value_bytes)
+                    && let Some(row) = fast_scan_row(&plain, &shared_fn) {
                         rows.push(row);
                     }
-                }
             })
             .map_err(|e| PksError::StorageError(e.to_string()))?;
         rows.sort_unstable_by_key(|r| r.key);
@@ -71,11 +69,10 @@ impl BitcaskBackend {
         // 与 scan_impl 保持一致，基于 live value 视图投影，避免 direct index 旧 offset 漏读。
         self.engine
             .for_each_value(table, |value_bytes| {
-                if let Ok(plain) = self.open_value_bytes(value_bytes) {
-                    if let Some(row) = deserialize_row_projected_opt(&plain, sf, fi, pf) {
+                if let Ok(plain) = self.open_value_bytes(value_bytes)
+                    && let Some(row) = deserialize_row_projected_opt(&plain, sf, fi, pf) {
                         rows.push(row);
                     }
-                }
             })
             .map_err(|e| PksError::StorageError(e.to_string()))?;
         rows.sort_unstable_by_key(|r| r.key);
@@ -83,11 +80,10 @@ impl BitcaskBackend {
     }
 
     pub(crate) fn scan_raw_impl(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
-        if self.secure_provider.is_none() {
-            if let Ok(result) = self.engine.scan_raw_direct(table) {
+        if self.secure_provider.is_none()
+            && let Ok(result) = self.engine.scan_raw_direct(table) {
                 return Ok(result);
             }
-        }
         let mut result: Vec<(i64, Vec<u8>)> = Vec::new();
         self.engine
             .for_each_value(table, |value_bytes| {
@@ -102,13 +98,11 @@ impl BitcaskBackend {
                         let raw = value_bytes[9..].to_vec();
                         result.push((key, raw));
                     }
-                } else if !value_bytes.is_empty() {
-                    if let Ok(val) = serde_json::from_slice::<serde_json::Value>(value_bytes) {
-                        if let Some(key) = val.get("key").and_then(|k| k.as_i64()) {
+                } else if !value_bytes.is_empty()
+                    && let Ok(val) = serde_json::from_slice::<serde_json::Value>(value_bytes)
+                        && let Some(key) = val.get("key").and_then(|k| k.as_i64()) {
                             result.push((key, value_bytes.to_vec()));
                         }
-                    }
-                }
             })
             .map_err(|e| PksError::StorageError(e.to_string()))?;
         result.sort_unstable_by_key(|(k, _)| *k);

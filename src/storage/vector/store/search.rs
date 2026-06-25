@@ -118,11 +118,9 @@ impl VectorStore {
             if let Some(ef) = rec
                 .params
                 .get(&super::super::litune::TunableParam::EfSearch)
-            {
-                if *ef > 0 {
+                && *ef > 0 {
                     ef_search = Some(*ef);
                 }
-            }
         }
         (ef_search, batch_factor, nprobe, cache_limit)
     }
@@ -136,13 +134,12 @@ impl VectorStore {
         nprobe: Option<usize>,
     ) -> Vec<(u64, f32)> {
         // A4: nprobe override for IVF-PQ search (no longer just logging)
-        if let Some(np) = nprobe {
-            if np > 0 {
+        if let Some(np) = nprobe
+            && np > 0 {
                 self.router.set_runtime_nprobe(np);
             }
-        }
-        if let Some(ref pdx) = self.pdx_store {
-            if !pdx.is_empty() {
+        if let Some(ref pdx) = self.pdx_store
+            && !pdx.is_empty() {
                 let pdx_results = pdx.search(query, k);
                 if !pdx_results.is_empty() {
                     return pdx_results
@@ -151,9 +148,8 @@ impl VectorStore {
                         .collect();
                 }
             }
-        }
-        if !self.quant_codes.is_empty() {
-            if let Some(ref tq) = self.turbo_quantizer {
+        if !self.quant_codes.is_empty()
+            && let Some(ref tq) = self.turbo_quantizer {
                 let mut scored: Vec<(u64, f32)> = self
                     .quant_codes
                     .iter()
@@ -175,7 +171,6 @@ impl VectorStore {
                     .take(k)
                     .collect();
             }
-        }
         self.router.search_with_ef(query, k, ef_search)
     }
 

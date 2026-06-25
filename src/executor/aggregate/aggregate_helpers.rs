@@ -131,40 +131,50 @@ pub(super) fn compute_agg_value_joined(
 // ── HAVING 过滤 ────────────────────────────────────────────────
 
 /// 检查 HAVING 条件是否匹配（支持 SQL 和 MongoDB 风格运算符）
+///
+/// 编排逻辑（满足铁律 3）：每个字段的运算符比较委托给
+/// `matches_having_field`，本函数仅做迭代与短路。
 pub(super) fn matches_having(
     result_row: &HashMap<String, Value>,
     having: &HashMap<String, Value>,
 ) -> bool {
-    having.iter().all(|(k, v)| {
-        let rv = match result_row.get(k) {
-            Some(rv) => rv,
-            None => return false,
-        };
-        if let Some(obj) = v.as_object() {
-            for (op, threshold) in obj {
-                let rv_num = rv.as_f64();
-                let th_num = threshold.as_f64();
-                match (op.as_str(), rv_num, th_num) {
-                    (">=", Some(r), Some(t)) if r < t => return false,
-                    (">", Some(r), Some(t)) if r <= t => return false,
-                    ("<=", Some(r), Some(t)) if r > t => return false,
-                    ("<", Some(r), Some(t)) if r >= t => return false,
-                    ("!=", Some(r), Some(t)) if (r - t).abs() < f64::EPSILON => return false,
-                    ("=", Some(r), Some(t)) if (r - t).abs() >= f64::EPSILON => return false,
-                    ("$gte", Some(r), Some(t)) if r < t => return false,
-                    ("$gt", Some(r), Some(t)) if r <= t => return false,
-                    ("$lte", Some(r), Some(t)) if r > t => return false,
-                    ("$lt", Some(r), Some(t)) if r >= t => return false,
-                    ("$ne", Some(r), Some(t)) if (r - t).abs() < f64::EPSILON => return false,
-                    ("$eq", Some(r), Some(t)) if (r - t).abs() >= f64::EPSILON => return false,
-                    _ => {}
-                }
-            }
-            true
-        } else {
-            rv == v
-        }
-    })
+    having
+        .iter()
+        .all(|(k, v)| matches_having_field(result_row, k, v))
+}
+
+/// 检查单个 HAVING 字段是否匹配。
+///
+/// - 字段不存在 → 不匹配；
+/// - 值为对象 → 逐运算符比较（SQL + MongoDB 风格），任一不满足即不匹配；
+/// - 值为标量 → 直接相等比较。
+fn matches_having_field(result_row: &HashMap<String, Value>, key: &str, expected: &Value) -> bool {
+    let rv = match result_row.get(key) {
+        Some(rv) => rv,
+        None => return false,
+    };
+    let Some(obj) = expected.as_object() else {
+        return rv == expected;
+    };
+    obj.iter().all(|(op, threshold)| op_passes(op, rv, threshold))
+}
+
+/// 单个运算符判定（SQL 与 MongoDB 同语义成对出现）。
+fn op_passes(op: &str, rv: &Value, threshold: &Value) -> bool {
+    let (r, t) = match (rv.as_f64(), threshold.as_f64()) {
+        (Some(r), Some(t)) => (r, t),
+        // 非数值运算数：保守地视为通过（与原实现 `_ => {}` 一致，不阻断）。
+        _ => return true,
+    };
+    match op {
+        ">=" | "$gte" => r >= t,
+        ">" | "$gt" => r > t,
+        "<=" | "$lte" => r <= t,
+        "<" | "$lt" => r < t,
+        "!=" | "$ne" => (r - t).abs() >= f64::EPSILON,
+        "=" | "$eq" => (r - t).abs() < f64::EPSILON,
+        _ => true,
+    }
 }
 
 // ── 结果构建 ───────────────────────────────────────────────────

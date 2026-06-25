@@ -43,6 +43,12 @@ pub struct ObserverSystem {
     push_observer_map: RwLock<HashMap<u64, u64>>,
 }
 
+impl Default for ObserverSystem {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ObserverSystem {
     pub fn new() -> Self {
         Self {
@@ -120,7 +126,7 @@ impl ObserverSystem {
                     entry
                         .filters
                         .as_ref()
-                        .map_or(true, |f| event_matches_filters(&event, f))
+                        .is_none_or(|f| event_matches_filters(&event, f))
                 })
                 .map(|entry| entry.callback.clone())
                 .collect()
@@ -164,11 +170,10 @@ impl ObserverSystem {
         let this = Arc::clone(self);
         let cb = move |event: &ChangeEvent| {
             let mut queues = crate::lock_util::write_or_recover(&this.push_queues);
-            if let Some(q) = queues.get_mut(&queue_id) {
-                if q.len() < 1000 {
+            if let Some(q) = queues.get_mut(&queue_id)
+                && q.len() < 1000 {
                     q.push(event.clone());
                 }
-            }
         };
 
         let observer_id = if let Some(f) = filters {
@@ -185,7 +190,7 @@ impl ObserverSystem {
         let mut queues = crate::lock_util::write_or_recover(&self.push_queues);
         queues
             .get_mut(&subscription_id)
-            .map(|q| std::mem::take(q))
+            .map(std::mem::take)
             .unwrap_or_default()
     }
 
@@ -211,11 +216,10 @@ impl ObserverSystem {
     #[allow(dead_code)]
     pub fn prune_events(&self, table: &str, keep_last: usize) {
         let mut buffer = crate::lock_util::write_or_recover(&self.event_buffer);
-        if let Some(evts) = buffer.get_mut(table) {
-            if evts.len() > keep_last {
+        if let Some(evts) = buffer.get_mut(table)
+            && evts.len() > keep_last {
                 evts.drain(0..evts.len() - keep_last);
             }
-        }
     }
 }
 

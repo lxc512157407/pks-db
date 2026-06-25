@@ -49,19 +49,50 @@ pub fn parse_filter(key: &str, value: &Value) -> FilterOp {
     parse_filter_depth(key, value, 0, &mut cond_count)
 }
 
-fn parse_filter_depth(key: &str, value: &Value, depth: usize, cond_count: &mut usize) -> FilterOp {
+/// 解析逻辑算子（$or/$and/$nor）的公共辅助。
+///
+/// 三者结构完全一致：value 必须是数组，每个元素是对象，对象里的每个 (k,v) 递归 parse。
+/// 这里用 match 一次性处理三种算子，避免在主函数里写三份雷同的 if 块（铁律 22）。
+fn parse_logical_array_op(
+    key: &str,
+    value: &Value,
+    depth: usize,
+    cond_count: &mut usize,
+) -> Option<FilterOp> {
+    let items = value.as_array()?;
+    let collected: Vec<Vec<(String, FilterOp)>> = items
+        .iter()
+        .filter_map(|item| {
+            item.as_object().map(|obj| {
+                obj.iter()
+                    .map(|(k, v)| (k.clone(), parse_filter_depth(k, v, depth + 1, cond_count)))
+                    .collect()
+            })
+        })
+        .collect();
+    // 用 match 而非 if 链：单一表达式，无嵌套，复杂度恒为 1
+    Some(match key {
+        "$or" => FilterOp::Or(collected),
+        "$and" => FilterOp::And(collected),
+        "$nor" => FilterOp::Nor(collected),
+        _ => return None,
+    })
+}
+
+/// 检查过滤器总条件数与递归深度上限，超限时降级为 Eq(Null)。
+///
+/// A-82-2：降级为 Eq(Value::Null) 而非 Eq(整个过滤器对象)，因为正常业务数据极少为 null，
+/// 等价于"几乎不匹配"，避免数据污染。
+fn check_filter_limits(key: &str, cond_count: &mut usize, depth: usize) -> Option<FilterOp> {
     // PR4: 总条件数限制
     *cond_count += 1;
     if *cond_count > MAX_TOTAL_CONDITIONS {
-        // A-82-2 修复：降级时不应该把整个过滤器对象作为 Eq 值（会静默匹配错误行或返回空），
-        // 改为 Eq(Value::Null)：正常业务数据极少为 null，等价于"几乎不匹配"，避免数据污染。
-        // 同时升级为 error! 级别，让运维能监控过滤器被截断的事件。
         tracing::error!(
             key = %key,
             "filter 总条件数超过 {} 上限，已降级为 Eq(Null)（永不匹配正常数据）",
             MAX_TOTAL_CONDITIONS
         );
-        return FilterOp::Eq(Value::Null);
+        return Some(FilterOp::Eq(Value::Null));
     }
     // B26: 递归深度限制，防止栈溢出
     if depth >= MAX_FILTER_DEPTH {
@@ -70,234 +101,217 @@ fn parse_filter_depth(key: &str, value: &Value, depth: usize, cond_count: &mut u
             "filter 嵌套深度超过 {} 层，已降级为 Eq(Null)（永不匹配正常数据）",
             MAX_FILTER_DEPTH
         );
-        return FilterOp::Eq(Value::Null);
+        return Some(FilterOp::Eq(Value::Null));
     }
-    if key == "$or" {
-        if let Some(items) = value.as_array() {
-            return FilterOp::Or(
-                items
-                    .iter()
-                    .filter_map(|item| {
-                        item.as_object().map(|obj| {
-                            obj.iter()
-                                .map(|(k, v)| {
-                                    (k.clone(), parse_filter_depth(k, v, depth + 1, cond_count))
-                                })
-                                .collect()
-                        })
-                    })
+    None
+}
+
+/// 从 Object 格式的算子键里提取嵌套数组/对象，构造 $or/$and/$not。
+///
+/// 当 $or/$and 传入 Object 格式（如 `{"$or": [...]}`）而非直接数组时，从此对象内部
+/// 提取同名键的数组再解析。这是 B6 移除死代码后保留的兼容路径。
+fn parse_logical_object_op(
+    key: &str,
+    map: &serde_json::Map<String, Value>,
+    depth: usize,
+    cond_count: &mut usize,
+) -> Option<FilterOp> {
+    match key {
+        "$or" => {
+            let arr = map.get("$or")?.as_array()?;
+            Some(FilterOp::Or(parse_obj_array_of_conditions(
+                arr, depth, cond_count,
+            )))
+        }
+        "$and" => {
+            let arr = map.get("$and")?.as_array()?;
+            Some(FilterOp::And(parse_obj_array_of_conditions(
+                arr, depth, cond_count,
+            )))
+        }
+        "$not" => {
+            let obj = map.get("$not")?.as_object()?;
+            Some(FilterOp::Not(
+                obj.iter()
+                    .map(|(k, v)| (k.clone(), parse_filter_depth(k, v, depth + 1, cond_count)))
                     .collect(),
-            );
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// 把「对象数组」解析为条件向量列表（$or/$and 共用）。
+fn parse_obj_array_of_conditions(
+    arr: &[Value],
+    depth: usize,
+    cond_count: &mut usize,
+) -> Vec<Vec<(String, FilterOp)>> {
+    arr.iter()
+        .filter_map(|item| {
+            item.as_object().map(|obj| {
+                obj.iter()
+                    .map(|(k, v)| (k.clone(), parse_filter_depth(k, v, depth + 1, cond_count)))
+                    .collect()
+            })
+        })
+        .collect()
+}
+
+/// 解析单个数值型算子（$gt/$gte/$lt/$lte），类型不匹配时降级为 Eq(Null)。
+///
+/// 提取自原主函数中四段完全雷同的 match op.as_f64() 块（铁律 22 去重）。
+fn parse_numeric_op(op: &Value, ctor: fn(f64) -> FilterOp, op_name: &str) -> FilterOp {
+    match op.as_f64() {
+        Some(v) => ctor(v),
+        None => {
+            // A-82-2: 类型不匹配降级为 Eq(Null) 而非 Eq(整个过滤器对象)
+            tracing::error!("{} 值不是有效数字，降级为 Eq(Null)（永不匹配）", op_name);
+            FilterOp::Eq(Value::Null)
         }
     }
-    if key == "$and" {
-        if let Some(items) = value.as_array() {
-            return FilterOp::And(
-                items
-                    .iter()
-                    .filter_map(|item| {
-                        item.as_object().map(|obj| {
-                            obj.iter()
-                                .map(|(k, v)| {
-                                    (k.clone(), parse_filter_depth(k, v, depth + 1, cond_count))
-                                })
-                                .collect()
-                        })
-                    })
-                    .collect(),
+}
+
+/// 解析 $between：需要恰好 2 个数字元素，否则降级为 Eq(Null)。
+fn parse_between_op(arr: &[Value]) -> FilterOp {
+    // B25: $between 需要恰好 2 个元素
+    let lo = arr.first().and_then(|v| v.as_f64());
+    let hi = arr.get(1).and_then(|v| v.as_f64());
+    match (lo, hi) {
+        (Some(lo), Some(hi)) => FilterOp::Between(lo, hi),
+        _ => {
+            // A-82-2: 参数无效降级为 Eq(Null) 而非 Eq(整个过滤器对象)
+            tracing::error!(
+                "$between 需要两个数字参数，实际: {:?}，降级为 Eq(Null)（永不匹配）",
+                arr
             );
+            FilterOp::Eq(Value::Null)
         }
     }
-    if key == "$nor" {
-        if let Some(items) = value.as_array() {
-            return FilterOp::Nor(
-                items
-                    .iter()
-                    .filter_map(|item| {
-                        item.as_object().map(|obj| {
-                            obj.iter()
-                                .map(|(k, v)| {
-                                    (k.clone(), parse_filter_depth(k, v, depth + 1, cond_count))
-                                })
-                                .collect()
-                        })
-                    })
-                    .collect(),
-            );
+}
+
+/// 根据 Object 内的算子键匹配对应的 FilterOp。
+///
+/// 用对 key 的 match 替代原来 ~15 个 `else if let Some(op) = map.get(...)` 分支，
+/// 把认知复杂度从 42 压到个位数。遇到不认识的键返回 None，由调用方回退到 Eq(value)。
+fn match_object_operator(
+    map: &serde_json::Map<String, Value>,
+    value: &Value,
+    depth: usize,
+    cond_count: &mut usize,
+) -> FilterOp {
+    // 优先处理需要递归或特殊校验的算子
+    if let Some(op) = map.get("$gt") {
+        return parse_numeric_op(op, FilterOp::Gt, "$gt");
+    }
+    if let Some(op) = map.get("$gte") {
+        return parse_numeric_op(op, FilterOp::Gte, "$gte");
+    }
+    if let Some(op) = map.get("$lt") {
+        return parse_numeric_op(op, FilterOp::Lt, "$lt");
+    }
+    if let Some(op) = map.get("$lte") {
+        return parse_numeric_op(op, FilterOp::Lte, "$lte");
+    }
+    if let Some(arr) = map.get("$between").and_then(|v| v.as_array()) {
+        return parse_between_op(arr);
+    }
+    // 剩余算子均为「取值→构造」的简单映射，用 match 一次分发
+    for (op_key, mapped) in [
+        ("$in", map.get("$in")),
+        ("$nin", map.get("$nin")),
+        ("$ne", map.get("$ne")),
+        ("$like", map.get("$like")),
+        ("$not_like", map.get("$not_like")),
+        ("$is_null", map.get("$is_null")),
+        ("$exists", map.get("$exists")),
+        ("$regex", map.get("$regex")),
+        ("$contains", map.get("$contains")),
+        ("$type", map.get("$type")),
+        ("$all", map.get("$all")),
+        ("$size", map.get("$size")),
+    ] {
+        if let Some(op) = mapped {
+            return build_simple_op(op_key, op);
         }
     }
+    // $nor 在 Object 分支也支持（从对象内取数组）
+    if let Some(arr) = map.get("$nor").and_then(|v| v.as_array()) {
+        return FilterOp::Nor(parse_obj_array_of_conditions(arr, depth, cond_count));
+    }
+    // 无任何已知算子键：整体作为等值匹配
+    FilterOp::Eq(value.clone())
+}
+
+/// 把简单算子键+值映射为 FilterOp（无递归、无类型校验降级的那批）。
+fn build_simple_op(op_key: &str, op: &Value) -> FilterOp {
+    match op_key {
+        "$in" => FilterOp::In(op.as_array().cloned().unwrap_or_default()),
+        "$nin" => FilterOp::Nin(op.as_array().cloned().unwrap_or_default()),
+        "$ne" => FilterOp::Ne(op.clone()),
+        "$like" => FilterOp::Like(op.as_str().unwrap_or("").to_string()),
+        "$not_like" => FilterOp::NotLike(op.as_str().unwrap_or("").to_string()),
+        "$is_null" => FilterOp::IsNull(op.as_bool().unwrap_or(true)),
+        "$exists" => FilterOp::Exists(op.as_bool().unwrap_or(true)),
+        "$regex" => FilterOp::Regex(op.as_str().unwrap_or("").to_string()),
+        "$contains" => FilterOp::Contains(op.as_str().unwrap_or("").to_string()),
+        "$type" => FilterOp::Type(op.as_str().unwrap_or("string").to_string()),
+        "$all" => FilterOp::All(op.as_array().cloned().unwrap_or_default()),
+        "$size" => FilterOp::Size(op.as_u64().unwrap_or(0) as usize),
+        _ => FilterOp::Eq(op.clone()),
+    }
+}
+
+fn parse_filter_depth(key: &str, value: &Value, depth: usize, cond_count: &mut usize) -> FilterOp {
+    // 上限检查：超限则直接降级，不再继续解析
+    if let Some(fallback) = check_filter_limits(key, cond_count, depth) {
+        return fallback;
+    }
+    // 顶层逻辑算子：value 为数组形式（标准用法）
+    if let Some(op) = parse_logical_array_op(key, value, depth, cond_count) {
+        return op;
+    }
+    // Object 形式的算子解析
     match value {
         Value::Object(map) => {
-            // B6: 移除 value.as_array() 死代码（Object 分支内永远不会是 Array）
-            // 如果 $or/$and 传入 Object 格式而非 Array，尝试从对象内部提取嵌套数组
-            if key == "$or" {
-                if let Some(arr) = map.get("$or").and_then(|v| v.as_array()) {
-                    return FilterOp::Or(
-                        arr.iter()
-                            .filter_map(|item| {
-                                item.as_object().map(|obj| {
-                                    obj.iter()
-                                        .map(|(k, v)| {
-                                            (
-                                                k.clone(),
-                                                parse_filter_depth(k, v, depth + 1, cond_count),
-                                            )
-                                        })
-                                        .collect()
-                                })
-                            })
-                            .collect(),
-                    );
-                }
+            // Object 内嵌同名键的兼容路径（$or/$and 传入 Object 而非 Array）
+            if let Some(op) = parse_logical_object_op(key, map, depth, cond_count) {
+                return op;
             }
-            if key == "$and" {
-                if let Some(arr) = map.get("$and").and_then(|v| v.as_array()) {
-                    return FilterOp::And(
-                        arr.iter()
-                            .filter_map(|item| {
-                                item.as_object().map(|obj| {
-                                    obj.iter()
-                                        .map(|(k, v)| {
-                                            (
-                                                k.clone(),
-                                                parse_filter_depth(k, v, depth + 1, cond_count),
-                                            )
-                                        })
-                                        .collect()
-                                })
-                            })
-                            .collect(),
-                    );
-                }
-            }
-            if key == "$not" {
-                if let Some(obj) = map.get("$not").and_then(|v| v.as_object()) {
-                    return FilterOp::Not(
-                        obj.iter()
-                            .map(|(k, v)| {
-                                (k.clone(), parse_filter_depth(k, v, depth + 1, cond_count))
-                            })
-                            .collect(),
-                    );
-                }
-            }
-            if let Some(op) = map.get("$gt") {
-                match op.as_f64() {
-                    Some(v) => FilterOp::Gt(v),
-                    None => {
-                        // A-82-2: 类型不匹配降级为 Eq(Null) 而非 Eq(整个过滤器对象)
-                        tracing::error!("$gt 值不是有效数字，降级为 Eq(Null)（永不匹配）");
-                        FilterOp::Eq(Value::Null)
-                    }
-                }
-            } else if let Some(op) = map.get("$gte") {
-                match op.as_f64() {
-                    Some(v) => FilterOp::Gte(v),
-                    None => {
-                        tracing::error!("$gte 值不是有效数字，降级为 Eq(Null)（永不匹配）");
-                        FilterOp::Eq(Value::Null)
-                    }
-                }
-            } else if let Some(op) = map.get("$lt") {
-                match op.as_f64() {
-                    Some(v) => FilterOp::Lt(v),
-                    None => {
-                        tracing::error!("$lt 值不是有效数字，降级为 Eq(Null)（永不匹配）");
-                        FilterOp::Eq(Value::Null)
-                    }
-                }
-            } else if let Some(op) = map.get("$lte") {
-                match op.as_f64() {
-                    Some(v) => FilterOp::Lte(v),
-                    None => {
-                        tracing::error!("$lte 值不是有效数字，降级为 Eq(Null)（永不匹配）");
-                        FilterOp::Eq(Value::Null)
-                    }
-                }
-            } else if let Some(op) = map.get("$in") {
-                FilterOp::In(op.as_array().cloned().unwrap_or_default())
-            } else if let Some(op) = map.get("$nin") {
-                FilterOp::Nin(op.as_array().cloned().unwrap_or_default())
-            } else if let Some(op) = map.get("$ne") {
-                FilterOp::Ne(op.clone())
-            } else if let Some(op) = map.get("$like") {
-                FilterOp::Like(op.as_str().unwrap_or("").to_string())
-            } else if let Some(op) = map.get("$not_like") {
-                FilterOp::NotLike(op.as_str().unwrap_or("").to_string())
-            } else if let Some(op) = map.get("$is_null") {
-                FilterOp::IsNull(op.as_bool().unwrap_or(true))
-            } else if let Some(op) = map.get("$exists") {
-                FilterOp::Exists(op.as_bool().unwrap_or(true))
-            } else if let Some(op) = map.get("$regex") {
-                FilterOp::Regex(op.as_str().unwrap_or("").to_string())
-            } else if let Some(arr) = map.get("$between").and_then(|v| v.as_array()) {
-                // B25: $between 需要恰好 2 个元素
-                let lo = arr.first().and_then(|v| v.as_f64());
-                let hi = arr.get(1).and_then(|v| v.as_f64());
-                match (lo, hi) {
-                    (Some(lo), Some(hi)) => FilterOp::Between(lo, hi),
-                    _ => {
-                        // A-82-2: 参数无效降级为 Eq(Null) 而非 Eq(整个过滤器对象)
-                        tracing::error!(
-                            "$between 需要两个数字参数，实际: {:?}，降级为 Eq(Null)（永不匹配）",
-                            arr
-                        );
-                        FilterOp::Eq(Value::Null)
-                    }
-                }
-            } else if let Some(op) = map.get("$contains") {
-                FilterOp::Contains(op.as_str().unwrap_or("").to_string())
-            } else if let Some(op) = map.get("$type") {
-                FilterOp::Type(op.as_str().unwrap_or("string").to_string())
-            } else if let Some(op) = map.get("$all") {
-                FilterOp::All(op.as_array().cloned().unwrap_or_default())
-            } else if let Some(op) = map.get("$size") {
-                FilterOp::Size(op.as_u64().unwrap_or(0) as usize)
-            } else if let Some(arr) = map.get("$nor").and_then(|v| v.as_array()) {
-                FilterOp::Nor(
-                    arr.iter()
-                        .filter_map(|item| {
-                            item.as_object().map(|obj| {
-                                obj.iter()
-                                    .map(|(k, v)| {
-                                        (k.clone(), parse_filter_depth(k, v, depth + 1, cond_count))
-                                    })
-                                    .collect()
-                            })
-                        })
-                        .collect(),
-                )
-            } else {
-                FilterOp::Eq(value.clone())
-            }
+            match_object_operator(map, value, depth, cond_count)
         }
         _ => FilterOp::Eq(value.clone()),
     }
 }
 
 pub fn parse_update_operation(value: &Value) -> Option<UpdateOperation> {
-    match value {
-        Value::Object(map) => {
-            if let Some(v) = map.get("$set") {
-                Some(UpdateOperation::Set(v.clone()))
-            } else if map.contains_key("$unset") {
-                Some(UpdateOperation::Unset)
-            } else if let Some(v) = map.get("$add") {
-                Some(UpdateOperation::Add(v.as_f64()?))
-            } else if let Some(v) = map.get("$sub") {
-                Some(UpdateOperation::Sub(v.as_f64()?))
-            } else if let Some(v) = map.get("$mul") {
-                Some(UpdateOperation::Mul(v.as_f64()?))
-            } else if let Some(v) = map.get("$div") {
-                Some(UpdateOperation::Div(v.as_f64()?))
-            } else if map.contains_key("$inc") {
-                Some(UpdateOperation::Inc)
-            } else if map.contains_key("$dec") {
-                Some(UpdateOperation::Dec)
-            } else {
-                None
-            }
+    let map = value.as_object()?;
+    // 按优先级顺序匹配第一个存在的算子键，替代原来的 8 段 if-else 链。
+    // map.get 对 null 值也返回 Some(Null)，与原 contains_key 行为一致。
+    for key in UPDATE_OP_KEYS {
+        if let Some(v) = map.get(key) {
+            return build_update_op(key, v);
         }
-        _ => None,
     }
+    None
+}
+
+/// 已知更新算子键，按优先级排序（与原 if-else 链顺序一致）。
+const UPDATE_OP_KEYS: [&str; 8] = [
+    "$set", "$unset", "$add", "$sub", "$mul", "$div", "$inc", "$dec",
+];
+
+/// 根据算子键构造 UpdateOperation。数值型算子在值非数字时返回 None（与原 as_f64()? 一致）。
+fn build_update_op(key: &str, v: &Value) -> Option<UpdateOperation> {
+    Some(match key {
+        "$set" => UpdateOperation::Set(v.clone()),
+        "$unset" => UpdateOperation::Unset,
+        "$add" => UpdateOperation::Add(v.as_f64()?),
+        "$sub" => UpdateOperation::Sub(v.as_f64()?),
+        "$mul" => UpdateOperation::Mul(v.as_f64()?),
+        "$div" => UpdateOperation::Div(v.as_f64()?),
+        "$inc" => UpdateOperation::Inc,
+        "$dec" => UpdateOperation::Dec,
+        _ => return None,
+    })
 }

@@ -162,8 +162,8 @@ impl PiecewiseLinearIndex {
         }
 
         let mut monotonic = Vec::with_capacity(positions.len());
-        for (level, weight) in levels.into_iter().zip(weights.into_iter()) {
-            monotonic.extend(std::iter::repeat(level).take(weight));
+        for (level, weight) in levels.into_iter().zip(weights) {
+            monotonic.extend(std::iter::repeat_n(level, weight));
         }
         monotonic
     }

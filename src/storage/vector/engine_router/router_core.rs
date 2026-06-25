@@ -61,7 +61,7 @@ impl VectorEngineRouter {
             metric,
             ..config.ivf_pq_config.clone()
         };
-        let ivf_pq = if dim % ivf_pq_config.m == 0 {
+        let ivf_pq = if dim.is_multiple_of(ivf_pq_config.m) {
             Some(IvfPqIndex::new(ivf_pq_config))
         } else {
             tracing::debug!(
@@ -130,11 +130,10 @@ impl VectorEngineRouter {
             let pq_m = (self.config.dim / 16).clamp(4, 32);
             self.hnsw.enable_pq(pq_m);
         }
-        if self.ivf_pq_trained {
-            if let Some(ref mut ivf) = self.ivf_pq {
+        if self.ivf_pq_trained
+            && let Some(ref mut ivf) = self.ivf_pq {
                 ivf.insert(id, stored.clone());
             }
-        }
         // CrackIVF: 同步插入（零冷启动搜索）
         if let Some(ref mut ci) = self.crack_ivf {
             ci.insert(id, stored);
@@ -215,11 +214,10 @@ impl VectorEngineRouter {
     /// 删除向量
     pub fn remove(&mut self, id: VectorId) -> bool {
         let hnsw_ok = self.hnsw.remove(id);
-        if self.ivf_pq_trained {
-            if let Some(ref mut ivf) = self.ivf_pq {
+        if self.ivf_pq_trained
+            && let Some(ref mut ivf) = self.ivf_pq {
                 ivf.remove(id);
             }
-        }
         hnsw_ok
     }
 

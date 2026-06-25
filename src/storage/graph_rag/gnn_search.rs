@@ -101,13 +101,12 @@ pub(crate) fn gnn_retrieve_and_fuse(
     // 将 GNN 节点分数传播到关联文档
     let mut doc_scores: HashMap<u64, f32> = HashMap::new();
     for (node_id, score) in &gnn_nodes {
-        if let Some(entity) = id_to_entity.get(node_id) {
-            if let Some(doc_ids) = entity_doc_map.get(*entity) {
+        if let Some(entity) = id_to_entity.get(node_id)
+            && let Some(doc_ids) = entity_doc_map.get(*entity) {
                 for &doc_id in doc_ids {
                     *doc_scores.entry(doc_id).or_insert(0.0) += score;
                 }
             }
-        }
     }
 
     // 二次 RRF：fused(entity+vector) 作为第一路，GNN 文档分数作为第二路
@@ -180,11 +179,10 @@ pub(crate) fn digra_filter_docs(
 
     let mut docs = Vec::new();
     for nid in filtered {
-        if let Some(entity) = id_to_entity.get(&nid) {
-            if let Some(doc_ids) = entity_doc_map.get(*entity) {
+        if let Some(entity) = id_to_entity.get(&nid)
+            && let Some(doc_ids) = entity_doc_map.get(*entity) {
                 docs.extend(doc_ids);
             }
-        }
     }
     docs
 }

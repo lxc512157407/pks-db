@@ -211,12 +211,10 @@ pub(super) fn discover_latest_segment(base_path: &Path) -> u16 {
 /// 从文件名提取 segment id
 fn extract_segment_id(path: &Path) -> u16 {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    if let Some(stripped) = name.strip_suffix(".vlog") {
-        if let Some(after_v) = stripped.rsplit('.').next() {
-            if let Some(stripped) = after_v.strip_prefix('v') {
+    if let Some(stripped) = name.strip_suffix(".vlog")
+        && let Some(after_v) = stripped.rsplit('.').next()
+            && let Some(stripped) = after_v.strip_prefix('v') {
                 return stripped.parse::<u16>().unwrap_or(0);
             }
-        }
-    }
     0
 }

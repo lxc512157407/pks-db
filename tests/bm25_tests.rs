@@ -101,8 +101,9 @@ fn test_bm25_long_document() {
 #[test]
 fn test_bm25_single_char_query() {
     let mut index = TextPostingIndex::new();
-    index.insert_doc(1, "a b c d e");
-    let results = index.search("a", 10);
+    // 使用非停用词的单字符（"a" 是英文停用词，会被 tokenizer 过滤）
+    index.insert_doc(1, "x y z w q");
+    let results = index.search("x", 10);
     assert!(!results.is_empty());
 }
 

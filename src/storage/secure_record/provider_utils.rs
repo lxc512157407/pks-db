@@ -1,8 +1,13 @@
 //! Provider 通用工具
 //!
 //! 负责环境变量密钥解析、nonce 生成和 SM4-GCM 加解密，避免各实现重复。
+//! 同时提供 EncryptedBlob 封装/校验与 SM2 验签的共享实现，
+//! 供 InternalProvider / GmCryptoProvider 复用（铁律 22：消除双 provider 重复）。
 
+use super::types::{ENC_SM4_GCM, EncryptedBlob};
+use crate::crypto::sm2::Sm2Signature;
 use crate::error::{PksError, PksResult};
+use crate::storage::CryptoGuard;
 use gmcrypto_core::sm4::mode_gcm;
 
 /// SM4 密钥大小（128-bit）
@@ -60,6 +65,42 @@ pub fn sm4_gcm_decrypt(key: &[u8; 16], aad: &[u8], data: &[u8]) -> PksResult<Vec
         .map_err(|_| PksError::StorageError("SM4-GCM tag 长度错误".into()))?;
     mode_gcm::decrypt(key, nonce, aad, ciphertext, tag)
         .ok_or_else(|| PksError::StorageError("SM4-GCM 解密或认证失败".into()))
+}
+
+/// SM4-GCM 加密并封装为 EncryptedBlob（共享实现，消除双 provider 重复）。
+///
+/// 两个 Provider 的 `sm4_gcm_encrypt` / `sm4_gcm_encrypt_with_key` 统一委托此处，
+/// 保证算法标识、blob 构造逻辑只有一份实现。
+pub fn sm4_gcm_encrypt_blob(key: &[u8; 16], plaintext: &[u8], aad: &[u8]) -> PksResult<EncryptedBlob> {
+    Ok(EncryptedBlob {
+        alg: ENC_SM4_GCM,
+        ciphertext: sm4_gcm_encrypt(key, plaintext, aad)?,
+    })
+}
+
+/// 校验算法标识并解密 EncryptedBlob（共享实现，消除双 provider 重复）。
+///
+/// 两个 Provider 的 `sm4_gcm_decrypt` / `sm4_gcm_decrypt_with_key` 统一委托此处，
+/// 算法不匹配时返回统一错误，避免各 Provider 各写一份分支。
+pub fn sm4_gcm_decrypt_blob(key: &[u8; 16], blob: &EncryptedBlob, aad: &[u8]) -> PksResult<Vec<u8>> {
+    if blob.alg != ENC_SM4_GCM {
+        return Err(PksError::StorageError("不支持的加密算法".into()));
+    }
+    sm4_gcm_decrypt(key, aad, &blob.ciphertext)
+}
+
+/// SM2 签名校验（共享实现，消除双 provider 重复）。
+///
+/// 签名长度不为 64 字节时直接判定为验签失败（不当作错误），
+/// 其余解析失败按错误向上传播。
+pub fn verify_sm2_signature(guard: &CryptoGuard, data: &[u8], sig: &[u8]) -> PksResult<bool> {
+    if sig.len() != 64 {
+        return Ok(false);
+    }
+    let mut sig_bytes = [0u8; 64];
+    sig_bytes.copy_from_slice(sig);
+    let signature = Sm2Signature::from_bytes(&sig_bytes)?;
+    Ok(guard.verify(data, &signature))
 }
 
 /// 判断是否已加密（检查 tag bit 7）

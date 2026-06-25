@@ -77,12 +77,10 @@ impl crate::executor::DsqpExecutor {
         let adj = self.relation_graph.adjacency.read();
         adj.iter()
             .filter(|(src, _)| src.as_str() != table)
-            .filter_map(|(src, edges)| {
-                edges
-                    .iter()
-                    .any(|e| e.target_table == table)
-                    .then(|| src.clone())
+            .filter(|&(_, edges)| {
+                edges.iter().any(|e| e.target_table == table)
             })
+            .map(|(src, _)| src.clone())
             .collect()
     }
 

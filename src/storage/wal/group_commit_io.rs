@@ -116,7 +116,7 @@ impl GroupCommitWal {
             }
             Err(e) => {
                 for (tx, _) in done_senders.drain(..) {
-                    let _ = tx.send(Err(format!("WAL fsync failed: {}", e)));
+                    let _ = tx.send(Err(format!("WAL fsync failed: {e}")));
                 }
             }
         }

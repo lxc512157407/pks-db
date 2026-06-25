@@ -115,9 +115,9 @@ pub fn build_sorted_indexes(
     if let Ok(records) = journal.recovery_scan() {
         for (payload, offset) in records {
             let record_ptr = pack_record_ptr(region_id, offset);
-            if let Ok(Record::Insert { value, .. }) = format::decode_record(&payload) {
-                if let Some(row) = parse_value_to_json(value) {
-                    if let Some(obj) = row.as_object() {
+            if let Ok(Record::Insert { value, .. }) = format::decode_record(&payload)
+                && let Some(row) = parse_value_to_json(value)
+                    && let Some(obj) = row.as_object() {
                         for (field, val) in obj {
                             field_zone.update_from_value(field, val);
                             if let Some(n) = val.as_f64() {
@@ -128,8 +128,6 @@ pub fn build_sorted_indexes(
                             }
                         }
                     }
-                }
-            }
         }
     }
 

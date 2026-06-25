@@ -4,7 +4,7 @@
 /// 控制文件长度（铁律 2）。
 use crate::error::{PksError, PksResult};
 use crate::storage::bitcask_backend::open::BitcaskBackend;
-use crate::storage::bitcask_backend::serialize::{deserialize_row_with_graph, serialize_row};
+use crate::storage::bitcask_backend::serialize::{deserialize_row_with_graph, serialize_row, serialize_row_safe};
 use crate::storage::bitcask_backend::utils::get_field_names;
 use crate::storage::pks_backend::{CompactValue, Row};
 use smallvec::SmallVec;
@@ -103,7 +103,12 @@ impl BitcaskBackend {
         }
 
         row.key = key;
-        let plain = serialize_row(&row, table);
+        // 无注册 schema 时强制自描述格式（同 insert 路径，事务回滚 bug 修复）
+        let plain = if field_names.is_empty() {
+            serialize_row_safe(&row, false)
+        } else {
+            serialize_row(&row, table)
+        };
         let data = self.seal_value_bytes(&plain)?;
         Ok((row, data))
     }

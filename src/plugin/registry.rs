@@ -229,26 +229,22 @@ impl PluginRegistry {
     /// 根据配置启用/禁用核心插件构建注册中心。
     pub fn from_config(config: &crate::config::PluginConfig) -> Self {
         let registry = Self::new();
-        if config.dsqp_enabled {
-            if let Err(e) = registry.register(Arc::new(crate::plugin::DsqpProtocolPlugin)) {
+        if config.dsqp_enabled
+            && let Err(e) = registry.register(Arc::new(crate::plugin::DsqpProtocolPlugin)) {
                 tracing::error!("核心插件 DsqpProtocolPlugin 注册失败: {:?}", e);
             }
-        }
-        if config.bitcask_enabled {
-            if let Err(e) = registry.register(Arc::new(crate::plugin::BitcaskEnginePlugin)) {
+        if config.bitcask_enabled
+            && let Err(e) = registry.register(Arc::new(crate::plugin::BitcaskEnginePlugin)) {
                 tracing::error!("核心插件 BitcaskEnginePlugin 注册失败: {:?}", e);
             }
-        }
-        if config.pax_enabled {
-            if let Err(e) = registry.register(Arc::new(crate::plugin::PaxEnginePlugin)) {
+        if config.pax_enabled
+            && let Err(e) = registry.register(Arc::new(crate::plugin::PaxEnginePlugin)) {
                 tracing::error!("核心插件 PaxEnginePlugin 注册失败: {:?}", e);
             }
-        }
-        if config.crypto_enabled {
-            if let Err(e) = registry.register(Arc::new(crate::plugin::SmCryptoPlugin)) {
+        if config.crypto_enabled
+            && let Err(e) = registry.register(Arc::new(crate::plugin::SmCryptoPlugin)) {
                 tracing::error!("核心插件 SmCryptoPlugin 注册失败: {:?}", e);
             }
-        }
         registry
     }
 
@@ -411,13 +407,11 @@ impl PluginRegistry {
             .read()
             .map_err(|_| crate::error::PksError::DatabaseError("registry lock poisoned".into()))?;
         for plugin in guard.values() {
-            if plugin.category() == PluginCategory::Storage {
-                if let Some(se) = plugin.as_storage_engine() {
-                    if se.engine_type() == engine_type {
+            if plugin.category() == PluginCategory::Storage
+                && let Some(se) = plugin.as_storage_engine()
+                    && se.engine_type() == engine_type {
                         return se.create_memory_backend();
                     }
-                }
-            }
         }
         Err(crate::error::PksError::DatabaseError(format!(
             "存储引擎 '{engine_type}' 未注册"
@@ -435,13 +429,11 @@ impl PluginRegistry {
             .read()
             .map_err(|_| crate::error::PksError::DatabaseError("registry lock poisoned".into()))?;
         for plugin in guard.values() {
-            if plugin.category() == PluginCategory::Storage {
-                if let Some(se) = plugin.as_storage_engine() {
-                    if se.engine_type() == engine_type {
+            if plugin.category() == PluginCategory::Storage
+                && let Some(se) = plugin.as_storage_engine()
+                    && se.engine_type() == engine_type {
                         return se.create_persistent_backend(path);
                     }
-                }
-            }
         }
         Err(crate::error::PksError::DatabaseError(format!(
             "存储引擎 '{engine_type}' 未注册"

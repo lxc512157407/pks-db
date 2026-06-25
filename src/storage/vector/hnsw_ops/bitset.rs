@@ -2,6 +2,7 @@
 //!
 //! 包含 BitSet 位图实现和 HNSW 索引的贪心搜索、层搜索、邻居链接等核心算法。
 
+use std::borrow::Cow;
 use std::collections::BinaryHeap;
 
 use super::super::distance::{DistNode, DistNodeMin, distance};
@@ -86,6 +87,9 @@ impl HnswIndex {
     /// 在指定层搜索 ef 个最近邻（标准 HNSW beam search）
     ///
     /// 当节点邻居已压缩（neighbors_compressed=true）时，从 compressed_neighbor_cache 解压邻居。
+    ///
+    /// 编排逻辑（满足铁律 3）：邻居获取委托给 `get_layer_neighbors`（自动处理
+    /// 压缩/未压缩），邻居入堆委托给 `try_push_neighbor`，本函数只负责主循环控制。
     pub(crate) fn search_layer(
         &self,
         query: &[f32],
@@ -118,44 +122,59 @@ impl HnswIndex {
                 break;
             }
 
-            let node = match self.nodes.get(cand.node_id as usize) {
-                Some(Some(n)) if layer <= n.level => n,
-                _ => continue,
+            let neighbors = match self.get_layer_neighbors(cand.node_id, layer) {
+                Some(n) => n,
+                None => continue,
             };
 
-            // 获取邻居：已压缩则从缓存解压，否则走原始路径
-            let decompressed;
-            let neighbors: &[NodeId] = if node.neighbors_compressed {
-                decompressed = self.decompress_neighbors(cand.node_id, layer);
-                decompressed.as_slice()
-            } else {
-                match node.neighbors.get(layer) {
-                    Some(nbs) => nbs.as_slice(),
-                    None => continue,
-                }
-            };
-
-            for &nb in neighbors {
+            for &nb in neighbors.iter() {
                 if visited.set(nb) {
                     continue;
                 }
-                let v = match self.get_vector(nb) {
-                    Some(v) => v,
-                    None => continue,
-                };
-                let dist = distance(query, v, self.config.metric);
-                let furthest_dist = result.peek().map_or(f32::MAX, |dn| dn.dist);
-
-                if result.len() < ef || dist < furthest_dist {
-                    candidates.push(DistNodeMin { dist, node_id: nb });
-                    result.push(DistNode { dist, node_id: nb });
-                    if result.len() > ef {
-                        result.pop();
-                    }
-                }
+                self.try_push_neighbor(query, nb, ef, &mut candidates, &mut result);
             }
         }
         result
+    }
+
+    /// 获取节点在指定层的邻居（自动处理压缩/未压缩存储，未压缩时零拷贝借用）
+    fn get_layer_neighbors<'a>(&'a self, node_id: NodeId, layer: usize) -> Option<Cow<'a, [NodeId]>> {
+        let node = self.nodes.get(node_id as usize)?.as_ref()?;
+        if layer > node.level {
+            return None;
+        }
+        if node.neighbors_compressed {
+            // 已压缩则从缓存解压（返回 owned）
+            Some(Cow::Owned(self.decompress_neighbors(node_id, layer)))
+        } else {
+            // 未压缩直接借用现有切片，避免拷贝
+            node.neighbors.get(layer).map(|n| Cow::Borrowed(n.as_slice()))
+        }
+    }
+
+    /// 尝试将邻居加入候选集与结果集（HNSW beam search 核心步）
+    fn try_push_neighbor(
+        &self,
+        query: &[f32],
+        nb: NodeId,
+        ef: usize,
+        candidates: &mut BinaryHeap<DistNodeMin>,
+        result: &mut BinaryHeap<DistNode>,
+    ) {
+        let v = match self.get_vector(nb) {
+            Some(v) => v,
+            None => return,
+        };
+        let dist = distance(query, v, self.config.metric);
+        let furthest_dist = result.peek().map_or(f32::MAX, |dn| dn.dist);
+
+        if result.len() < ef || dist < furthest_dist {
+            candidates.push(DistNodeMin { dist, node_id: nb });
+            result.push(DistNode { dist, node_id: nb });
+            if result.len() > ef {
+                result.pop();
+            }
+        }
     }
 
     /// 双向链接 + 裁剪
@@ -183,11 +202,9 @@ impl HnswIndex {
 
             if let Some(ref mut nb_node) =
                 self.nodes.get_mut(nb as usize).and_then(|opt| opt.as_mut())
-            {
-                if l <= nb_node.level {
+                && l <= nb_node.level {
                     nb_node.neighbors[l].push(nid);
                 }
-            }
 
             let neighbor_count = self
                 .nodes
@@ -236,11 +253,11 @@ impl HnswIndex {
     /// 随机层级生成（标准 HNSW 几何分布）
     pub(crate) fn random_level(&self) -> usize {
         use std::sync::atomic::{AtomicU64, Ordering};
-        static SEED: AtomicU64 = AtomicU64::new(0x123456789ABCDEF0u64);
-        let s = SEED.fetch_add(0x9E3779B97F4A7C15, Ordering::Relaxed);
+        static SEED: AtomicU64 = AtomicU64::new(0x1234_5678_9ABC_DEF0u64);
+        let s = SEED.fetch_add(0x9E37_79B9_7F4A_7C15, Ordering::Relaxed);
         let mut x = s;
         x ^= x >> 17;
-        x = x.wrapping_mul(0x2545F4914F6CDD1D);
+        x = x.wrapping_mul(0x2545_F491_4F6C_DD1D);
         x ^= x >> 31;
         let uniform = (x >> 11) as f64 / (1u64 << 53) as f64;
         let level = (-uniform.ln() * self.config.level_mult).floor() as usize;

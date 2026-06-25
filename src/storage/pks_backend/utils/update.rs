@@ -50,10 +50,9 @@ fn checked_non_negative(value: f64) -> PksResult<f64> {
 /// 解析快照键
 pub fn parse_snapshot_key(key: &str) -> (&str, i64) {
     let parts: Vec<&str> = key.split(':').collect();
-    if parts.len() >= 2 {
-        if let Ok(k) = parts[1].parse::<i64>() {
+    if parts.len() >= 2
+        && let Ok(k) = parts[1].parse::<i64>() {
             return (parts[0], k);
         }
-    }
     ("", 0)
 }

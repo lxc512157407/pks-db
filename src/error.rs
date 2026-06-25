@@ -40,13 +40,14 @@ pub enum PksError {
     #[error("配置序列化错误")]
     ConfigSerialize(#[from] toml::ser::Error),
 
-    /// 包装 bincode 序列化/反序列化错误，保留 source 链（铁律 19）
+    /// 包装 postcard 序列化/反序列化错误，保留 source 链（铁律 19）
     ///
-    /// 用于操作层二进制持久化（ConfigHierarchy::save_binary/load_binary）。
-    /// Display 输出"二进制序列化错误"（用户友好），
-    /// Debug 输出完整 bincode::Error 链（开发者可追溯根因）。
-    #[error("二进制序列化错误")]
-    Bincode(#[from] bincode::Error),
+    /// 用于操作层二进制持久化（saga 日志 / config 层级 / schema 元数据），
+    /// 经 `pks_codec` 适配层统一入口触发。
+    /// Display 输出"操作层序列化错误"（用户友好），
+    /// Debug 输出完整 postcard::Error 链（开发者可追溯根因）。
+    #[error("操作层序列化错误")]
+    Postcard(#[from] postcard::Error),
 
     // 元数据层
     #[error("表不存在: {0}")]

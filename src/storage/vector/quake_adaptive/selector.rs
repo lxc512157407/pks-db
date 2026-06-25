@@ -84,9 +84,9 @@ impl UTuneIndexSelector {
 
         // M29 修复：使用 FNV 哈希混合 total_selections 生成伪随机探索决策，
         // 替代高度规律的 total_selections % 10 模式
-        let mut hash: u64 = 0xcbf29ce484222325;
-        hash ^= self.total_selections.wrapping_mul(0x9e3779b97f4a7c15);
-        hash = hash.wrapping_mul(0x100000001b3);
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        hash ^= self.total_selections.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        hash = hash.wrapping_mul(0x1_0000_0001_b3);
         let rand_val = (hash % 1000) as f32 / 1000.0;
         let explore = rand_val < self.epsilon;
 
@@ -143,11 +143,10 @@ impl UTuneIndexSelector {
                 continue;
             }
             // 读取 index_type 字段，验证观测记录与索引键的一致性
-            if let Some(first) = obs.front() {
-                if first.index_type != idx {
+            if let Some(first) = obs.front()
+                && first.index_type != idx {
                     continue;
                 }
-            }
             let avg: f64 = obs.iter().map(|o| o.latency_us as f64).sum::<f64>() / obs.len() as f64;
             // 读取 recall 字段计算平均召回率，用于索引质量评估
             let avg_recall: f32 = obs.iter().map(|o| o.recall).sum::<f32>() / obs.len() as f32;

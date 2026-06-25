@@ -130,11 +130,38 @@ impl CrackIvfIndex {
     }
 
     /// k=2 k-means（bisect k-means）
+    ///
+    /// 编排逻辑（满足铁律 3）：初始中心选择委托给 `find_farthest_pair`，
+    /// 每轮迭代的指派与质心更新分别委托给 `accumulate_partition_sums` 与
+    /// `average_centroid`，本函数只负责初始化与收敛控制。
     fn bisect_kmeans(&self, vectors: &[&Vec<f32>], dim: usize) -> (Vec<f32>, Vec<f32>) {
         // 用最远两点作为初始中心
         // L25 修复：跨步采样替代仅前 20 个向量，覆盖整个数据集范围
         let sample_count = vectors.len().min(20);
         let stride = (vectors.len() / sample_count).max(1);
+        let (best_a, best_b) = self.find_farthest_pair(vectors, sample_count, stride);
+
+        let mut centroid_a = vectors[best_a].clone();
+        let mut centroid_b = vectors[best_b].clone();
+
+        // 迭代 3 次（轻量级）
+        for _ in 0..3 {
+            let (sum_a, sum_b, count_a, count_b) =
+                self.accumulate_partition_sums(vectors, dim, &centroid_a, &centroid_b);
+            centroid_a = Self::average_centroid(&sum_a, count_a, &centroid_a);
+            centroid_b = Self::average_centroid(&sum_b, count_b, &centroid_b);
+        }
+
+        (centroid_a, centroid_b)
+    }
+
+    /// 跨步采样找出距离最远的两个向量索引，作为 k-means 初始中心
+    fn find_farthest_pair(
+        &self,
+        vectors: &[&Vec<f32>],
+        sample_count: usize,
+        stride: usize,
+    ) -> (usize, usize) {
         let mut max_dist = 0.0f32;
         let mut best_a = 0;
         let mut best_b = 1;
@@ -150,49 +177,51 @@ impl CrackIvfIndex {
                 }
             }
         }
+        (best_a, best_b)
+    }
 
-        let mut centroid_a = vectors[best_a].clone();
-        let mut centroid_b = vectors[best_b].clone();
-
-        // 迭代 3 次（轻量级）
-        for _ in 0..3 {
-            let mut sum_a = vec![0.0f32; dim];
-            let mut sum_b = vec![0.0f32; dim];
-            let mut count_a = 0usize;
-            let mut count_b = 0usize;
-
-            for vec in vectors {
-                let da = distance(vec, &centroid_a, self.config.metric);
-                let db = distance(vec, &centroid_b, self.config.metric);
-                if da <= db {
-                    for j in 0..dim {
-                        sum_a[j] += vec[j];
-                    }
-                    count_a += 1;
-                } else {
-                    for j in 0..dim {
-                        sum_b[j] += vec[j];
-                    }
-                    count_b += 1;
-                }
-            }
-
-            if count_a > 0 {
+    /// 单轮指派：将每个向量累加到距离更近的质心分组，返回两组的累加和与计数
+    fn accumulate_partition_sums(
+        &self,
+        vectors: &[&Vec<f32>],
+        dim: usize,
+        centroid_a: &[f32],
+        centroid_b: &[f32],
+    ) -> (Vec<f32>, Vec<f32>, usize, usize) {
+        let mut sum_a = vec![0.0f32; dim];
+        let mut sum_b = vec![0.0f32; dim];
+        let mut count_a = 0usize;
+        let mut count_b = 0usize;
+        for vec in vectors {
+            let da = distance(vec, centroid_a, self.config.metric);
+            let db = distance(vec, centroid_b, self.config.metric);
+            if da <= db {
                 for j in 0..dim {
-                    centroid_a[j] = sum_a[j] / count_a as f32;
+                    sum_a[j] += vec[j];
                 }
-            }
-            if count_b > 0 {
+                count_a += 1;
+            } else {
                 for j in 0..dim {
-                    centroid_b[j] = sum_b[j] / count_b as f32;
+                    sum_b[j] += vec[j];
                 }
+                count_b += 1;
             }
         }
+        (sum_a, sum_b, count_a, count_b)
+    }
 
-        (centroid_a, centroid_b)
+    /// 计算质心平均值；分组为空时保留原质心避免退化
+    fn average_centroid(sum: &[f32], count: usize, fallback: &[f32]) -> Vec<f32> {
+        if count == 0 {
+            return fallback.to_vec();
+        }
+        sum.iter().map(|s| s / count as f32).collect()
     }
 
     /// 简易 k-means
+    ///
+    /// 编排逻辑（满足铁律 3）：每轮迭代的指派与更新分别委托给
+    /// `assign_to_nearest` 与 `update_centroids`，本函数做初始化与收敛控制。
     fn kmeans(&self, data: &[&Vec<f32>], k: usize, max_iters: usize) -> Vec<Vec<f32>> {
         let dim = self.config.dim;
         let n = data.len().min(k * 2);
@@ -207,42 +236,74 @@ impl CrackIvfIndex {
             .collect();
 
         for _ in 0..max_iters {
-            let mut sums = vec![vec![0.0f32; dim]; k];
-            let mut counts = vec![0usize; k];
-
-            for vec in data {
-                let mut best = 0;
-                let mut best_dist = f32::MAX;
-                for (i, c) in centroids.iter().enumerate() {
-                    let d = distance(vec, c, self.config.metric);
-                    if d < best_dist {
-                        best_dist = d;
-                        best = i;
-                    }
-                }
-                for j in 0..dim {
-                    sums[best][j] += vec[j];
-                }
-                counts[best] += 1;
-            }
-
-            let mut changed = false;
-            for i in 0..k {
-                if counts[i] > 0 {
-                    for j in 0..dim {
-                        let new_val = sums[i][j] / counts[i] as f32;
-                        if (centroids[i][j] - new_val).abs() > 1e-6 {
-                            changed = true;
-                        }
-                        centroids[i][j] = new_val;
-                    }
-                }
-            }
-            if !changed {
+            // 指派：每个点累加到最近质心的 sum/计数。
+            let (sums, counts) = self.assign_to_nearest(data, &centroids, k, dim);
+            // 更新质心；返回是否仍变化。
+            if !update_centroids(&mut centroids, &sums, &counts, dim) {
                 break;
             }
         }
 
         centroids
     }
+
+    /// 一轮指派：对每个数据点找最近质心，累加其向量到 sums、计数到 counts。
+    fn assign_to_nearest(
+        &self,
+        data: &[&Vec<f32>],
+        centroids: &[Vec<f32>],
+        k: usize,
+        dim: usize,
+    ) -> (Vec<Vec<f32>>, Vec<usize>) {
+        let mut sums = vec![vec![0.0f32; dim]; k];
+        let mut counts = vec![0usize; k];
+        for vec in data {
+            // 找最近质心（线性扫描，k 通常很小）。
+            let best = nearest_centroid(vec, centroids, self.config.metric);
+            for j in 0..dim {
+                sums[best][j] += vec[j];
+            }
+            counts[best] += 1;
+        }
+        (sums, counts)
+    }
 }
+
+/// 找距 `vec` 最近的质心索引。
+fn nearest_centroid(vec: &[f32], centroids: &[Vec<f32>], metric: crate::storage::vector::distance::DistanceMetric) -> usize {
+    let mut best = 0;
+    let mut best_dist = f32::MAX;
+    for (i, c) in centroids.iter().enumerate() {
+        let d = distance(vec, c, metric);
+        if d < best_dist {
+            best_dist = d;
+            best = i;
+        }
+    }
+    best
+}
+
+/// 用 sums/counts 更新质心，返回本轮是否有质心变化。
+fn update_centroids(
+    centroids: &mut [Vec<f32>],
+    sums: &[Vec<f32>],
+    counts: &[usize],
+    dim: usize,
+) -> bool {
+    let mut changed = false;
+    for i in 0..centroids.len() {
+        // 空簇保留原质心（避免 0 除）。
+        if counts[i] == 0 {
+            continue;
+        }
+        for j in 0..dim {
+            let new_val = sums[i][j] / counts[i] as f32;
+            if (centroids[i][j] - new_val).abs() > 1e-6 {
+                changed = true;
+            }
+            centroids[i][j] = new_val;
+        }
+    }
+    changed
+}
+

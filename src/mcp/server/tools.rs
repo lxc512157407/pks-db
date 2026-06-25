@@ -156,8 +156,30 @@ impl super::McpServer {
             ..Default::default()
         };
 
-        // ── 公共可选字段 ──
-        // B53: top_k/page_size 上界限制，防止恶意大值 OOM
+        // 分段填充各可选字段组（每段独立，互不依赖）
+        self.apply_common_optional_fields(&mut req, args);
+        self.apply_pagination(&mut req, args);
+        self.apply_order_by(&mut req, args);
+        self.apply_aggregate(&mut req, args);
+        self.apply_dsqp_v15_fields(&mut req, args);
+
+        // watch action 传递（executor 用于区分 stop）
+        if op == "watch"
+            && let Some(action) = args.get("action").and_then(|v| v.as_str()) {
+                req.data = json!({ "watch_action": action });
+            }
+
+        // transact 专属字段
+        if op == "transact" {
+            self.apply_transact_fields(&mut req, args)?;
+        }
+
+        Ok(req)
+    }
+
+    /// 公共可选字段：top_k / query_text / vector / score_threshold / distinct / ttl / since
+    fn apply_common_optional_fields(&self, req: &mut DsqpRequest, args: &Value) {
+        // B53: top_k 上界限制，防止恶意大值 OOM
         if let Some(v) = args.get("top_k").and_then(|v| v.as_u64()) {
             req.top_k = Some((v as usize).min(10000));
         }
@@ -189,8 +211,10 @@ impl super::McpServer {
         if let Some(v) = args.get("since").and_then(|v| v.as_u64()) {
             req.since = Some(v);
         }
+    }
 
-        // 分页（page/page_size 或旧版 limit/offset）
+    /// 分页（page/page_size 或旧版 limit/offset）
+    fn apply_pagination(&self, req: &mut DsqpRequest, args: &Value) {
         let page = args.get("page").and_then(|v| v.as_u64()).unwrap_or(1);
         // B53: page_size 上界限制（最多 1000），防止恶意大值 OOM
         let page_size = args
@@ -207,26 +231,16 @@ impl super::McpServer {
                 offset: (page.saturating_sub(1)) * page_size,
             });
         }
+    }
 
-        // 排序（支持 dir: "asc"/"desc" 新格式，向后兼容 desc: bool 旧格式）
+    /// 排序（支持 dir: "asc"/"desc" 新格式，向后兼容 desc: bool 旧格式）
+    fn apply_order_by(&self, req: &mut DsqpRequest, args: &Value) {
         if let Some(arr) = args.get("order_by").and_then(|v| v.as_array()) {
             for item in arr {
                 if let Some(obj) = item.as_object() {
                     let field = obj.get("field").and_then(|v| v.as_str()).unwrap_or("");
                     if !field.is_empty() {
-                        let direction = if let Some(dir) = obj.get("dir").and_then(|v| v.as_str()) {
-                            // 新格式: {"field": "age", "dir": "desc"}
-                            if dir.eq_ignore_ascii_case("desc") {
-                                SortDirection::Desc
-                            } else {
-                                SortDirection::Asc
-                            }
-                        } else if obj.get("desc").and_then(|v| v.as_bool()).unwrap_or(false) {
-                            // 旧格式: {"field": "age", "desc": true}
-                            SortDirection::Desc
-                        } else {
-                            SortDirection::Asc
-                        };
+                        let direction = self.parse_sort_direction(obj);
                         req.order_by.push(OrderBy {
                             field: field.to_string(),
                             direction,
@@ -235,8 +249,27 @@ impl super::McpServer {
                 }
             }
         }
+    }
 
-        // 聚合
+    /// 解析单条排序方向：优先 dir 字符串，回退 desc 布尔旧格式
+    fn parse_sort_direction(&self, obj: &serde_json::Map<String, Value>) -> SortDirection {
+        if let Some(dir) = obj.get("dir").and_then(|v| v.as_str()) {
+            // 新格式: {"field": "age", "dir": "desc"}
+            if dir.eq_ignore_ascii_case("desc") {
+                SortDirection::Desc
+            } else {
+                SortDirection::Asc
+            }
+        } else if obj.get("desc").and_then(|v| v.as_bool()).unwrap_or(false) {
+            // 旧格式: {"field": "age", "desc": true}
+            SortDirection::Desc
+        } else {
+            SortDirection::Asc
+        }
+    }
+
+    /// 聚合
+    fn apply_aggregate(&self, req: &mut DsqpRequest, args: &Value) {
         if let Some(agg) = args.get("aggregate").and_then(|v| v.as_object()) {
             let func_str = agg.get("type").and_then(|v| v.as_str()).unwrap_or("count");
             let field = agg.get("field").and_then(|v| v.as_str());
@@ -258,8 +291,10 @@ impl super::McpServer {
                 having: HashMap::new(),
             });
         }
+    }
 
-        // ── DSQP v1.5 协议字段 ──
+    /// DSQP v1.5 协议字段：dry_run / explain / trace_id / idempotency_key / confirm / scope
+    fn apply_dsqp_v15_fields(&self, req: &mut DsqpRequest, args: &Value) {
         if let Some(v) = args.get("dry_run").and_then(|v| v.as_bool()) {
             req.dry_run = Some(v);
         }
@@ -278,19 +313,5 @@ impl super::McpServer {
         if let Some(v) = args.get("scope").and_then(|v| v.as_str()) {
             req.scope = Some(v.to_string());
         }
-
-        // ── watch action 传递（executor 用于区分 stop）──
-        if op == "watch" {
-            if let Some(action) = args.get("action").and_then(|v| v.as_str()) {
-                req.data = json!({ "watch_action": action });
-            }
-        }
-
-        // ── transact 专属字段 ──
-        if op == "transact" {
-            self.apply_transact_fields(&mut req, args)?;
-        }
-
-        Ok(req)
     }
 }

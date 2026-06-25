@@ -177,11 +177,10 @@ impl GraphVectorIndex {
             .iter()
             .filter_map(|&node_id| {
                 let node = self.nodes.get(&node_id)?;
-                if let Some(ref label) = query.label_filter {
-                    if node.label != *label {
+                if let Some(ref label) = query.label_filter
+                    && node.label != *label {
                         return None;
                     }
-                }
                 Some(score_hybrid_node(
                     node,
                     &query.query_vector,

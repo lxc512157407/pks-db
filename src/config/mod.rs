@@ -7,7 +7,7 @@ use std::path::Path;
 
 use crate::error::{PksError, PksResult};
 
-mod env_override;
+pub mod env_override;
 mod hierarchy;
 mod merge;
 mod r#override;

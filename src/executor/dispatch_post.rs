@@ -220,21 +220,18 @@ impl DsqpExecutor {
 
         if let (Some(total), Some(page), Some(page_size)) =
             (response.total, response.page, response.page_size)
-        {
-            if page_size > 0 {
+            && page_size > 0 {
                 response.has_more = Some((page * page_size) < total);
             }
-        }
     }
 
     /// 幂等结果缓存
     fn handle_cache_and_idempotent(&self, req: &DsqpRequest, response: &mut DsqpResponse) {
-        if let Some(ref key) = req.idempotency_key {
-            if let Ok(mut cache) = self.idempotency_cache().write() {
+        if let Some(ref key) = req.idempotency_key
+            && let Ok(mut cache) = self.idempotency_cache().write() {
                 cache.retain(|_, (_, ts)| ts.elapsed().as_secs() < 86400);
                 cache.insert(key.clone(), (response.clone(), std::time::Instant::now()));
             }
-        }
     }
 
     /// 写操作事件推送（Observer 模式）

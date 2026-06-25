@@ -1,13 +1,15 @@
 //! ConfigOverride 单元测试（S1.25 迁移自 src/config/override.rs）
 //!
-//! 注意：ConfigOverride 属于操作层类型，按 DSQP 铁律只能用 bincode
-//! 序列化，不能用 TOML。原内嵌测试用 toml::from_str 违反了该铁律，
-//! 迁移时已修正为 bincode 往返。
+//! 注意：ConfigOverride 属于操作层类型，按 DSQP 铁律只能用二进制序列化
+//! （postcard 经 `pks_codec` 适配层），不能用 TOML。原内嵌测试用
+//! `toml::from_str` 违反了该铁律，迁移时已修正为二进制往返；
+//! 后续 bincode→postcard 迁移将底层切换到 `pks_codec`。
 use pks_db::config::{Bm25ConfigOverride, ConfigOverride, PksConfig};
+use pks_db::storage::binary_codec;
 
-/// ConfigOverride 经 bincode 往返后字段一致，且合法零值（b=0.0）保留
+/// ConfigOverride 经二进制序列化往返后字段一致，且合法零值（b=0.0）保留
 #[test]
-fn override_serde_bincode_roundtrip() {
+fn override_serde_roundtrip() {
     let original = ConfigOverride {
         bm25: Some(Bm25ConfigOverride {
             k1: Some(2.0),
@@ -16,8 +18,8 @@ fn override_serde_bincode_roundtrip() {
         }),
         ..Default::default()
     };
-    let bytes = bincode::serialize(&original).expect("bincode 序列化失败");
-    let restored: ConfigOverride = bincode::deserialize(&bytes).expect("bincode 反序列化失败");
+    let bytes = binary_codec::serialize(&original).expect("序列化失败");
+    let restored: ConfigOverride = binary_codec::deserialize(&bytes).expect("反序列化失败");
     assert_eq!(original, restored);
     // 合法零值保留
     let bm25 = restored.bm25.expect("bm25 覆盖应存在");

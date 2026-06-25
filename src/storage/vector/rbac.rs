@@ -154,17 +154,15 @@ impl VectorRbac {
         for role_name in &user.roles {
             if let Some(role) = self.roles.get(role_name) {
                 // 检查通配符权限
-                if let Some(&p) = role.permissions.get("*") {
-                    if p as u8 >= required as u8 {
+                if let Some(&p) = role.permissions.get("*")
+                    && p as u8 >= required as u8 {
                         return true;
                     }
-                }
                 // 检查命名空间权限
-                if let Some(&p) = role.permissions.get(ns_name) {
-                    if p as u8 >= required as u8 {
+                if let Some(&p) = role.permissions.get(ns_name)
+                    && p as u8 >= required as u8 {
                         return true;
                     }
-                }
             }
         }
         false

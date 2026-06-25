@@ -18,29 +18,13 @@ impl IvfPqIndex {
         let nlist = self.config.nlist;
         let m = self.config.m;
         let dim = self.config.dim;
-        let sub_dim = dim / m;
 
-        // H26 修复：assert 改为安全检查，不满足条件时跳过训练
-        if !dim.is_multiple_of(m) {
-            tracing::warn!(
-                dim,
-                m,
-                "IVF-PQ train: dim {} 必须能被 m {} 整除，跳过训练",
-                dim,
-                m
-            );
+        // H26 修复：改为 early return 跳过无效配置
+        if !kmeans_validate_config(dim, m, training_data.len(), nlist) {
             return;
         }
-        if training_data.len() < nlist {
-            tracing::warn!(
-                data_len = training_data.len(),
-                nlist,
-                "IVF-PQ train: 训练数据量 {} 不足，至少需要 {} 条，跳过训练",
-                training_data.len(),
-                nlist
-            );
-            return;
-        }
+
+        let sub_dim = dim / m;
 
         // Step 1: k-means 训练 IVF 聚类中心
         self.centroids = kmeans(
@@ -51,31 +35,16 @@ impl IvfPqIndex {
         );
 
         // Step 2: 为每个训练向量分配聚类
-        let mut clusters: Vec<Vec<usize>> = vec![Vec::new(); nlist];
-        for (i, vec) in training_data.iter().enumerate() {
-            let cid = nearest_centroid(vec, &self.centroids, self.config.metric);
-            clusters[cid].push(i);
-        }
+        let clusters = kmeans_assign_clusters(training_data, &self.centroids, nlist, self.config.metric);
 
         // Step 3: 训练 PQ 码本（每个子空间独立 k-means）
-        self.codebooks = Vec::with_capacity(m);
-        for sub in 0..m {
-            let start = sub * sub_dim;
-            let end = start + sub_dim;
-            // 收集该子空间的所有子向量
-            let sub_vectors: Vec<Vec<f32>> = training_data
-                .iter()
-                .map(|v| v[start..end].to_vec())
-                .collect();
-            let codebook = kmeans(&sub_vectors, 256, 10, DistanceMetric::L2);
-            self.codebooks.push(codebook);
-        }
+        self.codebooks = kmeans_train_codebooks(training_data, m, sub_dim);
 
         self.trained = true;
         // 重建倒排列表（清空训练数据的临时条目）
         self.inverted_lists = vec![Vec::new(); nlist];
 
-        // Quake: 训练完成后记录各分区大小
+        // Quake: 训练完成后记录各分区大小（直接内联，避免类型依赖）
         let mut qm = self.quake_manager.write();
         for (cid, cluster) in clusters.iter().enumerate() {
             qm.update_size(cid, cluster.len());
@@ -83,7 +52,161 @@ impl IvfPqIndex {
     }
 }
 
-// ────────────────── k-means 聚类 ──────────────────
+// ────────────────── k-means 聚类辅助函数 ──────────────────
+
+/// 验证 k-means 配置参数（抽出自包含函数，降低复杂度）
+pub(crate) fn kmeans_validate_config(dim: usize, m: usize, data_len: usize, nlist: usize) -> bool {
+    if !dim.is_multiple_of(m) {
+        tracing::warn!(
+            dim,
+            m,
+            "IVF-PQ train: dim {} 必须能被 m {} 整除，跳过训练",
+            dim,
+            m
+        );
+        return false;
+    }
+    if data_len < nlist {
+        tracing::warn!(
+            data_len,
+            nlist,
+            "IVF-PQ train: 训练数据量 {} 不足，至少需要 {} 条，跳过训练",
+            data_len,
+            nlist
+        );
+        return false;
+    }
+    true
+}
+
+/// 初始化聚类中心（抽出自包含函数）
+pub(crate) fn kmeans_init_centroids(data: &[Vec<f32>], k: usize) -> Vec<Vec<f32>> {
+    let stride = (data.len() / k).max(1);
+    (0..k)
+        .map(|i| data[(i * stride) % data.len()].clone())
+        .collect()
+}
+
+/// 计算 Mini-Batch 采样参数（抽出自包含函数）
+pub(crate) fn kmeans_calculate_batch_params(n: usize) -> (bool, usize, usize) {
+    const MINI_BATCH_THRESHOLD: usize = 10_000;
+    const MINI_BATCH_SIZE: usize = 1_024;
+    let use_mini_batch = n > MINI_BATCH_THRESHOLD;
+    let batch_size = if use_mini_batch {
+        MINI_BATCH_SIZE.min(n)
+    } else {
+        n
+    };
+    let sample_stride = if batch_size < n {
+        (n / batch_size).max(1)
+    } else {
+        1
+    };
+    (use_mini_batch, batch_size, sample_stride)
+}
+
+/// Mini-Batch 模式：分配样本到最近聚类（抽出自包含函数）
+pub(crate) fn kmeans_assign_batch(
+    data: &[Vec<f32>],
+    centroids: &[Vec<f32>],
+    metric: DistanceMetric,
+    assignments: &mut [usize],
+    use_mini_batch: bool,
+    sample_stride: usize,
+    batch_size: usize,
+) -> bool {
+    let mut changed = false;
+    let mut sampled = 0usize;
+    let n = data.len();
+    for i in 0..n {
+        if use_mini_batch && i % sample_stride != 0 {
+            continue;
+        }
+        let best = nearest_centroid(&data[i], centroids, metric);
+        if assignments[i] != best {
+            assignments[i] = best;
+            changed = true;
+        }
+        sampled += 1;
+        if use_mini_batch && sampled >= batch_size {
+            break;
+        }
+    }
+    changed
+}
+
+/// Mini-Batch 模式：更新聚类中心（抽出自包含函数）
+pub(crate) fn kmeans_update_centroids_batch(
+    data: &[Vec<f32>],
+    centroids: &mut [Vec<f32>],
+    assignments: &[usize],
+    use_mini_batch: bool,
+    sample_stride: usize,
+    dim: usize,
+) {
+    let k = centroids.len();
+    let mut counts = vec![0usize; k];
+    let mut sums = vec![vec![0.0f32; dim]; k];
+    let n = data.len();
+
+    for i in 0..n {
+        if use_mini_batch && i % sample_stride != 0 {
+            continue;
+        }
+        let cid = assignments[i];
+        counts[cid] += 1;
+        for (s, v) in sums[cid].iter_mut().zip(data[i].iter()) {
+            *s += v;
+        }
+    }
+    for cid in 0..k {
+        if counts[cid] > 0 {
+            for j in 0..dim {
+                centroids[cid][j] = sums[cid][j] / counts[cid] as f32;
+            }
+        }
+    }
+}
+
+/// 分配训练向量到对应聚类（抽出自包含函数）
+pub(crate) fn kmeans_assign_clusters(
+    training_data: &[Vec<f32>],
+    centroids: &[Vec<f32>],
+    nlist: usize,
+    metric: DistanceMetric,
+) -> Vec<Vec<usize>> {
+    let mut clusters: Vec<Vec<usize>> = vec![Vec::new(); nlist];
+    for (i, vec) in training_data.iter().enumerate() {
+        let cid = nearest_centroid(vec, centroids, metric);
+        clusters[cid].push(i);
+    }
+    clusters
+}
+
+/// 训练 PQ 码本（抽出自包含函数）
+pub(crate) fn kmeans_train_codebooks(
+    training_data: &[Vec<f32>],
+    m: usize,
+    sub_dim: usize,
+) -> Vec<Vec<Vec<f32>>> {
+    let mut codebooks = Vec::with_capacity(m);
+    for sub in 0..m {
+        let start = sub * sub_dim;
+        let end = start + sub_dim;
+        // 收集该子空间的所有子向量
+        let sub_vectors: Vec<Vec<f32>> = training_data
+            .iter()
+            .map(|v| v[start..end].to_vec())
+            .collect();
+        let codebook = kmeans(&sub_vectors, 256, 10, DistanceMetric::L2);
+        codebooks.push(codebook);
+    }
+    codebooks
+}
+
+
+
+// ────────────────── k-means 主函数（拆分后复杂度 ↓） ──────────────────
 
 /// k-means 聚类算法
 ///
@@ -102,74 +225,38 @@ pub(crate) fn kmeans(
     let dim = data[0].len();
     let n = data.len();
 
-    // H27/IVFPQ3: 大数据集启用 Mini-Batch 采样
-    const MINI_BATCH_THRESHOLD: usize = 10_000;
-    const MINI_BATCH_SIZE: usize = 1_024;
-    let use_mini_batch = n > MINI_BATCH_THRESHOLD;
-    let batch_size = if use_mini_batch {
-        MINI_BATCH_SIZE.min(n)
-    } else {
-        n
-    };
+    // Step 1: 计算 Mini-Batch 参数（抽离）
+    let (use_mini_batch, batch_size, sample_stride) = kmeans_calculate_batch_params(n);
 
-    // 初始化：随机选择 k 个点（使用 stride 采样）
-    let stride = (data.len() / k).max(1);
-    let mut centroids: Vec<Vec<f32>> = (0..k)
-        .map(|i| data[(i * stride) % data.len()].clone())
-        .collect();
-
+    // Step 2: 初始化聚类中心（抽离）
+    let mut centroids = kmeans_init_centroids(data, k);
     let mut assignments = vec![0usize; data.len()];
 
-    // H27/IVFPQ3: Mini-Batch 采样索引 — 每轮使用确定性步长采样，覆盖全部数据
-    // batch_size 已在上方根据 n 计算：n <= 10K 时 batch_size = n（全量），否则 1024
-    let sample_stride = if batch_size < n {
-        (n / batch_size).max(1)
-    } else {
-        1
-    };
-
+    // Step 3: 迭代聚类
     for _ in 0..max_iters {
-        // 分配 — Mini-Batch 模式只处理采样到的 batch_size 个点
-        let mut changed = false;
-        let mut sampled = 0usize;
-        for i in 0..n {
-            if use_mini_batch && i % sample_stride != 0 {
-                continue;
-            }
-            let best = nearest_centroid(&data[i], &centroids, metric);
-            if assignments[i] != best {
-                assignments[i] = best;
-                changed = true;
-            }
-            sampled += 1;
-            if use_mini_batch && sampled >= batch_size {
-                break;
-            }
-        }
+        // 分配 — Mini-Batch 模式只处理采样到的 batch_size 个点（抽离）
+        let changed = kmeans_assign_batch(
+            data,
+            &centroids,
+            metric,
+            &mut assignments,
+            use_mini_batch,
+            sample_stride,
+            batch_size,
+        );
         if !changed {
             break;
         }
 
-        // 更新中心 — 只基于本轮采样的点
-        let mut counts = vec![0usize; k];
-        let mut sums = vec![vec![0.0f32; dim]; k];
-        for i in 0..n {
-            if use_mini_batch && i % sample_stride != 0 {
-                continue;
-            }
-            let cid = assignments[i];
-            counts[cid] += 1;
-            for (s, v) in sums[cid].iter_mut().zip(data[i].iter()) {
-                *s += v;
-            }
-        }
-        for cid in 0..k {
-            if counts[cid] > 0 {
-                for j in 0..dim {
-                    centroids[cid][j] = sums[cid][j] / counts[cid] as f32;
-                }
-            }
-        }
+        // 更新中心 — 只基于本轮采样的点（抽离）
+        kmeans_update_centroids_batch(
+            data,
+            &mut centroids,
+            &assignments,
+            use_mini_batch,
+            sample_stride,
+            dim,
+        );
     }
 
     centroids

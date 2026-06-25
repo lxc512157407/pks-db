@@ -104,8 +104,11 @@ impl BitcaskBackend {
                     self.engine
                         .insert(table, &key_val.to_le_bytes(), bytes)
                         .map_err(|e| PksError::StorageError(e.to_string()))?;
-                    if let Some(row) =
-                        deserialize_row_with_graph(bytes, table, &self.entity_graph_arc())
+                    // 先解封 sealed bytes 再反序列化（rollback bug 修复：
+                    // snapshot 存的是 sealed 格式，不能直接 deserialize）
+                    if let Ok(plain) = self.open_value_bytes(bytes)
+                        && let Some(row) =
+                            deserialize_row_with_graph(&plain, table, &self.entity_graph_arc())
                     {
                         self.record_cache
                             .write()
