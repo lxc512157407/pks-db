@@ -75,6 +75,30 @@ impl PksEngine {
                         ns.field_indexes.write().insert_record(value, offset);
                     }
                 }
+                format::Record::VLogInsert {
+                    ns_id,
+                    key,
+                    vlog_segment,
+                    vlog_offset,
+                    vlog_value_len,
+                    ..
+                } => {
+                    if let Some(ns) = self.namespaces.read().get(&ns_id).cloned() {
+                        let result = ns.index.replace(key, offset, |_| None);
+                        ns.live_keys.write().insert(key.to_vec());
+                        if matches!(result, ReplaceResult::Inserted) {
+                            ns.record_count.fetch_add(1, Ordering::AcqRel);
+                        }
+                        let vref = crate::storage::bitcask::vlog::VLogRef {
+                            segment_id: vlog_segment,
+                            offset: vlog_offset,
+                            value_len: vlog_value_len,
+                        };
+                        if let Ok(vlog_value) = self.vlog.read(&vref) {
+                            ns.field_indexes.write().insert_record(&vlog_value, offset);
+                        }
+                    }
+                }
                 format::Record::Remove { ns_id, key } => {
                     if let Some(ns) = self.namespaces.read().get(&ns_id).cloned() {
                         if let Some(old_offset) = ns.index.remove(key, |_| true) {

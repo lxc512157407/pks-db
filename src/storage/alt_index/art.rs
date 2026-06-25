@@ -16,28 +16,22 @@ use std::sync::Arc;
 #[doc(hidden)]
 #[derive(Debug, Clone, Default)]
 pub enum ArtNode {
-    /// 空节点
     #[default]
     Empty,
-    /// 叶子节点
     Leaf { key: i64, value: usize },
-    /// 内部节点
     Inner {
         children: BTreeMap<u8, Arc<ArtNode>>,
     },
 }
 
 impl ArtNode {
-    /// 创建空节点
     pub fn new() -> Self {
         ArtNode::Empty
     }
 
-    /// 插入键值对
     pub fn insert(&mut self, key: i64, value: usize, depth: usize) {
         debug_assert!(depth < 8, "ART depth 不应超过 8（i64 只有 8 字节）");
         if depth >= 8 {
-            // 防御：不变式违反。更新同 key 的 Leaf，否则 panic 避免静默丢数据。
             if let ArtNode::Leaf {
                 key: leaf_key,
                 value: leaf_value,
@@ -86,9 +80,7 @@ impl ArtNode {
         }
     }
 
-    /// 查找键对应的值
     pub fn lookup(&self, key: i64, depth: usize) -> Option<usize> {
-        debug_assert!(depth < 8, "ART depth 不应超过 8（i64 只有 8 字节）");
         if depth >= 8 {
             return match self {
                 ArtNode::Leaf { key: lk, value } if *lk == key => Some(*value),

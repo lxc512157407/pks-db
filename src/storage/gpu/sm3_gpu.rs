@@ -69,6 +69,7 @@ impl GpuContext {
             vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC,
         )?;
         self.upload_buffer_u32(msg_buf, messages)?;
+        self.bind_buffer_memory_default(hash_buf)?;
         let ds = self.allocate_sm3_descriptors(msg_buf, msg_bytes, hash_buf, hash_bytes)?;
         let wg = (count as u32).div_ceil(256);
         self.record_dispatch(

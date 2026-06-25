@@ -19,9 +19,27 @@ use super::types::{decode_self_describing_payload, encode_self_describing_payloa
 /// P4.R1：直接复用 row.field_names 作为 schema，避免依赖全局 entity_graph。
 /// row.field_names 在 insert 路径已由 get_field_names(table, &self.entity_graph) 填充，
 /// 此处无需再次查询实例级注册表。
+///
+/// **注意**：此函数假设反序列化时能获取到与序列化时一致的 schema。
+/// 对于 schema 未注册的表（field_names 由数据推断而来），
+/// 应使用 [`serialize_row_safe`] 强制自描述格式，避免 rollback/重启后丢字段。
 pub(crate) fn serialize_row(row: &Row, _table: &str) -> Vec<u8> {
+    serialize_row_inner(row, true)
+}
+
+/// 序列化 Row（schema-aware 安全版本）
+///
+/// V2 格式（bitmap）依赖外部 schema 反序列化。当 `schema_available=false` 时，
+/// 即使 `row.field_names` 非空（可能由 `hashmap_to_row` 从数据推断而来），
+/// 也强制使用自描述格式（FORMAT_BINCODE），确保字段名内嵌于字节流中，
+/// rollback/重启后无需外部 schema 即可正确恢复。
+pub(crate) fn serialize_row_safe(row: &Row, schema_available: bool) -> Vec<u8> {
+    serialize_row_inner(row, schema_available)
+}
+
+fn serialize_row_inner(row: &Row, schema_available: bool) -> Vec<u8> {
     let schema_fn = row.field_names.as_slice();
-    if schema_fn.is_empty() {
+    if schema_fn.is_empty() || !schema_available {
         // 自描述格式：[FORMAT_BINCODE][key 8B][payload]
         let payload = encode_self_describing_payload(row);
         let mut data = Vec::with_capacity(9 + payload.len());

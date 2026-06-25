@@ -93,6 +93,9 @@ impl GpuContext {
         let (v_buf, i_buf, ti_buf, tv_buf, ti_bytes, tv_bytes) =
             self.create_topk_buffers(n, k_clamped)?;
         self.upload_topk_inputs(v_buf, values, i_buf, n)?;
+        // 为输出 buffer 绑定内存（GPU 写入前必须 bind）
+        self.bind_buffer_memory_default(ti_buf)?;
+        self.bind_buffer_memory_default(tv_buf)?;
         // A-62 修复：descriptor range 与 indices buffer 实际大小（n*4）保持一致
         let ranges = [(n * 4) as u64, (n * 4) as u64, ti_bytes, tv_bytes];
         let ds = self.allocate_topk_descriptors([v_buf, i_buf, ti_buf, tv_buf], ranges)?;

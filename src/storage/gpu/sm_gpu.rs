@@ -181,6 +181,10 @@ impl GpuContext {
         let inf_bytes = (count * 4) as u64;
         self.wait_fence()?;
         let bufs = self.create_ec_buffers(scalar_bytes, point_bytes, result_bytes, inf_bytes)?;
+        // 为输出 buffer 绑定内存（GPU 写入前必须 bind）
+        self.bind_buffer_memory_default(bufs.rx_buf)?;
+        self.bind_buffer_memory_default(bufs.ry_buf)?;
+        self.bind_buffer_memory_default(bufs.inf_buf)?;
         let ds = self.setup_ec_descriptors(
             &bufs,
             desc_pool,

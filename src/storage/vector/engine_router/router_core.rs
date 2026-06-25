@@ -61,9 +61,19 @@ impl VectorEngineRouter {
             metric,
             ..config.ivf_pq_config.clone()
         };
+        let ivf_pq = if dim % ivf_pq_config.m == 0 {
+            Some(IvfPqIndex::new(ivf_pq_config))
+        } else {
+            tracing::debug!(
+                dim,
+                m = ivf_pq_config.m,
+                "IVF-PQ disabled: dim not divisible by m"
+            );
+            None
+        };
         Self {
             hnsw: HnswIndex::new(hnsw_config),
-            ivf_pq: Some(IvfPqIndex::new(ivf_pq_config)),
+            ivf_pq,
             active_engine: EngineType::Hnsw,
             training_buffer: Vec::new(),
             ivf_pq_trained: false,

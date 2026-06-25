@@ -250,6 +250,23 @@ impl PksEngine {
                     } => {
                         latest.insert((ns_id, key.to_vec()), value.to_vec());
                     }
+                    format::Record::VLogInsert {
+                        ns_id,
+                        key,
+                        vlog_segment,
+                        vlog_offset,
+                        vlog_value_len,
+                        ..
+                    } => {
+                        let vref = crate::storage::bitcask::vlog::VLogRef {
+                            segment_id: vlog_segment,
+                            offset: vlog_offset,
+                            value_len: vlog_value_len,
+                        };
+                        if let Ok(vlog_value) = self.vlog.read(&vref) {
+                            latest.insert((ns_id, key.to_vec()), vlog_value);
+                        }
+                    }
                     format::Record::Remove { ns_id, key } => {
                         latest.remove(&(ns_id, key.to_vec()));
                     }

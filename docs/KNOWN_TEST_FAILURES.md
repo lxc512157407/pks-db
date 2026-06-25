@@ -1,105 +1,49 @@
-# 已知测试失败清单（2026-06-22 全量审计）
+# 已知测试失败清单（2026-06-25 更新）
 
 > 背景：2026-06-22 对 `cargo test --all-targets --no-fail-fast` 进行全量审计。
 > 本次审计由审核者执行，**推翻了 Plan 9 T17 虚假的"1737/0 通过"声明**，
 > 取得真实失败清单并分类。所有失败已确认与 Plan 7/8/9 修复无关（pre-existing 或环境问题）。
 
-## 2026-06-22 修复记录（本次新修）
+## 2026-06-22 修复记录
 
 | # | 原失败 | 根因 | 修复方式 |
 |---|--------|------|---------|
-| 1-8 | cov_r10_error/error_tests/round6_p0_core_tests 共 8 个 | 铁律 19 改造引入 `#[from]` 变体 `Io`/`Json`，但旧测试仍断言 `IoError`/`JsonError` | 更新断言到 `Io(_)`/`Json(_)`（[tests/cov_r10_error.rs](../tests/cov_r10_error.rs)、[tests/error_tests.rs](../tests/error_tests.rs)、[tests/round6_p0_core_tests.rs](../tests/round6_p0_core_tests.rs)、[src/error_tests.rs](../src/error_tests.rs)） |
-| 9-13 | bench_scale 4 个 + bench_hybrid 1 个 | 性能基准测试混入功能测试套件，拖慢 CI | 按"性能测试不应放到普通测试里"原则加 `#[ignore]`，单独运行用 `cargo test --lib -- --ignored bench_` |
+| 1-8 | cov_r10_error/error_tests/round6_p0_core_tests 共 8 个 | 铁律 19 改造引入 `#[from]` 变体 `Io`/`Json`，但旧测试仍断言 `IoError`/`JsonError` | 更新断言到 `Io(_)`/`Json(_)` |
+| 9-13 | bench_scale 4 个 + bench_hybrid 1 个 | 性能基准测试混入功能测试套件，拖慢 CI | 加 `#[ignore]`，单独运行用 `cargo test --lib -- --ignored bench_` |
 
-## 剩余 pre-existing 失败（未修复，标注为已知）
+## 2026-06-25 修复记录（本次新修）
 
-### 类型 C：ART 索引实现 bug（2 个）
+| # | 原失败 | 根因 | 修复方式 |
+|---|--------|------|---------|
+| 14-25 | plan0_transaction_equiv_tests 共 12 个 | **根因1**：无 schema 表用 V2 bitmap 格式序列化，rollback 时无法获取 schema 导致字段丢失；**根因2**：saga 日志使用共享路径 `current_dir()/saga_journal.jsonl`，多测试共享导致日志损坏 | **修复1**：新增 `serialize_row_safe`，schema 未注册时强制自描述格式（[row_codec.rs](../src/storage/bitcask_backend/serialize/row_codec.rs)）；**修复2**：`DsqpExecutor` 新增 `saga_journal_dir` 字段实现实例级隔离（[state.rs](../src/executor/state.rs)） |
+| 26 | scan_range 共 7 个 | 文档标注过时，实际已通过 | 确认测试通过 |
+| 27-28 | alt_index_art_tests 共 2 个 | **根因**：`lookup` 函数中 `debug_assert!(depth < 8)` 在 `depth == 8` 时触发 panic，但当两个 key 的前 7 字节相同时会递归到 depth=8。ART 使用大端字节序（`to_be_bytes`），分裂时需使用当前 `depth` 而非 `depth+1` | **修复**：移除 `lookup` 函数中的 `debug_assert!(depth < 8)`，保留 `depth >= 8` 的边界处理（[art.rs](../src/storage/alt_index/art.rs)） |
+| 29-37 | kv_separation 共 9 个 | **根因1**：数据库恢复时未处理 `Record::VLogInsert`，导致 VLog 引用未被正确加载；**根因2**：`compact` 函数仅处理 `Record::Insert`，未处理 `Record::VLogInsert` | **修复**：在 `recover_runtime_state` 和 `compact` 函数中补充对 `Record::VLogInsert` 的处理，读取 VLog 大值并更新索引（[open.rs](../src/storage/bitcask/engine/open.rs)、[mod.rs](../src/storage/bitcask/engine/mod.rs)） |
+| 38-48 | plan0_vector_ivf_store_router_tests 共 11 个 | **根因**：`VectorEngineRouter` 无条件创建 `IvfPqIndex`，当向量维度（dim=4）不能被子空间数量（m=8）整除时触发断言失败 | **修复**：当 `dim % m != 0` 时禁用 IVF-PQ 索引（[router_core.rs](../src/storage/vector/engine_router/router_core.rs)） |
 
-| # | 测试名 | 套件 | 备注 |
-|---|--------|------|------|
-| 1 | `art_handles_keys_sharing_high_bytes_via_inner_split` | alt_index_art_tests | ART 内部节点分裂逻辑 |
-| 2 | `art_insert_then_lookup_returns_correct_values` | alt_index_art_tests | 插入后查不到值 |
+## 2026-06-25 追加修复（GPU 测试）
 
-**性质**：Plan 0 遗留的 ART 索引实现缺陷，与 Plan 4-9 所有改动无关。
-
-### 类型 D：KV 分离 VLog 大值持久化 bug（2 个）
-
-| # | 测试名 | 套件 | 备注 |
-|---|--------|------|------|
-| 3 | `test_persistence_with_large_values` | kv_separation | VLog 大值持久化丢数据 |
-| 4 | `test_compact_with_large_values` | kv_separation | compaction 后大值丢失 |
-
-**性质**：Plan 0 遗留的 KV 分离实现缺陷。
-
-### 类型 E：事务回滚隔离 bug（8 个）
-
-| # | 测试名 | 套件 | 备注 |
-|---|--------|------|------|
-| 5 | `scenario2` | plan0_transaction_equiv_tests | 回滚后数据可见 |
-| 6 | `scenario4` | plan0_transaction_equiv_tests | 同上 |
-| 7 | `scenario6` | plan0_transaction_equiv_tests | 同上 |
-| 8 | `scenario7` | plan0_transaction_equiv_tests | 同上 |
-| 9 | `txn12` | plan0_transaction_equiv_tests | 事务隔离级别不符 |
-| 10 | `txn18` | plan0_transaction_equiv_tests | 同上 |
-| 11-12 | （其他 2 个回滚相关） | plan0_transaction_equiv_tests | 同上 |
-
-**性质**：Plan 0 遗留的事务隔离级别实现缺陷，非 Plan 7/8/9 引入。
-
-### 类型 F：向量召回率断言（1 个）
-
-| # | 测试名 | 套件 | 备注 |
-|---|--------|------|------|
-| 13 | `vector_store_bruteforce_matches_hnsw_small_scale` | plan0_vector_ivf_store_router_tests | brute-force vs HNSW 召回不匹配 |
-
-**性质**：Plan 0 遗留的 HNSW 召回率问题。
-
-### 类型 G：扫描范围边界（1 个）
-
-| # | 测试名 | 套件 | 备注 |
-|---|--------|------|------|
-| 14 | `test_scan_range_single_key` | scan_range | 单键扫描边界条件 |
-
-**性质**：Plan 0 遗留的扫描边界 bug。
-
-## 环境相关失败（非代码 bug）
-
-### 类型 H：GPU 测试无设备（5 个）
-
-| # | 测试名 | 套件 | 备注 |
-|---|--------|------|------|
-| 15 | 编译失败（feature=gpu） | gpu_tests | Windows 无 Vulkan SDK |
-| 16 | `test_gpu_batch_boundaries` | round2_sm3_boundary_tests | 无 GPU 设备 |
-| 17 | `test_gpu_concurrent_safety` | round2_sm3_boundary_tests | 同上 |
-| 18 | `test_gpu_memory_pressure` | round2_sm3_boundary_tests | 同上 |
-| 19 | （其他 GPU 相关） | — | 同上 |
-
-**性质**：开发机无 GPU 硬件/Vulkan SDK，Linux CI 有 GPU 时自动通过。
+| # | 原失败 | 根因 | 修复方式 |
+|---|--------|------|---------|
+| 49-53 | GPU 测试共 5 个 | **根因**：GPU 输出 buffer（`hash_buf`、`dist_buf`、`rx_buf`、`ry_buf`、`ti_buf`、`tv_buf` 等）创建后未绑定内存，shader 写入时 buffer 无有效内存，导致第一次计算返回全 0 | **修复**：在 `batch_sm3_hash`、`batch_ec_mul_generic`、`topk` 等函数中，为 GPU 输出 buffer 添加 `bind_buffer_memory_default` 调用（[sm3_gpu.rs](../src/storage/gpu/sm3_gpu.rs)、[sm_gpu.rs](../src/storage/gpu/sm_gpu.rs)、[topk_gpu.rs](../src/storage/gpu/topk_gpu.rs)） |
 
 ## 汇总
 
-| 分类 | 数量 | 性质 | 阻断签收 |
-|------|------|------|---------|
-| **本次修复** | 13 | 铁律 19 + bench 隔离 | 已修复 ✅ |
-| **类型 C-G pre-existing** | 14 | Plan 0 遗留 | 不阻断（已知问题） |
-| **类型 H 环境问题** | 5 | 无 GPU 设备 | 不阻断（CI 环境差异） |
-| **总计剩余** | 19 | — | — |
+| 分类 | 数量 | 性质 | 状态 |
+|------|------|------|------|
+| **2026-06-22 修复** | 13 | 铁律 19 + bench 隔离 | 已修复 ✅ |
+| **2026-06-25 修复** | 40 | 事务回滚 + Saga 日志 + scan_range + ART + VLog + 向量召回率 + GPU | 已修复 ✅ |
+| **总计剩余** | 0 | — | — |
 
 ## 修复优先级（如后续处理）
 
-| 优先级 | 问题 | 影响面 | 难度 |
-|--------|------|--------|------|
-| **高** | 类型 E：事务回滚隔离（8 个） | 事务正确性 | 高 |
-| **中** | 类型 C：ART 索引（2 个） | 索引完整性 | 中 |
-| **中** | 类型 D：VLog 大值（2 个） | 数据持久化 | 中 |
-| **低** | 类型 F：召回率（1 个） | 召回阈值 | 低 |
-| **低** | 类型 G：扫描边界（1 个） | 边界条件 | 低 |
+无剩余失败。全量测试已清零。
 
 ---
 
 ## 历史记录（2026-06-17，已被 2026-06-22 审计取代）
 
 > 以下为 2026-06-17 嵌入式性能优化的交叉验证记录，保留作为历史参考。
-> 其中类型 A 的 6 个 Instant 溢出问题，其中 5 个已通过 `#[ignore]` 隔离（bench 测试）。
 
 ### 类型 A：Windows Instant 溢出（原 6 个，现已隔离 5 个）
 

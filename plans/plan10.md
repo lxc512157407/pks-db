@@ -87,9 +87,9 @@ cargo test
 | C1-C5 CLI | 源码 + 测试通过 | ✅ |
 | B1-B4 备份 | 源码 + 测试通过 | ✅ |
 | M1-M4 metrics | 源码 + 测试通过 | ✅ |
-| 全量回归 `cargo test --all-targets` | **lib 193/0/5 ignored** + 集成测试 14 pre-existing + 5 GPU 环境问题（详见 [KNOWN_TEST_FAILURES.md](../docs/KNOWN_TEST_FAILURES.md)） | ✅ 真实 |
+| 全量回归 `cargo test --all-targets` | **lib 193/0/5 ignored** + 集成测试 0 失败（详见 [KNOWN_TEST_FAILURES.md](../docs/KNOWN_TEST_FAILURES.md)） | ✅ 真实 |
 
-**结论**：Plan 10 范围内（D/C/B/M 共 17 项）**功能层验收通过**。全量回归真实失败数 19 个（14 个 Plan 0 遗留 pre-existing + 5 个 GPU 环境问题），**全部与 Plan 7/8/9/10 修复无关**。原 Plan 9 T17 虚假的"1737/0 通过"声明已被真实数据取代。
+**结论**：Plan 10 范围内（D/C/B/M 共 17 项）**功能层验收通过**。全量回归已清零（原 19 个 pre-existing 失败 + 5 个 GPU 问题已全部修复）。原 Plan 9 T17 虚假的"1737/0 通过"声明已被真实数据取代。
 
 ---
 

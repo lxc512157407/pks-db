@@ -97,6 +97,12 @@ pub struct DsqpExecutor {
     pub(crate) adaptive_router: RwLock<AdaptiveRouter>,
     /// M13: 实例级变更广播总线，替代全局 CHANGE_BUS。
     pub(crate) change_bus: Arc<ChangeBus>,
+    /// Saga 事务日志目录（实例级隔离）
+    ///
+    /// None 时回退到 current_dir（兼容旧行为）。
+    /// PksDb::from_components 会注入 persist_dir，
+    /// 避免多实例/多测试共享同一个 saga_journal.jsonl 导致日志损坏。
+    pub(crate) saga_journal_dir: Option<std::path::PathBuf>,
 }
 
 impl DsqpExecutor {
@@ -134,6 +140,7 @@ impl DsqpExecutor {
             observers: Arc::new(crate::storage::observer::ObserverSystem::new()),
             adaptive_router: RwLock::new(AdaptiveRouter::new()),
             change_bus: ChangeBus::new(),
+            saga_journal_dir: None,
         }
     }
 
@@ -150,6 +157,18 @@ impl DsqpExecutor {
     /// 注入共享关系图实例（构造器模式，Plan 4 P4.R1 实例隔离）
     pub fn with_relation_graph(mut self, relation_graph: Arc<RelationGraph>) -> Self {
         self.relation_graph = relation_graph;
+        self
+    }
+
+    /// 注入 Saga 日志目录（构造器模式，实例级隔离）
+    pub fn with_saga_journal_dir(mut self, dir: std::path::PathBuf) -> Self {
+        self.saga_journal_dir = Some(dir);
+        self
+    }
+
+    /// 注入 Saga 日志目录（Option 版本，None 时保持默认）
+    pub fn with_saga_journal_dir_opt(mut self, dir: Option<std::path::PathBuf>) -> Self {
+        self.saga_journal_dir = dir;
         self
     }
 
