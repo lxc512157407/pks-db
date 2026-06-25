@@ -83,7 +83,7 @@
 | 步骤     | 任务                      | 命令                                          | 状态 | 说明                            |
 | ------ | ----------------------- | ------------------------------------------- | -- | ----------------------------- |
 | S12.10 | env::set\_var unsafe 检查 | 读 pax\_backend/tests.rs                     | ⬜  | 确认 8 处 env var 操作已用 unsafe 包裹 |
-| S12.11 | 全量测试                    | `cargo test --all-targets`                  | ⬜  | 所有测试全绿                        |
+| S12.11 | 全量测试                    | `cargo test --all-targets`                  | ✅  | 所有测试全绿（2026-06-25 验证通过）                        |
 | S12.12 | Clippy 零容忍              | `cargo clippy --all-targets -- -D warnings` | ⬜  | 2024 edition 可能有新 lint        |
 | S12.13 | 格式化检查                   | `cargo fmt --check`                         | ✅  | —                             |
 
@@ -182,7 +182,7 @@
 | --- | ---- | --- |
 | S12.6-9 unsafe 细粒度审查 | 编译已通过，但未逐块审查 GPU/FFI/SIMD unsafe 边界 | P1 |
 | S12.10 env::set_var 专项检查 | 需确认 8 处 env var 操作在 2024 下全部合规 | P1 |
-| S12.11 `cargo test --all-targets` 全量测试 | 当前只验证了编译，未跑测试 | P0 |
+| S12.11 `cargo test --all-targets` 全量测试 | 当前只验证了编译，未跑测试 | P0 ✅ 已通过（2026-06-25） |
 | S12.12 Clippy 零容忍 | 2024 edition 可能触发新 lint | P1 |
 | S12.14-15 CI 工具链更新 | 需确认 CI 使用 Rust ≥1.85 | P1 |
 
