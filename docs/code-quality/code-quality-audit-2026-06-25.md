@@ -1,0 +1,223 @@
+# PKS-DB 代码质量检测报告（2026-06-25）
+
+> **检测日期**：2026-06-25
+> **检测范围**：`src/` 目录下所有 Rust 源文件
+> **检测工具**：cargo clippy + jscpd
+> **触发原因**：用户询问重复代码抽离封装的工具和方法
+
+---
+
+## 一、总体概览
+
+| 指标 | 数值 | 评价 |
+|------|------|------|
+| 分析文件数 | 678 个 | - |
+| 代码总行数 | 106,598 行 | - |
+| token 总数 | 667,379 | - |
+| 重复克隆数 | 390 处 | - |
+| **重复率（按行）** | **4.36%** | ✅ 良好 |
+| **重复率（按 token）** | **5.41%** | 🟡 一般 |
+
+### 行业参考
+
+| 项目类型 | 优秀 | 良好 | 一般 | 较差 |
+|---------|------|------|------|------|
+| 算法/密码学库 | <3% | 3-5% | 5-10% | >10% |
+| 业务系统 | <5% | 5-8% | 8-15% | >15% |
+| 测试代码 | <10% | 10-15% | 15-25% | >25% |
+
+**结论**：PKS-DB 整体重复率处于「良好」区间，接近「优秀」。
+
+---
+
+## 二、Clippy 静态检查结果
+
+### 默认级别（all + warnings as errors）
+
+```
+cargo clippy --all-targets -- -D warnings
+```
+
+| 检查项 | 结果 |
+|--------|------|
+| 编译错误 | ✅ 0 |
+| 警告 | ✅ 0 |
+| 错误 | ✅ 0 |
+
+**结论**：默认 clippy 级别零警告，代码质量基础扎实。
+
+### Pedantic 级别（额外发现）
+
+开启 `clippy::pedantic` 后发现的风格类问题（非阻断，可选修复）：
+
+| 类型 | 数量 | 说明 |
+|------|------|------|
+| `unreadable_literal` | 较多 | 长十六进制字面量缺少 `_` 分隔符（如曲线参数） |
+| `uninlined_format_args` | 少量 | 可使用 `{var}` 替代 `{}", var` |
+| `default_trait_access` | 少量 | 可用 `HashMap::default()` 替代 `Default::default()` |
+
+---
+
+## 三、重复代码详细分析
+
+### 3.1 分类统计
+
+| 类别 | 重复克隆数 | 占比 | 处理建议 |
+|------|-----------|------|---------|
+| 生产代码结构重复 | ~15 处 | ~4% | **优先治理**（P0-P1） |
+| 向量搜索多策略重复 | ~60 处 | ~15% | 性能优先，可接受 |
+| SIMD 跨平台重复 | ~10 处 | ~3% | 架构差异，可接受 |
+| 测试代码重复 | ~100 处 | ~26% | 正常，可接受 |
+| 其他零散重复 | ~205 处 | ~52% | 按 ROI 选择性治理 |
+
+### 3.2 优先治理项（按 ROI 排序）
+
+#### P0：secure_record 双 provider 重复
+
+- **文件**：
+  - [gmcrypto_provider.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/secure_record/gmcrypto_provider.rs)
+  - [internal_provider.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/secure_record/internal_provider.rs)
+- **重复行数**：36 行（最大单块）
+- **重复内容**：加密/解密/密钥封装逻辑高度相似
+- **治理方案**：提取 `SecureRecordProvider` trait + `common.rs` 公共辅助函数
+- **预估收益**：减少 30+ 行重复，降低维护成本，统一错误处理
+
+#### P1：quotient_filter 模块拆分不彻底
+
+- **文件**：
+  - [quotient_filter.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/quotient_filter.rs)
+  - [quotient_filter_helpers.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/quotient_filter/quotient_filter_helpers.rs)
+- **重复行数**：14 行（3 处克隆）
+- **重复内容**：辅助函数在两个文件中各有一份实现
+- **治理方案**：确认 helpers 是否被外部使用，统一到一处
+- **预估收益**：消除模块拆分混乱，降低维护成本
+
+#### P1：secondary_index 两种实现重复
+
+- **文件**：
+  - [equality.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/secondary_index/equality.rs#L44-L58)
+  - [range.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/secondary_index/range.rs#L134-L148)
+- **重复行数**：15 行
+- **重复内容**：索引构建、元数据管理、错误处理
+- **治理方案**：提取 `SecondaryIndexBase` 公共基类/trait
+- **预估收益**：结构更清晰，新增索引类型更方便
+
+### 3.3 可接受的重复（不建议治理）
+
+#### 向量搜索多策略重复
+
+- **位置**：`src/storage/vector/hnsw/` 下 5 种搜索策略
+  - [search_adaptive.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/vector/hnsw/search_adaptive.rs)
+  - [search_leann.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/vector/hnsw/search_leann.rs)
+  - [search_mips.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/vector/hnsw/search_mips.rs)
+  - [search_navi.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/vector/hnsw/search_navi.rs)
+  - [search_shg.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/vector/hnsw/search_shg.rs)
+- **原因**：每种搜索策略都是性能热点，使用 trait 对象会引入动态分发开销
+- **建议**：保持现状，通过宏或代码生成在编译期消除重复（如果真的需要）
+
+#### SIMD 跨平台重复
+
+- **位置**：[distance_simd.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/vector/distance/distance_simd.rs) vs [distance_neon.rs](file:///d:/UGit/nnd-all/pks-db/src/storage/vector/distance_neon.rs)
+- **原因**：x86 SSE/AVX 和 ARM NEON 的 intrinsic 完全不同，无法抽象
+- **建议**：保持现状，通过 `cfg(target_arch)` 条件编译隔离
+
+#### 测试代码重复
+
+- **位置**：各模块 `tests.rs` 和 `tests/` 目录
+- **原因**：测试代码追求独立、清晰、易读，重复比抽象更可维护
+- **建议**：保持现状，仅当重复超过 50 行时考虑提取测试辅助函数
+
+---
+
+## 四、检测工具使用说明
+
+### 4.1 cargo clippy（Rust 官方）
+
+**安装**：随 Rust toolchain 自带
+
+**常用命令**：
+
+```bash
+# 默认级别（推荐 CI 用）
+cargo clippy --all-targets -- -D warnings
+
+# 严格级别（开发时参考）
+cargo clippy --all-targets -- -W clippy::all -W clippy::pedantic
+
+# 自动修复可修复的警告
+cargo clippy --fix --all-targets -- -D warnings
+```
+
+### 4.2 jscpd（多语言重复代码检测）
+
+**安装**：
+
+```bash
+npm install -g jscpd
+# 或直接运行（无需安装）
+npx jscpd <args>
+```
+
+**常用命令**：
+
+```bash
+# 基本扫描（Rust 文件，最小 6 行重复）
+npx jscpd --pattern "src/**/*.rs" --min-lines 6 .
+
+# 生成 HTML 报告
+npx jscpd --pattern "src/**/*.rs" --reporters html --output report/ .
+
+# 指定阈值（超过 5% 报错）
+npx jscpd --pattern "src/**/*.rs" --threshold 5 .
+
+# 排除测试文件
+npx jscpd --pattern "src/**/*.rs" --ignore "**/tests/**,**/test*" .
+```
+
+### 4.3 其他有用的工具
+
+| 工具 | 用途 | 安装 |
+|------|------|------|
+| `cargo outdated` | 检查依赖是否过时 | `cargo install cargo-outdated` |
+| `cargo audit` | 检查依赖安全漏洞 | `cargo install cargo-audit` |
+| `cargo geiger` | 检查 unsafe 代码使用量 | `cargo install cargo-geiger` |
+| `cargo llvm-lines` | 分析代码行数和泛型膨胀 | `cargo install cargo-llvm-lines` |
+
+---
+
+## 五、后续行动计划
+
+| 优先级 | 行动项 | 负责模块 | 对应 Plan |
+|--------|--------|---------|-----------|
+| P0 | secure_record 双 provider 提取公共 trait | secure_record | Plan 21 S21.23 |
+| P0 | 集成 jscpd 到 CI 流程，重复率超阈值阻断 | CI / DevOps | Plan 21 S21.26 |
+| P1 | quotient_filter 模块重复清理 | quotient_filter | Plan 21 S21.24 |
+| P1 | secondary_index 公共逻辑提取 | secondary_index | Plan 21 S21.25 |
+| P2 | 定期（每月）运行代码质量检测，形成基线 | 全项目 | - |
+| P2 | 调研 cargo-geiger / cargo-llvm-lines 等补充工具 | 全项目 | - |
+
+---
+
+## 六、附录：完整检测命令
+
+```bash
+# 1. Clippy 静态检查（零容忍）
+cargo clippy --all-targets -- -D warnings
+
+# 2. 格式化检查
+cargo fmt --check
+
+# 3. 重复代码扫描（生产代码）
+npx jscpd --pattern "src/**/*.rs" --min-lines 6 --ignore "**/test*" .
+
+# 4. 重复代码扫描（全量，含测试）
+npx jscpd --pattern "src/**/*.rs" --min-lines 6 .
+
+# 5. 生成 HTML 报告
+npx jscpd --pattern "src/**/*.rs" --min-lines 6 --reporters html --output target/jscpd-report .
+```
+
+---
+
+*报告生成时间：2026-06-25*
+*检测工具版本：jscpd 5.0.11, clippy 1.95.0*
