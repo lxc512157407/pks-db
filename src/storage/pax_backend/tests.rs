@@ -167,6 +167,8 @@ fn test_pax_batch_insert() {
 #[test]
 fn test_pax_secure_column_chunk_persist_and_load() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // SAFETY: ENV_LOCK 互斥锁确保同一时间只有一个测试修改环境变量，
+    // 避免了多线程环境变量操作的数据竞争，因此 unsafe 调用是安全的。
     unsafe {
         std::env::set_var("PKSDB_SM4_KEY", "0123456789abcdef0123456789abcdef");
         std::env::set_var("PKSDB_SECURE_RECORD", "1");
@@ -192,6 +194,7 @@ fn test_pax_secure_column_chunk_persist_and_load() {
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[1].get("name").unwrap().as_str(), Some("user_1"));
 
+    // SAFETY: 仍持有 ENV_LOCK 互斥锁保护，环境变量清理操作安全。
     unsafe {
         std::env::remove_var("PKSDB_SECURE_PAX");
         std::env::remove_var("PKSDB_SECURE_RECORD");
