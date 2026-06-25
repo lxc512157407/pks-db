@@ -125,7 +125,7 @@ impl<K: std::hash::Hash + Eq + Clone> ZSet<K> {
     pub fn positive_keys(&self) -> Vec<&K> {
         self.inner
             .iter()
-            .filter(|(_, &w)| w > 0)
+            .filter(|&(_, &w)| w > 0)
             .map(|(k, _)| k)
             .collect()
     }

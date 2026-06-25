@@ -9,7 +9,7 @@ use super::super::constant_time::constant_time_eq;
 use super::super::ec::{EcPoint, Sm2Curve};
 use super::super::sm3::Sm3Hash;
 use super::key::Sm2KeyPair;
-use super::key::{compute_za, DEFAULT_ID};
+use super::key::{DEFAULT_ID, compute_za};
 use crate::error::PksResult;
 
 /// SM2 数字签名

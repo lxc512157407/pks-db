@@ -30,8 +30,8 @@ pub mod types;
 
 // 重新导出公共 API
 pub use index::{
-    build_add_edge_response, build_degree_query_response, build_edge_query_response,
-    GraphStreamIndex,
+    GraphStreamIndex, build_add_edge_response, build_degree_query_response,
+    build_edge_query_response,
 };
 pub use sketch::HourglassSketch;
 pub use types::{DegreeQueryResult, EdgeEntry, EdgeQueryResult, HourglassConfig, NodeDegree};

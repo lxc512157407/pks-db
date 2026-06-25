@@ -1,5 +1,5 @@
 use crate::storage::bloom::FieldBloomFilters;
-use crate::storage::columnar_store::{ColumnBlock, ColumnValue, BLOCK_SIZE};
+use crate::storage::columnar_store::{BLOCK_SIZE, ColumnBlock, ColumnValue};
 use crate::storage::pks_backend::{CompactValue, Row};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -69,7 +69,7 @@ impl PaxBlock {
                 col.null_bitmap.push(is_null);
 
                 // 构建 Bloom Filter（字符串列）
-                if let ColumnValue::String(ref s) = col.data.last().unwrap() {
+                if let ColumnValue::String(s) = col.data.last().unwrap() {
                     bloom.insert(field_name, s, num_rows as u32);
                 }
             }

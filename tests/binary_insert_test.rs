@@ -1,6 +1,6 @@
-use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::storage::{pks_backend::CompactValue, BitcaskBackend, StorageBackend};
 use pks_db::PksResult;
+use pks_db::entity::{EntityDef, FieldDef, FieldType};
+use pks_db::storage::{BitcaskBackend, StorageBackend, pks_backend::CompactValue};
 
 #[test]
 fn test_binary_insert_single() -> PksResult<()> {

@@ -9,7 +9,7 @@ use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::vector::VectorStore;
 use parking_lot::Mutex as PLMutex;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 

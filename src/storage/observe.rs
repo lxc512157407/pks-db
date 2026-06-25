@@ -8,7 +8,7 @@
 /// 线程安全：ChangeBus 内部用 Mutex 保护订阅者列表，
 /// broadcast 时遍历所有 Sender 发送克隆的事件。
 /// 订阅者如果已断开（Receiver dropped），自动清理。
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 
 /// 变更操作类型
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,10 +141,9 @@ impl ChangeBus {
 
     /// 活跃订阅者数量
     pub fn subscriber_count(&self) -> usize {
-        if let Ok(inner) = self.inner.lock() {
-            inner.subscribers.len() + inner.table_subscribers.len()
-        } else {
-            0
+        match self.inner.lock() {
+            Ok(inner) => inner.subscribers.len() + inner.table_subscribers.len(),
+            _ => 0,
         }
     }
 }

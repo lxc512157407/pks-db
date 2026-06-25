@@ -9,8 +9,8 @@ use super::super::big_int::U256;
 use super::super::constant_time::{constant_time_eq, crypto_retry_backoff};
 use super::super::ec::{EcPoint, Sm9Curve};
 use super::super::field::Fp12;
-use super::g2::{ec2_add, ec2_scalar_mul_p2_public, EcPoint2};
-use super::key::{fp12_to_bytes, hash_to_scalar, Sm9UserKey};
+use super::g2::{EcPoint2, ec2_add, ec2_scalar_mul_p2_public};
+use super::key::{Sm9UserKey, fp12_to_bytes, hash_to_scalar};
 use crate::error::{PksError, PksResult};
 
 /// SM9 签名

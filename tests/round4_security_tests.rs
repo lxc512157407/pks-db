@@ -8,7 +8,7 @@
 // - 注入攻击防护
 // - 数据完整性验证
 
-use pks_db::crypto::sm3::{hmac_sm3, Sm3Hash};
+use pks_db::crypto::sm3::{Sm3Hash, hmac_sm3};
 use pks_db::crypto::sm4::Sm4Cipher;
 use pks_db::engine::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};

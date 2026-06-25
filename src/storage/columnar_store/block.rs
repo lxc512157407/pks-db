@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use super::types::{compare_values, values_equal, ColumnValue, Encoding};
+use super::types::{ColumnValue, Encoding, compare_values, values_equal};
 use super::zone_map::ZoneMap;
 
 /// 默认块行数
@@ -97,7 +97,7 @@ impl ColumnBlock {
                 *min_val = Some(val.clone());
                 *max_val = Some(val.clone());
             }
-            (Some(ref mut min), Some(ref mut max)) => {
+            (Some(min), Some(max)) => {
                 if compare_values(val, min) == std::cmp::Ordering::Less {
                     *min_val = Some(val.clone());
                 }

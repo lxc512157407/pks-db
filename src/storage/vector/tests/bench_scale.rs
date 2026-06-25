@@ -126,10 +126,10 @@ fn run_l2(b: &Bench, label: &str) {
     };
     let mut index = HnswIndex::new(cfg);
     insert_all(&mut index, &data);
-    let gen = |r: &mut SimpleRng| -> Vec<f32> {
+    let r#gen = |r: &mut SimpleRng| -> Vec<f32> {
         (0..b.dim).map(|_| r.next_f64() as f32 * 10.0).collect()
     };
-    let (qs, gt) = gen_queries_gt(b, &data, DistanceMetric::L2, &mut rng, gen);
+    let (qs, gt) = gen_queries_gt(b, &data, DistanceMetric::L2, &mut rng, r#gen);
     let avg_us = timed_search(&index, &qs, b.k);
     let recall = compute_recall(&index, &qs, &gt, b.k);
     report(label, Duration::ZERO, avg_us, b.k, b.nq, recall);

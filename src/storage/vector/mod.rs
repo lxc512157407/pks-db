@@ -68,14 +68,14 @@ pub(crate) mod watermark;
 mod watermark_helpers;
 
 pub use crack_ivf::{CrackIvfConfig, CrackIvfIndex};
-pub use distance::{distance, normalize, DistanceMetric};
+pub use distance::{DistanceMetric, distance, normalize};
 pub use distance_neon::distance_neon;
 pub use engine_router::{EngineType, RouterConfig, VectorEngineRouter};
 pub use gptuner::{DatasetProfile, GPTuner, GPTunerConfig, GPTunerStats, TuningRecommendation};
 pub use graph_vector::{GraphEdge, GraphVectorIndex, GraphVectorNode, HybridQuery, HybridResult};
 pub use hnsw::{HnswConfig, HnswIndex, SearchBudget, VectorId};
-pub use ivf2::{AttrFilter, AttrValue, Ivf2Config, Ivf2Index};
 pub use ivf_pq::{IvfPqConfig, IvfPqIndex};
+pub use ivf2::{AttrFilter, AttrValue, Ivf2Config, Ivf2Index};
 pub use litune::{
     DotKnobSelector, LiTuneConfig, LiTuneOptimizer, LiTuneStats, QueryObservation, TunableParam,
 };
@@ -86,7 +86,7 @@ pub use semantic_cache::{
     VCacheThresholdManager,
 };
 pub use sq::{SqCodec, SqConfig};
-pub use store::{meta_lookup, SearchResult, VectorStore};
+pub use store::{SearchResult, VectorStore, meta_lookup};
 pub use svfusion::{SVFusionConfig, SVFusionEngine, SVFusionStats};
 pub use transql::{
     QueryFeatures, QueryIntent, RerankFeatures, SearchIntentParams, TransqlConfig, TransqlEngine,

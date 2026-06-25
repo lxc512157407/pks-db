@@ -17,8 +17,8 @@ use memmap2::Mmap;
 use moka::sync::Cache;
 use parking_lot::Mutex;
 
-use super::segment::{discover_latest_segment, vlog_segment_path, VLogSegment, VLOG_ENTRY_HEADER};
-use super::types::{VLogRef, SEPARATION_THRESHOLD};
+use super::segment::{VLOG_ENTRY_HEADER, VLogSegment, discover_latest_segment, vlog_segment_path};
+use super::types::{SEPARATION_THRESHOLD, VLogRef};
 
 /// vLog segment 管理器
 pub struct VLogManager {

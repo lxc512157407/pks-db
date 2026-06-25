@@ -1,6 +1,6 @@
 /// ALT-Index 索引操作实现
 use super::super::art::ArtNode;
-use super::super::gpl::{gpl_segment, LinearSegment};
+use super::super::gpl::{LinearSegment, gpl_segment};
 use super::types::{AltIndexConfig, AltIndexData, AltIndexStats};
 use std::collections::BTreeMap;
 

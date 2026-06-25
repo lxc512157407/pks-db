@@ -2,8 +2,8 @@
 //!
 //! 将 query_features_fingerprint 工具函数和 batch_search 方法独立存放。
 
-use super::core::VectorStore;
 use super::SearchResult;
+use super::core::VectorStore;
 
 /// 将查询特征向量转为字节指纹（用于 Region QF 索引）
 pub(super) fn query_features_fingerprint(features: &[f32]) -> Vec<u8> {

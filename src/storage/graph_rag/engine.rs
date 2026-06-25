@@ -18,12 +18,12 @@ use serde::{Deserialize, Serialize};
 use super::super::auto_embed::AutoEmbedManager;
 use super::super::graph_stream::HourglassSketch;
 use super::super::kg_reasoner::KnowledgeGraph;
-use super::super::vector::graph_gnn_rag::{DifferentiableRetriever, DigraIndex, GnnRagRetriever};
 use super::super::vector::VectorStore;
-use super::community::{detect_communities, Community};
+use super::super::vector::graph_gnn_rag::{DifferentiableRetriever, DigraIndex, GnnRagRetriever};
+use super::community::{Community, detect_communities};
 use super::extractor::EntityExtractor;
 use super::gnn_search;
-use super::rerank::{graph_rerank, RerankConfig};
+use super::rerank::{RerankConfig, graph_rerank};
 use crate::error::PksResult;
 // 注：ripple（semantic_ripple / RippleConfig / RippleEntity）已随辅助方法迁至 engine_helpers.rs
 

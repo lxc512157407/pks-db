@@ -14,6 +14,6 @@ mod index_helpers;
 pub mod pq;
 pub mod vamana;
 // Re-export all public types for backward compatibility
-pub use index::{select_index_type, DiskAnnIndex, VectorIndexType};
+pub use index::{DiskAnnIndex, VectorIndexType, select_index_type};
 pub use pq::{PqCodec, PqConfig};
 pub use vamana::{VamanaConfig, VamanaGraph};

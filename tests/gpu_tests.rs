@@ -4,8 +4,8 @@
 //! 包含：1D/2D/4D/8D/16D/32D/64D/128D/256D/512D/1024D/2048D 等多维度测试
 
 use pks_db::storage::gpu::{
-    batch_bm25_score, batch_sm2_scalar_mul, batch_sm3_hash, batch_sm9_scalar_mul, Bm25BatchInput,
-    Bm25BatchParams, CpuExecutor, GpuExecutor,
+    Bm25BatchInput, Bm25BatchParams, CpuExecutor, GpuExecutor, batch_bm25_score,
+    batch_sm2_scalar_mul, batch_sm3_hash, batch_sm9_scalar_mul,
 };
 
 // ============================================================================

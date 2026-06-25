@@ -4,8 +4,8 @@
 //! 和 DummyProvider（简单哈希嵌入，纯 Rust 实现）。
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[cfg(feature = "remote-embed")]

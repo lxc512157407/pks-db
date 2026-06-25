@@ -34,7 +34,7 @@ pub trait Plugin: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::{Plugin, PluginCategory, PluginRegistry};
-    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::Arc;
 
     struct RegistryTestPlugin;
@@ -299,7 +299,9 @@ impl PluginRegistry {
         let plugins = match self.plugins.read() {
             Ok(p) => p,
             Err(poisoned) => {
-                tracing::error!("L2: plugin registry read lock poisoned in get_by_category; recovering inner state");
+                tracing::error!(
+                    "L2: plugin registry read lock poisoned in get_by_category; recovering inner state"
+                );
                 poisoned.into_inner()
             }
         };

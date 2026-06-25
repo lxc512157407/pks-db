@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use crate::storage::vector::distance::{distance, DistanceMetric};
+use crate::storage::vector::distance::{DistanceMetric, distance};
 use crate::storage::vector::hnsw::VectorId;
 
 /// CrackIVF 配置

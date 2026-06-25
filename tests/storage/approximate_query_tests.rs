@@ -1,9 +1,9 @@
-﻿use pks_db::storage::approximate_query::{
-    approx_avg, approx_count, approx_sum, calculate_sample_size, uniform_sample,
-    uniform_sample_with_seed, ApproxParams, ApproxResult, SamplingStrategy,
+use pks_db::storage::approximate_query::{
+    ApproxParams, ApproxResult, SamplingStrategy, approx_avg, approx_count, approx_sum,
+    calculate_sample_size, uniform_sample, uniform_sample_with_seed,
 };
-use serde_json::json;
 use serde_json::Value;
+use serde_json::json;
 
 fn make_test_data(n: usize) -> Vec<Value> {
     (0..n)

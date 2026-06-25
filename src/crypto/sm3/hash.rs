@@ -5,7 +5,7 @@
 //!
 //! 实现成熟度: [Full]
 
-use super::core::{compress, pad, IV};
+use super::core::{IV, compress, pad};
 
 /// SM3 哈希计算实例
 ///

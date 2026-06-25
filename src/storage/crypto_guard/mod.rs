@@ -17,4 +17,4 @@ mod guard_helpers;
 mod integrity;
 
 pub use guard::{CryptoGuard, SM2_SIG_SIZE, SM3_HASH_SIZE};
-pub use integrity::{sm9_kdf, IntegrityRecord};
+pub use integrity::{IntegrityRecord, sm9_kdf};

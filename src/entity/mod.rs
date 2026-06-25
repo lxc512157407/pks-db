@@ -16,7 +16,7 @@ pub mod schema;
 // 重新导出所有公共类型和函数，保持外部 crate::entity::* 引用兼容
 pub use entity_def::EntityDef;
 pub use field::{FieldDef, FieldType};
-pub use graph::{find_join_path, find_join_paths, JoinHop, RelationEdge, RelationGraph};
+pub use graph::{JoinHop, RelationEdge, RelationGraph, find_join_path, find_join_paths};
 pub use registry::{clear_entities, get_entity, list_entities, register_entity, remove_entity};
 pub use relation::{AccessLevel, NamespaceMode, RelationDef};
-pub use schema::{deserialize_entity, serialize_entity, SCHEMA_NAMESPACE};
+pub use schema::{SCHEMA_NAMESPACE, deserialize_entity, serialize_entity};

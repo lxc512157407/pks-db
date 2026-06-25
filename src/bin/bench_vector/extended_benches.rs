@@ -211,8 +211,8 @@ impl BenchSuite {
     // ================================================================
     pub fn bench_concurrent(&mut self) {
         println!("\n[14/15] 并发安全测试...");
-        use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
 
         let db = Arc::new(PksDb::open_memory().unwrap());
         let counter = Arc::new(AtomicUsize::new(0));

@@ -10,8 +10,8 @@
 //! - 退出码语义：0 成功 / 1 参数错误 / 2 执行失败
 //! - 逻辑放在 lib 中（此处），便于集成测试直接调用，避免子进程沙箱限制
 
-use crate::protocol::{DsqpOperation, DsqpRequest};
 use crate::PksDb;
+use crate::protocol::{DsqpOperation, DsqpRequest};
 use std::path::Path;
 use std::process::ExitCode;
 

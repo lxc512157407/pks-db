@@ -4,8 +4,8 @@ use super::super::types::*;
 use crate::storage::bitcask::journal::{Journal, SyncPolicy};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 /// Region 加载结果：journal 映射表 + meta 映射表
 type LoadedRegions = (HashMap<u16, Arc<Journal>>, HashMap<u16, RegionMeta>);

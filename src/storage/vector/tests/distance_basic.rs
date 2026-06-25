@@ -2,7 +2,7 @@
 //!
 //! 测试 Cosine / L2 距离计算和向量归一化的正确性。
 
-use super::{distance, normalize, DistanceMetric, HnswConfig, HnswIndex};
+use super::{DistanceMetric, HnswConfig, HnswIndex, distance, normalize};
 
 #[test]
 fn test_distance_cosine() {

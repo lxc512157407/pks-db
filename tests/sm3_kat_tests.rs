@@ -3,8 +3,8 @@
 //! 测试向量来源：GB/T 32905-2016《信息安全技术 SM3 密码杂凑算法》附录 A。
 //! 每个测试对照国家标准逐字节比对，禁止仅检查长度。
 
-use pks_db::crypto::sm3::hmac_sm3;
 use pks_db::crypto::Sm3Hash;
+use pks_db::crypto::sm3::hmac_sm3;
 
 /// SM3 空串杂凑值对照 GB/T 32905-2016
 #[test]

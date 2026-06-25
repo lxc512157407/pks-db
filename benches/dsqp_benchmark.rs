@@ -1,5 +1,5 @@
 /// PKS-DB 性能基准测试
-use criterion::{black_box, criterion_group, criterion_main, Criterion};
+use criterion::{Criterion, black_box, criterion_group, criterion_main};
 use pks_db::engine::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType, NamespaceMode};
 use pks_db::protocol::{DsqpOperation, DsqpRequest, OrderBy, SortDirection};

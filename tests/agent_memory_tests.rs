@@ -9,8 +9,8 @@
 use std::collections::HashMap;
 
 use pks_db::storage::agent_memory::{
-    calculate_importance, create_memory, relevance_score, MemoryEntry, MemoryType, RecallResult,
-    RememberResult,
+    MemoryEntry, MemoryType, RecallResult, RememberResult, calculate_importance, create_memory,
+    relevance_score,
 };
 use serde_json::json;
 

@@ -97,7 +97,7 @@ impl DigraIndex {
         );
         self.field_values
             .iter()
-            .filter(|(_, &v)| v >= filter.low && v <= filter.high)
+            .filter(|&(_, &v)| v >= filter.low && v <= filter.high)
             .map(|(&id, _)| id)
             .collect()
     }

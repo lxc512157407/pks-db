@@ -7,7 +7,7 @@
 
 use pks_db::crypto::ec::{EcPoint, Sm9Curve};
 use pks_db::crypto::field::Fp;
-use pks_db::crypto::sm9::{g2_generator, sm9_unwrap, Sm9MasterKey, Sm9Session, Sm9Signature};
+use pks_db::crypto::sm9::{Sm9MasterKey, Sm9Session, Sm9Signature, g2_generator, sm9_unwrap};
 
 /// SM9 主密钥生成成功（不依赖配对）
 #[test]

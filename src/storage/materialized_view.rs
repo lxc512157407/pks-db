@@ -136,32 +136,33 @@ pub fn create_view(
 ///
 /// H68: 查询输出时将 CompactValue 转回 serde_json::Value（输出边界转换）
 pub fn query_view(name: &str) -> Option<ViewQueryResult> {
-    if let Ok(views) = VIEWS.read() {
-        views.get(name).map(|state| match &state.data {
-            ViewData::Rows(rows) => {
-                // H68: CompactValue → Value（输出边界）
-                let json_rows: Vec<HashMap<String, Value>> = rows
-                    .iter()
-                    .map(|row| {
-                        row.iter()
-                            .map(|(k, cv)| (k.clone(), cv.to_json_value()))
-                            .collect()
-                    })
-                    .collect();
-                ViewQueryResult::Rows(json_rows)
-            }
-            ViewData::Aggregate { count, sum, .. } => {
-                let mut result = HashMap::new();
-                result.insert("count".into(), Value::from(*count));
-                result.insert("sum".into(), Value::from(*sum));
-                if *count > 0 {
-                    result.insert("avg".into(), Value::from(*sum / *count as f64));
+    match VIEWS.read() {
+        Ok(views) => {
+            views.get(name).map(|state| match &state.data {
+                ViewData::Rows(rows) => {
+                    // H68: CompactValue → Value（输出边界）
+                    let json_rows: Vec<HashMap<String, Value>> = rows
+                        .iter()
+                        .map(|row| {
+                            row.iter()
+                                .map(|(k, cv)| (k.clone(), cv.to_json_value()))
+                                .collect()
+                        })
+                        .collect();
+                    ViewQueryResult::Rows(json_rows)
                 }
-                ViewQueryResult::Aggregate(result)
-            }
-        })
-    } else {
-        None
+                ViewData::Aggregate { count, sum, .. } => {
+                    let mut result = HashMap::new();
+                    result.insert("count".into(), Value::from(*count));
+                    result.insert("sum".into(), Value::from(*sum));
+                    if *count > 0 {
+                        result.insert("avg".into(), Value::from(*sum / *count as f64));
+                    }
+                    ViewQueryResult::Aggregate(result)
+                }
+            })
+        }
+        _ => None,
     }
 }
 

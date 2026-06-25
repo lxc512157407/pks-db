@@ -16,7 +16,7 @@ pub use cios::{
     from_montgomery, montgomery_mul_cios, montgomery_mul_cios_asm_experiment,
     montgomery_mul_cios_blocked_experiment, montgomery_sqr_cios, to_montgomery,
 };
-pub use types::{Fp12Mont, Fp2Mont, Fp6Mont, FpMont, LineEvalMont};
+pub use types::{Fp2Mont, Fp6Mont, Fp12Mont, FpMont, LineEvalMont};
 pub use wide::mul_wide_fast;
 
 /// 快速模乘：(a · b) mod p

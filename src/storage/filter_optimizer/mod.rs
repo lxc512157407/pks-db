@@ -1,4 +1,4 @@
-﻿//! Filter Optimizer — 四级自适应过滤管线
+//! Filter Optimizer — 四级自适应过滤管线
 //!
 //! 设计创意：
 //!   1. 四级瀑布式过滤 (Cascade Filtering)：
@@ -37,5 +37,5 @@ pub use context::{BlockFilterMeta, TableFilterContext};
 pub use optimizer::FilterOptimizer;
 pub use scalar::{evaluate_condition, filter_rows};
 pub use stats::{
-    estimate_selectivity, order_by_selectivity, select_strategy, FilterStats, FilterStrategy,
+    FilterStats, FilterStrategy, estimate_selectivity, order_by_selectivity, select_strategy,
 };

@@ -1,3 +1,4 @@
+use super::DsqpExecutor;
 /// 查询模块 - 负责处理 Select 操作
 ///
 /// 职责：
@@ -9,7 +10,6 @@
 /// - 职责链模式：按顺序执行多个处理步骤
 /// - 短路优化：遇到主键点查直接返回
 use super::field_security::FieldSecurity;
-use super::DsqpExecutor;
 use crate::cache::{get_filter_plan, prepare_filter};
 use crate::error::PksResult;
 use crate::protocol::{DsqpRequest, DsqpResponse};

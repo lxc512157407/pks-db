@@ -71,7 +71,7 @@ impl CooccurrenceEngine {
         let mut words: Vec<(String, u64)> = self
             .bigram_counts
             .iter()
-            .filter(|(_, &cnt)| cnt >= min_count as u64)
+            .filter(|&(_, &cnt)| cnt >= min_count as u64)
             .map(|(&(a, b), &cnt)| {
                 let mut s = String::with_capacity(4);
                 s.push(a);

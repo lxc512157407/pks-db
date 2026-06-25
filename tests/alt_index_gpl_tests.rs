@@ -3,7 +3,7 @@
 //! 验证 LinearSegment 的预测行为，以及 gpl_segment 贪心分段算法对
 //! 空/单点/线性/非线性/端点保留/误差上界等场景的契约。
 
-use pks_db::storage::alt_index::{gpl_segment, LinearSegment};
+use pks_db::storage::alt_index::{LinearSegment, gpl_segment};
 
 /// 给定斜率 1.0、截距 0.0 的线性段，预测位置应严格等于键值。
 #[test]

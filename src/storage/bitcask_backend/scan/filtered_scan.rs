@@ -6,7 +6,7 @@ use crate::storage::bitcask_backend::serialize::{
     deserialize_row_shared, raw_field_matches_binary,
 };
 use crate::storage::bitcask_backend::utils::get_field_names;
-use crate::storage::pks_backend::{filter_rows, CompactValue, Row};
+use crate::storage::pks_backend::{CompactValue, Row, filter_rows};
 use serde_json::Value;
 use std::collections::HashMap;
 

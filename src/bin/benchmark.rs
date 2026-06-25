@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use pks_db::storage::{
     value_compress::{compress as lz4_compress, decompress as lz4_decompress},
-    vector::{distance, DistanceMetric},
+    vector::{DistanceMetric, distance},
 };
 
 #[derive(Debug, Clone)]

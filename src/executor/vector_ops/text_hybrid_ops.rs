@@ -12,8 +12,8 @@
 use super::super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
-use crate::storage::bm25::{reciprocal_rank_fusion, RrfParams};
-use serde_json::{json, Value};
+use crate::storage::bm25::{RrfParams, reciprocal_rank_fusion};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 impl DsqpExecutor {

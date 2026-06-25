@@ -4,7 +4,7 @@
 //!
 //! IVF-PQ 索引的训练流程，包括 IVF 聚类中心训练和 PQ 码本训练。
 
-use super::super::distance::{distance, DistanceMetric};
+use super::super::distance::{DistanceMetric, distance};
 
 /// 训练 IVF-PQ 索引（在 IvfPqIndex 上通过 impl 调用）
 use super::core::IvfPqIndex;

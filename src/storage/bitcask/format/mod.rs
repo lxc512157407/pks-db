@@ -23,6 +23,6 @@ pub use encode::{
     encode_vlog_insert_payload,
 };
 
-pub use decode::{decode_record, Record};
+pub use decode::{Record, decode_record};
 
 pub use frame_reader::read_frame;

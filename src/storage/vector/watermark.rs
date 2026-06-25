@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use super::hnsw::{HnswIndex, NodeId};
 
 // 统计类型和哈希函数已拆到 watermark_helpers
-use super::watermark_helpers::simple_hash;
 pub use super::watermark_helpers::WatermarkStats;
+use super::watermark_helpers::simple_hash;
 
 /// 水印配置
 #[derive(Debug, Clone)]
@@ -216,10 +216,7 @@ impl VectorWatermark {
             // 持久化失败：回滚内存状态，保证 in-memory 与磁盘一致
             self.watermark_data.clear();
             self.watermarked_nodes.clear();
-            return Err(format!(
-                "B15: 水印状态持久化失败，已回滚内存状态: {}",
-                e
-            ));
+            return Err(format!("B15: 水印状态持久化失败，已回滚内存状态: {}", e));
         }
 
         Ok(bit_idx)
@@ -250,11 +247,7 @@ impl VectorWatermark {
                         if let Some(&(oa, ob)) = self.original_neighbor_pairs.get(&nid) {
                             let len = bl.len();
                             let is_swapped = bl[len - 2] == ob && bl[len - 1] == oa;
-                            if is_swapped {
-                                (hash % 2) ^ 1
-                            } else {
-                                hash % 2
-                            }
+                            if is_swapped { (hash % 2) ^ 1 } else { hash % 2 }
                         } else {
                             hash % 2
                         };

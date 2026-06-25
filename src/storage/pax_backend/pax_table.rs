@@ -4,7 +4,7 @@
 
 use crate::entity::EntityDef;
 use crate::storage::aeris_filter::AerisFilter;
-use crate::storage::columnar_store::{ColumnValue, BLOCK_SIZE};
+use crate::storage::columnar_store::{BLOCK_SIZE, ColumnValue};
 use crate::storage::pax_double_buffer::DirtyBitmap;
 use crate::storage::pax_incremental::BlockDirtyMap;
 use crate::storage::pks_backend::{CompactValue, Row};

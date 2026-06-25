@@ -4,7 +4,7 @@
 //! 负载因子 0.75 触发扩容。读路径: seqlock 无锁。
 
 use super::hash::hash_key;
-use super::shard::{Shard, ShardInner, INITIAL_CAPACITY, NUM_SHARDS};
+use super::shard::{INITIAL_CAPACITY, NUM_SHARDS, Shard, ShardInner};
 use super::slot::*;
 
 // ── 公共操作结果 ────────────────────────────────────────────────────────

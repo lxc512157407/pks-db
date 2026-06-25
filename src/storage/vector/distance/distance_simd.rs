@@ -12,35 +12,37 @@
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn distance_l2_avx2(a: &[f32], b: &[f32]) -> f32 {
-    use std::arch::x86_64::*;
-    let n = a.len();
-    // 向量化策略：256-bit AVX2 寄存器一次容纳 8 个 f32，用单个累加器 sum 收集
-    // 每趟的平方差，循环体内 4 条 SIMD 指令即可完成"加载-相减-平方-累加"，
-    // 比 8 次标量迭代少一个数量级的指令吞吐。
-    let mut sum = _mm256_setzero_ps();
-    let mut i = 0;
-    while i + 8 <= n {
-        let va = _mm256_loadu_ps(a.as_ptr().add(i));
-        let vb = _mm256_loadu_ps(b.as_ptr().add(i));
-        let diff = _mm256_sub_ps(va, vb);
-        let sq = _mm256_mul_ps(diff, diff);
-        sum = _mm256_add_ps(sum, sq);
-        i += 8;
+    unsafe {
+        use std::arch::x86_64::*;
+        let n = a.len();
+        // 向量化策略：256-bit AVX2 寄存器一次容纳 8 个 f32，用单个累加器 sum 收集
+        // 每趟的平方差，循环体内 4 条 SIMD 指令即可完成"加载-相减-平方-累加"，
+        // 比 8 次标量迭代少一个数量级的指令吞吐。
+        let mut sum = _mm256_setzero_ps();
+        let mut i = 0;
+        while i + 8 <= n {
+            let va = _mm256_loadu_ps(a.as_ptr().add(i));
+            let vb = _mm256_loadu_ps(b.as_ptr().add(i));
+            let diff = _mm256_sub_ps(va, vb);
+            let sq = _mm256_mul_ps(diff, diff);
+            sum = _mm256_add_ps(sum, sq);
+            i += 8;
+        }
+        // 水平归约（horizontal reduction）：AVX2 没有跨所有 lane 的单条求和指令，
+        // 必须先 store 到 8 元素标量数组，再用 iter().sum() 横向累加 8 个 lane，
+        // 得到一个标量平方和。此处若改用 hadd 级联反而更慢，store 数组更直观。
+        let mut result: [f32; 8] = [0.0; 8];
+        _mm256_storeu_ps(result.as_mut_ptr(), sum);
+        let mut final_sum = result.iter().sum::<f32>();
+        // 尾部标量处理：n 不一定是 8 的倍数，剩余 0~7 个元素无法填满一个寄存器，
+        // 若强行用 SIMD 加载会越界读相邻内存；必须逐元素补算，保证结果完整。
+        while i < n {
+            let diff = a[i] - b[i];
+            final_sum += diff * diff;
+            i += 1;
+        }
+        final_sum.sqrt()
     }
-    // 水平归约（horizontal reduction）：AVX2 没有跨所有 lane 的单条求和指令，
-    // 必须先 store 到 8 元素标量数组，再用 iter().sum() 横向累加 8 个 lane，
-    // 得到一个标量平方和。此处若改用 hadd 级联反而更慢，store 数组更直观。
-    let mut result: [f32; 8] = [0.0; 8];
-    _mm256_storeu_ps(result.as_mut_ptr(), sum);
-    let mut final_sum = result.iter().sum::<f32>();
-    // 尾部标量处理：n 不一定是 8 的倍数，剩余 0~7 个元素无法填满一个寄存器，
-    // 若强行用 SIMD 加载会越界读相邻内存；必须逐元素补算，保证结果完整。
-    while i < n {
-        let diff = a[i] - b[i];
-        final_sum += diff * diff;
-        i += 1;
-    }
-    final_sum.sqrt()
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -105,53 +107,55 @@ pub(crate) fn distance_l2_simd(a: &[f32], b: &[f32]) -> f32 {
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn distance_cosine_avx2(a: &[f32], b: &[f32]) -> f32 {
-    use std::arch::x86_64::*;
-    let n = a.len();
-    // 余弦距离一次遍历需要同时累积三个量：点积 dot、a 的平方范数、b 的平方范数。
-    // 用三个独立累加器在同一次循环内推进，避免对内存三次扫描，保住 cache 局部性；
-    // 否则三次独立遍历会让数据反复被驱逐出 L1，吞吐骤降。
-    let mut dot = _mm256_setzero_ps();
-    let mut norm_a = _mm256_setzero_ps();
-    let mut norm_b = _mm256_setzero_ps();
-    let mut i = 0;
-    while i + 8 <= n {
-        let va = _mm256_loadu_ps(a.as_ptr().add(i));
-        let vb = _mm256_loadu_ps(b.as_ptr().add(i));
-        dot = _mm256_add_ps(dot, _mm256_mul_ps(va, vb));
-        norm_a = _mm256_add_ps(norm_a, _mm256_mul_ps(va, va));
-        norm_b = _mm256_add_ps(norm_b, _mm256_mul_ps(vb, vb));
-        i += 8;
-    }
-    // 水平归约：三个累加器分别 store 到数组再 sum，得到三个标量累积值；
-    // 之所以不复用同一数组，是为了保留各自独立的累加轨迹便于排查精度问题。
-    let mut dot_result: [f32; 8] = [0.0; 8];
-    let mut norm_a_result: [f32; 8] = [0.0; 8];
-    let mut norm_b_result: [f32; 8] = [0.0; 8];
-    _mm256_storeu_ps(dot_result.as_mut_ptr(), dot);
-    _mm256_storeu_ps(norm_a_result.as_mut_ptr(), norm_a);
-    _mm256_storeu_ps(norm_b_result.as_mut_ptr(), norm_b);
-    let mut final_dot = dot_result.iter().sum::<f32>();
-    // H41 修复：scalar tail 需累加到平方和，最后统一 sqrt
-    let mut sum_sq_a = norm_a_result.iter().sum::<f32>();
-    let mut sum_sq_b = norm_b_result.iter().sum::<f32>();
-    // 尾部标量处理：余弦距离的尾部必须同时补三个量，否则点积与范数口径不一致，
-    // 导致最终 cos 值系统性偏移。H41 修复正是此处曾遗漏平方和累加所致。
-    while i < n {
-        final_dot += a[i] * b[i];
-        sum_sq_a += a[i] * a[i];
-        sum_sq_b += b[i] * b[i];
-        i += 1;
-    }
-    // 范数统一在尾部累加完成后才开根号：先累加再 sqrt 比每步 sqrt 更精确，
-    // 也避免在 SIMD 主循环里反复调用 sqrt 拖慢关键路径。
-    let final_norm_a = sum_sq_a.sqrt();
-    let final_norm_b = sum_sq_b.sqrt();
-    // 零向量保护：任一范数为 0 时点积无定义，约定返回最大余弦距离 1.0，
-    // 避免除零产生 NaN 污染 HNSW 图的邻居排序结果。
-    if final_norm_a == 0.0 || final_norm_b == 0.0 {
-        1.0
-    } else {
-        1.0 - final_dot / (final_norm_a * final_norm_b)
+    unsafe {
+        use std::arch::x86_64::*;
+        let n = a.len();
+        // 余弦距离一次遍历需要同时累积三个量：点积 dot、a 的平方范数、b 的平方范数。
+        // 用三个独立累加器在同一次循环内推进，避免对内存三次扫描，保住 cache 局部性；
+        // 否则三次独立遍历会让数据反复被驱逐出 L1，吞吐骤降。
+        let mut dot = _mm256_setzero_ps();
+        let mut norm_a = _mm256_setzero_ps();
+        let mut norm_b = _mm256_setzero_ps();
+        let mut i = 0;
+        while i + 8 <= n {
+            let va = _mm256_loadu_ps(a.as_ptr().add(i));
+            let vb = _mm256_loadu_ps(b.as_ptr().add(i));
+            dot = _mm256_add_ps(dot, _mm256_mul_ps(va, vb));
+            norm_a = _mm256_add_ps(norm_a, _mm256_mul_ps(va, va));
+            norm_b = _mm256_add_ps(norm_b, _mm256_mul_ps(vb, vb));
+            i += 8;
+        }
+        // 水平归约：三个累加器分别 store 到数组再 sum，得到三个标量累积值；
+        // 之所以不复用同一数组，是为了保留各自独立的累加轨迹便于排查精度问题。
+        let mut dot_result: [f32; 8] = [0.0; 8];
+        let mut norm_a_result: [f32; 8] = [0.0; 8];
+        let mut norm_b_result: [f32; 8] = [0.0; 8];
+        _mm256_storeu_ps(dot_result.as_mut_ptr(), dot);
+        _mm256_storeu_ps(norm_a_result.as_mut_ptr(), norm_a);
+        _mm256_storeu_ps(norm_b_result.as_mut_ptr(), norm_b);
+        let mut final_dot = dot_result.iter().sum::<f32>();
+        // H41 修复：scalar tail 需累加到平方和，最后统一 sqrt
+        let mut sum_sq_a = norm_a_result.iter().sum::<f32>();
+        let mut sum_sq_b = norm_b_result.iter().sum::<f32>();
+        // 尾部标量处理：余弦距离的尾部必须同时补三个量，否则点积与范数口径不一致，
+        // 导致最终 cos 值系统性偏移。H41 修复正是此处曾遗漏平方和累加所致。
+        while i < n {
+            final_dot += a[i] * b[i];
+            sum_sq_a += a[i] * a[i];
+            sum_sq_b += b[i] * b[i];
+            i += 1;
+        }
+        // 范数统一在尾部累加完成后才开根号：先累加再 sqrt 比每步 sqrt 更精确，
+        // 也避免在 SIMD 主循环里反复调用 sqrt 拖慢关键路径。
+        let final_norm_a = sum_sq_a.sqrt();
+        let final_norm_b = sum_sq_b.sqrt();
+        // 零向量保护：任一范数为 0 时点积无定义，约定返回最大余弦距离 1.0，
+        // 避免除零产生 NaN 污染 HNSW 图的邻居排序结果。
+        if final_norm_a == 0.0 || final_norm_b == 0.0 {
+            1.0
+        } else {
+            1.0 - final_dot / (final_norm_a * final_norm_b)
+        }
     }
 }
 
@@ -230,31 +234,33 @@ pub(crate) fn distance_cosine_simd(a: &[f32], b: &[f32]) -> f32 {
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn distance_ip_avx2(a: &[f32], b: &[f32]) -> f32 {
-    use std::arch::x86_64::*;
-    let n = a.len();
-    // 向量化策略：内积只需一个累加器 dot，是三种度量里最轻的；
-    // 步长 8 与 L2/Cosine 保持一致，便于在调用方统一尾部处理与归约逻辑。
-    let mut dot = _mm256_setzero_ps();
-    let mut i = 0;
-    while i + 8 <= n {
-        let va = _mm256_loadu_ps(a.as_ptr().add(i));
-        let vb = _mm256_loadu_ps(b.as_ptr().add(i));
-        dot = _mm256_add_ps(dot, _mm256_mul_ps(va, vb));
-        i += 8;
+    unsafe {
+        use std::arch::x86_64::*;
+        let n = a.len();
+        // 向量化策略：内积只需一个累加器 dot，是三种度量里最轻的；
+        // 步长 8 与 L2/Cosine 保持一致，便于在调用方统一尾部处理与归约逻辑。
+        let mut dot = _mm256_setzero_ps();
+        let mut i = 0;
+        while i + 8 <= n {
+            let va = _mm256_loadu_ps(a.as_ptr().add(i));
+            let vb = _mm256_loadu_ps(b.as_ptr().add(i));
+            dot = _mm256_add_ps(dot, _mm256_mul_ps(va, vb));
+            i += 8;
+        }
+        // 水平归约：store 到数组再 sum，复用 L2_AVX2 的归约套路，
+        // 单累加器场景下也无需更复杂的 hadd 级联。
+        let mut dot_result: [f32; 8] = [0.0; 8];
+        _mm256_storeu_ps(dot_result.as_mut_ptr(), dot);
+        let mut final_dot = dot_result.iter().sum::<f32>();
+        // 尾部标量处理：剩余不足 8 个的元素逐个补算点积，避免越界或丢数据。
+        while i < n {
+            final_dot += a[i] * b[i];
+            i += 1;
+        }
+        // 返回 -dot：把"内积越大越相似"翻转为"距离越小越相似"，
+        // 让 HNSW 等基于"最小距离"的索引可以统一用一套排序接口处理三种度量。
+        -final_dot
     }
-    // 水平归约：store 到数组再 sum，复用 L2_AVX2 的归约套路，
-    // 单累加器场景下也无需更复杂的 hadd 级联。
-    let mut dot_result: [f32; 8] = [0.0; 8];
-    _mm256_storeu_ps(dot_result.as_mut_ptr(), dot);
-    let mut final_dot = dot_result.iter().sum::<f32>();
-    // 尾部标量处理：剩余不足 8 个的元素逐个补算点积，避免越界或丢数据。
-    while i < n {
-        final_dot += a[i] * b[i];
-        i += 1;
-    }
-    // 返回 -dot：把"内积越大越相似"翻转为"距离越小越相似"，
-    // 让 HNSW 等基于"最小距离"的索引可以统一用一套排序接口处理三种度量。
-    -final_dot
 }
 
 #[cfg(target_arch = "aarch64")]

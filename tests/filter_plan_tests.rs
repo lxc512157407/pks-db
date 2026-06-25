@@ -2,7 +2,7 @@
 //!
 //! 覆盖 Prepared Filter Plan Cache（OPT-7）的预编译、复用与 FilterOp 编译路径。
 
-use pks_db::cache::filter_plan::{get_filter_plan, prepare_filter, FilterOp};
+use pks_db::cache::filter_plan::{FilterOp, get_filter_plan, prepare_filter};
 use serde_json::Value;
 use std::collections::HashMap;
 

@@ -5,9 +5,9 @@
 //!
 //! 运行：`cargo test --test crash_recovery_tests`
 
+use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
-use pks_db::PksDb;
 use serde_json::json;
 
 fn users_entity() -> EntityDef {

@@ -1,7 +1,7 @@
 //! 调试测试：PksDb Insert + VectorSearch 端到端验证
+use pks_db::PksDb;
 use pks_db::entity::EntityDef;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
-use pks_db::PksDb;
 use serde_json::json;
 
 #[test]

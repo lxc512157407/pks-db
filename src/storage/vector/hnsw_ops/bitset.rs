@@ -4,7 +4,7 @@
 
 use std::collections::BinaryHeap;
 
-use super::super::distance::{distance, DistNode, DistNodeMin};
+use super::super::distance::{DistNode, DistNodeMin, distance};
 use super::super::hnsw::{HnswIndex, NodeId};
 
 // ────────────────── Bitset 替代 HashSet ──────────────────

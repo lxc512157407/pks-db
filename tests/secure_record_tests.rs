@@ -3,11 +3,11 @@
 //! 覆盖 SecureRecord seal/open 往返、篡改检测、BitcaskBackend 落盘透明加密。
 
 use pks_db::error::PksResult;
+use pks_db::storage::BitcaskBackend;
 use pks_db::storage::pks_backend::{CompactValue, StorageBackend};
 use pks_db::storage::secure_record::{
-    is_secure_record, open_record, seal_record, CryptoProvider, EncryptedBlob, ENC_SM4_GCM,
+    CryptoProvider, ENC_SM4_GCM, EncryptedBlob, is_secure_record, open_record, seal_record,
 };
-use pks_db::storage::BitcaskBackend;
 use std::collections::HashMap;
 
 struct FakeProvider;

@@ -5,8 +5,8 @@
 //!
 //! 铁律 17：所有测试遵循 Arrange-Act-Assert 三段式，不做模糊断言。
 
-use pks_db::config::{PksConfig, PluginConfig};
 use pks_db::PksDb;
+use pks_db::config::{PksConfig, PluginConfig};
 
 /// 创建临时数据库目录，返回 TempDir + db 子路径。
 fn setup_temp_db() -> (tempfile::TempDir, std::path::PathBuf) {

@@ -7,9 +7,9 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::block::{ColumnBlock, BLOCK_SIZE};
+use super::block::{BLOCK_SIZE, ColumnBlock};
 use super::types::Encoding;
-use super::types::{compare_values, Aggregation, ColumnType, ColumnValue};
+use super::types::{Aggregation, ColumnType, ColumnValue, compare_values};
 use super::zone_map::ZoneMap;
 
 /// 列过滤谓词：(列名, 谓词函数)

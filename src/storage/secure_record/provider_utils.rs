@@ -99,16 +99,12 @@ fn fill_random(buf: &mut [u8]) -> PksResult<()> {
 #[cfg(target_os = "windows")]
 fn fill_os_random(buf: &mut [u8]) -> Result<(), ()> {
     #[link(name = "bcrypt")]
-    extern "system" {
+    unsafe extern "system" {
         fn BCryptGenRandom(h: *mut std::ffi::c_void, p: *mut u8, n: u32, f: u32) -> i32;
     }
     let status =
         unsafe { BCryptGenRandom(std::ptr::null_mut(), buf.as_mut_ptr(), buf.len() as u32, 2) };
-    if status == 0 {
-        Ok(())
-    } else {
-        Err(())
-    }
+    if status == 0 { Ok(()) } else { Err(()) }
 }
 
 #[cfg(not(target_os = "windows"))]

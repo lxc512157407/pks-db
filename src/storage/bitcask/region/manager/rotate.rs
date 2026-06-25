@@ -1,10 +1,10 @@
-﻿use super::super::helpers::{build_sorted_indexes, region_path};
+use super::super::helpers::{build_sorted_indexes, region_path};
 use super::super::types::*;
 /// RegionManager 轮转和封印逻辑
 use super::core::RegionManager;
 use crate::storage::bitcask::journal::Journal;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 impl RegionManager {
     pub(crate) fn rotate_if_needed(

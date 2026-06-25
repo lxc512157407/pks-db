@@ -48,6 +48,22 @@ impl EcPoint2 {
     pub fn is_infinity(&self) -> bool {
         self.infinity
     }
+
+    /// 将有限仿射点按未压缩格式写入调用方缓冲区。
+    pub fn to_uncompressed_bytes_into(&self, out: &mut [u8; 129]) {
+        out[0] = 0x04;
+        out[1..33].copy_from_slice(&self.x.a.v.to_bytes_be());
+        out[33..65].copy_from_slice(&self.x.b.v.to_bytes_be());
+        out[65..97].copy_from_slice(&self.y.a.v.to_bytes_be());
+        out[97..129].copy_from_slice(&self.y.b.v.to_bytes_be());
+    }
+
+    /// 返回未压缩点编码。
+    pub fn to_uncompressed_bytes(&self) -> [u8; 129] {
+        let mut out = [0u8; 129];
+        self.to_uncompressed_bytes_into(&mut out);
+        out
+    }
 }
 
 /// SM9 扭转曲线参数 ξ = u

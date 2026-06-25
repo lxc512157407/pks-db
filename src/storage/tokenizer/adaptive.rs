@@ -5,8 +5,8 @@
 //! - feed_text() 使用 write() 锁更新共现统计
 //! - dirty 标志使用 AtomicBool，无锁检查
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::RwLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::aho_corasick::AhoCorasick;
 use super::char_util::{is_cjk, is_separator};

@@ -27,13 +27,13 @@ fn req_from_json(s: &str) -> DsqpRequest {
 // ─── helpers ───────────────────────────────────────────────────────────
 
 macro_rules! section {
-    ($name:expr) => {
+    ($name:expr_2021) => {
         println!("\n============================================================\n  {}\n============================================================", $name);
     };
 }
 
 macro_rules! report {
-    ($label:expr, $elapsed:expr, $rows:expr, $total:expr) => {
+    ($label:expr_2021, $elapsed:expr_2021, $rows:expr_2021, $total:expr_2021) => {
         println!(
             "  {:<30} {:>8.1} us   rows={:<6} total={:?}",
             $label,
@@ -387,7 +387,9 @@ fn verify_select_filter_1k() {
         Err(e) => {
             let elapsed = start.elapsed();
             println!("  select_filter_1k FAILED: {:?} ({:?})", e, elapsed);
-            println!("  *** Filter on field 'age' requires entity graph association - benchmark also hit this! ***");
+            println!(
+                "  *** Filter on field 'age' requires entity graph association - benchmark also hit this! ***"
+            );
         }
     }
 }

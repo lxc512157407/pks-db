@@ -12,8 +12,8 @@
 use std::sync::OnceLock;
 
 use super::super::super::big_int::U256;
-use super::super::super::field::montgomery::{Fp12Mont, Fp2Mont, Fp6Mont};
-use super::super::super::field::{Fp, Fp12, Fp2, Fp6};
+use super::super::super::field::montgomery::{Fp2Mont, Fp6Mont, Fp12Mont};
+use super::super::super::field::{Fp, Fp2, Fp6, Fp12};
 
 // ── SM9 最终幂硬部分常量（与 mod.rs 一致）─────────────────────────
 const SM9_A3: u128 = 0x0002_4000_0000_0215_D941;
@@ -77,30 +77,30 @@ fn fp12_from_mont(f: &Fp12Mont) -> Fp12 {
     Fp12 {
         a: Fp6 {
             a: Fp2 {
-                a: Fp::new(a.0 .0, p),
-                b: Fp::new(a.0 .1, p),
+                a: Fp::new(a.0.0, p),
+                b: Fp::new(a.0.1, p),
             },
             b: Fp2 {
-                a: Fp::new(a.1 .0, p),
-                b: Fp::new(a.1 .1, p),
+                a: Fp::new(a.1.0, p),
+                b: Fp::new(a.1.1, p),
             },
             c: Fp2 {
-                a: Fp::new(a.2 .0, p),
-                b: Fp::new(a.2 .1, p),
+                a: Fp::new(a.2.0, p),
+                b: Fp::new(a.2.1, p),
             },
         },
         b: Fp6 {
             a: Fp2 {
-                a: Fp::new(b.0 .0, p),
-                b: Fp::new(b.0 .1, p),
+                a: Fp::new(b.0.0, p),
+                b: Fp::new(b.0.1, p),
             },
             b: Fp2 {
-                a: Fp::new(b.1 .0, p),
-                b: Fp::new(b.1 .1, p),
+                a: Fp::new(b.1.0, p),
+                b: Fp::new(b.1.1, p),
             },
             c: Fp2 {
-                a: Fp::new(b.2 .0, p),
-                b: Fp::new(b.2 .1, p),
+                a: Fp::new(b.2.0, p),
+                b: Fp::new(b.2.1, p),
             },
         },
     }

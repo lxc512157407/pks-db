@@ -9,8 +9,8 @@
 //! - 完整调用链：search_filtered → choose_strategy → 三分支搜索 → record_filter_result
 
 use super::super::hnsw::VectorId;
-use super::core::VectorStore;
 use super::SearchResult;
+use super::core::VectorStore;
 
 impl VectorStore {
     /// 带元数据过滤的向量搜索

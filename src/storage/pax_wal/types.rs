@@ -2,7 +2,7 @@
 //!
 //! 包含 PaxWalEntry、PaxWalOp、ChangeNotification 和 ChangeSubscriber trait。
 
-use super::codec::{decode_fields, encode_fields, OP_DELETE, OP_INSERT, OP_UPDATE};
+use super::codec::{OP_DELETE, OP_INSERT, OP_UPDATE, decode_fields, encode_fields};
 use std::collections::HashMap;
 use std::io;
 
@@ -75,7 +75,7 @@ impl PaxWalEntry {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!("bad op {}", op_tag),
-                ))
+                ));
             }
         };
         Ok(PaxWalEntry { table, key, op })

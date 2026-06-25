@@ -8,7 +8,7 @@
 use parking_lot::RwLock;
 use std::collections::HashMap;
 
-use super::super::distance::{distance, DistanceMetric};
+use super::super::distance::{DistanceMetric, distance};
 use super::super::hnsw::VectorId;
 use super::super::quake_adaptive::{PartitionAction, QuakePartitionManager};
 

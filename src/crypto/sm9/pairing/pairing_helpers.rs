@@ -4,7 +4,7 @@
 
 use super::super::super::big_int::U256;
 use super::super::super::ec::{EcPoint, Sm9Curve};
-use super::super::super::field::{Fp, Fp12, Fp2, Fp6};
+use super::super::super::field::{Fp, Fp2, Fp6, Fp12};
 use super::super::g2::EcPoint2;
 
 /// 点倍乘（SM9 曲线 a=0）

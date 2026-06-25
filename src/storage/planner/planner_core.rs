@@ -1,6 +1,6 @@
 use crate::cache;
 use crate::cache::PlanCache;
-use crate::entity::{find_join_paths, EntityDef, RelationGraph};
+use crate::entity::{EntityDef, RelationGraph, find_join_paths};
 use crate::protocol::DsqpRequest;
 use crate::storage::region::{RegionManager, ZoneMapCondition};
 use dashmap::DashMap;

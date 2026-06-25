@@ -7,8 +7,8 @@ use crate::config::PksConfig;
 use crate::error::PksResult;
 use crate::plugin::PluginRegistry;
 
-use super::vector_persist;
 use super::PksDb;
+use super::vector_persist;
 
 impl PksDb {
     /// 使用指定配置打开持久化数据库

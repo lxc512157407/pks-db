@@ -7,7 +7,7 @@
 // - 批量哈希处理
 // - GPU加速哈希（如果启用）
 
-use pks_db::crypto::sm3::{hmac_sm3, Sm3Hash};
+use pks_db::crypto::sm3::{Sm3Hash, hmac_sm3};
 
 #[cfg(test)]
 mod sm3_round1_tests {

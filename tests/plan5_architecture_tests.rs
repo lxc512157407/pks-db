@@ -1,6 +1,6 @@
+use pks_db::PksDb;
 use pks_db::config::PksConfig;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::PksDb;
 
 fn user_entity() -> EntityDef {
     EntityDef {

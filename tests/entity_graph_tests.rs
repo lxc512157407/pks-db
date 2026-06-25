@@ -7,7 +7,7 @@
 use dashmap::DashMap;
 use pks_db::entity::entity_def::EntityDef;
 use pks_db::entity::field::{FieldDef, FieldType};
-use pks_db::entity::graph::{find_join_path, find_join_paths, RelationGraph};
+use pks_db::entity::graph::{RelationGraph, find_join_path, find_join_paths};
 use pks_db::entity::registry::{get_entity, register_entity, remove_entity};
 use pks_db::entity::relation::{AccessLevel, NamespaceMode, RelationDef};
 use pks_db::entity::schema::{deserialize_entity, serialize_entity};

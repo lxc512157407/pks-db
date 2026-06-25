@@ -3,11 +3,18 @@
 //! materialized_view.rs 原为零测试覆盖。
 
 use pks_db::storage::materialized_view::*;
+use pks_db::storage::observer::ObserverSystem;
 use std::collections::HashMap;
+use std::sync::Arc;
+
+fn new_observers() -> Arc<ObserverSystem> {
+    Arc::new(ObserverSystem::new())
+}
 
 /// 投影视图创建后应可通过名称查询
 #[test]
 fn create_projection_view_then_query() {
+    let observers = new_observers();
     let def = ViewDefinition {
         name: "test_proj_view".into(),
         source_table: "test_source".into(),
@@ -15,18 +22,19 @@ fn create_projection_view_then_query() {
             fields: vec!["id".into(), "name".into()],
         },
     };
-    let result = create_view(def);
+    let result = create_view(&observers, def);
     assert!(result.is_ok(), "创建投影视图应成功");
 
     let query_result = query_view("test_proj_view");
     assert!(query_result.is_some(), "查询已创建的视图应返回 Some");
 
-    drop_view("test_proj_view");
+    drop_view(&observers, "test_proj_view");
 }
 
 /// 聚合视图创建后应返回初始零值
 #[test]
 fn create_aggregate_view_returns_initial_zero() {
+    let observers = new_observers();
     let def = ViewDefinition {
         name: "test_agg_view".into(),
         source_table: "test_source".into(),
@@ -35,17 +43,18 @@ fn create_aggregate_view_returns_initial_zero() {
             function: AggFn::Count,
         },
     };
-    create_view(def).unwrap();
+    create_view(&observers, def).unwrap();
 
     let result = query_view("test_agg_view");
     assert!(result.is_some());
 
-    drop_view("test_agg_view");
+    drop_view(&observers, "test_agg_view");
 }
 
 /// 删除已存在的视图应返回 true，删除不存在的视图应返回 false
 #[test]
 fn drop_view_returns_true_for_existing_false_for_missing() {
+    let observers = new_observers();
     let def = ViewDefinition {
         name: "test_drop_view".into(),
         source_table: "test_source".into(),
@@ -53,15 +62,22 @@ fn drop_view_returns_true_for_existing_false_for_missing() {
             fields: vec!["id".into()],
         },
     };
-    create_view(def).unwrap();
+    create_view(&observers, def).unwrap();
 
-    assert!(drop_view("test_drop_view"), "删除存在的视图应返回 true");
-    assert!(!drop_view("test_drop_view"), "再次删除应返回 false");
+    assert!(
+        drop_view(&observers, "test_drop_view"),
+        "删除存在的视图应返回 true"
+    );
+    assert!(
+        !drop_view(&observers, "test_drop_view"),
+        "再次删除应返回 false"
+    );
 }
 
 /// list_views 应包含已创建的视图
 #[test]
 fn list_views_includes_created_view() {
+    let observers = new_observers();
     let view_name = "test_list_view";
     let def = ViewDefinition {
         name: view_name.into(),
@@ -70,7 +86,7 @@ fn list_views_includes_created_view() {
             condition: HashMap::new(),
         },
     };
-    create_view(def).unwrap();
+    create_view(&observers, def).unwrap();
 
     let views = list_views();
     assert!(
@@ -78,7 +94,7 @@ fn list_views_includes_created_view() {
         "list_views 应包含刚创建的视图"
     );
 
-    drop_view(view_name);
+    drop_view(&observers, view_name);
 }
 
 /// 查询不存在的视图应返回 None

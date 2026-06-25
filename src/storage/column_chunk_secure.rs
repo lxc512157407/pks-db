@@ -3,7 +3,7 @@
 //! 只作用于 .pax 文件里的列块字节，不改变内存中的 ColumnBlock 结构，避免破坏列裁剪和向量化扫描。
 
 use crate::error::{PksError, PksResult};
-use crate::storage::secure_record::{open_record, provider_from_env, seal_record, CryptoProvider};
+use crate::storage::secure_record::{CryptoProvider, open_record, provider_from_env, seal_record};
 use std::io;
 
 const COLUMN_CHUNK_MAGIC: &[u8; 4] = b"PKSC";

@@ -9,9 +9,9 @@
 //! 1. 支持多实例并发（不同 handle 完全隔离）
 //! 2. 向后兼容：旧 API（dsqp_init/execute）委托到单实例 wrapper
 
+use crate::PksDb;
 use crate::entity::EntityDef;
 use crate::protocol::{DsqpRequest, DsqpResponse};
-use crate::PksDb;
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 
@@ -40,7 +40,7 @@ static RESULT_BUFFER: Lazy<Mutex<Vec<u8>>> = Lazy::new(|| Mutex::new(Vec::new())
 ///
 /// # Safety
 /// `path_ptr` 必须为 `NULL` 或指向长度为 `path_len` 的有效 UTF-8 字节序列
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pks_db_open(path_ptr: *const u8, path_len: usize) -> PksDbHandle {
     let result = if path_ptr.is_null() || path_len == 0 {
         PksDb::open_memory()
@@ -76,7 +76,7 @@ pub unsafe extern "C" fn pks_db_open(path_ptr: *const u8, path_len: usize) -> Pk
 /// - 在同一线程中先调 `pks_db_execute`，再调 `pks_db_result_len` 获取长度
 /// - 中间不得在同一线程调用其他 `pks_db_*` 函数（会覆写缓冲区）
 /// - 多线程并发调用由内部全局 Mutex 串行化，但返回指针不可跨线程传递
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pks_db_execute(
     handle: PksDbHandle,
     input_ptr: *const u8,
@@ -96,7 +96,7 @@ pub unsafe extern "C" fn pks_db_execute(
 /// # Safety
 /// `handle` 必须是 `pks_db_open` 返回的有效指针；
 /// `json_ptr` 必须指向长度为 `json_len` 的有效内存
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pks_db_create_table(
     handle: PksDbHandle,
     json_ptr: *const u8,
@@ -123,7 +123,7 @@ pub unsafe extern "C" fn pks_db_create_table(
 ///
 /// # Safety
 /// `handle` 必须是 `pks_db_open` 返回且尚未关闭的指针
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pks_db_close(handle: PksDbHandle) {
     if !handle.is_null() {
         unsafe {
@@ -139,7 +139,7 @@ pub unsafe extern "C" fn pks_db_close(handle: PksDbHandle) {
 /// 返回的长度对应**当前**全局缓冲区内容。与 [`pks_db_execute`] 返回的指针一样，
 /// 必须在同一线程内、未发起下一次 `pks_db_*` / `dsqp_*` 调用前读取，否则可能
 /// 反映新结果而非旧结果的长度。
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn pks_db_result_len() -> usize {
     RESULT_BUFFER.lock().len()
 }

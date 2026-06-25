@@ -38,10 +38,11 @@ pub(super) fn collect_batch_search_results(
             let mut row = HashMap::new();
             row.insert(
                 "results".into(),
-                json!(hits
-                    .into_iter()
-                    .map(|r| json!({"id": r.id, "distance": r.score}))
-                    .collect::<Vec<_>>()),
+                json!(
+                    hits.into_iter()
+                        .map(|r| json!({"id": r.id, "distance": r.score}))
+                        .collect::<Vec<_>>()
+                ),
             );
             row
         })

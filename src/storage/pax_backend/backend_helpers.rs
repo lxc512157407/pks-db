@@ -217,11 +217,15 @@ impl PaxBackend {
                 };
                 if bytes.is_empty() {
                     self.delete_binary(table, key)?;
-                } else if let Some(row) =
-                    crate::storage::bitcask_backend::serialize::deserialize_row(&bytes, table)
-                {
-                    let values: Vec<CompactValue> = row.values.into_vec();
-                    self.insert_binary(table, key, &values)?;
+                } else {
+                    match crate::storage::bitcask_backend::serialize::deserialize_row(&bytes, table)
+                    {
+                        Some(row) => {
+                            let values: Vec<CompactValue> = row.values.into_vec();
+                            self.insert_binary(table, key, &values)?;
+                        }
+                        _ => {}
+                    }
                 }
             }
         }

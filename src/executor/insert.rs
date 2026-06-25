@@ -1,3 +1,4 @@
+use super::AUTO_ID;
 /// 插入模块 - 负责处理 Insert 和 Upsert 操作
 ///
 /// 职责：
@@ -10,12 +11,11 @@
 /// - 单一职责：只负责写入，不关心查询
 /// - 自动化：ID 生成和索引自动完成
 use super::DsqpExecutor;
-use super::AUTO_ID;
 use crate::cache;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::bm25::TextPostingIndex;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
@@ -79,11 +79,14 @@ impl DsqpExecutor {
         // 主键点查短路：避免 scan_filtered 全表扫描
         let existing = if filters.is_empty() {
             vec![]
-        } else if let Some(arc_row) = self.try_pk_lookup(&req.table, &filters)? {
-            // 点查命中，Arc -> Row（upsert 后续逻辑需要 Vec<Row>）
-            vec![(*arc_row).clone()]
         } else {
-            self.storage.scan_filtered(&req.table, &filters)?
+            match self.try_pk_lookup(&req.table, &filters)? {
+                Some(arc_row) => {
+                    // 点查命中，Arc -> Row（upsert 后续逻辑需要 Vec<Row>）
+                    vec![(*arc_row).clone()]
+                }
+                _ => self.storage.scan_filtered(&req.table, &filters)?,
+            }
         };
 
         let result = if existing.is_empty() {

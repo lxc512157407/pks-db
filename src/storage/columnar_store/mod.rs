@@ -22,8 +22,8 @@ pub mod zero_copy;
 pub mod zone_map;
 
 // 重新导出所有公共接口，保持对外接口不变
-pub use block::{ColumnBlock, BLOCK_SIZE};
+pub use block::{BLOCK_SIZE, ColumnBlock};
 pub use manager::ColumnarManager;
 pub use table::{BlockStats, ColumnDef, ColumnarSchema, ColumnarTable};
-pub use types::{compare_values, values_equal, Aggregation, ColumnType, ColumnValue, Encoding};
+pub use types::{Aggregation, ColumnType, ColumnValue, Encoding, compare_values, values_equal};
 pub use zone_map::ZoneMap;

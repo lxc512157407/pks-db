@@ -6,11 +6,11 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::time::Instant;
 
+use pks_db::PksDb;
 use pks_db::storage::bm25::TextPostingIndex;
 use pks_db::storage::vector::{
-    load_store, save_store, DistanceMetric, SqCodec, SqConfig, VectorStore,
+    DistanceMetric, SqCodec, SqConfig, VectorStore, load_store, save_store,
 };
-use pks_db::PksDb;
 
 #[path = "bench_vector/core_benches.rs"]
 mod core_benches;

@@ -8,8 +8,8 @@
 use super::super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
-use crate::storage::vector::transql::QueryFeatures;
 use crate::storage::vector::VectorId;
+use crate::storage::vector::transql::QueryFeatures;
 use std::sync::Arc;
 // VT1: 测量真实搜索延迟，用于 RL 反馈（替代之前的 1000/reward 近似）
 use std::time::Instant;

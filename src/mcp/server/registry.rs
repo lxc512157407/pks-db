@@ -2,7 +2,7 @@
 ///
 /// DSQP v1.5：9 个简化操作替代 60 个底层操作
 ///   insert / query / update / delete / transact / memory / watch / graph / actuate
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// 所有 MCP Tool 定义（2025-11-25 协议格式 + DSQP v1.5）
 pub fn mcp_tools() -> Vec<Value> {

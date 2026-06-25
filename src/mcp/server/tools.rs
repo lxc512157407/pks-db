@@ -15,7 +15,7 @@
 use crate::protocol::{
     AggregateField, AggregateSpec, DsqpRequest, OrderBy, Pagination, SortDirection,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 use super::tools_route::route_operation;

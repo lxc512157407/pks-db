@@ -4,7 +4,7 @@
 //! PqConfig/PqCodec 方法、select_index_type 自适应索引选择）
 //! 基准来源：baseline/original/src/storage/diskann.rs
 use pks_db::storage::diskann::{
-    select_index_type, DiskAnnIndex, PqCodec, PqConfig, VamanaConfig, VectorIndexType,
+    DiskAnnIndex, PqCodec, PqConfig, VamanaConfig, VectorIndexType, select_index_type,
 };
 use pks_db::storage::vector::DistanceMetric;
 

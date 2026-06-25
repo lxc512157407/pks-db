@@ -137,14 +137,28 @@
 - 新增 `src/crypto/sm9/hash.rs` — `mgf1_sm3(z: &[u8], bits: usize) -> PksResult<Vec<u8>>`
 - [`src/crypto/kdf.rs`](../src/crypto/kdf.rs) — 若已有 MGF1 抽象则复用（铁律一：禁止重复造轮子）
 
-**当前状态**（[`key.rs:134-139`](../src/crypto/sm9/key.rs)）：
+**当前源码对账（2026-06-25）**：
+
+[`src/crypto/sm9/hash.rs`](../src/crypto/sm9/hash.rs) 已落地 `mgf1_sm3`、`ct_mod_reduce_u256` 与 `hash_to_scalar`；[`src/crypto/sm9/key.rs`](../src/crypto/sm9/key.rs) 的 H1/H2 调用已迁移到该实现。当前应将本 Section 从“开发实现”转为“验收补齐”。
+
 ```rust
-pub(crate) fn hash_to_scalar(data: &[u8], n: &U256) -> PksResult<U256> {
-    let hash = Sm3Hash::hash(data);                  // 单次 SM3
-    let h = U256::from_bytes_be(&hash)?;
-    Ok(h.mul_wide(&U256::ONE).mod_reduce(n))         // 非常时 mod-reduce
+pub fn hash_to_scalar(data: &[u8], n: &U256) -> crate::PksResult<U256> {
+    let mgf_output = mgf1_sm3(data, 160);
+    let bytes: [u8; 32] = (&mgf_output[..32]).try_into()?;
+    let h = U256::from_bytes_be(&bytes)?;
+    Ok(ct_mod_reduce_u256(&h, n))
 }
 ```
+
+已覆盖：
+- [`tests/sm9_hash_tests.rs`](../tests/sm9_hash_tests.rs) 覆盖 MGF1 输出长度、确定性、多块一致性、`hash_to_scalar` 确定性与不同输入差异；
+- 定向测试命令已通过：`cargo test --release --test sm9_hash_tests --test sm9_pairing_correctness_tests --test sm9_field_algebra_tests --test sm9_diag_tests --test sm9_kat_tests --test montgomery_fp12_equivalence_tests`。
+
+仍未闭合：
+- 缺 `mgf1_sm3_matches_known_vector` 的外部标准向量逐字节断言；
+- 缺 `h1_h2_interop_with_gmssl` / openHiTLS 的逐字节互操作断言；
+- `ct_mod_reduce_u256` 已采用 mask-select，但未使用 `subtle::ConstantTimeLess`，也未做 dudect/统计型时序验证；
+- GB/T 38635.2-2020 附录 B 完整 KAT 是否逐字节覆盖仍需对账。
 
 **算法依据**：
 - GB/T 38635.1-2020 §5.4.2.1：H1(Z) = MGF1(Z, 256)，MGF1 用 SM3 作底层哈希
@@ -157,12 +171,14 @@ pub(crate) fn hash_to_scalar(data: &[u8], n: &U256) -> PksResult<U256> {
 3. 必须与 gmssl / libsmx 的 H1/H2 输出**逐字节一致**（互操作测试）
 
 **验收标准**：
-- [ ] 新增 `mgf1_sm3` 实现，产出长度可配置
-- [ ] `subtle::ConstantTimeLess` 常时 mod-reduce 替换 `mul_wide(&ONE).mod_reduce(n)`
+- [x] 新增 `mgf1_sm3` 实现，产出长度可配置（见 [`src/crypto/sm9/hash.rs`](../src/crypto/sm9/hash.rs)）
+- [x] `hash_to_scalar` 已从单次 SM3 + `mul_wide(&ONE).mod_reduce(n)` 迁移到 MGF1-SM3 + mask-select 约简
+- [ ] 若严格按本 Plan 原要求，需要补 `subtle::ConstantTimeLess` 或补充说明为什么当前 mask-select 等价可接受
 - [ ] 新增测试 `mgf1_sm3_matches_known_vector`：GB/T 38635.1-2020 附录 MGF1-SM3 测试向量
 - [ ] 新增测试 `h1_h2_interop_with_gmssl`：与 gmssl 算出的 H1/H2 逐字节相等
 - [ ] [`tests/sm9_kat_tests.rs`](../tests/sm9_kat_tests.rs) 中 GB/T 38635.2-2020 附录 B 全部 KAT 通过
 - [ ] 新增测试 `hash_to_scalar_constant_time`：常时性验证（同输入不同 timing）
+- [x] SM9 定向测试通过：`cargo test --release --test sm9_hash_tests --test sm9_pairing_correctness_tests --test sm9_field_algebra_tests --test sm9_diag_tests --test sm9_kat_tests --test montgomery_fp12_equivalence_tests`
 - [ ] `cargo test --all-targets` 通过（铁律 24 唯一合格标准）
 - [ ] `cargo clippy --all-targets -- -D warnings` 零 warning（铁律 18）
 
@@ -186,20 +202,30 @@ pub(crate) fn hash_to_scalar(data: &[u8], n: &U256) -> PksResult<U256> {
 - 新增 `tests/sm9_pairing_golden_tests.rs` — golden test 基线（固化 8 个修复点的输入→输出）
 - [`tests/sm9_pairing_correctness_tests.rs`](../tests/sm9_pairing_correctness_tests.rs) — 保持 8/8 全通过（零回归门禁）
 
-**实现要点**：
-1. 从 Plan 8 Phase 5 的修复 commit 中提取**修复前的错误输出** + **修复后的正确输出**，作为 golden pair
-2. golden test 对每个修复点：构造已知输入 → 断言输出 == 修复后正确值（`assert_eq!` 精确断言）
-3. golden test 必须独立于实现细节（只断言输入→输出，不断言内部算法路径）
-4. 提供 golden test 的 KAT 向量文档（说明每个测试对应哪个修复）
+**当前源码对账（2026-06-25）**：
+
+当前已有测试更准确地说是 **property/regression baseline**，还不是本 Section 原定义的“Plan 8 修复点逐项 golden vector”。
+
+已覆盖：
+- [`tests/sm9_pairing_correctness_tests.rs`](../tests/sm9_pairing_correctness_tests.rs) 覆盖 G2 on-curve、G2 标量乘封闭性、配对非退化、G1/G2 两侧双线性；
+- [`tests/sm9_field_algebra_tests.rs`](../tests/sm9_field_algebra_tests.rs) 覆盖 Fp2/Fp6/Fp12 代数恒等式和 Montgomery 回归；
+- [`tests/sm9_diag_tests.rs`](../tests/sm9_diag_tests.rs) 覆盖 Fp/Fp2/G2 扭转曲线诊断；
+- [`tests/montgomery_fp12_equivalence_tests.rs`](../tests/montgomery_fp12_equivalence_tests.rs) 覆盖 Montgomery Fp12 与普通域等价、GT/cyclotomic square 等价边界。
+
+仍未闭合：
+- 尚未新增 `tests/sm9_pairing_golden_tests.rs`；
+- 尚未把 Plan 8 Phase 5 的 8 个修复点整理成“输入 → 修复后输出”的逐字节/逐字段 golden vector；
+- 当前 property 测试可以防大类回归，但不能完全替代外部 KAT 或历史 bug golden vector。
 
 **验收标准**：
 - [ ] 新增 `tests/sm9_pairing_golden_tests.rs`，至少覆盖 Plan 8 Phase 5 的 8 个修复点
 - [ ] 每个 golden test 用 `assert_eq!` 精确断言（禁止 `assert!(result.is_ok())`，铁律 17）
 - [ ] 每个 golden test 有 `///` doc 注释说明验证意图（对应哪个 Plan 8 Phase 5 修复）
-- [ ] [`tests/sm9_pairing_correctness_tests.rs`](../tests/sm9_pairing_correctness_tests.rs) 8/8 保持通过
-- [ ] [`tests/sm9_field_algebra_tests.rs`](../tests/sm9_field_algebra_tests.rs) 全部通过
-- [ ] [`tests/sm9_kat_tests.rs`](../tests/sm9_kat_tests.rs) 全部通过
-- [ ] [`tests/sm9_diag_tests.rs`](../tests/sm9_diag_tests.rs) 全部通过
+- [x] [`tests/sm9_pairing_correctness_tests.rs`](../tests/sm9_pairing_correctness_tests.rs) 当前 property/regression 测试通过
+- [x] [`tests/sm9_field_algebra_tests.rs`](../tests/sm9_field_algebra_tests.rs) 当前通过
+- [x] [`tests/sm9_kat_tests.rs`](../tests/sm9_kat_tests.rs) 当前通过
+- [x] [`tests/sm9_diag_tests.rs`](../tests/sm9_diag_tests.rs) 当前通过
+- [x] SM9 定向测试通过：`cargo test --release --test sm9_hash_tests --test sm9_pairing_correctness_tests --test sm9_field_algebra_tests --test sm9_diag_tests --test sm9_kat_tests --test montgomery_fp12_equivalence_tests`
 - [ ] `cargo test --all-targets` 通过
 
 **风险与缓解**：
@@ -218,19 +244,79 @@ pub(crate) fn hash_to_scalar(data: &[u8], n: &U256) -> PksResult<U256> {
 - 新增 `tests/sm9_openhitls_kat_tests.rs` — openHiTLS SM9 KAT 对照测试
 - 新增 `tests/data/sm9_openhitls_vectors/` — openHiTLS 测试向量数据目录
 
-**实现要点**：
-1. 从 openHiTLS 源码（[github.com/openHiTLS/openHiTLS](https://github.com/openHiTLS/openHiTLS)）提取 SM9 测试向量：
-   - 主密钥对生成（KGC 参数）
-   - 用户私钥生成（同一 ID 对应相同用户私钥）
-   - 签名/验签向量（含随机数 k 与签名结果）
-   - 加密/解密向量
-   - 配对运算中间值（若 openHiTLS 暴露配对 API）
-2. 每个 KAT 用例：
-   - 用 openHiTLS 的 KGC 参数初始化 PKS-DB SM9
-   - 对相同输入计算，断言输出与 openHiTLS **逐字节相等**
-3. 若 S16.1 已修复 H1/H2，则用户私钥 KAT 必须与 openHiTLS 一致（这是 H1/H2 合规的**外部交叉验证**）
+**当前来源调查（2026-06-25）**：
 
-**验收标准**：
+公开搜索与文档入口初步结论：
+
+| 来源 | 当前可用性 | 适合作为第一批 KAT 吗 | 备注 |
+|------|------------|------------------------|------|
+| openHiTLS | 未直接命中可复用的 SM9 KAT 文件 | 暂不作为第一优先级 | 公开入口主要命中仓库、benchmark/命令文档和 SM2/SM3/SM4 使用说明；需后续 clone 仓库后做代码级 `SM9`/`sm9` 搜索确认 |
+| GmSSL | 有 SM9 算法说明与源码入口 | 适合做互操作参考 | GmSSL 文档清晰描述 SM9 签名/验签/密钥生成流程，可继续从源码测试目录提取 H1/H2/签名/加解密向量 |
+| `gm-sm9` crate | docs.rs 示例直接包含签名/加密主私钥、ID、用户私钥点期望值 | 适合作为第一批 Rust 侧 KAT | 可先固化 `Alice` 签名私钥点、`Bob` 加密私钥点等确定性向量 |
+| `sm9_core` / `sm9` crate | docs.rs 示例包含 pairing / GT 输出与 PEM 示例 | 适合作为 pairing/golden 辅助参考 | 可用于 S16.2 pairing golden 与 S16.4 fork 评估 |
+| `emmansun/gmsm` | Go 包支持 SM9 Sign/Verify、Encrypt/Decrypt、Wrap/Unwrap，文档明确引用 GB/T 38635.1/2-2020 | 适合作为第二批交叉实现 | 更适合用 Go 小工具生成动态向量，而不是手工抄网页示例 |
+
+执行策略调整：
+1. **第一批 KAT**：先从 `gm-sm9` / `sm9_core` docs.rs 示例提取确定性向量，落地到 `tests/data/sm9_reference_vectors/`；
+2. **第二批互操作**：用 GmSSL 或 `emmansun/gmsm` 生成 H1/H2、用户私钥、签名、wrap/unwrap 向量；
+3. **第三批 openHiTLS**：clone openHiTLS 仓库后做源码级搜索，若存在 SM9 KAT 则作为最高优先级黄金参考；若不存在，则在 Plan 16 中记录“openHiTLS 暂无公开可提取 SM9 KAT”。
+
+**当前落地进展（2026-06-25）**：
+
+已新增 [`tests/sm9_reference_vector_tests.rs`](../tests/sm9_reference_vector_tests.rs)，先固化 `gm-sm9` docs.rs 示例中的 Alice 签名用户私钥向量：
+
+```text
+ks = 000130E78459D78545CB54C587E02CF480CE0B66340F319F348A1D5B1F2DC5F4
+ID = "Alice"
+expected ds.x = A5702F05CF1315305E2D6EB64B0DEB923DB1A0BCF0CAFF90523AC8754AA69820
+expected ds.y = 78559A844411F9825C109F5EE3F52D720DD01785392A727BB1556952B2B013D3
+```
+
+验证结果：
+
+```text
+cargo test --release --test sm9_reference_vector_tests -- --nocapture
+# pass
+```
+
+这说明当前 `Sm9MasterKey::from_private_key` + `generate_user_key(b"Alice")` 的基础派生路径已能匹配外部 Rust SM9 实现的确定性向量。下一步再补 Bob 加密私钥向量时要注意：`gm-sm9` 加密主公钥/用户私钥位于另一套 G1/G2 角色路径，不能直接套用当前签名私钥 API。
+
+第二条已落地 `sm9_core` pairing/GT 输出向量（同时作为 S16.2 pairing golden 辅助基线）：
+
+```text
+ks = 000130E78459D78545CB54C587E02CF480CE0B66340F319F348A1D5B1F2DC5F4
+r  = 00033C8616B06704813203DFD00965022ED15975C662337AED648835DC4B1CBE
+expected = pairing(P1, [ks]P2)^r 的 384-byte GT 序列化输出
+```
+
+该测试对应 [`tests/sm9_reference_vector_tests.rs`](../tests/sm9_reference_vector_tests.rs) 中的 `sm9_core_pairing_pow_matches_reference_gt_bytes`，直接覆盖 Plan 20 优化最多的配对、final exponentiation 与 GT 幂路径。验证结果同样通过：
+
+```text
+cargo test --release --test sm9_reference_vector_tests -- --nocapture
+# pass
+```
+
+第三批已落地 `gmsm` H1/H2 固定向量：
+
+```text
+H1("Alice" || 0x01)
+= 2acc468c3926b0bdb2767e99ff26e084de9ced8dbc7d5fbf418027b667862fab
+
+H2("Chinese IBS standard" || sm9_core GT bytes)
+= 823c4b21e4bd2dfe1ed92c606653e996668563152fc33f55d7bfbb9bd9705adb
+```
+
+这两条来自 `emmansun/gmsm` 源码测试中的 `TestHashH1` / `TestHashH2`，用于直接保护 S16.1 的 MGF1-SM3 + 常量时模约简路径。当前本机未安装 Go，因此暂不能运行 `gmsm` 小工具生成动态签名/wrap 向量；但这两条公开固定向量已经可以不依赖 Go 环境落入 Rust 测试。
+
+> 2026-06-25 追加：用户安装 Go 后，Trae 终端可通过 `D:\Go\bin\go.exe` 绝对路径执行，且后续 Go 模块缓存必须显式设置到 `D:\pks-tmp\go-home` / `D:\pks-tmp\go-mod-cache`，避免占用 C 盘。进一步读取 `emmansun/gmsm` Appendix A/B/C 样例时发现一个更关键的合规差异：标准 Appendix A / gmsm 的签名挑战 `h` 使用 `H2(M || w)`，而当前 [`sign.rs`](../src/crypto/sm9/sign.rs) 的签名和验签路径使用 `H2(ID || M || w)`。因此 Appendix A 签名向量暂不能直接作为通过性测试落地；应先把 H2 输入顺序作为 S16.1 的待修复/待确认项处理，修正后再接入 Appendix A `h/S` 验签向量。
+
+**Bob 加密私钥向量暂缓说明**：
+
+`gm-sm9` docs.rs 还给出了 Bob 加密主私钥 `ke` 与加密用户私钥 `de`（TwistPoint/G2）向量。但当前 PKS-DB 的 [`wrap.rs`](../src/crypto/sm9/wrap.rs) 采用的是 `g=e(P1,Ppub)` + `R=[r]P1` + `KDF(g^r || ID)` 的封装模型，解封也只需要 `master_public` 做 `e(R,Ppub)`；并没有暴露或使用标准 SM9 加密私钥 `de=[(ke+H1(ID||hid))^{-1}]P2` 的解封 API。因此 Bob 向量不能直接套到当前 `Sm9MasterKey::generate_user_key()`（签名私钥 G1 路径）上，否则会把不等价的两套密钥角色误判为 KAT 失败。
+
+后续若要接 Bob 加密私钥 KAT，需要先新增/确认标准 SM9 encryption user private key API，再断言 `de` 的四个 Fp 坐标。
+
+**实现要点**：
 - [ ] 新增 `tests/sm9_openhitls_kat_tests.rs`，至少覆盖：签名/验签、加密/解密、用户私钥生成
 - [ ] 每个 KAT 用例用 `assert_eq!` 逐字节断言（禁止模糊检查）
 - [ ] 测试向量来源标注 openHiTLS commit hash + 文件路径（可追溯）
@@ -561,6 +647,13 @@ S16.5 (GM/T 0044.5-2025 识别) —— 独立，但与 S16.1 协同（H1/H2 是�
 |------|------|------|
 | 2026-06-21 | v1.0 | 初版创建（6 Section 深度优化方向） |
 | 2026-06-21 | **v2.0** | **战略反转：取消全部深度优化（§4 列 6 项），改为合规可用级（5 Section）**。依据 [crypto-strategy-2026.md](../docs/crypto-strategy-2026.md)。原 S16.1-S16.4/S16.6 取消，原 S16.5（H1/H2）升级为新 S16.1；新增 S16.2 golden test / S16.3 openHiTLS KAT / S16.4 fork 评估 / S16.5 GM/T 0044.5-2025 预对齐。行数从 710 行精简至 ~450 行。 |
+| 2026-06-25 | **v2.1** | **源码对账收口**：确认 S16.1 主体已落地到 [`src/crypto/sm9/hash.rs`](../src/crypto/sm9/hash.rs)，S16.2 已有 property/regression baseline；补充当前通过的 SM9 定向测试命令，并明确剩余缺口为外部 MGF1/H1/H2 KAT、gmssl/openHiTLS 互操作、严格 pairing golden vector、全量 `cargo test --all-targets`/clippy 门禁。 |
+| 2026-06-25 | **v2.2** | **S16.3 KAT 来源调查**：公开搜索未直接命中可复用 openHiTLS SM9 KAT 文件；调整策略为第一批先用 `gm-sm9`/`sm9_core` docs.rs 示例固化确定性向量，第二批用 GmSSL 或 `emmansun/gmsm` 生成互操作向量，第三批 clone openHiTLS 仓库后做源码级确认。 |
+| 2026-06-25 | **v2.3** | **第一批参考向量落地**：新增 [`tests/sm9_reference_vector_tests.rs`](../tests/sm9_reference_vector_tests.rs)，固化 `gm-sm9` 示例中的 Alice 签名用户私钥点向量；`cargo test --release --test sm9_reference_vector_tests -- --nocapture` 通过，说明固定主私钥 + ID 的基础用户私钥派生路径已匹配外部 Rust SM9 实现。 |
+| 2026-06-25 | **v2.4** | **配对/GT 参考向量落地**：继续在 [`tests/sm9_reference_vector_tests.rs`](../tests/sm9_reference_vector_tests.rs) 中固化 `sm9_core` 示例的 `pairing(P1, [ks]P2)^r` 384-byte GT 输出向量；测试通过，覆盖 Plan 20 优化最多的 pairing、final exponentiation 与 GT 幂链路。 |
+| 2026-06-25 | **v2.5** | **Bob 加密私钥向量边界确认**：确认 `gm-sm9` Bob `de` 是标准 SM9 加密用户私钥 G2/TwistPoint 向量，而当前 PKS-DB wrap/unwrap 未暴露该解封私钥 API；暂不强行写入测试，避免把不等价链路误判为失败。 |
+| 2026-06-25 | **v2.6** | **gmsm H1/H2 参考向量落地**：从 `emmansun/gmsm` 源码测试提取 `TestHashH1` / `TestHashH2` 固定向量，新增到 [`tests/sm9_reference_vector_tests.rs`](../tests/sm9_reference_vector_tests.rs)；本机未安装 Go，动态签名/wrap 向量生成暂缓，但 S16.1 哈希路径已有外部固定向量保护。 |
+| 2026-06-25 | **v2.7** | **关键合规差异发现**：从 `emmansun/gmsm` Appendix A 标准样例中确认标准签名挑战使用 `H2(M || w)`，而当前 [`sign.rs`](../src/crypto/sm9/sign.rs) 签名/验签路径使用 `H2(ID || M || w)`；该差异会导致标准 Appendix A 签名向量不能直接验过，已记录为 S16.1 待确认/待修复项，Appendix A `h/S` 向量暂不作为通过性测试。 |
 
 ---
 

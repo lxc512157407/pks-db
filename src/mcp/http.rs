@@ -287,7 +287,7 @@ async fn handle_mcp_post(
                     "jsonrpc": "2.0", "id": null,
                     "error": { "code": -32700, "message": "Invalid UTF-8" }
                 }),
-            ))
+            ));
         }
     };
 

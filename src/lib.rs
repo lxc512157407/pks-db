@@ -68,7 +68,7 @@ static GLOBAL_DB: Mutex<Option<PksDb>> = parking_lot::const_mutex(None);
 ///
 /// # Safety
 /// `path_ptr` 必须为 `NULL` 或指向长度为 `path_len` 的有效 UTF-8 字节序列
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn dsqp_init(path_ptr: *const u8, path_len: usize) -> i32 {
     let result = if path_ptr.is_null() || path_len == 0 {
         PksDb::open_memory()
@@ -99,7 +99,7 @@ pub unsafe extern "C" fn dsqp_init(path_ptr: *const u8, path_len: usize) -> i32 
 ///
 /// # Safety
 /// `input_ptr` 必须指向长度为 `input_len` 的有效内存
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn dsqp_execute(input_ptr: *const u8, input_len: usize) -> *const u8 {
     if input_ptr.is_null() || input_len == 0 {
         return std::ptr::null();
@@ -123,7 +123,7 @@ pub unsafe extern "C" fn dsqp_execute(input_ptr: *const u8, input_len: usize) ->
 }
 
 /// 获取上次执行结果的字节长度（遗留 C ABI）
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn dsqp_result_len() -> usize {
     ffi::pks_db_result_len()
 }
@@ -132,7 +132,7 @@ pub extern "C" fn dsqp_result_len() -> usize {
 ///
 /// # Safety
 /// `json_ptr` 必须指向长度为 `json_len` 的有效内存
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn dsqp_create_table(json_ptr: *const u8, json_len: usize) -> i32 {
     if json_ptr.is_null() || json_len == 0 {
         return -1;

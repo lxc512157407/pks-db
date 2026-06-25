@@ -7,7 +7,7 @@
 /// - call_admin：管理操作（backup/restore）
 use crate::entity::EntityDef;
 use crate::protocol::{DsqpOperation, DsqpRequest};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 impl super::McpServer {
     // ════════════════════════════════════════════════════════════════════
@@ -140,7 +140,7 @@ impl super::McpServer {
                 return Err(format!(
                     "unknown admin action: '{}' (expected: backup|restore)",
                     action
-                ))
+                ));
             }
         };
 

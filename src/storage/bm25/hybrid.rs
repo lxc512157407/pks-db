@@ -17,7 +17,7 @@
 use std::collections::HashMap;
 
 use super::index::TextPostingIndex;
-use super::rrf::{reciprocal_rank_fusion, HybridResult, RrfParams};
+use super::rrf::{HybridResult, RrfParams, reciprocal_rank_fusion};
 use crate::storage::vector::VectorStore;
 
 /// 混合搜索引擎：BM25 + HNSW + RRF 备用实现

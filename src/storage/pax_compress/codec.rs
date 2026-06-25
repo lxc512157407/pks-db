@@ -97,7 +97,7 @@ pub fn deserialize_column(data: &[u8]) -> io::Result<Vec<ColumnValue>> {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!("Unknown column value tag: {}", tag),
-                ))
+                ));
             }
         }
     }

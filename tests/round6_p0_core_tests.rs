@@ -14,7 +14,7 @@ use pks_db::protocol::{
 };
 use pks_db::storage::pks_backend::types::{CompactValue, Row, SmallStr};
 use pks_db::{PksDb, PksError};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use smallvec::smallvec;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -1617,12 +1617,16 @@ fn test_entity_validate_fields() {
         ],
         ..Default::default()
     };
-    assert!(entity
-        .validate_fields(&["id".into(), "name".into()])
-        .is_ok());
-    assert!(entity
-        .validate_fields(&["id".into(), "missing".into()])
-        .is_err());
+    assert!(
+        entity
+            .validate_fields(&["id".into(), "name".into()])
+            .is_ok()
+    );
+    assert!(
+        entity
+            .validate_fields(&["id".into(), "missing".into()])
+            .is_err()
+    );
 }
 
 #[test]

@@ -131,7 +131,7 @@ impl HnswIndex {
             .map(|opt| opt.as_ref().and_then(|n| self.encode_pq(&n.vector)))
             .collect();
         for (i, opt_node) in self.nodes.iter_mut().enumerate() {
-            if let Some(ref mut node) = opt_node {
+            if let Some(node) = opt_node {
                 node.pq_code = codes[i].clone();
             }
         }

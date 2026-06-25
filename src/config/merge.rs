@@ -1,9 +1,9 @@
+use super::PKS_CONFIG_VERSION;
 /// PksConfig 默认值填充工具
 ///
 /// 所有子配置已通过 `#[serde(default)]` 在反序列化时自动填充缺失字段，
 /// 因此本模块仅需补全顶层 `version`（TOML 未指定时为 0）。
 use super::PksConfig;
-use super::PKS_CONFIG_VERSION;
 
 /// 填充缺失的默认值。
 ///

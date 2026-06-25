@@ -1,7 +1,7 @@
 //! 向量搜索操作（核心） — F6: 扩展方法已拆到 search_extra.rs
+use super::SearchResult;
 use super::core::VectorStore;
 use super::search_helpers::query_features_fingerprint;
-use super::SearchResult;
 
 impl VectorStore {
     pub fn search(&mut self, query: &[f32], k: usize) -> Vec<SearchResult> {

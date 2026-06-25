@@ -36,7 +36,7 @@ impl super::PaxTable {
                 col.data.push(cv);
                 col.null_bitmap.push(is_null);
 
-                if let ColumnValue::String(ref s) = col.data.last().unwrap() {
+                if let ColumnValue::String(s) = col.data.last().unwrap() {
                     let field_name = self
                         .field_names
                         .get(col_idx)

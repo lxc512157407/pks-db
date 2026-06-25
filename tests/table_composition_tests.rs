@@ -1,8 +1,8 @@
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::plugin::{IndexPlugin, Plugin, PluginCategory};
+use pks_db::storage::BitcaskBackend;
 use pks_db::storage::pks_backend::{CompactValue, StorageBackend};
 use pks_db::storage::table::{NoopStatsCollector, TableHandle};
-use pks_db::storage::BitcaskBackend;
 use std::sync::Arc;
 
 struct DummyIndex;

@@ -12,7 +12,7 @@ use super::DsqpExecutor;
 use crate::cache;
 use crate::error::PksResult;
 use crate::protocol::{
-    validate_request, DsqpErrorCode, DsqpOperation, DsqpRequest, DsqpResponse, DsqpSuggestion,
+    DsqpErrorCode, DsqpOperation, DsqpRequest, DsqpResponse, DsqpSuggestion, validate_request,
 };
 use crate::storage::approx_query_cache;
 

@@ -4,8 +4,8 @@
 //! NaviX 搜索、MIPS 搜索、SmartCache 搜索、近重复检测等。
 
 use super::super::hnsw::VectorId;
-use super::core::VectorStore;
 use super::SearchResult;
+use super::core::VectorStore;
 
 impl VectorStore {
     /// 范围搜索（epsilon search）

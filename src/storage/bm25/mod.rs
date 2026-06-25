@@ -32,4 +32,4 @@ mod rrf;
 pub use hybrid::HybridSearcher;
 pub use index::{Bm25Params, Bm25Variant, TextPostingIndex};
 pub use predictor::QueryPredictor;
-pub use rrf::{auto_select_mode, reciprocal_rank_fusion, HybridMode, HybridResult, RrfParams};
+pub use rrf::{HybridMode, HybridResult, RrfParams, auto_select_mode, reciprocal_rank_fusion};

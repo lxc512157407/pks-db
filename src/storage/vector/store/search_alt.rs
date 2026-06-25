@@ -3,8 +3,8 @@
 //! 提供 LEANN 低存储搜索和 SHG 层级快捷导航搜索的 store 层封装。
 //! 这些搜索变体通过 EngineRouter 转发到 HNSW 底层实现。
 
-use super::core::VectorStore;
 use super::SearchResult;
+use super::core::VectorStore;
 
 impl VectorStore {
     /// LEANN 低存储搜索（MLSys 2026）

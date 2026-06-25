@@ -6,7 +6,7 @@ mod tests {
     use dashmap::DashMap;
     use serde_json::Value;
     use std::collections::HashMap;
-    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::RwLock;
 
     #[test]
@@ -33,6 +33,7 @@ mod tests {
     }
 }
 
+use super::DsqpExecutor;
 /// 请求后置处理模块 - 缓存刷新、审计日志、事件推送
 ///
 /// 职责：
@@ -40,14 +41,13 @@ mod tests {
 /// 2. 丰富响应元数据（trace_id, has_more, 幂等缓存）
 /// 3. 写操作事件推送（Observer 模式）
 use super::utils::extract_table_filters;
-use super::DsqpExecutor;
 use crate::cache;
 use crate::entity::EntityDef;
 use crate::error::PksResult;
 use crate::protocol::{ChangeEvent, ChangeEventType, DsqpOperation, DsqpRequest, DsqpResponse};
+use crate::storage::ChangeOp;
 use crate::storage::approx_query_cache;
 use crate::storage::learned_index::QueryType;
-use crate::storage::ChangeOp;
 use dashmap::DashMap;
 use serde_json::Value;
 use std::collections::HashMap;

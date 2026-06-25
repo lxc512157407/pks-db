@@ -3,7 +3,7 @@
 //! 从 handlers.rs 拆分，集中管理 pks://info / pks://schema 资源内容
 //! 及 prompts/get 模板生成逻辑。
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 impl super::McpServer {
     /// 构建 pks://info 资源内容

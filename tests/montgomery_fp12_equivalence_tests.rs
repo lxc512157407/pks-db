@@ -5,8 +5,8 @@
 
 use pks_db::crypto::big_int::U256;
 use pks_db::crypto::ec::{EcPoint, Sm9Curve};
-use pks_db::crypto::field::montgomery::{Fp12Mont, Fp2Mont, LineEvalMont};
-use pks_db::crypto::field::{Fp, Fp12, Fp2, Fp6, LineEval};
+use pks_db::crypto::field::montgomery::{Fp2Mont, Fp12Mont, LineEvalMont};
+use pks_db::crypto::field::{Fp, Fp2, Fp6, Fp12, LineEval};
 use pks_db::crypto::sm9::{g2_generator, sm9_pairing};
 
 // SM9 素域 p（与 src/crypto/field/fp.rs SM9_P 一致）
@@ -127,8 +127,7 @@ fn fp12_to_u256s(x: &Fp12) -> [U256; 12] {
 fn fp12_mont_to_u256s(x: &Fp12Mont) -> [U256; 12] {
     let (a, b) = x.to_u256_pair();
     [
-        a.0 .0, a.0 .1, a.1 .0, a.1 .1, a.2 .0, a.2 .1, b.0 .0, b.0 .1, b.1 .0, b.1 .1, b.2 .0,
-        b.2 .1,
+        a.0.0, a.0.1, a.1.0, a.1.1, a.2.0, a.2.1, b.0.0, b.0.1, b.1.0, b.1.1, b.2.0, b.2.1,
     ]
 }
 

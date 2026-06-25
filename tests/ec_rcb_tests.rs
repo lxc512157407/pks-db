@@ -7,8 +7,8 @@
 //! - Golden test：RCB 标量乘法与本文件内的仿射参考实现对照
 
 use pks_db::crypto::big_int::U256;
-use pks_db::crypto::ec::{ec_add_affine, EcPoint, Sm2Curve};
-use pks_db::crypto::ec_rcb::{scalar_mul_rcb, ProjectivePoint};
+use pks_db::crypto::ec::{EcPoint, Sm2Curve, ec_add_affine};
+use pks_db::crypto::ec_rcb::{ProjectivePoint, scalar_mul_rcb};
 use pks_db::crypto::field::Fp;
 
 fn cswap_affine(a: &mut EcPoint, b: &mut EcPoint, mask: u64) {

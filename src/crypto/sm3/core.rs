@@ -15,11 +15,7 @@ pub(crate) const IV: [u32; 8] = [
 /// T 常量：T_j = 79cc4519 (0≤j≤15), 7a879d8a (16≤j≤63)
 #[inline(always)]
 pub(crate) const fn t_j(j: usize) -> u32 {
-    if j < 16 {
-        0x79cc4519
-    } else {
-        0x7a879d8a
-    }
+    if j < 16 { 0x79cc4519 } else { 0x7a879d8a }
 }
 
 // ────────────────────── 工具函数 ──────────────────────
@@ -27,11 +23,7 @@ pub(crate) const fn t_j(j: usize) -> u32 {
 /// 循环左移
 #[inline(always)]
 pub(crate) const fn rotl32(x: u32, n: u32) -> u32 {
-    if n == 0 {
-        x
-    } else {
-        x.rotate_left(n)
-    }
+    if n == 0 { x } else { x.rotate_left(n) }
 }
 
 /// FF 布尔函数

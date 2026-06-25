@@ -3,7 +3,7 @@
 //! 使用 seqlock 实现无锁读取，Swiss Table 风格 h2 快速过滤。
 //! 读路径完全无锁（seqlock 自旋等待），写路径通过 CAS 获取写锁。
 
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 // ── 槽位状态 ────────────────────────────────────────────────────────────
 

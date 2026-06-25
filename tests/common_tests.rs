@@ -11,7 +11,7 @@
 #[path = "common/mod.rs"]
 mod common;
 
-use common::{namespace_for, unique_table, TestDbBuilder};
+use common::{TestDbBuilder, namespace_for, unique_table};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 

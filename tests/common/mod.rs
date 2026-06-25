@@ -28,4 +28,4 @@
 pub mod builder;
 
 #[allow(unused_imports)]
-pub use builder::{namespace_for, unique_table, TestDbBuilder, TestDbHandle, TEST_LOCK};
+pub use builder::{TEST_LOCK, TestDbBuilder, TestDbHandle, namespace_for, unique_table};

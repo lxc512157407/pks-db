@@ -2,7 +2,7 @@
 use dashmap::DashMap;
 use pks_db::entity::graph::RelationGraph;
 use pks_db::entity::{
-    clear_entities, get_entity, register_entity, remove_entity, EntityDef, FieldDef, FieldType,
+    EntityDef, FieldDef, FieldType, clear_entities, get_entity, register_entity, remove_entity,
 };
 
 /// 构造本地 entity_graph + relation_graph 实例（Plan 4 P4.R1：实例隔离）。

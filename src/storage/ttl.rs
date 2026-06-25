@@ -55,13 +55,12 @@ pub fn register(table: &str, key: i64, ttl_secs: u64) {
 /// 检查 key 是否有有效的 TTL（已注册且未过期）
 pub fn is_alive(table: &str, key: i64) -> bool {
     let cache_key = format!("{}:{}", table, key);
-    if let Some(map) = read_map() {
-        match map.get(&cache_key) {
+    match read_map() {
+        Some(map) => match map.get(&cache_key) {
             Some(expiry) => Instant::now() < *expiry,
             None => false,
-        }
-    } else {
-        false
+        },
+        _ => false,
     }
 }
 
@@ -74,13 +73,14 @@ pub fn has_ttl(table: &str, key: i64) -> bool {
 /// 检查数据是否已过期（注册了 TTL 且已过期）
 pub fn is_expired(table: &str, key: i64) -> bool {
     let cache_key = format!("{}:{}", table, key);
-    if let Some(map) = read_map() {
-        match map.get(&cache_key) {
-            Some(expiry) => Instant::now() >= *expiry,
-            None => false, // 没有注册 TTL → 不算过期
+    match read_map() {
+        Some(map) => {
+            match map.get(&cache_key) {
+                Some(expiry) => Instant::now() >= *expiry,
+                None => false, // 没有注册 TTL → 不算过期
+            }
         }
-    } else {
-        false
+        _ => false,
     }
 }
 
@@ -110,17 +110,19 @@ pub fn cleanup_expired() {
 
 fn ensure_cleanup_worker() {
     CLEANUP_WORKER.call_once(|| {
-        std::thread::spawn(|| loop {
-            // H67 修复：用短间隔轮询检查 shutdown 信号，实现优雅关闭
-            // 每 60 秒执行一次 cleanup，但每 1 秒检查一次 shutdown
-            for _ in 0..60 {
-                if SHUTDOWN_FLAG.load(Ordering::SeqCst) {
-                    tracing::info!("TTL cleanup worker 正在优雅退出");
-                    return;
+        std::thread::spawn(|| {
+            loop {
+                // H67 修复：用短间隔轮询检查 shutdown 信号，实现优雅关闭
+                // 每 60 秒执行一次 cleanup，但每 1 秒检查一次 shutdown
+                for _ in 0..60 {
+                    if SHUTDOWN_FLAG.load(Ordering::SeqCst) {
+                        tracing::info!("TTL cleanup worker 正在优雅退出");
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_secs(1));
                 }
-                std::thread::sleep(Duration::from_secs(1));
+                cleanup_expired();
             }
-            cleanup_expired();
         });
     });
 }

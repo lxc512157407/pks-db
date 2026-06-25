@@ -105,11 +105,7 @@ impl SqCodec {
         self.scales = (0..dim)
             .map(|i| {
                 let range = self.maxs[i] - self.mins[i];
-                if range > 0.0 {
-                    255.0 / range
-                } else {
-                    0.0
-                }
+                if range > 0.0 { 255.0 / range } else { 0.0 }
             })
             .collect();
 

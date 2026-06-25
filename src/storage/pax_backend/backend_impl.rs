@@ -197,14 +197,15 @@ impl StorageBackend for PaxBackend {
     fn get_raw(&self, table: &str, key: i64) -> PksResult<Option<Arc<Vec<u8>>>> {
         let tables = read_tables(&self.tables)?;
         let t = get_table_read(&tables, table)?;
-        if let Some(row) = t.get(key) {
-            let mut buf = Vec::with_capacity(row.values.len() * 16);
-            for val in row.values.iter() {
-                crate::storage::binary_codec::encode_value_to_bytes(val, &mut buf);
+        match t.get(key) {
+            Some(row) => {
+                let mut buf = Vec::with_capacity(row.values.len() * 16);
+                for val in row.values.iter() {
+                    crate::storage::binary_codec::encode_value_to_bytes(val, &mut buf);
+                }
+                Ok(Some(Arc::new(buf)))
             }
-            Ok(Some(Arc::new(buf)))
-        } else {
-            Ok(None)
+            _ => Ok(None),
         }
     }
 

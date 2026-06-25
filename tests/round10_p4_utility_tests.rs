@@ -29,7 +29,7 @@ use pks_db::storage::tiered_store::{
 };
 use pks_db::storage::value_compress;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tempfile::TempDir;

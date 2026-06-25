@@ -159,13 +159,14 @@ pub fn audit(
 
 /// 查询审计日志（公共接口）
 pub fn query_audit_log(limit: usize, table_filter: Option<&str>) -> Vec<AuditEntry> {
-    if let Ok(buf) = AUDIT_LOG.read() {
-        match table_filter {
+    match AUDIT_LOG.read() {
+        Ok(buf) => match table_filter {
             Some(t) => buf.filter_by_table(t, limit),
             None => buf.recent(limit),
+        },
+        _ => {
+            vec![]
         }
-    } else {
-        vec![]
     }
 }
 

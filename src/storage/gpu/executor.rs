@@ -178,7 +178,7 @@ pub(crate) fn scan_filter_cpu(columns: &[ColumnFilterInput], row_count: usize) -
     let row_indices: Vec<u32> = bitmap
         .iter()
         .enumerate()
-        .filter(|(_, &b)| b)
+        .filter(|&(_, &b)| b)
         .map(|(i, _)| i as u32)
         .collect();
     let count = row_indices.len();

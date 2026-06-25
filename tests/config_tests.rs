@@ -1,6 +1,6 @@
 use pks_db::config::{
     Bm25ConfigOverride, Bm25Variant, ConfigHierarchy, ConfigOverride, HnswConfigOverride,
-    PksConfig, PKS_CONFIG_VERSION,
+    PKS_CONFIG_VERSION, PksConfig,
 };
 use std::io::Write;
 

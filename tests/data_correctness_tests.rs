@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::columnar_store::ColumnValue;
-use pks_db::storage::pax_backend::{compute_zone_map, PaxBackend};
+use pks_db::storage::pax_backend::{PaxBackend, compute_zone_map};
 use pks_db::storage::pks_backend::{CompactValue, StorageBackend};
 
 fn make_user_entity() -> EntityDef {

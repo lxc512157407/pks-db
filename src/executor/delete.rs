@@ -12,7 +12,7 @@ use super::DsqpExecutor;
 use crate::cache;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 impl DsqpExecutor {

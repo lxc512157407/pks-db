@@ -14,12 +14,12 @@ mod tuner_ivf2;
 mod v5_advantage_report;
 
 // ── 从父模块 re-export 类型（供子模块通过 super:: 使用）──
-pub(crate) use super::distance::{distance, normalize, DistanceMetric};
+pub(crate) use super::distance::{DistanceMetric, distance, normalize};
 pub(crate) use super::gptuner::{DatasetProfile, GPTuner, GPTunerConfig, TuningRecommendation};
 pub(crate) use super::graph_vector::{GraphEdge, GraphVectorIndex, GraphVectorNode, HybridQuery};
 pub(crate) use super::hnsw::{HnswConfig, HnswIndex};
-pub(crate) use super::ivf2::{AttrFilter, AttrValue, Ivf2Config, Ivf2Index};
 pub(crate) use super::ivf_pq::{IvfPqConfig, IvfPqIndex};
+pub(crate) use super::ivf2::{AttrFilter, AttrValue, Ivf2Config, Ivf2Index};
 pub(crate) use super::litune::{LiTuneConfig, LiTuneOptimizer, QueryObservation, TunableParam};
 pub(crate) use super::rbac::{Permission, Role, User, VectorRbac};
 pub(crate) use super::semantic_cache::{SemanticCacheConfig, SemanticCacheOptimizer};

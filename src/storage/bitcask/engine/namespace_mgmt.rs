@@ -3,8 +3,8 @@ use super::namespace::NamespaceRuntime;
 use crate::storage::bitcask::format;
 use crate::storage::bitcask::index::DirectIndex;
 
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 impl super::PksEngine {
     fn allocate_namespace_id(&self) -> EngineResult<u16> {

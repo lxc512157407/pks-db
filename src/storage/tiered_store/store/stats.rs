@@ -23,9 +23,14 @@ impl TieredStore {
         let s = self.stats();
         format!(
             "TieredStore: Hot({} blocks, {:.1}MB) | Warm({} blocks, {:.1}MB) | Cold({} blocks) | Demotions:{} Promotions:{} Evictions:{} | Saved:{:.1}MB",
-            s.hot_blocks, s.hot_memory as f64 / (1024.0 * 1024.0),
-            s.warm_blocks, s.warm_memory as f64 / (1024.0 * 1024.0),
-            s.cold_blocks, s.demotions, s.promotions, s.evictions,
+            s.hot_blocks,
+            s.hot_memory as f64 / (1024.0 * 1024.0),
+            s.warm_blocks,
+            s.warm_memory as f64 / (1024.0 * 1024.0),
+            s.cold_blocks,
+            s.demotions,
+            s.promotions,
+            s.evictions,
             s.memory_saved as f64 / (1024.0 * 1024.0),
         )
     }

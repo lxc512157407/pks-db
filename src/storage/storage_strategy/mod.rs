@@ -12,6 +12,6 @@
 mod profile;
 
 pub use profile::{
-    global_config, set_global_config, DeviceCapabilities, FlushStrategy, ResolvedConfig,
-    StorageProfile, StorageType,
+    DeviceCapabilities, FlushStrategy, ResolvedConfig, StorageProfile, StorageType, global_config,
+    set_global_config,
 };

@@ -19,7 +19,7 @@ mod zone_map;
 
 pub use manager::RegionManager;
 pub use types::{
-    RegionMeta, RegionState, StripeStats, DEFAULT_REGION_CAPACITY, DEFAULT_STRIPE_SIZE,
-    GC_DEAD_RATIO_THRESHOLD,
+    DEFAULT_REGION_CAPACITY, DEFAULT_STRIPE_SIZE, GC_DEAD_RATIO_THRESHOLD, RegionMeta, RegionState,
+    StripeStats,
 };
 pub use zone_map::ZoneMapCondition;

@@ -16,6 +16,6 @@ pub mod index;
 pub mod manager;
 
 // 重新导出公共 API，保持对外接口不变
-pub use gpl::{gpl_segment, LinearSegment};
+pub use gpl::{LinearSegment, gpl_segment};
 pub use index::{AltIndex, AltIndexConfig, AltIndexStats};
 pub use manager::AltIndexManager;

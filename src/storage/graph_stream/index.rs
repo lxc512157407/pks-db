@@ -1,6 +1,6 @@
 //! 实现成熟度: [Partial]
 //!
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::sketch::HourglassSketch;
 use super::types::{DegreeQueryResult, EdgeEntry, EdgeQueryResult, HourglassConfig};

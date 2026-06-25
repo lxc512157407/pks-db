@@ -3,7 +3,7 @@
 //! select_neighbors_heuristic 是 HNSW Algorithm 4 的实现，
 //! 独立存放以控制 bitset.rs 的文件体积。
 
-use super::super::distance::{distance, DistNode};
+use super::super::distance::{DistNode, distance};
 use super::super::hnsw::{HnswIndex, NodeId};
 use super::bitset::BitSet;
 

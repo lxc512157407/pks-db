@@ -7,7 +7,7 @@
 
 use super::conditions::{FilterCondition, FilterGroup};
 use super::context::TableFilterContext;
-use super::stats::{order_by_selectivity, select_strategy, FilterStats, FilterStrategy};
+use super::stats::{FilterStats, FilterStrategy, order_by_selectivity, select_strategy};
 
 /// 过滤优化器 — 四级瀑布式过滤
 ///

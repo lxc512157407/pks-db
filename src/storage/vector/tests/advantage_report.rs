@@ -258,8 +258,7 @@ fn sec6_tribase(ctx: &AdvCtx) -> (f32, f64) {
         dim: ctx.dim,
         metric: DistanceMetric::Cosine,
         kmeans_iters: 15,
-    })
-    .expect("B98: IVF-PQ 创建失败，检查 dim%m");
+    });
     let train: Vec<Vec<f32>> = ctx.all_vectors.iter().map(|(_, v)| v.clone()).collect();
     ivf.train(&train);
     for (id, v) in &ctx.all_vectors {

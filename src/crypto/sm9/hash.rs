@@ -15,8 +15,8 @@
 //! 用于 SM2 加密和 SM9 密钥封装。MGF1（counter 从 0 开始）是独立算法，
 //! 两者不可混用。
 
-use crate::crypto::big_int::U256;
 use crate::crypto::Sm3Hash;
+use crate::crypto::big_int::U256;
 
 /// MGF1-SM3：基于 SM3 的 MGF1 掩码生成函数
 ///

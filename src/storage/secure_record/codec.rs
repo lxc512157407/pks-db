@@ -3,7 +3,7 @@
 //! v2 格式：magic/version/enc_alg/sig_alg/provider_len/cipher_len/hash/sig_len/wrap_len/user_len/provider/cipher/sig/wrap/user。
 
 use super::types::{
-    EncryptedBlob, SecureRecord, SECURE_MAGIC, SECURE_VERSION, V1_HEADER_LEN, V2_HEADER_LEN,
+    EncryptedBlob, SECURE_MAGIC, SECURE_VERSION, SecureRecord, V1_HEADER_LEN, V2_HEADER_LEN,
 };
 
 /// 判断字节是否为 SecureRecord。

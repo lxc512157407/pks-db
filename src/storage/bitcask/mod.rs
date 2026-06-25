@@ -20,7 +20,7 @@ pub mod vlog;
 pub use engine::{EngineError, EngineResult, PksEngine};
 pub use field_index::{FieldIndexManager, FieldPostingIndex};
 pub use region::{
-    pack_record_ptr, unpack_record_ptr, FieldRange, FieldZoneMap, RegionManager, RegionMeta,
-    RegionState,
+    FieldRange, FieldZoneMap, RegionManager, RegionMeta, RegionState, pack_record_ptr,
+    unpack_record_ptr,
 };
-pub use vlog::{VLogManager, VLogRef, SEPARATION_THRESHOLD};
+pub use vlog::{SEPARATION_THRESHOLD, VLogManager, VLogRef};

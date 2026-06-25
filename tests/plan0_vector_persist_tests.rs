@@ -6,7 +6,7 @@
 //! - 错误路径：无效 magic / 截断文件 / PQ 配置不匹配
 //!
 //! 铁律 1: 二进制优先。内部持久化用二进制格式，不走 JSON/TOML。
-use pks_db::storage::vector::{load_store, save_store, VectorStore};
+use pks_db::storage::vector::{VectorStore, load_store, save_store};
 use std::io::Write;
 
 // ── 正常路径：空 store 往返 ──

@@ -2,10 +2,10 @@
 ///
 /// 覆盖 RegionManager 的 region 文件发现、记录指针打包/解包、
 /// key zone map 元数据、seal 状态等
-use pks_db::storage::bitcask::format::{decode_record, encode_insert_payload, Record};
+use pks_db::storage::bitcask::format::{Record, decode_record, encode_insert_payload};
 use pks_db::storage::bitcask::journal::SyncPolicy;
 use pks_db::storage::bitcask::region::{
-    pack_record_ptr, unpack_record_ptr, RegionManager, RegionState,
+    RegionManager, RegionState, pack_record_ptr, unpack_record_ptr,
 };
 
 #[test]

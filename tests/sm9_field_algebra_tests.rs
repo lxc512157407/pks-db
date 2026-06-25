@@ -8,7 +8,7 @@
 
 use pks_db::crypto::big_int::U256;
 use pks_db::crypto::ec::Sm9Curve;
-use pks_db::crypto::field::{montgomery, Fp, Fp12, Fp2, Fp6, LineEval};
+use pks_db::crypto::field::{Fp, Fp2, Fp6, Fp12, LineEval, montgomery};
 
 fn curve() -> Sm9Curve {
     Sm9Curve::params()

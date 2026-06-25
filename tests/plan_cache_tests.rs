@@ -2,7 +2,7 @@
 //!
 //! 覆盖 PlanCache<CachedQueryPlan> 实例 API 与全局 PLAN_CACHE 快照。
 
-use pks_db::cache::plan_cache::{get_plan, put_plan, CachedQueryPlan, PlanCache};
+use pks_db::cache::plan_cache::{CachedQueryPlan, PlanCache, get_plan, put_plan};
 use std::collections::HashMap;
 
 /// 构造一个最小可用的 CachedQueryPlan，避免每个测试重复字段

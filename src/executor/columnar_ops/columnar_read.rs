@@ -9,8 +9,8 @@ use super::super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::columnar_store::ColumnValue;
-use serde_json::json;
 use serde_json::Value;
+use serde_json::json;
 use std::collections::HashMap;
 
 impl DsqpExecutor {
@@ -86,7 +86,7 @@ impl DsqpExecutor {
                 return Err(PksError::ValidationError(format!(
                     "未知聚合类型: {}",
                     agg_type
-                )))
+                )));
             }
         };
 

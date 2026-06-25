@@ -14,8 +14,8 @@
 use std::collections::HashMap;
 
 use pks_db::storage::vector::{
-    distance, DistanceMetric, GraphEdge, GraphVectorIndex, GraphVectorNode, HnswConfig, HnswIndex,
-    VectorStore,
+    DistanceMetric, GraphEdge, GraphVectorIndex, GraphVectorNode, HnswConfig, HnswIndex,
+    VectorStore, distance,
 };
 
 // ============================================================================

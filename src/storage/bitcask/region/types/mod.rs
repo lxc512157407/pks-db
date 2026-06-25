@@ -9,6 +9,6 @@ mod sorted_index;
 /// - `meta`: Region 元数据和常量
 mod zone_map;
 
-pub use meta::{RegionMeta, RegionState, DEFAULT_MAX_REGION_BYTES, OFFSET_MASK};
+pub use meta::{DEFAULT_MAX_REGION_BYTES, OFFSET_MASK, RegionMeta, RegionState};
 pub use sorted_index::SortedFieldIndex;
 pub use zone_map::{FieldRange, FieldZoneMap, KeyZoneMap};

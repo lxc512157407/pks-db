@@ -12,7 +12,7 @@ pub fn fill_random(buf: &mut [u8]) -> PksResult<()> {
     #[cfg(target_os = "windows")]
     {
         #[link(name = "bcrypt")]
-        extern "system" {
+        unsafe extern "system" {
             fn BCryptGenRandom(
                 hAlgorithm: *mut core::ffi::c_void,
                 pbBuffer: *mut u8,

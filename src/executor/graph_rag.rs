@@ -9,7 +9,7 @@ use super::DsqpExecutor;
 use crate::error::PksResult;
 use crate::protocol::{DsqpRequest, DsqpResponse};
 use crate::storage::graph_rag::{
-    build_communities_response, build_graph_rag_search_response, GraphRagEngine,
+    GraphRagEngine, build_communities_response, build_graph_rag_search_response,
 };
 use crate::storage::kg_reasoner::Triple;
 use serde_json::json;

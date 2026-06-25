@@ -7,7 +7,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 
-use super::super::distance::{distance, DistanceMetric};
+use super::super::distance::{DistanceMetric, distance};
 
 /// 语义缓存条目
 #[derive(Debug, Clone)]

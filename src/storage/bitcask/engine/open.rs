@@ -1,7 +1,7 @@
-use super::error::EngineResult;
-use super::namespace::NamespaceRuntime;
 use super::PksEngine;
 use super::ZoneMapStrategyStats;
+use super::error::EngineResult;
+use super::namespace::NamespaceRuntime;
 use crate::storage::bitcask::format;
 use crate::storage::bitcask::journal::SyncPolicy;
 use crate::storage::bitcask::region::RegionManager;
@@ -9,8 +9,8 @@ use crate::storage::bitcask::vlog::VLogManager;
 use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 impl PksEngine {
     pub fn open(path: &Path) -> EngineResult<Self> {

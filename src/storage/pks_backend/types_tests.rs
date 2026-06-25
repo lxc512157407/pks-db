@@ -1,6 +1,6 @@
 use super::{CompactValue, Row, SmallStr};
-use serde_json::json;
 use serde_json::Value;
+use serde_json::json;
 use smallvec::smallvec;
 use std::sync::Arc;
 

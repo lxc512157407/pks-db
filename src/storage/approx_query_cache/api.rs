@@ -4,7 +4,7 @@
 //!
 //! 实现成熟度: [Partial]
 
-use super::cache::{encode_rows_binary, ApproxCache};
+use super::cache::{ApproxCache, encode_rows_binary};
 use crate::storage::observer::ObserverSystem;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -103,10 +103,9 @@ pub fn invalidate_table(table: &str) {
 
 /// 缓存统计
 pub fn cache_stats() -> (usize, u64) {
-    if let Ok(cache) = APPROX_CACHE.read() {
-        cache.stats()
-    } else {
-        (0, 0)
+    match APPROX_CACHE.read() {
+        Ok(cache) => cache.stats(),
+        _ => (0, 0),
     }
 }
 

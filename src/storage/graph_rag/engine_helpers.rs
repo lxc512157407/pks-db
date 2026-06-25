@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 
 use super::engine::GraphRagEngine;
-use super::ripple::{semantic_ripple, RippleConfig, RippleEntity};
+use super::ripple::{RippleConfig, RippleEntity, semantic_ripple};
 
 impl GraphRagEngine {
     /// 从查询文本抽取种子实体

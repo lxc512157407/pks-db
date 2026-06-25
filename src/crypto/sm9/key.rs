@@ -11,7 +11,7 @@ use super::super::big_int::U256;
 use super::super::ec::{EcPoint, Sm9Curve};
 use super::super::field::Fp12;
 use super::super::rng;
-use super::g2::{ec2_scalar_mul, g2_generator, EcPoint2};
+use super::g2::{EcPoint2, ec2_scalar_mul, g2_generator};
 use super::pairing::g1_generator;
 use crate::error::{PksError, PksResult};
 use std::sync::{Mutex, OnceLock};

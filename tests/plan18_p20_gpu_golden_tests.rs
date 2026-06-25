@@ -321,8 +321,8 @@ fn golden_fence_sync_state_machine() {
     assert_eq!(fs.pending_count(), 2);
     assert_eq!(fs.op_state(op1), Some(FenceState::Unsigned));
 
-    // wait_all → 2 个 Unsigned 未完成
-    assert_eq!(fs.wait_all(), 2, "两个 op 都是 Unsigned");
+    // unsigned_count → 2 个 Unsigned 未完成
+    assert_eq!(fs.unsigned_count(), 2, "两个 op 都是 Unsigned");
 
     // signal op1
     assert!(fs.signal_complete(op1));
@@ -331,11 +331,11 @@ fn golden_fence_sync_state_machine() {
         callback_fired.load(std::sync::atomic::Ordering::SeqCst),
         "回调应在 signal 时触发"
     );
-    assert_eq!(fs.wait_all(), 1, "1 个 Signed + 1 个 Unsigned");
+    assert_eq!(fs.unsigned_count(), 1, "1 个 Signed + 1 个 Unsigned");
 
     // signal op2
     assert!(fs.signal_complete(op2));
-    assert_eq!(fs.wait_all(), 0, "全部 Signed");
+    assert_eq!(fs.unsigned_count(), 0, "全部 Signed");
     assert_eq!(fs.completed_count(), 2);
 
     // gc 清理已完成

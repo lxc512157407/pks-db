@@ -3,9 +3,9 @@ use pks_db::entity::graph::RelationGraph;
 use pks_db::entity::registry::*;
 use pks_db::entity::relation::{AccessLevel, NamespaceMode, RelationDef};
 use pks_db::entity::schema::{deserialize_entity, serialize_entity};
-use pks_db::entity::{find_join_path, find_join_paths};
 /// 实体模块测试
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
+use pks_db::entity::{find_join_path, find_join_paths};
 use std::collections::HashMap;
 
 /// 构造本地 entity_graph + relation_graph 实例并注册测试表。

@@ -1,7 +1,7 @@
 /// PAX 后端公平基准测试
 ///
 /// 通过公开 DSQP 接口测试内存数据库读写路径，避免依赖已移除的外部 emdb。
-use criterion::{black_box, criterion_group, criterion_main, Criterion};
+use criterion::{Criterion, black_box, criterion_group, criterion_main};
 use pks_db::engine::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType, NamespaceMode};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};

@@ -73,6 +73,13 @@ impl QueryTracker {
         }
     }
 
+    pub fn with_max_patterns(max_patterns: usize) -> Self {
+        QueryTracker {
+            patterns: HashMap::new(),
+            max_patterns,
+        }
+    }
+
     /// 记录一次查询
     pub fn track(&mut self, table: &str, operation: &str, cache_hit: bool, response_size: u64) {
         let key = format!("{}:{}", table, operation);

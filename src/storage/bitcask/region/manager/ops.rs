@@ -5,8 +5,8 @@ use crate::storage::bitcask::format;
 use crate::storage::bitcask::journal::{BatchResult, Journal};
 use crate::storage::bitcask::vlog::ScanMode;
 use std::path::Path;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 impl RegionManager {
     pub fn append(&self, payload: &[u8]) -> std::io::Result<u64> {

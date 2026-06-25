@@ -19,9 +19,9 @@ pub use encrypt::sm2_decrypt;
 pub use encrypt::sm2_ecdh;
 /// SM2 公钥加密
 pub use encrypt::sm2_encrypt;
-/// 计算用户标识杂凑值 ZA
-pub use key::compute_za;
 /// SM2 密钥对
 pub use key::Sm2KeyPair;
+/// 计算用户标识杂凑值 ZA
+pub use key::compute_za;
 /// SM2 数字签名
 pub use sign::Sm2Signature;

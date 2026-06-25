@@ -14,9 +14,9 @@ mod pairing_helpers;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use super::super::big_int::U256;
-use super::super::ec::{ec_add_affine, EcPoint, Sm9Curve};
-use super::super::field::montgomery::{Fp12Mont, Fp2Mont, FpMont, LineEvalMont};
-use super::super::field::{Fp, Fp12, Fp2, LineEval};
+use super::super::ec::{EcPoint, Sm9Curve, ec_add_affine};
+use super::super::field::montgomery::{Fp2Mont, Fp12Mont, FpMont, LineEvalMont};
+use super::super::field::{Fp, Fp2, Fp12, LineEval};
 use super::g2::EcPoint2;
 use jacobian::G1Jacobian;
 use pairing_helpers::{add_and_line, double_and_line, ec_double, vertical_line};

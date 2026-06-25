@@ -82,7 +82,7 @@ impl DsqpErrorCode {
             Self::CacheStale => "CACHE_STALE",
             Self::InternalError => "INTERNAL_ERROR",
             // PR6: 原样返回未知错误码字符串
-            Self::Unknown(ref s) => s.as_str(),
+            Self::Unknown(s) => s.as_str(),
         }
     }
 

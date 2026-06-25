@@ -95,37 +95,47 @@ fn test_error_code_eq() {
 
 #[test]
 fn test_pks_error_table_not_found() {
-    assert!(PksError::TableNotFound("u".into())
-        .to_string()
-        .contains("u"));
+    assert!(
+        PksError::TableNotFound("u".into())
+            .to_string()
+            .contains("u")
+    );
 }
 
 #[test]
 fn test_pks_error_invalid_operation() {
-    assert!(PksError::InvalidOperation("bad".into())
-        .to_string()
-        .contains("bad"));
+    assert!(
+        PksError::InvalidOperation("bad".into())
+            .to_string()
+            .contains("bad")
+    );
 }
 
 #[test]
 fn test_pks_error_field_not_found() {
-    assert!(PksError::FieldNotFound("e".into())
-        .to_string()
-        .contains("e"));
+    assert!(
+        PksError::FieldNotFound("e".into())
+            .to_string()
+            .contains("e")
+    );
 }
 
 #[test]
 fn test_pks_error_invalid_filter() {
-    assert!(PksError::InvalidFilter("f".into())
-        .to_string()
-        .contains("f"));
+    assert!(
+        PksError::InvalidFilter("f".into())
+            .to_string()
+            .contains("f")
+    );
 }
 
 #[test]
 fn test_pks_error_validation() {
-    assert!(PksError::ValidationError("v".into())
-        .to_string()
-        .contains("v"));
+    assert!(
+        PksError::ValidationError("v".into())
+            .to_string()
+            .contains("v")
+    );
 }
 
 #[test]
@@ -135,16 +145,20 @@ fn test_pks_error_storage() {
 
 #[test]
 fn test_pks_error_database() {
-    assert!(PksError::DatabaseError("d".into())
-        .to_string()
-        .contains("d"));
+    assert!(
+        PksError::DatabaseError("d".into())
+            .to_string()
+            .contains("d")
+    );
 }
 
 #[test]
 fn test_pks_error_transaction() {
-    assert!(PksError::TransactionError("t".into())
-        .to_string()
-        .contains("t"));
+    assert!(
+        PksError::TransactionError("t".into())
+            .to_string()
+            .contains("t")
+    );
 }
 
 #[test]
@@ -159,16 +173,20 @@ fn test_pks_error_json() {
 
 #[test]
 fn test_pks_error_capacity() {
-    assert!(PksError::CapacityExceeded("c".into())
-        .to_string()
-        .contains("c"));
+    assert!(
+        PksError::CapacityExceeded("c".into())
+            .to_string()
+            .contains("c")
+    );
 }
 
 #[test]
 fn test_pks_error_permission() {
-    assert!(PksError::PermissionDenied("p".into())
-        .to_string()
-        .contains("p"));
+    assert!(
+        PksError::PermissionDenied("p".into())
+            .to_string()
+            .contains("p")
+    );
 }
 
 #[test]
@@ -178,9 +196,11 @@ fn test_pks_error_internal() {
 
 #[test]
 fn test_pks_error_crypto() {
-    assert!(PksError::CryptoError("cr".into())
-        .to_string()
-        .contains("cr"));
+    assert!(
+        PksError::CryptoError("cr".into())
+            .to_string()
+            .contains("cr")
+    );
 }
 
 #[test]
@@ -196,9 +216,11 @@ fn test_pks_error_type_mismatch() {
 
 #[test]
 fn test_pks_error_table_def() {
-    assert!(PksError::TableDefinitionError("td".into())
-        .to_string()
-        .contains("td"));
+    assert!(
+        PksError::TableDefinitionError("td".into())
+            .to_string()
+            .contains("td")
+    );
 }
 
 #[test]

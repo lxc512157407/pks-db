@@ -3,7 +3,7 @@ use std::io::Write;
 
 use pks_db::storage::approx_query_cache;
 use pks_db::storage::observer::ObserverSystem;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 pub(super) struct LateBenchInput<'a> {
@@ -243,11 +243,7 @@ fn print_summary(
 }
 
 fn safe_ratio(a: f64, b: f64) -> f64 {
-    if b > 0.0 {
-        a / b
-    } else {
-        0.0
-    }
+    if b > 0.0 { a / b } else { 0.0 }
 }
 
 fn write_summary_table(

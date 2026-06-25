@@ -1,5 +1,5 @@
 /// 行过滤和过滤操作求值
-use crate::protocol::{parse_filter, FilterOp};
+use crate::protocol::{FilterOp, parse_filter};
 use crate::storage::pks_backend::types::{CompactValue, Row};
 use regex::Regex as RegexCompiled;
 use serde_json::Value;
@@ -8,16 +8,16 @@ use std::collections::HashMap;
 /// Evaluate a single filter op against a CompactValue.
 pub fn eval_filter_op(v: &CompactValue, op: &FilterOp) -> bool {
     match op {
-        FilterOp::Eq(ref ev) => v.eq_json(ev),
-        FilterOp::Ne(ref ev) => !v.eq_json(ev),
+        FilterOp::Eq(ev) => v.eq_json(ev),
+        FilterOp::Ne(ev) => !v.eq_json(ev),
         FilterOp::Gt(n) => v.as_f64().is_some_and(|f| f > *n),
         FilterOp::Gte(n) => v.as_f64().is_some_and(|f| f >= *n),
         FilterOp::Lt(n) => v.as_f64().is_some_and(|f| f < *n),
         FilterOp::Lte(n) => v.as_f64().is_some_and(|f| f <= *n),
-        FilterOp::In(ref arr) => arr.iter().any(|av| v.eq_json(av)),
-        FilterOp::Nin(ref arr) => !arr.iter().any(|av| v.eq_json(av)),
-        FilterOp::Like(ref pattern) => v.as_str().is_some_and(|s| wildcard_match(s, pattern)),
-        FilterOp::NotLike(ref pattern) => v.as_str().is_none_or(|s| !wildcard_match(s, pattern)),
+        FilterOp::In(arr) => arr.iter().any(|av| v.eq_json(av)),
+        FilterOp::Nin(arr) => !arr.iter().any(|av| v.eq_json(av)),
+        FilterOp::Like(pattern) => v.as_str().is_some_and(|s| wildcard_match(s, pattern)),
+        FilterOp::NotLike(pattern) => v.as_str().is_none_or(|s| !wildcard_match(s, pattern)),
         FilterOp::IsNull(is_null) => {
             if *is_null {
                 v.is_null()
@@ -32,13 +32,13 @@ pub fn eval_filter_op(v: &CompactValue, op: &FilterOp) -> bool {
                 v.is_null()
             }
         }
-        FilterOp::Regex(ref pattern) => v
+        FilterOp::Regex(pattern) => v
             .as_str()
             .is_some_and(|s| regex::Regex::new(pattern).is_ok_and(|re| re.is_match(s))),
         FilterOp::Between(lo, hi) => v.as_f64().is_some_and(|n| n >= *lo && n <= *hi),
-        FilterOp::Contains(ref substr) => v.as_str().is_some_and(|s| s.contains(substr.as_str())),
+        FilterOp::Contains(substr) => v.as_str().is_some_and(|s| s.contains(substr.as_str())),
         FilterOp::Nor(_) => false,
-        FilterOp::Type(ref type_name) => match type_name.as_str() {
+        FilterOp::Type(type_name) => match type_name.as_str() {
             "string" => v.as_str().is_some(),
             "number" => v.as_f64().is_some(),
             "bool" => matches!(v, CompactValue::Bool(_)),
@@ -46,7 +46,7 @@ pub fn eval_filter_op(v: &CompactValue, op: &FilterOp) -> bool {
             "null" => v.is_null(),
             _ => false,
         },
-        FilterOp::All(ref arr) => match v {
+        FilterOp::All(arr) => match v {
             CompactValue::Json(Value::Array(vals)) => arr.iter().all(|required| {
                 vals.iter()
                     .any(|item| CompactValue::from_json_value(item.clone()).eq_json(required))

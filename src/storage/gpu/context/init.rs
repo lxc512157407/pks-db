@@ -5,7 +5,7 @@ use ash::vk;
 use super::super::types::GpuContext;
 
 #[cfg(feature = "gpu")]
-use super::pipeline::{create_full_pipeline, storage_binding, PipelineRes};
+use super::pipeline::{PipelineRes, create_full_pipeline, storage_binding};
 
 /// 基础 Vulkan 资源元组
 #[cfg(feature = "gpu")]

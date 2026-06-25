@@ -4,7 +4,7 @@
 //! relying on documentation claims.
 
 use pks_db::crypto::big_int::U256;
-use pks_db::crypto::sm2::{compute_za, Sm2KeyPair, Sm2Signature};
+use pks_db::crypto::sm2::{Sm2KeyPair, Sm2Signature, compute_za};
 use pks_db::crypto::{Sm3Hash, Sm4Cipher};
 
 const SM2_ID: &[u8] = b"1234567812345678";

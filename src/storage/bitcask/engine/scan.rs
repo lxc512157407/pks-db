@@ -151,7 +151,7 @@ impl super::PksEngine {
     ) -> Vec<u64> {
         // 先将迭代器收集为 Vec，后续需要 len() 和返回 Vec
         let matched_ptrs: Vec<u64> = matched_ptrs.into_iter().collect();
-        if let Some(ref candidates) = zone_candidates {
+        if let Some(candidates) = zone_candidates {
             let before = matched_ptrs.len();
             let filtered: Vec<u64> = matched_ptrs
                 .into_iter()

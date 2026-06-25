@@ -17,7 +17,7 @@
 /// - 与现有 FAVOR + NaviX 形成三重过滤优化
 use std::collections::HashMap;
 
-use super::distance::{distance, DistanceMetric};
+use super::distance::{DistanceMetric, distance};
 use super::hnsw::VectorId;
 
 /// 属性值类型

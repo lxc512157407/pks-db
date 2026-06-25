@@ -16,7 +16,7 @@ use pks_db::protocol::{DsqpBatchTransaction, DsqpOperation, DsqpRequest};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pks_backend::StorageBackend;
 use pks_db::storage::saga::SagaStep;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 // ========================================================================

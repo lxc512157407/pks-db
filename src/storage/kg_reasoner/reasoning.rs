@@ -238,7 +238,7 @@ impl KnowledgeGraph {
         conclusion: &TriplePattern,
         target: &TriplePattern,
     ) -> bool {
-        if let (Some(ref c), Some(ref t)) = (&conclusion.predicate, &target.predicate) {
+        if let (Some(c), Some(t)) = (&conclusion.predicate, &target.predicate) {
             if c != t {
                 return false;
             }

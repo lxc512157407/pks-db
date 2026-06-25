@@ -8,7 +8,7 @@
 
 #![cfg(feature = "http-server")]
 
-use pks_db::mcp::http_session::{generate_session_id, SessionManager};
+use pks_db::mcp::http_session::{SessionManager, generate_session_id};
 
 /// 验证 SessionManager 的 create/has/remove 生命周期
 #[test]

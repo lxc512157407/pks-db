@@ -21,10 +21,10 @@ pub struct CacheStats {
 // ========================================================================
 
 pub use filter_plan::{
-    clear_filter_plan_cache, get_filter_plan, prepare_filter, FilterOp, FilterPlan,
+    FilterOp, FilterPlan, clear_filter_plan_cache, get_filter_plan, prepare_filter,
 };
 pub use fingerprint::{fingerprint, pattern_fingerprint};
-pub use plan_cache::{get_plan, put_plan, CachedQueryPlan, PlanCache};
+pub use plan_cache::{CachedQueryPlan, PlanCache, get_plan, put_plan};
 pub use result_cache::{clear, get, invalidate_table, put, record_table_fp, stats};
 pub use row_cache::{
     clear_row_cache, get_row, invalidate_row, invalidate_table_rows, put_row, row_cache_stats,

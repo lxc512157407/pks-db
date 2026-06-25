@@ -9,9 +9,9 @@
 //! 每个实例必须独立 `create_table` 才能在本实例注册表中建立表。
 //! 两实例均创建同名表 → 仅数据隔离，验证语义更严格。
 
+use pks_db::PksDb;
 use pks_db::entity::EntityDef;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
-use pks_db::PksDb;
 use serde_json::json;
 use std::thread;
 

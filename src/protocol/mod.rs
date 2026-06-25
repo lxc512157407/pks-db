@@ -17,7 +17,7 @@ pub mod validate;
 
 // Re-export all public types so external `use crate::protocol::X` still works
 pub use event::{ChangeEvent, ChangeEventType};
-pub use filter::{parse_filter, parse_update_operation, FilterOp};
+pub use filter::{FilterOp, parse_filter, parse_update_operation};
 pub use operation::DsqpOperation;
 pub use request::DsqpRequest;
 pub use response::DsqpResponse;
@@ -29,4 +29,4 @@ pub use types::{
     AggregateField, AggregateFunction, AggregateSpec, OrderBy, Pagination, SortDirection,
     UpdateOperation,
 };
-pub use validate::{validate_request, validate_request_default, ABSOLUTE_MAX_LIMIT};
+pub use validate::{ABSOLUTE_MAX_LIMIT, validate_request, validate_request_default};

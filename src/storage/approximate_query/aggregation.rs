@@ -4,7 +4,7 @@
 //!
 //! 实现成熟度: [Partial]
 
-use super::sampling::{calculate_sample_size, uniform_sample, ApproxParams};
+use super::sampling::{ApproxParams, calculate_sample_size, uniform_sample};
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};

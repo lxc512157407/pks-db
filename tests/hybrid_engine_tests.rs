@@ -9,9 +9,9 @@
 mod common;
 
 use common::TestDbBuilder;
+use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
-use pks_db::PksDb;
 use serde_json::json;
 use std::collections::HashMap;
 

@@ -6,21 +6,23 @@
 #[inline]
 #[allow(dead_code)]
 unsafe fn add_product_adx(r: &mut [u64; 8], offset: usize, a: u64, b: u64) {
-    let mut hi = 0u64;
-    let lo = std::arch::x86_64::_mulx_u64(a, b, &mut hi);
+    unsafe {
+        let mut hi = 0u64;
+        let lo = std::arch::x86_64::_mulx_u64(a, b, &mut hi);
 
-    let mut sum = 0u64;
-    let mut carry = std::arch::x86_64::_addcarryx_u64(0, r[offset], lo, &mut sum);
-    r[offset] = sum;
+        let mut sum = 0u64;
+        let mut carry = std::arch::x86_64::_addcarryx_u64(0, r[offset], lo, &mut sum);
+        r[offset] = sum;
 
-    carry = std::arch::x86_64::_addcarryx_u64(carry, r[offset + 1], hi, &mut sum);
-    r[offset + 1] = sum;
+        carry = std::arch::x86_64::_addcarryx_u64(carry, r[offset + 1], hi, &mut sum);
+        r[offset + 1] = sum;
 
-    let mut idx = offset + 2;
-    while carry != 0 && idx < 8 {
-        carry = std::arch::x86_64::_addcarryx_u64(carry, r[idx], 0, &mut sum);
-        r[idx] = sum;
-        idx += 1;
+        let mut idx = offset + 2;
+        while carry != 0 && idx < 8 {
+            carry = std::arch::x86_64::_addcarryx_u64(carry, r[idx], 0, &mut sum);
+            r[idx] = sum;
+            idx += 1;
+        }
     }
 }
 
@@ -28,13 +30,15 @@ unsafe fn add_product_adx(r: &mut [u64; 8], offset: usize, a: u64, b: u64) {
 #[target_feature(enable = "bmi2,adx")]
 #[allow(dead_code)]
 unsafe fn mul_wide_bmi2_adx_msvc_unchecked(a: &[u64; 4], b: &[u64; 4]) -> [u64; 8] {
-    let mut r = [0u64; 8];
-    for i in 0..4 {
-        for j in 0..4 {
-            add_product_adx(&mut r, i + j, a[i], b[j]);
+    unsafe {
+        let mut r = [0u64; 8];
+        for i in 0..4 {
+            for j in 0..4 {
+                add_product_adx(&mut r, i + j, a[i], b[j]);
+            }
         }
+        r
     }
-    r
 }
 
 /// 手写 Comba 4×4 宽乘（已弃用）。
@@ -57,87 +61,89 @@ unsafe fn mul_wide_mulx_adx_comba_msvc_unchecked(_a: &[u64; 4], _b: &[u64; 4]) -
 #[target_feature(enable = "bmi2")]
 #[allow(dead_code)]
 unsafe fn mul_wide_mulx_msvc_unchecked(a: &[u64; 4], b: &[u64; 4]) -> [u64; 8] {
-    let mut result = [0u64; 8];
-    let r = result.as_mut_ptr();
-    let b_ptr = b.as_ptr();
+    unsafe {
+        let mut result = [0u64; 8];
+        let r = result.as_mut_ptr();
+        let b_ptr = b.as_ptr();
 
-    std::arch::asm!(
-        // i=0: a[0] * b[0..3]，mulx r9(=hi), rax(=lo)
-        "mov rdx, {a0}",
-        "mulx r9, rax, qword ptr [{b}]",
-        "add qword ptr [{r} + 0], rax",
-        "adc qword ptr [{r} + 8], r9",
-        "mulx r9, rax, qword ptr [{b} + 8]",
-        "adc qword ptr [{r} + 8], rax",
-        "adc qword ptr [{r} + 16], r9",
-        "mulx r9, rax, qword ptr [{b} + 16]",
-        "adc qword ptr [{r} + 16], rax",
-        "adc qword ptr [{r} + 24], r9",
-        "mulx r9, rax, qword ptr [{b} + 24]",
-        "adc qword ptr [{r} + 24], rax",
-        "adc qword ptr [{r} + 32], r9",
-        "adc qword ptr [{r} + 40], 0",
+        std::arch::asm!(
+            // i=0: a[0] * b[0..3]，mulx r9(=hi), rax(=lo)
+            "mov rdx, {a0}",
+            "mulx r9, rax, qword ptr [{b}]",
+            "add qword ptr [{r} + 0], rax",
+            "adc qword ptr [{r} + 8], r9",
+            "mulx r9, rax, qword ptr [{b} + 8]",
+            "adc qword ptr [{r} + 8], rax",
+            "adc qword ptr [{r} + 16], r9",
+            "mulx r9, rax, qword ptr [{b} + 16]",
+            "adc qword ptr [{r} + 16], rax",
+            "adc qword ptr [{r} + 24], r9",
+            "mulx r9, rax, qword ptr [{b} + 24]",
+            "adc qword ptr [{r} + 24], rax",
+            "adc qword ptr [{r} + 32], r9",
+            "adc qword ptr [{r} + 40], 0",
 
-        // i=1: a[1] * b[0..3]
-        "mov rdx, {a1}",
-        "mulx r9, rax, qword ptr [{b}]",
-        "add qword ptr [{r} + 8], rax",
-        "adc qword ptr [{r} + 16], r9",
-        "mulx r9, rax, qword ptr [{b} + 8]",
-        "adc qword ptr [{r} + 16], rax",
-        "adc qword ptr [{r} + 24], r9",
-        "mulx r9, rax, qword ptr [{b} + 16]",
-        "adc qword ptr [{r} + 24], rax",
-        "adc qword ptr [{r} + 32], r9",
-        "mulx r9, rax, qword ptr [{b} + 24]",
-        "adc qword ptr [{r} + 32], rax",
-        "adc qword ptr [{r} + 40], r9",
-        "adc qword ptr [{r} + 48], 0",
+            // i=1: a[1] * b[0..3]
+            "mov rdx, {a1}",
+            "mulx r9, rax, qword ptr [{b}]",
+            "add qword ptr [{r} + 8], rax",
+            "adc qword ptr [{r} + 16], r9",
+            "mulx r9, rax, qword ptr [{b} + 8]",
+            "adc qword ptr [{r} + 16], rax",
+            "adc qword ptr [{r} + 24], r9",
+            "mulx r9, rax, qword ptr [{b} + 16]",
+            "adc qword ptr [{r} + 24], rax",
+            "adc qword ptr [{r} + 32], r9",
+            "mulx r9, rax, qword ptr [{b} + 24]",
+            "adc qword ptr [{r} + 32], rax",
+            "adc qword ptr [{r} + 40], r9",
+            "adc qword ptr [{r} + 48], 0",
 
-        // i=2: a[2] * b[0..3]
-        "mov rdx, {a2}",
-        "mulx r9, rax, qword ptr [{b}]",
-        "add qword ptr [{r} + 16], rax",
-        "adc qword ptr [{r} + 24], r9",
-        "mulx r9, rax, qword ptr [{b} + 8]",
-        "adc qword ptr [{r} + 24], rax",
-        "adc qword ptr [{r} + 32], r9",
-        "mulx r9, rax, qword ptr [{b} + 16]",
-        "adc qword ptr [{r} + 32], rax",
-        "adc qword ptr [{r} + 40], r9",
-        "mulx r9, rax, qword ptr [{b} + 24]",
-        "adc qword ptr [{r} + 40], rax",
-        "adc qword ptr [{r} + 48], r9",
-        "adc qword ptr [{r} + 56], 0",
+            // i=2: a[2] * b[0..3]
+            "mov rdx, {a2}",
+            "mulx r9, rax, qword ptr [{b}]",
+            "add qword ptr [{r} + 16], rax",
+            "adc qword ptr [{r} + 24], r9",
+            "mulx r9, rax, qword ptr [{b} + 8]",
+            "adc qword ptr [{r} + 24], rax",
+            "adc qword ptr [{r} + 32], r9",
+            "mulx r9, rax, qword ptr [{b} + 16]",
+            "adc qword ptr [{r} + 32], rax",
+            "adc qword ptr [{r} + 40], r9",
+            "mulx r9, rax, qword ptr [{b} + 24]",
+            "adc qword ptr [{r} + 40], rax",
+            "adc qword ptr [{r} + 48], r9",
+            "adc qword ptr [{r} + 56], 0",
 
-        // i=3: a[3] * b[0..3]
-        "mov rdx, {a3}",
-        "mulx r9, rax, qword ptr [{b}]",
-        "add qword ptr [{r} + 24], rax",
-        "adc qword ptr [{r} + 32], r9",
-        "mulx r9, rax, qword ptr [{b} + 8]",
-        "adc qword ptr [{r} + 32], rax",
-        "adc qword ptr [{r} + 40], r9",
-        "mulx r9, rax, qword ptr [{b} + 16]",
-        "adc qword ptr [{r} + 40], rax",
-        "adc qword ptr [{r} + 48], r9",
-        "mulx r9, rax, qword ptr [{b} + 24]",
-        "adc qword ptr [{r} + 48], rax",
-        "adc qword ptr [{r} + 56], r9",
+            // i=3: a[3] * b[0..3]
+            "mov rdx, {a3}",
+            "mulx r9, rax, qword ptr [{b}]",
+            "add qword ptr [{r} + 24], rax",
+            "adc qword ptr [{r} + 32], r9",
+            "mulx r9, rax, qword ptr [{b} + 8]",
+            "adc qword ptr [{r} + 32], rax",
+            "adc qword ptr [{r} + 40], r9",
+            "mulx r9, rax, qword ptr [{b} + 16]",
+            "adc qword ptr [{r} + 40], rax",
+            "adc qword ptr [{r} + 48], r9",
+            "mulx r9, rax, qword ptr [{b} + 24]",
+            "adc qword ptr [{r} + 48], rax",
+            "adc qword ptr [{r} + 56], r9",
 
-        a0 = in(reg) a[0],
-        a1 = in(reg) a[1],
-        a2 = in(reg) a[2],
-        a3 = in(reg) a[3],
-        b = in(reg) b_ptr,
-        r = in(reg) r,
-        out("rax") _,
-        out("rdx") _,
-        out("r9") _,
-        options(nostack),
-    );
+            a0 = in(reg) a[0],
+            a1 = in(reg) a[1],
+            a2 = in(reg) a[2],
+            a3 = in(reg) a[3],
+            b = in(reg) b_ptr,
+            r = in(reg) r,
+            out("rax") _,
+            out("rdx") _,
+            out("r9") _,
+            options(nostack),
+        );
 
-    result
+        result
+    }
 }
 
 #[cfg(test)]

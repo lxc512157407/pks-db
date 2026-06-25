@@ -2,7 +2,7 @@
 
 use super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -70,7 +70,11 @@ impl DsqpExecutor {
 
         let req_str = format!(
             "POST {} HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\nUser-Agent: pks-db/actuate\r\n\r\n{}",
-            path, host, port, body.len(), body
+            path,
+            host,
+            port,
+            body.len(),
+            body
         );
 
         let mut stream = TcpStream::connect((host.as_str(), port)).map_err(|e| {

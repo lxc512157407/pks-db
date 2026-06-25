@@ -34,8 +34,8 @@ pub mod types;
 pub use thresholds::GPU_SM3_HASH_THRESHOLD;
 pub use thresholds::GPU_SM9_VERIFY_THRESHOLD;
 pub use thresholds::{
-    is_gpu_available, set_crypto_gpu_thresholds, set_gpu_thresholds, GPU_BM25_THRESHOLD,
-    GPU_DISTANCE_THRESHOLD, GPU_INSERT_THRESHOLD, GPU_SCAN_THRESHOLD, GPU_SM2_VERIFY_THRESHOLD,
+    GPU_BM25_THRESHOLD, GPU_DISTANCE_THRESHOLD, GPU_INSERT_THRESHOLD, GPU_SCAN_THRESHOLD,
+    GPU_SM2_VERIFY_THRESHOLD, is_gpu_available, set_crypto_gpu_thresholds, set_gpu_thresholds,
 };
 
 // 类型定义

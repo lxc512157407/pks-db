@@ -78,7 +78,10 @@ impl crate::executor::DsqpExecutor {
         adj.iter()
             .filter(|(src, _)| src.as_str() != table)
             .filter_map(|(src, edges)| {
-                edges.iter().any(|e| e.target_table == table).then(|| src.clone())
+                edges
+                    .iter()
+                    .any(|e| e.target_table == table)
+                    .then(|| src.clone())
             })
             .collect()
     }

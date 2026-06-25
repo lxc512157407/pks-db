@@ -3,14 +3,14 @@
 mod aggregate_helpers;
 
 use aggregate_helpers::{
-    build_approx_results, build_grouped_results, compute_agg_value_joined, matches_having,
-    GroupedRows,
+    GroupedRows, build_approx_results, build_grouped_results, compute_agg_value_joined,
+    matches_having,
 };
 
 use super::DsqpExecutor;
 use crate::error::{PksError, PksResult};
 use crate::protocol::{AggregateFunction, DsqpRequest, DsqpResponse};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 impl DsqpExecutor {

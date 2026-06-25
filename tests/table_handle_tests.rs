@@ -4,9 +4,9 @@
 //! 暴露出的元数据（表名、索引数）符合构造时的输入。
 
 use pks_db::entity::EntityDef;
+use pks_db::storage::BitcaskBackend;
 use pks_db::storage::table::NoopStatsCollector;
 use pks_db::storage::table::TableHandle;
-use pks_db::storage::BitcaskBackend;
 use std::sync::Arc;
 
 /// 构造 TableHandle 后，table_name 与 index_count 应反映传入参数。

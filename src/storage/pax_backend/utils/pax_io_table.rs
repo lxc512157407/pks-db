@@ -1,6 +1,6 @@
 //! PAX 持久化：表级加载
 
-use super::pax_io::{PaxFileHeader, PAX_MAGIC, PAX_VERSION};
+use super::pax_io::{PAX_MAGIC, PAX_VERSION, PaxFileHeader};
 use super::pax_io_read::read_pax_block_from_slice;
 use crate::entity::EntityDef;
 use memmap2::Mmap;

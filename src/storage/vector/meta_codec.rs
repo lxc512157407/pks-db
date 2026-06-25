@@ -39,11 +39,7 @@ pub fn encode_meta_from_json(json_str: &str) -> Option<Vec<u8>> {
             "M50: 部分元数据条目因超大被跳过"
         );
     }
-    if buf.is_empty() {
-        None
-    } else {
-        Some(buf)
-    }
+    if buf.is_empty() { None } else { Some(buf) }
 }
 
 /// 从二进制 KV 格式解码为 JSON 字符串（接口层使用）

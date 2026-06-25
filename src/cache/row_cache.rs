@@ -7,8 +7,8 @@
 /// 保留备用：当需要 TTL 淘汰、容量上限、或跨实例共享时可启用。
 use crate::storage::pks_backend::Row;
 use moka::sync::Cache;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use super::CacheStats;

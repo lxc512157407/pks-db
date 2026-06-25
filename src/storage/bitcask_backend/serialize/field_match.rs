@@ -5,7 +5,7 @@
 /// 铁律一合规：FORMAT_BINCODE 分支使用自描述二进制格式匹配。
 use crate::protocol::FilterOp;
 use crate::storage::binary_codec::{
-    encode_value_to_bytes, eval_filter_binary, skip_value, FORMAT_V2,
+    FORMAT_V2, encode_value_to_bytes, eval_filter_binary, skip_value,
 };
 use crate::storage::bitcask::format::FORMAT_BINCODE;
 use crate::storage::pks_backend::CompactValue;

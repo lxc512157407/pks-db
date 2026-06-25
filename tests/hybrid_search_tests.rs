@@ -3,7 +3,7 @@
 //! 迁移自 src/executor/hybrid_search.rs 内嵌测试块（铁律 16：测试代码分离）。
 //! 覆盖 fuse_rrf 的重叠/空输入/top_k 截断路径，以及 oversample_count 的边界。
 
-use pks_db::executor::hybrid_search::{fuse_rrf, oversample_count, HybridSearchParams};
+use pks_db::executor::hybrid_search::{HybridSearchParams, fuse_rrf, oversample_count};
 
 /// 验证 RRF 对同时出现在稀疏/稠密列表的文档给予更高排名
 #[test]

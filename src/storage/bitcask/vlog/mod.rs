@@ -15,4 +15,4 @@ mod types;
 
 pub use manager::VLogManager;
 pub use segment::ScanMode;
-pub use types::{VLogRef, SEPARATION_THRESHOLD, VLOG_REF_SIZE};
+pub use types::{SEPARATION_THRESHOLD, VLOG_REF_SIZE, VLogRef};

@@ -5,8 +5,8 @@
 //! 2. 搜索结果构建
 //! 3. 算法选择与分发
 
-use crate::storage::vector::{meta_lookup, DistanceMetric, VectorStore};
-use serde_json::{json, Value};
+use crate::storage::vector::{DistanceMetric, VectorStore, meta_lookup};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 // ========================================================================

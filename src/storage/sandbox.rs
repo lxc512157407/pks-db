@@ -65,7 +65,7 @@ impl SandboxRegistry {
                 return SandboxCheckResult {
                     allowed: false,
                     reason: format!("未注册的 Agent: {}", agent_id),
-                }
+                };
             }
         };
 

@@ -24,4 +24,4 @@ pub mod warm_block;
 // 重新导出公共接口，确保对外接口不变
 pub use config::{Tier, TieredConfig, TieredStats};
 pub use store::TieredStore;
-pub use warm_block::{estimate_blocks_size, WarmBlock};
+pub use warm_block::{WarmBlock, estimate_blocks_size};

@@ -1,12 +1,12 @@
 //! 实现成熟度: [Partial]
 //!
+mod drop_table;
 /// v3.8 论文优化操作执行器
 ///
 /// - BatchVectorSearch: GPU 批量向量搜索（FlashANNS）
 /// - VectorMerge: HNSW 索引合并（HNSW-Merger）
 /// - CreateView / DropView / QueryView: 增量物化视图（DBSP）
 mod helpers;
-mod drop_table;
 
 use super::DsqpExecutor;
 use crate::error::PksResult;
@@ -194,7 +194,7 @@ impl DsqpExecutor {
                 return Ok(invalid_view_response(
                     &req.table,
                     "view_name is required".into(),
-                ))
+                ));
             }
         };
         let vt = match parse_view_type(&data) {
@@ -203,7 +203,7 @@ impl DsqpExecutor {
                 return Ok(invalid_view_response(
                     &req.table,
                     format!("unknown view_type: {}", view_type_str),
-                ))
+                ));
             }
         };
         let def = ViewDefinition {

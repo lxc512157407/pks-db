@@ -5,7 +5,7 @@ use crate::storage::bitcask::engine::PksEngine;
 use crate::storage::gc_worker::GcWorker;
 use crate::storage::pks_backend::Row;
 use crate::storage::secure_record::provider_for_test;
-use crate::storage::secure_record::{provider_from_env, SharedCryptoProvider};
+use crate::storage::secure_record::{SharedCryptoProvider, provider_from_env};
 use parking_lot::RwLock as PLRwLock;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

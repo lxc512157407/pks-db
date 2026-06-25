@@ -11,8 +11,8 @@
 //! 直接调用 lib 中的 `pks_db::cli::run()`，避免子进程沙箱限制。
 //! stdout 输出格式由 println! 保证，测试聚焦于返回值和错误分类。
 
-use pks_db::cli::{run, CliError};
 use pks_db::PksDb;
+use pks_db::cli::{CliError, run};
 
 /// 构造 args（模拟命令行参数，args[0] 为程序名）
 fn args(program: &str, rest: &[&str]) -> Vec<String> {

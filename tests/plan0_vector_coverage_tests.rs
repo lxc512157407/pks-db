@@ -20,8 +20,8 @@
 
 use std::cmp::Ordering;
 
-use pks_db::storage::diskann::{select_index_type, DiskAnnIndex, VamanaConfig, VectorIndexType};
-use pks_db::storage::vector::{distance, normalize, DistanceMetric, HnswConfig, HnswIndex};
+use pks_db::storage::diskann::{DiskAnnIndex, VamanaConfig, VectorIndexType, select_index_type};
+use pks_db::storage::vector::{DistanceMetric, HnswConfig, HnswIndex, distance, normalize};
 use pks_db::storage::vector::{IvfPqConfig, IvfPqIndex};
 
 // ===========================================================================

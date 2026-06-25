@@ -98,7 +98,7 @@ fn apply_hnsw_env(cfg: &mut HnswConfig) -> PksResult<()> {
                 return Err(PksError::ConfigError(format!(
                     "环境变量 PKS_HNSW_METRIC 值 '{}' 无效，可选: cosine/l2/inner_product",
                     v
-                )))
+                )));
             }
         };
     }
@@ -125,7 +125,7 @@ fn apply_bm25_env(cfg: &mut Bm25Config) -> PksResult<()> {
                 return Err(PksError::ConfigError(format!(
                     "环境变量 PKS_BM25_VARIANT 值 '{}' 无效，可选: classic/bm25l/bm25plus",
                     v
-                )))
+                )));
             }
         };
     }
@@ -167,7 +167,7 @@ fn apply_semantic_cache_env(cfg: &mut SemanticCacheConfig) -> PksResult<()> {
                 return Err(PksError::ConfigError(format!(
                     "环境变量 PKS_SEMANTIC_CACHE_METRIC 值 '{}' 无效",
                     v
-                )))
+                )));
             }
         };
     }

@@ -7,7 +7,7 @@
 use super::super::DsqpExecutor;
 use crate::storage::pipeline::{PipelineResult, PipelineStatus};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 fn serialize_pipeline_step_results<T: Serialize>(results: &T) -> Value {

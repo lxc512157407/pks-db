@@ -117,7 +117,7 @@ impl HnswIndex {
                 if !node.neighbors.is_empty() {
                     for l in 0..=node.level {
                         for &nb in &node.neighbors[l] {
-                            if let Some(Some(ref mut nb_node)) = self.nodes.get_mut(nb as usize) {
+                            if let Some(Some(nb_node)) = self.nodes.get_mut(nb as usize) {
                                 if l <= nb_node.level {
                                     // P4.5: swap_remove 替代 retain（只删一个元素时 O(1) 移动 vs O(n) 移动）
                                     swap_remove_neighbor(&mut nb_node.neighbors[l], nid);

@@ -9,9 +9,9 @@
 // - TTL处理
 // - 索引同步
 
+use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
-use pks_db::PksDb;
 use serde_json::json;
 
 #[cfg(test)]

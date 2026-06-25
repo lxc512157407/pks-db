@@ -6,7 +6,7 @@
 //! 3. Remember：短期/长期记忆存储
 //! 4. Recall：基于 BM25 的记忆检索
 
-use super::{DsqpExecutor, AUTO_ID};
+use super::{AUTO_ID, DsqpExecutor};
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpOperation, DsqpRequest, DsqpResponse};
 use crate::storage::agent_memory;

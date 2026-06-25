@@ -25,8 +25,8 @@
 //! ```
 
 use parking_lot::{Mutex, MutexGuard};
-use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::PksDb;
+use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;

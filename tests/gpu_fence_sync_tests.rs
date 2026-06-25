@@ -40,18 +40,18 @@ fn fence_sync_callback_fires_on_signal() {
     assert!(*fired.lock().unwrap(), "回调应在 signal_complete 时触发");
 }
 
-/// wait_all 返回剩余 Unsigned 数（随 signal 递减）
+/// unsigned_count 返回剩余 Unsigned 数（随 signal 递减）
 #[test]
-fn fence_sync_wait_all_counts_unsigned() {
+fn fence_sync_unsigned_count_counts_unsigned() {
     let mut fsm = FenceSyncCore::new();
     let op1 = fsm.submit(None);
     let op2 = fsm.submit(None);
     let _op3 = fsm.submit(None);
-    assert_eq!(fsm.wait_all(), 3);
+    assert_eq!(fsm.unsigned_count(), 3);
     fsm.signal_complete(op1);
-    assert_eq!(fsm.wait_all(), 2);
+    assert_eq!(fsm.unsigned_count(), 2);
     fsm.signal_complete(op2);
-    assert_eq!(fsm.wait_all(), 1);
+    assert_eq!(fsm.unsigned_count(), 1);
 }
 
 /// GC 回收已完成操作（释放内存）

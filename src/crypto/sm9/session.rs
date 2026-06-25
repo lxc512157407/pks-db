@@ -9,15 +9,15 @@
 
 use std::sync::Arc;
 
+use super::EcPoint2;
 use super::g2::{ec2_add, ec2_scalar_mul_p2_public};
-use super::key::{hash_to_scalar, Sm9MasterKey};
+use super::key::{Sm9MasterKey, hash_to_scalar};
 use super::pairing::{
-    cached_miller_lines, multi_miller_pairing_with_precomputed_lines, scalar_mul_p1_public,
-    MillerLineTable,
+    MillerLineTable, cached_miller_lines, multi_miller_pairing_with_precomputed_lines,
+    scalar_mul_p1_public,
 };
 use super::sign::Sm9Signature;
 use super::wrap::sm9_wrap_with_g_precomp;
-use super::EcPoint2;
 use crate::crypto::big_int::U256;
 use crate::crypto::ec::Sm9Curve;
 use crate::error::PksResult;

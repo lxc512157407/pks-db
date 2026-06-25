@@ -15,8 +15,8 @@ use serde_json::json;
 mod secure_record_tests {
     use super::*;
     use pks_db::storage::secure_record::{
-        decode_record, encode_record, is_secure_record, open_record, seal_record, CryptoProvider,
-        EncryptedBlob, SecureRecord, ENC_SM4_GCM, SIG_SM2,
+        CryptoProvider, ENC_SM4_GCM, EncryptedBlob, SIG_SM2, SecureRecord, decode_record,
+        encode_record, is_secure_record, open_record, seal_record,
     };
 
     /// 测试用 FakeProvider：XOR 加密，确定性哈希
@@ -800,8 +800,8 @@ mod field_security_tests {
     use super::*;
     use dashmap::DashMap;
     use pks_db::entity::graph::RelationGraph;
-    use pks_db::entity::{register_entity, EntityDef, FieldDef, FieldType};
-    use pks_db::executor::field_security::{mask_value, FieldSecurity};
+    use pks_db::entity::{EntityDef, FieldDef, FieldType, register_entity};
+    use pks_db::executor::field_security::{FieldSecurity, mask_value};
 
     /// 构造本地 entity_graph + relation_graph 并注册带安全策略的测试表。
     ///

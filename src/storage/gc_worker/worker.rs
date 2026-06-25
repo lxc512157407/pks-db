@@ -1,9 +1,9 @@
 use crate::storage::region::RegionManager;
 use crate::storage::storage_strategy::global_config;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 // A49: 使用 GCounter CRDT 记录 GC 触发次数（支持多副本合并统计）

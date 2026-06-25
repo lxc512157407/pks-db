@@ -29,8 +29,8 @@ impl BalancedPartition {
 
         let mut sorted: Vec<_> = assignments.iter().enumerate().collect();
         sorted.sort_by(|a, b| {
-            let min_a = a.1 .1.iter().fold(f32::INFINITY, |m, &d| m.min(d));
-            let min_b = b.1 .1.iter().fold(f32::INFINITY, |m, &d| m.min(d));
+            let min_a = a.1.1.iter().fold(f32::INFINITY, |m, &d| m.min(d));
+            let min_b = b.1.1.iter().fold(f32::INFINITY, |m, &d| m.min(d));
             min_a
                 .partial_cmp(&min_b)
                 .unwrap_or(std::cmp::Ordering::Equal)
@@ -55,7 +55,7 @@ impl BalancedPartition {
                 if let Some(min_part) = partition_counts
                     .iter()
                     .enumerate()
-                    .min_by_key(|(_, &c)| c)
+                    .min_by_key(|&(_, &c)| c)
                     .map(|(i, _)| i)
                 {
                     partition_counts[min_part] += 1;

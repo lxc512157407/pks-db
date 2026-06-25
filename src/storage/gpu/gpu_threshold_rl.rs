@@ -241,10 +241,11 @@ pub fn report_throughput(op: CryptoOp, throughput_ops_per_sec: f64) {
 
 /// A78 查询：返回当前 RL 收敛后的最优阈值（供运维观测）
 pub fn current_best_thresholds() -> (usize, usize, usize) {
-    if let Ok(mgr) = manager().lock() {
-        mgr.best_thresholds()
-    } else {
-        (64, 256, 32) // 回退默认值
+    match manager().lock() {
+        Ok(mgr) => mgr.best_thresholds(),
+        _ => {
+            (64, 256, 32) // 回退默认值
+        }
     }
 }
 

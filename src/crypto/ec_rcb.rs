@@ -5,7 +5,7 @@
 //! 后续若恢复完备公式，必须先通过独立仿射参考实现的 golden test。
 
 use super::big_int::U256;
-use super::ec::{ec_add_affine, EcPoint};
+use super::ec::{EcPoint, ec_add_affine};
 use super::field::Fp;
 
 /// 射影坐标点 (X:Y:Z)，无穷远点为 (0:1:0)。

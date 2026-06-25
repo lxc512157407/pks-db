@@ -3,7 +3,7 @@
 /// 提供 V2 格式和自描述格式的快速 scan 解码、投影解码等功能，
 /// 用于全表扫描和投影查询的高效路径。
 /// 铁律一合规：所有解码路径均使用 CompactValue 二进制编码。
-use crate::storage::binary_codec::{decode_value_from_bytes, skip_value, FORMAT_V2};
+use crate::storage::binary_codec::{FORMAT_V2, decode_value_from_bytes, skip_value};
 use crate::storage::bitcask::format::FORMAT_BINCODE;
 use crate::storage::pks_backend::{CompactValue, Row};
 use smallvec::SmallVec;

@@ -1,7 +1,7 @@
 //! GraphVectorIndex 的搜索和计算辅助函数
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use super::super::distance::{distance, DistanceMetric};
+use super::super::distance::{DistanceMetric, distance};
 use super::super::hnsw::VectorId;
 
 use crate::storage::vector::graph_vector::{GraphVectorNode, HybridResult};
@@ -24,7 +24,7 @@ pub(super) fn graph_traversal_bfs(
         }
         visited.insert(node_id, depth);
 
-        if let Some(ref label) = label_filter {
+        if let Some(label) = label_filter {
             if let Some(node) = nodes.get(&node_id) {
                 if node.label != *label {
                     continue;

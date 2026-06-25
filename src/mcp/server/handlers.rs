@@ -59,7 +59,7 @@ impl super::McpServer {
                             "arguments": "object (tool arguments)"
                         }
                     }),
-                )
+                );
             }
         };
 
@@ -77,7 +77,7 @@ impl super::McpServer {
                             "get_stats", "admin"
                         ]
                     }),
-                )
+                );
             }
         };
 
@@ -100,7 +100,7 @@ impl super::McpServer {
                             "get_stats", "admin"
                         ]
                     }),
-                )
+                );
             }
         };
 
@@ -156,7 +156,7 @@ impl super::McpServer {
                     json!({
                         "available_resources": ["pks://info", "pks://schema", "pks://audit"]
                     }),
-                )
+                );
             }
         };
 
@@ -204,7 +204,7 @@ impl super::McpServer {
                     json!({
                         "available_prompts": ["search_similar", "insert_and_remember"]
                     }),
-                )
+                );
             }
         };
 

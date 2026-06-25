@@ -7,6 +7,7 @@
 use crate::entity::{EntityDef, RelationGraph};
 use crate::error::PksResult;
 use crate::protocol::{DsqpBatchTransaction, DsqpRequest, DsqpResponse};
+use crate::storage::ChangeBus;
 use crate::storage::alt_index::AltIndexManager;
 use crate::storage::bm25::TextPostingIndex;
 use crate::storage::camal_tuner::CamalTuner;
@@ -17,7 +18,6 @@ use crate::storage::learned_index::AdaptiveRouter;
 use crate::storage::pks_backend::StorageBackend;
 use crate::storage::text_dedup::TextDedupIndex;
 use crate::storage::vector::VectorStore;
-use crate::storage::ChangeBus;
 use dashmap::DashMap;
 use parking_lot::Mutex as PLMutex;
 use serde_json::Value;

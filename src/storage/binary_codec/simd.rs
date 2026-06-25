@@ -19,28 +19,30 @@
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 pub(crate) unsafe fn decode_batch_i64_simd(bytes: &[u8], results: &mut Vec<i64>) {
-    use std::arch::x86_64::*;
+    unsafe {
+        use std::arch::x86_64::*;
 
-    let n = bytes.len() / 8;
-    let mut i = 0;
+        let n = bytes.len() / 8;
+        let mut i = 0;
 
-    while i + 8 <= n {
-        let chunk = _mm256_loadu_si256(bytes.as_ptr().add(i * 8) as *const __m256i);
-        let mask = _mm256_set1_epi64x(0x8000000000000000u64 as i64);
-        let decoded = _mm256_xor_si256(chunk, mask);
+        while i + 8 <= n {
+            let chunk = _mm256_loadu_si256(bytes.as_ptr().add(i * 8) as *const __m256i);
+            let mask = _mm256_set1_epi64x(0x8000000000000000u64 as i64);
+            let decoded = _mm256_xor_si256(chunk, mask);
 
-        let mut buf: [i64; 4] = [0; 4];
-        _mm256_storeu_si256(buf.as_mut_ptr() as *mut __m256i, decoded);
-        results.extend_from_slice(&buf);
+            let mut buf: [i64; 4] = [0; 4];
+            _mm256_storeu_si256(buf.as_mut_ptr() as *mut __m256i, decoded);
+            results.extend_from_slice(&buf);
 
-        i += 4;
-    }
+            i += 4;
+        }
 
-    // 处理剩余不足 4 个的元素
-    while i < n {
-        let encoded = u64::from_le_bytes(bytes[i * 8..(i + 1) * 8].try_into().unwrap());
-        results.push((encoded ^ 0x8000000000000000) as i64);
-        i += 1;
+        // 处理剩余不足 4 个的元素
+        while i < n {
+            let encoded = u64::from_le_bytes(bytes[i * 8..(i + 1) * 8].try_into().unwrap());
+            results.push((encoded ^ 0x8000000000000000) as i64);
+            i += 1;
+        }
     }
 }
 
@@ -54,40 +56,42 @@ pub(crate) unsafe fn decode_batch_i64_simd(bytes: &[u8], results: &mut Vec<i64>)
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 pub(crate) unsafe fn decode_batch_f64_simd(bytes: &[u8], results: &mut Vec<f64>) {
-    use std::arch::x86_64::*;
+    unsafe {
+        use std::arch::x86_64::*;
 
-    let n = bytes.len() / 8;
-    let mut i = 0;
+        let n = bytes.len() / 8;
+        let mut i = 0;
 
-    while i + 4 <= n {
-        let chunk = _mm256_loadu_si256(bytes.as_ptr().add(i * 8) as *const __m256i);
-        let sign_mask = _mm256_set1_epi64x(0x8000000000000000u64 as i64);
+        while i + 4 <= n {
+            let chunk = _mm256_loadu_si256(bytes.as_ptr().add(i * 8) as *const __m256i);
+            let sign_mask = _mm256_set1_epi64x(0x8000000000000000u64 as i64);
 
-        let xored = _mm256_xor_si256(chunk, sign_mask);
-        let bits = _mm256_castsi256_pd(xored);
+            let xored = _mm256_xor_si256(chunk, sign_mask);
+            let bits = _mm256_castsi256_pd(xored);
 
-        let low = _mm256_extractf128_pd(bits, 0);
-        let high = _mm256_extractf128_pd(bits, 1);
+            let low = _mm256_extractf128_pd(bits, 0);
+            let high = _mm256_extractf128_pd(bits, 1);
 
-        let mut buf_low: [f64; 2] = [0.0; 2];
-        let mut buf_high: [f64; 2] = [0.0; 2];
+            let mut buf_low: [f64; 2] = [0.0; 2];
+            let mut buf_high: [f64; 2] = [0.0; 2];
 
-        _mm_storeu_pd(buf_low.as_mut_ptr(), low);
-        _mm_storeu_pd(buf_high.as_mut_ptr(), high);
+            _mm_storeu_pd(buf_low.as_mut_ptr(), low);
+            _mm_storeu_pd(buf_high.as_mut_ptr(), high);
 
-        results.push(buf_low[0]);
-        results.push(buf_low[1]);
-        results.push(buf_high[0]);
-        results.push(buf_high[1]);
+            results.push(buf_low[0]);
+            results.push(buf_low[1]);
+            results.push(buf_high[0]);
+            results.push(buf_high[1]);
 
-        i += 4;
-    }
+            i += 4;
+        }
 
-    // 处理剩余不足 4 个的元素
-    while i < n {
-        let signed_bits = u64::from_le_bytes(bytes[i * 8..(i + 1) * 8].try_into().unwrap());
-        let bits = signed_bits ^ ((signed_bits >> 63) * 0xFFFFFFFFFFFFFFFF);
-        results.push(f64::from_bits(bits));
-        i += 1;
+        // 处理剩余不足 4 个的元素
+        while i < n {
+            let signed_bits = u64::from_le_bytes(bytes[i * 8..(i + 1) * 8].try_into().unwrap());
+            let bits = signed_bits ^ ((signed_bits >> 63) * 0xFFFFFFFFFFFFFFFF);
+            results.push(f64::from_bits(bits));
+            i += 1;
+        }
     }
 }

@@ -3,8 +3,8 @@
 //! 写入时先 SM3 摘要与 SM2 签名，再用 SM9 封装 DEK，最后用 DEK 执行 SM4-GCM；读取时 SM9 解封 DEK 后反向验证。
 
 use super::codec::{decode_record, encode_record, is_secure_record};
-use super::provider::{is_supported_signature, CryptoProvider};
-use super::types::{SecureRecord, SIG_SM2};
+use super::provider::{CryptoProvider, is_supported_signature};
+use super::types::{SIG_SM2, SecureRecord};
 use crate::error::{PksError, PksResult};
 
 const DEK_LEN: usize = 16;

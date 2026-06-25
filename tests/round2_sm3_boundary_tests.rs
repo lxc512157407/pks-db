@@ -7,7 +7,7 @@
 // - 性能边界测试（大数据量、批量处理等）
 // - 并发安全测试
 
-use pks_db::crypto::sm3::{hmac_sm3, Sm3Hash};
+use pks_db::crypto::sm3::{Sm3Hash, hmac_sm3};
 use pks_db::storage::gpu::is_gpu_available;
 
 /// GPU 操作全局互斥锁（Vulkan 上下文非线程安全）

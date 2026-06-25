@@ -85,9 +85,11 @@ fn b82_dedup_index_short_text_roundtrip() {
     assert!(!dup1, "首次插入不应是重复");
     assert!(dup2, "相同短文本应检测为重复");
     assert_eq!(
-        dup_of, Some(id1),
+        dup_of,
+        Some(id1),
         "duplicate_of 应指向原 doc_id（{}），实际: {:?}",
-        id1, dup_of
+        id1,
+        dup_of
     );
     // insert 总是分配新 doc_id（即使重复），重复检测靠 dup2 标志
     assert_eq!(id2, id1 + 1, "重复插入仍分配递增 doc_id");
@@ -132,10 +134,7 @@ fn b62_drop_nonexistent_table_returns_error() {
         .expect("execute drop_table 不应 panic，应返回错误响应");
 
     // Assert — 拆分后行为不变：返回 error 状态 + TableNotFound
-    assert_eq!(
-        resp.status, "error",
-        "删除不存在的表应返回 error 状态"
-    );
+    assert_eq!(resp.status, "error", "删除不存在的表应返回 error 状态");
     assert_eq!(
         resp.error_code,
         Some(DsqpErrorCode::TableNotFound),
@@ -325,7 +324,9 @@ fn b109_add_word_and_tokenize_works() {
     // Assert — 功能正常，能识别新词
     assert!(!tokens.is_empty(), "分词结果不应为空");
     assert!(
-        tokens.iter().any(|t| t.contains("自定义词") || t == "自定义词"),
+        tokens
+            .iter()
+            .any(|t| t.contains("自定义词") || t == "自定义词"),
         "应能识别新增词典词，实际 tokens: {:?}",
         tokens
     );
@@ -390,11 +391,7 @@ fn b109_concurrent_tokenize_is_safe() {
 
     // Assert — 所有线程成功完成
     for (i, h) in handles.into_iter().enumerate() {
-        assert!(
-            h.join().is_ok(),
-            "线程 {} 应正常完成",
-            i
-        );
+        assert!(h.join().is_ok(), "线程 {} 应正常完成", i);
     }
 }
 
@@ -456,8 +453,7 @@ fn b16_row_to_json_bytes_empty_values() {
 
     // Assert
     assert!(!bytes.is_empty(), "空 Row 仍应序列化为非空 JSON");
-    let parsed: serde_json::Value =
-        serde_json::from_slice(&bytes).expect("应为合法 JSON");
+    let parsed: serde_json::Value = serde_json::from_slice(&bytes).expect("应为合法 JSON");
     assert_eq!(parsed["key"], 1);
     assert_eq!(parsed["values"].as_array().unwrap().len(), 0);
 }
@@ -654,8 +650,8 @@ fn b64_pkserror_json_from_preserves_source() {
 // B50: PAX schema 持久化 — create_dir_all 吞错 + write 失败返回错误
 // ============================================================================
 
-use pks_db::storage::pax_backend::PaxBackend;
 use pks_db::storage::StorageBackend;
+use pks_db::storage::pax_backend::PaxBackend;
 // EntityDef/FieldDef/FieldType 已在 B62 段导入，TempDir 已在 B15 段导入
 
 /// 验证 schema 正确持久化到 data_dir/schemas/ 目录。
@@ -686,8 +682,7 @@ fn b50_schema_persists_to_disk() {
         schema_path.display()
     );
     let content = std::fs::read_to_string(&schema_path).expect("读取 schema 文件失败");
-    let parsed: serde_json::Value =
-        serde_json::from_str(&content).expect("schema 应为合法 JSON");
+    let parsed: serde_json::Value = serde_json::from_str(&content).expect("schema 应为合法 JSON");
     assert_eq!(parsed["table_name"], "b50_table");
 }
 
@@ -717,9 +712,7 @@ fn b50_schema_roundtrip_after_persist() {
     // Act — 第一次 backend 写入 schema
     {
         let backend = PaxBackend::new_with_wal(tmp.path()).expect("创建 backend 失败");
-        backend
-            .create_table(&entity)
-            .expect("建表失败");
+        backend.create_table(&entity).expect("建表失败");
     }
 
     // 第二次 backend 从同目录加载（模拟重启）
