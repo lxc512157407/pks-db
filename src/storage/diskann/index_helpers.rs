@@ -82,10 +82,11 @@ impl DiskAnnIndex {
             let neighbors = self.graph.neighbors_of(node_idx);
             for &nb_idx in neighbors {
                 if visited.insert(nb_idx)
-                    && let Some(nb_id) = self.graph.id_at(nb_idx) {
-                        depths.insert(nb_id, depth + 1);
-                        queue.push_back((nb_idx, depth + 1));
-                    }
+                    && let Some(nb_id) = self.graph.id_at(nb_idx)
+                {
+                    depths.insert(nb_id, depth + 1);
+                    queue.push_back((nb_idx, depth + 1));
+                }
             }
         }
 

@@ -13,18 +13,20 @@ fn load_test_data(path: &str, limit: usize) -> Vec<(u64, Vec<f32>)> {
 
     if let Some(items) = value.as_array() {
         for item in items.iter().take(limit) {
-            if let Some(id) = item.get("id").and_then(|v| v.as_u64()) {
-                if let Some(vector) = item.get("vector").and_then(|v| v.as_array()) {
-                    let vec: Vec<f32> = vector
-                        .iter()
-                        .filter_map(|v| v.as_f64())
-                        .map(|v| v as f32)
-                        .collect();
+            let Some(id) = item.get("id").and_then(|v| v.as_u64()) else {
+                continue;
+            };
+            let Some(vector) = item.get("vector").and_then(|v| v.as_array()) else {
+                continue;
+            };
+            let vec: Vec<f32> = vector
+                .iter()
+                .filter_map(|v| v.as_f64())
+                .map(|v| v as f32)
+                .collect();
 
-                    if !vec.is_empty() {
-                        data.push((id, vec));
-                    }
-                }
+            if !vec.is_empty() {
+                data.push((id, vec));
             }
         }
     }

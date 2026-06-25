@@ -23,16 +23,17 @@ impl super::PksEngine {
             let flush_interval_ms = params.flush_interval_ms;
             for meta in self.regions.metas() {
                 if let Some(journal) = self.regions.get_journal(meta.id)
-                    && let Ok(mut writer) = journal.writer.lock() {
-                        let needs_update = writer.batch_max_bytes != batch_bytes
-                            || writer.batch_max_count != batch_count
-                            || writer.flush_interval_ms != flush_interval_ms;
-                        if needs_update {
-                            writer.batch_max_bytes = batch_bytes;
-                            writer.batch_max_count = batch_count;
-                            writer.flush_interval_ms = flush_interval_ms;
-                        }
+                    && let Ok(mut writer) = journal.writer.lock()
+                {
+                    let needs_update = writer.batch_max_bytes != batch_bytes
+                        || writer.batch_max_count != batch_count
+                        || writer.flush_interval_ms != flush_interval_ms;
+                    if needs_update {
+                        writer.batch_max_bytes = batch_bytes;
+                        writer.batch_max_count = batch_count;
+                        writer.flush_interval_ms = flush_interval_ms;
                     }
+                }
             }
         }
     }
@@ -46,14 +47,15 @@ impl super::PksEngine {
     ) -> EngineResult<()> {
         for meta in self.regions.metas() {
             if let Some(journal) = self.regions.get_journal(meta.id)
-                && let Ok(mut writer) = journal.writer.lock() {
-                    // memtable_size 对应 batch 缓冲区大小
-                    writer.batch_max_bytes = memtable_size;
-                    // batch_count 对应单批次最大记录数
-                    writer.batch_max_count = batch_count;
-                    // flush_interval 对应刷盘间隔
-                    writer.flush_interval_ms = flush_interval_ms;
-                }
+                && let Ok(mut writer) = journal.writer.lock()
+            {
+                // memtable_size 对应 batch 缓冲区大小
+                writer.batch_max_bytes = memtable_size;
+                // batch_count 对应单批次最大记录数
+                writer.batch_max_count = batch_count;
+                // flush_interval 对应刷盘间隔
+                writer.flush_interval_ms = flush_interval_ms;
+            }
         }
         tracing::info!(
             memtable_size,
@@ -83,9 +85,10 @@ impl super::PksEngine {
     pub fn set_flush_interval_ms(&self, ms: u64) {
         for meta in self.regions.metas() {
             if let Some(journal) = self.regions.get_journal(meta.id)
-                && let Ok(mut writer) = journal.writer.lock() {
-                    writer.flush_interval_ms = ms;
-                }
+                && let Ok(mut writer) = journal.writer.lock()
+            {
+                writer.flush_interval_ms = ms;
+            }
         }
     }
 
@@ -94,9 +97,10 @@ impl super::PksEngine {
         for meta in self.regions.metas() {
             if meta.state != RegionState::Sealed
                 && let Some(journal) = self.regions.get_journal(meta.id)
-                    && let Ok(writer) = journal.writer.lock() {
-                        return writer.flush_interval_ms;
-                    }
+                && let Ok(writer) = journal.writer.lock()
+            {
+                return writer.flush_interval_ms;
+            }
         }
         0
     }

@@ -138,7 +138,11 @@ impl HnswIndex {
     }
 
     /// 获取节点在指定层的邻居（自动处理压缩/未压缩存储，未压缩时零拷贝借用）
-    fn get_layer_neighbors<'a>(&'a self, node_id: NodeId, layer: usize) -> Option<Cow<'a, [NodeId]>> {
+    fn get_layer_neighbors<'a>(
+        &'a self,
+        node_id: NodeId,
+        layer: usize,
+    ) -> Option<Cow<'a, [NodeId]>> {
         let node = self.nodes.get(node_id as usize)?.as_ref()?;
         if layer > node.level {
             return None;
@@ -148,7 +152,9 @@ impl HnswIndex {
             Some(Cow::Owned(self.decompress_neighbors(node_id, layer)))
         } else {
             // 未压缩直接借用现有切片，避免拷贝
-            node.neighbors.get(layer).map(|n| Cow::Borrowed(n.as_slice()))
+            node.neighbors
+                .get(layer)
+                .map(|n| Cow::Borrowed(n.as_slice()))
         }
     }
 
@@ -202,9 +208,10 @@ impl HnswIndex {
 
             if let Some(ref mut nb_node) =
                 self.nodes.get_mut(nb as usize).and_then(|opt| opt.as_mut())
-                && l <= nb_node.level {
-                    nb_node.neighbors[l].push(nid);
-                }
+                && l <= nb_node.level
+            {
+                nb_node.neighbors[l].push(nid);
+            }
 
             let neighbor_count = self
                 .nodes

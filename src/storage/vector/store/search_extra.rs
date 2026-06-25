@@ -77,16 +77,17 @@ impl VectorStore {
         sample_dims: usize,
     ) -> Vec<SearchResult> {
         if let Some(ref pdx) = self.pdx_store
-            && !pdx.is_empty() {
-                return pdx
-                    .search_approx(query, k, sample_dims)
-                    .into_iter()
-                    .map(|r| SearchResult {
-                        id: r.id,
-                        score: r.distance,
-                    })
-                    .collect();
-            }
+            && !pdx.is_empty()
+        {
+            return pdx
+                .search_approx(query, k, sample_dims)
+                .into_iter()
+                .map(|r| SearchResult {
+                    id: r.id,
+                    score: r.distance,
+                })
+                .collect();
+        }
         vec![]
     }
 
@@ -267,9 +268,10 @@ impl VectorStore {
     pub fn pq_approx_distance(&self, query: &[f32], id: VectorId) -> Option<f32> {
         let hnsw = self.router.get_hnsw();
         if let Some(node) = hnsw.nodes.iter().flatten().find(|n| n.id == id)
-            && let Some(ref pq_code) = node.pq_code {
-                return hnsw.pq_distance(query, pq_code);
-            }
+            && let Some(ref pq_code) = node.pq_code
+        {
+            return hnsw.pq_distance(query, pq_code);
+        }
         None
     }
 }

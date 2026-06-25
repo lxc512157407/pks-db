@@ -179,9 +179,10 @@ impl DsqpExecutor {
         for &field in PRIORITY_FIELDS {
             if let Some(idx) = row.field_names.iter().position(|n| n == field)
                 && let Some(v) = row.values.get(idx).and_then(|v| v.as_str())
-                    && !v.is_empty() {
-                        return Some(v);
-                    }
+                && !v.is_empty()
+            {
+                return Some(v);
+            }
         }
         None
     }

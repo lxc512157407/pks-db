@@ -167,7 +167,7 @@ fn filter_update(
 
 /// 用事件数据整行替换匹配 id 的行
 fn replace_row_by_id(
-    rows: &mut Vec<HashMap<String, CompactValue>>,
+    rows: &mut [HashMap<String, CompactValue>],
     id_val: &serde_json::Value,
     data: &HashMap<String, serde_json::Value>,
 ) {
@@ -234,19 +234,14 @@ fn project_row(
 }
 
 /// 全字段行：将 data 每一项转为 CompactValue
-fn row_from_data(
-    data: &HashMap<String, serde_json::Value>,
-) -> HashMap<String, CompactValue> {
+fn row_from_data(data: &HashMap<String, serde_json::Value>) -> HashMap<String, CompactValue> {
     data.iter()
         .map(|(k, v)| (k.clone(), CompactValue::from_json_value(v.clone())))
         .collect()
 }
 
 /// 按 id 删除行（id 不匹配的行保留）
-fn delete_row_by_id(
-    rows: &mut Vec<HashMap<String, CompactValue>>,
-    id_val: &serde_json::Value,
-) {
+fn delete_row_by_id(rows: &mut Vec<HashMap<String, CompactValue>>, id_val: &serde_json::Value) {
     rows.retain(|r| !row_id_matches(r, id_val));
 }
 

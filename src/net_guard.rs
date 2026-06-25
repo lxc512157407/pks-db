@@ -128,6 +128,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[allow(clippy::cognitive_complexity)]
     fn rejects_unsafe_schemes_and_hosts() {
         assert!(validate_safe_url("ftp://example.com").is_err());
         assert!(validate_safe_url("http://127.0.0.1").is_err());

@@ -7,10 +7,11 @@
 //! 【架构说明】
 //! 使用可注入的 `EnvReader` trait（env_override.rs 中定义）实现完全并行测试：
 //! - 正式代码传 `StdEnv`（调用 `std::env::var`）
-//! - 测试代码传 `MockEnv`（纯内存 HashMap），完全不碰全局环境变量
+//! - 测试代码传 MockEnv（纯内存 HashMap），完全不碰全局环境变量
+//!
 //! 因此所有测试天然并行安全，无需 serial_test crate，无需 unsafe。
 
-use pks_db::config::env_override::{apply_env_overrides_with, EnvReader};
+use pks_db::config::env_override::{EnvReader, apply_env_overrides_with};
 use pks_db::config::{BitcaskConfig, ConfigOverride, HnswConfig, PksConfig};
 use pks_db::error::PksError;
 
@@ -151,8 +152,14 @@ fn bm25_override_zero_b_value_applies_correctly() {
 
     let applied = override_cfg.apply(&base);
 
-    assert!((applied.bm25.b - 0.0).abs() < f32::EPSILON, "零值 b 应被正确应用");
-    assert!((applied.bm25.k1 - base.bm25.k1).abs() < f32::EPSILON, "k1 应保持不变");
+    assert!(
+        (applied.bm25.b - 0.0).abs() < f32::EPSILON,
+        "零值 b 应被正确应用"
+    );
+    assert!(
+        (applied.bm25.k1 - base.bm25.k1).abs() < f32::EPSILON,
+        "k1 应保持不变"
+    );
 }
 
 // ────────────── 子配置模块测试（纯值操作，可并行）
@@ -203,7 +210,10 @@ fn pks_config_default_has_all_subconfigs() {
 fn pks_config_clone_matches_original() {
     let original = PksConfig::default();
     let cloned = original.clone();
-    assert_eq!(original.bitcask.region_size_mb, cloned.bitcask.region_size_mb);
+    assert_eq!(
+        original.bitcask.region_size_mb,
+        cloned.bitcask.region_size_mb
+    );
     assert_eq!(original.hnsw.ef_search, cloned.hnsw.ef_search);
     assert!((original.bm25.k1 - cloned.bm25.k1).abs() < f32::EPSILON);
 }
@@ -275,7 +285,10 @@ fn config_serde_roundtrip() {
     let restored = PksConfig::load(&path).expect("加载应成功");
 
     // 检查关键配置项
-    assert_eq!(original.bitcask.region_size_mb, restored.bitcask.region_size_mb);
+    assert_eq!(
+        original.bitcask.region_size_mb,
+        restored.bitcask.region_size_mb
+    );
     assert_eq!(original.hnsw.ef_search, restored.hnsw.ef_search);
     assert!((original.bm25.k1 - restored.bm25.k1).abs() < f32::EPSILON);
 }

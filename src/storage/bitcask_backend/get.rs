@@ -13,9 +13,10 @@ impl BitcaskBackend {
         let key_bytes = key.to_le_bytes();
 
         if let Some(table_cache) = self.record_cache.read().get(table)
-            && let Some(row) = table_cache.get(&key) {
-                return Ok(Some(row.clone()));
-            }
+            && let Some(row) = table_cache.get(&key)
+        {
+            return Ok(Some(row.clone()));
+        }
 
         let bytes = match self
             .engine

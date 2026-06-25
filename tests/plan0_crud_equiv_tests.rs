@@ -1,3 +1,4 @@
+#![allow(clippy::cognitive_complexity)]
 //! Plan 0 / S0.7 CRUD 等价验证测试
 //!
 //! 本文件验证 `docs/feature-inventory/crud.md` 中标注 "⚠️ 需等价验证" 的 10 个功能点，

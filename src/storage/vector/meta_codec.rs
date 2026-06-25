@@ -129,8 +129,9 @@ fn parse_json_value(s: &str) -> serde_json::Value {
         return serde_json::Value::Number(n.into());
     }
     if let Ok(n) = s.parse::<f64>()
-        && let Some(num) = serde_json::Number::from_f64(n) {
-            return serde_json::Value::Number(num);
-        }
+        && let Some(num) = serde_json::Number::from_f64(n)
+    {
+        return serde_json::Value::Number(num);
+    }
     serde_json::Value::String(s.to_string())
 }

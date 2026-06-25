@@ -179,25 +179,26 @@ impl WhenCondition {
         }
         // 解析 ${var.path} == value
         if condition.starts_with("${")
-            && let Some(end) = condition.find('}') {
-                let var_path = &condition[2..end];
-                // H69 修复：检查 end + 1 是否越界
-                let rest = if end + 1 < condition.len() {
-                    condition[end + 1..].trim()
-                } else {
-                    ""
-                };
-                if let Some(val) = Self::resolve_legacy_var(var_path, ctx) {
-                    if let Some(eq_idx) = rest.find("==") {
-                        return val == rest[eq_idx + 2..].trim();
-                    }
-                    if let Some(ne_idx) = rest.find("!=") {
-                        return val != rest[ne_idx + 2..].trim();
-                    }
-                    return !rest.is_empty() && val != "null" && val != "false" && val != "0";
+            && let Some(end) = condition.find('}')
+        {
+            let var_path = &condition[2..end];
+            // H69 修复：检查 end + 1 是否越界
+            let rest = if end + 1 < condition.len() {
+                condition[end + 1..].trim()
+            } else {
+                ""
+            };
+            if let Some(val) = Self::resolve_legacy_var(var_path, ctx) {
+                if let Some(eq_idx) = rest.find("==") {
+                    return val == rest[eq_idx + 2..].trim();
                 }
-                return false;
+                if let Some(ne_idx) = rest.find("!=") {
+                    return val != rest[ne_idx + 2..].trim();
+                }
+                return !rest.is_empty() && val != "null" && val != "false" && val != "0";
             }
+            return false;
+        }
         condition == "true"
     }
 

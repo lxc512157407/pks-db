@@ -61,7 +61,9 @@ impl PksEngine {
 
         for (payload, offset) in records {
             match format::decode_record(&payload)? {
-                format::Record::Insert { ns_id, key, value, .. } => {
+                format::Record::Insert {
+                    ns_id, key, value, ..
+                } => {
                     self.apply_insert_recovery(ns_id, key, value, offset);
                 }
                 format::Record::VLogInsert {
@@ -73,7 +75,12 @@ impl PksEngine {
                     ..
                 } => {
                     self.apply_vlog_insert_recovery(
-                        ns_id, key, offset, vlog_segment, vlog_offset, vlog_value_len,
+                        ns_id,
+                        key,
+                        offset,
+                        vlog_segment,
+                        vlog_offset,
+                        vlog_value_len,
                     );
                 }
                 format::Record::Remove { ns_id, key } => {

@@ -77,16 +77,18 @@ fn bench_row_join(
         }
         let mut result = Vec::new();
         for r in main_rows {
-            if let Some(k) = r.get("dept_id") {
-                if let Some(matches) = map.get(k) {
-                    for m in matches {
-                        let mut merged = r.clone();
-                        for (mk, mv) in m.iter() {
-                            merged.insert(format!("dept.{}", mk), mv.clone());
-                        }
-                        result.push(merged);
-                    }
+            let Some(k) = r.get("dept_id") else {
+                continue;
+            };
+            let Some(matches) = map.get(k) else {
+                continue;
+            };
+            for m in matches {
+                let mut merged = r.clone();
+                for (mk, mv) in m.iter() {
+                    merged.insert(format!("dept.{}", mk), mv.clone());
                 }
+                result.push(merged);
             }
         }
     })
@@ -111,14 +113,16 @@ fn bench_vectorized_join(
         }
         let mut result = Vec::with_capacity(main_rows.len());
         for row in main_rows {
-            if let Some(kv) = row.get("dept_id") {
-                if let Some(matches) = tmap.get(kv) {
-                    for matched in matches {
-                        let mut merged = row.clone();
-                        merged.extend(matched.clone());
-                        result.push(merged);
-                    }
-                }
+            let Some(kv) = row.get("dept_id") else {
+                continue;
+            };
+            let Some(matches) = tmap.get(kv) else {
+                continue;
+            };
+            for matched in matches {
+                let mut merged = row.clone();
+                merged.extend(matched.clone());
+                result.push(merged);
             }
         }
     })

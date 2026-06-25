@@ -156,7 +156,8 @@ fn matches_having_field(result_row: &HashMap<String, Value>, key: &str, expected
     let Some(obj) = expected.as_object() else {
         return rv == expected;
     };
-    obj.iter().all(|(op, threshold)| op_passes(op, rv, threshold))
+    obj.iter()
+        .all(|(op, threshold)| op_passes(op, rv, threshold))
 }
 
 /// 单个运算符判定（SQL 与 MongoDB 同语义成对出现）。

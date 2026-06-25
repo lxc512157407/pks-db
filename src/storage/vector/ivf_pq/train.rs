@@ -35,7 +35,8 @@ impl IvfPqIndex {
         );
 
         // Step 2: 为每个训练向量分配聚类
-        let clusters = kmeans_assign_clusters(training_data, &self.centroids, nlist, self.config.metric);
+        let clusters =
+            kmeans_assign_clusters(training_data, &self.centroids, nlist, self.config.metric);
 
         // Step 3: 训练 PQ 码本（每个子空间独立 k-means）
         self.codebooks = kmeans_train_codebooks(training_data, m, sub_dim);
@@ -203,8 +204,6 @@ pub(crate) fn kmeans_train_codebooks(
     }
     codebooks
 }
-
-
 
 // ────────────────── k-means 主函数（拆分后复杂度 ↓） ──────────────────
 

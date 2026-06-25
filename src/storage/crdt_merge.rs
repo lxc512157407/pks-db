@@ -48,9 +48,10 @@ fn merge_data_inner(
                             _ => {
                                 // 非整数回退到 f64 比较
                                 if let Some(rn) = remote_val.as_f64()
-                                    && rn > n.as_f64().unwrap_or(0.0) {
-                                        *entry = remote_val.clone();
-                                    }
+                                    && rn > n.as_f64().unwrap_or(0.0)
+                                {
+                                    *entry = remote_val.clone();
+                                }
                             }
                         }
                     }

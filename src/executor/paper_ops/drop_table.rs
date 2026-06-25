@@ -13,6 +13,9 @@ impl crate::executor::DsqpExecutor {
     ///
     /// 返回 `Ok(row_count)` 表示通过；返回 `Err(response)` 表示校验失败，
     /// 调用方应直接返回该错误响应。
+    // DsqpResponse 是协议层响应结构体（聚合 data/error/suggestion 等字段），
+    // 按业务语义不可拆分；Box 化会污染所有 Err 构造点，收益不抵成本。
+    #[allow(clippy::result_large_err)]
     fn validate_drop_preconditions(&self, req: &DsqpRequest) -> Result<u64, DsqpResponse> {
         let table = &req.table;
 
@@ -77,9 +80,7 @@ impl crate::executor::DsqpExecutor {
         let adj = self.relation_graph.adjacency.read();
         adj.iter()
             .filter(|(src, _)| src.as_str() != table)
-            .filter(|&(_, edges)| {
-                edges.iter().any(|e| e.target_table == table)
-            })
+            .filter(|&(_, edges)| edges.iter().any(|e| e.target_table == table))
             .map(|(src, _)| src.clone())
             .collect()
     }

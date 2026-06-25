@@ -118,9 +118,10 @@ impl VectorStore {
             if let Some(ef) = rec
                 .params
                 .get(&super::super::litune::TunableParam::EfSearch)
-                && *ef > 0 {
-                    ef_search = Some(*ef);
-                }
+                && *ef > 0
+            {
+                ef_search = Some(*ef);
+            }
         }
         (ef_search, batch_factor, nprobe, cache_limit)
     }
@@ -135,42 +136,45 @@ impl VectorStore {
     ) -> Vec<(u64, f32)> {
         // A4: nprobe override for IVF-PQ search (no longer just logging)
         if let Some(np) = nprobe
-            && np > 0 {
-                self.router.set_runtime_nprobe(np);
-            }
+            && np > 0
+        {
+            self.router.set_runtime_nprobe(np);
+        }
         if let Some(ref pdx) = self.pdx_store
-            && !pdx.is_empty() {
-                let pdx_results = pdx.search(query, k);
-                if !pdx_results.is_empty() {
-                    return pdx_results
-                        .into_iter()
-                        .map(|r| (r.id, r.distance))
-                        .collect();
-                }
-            }
-        if !self.quant_codes.is_empty()
-            && let Some(ref tq) = self.turbo_quantizer {
-                let mut scored: Vec<(u64, f32)> = self
-                    .quant_codes
-                    .iter()
-                    .map(|(&id, (codes, norm))| (id, tq.asymmetric_distance(query, codes, *norm)))
-                    .collect();
-                scored.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-                let candidate_count = (k * batch_factor).max(1);
-                let candidate_ids: std::collections::HashSet<u64> = scored
-                    .iter()
-                    .take(candidate_count)
-                    .map(|(id, _)| *id)
-                    .collect();
-                let candidates =
-                    self.router
-                        .search_with_ef(query, candidate_count.max(k), ef_search);
-                return candidates
+            && !pdx.is_empty()
+        {
+            let pdx_results = pdx.search(query, k);
+            if !pdx_results.is_empty() {
+                return pdx_results
                     .into_iter()
-                    .filter(|(id, _)| candidate_ids.contains(id))
-                    .take(k)
+                    .map(|r| (r.id, r.distance))
                     .collect();
             }
+        }
+        if !self.quant_codes.is_empty()
+            && let Some(ref tq) = self.turbo_quantizer
+        {
+            let mut scored: Vec<(u64, f32)> = self
+                .quant_codes
+                .iter()
+                .map(|(&id, (codes, norm))| (id, tq.asymmetric_distance(query, codes, *norm)))
+                .collect();
+            scored.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+            let candidate_count = (k * batch_factor).max(1);
+            let candidate_ids: std::collections::HashSet<u64> = scored
+                .iter()
+                .take(candidate_count)
+                .map(|(id, _)| *id)
+                .collect();
+            let candidates = self
+                .router
+                .search_with_ef(query, candidate_count.max(k), ef_search);
+            return candidates
+                .into_iter()
+                .filter(|(id, _)| candidate_ids.contains(id))
+                .take(k)
+                .collect();
+        }
         self.router.search_with_ef(query, k, ef_search)
     }
 

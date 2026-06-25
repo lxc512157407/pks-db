@@ -270,7 +270,11 @@ impl CrackIvfIndex {
 }
 
 /// 找距 `vec` 最近的质心索引。
-fn nearest_centroid(vec: &[f32], centroids: &[Vec<f32>], metric: crate::storage::vector::distance::DistanceMetric) -> usize {
+fn nearest_centroid(
+    vec: &[f32],
+    centroids: &[Vec<f32>],
+    metric: crate::storage::vector::distance::DistanceMetric,
+) -> usize {
     let mut best = 0;
     let mut best_dist = f32::MAX;
     for (i, c) in centroids.iter().enumerate() {
@@ -306,4 +310,3 @@ fn update_centroids(
     }
     changed
 }
-

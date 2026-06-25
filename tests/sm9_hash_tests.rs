@@ -10,7 +10,7 @@
 use pks_db::crypto::Sm3Hash;
 use pks_db::crypto::big_int::U256;
 use pks_db::crypto::ec::Sm9Curve;
-use pks_db::crypto::sm9::hash::{hash, h1, h2, hash_to_scalar, HashMode};
+use pks_db::crypto::sm9::hash::{HashMode, h1, h2, hash, hash_to_scalar};
 
 /// 验证哈希结果严格落在国标范围 [1, n-1] 内。
 ///

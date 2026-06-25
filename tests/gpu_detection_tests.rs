@@ -121,10 +121,7 @@ fn test_cpu_distance_calculation_correct() {
 
     println!("CPU 距离计算正确性验证通过：");
     println!("  - 向量1距离 = {:.6}", result[0]);
-    println!(
-        "  - 向量2距离 = {:.6} (与query相同，应为0)",
-        result[1]
-    );
+    println!("  - 向量2距离 = {:.6} (与query相同，应为0)", result[1]);
     println!("  - 向量3距离 = {:.6}", result[2]);
 }
 
@@ -177,10 +174,7 @@ fn test_gpu_cpu_result_consistency_via_router() {
 
     println!("GPU 距离计算正确性验证通过");
     println!("  - 向量1距离 = {:.6}", result[0]);
-    println!(
-        "  - 向量2距离 = {:.6} (与query相同，应为0)",
-        result[1]
-    );
+    println!("  - 向量2距离 = {:.6} (与query相同，应为0)", result[1]);
     println!("  - 向量3距离 = {:.6}", result[2]);
 }
 
@@ -257,7 +251,12 @@ fn test_cpu_gpu_consistency_multi_dimension() {
         let cpu_result = cpu.batch_distance(&query, &data, dim);
         let gpu_result = gpu.batch_distance(&query, &data, dim);
 
-        assert_eq!(gpu_result.len(), cpu_result.len(), "dim={} 向量数不匹配", dim);
+        assert_eq!(
+            gpu_result.len(),
+            cpu_result.len(),
+            "dim={} 向量数不匹配",
+            dim
+        );
 
         // GPU 和 CPU 结果应在浮点误差范围内一致
         let max_diff: f32 = cpu_result
@@ -368,10 +367,7 @@ fn test_threshold_small_batch_uses_cpu() {
     // 第一个向量 [0,1,2,3]，query=[1,1,1,1]
     // dist = sqrt(1+0+1+4) = sqrt(6) = 2.449
     let expected: f32 = 6.0_f32.sqrt();
-    assert!(
-        (result[0] - expected).abs() < 0.01,
-        "小批量CPU路径结果错误"
-    );
+    assert!((result[0] - expected).abs() < 0.01, "小批量CPU路径结果错误");
 
     println!("小批量（10向量）正确走 CPU 路径");
 }

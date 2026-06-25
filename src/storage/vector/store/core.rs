@@ -206,9 +206,10 @@ impl VectorStore {
     /// 编码并存储元数据（仅当 meta 存在且可成功编码为二进制）
     fn store_metadata_if_present(&mut self, id: VectorId, meta: Option<String>) {
         if let Some(m) = meta
-            && let Some(binary) = meta_codec::encode_meta_from_json(&m) {
-                self.metadata.insert(id, binary);
-            }
+            && let Some(binary) = meta_codec::encode_meta_from_json(&m)
+        {
+            self.metadata.insert(id, binary);
+        }
     }
 
     /// 计算 Bloom Filter 特征并训练（A-51 修复：与查询侧 k=10 对齐）
@@ -266,9 +267,10 @@ impl VectorStore {
     /// A34: 向量水印嵌入 — 启用水印后在插入路径中刷新水印（版权保护）
     fn try_embed_watermark(&mut self, id: VectorId) {
         if self.watermark.is_some()
-            && let Ok(bits) = self.embed_watermark(super::features::WATERMARK_PAYLOAD) {
-                tracing::debug!(vector_id = id, watermark_bits = bits, "A34: 向量水印已嵌入");
-            }
+            && let Ok(bits) = self.embed_watermark(super::features::WATERMARK_PAYLOAD)
+        {
+            tracing::debug!(vector_id = id, watermark_bits = bits, "A34: 向量水印已嵌入");
+        }
     }
 
     /// 插入向量（直接使用二进制元数据，用于恢复）

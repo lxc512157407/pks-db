@@ -10,11 +10,12 @@ use std::sync::Arc;
 impl BitcaskBackend {
     pub(crate) fn scan_impl(&self, table: &str) -> PksResult<Vec<Row>> {
         if let Some(table_cache) = self.record_cache.read().get(table)
-            && !table_cache.is_empty() {
-                let mut rows: Vec<Row> = table_cache.values().map(|row| (**row).clone()).collect();
-                rows.sort_unstable_by_key(|r| r.key);
-                return Ok(rows);
-            }
+            && !table_cache.is_empty()
+        {
+            let mut rows: Vec<Row> = table_cache.values().map(|row| (**row).clone()).collect();
+            rows.sort_unstable_by_key(|r| r.key);
+            return Ok(rows);
+        }
         let shared_fn = get_field_names(table, &self.entity_graph_arc());
         let capacity = self.engine.count(table).unwrap_or(0) as usize;
         if capacity == 0 {
@@ -26,9 +27,10 @@ impl BitcaskBackend {
         self.engine
             .for_each_value(table, |value_bytes| {
                 if let Ok(plain) = self.open_value_bytes(value_bytes)
-                    && let Some(row) = fast_scan_row(&plain, &shared_fn) {
-                        rows.push(row);
-                    }
+                    && let Some(row) = fast_scan_row(&plain, &shared_fn)
+                {
+                    rows.push(row);
+                }
             })
             .map_err(|e| PksError::StorageError(e.to_string()))?;
         rows.sort_unstable_by_key(|r| r.key);
@@ -70,9 +72,10 @@ impl BitcaskBackend {
         self.engine
             .for_each_value(table, |value_bytes| {
                 if let Ok(plain) = self.open_value_bytes(value_bytes)
-                    && let Some(row) = deserialize_row_projected_opt(&plain, sf, fi, pf) {
-                        rows.push(row);
-                    }
+                    && let Some(row) = deserialize_row_projected_opt(&plain, sf, fi, pf)
+                {
+                    rows.push(row);
+                }
             })
             .map_err(|e| PksError::StorageError(e.to_string()))?;
         rows.sort_unstable_by_key(|r| r.key);
@@ -81,9 +84,10 @@ impl BitcaskBackend {
 
     pub(crate) fn scan_raw_impl(&self, table: &str) -> PksResult<Vec<(i64, Vec<u8>)>> {
         if self.secure_provider.is_none()
-            && let Ok(result) = self.engine.scan_raw_direct(table) {
-                return Ok(result);
-            }
+            && let Ok(result) = self.engine.scan_raw_direct(table)
+        {
+            return Ok(result);
+        }
         let mut result: Vec<(i64, Vec<u8>)> = Vec::new();
         self.engine
             .for_each_value(table, |value_bytes| {
@@ -100,9 +104,10 @@ impl BitcaskBackend {
                     }
                 } else if !value_bytes.is_empty()
                     && let Ok(val) = serde_json::from_slice::<serde_json::Value>(value_bytes)
-                        && let Some(key) = val.get("key").and_then(|k| k.as_i64()) {
-                            result.push((key, value_bytes.to_vec()));
-                        }
+                    && let Some(key) = val.get("key").and_then(|k| k.as_i64())
+                {
+                    result.push((key, value_bytes.to_vec()));
+                }
             })
             .map_err(|e| PksError::StorageError(e.to_string()))?;
         result.sort_unstable_by_key(|(k, _)| *k);

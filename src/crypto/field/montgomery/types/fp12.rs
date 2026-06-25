@@ -72,6 +72,8 @@ impl Fp12Mont {
         )
     }
 
+    // 返回类型精确反映 Fp12 = Fp6² = (Fp2³)² 的分层代数结构，嵌套不可简化
+    #[allow(clippy::type_complexity)]
     pub fn to_u256_pair(
         &self,
     ) -> (

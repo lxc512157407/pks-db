@@ -161,9 +161,10 @@ impl FilterOptimizer {
         for cond in &conditions.conditions {
             let field = cond.field();
             if let Some(zm) = meta.zone_maps.get(field)
-                && !self.check_zone_map(cond, zm) {
-                    return false;
-                }
+                && !self.check_zone_map(cond, zm)
+            {
+                return false;
+            }
         }
         true
     }

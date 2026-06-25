@@ -1,3 +1,4 @@
+#![allow(clippy::cognitive_complexity)]
 //! Plan 0 Phase 3 — DSQP 协议层 Golden Test（铁律 23 防线 1）
 //!
 //! 本文件固化 CRUD / 向量检索 / BM25 / 事务 4 大模块在 **DSQP 协议层**

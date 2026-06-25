@@ -316,9 +316,10 @@ impl EmbeddingProvider for RemoteProvider {
 
         // 检查缓存
         if let Ok(mut cache) = self.cache.lock()
-            && let Some(cached) = cache.get(hash) {
-                return Ok(cached);
-            }
+            && let Some(cached) = cache.get(hash)
+        {
+            return Ok(cached);
+        }
 
         // 实际 HTTP 调用（需要 remote-embed feature）
         #[cfg(feature = "remote-embed")]

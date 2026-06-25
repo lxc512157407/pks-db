@@ -85,11 +85,12 @@ impl RegionManager {
                     // 原三处各自实现格式判断，仅此处（build_meta_from_journal）正确，
                     // helpers.rs / ops.rs 仅尝试 JSON 解析导致 BINCODE 失效，现统一收敛。
                     if let Some(row) = parse_value_to_json(value)
-                        && let Some(obj) = row.as_object() {
-                            for (field, val) in obj {
-                                meta.field_zone.update_from_value(field, val);
-                            }
+                        && let Some(obj) = row.as_object()
+                    {
+                        for (field, val) in obj {
+                            meta.field_zone.update_from_value(field, val);
                         }
+                    }
                 }
             }
         }

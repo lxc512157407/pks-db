@@ -1,3 +1,4 @@
+#![allow(clippy::cognitive_complexity)]
 use pks_db::config::{
     Bm25ConfigOverride, Bm25Variant, ConfigHierarchy, ConfigOverride, HnswConfigOverride,
     PKS_CONFIG_VERSION, PksConfig,

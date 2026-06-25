@@ -49,9 +49,10 @@ pub fn simd_filter_i64_eq(column: &[ColumnValue], target: i64) -> Vec<usize> {
 
     while i < len {
         if let ColumnValue::Int64(v) = column[i]
-            && v == target {
-                matches.push(i);
-            }
+            && v == target
+        {
+            matches.push(i);
+        }
         i += 1;
     }
     matches
@@ -189,9 +190,10 @@ fn number_to_filter_value(v: &Value) -> Option<FilterValue> {
 pub fn row_matches_filters(row: &Row, filters: &HashMap<String, Value>) -> bool {
     for (field_name, filter_value) in filters {
         if let Some(cv) = row.get(field_name)
-            && !cv.eq_json(filter_value) {
-                return false;
-            }
+            && !cv.eq_json(filter_value)
+        {
+            return false;
+        }
     }
     true
 }

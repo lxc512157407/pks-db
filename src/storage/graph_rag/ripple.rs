@@ -85,9 +85,11 @@ fn ripple_bfs(
 
         // 已访问且分数更高则跳过
         if let Some(&(existing_score, existing_hops)) = visited.get(&entity)
-            && existing_score >= score && existing_hops <= hops {
-                continue;
-            }
+            && existing_score >= score
+            && existing_hops <= hops
+        {
+            continue;
+        }
 
         // 热点加成
         let deg = sketch.query_degree(&entity);
@@ -159,9 +161,11 @@ fn expand_neighbors(
 
         // 与 ripple_bfs 一致：已访问且分数更高、跳数更少则跳过
         if let Some(&(existing_score, existing_hops)) = visited.get(&neighbor)
-            && existing_score >= next_score && existing_hops <= hops + 1 {
-                continue;
-            }
+            && existing_score >= next_score
+            && existing_hops <= hops + 1
+        {
+            continue;
+        }
         queue.push_back((neighbor, next_score, hops + 1));
     }
 }

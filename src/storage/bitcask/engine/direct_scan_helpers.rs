@@ -51,13 +51,7 @@ impl super::PksEngine {
 
             // x86_64 预取下一条记录（同 region 时）
             #[cfg(target_arch = "x86_64")]
-            self.prefetch_next_record(
-                i,
-                &sorted_offsets,
-                current_region,
-                mmap_len,
-                &mmap_arc,
-            );
+            self.prefetch_next_record(i, &sorted_offsets, current_region, mmap_len, &mmap_arc);
 
             let start = offset as usize;
             if start >= mmap_len {
@@ -104,12 +98,13 @@ impl super::PksEngine {
         Option<std::sync::Arc<crate::storage::bitcask::journal::MmapState>>,
         usize,
     ) {
-        let journal = self.regions.get_journal(region_id).ok_or_else(|| {
-            EngineError::Corrupted {
+        let journal = self
+            .regions
+            .get_journal(region_id)
+            .ok_or_else(|| EngineError::Corrupted {
                 offset: region_id as u64,
                 reason: format!("region {} not found", region_id),
-            }
-        });
+            });
         let journal = match journal {
             Ok(j) => j,
             Err(_) => return (None, 0),
@@ -165,10 +160,7 @@ impl super::PksEngine {
             return;
         }
         let vref = VLogRef {
-            segment_id: u16::from_le_bytes([
-                slice[vlog_ref_start],
-                slice[vlog_ref_start + 1],
-            ]),
+            segment_id: u16::from_le_bytes([slice[vlog_ref_start], slice[vlog_ref_start + 1]]),
             offset: u32::from_le_bytes([
                 slice[vlog_ref_start + 2],
                 slice[vlog_ref_start + 3],
@@ -211,8 +203,7 @@ impl super::PksEngine {
         if slice.len() >= value_end && value_len > 0 {
             let value_bytes = &slice[value_start..value_end];
             let fmt = value_bytes[0];
-            if value_bytes.len() > 9
-                && (fmt == format::FORMAT_BINCODE || fmt == format::FORMAT_V2)
+            if value_bytes.len() > 9 && (fmt == format::FORMAT_BINCODE || fmt == format::FORMAT_V2)
             {
                 let key = i64::from_le_bytes(value_bytes[1..9].try_into().unwrap());
                 f(key, fmt, &value_bytes[9..]);

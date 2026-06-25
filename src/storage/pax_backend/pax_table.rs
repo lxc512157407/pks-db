@@ -115,9 +115,10 @@ impl PaxTable {
 
         // 已旋转的列式块：key_index 定位 (block_idx, offset)，O(1) 索引 + 单行旋转。
         if let Some(&(block_idx, offset)) = self.key_index.get(&key)
-            && let Some(block) = self.blocks.get(block_idx) {
-                return block.get_row(offset, &self.field_names);
-            }
+            && let Some(block) = self.blocks.get(block_idx)
+        {
+            return block.get_row(offset, &self.field_names);
+        }
 
         None
     }
@@ -128,23 +129,26 @@ impl PaxTable {
 
         if let Some(&(block_idx, offset)) = self.key_index.get(&key)
             && let Some(block) = self.blocks.get_mut(block_idx)
-                && offset < block.row_count && !block.deleted[offset] {
-                    for (field_name, new_value) in updates {
-                        if let Some(&col_idx) = self.field_index.get(field_name)
-                            && col_idx < block.columns.len() {
-                                let col = &mut block.columns[col_idx];
-                                let cv = super::utils::json_to_column_value(new_value);
-                                if offset < col.data.len() {
-                                    col.data[offset] = cv;
-                                    col.null_bitmap[offset] = col.data[offset].is_null();
-                                    col.zone_map = Some(super::utils::compute_zone_map(&col.data));
-                                    self.dirty.mark_dirty(col_idx);
-                                }
-                            }
+            && offset < block.row_count
+            && !block.deleted[offset]
+        {
+            for (field_name, new_value) in updates {
+                if let Some(&col_idx) = self.field_index.get(field_name)
+                    && col_idx < block.columns.len()
+                {
+                    let col = &mut block.columns[col_idx];
+                    let cv = super::utils::json_to_column_value(new_value);
+                    if offset < col.data.len() {
+                        col.data[offset] = cv;
+                        col.null_bitmap[offset] = col.data[offset].is_null();
+                        col.zone_map = Some(super::utils::compute_zone_map(&col.data));
+                        self.dirty.mark_dirty(col_idx);
                     }
-                    self.block_dirty.mark_block_dirty(block_idx);
-                    return true;
                 }
+            }
+            self.block_dirty.mark_block_dirty(block_idx);
+            return true;
+        }
         false
     }
 
@@ -154,12 +158,14 @@ impl PaxTable {
 
         if let Some(&(block_idx, offset)) = self.key_index.get(&key)
             && let Some(block) = self.blocks.get_mut(block_idx)
-                && offset < block.row_count && !block.deleted[offset] {
-                    block.deleted[offset] = true;
-                    self.key_index.remove(&key);
-                    self.block_dirty.mark_block_dirty(block_idx);
-                    return true;
-                }
+            && offset < block.row_count
+            && !block.deleted[offset]
+        {
+            block.deleted[offset] = true;
+            self.key_index.remove(&key);
+            self.block_dirty.mark_block_dirty(block_idx);
+            return true;
+        }
         false
     }
 }

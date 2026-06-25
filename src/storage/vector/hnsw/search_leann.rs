@@ -169,8 +169,7 @@ impl HnswIndex {
             .filter_map(|(nid, _)| self.rerank_single_candidate_leann(query, *nid))
             .collect();
 
-        final_results
-            .sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        final_results.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
         final_results.truncate(k);
         final_results
     }
@@ -178,11 +177,7 @@ impl HnswIndex {
     /// 对单个候选执行精确 rerank（B134: 支持已驱逐向量的外部加载）
     ///
     /// 节点向量存在则直接计算；已驱逐则通过 vector_loader 回调按需加载。
-    fn rerank_single_candidate_leann(
-        &self,
-        query: &[f32],
-        nid: NodeId,
-    ) -> Option<(VectorId, f32)> {
+    fn rerank_single_candidate_leann(&self, query: &[f32], nid: NodeId) -> Option<(VectorId, f32)> {
         let node = self.nodes.get(nid as usize)?.as_ref()?;
         // B134: 如果向量已驱逐（空），通过 loader 按需加载
         if !node.vector.is_empty() {

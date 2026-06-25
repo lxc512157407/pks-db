@@ -271,6 +271,8 @@ impl CryptoGuard {
             .map(|items| items.into_iter().map(|(key, enc, _)| (key, enc)).collect())
     }
 
+    // 三元组（key, versioned_encapsulation, version）为一次性包装输出，语义紧凑不宜拆
+    #[allow(clippy::type_complexity)]
     pub fn batch_wrap_key_versioned(
         &self,
         user_ids: &[&[u8]],

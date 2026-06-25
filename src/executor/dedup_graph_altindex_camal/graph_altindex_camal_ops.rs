@@ -127,9 +127,10 @@ impl DsqpExecutor {
                     && let (Some(k), Some(v)) = (
                         map.get("key").and_then(|v| v.as_i64()),
                         map.get("value").and_then(|v| v.as_u64()),
-                    ) {
-                        idx.insert(k, v as usize);
-                    }
+                    )
+                {
+                    idx.insert(k, v as usize);
+                }
             }
         }
 

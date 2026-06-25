@@ -113,9 +113,10 @@ impl VamanaGraph {
             let dist = -neg_dist;
             if best.len() >= k
                 && let Some(std::cmp::Reverse((OrderedFloat(furthest), _))) = best.peek()
-                    && dist > -*furthest {
-                        break;
-                    }
+                && dist > -*furthest
+            {
+                break;
+            }
             // B13: 防御 node_idx 越界
             if (node_idx as usize) >= n {
                 continue;
@@ -227,9 +228,10 @@ impl VamanaGraph {
             let dist = -neg_dist;
             if best.len() >= k
                 && let Some(std::cmp::Reverse((OrderedFloat(furthest), _))) = best.peek()
-                    && dist > -*furthest {
-                        break;
-                    }
+                && dist > -*furthest
+            {
+                break;
+            }
             // B13: 防御 node_idx 越界
             if (node_idx as usize) >= n {
                 continue;

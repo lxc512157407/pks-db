@@ -1,3 +1,6 @@
+// test module 位于文件开头（从 dispatch.rs 拆分时的历史结构），非 test items 在其后
+#![allow(clippy::items_after_test_module)]
+
 #[cfg(test)]
 mod tests {
     use super::record_lai_query;
@@ -220,18 +223,20 @@ impl DsqpExecutor {
 
         if let (Some(total), Some(page), Some(page_size)) =
             (response.total, response.page, response.page_size)
-            && page_size > 0 {
-                response.has_more = Some((page * page_size) < total);
-            }
+            && page_size > 0
+        {
+            response.has_more = Some((page * page_size) < total);
+        }
     }
 
     /// 幂等结果缓存
     fn handle_cache_and_idempotent(&self, req: &DsqpRequest, response: &mut DsqpResponse) {
         if let Some(ref key) = req.idempotency_key
-            && let Ok(mut cache) = self.idempotency_cache().write() {
-                cache.retain(|_, (_, ts)| ts.elapsed().as_secs() < 86400);
-                cache.insert(key.clone(), (response.clone(), std::time::Instant::now()));
-            }
+            && let Ok(mut cache) = self.idempotency_cache().write()
+        {
+            cache.retain(|_, (_, ts)| ts.elapsed().as_secs() < 86400);
+            cache.insert(key.clone(), (response.clone(), std::time::Instant::now()));
+        }
     }
 
     /// 写操作事件推送（Observer 模式）

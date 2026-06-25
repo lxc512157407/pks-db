@@ -1,3 +1,4 @@
+#![allow(clippy::cognitive_complexity)]
 //! Plan 18 P2.0 Golden Test — GPU 模块功能保全基线
 //!
 //! 固定输入→固定输出断言，确保 Phase 2（Vulkan 外迁 pks-gpu-backend）后功能等价。

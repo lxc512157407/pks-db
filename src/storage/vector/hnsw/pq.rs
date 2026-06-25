@@ -10,7 +10,7 @@
 //! - search_with_rerank: PQ 加速搜索（粗筛用 PQ 距离 + 精排用原始向量）
 //! - is_pq_enabled / pq_memory_savings: 查询方法
 
-use super::types::{HnswIndex, VectorId};
+use super::types::{HnswIndex, NodeId, VectorId};
 
 impl HnswIndex {
     /// 启用 PQ 压缩：训练码本并编码所有已有向量
@@ -137,6 +137,166 @@ impl HnswIndex {
         }
     }
 
+    /// 构建 PQ 查找表：每段质心到子查询向量的距离平方
+    fn build_pq_query_tables(
+        &self,
+        query: &[f32],
+        codebooks: &[Vec<Vec<f32>>],
+        pq_m: usize,
+    ) -> Vec<Vec<f32>> {
+        let sub_dim = self.config.dim / pq_m;
+        (0..pq_m)
+            .map(|sub| {
+                let start = sub * sub_dim;
+                let sub_query = &query[start..start + sub_dim];
+                codebooks[sub]
+                    .iter()
+                    .map(|centroid| {
+                        sub_query
+                            .iter()
+                            .zip(centroid.iter())
+                            .map(|(x, y)| (x - y) * (x - y))
+                            .sum()
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// 计算节点距离：有 PQ 码则查表，无则回退精确距离
+    fn pq_or_exact_dist(
+        &self,
+        node_id: NodeId,
+        query: &[f32],
+        pq_dist: &impl Fn(&[u8]) -> f32,
+    ) -> Option<f32> {
+        let node = self.nodes.get(node_id as usize)?.as_ref()?;
+        Some(match node.pq_code.as_ref() {
+            Some(code) => pq_dist(code),
+            None => super::super::distance::distance(query, &node.vector, self.config.metric),
+        })
+    }
+
+    /// 扫描邻居并入队候选集/结果集（beam search 内层循环）
+    // HNSW 图遍历需独立操作候选堆/结果堆/访问位集/距离函数，参数为算法本质需求
+    #[allow(clippy::too_many_arguments)]
+    fn pq_scan_neighbors(
+        &self,
+        neighbors: &[NodeId],
+        query: &[f32],
+        pq_dist: &impl Fn(&[u8]) -> f32,
+        visited: &mut crate::storage::vector::hnsw_ops::BitSet,
+        candidates: &mut std::collections::BinaryHeap<super::super::distance::DistNodeMin>,
+        result: &mut std::collections::BinaryHeap<super::super::distance::DistNode>,
+        ef: usize,
+    ) {
+        for &nb in neighbors {
+            if visited.set(nb) {
+                continue;
+            }
+            // 节点不存在时跳过（B14 防御损坏的 PQ 码）
+            let Some(dist) = self.pq_or_exact_dist(nb, query, pq_dist) else {
+                continue;
+            };
+            let furthest = result.peek().map_or(f32::MAX, |dn| dn.dist);
+            if result.len() < ef || dist < furthest {
+                candidates.push(super::super::distance::DistNodeMin { dist, node_id: nb });
+                result.push(super::super::distance::DistNode { dist, node_id: nb });
+                if result.len() > ef {
+                    result.pop();
+                }
+            }
+        }
+    }
+
+    /// 第 0 层 beam search（PQ 近似距离版）：返回 ef 大小的结果堆
+    fn pq_beam_search_layer0(
+        &self,
+        query: &[f32],
+        query_tables: &[Vec<f32>],
+        pq_m: usize,
+        curr_ep: NodeId,
+        ef: usize,
+    ) -> Option<std::collections::BinaryHeap<super::super::distance::DistNode>> {
+        use super::super::distance::{DistNode, DistNodeMin};
+        use crate::storage::vector::hnsw_ops::BitSet;
+        use std::collections::BinaryHeap;
+
+        // PQ 距离函数：从查找表快速计算（B14: 防御损坏的 PQ 码越界）
+        let pq_dist = |code: &[u8]| -> f32 {
+            code.iter()
+                .take(pq_m)
+                .enumerate()
+                .filter_map(|(sub, &code_val)| {
+                    let idx = code_val as usize;
+                    query_tables.get(sub).and_then(|t| t.get(idx)).copied()
+                })
+                .sum()
+        };
+
+        let mut visited = BitSet::with_capacity(self.nodes.len().max(64));
+        let ep_dist = self.pq_or_exact_dist(curr_ep, query, &pq_dist)?;
+
+        let mut candidates = BinaryHeap::<DistNodeMin>::new();
+        let mut result = BinaryHeap::<DistNode>::new();
+
+        visited.set(curr_ep);
+        candidates.push(DistNodeMin {
+            dist: ep_dist,
+            node_id: curr_ep,
+        });
+        result.push(DistNode {
+            dist: ep_dist,
+            node_id: curr_ep,
+        });
+
+        while let Some(cand) = candidates.pop() {
+            let furthest = result.peek().map_or(f32::MAX, |dn| dn.dist);
+            if cand.dist > furthest && result.len() >= ef {
+                break;
+            }
+
+            let Some(neighbors) = self.get_neighbors_layer(cand.node_id, 0) else {
+                continue;
+            };
+            if neighbors.is_empty() {
+                continue;
+            }
+
+            self.pq_scan_neighbors(
+                &neighbors,
+                query,
+                &pq_dist,
+                &mut visited,
+                &mut candidates,
+                &mut result,
+                ef,
+            );
+        }
+        Some(result)
+    }
+
+    /// 精排：对 beam search 候选用原始向量精确 rerank，返回 top-K
+    fn rerank_candidates(
+        &self,
+        candidates: &std::collections::BinaryHeap<super::super::distance::DistNode>,
+        query: &[f32],
+        k: usize,
+    ) -> Vec<(VectorId, f32)> {
+        let mut result: Vec<(VectorId, f32)> = candidates
+            .iter()
+            .filter_map(|dn| {
+                let node = self.nodes.get(dn.node_id as usize)?.as_ref()?;
+                let exact_dist =
+                    super::super::distance::distance(query, &node.vector, self.config.metric);
+                Some((node.id, exact_dist))
+            })
+            .collect();
+        result.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        result.truncate(k);
+        result
+    }
+
     /// PQ 加速搜索：PQ 近似距离做图遍历 + 精确距离精排（Flash, SIGMOD 2025）
     ///
     /// 两阶段流程：
@@ -159,41 +319,12 @@ impl HnswIndex {
             None => return self.search(query, k),
         };
         let pq_m = self.config.pq_m;
-        let sub_dim = self.config.dim / pq_m;
-
-        // 预计算 query 的 PQ 查找表
-        let mut query_tables: Vec<Vec<f32>> = Vec::with_capacity(pq_m);
-        for (sub, codebook) in codebooks.iter().enumerate().take(pq_m) {
-            let start = sub * sub_dim;
-            let sub_query = &query[start..start + sub_dim];
-            let table: Vec<f32> = codebook
-                .iter()
-                .map(|centroid| {
-                    sub_query
-                        .iter()
-                        .zip(centroid.iter())
-                        .map(|(x, y)| (x - y) * (x - y))
-                        .sum()
-                })
-                .collect();
-            query_tables.push(table);
-        }
-
-        // PQ 距离函数：从查找表快速计算
-        let pq_dist = |code: &[u8]| -> f32 {
-            let mut dist = 0.0f32;
-            for sub in 0..pq_m {
-                // B14: 防御损坏的 PQ 码越界
-                let code_val = code[sub] as usize;
-                if code_val < query_tables[sub].len() {
-                    dist += query_tables[sub][code_val];
-                }
-            }
-            dist
-        };
-
         let ef = self.config.ef_search.max(k);
 
+        // 预计算 query 的 PQ 查找表
+        let query_tables = self.build_pq_query_tables(query, codebooks, pq_m);
+
+        // 从顶层贪心下降到第 0 层入口点
         let mut curr_ep = ep;
         for l in (1..=self.max_level).rev() {
             if let Some(nearest) = self.greedy_closest(query, curr_ep, l) {
@@ -201,92 +332,14 @@ impl HnswIndex {
             }
         }
 
-        // 第 0 层 beam search 用 PQ 距离
-        let candidates = {
-            use super::super::distance::{DistNode, DistNodeMin};
-            use crate::storage::vector::hnsw_ops::BitSet;
-            use std::collections::BinaryHeap;
-
-            let mut visited = BitSet::with_capacity(self.nodes.len().max(64));
-
-            let ep_dist = match self.nodes.get(curr_ep as usize).and_then(|o| o.as_ref()) {
-                Some(node) => match node.pq_code.as_ref() {
-                    Some(code) => pq_dist(code),
-                    None => {
-                        super::super::distance::distance(query, &node.vector, self.config.metric)
-                    }
-                },
-                None => return vec![],
-            };
-
-            let mut candidates = BinaryHeap::<DistNodeMin>::new();
-            let mut result = BinaryHeap::<DistNode>::new();
-
-            visited.set(curr_ep);
-            candidates.push(DistNodeMin {
-                dist: ep_dist,
-                node_id: curr_ep,
-            });
-            result.push(DistNode {
-                dist: ep_dist,
-                node_id: curr_ep,
-            });
-
-            while let Some(cand) = candidates.pop() {
-                let furthest_dist = result.peek().map_or(f32::MAX, |dn| dn.dist);
-                if cand.dist > furthest_dist && result.len() >= ef {
-                    break;
-                }
-
-                let neighbors = match self.get_neighbors_layer(cand.node_id, 0) {
-                    Some(neighbors) if !neighbors.is_empty() => neighbors,
-                    _ => continue,
-                };
-
-                for &nb in &neighbors {
-                    if visited.set(nb) {
-                        continue;
-                    }
-                    let node = match self.nodes.get(nb as usize).and_then(|o| o.as_ref()) {
-                        Some(n) => n,
-                        None => continue,
-                    };
-
-                    let dist = match node.pq_code.as_ref() {
-                        Some(code) => pq_dist(code),
-                        None => super::super::distance::distance(
-                            query,
-                            &node.vector,
-                            self.config.metric,
-                        ),
-                    };
-
-                    let furthest_dist = result.peek().map_or(f32::MAX, |dn| dn.dist);
-                    if result.len() < ef || dist < furthest_dist {
-                        candidates.push(DistNodeMin { dist, node_id: nb });
-                        result.push(DistNode { dist, node_id: nb });
-                        if result.len() > ef {
-                            result.pop();
-                        }
-                    }
-                }
-            }
-            result
+        // 第 0 层 beam search（PQ 距离）
+        let candidates = match self.pq_beam_search_layer0(query, &query_tables, pq_m, curr_ep, ef) {
+            Some(r) => r,
+            None => return vec![],
         };
 
         // 第二阶段：对候选用原始向量精确 rerank
-        let mut result: Vec<(VectorId, f32)> = candidates
-            .iter()
-            .filter_map(|dn| {
-                let node = self.nodes.get(dn.node_id as usize)?.as_ref()?;
-                let exact_dist =
-                    super::super::distance::distance(query, &node.vector, self.config.metric);
-                Some((node.id, exact_dist))
-            })
-            .collect();
-        result.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-        result.truncate(k);
-        result
+        self.rerank_candidates(&candidates, query, k)
     }
 
     /// 返回 PQ 压缩是否已启用

@@ -55,9 +55,10 @@ pub fn batch_distance(query: &[f32], data: &[f32], dim: usize) -> Vec<f32> {
     #[cfg(feature = "gpu")]
     {
         if let Some(result) = with_gpu_lock(|ctx| ctx.batch_distance_l2(query, data, dim))
-            && let Ok(distances) = result {
-                return distances;
-            }
+            && let Ok(distances) = result
+        {
+            return distances;
+        }
     }
     batch_distance_cpu(query, data, dim)
 }
@@ -93,13 +94,14 @@ pub fn batch_sm2_scalar_mul(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> 
     #[cfg(feature = "gpu")]
     {
         if let Some(result) = with_gpu_lock(|ctx| ctx.batch_sm2_scalar_mul(scalars, base_x, base_y))
-            && let Ok((rx, ry, ri)) = result {
-                return Sm2MulResult {
-                    result_x: rx,
-                    result_y: ry,
-                    result_inf: ri,
-                };
-            }
+            && let Ok((rx, ry, ri)) = result
+        {
+            return Sm2MulResult {
+                result_x: rx,
+                result_y: ry,
+                result_inf: ri,
+            };
+        }
     }
     batch_sm2_scalar_mul_cpu(scalars, base_x, base_y)
 }
@@ -151,13 +153,14 @@ pub fn batch_sm9_scalar_mul(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> 
     #[cfg(feature = "gpu")]
     {
         if let Some(result) = with_gpu_lock(|ctx| ctx.batch_sm9_scalar_mul(scalars, base_x, base_y))
-            && let Ok((rx, ry, ri)) = result {
-                return Sm9MulResult {
-                    result_x: rx,
-                    result_y: ry,
-                    result_inf: ri,
-                };
-            }
+            && let Ok((rx, ry, ri)) = result
+        {
+            return Sm9MulResult {
+                result_x: rx,
+                result_y: ry,
+                result_inf: ri,
+            };
+        }
     }
     batch_sm9_scalar_mul_cpu(scalars, base_x, base_y)
 }
@@ -209,9 +212,10 @@ pub fn batch_sm3_hash(messages: &[u32]) -> Vec<u32> {
     #[cfg(feature = "gpu")]
     {
         if let Some(result) = with_gpu_lock(|ctx| ctx.batch_sm3_hash(messages))
-            && let Ok(hashes) = result {
-                return hashes;
-            }
+            && let Ok(hashes) = result
+        {
+            return hashes;
+        }
     }
     batch_sm3_hash_cpu(messages)
 }

@@ -94,9 +94,10 @@ impl super::PksEngine {
                     }
                 });
             if res.is_err()
-                && let Ok(Some(value)) = self.read_value_at(offset, expected_ns) {
-                    f(&value);
-                }
+                && let Ok(Some(value)) = self.read_value_at(offset, expected_ns)
+            {
+                f(&value);
+            }
         }
         Ok(())
     }

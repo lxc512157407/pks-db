@@ -282,7 +282,10 @@ fn sm9_different_ids_produce_different_signatures() {
         Err(_) => return,
     };
 
-    if let (Ok(s1), Ok(s2)) = (Sm9Signature::sign(&key1, msg), Sm9Signature::sign(&key2, msg)) {
+    if let (Ok(s1), Ok(s2)) = (
+        Sm9Signature::sign(&key1, msg),
+        Sm9Signature::sign(&key2, msg),
+    ) {
         // 不同用户的签名 h 不同（概率极高）
         // 注意：h 本身是哈希值，巧合相同的概率可忽略
         let _different = s1.h != s2.h; // 不断言，只是覆盖路径

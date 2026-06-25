@@ -56,7 +56,7 @@ fn b82_densify_preserves_similarity_computation() {
 
     // Assert — 相似文本应有较高相似度，densify 兜底不破坏计算
     assert!(
-        sim >= 0.0 && sim <= 1.0,
+        (0.0..=1.0).contains(&sim),
         "相似度应在 [0,1] 范围内，实际: {}",
         sim
     );

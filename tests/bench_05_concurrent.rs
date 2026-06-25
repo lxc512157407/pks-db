@@ -1,3 +1,6 @@
+// 测试函数含大量 arrange/assert 分支，cognitive_complexity 阈值 10 对测试过严
+#![allow(clippy::cognitive_complexity)]
+
 /// PKS-DB 标准性能基准测试 - 第五部分：并发与混合负载
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::storage::bitcask_backend::BitcaskBackend;

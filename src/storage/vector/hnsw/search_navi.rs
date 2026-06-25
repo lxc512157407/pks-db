@@ -174,6 +174,8 @@ impl HnswIndex {
     /// 扩展单个候选的邻居：遍历邻居并入队候选/结果集
     ///
     /// 邻居满足过滤条件时同时进入结果集（按 k*3 容量维护）。
+    // HNSW 过滤搜索需独立操作候选堆/结果堆/访问位集/过滤谓词，参数为算法本质需求
+    #[allow(clippy::too_many_arguments)]
     fn expand_filtered_neighbors<F>(
         &self,
         node_id: NodeId,
@@ -190,14 +192,14 @@ impl HnswIndex {
             && !neighbors.is_empty()
         {
             for &nb in &neighbors {
-                self.try_add_filtered_candidate(
-                    nb, query, filter, visited, candidates, result, k,
-                );
+                self.try_add_filtered_candidate(nb, query, filter, visited, candidates, result, k);
             }
         }
     }
 
     /// 尝试将单个邻居加入过滤搜索的候选集，满足过滤则同时加入结果集
+    // HNSW 过滤搜索需独立操作候选堆/结果堆/访问位集/过滤谓词，参数为算法本质需求
+    #[allow(clippy::too_many_arguments)]
     fn try_add_filtered_candidate<F>(
         &self,
         nb: NodeId,

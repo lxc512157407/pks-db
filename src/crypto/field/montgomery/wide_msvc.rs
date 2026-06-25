@@ -32,9 +32,9 @@ unsafe fn add_product_adx(r: &mut [u64; 8], offset: usize, a: u64, b: u64) {
 unsafe fn mul_wide_bmi2_adx_msvc_unchecked(a: &[u64; 4], b: &[u64; 4]) -> [u64; 8] {
     unsafe {
         let mut r = [0u64; 8];
-        for i in 0..4 {
-            for j in 0..4 {
-                add_product_adx(&mut r, i + j, a[i], b[j]);
+        for (i, ai) in a.iter().enumerate() {
+            for (j, bj) in b.iter().enumerate() {
+                add_product_adx(&mut r, i + j, *ai, *bj);
             }
         }
         r

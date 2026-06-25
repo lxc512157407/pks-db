@@ -85,10 +85,11 @@ impl ColumnarTable {
 
             // COL2 修复：如果当前块刚满，自动计算 Zone Map + 选择最优编码
             if blocks.last().map(|b| b.is_full()).unwrap_or(false)
-                && let Some(block) = blocks.last_mut() {
-                    block.compute_zone_map();
-                    block.auto_encode();
-                }
+                && let Some(block) = blocks.last_mut()
+            {
+                block.compute_zone_map();
+                block.auto_encode();
+            }
         }
         self.row_count += 1;
     }
@@ -117,10 +118,11 @@ impl ColumnarTable {
         for col_def in &self.schema.columns {
             if let Some(blocks) = self.columns.get(&col_def.name)
                 && let Some(block) = blocks.get(block_idx)
-                    && let Some(value) = block.get(offset) {
-                        result.insert(col_def.name.clone(), value.clone());
-                        continue;
-                    }
+                && let Some(value) = block.get(offset)
+            {
+                result.insert(col_def.name.clone(), value.clone());
+                continue;
+            }
             result.insert(col_def.name.clone(), ColumnValue::Null);
         }
         Some(result)
@@ -176,10 +178,11 @@ impl ColumnarTable {
             for block in blocks {
                 // Zone Map 剪枝：如果块范围与查询范围无交集，跳过整个块
                 if let Some(ref zm) = block.zone_map
-                    && !zm.overlaps_range(low, high) {
-                        base += block.row_count;
-                        continue;
-                    }
+                    && !zm.overlaps_range(low, high)
+                {
+                    base += block.row_count;
+                    continue;
+                }
                 for (i, val) in block.data.iter().enumerate() {
                     // 逐行检查值是否在 [low, high] 范围内
                     let in_range = match (val.as_f64(), low.as_f64(), high.as_f64()) {

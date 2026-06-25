@@ -94,13 +94,15 @@ impl PdxStore {
 
         // 使用 get() 采样首块首维度，验证列式布局正确性
         if let Some(first_block) = self.blocks.first()
-            && first_block.num_vectors > 0 && first_block.dimensions > 0 {
-                let _sample = first_block.get(0, 0);
-                tracing::trace!(
-                    first_dim_sample = first_block.get(0, 0),
-                    "PDX 列式布局首元素采样"
-                );
-            }
+            && first_block.num_vectors > 0
+            && first_block.dimensions > 0
+        {
+            let _sample = first_block.get(0, 0);
+            tracing::trace!(
+                first_dim_sample = first_block.get(0, 0),
+                "PDX 列式布局首元素采样"
+            );
+        }
 
         super::layout::PdxStats {
             total_vectors: self.len(),
@@ -207,11 +209,7 @@ pub(crate) fn pdx_process_single_dimension(
 }
 
 /// 应用阈值剪枝（抽出自包含函数）
-pub(crate) fn pdx_apply_threshold_prune(
-    candidates: &[(u64, f32)],
-    pruned: &mut [bool],
-    k: usize,
-) {
+pub(crate) fn pdx_apply_threshold_prune(candidates: &[(u64, f32)], pruned: &mut [bool], k: usize) {
     if candidates.len() <= k * 2 {
         return;
     }

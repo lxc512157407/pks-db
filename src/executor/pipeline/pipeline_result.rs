@@ -4,6 +4,9 @@
 //! 将 PipelineResult 转换为 HashMap<String, serde_json::Value>，
 //! 以便嵌入 DsqpResponse.data 返回给调用方。
 
+// test module 位于文件中部（拆分历史），后面有 impl 代码
+#![allow(clippy::items_after_test_module)]
+
 use super::super::DsqpExecutor;
 use crate::storage::pipeline::{PipelineResult, PipelineStatus};
 use serde::Serialize;

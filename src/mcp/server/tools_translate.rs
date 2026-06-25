@@ -26,26 +26,27 @@ pub(crate) fn translate_filter_value(v: &Value) -> Value {
         Value::Object(map) => {
             // 逻辑运算符 $and/$or/$nor：递归翻译嵌套元素
             for logical in &["$and", "$or", "$nor"] {
-                if map.len() == 1 && map.contains_key(*logical)
-                    && let Some(arr) = map[*logical].as_array() {
-                        let new_arr: Vec<Value> = arr
-                            .iter()
-                            .map(|item| match item {
-                                Value::Object(m) => {
-                                    let translated: HashMap<String, Value> = m
-                                        .iter()
-                                        .map(|(k, v)| (k.clone(), translate_filter_value(v)))
-                                        .collect();
-                                    serde_json::to_value(&translated)
-                                        .unwrap_or_else(|_| item.clone())
-                                }
-                                _ => item.clone(),
-                            })
-                            .collect();
-                        let mut new_map = serde_json::Map::new();
-                        new_map.insert((*logical).to_string(), Value::Array(new_arr));
-                        return Value::Object(new_map);
-                    }
+                if map.len() == 1
+                    && map.contains_key(*logical)
+                    && let Some(arr) = map[*logical].as_array()
+                {
+                    let new_arr: Vec<Value> = arr
+                        .iter()
+                        .map(|item| match item {
+                            Value::Object(m) => {
+                                let translated: HashMap<String, Value> = m
+                                    .iter()
+                                    .map(|(k, v)| (k.clone(), translate_filter_value(v)))
+                                    .collect();
+                                serde_json::to_value(&translated).unwrap_or_else(|_| item.clone())
+                            }
+                            _ => item.clone(),
+                        })
+                        .collect();
+                    let mut new_map = serde_json::Map::new();
+                    new_map.insert((*logical).to_string(), Value::Array(new_arr));
+                    return Value::Object(new_map);
+                }
             }
 
             // $not：递归翻译

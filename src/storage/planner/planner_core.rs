@@ -184,9 +184,9 @@ impl QueryPlanner {
                         && (cond.get("$or").is_some()
                             || cond.get("$and").is_some()
                             || cond.get("$not").is_some())
-                        {
-                            return false;
-                        }
+                    {
+                        return false;
+                    }
                 }
             }
         }

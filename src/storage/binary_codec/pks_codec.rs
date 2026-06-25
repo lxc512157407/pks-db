@@ -16,7 +16,7 @@
 //! 属于 PKS-DB 双模式数据库特性（文档型 / 关系型），**不走本适配层**，
 //! 它们由 `types.rs` / `fast_scan.rs` 的自研二进制编码处理。
 
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{Serialize, de::DeserializeOwned};
 
 use crate::error::{PksError, PksResult};
 

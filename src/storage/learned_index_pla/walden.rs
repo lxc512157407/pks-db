@@ -64,10 +64,11 @@ impl WaldenIndex {
 
         // 精确映射路径
         if let Some(&(_, weight)) = self.exact_map.get(&key_bits)
-            && weight > 0.5 {
-                // 热点 key 直接返回，无 last-mile
-                return (self.exact_map.get(&key_bits).unwrap().0, false);
-            }
+            && weight > 0.5
+        {
+            // 热点 key 直接返回，无 last-mile
+            return (self.exact_map.get(&key_bits).unwrap().0, false);
+        }
 
         let (pos, _) = self.pla.predict(key);
         (pos, true)

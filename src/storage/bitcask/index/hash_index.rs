@@ -143,9 +143,10 @@ impl Index {
             let inner = shard.inner.read();
             for slot in inner.slots.iter() {
                 if let Some(snap) = slot.read()
-                    && snap.state == STATE_OCCUPIED {
-                        offsets.push(snap.offset);
-                    }
+                    && snap.state == STATE_OCCUPIED
+                {
+                    offsets.push(snap.offset);
+                }
             }
             let overflow = inner.overflow();
             for entries in overflow.values() {
@@ -187,9 +188,10 @@ impl Index {
             let inner = shard.inner.read();
             for slot in inner.slots.iter() {
                 if let Some(snap) = slot.read()
-                    && snap.state == STATE_OCCUPIED {
-                        entries.push((snap.hash, snap.offset));
-                    }
+                    && snap.state == STATE_OCCUPIED
+                {
+                    entries.push((snap.hash, snap.offset));
+                }
             }
             for (h, vec) in inner.overflow().iter() {
                 for (_, off) in vec {
@@ -207,9 +209,10 @@ impl Index {
             let inner = shard.inner.read();
             for slot in inner.slots.iter() {
                 if let Some(snap) = slot.read()
-                    && snap.state == STATE_OCCUPIED {
-                        count += 1;
-                    }
+                    && snap.state == STATE_OCCUPIED
+                {
+                    count += 1;
+                }
             }
             for entries in inner.overflow().values() {
                 count += entries.len();

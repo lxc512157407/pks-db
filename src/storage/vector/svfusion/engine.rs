@@ -1,5 +1,5 @@
 //! 实现成熟度: [Partial]
-use super::super::distance::{distance, DistanceMetric};
+use super::super::distance::{DistanceMetric, distance};
 use super::super::hnsw::VectorId;
 use super::types::{Device, SVFusionConfig, SVFusionData, SVFusionStats};
 /// SVFusionEngine 核心实现
@@ -76,7 +76,11 @@ impl SVFusionEngine {
     }
 
     /// GPU 路径：预取所有向量到连续内存，批量计算点积
-    fn batch_distance_gpu(&mut self, query: &[f32], candidates: &[VectorId]) -> Vec<(VectorId, f32)> {
+    fn batch_distance_gpu(
+        &mut self,
+        query: &[f32],
+        candidates: &[VectorId],
+    ) -> Vec<(VectorId, f32)> {
         self.data.stats.gpu_distance_count += candidates.len();
         let batch = self.data.config.gpu_batch_size.max(64);
         let mut results = Vec::with_capacity(candidates.len());
@@ -97,7 +101,12 @@ impl SVFusionEngine {
     }
 
     /// CPU 路径：中等批量，逐元素迭代（模拟 CPU 缓存行友好访问）
-    fn batch_distance_cpu(&mut self, query: &[f32], candidates: &[VectorId], metric: DistanceMetric) -> Vec<(VectorId, f32)> {
+    fn batch_distance_cpu(
+        &mut self,
+        query: &[f32],
+        candidates: &[VectorId],
+        metric: DistanceMetric,
+    ) -> Vec<(VectorId, f32)> {
         self.data.stats.cpu_distance_count += candidates.len();
         let batch = 16;
         let mut results = Vec::with_capacity(candidates.len());
@@ -113,7 +122,11 @@ impl SVFusionEngine {
     }
 
     /// Disk 路径：小批量 + 模拟 I/O 延迟（预取开销）
-    fn batch_distance_disk(&mut self, query: &[f32], candidates: &[VectorId]) -> Vec<(VectorId, f32)> {
+    fn batch_distance_disk(
+        &mut self,
+        query: &[f32],
+        candidates: &[VectorId],
+    ) -> Vec<(VectorId, f32)> {
         self.data.stats.disk_prefetch_count += candidates.len();
         let batch = 4;
         let mut results = Vec::with_capacity(candidates.len());

@@ -144,16 +144,17 @@ impl HnswIndex {
     pub(super) fn get_neighbors_layer(&self, node_id: NodeId, layer: usize) -> Option<Vec<u32>> {
         // 1. 尝试从压缩缓存解压
         if let Some(cache) = &self.compressed_neighbor_cache
-            && let Some(cnl) = cache.get(&node_id) {
-                let mut decompressed = cnl.decompress_layer(layer);
-                // 惰性清理：过滤已删除节点的引用
-                if !self.tombstoned_nodes.is_empty() {
-                    decompressed.retain(|x| !self.tombstoned_nodes.contains(x));
-                }
-                if !decompressed.is_empty() {
-                    return Some(decompressed);
-                }
+            && let Some(cnl) = cache.get(&node_id)
+        {
+            let mut decompressed = cnl.decompress_layer(layer);
+            // 惰性清理：过滤已删除节点的引用
+            if !self.tombstoned_nodes.is_empty() {
+                decompressed.retain(|x| !self.tombstoned_nodes.contains(x));
             }
+            if !decompressed.is_empty() {
+                return Some(decompressed);
+            }
+        }
 
         // 2. 降级到原始 neighbors 字段
         let node = self.nodes.get(node_id as usize)?.as_ref()?;

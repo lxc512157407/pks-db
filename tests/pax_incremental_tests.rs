@@ -2,6 +2,9 @@
 //!
 //! 覆盖 BlockDirtyMap / IncrementalCheckpoint / DoubleBuffer / IncrementalStats 的对外行为。
 
+// 测试函数含大量 arrange/assert 分支，cognitive_complexity 阈值 10 对测试过严
+#![allow(clippy::cognitive_complexity)]
+
 use pks_db::storage::pax_incremental::{
     BlockDirtyMap, DoubleBuffer, DoubleBufferState, IncrementalCheckpoint, IncrementalStats,
 };

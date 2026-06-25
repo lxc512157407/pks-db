@@ -121,7 +121,9 @@ pub fn load_store(path: &Path) -> std::io::Result<VectorStore> {
     let mut buf4 = [0u8; 4];
     let mut buf8 = [0u8; 8];
     let mut buf_f = [0u8; 4];
-    load_vectors(&mut r, &mut store, dim, count, &mut buf8, &mut buf_f, &mut buf4)?;
+    load_vectors(
+        &mut r, &mut store, dim, count, &mut buf8, &mut buf_f, &mut buf4,
+    )?;
 
     // B65: 恢复 PQ codebooks（version >= 2 时存在 PQ 段）
     if version >= 2 {
@@ -132,7 +134,9 @@ pub fn load_store(path: &Path) -> std::io::Result<VectorStore> {
 }
 
 /// 加载 PKSV 文件头：magic + version + dim + metric + count
-fn load_header<R: std::io::Read>(r: &mut R) -> std::io::Result<(u32, usize, DistanceMetric, usize)> {
+fn load_header<R: std::io::Read>(
+    r: &mut R,
+) -> std::io::Result<(u32, usize, DistanceMetric, usize)> {
     let mut magic = [0u8; 4];
     r.read_exact(&mut magic)?;
     if &magic != b"PKSV" {

@@ -113,12 +113,13 @@ pub fn block_may_match(
     for (field_name, filter_value) in filters {
         if let Some(&col_idx) = field_index.get(field_name)
             && col_idx < block.columns.len()
-                && let Some(ref zm) = block.columns[col_idx].zone_map {
-                    let cv = json_to_column_value(filter_value);
-                    if !zm.may_contain(&cv) {
-                        return false;
-                    }
-                }
+            && let Some(ref zm) = block.columns[col_idx].zone_map
+        {
+            let cv = json_to_column_value(filter_value);
+            if !zm.may_contain(&cv) {
+                return false;
+            }
+        }
     }
     true
 }

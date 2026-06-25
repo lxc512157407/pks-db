@@ -43,18 +43,35 @@ impl DsqpExecutor {
             let (attempts, outcome) = self.execute_step_with_retry(&step_req, max_attempts);
             match outcome {
                 Ok(resp) => {
-                    Self::record_step_success(step, attempts, &resp, &mut step_results, &mut context);
+                    Self::record_step_success(
+                        step,
+                        attempts,
+                        &resp,
+                        &mut step_results,
+                        &mut context,
+                    );
                     completed_steps.push((step_idx, step));
                     step_responses.push(resp.data.clone()); // H10: 捕获响应用于回滚
                 }
                 Err(error) => {
-                    Self::record_step_failure(step, attempts, &error, &mut step_results, &mut context);
+                    Self::record_step_failure(
+                        step,
+                        attempts,
+                        &error,
+                        &mut step_results,
+                        &mut context,
+                    );
                     if policy == ErrorPolicy::FailFast {
                         return self.failfast_on_step_error(req, step, step_results, error);
                     }
                     if policy == ErrorPolicy::Abort {
                         return self.abort_on_step_error(
-                            req, step, step_results, error, &completed_steps, &step_responses,
+                            req,
+                            step,
+                            step_results,
+                            error,
+                            &completed_steps,
+                            &step_responses,
                         );
                     }
                     // Continue 策略：跳过失败步骤继续执行
@@ -354,7 +371,10 @@ impl DsqpExecutor {
     ) -> DsqpResponse {
         let mut data = Self::pipeline_result_to_data(&result);
         data.insert("rollback".into(), json!(rollback_results));
-        data.insert("abort_reason".into(), json!("step_failed_rollback_executed"));
+        data.insert(
+            "abort_reason".into(),
+            json!("step_failed_rollback_executed"),
+        );
         DsqpResponse {
             status: "aborted".into(),
             data: vec![data],

@@ -136,17 +136,19 @@ impl HnswIndex {
 
         if let Some(node_opt) = self.nodes.get_mut(nid as usize)
             && let Some(node) = node_opt.take()
-                && !node.neighbors.is_empty() {
-                    for l in 0..=node.level {
-                        for &nb in &node.neighbors[l] {
-                            if let Some(Some(nb_node)) = self.nodes.get_mut(nb as usize)
-                                && l <= nb_node.level {
-                                    // P4.5: swap_remove 替代 retain（只删一个元素时 O(1) 移动 vs O(n) 移动）
-                                    swap_remove_neighbor(&mut nb_node.neighbors[l], nid);
-                                }
-                        }
+            && !node.neighbors.is_empty()
+        {
+            for l in 0..=node.level {
+                for &nb in &node.neighbors[l] {
+                    if let Some(Some(nb_node)) = self.nodes.get_mut(nb as usize)
+                        && l <= nb_node.level
+                    {
+                        // P4.5: swap_remove 替代 retain（只删一个元素时 O(1) 移动 vs O(n) 移动）
+                        swap_remove_neighbor(&mut nb_node.neighbors[l], nid);
                     }
                 }
+            }
+        }
 
         // B60: 清理压缩邻居缓存中的被删节点，将反向引用清理改为惰性方式
         // 通过 tombstoned_nodes 集合标记已删除节点，在解压时过滤

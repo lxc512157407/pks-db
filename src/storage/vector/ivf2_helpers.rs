@@ -85,7 +85,10 @@ fn collect_range(
     if let Some(index) = attr_inverted.get(attr_name) {
         for (value, list) in index {
             // 只对 Int 键做范围判定，其它类型跳过。
-            if let AttrValue::Int(n) = value && *n >= min && *n <= max {
+            if let AttrValue::Int(n) = value
+                && *n >= min
+                && *n <= max
+            {
                 ids.extend(list.iter().copied());
             }
         }

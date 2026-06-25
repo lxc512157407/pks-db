@@ -239,9 +239,9 @@ pub(crate) struct MillerLineTable {
 }
 
 type MillerLineCacheKey = [u64; 16];
+type MillerLineCacheStore = OnceLock<Mutex<Vec<(MillerLineCacheKey, Arc<MillerLineTable>)>>>;
 const MILLER_LINE_CACHE_CAP: usize = 16;
-static MILLER_LINE_CACHE: OnceLock<Mutex<Vec<(MillerLineCacheKey, Arc<MillerLineTable>)>>> =
-    OnceLock::new();
+static MILLER_LINE_CACHE: MillerLineCacheStore = OnceLock::new();
 
 fn miller_line_cache_key(q: &EcPoint2) -> MillerLineCacheKey {
     let x = &q.x;
@@ -322,11 +322,11 @@ pub(crate) fn cached_miller_lines(q: &EcPoint2, curve: &Sm9Curve) -> Arc<MillerL
         && let Some(pos) = entries
             .iter()
             .position(|(cached_key, _)| *cached_key == key)
-        {
-            let (_, value) = entries.remove(pos);
-            entries.insert(0, (key, Arc::clone(&value)));
-            return value;
-        }
+    {
+        let (_, value) = entries.remove(pos);
+        entries.insert(0, (key, Arc::clone(&value)));
+        return value;
+    }
 
     let value = Arc::new(precompute_miller_lines(q, curve));
 

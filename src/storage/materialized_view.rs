@@ -110,9 +110,10 @@ pub fn create_view(
     let obs_view_type = view_type.clone();
     let observer_id = observers.register_observer(&source_table, move |event| {
         if let Ok(mut views) = VIEWS.write()
-            && let Some(state) = views.get_mut(&obs_name) {
-                incremental_update(&mut state.data, &obs_view_type, event);
-            }
+            && let Some(state) = views.get_mut(&obs_name)
+        {
+            incremental_update(&mut state.data, &obs_view_type, event);
+        }
     });
 
     let state = MaterializedViewState {

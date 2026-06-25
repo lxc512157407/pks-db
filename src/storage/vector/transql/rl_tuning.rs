@@ -143,10 +143,11 @@ impl RLTuningAgent {
     ///   - recall 低或延迟高 → reward 接近 0.0
     pub(crate) fn feedback(&mut self, intent: QueryIntent, arm_idx: usize, reward: f32) {
         if let Some(arms) = self.arms.get_mut(&intent)
-            && let Some(arm) = arms.get_mut(arm_idx) {
-                arm.total_reward += reward;
-                arm.pulls += 1;
-            }
+            && let Some(arm) = arms.get_mut(arm_idx)
+        {
+            arm.total_reward += reward;
+            arm.pulls += 1;
+        }
     }
 
     /// A12: 提升探索率 — 漂移检测到参数需调整时，

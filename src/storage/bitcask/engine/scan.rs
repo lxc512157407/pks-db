@@ -181,9 +181,10 @@ impl super::PksEngine {
         let mut result = Vec::with_capacity(ptrs.len());
         for &ptr in ptrs {
             if let Some(value_bytes) = self.read_value_at(ptr, ns_id)?
-                && let Some(key) = self.key_at_offset(ptr, ns_id) {
-                    result.push((key, value_bytes));
-                }
+                && let Some(key) = self.key_at_offset(ptr, ns_id)
+            {
+                result.push((key, value_bytes));
+            }
         }
         Ok(result)
     }

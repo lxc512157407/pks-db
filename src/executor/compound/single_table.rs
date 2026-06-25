@@ -31,12 +31,7 @@ impl DsqpExecutor {
         Self::apply_compound_not(&mut rows, compound_not, &req.table);
         Self::apply_compound_nor(&mut rows, compound_nor, &req.table);
         Self::apply_compound_and(&mut rows, compound_and, &req.table);
-        self.apply_compound_or(
-            &mut rows,
-            compound_or,
-            &req.table,
-            all_rows_for_or.as_ref(),
-        )?;
+        self.apply_compound_or(&mut rows, compound_or, &req.table, all_rows_for_or.as_ref())?;
 
         // 排序、分页、投影+安全
         let total = rows.len() as u64;
@@ -154,7 +149,7 @@ impl DsqpExecutor {
     }
 
     /// 按请求的 order_by 对行排序；支持数值/字符串与缺失字段排末尾语义
-    fn sort_rows_by_order(rows: &mut Vec<Row>, req: &DsqpRequest) {
+    fn sort_rows_by_order(rows: &mut [Row], req: &DsqpRequest) {
         if req.order_by.is_empty() {
             return;
         }
@@ -165,12 +160,7 @@ impl DsqpExecutor {
     }
 
     /// 比较两行在指定字段上的顺序：数值优先，其次字符串，再考虑缺失字段
-    fn compare_rows_by_field(
-        a: &Row,
-        b: &Row,
-        field: &str,
-        desc: bool,
-    ) -> std::cmp::Ordering {
+    fn compare_rows_by_field(a: &Row, b: &Row, field: &str, desc: bool) -> std::cmp::Ordering {
         let va = a.get(field);
         let vb = b.get(field);
         match (va, vb) {

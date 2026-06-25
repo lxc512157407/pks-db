@@ -203,11 +203,7 @@ impl DsqpExecutor {
             Some(p) => (p.offset as usize, p.limit as usize),
             None => (0, self.max_limit as usize),
         };
-        let paged: Vec<HashMap<String, Value>> = data
-            .drain(..)
-            .skip(offset)
-            .take(limit)
-            .collect();
+        let paged: Vec<HashMap<String, Value>> = data.drain(..).skip(offset).take(limit).collect();
         DsqpResponse {
             status: "success".into(),
             total: Some(total),

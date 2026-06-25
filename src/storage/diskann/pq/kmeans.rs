@@ -41,7 +41,7 @@ fn init_centroids(data: &[&[f32]], n: usize, k: usize) -> Vec<Vec<f32>> {
 }
 
 /// 基于质心索引和维度的确定性扰动，幅度 ~1e-5 远小于典型向量范数
-fn perturb_centroid(v: &mut Vec<f32>, centroid_idx: usize) {
+fn perturb_centroid(v: &mut [f32], centroid_idx: usize) {
     for (d, val) in v.iter_mut().enumerate() {
         *val += ((centroid_idx * 7 + d * 13 + 1) as f32) * 1e-5;
     }

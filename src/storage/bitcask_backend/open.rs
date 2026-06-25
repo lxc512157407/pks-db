@@ -182,10 +182,11 @@ impl BitcaskBackend {
 
             if let Some(ent) = self.entity_graph_arc().get(table)
                 && let Some(pk) = ent.primary_key()
-                    && pk.field_type == entity::FieldType::I64 {
-                        let cap = 65536;
-                        let _ = self.engine.enable_direct_index(table, cap);
-                    }
+                && pk.field_type == entity::FieldType::I64
+            {
+                let cap = 65536;
+                let _ = self.engine.enable_direct_index(table, cap);
+            }
         }
         Ok(())
     }

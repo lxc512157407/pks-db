@@ -1,3 +1,4 @@
+#![allow(clippy::cognitive_complexity)]
 //! Benchmark Verification Test
 //!
 //! Reproduces every operation from full_benchmark.rs but CHECKS results
@@ -728,10 +729,11 @@ fn verify_multi_iteration_timing() {
         let req = req_from_json(
             r#"{"operation":"select","table":"t_timing","filters":{"age":{"$gt":40}}}"#,
         );
-        if let Ok(res) = db.execute(&req) {
-            if !res.data.is_empty() {
-                filter_ok = true;
-            }
+        let Ok(res) = db.execute(&req) else {
+            continue;
+        };
+        if !res.data.is_empty() {
+            filter_ok = true;
         }
     }
     let filter_elapsed = start.elapsed();

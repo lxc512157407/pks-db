@@ -1,3 +1,4 @@
+#![allow(clippy::cognitive_complexity)]
 //! Journal WAL 模块测试
 //!
 //! 从 src/storage/bitcask/journal/tests_{basic,advanced,stress}.rs 迁移（铁律 16）。

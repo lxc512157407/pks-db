@@ -45,12 +45,12 @@ impl HourglassSketch {
             0 => 0xcbf2_9ce4_8422_2325,
             1 => 0x9e37_79b9_7f4a_7c15,
             2 => 0xc6a4_a793_5bd1_e995,
-            _ => (0x1_0000_0001_b3_u64).wrapping_add(r as u64),
+            _ => (0x0100_0000_01b3_u64).wrapping_add(r as u64),
         };
         let mut hash = seed;
         for &byte in edge_key.as_bytes() {
             hash ^= byte as u64;
-            hash = hash.wrapping_mul(0x1_0000_0001_b3);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
         }
         (hash % self.config.cols as u64) as usize
     }
@@ -66,7 +66,7 @@ impl HourglassSketch {
         let mut hash = seed;
         for &byte in edge_key.as_bytes() {
             hash ^= byte as u64;
-            hash = hash.wrapping_mul(0x1_0000_0001_b3);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
         }
         (hash % self.config.heavy_cols as u64) as usize
     }
@@ -144,9 +144,11 @@ impl HourglassSketch {
         for r in 0..self.config.heavy_rows {
             let c = self.stage2_col(r, &key);
             if let Some(entry) = &self.stage2[r][c]
-                && entry.src == src && entry.dst == dst {
-                    return entry.weight;
-                }
+                && entry.src == src
+                && entry.dst == dst
+            {
+                return entry.weight;
+            }
         }
 
         // Stage 1: 取最小值（CM Sketch 标准查询）
@@ -171,14 +173,16 @@ impl HourglassSketch {
         for r in 0..self.config.heavy_rows {
             let c = self.stage2_col(r, &key);
             if let Some(entry) = &self.stage2[r][c]
-                && entry.src == src && entry.dst == dst {
-                    return EdgeQueryResult {
-                        src: src.to_string(),
-                        dst: dst.to_string(),
-                        estimated_weight: entry.weight,
-                        is_heavy: true,
-                    };
-                }
+                && entry.src == src
+                && entry.dst == dst
+            {
+                return EdgeQueryResult {
+                    src: src.to_string(),
+                    dst: dst.to_string(),
+                    estimated_weight: entry.weight,
+                    is_heavy: true,
+                };
+            }
         }
 
         let est = self.query_edge_weight(src, dst);

@@ -83,7 +83,8 @@ impl QueryTracker {
     /// 记录一次查询
     pub fn track(&mut self, table: &str, operation: &str, cache_hit: bool, response_size: u64) {
         let key = format!("{}:{}", table, operation);
-        if !self.patterns.contains_key(&key) && self.patterns.len() >= self.max_patterns
+        if !self.patterns.contains_key(&key)
+            && self.patterns.len() >= self.max_patterns
             && let Some(evict_key) = self
                 .patterns
                 .iter()
@@ -93,9 +94,9 @@ impl QueryTracker {
                         .unwrap_or(std::cmp::Ordering::Equal)
                 })
                 .map(|(k, _)| k.clone())
-            {
-                self.patterns.remove(&evict_key);
-            }
+        {
+            self.patterns.remove(&evict_key);
+        }
         let pattern = self.patterns.entry(key.clone()).or_insert(QueryPattern {
             table: table.to_string(),
             operation: operation.to_string(),

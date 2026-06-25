@@ -57,10 +57,10 @@ impl BalancedPartition {
                     .enumerate()
                     .min_by_key(|&(_, &c)| c)
                     .map(|(i, _)| i)
-                {
-                    partition_counts[min_part] += 1;
-                    results.push((assignments[orig_idx].0, min_part));
-                }
+            {
+                partition_counts[min_part] += 1;
+                results.push((assignments[orig_idx].0, min_part));
+            }
         }
 
         results

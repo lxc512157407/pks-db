@@ -71,7 +71,11 @@ pub fn sm4_gcm_decrypt(key: &[u8; 16], aad: &[u8], data: &[u8]) -> PksResult<Vec
 ///
 /// 两个 Provider 的 `sm4_gcm_encrypt` / `sm4_gcm_encrypt_with_key` 统一委托此处，
 /// 保证算法标识、blob 构造逻辑只有一份实现。
-pub fn sm4_gcm_encrypt_blob(key: &[u8; 16], plaintext: &[u8], aad: &[u8]) -> PksResult<EncryptedBlob> {
+pub fn sm4_gcm_encrypt_blob(
+    key: &[u8; 16],
+    plaintext: &[u8],
+    aad: &[u8],
+) -> PksResult<EncryptedBlob> {
     Ok(EncryptedBlob {
         alg: ENC_SM4_GCM,
         ciphertext: sm4_gcm_encrypt(key, plaintext, aad)?,
@@ -82,7 +86,11 @@ pub fn sm4_gcm_encrypt_blob(key: &[u8; 16], plaintext: &[u8], aad: &[u8]) -> Pks
 ///
 /// 两个 Provider 的 `sm4_gcm_decrypt` / `sm4_gcm_decrypt_with_key` 统一委托此处，
 /// 算法不匹配时返回统一错误，避免各 Provider 各写一份分支。
-pub fn sm4_gcm_decrypt_blob(key: &[u8; 16], blob: &EncryptedBlob, aad: &[u8]) -> PksResult<Vec<u8>> {
+pub fn sm4_gcm_decrypt_blob(
+    key: &[u8; 16],
+    blob: &EncryptedBlob,
+    aad: &[u8],
+) -> PksResult<Vec<u8>> {
     if blob.alg != ENC_SM4_GCM {
         return Err(PksError::StorageError("不支持的加密算法".into()));
     }

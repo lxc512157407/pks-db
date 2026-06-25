@@ -1,3 +1,4 @@
+#![allow(clippy::cognitive_complexity)]
 //! Round 6: P0 核心模块测试
 //!
 //! 覆盖目标：

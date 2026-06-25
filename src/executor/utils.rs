@@ -190,23 +190,24 @@ impl DsqpExecutor {
 
         if let Some(text) = text
             && !text.is_empty()
-                && let Ok(mgr) = self.embed_manager().read() {
-                    match mgr.try_embed(text) {
-                        Ok(embedding) => {
-                            data.insert(
-                                "$vector".into(),
-                                Value::Array(
-                                    embedding
-                                        .into_iter()
-                                        .map(|f| serde_json::json!(f))
-                                        .collect(),
-                                ),
-                            );
-                        }
-                        Err(e) => {
-                            tracing::error!(error = %e, "自动嵌入失败，跳过写入 $vector");
-                        }
-                    }
+            && let Ok(mgr) = self.embed_manager().read()
+        {
+            match mgr.try_embed(text) {
+                Ok(embedding) => {
+                    data.insert(
+                        "$vector".into(),
+                        Value::Array(
+                            embedding
+                                .into_iter()
+                                .map(|f| serde_json::json!(f))
+                                .collect(),
+                        ),
+                    );
                 }
+                Err(e) => {
+                    tracing::error!(error = %e, "自动嵌入失败，跳过写入 $vector");
+                }
+            }
+        }
     }
 }

@@ -132,9 +132,10 @@ impl HnswIndex {
         for (nid, layer_idx, new_neighbors) in pruning {
             if let Some(Some(node)) = self.nodes.get_mut(nid)
                 && let Some(layer) = node.neighbors.get_mut(layer_idx)
-                    && layer.len() > m {
-                        *layer = new_neighbors;
-                    }
+                && layer.len() > m
+            {
+                *layer = new_neighbors;
+            }
         }
     }
 
@@ -151,11 +152,8 @@ impl HnswIndex {
             .iter()
             .filter_map(|&nb| {
                 let nb_vec = self.nodes.get(nb as usize)?.as_ref()?;
-                let dist = super::super::distance::distance(
-                    node_vec,
-                    &nb_vec.vector,
-                    self.config.metric,
-                );
+                let dist =
+                    super::super::distance::distance(node_vec, &nb_vec.vector, self.config.metric);
                 Some((nb, dist))
             })
             .collect();
@@ -204,7 +202,11 @@ impl HnswIndex {
                 Some(n) => n,
                 None => continue,
             };
-            let retained_vec = match self.nodes.get(retained_nb as usize).and_then(|n| n.as_ref()) {
+            let retained_vec = match self
+                .nodes
+                .get(retained_nb as usize)
+                .and_then(|n| n.as_ref())
+            {
                 Some(n) => n,
                 None => continue,
             };

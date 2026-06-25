@@ -26,9 +26,10 @@ pub(super) fn graph_traversal_bfs(
 
         if let Some(label) = label_filter
             && let Some(node) = nodes.get(&node_id)
-                && node.label != *label {
-                    continue;
-                }
+            && node.label != *label
+        {
+            continue;
+        }
 
         candidates.insert(node_id, (depth as f32, path.clone()));
 

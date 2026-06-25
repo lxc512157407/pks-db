@@ -28,3 +28,13 @@ stdout.txt
 test_build.txt
 test_lib_build.txt
 build_verify.ps1
+
+# 覆盖率产物（llvm-cov / grcov 输出，不应入库）
+*.profraw
+*.profdata
+coverage/
+coverage_*.txt
+llvm-cov-*.txt
+
+# 运行时数据（saga 日志等）
+saga_journal.jsonl

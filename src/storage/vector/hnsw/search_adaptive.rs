@@ -16,7 +16,7 @@
 //! - search_dabs: 标准 DABS 搜索
 //! - search_dabs_filtered: DABS + 结构化过滤
 
-use super::super::distance::{DistanceMetric, DistNode, DistNodeMin};
+use super::super::distance::{DistNode, DistNodeMin, DistanceMetric};
 use super::types::{HnswIndex, NodeId, VectorId};
 use crate::storage::vector::hnsw_ops::BitSet;
 use std::collections::BinaryHeap;
@@ -82,7 +82,12 @@ impl HnswIndex {
             let furthest_dist = result.peek().map_or(f32::MAX, |dn| dn.dist);
 
             // DABS 终止条件 1：候选距离显著大于结果最远距离
-            if Self::should_terminate_by_distance(result.len(), adaptive_ef, cand.dist, furthest_dist) {
+            if Self::should_terminate_by_distance(
+                result.len(),
+                adaptive_ef,
+                cand.dist,
+                furthest_dist,
+            ) {
                 break;
             }
 
@@ -130,7 +135,7 @@ impl HnswIndex {
         metric: DistanceMetric,
         node_count: usize,
     ) -> (BitSet, BinaryHeap<DistNodeMin>, BinaryHeap<DistNode>) {
-        use super::super::distance::{distance};
+        use super::super::distance::distance;
         use crate::storage::vector::hnsw_ops::BitSet;
         use std::collections::BinaryHeap;
 
@@ -141,16 +146,31 @@ impl HnswIndex {
         let mut result = BinaryHeap::<DistNode>::new();
 
         visited.set(entry);
-        candidates.push(DistNodeMin { dist: entry_dist, node_id: entry });
-        result.push(DistNode { dist: entry_dist, node_id: entry });
+        candidates.push(DistNodeMin {
+            dist: entry_dist,
+            node_id: entry,
+        });
+        result.push(DistNode {
+            dist: entry_dist,
+            node_id: entry,
+        });
 
         (visited, candidates, result)
     }
 
     /// DABS 终止条件 1：候选距离显著大于结果最远距离
-    fn should_terminate_by_distance(result_len: usize, adaptive_ef: usize, cand_dist: f32, furthest_dist: f32) -> bool {
+    fn should_terminate_by_distance(
+        result_len: usize,
+        adaptive_ef: usize,
+        cand_dist: f32,
+        furthest_dist: f32,
+    ) -> bool {
         if result_len >= adaptive_ef {
-            let ratio = if furthest_dist > 0.0 { cand_dist / furthest_dist } else { 1.0 };
+            let ratio = if furthest_dist > 0.0 {
+                cand_dist / furthest_dist
+            } else {
+                1.0
+            };
             ratio > 1.5
         } else {
             false
@@ -167,7 +187,7 @@ impl HnswIndex {
         result: &mut BinaryHeap<DistNode>,
         adaptive_ef: usize,
     ) -> bool {
-        use super::super::distance::{distance, DistNode, DistNodeMin};
+        use super::super::distance::{DistNode, DistNodeMin, distance};
 
         let mut improved = false;
         for &nb in neighbors {
@@ -292,7 +312,8 @@ impl HnswIndex {
                 adaptive_ef,
             );
 
-            let (new_ef, new_stale) = Self::filtered_adjust_ef(improved, adaptive_ef, min_ef, stale);
+            let (new_ef, new_stale) =
+                Self::filtered_adjust_ef(improved, adaptive_ef, min_ef, stale);
             adaptive_ef = new_ef;
             stale = new_stale;
         }
@@ -313,12 +334,13 @@ impl HnswIndex {
         let mut result = BinaryHeap::<DistNode>::new();
         // 入口点也参与过滤：只有通过过滤的入口才进入结果堆
         if let Some(Some(node)) = self.nodes.get(curr_ep as usize)
-            && filter(node.id) {
-                result.push(DistNode {
-                    dist: entry_dist,
-                    node_id: curr_ep,
-                });
-            }
+            && filter(node.id)
+        {
+            result.push(DistNode {
+                dist: entry_dist,
+                node_id: curr_ep,
+            });
+        }
         result
     }
 
@@ -348,6 +370,8 @@ impl HnswIndex {
     }
 
     /// 遍历一层邻居：所有邻居入候选堆保证连通性，通过过滤者入结果堆。返回是否改进结果。
+    // HNSW 图遍历需独立操作候选堆/结果堆/访问位集/过滤谓词，参数为算法本质需求，无法合理合并
+    #[allow(clippy::too_many_arguments)]
     fn filtered_process_neighbors<F: Fn(VectorId) -> bool>(
         &self,
         query: &[f32],

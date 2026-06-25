@@ -80,12 +80,13 @@ impl DsqpExecutor {
         // 幂等检查
         if let Some(ref key) = req.idempotency_key
             && let Ok(cache) = self.idempotency_cache().read()
-                && let Some((cached_resp, ts)) = cache.get(key)
-                    && ts.elapsed().as_secs() < 86400 {
-                        let mut resp = cached_resp.clone();
-                        resp.trace_id = req.trace_id.clone();
-                        return Ok(Some(resp));
-                    }
+            && let Some((cached_resp, ts)) = cache.get(key)
+            && ts.elapsed().as_secs() < 86400
+        {
+            let mut resp = cached_resp.clone();
+            resp.trace_id = req.trace_id.clone();
+            return Ok(Some(resp));
+        }
 
         // 缓存检查（仅 Select）
         if req.operation == DsqpOperation::Select {

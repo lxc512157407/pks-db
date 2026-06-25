@@ -105,7 +105,9 @@ impl RelationGraph {
             }
             let new_path = append_hop(current_path, e);
             // 按 (是否命中 target, via_key 匹配) 分流；命中且完全匹配则直接返回。
-            if let Some(hit) = classify_path(&new_path, e, target, via_key, &mut preferred, &mut others) {
+            if let Some(hit) =
+                classify_path(&new_path, e, target, via_key, &mut preferred, &mut others)
+            {
                 return Some(hit);
             }
         }
@@ -178,7 +180,6 @@ fn enqueue_paths(
 }
 
 impl RelationGraph {
-
     /// BFS 查找从 source 到 target 的最短 JOIN 路径。
     /// via: 可选消歧映射 { table_name → join_key }，多条边可达时优先匹配 via 指定的 key。
     /// 返回有序的 (table, join_key, target_key) 列表，不可达返回 None。

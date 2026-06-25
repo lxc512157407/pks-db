@@ -74,15 +74,17 @@ pub fn cmd_init(args: &[String]) -> Result<(), CliError> {
     // 不创建 db_path 本身：Bitcask 的 region 0 journal 就是这个路径（文件，非目录），
     // 若先 mkdir 会导致 Windows os error 5（目录不能当文件 open）。
     if let Some(parent) = db_path.parent()
-        && !parent.as_os_str().is_empty() && !parent.exists() {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                CliError::Exec(format!(
-                    "无法创建目录 '{}': {}",
-                    parent.display(),
-                    friendly_io_err(&e)
-                ))
-            })?;
-        }
+        && !parent.as_os_str().is_empty()
+        && !parent.exists()
+    {
+        std::fs::create_dir_all(parent).map_err(|e| {
+            CliError::Exec(format!(
+                "无法创建目录 '{}': {}",
+                parent.display(),
+                friendly_io_err(&e)
+            ))
+        })?;
+    }
 
     let db =
         PksDb::open_path(db_path).map_err(|e| CliError::Exec(format!("打开数据库失败: {}", e)))?;

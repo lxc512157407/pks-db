@@ -24,13 +24,13 @@ const GT_FIXED_WINDOWS: usize = 256 / GT_FIXED_WINDOW_BITS;
 const GT_FIXED_TABLE_SIZE: usize = 1 << GT_FIXED_WINDOW_BITS;
 const GT_FIXED_POW_CACHE_CAP: usize = 4;
 type GtFixedPowCacheKey = [u64; 48];
+type GtFixedPowCacheStore = OnceLock<Mutex<Vec<(GtFixedPowCacheKey, Arc<GtFixedPowTable>)>>>;
 
 struct GtFixedPowTable {
     windows: Vec<[Fp12Mont; GT_FIXED_TABLE_SIZE]>,
 }
 
-static GT_FIXED_POW_CACHE: OnceLock<Mutex<Vec<(GtFixedPowCacheKey, Arc<GtFixedPowTable>)>>> =
-    OnceLock::new();
+static GT_FIXED_POW_CACHE: GtFixedPowCacheStore = OnceLock::new();
 
 /// SM9 密钥封装（加密）
 ///
@@ -138,11 +138,11 @@ fn gt_fixed_pow_table(g: &Fp12) -> Arc<GtFixedPowTable> {
         && let Some(pos) = entries
             .iter()
             .position(|(cached_key, _)| *cached_key == key)
-        {
-            let (_, value) = entries.remove(pos);
-            entries.insert(0, (key, Arc::clone(&value)));
-            return value;
-        }
+    {
+        let (_, value) = entries.remove(pos);
+        entries.insert(0, (key, Arc::clone(&value)));
+        return value;
+    }
 
     let p = g.a.a.a.p;
     let mut windows = Vec::with_capacity(GT_FIXED_WINDOWS);

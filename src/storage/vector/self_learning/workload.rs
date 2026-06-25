@@ -190,9 +190,10 @@ impl WorkloadTuner {
 
         // 第一优先级：同桶记录
         if let Some(indices) = self.bucket_index.get(&target_bucket)
-            && let Some(result) = self.find_best_in(profile, indices) {
-                return Some(result);
-            }
+            && let Some(result) = self.find_best_in(profile, indices)
+        {
+            return Some(result);
+        }
 
         // 第二优先级：邻近桶（dim±1, k±1），覆盖量化边界
         for dd in 0..=1 {
@@ -205,22 +206,25 @@ impl WorkloadTuner {
                     target_bucket.1.saturating_add(dk),
                 );
                 if let Some(indices) = self.bucket_index.get(&neighbor)
-                    && let Some(result) = self.find_best_in(profile, indices) {
-                        return Some(result);
-                    }
+                    && let Some(result) = self.find_best_in(profile, indices)
+                {
+                    return Some(result);
+                }
                 if dd > 0 {
                     let neighbor = (target_bucket.0.saturating_sub(dd), target_bucket.1);
                     if let Some(indices) = self.bucket_index.get(&neighbor)
-                        && let Some(result) = self.find_best_in(profile, indices) {
-                            return Some(result);
-                        }
+                        && let Some(result) = self.find_best_in(profile, indices)
+                    {
+                        return Some(result);
+                    }
                 }
                 if dk > 0 {
                     let neighbor = (target_bucket.0, target_bucket.1.saturating_sub(dk));
                     if let Some(indices) = self.bucket_index.get(&neighbor)
-                        && let Some(result) = self.find_best_in(profile, indices) {
-                            return Some(result);
-                        }
+                        && let Some(result) = self.find_best_in(profile, indices)
+                    {
+                        return Some(result);
+                    }
                 }
             }
         }

@@ -89,13 +89,8 @@ impl HnswIndex {
                     _ => break,
                 };
                 // 在邻居中找内积更大者；命中上界剪枝则跳过该邻居。
-                let best_nb = self.find_best_mips_neighbor(
-                    query,
-                    query_norm,
-                    &neighbors,
-                    curr_ip,
-                    curr_ep,
-                );
+                let best_nb =
+                    self.find_best_mips_neighbor(query, query_norm, &neighbors, curr_ip, curr_ep);
                 if best_nb == curr_ep {
                     break;
                 }
@@ -128,8 +123,14 @@ impl HnswIndex {
         let mut result = BinaryHeap::<IpNodeMin>::new();
 
         visited.set(entry);
-        candidates.push(IpNodeMin { ip: entry_ip, node_id: entry });
-        result.push(IpNodeMin { ip: entry_ip, node_id: entry });
+        candidates.push(IpNodeMin {
+            ip: entry_ip,
+            node_id: entry,
+        });
+        result.push(IpNodeMin {
+            ip: entry_ip,
+            node_id: entry,
+        });
 
         while let Some(cand) = candidates.pop() {
             // 结果集已满且当前候选差于最差结果 → 提前终止。
@@ -141,7 +142,14 @@ impl HnswIndex {
                 _ => continue,
             };
             self.expand_beam_neighbors(
-                query, query_norm, &neighbors, &mut visited, &mut candidates, &mut result, ef, k,
+                query,
+                query_norm,
+                &neighbors,
+                &mut visited,
+                &mut candidates,
+                &mut result,
+                ef,
+                k,
             );
         }
         result
@@ -182,6 +190,8 @@ impl HnswIndex {
     ///
     /// 对每个未访问邻居做 MIPS 上界剪枝，命中则压入候选集；
     /// 若可进 top-ef 则入结果集并驱逐最差者，保持 ef 上限。
+    // HNSW MIPS 搜索需独立操作候选堆/结果堆/访问位集/query 范数，参数为算法本质需求
+    #[allow(clippy::too_many_arguments)]
     fn expand_beam_neighbors(
         &self,
         query: &[f32],

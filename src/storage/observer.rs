@@ -171,9 +171,10 @@ impl ObserverSystem {
         let cb = move |event: &ChangeEvent| {
             let mut queues = crate::lock_util::write_or_recover(&this.push_queues);
             if let Some(q) = queues.get_mut(&queue_id)
-                && q.len() < 1000 {
-                    q.push(event.clone());
-                }
+                && q.len() < 1000
+            {
+                q.push(event.clone());
+            }
         };
 
         let observer_id = if let Some(f) = filters {
@@ -217,9 +218,10 @@ impl ObserverSystem {
     pub fn prune_events(&self, table: &str, keep_last: usize) {
         let mut buffer = crate::lock_util::write_or_recover(&self.event_buffer);
         if let Some(evts) = buffer.get_mut(table)
-            && evts.len() > keep_last {
-                evts.drain(0..evts.len() - keep_last);
-            }
+            && evts.len() > keep_last
+        {
+            evts.drain(0..evts.len() - keep_last);
+        }
     }
 }
 

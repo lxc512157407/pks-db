@@ -104,9 +104,10 @@ pub fn filter_rows(rows: Vec<Row>, filters: &HashMap<String, Value>) -> Vec<Row>
     for val in filters.values() {
         if let FilterOp::Regex(ref pattern) = parse_filter("", val)
             && !regex_cache.contains_key(pattern)
-                && let Ok(re) = RegexCompiled::new(pattern) {
-                    regex_cache.insert(pattern.clone(), re);
-                }
+            && let Ok(re) = RegexCompiled::new(pattern)
+        {
+            regex_cache.insert(pattern.clone(), re);
+        }
     }
     rows.into_iter()
         .filter(|row| {

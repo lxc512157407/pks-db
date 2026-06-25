@@ -131,9 +131,10 @@ impl VectorEngineRouter {
             self.hnsw.enable_pq(pq_m);
         }
         if self.ivf_pq_trained
-            && let Some(ref mut ivf) = self.ivf_pq {
-                ivf.insert(id, stored.clone());
-            }
+            && let Some(ref mut ivf) = self.ivf_pq
+        {
+            ivf.insert(id, stored.clone());
+        }
         // CrackIVF: 同步插入（零冷启动搜索）
         if let Some(ref mut ci) = self.crack_ivf {
             ci.insert(id, stored);
@@ -215,9 +216,10 @@ impl VectorEngineRouter {
     pub fn remove(&mut self, id: VectorId) -> bool {
         let hnsw_ok = self.hnsw.remove(id);
         if self.ivf_pq_trained
-            && let Some(ref mut ivf) = self.ivf_pq {
-                ivf.remove(id);
-            }
+            && let Some(ref mut ivf) = self.ivf_pq
+        {
+            ivf.remove(id);
+        }
         hnsw_ok
     }
 

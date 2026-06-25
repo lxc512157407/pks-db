@@ -201,9 +201,10 @@ impl VectorEngineRouter {
     /// A4: runtime nprobe override (from lambda-Tune)
     pub fn set_runtime_nprobe(&mut self, nprobe: usize) {
         if nprobe > 0
-            && let Some(ref mut ivf) = self.ivf_pq {
-                ivf.set_nprobe(nprobe);
-            }
+            && let Some(ref mut ivf) = self.ivf_pq
+        {
+            ivf.set_nprobe(nprobe);
+        }
     }
 
     pub fn search_filtered<F>(&self, query: &[f32], k: usize, filter: F) -> Vec<(VectorId, f32)>

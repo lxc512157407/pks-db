@@ -18,7 +18,10 @@ use std::sync::Arc;
 pub enum ArtNode {
     #[default]
     Empty,
-    Leaf { key: i64, value: usize },
+    Leaf {
+        key: i64,
+        value: usize,
+    },
     Inner {
         children: BTreeMap<u8, Arc<ArtNode>>,
     },
@@ -36,10 +39,11 @@ impl ArtNode {
                 key: leaf_key,
                 value: leaf_value,
             } = self
-                && *leaf_key == key {
-                    *leaf_value = value;
-                    return;
-                }
+                && *leaf_key == key
+            {
+                *leaf_value = value;
+                return;
+            }
             panic!(
                 "ART depth overflow: key {} at depth 8 (invariant violated, i64 has only 8 bytes)",
                 key

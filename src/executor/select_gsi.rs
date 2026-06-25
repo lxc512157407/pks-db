@@ -20,9 +20,7 @@ fn gsi_record_ptr(key: i64) -> RecordPtr {
 }
 
 /// 将一行数据提取为 GSI 记录（B81: 已实例化，通过 executor 方法调用）
-fn build_gsi_records(
-    row: &Row,
-) -> Vec<(String, String, Option<f64>, RecordPtr)> {
+fn build_gsi_records(row: &Row) -> Vec<(String, String, Option<f64>, RecordPtr)> {
     let mut records = Vec::with_capacity(row.field_names.len());
     for field in row.field_names.iter() {
         if field == "_id" || field == "id" {

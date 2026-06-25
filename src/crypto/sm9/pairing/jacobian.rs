@@ -45,7 +45,7 @@ impl G1Jacobian {
         self.z.is_zero()
     }
 
-    pub fn to_affine(&self) -> EcPoint {
+    pub fn to_affine(self) -> EcPoint {
         if self.is_infinity() {
             return EcPoint::infinity(self.x.p);
         }
@@ -155,7 +155,7 @@ impl G2Jacobian {
         self.z.is_zero()
     }
 
-    pub fn to_affine(&self) -> EcPoint2 {
+    pub fn to_affine(self) -> EcPoint2 {
         if self.is_infinity() {
             return EcPoint2::infinity(self.x.a.p);
         }

@@ -117,17 +117,18 @@ pub fn build_sorted_indexes(
             let record_ptr = pack_record_ptr(region_id, offset);
             if let Ok(Record::Insert { value, .. }) = format::decode_record(&payload)
                 && let Some(row) = parse_value_to_json(value)
-                    && let Some(obj) = row.as_object() {
-                        for (field, val) in obj {
-                            field_zone.update_from_value(field, val);
-                            if let Some(n) = val.as_f64() {
-                                field_values
-                                    .entry(field.clone())
-                                    .or_default()
-                                    .push((n, record_ptr));
-                            }
-                        }
+                && let Some(obj) = row.as_object()
+            {
+                for (field, val) in obj {
+                    field_zone.update_from_value(field, val);
+                    if let Some(n) = val.as_f64() {
+                        field_values
+                            .entry(field.clone())
+                            .or_default()
+                            .push((n, record_ptr));
                     }
+                }
+            }
         }
     }
 

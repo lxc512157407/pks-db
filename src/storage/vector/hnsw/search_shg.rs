@@ -35,28 +35,24 @@ impl HnswIndex {
                 // SHG shortcut: 尝试直接从当前层跳到底层附近
                 if l > 1
                     && let Some(neighbors) = self.get_neighbors_layer(curr_ep, 0)
-                        && !neighbors.is_empty() {
-                            for &nb in neighbors.iter().take(2) {
-                                if let Some(nb_vec) = self.get_vector(nb) {
-                                    let nb_dist = super::super::distance::distance(
-                                        query,
-                                        nb_vec,
-                                        self.config.metric,
-                                    );
-                                    let curr_dist = match self.get_vector(curr_ep) {
-                                        Some(v) => super::super::distance::distance(
-                                            query,
-                                            v,
-                                            self.config.metric,
-                                        ),
-                                        None => f32::MAX,
-                                    };
-                                    if nb_dist < curr_dist {
-                                        curr_ep = nb;
-                                    }
+                    && !neighbors.is_empty()
+                {
+                    for &nb in neighbors.iter().take(2) {
+                        if let Some(nb_vec) = self.get_vector(nb) {
+                            let nb_dist =
+                                super::super::distance::distance(query, nb_vec, self.config.metric);
+                            let curr_dist = match self.get_vector(curr_ep) {
+                                Some(v) => {
+                                    super::super::distance::distance(query, v, self.config.metric)
                                 }
+                                None => f32::MAX,
+                            };
+                            if nb_dist < curr_dist {
+                                curr_ep = nb;
                             }
                         }
+                    }
+                }
             }
         }
 

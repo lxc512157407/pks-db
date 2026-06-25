@@ -2,6 +2,8 @@
 //!
 //! 从 saga_ops.rs 拆分，集中管理 Saga 成功/失败响应的序列化逻辑。
 
+#![allow(clippy::items_after_test_module)]
+
 use crate::protocol::{DsqpErrorCode, DsqpResponse};
 use crate::storage::saga::SagaResult;
 use serde::Serialize;

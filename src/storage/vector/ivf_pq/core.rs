@@ -133,13 +133,13 @@ impl IvfPqIndex {
         // B62: 通过反向映射直接定位聚类，避免线性扫描所有倒排列表
         if let Some(cid) = self.vector_cluster.remove(&id)
             && cid < self.inverted_lists.len()
-                && let Some(pos) = self.inverted_lists[cid]
-                    .iter()
-                    .position(|(vid, _)| *vid == id)
-                {
-                    self.inverted_lists[cid].remove(pos);
-                    return true;
-                }
+            && let Some(pos) = self.inverted_lists[cid]
+                .iter()
+                .position(|(vid, _)| *vid == id)
+        {
+            self.inverted_lists[cid].remove(pos);
+            return true;
+        }
         // Fallback: 旧数据可能无反向映射
         for list in &mut self.inverted_lists {
             if let Some(pos) = list.iter().position(|(vid, _)| *vid == id) {

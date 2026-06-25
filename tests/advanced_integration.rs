@@ -1,3 +1,4 @@
+#![allow(clippy::cognitive_complexity)]
 #![allow(clippy::await_holding_lock)]
 /// 高级端到端集成测试
 ///
@@ -668,10 +669,11 @@ async fn test_concurrent_read_write() {
     // 等待所有完成
     let mut success_count = 0;
     for handle in handles {
-        if let Ok(Ok(res)) = handle.await {
-            if res.error.is_none() {
-                success_count += 1;
-            }
+        let Ok(Ok(res)) = handle.await else {
+            continue;
+        };
+        if res.error.is_none() {
+            success_count += 1;
         }
     }
     assert!(
@@ -1450,15 +1452,17 @@ async fn test_heavy_overwrite_correctness() {
     let res = db.execute(&verify).expect("verify overwrite failed");
     assert!(res.total.unwrap_or(0) >= 1, "OverwriteUser should exist");
     // 验证最终 age 值 (数据中可能存在 age=50)
-    if let Some(row) = res.data.first() {
-        if let Some(age) = row.get("age") {
-            assert_eq!(
-                *age,
-                json!(50),
-                "final age should be 50 after 30 overwrites"
-            );
-        }
-    }
+    let Some(row) = res.data.first() else {
+        return;
+    };
+    let Some(age) = row.get("age") else {
+        return;
+    };
+    assert_eq!(
+        *age,
+        json!(50),
+        "final age should be 50 after 30 overwrites"
+    );
 }
 
 // =====================================================================

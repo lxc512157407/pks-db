@@ -165,9 +165,10 @@ impl super::McpServer {
 
         // watch action 传递（executor 用于区分 stop）
         if op == "watch"
-            && let Some(action) = args.get("action").and_then(|v| v.as_str()) {
-                req.data = json!({ "watch_action": action });
-            }
+            && let Some(action) = args.get("action").and_then(|v| v.as_str())
+        {
+            req.data = json!({ "watch_action": action });
+        }
 
         // transact 专属字段
         if op == "transact" {

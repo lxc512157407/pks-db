@@ -24,13 +24,14 @@ impl super::PaxTable {
         }
 
         if let Some((columns, keys, deleted, row_count)) = self.tiered.promote_block(block_idx)
-            && let Some(block) = self.blocks.get_mut(block_idx) {
-                block.columns = columns;
-                block.keys = keys;
-                block.deleted = deleted;
-                block.row_count = row_count;
-                block.evicted = false;
-            }
+            && let Some(block) = self.blocks.get_mut(block_idx)
+        {
+            block.columns = columns;
+            block.keys = keys;
+            block.deleted = deleted;
+            block.row_count = row_count;
+            block.evicted = false;
+        }
     }
 
     /// 自动整理

@@ -108,9 +108,10 @@ impl ESTuneManager {
 
         // 更新最优
         if let Some(final_perf) = obs_final
-            && final_perf > self.best_performance {
-                self.best_performance = final_perf;
-            }
+            && final_perf > self.best_performance
+        {
+            self.best_performance = final_perf;
+        }
 
         // 如果有已知最优且预测明显更差 → 早停
         if self.best_performance > 0.0

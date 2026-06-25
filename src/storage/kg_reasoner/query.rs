@@ -51,18 +51,15 @@ impl KnowledgeGraph {
                     vec![]
                 }
             }
-            (Some(s), Some(p), None) => Self::intersect_indexes(
-                self.subject_index.get(s),
-                self.predicate_index.get(p),
-            ),
-            (Some(s), None, Some(o)) => Self::intersect_indexes(
-                self.subject_index.get(s),
-                self.object_index.get(o),
-            ),
-            (None, Some(p), Some(o)) => Self::intersect_indexes(
-                self.predicate_index.get(p),
-                self.object_index.get(o),
-            ),
+            (Some(s), Some(p), None) => {
+                Self::intersect_indexes(self.subject_index.get(s), self.predicate_index.get(p))
+            }
+            (Some(s), None, Some(o)) => {
+                Self::intersect_indexes(self.subject_index.get(s), self.object_index.get(o))
+            }
+            (None, Some(p), Some(o)) => {
+                Self::intersect_indexes(self.predicate_index.get(p), self.object_index.get(o))
+            }
             (Some(s), None, None) => Self::collect_index(self.subject_index.get(s)),
             (None, Some(p), None) => Self::collect_index(self.predicate_index.get(p)),
             (None, None, Some(o)) => Self::collect_index(self.object_index.get(o)),
@@ -73,10 +70,9 @@ impl KnowledgeGraph {
     /// 仅 object 为变量：用 subject/predicate 固定字段索引缩小候选，再 matches 过滤
     fn query_object_variable(&self, pattern: &TriplePattern) -> Vec<Triple> {
         let base = match (&pattern.subject, &pattern.predicate) {
-            (Some(s), Some(p)) => Self::intersect_indexes(
-                self.subject_index.get(s),
-                self.predicate_index.get(p),
-            ),
+            (Some(s), Some(p)) => {
+                Self::intersect_indexes(self.subject_index.get(s), self.predicate_index.get(p))
+            }
             (Some(s), None) => Self::collect_index(self.subject_index.get(s)),
             (None, Some(p)) => Self::collect_index(self.predicate_index.get(p)),
             (None, None) => self.triples.iter().cloned().collect(),
@@ -87,10 +83,9 @@ impl KnowledgeGraph {
     /// 仅 predicate 为变量：用 subject/object 固定字段索引缩小候选，再 matches 过滤
     fn query_predicate_variable(&self, pattern: &TriplePattern) -> Vec<Triple> {
         let base = match (&pattern.subject, &pattern.object) {
-            (Some(s), Some(o)) => Self::intersect_indexes(
-                self.subject_index.get(s),
-                self.object_index.get(o),
-            ),
+            (Some(s), Some(o)) => {
+                Self::intersect_indexes(self.subject_index.get(s), self.object_index.get(o))
+            }
             (Some(s), None) => Self::collect_index(self.subject_index.get(s)),
             (None, Some(o)) => Self::collect_index(self.object_index.get(o)),
             (None, None) => self.triples.iter().cloned().collect(),
@@ -101,10 +96,9 @@ impl KnowledgeGraph {
     /// 仅 subject 为变量：用 predicate/object 固定字段索引缩小候选，再 matches 过滤
     fn query_subject_variable(&self, pattern: &TriplePattern) -> Vec<Triple> {
         let base = match (&pattern.predicate, &pattern.object) {
-            (Some(p), Some(o)) => Self::intersect_indexes(
-                self.predicate_index.get(p),
-                self.object_index.get(o),
-            ),
+            (Some(p), Some(o)) => {
+                Self::intersect_indexes(self.predicate_index.get(p), self.object_index.get(o))
+            }
             (Some(p), None) => Self::collect_index(self.predicate_index.get(p)),
             (None, Some(o)) => Self::collect_index(self.object_index.get(o)),
             (None, None) => self.triples.iter().cloned().collect(),
