@@ -1,0 +1,99 @@
+{
+  "module": "Transaction",
+  "description": "事务 Commit/Rollback 可见性行为基线 — DSQP 协议层（PksDb + DsqpRequest）",
+  "layer": "DSQP",
+  "api": "PksDb::execute(DsqpRequest)",
+  "test_file": "tests/golden_test.rs::golden_transaction_commit_visible_rollback_invisible",
+  "entity": {
+    "table_name": "users",
+    "fields": [
+      { "name": "id", "type": "I64", "primary_key": true },
+      { "name": "name", "type": "String" },
+      { "name": "age", "type": "I64" }
+    ]
+  },
+  "operations": [
+    {
+      "phase": "commit_visible",
+      "steps": [
+        {
+          "step": 1,
+          "action": "Begin",
+          "operation": "DsqpOperation::Begin",
+          "expected_status": "success",
+          "expected_data_contains": "transaction_id"
+        },
+        {
+          "step": 2,
+          "action": "InsertInTxn",
+          "operation": "DsqpOperation::Insert",
+          "data": { "name": "Alice", "age": 30 },
+          "via": { "transaction_id": "<txn_id_from_step_1>" },
+          "expected_status": "success"
+        },
+        {
+          "step": 3,
+          "action": "InsertInTxn",
+          "operation": "DsqpOperation::Insert",
+          "data": { "name": "Bob", "age": 25 },
+          "via": { "transaction_id": "<txn_id_from_step_1>" },
+          "expected_status": "success"
+        },
+        {
+          "step": 4,
+          "action": "Commit",
+          "operation": "DsqpOperation::Commit",
+          "data": { "transaction_id": "<txn_id_from_step_1>" },
+          "expected_status": "success"
+        },
+        {
+          "step": 5,
+          "action": "SelectAfterCommit",
+          "operation": "DsqpOperation::Select",
+          "expected_total_gte": 2,
+          "comment": "Commit 后事务数据应可见"
+        }
+      ]
+    },
+    {
+      "phase": "rollback_invisible",
+      "steps": [
+        {
+          "step": 6,
+          "action": "Begin",
+          "operation": "DsqpOperation::Begin",
+          "expected_status": "success",
+          "expected_data_contains": "transaction_id"
+        },
+        {
+          "step": 7,
+          "action": "InsertInTxn",
+          "operation": "DsqpOperation::Insert",
+          "data": { "name": "Charlie", "age": 35 },
+          "via": { "transaction_id": "<txn_id_from_step_6>" },
+          "expected_status": "success"
+        },
+        {
+          "step": 8,
+          "action": "Rollback",
+          "operation": "DsqpOperation::Rollback",
+          "data": { "transaction_id": "<txn_id_from_step_6>" },
+          "expected_status": "success"
+        },
+        {
+          "step": 9,
+          "action": "SelectAfterRollback",
+          "operation": "DsqpOperation::Select",
+          "expected_total_equals": "count_before_rollback",
+          "expected_names_not_contains": ["Charlie"],
+          "comment": "Rollback 后 Charlie 数据不应可见，total 保持不变"
+        }
+      ]
+    }
+  ],
+  "low_level_baseline": {
+    "api": "PksEngine",
+    "test_file": "tests/golden_tests.rs",
+    "comment": "低层引擎事务基线保留在 golden_tests.rs"
+  }
+}

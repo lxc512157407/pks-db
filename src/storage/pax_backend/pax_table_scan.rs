@@ -1,0 +1,112 @@
+//! PaxTable 扫描方法
+//!
+//! 全扫描、投影扫描、过滤扫描（scan_filtered 的子函数见 pax_scan_filter.rs）
+
+use crate::storage::pax_parallel::{
+    adaptive_threshold, parallel_scan_blocks, parallel_scan_filtered_blocks,
+};
+use crate::storage::pks_backend::{CompactValue, Row};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+impl super::PaxTable {
+    /// 全扫描 — 自适应并行
+    pub fn scan_all(&self) -> Vec<Row> {
+        let threshold = adaptive_threshold();
+
+        let mut rows = if self.blocks.len() >= threshold {
+            parallel_scan_blocks(self.blocks.len(), |i| {
+                self.blocks[i].scan_rows(&self.field_names)
+            })
+        } else {
+            let mut r = Vec::with_capacity(self.total_rows);
+            for block in &self.blocks {
+                r.extend(block.scan_rows(&self.field_names));
+            }
+            r
+        };
+
+        // 扫描缓冲区
+        for (key, values) in &self.buffer {
+            rows.push(super::utils::values_to_row(*key, values, &self.field_names));
+        }
+
+        rows
+    }
+
+    /// 投影扫描 — B76: 自适应并行（与 scan_all 一致）
+    pub fn scan_projected(&self, fields: &[String]) -> Vec<Row> {
+        if fields.is_empty() {
+            return self.scan_all();
+        }
+
+        let col_indices: Vec<usize> = fields
+            .iter()
+            .filter_map(|f| self.field_index.get(f).copied())
+            .collect();
+
+        // B76: 使用与 scan_all 一致的自适应并行扫描
+        let threshold = adaptive_threshold();
+        let mut rows = if self.blocks.len() >= threshold {
+            parallel_scan_blocks(self.blocks.len(), |i| {
+                self.blocks[i].scan_rows_projected(&col_indices, fields)
+            })
+        } else {
+            let mut r = Vec::with_capacity(self.total_rows);
+            for block in &self.blocks {
+                r.extend(block.scan_rows_projected(&col_indices, fields));
+            }
+            r
+        };
+
+        // 缓冲区投影
+        for (key, vals) in &self.buffer {
+            let mut values = smallvec::smallvec![];
+            for f in fields {
+                let cv = match vals.get(f) {
+                    Some(v) => CompactValue::from_json_value(v.clone()),
+                    None => CompactValue::Null,
+                };
+                values.push(cv);
+            }
+            rows.push(Row {
+                key: *key,
+                field_names: Arc::new(fields.to_vec()),
+                values,
+            });
+        }
+
+        rows
+    }
+
+    /// 过滤扫描 — 调度子函数完成 Aeris 筛选、块扫描（SIMD/标量）和缓冲区扫描
+    pub fn scan_filtered(&self, filters: &HashMap<String, Value>) -> Vec<Row> {
+        let candidates = self.aeris_candidate_blocks(filters);
+        let filter_cols = self.precompute_filter_cols(filters);
+        let field_names_arc = Arc::new(self.field_names.clone());
+        let num_fields = self.field_names.len();
+
+        let threshold = adaptive_threshold();
+        let mut rows = if candidates.len() >= threshold {
+            parallel_scan_filtered_blocks(&candidates, |i| {
+                self.scan_single_block(i, &filter_cols, filters, &field_names_arc, num_fields)
+            })
+        } else {
+            let mut r = Vec::new();
+            for &bi in &candidates {
+                r.extend(self.scan_single_block(
+                    bi,
+                    &filter_cols,
+                    filters,
+                    &field_names_arc,
+                    num_fields,
+                ));
+            }
+            r
+        };
+
+        rows.extend(self.scan_buffer_filtered(filters));
+        rows
+    }
+}

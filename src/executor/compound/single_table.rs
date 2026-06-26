@@ -1,0 +1,241 @@
+//! 单表复合查询模块
+//!
+//! 处理不涉及多表 JOIN 的 $or/$and/$not/$nor 复合查询条件。
+//! 在同一张表的结果上应用集合运算（交集、并集、补集）。
+
+use crate::error::PksResult;
+use crate::executor::DsqpExecutor;
+use crate::protocol::{DsqpRequest, DsqpResponse, SortDirection};
+use crate::storage::pks_backend::Row;
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+
+impl DsqpExecutor {
+    /// 单表复合查询：在同一张表的结果上应用 $or/$and/$not
+    pub(super) fn execute_compound_query_single_table(
+        &self,
+        req: &DsqpRequest,
+        table_filters: &HashMap<String, HashMap<String, Value>>,
+        compound_or: Option<&Value>,
+        compound_and: Option<&Value>,
+        compound_not: Option<&Value>,
+        compound_nor: Option<&Value>,
+    ) -> PksResult<DsqpResponse> {
+        let stf = table_filters.get(&req.table).cloned().unwrap_or_default();
+
+        // 扫描主表，并在无过滤且需要 $or 时缓存全表供后续并集使用
+        let (mut rows, all_rows_for_or) =
+            self.scan_main_table_for_compound(&req.table, &stf, compound_or.is_some())?;
+
+        // 依次应用 $not/$nor/$and/$or 集合运算
+        Self::apply_compound_not(&mut rows, compound_not, &req.table);
+        Self::apply_compound_nor(&mut rows, compound_nor, &req.table);
+        Self::apply_compound_and(&mut rows, compound_and, &req.table);
+        self.apply_compound_or(&mut rows, compound_or, &req.table, all_rows_for_or.as_ref())?;
+
+        // 排序、分页、投影+安全
+        let total = rows.len() as u64;
+        Self::sort_rows_by_order(&mut rows, req);
+        rows = Self::paginate_owned_rows(rows, req, self.max_limit);
+        let data = self.project_and_secure_rows(rows, req);
+
+        Ok(DsqpResponse {
+            status: "success".into(),
+            data,
+            total: Some(total),
+            operation: "select".into(),
+            table: req.table.clone(),
+            error: None,
+            error_code: None,
+            ..Default::default()
+        })
+    }
+
+    /// 扫描主表；当无过滤且需要 $or 时，额外返回全表副本用于并集运算
+    fn scan_main_table_for_compound(
+        &self,
+        table: &str,
+        stf: &HashMap<String, Value>,
+        need_full_for_or: bool,
+    ) -> PksResult<(Vec<Row>, Option<Vec<Row>>)> {
+        // 扫描主表
+        let rows = if stf.is_empty() {
+            self.storage.scan(table)?
+        } else {
+            self.storage.scan_filtered(table, stf)?
+        };
+        let all_rows_for_or = if need_full_for_or && stf.is_empty() {
+            Some(rows.clone())
+        } else {
+            None
+        };
+        Ok((rows, all_rows_for_or))
+    }
+
+    /// 应用 $not：排除满足该条件的行
+    fn apply_compound_not(rows: &mut Vec<Row>, compound_not: Option<&Value>, table: &str) {
+        if let Some(not_val) = compound_not {
+            let not_conditions = Self::parse_compound_conditions(not_val, table);
+            rows.retain(|row| !Self::row_matches_conditions(row, &not_conditions));
+        }
+    }
+
+    /// 应用 $nor：排除满足任一条件组的行（NOR = NOT OR）
+    fn apply_compound_nor(rows: &mut Vec<Row>, compound_nor: Option<&Value>, table: &str) {
+        if let Some(nor_val) = compound_nor
+            && let Some(items) = nor_val.as_array()
+        {
+            for item in items {
+                let conditions = Self::parse_compound_conditions(item, table);
+                rows.retain(|row| !Self::row_matches_conditions(row, &conditions));
+            }
+        }
+    }
+
+    /// 应用 $and：保留同时满足所有条件组的行（交集语义，逐组过滤）
+    fn apply_compound_and(rows: &mut Vec<Row>, compound_and: Option<&Value>, table: &str) {
+        if let Some(and_val) = compound_and
+            && let Some(items) = and_val.as_array()
+        {
+            for item in items {
+                let conditions = Self::parse_compound_conditions(item, table);
+                rows.retain(|row| Self::row_matches_conditions(row, &conditions));
+            }
+        }
+    }
+
+    /// 应用 $or：并集语义 — 扫描全表，对每个条件组找匹配行，与已有结果取并集
+    fn apply_compound_or(
+        &self,
+        rows: &mut Vec<Row>,
+        compound_or: Option<&Value>,
+        table: &str,
+        cached_full_rows: Option<&Vec<Row>>,
+    ) -> PksResult<()> {
+        let Some(or_val) = compound_or else {
+            return Ok(());
+        };
+        let Some(items) = or_val.as_array() else {
+            return Ok(());
+        };
+
+        // 取得全表引用：优先用缓存，否则重新扫描
+        let all_rows;
+        let all_rows_ref = if let Some(cached_rows) = cached_full_rows {
+            cached_rows
+        } else {
+            all_rows = self.storage.scan(table)?;
+            &all_rows
+        };
+
+        let existing_keys: HashSet<i64> = rows.iter().map(|r| r.key).collect();
+        let mut or_matched = Vec::new();
+        // B27: 追踪已匹配的 key，防止不同 $or 条件组重复添加同一行
+        let mut matched_keys: HashSet<i64> = HashSet::new();
+        for item in items {
+            let conditions = Self::parse_compound_conditions(item, table);
+            for row in all_rows_ref {
+                if !existing_keys.contains(&row.key)
+                    && !matched_keys.contains(&row.key)
+                    && Self::row_matches_conditions(row, &conditions)
+                {
+                    or_matched.push(row.clone());
+                    matched_keys.insert(row.key);
+                }
+            }
+        }
+        rows.extend(or_matched);
+        Ok(())
+    }
+
+    /// 按请求的 order_by 对行排序；支持数值/字符串与缺失字段排末尾语义
+    fn sort_rows_by_order(rows: &mut [Row], req: &DsqpRequest) {
+        if req.order_by.is_empty() {
+            return;
+        }
+        for order in &req.order_by {
+            let desc = order.direction == SortDirection::Desc;
+            rows.sort_by(|a, b| Self::compare_rows_by_field(a, b, &order.field, desc));
+        }
+    }
+
+    /// 比较两行在指定字段上的顺序：数值优先，其次字符串，再考虑缺失字段
+    fn compare_rows_by_field(a: &Row, b: &Row, field: &str, desc: bool) -> std::cmp::Ordering {
+        let va = a.get(field);
+        let vb = b.get(field);
+        match (va, vb) {
+            (Some(a_val), Some(b_val)) => {
+                if let (Some(na), Some(nb)) = (a_val.as_f64(), b_val.as_f64()) {
+                    let cmp = na.total_cmp(&nb);
+                    return if desc { cmp.reverse() } else { cmp };
+                }
+                if let (Some(sa), Some(sb)) = (a_val.as_str(), b_val.as_str()) {
+                    let cmp = sa.cmp(sb);
+                    return if desc { cmp.reverse() } else { cmp };
+                }
+                std::cmp::Ordering::Equal
+            }
+            // B16: 缺失字段排在最后（非 desc 时），而非当作 Equal
+            (Some(_), None) => {
+                if desc {
+                    std::cmp::Ordering::Less
+                } else {
+                    std::cmp::Ordering::Greater
+                }
+            }
+            (None, Some(_)) => {
+                if desc {
+                    std::cmp::Ordering::Greater
+                } else {
+                    std::cmp::Ordering::Less
+                }
+            }
+            (None, None) => std::cmp::Ordering::Equal,
+        }
+    }
+
+    /// 按 offset/limit 对行分页（limit 缺省取 max_limit）
+    fn paginate_owned_rows(rows: Vec<Row>, req: &DsqpRequest, max_limit: u64) -> Vec<Row> {
+        let offset = req.pagination.as_ref().map(|p| p.offset).unwrap_or(0) as usize;
+        let limit = req
+            .pagination
+            .as_ref()
+            .map(|p| p.limit)
+            .unwrap_or(max_limit) as usize;
+        rows.into_iter().skip(offset).take(limit).collect()
+    }
+
+    /// 投影 + 应用隐藏/脱敏策略，转换为响应数据行
+    fn project_and_secure_rows(
+        &self,
+        rows: Vec<Row>,
+        req: &DsqpRequest,
+    ) -> Vec<HashMap<String, Value>> {
+        let security = super::super::field_security::FieldSecurity::from_table(
+            &req.table,
+            &req.sensitive,
+            &self.entity_graph,
+        );
+        let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
+        rows.into_iter()
+            .map(|row| {
+                row.iter()
+                    .filter(|(k, _)| {
+                        if let Some(fl) = field_list
+                            && !fl.iter().any(|f| f.as_str() == *k)
+                        {
+                            return false;
+                        }
+                        true
+                    })
+                    .filter_map(|(k, v)| {
+                        let json_val = v.to_json_value();
+                        security
+                            .apply(k, &json_val)
+                            .map(|secured| (k.to_string(), secured))
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+}

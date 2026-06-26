@@ -1,0 +1,299 @@
+use super::error::EngineResult;
+use super::namespace::NamespaceRuntime;
+use crate::storage::bitcask::format;
+use crate::storage::bitcask::index::ReplaceResult;
+use std::sync::atomic::Ordering;
+
+impl super::PksEngine {
+    /// 当 key 为 8 字节 i64 且 namespace 已启用 DirectIndex 时，同步刷新 offset
+    ///
+    /// # 为什么需要这个函数
+    ///
+    /// `ensure_namespace` 会对 I64 主键表自动启用 DirectIndex。此后 `get()` 优先
+    /// 查 DirectIndex。若 update 路径（update_binary / update_atomic / update）
+    /// 仅调用 `engine.insert()` 而不刷新 DirectIndex，则 `get()` 始终返回旧 offset
+    /// 指向的过期数据，导致：
+    /// 1. 更新后读到的仍是旧值
+    /// 2. 空更新比较（old_bytes == new_bytes）永远失败 → 无限写入 → 幂等性失效
+    ///
+    /// 将 DirectIndex 刷新统一放在 engine.insert() 层，所有调用者（insert /
+    /// update_binary / update_atomic）自动受益，无需各自手动维护。
+    fn refresh_direct_index(ns: &NamespaceRuntime, key: &[u8], offset: u64) {
+        if key.len() == 8 {
+            let di_guard = ns.direct_index.read();
+            if let Some(ref di) = *di_guard {
+                // SAFETY: key.len() == 8 已检查，copy_from_slice 不会 panic
+                let mut arr = [0u8; 8];
+                arr.copy_from_slice(key);
+                di.set(i64::from_le_bytes(arr), offset);
+            }
+        }
+    }
+
+    /// B69: 提取 VLog 分离判断 + payload 编码（消除 insert 与 insert_many 重复）
+    fn encode_single_payload(&self, ns_id: u16, key: &[u8], value: &[u8]) -> EngineResult<Vec<u8>> {
+        if self.vlog.should_separate(value.len()) {
+            let vref = self.vlog.append(value)?;
+            Ok(format::encode_vlog_insert_payload(
+                ns_id,
+                key,
+                vref.segment_id,
+                vref.offset,
+                vref.value_len,
+                0,
+            )?)
+        } else {
+            Ok(format::encode_insert_payload(ns_id, key, value, 0, false)?)
+        }
+    }
+
+    /// 向命名空间插入单条 key-value 记录。
+    ///
+    /// 写入路径：
+    /// 1. 根据 value 长度决定走 VLog 分离存储或行内存储
+    /// 2. 将编码后的 payload append 到 Region 日志
+    /// 3. 通过 `index.replace` 更新主键哈希索引，区分新增/覆盖两种结果
+    /// 4. 同步维护 live_keys、record_count、字段倒排索引
+    /// 5. 若 namespace 启用了 DirectIndex 且 key 为 8 字节 i64，刷新 DirectIndex
+    ///
+    /// - `ns_name`：目标命名空间
+    /// - `key`：主键字节序列
+    /// - `value`：值字节序列
+    ///
+    /// # 返回
+    ///
+    /// 成功返回该记录在 Region 中的起始 offset；命名空间不存在或底层写入失败时返回错误。
+    ///
+    /// # 覆盖语义
+    ///
+    /// 若 key 已存在，旧 offset 被新 offset 覆盖，并从字段索引中移除旧记录。
+    pub fn insert(&self, ns_name: &str, key: &[u8], value: &[u8]) -> EngineResult<u64> {
+        let ns = self.get_ns_runtime(ns_name)?;
+
+        // B69: 调用公共编码方法
+        let payload = self.encode_single_payload(ns.id, key, value)?;
+
+        let offset = self.regions.append(&payload)?;
+        // H83: SAFETY — engine_ptr 指向 self（即 PksEngine），其生命周期覆盖整个闭包调用期间。
+        // index.replace 的闭包在当前线程同步执行，不会跨线程或异步逃逸。
+        // self 通过 Arc<PksEngine> 持有，保证在闭包执行期间指针始终有效。
+        let engine_ptr = self as *const Self;
+        let ns_id = ns.id;
+
+        let result = ns.index.replace(key, offset, move |old_offset| unsafe {
+            (*engine_ptr).key_at_offset(old_offset, ns_id)
+        });
+
+        match result {
+            ReplaceResult::Inserted => {
+                ns.live_keys.write().insert(key.to_vec());
+                ns.record_count.fetch_add(1, Ordering::AcqRel);
+                ns.field_indexes.write().insert_record(value, offset);
+            }
+            ReplaceResult::Replaced(old_offset) => {
+                ns.live_keys.write().insert(key.to_vec());
+                let mut fidx = ns.field_indexes.write();
+                fidx.remove_by_ptr(old_offset);
+                fidx.insert_record(value, offset);
+            }
+            ReplaceResult::NeedGrow => unreachable!("grow should be handled internally"),
+        }
+        // 刷新 DirectIndex：保证 update 路径也能被 get() 正确读到（修复 Plan 3 幂等性 bug）
+        Self::refresh_direct_index(&ns, key, offset);
+        Ok(offset)
+    }
+
+    /// 批量插入多条 key-value 记录，并同步维护字段倒排索引。
+    ///
+    /// 与逐条 [`insert`](Self::insert) 的差异：
+    /// - 使用 `append_batch` 一次性提交所有 payload，减少 fsync/系统调用次数
+    /// - 使用 `replace_batch` 批量更新主键索引
+    /// - 一次性更新 live_keys、record_count、字段索引
+    ///
+    /// - `ns_name`：目标命名空间
+    /// - `pairs`：待插入的 `(key, value)` 切片
+    ///
+    /// # 返回
+    ///
+    /// 成功返回每条记录对应的 offset 列表（顺序与 `pairs` 一致）；
+    /// 输入为空时返回空 Vec；命名空间不存在或底层写入失败时返回错误。
+    ///
+    /// # 覆盖语义
+    ///
+    /// 已存在的 key 会被覆盖，旧 offset 对应的字段索引记录先 remove 再 insert。
+    pub fn insert_many(
+        &self,
+        ns_name: &str,
+        pairs: &[(Vec<u8>, Vec<u8>)],
+    ) -> EngineResult<Vec<u64>> {
+        if pairs.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let ns = self.get_ns_runtime(ns_name)?;
+        let ns_id = ns.id;
+
+        let mut encoded_payloads: Vec<Vec<u8>> = Vec::with_capacity(pairs.len());
+        for (key, value) in pairs {
+            // B69: 调用公共编码方法
+            let payload = self.encode_single_payload(ns_id, key, value)?;
+            encoded_payloads.push(payload);
+        }
+
+        let payload_refs: Vec<&[u8]> = encoded_payloads.iter().map(|p| p.as_slice()).collect();
+        let batch = self.regions.append_batch(&payload_refs)?;
+
+        let index_items: Vec<(&[u8], u64)> = pairs
+            .iter()
+            .enumerate()
+            .map(|(i, (key, _))| (key.as_slice(), batch.offsets[i]))
+            .collect();
+
+        // H83: SAFETY — 同上，engine_ptr 在闭包同步执行期间始终有效
+        let engine_ptr = self as *const Self;
+        let results = ns
+            .index
+            .replace_batch(&index_items, move |old_offset| unsafe {
+                (*engine_ptr).key_at_offset(old_offset, ns_id)
+            });
+
+        let mut new_key_indices: Vec<usize> = Vec::new();
+        let mut fidx_inserts: Vec<(usize, u64)> = Vec::new();
+        let mut fidx_replaces: Vec<(u64, usize, u64)> = Vec::new();
+
+        for (i, result) in results {
+            match result {
+                ReplaceResult::Inserted => {
+                    new_key_indices.push(i);
+                    fidx_inserts.push((i, batch.offsets[i]));
+                }
+                ReplaceResult::Replaced(old_offset) => {
+                    fidx_replaces.push((old_offset, i, batch.offsets[i]));
+                }
+                ReplaceResult::NeedGrow => unreachable!("grow should be handled internally"),
+            }
+        }
+
+        if !new_key_indices.is_empty() {
+            let mut keys_guard = ns.live_keys.write();
+            for &i in &new_key_indices {
+                keys_guard.insert(pairs[i].0.clone());
+            }
+            ns.record_count
+                .fetch_add(new_key_indices.len() as u64, Ordering::AcqRel);
+        }
+
+        {
+            let mut fidx = ns.field_indexes.write();
+            for (old_offset, pair_idx, new_offset) in &fidx_replaces {
+                fidx.remove_by_ptr(*old_offset);
+                fidx.insert_record(&pairs[*pair_idx].1, *new_offset);
+            }
+            for (pair_idx, offset) in &fidx_inserts {
+                fidx.insert_record(&pairs[*pair_idx].1, *offset);
+            }
+        }
+
+        tracing::debug!(
+            ns_id,
+            insert_count = fidx_inserts.len(),
+            replace_count = fidx_replaces.len(),
+            "insert_many: fidx 同步更新完成"
+        );
+
+        // 刷新 DirectIndex：与单条 insert 保持一致，保证批量写入后 get() 路径正确
+        for (i, offset) in batch.offsets.iter().enumerate() {
+            Self::refresh_direct_index(&ns, &pairs[i].0, *offset);
+        }
+
+        Ok(batch.offsets.clone())
+    }
+
+    /// 批量插入多条 key-value 记录（轻量版，不维护字段倒排索引）。
+    ///
+    /// 与 [`insert_many`](Self::insert_many) 的差异：
+    /// - 不检查 VLog 分离，所有 value 行内存储
+    /// - 不维护 live_keys、字段倒排索引
+    /// - 仅更新主键哈希索引与 record_count
+    ///
+    /// 适合导入阶段或后续通过 [`build_secondary_indexes`](Self::build_secondary_indexes)
+    /// 统一重建索引的场景。
+    ///
+    /// - `ns_name`：目标命名空间
+    /// - `pairs`：待插入的 `(key, value)` 切片
+    ///
+    /// # 返回
+    ///
+    /// 成功返回**新增**（非覆盖）的记录数；输入为空时返回 0；
+    /// 命名空间不存在或底层写入失败时返回错误。
+    pub fn insert_many_raw(
+        &self,
+        ns_name: &str,
+        pairs: &[(Vec<u8>, Vec<u8>)],
+    ) -> EngineResult<u64> {
+        if pairs.is_empty() {
+            return Ok(0);
+        }
+
+        let ns = self.get_ns_runtime(ns_name)?;
+        let ns_id = ns.id;
+
+        let mut encoded_payloads: Vec<Vec<u8>> = Vec::with_capacity(pairs.len());
+        for (key, value) in pairs {
+            encoded_payloads.push(format::encode_insert_payload(ns_id, key, value, 0, false)?);
+        }
+
+        let payload_refs: Vec<&[u8]> = encoded_payloads.iter().map(|p| p.as_slice()).collect();
+        let batch = self.regions.append_batch(&payload_refs)?;
+
+        let mut count: u64 = 0;
+        for (i, (key, _value)) in pairs.iter().enumerate() {
+            let offset = batch.offsets[i];
+            // H83: SAFETY — 同上，engine_ptr 在闭包同步执行期间始终有效
+            let engine_ptr = self as *const Self;
+            let result = ns.index.replace(key, offset, move |old_offset| unsafe {
+                (*engine_ptr).key_at_offset(old_offset, ns_id)
+            });
+            if matches!(result, ReplaceResult::Inserted) {
+                count += 1;
+            }
+        }
+
+        if count > 0 {
+            ns.record_count.fetch_add(count, Ordering::AcqRel);
+        }
+
+        Ok(count)
+    }
+
+    /// 扫描命名空间所有现存记录，重建字段倒排索引与 live_keys 集合。
+    ///
+    /// 遍历 `index` 中的每个 entry，读取其对应的 (key, value)，将 value
+    /// 重新插入 `field_indexes`，并将 key 加入 `live_keys`。
+    /// 适用于通过 [`insert_many_raw`](Self::insert_many_raw) 批量导入后
+    /// 补建二级索引，或索引损坏后的修复场景。
+    ///
+    /// - `ns_name`：目标命名空间
+    ///
+    /// # 返回
+    ///
+    /// 成功返回重建的记录条数；命名空间不存在或读取失败时返回错误。
+    pub fn build_secondary_indexes(&self, ns_name: &str) -> EngineResult<u64> {
+        let ns = self.get_ns_runtime(ns_name)?;
+        let ns_id = ns.id;
+        let mut count: u64 = 0;
+
+        let mut fidx = ns.field_indexes.write();
+        let mut keys_guard = ns.live_keys.write();
+
+        ns.index.for_each_entry(|_key, offset| {
+            if let Ok((key, value)) = self.read_kv_at(offset, ns_id) {
+                fidx.insert_record(&value, offset);
+                keys_guard.insert(key);
+                count += 1;
+            }
+        });
+
+        Ok(count)
+    }
+}

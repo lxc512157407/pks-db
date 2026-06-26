@@ -1,0 +1,275 @@
+//! 实现成熟度: [Partial]
+// ========================================================================
+// 模块 4: λ-Tune — 工作负载感知自动调参 (SIGMOD 2025)
+//
+// 来源：Cornell，SIGMOD 2025
+// 核心思想：
+//   根据工作负载特征（QPS、过滤率、k 大小等）自动推荐最优参数，
+//   不需要 LLM 调用，用规则 + 统计模型，
+//   从历史调参反馈中持续学习。
+// ========================================================================
+
+/// 工作负载特征画像
+#[derive(Debug, Clone)]
+pub struct WorkloadProfile {
+    /// 平均查询向量维度
+    pub avg_dim: usize,
+    /// 平均 top-k
+    pub avg_k: usize,
+    /// 过滤查询占比
+    pub filter_ratio: f32,
+    /// 查询频率（每秒查询数）
+    pub qps: f32,
+    /// 数据总量
+    pub total_vectors: usize,
+    /// 读写比（读占比）
+    pub read_ratio: f32,
+}
+
+/// 参数推荐结果
+///
+/// SL4: Default 的 ef_search 不能为 0，否则 λ-Tune 推荐会被 compute_search_params 丢弃。
+/// 默认值设为 100（与 HnswConfig::ef_search 一致），确保 fallback 路径也能产生有效参数。
+#[derive(Debug, Clone)]
+pub struct TuningRecommendation {
+    /// 推荐的 ef_search 值
+    pub ef_search: usize,
+    /// 推荐的 nprobe 值
+    pub nprobe: usize,
+    /// 推荐的 batch_size 值
+    pub batch_size: usize,
+    /// 推荐的缓存大小 (MB)
+    pub cache_size_mb: usize,
+    /// 推荐的搜索算法（"search" / "mips" / "adaptive" / "navi_x"）
+    pub algorithm: String,
+    /// 推荐理由
+    pub reason: String,
+}
+
+impl Default for TuningRecommendation {
+    fn default() -> Self {
+        Self {
+            ef_search: 100,
+            nprobe: 8,
+            batch_size: 32,
+            cache_size_mb: 64,
+            algorithm: "search".to_string(),
+            reason: String::new(),
+        }
+    }
+}
+
+/// λ-Tune 工作负载感知调参器
+///
+/// 核心思想：
+/// - 根据工作负载特征（QPS、过滤率、k 大小等）自动推荐最优参数
+/// - 不需要 LLM 调用，用规则 + 统计模型
+/// - 从历史调参反馈中持续学习
+#[derive(Debug, Clone)]
+pub struct WorkloadTuner {
+    /// 历史调参记录（工作负载指纹 → 推荐参数 → 实际效果）
+    tuning_history: Vec<(WorkloadProfile, TuningRecommendation, f32)>,
+    /// 最大历史记录
+    max_history: usize,
+    /// SL3: 分桶索引 — 按 (avg_dim 量化, avg_k 量化) 分桶，加速 find_similar。
+    /// 避免每次查找都 O(n) 暴力扫描全部历史记录。
+    /// 桶 key = (avg_dim / DIM_BUCKET, avg_k / K_BUCKET)，值 = history 中的索引列表
+    bucket_index: std::collections::HashMap<(u32, u32), Vec<usize>>,
+}
+
+impl Default for WorkloadTuner {
+    fn default() -> Self {
+        Self {
+            tuning_history: Vec::new(),
+            max_history: 1000,
+            bucket_index: std::collections::HashMap::new(),
+        }
+    }
+}
+
+impl WorkloadTuner {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 根据工作负载画像推荐参数
+    pub fn recommend(&self, profile: &WorkloadProfile) -> TuningRecommendation {
+        // 读取 read_ratio 字段用于日志（消除 dead_code warning）
+        tracing::debug!(
+            avg_dim = profile.avg_dim,
+            avg_k = profile.avg_k,
+            read_ratio = profile.read_ratio,
+            qps = profile.qps,
+            "λ-Tune: 工作负载画像"
+        );
+
+        // 先查历史，找最相似的工作负载
+        if let Some(best) = self.find_similar(profile) {
+            return best;
+        }
+
+        // 否则根据规则推荐
+        let ef_search = self.recommend_ef(profile);
+        let nprobe = self.recommend_nprobe(profile);
+        let batch_size = self.recommend_batch(profile);
+        let cache_size_mb = self.recommend_cache(profile);
+        let algorithm = self.recommend_algorithm(profile);
+
+        let reason = format!(
+            "基于工作负载画像自动推荐: dim={}, k={}, filter={:.0}%, qps={:.0}, vectors={}, algo={}",
+            profile.avg_dim,
+            profile.avg_k,
+            profile.filter_ratio * 100.0,
+            profile.qps,
+            profile.total_vectors,
+            algorithm,
+        );
+
+        TuningRecommendation {
+            ef_search,
+            nprobe,
+            batch_size,
+            cache_size_mb,
+            algorithm,
+            reason,
+        }
+    }
+
+    /// 记录调参效果
+    pub fn record_result(
+        &mut self,
+        profile: WorkloadProfile,
+        rec: TuningRecommendation,
+        latency_us: u64,
+    ) {
+        let score = if latency_us > 0 {
+            1_000_000.0 / latency_us as f32
+        } else {
+            0.0
+        };
+
+        // SL3: 维护分桶索引
+        let bucket_key = Self::bucket_key(&profile);
+        let new_idx = self.tuning_history.len();
+        self.bucket_index
+            .entry(bucket_key)
+            .or_default()
+            .push(new_idx);
+
+        self.tuning_history.push((profile, rec, score));
+        if self.tuning_history.len() > self.max_history {
+            self.tuning_history.remove(0);
+            // 滑窗移除后重建桶索引（索引偏移）
+            self.rebuild_bucket_index();
+        }
+    }
+
+    /// SL3: 量化 profile 到桶 key
+    /// avg_dim 按 32 维分桶，avg_k 按 10 分桶
+    fn bucket_key(profile: &WorkloadProfile) -> (u32, u32) {
+        let dim_bucket = (profile.avg_dim as u32) / 32;
+        let k_bucket = (profile.avg_k as u32) / 10;
+        (dim_bucket, k_bucket)
+    }
+
+    /// SL3: 滑窗移除后重建桶索引（全部索引减 1）
+    fn rebuild_bucket_index(&mut self) {
+        self.bucket_index.clear();
+        for (i, (profile, _, _)) in self.tuning_history.iter().enumerate() {
+            let key = Self::bucket_key(profile);
+            self.bucket_index.entry(key).or_default().push(i);
+        }
+    }
+
+    /// 在历史记录中查找相似工作负载
+    ///
+    /// SL3: 优先扫描同桶记录（O(桶大小)），未找到再扫描邻近桶，
+    /// 最后 fallback 到全扫描。避免每次都 O(n) 遍历全部历史。
+    fn find_similar(&self, profile: &WorkloadProfile) -> Option<TuningRecommendation> {
+        let target_bucket = Self::bucket_key(profile);
+
+        // 第一优先级：同桶记录
+        if let Some(indices) = self.bucket_index.get(&target_bucket)
+            && let Some(result) = self.find_best_in(profile, indices)
+        {
+            return Some(result);
+        }
+
+        // 第二优先级：邻近桶（dim±1, k±1），覆盖量化边界
+        for dd in 0..=1 {
+            for dk in 0..=1 {
+                if dd == 0 && dk == 0 {
+                    continue; // 同桶已查过
+                }
+                let neighbor = (
+                    target_bucket.0.saturating_add(dd),
+                    target_bucket.1.saturating_add(dk),
+                );
+                if let Some(indices) = self.bucket_index.get(&neighbor)
+                    && let Some(result) = self.find_best_in(profile, indices)
+                {
+                    return Some(result);
+                }
+                if dd > 0 {
+                    let neighbor = (target_bucket.0.saturating_sub(dd), target_bucket.1);
+                    if let Some(indices) = self.bucket_index.get(&neighbor)
+                        && let Some(result) = self.find_best_in(profile, indices)
+                    {
+                        return Some(result);
+                    }
+                }
+                if dk > 0 {
+                    let neighbor = (target_bucket.0, target_bucket.1.saturating_sub(dk));
+                    if let Some(indices) = self.bucket_index.get(&neighbor)
+                        && let Some(result) = self.find_best_in(profile, indices)
+                    {
+                        return Some(result);
+                    }
+                }
+            }
+        }
+
+        // Fallback: 全扫描（桶未命中时保证正确性）
+        let all_indices: Vec<usize> = (0..self.tuning_history.len()).collect();
+        self.find_best_in(profile, &all_indices)
+    }
+
+    /// SL3: 在给定索引集合中查找最佳匹配
+    fn find_best_in(
+        &self,
+        profile: &WorkloadProfile,
+        indices: &[usize],
+    ) -> Option<TuningRecommendation> {
+        let mut best: Option<(f32, &TuningRecommendation)> = None;
+        for &idx in indices {
+            let (hist_profile, rec, score) = &self.tuning_history[idx];
+            let sim = self.similarity(profile, hist_profile);
+            if sim > 0.8 {
+                match best {
+                    Some((best_score, _)) if *score < best_score => {}
+                    _ => best = Some((*score, rec)),
+                }
+            }
+        }
+        best.map(|(score, rec)| TuningRecommendation {
+            ef_search: rec.ef_search,
+            nprobe: rec.nprobe,
+            batch_size: rec.batch_size,
+            cache_size_mb: rec.cache_size_mb,
+            algorithm: rec.algorithm.clone(),
+            reason: format!("基于相似工作负载历史推荐（效果得分 {:.2}）", score),
+        })
+    }
+
+    /// 计算两个工作负载画像的相似度
+    fn similarity(&self, a: &WorkloadProfile, b: &WorkloadProfile) -> f32 {
+        let dim_sim = 1.0
+            - (a.avg_dim as f32 - b.avg_dim as f32).abs()
+                / (a.avg_dim.max(b.avg_dim).max(1) as f32);
+        let k_sim =
+            1.0 - (a.avg_k as f32 - b.avg_k as f32).abs() / (a.avg_k.max(b.avg_k).max(1) as f32);
+        let filter_sim = 1.0 - (a.filter_ratio - b.filter_ratio).abs();
+        let qps_sim = 1.0 - (a.qps - b.qps).abs() / (a.qps.max(b.qps).max(1.0));
+        (dim_sim + k_sim + filter_sim + qps_sim) / 4.0
+    }
+}

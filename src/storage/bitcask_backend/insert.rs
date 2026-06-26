@@ -1,0 +1,151 @@
+/// Bitcask 后端插入操作模块
+use crate::error::{PksError, PksResult};
+use crate::storage::bitcask_backend::open::BitcaskBackend;
+use crate::storage::bitcask_backend::serialize::serialize_row_safe;
+use crate::storage::bitcask_backend::utils::get_field_names;
+use crate::storage::pks_backend::{CompactValue, Row};
+use smallvec::SmallVec;
+use std::sync::Arc;
+
+impl BitcaskBackend {
+    /// 直接写入 Row
+    pub(crate) fn insert_row_impl(&self, table: &str, row: &Row) -> PksResult<()> {
+        self.insert_row_with_txn_impl(table, row, None)
+    }
+
+    /// 直接写入 Row，并将插入快照归属到指定事务
+    pub(crate) fn insert_row_with_txn_impl(
+        &self,
+        table: &str,
+        row: &Row,
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
+        let plain = self.serialize_row_for_table(row, table);
+        let data = self.seal_value_bytes(&plain)?;
+        let key_bytes = row.key.to_le_bytes();
+        let offset = self
+            .engine
+            .insert(table, &key_bytes, &data)
+            .map_err(|e| PksError::StorageError(e.to_string()))?;
+        if let Some(ns) = self.engine.get_ns_runtime_arc(table) {
+            let di_guard = ns.direct_index.read();
+            if let Some(ref di) = *di_guard {
+                di.set(row.key, offset);
+            }
+        }
+        // A76: 为所属事务保存插入记录快照（rollback 时删除该行）
+        self.save_insert_to_snapshot(table, row.key, txn_id)?;
+        self.record_cache
+            .write()
+            .entry(table.to_string())
+            .or_default()
+            .insert(row.key, Arc::new(row.clone()));
+        Ok(())
+    }
+
+    /// 直接批量写入 Row
+    pub(crate) fn insert_many_rows_impl(&self, table: &str, rows: &[(i64, Row)]) -> PksResult<()> {
+        self.insert_many_rows_with_txn_impl(table, rows, None)
+    }
+
+    /// A63: 批量写入并支持事务快照
+    pub(crate) fn insert_many_rows_with_txn_impl(
+        &self,
+        table: &str,
+        rows: &[(i64, Row)],
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
+        let schema_available = self.is_schema_registered(table);
+        let pairs: Vec<(Vec<u8>, Vec<u8>)> = if rows.len() <= 1024 {
+            rows.iter()
+                .map(|(key, row)| {
+                    let data = serialize_row_safe(row, schema_available);
+                    (key.to_le_bytes().to_vec(), data)
+                })
+                .collect()
+        } else {
+            let num_threads = std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(4)
+                .min(rows.len());
+            let chunk_size = rows.len().div_ceil(num_threads);
+            std::thread::scope(|s| {
+                let mut handles = Vec::with_capacity(num_threads);
+                for chunk in rows.chunks(chunk_size) {
+                    handles.push(s.spawn(move || {
+                        let mut local = Vec::with_capacity(chunk.len());
+                        for (key, row) in chunk {
+                            let data = serialize_row_safe(row, schema_available);
+                            local.push((key.to_le_bytes().to_vec(), data));
+                        }
+                        local
+                    }));
+                }
+                let mut result = Vec::with_capacity(rows.len());
+                for h in handles {
+                    if let Ok(batch) = h.join() {
+                        result.extend(batch);
+                    }
+                }
+                result
+            })
+        };
+
+        let pairs: Vec<(Vec<u8>, Vec<u8>)> = pairs
+            .into_iter()
+            .map(|(key, data)| Ok((key, self.seal_value_bytes(&data)?)))
+            .collect::<PksResult<_>>()?;
+
+        let offsets = self
+            .engine
+            .insert_many(table, &pairs)
+            .map_err(|e| PksError::StorageError(e.to_string()))?;
+        if let Some(ns) = self.engine.get_ns_runtime_arc(table) {
+            let di_guard = ns.direct_index.read();
+            if let Some(ref di) = *di_guard {
+                for (i, &off) in offsets.iter().enumerate() {
+                    di.set(rows[i].0, off);
+                }
+                // A76: 批量路径也需为活跃事务保存插入记录快照（rollback 时删除该行）
+                // A63: 传递 txn_id 而非 None，确保事务中的批量插入也能回滚
+                for (key, _row) in rows {
+                    self.save_insert_to_snapshot(table, *key, txn_id)?;
+                }
+            }
+        }
+        {
+            let mut cache = self.record_cache.write();
+            let table_cache = cache.entry(table.to_string()).or_default();
+            for (key, row) in rows {
+                table_cache.insert(*key, Arc::new(row.clone()));
+            }
+        }
+
+        Ok(())
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn insert_many_binary_impl(
+        &self,
+        table: &str,
+        rows: &[(i64, SmallVec<[CompactValue; 32]>)],
+    ) -> PksResult<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let field_names = get_field_names(table, &self.entity_graph_arc());
+        let binary_rows: Vec<_> = rows
+            .iter()
+            .map(|(key, values)| {
+                let values_vec: Vec<CompactValue> = values.clone().into_vec();
+                let row = Row {
+                    key: *key,
+                    field_names: field_names.clone(),
+                    values: values_vec.into(),
+                };
+                (*key, row)
+            })
+            .collect();
+        BitcaskBackend::insert_many_rows_impl(self, table, &binary_rows)
+    }
+}

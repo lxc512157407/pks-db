@@ -1,0 +1,318 @@
+/// MCP Tool 实现：DSQP v1.5 智能路由层
+///
+/// 职责：
+/// 1. 将 AI 传入的 9 个高层操作（operation）路由到 60 个内部 DsqpOperation
+/// 2. 翻译 DSQP 数学运算符（> >= < <= = !=）为内部 $ 运算符（$gt $gte ...）
+/// 3. 解析 select 点号跨表语法为内部 fields HashMap
+/// 4. 向后兼容旧的底层操作名称（select, vector_search 等 51 个）
+///
+/// 模块拆分结构：
+/// - 本文件：call_dsqp（统一入口）+ build_request_v2（v2 请求构建）
+/// - tools_transact：事务（saga/pipeline）字段填充 + legacy 请求构建
+/// - tools_admin：管理/运维工具方法（create_table/list_tables/get_stats/admin）
+/// - tools_route：9 个 DSQP 操作 → 内部 DsqpOperation 的智能路由
+/// - tools_translate：过滤器翻译、select 解析、聚合函数解析、legacy 操作解析等辅助函数
+use crate::protocol::{
+    AggregateField, AggregateSpec, DsqpRequest, OrderBy, Pagination, SortDirection,
+};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+
+use super::tools_route::route_operation;
+use super::tools_translate::{parse_agg_func, parse_select, translate_filters};
+
+impl super::McpServer {
+    // ════════════════════════════════════════════════════════════════════
+    //  DSQP v1.5 统一操作入口
+    // ════════════════════════════════════════════════════════════════════
+
+    /// dsqp_execute：统一使用 operation 字段
+    /// - 9 个高层操作（insert/query/...）→ 智能路由
+    /// - 旧底层操作（select/vector_search/...）→ legacy 直通
+    pub fn call_dsqp(&self, args: &Value) -> Result<String, String> {
+        let op_str = args
+            .get("operation")
+            .and_then(|v| v.as_str())
+            .ok_or("missing 'operation' field. Expected one of: insert|query|update|delete|transact|memory|watch|graph|actuate")?;
+
+        // B74: MCP 入口操作级鉴权 — 通过环境变量 PKS_MCP_ALLOWED_OPS 收紧
+        // 默认（未设置）为全开放，保持向后兼容；运维设置后仅允许白名单内操作
+        // 例：PKS_MCP_ALLOWED_OPS="query,select" 将拒绝 write 类操作
+        if let Ok(allowed) = std::env::var("PKS_MCP_ALLOWED_OPS") {
+            let allowed_set: std::collections::HashSet<&str> = allowed
+                .split(',')
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !allowed_set.is_empty() && !allowed_set.contains(op_str) {
+                return Err(format!(
+                    "操作 '{}' 不在 MCP 允许列表中（PKS_MCP_ALLOWED_OPS={}）",
+                    op_str, allowed
+                ));
+            }
+        }
+
+        let is_v2 = matches!(
+            op_str,
+            "insert"
+                | "query"
+                | "update"
+                | "delete"
+                | "transact"
+                | "memory"
+                | "watch"
+                | "graph"
+                | "actuate"
+        );
+        let req = if is_v2 {
+            self.build_request_v2(args, op_str)?
+        } else {
+            self.build_request_legacy(args)?
+        };
+
+        // 调试日志：打印 DSQP → 内部 DsqpRequest 的翻译链路
+        // 通过环境变量 PKS_MCP_DEBUG=1 开启
+        if std::env::var("PKS_MCP_DEBUG").as_deref() == Ok("1") {
+            eprintln!("┌─ DSQP 翻译链路 ───────────────────────────────");
+            eprintln!(
+                "│ [输入] operation = {} ({})",
+                op_str,
+                if is_v2 {
+                    "v2 智能路由"
+                } else {
+                    "legacy 直通"
+                }
+            );
+            eprintln!(
+                "│ [输入] args      = {}",
+                serde_json::to_string_pretty(args).unwrap_or_default()
+            );
+            eprintln!("│ [路由] {:?}", req.operation);
+            eprintln!("│ [翻译] table    = {}", req.table);
+            if !req.filters.is_empty() {
+                eprintln!(
+                    "│ [翻译] filters  = {}",
+                    serde_json::to_string_pretty(&req.filters).unwrap_or_default()
+                );
+            }
+            if !req.fields.is_empty() {
+                eprintln!("│ [翻译] fields   = {:?}", req.fields);
+            }
+            if req.data != json!({}) {
+                eprintln!(
+                    "│ [翻译] data     = {}",
+                    serde_json::to_string_pretty(&req.data).unwrap_or_default()
+                );
+            }
+            if let Some(p) = &req.pagination {
+                eprintln!(
+                    "│ [翻译] pagination = limit={}, offset={}",
+                    p.limit, p.offset
+                );
+            }
+            eprintln!("└────────────────────────────────────────────────");
+        }
+
+        let resp = self.db.execute(&req).map_err(|e| e.to_string())?;
+        serde_json::to_string_pretty(&resp).map_err(|e| e.to_string())
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    //  DSQP v1.5 请求构建
+    // ────────────────────────────────────────────────────────────────────
+
+    /// 根据 operation（9 选 1）构建 DsqpRequest，自动路由到内部操作
+    fn build_request_v2(&self, args: &Value, op: &str) -> Result<DsqpRequest, String> {
+        let operation = route_operation(op, args)?;
+
+        let table = args
+            .get("table")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+
+        // 过滤条件：翻译数学运算符 → $ 运算符
+        let filters: HashMap<String, Value> = args
+            .get("filters")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .map(|f: HashMap<String, Value>| translate_filters(&f))
+            .unwrap_or_default();
+
+        // select 点号语法 → fields HashMap
+        let fields: HashMap<String, Vec<String>> = args
+            .get("select")
+            .and_then(|v| v.as_array())
+            .map(|arr| parse_select(arr, &table))
+            .unwrap_or_default();
+
+        let data = args.get("data").cloned().unwrap_or(json!({}));
+
+        let mut req = DsqpRequest {
+            operation,
+            table,
+            data,
+            filters,
+            fields,
+            ..Default::default()
+        };
+
+        // 分段填充各可选字段组（每段独立，互不依赖）
+        self.apply_common_optional_fields(&mut req, args);
+        self.apply_pagination(&mut req, args);
+        self.apply_order_by(&mut req, args);
+        self.apply_aggregate(&mut req, args);
+        self.apply_dsqp_v15_fields(&mut req, args);
+
+        // watch action 传递（executor 用于区分 stop）
+        if op == "watch"
+            && let Some(action) = args.get("action").and_then(|v| v.as_str())
+        {
+            req.data = json!({ "watch_action": action });
+        }
+
+        // transact 专属字段
+        if op == "transact" {
+            self.apply_transact_fields(&mut req, args)?;
+        }
+
+        Ok(req)
+    }
+
+    /// 公共可选字段：top_k / query_text / vector / score_threshold / distinct / ttl / since
+    fn apply_common_optional_fields(&self, req: &mut DsqpRequest, args: &Value) {
+        // B53: top_k 上界限制，防止恶意大值 OOM
+        if let Some(v) = args.get("top_k").and_then(|v| v.as_u64()) {
+            req.top_k = Some((v as usize).min(10000));
+        }
+        if let Some(v) = args.get("query_text").and_then(|v| v.as_str()) {
+            req.query_text = Some(v.to_string());
+        }
+        if let Some(vec) = args.get("vector").and_then(|v| v.as_array()) {
+            // B55: 过滤非有限值（inf/NaN），防止距离计算污染
+            req.vector = Some(
+                vec.iter()
+                    .filter_map(|v| v.as_f64())
+                    .filter(|f| f.is_finite())
+                    .map(|f| f as f32)
+                    .collect(),
+            );
+        }
+        if let Some(v) = args.get("score_threshold").and_then(|v| v.as_f64()) {
+            // B55: 非有限值不设置阈值
+            if v.is_finite() {
+                req.score_threshold = Some(v as f32);
+            }
+        }
+        if let Some(v) = args.get("distinct").and_then(|v| v.as_bool()) {
+            req.distinct = v;
+        }
+        if let Some(v) = args.get("ttl").and_then(|v| v.as_u64()) {
+            req.ttl = Some(v);
+        }
+        if let Some(v) = args.get("since").and_then(|v| v.as_u64()) {
+            req.since = Some(v);
+        }
+    }
+
+    /// 分页（page/page_size 或旧版 limit/offset）
+    fn apply_pagination(&self, req: &mut DsqpRequest, args: &Value) {
+        let page = args.get("page").and_then(|v| v.as_u64()).unwrap_or(1);
+        // B53: page_size 上界限制（最多 1000），防止恶意大值 OOM
+        let page_size = args
+            .get("page_size")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(20)
+            .min(1000);
+        if let Some(limit) = args.get("limit").and_then(|v| v.as_u64()) {
+            let offset = args.get("offset").and_then(|v| v.as_u64()).unwrap_or(0);
+            req.pagination = Some(Pagination { limit, offset });
+        } else if page > 1 || page_size != 20 {
+            req.pagination = Some(Pagination {
+                limit: page_size,
+                offset: (page.saturating_sub(1)) * page_size,
+            });
+        }
+    }
+
+    /// 排序（支持 dir: "asc"/"desc" 新格式，向后兼容 desc: bool 旧格式）
+    fn apply_order_by(&self, req: &mut DsqpRequest, args: &Value) {
+        if let Some(arr) = args.get("order_by").and_then(|v| v.as_array()) {
+            for item in arr {
+                if let Some(obj) = item.as_object() {
+                    let field = obj.get("field").and_then(|v| v.as_str()).unwrap_or("");
+                    if !field.is_empty() {
+                        let direction = self.parse_sort_direction(obj);
+                        req.order_by.push(OrderBy {
+                            field: field.to_string(),
+                            direction,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    /// 解析单条排序方向：优先 dir 字符串，回退 desc 布尔旧格式
+    fn parse_sort_direction(&self, obj: &serde_json::Map<String, Value>) -> SortDirection {
+        if let Some(dir) = obj.get("dir").and_then(|v| v.as_str()) {
+            // 新格式: {"field": "age", "dir": "desc"}
+            if dir.eq_ignore_ascii_case("desc") {
+                SortDirection::Desc
+            } else {
+                SortDirection::Asc
+            }
+        } else if obj.get("desc").and_then(|v| v.as_bool()).unwrap_or(false) {
+            // 旧格式: {"field": "age", "desc": true}
+            SortDirection::Desc
+        } else {
+            SortDirection::Asc
+        }
+    }
+
+    /// 聚合
+    fn apply_aggregate(&self, req: &mut DsqpRequest, args: &Value) {
+        if let Some(agg) = args.get("aggregate").and_then(|v| v.as_object()) {
+            let func_str = agg.get("type").and_then(|v| v.as_str()).unwrap_or("count");
+            let field = agg.get("field").and_then(|v| v.as_str());
+            req.aggregate = Some(AggregateSpec {
+                aggregates: vec![AggregateField {
+                    function: parse_agg_func(func_str),
+                    field: field.map(|s| s.to_string()),
+                    alias: None,
+                }],
+                group_by: agg
+                    .get("group_by")
+                    .and_then(|v| v.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                having: HashMap::new(),
+            });
+        }
+    }
+
+    /// DSQP v1.5 协议字段：dry_run / explain / trace_id / idempotency_key / confirm / scope
+    fn apply_dsqp_v15_fields(&self, req: &mut DsqpRequest, args: &Value) {
+        if let Some(v) = args.get("dry_run").and_then(|v| v.as_bool()) {
+            req.dry_run = Some(v);
+        }
+        if let Some(v) = args.get("explain").and_then(|v| v.as_bool()) {
+            req.explain = Some(v);
+        }
+        if let Some(v) = args.get("trace_id").and_then(|v| v.as_str()) {
+            req.trace_id = Some(v.to_string());
+        }
+        if let Some(v) = args.get("idempotency_key").and_then(|v| v.as_str()) {
+            req.idempotency_key = Some(v.to_string());
+        }
+        if let Some(v) = args.get("confirm").and_then(|v| v.as_str()) {
+            req.confirm = Some(v.to_string());
+        }
+        if let Some(v) = args.get("scope").and_then(|v| v.as_str()) {
+            req.scope = Some(v.to_string());
+        }
+    }
+}

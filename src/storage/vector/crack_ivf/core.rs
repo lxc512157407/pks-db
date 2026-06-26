@@ -1,0 +1,168 @@
+//! CrackIVF 核心数据结构与配置
+//!
+//! 实现成熟度: [Partial]
+//!
+//! 定义 CrackIvfConfig（配置）、CrackPartition（自适应分区）
+//! 和 CrackIvfIndex（索引主体）的数据结构，以及基本操作
+//! （new、insert、len、is_empty 等）。
+
+use std::collections::HashMap;
+
+use crate::storage::vector::distance::{DistanceMetric, distance};
+use crate::storage::vector::hnsw::VectorId;
+
+/// CrackIVF 配置
+#[derive(Debug, Clone)]
+pub struct CrackIvfConfig {
+    /// 向量维度
+    pub dim: usize,
+    /// 距离度量
+    pub metric: DistanceMetric,
+    /// 最大分区数（达到后不再裂开）
+    pub max_partitions: usize,
+    /// 分裂阈值：分区中向量数超过此值才考虑裂开
+    pub split_threshold: usize,
+    /// 搜索时扫描的分区数
+    pub nprobe: usize,
+}
+
+impl Default for CrackIvfConfig {
+    fn default() -> Self {
+        Self {
+            dim: 128,
+            metric: DistanceMetric::Cosine,
+            max_partitions: 256,
+            split_threshold: 100,
+            nprobe: 8,
+        }
+    }
+}
+
+/// 自适应分区
+#[derive(Debug, Clone)]
+pub(super) struct CrackPartition {
+    /// 分区中心（所有向量的均值）
+    pub centroid: Vec<f32>,
+    /// 分区内的向量 ID
+    pub members: Vec<VectorId>,
+    /// 是否已达到分裂阈值
+    #[allow(dead_code)]
+    pub splittable: bool,
+}
+
+/// CrackIVF 索引
+pub struct CrackIvfIndex {
+    pub(super) config: CrackIvfConfig,
+    /// 自适应分区列表
+    pub(super) partitions: Vec<CrackPartition>,
+    /// 原始向量存储
+    pub(super) vectors: HashMap<VectorId, Vec<f32>>,
+    /// 是否已初始化（至少有一个分区）
+    pub(super) initialized: bool,
+    /// 总查询次数（用于追踪自适应进度）
+    pub(super) query_count: usize,
+}
+
+impl CrackIvfIndex {
+    /// 创建新的 CrackIVF 索引
+    pub fn new(config: CrackIvfConfig) -> Self {
+        Self {
+            config,
+            partitions: Vec::new(),
+            vectors: HashMap::new(),
+            initialized: false,
+            query_count: 0,
+        }
+    }
+
+    /// 插入向量（无需训练，直接存储）
+    ///
+    /// 与传统 IVF 不同，CrackIVF 不需要预先训练即可插入。
+    /// 初始时所有向量放入一个全局分区，查询时逐步裂开。
+    pub fn insert(&mut self, id: VectorId, vector: Vec<f32>) {
+        if vector.len() != self.config.dim {
+            return;
+        }
+
+        self.vectors.insert(id, vector);
+
+        if !self.initialized {
+            // 创建第一个分区，包含所有向量
+            self.partitions.push(CrackPartition {
+                centroid: vec![0.0; self.config.dim],
+                members: vec![id],
+                splittable: false,
+            });
+            self.initialized = true;
+        } else {
+            // 添加到最近的分区
+            let vector_ref = match self.vectors.get(&id) {
+                Some(v) => v,
+                None => return, // 刚插入的向量不在 HashMap 中，不应发生
+            };
+            let cid = self.nearest_partition(vector_ref);
+            self.partitions[cid].members.push(id);
+            // 更新中心
+            self.update_centroid(cid);
+        }
+    }
+
+    /// 返回已插入向量数量
+    pub fn len(&self) -> usize {
+        self.vectors.len()
+    }
+
+    /// 返回是否为空
+    pub fn is_empty(&self) -> bool {
+        self.vectors.is_empty()
+    }
+
+    /// 返回当前分区数
+    pub fn num_partitions(&self) -> usize {
+        self.partitions.len()
+    }
+
+    /// 返回总查询次数
+    pub fn query_count(&self) -> usize {
+        self.query_count
+    }
+
+    // ────────────────── 内部辅助 ──────────────────
+
+    /// 找最近的分区
+    pub(super) fn nearest_partition(&self, vector: &[f32]) -> usize {
+        let mut best = 0;
+        let mut best_dist = f32::MAX;
+        for (i, p) in self.partitions.iter().enumerate() {
+            let d = distance(vector, &p.centroid, self.config.metric);
+            if d < best_dist {
+                best_dist = d;
+                best = i;
+            }
+        }
+        best
+    }
+
+    /// 更新分区中心（均值）
+    pub(super) fn update_centroid(&mut self, pid: usize) {
+        let members = &self.partitions[pid].members;
+        if members.is_empty() {
+            return;
+        }
+
+        let dim = self.config.dim;
+        let mut sum = vec![0.0f32; dim];
+        for &vid in members {
+            if let Some(vec) = self.vectors.get(&vid) {
+                for j in 0..dim {
+                    sum[j] += vec[j];
+                }
+            }
+        }
+        let n = members.len() as f32;
+        for s in &mut sum {
+            *s /= n;
+        }
+        self.partitions[pid].centroid = sum;
+    }
+}

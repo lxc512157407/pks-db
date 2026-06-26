@@ -1,0 +1,160 @@
+# PKS-DB 文档中心
+
+<p align="center">
+  <strong>AI Agent 原生嵌入式数据库 — 全球首个原生支持 DSQP 协议</strong>
+</p>
+
+<p align="center">
+  <a href="#快速开始">快速开始</a> •
+  <a href="#渐进式教程">渐进式教程</a> •
+  <a href="#mcp-集成推荐">MCP 集成</a> •
+  <a href="#用户指南">用户指南</a> •
+  <a href="#技术文档">技术文档</a> •
+  <a href="#底层开发">底层开发</a> •
+  <a href="#社区">社区</a>
+</p>
+
+---
+
+## 👋 欢迎来到 PKS-DB
+
+PKS-DB 是一款专为 AI Agent 设计的原生嵌入式数据库。它通过 **MCP 协议**把全部能力暴露给 AI Agent——你只需要用自然语言告诉 AI 你要做什么，AI 自动构造 DSQP JSON，数据库智能路由到最优引擎。
+
+> **你不需要写 SQL。你不需要手搓 JSON。你只需要说话。**
+
+### ✨ 核心特性
+
+| 特性 | 说明 |
+|:---|:---|
+| **零 SQL** | DSQP 协议直译执行，没有 SQL 注入风险 |
+| **纯 Rust** | 编译期内存安全，无 C/C++ 依赖链 |
+| **嵌入式** | 无需独立服务进程，进程内调用 |
+| **Bitcask 引擎** | 自研 Bitcask，mmap + hash index |
+| **混合检索** | BM25 全文 + HNSW 向量 + RRF 融合 |
+| **Agent 记忆** | Remember / Recall 语义记忆（MemGPT 论文） |
+| **国密加密** | SM4-GCM 国密加密，信创合规 |
+| **事务编排** | Saga 补偿事务 + Pipeline 工作流 |
+
+---
+
+## 🚀 快速开始
+
+| 文档 | 阅读时间 | 适用人群 |
+|:---|:---|:---|
+| [3 分钟 Hello World](hello-world.md) | ⏱️ 3 分钟 | 新手，想快速体验 |
+| [快速开始](getting-started.md) | ⏱️ 10 分钟 | 想深入了解核心概念 |
+| [安装指南](install.md) | ⏱️ 5 分钟 | 想编译/部署项目 |
+
+---
+
+## 🔌 MCP 集成（推荐）
+
+> **这是使用 PKS-DB 的主要方式。** 你不需要写代码——打开 AI 编辑器，说话就行。
+
+| 文档 | 阅读时间 | 说明 |
+|:---|:---|:---|
+| [MCP 集成指南](guides/mcp-integration.md) | ⏱️ 5 分钟 | Trae / VS Code / Cursor 接入 |
+| [框架集成](guides/integrations.md) | ⏱️ 10 分钟 | LangChain / LlamaIndex / 魔搭 / Dify 接入 |
+| [Schema 设计](guides/schema.md) | ⏱️ 5 分钟 | 表结构与字段定义 |
+| [性能调优](guides/performance.md) | ⏱️ 10 分钟 | 缓存配置、批量操作 |
+| [安全与加密](guides/security.md) | ⏱️ 5 分钟 | SM4 加密、权限控制 |
+| [从 SQLite 迁移](guides/migration.md) | ⏱️ 10 分钟 | SQL 到 DSQP 映射 |
+
+---
+
+## 📚 用户指南
+
+### 核心概念
+
+| 文档 | 说明 |
+|:---|:---|
+| [DSQP 协议规范](dsqp.md) | DSQP v1.5 完整协议定义 |
+| [架构设计](architecture.md) | 五层存储架构详解 |
+| [事务设计](TRANSACTION_DESIGN.md) | 四种事务模式详解 |
+
+### 功能指南
+
+| 文档 | 说明 |
+|:---|:---|
+| [BM25 全文检索](search/bm25.md) | 中文分词、全文搜索、RRF 融合 |
+| [HNSW 向量检索](search/hnsw.md) | 向量相似度检索、索引构建 |
+| [Agent Memory 记忆系统](features/agent-memory.md) | Remember / Recall / Forget |
+| [Saga 补偿事务](features/saga.md) | 分布式事务编排 |
+| [Pipeline 工作流](features/pipeline.md) | 多步骤条件路由 |
+| [SM4-GCM 加密](storage/sm4-encrypt.md) | 国密加密、字段级保护 |
+
+---
+
+## 🔧 技术文档
+
+| 文档 | 说明 |
+|:---|:---|
+| [Bitcask 存储引擎](storage/bitcask.md) | 自研 Bitcask 引擎实现 |
+| [Zone Map 索引](storage/zone-map.md) | 列级统计索引 |
+| [Bloom Filter 布隆过滤器](storage/bloom-filter.md) | 快速 key 不存在判断 |
+| [自适应缓存](storage/adaptive-cache.md) | TinyLFU + LITune 智能调优 |
+| [学习索引](deep-dive/learned-index.md) | LAI 学习索引研究 |
+
+---
+
+## 🔧 底层开发
+
+> 需要编程嵌入或深度定制的开发者使用。普通用户请看上面的 [MCP 集成](#mcp-集成推荐)。
+
+| 文档 | 说明 |
+|:---|:---|
+| [Rust API](guides/rust-api.md) | Rust 原生库直接调用 |
+| [Python SDK](guides/python-sdk.md) | Python ctypes 零依赖集成 |
+
+---
+
+## 👨‍💻 开发指南
+
+| 文档 | 说明 |
+|:---|:---|
+| [贡献指南](../CONTRIBUTING.md) | 如何参与贡献代码 |
+| [代码规范](CODE_OF_CONDUCT.md) | 行为准则 |
+| [安全政策](SECURITY.md) | 漏洞报告流程 |
+| [开发状态总览](development-status.md) | 各模块开发进度 |
+| [技术路线图](ROADMAP1.md) | 长期规划与论文研究 |
+
+---
+
+## 🔍 参考文档
+
+| 文档 | 说明 |
+|:---|:---|
+| [常见问题 FAQ](../FAQ.md) | 常见问题解答 |
+| [DSQP API 参考](reference/api.md) | 9 个操作完整签名与示例 |
+| [错误代码参考](reference/error-codes.md) | 错误码解释 |
+| [操作符参考](reference/operators.md) | DSQP 过滤运算符大全 |
+| [性能基准](benchmarks/index.md) | 性能测试报告 |
+
+---
+
+## 📊 项目统计
+
+| 指标 | 数值 |
+|:---|:---|
+| MCP 协议版本 | 2025-11-25 |
+| DSQP 协议版本 | v1.5 |
+| 底层引擎数 | 60+ |
+| 存储模块 | 15+ |
+| 测试用例 | 865+ |
+| 查询延迟（10K 数据） | ~442µs |
+| 混合检索延迟（50K 数据） | ~2.4ms |
+| 加密开销 | 28 bytes/record |
+
+---
+
+## 🤝 社区
+
+- **问题反馈**：[GitHub Issues](https://gitee.com/lxc.com/pks-db/issues)
+- **讨论交流**：GitHub Discussions
+- **贡献代码**：查看 [贡献指南](../CONTRIBUTING.md) 和 [文档治理标准](DOCS_STANDARD.md)
+
+---
+
+## 📄 License
+
+PKS-DB 采用 [Apache-2.0 License](../LICENSE) 开源协议。

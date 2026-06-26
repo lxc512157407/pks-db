@@ -1,0 +1,170 @@
+/// 行级序列化/反序列化编解码
+///
+/// 提供Row 的序列化（自描述二进制 / V2 格式）和反序列化功能。
+/// 铁律一合规：所有格式均使用 CompactValue 二进制编码，不使用 serde_json::Value。
+///
+/// VLog 格式：`[fmt 1B][key 8B][payload]`
+/// - V2 payload: bitmap(8B) + values
+/// - 自描述 payload: num_fields(4B) + [name_len(2B) + name + value] × N
+use crate::storage::binary_codec::FORMAT_V2;
+use crate::storage::bitcask::format::FORMAT_BINCODE;
+use crate::storage::pks_backend::{CompactValue, Row};
+use serde_json::Value;
+use std::sync::Arc;
+
+use super::types::{decode_self_describing_payload, encode_self_describing_payload};
+
+/// 序列化 Row（根据 schema 选择 V2 或自描述格式）
+///
+/// P4.R1：直接复用 row.field_names 作为 schema，避免依赖全局 entity_graph。
+/// row.field_names 在 insert 路径已由 get_field_names(table, &self.entity_graph) 填充，
+/// 此处无需再次查询实例级注册表。
+///
+/// **注意**：此函数假设反序列化时能获取到与序列化时一致的 schema。
+/// 对于 schema 未注册的表（field_names 由数据推断而来），
+/// 应使用 [`serialize_row_safe`] 强制自描述格式，避免 rollback/重启后丢字段。
+pub(crate) fn serialize_row(row: &Row, _table: &str) -> Vec<u8> {
+    serialize_row_inner(row, true)
+}
+
+/// 序列化 Row（schema-aware 安全版本）
+///
+/// V2 格式（bitmap）依赖外部 schema 反序列化。当 `schema_available=false` 时，
+/// 即使 `row.field_names` 非空（可能由 `hashmap_to_row` 从数据推断而来），
+/// 也强制使用自描述格式（FORMAT_BINCODE），确保字段名内嵌于字节流中，
+/// rollback/重启后无需外部 schema 即可正确恢复。
+// 铁律 10 调查结论：已被 insert/update 路径调用（schema-aware 序列化）。
+// 当表无注册 schema 时，调用方传 schema_available=false 强制自描述格式，
+// 避免 rollback/重启后 V2 格式因无 schema 而丢字段名。
+pub(crate) fn serialize_row_safe(row: &Row, schema_available: bool) -> Vec<u8> {
+    serialize_row_inner(row, schema_available)
+}
+
+fn serialize_row_inner(row: &Row, schema_available: bool) -> Vec<u8> {
+    let schema_fn = row.field_names.as_slice();
+    if schema_fn.is_empty() || !schema_available {
+        // 自描述格式：[FORMAT_BINCODE][key 8B][payload]
+        let payload = encode_self_describing_payload(row);
+        let mut data = Vec::with_capacity(9 + payload.len());
+        data.push(FORMAT_BINCODE);
+        data.extend_from_slice(&row.key.to_le_bytes());
+        data.extend_from_slice(&payload);
+        data
+    } else {
+        serialize_row_v2(row, schema_fn)
+    }
+}
+
+/// JSON 回退反序列化（仅在格式不匹配时的最后防线）
+#[cold]
+pub(crate) fn deserialize_row_json(bytes: &[u8]) -> Option<Row> {
+    // H95 修复：用 serde_json::Value 反序列化（默认 BTreeMap，字母序确定），
+    // 替代 HashMap<String, Value>（迭代顺序不确定，导致字段顺序不稳定）。
+    // 这样即使配置改变，同一行数据反序列化后的字段顺序也保持一致。
+    let map: serde_json::Map<String, Value> = serde_json::from_slice::<serde_json::Value>(bytes)
+        .ok()?
+        .as_object()
+        .cloned()?;
+    let mut field_names: Vec<String> = map.keys().cloned().collect();
+    // H95: 显式排序，确保跨平台/跨配置下字段顺序确定
+    field_names.sort();
+    let values = field_names
+        .iter()
+        .map(|k| {
+            map.get(k)
+                .cloned()
+                .map(CompactValue::from_json_value)
+                .unwrap_or(CompactValue::Null)
+        })
+        .collect();
+    // B70: key 缺失或无效时返回 None，而不是静默使用 0 造成 key 碰撞
+    let key = match map.get("key").and_then(|v| v.as_i64()) {
+        Some(k) => k,
+        None => {
+            tracing::warn!("deserialize_row_json: JSON 中未找到有效的 key 字段，丢弃该行");
+            return None;
+        }
+    };
+    Some(Row {
+        key,
+        field_names: Arc::new(field_names),
+        values,
+    })
+}
+
+/// 反序列化 Row（兼容旧调用：无 schema，V2 格式字段名降级为空）
+///
+/// P4.R1 注：此函数保留是为了不破坏 executor/backup_helpers 等外部调用方。
+/// storage 层应优先使用 `deserialize_row_with_graph` 以获取正确字段名。
+pub(crate) fn deserialize_row(bytes: &[u8], _table: &str) -> Option<Row> {
+    deserialize_row_with_schema(bytes, &Arc::new(Vec::new()))
+}
+
+/// 反序列化 Row（带实例级 entity_graph，storage 层使用）
+///
+/// P4.R1：通过 entity_graph 查询 schema，正确恢复 V2 格式的字段名。
+pub(crate) fn deserialize_row_with_graph(
+    bytes: &[u8],
+    table: &str,
+    entity_graph: &dashmap::DashMap<String, crate::entity::EntityDef>,
+) -> Option<Row> {
+    let shared_fn = super::super::utils::get_field_names(table, entity_graph);
+    deserialize_row_with_schema(bytes, &shared_fn)
+}
+
+/// 反序列化核心逻辑（根据 shared_fn 解析 V2 / 自描述格式）
+fn deserialize_row_with_schema(bytes: &[u8], shared_fn: &Arc<Vec<String>>) -> Option<Row> {
+    if bytes.is_empty() {
+        return None;
+    }
+    if bytes[0] == FORMAT_V2 && bytes.len() > 17 {
+        let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
+        return super::fast_scan::fast_scan_values_v2(key, &bytes[9..], shared_fn);
+    }
+    if bytes[0] == FORMAT_BINCODE && bytes.len() > 13 {
+        let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
+        return decode_self_describing_payload(key, &bytes[9..], shared_fn);
+    }
+    deserialize_row_json(bytes)
+}
+
+/// 共享字段名反序列化（完整 bytes 含格式标识）
+pub(crate) fn deserialize_row_shared(bytes: &[u8], shared_fn: &Arc<Vec<String>>) -> Option<Row> {
+    if bytes.is_empty() {
+        return None;
+    }
+    if bytes[0] == FORMAT_V2 && bytes.len() > 17 {
+        let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
+        return super::fast_scan::fast_scan_values_v2(key, &bytes[9..], shared_fn);
+    }
+    if bytes[0] == FORMAT_BINCODE && bytes.len() > 13 {
+        let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
+        return decode_self_describing_payload(key, &bytes[9..], shared_fn);
+    }
+    deserialize_row_json(bytes)
+}
+
+/// V2 格式序列化
+pub(crate) fn serialize_row_v2(row: &Row, field_names: &[String]) -> Vec<u8> {
+    let num_fields = field_names.len();
+    let mut bitmap: u64 = 0;
+    let mut values_buf = Vec::with_capacity(64);
+
+    for (i, val) in row.values.iter().enumerate() {
+        if i >= num_fields {
+            break;
+        }
+        if !val.is_null() {
+            bitmap |= 1u64 << i;
+            crate::storage::binary_codec::encode_value_to_bytes(val, &mut values_buf);
+        }
+    }
+
+    let total_len = 1 + 8 + 8 + values_buf.len();
+    let mut data = Vec::with_capacity(total_len);
+    data.push(FORMAT_V2);
+    data.extend_from_slice(&row.key.to_le_bytes());
+    data.extend_from_slice(&bitmap.to_le_bytes());
+    data.extend_from_slice(&values_buf);
+    data
+}

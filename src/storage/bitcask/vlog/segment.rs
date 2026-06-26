@@ -1,0 +1,221 @@
+//! vLog Segment 实现
+//!
+//! 单个 vLog segment 的打开、追加写入和 mmap 读取。
+//! 包含 segment 文件路径构建和发现辅助函数。
+
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use arc_swap::ArcSwap;
+use memmap2::Mmap;
+
+/// mmap 扫描模式提示（eMMC 预取优化）
+///
+/// 根据访问模式提示内核调整预读策略，减少 eMMC 带宽浪费：
+/// - 点查：禁用预读（MADV_RANDOM），避免随机访问预读无用数据
+/// - 全表扫描：顺序预读（MADV_SEQUENTIAL），最大化 eMMC 顺序吞吐
+/// - 范围扫描：适度预读（MADV_WILLNEED），平衡延迟和带宽
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScanMode {
+    /// 点查模式：禁用预读
+    PointLookup,
+    /// 全表扫描：启用内核预读
+    FullScan,
+    /// 范围扫描：适度预读
+    RangeScan,
+}
+
+/// vLog segment 文件中每条记录的头大小
+pub(super) const VLOG_ENTRY_HEADER: usize = 4; // value_len: u32
+
+/// 单个 vLog segment
+pub(super) struct VLogSegment {
+    pub(super) id: u16,
+    pub(super) file: File,
+    pub(super) write_pos: u64,
+    pub(super) mmap_state: ArcSwap<Mmap>,
+    pub(super) mmap_lock: std::sync::Mutex<()>,
+}
+
+impl VLogSegment {
+    /// 打开（或创建）segment 文件
+    pub(super) fn open(path: &Path) -> std::io::Result<Self> {
+        let id = extract_segment_id(path);
+
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .append(true)
+            .open(path)?;
+
+        let write_pos = file.metadata()?.len();
+        let mmap = if write_pos > 0 {
+            unsafe { Mmap::map(&file)? }
+        } else {
+            let empty_file = tempfile::tempfile()?;
+            unsafe { Mmap::map(&empty_file)? }
+        };
+
+        Ok(Self {
+            id,
+            file,
+            write_pos,
+            mmap_state: ArcSwap::from_pointee(mmap),
+            mmap_lock: std::sync::Mutex::new(()),
+        })
+    }
+
+    /// 内存模式（使用临时文件）
+    pub(super) fn open_memory(path: &Path) -> std::io::Result<Self> {
+        Self::open(path)
+    }
+
+    /// 追加写入 value，返回写入偏移
+    pub(super) fn append(&mut self, value: &[u8]) -> std::io::Result<u64> {
+        let value_len = u32::try_from(value.len()).map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "L29: bitcask vlog value length exceeds u32::MAX",
+            )
+        })?;
+        let new_write_pos = self
+            .write_pos
+            .checked_add(VLOG_ENTRY_HEADER as u64)
+            .and_then(|pos| pos.checked_add(value.len() as u64))
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "L29: bitcask vlog write_pos overflow",
+                )
+            })?;
+        let offset = self.write_pos;
+        let mut buf = Vec::with_capacity(VLOG_ENTRY_HEADER + value.len());
+        buf.extend_from_slice(&value_len.to_le_bytes());
+        buf.extend_from_slice(value);
+        self.file.write_all(&buf)?;
+        self.file.sync_data()?;
+        self.write_pos = new_write_pos;
+        Ok(offset)
+    }
+
+    /// 确保 mmap 覆盖到指定偏移
+    pub(super) fn ensure_mmap(&self, needed_end: usize) -> std::io::Result<()> {
+        let mmap = self.mmap_state.load();
+        if mmap.len() >= needed_end {
+            return Ok(());
+        }
+        // B73: 使用 Mutex 串行化 mmap 创建，防止竞态条件
+        let _guard = self
+            .mmap_lock
+            .lock()
+            .map_err(|_| std::io::Error::other("vlog mmap lock poisoned"))?;
+        // Double-check: 可能在等待锁期间其他线程已完成 mmap 更新
+        let mmap = self.mmap_state.load();
+        if mmap.len() >= needed_end {
+            return Ok(());
+        }
+        let new_mmap = unsafe { Mmap::map(&self.file)? };
+        self.mmap_state.store(Arc::new(new_mmap));
+        Ok(())
+    }
+
+    /// 从 segment 中读取 value
+    pub(super) fn read(&self, offset: u64, len: usize) -> std::io::Result<Vec<u8>> {
+        let start = offset as usize + VLOG_ENTRY_HEADER;
+        let end = start + len;
+        self.ensure_mmap(end)?;
+
+        let mmap = self.mmap_state.load();
+        if end > mmap.len() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "vlog read out of bounds",
+            ));
+        }
+        Ok(mmap[start..end].to_vec())
+    }
+
+    /// 根据 ScanMode 设置 mmap 预取策略（eMMC 读优化）
+    ///
+    /// 在点查/全表扫描/范围扫描前调用，提示内核调整预读行为。
+    /// 非 Linux/Android 平台自动降级为空操作。
+    pub(super) fn advise_access_pattern(&self, mode: ScanMode) -> std::io::Result<()> {
+        let mmap = self.mmap_state.load();
+        if mmap.is_empty() {
+            return Ok(());
+        }
+
+        // eMMC 预取优化：仅在 Linux/Android 上生效（madvise 系统调用）
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            let advice = match mode {
+                ScanMode::PointLookup => memmap2::Advice::Random,
+                ScanMode::FullScan => memmap2::Advice::Sequential,
+                ScanMode::RangeScan => memmap2::Advice::WillNeed,
+            };
+            mmap.advise(advice)?;
+        }
+
+        // 非 Linux 平台（如 Windows 开发环境）：madvise 无意义，跳过
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        {
+            let _ = mode;
+        }
+
+        Ok(())
+    }
+}
+
+// ── 辅助函数 ─────────────────────────────────────────────────────────────
+
+/// 构建 segment 文件路径：{base}.v{segment_id:04}.vlog
+pub(super) fn vlog_segment_path(base_path: &Path, segment_id: u16) -> PathBuf {
+    let file_name = base_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("pksdb");
+    base_path.with_file_name(format!("{}.v{:04}.vlog", file_name, segment_id))
+}
+
+/// 发现目录中最新的 segment id
+pub(super) fn discover_latest_segment(base_path: &Path) -> u16 {
+    let Some(parent) = base_path.parent() else {
+        return 0;
+    };
+    let Some(file_name) = base_path.file_name().and_then(|n| n.to_str()) else {
+        return 0;
+    };
+
+    let prefix = format!("{}.v", file_name);
+    let mut max_id = 0u16;
+
+    if let Ok(entries) = fs::read_dir(parent) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if !name.starts_with(&prefix) || !name.ends_with(".vlog") {
+                continue;
+            }
+            let id_part = &name[prefix.len()..name.len() - ".vlog".len()];
+            if let Ok(id) = id_part.parse::<u16>() {
+                max_id = max_id.max(id);
+            }
+        }
+    }
+
+    max_id
+}
+
+/// 从文件名提取 segment id
+fn extract_segment_id(path: &Path) -> u16 {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if let Some(stripped) = name.strip_suffix(".vlog")
+        && let Some(after_v) = stripped.rsplit('.').next()
+        && let Some(stripped) = after_v.strip_prefix('v')
+    {
+        return stripped.parse::<u16>().unwrap_or(0);
+    }
+    0
+}

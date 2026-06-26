@@ -1,0 +1,194 @@
+//! PKS-DB 最小 CLI — Plan 10 C1-C4
+//!
+//! 提供三个子命令：
+//! - `pks-cli init <path>`：在 path 处初始化/打开持久化数据库
+//! - `pks-cli exec <path> <dsqp.json>`：读取 DSQP JSON 文件并执行，输出响应 JSON
+//! - `pks-cli stats <path>`：输出 cache_stats + metrics 快照
+//!
+//! 设计原则（对标铁律 19）：
+//! - 错误信息用户友好（Display），不暴露内部文件路径
+//! - 退出码语义：0 成功 / 1 参数错误 / 2 执行失败
+//! - 逻辑放在 lib 中（此处），便于集成测试直接调用，避免子进程沙箱限制
+
+use crate::PksDb;
+use crate::protocol::{DsqpOperation, DsqpRequest};
+use std::path::Path;
+use std::process::ExitCode;
+
+/// CLI 入口：解析命令行参数并执行对应子命令。
+///
+/// 供 `src/cli/main.rs`（bin target）直接调用。
+pub fn entry() -> ExitCode {
+    let args: Vec<String> = std::env::args().collect();
+    match run(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(CliError::Usage(msg)) => {
+            eprintln!("用法错误: {}", msg);
+            eprintln!();
+            print_usage();
+            ExitCode::from(1)
+        }
+        Err(CliError::Exec(msg)) => {
+            eprintln!("执行失败: {}", msg);
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// CLI 错误分类（对应退出码）
+#[derive(Debug)]
+pub enum CliError {
+    /// 参数缺失/格式错误（退出码 1）
+    Usage(String),
+    /// 数据库执行失败（退出码 2）
+    Exec(String),
+}
+
+/// 解析并分发子命令。
+///
+/// 供集成测试直接调用（不经过子进程），验证参数解析和错误处理。
+pub fn run(args: &[String]) -> Result<(), CliError> {
+    if args.len() < 2 {
+        return Err(CliError::Usage("缺少子命令".into()));
+    }
+    match args[1].as_str() {
+        "init" => cmd_init(args),
+        "exec" => cmd_exec(args),
+        "stats" => cmd_stats(args),
+        "--help" | "-h" => {
+            print_usage();
+            Ok(())
+        }
+        other => Err(CliError::Usage(format!("未知子命令 '{}'", other))),
+    }
+}
+
+/// `pks-cli init <path>` — 初始化/打开持久化数据库
+pub fn cmd_init(args: &[String]) -> Result<(), CliError> {
+    let path = args
+        .get(2)
+        .ok_or_else(|| CliError::Usage("init 需要参数 <path>".into()))?;
+    let db_path = Path::new(path);
+
+    // 只创建父目录（如 pks-cli init /a/b/c/db 时确保 /a/b/c 存在）。
+    // 不创建 db_path 本身：Bitcask 的 region 0 journal 就是这个路径（文件，非目录），
+    // 若先 mkdir 会导致 Windows os error 5（目录不能当文件 open）。
+    if let Some(parent) = db_path.parent()
+        && !parent.as_os_str().is_empty()
+        && !parent.exists()
+    {
+        std::fs::create_dir_all(parent).map_err(|e| {
+            CliError::Exec(format!(
+                "无法创建目录 '{}': {}",
+                parent.display(),
+                friendly_io_err(&e)
+            ))
+        })?;
+    }
+
+    let db =
+        PksDb::open_path(db_path).map_err(|e| CliError::Exec(format!("打开数据库失败: {}", e)))?;
+
+    println!("已初始化 PKS-DB 数据库: {}", path);
+    println!("已注册表数: {}", db.list_tables().len());
+    Ok(())
+}
+
+/// `pks-cli exec <path> <dsqp.json>` — 执行 DSQP JSON 文件
+pub fn cmd_exec(args: &[String]) -> Result<(), CliError> {
+    let path = args
+        .get(2)
+        .ok_or_else(|| CliError::Usage("exec 需要参数 <path>".into()))?;
+    let json_file = args
+        .get(3)
+        .ok_or_else(|| CliError::Usage("exec 需要参数 <dsqp.json>".into()))?;
+
+    let json_str = std::fs::read_to_string(json_file).map_err(|e| {
+        CliError::Exec(format!(
+            "无法读取文件 '{}': {}",
+            json_file,
+            friendly_io_err(&e)
+        ))
+    })?;
+
+    let req: DsqpRequest = serde_json::from_str(&json_str)
+        .map_err(|e| CliError::Exec(format!("DSQP JSON 解析失败: {}", e)))?;
+
+    let db = PksDb::open_path(Path::new(path))
+        .map_err(|e| CliError::Exec(format!("打开数据库失败: {}", e)))?;
+
+    let resp = db
+        .execute(&req)
+        .map_err(|e| CliError::Exec(format!("执行失败: {}", e)))?;
+
+    let output = serde_json::to_string_pretty(&resp)
+        .map_err(|e| CliError::Exec(format!("响应序列化失败: {}", e)))?;
+    println!("{}", output);
+    Ok(())
+}
+
+/// `pks-cli stats <path>` — 输出 cache_stats + metrics
+pub fn cmd_stats(args: &[String]) -> Result<(), CliError> {
+    let path = args
+        .get(2)
+        .ok_or_else(|| CliError::Usage("stats 需要参数 <path>".into()))?;
+    let db_path = Path::new(path);
+
+    let db =
+        PksDb::open_path(db_path).map_err(|e| CliError::Exec(format!("打开数据库失败: {}", e)))?;
+
+    let cache = db.cache_stats();
+    let tables = db.list_tables();
+
+    // 通过 DSQP Metrics 操作获取实例级计数器
+    let metrics_req = DsqpRequest {
+        operation: DsqpOperation::Metrics,
+        ..Default::default()
+    };
+    let metrics_resp = db
+        .execute(&metrics_req)
+        .map_err(|e| CliError::Exec(format!("获取 metrics 失败: {}", e)))?;
+
+    println!("=== PKS-DB 状态 ===");
+    println!("路径: {}", path);
+    println!("已注册表: {} 个 ({})", tables.len(), tables.join(", "));
+    println!("缓存条目: {}", cache.entries);
+    println!("缓存命中: {}", cache.total_hits);
+    if let Some(row) = metrics_resp.data.first() {
+        println!(
+            "查询总数: {}",
+            row.get("query_count").and_then(|v| v.as_u64()).unwrap_or(0)
+        );
+        println!(
+            "错误总数: {}",
+            row.get("error_count").and_then(|v| v.as_u64()).unwrap_or(0)
+        );
+        println!(
+            "平均延迟: {} us",
+            row.get("avg_latency_us")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0)
+        );
+    }
+    Ok(())
+}
+
+/// 打印用法信息（输出到 stderr）
+pub fn print_usage() {
+    eprintln!("PKS-DB v{} 最小 CLI", crate::PKS_DB_VERSION);
+    eprintln!();
+    eprintln!("用法:");
+    eprintln!("  pks-cli init <path>            初始化/打开持久化数据库");
+    eprintln!("  pks-cli exec <path> <dsqp.json> 执行 DSQP JSON 文件");
+    eprintln!("  pks-cli stats <path>           输出缓存与 metrics 状态");
+}
+
+/// 将 std::io::Error 转为用户友好消息（不暴露内部文件路径/系统调用细节）
+fn friendly_io_err(e: &std::io::Error) -> String {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => "路径不存在".into(),
+        std::io::ErrorKind::PermissionDenied => "权限不足".into(),
+        std::io::ErrorKind::AlreadyExists => "路径已存在且非空".into(),
+        _ => e.to_string(),
+    }
+}

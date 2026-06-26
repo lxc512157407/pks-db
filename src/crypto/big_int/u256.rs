@@ -1,0 +1,268 @@
+//! 256-bit 定长无符号整数 — 纯 Rust 实现
+//!
+//! 用于 SM2/SM9 的椭圆曲线运算、有限域运算。
+//! 内部用 [u64; 4] 表示（小端序，低位在前）。
+//!
+//! 算法来源：标准大数运算，无专利障碍
+//!
+//! 实现成熟度: [Full]
+
+use std::fmt;
+
+use zeroize::Zeroize;
+
+/// 256-bit 无符号整数（小端序：words[0] 是最低位）
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct U256 {
+    pub words: [u64; 4],
+}
+
+impl fmt::Debug for U256 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "U256({})", self.to_hex())
+    }
+}
+
+/// S2.15: 为 U256 实现安全清零，用于国密私钥/主密钥离开作用域时擦除内存。
+impl Zeroize for U256 {
+    fn zeroize(&mut self) {
+        // 使用 volatile write 逐字清零，防止编译器优化
+        for word in self.words.iter_mut() {
+            // safety: word 指向自身 words 数组的合法元素
+            unsafe {
+                std::ptr::write_volatile(word, 0u64);
+            }
+        }
+        // 编译器屏障，确保清零不被重排到 Drop 之后
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl U256 {
+    pub const ZERO: Self = Self { words: [0; 4] };
+    pub const ONE: Self = Self {
+        words: [1, 0, 0, 0],
+    };
+
+    /// 从 4 个 u64 构造（小端序）
+    pub const fn new(a: u64, b: u64, c: u64, d: u64) -> Self {
+        Self {
+            words: [a, b, c, d],
+        }
+    }
+
+    /// 是否为零
+    pub fn is_zero(&self) -> bool {
+        self.words == [0; 4]
+    }
+
+    /// 最高位是否为 1（用于判断奇偶，即最低有效位）
+    pub fn is_odd(&self) -> bool {
+        self.words[0] & 1 == 1
+    }
+
+    /// 模 2 加法（即异或）
+    pub fn xor(&self, other: &Self) -> Self {
+        Self {
+            words: [
+                self.words[0] ^ other.words[0],
+                self.words[1] ^ other.words[1],
+                self.words[2] ^ other.words[2],
+                self.words[3] ^ other.words[3],
+            ],
+        }
+    }
+
+    /// 与运算
+    pub fn and(&self, other: &Self) -> Self {
+        Self {
+            words: [
+                self.words[0] & other.words[0],
+                self.words[1] & other.words[1],
+                self.words[2] & other.words[2],
+                self.words[3] & other.words[3],
+            ],
+        }
+    }
+
+    /// 32-bit 循环左移（用于 SM3）
+    pub fn rotl32(x: u32, n: u32) -> u32 {
+        x.rotate_left(n)
+    }
+
+    /// 模 2^256 加法
+    pub fn add_mod256(&self, other: &Self) -> Self {
+        let mut carry = 0u64;
+        let mut result = [0u64; 4];
+        for ((r, &a), &b) in result.iter_mut().zip(&self.words).zip(&other.words) {
+            let sum = a as u128 + b as u128 + carry as u128;
+            *r = sum as u64;
+            carry = (sum >> 64) as u64;
+        }
+        Self { words: result }
+    }
+
+    /// 模 2^256 减法
+    pub fn sub_mod256(&self, other: &Self) -> Self {
+        let (result, _) = Self::sub_words(&self.words, &other.words);
+        Self { words: result }
+    }
+
+    /// 固定路径 256-bit 减法，返回 (a-b mod 2^256, borrow)。
+    ///
+    /// 用 `overflowing_sub` 的 carry flag 表示借位，避免基于私有中间值分支。
+    pub(crate) fn sub_words(a: &[u64; 4], b: &[u64; 4]) -> ([u64; 4], u64) {
+        let mut borrow = 0u64;
+        let mut result = [0u64; 4];
+        for i in 0..4 {
+            let (diff1, b1) = a[i].overflowing_sub(b[i]);
+            let (diff2, b2) = diff1.overflowing_sub(borrow);
+            result[i] = diff2;
+            borrow = (b1 as u64) | (b2 as u64);
+        }
+        (result, borrow)
+    }
+
+    /// 固定路径条件选择：mask=全 1 选 a，mask=0 选 b。
+    fn select_words(a: &[u64; 4], b: &[u64; 4], mask: u64) -> [u64; 4] {
+        [
+            (a[0] & mask) | (b[0] & !mask),
+            (a[1] & mask) | (b[1] & !mask),
+            (a[2] & mask) | (b[2] & !mask),
+            (a[3] & mask) | (b[3] & !mask),
+        ]
+    }
+
+    /// 比较：self < other
+    pub fn lt(&self, other: &Self) -> bool {
+        for i in (0..4).rev() {
+            if self.words[i] < other.words[i] {
+                return true;
+            }
+            if self.words[i] > other.words[i] {
+                return false;
+            }
+        }
+        false
+    }
+
+    /// 比较：self <= other
+    pub fn le(&self, other: &Self) -> bool {
+        !other.lt(self)
+    }
+
+    /// 模 p 加法：(self + other) mod p
+    pub fn add_mod(&self, other: &Self, p: &Self) -> Self {
+        let mut carry = 0u64;
+        let mut sum_words = [0u64; 4];
+        for (i, out) in sum_words.iter_mut().enumerate() {
+            let sum = self.words[i] as u128 + other.words[i] as u128 + carry as u128;
+            *out = sum as u64;
+            carry = (sum >> 64) as u64;
+        }
+
+        // 无条件计算 sum - p；若没有借位或原加法有进位，则选择 reduced。
+        let (reduced, borrow) = Self::sub_words(&sum_words, &p.words);
+        let reduce = carry | (1 ^ borrow);
+        let mask = 0u64.wrapping_sub(reduce);
+        Self {
+            words: Self::select_words(&reduced, &sum_words, mask),
+        }
+    }
+
+    /// 模 p 减法：(self - other) mod p
+    pub fn sub_mod(&self, other: &Self, p: &Self) -> Self {
+        let (diff, borrow) = Self::sub_words(&self.words, &other.words);
+
+        // 若 self < other，则 diff 是 2^256 下的借位结果，需要加回 p。
+        // 两条路径都计算，再按 borrow mask 选择，避免私有值分支。
+        let mut carry = 0u64;
+        let mut wrapped = [0u64; 4];
+        for (i, out) in wrapped.iter_mut().enumerate() {
+            let sum = diff[i] as u128 + p.words[i] as u128 + carry as u128;
+            *out = sum as u64;
+            carry = (sum >> 64) as u64;
+        }
+
+        let mask = 0u64.wrapping_sub(borrow);
+        Self {
+            words: Self::select_words(&wrapped, &diff, mask),
+        }
+    }
+
+    /// 模 p 乘法：(self * other) mod p
+    pub fn mul_mod(&self, other: &Self, p: &Self) -> Self {
+        // 512-bit 乘法，然后模约简
+        let product = self.mul_wide(other);
+        product.mod_reduce(p)
+    }
+
+    /// 256x256 → 512-bit 乘法
+    pub fn mul_wide(&self, other: &Self) -> super::U512 {
+        let mut result = [0u64; 8];
+        for i in 0..4 {
+            let mut carry: u128 = 0;
+            for j in 0..4 {
+                let prod = (self.words[i] as u128) * (other.words[j] as u128)
+                    + (result[i + j] as u128)
+                    + carry;
+                result[i + j] = prod as u64;
+                carry = prod >> 64;
+            }
+            result[i + 4] = carry as u64;
+        }
+        super::U512 { words: result }
+    }
+
+    /// 模 p 平方：(self^2) mod p
+    pub fn sqr_mod(&self, p: &Self) -> Self {
+        self.mul_mod(self, p)
+    }
+
+    /// 模 p 求逆：self^(-1) mod p（费马小定理：a^(p-2) mod p）
+    pub fn inv_mod(&self, p: &Self) -> Self {
+        self.pow_mod(&p.sub_mod256(&U256::new(2, 0, 0, 0)), p)
+    }
+
+    /// 模 p 幂运算：self^exp mod p（左到右二进制平方乘法）
+    ///
+    /// 从最高有效位（MSB）开始向 LSB 迭代：
+    /// 1. result 初始化为 self（处理 MSB，已知为 1）
+    /// 2. 对每一位：先 result = result²，若该位为 1 则 result = result * self
+    pub fn pow_mod(&self, exp: &U256, p: &Self) -> Self {
+        let mut start_bit: i32 = 255;
+        while start_bit >= 0 {
+            let w = (start_bit as usize) / 64;
+            let b = (start_bit as usize) % 64;
+            if (exp.words[w] >> b) & 1 == 1 {
+                break;
+            }
+            start_bit -= 1;
+        }
+        if start_bit < 0 {
+            return U256::ONE;
+        }
+        let mut result = *self;
+        for i in (0..start_bit).rev() {
+            result = result.sqr_mod(p);
+            let w = (i as usize) / 64;
+            let b = (i as usize) % 64;
+            if (exp.words[w] >> b) & 1 == 1 {
+                result = result.mul_mod(self, p);
+            }
+        }
+        result
+    }
+
+    /// 右移 1 位
+    pub fn shr1(&self) -> Self {
+        Self {
+            words: [
+                (self.words[0] >> 1) | (self.words[1] << 63),
+                (self.words[1] >> 1) | (self.words[2] << 63),
+                (self.words[2] >> 1) | (self.words[3] << 63),
+                self.words[3] >> 1,
+            ],
+        }
+    }
+}

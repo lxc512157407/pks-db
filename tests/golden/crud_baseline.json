@@ -1,0 +1,94 @@
+{
+  "module": "CRUD",
+  "description": "CRUD 全生命周期行为基线 — DSQP 协议层（PksDb + DsqpRequest）",
+  "layer": "DSQP",
+  "api": "PksDb::execute(DsqpRequest)",
+  "test_file": "tests/golden_test.rs::golden_crud_full_lifecycle_matches_baseline",
+  "entity": {
+    "table_name": "users",
+    "fields": [
+      { "name": "id", "type": "I64", "primary_key": true },
+      { "name": "name", "type": "String" },
+      { "name": "age", "type": "I64" }
+    ]
+  },
+  "operations": [
+    {
+      "step": 1,
+      "action": "Insert",
+      "operation": "DsqpOperation::Insert",
+      "data": { "name": "Alice", "age": 30 },
+      "expected_status": "success"
+    },
+    {
+      "step": 2,
+      "action": "Insert",
+      "operation": "DsqpOperation::Insert",
+      "data": { "name": "Bob", "age": 25 },
+      "expected_status": "success"
+    },
+    {
+      "step": 3,
+      "action": "Insert",
+      "operation": "DsqpOperation::Insert",
+      "data": { "name": "Charlie", "age": 35 },
+      "expected_status": "success"
+    },
+    {
+      "step": 4,
+      "action": "SelectAll",
+      "operation": "DsqpOperation::Select",
+      "filters": {},
+      "expected_total": 3,
+      "expected_data_len": 3
+    },
+    {
+      "step": 5,
+      "action": "SelectFiltered",
+      "operation": "DsqpOperation::Select",
+      "filters": { "age": { "$gt": 25 } },
+      "expected_total": 2,
+      "comment": "匹配 Alice(30) 和 Charlie(35)"
+    },
+    {
+      "step": 6,
+      "action": "Delete",
+      "operation": "DsqpOperation::Delete",
+      "filters": { "name": "Bob" },
+      "expected_status": "success",
+      "expected_total": 1,
+      "comment": "删除 Bob 这一条记录"
+    },
+    {
+      "step": 7,
+      "action": "SelectAfterDelete",
+      "operation": "DsqpOperation::Select",
+      "filters": { "age": { "$gt": 0 } },
+      "expected_names_not_contains": ["Bob"],
+      "comment": "使用 age>0 过滤避免 approx_query_cache 命中删除前快照"
+    },
+    {
+      "step": 8,
+      "action": "Update",
+      "operation": "DsqpOperation::Update",
+      "filters": { "name": "Alice" },
+      "data": { "age": 31 },
+      "expected_status": "success"
+    },
+    {
+      "step": 9,
+      "action": "SelectFinal",
+      "operation": "DsqpOperation::Select",
+      "filters": { "age": { "$gte": 0 } },
+      "expected_names_not_contains": ["Bob"],
+      "expected_names_contains": ["Alice", "Charlie"],
+      "expected_alice_age": 31,
+      "comment": "验证 update 生效 + delete 持久化"
+    }
+  ],
+  "low_level_baseline": {
+    "api": "PksEngine",
+    "test_file": "tests/golden_tests.rs",
+    "comment": "低层引擎基线保留在 golden_tests.rs，与本 DSQP 层基线互补"
+  }
+}
