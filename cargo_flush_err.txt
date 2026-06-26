@@ -1,2 +1,0 @@
-    Finished `test` profile [optimized + debuginfo] target(s) in 0.16s
-     Running unittests src\lib.rs (target\verify-hnsw\debug\deps\pks_db-0cddb1e693fe9102.exe)

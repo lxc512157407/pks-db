@@ -1,2 +1,0 @@
-﻿  Executable tests\zone_map.rs (target\errfix\debug\deps\zone_map-58426b6f7e321
-f9f.exe)

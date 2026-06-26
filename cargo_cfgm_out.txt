@@ -1,1 +1,0 @@
-﻿    `--test config_migration_tests`

@@ -1,9 +1,0 @@
-warning: unused import: `Value`
-  --> tests\pipeline_tests.rs:14:24
-   |
-14 | use serde_json::{json, Value};
-   |                        ^^^^^
-   |
-   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
-
-error: test failed, to rerun pass `--lib`

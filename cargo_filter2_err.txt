@@ -1,3 +1,0 @@
-error: test failed, to rerun pass `--test plan0_filter_coverage_tests`
-error: 1 target failed:
-    `--test plan0_filter_coverage_tests`
