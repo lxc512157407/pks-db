@@ -1,0 +1,173 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # ──────────────────────────────────────────────────────────────────────
+  # 跨平台 CI 矩阵（Linux / Windows / macOS）
+  # 铁律 18 + 决策 10：CI 必须含多平台矩阵，跨平台逻辑 bug 不得以"平台不同"跳过
+  # macOS 无 Vulkan 原生支持，禁用 gpu feature（--no-default-features）
+  # ──────────────────────────────────────────────────────────────────────
+  check:
+    name: Check (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            cargo-flags: ""
+            label: "Linux"
+          - os: windows-latest
+            cargo-flags: ""
+            label: "Windows"
+          - os: macos-latest
+            cargo-flags: "--no-default-features"
+            label: "macOS (no GPU)"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets ${{ matrix.cargo-flags }} -- -D warnings
+
+      - name: Compile
+        run: cargo check --all-targets ${{ matrix.cargo-flags }}
+
+      - name: Test
+        run: cargo test --all-targets ${{ matrix.cargo-flags }}
+
+      # 以下 bash 脚本在所有平台均可用（GitHub Actions Windows runner 自带 Git Bash）
+      - name: Check file lengths
+        shell: bash
+        run: bash scripts/check-file-length.sh
+
+      - name: Check test ratio
+        shell: bash
+        run: bash scripts/check-test-ratio.sh
+
+      - name: Check comment density
+        shell: bash
+        run: bash scripts/check-comment-density.sh
+
+      # 铁律 25 / Plan 18 P1.5：复用统一脚本检查插件命名规范，避免 CI 内联重复实现
+      - name: Check plugin naming (Plan 18 P1.5)
+        shell: bash
+        run: bash scripts/check-plugin-naming.sh
+
+      # Plan 7：代码质量反模式检测（硬编码/路径重复/持久化不对称/探针污染）
+      # 仅 Windows runner 执行（PowerShell 脚本）
+      - name: Code quality anti-pattern check
+        if: runner.os == 'Windows'
+        run: pwsh scripts/code_quality_check.ps1 -Check all -TargetDir src
+
+      # 铁律 3：函数复杂度检测（≤50 行）
+      # 仅 Windows runner 执行（PowerShell 脚本）
+      - name: Function complexity check
+        if: runner.os == 'Windows'
+        run: pwsh scripts/check-function-complexity.ps1 -TargetDir src -MaxLines 50
+
+      - name: Plan 3 - Data correctness regression
+        run: cargo test --test data_correctness_tests ${{ matrix.cargo-flags }}
+
+      - name: Plan 3 - Persistence & WAL recovery
+        run: cargo test --test persistence_tests ${{ matrix.cargo-flags }}
+
+  # Plan 13 S13.6: Coverage collection (Linux only, Windows blocked by std lib process bug)
+  # See docs/coverage-baseline-2026-06-19.md "Blocker 1"
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+
+      - name: Collect coverage (JSON)
+        run: |
+          mkdir -p coverage_report
+          cargo llvm-cov --json --output-path coverage_report/llvm-cov-full-report.json
+
+      - name: Collect coverage (HTML)
+        run: cargo llvm-cov --html --output-dir coverage_report/html
+
+      - name: Upload coverage JSON
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-json-linux
+          path: coverage_report/llvm-cov-full-report.json
+          retention-days: 30
+
+      - name: Upload coverage HTML
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-html-linux
+          path: coverage_report/html
+          retention-days: 30
+
+  # Plan 14 S14.5：dudect 时序泄露 CI 门禁
+  # 检测密码学原语是否存在数据依赖执行时间（常量时间违规）
+  # 通过标准：所有 bench 输出 |tau| < 0.20（Reparaz et al. 2017）
+  # 注意：dudect bench 在 plugins/sec-xinchuang crate 中（避免主 crate 循环依赖），
+  #       通过 --manifest-path 运行，而非 --features sec-xinchuang
+  dudect-timing:
+    name: Dudect Timing Leak Detection
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Build dudect benches (release)
+        run: cargo build --release --manifest-path plugins/sec-xinchuang/Cargo.toml --benches
+
+      - name: Create reports directory
+        run: mkdir -p target/dudect-reports
+
+      - name: Run SM4 timing bench
+        run: |
+          DUDECT_SAMPLES=10000 cargo bench --manifest-path plugins/sec-xinchuang/Cargo.toml \
+            --bench sm4_timing --release > target/dudect-reports/sm4_timing.txt 2>&1
+          python3 scripts/parse_dudect.py target/dudect-reports/sm4_timing.txt --threshold 0.20
+
+      - name: Run SM2/SM3 timing bench
+        run: |
+          DUDECT_SAMPLES=10000 cargo bench --manifest-path plugins/sec-xinchuang/Cargo.toml \
+            --bench sm2_timing --release > target/dudect-reports/sm2_timing.txt 2>&1
+          python3 scripts/parse_dudect.py target/dudect-reports/sm2_timing.txt --threshold 0.20
+
+      - name: Run SM2 sign timing bench
+        run: |
+          DUDECT_SAMPLES=10000 cargo bench --manifest-path plugins/sec-xinchuang/Cargo.toml \
+            --bench sm2_sign_timing --release > target/dudect-reports/sm2_sign_timing.txt 2>&1
+          python3 scripts/parse_dudect.py target/dudect-reports/sm2_sign_timing.txt --threshold 0.20
+
+      - name: Upload dudect reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dudect-timing-reports
+          path: target/dudect-reports/
+          retention-days: 90

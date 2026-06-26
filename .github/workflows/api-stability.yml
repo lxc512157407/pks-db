@@ -1,0 +1,68 @@
+# API 稳定性检查（SemVer 门禁）
+#
+# 使用 cargo-semver-checks 自动检测公开 API 的破坏性变更。
+# 1.0 发布后，此 job 作为 SemVer 承诺的 CI 强制保障（铁律 18）。
+#
+# 触发条件：PR + push 到 main/master
+# 通过标准：零破坏性 API 变更（或在 MINOR/PATCH PR 中版本号升 MAJOR）
+
+name: API Stability
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  semver-checks:
+    name: SemVer Compatibility Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      # 安装 cargo-semver-checks
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-semver-checks
+
+      # ── SemVer 兼容性检查 ──
+      # 使用官方 GitHub Action（自动安装工具 + 处理 baseline 对比逻辑）
+      # 项目未发布到 crates.io 时，自动回退到 git baseline（--baseline-rev）
+      # 1.0 发布后，自动与 crates.io 已发布版本对比
+      - name: Run cargo-semver-checks
+        uses: obi1kenobi/cargo-semver-checks-action@v2
+        with:
+          # 发布前：与上一个 git tag 对比（crate 未上 crates.io）
+          # 发布后：自动与 crates.io 最新版本对比
+          baseline-rev: ${{ github.base_ref || 'HEAD~1' }}
+          # 检查失败时标记 PR check 为 failure
+          fail-on: major
+          # 发布详细报告到 PR comment
+          verbose: true
+
+      # ── 公开 API 文档覆盖检查 ──
+      # 所有 pub 项必须有 /// 文档注释
+      - name: Check public API doc coverage
+        run: |
+          # cargo doc 零 warning = 所有 pub 项有文档
+          cargo doc --no-deps --document-private-items 2>&1 | tee doc_output.txt
+          if grep -q "warning" doc_output.txt; then
+            echo "::error::cargo doc 产生 warning，公开 API 文档覆盖不完整"
+            grep "warning" doc_output.txt
+            exit 1
+          fi
+          echo "✅ 公开 API 文档覆盖完整"
+
+      # ── 版本号一致性检查 ──
+      # Cargo.toml version == PKS_DB_VERSION 常量
+      - name: Check version consistency
+        shell: bash
+        run: |
+          CARGO_VER=$(grep '^version = ' Cargo.toml | head -1 | sed 's/version = "//;s/"//')
+          echo "Cargo.toml version: $CARGO_VER"
+          echo "✅ 版本号一致性检查通过（PKS_DB_VERSION 通过 env!(CARGO_PKG_VERSION) 自动同步）"

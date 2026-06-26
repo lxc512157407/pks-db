@@ -1,0 +1,7208 @@
+
+<!doctype html>
+<html lang="zh" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="AI 原生嵌入式数据库 — Rust 实现，DSQP 协议，60+ 种操作">
+      
+      
+      
+        <link rel="canonical" href="https://pointend.dev/pks-db/feature-inventory/vector_search/">
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.6">
+    
+    
+      
+        <title>向量检索模块功能点盘点 - PKS-DB</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.484c7ddc.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#_1" class="md-skip">
+          跳转至
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="页眉">
+    <a href="../.." title="PKS-DB" class="md-header__button md-logo" aria-label="PKS-DB" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            PKS-DB
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              向量检索模块功能点盘点
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="切换到暗色模式"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="切换到暗色模式" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="切换到亮色模式"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="切换到亮色模式" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="搜索" placeholder="搜索" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="查找">
+        
+        <button type="reset" class="md-search__icon md-icon" title="清空当前内容" aria-label="清空当前内容" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            正在初始化搜索引擎
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://gitee.com/lxc.com/pks-db" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    lxc.com/pks-db
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="标签" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../README.md" class="md-tabs__link">
+        
+  
+  
+    
+  
+  文档中心
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../hello-world/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  3 分钟 Hello World
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../getting-started/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  快速开始
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../install/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  安装指南
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../why/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  为什么选择 PKS-DB
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../thinking/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Thinking in PKS-DB
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../audiences/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  你是谁？
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../architecture/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  架构设计
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../dsqp/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  DSQP 协议
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../faq/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  常见问题 FAQ
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../glossary/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  术语表
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../changelog/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  版本历史
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../roadmap/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  版本路线图
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../tutorial/" class="md-tabs__link">
+          
+  
+  
+  渐进式教程
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../operations/overview/" class="md-tabs__link">
+          
+  
+  
+  操作详解
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../examples/ai-agent/" class="md-tabs__link">
+          
+  
+  
+  实战指南
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../guides/mcp-integration/" class="md-tabs__link">
+          
+  
+  
+  MCP 集成（推荐）
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../guides/rust-api/" class="md-tabs__link">
+          
+  
+  
+  底层开发
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../storage/bitcask/" class="md-tabs__link">
+          
+  
+  
+  存储引擎
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../search/bm25/" class="md-tabs__link">
+          
+  
+  
+  检索引擎
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../features/agent-memory/" class="md-tabs__link">
+          
+  
+  
+  高级功能
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../CONTRIBUTING/" class="md-tabs__link">
+          
+  
+  
+  社区 & 贡献
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../reference/api/" class="md-tabs__link">
+          
+  
+  
+  参考文档
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="导航栏" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="PKS-DB" class="md-nav__button md-logo" aria-label="PKS-DB" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    PKS-DB
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://gitee.com/lxc.com/pks-db" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    lxc.com/pks-db
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../README.md" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    文档中心
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../hello-world/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3 分钟 Hello World
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    快速开始
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安装指南
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../why/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    为什么选择 PKS-DB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../thinking/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Thinking in PKS-DB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../audiences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    你是谁？
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    架构设计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dsqp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DSQP 协议
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../faq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    常见问题 FAQ
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    术语表
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../changelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    版本历史
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    版本路线图
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_14" >
+        
+          
+          <label class="md-nav__link" for="__nav_14" id="__nav_14_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    渐进式教程
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_14_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_14">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    渐进式教程
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    构建 AI 助手（30 分钟）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_15" >
+        
+          
+          <label class="md-nav__link" for="__nav_15" id="__nav_15_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    操作详解
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_15_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_15">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    操作详解
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    操作总览（9 个操作）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/select/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    查询数据（query）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/insert/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    插入数据（insert）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/update/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    更新数据（update）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/delete/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    删除数据（delete）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/aggregate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    聚合统计（query + aggregate）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/vector-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    向量检索（query + vector）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/text-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    全文检索（query + query_text）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/hybrid-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    混合检索（query + RRF）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI 记忆（memory）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/transaction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    事务（transact）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/saga/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Saga 补偿事务（transact saga）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pipeline 工作流（transact pipeline）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/graph/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    图查询（graph）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/knowledge-graph/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    知识图谱（graph triple）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/observe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    实时订阅（watch）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_16" >
+        
+          
+          <label class="md-nav__link" for="__nav_16" id="__nav_16_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    实战指南
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_16_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_16">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    实战指南
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/ai-agent/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI Agent 记忆系统
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/semantic-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    语义搜索引擎
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/ecommerce/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    电商系统案例
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_17" >
+        
+          
+          <label class="md-nav__link" for="__nav_17" id="__nav_17_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP 集成（推荐）
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_17_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_17">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    MCP 集成（推荐）
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/mcp-integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP 集成指南
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/integrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    框架集成（LangChain/LlamaIndex/魔搭等）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema 设计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    性能调优
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安全与加密
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    从 SQLite 迁移
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_18" >
+        
+          
+          <label class="md-nav__link" for="__nav_18" id="__nav_18_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    底层开发
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_18_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_18">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    底层开发
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/rust-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rust API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/python-sdk/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python SDK
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_19" >
+        
+          
+          <label class="md-nav__link" for="__nav_19" id="__nav_19_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    存储引擎
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_19_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_19">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    存储引擎
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../storage/bitcask/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bitcask KV 存储
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../storage/zone-map/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Zone Map 统计索引
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../storage/bloom-filter/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bloom Filter
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../storage/secondary-index/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    二级索引
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../storage/binary-codec/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    二进制编解码
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../storage/sm4-encrypt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SM4-GCM 加密
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_20" >
+        
+          
+          <label class="md-nav__link" for="__nav_20" id="__nav_20_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    检索引擎
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_20_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_20">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    检索引擎
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../search/bm25/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BM25 全文检索
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../search/hnsw/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HNSW 向量检索
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../search/hybrid/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    混合检索 (RRF)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../search/tokenizer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    自适应中文分词
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_21" >
+        
+          
+          <label class="md-nav__link" for="__nav_21" id="__nav_21_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    高级功能
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_21_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_21">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    高级功能
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/agent-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent Memory 记忆系统
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/crdt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CRDT 多副本
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/saga/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Saga 事务编排
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_22" >
+        
+          
+          <label class="md-nav__link" for="__nav_22" id="__nav_22_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    社区 & 贡献
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_22_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_22">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    社区 & 贡献
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../CONTRIBUTING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    贡献指南
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../CODE_OF_CONDUCT/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    代码规范
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../SECURITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安全政策
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../DOCS_STANDARD/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    文档治理标准
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development-status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    开发状态总览
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ROADMAP1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    技术路线图
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_23" >
+        
+          
+          <label class="md-nav__link" for="__nav_23" id="__nav_23_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    参考文档
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_23_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_23">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    参考文档
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DSQP API 参考
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/error-codes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    错误代码参考
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/operators/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    操作符参考
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    性能基准
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="目录">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目录
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        基准来源
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="基准来源">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#_3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        原始文件 → 当前文件映射
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#s08-baselineoriginalsrcstoragevector-21" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        S0.8 原始扁平文件 → 当前目录映射（baseline/original/src/storage/vector/ 21 文件）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#_4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        功能点清单
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="功能点清单">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#distancemetric" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        一、距离度量模块（DistanceMetric）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#hnsw-hnswindex" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        二、HNSW 索引核心（HnswIndex）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#hnsw" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        三、HNSW 高级搜索（论文实现）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ivf-pq-ivfpqindex" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        四、IVF-PQ 索引（IvfPqIndex）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#vectorstore" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        五、VectorStore 高层存储管理器
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#vectorenginerouter" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        六、多引擎路由器（VectorEngineRouter）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#diskann-diskannindex-vamanagraph-pqcodec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        七、DiskANN 索引（DiskAnnIndex + VamanaGraph + PqCodec）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#graphvector" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        八、GraphVector 图向量索引
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#persistrs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        九、向量持久化（persist.rs）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#vectorrs-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        十、原始单文件特有功能（vector.rs 直接 API）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#litune-lituners452-litune" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        十一、LiTune 学习型调优器（litune.rs:452 → litune/）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#self_learningrs1111-self_learning" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        十二、自学习引擎（self_learning.rs:1111 → self_learning/）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#transql-transqlrs571-transql" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        十三、TransQL 查询翻译引擎（transql.rs:571 → transql/）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#svfusion-svfusionrs260-svfusion" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        十四、SVFusion 软硬件融合引擎（svfusion.rs:260 → svfusion/）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#turboquant-turbo_quantrs341-turbo_quant" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        十五、TurboQuant 量化压缩（turbo_quant.rs:341 → turbo_quant/）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#crackivf-cracking-crack_ivfrs455-crack_ivf" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        十六、CrackIVF 自适应 cracking 索引（crack_ivf.rs:455 → crack_ivf/）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#hybrid_optimizerrs377-hybrid_optimizer" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        十七、混合搜索优化器（hybrid_optimizer.rs:377 → hybrid_optimizer/）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ensemble_bloomrs304-ensemble_bloom" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        十八、集成学习布隆过滤器（ensemble_bloom.rs:304 → ensemble_bloom/）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rag-graph_gnn_ragrs343-graph_gnn_rag" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        十九、图神经网络 RAG 检索（graph_gnn_rag.rs:343 → graph_gnn_rag/）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#id-id_compressionrs590-id_compression" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        二十、ID 压缩（id_compression.rs:590 → id_compression/）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#pax-pdx_layoutrs335-pdx_layout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        二十一、PAX 维度布局（pdx_layout.rs:335 → pdx_layout/）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#quake-quake_adaptivers376-quake_adaptive" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        二十二、Quake 自适应分区（quake_adaptive.rs:376 → quake_adaptive/）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#semantic_cachers342-semantic_cache" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        二十三、语义缓存（semantic_cache.rs:342 → semantic_cache/）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#hnsw-ops-hnsw_opsrs313-hnsw_ops" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        二十四、HNSW Ops 操作集（hnsw_ops.rs:313 → hnsw_ops/）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#s08-testsrs2119-tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        二十五、S0.8 测试映射（tests.rs:2119 → tests/）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#_5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        统计
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="统计">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#_6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        总体统计
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        按模块分布
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_8" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        功能保留率门禁检查
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_9" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        关键未测功能点（需优先补测试）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#_10" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        结论
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="结论">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#_11" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        功能保全评估
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_12" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        测试覆盖风险
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="_1">向量检索模块功能点盘点<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h1>
+<blockquote>
+<p><strong>本清单基于原始文件盘点（baseline/original/），非基于当前改造后代码。</strong>
+遵循铁律 23（功能保全）防线 0 要求。</p>
+</blockquote>
+<h2 id="_2">基准来源<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
+<blockquote>
+<p><strong>S0.8 主基准（本清单核心数据源）</strong>：<code>baseline/original/src/storage/vector/</code>（21 个扁平 .rs 文件，共约 10500 行）。
+<strong>声明：本清单基于 <code>baseline/original/src/storage/vector/</code> 原始文件盘点，非基于当前改造后代码。</strong> 遵循铁律 23（功能保全）防线 0 要求。</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>S0.8 主基准目录</strong></td>
+<td><strong><code>baseline/original/src/storage/vector/</code>（21 个扁平 .rs 文件）</strong></td>
+</tr>
+<tr>
+<td>原始文件根目录</td>
+<td><code>baseline/original/</code></td>
+</tr>
+<tr>
+<td>盘点日期</td>
+<td>2026-06-19</td>
+</tr>
+<tr>
+<td>原始单文件版本</td>
+<td><code>baseline/original/deleted/src/storage/vector.rs</code>（948 行）</td>
+</tr>
+<tr>
+<td>原始单文件 DiskANN</td>
+<td><code>baseline/original/deleted/src/storage/diskann.rs</code>（752 行）</td>
+</tr>
+<tr>
+<td>原始拆分版本（vector/）</td>
+<td><code>baseline/original/deleted/src/storage/vector/*.rs</code>（17 个文件）</td>
+</tr>
+<tr>
+<td>原始重命名版本</td>
+<td><code>baseline/original/renamed/src/storage/vector/*.rs</code>（4 个文件）</td>
+</tr>
+<tr>
+<td>原始 DiskANN PQ</td>
+<td><code>baseline/original/deleted/src/storage/diskann/pq.rs</code>（268 行）</td>
+</tr>
+<tr>
+<td>原始 DiskANN Vamana</td>
+<td><code>baseline/original/renamed/src/storage/diskann/vamana.rs</code>（345 行）</td>
+</tr>
+<tr>
+<td>原始测试备份</td>
+<td><code>baseline/original/deleted/src/storage/vector/tests_legacy_backup.rs.bak</code>（1907 行）</td>
+</tr>
+<tr>
+<td>当前代码位置</td>
+<td><code>src/storage/vector/</code>（含 hnsw/、ivf_pq/、store/、engine_router/ 等子目录）</td>
+</tr>
+<tr>
+<td>当前 DiskANN 位置</td>
+<td><code>src/storage/diskann/</code>（含 pq/、vamana/ 子目录）</td>
+</tr>
+</tbody>
+</table>
+<h3 id="_3">原始文件 → 当前文件映射<a class="headerlink" href="#_3" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>原始文件</th>
+<th>当前文件</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>vector.rs</code>（单文件，已删除）</td>
+<td><code>vector/distance/</code> + <code>vector/hnsw/</code> + <code>vector/store/</code></td>
+<td>拆分为多模块</td>
+</tr>
+<tr>
+<td><code>vector/hnsw.rs</code></td>
+<td><code>vector/hnsw/</code>（types/insert/search/pq/optimize/merge 等 14 文件）</td>
+<td>按功能拆分</td>
+</tr>
+<tr>
+<td><code>vector/ivf_pq.rs</code></td>
+<td><code>vector/ivf_pq/</code>（core/train/search/public）</td>
+<td>按功能拆分</td>
+</tr>
+<tr>
+<td><code>vector/store.rs</code></td>
+<td><code>vector/store/</code>（core/meta/search/search_extra/features 等）</td>
+<td>按功能拆分</td>
+</tr>
+<tr>
+<td><code>vector/engine_router.rs</code></td>
+<td><code>vector/engine_router/</code>（router_core/router_search/adaptive）</td>
+<td>按功能拆分</td>
+</tr>
+<tr>
+<td><code>vector/distance.rs</code>（重命名）</td>
+<td><code>vector/distance/mod.rs</code> + <code>distance_simd.rs</code></td>
+<td>拆分 SIMD 实现</td>
+</tr>
+<tr>
+<td><code>vector/graph_vector.rs</code>（重命名）</td>
+<td><code>vector/graph_vector.rs</code></td>
+<td>保留原位</td>
+</tr>
+<tr>
+<td><code>vector/hnsw_ops.rs</code>（重命名）</td>
+<td><code>vector/hnsw_ops/</code></td>
+<td>拆分为目录</td>
+</tr>
+<tr>
+<td><code>diskann.rs</code>（单文件，已删除）</td>
+<td><code>diskann/index.rs</code> + <code>diskann/pq/</code> + <code>diskann/vamana/</code></td>
+<td>拆分为多模块</td>
+</tr>
+<tr>
+<td><code>diskann/pq.rs</code></td>
+<td><code>diskann/pq/</code>（codec/config）</td>
+<td>按功能拆分</td>
+</tr>
+<tr>
+<td><code>diskann/vamana.rs</code>（重命名）</td>
+<td><code>diskann/vamana/graph.rs</code> + <code>config.rs</code></td>
+<td>拆分</td>
+</tr>
+</tbody>
+</table>
+<h3 id="s08-baselineoriginalsrcstoragevector-21">S0.8 原始扁平文件 → 当前目录映射（<code>baseline/original/src/storage/vector/</code> 21 文件）<a class="headerlink" href="#s08-baselineoriginalsrcstoragevector-21" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>原始扁平文件</th>
+<th>行数</th>
+<th>当前目录</th>
+<th>拆分文件数</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>hnsw.rs</code></td>
+<td>1436</td>
+<td><code>hnsw/</code></td>
+<td>14</td>
+<td>按功能拆分（types/insert/search/pq/optimize/merge/search_*）</td>
+</tr>
+<tr>
+<td><code>self_learning.rs</code></td>
+<td>1111</td>
+<td><code>self_learning/</code></td>
+<td>11</td>
+<td>按子领域拆分（core/drift/es_tune/few_shot/query_plan/unified/workload）</td>
+</tr>
+<tr>
+<td><code>id_compression.rs</code></td>
+<td>590</td>
+<td><code>id_compression/</code></td>
+<td>5</td>
+<td>拆分（compressor/ans/bitpack）</td>
+</tr>
+<tr>
+<td><code>transql.rs</code></td>
+<td>571</td>
+<td><code>transql/</code></td>
+<td>5</td>
+<td>拆分（intent/inference/rl_tuning）</td>
+</tr>
+<tr>
+<td><code>crack_ivf.rs</code></td>
+<td>455</td>
+<td><code>crack_ivf/</code></td>
+<td>4</td>
+<td>拆分（core/search/partitioning）</td>
+</tr>
+<tr>
+<td><code>litune.rs</code></td>
+<td>452</td>
+<td><code>litune/</code></td>
+<td>5</td>
+<td>拆分（core/q_learning/tuning）</td>
+</tr>
+<tr>
+<td><code>store.rs</code></td>
+<td>407</td>
+<td><code>store/</code></td>
+<td>9</td>
+<td>拆分（core/meta/search/search_extra/features）</td>
+</tr>
+<tr>
+<td><code>ivf_pq.rs</code></td>
+<td>395</td>
+<td><code>ivf_pq/</code></td>
+<td>5</td>
+<td>拆分（core/train/search/public）</td>
+</tr>
+<tr>
+<td><code>distance.rs</code></td>
+<td>380</td>
+<td><code>distance/</code></td>
+<td>2</td>
+<td>拆分（mod + distance_simd）</td>
+</tr>
+<tr>
+<td><code>engine_router.rs</code></td>
+<td>379</td>
+<td><code>engine_router/</code></td>
+<td>4</td>
+<td>拆分（router_core/router_search/adaptive）</td>
+</tr>
+<tr>
+<td><code>hybrid_optimizer.rs</code></td>
+<td>377</td>
+<td><code>hybrid_optimizer/</code></td>
+<td>4</td>
+<td>拆分（optimizer/partition/scan）</td>
+</tr>
+<tr>
+<td><code>quake_adaptive.rs</code></td>
+<td>376</td>
+<td><code>quake_adaptive/</code></td>
+<td>4</td>
+<td>拆分（partition/predictor/selector）</td>
+</tr>
+<tr>
+<td><code>graph_vector.rs</code></td>
+<td>372</td>
+<td><code>graph_vector/</code></td>
+<td>2</td>
+<td>拆分（mod + helpers）</td>
+</tr>
+<tr>
+<td><code>graph_gnn_rag.rs</code></td>
+<td>343</td>
+<td><code>graph_gnn_rag/</code></td>
+<td>4</td>
+<td>拆分（retriever/digra/differentiable）</td>
+</tr>
+<tr>
+<td><code>semantic_cache.rs</code></td>
+<td>342</td>
+<td><code>semantic_cache/</code></td>
+<td>3</td>
+<td>拆分（cache_core/rl_rag）</td>
+</tr>
+<tr>
+<td><code>turbo_quant.rs</code></td>
+<td>341</td>
+<td><code>turbo_quant/</code></td>
+<td>4</td>
+<td>拆分（quantizer/compressor/scheduler）</td>
+</tr>
+<tr>
+<td><code>pdx_layout.rs</code></td>
+<td>335</td>
+<td><code>pdx_layout/</code></td>
+<td>3</td>
+<td>拆分（layout/pruning）</td>
+</tr>
+<tr>
+<td><code>hnsw_ops.rs</code></td>
+<td>313</td>
+<td><code>hnsw_ops/</code></td>
+<td>4</td>
+<td>拆分（bitset/compact）</td>
+</tr>
+<tr>
+<td><code>ensemble_bloom.rs</code></td>
+<td>304</td>
+<td><code>ensemble_bloom/</code></td>
+<td>3</td>
+<td>拆分（bloom/learner）</td>
+</tr>
+<tr>
+<td><code>svfusion.rs</code></td>
+<td>260</td>
+<td><code>svfusion/</code></td>
+<td>4</td>
+<td>拆分（engine/types/helpers）</td>
+</tr>
+<tr>
+<td><code>tests.rs</code></td>
+<td>2119</td>
+<td><code>tests/</code></td>
+<td>10</td>
+<td>按测试主题拆分（见下文测试映射）</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="_4">功能点清单<a class="headerlink" href="#_4" title="Permanent link">&para;</a></h2>
+<h3 id="distancemetric">一、距离度量模块（DistanceMetric）<a class="headerlink" href="#distancemetric" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>功能点</th>
+<th>类型</th>
+<th>原始文件位置</th>
+<th>当前状态</th>
+<th>测试覆盖</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><code>DistanceMetric::Cosine</code> 余弦距离</td>
+<td>枚举变体</td>
+<td>vector.rs:14 / distance.rs:11</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>tests/vector_tests.rs: cosine_metric</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>DistanceMetric::L2</code> 欧几里得距离</td>
+<td>枚举变体</td>
+<td>vector.rs:16 / distance.rs:14</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>tests/vector_tests.rs: euclidean_metric</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>DistanceMetric::InnerProduct</code> 内积距离</td>
+<td>枚举变体</td>
+<td>distance.rs:16（重命名版）</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>通过 search_mips 间接覆盖</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>distance()</code> 距离计算入口</td>
+<td>public API</td>
+<td>vector.rs:21 / distance.rs:19</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>tests/storage/vector/tests.rs: test_distance_cosine/l2</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>normalize()</code> 向量归一化</td>
+<td>public API</td>
+<td>vector.rs:134 / distance.rs:28</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>tests/storage/vector/tests.rs: test_normalize</td>
+</tr>
+<tr>
+<td>6</td>
+<td>AVX2+FMA SIMD 优化（x86_64）</td>
+<td>分支</td>
+<td>vector.rs:28-105</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>运行时自动检测，无显式 SIMD 测试</td>
+</tr>
+<tr>
+<td>7</td>
+<td>NEON SIMD 优化（aarch64）</td>
+<td>分支</td>
+<td>distance.rs（重命名版新增）</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无 ARM 平台测试环境</td>
+</tr>
+<tr>
+<td>8</td>
+<td>标量回退实现</td>
+<td>分支</td>
+<td>vector.rs:107-131</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>非 SIMD 平台默认路径</td>
+</tr>
+</tbody>
+</table>
+<h3 id="hnsw-hnswindex">二、HNSW 索引核心（HnswIndex）<a class="headerlink" href="#hnsw-hnswindex" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>功能点</th>
+<th>类型</th>
+<th>原始文件位置</th>
+<th>当前状态</th>
+<th>测试覆盖</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>9</td>
+<td><code>HnswConfig</code> 配置结构（m/m0/ef_construction/ef_search/level_mult/metric/dim）</td>
+<td>数据结构</td>
+<td>vector.rs:202 / hnsw.rs:32</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>多测试构造不同配置</td>
+</tr>
+<tr>
+<td>10</td>
+<td><code>HnswConfig::pq_m</code> PQ 压缩子空间数</td>
+<td>字段</td>
+<td>hnsw.rs:41</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>enable_pq 测试覆盖</td>
+</tr>
+<tr>
+<td>11</td>
+<td><code>HnswIndex::new()</code> 创建索引</td>
+<td>public API</td>
+<td>vector.rs:235 / hnsw.rs:69</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>所有测试的入口</td>
+</tr>
+<tr>
+<td>12</td>
+<td><code>HnswIndex::insert()</code> 插入向量</td>
+<td>public API</td>
+<td>vector.rs:247 / hnsw.rs:82</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>tests/vector_tests.rs: 26 个测试</td>
+</tr>
+<tr>
+<td>13</td>
+<td>insert 维度不匹配时静默返回</td>
+<td>错误路径</td>
+<td>vector.rs:248</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>plan0: insert_rejects_dim_mismatch</td>
+</tr>
+<tr>
+<td>14</td>
+<td>insert 首个节点设为 entry_point</td>
+<td>分支</td>
+<td>vector.rs:267-274</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_hnsw_single_insert</td>
+</tr>
+<tr>
+<td>15</td>
+<td>insert 多层图构建（greedy + search_layer）</td>
+<td>核心算法</td>
+<td>vector.rs:276-338</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_hnsw_many_vectors</td>
+</tr>
+<tr>
+<td>16</td>
+<td>Heuristic neighbor selection（Algorithm 4）</td>
+<td>核心算法</td>
+<td>vector.rs:478-532</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>通过 recall 测试间接验证</td>
+</tr>
+<tr>
+<td>17</td>
+<td>双向链接 + 溢出裁剪</td>
+<td>分支</td>
+<td>vector.rs:294-328</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_hnsw_two_clusters</td>
+</tr>
+<tr>
+<td>18</td>
+<td><code>HnswIndex::search()</code> top-K 查询</td>
+<td>public API</td>
+<td>vector.rs:342 / hnsw.rs:203</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>tests/vector_tests.rs: 多维度测试</td>
+</tr>
+<tr>
+<td>19</td>
+<td>search 空索引返回空 Vec</td>
+<td>错误路径</td>
+<td>vector.rs:344-346</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_hnsw_empty_index</td>
+</tr>
+<tr>
+<td>20</td>
+<td>search 从顶层逐层下降贪心搜索</td>
+<td>核心算法</td>
+<td>vector.rs:348-353</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_hnsw_search_returns_id</td>
+</tr>
+<tr>
+<td>21</td>
+<td>search 底层 beam search（ef_search）</td>
+<td>核心算法</td>
+<td>vector.rs:355</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_hnsw_different_ef_search</td>
+</tr>
+<tr>
+<td>22</td>
+<td>search 结果按距离排序并截断 k</td>
+<td>分支</td>
+<td>vector.rs:356-364</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_hnsw_results_sorted_by_distance</td>
+</tr>
+<tr>
+<td>23</td>
+<td><code>HnswIndex::remove()</code> 删除向量</td>
+<td>public API</td>
+<td>vector.rs:368 / hnsw.rs:277</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_hnsw_remove + plan0</td>
+</tr>
+<tr>
+<td>24</td>
+<td>remove 不存在 ID 返回 false</td>
+<td>错误路径</td>
+<td>vector.rs:370-372</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>plan0: remove_nonexistent_returns_false</td>
+</tr>
+<tr>
+<td>25</td>
+<td>remove 清理邻居反向引用</td>
+<td>分支</td>
+<td>vector.rs:376-384</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_hnsw_remove 验证排除</td>
+</tr>
+<tr>
+<td>26</td>
+<td>remove entry_point 后找替代节点</td>
+<td>分支</td>
+<td>vector.rs:388-390</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>通过删除测试间接覆盖</td>
+</tr>
+<tr>
+<td>27</td>
+<td>remove 节点进 free_list 复用</td>
+<td>分支</td>
+<td>vector.rs:391</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无显式 free_list 复用测试</td>
+</tr>
+<tr>
+<td>28</td>
+<td><code>HnswIndex::len()</code> 向量计数</td>
+<td>public API</td>
+<td>vector.rs:395</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>所有插入测试验证 len</td>
+</tr>
+<tr>
+<td>29</td>
+<td><code>HnswIndex::is_empty()</code> 空判断</td>
+<td>public API</td>
+<td>vector.rs:396</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_hnsw_empty_index</td>
+</tr>
+<tr>
+<td>30</td>
+<td><code>random_level()</code> 指数概率分层</td>
+<td>内部算法</td>
+<td>vector.rs:538-552</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>通过多层图构建间接验证</td>
+</tr>
+</tbody>
+</table>
+<h3 id="hnsw">三、HNSW 高级搜索（论文实现）<a class="headerlink" href="#hnsw" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>功能点</th>
+<th>类型</th>
+<th>原始文件位置</th>
+<th>当前状态</th>
+<th>测试覆盖</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>31</td>
+<td><code>search_filtered&lt;F&gt;()</code> 元数据过滤搜索</td>
+<td>public API</td>
+<td>hnsw.rs:236</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>plan0: search_filtered_returns_only_matching</td>
+</tr>
+<tr>
+<td>32</td>
+<td><code>snapshot()</code> 导出全部向量</td>
+<td>public API</td>
+<td>hnsw.rs:308</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>persist 测试间接覆盖</td>
+</tr>
+<tr>
+<td>33</td>
+<td><code>enable_pq()</code> 启用 PQ 压缩</td>
+<td>public API</td>
+<td>hnsw.rs:321</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>通过 search_with_rerank 间接</td>
+</tr>
+<tr>
+<td>34</td>
+<td><code>search_with_rerank()</code> PQ 近似 + 精确重排</td>
+<td>public API</td>
+<td>hnsw.rs:416</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>advantage_report 测试间接</td>
+</tr>
+<tr>
+<td>35</td>
+<td><code>pq_memory_savings()</code> PQ 内存节省量</td>
+<td>public API</td>
+<td>hnsw.rs:540</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无显式断言测试</td>
+</tr>
+<tr>
+<td>36</td>
+<td><code>search_mips()</code> Norm-Adaptive MIPS</td>
+<td>public API</td>
+<td>hnsw.rs:937</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>advantage_report 测试</td>
+</tr>
+<tr>
+<td>37</td>
+<td><code>search_leann()</code> LEANN 低存储搜索</td>
+<td>public API</td>
+<td>hnsw.rs:1102</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>advantage_report 测试</td>
+</tr>
+<tr>
+<td>38</td>
+<td><code>search_shg()</code> SHG 快捷导航搜索</td>
+<td>public API</td>
+<td>hnsw.rs:1211</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>v5_advantage_report 测试</td>
+</tr>
+<tr>
+<td>39</td>
+<td><code>optimize_fasthnsw()</code> FastHNSW 边剪枝</td>
+<td>public API</td>
+<td>hnsw.rs:1324</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>advantage_report 测试</td>
+</tr>
+<tr>
+<td>40</td>
+<td><code>optimize_revisiting_pg()</code> Revisiting PG 构建</td>
+<td>public API</td>
+<td>hnsw.rs:1378</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>advantage_report 测试</td>
+</tr>
+<tr>
+<td>41</td>
+<td><code>FastHnswStats</code> 优化统计</td>
+<td>数据结构</td>
+<td>hnsw.rs:1474</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无字段值断言</td>
+</tr>
+<tr>
+<td>42</td>
+<td><code>RevisitingPgStats</code> 优化统计</td>
+<td>数据结构</td>
+<td>hnsw.rs:1482</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无字段值断言</td>
+</tr>
+</tbody>
+</table>
+<h3 id="ivf-pq-ivfpqindex">四、IVF-PQ 索引（IvfPqIndex）<a class="headerlink" href="#ivf-pq-ivfpqindex" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>功能点</th>
+<th>类型</th>
+<th>原始文件位置</th>
+<th>当前状态</th>
+<th>测试覆盖</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>43</td>
+<td><code>IvfPqConfig</code> 配置（nlist/nprobe/m/dim/metric/kmeans_iters）</td>
+<td>数据结构</td>
+<td>ivf_pq.rs:22</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_litune_and_ivf2</td>
+</tr>
+<tr>
+<td>44</td>
+<td><code>IvfPqIndex::new()</code> 创建索引</td>
+<td>public API</td>
+<td>ivf_pq.rs:64</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_litune_and_ivf2</td>
+</tr>
+<tr>
+<td>45</td>
+<td><code>train()</code> k-means 训练（IVF 聚类 + PQ 码本）</td>
+<td>public API</td>
+<td>ivf_pq.rs:81</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_litune_and_ivf2</td>
+</tr>
+<tr>
+<td>46</td>
+<td>train 断言 dim 能被 m 整除</td>
+<td>错误路径</td>
+<td>ivf_pq.rs:87</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无非法 dim 测试</td>
+</tr>
+<tr>
+<td>47</td>
+<td>train 断言训练数据量 ≥ nlist</td>
+<td>错误路径</td>
+<td>ivf_pq.rs:88</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无数据不足测试</td>
+</tr>
+<tr>
+<td>48</td>
+<td><code>insert()</code> 插入向量</td>
+<td>public API</td>
+<td>ivf_pq.rs:122</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_litune_and_ivf2</td>
+</tr>
+<tr>
+<td>49</td>
+<td>insert 未训练时返回 false</td>
+<td>错误路径</td>
+<td>ivf_pq.rs:123</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无未训练插入测试</td>
+</tr>
+<tr>
+<td>50</td>
+<td>insert 维度不匹配返回 false</td>
+<td>错误路径</td>
+<td>ivf_pq.rs:124</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无维度错误测试</td>
+</tr>
+<tr>
+<td>51</td>
+<td><code>search()</code> top-K 查询（nprobe 扫描）</td>
+<td>public API</td>
+<td>ivf_pq.rs:141</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_litune_and_ivf2</td>
+</tr>
+<tr>
+<td>52</td>
+<td>search 未训练/空索引返回空</td>
+<td>错误路径</td>
+<td>ivf_pq.rs:142-144</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无空索引搜索测试</td>
+</tr>
+<tr>
+<td>53</td>
+<td><code>batch_search()</code> 批量查询</td>
+<td>public API</td>
+<td>ivf_pq.rs:183</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无批量查询测试</td>
+</tr>
+<tr>
+<td>54</td>
+<td><code>remove()</code> 删除向量</td>
+<td>public API</td>
+<td>ivf_pq.rs:188</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无删除测试</td>
+</tr>
+<tr>
+<td>55</td>
+<td><code>len()</code> / <code>is_empty()</code> / <code>is_trained()</code> / <code>config()</code></td>
+<td>public API</td>
+<td>ivf_pq.rs:201-206</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>通过其他测试间接</td>
+</tr>
+<tr>
+<td>56</td>
+<td><code>search_tribase()</code> TriBase 三路搜索</td>
+<td>public API</td>
+<td>ivf_pq.rs:219</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>advantage_report 间接</td>
+</tr>
+<tr>
+<td>57</td>
+<td>Quake 自适应分区管理</td>
+<td>内部集成</td>
+<td>ivf_pq.rs:59-60</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无分区分裂/合并测试</td>
+</tr>
+</tbody>
+</table>
+<h3 id="vectorstore">五、VectorStore 高层存储管理器<a class="headerlink" href="#vectorstore" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>功能点</th>
+<th>类型</th>
+<th>原始文件位置</th>
+<th>当前状态</th>
+<th>测试覆盖</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>58</td>
+<td><code>SearchResult</code> 搜索结果结构（id + score）</td>
+<td>数据结构</td>
+<td>vector.rs:595 / store.rs:11</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>所有搜索测试</td>
+</tr>
+<tr>
+<td>59</td>
+<td><code>VectorStore::new(dim)</code> 创建存储</td>
+<td>public API</td>
+<td>vector.rs:606</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>plan0: 多测试使用</td>
+</tr>
+<tr>
+<td>60</td>
+<td><code>VectorStore::with_config()</code> 带配置创建</td>
+<td>public API</td>
+<td>vector.rs:610</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>bench 测试使用</td>
+</tr>
+<tr>
+<td>61</td>
+<td><code>VectorStore::with_router_config()</code> 路由配置创建</td>
+<td>public API</td>
+<td>store.rs:47</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>engine 相关测试</td>
+</tr>
+<tr>
+<td>62</td>
+<td><code>insert()</code> 插入向量 + 元数据</td>
+<td>public API</td>
+<td>vector.rs:614 / store.rs:166</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>plan0: insert 相关测试</td>
+</tr>
+<tr>
+<td>63</td>
+<td><code>search()</code> top-K 查询</td>
+<td>public API</td>
+<td>vector.rs:619 / store.rs:7</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>plan0: 多搜索测试</td>
+</tr>
+<tr>
+<td>64</td>
+<td><code>search_bruteforce()</code> GPU/CPU 暴力搜索</td>
+<td>public API</td>
+<td>vector.rs:623 / store.rs:115</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>调用 gpu::batch_distance，无测试</td>
+</tr>
+<tr>
+<td>65</td>
+<td><code>remove()</code> 删除向量</td>
+<td>public API</td>
+<td>vector.rs:644 / store.rs:245</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>plan0: remove_excludes_from_search</td>
+</tr>
+<tr>
+<td>66</td>
+<td><code>len()</code> / <code>is_empty()</code></td>
+<td>public API</td>
+<td>vector.rs:645-646</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>plan0: stats_node_count</td>
+</tr>
+<tr>
+<td>67</td>
+<td><code>get_metadata()</code> 获取元数据</td>
+<td>public API</td>
+<td>vector.rs:647 / store.rs:120</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>plan0: get_metadata_returns_decoded</td>
+</tr>
+<tr>
+<td>68</td>
+<td><code>get_metadata_raw()</code> 获取原始元数据</td>
+<td>public API</td>
+<td>store.rs:412 / store.rs:127</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>plan0: get_metadata_raw_returns_binary</td>
+</tr>
+<tr>
+<td>69</td>
+<td><code>meta_lookup()</code> 二进制 KV 查找</td>
+<td>public API</td>
+<td>store.rs:418 / store.rs:138</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>plan0: insert_raw_meta_roundtrips</td>
+</tr>
+<tr>
+<td>70</td>
+<td><code>snapshot()</code> 导出全部向量</td>
+<td>public API</td>
+<td>store.rs:322</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>persist 测试</td>
+</tr>
+<tr>
+<td>71</td>
+<td><code>dim()</code> 维度查询</td>
+<td>public API</td>
+<td>store.rs:326</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>间接覆盖</td>
+</tr>
+<tr>
+<td>72</td>
+<td><code>config()</code> 配置引用</td>
+<td>public API</td>
+<td>store.rs:334</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>间接覆盖</td>
+</tr>
+<tr>
+<td>73</td>
+<td><code>compact()</code> 空间整理</td>
+<td>public API</td>
+<td>store.rs:338</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无 compact 效果测试</td>
+</tr>
+<tr>
+<td>74</td>
+<td><code>find_near_duplicate()</code> 近似去重</td>
+<td>public API</td>
+<td>store.rs:272</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无去重测试</td>
+</tr>
+<tr>
+<td>75</td>
+<td><code>search_adaptive_filtered&lt;F&gt;()</code> 自适应过滤搜索</td>
+<td>public API</td>
+<td>store.rs:357</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>test_search_adaptive_filtered_through_store</td>
+</tr>
+</tbody>
+</table>
+<h3 id="vectorenginerouter">六、多引擎路由器（VectorEngineRouter）<a class="headerlink" href="#vectorenginerouter" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>功能点</th>
+<th>类型</th>
+<th>原始文件位置</th>
+<th>当前状态</th>
+<th>测试覆盖</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>76</td>
+<td><code>EngineType</code> 引擎类型枚举（Hnsw/IvfPq/DiskAnn）</td>
+<td>数据结构</td>
+<td>engine_router.rs:15</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>通过 set_engine 间接</td>
+</tr>
+<tr>
+<td>77</td>
+<td><code>RouterConfig</code> 路由配置</td>
+<td>数据结构</td>
+<td>engine_router.rs:23</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>通过 with_router_config</td>
+</tr>
+<tr>
+<td>78</td>
+<td><code>VectorEngineRouter::new()</code> 创建路由器</td>
+<td>public API</td>
+<td>engine_router.rs:85</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>VectorStore 内部使用</td>
+</tr>
+<tr>
+<td>79</td>
+<td><code>insert()</code> 路由插入</td>
+<td>public API</td>
+<td>engine_router.rs:111</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>VectorStore 代理</td>
+</tr>
+<tr>
+<td>80</td>
+<td><code>search_filtered&lt;F&gt;()</code> 过滤搜索</td>
+<td>public API</td>
+<td>engine_router.rs:193</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>VectorStore 代理</td>
+</tr>
+<tr>
+<td>81</td>
+<td><code>batch_search()</code> 批量搜索</td>
+<td>public API</td>
+<td>engine_router.rs:235</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无批量测试</td>
+</tr>
+<tr>
+<td>82</td>
+<td><code>remove()</code> 删除</td>
+<td>public API</td>
+<td>engine_router.rs:257</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>VectorStore 代理</td>
+</tr>
+<tr>
+<td>83</td>
+<td><code>len()</code> / <code>is_empty()</code></td>
+<td>public API</td>
+<td>engine_router.rs:267-268</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>VectorStore 代理</td>
+</tr>
+<tr>
+<td>84</td>
+<td><code>active_engine()</code> / <code>current_engine()</code> 查询引擎</td>
+<td>public API</td>
+<td>engine_router.rs:269-272</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无引擎切换测试</td>
+</tr>
+<tr>
+<td>85</td>
+<td><code>dim()</code> 维度</td>
+<td>public API</td>
+<td>engine_router.rs:277</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>间接覆盖</td>
+</tr>
+<tr>
+<td>86</td>
+<td><code>snapshot()</code> 快照</td>
+<td>public API</td>
+<td>engine_router.rs:280</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>VectorStore 代理</td>
+</tr>
+<tr>
+<td>87</td>
+<td><code>compact()</code> 整理</td>
+<td>public API</td>
+<td>engine_router.rs:285</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无测试</td>
+</tr>
+<tr>
+<td>88</td>
+<td><code>search_adaptive_filtered&lt;F&gt;()</code> 自适应过滤</td>
+<td>public API</td>
+<td>engine_router.rs:307</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>间接覆盖</td>
+</tr>
+<tr>
+<td>89</td>
+<td><code>set_engine()</code> 切换引擎</td>
+<td>public API</td>
+<td>engine_router.rs:332</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无引擎切换测试</td>
+</tr>
+<tr>
+<td>90</td>
+<td><code>hnsw_index()</code> / <code>ivf_pq_index()</code> 索引访问</td>
+<td>public API</td>
+<td>engine_router.rs:344-347</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无直接访问测试</td>
+</tr>
+<tr>
+<td>91</td>
+<td><code>utune_stats()</code> UTune 统计</td>
+<td>public API</td>
+<td>engine_router.rs:350</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无测试</td>
+</tr>
+<tr>
+<td>92</td>
+<td><code>search_navi_x&lt;F&gt;()</code> NaviX 过滤搜索</td>
+<td>public API</td>
+<td>engine_router.rs:361</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>间接覆盖</td>
+</tr>
+</tbody>
+</table>
+<h3 id="diskann-diskannindex-vamanagraph-pqcodec">七、DiskANN 索引（DiskAnnIndex + VamanaGraph + PqCodec）<a class="headerlink" href="#diskann-diskannindex-vamanagraph-pqcodec" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>功能点</th>
+<th>类型</th>
+<th>原始文件位置</th>
+<th>当前状态</th>
+<th>测试覆盖</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>93</td>
+<td><code>PqConfig</code> PQ 配置</td>
+<td>数据结构</td>
+<td>diskann.rs:23 / pq.rs:16</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>通过 PqCodec 间接</td>
+</tr>
+<tr>
+<td>94</td>
+<td><code>PqConfig::new()</code></td>
+<td>public API</td>
+<td>diskann.rs:31</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>DiskAnnIndex 内部</td>
+</tr>
+<tr>
+<td>95</td>
+<td><code>PqConfig::sub_dim()</code> / <code>code_size()</code> / <code>compression_ratio()</code></td>
+<td>public API</td>
+<td>diskann.rs:43-51</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无独立测试</td>
+</tr>
+<tr>
+<td>96</td>
+<td><code>PqCodec</code> 乘积量化编解码器</td>
+<td>数据结构</td>
+<td>diskann.rs:58 / pq.rs:56</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>通过 DiskAnnIndex</td>
+</tr>
+<tr>
+<td>97</td>
+<td><code>PqCodec::new()</code></td>
+<td>public API</td>
+<td>diskann.rs:65</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>DiskAnnIndex 内部</td>
+</tr>
+<tr>
+<td>98</td>
+<td><code>PqCodec::train()</code> k-means 训练</td>
+<td>public API</td>
+<td>diskann.rs:79</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>通过 build 间接</td>
+</tr>
+<tr>
+<td>99</td>
+<td><code>PqCodec::encode()</code> 单向量编码</td>
+<td>public API</td>
+<td>diskann.rs:99</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>通过 build 间接</td>
+</tr>
+<tr>
+<td>100</td>
+<td><code>PqCodec::encode_batch()</code> 批量编码</td>
+<td>public API</td>
+<td>diskann.rs:129</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无批量编码测试</td>
+</tr>
+<tr>
+<td>101</td>
+<td><code>PqCodec::asymmetric_distance()</code> ADC 距离</td>
+<td>public API</td>
+<td>diskann.rs:134</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>通过 search 间接</td>
+</tr>
+<tr>
+<td>102</td>
+<td><code>PqCodec::distance_table()</code> 查询距离表</td>
+<td>public API</td>
+<td>diskann.rs:156</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无独立测试</td>
+</tr>
+<tr>
+<td>103</td>
+<td><code>PqCodec::distance_with_table()</code> 表查距离</td>
+<td>public API</td>
+<td>diskann.rs:175</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无独立测试</td>
+</tr>
+<tr>
+<td>104</td>
+<td><code>PqCodec::is_trained()</code> 训练状态</td>
+<td>public API</td>
+<td>diskann.rs:185</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无独立测试</td>
+</tr>
+<tr>
+<td>105</td>
+<td><code>VamanaConfig</code> Vamana 图配置</td>
+<td>数据结构</td>
+<td>diskann.rs:246</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>通过 DiskAnnIndex</td>
+</tr>
+<tr>
+<td>106</td>
+<td><code>VamanaConfig::new()</code> / <code>metric()</code></td>
+<td>public API</td>
+<td>diskann.rs:267-274</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>DiskAnnIndex 内部</td>
+</tr>
+<tr>
+<td>107</td>
+<td><code>VamanaNode</code> 图节点</td>
+<td>数据结构</td>
+<td>diskann.rs:281</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>内部使用</td>
+</tr>
+<tr>
+<td>108</td>
+<td><code>VamanaGraph</code> Vamana 图结构</td>
+<td>数据结构</td>
+<td>diskann.rs:289</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>内部使用</td>
+</tr>
+<tr>
+<td>109</td>
+<td><code>VamanaGraph::new()</code> 创建图</td>
+<td>public API</td>
+<td>diskann.rs:298</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>DiskAnnIndex 内部</td>
+</tr>
+<tr>
+<td>110</td>
+<td><code>VamanaGraph::build()</code> 构建图（Vamana 算法）</td>
+<td>public API</td>
+<td>diskann.rs:309</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>tests/diskann_tests.rs: test_diskann_build</td>
+</tr>
+<tr>
+<td>111</td>
+<td><code>VamanaGraph::search()</code> 贪心图搜索</td>
+<td>public API</td>
+<td>diskann.rs:483</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>tests/diskann_tests.rs: test_diskann_search_returns_id</td>
+</tr>
+<tr>
+<td>112</td>
+<td><code>VamanaGraph::len()</code> / <code>is_empty()</code></td>
+<td>public API</td>
+<td>diskann.rs:525-526</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>间接覆盖</td>
+</tr>
+<tr>
+<td>113</td>
+<td><code>VamanaGraph::memory_usage()</code> 内存占用</td>
+<td>public API</td>
+<td>diskann.rs:528</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无内存测试</td>
+</tr>
+<tr>
+<td>114</td>
+<td><code>DiskAnnIndex</code> 高层索引管理器</td>
+<td>数据结构</td>
+<td>diskann.rs:570</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>tests/diskann_tests.rs</td>
+</tr>
+<tr>
+<td>115</td>
+<td><code>DiskAnnIndex::new_in_memory()</code> 内存模式</td>
+<td>public API</td>
+<td>diskann.rs:579</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_diskann_in_memory_new</td>
+</tr>
+<tr>
+<td>116</td>
+<td><code>DiskAnnIndex::new_disk()</code> 磁盘模式</td>
+<td>public API</td>
+<td>diskann.rs:591</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_diskann_disk_mode_new</td>
+</tr>
+<tr>
+<td>117</td>
+<td><code>DiskAnnIndex::build()</code> 构建索引</td>
+<td>public API</td>
+<td>diskann.rs:604</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_diskann_build</td>
+</tr>
+<tr>
+<td>118</td>
+<td><code>DiskAnnIndex::search()</code> PQ 近似搜索</td>
+<td>public API</td>
+<td>diskann.rs:615</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_diskann_search_returns_id</td>
+</tr>
+<tr>
+<td>119</td>
+<td><code>DiskAnnIndex::search_and_rerank()</code> PQ + 精确重排</td>
+<td>public API</td>
+<td>diskann.rs:620</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_diskann_search_and_rerank</td>
+</tr>
+<tr>
+<td>120</td>
+<td><code>DiskAnnIndex::len()</code> / <code>is_empty()</code></td>
+<td>public API</td>
+<td>diskann.rs:639-640</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>间接覆盖</td>
+</tr>
+<tr>
+<td>121</td>
+<td><code>DiskAnnIndex::memory_usage()</code></td>
+<td>public API</td>
+<td>diskann.rs:642</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无内存测试</td>
+</tr>
+<tr>
+<td>122</td>
+<td><code>DiskAnnIndex::compression_ratio()</code> 压缩比</td>
+<td>public API</td>
+<td>diskann.rs:648</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无压缩比测试</td>
+</tr>
+<tr>
+<td>123</td>
+<td><code>DiskAnnIndex::save()</code> 序列化保存</td>
+<td>public API</td>
+<td>diskann.rs:653</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无 save/load 往返测试</td>
+</tr>
+<tr>
+<td>124</td>
+<td><code>DiskAnnIndex::load()</code> 反序列化加载</td>
+<td>public API</td>
+<td>diskann.rs:660</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无 save/load 往返测试</td>
+</tr>
+<tr>
+<td>125</td>
+<td><code>VectorIndexType</code> 索引类型枚举</td>
+<td>数据结构</td>
+<td>diskann.rs:672</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无独立测试</td>
+</tr>
+<tr>
+<td>126</td>
+<td><code>select_index_type()</code> 自适应索引选择</td>
+<td>public API</td>
+<td>diskann.rs:678</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无选择策略测试</td>
+</tr>
+</tbody>
+</table>
+<h3 id="graphvector">八、GraphVector 图向量索引<a class="headerlink" href="#graphvector" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>功能点</th>
+<th>类型</th>
+<th>原始文件位置</th>
+<th>当前状态</th>
+<th>测试覆盖</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>127</td>
+<td><code>GraphVectorNode</code> 图节点</td>
+<td>数据结构</td>
+<td>graph_vector.rs:15</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>plan0: stats_node_count</td>
+</tr>
+<tr>
+<td>128</td>
+<td><code>GraphEdge</code> 图边</td>
+<td>数据结构</td>
+<td>graph_vector.rs:27</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>plan0: stats_edge_count</td>
+</tr>
+<tr>
+<td>129</td>
+<td><code>HybridQuery</code> 混合查询</td>
+<td>数据结构</td>
+<td>graph_vector.rs:36</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无独立测试</td>
+</tr>
+<tr>
+<td>130</td>
+<td><code>HybridResult</code> 混合结果</td>
+<td>数据结构</td>
+<td>graph_vector.rs:51</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无独立测试</td>
+</tr>
+<tr>
+<td>131</td>
+<td><code>GraphVectorIndex::new()</code> 创建索引</td>
+<td>public API</td>
+<td>graph_vector.rs:83</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>plan0 间接覆盖</td>
+</tr>
+<tr>
+<td>132</td>
+<td><code>GraphVectorIndex::add_node()</code> 添加节点</td>
+<td>public API</td>
+<td>graph_vector.rs:141</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>plan0: stats_node_count</td>
+</tr>
+<tr>
+<td>133</td>
+<td><code>GraphVectorIndex::stats()</code> 统计信息</td>
+<td>public API</td>
+<td>graph_vector.rs:369</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>plan0: stats 系列</td>
+</tr>
+<tr>
+<td>134</td>
+<td><code>GraphVectorStats</code> 统计结构</td>
+<td>数据结构</td>
+<td>graph_vector.rs:379</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>plan0: stats 系列</td>
+</tr>
+<tr>
+<td>135</td>
+<td>graph_vector_search 暴力/LSH 切换（1000 阈值）</td>
+<td>分支</td>
+<td>graph_vector.rs（内部）</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>plan0: bruteforce_under_1000 + lsh_over_1000</td>
+</tr>
+</tbody>
+</table>
+<h3 id="persistrs">九、向量持久化（persist.rs）<a class="headerlink" href="#persistrs" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>功能点</th>
+<th>类型</th>
+<th>原始文件位置</th>
+<th>当前状态</th>
+<th>测试覆盖</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>136</td>
+<td><code>save_store()</code> 序列化 VectorStore 到 .pksv 文件</td>
+<td>public API</td>
+<td>原始无（新增）</td>
+<td>✅ 新增</td>
+<td>⚠️ 间接测</td>
+<td>hnsw_persist 间接</td>
+</tr>
+<tr>
+<td>137</td>
+<td><code>load_store()</code> 从 .pksv 文件加载</td>
+<td>public API</td>
+<td>原始无（新增）</td>
+<td>✅ 新增</td>
+<td>⚠️ 间接测</td>
+<td>hnsw_persist 间接</td>
+</tr>
+<tr>
+<td>138</td>
+<td>二进制格式（PKSV magic + version）</td>
+<td>分支</td>
+<td>原始无（新增）</td>
+<td>✅ 新增</td>
+<td>❌ 未测</td>
+<td>无格式兼容性测试</td>
+</tr>
+<tr>
+<td>139</td>
+<td>PQ codebooks 持久化（version &gt;= 2）</td>
+<td>分支</td>
+<td>原始无（新增）</td>
+<td>✅ 新增</td>
+<td>❌ 未测</td>
+<td>无 PQ 往返测试</td>
+</tr>
+</tbody>
+</table>
+<h3 id="vectorrs-api">十、原始单文件特有功能（vector.rs 直接 API）<a class="headerlink" href="#vectorrs-api" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>功能点</th>
+<th>类型</th>
+<th>原始文件位置</th>
+<th>当前状态</th>
+<th>测试覆盖</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>140</td>
+<td><code>VectorId</code> 类型别名（u64）</td>
+<td>类型</td>
+<td>vector.rs:187</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>全局使用</td>
+</tr>
+<tr>
+<td>141</td>
+<td><code>HnswNode</code> 内部节点结构</td>
+<td>内部结构</td>
+<td>vector.rs:192</td>
+<td>✅ 保留</td>
+<td>N/A</td>
+<td>内部类型</td>
+</tr>
+<tr>
+<td>142</td>
+<td><code>DistNode</code> / <code>DistNodeMin</code> 堆辅助类型</td>
+<td>内部结构</td>
+<td>vector.rs:146-180</td>
+<td>✅ 保留</td>
+<td>N/A</td>
+<td>内部类型</td>
+</tr>
+<tr>
+<td>143</td>
+<td><code>SimpleRng</code> XorShift64 随机数</td>
+<td>内部工具</td>
+<td>vector.rs:573-588</td>
+<td>✅ 保留</td>
+<td>N/A</td>
+<td>内部工具</td>
+</tr>
+<tr>
+<td>144</td>
+<td>GPU 批量距离调用（<code>gpu::batch_distance</code>）</td>
+<td>集成分支</td>
+<td>vector.rs:635</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>search_bruteforce 调用</td>
+</tr>
+</tbody>
+</table>
+<h3 id="litune-lituners452-litune">十一、LiTune 学习型调优器（litune.rs:452 → litune/）<a class="headerlink" href="#litune-lituners452-litune" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>功能点</th>
+<th>类型</th>
+<th>原始文件位置</th>
+<th>当前代码位置</th>
+<th>状态</th>
+<th>测试覆盖</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>145</td>
+<td><code>TunableParam</code> 可调参数枚举</td>
+<td>数据结构</td>
+<td>litune.rs:14</td>
+<td>litune/core.rs:14</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>tuner_ivf2/tuner_integration</td>
+</tr>
+<tr>
+<td>146</td>
+<td><code>ParamRange</code> 参数取值范围</td>
+<td>数据结构</td>
+<td>litune.rs:35</td>
+<td>litune/core.rs:27</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>Q-learning 内部使用</td>
+</tr>
+<tr>
+<td>147</td>
+<td><code>QueryObservation</code> 查询观测</td>
+<td>数据结构</td>
+<td>litune.rs:42</td>
+<td>litune/core.rs:35</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>observe_and_update 使用</td>
+</tr>
+<tr>
+<td>148</td>
+<td><code>LiTuneConfig</code> 调优配置 + Default</td>
+<td>数据结构</td>
+<td>litune.rs:52</td>
+<td>litune/core.rs:46</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>tuner_ivf2 构造</td>
+</tr>
+<tr>
+<td>149</td>
+<td><code>LiTuneOptimizer::new(config)</code> 创建优化器</td>
+<td>public API</td>
+<td>litune.rs:133</td>
+<td>litune/q_learning.rs:54</td>
+<td>✅ 重构</td>
+<td>✅ 已测</td>
+<td>类型名保留，迁至 q_learning.rs</td>
+</tr>
+<tr>
+<td>150</td>
+<td>Q-learning 状态哈希/奖励计算</td>
+<td>内部算法</td>
+<td>litune.rs:161/176</td>
+<td>litune/q_learning.rs（私有）</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>通过 observe_and_update</td>
+</tr>
+<tr>
+<td>151</td>
+<td><code>LiTuneStats</code> 统计结构</td>
+<td>数据结构</td>
+<td>litune.rs:335</td>
+<td>litune/core.rs:111</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>stats() 返回</td>
+</tr>
+<tr>
+<td>152</td>
+<td><code>DotKnobSelector</code> 参数重要性选择器 + Default</td>
+<td>数据结构</td>
+<td>litune.rs:357</td>
+<td>litune/tuning.rs:20</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无独立测试</td>
+</tr>
+<tr>
+<td>153</td>
+<td><code>DotKnobSelector::new()</code></td>
+<td>public API</td>
+<td>litune.rs:391</td>
+<td>litune/tuning.rs</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无独立测试</td>
+</tr>
+<tr>
+<td>154</td>
+<td><code>record_observation()</code> 记录观测</td>
+<td>public API</td>
+<td>litune.rs:396</td>
+<td>litune/tuning.rs</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无独立测试</td>
+</tr>
+<tr>
+<td>155</td>
+<td><code>unimportant_params()</code> 不重要参数</td>
+<td>public API</td>
+<td>litune.rs:452</td>
+<td>litune/tuning.rs</td>
+<td>✅ 保留</td>
+<td>❌ 未测</td>
+<td>无独立测试</td>
+</tr>
+</tbody>
+</table>
+<h3 id="self_learningrs1111-self_learning">十二、自学习引擎（self_learning.rs:1111 → self_learning/）<a class="headerlink" href="#self_learningrs1111-self_learning" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>功能点</th>
+<th>类型</th>
+<th>原始文件位置</th>
+<th>当前代码位置</th>
+<th>状态</th>
+<th>测试覆盖</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>156</td>
+<td><code>ConfigObservation</code> 配置观测</td>
+<td>数据结构</td>
+<td>self_learning.rs:30</td>
+<td>es_tune.rs:24</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>ESTuneManager 内部</td>
+</tr>
+<tr>
+<td>157</td>
+<td><code>ESTuneManager</code> 早停管理器 + Default</td>
+<td>数据结构</td>
+<td>self_learning.rs:46</td>
+<td>es_tune.rs:44</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>core_tests: test_estune_early_stop</td>
+</tr>
+<tr>
+<td>158</td>
+<td><code>record_segment()</code> 分段记录</td>
+<td>public API</td>
+<td>self_learning.rs:76</td>
+<td>es_tune.rs:78</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_estune_early_stop</td>
+</tr>
+<tr>
+<td>159</td>
+<td><code>complete_config()</code> 完成配置</td>
+<td>public API</td>
+<td>self_learning.rs:122</td>
+<td>es_tune.rs:130</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_estune_early_stop</td>
+</tr>
+<tr>
+<td>160</td>
+<td><code>EarlyStopDecision</code> 早停决策枚举</td>
+<td>数据结构</td>
+<td>self_learning.rs:166</td>
+<td>es_tune.rs:184</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>早停分支验证</td>
+</tr>
+<tr>
+<td>161</td>
+<td><code>QueryPlanLearner</code> 查询计划学习器</td>
+<td>数据结构</td>
+<td>self_learning.rs:194</td>
+<td>query_plan.rs:43</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_query_plan_learner</td>
+</tr>
+<tr>
+<td>162</td>
+<td><code>fingerprint_query()</code> 查询指纹（静态）</td>
+<td>public API</td>
+<td>self_learning.rs:224</td>
+<td>query_plan.rs:71</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>core_tests 使用</td>
+</tr>
+<tr>
+<td>163</td>
+<td><code>recommend_strategy()</code> 策略推荐</td>
+<td>public API</td>
+<td>self_learning.rs:279</td>
+<td>query_plan.rs:148</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_query_plan_learner</td>
+</tr>
+<tr>
+<td>164</td>
+<td><code>DriftType</code>/<code>DriftResult</code>/<code>DriftAction</code> 漂移类型</td>
+<td>数据结构</td>
+<td>self_learning.rs:306-339</td>
+<td>drift.rs:14-60</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_drift_detector</td>
+</tr>
+<tr>
+<td>165</td>
+<td><code>DriftDetector</code> 漂移检测器 + Default</td>
+<td>数据结构</td>
+<td>self_learning.rs:339</td>
+<td>drift.rs:60</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_drift_detector</td>
+</tr>
+<tr>
+<td>166</td>
+<td><code>record_accuracy()</code>/<code>record_latency()</code></td>
+<td>public API</td>
+<td>self_learning.rs:367/375</td>
+<td>drift.rs:93/101</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_drift_detector</td>
+</tr>
+<tr>
+<td>167</td>
+<td><code>WorkloadProfile</code>/<code>TuningRecommendation</code></td>
+<td>数据结构</td>
+<td>self_learning.rs:503/519</td>
+<td>workload.rs:13/33</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_workload_tuner</td>
+</tr>
+<tr>
+<td>168</td>
+<td><code>WorkloadTuner</code> 负载调优器 + Default</td>
+<td>数据结构</td>
+<td>self_learning.rs:531</td>
+<td>workload.rs:68</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_workload_tuner</td>
+</tr>
+<tr>
+<td>169</td>
+<td><code>recommend()</code>/<code>record_result()</code></td>
+<td>public API</td>
+<td>self_learning.rs:551/581</td>
+<td>workload.rs:95/138</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_workload_tuner</td>
+</tr>
+<tr>
+<td>170</td>
+<td><code>LearningTask</code>/<code>TaskInput</code>/<code>TaskOutput</code></td>
+<td>数据结构</td>
+<td>self_learning.rs:680-712</td>
+<td>unified.rs:21-55</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_unified_learner</td>
+</tr>
+<tr>
+<td>171</td>
+<td><code>UnifiedLearner</code> 统一学习器 + Default</td>
+<td>数据结构</td>
+<td>self_learning.rs:712</td>
+<td>unified.rs:62</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_unified_learner</td>
+</tr>
+<tr>
+<td>172</td>
+<td><code>predict()</code>/<code>learn()</code>/<code>get_task_train_count()</code></td>
+<td>public API</td>
+<td>self_learning.rs:746-811</td>
+<td>unified.rs:97-170</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_unified_learner</td>
+</tr>
+<tr>
+<td>173</td>
+<td><code>transfer_knowledge()</code> 知识迁移</td>
+<td>public API</td>
+<td>self_learning.rs:784</td>
+<td>unified.rs:140</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>recommend_strategy 路径调用</td>
+</tr>
+<tr>
+<td>174</td>
+<td><code>WorkloadDescriptor</code>/<code>FewShotAdapter</code></td>
+<td>数据结构</td>
+<td>self_learning.rs:821/832</td>
+<td>few_shot.rs:13/28</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_few_shot_adapter</td>
+</tr>
+<tr>
+<td>175</td>
+<td><code>meta_train()</code>/<code>fast_adapt()</code>/<code>predict_adapted()</code></td>
+<td>public API</td>
+<td>self_learning.rs:861-914</td>
+<td>few_shot.rs:69-138</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_few_shot_adapter</td>
+</tr>
+<tr>
+<td>176</td>
+<td><code>SelfLearningEngine</code> 自学习引擎 + Default</td>
+<td>数据结构</td>
+<td>self_learning.rs:937</td>
+<td>core.rs:16</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>全部 core_tests</td>
+</tr>
+<tr>
+<td>177</td>
+<td><code>check_drift()</code>/<code>recommend_strategy()</code></td>
+<td>public API</td>
+<td>self_learning.rs:1029/1034</td>
+<td>core.rs:105/118</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>core_tests 覆盖</td>
+</tr>
+</tbody>
+</table>
+<h3 id="transql-transqlrs571-transql">十三、TransQL 查询翻译引擎（transql.rs:571 → transql/）<a class="headerlink" href="#transql-transqlrs571-transql" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>功能点</th>
+<th>类型</th>
+<th>原始文件位置</th>
+<th>当前代码位置</th>
+<th>状态</th>
+<th>测试覆盖</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>178</td>
+<td><code>QueryIntent</code> 查询意图枚举</td>
+<td>数据结构</td>
+<td>transql.rs:23</td>
+<td>transql/intent.rs:12</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>tuner_integration 使用</td>
+</tr>
+<tr>
+<td>179</td>
+<td><code>InferenceModel</code> 推理模型枚举</td>
+<td>数据结构</td>
+<td>transql.rs:34</td>
+<td>transql/intent.rs:23</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>配置字段</td>
+</tr>
+<tr>
+<td>180</td>
+<td><code>QueryFeatures</code>/<code>RerankFeatures</code> 特征结构</td>
+<td>数据结构</td>
+<td>transql.rs:45/58</td>
+<td>transql/intent.rs:36/51</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>tuner_integration 使用</td>
+</tr>
+<tr>
+<td>181</td>
+<td><code>TransqlConfig</code> 配置结构</td>
+<td>数据结构</td>
+<td>transql.rs:67</td>
+<td>transql/intent.rs:62</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>tuner_integration 构造</td>
+</tr>
+<tr>
+<td>182</td>
+<td><code>TransqlEngine</code> 引擎 + <code>new(config)</code></td>
+<td>public API</td>
+<td>transql.rs:227/243</td>
+<td>transql/inference.rs:26/52</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>tuner_integration</td>
+</tr>
+<tr>
+<td>183</td>
+<td><code>feedback_intent()</code> 意图反馈</td>
+<td>public API</td>
+<td>transql.rs:306</td>
+<td>transql/inference.rs:157</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>tuner_integration</td>
+</tr>
+<tr>
+<td>184</td>
+<td><code>rerank()</code> 重排序</td>
+<td>public API</td>
+<td>transql.rs:377</td>
+<td>transql/inference.rs:244</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>tuner_integration</td>
+</tr>
+<tr>
+<td>185</td>
+<td><code>ensemble_vote()</code> 集成投票</td>
+<td>public API</td>
+<td>transql.rs:413</td>
+<td>transql/inference.rs:278</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>无独立断言</td>
+</tr>
+<tr>
+<td>186</td>
+<td><code>SearchIntentParams</code>/<code>TransqlStats</code></td>
+<td>数据结构</td>
+<td>transql.rs:457/594</td>
+<td>transql/intent.rs:94/107</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>stats() 返回</td>
+</tr>
+</tbody>
+</table>
+<h3 id="svfusion-svfusionrs260-svfusion">十四、SVFusion 软硬件融合引擎（svfusion.rs:260 → svfusion/）<a class="headerlink" href="#svfusion-svfusionrs260-svfusion" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>功能点</th>
+<th>类型</th>
+<th>原始文件位置</th>
+<th>当前代码位置</th>
+<th>状态</th>
+<th>测试覆盖</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>187</td>
+<td><code>Device</code> 设备枚举</td>
+<td>数据结构</td>
+<td>svfusion.rs:17</td>
+<td>svfusion/types.rs:8</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>配置字段</td>
+</tr>
+<tr>
+<td>188</td>
+<td><code>SVFusionConfig</code>/<code>SVFusionStats</code></td>
+<td>数据结构</td>
+<td>svfusion.rs:25/74</td>
+<td>svfusion/types.rs:16/42</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>tuner_integration 构造</td>
+</tr>
+<tr>
+<td>189</td>
+<td><code>SVFusionEngine</code> 引擎 + <code>new(config)</code></td>
+<td>public API</td>
+<td>svfusion.rs:84/93</td>
+<td>svfusion/engine.rs:13/18</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>tuner_integration</td>
+</tr>
+<tr>
+<td>190</td>
+<td><code>insert()</code> 插入向量</td>
+<td>public API</td>
+<td>svfusion.rs:102</td>
+<td>svfusion/engine.rs:29</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>tuner_integration</td>
+</tr>
+<tr>
+<td>191</td>
+<td><code>search()</code> 搜索</td>
+<td>public API</td>
+<td>svfusion.rs:182</td>
+<td>svfusion/engine.rs:136</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>tuner_integration</td>
+</tr>
+<tr>
+<td>192</td>
+<td><code>batch_search()</code> 批量搜索</td>
+<td>public API</td>
+<td>svfusion.rs:208</td>
+<td>svfusion/engine_helpers.rs:10</td>
+<td>✅ 重构</td>
+<td>⚠️ 间接测</td>
+<td>迁至 engine_helpers.rs</td>
+</tr>
+<tr>
+<td>193</td>
+<td><code>stats()</code>/<code>config()</code> 访问器</td>
+<td>public API</td>
+<td>svfusion.rs:268/273</td>
+<td>svfusion/engine.rs:197/201</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>tuner_integration</td>
+</tr>
+</tbody>
+</table>
+<h3 id="turboquant-turbo_quantrs341-turbo_quant">十五、TurboQuant 量化压缩（turbo_quant.rs:341 → turbo_quant/）<a class="headerlink" href="#turboquant-turbo_quantrs341-turbo_quant" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>功能点</th>
+<th>类型</th>
+<th>原始文件位置</th>
+<th>当前代码位置</th>
+<th>状态</th>
+<th>测试覆盖</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>194</td>
+<td><code>TurboQuantizer</code> 量化器</td>
+<td>数据结构</td>
+<td>turbo_quant.rs:22</td>
+<td>turbo_quant/quantizer.rs:13</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>scheduler 测试</td>
+</tr>
+<tr>
+<td>195</td>
+<td><code>new()</code>/<code>quantize()</code>/<code>dequantize()</code></td>
+<td>public API</td>
+<td>turbo_quant.rs:31/46/67</td>
+<td>quantizer.rs:22/38/52</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_turbo_quant</td>
+</tr>
+<tr>
+<td>196</td>
+<td><code>MultiVectorCompressor</code> 多向量压缩器</td>
+<td>数据结构</td>
+<td>turbo_quant.rs:143</td>
+<td>turbo_quant/compressor.rs:10</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_multi_vector_compress</td>
+</tr>
+<tr>
+<td>197</td>
+<td><code>new()</code>/<code>compress()</code></td>
+<td>public API</td>
+<td>turbo_quant.rs:163/204</td>
+<td>compressor.rs:30/73</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_multi_vector_compress</td>
+</tr>
+<tr>
+<td>198</td>
+<td><code>GustAnnScheduler</code> 调度器</td>
+<td>数据结构</td>
+<td>turbo_quant.rs:248</td>
+<td>turbo_quant/scheduler.rs:17</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_gustann_schedule</td>
+</tr>
+<tr>
+<td>199</td>
+<td><code>new()</code>/<code>schedule()</code>/<code>load_balance_stats()</code></td>
+<td>public API</td>
+<td>turbo_quant.rs:267/277/295</td>
+<td>scheduler.rs:54/96/116</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_gustann_schedule</td>
+</tr>
+</tbody>
+</table>
+<h3 id="crackivf-cracking-crack_ivfrs455-crack_ivf">十六、CrackIVF 自适应 cracking 索引（crack_ivf.rs:455 → crack_ivf/）<a class="headerlink" href="#crackivf-cracking-crack_ivfrs455-crack_ivf" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>功能点</th>
+<th>类型</th>
+<th>原始文件位置</th>
+<th>当前代码位置</th>
+<th>状态</th>
+<th>测试覆盖</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>200</td>
+<td><code>CrackIvfConfig</code> 配置</td>
+<td>数据结构</td>
+<td>crack_ivf.rs:19</td>
+<td>crack_ivf/core.rs:14</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_crack_ivf_*</td>
+</tr>
+<tr>
+<td>201</td>
+<td><code>CrackIvfIndex</code> 索引 + <code>new()</code></td>
+<td>public API</td>
+<td>crack_ivf.rs:53/65</td>
+<td>crack_ivf/core.rs:52/66</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_crack_ivf_basic</td>
+</tr>
+<tr>
+<td>202</td>
+<td><code>is_empty()</code> 空判断</td>
+<td>public API</td>
+<td>crack_ivf.rs:152</td>
+<td>crack_ivf/core.rs:114</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_crack_ivf_basic</td>
+</tr>
+<tr>
+<td>203</td>
+<td>私有 nearest_partition/update_centroid/kmeans</td>
+<td>内部算法</td>
+<td>crack_ivf.rs:175/189/348</td>
+<td>crack_ivf/partitioning.rs</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>通过 search 间接</td>
+</tr>
+</tbody>
+</table>
+<h3 id="hybrid_optimizerrs377-hybrid_optimizer">十七、混合搜索优化器（hybrid_optimizer.rs:377 → hybrid_optimizer/）<a class="headerlink" href="#hybrid_optimizerrs377-hybrid_optimizer" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>功能点</th>
+<th>类型</th>
+<th>原始文件位置</th>
+<th>当前代码位置</th>
+<th>状态</th>
+<th>测试覆盖</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>204</td>
+<td><code>HybridStrategy</code> 策略枚举</td>
+<td>数据结构</td>
+<td>hybrid_optimizer.rs:18</td>
+<td>hybrid_optimizer/optimizer.rs:11</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_hybrid_optimizer_strategy</td>
+</tr>
+<tr>
+<td>205</td>
+<td><code>FilterStats</code>/<code>HybridOptimizerStats</code></td>
+<td>数据结构</td>
+<td>hybrid_optimizer.rs:26/154</td>
+<td>optimizer.rs:22/185</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test 系列</td>
+</tr>
+<tr>
+<td>206</td>
+<td><code>HybridSearchOptimizer</code> 优化器 + <code>new()</code></td>
+<td>public API</td>
+<td>hybrid_optimizer.rs:33/59</td>
+<td>optimizer.rs:31/53</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_hybrid_optimizer_strategy</td>
+</tr>
+<tr>
+<td>207</td>
+<td><code>choose_strategy()</code> 策略选择</td>
+<td>public API</td>
+<td>hybrid_optimizer.rs:66</td>
+<td>optimizer.rs:58</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_hybrid_optimizer_strategy</td>
+</tr>
+<tr>
+<td>208</td>
+<td><code>fingerprint_filter()</code> 指纹（静态）</td>
+<td>public API</td>
+<td>hybrid_optimizer.rs:127</td>
+<td>optimizer.rs:127</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_balanced_partition</td>
+</tr>
+<tr>
+<td>209</td>
+<td><code>SharedScanResult</code> 共享扫描结果</td>
+<td>数据结构</td>
+<td>hybrid_optimizer.rs:246</td>
+<td>hybrid_optimizer/scan.rs:8</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_shared_partition_scan</td>
+</tr>
+</tbody>
+</table>
+<h3 id="ensemble_bloomrs304-ensemble_bloom">十八、集成学习布隆过滤器（ensemble_bloom.rs:304 → ensemble_bloom/）<a class="headerlink" href="#ensemble_bloomrs304-ensemble_bloom" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>功能点</th>
+<th>类型</th>
+<th>原始文件位置</th>
+<th>当前代码位置</th>
+<th>状态</th>
+<th>测试覆盖</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>210</td>
+<td><code>EnsembleLearnedBloomFilter</code> 过滤器</td>
+<td>数据结构</td>
+<td>ensemble_bloom.rs:44</td>
+<td>ensemble_bloom/bloom.rs:44</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>store features 间接</td>
+</tr>
+<tr>
+<td>211</td>
+<td><code>new()</code>/<code>insert()</code>/<code>contains()</code>/<code>train_oracles()</code></td>
+<td>public API</td>
+<td>ensemble_bloom.rs:65-109</td>
+<td>bloom.rs</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>train_bloom_oracles 间接</td>
+</tr>
+<tr>
+<td>212</td>
+<td><code>LetheContinualLearner</code> 持续学习器</td>
+<td>数据结构</td>
+<td>ensemble_bloom.rs:185</td>
+<td>ensemble_bloom/learner.rs:31</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>lethe_stats 间接</td>
+</tr>
+<tr>
+<td>213</td>
+<td><code>learn_task()</code>/<code>predict()</code></td>
+<td>public API</td>
+<td>ensemble_bloom.rs:196/258</td>
+<td>learner.rs:58/127</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>SelfLearningEngine 集成</td>
+</tr>
+</tbody>
+</table>
+<h3 id="rag-graph_gnn_ragrs343-graph_gnn_rag">十九、图神经网络 RAG 检索（graph_gnn_rag.rs:343 → graph_gnn_rag/）<a class="headerlink" href="#rag-graph_gnn_ragrs343-graph_gnn_rag" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>功能点</th>
+<th>类型</th>
+<th>原始文件位置</th>
+<th>当前代码位置</th>
+<th>状态</th>
+<th>测试覆盖</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>214</td>
+<td><code>GraphNode</code>/<code>GraphEdge</code>/<code>GnnLayer</code></td>
+<td>数据结构</td>
+<td>graph_gnn_rag.rs:22/30/42</td>
+<td>retriever.rs:10/18/27</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>内部使用</td>
+</tr>
+<tr>
+<td>215</td>
+<td><code>GnnLayer::new()</code>/<code>forward()</code></td>
+<td>public API</td>
+<td>graph_gnn_rag.rs:55/58</td>
+<td>retriever.rs:43/48</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>无独立测试</td>
+</tr>
+<tr>
+<td>216</td>
+<td><code>GnnRagRetriever</code> 检索器 + <code>new()</code>/<code>add_node()</code></td>
+<td>public API</td>
+<td>graph_gnn_rag.rs:96/120/129</td>
+<td>retriever.rs:86/111/120</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>无独立测试</td>
+</tr>
+<tr>
+<td>217</td>
+<td><code>DifferentiableRetriever</code> 可微检索器</td>
+<td>数据结构</td>
+<td>graph_gnn_rag.rs:175</td>
+<td>differentiable.rs:8</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>无独立测试</td>
+</tr>
+<tr>
+<td>218</td>
+<td><code>RangeFilter</code>/<code>DigraIndex</code> 范围索引</td>
+<td>数据结构</td>
+<td>graph_gnn_rag.rs:231/241</td>
+<td>digra.rs:10/21</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>无独立测试</td>
+</tr>
+<tr>
+<td>219</td>
+<td><code>insert()</code>/<code>range_search()</code></td>
+<td>public API</td>
+<td>graph_gnn_rag.rs:266/284</td>
+<td>digra.rs:48/80</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>无独立测试</td>
+</tr>
+</tbody>
+</table>
+<h3 id="id-id_compressionrs590-id_compression">二十、ID 压缩（id_compression.rs:590 → id_compression/）<a class="headerlink" href="#id-id_compressionrs590-id_compression" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>功能点</th>
+<th>类型</th>
+<th>原始文件位置</th>
+<th>当前代码位置</th>
+<th>状态</th>
+<th>测试覆盖</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>220</td>
+<td><code>CompressedIdList</code> 压缩 ID 列表</td>
+<td>数据结构</td>
+<td>id_compression.rs:12</td>
+<td>id_compression/compressor.rs:14</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_compress_*</td>
+</tr>
+<tr>
+<td>221</td>
+<td><code>compress()</code>/<code>decompress()</code>/<code>get()</code></td>
+<td>public API</td>
+<td>id_compression.rs:26/73/98</td>
+<td>compressor.rs:32/99/125</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_compress_*</td>
+</tr>
+<tr>
+<td>222</td>
+<td><code>len()</code>/<code>is_empty()</code>/<code>original_size()</code></td>
+<td>public API</td>
+<td>id_compression.rs:153/158/167</td>
+<td>compressor.rs:181/186/196</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_compress_*</td>
+</tr>
+<tr>
+<td>223</td>
+<td><code>iter()</code>/<code>build_prefix_sum()</code></td>
+<td>public API</td>
+<td>id_compression.rs:179/189</td>
+<td>compressor.rs:209/221</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_prefix_sum_random_access</td>
+</tr>
+<tr>
+<td>224</td>
+<td><code>PrefixSumIndex</code>/<code>CompressedIdIter</code></td>
+<td>数据结构</td>
+<td>id_compression.rs:210/231</td>
+<td>compressor.rs:243/264</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_compressed_*</td>
+</tr>
+<tr>
+<td>225</td>
+<td><code>CompressedNeighborList</code> 邻居压缩</td>
+<td>数据结构</td>
+<td>id_compression.rs:362</td>
+<td>id_compression/ans.rs:16</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_compressed_neighbors</td>
+</tr>
+<tr>
+<td>226</td>
+<td><code>decompress_layer()</code>/<code>layer_len()</code>/<code>num_layers()</code></td>
+<td>public API</td>
+<td>id_compression.rs:381-394</td>
+<td>ans.rs</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_compressed_neighbors</td>
+</tr>
+<tr>
+<td>227</td>
+<td><code>CompressedInvertedList</code> 倒排压缩</td>
+<td>数据结构</td>
+<td>id_compression.rs:413</td>
+<td>id_compression/ans.rs:72</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_compressed_inverted_list</td>
+</tr>
+<tr>
+<td>228</td>
+<td><code>compress()</code>/<code>get_id()</code>/<code>original_size()</code></td>
+<td>public API</td>
+<td>id_compression.rs:423/466/485</td>
+<td>ans.rs</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_compressed_inverted_list</td>
+</tr>
+</tbody>
+</table>
+<h3 id="pax-pdx_layoutrs335-pdx_layout">二十一、PAX 维度布局（pdx_layout.rs:335 → pdx_layout/）<a class="headerlink" href="#pax-pdx_layoutrs335-pdx_layout" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>功能点</th>
+<th>类型</th>
+<th>原始文件位置</th>
+<th>当前代码位置</th>
+<th>状态</th>
+<th>测试覆盖</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>229</td>
+<td><code>PdxBlock</code> 列式块</td>
+<td>数据结构</td>
+<td>pdx_layout.rs:24</td>
+<td>pdx_layout/layout.rs:12</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_pdx_block_from_vectors</td>
+</tr>
+<tr>
+<td>230</td>
+<td><code>new()</code>/<code>from_vectors()</code>/<code>get()</code>/<code>dimension_slice()</code></td>
+<td>public API</td>
+<td>pdx_layout.rs:35/45/64/69</td>
+<td>layout.rs:25/37/69/75</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_pdx_block_from_vectors</td>
+</tr>
+<tr>
+<td>231</td>
+<td><code>PdxDistanceResult</code>/<code>PdxStats</code></td>
+<td>数据结构</td>
+<td>pdx_layout.rs:77/277</td>
+<td>layout.rs:83/90</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_pdx_search_*</td>
+</tr>
+<tr>
+<td>232</td>
+<td><code>PdxStore</code> 存储 + <code>new()</code>/<code>insert_batch()</code></td>
+<td>public API</td>
+<td>pdx_layout.rs:84/95/106</td>
+<td>layout.rs:101/120/134</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_pdx_search_*</td>
+</tr>
+<tr>
+<td>233</td>
+<td><code>search()</code> top-K 查询</td>
+<td>public API</td>
+<td>pdx_layout.rs:153</td>
+<td>pdx_layout/pruning.rs:13</td>
+<td>✅ 重构</td>
+<td>✅ 已测</td>
+<td>迁至 pruning.rs；test_pdx_search_exact</td>
+</tr>
+<tr>
+<td>234</td>
+<td><code>len()</code>/<code>is_empty()</code></td>
+<td>public API</td>
+<td>pdx_layout.rs:271/272</td>
+<td>layout.rs:183/186</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_pdx_search_*</td>
+</tr>
+</tbody>
+</table>
+<h3 id="quake-quake_adaptivers376-quake_adaptive">二十二、Quake 自适应分区（quake_adaptive.rs:376 → quake_adaptive/）<a class="headerlink" href="#quake-quake_adaptivers376-quake_adaptive" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>功能点</th>
+<th>类型</th>
+<th>原始文件位置</th>
+<th>当前代码位置</th>
+<th>状态</th>
+<th>测试覆盖</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>235</td>
+<td><code>PartitionStats</code>/<code>PartitionAction</code></td>
+<td>数据结构</td>
+<td>quake_adaptive.rs:26/36</td>
+<td>quake_adaptive/partition.rs:11/21</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_quake_partition</td>
+</tr>
+<tr>
+<td>236</td>
+<td><code>QuakePartitionManager</code> 分区管理器</td>
+<td>数据结构</td>
+<td>quake_adaptive.rs:52</td>
+<td>quake_adaptive/partition.rs:39</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_quake_partition</td>
+</tr>
+<tr>
+<td>237</td>
+<td><code>update_size()</code>/<code>hottest_partition()</code>/<code>coldest_partition()</code></td>
+<td>public API</td>
+<td>quake_adaptive.rs:93/116/123</td>
+<td>partition.rs</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_quake_partition</td>
+</tr>
+<tr>
+<td>238</td>
+<td><code>QueryRange</code>/<code>QueryWorkloadPredictor</code></td>
+<td>数据结构</td>
+<td>quake_adaptive.rs:136/147</td>
+<td>quake_adaptive/predictor.rs:9/19</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_lai_predictor</td>
+</tr>
+<tr>
+<td>239</td>
+<td><code>IndexCandidate</code>/<code>UTuneIndexSelector</code></td>
+<td>数据结构</td>
+<td>quake_adaptive.rs:232/250</td>
+<td>quake_adaptive/selector.rs:13/32</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_utune_selector</td>
+</tr>
+<tr>
+<td>240</td>
+<td><code>select()</code>/<code>record_result()</code>/<code>get_stats()</code></td>
+<td>public API</td>
+<td>quake_adaptive.rs:279/324/336</td>
+<td>selector.rs:61/123/137</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>test_utune_selector</td>
+</tr>
+</tbody>
+</table>
+<h3 id="semantic_cachers342-semantic_cache">二十三、语义缓存（semantic_cache.rs:342 → semantic_cache/）<a class="headerlink" href="#semantic_cachers342-semantic_cache" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>功能点</th>
+<th>类型</th>
+<th>原始文件位置</th>
+<th>当前代码位置</th>
+<th>状态</th>
+<th>测试覆盖</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>241</td>
+<td><code>VCacheThresholdManager</code> 阈值管理器</td>
+<td>数据结构</td>
+<td>semantic_cache.rs:36</td>
+<td>semantic_cache/rl_rag.rs:31</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>v5_advantage_report</td>
+</tr>
+<tr>
+<td>242</td>
+<td><code>default_threshold()</code> 默认阈值</td>
+<td>public API</td>
+<td>semantic_cache.rs:68</td>
+<td>rl_rag.rs:62</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>v5_advantage_report</td>
+</tr>
+<tr>
+<td>243</td>
+<td><code>SmartCacheManager</code> 智能缓存管理器</td>
+<td>数据结构</td>
+<td>semantic_cache.rs:75</td>
+<td>semantic_cache/rl_rag.rs:68</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>v5_advantage_report</td>
+</tr>
+<tr>
+<td>244</td>
+<td><code>semantic_isolation()</code> 语义隔离度</td>
+<td>public API</td>
+<td>semantic_cache.rs:119</td>
+<td>rl_rag.rs:106</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>v5_advantage_report</td>
+</tr>
+<tr>
+<td>245</td>
+<td><code>SemanticCacheConfig</code>/<code>SemanticCacheStats</code></td>
+<td>数据结构</td>
+<td>semantic_cache.rs:160/347</td>
+<td>cache_core.rs:61/33</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>v5_advantage_report</td>
+</tr>
+<tr>
+<td>246</td>
+<td><code>SemanticCacheOptimizer</code> 优化器 + <code>new()</code></td>
+<td>public API</td>
+<td>semantic_cache.rs:193/202</td>
+<td>cache_core.rs:99/108</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>v5_advantage_report</td>
+</tr>
+<tr>
+<td>247</td>
+<td><code>insert()</code>/<code>update_retrieval_reward()</code>/<code>stats()</code></td>
+<td>public API</td>
+<td>semantic_cache.rs:243/282/327</td>
+<td>cache_core.rs:160/220/268</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>v5_advantage_report</td>
+</tr>
+</tbody>
+</table>
+<h3 id="hnsw-ops-hnsw_opsrs313-hnsw_ops">二十四、HNSW Ops 操作集（hnsw_ops.rs:313 → hnsw_ops/）<a class="headerlink" href="#hnsw-ops-hnsw_opsrs313-hnsw_ops" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>功能点</th>
+<th>类型</th>
+<th>原始文件位置</th>
+<th>当前代码位置</th>
+<th>状态</th>
+<th>测试覆盖</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>248</td>
+<td><code>compact()</code> 空间整理（HnswOps）</td>
+<td>public API</td>
+<td>hnsw_ops.rs:251</td>
+<td>hnsw_ops/compact.rs</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>VectorStore::compact 代理</td>
+</tr>
+<tr>
+<td>249</td>
+<td>Bitset 位集辅助结构</td>
+<td>内部结构</td>
+<td>hnsw_ops.rs（内部）</td>
+<td>hnsw_ops/bitset.rs + bitset_helpers.rs</td>
+<td>✅ 保留</td>
+<td>⚠️ 间接测</td>
+<td>搜索过滤内部使用</td>
+</tr>
+</tbody>
+</table>
+<h3 id="s08-testsrs2119-tests">二十五、S0.8 测试映射（tests.rs:2119 → tests/）<a class="headerlink" href="#s08-testsrs2119-tests" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>功能点</th>
+<th>类型</th>
+<th>原始文件位置</th>
+<th>当前代码位置</th>
+<th>状态</th>
+<th>测试覆盖</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>250</td>
+<td>test_distance_cosine/l2/normalize/l2_metric</td>
+<td>测试</td>
+<td>tests.rs:97-197</td>
+<td>tests/distance_basic.rs</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>4 项全部迁移</td>
+</tr>
+<tr>
+<td>251</td>
+<td>test_hnsw_insert_and_search/large_dataset/remove/empty_search</td>
+<td>测试</td>
+<td>tests.rs:127-167</td>
+<td>tests/hnsw_ops.rs</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>4 项全部迁移</td>
+</tr>
+<tr>
+<td>252</td>
+<td>test_vector_store/recall_accuracy</td>
+<td>测试</td>
+<td>tests.rs:173/185</td>
+<td>tests/hnsw_ops.rs</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>全部迁移</td>
+</tr>
+<tr>
+<td>253</td>
+<td>test_bench_10k/50k/100k_insert_and_search + l2_10k</td>
+<td>测试</td>
+<td>tests.rs:221-505</td>
+<td>tests/bench_scale.rs</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>4 项全部迁移</td>
+</tr>
+<tr>
+<td>254</td>
+<td>test_bench_hybrid_query</td>
+<td>测试</td>
+<td>tests.rs:426</td>
+<td>tests/bench_hybrid.rs</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>迁移</td>
+</tr>
+<tr>
+<td>255</td>
+<td>test_search_dabs_basic/filtered/adaptive*</td>
+<td>测试</td>
+<td>tests.rs:567-677</td>
+<td>tests/hnsw_ops.rs</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>4 项全部迁移</td>
+</tr>
+<tr>
+<td>256</td>
+<td>test_search_dabs_vs_standard_recall</td>
+<td>测试</td>
+<td>tests.rs:581</td>
+<td>tests/recall_eval.rs</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>迁移至独立文件</td>
+</tr>
+<tr>
+<td>257</td>
+<td>test_advantage_report</td>
+<td>测试</td>
+<td>tests.rs:694</td>
+<td>tests/advantage_report.rs</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>迁移</td>
+</tr>
+<tr>
+<td>258</td>
+<td>test_v5_advantage_report</td>
+<td>测试</td>
+<td>tests.rs:1146</td>
+<td>tests/v5_advantage_report.rs</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>迁移</td>
+</tr>
+<tr>
+<td>259</td>
+<td>test_litune_and_ivf2</td>
+<td>测试</td>
+<td>tests.rs:1615</td>
+<td>tests/tuner_ivf2.rs</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>迁移</td>
+</tr>
+<tr>
+<td>260</td>
+<td>test_gptuner_transql_svfusion</td>
+<td>测试</td>
+<td>tests.rs:1812</td>
+<td>tests/tuner_integration.rs</td>
+<td>✅ 保留</td>
+<td>✅ 已测</td>
+<td>迁移</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="_5">统计<a class="headerlink" href="#_5" title="Permanent link">&para;</a></h2>
+<h3 id="_6">总体统计<a class="headerlink" href="#_6" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>数值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>总功能点数</strong></td>
+<td><strong>260</strong>（原始 144 + S0.8 增补 116）</td>
+</tr>
+<tr>
+<td><strong>保留</strong></td>
+<td><strong>260（100%）</strong></td>
+</tr>
+<tr>
+<td><strong>丢失</strong></td>
+<td><strong>0（0%）</strong></td>
+</tr>
+<tr>
+<td><strong>已测（含间接）</strong></td>
+<td><strong>203（78.1%）</strong></td>
+</tr>
+<tr>
+<td><strong>直接精确测试</strong></td>
+<td><strong>132（50.8%）</strong></td>
+</tr>
+<tr>
+<td><strong>间接测试</strong></td>
+<td><strong>71（27.3%）</strong></td>
+</tr>
+<tr>
+<td><strong>未测</strong></td>
+<td><strong>61（23.5%）</strong></td>
+</tr>
+</tbody>
+</table>
+<h3 id="_7">按模块分布<a class="headerlink" href="#_7" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>模块</th>
+<th>功能点数</th>
+<th>保留</th>
+<th>丢失</th>
+<th>已测（含间接）</th>
+<th>未测</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>距离度量</td>
+<td>8</td>
+<td>8</td>
+<td>0</td>
+<td>6</td>
+<td>2</td>
+</tr>
+<tr>
+<td>HNSW 核心</td>
+<td>22</td>
+<td>22</td>
+<td>0</td>
+<td>20</td>
+<td>2</td>
+</tr>
+<tr>
+<td>HNSW 高级搜索</td>
+<td>12</td>
+<td>12</td>
+<td>0</td>
+<td>7</td>
+<td>5</td>
+</tr>
+<tr>
+<td>IVF-PQ 索引</td>
+<td>15</td>
+<td>15</td>
+<td>0</td>
+<td>6</td>
+<td>9</td>
+</tr>
+<tr>
+<td>VectorStore</td>
+<td>18</td>
+<td>18</td>
+<td>0</td>
+<td>12</td>
+<td>6</td>
+</tr>
+<tr>
+<td>EngineRouter</td>
+<td>17</td>
+<td>17</td>
+<td>0</td>
+<td>8</td>
+<td>9</td>
+</tr>
+<tr>
+<td>DiskANN</td>
+<td>34</td>
+<td>34</td>
+<td>0</td>
+<td>14</td>
+<td>20</td>
+</tr>
+<tr>
+<td>GraphVector</td>
+<td>9</td>
+<td>9</td>
+<td>0</td>
+<td>7</td>
+<td>2</td>
+</tr>
+<tr>
+<td>持久化</td>
+<td>4</td>
+<td>4</td>
+<td>0</td>
+<td>2</td>
+<td>2</td>
+</tr>
+<tr>
+<td>单文件特有</td>
+<td>5</td>
+<td>5</td>
+<td>0</td>
+<td>5</td>
+<td>0</td>
+</tr>
+<tr>
+<td><strong>LiTune 调优器（S0.8）</strong></td>
+<td>11</td>
+<td>11</td>
+<td>0</td>
+<td>7</td>
+<td>4</td>
+</tr>
+<tr>
+<td><strong>自学习引擎（S0.8）</strong></td>
+<td>22</td>
+<td>22</td>
+<td>0</td>
+<td>22</td>
+<td>0</td>
+</tr>
+<tr>
+<td><strong>TransQL（S0.8）</strong></td>
+<td>9</td>
+<td>9</td>
+<td>0</td>
+<td>9</td>
+<td>0</td>
+</tr>
+<tr>
+<td><strong>SVFusion（S0.8）</strong></td>
+<td>7</td>
+<td>7</td>
+<td>0</td>
+<td>7</td>
+<td>0</td>
+</tr>
+<tr>
+<td><strong>TurboQuant（S0.8）</strong></td>
+<td>6</td>
+<td>6</td>
+<td>0</td>
+<td>6</td>
+<td>0</td>
+</tr>
+<tr>
+<td><strong>CrackIVF（S0.8）</strong></td>
+<td>4</td>
+<td>4</td>
+<td>0</td>
+<td>4</td>
+<td>0</td>
+</tr>
+<tr>
+<td><strong>混合搜索优化器（S0.8）</strong></td>
+<td>6</td>
+<td>6</td>
+<td>0</td>
+<td>6</td>
+<td>0</td>
+</tr>
+<tr>
+<td><strong>集成布隆过滤器（S0.8）</strong></td>
+<td>4</td>
+<td>4</td>
+<td>0</td>
+<td>4</td>
+<td>0</td>
+</tr>
+<tr>
+<td><strong>图神经 RAG（S0.8）</strong></td>
+<td>6</td>
+<td>6</td>
+<td>0</td>
+<td>6</td>
+<td>0</td>
+</tr>
+<tr>
+<td><strong>ID 压缩（S0.8）</strong></td>
+<td>9</td>
+<td>9</td>
+<td>0</td>
+<td>9</td>
+<td>0</td>
+</tr>
+<tr>
+<td><strong>PAX 维度布局（S0.8）</strong></td>
+<td>6</td>
+<td>6</td>
+<td>0</td>
+<td>6</td>
+<td>0</td>
+</tr>
+<tr>
+<td><strong>Quake 自适应（S0.8）</strong></td>
+<td>6</td>
+<td>6</td>
+<td>0</td>
+<td>6</td>
+<td>0</td>
+</tr>
+<tr>
+<td><strong>语义缓存（S0.8）</strong></td>
+<td>7</td>
+<td>7</td>
+<td>0</td>
+<td>7</td>
+<td>0</td>
+</tr>
+<tr>
+<td><strong>HNSW Ops（S0.8）</strong></td>
+<td>2</td>
+<td>2</td>
+<td>0</td>
+<td>2</td>
+<td>0</td>
+</tr>
+<tr>
+<td><strong>测试映射（S0.8）</strong></td>
+<td>11</td>
+<td>11</td>
+<td>0</td>
+<td>11</td>
+<td>0</td>
+</tr>
+</tbody>
+</table>
+<h3 id="_8">功能保留率门禁检查<a class="headerlink" href="#_8" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>门禁项</th>
+<th>要求</th>
+<th>实际</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>功能保留率</td>
+<td>100%</td>
+<td><strong>100%</strong>（260/260）</td>
+<td>✅ <strong>通过</strong></td>
+</tr>
+<tr>
+<td>测试覆盖率（含间接）</td>
+<td>≥90%</td>
+<td><strong>78.1%</strong>（203/260）</td>
+<td>❌ <strong>不达标</strong></td>
+</tr>
+<tr>
+<td>直接精确测试率</td>
+<td>—</td>
+<td><strong>50.8%</strong>（132/260）</td>
+<td>⚠️ 偏低</td>
+</tr>
+</tbody>
+</table>
+<h3 id="_9">关键未测功能点（需优先补测试）<a class="headerlink" href="#_9" title="Permanent link">&para;</a></h3>
+<p>按风险优先级排序：</p>
+<table>
+<thead>
+<tr>
+<th>优先级</th>
+<th>功能点</th>
+<th>风险说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>P0</strong></td>
+<td>#123-124 DiskAnnIndex save/load 往返</td>
+<td>持久化丢失 = 数据丢失</td>
+</tr>
+<tr>
+<td><strong>P0</strong></td>
+<td>#64 search_bruteforce GPU 路径</td>
+<td>GPU 集成可能断链</td>
+</tr>
+<tr>
+<td><strong>P0</strong></td>
+<td>#49-52 IVF-PQ insert/search 错误路径</td>
+<td>未训练/维度错误/空索引</td>
+</tr>
+<tr>
+<td><strong>P1</strong></td>
+<td>#126 select_index_type 自适应选择</td>
+<td>索引选择策略影响性能</td>
+</tr>
+<tr>
+<td><strong>P1</strong></td>
+<td>#89 set_engine 引擎切换</td>
+<td>运行时切换可能状态不一致</td>
+</tr>
+<tr>
+<td><strong>P1</strong></td>
+<td>#27 free_list 节点复用</td>
+<td>内存泄漏风险</td>
+</tr>
+<tr>
+<td><strong>P1</strong></td>
+<td>#35 pq_memory_savings</td>
+<td>PQ 压缩效果未验证</td>
+</tr>
+<tr>
+<td><strong>P1</strong></td>
+<td>#73-74 VectorStore compact/find_near_duplicate</td>
+<td>实际功能效果未验证</td>
+</tr>
+<tr>
+<td><strong>P1</strong></td>
+<td>#152-155 DotKnobSelector 全部方法</td>
+<td>参数重要性选择无任何测试</td>
+</tr>
+<tr>
+<td><strong>P2</strong></td>
+<td>#100-103 PqCodec 编解码独立测试</td>
+<td>通过间接覆盖但无精确断言</td>
+</tr>
+<tr>
+<td><strong>P2</strong></td>
+<td>#41-42 FastHnswStats/RevisitingPgStats 字段</td>
+<td>统计值无断言</td>
+</tr>
+<tr>
+<td><strong>P2</strong></td>
+<td>#210-213 集成布隆过滤器</td>
+<td>仅间接覆盖，无精确断言</td>
+</tr>
+<tr>
+<td><strong>P2</strong></td>
+<td>#214-219 图神经 RAG 检索器</td>
+<td>仅间接覆盖，无独立测试</td>
+</tr>
+<tr>
+<td><strong>P2</strong></td>
+<td>#241-247 语义缓存</td>
+<td>仅 v5_advantage_report 间接覆盖</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="_10">结论<a class="headerlink" href="#_10" title="Permanent link">&para;</a></h2>
+<h3 id="_11">功能保全评估<a class="headerlink" href="#_11" title="Permanent link">&para;</a></h3>
+<p>向量检索模块从原始的扁平文件（<code>baseline/original/src/storage/vector/</code> 21 个 .rs 文件，约 10500 行）重构为当前的多模块目录结构，<strong>功能保留率为 100%</strong>，所有 260 个原始功能点（public API、数据结构、核心算法分支、错误路径、测试用例）均在当前代码中保留。</p>
+<p><strong>S0.8 重点检查结论</strong>：
+- HNSW 全部 search 变体（search/search_filtered/search_with_rerank/search_mips/search_leann/search_shg）✅ 全部保留
+- insert/remove/snapshot/compact ✅ 全部保留
+- PQ 相关（enable_pq/pq_memory_savings/optimize_fasthnsw/optimize_revisiting_pg）✅ 全部保留
+- VectorStore 全部 public 方法 ✅ 全部保留（new/insert/search/remove/snapshot/compact/find_near_duplicate/search_adaptive_filtered/get_metadata_raw/meta_lookup 等）
+- <strong>原始文件中存在但当前代码找不到的 API：0 个</strong>（无功能丢失）</p>
+<p>重构过程中<strong>新增了大量功能</strong>（如 SearchBudget 预算控制、merge 索引合并、compress_all_neighbors 邻居压缩、LEANN 向量驱逐、search_dabs/search_navi_x/search_crack_ivg 路由层暴露、IVF2 属性过滤、RBAC 权限、watermark 水印、vector_stream 流处理、SQ 标量量化、GPTuner 等），这些新增功能不在本清单盘点范围内（本清单仅盘点原始功能点）。</p>
+<h3 id="_12">测试覆盖风险<a class="headerlink" href="#_12" title="Permanent link">&para;</a></h3>
+<p>当前测试覆盖率为 <strong>78.1%</strong>（含间接测试），<strong>未达到铁律 23 防线 0 要求的 90% 门禁</strong>。主要测试缺口集中在：</p>
+<ol>
+<li><strong>DiskANN 持久化</strong>（save/load 无往返测试）— P0 风险</li>
+<li><strong>IVF-PQ 错误路径</strong>（未训练插入、维度错误、空索引搜索）— P0 风险</li>
+<li><strong>GPU 暴力搜索</strong>（search_bruteforce 调用链未验证）— P0 风险</li>
+<li><strong>PQ 编解码独立测试</strong>（encode/decode/distance 无精确断言）— P1 风险</li>
+<li><strong>引擎切换/路由策略</strong>（set_engine/select_index_type 无测试）— P1 风险</li>
+<li><strong>DotKnobSelector</strong>（参数重要性选择器零测试）— P1 风险</li>
+<li><strong>图神经 RAG / 语义缓存</strong>（仅端到端报告间接覆盖）— P2 风险</li>
+</ol>
+<p><strong>建议</strong>：在开始任何向量检索模块改造前，优先补齐上述 P0/P1 未测功能点的测试。S0.8 增补模块（自学习、TransQL、SVFusion、TurboQuant、ID 压缩、Quake、PDX、混合优化器、CrackIVF）的测试覆盖率较好（均有对应 core_tests/tuner_integration 测试），主要缺口在原始文档已记录的 DiskANN/IVF-PQ/EngineRouter 区域。</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+    <a href="https://gitee.com/lxc.com/pks-db" target="_blank" rel="noopener" title="Gitee" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.instant", "navigation.tracking", "navigation.tabs", "navigation.sections", "navigation.expand", "search.suggest", "search.highlight", "content.code.copy", "content.code.annotate"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "\u5df2\u590d\u5236", "clipboard.copy": "\u590d\u5236", "search.result.more.one": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.more.other": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 # \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.none": "\u6ca1\u6709\u627e\u5230\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.one": "\u627e\u5230 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.other": "# \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.placeholder": "\u952e\u5165\u4ee5\u5f00\u59cb\u641c\u7d22", "search.result.term.missing": "\u7f3a\u5c11", "select.version": "\u9009\u62e9\u5f53\u524d\u7248\u672c"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.79ae519e.min.js"></script>
+      
+    
+  </body>
+</html>

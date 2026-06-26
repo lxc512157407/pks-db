@@ -1,0 +1,17 @@
+# fuzz/Cargo.toml
+
+[package]
+name = "pks-fuzz"
+version = "0.1.0"
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+pks-db = { path = ".." }
+
+# Prevent this from interfering with the workspace library
+[workspace]
+members = ["."]

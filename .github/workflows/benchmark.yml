@@ -1,0 +1,53 @@
+# 性能基线 CI（Plan 21 Phase 5 / S21.20）
+#
+# 目的：每次推送到 main 或 PR 到 main 时，验证 benchmark 可编译（cargo bench --no-run），
+# 并可选运行标记为 #[ignore] 的 bench_ 测试，检测明显的性能回归。
+#
+# 说明：
+# - benchmark 均需 manual-bench feature（见 Cargo.toml [[bench]] required-features）
+# - cargo bench --no-run 仅做编译验证，不占用 CI 运行时间
+# - bench_ 前缀的 #[ignore] 测试为轻量性能探针，可快速运行
+
+name: Benchmark
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  benchmark:
+    name: Benchmark baseline
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+
+      # 编译验证：确保所有 benchmark 可编译（不实际运行，避免拖慢 CI）
+      - name: Compile benchmarks (cargo bench --no-run)
+        run: cargo bench --no-run --features manual-bench
+
+      # 可选：运行 lib 中标记为 #[ignore] 的 bench_ 性能探针
+      # 这些是轻量级性能断言，不依赖 criterion，可快速运行
+      - name: Run ignored bench_ probes (lib)
+        run: cargo test --lib -- --ignored bench_
+        continue-on-error: true
+
+      # 上传 benchmark 编译产物（便于排查）
+      - name: Upload benchmark artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-build-${{ github.sha }}
+          path: target/release/deps/
+          retention-days: 7
+          if-no-files-found: ignore

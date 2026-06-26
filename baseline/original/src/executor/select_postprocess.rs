@@ -1,0 +1,172 @@
+/// 查询后处理模块 - 排序、分页、投影、安全过滤
+///
+/// 从 select.rs 拆分，保持单文件 ≤300 行
+use super::field_security::FieldSecurity;
+use super::DsqpExecutor;
+use crate::error::PksResult;
+use crate::protocol::{DsqpRequest, SortDirection};
+use crate::storage::columnar_store::ColumnValue;
+use crate::storage::pks_backend::{CompactValue, Row};
+use serde_json::Value;
+use std::collections::HashMap;
+
+impl DsqpExecutor {
+    /// 对扫描结果按指定字段排序（A70: 支持多字段排序）
+    pub(super) fn apply_sorting(
+        &self,
+        mut rows: Vec<Row>,
+        req: &DsqpRequest,
+    ) -> PksResult<Vec<Row>> {
+        if !req.order_by.is_empty() {
+            let orders = &req.order_by;
+            rows.sort_by(|a, b| {
+                for order in orders {
+                    let val_a = a.get(&order.field);
+                    let val_b = b.get(&order.field);
+                    let cmp = compact_value_opt_cmp(val_a, val_b);
+                    let cmp = if order.direction == SortDirection::Desc {
+                        cmp.reverse()
+                    } else {
+                        cmp
+                    };
+                    if cmp != std::cmp::Ordering::Equal {
+                        return cmp;
+                    }
+                }
+                std::cmp::Ordering::Equal
+            });
+        }
+        Ok(rows)
+    }
+
+    /// 按 offset/limit 分页截取
+    #[allow(dead_code)]
+    pub(super) fn apply_pagination(&self, rows: Vec<Row>, req: &DsqpRequest) -> Vec<Row> {
+        let (offset, limit) = match &req.pagination {
+            Some(p) => (p.offset as usize, p.limit as usize),
+            None => (0, self.max_limit as usize),
+        };
+        rows.into_iter().skip(offset).take(limit).collect()
+    }
+
+    /// Projection: keep only requested fields, apply hidden/sensitive policy
+    pub(super) fn apply_projection(
+        &self,
+        rows: Vec<Row>,
+        req: &DsqpRequest,
+        security: &FieldSecurity,
+    ) -> Vec<HashMap<String, Value>> {
+        let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
+        rows.iter()
+            .map(|row| row_to_map(row, field_list, security))
+            .collect()
+    }
+
+    /// Apply security policy only (scan_projected already handled projection)
+    pub(super) fn apply_security_filter(
+        &self,
+        rows: Vec<Row>,
+        security: &FieldSecurity,
+    ) -> Vec<HashMap<String, Value>> {
+        if security.is_empty() {
+            rows.iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|(k, v)| (k.to_string(), v.to_json_value()))
+                        .collect()
+                })
+                .collect()
+        } else {
+            rows.iter()
+                .map(|row| row_to_map(row, None, security))
+                .collect()
+        }
+    }
+
+    /// Convert single row to JSON Map (for PK short-circuit)
+    pub(super) fn row_to_json(
+        &self,
+        row: &Row,
+        req: &DsqpRequest,
+        security: &FieldSecurity,
+    ) -> HashMap<String, Value> {
+        let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
+        row_to_map(row, field_list, security)
+    }
+}
+
+/// Row to Map helper (projection + hidden filter + sensitive mask)
+pub(super) fn row_to_map(
+    row: &Row,
+    field_list: Option<&Vec<String>>,
+    security: &FieldSecurity,
+) -> HashMap<String, Value> {
+    row.iter()
+        .filter(|(k, _)| {
+            if let Some(fl) = field_list {
+                if !fl.iter().any(|f| f.as_str() == *k) {
+                    return false;
+                }
+            }
+            true
+        })
+        .filter_map(|(k, v): (&str, &CompactValue)| {
+            let json_val = v.to_json_value();
+            security
+                .apply(k, &json_val)
+                .map(|secured| (k.to_string(), secured))
+        })
+        .collect()
+}
+
+/// 比较两个可选 CompactValue 的大小
+/// None < Some(_)，同类型按值比较，不同类型按类型判别式排序
+pub(super) fn compact_value_opt_cmp(
+    a: Option<&CompactValue>,
+    b: Option<&CompactValue>,
+) -> std::cmp::Ordering {
+    match (a, b) {
+        (None, None) => std::cmp::Ordering::Equal,
+        (None, Some(_)) => std::cmp::Ordering::Less,
+        (Some(_), None) => std::cmp::Ordering::Greater,
+        (Some(va), Some(vb)) => match (va, vb) {
+            (CompactValue::Null, CompactValue::Null) => std::cmp::Ordering::Equal,
+            (CompactValue::Bool(a), CompactValue::Bool(b)) => a.cmp(b),
+            (CompactValue::I64(a), CompactValue::I64(b)) => a.cmp(b),
+            (CompactValue::U64(a), CompactValue::U64(b)) => a.cmp(b),
+            (CompactValue::F64(a), CompactValue::F64(b)) => {
+                a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)
+            }
+            (CompactValue::SmallStr(a), CompactValue::SmallStr(b)) => a.as_str().cmp(b.as_str()),
+            (CompactValue::SmallStr(a), CompactValue::String(b)) => a.as_str().cmp(b.as_str()),
+            (CompactValue::String(a), CompactValue::SmallStr(b)) => a.as_str().cmp(b.as_str()),
+            (CompactValue::String(a), CompactValue::String(b)) => a.cmp(b),
+            _ => {
+                let fa = va.as_f64();
+                let fb = vb.as_f64();
+                match (fa, fb) {
+                    (Some(a), Some(b)) => a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal),
+                    _ => format!("{:?}", va).cmp(&format!("{:?}", vb)),
+                }
+            }
+        },
+    }
+}
+
+/// A40: 将 serde_json::Value 转换为 ColumnValue（供 FilterOptimizer 条件构建使用）
+#[allow(dead_code)]
+pub(super) fn json_to_column_value(v: &Value) -> Option<ColumnValue> {
+    match v {
+        Value::Null => Some(ColumnValue::Null),
+        Value::Bool(b) => Some(ColumnValue::Bool(*b)),
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Some(ColumnValue::Int64(i))
+            } else {
+                n.as_f64().map(ColumnValue::Float64)
+            }
+        }
+        Value::String(s) => Some(ColumnValue::String(s.clone())),
+        _ => None,
+    }
+}

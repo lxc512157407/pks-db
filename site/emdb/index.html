@@ -1,0 +1,5644 @@
+
+<!doctype html>
+<html lang="zh" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="AI 原生嵌入式数据库 — Rust 实现，DSQP 协议，60+ 种操作">
+      
+      
+      
+        <link rel="canonical" href="https://pointend.dev/pks-db/emdb/">
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.6">
+    
+    
+      
+        <title>emdb 嵌入式 KV 存储引擎技术文档 - PKS-DB</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.484c7ddc.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#emdb-kv" class="md-skip">
+          跳转至
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="页眉">
+    <a href=".." title="PKS-DB" class="md-header__button md-logo" aria-label="PKS-DB" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            PKS-DB
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              emdb 嵌入式 KV 存储引擎技术文档
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="切换到暗色模式"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="切换到暗色模式" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="切换到亮色模式"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="切换到亮色模式" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="搜索" placeholder="搜索" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="查找">
+        
+        <button type="reset" class="md-search__icon md-icon" title="清空当前内容" aria-label="清空当前内容" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            正在初始化搜索引擎
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://gitee.com/lxc.com/pks-db" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    lxc.com/pks-db
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="标签" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../README.md" class="md-tabs__link">
+        
+  
+  
+    
+  
+  文档中心
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../hello-world/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  3 分钟 Hello World
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../getting-started/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  快速开始
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../install/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  安装指南
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../why/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  为什么选择 PKS-DB
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../thinking/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Thinking in PKS-DB
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../audiences/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  你是谁？
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../architecture/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  架构设计
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../dsqp/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  DSQP 协议
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../faq/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  常见问题 FAQ
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../glossary/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  术语表
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../changelog/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  版本历史
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../roadmap/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  版本路线图
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../tutorial/" class="md-tabs__link">
+          
+  
+  
+  渐进式教程
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../operations/overview/" class="md-tabs__link">
+          
+  
+  
+  操作详解
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../examples/ai-agent/" class="md-tabs__link">
+          
+  
+  
+  实战指南
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../guides/mcp-integration/" class="md-tabs__link">
+          
+  
+  
+  MCP 集成（推荐）
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../guides/rust-api/" class="md-tabs__link">
+          
+  
+  
+  底层开发
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../storage/bitcask/" class="md-tabs__link">
+          
+  
+  
+  存储引擎
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../search/bm25/" class="md-tabs__link">
+          
+  
+  
+  检索引擎
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../features/agent-memory/" class="md-tabs__link">
+          
+  
+  
+  高级功能
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../CONTRIBUTING/" class="md-tabs__link">
+          
+  
+  
+  社区 & 贡献
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../reference/api/" class="md-tabs__link">
+          
+  
+  
+  参考文档
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="导航栏" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="PKS-DB" class="md-nav__button md-logo" aria-label="PKS-DB" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    PKS-DB
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://gitee.com/lxc.com/pks-db" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    lxc.com/pks-db
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../README.md" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    文档中心
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hello-world/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3 分钟 Hello World
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    快速开始
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安装指南
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../why/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    为什么选择 PKS-DB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../thinking/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Thinking in PKS-DB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../audiences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    你是谁？
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    架构设计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dsqp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DSQP 协议
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../faq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    常见问题 FAQ
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    术语表
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../changelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    版本历史
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    版本路线图
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_14" >
+        
+          
+          <label class="md-nav__link" for="__nav_14" id="__nav_14_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    渐进式教程
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_14_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_14">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    渐进式教程
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    构建 AI 助手（30 分钟）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_15" >
+        
+          
+          <label class="md-nav__link" for="__nav_15" id="__nav_15_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    操作详解
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_15_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_15">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    操作详解
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    操作总览（9 个操作）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/select/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    查询数据（query）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/insert/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    插入数据（insert）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/update/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    更新数据（update）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/delete/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    删除数据（delete）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/aggregate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    聚合统计（query + aggregate）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/vector-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    向量检索（query + vector）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/text-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    全文检索（query + query_text）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/hybrid-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    混合检索（query + RRF）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI 记忆（memory）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/transaction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    事务（transact）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/saga/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Saga 补偿事务（transact saga）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pipeline 工作流（transact pipeline）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/graph/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    图查询（graph）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/knowledge-graph/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    知识图谱（graph triple）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/observe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    实时订阅（watch）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_16" >
+        
+          
+          <label class="md-nav__link" for="__nav_16" id="__nav_16_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    实战指南
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_16_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_16">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    实战指南
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/ai-agent/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI Agent 记忆系统
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/semantic-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    语义搜索引擎
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/ecommerce/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    电商系统案例
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_17" >
+        
+          
+          <label class="md-nav__link" for="__nav_17" id="__nav_17_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP 集成（推荐）
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_17_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_17">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    MCP 集成（推荐）
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/mcp-integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP 集成指南
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/integrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    框架集成（LangChain/LlamaIndex/魔搭等）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema 设计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    性能调优
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安全与加密
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    从 SQLite 迁移
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_18" >
+        
+          
+          <label class="md-nav__link" for="__nav_18" id="__nav_18_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    底层开发
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_18_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_18">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    底层开发
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/rust-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rust API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/python-sdk/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python SDK
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_19" >
+        
+          
+          <label class="md-nav__link" for="__nav_19" id="__nav_19_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    存储引擎
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_19_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_19">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    存储引擎
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storage/bitcask/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bitcask KV 存储
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storage/zone-map/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Zone Map 统计索引
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storage/bloom-filter/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bloom Filter
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storage/secondary-index/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    二级索引
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storage/binary-codec/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    二进制编解码
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storage/sm4-encrypt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SM4-GCM 加密
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_20" >
+        
+          
+          <label class="md-nav__link" for="__nav_20" id="__nav_20_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    检索引擎
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_20_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_20">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    检索引擎
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../search/bm25/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BM25 全文检索
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../search/hnsw/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HNSW 向量检索
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../search/hybrid/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    混合检索 (RRF)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../search/tokenizer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    自适应中文分词
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_21" >
+        
+          
+          <label class="md-nav__link" for="__nav_21" id="__nav_21_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    高级功能
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_21_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_21">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    高级功能
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/agent-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent Memory 记忆系统
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/crdt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CRDT 多副本
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/saga/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Saga 事务编排
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_22" >
+        
+          
+          <label class="md-nav__link" for="__nav_22" id="__nav_22_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    社区 & 贡献
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_22_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_22">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    社区 & 贡献
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CONTRIBUTING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    贡献指南
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CODE_OF_CONDUCT/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    代码规范
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SECURITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安全政策
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DOCS_STANDARD/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    文档治理标准
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../development-status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    开发状态总览
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ROADMAP1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    技术路线图
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_23" >
+        
+          
+          <label class="md-nav__link" for="__nav_23" id="__nav_23_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    参考文档
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_23_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_23">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    参考文档
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DSQP API 参考
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/error-codes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    错误代码参考
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/operators/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    操作符参考
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    性能基准
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="目录">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目录
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. 概述
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. 架构概览
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2. 架构概览">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#21" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.1 核心组件
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. 关键设计
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. 关键设计">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#31" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.1 写入路径
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#32" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.2 读取路径
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#33" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.3 内存索引
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#34" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.4 排序范围查询
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#35" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.5 耐久性
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#36" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.6 恢复扫描
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#37-checkpoint" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.7 Checkpoint（快速重开）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#38-compaction" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.8 Compaction（在线压缩）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#39-backup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.9 Backup（原子备份）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#310" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.10 加密
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#311" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.11 异步接口
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#312" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.12 跨进程锁
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#313" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.13 事务
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#314-focus" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.14 Focus（嵌套键操作）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#315-ttl" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.15 TTL
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. 磁盘布局
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. 磁盘布局">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#41" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.1 日志文件（）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#42-meta" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.2 元数据侧写（.meta）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#43" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.3 锁文件及元信息
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#44" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.4 临时文件
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. 重要 API 示例
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="5. 重要 API 示例">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#51" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.1 基本使用
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#52" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.2 范围扫描（需开启）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#53" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.3 命名空间
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#54" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.4 事务（非原子批量）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#55-encrypt" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.5 加密（启用 encrypt 特征）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#56" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.6 异步
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#57" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.7 流式迭代（异步）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#58-ttl" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.8 TTL
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#59-checkpoint-compact-backup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.9 Checkpoint / Compact / Backup
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#510-os" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.10 OS 感知路径解析
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#511-focus" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.11 Focus（嵌套键）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. 性能特性
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. 配置与特征
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="7. 配置与特征">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#71-emdbbuilder" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.1 EmdbBuilder 配置项
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. 错误处理
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#9" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. 限制与注意事项
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#10" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10. 代码结构索引
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="emdb-kv">emdb 嵌入式 KV 存储引擎技术文档<a class="headerlink" href="#emdb-kv" title="Permanent link">&para;</a></h1>
+<h2 id="1">1. 概述<a class="headerlink" href="#1" title="Permanent link">&para;</a></h2>
+<p>emdb 是一个高性能、嵌入式的键值存储库，用 Rust 编写。它遵循 <strong>Bitcask</strong> 模型：一个追加写的日志文件加上一个内存中的哈希索引。emdb 构建在 <code>fsys</code> 文件系统抽象层之上，利用内存映射（mmap）实现零拷贝读取，通过 fsys 的 lock-free LSN 预留实现无锁并发写入，并通过组提交实现高效耐久性。</p>
+<p><strong>主要特性：</strong>
+- <strong>Append-only 日志 + 内存哈希索引</strong>：写入追加到日志，索引指向文件偏移。
+- <strong>零拷贝读取</strong>：未加密时直接读取 mmap 区域，无分配无复制。
+- <strong>Lock-free 写入</strong>：fsys journal 的 LSN 预留机制使热追加路径无需 mutex。
+- <strong>可选排序扫描</strong>：通过 <code>crossbeam_skiplist::SkipMap</code> 提供无锁并发有序范围查询。
+- <strong>可配置耐久性</strong>：<code>OnEachFlush</code> / <code>Group</code> / <code>WriteThrough</code> 三种刷新策略。
+- <strong>硬件感知持久化</strong>：fsys <code>Method::Auto</code> 在 Linux 上使用 io_uring / NVMe passthrough flush，Windows 上使用 <code>WRITE_THROUGH</code>。
+- <strong>可选 io_uring SQPOLL</strong>：Linux 上可启用内核侧提交轮询，消除每提交的 <code>io_uring_enter</code> 系统调用。
+- <strong>命名空间</strong>：支持逻辑隔离的多组键值对，默认命名空间 id=0。
+- <strong>TTL</strong>：可选记录级过期时间（<code>ttl</code> feature），支持 <code>insert_with_ttl</code> 和 <code>ttl()</code> 查询。
+- <strong>嵌套键</strong>：可选点分隔前缀分组操作，提供 <code>Focus</code> 作用域句柄（<code>nested</code> feature）。
+- <strong>透明 AES-256-GCM / ChaCha20-Poly1305 加密</strong>：支持 raw key 和 Argon2id passphrase 派生（<code>encrypt</code> feature）。
+- <strong>异步包装</strong>：基于 <code>tokio::task::spawn_blocking</code> 的异步接口，含流式迭代器变体（<code>async</code> feature）。
+- <strong>在线压缩</strong>：<code>compact()</code> 重写仅存活记录并原子交换文件。
+- <strong>原子备份</strong>：<code>backup_to()</code> 生成自包含的可打开数据库文件。
+- <strong>快速重开</strong>：<code>checkpoint()</code> 持久化 <code>tail_hint</code> 避免下次启动时全量扫描。
+- <strong>跨线程安全</strong>：<code>Emdb</code> 基于 <code>Arc&lt;Inner&gt;</code>，clone 极廉价，可直接跨线程传递。
+- <strong>严格编译 profile</strong>：<code>#![deny(warnings, missing_docs, unsafe_op_in_unsafe_fn, clippy::unwrap_used, ...)]</code>，生产级质量保证。</p>
+<h2 id="2">2. 架构概览<a class="headerlink" href="#2" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>┌─────────────┐      ┌─────────────┐      ┌─────────────────┐
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>│   Emdb      │─────▶│   Engine    │─────▶│     Store       │
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>│ Arc&lt;Inner&gt;  │      │ (存储引擎)   │      │ (fsys 封装)     │
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>└─────────────┘      └─────────────┘      └─────────────────┘
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>       │                    │                       │
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>       │                    │                       ├─ JournalHandle (lock-free LSN 预留)
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>       │                    │                       ├─ Arc&lt;Mmap&gt; (零拷贝读，原子交换)
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>       │                    │                       ├─ .meta 侧写 (112 bytes)
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>       │                    │                       └─ .lock / .lock-meta
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>       │                    │
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>       │                    ├─ NamespaceRuntime (per namespace)
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>       │                    │   ├─ Index (64-shard seqlock 哈希)
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>       │                    │   ├─ CachePadded&lt;AtomicU64&gt; (record_count)
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>       │                    │   └─ Option&lt;Arc&lt;SkipMap&gt;&gt; (可选排序索引)
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>       │                    │
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>       │                    ├─ namespaces: RwLock&lt;HashMap&lt;u32, Arc&lt;NamespaceRuntime&gt;&gt;&gt;
+<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>       │                    ├─ namespace_names: RwLock&lt;HashMap&lt;String, u32&gt;&gt;
+<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>       │                    └─ next_namespace_id: AtomicU64 (从 1 起始)
+<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a>       │
+<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a>       ├─ Namespace (作用域句柄)
+<a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a>       ├─ Transaction (BTreeMap overlay + insert_many commit)
+<a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a>       ├─ Focus (点前缀作用域, nested feature)
+<a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a>       └─ AsyncEmdb / AsyncNamespace (spawn_blocking 封装)
+</code></pre></div>
+<h3 id="21">2.1 核心组件<a class="headerlink" href="#21" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>模块</th>
+<th>文件</th>
+<th>职责</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Emdb</code></td>
+<td><code>db.rs</code></td>
+<td>公开数据库句柄（<code>Arc&lt;Inner&gt;</code>），提供 insert/get/remove/iter/range/namespace/transaction/compact/backup/checkpoint 等 API。clone 廉价，可跨线程传递。</td>
+</tr>
+<tr>
+<td><code>Inner</code></td>
+<td><code>db.rs</code></td>
+<td>共享状态：<code>Engine</code> + <code>path</code> + <code>default_ttl</code>（ttl feature）+ <code>LockFile</code> + <code>ephemeral</code> 标志。<code>Drop</code> 时清理临时文件。</td>
+</tr>
+<tr>
+<td><code>Engine</code></td>
+<td><code>storage/engine.rs</code></td>
+<td>存储引擎核心（~1628 行），管理命名空间运行时、索引、记录编码/解码、恢复扫描、压缩、备份。</td>
+</tr>
+<tr>
+<td><code>Store</code></td>
+<td><code>storage/store.rs</code></td>
+<td>fsys journal 写 + mmap 读封装（~563 行）。追加写入、lazy mmap 刷新、原子交换（压缩时）。</td>
+</tr>
+<tr>
+<td><code>Index</code></td>
+<td><code>storage/index.rs</code></td>
+<td>64 分片 seqlock 开放寻址哈希索引（~1000 行），8-12ns/get。支持溢出 map 处理真实 64-bit 碰撞。</td>
+</tr>
+<tr>
+<td><code>NamespaceRuntime</code></td>
+<td><code>storage/engine.rs</code></td>
+<td>每命名空间运行时：<code>Index</code> + <code>CachePadded&lt;AtomicU64&gt;</code> record_count + 可选 <code>SkipMap</code> 范围索引。</td>
+</tr>
+<tr>
+<td><code>Namespace</code></td>
+<td><code>namespace.rs</code></td>
+<td>命名空间作用域句柄，镜像 Emdb 的 insert/get/remove/iter/range API。</td>
+</tr>
+<tr>
+<td><code>Transaction</code></td>
+<td><code>transaction.rs</code></td>
+<td><code>BTreeMap&lt;Vec&lt;u8&gt;, Staged&gt;</code> overlay，read-your-writes 语义。commit 时 insert 走 <code>insert_many</code>，remove 走单个 remove。<strong>非全有或全无原子</strong>。</td>
+</tr>
+<tr>
+<td><code>EmdbBuilder</code></td>
+<td><code>builder.rs</code></td>
+<td>构建器：path/ttl/range_scans/flush_policy/encryption/io_uring 配置。支持 OS 感知路径解析。</td>
+</tr>
+<tr>
+<td><code>LockFile</code></td>
+<td><code>lockfile.rs</code></td>
+<td>跨进程文件锁（<code>fs4</code>），<code>.lock</code> + <code>.lock-meta</code> 侧写（PID/时间/版本）。支持 <code>lock_holder</code> 诊断和 <code>break_lock</code> 强制释放。</td>
+</tr>
+<tr>
+<td><code>Format</code></td>
+<td><code>storage/format.rs</code></td>
+<td>记录体编码/解码：<code>RecordView</code>（借用）/ <code>OwnedRecord</code>（加密路径）。小端字节序。</td>
+</tr>
+<tr>
+<td><code>Meta</code></td>
+<td><code>storage/meta.rs</code></td>
+<td><code>.meta</code> 侧写文件（固定 112 bytes）：魔数、版本、标志、加密盐/验证块、CRC32。</td>
+</tr>
+<tr>
+<td><code>ValueRef</code></td>
+<td><code>value_ref.rs</code></td>
+<td>零拷贝值引用：mmap-backed 切片（未加密）或 owned <code>Vec&lt;u8&gt;</code>（加密路径）。</td>
+</tr>
+<tr>
+<td><code>EmdbStats</code></td>
+<td><code>stats.rs</code></td>
+<td><code>#[non_exhaustive]</code> 统计快照：live_records / namespace_count / logical_size_bytes / file_size_bytes / preallocated_bytes / range_scans_enabled / encrypted。</td>
+</tr>
+<tr>
+<td><code>Focus</code></td>
+<td><code>nested.rs</code></td>
+<td>点前缀作用域句柄（nested feature），自动为所有键添加 <code>prefix.</code> 前缀。</td>
+</tr>
+</tbody>
+</table>
+<h2 id="3">3. 关键设计<a class="headerlink" href="#3" title="Permanent link">&para;</a></h2>
+<h3 id="31">3.1 写入路径<a class="headerlink" href="#31" title="Permanent link">&para;</a></h3>
+<ol>
+<li>调用 <code>Engine::insert</code>。</li>
+<li>准备记录体（tag + 编码后的 key/value/expires_at）。若加密，先加密体。</li>
+<li>通过 <code>Store::append</code> 调用 <code>fsys::JournalHandle::append</code>，使用 lock-free LSN 预留获得 payload 起始偏移。<strong>热追加路径无需 mutex</strong>。</li>
+<li>更新 <code>Index</code>：用哈希 + key 查找旧条目并替换偏移。</li>
+<li>使用 <strong>seqlock + 原子槽（32 bytes）</strong> 实现无锁读取和条件写入。</li>
+<li>处理真实哈希碰撞（64-bit 冲突）→ 迁移到每个分片的 overflow map。</li>
+<li>若启用了 range_scans，同步更新 <code>SkipMap</code> 范围索引（无锁并发安全）。</li>
+</ol>
+<p><strong>批量写入</strong>：<code>insert_many</code> 使用 fsys 的 <code>append_batch</code>——一次 LSN 预留、一次 <code>pwrite</code>、一次堆分配，写入多个记录。比逐条 insert 快得多，尤其在需要 fsync 的 flush policy 下。</p>
+<h3 id="32">3.2 读取路径<a class="headerlink" href="#32" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>普通读取</strong>：<code>Engine::get</code> → 哈希查找 → 得到偏移 → 从 mmap 解码记录体 → 返回 <code>Vec&lt;u8&gt;</code>。</li>
+<li><strong>零拷贝读取</strong>：<code>get_zerocopy</code> → 返回 <code>ValueRef</code>，包含 <code>Arc&lt;Mmap&gt;</code> + 切片范围，无需复制。加密路径退化为 owned <code>Vec&lt;u8&gt;</code>（需解密）。</li>
+<li><strong>mmap 刷新</strong>：写入后 journal 可能扩展超过当前映射长度。Store 使用 <code>RwLock&lt;Arc&lt;Mmap&gt;&gt;</code> 保护映射交换；旧读者持有的旧 <code>Arc&lt;Mmap&gt;</code> 继续有效直到释放。</li>
+</ul>
+<h3 id="33">3.3 内存索引<a class="headerlink" href="#33" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>分片数量</strong>：64（固定，2 的幂，用位掩码选择分片）。</li>
+<li><strong>初始容量</strong>：每分片 1024 个槽位。64 x 1024 = 64K 槽位 ≈ 2 MB 驻留内存（32-byte 槽位）。</li>
+<li><strong>负载因子</strong>：<code>(occupied + tombstones) / capacity &gt; 0.75</code> 时扩容翻倍。</li>
+<li><strong>每分片结构</strong>：</li>
+<li>开地址哈希表，seqlock 保护。</li>
+<li>每个槽位（32 字节，<code>#[repr(C)]</code>）：<code>seq: AtomicU64</code>（seqlock 计数器）、<code>state: AtomicU8</code>（Empty/Occupied/Tombstone/Overflow）、<code>hash: AtomicU64</code>、<code>offset: AtomicU64</code>。</li>
+<li>两个槽位共享一个 64 字节缓存行（x86-64）。</li>
+<li>读路径：获取分片 <code>parking_lot::RwLock</code> 读锁 → 探测槽位 → seqlock 读（3 次原子 load + acquire fence）→ 得到偏移。</li>
+<li>写路径：分片读锁（扩容时写锁）→ 探测并执行 <code>try_claim</code> / <code>try_update</code>（seqlock 内）→ 更新槽。</li>
+<li><strong>探测策略</strong>：从 <code>hash &amp; mask</code> 线性探测。Tombstone 不终止探测（保留删除后的探测链）。replace 时记住首个 tombstone 作为复用候选。</li>
+<li><strong>哈希函数</strong>：</li>
+<li><strong>v0.9.0 ~ v0.9.5</strong>：FxHash——在结构化输入（如 <code>"stress-key-{idx:08}"</code>）上产生 36% 碰撞率。</li>
+<li><strong>v0.9.6+</strong>：wyhash-style 双质数混合（<code>PRIME_1 = 0xa0761d6478bd642f</code>, <code>PRIME_2 = 0xe7037ed1a0b428db</code>），每 16 字节块独立混合 + rotate + 乘法 + 最终avalanche。碰撞率回归生日界限（1/2^64）。</li>
+<li><strong>哈希冲突处理</strong>：当不同 key 产生相同 64-bit hash 时，将相关条目放入 <code>Mutex&lt;HashMap&lt;u64, Vec&lt;(key, offset)&gt;&gt;&gt;</code>，主槽标记为 <code>Overflow</code>。快速路径仅在 <code>state == Overflow</code> 时查询溢出表。</li>
+</ul>
+<h3 id="34">3.4 排序范围查询<a class="headerlink" href="#34" title="Permanent link">&para;</a></h3>
+<ul>
+<li>可选构建 <code>crossbeam_skiplist::SkipMap&lt;Vec&lt;u8&gt;, u64&gt;</code> 作为二级索引。SkipMap 是<strong>无锁并发安全</strong>的，插入和范围迭代可同时进行，无需全局锁。</li>
+<li>创建时通过 <code>EmdbBuilder::enable_range_scans(true)</code> 开启。<strong>代价</strong>：每次 insert 克隆一个 <code>Vec&lt;u8&gt;</code> key + skiplist 节点开销，大约将索引内存翻倍。</li>
+<li>支持 API：<code>range</code> / <code>range_prefix</code> / <code>iter_from</code> / <code>iter_after</code>（同步）+ 对应 <code>_stream</code> 变体（异步）。</li>
+<li>迭代器基于 SkipMap 的天然有序性，无需额外排序步骤。</li>
+</ul>
+<h3 id="35">3.5 耐久性<a class="headerlink" href="#35" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>fsys journal</strong>：lock-free LSN 预留 + 并发 <code>pwrite</code>。fsys 的 <code>Method::Auto</code> 选择最优平台原语：</li>
+<li>Linux：io_uring（&gt;= 5.1）/ NVMe passthrough flush</li>
+<li>Windows：<code>WRITE_THROUGH</code></li>
+<li>其他：<code>fdatasync</code></li>
+<li><strong>组提交</strong>：并发 <code>sync_through</code> 调用合并成一次 <code>fdatasync</code>（或 NVMe passthrough flush）。</li>
+<li><strong>WriteLifetimeHint</strong>：Linux 上 journal 使用 <code>F_SET_RW_HINT = Long</code>，引导 SSD 将日志数据归入长寿命 NAND 块，减少 GC 写放大。</li>
+<li><strong>三种 FlushPolicy</strong>：</li>
+<li><code>OnEachFlush</code>（默认）：insert 只到页缓存，显式 flush 才 fsync。WAL 标准模式。</li>
+<li><code>Group</code>：与 OnEachFlush 相同行为。v0.8.x 的 <code>max_wait/max_batch</code> 参数已移除（fsys coordinator 形状不同），保留仅为源码兼容。</li>
+<li><code>WriteThrough</code>：每次 insert 后自动 fsync，保证返回时已持久化。此模式下 <code>flush()</code> 近似空操作。</li>
+</ul>
+<h3 id="36">3.6 恢复扫描<a class="headerlink" href="#36" title="Permanent link">&para;</a></h3>
+<ul>
+<li>启动时用 <code>fsys::JournalReader</code> 遍历所有日志帧。</li>
+<li>对每条记录，解码 tag+body，重建内存索引。</li>
+<li>遇到 CRC 错误或截断尾部停止，前面的记录有效。fsys 的 <code>JournalTailState</code> 区分干净关闭和撕裂写入。</li>
+<li>扫描前调用 <code>reader.advise_sequential()</code> 提示内核顺序访问模式（最佳努力，部分平台忽略）。</li>
+</ul>
+<h3 id="37-checkpoint">3.7 Checkpoint（快速重开）<a class="headerlink" href="#37-checkpoint" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>flush()</code> 只同步记录字节，不重写 header（避免在 Windows 上每个 fsync 都额外付出 header 写延迟）。</li>
+<li><code>checkpoint()</code> 重写文件 header 的 <code>tail_hint</code> 字段并 <code>fdatasync</code>。</li>
+<li>下次 <code>open</code> 时，恢复扫描从 <code>tail_hint</code> 位置开始而非文件开头，跳过大量历史日志。</li>
+<li><code>Inner::Drop</code> 尝试 checkpoint 作为兜底，但 <code>Drop</code> 不能返回错误，因此依赖快速重开的调用者应显式调用 <code>checkpoint()</code>。</li>
+</ul>
+<h3 id="38-compaction">3.8 Compaction（在线压缩）<a class="headerlink" href="#38-compaction" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>compact_in_place()</code> 流程：</li>
+<li>快照每个命名空间的存活记录（遍历内存索引 + mmap 读取）。</li>
+<li>写入临时文件 <code>&lt;path&gt;.compact.tmp</code>，只包含存活记录。</li>
+<li><code>fdatasync</code> 临时文件。</li>
+<li>原子交换：<code>Store::swap_underlying</code> 将临时文件 rename 为正式路径。旧 <code>Arc&lt;Mmap&gt;</code> 读者继续有效直到释放。</li>
+<li>清空并重建所有命名空间的索引（recovery_scan）。</li>
+<li>失败时原始文件不受影响，临时文件被清理。</li>
+</ul>
+<h3 id="39-backup">3.9 Backup（原子备份）<a class="headerlink" href="#39-backup" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>backup_to(target)</code> 流程：</li>
+<li>快照所有命名空间的存活记录。</li>
+<li>写入 <code>&lt;target&gt;.backup.tmp</code>。</li>
+<li><code>fdatasync</code>。</li>
+<li>原子 rename 到 <code>target</code>（跨平台：同文件系统 <code>std::fs::rename</code> 是原子的）。</li>
+<li>结果是一个自包含的可打开数据库文件（非 dump 格式）。</li>
+<li>拒绝备份到自身路径（canonical path 校验 + symlink 安全检查）。</li>
+</ul>
+<h3 id="310">3.10 加密<a class="headerlink" href="#310" title="Permanent link">&para;</a></h3>
+<ul>
+<li>支持 AES-256-GCM 或 ChaCha20-Poly1305。</li>
+<li>密钥来源：raw 32-byte key（<code>encryption_key</code>）或 Argon2id passphrase 派生（<code>encryption_passphrase</code>），<strong>互斥</strong>。</li>
+<li>每个记录独立随机 nonce（12 bytes），AEAD 加密后写入日志。</li>
+<li>元数据侧写 <code>.meta</code> 存储盐（passphrase 模式）和验证块（加密的固定字符串，60 bytes = 12 nonce + 32 密文 + 16 tag）。</li>
+<li>打开时验证块解密比对，错误返回 <code>EncryptionKeyMismatch</code>。</li>
+<li>离线工具：<code>enable_encryption</code>、<code>disable_encryption</code>、<code>rotate_encryption_key</code>，通过流式复制重写整个文件。</li>
+<li>密钥用 <code>zeroize::Zeroizing&lt;[u8; 32]&gt;</code> 包装，drop 时自动清零。</li>
+</ul>
+<h3 id="311">3.11 异步接口<a class="headerlink" href="#311" title="Permanent link">&para;</a></h3>
+<ul>
+<li>所有 I/O 操作通过 <code>tokio::task::spawn_blocking</code> 提交到阻塞线程池。每次调用 clone <code>Arc&lt;Emdb&gt;</code> 和 key/value bytes 到闭包中。</li>
+<li>提供 <code>AsyncEmdb</code> 和 <code>AsyncNamespace</code>，方法签名返回 <code>Future</code>。</li>
+<li><code>AsyncEmdb::sync_handle()</code> 可获取底层同步句柄，用于延迟敏感的热路径（避免 spawn_blocking 开销）。</li>
+<li>迭代器有两种变体：</li>
+<li>急切版本（<code>iter</code>、<code>keys</code>、<code>range</code> …）收集全部结果到 <code>Vec</code>。</li>
+<li>流式版本（<code>iter_stream</code>、<code>range_stream</code> …）使用 <code>tokio_stream::ReceiverStream</code> + 有界 mpsc 通道（容量 64）在阻塞任务和异步任务间传递记录，支持背压。飞行中内存受通道深度限制，不随命名空间大小增长。</li>
+<li><code>EmdbBuilder::build_async()</code> 通过 <code>spawn_blocking</code> 执行文件打开和恢复扫描，避免阻塞 async 调度器。</li>
+</ul>
+<h3 id="312">3.12 跨进程锁<a class="headerlink" href="#312" title="Permanent link">&para;</a></h3>
+<ul>
+<li>每个数据库路径有一个 <code>&lt;path&gt;.lock</code> 侧写文件，通过 <code>fs4</code> 获得独占锁。</li>
+<li>另有一个 <code>&lt;path&gt;.lock-meta</code> 文件存储持有者 PID、获取时间、版本。</li>
+<li>提供 <code>Emdb::lock_holder</code> 读取元数据，<code>Emdb::break_lock</code> 强制删除锁文件（需人工确认持有进程已死）。</li>
+</ul>
+<h3 id="313">3.13 事务<a class="headerlink" href="#313" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>Transaction</code> 使用 <code>BTreeMap&lt;Vec&lt;u8&gt;, Staged&gt;</code> overlay。</li>
+<li><code>Staged</code> 枚举：<code>Insert { value: Vec&lt;u8&gt;, expires_at: u64 }</code> / <code>Remove</code>。</li>
+<li><strong>Read-your-writes</strong>：事务内 <code>get</code> 先查 overlay，未命中则查底层 Engine。</li>
+<li><strong>Commit</strong>：insert 聚合为 <code>Vec&lt;(key, value, expires_at)&gt;</code> 走 <code>engine.insert_many()</code>，remove 走单个 <code>engine.remove()</code>。</li>
+<li><strong>非全有或全无原子</strong>：单条记录原子（per-record CRC），但崩溃在 commit 中间会留下部分记录可见。需要真正原子性的调用者须自行安排。</li>
+</ul>
+<h3 id="314-focus">3.14 Focus（嵌套键操作）<a class="headerlink" href="#314-focus" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>nested</code> feature 提供 <code>Focus</code> 作用域句柄和 <code>group</code>/<code>delete_group</code> 方法。</li>
+<li><code>Emdb::focus("prefix")</code> 返回 <code>Focus</code>，自动为所有键添加 <code>prefix.</code> 前缀。</li>
+<li><code>Emdb::group("prefix")</code> 返回所有 <code>prefix.*</code> 键值对。</li>
+<li><code>Emdb::delete_group("prefix")</code> 删除所有 <code>prefix.*</code> 键并返回删除数量。</li>
+<li>内部使用点分隔前缀 + 全命名空间扫描过滤（无独立索引）。</li>
+</ul>
+<h3 id="315-ttl">3.15 TTL<a class="headerlink" href="#315-ttl" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>Ttl</code> 枚举：<code>Default</code>（使用 builder 的 <code>default_ttl</code>）/ <code>Never</code> / <code>After(Duration)</code>。</li>
+<li><code>insert_with_ttl(key, value, ttl)</code> 显式设置过期时间。</li>
+<li><code>ttl(key)</code> 查询剩余 TTL。</li>
+<li>打开时执行 <code>sweep_expired()</code> 清理过期记录。</li>
+<li>过期检查在读取时惰性执行（<code>is_expired</code> 检查 <code>expires_at</code>）。</li>
+</ul>
+<h2 id="4">4. 磁盘布局<a class="headerlink" href="#4" title="Permanent link">&para;</a></h2>
+<h3 id="41">4.1 日志文件（<path>）<a class="headerlink" href="#41" title="Permanent link">&para;</a></h3>
+<p>采用 fsys 帧格式：
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>[magic:4][length:4][payload:length][crc:4]
+</code></pre></div>
+- magic = <code>0x46535901</code>（<code>fsys</code> 魔数，大端序）。
+- payload 是 emdb 记录体：<code>[tag:1][body:?]</code>。
+- 记录 tag 字节：
+  - bit 0..6：kind（0=Insert, 1=Remove, 2=NamespaceName）
+  - bit 7：encrypted flag（<code>0x80</code>）
+- 记录体（未加密）：
+  - Insert: <code>ns_id(u32) key_len(u32) key value_len(u32) value expires_at(u64)</code>
+  - Remove: <code>ns_id(u32) key_len(u32) key</code>
+  - NamespaceName: <code>ns_id(u32) name_len(u32) name</code>
+- 所有多字节字段为小端序（<code>to_le_bytes</code>）。
+- 加密时 body 变为 <code>[nonce:12][ciphertext+tag:16]</code>，ciphertext 是上述 plaintext 的 AEAD 结果。
+- fsys 帧开销固定 12 bytes（4 magic + 4 length + 4 CRC）。</p>
+<h3 id="42-meta">4.2 元数据侧写（<path>.meta）<a class="headerlink" href="#42-meta" title="Permanent link">&para;</a></h3>
+<p>固定 112 字节：
+| 偏移 | 字段 | 说明 |
+|------|------|------|
+| 0 | magic (16) | <code>b"EMDB-META\0\0\0\0\0\0\0"</code> |
+| 16 | format_ver (4) | 当前为 1 |
+| 20 | flags (4) | 加密标志（bit 0）、密码选择标志（ChaCha20 bit） |
+| 24 | created_at_ms (8) | 创建时间（Unix 毫秒） |
+| 32 | encryption_salt (16) | Argon2id 盐（非 passphrase 模式全零） |
+| 48 | encryption_verify (60) | 验证块密文（12 nonce + 32 密文 + 16 tag） |
+| 108 | body_crc (4) | 前 108 字节的 CRC32 |</p>
+<h3 id="43">4.3 锁文件及元信息<a class="headerlink" href="#43" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>&lt;path&gt;.lock</code>：空文件，持有 flock/LockFileEx 锁。</li>
+<li><code>&lt;path&gt;.lock-meta</code>：文本文件，内容：
+  <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>emdb-lock v1
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>pid=&lt;pid&gt;
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>acquired_at=&lt;unix-ms&gt;
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>crate_version=&lt;semver&gt;
+</code></pre></div></li>
+</ul>
+<h3 id="44">4.4 临时文件<a class="headerlink" href="#44" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>&lt;path&gt;.compact.tmp</code>：compaction 过程中的临时文件，成功后 rename 为正式路径。</li>
+<li><code>&lt;target&gt;.backup.tmp</code>：backup 过程中的临时文件，成功后 rename 为目标路径。</li>
+<li><code>emdb-mem-{pid}-{counter}-{nanos}-{tid}.emdb</code>：<code>open_in_memory()</code> 生成的临时文件，最后一个 handle drop 时删除。</li>
+</ul>
+<h2 id="5-api">5. 重要 API 示例<a class="headerlink" href="#5-api" title="Permanent link">&para;</a></h2>
+<h3 id="51">5.1 基本使用<a class="headerlink" href="#51" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="k">use</span><span class="w"> </span><span class="n">emdb</span><span class="p">::</span><span class="n">Emdb</span><span class="p">;</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="kd">let</span><span class="w"> </span><span class="n">db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Emdb</span><span class="p">::</span><span class="n">open_in_memory</span><span class="p">();</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="n">db</span><span class="p">.</span><span class="n">insert</span><span class="p">(</span><span class="s">&quot;key&quot;</span><span class="p">,</span><span class="w"> </span><span class="s">&quot;value&quot;</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="fm">assert_eq!</span><span class="p">(</span><span class="n">db</span><span class="p">.</span><span class="n">get</span><span class="p">(</span><span class="s">&quot;key&quot;</span><span class="p">)</span><span class="o">?</span><span class="p">,</span><span class="w"> </span><span class="nb">Some</span><span class="p">(</span><span class="s">b&quot;value&quot;</span><span class="p">.</span><span class="n">to_vec</span><span class="p">()));</span>
+</code></pre></div>
+<h3 id="52">5.2 范围扫描（需开启）<a class="headerlink" href="#52" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kd">let</span><span class="w"> </span><span class="n">db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Emdb</span><span class="p">::</span><span class="n">builder</span><span class="p">()</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="w">    </span><span class="p">.</span><span class="n">enable_range_scans</span><span class="p">(</span><span class="kc">true</span><span class="p">)</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">    </span><span class="p">.</span><span class="n">build</span><span class="p">()</span><span class="o">?</span><span class="p">;</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="n">db</span><span class="p">.</span><span class="n">insert</span><span class="p">(</span><span class="s">&quot;user:001&quot;</span><span class="p">,</span><span class="w"> </span><span class="s">&quot;alice&quot;</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="n">db</span><span class="p">.</span><span class="n">insert</span><span class="p">(</span><span class="s">&quot;user:002&quot;</span><span class="p">,</span><span class="w"> </span><span class="s">&quot;bob&quot;</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="kd">let</span><span class="w"> </span><span class="n">users</span><span class="p">:</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">_</span><span class="o">&gt;</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">db</span><span class="p">.</span><span class="n">range</span><span class="p">(</span><span class="s">&quot;user:&quot;</span><span class="o">..</span><span class="s">&quot;user;&quot;</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+</code></pre></div>
+<h3 id="53">5.3 命名空间<a class="headerlink" href="#53" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kd">let</span><span class="w"> </span><span class="n">ns</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">db</span><span class="p">.</span><span class="n">namespace</span><span class="p">(</span><span class="s">&quot;sessions&quot;</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="n">ns</span><span class="p">.</span><span class="n">insert</span><span class="p">(</span><span class="s">&quot;token123&quot;</span><span class="p">,</span><span class="w"> </span><span class="s">&quot;data&quot;</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="fm">assert_eq!</span><span class="p">(</span><span class="n">ns</span><span class="p">.</span><span class="n">len</span><span class="p">()</span><span class="o">?</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">);</span>
+</code></pre></div>
+<h3 id="54">5.4 事务（非原子批量）<a class="headerlink" href="#54" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="n">db</span><span class="p">.</span><span class="n">transaction</span><span class="p">(</span><span class="o">|</span><span class="n">tx</span><span class="o">|</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">    </span><span class="n">tx</span><span class="p">.</span><span class="n">insert</span><span class="p">(</span><span class="s">&quot;a&quot;</span><span class="p">,</span><span class="w"> </span><span class="s">&quot;1&quot;</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">    </span><span class="n">tx</span><span class="p">.</span><span class="n">insert</span><span class="p">(</span><span class="s">&quot;b&quot;</span><span class="p">,</span><span class="w"> </span><span class="s">&quot;2&quot;</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">    </span><span class="n">tx</span><span class="p">.</span><span class="n">remove</span><span class="p">(</span><span class="s">&quot;c&quot;</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">val</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">tx</span><span class="p">.</span><span class="n">get</span><span class="p">(</span><span class="s">&quot;a&quot;</span><span class="p">)</span><span class="o">?</span><span class="p">;</span><span class="w"> </span><span class="c1">// read-your-writes</span>
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="w">    </span><span class="fm">assert_eq!</span><span class="p">(</span><span class="n">val</span><span class="p">,</span><span class="w"> </span><span class="nb">Some</span><span class="p">(</span><span class="s">b&quot;1&quot;</span><span class="p">.</span><span class="n">to_vec</span><span class="p">()));</span>
+<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="w">    </span><span class="nb">Ok</span><span class="p">(())</span>
+<a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="p">})</span><span class="o">?</span><span class="p">;</span>
+</code></pre></div>
+<h3 id="55-encrypt">5.5 加密（启用 <code>encrypt</code> 特征）<a class="headerlink" href="#55-encrypt" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="k">use</span><span class="w"> </span><span class="n">emdb</span><span class="p">::{</span><span class="n">Emdb</span><span class="p">,</span><span class="w"> </span><span class="n">EncryptionInput</span><span class="p">};</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="c1">// Raw key 模式</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="kd">let</span><span class="w"> </span><span class="n">db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Emdb</span><span class="p">::</span><span class="n">builder</span><span class="p">()</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="w">    </span><span class="p">.</span><span class="n">encryption_key</span><span class="p">([</span><span class="mi">0</span><span class="k">u8</span><span class="p">;</span><span class="w"> </span><span class="mi">32</span><span class="p">])</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="w">    </span><span class="p">.</span><span class="n">build</span><span class="p">()</span><span class="o">?</span><span class="p">;</span>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="c1">// Passphrase 模式（Argon2id 派生）</span>
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="kd">let</span><span class="w"> </span><span class="n">db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Emdb</span><span class="p">::</span><span class="n">builder</span><span class="p">()</span>
+<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="w">    </span><span class="p">.</span><span class="n">encryption_passphrase</span><span class="p">(</span><span class="s">&quot;my-secret&quot;</span><span class="p">)</span>
+<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="w">    </span><span class="p">.</span><span class="n">build</span><span class="p">()</span><span class="o">?</span><span class="p">;</span>
+</code></pre></div>
+<h3 id="56">5.6 异步<a class="headerlink" href="#56" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="k">use</span><span class="w"> </span><span class="n">emdb</span><span class="p">::</span><span class="n">AsyncEmdb</span><span class="p">;</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="kd">let</span><span class="w"> </span><span class="n">db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">AsyncEmdb</span><span class="p">::</span><span class="n">open</span><span class="p">(</span><span class="s">&quot;/path/to/db&quot;</span><span class="p">).</span><span class="k">await</span><span class="o">?</span><span class="p">;</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="n">db</span><span class="p">.</span><span class="n">insert</span><span class="p">(</span><span class="s">&quot;key&quot;</span><span class="p">,</span><span class="w"> </span><span class="s">&quot;value&quot;</span><span class="p">).</span><span class="k">await</span><span class="o">?</span><span class="p">;</span>
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="kd">let</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">db</span><span class="p">.</span><span class="n">get</span><span class="p">(</span><span class="s">&quot;key&quot;</span><span class="p">).</span><span class="k">await</span><span class="o">?</span><span class="p">;</span>
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="c1">// 延迟敏感路径可使用同步句柄</span>
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="kd">let</span><span class="w"> </span><span class="n">sync</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">db</span><span class="p">.</span><span class="n">sync_handle</span><span class="p">();</span>
+<a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="n">sync</span><span class="p">.</span><span class="n">insert</span><span class="p">(</span><span class="s">&quot;hot-key&quot;</span><span class="p">,</span><span class="w"> </span><span class="s">&quot;hot-value&quot;</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+</code></pre></div>
+<h3 id="57">5.7 流式迭代（异步）<a class="headerlink" href="#57" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="kd">let</span><span class="w"> </span><span class="k">mut</span><span class="w"> </span><span class="n">stream</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">db</span><span class="p">.</span><span class="n">range_stream</span><span class="p">(</span><span class="s">&quot;a&quot;</span><span class="o">..</span><span class="s">&quot;z&quot;</span><span class="p">).</span><span class="k">await</span><span class="o">?</span><span class="p">;</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="k">while</span><span class="w"> </span><span class="kd">let</span><span class="w"> </span><span class="nb">Some</span><span class="p">((</span><span class="n">k</span><span class="p">,</span><span class="w"> </span><span class="n">v</span><span class="p">))</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">stream</span><span class="p">.</span><span class="n">next</span><span class="p">().</span><span class="k">await</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="w">    </span><span class="c1">// 每条记录到达时立即处理</span>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="p">}</span>
+</code></pre></div>
+<h3 id="58-ttl">5.8 TTL<a class="headerlink" href="#58-ttl" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="k">use</span><span class="w"> </span><span class="n">std</span><span class="p">::</span><span class="n">time</span><span class="p">::</span><span class="n">Duration</span><span class="p">;</span>
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="k">use</span><span class="w"> </span><span class="n">emdb</span><span class="p">::</span><span class="n">Ttl</span><span class="p">;</span>
+<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>
+<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="kd">let</span><span class="w"> </span><span class="n">db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Emdb</span><span class="p">::</span><span class="n">builder</span><span class="p">()</span>
+<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a><span class="w">    </span><span class="p">.</span><span class="n">default_ttl</span><span class="p">(</span><span class="n">Duration</span><span class="p">::</span><span class="n">from_secs</span><span class="p">(</span><span class="mi">60</span><span class="p">))</span>
+<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a><span class="w">    </span><span class="p">.</span><span class="n">build</span><span class="p">()</span><span class="o">?</span><span class="p">;</span>
+<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="n">db</span><span class="p">.</span><span class="n">insert_with_ttl</span><span class="p">(</span><span class="s">&quot;session&quot;</span><span class="p">,</span><span class="w"> </span><span class="s">&quot;token&quot;</span><span class="p">,</span><span class="w"> </span><span class="n">Ttl</span><span class="p">::</span><span class="n">After</span><span class="p">(</span><span class="n">Duration</span><span class="p">::</span><span class="n">from_secs</span><span class="p">(</span><span class="mi">300</span><span class="p">)))</span><span class="o">?</span><span class="p">;</span>
+<a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a><span class="kd">let</span><span class="w"> </span><span class="n">remaining</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">db</span><span class="p">.</span><span class="n">ttl</span><span class="p">(</span><span class="s">&quot;session&quot;</span><span class="p">)</span><span class="o">?</span><span class="p">;</span><span class="w"> </span><span class="c1">// Option&lt;Duration&gt;</span>
+</code></pre></div>
+<h3 id="59-checkpoint-compact-backup">5.9 Checkpoint / Compact / Backup<a class="headerlink" href="#59-checkpoint-compact-backup" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="n">db</span><span class="p">.</span><span class="n">flush</span><span class="p">()</span><span class="o">?</span><span class="p">;</span>
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="n">db</span><span class="p">.</span><span class="n">checkpoint</span><span class="p">()</span><span class="o">?</span><span class="p">;</span><span class="w">                   </span><span class="c1">// 持久化 tail_hint，加速下次 open</span>
+<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="n">db</span><span class="p">.</span><span class="n">compact</span><span class="p">()</span><span class="o">?</span><span class="p">;</span><span class="w">                      </span><span class="c1">// 重写仅存活记录，回收空间</span>
+<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="n">db</span><span class="p">.</span><span class="n">backup_to</span><span class="p">(</span><span class="n">Path</span><span class="p">::</span><span class="n">new</span><span class="p">(</span><span class="s">&quot;backup.emdb&quot;</span><span class="p">))</span><span class="o">?</span><span class="p">;</span>
+</code></pre></div>
+<h3 id="510-os">5.10 OS 感知路径解析<a class="headerlink" href="#510-os" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="kd">let</span><span class="w"> </span><span class="n">db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Emdb</span><span class="p">::</span><span class="n">builder</span><span class="p">()</span>
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="w">    </span><span class="p">.</span><span class="n">app_name</span><span class="p">(</span><span class="s">&quot;myapp&quot;</span><span class="p">)</span>
+<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="w">    </span><span class="p">.</span><span class="n">database_name</span><span class="p">(</span><span class="s">&quot;sessions.emdb&quot;</span><span class="p">)</span>
+<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a><span class="w">    </span><span class="p">.</span><span class="n">build</span><span class="p">()</span><span class="o">?</span><span class="p">;</span>
+<a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a><span class="c1">// Linux:   $XDG_DATA_HOME/myapp/sessions.emdb</span>
+<a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a><span class="c1">// macOS:   ~/Library/Application Support/myapp/sessions.emdb</span>
+<a id="__codelineno-12-7" name="__codelineno-12-7" href="#__codelineno-12-7"></a><span class="c1">// Windows: %LOCALAPPDATA%\myapp\sessions.emdb</span>
+</code></pre></div>
+<h3 id="511-focus">5.11 Focus（嵌套键）<a class="headerlink" href="#511-focus" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="kd">let</span><span class="w"> </span><span class="n">focus</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">db</span><span class="p">.</span><span class="n">focus</span><span class="p">(</span><span class="s">&quot;user:123&quot;</span><span class="p">);</span>
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="n">focus</span><span class="p">.</span><span class="n">insert</span><span class="p">(</span><span class="s">&quot;name&quot;</span><span class="p">,</span><span class="w"> </span><span class="s">&quot;Alice&quot;</span><span class="p">)</span><span class="o">?</span><span class="p">;</span><span class="w">  </span><span class="c1">// 实际键 = &quot;user:123.name&quot;</span>
+<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="n">focus</span><span class="p">.</span><span class="n">insert</span><span class="p">(</span><span class="s">&quot;age&quot;</span><span class="p">,</span><span class="w"> </span><span class="s">&quot;30&quot;</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+</code></pre></div>
+<h2 id="6">6. 性能特性<a class="headerlink" href="#6" title="Permanent link">&para;</a></h2>
+<ul>
+<li>未加密，单线程随机 get：80-200 ns。seqlock 读路径仅 3 次原子 load + acquire fence。</li>
+<li>未加密，单线程随机 insert（<code>OnEachFlush</code>）：250-400 ns（一次 <code>pwrite</code> + 索引更新）。</li>
+<li>加密后每个操作增加约 200-400 ns 的 AEAD 计算（AES-NI 下）。</li>
+<li>组提交将多个并发 flush 合并成一个 fsync。</li>
+<li><code>insert_many</code> 使用 fsys <code>append_batch</code>：一次 LSN 预留、一次 <code>pwrite</code>、一个堆分配。</li>
+<li>流式范围迭代内存与通道容量（默认 64 条记录）成比例，不随数据集大小增长。</li>
+<li>Linux io_uring SQPOLL 模式消除每提交的 <code>io_uring_enter</code> 系统调用。</li>
+<li>NVMe <code>F_SET_RW_HINT = Long</code> 减少 SSD GC 写放大。</li>
+<li>范围查询（SkipMap）无锁并发安全，insert + range_scan 可同时进行。</li>
+</ul>
+<h2 id="7">7. 配置与特征<a class="headerlink" href="#7" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Cargo feature</th>
+<th>默认</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ttl</code></td>
+<td>是</td>
+<td>记录级 TTL 支持。<code>insert_with_ttl</code>、<code>ttl()</code> 查询、打开时 <code>sweep_expired</code>。</td>
+</tr>
+<tr>
+<td><code>nested</code></td>
+<td>否</td>
+<td>点分隔前缀分组操作。<code>Focus</code> 句柄、<code>group()</code>、<code>delete_group()</code>。</td>
+</tr>
+<tr>
+<td><code>encrypt</code></td>
+<td>否</td>
+<td>AES-256-GCM / ChaCha20-Poly1305 加密。raw key 或 Argon2id passphrase。</td>
+</tr>
+<tr>
+<td><code>async</code></td>
+<td>否</td>
+<td><code>AsyncEmdb</code> / <code>AsyncNamespace</code> + 流式迭代器（依赖 tokio rt-multi-thread + tokio-stream）。</td>
+</tr>
+<tr>
+<td><code>bench-*</code></td>
+<td>否</td>
+<td>基准测试对比（dev-only，如 bench-rocksdb, bench-redis）。</td>
+</tr>
+</tbody>
+</table>
+<h3 id="71-emdbbuilder">7.1 EmdbBuilder 配置项<a class="headerlink" href="#71-emdbbuilder" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>.path(p)</code></td>
+<td>显式路径。与 OS 解析方法互斥。</td>
+</tr>
+<tr>
+<td><code>.app_name(name)</code></td>
+<td>OS 数据根下的子文件夹名。默认 <code>"emdb"</code>。</td>
+</tr>
+<tr>
+<td><code>.database_name(name)</code></td>
+<td>数据库文件名。默认 <code>"emdb-default.emdb"</code>。</td>
+</tr>
+<tr>
+<td><code>.data_root(root)</code></td>
+<td>覆盖 OS 数据根。主要用于测试/容器。</td>
+</tr>
+<tr>
+<td><code>.default_ttl(duration)</code></td>
+<td>全局默认 TTL（ttl feature）。</td>
+</tr>
+<tr>
+<td><code>.enable_range_scans(bool)</code></td>
+<td>启用 SkipMap 二级索引。</td>
+</tr>
+<tr>
+<td><code>.flush_policy(policy)</code></td>
+<td><code>OnEachFlush</code> / <code>Group</code> / <code>WriteThrough</code>。</td>
+</tr>
+<tr>
+<td><code>.iouring_sqpoll(idle_ms)</code></td>
+<td>Linux io_uring SQPOLL 空闲窗口（毫秒）。</td>
+</tr>
+<tr>
+<td><code>.encryption_key([u8;32])</code></td>
+<td>Raw AES-256 密钥（encrypt feature）。</td>
+</tr>
+<tr>
+<td><code>.encryption_passphrase(s)</code></td>
+<td>Argon2id passphrase（encrypt feature）。</td>
+</tr>
+<tr>
+<td><code>.cipher(cipher)</code></td>
+<td>选择 AEAD 密码（encrypt feature）。</td>
+</tr>
+</tbody>
+</table>
+<h2 id="8">8. 错误处理<a class="headerlink" href="#8" title="Permanent link">&para;</a></h2>
+<p>所有可能失败的操作返回 <code>Result&lt;T, Error&gt;</code>。<code>Error</code> 为 <code>#[non_exhaustive]</code> 枚举，包含：
+- <code>Io</code> -- 底层文件系统错误。
+- <code>Corrupted { offset, reason }</code> -- 日志损坏，带偏移和原因描述。
+- <code>InvalidConfig</code> -- 配置错误（如未开启范围扫描却调用 range、加密密钥互斥）。
+- <code>EncryptionKeyMismatch</code> -- 加密数据库密钥错误。
+- <code>LockBusy</code> -- 另一个进程持有锁。
+- <code>VersionMismatch</code> / <code>MagicMismatch</code> -- 文件格式不兼容。
+- <code>InvalidPath</code> -- 路径为空（nested 模块）。</p>
+<h2 id="9">9. 限制与注意事项<a class="headerlink" href="#9" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>单写入者模型</strong>：fsys journal 的 lock-free LSN 预留允许多线程并发 append，但外部不应有多个进程同时打开同一个数据库文件（依赖锁文件阻止，崩溃残留可用 <code>break_lock</code> 处理）。</li>
+<li><strong>无原子批量</strong>：事务只是批处理写入，崩溃可能使部分记录可见。单条记录本身是原子的（per-record CRC）。</li>
+<li><strong>加密开销</strong>：每个记录独立随机 nonce，写入额外 28 字节（12 nonce + 16 tag），增加一次加密/解密。密钥通过 <code>zeroize::Zeroizing</code> 保护。</li>
+<li><strong>异步模式开销</strong>：每个操作为 <code>spawn_blocking</code> + key/value clone，不适合极短延迟的读取。可使用 <code>sync_handle()</code> 回退到同步路径。</li>
+<li><strong>内存索引大小</strong>：每个键约需 40-60 字节（32-byte 槽位 + 开销）；启用 range_scans 大约翻倍（SkipMap 节点）。千万级键可能需要几百 MB RAM。</li>
+<li><strong>Windows 支持</strong>：完整支持，但 mmap 重命名限制需要谨慎处理（compaction 通过原子交换解决）。</li>
+<li><strong>Ephemeral 模式</strong>：<code>open_in_memory()</code> 实际创建临时文件（非纯内存），最后一个 handle drop 时删除。</li>
+<li><strong>Group FlushPolicy</strong>：v0.9 中 <code>Group</code> 与 <code>OnEachFlush</code> 行为相同，仅保留源码兼容。之前的 <code>max_wait/max_batch</code> 参数已移除。</li>
+</ul>
+<h2 id="10">10. 代码结构索引<a class="headerlink" href="#10" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>文件路径</th>
+<th>主要类型 / 功能</th>
+<th>行数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>lib.rs</code></td>
+<td>入口，公共 API 导出，严格 lint profile</td>
+<td>~300</td>
+</tr>
+<tr>
+<td><code>db.rs</code></td>
+<td><code>Emdb</code>, <code>Inner</code>, <code>EmdbIter</code>, <code>EmdbKeyIter</code>, <code>EmdbRangeIter</code></td>
+<td>~850</td>
+</tr>
+<tr>
+<td><code>builder.rs</code></td>
+<td><code>EmdbBuilder</code>，path/ttl/encryption/io_uring 配置</td>
+<td>~240</td>
+</tr>
+<tr>
+<td><code>namespace.rs</code></td>
+<td><code>Namespace</code>, <code>NamespaceIter</code>, <code>NamespaceKeyIter</code>, <code>NamespaceRangeIter</code></td>
+<td>~300</td>
+</tr>
+<tr>
+<td><code>transaction.rs</code></td>
+<td><code>Transaction</code>, <code>Staged</code> 枚举，BTreeMap overlay</td>
+<td>~130</td>
+</tr>
+<tr>
+<td><code>ttl.rs</code></td>
+<td><code>Ttl</code> 枚举（Default/Never/After），过期计算辅助</td>
+<td>~100</td>
+</tr>
+<tr>
+<td><code>value_ref.rs</code></td>
+<td><code>ValueRef</code>（mmap slice 或 owned Vec）</td>
+<td>~80</td>
+</tr>
+<tr>
+<td><code>lockfile.rs</code></td>
+<td><code>LockFile</code>, <code>LockHolder</code>，跨进程文件锁</td>
+<td>~200</td>
+</tr>
+<tr>
+<td><code>error.rs</code></td>
+<td><code>Error</code>（<code>#[non_exhaustive]</code>），<code>Result</code></td>
+<td>~80</td>
+</tr>
+<tr>
+<td><code>data_dir.rs</code></td>
+<td>平台默认路径解析（Linux/macOS/Windows）</td>
+<td>~80</td>
+</tr>
+<tr>
+<td><code>stats.rs</code></td>
+<td><code>EmdbStats</code>（<code>#[non_exhaustive]</code> Copy 结构体）</td>
+<td>~65</td>
+</tr>
+<tr>
+<td><code>nested.rs</code></td>
+<td><code>Focus</code>（仅 <code>nested</code> feature），<code>group</code>/<code>delete_group</code></td>
+<td>~200</td>
+</tr>
+<tr>
+<td><code>encryption.rs</code></td>
+<td>AES-256-GCM / ChaCha20-Poly1305 加密上下文</td>
+<td>~200</td>
+</tr>
+<tr>
+<td><code>encryption_admin.rs</code></td>
+<td><code>enable_encryption</code>/<code>disable_encryption</code>/<code>rotate_encryption_key</code></td>
+<td>~300</td>
+</tr>
+<tr>
+<td><code>storage/mod.rs</code></td>
+<td>导出 <code>Engine</code>, <code>EngineConfig</code>, <code>FlushPolicy</code> 等</td>
+<td>~30</td>
+</tr>
+<tr>
+<td><code>storage/engine.rs</code></td>
+<td><code>Engine</code>, <code>NamespaceRuntime</code>, 恢复/压缩/备份</td>
+<td>~1628</td>
+</tr>
+<tr>
+<td><code>storage/store.rs</code></td>
+<td><code>Store</code>，fsys journal + mmap 封装</td>
+<td>~563</td>
+</tr>
+<tr>
+<td><code>storage/index.rs</code></td>
+<td><code>Index</code>，64-shard seqlock 开放寻址哈希表</td>
+<td>~1000</td>
+</tr>
+<tr>
+<td><code>storage/format.rs</code></td>
+<td><code>RecordView</code>/<code>OwnedRecord</code>，记录编解码</td>
+<td>~470</td>
+</tr>
+<tr>
+<td><code>storage/meta.rs</code></td>
+<td><code>.meta</code> 侧写文件读写（112 bytes）</td>
+<td>~150</td>
+</tr>
+<tr>
+<td><code>storage/flush.rs</code></td>
+<td><code>FlushPolicy</code> 枚举</td>
+<td>~60</td>
+</tr>
+<tr>
+<td><code>async_impl.rs</code></td>
+<td><code>AsyncEmdb</code>, <code>AsyncNamespace</code>，流式迭代器</td>
+<td>~600</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<p><em>本文档对应 emdb 代码版本：v0.9.6+（2026，基于 <code>crates/emdb/src/</code> 全部 23 个文件逐行审校）。</em></p>
+<hr />
+<h1 id="pks-db">PKS-DB 底座增强设计<a class="headerlink" href="#pks-db" title="Permanent link">&para;</a></h1>
+<blockquote>
+<p>基于 12 篇论文/技术方案的验证结果，结合 PKS-DB 的定位（嵌入式 AI-Agent 原生存储引擎），制定完整的增强路径。</p>
+<p>核心思想：<strong>Bitcask 不变，Region 分区增强，封印时优化，协议层智能。</strong></p>
+<p>Tidehunter (arXiv 2602, 2026) 论文证实 Bitcask 的"永续 WAL"架构（append-only log 即永久存储 + 内存索引指向日志偏移）在大值场景下达到 830K writes/s，是 RocksDB 的 8.4 倍。emdb 已实现了这个架构。</p>
+</blockquote>
+<h2 id="11">11. 架构总览：十层底座<a class="headerlink" href="#11" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a> ┌──────────────────────────────────────────────────────────────┐
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a> │                    DSQP v0.5 Protocol                         │
+<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a> │  多表 filters / 聚合 / 事务 / 扁平前缀响应                      │
+<a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a> └───────────────────────────┬──────────────────────────────────┘
+<a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a>                             │
+<a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a> ┌───────────────────────────▼──────────────────────────────────┐
+<a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a> │                  查询引擎层                                     │
+<a id="__codelineno-14-8" name="__codelineno-14-8" href="#__codelineno-14-8"></a> │  Planner（计划缓存） → Fast/Slow Path → DsqpExecutor           │
+<a id="__codelineno-14-9" name="__codelineno-14-9" href="#__codelineno-14-9"></a> └───────────────────────────┬──────────────────────────────────┘
+<a id="__codelineno-14-10" name="__codelineno-14-10" href="#__codelineno-14-10"></a>                             │
+<a id="__codelineno-14-11" name="__codelineno-14-11" href="#__codelineno-14-11"></a> ┌───────────────────────────▼──────────────────────────────────┐
+<a id="__codelineno-14-12" name="__codelineno-14-12" href="#__codelineno-14-12"></a> │                  Schema + 关系图层                              │
+<a id="__codelineno-14-13" name="__codelineno-14-13" href="#__codelineno-14-13"></a> │  EntitySchema / EntityRegistry / Floyd-Warshall               │
+<a id="__codelineno-14-14" name="__codelineno-14-14" href="#__codelineno-14-14"></a> └───────────────────────────┬──────────────────────────────────┘
+<a id="__codelineno-14-15" name="__codelineno-14-15" href="#__codelineno-14-15"></a>                             │
+<a id="__codelineno-14-16" name="__codelineno-14-16" href="#__codelineno-14-16"></a> ┌───────────────────────────▼──────────────────────────────────┐
+<a id="__codelineno-14-17" name="__codelineno-14-17" href="#__codelineno-14-17"></a> │                  索引增强层                                     │
+<a id="__codelineno-14-18" name="__codelineno-14-18" href="#__codelineno-14-18"></a> │  Zone Map（Stripe 级剪枝）+ Field Index（Roaring Bitmap）       │
+<a id="__codelineno-14-19" name="__codelineno-14-19" href="#__codelineno-14-19"></a> │  + Dead Map（位图废弃标记）+ Plan Cache（模式指纹）              │
+<a id="__codelineno-14-20" name="__codelineno-14-20" href="#__codelineno-14-20"></a> └───────────────────────────┬──────────────────────────────────┘
+<a id="__codelineno-14-21" name="__codelineno-14-21" href="#__codelineno-14-21"></a>                             │
+<a id="__codelineno-14-22" name="__codelineno-14-22" href="#__codelineno-14-22"></a> ┌───────────────────────────▼──────────────────────────────────┐
+<a id="__codelineno-14-23" name="__codelineno-14-23" href="#__codelineno-14-23"></a> │                  Region 管理层                                 │
+<a id="__codelineno-14-24" name="__codelineno-14-24" href="#__codelineno-14-24"></a> │  Namespace → [R0(sealed)][R1(sealed)][R2(active)]             │
+<a id="__codelineno-14-25" name="__codelineno-14-25" href="#__codelineno-14-25"></a> │  封印时优化：Zone Map 构建 / Field Index 构建 / KV 按需分离     │
+<a id="__codelineno-14-26" name="__codelineno-14-26" href="#__codelineno-14-26"></a> └───────────────────────────┬──────────────────────────────────┘
+<a id="__codelineno-14-27" name="__codelineno-14-27" href="#__codelineno-14-27"></a>                             │
+<a id="__codelineno-14-28" name="__codelineno-14-28" href="#__codelineno-14-28"></a> ┌───────────────────────────▼──────────────────────────────────┐
+<a id="__codelineno-14-29" name="__codelineno-14-29" href="#__codelineno-14-29"></a> │                  KV 分离层（可选）                              │
+<a id="__codelineno-14-30" name="__codelineno-14-30" href="#__codelineno-14-30"></a> │  大 value → 独立 vLog segment                                  │
+<a id="__codelineno-14-31" name="__codelineno-14-31" href="#__codelineno-14-31"></a> │  小 value → 内联保持不变                                       │
+<a id="__codelineno-14-32" name="__codelineno-14-32" href="#__codelineno-14-32"></a> │  封印时按需搬移，写入零开销                                     │
+<a id="__codelineno-14-33" name="__codelineno-14-33" href="#__codelineno-14-33"></a> └───────────────────────────┬──────────────────────────────────┘
+<a id="__codelineno-14-34" name="__codelineno-14-34" href="#__codelineno-14-34"></a>                             │
+<a id="__codelineno-14-35" name="__codelineno-14-35" href="#__codelineno-14-35"></a> ┌───────────────────────────▼──────────────────────────────────┐
+<a id="__codelineno-14-36" name="__codelineno-14-36" href="#__codelineno-14-36"></a> │                  变更推送层                                     │
+<a id="__codelineno-14-37" name="__codelineno-14-37" href="#__codelineno-14-37"></a> │  observe/subscribe：WAL tail 追踪 + broadcast 通道             │
+<a id="__codelineno-14-38" name="__codelineno-14-38" href="#__codelineno-14-38"></a> └───────────────────────────┬──────────────────────────────────┘
+<a id="__codelineno-14-39" name="__codelineno-14-39" href="#__codelineno-14-39"></a>                             │
+<a id="__codelineno-14-40" name="__codelineno-14-40" href="#__codelineno-14-40"></a> ┌───────────────────────────▼──────────────────────────────────┐
+<a id="__codelineno-14-41" name="__codelineno-14-41" href="#__codelineno-14-41"></a> │                  安全层                                        │
+<a id="__codelineno-14-42" name="__codelineno-14-42" href="#__codelineno-14-42"></a> │  AES-256-GCM / ChaCha20-Poly1305 / SM4-GCM（信创）            │
+<a id="__codelineno-14-43" name="__codelineno-14-43" href="#__codelineno-14-43"></a> └───────────────────────────┬──────────────────────────────────┘
+<a id="__codelineno-14-44" name="__codelineno-14-44" href="#__codelineno-14-44"></a>                             │
+<a id="__codelineno-14-45" name="__codelineno-14-45" href="#__codelineno-14-45"></a> ┌───────────────────────────▼──────────────────────────────────┐
+<a id="__codelineno-14-46" name="__codelineno-14-46" href="#__codelineno-14-46"></a> │                  emdb 核心（完全不变）                           │
+<a id="__codelineno-14-47" name="__codelineno-14-47" href="#__codelineno-14-47"></a> │  64-shard seqlock 哈希 / mmap 零拷贝 / fsys lock-free LSN     │
+<a id="__codelineno-14-48" name="__codelineno-14-48" href="#__codelineno-14-48"></a> │  SkipMap 范围查询 / append-only journal / compact / backup    │
+<a id="__codelineno-14-49" name="__codelineno-14-49" href="#__codelineno-14-49"></a> └──────────────────────────────────────────────────────────────┘
+</code></pre></div>
+<h2 id="12">12. 核心决策矩阵<a class="headerlink" href="#12" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>设计维度</th>
+<th>emdb 现状</th>
+<th>PKS-DB 增强</th>
+<th>论文依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>主键点查</td>
+<td>64-shard seqlock 哈希，8-12ns</td>
+<td><strong>不变</strong></td>
+<td>无需改进，已是最优</td>
+</tr>
+<tr>
+<td>零拷贝读</td>
+<td>mmap 直达 offset</td>
+<td><strong>不变</strong></td>
+<td>Bitcask 模型核心优势</td>
+</tr>
+<tr>
+<td>写入路径</td>
+<td>fsys lock-free LSN 预留</td>
+<td><strong>不变</strong></td>
+<td>无 mutex，已是最优</td>
+</tr>
+<tr>
+<td>数据分区</td>
+<td>单一 journal 持续增长</td>
+<td><strong>新增</strong> Region 分区 + 容量封印</td>
+<td>HashKV (ATC'18) 分区 GC</td>
+</tr>
+<tr>
+<td>大值 Compaction</td>
+<td>重写全部 value</td>
+<td><strong>新增</strong> KV 分离，封印时按需搬移</td>
+<td>WiscKey (FAST'16) + BVLSM (2025)</td>
+</tr>
+<tr>
+<td>查询剪枝</td>
+<td>不存在</td>
+<td><strong>新增</strong> Stripe 级 Zone Map</td>
+<td>Iceberg/Delta Lake 验证</td>
+</tr>
+<tr>
+<td>废弃管理</td>
+<td>全量 compact</td>
+<td><strong>新增</strong> Dead Map 位图 + Stripe 级 GC</td>
+<td>ByteStore Discard-Based GC (FAST'26)</td>
+</tr>
+<tr>
+<td>二级字段索引</td>
+<td>不存在</td>
+<td><strong>新增</strong> Roaring Bitmap（封印时构建）</td>
+<td>ARCADE (SIGMOD'25)</td>
+</tr>
+<tr>
+<td>多表 JOIN</td>
+<td>不存在</td>
+<td><strong>新增</strong> BFS/Floyd-Warshall + Hash Join</td>
+<td>DSQP v0.5</td>
+</tr>
+<tr>
+<td>查询计划缓存</td>
+<td>不存在</td>
+<td><strong>新增</strong> 模式指纹 → Arc\&lt;QueryPlan&gt;</td>
+<td>HIRE (ACM 2024) 模式缓存</td>
+</tr>
+<tr>
+<td>变更推送</td>
+<td>不存在</td>
+<td><strong>新增</strong> WAL tail 追踪 + broadcast</td>
+<td>ARCADE Continuous ASYNC</td>
+</tr>
+<tr>
+<td>Agent 记忆演化</td>
+<td>不存在</td>
+<td><strong>预留</strong> GEM 四算子接口</td>
+<td>GEM (arXiv 2605, 2026)</td>
+</tr>
+<tr>
+<td>向量检索</td>
+<td>不存在</td>
+<td><strong>不内置</strong>，MCP 工具层对接</td>
+<td>Google HTAP+V</td>
+</tr>
+<tr>
+<td>MVCC</td>
+<td>不存在</td>
+<td><strong>不引入</strong></td>
+<td>嵌入式场景无需求</td>
+</tr>
+<tr>
+<td>学习型索引</td>
+<td>不存在</td>
+<td><strong>不引入</strong></td>
+<td>EDBT'26：大内存下收益递减</td>
+</tr>
+<tr>
+<td>加密</td>
+<td>AES/ChaCha</td>
+<td><strong>新增</strong> SM4（信创）</td>
+<td>国密算法要求</td>
+</tr>
+</tbody>
+</table>
+<h2 id="13-region">13. Region 分区 + 封印时优化<a class="headerlink" href="#13-region" title="Permanent link">&para;</a></h2>
+<blockquote>
+<p>核心洞察：利用 PKS-DB 独有的信息（Schema 已知、表=Namespace、查询走 DSQP），将优化从热路径（写入）移到冷路径（封印时异步执行）。</p>
+</blockquote>
+<h3 id="131-region">13.1 Region 生命周期<a class="headerlink" href="#131-region" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>Active（写入中）
+<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>  │  保持 emdb 原有行为：append-only、O(1) 点查、mmap 零拷贝
+<a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>  │  容量达到阈值（record_count 或 size）时触发封印
+<a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a>  ▼
+<a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a>Closed（瞬时关闭，&lt;1ms）
+<a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a>  │  journal 设为只读，新写入路由到新的 Active Region
+<a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a>  │  查询正常处理（回退到全扫描）
+<a id="__codelineno-15-8" name="__codelineno-15-8" href="#__codelineno-15-8"></a>  ▼
+<a id="__codelineno-15-9" name="__codelineno-15-9" href="#__codelineno-15-9"></a>Optimizing（后台异步）
+<a id="__codelineno-15-10" name="__codelineno-15-10" href="#__codelineno-15-10"></a>  │  遍历记录构建 Zone Map（按 Stripe）
+<a id="__codelineno-15-11" name="__codelineno-15-11" href="#__codelineno-15-11"></a>  │  构建 Field Index（仅 indexed 字段）
+<a id="__codelineno-15-12" name="__codelineno-15-12" href="#__codelineno-15-12"></a>  │  初始化 Dead Map（空）
+<a id="__codelineno-15-13" name="__codelineno-15-13" href="#__codelineno-15-13"></a>  │  如果 value 平均大小 &gt; 阈值：异步搬移 value 到 vLog
+<a id="__codelineno-15-14" name="__codelineno-15-14" href="#__codelineno-15-14"></a>  ▼
+<a id="__codelineno-15-15" name="__codelineno-15-15" href="#__codelineno-15-15"></a>Sealed（优化完成）
+<a id="__codelineno-15-16" name="__codelineno-15-16" href="#__codelineno-15-16"></a>     查询使用 Zone Map 剪枝 + Field Index 精确定位
+<a id="__codelineno-15-17" name="__codelineno-15-17" href="#__codelineno-15-17"></a>     Dead Map 持续跟踪废弃记录
+</code></pre></div>
+<p><strong>关键</strong>：写入路径零额外开销。所有优化在封印时异步完成，不阻塞在线写入。</p>
+<h3 id="132-stripe-zone-map-icebergdelta-lake">13.2 Stripe 级 Zone Map（来自 Iceberg/Delta Lake）<a class="headerlink" href="#132-stripe-zone-map-icebergdelta-lake" title="Permanent link">&para;</a></h3>
+<p>Region 内部按固定间隔（如每 4096 条记录）切分为 Stripe。封印时遍历一次，为每个 Stripe 计算统计信息：</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>Region (64MB)
+<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>├── Stripe 0 (4MB): {&quot;age&quot;: [18, 45], &quot;city&quot;: [&quot;Beijing&quot;,&quot;Shanghai&quot;], &quot;status&quot;: [&quot;active&quot;]}
+<a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a>├── Stripe 1 (4MB): {&quot;age&quot;: [22, 65], &quot;city&quot;: [&quot;Guangzhou&quot;,&quot;Shenzhen&quot;], &quot;status&quot;: [&quot;active&quot;,&quot;inactive&quot;]}
+<a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a>├── Stripe 2 (4MB): {&quot;age&quot;: [30, 55], &quot;city&quot;: [&quot;Beijing&quot;,&quot;Hangzhou&quot;], &quot;status&quot;: [&quot;active&quot;]}
+<a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a>└── Stripe 3 (4MB): {&quot;age&quot;: [20, 70], &quot;city&quot;: [&quot;Shanghai&quot;,&quot;Chengdu&quot;], &quot;status&quot;: [&quot;inactive&quot;]}
+<a id="__codelineno-16-6" name="__codelineno-16-6" href="#__codelineno-16-6"></a>
+<a id="__codelineno-16-7" name="__codelineno-16-7" href="#__codelineno-16-7"></a>DSQP: { &quot;users&quot;: { &quot;age&quot;: { &quot;$gt&quot;: 60 } } }
+<a id="__codelineno-16-8" name="__codelineno-16-8" href="#__codelineno-16-8"></a>→ Stripe 0: max=45 → 跳过
+<a id="__codelineno-16-9" name="__codelineno-16-9" href="#__codelineno-16-9"></a>→ Stripe 1: max=65 → 可能命中 → 检查
+<a id="__codelineno-16-10" name="__codelineno-16-10" href="#__codelineno-16-10"></a>→ Stripe 2: max=55 → 跳过
+<a id="__codelineno-16-11" name="__codelineno-16-11" href="#__codelineno-16-11"></a>→ Stripe 3: max=70 → 可能命中 → 检查
+<a id="__codelineno-16-12" name="__codelineno-16-12" href="#__codelineno-16-12"></a>→ 只扫描 50% Stripe，而非整个 Region
+</code></pre></div>
+<p><strong>选择性构建</strong>：在 EntitySchema 中用 <code>zone_map: bool</code> 标记。只有有序字段（时间戳、自增 ID、枚举状态）建 Zone Map。UUID 等随机分布字段不建（min/max 覆盖全范围，剪枝无效）。</p>
+<p><strong>论文验证</strong>：Apache Iceberg 在生产环境证明文件级 Zone Map 可剪掉 60-90% 的数据文件。PKS-DB 在 Stripe 级别做同样的事。</p>
+<h3 id="133-dead-map-stripe-gc-bytestore-fast26">13.3 Dead Map + Stripe 级 GC（来自 ByteStore FAST'26）<a class="headerlink" href="#133-dead-map-stripe-gc-bytestore-fast26" title="Permanent link">&para;</a></h3>
+<p><strong>核心设计</strong>：</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a>Key Index（内存哈希）:
+<a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a>  key → IndexEntry { region_id: u16, offset: u64, epoch: u32 }
+<a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a>
+<a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a>更新 key 时:
+<a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a>  1. 新记录写入 Active Region（epoch++）
+<a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a>  2. 更新 Key Index 指向新位置
+<a id="__codelineno-17-7" name="__codelineno-17-7" href="#__codelineno-17-7"></a>  3. 旧 Region 的 dead_map 标记旧 offset
+</code></pre></div>
+<p><strong>Dead Map 的消费者不是点查</strong>（Key Index 总是指向最新位置），而是：
+- <strong>字段索引查询</strong>：Field Index 返回一批 row_id → 用 dead_map 过滤已废弃的
+- <strong>GC 决策</strong>：统计 Stripe 的废弃率决定是否重写</p>
+<p><strong>GC 粒度：Stripe 级（参考 ByteStore FAST'26）</strong></p>
+<p>ByteStore（字节跳动）的 Discard-Based GC 核心思想：不需要扫描整个 Region 判断存活，通过 discard 通知追踪废弃记录，只重写废弃率高的 Stripe。</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a>Region 0 (sealed):
+<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>  Stripe 0: 废弃率 80% → 重写（仅存活记录）
+<a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a>  Stripe 1: 废弃率 5%  → 不动
+<a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a>  Stripe 2: 废弃率 60% → 重写
+<a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a>  Stripe 3: 废弃率 2%  → 不动
+</code></pre></div>
+<p><strong>收益</strong>：避免全量 Compaction，只压缩"脏"Stripe。低废弃率的 Stripe 零 I/O。</p>
+<p><strong>阈值策略</strong>：
+- 废弃率 &lt; 30%：不压缩（Dead Map 标记即可）
+- 废弃率 30-70%：标记为"待压缩"，后台异步处理
+- 废弃率 &gt; 70%：优先压缩</p>
+<h3 id="134-namespace">13.4 双模式 Namespace<a class="headerlink" href="#134-namespace" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a>EntitySchema:
+<a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a>  table_name: &quot;users&quot;
+<a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a>  mode: &quot;region&quot;          ← Region 模式，支持 Zone Map + Field Index + Dead Map
+<a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a>  range_scan: false       ← 不启用 SkipMap
+<a id="__codelineno-19-5" name="__codelineno-19-5" href="#__codelineno-19-5"></a>
+<a id="__codelineno-19-6" name="__codelineno-19-6" href="#__codelineno-19-6"></a>EntitySchema:
+<a id="__codelineno-19-7" name="__codelineno-19-7" href="#__codelineno-19-7"></a>  table_name: &quot;events&quot;
+<a id="__codelineno-19-8" name="__codelineno-19-8" href="#__codelineno-19-8"></a>  mode: &quot;legacy&quot;          ← emdb 原始模式
+<a id="__codelineno-19-9" name="__codelineno-19-9" href="#__codelineno-19-9"></a>  range_scan: true        ← 启用 SkipMap，支持范围查询
+</code></pre></div>
+<p>二选一，不冲突。需要范围查询的表走 legacy 模式，需要 AI Agent 高效过滤的表走 region 模式。</p>
+<h3 id="135-region">13.5 多 Region 查询合并<a class="headerlink" href="#135-region" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a>DSQP 查询涉及 &quot;users&quot; 表:
+<a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a>  Region 0 (sealed): Zone Map 命中 → Field Index 返回 50 个 key
+<a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a>  Region 1 (sealed): Zone Map 命中 → Field Index 返回 30 个 key
+<a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a>  Region 2 (active): 全扫描 → 10 个 key
+<a id="__codelineno-20-5" name="__codelineno-20-5" href="#__codelineno-20-5"></a>
+<a id="__codelineno-20-6" name="__codelineno-20-6" href="#__codelineno-20-6"></a>合并策略:
+<a id="__codelineno-20-7" name="__codelineno-20-7" href="#__codelineno-20-7"></a>  1. Sealed Region 结果集已去重（每个 Region 内 key 唯一）
+<a id="__codelineno-20-8" name="__codelineno-20-8" href="#__codelineno-20-8"></a>  2. Active Region 结果通过 Key Index 版本号去重
+<a id="__codelineno-20-9" name="__codelineno-20-9" href="#__codelineno-20-9"></a>  3. 最终合并 = Sealed 结果 ∪ Active 结果
+</code></pre></div>
+<p>Region 数量通常 &lt; 50（64MB × 50 = 3.2GB），归并成本可忽略。</p>
+<h2 id="14-kv">14. KV 分离（封印时按需执行）<a class="headerlink" href="#14-kv" title="Permanent link">&para;</a></h2>
+<blockquote>
+<p>来自 WiscKey (FAST'16)、BVLSM (2025)、Tidehunter (arXiv 2602, 2026)。</p>
+<p>Bitcask 模型天然实现 KV 分离（key 在内存哈希，value 在 append-only log）。PKS-DB 的改进是<strong>大 value 进一步分离到独立 vLog</strong>，封印时按需执行。</p>
+</blockquote>
+<h3 id="141">14.1 分离策略<a class="headerlink" href="#141" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a>写入时（Active Region）:
+<a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a>  所有 value 内联存储，保持 emdb 原有性能
+<a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a>  → 小 value（&lt;4KB）：永久内联
+<a id="__codelineno-21-4" name="__codelineno-21-4" href="#__codelineno-21-4"></a>  → 大 value（≥4KB）：写入时内联，封印时考虑分离
+<a id="__codelineno-21-5" name="__codelineno-21-5" href="#__codelineno-21-5"></a>
+<a id="__codelineno-21-6" name="__codelineno-21-6" href="#__codelineno-21-6"></a>封印时（Optimizing 阶段）:
+<a id="__codelineno-21-7" name="__codelineno-21-7" href="#__codelineno-21-7"></a>  统计 value 平均大小:
+<a id="__codelineno-21-8" name="__codelineno-21-8" href="#__codelineno-21-8"></a>    如果 avg_value_size &gt; SEPARATION_THRESHOLD（如 4KB）:
+<a id="__codelineno-21-9" name="__codelineno-21-9" href="#__codelineno-21-9"></a>      异步搬移 value 到 vLog segment
+<a id="__codelineno-21-10" name="__codelineno-21-10" href="#__codelineno-21-10"></a>      Region 的 journal 只保留 key + vlog_ref = (segment_id, offset, len)
+<a id="__codelineno-21-11" name="__codelineno-21-11" href="#__codelineno-21-11"></a>      Region 大小缩小 10-60x
+<a id="__codelineno-21-12" name="__codelineno-21-12" href="#__codelineno-21-12"></a>    如果 avg_value_size &lt; SEPARATION_THRESHOLD:
+<a id="__codelineno-21-13" name="__codelineno-21-13" href="#__codelineno-21-13"></a>      不动，保持内联
+</code></pre></div>
+<p><strong>好处</strong>：写入路径零开销。分离决策在封印时基于实际数据特征做出，不是写入时的静态判断。</p>
+<h3 id="142-vlog">14.2 vLog 管理<a class="headerlink" href="#142-vlog" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a>vLog segment 结构:
+<a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a>  [value_len: u32][value: bytes][padding]
+<a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a>  每个 segment 固定大小（如 256MB）
+<a id="__codelineno-22-4" name="__codelineno-22-4" href="#__codelineno-22-4"></a>  Append-only，永不重写
+<a id="__codelineno-22-5" name="__codelineno-22-5" href="#__codelineno-22-5"></a>
+<a id="__codelineno-22-6" name="__codelineno-22-6" href="#__codelineno-22-6"></a>vLog GC:
+<a id="__codelineno-22-7" name="__codelineno-22-7" href="#__codelineno-22-7"></a>  当 Region 被压缩或废弃时，关联的 vLog segment 中的无引用 value 成为垃圾
+<a id="__codelineno-22-8" name="__codelineno-22-8" href="#__codelineno-22-8"></a>  基于 reference counting + epoch 回收
+<a id="__codelineno-22-9" name="__codelineno-22-9" href="#__codelineno-22-9"></a>  不阻塞读写
+</code></pre></div>
+<h3 id="143">14.3 性能影响<a class="headerlink" href="#143" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>内联（小 value）</th>
+<th>分离后（大 value）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>写入</td>
+<td>250-400ns（不变）</td>
+<td>250-400ns（写入时内联）</td>
+</tr>
+<tr>
+<td>点查</td>
+<td>8-12ns（不变）</td>
+<td>8-12ns + 1 次额外 mmap 读</td>
+</tr>
+<tr>
+<td>Compaction</td>
+<td>重写 key + value</td>
+<td><strong>只重写 key 部分</strong></td>
+</tr>
+<tr>
+<td>恢复扫描</td>
+<td>遍历全文件</td>
+<td><strong>只遍历 key_index</strong>（小 10-60x）</td>
+</tr>
+</tbody>
+</table>
+<h2 id="15-roaring-bitmap">15. 字段索引：Roaring Bitmap（封印时构建）<a class="headerlink" href="#15-roaring-bitmap" title="Permanent link">&para;</a></h2>
+<p><strong>论文验证</strong>：ARCADE (SIGMOD'25) 统一磁盘二级索引，读性能提升 7.4x。</p>
+<p><strong>PKS-DB 适配</strong>：
+- Active Region 不建字段索引（频繁写入，建了也得不停更新）
+- 封印时构建，Sealed Region 不可变，索引一次构建永不过期
+- 仅对 EntitySchema 中 <code>indexed: true</code> 的字段构建（默认 2-3 个字段）
+- <code>field_value → RoaringBitmap&lt;row_id&gt;</code> 映射
+- DSQP 的 <code>$and</code> / <code>$or</code> / <code>$not</code> 直接映射为 Bitmap 的 <code>intersection</code> / <code>union</code> / <code>difference</code>
+- <strong>不修改 emdb 存储格式</strong>，字段解析在索引层完成</p>
+<p><strong>修改点</strong>：<code>NamespaceRuntime</code> 新增 <code>field_indexes: HashMap&lt;String, FieldIndex&gt;</code></p>
+<h2 id="16">16. 查询计划缓存：模式指纹<a class="headerlink" href="#16" title="Permanent link">&para;</a></h2>
+<p><strong>论文验证</strong>：HIRE (ACM 2024) 证明混合负载下缓存查询模式可大幅减少重复计算。</p>
+<p><strong>PKS-DB 适配</strong>：
+- 指纹维度：<code>operation + tables + filter_schema + fields_projection + order_by_keys</code>
+- 缓存内容：<code>Arc&lt;QueryPlan&gt;</code>（JOIN 路径、索引访问方式、过滤器树）
+- 淘汰策略：LRU + 命中率反馈
+- <strong>不缓存值</strong>：值缓存是 Redis 的职责
+- EntitySchema 变更时通过 observe 机制主动失效</p>
+<h2 id="17-entityschema">17. EntitySchema + 关系图<a class="headerlink" href="#17-entityschema" title="Permanent link">&para;</a></h2>
+<p><strong>DSQP v0.5 原生设计</strong>：
+- 引擎启动时注册 <code>EntitySchema</code>（表名、字段定义、<code>indexed</code> 标记、<code>zone_map</code> 标记、<code>mode</code> 标记、<code>RelationDef</code>）
+- 根据 <code>RelationDef</code> 构建关系图，Floyd-Warshall 预计算所有表对最短路径
+- DSQP 请求只需指定表名 + 条件，引擎自动推导 JOIN 路径
+- <code>via</code> 字段消歧：当两表间存在多条关系路径时由 AI 指定</p>
+<h2 id="18-observesubscribe">18. observe/subscribe：变更流推送<a class="headerlink" href="#18-observesubscribe" title="Permanent link">&para;</a></h2>
+<p><strong>论文验证</strong>：ARCADE 的 ASYNC Query 在数据变更时自动重新执行。</p>
+<p><strong>PKS-DB 适配</strong>：
+- 利用 WAL tail 追踪：subscribe 线程监控 journal 的 LSN 推进
+- 新增记录时检查是否匹配已注册的 observe 过滤条件
+- 匹配时通过 <code>tokio::sync::broadcast</code> 推送变更事件
+- 推送内容为 <code>(table, key, operation, ValueRef)</code> — 扁平前缀格式
+- EntitySchema 变更时触发计划缓存失效</p>
+<h2 id="19">19. 舍弃的糟糠（逐项驳斥）<a class="headerlink" href="#19" title="Permanent link">&para;</a></h2>
+<h3 id="191-lsm-bitcask">19.1 舍弃：LSM 替代 Bitcask<a class="headerlink" href="#191-lsm-bitcask" title="Permanent link">&para;</a></h3>
+<p><strong>驳斥依据</strong>：
+1. Tidehunter (2026) 证实 Bitcask 的"永续 WAL"架构在大值场景下吞吐量是 RocksDB 的 8.4 倍
+2. emdb 已有 <code>compact_in_place</code> + <code>checkpoint</code>，原子交换而非 LSM 的层层合并
+3. LSM 的三大放大（写放大 10-30x、读放大、空间放大）对嵌入式场景致命
+4. RocksDB 的 C++ 依赖链与信创合规冲突</p>
+<h3 id="192-pgmrmi">19.2 舍弃：学习型索引（PGM/RMI）<a class="headerlink" href="#192-pgmrmi" title="Permanent link">&para;</a></h3>
+<p><strong>驳斥依据</strong>：
+1. emdb 哈希索引 O(1)（8-12ns），PGM 的 O(log log N) 无法超越
+2. EDBT'26 论文结论：学习型索引在大内存预算下收益递减</p>
+<h3 id="193">19.3 舍弃：向量索引原生集成<a class="headerlink" href="#193" title="Permanent link">&para;</a></h3>
+<p><strong>驳斥依据</strong>：
+1. Google HTAP+V (2025) 明确：向量处理应是独立 workload
+2. 嵌入式场景正确做法：MCP 工具层桥接外部向量库</p>
+<h3 id="194-mvcc-neurcc">19.4 舍弃：MVCC + NeurCC<a class="headerlink" href="#194-mvcc-neurcc" title="Permanent link">&para;</a></h3>
+<p><strong>驳斥依据</strong>：
+1. NeurCC 需要 RL 训练，不适合嵌入式引擎
+2. emdb 的 seqlock + RwLock 已满足 Agent 并发模式</p>
+<h3 id="195-storedrecord">19.5 舍弃：StoredRecord 结构化字段<a class="headerlink" href="#195-storedrecord" title="Permanent link">&para;</a></h3>
+<p><strong>驳斥依据</strong>：
+1. 修改磁盘格式破坏 mmap 零拷贝路径
+2. 字段解析应在索引层完成，存储层保持 opaque bytes</p>
+<h3 id="196-bitcask-bitcask">19.6 舍弃："移山计划"（用 Bitcask 替换 Bitcask）<a class="headerlink" href="#196-bitcask-bitcask" title="Permanent link">&para;</a></h3>
+<p><strong>驳斥依据</strong>：
+1. DeepSeek 的 q1/q2 提议的"永续 WAL"架构正是 emdb 已有的 Bitcask 模型
+2. q2 的 WAL Segment、Record 格式、mmap 读取、GC 等与 emdb 一一对应，但每项都略逊于 emdb
+3. q2 的哈希索引（DashMap/BTreeMap）比 emdb 的 64-shard seqlock 更差
+4. "830K writes/s" 的对比对象是 RocksDB，不是 Bitcask/emdb</p>
+<h2 id="20">20. 增强实施路径<a class="headerlink" href="#20" title="Permanent link">&para;</a></h2>
+<h3 id="phase-1schema">Phase 1：Schema 注册层<a class="headerlink" href="#phase-1schema" title="Permanent link">&para;</a></h3>
+<p><strong>新增</strong>：<code>storage/schema.rs</code></p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a>EntitySchema
+<a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a>├── table_name: String
+<a id="__codelineno-23-3" name="__codelineno-23-3" href="#__codelineno-23-3"></a>├── fields: Vec&lt;FieldDef&gt;           // name, type, indexed, zone_map
+<a id="__codelineno-23-4" name="__codelineno-23-4" href="#__codelineno-23-4"></a>├── mode: NamespaceMode             // &quot;region&quot; | &quot;legacy&quot;
+<a id="__codelineno-23-5" name="__codelineno-23-5" href="#__codelineno-23-5"></a>├── relations: Vec&lt;RelationDef&gt;
+<a id="__codelineno-23-6" name="__codelineno-23-6" href="#__codelineno-23-6"></a>└── primary_key_field: String
+<a id="__codelineno-23-7" name="__codelineno-23-7" href="#__codelineno-23-7"></a>
+<a id="__codelineno-23-8" name="__codelineno-23-8" href="#__codelineno-23-8"></a>EntityRegistry
+<a id="__codelineno-23-9" name="__codelineno-23-9" href="#__codelineno-23-9"></a>├── schemas: HashMap&lt;String, Arc&lt;EntitySchema&gt;&gt;
+<a id="__codelineno-23-10" name="__codelineno-23-10" href="#__codelineno-23-10"></a>├── relation_graph: FloydWarshall
+<a id="__codelineno-23-11" name="__codelineno-23-11" href="#__codelineno-23-11"></a>└── register(schema) / get(table) / join_path(from, to)
+</code></pre></div>
+<h3 id="phase-2region">Phase 2：Region 管理层<a class="headerlink" href="#phase-2region" title="Permanent link">&para;</a></h3>
+<p><strong>新增</strong>：<code>storage/region.rs</code></p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a>RegionManager
+<a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a>├── regions: Vec&lt;RegionMeta&gt;
+<a id="__codelineno-24-3" name="__codelineno-24-3" href="#__codelineno-24-3"></a>├── active_region: u32
+<a id="__codelineno-24-4" name="__codelineno-24-4" href="#__codelineno-24-4"></a>├── region_capacity: u32            // 每个 Region 的 key 上限
+<a id="__codelineno-24-5" name="__codelineno-24-5" href="#__codelineno-24-5"></a>│
+<a id="__codelineno-24-6" name="__codelineno-24-6" href="#__codelineno-24-6"></a>├── seal_active()                   → 封印当前 Region，开新 Region
+<a id="__codelineno-24-7" name="__codelineno-24-7" href="#__codelineno-24-7"></a>│   ├── Phase 1: Close（瞬时）
+<a id="__codelineno-24-8" name="__codelineno-24-8" href="#__codelineno-24-8"></a>│   └── Phase 2: Optimize（后台异步）
+<a id="__codelineno-24-9" name="__codelineno-24-9" href="#__codelineno-24-9"></a>│
+<a id="__codelineno-24-10" name="__codelineno-24-10" href="#__codelineno-24-10"></a>└── query_regions(filter) → Vec&lt;(region_id, matching_keys)&gt;
+<a id="__codelineno-24-11" name="__codelineno-24-11" href="#__codelineno-24-11"></a>    ├── Sealed Region: Zone Map 剪枝 → Field Index → Dead Map 过滤
+<a id="__codelineno-24-12" name="__codelineno-24-12" href="#__codelineno-24-12"></a>    └── Active/Closed Region: 全扫描
+<a id="__codelineno-24-13" name="__codelineno-24-13" href="#__codelineno-24-13"></a>
+<a id="__codelineno-24-14" name="__codelineno-24-14" href="#__codelineno-24-14"></a>RegionMeta
+<a id="__codelineno-24-15" name="__codelineno-24-15" href="#__codelineno-24-15"></a>├── id: u32
+<a id="__codelineno-24-16" name="__codelineno-24-16" href="#__codelineno-24-16"></a>├── state: RegionState              // Active | Closed | Optimizing | Sealed
+<a id="__codelineno-24-17" name="__codelineno-24-17" href="#__codelineno-24-17"></a>├── stripe_count: u32
+<a id="__codelineno-24-18" name="__codelineno-24-18" href="#__codelineno-24-18"></a>├── zone_maps: Vec&lt;StripeZoneMap&gt;   // 封印时构建
+<a id="__codelineno-24-19" name="__codelineno-24-19" href="#__codelineno-24-19"></a>├── dead_map: RoaringBitmap         // 持续更新
+<a id="__codelineno-24-20" name="__codelineno-24-20" href="#__codelineno-24-20"></a>├── field_indexes: HashMap&lt;String, FieldIndex&gt;  // 封印时构建
+<a id="__codelineno-24-21" name="__codelineno-24-21" href="#__codelineno-24-21"></a>└── vlog_refs: Option&lt;Vec&lt;VlogRef&gt;&gt; // 封印时按需构建
+</code></pre></div>
+<h3 id="phase-3-zone-map">Phase 3：字段索引 + Zone Map<a class="headerlink" href="#phase-3-zone-map" title="Permanent link">&para;</a></h3>
+<p><strong>新增</strong>：<code>storage/field_index.rs</code> + <code>storage/zone_map.rs</code> + <code>storage/dead_map.rs</code></p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a>FieldIndex
+<a id="__codelineno-25-2" name="__codelineno-25-2" href="#__codelineno-25-2"></a>├── index: HashMap&lt;Vec&lt;u8&gt;, RoaringBitmap&gt;
+<a id="__codelineno-25-3" name="__codelineno-25-3" href="#__codelineno-25-3"></a>└── update(key, value) / query(values) → RoaringBitmap
+<a id="__codelineno-25-4" name="__codelineno-25-4" href="#__codelineno-25-4"></a>
+<a id="__codelineno-25-5" name="__codelineno-25-5" href="#__codelineno-25-5"></a>StripeZoneMap
+<a id="__codelineno-25-6" name="__codelineno-25-6" href="#__codelineno-25-6"></a>├── stripe_offset: u64
+<a id="__codelineno-25-7" name="__codelineno-25-7" href="#__codelineno-25-7"></a>├── stats: HashMap&lt;String, ColumnStats&gt;  // min, max, null_count
+<a id="__codelineno-25-8" name="__codelineno-25-8" href="#__codelineno-25-8"></a>└── can_prune(filter) → bool
+<a id="__codelineno-25-9" name="__codelineno-25-9" href="#__codelineno-25-9"></a>
+<a id="__codelineno-25-10" name="__codelineno-25-10" href="#__codelineno-25-10"></a>DeadMap
+<a id="__codelineno-25-11" name="__codelineno-25-11" href="#__codelineno-25-11"></a>├── bitmap: RoaringBitmap
+<a id="__codelineno-25-12" name="__codelineno-25-12" href="#__codelineno-25-12"></a>├── mark_dead(offset: u64)
+<a id="__codelineno-25-13" name="__codelineno-25-13" href="#__codelineno-25-13"></a>├── stripe_dead_ratio(stripe_id: u32) → f64
+<a id="__codelineno-25-14" name="__codelineno-25-14" href="#__codelineno-25-14"></a>└── stripe_gc_candidates(threshold: f64) → Vec&lt;u32&gt;
+</code></pre></div>
+<h3 id="phase-4dsqp">Phase 4：DSQP 执行引擎<a class="headerlink" href="#phase-4dsqp" title="Permanent link">&para;</a></h3>
+<p><strong>新增</strong>：<code>storage/planner.rs</code> + <code>storage/dsqp.rs</code></p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a>Planner
+<a id="__codelineno-26-2" name="__codelineno-26-2" href="#__codelineno-26-2"></a>├── plan_cache: Arc&lt;PlanCache&gt;
+<a id="__codelineno-26-3" name="__codelineno-26-3" href="#__codelineno-26-3"></a>├── registry: Arc&lt;EntityRegistry&gt;
+<a id="__codelineno-26-4" name="__codelineno-26-4" href="#__codelineno-26-4"></a>├── resolve(request: DsqpRequest) → QueryPlan
+<a id="__codelineno-26-5" name="__codelineno-26-5" href="#__codelineno-26-5"></a>│   ├── 1. Zone Map 剪枝 → 跳过不相关的 Stripe/Region
+<a id="__codelineno-26-6" name="__codelineno-26-6" href="#__codelineno-26-6"></a>│   ├── 2. Field Index → Roaring Bitmap 交并集
+<a id="__codelineno-26-7" name="__codelineno-26-7" href="#__codelineno-26-7"></a>│   ├── 3. Dead Map 过滤 → 排除已废弃记录
+<a id="__codelineno-26-8" name="__codelineno-26-8" href="#__codelineno-26-8"></a>│   ├── 4. BFS/Floyd-Warshall 推导 JOIN 路径
+<a id="__codelineno-26-9" name="__codelineno-26-9" href="#__codelineno-26-9"></a>│   └── 5. 生成 QueryPlan（含缓存检查）
+<a id="__codelineno-26-10" name="__codelineno-26-10" href="#__codelineno-26-10"></a>
+<a id="__codelineno-26-11" name="__codelineno-26-11" href="#__codelineno-26-11"></a>DsqpExecutor
+<a id="__codelineno-26-12" name="__codelineno-26-12" href="#__codelineno-26-12"></a>├── execute(plan: QueryPlan, engine: &amp;Engine) → DsqpResponse
+<a id="__codelineno-26-13" name="__codelineno-26-13" href="#__codelineno-26-13"></a>│   ├── Fast Path：单表 + 主键等值 → 哈希索引直达
+<a id="__codelineno-26-14" name="__codelineno-26-14" href="#__codelineno-26-14"></a>│   └── Slow Path：多表 → Zone Map 剪枝 + Field Index + Hash Join
+</code></pre></div>
+<h3 id="phase-5kv">Phase 5：KV 分离（可选，封印时执行）<a class="headerlink" href="#phase-5kv" title="Permanent link">&para;</a></h3>
+<p><strong>新增</strong>：<code>storage/vlog.rs</code> + <code>storage/kv_separation.rs</code></p>
+<ul>
+<li>封印时检测 value 平均大小</li>
+<li>超阈值时异步搬移 value 到 vLog segment</li>
+<li>vLog 基于 epoch + reference counting 回收</li>
+</ul>
+<h3 id="phase-6observesubscribe">Phase 6：observe/subscribe<a class="headerlink" href="#phase-6observesubscribe" title="Permanent link">&para;</a></h3>
+<p><strong>新增</strong>：<code>storage/observe.rs</code></p>
+<ul>
+<li>WAL tail 追踪 + <code>tokio::sync::broadcast</code> 推送</li>
+<li>EntitySchema 变更时触发计划缓存失效</li>
+</ul>
+<h3 id="phase-7">Phase 7：信创安全增强<a class="headerlink" href="#phase-7" title="Permanent link">&para;</a></h3>
+<p><strong>修改</strong>：<code>encryption.rs</code></p>
+<ul>
+<li>新增 <code>Cipher::Sm4Gcm</code> + SM4 实现</li>
+</ul>
+<h3 id="_1">修改汇总<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>文件</th>
+<th>修改类型</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>storage/engine.rs</code></td>
+<td>修改</td>
+<td>NamespaceRuntime 增加 regions / field_indexes / mode</td>
+</tr>
+<tr>
+<td><code>storage/region.rs</code></td>
+<td>新增</td>
+<td>RegionManager / RegionMeta / RegionState 状态机</td>
+</tr>
+<tr>
+<td><code>storage/schema.rs</code></td>
+<td>新增</td>
+<td>EntitySchema / EntityRegistry / RelationGraph</td>
+</tr>
+<tr>
+<td><code>storage/field_index.rs</code></td>
+<td>新增</td>
+<td>FieldIndex（Roaring Bitmap）</td>
+</tr>
+<tr>
+<td><code>storage/zone_map.rs</code></td>
+<td>新增</td>
+<td>StripeZoneMap（Stripe 级 min/max/null_count）</td>
+</tr>
+<tr>
+<td><code>storage/dead_map.rs</code></td>
+<td>新增</td>
+<td>DeadMap（位图废弃标记 + Stripe 级 GC 决策）</td>
+</tr>
+<tr>
+<td><code>storage/planner.rs</code></td>
+<td>新增</td>
+<td>Planner / PlanCache / QueryPlan</td>
+</tr>
+<tr>
+<td><code>storage/dsqp.rs</code></td>
+<td>新增</td>
+<td>DsqpExecutor（Fast/Slow Path）</td>
+</tr>
+<tr>
+<td><code>storage/observe.rs</code></td>
+<td>新增</td>
+<td>ObserveManager / Subscription</td>
+</tr>
+<tr>
+<td><code>storage/vlog.rs</code></td>
+<td>新增</td>
+<td>vLog segment 管理（可选 Phase 5）</td>
+</tr>
+<tr>
+<td><code>storage/kv_separation.rs</code></td>
+<td>新增</td>
+<td>封印时 KV 分离逻辑（可选 Phase 5）</td>
+</tr>
+<tr>
+<td><code>encryption.rs</code></td>
+<td>修改</td>
+<td>新增 SM4-GCM</td>
+</tr>
+<tr>
+<td><code>storage/mod.rs</code></td>
+<td>修改</td>
+<td>导出新模块</td>
+</tr>
+</tbody>
+</table>
+<p><strong>不变的核心</strong>（6 个文件完全不碰）：</p>
+<table>
+<thead>
+<tr>
+<th>文件</th>
+<th>原因</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>storage/index.rs</code></td>
+<td>64-shard seqlock 哈希已是最优</td>
+</tr>
+<tr>
+<td><code>storage/format.rs</code></td>
+<td>记录格式不变，保持 opaque bytes</td>
+</tr>
+<tr>
+<td><code>storage/store.rs</code></td>
+<td>fsys + mmap 零拷贝不变</td>
+</tr>
+<tr>
+<td><code>storage/flush.rs</code></td>
+<td>三种 FlushPolicy 不变</td>
+</tr>
+<tr>
+<td><code>storage/meta.rs</code></td>
+<td>元数据格式不变</td>
+</tr>
+<tr>
+<td><code>db.rs</code></td>
+<td>公共 API 向后兼容扩展</td>
+</tr>
+</tbody>
+</table>
+<h2 id="21_1">21. 性能预期<a class="headerlink" href="#21_1" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>emdb 原始</th>
+<th>PKS-DB 增强</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>主键点查</td>
+<td>8-12ns</td>
+<td>8-12ns</td>
+<td><strong>不变</strong></td>
+</tr>
+<tr>
+<td>零拷贝读</td>
+<td>~50ns</td>
+<td>~50ns</td>
+<td><strong>不变</strong></td>
+</tr>
+<tr>
+<td>写入</td>
+<td>250-400ns</td>
+<td>250-400ns</td>
+<td><strong>不变</strong>（优化在封印时）</td>
+</tr>
+<tr>
+<td>大 value Compaction</td>
+<td>重写全部 value</td>
+<td><strong>只重写 key 部分</strong></td>
+<td>10-60x 加速</td>
+</tr>
+<tr>
+<td>大数据集恢复</td>
+<td>遍历全文件</td>
+<td><strong>只遍历 key_index</strong></td>
+<td>10-60x 加速</td>
+</tr>
+<tr>
+<td>Zone Map 剪枝</td>
+<td>N/A</td>
+<td>剪掉 60-90% Stripe</td>
+<td>Iceberg 验证</td>
+</tr>
+<tr>
+<td>字段条件查询（有索引）</td>
+<td>全表扫描</td>
+<td>~1-5us</td>
+<td>Roaring Bitmap 查询</td>
+</tr>
+<tr>
+<td>多表 JOIN（3表）</td>
+<td>N/A</td>
+<td>~10-50us</td>
+<td>Zone Map + Field Index + Hash Join</td>
+</tr>
+<tr>
+<td>计划缓存命中</td>
+<td>N/A</td>
+<td>~100-200ns</td>
+<td>直接执行缓存计划</td>
+</tr>
+<tr>
+<td>Stripe 级 GC</td>
+<td>全量 compact</td>
+<td><strong>仅压缩高废弃 Stripe</strong></td>
+<td>ByteStore FAST'26 验证</td>
+</tr>
+<tr>
+<td>observe 推送延迟</td>
+<td>N/A</td>
+<td>&lt;1ms</td>
+<td>WAL tail + broadcast</td>
+</tr>
+</tbody>
+</table>
+<h2 id="22">22. 与竞品的差异化定位<a class="headerlink" href="#22" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>SQLite</th>
+<th>RocksDB</th>
+<th>SurrealDB</th>
+<th><strong>PKS-DB</strong></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>模型</td>
+<td>关系型 B+Tree</td>
+<td>LSM-Tree KV</td>
+<td>多模型文档</td>
+<td><strong>Bitcask KV + DSQP</strong></td>
+</tr>
+<tr>
+<td>AI-Agent 原生</td>
+<td>否</td>
+<td>否</td>
+<td>部分</td>
+<td><strong>是（MCP + DSQP）</strong></td>
+</tr>
+<tr>
+<td>查询协议</td>
+<td>SQL</td>
+<td>Get/Put</td>
+<td>SurrealQL</td>
+<td><strong>DSQP（AI 友好扁平前缀）</strong></td>
+</tr>
+<tr>
+<td>数据分区</td>
+<td>无</td>
+<td>SSTable Level</td>
+<td>无</td>
+<td><strong>Region + Stripe + 封印优化</strong></td>
+</tr>
+<tr>
+<td>查询剪枝</td>
+<td>B+Tree 范围</td>
+<td>Bloom Filter</td>
+<td>无</td>
+<td><strong>Stripe Zone Map</strong></td>
+</tr>
+<tr>
+<td>字段索引</td>
+<td>B+Tree</td>
+<td>Block-based</td>
+<td>无</td>
+<td><strong>Roaring Bitmap（封印时构建）</strong></td>
+</tr>
+<tr>
+<td>GC 策略</td>
+<td>WAL checkpoint</td>
+<td>LSM Compaction</td>
+<td>无</td>
+<td><strong>Dead Map + Stripe 级按需压缩</strong></td>
+</tr>
+<tr>
+<td>大值优化</td>
+<td>无</td>
+<td>BlobDB</td>
+<td>无</td>
+<td><strong>封印时 KV 分离</strong></td>
+</tr>
+<tr>
+<td>多表关联</td>
+<td>JOIN</td>
+<td>手动</td>
+<td>Links</td>
+<td><strong>自动推导（EntitySchema）</strong></td>
+</tr>
+<tr>
+<td>计划缓存</td>
+<td>有</td>
+<td>无</td>
+<td>无</td>
+<td><strong>模式指纹缓存</strong></td>
+</tr>
+<tr>
+<td>加密</td>
+<td>SQLCipher</td>
+<td>无</td>
+<td>无</td>
+<td><strong>AES/ChaCha/SM4</strong></td>
+</tr>
+<tr>
+<td>信创合规</td>
+<td>部分</td>
+<td>否</td>
+<td>否</td>
+<td><strong>100% 可控</strong></td>
+</tr>
+</tbody>
+</table>
+<h2 id="23">23. 论文引用汇总<a class="headerlink" href="#23" title="Permanent link">&para;</a></h2>
+<h3 id="_2">正面使用（提取精华）<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>论文</th>
+<th>来源</th>
+<th>提取内容</th>
+<th>PKS-DB 应用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>WiscKey</strong></td>
+<td>FAST'16</td>
+<td>KV 分离核心思想</td>
+<td>Phase 5 封印时按需分离大 value</td>
+</tr>
+<tr>
+<td><strong>BVLSM</strong></td>
+<td>2025</td>
+<td>WAL 阶段分离</td>
+<td>封印时分离而非写入时</td>
+</tr>
+<tr>
+<td><strong>Tidehunter</strong></td>
+<td>arXiv 2602, 2026</td>
+<td>验证 Bitcask = 永续 WAL</td>
+<td>架构正确性验证</td>
+</tr>
+<tr>
+<td><strong>HashKV</strong></td>
+<td>ATC'18</td>
+<td>哈希分区 GC</td>
+<td>Region 分区 + Stripe 级 GC</td>
+</tr>
+<tr>
+<td><strong>ARCADE</strong></td>
+<td>SIGMOD'25</td>
+<td>统一二级索引 + Continuous ASYNC</td>
+<td>Roaring Bitmap 字段索引 + observe</td>
+</tr>
+<tr>
+<td><strong>HIRE</strong></td>
+<td>ACM 2024</td>
+<td>模式缓存</td>
+<td>查询计划缓存（模式指纹）</td>
+</tr>
+<tr>
+<td><strong>Iceberg/Delta Lake</strong></td>
+<td>Apache/Linux Foundation</td>
+<td>Zone Map 剪枝</td>
+<td>Stripe 级 min/max/null_count</td>
+</tr>
+<tr>
+<td><strong>ByteStore Discard-Based GC</strong></td>
+<td>FAST'26</td>
+<td>分层 GC</td>
+<td>Stripe 级 Dead Map + 按需压缩</td>
+</tr>
+</tbody>
+</table>
+<h3 id="_3">反向验证（确认不引入）<a class="headerlink" href="#_3" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>论文</th>
+<th>来源</th>
+<th>结论</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>EDBT'26 PGM in LSM</strong></td>
+<td>EDBT'26</td>
+<td>学习型索引在大内存下收益递减，不引入</td>
+</tr>
+<tr>
+<td><strong>NeurCC</strong></td>
+<td>CIDR'25/SIGMOD'26</td>
+<td>RL 训练复杂度极高，不引入 MVCC</td>
+</tr>
+<tr>
+<td><strong>LSM-VEC</strong></td>
+<td>SOSP'25</td>
+<td>向量索引不应内置，走 MCP 工具层</td>
+</tr>
+<tr>
+<td><strong>Google HTAP+V</strong></td>
+<td>2025</td>
+<td>向量为独立 workload，不应与 OLTP 混合</td>
+</tr>
+</tbody>
+</table>
+<h3 id="_4">未来方向（预留接口）<a class="headerlink" href="#_4" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>论文</th>
+<th>来源</th>
+<th>预留内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>GEM</strong> (Governed Evolving Memory)</td>
+<td>arXiv 2605, 2026</td>
+<td>Agent 记忆四算子（ingestion/revision/forgetting/retrieval），EntitySchema.relations 预留 revision 传播接口，TTL 预留衰减接口，observe 预留检索反馈通道</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<p><em>增强设计基于 emdb v0.9.6+ 全部 23 个源文件逐行审校 + 12 篇论文/技术方案验证。Tidehunter (2026) 证实 Bitcask 架构的正确性，ByteStore Discard-Based GC (FAST'26) 启发 Stripe 级 GC 设计，GEM (2026) 指明 Agent 记忆演化的未来方向。</em></p>
+<h2 id="24-2026-06-05">24. 实施进度（2026-06-05 更新）<a class="headerlink" href="#24-2026-06-05" title="Permanent link">&para;</a></h2>
+<blockquote>
+<p><strong>核心决策：不直接使用 emdb，而是基于其设计思想自研底层存储引擎 PKS-DB。</strong>
+emdb 源码（<code>crates/emdb/</code>）仅为参考，后续会删除。</p>
+</blockquote>
+<h3 id="_5">整体进度<a class="headerlink" href="#_5" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Phase</th>
+<th>内容</th>
+<th>状态</th>
+<th>实际文件</th>
+<th>测试</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Phase 1</strong></td>
+<td>Schema 注册层</td>
+<td>✅ 已完成</td>
+<td><code>src/entity.rs</code> — EntityDef / FieldDef / RelationGraph / BFS JOIN 路径</td>
+<td>9</td>
+</tr>
+<tr>
+<td><strong>Phase 2</strong></td>
+<td>Region 管理层</td>
+<td>✅ 已完成</td>
+<td><code>src/storage/bitcask/region.rs</code> — RegionManager / RegionMeta / RegionState</td>
+<td>5</td>
+</tr>
+<tr>
+<td><strong>Phase 3</strong></td>
+<td>字段索引 + Zone Map</td>
+<td>✅ 已完成</td>
+<td><code>src/storage/bitcask/field_index.rs</code> — PostingList + AND/OR/NOT；Zone Map 在 region.rs</td>
+<td>8 + 4</td>
+</tr>
+<tr>
+<td><strong>Phase 4</strong></td>
+<td>DSQP 执行引擎</td>
+<td>✅ 已完成</td>
+<td><code>src/executor.rs</code> + <code>src/protocol.rs</code> — DSQP v0.5 协议解析 / 事务 / 批量执行</td>
+<td>7 + 15</td>
+</tr>
+<tr>
+<td><strong>Phase 5</strong></td>
+<td>KV 分离（WiscKey）</td>
+<td>✅ 已完成</td>
+<td><code>src/storage/bitcask/vlog.rs</code> — VLogManager / VLogSegment / VLogRef（&gt;=4KB 自动分离）</td>
+<td>4 + 9</td>
+</tr>
+<tr>
+<td><strong>Phase 6</strong></td>
+<td>observe/subscribe</td>
+<td>📋 未开始</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td><strong>Phase 7</strong></td>
+<td>信创安全增强（SM4-GCM）</td>
+<td>📋 未开始</td>
+<td>—</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<p><strong>5/7 Phase 已完成。</strong></p>
+<h3 id="_6">已完成的基础设施<a class="headerlink" href="#_6" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>模块</th>
+<th>文件</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Bitcask 引擎核心</td>
+<td><code>src/storage/bitcask/engine.rs</code></td>
+<td>PksEngine — CRUD / iter / compact / recovery / 多命名空间</td>
+</tr>
+<tr>
+<td>记录格式</td>
+<td><code>src/storage/bitcask/format.rs</code></td>
+<td>紧凑帧格式：PKS 魔数、ns_id u16、key_len u16、4 种 tag（Insert/Remove/Namespace/VLogInsert）</td>
+</tr>
+<tr>
+<td>分片哈希索引</td>
+<td><code>src/storage/bitcask/index.rs</code></td>
+<td>64 shard seqlock 开放寻址哈希</td>
+</tr>
+<tr>
+<td>WAL + Group Commit</td>
+<td><code>src/storage/bitcask/journal.rs</code></td>
+<td>Journal / SyncPolicy / append_batch</td>
+</tr>
+<tr>
+<td>StorageBackend trait</td>
+<td><code>src/storage/bitcask_backend.rs</code></td>
+<td>对外统一接口</td>
+</tr>
+<tr>
+<td>DSQP 协议</td>
+<td><code>src/protocol.rs</code></td>
+<td>DSQP v0.5 完整解析（多表 filters、$or/$and/$not/$nin/$exists/$regex）</td>
+</tr>
+</tbody>
+</table>
+<h3 id="emdb">相对 emdb 的改进<a class="headerlink" href="#emdb" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>emdb 原始</th>
+<th>PKS-DB 改进</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>命名空间 ID</td>
+<td>u32</td>
+<td><strong>u16</strong>（节省 2 字节/记录）</td>
+</tr>
+<tr>
+<td>key 长度</td>
+<td>u32</td>
+<td><strong>u16</strong>（64KB 足够，节省 2 字节/记录）</td>
+</tr>
+<tr>
+<td>Group Commit</td>
+<td>退化为 OnEachFlush</td>
+<td><strong>真正 group commit</strong>（append_batch + 定时 flush）</td>
+</tr>
+<tr>
+<td>Region 分区</td>
+<td>单 journal 文件</td>
+<td><strong>多 Region 文件</strong>（旋转/封印/独立管理）</td>
+</tr>
+<tr>
+<td>记录指针</td>
+<td>u64 offset</td>
+<td><strong>高 16 bit region_id + 低 48 bit offset</strong>（打包）</td>
+</tr>
+<tr>
+<td>大 value</td>
+<td>全部内联</td>
+<td><strong>&gt;= 4KB 自动分离到 vLog segment</strong>（WiscKey）</td>
+</tr>
+<tr>
+<td>字段索引</td>
+<td>无</td>
+<td><strong>PostingList + AND/OR/NOT 集合查询</strong></td>
+</tr>
+<tr>
+<td>Zone Map</td>
+<td>无</td>
+<td><strong>key 级 + 字段级 min/max 统计剪枝</strong></td>
+</tr>
+<tr>
+<td>命名空间元数据</td>
+<td>仅 name</td>
+<td><strong>name + indexed_fields（JSON 编码持久化）</strong></td>
+</tr>
+<tr>
+<td>加密预留</td>
+<td>无</td>
+<td><strong>tag bit 7 加密标志</strong>（为 SM4-GCM 预留）</td>
+</tr>
+</tbody>
+</table>
+<h3 id="_7">测试覆盖<a class="headerlink" href="#_7" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>测试文件</th>
+<th>用例数</th>
+<th>覆盖范围</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tests/basic_crud.rs</code></td>
+<td>7</td>
+<td>插入/读取/更新/删除/空值/大值/命名空间</td>
+</tr>
+<tr>
+<td><code>tests/batch_insert.rs</code></td>
+<td>3</td>
+<td>批量插入/覆盖/大批量</td>
+</tr>
+<tr>
+<td><code>tests/compact.rs</code></td>
+<td>4</td>
+<td>压缩保留数据/更新后/多命名空间/压缩后继续写入</td>
+</tr>
+<tr>
+<td><code>tests/field_index.rs</code></td>
+<td>8</td>
+<td>等值/AND/OR 查询、更新/删除索引维护、持久化恢复、压缩重建</td>
+</tr>
+<tr>
+<td><code>tests/kv_separation.rs</code></td>
+<td>9</td>
+<td>大值分离/小值内联/混合/批量大值/更新/删除/持久化/压缩/迭代</td>
+</tr>
+<tr>
+<td><code>tests/namespaces.rs</code></td>
+<td>5</td>
+<td>隔离/查找/计数/删除隔离/ID 分配</td>
+</tr>
+<tr>
+<td><code>tests/persistence.rs</code></td>
+<td>5</td>
+<td>基础/多键/更新后/删除后/多命名空间持久化</td>
+</tr>
+<tr>
+<td><code>tests/region.rs</code></td>
+<td>5</td>
+<td>ptr 打包/追加恢复/批量追加/metas/读取</td>
+</tr>
+<tr>
+<td><code>tests/scan_range.rs</code></td>
+<td>7</td>
+<td>全表/单键/范围/边界/负数/删除后/空结果</td>
+</tr>
+<tr>
+<td><code>tests/transaction.rs</code></td>
+<td>7</td>
+<td>开始提交/回滚/A2B 转账/重复开始/不存在操作</td>
+</tr>
+<tr>
+<td><code>tests/zone_map.rs</code></td>
+<td>4</td>
+<td>构建/剪枝/非数字/恢复</td>
+</tr>
+<tr>
+<td><strong>合计</strong></td>
+<td><strong>64 集成 + 66 单元 = 130</strong></td>
+<td><strong>全部通过，0 失败</strong></td>
+</tr>
+</tbody>
+</table>
+<h3 id="v032-vs-emdb">性能基准（v0.3.2 vs emdb）<a class="headerlink" href="#v032-vs-emdb" title="Permanent link">&para;</a></h3>
+<blockquote>
+<p>测试环境：Windows x86_64, release 模式（opt-level=3, 无 LTO）, 内存引擎</p>
+</blockquote>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-27-1" name="__codelineno-27-1" href="#__codelineno-27-1"></a>┌────────────────────┬──────────────────┬──────────────────┬────────┐
+<a id="__codelineno-27-2" name="__codelineno-27-2" href="#__codelineno-27-2"></a>│ 测试项             │ pksdb (µs/op)    │ emdb (µs/op)     │ ratio  │
+<a id="__codelineno-27-3" name="__codelineno-27-3" href="#__codelineno-27-3"></a>├────────────────────┼──────────────────┼──────────┬───────┼────────┤
+<a id="__codelineno-27-4" name="__codelineno-27-4" href="#__codelineno-27-4"></a>│ insert_small_100b  │            0.6   │            3.6   │  0.16  │
+<a id="__codelineno-27-5" name="__codelineno-27-5" href="#__codelineno-27-5"></a>│ insert_8kb         │           20.6   │            9.0   │  2.30  │
+<a id="__codelineno-27-6" name="__codelineno-27-6" href="#__codelineno-27-6"></a>│ get_small          │            0.5   │            0.2   │  2.94  │
+<a id="__codelineno-27-7" name="__codelineno-27-7" href="#__codelineno-27-7"></a>│ get_8kb            │            0.6   │            0.2   │  2.68  │
+<a id="__codelineno-27-8" name="__codelineno-27-8" href="#__codelineno-27-8"></a>│ batch_100          │         1656.1   │        19700.4   │  0.08  │
+<a id="__codelineno-27-9" name="__codelineno-27-9" href="#__codelineno-27-9"></a>│ insert_10k         │            0.6   │            4.4   │  0.14  │
+<a id="__codelineno-27-10" name="__codelineno-27-10" href="#__codelineno-27-10"></a>└────────────────────┴──────────────────┴──────────────────┴────────┘
+<a id="__codelineno-27-11" name="__codelineno-27-11" href="#__codelineno-27-11"></a>ratio = pksdb/emdb, &lt;1.0 表示 pksdb 更快
+</code></pre></div>
+<p><strong>ops/s 对照：</strong></p>
+<table>
+<thead>
+<tr>
+<th>测试项</th>
+<th>pksdb ops/s</th>
+<th>emdb ops/s</th>
+<th>倍率</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>insert_small_100b</td>
+<td>1,704,158</td>
+<td>277,323</td>
+<td>pksdb <strong>6.1x</strong></td>
+</tr>
+<tr>
+<td>insert_8kb</td>
+<td>48,430</td>
+<td>111,470</td>
+<td>emdb <strong>2.3x</strong></td>
+</tr>
+<tr>
+<td>get_small</td>
+<td>2,129,109</td>
+<td>6,254,691</td>
+<td>emdb <strong>2.9x</strong></td>
+</tr>
+<tr>
+<td>get_8kb</td>
+<td>1,813,237</td>
+<td>4,859,086</td>
+<td>emdb <strong>2.7x</strong></td>
+</tr>
+<tr>
+<td>batch_100</td>
+<td>604</td>
+<td>51</td>
+<td>pksdb <strong>11.8x</strong></td>
+</tr>
+<tr>
+<td>insert_10k</td>
+<td>1,655,355</td>
+<td>228,472</td>
+<td>pksdb <strong>7.2x</strong></td>
+</tr>
+</tbody>
+</table>
+<h3 id="_8">待完成工作<a class="headerlink" href="#_8" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>优先级</th>
+<th>内容</th>
+<th>依赖</th>
+<th>预期收益</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>高</strong></td>
+<td>清理 <code>crates/emdb/</code> 参考目录</td>
+<td>无</td>
+<td>代码整洁</td>
+</tr>
+<tr>
+<td><strong>高</strong></td>
+<td><strong>读取优化：zerocopy get</strong></td>
+<td>engine.rs</td>
+<td>get 性能 ~3x 提升，追赶 emdb</td>
+</tr>
+<tr>
+<td><strong>高</strong></td>
+<td><strong>VLog 读取缓存</strong></td>
+<td>vlog.rs</td>
+<td>大 value get 消除 mmap 二次寻址</td>
+</tr>
+<tr>
+<td>中</td>
+<td><strong>VLog 批量写入</strong></td>
+<td>vlog.rs, engine.rs</td>
+<td>大 value insert ~2x 提升</td>
+</tr>
+<tr>
+<td>中</td>
+<td>observe/subscribe 变更流推送（Phase 6）</td>
+<td>WAL tail 追踪</td>
+<td>实时通知</td>
+</tr>
+<tr>
+<td>中</td>
+<td>SM4-GCM 信创加密（Phase 7）</td>
+<td>加密 tag 已预留</td>
+<td>安全合规</td>
+</tr>
+<tr>
+<td>中</td>
+<td><strong>inline cache：热点 value 内存缓存</strong></td>
+<td>moka</td>
+<td>高频读取零拷贝</td>
+</tr>
+<tr>
+<td>低</td>
+<td>查询计划缓存（Planner / PlanCache）</td>
+<td>Phase 4</td>
+<td>重复查询加速</td>
+</tr>
+<tr>
+<td>低</td>
+<td>Dead Map + Stripe 级 GC</td>
+<td>Phase 2</td>
+<td>空间回收</td>
+</tr>
+<tr>
+<td>低</td>
+<td>Roaring Bitmap 替换 PostingList 的 HashSet</td>
+<td>Phase 3 优化</td>
+<td>内存压缩</td>
+</tr>
+</tbody>
+</table>
+<h3 id="_9">性能优化详细方案<a class="headerlink" href="#_9" title="Permanent link">&para;</a></h3>
+<h4 id="opt-1-zerocopy-get-read_value_at-memcpy">Opt-1: zerocopy get（消除 read_value_at 的 memcpy）<a class="headerlink" href="#opt-1-zerocopy-get-read_value_at-memcpy" title="Permanent link">&para;</a></h4>
+<p><strong>问题</strong>：<code>get()</code> 调用 <code>read_value_at()</code> 时，先 <code>regions.read_at()</code> 分配 Vec 拷贝 header，再 <code>read_at()</code> 拷贝 value。每次 get 至少 2 次小分配 + 2 次 memcpy。</p>
+<p><strong>方案</strong>：在 <code>RegionManager</code> 上提供 <code>mmap_slice(offset, len) -&gt; &amp;[u8]</code> 方法，直接返回 mmap 切片。<code>get()</code> 返回 <code>ValueRef</code>（零拷贝引用），类似 emdb 的 <code>get_zerocopy</code>。</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">ValueRef</span><span class="o">&lt;&#39;</span><span class="na">a</span><span class="o">&gt;</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a><span class="w">    </span><span class="n">inner</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="o">&#39;</span><span class="na">a</span><span class="w"> </span><span class="p">[</span><span class="kt">u8</span><span class="p">],</span><span class="w">  </span><span class="c1">// 直接指向 mmap 区域</span>
+<a id="__codelineno-28-3" name="__codelineno-28-3" href="#__codelineno-28-3"></a><span class="p">}</span>
+<a id="__codelineno-28-4" name="__codelineno-28-4" href="#__codelineno-28-4"></a>
+<a id="__codelineno-28-5" name="__codelineno-28-5" href="#__codelineno-28-5"></a><span class="k">impl</span><span class="w"> </span><span class="n">PksEngine</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-28-6" name="__codelineno-28-6" href="#__codelineno-28-6"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="k">fn</span><span class="w"> </span><span class="nf">get_zerocopy</span><span class="p">(</span><span class="o">&amp;</span><span class="bp">self</span><span class="p">,</span><span class="w"> </span><span class="n">ns</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="kt">str</span><span class="p">,</span><span class="w"> </span><span class="n">key</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="p">[</span><span class="kt">u8</span><span class="p">])</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="nb">Option</span><span class="o">&lt;</span><span class="n">ValueRef</span><span class="o">&lt;&#39;</span><span class="nb">_</span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="o">..</span><span class="p">.</span><span class="w"> </span><span class="p">}</span>
+<a id="__codelineno-28-7" name="__codelineno-28-7" href="#__codelineno-28-7"></a><span class="p">}</span>
+</code></pre></div>
+<p><strong>预期</strong>：get 性能从 0.5µs → ~0.2µs，匹配 emdb。</p>
+<h4 id="opt-2-vlog">Opt-2: VLog 读取缓存<a class="headerlink" href="#opt-2-vlog" title="Permanent link">&para;</a></h4>
+<p><strong>问题</strong>：8KB 大 value 读取时，<code>vlog.read()</code> 需要打开 vLog segment 文件、seek、read。比 emdb 内联 mmap 多一次文件 I/O 路径。</p>
+<p><strong>方案</strong>：
+1. vLog segment 也用 mmap 映射（而非 std::fs read）
+2. 热点 vLogRef 加 moka 缓存（key → value 直接映射）</p>
+<h4 id="opt-3-vlog">Opt-3: VLog 批量写入<a class="headerlink" href="#opt-3-vlog" title="Permanent link">&para;</a></h4>
+<p><strong>问题</strong>：大 value insert 时，每次 <code>vlog.append()</code> 独立写一次文件。emdb 内联写入只需一次。</p>
+<p><strong>方案</strong>：vLog 也加 append buffer，攒批写入。与 journal 的 group commit 协同：
+- <code>insert()</code> 时 value 写入 Vec<u8> buffer
+- flush 时一次性 write_all + sync</p>
+<p><strong>预期</strong>：8KB insert 从 20.6µs → ~10µs，接近 emdb。</p>
+<h4 id="opt-4-inline-cache-value">Opt-4: inline cache（热点 value 内存缓存）<a class="headerlink" href="#opt-4-inline-cache-value" title="Permanent link">&para;</a></h4>
+<p><strong>方案</strong>：用已有的 moka 依赖，在 <code>get()</code> 层加 LRU 缓存。key = (ns_id, key_bytes)，value = Arc<Vec\<u8>>。高频读取直接命中内存，不走 mmap。</p>
+<p>适用场景：DSQP 的重复查询、字段索引的等值查询。</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+    <a href="https://gitee.com/lxc.com/pks-db" target="_blank" rel="noopener" title="Gitee" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.instant", "navigation.tracking", "navigation.tabs", "navigation.sections", "navigation.expand", "search.suggest", "search.highlight", "content.code.copy", "content.code.annotate"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "\u5df2\u590d\u5236", "clipboard.copy": "\u590d\u5236", "search.result.more.one": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.more.other": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 # \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.none": "\u6ca1\u6709\u627e\u5230\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.one": "\u627e\u5230 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.other": "# \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.placeholder": "\u952e\u5165\u4ee5\u5f00\u59cb\u641c\u7d22", "search.result.term.missing": "\u7f3a\u5c11", "select.version": "\u9009\u62e9\u5f53\u524d\u7248\u672c"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.79ae519e.min.js"></script>
+      
+    
+  </body>
+</html>

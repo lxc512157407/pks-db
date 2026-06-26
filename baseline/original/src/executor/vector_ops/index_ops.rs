@@ -1,0 +1,150 @@
+//! 向量索引维护模块
+//!
+//! 职责：
+//! 1. 自动索引向量数据（支持 $vector / $vector_<name> 多字段）
+//! 2. 压缩向量索引（消除删除碎片）
+
+use super::super::DsqpExecutor;
+use crate::error::{PksError, PksResult};
+use crate::protocol::{DsqpRequest, DsqpResponse};
+use crate::storage::vector::VectorStore;
+use parking_lot::Mutex as PLMutex;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+impl DsqpExecutor {
+    /// 自动索引向量数据（支持 $vector / $vector_<name> 多字段）
+    pub(crate) fn index_vector_if_present(
+        &self,
+        table: &str,
+        key: i64,
+        data: &HashMap<String, Value>,
+    ) -> PksResult<()> {
+        for field_name in data.keys() {
+            if field_name == "$vector" || field_name.starts_with("$vector_") {
+                self.index_single_vector_field(table, key, data, field_name)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn index_single_vector_field(
+        &self,
+        table: &str,
+        key: i64,
+        data: &HashMap<String, Value>,
+        field_name: &str,
+    ) -> PksResult<()> {
+        let vector_val = match data.get(field_name) {
+            Some(v) => v,
+            None => return Ok(()),
+        };
+        let vector: Vec<f32> = match vector_val.as_array() {
+            Some(arr) => arr
+                .iter()
+                .filter_map(|v| v.as_f64().map(|f| f as f32))
+                .collect(),
+            None => return Ok(()),
+        };
+        if vector.is_empty() {
+            return Ok(());
+        }
+
+        let dim = vector.len();
+        let meta = data
+            .get("$vector_meta")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        let store_key = Self::vector_store_key(table, Some(field_name));
+
+        let mut stores = self
+            .vector_stores()
+            .write()
+            .map_err(|e| PksError::Internal(format!("获取向量索引写锁失败: {}", e)))?;
+        let store = stores
+            .entry(store_key)
+            .or_insert_with(|| Arc::new(PLMutex::new(VectorStore::new_featured(dim))));
+        store.lock().insert(key as u64, vector, meta);
+        Ok(())
+    }
+
+    /// 压缩向量索引（消除删除碎片）
+    pub fn execute_vector_compact(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
+
+        let mut stores = self
+            .vector_stores()
+            .write()
+            .map_err(|e| PksError::Internal(format!("获取向量索引写锁失败: {}", e)))?;
+
+        let (fragment_rate, live_count) = match stores.get_mut(&store_key) {
+            Some(store) => {
+                let mut store = store.lock();
+                (store.compact(), store.len())
+            }
+            None => {
+                return Ok(DsqpResponse::ok(
+                    "vector_compact",
+                    &req.table,
+                    vec![HashMap::from([("message".into(), json!("未找到向量索引"))])],
+                    Some(0),
+                ));
+            }
+        };
+
+        Ok(DsqpResponse::ok(
+            "vector_compact",
+            &req.table,
+            vec![HashMap::from([
+                (
+                    "fragment_rate".into(),
+                    json!(format!("{:.4}", fragment_rate)),
+                ),
+                ("live_vectors".into(), json!(live_count)),
+            ])],
+            Some(1),
+        ))
+    }
+
+    /// F3: 向量索引统计信息（暴露 HybridOptimizerStats）
+    pub fn execute_vector_stats(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        let store_key = Self::vector_store_key(&req.table, req.vector_field.as_deref());
+
+        let stores = self
+            .vector_stores()
+            .read()
+            .map_err(|e| PksError::Internal(format!("获取向量索引读锁失败: {}", e)))?;
+
+        let data = match stores.get(&store_key) {
+            Some(store) => {
+                let store = store.lock();
+                let stats = store.optimizer_stats();
+                let engine = format!("{:?}", store.engine_type());
+                vec![HashMap::from([
+                    ("engine".into(), json!(engine)),
+                    ("vector_count".into(), json!(store.len())),
+                    ("dimensions".into(), json!(store.dim())),
+                    (
+                        "total_optimizations".into(),
+                        json!(stats.total_optimizations),
+                    ),
+                    ("pre_filter_count".into(), json!(stats.pre_filter_count)),
+                    ("post_filter_count".into(), json!(stats.post_filter_count)),
+                    ("mid_filter_count".into(), json!(stats.mid_filter_count)),
+                    ("cached_filters".into(), json!(stats.cached_filters)),
+                ])]
+            }
+            None => {
+                return Ok(DsqpResponse::ok(
+                    "vector_stats",
+                    &req.table,
+                    vec![HashMap::from([("message".into(), json!("未找到向量索引"))])],
+                    Some(0),
+                ));
+            }
+        };
+
+        Ok(DsqpResponse::ok("vector_stats", &req.table, data, Some(1)))
+    }
+}

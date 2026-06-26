@@ -1,0 +1,52 @@
+#version 450
+
+layout(local_size_x = 256) in;
+
+layout(set = 0, binding = 0) buffer Input {
+    float values[];
+};
+
+layout(set = 0, binding = 1) buffer Indices {
+    float indices[];
+};
+
+layout(set = 0, binding = 2) buffer Output {
+    uint topk_indices[];
+};
+
+layout(set = 0, binding = 3) buffer OutputValues {
+    float topk_values[];
+};
+
+layout(push_constant) uniform PushConstants {
+    uint n;
+    uint k;
+} pc;
+
+void main() {
+    uint gid = gl_GlobalInvocationID.x;
+    uint lid = gl_LocalInvocationID.x;
+    uint wid = gl_WorkGroupID.x;
+
+    if (gid >= pc.n) {
+        return;
+    }
+
+    float val = values[gid];
+    uint idx = uint(indices[gid]);
+
+    for (uint offset = 1; offset < 256; offset *= 2) {
+        float other_val = values[gid ^ offset];
+        uint other_idx = uint(indices[gid ^ offset]);
+
+        if ((gid ^ offset) < pc.n && other_val < val) {
+            val = other_val;
+            idx = other_idx;
+        }
+    }
+
+    if (lid < pc.k) {
+        topk_indices[wid * pc.k + lid] = idx;
+        topk_values[wid * pc.k + lid] = val;
+    }
+}

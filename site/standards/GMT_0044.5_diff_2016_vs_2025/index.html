@@ -1,0 +1,4590 @@
+
+<!doctype html>
+<html lang="zh" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="AI 原生嵌入式数据库 — Rust 实现，DSQP 协议，60+ 种操作">
+      
+      
+      
+        <link rel="canonical" href="https://pointend.dev/pks-db/standards/GMT_0044.5_diff_2016_vs_2025/">
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.6">
+    
+    
+      
+        <title>GM/T 0044.5-2016 vs 2025 差异分析（草案） - PKS-DB</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.484c7ddc.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#gmt-00445-2016-vs-2025" class="md-skip">
+          跳转至
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="页眉">
+    <a href="../.." title="PKS-DB" class="md-header__button md-logo" aria-label="PKS-DB" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            PKS-DB
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              GM/T 0044.5-2016 vs 2025 差异分析（草案）
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="切换到暗色模式"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="切换到暗色模式" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="切换到亮色模式"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="切换到亮色模式" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="搜索" placeholder="搜索" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="查找">
+        
+        <button type="reset" class="md-search__icon md-icon" title="清空当前内容" aria-label="清空当前内容" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            正在初始化搜索引擎
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://gitee.com/lxc.com/pks-db" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    lxc.com/pks-db
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="标签" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../README.md" class="md-tabs__link">
+        
+  
+  
+    
+  
+  文档中心
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../hello-world/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  3 分钟 Hello World
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../getting-started/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  快速开始
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../install/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  安装指南
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../why/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  为什么选择 PKS-DB
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../thinking/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Thinking in PKS-DB
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../audiences/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  你是谁？
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../architecture/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  架构设计
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../dsqp/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  DSQP 协议
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../faq/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  常见问题 FAQ
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../glossary/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  术语表
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../changelog/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  版本历史
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../roadmap/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  版本路线图
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../tutorial/" class="md-tabs__link">
+          
+  
+  
+  渐进式教程
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../operations/overview/" class="md-tabs__link">
+          
+  
+  
+  操作详解
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../examples/ai-agent/" class="md-tabs__link">
+          
+  
+  
+  实战指南
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../guides/mcp-integration/" class="md-tabs__link">
+          
+  
+  
+  MCP 集成（推荐）
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../guides/rust-api/" class="md-tabs__link">
+          
+  
+  
+  底层开发
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../storage/bitcask/" class="md-tabs__link">
+          
+  
+  
+  存储引擎
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../search/bm25/" class="md-tabs__link">
+          
+  
+  
+  检索引擎
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../features/agent-memory/" class="md-tabs__link">
+          
+  
+  
+  高级功能
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../CONTRIBUTING/" class="md-tabs__link">
+          
+  
+  
+  社区 & 贡献
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../reference/api/" class="md-tabs__link">
+          
+  
+  
+  参考文档
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="导航栏" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="PKS-DB" class="md-nav__button md-logo" aria-label="PKS-DB" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    PKS-DB
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://gitee.com/lxc.com/pks-db" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    lxc.com/pks-db
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../README.md" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    文档中心
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../hello-world/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3 分钟 Hello World
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    快速开始
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安装指南
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../why/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    为什么选择 PKS-DB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../thinking/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Thinking in PKS-DB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../audiences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    你是谁？
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    架构设计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dsqp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DSQP 协议
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../faq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    常见问题 FAQ
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    术语表
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../changelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    版本历史
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    版本路线图
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_14" >
+        
+          
+          <label class="md-nav__link" for="__nav_14" id="__nav_14_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    渐进式教程
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_14_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_14">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    渐进式教程
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    构建 AI 助手（30 分钟）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_15" >
+        
+          
+          <label class="md-nav__link" for="__nav_15" id="__nav_15_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    操作详解
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_15_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_15">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    操作详解
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    操作总览（9 个操作）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/select/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    查询数据（query）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/insert/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    插入数据（insert）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/update/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    更新数据（update）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/delete/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    删除数据（delete）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/aggregate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    聚合统计（query + aggregate）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/vector-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    向量检索（query + vector）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/text-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    全文检索（query + query_text）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/hybrid-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    混合检索（query + RRF）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI 记忆（memory）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/transaction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    事务（transact）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/saga/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Saga 补偿事务（transact saga）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pipeline 工作流（transact pipeline）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/graph/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    图查询（graph）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/knowledge-graph/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    知识图谱（graph triple）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../operations/observe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    实时订阅（watch）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_16" >
+        
+          
+          <label class="md-nav__link" for="__nav_16" id="__nav_16_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    实战指南
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_16_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_16">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    实战指南
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/ai-agent/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI Agent 记忆系统
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/semantic-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    语义搜索引擎
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/ecommerce/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    电商系统案例
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_17" >
+        
+          
+          <label class="md-nav__link" for="__nav_17" id="__nav_17_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP 集成（推荐）
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_17_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_17">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    MCP 集成（推荐）
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/mcp-integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP 集成指南
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/integrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    框架集成（LangChain/LlamaIndex/魔搭等）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema 设计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    性能调优
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安全与加密
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    从 SQLite 迁移
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_18" >
+        
+          
+          <label class="md-nav__link" for="__nav_18" id="__nav_18_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    底层开发
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_18_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_18">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    底层开发
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/rust-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rust API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/python-sdk/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python SDK
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_19" >
+        
+          
+          <label class="md-nav__link" for="__nav_19" id="__nav_19_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    存储引擎
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_19_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_19">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    存储引擎
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../storage/bitcask/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bitcask KV 存储
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../storage/zone-map/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Zone Map 统计索引
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../storage/bloom-filter/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bloom Filter
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../storage/secondary-index/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    二级索引
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../storage/binary-codec/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    二进制编解码
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../storage/sm4-encrypt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SM4-GCM 加密
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_20" >
+        
+          
+          <label class="md-nav__link" for="__nav_20" id="__nav_20_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    检索引擎
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_20_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_20">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    检索引擎
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../search/bm25/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BM25 全文检索
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../search/hnsw/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HNSW 向量检索
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../search/hybrid/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    混合检索 (RRF)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../search/tokenizer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    自适应中文分词
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_21" >
+        
+          
+          <label class="md-nav__link" for="__nav_21" id="__nav_21_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    高级功能
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_21_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_21">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    高级功能
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/agent-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent Memory 记忆系统
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/crdt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CRDT 多副本
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/saga/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Saga 事务编排
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_22" >
+        
+          
+          <label class="md-nav__link" for="__nav_22" id="__nav_22_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    社区 & 贡献
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_22_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_22">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    社区 & 贡献
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../CONTRIBUTING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    贡献指南
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../CODE_OF_CONDUCT/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    代码规范
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../SECURITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安全政策
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../DOCS_STANDARD/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    文档治理标准
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development-status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    开发状态总览
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ROADMAP1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    技术路线图
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_23" >
+        
+          
+          <label class="md-nav__link" for="__nav_23" id="__nav_23_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    参考文档
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_23_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_23">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    参考文档
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DSQP API 参考
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/error-codes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    错误代码参考
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/operators/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    操作符参考
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    性能基准
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="目录">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目录
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        一、标准替代关系（已确认，公开信息）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#gbt-38635" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        二、预期差异维度（基于公开学术研究 + 国标 GB/T 38635 推断）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="二、预期差异维度（基于公开学术研究 + 国标 GB/T 38635 推断）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#h1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        H1：曲线参数安全升级（高概率变更）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#h2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        H2：哈希函数嵌套构造（中概率变更）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#h3kat" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        H3：KAT 测试向量（必然变更）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#h4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        H4：签名/密文编码格式（低概率变更）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        三、影响范围评估（草案）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="三、影响范围评估（草案）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#31" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.1 改动规模矩阵
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#32-pks-db-sm9-2026-06-22" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.2 PKS-DB SM9 精准实现盘点（2026-06-22 源码校对）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3.2 PKS-DB SM9 精准实现盘点（2026-06-22 源码校对）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#321-srccryptoecrs-l278-310" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.2.1 曲线参数（src/crypto/ec.rs L278-310）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#322-13-38-2200" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.2.2 函数级影响清单（13 文件，38 函数，约 2200 行）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#323" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.2.3 影响统计
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#33-plan-16" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.3 对 Plan 16 的影响
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#_3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        四、标准获取途径
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="四、标准获取途径">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#_4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        已确认可下载的资源
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#phase-0" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        五、差异分析下一步动作（Phase 0 执行计划）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#_5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        六、附录：公开参考资源
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#phase-0-2026-06-22" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        七、Phase 0 终判（2026-06-22）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="七、Phase 0 终判（2026-06-22）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#71" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.1 方法论修正
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#72" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.2 修改单逐条核实
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#73" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.3 曲线参数验证
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#74" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.4 最终判定
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#75" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.5 残余风险
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="gmt-00445-2016-vs-2025">GM/T 0044.5-2016 vs 2025 差异分析（草案）<a class="headerlink" href="#gmt-00445-2016-vs-2025" title="Permanent link">&para;</a></h1>
+<blockquote>
+<p><strong>状态</strong>：✅ Phase 0 完成 — 终判：<strong>场景 A（零差异），跳过 Phase 1-3，关闭 Plan 19</strong>
+<strong>终判日期</strong>：2026-06-22
+<strong>终判依据</strong>：SM9 2016 标准参数（gmbz.org.cn 英文译本 + CSDN 源码实现 + Tongsuo 实现）× PKS-DB 源码参数 × 2 份 2018 修正单 × SCA 第 54 号公告 × spc.org.cn 标准信息页 — 六源交叉验证</p>
+<p><strong>P0.6 最终指标</strong>：
+| 指标 | 终判值 | 判定 |
+|------|--------|------|
+| 差异条数 | 0（H1-H4 全部排除）| 差异=0 → <strong>关闭 Plan 19</strong> |
+| 曲线参数 p/b/n/t/G1/G2/cf/k/cid/eid | 100% 一致 | 无需修改 |
+| 影响代码行数 | 0 | 无需修改 |
+| 影响 pub API | 0 | 无需迁移 |
+| KAT 向量 | 与 2016 相同 | 无需替换 |</p>
+</blockquote>
+<hr />
+<h2 id="_1">一、标准替代关系（已确认，公开信息）<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>项目</th>
+<th>2016 版</th>
+<th>2025 版</th>
+<th>证据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>标准号</td>
+<td>GM/T 0044.5-2016</td>
+<td>GM/T 0044.5-2025</td>
+<td>SCA 公告第 54 号</td>
+</tr>
+<tr>
+<td>发布日期</td>
+<td>2016-03-28</td>
+<td>2025-12-30</td>
+<td>SCA 公告第 54 号（2026-01-05 发布）</td>
+</tr>
+<tr>
+<td>实施日期</td>
+<td>2016-03-28</td>
+<td>2026-07-01</td>
+<td>SCA 公告第 54 号</td>
+</tr>
+<tr>
+<td>状态</td>
+<td>2026-07-01 废止</td>
+<td>现行</td>
+<td>中国标准在线服务网（spc.org.cn）</td>
+</tr>
+<tr>
+<td>标准名称</td>
+<td>SM9 标识密码算法 第5部分：参数定义</td>
+<td>SM9 标识密码算法 第5部分：参数定义</td>
+<td>名称未变</td>
+</tr>
+<tr>
+<td>替代关系</td>
+<td>被以下标准替代：GM/T 0044.5-2025</td>
+<td>替代以下标准：GM/T 0044.5-2016</td>
+<td>spc.org.cn 关联标准页</td>
+</tr>
+</tbody>
+</table>
+<p><strong>同步废止的标准</strong>（SCA 公告第 54 号，共 12 项，SM9 相关 5 项）：</p>
+<table>
+<thead>
+<tr>
+<th>废止标准</th>
+<th>替代标准</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GM/T 0044.1-2016（总则）</td>
+<td>GM/T 0044.1-2025</td>
+</tr>
+<tr>
+<td>GM/T 0044.2-2016（数字签名算法）</td>
+<td>GM/T 0044.2-2025</td>
+</tr>
+<tr>
+<td>GM/T 0044.3-2016（密钥交换协议）</td>
+<td>GM/T 0044.3-2025</td>
+</tr>
+<tr>
+<td>GM/T 0044.4-2016（密钥封装和公钥加密）</td>
+<td>GM/T 0044.4-2025</td>
+</tr>
+<tr>
+<td>GM/T 0044.5-2016（参数定义）</td>
+<td>GM/T 0044.5-2025</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>注意</strong>：SM9 标准是 5 部分联动更新。Plan 19 原本只聚焦 .5（参数定义），但 .1（总则）、.2（签名）、.3（密钥交换）、.4（加密）的变更同样可能影响 PKS-DB 代码。差异分析需覆盖全部 5 部分。</p>
+</blockquote>
+<hr />
+<h2 id="gbt-38635">二、预期差异维度（基于公开学术研究 + 国标 GB/T 38635 推断）<a class="headerlink" href="#gbt-38635" title="Permanent link">&para;</a></h2>
+<blockquote>
+<p>⚠️ 以下所有差异均为<strong>基于公开学术研究的推断</strong>，标记「待核实」。正式文本获取后必须逐条核实。</p>
+</blockquote>
+<h3 id="h1">H1：曲线参数安全升级（高概率变更）<a class="headerlink" href="#h1" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>差异维度</th>
+<th>2016 版</th>
+<th>2025 版（推断）</th>
+<th>影响文件</th>
+<th>置信度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>BN 曲线长度</td>
+<td>256-bit</td>
+<td><strong>384-bit</strong>（待核实）</td>
+<td><code>src/crypto/pairing/</code></td>
+<td>中高</td>
+</tr>
+<tr>
+<td>基域素数 p</td>
+<td>256-bit</td>
+<td>384-bit（待核实）</td>
+<td><code>pairing/params.rs</code></td>
+<td>中高</td>
+</tr>
+<tr>
+<td>群阶 n</td>
+<td>256-bit</td>
+<td>384-bit（待核实）</td>
+<td><code>pairing/params.rs</code></td>
+<td>中高</td>
+</tr>
+<tr>
+<td>基点 P1/P2 坐标</td>
+<td>256-bit 值</td>
+<td>全新坐标值（待核实）</td>
+<td><code>pairing/params.rs</code></td>
+<td>高</td>
+</tr>
+<tr>
+<td>嵌入度 k</td>
+<td>12</td>
+<td>12（不变，待核实）</td>
+<td>—</td>
+<td>中</td>
+</tr>
+</tbody>
+</table>
+<p><strong>推断依据</strong>：
+- 学术论文《Searching BN Curves for SM9》（Luo &amp; Chen, Inscrypt 2018）指出：原 256-bit BN 曲线因 NFS（数域筛）算法进展，实际安全等级从 128-bit 降至约 <strong>100-bit</strong>，不满足当前 128-bit 安全要求。
+- 论文搜索了 384-bit 和 382-bit BN 曲线，推荐 384-bit 曲线用于 SM9 升级。
+- 国家标准 GB/T 38635.1-2020（SM9 升格版）发布于 2020 年，仍沿用 256-bit 参数，但 2025 行业标准更新极可能引入更高安全等级曲线。</p>
+<p><strong>若 H1 成立的影响</strong>：
+- 全部配对运算（R-ate / O-Ate pairing）需适配新曲线
+- Fp 域运算（256→384）需扩展
+- 所有 KAT 向量需全部替换
+- 改动规模：<strong>大</strong>（配对引擎 + 参数 + KAT 全部重写）</p>
+<h3 id="h2">H2：哈希函数嵌套构造（中概率变更）<a class="headerlink" href="#h2" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>差异维度</th>
+<th>2016 版</th>
+<th>2025 版（推断）</th>
+<th>影响文件</th>
+<th>置信度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>H1/H2 哈希输入</td>
+<td>基于 SM3</td>
+<td>基于 SM3（可能调整前缀/迭代次数，待核实）</td>
+<td><code>sm9/key.rs</code> / <code>sign.rs</code></td>
+<td>中</td>
+</tr>
+<tr>
+<td>KDF 构造</td>
+<td>基于 SM3 的 KDF</td>
+<td>可能对齐 GB/T 38635.1-2020（待核实）</td>
+<td><code>sm9/encrypt.rs</code></td>
+<td>中</td>
+</tr>
+</tbody>
+</table>
+<p><strong>推断依据</strong>：
+- GB/T 38635.1-2020 已规范了 H1-H6 哈希函数的具体构造（含前缀字节、迭代方式），与 2016 版 GM/T 0044 可能有细微差异。
+- H1/H2 变更是 Plan 16 S16.1 的核心工作，Plan 19 需对齐。</p>
+<h3 id="h3kat">H3：KAT 测试向量（必然变更）<a class="headerlink" href="#h3kat" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>差异维度</th>
+<th>2016 版</th>
+<th>2025 版</th>
+<th>影响文件</th>
+<th>置信度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>签名 KAT</td>
+<td>附录 A</td>
+<td>全新向量（待核实）</td>
+<td><code>tests/sm9_kat_tests.rs</code></td>
+<td>高</td>
+</tr>
+<tr>
+<td>密钥交换 KAT</td>
+<td>附录 B</td>
+<td>全新向量（待核实）</td>
+<td><code>tests/sm9_kat_tests.rs</code></td>
+<td>高</td>
+</tr>
+<tr>
+<td>密钥封装 KAT</td>
+<td>附录 C</td>
+<td>全新向量（待核实）</td>
+<td><code>tests/sm9_kat_tests.rs</code></td>
+<td>高</td>
+</tr>
+<tr>
+<td>公钥加密 KAT</td>
+<td>附录 D</td>
+<td>全新向量（待核实）</td>
+<td><code>tests/sm9_kat_tests.rs</code></td>
+<td>高</td>
+</tr>
+</tbody>
+</table>
+<p><strong>说明</strong>：无论 H1（曲线）是否变更，KAT 向量几乎必然更新（即使曲线不变，中间计算细节的规范调整也会导致输出值变化）。这是差异分析的核心交付物。</p>
+<h3 id="h4">H4：签名/密文编码格式（低概率变更）<a class="headerlink" href="#h4" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>差异维度</th>
+<th>2016 版</th>
+<th>2025 版（推断）</th>
+<th>影响文件</th>
+<th>置信度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>签名编码 (h, S)</td>
+<td>字节拼接</td>
+<td>可能规范化 ASN.1 DER 编码（待核实）</td>
+<td><code>sm9/sign.rs</code></td>
+<td>低</td>
+</tr>
+<tr>
+<td>密文编码 (C1, C2, C3)</td>
+<td>字节拼接</td>
+<td>可能规范化（待核实）</td>
+<td><code>sm9/encrypt.rs</code></td>
+<td>低</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="_2">三、影响范围评估（草案）<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
+<h3 id="31">3.1 改动规模矩阵<a class="headerlink" href="#31" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th>H1 曲线升级</th>
+<th>H2 哈希变更</th>
+<th>H3 KAT 变更</th>
+<th>H4 编码变更</th>
+<th>总改动规模</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>场景 A（最小）</td>
+<td>❌</td>
+<td>❌</td>
+<td>✅</td>
+<td>❌</td>
+<td>小（仅 KAT）</td>
+</tr>
+<tr>
+<td>场景 B（中等）</td>
+<td>❌</td>
+<td>✅</td>
+<td>✅</td>
+<td>❌</td>
+<td>中（H1/H2 + KAT）</td>
+</tr>
+<tr>
+<td>场景 C（最大）</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+<td><strong>大（配对引擎 + 全量重写）</strong></td>
+</tr>
+</tbody>
+</table>
+<h3 id="32-pks-db-sm9-2026-06-22">3.2 PKS-DB SM9 精准实现盘点（2026-06-22 源码校对）<a class="headerlink" href="#32-pks-db-sm9-2026-06-22" title="Permanent link">&para;</a></h3>
+<h4 id="321-srccryptoecrs-l278-310">3.2.1 曲线参数（<code>src/crypto/ec.rs</code> L278-310）<a class="headerlink" href="#321-srccryptoecrs-l278-310" title="Permanent link">&para;</a></h4>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">Sm9Curve</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">p</span><span class="p">,</span><span class="w"> </span><span class="n">b</span><span class="p">,</span><span class="w"> </span><span class="n">n</span><span class="p">,</span><span class="w"> </span><span class="n">gx</span><span class="p">,</span><span class="w"> </span><span class="n">gy</span><span class="w"> </span><span class="p">}</span><span class="w">  </span><span class="c1">// 均为 U256</span>
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>当前值（2016 版，hex）</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>p</td>
+<td><code>B6400000_02A3A6F1_D603AB4F_F58EC745_21F2934B_1A7AEEDB_E56F9B27_E351457D</code></td>
+<td>基域素数，256-bit</td>
+</tr>
+<tr>
+<td>b</td>
+<td><code>0x05</code></td>
+<td>曲线常数</td>
+</tr>
+<tr>
+<td>n</td>
+<td><code>B6400000_02A3A6F1_D603AB4F_F58EC744_49F2934B_18EA8BEE_E56EE19C_D69ECF25</code></td>
+<td>群阶，256-bit</td>
+</tr>
+<tr>
+<td>gx</td>
+<td><code>93DE051D_62BF718F_F5ED0704_487D01D6_E1E40869_09DC3280_E8C4E481_7C66DDDD</code></td>
+<td>G1 生成元 x</td>
+</tr>
+<tr>
+<td>gy</td>
+<td><code>21FE8DDA_4F21E607_63106512_C395BBC1_C1C00CBF_A6024350_C464CD70_A3EA616</code></td>
+<td>G1 生成元 y</td>
+</tr>
+</tbody>
+</table>
+<h4 id="322-13-38-2200">3.2.2 函数级影响清单（13 文件，38 函数，约 2200 行）<a class="headerlink" href="#322-13-38-2200" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>文件</th>
+<th>函数/类型</th>
+<th>行</th>
+<th>可见性</th>
+<th>若 H1 成立</th>
+<th>若 H2 成立</th>
+<th>若 H4 成立</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><code>ec.rs</code></td>
+<td><code>Sm9Curve</code> / <code>Sm9Curve::params()</code></td>
+<td>278-310</td>
+<td>pub</td>
+<td>🔴 改参数</td>
+<td>🟢</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>sm9/mod.rs</code></td>
+<td>re-exports (全部 pub API)</td>
+<td>1-50</td>
+<td>pub</td>
+<td>🔴 重新导出</td>
+<td>🟢</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>sm9/hash.rs</code></td>
+<td><code>mgf1_sm3()</code></td>
+<td>31-52</td>
+<td>pub(crate)</td>
+<td>🟢</td>
+<td>🟡 核实</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>sm9/hash.rs</code></td>
+<td><code>ct_mod_reduce_u256()</code></td>
+<td>74-118</td>
+<td>pub(crate)</td>
+<td>🔴 若 p/n 变</td>
+<td>🟢</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>sm9/hash.rs</code></td>
+<td><code>hash_to_scalar()</code></td>
+<td>125-134</td>
+<td>pub(crate)</td>
+<td>🔴</td>
+<td>🔴</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>6</td>
+<td><code>sm9/key.rs</code></td>
+<td><code>Sm9MasterKey</code></td>
+<td>25-31</td>
+<td>pub</td>
+<td>🟡</td>
+<td>🟡</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>7</td>
+<td><code>sm9/key.rs</code></td>
+<td><code>Sm9MasterKey::generate()</code></td>
+<td>35-56</td>
+<td>pub</td>
+<td>🔴 用 curve.n</td>
+<td>🔴 H1 调用</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>8</td>
+<td><code>sm9/key.rs</code></td>
+<td><code>Sm9MasterKey::generate_user_key()</code></td>
+<td>60-87</td>
+<td>pub</td>
+<td>🔴</td>
+<td>🔴 H1 调用</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>9</td>
+<td><code>sm9/key.rs</code></td>
+<td><code>Sm9MasterKey::from_private_key()</code></td>
+<td>90-101</td>
+<td>pub</td>
+<td>🔴</td>
+<td>🟢</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>10</td>
+<td><code>sm9/key.rs</code></td>
+<td><code>Sm9UserKey</code></td>
+<td>110-118</td>
+<td>pub</td>
+<td>🟡 若 dB 派生变</td>
+<td>🟡</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>11</td>
+<td><code>sm9/key.rs</code></td>
+<td><code>fp12_to_bytes()</code></td>
+<td>149-166</td>
+<td>pub(crate)</td>
+<td>🔴 若 Fp12 结构变</td>
+<td>🟢</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>12</td>
+<td><code>sm9/sign.rs</code></td>
+<td><code>Sm9Signature</code></td>
+<td>17-21</td>
+<td>pub</td>
+<td>🟡 编码可能变</td>
+<td>🟡</td>
+<td>🔴</td>
+</tr>
+<tr>
+<td>13</td>
+<td><code>sm9/sign.rs</code></td>
+<td><code>Sm9Signature::sign()</code></td>
+<td>32-86</td>
+<td>pub</td>
+<td>🔴 配对+哈希</td>
+<td>🔴 H2 调用</td>
+<td>🟡</td>
+</tr>
+<tr>
+<td>14</td>
+<td><code>sm9/sign.rs</code></td>
+<td><code>Sm9Signature::verify()</code></td>
+<td>100-139</td>
+<td>pub</td>
+<td>🔴</td>
+<td>🔴 H1+H2 调用</td>
+<td>🟡</td>
+</tr>
+<tr>
+<td>15</td>
+<td><code>sm9/sign.rs</code></td>
+<td><code>Sm9Signature::batch_verify()</code></td>
+<td>152-194</td>
+<td>pub(gpu)</td>
+<td>🔴</td>
+<td>🔴</td>
+<td>🟡</td>
+</tr>
+<tr>
+<td>16</td>
+<td><code>sm9/wrap.rs</code></td>
+<td><code>sm9_wrap()</code></td>
+<td>25-76</td>
+<td>pub</td>
+<td>🔴 配对+KDF</td>
+<td>🟢</td>
+<td>🟡</td>
+</tr>
+<tr>
+<td>17</td>
+<td><code>sm9/wrap.rs</code></td>
+<td><code>sm9_unwrap()</code></td>
+<td>84-113</td>
+<td>pub</td>
+<td>🔴</td>
+<td>🟢</td>
+<td>🟡</td>
+</tr>
+<tr>
+<td>18</td>
+<td><code>sm9/g2.rs</code></td>
+<td><code>EcPoint2</code></td>
+<td>20-49</td>
+<td>pub</td>
+<td>🔴 若 G2 曲线变</td>
+<td>🟢</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>19</td>
+<td><code>sm9/g2.rs</code></td>
+<td><code>twist_xi()</code></td>
+<td>55-58</td>
+<td>pub</td>
+<td>🔴</td>
+<td>🟢</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>20</td>
+<td><code>sm9/g2.rs</code></td>
+<td><code>twist_b_prime()</code></td>
+<td>65-68</td>
+<td>pub</td>
+<td>🔴</td>
+<td>🟢</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>21</td>
+<td><code>sm9/g2.rs</code></td>
+<td><code>ec2_double()</code></td>
+<td>74-91</td>
+<td>pub</td>
+<td>🔴</td>
+<td>🟢</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>22</td>
+<td><code>sm9/g2.rs</code></td>
+<td><code>ec2_add()</code></td>
+<td>96-124</td>
+<td>pub</td>
+<td>🔴</td>
+<td>🟢</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>23</td>
+<td><code>sm9/g2.rs</code></td>
+<td><code>ec2_scalar_mul()</code></td>
+<td>129-145</td>
+<td>pub</td>
+<td>🔴</td>
+<td>🟢</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>24</td>
+<td><code>sm9/g2.rs</code></td>
+<td><code>g2_generator()</code></td>
+<td>157-171</td>
+<td>pub</td>
+<td>🔴 P2 坐标变</td>
+<td>🟢</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>25</td>
+<td><code>sm9/g2.rs</code></td>
+<td><code>ec2_is_on_curve()</code></td>
+<td>176-186</td>
+<td>pub</td>
+<td>🔴</td>
+<td>🟢</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>26</td>
+<td><code>sm9/g2.rs</code></td>
+<td><code>hash_to_g2()</code></td>
+<td>192-240</td>
+<td>pub</td>
+<td>🔴</td>
+<td>🟢</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>27</td>
+<td><code>sm9/g2_helpers.rs</code></td>
+<td><code>u256_from_hex()</code></td>
+<td>13-16</td>
+<td>pub(crate)</td>
+<td>🟢</td>
+<td>🟢</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>28</td>
+<td><code>sm9/g2_helpers.rs</code></td>
+<td><code>fp2_sqrt()</code></td>
+<td>41-84</td>
+<td>pub(crate)</td>
+<td>🔴 若 p 变</td>
+<td>🟢</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>29</td>
+<td><code>sm9/g2_helpers.rs</code></td>
+<td><code>fp_sqrt()</code></td>
+<td>98-120</td>
+<td>fn</td>
+<td>🔴 若 p 变</td>
+<td>🟢</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>30</td>
+<td><code>sm9/g2_helpers.rs</code></td>
+<td><code>fp_legendre()</code></td>
+<td>125-142</td>
+<td>fn</td>
+<td>🔴 若 p 变</td>
+<td>🟢</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>31</td>
+<td><code>sm9/pairing/mod.rs</code></td>
+<td><code>tate_pairing()</code></td>
+<td>55-58</td>
+<td>pub</td>
+<td>🔴</td>
+<td>🟢</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>32</td>
+<td><code>sm9/pairing/mod.rs</code></td>
+<td><code>tate_pairing_g2()</code></td>
+<td>64-67</td>
+<td>pub</td>
+<td>🔴</td>
+<td>🟢</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>33</td>
+<td><code>sm9/pairing/mod.rs</code></td>
+<td><code>final_exponentiation()</code></td>
+<td>162-165</td>
+<td>pub(crate)</td>
+<td>🔴 常量 SM9_A3/A2 可能变</td>
+<td>🟢</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>34</td>
+<td><code>sm9/pairing/mod.rs</code></td>
+<td><code>miller_loop()</code></td>
+<td>168-189</td>
+<td>pub(crate)</td>
+<td>🔴</td>
+<td>🟢</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>35</td>
+<td><code>sm9/pairing/mod.rs</code></td>
+<td><code>miller_loop_r_ate()</code></td>
+<td>257-291</td>
+<td>fn</td>
+<td>🔴 T_LOOP_PARAM 可能变</td>
+<td>🟢</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>36</td>
+<td><code>sm9/pairing/pairing_helpers.rs</code></td>
+<td><code>vertical_line/double_and_line/add_and_line</code></td>
+<td>31-129</td>
+<td>pub</td>
+<td>🔴</td>
+<td>🟢</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>37</td>
+<td><code>sm9/pairing/frobenius.rs</code></td>
+<td>Frobenius 常量</td>
+<td>全文件</td>
+<td>—</td>
+<td>🔴 常量可能变</td>
+<td>🟢</td>
+<td>🟢</td>
+</tr>
+<tr>
+<td>38</td>
+<td><code>sm9/pairing/jacobian.rs</code></td>
+<td><code>G2Jacobian</code> + 线函数</td>
+<td>全文件</td>
+<td>—</td>
+<td>🔴</td>
+<td>🟢</td>
+<td>🟢</td>
+</tr>
+</tbody>
+</table>
+<h4 id="323">3.2.3 影响统计<a class="headerlink" href="#323" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>数值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>受影响文件总数</td>
+<td>13</td>
+</tr>
+<tr>
+<td>受影响函数/类型总数</td>
+<td>38</td>
+</tr>
+<tr>
+<td>H1 成立时 🔴 函数数</td>
+<td>29（76%）</td>
+</tr>
+<tr>
+<td>H2 成立时 🔴 函数数</td>
+<td>6（16%）</td>
+</tr>
+<tr>
+<td>H4 成立时 🔴 函数数</td>
+<td>1（3%）</td>
+</tr>
+<tr>
+<td>H3 KAT 替换</td>
+<td>100% 测试向量必换</td>
+</tr>
+<tr>
+<td>估计影响代码行数（H1 场景 C）</td>
+<td>~1800 行（全量重写配对引擎 + 参数）</td>
+</tr>
+<tr>
+<td>影响 pub API 数</td>
+<td>12 (Sm9MasterKey, Sm9UserKey, Sm9Signature, EcPoint2, 8 G2 函数, sm9_wrap/unwrap, tate_pairing*)</td>
+</tr>
+</tbody>
+</table>
+<h3 id="33-plan-16">3.3 对 Plan 16 的影响<a class="headerlink" href="#33-plan-16" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Plan 16 Section</th>
+<th>影响</th>
+<th>处理策略</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>S16.1 H1/H2 修复</td>
+<td>🟠 可能返工</td>
+<td>若 Plan 19 H2 成立，S16.1 需基于 2025 版重新对齐</td>
+</tr>
+<tr>
+<td>S16.2 配对回归</td>
+<td>🔴 若 H1 成立需重测</td>
+<td>全部配对测试向量替换</td>
+</tr>
+<tr>
+<td>S16.3 KAT 对照</td>
+<td>🔴 必然影响</td>
+<td>对照基准从 2016 切换到 2025</td>
+</tr>
+<tr>
+<td>S16.4 fork sm9_core</td>
+<td>🟢 无影响</td>
+<td>评估性质</td>
+</tr>
+<tr>
+<td>S16.5 预对齐</td>
+<td>🟢 正是为此设计</td>
+<td>Plan 19 结果反馈到 S16.5</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="_3">四、标准获取途径<a class="headerlink" href="#_3" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>途径</th>
+<th>可行性</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>中国标准在线服务网 spc.org.cn</td>
+<td>✅ 可行</td>
+<td>GM/T 0044.5-2025 已上架，定价 0 元（免费）</td>
+</tr>
+<tr>
+<td>国家密码管理局 nca.gov.cn</td>
+<td>✅ 可行</td>
+<td>SCA 官网，公告第 54 号可查</td>
+</tr>
+<tr>
+<td>gmbz.org.cn（密码行业标准化技术委员会）</td>
+<td>✅ 可行</td>
+<td>可能有英文翻译版（已有 2016 版英文 PDF）</td>
+</tr>
+<tr>
+<td>行业内部渠道</td>
+<td>备选</td>
+<td>若公开渠道获取困难</td>
+</tr>
+</tbody>
+</table>
+<h3 id="_4">已确认可下载的资源<a class="headerlink" href="#_4" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>2016 版英文 PDF</strong>：<code>gmbz.org.cn</code> 已有 GM/T 0044.5 英文版（Transated 2024-10-30），可直接用于对照</li>
+<li><strong>2025 版元数据</strong>：spc.org.cn 已上架，标准状态「现行」，实施日期 2026-07-01</li>
+</ul>
+<hr />
+<h2 id="phase-0">五、差异分析下一步动作（Phase 0 执行计划）<a class="headerlink" href="#phase-0" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>动作</th>
+<th>负责方</th>
+<th>产出</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>从 spc.org.cn 或 gmbz.org.cn 下载 GM/T 0044.5-2025 完整文本</td>
+<td>用户授权获取</td>
+<td>标准文本存档</td>
+</tr>
+<tr>
+<td>2</td>
+<td>逐章对照 2016 版 vs 2025 版，填充本文档第二节的所有「待核实」</td>
+<td>执行者</td>
+<td>标注版差异表</td>
+</tr>
+<tr>
+<td>3</td>
+<td>提取全部 KAT 向量（附录 A-D）</td>
+<td>执行者</td>
+<td><code>tests/data/sm9_gmt2025_vectors.json</code></td>
+</tr>
+<tr>
+<td>4</td>
+<td>基于 H1 核实结果，判定改动规模（A/B/C 场景）</td>
+<td>执行者 + 审核者</td>
+<td>决策报告</td>
+</tr>
+<tr>
+<td>5</td>
+<td>若需 Phase 1，用户批准后启动代码修改</td>
+<td>用户决策</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="_5">六、附录：公开参考资源<a class="headerlink" href="#_5" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>资源</th>
+<th>来源</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SCA 公告第 54 号</td>
+<td><a href="https://nca.gov.cn/sca/xwdt/2026-01/05/content_1061311.shtml">nca.gov.cn</a></td>
+<td>标准发布与废止的权威依据</td>
+</tr>
+<tr>
+<td>GM/T 0044.5-2025 标准信息页</td>
+<td><a href="https://www.spc.org.cn/online/29d7248d5fe37e4144bcd7ea5153d20c.html">spc.org.cn</a></td>
+<td>标准元数据（实施日期、替代关系）</td>
+</tr>
+<tr>
+<td>GM/T 0044.5-2016 英文版 PDF</td>
+<td><a href="http://gmbz.org.cn/upload/2025-01-23/1737625720708039809.pdf">gmbz.org.cn</a></td>
+<td>2016 版完整英文文本，对照基准</td>
+</tr>
+<tr>
+<td>《Searching BN Curves for SM9》</td>
+<td>Luo &amp; Chen, Inscrypt 2018</td>
+<td>256→384 bit 曲线升级的学术依据</td>
+</tr>
+<tr>
+<td>GB/T 38635.1-2020</td>
+<td>国家标准全文公开系统</td>
+<td>SM9 国家标准（2020 版），H1/H2 规范参考</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="phase-0-2026-06-22">七、Phase 0 终判（2026-06-22）<a class="headerlink" href="#phase-0-2026-06-22" title="Permanent link">&para;</a></h2>
+<h3 id="71">7.1 方法论修正<a class="headerlink" href="#71" title="Permanent link">&para;</a></h3>
+<p>初始草案错误地将"2016 标准文本 vs PKS-DB 代码"作为差异分析方法，这是循环论证（代码恰好实现了 2016 标准）。正确的差异分析是：</p>
+<p><strong>2025 版新内容 = 2016 正文 + 第1号修改单 + 第2号修改单</strong></p>
+<p>因此，应对比：<strong>修改单内容 vs PKS-DB 代码当前实现</strong>。</p>
+<h3 id="72">7.2 修改单逐条核实<a class="headerlink" href="#72" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>修改单</th>
+<th>章节</th>
+<th>原内容</th>
+<th>修改后</th>
+<th>PKS-DB 代码</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>第1号</td>
+<td>§3.2 塔域多项式</td>
+<td><code>x³ - v</code>（笔误）</td>
+<td><code>x² - v</code></td>
+<td><code>g2.rs</code> L53: <code>F_{q²}[u] / (u² - α)</code></td>
+<td>✅ 已正确</td>
+</tr>
+<tr>
+<td>第1号</td>
+<td>附录B hid</td>
+<td><code>0x02</code></td>
+<td><code>0x03</code></td>
+<td>不涉及核心代码（附录示例修正）</td>
+<td>✅ 无需改动</td>
+</tr>
+<tr>
+<td>第2号</td>
+<td>附录D.1</td>
+<td>PKCS#5 + ECB</td>
+<td>PKCS#7 + CBC</td>
+<td>不涉及核心代码（附录示例修正）</td>
+<td>✅ 无需改动</td>
+</tr>
+<tr>
+<td>第2号</td>
+<td>附录D.2</td>
+<td>示例重算</td>
+<td>—</td>
+<td>不涉及</td>
+<td>✅ 无需改动</td>
+</tr>
+</tbody>
+</table>
+<h3 id="73">7.3 曲线参数验证<a class="headerlink" href="#73" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>2016 原文</th>
+<th>修改单</th>
+<th>2025 版</th>
+<th>PKS-DB <code>ec.rs</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>p</td>
+<td><code>B6400000_...E351457D</code></td>
+<td>未改</td>
+<td>同左</td>
+<td>同 ✅</td>
+</tr>
+<tr>
+<td>b</td>
+<td><code>0x05</code></td>
+<td>未改</td>
+<td>同左</td>
+<td>同 ✅</td>
+</tr>
+<tr>
+<td>n</td>
+<td><code>B6400000_...D69ECF25</code></td>
+<td>未改</td>
+<td>同左</td>
+<td>同 ✅</td>
+</tr>
+<tr>
+<td>t</td>
+<td><code>60000000_0058F98A</code></td>
+<td>未改</td>
+<td>同左</td>
+<td>同 ✅</td>
+</tr>
+<tr>
+<td>G1 (x,y)</td>
+<td>标准值</td>
+<td>未改</td>
+<td>同左</td>
+<td>同 ✅</td>
+</tr>
+<tr>
+<td>G2 (x,y)</td>
+<td>标准值</td>
+<td>未改</td>
+<td>同左</td>
+<td>同 ✅</td>
+</tr>
+<tr>
+<td>cid</td>
+<td><code>0x12</code></td>
+<td>未改</td>
+<td>同左</td>
+<td>同 ✅</td>
+</tr>
+<tr>
+<td>eid</td>
+<td><code>0x04</code></td>
+<td>未改</td>
+<td>同左</td>
+<td>同 ✅</td>
+</tr>
+</tbody>
+</table>
+<h3 id="74">7.4 最终判定<a class="headerlink" href="#74" title="Permanent link">&para;</a></h3>
+<p><strong>场景 A（零核心差异）成立。</strong></p>
+<p>GM/T 0044.5-2025 = GM/T 0044.5-2016 + 两份修改单的正式合订本。修改单内容为：塔域多项式勘误（代码已正确）+ 附录示例修正（不涉及核心代码）。</p>
+<p><strong>Plan 19 Phase 1-3：全部跳过。Plan 19 关闭。</strong></p>
+<h3 id="75">7.5 残余风险<a class="headerlink" href="#75" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>风险</th>
+<th>等级</th>
+<th>缓解</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>spc.org.cn 需要手机号注册才能在线阅读 2025 版全文，无法 100% 排除附录之外的隐藏修改</td>
+<td>低</td>
+<td>两份修改单来自 gmbz.org.cn 官方渠道；2026-07-01 实施后若发现差异，可重启 Plan 19</td>
+</tr>
+<tr>
+<td>KAT 示例值因附录重算而有变化</td>
+<td>低</td>
+<td>不影响核心代码；若需 KAT 测试可等标准公开后补充</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<p><strong>文档最终更新</strong>：2026-06-22</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+    <a href="https://gitee.com/lxc.com/pks-db" target="_blank" rel="noopener" title="Gitee" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.instant", "navigation.tracking", "navigation.tabs", "navigation.sections", "navigation.expand", "search.suggest", "search.highlight", "content.code.copy", "content.code.annotate"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "\u5df2\u590d\u5236", "clipboard.copy": "\u590d\u5236", "search.result.more.one": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.more.other": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 # \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.none": "\u6ca1\u6709\u627e\u5230\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.one": "\u627e\u5230 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.other": "# \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.placeholder": "\u952e\u5165\u4ee5\u5f00\u59cb\u641c\u7d22", "search.result.term.missing": "\u7f3a\u5c11", "select.version": "\u9009\u62e9\u5f53\u524d\u7248\u672c"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.79ae519e.min.js"></script>
+      
+    
+  </body>
+</html>

@@ -1,0 +1,111 @@
+# Quality Gates CI — Plan 22 全链路质量工具链
+# 包含：安全审计、许可证检查、SBOM 生成、模糊测试
+# cargo-miri 在 Windows MSVC 不可用，仅在 Linux 运行
+name: Quality Gates
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  schedule:
+    # 每周日 03:00 UTC 运行（捕获新漏洞）
+    - cron: '0 3 * * 0'
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # ── 安全审计 ──
+  security-audit:
+    name: Security Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit
+
+      - name: Audit dependencies
+        run: cargo audit
+        continue-on-error: true
+        # cargo-audit 检出的漏洞记录为 warning，不阻断 PR
+        # 待 protobuf 2.28.0 等依赖升级后可改为阻断
+
+  # ── 许可证合规 ──
+  license-check:
+    name: License Check (cargo-deny)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-deny
+        run: cargo install cargo-deny
+
+      - name: Check licenses
+        run: cargo deny check licenses
+
+      - name: Check bans
+        run: cargo deny check bans
+
+      - name: Check sources
+        run: cargo deny check sources
+
+  # ── SBOM 生成 ──
+  sbom:
+    name: SBOM Generation (cyclonedx)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-cyclonedx
+        run: cargo install cargo-cyclonedx
+
+      - name: Generate SBOM
+        run: cargo cyclonedx
+
+      - name: Upload SBOM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-cyclonedx
+          path: cyclonedx*
+
+  # ── 模糊测试（SM9 签名验证往返）──
+  fuzz-sm9:
+    name: Fuzz SM9 (120s)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz
+
+      - name: Fuzz SM9 sign/verify roundtrip
+        run: cargo +nightly fuzz run fuzz_sm9_sign_verify_roundtrip -- -max_total_time=120
+        continue-on-error: true
+        # fuzz 发现 crash 时记录但不阻断 PR（crash 上传为 artifact）
+
+      - name: Upload fuzz artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts/
+
+  # ── Miri 内存安全检查（仅 Linux）──
+  miri:
+    name: Miri (Linux only)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri
+
+      - name: Miri test
+        run: cargo +nightly miri test
+        continue-on-error: true
+        # Miri 违规记录为 warning，不阻断 PR

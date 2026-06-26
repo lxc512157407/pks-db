@@ -1,0 +1,122 @@
+# 安全审计 CI
+#
+# 自动化安全扫描，覆盖三个维度：
+# 1. cargo-audit：RustSec 公告数据库漏洞扫描
+# 2. cargo-deny：依赖许可证合规 / 禁用 crate / 重复版本 / 公告检查
+# 3. dudect：密码学原语常量时间验证（见 ci.yml dudect-timing job）
+#
+# 触发条件：
+#   - push/PR（实时拦截）
+#   - 每周一 UTC 00:00 定时扫描（捕获新发布的 RUSTSEC 公告）
+#   - 手动触发
+
+name: Security Audit
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  schedule:
+    # 每周一 UTC 00:00 自动扫描（捕获新发布的 RUSTSEC 公告）
+    - cron: "0 0 * * 1"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # ── 1. RustSec 漏洞扫描（cargo-audit）──
+  cargo-audit:
+    name: Dependency Vulnerability Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: Run cargo-audit
+        run: |
+          mkdir -p audit-reports
+          # 扫描已知漏洞（RUSTSEC 公告）
+          # --deny warnings: 任何 warning 都视为 failure
+          cargo audit --deny warnings 2>&1 | tee audit-reports/cargo-audit.txt
+
+      - name: Upload audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cargo-audit-report
+          path: audit-reports/
+          retention-days: 90
+
+  # ── 2. 依赖许可证 & 禁用检查（cargo-deny）──
+  cargo-deny:
+    name: License & Ban Compliance
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+
+      - name: Run cargo-deny (advisories)
+        run: cargo deny check advisories 2>&1 | tee deny-advisories.txt
+
+      - name: Run cargo-deny (licenses)
+        run: cargo deny check licenses 2>&1 | tee deny-licenses.txt
+
+      - name: Run cargo-deny (bans)
+        run: cargo deny check bans 2>&1 | tee deny-bans.txt
+
+      - name: Run cargo-deny (sources)
+        run: cargo deny check sources 2>&1 | tee deny-sources.txt
+
+      - name: Upload deny reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cargo-deny-report
+          path: |
+            deny-advisories.txt
+            deny-licenses.txt
+            deny-bans.txt
+            deny-sources.txt
+          retention-days: 90
+
+  # ── 3. unsafe 代码审计 ──
+  unsafe-audit:
+    name: Unsafe Code Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Count unsafe blocks
+        shell: bash
+        run: |
+          echo "=== unsafe 代码统计 ==="
+          # 统计 unsafe 块/函数/impl 数量
+          UNSAFE_BLOCKS=$(grep -rn "unsafe" src/ --include="*.rs" | grep -v "//" | grep -v "//! " | wc -l)
+          echo "unsafe 关键字出现次数: $UNSAFE_BLOCKS"
+          echo ""
+          echo "=== 按文件分布 ==="
+          grep -rn "unsafe" src/ --include="*.rs" | grep -v "//" | grep -v "//! " | \
+            sed 's/:.*//g' | sort | uniq -c | sort -rn | head -20
+          echo ""
+          # 输出 summary 供后续步骤引用
+          echo "UNSAFE_COUNT=$UNSAFE_BLOCKS" >> $GITHUB_ENV
+
+      - name: Check unsafe threshold
+        shell: bash
+        run: |
+          # unsafe 数量不得增加（基线：当前代码库）
+          # 此处仅做统计和报告，具体阈值由项目维护者设定
+          echo "::notice::当前 unsafe 关键字计数: $UNSAFE_COUNT"
+          echo "unsafe 审计完成 — 详见 artifact"

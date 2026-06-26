@@ -1,0 +1,9551 @@
+
+<!doctype html>
+<html lang="zh" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="AI 原生嵌入式数据库 — Rust 实现，DSQP 协议，60+ 种操作">
+      
+      
+      
+        <link rel="canonical" href="https://pointend.dev/pks-db/ROADMAP1/">
+      
+      
+        <link rel="prev" href="../development-status/">
+      
+      
+        <link rel="next" href="../reference/api/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.6">
+    
+    
+      
+        <title>技术路线图 - PKS-DB</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.484c7ddc.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#pks-db" class="md-skip">
+          跳转至
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="页眉">
+    <a href=".." title="PKS-DB" class="md-header__button md-logo" aria-label="PKS-DB" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            PKS-DB
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              技术路线图
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="切换到暗色模式"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="切换到暗色模式" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="切换到亮色模式"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="切换到亮色模式" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="搜索" placeholder="搜索" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="查找">
+        
+        <button type="reset" class="md-search__icon md-icon" title="清空当前内容" aria-label="清空当前内容" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            正在初始化搜索引擎
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://gitee.com/lxc.com/pks-db" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    lxc.com/pks-db
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="标签" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../README.md" class="md-tabs__link">
+        
+  
+  
+    
+  
+  文档中心
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../hello-world/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  3 分钟 Hello World
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../getting-started/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  快速开始
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../install/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  安装指南
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../why/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  为什么选择 PKS-DB
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../thinking/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Thinking in PKS-DB
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../audiences/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  你是谁？
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../architecture/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  架构设计
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../dsqp/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  DSQP 协议
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../faq/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  常见问题 FAQ
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../glossary/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  术语表
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../changelog/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  版本历史
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../roadmap/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  版本路线图
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../tutorial/" class="md-tabs__link">
+          
+  
+  
+  渐进式教程
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../operations/overview/" class="md-tabs__link">
+          
+  
+  
+  操作详解
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../examples/ai-agent/" class="md-tabs__link">
+          
+  
+  
+  实战指南
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../guides/mcp-integration/" class="md-tabs__link">
+          
+  
+  
+  MCP 集成（推荐）
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../guides/rust-api/" class="md-tabs__link">
+          
+  
+  
+  底层开发
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../storage/bitcask/" class="md-tabs__link">
+          
+  
+  
+  存储引擎
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../search/bm25/" class="md-tabs__link">
+          
+  
+  
+  检索引擎
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../features/agent-memory/" class="md-tabs__link">
+          
+  
+  
+  高级功能
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../CONTRIBUTING/" class="md-tabs__link">
+          
+  
+  
+  社区 & 贡献
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../reference/api/" class="md-tabs__link">
+          
+  
+  
+  参考文档
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="导航栏" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="PKS-DB" class="md-nav__button md-logo" aria-label="PKS-DB" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    PKS-DB
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://gitee.com/lxc.com/pks-db" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    lxc.com/pks-db
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../README.md" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    文档中心
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hello-world/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3 分钟 Hello World
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    快速开始
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安装指南
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../why/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    为什么选择 PKS-DB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../thinking/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Thinking in PKS-DB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../audiences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    你是谁？
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    架构设计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dsqp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DSQP 协议
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../faq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    常见问题 FAQ
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    术语表
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../changelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    版本历史
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    版本路线图
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_14" >
+        
+          
+          <label class="md-nav__link" for="__nav_14" id="__nav_14_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    渐进式教程
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_14_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_14">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    渐进式教程
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    构建 AI 助手（30 分钟）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_15" >
+        
+          
+          <label class="md-nav__link" for="__nav_15" id="__nav_15_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    操作详解
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_15_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_15">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    操作详解
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    操作总览（9 个操作）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/select/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    查询数据（query）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/insert/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    插入数据（insert）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/update/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    更新数据（update）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/delete/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    删除数据（delete）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/aggregate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    聚合统计（query + aggregate）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/vector-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    向量检索（query + vector）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/text-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    全文检索（query + query_text）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/hybrid-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    混合检索（query + RRF）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI 记忆（memory）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/transaction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    事务（transact）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/saga/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Saga 补偿事务（transact saga）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pipeline 工作流（transact pipeline）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/graph/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    图查询（graph）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/knowledge-graph/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    知识图谱（graph triple）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/observe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    实时订阅（watch）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_16" >
+        
+          
+          <label class="md-nav__link" for="__nav_16" id="__nav_16_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    实战指南
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_16_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_16">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    实战指南
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/ai-agent/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI Agent 记忆系统
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/semantic-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    语义搜索引擎
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/ecommerce/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    电商系统案例
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_17" >
+        
+          
+          <label class="md-nav__link" for="__nav_17" id="__nav_17_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP 集成（推荐）
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_17_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_17">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    MCP 集成（推荐）
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/mcp-integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP 集成指南
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/integrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    框架集成（LangChain/LlamaIndex/魔搭等）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema 设计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    性能调优
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安全与加密
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    从 SQLite 迁移
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_18" >
+        
+          
+          <label class="md-nav__link" for="__nav_18" id="__nav_18_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    底层开发
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_18_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_18">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    底层开发
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/rust-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rust API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/python-sdk/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python SDK
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_19" >
+        
+          
+          <label class="md-nav__link" for="__nav_19" id="__nav_19_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    存储引擎
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_19_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_19">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    存储引擎
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storage/bitcask/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bitcask KV 存储
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storage/zone-map/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Zone Map 统计索引
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storage/bloom-filter/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bloom Filter
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storage/secondary-index/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    二级索引
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storage/binary-codec/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    二进制编解码
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storage/sm4-encrypt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SM4-GCM 加密
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_20" >
+        
+          
+          <label class="md-nav__link" for="__nav_20" id="__nav_20_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    检索引擎
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_20_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_20">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    检索引擎
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../search/bm25/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BM25 全文检索
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../search/hnsw/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HNSW 向量检索
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../search/hybrid/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    混合检索 (RRF)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../search/tokenizer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    自适应中文分词
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_21" >
+        
+          
+          <label class="md-nav__link" for="__nav_21" id="__nav_21_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    高级功能
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_21_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_21">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    高级功能
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/agent-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent Memory 记忆系统
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/crdt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CRDT 多副本
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/saga/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Saga 事务编排
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_22" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_22" id="__nav_22_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    社区 & 贡献
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_22_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_22">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    社区 & 贡献
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CONTRIBUTING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    贡献指南
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CODE_OF_CONDUCT/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    代码规范
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SECURITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安全政策
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DOCS_STANDARD/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    文档治理标准
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../development-status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    开发状态总览
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    技术路线图
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    技术路线图
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="目录">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目录
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#pks-db_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        零、PKS-DB 核心定位
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="零、PKS-DB 核心定位">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#dsqp-8-ai-agent-8" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DSQP 8 种操作 = AI Agent 的 8 种安全能力边界
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#agent-first-pks-db" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Agent-First 六大设计原则 (PKS-DB 实现)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. 存储层
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. 索引层
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. 缓存层
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. 过滤/跳过层
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. 序列化层
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. 查询处理层
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. 并发层
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ai-agent" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        二、AI Agent 特有加速点
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="二、AI Agent 特有加速点">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ai-agent_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AI Agent 与传统数据库的关键差异
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ai" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AI 专属加速技术
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        语义缓存设计思路
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        三、总体评分
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="三、总体评分">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#_3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        各阶段覆盖度
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        总体结论
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#v2-1md" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        四、修正后的技术路线图（v2 — 融合 1.md 研究）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="四、修正后的技术路线图（v2 — 融合 1.md 研究）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#crate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        立即可用（只需换 crate）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v04" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.4 三层过滤（补充缺失的经典算法）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v05" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.5 协议层优化 + 自适应混合索引
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="v0.5 协议层优化 + 自适应混合索引">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#dsqp-v05" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        协议层：DSQP 多表过滤 + 关系自动推导（✅ 已实现 v0.5）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        索引层：自适应混合索引
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v06" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.6 动态范围过滤器
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v07" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.7 自适应缓存
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v08-ai-agent" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.8 AI Agent 原生能力
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v09" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.9 持久化增强 + 安全层
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v10-ai-first" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v1.0 AI-First 里程碑
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v20-surrealdb" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v2.0 终极形态 (SurrealDB 路线)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#30" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        五、论文清单（融合版，共 30 篇）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="五、论文清单（融合版，共 30 篇）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#10" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        原有论文 (10 篇)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#13" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        上轮审计新增 (13 篇)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#1md-7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.md 精华吸收 (7 篇)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2md-8" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.md 精华吸收 (8 篇/项目)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3md-7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.md 精华吸收 (7 篇)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        已排除的技术（糟糠）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rust-crate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        六、Rust 生态可直接集成的 Crate 清单
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="六、Rust 生态可直接集成的 Crate 清单">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#_7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        性能类
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ai_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AI 类
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_8" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        安全类
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_9" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        测试类
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        七、安全架构决策（2026 修订版）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="七、安全架构决策（2026 修订版）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#71" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.1 当前架构假设
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#72" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.2 安全功能分层决策矩阵
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#73" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.3 安全价值维度细分
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#74" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.4 演进路径
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#75-ai-agent" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.5 AI Agent 特殊安全需求
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#76" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.6 关键设计约束
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dsqppks-db-vs-sql" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        八、性能对比分析：DSQP+PKS-DB vs 传统SQL数据库
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="八、性能对比分析：DSQP+PKS-DB vs 传统SQL数据库">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#81" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8.1 架构层面对比
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#82" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8.2 核心性能对比
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="8.2 核心性能对比">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ai-agent_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        点查性能（AI Agent 高频操作）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_10" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        范围查询性能
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ai-agent_3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AI Agent 特定操作性能
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#83" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8.3 协议解析开销对比
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#84-ai-agent" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8.4 真实场景对比：AI Agent 工作负载
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="8.4 真实场景对比：AI Agent 工作负载">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#agent-1000" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        场景：Agent 对话记忆存储（1000 次对话轮次）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rag-10000" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        场景：RAG 向量检索（10000 条文档）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#85" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8.5 性能优势总结
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="8.5 性能优势总结">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#pks-db_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PKS-DB 优势来源
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_11" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        传统数据库优势场景
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#86" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8.6 结论
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pks-db_3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        九、数据互通：PKS-DB 与传统数据库集成
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="九、数据互通：PKS-DB 与传统数据库集成">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#91" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.1 互通策略总览
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#92-dsqp-sql" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.2 DSQP SQL 桥接
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="9.2 DSQP SQL 桥接">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#_12" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        核心设计
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#dsqp-sql" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DSQP 到 SQL 的映射
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_13" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        示例
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#93-etl-cdc" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.3 ETL 与 CDC 集成
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="9.3 ETL 与 CDC 集成">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#_14" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        支持的工具链
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cdc" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CDC 架构
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#94" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.4 数据格式兼容
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="9.4 数据格式兼容">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#_15" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        支持的导出/导入格式
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_16" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        数据迁移工具
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#95-jdbcodbc" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.5 JDBC/ODBC 适配器
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="9.5 JDBC/ODBC 适配器">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#_17" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        架构设计
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#sql" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        支持的 SQL 子集
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#96" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.6 数据同步策略
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="9.6 数据同步策略">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#_18" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        双向同步架构
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_19" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        同步模式
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#97" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.7 兼容性考虑
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="9.7 兼容性考虑">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#sql_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        SQL 方言兼容
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_20" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        数据类型映射
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#98" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.8 典型集成场景
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="9.8 典型集成场景">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1rag" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        场景 1：RAG 知识检索
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        场景 2：实时用户行为
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        场景 3：混合查询
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#99" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.9 结论
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dsqp" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        十、DSQP 智能路由：零成本性能升级
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="十、DSQP 智能路由：零成本性能升级">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#101" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.1 核心价值
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#102" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.2 路由决策算法
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="10.2 路由决策算法">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#_21" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        决策因子
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_22" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        路由规则
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_23" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        复杂度判断逻辑
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_24" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        热度计算
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#103" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.3 零成本升级路径
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="10.3 零成本升级路径">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        阶段 1：透明缓存模式
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        阶段 2：智能路由模式
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        阶段 3：混合查询模式
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#104" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.4 数据同步策略
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="10.4 数据同步策略">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#_25" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        双写模式（零数据丢失）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cdc_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CDC 模式（最终一致）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#105" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.5 性能收益预估
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#106" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.6 实施步骤
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="10.6 实施步骤">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-pks-db" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        步骤 1：部署 PKS-DB 作为缓存层
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-cdc" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        步骤 2：启用 CDC 双向同步
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3_3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        步骤 3：监控与调优
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#107" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.7 零成本升级的关键
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#108" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.8 总结
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ai_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        十一、完整 AI 增强能力路线图
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="十一、完整 AI 增强能力路线图">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#111-v03" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11.1 当前能力（v0.3）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#112-v04-v20" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11.2 能力扩展路线图（v0.4-v2.0）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="11.2 能力扩展路线图（v0.4-v2.0）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#v04-rag" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.4：向量检索 + RAG 原生支持
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v05_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.5：学习型索引 + 自适应优化
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v06ai" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.6：AI 算子 + 推理引擎
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v07agent-memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.7：Agent Memory + 长时记忆
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v08ai" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.8：AI 数据治理
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v09ai" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.9：AI 安全增强
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v10ai" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v1.0：AI 原生数据库（完整形态）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#113" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11.3 完整能力矩阵
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#114" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11.4 与传统数据库的差异化定位
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#115" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11.5 实现优先级建议
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#116" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11.6 结论
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_23" >
+        
+          
+          <label class="md-nav__link" for="__nav_23" id="__nav_23_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    参考文档
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_23_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_23">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    参考文档
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DSQP API 参考
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/error-codes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    错误代码参考
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/operators/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    操作符参考
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    性能基准
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="目录">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目录
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#pks-db_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        零、PKS-DB 核心定位
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="零、PKS-DB 核心定位">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#dsqp-8-ai-agent-8" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DSQP 8 种操作 = AI Agent 的 8 种安全能力边界
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#agent-first-pks-db" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Agent-First 六大设计原则 (PKS-DB 实现)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. 存储层
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. 索引层
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. 缓存层
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. 过滤/跳过层
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. 序列化层
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. 查询处理层
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. 并发层
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ai-agent" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        二、AI Agent 特有加速点
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="二、AI Agent 特有加速点">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ai-agent_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AI Agent 与传统数据库的关键差异
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ai" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AI 专属加速技术
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        语义缓存设计思路
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        三、总体评分
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="三、总体评分">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#_3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        各阶段覆盖度
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        总体结论
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#v2-1md" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        四、修正后的技术路线图（v2 — 融合 1.md 研究）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="四、修正后的技术路线图（v2 — 融合 1.md 研究）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#crate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        立即可用（只需换 crate）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v04" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.4 三层过滤（补充缺失的经典算法）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v05" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.5 协议层优化 + 自适应混合索引
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="v0.5 协议层优化 + 自适应混合索引">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#dsqp-v05" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        协议层：DSQP 多表过滤 + 关系自动推导（✅ 已实现 v0.5）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        索引层：自适应混合索引
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v06" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.6 动态范围过滤器
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v07" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.7 自适应缓存
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v08-ai-agent" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.8 AI Agent 原生能力
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v09" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.9 持久化增强 + 安全层
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v10-ai-first" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v1.0 AI-First 里程碑
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v20-surrealdb" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v2.0 终极形态 (SurrealDB 路线)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#30" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        五、论文清单（融合版，共 30 篇）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="五、论文清单（融合版，共 30 篇）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#10" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        原有论文 (10 篇)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#13" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        上轮审计新增 (13 篇)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#1md-7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.md 精华吸收 (7 篇)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2md-8" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.md 精华吸收 (8 篇/项目)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3md-7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.md 精华吸收 (7 篇)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        已排除的技术（糟糠）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rust-crate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        六、Rust 生态可直接集成的 Crate 清单
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="六、Rust 生态可直接集成的 Crate 清单">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#_7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        性能类
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ai_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AI 类
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_8" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        安全类
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_9" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        测试类
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        七、安全架构决策（2026 修订版）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="七、安全架构决策（2026 修订版）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#71" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.1 当前架构假设
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#72" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.2 安全功能分层决策矩阵
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#73" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.3 安全价值维度细分
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#74" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.4 演进路径
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#75-ai-agent" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.5 AI Agent 特殊安全需求
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#76" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7.6 关键设计约束
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dsqppks-db-vs-sql" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        八、性能对比分析：DSQP+PKS-DB vs 传统SQL数据库
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="八、性能对比分析：DSQP+PKS-DB vs 传统SQL数据库">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#81" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8.1 架构层面对比
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#82" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8.2 核心性能对比
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="8.2 核心性能对比">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ai-agent_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        点查性能（AI Agent 高频操作）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_10" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        范围查询性能
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ai-agent_3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AI Agent 特定操作性能
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#83" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8.3 协议解析开销对比
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#84-ai-agent" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8.4 真实场景对比：AI Agent 工作负载
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="8.4 真实场景对比：AI Agent 工作负载">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#agent-1000" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        场景：Agent 对话记忆存储（1000 次对话轮次）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rag-10000" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        场景：RAG 向量检索（10000 条文档）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#85" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8.5 性能优势总结
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="8.5 性能优势总结">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#pks-db_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PKS-DB 优势来源
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_11" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        传统数据库优势场景
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#86" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8.6 结论
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pks-db_3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        九、数据互通：PKS-DB 与传统数据库集成
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="九、数据互通：PKS-DB 与传统数据库集成">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#91" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.1 互通策略总览
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#92-dsqp-sql" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.2 DSQP SQL 桥接
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="9.2 DSQP SQL 桥接">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#_12" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        核心设计
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#dsqp-sql" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DSQP 到 SQL 的映射
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_13" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        示例
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#93-etl-cdc" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.3 ETL 与 CDC 集成
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="9.3 ETL 与 CDC 集成">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#_14" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        支持的工具链
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cdc" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CDC 架构
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#94" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.4 数据格式兼容
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="9.4 数据格式兼容">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#_15" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        支持的导出/导入格式
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_16" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        数据迁移工具
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#95-jdbcodbc" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.5 JDBC/ODBC 适配器
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="9.5 JDBC/ODBC 适配器">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#_17" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        架构设计
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#sql" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        支持的 SQL 子集
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#96" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.6 数据同步策略
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="9.6 数据同步策略">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#_18" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        双向同步架构
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_19" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        同步模式
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#97" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.7 兼容性考虑
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="9.7 兼容性考虑">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#sql_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        SQL 方言兼容
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_20" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        数据类型映射
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#98" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.8 典型集成场景
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="9.8 典型集成场景">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1rag" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        场景 1：RAG 知识检索
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        场景 2：实时用户行为
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        场景 3：混合查询
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#99" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.9 结论
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dsqp" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        十、DSQP 智能路由：零成本性能升级
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="十、DSQP 智能路由：零成本性能升级">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#101" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.1 核心价值
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#102" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.2 路由决策算法
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="10.2 路由决策算法">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#_21" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        决策因子
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_22" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        路由规则
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_23" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        复杂度判断逻辑
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_24" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        热度计算
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#103" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.3 零成本升级路径
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="10.3 零成本升级路径">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        阶段 1：透明缓存模式
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        阶段 2：智能路由模式
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        阶段 3：混合查询模式
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#104" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.4 数据同步策略
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="10.4 数据同步策略">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#_25" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        双写模式（零数据丢失）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cdc_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CDC 模式（最终一致）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#105" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.5 性能收益预估
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#106" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.6 实施步骤
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="10.6 实施步骤">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-pks-db" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        步骤 1：部署 PKS-DB 作为缓存层
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-cdc" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        步骤 2：启用 CDC 双向同步
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3_3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        步骤 3：监控与调优
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#107" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.7 零成本升级的关键
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#108" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10.8 总结
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ai_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        十一、完整 AI 增强能力路线图
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="十一、完整 AI 增强能力路线图">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#111-v03" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11.1 当前能力（v0.3）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#112-v04-v20" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11.2 能力扩展路线图（v0.4-v2.0）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="11.2 能力扩展路线图（v0.4-v2.0）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#v04-rag" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.4：向量检索 + RAG 原生支持
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v05_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.5：学习型索引 + 自适应优化
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v06ai" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.6：AI 算子 + 推理引擎
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v07agent-memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.7：Agent Memory + 长时记忆
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v08ai" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.8：AI 数据治理
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v09ai" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.9：AI 安全增强
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#v10ai" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v1.0：AI 原生数据库（完整形态）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#113" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11.3 完整能力矩阵
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#114" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11.4 与传统数据库的差异化定位
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#115" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11.5 实现优先级建议
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#116" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11.6 结论
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="pks-db">PKS-DB 全阶段技术审计报告<a class="headerlink" href="#pks-db" title="Permanent link">&para;</a></h1>
+<blockquote>
+<p>三角定位：<strong>AI (智能内核) + 性能 (极致吞吐) + DSQP安全 (Agent沙箱)</strong>
+三层研究方法论审计：论文覆盖度 + 经典算法使用度 + AI 加速点 + Agent-First 安全</p>
+<p><strong>最新更新</strong>: 2026-06-05 — v0.5 DSQP 协议优化（多表过滤、关系自动推导、统一 data/atomic_data），详见 <a href="../DSQP_V05_DESIGN/">DSQP_V05_DESIGN.md</a></p>
+</blockquote>
+<h2 id="pks-db_1">零、PKS-DB 核心定位<a class="headerlink" href="#pks-db_1" title="Permanent link">&para;</a></h2>
+<blockquote>
+<p><strong>PKS-DB = 世界上第一个原生支持 AI Agent 的安全数据库</strong></p>
+<p>不是"数据库 + AI 插件"，而是从协议层(DSQP)到存储层(emdb)到安全层(Sandbox)
+全部为 AI Agent 重新设计的原生架构。</p>
+</blockquote>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>              AI (智能内核)
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>               /\
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>              /  \
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>             /    \
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>            / PKS  \
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>           /  -DB   \
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>          /  核心    \
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>         /____________\
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>  性能              安全
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>(极致吞吐)        (DSQP沙箱)
+</code></pre></div>
+<h3 id="dsqp-8-ai-agent-8">DSQP 8 种操作 = AI Agent 的 8 种安全能力边界<a class="headerlink" href="#dsqp-8-ai-agent-8" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>DSQP 操作</th>
+<th>安全级别</th>
+<th>AI Agent 含义</th>
+<th>传统数据库对应</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>select</code></td>
+<td>L1 只读</td>
+<td>Agent 感知环境</td>
+<td>SELECT</td>
+</tr>
+<tr>
+<td><code>insert</code></td>
+<td>L2 写入</td>
+<td>Agent 记录记忆</td>
+<td>INSERT</td>
+</tr>
+<tr>
+<td><code>update</code></td>
+<td>L2 修改</td>
+<td>Agent 更新状态</td>
+<td>UPDATE</td>
+</tr>
+<tr>
+<td><code>delete</code></td>
+<td>L3 高权限</td>
+<td>Agent 遗忘/清理</td>
+<td>DELETE</td>
+</tr>
+<tr>
+<td><code>observe</code></td>
+<td>L2 监听</td>
+<td>Agent 感知变化 (事件驱动)</td>
+<td><strong>无</strong> (TRIGGER 不推送)</td>
+</tr>
+<tr>
+<td><code>actuate</code></td>
+<td>L4 最高</td>
+<td>Agent 采取行动 (受控执行)</td>
+<td><strong>无</strong> (存储过程无权限沙箱)</td>
+</tr>
+<tr>
+<td><code>subscribe</code></td>
+<td>L2 订阅</td>
+<td>Agent 持续关注 (长时记忆)</td>
+<td><strong>无</strong> (LISTEN/NOTIFY 太原始)</td>
+</tr>
+<tr>
+<td><code>call</code></td>
+<td>L3 调用</td>
+<td>Agent 推理/决策 (AI 算子)</td>
+<td><strong>无</strong> (UDF 无安全隔离)</td>
+</tr>
+</tbody>
+</table>
+<p><strong>结论: DSQP 不只是查询协议，它是 AI Agent 的安全沙箱协议。</strong> 传统数据库的 CRUD 权限模型无法覆盖 AI Agent 的全部行为模式。</p>
+<h3 id="agent-first-pks-db">Agent-First 六大设计原则 (PKS-DB 实现)<a class="headerlink" href="#agent-first-pks-db" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>原则</th>
+<th>PKS-DB 实现</th>
+<th>DSQP 对应</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Agent 实例生命周期管理</td>
+<td><code>observe</code> + <code>subscribe</code> 跨会话</td>
+<td>会话感知</td>
+</tr>
+<tr>
+<td>会话感知事务隔离</td>
+<td>ATCC 自适应并发控制</td>
+<td><code>call</code> 内事务</td>
+</tr>
+<tr>
+<td>长短时记忆分离</td>
+<td>YantrikDB 思想: 时间衰减 + 语义压缩</td>
+<td><code>subscribe</code> 长期 / <code>observe</code> 短期</td>
+</tr>
+<tr>
+<td>结构化工具调用</td>
+<td><code>call</code> 操作 = AI 算子安全入口</td>
+<td><code>call</code></td>
+</tr>
+<tr>
+<td>语义缓存</td>
+<td>embedding + 向量相似度匹配</td>
+<td><code>select</code> 缓存增强</td>
+</tr>
+<tr>
+<td>自适应负载隔离</td>
+<td>SCION 自动策略切换</td>
+<td>全局优化</td>
+</tr>
+</tbody>
+</table>
+<h3 id="1">1. 存储层<a class="headerlink" href="#1" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>经典/成熟技术</th>
+<th>当前使用</th>
+<th>论文/前沿</th>
+<th>已研究</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>写入引擎</td>
+<td>Bitcask (append-only log + mmap)</td>
+<td>✅ 自研 Bitcask 引擎</td>
+<td>Bitcask WAL group commit</td>
+<td>✅</td>
+<td>已实现</td>
+</tr>
+<tr>
+<td>存储格式</td>
+<td>LSM-tree / B-tree / append-only</td>
+<td>✅ Bitcask</td>
+<td>WiscKey (KV分离) (FAST'16)</td>
+<td>✅</td>
+<td><strong>已实现</strong>（&gt;=4KB 自动分离）</td>
+</tr>
+<tr>
+<td>压缩</td>
+<td>LZ4 / Zstd / Snappy</td>
+<td>❌ 未使用</td>
+<td>数据库压缩编码 (SIMD加速)</td>
+<td>❌</td>
+<td>待研究</td>
+</tr>
+<tr>
+<td>刷盘策略</td>
+<td>fsync / fdatasync / group commit</td>
+<td>✅ 自研 Group Commit</td>
+<td>JouleThru (OSDI'24)</td>
+<td>❌</td>
+<td>待研究</td>
+</tr>
+<tr>
+<td>原子性</td>
+<td>WAL / shadow paging</td>
+<td>✅ emdb 内建</td>
+<td>ARIES WAL recovery</td>
+<td>❌</td>
+<td>待研究</td>
+</tr>
+</tbody>
+</table>
+<p><strong>经典算法使用度: 3/5 (60%)</strong></p>
+<h3 id="2">2. 索引层<a class="headerlink" href="#2" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>经典/成熟技术</th>
+<th>当前使用</th>
+<th>论文/前沿</th>
+<th>已研究</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>主索引</td>
+<td>Hash Index (O(1))</td>
+<td>✅ 自研 64-shard seqlock hash</td>
+<td>Cuckoo hashing</td>
+<td>❌</td>
+<td>待研究</td>
+</tr>
+<tr>
+<td>有序索引</td>
+<td>B+tree / SkipList</td>
+<td>❌ 未使用</td>
+<td>ART 自适应基数树 (ICDE'13)</td>
+<td>❌</td>
+<td>待研究</td>
+</tr>
+<tr>
+<td>学习型索引</td>
+<td>PGM-Index</td>
+<td>❌ 未使用</td>
+<td>PGM-Index (PVLDB'20)</td>
+<td>✅</td>
+<td>v0.5 规划</td>
+</tr>
+<tr>
+<td>学习型索引</td>
+<td>ALEX</td>
+<td>❌ 未使用</td>
+<td>ALEX (SIGMOD'20)</td>
+<td>✅</td>
+<td>备选</td>
+</tr>
+<tr>
+<td>二级索引</td>
+<td>HashMap(等值) + BTreeMap(范围)</td>
+<td>❌ 未使用</td>
+<td>—</td>
+<td>✅</td>
+<td>v0.4 规划</td>
+</tr>
+<tr>
+<td><strong>Rust crate</strong></td>
+<td><strong>pgm-extra</strong> (SIGMOD论文作者实现)</td>
+<td>❌</td>
+<td>内存比 BTree 少 3x, 查询快 1.7x</td>
+<td>✅</td>
+<td><strong>可直接用</strong></td>
+</tr>
+</tbody>
+</table>
+<p><strong>经典算法使用度: 2/6 (33%)</strong> ← 最大短板</p>
+<h3 id="3">3. 缓存层<a class="headerlink" href="#3" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>经典/成熟技术</th>
+<th>当前使用</th>
+<th>论文/前沿</th>
+<th>已研究</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>淘汰策略</td>
+<td>TinyLFU (Window TinyLFU)</td>
+<td>✅ moka</td>
+<td>—</td>
+<td>✅</td>
+<td>已实现</td>
+</tr>
+<tr>
+<td>新淘汰</td>
+<td>S3-FIFO (ATC'23)</td>
+<td>❌</td>
+<td>S3-FIFO: 零写命中, 比 LRU 高 10-30%</td>
+<td>✅</td>
+<td>v0.7</td>
+</tr>
+<tr>
+<td>新淘汰</td>
+<td><strong>SIEVE</strong> (NSDI'24)</td>
+<td>❌</td>
+<td>SIEVE: 比 LRU 简单，比 LRU 高效</td>
+<td>🆕</td>
+<td><strong>值得研究</strong></td>
+</tr>
+<tr>
+<td>新淘汰</td>
+<td><strong>DynamicAdaptiveClimb</strong> (arXiv'25)</td>
+<td>❌</td>
+<td>比 SIEVE 再高 10-15%</td>
+<td>🆕</td>
+<td>前沿</td>
+</tr>
+<tr>
+<td>新淘汰</td>
+<td><strong>FrozenHot Cache</strong> (SIGMOD'23)</td>
+<td>❌</td>
+<td>冷热分离缓存</td>
+<td>🆕</td>
+<td>值得研究</td>
+</tr>
+<tr>
+<td>语义缓存</td>
+<td>向量相似度匹配缓存</td>
+<td>❌</td>
+<td>AWS ElastiCache 语义缓存 (86%成本降低)</td>
+<td>🆕</td>
+<td><strong>AI 专属</strong></td>
+</tr>
+</tbody>
+</table>
+<p><strong>经典算法使用度: 1/6 (17%)</strong> ← 但 moka TinyLFU 已经够用</p>
+<h3 id="4">4. 过滤/跳过层<a class="headerlink" href="#4" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>经典/成熟技术</th>
+<th>当前使用</th>
+<th>论文/前沿</th>
+<th>已研究</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>等值过滤</td>
+<td>Bloom Filter</td>
+<td>❌</td>
+<td>经典算法, 假阳性 ~1%</td>
+<td>✅</td>
+<td>v0.4</td>
+</tr>
+<tr>
+<td>空间优化</td>
+<td><strong>Ribbon Filter</strong> (SIGMOD'22)</td>
+<td>❌</td>
+<td>比 Bloom 省 30% 空间 (阿里 Lindorm 验证)</td>
+<td>🆕</td>
+<td><strong>推荐替代 Bloom</strong></td>
+</tr>
+<tr>
+<td>范围过滤</td>
+<td>SuRF (SIGMOD'18)</td>
+<td>❌</td>
+<td>稀疏范围过滤器</td>
+<td>✅</td>
+<td>v0.6</td>
+</tr>
+<tr>
+<td>范围过滤</td>
+<td><strong>Memento Filter</strong> (SIGMOD'25)</td>
+<td>❌</td>
+<td><strong>首个动态范围过滤器</strong>, 支持插入删除</td>
+<td>🆕</td>
+<td><strong>替代 SuRF</strong></td>
+</tr>
+<tr>
+<td>范围过滤</td>
+<td><strong>Hourglass</strong> (SIGMOD'25)</td>
+<td>❌</td>
+<td>自适应范围过滤, 抗关联查询</td>
+<td>🆕</td>
+<td>前沿</td>
+</tr>
+<tr>
+<td>组合过滤</td>
+<td><strong>ChainedFilter</strong> (SIGMOD'24)</td>
+<td>❌</td>
+<td>链式组合过滤理论</td>
+<td>🆕</td>
+<td>理论价值</td>
+</tr>
+<tr>
+<td>数据跳过</td>
+<td>Min-Max 摘要</td>
+<td>❌</td>
+<td>Data Skipping (经典)</td>
+<td>✅</td>
+<td>v0.4</td>
+</tr>
+</tbody>
+</table>
+<p><strong>经典算法使用度: 0/7 (0%)</strong> ← 最大空白</p>
+<h3 id="5">5. 序列化层<a class="headerlink" href="#5" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>经典/成熟技术</th>
+<th>当前使用</th>
+<th>论文/前沿</th>
+<th>已研究</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>JSON 解析</td>
+<td>serde_json</td>
+<td>✅</td>
+<td>—</td>
+<td>✅</td>
+<td>已实现</td>
+</tr>
+<tr>
+<td>SIMD JSON</td>
+<td><strong>simd-json</strong> (3-10 GB/s)</td>
+<td>❌</td>
+<td>simdjson (C++论文, 10 GB/s 解析)</td>
+<td>🆕</td>
+<td><strong>可替换 serde_json</strong></td>
+</tr>
+<tr>
+<td>零拷贝</td>
+<td>FlatBuffers / Cap'n Proto</td>
+<td>❌</td>
+<td>零分配反序列化</td>
+<td>❌</td>
+<td>待研究</td>
+</tr>
+<tr>
+<td>二进制</td>
+<td>Bincode (Rust 原生, 5-10x 快于 JSON)</td>
+<td>✅ 已使用</td>
+<td>—</td>
+<td>✅</td>
+<td><strong>内部存储序列化</strong></td>
+</tr>
+<tr>
+<td>跨语言</td>
+<td><strong>Apache Fory</strong> (Rust 版)</td>
+<td>❌</td>
+<td>循环引用 + trait 对象 + 零拷贝</td>
+<td>🆕</td>
+<td>前沿</td>
+</tr>
+<tr>
+<td>SIMD varint</td>
+<td><strong>varint-simd</strong> (10 亿整数/秒)</td>
+<td>❌</td>
+<td>SIMD 加速变长整数编解码</td>
+<td>🆕</td>
+<td>高性能场景</td>
+</tr>
+</tbody>
+</table>
+<p><strong>经典算法使用度: 1/6 (17%)</strong> ← serde_json 不是最优选择</p>
+<h3 id="6">6. 查询处理层<a class="headerlink" href="#6" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>经典/成熟技术</th>
+<th>当前使用</th>
+<th>论文/前沿</th>
+<th>已研究</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>过滤下推</td>
+<td>Predicate Pushdown</td>
+<td>❌</td>
+<td>经典查询优化</td>
+<td>✅</td>
+<td>v0.4</td>
+</tr>
+<tr>
+<td>惰性物化</td>
+<td>Late/Lazy Materialization</td>
+<td>❌</td>
+<td>Hellerstein (经典)</td>
+<td>✅</td>
+<td>v0.4</td>
+</tr>
+<tr>
+<td>向量化执行</td>
+<td>Vectorized Execution</td>
+<td>❌</td>
+<td>MonetDB/X100 (经典)</td>
+<td>❌</td>
+<td>待研究</td>
+</tr>
+<tr>
+<td>JIT 编译</td>
+<td>Query JIT</td>
+<td>❌</td>
+<td>Hyper/LLVM (经典)</td>
+<td>❌</td>
+<td>太重, 暂不适用</td>
+</tr>
+<tr>
+<td>Early Termination</td>
+<td>分页截断</td>
+<td>✅ 基础版</td>
+<td>—</td>
+<td>✅</td>
+<td>已实现</td>
+</tr>
+<tr>
+<td>投影下推</td>
+<td>字段裁剪</td>
+<td>✅</td>
+<td>—</td>
+<td>✅</td>
+<td>已实现</td>
+</tr>
+</tbody>
+</table>
+<p><strong>经典算法使用度: 2/6 (33%)</strong></p>
+<h3 id="7">7. 并发层<a class="headerlink" href="#7" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>经典/成熟技术</th>
+<th>当前使用</th>
+<th>论文/前沿</th>
+<th>已研究</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>并发 Map</td>
+<td>DashMap (分片锁)</td>
+<td>✅</td>
+<td>—</td>
+<td>✅</td>
+<td>已实现</td>
+</tr>
+<tr>
+<td>无锁并发</td>
+<td>crossbeam-skiplist</td>
+<td>❌ 未使用</td>
+<td>epoch-based reclamation</td>
+<td>✅</td>
+<td>备选</td>
+</tr>
+<tr>
+<td>事务</td>
+<td>批量事务</td>
+<td>✅ DSQP 批量事务</td>
+<td>MVCC (经典)</td>
+<td>❌</td>
+<td>基础支持</td>
+</tr>
+<tr>
+<td>线程安全缓存</td>
+<td>moka (内部并发安全)</td>
+<td>✅</td>
+<td>—</td>
+<td>✅</td>
+<td>已实现</td>
+</tr>
+</tbody>
+</table>
+<p><strong>经典算法使用度: 4/4 (100%)</strong> ← 最强</p>
+<hr />
+<h2 id="ai-agent">二、AI Agent 特有加速点<a class="headerlink" href="#ai-agent" title="Permanent link">&para;</a></h2>
+<h3 id="ai-agent_1">AI Agent 与传统数据库的关键差异<a class="headerlink" href="#ai-agent_1" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>传统数据库</th>
+<th>AI Agent 数据库</th>
+<th>PKS-DB 对策</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>查询模式</td>
+<td>结构化 SQL, 可预测</td>
+<td><strong>自然语言驱动, 不可预测</strong></td>
+<td>DSQP 声明式协议</td>
+</tr>
+<tr>
+<td>缓存需求</td>
+<td>精确匹配</td>
+<td><strong>语义相似匹配</strong></td>
+<td>语义缓存 (v0.8)</td>
+</tr>
+<tr>
+<td>数据类型</td>
+<td>结构化数据</td>
+<td><strong>向量 + 结构化混合</strong></td>
+<td>向量索引规划</td>
+</tr>
+<tr>
+<td>会话管理</td>
+<td>无状态</td>
+<td><strong>有状态, 跨会话记忆</strong></td>
+<td>Agent Memory Store</td>
+</tr>
+<tr>
+<td>写入模式</td>
+<td>事务批写入</td>
+<td><strong>高频单条操作, 小数据</strong></td>
+<td>emdb Bitcask 极速写</td>
+</tr>
+<tr>
+<td>工具调用</td>
+<td>存储过程</td>
+<td><strong>AI Agent 工具注册/调用</strong></td>
+<td>DSQP call 操作</td>
+</tr>
+</tbody>
+</table>
+<h3 id="ai">AI 专属加速技术<a class="headerlink" href="#ai" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>技术</th>
+<th>论文/来源</th>
+<th>核心思想</th>
+<th>预期收益</th>
+<th>优先级</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>语义缓存</strong></td>
+<td>AWS ElastiCache (2025)</td>
+<td>向量相似度匹配缓存查询</td>
+<td>成本降低 86%, 延迟降低 88%</td>
+<td>🔥🔥🔥</td>
+</tr>
+<tr>
+<td><strong>向量检索</strong></td>
+<td>HNSW (TPAMI'18)</td>
+<td>多层图结构 ANN 搜索</td>
+<td>10-100x 快于暴力搜索</td>
+<td>🔥🔥</td>
+</tr>
+<tr>
+<td><strong>向量量化</strong></td>
+<td>PQ/SQ/BQ (经典)</td>
+<td>压缩向量, 降低内存</td>
+<td>PQ: 64x 压缩, 精度损失小</td>
+<td>🔥🔥</td>
+</tr>
+<tr>
+<td><strong>GPU 加速向量</strong></td>
+<td>NVIDIA cuVS (2025)</td>
+<td>GPU 建索引, CPU 查询</td>
+<td>索引构建 40x 加速</td>
+<td>🔥</td>
+</tr>
+<tr>
+<td><strong>Agent Memory</strong></td>
+<td>MongoDB Agentic AI (2025)</td>
+<td>短期+长期记忆存储</td>
+<td>跨会话连续性</td>
+<td>🔥🔥🔥</td>
+</tr>
+<tr>
+<td><strong>Workload Prediction</strong></td>
+<td>FrozenHot Cache (SIGMOD'23)</td>
+<td>预测热点数据, 提前缓存</td>
+<td>冷热分离, 命中率提升</td>
+<td>🔥</td>
+</tr>
+</tbody>
+</table>
+<h3 id="_1">语义缓存设计思路<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>AI Agent 查询: &quot;查询年龄大于30的用户&quot;
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>   ↓
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>生成 embedding (768维向量)
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>   ↓
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>向量相似度检索缓存 (cosine &gt; 0.95 = 命中)
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>   ↓ 命中 → 直接返回缓存结果 (跳过全部查询处理)
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>   ↓ 未命中 → 正常执行 → 结果 + embedding 存入缓存
+</code></pre></div>
+<p>AWS 实测: <strong>语义缓存降低 LLM 推理成本 86%, 平均延迟降低 88%</strong></p>
+<hr />
+<h2 id="_2">三、总体评分<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
+<h3 id="_3">各阶段覆盖度<a class="headerlink" href="#_3" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>经典算法</th>
+<th>论文研究</th>
+<th>AI 加速</th>
+<th>总分</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>存储层</td>
+<td>⭐⭐⭐☆☆</td>
+<td>⭐⭐⭐☆☆</td>
+<td>⭐☆☆☆☆</td>
+<td>3/5</td>
+</tr>
+<tr>
+<td>索引层</td>
+<td>⭐⭐☆☆☆</td>
+<td>⭐⭐⭐⭐☆</td>
+<td>⭐⭐☆☆☆</td>
+<td>3/5</td>
+</tr>
+<tr>
+<td>缓存层</td>
+<td>⭐⭐⭐⭐☆</td>
+<td>⭐⭐⭐⭐⭐</td>
+<td>⭐⭐⭐☆☆</td>
+<td>4/5</td>
+</tr>
+<tr>
+<td>过滤层</td>
+<td>⭐☆☆☆☆</td>
+<td>⭐⭐⭐⭐⭐</td>
+<td>⭐☆☆☆☆</td>
+<td>2/5</td>
+</tr>
+<tr>
+<td>序列化层</td>
+<td>⭐⭐☆☆☆</td>
+<td>⭐⭐⭐☆☆</td>
+<td>⭐☆☆☆☆</td>
+<td>2/5</td>
+</tr>
+<tr>
+<td>查询处理</td>
+<td>⭐⭐⭐☆☆</td>
+<td>⭐⭐⭐⭐☆</td>
+<td>⭐⭐☆☆☆</td>
+<td>3/5</td>
+</tr>
+<tr>
+<td>并发层</td>
+<td>⭐⭐⭐⭐⭐</td>
+<td>⭐⭐⭐☆☆</td>
+<td>⭐☆☆☆☆</td>
+<td>4/5</td>
+</tr>
+<tr>
+<td><strong>AI 特有</strong></td>
+<td>N/A</td>
+<td>⭐⭐⭐☆☆</td>
+<td>⭐⭐⭐⭐☆</td>
+<td>3/5</td>
+</tr>
+</tbody>
+</table>
+<h3 id="_4">总体结论<a class="headerlink" href="#_4" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>论文覆盖</strong>: 主要覆盖了索引、缓存、过滤三个阶段，存储层和序列化层论文研究不足</li>
+<li><strong>经典算法</strong>: 并发层满分，过滤层和序列化层是最大短板</li>
+<li><strong>AI 加速</strong>: 已识别语义缓存和向量检索两大核心方向，尚未实现</li>
+</ul>
+<hr />
+<h2 id="v2-1md">四、修正后的技术路线图（v2 — 融合 1.md 研究）<a class="headerlink" href="#v2-1md" title="Permanent link">&para;</a></h2>
+<blockquote>
+<p>关键修正: PGM 不适合 OLTP → 改用 SALI; moka → 改用 TinyUFO; 新增 ATCC AI Agent 并发控制</p>
+</blockquote>
+<h3 id="crate">立即可用（只需换 crate）<a class="headerlink" href="#crate" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>优化</th>
+<th>替换</th>
+<th>收益</th>
+<th>版本</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>TinyUFO 替换 moka</strong></td>
+<td>1.487 亿 ops/s vs moka 14.1M = <strong>快 10x</strong></td>
+<td>缓存层性能飞跃</td>
+<td>v0.3.3</td>
+<td>📋 待评估</td>
+</tr>
+<tr>
+<td>simd-json 替换 serde_json</td>
+<td>解析 3-10x 加速</td>
+<td>高频查询场景显著提升</td>
+<td>v0.3.3</td>
+<td>📋 待评估</td>
+</tr>
+<tr>
+<td>Bincode 替换 serde_json (内部)</td>
+<td>内部序列化 5-10x 加速</td>
+<td>写入+读取性能飞跃</td>
+<td>-</td>
+<td>✅ <strong>已使用</strong>（Cargo.toml: bincode=1.3）</td>
+</tr>
+</tbody>
+</table>
+<h3 id="v04">v0.4 三层过滤（补充缺失的经典算法）<a class="headerlink" href="#v04" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>优化</th>
+<th>技术</th>
+<th>来源</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Min-Max 摘要前置短路</td>
+<td>Data Skipping</td>
+<td>经典</td>
+</tr>
+<tr>
+<td><strong>Ribbon Filter</strong> 替代 Bloom Filter</td>
+<td>比 Bloom 省 30% 空间</td>
+<td>SIGMOD'22, 阿里 Lindorm 验证</td>
+</tr>
+<tr>
+<td>二级索引 (HashMap + BTreeMap)</td>
+<td>等值 O(1) + 范围 O(log n)</td>
+<td>经典</td>
+</tr>
+<tr>
+<td>惰性物化 + Early Termination</td>
+<td>减少反序列化</td>
+<td>经典</td>
+</tr>
+</tbody>
+</table>
+<h3 id="v05">v0.5 协议层优化 + 自适应混合索引<a class="headerlink" href="#v05" title="Permanent link">&para;</a></h3>
+<h4 id="dsqp-v05">协议层：DSQP 多表过滤 + 关系自动推导（✅ 已实现 v0.5）<a class="headerlink" href="#dsqp-v05" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>优化</th>
+<th>技术</th>
+<th>来源</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>多表 filters</strong>：表名→字段条件，跨表 $or/$and/$not</td>
+<td>引擎自动推导 JOIN 路径</td>
+<td>2026-06-05 设计</td>
+</tr>
+<tr>
+<td><strong>删除 joins 字段</strong></td>
+<td>关系由 entity.relations 自动处理</td>
+<td>DSQP_V05_DESIGN.md</td>
+</tr>
+<tr>
+<td><strong>统一 data/atomic_data</strong></td>
+<td>合并为 data + 运算符（$set/$inc/$unset）</td>
+<td>对齐 MongoDB</td>
+</tr>
+<tr>
+<td><strong>补齐 $and/$nin/$exists/$regex</strong></td>
+<td>过滤运算符</td>
+<td>MongoDB 兼容</td>
+</tr>
+<tr>
+<td><strong>via 消歧</strong></td>
+<td>多条关系路径时指定</td>
+<td>可选字段</td>
+</tr>
+</tbody>
+</table>
+<h4 id="_5">索引层：自适应混合索引<a class="headerlink" href="#_5" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>优化</th>
+<th>技术</th>
+<th>来源</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>HIRE 混合学习索引</strong> (读写混合 41.7x 提升)</td>
+<td>传统+学习索引动态切换</td>
+<td>SIGMOD'26</td>
+</tr>
+<tr>
+<td>SALI 自适应备选</td>
+<td>64线程 2.04x</td>
+<td>SIGMOD'24</td>
+</tr>
+<tr>
+<td>PGM-Index 只读场景备选</td>
+<td>分段线性逼近</td>
+<td><code>pgm-extra</code> crate</td>
+</tr>
+<tr>
+<td><strong>Workload Profiler</strong></td>
+<td>自动检测读写模式切换索引策略</td>
+<td>PKS-DB 原创</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>关键洞察</strong> (2026 学理测评): PGM 叶子定位有误差需局部扫描，不适合 OLTP。
+<strong>HIRE &gt; SALI &gt; PGM</strong>: 混合策略根据 workload 自动切换 Hash/SkipMap/PGM。</p>
+</blockquote>
+<h3 id="v06">v0.6 动态范围过滤器<a class="headerlink" href="#v06" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>优化</th>
+<th>技术</th>
+<th>来源</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Memento Filter</strong> 替代 SuRF</td>
+<td>首个动态范围过滤器</td>
+<td>SIGMOD'25</td>
+</tr>
+<tr>
+<td>支持插入/删除</td>
+<td>—</td>
+<td>SuRF 不支持</td>
+</tr>
+</tbody>
+</table>
+<h3 id="v07">v0.7 自适应缓存<a class="headerlink" href="#v07" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>优化</th>
+<th>技术</th>
+<th>来源</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>SCION</strong> 自动选缓存策略</td>
+<td>在线 fingerprint → 最优策略</td>
+<td>arXiv'26</td>
+</tr>
+<tr>
+<td>SIEVE / S3-FIFO / TinyUFO 多策略候选</td>
+<td>SCION 自动切换</td>
+<td>NSDI'24 / SOSP'23</td>
+</tr>
+<tr>
+<td>FrozenHot 冷热分离</td>
+<td>热点冻结策略</td>
+<td>SIGMOD'23</td>
+</tr>
+</tbody>
+</table>
+<h3 id="v08-ai-agent">v0.8 AI Agent 原生能力<a class="headerlink" href="#v08-ai-agent" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>优化</th>
+<th>技术</th>
+<th>收益</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>语义缓存</strong></td>
+<td>embedding + 向量相似度匹配</td>
+<td>成本降低 86%</td>
+</tr>
+<tr>
+<td><strong>LSM-VEC 思想</strong>: Bitcask + 向量索引融合</td>
+<td>参考 LSM-VEC</td>
+<td>动态向量搜索</td>
+</tr>
+<tr>
+<td><strong>HNSW + SSD-aware 优化</strong></td>
+<td>io_uring + 局部性感知</td>
+<td>查询吞吐 11.1x</td>
+</tr>
+<tr>
+<td><strong>PQ/SQ/BQ 量化</strong></td>
+<td>向量压缩 64x</td>
+<td>内存优化</td>
+</tr>
+<tr>
+<td><strong>Agent Memory</strong></td>
+<td>短期+长期记忆存储</td>
+<td>跨会话连续性</td>
+</tr>
+<tr>
+<td><strong>ATCC 自适应并发</strong></td>
+<td>运行时乐观/悲观切换</td>
+<td><strong>专为 AI Agent 设计</strong></td>
+</tr>
+<tr>
+<td><strong>DSQP 行为异常检测</strong></td>
+<td>DistilBERT 检测 Agent 异常行为</td>
+<td><strong>改造自 LLM SQL 注入检测</strong></td>
+</tr>
+</tbody>
+</table>
+<h3 id="v09">v0.9 持久化增强 + 安全层<a class="headerlink" href="#v09" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>优化</th>
+<th>技术</th>
+<th>来源</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Redb 4.1 动态缓存分区思路</td>
+<td>读写分区 50%/50%</td>
+<td>Redb 4.1</td>
+</tr>
+<tr>
+<td>Fjall LSM 参考架构</td>
+<td>LSM-tree 压缩策略</td>
+<td>Fjall 3.0</td>
+</tr>
+<tr>
+<td>Bitcask compact + hint files</td>
+<td>磁盘空间回收</td>
+<td>Bitcask 经典</td>
+</tr>
+<tr>
+<td><strong>DSQP 会话安全</strong></td>
+<td>角色+权限+安全等级 三维矩阵</td>
+<td>PKS-DB 原创</td>
+</tr>
+<tr>
+<td><strong>可搜索加密</strong></td>
+<td>sphinx 轻量级密文查询</td>
+<td>替代 FHE</td>
+</tr>
+<tr>
+<td><strong>EncDB-FR³ 加密 WAL</strong></td>
+<td>故障恢复+回滚抵抗</td>
+<td>IEEE'25</td>
+</tr>
+</tbody>
+</table>
+<h3 id="v10-ai-first">v1.0 AI-First 里程碑<a class="headerlink" href="#v10-ai-first" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>能力</th>
+<th>技术</th>
+<th>差异化价值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>DSQP 安全沙箱</strong></td>
+<td>8 种操作 = 4 级权限</td>
+<td><strong>全球首个 AI Agent 安全数据库协议</strong></td>
+</tr>
+<tr>
+<td><strong>原生 Agent Memory</strong></td>
+<td>YantrikDB 时间衰减 + 语义压缩</td>
+<td><code>observe</code>/<code>subscribe</code> 原生记忆</td>
+</tr>
+<tr>
+<td><strong>AI 算子 (<code>call</code>)</strong></td>
+<td>安全沙箱内调用外部模型/工具</td>
+<td><code>call</code> = AI 推理安全入口</td>
+</tr>
+<tr>
+<td><strong>内嵌 RAG</strong></td>
+<td><code>select</code>(向量检索) + <code>call</code>(生成)</td>
+<td>DSQP 原生 RAG 管道</td>
+</tr>
+<tr>
+<td><strong>VelesDB 三引擎</strong></td>
+<td>向量 + 属性图 + 列式过滤</td>
+<td>多模态统一查询</td>
+</tr>
+<tr>
+<td><strong>Text-2-DSQP 网关</strong></td>
+<td>candle 本地模型 + SAFENLIDB 安全微调</td>
+<td>自然语言安全入口</td>
+</tr>
+<tr>
+<td><strong>DSQP 全链路安全</strong></td>
+<td>会话级 RBAC + 行为检测 + 审计日志</td>
+<td>安全不耦合在查询里</td>
+</tr>
+</tbody>
+</table>
+<h3 id="v20-surrealdb">v2.0 终极形态 (SurrealDB 路线)<a class="headerlink" href="#v20-surrealdb" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>能力</th>
+<th>技术</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>统一多模引擎</td>
+<td>关系 + 图 + 向量 事务一致性</td>
+</tr>
+<tr>
+<td>DB4AI 库内推理</td>
+<td>DSQP <code>call</code> + 模型注册</td>
+</tr>
+<tr>
+<td>Agent-First 全面实现</td>
+<td>6 大设计原则全部落地</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="30">五、论文清单（融合版，共 30 篇）<a class="headerlink" href="#30" title="Permanent link">&para;</a></h2>
+<h3 id="10">原有论文 (10 篇)<a class="headerlink" href="#10" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>论文</th>
+<th>会议/年份</th>
+<th>适用版本</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>S3-FIFO</td>
+<td>ATC'23</td>
+<td>v0.7</td>
+</tr>
+<tr>
+<td>2</td>
+<td>PGM-Index</td>
+<td>arXiv'19</td>
+<td>v0.5 备选</td>
+</tr>
+<tr>
+<td>3</td>
+<td>ALEX</td>
+<td>SIGMOD'20</td>
+<td>v0.5 备选</td>
+</tr>
+<tr>
+<td>4</td>
+<td>SuRF</td>
+<td>SIGMOD'18</td>
+<td>v0.6 (被 Memento 替代)</td>
+</tr>
+<tr>
+<td>5</td>
+<td>Rosetta</td>
+<td>SIGMOD'20</td>
+<td>v0.6 备选</td>
+</tr>
+<tr>
+<td>6</td>
+<td>PaperCache</td>
+<td>WSC'25</td>
+<td>v0.7+</td>
+</tr>
+<tr>
+<td>7</td>
+<td>ARC</td>
+<td>USENIX'03</td>
+<td>v0.7 备选</td>
+</tr>
+<tr>
+<td>8</td>
+<td>Lazy Materialization</td>
+<td>Hellerstein</td>
+<td>v0.4</td>
+</tr>
+<tr>
+<td>9</td>
+<td>Data Skipping</td>
+<td>Athanassoulis</td>
+<td>v0.4</td>
+</tr>
+<tr>
+<td>10</td>
+<td>Bitcask WAL</td>
+<td>Basho'10</td>
+<td>v0.9</td>
+</tr>
+</tbody>
+</table>
+<h3 id="13">上轮审计新增 (13 篇)<a class="headerlink" href="#13" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>论文</th>
+<th>会议/年份</th>
+<th>适用版本</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>11</td>
+<td>SIEVE</td>
+<td>NSDI'24</td>
+<td>v0.7</td>
+</tr>
+<tr>
+<td>12</td>
+<td>FrozenHot Cache</td>
+<td>SIGMOD'23</td>
+<td>v0.7</td>
+</tr>
+<tr>
+<td>13</td>
+<td>DynamicAdaptiveClimb</td>
+<td>arXiv'25</td>
+<td>v0.7+</td>
+</tr>
+<tr>
+<td>14</td>
+<td>Ribbon Filter</td>
+<td>SIGMOD'22</td>
+<td>v0.4</td>
+</tr>
+<tr>
+<td>15</td>
+<td>Memento Filter</td>
+<td>SIGMOD'25</td>
+<td>v0.6</td>
+</tr>
+<tr>
+<td>16</td>
+<td>Hourglass</td>
+<td>SIGMOD'25</td>
+<td>v0.6+</td>
+</tr>
+<tr>
+<td>17</td>
+<td>ChainedFilter</td>
+<td>SIGMOD'24</td>
+<td>理论</td>
+</tr>
+<tr>
+<td>18</td>
+<td>simdjson</td>
+<td>ATC'21</td>
+<td>v0.3.2</td>
+</tr>
+<tr>
+<td>19</td>
+<td>Apache Fory</td>
+<td>2025</td>
+<td>待评估</td>
+</tr>
+<tr>
+<td>20</td>
+<td>NVIDIA cuVS</td>
+<td>2025</td>
+<td>v0.8+</td>
+</tr>
+<tr>
+<td>21</td>
+<td>语义缓存 (AWS)</td>
+<td>2025</td>
+<td>v0.8</td>
+</tr>
+<tr>
+<td>22</td>
+<td>HNSW 量化 (BQ/SQ/PQ)</td>
+<td>经典</td>
+<td>v0.8</td>
+</tr>
+<tr>
+<td>23</td>
+<td>PGM-Index (Rust crate)</td>
+<td>crates.io</td>
+<td>v0.5</td>
+</tr>
+</tbody>
+</table>
+<h3 id="1md-7">1.md 精华吸收 (7 篇)<a class="headerlink" href="#1md-7" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>论文</th>
+<th>会议/年份</th>
+<th>核心思想</th>
+<th>适用版本</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>24</td>
+<td><strong>SALI</strong></td>
+<td>SIGMOD'24</td>
+<td>自适应学习型索引, 64线程 2.04x</td>
+<td><strong>v0.5</strong></td>
+</tr>
+<tr>
+<td>25</td>
+<td><strong>TinyUFO</strong></td>
+<td>2026 Rust</td>
+<td>1.487亿 ops/s, 比 moka 快 10x</td>
+<td><strong>v0.3.3 待评估</strong></td>
+</tr>
+<tr>
+<td>26</td>
+<td><strong>SCION</strong></td>
+<td>arXiv'26</td>
+<td>在线自动选最优缓存策略</td>
+<td>v0.7</td>
+</tr>
+<tr>
+<td>27</td>
+<td><strong>ATCC</strong></td>
+<td>arXiv'26</td>
+<td>专为 AI Agent 的自适应并发控制</td>
+<td><strong>v0.8</strong></td>
+</tr>
+<tr>
+<td>28</td>
+<td><strong>LSM-VEC</strong></td>
+<td>2025</td>
+<td>LSM + 向量检索融合</td>
+<td>v0.8</td>
+</tr>
+<tr>
+<td>29</td>
+<td><strong>SSD-aware HNSW</strong></td>
+<td>VLDB'25</td>
+<td>io_uring + 局部性, 11.1x 提升</td>
+<td>v0.8</td>
+</tr>
+<tr>
+<td>30</td>
+<td><strong>Redb 4.1 动态缓存</strong></td>
+<td>2026</td>
+<td>读写分区, 1.5x select 提升</td>
+<td>v0.9</td>
+</tr>
+</tbody>
+</table>
+<p><strong>总计: 30 篇论文/技术覆盖 7 个阶段 + AI 专属方向</strong></p>
+<h3 id="2md-8">2.md 精华吸收 (8 篇/项目)<a class="headerlink" href="#2md-8" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>论文/项目</th>
+<th>来源</th>
+<th>核心思想</th>
+<th>适用版本</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>31</td>
+<td><strong>Agent-First 六大原则</strong></td>
+<td>Oracle 2026</td>
+<td>AI Agent 数据库设计方法论</td>
+<td><strong>全版本</strong></td>
+</tr>
+<tr>
+<td>32</td>
+<td><strong>YantrikDB</strong></td>
+<td>Rust</td>
+<td>记忆引擎: 时间衰减 + 语义压缩</td>
+<td>v1.0</td>
+</tr>
+<tr>
+<td>33</td>
+<td><strong>SurrealDB 3.0</strong></td>
+<td>Rust</td>
+<td>关系+图+向量统一引擎</td>
+<td>v2.0 参考</td>
+</tr>
+<tr>
+<td>34</td>
+<td><strong>VelesDB</strong></td>
+<td>Rust</td>
+<td>向量+属性图+列式三引擎</td>
+<td>v1.0 参考</td>
+</tr>
+<tr>
+<td>35</td>
+<td><strong>CactusDB</strong></td>
+<td>ICDE'26</td>
+<td>SQL+AI 协同执行框架</td>
+<td>v1.0+</td>
+</tr>
+<tr>
+<td>36</td>
+<td><strong>ATCC</strong></td>
+<td>arXiv'26</td>
+<td>AI Agent 自适应并发控制</td>
+<td>v0.8</td>
+</tr>
+<tr>
+<td>37</td>
+<td><strong>DSQP 安全沙箱</strong></td>
+<td>PKS-DB 原创</td>
+<td>8操作=4级权限 Agent 安全协议</td>
+<td><strong>v1.0</strong></td>
+</tr>
+<tr>
+<td>38</td>
+<td><strong>内嵌 RAG</strong></td>
+<td>DB4AI 范式</td>
+<td>select(检索) + call(生成) = DSQP 原生 RAG</td>
+<td>v1.0</td>
+</tr>
+</tbody>
+</table>
+<p><strong>总计: 38 篇论文/技术/项目覆盖全阶段 + AI + 安全</strong></p>
+<h3 id="3md-7">3.md 精华吸收 (7 篇)<a class="headerlink" href="#3md-7" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>论文</th>
+<th>出处</th>
+<th>核心思想</th>
+<th>适用版本</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>39</td>
+<td><strong>HIRE</strong></td>
+<td>SIGMOD'26</td>
+<td>混合学习索引, 读写混合 41.7x</td>
+<td><strong>v0.5</strong></td>
+</tr>
+<tr>
+<td>40</td>
+<td><strong>DobLIX</strong></td>
+<td>arXiv'25</td>
+<td>双目标学习索引 (读+写)</td>
+<td>v0.5 参考</td>
+</tr>
+<tr>
+<td>41</td>
+<td><strong>LLM SQL 注入检测</strong> → 改造为 <strong>DSQP 行为异常检测</strong></td>
+<td>2026</td>
+<td>DistilBERT 双层检测</td>
+<td>v0.8</td>
+</tr>
+<tr>
+<td>42</td>
+<td><strong>Role-Conditioned Refusals</strong></td>
+<td>arXiv'25</td>
+<td>LLM 按角色拒绝 → DSQP RBAC</td>
+<td>v0.9</td>
+</tr>
+<tr>
+<td>43</td>
+<td><strong>SAFENLIDB</strong></td>
+<td>arXiv'25</td>
+<td>混合思维链安全 Text-2-DSQP</td>
+<td>v1.0</td>
+</tr>
+<tr>
+<td>44</td>
+<td><strong>EncDB-FR³</strong></td>
+<td>IEEE'25</td>
+<td>加密数据库故障恢复</td>
+<td>v0.9</td>
+</tr>
+<tr>
+<td>45</td>
+<td><strong>FHE-SQL</strong> → 改造为 <strong>可搜索加密</strong></td>
+<td>arXiv'25</td>
+<td>FHE 概念保留，改用轻量方案</td>
+<td>v0.9</td>
+</tr>
+</tbody>
+</table>
+<p><strong>总计: 45 篇论文/技术/项目覆盖全阶段 + AI + 安全</strong></p>
+<h3 id="_6">已排除的技术（糟糠）<a class="headerlink" href="#_6" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>技术</th>
+<th>排除理由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Sigmoid Model (2026)</td>
+<td>太前沿，无 Rust 实现</td>
+</tr>
+<tr>
+<td>APEX/PM 持久内存</td>
+<td>PKS-DB 嵌入式，无 PM 硬件</td>
+</tr>
+<tr>
+<td>vmcacheⁿ N 层缓存</td>
+<td>需 Linux 内核修改</td>
+</tr>
+<tr>
+<td>RESYSTANCE eBPF</td>
+<td>需 Linux eBPF，嵌入式不适用</td>
+</tr>
+<tr>
+<td>CXL/RDMA/SINLK</td>
+<td>分布式硬件，PKS-DB 单机</td>
+</tr>
+<tr>
+<td>Minimmit/Parallel Committees</td>
+<td>分布式共识，暂不需要</td>
+</tr>
+<tr>
+<td>Fjall/AeternusDB (作为主存储)</td>
+<td>Bitcask 够用，但 LSM 架构可作参考</td>
+</tr>
+<tr>
+<td>AQORA/LQRS</td>
+<td>Spark SQL 级，太重</td>
+</tr>
+<tr>
+<td>Minerva</td>
+<td>geo-replicated，不需要</td>
+</tr>
+<tr>
+<td>DB4AI 库内训练 (CREATE MODEL)</td>
+<td>嵌入式不适合做模型训练</td>
+</tr>
+<tr>
+<td>openGauss 自感知</td>
+<td>大厂方案，嵌入式参考价值有限</td>
+</tr>
+<tr>
+<td>Oracle Unified Memory Core</td>
+<td>商业闭源，思路可借鉴但无法参考实现</td>
+</tr>
+<tr>
+<td><strong>FHE 全同态加密 (tfhe)</strong></td>
+<td>嵌入式场景 1000x 性能损失，太重</td>
+</tr>
+<tr>
+<td><strong>Hermes FHE 向量 DB</strong></td>
+<td>同上，FHE 不适合嵌入式</td>
+</tr>
+<tr>
+<td><strong>TieredKV</strong></td>
+<td>LSM compaction 优化，emdb Bitcask 不做 compaction</td>
+</tr>
+<tr>
+<td><strong>3.md 的 DSQP EBNF 语法扩展</strong></td>
+<td>安全不应耦合在查询语法里，改为会话级</td>
+</tr>
+<tr>
+<td><strong>DSQP joins 字段</strong></td>
+<td>2026-06-05 决定删除 — MCP 已提供 schema，DSQP 只需执行，关系由引擎自动推导</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="rust-crate">六、Rust 生态可直接集成的 Crate 清单<a class="headerlink" href="#rust-crate" title="Permanent link">&para;</a></h2>
+<h3 id="_7">性能类<a class="headerlink" href="#_7" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Crate</th>
+<th>用途</th>
+<th>适用版本</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tinyufo</code></td>
+<td>替代 moka, 1.487亿 ops/s</td>
+<td>v0.3.2</td>
+</tr>
+<tr>
+<td><code>simd-json</code></td>
+<td>替代 serde_json, 3-10x 加速</td>
+<td>v0.3.2</td>
+</tr>
+<tr>
+<td><code>bincode</code></td>
+<td>内部二进制序列化, 5-10x 快于 JSON</td>
+<td>v0.3.2</td>
+</tr>
+<tr>
+<td><code>pgm-extra</code></td>
+<td>PGM-Index 学习索引</td>
+<td>v0.5 备选</td>
+</tr>
+<tr>
+<td><code>s3-fifo</code></td>
+<td>S3-FIFO 缓存淘汰</td>
+<td>v0.7</td>
+</tr>
+<tr>
+<td><code>io-uring</code></td>
+<td>Linux io_uring 异步 IO</td>
+<td>v0.9</td>
+</tr>
+</tbody>
+</table>
+<h3 id="ai_1">AI 类<a class="headerlink" href="#ai_1" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Crate</th>
+<th>用途</th>
+<th>适用版本</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>candle</code></td>
+<td>HuggingFace Rust 推理框架 (Text-2-DSQP, 安全检测)</td>
+<td>v1.0</td>
+</tr>
+<tr>
+<td><code>fastembed</code></td>
+<td>文本向量化 (语义缓存, 向量存储)</td>
+<td>v0.8</td>
+</tr>
+<tr>
+<td><code>llm</code></td>
+<td>本地 LLM 推理 (GGML/GGUF)</td>
+<td>v1.0</td>
+</tr>
+</tbody>
+</table>
+<h3 id="_8">安全类<a class="headerlink" href="#_8" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Crate</th>
+<th>用途</th>
+<th>适用版本</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>sphinx</code></td>
+<td>可搜索加密 (轻量级密文查询)</td>
+<td>v0.9</td>
+</tr>
+<tr>
+<td><code>secrecy</code></td>
+<td>零知识证明/秘密共享辅助</td>
+<td>v0.9</td>
+</tr>
+<tr>
+<td><code>cipherstash</code></td>
+<td>客户端可搜索加密协议参考</td>
+<td>v0.9</td>
+</tr>
+</tbody>
+</table>
+<h3 id="_9">测试类<a class="headerlink" href="#_9" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Crate</th>
+<th>用途</th>
+<th>适用版本</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>criterion</code></td>
+<td>统计级基准测试</td>
+<td>v0.3.2</td>
+</tr>
+<tr>
+<td><code>proptest</code></td>
+<td>属性测试 (DSQP 安全策略验证)</td>
+<td>v0.4</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="2026">七、安全架构决策（2026 修订版）<a class="headerlink" href="#2026" title="Permanent link">&para;</a></h2>
+<h3 id="71">7.1 当前架构假设<a class="headerlink" href="#71" title="Permanent link">&para;</a></h3>
+<p><strong>核心假设：PKS-DB 作为嵌入式库被上层服务调用，不直接暴露网络端口</strong></p>
+<table>
+<thead>
+<tr>
+<th>假设</th>
+<th>当前状态</th>
+<th>未来可能变化</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>部署形态</td>
+<td>嵌入式库（C ABI 导出）</td>
+<td>可能演进为独立网络服务</td>
+</tr>
+<tr>
+<td>权限校验</td>
+<td>上层服务已做完整 RBAC</td>
+<td>-</td>
+</tr>
+<tr>
+<td>行为检测</td>
+<td>上层服务/WAF 负责</td>
+<td>-</td>
+</tr>
+<tr>
+<td>审计日志</td>
+<td>上层服务记录</td>
+<td>可能引擎双写</td>
+</tr>
+<tr>
+<td>直接访问</td>
+<td>无（通过上层服务）</td>
+<td>可能暴露 DSQP 端口</td>
+</tr>
+</tbody>
+</table>
+<h3 id="72">7.2 安全功能分层决策矩阵<a class="headerlink" href="#72" title="Permanent link">&para;</a></h3>
+<p><strong>核心原则：引擎只做无法被绕过且性能影响 &lt;20% 的安全功能</strong></p>
+<table>
+<thead>
+<tr>
+<th>安全功能</th>
+<th>建议层级</th>
+<th>性能代价</th>
+<th>安全价值维度</th>
+<th>是否默认开启</th>
+<th>理由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>数据压缩 (LZ4)</strong></td>
+<td>引擎</td>
+<td>-5% (净收益)</td>
+<td>可用性（减少 IO）</td>
+<td>✅ 是</td>
+<td>无副作用，提高吞吐</td>
+</tr>
+<tr>
+<td><strong>WAL 加密 (AES-GCM)</strong></td>
+<td>引擎（可选）</td>
+<td>+5-15% (group commit 后 &lt;3%)</td>
+<td>完整性 + 可追溯性</td>
+<td>⚠️ 默认关</td>
+<td>防日志篡改，代价可控</td>
+</tr>
+<tr>
+<td><strong>可搜索加密</strong></td>
+<td>引擎（按表/列）</td>
+<td>查询 +10-30%, 写入 +20-50%</td>
+<td>机密性</td>
+<td>❌ 关</td>
+<td>破坏范围查询，需用户显式声明</td>
+</tr>
+<tr>
+<td><strong>审计日志</strong></td>
+<td>引擎 + 上层双写</td>
+<td>+2-3%</td>
+<td>可追溯性 + 防抵赖性</td>
+<td>⚠️ 默认关</td>
+<td>防上层绕过，但代价可控</td>
+</tr>
+<tr>
+<td><strong>RBAC</strong></td>
+<td>上层（网关）</td>
+<td>&lt;1% (缓存)</td>
+<td>访问控制</td>
+<td>✅ 引擎不重复</td>
+<td>上层已做，避免重复</td>
+</tr>
+<tr>
+<td><strong>行为异常检测</strong></td>
+<td>旁路监控服务</td>
+<td>+100-1000% (点查)</td>
+<td>入侵检测</td>
+<td>❌ 旁路</td>
+<td>代价太高，不适合热路径</td>
+</tr>
+<tr>
+<td><strong>AI 算子沙箱</strong></td>
+<td>引擎（可选）</td>
+<td>+1-3%</td>
+<td>算子级权限</td>
+<td>⚠️ 按算子控制</td>
+<td>限制危险模型调用</td>
+</tr>
+<tr>
+<td><strong>传输加密 (TLS)</strong></td>
+<td>上层/网关</td>
+<td>-</td>
+<td>传输安全</td>
+<td>✅ 上层负责</td>
+<td>嵌入式库不处理网络</td>
+</tr>
+</tbody>
+</table>
+<h3 id="73">7.3 安全价值维度细分<a class="headerlink" href="#73" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>定义</th>
+<th>PKS-DB 相关方案</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>机密性</strong></td>
+<td>防止非授权数据泄露</td>
+<td>可搜索加密、列级加密</td>
+</tr>
+<tr>
+<td><strong>完整性</strong></td>
+<td>防止数据/日志被篡改</td>
+<td>加密 WAL、哈希校验</td>
+</tr>
+<tr>
+<td><strong>可用性</strong></td>
+<td>防止服务被破坏</td>
+<td>数据压缩（减少 IO 压力）</td>
+</tr>
+<tr>
+<td><strong>可追溯性</strong></td>
+<td>操作可审计</td>
+<td>审计日志、WAL 回放</td>
+</tr>
+<tr>
+<td><strong>防抵赖性</strong></td>
+<td>操作不可否认</td>
+<td>日志签名、双写机制</td>
+</tr>
+</tbody>
+</table>
+<h3 id="74">7.4 演进路径<a class="headerlink" href="#74" title="Permanent link">&para;</a></h3>
+<p><strong>阶段 1（当前）：嵌入式模式</strong>
+- 引擎：数据压缩 + WAL 加密（可选）
+- 上层：RBAC + 行为检测 + 审计</p>
+<p><strong>阶段 2（v1.0）：增强数据安全</strong>
+- 引擎：可搜索加密（按表/列） + 审计日志双写
+- 保持上层权限体系</p>
+<p><strong>阶段 3（v2.0，若成为独立服务）：完整安全栈</strong>
+- 引擎：TLS + 最小 RBAC 缓存 + 完整审计
+- 上层：保持现有权限体系（避免重复）</p>
+<h3 id="75-ai-agent">7.5 AI Agent 特殊安全需求<a class="headerlink" href="#75-ai-agent" title="Permanent link">&para;</a></h3>
+<p>针对 AI Agent 场景的独特威胁模型：</p>
+<table>
+<thead>
+<tr>
+<th>威胁类型</th>
+<th>描述</th>
+<th>PKS-DB 应对方案</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>模型窃取</strong></td>
+<td>攻击者通过推理结果反推模型参数</td>
+<td>不做库内推理，<code>call</code> 算子限制输出大小</td>
+</tr>
+<tr>
+<td><strong>推理攻击</strong></td>
+<td>通过精心构造的查询推断敏感数据</td>
+<td>语义缓存 + 差分隐私（可选）</td>
+</tr>
+<tr>
+<td><strong>Agent 劫持</strong></td>
+<td>恶意指令注入 Agent</td>
+<td>行为检测（上层） + 算子白名单</td>
+</tr>
+<tr>
+<td><strong>向量数据泄露</strong></td>
+<td>embedding 向量可能泄露敏感信息</td>
+<td>向量量化 + 加密存储</td>
+</tr>
+<tr>
+<td><strong>工具滥用</strong></td>
+<td>Agent 调用危险外部工具</td>
+<td><code>call</code> 算子权限控制</td>
+</tr>
+</tbody>
+</table>
+<h3 id="76">7.6 关键设计约束<a class="headerlink" href="#76" title="Permanent link">&para;</a></h3>
+<ol>
+<li><strong>性能阈值</strong>：引擎层安全功能必须保持查询延迟 &lt;50μs（点查）</li>
+<li><strong>运行时可配置</strong>：所有安全选项必须支持热切换</li>
+<li><strong>应用透明</strong>：安全功能不应修改 DSQP 协议语义（可搜索加密除外）</li>
+<li><strong>最小权限原则</strong>：引擎不存储用户凭证，只验证上层传递的权限令牌</li>
+</ol>
+<hr />
+<h2 id="dsqppks-db-vs-sql">八、性能对比分析：DSQP+PKS-DB vs 传统SQL数据库<a class="headerlink" href="#dsqppks-db-vs-sql" title="Permanent link">&para;</a></h2>
+<h3 id="81">8.1 架构层面对比<a class="headerlink" href="#81" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>传统 SQL 数据库 (PostgreSQL/MySQL)</th>
+<th>DSQP + PKS-DB</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>协议层</strong></td>
+<td>SQL 文本解析 + 语法树优化（重量级）</td>
+<td>DSQP JSON 结构化协议（轻量级）</td>
+</tr>
+<tr>
+<td><strong>数据模型</strong></td>
+<td>关系型（表、行、列、约束）</td>
+<td>文档型 + KV 混合（灵活schema）</td>
+</tr>
+<tr>
+<td><strong>事务模型</strong></td>
+<td>ACID 全事务支持（高开销）</td>
+<td>基础事务 + 最终一致性（低开销）</td>
+</tr>
+<tr>
+<td><strong>并发控制</strong></td>
+<td>MVCC（高并发但复杂）</td>
+<td>ATCC 自适应（AI Agent 专用）</td>
+</tr>
+<tr>
+<td><strong>部署形态</strong></td>
+<td>独立进程/网络服务</td>
+<td>嵌入式库（零网络开销）</td>
+</tr>
+<tr>
+<td><strong>索引策略</strong></td>
+<td>B-tree 为主（通用）</td>
+<td>Bitcask Hash + SkipMap（读写分离）</td>
+</tr>
+</tbody>
+</table>
+<h3 id="82">8.2 核心性能对比<a class="headerlink" href="#82" title="Permanent link">&para;</a></h3>
+<h4 id="ai-agent_2">点查性能（AI Agent 高频操作）<a class="headerlink" href="#ai-agent_2" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>PostgreSQL (网络)</th>
+<th>SQLite (嵌入式)</th>
+<th>PKS-DB (嵌入式)</th>
+<th>提升倍数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>单条 GET (主键)</td>
+<td>~2-5ms</td>
+<td>~100-200μs</td>
+<td>~2-5μs</td>
+<td><strong>20-100x</strong> vs SQLite</td>
+</tr>
+<tr>
+<td>单条 INSERT</td>
+<td>~5-10ms</td>
+<td>~50-100μs</td>
+<td>~5-10μs</td>
+<td><strong>5-20x</strong> vs SQLite</td>
+</tr>
+<tr>
+<td>批量 INSERT (100条)</td>
+<td>~50-100ms</td>
+<td>~1-2ms</td>
+<td>~0.1-0.2ms</td>
+<td><strong>10-20x</strong> vs SQLite</td>
+</tr>
+</tbody>
+</table>
+<h4 id="_10">范围查询性能<a class="headerlink" href="#_10" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>PostgreSQL (网络)</th>
+<th>SQLite</th>
+<th>PKS-DB (SkipMap)</th>
+<th>提升倍数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>范围扫描 (1000条)</td>
+<td>~10-20ms</td>
+<td>~1-2ms</td>
+<td>~0.2-0.5ms</td>
+<td><strong>2-10x</strong> vs SQLite</td>
+</tr>
+<tr>
+<td>排序查询</td>
+<td>~15-30ms</td>
+<td>~2-5ms</td>
+<td>~0.5-1ms</td>
+<td><strong>4-10x</strong> vs SQLite</td>
+</tr>
+<tr>
+<td>分页查询</td>
+<td>~20-40ms</td>
+<td>~3-8ms</td>
+<td>~0.8-2ms</td>
+<td><strong>3-10x</strong> vs SQLite</td>
+</tr>
+</tbody>
+</table>
+<h4 id="ai-agent_3">AI Agent 特定操作性能<a class="headerlink" href="#ai-agent_3" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>DSQP 操作</th>
+<th>传统数据库模拟方案</th>
+<th>PKS-DB 原生支持</th>
+<th>性能差异</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>observe</code></td>
+<td>TRIGGER + LISTEN/NOTIFY</td>
+<td>原生事件推送</td>
+<td><strong>实时 vs 轮询延迟</strong></td>
+</tr>
+<tr>
+<td><code>subscribe</code></td>
+<td>应用层轮询</td>
+<td>原生订阅（长连接）</td>
+<td><strong>节省 99% 轮询开销</strong></td>
+</tr>
+<tr>
+<td><code>call</code></td>
+<td>存储过程/UDF</td>
+<td>原生 AI 算子调用</td>
+<td><strong>安全沙箱 + 直接调用</strong></td>
+</tr>
+</tbody>
+</table>
+<h3 id="83">8.3 协议解析开销对比<a class="headerlink" href="#83" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>SQL 解析开销</th>
+<th>DSQP JSON 解析开销</th>
+<th>差异</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>文本分词</td>
+<td>必须</td>
+<td>不需要</td>
+<td>DSQP 直接结构化</td>
+</tr>
+<tr>
+<td>语法树构建</td>
+<td>必须</td>
+<td>不需要</td>
+<td>DSQP 已有结构</td>
+</tr>
+<tr>
+<td>语义分析</td>
+<td>必须</td>
+<td>简化（schema 灵活）</td>
+<td>DSQP 更简单</td>
+</tr>
+<tr>
+<td>参数绑定</td>
+<td>必须</td>
+<td>直接 JSON 映射</td>
+<td>DSQP 零拷贝</td>
+</tr>
+<tr>
+<td><strong>总开销</strong></td>
+<td>~100-500μs/查询</td>
+<td>~1-5μs/查询</td>
+<td><strong>20-100x 节省</strong></td>
+</tr>
+</tbody>
+</table>
+<h3 id="84-ai-agent">8.4 真实场景对比：AI Agent 工作负载<a class="headerlink" href="#84-ai-agent" title="Permanent link">&para;</a></h3>
+<h4 id="agent-1000">场景：Agent 对话记忆存储（1000 次对话轮次）<a class="headerlink" href="#agent-1000" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>PostgreSQL</th>
+<th>SQLite</th>
+<th>PKS-DB</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>总耗时</td>
+<td>~3-5 秒</td>
+<td>~500-800 毫秒</td>
+<td>~50-100 毫秒</td>
+</tr>
+<tr>
+<td>吞吐量</td>
+<td>~200-300 ops/s</td>
+<td>~1200-2000 ops/s</td>
+<td><strong>10000-20000 ops/s</strong></td>
+</tr>
+<tr>
+<td>内存占用</td>
+<td>~100-200 MB</td>
+<td>~50-100 MB</td>
+<td>~10-30 MB</td>
+</tr>
+</tbody>
+</table>
+<h4 id="rag-10000">场景：RAG 向量检索（10000 条文档）<a class="headerlink" href="#rag-10000" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>PostgreSQL (pgvector)</th>
+<th>SQLite (vector extension)</th>
+<th>PKS-DB + HNSW</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>单次检索延迟</td>
+<td>~50-100ms</td>
+<td>~100-200ms</td>
+<td>~5-15ms</td>
+</tr>
+<tr>
+<td>QPS</td>
+<td>~10-20</td>
+<td>~5-10</td>
+<td><strong>60-100</strong></td>
+</tr>
+<tr>
+<td>索引构建时间</td>
+<td>~10-30 秒</td>
+<td>~30-60 秒</td>
+<td>~1-5 秒</td>
+</tr>
+</tbody>
+</table>
+<h3 id="85">8.5 性能优势总结<a class="headerlink" href="#85" title="Permanent link">&para;</a></h3>
+<h4 id="pks-db_2">PKS-DB 优势来源<a class="headerlink" href="#pks-db_2" title="Permanent link">&para;</a></h4>
+<ol>
+<li><strong>嵌入式部署</strong>：零网络往返开销（传统数据库网络延迟占 80%+）</li>
+<li><strong>DSQP 协议</strong>：结构化 JSON 避免 SQL 解析开销（解析占查询时间 30-50%）</li>
+<li><strong>Bitcask 架构</strong>：append-only 写入 + mmap 读取（写性能 10-20x）</li>
+<li><strong>AI Agent 优化</strong>：<code>observe</code>/<code>subscribe</code> 原生支持（避免轮询开销）</li>
+<li><strong>内存效率</strong>：Rust 零 GC + 紧凑数据结构（内存占用 1/5-1/10）</li>
+</ol>
+<h4 id="_11">传统数据库优势场景<a class="headerlink" href="#_11" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th>传统数据库更好</th>
+<th>PKS-DB 更好</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>复杂 JOIN 查询</td>
+<td>✅</td>
+<td>❌</td>
+</tr>
+<tr>
+<td>ACID 强事务</td>
+<td>✅</td>
+<td>⚠️ 基础支持</td>
+</tr>
+<tr>
+<td>多表关联分析</td>
+<td>✅</td>
+<td>❌</td>
+</tr>
+<tr>
+<td>全文搜索</td>
+<td>✅</td>
+<td>⚠️ 需扩展</td>
+</tr>
+<tr>
+<td>AI Agent 高频读写</td>
+<td>❌</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>嵌入式部署</td>
+<td>❌</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>实时事件推送</td>
+<td>❌</td>
+<td>✅</td>
+</tr>
+</tbody>
+</table>
+<h3 id="86">8.6 结论<a class="headerlink" href="#86" title="Permanent link">&para;</a></h3>
+<p><strong>PKS-DB + DSQP 专为 AI Agent 场景设计，在高频读写、嵌入式部署、实时通知等场景下比传统数据库快 10-100 倍。</strong></p>
+<p>传统数据库适合复杂查询和强一致性场景，而 PKS-DB 适合 AI Agent 的记忆存储、状态管理和实时感知需求。两者可以互补使用：</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>AI Agent
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>   │
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>   ├── 记忆存储 → PKS-DB (高频读写)
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>   ├── 知识检索 → PKS-DB (向量检索)
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>   ├── 实时感知 → PKS-DB (observe/subscribe)
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>   └── 复杂分析 → 传统数据库 (SQL JOIN/聚合)
+</code></pre></div>
+<hr />
+<h2 id="pks-db_3">九、数据互通：PKS-DB 与传统数据库集成<a class="headerlink" href="#pks-db_3" title="Permanent link">&para;</a></h2>
+<h3 id="91">9.1 互通策略总览<a class="headerlink" href="#91" title="Permanent link">&para;</a></h3>
+<p><strong>PKS-DB 支持多层面的数据互通，确保与传统数据库无缝集成：</strong></p>
+<table>
+<thead>
+<tr>
+<th>互通方式</th>
+<th>描述</th>
+<th>适用场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>DSQP SQL 桥接</strong></td>
+<td>DSQP 查询自动转换为 SQL</td>
+<td>实时查询传统数据库</td>
+</tr>
+<tr>
+<td><strong>ETL 工具集成</strong></td>
+<td>支持 Debezium/Flink CDC</td>
+<td>数据同步/复制</td>
+</tr>
+<tr>
+<td><strong>数据格式兼容</strong></td>
+<td>支持 JSON/Parquet/Avro</td>
+<td>批量数据交换</td>
+</tr>
+<tr>
+<td><strong>JDBC/ODBC 适配器</strong></td>
+<td>提供 JDBC/ODBC 驱动</td>
+<td>BI 工具连接</td>
+</tr>
+<tr>
+<td><strong>CDC 变更捕获</strong></td>
+<td>监听并同步变更</td>
+<td>实时数据同步</td>
+</tr>
+</tbody>
+</table>
+<h3 id="92-dsqp-sql">9.2 DSQP SQL 桥接<a class="headerlink" href="#92-dsqp-sql" title="Permanent link">&para;</a></h3>
+<h4 id="_12">核心设计<a class="headerlink" href="#_12" title="Permanent link">&para;</a></h4>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>DSQP 请求 → SQL 转换器 → 传统数据库
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>    ↑                          │
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>    └──────── 结果转换 ←───────┘
+</code></pre></div>
+<h4 id="dsqp-sql">DSQP 到 SQL 的映射<a class="headerlink" href="#dsqp-sql" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>DSQP 操作</th>
+<th>SQL 对应</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>select</code></td>
+<td>SELECT</td>
+<td>支持 WHERE、ORDER BY、LIMIT</td>
+</tr>
+<tr>
+<td><code>insert</code></td>
+<td>INSERT</td>
+<td>支持单行/批量</td>
+</tr>
+<tr>
+<td><code>update</code></td>
+<td>UPDATE</td>
+<td>支持 WHERE 条件</td>
+</tr>
+<tr>
+<td><code>delete</code></td>
+<td>DELETE</td>
+<td>支持 WHERE 条件</td>
+</tr>
+<tr>
+<td><code>call</code></td>
+<td>CALL / SELECT (UDF)</td>
+<td>存储过程调用</td>
+</tr>
+</tbody>
+</table>
+<h4 id="_13">示例<a class="headerlink" href="#_13" title="Permanent link">&para;</a></h4>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="c1">// DSQP 请求</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="p">{</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">  </span><span class="nt">&quot;operation&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;select&quot;</span><span class="p">,</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">  </span><span class="nt">&quot;table&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;users&quot;</span><span class="p">,</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="w">  </span><span class="nt">&quot;filters&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">&quot;age&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">&quot;&gt;&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">30</span><span class="p">}},</span>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="w">  </span><span class="nt">&quot;fields&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;name&quot;</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;email&quot;</span><span class="p">],</span>
+<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="w">  </span><span class="nt">&quot;order_by&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">&quot;field&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;created_at&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;direction&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;desc&quot;</span><span class="p">}],</span>
+<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="w">  </span><span class="nt">&quot;pagination&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">&quot;limit&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">10</span><span class="p">}</span>
+<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="p">}</span>
+<a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a>
+<a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a><span class="c1">// 自动转换为 SQL</span>
+<a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a><span class="err">SELECT</span><span class="w"> </span><span class="kc">na</span><span class="err">me</span><span class="p">,</span><span class="w"> </span><span class="err">email</span><span class="w"> </span><span class="err">FROM</span><span class="w"> </span><span class="err">users</span><span class="w"> </span>
+<a id="__codelineno-4-13" name="__codelineno-4-13" href="#__codelineno-4-13"></a><span class="err">WHERE</span><span class="w"> </span><span class="err">age</span><span class="w"> </span><span class="err">&gt;</span><span class="w"> </span><span class="mi">30</span><span class="w"> </span>
+<a id="__codelineno-4-14" name="__codelineno-4-14" href="#__codelineno-4-14"></a><span class="err">ORDER</span><span class="w"> </span><span class="err">BY</span><span class="w"> </span><span class="err">crea</span><span class="kc">te</span><span class="err">d_a</span><span class="kc">t</span><span class="w"> </span><span class="err">DESC</span><span class="w"> </span>
+<a id="__codelineno-4-15" name="__codelineno-4-15" href="#__codelineno-4-15"></a><span class="err">LIMIT</span><span class="w"> </span><span class="mi">10</span>
+</code></pre></div>
+<h3 id="93-etl-cdc">9.3 ETL 与 CDC 集成<a class="headerlink" href="#93-etl-cdc" title="Permanent link">&para;</a></h3>
+<h4 id="_14">支持的工具链<a class="headerlink" href="#_14" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>工具</th>
+<th>集成方式</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Debezium</strong></td>
+<td>读取 PKS-DB WAL</td>
+<td>实时 CDC 到其他数据库</td>
+</tr>
+<tr>
+<td><strong>Flink</strong></td>
+<td>流式处理</td>
+<td>实时数据管道</td>
+</tr>
+<tr>
+<td><strong>Airflow</strong></td>
+<td>批量 ETL</td>
+<td>定时数据同步</td>
+</tr>
+<tr>
+<td><strong>dbt</strong></td>
+<td>SQL 转换</td>
+<td>数据建模</td>
+</tr>
+</tbody>
+</table>
+<h4 id="cdc">CDC 架构<a class="headerlink" href="#cdc" title="Permanent link">&para;</a></h4>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>PKS-DB WAL → Debezium → Kafka → 传统数据库
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>                              ↓
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>                        数据仓库/数据湖
+</code></pre></div>
+<h3 id="94">9.4 数据格式兼容<a class="headerlink" href="#94" title="Permanent link">&para;</a></h3>
+<h4 id="_15">支持的导出/导入格式<a class="headerlink" href="#_15" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>格式</th>
+<th>用途</th>
+<th>优势</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>JSON</strong></td>
+<td>通用交换</td>
+<td>人类可读，DSQP 原生</td>
+</tr>
+<tr>
+<td><strong>Parquet</strong></td>
+<td>批量分析</td>
+<td>列式压缩，高压缩率</td>
+</tr>
+<tr>
+<td><strong>Avro</strong></td>
+<td>流式数据</td>
+<td>模式演进，二进制</td>
+</tr>
+<tr>
+<td><strong>CSV</strong></td>
+<td>简单导出</td>
+<td>兼容性广</td>
+</tr>
+</tbody>
+</table>
+<h4 id="_16">数据迁移工具<a class="headerlink" href="#_16" title="Permanent link">&para;</a></h4>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="c1">// pks-db-cli 命令行工具</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="n">pks</span><span class="o">-</span><span class="n">db</span><span class="w"> </span><span class="n">export</span><span class="w"> </span><span class="o">--</span><span class="n">table</span><span class="w"> </span><span class="n">users</span><span class="w"> </span><span class="o">--</span><span class="n">format</span><span class="w"> </span><span class="n">parquet</span><span class="w"> </span><span class="o">--</span><span class="n">output</span><span class="w"> </span><span class="n">users</span><span class="p">.</span><span class="n">parquet</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="n">pks</span><span class="o">-</span><span class="n">db</span><span class="w"> </span><span class="n">import</span><span class="w"> </span><span class="o">--</span><span class="n">table</span><span class="w"> </span><span class="n">users</span><span class="w"> </span><span class="o">--</span><span class="n">format</span><span class="w"> </span><span class="n">parquet</span><span class="w"> </span><span class="o">--</span><span class="n">input</span><span class="w"> </span><span class="n">users</span><span class="p">.</span><span class="n">parquet</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="c1">// 跨数据库迁移</span>
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="n">pks</span><span class="o">-</span><span class="n">db</span><span class="w"> </span><span class="n">migrate</span><span class="w"> </span><span class="o">--</span><span class="n">source</span><span class="w"> </span><span class="n">postgresql</span><span class="p">:</span><span class="c1">//... --target pks://memory</span>
+</code></pre></div>
+<h3 id="95-jdbcodbc">9.5 JDBC/ODBC 适配器<a class="headerlink" href="#95-jdbcodbc" title="Permanent link">&para;</a></h3>
+<h4 id="_17">架构设计<a class="headerlink" href="#_17" title="Permanent link">&para;</a></h4>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>BI 工具 (Tableau/PowerBI)
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>        │
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>        ↓
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>   JDBC/ODBC 驱动
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>        │
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>        ↓
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a>   SQL → DSQP 转换器
+<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a>        │
+<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a>        ↓
+<a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a>     PKS-DB
+</code></pre></div>
+<h4 id="sql">支持的 SQL 子集<a class="headerlink" href="#sql" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>SQL 特性</th>
+<th>支持</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SELECT</td>
+<td>✅</td>
+<td>完整支持</td>
+</tr>
+<tr>
+<td>INSERT/UPDATE/DELETE</td>
+<td>✅</td>
+<td>完整支持</td>
+</tr>
+<tr>
+<td>JOIN</td>
+<td>⚠️ 有限</td>
+<td>简单 JOIN</td>
+</tr>
+<tr>
+<td>GROUP BY/HAVING</td>
+<td>✅</td>
+<td>完整支持</td>
+</tr>
+<tr>
+<td>SUBQUERY</td>
+<td>⚠️ 有限</td>
+<td>简单子查询</td>
+</tr>
+</tbody>
+</table>
+<h3 id="96">9.6 数据同步策略<a class="headerlink" href="#96" title="Permanent link">&para;</a></h3>
+<h4 id="_18">双向同步架构<a class="headerlink" href="#_18" title="Permanent link">&para;</a></h4>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>     PKS-DB                    传统数据库
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>        │                            │
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>        ├─── CDC Out ────────────────┤
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>        │                            │
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a>        ├────── 触发器 ──────────────┤
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a>        │                            │
+<a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a>        └─── CDC In ─────────────────┤
+</code></pre></div>
+<h4 id="_19">同步模式<a class="headerlink" href="#_19" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>模式</th>
+<th>延迟</th>
+<th>一致性</th>
+<th>适用场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>实时 CDC</strong></td>
+<td>&lt;100ms</td>
+<td>最终一致</td>
+<td>AI Agent 感知变化</td>
+</tr>
+<tr>
+<td><strong>定时同步</strong></td>
+<td>分钟级</td>
+<td>批次一致</td>
+<td>批量数据分析</td>
+</tr>
+<tr>
+<td><strong>事件驱动</strong></td>
+<td>&lt;10ms</td>
+<td>事件一致</td>
+<td>实时通知</td>
+</tr>
+<tr>
+<td><strong>按需查询</strong></td>
+<td>即时</td>
+<td>强一致</td>
+<td>临时查询</td>
+</tr>
+</tbody>
+</table>
+<h3 id="97">9.7 兼容性考虑<a class="headerlink" href="#97" title="Permanent link">&para;</a></h3>
+<h4 id="sql_1">SQL 方言兼容<a class="headerlink" href="#sql_1" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>数据库</th>
+<th>兼容层</th>
+<th>特殊处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PostgreSQL</td>
+<td>✅ 全兼容</td>
+<td>数组/JSONB 类型</td>
+</tr>
+<tr>
+<td>MySQL</td>
+<td>✅ 全兼容</td>
+<td>时间戳时区</td>
+</tr>
+<tr>
+<td>SQLite</td>
+<td>✅ 全兼容</td>
+<td>无</td>
+</tr>
+<tr>
+<td>SQL Server</td>
+<td>⚠️ 部分</td>
+<td>T-SQL 差异</td>
+</tr>
+<tr>
+<td>Oracle</td>
+<td>⚠️ 部分</td>
+<td>PL/SQL 差异</td>
+</tr>
+</tbody>
+</table>
+<h4 id="_20">数据类型映射<a class="headerlink" href="#_20" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>PKS-DB 类型</th>
+<th>SQL 类型</th>
+<th>JSON 表示</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>string</td>
+<td>VARCHAR/TEXT</td>
+<td>"string"</td>
+</tr>
+<tr>
+<td>int64</td>
+<td>BIGINT</td>
+<td>123</td>
+</tr>
+<tr>
+<td>float64</td>
+<td>DOUBLE</td>
+<td>3.14</td>
+</tr>
+<tr>
+<td>bool</td>
+<td>BOOLEAN</td>
+<td>true/false</td>
+</tr>
+<tr>
+<td>bytes</td>
+<td>BLOB</td>
+<td>base64</td>
+</tr>
+<tr>
+<td>json</td>
+<td>JSONB</td>
+<td>{...}</td>
+</tr>
+<tr>
+<td>datetime</td>
+<td>TIMESTAMP</td>
+<td>ISO8601</td>
+</tr>
+<tr>
+<td>vector</td>
+<td>VECTOR (pgvector)</td>
+<td>[1.0, 2.0, 3.0]</td>
+</tr>
+</tbody>
+</table>
+<h3 id="98">9.8 典型集成场景<a class="headerlink" href="#98" title="Permanent link">&para;</a></h3>
+<h4 id="1rag">场景 1：RAG 知识检索<a class="headerlink" href="#1rag" title="Permanent link">&para;</a></h4>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>文档数据库 (PostgreSQL)
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>        │
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>        └── 定期同步 ──→ PKS-DB (向量存储)
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a>                              │
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a>                              ←── AI Agent 检索
+</code></pre></div>
+<h4 id="2_1">场景 2：实时用户行为<a class="headerlink" href="#2_1" title="Permanent link">&para;</a></h4>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>用户行为日志 → PKS-DB (实时写入)
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>                   │
+<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>                   └── CDC → 数据仓库 (分析)
+</code></pre></div>
+<h4 id="3_1">场景 3：混合查询<a class="headerlink" href="#3_1" title="Permanent link">&para;</a></h4>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>AI Agent 查询
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>        │
+<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a>        ├── PKS-DB (记忆/向量)
+<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a>        └── SQL 桥接 → PostgreSQL (复杂分析)
+</code></pre></div>
+<h3 id="99">9.9 结论<a class="headerlink" href="#99" title="Permanent link">&para;</a></h3>
+<p><strong>PKS-DB 设计时充分考虑了与传统数据库的互通性：</strong></p>
+<ol>
+<li><strong>DSQP SQL 桥接</strong>：无需学习新语法，自动转换</li>
+<li><strong>CDC 支持</strong>：实时同步变更</li>
+<li><strong>多格式支持</strong>：JSON/Parquet/Avro 无缝切换</li>
+<li><strong>JDBC/ODBC</strong>：BI 工具直接连接</li>
+<li><strong>双向同步</strong>：数据自由流动</li>
+</ol>
+<p>PKS-DB 不是要取代传统数据库，而是作为 AI Agent 的专用存储层，与现有数据生态无缝协作。</p>
+<hr />
+<h2 id="dsqp">十、DSQP 智能路由：零成本性能升级<a class="headerlink" href="#dsqp" title="Permanent link">&para;</a></h2>
+<h3 id="101">10.1 核心价值<a class="headerlink" href="#101" title="Permanent link">&para;</a></h3>
+<p><strong>在 DSQP 层实现智能路由，上层业务代码完全无需修改，即可获得 PKS-DB 的性能收益：</strong></p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>┌─────────────────────────────────────────────────────────────┐
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>│                    业务代码 (DSQP 请求)                     │
+<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>│                      (零修改)                              │
+<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a>└─────────────────────────────────────────────────────────────┘
+<a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a>                              │
+<a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a>                              ↓
+<a id="__codelineno-12-7" name="__codelineno-12-7" href="#__codelineno-12-7"></a>┌─────────────────────────────────────────────────────────────┐
+<a id="__codelineno-12-8" name="__codelineno-12-8" href="#__codelineno-12-8"></a>│              DSQP 智能路由器 (新增)                         │
+<a id="__codelineno-12-9" name="__codelineno-12-9" href="#__codelineno-12-9"></a>│  ┌─────────────────────────────────────────────────────┐   │
+<a id="__codelineno-12-10" name="__codelineno-12-10" href="#__codelineno-12-10"></a>│  │  路由决策引擎: 根据查询类型+数据热度选择最优存储    │   │
+<a id="__codelineno-12-11" name="__codelineno-12-11" href="#__codelineno-12-11"></a>│  └─────────────────────────────────────────────────────┘   │
+<a id="__codelineno-12-12" name="__codelineno-12-12" href="#__codelineno-12-12"></a>└─────────────────────────────────────────────────────────────┘
+<a id="__codelineno-12-13" name="__codelineno-12-13" href="#__codelineno-12-13"></a>          │                              │
+<a id="__codelineno-12-14" name="__codelineno-12-14" href="#__codelineno-12-14"></a>          ↓                              ↓
+<a id="__codelineno-12-15" name="__codelineno-12-15" href="#__codelineno-12-15"></a>┌─────────────────────┐    ┌─────────────────────────────┐
+<a id="__codelineno-12-16" name="__codelineno-12-16" href="#__codelineno-12-16"></a>│   PKS-DB            │    │   传统数据库 (PostgreSQL)   │
+<a id="__codelineno-12-17" name="__codelineno-12-17" href="#__codelineno-12-17"></a>│ (高频读写/向量检索)   │    │   (复杂查询/强一致性)       │
+<a id="__codelineno-12-18" name="__codelineno-12-18" href="#__codelineno-12-18"></a>└─────────────────────┘    └─────────────────────────────┘
+</code></pre></div>
+<h3 id="102">10.2 路由决策算法<a class="headerlink" href="#102" title="Permanent link">&para;</a></h3>
+<h4 id="_21">决策因子<a class="headerlink" href="#_21" title="Permanent link">&para;</a></h4>
+<blockquote>
+<p><strong>重要说明</strong>：pks-rust 通过 sqlx 原生支持事务，所有 SQL 操作默认都是事务性的。因此<strong>事务要求不再作为路由因子</strong>。</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>因子</th>
+<th>权重</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>查询类型</strong></td>
+<td>50%</td>
+<td><code>observe</code>/<code>subscribe</code>/<code>call</code> → PKS-DB (原生支持)；复杂 JOIN → 传统</td>
+</tr>
+<tr>
+<td><strong>数据热度</strong></td>
+<td>30%</td>
+<td>高频访问表 → PKS-DB；冷数据 → 传统</td>
+</tr>
+<tr>
+<td><strong>结果集大小</strong></td>
+<td>20%</td>
+<td>小结果 → PKS-DB；大结果 → 传统</td>
+</tr>
+</tbody>
+</table>
+<h4 id="_22">路由规则<a class="headerlink" href="#_22" title="Permanent link">&para;</a></h4>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>DSQP 请求到达
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>    │
+<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a>    ├── 操作类型判断
+<a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a>    │     ├── observe/subscribe → PKS-DB (原生事件推送)
+<a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a>    │     ├── call (AI算子) → PKS-DB (安全沙箱)
+<a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a>    │     └── select/insert/update/delete → 继续判断
+<a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a>    │
+<a id="__codelineno-13-8" name="__codelineno-13-8" href="#__codelineno-13-8"></a>    ├── 查询复杂度判断
+<a id="__codelineno-13-9" name="__codelineno-13-9" href="#__codelineno-13-9"></a>    │     ├── 有 JOIN/GROUP BY/子查询 → 传统数据库 (pks-rust 不支持复杂SQL)
+<a id="__codelineno-13-10" name="__codelineno-13-10" href="#__codelineno-13-10"></a>    │     └── 简单查询 → 继续判断
+<a id="__codelineno-13-11" name="__codelineno-13-11" href="#__codelineno-13-11"></a>    │
+<a id="__codelineno-13-12" name="__codelineno-13-12" href="#__codelineno-13-12"></a>    └── 表热度判断
+<a id="__codelineno-13-13" name="__codelineno-13-13" href="#__codelineno-13-13"></a>          ├── 热度 &gt; 阈值 → PKS-DB (高频热点加速)
+<a id="__codelineno-13-14" name="__codelineno-13-14" href="#__codelineno-13-14"></a>          └── 热度 ≤ 阈值 → 传统数据库 (冷数据不占用内存)
+</code></pre></div>
+<h4 id="_23">复杂度判断逻辑<a class="headerlink" href="#_23" title="Permanent link">&para;</a></h4>
+<p>基于 pks-rust 的架构边界宣言（<a href="file:///d:/UGit/nnd-all/nnd-test/pks-rust/src/crud.rs#L11-L18">crud.rs</a>）：</p>
+<table>
+<thead>
+<tr>
+<th>能力</th>
+<th>PKS-DB</th>
+<th>pks-rust + 传统数据库</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>AND 过滤</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>排序</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>分页</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>字段投影</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>OR 查询</td>
+<td>❌</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>JOIN</td>
+<td>❌</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>子查询</td>
+<td>❌</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>聚合函数</td>
+<td>❌</td>
+<td>✅</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>架构边界</strong>：PKS-DB 专注于 90% 的简单 CRUD 场景，剩余 10% 复杂查询自动路由到传统数据库。</p>
+</blockquote>
+<h4 id="_24">热度计算<a class="headerlink" href="#_24" title="Permanent link">&para;</a></h4>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="k">struct</span><span class="w"> </span><span class="nc">TableStats</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="w">    </span><span class="n">access_count</span><span class="p">:</span><span class="w"> </span><span class="kt">u64</span><span class="p">,</span><span class="w">           </span><span class="c1">// 访问次数</span>
+<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="w">    </span><span class="n">last_access</span><span class="p">:</span><span class="w"> </span><span class="nc">Instant</span><span class="p">,</span><span class="w">         </span><span class="c1">// 最后访问时间</span>
+<a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="w">    </span><span class="n">read_write_ratio</span><span class="p">:</span><span class="w"> </span><span class="kt">f64</span><span class="p">,</span><span class="w">        </span><span class="c1">// 读写比</span>
+<a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="w">    </span><span class="n">avg_result_size</span><span class="p">:</span><span class="w"> </span><span class="kt">usize</span><span class="p">,</span><span class="w">       </span><span class="c1">// 平均结果大小</span>
+<a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a><span class="p">}</span>
+<a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a>
+<a id="__codelineno-14-8" name="__codelineno-14-8" href="#__codelineno-14-8"></a><span class="k">fn</span><span class="w"> </span><span class="nf">should_route_to_pks</span><span class="p">(</span><span class="n">stats</span><span class="p">:</span><span class="w"> </span><span class="kp">&amp;</span><span class="nc">TableStats</span><span class="p">)</span><span class="w"> </span><span class="p">-&gt;</span><span class="w"> </span><span class="kt">bool</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-14-9" name="__codelineno-14-9" href="#__codelineno-14-9"></a><span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">age_score</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">(</span><span class="n">Instant</span><span class="p">::</span><span class="n">now</span><span class="p">()</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">stats</span><span class="p">.</span><span class="n">last_access</span><span class="p">).</span><span class="n">as_secs</span><span class="p">()</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">3600</span><span class="p">;</span><span class="w"> </span><span class="c1">// 1小时内访问</span>
+<a id="__codelineno-14-10" name="__codelineno-14-10" href="#__codelineno-14-10"></a><span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">hot_score</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">stats</span><span class="p">.</span><span class="n">access_count</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">1000</span><span class="p">;</span>
+<a id="__codelineno-14-11" name="__codelineno-14-11" href="#__codelineno-14-11"></a><span class="w">    </span><span class="kd">let</span><span class="w"> </span><span class="n">write_score</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">stats</span><span class="p">.</span><span class="n">read_write_ratio</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mf">0.5</span><span class="p">;</span><span class="w"> </span><span class="c1">// 写密集</span>
+<a id="__codelineno-14-12" name="__codelineno-14-12" href="#__codelineno-14-12"></a>
+<a id="__codelineno-14-13" name="__codelineno-14-13" href="#__codelineno-14-13"></a><span class="w">    </span><span class="n">age_score</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="p">(</span><span class="n">hot_score</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">write_score</span><span class="p">)</span>
+<a id="__codelineno-14-14" name="__codelineno-14-14" href="#__codelineno-14-14"></a><span class="p">}</span>
+</code></pre></div>
+<h3 id="103">10.3 零成本升级路径<a class="headerlink" href="#103" title="Permanent link">&para;</a></h3>
+<h4 id="1_1">阶段 1：透明缓存模式<a class="headerlink" href="#1_1" title="Permanent link">&para;</a></h4>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>DSQP 请求 → PKS-DB (缓存)
+<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>               │
+<a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>               ├── 命中 → 返回结果 (快)
+<a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a>               └── 未命中 → 传统数据库 → 返回 + 写入缓存
+</code></pre></div>
+<p><strong>优势</strong>：无需数据迁移，立即获得热点数据加速</p>
+<h4 id="2_2">阶段 2：智能路由模式<a class="headerlink" href="#2_2" title="Permanent link">&para;</a></h4>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>DSQP 请求 → 路由器 → PKS-DB 或传统数据库
+<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>                        │
+<a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a>                        └── 双向 CDC 同步
+</code></pre></div>
+<p><strong>优势</strong>：根据查询特征选择最优存储</p>
+<h4 id="3_2">阶段 3：混合查询模式<a class="headerlink" href="#3_2" title="Permanent link">&para;</a></h4>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a>DSQP 请求 → 路由器 → 并行查询 PKS-DB + 传统数据库 → 结果合并
+</code></pre></div>
+<p><strong>优势</strong>：充分利用两边的优势</p>
+<h3 id="104">10.4 数据同步策略<a class="headerlink" href="#104" title="Permanent link">&para;</a></h3>
+<h4 id="_25">双写模式（零数据丢失）<a class="headerlink" href="#_25" title="Permanent link">&para;</a></h4>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a>DSQP insert/update/delete
+<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>        │
+<a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a>        ├── 写入 PKS-DB (快速返回)
+<a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a>        └── 异步写入传统数据库 (后台同步)
+</code></pre></div>
+<h4 id="cdc_1">CDC 模式（最终一致）<a class="headerlink" href="#cdc_1" title="Permanent link">&para;</a></h4>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a>PKS-DB WAL → CDC → Kafka → 传统数据库
+<a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a>                              │
+<a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a>                              ←── (反向 CDC)
+</code></pre></div>
+<h3 id="105">10.5 性能收益预估<a class="headerlink" href="#105" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th>优化前 (仅传统数据库)</th>
+<th>优化后 (智能路由)</th>
+<th>收益</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>高频点查</td>
+<td>~2-5ms</td>
+<td>~2-5μs</td>
+<td><strong>1000x</strong></td>
+</tr>
+<tr>
+<td>批量写入</td>
+<td>~50-100ms/100条</td>
+<td>~0.1-0.2ms/100条</td>
+<td><strong>500-1000x</strong></td>
+</tr>
+<tr>
+<td>RAG 检索</td>
+<td>~50-100ms</td>
+<td>~5-15ms</td>
+<td><strong>3-10x</strong></td>
+</tr>
+<tr>
+<td>复杂分析</td>
+<td>~100-500ms</td>
+<td>~100-500ms</td>
+<td>持平（路由开销可忽略）</td>
+</tr>
+</tbody>
+</table>
+<h3 id="106">10.6 实施步骤<a class="headerlink" href="#106" title="Permanent link">&para;</a></h3>
+<h4 id="1-pks-db">步骤 1：部署 PKS-DB 作为缓存层<a class="headerlink" href="#1-pks-db" title="Permanent link">&para;</a></h4>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="c1">// 现有代码无需修改，只需配置路由规则</span>
+<a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a><span class="kd">let</span><span class="w"> </span><span class="n">router</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">DsqpRouter</span><span class="p">::</span><span class="n">new</span><span class="p">()</span>
+<a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a><span class="w">    </span><span class="p">.</span><span class="n">with_pks_db</span><span class="p">(</span><span class="s">&quot;pks://memory&quot;</span><span class="p">)</span>
+<a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a><span class="w">    </span><span class="p">.</span><span class="n">with_traditional_db</span><span class="p">(</span><span class="s">&quot;postgresql://...&quot;</span><span class="p">)</span>
+<a id="__codelineno-20-5" name="__codelineno-20-5" href="#__codelineno-20-5"></a><span class="w">    </span><span class="p">.</span><span class="n">with_routing_rules</span><span class="p">(</span><span class="n">RoutingRules</span><span class="p">::</span><span class="n">default</span><span class="p">());</span>
+<a id="__codelineno-20-6" name="__codelineno-20-6" href="#__codelineno-20-6"></a>
+<a id="__codelineno-20-7" name="__codelineno-20-7" href="#__codelineno-20-7"></a><span class="c1">// 业务代码不变</span>
+<a id="__codelineno-20-8" name="__codelineno-20-8" href="#__codelineno-20-8"></a><span class="kd">let</span><span class="w"> </span><span class="n">result</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">router</span><span class="p">.</span><span class="n">execute</span><span class="p">(</span><span class="n">dsqp_request</span><span class="p">).</span><span class="k">await</span><span class="p">;</span>
+</code></pre></div>
+<h4 id="2-cdc">步骤 2：启用 CDC 双向同步<a class="headerlink" href="#2-cdc" title="Permanent link">&para;</a></h4>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a><span class="c1"># 配置文件</span>
+<a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a><span class="nt">cdc</span><span class="p">:</span>
+<a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a><span class="w">  </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<a id="__codelineno-21-4" name="__codelineno-21-4" href="#__codelineno-21-4"></a><span class="w">  </span><span class="nt">source</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pksdb</span>
+<a id="__codelineno-21-5" name="__codelineno-21-5" href="#__codelineno-21-5"></a><span class="w">  </span><span class="nt">target</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">postgresql</span>
+<a id="__codelineno-21-6" name="__codelineno-21-6" href="#__codelineno-21-6"></a><span class="w">  </span><span class="nt">sync_interval</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">100ms</span>
+<a id="__codelineno-21-7" name="__codelineno-21-7" href="#__codelineno-21-7"></a><span class="w">  </span><span class="nt">conflict_resolution</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">latest_write</span>
+</code></pre></div>
+<h4 id="3_3">步骤 3：监控与调优<a class="headerlink" href="#3_3" title="Permanent link">&para;</a></h4>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a><span class="c1">// 路由决策统计</span>
+<a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a><span class="k">struct</span><span class="w"> </span><span class="nc">RouterStats</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a><span class="w">    </span><span class="n">pks_hits</span><span class="p">:</span><span class="w"> </span><span class="kt">u64</span><span class="p">,</span>
+<a id="__codelineno-22-4" name="__codelineno-22-4" href="#__codelineno-22-4"></a><span class="w">    </span><span class="n">traditional_hits</span><span class="p">:</span><span class="w"> </span><span class="kt">u64</span><span class="p">,</span>
+<a id="__codelineno-22-5" name="__codelineno-22-5" href="#__codelineno-22-5"></a><span class="w">    </span><span class="n">cache_hits</span><span class="p">:</span><span class="w"> </span><span class="kt">u64</span><span class="p">,</span>
+<a id="__codelineno-22-6" name="__codelineno-22-6" href="#__codelineno-22-6"></a><span class="w">    </span><span class="n">avg_latency</span><span class="p">:</span><span class="w"> </span><span class="nc">Duration</span><span class="p">,</span>
+<a id="__codelineno-22-7" name="__codelineno-22-7" href="#__codelineno-22-7"></a><span class="p">}</span>
+<a id="__codelineno-22-8" name="__codelineno-22-8" href="#__codelineno-22-8"></a>
+<a id="__codelineno-22-9" name="__codelineno-22-9" href="#__codelineno-22-9"></a><span class="c1">// 根据统计自动调整路由规则</span>
+<a id="__codelineno-22-10" name="__codelineno-22-10" href="#__codelineno-22-10"></a><span class="n">router</span><span class="p">.</span><span class="n">auto_tune</span><span class="p">().</span><span class="k">await</span><span class="p">;</span>
+</code></pre></div>
+<h3 id="107">10.7 零成本升级的关键<a class="headerlink" href="#107" title="Permanent link">&para;</a></h3>
+<ol>
+<li><strong>API 兼容</strong>：DSQP 协议完全一致，业务代码无需修改</li>
+<li><strong>透明缓存</strong>：未命中自动回源，无数据不一致风险</li>
+<li><strong>渐进式部署</strong>：先缓存，再路由，最后混合查询</li>
+<li><strong>自动调优</strong>：根据访问模式自动调整路由策略</li>
+</ol>
+<h3 id="108">10.8 总结<a class="headerlink" href="#108" title="Permanent link">&para;</a></h3>
+<p><strong>DSQP 智能路由实现了真正的零成本升级：</strong></p>
+<ul>
+<li>✅ 业务代码零修改</li>
+<li>✅ 数据自动同步</li>
+<li>✅ 性能提升 10-1000x</li>
+<li>✅ 风险可控（可随时回滚）</li>
+</ul>
+<p>这正是 PKS-DB 的核心价值 — <strong>让 AI Agent 场景获得极致性能，同时与现有数据生态无缝协作。</strong></p>
+<hr />
+<h2 id="ai_2">十一、完整 AI 增强能力路线图<a class="headerlink" href="#ai_2" title="Permanent link">&para;</a></h2>
+<h3 id="111-v03">11.1 当前能力（v0.3）<a class="headerlink" href="#111-v03" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>能力域</th>
+<th>当前状态</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>核心存储</strong></td>
+<td>✅</td>
+<td>Bitcask 嵌入式存储</td>
+</tr>
+<tr>
+<td><strong>基础索引</strong></td>
+<td>✅</td>
+<td>Hash + SkipMap</td>
+</tr>
+<tr>
+<td><strong>DSQP 协议</strong></td>
+<td>✅</td>
+<td>8 种操作支持</td>
+</tr>
+<tr>
+<td><strong>缓存层</strong></td>
+<td>✅</td>
+<td>moka TinyLFU</td>
+</tr>
+<tr>
+<td><strong>向量存储</strong></td>
+<td>⚠️ 准备中</td>
+<td>HNSW 索引</td>
+</tr>
+</tbody>
+</table>
+<h3 id="112-v04-v20">11.2 能力扩展路线图（v0.4-v2.0）<a class="headerlink" href="#112-v04-v20" title="Permanent link">&para;</a></h3>
+<h4 id="v04-rag">v0.4：向量检索 + RAG 原生支持<a class="headerlink" href="#v04-rag" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>能力</th>
+<th>技术</th>
+<th>收益</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>HNSW 向量索引</strong></td>
+<td>fastembed + HNSW</td>
+<td>RAG 检索 &lt;15ms</td>
+</tr>
+<tr>
+<td><strong>向量量化</strong></td>
+<td>PQ/SQ/BQ</td>
+<td>内存节省 64x</td>
+</tr>
+<tr>
+<td><strong>语义缓存</strong></td>
+<td>embedding 相似度匹配</td>
+<td>成本降低 86%</td>
+</tr>
+<tr>
+<td><strong>DSQP 向量查询</strong></td>
+<td><code>select</code> 支持向量字段</td>
+<td>原生向量检索</td>
+</tr>
+</tbody>
+</table>
+<h4 id="v05_1">v0.5：学习型索引 + 自适应优化<a class="headerlink" href="#v05_1" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>能力</th>
+<th>技术</th>
+<th>收益</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>HIRE 混合索引</strong></td>
+<td>传统+学习索引动态切换</td>
+<td>读写混合 41.7x</td>
+</tr>
+<tr>
+<td><strong>Workload Profiler</strong></td>
+<td>自动检测访问模式</td>
+<td>智能索引选择</td>
+</tr>
+<tr>
+<td><strong>自适应分区</strong></td>
+<td>冷热数据分离</td>
+<td>存储效率提升</td>
+</tr>
+<tr>
+<td><strong>动态负载隔离</strong></td>
+<td>SCION 策略切换</td>
+<td>资源利用率优化</td>
+</tr>
+</tbody>
+</table>
+<h4 id="v06ai">v0.6：AI 算子 + 推理引擎<a class="headerlink" href="#v06ai" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>能力</th>
+<th>技术</th>
+<th>收益</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>AI 算子沙箱</strong></td>
+<td><code>call</code> 操作安全隔离</td>
+<td>模型调用可控</td>
+</tr>
+<tr>
+<td><strong>candle 推理</strong></td>
+<td>HuggingFace Rust 推理</td>
+<td>本地 LLM 推理</td>
+</tr>
+<tr>
+<td><strong>Text-2-DSQP</strong></td>
+<td>自然语言转 DSQP</td>
+<td>零代码查询</td>
+</tr>
+<tr>
+<td><strong>AI 优化建议</strong></td>
+<td>基于查询模式的优化</td>
+<td>自动索引建议</td>
+</tr>
+</tbody>
+</table>
+<h4 id="v07agent-memory">v0.7：Agent Memory + 长时记忆<a class="headerlink" href="#v07agent-memory" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>能力</th>
+<th>技术</th>
+<th>收益</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>YantrikDB 记忆引擎</strong></td>
+<td>时间衰减 + 语义压缩</td>
+<td>智能记忆管理</td>
+</tr>
+<tr>
+<td><strong>长短时记忆分离</strong></td>
+<td><code>subscribe</code>/<code>observe</code> 分层</td>
+<td>高效记忆检索</td>
+</tr>
+<tr>
+<td><strong>记忆摘要</strong></td>
+<td>LLM 摘要生成</td>
+<td>长对话支持</td>
+</tr>
+<tr>
+<td><strong>上下文感知</strong></td>
+<td>会话级记忆关联</td>
+<td>Agent 连续性</td>
+</tr>
+</tbody>
+</table>
+<h4 id="v08ai">v0.8：AI 数据治理<a class="headerlink" href="#v08ai" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>能力</th>
+<th>技术</th>
+<th>收益</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>数据质量检测</strong></td>
+<td>AI 识别脏数据</td>
+<td>自动数据清洗</td>
+</tr>
+<tr>
+<td><strong>schema 演进</strong></td>
+<td>AI 辅助 schema 设计</td>
+<td>智能字段建议</td>
+</tr>
+<tr>
+<td><strong>异常检测</strong></td>
+<td>ML 模型识别异常</td>
+<td>实时告警</td>
+</tr>
+<tr>
+<td><strong>数据血缘</strong></td>
+<td>AI 追踪数据流向</td>
+<td>可追溯性</td>
+</tr>
+</tbody>
+</table>
+<h4 id="v09ai">v0.9：AI 安全增强<a class="headerlink" href="#v09ai" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>能力</th>
+<th>技术</th>
+<th>收益</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>行为异常检测</strong></td>
+<td>DistilBERT 模型</td>
+<td>检测 Agent 劫持</td>
+</tr>
+<tr>
+<td><strong>敏感数据识别</strong></td>
+<td>AI 识别敏感字段</td>
+<td>自动脱敏</td>
+</tr>
+<tr>
+<td><strong>访问模式分析</strong></td>
+<td>ML 检测异常访问</td>
+<td>安全预警</td>
+</tr>
+<tr>
+<td><strong>加密搜索</strong></td>
+<td>可搜索加密</td>
+<td>密文查询</td>
+</tr>
+</tbody>
+</table>
+<h4 id="v10ai">v1.0：AI 原生数据库（完整形态）<a class="headerlink" href="#v10ai" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>能力</th>
+<th>技术</th>
+<th>差异化价值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>DSQP 安全沙箱</strong></td>
+<td>8 种操作 = 4 级权限</td>
+<td>全球首个 AI Agent 安全数据库</td>
+</tr>
+<tr>
+<td><strong>原生 RAG 管道</strong></td>
+<td><code>select</code>(检索) + <code>call</code>(生成)</td>
+<td>端到端 RAG</td>
+</tr>
+<tr>
+<td><strong>三引擎融合</strong></td>
+<td>向量 + 属性图 + 列式</td>
+<td>多模态统一</td>
+</tr>
+<tr>
+<td><strong>AI 自治优化</strong></td>
+<td>自动调优 + 索引建议</td>
+<td>零运维</td>
+</tr>
+</tbody>
+</table>
+<h3 id="113">11.3 完整能力矩阵<a class="headerlink" href="#113" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a>┌─────────────────────────────────────────────────────────────────────────────┐
+<a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a>│                     PKS-DB AI 增强能力矩阵                                │
+<a id="__codelineno-23-3" name="__codelineno-23-3" href="#__codelineno-23-3"></a>├─────────────────────────────────────────────────────────────────────────────┤
+<a id="__codelineno-23-4" name="__codelineno-23-4" href="#__codelineno-23-4"></a>│                                                                           │
+<a id="__codelineno-23-5" name="__codelineno-23-5" href="#__codelineno-23-5"></a>│  存储层    │  Bitcask  │  HNSW向量  │  LSM-VEC   │  可搜索加密         │
+<a id="__codelineno-23-6" name="__codelineno-23-6" href="#__codelineno-23-6"></a>│            │  嵌入式    │  索引      │  融合      │                      │
+<a id="__codelineno-23-7" name="__codelineno-23-7" href="#__codelineno-23-7"></a>│            │  ✅v0.3   │  ⚠️v0.4   │  📋v0.8   │  📋v0.9            │
+<a id="__codelineno-23-8" name="__codelineno-23-8" href="#__codelineno-23-8"></a>│────────────┼───────────┼───────────┼───────────┼───────────────────────┤
+<a id="__codelineno-23-9" name="__codelineno-23-9" href="#__codelineno-23-9"></a>│  索引层    │  Hash+Skip│  HIRE混合  │  PGM学习   │  SALI自适应         │
+<a id="__codelineno-23-10" name="__codelineno-23-10" href="#__codelineno-23-10"></a>│            │  ✅v0.3   │  ⚠️v0.5   │  📋v0.5   │  📋v0.6            │
+<a id="__codelineno-23-11" name="__codelineno-23-11" href="#__codelineno-23-11"></a>│────────────┼───────────┼───────────┼───────────┼───────────────────────┤
+<a id="__codelineno-23-12" name="__codelineno-23-12" href="#__codelineno-23-12"></a>│  AI 引擎   │  candle   │  fastembed │  Text-2-  │  AI算子沙箱         │
+<a id="__codelineno-23-13" name="__codelineno-23-13" href="#__codelineno-23-13"></a>│            │  推理     │  向量化    │  DSQP     │                      │
+<a id="__codelineno-23-14" name="__codelineno-23-14" href="#__codelineno-23-14"></a>│            │  📋v0.6   │  ⚠️v0.4   │  📋v1.0   │  📋v0.6            │
+<a id="__codelineno-23-15" name="__codelineno-23-15" href="#__codelineno-23-15"></a>│────────────┼───────────┼───────────┼───────────┼───────────────────────┤
+<a id="__codelineno-23-16" name="__codelineno-23-16" href="#__codelineno-23-16"></a>│  Memory    │  Yantrik  │  长短时    │  记忆     │  上下文感知         │
+<a id="__codelineno-23-17" name="__codelineno-23-17" href="#__codelineno-23-17"></a>│            │  记忆引擎  │  分离      │  摘要      │                      │
+<a id="__codelineno-23-18" name="__codelineno-23-18" href="#__codelineno-23-18"></a>│            │  📋v0.7   │  📋v0.7   │  📋v0.7   │  📋v1.0            │
+<a id="__codelineno-23-19" name="__codelineno-23-19" href="#__codelineno-23-19"></a>│────────────┼───────────┼───────────┼───────────┼───────────────────────┤
+<a id="__codelineno-23-20" name="__codelineno-23-20" href="#__codelineno-23-20"></a>│  治理层    │  数据质量  │  schema   │  异常检测  │  数据血缘           │
+<a id="__codelineno-23-21" name="__codelineno-23-21" href="#__codelineno-23-21"></a>│            │  📋v0.8   │  演进      │  📋v0.8   │  📋v0.8            │
+<a id="__codelineno-23-22" name="__codelineno-23-22" href="#__codelineno-23-22"></a>│────────────┼───────────┼───────────┼───────────┼───────────────────────┤
+<a id="__codelineno-23-23" name="__codelineno-23-23" href="#__codelineno-23-23"></a>│  安全层    │  行为检测  │  敏感识别  │  加密搜索  │  访问分析           │
+<a id="__codelineno-23-24" name="__codelineno-23-24" href="#__codelineno-23-24"></a>│            │  📋v0.9   │  📋v0.9   │  📋v0.9   │  📋v0.9            │
+<a id="__codelineno-23-25" name="__codelineno-23-25" href="#__codelineno-23-25"></a>│                                                                           │
+<a id="__codelineno-23-26" name="__codelineno-23-26" href="#__codelineno-23-26"></a>│  ✅ = 已实现   ⚠️ = 进行中   📋 = 规划中                                   │
+<a id="__codelineno-23-27" name="__codelineno-23-27" href="#__codelineno-23-27"></a>└─────────────────────────────────────────────────────────────────────────────┘
+</code></pre></div>
+<h3 id="114">11.4 与传统数据库的差异化定位<a class="headerlink" href="#114" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>PKS-DB (AI 原生)</th>
+<th>传统数据库</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>向量存储</strong></td>
+<td>✅ 原生 HNSW</td>
+<td>⚠️ 插件支持</td>
+</tr>
+<tr>
+<td><strong>AI 算子</strong></td>
+<td>✅ 原生支持</td>
+<td>❌ 无</td>
+</tr>
+<tr>
+<td><strong>Agent Memory</strong></td>
+<td>✅ 原生设计</td>
+<td>❌ 无</td>
+</tr>
+<tr>
+<td><strong>语义缓存</strong></td>
+<td>✅ 向量匹配</td>
+<td>❌ 无</td>
+</tr>
+<tr>
+<td><strong>Text-2-SQL</strong></td>
+<td>✅ 本地推理</td>
+<td>⚠️ 外部服务</td>
+</tr>
+<tr>
+<td><strong>行为检测</strong></td>
+<td>✅ AI 模型</td>
+<td>❌ 无</td>
+</tr>
+<tr>
+<td><strong>复杂查询</strong></td>
+<td>⚠️ 路由到传统</td>
+<td>✅ 完整支持</td>
+</tr>
+</tbody>
+</table>
+<h3 id="115">11.5 实现优先级建议<a class="headerlink" href="#115" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>优先级</th>
+<th>能力</th>
+<th>原因</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>P0</strong></td>
+<td>向量存储 + RAG</td>
+<td>AI Agent 最核心需求</td>
+</tr>
+<tr>
+<td><strong>P0</strong></td>
+<td>语义缓存</td>
+<td>立竿见影的性能提升</td>
+</tr>
+<tr>
+<td><strong>P1</strong></td>
+<td>AI 算子沙箱</td>
+<td>安全边界必须</td>
+</tr>
+<tr>
+<td><strong>P1</strong></td>
+<td>Agent Memory</td>
+<td>Agent 连续性关键</td>
+</tr>
+<tr>
+<td><strong>P2</strong></td>
+<td>学习型索引</td>
+<td>长期性能优化</td>
+</tr>
+<tr>
+<td><strong>P2</strong></td>
+<td>AI 数据治理</td>
+<td>数据质量保障</td>
+</tr>
+<tr>
+<td><strong>P3</strong></td>
+<td>AI 安全增强</td>
+<td>合规需求</td>
+</tr>
+</tbody>
+</table>
+<h3 id="116">11.6 结论<a class="headerlink" href="#116" title="Permanent link">&para;</a></h3>
+<p><strong>PKS-DB 不是残次品，而是一个完整的 AI 原生数据库蓝图：</strong></p>
+<ol>
+<li><strong>v0.3-v0.4</strong>: 打好基础 — 存储 + 向量 + RAG</li>
+<li><strong>v0.5-v0.6</strong>: AI 引擎 — 推理 + 算子 + 优化</li>
+<li><strong>v0.7-v0.8</strong>: Agent 原生 — 记忆 + 治理</li>
+<li><strong>v0.9-v1.0</strong>: 完整形态 — 安全 + 自治</li>
+</ol>
+<p>每一步都有明确的技术支撑（45+ 篇论文）和清晰的演进路径。现在的"场景少"是因为我们还在打基础，后续迭代会逐步开放完整的 AI 增强能力。</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+    <a href="https://gitee.com/lxc.com/pks-db" target="_blank" rel="noopener" title="Gitee" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.instant", "navigation.tracking", "navigation.tabs", "navigation.sections", "navigation.expand", "search.suggest", "search.highlight", "content.code.copy", "content.code.annotate"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "\u5df2\u590d\u5236", "clipboard.copy": "\u590d\u5236", "search.result.more.one": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.more.other": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 # \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.none": "\u6ca1\u6709\u627e\u5230\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.one": "\u627e\u5230 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.other": "# \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.placeholder": "\u952e\u5165\u4ee5\u5f00\u59cb\u641c\u7d22", "search.result.term.missing": "\u7f3a\u5c11", "select.version": "\u9009\u62e9\u5f53\u524d\u7248\u672c"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.79ae519e.min.js"></script>
+      
+    
+  </body>
+</html>

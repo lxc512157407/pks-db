@@ -1,0 +1,32 @@
+﻿test_file,passed,failed,failed_names,status
+error_tests,29,4,"test_error_propagation_json_with_question_mark; test_from_serde_json_error; test_error_propagation_with_question_mark; test_from_io_error",failed
+basic_crud,7,0,"",passed
+batch_insert,3,0,"",passed
+transaction,6,1,"test_transaction_rollback_delete",failed
+executor_tests,20,0,"",passed
+executor_module_tests,13,0,"",passed
+persistence_tests,5,0,"",passed
+data_correctness_tests,5,0,"",passed
+wal_tests,18,0,"",passed
+namespaces,5,0,"",passed
+kv_separation,7,2,"test_persistence_with_large_values; test_compact_with_large_values",failed
+scan_range,7,0,"",passed
+zone_map,4,0,"",passed
+region,5,0,"",passed
+field_index,8,0,"",passed
+compact,4,0,"",passed
+sm2_kat_tests,7,0,"",passed
+sm3_kat_tests,5,0,"",passed
+sm4_kat_tests,9,0,"",passed
+sm9_kat_tests,4,0,"",passed
+hmac_kat_tests,5,0,"",passed
+kdf_kat_tests,5,0,"",passed
+crypto_tests,8,0,"",passed
+config_tests,24,0,"",passed
+config_env_override_tests,1,0,"",passed
+config_hierarchy_tests,5,0,"",passed
+config_merge_tests,2,0,"",passed
+config_migration_tests,3,0,"",passed
+config_override_tests,3,0,"",passed
+config_subconfigs_tests,1,0,"",passed
+cov_r6_protocol,34,0,"",passed

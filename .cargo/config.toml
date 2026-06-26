@@ -1,0 +1,13 @@
+[build]
+target-dir = "D:/pks-cache/pks-db/target"
+
+[env]
+TEMP = "D:/pks-cache/pks-db/tmp"
+TMP = "D:/pks-cache/pks-db/tmp"
+
+# 编译进度条始终显示（含管道/CI 场景）。
+# cargo 默认仅在交互式 TTY 显示进度条；always 强制显示，长编译时有反馈。
+# width 固定 100 列（cargo 要求 always 必须显式指定宽度）。
+[term.progress]
+when = "always"
+width = 100

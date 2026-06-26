@@ -1,0 +1,173 @@
+site_name: PKS-DB
+site_description: AI 原生嵌入式数据库 — Rust 实现，DSQP 协议，60+ 种操作
+site_url: https://pointend.dev/pks-db
+repo_url: https://gitee.com/lxc.com/pks-db
+repo_name: lxc.com/pks-db
+edit_uri: edit/master/docs/
+docs_dir: docs
+
+theme:
+  name: material
+  language: zh
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: 切换到暗色模式
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: 切换到亮色模式
+  features:
+    - navigation.instant
+    - navigation.tracking
+    - navigation.tabs
+    - navigation.sections
+    - navigation.expand
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.code.annotate
+
+plugins:
+  - search
+
+nav:
+  - 文档中心: README.md
+
+  - 快速开始:
+      - Hello World（3 分钟）: hello-world.md
+      - 安装指南: install.md
+      - 为什么选择 PKS-DB: why.md
+      - Thinking in PKS-DB: thinking.md
+      - 你是谁？: audiences.md
+      - 常见问题 FAQ: faq.md
+      - 术语表: glossary.md
+      - 版本历史: changelog.md
+
+  - 用户指南:
+      - 用户指南: user-guide/index.md
+      - 基本 CRUD: user-guide/basic-crud.md
+      - 条件过滤: user-guide/filtering.md
+      - 表关联查询: user-guide/table-relations.md
+      - 聚合统计: user-guide/aggregation.md
+
+  - MCP 集成:
+      - MCP 总览: mcp/index.md
+      - 快速接入（5 分钟）: mcp/quickstart.md
+      - MCP 工具详解: mcp/tools.md
+      - 框架集成（LangChain 等）: mcp/frameworks.md
+
+  - 示例教程:
+      - 构建 AI 知识助手: tutorial/index.md
+      - AI Agent 记忆系统: examples/ai-agent.md
+      - 语义搜索引擎: examples/semantic-search.md
+      - 电商系统案例: examples/ecommerce.md
+
+  - 技术深入:
+      - 架构设计: architecture.md
+      - DSQP 协议: dsqp.md
+      - DSQP v0.5 设计: deep-dive/DSQP_V05_DESIGN.md
+      - 事务设计: deep-dive/TRANSACTION_DESIGN.md
+      - Safegcd 模逆: deep-dive/safegcd-design.md
+      - 多引擎路由: deep-dive/multi_engine_enabled.md
+      - 性能调优: guides/performance.md
+      - 存储引擎:
+          - Bitcask KV 存储: storage/bitcask.md
+          - Zone Map 统计索引: storage/zone-map.md
+          - Bloom Filter: storage/bloom-filter.md
+          - 二级索引: storage/secondary-index.md
+          - 二进制编解码: storage/binary-codec.md
+          - SM4-GCM 加密: storage/sm4-encrypt.md
+      - 检索引擎:
+          - BM25 全文检索: search/bm25.md
+          - HNSW 向量检索: search/hnsw.md
+          - 混合检索 (RRF): search/hybrid.md
+          - 自适应中文分词: search/tokenizer.md
+      - 高级功能:
+          - Agent Memory 记忆系统: features/agent-memory.md
+          - CRDT 多副本: features/crdt.md
+          - Saga 事务编排: features/saga.md
+
+  - 操作参考:
+      - 操作总览（全操作）: operations/overview.md
+      - 查询数据（query）: operations/select.md
+      - 插入数据（insert）: operations/insert.md
+      - 更新数据（update）: operations/update.md
+      - 删除数据（delete）: operations/delete.md
+      - 备份与恢复: operations/backup-restore.md
+      - 物化视图: operations/views.md
+      - 运维监控 (Metrics): operations/metrics.md
+      - 聚合统计（query + aggregate）: operations/aggregate.md
+      - 向量检索（query + vector）: operations/vector-search.md
+      - 全文检索（query + query_text）: operations/text-search.md
+      - 混合检索（query + RRF）: operations/hybrid-search.md
+      - DiskANN 磁盘向量检索: search/diskann.md
+      - GraphRAG 图谱增强: operations/graphrag.md
+      - Auto-Embed 自动嵌入: operations/auto-embed.md
+      - 向量去重 (Dedup): operations/dedup.md
+      - ALT-Index 学习型索引: operations/alt-index.md
+      - CAMAL 自适应调优: operations/camal.md
+      - 列存引擎 (Columnar/PAX): operations/columnar.md
+      - 向量索引维护: operations/vector-maintenance.md
+      - AI 记忆（memory）: operations/memory.md
+      - 事务（transact）: operations/transaction.md
+      - Saga 补偿事务（transact saga）: operations/saga.md
+      - Pipeline 工作流（transact pipeline）: operations/pipeline.md
+      - 图查询（graph）: operations/graph.md
+      - 知识图谱（graph triple）: operations/knowledge-graph.md
+      - 实时订阅（watch）: operations/observe.md
+
+  - 参考文档:
+      - DSQP API 参考: reference/api.md
+      - Rust API (rustdoc): reference/rustdoc.md
+      - 过滤运算符: reference/operators.md
+      - 错误代码参考: reference/error-codes.md
+      - 性能基准: benchmarks/index.md
+      - 数据库对比: comparison/database_comparison_report.md
+      - 向量数据库对比: comparison/performance_comparison.md
+      - 存储引擎对比: comparison/storage-comparison.md
+
+  - 底层开发:
+      - Rust API: guides/rust-api.md
+      - Python SDK: guides/python-sdk.md
+
+  - 社区 & 贡献:
+      - 贡献指南: CONTRIBUTING.md
+      - 代码规范: CODE_OF_CONDUCT.md
+      - 安全政策: SECURITY.md
+      - 文档治理标准: DOCS_STANDARD.md
+      - 开发状态总览: development-status.md
+      - 技术路线图: ROADMAP1.md
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://gitee.com/lxc.com/pks-db
+      name: Gitee
+  version:
+    provider: mike
+
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.critic
+  - pymdownx.caret
+  - pymdownx.keys
+  - pymdownx.mark
+  - pymdownx.tilde
+  - attr_list
+  - md_in_html
+  - toc:
+      permalink: true

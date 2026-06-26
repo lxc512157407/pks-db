@@ -1,0 +1,191 @@
+/// 行过滤和过滤操作求值
+use crate::protocol::{parse_filter, FilterOp};
+use crate::storage::pks_backend::types::{CompactValue, Row};
+use regex::Regex as RegexCompiled;
+use serde_json::Value;
+use std::collections::HashMap;
+
+/// Evaluate a single filter op against a CompactValue.
+pub fn eval_filter_op(v: &CompactValue, op: &FilterOp) -> bool {
+    match op {
+        FilterOp::Eq(ref ev) => v.eq_json(ev),
+        FilterOp::Ne(ref ev) => !v.eq_json(ev),
+        FilterOp::Gt(n) => v.as_f64().is_some_and(|f| f > *n),
+        FilterOp::Gte(n) => v.as_f64().is_some_and(|f| f >= *n),
+        FilterOp::Lt(n) => v.as_f64().is_some_and(|f| f < *n),
+        FilterOp::Lte(n) => v.as_f64().is_some_and(|f| f <= *n),
+        FilterOp::In(ref arr) => arr.iter().any(|av| v.eq_json(av)),
+        FilterOp::Nin(ref arr) => !arr.iter().any(|av| v.eq_json(av)),
+        FilterOp::Like(ref pattern) => v.as_str().is_some_and(|s| wildcard_match(s, pattern)),
+        FilterOp::NotLike(ref pattern) => v.as_str().is_none_or(|s| !wildcard_match(s, pattern)),
+        FilterOp::IsNull(is_null) => {
+            if *is_null {
+                v.is_null()
+            } else {
+                !v.is_null()
+            }
+        }
+        FilterOp::Exists(exists) => {
+            if *exists {
+                true
+            } else {
+                v.is_null()
+            }
+        }
+        FilterOp::Regex(ref pattern) => v
+            .as_str()
+            .is_some_and(|s| regex::Regex::new(pattern).is_ok_and(|re| re.is_match(s))),
+        FilterOp::Between(lo, hi) => v.as_f64().is_some_and(|n| n >= *lo && n <= *hi),
+        FilterOp::Contains(ref substr) => v.as_str().is_some_and(|s| s.contains(substr.as_str())),
+        FilterOp::Nor(_) => false,
+        FilterOp::Type(ref type_name) => match type_name.as_str() {
+            "string" => v.as_str().is_some(),
+            "number" => v.as_f64().is_some(),
+            "bool" => matches!(v, CompactValue::Bool(_)),
+            "array" => false,
+            "null" => v.is_null(),
+            _ => false,
+        },
+        FilterOp::All(ref arr) => match v {
+            CompactValue::Json(Value::Array(vals)) => arr.iter().all(|required| {
+                vals.iter()
+                    .any(|item| CompactValue::from_json_value(item.clone()).eq_json(required))
+            }),
+            _ => false,
+        },
+        FilterOp::Size(n) => match v {
+            CompactValue::Json(Value::Array(vals)) => vals.len() == *n,
+            _ => false,
+        },
+        FilterOp::Not(_) | FilterOp::Or(_) | FilterOp::And(_) => false,
+    }
+}
+
+/// 在内存中过滤行数据
+pub fn filter_rows(rows: Vec<Row>, filters: &HashMap<String, Value>) -> Vec<Row> {
+    if filters.is_empty() {
+        return rows;
+    }
+    let mut regex_cache: HashMap<String, RegexCompiled> = HashMap::new();
+    for val in filters.values() {
+        if let FilterOp::Regex(ref pattern) = parse_filter("", val) {
+            if !regex_cache.contains_key(pattern) {
+                if let Ok(re) = RegexCompiled::new(pattern) {
+                    regex_cache.insert(pattern.clone(), re);
+                }
+            }
+        }
+    }
+    rows.into_iter()
+        .filter(|row| {
+            filters.iter().all(|(key, val)| match row.get(key) {
+                Some(row_val) => match parse_filter(key, val) {
+                    FilterOp::Eq(ref v) => row_val.eq_json(v),
+                    FilterOp::Ne(ref v) => !row_val.eq_json(v),
+                    FilterOp::Gt(n) => row_val.as_f64().is_some_and(|f| f > n),
+                    FilterOp::Gte(n) => row_val.as_f64().is_some_and(|f| f >= n),
+                    FilterOp::Lt(n) => row_val.as_f64().is_some_and(|f| f < n),
+                    FilterOp::Lte(n) => row_val.as_f64().is_some_and(|f| f <= n),
+                    FilterOp::In(ref arr) => arr.iter().any(|v| row_val.eq_json(v)),
+                    FilterOp::Nin(ref arr) => !arr.iter().any(|v| row_val.eq_json(v)),
+                    FilterOp::Like(ref pattern) => {
+                        row_val.as_str().is_some_and(|s| wildcard_match(s, pattern))
+                    }
+                    FilterOp::NotLike(ref pattern) => {
+                        row_val.as_str().is_none_or(|s| !wildcard_match(s, pattern))
+                    }
+                    FilterOp::IsNull(is_null) => {
+                        if is_null {
+                            row_val.is_null()
+                        } else {
+                            !row_val.is_null()
+                        }
+                    }
+                    FilterOp::Exists(exists) => {
+                        if exists {
+                            true
+                        } else {
+                            row_val.is_null()
+                        }
+                    }
+                    FilterOp::Regex(ref pattern) => row_val
+                        .as_str()
+                        .is_some_and(|s| regex_cache.get(pattern).is_some_and(|re| re.is_match(s))),
+                    FilterOp::Between(lo, hi) => {
+                        row_val.as_f64().is_some_and(|v| v >= lo && v <= hi)
+                    }
+                    FilterOp::Contains(ref substr) => row_val
+                        .as_str()
+                        .is_some_and(|s| s.contains(substr.as_str())),
+                    FilterOp::Not(conditions) => !conditions
+                        .iter()
+                        .all(|(k, op)| row.get(k).is_some_and(|v| eval_filter_op(v, op))),
+                    FilterOp::Or(condition_groups) => condition_groups.iter().any(|conditions| {
+                        conditions
+                            .iter()
+                            .all(|(k, op)| row.get(k).is_some_and(|v| eval_filter_op(v, op)))
+                    }),
+                    FilterOp::And(condition_groups) => condition_groups.iter().all(|conditions| {
+                        conditions
+                            .iter()
+                            .all(|(k, op)| row.get(k).is_some_and(|v| eval_filter_op(v, op)))
+                    }),
+                    FilterOp::Nor(condition_groups) => !condition_groups.iter().any(|conditions| {
+                        conditions
+                            .iter()
+                            .all(|(k, op)| row.get(k).is_some_and(|v| eval_filter_op(v, op)))
+                    }),
+                    FilterOp::Type(ref type_name) => {
+                        eval_filter_op(row_val, &FilterOp::Type(type_name.clone()))
+                    }
+                    FilterOp::All(ref arr) => eval_filter_op(row_val, &FilterOp::All(arr.clone())),
+                    FilterOp::Size(n) => eval_filter_op(row_val, &FilterOp::Size(n)),
+                },
+                None => matches!(parse_filter(key, val), FilterOp::IsNull(true)),
+            })
+        })
+        .collect()
+}
+
+/// SQL LIKE 模式匹配（通配符 % 和 _）
+pub(crate) fn wildcard_match(s: &str, pattern: &str) -> bool {
+    if !pattern.contains('%') && !pattern.contains('_') {
+        return s == pattern;
+    }
+    let mut si = 0;
+    let mut pi = 0;
+    let s_bytes = s.as_bytes();
+    let p_bytes = pattern.as_bytes();
+    while si < s_bytes.len() && pi < p_bytes.len() {
+        match p_bytes[pi] {
+            b'%' => {
+                pi += 1;
+                if pi == p_bytes.len() {
+                    return true;
+                }
+                while si < s_bytes.len() {
+                    if wildcard_match(&s[si..], &pattern[pi..]) {
+                        return true;
+                    }
+                    si += 1;
+                }
+                return false;
+            }
+            b'_' => {
+                si += 1;
+                pi += 1;
+            }
+            pc => {
+                if s_bytes[si] != pc {
+                    return false;
+                }
+                si += 1;
+                pi += 1;
+            }
+        }
+    }
+    while pi < p_bytes.len() && p_bytes[pi] == b'%' {
+        pi += 1;
+    }
+    si == s_bytes.len() && pi == p_bytes.len()
+}

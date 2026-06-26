@@ -1,0 +1,5325 @@
+
+<!doctype html>
+<html lang="zh" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="AI 原生嵌入式数据库 — Rust 实现，DSQP 协议，60+ 种操作">
+      
+      
+      
+        <link rel="canonical" href="https://pointend.dev/pks-db/AUDIT_REPORT3/">
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.6">
+    
+    
+      
+        <title>PKS-DB 源码审计报告 #3 - PKS-DB</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.484c7ddc.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#pks-db-3" class="md-skip">
+          跳转至
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="页眉">
+    <a href=".." title="PKS-DB" class="md-header__button md-logo" aria-label="PKS-DB" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            PKS-DB
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              PKS-DB 源码审计报告 #3
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="切换到暗色模式"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="切换到暗色模式" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="切换到亮色模式"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="切换到亮色模式" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="搜索" placeholder="搜索" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="查找">
+        
+        <button type="reset" class="md-search__icon md-icon" title="清空当前内容" aria-label="清空当前内容" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            正在初始化搜索引擎
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://gitee.com/lxc.com/pks-db" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    lxc.com/pks-db
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="标签" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../README.md" class="md-tabs__link">
+        
+  
+  
+    
+  
+  文档中心
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../hello-world/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  3 分钟 Hello World
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../getting-started/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  快速开始
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../install/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  安装指南
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../why/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  为什么选择 PKS-DB
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../thinking/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Thinking in PKS-DB
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../audiences/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  你是谁？
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../architecture/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  架构设计
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../dsqp/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  DSQP 协议
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../faq/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  常见问题 FAQ
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../glossary/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  术语表
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../changelog/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  版本历史
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../roadmap/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  版本路线图
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../tutorial/" class="md-tabs__link">
+          
+  
+  
+  渐进式教程
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../operations/overview/" class="md-tabs__link">
+          
+  
+  
+  操作详解
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../examples/ai-agent/" class="md-tabs__link">
+          
+  
+  
+  实战指南
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../guides/mcp-integration/" class="md-tabs__link">
+          
+  
+  
+  MCP 集成（推荐）
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../guides/rust-api/" class="md-tabs__link">
+          
+  
+  
+  底层开发
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../storage/bitcask/" class="md-tabs__link">
+          
+  
+  
+  存储引擎
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../search/bm25/" class="md-tabs__link">
+          
+  
+  
+  检索引擎
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../features/agent-memory/" class="md-tabs__link">
+          
+  
+  
+  高级功能
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../CONTRIBUTING/" class="md-tabs__link">
+          
+  
+  
+  社区 & 贡献
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../reference/api/" class="md-tabs__link">
+          
+  
+  
+  参考文档
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="导航栏" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="PKS-DB" class="md-nav__button md-logo" aria-label="PKS-DB" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    PKS-DB
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://gitee.com/lxc.com/pks-db" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    lxc.com/pks-db
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../README.md" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    文档中心
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hello-world/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3 分钟 Hello World
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    快速开始
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安装指南
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../why/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    为什么选择 PKS-DB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../thinking/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Thinking in PKS-DB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../audiences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    你是谁？
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    架构设计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dsqp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DSQP 协议
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../faq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    常见问题 FAQ
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    术语表
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../changelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    版本历史
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    版本路线图
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_14" >
+        
+          
+          <label class="md-nav__link" for="__nav_14" id="__nav_14_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    渐进式教程
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_14_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_14">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    渐进式教程
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    构建 AI 助手（30 分钟）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_15" >
+        
+          
+          <label class="md-nav__link" for="__nav_15" id="__nav_15_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    操作详解
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_15_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_15">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    操作详解
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    操作总览（9 个操作）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/select/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    查询数据（query）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/insert/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    插入数据（insert）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/update/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    更新数据（update）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/delete/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    删除数据（delete）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/aggregate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    聚合统计（query + aggregate）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/vector-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    向量检索（query + vector）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/text-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    全文检索（query + query_text）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/hybrid-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    混合检索（query + RRF）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI 记忆（memory）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/transaction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    事务（transact）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/saga/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Saga 补偿事务（transact saga）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pipeline 工作流（transact pipeline）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/graph/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    图查询（graph）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/knowledge-graph/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    知识图谱（graph triple）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/observe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    实时订阅（watch）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_16" >
+        
+          
+          <label class="md-nav__link" for="__nav_16" id="__nav_16_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    实战指南
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_16_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_16">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    实战指南
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/ai-agent/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI Agent 记忆系统
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/semantic-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    语义搜索引擎
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/ecommerce/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    电商系统案例
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_17" >
+        
+          
+          <label class="md-nav__link" for="__nav_17" id="__nav_17_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP 集成（推荐）
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_17_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_17">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    MCP 集成（推荐）
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/mcp-integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP 集成指南
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/integrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    框架集成（LangChain/LlamaIndex/魔搭等）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schema 设计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    性能调优
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安全与加密
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    从 SQLite 迁移
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_18" >
+        
+          
+          <label class="md-nav__link" for="__nav_18" id="__nav_18_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    底层开发
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_18_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_18">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    底层开发
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/rust-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rust API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/python-sdk/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python SDK
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_19" >
+        
+          
+          <label class="md-nav__link" for="__nav_19" id="__nav_19_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    存储引擎
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_19_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_19">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    存储引擎
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storage/bitcask/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bitcask KV 存储
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storage/zone-map/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Zone Map 统计索引
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storage/bloom-filter/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bloom Filter
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storage/secondary-index/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    二级索引
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storage/binary-codec/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    二进制编解码
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storage/sm4-encrypt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SM4-GCM 加密
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_20" >
+        
+          
+          <label class="md-nav__link" for="__nav_20" id="__nav_20_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    检索引擎
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_20_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_20">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    检索引擎
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../search/bm25/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BM25 全文检索
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../search/hnsw/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HNSW 向量检索
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../search/hybrid/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    混合检索 (RRF)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../search/tokenizer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    自适应中文分词
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_21" >
+        
+          
+          <label class="md-nav__link" for="__nav_21" id="__nav_21_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    高级功能
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_21_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_21">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    高级功能
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/agent-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent Memory 记忆系统
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/crdt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CRDT 多副本
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/saga/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Saga 事务编排
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_22" >
+        
+          
+          <label class="md-nav__link" for="__nav_22" id="__nav_22_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    社区 & 贡献
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_22_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_22">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    社区 & 贡献
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CONTRIBUTING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    贡献指南
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CODE_OF_CONDUCT/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    代码规范
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SECURITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安全政策
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DOCS_STANDARD/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    文档治理标准
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../development-status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    开发状态总览
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ROADMAP1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    技术路线图
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_23" >
+        
+          
+          <label class="md-nav__link" for="__nav_23" id="__nav_23_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    参考文档
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_23_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_23">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    参考文档
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DSQP API 参考
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/error-codes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    错误代码参考
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/operators/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    操作符参考
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    性能基准
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="目录">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目录
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#2026-06-24" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        修复状态总览（2026-06-24 低风险复核更正）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="修复状态总览（2026-06-24 低风险复核更正）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        原“全部暂缓项已修复”更正
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        一、严重问题（4 个）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="一、严重问题（4 个）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#s1observer" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        S1：Observer 锁中毒 → 事件系统静默崩塌
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#s2sandbox" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        S2：Sandbox 锁中毒 → 安全门禁全绕过
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#s3fp4-2-sm9" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        S3：Fp4 乘法缺因子 2 → SM9 配对运算全部错误
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#s4if-let-oklock" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        S4：if let Ok(lock) 静默吞错误（系统性反模式）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#15" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        二、中等问题（15 个）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="二、中等问题（15 个）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#m1-id" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M1：命名空间 ID 耗尽静默覆盖
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#m2dispatchrs-unreachable_patterns" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M2：dispatch.rs unreachable_patterns 抑制警告
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#m3u512-8-try_intounwrap" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M3：U512 内部 8 处 try_into().unwrap() 违反铁律
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#m4u512-debug_assert-release" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M4：U512 除法 debug_assert 在 release 中被移除
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#m5sm3-bit_len-pad_message" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M5：SM3 bit_len 与 pad_message 不一致
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#m6sm4-gcm-ghash" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M6：SM4-GCM GHASH 乘法非恒定时间
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#m7sm4-gcm-aad_bitsct_bits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M7：SM4-GCM aad_bits/ct_bits 溢出风险
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#m8hnsw" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M8：HNSW 维度不匹配静默丢弃
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#m9diskann" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M9：DiskANN 索引快照永不过期
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#m10transaction-ttl" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M10：Transaction TTL 锁中毒
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#m11saga-journal" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M11：Saga Journal 写入失败静默忽略
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#m12wal-replay" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M12：WAL Replay 损坏条目静默跳过
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#m13-static" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M13：全局 static 破坏多实例隔离
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#m14montgomery-reduce_5_limbs_to_u256-dead_code" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M14：Montgomery reduce_5_limbs_to_u256 标记 dead_code
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#m15u256-inv_mod-0" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M15：U256 inv_mod 对零返回 0
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#m16alt-index-lookup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M16：ALT-Index lookup 使用写锁
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#m17journalwriter-flush" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M17：JournalWriter flush 失败静默吞错误
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#l29bitcask-journal-append" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        L29：Bitcask Journal append 溢出风险
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#28" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        三、低风险问题（28 个）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="三、低风险问题（28 个）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        锁中毒/错误处理类（7 个）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        数据一致性与序列化类（6 个）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#6_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        边界条件类（6 个）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        代码质量类（5 个）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#4_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        配置与运维类（4 个）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        四、已证伪/重分类（1 个）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        五、模块质量评级
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#_3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        六、优先修复建议
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="六、优先修复建议">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#p0" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        P0（立即修复）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#p1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        P1（本迭代修复）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#p2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        P2（下迭代修复）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#p3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        P3（架构改进）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#gpuembeddingmcpbench" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        第八轮审计 — 边缘模块全覆盖（协议/GPU/Embedding/索引/MCP/Bench）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="第八轮审计 — 边缘模块全覆盖（协议/GPU/Embedding/索引/MCP/Bench）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#8" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        严重（8 个）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="严重（8 个）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#s5http-dos" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        S5：HTTP 请求体无大小上限 → 内存耗尽 DoS
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#s6json-rpc-cpu" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        S6：JSON-RPC 批量请求数组无上限 → 内存/CPU 耗尽
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#s7mcp-http-api-0000" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        S7：MCP HTTP API 零认证 + 0.0.0.0 监听
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#s8gpu" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        S8：GPU 上下文并发数据竞争
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#s9gpu-drop-8-vulkan" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        S9：GPU Drop 资源泄漏（8 个 Vulkan 对象/次）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#s10gpu-dim0-panic" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        S10：GPU dim=0 触发除零 panic
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#s11storagecore-scan_raw-vec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        S11：StorageCore scan_raw 默认返回空 Vec → 静默数据丢失
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#s12adaptivecache-heat_index" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        S12：AdaptiveCache heat_index 无限增长 → 内存泄漏
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#12" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        中等（12 个）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="中等（12 个）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#m18remoteprovider" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M18：RemoteProvider 静默降级 + 缓存投毒
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#m19create_manager-remote-passthrough" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M19：create_manager 对 remote 静默降级为 Passthrough
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#m20auto_embed_config-manager" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M20：auto_embed_config 与 manager 状态矛盾
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#m21" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M21：写入路径无维度一致性校验
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#m22orand-eq" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M22：$or/$and 值非数组时静默退化为 Eq(真实值)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#m23is_nullexists-bool-true" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M23：$is_null/$exists 非 bool 时默认 true
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#m24paginationoffset" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M24：Pagination.offset 无上限校验
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#m25dsqpoperation-match-22" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M25：DsqpOperation 三处手工 match 表 → 漂移风险（铁律 22）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#m26-predict-00" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M26：空索引 predict() 返回 (0,0) → 误导性
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#m27pdxlayout-getdimension_slice" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M27：PdxLayout get/dimension_slice 无越界检查
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#m28bench_binary_compression" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M28：bench_binary_compression 计时张冠李戴
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#m29-100" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        M29：向量吞吐量低估 100 倍
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#14" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        低风险（14 个）
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="低风险（14 个）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#l30bench" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        L30：bench 伪随机数种子每次重算 → 高度重复
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#l31-0-opssec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        L31：亚毫秒基准报告 0 ops/sec
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#l327-bench" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        L32：7 个 bench 文件为死代码集群
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#l33-tls" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        L33：无 TLS 明文传输
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#l34cors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        L34：CORS 配置自相矛盾
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#l35session" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        L35：Session 无过期/无清理
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#l36csprng-session-id" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        L36：CSPRNG 失败时 session ID 退化可预测
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#l37" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        L37：内部错误原文回传远程客户端
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#l38slowloris" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        L38：无连接超时与并发上限（slowloris）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#l39register" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        L39：register() 未校验插件名格式
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#l40" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        L40：核心插件注册错误被静默吞
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#l41security_policyrs-trait" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        L41：security_policy.rs 孤儿文件 + 重复 trait
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#l42encode_rows_binary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        L42：encode_rows_binary 静默截断
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#l43pdx-search_approx" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        L43：PDX search_approx 除零风险
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2026-06-24_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        九、2026-06-24 源码复核：真实修复状态与已执行修复方案
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="九、2026-06-24 源码复核：真实修复状态与已执行修复方案">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#91" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.1 修复完成判定标准
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#92" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.2 严重项真实状态与修复方案
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#93" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.3 中风险残留与修复方案
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#94" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.4 低风险残留与修复方案
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#95" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.5 推荐修复顺序（审核后执行）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#96" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.6 禁止的“乱修”模式
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#97" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.7 审核前待确认问题
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#98-2026-06-24" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.8 本轮审核意见采纳记录（2026-06-24）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#99-2026-06-24" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.9 编译阻断修复记录（2026-06-24）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="pks-db-3">PKS-DB 源码审计报告 #3<a class="headerlink" href="#pks-db-3" title="Permanent link">&para;</a></h1>
+<blockquote>
+<p>审计日期：2026-06-23<br />
+审计范围：约 120 个模块，八轮端到端源码审计<br />
+发现问题：84 个（12 严重 + 30 中等 + 42 低风险）</p>
+</blockquote>
+<h2 id="2026-06-24">修复状态总览（2026-06-24 低风险复核更正）<a class="headerlink" href="#2026-06-24" title="Permanent link">&para;</a></h2>
+<blockquote>
+<p><strong>2026-06-24 更正结论</strong>：此前“第 9 节残留项已全部修复”的结论不准确。严重项和中风险项已批次修复；低风险项仍有未闭环问题，需要继续逐项修复并读回验证。</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>范围</th>
+<th>当前状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>第 9 节严重项</td>
+<td>S1/S2/S5/S6/S7/S8/S10 已批次修复；S3/S4/S9/S11/S12 保持已修复；暂无已知剩余严重项。</td>
+</tr>
+<tr>
+<td>第 9 节中风险项</td>
+<td>M1/M4/M5/M6/M7/M9/M10/M11/M12/M13/M17/M18/M21/M27 已批次修复；M3 为误报/描述错误。</td>
+</tr>
+<tr>
+<td>第 9 节低风险项</td>
+<td>第一小批已修复：L1/L2/L8/L9/L29；第二小批已修复：L10/L11/L12/L17/L18；部分修复：L35/L38/L39；未修复：L20/L21/L23/L24/L26/L33/L37/L41；已修复：L30/L36/L42；L31/L43 保持已修复。</td>
+</tr>
+<tr>
+<td>验证</td>
+<td>L1/L2/L8/L9/L10/L11/L12/L17/L18/L29 已补专项回归测试并通过 <code>cargo test --lib --quiet</code>、<code>cargo check --lib</code>；后续关闭项仍必须逐项源码读回 + grep + 专项测试。</td>
+</tr>
+</tbody>
+</table>
+<p><strong>验证更正</strong>：原文中的 <code>cargo check --lib</code> / <code>cargo test --lib 172 passed</code> 只能证明测试通过，不能证明缺陷真实修复。所有关闭项必须同时满足：</p>
+<ol>
+<li>源码实现覆盖主路径和旁路调用链；</li>
+<li>release 构建仍有效，不能只靠 <code>debug_assert!</code>；</li>
+<li>错误不能静默吞掉，必须返回错误或至少 error 级日志；</li>
+<li>安全边界默认安全，不能依赖用户“记得配置”；</li>
+<li>有针对性单元/集成/回归测试覆盖。</li>
+</ol>
+<h3 id="_1">原“全部暂缓项已修复”更正<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>原声明</th>
+<th>复核结论</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>S7</td>
+<td>MCP HTTP 零认证已修</td>
+<td><strong>第一批已修复</strong>：默认 loopback；公网监听无 API key 会启动失败；支持显式 insecure 开发模式。</td>
+</tr>
+<tr>
+<td>S8</td>
+<td>GPU 并发竞争已修</td>
+<td><strong>第六批已修复</strong>：GPU context 统一经 <code>Mutex&lt;GpuContext&gt;</code> 访问，executor/pipeline/buffer pool 不再裸持有共享 context。</td>
+</tr>
+<tr>
+<td>M19</td>
+<td>Embedding provider 路由已修</td>
+<td><strong>已修复</strong>：<code>remote</code> 创建 <code>RemoteProvider</code>；缺 endpoint 时返回配置错误，不再降级 dummy。</td>
+</tr>
+<tr>
+<td>M20</td>
+<td>Embedding provider 热重载已修</td>
+<td><strong>已修复</strong>：<code>execute_auto_embed_config</code> 使用 <code>config.create_manager()</code>。</td>
+</tr>
+<tr>
+<td>L32</td>
+<td>bench 死代码保留</td>
+<td><strong>暂缓/待复核</strong>：可保留，但必须明确“不编译、不计入质量闭环”，不能当作已修。</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="4">一、严重问题（4 个）<a class="headerlink" href="#4" title="Permanent link">&para;</a></h2>
+<h3 id="s1observer">S1：Observer 锁中毒 → 事件系统静默崩塌<a class="headerlink" href="#s1observer" title="Permanent link">&para;</a></h3>
+<p><strong>文件</strong>：<code>src/storage/observer.rs</code> L113-L136</p>
+<p><strong>问题</strong>：4 个全局静态 RwLock（<code>EVENT_BUFFER</code>、<code>OBSERVERS</code>、<code>PUSH_QUEUES</code>、<code>PUSH_OBSERVER_MAP</code>）全部使用 <code>if let Ok(...)</code> 模式。所有 11 个公共 API 函数均受影响。</p>
+<p><strong>触发</strong>：任一注册回调（物化视图更新、push 队列写入等）在持有 <code>OBSERVERS</code> 读锁期间 panic，锁永久中毒。</p>
+<p><strong>中毒后影响链</strong>：</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>写操作 → dispatch_event() → OBSERVERS.read() 中毒 → 回调全部跳过
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>  ├─ 物化视图：永不更新 → 永久过时数据
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>  ├─ 查询缓存：永不失效 → 返回过时缓存  
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>  └─ Push 队列：事件不推送 → Agent Memory 断链
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>创建视图 → register_observer() → OBSERVERS.write() 中毒
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>  → 返回成功但 observer 未注册 → 静默失败
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>Agent Memory Subscribe/Pull → pull_events() → EVENT_BUFFER.read() 中毒
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>  → 返回空结果 → Agent 看不到任何变更
+</code></pre></div>
+<p><strong>性质</strong>：架构级缺陷，无日志、无错误、无恢复，进程重启前永久损坏。</p>
+<hr />
+<h3 id="s2sandbox">S2：Sandbox 锁中毒 → 安全门禁全绕过<a class="headerlink" href="#s2sandbox" title="Permanent link">&para;</a></h3>
+<p><strong>文件</strong>：<code>src/executor/dispatch_guard.rs</code> L39-L42</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kd">let</span><span class="w"> </span><span class="k">mut</span><span class="w"> </span><span class="n">sandbox</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">match</span><span class="w"> </span><span class="n">SANDBOX</span><span class="p">.</span><span class="n">lock</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">    </span><span class="nb">Ok</span><span class="p">(</span><span class="n">s</span><span class="p">)</span><span class="w"> </span><span class="o">=&gt;</span><span class="w"> </span><span class="n">s</span><span class="p">,</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">    </span><span class="nb">Err</span><span class="p">(</span><span class="n">_</span><span class="p">)</span><span class="w"> </span><span class="o">=&gt;</span><span class="w"> </span><span class="k">return</span><span class="w"> </span><span class="nb">Ok</span><span class="p">(()),</span><span class="w">  </span><span class="c1">// ← 中毒直接放行</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="p">};</span>
+</code></pre></div>
+<p><strong>影响</strong>：
+- <code>SANDBOX</code> (Mutex) 中毒 → 所有 agent 可执行任意操作（无操作白名单、无表白名单、无 QPS 限流）
+- <code>CRYPTO_GUARD</code> (Mutex) 中毒 → SM3 完整性哈希跳过、SM9 签名验证跳过
+- 影响全部 50+ 操作类型
+- <code>actuate.rs</code> L180 有第二检查点，同模式可绕过</p>
+<p><strong>与 S1 级联</strong>：同一次 panic 可同时污染 <code>OBSERVERS</code> 和 <code>SANDBOX</code>，观察 + 安全子系统同时崩塌。</p>
+<hr />
+<h3 id="s3fp4-2-sm9">S3：Fp4 乘法缺因子 2 → SM9 配对运算全部错误<a class="headerlink" href="#s3fp4-2-sm9" title="Permanent link">&para;</a></h3>
+<p><strong>文件</strong>：<code>src/crypto/field/fp4.rs</code> L63 (mul) 和 L82 (inv)</p>
+<p><strong>错误代码</strong>：
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kd">let</span><span class="w"> </span><span class="n">bd_times_i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Fp2</span><span class="p">::</span><span class="n">new</span><span class="p">(</span><span class="n">bd</span><span class="p">.</span><span class="n">b</span><span class="p">.</span><span class="n">neg</span><span class="p">(),</span><span class="w"> </span><span class="n">bd</span><span class="p">.</span><span class="n">a</span><span class="p">);</span><span class="w">  </span><span class="c1">// → (-b, a)</span>
+</code></pre></div></p>
+<p><strong>正确实现</strong>（<code>Fp2::mul_by_i()</code> 在 <code>fp.rs</code> L250-256）：
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="c1">// u² = -2，所以 u·(a + b·u) = -2b + a·u</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="c1">// 正确结果是 (-2b, a)，而不是 (-b, a)</span>
+</code></pre></div></p>
+<p><strong>影响链</strong>：Fp4 乘法错误 → Fp6 乘法（依赖 Fp4）→ Fp12 配对结果错误 → SM9 签名/密钥交换全部出错。</p>
+<blockquote>
+<p>注：加密模块正在重构中。</p>
+</blockquote>
+<hr />
+<h3 id="s4if-let-oklock">S4：<code>if let Ok(lock)</code> 静默吞错误（系统性反模式）<a class="headerlink" href="#s4if-let-oklock" title="Permanent link">&para;</a></h3>
+<p>跨 <strong>4 个子系统</strong>，影响 <strong>15+ 个函数</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>子系统</th>
+<th>文件</th>
+<th>锁数量</th>
+<th>受影响函数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Observer</td>
+<td><code>src/storage/observer.rs</code></td>
+<td>4 个 RwLock</td>
+<td>11 个</td>
+</tr>
+<tr>
+<td>Sandbox</td>
+<td><code>src/executor/dispatch_guard.rs</code></td>
+<td>2 个 Mutex</td>
+<td>2 个</td>
+</tr>
+<tr>
+<td>Transaction</td>
+<td><code>src/executor/transaction.rs</code></td>
+<td>1 个 RwLock</td>
+<td>4 个</td>
+</tr>
+<tr>
+<td>Plugin Registry</td>
+<td><code>src/plugin/registry.rs</code></td>
+<td>1 个 RwLock</td>
+<td>4 个</td>
+</tr>
+<tr>
+<td>LAI Record</td>
+<td><code>src/executor/dispatch_post.rs</code></td>
+<td>1 个 RwLock</td>
+<td>1 个</td>
+</tr>
+</tbody>
+</table>
+<p><strong>建议</strong>：统一制定锁中毒处理规范 — 至少 <code>error!()</code> 日志 + 指标告警 + 决策是否传播错误。</p>
+<hr />
+<h2 id="15">二、中等问题（15 个）<a class="headerlink" href="#15" title="Permanent link">&para;</a></h2>
+<h3 id="m1-id">M1：命名空间 ID 耗尽静默覆盖<a class="headerlink" href="#m1-id" title="Permanent link">&para;</a></h3>
+<p><strong>文件</strong>：<code>src/storage/bitcask/engine/namespace_mgmt.rs</code> L30-L35<br />
+65535 个 ID 全部占用时 <code>unwrap_or(ns_id)</code> 返回冲突 ID，静默覆盖已有命名空间。</p>
+<h3 id="m2dispatchrs-unreachable_patterns">M2：dispatch.rs unreachable_patterns 抑制警告<a class="headerlink" href="#m2dispatchrs-unreachable_patterns" title="Permanent link">&para;</a></h3>
+<p><strong>文件</strong>：<code>src/executor/dispatch.rs</code> L204<br />
+<code>#[allow(unreachable_patterns)]</code> 抑制编译器对未匹配分支的警告。</p>
+<h3 id="m3u512-8-try_intounwrap">M3：U512 内部 8 处 try_into().unwrap() 违反铁律<a class="headerlink" href="#m3u512-8-try_intounwrap" title="Permanent link">&para;</a></h3>
+<p><strong>文件</strong>：<code>src/crypto/big_int/u512.rs</code> L99-L107<br />
+<code>Debug</code> 格式化依赖 <code>try_into().unwrap()</code>，可能 panic。</p>
+<h3 id="m4u512-debug_assert-release">M4：U512 除法 debug_assert 在 release 中被移除<a class="headerlink" href="#m4u512-debug_assert-release" title="Permanent link">&para;</a></h3>
+<p><strong>文件</strong>：<code>src/crypto/big_int/u512_div.rs</code> L131-L134<br />
+前置条件违反时 release 静默返回错误结果。</p>
+<h3 id="m5sm3-bit_len-pad_message">M5：SM3 bit_len 与 pad_message 不一致<a class="headerlink" href="#m5sm3-bit_len-pad_message" title="Permanent link">&para;</a></h3>
+<p><strong>文件</strong>：<code>src/crypto/sm3/core.rs</code> L150<br />
+<code>bit_len = total_len * 8</code> 与 <code>pad_message()</code> 的 <code>wrapping_mul</code> 不一致（超 2^61 字节时）。</p>
+<h3 id="m6sm4-gcm-ghash">M6：SM4-GCM GHASH 乘法非恒定时间<a class="headerlink" href="#m6sm4-gcm-ghash" title="Permanent link">&para;</a></h3>
+<p><strong>文件</strong>：<code>src/crypto/sm4/gcm.rs</code> L146-L149<br />
+GCM GHASH 域乘法包含数据依赖分支，侧信道可泄露认证密钥。</p>
+<h3 id="m7sm4-gcm-aad_bitsct_bits">M7：SM4-GCM aad_bits/ct_bits 溢出风险<a class="headerlink" href="#m7sm4-gcm-aad_bitsct_bits" title="Permanent link">&para;</a></h3>
+<p><strong>文件</strong>：<code>src/crypto/sm4/gcm.rs</code> L175-L176<br />
+<code>(aad.len() as u64) * 8</code> 在 AAD &gt; 2^61 字节时溢出。</p>
+<h3 id="m8hnsw">M8：HNSW 维度不匹配静默丢弃<a class="headerlink" href="#m8hnsw" title="Permanent link">&para;</a></h3>
+<p><strong>文件</strong>：<code>src/storage/index/hnsw_search.rs</code><br />
+M=16 时向量维度 &lt;16 的查询被静默跳过，无错误提示。</p>
+<h3 id="m9diskann">M9：DiskANN 索引快照永不过期<a class="headerlink" href="#m9diskann" title="Permanent link">&para;</a></h3>
+<p><strong>文件</strong>：<code>src/executor/diskann_ops.rs</code> L47-L49<br />
+首次搜索一次性构建索引后，后续插入的向量永不进入搜索范围，无重建机制。</p>
+<h3 id="m10transaction-ttl">M10：Transaction TTL 锁中毒<a class="headerlink" href="#m10transaction-ttl" title="Permanent link">&para;</a></h3>
+<p><strong>文件</strong>：<code>src/executor/transaction.rs</code> L39-L41, L84, L134, L161<br />
+<code>txn_start_times</code> RwLock 全线 <code>if let Ok</code>，中毒后 TTL 保护失效，僵尸事务可无限持有快照。</p>
+<h3 id="m11saga-journal">M11：Saga Journal 写入失败静默忽略<a class="headerlink" href="#m11saga-journal" title="Permanent link">&para;</a></h3>
+<p><strong>文件</strong>：<code>src/executor/pipeline/saga_ops.rs</code> L154, L184, L191<br />
+3 处 <code>let _ =</code> 丢弃 journal 写入结果，磁盘满时 saga 状态丢失无法恢复。</p>
+<h3 id="m12wal-replay">M12：WAL Replay 损坏条目静默跳过<a class="headerlink" href="#m12wal-replay" title="Permanent link">&para;</a></h3>
+<p><strong>文件</strong>：<code>src/storage/pax_wal/manager.rs</code> L155-L156<br />
+<code>Err(_) =&gt; continue</code> 跳过损坏/解码失败的条目，恢复时丢数据且无日志。</p>
+<h3 id="m13-static">M13：全局 static 破坏多实例隔离<a class="headerlink" href="#m13-static" title="Permanent link">&para;</a></h3>
+<p><strong>多处</strong>：<code>ADAPTIVE_ROUTER</code> (<code>dispatch_post.rs</code> L26)、<code>CHANGE_BUS</code> (<code>dispatch_post.rs</code> L32)<br />
+标注 "S-3 TODO: instance-ize"，同一进程多 PksDb 实例共享。</p>
+<h3 id="m14montgomery-reduce_5_limbs_to_u256-dead_code">M14：Montgomery reduce_5_limbs_to_u256 标记 dead_code<a class="headerlink" href="#m14montgomery-reduce_5_limbs_to_u256-dead_code" title="Permanent link">&para;</a></h3>
+<p><strong>文件</strong>：<code>src/crypto/field/montgomery/cios.rs</code> L50<br />
+可能为将来预留，但当前未使用也无测试。</p>
+<h3 id="m15u256-inv_mod-0">M15：U256 inv_mod 对零返回 0<a class="headerlink" href="#m15u256-inv_mod-0" title="Permanent link">&para;</a></h3>
+<p><strong>文件</strong>：<code>src/crypto/big_int/u256.rs</code> L223-L225<br />
+零元素的"逆元"返回 0，无数学意义，调用方可能当成有效逆元。</p>
+<h3 id="m16alt-index-lookup">M16：ALT-Index lookup 使用写锁<a class="headerlink" href="#m16alt-index-lookup" title="Permanent link">&para;</a></h3>
+<p><strong>文件</strong>：<code>src/executor/dedup_graph_altindex_camal/graph_altindex_camal_ops.rs</code> L171-L174<br />
+<code>execute_alt_index_lookup()</code> 是只读查询操作，却获取 <code>alt_indexes().write()</code> 写锁，串行化所有并发查询。应改为 <code>read()</code>。</p>
+<h3 id="m17journalwriter-flush">M17：JournalWriter flush 失败静默吞错误<a class="headerlink" href="#m17journalwriter-flush" title="Permanent link">&para;</a></h3>
+<p><strong>文件</strong>：<code>src/storage/bitcask/journal/types.rs</code> L80-L82<br />
+<code>flush_batch()</code> 中 <code>file.flush()</code> 失败仅 <code>tracing::warn!</code>，返回 <code>Ok(())</code>。数据已在内核缓冲区，但未 fsync 意味着崩溃时可能丢数据。调用方（GroupCommit 模式）看到的 <code>Ok</code> 不代表真正 sfsync。这是 H115 修复的知情折衷——注释明确说明了不回滚 write_pos，但缺少对调用方的语义告知。</p>
+<h3 id="l29bitcask-journal-append">L29：Bitcask Journal append 溢出风险<a class="headerlink" href="#l29bitcask-journal-append" title="Permanent link">&para;</a></h3>
+<p><strong>文件</strong>：<code>src/storage/bitcask/journal/core.rs</code> L69<br />
+<code>writer.write_pos + writer.batch_buf.len() as u64 + FRAME_HEADER_SIZE</code> — 若写入总字节超过 u64 范围（约 16 EB），<code>payload_offset</code> 会溢出回绕。实际数据库 &lt; 16 EB 时可忽略，但在嵌入式极端场景下应加 <code>checked_add</code>。</p>
+<hr />
+<h2 id="28">三、低风险问题（28 个）<a class="headerlink" href="#28" title="Permanent link">&para;</a></h2>
+<h3 id="7">锁中毒/错误处理类（7 个）<a class="headerlink" href="#7" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>文件</th>
+<th>行号</th>
+<th>问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>L1</td>
+<td><code>src/executor/dispatch_post.rs</code> L42</td>
+<td><code>record_lai_query</code> 锁中毒静默跳过</td>
+<td></td>
+</tr>
+<tr>
+<td>L2</td>
+<td><code>src/plugin/registry.rs</code> L170-L205</td>
+<td><code>list()</code>/<code>contains()</code>/<code>count()</code>/<code>get_by_category()</code> 锁中毒返回空/0/false</td>
+<td></td>
+</tr>
+<tr>
+<td>L3</td>
+<td><code>src/plugin/registry.rs</code> L110-L115</td>
+<td><code>with_defaults()</code> 核心插件注册失败被 <code>let _ =</code> 丢弃</td>
+<td></td>
+</tr>
+<tr>
+<td>L4</td>
+<td><code>src/mcp/server/mod.rs</code> L58</td>
+<td><code>serde_json::to_string(&amp;response).unwrap()</code> 序列化失败即 panic</td>
+<td></td>
+</tr>
+<tr>
+<td>L5</td>
+<td><code>src/storage/observer.rs</code></td>
+<td><code>register_push_subscription</code> 注册失败时 push 订阅 ID 仍返回</td>
+<td></td>
+</tr>
+<tr>
+<td>L6</td>
+<td><code>src/storage/observer.rs</code></td>
+<td><code>drain_push_events</code> 和 <code>has_push_events</code> 锁中毒静默返回空/0</td>
+<td></td>
+</tr>
+<tr>
+<td>L7</td>
+<td><code>src/storage/observer.rs</code></td>
+<td><code>cleanup_push_subscription</code> 部分失败时 observer 泄漏</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3 id="6">数据一致性与序列化类（6 个）<a class="headerlink" href="#6" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>文件</th>
+<th>行号</th>
+<th>问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>L8</td>
+<td><code>src/executor/pipeline/saga_ops_helpers.rs</code> L22, L47</td>
+<td>步骤结果序列化失败 <code>unwrap_or(json!([]))</code> 静默丢数据</td>
+<td></td>
+</tr>
+<tr>
+<td>L9</td>
+<td><code>src/executor/pipeline/pipeline_result.rs</code> L39</td>
+<td>同上模式</td>
+<td></td>
+</tr>
+<tr>
+<td>L10</td>
+<td><code>src/executor/pipeline/saga_ops.rs</code> L112-L116</td>
+<td>未完成 saga 自动恢复标注为待实现（A-32），仅 warn</td>
+<td></td>
+</tr>
+<tr>
+<td>L11</td>
+<td><code>src/storage/pax_wal/manager.rs</code> L96-L98</td>
+<td>WAL Subscriber 同步通知阻塞写路径</td>
+<td></td>
+</tr>
+<tr>
+<td>L12</td>
+<td><code>src/storage/diskann/index.rs</code></td>
+<td><code>build()</code> 内部 <code>vectors.clear()</code> 无备份，构建中 panic 丢失所有已建索引</td>
+<td></td>
+</tr>
+<tr>
+<td>L13</td>
+<td><code>src/storage/text_dedup.rs</code></td>
+<td><code>jaccard_similarity</code> 两集合都为空时除零 → 经检查已有 NaN 保护</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3 id="6_1">边界条件类（6 个）<a class="headerlink" href="#6_1" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>文件</th>
+<th>行号</th>
+<th>问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>L14</td>
+<td><code>src/crypto/big_int/u256.rs</code> L166</td>
+<td><code>reduce = carry \| (1 ^ borrow)</code> 位运算含义不直观</td>
+<td></td>
+</tr>
+<tr>
+<td>L15</td>
+<td><code>src/crypto/field/fp.rs</code></td>
+<td><code>is_zero()</code> 不检查 montgomery 表示下的等价零</td>
+<td></td>
+</tr>
+<tr>
+<td>L16</td>
+<td><code>src/crypto/constant_time.rs</code></td>
+<td>SM4 密钥扩展非完全恒定时间（循环变量泄露密钥长度）</td>
+<td></td>
+</tr>
+<tr>
+<td>L17</td>
+<td><code>src/storage/index/hnsw_insert.rs</code></td>
+<td>空索引插入时邻居列表初始化为空但未记录重建需求</td>
+<td></td>
+</tr>
+<tr>
+<td>L18</td>
+<td><code>src/storage/vector_store.rs</code></td>
+<td>向量删除后 <code>vacuum()</code> 不重排 ID，碎片化</td>
+<td></td>
+</tr>
+<tr>
+<td>L19</td>
+<td><code>src/crypto/sm4/mod.rs</code></td>
+<td>bitsliced S-box 查找表 256 字节但无对齐约束</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3 id="5">代码质量类（5 个）<a class="headerlink" href="#5" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>文件</th>
+<th>行号</th>
+<th>问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>L20</td>
+<td><code>src/storage/materialized_view.rs</code></td>
+<td>VIEWS 全局 static，无实例化能力</td>
+<td></td>
+</tr>
+<tr>
+<td>L21</td>
+<td><code>src/storage/approx_query_cache/api.rs</code></td>
+<td>APPROX_CACHE 全局 static，无实例化能力</td>
+<td></td>
+</tr>
+<tr>
+<td>L22</td>
+<td><code>src/executor/auto_embed.rs</code></td>
+<td>所有非 "dummy" provider 也创建 DummyProvider 占位</td>
+<td></td>
+</tr>
+<tr>
+<td>L23</td>
+<td><code>tests/gpu_tests.rs</code></td>
+<td>1D-2048D 测试 12 个函数结构完全相同，违反铁律 22</td>
+<td></td>
+</tr>
+<tr>
+<td>L24</td>
+<td><code>src/storage/learned_index/</code></td>
+<td>RMI 索引对空数据集的搜索路径未测试</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3 id="4_1">配置与运维类（4 个）<a class="headerlink" href="#4_1" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>文件</th>
+<th>行号</th>
+<th>问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>L25</td>
+<td><code>src/config/env_override.rs</code></td>
+<td><code>PKS_</code> 环境变量不存在时无任何日志</td>
+<td></td>
+</tr>
+<tr>
+<td>L26</td>
+<td><code>src/config/override.rs</code></td>
+<td>配置字段更新后旧值无备份</td>
+<td></td>
+</tr>
+<tr>
+<td>L27</td>
+<td><code>src/storage/bitcask/engine/region.rs</code></td>
+<td><code>region_size_mb</code> 设为 0 未在构造时检查</td>
+<td></td>
+</tr>
+<tr>
+<td>L28</td>
+<td><code>src/storage/backup_ops.rs</code></td>
+<td>备份文件路径硬编码为 <code>backups/</code>，无自定义路径能力</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="1">四、已证伪/重分类（1 个）<a class="headerlink" href="#1" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>原始判定</th>
+<th>结论</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>DiskANN 读写竞态（中等）</td>
+<td><strong>非 Bug</strong>。当前代码 <code>diskann_indices</code> 无并发写路径，两段锁模式安全。真正问题是"全量快照永不更新"（已记录为 M9）</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="_2">五、模块质量评级<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>子系统</th>
+<th>评级</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>WAL（Group Commit）</td>
+<td><strong>A+</strong></td>
+<td>对标 TiKV：攒批+单次 fsync、Drop 安全关闭、Checkpoint 轮转、CRC32 逐条校验</td>
+</tr>
+<tr>
+<td>Backup/Restore</td>
+<td><strong>A</strong></td>
+<td>SM3 校验+原子 rename+六段式完整备份，全项目质量标杆</td>
+</tr>
+<tr>
+<td>列式存储（Columnar）</td>
+<td><strong>A-</strong></td>
+<td>类型校验到位，JOIN/聚合/过滤正确，锁传播规范</td>
+</tr>
+<tr>
+<td>Pipeline/Saga</td>
+<td><strong>B+</strong></td>
+<td>核心逻辑正确，Abort 逆序回滚、thread::scope、快照补偿</td>
+</tr>
+<tr>
+<td>向量存储（HNSW/IVF-PQ）</td>
+<td><strong>B+</strong></td>
+<td>算法正确，SIMD 优化，边界处理有瑕疵</td>
+</tr>
+<tr>
+<td>图操作/知识图谱/GraphRAG</td>
+<td><strong>B</strong></td>
+<td>逻辑正确，功能待扩展</td>
+</tr>
+<tr>
+<td>配置系统</td>
+<td><strong>B</strong></td>
+<td>环境变量覆盖正确</td>
+</tr>
+<tr>
+<td>Bitcask 引擎</td>
+<td><strong>B-</strong></td>
+<td>命名空间 ID 边界问题</td>
+</tr>
+<tr>
+<td>观察者/事件</td>
+<td><strong>C</strong></td>
+<td><strong>架构级缺陷</strong>：4 锁全 <code>if let Ok</code>，中毒后静默崩塌</td>
+</tr>
+<tr>
+<td>安全沙箱</td>
+<td><strong>C</strong></td>
+<td>同模式缺陷，安全门禁全绕过</td>
+</tr>
+<tr>
+<td>密码学</td>
+<td>重构中</td>
+<td>Fp4 乘法错误待修</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="_3">六、优先修复建议<a class="headerlink" href="#_3" title="Permanent link">&para;</a></h2>
+<h3 id="p0">P0（立即修复）<a class="headerlink" href="#p0" title="Permanent link">&para;</a></h3>
+<ol>
+<li><strong>Observer 锁中毒</strong> → 至少添加 <code>error!()</code> 日志和指标，长线考虑 MPMC channel 替代全局锁</li>
+</ol>
+<h3 id="p1">P1（本迭代修复）<a class="headerlink" href="#p1" title="Permanent link">&para;</a></h3>
+<ol>
+<li><strong>Sandbox 锁中毒</strong> → 同 P0</li>
+<li><strong>Fp4 乘法</strong> → 统一使用 <code>mul_by_i()</code> 替代手工计算</li>
+<li><strong>Saga Journal 写入失败</strong> → 去掉 <code>let _ =</code>，传播错误或记录日志</li>
+</ol>
+<h3 id="p2">P2（下迭代修复）<a class="headerlink" href="#p2" title="Permanent link">&para;</a></h3>
+<ol>
+<li>命名空间 ID 耗尽 → 返回错误而非静默覆盖</li>
+<li>HNSW 维度不匹配 → 返回含维度信息的错误</li>
+<li>WAL Replay 静默跳过 → 添加错误日志</li>
+<li>Transaction TTL 锁中毒 → 添加日志</li>
+</ol>
+<h3 id="p3">P3（架构改进）<a class="headerlink" href="#p3" title="Permanent link">&para;</a></h3>
+<ol>
+<li>全局 static 实例化（ADAPTIVE_ROUTER、CHANGE_BUS、VIEWS 等）</li>
+<li><code>if let Ok(lock)</code> 统一处理策略</li>
+</ol>
+<hr />
+<h2 id="gpuembeddingmcpbench">第八轮审计 — 边缘模块全覆盖（协议/GPU/Embedding/索引/MCP/Bench）<a class="headerlink" href="#gpuembeddingmcpbench" title="Permanent link">&para;</a></h2>
+<blockquote>
+<p>新增 34 个问题（8 严重 + 12 中等 + 14 低风险），覆盖此前未审计的边缘模块。</p>
+</blockquote>
+<h3 id="8">严重（8 个）<a class="headerlink" href="#8" title="Permanent link">&para;</a></h3>
+<h4 id="s5http-dos">S5：HTTP 请求体无大小上限 → 内存耗尽 DoS<a class="headerlink" href="#s5http-dos" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/mcp/http.rs:116-127</code><br />
+<code>req.collect().await</code> 将整个请求体一次性读入内存，无字节上限，无 Content-Length 校验。恶意客户端发送数 GB body 即可 OOM。</p>
+<h4 id="s6json-rpc-cpu">S6：JSON-RPC 批量请求数组无上限 → 内存/CPU 耗尽<a class="headerlink" href="#s6json-rpc-cpu" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/mcp/http.rs:142,208-228</code><br />
+批量请求反序列化为无界 Vec，每条 spawn_blocking 一个线程。saga steps 有 20 上限，通用批量无限制。</p>
+<h4 id="s7mcp-http-api-0000">S7：MCP HTTP API 零认证 + 0.0.0.0 监听<a class="headerlink" href="#s7mcp-http-api-0000" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/mcp/http.rs:45,77-92</code><br />
+handle_request 无任何身份校验，默认绑定 0.0.0.0:3000。任意网络主机可调用 query（全库泄露）/delete/update/create_table（数据破坏）。</p>
+<h4 id="s8gpu">S8：GPU 上下文并发数据竞争<a class="headerlink" href="#s8gpu" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/storage/gpu/public_api.rs:14-24</code>、<code>src/storage/gpu/buffer_ops.rs:235-258</code><br />
+GpuContext 是 OnceLock 全局单例，所有 GPU 操作通过 &amp;self 共享同一 cmd_buf/fence/command_pool，但无任何同步原语。多线程并发调用会互相 reset 命令缓冲、交错提交到同一 fence。</p>
+<h4 id="s9gpu-drop-8-vulkan">S9：GPU Drop 资源泄漏（8 个 Vulkan 对象/次）<a class="headerlink" href="#s9gpu-drop-8-vulkan" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/storage/gpu/drop_impl.rs:19-28</code><br />
+<code>destroy_gpu_resources()</code> 只销毁 sm3/sm9/sm2/base 资源，完全未销毁 cos_<em>/topk_</em> 的 desc_pool/pipeline/pipeline_layout/descriptor_set_layout。每次 GpuContext 析构泄漏。</p>
+<h4 id="s10gpu-dim0-panic">S10：GPU dim=0 触发除零 panic<a class="headerlink" href="#s10gpu-dim0-panic" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/storage/gpu/distance_gpu.rs:76</code>、<code>src/storage/gpu/public_api.rs:31-41</code><br />
+<code>batch_distance_l2</code> 在 <code>count = data.len() / dim</code> 处先除后检查。GPU 启用 + dim=0 → panic。CPU 回退路径有守卫但永远走不到。</p>
+<h4 id="s11storagecore-scan_raw-vec">S11：StorageCore scan_raw 默认返回空 Vec → 静默数据丢失<a class="headerlink" href="#s11storagecore-scan_raw-vec" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/storage/core.rs:39-46</code><br />
+默认实现返回 <code>Ok(Vec::new())</code>，未覆盖此方法的引擎（BitcaskCore 等 5 个实现）会让调用方误以为范围内无数据。</p>
+<h4 id="s12adaptivecache-heat_index">S12：AdaptiveCache heat_index 无限增长 → 内存泄漏<a class="headerlink" href="#s12adaptivecache-heat_index" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/storage/adaptive_cache.rs:140-141</code><br />
+每次 track() 向 BinaryHeap 推入新记录但从不压缩。百万次查询后积累百万条陈旧记录。</p>
+<h3 id="12">中等（12 个）<a class="headerlink" href="#12" title="Permanent link">&para;</a></h3>
+<h4 id="m18remoteprovider">M18：RemoteProvider 静默降级 + 缓存投毒<a class="headerlink" href="#m18remoteprovider" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/storage/auto_embed/provider.rs:318-351</code><br />
+远程 API 失败时仅 warn 后穿透，用 DummyProvider 生成哈希垃圾向量并写入缓存。此后命中缓存永久返回垃圾向量。</p>
+<h4 id="m19create_manager-remote-passthrough">M19：create_manager 对 remote 静默降级为 Passthrough<a class="headerlink" href="#m19create_manager-remote-passthrough" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/storage/auto_embed/config.rs:76-79</code><br />
+<code>_ =&gt; AutoEmbedManager::new()</code> 返回 PassthroughProvider（维度 0、不生成任何向量），用户配置 remote 后静默丢失向量。</p>
+<h4 id="m20auto_embed_config-manager">M20：auto_embed_config 与 manager 状态矛盾<a class="headerlink" href="#m20auto_embed_config-manager" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/executor/auto_embed.rs:40-47</code><br />
+非 dummy provider 仍 set_provider(DummyProvider)，但 config.provider_type 存用户输入。状态自相矛盾。</p>
+<h4 id="m21">M21：写入路径无维度一致性校验<a class="headerlink" href="#m21" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/executor/utils.rs:174-189</code><br />
+<code>embed_and_attach</code> 直接把 embed 结果塞进 $vector，不校验返回维度是否等于配置/表内已有维度。混入不同维度向量会破坏索引。</p>
+<h4 id="m22orand-eq">M22：$or/$and 值非数组时静默退化为 Eq(真实值)<a class="headerlink" href="#m22orand-eq" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/protocol/filter.rs:75-128</code>→<code>filter.rs:271</code><br />
+畸形逻辑运算符 fall-through 到 <code>Eq(value.clone())</code>，把字符串当等值匹配，可能匹配到本不该命中的行（与超限退化到 Eq(Null) 行为不一致）。</p>
+<h4 id="m23is_nullexists-bool-true">M23：$is_null/$exists 非 bool 时默认 true<a class="headerlink" href="#m23is_nullexists-bool-true" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/protocol/filter.rs:228,230</code><br />
+<code>unwrap_or(true)</code> 导致畸形过滤静默匹配。</p>
+<h4 id="m24paginationoffset">M24：Pagination.offset 无上限校验<a class="headerlink" href="#m24paginationoffset" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/protocol/validate.rs:36-43</code><br />
+只校验 limit，offset 完全不校验。u64::MAX 偏移量透传到下游。</p>
+<h4 id="m25dsqpoperation-match-22">M25：DsqpOperation 三处手工 match 表 → 漂移风险（铁律 22）<a class="headerlink" href="#m25dsqpoperation-match-22" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/protocol/operation.rs:99-168</code>、<code>171-238</code>、<code>src/protocol/operation_helpers.rs:13-99</code><br />
+57 个操作变体在三处独立维护字符串映射。</p>
+<h4 id="m26-predict-00">M26：空索引 predict() 返回 (0,0) → 误导性<a class="headerlink" href="#m26-predict-00" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/storage/learned_index_pla/pla.rs:221-223</code><br />
+segments 为空时返回位置 0 + 误差 0，调用方无法区分"未训练"与"确信预测在位置 0"。</p>
+<h4 id="m27pdxlayout-getdimension_slice">M27：PdxLayout get/dimension_slice 无越界检查<a class="headerlink" href="#m27pdxlayout-getdimension_slice" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/storage/vector/pdx_layout/layout.rs:71-80</code><br />
+<code>d &gt;= dimensions</code> 或 <code>v &gt;= num_vectors</code> 时 panic。</p>
+<h4 id="m28bench_binary_compression">M28：bench_binary_compression 计时张冠李戴<a class="headerlink" href="#m28bench_binary_compression" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/bench/bench_binary_impl.rs:18-36</code>（LIVE 代码）<br />
+start 被解压计时器 shadow，记录的"LZ4 压缩耗时"实为解压耗时。</p>
+<h4 id="m29-100">M29：向量吞吐量低估 100 倍<a class="headerlink" href="#m29-100" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/bench/bench_binary_impl.rs:207,231</code>（LIVE 代码）<br />
+<code>l2_ops = 1000.0 / l2_time</code> 标注 <code>{l2_ops}K ops/s</code>，正确值为 <code>1e5/l2_time</code>，偏低 100x。<strong>当前 benchmark_results.md 数据不可信。</strong></p>
+<h3 id="14">低风险（14 个）<a class="headerlink" href="#14" title="Permanent link">&para;</a></h3>
+<h4 id="l30bench">L30：bench 伪随机数种子每次重算 → 高度重复<a class="headerlink" href="#l30bench" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/bin/benchmark.rs:93-113</code>（LIVE）<br />
+纳秒种子在快速循环中重复，76.8M 向量元素高度重复，污染距离/编解码基准。</p>
+<h4 id="l31-0-opssec">L31：亚毫秒基准报告 0 ops/sec<a class="headerlink" href="#l31-0-opssec" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/bin/benchmark.rs:52-58</code><br />
+<code>as_millis() as u64</code> 对 &lt;1ms 操作归零。</p>
+<h4 id="l327-bench">L32：7 个 bench 文件为死代码集群<a class="headerlink" href="#l327-bench" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/bench/benchmark_core.rs</code> 等 7 个（~600 行永不编译）</p>
+<h4 id="l33-tls">L33：无 TLS 明文传输<a class="headerlink" href="#l33-tls" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/mcp/http.rs:69</code><br />
+session ID 与全部 DSQP 数据明文传输。</p>
+<h4 id="l34cors">L34：CORS 配置自相矛盾<a class="headerlink" href="#l34cors" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/mcp/http.rs:85-91</code>、<code>http_helpers.rs:53-58</code><br />
+每响应回 <code>Allow-Origin: *</code>，但 handle_request 无 OPTIONS 分支。</p>
+<h4 id="l35session">L35：Session 无过期/无清理<a class="headerlink" href="#l35session" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/mcp/http_session.rs:24-28</code><br />
+无 TTL、无空闲超时、无后台 reaper。</p>
+<h4 id="l36csprng-session-id">L36：CSPRNG 失败时 session ID 退化可预测<a class="headerlink" href="#l36csprng-session-id" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/mcp/http_session.rs:60-71</code><br />
+回退仅用栈地址×常量异或纳秒时间戳（~64 bit 熵）。</p>
+<h4 id="l37">L37：内部错误原文回传远程客户端<a class="headerlink" href="#l37" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/mcp/server/handlers.rs:117-123</code>、<code>tools.rs:99</code><br />
+<code>e.to_string()</code> 直接写入 tool output。配合零认证等于无条件暴露。</p>
+<h4 id="l38slowloris">L38：无连接超时与并发上限（slowloris）<a class="headerlink" href="#l38slowloris" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/mcp/http.rs:56-73</code><br />
+serve_connection 未配 timer，accept 循环无上限。</p>
+<h4 id="l39register">L39：register() 未校验插件名格式<a class="headerlink" href="#l39register" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/plugin/registry.rs:141-145</code><br />
+仅 <code>is_empty()</code> 检查，不校验铁律 25 正则。</p>
+<h4 id="l40">L40：核心插件注册错误被静默吞<a class="headerlink" href="#l40" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/plugin/registry.rs:111-114,122-131</code><br />
+<code>let _ = registry.register(...)</code> 丢弃 Result。</p>
+<h4 id="l41security_policyrs-trait">L41：security_policy.rs 孤儿文件 + 重复 trait<a class="headerlink" href="#l41security_policyrs-trait" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/plugin/security_policy.rs:8-10</code> vs <code>src/plugin/security.rs:40-42</code><br />
+永不编译且与已编译 trait 完全重复。</p>
+<h4 id="l42encode_rows_binary">L42：encode_rows_binary 静默截断<a class="headerlink" href="#l42encode_rows_binary" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/storage/approx_query_cache/cache.rs:53-60</code><br />
+key &gt; 255 字节截断、value &gt; 65535 截断，无错误。</p>
+<h4 id="l43pdx-search_approx">L43：PDX search_approx 除零风险<a class="headerlink" href="#l43pdx-search_approx" title="Permanent link">&para;</a></h4>
+<p><strong>文件</strong>：<code>src/storage/vector/pdx_layout/pruning.rs:152</code><br />
+sample_dims=0 时 <code>dimensions / 0</code> = inf/NaN 污染。</p>
+<hr />
+<h2 id="2026-06-24_1">九、2026-06-24 源码复核：真实修复状态与已执行修复方案<a class="headerlink" href="#2026-06-24_1" title="Permanent link">&para;</a></h2>
+<blockquote>
+<p>本节是对前文“已修复”结论的纠偏。原则：不看注释、不看总结、不看测试通过数字，只看源码实际行为、release 行为、旁路调用链和错误传播。</p>
+<p><strong>执行状态</strong>：第一批已开始实施并完成 S1/S2/S6/S7/L35/L36 的代码修复；其余批次仍需按本节方案逐项审核和实施。</p>
+</blockquote>
+<h3 id="91">9.1 修复完成判定标准<a class="headerlink" href="#91" title="Permanent link">&para;</a></h3>
+<p>一个问题只有同时满足以下条件，才能标记为“已真实修复”：</p>
+<ol>
+<li><strong>覆盖所有入口</strong>：直接 public API、内部 executor/router/pipeline、feature-gated 路径、SSE/JSON 双分支都覆盖。</li>
+<li><strong>release 有效</strong>：不能只依赖 <code>debug_assert!</code>、测试专用 cfg、注释或文档。</li>
+<li><strong>失败显式化</strong>：安全、持久化、恢复、事务、索引构建失败必须返回 <code>Err</code> 或至少 <code>error!</code>，禁止 <code>let _ =</code>、<code>if let Ok</code> 后静默继续。</li>
+<li><strong>默认安全</strong>：网络监听、认证、session、CORS/TLS 等安全边界默认安全，开发便利必须显式 opt-in。</li>
+<li><strong>回归测试</strong>：每个关闭项必须有能复现旧问题的测试，且测试能证明修复覆盖旁路。</li>
+</ol>
+<h3 id="92">9.2 严重项真实状态与修复方案<a class="headerlink" href="#92" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>当前真实状态</th>
+<th>已执行/正确修复方案</th>
+<th>必须补的验证</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>S1</td>
+<td><strong>第一批已修复</strong>。<code>register_push_subscription</code> 已改为 <code>PksResult&lt;u64&gt;</code> 并传播到 Agent Memory；<code>PUSH_QUEUES</code>、<code>PUSH_OBSERVER_MAP</code>、<code>prune_events</code> 已从 <code>if let Ok</code> 改为显式 poisoned 处理。</td>
+<td>新增统一锁恢复策略：对 observer 内全部 RwLock 使用 <code>match</code>；poisoned 时先 <code>error!</code>，再根据数据类型选择恢复策略：事件缓冲/队列可保守清空或标记 degraded，observer 注册表可 <code>into_inner()</code> 后继续但必须记录“可能不一致”。<code>register_push_subscription</code> 建议改为 <code>PksResult&lt;u64&gt;</code>；已确认调用方主要是 <code>agent_memory.rs</code> 和 <code>agent_memory_helpers.rs</code>，需要同步传播错误，禁止返回看似有效的 subscription。</td>
+<td>构造 panic 回调使 push 锁中毒，验证 register/drain/cleanup/prune 不静默返回成功；验证 agent memory watch/stop 能收到错误。</td>
+</tr>
+<tr>
+<td>S2</td>
+<td><strong>第一批已修复</strong>。<code>dispatch_guard.rs</code> 与 <code>actuate.rs::execute_script</code> 两处 <code>SANDBOX.lock()</code> 均已使用 <code>match</code>，poisoned 时 error 日志 + <code>into_inner()</code> 后继续权限检查。</td>
+<td>抽出单一沙箱检查函数，禁止 <code>actuate.rs</code> 自己重复检查。若必须保留第二检查点，也必须 <code>match SANDBOX.lock()</code>，poisoned 时 <code>error! + into_inner()</code> 后继续检查；检查失败返回 <code>PermissionDenied</code>。</td>
+<td>注入 poisoned <code>SANDBOX</code> 后执行 script，应仍执行策略检查并拒绝未授权脚本；grep 验证无新增直接 <code>SANDBOX.lock()</code>。</td>
+</tr>
+<tr>
+<td>S3/S4</td>
+<td><strong>已修复</strong>。Fp4 <code>mul</code> / <code>inv</code> 已使用 <code>mul_by_i()</code>。</td>
+<td>保持现状。补充 Fp4 乘法/逆元代数性质测试，防止回退到手写 <code>Fp2::new(-b,a)</code>。</td>
+<td>Fp4 随机性质测试：<code>x * inv(x) == 1</code>，SM9 pairing KAT。</td>
+</tr>
+<tr>
+<td>S5</td>
+<td><strong>第二批已修复</strong>。HTTP POST body 已改为 <code>BodyExt::frame()</code> 流式读取，累计超过 <code>MAX_BODY_SIZE</code> 立即拒绝；不再先 <code>collect()</code> 完整请求体。</td>
+<td>使用 hyper 1.x 兼容的 <code>BodyExt::frame()</code> 或等价流式读取，累计字节数超过 <code>MAX_BODY_SIZE</code> 立即停止并返回 413/JSON-RPC parse error；不要先 collect 完整 body。</td>
+<td>无 Content-Length / chunked 的超大 body 测试，确认不会分配超过上限。</td>
+</tr>
+<tr>
+<td>S6</td>
+<td><strong>第一批已修复</strong>。SSE batch 已不再自行解析无界 Vec，改为复用 <code>http::handle_batch()</code> 的统一 <code>MAX_BATCH_COUNT</code> 限制，并用 SSE <code>message</code> 包装响应。</td>
+<td>抽出 <code>parse_batch_limited()</code>，JSON 和 SSE 共用；SSE 不能直接返回 JSON 错误，必须包装为标准 SSE <code>message</code> 事件，错误码/消息与 JSON 分支一致。</td>
+<td><code>Accept: text/event-stream</code> + 1001 条 batch 必须拒绝，不得循环处理；同时验证 JSON 与 SSE 错误语义一致。</td>
+</tr>
+<tr>
+<td>S7</td>
+<td><strong>第一批已修复</strong>。默认监听已改为 <code>127.0.0.1:3000</code>；非 loopback 监听若未设置 <code>PKS_MCP_API_KEY</code> 会启动失败；支持 <code>PKS_MCP_HOST</code> 和显式 <code>PKS_MCP_ALLOW_INSECURE</code>。</td>
+<td>生产默认必须安全：默认监听改为 <code>127.0.0.1:3000</code>；支持 <code>PKS_MCP_HOST</code> / <code>--mcp-http=&lt;addr&gt;</code> 给 Docker/容器显式绑定；若监听非 loopback 且未设置 <code>PKS_MCP_API_KEY</code>，启动失败。若要无认证开发模式，必须显式 <code>PKS_MCP_ALLOW_INSECURE=1</code> 或 <code>--mcp-insecure-dev</code>。</td>
+<td>启动参数测试：公网监听+无 key 必须失败；localhost+无 key 可按策略决定是否允许并 warn；容器绑定必须配 key。</td>
+</tr>
+<tr>
+<td>S8</td>
+<td><strong>第六批已修复</strong>。<code>GPU_CTX</code> 改为 <code>OnceLock&lt;Result&lt;Mutex&lt;GpuContext&gt;, _&gt;&gt;</code>；<code>GpuExecutorImpl</code>、<code>DualBufferPipeline</code>、<code>GpuBufferPool</code> 均改为经 <code>Mutex&lt;GpuContext&gt;</code> 访问，不再裸持有共享 GPU context。</td>
+<td>不允许分散锁。推荐把全局初始化改为 <code>OnceLock&lt;Arc&lt;Mutex&lt;GpuContext&gt;&gt;&gt;</code> 或 <code>Mutex&lt;Option&lt;GpuContext&gt;&gt;</code>，使 <code>public_api</code>、<code>GpuExecutorRouter</code>、<code>DualBufferPipeline</code> 共享同一同步边界；若不重构全局结构，则必须把锁下沉到 <code>GpuContext</code> 方法内部。</td>
+<td>多线程并发调用 <code>public_api</code>、<code>GpuExecutorRouter</code>、<code>DualBufferPipeline</code>，不得交错 reset/submit。</td>
+</tr>
+<tr>
+<td>S9</td>
+<td><strong>已修复</strong>。Drop 已销毁 cos/topk/sm3/sm9/sm2/base。</td>
+<td>保持现状。可补 Vulkan handle 析构顺序注释和 drop smoke test。</td>
+<td>GPU feature 下创建/销毁上下文不泄漏验证。</td>
+</tr>
+<tr>
+<td>S10</td>
+<td><strong>第二批已修复</strong>。GPU L2/cosine、chunked、pipelined、PipelineCore、DualBufferPipeline、GpuExecutorRouter 均已在除法前处理 <code>dim == 0</code>。</td>
+<td>dim 校验优先下沉到 <code>GpuContext</code> 所有公开/准公开计算入口；pipeline/router 也必须在计算 count 前做前置检查，作为双保险。CPU/GPU 行为保持一致：用户输入路径返回 <code>Err</code> 或空结果，不允许 panic。</td>
+<td>直接调用底层、pipeline、router 的 dim=0 测试，必须返回空或 Err，不能 panic。</td>
+</tr>
+<tr>
+<td>S11</td>
+<td><strong>已修复</strong>。<code>scan_raw</code> / <code>scan_range_raw</code> 默认返回 <code>NotImplemented</code>。</td>
+<td>保持现状，但需要专项 grep/审查调用方：凡是 scan 结果进入恢复、迁移、索引构建、查询结果路径，必须传播 <code>NotImplemented</code>，不得 <code>unwrap_or_default()</code> 掩盖。</td>
+<td>未覆盖 scan 的 mock engine 调用应返回 Err；新增调用方测试确认不把 Err 当空结果。</td>
+</tr>
+<tr>
+<td>S12</td>
+<td><strong>已修复</strong>。<code>heat_index</code> 超阈值压缩陈旧条目。</td>
+<td>保持现状。补充长期 track 压力测试，确认堆大小有界。</td>
+<td>10 万次 track 后 heap 长度不超过设计阈值。</td>
+</tr>
+</tbody>
+</table>
+<h3 id="93">9.3 中风险残留与修复方案<a class="headerlink" href="#93" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>当前真实状态</th>
+<th>已执行/正确修复方案</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>M1</td>
+<td><strong>第四批已修复</strong>。命名空间 ID 分配已抽为 <code>allocate_namespace_id()</code>；全满时返回 <code>NamespaceIdExhausted</code>，不再 fallback 到冲突 ID。</td>
+<td><code>allocate_namespace_id()</code> 改为返回 <code>EngineResult&lt;u16&gt;</code>；全满时返回 <code>NamespaceIdExhausted</code>，禁止 fallback 到冲突 ID。</td>
+</tr>
+<tr>
+<td>M3</td>
+<td><strong>误报/描述错误</strong>。<code>try_into().unwrap()</code> 位于固定长度切片解析，不是 Debug，长度恒 8。</td>
+<td>不作为缺陷修。可改为 helper 消除噪音，但不是安全修复优先级。</td>
+</tr>
+<tr>
+<td>M4</td>
+<td><strong>第二批已修复</strong>。新增 <code>try_div_rem_1024()</code> 返回 <code>Result</code>；原 <code>div_rem_1024()</code> 在 release 下也会显式失败，不再静默截断商高位。</td>
+<td>release 下也检查 <code>quot[8..16]</code>。优先将除法核心改为 <code>Result</code>，因为恶意/异常大数输入是可预见错误，不应依赖 panic；若个别内部不变量路径保留 panic，必须由上层先验证。</td>
+</tr>
+<tr>
+<td>M5</td>
+<td><strong>第四批已修复</strong>。SM3 core/finalize/pad_message 的长度计算改为 checked 算术；超出可编码长度时显式失败，不再 release wrapping。</td>
+<td>按 SM3/SHA 类规范，消息 bit 长度字段为 64 位；建议对超过可编码长度的输入返回错误，不建议 wrapping 掩盖非法超长消息。同一模块只能有一种长度语义。</td>
+</tr>
+<tr>
+<td>M6</td>
+<td><strong>第五批已修复</strong>。GHASH 乘法中的 <code>bit</code>/<code>lsb</code> 分支已改为 <code>wrapping_sub</code> 掩码选择，不再按秘密数据分支。</td>
+<td>改为掩码选择：<code>mask = 0u8.wrapping_sub(bit)</code>，用 <code>z ^= v &amp; mask</code>；<code>lsb</code> 处理同样掩码化。</td>
+</tr>
+<tr>
+<td>M7</td>
+<td><strong>第四批已修复</strong>。SM4-GCM AAD/密文 bit 长度改为 checked 算术；加密入口返回 <code>ValidationError</code>，解密入口返回 <code>None</code>。</td>
+<td>使用 <code>checked_mul(8)</code> 并返回 <code>InvalidInput</code> / 加密错误；AAD/密文超过 2^61 字节在本实现中应视为非法输入，不建议 wrapping。</td>
+</tr>
+<tr>
+<td>M9</td>
+<td><strong>第六批已修复</strong>。DiskANN search 前会从 VectorStore 重建索引，避免后续插入/更新后使用过期快照；后续可再优化为 dirty generation 增量判断。</td>
+<td>写入路径维护 dirty generation。优先选择“search 前检测 dirty 后批量重建”作为第一阶段，正确性优先；增量插入作为后续优化，必须证明 Vamana/DiskANN 结构一致性。禁止永不过期快照。</td>
+</tr>
+<tr>
+<td>M10</td>
+<td><strong>第五批已修复</strong>。<code>check_txn_ttl()</code> 读锁 poisoned 时记录 error 并 <code>into_inner()</code> 继续检查，不再返回 <code>None</code> 放过 TTL。</td>
+<td><code>check_txn_ttl()</code> 读锁失败不能跳过 TTL。优先采用 <code>error! + poisoned.into_inner()</code> 继续检查；若恢复数据被判定不可信，则返回 <code>TransactionError</code>。禁止把锁错误映射成 <code>None</code>。</td>
+</tr>
+<tr>
+<td>M11</td>
+<td><strong>第三批已修复</strong>。Saga step journal 写入失败会触发补偿并返回 <code>StorageError</code>；<code>mark_saga_complete</code> 失败会向上传播，不再 <code>let _ =</code> 吞错。</td>
+<td>统一持久化策略：默认严格。步骤成功日志写失败视为 saga 持久化失败，应立即进入补偿并返回错误；<code>mark_saga_complete</code> 失败不能返回纯 success，至少返回错误或带 <code>durability_warning</code> 的非完全成功状态。具体选择需与 WAL/M17 一致。</td>
+</tr>
+<tr>
+<td>M12</td>
+<td><strong>第三批已修复</strong>。WAL replay 读取/解码失败返回 <code>io::Error</code>，错误包含 path、entry_index、lsn，不再 <code>continue</code> 静默跳过。</td>
+<td>WAL replay 遇到损坏条目必须 error 日志并返回恢复错误；新增 <code>RecoveryMode::{Strict, BestEffort}</code>，默认 Strict。错误中必须包含 WAL path、entry index/offset（若 reader 暴露）、decode/apply 阶段，便于人工修复。</td>
+</tr>
+<tr>
+<td>M13</td>
+<td><strong>第六批已修复</strong>。<code>ADAPTIVE_ROUTER</code> 与 <code>CHANGE_BUS</code> 已迁移到 <code>DsqpExecutor</code> 实例字段，<code>dispatch_post</code> 不再使用对应全局 static。</td>
+<td>分阶段迁移：第一阶段为 static 增加实例隔离 key 或测试隔离门禁，阻止继续扩散；第二阶段移入 <code>PksDb</code> / executor 实例字段，通过依赖注入传递；第三阶段删除全局 static。每阶段都要有双实例互不影响测试。</td>
+</tr>
+<tr>
+<td>M17</td>
+<td><strong>第三批已修复</strong>。<code>JournalWriter::flush_batch()</code> 现在传播 <code>file.flush()</code> 错误，不再 warn 后返回 <code>Ok(())</code>。</td>
+<td>优先改为传播 <code>flush</code> 错误并返回 <code>Result</code>，因为调用方当前通过 <code>?</code> 认为 flush 成功。若确需 best-effort，必须改名/改返回类型并向调用方暴露 durability 状态；不得继续用 <code>Ok(())</code> 表示不确定落盘。</td>
+</tr>
+<tr>
+<td>M18</td>
+<td><strong>第五批已修复</strong>。RemoteProvider 失败或未启用 <code>remote-embed</code> 时返回空向量并标记 degraded，不再生成/缓存 Dummy fallback；调用方通过 <code>try_embed()</code> 把空向量转为错误。</td>
+<td>remote provider 失败默认返回 Err，不写 <code>$vector</code>；新增配置 <code>allow_dummy_fallback=false</code>，仅测试/开发显式开启时才降级。降级时必须在响应 metadata 或日志中携带 warning，禁止伪装成真实 remote embedding。</td>
+</tr>
+<tr>
+<td>M21</td>
+<td><strong>第五批已修复</strong>。AutoEmbedManager 新增 <code>try_embed()</code> 校验 expected/actual dimension；自动嵌入和 <code>execute_auto_embed</code> 走校验路径；用户传入 <code>$vector</code> 时索引入口校验元素类型与已有 store 维度。</td>
+<td>manager 暴露 expected dimension；写入 <code>$vector</code> 前校验维度，不一致返回 <code>ValidationError</code>，错误信息必须包含 expected/actual dimension。用户直接传入 <code>$vector</code> 的路径也必须做同样校验。</td>
+</tr>
+<tr>
+<td>M27</td>
+<td><strong>第二批已修复</strong>。<code>PdxBlock</code> 新增 <code>try_get()</code> / <code>try_dimension_slice()</code>；原 <code>get()</code> / <code>dimension_slice()</code> 不再依赖 <code>debug_assert!</code>，搜索路径已迁移到安全 slice 获取。</td>
+<td>优先把 <code>get()</code> / <code>dimension_slice()</code> 改为 <code>Option</code> 或 <code>Result</code>，用类型系统强制调用方处理越界；若短期影响面过大，允许先保留 unsafe-fast 内部函数，但必须新增安全 wrapper 并迁移所有外部调用。不能用 debug_assert 当修复。</td>
+</tr>
+</tbody>
+</table>
+<h3 id="94">9.4 低风险残留与修复方案<a class="headerlink" href="#94" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>当前真实状态</th>
+<th>已执行/正确修复方案</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>L30</td>
+<td><strong>第四批已修复</strong>。benchmark RNG 改为一次性时间 seed + <code>AtomicU64</code> LCG 状态推进，不再每次调用重新 seed。</td>
+<td>使用一次性 seed 的 PRNG 状态，例如 <code>StdRng</code> / 项目内 RNG；seed 必须在循环外生成，循环内只 advance state。修复后旧 benchmark_results.md 需标注“不可信/历史数据”，重新跑基准后再发布。</td>
+</tr>
+<tr>
+<td>L31</td>
+<td><strong>已修复</strong>。ops/s 使用 nanos 计算。</td>
+<td>保持现状。</td>
+</tr>
+<tr>
+<td>L35</td>
+<td><strong>第一批已修复</strong>。Session 存储已从 <code>DashSet&lt;String&gt;</code> 改为带 <code>created_at/last_seen</code> 的 <code>DashMap</code>，创建/访问/count 时清理过期 session。</td>
+<td>session 存储改为 <code>{id, created_at, last_seen}</code>；每次访问刷新 last_seen。清理策略采用惰性清理 + 后台 reaper 组合：创建/访问时 opportunistic cleanup，服务运行时周期性清理。</td>
+</tr>
+<tr>
+<td>L36</td>
+<td><strong>第一批已修复</strong>。CSPRNG 失败默认拒绝创建 session ID；仅显式 <code>PKS_MCP_ALLOW_INSECURE=1/true</code> 时允许非安全回退并记录告警。</td>
+<td>对公网/认证场景，CSPRNG 失败必须拒绝创建 session；仅显式 insecure 开发模式（例如 <code>PKS_MCP_ALLOW_INSECURE=1</code> 且 loopback 监听）可 fallback，并必须 error/warn 记录。</td>
+</tr>
+<tr>
+<td>L42</td>
+<td><strong>第六批已修复</strong>。approx query cache 编码超长 row/key/value 时返回错误并跳过缓存写入，记录原因；不再截断 key/value 生成碰撞缓存。</td>
+<td>缓存编码遇超长字段应返回 Err 或跳过整行缓存，并将该行/查询标记为“不可缓存”；调用方必须知道缓存跳过原因，不能静默丢一行或生成碰撞 key。</td>
+</tr>
+<tr>
+<td>L43</td>
+<td><strong>已修复</strong>。<code>sample_dims=0</code> 时跳过近似搜索。</td>
+<td>保持现状，补测试。</td>
+</tr>
+</tbody>
+</table>
+<h3 id="95">9.5 推荐修复顺序（审核后执行）<a class="headerlink" href="#95" title="Permanent link">&para;</a></h3>
+<ol>
+<li><strong>第一批：安全边界、事件可靠性与远程攻击面</strong></li>
+<li>S2 <code>actuate.rs</code> 沙箱锁中毒绕过；</li>
+<li>S6 SSE batch 无上限；</li>
+<li>S7 MCP 默认公网无认证；</li>
+<li>S1 Observer push 队列锁中毒（长期运行会导致事件/Agent Memory 不可用，需前置）；</li>
+<li>
+<p>L35/L36 session 生命周期和 CSPRNG 失败策略。</p>
+</li>
+<li>
+<p><strong>第二批：panic/DoS 与 release 假修复</strong></p>
+</li>
+<li>S10 GPU dim=0 所有入口；</li>
+<li>M27 PDX <code>debug_assert!</code> 假修复；</li>
+<li>M4 U512 release 前置条件；</li>
+<li>
+<p>S5 HTTP body 流式上限。</p>
+</li>
+<li>
+<p><strong>第三批：数据持久化与恢复正确性</strong></p>
+</li>
+<li>M11 Saga journal 写入失败；</li>
+<li>M12 WAL replay 静默跳过；</li>
+<li>
+<p>M17 Journal flush 语义。</p>
+</li>
+<li>
+<p><strong>第四批：数据一致性与索引正确性</strong></p>
+</li>
+<li>M9 DiskANN 快照过期；</li>
+<li>M21 embedding 维度校验；</li>
+<li>M1 namespace ID 全满错误；</li>
+<li>
+<p>M13 多实例隔离。</p>
+</li>
+<li>
+<p><strong>第五批：密码学边界与基准可信度</strong></p>
+</li>
+<li>M5/M6/M7 SM3/SM4-GCM 长度与恒定时间；</li>
+<li>L30 benchmark RNG；</li>
+<li>其余待复核低风险项。</li>
+</ol>
+<h3 id="96">9.6 禁止的“乱修”模式<a class="headerlink" href="#96" title="Permanent link">&para;</a></h3>
+<p>以下修改不得再作为修复提交：</p>
+<ul>
+<li>只在注释中写“已修复”，但 runtime 行为不变；</li>
+<li>只加 <code>debug_assert!</code> 处理用户输入、文件损坏、网络请求、维度越界；</li>
+<li>主路径修了，SSE/feature-gated/internal executor 旁路不修；</li>
+<li><code>let _ =</code> 吞掉持久化、恢复、事务、权限相关错误；</li>
+<li>未配置安全参数时 warn 后继续以不安全模式运行公网服务；</li>
+<li>用 dummy/passthrough fallback 掩盖 remote/provider/索引构建失败；</li>
+<li>改签名风险很大时不写迁移方案，直接返回 0/空 Vec/默认值。</li>
+</ul>
+<h3 id="97">9.7 审核前待确认问题<a class="headerlink" href="#97" title="Permanent link">&para;</a></h3>
+<ol>
+<li>MCP HTTP 是否允许本地开发无认证？如果允许，建议仅限 <code>127.0.0.1</code>，公网监听必须强制 API key。</li>
+<li><code>register_push_subscription</code> 是否允许改签名为 <code>PksResult&lt;u64&gt;</code>？如果不能改，需定义失败 sentinel 和调用方处理策略。</li>
+<li>Saga journal 写失败时是立即失败并补偿，还是允许业务成功但返回 durability warning？建议默认失败。</li>
+<li>WAL replay 是否允许 best-effort 模式？建议默认严格失败，best-effort 只能显式配置。</li>
+<li>Remote embedding 失败是否允许 dummy fallback？建议默认禁止，仅测试/开发显式开启。</li>
+<li>GPU <code>GpuContext</code> 是否允许重构为 <code>Arc&lt;Mutex&lt;_&gt;&gt;</code>？如果不允许，必须把锁下沉到所有方法内部。</li>
+<li>PDX <code>get()</code> 是否可改为 <code>Option&lt;f32&gt;</code>？若影响面太大，先在所有调用方增加前置边界校验并保留内部硬检查。</li>
+</ol>
+<h3 id="98-2026-06-24">9.8 本轮审核意见采纳记录（2026-06-24）<a class="headerlink" href="#98-2026-06-24" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>审核意见</th>
+<th>处理结论</th>
+<th>文档调整</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>锁中毒恢复后数据可能不一致，不能只 <code>into_inner()</code></td>
+<td><strong>采纳</strong></td>
+<td>S1/M10 增加“按数据类型选择恢复策略”：可清空、degraded、继续但标记不一致；禁止静默继续。</td>
+</tr>
+<tr>
+<td><code>actuate.rs</code> 需确认是否还有其它 <code>SANDBOX.lock()</code></td>
+<td><strong>采纳并核验</strong></td>
+<td>源码 grep 仅发现 <code>dispatch_guard.rs</code> 和 <code>actuate.rs</code> 两处，S2 增加后续 grep 验证要求。</td>
+</tr>
+<tr>
+<td>S5 需注意 hyper 版本和 chunked 场景</td>
+<td><strong>采纳并核验</strong></td>
+<td>Cargo.toml 确认为 hyper 1.x + http-body-util 0.1；S5 明确使用 hyper 1.x 兼容流式读取，并补无 Content-Length/chunked 测试。</td>
+</tr>
+<tr>
+<td>S6 SSE 错误格式必须和 JSON 语义一致</td>
+<td><strong>采纳</strong></td>
+<td>S6 改为 <code>parse_batch_limited()</code> 共用，并要求 SSE 包装为标准 <code>message</code> 事件。</td>
+</tr>
+<tr>
+<td>S7 需兼顾 Docker/容器环境</td>
+<td><strong>采纳</strong></td>
+<td>S7 增加 <code>PKS_MCP_HOST</code> / 显式地址绑定，同时公网绑定强制 API key。</td>
+</tr>
+<tr>
+<td>S8 <code>Arc&lt;Mutex&lt;GpuContext&gt;&gt;</code> 需要明确全局初始化形态</td>
+<td><strong>采纳</strong></td>
+<td>S8 增加 <code>OnceLock&lt;Arc&lt;Mutex&lt;GpuContext&gt;&gt;&gt;</code> 或 <code>Mutex&lt;Option&lt;GpuContext&gt;&gt;</code> 迁移方向。</td>
+</tr>
+<tr>
+<td>S10 应优先在 <code>GpuContext</code> 公共入口统一校验</td>
+<td><strong>采纳</strong></td>
+<td>S10 调整为“校验下沉到 GpuContext + pipeline/router 双保险”。</td>
+</tr>
+<tr>
+<td>S11 需审查调用方是否吞 <code>NotImplemented</code></td>
+<td><strong>采纳</strong></td>
+<td>S11 增加专项 grep/调用方测试要求。</td>
+</tr>
+<tr>
+<td>M4/M5/M7 不建议 wrapping，应返回错误</td>
+<td><strong>采纳</strong></td>
+<td>M4 改为优先 <code>Result</code>；M5/M7 改为超长输入返回错误。</td>
+</tr>
+<tr>
+<td>M9 需明确增量还是重建</td>
+<td><strong>采纳</strong></td>
+<td>M9 明确第一阶段选择 dirty 后批量重建，增量作为后续优化。</td>
+</tr>
+<tr>
+<td>M11/M12/M17 需统一持久化容错策略</td>
+<td><strong>采纳</strong></td>
+<td>M11/M12/M17 均改为“默认严格，best-effort 必须显式配置/改类型”。</td>
+</tr>
+<tr>
+<td>M13 影响面大，需要迁移计划</td>
+<td><strong>采纳</strong></td>
+<td>M13 增加三阶段迁移：隔离 key/门禁 → 实例字段 → 删除 static。</td>
+</tr>
+<tr>
+<td>M18 需配置 <code>allow_dummy_fallback</code></td>
+<td><strong>采纳</strong></td>
+<td>M18 增加默认 false 的配置要求和 warning metadata。</td>
+</tr>
+<tr>
+<td>M21 错误需包含 expected/actual dimension</td>
+<td><strong>采纳</strong></td>
+<td>M21 增加错误信息要求，并覆盖用户直接传 <code>$vector</code> 路径。</td>
+</tr>
+<tr>
+<td>M27 应优先用类型系统保证安全</td>
+<td><strong>采纳</strong></td>
+<td>M27 改为优先 <code>Option</code> / <code>Result</code>，短期 wrapper 过渡。</td>
+</tr>
+<tr>
+<td>L30 修复后旧 benchmark 数据需撤回/标注</td>
+<td><strong>采纳</strong></td>
+<td>L30 增加旧 benchmark_results.md 标注和重新发布要求。</td>
+</tr>
+<tr>
+<td>S1 应提升到第一批</td>
+<td><strong>采纳</strong></td>
+<td>9.5 第一批增加 S1，第三批移除 S1。</td>
+</tr>
+</tbody>
+</table>
+<p><strong>未采纳/修正点</strong>：</p>
+<ul>
+<li>“S1 和 S10 均提到 <code>into_inner()</code>”这一表述不准确：S10 是 GPU dim=0 校验问题，不涉及锁中毒恢复。已吸收其“统一入口校验”的实质建议，但不把 S10 纳入锁恢复策略。</li>
+<li>“SM3 长度一定不能 wrapping”需结合现有 API 是否能返回错误；文档已改为建议报错，但实际实现时若签名无法改，需要先评估 API 迁移。</li>
+</ul>
+<h3 id="99-2026-06-24">9.9 编译阻断修复记录（2026-06-24）<a class="headerlink" href="#99-2026-06-24" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>修复内容</th>
+<th>验证</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SM9 G2 helper</td>
+<td>恢复 deprecated <code>hash_to_g2</code> 依赖的 <code>fp2_sqrt</code> 占位函数，保持编译兼容；该路径仍明确禁止接入密码学操作。</td>
+<td><code>cargo check --lib</code> 通过。</td>
+</tr>
+<tr>
+<td>VectorStore search 扩展</td>
+<td><code>search_extra.rs</code> 复用的 <code>compute_search_params</code>、<code>execute_search</code>、<code>post_search_feedback</code> 调整为 <code>pub(crate)</code>，保持模块内拆分后的可见性。</td>
+<td><code>cargo check --lib</code> 通过。</td>
+</tr>
+</tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+    <a href="https://gitee.com/lxc.com/pks-db" target="_blank" rel="noopener" title="Gitee" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.instant", "navigation.tracking", "navigation.tabs", "navigation.sections", "navigation.expand", "search.suggest", "search.highlight", "content.code.copy", "content.code.annotate"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "\u5df2\u590d\u5236", "clipboard.copy": "\u590d\u5236", "search.result.more.one": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.more.other": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 # \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.none": "\u6ca1\u6709\u627e\u5230\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.one": "\u627e\u5230 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.other": "# \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.placeholder": "\u952e\u5165\u4ee5\u5f00\u59cb\u641c\u7d22", "search.result.term.missing": "\u7f3a\u5c11", "select.version": "\u9009\u62e9\u5f53\u524d\u7248\u672c"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.79ae519e.min.js"></script>
+      
+    
+  </body>
+</html>

@@ -1,0 +1,54 @@
+# GitHub Release Notes 自动生成配置
+# 基于 Conventional Commits 规范自动分类
+# https://docs.github.com/en/repositories/releasing-projects-on-github/automatically-generated-release-notes
+
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+      - duplicate
+      - wontfix
+  categories:
+    - title: "🚀 新功能"
+      labels:
+        - feature
+        - enhancement
+    - title: "🐛 Bug 修复"
+      labels:
+        - bug
+        - fix
+    - title: "🔒 安全"
+      labels:
+        - security
+        - crypto
+    - title: "⚡ 性能优化"
+      labels:
+        - performance
+        - optimization
+    - title: "📚 文档"
+      labels:
+        - documentation
+        - docs
+    - title: "🔧 重构 & 维护"
+      labels:
+        - refactor
+        - chore
+        - dependency
+    - title: "🧪 测试"
+      labels:
+        - test
+        - testing
+
+template: |
+  ## PKS-DB $RESOLVED_VERSION
+
+  $CHANGES
+
+  ---
+
+  **安装**: `cargo add pks-db`
+
+  **文档**: [Getting Started](docs/getting-started.md) | [Architecture](docs/architecture.md)
+
+  ---
+  见 [CHANGELOG.md](CHANGELOG.md) 获取完整变更历史

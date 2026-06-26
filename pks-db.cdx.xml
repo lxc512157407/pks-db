@@ -1,0 +1,3289 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bom xmlns="http://cyclonedx.org/schema/bom/1.3" serialNumber="urn:uuid:92a4b5a0-358d-43ea-b192-a3cfc9604af7" version="1">
+  <metadata>
+    <timestamp>2026-06-25T11:30:20.792377300Z</timestamp>
+    <tools>
+      <tool>
+        <vendor>CycloneDX</vendor>
+        <name>cargo-cyclonedx</name>
+        <version>0.5.9</version>
+      </tool>
+    </tools>
+    <component type="application" bom-ref="path+file:///D:/UGit/nnd-all/pks-db#0.6.0">
+      <name>pks-db</name>
+      <version>0.6.0</version>
+      <description>PKS-DB: AI Agent 原生数据库，DSQP 协议直译执行引擎</description>
+      <scope>required</scope>
+      <licenses>
+        <expression>Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/pks-db@0.6.0?download_url=file://.</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://gitee.com/lxc.com/pks-db</url>
+        </reference>
+      </externalReferences>
+      <components>
+        <component type="library" bom-ref="path+file:///D:/UGit/nnd-all/pks-db#0.6.0 bin-target-0">
+          <name>pks_db</name>
+          <version>0.6.0</version>
+          <purl>pkg:cargo/pks-db@0.6.0?download_url=file://.#src/lib.rs</purl>
+        </component>
+        <component type="application" bom-ref="path+file:///D:/UGit/nnd-all/pks-db#0.6.0 bin-target-1">
+          <name>bench_v38</name>
+          <version>0.6.0</version>
+          <purl>pkg:cargo/pks-db@0.6.0?download_url=file://.#src/bin/bench_v38.rs</purl>
+        </component>
+        <component type="application" bom-ref="path+file:///D:/UGit/nnd-all/pks-db#0.6.0 bin-target-2">
+          <name>bench_vector</name>
+          <version>0.6.0</version>
+          <purl>pkg:cargo/pks-db@0.6.0?download_url=file://.#src/bin/bench_vector.rs</purl>
+        </component>
+        <component type="application" bom-ref="path+file:///D:/UGit/nnd-all/pks-db#0.6.0 bin-target-3">
+          <name>benchmark</name>
+          <version>0.6.0</version>
+          <purl>pkg:cargo/pks-db@0.6.0?download_url=file://.#src/bin/benchmark.rs</purl>
+        </component>
+        <component type="application" bom-ref="path+file:///D:/UGit/nnd-all/pks-db#0.6.0 bin-target-4">
+          <name>pks-cli</name>
+          <version>0.6.0</version>
+          <purl>pkg:cargo/pks-db@0.6.0?download_url=file://.#src/cli/main.rs</purl>
+        </component>
+        <component type="application" bom-ref="path+file:///D:/UGit/nnd-all/pks-db#0.6.0 bin-target-5">
+          <name>pks-db</name>
+          <version>0.6.0</version>
+          <purl>pkg:cargo/pks-db@0.6.0?download_url=file://.#src/main.rs</purl>
+        </component>
+        <component type="application" bom-ref="path+file:///D:/UGit/nnd-all/pks-db#0.6.0 bin-target-6">
+          <name>quick_bench</name>
+          <version>0.6.0</version>
+          <purl>pkg:cargo/pks-db@0.6.0?download_url=file://.#src/bin/quick_bench.rs</purl>
+        </component>
+        <component type="application" bom-ref="path+file:///D:/UGit/nnd-all/pks-db#0.6.0 bin-target-7">
+          <name>sm9_benchmark</name>
+          <version>0.6.0</version>
+          <purl>pkg:cargo/pks-db@0.6.0?download_url=file://.#src/bin/sm9_benchmark.rs</purl>
+        </component>
+        <component type="application" bom-ref="path+file:///D:/UGit/nnd-all/pks-db#0.6.0 bin-target-8">
+          <name>test_10k</name>
+          <version>0.6.0</version>
+          <purl>pkg:cargo/pks-db@0.6.0?download_url=file://.#src/bin/test_10k.rs</purl>
+        </component>
+        <component type="application" bom-ref="path+file:///D:/UGit/nnd-all/pks-db#0.6.0 bin-target-9">
+          <name>test_multi_engine</name>
+          <version>0.6.0</version>
+          <purl>pkg:cargo/pks-db@0.6.0?download_url=file://.#src/bin/test_multi_engine.rs</purl>
+        </component>
+        <component type="application" bom-ref="path+file:///D:/UGit/nnd-all/pks-db#0.6.0 bin-target-10">
+          <name>test_output</name>
+          <version>0.6.0</version>
+          <purl>pkg:cargo/pks-db@0.6.0?download_url=file://.#src/bin/test_output.rs</purl>
+        </component>
+        <component type="application" bom-ref="path+file:///D:/UGit/nnd-all/pks-db#0.6.0 bin-target-11">
+          <name>test_real_data</name>
+          <version>0.6.0</version>
+          <purl>pkg:cargo/pks-db@0.6.0?download_url=file://.#src/bin/test_real_data.rs</purl>
+        </component>
+      </components>
+    </component>
+    <properties>
+      <property name="cdx:rustc:sbom:target:triple">x86_64-pc-windows-msvc</property>
+    </properties>
+  </metadata>
+  <components>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#aho-corasick@1.1.4">
+      <author>Andrew Gallant &lt;jamslam@gmail.com&gt;</author>
+      <name>aho-corasick</name>
+      <version>1.1.4</version>
+      <description>Fast multiple substring searching.</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">ddd31a130427c27518df266943a5308ed92d4b226cc639f5a8f1002816174301</hash>
+      </hashes>
+      <licenses>
+        <expression>Unlicense OR MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/aho-corasick@1.1.4</purl>
+      <externalReferences>
+        <reference type="website">
+          <url>https://github.com/BurntSushi/aho-corasick</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/BurntSushi/aho-corasick</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#anyhow@1.0.102">
+      <author>David Tolnay &lt;dtolnay@gmail.com&gt;</author>
+      <name>anyhow</name>
+      <version>1.0.102</version>
+      <description>Flexible concrete Error type built on std::error::Error</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">7f202df86484c868dbad7eaa557ef785d5c66295e41b460ef922eca0723b842c</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/anyhow@1.0.102</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/anyhow</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/dtolnay/anyhow</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#arc-swap@1.9.1">
+      <author>Michal 'vorner' Vaner &lt;vorner@vorner.cz&gt;</author>
+      <name>arc-swap</name>
+      <version>1.9.1</version>
+      <description>Atomically swappable Arc</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">6a3a1fd6f75306b68087b831f025c712524bcb19aad54e557b1129cfa0a2b207</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/arc-swap@1.9.1</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/arc-swap</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/vorner/arc-swap</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#arrayvec@0.7.6">
+      <author>bluss</author>
+      <name>arrayvec</name>
+      <version>0.7.6</version>
+      <description>A vector with fixed capacity, backed by an array (it can be stored on the stack too). Implements fixed capacity ArrayVec and ArrayString.</description>
+      <scope>excluded</scope>
+      <hashes>
+        <hash alg="SHA-256">7c02d123df017efcdfbd739ef81735b36c5ba83ec3c59c80a9d7ecc718f92e50</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/arrayvec@0.7.6</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/arrayvec/</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/bluss/arrayvec</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#ash@0.38.0+1.3.281">
+      <author>Maik Klein &lt;maikklein@googlemail.com&gt;, Benjamin Saunders &lt;ben.e.saunders@gmail.com&gt;, Marijn Suijten &lt;marijn@traverseresearch.nl&gt;</author>
+      <name>ash</name>
+      <version>0.38.0+1.3.281</version>
+      <description>Vulkan bindings for Rust</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">0bb44936d800fea8f016d7f2311c6a4f97aebd5dc86f09906139ec848cf3a46f</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/ash@0.38.0+1.3.281</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/ash-rs/ash</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#autocfg@1.5.1">
+      <author>Josh Stone &lt;cuviper@gmail.com&gt;</author>
+      <name>autocfg</name>
+      <version>1.5.1</version>
+      <description>Automatic cfg for Rust compiler features</description>
+      <scope>excluded</scope>
+      <hashes>
+        <hash alg="SHA-256">f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53</hash>
+      </hashes>
+      <licenses>
+        <expression>Apache-2.0 OR MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/autocfg@1.5.1</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/autocfg/</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/cuviper/autocfg</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#bincode@1.3.3">
+      <author>Ty Overby &lt;ty@pre-alpha.com&gt;, Francesco Mazzoli &lt;f@mazzo.li&gt;, David Tolnay &lt;dtolnay@gmail.com&gt;, Zoey Riordan &lt;zoey@dos.cafe&gt;</author>
+      <name>bincode</name>
+      <version>1.3.3</version>
+      <description>A binary serialization / deserialization strategy that uses Serde for transforming structs into bytes and vice versa!</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">b1f45e9417d87227c7a56d22e471c6206462cba514c7590c09aff4cf6d1ddcad</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/bincode@1.3.3</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/bincode</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/servo/bincode</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#bit-set@0.8.0">
+      <author>Alexis Beingessner &lt;a.beingessner@gmail.com&gt;</author>
+      <name>bit-set</name>
+      <version>0.8.0</version>
+      <description>A set of bits</description>
+      <scope>excluded</scope>
+      <hashes>
+        <hash alg="SHA-256">08807e080ed7f9d5433fa9b275196cfc35414f66a0c79d864dc51a0d825231a3</hash>
+      </hashes>
+      <licenses>
+        <expression>Apache-2.0 OR MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/bit-set@0.8.0</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/bit-set/</url>
+        </reference>
+        <reference type="website">
+          <url>https://github.com/contain-rs/bit-set</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/contain-rs/bit-set</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#bit-vec@0.8.0">
+      <author>Alexis Beingessner &lt;a.beingessner@gmail.com&gt;</author>
+      <name>bit-vec</name>
+      <version>0.8.0</version>
+      <description>A vector of bits</description>
+      <scope>excluded</scope>
+      <hashes>
+        <hash alg="SHA-256">5e764a1d40d510daf35e07be9eb06e75770908c27d411ee6c92109c9840eaaf7</hash>
+      </hashes>
+      <licenses>
+        <expression>Apache-2.0 OR MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/bit-vec@0.8.0</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/bit-vec/</url>
+        </reference>
+        <reference type="website">
+          <url>https://github.com/contain-rs/bit-vec</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/contain-rs/bit-vec</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#bitflags@2.12.1">
+      <author>The Rust Project Developers</author>
+      <name>bitflags</name>
+      <version>2.12.1</version>
+      <description>A macro to generate structures which behave like bitflags. </description>
+      <scope>excluded</scope>
+      <hashes>
+        <hash alg="SHA-256">84d7ced0ae9557296835c32bf1b1e02b44c746701f898460fb000d7eaa84f00a</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/bitflags@2.12.1</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/bitflags</url>
+        </reference>
+        <reference type="website">
+          <url>https://github.com/bitflags/bitflags</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/bitflags/bitflags</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#block-buffer@0.10.4">
+      <author>RustCrypto Developers</author>
+      <name>block-buffer</name>
+      <version>0.10.4</version>
+      <description>Buffer type for block processing of data</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">3078c7629b62d3f0439517fa394996acacc5cbc91c5a20d8c658e77abd503a71</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/block-buffer@0.10.4</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/block-buffer</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/RustCrypto/utils</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#cc@1.2.63">
+      <author>Alex Crichton &lt;alex@alexcrichton.com&gt;</author>
+      <name>cc</name>
+      <version>1.2.63</version>
+      <description>A build-time dependency for Cargo build scripts to assist in invoking the native C compiler to compile native C code into a static archive to be linked into Rust code. </description>
+      <scope>excluded</scope>
+      <hashes>
+        <hash alg="SHA-256">556e016178bb5662a08681bbe0f00f8e17631781a4dfc8c45e466e4b185ec27f</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/cc@1.2.63</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/cc</url>
+        </reference>
+        <reference type="website">
+          <url>https://github.com/rust-lang/cc-rs</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/rust-lang/cc-rs</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#cfg-if@1.0.4">
+      <author>Alex Crichton &lt;alex@alexcrichton.com&gt;</author>
+      <name>cfg-if</name>
+      <version>1.0.4</version>
+      <description>A macro to ergonomically define an item depending on a large number of #[cfg] parameters. Structured like an if-else chain, the first matching branch is the item that gets emitted. </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/cfg-if@1.0.4</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/rust-lang/cfg-if</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#cfg_aliases@0.2.1">
+      <author>Zicklag &lt;zicklag@katharostech.com&gt;</author>
+      <name>cfg_aliases</name>
+      <version>0.2.1</version>
+      <description>A tiny utility to help save you a lot of effort with long winded `#[cfg()]` checks.</description>
+      <scope>excluded</scope>
+      <hashes>
+        <hash alg="SHA-256">613afe47fcd5fac7ccf1db93babcb082c5994d996f20b8b159f2ad1658eb5724</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/cfg_aliases@0.2.1</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/cfg_aliases</url>
+        </reference>
+        <reference type="website">
+          <url>https://github.com/katharostech/cfg_aliases</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/katharostech/cfg_aliases</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#cmov@0.5.4">
+      <author>RustCrypto Developers</author>
+      <name>cmov</name>
+      <version>0.5.4</version>
+      <description>Conditional move CPU intrinsics which are guaranteed on major platforms (ARM32/ARM64, x86/x86_64, RISC-V) to execute in constant-time and not be rewritten as branches by the compiler. Provides wrappers for the CMOV family of instructions on x86/x86_64 and CSEL on AArch64, along with a portable "best-effort" pure Rust fallback implementation. </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a</hash>
+      </hashes>
+      <licenses>
+        <expression>Apache-2.0 OR MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/cmov@0.5.4</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/cmov</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/RustCrypto/utils</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#codespan-reporting@0.11.1">
+      <author>Brendan Zabarauskas &lt;bjzaba@yahoo.com.au&gt;</author>
+      <name>codespan-reporting</name>
+      <version>0.11.1</version>
+      <description>Beautiful diagnostic reporting for text-based programming languages</description>
+      <scope>excluded</scope>
+      <hashes>
+        <hash alg="SHA-256">3538270d33cc669650c4b093848450d380def10c331d38c768e34cac80576e6e</hash>
+      </hashes>
+      <licenses>
+        <expression>Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/codespan-reporting@0.11.1</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/codespan-reporting</url>
+        </reference>
+        <reference type="website">
+          <url>https://github.com/brendanzab/codespan</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/brendanzab/codespan</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#cpubits@0.1.1">
+      <author>RustCrypto Developers</author>
+      <name>cpubits</name>
+      <version>0.1.1</version>
+      <description>Compile-time detection heuristics for the optimal word size to use for the target CPU, which in some cases may differ from its address size a.k.a. `target_pointer_width`. Implemented as `macro_rules!` </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">15b85f9c39137c3a891689859392b1bd49812121d0d61c9caf00d46ed5ce06ae</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/cpubits@0.1.1</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/cpubits</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/RustCrypto/utils</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#cpufeatures@0.2.17">
+      <author>RustCrypto Developers</author>
+      <name>cpufeatures</name>
+      <version>0.2.17</version>
+      <description>Lightweight runtime CPU feature detection for aarch64, loongarch64, and x86/x86_64 targets,  with no_std support and support for mobile targets including Android and iOS </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/cpufeatures@0.2.17</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/cpufeatures</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/RustCrypto/utils</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#crc32fast@1.5.0">
+      <author>Sam Rijs &lt;srijs@airpost.net&gt;, Alex Crichton &lt;alex@alexcrichton.com&gt;</author>
+      <name>crc32fast</name>
+      <version>1.5.0</version>
+      <description>Fast, SIMD-accelerated CRC32 (IEEE) checksum computation</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">9481c1c90cbf2ac953f07c8d4a58aa3945c425b7185c9154d67a65e4230da511</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/crc32fast@1.5.0</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/srijs/rust-crc32fast</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#crossbeam-channel@0.5.15">
+      <name>crossbeam-channel</name>
+      <version>0.5.15</version>
+      <description>Multi-producer multi-consumer channels for message passing</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">82b8f8f868b36967f9606790d1903570de9ceaf870a7bf9fbbd3016d636a2cb2</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/crossbeam-channel@0.5.15</purl>
+      <externalReferences>
+        <reference type="website">
+          <url>https://github.com/crossbeam-rs/crossbeam/tree/master/crossbeam-channel</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/crossbeam-rs/crossbeam</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#crossbeam-deque@0.8.6">
+      <name>crossbeam-deque</name>
+      <version>0.8.6</version>
+      <description>Concurrent work-stealing deque</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">9dd111b7b7f7d55b72c0a6ae361660ee5853c9af73f70c3c2ef6858b950e2e51</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/crossbeam-deque@0.8.6</purl>
+      <externalReferences>
+        <reference type="website">
+          <url>https://github.com/crossbeam-rs/crossbeam/tree/master/crossbeam-deque</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/crossbeam-rs/crossbeam</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#crossbeam-epoch@0.9.18">
+      <name>crossbeam-epoch</name>
+      <version>0.9.18</version>
+      <description>Epoch-based garbage collection</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">5b82ac4a3c2ca9c3460964f020e1402edd5753411d7737aa39c3714ad1b5420e</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/crossbeam-epoch@0.9.18</purl>
+      <externalReferences>
+        <reference type="website">
+          <url>https://github.com/crossbeam-rs/crossbeam/tree/master/crossbeam-epoch</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/crossbeam-rs/crossbeam</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#crossbeam-utils@0.8.21">
+      <name>crossbeam-utils</name>
+      <version>0.8.21</version>
+      <description>Utilities for concurrent programming</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">d0a5c400df2834b80a4c3327b3aad3a4c4cd4de0629063962b03235697506a28</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/crossbeam-utils@0.8.21</purl>
+      <externalReferences>
+        <reference type="website">
+          <url>https://github.com/crossbeam-rs/crossbeam/tree/master/crossbeam-utils</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/crossbeam-rs/crossbeam</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#crypto-bigint@0.7.3">
+      <author>RustCrypto Developers</author>
+      <name>crypto-bigint</name>
+      <version>0.7.3</version>
+      <description>Pure Rust implementation of a big integer library which has been designed from the ground-up for use in cryptographic applications. Provides constant-time, no_std-friendly implementations of modern formulas using const generics. </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">42a0d26b245348befa0c121944541476763dcc46ede886c88f9d12e1697d27c3</hash>
+      </hashes>
+      <licenses>
+        <expression>Apache-2.0 OR MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/crypto-bigint@0.7.3</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/RustCrypto/crypto-bigint</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#crypto-common@0.1.7">
+      <author>RustCrypto Developers</author>
+      <name>crypto-common</name>
+      <version>0.1.7</version>
+      <description>Common cryptographic traits</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">78c8292055d1c1df0cce5d180393dc8cce0abec0a7102adb6c7b1eef6016d60a</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/crypto-common@0.1.7</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/crypto-common</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/RustCrypto/traits</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#ctutils@0.4.2">
+      <author>RustCrypto Developers</author>
+      <name>ctutils</name>
+      <version>0.4.2</version>
+      <description>Constant-time utility library with selection and equality testing support targeting cryptographic applications. Supports `const fn` where appropriate. Built on the `cmov` crate which provides architecture-specific predication intrinsics. Heavily inspired by the `subtle` crate. </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">7d5515a3834141de9eafb9717ad39eea8247b5674e6066c404e8c4b365d2a29e</hash>
+      </hashes>
+      <licenses>
+        <expression>Apache-2.0 OR MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/ctutils@0.4.2</purl>
+      <externalReferences>
+        <reference type="website">
+          <url>https://github.com/RustCrypto/utils/tree/master/ctselect</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/RustCrypto/utils</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#dashmap@6.2.1">
+      <author>Acrimon &lt;joel.wejdenstal@gmail.com&gt;</author>
+      <name>dashmap</name>
+      <version>6.2.1</version>
+      <description>Blazing fast concurrent HashMap for Rust.</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">e6361d5c062261c78a176addb82d4c821ae42bed6089de0e12603cd25de2059c</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/dashmap@6.2.1</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/dashmap</url>
+        </reference>
+        <reference type="website">
+          <url>https://github.com/xacrimon/dashmap</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/xacrimon/dashmap</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#digest@0.10.7">
+      <author>RustCrypto Developers</author>
+      <name>digest</name>
+      <version>0.10.7</version>
+      <description>Traits for cryptographic hash functions and message authentication codes</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/digest@0.10.7</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/digest</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/RustCrypto/traits</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#either@1.16.0">
+      <name>either</name>
+      <version>1.16.0</version>
+      <description>The enum `Either` with variants `Left` and `Right` is a general purpose sum type with two cases. </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">91622ff5e7162018101f2fea40d6ebf4a78bbe5a49736a2020649edf9693679e</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/either@1.16.0</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/either/1/</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/rayon-rs/either</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#equivalent@1.0.2">
+      <name>equivalent</name>
+      <version>1.0.2</version>
+      <description>Traits for key comparison in maps.</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f</hash>
+      </hashes>
+      <licenses>
+        <expression>Apache-2.0 OR MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/equivalent@1.0.2</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/indexmap-rs/equivalent</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#fastrand@2.4.1">
+      <author>Stjepan Glavina &lt;stjepang@gmail.com&gt;</author>
+      <name>fastrand</name>
+      <version>2.4.1</version>
+      <description>A simple and fast random number generator</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">9f1f227452a390804cdb637b74a86990f2a7d7ba4b7d5693aac9b4dd6defd8d6</hash>
+      </hashes>
+      <licenses>
+        <expression>Apache-2.0 OR MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/fastrand@2.4.1</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/smol-rs/fastrand</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#find-msvc-tools@0.1.9">
+      <name>find-msvc-tools</name>
+      <version>0.1.9</version>
+      <description>Find windows-specific tools, read MSVC versions from the registry and from COM interfaces</description>
+      <scope>excluded</scope>
+      <hashes>
+        <hash alg="SHA-256">5baebc0774151f905a1a2cc41989300b1e6fbb29aff0ceffa1064fdd3088d582</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/find-msvc-tools@0.1.9</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/find-msvc-tools</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/rust-lang/cc-rs</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#generic-array@0.14.7">
+      <author>Bartłomiej Kamiński &lt;fizyk20@gmail.com&gt;, Aaron Trent &lt;novacrazy@gmail.com&gt;</author>
+      <name>generic-array</name>
+      <version>0.14.7</version>
+      <description>Generic types implementing functionality of arrays</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/generic-array@0.14.7</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>http://fizyk20.github.io/generic-array/generic_array/</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/fizyk20/generic-array.git</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#getrandom@0.3.4">
+      <author>The Rand Project Developers</author>
+      <name>getrandom</name>
+      <version>0.3.4</version>
+      <description>A small cross-platform library for retrieving random data from system source</description>
+      <scope>excluded</scope>
+      <hashes>
+        <hash alg="SHA-256">899def5c37c4fd7b2664648c28120ecec138e4d395b459e5ca34f9cce2dd77fd</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/getrandom@0.3.4</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/getrandom</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/rust-random/getrandom</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#getrandom@0.4.2">
+      <author>The Rand Project Developers</author>
+      <name>getrandom</name>
+      <version>0.4.2</version>
+      <description>A small cross-platform library for retrieving random data from system source</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">0de51e6874e94e7bf76d726fc5d13ba782deca734ff60d5bb2fb2607c7406555</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/getrandom@0.4.2</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/getrandom</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/rust-random/getrandom</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#gmcrypto-core@1.8.0">
+      <name>gmcrypto-core</name>
+      <version>1.8.0</version>
+      <description>Constant-time-designed pure-Rust SM2/SM3/SM4 primitives (no_std + alloc) with an in-CI dudect timing-leak regression harness</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">0c8878f9c89098ebda40a866d2a1d4cea57528236bccd48e310ee6253e44bc56</hash>
+      </hashes>
+      <licenses>
+        <expression>Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/gmcrypto-core@1.8.0</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/frankxue831/gm-crypto-rs</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#gmcrypto-simd@1.8.0">
+      <name>gmcrypto-simd</name>
+      <version>1.8.0</version>
+      <description>SIMD backends for gmcrypto-core — AVX2 (x86_64) and NEON (aarch64) packed bitsliced SM4 S-box, quarantined to keep `gmcrypto-core` `unsafe_code = forbid`</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">80c7afe056836bc3ddf3b3753fac43158d760d639c301904e5cb6e14bb362579</hash>
+      </hashes>
+      <licenses>
+        <expression>Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/gmcrypto-simd@1.8.0</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/frankxue831/gm-crypto-rs</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#hashbrown@0.14.5">
+      <author>Amanieu d'Antras &lt;amanieu@gmail.com&gt;</author>
+      <name>hashbrown</name>
+      <version>0.14.5</version>
+      <description>A Rust port of Google's SwissTable hash map</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">e5274423e17b7c9fc20b6e7e208532f9b19825d82dfd615708b70edd83df41f1</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/hashbrown@0.14.5</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/rust-lang/hashbrown</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#hashbrown@0.17.1">
+      <name>hashbrown</name>
+      <version>0.17.1</version>
+      <description>A Rust port of Google's SwissTable hash map</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/hashbrown@0.17.1</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/rust-lang/hashbrown</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#heck@0.5.0">
+      <name>heck</name>
+      <version>0.5.0</version>
+      <description>heck is a case conversion library.</description>
+      <scope>excluded</scope>
+      <hashes>
+        <hash alg="SHA-256">2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/heck@0.5.0</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/withoutboats/heck</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#hybrid-array@0.4.12">
+      <author>RustCrypto Developers</author>
+      <name>hybrid-array</name>
+      <version>0.4.12</version>
+      <description>Hybrid typenum-based and const generic array types designed to provide the flexibility of typenum-based expressions while also allowing interoperability and a transition path to const generics </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">9155a582abd142abc056962c29e3ce5ff2ad5469f4246b537ed42c5deba857da</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/hybrid-array@0.4.12</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/hybrid-array</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/RustCrypto/hybrid-array</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#indexmap@2.14.0">
+      <name>indexmap</name>
+      <version>2.14.0</version>
+      <description>A hash table with consistent order and fast iteration.</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">d466e9454f08e4a911e14806c24e16fba1b4c121d1ea474396f396069cf949d9</hash>
+      </hashes>
+      <licenses>
+        <expression>Apache-2.0 OR MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/indexmap@2.14.0</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/indexmap/</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/indexmap-rs/indexmap</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#itoa@1.0.18">
+      <author>David Tolnay &lt;dtolnay@gmail.com&gt;</author>
+      <name>itoa</name>
+      <version>1.0.18</version>
+      <description>Fast integer primitive to string conversion</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/itoa@1.0.18</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/itoa</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/dtolnay/itoa</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#jobserver@0.1.34">
+      <author>Alex Crichton &lt;alex@alexcrichton.com&gt;</author>
+      <name>jobserver</name>
+      <version>0.1.34</version>
+      <description>An implementation of the GNU Make jobserver for Rust. </description>
+      <scope>excluded</scope>
+      <hashes>
+        <hash alg="SHA-256">9afb3de4395d6b3e67a780b6de64b51c978ecf11cb9a462c66be7d4ca9039d33</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/jobserver@0.1.34</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/jobserver</url>
+        </reference>
+        <reference type="website">
+          <url>https://github.com/rust-lang/jobserver-rs</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/rust-lang/jobserver-rs</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#lazy_static@1.5.0">
+      <author>Marvin Löbel &lt;loebel.marvin@gmail.com&gt;</author>
+      <name>lazy_static</name>
+      <version>1.5.0</version>
+      <description>A macro for declaring lazily evaluated statics in Rust.</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">bbd2bcb4c963f2ddae06a2efc7e9f3591312473c50c6685e1f298068316e66fe</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/lazy_static@1.5.0</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/lazy_static</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/rust-lang-nursery/lazy-static.rs</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#libloading@0.8.9">
+      <author>Simonas Kazlauskas &lt;libloading@kazlauskas.me&gt;</author>
+      <name>libloading</name>
+      <version>0.8.9</version>
+      <description>Bindings around the platform's dynamic library loading primitives with greatly improved memory safety.</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55</hash>
+      </hashes>
+      <licenses>
+        <expression>ISC</expression>
+      </licenses>
+      <purl>pkg:cargo/libloading@0.8.9</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/libloading/</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/nagisa/rust_libloading/</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#lock_api@0.4.14">
+      <author>Amanieu d'Antras &lt;amanieu@gmail.com&gt;</author>
+      <name>lock_api</name>
+      <version>0.4.14</version>
+      <description>Wrappers to create fully-featured Mutex and RwLock types. Compatible with no_std.</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/lock_api@0.4.14</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/Amanieu/parking_lot</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#log@0.4.31">
+      <author>The Rust Project Developers</author>
+      <name>log</name>
+      <version>0.4.31</version>
+      <description>A lightweight logging facade for Rust </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">113b30b4cd05f7c06868fdb2854f66a7b9fece9a48425351cd532e810d74024f</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/log@0.4.31</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/log</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/rust-lang/log</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#lz4_flex@0.11.6">
+      <author>Pascal Seitz &lt;pascal.seitz@gmail.com&gt;, Arthur Silva &lt;arthurprs@gmail.com&gt;, ticki &lt;Ticki@users.noreply.github.com&gt;</author>
+      <name>lz4_flex</name>
+      <version>0.11.6</version>
+      <description>Fastest LZ4 implementation in Rust, no unsafe by default.</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">373f5eceeeab7925e0c1098212f2fbc4d416adec9d35051a6ab251e824c1854a</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/lz4_flex@0.11.6</purl>
+      <externalReferences>
+        <reference type="website">
+          <url>https://github.com/pseitz/lz4_flex</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/pseitz/lz4_flex</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#matchers@0.2.0">
+      <author>Eliza Weisman &lt;eliza@buoyant.io&gt;</author>
+      <name>matchers</name>
+      <version>0.2.0</version>
+      <description>Regex matching on character and byte streams. </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">d1525a2a28c7f4fa0fc98bb91ae755d1e2d1505079e05539e35bc876b5d65ae9</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/matchers@0.2.0</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/matchers/</url>
+        </reference>
+        <reference type="website">
+          <url>https://github.com/hawkw/matchers</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/hawkw/matchers</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#memchr@2.8.1">
+      <author>Andrew Gallant &lt;jamslam@gmail.com&gt;, bluss</author>
+      <name>memchr</name>
+      <version>2.8.1</version>
+      <description>Provides extremely fast (uses SIMD on x86_64, aarch64 and wasm32) routines for 1, 2 or 3 byte search and single substring search. </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">6b947ae49db0d222b1dbc6b113ce7248a3fc3a6ca21b696717bfc000ba4484d8</hash>
+      </hashes>
+      <licenses>
+        <expression>Unlicense OR MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/memchr@2.8.1</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/memchr/</url>
+        </reference>
+        <reference type="website">
+          <url>https://github.com/BurntSushi/memchr</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/BurntSushi/memchr</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#memmap2@0.9.10">
+      <author>Dan Burkert &lt;dan@danburkert.com&gt;, Yevhenii Reizner &lt;razrfalcon@gmail.com&gt;, The Contributors</author>
+      <name>memmap2</name>
+      <version>0.9.10</version>
+      <description>Cross-platform Rust API for memory-mapped file IO</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">714098028fe011992e1c3962653c96b2d578c4b4bce9036e15ff220319b1e0e3</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/memmap2@0.9.10</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/memmap2</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/RazrFalcon/memmap2-rs</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#mio@1.2.1">
+      <author>Carl Lerche &lt;me@carllerche.com&gt;, Thomas de Zeeuw &lt;thomasdezeeuw@gmail.com&gt;, Tokio Contributors &lt;team@tokio.rs&gt;</author>
+      <name>mio</name>
+      <version>1.2.1</version>
+      <description>Lightweight non-blocking I/O.</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">02bd0af71c67b473010cbbc60715ee815645a4dc942899111f494b4b737d6fda</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/mio@1.2.1</purl>
+      <externalReferences>
+        <reference type="website">
+          <url>https://github.com/tokio-rs/mio</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/tokio-rs/mio</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#moka@0.12.15">
+      <name>moka</name>
+      <version>0.12.15</version>
+      <description>A fast and concurrent cache library inspired by Java Caffeine</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">957228ad12042ee839f93c8f257b62b4c0ab5eaae1d4fa60de53b27c9d7c5046</hash>
+      </hashes>
+      <licenses>
+        <expression>(MIT OR Apache-2.0) AND Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/moka@0.12.15</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/moka/</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/moka-rs/moka</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#naga@24.0.0">
+      <author>gfx-rs developers</author>
+      <name>naga</name>
+      <version>24.0.0</version>
+      <description>Shader translator and validator. Part of the wgpu project</description>
+      <scope>excluded</scope>
+      <hashes>
+        <hash alg="SHA-256">e380993072e52eef724eddfcde0ed013b0c023c3f0417336ed041aa9f076994e</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/naga@24.0.0</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/gfx-rs/wgpu/tree/trunk/naga</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#nu-ansi-term@0.50.3">
+      <author>ogham@bsago.me, Ryan Scheel (Havvy) &lt;ryan.havvy@gmail.com&gt;, Josh Triplett &lt;josh@joshtriplett.org&gt;, The Nushell Project Developers</author>
+      <name>nu-ansi-term</name>
+      <version>0.50.3</version>
+      <description>Library for ANSI terminal colors and styles (bold, underline)</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/nu-ansi-term@0.50.3</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/nushell/nu-ansi-term</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#num-traits@0.2.19">
+      <author>The Rust Project Developers</author>
+      <name>num-traits</name>
+      <version>0.2.19</version>
+      <description>Numeric traits for generic mathematics</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/num-traits@0.2.19</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/num-traits</url>
+        </reference>
+        <reference type="website">
+          <url>https://github.com/rust-num/num-traits</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/rust-num/num-traits</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#once_cell@1.21.4">
+      <author>Aleksey Kladov &lt;aleksey.kladov@gmail.com&gt;</author>
+      <name>once_cell</name>
+      <version>1.21.4</version>
+      <description>Single assignment cells and lazy values.</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/once_cell@1.21.4</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/once_cell</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/matklad/once_cell</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#parking_lot@0.12.5">
+      <author>Amanieu d'Antras &lt;amanieu@gmail.com&gt;</author>
+      <name>parking_lot</name>
+      <version>0.12.5</version>
+      <description>More compact and efficient implementations of the standard synchronization primitives.</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/parking_lot@0.12.5</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/Amanieu/parking_lot</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#parking_lot_core@0.9.12">
+      <author>Amanieu d'Antras &lt;amanieu@gmail.com&gt;</author>
+      <name>parking_lot_core</name>
+      <version>0.9.12</version>
+      <description>An advanced API for creating custom synchronization primitives.</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">2621685985a2ebf1c516881c026032ac7deafcda1a2c9b7850dc81e3dfcb64c1</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/parking_lot_core@0.9.12</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/Amanieu/parking_lot</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#pin-project-lite@0.2.17">
+      <name>pin-project-lite</name>
+      <version>0.2.17</version>
+      <description>A lightweight version of pin-project written with declarative macros. </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd</hash>
+      </hashes>
+      <licenses>
+        <expression>Apache-2.0 OR MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/pin-project-lite@0.2.17</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/taiki-e/pin-project-lite</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#pkg-config@0.3.33">
+      <author>Alex Crichton &lt;alex@alexcrichton.com&gt;</author>
+      <name>pkg-config</name>
+      <version>0.3.33</version>
+      <description>A library to run the pkg-config system tool at build time in order to be used in Cargo build scripts. </description>
+      <scope>excluded</scope>
+      <hashes>
+        <hash alg="SHA-256">19f132c84eca552bf34cab8ec81f1c1dcc229b811638f9d283dceabe58c5569e</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/pkg-config@0.3.33</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/pkg-config</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/rust-lang/pkg-config-rs</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#portable-atomic@1.13.1">
+      <name>portable-atomic</name>
+      <version>1.13.1</version>
+      <description>Portable atomic types including support for 128-bit atomics, atomic float, etc. </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">c33a9471896f1c69cecef8d20cbe2f7accd12527ce60845ff44c153bb2a21b49</hash>
+      </hashes>
+      <licenses>
+        <expression>Apache-2.0 OR MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/portable-atomic@1.13.1</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/taiki-e/portable-atomic</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#pp-rs@0.2.1">
+      <author>pp-rs Developers</author>
+      <name>pp-rs</name>
+      <version>0.2.1</version>
+      <description>Shader preprocessor</description>
+      <scope>excluded</scope>
+      <hashes>
+        <hash alg="SHA-256">bb458bb7f6e250e6eb79d5026badc10a3ebb8f9a15d1fff0f13d17c71f4d6dee</hash>
+      </hashes>
+      <licenses>
+        <expression>BSD-3-Clause</expression>
+      </licenses>
+      <purl>pkg:cargo/pp-rs@0.2.1</purl>
+      <externalReferences>
+        <reference type="website">
+          <url>https://github.com/Kangz/glslpp-rs</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/Kangz/glslpp-rs</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#proc-macro2@1.0.106">
+      <author>David Tolnay &lt;dtolnay@gmail.com&gt;, Alex Crichton &lt;alex@alexcrichton.com&gt;</author>
+      <name>proc-macro2</name>
+      <version>1.0.106</version>
+      <description>A substitute implementation of the compiler's `proc_macro` API to decouple token-based libraries from the procedural macro use case.</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">8fd00f0bb2e90d81d1044c2b32617f68fcb9fa3bb7640c23e9c748e53fb30934</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/proc-macro2@1.0.106</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/proc-macro2</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/dtolnay/proc-macro2</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#quote@1.0.45">
+      <author>David Tolnay &lt;dtolnay@gmail.com&gt;</author>
+      <name>quote</name>
+      <version>1.0.45</version>
+      <description>Quasi-quoting macro quote!(...)</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">41f2619966050689382d2b44f664f4bc593e129785a36d6ee376ddf37259b924</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/quote@1.0.45</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/quote/</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/dtolnay/quote</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#rand_core@0.10.1">
+      <author>The Rand Project Developers</author>
+      <name>rand_core</name>
+      <version>0.10.1</version>
+      <description>Core random number generation traits and tools for implementation.</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/rand_core@0.10.1</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/rand_core</url>
+        </reference>
+        <reference type="website">
+          <url>https://rust-random.github.io/book</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/rust-random/rand_core</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#rayon-core@1.13.0">
+      <name>rayon-core</name>
+      <version>1.13.0</version>
+      <description>Core APIs for Rayon</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/rayon-core@1.13.0</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/rayon-core/</url>
+        </reference>
+        <reference type="other">
+          <url>rayon-core</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/rayon-rs/rayon</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#rayon@1.12.0">
+      <name>rayon</name>
+      <version>1.12.0</version>
+      <description>Simple work-stealing parallelism for Rust</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">fb39b166781f92d482534ef4b4b1b2568f42613b53e5b6c160e24cfbfa30926d</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/rayon@1.12.0</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/rayon/</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/rayon-rs/rayon</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#regex-automata@0.4.14">
+      <author>The Rust Project Developers, Andrew Gallant &lt;jamslam@gmail.com&gt;</author>
+      <name>regex-automata</name>
+      <version>0.4.14</version>
+      <description>Automata construction and matching using regular expressions.</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">6e1dd4122fc1595e8162618945476892eefca7b88c52820e74af6262213cae8f</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/regex-automata@0.4.14</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/regex-automata</url>
+        </reference>
+        <reference type="website">
+          <url>https://github.com/rust-lang/regex/tree/master/regex-automata</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/rust-lang/regex</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#regex-syntax@0.8.10">
+      <author>The Rust Project Developers, Andrew Gallant &lt;jamslam@gmail.com&gt;</author>
+      <name>regex-syntax</name>
+      <version>0.8.10</version>
+      <description>A regular expression parser.</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">dc897dd8d9e8bd1ed8cdad82b5966c3e0ecae09fb1907d58efaa013543185d0a</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/regex-syntax@0.8.10</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/regex-syntax</url>
+        </reference>
+        <reference type="website">
+          <url>https://github.com/rust-lang/regex/tree/master/regex-syntax</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/rust-lang/regex</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#regex@1.12.3">
+      <author>The Rust Project Developers, Andrew Gallant &lt;jamslam@gmail.com&gt;</author>
+      <name>regex</name>
+      <version>1.12.3</version>
+      <description>An implementation of regular expressions for Rust. This implementation uses finite automata and guarantees linear time matching on all inputs. </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">e10754a14b9137dd7b1e3e5b0493cc9171fdd105e0ab477f51b72e7f3ac0e276</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/regex@1.12.3</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/regex</url>
+        </reference>
+        <reference type="website">
+          <url>https://github.com/rust-lang/regex</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/rust-lang/regex</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#rustc-hash@1.1.0">
+      <author>The Rust Project Developers</author>
+      <name>rustc-hash</name>
+      <version>1.1.0</version>
+      <description>speed, non-cryptographic hash used in rustc</description>
+      <scope>excluded</scope>
+      <hashes>
+        <hash alg="SHA-256">08d43f7aa6b08d49f382cde6a7982047c3426db949b1424bc4b7ec9ae12c6ce2</hash>
+      </hashes>
+      <licenses>
+        <expression>Apache-2.0 OR MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/rustc-hash@1.1.0</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/rust-lang-nursery/rustc-hash</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#rustversion@1.0.22">
+      <author>David Tolnay &lt;dtolnay@gmail.com&gt;</author>
+      <name>rustversion</name>
+      <version>1.0.22</version>
+      <description>Conditional compilation according to rustc compiler version</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/rustversion@1.0.22</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/rustversion</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/dtolnay/rustversion</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#scopeguard@1.2.0">
+      <author>bluss</author>
+      <name>scopeguard</name>
+      <version>1.2.0</version>
+      <description>A RAII scope guard that will run a given closure when it goes out of scope, even if the code between panics (assuming unwinding panic).  Defines the macros `defer!`, `defer_on_unwind!`, `defer_on_success!` as shorthands for guards with one of the implemented strategies. </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/scopeguard@1.2.0</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/scopeguard/</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/bluss/scopeguard</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#serde@1.0.228">
+      <author>Erick Tryzelaar &lt;erick.tryzelaar@gmail.com&gt;, David Tolnay &lt;dtolnay@gmail.com&gt;</author>
+      <name>serde</name>
+      <version>1.0.228</version>
+      <description>A generic serialization/deserialization framework</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">9a8e94ea7f378bd32cbbd37198a4a91436180c5bb472411e48b5ec2e2124ae9e</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/serde@1.0.228</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/serde</url>
+        </reference>
+        <reference type="website">
+          <url>https://serde.rs</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/serde-rs/serde</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#serde_core@1.0.228">
+      <author>Erick Tryzelaar &lt;erick.tryzelaar@gmail.com&gt;, David Tolnay &lt;dtolnay@gmail.com&gt;</author>
+      <name>serde_core</name>
+      <version>1.0.228</version>
+      <description>Serde traits only, with no support for derive -- use the `serde` crate instead</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">41d385c7d4ca58e59fc732af25c3983b67ac852c1a25000afe1175de458b67ad</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/serde_core@1.0.228</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/serde_core</url>
+        </reference>
+        <reference type="website">
+          <url>https://serde.rs</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/serde-rs/serde</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#serde_derive@1.0.228">
+      <author>Erick Tryzelaar &lt;erick.tryzelaar@gmail.com&gt;, David Tolnay &lt;dtolnay@gmail.com&gt;</author>
+      <name>serde_derive</name>
+      <version>1.0.228</version>
+      <description>Macros 1.1 implementation of #[derive(Serialize, Deserialize)]</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">d540f220d3187173da220f885ab66608367b6574e925011a9353e4badda91d79</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/serde_derive@1.0.228</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://serde.rs/derive.html</url>
+        </reference>
+        <reference type="website">
+          <url>https://serde.rs</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/serde-rs/serde</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#serde_ignored@0.1.14">
+      <author>David Tolnay &lt;dtolnay@gmail.com&gt;</author>
+      <name>serde_ignored</name>
+      <version>0.1.14</version>
+      <description>Find out about keys that are ignored when deserializing data</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">115dffd5f3853e06e746965a20dcbae6ee747ae30b543d91b0e089668bb07798</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/serde_ignored@0.1.14</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/serde_ignored</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/dtolnay/serde-ignored</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.150">
+      <author>Erick Tryzelaar &lt;erick.tryzelaar@gmail.com&gt;, David Tolnay &lt;dtolnay@gmail.com&gt;</author>
+      <name>serde_json</name>
+      <version>1.0.150</version>
+      <description>A JSON serialization file format</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">e8014e44b4736ed0538adeecded0fce2a272f22dc9578a7eb6b2d9993c74cfb9</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/serde_json@1.0.150</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/serde_json</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/serde-rs/json</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#serde_spanned@0.6.9">
+      <name>serde_spanned</name>
+      <version>0.6.9</version>
+      <description>Serde-compatible spanned Value</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">bf41e0cfaf7226dca15e8197172c295a782857fcb97fad1808a166870dee75a3</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/serde_spanned@0.6.9</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/toml-rs/toml</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#sha2@0.10.9">
+      <author>RustCrypto Developers</author>
+      <name>sha2</name>
+      <version>0.10.9</version>
+      <description>Pure Rust implementation of the SHA-2 hash function family including SHA-224, SHA-256, SHA-384, and SHA-512. </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/sha2@0.10.9</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/sha2</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/RustCrypto/hashes</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#sharded-slab@0.1.7">
+      <author>Eliza Weisman &lt;eliza@buoyant.io&gt;</author>
+      <name>sharded-slab</name>
+      <version>0.1.7</version>
+      <description>A lock-free concurrent slab. </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">f40ca3c46823713e0d4209592e8d6e826aa57e928f09752619fc696c499637f6</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/sharded-slab@0.1.7</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/sharded-slab/</url>
+        </reference>
+        <reference type="website">
+          <url>https://github.com/hawkw/sharded-slab</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/hawkw/sharded-slab</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#shlex@2.0.1">
+      <author>comex &lt;comexk@gmail.com&gt;, Fenhl &lt;fenhl@fenhl.net&gt;, Adrian Taylor &lt;adetaylor@chromium.org&gt;, Alex Touchet &lt;alextouchet@outlook.com&gt;, Daniel Parks &lt;dp+git@oxidized.org&gt;, Garrett Berg &lt;googberg@gmail.com&gt;</author>
+      <name>shlex</name>
+      <version>2.0.1</version>
+      <description>Split a string into shell words, like Python's shlex.</description>
+      <scope>excluded</scope>
+      <hashes>
+        <hash alg="SHA-256">f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/shlex@2.0.1</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/comex/rust-shlex</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#smallvec@1.15.1">
+      <author>The Servo Project Developers</author>
+      <name>smallvec</name>
+      <version>1.15.1</version>
+      <description>'Small vector' optimization: store up to a small number of items on the stack</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">67b1b7a3b5fe4f1376887184045fcf45c69e92af734b7aaddc05fb777b6fbd03</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/smallvec@1.15.1</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/smallvec/</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/servo/rust-smallvec</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#snap@1.1.1">
+      <author>Andrew Gallant &lt;jamslam@gmail.com&gt;</author>
+      <name>snap</name>
+      <version>1.1.1</version>
+      <description>A pure Rust implementation of the Snappy compression algorithm. Includes streaming compression and decompression. </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">1b6b67fb9a61334225b5b790716f609cd58395f895b3fe8b328786812a40bc3b</hash>
+      </hashes>
+      <licenses>
+        <expression>BSD-3-Clause</expression>
+      </licenses>
+      <purl>pkg:cargo/snap@1.1.1</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/snap</url>
+        </reference>
+        <reference type="website">
+          <url>https://github.com/BurntSushi/rust-snappy</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/BurntSushi/rust-snappy</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#socket2@0.6.4">
+      <author>Alex Crichton &lt;alex@alexcrichton.com&gt;, Thomas de Zeeuw &lt;thomasdezeeuw@gmail.com&gt;</author>
+      <name>socket2</name>
+      <version>0.6.4</version>
+      <description>Utilities for handling networking sockets with a maximal amount of configuration possible intended. </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">52d1cfed4120b4d927bf7c0f86d2087a4a7d6027c906d9f9d525a80573b9be51</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/socket2@0.6.4</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/socket2</url>
+        </reference>
+        <reference type="website">
+          <url>https://github.com/rust-lang/socket2</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/rust-lang/socket2</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#spin@0.10.0">
+      <author>Mathijs van de Nes &lt;git@mathijs.vd-nes.nl&gt;, John Ericson &lt;git@JohnEricson.me&gt;, Joshua Barretto &lt;joshua.s.barretto@gmail.com&gt;</author>
+      <name>spin</name>
+      <version>0.10.0</version>
+      <description>Spin-based synchronization primitives</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">d5fe4ccb98d9c292d56fec89a5e07da7fc4cf0dc11e156b41793132775d3e591</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/spin@0.10.0</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/mvdnes/spin-rs.git</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#spirv@0.3.0+sdk-1.3.268.0">
+      <author>Lei Zhang &lt;antiagainst@gmail.com&gt;</author>
+      <name>spirv</name>
+      <version>0.3.0+sdk-1.3.268.0</version>
+      <description>Rust definition of SPIR-V structs and enums</description>
+      <scope>excluded</scope>
+      <hashes>
+        <hash alg="SHA-256">eda41003dc44290527a59b13432d4a0379379fa074b70174882adfbdfd917844</hash>
+      </hashes>
+      <licenses>
+        <expression>Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/spirv@0.3.0+sdk-1.3.268.0</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/spirv</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/gfx-rs/rspirv</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#strum@0.26.3">
+      <author>Peter Glotfelty &lt;peter.glotfelty@microsoft.com&gt;</author>
+      <name>strum</name>
+      <version>0.26.3</version>
+      <description>Helpful macros for working with enums and strings</description>
+      <scope>excluded</scope>
+      <hashes>
+        <hash alg="SHA-256">8fec0f0aef304996cf250b31b5a10dee7980c85da9d759361292b8bca5a18f06</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/strum@0.26.3</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/strum</url>
+        </reference>
+        <reference type="website">
+          <url>https://github.com/Peternator7/strum</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/Peternator7/strum</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#strum_macros@0.26.4">
+      <author>Peter Glotfelty &lt;peter.glotfelty@microsoft.com&gt;</author>
+      <name>strum_macros</name>
+      <version>0.26.4</version>
+      <description>Helpful macros for working with enums and strings</description>
+      <scope>excluded</scope>
+      <hashes>
+        <hash alg="SHA-256">4c6bee85a5a24955dc440386795aa378cd9cf82acd5f764469152d2270e581be</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/strum_macros@0.26.4</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/strum</url>
+        </reference>
+        <reference type="website">
+          <url>https://github.com/Peternator7/strum</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/Peternator7/strum</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#subtle@2.6.1">
+      <author>Isis Lovecruft &lt;isis@patternsinthevoid.net&gt;, Henry de Valence &lt;hdevalence@hdevalence.ca&gt;</author>
+      <name>subtle</name>
+      <version>2.6.1</version>
+      <description>Pure-Rust traits and utilities for constant-time cryptographic implementations.</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292</hash>
+      </hashes>
+      <licenses>
+        <expression>BSD-3-Clause</expression>
+      </licenses>
+      <purl>pkg:cargo/subtle@2.6.1</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/subtle</url>
+        </reference>
+        <reference type="website">
+          <url>https://dalek.rs/</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/dalek-cryptography/subtle</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#syn@2.0.117">
+      <author>David Tolnay &lt;dtolnay@gmail.com&gt;</author>
+      <name>syn</name>
+      <version>2.0.117</version>
+      <description>Parser for Rust source code</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">e665b8803e7b1d2a727f4023456bbbbe74da67099c585258af0ad9c5013b9b99</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/syn@2.0.117</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/syn</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/dtolnay/syn</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#tagptr@0.2.0">
+      <author>Oliver Giersch</author>
+      <name>tagptr</name>
+      <version>0.2.0</version>
+      <description>Strongly typed atomic and non-atomic tagged pointers</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">7b2093cf4c8eb1e67749a6762251bc9cd836b6fc171623bd0a9d324d37af2417</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/tagptr@0.2.0</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/tagptr</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/oliver-giersch/tagptr.git</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#tempfile@3.27.0">
+      <author>Steven Allen &lt;steven@stebalien.com&gt;, The Rust Project Developers, Ashley Mannix &lt;ashleymannix@live.com.au&gt;, Jason White &lt;me@jasonwhite.io&gt;</author>
+      <name>tempfile</name>
+      <version>3.27.0</version>
+      <description>A library for managing temporary files and directories.</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/tempfile@3.27.0</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/tempfile</url>
+        </reference>
+        <reference type="website">
+          <url>https://stebalien.com/projects/tempfile-rs/</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/Stebalien/tempfile</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#termcolor@1.4.1">
+      <author>Andrew Gallant &lt;jamslam@gmail.com&gt;</author>
+      <name>termcolor</name>
+      <version>1.4.1</version>
+      <description>A simple cross platform library for writing colored text to a terminal. </description>
+      <scope>excluded</scope>
+      <hashes>
+        <hash alg="SHA-256">06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755</hash>
+      </hashes>
+      <licenses>
+        <expression>Unlicense OR MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/termcolor@1.4.1</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/termcolor</url>
+        </reference>
+        <reference type="website">
+          <url>https://github.com/BurntSushi/termcolor</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/BurntSushi/termcolor</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#thiserror-impl@2.0.18">
+      <author>David Tolnay &lt;dtolnay@gmail.com&gt;</author>
+      <name>thiserror-impl</name>
+      <version>2.0.18</version>
+      <description>Implementation detail of the `thiserror` crate</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">ebc4ee7f67670e9b64d05fa4253e753e016c6c95ff35b89b7941d6b856dec1d5</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/thiserror-impl@2.0.18</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/dtolnay/thiserror</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#thiserror@2.0.18">
+      <author>David Tolnay &lt;dtolnay@gmail.com&gt;</author>
+      <name>thiserror</name>
+      <version>2.0.18</version>
+      <description>derive(Error)</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">4288b5bcbc7920c07a1149a35cf9590a2aa808e0bc1eafaade0b80947865fbc4</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/thiserror@2.0.18</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/thiserror</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/dtolnay/thiserror</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#thread_local@1.1.9">
+      <author>Amanieu d'Antras &lt;amanieu@gmail.com&gt;</author>
+      <name>thread_local</name>
+      <version>1.1.9</version>
+      <description>Per-object thread-local storage</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">f60246a4944f24f6e018aa17cdeffb7818b76356965d03b07d6a9886e8962185</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/thread_local@1.1.9</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/thread_local/</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/Amanieu/thread_local-rs</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#tokio-macros@2.7.0">
+      <author>Tokio Contributors &lt;team@tokio.rs&gt;</author>
+      <name>tokio-macros</name>
+      <version>2.7.0</version>
+      <description>Tokio's proc macros. </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">385a6cb71ab9ab790c5fe8d67f1645e6c450a7ce006a33de03daa956cf70a496</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/tokio-macros@2.7.0</purl>
+      <externalReferences>
+        <reference type="website">
+          <url>https://tokio.rs</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/tokio-rs/tokio</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#tokio@1.52.3">
+      <author>Tokio Contributors &lt;team@tokio.rs&gt;</author>
+      <name>tokio</name>
+      <version>1.52.3</version>
+      <description>An event-driven, non-blocking I/O platform for writing asynchronous I/O backed applications. </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">8fc7f01b389ac15039e4dc9531aa973a135d7a4135281b12d7c1bc79fd57fffe</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/tokio@1.52.3</purl>
+      <externalReferences>
+        <reference type="website">
+          <url>https://tokio.rs</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/tokio-rs/tokio</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#toml@0.8.23">
+      <name>toml</name>
+      <version>0.8.23</version>
+      <description>A native Rust encoder and decoder of TOML-formatted files and streams. Provides implementations of the standard Serialize/Deserialize traits for TOML data to facilitate deserializing and serializing Rust structures. </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">dc1beb996b9d83529a9e75c17a1686767d148d70663143c7854d8b4a09ced362</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/toml@0.8.23</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/toml-rs/toml</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#toml_datetime@0.6.11">
+      <name>toml_datetime</name>
+      <version>0.6.11</version>
+      <description>A TOML-compatible datetime type</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">22cddaf88f4fbc13c51aebbf5f8eceb5c7c5a9da2ac40a13519eb5b0a0e8f11c</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/toml_datetime@0.6.11</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/toml-rs/toml</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#toml_edit@0.22.27">
+      <name>toml_edit</name>
+      <version>0.22.27</version>
+      <description>Yet another format-preserving TOML parser.</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">41fe8c660ae4257887cf66394862d21dbca4a6ddd26f04a3560410406a2f819a</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/toml_edit@0.22.27</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/toml-rs/toml</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#toml_write@0.1.2">
+      <name>toml_write</name>
+      <version>0.1.2</version>
+      <description>A low-level interface for writing out TOML </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">5d99f8c9a7727884afe522e9bd5edbfc91a3312b36a77b5fb8926e4c31a41801</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/toml_write@0.1.2</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/toml-rs/toml</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#tracing-attributes@0.1.31">
+      <author>Tokio Contributors &lt;team@tokio.rs&gt;, Eliza Weisman &lt;eliza@buoyant.io&gt;, David Barsky &lt;dbarsky@amazon.com&gt;</author>
+      <name>tracing-attributes</name>
+      <version>0.1.31</version>
+      <description>Procedural macro attributes for automatically instrumenting functions. </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">7490cfa5ec963746568740651ac6781f701c9c5ea257c58e057f3ba8cf69e8da</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/tracing-attributes@0.1.31</purl>
+      <externalReferences>
+        <reference type="website">
+          <url>https://tokio.rs</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/tokio-rs/tracing</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#tracing-core@0.1.36">
+      <author>Tokio Contributors &lt;team@tokio.rs&gt;</author>
+      <name>tracing-core</name>
+      <version>0.1.36</version>
+      <description>Core primitives for application-level tracing. </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/tracing-core@0.1.36</purl>
+      <externalReferences>
+        <reference type="website">
+          <url>https://tokio.rs</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/tokio-rs/tracing</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#tracing-log@0.2.0">
+      <author>Tokio Contributors &lt;team@tokio.rs&gt;</author>
+      <name>tracing-log</name>
+      <version>0.2.0</version>
+      <description>Provides compatibility between `tracing` and the `log` crate. </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">ee855f1f400bd0e5c02d150ae5de3840039a3f54b025156404e34c23c03f47c3</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/tracing-log@0.2.0</purl>
+      <externalReferences>
+        <reference type="website">
+          <url>https://tokio.rs</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/tokio-rs/tracing</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#tracing-subscriber@0.3.23">
+      <author>Eliza Weisman &lt;eliza@buoyant.io&gt;, David Barsky &lt;me@davidbarsky.com&gt;, Tokio Contributors &lt;team@tokio.rs&gt;</author>
+      <name>tracing-subscriber</name>
+      <version>0.3.23</version>
+      <description>Utilities for implementing and composing `tracing` subscribers. </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">cb7f578e5945fb242538965c2d0b04418d38ec25c79d160cd279bf0731c8d319</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/tracing-subscriber@0.3.23</purl>
+      <externalReferences>
+        <reference type="website">
+          <url>https://tokio.rs</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/tokio-rs/tracing</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#tracing@0.1.44">
+      <author>Eliza Weisman &lt;eliza@buoyant.io&gt;, Tokio Contributors &lt;team@tokio.rs&gt;</author>
+      <name>tracing</name>
+      <version>0.1.44</version>
+      <description>Application-level tracing for Rust. </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/tracing@0.1.44</purl>
+      <externalReferences>
+        <reference type="website">
+          <url>https://tokio.rs</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/tokio-rs/tracing</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#twox-hash@2.1.2">
+      <author>Jake Goulding &lt;jake.goulding@gmail.com&gt;</author>
+      <name>twox-hash</name>
+      <version>2.1.2</version>
+      <description>A Rust implementation of the XXHash and XXH3 algorithms</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">9ea3136b675547379c4bd395ca6b938e5ad3c3d20fad76e7fe85f9e0d011419c</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/twox-hash@2.1.2</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/twox-hash/</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/shepmaster/twox-hash</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#typenum@1.20.1">
+      <name>typenum</name>
+      <version>1.20.1</version>
+      <description>Typenum is a Rust library for type-level numbers evaluated at     compile time. It currently supports bits, unsigned integers, and signed     integers. It also provides a type-level array of type-level numbers, but its     implementation is incomplete.</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/typenum@1.20.1</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/typenum</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/paholg/typenum</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#unicode-ident@1.0.24">
+      <author>David Tolnay &lt;dtolnay@gmail.com&gt;</author>
+      <name>unicode-ident</name>
+      <version>1.0.24</version>
+      <description>Determine whether characters have the XID_Start or XID_Continue properties according to Unicode Standard Annex #31</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75</hash>
+      </hashes>
+      <licenses>
+        <expression>(MIT OR Apache-2.0) AND Unicode-3.0</expression>
+      </licenses>
+      <purl>pkg:cargo/unicode-ident@1.0.24</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/unicode-ident</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/dtolnay/unicode-ident</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#unicode-width@0.1.14">
+      <author>kwantam &lt;kwantam@gmail.com&gt;, Manish Goregaokar &lt;manishsmail@gmail.com&gt;</author>
+      <name>unicode-width</name>
+      <version>0.1.14</version>
+      <description>Determine displayed width of `char` and `str` types according to Unicode Standard Annex #11 rules. </description>
+      <scope>excluded</scope>
+      <hashes>
+        <hash alg="SHA-256">7dd6e30e90baa6f72411720665d41d89b9a3d039dc45b8faea1ddd07f617f6af</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/unicode-width@0.1.14</purl>
+      <externalReferences>
+        <reference type="website">
+          <url>https://github.com/unicode-rs/unicode-width</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/unicode-rs/unicode-width</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#unicode-xid@0.2.6">
+      <author>erick.tryzelaar &lt;erick.tryzelaar@gmail.com&gt;, kwantam &lt;kwantam@gmail.com&gt;, Manish Goregaokar &lt;manishsmail@gmail.com&gt;</author>
+      <name>unicode-xid</name>
+      <version>0.2.6</version>
+      <description>Determine whether characters have the XID_Start or XID_Continue properties according to Unicode Standard Annex #31. </description>
+      <scope>excluded</scope>
+      <hashes>
+        <hash alg="SHA-256">ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/unicode-xid@0.2.6</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://unicode-rs.github.io/unicode-xid</url>
+        </reference>
+        <reference type="website">
+          <url>https://github.com/unicode-rs/unicode-xid</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/unicode-rs/unicode-xid</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#uuid@1.23.2">
+      <author>Ashley Mannix&lt;ashleymannix@live.com.au&gt;, Dylan DPC&lt;dylan.dpc@gmail.com&gt;, Hunar Roop Kahlon&lt;hunar.roop@gmail.com&gt;</author>
+      <name>uuid</name>
+      <version>1.23.2</version>
+      <description>A library to generate and parse UUIDs.</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">d258b83ceec21034727ecee8c382cfa6c3e133699b0742c64571814fb420c9f7</hash>
+      </hashes>
+      <licenses>
+        <expression>Apache-2.0 OR MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/uuid@1.23.2</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/uuid</url>
+        </reference>
+        <reference type="website">
+          <url>https://github.com/uuid-rs/uuid</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/uuid-rs/uuid</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#version_check@0.9.5">
+      <author>Sergio Benitez &lt;sb@sergio.bz&gt;</author>
+      <name>version_check</name>
+      <version>0.9.5</version>
+      <description>Tiny crate to check the version of the installed/running rustc.</description>
+      <scope>excluded</scope>
+      <hashes>
+        <hash alg="SHA-256">0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/version_check@0.9.5</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/version_check/</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/SergioBenitez/version_check</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#winapi-util@0.1.11">
+      <author>Andrew Gallant &lt;jamslam@gmail.com&gt;</author>
+      <name>winapi-util</name>
+      <version>0.1.11</version>
+      <description>A dumping ground for high level safe wrappers over windows-sys.</description>
+      <scope>excluded</scope>
+      <hashes>
+        <hash alg="SHA-256">c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22</hash>
+      </hashes>
+      <licenses>
+        <expression>Unlicense OR MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/winapi-util@0.1.11</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/winapi-util</url>
+        </reference>
+        <reference type="website">
+          <url>https://github.com/BurntSushi/winapi-util</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/BurntSushi/winapi-util</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#windows-link@0.2.1">
+      <name>windows-link</name>
+      <version>0.2.1</version>
+      <description>Linking for Windows</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/windows-link@0.2.1</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/microsoft/windows-rs</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#windows-sys@0.61.2">
+      <name>windows-sys</name>
+      <version>0.61.2</version>
+      <description>Rust for Windows</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/windows-sys@0.61.2</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/microsoft/windows-rs</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#winnow@0.7.15">
+      <name>winnow</name>
+      <version>0.7.15</version>
+      <description>A byte-oriented, zero-copy, parser combinators library</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">df79d97927682d2fd8adb29682d1140b343be4ac0f08fd68b7765d9c059d3945</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/winnow@0.7.15</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/winnow-rs/winnow</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#zeroize@1.8.2">
+      <author>The RustCrypto Project Developers</author>
+      <name>zeroize</name>
+      <version>1.8.2</version>
+      <description>Securely clear secrets from memory with a simple trait built on stable Rust primitives which guarantee memory is zeroed using an operation will not be 'optimized away' by the compiler. Uses a portable pure Rust implementation that works everywhere, even WASM! </description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">b97154e67e32c85465826e8bcc1c59429aaaf107c1e4a9e53c8d8ccd5eff88d0</hash>
+      </hashes>
+      <licenses>
+        <expression>Apache-2.0 OR MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/zeroize@1.8.2</purl>
+      <externalReferences>
+        <reference type="website">
+          <url>https://github.com/RustCrypto/utils/tree/master/zeroize</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/RustCrypto/utils</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#zeroize_derive@1.5.0">
+      <author>The RustCrypto Project Developers</author>
+      <name>zeroize_derive</name>
+      <version>1.5.0</version>
+      <description>Custom derive support for zeroize</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">3c50655cbb0fe3fc43170059e702f1ce5e19b84cec58dc87b037a09935c2f328</hash>
+      </hashes>
+      <licenses>
+        <expression>Apache-2.0 OR MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/zeroize_derive@1.5.0</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/zeroize_derive</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/RustCrypto/utils</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#zmij@1.0.21">
+      <author>David Tolnay &lt;dtolnay@gmail.com&gt;</author>
+      <name>zmij</name>
+      <version>1.0.21</version>
+      <description>A double-to-string conversion algorithm based on Schubfach and yy</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">b8848ee67ecc8aedbaf3e4122217aff892639231befc6a1b58d29fff4c2cabaa</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/zmij@1.0.21</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/zmij</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/dtolnay/zmij</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#zstd-safe@7.2.4">
+      <author>Alexandre Bury &lt;alexandre.bury@gmail.com&gt;</author>
+      <name>zstd-safe</name>
+      <version>7.2.4</version>
+      <description>Safe low-level bindings for the zstd compression library.</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">8f49c4d5f0abb602a93fb8736af2a4f4dd9512e36f7f570d66e65ff867ed3b9d</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/zstd-safe@7.2.4</purl>
+      <externalReferences>
+        <reference type="vcs">
+          <url>https://github.com/gyscos/zstd-rs</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#zstd-sys@2.0.16+zstd.1.5.7">
+      <author>Alexandre Bury &lt;alexandre.bury@gmail.com&gt;</author>
+      <name>zstd-sys</name>
+      <version>2.0.16+zstd.1.5.7</version>
+      <description>Low-level bindings for the zstd compression library.</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">91e19ebc2adc8f83e43039e79776e3fda8ca919132d68a1fed6a5faca2683748</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT OR Apache-2.0</expression>
+      </licenses>
+      <purl>pkg:cargo/zstd-sys@2.0.16+zstd.1.5.7</purl>
+      <externalReferences>
+        <reference type="other">
+          <url>zstd</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/gyscos/zstd-rs</url>
+        </reference>
+      </externalReferences>
+    </component>
+    <component type="library" bom-ref="registry+https://github.com/rust-lang/crates.io-index#zstd@0.13.3">
+      <author>Alexandre Bury &lt;alexandre.bury@gmail.com&gt;</author>
+      <name>zstd</name>
+      <version>0.13.3</version>
+      <description>Binding for the zstd compression library.</description>
+      <scope>required</scope>
+      <hashes>
+        <hash alg="SHA-256">e91ee311a569c327171651566e07972200e76fcfe2242a4fa446149a3881c08a</hash>
+      </hashes>
+      <licenses>
+        <expression>MIT</expression>
+      </licenses>
+      <purl>pkg:cargo/zstd@0.13.3</purl>
+      <externalReferences>
+        <reference type="documentation">
+          <url>https://docs.rs/zstd</url>
+        </reference>
+        <reference type="vcs">
+          <url>https://github.com/gyscos/zstd-rs</url>
+        </reference>
+      </externalReferences>
+    </component>
+  </components>
+  <dependencies>
+    <dependency ref="path+file:///D:/UGit/nnd-all/pks-db#0.6.0">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#anyhow@1.0.102" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#arc-swap@1.9.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#ash@0.38.0+1.3.281" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#bincode@1.3.3" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#crc32fast@1.5.0" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#crossbeam-channel@0.5.15" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#crypto-bigint@0.7.3" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#dashmap@6.2.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#gmcrypto-core@1.8.0" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#lz4_flex@0.11.6" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#memmap2@0.9.10" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#moka@0.12.15" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#naga@24.0.0" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#once_cell@1.21.4" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#parking_lot@0.12.5" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rayon@1.12.0" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#regex@1.12.3" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde@1.0.228" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde_ignored@0.1.14" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.150" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#sha2@0.10.9" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#smallvec@1.15.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#snap@1.1.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#subtle@2.6.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tempfile@3.27.0" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#thiserror@2.0.18" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tokio@1.52.3" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#toml@0.8.23" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tracing@0.1.44" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tracing-subscriber@0.3.23" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#zeroize@1.8.2" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#zstd@0.13.3" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#aho-corasick@1.1.4">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#memchr@2.8.1" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#anyhow@1.0.102" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#arc-swap@1.9.1">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rustversion@1.0.22" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#arrayvec@0.7.6" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#ash@0.38.0+1.3.281">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#libloading@0.8.9" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#autocfg@1.5.1" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#bincode@1.3.3">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde@1.0.228" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#bit-set@0.8.0">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#bit-vec@0.8.0" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#bit-vec@0.8.0" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#bitflags@2.12.1" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#block-buffer@0.10.4">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#generic-array@0.14.7" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#cc@1.2.63">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#find-msvc-tools@0.1.9" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#jobserver@0.1.34" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#shlex@2.0.1" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#cfg-if@1.0.4" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#cfg_aliases@0.2.1" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#cmov@0.5.4" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#codespan-reporting@0.11.1">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#termcolor@1.4.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#unicode-width@0.1.14" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#cpubits@0.1.1" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#cpufeatures@0.2.17" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#crc32fast@1.5.0">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#cfg-if@1.0.4" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#crossbeam-channel@0.5.15">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#crossbeam-utils@0.8.21" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#crossbeam-deque@0.8.6">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#crossbeam-epoch@0.9.18" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#crossbeam-utils@0.8.21" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#crossbeam-epoch@0.9.18">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#crossbeam-utils@0.8.21" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#crossbeam-utils@0.8.21" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#crypto-bigint@0.7.3">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#cpubits@0.1.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#ctutils@0.4.2" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#hybrid-array@0.4.12" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#num-traits@0.2.19" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rand_core@0.10.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#subtle@2.6.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#zeroize@1.8.2" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#crypto-common@0.1.7">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#generic-array@0.14.7" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#typenum@1.20.1" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#ctutils@0.4.2">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#cmov@0.5.4" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#subtle@2.6.1" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#dashmap@6.2.1">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#cfg-if@1.0.4" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#crossbeam-utils@0.8.21" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#hashbrown@0.14.5" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#lock_api@0.4.14" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#once_cell@1.21.4" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#parking_lot_core@0.9.12" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#digest@0.10.7">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#block-buffer@0.10.4" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#crypto-common@0.1.7" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#either@1.16.0" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#equivalent@1.0.2" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#fastrand@2.4.1" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#find-msvc-tools@0.1.9" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#generic-array@0.14.7">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#typenum@1.20.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#version_check@0.9.5" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#getrandom@0.3.4">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#cfg-if@1.0.4" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#getrandom@0.4.2">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#cfg-if@1.0.4" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#gmcrypto-core@1.8.0">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#crypto-bigint@0.7.3" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#gmcrypto-simd@1.8.0" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rand_core@0.10.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#spin@0.10.0" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#subtle@2.6.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#zeroize@1.8.2" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#gmcrypto-simd@1.8.0">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#cpufeatures@0.2.17" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#hashbrown@0.14.5" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#hashbrown@0.17.1" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#heck@0.5.0" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#hybrid-array@0.4.12">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#subtle@2.6.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#typenum@1.20.1" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#indexmap@2.14.0">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#equivalent@1.0.2" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#hashbrown@0.17.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde_core@1.0.228" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#itoa@1.0.18" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#jobserver@0.1.34">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#getrandom@0.3.4" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#lazy_static@1.5.0" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#libloading@0.8.9">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#windows-link@0.2.1" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#lock_api@0.4.14">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#scopeguard@1.2.0" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#log@0.4.31" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#lz4_flex@0.11.6">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#twox-hash@2.1.2" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#matchers@0.2.0">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#regex-automata@0.4.14" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#memchr@2.8.1" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#memmap2@0.9.10" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#mio@1.2.1">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#windows-sys@0.61.2" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#moka@0.12.15">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#crossbeam-channel@0.5.15" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#crossbeam-epoch@0.9.18" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#crossbeam-utils@0.8.21" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#equivalent@1.0.2" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#parking_lot@0.12.5" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#portable-atomic@1.13.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#smallvec@1.15.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tagptr@0.2.0" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#uuid@1.23.2" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#naga@24.0.0">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#arrayvec@0.7.6" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#bit-set@0.8.0" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#bitflags@2.12.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#cfg_aliases@0.2.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#codespan-reporting@0.11.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#indexmap@2.14.0" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#log@0.4.31" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#pp-rs@0.2.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rustc-hash@1.1.0" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#spirv@0.3.0+sdk-1.3.268.0" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#strum@0.26.3" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#termcolor@1.4.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#thiserror@2.0.18" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#nu-ansi-term@0.50.3">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#windows-sys@0.61.2" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#num-traits@0.2.19">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#autocfg@1.5.1" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#once_cell@1.21.4" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#parking_lot@0.12.5">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#lock_api@0.4.14" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#parking_lot_core@0.9.12" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#parking_lot_core@0.9.12">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#cfg-if@1.0.4" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#smallvec@1.15.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#windows-link@0.2.1" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#pin-project-lite@0.2.17" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#pkg-config@0.3.33" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#portable-atomic@1.13.1" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#pp-rs@0.2.1">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#unicode-xid@0.2.6" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#proc-macro2@1.0.106">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#unicode-ident@1.0.24" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#quote@1.0.45">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#proc-macro2@1.0.106" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rand_core@0.10.1" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rayon-core@1.13.0">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#crossbeam-deque@0.8.6" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#crossbeam-utils@0.8.21" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rayon@1.12.0">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#either@1.16.0" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rayon-core@1.13.0" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#regex-automata@0.4.14">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#aho-corasick@1.1.4" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#memchr@2.8.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#regex-syntax@0.8.10" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#regex-syntax@0.8.10" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#regex@1.12.3">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#aho-corasick@1.1.4" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#memchr@2.8.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#regex-automata@0.4.14" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#regex-syntax@0.8.10" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rustc-hash@1.1.0" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rustversion@1.0.22" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#scopeguard@1.2.0" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde@1.0.228">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde_core@1.0.228" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde_derive@1.0.228" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde_core@1.0.228" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde_derive@1.0.228">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#proc-macro2@1.0.106" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#quote@1.0.45" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#syn@2.0.117" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde_ignored@0.1.14">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde_core@1.0.228" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.150">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#itoa@1.0.18" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#memchr@2.8.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde_core@1.0.228" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#zmij@1.0.21" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde_spanned@0.6.9">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde@1.0.228" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#sha2@0.10.9">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#cfg-if@1.0.4" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#cpufeatures@0.2.17" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#digest@0.10.7" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#sharded-slab@0.1.7">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#lazy_static@1.5.0" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#shlex@2.0.1" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#smallvec@1.15.1" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#snap@1.1.1" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#socket2@0.6.4">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#windows-sys@0.61.2" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#spin@0.10.0" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#spirv@0.3.0+sdk-1.3.268.0">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#bitflags@2.12.1" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#strum@0.26.3">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#strum_macros@0.26.4" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#strum_macros@0.26.4">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#heck@0.5.0" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#proc-macro2@1.0.106" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#quote@1.0.45" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rustversion@1.0.22" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#syn@2.0.117" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#subtle@2.6.1" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#syn@2.0.117">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#proc-macro2@1.0.106" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#quote@1.0.45" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#unicode-ident@1.0.24" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tagptr@0.2.0" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tempfile@3.27.0">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#fastrand@2.4.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#getrandom@0.4.2" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#once_cell@1.21.4" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#windows-sys@0.61.2" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#termcolor@1.4.1">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#winapi-util@0.1.11" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#thiserror-impl@2.0.18">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#proc-macro2@1.0.106" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#quote@1.0.45" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#syn@2.0.117" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#thiserror@2.0.18">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#thiserror-impl@2.0.18" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#thread_local@1.1.9">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#cfg-if@1.0.4" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tokio-macros@2.7.0">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#proc-macro2@1.0.106" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#quote@1.0.45" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#syn@2.0.117" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tokio@1.52.3">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#mio@1.2.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#pin-project-lite@0.2.17" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#socket2@0.6.4" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tokio-macros@2.7.0" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#windows-sys@0.61.2" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#toml@0.8.23">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde@1.0.228" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde_spanned@0.6.9" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#toml_datetime@0.6.11" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#toml_edit@0.22.27" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#toml_datetime@0.6.11">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde@1.0.228" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#toml_edit@0.22.27">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#indexmap@2.14.0" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde@1.0.228" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde_spanned@0.6.9" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#toml_datetime@0.6.11" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#toml_write@0.1.2" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#winnow@0.7.15" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#toml_write@0.1.2" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tracing-attributes@0.1.31">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#proc-macro2@1.0.106" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#quote@1.0.45" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#syn@2.0.117" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tracing-core@0.1.36">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#once_cell@1.21.4" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tracing-log@0.2.0">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#log@0.4.31" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#once_cell@1.21.4" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tracing-core@0.1.36" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tracing-subscriber@0.3.23">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#matchers@0.2.0" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#nu-ansi-term@0.50.3" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#once_cell@1.21.4" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#regex-automata@0.4.14" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#sharded-slab@0.1.7" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#smallvec@1.15.1" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#thread_local@1.1.9" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tracing@0.1.44" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tracing-core@0.1.36" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tracing-log@0.2.0" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tracing@0.1.44">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#pin-project-lite@0.2.17" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tracing-attributes@0.1.31" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#tracing-core@0.1.36" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#twox-hash@2.1.2" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#typenum@1.20.1" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#unicode-ident@1.0.24" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#unicode-width@0.1.14" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#unicode-xid@0.2.6" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#uuid@1.23.2">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#getrandom@0.4.2" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#version_check@0.9.5" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#winapi-util@0.1.11">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#windows-sys@0.61.2" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#windows-link@0.2.1" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#windows-sys@0.61.2">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#windows-link@0.2.1" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#winnow@0.7.15">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#memchr@2.8.1" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#zeroize@1.8.2">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#zeroize_derive@1.5.0" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#zeroize_derive@1.5.0">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#proc-macro2@1.0.106" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#quote@1.0.45" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#syn@2.0.117" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#zmij@1.0.21" />
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#zstd-safe@7.2.4">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#zstd-sys@2.0.16+zstd.1.5.7" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#zstd-sys@2.0.16+zstd.1.5.7">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#cc@1.2.63" />
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#pkg-config@0.3.33" />
+    </dependency>
+    <dependency ref="registry+https://github.com/rust-lang/crates.io-index#zstd@0.13.3">
+      <dependency ref="registry+https://github.com/rust-lang/crates.io-index#zstd-safe@7.2.4" />
+    </dependency>
+  </dependencies>
+</bom>

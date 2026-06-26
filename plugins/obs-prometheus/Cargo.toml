@@ -1,0 +1,14 @@
+[package]
+name = "pks-plugin-obs-prometheus"
+version = "0.1.0"
+edition = "2021"
+license = "MulanPSL-2.0"
+description = "Prometheus 指标导出插件：将 PksMetrics 转为 Prometheus 0.0.4 文本格式"
+repository = "https://gitee.com/lxc.com/pks-db"
+
+[dependencies]
+pks-db = { path = "../.." }
+
+[lib]
+name = "pks_plugin_obs_prometheus"
+crate-type = ["lib", "cdylib"]
