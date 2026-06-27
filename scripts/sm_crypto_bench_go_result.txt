@@ -1,0 +1,76 @@
+=== Go gmsm 国密性能基准 ===
+lib: github.com/emmansun/gmsm v0.44.0
+base_iters: 100
+
+=== PART 1: 单次操作延迟 (per-op latency) ===
+
+--- SM2 ---
+SM2-密钥生成: med=0.000ms avg=0.011ms min=0.000ms max=0.561ms
+SM2-签名(32B): med=0.000ms avg=0.016ms min=0.000ms max=0.536ms
+SM2-签名(256B): med=0.000ms avg=0.031ms min=0.000ms max=0.799ms
+SM2-验签: med=0.000ms avg=0.038ms min=0.000ms max=0.589ms
+SM2-加密(32B): med=0.000ms avg=0.037ms min=0.000ms max=0.534ms
+SM2-解密: med=0.000ms avg=0.042ms min=0.000ms max=1.006ms
+
+--- SM3 ---
+SM3-哈希(16B): med=0.000ms avg=0.000ms min=0.000ms max=0.000ms
+SM3-哈希(1KB): med=0.000ms avg=0.000ms min=0.000ms max=0.000ms
+SM3-哈希(1MB): med=2.009ms avg=1.892ms min=0.504ms max=2.627ms
+
+--- SM4 ---
+SM4-块加密: med=0.000ms avg=0.000ms min=0.000ms max=0.000ms
+SM4-块解密: med=0.000ms avg=0.000ms min=0.000ms max=0.000ms
+SM4-CBC加密(1KB): med=0.000ms avg=0.000ms min=0.000ms max=0.000ms
+SM4-CBC解密(1KB): med=0.000ms avg=0.015ms min=0.000ms max=1.506ms
+
+--- SM9 ---
+SM9-签名主密钥生成: med=0.000ms avg=0.100ms min=0.000ms max=0.997ms
+SM9-用户签名密钥派生: med=0.000ms avg=0.152ms min=0.000ms max=1.521ms
+SM9-签名: med=0.000ms avg=0.251ms min=0.000ms max=1.505ms
+SM9-验签: med=0.000ms avg=0.453ms min=0.000ms max=1.525ms
+SM9-加密主密钥生成: med=0.000ms avg=0.102ms min=0.000ms max=1.022ms
+SM9-wrap: med=0.000ms avg=0.050ms min=0.000ms max=0.504ms
+SM9-unwrap: med=0.000ms avg=0.200ms min=0.000ms max=1.006ms
+
+
+=== PART 2: 批量吞吐 (batch throughput) ===
+
+--- SM2 ---
+SM2-密钥生成(批量): ops=1000 total=7.096ms ops/sec=140914.5 per_op=7.1us
+SM2-签名(批量): ops=1000 total=22.004ms ops/sec=45447.1 per_op=22.0us
+SM2-验签(批量): ops=1000 total=39.724ms ops/sec=25173.4 per_op=39.7us
+SM2-加密(批量): ops=1000 total=38.425ms ops/sec=26024.5 per_op=38.4us
+SM2-解密(批量): ops=1000 total=32.082ms ops/sec=31169.8 per_op=32.1us
+
+--- SM3 ---
+SM3-哈希(批量    16B): ops=10000 total=2.000ms throughput=76.3 MB/s  per_op=0.2us
+SM3-哈希(批量    64B): ops=10000 total=1.509ms throughput=404.4 MB/s  per_op=0.2us
+SM3-哈希(批量   256B): ops=10000 total=7.240ms throughput=337.2 MB/s  per_op=0.7us
+SM3-哈希(批量    1KB): ops=5000 total=11.112ms throughput=439.4 MB/s  per_op=2.2us
+SM3-哈希(批量   16KB): ops=1000 total=29.133ms throughput=536.3 MB/s  per_op=29.1us
+SM3-哈希(批量   64KB): ops=200 total=22.756ms throughput=549.3 MB/s  per_op=113.8us
+SM3-哈希(批量  256KB): ops=100 total=46.303ms throughput=539.9 MB/s  per_op=463.0us
+SM3-哈希(批量    1MB): ops=20 total=36.554ms throughput=547.1 MB/s  per_op=1827.7us
+
+--- SM4 ---
+SM4-块加密(批量): ops=100000 total=12.252ms ops/sec=8162066.0 per_op=0.1us
+SM4-块解密(批量): ops=100000 total=13.109ms ops/sec=7628405.1 per_op=0.1us
+
+SM4-CBC加密(批量    64B): ops=10000 total=6.528ms throughput=93.5 MB/s  per_op=0.7us
+SM4-CBC加密(批量   256B): ops=5000 total=10.864ms throughput=112.4 MB/s  per_op=2.2us
+SM4-CBC加密(批量    1KB): ops=3000 total=22.829ms throughput=128.3 MB/s  per_op=7.6us
+SM4-CBC加密(批量   16KB): ops=500 total=59.632ms throughput=131.0 MB/s  per_op=119.3us
+SM4-CBC加密(批量   64KB): ops=100 total=51.898ms throughput=120.4 MB/s  per_op=519.0us
+SM4-CBC加密(批量  256KB): ops=20 total=39.878ms throughput=125.4 MB/s  per_op=1993.9us
+SM4-CBC加密(批量    1MB): ops=10 total=77.344ms throughput=129.3 MB/s  per_op=7734.4us
+
+--- SM9 ---
+SM9-签名主密钥生成(批量): ops=500 total=27.455ms ops/sec=18211.4 per_op=54.9us
+SM9-用户签名密钥派生(批量): ops=500 total=16.866ms ops/sec=29646.3 per_op=33.7us
+SM9-签名(批量): ops=500 total=63.842ms ops/sec=7831.8 per_op=127.7us
+SM9-验签(批量): ops=500 total=225.634ms ops/sec=2216.0 per_op=451.3us
+SM9-加密主密钥生成(批量): ops=500 total=10.097ms ops/sec=49518.2 per_op=20.2us
+SM9-wrap(批量): ops=500 total=74.569ms ops/sec=6705.2 per_op=149.1us
+SM9-unwrap(批量): ops=500 total=133.186ms ops/sec=3754.2 per_op=266.4us
+
+Done.
