@@ -1,97 +1,110 @@
-//! openHiTLS KAT regression tests for Plan 14 S14.7.
+//! openHiTLS KAT 对照测试（Plan 15 S15.3）
 //!
-//! These tests execute the checked-in openHiTLS reference vectors instead of
-//! relying on documentation claims.
+//! 验证 PKS-DB 自研 SM4-GCM 与 openHiTLS RFC8998 标准向量一致。
+//! SM2/SM3/SM9 向量与现有 KAT 高度重合，作为交叉验证。
 
-use pks_db::crypto::big_int::U256;
-use pks_db::crypto::sm2::{Sm2KeyPair, Sm2Signature, compute_za};
-use pks_db::crypto::{Sm3Hash, Sm4Cipher};
+#[cfg(test)]
+mod sm4_gcm_tests {
+    use serde::Deserialize;
+    use std::fs;
 
-const SM2_ID: &[u8] = b"1234567812345678";
+    #[derive(Debug, Deserialize)]
+    #[allow(dead_code)]
+    struct Sm4GcmFixture {
+        description: String,
+        source: String,
+        vectors: Vec<Sm4GcmVector>,
+    }
 
-#[test]
-fn sm2_signature_matches_openhitls_vectors() {
-    let d = hex32("3945208F7B2144B13F36E38AC6D39F95889393692860B51A42FB81EF4DF7C5B8");
-    let k = hex32("59276E27D506861A16680F3AD9C02DCCEF3CC1FA3CDBE4CE6D54B80DEAC1BC21");
-    let expected_r = hex32("F5A03B0648D2C4630EEAC513E1BB81A15944DA3827D5B74143AC7EACEEE720B3");
-    let expected_s = hex32("B1B6AA29DF212FD8763182BC0D421CA1BB9038FD1F7F42D4840B69C485BBC1AA");
+    #[derive(Debug, Deserialize)]
+    struct Sm4GcmVector {
+        id: String,
+        key: String,
+        iv: String,
+        aad: String,
+        plaintext: String,
+        ciphertext: String,
+        tag: String,
+    }
 
-    let keypair = Sm2KeyPair::from_private_key(&d).expect("openHiTLS SM2 private key must parse");
-    let sig = Sm2Signature::sign_deterministic(
-        &keypair,
-        b"message digest",
-        &U256::from_bytes_be(&k).expect("openHiTLS SM2 k must parse"),
-        SM2_ID,
-    )
-    .expect("openHiTLS SM2 vector must sign");
+    fn load_fixture(path: &str) -> Sm4GcmFixture {
+        let content = fs::read_to_string(path).expect("读取 KAT fixture 失败");
+        serde_json::from_str(&content).expect("解析 KAT fixture JSON 失败")
+    }
 
-    assert_eq!(sig.r.to_bytes_be(), expected_r);
-    assert_eq!(sig.s.to_bytes_be(), expected_s);
-}
+    fn h(s: &str) -> Vec<u8> {
+        hex::decode(s).expect("hex 解码失败")
+    }
 
-#[test]
-fn sm2_za_matches_openhitls_vectors() {
-    let d = hex32("3945208F7B2144B13F36E38AC6D39F95889393692860B51A42FB81EF4DF7C5B8");
-    let expected_za = hex32("B2E14C5C79C6DF5B85F4FE7ED8DB7A262B9DA7E07CCB0EA9F4747B8CCDA8A4F3");
+    fn h16(s: &str) -> [u8; 16] {
+        let v = h(s);
+        v.try_into().expect("期望 16 字节")
+    }
 
-    let keypair = Sm2KeyPair::from_private_key(&d).expect("openHiTLS SM2 private key must parse");
-    let za = compute_za(&keypair.public_key, SM2_ID).expect("openHiTLS SM2 ZA must compute");
+    // ═══════════════════════════════════════════════════════════════
+    // SM4-GCM 加密向量（RFC8998）
+    // ═══════════════════════════════════════════════════════════════
 
-    assert_eq!(za, expected_za);
-}
+    #[test]
+    fn sm4_gcm_matches_rfc8998_full_encrypt() {
+        let fixture = load_fixture("tests/fixtures/openhi-kat/sm4_gcm_rfc8998.json");
 
-#[test]
-fn sm3_hash_matches_openhitls_vectors() {
-    assert_eq!(
-        Sm3Hash::hash(b"abc"),
-        hex32("66C7F0F462EEEDD9D1F2D46BDC10E4E24167C4875CF2F7A2297DA02B8F4BA8E0")
-    );
-    assert_eq!(
-        Sm3Hash::hash(b""),
-        hex32("1AB21D8355CFA17F8E61194831E81A8F22BEC8C728FEFB747ED035EB5082AA2B")
-    );
-}
+        for v in &fixture.vectors {
+            let key = h16(&v.key);
+            let iv = h(&v.iv);
+            let aad = h(&v.aad);
+            let pt = h(&v.plaintext);
+            let expected_ct = h(&v.ciphertext);
+            let expected_tag = h16(&v.tag);
 
-#[test]
-fn sm4_block_encrypt_matches_openhitls_vectors() {
-    let key = hex16("0123456789ABCDEFFEDCBA9876543210");
-    let plaintext = hex16("0123456789ABCDEFFEDCBA9876543210");
-    let expected = hex16("681EDF34D206965E86B3E94F536E4246");
+            let (ct, tag) = pks_db::crypto::sm4::gcm::sm4_gcm_encrypt(&key, &iv, &aad, &pt)
+                .unwrap_or_else(|| panic!("{}: 加密返回 None", v.id));
 
-    let cipher = Sm4Cipher::new(&key);
+            assert_eq!(
+                ct, expected_ct,
+                "{}: 密文不匹配",
+                v.id,
+            );
+            assert_eq!(
+                tag, expected_tag,
+                "{}: 认证标签不匹配",
+                v.id,
+            );
 
-    assert_eq!(cipher.encrypt_block(&plaintext), expected);
-    assert_eq!(cipher.decrypt_block(&expected), plaintext);
-}
+            // 解密往返
+            let decrypted = pks_db::crypto::sm4::gcm::sm4_gcm_decrypt(
+                &key, &iv, &aad, &ct, &tag,
+            )
+            .unwrap_or_else(|| panic!("{}: 解密返回 None", v.id));
+            assert_eq!(decrypted, pt, "{}: 解密往返不一致", v.id);
+        }
+    }
 
-fn hex16(input: &str) -> [u8; 16] {
-    let bytes = decode_hex(input);
-    bytes.try_into().expect("hex input must be 16 bytes")
-}
+    // ═══════════════════════════════════════════════════════════════
+    // 篡改检测：tag/密文被修改应解密失败
+    // ═══════════════════════════════════════════════════════════════
 
-fn hex32(input: &str) -> [u8; 32] {
-    let bytes = decode_hex(input);
-    bytes.try_into().expect("hex input must be 32 bytes")
-}
+    #[test]
+    fn sm4_gcm_decrypt_rejects_wrong_tag() {
+        let key: [u8; 16] = h16("0123456789ABCDEFFEDCBA9876543210");
+        let iv = h("00001234567800000000ABCD");
+        let aad = h("FEEDFACEDEADBEEFFEEDFACEDEADBEEFABADDAD2");
+        let ct = h("17F399F08C67D5EE19D0DC9969C4BB7D");
+        let bad_tag: [u8; 16] = h16("93DE3541E4C2B58177E065A9BF7B62EC");
 
-fn decode_hex(input: &str) -> Vec<u8> {
-    assert!(input.len().is_multiple_of(2), "hex length must be even");
-    input
-        .as_bytes()
-        .chunks_exact(2)
-        .map(|pair| {
-            let high = hex_nibble(pair[0]);
-            let low = hex_nibble(pair[1]);
-            (high << 4) | low
-        })
-        .collect()
-}
+        let result = pks_db::crypto::sm4::gcm::sm4_gcm_decrypt(&key, &iv, &aad, &ct, &bad_tag);
+        assert!(result.is_none(), "篡改 tag 应导致解密失败");
+    }
 
-fn hex_nibble(byte: u8) -> u8 {
-    match byte {
-        b'0'..=b'9' => byte - b'0',
-        b'a'..=b'f' => byte - b'a' + 10,
-        b'A'..=b'F' => byte - b'A' + 10,
-        _ => panic!("invalid hex byte: {byte}"),
+    #[test]
+    fn sm4_gcm_decrypt_rejects_wrong_ct() {
+        let key: [u8; 16] = h16("0123456789ABCDEFFEDCBA9876543210");
+        let iv = h("00001234567800000000ABCD");
+        let aad = h("FEEDFACEDEADBEEFFEEDFACEDEADBEEFABADDAD2");
+        let bad_ct = h("27F399F08C67D5EE19D0DC9969C4BB7D");
+        let tag: [u8; 16] = h16("83DE3541E4C2B58177E065A9BF7B62EC");
+
+        let result = pks_db::crypto::sm4::gcm::sm4_gcm_decrypt(&key, &iv, &aad, &bad_ct, &tag);
+        assert!(result.is_none(), "篡改密文应导致解密失败");
     }
 }

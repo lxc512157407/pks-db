@@ -44,6 +44,8 @@ neon = []
 remote-embed = ["dep:reqwest"]
 # Plan 14 §S14.7：信创合规增强门禁。插件 crate 独立构建，主 crate 提供 feature 门禁入口。
 sec-xinchuang = []
+# SM2 PEM/PKCS#8 纯 Rust 序列化（Plan 15 S15.2）— 待完成：der/pem 依赖待添加
+sm2-pki = ["dep:der", "dep:pem"]
 # metrics feature 已移除（2026-06-26）：prometheus crate 为死依赖，metrics feature 启用即编译失败
 # （group_commit_batch.rs 调了不存在的 metrics::counter!）。obs-prometheus 插件零依赖手拼文本，不走此 crate。
 full = ["http-server", "remote-embed", "sec-xinchuang"]
@@ -66,10 +68,8 @@ dashmap = "6"
 parking_lot = "0.12"
 once_cell = "1"
 sha2 = "0.10"
-# SM4-GCM 信创加密（legacy provider）
-# sm4-gcm 已移除：统一使用 gmcrypto-core 的 SM4-GCM 后端
-# 纯 Rust 国密 Provider（默认 SecureRecord SM4-GCM 后端）
-gmcrypto-core = { version = "1.8", features = ["sm4-aead"] }
+# SM4-GCM 已自研（Plan 15 S15.1）：不再依赖 gmcrypto-core
+# gmcrypto-core = { version = "1.8", features = ["sm4-aead"] }  # 已移除
 
 # RustCrypto 大数运算（safegcd 模逆 / 常量时间原语）
 # Plan 14 §S14.6：替代自研 safegcd，用已知正确实现（铁律：禁止重复造轮子）
@@ -91,6 +91,8 @@ smallvec = "1"
 tempfile = "3"
 # WAL Group Commit 无锁通道
 crossbeam-channel = "0.5"
+# 十六进制编解码（SM9 会话缓存 Key 生成等）
+hex = "0.4"
 # PAX 列级压缩 — LZ4: 极速解压 (4GB/s+)，列存压缩首选 (StarRocks/DuckDB 默认)
 lz4_flex = "0.11"
 # pax_compress 列级压缩 — Zstd: 可配置压缩级别，兼顾速度与压缩比
@@ -121,6 +123,10 @@ http-body-util = { version = "0.1", optional = true }
 
 # 远程嵌入 API 调用（可选）
 reqwest = { version = "0.12", features = ["json", "blocking"], optional = true }
+
+# SM2 PEM/PKCS#8 纯 Rust 序列化（Plan 15 S15.2，可选）
+der = { version = "0.7", optional = true }
+pem = { version = "3", optional = true }
 
 # ⚠️ S14.7 信创插件暂不在此声明（避免循环依赖：pks-db ↔ pks-plugin-sec-xinchuang）
 # 待 Plan 18 抽出 pks-plugin-core crate 后，改为：

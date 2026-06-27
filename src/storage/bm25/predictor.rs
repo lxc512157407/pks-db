@@ -60,7 +60,8 @@ impl QueryPredictor {
             .iter()
             .map(|(t, &c)| (t.clone(), c))
             .collect();
-        terms.sort_by_key(|b| std::cmp::Reverse(b.1));
+        // 先按频率降序，再按 term 字典序，保证确定性输出（同频 term 顺序固定）
+        terms.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         terms.truncate(k);
         terms
     }

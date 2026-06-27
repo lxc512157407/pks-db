@@ -8,25 +8,29 @@ use std::sync::Arc;
 use crate::config::PksConfig;
 
 /// 无锁配置快照容器。
-pub(crate) struct ConfigHolder {
+#[doc(hidden)]
+pub struct ConfigHolder {
     config: ArcSwap<PksConfig>,
 }
 
 impl ConfigHolder {
     /// 创建配置容器。
-    pub(crate) fn new(config: PksConfig) -> Self {
+    #[doc(hidden)]
+    pub fn new(config: PksConfig) -> Self {
         Self {
             config: ArcSwap::from_pointee(config),
         }
     }
 
     /// 获取当前配置快照。
-    pub(crate) fn load(&self) -> Arc<PksConfig> {
+    #[doc(hidden)]
+    pub fn load(&self) -> Arc<PksConfig> {
         self.config.load_full()
     }
 
     /// 原子替换配置快照。
-    pub(crate) fn store(&self, config: PksConfig) {
+    #[doc(hidden)]
+    pub fn store(&self, config: PksConfig) {
         self.config.store(Arc::new(config));
     }
 }

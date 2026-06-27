@@ -1,7 +1,7 @@
-//! G1 标量乘法与固定基预计算
+﻿//! G1 鏍囬噺涔樻硶涓庡浐瀹氬熀棰勮绠?
 //!
-//! 包含 SM9 G1 生成元缓存、固定基窗口表预计算、公开/秘密标量乘。
-//! 拆分自 pairing/mod.rs（Plan 21 Phase 1，铁律 2：核心逻辑 ≤400 行）。
+//! 鍖呭惈 SM9 G1 鐢熸垚鍏冪紦瀛樸€佸浐瀹氬熀绐楀彛琛ㄩ璁＄畻銆佸叕寮€/绉樺瘑鏍囬噺涔樸€?
+//! 鎷嗗垎鑷?pairing/mod.rs锛圥lan 21 Phase 1锛岄搧寰?2锛氭牳蹇冮€昏緫 鈮?00 琛岋級銆?
 
 use std::sync::OnceLock;
 
@@ -14,12 +14,12 @@ use super::pairing_helpers::ec_double;
 
 static SM9_G1_GENERATOR: OnceLock<EcPoint> = OnceLock::new();
 
-/// SM9 G1 标准生成元 P1。
+/// SM9 G1 鏍囧噯鐢熸垚鍏?P1銆?
 ///
-/// 为什么缓存：P1 是标准固定点，很多路径都手写 `EcPoint::new(Fp::new(gx), Fp::new(gy))`。
-/// 这虽不是大瓶颈，但统一成一个 OnceLock helper 可以避免重复构造、减少复制粘贴错误，
-/// 也让读代码的人知道这里用的是系统生成元而不是业务临时点。
-pub(crate) fn g1_generator(curve: &Sm9Curve) -> EcPoint {
+/// 涓轰粈涔堢紦瀛橈細P1 鏄爣鍑嗗浐瀹氱偣锛屽緢澶氳矾寰勯兘鎵嬪啓 `EcPoint::new(Fp::new(gx), Fp::new(gy))`銆?
+/// 杩欒櫧涓嶆槸澶х摱棰堬紝浣嗙粺涓€鎴愪竴涓?OnceLock helper 鍙互閬垮厤閲嶅鏋勯€犮€佸噺灏戝鍒剁矘璐撮敊璇紝
+/// 涔熻璇讳唬鐮佺殑浜虹煡閬撹繖閲岀敤鐨勬槸绯荤粺鐢熸垚鍏冭€屼笉鏄笟鍔′复鏃剁偣銆?
+pub fn g1_generator(curve: &Sm9Curve) -> EcPoint {
     *SM9_G1_GENERATOR
         .get_or_init(|| EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p)))
 }
@@ -51,12 +51,13 @@ fn p1_fixed_base_table(curve: &Sm9Curve) -> &'static Vec<[EcPoint; G1_FIXED_TABL
     })
 }
 
-/// 固定基 P1 的 G1 标量乘（仅用于公开标量）。
+/// 鍥哄畾鍩?P1 鐨?G1 鏍囬噺涔橈紙浠呯敤浜庡叕寮€鏍囬噺锛夈€?
 ///
-/// 当前用于验签里的 `[h]P1`，其中 `h` 是签名中公开的挑战值。不要把本函数用于
-/// 用户私钥派生里的秘密标量 `t2`：窗口表查询不是常量时间，秘密标量仍走
-/// [`scalar_mul_ec`]。
-pub(crate) fn scalar_mul_p1_public(k: &U256, curve: &Sm9Curve) -> EcPoint {
+/// 褰撳墠鐢ㄤ簬楠岀閲岀殑 `[h]P1`锛屽叾涓?`h` 鏄鍚嶄腑鍏紑鐨勬寫鎴樺€笺€備笉瑕佹妸鏈嚱鏁扮敤浜?
+/// 鐢ㄦ埛绉侀挜娲剧敓閲岀殑绉樺瘑鏍囬噺 `t2`锛氱獥鍙ｈ〃鏌ヨ涓嶆槸甯搁噺鏃堕棿锛岀瀵嗘爣閲忎粛璧?
+/// [`scalar_mul_ec`]銆?
+#[doc(hidden)]
+pub fn scalar_mul_p1_public(k: &U256, curve: &Sm9Curve) -> EcPoint {
     let table = p1_fixed_base_table(curve);
     let mut result = G1Jacobian::identity(curve.p);
 
@@ -92,12 +93,13 @@ fn select_g1_window_point(
     selected
 }
 
-/// 固定基 P1 的 secret 标量乘加速路径。
+/// 鍥哄畾鍩?P1 鐨?secret 鏍囬噺涔樺姞閫熻矾寰勩€?
 ///
-/// 用于 wrap 里的 `[r]P1`：r 是秘密随机数，不能像公开标量 `[h]P1` 那样
-/// `table[digit]` 直接索引。这里对每个窗口扫描完整 16 项，用 mask-select 选点，
-/// 避免通过表下标泄露 digit。
-pub(crate) fn scalar_mul_p1_secret_window(k: &U256, curve: &Sm9Curve) -> EcPoint {
+/// 鐢ㄤ簬 wrap 閲岀殑 `[r]P1`锛歳 鏄瀵嗛殢鏈烘暟锛屼笉鑳藉儚鍏紑鏍囬噺 `[h]P1` 閭ｆ牱
+/// `table[digit]` 鐩存帴绱㈠紩銆傝繖閲屽姣忎釜绐楀彛鎵弿瀹屾暣 16 椤癸紝鐢?mask-select 閫夌偣锛?
+/// 閬垮厤閫氳繃琛ㄤ笅鏍囨硠闇?digit銆?
+#[doc(hidden)]
+pub fn scalar_mul_p1_secret_window(k: &U256, curve: &Sm9Curve) -> EcPoint {
     let table = p1_fixed_base_table(curve);
     let mut result = G1Jacobian::identity(curve.p);
 
@@ -115,7 +117,7 @@ pub(crate) fn scalar_mul_p1_secret_window(k: &U256, curve: &Sm9Curve) -> EcPoint
     result.to_affine()
 }
 
-/// 椭圆曲线标量乘法（double-and-add）
+/// 妞渾鏇茬嚎鏍囬噺涔樻硶锛坉ouble-and-add锛?
 pub fn scalar_mul_ec(k: &U256, p: &EcPoint, curve: &Sm9Curve) -> EcPoint {
     let mut result = EcPoint::infinity(curve.p);
     let mut base = *p;
@@ -131,12 +133,12 @@ pub fn scalar_mul_ec(k: &U256, p: &EcPoint, curve: &Sm9Curve) -> EcPoint {
     result
 }
 
-/// SM9 标量乘法（使用默认曲线参数，供外部 CPU 回退使用）
+/// SM9 鏍囬噺涔樻硶锛堜娇鐢ㄩ粯璁ゆ洸绾垮弬鏁帮紝渚涘閮?CPU 鍥為€€浣跨敤锛?
 pub fn scalar_mul_ec_public(k: &U256, p: &EcPoint) -> EcPoint {
     scalar_mul_ec(k, p, &Sm9Curve::params())
 }
 
-/// 点加法（EC1: 委托给 ec::ec_add_affine 公共实现）
+/// 鐐瑰姞娉曪紙EC1: 濮旀墭缁?ec::ec_add_affine 鍏叡瀹炵幇锛?
 pub fn ec_add(p1: &EcPoint, p2: &EcPoint, curve: &Sm9Curve) -> EcPoint {
     ec_add_affine(p1, p2, |p| ec_double(p, curve))
 }

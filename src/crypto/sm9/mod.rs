@@ -35,6 +35,15 @@ pub use key::Sm9UserKey;
 /// Benchmark 专用：验签热路径 Montgomery 全链路配对
 #[doc(hidden)]
 pub use pairing::bench_verify_pairing_mont;
+/// 最终幂指数 Montgomery 域版本（测试可见，铁律17 方案2）
+#[doc(hidden)]
+pub use pairing::{final_exponentiation_from_mont, final_exponentiation_mont};
+/// G2 Frobenius 映射（测试可见，铁律17 方案2）
+#[doc(hidden)]
+pub use pairing::{g2_frobenius_p, g2_frobenius_p2_neg};
+/// G1 固定基标量乘与生成元（测试可见，铁律17 方案2）
+#[doc(hidden)]
+pub use pairing::{g1_generator, scalar_mul_p1_public, scalar_mul_p1_secret_window};
 /// SM9 点加法
 pub use pairing::ec_add;
 /// SM9 椭圆曲线标量乘法

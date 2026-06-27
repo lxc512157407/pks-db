@@ -9,6 +9,15 @@
 //! - 公式：h = (Ha mod (n-1)) + 1
 //! - 哈希结构：T = SM3(mode || Z || C)，C 从 1 递增，输出为 T0 || T1 || ...，取前 40 字节
 //! - 参考实现：openHiTLS ISO 19790 Level 2 认证
+//!
+//! ## 常量时间属性
+//!
+//! - SM3 压缩函数：固定步数（64 轮），无秘密依赖分支
+//! - `mod_reduce`（u512_div.rs）：S14.5 overflow_sub + mask-select，已常量时间
+//! - `sub_mod256` / `add_mod256`：固定指令序列
+//! - **无需 `subtle::ConstantTimeLess`**：mask-select 等价于常量时间比较，零额外成本
+//!
+//! 整条 `hash_to_scalar` 路径所有秘密依赖操作均常量时间。
 
 use crate::crypto::Sm3Hash;
 use crate::crypto::big_int::{U256, U512};

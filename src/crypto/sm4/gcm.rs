@@ -210,3 +210,89 @@ fn ghash_absorb(y: &mut [u8; 16], h: &[u8; 16], data: &[u8]) {
         *y = ghash_mul(y, h);
     }
 }
+
+// ---------------------------------------------------------------------------
+// SM4-GCM 自由函数 API（Plan 15 S15.1：替代 gmcrypto-core mode_gcm）
+// ---------------------------------------------------------------------------
+
+/// SM4-GCM 加密（兼容 gmcrypto-core `mode_gcm::encrypt` 签名）
+///
+/// 输入：16 字节密钥、12 字节 nonce、AAD、明文。
+/// 返回 `(ciphertext, tag)`；输入超出 2^64-1 bits 或 nonce 长度不为 12 时返回 `None`。
+pub fn sm4_gcm_encrypt(
+    key: &[u8; 16],
+    nonce: &[u8],
+    aad: &[u8],
+    plaintext: &[u8],
+) -> Option<(Vec<u8>, [u8; 16])> {
+    let nonce_bytes: &[u8; 12] = nonce.try_into().ok()?;
+    if validate_gcm_lengths(aad, plaintext).is_err() {
+        return None;
+    }
+
+    let cipher = Sm4Cipher::new(key);
+
+    // GCM IV = nonce || 0x00000001（12 字节 nonce + 4 字节计数器）
+    let mut j0 = [0u8; 16];
+    j0[..12].copy_from_slice(nonce_bytes);
+    j0[15] = 1;
+
+    // H = E_K(0^128) — GHASH 的子密钥
+    let h = cipher.encrypt_block(&[0u8; 16]);
+    // E_K(J0) — 仅用于标签异或
+    let e_j0 = cipher.encrypt_block(&j0);
+
+    // encrypt_ctr 内部从 inc(J0) 开始，J0 保留给 tag
+    let (ciphertext, _) = cipher.encrypt_ctr(&j0, plaintext);
+    let ghash_val = ghash(&h, aad, &ciphertext);
+
+    let mut tag = [0u8; 16];
+    for j in 0..16 {
+        tag[j] = e_j0[j] ^ ghash_val[j];
+    }
+
+    Some((ciphertext, tag))
+}
+
+/// SM4-GCM 解密（兼容 gmcrypto-core `mode_gcm::decrypt` 签名）
+///
+/// 输入：16 字节密钥、12 字节 nonce、AAD、密文、16 字节标签。
+/// 认证通过返回明文；失败返回 `None`（常量时间比较）。
+pub fn sm4_gcm_decrypt(
+    key: &[u8; 16],
+    nonce: &[u8],
+    aad: &[u8],
+    ciphertext: &[u8],
+    tag: &[u8; 16],
+) -> Option<Vec<u8>> {
+    let nonce_bytes: &[u8; 12] = nonce.try_into().ok()?;
+    if validate_gcm_lengths(aad, ciphertext).is_err() {
+        return None;
+    }
+
+    let cipher = Sm4Cipher::new(key);
+
+    let mut j0 = [0u8; 16];
+    j0[..12].copy_from_slice(nonce_bytes);
+    j0[15] = 1;
+
+    // CTR 解密与加密同构
+    let (plaintext, _) = cipher.encrypt_ctr(&j0, ciphertext);
+
+    // 重新计算 GHASH 标签
+    let h = cipher.encrypt_block(&[0u8; 16]);
+    let e_j0 = cipher.encrypt_block(&j0);
+    let ghash_val = ghash(&h, aad, ciphertext);
+
+    let mut computed_tag = [0u8; 16];
+    for j in 0..16 {
+        computed_tag[j] = e_j0[j] ^ ghash_val[j];
+    }
+
+    // 常量时间比较，抵御时序侧信道
+    if constant_time_eq(tag, &computed_tag) {
+        Some(plaintext)
+    } else {
+        None
+    }
+}

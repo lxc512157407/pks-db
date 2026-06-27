@@ -155,8 +155,8 @@ impl Sm9MasterKey {
             ));
         }
 
-        // t2 = t1^{-1} mod n
-        let t2 = t1.inv_mod(&curve.n);
+        // t2 = ks * t1^{-1} mod n（GB/T 38635：dB = [ks/(ks+h1)]·P1）
+        let t2 = self.master_private.mul_mod(&t1.inv_mod(&curve.n), &curve.n);
 
         // dB = [t2]·G
         let private_point = super::pairing::scalar_mul_ec(&t2, &g, curve);
@@ -229,62 +229,62 @@ pub(crate) use super::hash::hash_to_scalar;
 /// KDF 已迁移至 crypto::kdf（H50 消除与 SM2 的重复实现）
 pub(crate) use super::super::kdf::kdf;
 
-/// H52 修复：将 Fp12 元素转为完整字节序列（12 个 Fp 分量，共 384 字节）。
+/// H52 + S15.4：Fp12 内部塔结构 → 国标兼容字节序的系数排列。
 ///
-/// Fp12 = Fp6[w]/(w²-v)，Fp6 = Fp2[v]/(v³-i)，Fp2 = Fp[i]/(i²+1)。
-/// 序列化顺序：a.a.a, a.a.b, a.b.a, a.b.b, a.c.a, a.c.b,
-///             b.a.a, b.a.b, b.b.a, b.b.b, b.c.a, b.c.b
-/// 将 Fp12 追加到调用方提供的 buffer。
+/// **内部塔**（PKS-DB 计算用）：`Fp12 = Fp6[w]/(w²-v)`，`Fp6 = Fp2[v]/(v³-u)`。
+/// **国标塔**（GB/T 38635 序列化用）：`Fp12 = Fp4[ω]/(ω³-γ)`，`Fp4 = Fp2[γ]/(γ²-u)`。
 ///
-/// wrap/unwrap/sign/verify 都会做 `fp12_to_bytes(w) || ID/消息`。如果先生成
-/// `Vec<384>` 再 `concat()`，会多一次分配和拷贝；这个 helper 允许调用方一次性
-/// 预留 `384 + tail.len()`，把 `a*b+c / a*b+d` 式的公共中间序列化步骤复用掉。
+/// 同构映射：`γ = v·w`，`ω = w`。由此导出 Fp2 级排列：
+///
+/// ```text
+/// [g₀, g₁, g₂, g₃, g₄, g₅] = [a₀, b₁, b₀, a₂, a₁, b₂]
+///  1   γ   ω  γω  ω² γω²
+/// ```
+///
+/// 国标序列化顺序（Fp12→Fp4→Fp2 逐层，每层高位系数在前）：
+/// `c2(ω²) → c1(ω) → c0(1)`；Fp4 内 `γ系数 → 常数`；Fp2 内 `u系数 → 常数`。
+///
+/// 返回 12 个 Fp 系数（U256 值拷贝），排列顺序与 [`fp12_extend_bytes`] 一致。
+fn fp12_gb_coefficients(f: &Fp12) -> [U256; 12] {
+    // Fp12 { a: Fp6 { a:a0, b:a1, c:a2 }, b: Fp6 { a:b0, b:b1, c:b2 } }
+    // Fp2 { a: real(1系数), b: imag(u系数) }
+    let a0_re = f.a.a.a.v;
+    let a0_im = f.a.a.b.v;
+    let a1_re = f.a.b.a.v;
+    let a1_im = f.a.b.b.v;
+    let a2_re = f.a.c.a.v;
+    let a2_im = f.a.c.b.v;
+    let b0_re = f.b.a.a.v;
+    let b0_im = f.b.a.b.v;
+    let b1_re = f.b.b.a.v;
+    let b1_im = f.b.b.b.v;
+    let b2_re = f.b.c.a.v;
+    let b2_im = f.b.c.b.v;
+
+    // c2 = a1 + b2·γ  (ω² 系数)
+    // c1 = b0 + a2·γ  (ω 系数)
+    // c0 = a0 + b1·γ  (常数)
+    [
+        b2_im, b2_re, // γω²·u, γω²
+        a1_im, a1_re, //  ω²·u,  ω²
+        a2_im, a2_re, //  γω·u,   γω
+        b0_im, b0_re, //   ω·u,    ω
+        b1_im, b1_re, //   γ·u,    γ
+        a0_im, a0_re, //     u,    1
+    ]
+}
+
+/// H52 + S15.4：将 Fp12 元素转为 GB/T 38635 兼容字节序列（12 个 Fp 分量，共 384 字节）。
+///
+/// 调用 [`fp12_gb_coefficients`] 做基底变换，再按国标顺序序列化。
+/// wrap/unwrap/sign/verify 都用到此函数。如果先生成 `Vec<384>` 再 `concat()`
+/// 会多一次分配和拷贝；此 helper 允许调用方一次性预留 `384 + tail.len()`。
 pub(crate) fn fp12_extend_bytes(f: &Fp12, out: &mut Vec<u8>) {
-    let p = f.a.a.a.p;
-
-    let a0_a = &f.a.a.a.v;
-    let a0_b = &f.a.a.b.v;
-    let a1_a = &f.a.b.a.v;
-    let a1_b = &f.a.b.b.v;
-    let a2_a = &f.a.c.a.v;
-    let a2_b = &f.a.c.b.v;
-    let b0_a = &f.b.a.a.v;
-    let b0_b = &f.b.a.b.v;
-    let b1_a = &f.b.b.a.v;
-    let b1_b = &f.b.b.b.v;
-    let b2_a = &f.b.c.a.v;
-    let b2_b = &f.b.c.b.v;
-
-    let x_x_x = b2_a;
-    let x_x_y = b2_b;
-    let b0_b_double = b0_b.add_mod(&b0_b, &p);
-    let x_y_x = p.sub_mod(&b0_b_double, &p);
-    let x_y_y = b0_a;
-
-    let y_x_x = b2_a;
-    let y_x_y = b2_b;
-    let y_y_a = b1_a.add_mod(a2_a, &p);
-    let y_y_b = b1_b.add_mod(a2_b, &p);
-
-    let z_x_x = a0_a;
-    let z_x_y = a0_b;
-    let z_y_a = a1_a.add_mod(b1_a, &p);
-    let z_y_b = a1_b.add_mod(b1_b, &p);
-
-    out.extend_from_slice(&x_x_x.to_bytes_be());
-    out.extend_from_slice(&x_x_y.to_bytes_be());
-    out.extend_from_slice(&x_y_x.to_bytes_be());
-    out.extend_from_slice(&x_y_y.to_bytes_be());
-
-    out.extend_from_slice(&y_x_x.to_bytes_be());
-    out.extend_from_slice(&y_x_y.to_bytes_be());
-    out.extend_from_slice(&y_y_a.to_bytes_be());
-    out.extend_from_slice(&y_y_b.to_bytes_be());
-
-    out.extend_from_slice(&z_x_x.to_bytes_be());
-    out.extend_from_slice(&z_x_y.to_bytes_be());
-    out.extend_from_slice(&z_y_a.to_bytes_be());
-    out.extend_from_slice(&z_y_b.to_bytes_be());
+    let coefs = fp12_gb_coefficients(f);
+    // 输出顺序：x 块 → y 块 → z 块，每块内先实部后虚部
+    for c in &coefs {
+        out.extend_from_slice(&c.to_bytes_be());
+    }
 }
 
 pub(crate) fn fp12_to_bytes(f: &Fp12) -> Vec<u8> {

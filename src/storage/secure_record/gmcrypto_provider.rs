@@ -1,6 +1,6 @@
 //! GmCryptoProvider：纯 Rust 国密库 Provider
 //!
-//! 使用 gmcrypto-core 的 SM4-GCM，保留项目内置 CryptoGuard 的 SM3/SM2，并接入 SM9 DEK 封装/解封。
+//! 使用自研 SM4-GCM（Plan 15 S15.1），保留项目内置 CryptoGuard 的 SM3/SM2，并接入 SM9 DEK 封装/解封。
 //! SM4-GCM blob 封装与 SM2 验签委托 provider_utils 共享实现（铁律 22）。
 
 use super::provider::CryptoProvider;
@@ -13,7 +13,7 @@ use zeroize::Zeroize;
 
 const DEFAULT_SM9_USER_ID: &[u8] = b"pksdb-storage";
 
-/// 基于 gmcrypto-core 的纯 Rust Provider。
+/// 基于自研 SM4-GCM 的纯 Rust Provider。
 ///
 /// 安全：sm4_key 在 Drop 时清零；guard/sm9_master/sm9_user 通过各自的 Drop 自动级联清零。
 pub struct GmCryptoProvider {

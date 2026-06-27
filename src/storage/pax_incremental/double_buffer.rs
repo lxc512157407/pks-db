@@ -110,4 +110,15 @@ impl<T: Clone> DoubleBuffer<T> {
     pub fn checkpoint_count(&self) -> u64 {
         self.checkpoint_count.load(Ordering::Relaxed)
     }
+
+    /// 测试辅助：强制进入 Checkpointing 状态但 stable 为空
+    ///
+    /// 覆盖 read() 中 `if let Some(ref data) = *stable { ... }` 的
+    /// None 回退路径（正常流程中 state=true 时 stable 必为 Some，此分支仅
+    /// 在并发竞争或显式构造时可达）。
+    #[doc(hidden)]
+    pub fn _test_force_checkpointing_empty_stable(&self) {
+        *self.stable.write() = None;
+        self.state.store(true, Ordering::Release);
+    }
 }

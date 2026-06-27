@@ -789,7 +789,8 @@ mod saga_tests {
     #[test]
     fn test_saga_recover_nonexistent_file() {
         let result = SagaExecutor::recover_incomplete(Path::new("/nonexistent/path/journal.log"));
-        assert!(result.is_err(), "不存在的文件应返回错误");
+        assert!(result.is_ok(), "不存在的文件应返回空列表（无 saga 需恢复）");
+        assert!(result.unwrap().is_empty());
     }
 }
 

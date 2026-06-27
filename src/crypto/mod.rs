@@ -11,7 +11,7 @@
 pub mod big_int;
 pub mod constant_time;
 pub mod ec;
-mod ec_helpers;
+pub mod ec_helpers;
 pub mod ec_rcb;
 pub mod field;
 pub mod kdf;

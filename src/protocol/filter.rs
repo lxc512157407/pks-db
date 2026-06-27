@@ -79,35 +79,6 @@ fn parse_logical_array_op(
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    /// L261 可达性验证：build_simple_op 收到未知 key 时 fallback 为 Eq(value)。
-    /// 正常 API 路径下不可达（调用方 hardcode 了 12 个 key 与 match 臂一一对应），
-    /// 但若两列表不同步则会被静默吞噬。此测试锚定该行为。
-    #[test]
-    fn build_simple_op_unknown_key_falls_back_to_eq() {
-        let val = json!("payload");
-        let op = build_simple_op("$unknown_future_op", &val);
-        match op {
-            FilterOp::Eq(ref v) => assert_eq!(v.as_str().unwrap(), "payload"),
-            other => panic!("期望 Eq(\"payload\")，实际 {:?}", other),
-        }
-    }
-
-    /// L315 可达性验证：build_update_op 收到未知 key 时返回 None。
-    /// 正常 API 路径下不可达（UPDATE_OP_KEYS 的 8 个 key 与 match 臂一一对应），
-    /// 但若两列表不同步则新算子被静默忽略。此测试锚定该行为。
-    #[test]
-    fn build_update_op_unknown_key_returns_none() {
-        let val = json!(42);
-        let result = build_update_op("$unknown_future_op", &val);
-        assert!(result.is_none(), "未知 key 应返回 None");
-    }
-}
-
 /// 检查过滤器总条件数与递归深度上限，超限时降级为 Eq(Null)。
 ///
 /// A-82-2：降级为 Eq(Value::Null) 而非 Eq(整个过滤器对象)，因为正常业务数据极少为 null，
@@ -343,4 +314,29 @@ fn build_update_op(key: &str, v: &Value) -> Option<UpdateOperation> {
         "$dec" => UpdateOperation::Dec,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// L261 可达性验证：build_simple_op 收到未知 key 时 fallback 为 Eq(value)。
+    #[test]
+    fn build_simple_op_unknown_key_falls_back_to_eq() {
+        let val = json!("payload");
+        let op = build_simple_op("$unknown_future_op", &val);
+        match op {
+            FilterOp::Eq(ref v) => assert_eq!(v.as_str().unwrap(), "payload"),
+            other => panic!("期望 Eq(\"payload\")，实际 {:?}", other),
+        }
+    }
+
+    /// L315 可达性验证：build_update_op 收到未知 key 时返回 None。
+    #[test]
+    fn build_update_op_unknown_key_returns_none() {
+        let val = json!(42);
+        let result = build_update_op("$unknown_future_op", &val);
+        assert!(result.is_none(), "未知 key 应返回 None");
+    }
 }

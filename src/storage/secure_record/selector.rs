@@ -1,6 +1,7 @@
 //! SecureRecord Provider 选择器
 //!
-//! 默认选择纯 Rust gmcrypto-core Provider；可用环境变量回退 internal-sm。
+//! 默认选择 GmCryptoProvider（自研 SM4-GCM，已移除 gmcrypto-core 依赖）；
+//! 可用环境变量回退 internal-sm。
 
 use super::gmcrypto_provider::GmCryptoProvider;
 use super::internal_provider::InternalProvider;

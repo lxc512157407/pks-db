@@ -44,11 +44,14 @@ pub struct DsqpExecutor {
     ///
     /// 与 entity_graph 同源，由 PksDb 持有共享 Arc，所有衍生 executor 通过
     /// with_relation_graph 注入同一份引用，确保 JOIN 路径查询实例内一致。
-    pub(crate) relation_graph: Arc<RelationGraph>,
-    /// 瀹炰緥绾х紦瀛樺懡鍚嶇┖闂?ID锛岄殧绂诲叏灞€鏌ヨ缂撳瓨涓殑鍚屽悕琛ㄦ煡锛紙Plan 4 澶氬疄測嬪畨鍏級
-    pub(crate) instance_id: u64,
+    #[doc(hidden)]
+    pub relation_graph: Arc<RelationGraph>,
+    /// 瀹炰緥绾х紦瀛樺懡鍚嶇┖闂?ID锛岄殧绂诲叏灞€鏌ヨ缂撳瓨涓殑鍚屽悕琛ㄦ煡锛圥lan 4 澶氬疄渚嬪畨鍏級
+    #[doc(hidden)]
+    pub instance_id: u64,
     /// 鍗曟鏌ヨ鏈€澶ц繑鍥炴潯鏁帮紙闃叉鍐呭瓨婧㈠嚭锛?
-    pub(crate) max_limit: u64,
+    #[doc(hidden)]
+    pub max_limit: u64,
     /// 鍚戦噺瀛樺偍瀹炰緥鏄犲皠 (table_name 鈫?VectorStore)
     pub(crate) vector_stores: RwLock<HashMap<String, Arc<PLMutex<VectorStore>>>>,
     /// 鏂囨湰绱㈠紩瀹炰緥鏄犲皠 (table_name 鈫?TextPostingIndex)
@@ -102,7 +105,8 @@ pub struct DsqpExecutor {
     /// None 时回退到 current_dir（兼容旧行为）。
     /// PksDb::from_components 会注入 persist_dir，
     /// 避免多实例/多测试共享同一个 saga_journal.jsonl 导致日志损坏。
-    pub(crate) saga_journal_dir: Option<std::path::PathBuf>,
+    #[doc(hidden)]
+    pub saga_journal_dir: Option<std::path::PathBuf>,
 }
 
 impl DsqpExecutor {
@@ -179,7 +183,8 @@ impl DsqpExecutor {
         format!("{}::{}", self.instance_id, table)
     }
 
-    pub(crate) fn get_entity(
+    #[doc(hidden)]
+    pub fn get_entity(
         &self,
         table: &str,
     ) -> Option<dashmap::mapref::one::Ref<'_, String, EntityDef>> {

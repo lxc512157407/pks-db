@@ -124,8 +124,11 @@ impl SagaExecutor {
     /// 读取日志，返回未完成 saga 的所有步骤条目（postcard 二进制格式解析）
     pub fn recover_incomplete(journal_path: &Path) -> Result<Vec<SagaJournalEntry>, String> {
         // B107: 改用 BufReader 流式读取，避免大日志文件全量加载导致 OOM
-        let file =
-            std::fs::File::open(journal_path).map_err(|e| format!("打开日志文件失败: {e}"))?;
+        let file = match std::fs::File::open(journal_path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(format!("打开日志文件失败: {e}")),
+        };
         let mut reader = std::io::BufReader::new(file);
 
         let mut entries: Vec<SagaJournalEntry> = Vec::new();

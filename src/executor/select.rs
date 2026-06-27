@@ -30,6 +30,7 @@ impl DsqpExecutor {
     }
 
     /// 执行查询操作 - 智能路由入口
+    #[allow(clippy::cognitive_complexity)]
     pub fn execute_select(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         // 1. 复合查询检测（$or/$and/$not）
         if self.has_compound_filters(&req.filters) {
@@ -203,14 +204,12 @@ impl DsqpExecutor {
         table: &str,
         filters: &HashMap<String, Value>,
     ) -> PksResult<Option<std::sync::Arc<Row>>> {
-        if let Some(entity) = self.get_entity(table) {
-            if let Some(pk) = entity.primary_key() {
-                if let Some(pk_val) = filters.get(&pk.name) {
-                    if let Some(key) = pk_val.as_i64() {
-                        return self.storage.get(table, key);
-                    }
-                }
-            }
+        if let Some(entity) = self.get_entity(table)
+            && let Some(pk) = entity.primary_key()
+            && let Some(pk_val) = filters.get(&pk.name)
+            && let Some(key) = pk_val.as_i64()
+        {
+            return self.storage.get(table, key);
         }
         Ok(None)
     }

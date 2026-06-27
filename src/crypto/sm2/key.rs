@@ -9,6 +9,7 @@
 
 use super::super::big_int::U256;
 use super::super::ec::{EcPoint, Sm2Curve};
+use super::super::field::Fp;
 use super::super::rng;
 use super::super::sm3::Sm3Hash;
 use crate::error::{PksError, PksResult};
@@ -73,6 +74,35 @@ impl Sm2KeyPair {
         out.extend_from_slice(&self.public_key.x.v.to_bytes_be());
         out.extend_from_slice(&self.public_key.y.v.to_bytes_be());
         out
+    }
+
+    /// 从公钥字节恢复密钥对（仅含公钥，私钥为 0）
+    ///
+    /// SPKI 导入时使用，返回的 `Sm2KeyPair` 不包含有效私钥。
+    pub fn from_public_key_bytes(pub_bytes: &[u8]) -> PksResult<Self> {
+        if pub_bytes.len() != 65 || pub_bytes[0] != 0x04 {
+            return Err(PksError::ValidationError(format!(
+                "SM2 公钥必须为 65 字节非压缩格式（首字节 0x04），实际 {} 字节",
+                pub_bytes.len()
+            )));
+        }
+        let curve = Sm2Curve::params();
+        let p = curve.p;
+        let x = U256::from_bytes_be(&pub_bytes[1..33])?;
+        let y = U256::from_bytes_be(&pub_bytes[33..65])?;
+        let x_fp = Fp::new(x, p);
+        let y_fp = Fp::new(y, p);
+        let pk = EcPoint::new(x_fp, y_fp);
+        // 验证点在曲线上
+        if !curve.is_on_curve(&pk) {
+            return Err(PksError::ValidationError(
+                "SM2 公钥点不在椭圆曲线上".into(),
+            ));
+        }
+        Ok(Self {
+            private_key: U256::ZERO,
+            public_key: pk,
+        })
     }
 }
 

@@ -18,14 +18,14 @@ use std::collections::HashMap;
 
 #[test]
 fn permission_none_is_lowest() {
-    assert!(Permission::None as u8 < Permission::Search as u8);
+    assert!((Permission::None as u8) < (Permission::Search as u8));
 }
 
 #[test]
 fn permission_ordering_none_search_read_admin() {
-    assert!(Permission::None as u8 < Permission::Search as u8);
-    assert!(Permission::Search as u8 < Permission::Read as u8);
-    assert!(Permission::Read as u8 < Permission::Admin as u8);
+    assert!((Permission::None as u8) < (Permission::Search as u8));
+    assert!((Permission::Search as u8) < (Permission::Read as u8));
+    assert!((Permission::Read as u8) < (Permission::Admin as u8));
 }
 
 // =========================================================================

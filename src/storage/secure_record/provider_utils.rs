@@ -6,9 +6,9 @@
 
 use super::types::{ENC_SM4_GCM, EncryptedBlob};
 use crate::crypto::sm2::Sm2Signature;
+use crate::crypto::sm4::gcm;
 use crate::error::{PksError, PksResult};
 use crate::storage::CryptoGuard;
-use gmcrypto_core::sm4::mode_gcm;
 
 /// SM4 密钥大小（128-bit）
 pub const SM4_KEY_SIZE: usize = 16;
@@ -43,7 +43,7 @@ pub fn generate_nonce() -> PksResult<[u8; SM4_NONCE_SIZE]> {
 /// A-81 S-1 fix: generate_nonce 返回 PksResult，通过 ? 传播 OS 随机源错误。
 pub fn sm4_gcm_encrypt(key: &[u8; 16], plaintext: &[u8], aad: &[u8]) -> PksResult<Vec<u8>> {
     let nonce = generate_nonce()?;
-    let (ciphertext, tag) = mode_gcm::encrypt(key, &nonce, aad, plaintext)
+    let (ciphertext, tag) = gcm::sm4_gcm_encrypt(key, &nonce, aad, plaintext)
         .ok_or_else(|| PksError::StorageError("SM4-GCM 明文超过长度上限".into()))?;
     let mut out = Vec::with_capacity(SM4_NONCE_SIZE + ciphertext.len() + tag.len());
     out.extend_from_slice(&nonce);
@@ -63,7 +63,7 @@ pub fn sm4_gcm_decrypt(key: &[u8; 16], aad: &[u8], data: &[u8]) -> PksResult<Vec
     let tag: &[u8; SM4_TAG_SIZE] = data[tag_start..]
         .try_into()
         .map_err(|_| PksError::StorageError("SM4-GCM tag 长度错误".into()))?;
-    mode_gcm::decrypt(key, nonce, aad, ciphertext, tag)
+    gcm::sm4_gcm_decrypt(key, nonce, aad, ciphertext, tag)
         .ok_or_else(|| PksError::StorageError("SM4-GCM 解密或认证失败".into()))
 }
 

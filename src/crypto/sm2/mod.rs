@@ -9,9 +9,15 @@
 //!
 //! 实现成熟度: [Full]
 
+#[cfg(feature = "sm2-pki")]
+mod der_util;
 mod encrypt;
 mod key;
+#[cfg(feature = "sm2-pki")]
+mod pkcs8;
 mod sign;
+#[cfg(feature = "sm2-pki")]
+mod spki;
 
 /// SM2 私钥解密
 pub use encrypt::sm2_decrypt;
@@ -23,5 +29,11 @@ pub use encrypt::sm2_encrypt;
 pub use key::Sm2KeyPair;
 /// 计算用户标识杂凑值 ZA
 pub use key::compute_za;
+/// SM2 PKCS#8 PEM 导入导出（sm2-pki feature）
+#[cfg(feature = "sm2-pki")]
+pub use pkcs8::{export_pkcs8_pem, import_pkcs8_pem};
+/// SM2 SPKI PEM 导入导出（sm2-pki feature）
+#[cfg(feature = "sm2-pki")]
+pub use spki::{export_spki_pem, import_spki_pem};
 /// SM2 数字签名
 pub use sign::Sm2Signature;

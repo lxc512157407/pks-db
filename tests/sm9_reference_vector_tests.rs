@@ -82,7 +82,120 @@ fn gmsm_hash_h2_message_and_gt_matches_reference_scalar() {
 }
 
 // ═══════════════════════════════════════════════════════════
-// 2. gm-sm9 Alice 签名用户私钥点
+// 2. MGF1-SM3 中间步骤逐字节断言（GB/T 38635.1-2020 §5.4.2.1）
+// ═══════════════════════════════════════════════════════════
+
+/// MGF1-SM3 Round 1: SM3(0x01 || Z || 0x00000001)
+/// Z = "Alice" || 0x01 (hid)
+/// 来源：GB/T 38635.1-2020 §5.4.2.1 + gmsm 参考实现
+#[test]
+fn mgf1_sm3_round1_matches_standard_vector() {
+    let z = [b"Alice".as_slice(), &[0x01u8]].concat();
+    let expected_round1 =
+        "58f4f65afd95beb21170e7e5952f5de283fd26e5646df7a50a90fda3de6bc586";
+
+    use pks_db::crypto::Sm3Hash;
+    let mut h = Sm3Hash::new();
+    h.update(&[0x01u8]); // H1 mode byte
+    h.update(&z);
+    h.update(&1u32.to_be_bytes());
+    let r1 = h.finalize();
+
+    assert_eq!(
+        bytes_to_hex(&r1),
+        expected_round1,
+        "MGF1-SM3 Round 1 must match standard vector"
+    );
+}
+
+/// MGF1-SM3 Round 2: SM3(0x01 || Z || 0x00000002)
+#[test]
+fn mgf1_sm3_round2_matches_standard_vector() {
+    let z = [b"Alice".as_slice(), &[0x01u8]].concat();
+    let expected_round2 =
+        "6f06301ec10b5b4a4b220eda28a47274504ede1152f27d0198d5bc0a9e32ae42";
+
+    use pks_db::crypto::Sm3Hash;
+    let mut h = Sm3Hash::new();
+    h.update(&[0x01u8]);
+    h.update(&z);
+    h.update(&2u32.to_be_bytes());
+    let r2 = h.finalize();
+
+    assert_eq!(
+        bytes_to_hex(&r2),
+        expected_round2,
+        "MGF1-SM3 Round 2 must match standard vector"
+    );
+}
+
+/// MGF1-SM3 拼接输出：ha[0..40] = R1[0..32] || R2[0..8]
+/// 来源：GB/T 38635.1-2020 §5.4.2.1 公式(5)
+#[test]
+fn mgf1_sm3_ha40_matches_standard_vector() {
+    let z = [b"Alice".as_slice(), &[0x01u8]].concat();
+    let expected_ha40 =
+        "58f4f65afd95beb21170e7e5952f5de283fd26e5646df7a50a90fda3de6bc5866f06301ec10b5b4a";
+
+    use pks_db::crypto::Sm3Hash;
+    let mut h = Sm3Hash::new();
+    h.update(&[0x01u8]);
+    h.update(&z);
+    h.update(&1u32.to_be_bytes());
+    let r1 = h.finalize();
+
+    let mut h = Sm3Hash::new();
+    h.update(&[0x01u8]);
+    h.update(&z);
+    h.update(&2u32.to_be_bytes());
+    let r2 = h.finalize();
+
+    let mut ha = [0u8; 40];
+    ha[..32].copy_from_slice(&r1);
+    ha[32..40].copy_from_slice(&r2[..8]);
+
+    assert_eq!(
+        bytes_to_hex(&ha),
+        expected_ha40,
+        "MGF1-SM3 ha[0..40] must match standard vector"
+    );
+}
+
+/// MGF1-SM3 最终标量：h1 = (ha mod (n-1)) + 1
+/// 来源：emmansun/gmsm TestHashH1，cross-verified with gmssl
+#[test]
+fn mgf1_sm3_final_scalar_matches_standard_vector() {
+    let n = curve().n;
+    let z = [b"Alice".as_slice(), &[0x01u8]].concat();
+    let expected =
+        "2acc468c3926b0bdb2767e99ff26e084de9ced8dbc7d5fbf418027b667862fab";
+
+    let h1 = hash_to_scalar(&z, &n).expect("MGF1-SM3 hash_to_scalar");
+
+    assert_eq!(
+        bytes_to_hex(&h1.to_bytes_be()),
+        expected,
+        "MGF1-SM3 final scalar must match gmsm reference"
+    );
+    // 输出范围 [1, n-1] 检查
+    assert!(!h1.is_zero(), "H1 output must not be zero (GB/T 38635.1-2020 §5.4.2.1)");
+}
+
+/// MGF1-SM3 确定性：相同输入 → 相同输出（幂等性）
+#[test]
+fn mgf1_sm3_deterministic_output() {
+    let n = curve().n;
+    let z = [b"Bob".as_slice(), &[0x01u8]].concat();
+
+    let h1_a = hash_to_scalar(&z, &n).expect("first call");
+    let h1_b = hash_to_scalar(&z, &n).expect("second call");
+
+    assert_eq!(h1_a, h1_b, "MGF1-SM3 must be deterministic");
+    assert!(!h1_a.is_zero(), "H1 output must not be zero");
+}
+
+// ═══════════════════════════════════════════════════════════
+// 4. gm-sm9 Alice 签名用户私钥点
 // ═══════════════════════════════════════════════════════════
 
 /// 来源：gm-sm9 docs.rs
@@ -138,7 +251,7 @@ fn gm_sm9_sign_user_private_key_alice_matches_reference_point() {
 }
 
 // ═══════════════════════════════════════════════════════════
-// 3. sm9_core pairing GT 输出
+// 5. sm9_core pairing GT 输出
 // ═══════════════════════════════════════════════════════════
 
 /// 来源：sm9_core docs.rs
@@ -195,7 +308,7 @@ fn serialize_fp12(f: &pks_db::crypto::field::Fp12) -> Vec<u8> {
 }
 
 // ═══════════════════════════════════════════════════════════
-// 4. openHiTLS Appendix A 签名标准向量（GB/T 38635.2-2020）
+// 6. openHiTLS Appendix A 签名标准向量（GB/T 38635.2-2020）
 // ═══════════════════════════════════════════════════════════
 
 /// 来源：openHiTLS SDV_CRYPTO_SM9_SIGN_VECTOR_TC001
@@ -267,7 +380,7 @@ fn sm9_sign_verify_roundtrip_alice() {
 }
 
 // ═══════════════════════════════════════════════════════════
-// 5. openHiTLS Appendix B 密钥封装标准向量（GB/T 38635.2-2020）
+// 7. openHiTLS Appendix B 密钥封装标准向量（GB/T 38635.2-2020）
 // ═══════════════════════════════════════════════════════════
 
 /// 来源：openHiTLS SDV_CRYPTO_SM9_CRYPT_VECTOR_TC001
@@ -296,11 +409,11 @@ fn appendix_b_wrap_unwrap_consistency() {
 }
 
 // ═══════════════════════════════════════════════════════════
-// 6. MGF1-SM3 固定向量（mgf1_sm3 已移除，跳过）
+// 8. MGF1-SM3 固定向量（mgf1_sm3 已移除，跳过）
 // ═══════════════════════════════════════════════════════════
 
 // ═══════════════════════════════════════════════════════════
-// 7. wrap/unwrap 往返测试（随机参数）
+// 9. wrap/unwrap 往返测试（随机参数）
 // ═══════════════════════════════════════════════════════════
 
 #[test]

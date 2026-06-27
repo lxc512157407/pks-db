@@ -1,6 +1,6 @@
 pub mod audit_log;
 /// DSQP protocol v0.5 -- Dynamic Static Query Protocol
-mod audit_log_helpers;
+pub mod audit_log_helpers;
 pub mod event;
 pub mod filter;
 pub mod operation;

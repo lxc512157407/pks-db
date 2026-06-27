@@ -38,3 +38,8 @@ harness = false
 name = "sm2_sign_timing"
 path = "benches/sm2_sign_timing.rs"
 harness = false
+
+[[bench]]
+name = "sm2_ops_timing"
+path = "benches/sm2_ops_timing.rs"
+harness = false

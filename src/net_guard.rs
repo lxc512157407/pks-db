@@ -149,4 +149,29 @@ mod tests {
         assert!(validate_safe_url("http://8.8.8.8").is_ok());
         assert!(validate_safe_url("http://172.32.0.1").is_ok());
     }
+
+    // SSRF 边界分支补充（铁律 16 例外：私有函数单元测试内嵌，安全关键代码）
+    #[test]
+    fn rejects_unsafe_edge_hosts() {
+        // IPv6 回环（去方括号后命中 ::1）
+        assert!(validate_safe_url("http://[::1]/").is_err());
+        // IPv6 带端口
+        assert!(validate_safe_url("http://[::1]:8080/").is_err());
+        // 0.0.0.0 未指定地址（回环兜底 + 0.0.0.0/8 段）
+        assert!(validate_safe_url("http://0.0.0.0").is_err());
+        // .localhost 后缀
+        assert!(validate_safe_url("http://svc.localhost").is_err());
+        // 空 host（scheme 后直接是路径）
+        assert!(validate_safe_url("http:///path").is_err());
+        // 非 IPv4 四段非法 host 不应 panic（check_ipv4 返回 None，走域名后缀分支）
+        assert!(validate_safe_url("http://999.999.999.999").is_ok());
+    }
+
+    #[test]
+    fn allows_safe_userinfo_and_ipv6() {
+        // userinfo@ 安全域名：extract_host 去掉 userinfo 段
+        assert!(validate_safe_url("http://user@api.example.com/").is_ok());
+        // 安全 IPv6
+        assert!(validate_safe_url("http://[2001:4860:4860::8888]/").is_ok());
+    }
 }

@@ -110,10 +110,14 @@ case "$TARGET" in
     sign)
         run_bench "sm2_sign_timing" || EXIT_CODE=1
         ;;
+    ops)
+        run_bench "sm2_ops_timing" || EXIT_CODE=1
+        ;;
     all)
         run_bench "sm4_timing" || EXIT_CODE=1
         run_bench "sm2_timing" || EXIT_CODE=1
         run_bench "sm2_sign_timing" || EXIT_CODE=1
+        run_bench "sm2_ops_timing" || EXIT_CODE=1
         ;;
     *)
         echo "用法: bash scripts/run-dudect.sh [sm4|sm2|sign|all|--check]" >&2

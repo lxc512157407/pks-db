@@ -66,7 +66,10 @@ impl<'a> Sm9Session<'a> {
         }
 
         self.stats.id_misses = self.stats.id_misses.saturating_add(1);
-        let h1 = hash_to_scalar(id, &self.master.curve.n)?;
+        // H1(ID || hid)，hid=0x01 为签名场景标识
+        let mut h1_input = id.to_vec();
+        h1_input.push(0x01);
+        let h1 = hash_to_scalar(&h1_input, &self.master.curve.n)?;
         // H1(ID) 是公开标量，可安全使用 P2 fixed-base 窗口表；这里不缓存 ID 结果到全局。
         let h1_p2 = ec2_scalar_mul_p2_public(&h1, &self.master.curve);
         let q_id = ec2_add(&h1_p2, &self.master.master_public, &self.master.curve);
@@ -141,8 +144,9 @@ impl<'a> Sm9Session<'a> {
         );
 
         let w_bytes = super::key::fp12_to_bytes(&w_prime);
-        let h_check = match hash_to_scalar(
-            &[id, message, w_bytes.as_slice()].concat(),
+        // H2(M || w') — GB/T 38635 标准：H2 不含 ID
+        let h_check = match super::hash::h2(
+            &[message, w_bytes.as_slice()].concat(),
             &self.master.curve.n,
         ) {
             Ok(h) => h,

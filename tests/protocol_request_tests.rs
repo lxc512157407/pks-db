@@ -8,7 +8,6 @@
 /// + Default::default() 逐字段精确断言
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
-use std::collections::HashMap;
 
 // =========================================================================
 // Default 实现

@@ -5,7 +5,8 @@
 /// PR5: 将 Unix 时间戳（秒）转换为 UTC 日历时间组件
 ///
 /// 纯算术实现，不依赖 chrono。基于公历历法规则。
-pub(super) fn unix_to_utc(secs: u64) -> (u32, u32, u32, u32, u32, u32) {
+#[doc(hidden)]
+pub fn unix_to_utc(secs: u64) -> (u32, u32, u32, u32, u32, u32) {
     let total_days = secs / 86400;
     let rem_secs = secs % 86400;
     let hour = (rem_secs / 3600) as u32;
@@ -44,6 +45,7 @@ pub(super) fn unix_to_utc(secs: u64) -> (u32, u32, u32, u32, u32, u32) {
 }
 
 /// 判断闰年
-pub(super) fn is_leap_year(year: u32) -> bool {
+#[doc(hidden)]
+pub fn is_leap_year(year: u32) -> bool {
     (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400)
 }

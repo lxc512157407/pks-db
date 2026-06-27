@@ -13,11 +13,14 @@ use tokio::task::JoinSet;
 mod builder;
 mod config;
 mod config_holder;
-mod entity_persist;
+#[doc(hidden)]
+pub mod entity_persist;
 mod table_handles;
 mod vector_persist;
 
 pub use builder::PksDbBuilder;
+#[doc(hidden)]
+pub use config_holder::ConfigHolder;
 
 /// PKS-DB 数据库引擎
 pub struct PksDb {

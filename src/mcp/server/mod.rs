@@ -12,8 +12,10 @@
 
 mod handlers;
 mod handlers_helpers;
-mod jsonrpc;
-mod registry;
+#[doc(hidden)]
+pub mod jsonrpc;
+#[doc(hidden)]
+pub mod registry;
 mod tools;
 mod tools_admin;
 mod tools_route;

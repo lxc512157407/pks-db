@@ -28,7 +28,7 @@ pub struct Sm9Signature {
 pub(crate) fn verify_with_precomputed_p(
     g_precomp: &Fp12,
     p_point: &EcPoint2,
-    id: &[u8],
+    _id: &[u8],
     message: &[u8],
     sig: &Sm9Signature,
 ) -> bool {
@@ -57,9 +57,9 @@ pub(crate) fn verify_with_precomputed_p(
     // 6. w' = u · t
     let w_prime = u.mul(&t);
 
-    // 7. 验证 h == H2(M || w')
+    // 7. 验证 h == H2(M || w') — GB/T 38635 标准：H2 不含 ID
     let w_bytes = fp12_to_bytes(&w_prime);
-    let h_check = match hash_to_scalar(&[id, message, w_bytes.as_slice()].concat(), &curve.n) {
+    let h_check = match super::hash::h2(&[message, w_bytes.as_slice()].concat(), &curve.n) {
         Ok(h) => h,
         Err(_) => return false,
     };
@@ -87,7 +87,7 @@ pub(crate) fn verify_with_precomputed_p(
 pub(crate) fn verify_with_multi_miller(
     ppub: &EcPoint2,
     p_point: &EcPoint2,
-    id: &[u8],
+    _id: &[u8],
     message: &[u8],
     sig: &Sm9Signature,
 ) -> bool {
@@ -113,9 +113,9 @@ pub(crate) fn verify_with_multi_miller(
         &curve,
     );
 
-    // 验证 h == H2(M || w')
+    // 验证 h == H2(M || w') — GB/T 38635 标准：H2 不含 ID
     let w_bytes = fp12_to_bytes(&w_prime);
-    let h_check = match hash_to_scalar(&[id, message, w_bytes.as_slice()].concat(), &curve.n) {
+    let h_check = match super::hash::h2(&[message, w_bytes.as_slice()].concat(), &curve.n) {
         Ok(h) => h,
         Err(_) => return false,
     };
@@ -132,7 +132,7 @@ impl Sm9Signature {
     /// 2. 生成随机 r，计算 w = g^r ∈ GT
     /// 3. h = H2(M || ID || w)
     /// 4. l = (r - h) mod n
-    /// 5. S = [l^{-1}] · dB
+    /// 5. S = [l] · dB
     pub fn sign(user_key: &Sm9UserKey, message: &[u8]) -> PksResult<Self> {
         if !super::pairing::sm9_pairing_available() {
             return Err(PksError::InvalidOperation(
@@ -164,12 +164,9 @@ impl Sm9Signature {
             // w = g^r（GT 中的元素）
             let w = g_gt.pow(&r);
 
-            // 3. h = H2(ID || M || w)
+            // 3. h = H2(M || w) — GB/T 38635 标准：H2 不含 ID
             let w_bytes = fp12_to_bytes(&w);
-            let h = hash_to_scalar(
-                &[user_key.user_id.as_slice(), message, w_bytes.as_slice()].concat(),
-                &curve.n,
-            )?;
+            let h = super::hash::h2(&[message, w_bytes.as_slice()].concat(), &curve.n)?;
 
             // 4. l = r - h mod n
             let l = r.sub_mod(&h, &curve.n);
@@ -177,9 +174,8 @@ impl Sm9Signature {
                 continue;
             }
 
-            // 5. S = [l^{-1}] · dB
-            let l_inv = l.inv_mod(&curve.n);
-            let s = super::pairing::scalar_mul_ec(&l_inv, &user_key.private_key, &curve);
+            // 5. S = [l] · dB（GB/T 38635 标准：S = [r-h]·dB，无需取逆）
+            let s = super::pairing::scalar_mul_ec(&l, &user_key.private_key, &curve);
 
             return Ok(Self { h, s });
         }
@@ -206,8 +202,10 @@ impl Sm9Signature {
         }
         let curve = Sm9Curve::params();
 
-        // 3-4. H1(ID) 与 P = [H1]P2 + Ppub
-        let h1 = match hash_to_scalar(id, &curve.n) {
+        // 3-4. H1(ID || hid) 与 P = [H1]P2 + Ppub，hid=0x01 为签名场景
+        let mut h1_input = id.to_vec();
+        h1_input.push(0x01);
+        let h1 = match hash_to_scalar(&h1_input, &curve.n) {
             Ok(h) => h,
             Err(_) => return false,
         };

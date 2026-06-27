@@ -81,6 +81,10 @@ impl TextPostingIndex {
                 *all_tokens.entry(token.clone()).or_insert(0.0) += weight;
             }
         }
+        // 空字段（无任何 token）不注册文档，避免 doc_count 虚增
+        if all_tokens.is_empty() {
+            return;
+        }
         self.data.docs.insert(
             doc_id,
             DocStats {

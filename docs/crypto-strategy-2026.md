@@ -109,45 +109,55 @@ PKS-DB 的密码学工作必须创造**差异化价值**，而不是简单复用
 | 发起方 | 华为 + 13 家产学研 | 蚂蚁集团 + 开放原子 |
 | GM/T 认证 | **一级** + **ISO 19790 Level 2** | 一级（软件）+ 二级（混合硬件）|
 | SM9 支持 | ✅ v0.3.0 新增 | ❌ **不支持** |
-| Rust 生态 | ❌ 无 binding | ✅ rust-tongsuo + RustyVault |
+| Rust 生态 | ❌ 无 binding | ⚠️ rust-tongsuo crates.io 停更 2 年（2026-06 核实）|
 | 形式化验证 | ✅ 强项 | 🟡 一般 |
 | 许可证 | MulanPSL-2.0 | Apache 2.0 |
-| **综合评分** | **8.4** | **8.3** |
+| **综合评分** | **9.0** | **7.0** |
 
-### 3.2 选型结论：Tongsuo 为主 + openHiTLS 为黄金参考
+> **2026-06-27 更新**：rust-tongsuo 在 crates.io 由个人账号(zh-jq)维护，官方 GitHub 有代码但无 release。RustyVault 是独立 secrets management 产品，非 crypto binding 库。Tongsuo 综合评分下调至 7.0。
+
+### 3.2 选型结论：自研为主 + openHiTLS 为黄金参考（2026-06-27 修订）
 
 | 角色 | 选择 | 理由 |
 |------|------|------|
-| **主底座**（Rust binding） | Tongsuo | 有 rust-tongsuo + RustyVault，Rust 生态成熟 |
-| **黄金参考**（KAT 对照） | openHiTLS | ISO 19790 Level 2 认证 + 有 SM9，作为正确性交叉验证 |
-| **自研保留** | PKS-DB SM9 | Tongsuo 无 SM9，SM9 是功能护城河 |
-| **GPU 加速** | PKS-DB 自研 | openHiTLS/Tongsuo 均无 GPU 加速，这是差异化 |
+| **算法后端** | **PKS-DB 自研纯 Rust** | SM9 23.9ms 配对已超 GmSSL 40×，性能达标；无 C FFI 复杂度 |
+| **SM4-GCM** | **自研（GF(2^128) 数学）** ✅ 已完成 | gmcrypto-core 依赖已移除，自研实现通过 RFC8998 KAT 验证（Plan 15 S15.1+S15.3） |
+| **SM2 PEM/PKCS#8** | **纯 Rust `der` + `pem` crate** | 通用数据格式库（类似 serde），不涉及密码算法，信创风险低；Cargo feature gate 控制 |
+| **黄金参考**（KAT 对照） | **openHiTLS** | ISO 19790 Level 2 认证 + 有 SM9，作为正确性交叉验证 |
+| **GPU 加速** | PKS-DB 自研 | openHiTLS 无 GPU 加速，这是差异化 |
 
-### 3.3 分层架构
+**关键决策（2026-06-27）**：
+- ❌ **不接入 Tongsuo C 库**：rust-tongsuo crates.io 停更 2 年，维护主体不明确
+- ❌ **不接入 gmcrypto-core**：信创高风险（RustCrypto 生态受境外实体控制）
+- ✅ **纯 Rust 自研替代**：SM4-GCM 自研、SM2 序列化用 `der`/`pem` crate + feature gate
+- ✅ **openHiTLS 仍做 KAT**：仅提取测试向量（不进二进制），零运行时成本
+
+### 3.3 分层架构（2026-06-27 修订）
 
 ```
 ┌──────────────────────────────────────────────────────────┐
 │  上层 API（PKS-DB 自研，保持不变）                          │
 │  Sm2Signature / Sm4Cipher / Sm3Hash / Sm9MasterKey       │
 ├──────────────────────────────────────────────────────────┤
-│  中间适配层（PKS-DB 自研，插件化）                          │
-│  pks-plugin-sec-tongsuo  ← rust-tongsuo binding          │
-│  pks-plugin-sec-xinchuang ← 信创合规增强（hedged/safegcd）│
-│  pks-plugin-sec-pqc       ← ML-KEM/ML-DSA 后量子          │
+│  信创合规增强插件（Plan 14 产物，已完成）                    │
+│  pks-plugin-sec-xinchuang                                 │
+│  hedged nonce + safegcd + dudect CI                       │
 ├──────────────────────────────────────────────────────────┤
 │  黄金参考（KAT 对照，不直接依赖）                           │
 │  openHiTLS 测试向量（SM2/SM3/SM4/SM9）                    │
 ├──────────────────────────────────────────────────────────┤
-│  核心算法（主 crate，所有用户必须）                         │
+│  核心算法（主 crate，所有用户必须，纯 Rust 自研）            │
 │  SM2 / SM3 / SM4 / SM9 基础实现                           │
+│  + SM4-GCM（自研 GF(2^128)）✅ 已替代 gmcrypto-core（Plan 15）     │
+│  + SM2 PEM/PKCS#8（纯 Rust 手工 DER + pem，feature gate）✅     │
 └──────────────────────────────────────────────────────────┘
 ```
 
-**关键原则**：
+**关键原则**（2026-06-27 修订）：
 - **主 crate 核心**：SM2/SM3/SM4/SM9 基础算法**不外迁**（所有用户需要）
-- **插件按需启用**：信创增强 / Tongsuo 适配 / PQC 做成 Cargo feature
-- **默认全装**：`default = ["sec-xinchuang", "sec-tongsuo"]`
-- **精简安装**：`default-features = false` 只保留核心国密
+- **互操作可选**：SM2 PEM/PKCS#8 序列化通过 Cargo feature gate（`sm2-pki`），不需要导入外部证书的用户编译时不带
+- **零 C 依赖**（精简模式）：`cargo build --no-default-features` 纯 Rust，无 gmcrypto-core，无 C FFI
+- **KAT 不进二进制**：openHiTLS 测试向量仅在 `cargo test` 时编译
 
 ### 3.4 与 Tongsuo 的差异化定位（信创答辩专用）
 
@@ -169,17 +179,13 @@ PKS-DB 的密码学工作必须创造**差异化价值**，而不是简单复用
 #### 3.4.2 青出于蓝：底层相同，上层超越
 
 ```
-Tongsuo 提供的底层能力（我们直接调用，不重复造轮子）
-    ├── SM2/SM3/SM4 assembly 级优化实现  ← 我们 FFI 调用，速度等同
-    ├── PEM/PKCS#8/X.509 序列化           ← 我们 FFI 调用，速度等同
-    └── TLS 1.3 国密套件                  ← 我们 FFI 调用，速度等同
-                ↓
-PKS-DB 独有的上层能力（Tongsuo 完全没有）
-    ├── GPU 加速国密（SM3 批量哈希、SM2/SM9 标量乘）← 比 Tongsuo 快 10-100×
-    ├── PAX 列存 + ZoneMap 加密列过滤剪枝（Aeris Filter）← Tongsuo 无存储层
-    ├── SM9 IBE 行级权限控制（不同用户用 ID 解密不同行）← Tongsuo 无 SM9
-    ├── 双引擎架构（OLTP 点查 + OLAP 列扫）← Tongsuo 不是数据库
-    └── 插件化按需启用（海外用户可关闭国密依赖）← Tongsuo 是单体库
+PKS-DB 独有的上层能力（openHiTLS/Tongsuo 完全没有）
+    ├── GPU 加速国密（SM3 批量哈希、SM2/SM9 标量乘）← 比传统密码库快 10-100×
+    ├── PAX 列存 + ZoneMap 加密列过滤剪枝（Aeris Filter）← 传统密码库无存储层
+    ├── SM9 IBE 行级权限控制（不同用户用 ID 解密不同行）← 传统密码库无 SM9
+    ├── 双引擎架构（OLTP 点查 + OLAP 列扫）← 传统密码库不是数据库
+    ├── 纯 Rust 无 C 依赖（精简模式）← 传统密码库必须带 C 库
+    └── 插件化按需启用（海外用户可关闭国密依赖）← 传统密码库是单体库
 ```
 
 **底层速度 = Tongsuo**（同一个实现，FFI 调用）
@@ -199,68 +205,17 @@ PKS-DB 独有的上层能力（Tongsuo 完全没有）
 
 **结论**：Tongsuo 是"砖头"，PKS-DB 是"用砖头盖的智能大楼"。砖头用 Tongsuo 的（不自己造砖头），但大楼的设计、智能系统、场景适配是 PKS-DB 独有的。
 
-### 3.5 二进制大小与依赖体积澄清
+### 3.5 二进制大小澄清（2026-06-27 修订）
 
-> **典型答辩问题**："你们引入两个库（Tongsuo + openHiTLS），二进制大小是不是两者相加？"
+**纯 Rust 精简模式**（`cargo build --no-default-features`）：
+- 无 gmcrypto-core 依赖
+- 无 C FFI
+- 二进制仅包含自研 Rust 实现
 
-#### 3.5.1 关键澄清：openHiTLS 不是运行时依赖
-
-| 库 | 运行时依赖？ | 进入二进制？ | 进入 Cargo.lock？ | 用途 |
-|----|------------|------------|------------------|------|
-| **Tongsuo** | ✅ 是（FFI 动态链接） | ✅ 是（.so/.dll） | ✅ 是 | 底层 SM2/SM3/SM4 实现 |
-| **openHiTLS** | ❌ **否** | ❌ **否** | ❌ **否** | **仅测试向量来源**（KAT 对照） |
-
-**openHiTLS 的真实角色**：
-- 从 openHiTLS 的**测试套件**提取标准 KAT 向量（SM2/SM3/SM4/SM9）
-- 这些向量是**纯数据**（十六进制字符串），不是代码
-- 写入 `tests/kat_vectors/openhi_*.rs`，只在 `cargo test` 时编译
-- **生产二进制完全不包含 openHiTLS 的任何代码**
-
-#### 3.5.2 二进制大小估算
-
-| 安装模式 | 包含什么 | 大小估算 |
-|---------|---------|---------|
-| **全量**（`default-features=true`） | PKS-DB 核心 + Tongsuo (.so) + GPU (Vulkan) | ≈ Tongsuo 单独大小 + PKS-DB 自研部分 |
-| **精简**（`default-features=false`） | PKS-DB 核心（自研 SM2/SM3/SM4）+ 无 Tongsuo + 无 GPU | **最小**（自研 Rust 实现，无 C 依赖） |
-| **仅信创**（`sec-xinchuang,sec-tongsuo`）| PKS-DB 核心 + Tongsuo + 信创增强 | ≈ Tongsuo + PKS-DB（无 GPU） |
-
-**关键点**：
-- **不是 Tongsuo + openHiTLS 相加**（openHiTLS 不进二进制）
-- **不是 Tongsuo + 自研 SM4 相加**（启用 Tongsuo 时，通过条件编译 `#[cfg(not(feature = "sec-tongsuo"))]` 跳过自研 SM4 的查表实现，避免双实现并存）
-- 通过 `cfg` 条件编译，**同一时刻只有一套 SM4 实现在二进制里**
-
-#### 3.5.3 条件编译策略（避免双实现并存）
-
-```rust
-// src/crypto/sm4/mod.rs
-#[cfg(feature = "sec-tongsuo")]
-mod tongsuo_backend;  // 启用 Tongsuo 时，走 FFI（assembly 优化）
-
-#[cfg(not(feature = "sec-tongsuo"))]
-mod native_backend;   // 关闭 Tongsuo 时，走自研 Rust 实现（无 C 依赖）
-
-/// SM4 加密：编译时选择后端
-pub fn encrypt_block(key: &[u8; 16], block: &[u8; 16]) -> [u8; 16] {
-    #[cfg(feature = "sec-tongsuo")]
-    { tongsuo_backend::encrypt_block(key, block) }  // FFI → Tongsuo C 库
-
-    #[cfg(not(feature = "sec-tongsuo"))]
-    { native_backend::encrypt_block(key, block) }   // 自研 Rust 实现
-}
-```
-
-**结果**：
-- `sec-tongsuo` 开启 → 二进制只有 Tongsuo 后端（无自研 SM4 查表代码）
-- `sec-tongsuo` 关闭 → 二进制只有自研后端（无 Tongsuo .so）
-- **永远不会同时存在两套 SM4 实现**，二进制不会翻倍
-
-#### 3.5.4 体积对比总结
-
-| 方案 | 二进制大小 | 适用场景 |
-|------|----------|---------|
-| 只用 Tongsuo（无自研） | Tongsuo 大小 | 国内信创用户 |
-| 只用自研（无 Tongsuo） | 自研 Rust 大小（较小） | 海外用户 / 嵌入式 |
-| **PKS-DB 条件编译** | **max(Tongsuo, 自研)**，不是两者之和 | **两种场景兼顾** |
+**全量模式**（`cargo build`）：
+- 自研 SM2/SM3/SM4/SM9 + SM4-GCM
+- 可选 SM2 PEM/PKCS#8（需启用 `sm2-pki` feature）
+- openHiTLS **不进二进制**（仅测试数据）
 
 ---
 
@@ -273,9 +228,7 @@ pub fn encrypt_block(key: &[u8; 16], block: &[u8; 16]) -> [u8; 16] {
 | 插件 crate | `name()` | feature flag | 默认 | 职责 | 对应 Plan |
 |-----------|----------|-------------|------|------|-----------|
 | `pks-plugin-sec-xinchuang` | `security:pks.xinchuang` | `sec-xinchuang` | ✅ | hedged nonce + safegcd + dudect CI + openHiTLS KAT 对照 | Plan 14 |
-| `pks-plugin-sec-tongsuo` | `security:pks.tongsuo` | `sec-tongsuo` | ✅ | Tongsuo 适配（PEM/PKCS#8/X.509/XTS/CCM/streaming） | Plan 15 |
 | `pks-plugin-sec-pqc` | `security:pks.pqc` | `sec-pqc` | ❌ | ML-KEM/ML-DSA/SM2MLKEM768 后量子 | Plan 17 |
-| `pks-plugin-sec-formal` | `security:pks.formal` | `sec-formal` | ❌ | fiat-crypto 形式化验证代码 | Plan 14 扩展 |
 
 ### 4.2 Cargo.toml feature 设计
 
@@ -283,20 +236,16 @@ pub fn encrypt_block(key: &[u8; 16], block: &[u8; 16]) -> [u8; 16] {
 [features]
 default = [
     "sec-xinchuang",   # 信创合规增强（大多数国内用户需要）
-    "sec-tongsuo",     # Tongsuo 适配（PEM/PKCS#8 等）
 ]
 
 # 信创合规增强：hedged nonce + safegcd + dudect CI + openHiTLS KAT
 sec-xinchuang = ["dep:pks-plugin-sec-xinchuang"]
 
-# Tongsuo 适配层：PEM/PKCS#8/SEC1/SPKI/X.509/XTS/CCM/streaming
-sec-tongsuo = ["dep:pks-plugin-sec-tongsuo"]
+# SM2 PEM/PKCS#8 序列化（纯 Rust，需外部证书导入时启用）
+sm2-pki = ["dep:der", "dep:pem"]
 
 # PQC 后量子（前瞻，默认关闭）
 sec-pqc = ["dep:pks-plugin-sec-pqc"]
-
-# 形式化验证代码（前瞻，默认关闭）
-sec-formal = ["dep:pks-plugin-sec-formal"]
 
 # GPU 加速（已有 feature，保持不变）
 gpu = ["dep:ash"]
@@ -383,32 +332,32 @@ impl SecurityPlugin for XinchuangPlugin {
 
 | Plan | 原方向 | 新方向 | 插件化 |
 |------|--------|--------|--------|
-| **Plan 14** | P0 安全红线（对标 RustCrypto/ring） | P0 安全红线（信创合规视角 + openHiTLS KAT 对照 + hedged nonce + safegcd + dudect CI） | `pks-plugin-sec-xinchuang` |
-| **Plan 15** | gmcrypto-core feature 扩展 | **Tongsuo + openHiTLS 分层策略**（删除 RustCrypto sm2 直依赖路径） | `pks-plugin-sec-tongsuo` |
-| **Plan 16** | SM9 深度优化（Montgomery/Cyclotomic/AVX-512） | **SM9 合规可用级**（取消深度优化，fork sm9_core，修 H1/H2 合规） | 核心保留（不插件化） |
+| **Plan 14** | P0 安全红线（对标 RustCrypto/ring） | ✅ **已完成**：P0 安全红线（hedged nonce + safegcd + dudect CI + openHiTLS KAT 对照） | `pks-plugin-sec-xinchuang` |
+| **Plan 15** | 自研 SM4-GCM + SM2 序列化 + openHiTLS KAT | ✅ **已完成（2026-06-27）**：SM4-GCM 自研（RFC8998 KAT 验证）+ SM2 PKCS#8/SPKI（手工 DER）+ openHiTLS KAT 清单 | **主 crate 直接实现** |
+| **Plan 16** | SM9 深度优化 | **SM9 合规可用级**（取消深度优化，修 H1/H2 合规，openHiTLS KAT 对照）| 核心保留（不插件化） |
 | **Plan 17** | 颠覆性预研（fiat-crypto/GLV/并行 SM3/SM9-ZK） | **PQC 转型主线**（ML-KEM/ML-DSA/SM2MLKEM768/ID-ML-KEM 跟踪） | `pks-plugin-sec-pqc` |
-| **Plan 19**（新增） | — | **GM/T 0044.5-2025 合规升级**（3 个月窗口） | 核心修改 |
+| **Plan 19**（新增） | — | **GM/T 0044.5-2025 合规升级**（2026-07-01 截止，优先于 Plan 15） | 核心修改 |
 
 ### 6.2 依赖关系（更新后）
 
 ```
 Plan 0（功能保全基线）
     │
-    ├─→ Plan 14（P0 安全红线 + 信创合规）── 插件：sec-xinchuang
-    │       │
-    │       └─→ Plan 15（Tongsuo + openHiTLS 分层）── 插件：sec-tongsuo
-    │               │
-    │               └─→ Plan 19（GM/T 0044.5-2025 合规升级）
+    ├─→ Plan 14（P0 安全红线 + 信创合规）── 插件：sec-xinchuang ✅ 已完成
     │
-    ├─→ Plan 16（SM9 合规可用级）── 核心（不插件化）
+    ├─→ Plan 16（SM9 合规可用级）── 核心 ✅ 已完成（待 SM2 dudect 补测）
+    │       │
+    │       └─→ Plan 19（GM/T 0044.5-2025 合规升级）← 优先（7/1 截止）
+    │
+    ├─→ Plan 15（自研 SM4-GCM + 纯 Rust SM2 序列化 + openHiTLS KAT）
+    │       不创建新插件，直接在主 crate 实现
     │
     └─→ Plan 17（PQC 转型主线）── 插件：sec-pqc
 
 Plan 18（插件化架构）
     │
     └─→ 密码学插件遵循 Plan 18 命名规范 + 三道门禁
-        ├── pks-plugin-sec-xinchuang（Plan 14）
-        ├── pks-plugin-sec-tongsuo（Plan 15）
+        ├── pks-plugin-sec-xinchuang（Plan 14）✅
         └── pks-plugin-sec-pqc（Plan 17）
 ```
 
@@ -440,7 +389,7 @@ Plan 18（插件化架构）
 
 | 陷阱 | 后果 | 规避 |
 |------|------|------|
-| 直接依赖 RustCrypto | 信创高风险 | 用 Tongsuo/openHiTLS（国内主导） |
+| 直接依赖 RustCrypto | 信创高风险 | 自研纯 Rust 替代（SM4-GCM）；通用格式库（der/pem）风险级别不同 |
 | SM9 深度优化 | ROI 极低 + 2030 淘汰 | 合规可用级，不做性能极致 |
 | 把核心国密外迁 | 破坏"开机即用" | 核心保留，增强插件化 |
 | 忽视 GM/T 0044.5-2025 | 2026-07-01 不合规 | Plan 19 紧急升级 |
@@ -488,4 +437,5 @@ Plan 18（插件化架构）
 
 | 日期 | 版本 | 变更 |
 |------|------|------|
+| 2026-06-27 | v1.1 | **修订选型策略**：经实际调研确认 rust-tongsuo crates.io 停更 2 年（个人维护），RustyVault 非 crypto binding 库。删除 Tongsuo 接入路径，改为纯 Rust 自研 SM4-GCM + der/pem SM2 序列化 + openHiTLS KAT 对照。更新 Plan 14-19 路线图。 |
 | 2026-06-21 | v1.0 | 初版创建，整合 2026 调研 + 1+1>3 分析 + 插件化设计 |

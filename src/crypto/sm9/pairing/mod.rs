@@ -1,23 +1,23 @@
-//! SM9 R-ate 配对实现
+//! SM9 R-ate 閰嶅瀹炵幇
 //!
-//! G1 × G2 → GT（GT ⊂ Fp12*）双线性配对。
-//! 使用标准 R-ate Miller loop（循环 T=6s+2，66 位）+ Frobenius 收尾两步
-//! + 最终幂指数 SM9 特定分解。
+//! G1 脳 G2 鈫?GT锛圙T 鈯?Fp12*锛夊弻绾挎€ч厤瀵广€?
+//! 浣跨敤鏍囧噯 R-ate Miller loop锛堝惊鐜?T=6s+2锛?6 浣嶏級+ Frobenius 鏀跺熬涓ゆ
+//! + 鏈€缁堝箓鎸囨暟 SM9 鐗瑰畾鍒嗚В銆?
 //!
-//! 算法忠实于 GM/T 0044.5-2016 标准，参考实现 libsmx/gm-sdk-rs。
+//! 绠楁硶蹇犲疄浜?GM/T 0044.5-2016 鏍囧噯锛屽弬鑰冨疄鐜?libsmx/gm-sdk-rs銆?
 //!
-//! 模块拆分（Plan 21 Phase 1，铁律 2）：
-//! - `g1_scalar.rs`: G1 标量乘法、固定基表预计算
-//! - `miller_loop.rs`: 标准 Miller Loop、R-ate Miller Loop、线函数辅助
-//! - `precomputed.rs`: Miller Line 预计算、缓存、单配对/Multi-Miller
-//! - `final_exp_mont.rs`: 最终幂指数（Montgomery 域版本）
-//! - `frobenius.rs`: Frobenius 映射（G2 点的 p/p²/p³ 映像）
-//! - `jacobian.rs`: G2 Jacobian 坐标运算
-//! - `pairing_helpers.rs`: 线函数求值辅助（add_and_line/double_and_line 等）
+//! 妯″潡鎷嗗垎锛圥lan 21 Phase 1锛岄搧寰?2锛夛細
+//! - `g1_scalar.rs`: G1 鏍囬噺涔樻硶銆佸浐瀹氬熀琛ㄩ璁＄畻
+//! - `miller_loop.rs`: 鏍囧噯 Miller Loop銆丷-ate Miller Loop銆佺嚎鍑芥暟杈呭姪
+//! - `precomputed.rs`: Miller Line 棰勮绠椼€佺紦瀛樸€佸崟閰嶅/Multi-Miller
+//! - `final_exp_mont.rs`: 鏈€缁堝箓鎸囨暟锛圡ontgomery 鍩熺増鏈級
+//! - `frobenius.rs`: Frobenius 鏄犲皠锛圙2 鐐圭殑 p/p虏/p鲁 鏄犲儚锛?
+//! - `jacobian.rs`: G2 Jacobian 鍧愭爣杩愮畻
+//! - `pairing_helpers.rs`: 绾垮嚱鏁版眰鍊艰緟鍔╋紙add_and_line/double_and_line 绛夛級
 
-pub(crate) mod final_exp_mont;
-pub(crate) mod frobenius;
-pub(crate) mod g1_scalar;
+pub mod final_exp_mont;
+pub mod frobenius;
+pub mod g1_scalar;
 pub(crate) mod jacobian;
 pub(crate) mod miller_loop;
 pub(crate) mod pairing_helpers;
@@ -28,33 +28,33 @@ use crate::crypto::field::Fp12;
 
 use super::g2::EcPoint2;
 
-// ═══════════════════════════════════════════════════════════════
-// 公开 API
-// ═══════════════════════════════════════════════════════════════
+// 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?
+// 鍏紑 API
+// 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?
 
-/// 当前构建是否具备标准 SM9 G1×G2 非退化配对能力。
+/// 褰撳墠鏋勫缓鏄惁鍏峰鏍囧噯 SM9 G1脳G2 闈為€€鍖栭厤瀵硅兘鍔涖€?
 pub fn sm9_pairing_available() -> bool {
     true
 }
 
-/// SM9 配对 G1×G1（主要用于调试/内部测试，标准 SM9 操作使用 G1×G2 版本）。
+/// SM9 閰嶅 G1脳G1锛堜富瑕佺敤浜庤皟璇?鍐呴儴娴嬭瘯锛屾爣鍑?SM9 鎿嶄綔浣跨敤 G1脳G2 鐗堟湰锛夈€?
 pub fn sm9_pairing_g1(p: &EcPoint, q: &EcPoint, curve: &Sm9Curve) -> Fp12 {
     let f = miller_loop::miller_loop(p, q, &curve.n, curve);
     final_exp_mont::final_exponentiation_mont(&f)
 }
 
-/// SM9 R-ate 配对 e(P, Q)：G1 × G2 → GT
+/// SM9 R-ate 閰嶅 e(P, Q)锛欸1 脳 G2 鈫?GT
 ///
-/// P ∈ G1（Fp 点），Q ∈ G2（Fp2 点）。
-/// 算法：R-ate Miller loop（循环 T=6s+2，66 位）+ Frobenius 收尾两步 + 最终幂指数。
+/// P 鈭?G1锛團p 鐐癸級锛孮 鈭?G2锛團p2 鐐癸級銆?
+/// 绠楁硶锛歊-ate Miller loop锛堝惊鐜?T=6s+2锛?6 浣嶏級+ Frobenius 鏀跺熬涓ゆ + 鏈€缁堝箓鎸囨暟銆?
 ///
-/// 成本结构（Finesse, arXiv:2509.10051）：Miller loop ≈ 40%，final exp ≈ 60%。
+/// 鎴愭湰缁撴瀯锛團inesse, arXiv:2509.10051锛夛細Miller loop 鈮?40%锛宖inal exp 鈮?60%銆?
 pub fn sm9_pairing(p: &EcPoint, q: &EcPoint2, curve: &Sm9Curve) -> Fp12 {
     let f = miller_loop::miller_loop_r_ate(q, p, curve);
     final_exp_mont::final_exponentiation_mont(&f)
 }
 
-/// Benchmark 专用：验签真实热路径配对（Montgomery 全链路）。
+/// Benchmark 涓撶敤锛氶獙绛剧湡瀹炵儹璺緞閰嶅锛圡ontgomery 鍏ㄩ摼璺級銆?
 #[doc(hidden)]
 pub fn bench_verify_pairing_mont(
     s: &EcPoint,
@@ -67,12 +67,20 @@ pub fn bench_verify_pairing_mont(
     precomputed::multi_miller_pairing_with_precomputed_second(s, q_id, h_p1, &ppub_lines, curve)
 }
 
-// ═══════════════════════════════════════════════════════════════
-// re-export 子模块公共 API（保持外部调用不变）
-// ═══════════════════════════════════════════════════════════════
+// 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?
+// re-export 瀛愭ā鍧楀叕鍏?API锛堜繚鎸佸閮ㄨ皟鐢ㄤ笉鍙橈級
+// 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?
 
 pub use g1_scalar::{ec_add, scalar_mul_ec, scalar_mul_ec_public};
-pub(crate) use g1_scalar::{g1_generator, scalar_mul_p1_public, scalar_mul_p1_secret_window};
+/// 鏈€缁堝箓鎸囨暟 Montgomery 鍩熺増鏈紙娴嬭瘯鍙锛岄搧寰?7 鏂规2锛?
+#[doc(hidden)]
+pub use final_exp_mont::{final_exponentiation_from_mont, final_exponentiation_mont};
+/// G2 Frobenius 鏄犲皠锛堟祴璇曞彲瑙侊紝閾佸緥17 鏂规2锛?
+#[doc(hidden)]
+pub use frobenius::{g2_frobenius_p, g2_frobenius_p2_neg};
+/// G1 鍥哄畾鍩烘爣閲忎箻涓庣敓鎴愬厓锛堟祴璇曞彲瑙侊紝閾佸緥17 鏂规2锛?
+#[doc(hidden)]
+pub use g1_scalar::{g1_generator, scalar_mul_p1_public, scalar_mul_p1_secret_window};
 pub(crate) use precomputed::{
     MillerLineTable, cached_miller_lines, multi_miller_pairing_with_precomputed_lines,
     multi_miller_pairing_with_precomputed_second, pairing_with_precomputed_g2,

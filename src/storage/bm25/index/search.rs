@@ -9,17 +9,18 @@ use super::super::super::tokenizer::tokenize;
 use super::super::predictor::QueryPredictor;
 use super::types::{Bm25Params, Bm25Variant, IndexData, Posting};
 
-// A46: 全局查询负载预测器，记录每次 BM25 查询用于预测热门 term
-// H60 修复：改用 RwLock 减少锁竞争，读操作（likely_terms）可并发
-// S-3 TODO: instance-ize — global static 破坏多实例隔离
-static QUERY_PREDICTOR: once_cell::sync::Lazy<RwLock<QueryPredictor>> =
-    once_cell::sync::Lazy::new(|| RwLock::new(QueryPredictor::new(64)));
-
 /// 全文倒排索引 + BM25 评分引擎
+///
+/// 【架构设计】查询预测器为实例字段（非全局 static），借鉴 env_override 的 MockEnv
+/// 依赖注入哲学：每个索引实例持有独立的 `predictor`，测试天然并行安全，无需
+/// serial_test / TEST_LOCK 序列化；生产环境各索引实例独立，消除全局锁争用。
 pub struct TextPostingIndex {
     pub(crate) data: IndexData,
     /// 公开访问 BM25 参数（用于测试和外部调参）
     pub params: Bm25Params,
+    /// A46: 查询负载预测器（实例级，记录每次查询用于预测热门 term 做查询扩展）
+    /// RwLock 允许 N 线程并发读（likely_terms），仅记录查询时短暂持写锁。
+    predictor: RwLock<QueryPredictor>,
 }
 
 impl TextPostingIndex {
@@ -38,6 +39,7 @@ impl TextPostingIndex {
                 query_history: Mutex::new(Vec::new()),
                 field_weights: HashMap::new(),
             },
+            predictor: RwLock::new(QueryPredictor::new(64)),
         }
     }
 
@@ -49,6 +51,7 @@ impl TextPostingIndex {
                 params,
                 ..Self::new().data
             },
+            predictor: RwLock::new(QueryPredictor::new(64)),
         }
     }
 
@@ -86,8 +89,8 @@ impl TextPostingIndex {
             history.push(query.to_string());
         }
 
-        // A46: 记录查询 term 到预测器，用于预测热门 term（预取索引）
-        if let Ok(mut predictor) = QUERY_PREDICTOR.write() {
+        // A46: 记录查询 term 到实例预测器，用于预测热门 term（预取索引）
+        if let Ok(mut predictor) = self.predictor.write() {
             predictor.record(query);
         }
     }
@@ -275,7 +278,7 @@ impl TextPostingIndex {
 
     /// A46: 获取查询负载预测器预测的热门 term（可用于预取索引）
     pub fn predicted_likely_terms(&self) -> Vec<String> {
-        match QUERY_PREDICTOR.read() {
+        match self.predictor.read() {
             Ok(p) => p.likely_terms(),
             Err(_) => Vec::new(),
         }

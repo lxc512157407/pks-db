@@ -72,6 +72,10 @@ dudect-sm2:
 dudect-sign:
     bash scripts/run-dudect.sh sign
 
+# 单独运行 SM2 加解密/验签/密钥生成 dudect
+dudect-ops:
+    bash scripts/run-dudect.sh ops
+
 # --- 本地 CI 预检（铁律 18：提交前必跑）---
 
 # 完整本地预检（CI 等价命令组合）

@@ -8,11 +8,11 @@
 //! ## 设计决策（2026-06-21）
 //!
 //! 原 Plan 14 §S14.6 设计为"自研 safegcd"。实现过程中发现：
-//! - crypto-bigint 0.7.3 已在依赖树中（通过 gmcrypto-core 间接引入）
+//! - crypto-bigint 0.7.3 已在依赖树中
 //! - 它包含经审计的 safegcd 实现（源自 halo2curves / secp256k1）
 //! - 自研高风险密码学算法违反"禁止重复造轮子"且有铁律 9 假修复风险
 //!
-//! 因此改用 crypto-bigint thin wrapper，零额外编译成本。
+//! 因此改用 crypto-bigint thin wrapper，零额外编译成本（Plan 15 已移除 gmcrypto-core，crypto-bigint 为直接依赖）。
 //!
 //! 参考：
 //! - Bernstein-Yang 论文：<https://eprint.iacr.org/2019/266>
