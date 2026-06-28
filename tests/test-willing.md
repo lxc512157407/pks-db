@@ -412,9 +412,7 @@
 | ~90%（全部 pub(super)，由 paper_ops 入口间接覆盖） | tests/executor_dispatch_coverage_tests.rs | agent 2026-06-27
 | src/executor/pipeline/pipeline_ops.rs
 | ~200 | ✅ 已完成 — 3 AAA | executor_pipeline_ops_coverage_tests.rs |
-| src/executor/pipeline/pipeline_parallel.rs
-| ~150 | ✅ 已完成 — 间接覆盖 — 2026-06-27
-| ~90%（pub(crate)，由 execute_pipeline 间接覆盖） | tests/executor_pipeline_ops_coverage_tests.rs | agent 2026-06-27
+| src/executor/pipeline/pipeline_parallel.rs | 239 | ✅ 已完成 — 专项覆盖 — 2026-06-29 | ~90%（9 AAA 全绿：3步并行全成功 + FailFast失败→error+TransactionConflict + Continue→partial_success + when条件拒绝→InvalidRequest + 未知操作步骤失败[spawn线程内] + retry耗尽3次 + B11零值钳位=1 + 默认策略FailFast + 入口21步>20→BatchLimitExceeded。Bug审查：0 源码bug / 0 测试bug / 0 迁就） | tests/pipeline_parallel_coverage_tests.rs（9 AAA） | agent 2026-06-29 |
 | src/executor/pipeline/pipeline_result.rs
 | ~100 | ✅ 已完成 — 间接覆盖 — 2026-06-27
 | ~90%（pub(crate) + 内嵌 #[cfg(test)]，由 pipeline 执行路径间接覆盖） | tests/executor_pipeline_ops_coverage_tests.rs | agent 2026-06-27
@@ -453,7 +451,7 @@
 | 源文件 | 行数 | 状态 | 覆盖率 | 测试文件 | 认领人 |
 |--------|------|------|--------|---------|--------|
 | src/storage/adaptive_cache.rs | ~150 | ✅ 已完成 — 2026-06-27 | 32/32 测试全过 | tests/adaptive_cache_coverage_tests.rs（32 AAA） | agent 2026-06-27 |
-| src/storage/aeris_filter.rs | ~200 | ✅ 已完成 — 2026-06-27 | 20/20 测试全过 | tests/aeris_filter_coverage_tests.rs（20 AAA） | agent 2026-06-27 |
+| src/storage/aeris_filter.rs | ~229 | ✅ 已完成 — 阶段 2 加固完成 — 2026-06-29 | 阶段 1 已有 5 个测试文件（~80 测试）；阶段 2 新增 aeris_filter_hardening_tests.rs（11 测试：多段分割路径 3 + 退化等中点路径 2 + 预测钳位路径 2 + 4 proptest 无假阴性不变量），全部通过 | tests/aeris_filter_coverage_tests.rs + aeris_filter_cov_tests.rs + aeris_filter_invariant_tests.rs + storage_aeris_filter_tests.rs + storage_aeris_filter_invariant_tests.rs + **aeris_filter_hardening_tests.rs**（阶段 2） | agent 2026-06-29 |
 | src/storage/agent_memory.rs | ~100 | ✅ 已完成 — ~100% — agent 2026-06-26 | ~100%（115/115 可达行全覆盖：MemoryType Default=LongTerm/ShortTerm≠LongTerm2 + calculate_importance count=0/>0/clamp1.0/base=0 4 + create_memory 字段赋值/ID递增2 + relevance_score 空content/空query/纯空白/全匹配/部分匹配/无匹配/大小写无关7 + MemoryEntry/RememberResult/RecallResult serde 往返2 + 2 proptest 不变量） | tests/storage_agent_memory_coverage_tests.rs（17 AAA + 2 proptest） | agent |
 | src/storage/bloom.rs | 334 | ✅ 已完成 — 99.10% — 2026-06-27 llvm-cov | Lines 331/334=99.10%, Functions 27/28=96.43%, Regions 204/207=98.55%。40+ AAA + 20 proptest 全绿。3 行未覆盖需补充（含 1 function） | tests/bloom_coverage_tests.rs（40+ AAA）+ tests/bloom_invariant_tests.rs（20 proptest） | agent 2026-06-27 |
 | src/storage/column_chunk_secure.rs | ~100 | ✅ 已完成 — ~95% — claude-agent 2026-06-27 | ~95%（22 测试全过：20 AAA + 2 proptest；is_column_chunk_secure 5 分支 + secure_pax_enabled 默认禁用 + seal_column_chunk roundtrip/magic/len编码/空/4KB/secure识别 6 + open_column_chunk 非安全透传/截断Err/错误密钥Err/篡改Err/None Provider Err 5 + if_enabled 禁用透传 1 + if_secure 非安全None/截断UnexpectedEof 2 + 2 proptest。不可达：secure_pax_enabled 启用分支 + seal/open_if_enabled 启用路径需 process-global PKSDB_SECURE_PAX=1 + PKSDB_SECURE_RECORD=1 + 完整 Provider 引导，与并行测试线程竞态；read_payload_len len<8 防御分支被 is_column_chunk_secure 前置守卫短路） | tests/storage_column_chunk_secure_coverage_tests.rs（20 AAA + 2 proptest） | claude-agent 2026-06-27 |

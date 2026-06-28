@@ -411,27 +411,28 @@ void jac_add_affine(
 }
 
 // ============================================================
-// Thread-local precomputed table for 4-bit window
+// Workgroup-shared precomputed table (base point is global → share one copy per workgroup,
+// drastically reducing per-invocation register pressure that caused large-scalar failures)
 // 16 points: [0]G, [1]G, ..., [15]G
-// Each point stored as affine (x,y) = 16 uint32s + 1 bool
-// Each thread builds its own table (only 15 additions)
+// tbl_inf uses uint (0/1) for shared-memory compatibility (bool arrays not shareable)
+// Built once per workgroup by invocation 0, then barrier-synced.
 // ============================================================
-uint tbl_x[16][8];
-uint tbl_y[16][8];
-bool tbl_inf[16];
+shared uint tbl_x[16][8];
+shared uint tbl_y[16][8];
+shared uint tbl_inf[16];
 
 void build_table(uint px0,uint px1,uint px2,uint px3,uint px4,uint px5,uint px6,uint px7,
                  uint py0,uint py1,uint py2,uint py3,uint py4,uint py5,uint py6,uint py7) {
     // [0] = infinity
     for(uint j=0u;j<8u;j++){tbl_x[0][j]=0u;tbl_y[0][j]=0u;}
-    tbl_inf[0] = true;
+    tbl_inf[0] = 1u;
 
     // [1] = P
     tbl_x[1][0]=px0; tbl_x[1][1]=px1; tbl_x[1][2]=px2; tbl_x[1][3]=px3;
     tbl_x[1][4]=px4; tbl_x[1][5]=px5; tbl_x[1][6]=px6; tbl_x[1][7]=px7;
     tbl_y[1][0]=py0; tbl_y[1][1]=py1; tbl_y[1][2]=py2; tbl_y[1][3]=py3;
     tbl_y[1][4]=py4; tbl_y[1][5]=py5; tbl_y[1][6]=py6; tbl_y[1][7]=py7;
-    tbl_inf[1] = false;
+    tbl_inf[1] = 0u;
 
     // [i] = [i-1] + P using affine arithmetic
     for(uint i = 2u; i < 16u; i++) {
@@ -439,14 +440,14 @@ void build_table(uint px0,uint px1,uint px2,uint px3,uint px4,uint px5,uint px6,
         uint ax4=tbl_x[i-1u][4],ax5=tbl_x[i-1u][5],ax6=tbl_x[i-1u][6],ax7=tbl_x[i-1u][7];
         uint ay0=tbl_y[i-1u][0],ay1=tbl_y[i-1u][1],ay2=tbl_y[i-1u][2],ay3=tbl_y[i-1u][3];
         uint ay4=tbl_y[i-1u][4],ay5=tbl_y[i-1u][5],ay6=tbl_y[i-1u][6],ay7=tbl_y[i-1u][7];
-        bool ainf = tbl_inf[i-1u];
+        bool ainf = tbl_inf[i-1u]!=0u;
 
         if(ainf) {
             tbl_x[i][0]=px0;tbl_x[i][1]=px1;tbl_x[i][2]=px2;tbl_x[i][3]=px3;
             tbl_x[i][4]=px4;tbl_x[i][5]=px5;tbl_x[i][6]=px6;tbl_x[i][7]=px7;
             tbl_y[i][0]=py0;tbl_y[i][1]=py1;tbl_y[i][2]=py2;tbl_y[i][3]=py3;
             tbl_y[i][4]=py4;tbl_y[i][5]=py5;tbl_y[i][6]=py6;tbl_y[i][7]=py7;
-            tbl_inf[i]=false;
+            tbl_inf[i]=0u;
             continue;
         }
 
@@ -456,7 +457,7 @@ void build_table(uint px0,uint px1,uint px2,uint px3,uint px4,uint px5,uint px6,
             uint ys0,ys1,ys2,ys3,ys4,ys5,ys6,ys7;
             mod_add(ay0,ay1,ay2,ay3,ay4,ay5,ay6,ay7, py0,py1,py2,py3,py4,py5,py6,py7, ys0,ys1,ys2,ys3,ys4,ys5,ys6,ys7);
             if(u256_is_zero(ys0,ys1,ys2,ys3,ys4,ys5,ys6,ys7)) {
-                tbl_inf[i]=true;
+                tbl_inf[i]=1u;
                 for(uint j=0u;j<8u;j++){tbl_x[i][j]=0u;tbl_y[i][j]=0u;}
                 continue;
             }
@@ -490,7 +491,7 @@ void build_table(uint px0,uint px1,uint px2,uint px3,uint px4,uint px5,uint px6,
             tbl_x[i][4]=rx4;tbl_x[i][5]=rx5;tbl_x[i][6]=rx6;tbl_x[i][7]=rx7;
             tbl_y[i][0]=ry0;tbl_y[i][1]=ry1;tbl_y[i][2]=ry2;tbl_y[i][3]=ry3;
             tbl_y[i][4]=ry4;tbl_y[i][5]=ry5;tbl_y[i][6]=ry6;tbl_y[i][7]=ry7;
-            tbl_inf[i]=false;
+            tbl_inf[i]=0u;
             continue;
         }
 
@@ -519,7 +520,7 @@ void build_table(uint px0,uint px1,uint px2,uint px3,uint px4,uint px5,uint px6,
         tbl_x[i][4]=rx4;tbl_x[i][5]=rx5;tbl_x[i][6]=rx6;tbl_x[i][7]=rx7;
         tbl_y[i][0]=ry0;tbl_y[i][1]=ry1;tbl_y[i][2]=ry2;tbl_y[i][3]=ry3;
         tbl_y[i][4]=ry4;tbl_y[i][5]=ry5;tbl_y[i][6]=ry6;tbl_y[i][7]=ry7;
-        tbl_inf[i]=false;
+        tbl_inf[i]=0u;
     }
 }
 
@@ -550,6 +551,25 @@ uint get_nibble(uint k0,uint k1,uint k2,uint k3,uint k4,uint k5,uint k6,uint k7,
 
 void main() {
     uint gid = gl_GlobalInvocationID.x;
+    uint lid = gl_LocalInvocationID.x;
+
+    // Base point P (shared by all invocations) — read before count check.
+    // The workgroup-shared table build + barrier must be reached by EVERY
+    // invocation; an early return before the barrier would deadlock the workgroup.
+    uint px0=point_x[0],px1=point_x[1],px2=point_x[2],px3=point_x[3];
+    uint px4=point_x[4],px5=point_x[5],px6=point_x[6],px7=point_x[7];
+    uint py0=point_y[0],py1=point_y[1],py2=point_y[2],py3=point_y[3];
+    uint py4=point_y[4],py5=point_y[5],py6=point_y[6],py7=point_y[7];
+
+    // Build workgroup-shared table once (invocation 0), then barrier-sync.
+    // All invocations execute this block before any early return → no deadlock.
+    if(lid == 0u) {
+        build_table(px0,px1,px2,px3,px4,px5,px6,px7, py0,py1,py2,py3,py4,py5,py6,py7);
+    }
+    // barrier() in Vulkan GLSL implies shared-memory visibility for all
+    // invocations in the workgroup (Acquire/Release on Workgroup scope).
+    barrier();
+
     if(gid >= pc.count) return;
 
     uint base = gid * 8u;
@@ -557,15 +577,6 @@ void main() {
     // Read scalar k
     uint k0=scalars[base],k1=scalars[base+1],k2=scalars[base+2],k3=scalars[base+3];
     uint k4=scalars[base+4],k5=scalars[base+5],k6=scalars[base+6],k7=scalars[base+7];
-
-    // Base point P (shared by all)
-    uint px0=point_x[0],px1=point_x[1],px2=point_x[2],px3=point_x[3];
-    uint px4=point_x[4],px5=point_x[5],px6=point_x[6],px7=point_x[7];
-    uint py0=point_y[0],py1=point_y[1],py2=point_y[2],py3=point_y[3];
-    uint py4=point_y[4],py5=point_y[5],py6=point_y[6],py7=point_y[7];
-
-    // Build shared precomputed table [0]G..[15]G
-    build_table(px0,px1,px2,px3,px4,px5,px6,px7, py0,py1,py2,py3,py4,py5,py6,py7);
 
     // Find highest set nibble (scan from top)
     int highest = -1;
@@ -608,7 +619,7 @@ void main() {
             uint tx4=tbl_x[nib][4],tx5=tbl_x[nib][5],tx6=tbl_x[nib][6],tx7=tbl_x[nib][7];
             uint ty0=tbl_y[nib][0],ty1=tbl_y[nib][1],ty2=tbl_y[nib][2],ty3=tbl_y[nib][3];
             uint ty4=tbl_y[nib][4],ty5=tbl_y[nib][5],ty6=tbl_y[nib][6],ty7=tbl_y[nib][7];
-            bool tinf = tbl_inf[nib];
+            bool tinf = tbl_inf[nib]!=0u;
 
             uint nx0,nx1,nx2,nx3,nx4,nx5,nx6,nx7;
             uint ny0,ny1,ny2,ny3,ny4,ny5,ny6,ny7;

@@ -156,7 +156,7 @@ wiremock = "0.6.5"
 
 [build-dependencies]
 # GLSL → SPIR-V 编译（纯 Rust，gpu feature 启用时使用）
-naga = { version = "24", features = ["glsl-in", "spv-out"] }
+naga = { version = "29", features = ["glsl-in", "spv-out"] }
 
 # 铁律 15/CI 优化：所有 benchmark 统一门控 manual-bench feature，
 # 默认（cargo test / cargo check）不编译 benchmark，避免全量测试被拖慢。

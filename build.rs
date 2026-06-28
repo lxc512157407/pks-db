@@ -63,7 +63,7 @@ fn compile_glsl_to_spirv(glsl_path: &std::path::Path, spv_path: &std::path::Path
 
     let info = naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::PUSH_CONSTANT,
+        naga::valid::Capabilities::all(),
     )
     .validate(&module)
     .expect("Failed to validate shader module");
