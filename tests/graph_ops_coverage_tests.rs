@@ -153,7 +153,13 @@ fn add_edge_negative_weight_returns_validation_error() {
     );
 }
 
-/// weight * 1000 溢出 u64 范围应返回 ValidationError（f64::MAX 分支）。
+/// weight * 1000 溢出 u64 范围应返回 ValidationError。
+///
+/// 覆盖源码 L57 三条防御分支之一：`weight_scaled > u64::MAX as f64`。
+/// 输入 f64::MAX（有限但巨大），weight*1000 = 1.797e308 仍 < u64::MAX(1.8e19)？
+/// 否——`f64::MAX * 1000.0` 会因 IEEE754 指数上溢变成 +∞，所以该输入实际上
+/// 命中的是 `is_infinite()` 分支而非 `>` 分支；但 L57 三分支共用同一错误返回，
+/// 故该测试同时覆盖 `>` 的可达部分和 `is_infinite()` 的真实触发路径。
 #[test]
 fn add_edge_overflow_weight_returns_validation_error() {
     let executor = make_executor();
@@ -171,43 +177,58 @@ fn add_edge_overflow_weight_returns_validation_error() {
     );
 }
 
-/// weight 为 NaN 应返回 ValidationError（is_nan 分支）。
+/// 选取一个"weight 有限、weight*1000 也有限、但 weight*1000 > u64::MAX"的输入，
+/// 精确命中 L57 的 `weight_scaled > u64::MAX as f64` 分支（而非 is_infinite）。
+///
+/// 取 u64::MAX ≈ 1.8446744e19。`weight = 1e18` → `weight*1000 = 1e21`，仍有限但 > u64::MAX。
 #[test]
-fn add_edge_nan_weight_returns_validation_error() {
+fn add_edge_weight_scaled_exceeds_u64_max_returns_validation_error() {
     let executor = make_executor();
-    let req = add_edge_req("g8", json!({"from": "a", "to": "b", "weight": f64::NAN}));
+    let req = add_edge_req(
+        "g7b",
+        json!({"from": "a", "to": "b", "weight": 1e18_f64}),
+    );
 
     let err = executor
         .execute_graph_add_edge(&req)
-        .expect_err("NaN weight must error");
+        .expect_err("weight*1000 > u64::MAX must error");
 
     let msg = format!("{}", err);
     assert!(
         msg.contains("超出") || msg.contains("范围"),
-        "NaN weight 错误应提及范围，实际：{}",
+        "错误应提及范围，实际：{}",
         msg
     );
 }
 
-/// weight 为 INFINITY 应返回 ValidationError（is_infinite 分支）。
+/// JSON 标准不支持 NaN/Infinity：serde_json 会将其序列化为 Null，
+/// `Value::as_f64()` 对 Null 返回 None，触发 `unwrap_or(1.0)` 回退到默认值。
+/// 此测试验证该回退路径（覆盖 as_f64() -> None 分支 + unwrap_or 默认值）。
+/// 源码 L57 的 `is_nan()/is_infinite()` 是防御性代码，通过 JSON public API 不可达，
+/// 仅在内部直接传 f64 时才会触发，故不在此测试。
 #[test]
-fn add_edge_infinity_weight_returns_validation_error() {
+fn add_edge_json_non_finite_weight_falls_back_to_default() {
     let executor = make_executor();
-    let req = add_edge_req(
-        "g9",
-        json!({"from": "a", "to": "b", "weight": f64::INFINITY}),
+
+    // serde_json 对 NaN/Infinity 序列化为 Null，as_f64() 返回 None
+    let req_nan = add_edge_req(
+        "g_nan",
+        json!({"from": "a", "to": "b", "weight": serde_json::Value::Null}),
     );
 
-    let err = executor
-        .execute_graph_add_edge(&req)
-        .expect_err("INFINITY weight must error");
+    let resp = executor
+        .execute_graph_add_edge(&req_nan)
+        .expect("Null weight 应回退到默认值 1.0 而非报错");
 
-    let msg = format!("{}", err);
-    assert!(
-        msg.contains("超出") || msg.contains("范围"),
-        "INFINITY weight 错误应提及范围，实际：{}",
-        msg
+    // 验证回退到默认值 1.0
+    let weight_val = resp.data[0].get("weight").expect("响应应含 weight");
+    assert_eq!(
+        weight_val.as_f64(),
+        Some(1.0),
+        "JSON Null weight 应回退到默认值 1.0，实际：{:?}",
+        weight_val
     );
+    assert_eq!(resp.status, "success");
 }
 
 /// 合法的非零 weight 应成功（happy path）。

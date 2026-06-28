@@ -139,5 +139,9 @@ pub fn print_comparison(n: usize, hnsw: &BenchResult, ivf_pq: &BenchResult) {
     }
 }
 
-/// 占位 main 函数（本文件为公共模块，实际入口在 quick_bench.rs / test_10k.rs）
+/// 占位 main：本文件是 quick_bench.rs / test_10k.rs 通过 `mod bench_common;`
+/// 引用的公共模块，并非独立可执行入口。保留空 main 仅为满足 cargo 对
+/// `src/bin/*.rs` 的自动 bin 发现规则；作为模块引入时此函数不会被调用，
+/// 故标注 `#[allow(dead_code)]` 显式声明为有意保留（铁律 9：非掩饰，结构使然）。
+#[allow(dead_code)]
 fn main() {}

@@ -23,7 +23,9 @@ use super::types::{decode_self_describing_payload, encode_self_describing_payloa
 /// **注意**：此函数假设反序列化时能获取到与序列化时一致的 schema。
 /// 对于 schema 未注册的表（field_names 由数据推断而来），
 /// 应使用 [`serialize_row_safe`] 强制自描述格式，避免 rollback/重启后丢字段。
-pub(crate) fn serialize_row(row: &Row, _table: &str) -> Vec<u8> {
+// 铁律 17 §4：#[doc(hidden)] pub 暴露给集成测试，与 fast_scan 同模式
+#[doc(hidden)]
+pub fn serialize_row(row: &Row, _table: &str) -> Vec<u8> {
     serialize_row_inner(row, true)
 }
 
@@ -36,7 +38,9 @@ pub(crate) fn serialize_row(row: &Row, _table: &str) -> Vec<u8> {
 // 铁律 10 调查结论：已被 insert/update 路径调用（schema-aware 序列化）。
 // 当表无注册 schema 时，调用方传 schema_available=false 强制自描述格式，
 // 避免 rollback/重启后 V2 格式因无 schema 而丢字段名。
-pub(crate) fn serialize_row_safe(row: &Row, schema_available: bool) -> Vec<u8> {
+// 铁律 17 §4：#[doc(hidden)] pub 暴露给集成测试
+#[doc(hidden)]
+pub fn serialize_row_safe(row: &Row, schema_available: bool) -> Vec<u8> {
     serialize_row_inner(row, schema_available)
 }
 
@@ -57,7 +61,8 @@ fn serialize_row_inner(row: &Row, schema_available: bool) -> Vec<u8> {
 
 /// JSON 回退反序列化（仅在格式不匹配时的最后防线）
 #[cold]
-pub(crate) fn deserialize_row_json(bytes: &[u8]) -> Option<Row> {
+#[doc(hidden)]
+pub fn deserialize_row_json(bytes: &[u8]) -> Option<Row> {
     // H95 修复：用 serde_json::Value 反序列化（默认 BTreeMap，字母序确定），
     // 替代 HashMap<String, Value>（迭代顺序不确定，导致字段顺序不稳定）。
     // 这样即使配置改变，同一行数据反序列化后的字段顺序也保持一致。
@@ -96,14 +101,17 @@ pub(crate) fn deserialize_row_json(bytes: &[u8]) -> Option<Row> {
 ///
 /// P4.R1 注：此函数保留是为了不破坏 executor/backup_helpers 等外部调用方。
 /// storage 层应优先使用 `deserialize_row_with_graph` 以获取正确字段名。
-pub(crate) fn deserialize_row(bytes: &[u8], _table: &str) -> Option<Row> {
+#[doc(hidden)]
+pub fn deserialize_row(bytes: &[u8], _table: &str) -> Option<Row> {
     deserialize_row_with_schema(bytes, &Arc::new(Vec::new()))
 }
 
 /// 反序列化 Row（带实例级 entity_graph，storage 层使用）
 ///
 /// P4.R1：通过 entity_graph 查询 schema，正确恢复 V2 格式的字段名。
-pub(crate) fn deserialize_row_with_graph(
+// 铁律 17 §4：#[doc(hidden)] pub 暴露给集成测试
+#[doc(hidden)]
+pub fn deserialize_row_with_graph(
     bytes: &[u8],
     table: &str,
     entity_graph: &dashmap::DashMap<String, crate::entity::EntityDef>,
@@ -129,7 +137,8 @@ fn deserialize_row_with_schema(bytes: &[u8], shared_fn: &Arc<Vec<String>>) -> Op
 }
 
 /// 共享字段名反序列化（完整 bytes 含格式标识）
-pub(crate) fn deserialize_row_shared(bytes: &[u8], shared_fn: &Arc<Vec<String>>) -> Option<Row> {
+#[doc(hidden)]
+pub fn deserialize_row_shared(bytes: &[u8], shared_fn: &Arc<Vec<String>>) -> Option<Row> {
     if bytes.is_empty() {
         return None;
     }
@@ -145,7 +154,8 @@ pub(crate) fn deserialize_row_shared(bytes: &[u8], shared_fn: &Arc<Vec<String>>)
 }
 
 /// V2 格式序列化
-pub(crate) fn serialize_row_v2(row: &Row, field_names: &[String]) -> Vec<u8> {
+#[doc(hidden)]
+pub fn serialize_row_v2(row: &Row, field_names: &[String]) -> Vec<u8> {
     let num_fields = field_names.len();
     let mut bitmap: u64 = 0;
     let mut values_buf = Vec::with_capacity(64);

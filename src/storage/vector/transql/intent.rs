@@ -120,11 +120,12 @@ pub struct TransqlStats {
 ///
 /// 特征: [top_k_norm, filter_count_norm, query_norm_norm, dataset_size_norm, dimensions_norm]
 #[derive(Debug, Clone)]
-pub(crate) struct FeatureVector(pub(crate) [f32; 5]);
+#[doc(hidden)]
+pub struct FeatureVector(pub [f32; 5]);
 
 impl FeatureVector {
     /// 从查询特征构建归一化特征向量
-    pub(crate) fn from_query(features: &QueryFeatures) -> Self {
+    pub fn from_query(features: &QueryFeatures) -> Self {
         // 归一化到 [0, 1]
         let top_k_norm = (features.top_k as f32 / 100.0).min(1.0);
         let filter_norm = (features.filter_count as f32 / 10.0).min(1.0);
@@ -135,7 +136,7 @@ impl FeatureVector {
     }
 
     /// 点积运算
-    pub(crate) fn dot(&self, weights: &[f32; 5]) -> f32 {
+    pub fn dot(&self, weights: &[f32; 5]) -> f32 {
         self.0.iter().zip(weights.iter()).map(|(a, b)| a * b).sum()
     }
 }
@@ -147,9 +148,10 @@ impl FeatureVector {
 /// - Exploratory: top_k 大 + 多过滤 → 高分
 /// - Fuzzy: 其他情况 → 高分
 #[derive(Clone)]
-pub(crate) struct IntentWeights {
+#[doc(hidden)]
+pub struct IntentWeights {
     /// [Exact, Exploratory, Fuzzy] × [5 features]
-    pub(crate) weights: [[f32; 5]; 3],
+    pub weights: [[f32; 5]; 3],
 }
 
 impl Default for IntentWeights {
@@ -170,7 +172,7 @@ impl Default for IntentWeights {
 
 impl IntentWeights {
     /// softmax 预测三个意图的概率
-    pub(crate) fn predict(&self, features: &FeatureVector) -> [f32; 3] {
+    pub fn predict(&self, features: &FeatureVector) -> [f32; 3] {
         let scores = [
             features.dot(&self.weights[0]),
             features.dot(&self.weights[1]),
@@ -187,7 +189,7 @@ impl IntentWeights {
     /// 在线学习：用梯度下降更新权重
     ///
     /// target: 0=Exact, 1=Exploratory, 2=Fuzzy
-    pub(crate) fn update(&mut self, features: &FeatureVector, target: usize, lr: f32) {
+    pub fn update(&mut self, features: &FeatureVector, target: usize, lr: f32) {
         let probs = self.predict(features);
 
         // softmax 梯度: ∂loss/∂w_i = (prob_i - target_i) * feature
@@ -203,18 +205,19 @@ impl IntentWeights {
 
 /// 重排序在线学习状态
 #[derive(Clone)]
-pub(crate) struct RerankLearner {
+#[doc(hidden)]
+pub struct RerankLearner {
     /// 当前权重 [距离, 位置, 属性]
-    pub(crate) weights: [f32; 3],
+    pub weights: [f32; 3],
     /// 学习率
-    pub(crate) lr: f32,
+    pub lr: f32,
     /// 样本计数
-    pub(crate) sample_count: usize,
+    pub sample_count: usize,
 }
 
 impl RerankLearner {
     /// 创建重排序学习器
-    pub(crate) fn new(initial_weights: [f32; 3], lr: f32) -> Self {
+    pub fn new(initial_weights: [f32; 3], lr: f32) -> Self {
         Self {
             weights: initial_weights,
             lr,
@@ -226,7 +229,7 @@ impl RerankLearner {
     ///
     /// clicked: 用户点击的结果特征
     /// skipped: 用户跳过的结果特征
-    pub(crate) fn update_from_feedback(
+    pub fn update_from_feedback(
         &mut self,
         clicked: &RerankFeatures,
         skipped: &RerankFeatures,
@@ -266,7 +269,7 @@ impl RerankLearner {
     }
 
     /// 计算重排序分数
-    pub(crate) fn score(&self, feat: &RerankFeatures) -> f32 {
+    pub fn score(&self, feat: &RerankFeatures) -> f32 {
         let dist_score = 1.0 / (1.0 + feat.distance);
         let pos_score = 1.0 - (feat.position as f32 / 10000.0).min(1.0);
         self.weights[0] * dist_score

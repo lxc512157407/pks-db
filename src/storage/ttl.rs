@@ -46,7 +46,12 @@ pub fn register(table: &str, key: i64, ttl_secs: u64) {
         return;
     }
     let cache_key = format!("{}:{}", table, key);
-    let expiry = Instant::now() + Duration::from_secs(ttl_secs);
+    // GATE-01 修复：超大 ttl_secs 会令 Instant + Duration 溢出 panic。
+    // 语义：溢出 = 永不过期。回退用 100 年（绝对安全，所有平台 Instant 都装得下）。
+    let now = Instant::now();
+    let expiry = now
+        .checked_add(Duration::from_secs(ttl_secs))
+        .unwrap_or_else(|| now + Duration::from_secs(100 * 365 * 24 * 3600));
     if let Some(mut map) = write_map() {
         map.insert(cache_key, expiry);
     }

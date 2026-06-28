@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# 铁律 28：根目录与文件归位规范检查
+#
+# 扫描项目根目录，发现非白名单文件则失败。
+# 白名单定义见 .trae/rules/project_rules.md「铁律 28 详解：根目录与文件归位规范」。
+#
+# 用法：bash scripts/check-root-cleanliness.sh
+# 退出码：0=通过，1=发现非法文件
+
+set -euo pipefail
+
+# 切到 git 仓库根目录（脚本可能在子目录被调用）
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+cd "$ROOT"
+
+# 根目录白名单（精确文件名或通配模式）
+# 新增根目录文件时，如属项目级核心文件，可追加到此白名单；
+# 否则必须归位到 scripts/、scripts/archive/、sbom/、tests/fixtures/ 等目录。
+ALLOW_PATTERNS=(
+    'Cargo.toml'
+    'Cargo.lock'
+    'build.rs'
+    'rust-toolchain.toml'
+    'clippy.toml'
+    'deny.toml'
+    'README.md'
+    'CHANGELOG.md'
+    'CONTRIBUTING.md'
+    'LICENSE'
+    'FAQ.md'
+    'justfile'
+    'mkdocs.yml'
+    '.gitignore'
+    # benchmark 引用的数据文件（硬编码相对路径，暂留根目录）
+    'test_data_*'
+    # benchmark 结果输出（非入库，本地参考）
+    'sm_crypto_bench_result.txt'
+    # 测试进度跟踪文档（活跃工作文档）
+    'test-willing.md'
+)
+
+# 判断文件名是否匹配白名单
+matches_whitelist() {
+    local fname="$1"
+    for pat in "${ALLOW_PATTERNS[@]}"; do
+        # shellcheck disable=SC2254  # case 通配是预期行为
+        case "$fname" in
+            $pat) return 0 ;;
+        esac
+    done
+    return 1
+}
+
+illegal_files=()
+
+# 遍历根目录下的普通文件（不含子目录、不含隐藏目录内容）
+while IFS= read -r -d '' fpath; do
+    fname="$(basename "$fpath")"
+    if ! matches_whitelist "$fname"; then
+        illegal_files+=("$fname")
+    fi
+done < <(find . -maxdepth 1 -type f -not -name '.*' -print0)
+
+# 单独检查隐藏文件（仅允许 .gitignore）
+while IFS= read -r -d '' fpath; do
+    fname="$(basename "$fpath")"
+    if [ "$fname" != ".gitignore" ]; then
+        illegal_files+=("$fname")
+    fi
+done < <(find . -maxdepth 1 -type f -name '.*' -print0)
+
+if [ "${#illegal_files[@]}" -gt 0 ]; then
+    echo "::error::根目录存在非法文件（铁律 28），必须归位到对应目录："
+    echo "  一次性补丁脚本    → scripts/archive/"
+    echo "  通用工具脚本      → scripts/"
+    echo "  SBOM 物料清单     → sbom/"
+    echo "  测试 fixture 数据 → tests/fixtures/"
+    echo "  编译产物/覆盖率   → target/ 或加入 .gitignore"
+    echo ""
+    echo "非法文件列表："
+    for f in "${illegal_files[@]}"; do
+        echo "  - $f"
+    done
+    echo ""
+    echo "白名单见 .trae/rules/project_rules.md「铁律 28 详解」。"
+    exit 1
+fi
+
+echo "✓ 根目录整洁（铁律 28 通过）"

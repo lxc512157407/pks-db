@@ -107,7 +107,7 @@ fn fp12_mont_from_fp6_stores_components() {
 /// conj 取反 b 分量，保持 a 分量不变
 #[test]
 fn fp12_mont_conj_negates_b_keeps_a() {
-    let p = sm9_p();
+    let _p = sm9_p();
     let x = make_test_fp12();
 
     let conj_x = x.conj();

@@ -9,7 +9,11 @@ use crate::protocol::{DsqpOperation, DsqpRequest};
 
 // A50: 多租户安全沙箱注册表
 // S-3 TODO: instance-ize — global static 破坏多实例隔离
-pub(crate) static SANDBOX: once_cell::sync::Lazy<
+//
+// 铁律 17 §4 方案 2：暴露为 `#[doc(hidden)] pub` 以支持集成测试 register/unregister，
+// 因 check_sandbox 的拒绝/允许分支需向全局 SANDBOX 注入策略才能触发。
+#[doc(hidden)]
+pub static SANDBOX: once_cell::sync::Lazy<
     std::sync::Mutex<crate::storage::sandbox::SandboxRegistry>,
 > = once_cell::sync::Lazy::new(|| {
     std::sync::Mutex::new(crate::storage::sandbox::SandboxRegistry::new())
@@ -37,7 +41,12 @@ pub fn last_integrity_hash() -> [u8; 32] {
 
 impl DsqpExecutor {
     /// A50: 沙箱权限检查
-    pub(crate) fn check_sandbox(&self, req: &DsqpRequest) -> PksResult<()> {
+    ///
+    /// 铁律 17 §4 方案 2：暴露为 `#[doc(hidden)] pub` 以支持集成测试精确隔离，
+    /// 因 `execute()` 间接调用需穿过 validate/cache/entity_table/dangerous_confirm
+    /// 四道前置流程，public API 覆盖不足。
+    #[doc(hidden)]
+    pub fn check_sandbox(&self, req: &DsqpRequest) -> PksResult<()> {
         let mut sandbox = match SANDBOX.lock() {
             Ok(s) => s,
             Err(poisoned) => {
@@ -71,7 +80,10 @@ impl DsqpExecutor {
     }
 
     /// M2: 国密加密守卫（SM3 完整性哈希 + SM9 签名验证）
-    pub(crate) fn crypto_pre_check(&self, req: &DsqpRequest) -> PksResult<()> {
+    ///
+    /// 铁律 17 §4 方案 2：暴露为 `#[doc(hidden)] pub` 以支持集成测试精确隔离。
+    #[doc(hidden)]
+    pub fn crypto_pre_check(&self, req: &DsqpRequest) -> PksResult<()> {
         if matches!(req.operation, DsqpOperation::Insert | DsqpOperation::Update) {
             self.sm3_integrity_hash(req);
         }

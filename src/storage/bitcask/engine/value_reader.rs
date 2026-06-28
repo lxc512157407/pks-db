@@ -150,16 +150,27 @@ impl PksEngine {
         if let Some(value) = result {
             return Ok(value);
         }
-        self.read_value_fallback(payload_offset, header_size)
+        self.read_value_fallback(payload_offset, header_size, expected_ns)
     }
 
     /// 回退路径：零拷贝读取失败时，通过普通 I/O 逐步读取值
+    ///
+    /// # ns_id 校验
+    ///
+    /// 与零拷贝路径保持一致：fallback 也必须校验 ns_id，否则当零拷贝因 ns_id 不匹配
+    /// 返回 None 触发 fallback 时，fallback 会无视 ns 边界返回其他命名空间的数据，
+    /// 构成跨命名空间数据泄露。
     pub(super) fn read_value_fallback(
         &self,
         payload_offset: u64,
         header_size: usize,
+        expected_ns: u16,
     ) -> EngineResult<Option<Vec<u8>>> {
         let header = self.regions.read_at(payload_offset, header_size)?;
+        // ns_id 校验：与零拷贝路径对齐，防止 fallback 跨命名空间泄露
+        if u16::from_le_bytes([header[1], header[2]]) != expected_ns {
+            return Ok(None);
+        }
         let record_type = clear_encrypted_tag(header[0]);
         if record_type == format::TAG_VLOG_INSERT {
             let key_len = u16::from_le_bytes([header[3], header[4]]) as usize;

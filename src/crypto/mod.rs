@@ -11,8 +11,11 @@
 pub mod big_int;
 pub mod constant_time;
 pub mod ec;
+pub mod ec_ct;
 pub mod ec_helpers;
+pub mod ec_jacobian;
 pub mod ec_rcb;
+pub mod ec_tables;
 pub mod field;
 pub mod kdf;
 pub mod retry;

@@ -20,7 +20,7 @@ proptest! {
     /// 插入不同 key 应增加 len，相同 key 应覆盖不增加 len
     #[test]
     fn prop_insert_increases_or_maintains_len(
-        keys in prop::collection::hash_set(".*", 10..50),
+        _keys in prop::collection::hash_set(".*", 10..50),
         insert_ops in prop::collection::vec(
             prop::collection::vec((".*", 0i64..100i64), 1..10),
             1..5

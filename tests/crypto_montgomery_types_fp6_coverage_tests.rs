@@ -69,7 +69,7 @@ fn fp6_mont_double_inv_restores_original() {
 /// mul_by_v 实现槽位旋转：(a,b,c)·v = (c·u, a, b)
 #[test]
 fn fp6_mont_mul_by_v_rotates_slots() {
-    let p = sm9_p();
+    let _p = sm9_p();
     let x = make_test_fp6();
 
     let xv = x.mul_by_v();

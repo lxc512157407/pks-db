@@ -158,7 +158,12 @@ impl Index {
         offsets
     }
 
-    /// 遍历所有 OCCUPIED 条目，调用回调函数
+    /// 遍历所有存活条目（OCCUPIED + OVERFLOW），调用回调函数
+    ///
+    /// 与 collect_all_offsets / iter_entries / len 保持一致：
+    /// 均遍历 slots 中的 OCCUPIED 条目 + overflow map 中的条目。
+    /// slots 不存储 key（只存 hash+offset），故 OCCUPIED 条目传 &[]；
+    /// overflow 存储真实 key，传实际 key 引用。
     pub fn for_each_entry<F>(&self, mut callback: F)
     where
         F: FnMut(&[u8], u64),
@@ -174,6 +179,12 @@ impl Index {
                 };
                 if snap.state == STATE_OCCUPIED {
                     callback(&[], snap.offset);
+                }
+            }
+            // 遍历 overflow 条目，与 iter_entries/collect_all_offsets/len 一致
+            for entries in inner.overflow().values() {
+                for (k, off) in entries {
+                    callback(k, *off);
                 }
             }
         }

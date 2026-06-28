@@ -485,6 +485,7 @@ proptest! {
             .encode(&[x])
             .map_err(|e| TestCaseError::fail(format!("encode 不应失败: {:?}", e)))?;
         prop_assert_eq!(code.len(), 1);
-        prop_assert!(code[0] <= 255, "code 不应超过 255, x={}", x);
+        // code 为 Vec<u8>，元素类型本身保证在 [0,255] 范围内，
+        // 此处无需重复断言上限（否则触发 unused_comparisons，铁律 17 禁止无意义断言）。
     }
 }

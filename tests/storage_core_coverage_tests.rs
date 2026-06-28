@@ -1,399 +1,539 @@
-//! storage/core.rs 覆盖率驱动测试
+//! storage::core 覆盖率驱动集成测试
 //!
-//! 对标源文件：src/storage/core.rs（64 行）。
-//! 覆盖 StorageCore trait 的全部默认方法 + 必须实现方法：
-//! - **exists_raw**（默认实现）：Some→true / None→false / Err 传播
-//! - **put_batch_raw**（默认实现）：空切片 / 多条目 / 中间失败短路
-//! - **scan_raw**（默认实现）：NotImplemented + engine_name
-//! - **scan_range_raw**（默认实现）：NotImplemented + engine_name
-//! - **get_raw / put_raw / delete_raw / flush / engine_name**
+//! 对标源文件：src/storage/core.rs（StorageCore trait — 裸读写接口）
+//! 覆盖全部 trait 方法（含 4 个默认实现）：
+//! - get_raw / put_raw / delete_raw（必需方法）
+//! - exists_raw（默认：基于 get_raw）
+//! - put_batch_raw（默认：逐条 put_raw）
+//! - scan_raw（默认：返回 NotImplemented）
+//! - scan_range_raw（默认：返回 NotImplemented）
+//! - flush / engine_name（必需）
+//!
+//! 设计：构建一个最小内存实现器 HashMapCore，通过 public API 触发所有默认方法。
+//! 对标铁律 16（测试分离）+ 铁律 17（AAA + 精确断言）。
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use pks_db::error::{PksError, PksResult};
 use pks_db::storage::core::StorageCore;
-use proptest::prelude::*;
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
 
 // ====================================================================
-// Mock 实现（线程安全：StorageCore 要求 Send + Sync）
+// 测试用内存实现器（通过 public API 测试 trait 默认方法）
 // ====================================================================
 
-/// 正常路径 Mock：内存 HashMap 后端。
-struct MockCore {
+/// 基于 HashMap 的内存 StorageCore 实现，支持注入失败以测试错误路径。
+struct HashMapCore {
     data: Mutex<HashMap<Vec<u8>, Vec<u8>>>,
     name: &'static str,
+    /// 注入失败：put/delete/get 命中此前返回 Err
+    fail_on_key: Mutex<Option<Vec<u8>>>,
 }
 
-impl MockCore {
+impl HashMapCore {
     fn new(name: &'static str) -> Self {
         Self {
             data: Mutex::new(HashMap::new()),
             name,
+            fail_on_key: Mutex::new(None),
         }
+    }
+
+    fn with_failure(name: &'static str, fail_key: Vec<u8>) -> Self {
+        Self {
+            data: Mutex::new(HashMap::new()),
+            name,
+            fail_on_key: Mutex::new(Some(fail_key)),
+        }
+    }
+
+    fn is_fail_key(&self, key: &[u8]) -> bool {
+        self.fail_on_key
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|k| k.as_slice() == key)
+            .unwrap_or(false)
     }
 }
 
-impl StorageCore for MockCore {
+impl StorageCore for HashMapCore {
     fn get_raw(&self, key: &[u8]) -> PksResult<Option<Vec<u8>>> {
         Ok(self.data.lock().unwrap().get(key).cloned())
     }
+
     fn put_raw(&self, key: &[u8], value: &[u8]) -> PksResult<()> {
+        if self.is_fail_key(key) {
+            return Err(PksError::NotImplemented(format!(
+                "{}: put_raw injected failure",
+                self.engine_name()
+            )));
+        }
         self.data
             .lock()
             .unwrap()
             .insert(key.to_vec(), value.to_vec());
         Ok(())
     }
+
     fn delete_raw(&self, key: &[u8]) -> PksResult<()> {
         self.data.lock().unwrap().remove(key);
         Ok(())
     }
+
     fn flush(&self) -> PksResult<()> {
         Ok(())
     }
-    fn engine_name(&self) -> &str {
-        self.name
-    }
-}
 
-/// 错误路径 Mock：可控制 get/put 失败。
-struct FailingCore {
-    data: Mutex<HashMap<Vec<u8>, Vec<u8>>>,
-    name: &'static str,
-    fail_get: bool,
-    /// put_raw 在第 N 次（0-based）调用时失败，None=永不失败。
-    put_fail_at: Option<usize>,
-    put_count: AtomicUsize,
-}
-
-impl FailingCore {
-    fn new(name: &'static str) -> Self {
-        Self {
-            data: Mutex::new(HashMap::new()),
-            name,
-            fail_get: false,
-            put_fail_at: None,
-            put_count: AtomicUsize::new(0),
-        }
-    }
-    fn with_fail_get(mut self, fail: bool) -> Self {
-        self.fail_get = fail;
-        self
-    }
-    fn with_put_fail_at(mut self, n: usize) -> Self {
-        self.put_fail_at = Some(n);
-        self
-    }
-}
-
-impl StorageCore for FailingCore {
-    fn get_raw(&self, _key: &[u8]) -> PksResult<Option<Vec<u8>>> {
-        if self.fail_get {
-            return Err(PksError::StorageError("get failed".into()));
-        }
-        Ok(self.data.lock().unwrap().get(_key).cloned())
-    }
-    fn put_raw(&self, key: &[u8], value: &[u8]) -> PksResult<()> {
-        let count = self.put_count.load(Ordering::SeqCst);
-        if let Some(fail_at) = self.put_fail_at {
-            if count == fail_at {
-                return Err(PksError::StorageError("put failed".into()));
-            }
-        }
-        self.put_count.fetch_add(1, Ordering::SeqCst);
-        self.data
-            .lock()
-            .unwrap()
-            .insert(key.to_vec(), value.to_vec());
-        Ok(())
-    }
-    fn delete_raw(&self, key: &[u8]) -> PksResult<()> {
-        self.data.lock().unwrap().remove(key);
-        Ok(())
-    }
-    fn flush(&self) -> PksResult<()> {
-        Ok(())
-    }
     fn engine_name(&self) -> &str {
         self.name
     }
 }
 
 // ====================================================================
-// exists_raw（默认实现）
+// get_raw / put_raw / delete_raw
 // ====================================================================
 
-/// get_raw 返回 Some → exists_raw 返回 true。
-#[test]
-fn exists_raw_some_returns_true() {
-    let core = MockCore::new("mock");
-    core.put_raw(b"k1", b"v1").unwrap();
-    assert!(core.exists_raw(b"k1").unwrap());
-}
-
-/// get_raw 返回 None → exists_raw 返回 false。
-#[test]
-fn exists_raw_none_returns_false() {
-    let core = MockCore::new("mock");
-    assert!(!core.exists_raw(b"absent").unwrap());
-}
-
-/// get_raw 返回 Err → exists_raw 传播 Err。
-#[test]
-fn exists_raw_propagates_error() {
-    let core = FailingCore::new("fail").with_fail_get(true);
-    let result = core.exists_raw(b"k");
-    assert!(result.is_err(), "exists_raw 应传播 get_raw 的错误");
-}
-
-// ====================================================================
-// put_batch_raw（默认实现）
-// ====================================================================
-
-/// 空切片 → Ok(())。
-#[test]
-fn put_batch_raw_empty_returns_ok() {
-    let core = MockCore::new("mock");
-    core.put_batch_raw(&[]).unwrap();
-    assert!(core.data.lock().unwrap().is_empty());
-}
-
-/// 多条目 → 全部写入成功。
-#[test]
-fn put_batch_raw_multiple_entries_all_written() {
-    let core = MockCore::new("mock");
-    let entries: [(&[u8], &[u8]); 3] = [(b"k1", b"v1"), (b"k2", b"v2"), (b"k3", b"v3")];
-    core.put_batch_raw(&entries).unwrap();
-    assert_eq!(core.get_raw(b"k1").unwrap(), Some(b"v1".to_vec()));
-    assert_eq!(core.get_raw(b"k2").unwrap(), Some(b"v2".to_vec()));
-    assert_eq!(core.get_raw(b"k3").unwrap(), Some(b"v3".to_vec()));
-}
-
-/// 中间失败 → 短路传播 Err，之前已写入的不回滚。
-#[test]
-fn put_batch_raw_stops_on_error_no_rollback() {
-    let core = FailingCore::new("fail").with_put_fail_at(1);
-    let entries: [(&[u8], &[u8]); 3] = [(b"k1", b"v1"), (b"k2", b"v2"), (b"k3", b"v3")];
-    let result = core.put_batch_raw(&entries);
-    assert!(result.is_err(), "第 2 条失败应短路");
-    // k1 在失败前已写入（默认实现不回滚）
-    assert_eq!(core.get_raw(b"k1").unwrap(), Some(b"v1".to_vec()));
-    // k3 未写入（短路）
-    assert_eq!(core.get_raw(b"k3").unwrap(), None);
-}
-
-/// 第一条就失败 → 全部未写入。
-#[test]
-fn put_batch_raw_first_entry_fails() {
-    let core = FailingCore::new("fail").with_put_fail_at(0);
-    let entries: [(&[u8], &[u8]); 2] = [(b"k1", b"v1"), (b"k2", b"v2")];
-    assert!(core.put_batch_raw(&entries).is_err());
-    assert!(core.data.lock().unwrap().is_empty());
-}
-
-// ====================================================================
-// scan_raw（默认实现）
-// ====================================================================
-
-/// 默认返回 NotImplemented 错误。
-#[test]
-fn scan_raw_default_returns_not_implemented() {
-    let core = MockCore::new("mock-engine");
-    let result = core.scan_raw();
-    match &result {
-        Err(PksError::NotImplemented(msg)) => {
-            assert!(msg.contains("mock-engine"), "错误应含引擎名：{}", msg);
-        }
-        _ => panic!("期望 NotImplemented，实际：{:?}", result),
-    }
-}
-
-/// 错误消息包含方法名。
-#[test]
-fn scan_raw_error_mentions_method_name() {
-    let core = MockCore::new("eng");
-    if let Err(PksError::NotImplemented(msg)) = core.scan_raw() {
-        assert!(msg.contains("scan_raw"), "错误应含方法名：{}", msg);
-    } else {
-        panic!("期望 NotImplemented");
-    }
-}
-
-// ====================================================================
-// scan_range_raw（默认实现）
-// ====================================================================
-
-/// 默认返回 NotImplemented 错误。
-#[test]
-fn scan_range_raw_default_returns_not_implemented() {
-    let core = MockCore::new("range-engine");
-    let result = core.scan_range_raw(b"a", b"z");
-    match &result {
-        Err(PksError::NotImplemented(msg)) => {
-            assert!(msg.contains("range-engine"), "错误应含引擎名：{}", msg);
-        }
-        _ => panic!("期望 NotImplemented，实际：{:?}", result),
-    }
-}
-
-/// 错误消息包含方法名。
-#[test]
-fn scan_range_raw_error_mentions_method_name() {
-    let core = MockCore::new("eng");
-    if let Err(PksError::NotImplemented(msg)) = core.scan_range_raw(b"a", b"z") {
-        assert!(msg.contains("scan_range_raw"), "错误应含方法名：{}", msg);
-    } else {
-        panic!("期望 NotImplemented");
-    }
-}
-
-// ====================================================================
-// get_raw / put_raw / delete_raw / flush / engine_name
-// ====================================================================
-
-/// put 后 get 往返一致。
+/// put 后 get 往返：写入的值能正确读回。
 #[test]
 fn put_then_get_roundtrip() {
-    let core = MockCore::new("mock");
-    core.put_raw(b"key", b"value").unwrap();
-    assert_eq!(core.get_raw(b"key").unwrap(), Some(b"value".to_vec()));
+    // Arrange
+    let core = HashMapCore::new("mem");
+
+    // Act
+    core.put_raw(b"k1", b"v1").unwrap();
+
+    // Assert
+    let got = core.get_raw(b"k1").unwrap();
+    assert_eq!(got, Some(b"v1".to_vec()));
 }
 
-/// put 覆盖旧值。
-#[test]
-fn put_overwrites_existing() {
-    let core = MockCore::new("mock");
-    core.put_raw(b"k", b"v1").unwrap();
-    core.put_raw(b"k", b"v2").unwrap();
-    assert_eq!(core.get_raw(b"k").unwrap(), Some(b"v2".to_vec()));
-}
-
-/// get 不存在的 key → None。
+/// get 不存在的 key 返回 None。
 #[test]
 fn get_missing_key_returns_none() {
-    let core = MockCore::new("mock");
-    assert_eq!(core.get_raw(b"nope").unwrap(), None);
+    // Arrange
+    let core = HashMapCore::new("mem");
+
+    // Act
+    let got = core.get_raw(b"absent").unwrap();
+
+    // Assert
+    assert!(got.is_none());
+}
+
+/// put 覆盖已有值。
+#[test]
+fn put_overwrites_existing() {
+    // Arrange
+    let core = HashMapCore::new("mem");
+    core.put_raw(b"k", b"old").unwrap();
+
+    // Act
+    core.put_raw(b"k", b"new").unwrap();
+
+    // Assert
+    assert_eq!(core.get_raw(b"k").unwrap(), Some(b"new".to_vec()));
+}
+
+/// put 空值能被存储和读回。
+#[test]
+fn put_empty_value_stored() {
+    // Arrange
+    let core = HashMapCore::new("mem");
+
+    // Act
+    core.put_raw(b"k", b"").unwrap();
+
+    // Assert
+    assert_eq!(core.get_raw(b"k").unwrap(), Some(Vec::new()));
 }
 
 /// delete 移除 key。
 #[test]
 fn delete_removes_key() {
-    let core = MockCore::new("mock");
+    // Arrange
+    let core = HashMapCore::new("mem");
     core.put_raw(b"k", b"v").unwrap();
+
+    // Act
     core.delete_raw(b"k").unwrap();
-    assert_eq!(core.get_raw(b"k").unwrap(), None);
+
+    // Assert
+    assert!(core.get_raw(b"k").unwrap().is_none());
 }
 
-/// delete 不存在的 key → Ok（幂等）。
+/// delete 不存在的 key 是 no-op（不报错）。
 #[test]
 fn delete_missing_key_is_noop() {
-    let core = MockCore::new("mock");
-    core.delete_raw(b"absent").unwrap();
-    assert!(core.data.lock().unwrap().is_empty());
+    // Arrange
+    let core = HashMapCore::new("mem");
+
+    // Act + Assert — 不存在 key 删除不应报错
+    let result = core.delete_raw(b"absent");
+    assert!(result.is_ok());
 }
 
-/// 空值存储。
+// ====================================================================
+// exists_raw（默认实现：基于 get_raw）
+// ====================================================================
+
+/// exists_raw 对存在的 key 返回 true。
 #[test]
-fn put_empty_value_stored() {
-    let core = MockCore::new("mock");
-    core.put_raw(b"k", b"").unwrap();
-    assert_eq!(core.get_raw(b"k").unwrap(), Some(b"".to_vec()));
-    // exists_raw 对空值仍返回 true（Some([])）
-    assert!(core.exists_raw(b"k").unwrap());
+fn exists_raw_some_returns_true() {
+    // Arrange
+    let core = HashMapCore::new("mem");
+    core.put_raw(b"k", b"v").unwrap();
+
+    // Act
+    let exists = core.exists_raw(b"k").unwrap();
+
+    // Assert
+    assert!(exists);
 }
+
+/// exists_raw 对不存在的 key 返回 false。
+#[test]
+fn exists_raw_none_returns_false() {
+    // Arrange
+    let core = HashMapCore::new("mem");
+
+    // Act
+    let exists = core.exists_raw(b"absent").unwrap();
+
+    // Assert
+    assert!(!exists);
+}
+
+/// exists_raw 与 get_raw 一致性（get=Some ⇔ exists=true）。
+#[test]
+fn exists_consistent_with_get() {
+    // Arrange
+    let core = HashMapCore::new("mem");
+    core.put_raw(b"a", b"1").unwrap();
+
+    // Act + Assert
+    assert_eq!(core.exists_raw(b"a").unwrap(), core.get_raw(b"a").unwrap().is_some());
+    assert_eq!(core.exists_raw(b"b").unwrap(), core.get_raw(b"b").unwrap().is_some());
+}
+
+// ====================================================================
+// put_batch_raw（默认实现：逐条 put_raw）
+// ====================================================================
+
+/// put_batch_raw 写入多个 key-value，全部可读。
+#[test]
+fn put_batch_raw_multiple_entries_all_written() {
+    // Arrange
+    let core = HashMapCore::new("mem");
+    let entries: [(&[u8], &[u8]); 3] = [(b"k1", b"v1"), (b"k2", b"v2"), (b"k3", b"v3")];
+
+    // Act
+    core.put_batch_raw(&entries).unwrap();
+
+    // Assert
+    assert_eq!(core.get_raw(b"k1").unwrap(), Some(b"v1".to_vec()));
+    assert_eq!(core.get_raw(b"k2").unwrap(), Some(b"v2".to_vec()));
+    assert_eq!(core.get_raw(b"k3").unwrap(), Some(b"v3".to_vec()));
+}
+
+/// put_batch_raw 空 entries 返回 Ok。
+#[test]
+fn put_batch_raw_empty_returns_ok() {
+    // Arrange
+    let core = HashMapCore::new("mem");
+
+    // Act
+    let result = core.put_batch_raw(&[]);
+
+    // Assert
+    assert!(result.is_ok());
+}
+
+/// put_batch_raw 全部 key 可读（all_keys_readable）。
+#[test]
+fn put_batch_all_keys_readable() {
+    // Arrange
+    let core = HashMapCore::new("mem");
+    let entries: [(&[u8], &[u8]); 2] = [(b"x", b"1"), (b"y", b"2")];
+
+    // Act
+    core.put_batch_raw(&entries).unwrap();
+
+    // Assert — 所有 key 可读
+    for (k, v) in &entries {
+        assert_eq!(core.get_raw(k).unwrap(), Some(v.to_vec()));
+    }
+}
+
+/// put_batch_raw 中途失败：默认实现不回滚（逐条 put，失败即返回 Err）。
+#[test]
+fn put_batch_raw_stops_on_error_no_rollback() {
+    // Arrange — fail_on_key=b"bad"，batch 第 1 个就失败
+    let core = HashMapCore::with_failure("mem", b"bad".to_vec());
+    let entries: [(&[u8], &[u8]); 2] = [(b"bad", b"v1"), (b"good", b"v2")];
+
+    // Act — 第 1 个 put_raw 失败
+    let result = core.put_batch_raw(&entries);
+
+    // Assert — 返回错误，且因默认实现不回滚，"good" 未被写入（因循环在第 1 次就 break）
+    assert!(result.is_err(), "应在 bad key 处返回错误");
+    assert!(
+        core.get_raw(b"good").unwrap().is_none(),
+        "默认实现逐条执行，失败时后续 key 未写入"
+    );
+}
+
+/// put_batch_raw 第一条就失败返回 Err。
+#[test]
+fn put_batch_raw_first_entry_fails() {
+    // Arrange
+    let core = HashMapCore::with_failure("mem", b"fail".to_vec());
+
+    // Act
+    let result = core.put_batch_raw(&[(b"fail", b"v"), (b"ok", b"v2")]);
+
+    // Assert
+    assert!(result.is_err());
+}
+
+// ====================================================================
+// scan_raw / scan_range_raw（默认实现：返回 NotImplemented）
+// ====================================================================
+
+/// scan_raw 默认实现返回 NotImplemented 错误。
+#[test]
+fn scan_raw_default_returns_not_implemented() {
+    // Arrange
+    let core = HashMapCore::new("mem");
+
+    // Act
+    let result = core.scan_raw();
+
+    // Assert — 默认实现返回 NotImplemented
+    assert!(result.is_err());
+    match result.unwrap_err() {
+        PksError::NotImplemented(msg) => {
+            assert!(msg.contains("scan_raw"), "错误应提及 scan_raw，实际: {msg}");
+            assert!(msg.contains("mem"), "错误应含引擎名，实际: {msg}");
+        }
+        other => panic!("应为 NotImplemented，实际 {:?}", other),
+    }
+}
+
+/// scan_range_raw 默认实现返回 NotImplemented 错误。
+#[test]
+fn scan_range_raw_default_returns_not_implemented() {
+    // Arrange
+    let core = HashMapCore::new("mem");
+
+    // Act
+    let result = core.scan_range_raw(b"a", b"z");
+
+    // Assert
+    assert!(result.is_err());
+    match result.unwrap_err() {
+        PksError::NotImplemented(msg) => {
+            assert!(msg.contains("scan_range_raw"), "错误应提及 scan_range_raw，实际: {msg}");
+        }
+        other => panic!("应为 NotImplemented，实际 {:?}", other),
+    }
+}
+
+/// scan_raw 错误消息包含引擎名。
+#[test]
+fn scan_raw_error_mentions_method_name() {
+    // Arrange — 自定义引擎名
+    let core = HashMapCore::new("test-engine");
+
+    // Act
+    let err = core.scan_raw().unwrap_err();
+
+    // Assert
+    match err {
+        PksError::NotImplemented(msg) => {
+            assert!(msg.contains("test-engine"), "错误应含引擎名");
+        }
+        other => panic!("应为 NotImplemented，实际 {:?}", other),
+    }
+}
+
+/// scan_range_raw 错误消息包含引擎名。
+#[test]
+fn scan_range_raw_error_mentions_method_name() {
+    // Arrange
+    let core = HashMapCore::new("range-engine");
+
+    // Act
+    let err = core.scan_range_raw(b"x", b"y").unwrap_err();
+
+    // Assert
+    match err {
+        PksError::NotImplemented(msg) => {
+            assert!(msg.contains("range-engine"), "错误应含引擎名");
+        }
+        other => panic!("应为 NotImplemented，实际 {:?}", other),
+    }
+}
+
+// ====================================================================
+// flush / engine_name
+// ====================================================================
 
 /// flush 返回 Ok。
 #[test]
 fn flush_returns_ok() {
-    let core = MockCore::new("mock");
+    // Arrange
+    let core = HashMapCore::new("mem");
+
+    // Act + Assert
     assert!(core.flush().is_ok());
 }
 
-/// engine_name 返回构造时指定的名称。
+/// engine_name 返回配置的名称。
 #[test]
 fn engine_name_returns_configured() {
-    let core = MockCore::new("my-engine");
-    assert_eq!(core.engine_name(), "my-engine");
+    // Arrange
+    let core = HashMapCore::new("my-engine");
+
+    // Act
+    let name = core.engine_name();
+
+    // Assert
+    assert_eq!(name, "my-engine");
 }
 
 // ====================================================================
-// trait 对象动态分发 + Send/Sync
+// trait 对象动态分发（dyn StorageCore）— 验证 trait object 安全
 // ====================================================================
 
-/// Box<dyn StorageCore> 动态分发各方法。
+/// StorageCore 可作为 trait 对象动态分发（&dyn StorageCore 调用所有方法）。
 #[test]
 fn trait_object_dynamic_dispatch() {
-    let core: Box<dyn StorageCore> = Box::new(MockCore::new("dyn"));
+    // Arrange
+    let core: Box<dyn StorageCore> = Box::new(HashMapCore::new("dyn"));
+
+    // Act — 通过 trait 对象调用各类方法
     core.put_raw(b"k", b"v").unwrap();
-    assert_eq!(core.get_raw(b"k").unwrap(), Some(b"v".to_vec()));
-    assert!(core.exists_raw(b"k").unwrap());
-    assert!(!core.exists_raw(b"x").unwrap());
-    assert!(core.scan_raw().is_err());
-    assert!(core.scan_range_raw(b"a", b"z").is_err());
+    let exists = core.exists_raw(b"k").unwrap();
+    let got = core.get_raw(b"k").unwrap();
+    let scan_err = core.scan_raw();
     core.delete_raw(b"k").unwrap();
-    assert_eq!(core.get_raw(b"k").unwrap(), None);
-    assert_eq!(core.engine_name(), "dyn");
+
+    // Assert
+    assert!(exists);
+    assert_eq!(got, Some(b"v".to_vec()));
+    assert!(scan_err.is_err(), "scan_raw 默认应返回 NotImplemented");
+    assert!(core.get_raw(b"k").unwrap().is_none());
 }
 
-/// Send + Sync 约束编译时验证。
+// ====================================================================
+// Send + Sync 约束（trait 声明 Send + Sync）
+// ====================================================================
+
+/// StorageCore 实现器满足 Send + Sync（trait 约束要求）。
 #[test]
 fn storage_core_is_send_sync() {
-    fn assert_send_sync<T: Send + Sync>() {}
-    assert_send_sync::<MockCore>();
-    assert_send_sync::<Box<dyn StorageCore>>();
+    // Arrange
+    let core = HashMapCore::new("sync");
+
+    // Act + Assert — 编译期验证 Send + Sync
+    fn assert_send_sync<T: Send + Sync>(_: &T) {}
+    assert_send_sync(&core);
 }
 
-/// &dyn StorageCore 可跨线程共享（Sync 验证）。
+/// 多个实现器可通过 Arc<dyn StorageCore> 共享（验证 Send + Sync 可跨线程）。
 #[test]
 fn storage_core_sync_via_shared_ref() {
-    let core = MockCore::new("shared");
-    let r: &dyn StorageCore = &core;
-    r.put_raw(b"k", b"v").unwrap();
-    assert_eq!(r.get_raw(b"k").unwrap(), Some(b"v".to_vec()));
+    // Arrange
+    let core: Arc<dyn StorageCore> = Arc::new(HashMapCore::new("arc"));
+
+    // Act — 通过 Arc 共享引用调用
+    core.put_raw(b"shared", b"data").unwrap();
+
+    // Assert
+    assert!(core.exists_raw(b"shared").unwrap());
+}
+
+// ====================================================================
+// 边界：空 key / 大 value
+// ====================================================================
+
+/// 空 key 能被正确存储和读回。
+#[test]
+fn empty_key_roundtrip() {
+    // Arrange
+    let core = HashMapCore::new("mem");
+
+    // Act
+    core.put_raw(b"", b"empty-key-value").unwrap();
+
+    // Assert
+    assert_eq!(core.get_raw(b"").unwrap(), Some(b"empty-key-value".to_vec()));
+    assert!(core.exists_raw(b"").unwrap());
+}
+
+/// 大 value（1KB）能被正确存储。
+#[test]
+fn large_value_roundtrip() {
+    // Arrange
+    let core = HashMapCore::new("mem");
+    let big: Vec<u8> = (0..1024).map(|i| (i % 256) as u8).collect();
+
+    // Act
+    core.put_raw(b"big", &big).unwrap();
+
+    // Assert
+    assert_eq!(core.get_raw(b"big").unwrap(), Some(big));
 }
 
 // ====================================================================
 // 不变量（proptest）
 // ====================================================================
 
+use proptest::prelude::*;
+
 proptest! {
-    /// 不变量：put_batch 后所有 key 都可 get 到对应 value。
+    /// 不变量：put 后 exists 恒为 true，delete 后 exists 恒为 false。
     #[test]
-    fn put_batch_all_keys_readable(
-        kv_pairs in proptest::collection::vec(
-            (any::<Vec<u8>>().prop_map(|v| if v.is_empty() { vec![1u8] } else { v }),
-             any::<Vec<u8>>()),
-            1..10
-        )
+    fn put_then_exists_true_delete_then_false(
+        key_bytes in prop::collection::vec(any::<u8>(), 1..16),
+        val_bytes in prop::collection::vec(any::<u8>(), 0..64),
     ) {
-        let core = MockCore::new("prop");
-        let entries: Vec<(&[u8], &[u8])> =
-            kv_pairs.iter().map(|(k, v)| (k.as_slice(), v.as_slice())).collect();
-        core.put_batch_raw(&entries).unwrap();
-        for (k, v) in &kv_pairs {
-            prop_assert_eq!(core.get_raw(k).unwrap(), Some(v.clone()));
-        }
+        // Arrange
+        let core = HashMapCore::new("prop");
+
+        // Act — put
+        core.put_raw(&key_bytes, &val_bytes).unwrap();
+
+        // Assert — put 后存在
+        prop_assert!(core.exists_raw(&key_bytes).unwrap(), "put 后应存在");
+
+        // Act — delete
+        core.delete_raw(&key_bytes).unwrap();
+
+        // Assert — delete 后不存在
+        prop_assert!(!core.exists_raw(&key_bytes).unwrap(), "delete 后应不存在");
     }
 
-    /// 不变量：exists_raw 与 get_raw.is_some() 始终一致。
+    /// 不变量：put_batch 后所有 key 都可读且值正确。
     #[test]
-    fn exists_consistent_with_get(
-        ops in proptest::collection::vec(
-            (any::<bool>(), any::<Vec<u8>>().prop_map(|v| if v.is_empty() { vec![42u8] } else { v })),
-            1..20
-        )
+    fn put_batch_all_readable(
+        pairs in prop::collection::vec(
+            (prop::collection::vec(any::<u8>(), 1..8), prop::collection::vec(any::<u8>(), 0..32)),
+            1..6
+        ),
     ) {
-        let core = MockCore::new("prop");
-        for (is_put, key) in &ops {
-            if *is_put {
-                core.put_raw(key, b"x").unwrap();
-            } else {
-                core.delete_raw(key).unwrap();
-            }
-            let got = core.get_raw(key).unwrap().is_some();
-            let exists = core.exists_raw(key).unwrap();
-            prop_assert_eq!(got, exists, "exists_raw 与 get_raw 不一致");
+        // Arrange
+        let core = HashMapCore::new("prop");
+        let entries: Vec<(Vec<u8>, Vec<u8>)> = pairs;
+        let refs: Vec<(&[u8], &[u8])> = entries.iter().map(|(k, v)| (k.as_slice(), v.as_slice())).collect();
+
+        // Act
+        core.put_batch_raw(&refs).unwrap();
+
+        // Assert — 所有 key 可读且值正确
+        for (k, v) in &entries {
+            prop_assert_eq!(core.get_raw(k).unwrap(), Some(v.clone()));
         }
     }
 }

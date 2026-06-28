@@ -32,9 +32,31 @@ build_verify.ps1
 # 覆盖率产物（llvm-cov / grcov 输出，不应入库）
 *.profraw
 *.profdata
+/build_rs_cov.profraw
 coverage/
 coverage_*.txt
 llvm-cov-*.txt
 
-# 运行时数据（saga 日志等）
+# 运行时数据（saga 日志等）— 通配所有带编号的 saga journal
+saga_journal*.jsonl
 saga_journal.jsonl
+
+# 根目录散落的编译产物/调试二进制（应在 target/ 下，不该入库）
+/*.exe
+/*.pdb
+
+# 根目录临时调试脚本（一次性诊断用，已统一归档到 scripts/archive/）
+/test_art_debug*.rs
+
+# 测试运行时产物（知识库 JSONL/索引、临时 DB、任务锁）
+/tests/test-knowledge/
+/tests/_eb_tmp_*
+/tests/coverage-tasks-lock.json
+
+# 根目录一次性诊断/输出文件（铁律 28，应进 D:\pks-tmp）
+/build_out.txt
+/chk.txt
+/pt.txt
+/test_out.txt
+/cov_*.json
+/ensemble-test-*.txt

@@ -92,6 +92,24 @@
 
 ---
 
+### #116 — GPU compute shader `sm2_scalar_mul.comp` mod_mul 约简错误
+
+- **位置**：`shaders/sm2_scalar_mul.comp` 第 125-159 行 `mod_mul` 函数
+- **现象**：GPU 标量乘法返回完全错误的结果（与 CPU `curve.scalar_mul` 不一致），
+  导致 SM2 批量验签全部失败（合法签名被错误拒绝）
+- **根因**：512-bit 乘积的 modular reduction 缺失 `2^256 mod p` 权重因子。
+  当前实现把高 256 位 `h` 反复减 `p` 得到 `h' = h mod p`，然后直接返回 `(low + h') mod p`。
+  正确结果应为 `(low + h' * (2^256 mod p)) mod p`。这等于完全忽略了高半部的位权重。
+- **影响**：`batch_sm2_scalar_mul` 在 GPU 可用时返回错误结果（CPU fallback 正确）。
+  SM2 批量验签的 GPU 路径不可用，当前由 `gpu_verify.rs` 使用 CPU 标量乘 + rayon 并行替代。
+- **修复方案**：实现 SM2 专用快速约简（利用 p 的特殊形式 `p = 2^256 - δ`，
+  其中 `δ = 0x1_0000_0001_0000_0000_0000_0000_0000_0000_0001_0000_0001`），
+  或使用 Barrett/Montgomery reduction
+- **验证**：修复后需通过 KAT 测试（`batch_sm2_scalar_mul` 结果与 `curve.scalar_mul` 一致）
+- **状态**：待修复（SM2 验签暂走 CPU 并行路径，正确性不受影响）
+- **分类**：算法/精度（GPU kernel 数学错误）
+- **发现日期**：2026-06-28
+
 ---
 
 ## 四、并发模型类

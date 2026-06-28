@@ -1,0 +1,344 @@
+<#
+.SYNOPSIS
+  Test knowledge sink aligned to pks-test-autonomy entities (language-agnostic IR).
+
+.DESCRIPTION
+  Records test generation/execution experience as JSONL files that 1:1 match the
+  mother system's SQLAlchemy entities (SourceFile/Function/CoverageMissing/
+  GeneratedTestPoint/TestExecutionRun/AITrainingSample/TestQualityViolation).
+
+  When the mother system is production-ready, these JSONL files can be batch-imported
+  into its PostgreSQL via COPY or ORM bulk_save. Zero adaptation needed.
+
+  Design rules (铁律 9 真实诊断):
+  - Language-agnostic: enums already include RUST in mother system
+  - No DB dependency: pks-db is a Rust project, must not carry Python/SQLAlchemy deps
+  - JSONL not JSON: append-only, multi-writer safe via file lock
+  - Decoupled from coverage-task-ops.ps1: that manages task flow, this manages knowledge
+
+.USAGE
+  # Record a completed coverage task as full entity chain
+  .\test-knowledge.ps1 -Action record-complete `
+    -TaskId 'A-20260628143000-abcd' `
+    -SourcePath 'src/config/merge.rs' `
+    -FunctionName 'fill_defaults' -StartLine 45 -EndLine 78 `
+    -MissingType boundary -TestFilePath 'tests/config_boundary_coverage_tests.rs' `
+    -TestCode '...' -Passed $true -CoverageDelta 12.5 -ExecutionMs 45 `
+    -QualityLabel good -QualityScore 0.85 `
+    -TrapNote 'version==0 改成 !=0 未抓到，需测 version=5 非默认值'
+
+  # Record a mutation testing finding (survived mutant)
+  .\test-knowledge.ps1 -Action record-violation `
+    -ViolationType survived_mutant -TestFilePath 'tests/config_merge_tests.rs' `
+    -CodeSnippet 'if config.version == 0' -Reason 'mutated to !=0, test passed' `
+    -GateName GATE-17 -Severity 5 -AutoFixHint 'add version=5 boundary test'
+
+  # Export all knowledge as a single bundle for mother system import
+  .\test-knowledge.ps1 -Action export
+#>
+param(
+  [Parameter(Mandatory=$true)]
+  [ValidateSet('record-complete','record-violation','record-execution','export','stats')]
+  [string]$Action,
+
+  # Entity: CoverageMissing / SourceFile / Function
+  [string]$TaskId,
+  [string]$SourcePath,
+  [string]$FunctionName,
+  [int]$StartLine = 0,
+  [int]$EndLine = 0,
+  [int]$Complexity = 0,
+  [string]$MissingType = 'function',      # branch/mc_dc_pair/error_path/boundary/function
+  [string]$ConditionLoc = '',
+  [int]$Priority = 3,                      # 1(high)~5(low)
+
+  # Entity: GeneratedTestPoint
+  [string]$TestFilePath,
+  [string]$TestCode,
+  [string]$TestEntryPoint,                 # test function name, e.g. fill_defaults_preserves_nonzero_version
+  [string]$QualityLabel = 'acceptable',    # excellent/good/acceptable/poor/spam
+  [double]$QualityScore = 0.5,             # 0.0~1.0
+  [string]$GeneratorVersion = 'rust-skill-v1',
+  [string]$TrapNote = '',                  #踩过的坑/反直觉发现，喂 RAG 用
+
+  # Entity: TestExecutionRun (use int 0/1 for cross-process bool safety)
+  [int]$Passed = 0,                      # 1=passed, 0=failed
+  [double]$CoverageDelta = 0.0,
+  [double]$ExecutionMs = 0.0,
+  [string]$ErrorMessage = '',
+  [string]$RunUuid = '',
+
+  # Entity: TestQualityViolation
+  [string]$ViolationType,                  # survived_mutant/fuzz_crash/fake_test/duplication
+  [string]$CodeSnippet,
+  [string]$Reason,
+  [string]$GateName,                       # GATE-01~GATE-17
+  [int]$Severity = 3,                      # 1-5
+  [string]$AutoFixHint = '',
+
+  # Entity: AITrainingSample
+  [string]$TrainingLabel = 'positive',     # positive/negative
+  [double]$TrainingWeight = 1.0
+)
+
+$ErrorActionPreference = 'Stop'
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+$KnowledgeDir = 'F:\datachain\pks-db\tests\test-knowledge'
+$CommitHash = ''
+
+# === git commit hash (for SourceFile.last_commit_hash) ===
+try {
+  $gitOut = & git -C 'F:\datachain\pks-db' rev-parse HEAD 2>$null
+  if ($gitOut) { $CommitHash = $gitOut.Trim() }
+} catch { }
+
+# === Ensure dir ===
+if (-not (Test-Path $KnowledgeDir)) {
+  New-Item -ItemType Directory -Path $KnowledgeDir -Force | Out-Null
+}
+
+# === Entity ID generator (mirrors mother system: monotonic int via sequence file) ===
+function Next-EntityId {
+  param([string]$EntityName)
+  $seqFile = Join-Path $KnowledgeDir "_sequence_$EntityName.txt"
+  $next = 1
+  if (Test-Path $seqFile) {
+    $cur = [int]([System.IO.File]::ReadAllText($seqFile).Trim())
+    $next = $cur + 1
+  }
+  [System.IO.File]::WriteAllText($seqFile, "$next", $utf8)
+  return $next
+}
+
+# === Append JSONL (thread-safe via simple mutex file) ===
+function Append-Jsonl {
+  param([string]$EntityName, [object]$Record)
+  $path = Join-Path $KnowledgeDir "$EntityName.jsonl"
+  $line = ($record | ConvertTo-Json -Compress -Depth 6)
+  $mutexName = "Global\pks_test_knowledge_$EntityName"
+  $mutex = New-Object System.Threading.Mutex($false, $mutexName)
+  try {
+    [void]$mutex.WaitOne(10000)
+    [System.IO.File]::AppendAllText($path, "$line`n", $utf8)
+  } finally {
+    $mutex.ReleaseMutex()
+    $mutex.Dispose()
+  }
+}
+
+# === upsert source file (dedup by file_path) ===
+function Upsert-SourceFile {
+  param([string]$Path, [string]$Language = 'rust')
+  $idxFile = Join-Path $KnowledgeDir '_index_source_files.json'
+  $idx = @{}
+  if (Test-Path $idxFile) { $idx = ([System.IO.File]::ReadAllText($idxFile, $utf8)) | ConvertFrom-Json -AsHashtable }
+  if (-not $idx.ContainsKey($Path)) {
+    $id = Next-EntityId -EntityName 'source_files'
+    $idx[$Path] = $id
+    [System.IO.File]::WriteAllText($idxFile, ($idx | ConvertTo-Json -Compress), $utf8)
+    $rec = [ordered]@{
+      id              = $id
+      file_path       = $Path
+      language        = $Language
+      last_commit_hash= $CommitHash
+      created_at      = (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz')
+    }
+    Append-Jsonl -EntityName 'source_files' -Record $rec
+    return $id
+  }
+  return $idx[$Path]
+}
+
+# === upsert function (dedup by source_file_id + function_name) ===
+function Upsert-Function {
+  param([int]$SourceFileId, [string]$FunctionName, [int]$StartLine, [int]$EndLine, [int]$Complexity)
+  $idxFile = Join-Path $KnowledgeDir '_index_functions.json'
+  $idx = @{}
+  if (Test-Path $idxFile) { $idx = ([System.IO.File]::ReadAllText($idxFile, $utf8)) | ConvertFrom-Json -AsHashtable }
+  $key = "${SourceFileId}::${FunctionName}"
+  if (-not $idx.ContainsKey($key)) {
+    $id = Next-EntityId -EntityName 'functions'
+    $idx[$key] = $id
+    [System.IO.File]::WriteAllText($idxFile, ($idx | ConvertTo-Json -Compress), $utf8)
+    $rec = [ordered]@{
+      id              = $id
+      source_file_id  = $SourceFileId
+      function_name   = $FunctionName
+      signature       = ''
+      start_line      = $StartLine
+      end_line        = $EndLine
+      complexity      = $Complexity
+      last_analysis_at= (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz')
+      created_at      = (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz')
+    }
+    Append-Jsonl -EntityName 'functions' -Record $rec
+    return $id
+  }
+  return $idx[$key]
+}
+
+# =====================================================================
+# Actions
+# =====================================================================
+
+if ($Action -eq 'stats') {
+  foreach ($e in @('source_files','functions','coverage_missing','generated_test_points','execution_runs','training_samples','test_quality_violations')) {
+    $p = Join-Path $KnowledgeDir "$e.jsonl"
+    $n = 0
+    if (Test-Path $p) { $n = (Get-Content $p -Encoding UTF8 | Measure-Object).Count }
+    Write-Output "  ${e}: $n records"
+  }
+  exit 0
+}
+
+if ($Action -eq 'export') {
+  # Bundle all JSONL into a single ndjson for mother system batch import
+  $bundle = Join-Path $KnowledgeDir "bundle_$(Get-Date -Format yyyyMMddHHmmss).ndjson"
+  $writer = [System.IO.StreamWriter]::new($bundle, $false, $utf8)
+  try {
+    foreach ($e in @('source_files','functions','coverage_missing','generated_test_points','execution_runs','training_samples','test_quality_violations')) {
+      $p = Join-Path $KnowledgeDir "$e.jsonl"
+      if (Test-Path $p) {
+        $writer.Write("--- ENTITY: $e ---`n")
+        Get-Content $p -Encoding UTF8 | ForEach-Object { $writer.WriteLine($_) }
+      }
+    }
+  } finally { $writer.Close() }
+  Write-Output "Bundle exported: $bundle"
+  exit 0
+}
+
+# =====================================================================
+# record-complete: full chain SourceFile→Function→CoverageMissing→
+#                  GeneratedTestPoint→TestExecutionRun→AITrainingSample
+# =====================================================================
+if ($Action -eq 'record-complete') {
+  if (-not $SourcePath)   { throw 'SourcePath required' }
+  if (-not $FunctionName) { throw 'FunctionName required' }
+  if (-not $TestFilePath) { throw 'TestFilePath required' }
+
+  $now = (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz')
+
+  # 1. SourceFile (dedup)
+  $sfId = Upsert-SourceFile -Path $SourcePath -Language 'rust'
+
+  # 2. Function (dedup)
+  $fnId = Upsert-Function -SourceFileId $sfId -FunctionName $FunctionName -StartLine $StartLine -EndLine $EndLine -Complexity $Complexity
+
+  # 3. CoverageMissing
+  $cmId = Next-EntityId -EntityName 'coverage_missing'
+  $cm = [ordered]@{
+    id                    = $cmId
+    function_id           = $fnId
+    missing_type          = $MissingType
+    condition_loc         = $ConditionLoc
+    required_test_points  = $TestEntryPoint
+    priority              = $Priority
+    status                = 'verified'
+    task_id               = $TaskId
+    created_at            = $now
+  }
+  Append-Jsonl -EntityName 'coverage_missing' -Record $cm
+
+  # 4. GeneratedTestPoint
+  $tpId = Next-EntityId -EntityName 'generated_test_points'
+  $tp = [ordered]@{
+    id                          = $tpId
+    coverage_missing_id         = $cmId
+    test_code                   = $TestCode
+    test_code_truncated         = if ($TestCode) { $TestCode.Substring(0, [Math]::Min(200, $TestCode.Length)) } else { '' }
+    test_file_path              = $TestFilePath
+    test_entry_point            = $TestEntryPoint
+    generator_version           = $GeneratorVersion
+    quality_label               = $QualityLabel
+    quality_score               = $QualityScore
+    is_active                   = $true
+    executed                    = $true
+    passed                      = $Passed
+    coverage_delta              = $CoverageDelta
+    execution_time_ms           = $ExecutionMs
+    effectiveness_score         = if ($Passed) { [Math]::Min(1.0, ($CoverageDelta * 2.0 + 1.0) / 4.0) } else { 0.0 }
+    trap_note                   = $TrapNote
+    created_at                  = $now
+  }
+  Append-Jsonl -EntityName 'generated_test_points' -Record $tp
+
+  # 5. TestExecutionRun
+  $runId = Next-EntityId -EntityName 'execution_runs'
+  $run = [ordered]@{
+    id              = $runId
+    run_uuid        = if ($RunUuid) { $RunUuid } else { [guid]::NewGuid().ToString() }
+    test_point_id   = $tpId
+    status          = if ($Passed) { 'passed' } else { 'failed' }
+    error_message   = $ErrorMessage
+    timestamp       = $now
+  }
+  Append-Jsonl -EntityName 'execution_runs' -Record $run
+
+  # 6. AITrainingSample (positive if passed+good quality, negative otherwise)
+  $label = if ($Passed -and $QualityScore -ge 0.7) { 'positive' }
+           elseif (-not $Passed) { 'negative' }
+           else { 'positive' }
+  $tsId = Next-EntityId -EntityName 'training_samples'
+  $ts = [ordered]@{
+    id              = $tsId
+    test_point_id   = $tpId
+    input_prompt    = "coverage_backfill:${SourcePath}:${FunctionName}"
+    output_code     = $TestCode
+    label           = $label
+    weight          = $TrainingWeight
+  }
+  Append-Jsonl -EntityName 'training_samples' -Record $ts
+
+  Write-Output (@{ status='OK'; action='record-complete'; source_file_id=$sfId; function_id=$fnId; coverage_missing_id=$cmId; test_point_id=$tpId; execution_run_id=$runId; training_sample_id=$tsId } | ConvertTo-Json -Compress)
+  exit 0
+}
+
+# =====================================================================
+# record-execution: standalone TestExecutionRun (re-run of existing test)
+# =====================================================================
+if ($Action -eq 'record-execution') {
+  if (-not $TestFilePath) { throw 'TestFilePath required' }
+  $now = (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz')
+  $runId = Next-EntityId -EntityName 'execution_runs'
+  $run = [ordered]@{
+    id              = $runId
+    run_uuid        = if ($RunUuid) { $RunUuid } else { [guid]::NewGuid().ToString() }
+    test_point_id   = 0
+    test_file_path  = $TestFilePath
+    status          = if ($Passed) { 'passed' } else { 'failed' }
+    error_message   = $ErrorMessage
+    timestamp       = $now
+  }
+  Append-Jsonl -EntityName 'execution_runs' -Record $run
+  Write-Output (@{ status='OK'; action='record-execution'; execution_run_id=$runId } | ConvertTo-Json -Compress)
+  exit 0
+}
+
+# =====================================================================
+# record-violation: TestQualityViolation + auto-promote to ViolationPattern
+# =====================================================================
+if ($Action -eq 'record-violation') {
+  if (-not $ViolationType) { throw 'ViolationType required' }
+  $now = (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz')
+  $vId = Next-EntityId -EntityName 'test_quality_violations'
+  $v = [ordered]@{
+    id                    = $vId
+    violation_type        = $ViolationType
+    test_file_path        = $TestFilePath
+    test_function_name    = $TestEntryPoint
+    code_snippet          = $CodeSnippet
+    reason                = $Reason
+    severity              = $Severity
+    gate_name             = $GateName
+    auto_fix_suggestion   = $AutoFixHint
+    is_fixed              = $false
+    created_at            = $now
+  }
+  Append-Jsonl -EntityName 'test_quality_violations' -Record $v
+  Write-Output (@{ status='OK'; action='record-violation'; violation_id=$vId } | ConvertTo-Json -Compress)
+  exit 0
+}
+
+Write-Output (@{ status='ERROR'; error="unknown action: $Action" } | ConvertTo-Json -Compress)
+exit 1

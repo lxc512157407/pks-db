@@ -142,6 +142,17 @@ hex = "0.4"
 proptest = "1.0"
 # Plan 22 §S22.8：并发调度枚举（Bitcask/WAL 无锁结构的线程安全验证）
 loom = "0.5"
+rstest = "0.26.1"
+pretty_assertions = "1.4.1"
+mockall = "0.14.0"
+arbitrary = "1.4.2"
+insta = "1.48.0"
+trybuild = "1.0.116"
+serial_test = "3.5.0"
+test-log = "0.2.21"
+expect-test = "1.5.1"
+googletest = "0.14.3"
+wiremock = "0.6.5"
 
 [build-dependencies]
 # GLSL → SPIR-V 编译（纯 Rust，gpu feature 启用时使用）

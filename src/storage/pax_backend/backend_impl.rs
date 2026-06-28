@@ -212,12 +212,13 @@ impl StorageBackend for PaxBackend {
     }
 
     fn update_binary(&self, table: &str, key: i64, updates: &[CompactValue]) -> PksResult<()> {
+        // 修复：先把 CompactValue 转成 HashMap，再写入 WAL（原代码写空 HashMap，崩溃恢复丢失更新）
+        let values = compact_values_to_map(table, updates, &self.entity_graph_arc());
         self.wal
-            .wal_append(table, key, PaxWalOp::Update(HashMap::new()))
+            .wal_append(table, key, PaxWalOp::Update(values.clone()))
             .map_err(|e| PksError::DatabaseError(format!("WAL 写入失败: {}", e)))?;
         let mut tables = write_tables(&self.tables)?;
         let t = get_table_write(&mut tables, table)?;
-        let values = compact_values_to_map(table, updates, &self.entity_graph_arc());
         t.update_row(key, &values);
         Ok(())
     }

@@ -67,6 +67,39 @@ fn is_sm9_p(p: &U256) -> bool {
 }
 
 // ═══════════════════════════════════════════════════════════════
+// SM2 预计算常量（plan21 Phase A，编译期算出）
+// ═══════════════════════════════════════════════════════════════
+
+const SM2_P_WORDS: [u64; 4] = [
+    0xFFFFFFFFFFFFFFFF,
+    0xFFFFFFFF00000000,
+    0xFFFFFFFFFFFFFFFF,
+    0xFFFFFFFEFFFFFFFF,
+];
+
+/// SM2 的 Montgomery 常数 n0' = -p⁻¹ mod 2⁶⁴
+/// p.words[0] = 0xFFFF...FFFF，inv_mod_2_64(0xFFFF...FFFF) = 0xFFFF...FFFF，
+/// neg 后为 1。
+const SM2_N0_INV: u64 = inv_mod_2_64_odd_const(SM2_P_WORDS[0]).wrapping_neg();
+
+/// SM2 的 R² mod p（由 calc_sm2_mont example 用 mul_mod 独立计算并验证）
+///
+/// 历史踩坑：原值误用 R mod p（calc 用 to_mont(1) 当作 R²，但 to_mont(1)=R mod p），
+/// 导致 10000/10000 差分测试全失败。正确值 = (R mod p)² mod p。
+const SM2_MONT_R2: U256 = U256::new(
+    0x0000000200000003,
+    0x00000002FFFFFFFF,
+    0x0000000100000001,
+    0x0000000400000002,
+);
+
+/// 判断 p 是否为 SM2 素数（走预计算快速路径）
+#[inline(always)]
+fn is_sm2_p(p: &U256) -> bool {
+    p.words == SM2_P_WORDS
+}
+
+// ═══════════════════════════════════════════════════════════════
 // CIOS 核心原语
 // ═══════════════════════════════════════════════════════════════
 
@@ -163,9 +196,11 @@ pub fn montgomery_mul_cios_rust_baseline(a: &U256, b: &U256, p: &U256) -> U256 {
     // `T[i]` 计算 `m = T[i]·n0' mod 2^64`，再加上 `m·p` 消掉低 limb。
     // 这避免先完整算 512-bit 再另做约简，是后续汇编化的稳定语义基线。
     //
-    // SM9 快速路径：用编译期预计算的 n0_inv，省去每次 6× wrapping_mul 循环。
+    // SM9/SM2 快速路径：用编译期预计算的 n0_inv，省去每次 6× wrapping_mul 循环。
     let n0_inv = if is_sm9_p(p) {
         SM9_N0_INV
+    } else if is_sm2_p(p) {
+        SM2_N0_INV
     } else {
         montgomery_n0_inv(p)
     };
@@ -236,9 +271,11 @@ pub fn montgomery_mul_cios(a: &U256, b: &U256, p: &U256) -> U256 {
 
 /// 转入 Montgomery 域：x → xR mod p。
 pub fn to_montgomery(x: &U256, p: &U256) -> U256 {
-    // SM9 快速路径：用编译期预计算的 R²，省去 montgomery_r2_mod_p 的大数平方
+    // SM9/SM2 快速路径：用编译期预计算的 R²，省去 montgomery_r2_mod_p 的大数平方
     let r2 = if is_sm9_p(p) {
         SM9_MONT_R2
+    } else if is_sm2_p(p) {
+        SM2_MONT_R2
     } else {
         montgomery_r2_mod_p(p)
     };

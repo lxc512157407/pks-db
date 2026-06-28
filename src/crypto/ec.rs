@@ -5,6 +5,8 @@
 //!
 //! 实现成熟度: [Full]
 
+use std::sync::LazyLock;
+
 use super::big_int::U256;
 use super::ec_helpers::hex_to_bytes;
 use super::field::Fp;
@@ -106,6 +108,10 @@ pub fn ec_add_affine(
 }
 
 /// SM2 曲线参数（GB/T 32918.5-2017）
+///
+/// R1 优化：params() 用 LazyLock 全局缓存，避免每次 SM2 操作重解析 6 个 hex 字符串。
+/// 派生 Copy 因为内部仅含 U256（4×u64 数组，32 字节），复制开销远低于重解析。
+#[derive(Clone, Copy)]
 pub struct Sm2Curve {
     pub p: U256,
     pub a: U256,
@@ -116,8 +122,12 @@ pub struct Sm2Curve {
 }
 
 impl Sm2Curve {
+    /// 返回 SM2 曲线参数（R1：LazyLock 全局缓存，仅首次调用解析 hex）。
+    ///
+    /// 13 个调用方（sign/verify/encrypt/decrypt/keygen/ecdh）均经此入口，
+    /// 优化前每次重解析 6 个 hex 字符串（含 atoi + Vec 分配）。
     pub fn params() -> Self {
-        Self {
+        static SM2_CURVE: LazyLock<Sm2Curve> = LazyLock::new(|| Sm2Curve {
             p: U256::from_bytes_be(&hex_to_bytes(
                 "FFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF00000000FFFFFFFFFFFFFFFF",
             ))
@@ -142,7 +152,8 @@ impl Sm2Curve {
                 "BC3736A2F4F6779C59BDCEE36B692153D0A9877CC62A474002DF32E52139F0A0",
             ))
             .expect("SM2 gy 参数无效"),
-        }
+        });
+        *SM2_CURVE
     }
 
     pub fn generator(&self) -> EcPoint {
@@ -191,6 +202,73 @@ impl Sm2Curve {
     /// Single code path is naturally constant-time, resists timing side-channel attacks.
     pub fn scalar_mul(&self, k: &U256, p: &EcPoint) -> EcPoint {
         crate::crypto::ec_rcb::scalar_mul_rcb(k, p, self.p, self.b)
+    }
+
+    /// 标量乘法 kG（固定基 G，公开标量专用，plan21 §6½ R3）。
+    ///
+    /// 用 4-bit 窗口预计算表，比仿射 `scalar_mul` 快约 4.5x。
+    ///
+    /// **安全警告**：非常量时间（数据依赖分支），仅用于公开标量
+    /// （验签 s、密钥派生）。签名随机 k、私钥 d 等秘密标量禁用，须用 `scalar_mul`。
+    pub fn scalar_mul_pub_g(&self, k: &U256) -> EcPoint {
+        crate::crypto::ec_jacobian::scalar_mul_fixed_g(k)
+    }
+
+    /// 标量乘法 kG（固定基 G，**常量时间**，秘密标量专用，plan21 §6½ 算法层）。
+    ///
+    /// 用同一张 G 的 4-bit 预计算表，但查表走 ct_select（无分支、无 cache 泄露），
+    /// 每窗口恒加（含 nibble=0 时加 identity）。
+    ///
+    /// **安全**：常量时间，可用于签名随机 k。相比 `scalar_mul_ct`（Montgomery ladder）
+    /// 利用预计算表省一半点加，预期快 ~2x。
+    pub fn scalar_mul_g_ct(&self, k: &U256) -> EcPoint {
+        crate::crypto::ec_jacobian::scalar_mul_fixed_g_ct(k)
+    }
+
+    /// 固定基 G 标量乘法 kG（常量时间 8-bit comb 表，plan21 §6½ R7）。
+    ///
+    /// 8-bit 窗口（32 次 add，vs 4-bit 的 64 次），预期比 4-bit 快 ~1.5x。
+    /// CT 查表保护秘密标量 k，适用于签名随机 k。
+    pub fn scalar_mul_g_8bit_ct(&self, k: &U256) -> EcPoint {
+        crate::crypto::ec_ct::scalar_mul_fixed_g_8bit_ct(k)
+    }
+
+    /// 固定基 G 标量乘法 kG（常量时间 8-bit 线性 ct_select，plan21 §6½ R7）。
+    ///
+    /// 实测比二分树版本快 ~17μs（无栈分配 + 少 50% XOR 操作）。
+    /// 诊断对比用，正式路径待 plan 决策。
+    #[allow(dead_code)]
+    pub fn scalar_mul_g_8bit_ct_linear(&self, k: &U256) -> EcPoint {
+        crate::crypto::ec_ct::scalar_mul_fixed_g_8bit_ct_linear(k)
+    }
+
+    /// 标量乘法 kP（非固定基，公开标量专用，plan21 Phase C）。
+    ///
+    /// 用 Jacobian 坐标（循环内 0 次模逆），比仿射 `scalar_mul` 快约 3.4x。
+    ///
+    /// **安全警告**：非常量时间（double-and-add 分支），仅用于公开标量
+    /// （验签 t、公开点运算）。秘密标量禁用，须用 `scalar_mul`。
+    pub fn scalar_mul_pub(&self, k: &U256, p: &EcPoint) -> EcPoint {
+        crate::crypto::ec_jacobian::scalar_mul_jacobian(k, p, self.p)
+    }
+
+    /// 标量乘法 kP（常量时间 Montgomery ladder，秘密标量专用，plan21 §6½ R4）。
+    ///
+    /// 签名路径的 k 是秘密随机数，必须常量时间抗 SPA/timing 侧信道。
+    /// 走 Jacobian+Jacobian Montgomery ladder，循环内 0 次模逆，
+    /// 相比仿射 scalar_mul_rcb（256 次 inv）预期加速 ~10x。
+    pub fn scalar_mul_ct(&self, k: &U256, p: &EcPoint) -> EcPoint {
+        crate::crypto::ec_ct::scalar_mul_jacobian_ct(k, p, self.p)
+    }
+
+    /// 双基多标量乘 s·G + t·P（Shamir's trick，公开标量专用，plan21 验签加速）。
+    ///
+    /// 共享 256 次 double 循环，比分开算 `scalar_mul_pub_g(s) + scalar_mul_pub(t, P)`
+    /// 再做一次点加快约 1.5x。验签核心运算 (x1,y1)=sG+tP 的最优路径。
+    ///
+    /// **安全警告**：非常量时间，仅用于公开标量（验签 s、t）。
+    pub fn scalar_mul_shamir_pub(&self, s: &U256, t: &U256, p: &EcPoint) -> EcPoint {
+        crate::crypto::ec_jacobian::scalar_mul_shamir(s, t, p)
     }
 
     /// 常量时间选择：mask==0 选 a，mask==全1 选 b

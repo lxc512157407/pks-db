@@ -273,7 +273,16 @@ impl HnswIndex {
 
     pub(crate) fn alloc_node_id(&mut self) -> NodeId {
         let nid = self.free_list.pop().unwrap_or(self.nodes.len() as NodeId);
-        self.tombstoned_nodes.remove(&nid);
+        // 修复：不清除 tombstoned_nodes 中的旧标记。
+        //
+        // 原 bug：无条件 tombstoned_nodes.remove(&nid) 清除墓碑后，
+        // 其他节点 compressed_neighbor_cache 中残留的旧 NodeId 引用
+        // 不再被 get_neighbors_layer 的 retain 过滤，导致"幽灵邻居"
+        // 指向新节点（数据混淆）。
+        //
+        // 新节点通过 neighbors 字段（未压缩路径，types.rs L159-164）被搜索到，
+        // 不受 tombstoned_nodes 影响。墓碑在下次 compress_all_neighbors 时
+        // 由 L206 过滤 + L233 clear 统一清理。
         nid
     }
 

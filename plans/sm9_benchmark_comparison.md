@@ -74,27 +74,103 @@ PKS-DB 手写 Comba 接入态签名 4.0ms / 验签 52.2ms，远超及格线；�
 - Phase 3E 分层缓存/预计算：已接入 `Sm9Session` 重复 ID 验签 benchmark 行（`验签(Sm9Session重复ID)`）与 `Sm9Session stats`，用于量化事务内 H1/Q_ID 缓存收益
 - Phase 4 GPU 批量配对：只适合大批量验签吞吐场景；需等待 Phase 3 稳定 Montgomery 域语义后再做 GPU Fp/Fp12/Miller/final exp
 
-## 与 gmsm (Go+asm) 的差距分析（2026-06-23 更新）
+## 与 gmsm (Go+asm) 的差距分析（2026-06-27 更新，v3.20 数据 + 同 CPU 实测）
 
-### 差距量化
+> **重要纠正**：上一版（2026-06-23）使用的是 Phase 3D 时期的"手写 Comba 接入态"旧数据（验签 52.2ms）。
+> Phase 3F（Montgomery final_exp）+ 3H（multi-miller + 预计算 line 表）+ 3I（cyclotomic_sqr + conj inv）后，
+> 验签从 52.2ms 降到 1.459ms（**优化 35.8 倍**）。
+>
+> **2026-06-27 二次纠正**：本机实测 gmsm v0.44.0（`scripts/sm_crypto_bench_go_result.txt`），
+> 终于有了**同一台 i9-14900HX** 上的真实对比数据，不再需要 CPU 系数估算。
+> 此前用 gmsm README 的 i5-8265U 数据对比 PKS-DB 的 i9 数据，导致"验签 1.0x 追平"的**错误结论**——
+> 同 CPU 下 gmsm 验签仅 0.451ms，真实差距 3.2x。
 
-| 操作 | PKS-DB (Rust+Barrett) | gmsm (Go+asm) | 差距 | 能否追近 |
-|------|----------------------|---------------|------|---------|
-| 签名 | 4.0ms | 0.320ms | ~12.5x 慢 | **有希望**（g_precomp + 底层优化） |
-| 验签 | 52.2ms | 1.475ms | ~35x 慢 | 很难（需动态配对） |
-| wrap | 3.1ms | 0.358ms | ~8.6x 慢 | **有希望**（同签名） |
-| unwrap | 23.7ms | 1.136ms | ~21x 慢 | 很难（需动态配对） |
+### 差距量化（2026-06-27，同 CPU i9-14900HX 实测对比）
 
-### 差距来源分层
+| 操作 | PKS-DB v3.20 | **gmsm 同CPU** | **真实差距** | 主要瓶颈 |
+|------|-------------|---------------|------------|---------|
+| 配对(裸,Mont) | 1.339ms | ~0.35ms* | **~3.8x** | Fp mul 通用路径 + Fp sqr 无专用公式 |
+| **验签** | **1.459ms** | **0.451ms** | **3.2x** | 同配对（验签=2次配对+final_exp） |
+| **解密(unwrap)** | **~1.04ms** | **0.266ms** | **3.9x** | 同配对 |
+| **签名** | **2.668ms** | **0.128ms** | **20.8x** | G1 标量乘仿射坐标 + Fp mul |
+| **加密(wrap热)** | **0.140ms** | **0.149ms** | **0.94x** ✅ | g_precomp 缓存命中，**已反超** |
 
-1. **底层 Fp 大数乘法**（追平有希望，超越很难）：gmsm 手写汇编是天花板级；我们 asm 实验路径目前与 Rust 展开版速度一致，需合并超大 asm 块才能榨出额外收益
-2. **Fp2/Fp6/Fp12 扩域运算**（最大短板）：当前还有正确性 bug（7 个测试失败）；gmsm 用 Karatsuba + 稀疏乘，我们还是朴素实现
-3. **配对层 Miller Loop + Final Exp**（决定性因素）：gmsm 用 sparse mul in final exp、Frobenius 预计算常量；我们是标准实现
-4. **架构层**（我们的独特优势）：Phase 2 g_precomp 跳过固定配对（gmsm 没做）；Phase 3E 缓存复用 H1/Q_ID
+\* gmsm 裸配对无公开端到端数据，按验签 0.451ms（含 2 次配对）推算单次约 0.35ms。
 
-### 结论
+> gmsm 数据来源：`scripts/sm_crypto_bench_go_result.txt`（gmsm v0.44.0，本机 i9-14900HX，批量 500 次）
+> PKS-DB 数据来源：v3.20 changelog（本机 i9-14900HX，100 次中位值）
 
-纯底层 asm 拼不过 gmsm（他们的手写汇编是行业天花板）。但端到端签名/wrap 有机会靠架构组合拳（g_precomp + Montgomery 接入 + Karatsuba）追近。验签/unwrap 因需动态配对，g_precomp 帮不上，纯靠底层优化追 35x 差距不现实。
+### 差距根因分解（为什么慢）
+
+| 层级 | PKS-DB 现状 | gmsm 做法 | 同 CPU 差距 | 对应优化 |
+|------|------------|----------|-----------|---------|
+| **① Fp 域乘法** | 通用 `mul_wide + mod_reduce`，每次约 50ns | Montgomery CIOS 全程，约 15ns | **3-4x** | SM9 EC 路径接入 Montgomery 域（非 roundtrip） |
+| **② Fp 域平方** | `sqr = mul(a,a)`，无专用公式 | 10-limb 专用平方公式 | **1.3-1.5x** | SM9-O1（plan20 §12.3） |
+| **③ G1/G2 标量乘** | 仿射坐标，每次点加做 `Fp::inv` | Jacobian 坐标，点加不做 inv | **5-10x**（仅点运算） | plan21 §3.3 Phase C |
+| **④ Miller loop + final exp** | Mont 全链路 + multi-miller + 预计算 line | 同算法 + 汇编加速 | **1.5-2x** | SM9-O1/O2/O4（plan20 §12） |
+| **⑤ GT 幂运算** | cyclotomic_sqr + 2-bit 窗口 + fixed pow 表 | 同算法 + 汇编 | **1.5-2x** | SM9-O4 批量 cyclotomic |
+
+### 签名 20.8x 差距的拆解
+
+签名 = `g^r`（GT 幂）+ `[l]dSA`（G1 标量乘）。
+
+| 步骤 | PKS-DB (i9) | gmsm 同CPU (i9) | 差距 | 根因 |
+|------|-------------|----------------|------|------|
+| g^r（GT 幂，g 已预计算） | ~0.3-0.5ms | ~0.05ms | 6-10x | Fp mul 通用路径（上表①②） |
+| [l]dSA（G1 标量乘） | ~2.0-2.2ms | ~0.08ms | **25-28x** | 仿射坐标每次 add 做 inv（上表③）+ Fp mul 慢（上表①） |
+| **合计** | **2.668ms** | **0.128ms** | **20.8x** | ③ 是最大单一瓶颈 |
+
+> **[l]dSA 是签名瓶颈**：256-bit 标量乘走仿射 `ec_rcb::scalar_mul_rcb`，约 128 次点加每次做一次 `Fp::inv`。
+> safegcd 模逆即使常量时间也要 ~3-5μs/次，128 次 ≈ 0.4-0.6ms 仅在 inv 上。
+> Jacobian 坐标把 inv 均摊到每次点加只需 ~11 次 Fp mul，总计省 5-10x。
+
+### 缩小差距的路径（全部在算法层，不需要汇编）
+
+| 优化项 | 缩小哪层差距 | 预期效果 | 所在计划 | 难度 |
+|--------|------------|---------|---------|------|
+| **EC 点运算全程 Montgomery 域**（消除 roundtrip） | ① | Fp mul 3-4x → 1.5x | plan20/21 | 中 |
+| **SM9-O1 Fp 专用 Montgomery 平方** | ② | Fp sqr 1.3x，级联全扩域 | plan20 §12.3 | 低 |
+| **G1/G2 标量乘改 Jacobian 坐标** | ③ | 点运算 5-10x → 1.5x | plan21 §3.3 | 中 |
+| **SM9-O2 Miller loop 延迟归约** | ④ | Miller loop -5-10% | plan20 §12.4 | 中 |
+| **SM9-O4 批量 cyclotomic 平方** | ⑤ | final exp hard -5% | plan20 §12.5 | 中 |
+
+**预期效果（全部做完后，同 CPU）**：
+
+| 操作 | 当前差距 | 优化后预期 | 依据 |
+|------|---------|-----------|------|
+| 配对(裸) | ~3.8x | **~1.5-2x** | ①+②+④ 联合 |
+| 验签 | 3.2x | **~1.5-2x** | 验签 = 配对 × 2 |
+| 签名 | 20.8x | **~2-3x** | ③ Jacobian 是决定性因素 |
+| wrap(热) | 0.94x ✅ | **~0.8x** | 已反超，g_precomp 优势 |
+
+> **结论**：SM9 配对相关操作（验签/unwrap）做完全部算法优化后可追到 **1.5-2x**（同 CPU）。
+> 签名做完全部算法优化后可从 20.8x 追到 **2-3x**（同 CPU），其中 Jacobian 坐标是决定性因素。
+> 剩余 1.5-3x 差距来自 gmsm 的汇编级 carry chain 优化（MULX/ADCX/ADOX 长链），
+> 在 4-limb 规模已由 Phase 3G 三轮实测封死，无法通过汇编弥补。
+
+### 上一版结论修正（二次）
+
+| 版本 | 验签差距结论 | 数据来源 | 正确性 |
+|------|------------|---------|--------|
+| 2026-06-23 | "35x 慢，很难追" | Phase 3D 旧数据（52.2ms）vs gmsm i5（1.475ms） | ❌ 数据过时 |
+| 2026-06-27 v1 | "1.0x 追平" | PKS-DB i9（1.459ms）vs gmsm i5（1.475ms） | ❌ CPU 不对等 |
+| **2026-06-27 v2** | **"3.2x"** | **PKS-DB i9 vs gmsm i9（同 CPU 实测）** | ✅ **正确** |
+
+核心教训：**同 CPU 实测是一切对比的前提**。gmsm 在 i9 上验签 0.451ms（比 i5 的 1.475ms 快 3.3x），
+说明 gmsm 的汇编优化在高频 CPU 上收益更大——这正是 MULX/ADCX 长链在高频下的流水线优势。
+PKS-DB 纯 Rust 在 4-limb 已被 Phase 3G 封死汇编路径，只能靠算法层缩小差距。
+
+### SM2/SM3/SM4 同 CPU 基准（附，供 plan21 参考）
+
+> gmsm v0.44.0 同机实测（`scripts/sm_crypto_bench_go_result.txt`），PKS-DB 对比见 plan21。
+
+| 算法 | 操作 | gmsm 同CPU (i9) | 说明 |
+|------|------|----------------|------|
+| SM2 | 签名 | 22.0μs | Solinas + Jacobian + fixed-base |
+| SM2 | 验签 | 39.7μs | 同上 |
+| SM3 | 吞吐(64KB) | 549 MB/s | AVX2 多块 |
+| SM4 | 块加密 | 8.16M ops/s | AES-NI 仿射等价 |
+| SM4 | CBC(1KB) | 128 MB/s | 同上 |
 
 ## 参考来源
 

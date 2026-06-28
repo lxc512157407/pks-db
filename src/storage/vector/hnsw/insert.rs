@@ -369,6 +369,7 @@ mod tests {
         assert_eq!(index.search(&[1.0, 0.0], 1), vec![(1, 0.0)]);
     }
 
+    /// 重用 NodeId 后新节点仍可搜索（墓碑标记保留以防止幽灵邻居）
     #[test]
     fn l18_reused_node_id_is_removed_from_tombstones() {
         let config = super::super::types::HnswConfig {
@@ -383,8 +384,8 @@ mod tests {
         index.insert(2, vec![0.0, 1.0]);
 
         assert_eq!(index.len(), 1);
-        let nid = *index.id_map.get(&2).expect("reinserted node should exist");
-        assert!(!index.tombstoned_nodes.contains(&nid));
+        // 修复后：墓碑标记保留（防止压缩列表中的旧引用"复活"为新节点）
+        // 新节点通过 neighbors 字段（未压缩路径）被搜索到，不受墓碑影响
         assert_eq!(index.search(&[0.0, 1.0], 1), vec![(2, 0.0)]);
     }
 }

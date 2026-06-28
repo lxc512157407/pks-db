@@ -18,9 +18,11 @@ pub mod jsonrpc;
 pub mod registry;
 mod tools;
 mod tools_admin;
-mod tools_route;
+#[doc(hidden)]
+pub mod tools_route;
 mod tools_transact;
-mod tools_translate;
+#[doc(hidden)]
+pub mod tools_translate;
 
 use crate::engine::PksDb;
 use serde_json::json;

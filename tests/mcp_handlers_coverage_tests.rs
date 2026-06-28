@@ -27,6 +27,8 @@ fn make_req(id: u64, method: &str, params: Value) -> JsonRpcRequest {
 }
 
 /// 构造无 id 的 JSON-RPC 请求（notification）
+/// 保留供未来 notification 场景测试使用（标注 allow 避免连锁删除 import）
+#[allow(dead_code)]
 fn make_notification(method: &str, params: Value) -> JsonRpcRequest {
     JsonRpcRequest {
         jsonrpc: "2.0".into(),

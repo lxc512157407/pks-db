@@ -354,7 +354,7 @@ fn build_with_rle_compresses_repeating_data() {
         .put_raw(b"rle", &repeating)
         .expect("put rle");
 
-    let raw = no_comp.get_raw(b"raw").unwrap().unwrap();
+    let _raw = no_comp.get_raw(b"raw").unwrap().unwrap();
     let compressed = with_rle.get_raw(b"rle").unwrap().unwrap();
 
     assert_eq!(compressed, repeating,

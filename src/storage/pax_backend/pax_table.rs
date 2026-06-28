@@ -125,6 +125,10 @@ impl PaxTable {
 
     /// 更新一行
     pub fn update_row(&mut self, key: i64, updates: &HashMap<String, Value>) -> bool {
+        // 修复：必须先刷 buffer_compact（binary/DSQP 路径），再刷 buffer（JSON 路径）。
+        // insert_compact_row 写入 buffer_compact，若不先 flush，key_index 缺失该 key，
+        // update_row 查 key_index 找不到行 → 静默返回 false → 更新丢失。
+        self.flush_buffer_compact();
         self.flush_buffer();
 
         if let Some(&(block_idx, offset)) = self.key_index.get(&key)
@@ -154,6 +158,8 @@ impl PaxTable {
 
     /// 删除一行
     pub fn delete_row(&mut self, key: i64) -> bool {
+        // 同 update_row：先刷 buffer_compact 再刷 buffer，确保 key_index 完整。
+        self.flush_buffer_compact();
         self.flush_buffer();
 
         if let Some(&(block_idx, offset)) = self.key_index.get(&key)

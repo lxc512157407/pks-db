@@ -39,7 +39,8 @@ fn from_str_parses_all_variant_names() {
                 parsed += 1;
             }
             Err(e) => {
-                failures.push((name.clone(), e));
+                // name 为 &&str，直接解引用得到 &str，避免在双重引用上误用 clone
+                failures.push((*name, e));
             }
         }
     }

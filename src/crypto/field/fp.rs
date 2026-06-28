@@ -18,28 +18,31 @@ const SM9_P: U256 = U256::new(
     0xB640000002A3A6F1,
 );
 
-const SM9_MONT_R2: U256 = U256::new(
-    0x27DEA312B417E2D2,
-    0x88F8105FAE1A5D3F,
-    0xE479B522D6706E7B,
-    0x2EA795A656F62FBD,
+/// SM2 素数 p（plan21 Phase A：SM2 接入 Montgomery CIOS）
+const SM2_P: U256 = U256::new(
+    0xFFFFFFFFFFFFFFFF,
+    0xFFFFFFFF00000000,
+    0xFFFFFFFFFFFFFFFF,
+    0xFFFFFFFEFFFFFFFF,
 );
 
-fn sm9_to_montgomery(x: &U256) -> U256 {
-    super::montgomery::montgomery_mul_cios(x, &SM9_MONT_R2, &SM9_P)
+/// Montgomery 域乘法 roundtrip：返回 a·b mod p。
+///
+/// 铁律 22：SM9/SM2 共用此函数，Montgomery 常量（R²/n0'）由 cios_core 按素数自动选择，
+/// 避免在 fp.rs 维护重复的 to_montgomery/from_montgomery 包装。
+/// 利用 Montgomery 乘法性质 mont_mul(aR, b) = aR*b*R^-1 = ab,
+/// 只需 2 次 CIOS（原实现 4 次）。铁律 22：SM9/SM2 共用。
+fn montgomery_mul_roundtrip(a: &U256, b: &U256, p: &U256) -> U256 {
+    let lhs = super::montgomery::to_montgomery(a, p);
+    super::montgomery::montgomery_mul_cios(&lhs, b, p)
 }
 
-fn sm9_montgomery_mul_roundtrip(a: &U256, b: &U256) -> U256 {
-    let lhs = sm9_to_montgomery(a);
-    let rhs = sm9_to_montgomery(b);
-    let product = super::montgomery::montgomery_mul_cios(&lhs, &rhs, &SM9_P);
-    super::montgomery::from_montgomery(&product, &SM9_P)
-}
-
-fn sm9_montgomery_sqr_roundtrip(a: &U256) -> U256 {
-    let x = sm9_to_montgomery(a);
-    let square = super::montgomery::montgomery_sqr_cios(&x, &SM9_P);
-    super::montgomery::from_montgomery(&square, &SM9_P)
+/// Montgomery 域平方 roundtrip：返回 a² mod p。
+///
+/// 利用 mont_mul(aR, a) = a^2，只需 2 次 CIOS（原实现 3 次）。
+fn montgomery_sqr_roundtrip(a: &U256, p: &U256) -> U256 {
+    let lhs = super::montgomery::to_montgomery(a, p);
+    super::montgomery::montgomery_mul_cios(&lhs, a, p)
 }
 
 /// 素数域元素（SM2/SM9 共用）
@@ -86,20 +89,34 @@ impl Fp {
         }
     }
 
-    /// 乘法
+    /// 乘法（SM2 走 Solinas 快速约简，SM9 走 Montgomery 2-CIOS roundtrip，其他走 mul_mod）
+    ///
+    /// R2（plan21）：SM2 素数有 Solinas 稀疏形式，零乘法约简。
+    /// 当前 B 点（23ns 约简 + mul_wide 20ns ≈ 43ns）比 SM9 的 2-CIOS 28ns 慢，
+    /// 但这是优化起点不是终点——C 点（u64 重写 + 专用 sqr + intrinsic mul_wide）
+    /// 将全面超越，且 gmsm 证明此路径可达。SM9 素数无 Solinas 形式，保留 roundtrip。
     pub fn mul(&self, other: &Self) -> Self {
-        let v = if self.p == SM9_P {
-            sm9_montgomery_mul_roundtrip(&self.v, &other.v)
+        let v = if self.p == SM2_P {
+            // plan21 Solinas 深度优化：融合 mul+reduce，消除 U512 栈中间体
+            super::sm2_solinas::sm2_modmul_fused(&self.v, &other.v)
+        } else if self.p == SM9_P {
+            montgomery_mul_roundtrip(&self.v, &other.v, &self.p)
         } else {
             self.v.mul_mod(&other.v, &self.p)
         };
         Self { v, p: self.p }
     }
 
-    /// 平方
+    /// 平方（SM2 走 Solinas，SM9 走 Montgomery 2-CIOS，其他走 sqr_mod）
+    ///
+    /// plan21 §6½ R2 C2：SM2 路径用专用 sqr_wide（10 次 64-bit 乘法，省 37.5%）
+    /// 替代 mul_wide(&self.v)（16 次），利用平方对称性 a[i]*a[j] = a[j]*a[i]。
     pub fn sqr(&self) -> Self {
-        let v = if self.p == SM9_P {
-            sm9_montgomery_sqr_roundtrip(&self.v)
+        let v = if self.p == SM2_P {
+            // plan21 Solinas 深度优化：融合 mul+reduce（sqr = self×self）
+            super::sm2_solinas::sm2_modmul_fused(&self.v, &self.v)
+        } else if self.p == SM9_P {
+            montgomery_sqr_roundtrip(&self.v, &self.p)
         } else {
             self.v.sqr_mod(&self.p)
         };

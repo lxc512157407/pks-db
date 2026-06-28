@@ -25,7 +25,7 @@ impl KnowledgeGraph {
         while changed && iterations < max_iterations {
             changed = false;
             iterations += 1;
-            let mut to_add = Vec::new();
+            let mut to_add = HashSet::new();
 
             for rule in &self.rules {
                 if !rule.enabled {
@@ -34,8 +34,9 @@ impl KnowledgeGraph {
                 let derived = self.apply_rule(rule);
                 for triple in derived {
                     if !self.triples.contains(&triple) && !self.derived.contains(&triple) {
-                        to_add.push(triple);
-                        changed = true;
+                        if to_add.insert(triple) {
+                            changed = true;
+                        }
                     }
                 }
             }
@@ -207,7 +208,7 @@ impl KnowledgeGraph {
         results.extend(direct);
 
         while step < max_steps {
-            let mut new_triples = Vec::new();
+            let mut new_triples = HashSet::new();
             for rule in &self.rules {
                 if !rule.enabled {
                     continue;
@@ -218,7 +219,7 @@ impl KnowledgeGraph {
                 let derived = self.apply_rule(rule);
                 for triple in derived {
                     if target.matches(&triple) && !results.iter().any(|r| r == &triple) {
-                        new_triples.push(triple);
+                        new_triples.insert(triple);
                     }
                 }
             }

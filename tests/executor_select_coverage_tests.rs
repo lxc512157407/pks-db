@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use dashmap::DashMap;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::executor::DsqpExecutor;

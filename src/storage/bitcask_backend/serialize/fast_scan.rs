@@ -12,7 +12,8 @@ use std::sync::Arc;
 use super::types::{decode_self_describing_payload, project_fields_from_self_describing};
 
 /// 完整格式快速 scan（bytes 含格式标识）
-pub(crate) fn fast_scan_row(bytes: &[u8], shared_fn: &Arc<Vec<String>>) -> Option<Row> {
+#[doc(hidden)]
+pub fn fast_scan_row(bytes: &[u8], shared_fn: &Arc<Vec<String>>) -> Option<Row> {
     if bytes.is_empty() {
         return None;
     }
@@ -21,7 +22,9 @@ pub(crate) fn fast_scan_row(bytes: &[u8], shared_fn: &Arc<Vec<String>>) -> Optio
             let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
             decode_self_describing_payload(key, &bytes[9..], shared_fn)
         }
-        FORMAT_V2 if bytes.len() > 17 => {
+        FORMAT_V2 if bytes.len() >= 17 => {
+            // 修复 off-by-one bug：V2 格式最小为 FORMAT_V2(1) + key(8) + bitmap(8) = 17 字节，
+            // bitmap=0 时 payload 为空，>17 会拒绝合法的全 null 记录。
             let key = i64::from_le_bytes(bytes[1..9].try_into().ok()?);
             fast_scan_values_v2(key, &bytes[9..], shared_fn)
         }
@@ -31,7 +34,8 @@ pub(crate) fn fast_scan_row(bytes: &[u8], shared_fn: &Arc<Vec<String>>) -> Optio
 
 /// V2 格式快速 scan 解码（data 不含格式标识和 key）
 #[inline]
-pub(crate) fn fast_scan_values_v2(
+#[doc(hidden)]
+pub fn fast_scan_values_v2(
     key: i64,
     data: &[u8],
     shared_fn: &Arc<Vec<String>>,
@@ -58,7 +62,8 @@ pub(crate) fn fast_scan_values_v2(
 }
 
 /// V2 投影解码（data 不含格式标识和 key）
-pub(crate) fn fast_scan_values_v2_projected(
+#[doc(hidden)]
+pub fn fast_scan_values_v2_projected(
     key: i64,
     data: &[u8],
     full_fn: &Arc<Vec<String>>,
@@ -95,7 +100,8 @@ pub(crate) fn fast_scan_values_v2_projected(
 
 /// 格式感知投影反序列化（bytes 含格式标识）
 #[inline(never)]
-pub(crate) fn deserialize_row_projected_opt(
+#[doc(hidden)]
+pub fn deserialize_row_projected_opt(
     bytes: &[u8],
     full_fn: &Arc<Vec<String>>,
     field_indices: &[usize],

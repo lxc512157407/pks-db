@@ -123,7 +123,7 @@ proptest! {
     /// 不变量 7: 重复插入稳定性 - 重复插入不应改变查询结果
     #[test]
     fn prop_bloom_duplicate_insert_stability(
-        mut key in prop::collection::vec(any::<u8>(), 1..50),
+        key in prop::collection::vec(any::<u8>(), 1..50),
         insert_times in 1..10u32
     ) {
         let mut bf = BloomFilter::new(100, 0.01);
@@ -347,7 +347,7 @@ proptest! {
 
         // 分别计算各字段内存
         let mut calculated_memory = 0;
-        for (i, expected_items) in field_configs.iter().enumerate() {
+        for (i, _expected_items) in field_configs.iter().enumerate() {
             let field_name = format!("field_{}", i);
             if let Some(bf) = fbf.get(&field_name) {
                 calculated_memory += bf.memory_usage();

@@ -8,7 +8,8 @@ use pks_db::storage::secure_record::{
 
 /// SecureRecord 魔数（8 字节）
 const SECURE_MAGIC: &[u8; 8] = b"PKSRSEC\x00";
-/// SecureRecord v2 版本号
+/// 文档用途常量：SecureRecord v2 版本号（保留供测试可读性，标注 allow 避免误删）
+#[allow(dead_code)]
 const SECURE_VERSION: u8 = 2;
 /// v1 头部长度：magic(8) + version(1) + alg(1) + sig_alg(1) + provider_len(2) + cipher_len(4) + hash(32) + sig_len(4) = 53
 const V1_HEADER_LEN: usize = 53;
@@ -96,7 +97,7 @@ fn encode_record_deterministic() {
 /// 不同输入编码不同
 #[test]
 fn encode_record_different_inputs() {
-    let mut r1 = make_v2_record();
+    let r1 = make_v2_record();
     let mut r2 = make_v2_record();
     r2.provider_id = "other".to_string();
     assert_ne!(encode_record(&r1), encode_record(&r2));

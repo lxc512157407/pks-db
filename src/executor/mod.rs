@@ -4,7 +4,7 @@
 /// 1. 外部极简：上层只需调用 execute(req) 即可完成所有操作
 /// 2. 内部智能：自动路由到最优执行路径（向量/文本/图/列存）
 /// 3. 模块化：每个功能模块独立文件，保持单文件 ≤300 行
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 // 引入子模块（拆分的功能模块）
 mod actuate;
@@ -54,6 +54,10 @@ mod vector_search;
 // 从 state.rs 导出 DsqpExecutor
 pub use state::DsqpExecutor;
 
+// 铁律 17 §4 方案 2：测试辅助导出（dispatch_guard 的全局 SANDBOX 与 last_integrity_hash）
+#[doc(hidden)]
+pub use dispatch_guard::{SANDBOX, last_integrity_hash};
+
 // TODO(H1/ENT1/CA1): 全局静态变量重构计划
 //
 // 【保留为进程全局】
@@ -66,6 +70,12 @@ pub use state::DsqpExecutor;
 //   全部迁移至 DsqpExecutor 实例字段，支持多租户/并发测试隔离。
 // STATIC_OK: 原子计数器，线程安全递增
 static AUTO_ID: AtomicU64 = AtomicU64::new(1);
+
+/// 恢复 AUTO_ID：reopen 持久化库后，将计数器推过已存在最大 id，避免 id 冲突覆盖。
+/// 传 0 或小于当前值的值无效果（fetch_max 只增不减）。
+pub fn recover_auto_id(max_existing: u64) {
+    AUTO_ID.fetch_max(max_existing.saturating_add(1), Ordering::SeqCst);
+}
 // STATIC_OK: 原子事务ID计数器，线程安全递增
 static TXN_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 

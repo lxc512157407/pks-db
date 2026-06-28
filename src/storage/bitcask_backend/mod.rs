@@ -9,7 +9,8 @@ mod insert;
 mod open;
 mod scan;
 mod secure;
-pub(crate) mod serialize;
+#[doc(hidden)]
+pub mod serialize;
 mod update;
 mod update_helpers;
 mod utils;

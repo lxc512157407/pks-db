@@ -20,7 +20,7 @@ use pks_db::protocol::{
     Pagination, SortDirection,
 };
 use pks_db::PksDb;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::collections::HashMap;
 
 // ============================================================

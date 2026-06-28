@@ -13,7 +13,7 @@
 //!   - 用 p=2^256-1 验证 add_mod 的进位（carry）路径。
 //!   - proptest 验证代数不变量（xor 自反、模加/模减往返、模乘交换、模逆正确）。
 
-use pks_db::crypto::big_int::{U256, U512};
+use pks_db::crypto::big_int::U256;
 use proptest::prelude::*;
 // zeroize 方法来自 Zeroize trait，需显式引入作用域才能调用 u.zeroize()
 use zeroize::Zeroize;

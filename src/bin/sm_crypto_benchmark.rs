@@ -32,21 +32,39 @@ fn main() {
         }};
     }
 
-    p!("=== PKS-DB SM9 批量吞吐 ===");
+    p!("=== PKS-DB 国密算法全链路基准（SM2/SM3/SM4/SM9）===");
     p!("BENCH_BUILD_TAG: {}", BENCH_BUILD_TAG);
     p!("arch: {} | os: {}", std::env::consts::ARCH, std::env::consts::OS);
     p!("iters: {}", iters);
     p!("");
 
     // ════════════════════════════════════════════════════════════
-    // PART 1: SM9 单次延迟
+    // PART 1: 单次延迟（SM2 → SM3 → SM4 → SM9）
     // ════════════════════════════════════════════════════════════
+    p!("--- SM2 单次延迟 ---");
+    bench_sm2_single(iters, &mut f);
+    p!("");
+    p!("--- SM3 单次延迟 ---");
+    bench_sm3_single(iters, &mut f);
+    p!("");
+    p!("--- SM4 单次延迟 ---");
+    bench_sm4_single(iters, &mut f);
+    p!("");
     p!("--- SM9 单次延迟 ---");
     bench_sm9_single(iters, &mut f);
 
     // ════════════════════════════════════════════════════════════
-    // PART 2: SM9 批量吞吐
+    // PART 2: 批量吞吐（SM2 → SM3 → SM4 → SM9）
     // ════════════════════════════════════════════════════════════
+    p!("");
+    p!("--- SM2 批量吞吐 ---");
+    bench_sm2_batch(iters, &mut f);
+    p!("");
+    p!("--- SM3 批量吞吐 ---");
+    bench_sm3_batch(iters, &mut f);
+    p!("");
+    p!("--- SM4 批量吞吐 ---");
+    bench_sm4_batch(iters, &mut f);
     p!("");
     p!("--- SM9 批量吞吐 ---");
     bench_sm9_batch(iters, &mut f);

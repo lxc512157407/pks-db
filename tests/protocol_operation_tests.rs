@@ -7,7 +7,6 @@
 /// - serde alias 向后兼容（旧 snake_case 形式可反序列化）
 /// - Display 与 serde serialize 一致性
 use pks_db::protocol::DsqpOperation;
-use serde_json::json;
 
 // =========================================================================
 // all_operation_names 数量一致性

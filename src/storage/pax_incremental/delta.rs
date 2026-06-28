@@ -11,20 +11,26 @@ const TAG_RUN_LENGTH: u8 = 1;
 const MIN_REPEAT_RUN: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct BitPatch {
-    pub(crate) len: usize,
-    pub(crate) flips: Vec<BitFlip>,
+#[doc(hidden)]
+pub struct BitPatch {
+    #[doc(hidden)]
+    pub len: usize,
+    #[doc(hidden)]
+    pub flips: Vec<BitFlip>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct BitFlip {
-    pub(crate) byte_offset: u32,
-    pub(crate) bit_mask: u8,
+#[doc(hidden)]
+pub struct BitFlip {
+    #[doc(hidden)]
+    pub byte_offset: u32,
+    #[doc(hidden)]
+    pub bit_mask: u8,
 }
 
 impl BitPatch {
-    #[allow(dead_code)]
-    pub(crate) fn diff(base: &[u8], target: &[u8]) -> Option<Self> {
+    #[doc(hidden)]
+    pub fn diff(base: &[u8], target: &[u8]) -> Option<Self> {
         if base.len() != target.len() {
             return None;
         }
@@ -48,8 +54,8 @@ impl BitPatch {
         })
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn apply(&self, base: &[u8]) -> Option<Vec<u8>> {
+    #[doc(hidden)]
+    pub fn apply(&self, base: &[u8]) -> Option<Vec<u8>> {
         if base.len() != self.len {
             return None;
         }
@@ -72,7 +78,8 @@ enum RunLength {
     Repeat { byte: u8, len: usize },
 }
 
-pub(crate) fn encode_delta_payload(raw: &[u8]) -> Vec<u8> {
+#[doc(hidden)]
+pub fn encode_delta_payload(raw: &[u8]) -> Vec<u8> {
     let runs = coalesce_run_length(raw);
     let run_length_size = encoded_run_length_size(&runs);
     if run_length_size >= raw.len() {
@@ -101,7 +108,8 @@ pub(crate) fn encode_delta_payload(raw: &[u8]) -> Vec<u8> {
     out
 }
 
-pub(crate) fn decode_delta_payload(stored: &[u8]) -> io::Result<Vec<u8>> {
+#[doc(hidden)]
+pub fn decode_delta_payload(stored: &[u8]) -> io::Result<Vec<u8>> {
     if !stored.starts_with(DELTA_PAYLOAD_MAGIC) {
         return Ok(stored.to_vec());
     }

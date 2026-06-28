@@ -5,7 +5,7 @@ use crate::protocol::DsqpOperation;
 use serde_json::Value;
 
 /// 根据高层 op 和参数上下文，自动选择最优内部操作
-pub(crate) fn route_operation(op: &str, args: &Value) -> Result<DsqpOperation, String> {
+pub fn route_operation(op: &str, args: &Value) -> Result<DsqpOperation, String> {
     match op {
         "insert" => route_insert(args),
         "query" => route_query(args),
@@ -24,7 +24,7 @@ pub(crate) fn route_operation(op: &str, args: &Value) -> Result<DsqpOperation, S
 }
 
 /// insert 路由：根据数据特征选择 Insert / Upsert / KgAddTriple / GraphAddEdge / ColumnarInsert
-pub(crate) fn route_insert(args: &Value) -> Result<DsqpOperation, String> {
+pub fn route_insert(args: &Value) -> Result<DsqpOperation, String> {
     let explicit_kg = args.get("kg").and_then(|v| v.as_bool()).unwrap_or(false)
         || args
             .get("_type")
@@ -54,7 +54,7 @@ pub(crate) fn route_insert(args: &Value) -> Result<DsqpOperation, String> {
 }
 
 /// query 路由：根据参数自动选择 Select / VectorSearch / TextSearch / HybridSearch / Aggregate / DedupFind / Columnar*
-pub(crate) fn route_query(args: &Value) -> Result<DsqpOperation, String> {
+pub fn route_query(args: &Value) -> Result<DsqpOperation, String> {
     let has_vector = args.get("vector").is_some();
     let has_text = args.get("query_text").is_some();
 
@@ -90,7 +90,7 @@ pub(crate) fn route_query(args: &Value) -> Result<DsqpOperation, String> {
 }
 
 /// delete 路由：Delete / DropView / Forget
-pub(crate) fn route_delete(args: &Value) -> Result<DsqpOperation, String> {
+pub fn route_delete(args: &Value) -> Result<DsqpOperation, String> {
     let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
     if action == "forget" {
         return Ok(DsqpOperation::Forget);
@@ -102,7 +102,7 @@ pub(crate) fn route_delete(args: &Value) -> Result<DsqpOperation, String> {
 }
 
 /// transact 路由：Saga / Pipeline / Begin / Commit / Rollback
-pub(crate) fn route_transact(args: &Value) -> Result<DsqpOperation, String> {
+pub fn route_transact(args: &Value) -> Result<DsqpOperation, String> {
     let mode = args.get("mode").and_then(|v| v.as_str()).unwrap_or("saga");
     match mode {
         "saga" => Ok(DsqpOperation::Saga),
@@ -118,7 +118,7 @@ pub(crate) fn route_transact(args: &Value) -> Result<DsqpOperation, String> {
 }
 
 /// memory 路由：Remember / Recall / Forget
-pub(crate) fn route_memory(args: &Value) -> Result<DsqpOperation, String> {
+pub fn route_memory(args: &Value) -> Result<DsqpOperation, String> {
     let action = args
         .get("action")
         .or_else(|| args.get("mode"))
@@ -133,7 +133,7 @@ pub(crate) fn route_memory(args: &Value) -> Result<DsqpOperation, String> {
 }
 
 /// watch 路由：Observe / Subscribe
-pub(crate) fn route_watch(args: &Value) -> Result<DsqpOperation, String> {
+pub fn route_watch(args: &Value) -> Result<DsqpOperation, String> {
     let action = args
         .get("action")
         .or_else(|| args.get("mode"))
@@ -148,7 +148,7 @@ pub(crate) fn route_watch(args: &Value) -> Result<DsqpOperation, String> {
 }
 
 /// graph 路由：知识图谱 / Graph Stream / 列存分析 / GraphRAG
-pub(crate) fn route_graph(args: &Value) -> Result<DsqpOperation, String> {
+pub fn route_graph(args: &Value) -> Result<DsqpOperation, String> {
     let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
 
     if args.get("subject").is_some() || action.starts_with("kg") {
@@ -196,7 +196,7 @@ pub(crate) fn route_graph(args: &Value) -> Result<DsqpOperation, String> {
 }
 
 /// actuate 路由：系统维护操作
-pub(crate) fn route_actuate(args: &Value) -> Result<DsqpOperation, String> {
+pub fn route_actuate(args: &Value) -> Result<DsqpOperation, String> {
     let action = args
         .get("action")
         .and_then(|v| v.as_str())
@@ -222,47 +222,5 @@ pub(crate) fn route_actuate(args: &Value) -> Result<DsqpOperation, String> {
         "vector_range_search" => Ok(DsqpOperation::VectorRangeSearch),
         "columnar_create" => Ok(DsqpOperation::ColumnarCreate),
         _ => Ok(DsqpOperation::Actuate),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn test_route_query_select() {
-        let args = json!({"table": "users"});
-        assert_eq!(
-            route_operation("query", &args).unwrap(),
-            DsqpOperation::Select
-        );
-    }
-
-    #[test]
-    fn test_route_query_vector() {
-        let args = json!({"vector": [0.1, 0.2]});
-        assert_eq!(
-            route_operation("query", &args).unwrap(),
-            DsqpOperation::VectorSearch
-        );
-    }
-
-    #[test]
-    fn test_route_query_hybrid() {
-        let args = json!({"vector": [0.1], "query_text": "hello"});
-        assert_eq!(
-            route_operation("query", &args).unwrap(),
-            DsqpOperation::HybridSearch
-        );
-    }
-
-    #[test]
-    fn test_route_insert_upsert() {
-        let args = json!({"upsert": true});
-        assert_eq!(
-            route_operation("insert", &args).unwrap(),
-            DsqpOperation::Upsert
-        );
     }
 }

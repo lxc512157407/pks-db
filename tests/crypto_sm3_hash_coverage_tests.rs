@@ -130,7 +130,7 @@ fn default_equivalent_to_new() {
 /// 空 hasher finalize（无 update）等价于 hash(b"")。
 #[test]
 fn empty_hasher_finalizes_to_empty_string_hash() {
-    let mut hasher = Sm3Hash::new();
+    let hasher = Sm3Hash::new();
     let result = hasher.finalize();
 
     assert_eq!(result, Sm3Hash::hash(b""));

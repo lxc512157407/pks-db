@@ -110,7 +110,7 @@ fn compress_untrained_returns_all_with_importance_one() {
     let patches = make_patches(5);
     let compressed = c.compress(&patches);
     assert_eq!(compressed.len(), 5);
-    for (i, (_, importance)) in compressed.iter().enumerate() {
+    for (_, importance) in compressed.iter() {
         assert!((importance - 1.0).abs() < f32::EPSILON);
     }
 }

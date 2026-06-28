@@ -93,8 +93,15 @@ impl BitcaskBackend {
             .for_each_value(table, |value_bytes| {
                 let opened = self.open_value_bytes(value_bytes);
                 let value_bytes = opened.as_deref().unwrap_or(value_bytes);
+                // 铁律 9 修复：必须同时识别 FORMAT_BINCODE 与 FORMAT_V2。
+                // 两种格式的物理布局一致：[format 1B][key 8B][payload]，因此 key/raw
+                // 提取逻辑相同。此前仅检查 FORMAT_BINCODE，导致所有 schema-aware 写入
+                // （serialize_row_safe 在 schema 已注册时产出 FORMAT_V2）被静默丢弃，
+                // scan_raw 对含数据表恒返回空。与 scan_direct_foreach 的快路径
+                // （process_inline_insert/process_vlog_insert）保持格式覆盖一致。
                 if !value_bytes.is_empty()
-                    && value_bytes[0] == crate::storage::bitcask::format::FORMAT_BINCODE
+                    && (value_bytes[0] == crate::storage::bitcask::format::FORMAT_BINCODE
+                        || value_bytes[0] == crate::storage::bitcask::format::FORMAT_V2)
                     && value_bytes.len() > 9
                 {
                     if let Ok(key_bytes) = value_bytes[1..9].try_into() {

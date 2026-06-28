@@ -15,7 +15,8 @@
 //!    - 收益：checkpoint 期间读写竞争显著降低
 
 pub mod block_dirty_map;
-pub(crate) mod delta;
+#[doc(hidden)]
+pub mod delta;
 pub mod double_buffer;
 pub mod incremental_checkpoint;
 pub mod stats;

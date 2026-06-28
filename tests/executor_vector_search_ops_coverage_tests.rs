@@ -1,4 +1,4 @@
-﻿//! executor/vector_ops/search_ops.rs 覆盖率驱动集成测试
+//! executor/vector_ops/search_ops.rs 覆盖率驱动集成测试
 //!
 //! 覆盖 DsqpExecutor::execute_vector_search 核心路径：
 //! - 缺 vector Err / vector_normalized 优先
@@ -44,7 +44,7 @@ fn make_executor_with_table(table: &str) -> DsqpExecutor {
                 },
                 FieldDef {
                     name: "$vector".to_string(),
-                    field_type: FieldType::Json,
+                    field_type: FieldType::F32Array,
                     ..Default::default()
                 },
             ],
@@ -64,7 +64,8 @@ fn insert_vector(exec: &DsqpExecutor, table: &str, vec: Vec<f32>) {
         table: table.to_string(),
         data: json!([{"$vector": vec}]),
         ..Default::default()
-    }).expect("插入向量");
+    })
+    .expect("插入向量");
 }
 
 // ============================================================
@@ -81,7 +82,9 @@ fn vector_search_missing_vector_returns_error() {
         ..Default::default()
     };
 
-    let err = exec.execute_vector_search(&req).expect_err("缺 vector 应失败");
+    let err = exec
+        .execute_vector_search(&req)
+        .expect_err("缺 vector 应失败");
     assert!(format!("{}", err).contains("vector"));
 }
 
@@ -118,7 +121,9 @@ fn vector_search_dim_exceeds_4096_returns_error() {
         ..Default::default()
     };
 
-    let resp = exec.execute_vector_search(&req).expect("超限应返回 Ok(error_response)");
+    let resp = exec
+        .execute_vector_search(&req)
+        .expect("超限应返回 Ok(error_response)");
     assert_eq!(resp.status, "error");
     assert!(resp.error.unwrap().contains("4096"));
 }
@@ -207,8 +212,10 @@ fn vector_search_pagination_truncates() {
         table: "s7".into(),
         vector: Some(v4(1.0, 0.0, 0.0, 0.0)),
         pagination: Some(pks_db::protocol::Pagination {
-            limit: 2,
-            offset: 0,
+            limit: Some(2),
+            offset: None,
+            page: None,
+            page_size: None,
         }),
         ..Default::default()
     };

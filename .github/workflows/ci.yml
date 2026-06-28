@@ -67,6 +67,11 @@ jobs:
         shell: bash
         run: bash scripts/check-plugin-naming.sh
 
+      # 铁律 28：根目录整洁检查，禁止根目录堆放杂散脚本/日志/编译产物
+      - name: Check root directory cleanliness (铁律 28)
+        shell: bash
+        run: bash scripts/check-root-cleanliness.sh
+
       # Plan 7：代码质量反模式检测（硬编码/路径重复/持久化不对称/探针污染）
       # 仅 Windows runner 执行（PowerShell 脚本）
       - name: Code quality anti-pattern check

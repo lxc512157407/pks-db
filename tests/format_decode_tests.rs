@@ -9,9 +9,8 @@
 //! 私有 read_u16/u32/u64/bytes 通过 decode_record 间接测试（铁律 17 方案 1）。
 
 use pks_db::storage::bitcask::format::{
-    Record, TAG_INSERT, TAG_NAMESPACE, TAG_REMOVE, TAG_VLOG_INSERT, decode_record,
-    encode_insert_payload, encode_namespace_payload, encode_remove_payload,
-    encode_vlog_insert_payload,
+    Record, TAG_INSERT, TAG_NAMESPACE, decode_record, encode_insert_payload,
+    encode_namespace_payload, encode_remove_payload, encode_vlog_insert_payload,
 };
 use std::io;
 

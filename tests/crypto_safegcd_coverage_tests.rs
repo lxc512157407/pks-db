@@ -1,250 +1,255 @@
-//! crypto/safegcd.rs 覆盖率驱动测试
+//! crypto::safegcd 覆盖率驱动集成测试
 //!
-//! 对标源文件：src/crypto/safegcd.rs（safegcd_modinv — Bernstein-Yang 模逆）。
-//! 覆盖目标：100%（Some 正常路径 + None 两个分支：p 偶数 / a 为零或不互素）。
+//! 对标源文件：src/crypto/safegcd.rs（safegcd_modinv — Bernstein-Yang 常量时间模逆）
 //!
-//! 设计：
-//! - 用小素数 p=7、p=97 等 u64 范围值构造 U256，验证 a*inv ≡ 1 (mod p)。
-//! - None 分支 1：p 为偶数 → Odd::new 失败 → None。
-//! - None 分支 2：a=0 → invert_odd_mod 返回 CtOption(None)。
-//! - 确定性：相同输入相同输出。
+//! 不变量：safegcd_modinv(a, p).unwrap() * a ≡ 1 (mod p)
+//! 覆盖分支：
+//! - 正常路径：a 与奇素数 p 互素 → Some(inv)，inv*a ≡ 1 (mod p)
+//! - a = 0 → None（零无逆元）
+//! - a 与 p 不互素（a=p 的倍数）→ None（CtOption.is_none 路径）
+//! - p 为偶数 → None（Odd::new 失败路径）
+//! - 边界：a=1（自逆）、a=p-1（自逆，(p-1)²≡1）、a=p（≡0，无逆元）
 //!
-//! U256::new(a,b,c,d) 为小端序（a 是 words[0] 最低位）。
+//! 验证用 mul_mod 复用项目已实现的 U256::mul_mod（禁止重复造轮子，铁律核心原则）。
+//! 对标铁律 16（测试分离）+ 铁律 17（AAA + 精确断言）。
 
 use pks_db::crypto::big_int::U256;
 use pks_db::crypto::safegcd::safegcd_modinv;
-use proptest::prelude::*;
 
 // ====================================================================
-// 正常路径 — 小素数模逆精确验证
+// 辅助构造
 // ====================================================================
 
-/// p=7, a=3 → 逆元=5（因为 3*5=15≡1 mod 7）。
-#[test]
-fn safegcd_modinv_small_prime_p7_a3() {
-    // Arrange — 小端 U256
-    let p = U256::new(7, 0, 0, 0);
-    let a = U256::new(3, 0, 0, 0);
-
-    // Act
-    let inv = safegcd_modinv(&a, &p);
-
-    // Assert
-    let inv = inv.expect("3 与 7 互素，应有逆元");
-    assert_eq!(inv.words[0], 5, "3^(-1) mod 7 = 5（3*5=15≡1）");
-    // 高位 words 应为零
-    assert_eq!(inv.words[1], 0);
-    assert_eq!(inv.words[2], 0);
-    assert_eq!(inv.words[3], 0);
+/// 大端 hex → U256。
+fn h(hex: &str) -> U256 {
+    let bytes = hex_to_bytes(hex);
+    U256::from_bytes_be(&bytes).expect("合法 hex 应构造成功")
 }
 
-/// p=7, a=1 → 逆元=1（1 是乘法单位元）。
+/// 十六进制字符串 → 字节（大端）。
+fn hex_to_bytes(s: &str) -> Vec<u8> {
+    let s = s.strip_prefix("0x").unwrap_or(s);
+    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+}
+
+/// U256 值 1（用于断言）。
+fn one() -> U256 {
+    U256 { words: [1, 0, 0, 0] }
+}
+
+/// SM2 曲线的素数 p（奇素数，国标参数）。
+fn sm2_p() -> U256 {
+    h("FFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF00000000FFFFFFFFFFFFFFFF")
+}
+
+/// 小奇素数（2^64 - 59 = 18446744073709551557），用于快速边界测试。
+fn small_prime() -> U256 {
+    h("FFFFFFFFFFFFFFC5")
+}
+
+/// 大端字节减 1（用于计算 p-1）。
+fn dec_be(bytes: &[u8]) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    out.copy_from_slice(bytes);
+    let mut borrow: i32 = 1;
+    for i in (0..32).rev() {
+        let diff = out[i] as i32 - borrow;
+        if diff < 0 {
+            out[i] = (diff + 256) as u8;
+            borrow = 1;
+        } else {
+            out[i] = diff as u8;
+            borrow = 0;
+        }
+    }
+    out
+}
+
+// ====================================================================
+// 正常路径：逆元正确性（inv * a ≡ 1 mod p）
+// ====================================================================
+
+/// safegcd_modinv 返回的逆元满足 inv * a ≡ 1 (mod p)（SM2 p）。
+#[test]
+fn safegcd_modinv_inverse_correct_on_sm2_prime() {
+    // Arrange
+    let p = sm2_p();
+    let a = h("123456789ABCDEF0112233445566778899AABBCCDDEEFF001122334455667788");
+
+    // Act
+    let inv = safegcd_modinv(&a, &p).expect("a 与奇素数 p 互素时应有逆元");
+
+    // Assert — inv * a mod p == 1
+    assert_eq!(inv.mul_mod(&a, &p), one(), "inv * a mod p 应为 1");
+}
+
+/// safegcd_modinv 在小素数上的逆元正确性。
+#[test]
+fn safegcd_modinv_small_prime_inverse() {
+    // Arrange
+    let p = small_prime();
+    let a = h("0000000000000000000000000000000000000000000000000000000000000042");
+
+    // Act
+    let inv = safegcd_modinv(&a, &p).expect("42 与小素数互素");
+
+    // Assert
+    assert_eq!(inv.mul_mod(&a, &p), one(), "inv * 42 mod p 应为 1");
+}
+
+// ====================================================================
+// 边界值
+// ====================================================================
+
+/// a = 1 的逆元是 1（自逆）。
 #[test]
 fn safegcd_modinv_one_is_one() {
     // Arrange
-    let p = U256::new(7, 0, 0, 0);
-    let a = U256::new(1, 0, 0, 0);
+    let p = sm2_p();
 
     // Act
-    let inv = safegcd_modinv(&a, &p).expect("1 的逆元恒为 1");
+    let inv = safegcd_modinv(&one(), &p).expect("1 有逆元");
 
     // Assert
-    assert_eq!(inv.words[0], 1);
+    assert_eq!(inv, one(), "1 的逆元应为 1");
 }
 
-/// p=7, a=6 → 逆元=6（因为 6*6=36≡1 mod 7，6≡-1，(-1)^2=1）。
+/// a = p-1 的逆元满足 (p-1)² ≡ 1 mod p。
 #[test]
-fn safegcd_modinv_p7_a6() {
+fn safegcd_modinv_p_minus_one_squared_is_one() {
     // Arrange
-    let p = U256::new(7, 0, 0, 0);
-    let a = U256::new(6, 0, 0, 0);
+    let p = sm2_p();
+    let pm1 = U256::from_bytes_be(&dec_be(&p.to_bytes_be())).expect("p-1 合法");
 
     // Act
-    let inv = safegcd_modinv(&a, &p).expect("6 与 7 互素");
+    let inv = safegcd_modinv(&pm1, &p).expect("p-1 有逆元");
 
-    // Assert — 6^(-1) mod 7 = 6
-    assert_eq!(inv.words[0], 6);
+    // Assert — (p-1) * inv mod p == 1（inv 也是 p-1）
+    assert_eq!(inv.mul_mod(&pm1, &p), one(), "(p-1) 的逆元乘 (p-1) 应为 1");
 }
 
-/// p=97, a=50 → 验证 a*inv mod p == 1（间接验证，用 u64 算术）。
+/// a = 2 的逆元满足 2 * inv ≡ 1 (mod p)。
 #[test]
-fn safegcd_modinv_p97_a50_verifies() {
+fn safegcd_modinv_two_inverse() {
     // Arrange
-    let p_val: u64 = 97;
-    let a_val: u64 = 50;
-    let p = U256::new(p_val, 0, 0, 0);
-    let a = U256::new(a_val, 0, 0, 0);
+    let p = sm2_p();
+    let two = U256 { words: [2, 0, 0, 0] };
 
     // Act
-    let inv = safegcd_modinv(&a, &p).expect("50 与 97 互素");
-
-    // Assert — inv * a mod p == 1（用 u64 验证，结果 < p=97）
-    let inv_val = inv.words[0];
-    assert!(inv_val < p_val, "逆元应 < p，实际 {}", inv_val);
-    let product = (a_val * inv_val) % p_val;
-    assert_eq!(product, 1, "50 * {} mod 97 应为 1", inv_val);
-}
-
-/// p=97, a=96(=p-1) → 逆元=96（(-1)^2=1）。
-#[test]
-fn safegcd_modinv_p97_minus1() {
-    // Arrange
-    let p = U256::new(97, 0, 0, 0);
-    let a = U256::new(96, 0, 0, 0);
-
-    // Act
-    let inv = safegcd_modinv(&a, &p).expect("96 与 97 互素");
+    let inv = safegcd_modinv(&two, &p).expect("2 与奇素数互素");
 
     // Assert
-    assert_eq!(inv.words[0], 96, "96^(-1) mod 97 = 96");
+    assert_eq!(inv.mul_mod(&two, &p), one(), "2 * inv mod p 应为 1");
 }
 
 // ====================================================================
-// None 分支 1：p 为偶数
+// 错误路径：返回 None
 // ====================================================================
 
-/// p=4（偶数）→ Odd::new 失败 → None。
+/// a = 0 → None（零无逆元）。
+#[test]
+fn safegcd_modinv_zero_returns_none() {
+    // Arrange
+    let p = sm2_p();
+    let zero = U256 { words: [0, 0, 0, 0] };
+
+    // Act
+    let result = safegcd_modinv(&zero, &p);
+
+    // Assert
+    assert!(result.is_none(), "零无逆元应返回 None");
+}
+
+/// a = p → None（p mod p = 0，无逆元）。
+#[test]
+fn safegcd_modinv_a_equals_p_returns_none() {
+    // Arrange
+    let p = sm2_p();
+
+    // Act — a == p 等价于 0 mod p
+    let result = safegcd_modinv(&p, &p);
+
+    // Assert
+    assert!(result.is_none(), "a == p 等价于 0 mod p，无逆元");
+}
+
+/// p 为偶数 → None（Odd::new 失败路径）。
 #[test]
 fn safegcd_modinv_even_modulus_returns_none() {
-    // Arrange
-    let p_even = U256::new(4, 0, 0, 0);
-    let a = U256::new(3, 0, 0, 0);
+    // Arrange — 偶数「模数」（非法输入）
+    let even = h("0000000000000000000000000000000000000000000000000000000000000010"); // 16
+    let a = U256 { words: [3, 0, 0, 0] };
 
     // Act
-    let result = safegcd_modinv(&a, &p_even);
+    let result = safegcd_modinv(&a, &even);
 
-    // Assert
-    assert!(result.is_none(), "偶数模数应返回 None");
+    // Assert — 偶数模数，Odd::new 失败，返回 None
+    assert!(result.is_none(), "偶数模数应返回 None（Odd::new 失败）");
 }
 
-/// p=2（最小偶素数，但 safegcd 要求奇数）→ None。
+/// a 与 p 不互素（a = 2p，必为 p 的倍数）→ None。
 #[test]
-fn safegcd_modinv_two_returns_none() {
-    // Arrange
-    let p = U256::new(2, 0, 0, 0);
-    let a = U256::new(1, 0, 0, 0);
-
-    // Act + Assert
-    assert!(safegcd_modinv(&a, &p).is_none(), "p=2（偶数）应返回 None");
-}
-
-/// p=0（偶数且零）→ None。
-#[test]
-fn safegcd_modinv_zero_modulus_returns_none() {
-    // Arrange
-    let p = U256::ZERO;
-    let a = U256::new(5, 0, 0, 0);
-
-    // Act + Assert
-    assert!(safegcd_modinv(&a, &p).is_none(), "p=0 应返回 None");
-}
-
-// ====================================================================
-// None 分支 2：a=0（或与 p 不互素）
-// ====================================================================
-
-/// a=0, p=7 → None（零无逆元）。
-#[test]
-fn safegcd_modinv_zero_a_returns_none() {
-    // Arrange
-    let p = U256::new(7, 0, 0, 0);
-    let a = U256::ZERO;
-
-    // Act + Assert
-    assert!(safegcd_modinv(&a, &p).is_none(), "a=0 无逆元");
-}
-
-// ====================================================================
-// 确定性
-// ====================================================================
-
-/// 相同输入两次调用产出相同结果。
-#[test]
-fn safegcd_modinv_is_deterministic() {
-    // Arrange
-    let p = U256::new(97, 0, 0, 0);
-    let a = U256::new(50, 0, 0, 0);
+fn safegcd_modinv_non_coprime_returns_none() {
+    // Arrange — 小素数 p，a = 2p（gcd(a,p)=p≠1）
+    // 注意：small_prime() ≈ 2^64，2p ≈ 2^65 必然溢出单 word，
+    // 必须用 overflowing_mul 传播进位到下一个 word，否则 wrapping 会丢失
+    // 高位，导致 a 不再是 p 的倍数（与 p 互素），测试失效。
+    let p = small_prime();
+    let p_val = p.words[0]; // p 在低 64 位
+    let (a_val, overflowed) = p_val.overflowing_mul(2);
+    let a = U256 { words: [a_val, overflowed as u64, 0, 0] };
 
     // Act
-    let inv1 = safegcd_modinv(&a, &p);
-    let inv2 = safegcd_modinv(&a, &p);
+    let result = safegcd_modinv(&a, &p);
 
-    // Assert
-    assert_eq!(inv1, inv2, "相同输入应产出相同逆元");
+    // Assert — a = 2p ≡ 0 mod p，无逆元
+    assert!(result.is_none(), "a = 2p ≡ 0 mod p 应返回 None");
 }
 
-/// 不同 a 产出不同逆元（p=97 下 50 和 51 的逆元不同）。
+// ====================================================================
+// 双重逆元不变量：inv(inv(a)) == a
+// ====================================================================
+
+/// safegcd_modinv(safegcd_modinv(a, p), p) == a。
 #[test]
-fn safegcd_modinv_different_a_different_result() {
+fn safegcd_modinv_double_inverse_restores_original() {
     // Arrange
-    let p = U256::new(97, 0, 0, 0);
-    let a1 = U256::new(50, 0, 0, 0);
-    let a2 = U256::new(51, 0, 0, 0);
+    let p = sm2_p();
+    let a = h("0DEADBEEFCAFEBABE1234567890ABCDEF1111222233334444555566667777888");
 
-    // Act
-    let inv1 = safegcd_modinv(&a1, &p).expect("50 有逆元");
-    let inv2 = safegcd_modinv(&a2, &p).expect("51 有逆元");
+    // Act — 求两次逆元
+    let inv1 = safegcd_modinv(&a, &p).expect("第一次逆元");
+    let inv2 = safegcd_modinv(&inv1, &p).expect("第二次逆元");
 
-    // Assert
-    assert_ne!(inv1, inv2, "不同 a 应产出不同逆元");
+    // Assert — 双重逆元应还原为 a
+    assert_eq!(inv2, a, "inv(inv(a)) 应等于 a");
 }
 
 // ====================================================================
-// 大素数 — SM2 曲线参数级验证
+// 不变量（proptest）— 逆元定义验证
 // ====================================================================
 
-/// SM2 p 值（奇素数）下 1 的逆元仍为 1。
-///
-/// SM2 p = FFFFFFFE_FFFFFFFF_FFFFFFFF_FFFFFFFF_FFFFFFFF_00000000_FFFFFFFF_FFFFFFFF
-#[test]
-fn safegcd_modinv_sm2_p_one_is_one() {
-    // Arrange — SM2 p 小端 words
-    let p = U256::new(
-        0xFFFFFFFFFFFFFFFF,
-        0xFFFFFFFF00000000,
-        0xFFFFFFFFFFFFFFFF,
-        0xFFFFFFFEFFFFFFFF,
-    );
-    let a = U256::ONE;
-
-    // Act
-    let inv = safegcd_modinv(&a, &p).expect("1 在任何域都有逆元 1");
-
-    // Assert
-    assert_eq!(inv.words[0], 1);
-    assert_eq!(inv.words[1], 0);
-    assert_eq!(inv.words[2], 0);
-    assert_eq!(inv.words[3], 0);
-}
-
-// ====================================================================
-// 不变量（proptest）
-// ====================================================================
+use proptest::prelude::*;
 
 proptest! {
-    /// 任意 a ∈ [1, p-1]，a 与奇素数 p 互素时，a*inv mod p == 1。
-    /// 用 p=97（奇素数），a ∈ [1,96] 全部与 97 互素（97 是素数）。
+    /// 不变量：对任意非零 a（与 p 互素），safegcd_modinv(a, p) * a ≡ 1 (mod p)。
     #[test]
-    fn safegcd_inverse_satisfies_definition(a_val in 1u64..97) {
-        let p = U256::new(97, 0, 0, 0);
-        let a = U256::new(a_val, 0, 0, 0);
+    fn safegcd_inverse_satisfies_definition(
+        w0 in 1u64..u64::MAX,  // 避免 0
+        w1 in 0u64..u64::MAX,
+    ) {
+        // Arrange — 构造非零 a，仅低 2 word 非零
+        let p = sm2_p();
+        let a = U256 { words: [w0, w1, 0, 0] };
 
-        let inv = safegcd_modinv(&a, &p);
-        prop_assert!(inv.is_some(), "a={} 与素数 97 互素，应有逆元", a_val);
+        // Act
+        let inv = match safegcd_modinv(&a, &p) {
+            Some(inv) => inv,
+            None => return Ok(()), // 极小概率不互素，跳过
+        };
 
-        let inv_val = inv.unwrap().words[0];
-        let product = (a_val * inv_val) % 97;
-        prop_assert_eq!(product, 1u64, "a*inv mod p 应为 1");
-    }
-
-    /// 任意偶数 p，safegcd_modinv 恒返回 None。
-    #[test]
-    fn safegcd_even_p_always_none(p_val in 2u64..1000) {
-        prop_assume!(p_val % 2 == 0);
-        let p = U256::new(p_val, 0, 0, 0);
-        let a = U256::new(3, 0, 0, 0);
-
-        let result = safegcd_modinv(&a, &p);
-        prop_assert!(result.is_none(), "偶数 p 应返回 None");
+        // Assert — inv * a mod p == 1
+        let product = inv.mul_mod(&a, &p);
+        prop_assert_eq!(product, one(), "inv * a mod p 应为 1");
     }
 }

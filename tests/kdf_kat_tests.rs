@@ -291,8 +291,8 @@ mod proptest_invariants {
         /// 不变量 4: 不同材料产生不同输出（高概率）
         #[test]
         fn kdf_different_material_different_output(
-            mut a in prop::collection::vec(any::<u8>(), 1..32),
-            mut b in prop::collection::vec(any::<u8>(), 1..32),
+            a in prop::collection::vec(any::<u8>(), 1..32),
+            b in prop::collection::vec(any::<u8>(), 1..32),
         ) {
             prop_assume!(a != b);
             let out_a = kdf(&a, 32);

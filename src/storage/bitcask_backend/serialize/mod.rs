@@ -9,9 +9,12 @@
 //! - `fast_scan`: 快速扫描和投影解码
 //! - `field_match`: 原始字节字段匹配
 
-pub(crate) mod fast_scan;
+#[doc(hidden)]
+pub mod fast_scan;
 pub(crate) mod field_match;
-pub(crate) mod row_codec;
+// 铁律 17 §4：通过 #[doc(hidden)] pub 暴露给集成测试，与 fast_scan 同模式
+#[doc(hidden)]
+pub mod row_codec;
 pub(crate) mod types;
 
 // 从 types 重导出

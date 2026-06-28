@@ -112,7 +112,7 @@ fn unix_to_utc_last_second_of_epoch_day() {
     let secs = 86399;
 
     // Act
-    let (year, month, day, hour, minute, second) = unix_to_utc(secs);
+    let (_year, _month, day, hour, minute, second) = unix_to_utc(secs);
 
     // Assert
     assert_eq!(day, 1, "仍在 1 月 1 日");

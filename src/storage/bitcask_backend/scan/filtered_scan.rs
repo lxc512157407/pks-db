@@ -12,7 +12,8 @@ use std::collections::HashMap;
 
 #[allow(dead_code)]
 impl BitcaskBackend {
-    pub(crate) fn scan_filtered_impl(
+    #[doc(hidden)]
+    pub fn scan_filtered_impl(
         &self,
         table: &str,
         filters: &[(&str, &Value)],
@@ -44,7 +45,8 @@ impl BitcaskBackend {
         Ok(filter_rows(all_rows, filters))
     }
 
-    pub(crate) fn scan_filtered_binary_impl(
+    #[doc(hidden)]
+    pub fn scan_filtered_binary_impl(
         &self,
         table: &str,
         filters: &[(String, CompactValue)],

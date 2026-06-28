@@ -10,7 +10,6 @@
 
 use pks_db::config::{ConfigHierarchy, ConfigOverride, HnswConfigOverride, PksConfig};
 use proptest::prelude::*;
-use std::collections::HashMap;
 
 // ====================================================================
 // get() — instance/table 名称不存在的回退分支

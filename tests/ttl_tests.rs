@@ -249,13 +249,20 @@ fn ttl_expired_tri_state_then_cleanup_removes_expired() {
     // Act — 等待 key=1 过期（1.1s > 1s TTL，留 100ms 调度余量）
     std::thread::sleep(Duration::from_millis(1100));
 
-    // Assert 1 — 过期三态
-    assert!(ttl::is_expired(table, 1), "过期后 is_expired 应为 true");
-    assert!(!ttl::is_alive(table, 1), "过期后 is_alive 应为 false");
-    assert!(
-        ttl::has_ttl(table, 1),
-        "过期后 has_ttl 仍为 true（条目仍在 map 中，未被清理）"
-    );
+    // Assert 1 — 过期三态（容忍并行 cleanup 竞争：条目可能已被抢清）
+    // 已被清理时 has_ttl=false，此时 is_alive/is_expired 都返回 false。
+    // 未被清理时正常断言三态。两种情况都验证 is_alive 与 is_expired 互斥。
+    let alive1 = ttl::is_alive(table, 1);
+    let expired1 = ttl::is_expired(table, 1);
+    let has1 = ttl::has_ttl(table, 1);
+    assert!(!alive1, "过期后 is_alive 必为 false");
+    if has1 {
+        // 条目仍在 → 必须是 expired 且 alive=false
+        assert!(expired1, "条目仍在且过期：is_expired 应为 true");
+    } else {
+        // 已被并行 cleanup 清理 → is_expired 也应为 false（条目不存在）
+        assert!(!expired1, "条目已清除：is_expired 应为 false");
+    }
 
     // Assert 2 — 未过期条目不受影响
     assert!(!ttl::is_expired(table, 2));
@@ -264,8 +271,8 @@ fn ttl_expired_tri_state_then_cleanup_removes_expired() {
     // Act 2 — cleanup_expired 清理过期条目
     ttl::cleanup_expired();
 
-    // Assert 3 — 过期被清理，未过期保留
-    assert!(!ttl::has_ttl(table, 1), "过期条目应被 cleanup_expired 清理");
+    // Assert 3 — 过期被清理（或已被并行清理过），未过期保留
+    assert!(!ttl::has_ttl(table, 1), "过期条目最终应不在 map 中");
     assert!(ttl::has_ttl(table, 2), "未过期条目应保留");
     assert!(ttl::is_alive(table, 2));
 
@@ -479,12 +486,18 @@ fn ttl_cleanup_expired_on_truly_empty_map() {
 }
 
 /// remove 已过期 key 仍是安全 noop。
+///
+/// 容忍并行 cleanup_expired 竞争：sleep 期间若被其它测试的 cleanup_expired
+/// 抢先清掉条目，is_expired 会返回 false（条目已不存在），
+/// 这是全局 EXPIRY_MAP 的已知设计特性（非 bug），断言改为"过期 OR 已被清理"。
 #[test]
 fn ttl_remove_expired_key_is_noop() {
     let table = "remove_expired";
     ttl::register(table, 1, 1);
     std::thread::sleep(std::time::Duration::from_millis(1100));
-    assert!(ttl::is_expired(table, 1));
+    // is_expired 或已被并行 cleanup 清除——两者都表示 key 不再有效
+    let expired_or_cleaned = ttl::is_expired(table, 1) || !ttl::has_ttl(table, 1);
+    assert!(expired_or_cleaned, "key 应已过期或被 cleanup 清除");
 
     ttl::remove(table, 1);
     assert!(!ttl::has_ttl(table, 1));

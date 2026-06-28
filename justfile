@@ -79,7 +79,7 @@ dudect-ops:
 # --- 本地 CI 预检（铁律 18：提交前必跑）---
 
 # 完整本地预检（CI 等价命令组合）
-ci: fmt clippy check test check-len check-test-ratio
+ci: fmt clippy check test check-len check-test-ratio check-comment-density check-root
     @echo "=== CI 预检全部通过 ==="
 
 # --- 性能基准测试（CI benchmark.yml 等价）---

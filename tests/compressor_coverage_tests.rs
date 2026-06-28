@@ -13,7 +13,7 @@
 //!
 //! 对标铁律 16（测试分离）+ 铁律 17（AAA + 精确断言）。
 
-use pks_db::storage::vector::id_compression::compressor::{CompressedIdList, PrefixSumIndex};
+use pks_db::storage::vector::id_compression::compressor::CompressedIdList;
 
 // ============================================================
 // compress + decompress 往返

@@ -29,7 +29,8 @@ mod inference_helpers;
 /// - 推理延迟 < 1ms（轻量模型）
 /// - 在线学习，无需离线训练
 /// - 与 DSQP 无缝集成
-mod intent;
+#[doc(hidden)]
+pub mod intent;
 mod rl_tuning;
 
 // 重新导出所有公开类型，确保外部代码不受影响

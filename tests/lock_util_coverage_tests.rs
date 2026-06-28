@@ -1,125 +1,138 @@
-//! lock_util 锁中毒恢复工具覆盖测试
+//! lock_util.rs 专项覆盖测试
 //!
-//! 覆盖 `src/lock_util.rs` 全部 pub API：
-//!   - `lock_or_recover(&Mutex<T>)` — Mutex 中毒恢复
-//!   - `read_or_recover(&RwLock<T>)` — RwLock 读锁中毒恢复
-//!   - `write_or_recover(&RwLock<T>)` — RwLock 写锁中毒恢复
-//!   - `lock_err(ctx)` — 统一锁错误 map_err 辅助函数
-//!
-//! 覆盖维度：
-//!   1. 正常锁获取（无中毒）——返回 guard
-//!   2. Poison 后恢复——不 panic，返回 guard
-//!   3. guard 可读取/修改内部数据
-//!   4. lock_err 返回闭包的正确错误格式
+//! 覆盖目标：lock_or_recover / read_or_recover / write_or_recover / lock_err
+//! 正常路径 + 中毒恢复路径（通过 catch_unwind 制造中毒场景）。
 
 use pks_db::lock_util::{lock_err, lock_or_recover, read_or_recover, write_or_recover};
-use pks_db::PksError;
 use std::sync::{Mutex, RwLock};
 
-// =============================================================================
-// 一、lock_or_recover — Mutex
-// =============================================================================
+// ─── lock_or_recover 正常路径 ───
 
-/// 正常 Mutex 加锁返回 guard，可读写内部数据。
 #[test]
-fn lock_or_recover_normal_returns_guard() {
-    let m = Mutex::new(42u32);
+fn lock_or_recover_normal_path() {
+    let m = Mutex::new(42);
     let guard = lock_or_recover(&m);
-    assert_eq!(*guard, 42);
+    assert_eq!(*guard, 42, "应获取到 Mutex 内部值");
 }
 
-/// Mutex 中毒后恢复（不 panic），返回 guard 可访问内部数据。
 #[test]
-fn lock_or_recover_poisoned_recovers() {
-    let m = Mutex::new("data".to_string());
-    // 故意 poison
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _g = m.lock().unwrap();
-        panic!("intentional poison");
-    }));
-    // 验证已中毒
-    assert!(m.is_poisoned());
-    // 恢复不 panic
-    let guard = lock_or_recover(&m);
-    assert_eq!(*guard, "data");
-}
-
-// =============================================================================
-// 二、read_or_recover — RwLock 读锁
-// =============================================================================
-
-/// 正常读锁返回 guard。
-#[test]
-fn read_or_recover_normal_returns_guard() {
-    let rw = RwLock::new(100u64);
+fn read_or_recover_normal_path() {
+    let rw = RwLock::new(100);
     let guard = read_or_recover(&rw);
-    assert_eq!(*guard, 100);
+    assert_eq!(*guard, 100, "应获取到 RwLock 读锁值");
 }
 
-/// 读锁在写锁中毒后仍可恢复（RwLock 中毒影响所有访问者）。
 #[test]
-fn read_or_recover_after_write_poison_recovers() {
-    let rw = RwLock::new("rw_data".to_string());
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _g = rw.write().unwrap();
-        panic!("intentional poison during write");
-    }));
-    assert!(rw.is_poisoned());
-    let guard = read_or_recover(&rw);
-    assert_eq!(*guard, "rw_data");
-}
-
-// =============================================================================
-// 三、write_or_recover — RwLock 写锁
-// =============================================================================
-
-/// 正常写锁返回 guard 可修改内部数据。
-#[test]
-fn write_or_recover_normal_mutation_works() {
-    let rw = RwLock::new(vec![1, 2]);
-    let mut guard = write_or_recover(&rw);
-    guard.push(3);
-    drop(guard);
-    assert_eq!(*rw.read().unwrap(), vec![1, 2, 3]);
-}
-
-/// 写锁中毒后恢复不 panic。
-#[test]
-fn write_or_recover_poisoned_recovers() {
-    let rw = RwLock::new(0u32);
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _g = rw.write().unwrap();
-        panic!("intentional poison");
-    }));
-    assert!(rw.is_poisoned());
+fn write_or_recover_normal_path() {
+    let rw = RwLock::new(200);
     let guard = write_or_recover(&rw);
-    assert_eq!(*guard, 0);
+    assert_eq!(*guard, 200, "应获取到 RwLock 写锁值");
 }
 
-// =============================================================================
-// 四、lock_err
-// =============================================================================
+// ─── lock_or_recover 中毒恢复路径 ───
 
-/// lock_err 返回闭包：Ok 不变，PoisonError → PksError::Internal。
 #[test]
-fn lock_err_maps_ok_through() {
-    let m: Mutex<i32> = Mutex::new(1);
+fn lock_or_recover_recovers_from_poison() {
+    let m = std::sync::Arc::new(Mutex::new(0i32));
+    let m2 = m.clone();
+
+    // 在子线程中持锁 panic 制造中毒
+    let handle = std::thread::spawn(move || {
+        let _guard = m2.lock().unwrap();
+        panic!("故意中毒");
+    });
+    let _ = handle.join();
+
+    // Mutex 已中毒，lock_or_recover 应降级恢复而非 panic
+    let guard = lock_or_recover(&m);
+    assert_eq!(*guard, 0, "中毒后仍应恢复 guard 并访问数据");
+}
+
+#[test]
+fn read_or_recover_recovers_from_poison() {
+    let rw = std::sync::Arc::new(RwLock::new(55i32));
+    let rw2 = rw.clone();
+
+    let handle = std::thread::spawn(move || {
+        let _guard = rw2.write().unwrap();
+        panic!("故意中毒 RwLock");
+    });
+    let _ = handle.join();
+
+    // 读锁中毒恢复
+    let guard = read_or_recover(&rw);
+    assert_eq!(*guard, 55, "中毒后读锁应恢复");
+}
+
+#[test]
+fn write_or_recover_recovers_from_poison() {
+    let rw = std::sync::Arc::new(RwLock::new(77i32));
+    let rw2 = rw.clone();
+
+    let handle = std::thread::spawn(move || {
+        let _guard = rw2.write().unwrap();
+        panic!("故意中毒 RwLock 写锁");
+    });
+    let _ = handle.join();
+
+    // 写锁中毒恢复
+    let guard = write_or_recover(&rw);
+    assert_eq!(*guard, 77, "中毒后写锁应恢复");
+}
+
+// ─── lock_err ───
+
+#[test]
+fn lock_err_produces_internal_error() {
+    use std::sync::PoisonError;
+
+    let m = std::sync::Arc::new(Mutex::new(0i32));
+    let m2 = m.clone();
+
+    let handle = std::thread::spawn(move || {
+        let _guard = m2.lock().unwrap();
+        panic!("中毒");
+    });
+    let _ = handle.join();
+
+    // 直接调用 lock_err 构造 PksError
     let result = m.lock().map_err(lock_err("测试锁"));
-    assert!(result.is_ok());
-    assert_eq!(*result.unwrap(), 1);
+    assert!(result.is_err(), "中毒 Mutex 应产生错误");
+
+    let err = result.unwrap_err();
+    let err_str = format!("{err}");
+    assert!(
+        err_str.contains("测试锁"),
+        "错误信息应包含上下文: {err_str}"
+    );
 }
 
-/// lock_err 的 Context 出现在错误消息中。
 #[test]
-fn lock_err_context_in_error_message() {
-    let m: Mutex<i32> = Mutex::new(0);
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _g = m.lock().unwrap();
-        panic!("poison mutex");
-    }));
-    // lock_err 的类型参数由 map_err 推断为 MutexGuard<'_, i32>
-    let result = m.lock().map_err(lock_err("图索引锁"));
-    assert!(result.is_err());
-    let msg = result.unwrap_err().to_string();
-    assert!(msg.contains("图索引锁"), "错误消息应包含 context: {}", msg);
+fn lock_err_returns_ok_on_non_poisoned() {
+    let m = Mutex::new(123);
+    // 未中毒的 Mutex 不触发 lock_err
+    let result = m.lock().map_err(lock_err("正常锁"));
+    assert!(result.is_ok(), "未中毒 Mutex 应正常获取锁");
+    assert_eq!(*result.unwrap(), 123);
+}
+
+// ─── 中毒后可正常修改数据 ───
+
+#[test]
+fn write_or_recover_after_poison_allows_mutation() {
+    let rw = std::sync::Arc::new(RwLock::new(1i32));
+    let rw2 = rw.clone();
+
+    let handle = std::thread::spawn(move || {
+        let _g = rw2.write().unwrap();
+        panic!("中毒");
+    });
+    let _ = handle.join();
+
+    {
+        let mut guard = write_or_recover(&rw);
+        *guard = 999;
+    }
+    let guard = read_or_recover(&rw);
+    assert_eq!(*guard, 999, "中毒恢复后应能修改数据");
 }

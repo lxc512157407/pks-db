@@ -8,6 +8,7 @@
 - 使用 PksResult<T> 处理错误
 - 避免 unwrap() 和 panic!()
 - 新生成的临时文件、备份文件、中间产物禁止放在 C 盘，统一放到 `D:\pks-tmp` 目录
+- **项目根目录只允许存放项目级核心文件**（Cargo.toml/README.md/配置文件等），杂散脚本、日志、编译产物、运行时数据必须归位到指定目录（铁律 28）
 - **所有文件写入必须使用 UTF-8 编码（Without BOM）**；PowerShell 读文件必须加 `-Encoding UTF8`
 
 ## 文件编码强制规范
@@ -57,7 +58,7 @@
 - **Bitcask 引擎**：OLTP 点查，27ns，行式存储
 - **PAX 引擎**：OLAP 扫描，列式存储，Aeris Filter 优化
 
-## 开发铁律（26 条）
+## 开发铁律（27 条）
 
 > 铁律编号为固定标识，不随分组调整。引用时使用编号（如"铁律 18"）。
 > 铁律 4（原"注释规范"）已合并入铁律 21（注释密度与质量强制）。
@@ -119,6 +120,7 @@
 | 20 | **环境变量覆盖**（`PKS_` 前缀可覆盖 TOML，优先级最高） |
 | 25 | **插件命名规范强制**（`Plugin::name()` 必须为 `<category>:<vendor>.<name>` 格式，CI 自动检查） |
 | 26 | **IDE 缓冲区写入验证强制**（修改现有文件后必须用 PowerShell 直读磁盘验证；工具回显不算落盘） |
+| 28 | **根目录与文件归位规范**（根目录禁放杂散脚本/日志/编译产物/运行时数据，必须归位到 `scripts/`、`scripts/archive/`、`sbom/`、`tests/fixtures/` 等指定目录） |
 
 ### 铁律 15 详解：写代码前先查余量
 
@@ -569,6 +571,71 @@ cargo duplicates --threshold 80 --min-lines 5 src/
 
 **事故来源**：Plan 14 S14.3 `sm2/sign.rs`、`sm9/sign.rs` hedged nonce 改动两次丢失，最终定位为 IDE buffer 覆盖；通过 `.new` 临时文件 + PowerShell `Move-Item -Force` 解决。
 
+### 铁律 28 详解：根目录与文件归位规范
+
+**触发背景（2026-06-27 实测）**：项目根目录曾堆积 2110 个散落文件共 1.9 GB（1995 个 `.profraw` 覆盖率产物、92 个 `.log`、编译产物 `.exe/.pdb`、一次性调试脚本、运行时 saga journal 等），导致：
+- 翻页找文件极困难，项目结构不可读
+- IDE 索引缓慢，搜索结果被噪声淹没
+- 仓库体积虚胖，git 操作变慢
+
+**原则**：项目根目录只允许存放**项目级核心文件**，其余文件必须归位到对应职责目录。
+
+**根目录白名单（仅允许以下文件）**：
+
+| 类别 | 允许的文件 | 说明 |
+|------|-----------|------|
+| 构建配置 | `Cargo.toml`、`Cargo.lock`、`build.rs`、`rust-toolchain.toml`、`clippy.toml`、`deny.toml`、`.cargo/` | Cargo 标准 |
+| 文档入口 | `README.md`、`CHANGELOG.md`、`CONTRIBUTING.md`、`LICENSE`、`FAQ.md`、`mkdocs.yml` | 顶级文档 |
+| 构建工具 | `justfile` | 任务运行器 |
+| 版本控制 | `.gitignore`、`.git/`、`.github/`、`.trae/` | VCS |
+| 项目数据 | `test_data_*`（被 benchmark 引用） | 仅限被代码硬编码引用的数据文件 |
+| 工作文档 | `test-willing.md` | 测试进度跟踪 |
+
+**禁止在根目录存放的文件类型及对应归位目录**：
+
+| 禁止类型 | 归位目录 | 示例 |
+|---------|---------|------|
+| 一次性补丁/修复脚本 | `scripts/archive/` | `_fix_*.py`、`patch_*.ps1`、`fix_*.ps1` |
+| 通用工具脚本 | `scripts/` | `check-*.sh`、`pre-commit.ps1` |
+| SBOM / 物料清单 | `sbom/` | `*.cdx.json`、`*.cdx.xml` |
+| 测试 fixture 数据 | `tests/fixtures/` | 测试用 JSON/TXT/向量 |
+| 编译产物 | `target/`（自动） | `*.exe`、`*.pdb`、`*.profraw` |
+| 覆盖率产物 | `target/` 或不入库（`.gitignore`） | `*.profraw`、`*.profdata`、`llvm-cov-*` |
+| 运行时日志 | `target/` 或不入库（`.gitignore`） | `saga_journal*.jsonl`、`*.log` |
+| 临时调试输出 | `D:\pks-tmp`（铁律核心原则） | 一次性诊断 stdout |
+
+**执行要点**：
+1. **写新文件前先问归属**：生成任何文件前，判断它属于哪类，写入对应目录而非根目录。
+2. **一次性脚本不进根目录**：任何为"修 bug / 补丁 / 临时验证"写的 `.py`/`.ps1`/`.rs` 脚本，直接写 `scripts/archive/`，不要落在根目录。
+3. **工具输出显式指定路径**：调用 `cargo llvm-cov`、`cargo test > xxx.log` 等命令时，输出路径显式指向 `D:\pks-tmp` 或 `target/`，禁止默认落根目录。
+4. **`.gitignore` 兜底**：根目录 `/*.exe`、`/*.pdb`、`*.profraw`、`*.log`、`saga_journal*.jsonl` 等已在 `.gitignore` 中拦截，防止误入库。
+
+**CI 自动化**（`.github/workflows/ci.yml`）：
+```yaml
+- name: Check root directory cleanliness (铁律 28)
+  run: |
+    # 扫描根目录，发现非白名单文件则失败
+    # 白名单：Cargo.*、*.toml、build.rs、*.md、LICENSE、justfile、mkdocs.yml、.git*、.cargo、.trae、.github、test_data_*、sm_crypto_bench_result.txt
+    illegal=$(find . -maxdepth 1 -type f \
+      ! -name 'Cargo.toml' ! -name 'Cargo.lock' ! -name 'build.rs' \
+      ! -name 'rust-toolchain.toml' ! -name 'clippy.toml' ! -name 'deny.toml' \
+      ! -name '*.md' ! -name 'LICENSE' ! -name 'justfile' ! -name 'mkdocs.yml' \
+      ! -name '.gitignore' ! -name 'test_data_*' \
+      ! -name 'sm_crypto_bench_result.txt' \
+      | grep -v '^\.$' || true)
+    if [ -n "$illegal" ]; then
+      echo "::error::根目录存在非法文件（铁律 28），必须归位到 scripts/、scripts/archive/、sbom/、tests/fixtures/："
+      echo "$illegal"
+      exit 1
+    fi
+```
+
+**关键禁止**：
+- 禁止把 `test_art_debug.rs`、`xxx_debug.exe` 等调试脚本/二进制丢根目录
+- 禁止把 `_fix_xxx.py` 等一次性补丁丢根目录（即使文件名加 `_` 前缀也不行）
+- 禁止把 `saga_journal_5.jsonl` 等运行时日志入库根目录（已被 `.gitignore` 拦截）
+- 禁止把 `cov_output.txt`、`llvm-cov-report.txt` 等工具输出丢根目录
+
 
 ## 测试命令
 - 编译检查：`cargo check --lib`
@@ -600,6 +667,6 @@ cargo duplicates --threshold 80 --min-lines 5 src/
 
 > **本规则自 Plan 1（配置系统与错误处理）实施之日起强制执行。所有 CI 阻断、代码 Review 均以此为准。**
 >
-> 铁律 2/3/15/16/17/18/19/20/21/22/25 已同步到 CI 自动化检查脚本，人眼 review 仅作补充，不作唯一保障。
+> 铁律 2/3/15/16/17/18/19/20/21/22/25/28 已同步到 CI 自动化检查脚本，人眼 review 仅作补充，不作唯一保障。
 >
 > 铁律 21（注释密度，含原铁律 4）和 22（代码重复度）可通过 `cargo public-api` + `jscpd` 自动检测，Plan 7 CI 脚本必须包含这两项检查。

@@ -23,10 +23,10 @@ use super::core::{IV, compress, pad};
 /// let digest = hasher.finalize();
 /// ```
 pub struct Sm3Hash {
-    pub(crate) state: [u32; 8],
-    pub(crate) buf: [u8; 64],
-    pub(crate) buf_len: usize,
-    pub(crate) total_len: u64,
+    pub state: [u32; 8],
+    pub buf: [u8; 64],
+    pub buf_len: usize,
+    pub total_len: u64,
 }
 
 impl Sm3Hash {

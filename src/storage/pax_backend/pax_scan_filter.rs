@@ -29,12 +29,19 @@ impl super::PaxTable {
     // ---- 预计算过滤列索引 ----
 
     /// 将过滤条件中的字段名映射为列索引，值转换为 ColumnValue
+    ///
+    /// 仅保留相等类过滤（Number/String/Bool）。Object 形式的范围算子
+    /// （`{"$gte": n}` / `{"$lt": n}`）被排除——块级快路径只支持等值比较，
+    /// 键范围由 Aeris Filter 精确剪枝、非键数值范围由 ZoneMap 块级剪枝负责。
+    /// 若将范围 Object 转成 ColumnValue 再做等值比较，会与列内 Int64 永远不相等，
+    /// 导致键范围查询错误返回 0 行（Bug 修复：铁律 9 真正修复）。
     pub(super) fn precompute_filter_cols(
         &self,
         filters: &HashMap<String, Value>,
     ) -> Vec<(usize, ColumnValue)> {
         filters
             .iter()
+            .filter(|(_, val)| !val.is_object())
             .filter_map(|(name, val)| {
                 self.field_index
                     .get(name)

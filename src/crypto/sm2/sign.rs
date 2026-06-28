@@ -28,35 +28,57 @@ impl Sm2Signature {
     /// 带用户标识的签名
     ///
     /// 使用 hedged nonce 生成随机数 k，按 GB/T 32918.2-2016 第 6.2 节生成签名。
-    /// 固定执行两轮 nonce 生成与签名核心计算，避免成功路径早返回泄露时序差异。
+    ///
+    /// 重抽策略：当 r=0 / r+d≡0 / s=0（概率约 2^-256）时按国标要求重抽 k，
+    /// 与 OpenSSL / BoringSSL / BouncyCastle 一致。重抽计数器上限为 16，
+    /// 仅作为反死循环保险；正常情况下单次即可成功。
+    ///
+    /// 性能优化（CSE 公共子表达式消除）：
+    /// - 默认 ID 走 ZA 缓存，省 ~2μs/次
+    /// - (1+d)^(-1) 和 -d 走 keypair 级缓存，省 ~1μs/次
     pub fn sign_with_id(keypair: &Sm2KeyPair, message: &[u8], id: &[u8]) -> PksResult<Self> {
         let curve = Sm2Curve::params();
         let g = curve.generator();
 
-        // ZA = SM3(ENTL || ID || a || b || Gx || Gy || Px || Py)
-        let za = compute_za(&keypair.public_key, id)?;
+        // ZA 缓存优化：默认 ID 走缓存，省 ~2μs/次
+        let za = if id == DEFAULT_ID {
+            *keypair.za_default()?
+        } else {
+            compute_za(&keypair.public_key, id)?
+        };
 
         // e = SM3(ZA || M)，截断到曲线阶 n 对应位宽后约减
         let e = Self::compute_e(&za, message)?;
 
-        let mut selected: Option<(U256, U256)> = None;
-        for _ in 0..2 {
+        // 签名辅助量缓存：首次计算 ~1μs，后续零开销
+        let one_plus_d_inv = keypair.one_plus_d_inv();
+        let neg_d = keypair.neg_d();
+
+        // 单轮+重抽：成功立即返回，r=0/s=0 按 GB/T 32918.2 要求重抽 k。
+        // 重抽概率约 2^-256（宇宙寿命内不会触发），上限 16 轮仅为反死循环保险。
+        for _ in 0..16 {
             // S14.3：hedged nonce（确定性前缀 + 随机扰动）
             // 抗 bad RNG：即使 CSPRNG 失效，确定性前缀仍提供熵
             // 抗故障注入：每次签名 k 不同（aux_random 每次刷新）
             let k =
                 crate::crypto::hedged_nonce::generate_hedged_nonce(&keypair.private_key, message)?;
 
-            if selected.is_none() {
-                selected = Self::compute_r_s(&e, &keypair.private_key, &k, &curve, &g);
-            } else {
-                let _ = Self::compute_r_s(&e, &keypair.private_key, &k, &curve, &g);
+            if let Some((r, s)) = Self::compute_r_s(
+                &e,
+                &keypair.private_key,
+                &k,
+                one_plus_d_inv,
+                neg_d,
+                &curve,
+                &g,
+            ) {
+                return Ok(Self { r, s });
             }
         }
 
-        selected
-            .map(|(r, s)| Self { r, s })
-            .ok_or_else(|| crate::error::PksError::CryptoError("SM2 签名随机数生成失败".into()))
+        Err(crate::error::PksError::CryptoError(
+            "SM2 签名失败：连续 16 次 k 均不合法（概率 ≈ 2^-4096，疑似 RNG 故障)".into(),
+        ))
     }
 
     /// 用指定的随机数 k 进行签名（确定性签名，仅供 KAT 测试）
@@ -81,14 +103,28 @@ impl Sm2Signature {
         let za = compute_za(&keypair.public_key, id)?;
         let e = Self::compute_e(&za, message)?;
 
+        // KAT 测试用，不使用缓存（每次独立计算保证与标准向量严格对齐）
+        let one_plus_d = U256::ONE.add_mod(&keypair.private_key, &curve.n);
+        let one_plus_d_inv = crate::crypto::safegcd::safegcd_modinv(&one_plus_d, &curve.n)
+            .unwrap_or_else(|| one_plus_d.inv_mod(&curve.n));
+        let neg_d = curve.n.sub_mod(&keypair.private_key, &curve.n);
+
         // 标准测试向量按 GB/T 32918.5-2012 A.2 选定合法 k，单次调用必然成功；
         // 若失败说明实现与标准不一致，必须立即报错而非重试。
-        let (r, s) =
-            Self::compute_r_s(&e, &keypair.private_key, k, &curve, &g).ok_or_else(|| {
-                crate::error::PksError::CryptoError(
-                    "确定性签名 k 不合法（k=0 / k≥n / r=0 / r+d=0 / s=0）".into(),
-                )
-            })?;
+        let (r, s) = Self::compute_r_s(
+            &e,
+            &keypair.private_key,
+            k,
+            &one_plus_d_inv,
+            &neg_d,
+            &curve,
+            &g,
+        )
+        .ok_or_else(|| {
+            crate::error::PksError::CryptoError(
+                "确定性签名 k 不合法（k=0 / k≥n / r=0 / r+d=0 / s=0）".into(),
+            )
+        })?;
         Ok(Self { r, s })
     }
 
@@ -108,12 +144,17 @@ impl Sm2Signature {
     ///
     /// 纯函数，无副作用。返回 None 表示当前 k 不合法（r=0 或 r+d=0 或 s=0
     /// 或 k 不在 [1, n-1]），按 GB/T 32918.2-2016 要求重新选 k。
+    ///
+    /// 优化（CSE 公共子表达式消除）：接收预计算的 `(1+d)^(-1)` 和 `-d`，
+    /// 同一密钥多次签名时复用，省 ~1μs/次模逆 + ~0.1μs/次模减。
     fn compute_r_s(
         e: &U256,
         d: &U256,
         k: &U256,
+        one_plus_d_inv: &U256,
+        neg_d: &U256,
         curve: &Sm2Curve,
-        g: &EcPoint,
+        _g: &EcPoint,
     ) -> Option<(U256, U256)> {
         // 合法性检查：k ∈ [1, n-1]
         if k.is_zero() || !k.lt(&curve.n) {
@@ -121,7 +162,10 @@ impl Sm2Signature {
         }
 
         // (x1, y1) = kG
-        let point = curve.scalar_mul(k, g);
+        // plan21 §6½ R7：k 是秘密随机数，走常量时间 8-bit 线性 CT comb 表。
+        // 实测线性 SoA（112μs）比二分树（129μs）和 4-bit（130μs）都快 ~17μs。
+        // 线性版无栈分配 + 总 XOR 操作少 50%（256 vs 510 次 ct_select）。
+        let point = curve.scalar_mul_g_8bit_ct_linear(k);
         let x1 = point.x.v;
 
         // r = (e + x1) mod n
@@ -136,12 +180,14 @@ impl Sm2Signature {
             return None;
         }
 
-        // s = ((1 + d)^(-1) * (k - r*d)) mod n
-        let one_plus_d = U256::ONE.add_mod(d, &curve.n);
-        let one_plus_d_inv = one_plus_d.inv_mod(&curve.n);
-        let r_times_d = r.mul_mod(d, &curve.n);
-        let k_minus_rd = k.sub_mod(&r_times_d, &curve.n);
-        let s = one_plus_d_inv.mul_mod(&k_minus_rd, &curve.n);
+        // s = ((1 + d)^(-1) * (k + r*(-d))) mod n
+        //
+        // 优化（代数重构）：k - r*d = k + r*(-d) mod n
+        // 用预计算的 `-d` 替代 `d`，省去一次 `r*d mod n` 后的模减。
+        // `(1+d)^(-1)` 也来自 keypair 级缓存，省 safegcd ~1μs。
+        let r_times_neg_d = r.mul_mod(neg_d, &curve.n);
+        let k_plus_r_neg_d = k.add_mod(&r_times_neg_d, &curve.n);
+        let s = one_plus_d_inv.mul_mod(&k_plus_r_neg_d, &curve.n);
         if s.is_zero() {
             return None;
         }
@@ -161,6 +207,24 @@ impl Sm2Signature {
         sig: &Sm2Signature,
         id: &[u8],
     ) -> bool {
+        // ZA
+        let za = match compute_za(public_key, id) {
+            Ok(za) => za,
+            Err(_) => return false,
+        };
+        Self::verify_with_za(public_key, message, sig, &za)
+    }
+
+    /// 用预计算的 ZA 验签（CSE 优化版，省 SM3 计算）
+    ///
+    /// **你的 CSE 思想落地**：同一公钥多次验签时，提前计算好 ZA 缓存起来，
+    /// 每次验签只需要 SM3(ZA || M) 即可，省掉 SM3(ENTL||ID||a||b||Gx||Gy||Px||Py)。
+    pub(crate) fn verify_with_za(
+        public_key: &EcPoint,
+        message: &[u8],
+        sig: &Sm2Signature,
+        za: &[u8; 32],
+    ) -> bool {
         let curve = Sm2Curve::params();
 
         // 检查 r, s ∈ [1, n-1]
@@ -171,15 +235,9 @@ impl Sm2Signature {
             return false;
         }
 
-        // ZA
-        let za = match compute_za(public_key, id) {
-            Ok(za) => za,
-            Err(_) => return false,
-        };
-
         // e = SM3(ZA || M)
         let mut hasher = Sm3Hash::new();
-        hasher.update(&za);
+        hasher.update(za);
         hasher.update(message);
         let e_hash = hasher.finalize();
         let e = match U256::from_bytes_be(&e_hash) {
@@ -194,10 +252,9 @@ impl Sm2Signature {
         }
 
         // (x1, y1) = sG + tP
-        let g = curve.generator();
-        let sg = curve.scalar_mul(&sig.s, &g);
-        let tp = curve.scalar_mul(&t, public_key);
-        let point = curve.add(&sg, &tp);
+        // plan21 接入：s、t 均为公开值（来自签名），用 Shamir's trick 共享 double 循环，
+        // 一次调用完成 sG+tP，比分开算两次标量乘再点加快约 1.5x。
+        let point = curve.scalar_mul_shamir_pub(&sig.s, &t, public_key);
 
         if point.is_infinity() {
             return false;
@@ -205,6 +262,63 @@ impl Sm2Signature {
 
         // 验证 r == (e + x1) mod n
         // S2.2: 使用常量时间比较，防止时序侧信道攻击
+        let expected_r = e.add_mod(&point.x.v, &curve.n);
+        constant_time_eq(&sig.r.to_bytes_be(), &expected_r.to_bytes_be())
+    }
+
+    /// 用预计算的 ZA + P 表验签（L6 缓存终极版）
+    ///
+    /// **你的 CSE 思想完整落地**：
+    /// - sG: 用全局 G 表（L1）加速
+    /// - tP: 用 keypair 缓存的 P 表（L6）加速
+    ///
+    /// 两次固定基标量乘（各 32 次查表），省 Shamir trick 中的通用标量乘。
+    /// 预期：验签 ~136 μs → ~70 μs
+    #[allow(dead_code)]
+    pub(crate) fn verify_with_za_and_p_table(
+        _public_key: &EcPoint,
+        message: &[u8],
+        sig: &Sm2Signature,
+        za: &[u8; 32],
+        p_xs: &[[u64; 4]; 256],
+        p_ys: &[[u64; 4]; 256],
+    ) -> bool {
+        let curve = Sm2Curve::params();
+
+        if sig.r.is_zero() || sig.s.is_zero() {
+            return false;
+        }
+        if !sig.r.lt(&curve.n) || !sig.s.lt(&curve.n) {
+            return false;
+        }
+
+        // e = SM3(ZA || M)
+        let mut hasher = Sm3Hash::new();
+        hasher.update(za);
+        hasher.update(message);
+        let e_hash = hasher.finalize();
+        let e = match U256::from_bytes_be(&e_hash) {
+            Ok(e) => e,
+            Err(_) => return false,
+        };
+
+        // t = (r + s) mod n
+        let t = sig.r.add_mod(&sig.s, &curve.n);
+        if t.is_zero() {
+            return false;
+        }
+
+        // (x1, y1) = sG + tP
+        // sG: L1 全局 G 表加速
+        // tP: L6 keypair P 表加速
+        let sG = crate::crypto::ec_ct::scalar_mul_fixed_g_8bit_ct_linear(&sig.s);
+        let tP = crate::crypto::ec_ct::scalar_mul_fixed_8bit_pub(p_xs, p_ys, &t);
+        let point = curve.add(&sG, &tP);
+
+        if point.is_infinity() {
+            return false;
+        }
+
         let expected_r = e.add_mod(&point.x.v, &curve.n);
         constant_time_eq(&sig.r.to_bytes_be(), &expected_r.to_bytes_be())
     }
@@ -223,6 +337,34 @@ impl Sm2Signature {
             r: U256::from_bytes_be(&bytes[..32])?,
             s: U256::from_bytes_be(&bytes[32..])?,
         })
+    }
+
+    /// 批量验证 SM2 签名（CPU 多核并行版）
+    ///
+    /// **简单高效改法**：用 rayon 把 N 个验签并行化，吞吐直接乘核心数！
+    ///
+    /// 每个签名独立验证（避免数学错误），利用 CPU 所有核心：
+    /// - 8 核：≈ 7-8x 加速
+    /// - 16 核：≈ 12-14x 加速
+    ///
+    /// 你的 CSE 思想依然发挥作用：每个签名内部仍复用 L1/L3 缓存！
+    pub fn batch_verify_signatures_cpu(
+        public_keys: &[EcPoint],
+        messages: &[&[u8]],
+        signatures: &[Sm2Signature],
+    ) -> Vec<bool> {
+        use rayon::prelude::*;
+
+        let n = public_keys.len();
+        if n == 0 || n != messages.len() || n != signatures.len() {
+            return vec![];
+        }
+
+        // 每个签名独立并行验证
+        (0..n)
+            .into_par_iter()
+            .map(|i| Self::verify(&public_keys[i], messages[i], &signatures[i]))
+            .collect()
     }
 
     /// 批量验证 SM2 签名（GPU 加速）

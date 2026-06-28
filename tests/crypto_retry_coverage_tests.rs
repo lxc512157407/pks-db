@@ -88,7 +88,7 @@ fn crypto_retry_single_retry_then_ok() {
 fn crypto_retry_propagates_fatal_error_immediately() {
     // Arrange
     let calls = RefCell::new(0usize);
-    let fatal = PksError::CryptoError("致命错误-不可重试".to_string());
+    let _fatal = PksError::CryptoError("致命错误-不可重试".to_string());
 
     // Act
     let result: Result<i32, PksError> = crypto_retry(10, "测试-致命", || {

@@ -12,6 +12,7 @@
 #[cfg(feature = "sm2-pki")]
 mod der_util;
 mod encrypt;
+mod gpu_verify;
 mod key;
 #[cfg(feature = "sm2-pki")]
 mod pkcs8;
@@ -37,3 +38,5 @@ pub use pkcs8::{export_pkcs8_pem, import_pkcs8_pem};
 pub use spki::{export_spki_pem, import_spki_pem};
 /// SM2 数字签名
 pub use sign::Sm2Signature;
+/// GPU 批量验签（同公钥场景）
+pub use gpu_verify::batch_verify_same_pubkey_gpu;

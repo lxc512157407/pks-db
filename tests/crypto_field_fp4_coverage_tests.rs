@@ -131,7 +131,7 @@ fn fp4_sub_self_is_zero() {
 /// neg 将两个分量取负。
 #[test]
 fn fp4_neg_negates_both_components() {
-    let p = sm9_p();
+    let _p = sm9_p();
     let x = make_fp4(5, 3, 7, 2);
 
     let neg_x = x.neg();

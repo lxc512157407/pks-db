@@ -10,7 +10,6 @@
 
 use pks_db::crypto::big_int::U256;
 use pks_db::crypto::ec::{EcPoint, Sm2Curve, Sm9Curve, ec_add_affine};
-use pks_db::crypto::field::Fp;
 
 // ============================================================================
 // EcPoint 构造与查询

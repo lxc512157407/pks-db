@@ -303,7 +303,7 @@ fn dedup_index_insert_identical_text_is_duplicate() {
     };
     let mut idx = TextDedupIndex::new(cfg);
     idx.insert("the quick brown fox jumps over the lazy dog");
-    let (id, dup, dup_of) = idx.insert("the quick brown fox jumps over the lazy dog");
+    let (_id, dup, dup_of) = idx.insert("the quick brown fox jumps over the lazy dog");
     assert!(dup, "相同文本应判为重复");
     assert_eq!(dup_of, Some(1));
     assert!(!idx.is_empty());
@@ -314,7 +314,7 @@ fn dedup_index_insert_identical_text_is_duplicate() {
 fn dedup_index_insert_different_text_not_duplicate() {
     let mut idx = TextDedupIndex::new(OphConfig::default());
     idx.insert("hello world this is a test document");
-    let (id, dup, dup_of) = idx.insert("completely different content about science");
+    let (_id, dup, dup_of) = idx.insert("completely different content about science");
     assert!(!dup, "不同文本不应判为重复");
     assert_eq!(dup_of, None);
     assert_eq!(idx.len(), 2);

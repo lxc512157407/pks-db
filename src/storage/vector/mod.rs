@@ -37,7 +37,9 @@ mod crack_ivf;
 mod distance;
 mod distance_neon;
 mod engine_router;
-pub(crate) mod ensemble_bloom;
+// 铁律 17 §4：#[doc(hidden)] pub 暴露给集成测试
+#[doc(hidden)]
+pub mod ensemble_bloom;
 pub(crate) mod gptuner;
 mod gptuner_helpers;
 pub mod graph_gnn_rag;
@@ -60,7 +62,8 @@ pub(crate) mod semantic_cache;
 pub(crate) mod sq;
 mod store;
 pub(crate) mod svfusion;
-pub(crate) mod transql;
+#[doc(hidden)]
+pub mod transql;
 pub mod turbo_quant;
 pub(crate) mod vector_stream;
 mod vector_stream_helpers;
@@ -74,6 +77,9 @@ pub use engine_router::{EngineType, RouterConfig, VectorEngineRouter};
 pub use gptuner::{DatasetProfile, GPTuner, GPTunerConfig, GPTunerStats, TuningRecommendation};
 pub use graph_vector::{GraphEdge, GraphVectorIndex, GraphVectorNode, HybridQuery, HybridResult};
 pub use hnsw::{HnswConfig, HnswIndex, SearchBudget, VectorId};
+// 铁律 17 §4：暴露统计结构给集成测试（不污染 rustdoc）
+#[doc(hidden)]
+pub use hnsw::{FastHnswStats, RevisitingPgStats};
 pub use ivf_pq::{IvfPqConfig, IvfPqIndex};
 pub use ivf2::{AttrFilter, AttrValue, Ivf2Config, Ivf2Index};
 pub use litune::{

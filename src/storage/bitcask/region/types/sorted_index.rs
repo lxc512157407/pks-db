@@ -126,6 +126,11 @@ impl SortedFieldIndex {
         }
         let start = self.entries.partition_point(|(v, _)| *v < low);
         let end = self.entries.partition_point(|(v, _)| *v < high);
+        // 防御：low > high 时 start > end，切片会 panic。
+        // 半开区间 [low, high) 在 low >= high 时为空集，安全返回空。
+        if start >= end {
+            return vec![];
+        }
         self.entries[start..end]
             .iter()
             .map(|(_, ptr)| *ptr)

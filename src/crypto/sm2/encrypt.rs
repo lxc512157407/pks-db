@@ -136,17 +136,16 @@ pub fn sm2_ecdh(keypair: &Sm2KeyPair, peer_public: &EcPoint) -> [u8; 32] {
     hasher.finalize()
 }
 
-/// GPU 批量签名验证（stub）
+/// GPU 批量签名验证（多公钥场景）
+///
+/// 多公钥场景 tP 无法批量（每个 P 不同），暂用 CPU rayon 并行。
+/// 同公钥场景走 `Sm2KeyPair::batch_verify_same_pubkey`（含 GPU 路由）。
+/// 后续可扩展：GPU 算 sG 批量 + CPU 算 tP + 点加。
 #[cfg(feature = "gpu")]
 pub fn gpu_batch_verify(
     public_keys: &[EcPoint],
     messages: &[&[u8]],
     signatures: &[super::sign::Sm2Signature],
 ) -> Vec<bool> {
-    public_keys
-        .iter()
-        .zip(messages.iter())
-        .zip(signatures.iter())
-        .map(|((pk, msg), sig)| super::sign::Sm2Signature::verify(pk, msg, sig))
-        .collect()
+    super::sign::Sm2Signature::batch_verify_signatures_cpu(public_keys, messages, signatures)
 }

@@ -287,10 +287,11 @@ fn dry_run_result_six_errors_truncates_with_suffix() {
         "6 条应截断为 5 条 + 后缀 '+1 more': {}",
         msg
     );
-    // 前 5 条展示，第 6 条不展示
+    // 前 5 条展示，第 6 条不展示（join("; ") 仅在元素间插入分号，末尾无分号）
     for i in 1..=5 {
-        assert!(msg.contains(&format!("e{};", i)), "应展示 e{}: {}", i, msg);
+        assert!(msg.contains(&format!("e{}", i)), "应展示 e{}: {}", i, msg);
     }
+    assert!(!msg.contains("e6"), "第 6 条不应展示: {}", msg);
 }
 
 /// 10 条错误：后缀 "+5 more"。

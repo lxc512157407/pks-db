@@ -214,6 +214,23 @@ impl U256 {
         super::U512 { words: result }
     }
 
+    /// 256-bit 平方 → 512-bit。
+    ///
+    /// **决策**（2026-06-28，plan21 §6½ asm 层诊断后）：直接复用 mul_wide。
+    ///
+    /// 历史背景：曾尝试专用 sqr 公式（利用 a[i]*a[j] = a[j]*a[i] 对称性，10 次
+    /// 乘法 vs mul_wide 的 16 次）。但实测发现：
+    /// - 专用 sqr 版用 [u128; 8] 累加器（8 个独立 u128），编译器无法生成
+    ///   mul+adcx+adox 序列，实测 12ns。
+    /// - mul_wide 用行优先 + 单 carry chain，编译器优化为 5ns。
+    /// - 专用 sqr 反而比 mul_wide 慢 2.4x！多次尝试手写 carry chain 均引入正确性 bug。
+    ///
+    /// 结论：放弃 sqr_wide 的算术层优化（10 vs 16 次乘法），直接复用 mul_wide。
+    /// 后续若要进一步加速，需进入 asm! 层（参考 SM9 的 cios_bmi2.rs 路径）。
+    pub fn sqr_wide(&self) -> super::U512 {
+        self.mul_wide(self)
+    }
+
     /// 模 p 平方：(self^2) mod p
     pub fn sqr_mod(&self, p: &Self) -> Self {
         self.mul_mod(self, p)

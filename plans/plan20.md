@@ -908,6 +908,7 @@ cargo build --release --bin sm9_benchmark
 | 2026-06-24 | v3.18 | **Fp12Mont::cyclotomic_sqr 接入 final exp，性能结论撤回复核**。参考 snarkVM/arkworks-style Fp12-over-Fp6 cyclotomic square，映射 `(z0,z4,z3,z2,z1,z5)=(a.a,a.b,a.c,b.a,b.b,b.c)`，新增 `Fp12Mont::cyclotomic_sqr()`，并把 `final_exp_mont::cyclotomic_pow_mont` 的平方从普通 `sqr()` 改为 `cyclotomic_sqr()`。新增独立测试：对完整 pairing 产出的 GT 元素验证 `cyclotomic_sqr(x)==x.sqr()`。正确性：cyclotomic 等价测试、`sm9_pairing_correctness_tests`、`sm9_kat_tests` 通过。用户指出 v3.17/v3.18 benchmark 数字 100% 一样，复查发现 benchmark 输出链路存在可信度告警：临时把隔离 worktree 输出格式改成 3 位小数后，运行结果仍显示 1 位小数，说明可能执行了旧 binary/旧输出。故撤回"持平"性能判断；已将 benchmark 输出精度改为 3 位小数，后续需重建可信 benchmark 流程再测 |
 | 2026-06-24 | v3.19 | **Benchmark 可信度修复 + P1 落地确认 + 全链路配对对比基准**。修复 benchmark 流程：① 新增 `BENCH_BUILD_TAG` 标识确认输出来自当前编译；② 新增 `bench_verify_pairing_mont` 入口测验签真实热路径（Montgomery multi-miller + 预计算 line 表 + cyclotomic_sqr final exp），旧 `sm9_pairing`（普通域 Fp12 Miller）仅作对照。`cargo run --release` 100 次可信结果：R-ate配对(旧-普通域) med **1.936ms**，配对(Mont全链路) med **1.681ms（-13.2%）**，验签 med **1.845ms**，Session 重复 ID med **1.523ms**，签名 med **2.668ms**，加密 med **0.140ms**，解密 med **1.408ms**。根因复查：① v3.17/v3.18"100% 持平"确认为旧 binary 问题，实际 cyclotomic_sqr + Fp12Mont/Fp6Mont sqr 去重复已生效；② 底层 CIOS 纯 Rust ≈ Barrett（BMI2/ADX asm 三轮封死），Mont 全链路 -13.2% 收益全部来自算法层（cyclotomic_sqr + multi-miller 共享 sqr + 第二条 Miller 预计算 line 表）；③ §7.1 表格中"#1 固基 Miller 预计算表 -40~50% ⬜ 未开始"为旧标记，§7.2 修订版已确认 Ppub line 表 + P1/P2 fixed-base 加速表 + Montgomery line 求值均已落地（验签 5.7→1.845ms，相对 Fp6 基线 -67.6%）。修正 §7.1 状态表与 §7.2 修订路线对齐 |
 | 2026-06-24 | v3.20 | **conj 替代 cyclotomic inv + easy part 内联 + 2025 顶论调研 + 路线更新**。(1) `final_exp_hard` 中 `f_a3.inv()` 替换为 `f_a3.conj()`（cyclotomic subgroup 内 inv=conj），验签 1.845→**1.482ms（-19.7%）**，配对 1.681→**1.339ms（-20.3%）**，解密 -26.2%。(2) `final_exp_easy` 内联消除冗余 sqr（共享 a²、b²），验签 1.482→**1.459ms（-1.7%）**。(3) 调研 2025-2026 最新配对优化论文，新增 5 项 Miller loop 可行优化路线：#7 NAF 标量表示（add 步数 -33%）、#8 Miller doubling+addition 合并（Cai 2024）、#9 2P+Q 联合运算省 1 次乘法（EC -3.8~8.5%）、#10 Modified Jacobian Miller line 公式（Cai 2024）、#11 Knuth Power Tree 替代 cyclotomic_pow（arXiv:2504.02068）。(4) **移除 Residue check**：改变验证逻辑，不符合 GB/T 38635 国标，标记为 ❌ 不适用。(5) §7.2 路线表和执行顺序全面更新，§10 参考资料补充 3 篇新论文 |
+| 2026-06-27 | v3.21 | **gmsm Go+汇编深度对照 + SM9 后续优化路线**。基于 gmsm v0.44.0 源码 220 项技巧分析（`docs/research/gmsm_go_asm_analysis.md`），逐项对照 PKS-DB 实际源码验证。新增 §12：(1) 确认 11 项 SM9 优化已与 gmsm 对齐（G2 line 表、Cyclotomic、Frobenius、Multi-miller、Fp2 专用平方/求逆等）；(2) 发现 4 项 SM9 未覆盖机会——**SM9-O1 Fp 专用 Montgomery 平方**（最高优先级，当前 `montgomery_sqr_cios` 退化为 `mul(a,a)`，gmsm 用 10 limb-mult 专用平方公式 vs 16 乘法，级联 Fp2/Fp6/Fp12/cyclotomic，36→30 limb-mult 少 16.7%）、SM9-O2 Miller loop 延迟归约、SM9-O3 2p 预计算常量、SM9-O4 批量 cyclotomic 平方；(3) SM2/SM3/SM4 差距确认（SM2 缺 Solinas/Jacobian/fixed-base/完备加法，SM3 缺 AVX2 多块，SM4 缺 AES-NI），详细方案指向 plan21；(4) 整合优化优先级总表与执行顺序 |
 
 ---
 
@@ -965,5 +966,223 @@ cargo build --release --bin sm9_benchmark
 **状态**：✅ 已完成。Phase 1-3 安全落地优化全部完成。配对性能 -13.2%（Mont 全链路）。汇编路线封死（MULX/ADCX/ADOX 不适用）。与 gmsm (Go+asm) 仍有 3-8x 差距。NAF/Miller 合并等 5 项算法优化保留为远期专项。
 
 > **后续回归验收说明**：下次回归审核时，直接在本章节下方新增 `### 11.2 第 2 轮审核` 条目，不覆盖本次记录。
+
+---
+
+## 12. gmsm Go+汇编深度对照与 SM9 后续优化路线（2026-06-27）
+
+> **数据来源**：[`docs/research/gmsm_go_asm_analysis.md`](../docs/research/gmsm_go_asm_analysis.md)（gmsm v0.44.0，SM2/SM9/SM3/SM4/bigmod 共 220 项技巧全扫描）
+> **验证方式**：逐项对照 PKS-DB 实际源码（不只看文档声明），标注文件路径与行号
+> **范围**：SM9（plan20 主责）+ SM2/SM3/SM4 跨算法对照（指向 plan21）
+
+### 12.1 已确认对齐的 SM9 优化（无需再投入）
+
+经源码级验证，以下 gmsm 技巧已在 PKS-DB 中等价实现：
+
+| gmsm 技术 | PKS-DB 对应实现 | 验证位置 |
+|-----------|----------------|---------|
+| Word-by-Word Montgomery | `montgomery_mul_cios` 4-limb 展开版 | `montgomery/cios_core.rs` |
+| G2 预计算 line 表（77 entries） | `MillerLineTable` + `precompute_miller_lines` | `pairing/precomputed.rs` |
+| Cyclotomic square（Granger-Scott） | `Fp12Mont::cyclotomic_sqr` | `montgomery/types/fp12.rs` |
+| Frobenius 线性变换 | γ₁/γ₂/δ OnceLock 纯函数缓存 | `pairing/final_exp_mont.rs` |
+| NAF 标量（6u+2 NAF） | Miller loop NAF 表示 | `pairing/miller_loop.rs` |
+| Multi-Miller 合并 | `multi_miller_pairing` | `pairing/precomputed.rs` |
+| GF(p²) 专用平方（2 sqr + 1 mul） | `Fp2Mont::sqr` | `montgomery/types/fp2.rs` |
+| GF(p²) 共轭/范数求逆 | `Fp2Mont::inv`（norm = a²+2b²） | `montgomery/types/fp2.rs` |
+| GF(p²) Karatsuba 乘法（3 mul） | `Fp2Mont::mul` | `montgomery/types/fp2.rs` |
+| Cyclotomic inv = conj | `final_exp_hard` 中 `f_a3.conj()` | `pairing/final_exp_mont.rs` |
+| P1/P2 fixed-base 窗口表 | `SM9_P1_FIXED_BASE_TABLE` + P2 表 | `pairing/g1_scalar.rs` |
+
+### 12.2 SM9 未覆盖优化机会（4 项新发现）
+
+以下 4 项在 gmsm 中存在但在 PKS-DB 源码中尚未实现，按收益/风险排序：
+
+| 编号 | 优化项 | gmsm 实现 | PKS-DB 现状 | 预期收益 | 难度 | 优先级 |
+|------|--------|----------|------------|---------|------|--------|
+| **SM9-O1** | **Fp 专用 Montgomery 平方** | `gfpSqr`：10 次 limb-mult（6 非对角×2 + 4 对角） | `cios_core.rs:254-256`：`sqr = mul(a,a)`，走完整 CIOS | **Fp sqr ~1.3x；级联 Fp2/Fp6/Fp12** | 低 | ★★★★ |
+| **SM9-O2** | **Miller loop 延迟归约** | `mulLine` 不立即归一化 | `precomputed.rs:138-166`：每轮 `mul_by_line` 立即完整归约 | Miller loop ~5-10% | 中 | ★★★ |
+| **SM9-O3** | **2p 预计算常量** | `p2[:]` 预计算 2p limb | `u256.rs:155-191`：条件减法，无 2p | ~1% | 极低 | ★ |
+| **SM9-O4** | **批量 cyclotomic 平方** | `Cyclo6Squares` 批量版 | `final_exp_mont.rs:193-244`：每次独立 | final exp hard ~5% | 中 | ★★ |
+
+### 12.3 SM9-O1 深度分析：Fp 专用 Montgomery 平方（最高优先级）
+
+**现状确认**（源码级）：
+
+```rust
+// cios_core.rs:253-256 — 平方直接转发到乘法
+pub fn montgomery_sqr_cios(a: &U256, p: &U256) -> U256 {
+    montgomery_mul_cios(a, a, p)  // 走完整 4×4 CIOS
+}
+```
+
+当前每次 Fp 平方走完整 CIOS 乘法：4 轮 × (4 limb-mult a×b[i] + 1 m + 4 limb-mult p×m) = **36 次 limb-mult**。
+
+**gmsm 方案**（`bn256/gfp_amd64.s:8-179`，`gfpSqr`）：
+1. 计算 6 个非对角线积（a1a0, a2a1, a3a2, a2a0, a3a1, a3a0）
+2. 左移 1 位实现 ×2
+3. 加 4 个对角线积（a0², a1², a2², a3²）
+4. 然后 4 轮 Montgomery 约简
+
+总计：**10 次 limb-mult（平方）+ 20 次 limb-mult（REDC）= 30 次**，比当前 36 次少 **16.7%**。
+
+**纯 Rust 实现路径**（不需要汇编）：
+
+```
+sm9_montgomery_sqr_cios_dedicated(a, p):
+  1. T[8] = square_512(a)         // 10 次 64×64→128 乘法（利用 a=b 对称性）
+  2. T = montgomery_reduce(T)     // 4 轮 Word-by-Word REDC（20 次 limb-mult）
+  3. 条件减 p
+```
+
+`square_512` 利用对称性：256-bit 平方只需 C(4,2)+4 = 10 次部分积（vs 乘法 4×4=16 次），节省 37.5% 的乘法工作量。
+
+**级联效应**（关键收益来源）：
+
+| 层级 | 当前 sqr 成本 | Fp sqr 加速后 | 传导路径 |
+|------|-------------|-------------|---------|
+| Fp sqr | 36 limb-mult（mul(a,a)） | **~30 limb-mult** | 直接 |
+| Fp2Mont::sqr | 2×Fp_sqr + 1×Fp_mul | **直接受益** | `fp2.rs:95-106` |
+| cyclotomic_sqr | 3×Fp2_sqr + 3×Fp2_mul | **二次受益** | `fp12.rs:163-241` |
+| final_exp hard part | cyclotomic_pow_mont 内大量 sqr | **最终受益** | `final_exp_mont.rs:193-244` |
+
+**与 Phase 3G 封死结论的关系**：Phase 3G（§4.6）封死的是"用 MULX/ADCX/ADOX 指令替换 MUL/ADD"的**指令选择优化**——在 4-limb 规模下无收益。SM9-O1 是"**减少乘法次数**"的算法优化（36→30 limb-mult），与指令选择正交，不受 Phase 3G 结论约束。
+
+**风险评估**：低。平方公式是经典数学恒等式（对称矩阵性质），实现为纯 Rust 算术。但需注意 4-limb 规模下平方公式的 carry 管理开销可能吃掉部分收益——需 benchmark 验证。
+
+#### 12.3.1 SM9-O1 是否需要手写汇编救活？（2026-06-27 评估，封死）
+
+> **结论**：**不值得救活汇编**。SM9-O1 的 30%+ 收益全部来自算法层（少做 6 次 64×64 乘法），与指令选择正交。Phase 3G 的 batch-9 CIOS 实测（1.01x）已覆盖 SM9-O1 的核心场景，汇编在 4-limb 规模下无法超越 LLVM。
+
+**问题背景**：SM9-O1 改变了 Fp 平方的算法结构（从 mul(a,a) 变为专用平方公式），是否会动摇 Phase 3G 的汇编封死结论？
+
+**两个层面的分析**：
+
+| 层面 | 描述 | Phase 3G 结论 | SM9-O1 后是否改变 |
+|------|------|-------------|------------------|
+| **target_feature 提示** | 让 LLVM 自动用 MULX 编译 u128 乘法 | 1.00x（持平） | ❌ 不变——square_512 内每个 64×64→128 还是独立 u128 操作 |
+| **手写 square_512 + REDC 完整 asm!** | gmsm gfpSqr 式跨乘法 carry 管理 | batch-9 实测 1.01x | ❌ 不变——见下 |
+
+**关键证据：batch-9 CIOS 实测已覆盖此场景**
+
+Phase 3G 的 batch-9 路线（§4.6.1）实测连续 9 次 CIOS 的 MULX/ADX 汇编 vs Rust baseline，结果 **1.01x（15.7 vs 15.5 ns/op）**。
+
+SM9-O1 的 square_512 本质就是**连续 10 次 64×64 乘 + carry 累加**，计算量（10 次 mul）和结构（独立乘加 + REDC 约简）与 batch-9（9 次乘加 + REDC）几乎等价。batch-9 的 1.01x 是一个强有力的证据：**4-limb 规模下无论怎么组合 64×64 乘法，汇编都无法超过 LLVM 自动优化**。
+
+**为什么救不活的根因**（v2.10 日志已定位）：
+
+> "4×4 规模下 MULX 乘加链的 asm 边界开销（in/out 约束、指针装载）吃掉了 MULX 相对 MUL 的增益，LLVM 优化后的 Rust 已是该规模最优。"
+
+这个根因与"乘法次数"无关——无论做 16 次（当前 mul）还是 10 次（SM9-O1 专用平方），每次 64×64 乘法的 asm 边界开销都一样。算法层减少乘法次数的收益是纯增量（每次乘法省下来的就是净收益），但汇编对每次乘法本身没有增益。
+
+**REDC 占 60% 计算量，且已被封死**：
+
+| square 组成 | limb-mult 次数 | 占比 | 汇编收益（Phase 3G 实测） |
+|------------|---------------|------|------------------------|
+| square_512（部分积展开） | 10 | 40% | 理论 0-5%（batch-9 类比推断） |
+| REDC（4 轮 Word-by-Word） | 20 | 60% | **已实测封死**（1.00x / 1.01x） |
+| **合计** | 30 | 100% | 整体 <2% |
+
+即使 square_512 部分汇编有乐观 5% 收益，REDC 部分（占 60%）零收益，整体只有 2%。相对整个 SM9 配对（Fp sqr 只是其中一小部分），<0.5%。
+
+**量化决策表**：
+
+| 路径 | 预期收益 | 代价 | 结论 |
+|------|---------|------|------|
+| **纯 Rust SM9-O1** | **Fp sqr ~1.3x，级联全扩域** | 低——纯算法 | ✅ **推荐** |
+| SM9-O1 + 手写 square_512 asm | 在上面基础上 +0~2% | 高——丧失跨平台、高维护、运行时 CPU 检测 | ❌ ROI 极差 |
+| SM9-O1 + target_feature 提示 | 0%（Phase 3G 实测持平） | 无 | ⚠️ 可加但无意义 |
+
+**封死声明**：基于 Phase 3G batch-9 CIOS 实测数据（1.01x）+ square_512 / batch-9 结构等价性分析，**SM9-O1 的汇编路线正式封死**。如需 100% 确定，可补一轮 square_512 专用 asm benchmark，但 batch-9 数据已充分，不推荐投入。
+
+**实现步骤**：
+1. 在 `cios_core.rs` 新增 `montgomery_sqr_cios_dedicated(a, p)`：先 `square_512(a)` 再 REDC
+2. `square_512` 实现：10 次 `mul_u64` + carry 累加，输出 `[u64; 8]`
+3. REDC 复用现有 `montgomery_reduce` 逻辑（4 轮 Word-by-Word）
+4. KAT 验证：对随机 Fp 值验证 `sqr_dedicated(x) == sqr_via_mul(x)`
+5. Benchmark：100 次 micro-bench 对比 `montgomery_sqr_cios` vs `montgomery_sqr_cios_dedicated`
+
+### 12.4 SM9-O2 深度分析：Miller loop 延迟归约
+
+**现状**：Miller loop 每轮 `mul_by_line` 后 Fp12 累加器立即做完整 Montgomery 归约（条件减 p 到 [0,p) 范围）。gmsm 的 `mulLine` 允许系数保持"脏"状态（可达 2p~3p），延迟到必要时才归一化。
+
+**优化原理**：在 Miller loop 的 65 轮 double + 18 轮 add 中，每轮的 `sqr()` 和 `mul_by_line()` 内部都做条件减法。如果允许 Fp6/Fp2 系数在 [0, 2p) 范围内累积，只在 Miller loop 结束后做一次归约，可减少 ~83 次条件减法操作。
+
+**实现复杂度**：中等。需要引入"未归约"表示，或在现有 FpMont 上增加 `mul_lazy` / `sqr_lazy` 变体。风险在于确保所有中间运算的数值范围不超过 u64 承载能力（2p 的单个 limb 仍可容纳在 u64 内）。
+
+**预期收益**：Miller loop 总体 ~5-10%（条件减法不是 Miller loop 主瓶颈，但积少成多）。
+
+### 12.5 SM9-O3/O4 简述
+
+**SM9-O3（2p 预计算常量）**：gmsm 预计算 `p2 = 2p` 的 4 个 limb 值，Montgomery 约简时 `Y * p2` 用 2p 避免 +1 修正。当前 `u256.rs:155-191` 的 `add_mod`/`sub_mod` 用条件选择（mask + select），数据流安全但多一次 sub/add。引入 2p 可将 add_mod 改为单减法路径。收益极小（~1%），但实现极简（加 4 个 const）。
+
+**SM9-O4（批量 cyclotomic 平方）**：gmsm 的 `Cyclo6Squares` 支持连续 n 次平方的批量优化，减少中间归一化。当前 `cyclotomic_pow_mont` 逐位（2-bit 窗口）独立调用 `cyclotomic_sqr`。批量版可把连续的 square 链展开，省掉中间的 Montgomery 条件减法。预期 final exp hard part ~5%。
+
+### 12.6 SM2/SM3/SM4 差距确认（指向 plan21）
+
+经源码级验证，SM2/SM3/SM4 与 gmsm 的差距已在 [plan21.md](plan21.md) 中详细规划。gmsm 分析确认的关键差距：
+
+| 算法 | 最大差距 | gmsm 技术 | PKS-DB 现状 | plan21 对应 |
+|------|---------|----------|------------|------------|
+| **SM2** | **Fp mul 3-5x 慢** | Solinas 快速约简（零乘法） | 通用 `mul_wide + mod_reduce`（256 次条件减） | plan21 §3.7.1 P1 |
+| SM2 | 点加 ~5x 慢 | Jacobian mixed-add（0 inv） | 仿射 add（每次 1 次 `Fp::inv`） | plan21 §3.3 Phase C |
+| SM2 | kG 2-3x 慢 | 固定基 6-bit Booth 窗口表 | 朴素 256-bit double-and-add | plan21 §3.2 Phase B |
+| SM2 | 完备加法不可用 | Renes-Costello-Batina (a=−3) | RCB 转录错误已禁用，回退仿射（非常量时间） | plan21 §6½ F4 |
+| **SM3** | ~0.7-0.9x（最小） | AVX2 8 块并行 | 标量单块 | plan21 §5 |
+| SM3 | 微差距 | T_j rotl 预计算表 | 每轮重算 `rotl32(t, j%32)` | plan21 §5.3 |
+| **SM4** | 68-128x 慢 | AES-NI 仿射等价（AESENCLAST） | bitsliced GF(2⁸) 求逆（恒时但慢） | plan21 §3.7.2 P2 |
+| SM4 | 同上 | GFNI 2 指令路径 | 无 | 远期 |
+| SM4 | 50-70x 慢（fallback） | T-table 预计算 S-box+L | 每轮现场 `transform_t` | plan21 §4.3 Phase B |
+
+> **SM4 安全权衡**：PKS-DB 的 bitsliced 路径是**安全优先**设计（恒时、抗 cache-timing）。AES-NI 路径在支持 AES-NI 的 CPU 上也是硬件恒时的，两者安全性等价，但 bitsliced 的跨平台性更好。plan21 的决策是：保留 bitsliced 为默认，新增 AES-NI 为可选加速路径。
+
+### 12.7 整合后的 SM9 优化优先级总表
+
+综合 §7.2 已有路线与 §12.2 新发现，更新优先级：
+
+| 排名 | 优化项 | 来源 | 预期收益 | 难度 | 状态 |
+|------|--------|------|---------|------|------|
+| **1** | **SM9-O1 Fp 专用 Montgomery 平方** | §12.2 gmsm 对照 | **Fp sqr ~1.3x，级联全扩域** | 低 | ⬜ **新增最高优先** |
+| 2 | #7 NAF 标量表示 Miller loop | §7.2 顶论 | Miller add 步数 -33% | 中 | ⬜ |
+| 3 | #9 2P+Q 联合运算 | §7.2 顶论 | EC 运算 -3.8~8.5% | 低 | ⬜ |
+| 4 | #11 Knuth Power Tree | §7.2 顶论 | GT 幂优于 2-bit 窗口 | 中 | ⬜ |
+| **5** | **SM9-O4 批量 cyclotomic 平方** | §12.2 gmsm 对照 | final exp hard ~5% | 中 | ⬜ |
+| **6** | **SM9-O2 Miller loop 延迟归约** | §12.2 gmsm 对照 | Miller loop ~5-10% | 中 | ⬜ |
+| 7 | #8 Miller doubling+add 合并 | §7.2 顶论 | 减少独立步数 | 中 | ⬜ |
+| 8 | #10 Modified Jacobian line | §7.2 顶论 | Miller EC 变便宜 | 高 | ⬜ |
+| **9** | **SM9-O3 2p 预计算常量** | §12.2 gmsm 对照 | ~1% | 极低 | ⬜ |
+| ✅ | Cyclotomic square + conj inv | §7.2 | 已完成 | — | ✅ |
+| ✅ | 固定基 Miller 预计算表 | §7.2 | 已完成 | — | ✅ |
+| ✅ | Multi-Miller 合并验签 | §7.2 | 已完成 | — | ✅ |
+| ✅ | Fp6 Karatsuba | §7.2 | 已完成（收益低） | — | ✅ |
+| ❌ | 汇编 MULX/ADCX/ADOX | §4.6 | 封死 | — | ❌ |
+| ❌ | Residue check | §7.2 | 不符合国标 | — | ❌ |
+
+**推荐执行顺序**：
+
+```
+第一批（纯 Rust 算法优化，低风险）:
+  SM9-O1  Fp 专用 Montgomery 平方     →  Fp sqr ~1.3x，级联 Fp2/Fp6/Fp12/cyclotomic
+  SM9-O3  2p 预计算常量               →  ~1%，零风险速赢
+  #9      2P+Q 联合运算              →  EC -3.8~8.5%
+
+第二批（Miller loop 结构优化，中风险）:
+  #7      NAF 标量表示               →  Miller add 步数 -33%
+  SM9-O2  Miller loop 延迟归约       →  ~5-10%
+
+第三批（final exp 优化，中风险）:
+  #11     Knuth Power Tree           →  GT 幂优于 2-bit 窗口
+  SM9-O4  批量 cyclotomic 平方        →  ~5%
+```
+
+### 12.8 gmsm 启示总结
+
+gmsm 的核心优势不是"汇编更快"，而是"**算法正确 + 汇编锦上添花**"：
+1. **全程 Montgomery 域**——不需要域转换
+2. **专用平方 / Solinas 约简**——减少乘法次数
+3. **长 carry chain**——汇编跨乘法+约简交错
+
+PKS-DB 的正确路径（已在 Phase 3F/H 验证）：**先做算法优化（cyclotomic/multi-miller/fixed-base/SM9-O1 专用平方），汇编只是可选加速器且已在 4-limb 规模封死**。
+
+SM9-O1（Fp 专用平方）是当前唯一在 Fp 底层层级的未覆盖算法优化，是追赶 gmsm Fp 性能差距的最后一块算法拼图。
 
 ---

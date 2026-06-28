@@ -14,14 +14,16 @@ use std::collections::HashMap;
 
 /// DSQP 数学运算符 (>, >=, <, <=, =, !=) → 内部 $ 运算符 ($gt, $gte, $lt, $lte, $eq, $ne)
 /// 已是 $ 格式的原样保留，兼容两种格式混合使用。
-pub(crate) fn translate_filters(filters: &HashMap<String, Value>) -> HashMap<String, Value> {
+#[doc(hidden)]
+pub fn translate_filters(filters: &HashMap<String, Value>) -> HashMap<String, Value> {
     filters
         .iter()
         .map(|(k, v)| (k.clone(), translate_filter_value(v)))
         .collect()
 }
 
-pub(crate) fn translate_filter_value(v: &Value) -> Value {
+#[doc(hidden)]
+pub fn translate_filter_value(v: &Value) -> Value {
     match v {
         Value::Object(map) => {
             // 逻辑运算符 $and/$or/$nor：递归翻译嵌套元素
@@ -89,7 +91,8 @@ pub(crate) fn translate_filter_value(v: &Value) -> Value {
 // ════════════════════════════════════════════════════════════════════
 
 /// ["name", "age", "orders.amount"] → {"<main_table>": ["name", "age"], "orders": ["amount"]}
-pub(crate) fn parse_select(select: &[Value], main_table: &str) -> HashMap<String, Vec<String>> {
+#[doc(hidden)]
+pub fn parse_select(select: &[Value], main_table: &str) -> HashMap<String, Vec<String>> {
     let mut fields: HashMap<String, Vec<String>> = HashMap::new();
     for item in select {
         if let Some(s) = item.as_str() {
@@ -117,7 +120,8 @@ pub(crate) fn parse_select(select: &[Value], main_table: &str) -> HashMap<String
 //  聚合函数解析
 // ════════════════════════════════════════════════════════════════════
 
-pub(crate) fn parse_agg_func(s: &str) -> AggregateFunction {
+#[doc(hidden)]
+pub fn parse_agg_func(s: &str) -> AggregateFunction {
     match s.to_lowercase().as_str() {
         "count" => AggregateFunction::Count,
         "count_distinct" => AggregateFunction::CountDistinct,
@@ -133,7 +137,8 @@ pub(crate) fn parse_agg_func(s: &str) -> AggregateFunction {
 //  Legacy 操作解析（全 60 个内部操作的向后兼容）
 // ════════════════════════════════════════════════════════════════════
 
-pub(crate) fn parse_legacy_operation(op_str: &str) -> Result<DsqpOperation, String> {
+#[doc(hidden)]
+pub fn parse_legacy_operation(op_str: &str) -> Result<DsqpOperation, String> {
     match op_str.to_lowercase().as_str() {
         "select" => Ok(DsqpOperation::Select),
         "insert" => Ok(DsqpOperation::Insert),
