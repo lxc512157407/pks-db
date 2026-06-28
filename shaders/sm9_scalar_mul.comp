@@ -115,10 +115,10 @@ void mul32(uint a, uint b, out uint hi, out uint lo) {
     uint b_lo=b&0xFFFFu, b_hi=b>>16u;
     uint p0=a_lo*b_lo, p1=a_lo*b_hi, p2=a_hi*b_lo, p3=a_hi*b_hi;
     uint mid=p1+(p0>>16u);
-    mid=mid+p2;
-    if(mid<p1) p3+=0x10000u;
-    lo=(mid<<16u)|(p0&0xFFFFu);
-    hi=p3+(mid>>16u);
+    uint mid2=mid+p2;
+    if(mid2<mid) p3+=0x10000u;
+    lo=(mid2<<16u)|(p0&0xFFFFu);
+    hi=p3+(mid2>>16u);
 }
 
 // 256-bit modular multiplication (a*b) mod p
@@ -146,16 +146,33 @@ void mod_mul(uint a0,uint a1,uint a2,uint a3,uint a4,uint a5,uint a6,uint a7,
         p[i+8]=carry;
     }
 
-    // reduce high 256 bits
-    uint h0=p[8],h1=p[9],h2=p[10],h3=p[11],h4=p[12],h5=p[13],h6=p[14],h7=p[15];
-    for(int iter=0;iter<256;iter++){
-        if(!u256_gte(h0,h1,h2,h3,h4,h5,h6,h7, P0,P1,P2,P3,P4,P5,P6,P7)) break;
-        u256_sub(h0,h1,h2,h3,h4,h5,h6,h7, P0,P1,P2,P3,P4,P5,P6,P7, h0,h1,h2,h3,h4,h5,h6,h7);
+    // 512-bit long division 约简（明显正确版，v6，与 sm2_scalar_mul.comp 同源）
+    // 数学：T = p[0..16] 是 512-bit little-endian 乘积，bit 511 = p[15] bit31.
+    //       R 初值 = 0，从 bit 511 到 bit 0 共 512 次迭代，每次 R = (R<<1)|bit.
+    //       循环不变式：每次迭代开始时 R < P.
+    // 注意：本文件 P0-P7 仍是 SM2 曲线参数（整个文件为 SM2 shader 复制品），
+    //       此修复仅保证 mod_mul 算法正确，SM9 实际参数需另行修正（技术债务）。
+    uint R0=0u,R1=0u,R2=0u,R3=0u,R4=0u,R5=0u,R6=0u,R7=0u;
+    for(int wi=15; wi>=0; wi--){
+        uint wv=p[uint(wi)];
+        for(int bi=31;bi>=0;bi--){
+            uint b=(wv>>uint(bi))&1u;
+            uint cy=R7>>31;
+            R7=(R7<<1)|(R6>>31);R6=(R6<<1)|(R5>>31);
+            R5=(R5<<1)|(R4>>31);R4=(R4<<1)|(R3>>31);
+            R3=(R3<<1)|(R2>>31);R2=(R2<<1)|(R1>>31);
+            R1=(R1<<1)|(R0>>31);R0=(R0<<1)|b;
+            if(cy!=0u){
+                u256_sub(R0,R1,R2,R3,R4,R5,R6,R7,P0,P1,P2,P3,P4,P5,P6,P7,R0,R1,R2,R3,R4,R5,R6,R7);
+                if(u256_gte(R0,R1,R2,R3,R4,R5,R6,R7,P0,P1,P2,P3,P4,P5,P6,P7)){
+                    u256_sub(R0,R1,R2,R3,R4,R5,R6,R7,P0,P1,P2,P3,P4,P5,P6,P7,R0,R1,R2,R3,R4,R5,R6,R7);
+                }
+            } else if(u256_gte(R0,R1,R2,R3,R4,R5,R6,R7,P0,P1,P2,P3,P4,P5,P6,P7)){
+                u256_sub(R0,R1,R2,R3,R4,R5,R6,R7,P0,P1,P2,P3,P4,P5,P6,P7,R0,R1,R2,R3,R4,R5,R6,R7);
+            }
+        }
     }
-
-    mod_add(p[0],p[1],p[2],p[3],p[4],p[5],p[6],p[7],
-            h0,h1,h2,h3,h4,h5,h6,h7,
-            r0,r1,r2,r3,r4,r5,r6,r7);
+    r0=R0;r1=R1;r2=R2;r3=R3;r4=R4;r5=R5;r6=R6;r7=R7;
 }
 
 // mod_inv only used ONCE at the end (Jacobian -> affine)
@@ -213,7 +230,9 @@ void jac_double(
 
     uint S0,S1,S2,S3,S4,S5,S6,S7;
     mod_mul(X0,X1,X2,X3,X4,X5,X6,X7, Y2_0,Y2_1,Y2_2,Y2_3,Y2_4,Y2_5,Y2_6,Y2_7, S0,S1,S2,S3,S4,S5,S6,S7);
-    // S = 2*S (mod_add self)
+    // S = 4*X*Y^2（EFD dbl-1998-cmo-2 的 D），需翻倍 2 次.
+    // 修复: 原代码只翻倍 1 次得 2*X*Y^2（铁律 8 同源 bug）.
+    mod_add(S0,S1,S2,S3,S4,S5,S6,S7, S0,S1,S2,S3,S4,S5,S6,S7, S0,S1,S2,S3,S4,S5,S6,S7);
     mod_add(S0,S1,S2,S3,S4,S5,S6,S7, S0,S1,S2,S3,S4,S5,S6,S7, S0,S1,S2,S3,S4,S5,S6,S7);
 
     // M = 3*X^2 + a*Z^4
@@ -256,7 +275,9 @@ void jac_double(
     uint Y4_0,Y4_1,Y4_2,Y4_3,Y4_4,Y4_5,Y4_6,Y4_7;
     mod_mul(Y2_0,Y2_1,Y2_2,Y2_3,Y2_4,Y2_5,Y2_6,Y2_7, Y2_0,Y2_1,Y2_2,Y2_3,Y2_4,Y2_5,Y2_6,Y2_7, Y4_0,Y4_1,Y4_2,Y4_3,Y4_4,Y4_5,Y4_6,Y4_7);
     uint Y8_0,Y8_1,Y8_2,Y8_3,Y8_4,Y8_5,Y8_6,Y8_7;
+    // 修复 v6 jac_double bug: Y8 应该是 8*Y^4（与 sm2_scalar_mul.comp 同源 bug，铁律 8 一并修复）
     mod_add(Y4_0,Y4_1,Y4_2,Y4_3,Y4_4,Y4_5,Y4_6,Y4_7, Y4_0,Y4_1,Y4_2,Y4_3,Y4_4,Y4_5,Y4_6,Y4_7, Y8_0,Y8_1,Y8_2,Y8_3,Y8_4,Y8_5,Y8_6,Y8_7);
+    mod_add(Y8_0,Y8_1,Y8_2,Y8_3,Y8_4,Y8_5,Y8_6,Y8_7, Y8_0,Y8_1,Y8_2,Y8_3,Y8_4,Y8_5,Y8_6,Y8_7, Y8_0,Y8_1,Y8_2,Y8_3,Y8_4,Y8_5,Y8_6,Y8_7);
     mod_add(Y8_0,Y8_1,Y8_2,Y8_3,Y8_4,Y8_5,Y8_6,Y8_7, Y8_0,Y8_1,Y8_2,Y8_3,Y8_4,Y8_5,Y8_6,Y8_7, Y8_0,Y8_1,Y8_2,Y8_3,Y8_4,Y8_5,Y8_6,Y8_7);
 
     mod_sub(md0,md1,md2,md3,md4,md5,md6,md7, Y8_0,Y8_1,Y8_2,Y8_3,Y8_4,Y8_5,Y8_6,Y8_7, RY0,RY1,RY2,RY3,RY4,RY5,RY6,RY7);

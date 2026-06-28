@@ -256,6 +256,9 @@ impl DsqpExecutor {
     }
 
     /// B12: 构建单个补偿请求（快照优先，其次用户定义）
+    ///
+    /// B12fix: 快照是 JSON 数组（Vec<HashMap> 序列化）。update 补偿需要单个
+    /// Object 作为 data + 主键 filters 定位行；insert/delete 补偿可接受数组 data。
     fn build_compensation_request(
         &self,
         req: &DsqpRequest,
@@ -268,11 +271,20 @@ impl DsqpExecutor {
             let reverse_op = Self::reverse_operation_for_snapshot(
                 step.map(|s| s.operation.as_str()).unwrap_or("update"),
             );
+            let table = step.map(|s| s.table.clone()).unwrap_or_default();
+
+            // update 补偿需要 Object data + id filters；其他操作用原始数组快照
+            let (data, filters) = if matches!(reverse_op, DsqpOperation::Update) {
+                Self::extract_snapshot_row_for_update(snap)
+            } else {
+                (snap.clone(), HashMap::new())
+            };
+
             Ok(Some(DsqpRequest {
                 operation: reverse_op,
-                table: step.map(|s| s.table.clone()).unwrap_or_default(),
-                data: snap.clone(),
-                filters: HashMap::new(),
+                table,
+                data,
+                filters,
                 ..Default::default()
             }))
         } else if let Some(comp) = req.compensations.get(comp_name) {
@@ -286,6 +298,25 @@ impl DsqpExecutor {
         } else {
             Ok(None) // 无快照也无补偿，跳过
         }
+    }
+
+    /// B12fix: 从快照数组提取第一行作为 update 补偿的 data，
+    /// 并从该行提取 id 字段作为 filters（定位行）。
+    /// 快照格式为 [{ "id": ..., "field": ... }, ...]（capture_saga_snapshot 产出）。
+    fn extract_snapshot_row_for_update(
+        snap: &serde_json::Value,
+    ) -> (serde_json::Value, HashMap<String, serde_json::Value>) {
+        if let Some(arr) = snap.as_array()
+            && let Some(first) = arr.first()
+        {
+            // 用 id 字段定位行（PKS-DB 绝大多数表用 id 做主键）
+            let filters = first
+                .get("id")
+                .map(|id| HashMap::from([("id".to_string(), id.clone())]))
+                .unwrap_or_default();
+            return (first.clone(), filters);
+        }
+        (snap.clone(), HashMap::new())
     }
 }
 

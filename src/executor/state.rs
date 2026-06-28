@@ -297,7 +297,9 @@ impl DsqpExecutor {
     }
 
     /// 鑾峰彇浜嬪姟寮€濮嬫椂闂存槧灏勭殑寮曠敤
-    pub(crate) fn txn_start_times(&self) -> &RwLock<HashMap<String, std::time::Instant>> {
+    /// 铁律 17 §4：#[doc(hidden)] pub 暴露给集成测试（TTL 超时路径测试需注入旧时间戳）
+    #[doc(hidden)]
+    pub fn txn_start_times(&self) -> &RwLock<HashMap<String, std::time::Instant>> {
         &self.txn_start_times
     }
 

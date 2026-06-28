@@ -10,13 +10,15 @@ use super::super::ec::Sm9Curve;
 use super::super::field::Fp2;
 
 /// 从十六进制字符串解析 U256
-pub(crate) fn u256_from_hex(hex: &str) -> U256 {
+#[doc(hidden)]
+pub fn u256_from_hex(hex: &str) -> U256 {
     let bytes = hex_to_bytes(hex);
     U256::from_bytes_be(&bytes).unwrap_or(U256::ZERO)
 }
 
 /// 十六进制字符串转字节
-fn hex_to_bytes(hex: &str) -> Vec<u8> {
+#[doc(hidden)]
+pub fn hex_to_bytes(hex: &str) -> Vec<u8> {
     let hex = hex.strip_prefix("0x").unwrap_or(hex);
     let mut bytes = Vec::with_capacity(hex.len() / 2);
     let mut i = 0;
@@ -36,6 +38,7 @@ fn hex_to_bytes(hex: &str) -> Vec<u8> {
 // A-57 / CV-2-4: 完整 hash-to-G2 仍需按 GM/T 0044-2016 §5.4.3 重做。
 // 为保持 deprecated `hash_to_g2` 的编译兼容性，这里保留占位 sqrt，
 // 不允许把该路径接入任何密码学操作。
-pub(crate) fn fp2_sqrt(_v: &Fp2, _curve: &Sm9Curve) -> Option<Fp2> {
+#[doc(hidden)]
+pub fn fp2_sqrt(_v: &Fp2, _curve: &Sm9Curve) -> Option<Fp2> {
     None
 }

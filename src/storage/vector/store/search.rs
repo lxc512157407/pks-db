@@ -63,7 +63,8 @@ impl VectorStore {
             .collect()
     }
 
-    pub(crate) fn compute_search_params(
+    #[doc(hidden)]
+    pub fn compute_search_params(
         &mut self,
         _query: &[f32],
         k: usize,
@@ -126,7 +127,8 @@ impl VectorStore {
         (ef_search, batch_factor, nprobe, cache_limit)
     }
 
-    pub(crate) fn execute_search(
+    #[doc(hidden)]
+    pub fn execute_search(
         &mut self,
         query: &[f32],
         k: usize,
@@ -178,7 +180,8 @@ impl VectorStore {
         self.router.search_with_ef(query, k, ef_search)
     }
 
-    pub(crate) fn post_search_feedback(
+    #[doc(hidden)]
+    pub fn post_search_feedback(
         &mut self,
         query: &[f32],
         k: usize,

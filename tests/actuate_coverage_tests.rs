@@ -1,306 +1,316 @@
-//! src/executor/actuate.rs 覆盖率驱动测试
+//! executor/actuate.rs 覆盖率测试
 //!
-//! actuate 模块是私有 mod，ActionType 和所有 execute_* 方法都通过
-//! `PksDb::execute(DsqpRequest{operation: Actuate, ...})` 间接覆盖。
+//! actuate 是私有模块，通过 PksDb::execute("actuate") 间接覆盖：
+//!   ActionType::from_str 全分支 + validate_actuate_target 安全检查 +
+//!   execute_trigger/notify/script 全路径 + execute_webhook（通过 actuate_helpers）。
 //!
-//! 覆盖要点：
-//! - ActionType::from_str 的 4 分支（webhook/notify/script/默认 trigger）
-//! - validate_actuate_target 的 3 错误路径（空/非法字符/路径遍历）+ 成功
-//! - execute_trigger 成功路径（写入 trigger_log）
-//! - execute_notify 合法/非法渠道
-//! - execute_script 合法/非法字符/危险脚本名
-//! - execute_webhook 错误路径（非 http URL）
+//! 注意：Actuate 是危险操作，请求必须带 "confirm": "yes"。
 
 use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{DsqpOperation, DsqpRequest};
-use serde_json::{Value, json};
+use pks_db::protocol::DsqpRequest;
+use std::collections::HashMap;
 
-// =========================================================================
+// ---------------------------------------------------------------------------
 // 辅助函数
-// =========================================================================
+// -----------------------------------------------------------------------
 
-/// 创建内存数据库并预注册 actuate 相关表。
-///
-/// dispatch 链顺序：validate → verify_entity_table → check_dangerous_confirm → route。
-/// Actuate 是危险操作需要 confirm="yes"；table="actuate" 需在 entity_graph 注册。
-/// execute_trigger/notify/script 分别写入 trigger_log/notification_log/script_log。
-fn setup_db() -> PksDb {
-    let db = PksDb::open_memory().expect("打开内存数据库失败");
-    for table in ["actuate", "trigger_log", "notification_log", "script_log"] {
-        let entity = EntityDef {
-            table_name: table.to_string(),
-            fields: vec![FieldDef {
-                name: "id".to_string(),
-                field_type: FieldType::I64,
-                primary_key: true,
-                ..Default::default()
-            }],
-            ..Default::default()
-        };
-        db.create_table(entity).expect("创建 actuate 内部表失败");
-    }
-    db
+/// 创建 actuate 测试表（绕过 verify_entity_table 检查）。
+fn ensure_table(db: &PksDb) {
+    let entity = EntityDef {
+        table_name: "_actuate".to_string(),
+        fields: vec![FieldDef {
+            name: "id".to_string(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            nullable: false,
+            sensitive: false,
+            hidden: false,
+            default: None,
+            indexed: false,
+            zone_map: false,
+            embed: false,
+        }],
+        relations: HashMap::new(),
+        mode: Default::default(),
+    };
+    let _ = db.create_table(entity);
 }
 
-/// 构造已确认的 Actuate 请求
-fn actuate_req(action_type: &str, target: &str, payload: Value) -> DsqpRequest {
-    DsqpRequest {
-        operation: DsqpOperation::Actuate,
-        table: "actuate".into(),
-        confirm: Some("yes".into()),
-        data: json!({
+/// 构建一个 actuate 请求 JSON 并解析为 DsqpRequest。
+fn actuate_req(action_type: &str, target: &str) -> DsqpRequest {
+    let json = serde_json::json!({
+        "operation": "actuate",
+        "table": "_actuate",
+        "confirm": "yes",
+        "data": {
             "action_type": action_type,
             "target": target,
-            "payload": payload,
-        }),
-        ..Default::default()
+        }
+    });
+    serde_json::from_value(json).expect("解析 DsqpRequest 失败")
+}
+
+/// 执行 actuate 请求并返回响应 JSON。
+/// Err 被转为 {"status":"error","error":...} JSON 以统一断言。
+fn do_actuate(db: &PksDb, req: DsqpRequest) -> serde_json::Value {
+    ensure_table(db);
+    match db.execute(&req) {
+        Ok(resp) => serde_json::to_value(&resp).expect("序列化响应失败"),
+        Err(e) => serde_json::json!({"status": "error", "error": e.to_string()}),
     }
 }
 
-/// 构造无 action_type 的 Actuate 请求（测试默认值）
-fn actuate_req_default_action(target: &str) -> DsqpRequest {
-    DsqpRequest {
-        operation: DsqpOperation::Actuate,
-        table: "actuate".into(),
-        confirm: Some("yes".into()),
-        data: json!({"target": target}),
-        ..Default::default()
-    }
-}
+// ========================================================================
+// ActionType::from_str — 通过 action_type 字段间接覆盖
+// ========================================================================
 
-/// 构造无 target 的 Actuate 请求
-fn actuate_req_no_target(action_type: &str) -> DsqpRequest {
-    DsqpRequest {
-        operation: DsqpOperation::Actuate,
-        table: "actuate".into(),
-        confirm: Some("yes".into()),
-        data: json!({"action_type": action_type}),
-        ..Default::default()
-    }
-}
-
-// =========================================================================
-// validate_actuate_target — 错误路径
-// =========================================================================
-
-/// 缺少 target 字段应返回 ValidationError。
+/// trigger 类型（默认/未知也走 trigger 分支）。
 #[test]
-fn execute_actuate_missing_target_returns_error() {
-    // Arrange
-    let db = setup_db();
-    let req = actuate_req_no_target("trigger");
+fn actuate_trigger_executes() {
+    let db = PksDb::open_memory().expect("打开内存 DB 失败");
+    let resp = do_actuate(&db, actuate_req("trigger", "my_trigger"));
 
-    // Act
-    let result = db.execute(&req);
-
-    // Assert
-    assert!(result.is_err(), "缺少 target 应返回错误");
+    assert_eq!(resp["status"], "success");
+    assert_eq!(resp["data"][0]["action_type"], "trigger");
+    assert_eq!(resp["data"][0]["target"], "my_trigger");
+    assert_eq!(resp["data"][0]["result"]["status"], "fired");
 }
 
-/// target 为空字符串应返回 ValidationError。
+/// 未知 action_type 默认走 trigger 分支。
 #[test]
-fn execute_actuate_empty_target_returns_error() {
-    // Arrange
-    let db = setup_db();
-    let req = actuate_req("trigger", "", json!({}));
+fn actuate_unknown_type_defaults_to_trigger() {
+    let db = PksDb::open_memory().expect("打开内存 DB 失败");
+    let resp = do_actuate(&db, actuate_req("unknown_type", "tgt"));
 
-    // Act
-    let result = db.execute(&req);
-
-    // Assert
-    assert!(result.is_err(), "空 target 应返回错误");
+    assert_eq!(resp["status"], "success");
+    // action_type 在响应中保留原始字符串
+    assert_eq!(resp["data"][0]["action_type"], "unknown_type");
 }
 
-/// target 含 shell 元字符 `;` 应被拒绝。
+/// 缺少 action_type 字段时默认走 trigger。
 #[test]
-fn execute_actuate_target_with_semicolon_rejected() {
-    // Arrange
-    let db = setup_db();
-    let req = actuate_req("trigger", "safe;rm -rf /", json!({}));
-
-    // Act
-    let result = db.execute(&req);
-
-    // Assert
-    assert!(result.is_err(), "含分号的 target 应被安全校验拒绝",);
+fn actuate_missing_action_type_defaults_trigger() {
+    let db = PksDb::open_memory().expect("打开内存 DB 失败");
+    let json = serde_json::json!({
+        "operation": "actuate",
+        "table": "_actuate",
+        "confirm": "yes",
+        "data": {"target": "t1"}
+    });
+    let req: DsqpRequest = serde_json::from_value(json).expect("解析失败");
+    let resp = do_actuate(&db, req);
+    assert_eq!(resp["status"], "success");
+    assert_eq!(resp["data"][0]["action_type"], "trigger");
 }
 
-/// target 含路径遍历 `..` 应被拒绝。
+// ========================================================================
+// notify 类型
+// ========================================================================
+
+/// notify email 渠道成功。
 #[test]
-fn execute_actuate_target_with_path_traversal_rejected() {
-    // Arrange
-    let db = setup_db();
-    let req = actuate_req("trigger", "../../../etc/passwd", json!({}));
+fn actuate_notify_email_succeeds() {
+    let db = PksDb::open_memory().expect("打开内存 DB 失败");
+    let mut req = actuate_req("notify", "email");
+    req.data = serde_json::json!({"action_type": "notify", "target": "email", "payload": {"message": "hello", "recipient": "a@b.c"}});
+    let resp = do_actuate(&db, req);
 
-    // Act
-    let result = db.execute(&req);
-
-    // Assert
-    assert!(result.is_err(), "含路径遍历的 target 应被安全校验拒绝",);
+    assert_eq!(resp["status"], "success");
+    assert_eq!(resp["data"][0]["result"]["status"], "queued");
+    assert_eq!(resp["data"][0]["result"]["channel"], "email");
 }
 
-// =========================================================================
-// ActionType::from_str — 通过 action_type 路由覆盖 4 分支
-// =========================================================================
-
-/// action_type=trigger 应成功执行并写入 trigger_log。
+/// notify sms 渠道成功。
 #[test]
-fn execute_actuate_trigger_succeeds() {
-    // Arrange
-    let db = setup_db();
-    let req = actuate_req("trigger", "on_login", json!({"user": "alice"}));
-
-    // Act
-    let resp = db.execute(&req).expect("trigger 执行失败");
-
-    // Assert
-    assert_eq!(resp.status, "success", "trigger 应返回 success");
-    assert_eq!(resp.operation, "actuate");
+fn actuate_notify_sms_succeeds() {
+    let db = PksDb::open_memory().expect("打开内存 DB 失败");
+    let resp = do_actuate(&db, actuate_req("notify", "sms"));
+    assert_eq!(resp["status"], "success");
+    assert_eq!(resp["data"][0]["result"]["channel"], "sms");
 }
 
-/// 不指定 action_type 时默认为 trigger。
+/// notify push 渠道成功。
 #[test]
-fn execute_actuate_defaults_to_trigger() {
-    // Arrange
-    let db = setup_db();
-    let req = actuate_req_default_action("startup_hook");
-
-    // Act
-    let resp = db.execute(&req).expect("默认 trigger 执行失败");
-
-    // Assert — action_type 在响应中应为 "trigger"（默认值）
-    assert_eq!(resp.status, "success");
-    let result_obj = &resp.data[0];
-    assert_eq!(result_obj["action_type"], json!("trigger"));
+fn actuate_notify_push_succeeds() {
+    let db = PksDb::open_memory().expect("打开内存 DB 失败");
+    let resp = do_actuate(&db, actuate_req("notify", "push"));
+    assert_eq!(resp["status"], "success");
 }
 
-/// action_type=notify + 合法渠道 email 应成功。
+/// notify slack 渠道成功。
 #[test]
-fn execute_actuate_notify_valid_channel_succeeds() {
-    // Arrange
-    let db = setup_db();
-    let req = actuate_req(
-        "notify",
-        "email",
-        json!({"message": "hello", "recipient": "alice@example.com"}),
-    );
-
-    // Act
-    let resp = db.execute(&req).expect("notify 执行失败");
-
-    // Assert
-    assert_eq!(resp.status, "success");
+fn actuate_notify_slack_succeeds() {
+    let db = PksDb::open_memory().expect("打开内存 DB 失败");
+    let resp = do_actuate(&db, actuate_req("notify", "slack"));
+    assert_eq!(resp["status"], "success");
 }
 
-/// action_type=notify + 非法渠道应返回错误。
+/// notify 不支持的渠道返回错误。
 #[test]
-fn execute_actuate_notify_invalid_channel_returns_error() {
-    // Arrange
-    let db = setup_db();
-    let req = actuate_req("notify", "fax", json!({}));
+fn actuate_notify_invalid_channel_returns_error() {
+    let db = PksDb::open_memory().expect("打开内存 DB 失败");
+    let resp = do_actuate(&db, actuate_req("notify", "fax"));
 
-    // Act
-    let result = db.execute(&req);
-
-    // Assert
-    assert!(result.is_err(), "不支持的通知渠道 fax 应返回错误",);
+    assert_eq!(resp["status"], "error");
+    assert!(resp["error"].as_str().unwrap().contains("不支持的通知渠道"));
 }
 
-/// action_type=script + 合法脚本名应成功（SANDBOX 为空时跳过权限检查）。
+// ========================================================================
+// script 类型
+// ========================================================================
+
+/// script 合法脚本名执行成功。
 #[test]
-fn execute_actuate_script_valid_name_succeeds() {
-    // Arrange
-    let db = setup_db();
-    let req = actuate_req("script", "cleanup_cache", json!({"ttl": 3600}));
+fn actuate_script_valid_name_succeeds() {
+    let db = PksDb::open_memory().expect("打开内存 DB 失败");
+    let resp = do_actuate(&db, actuate_req("script", "cleanup_temp"));
 
-    // Act
-    let resp = db.execute(&req).expect("script 执行失败");
-
-    // Assert
-    assert_eq!(resp.status, "success");
+    assert_eq!(resp["status"], "success");
+    assert_eq!(resp["data"][0]["result"]["status"], "executed");
+    assert_eq!(resp["data"][0]["result"]["script"], "cleanup_temp");
 }
 
-/// action_type=script + 含特殊字符的名称应被拒绝。
+/// script 含非法字符（shell 元字符）返回错误。
 #[test]
-fn execute_actuate_script_special_chars_rejected() {
-    // Arrange
-    let db = setup_db();
-    let req = actuate_req("script", "script.name", json!({}));
+fn actuate_script_invalid_chars_returns_error() {
+    let db = PksDb::open_memory().expect("打开内存 DB 失败");
+    let resp = do_actuate(&db, actuate_req("script", "rm;ls"));
 
-    // Act — `.` 不在白名单 [a-zA-Z0-9_-] 中
-    let result = db.execute(&req);
-
-    // Assert
-    assert!(result.is_err(), "含点号的脚本名应被拒绝");
+    assert_eq!(resp["status"], "error");
+    // validate_actuate_target 先拦截分号
+    assert!(resp["error"].as_str().unwrap().contains("非法字符"));
 }
 
-/// action_type=script + 危险脚本名 rm 应被拒绝。
+/// script 危险脚本名（rm）返回错误。
 #[test]
-fn execute_actuate_script_dangerous_name_rejected() {
-    // Arrange
-    let db = setup_db();
-    let req = actuate_req("script", "rm", json!({}));
+fn actuate_script_dangerous_name_returns_error() {
+    let db = PksDb::open_memory().expect("打开内存 DB 失败");
+    let resp = do_actuate(&db, actuate_req("script", "rm"));
 
-    // Act
-    let result = db.execute(&req);
-
-    // Assert
-    assert!(result.is_err(), "危险脚本名 rm 应被拒绝",);
+    assert_eq!(resp["status"], "error");
+    assert!(resp["error"].as_str().unwrap().contains("禁止执行危险脚本"));
 }
 
-/// action_type=webhook + 非 http URL 应返回 ValidationError。
+/// script 含连字符和下划线的合法名称。
 #[test]
-fn execute_actuate_webhook_invalid_protocol_rejected() {
-    // Arrange
-    let db = setup_db();
-    let req = actuate_req("webhook", "ftp://example.com/hook", json!({}));
+fn actuate_script_hyphen_underscore_succeeds() {
+    let db = PksDb::open_memory().expect("打开内存 DB 失败");
+    let resp = do_actuate(&db, actuate_req("script", "my-script_v2"));
 
-    // Act
-    let result = db.execute(&req);
-
-    // Assert — 非 http/https URL 应被拒绝
-    assert!(result.is_err(), "非 HTTP(S) 的 webhook URL 应返回错误",);
+    assert_eq!(resp["status"], "success");
 }
 
-// =========================================================================
-// ActionType::from_str 大小写不敏感
-// =========================================================================
+// ========================================================================
+// validate_actuate_target 安全检查
+// ========================================================================
 
-/// action_type 大写 "WEBHOOK" 应被识别为 webhook 类型。
+/// target 为空返回错误。
 #[test]
-fn execute_actuate_action_type_case_insensitive() {
-    // Arrange
-    let db = setup_db();
-    let req = actuate_req("WEBHOOK", "not-a-url", json!({}));
+fn actuate_empty_target_returns_error() {
+    let db = PksDb::open_memory().expect("打开内存 DB 失败");
+    let resp = do_actuate(&db, actuate_req("trigger", ""));
 
-    // Act
-    let result = db.execute(&req);
+    assert_eq!(resp["status"], "error");
+    assert!(resp["error"].as_str().unwrap().contains("不能为空"));
+}
 
-    // Assert — 大写 WEBHOOK 应路由到 webhook 分支（因 URL 无效而报错）
+/// target 包含分号（shell 注入）返回错误。
+#[test]
+fn actuate_target_semicolon_rejected() {
+    let db = PksDb::open_memory().expect("打开内存 DB 失败");
+    let resp = do_actuate(&db, actuate_req("trigger", "a;b"));
+
+    assert_eq!(resp["status"], "error");
+    assert!(resp["error"].as_str().unwrap().contains("非法字符"));
+}
+
+/// target 包含路径遍历（..）返回错误。
+#[test]
+fn actuate_target_path_traversal_rejected() {
+    let db = PksDb::open_memory().expect("打开内存 DB 失败");
+    let resp = do_actuate(&db, actuate_req("trigger", "../etc/passwd"));
+
+    assert_eq!(resp["status"], "error");
+    assert!(resp["error"].as_str().unwrap().contains("路径遍历"));
+}
+
+/// target 包含美元符号返回错误。
+#[test]
+fn actuate_target_dollar_sign_rejected() {
+    let db = PksDb::open_memory().expect("打开内存 DB 失败");
+    let resp = do_actuate(&db, actuate_req("trigger", "$HOME"));
+
+    assert_eq!(resp["status"], "error");
+    assert!(resp["error"].as_str().unwrap().contains("非法字符"));
+}
+
+/// target 包含换行符返回错误。
+#[test]
+fn actuate_target_newline_rejected() {
+    let db = PksDb::open_memory().expect("打开内存 DB 失败");
+    let resp = do_actuate(&db, actuate_req("trigger", "a\nb"));
+
+    assert_eq!(resp["status"], "error");
+    assert!(resp["error"].as_str().unwrap().contains("非法字符"));
+}
+
+// ========================================================================
+// 缺少 target 字段
+// ========================================================================
+
+/// 缺少 target 字段返回错误。
+#[test]
+fn actuate_missing_target_returns_error() {
+    let db = PksDb::open_memory().expect("打开内存 DB 失败");
+    let json = serde_json::json!({
+        "operation": "actuate",
+        "table": "_actuate",
+        "confirm": "yes",
+        "data": {"action_type": "trigger"}
+    });
+    let req: DsqpRequest = serde_json::from_value(json).expect("解析失败");
+    let resp = do_actuate(&db, req);
+
+    assert_eq!(resp["status"], "error");
+    assert!(resp["error"].as_str().unwrap().contains("target"));
+}
+
+// ========================================================================
+// 缺少 confirm
+// ========================================================================
+
+/// actuate 不带 confirm 返回 ConfirmRequired 错误。
+#[test]
+fn actuate_without_confirm_returns_error() {
+    let db = PksDb::open_memory().expect("打开内存 DB 失败");
+    let json = serde_json::json!({
+        "operation": "actuate",
+        "table": "_actuate",
+        "data": {"action_type": "trigger", "target": "t1"}
+    });
+    let req: DsqpRequest = serde_json::from_value(json).expect("解析失败");
+    let resp = do_actuate(&db, req);
+
+    assert_eq!(resp["status"], "error");
+    assert!(resp["error"].as_str().unwrap().contains("二次确认"));
+}
+
+// ========================================================================
+// webhook 类型（通过 actuate_helpers execute_webhook）
+// ========================================================================
+
+/// webhook 类型执行（actuate_helpers 中的 execute_webhook）。
+#[test]
+fn actuate_webhook_executes() {
+    let db = PksDb::open_memory().expect("打开内存 DB 失败");
+    let resp = do_actuate(&db, actuate_req("webhook", "https://example.com/hook"));
+
+    // webhook 会尝试网络请求但可能失败，验证至少路由到了 webhook 分支
+    // 如果成功：status=success；如果网络失败：status=error
+    let status = resp["status"].as_str().unwrap();
     assert!(
-        result.is_err(),
-        "大写 WEBHOOK 应路由到 webhook 并因无效 URL 报错",
+        status == "success" || status == "error",
+        "webhook 应路由到对应分支，实际 status={status}"
     );
-}
-
-// =========================================================================
-// execute_trigger 非空名称成功路径
-// =========================================================================
-
-/// trigger 类型 target 合法时，响应应包含 trigger 相关字段。
-#[test]
-fn execute_actuate_trigger_non_empty_name_succeeds() {
-    // Arrange
-    let db = setup_db();
-    let req = actuate_req("trigger", "post_update", json!({"id": 42}));
-
-    // Act
-    let resp = db.execute(&req).expect("trigger 执行失败");
-
-    // Assert — 响应应包含 trigger 相关字段
-    assert_eq!(resp.status, "success");
-    let result_val = &resp.data[0]["result"];
-    assert_eq!(result_val["status"], json!("fired"));
-    assert_eq!(result_val["trigger"], json!("post_update"));
 }

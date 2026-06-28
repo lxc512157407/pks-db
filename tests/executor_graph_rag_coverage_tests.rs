@@ -385,3 +385,81 @@ fn graph_rag_search_default_top_k_is_10() {
     let found = resp.data[0]["total_found"].as_u64().unwrap_or(0);
     assert!(found <= 10, "默认 top_k=10，结果数应 ≤ 10");
 }
+
+// ============================================================
+// 补充覆盖：kg_graphs 已存在图时写入三元组（L54-62）
+// ============================================================
+
+/// 先建立 KG 图再插入 GraphRAG 文档时，抽取的三元组应写入已存在的 KG 图
+/// （覆盖 graph_rag.rs L54 `if let Some(graph) = kg.get_mut(...)` 的 Some 分支）。
+#[test]
+fn graph_rag_insert_writes_triples_to_existing_kg_graph() {
+    let exec = make_executor();
+
+    // Arrange — 先通过 kg_add_triple 在 kg_graphs 中为 table 'kg1' 创建图
+    let kg_req = DsqpRequest {
+        table: "kg1".into(),
+        subject: Some("InitSubject".into()),
+        predicate: Some("initPredicate".into()),
+        object: Some("InitObject".into()),
+        data: json!({}),
+        ..Default::default()
+    };
+    exec.execute_kg_add_triple(&kg_req)
+        .expect("创建 KG 图应成功");
+
+    // Act — 插入 GraphRAG 文档，此时 kg_graphs 已有 'kg1'，走 Some 分支写入三元组
+    let insert_req = make_request(
+        "kg1",
+        json!({"doc_id": 1, "text": "Alice works at Acme Corp in Beijing."}),
+    );
+    let resp = exec
+        .execute_graph_rag_insert(&insert_req)
+        .expect("插入应成功");
+
+    // Assert — 抽取成功即证明走完 L54-62 写入循环
+    assert_eq!(resp.status, "success");
+    let entity_count = resp.data[0]["entity_count"].as_u64().unwrap_or(0);
+    assert!(
+        entity_count > 0,
+        "应抽取到实体，实际: {}",
+        entity_count
+    );
+}
+
+// ============================================================
+// 补充覆盖：批量搜索跳过非字符串 query（L200）
+// ============================================================
+
+/// 批量搜索应跳过非字符串 query，仅处理字符串类型（覆盖 L200 if let Some 分支筛选）。
+#[test]
+fn graph_rag_batch_search_skips_non_string_entries() {
+    let exec = make_executor();
+    insert_doc(&exec, "mixed", 1, "Rust programming language guide.");
+
+    // Arrange — 混合类型 queries：只有 2 个字符串，其余 4 个非字符串应被跳过
+    let req = make_request(
+        "mixed",
+        json!({"queries": ["Rust", 12345, null, true, {"a": 1}, "language"], "top_k": 3}),
+    );
+
+    // Act
+    let resp = exec
+        .execute_graph_rag_batch_search(&req)
+        .expect("批量搜索应成功");
+
+    // Assert — 只有 2 个字符串 query 被处理
+    assert_eq!(resp.status, "success");
+    let data = &resp.data[0];
+    let results = data["batch_results"]
+        .as_array()
+        .expect("batch_results 应为数组");
+    assert_eq!(
+        results.len(),
+        2,
+        "应仅处理 2 个字符串 query，实际: {}",
+        results.len()
+    );
+    // total_queries 反映原始数组长度（L248 queries.len()）
+    assert_eq!(data["total_queries"], json!(6));
+}

@@ -54,10 +54,14 @@ impl BitcaskBackend {
                 },
             )
         } else {
+            // 行不存在时按 schema 构造空行：field_names 与 values 必须等长，
+            // 否则后续 Row::set 会按 field 索引写入 values 导致越界 panic。
+            let names = get_field_names(table, &self.entity_graph_arc());
+            let values = names.iter().map(|_| CompactValue::Null).collect();
             Row {
                 key,
-                field_names: get_field_names(table, &self.entity_graph_arc()),
-                values: SmallVec::new(),
+                field_names: names,
+                values,
             }
         };
 
@@ -174,10 +178,14 @@ impl BitcaskBackend {
                 },
             )
         } else {
+            // 行不存在时按 schema 构造空行：field_names 与 values 必须等长，
+            // 否则后续 Row::set/Row::get_mut 按索引访问 values 会越界 panic。
+            let names = get_field_names(table, &self.entity_graph_arc());
+            let values = names.iter().map(|_| CompactValue::Null).collect();
             Row {
                 key,
-                field_names: get_field_names(table, &self.entity_graph_arc()),
-                values: SmallVec::new(),
+                field_names: names,
+                values,
             }
         };
 

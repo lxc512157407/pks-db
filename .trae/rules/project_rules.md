@@ -636,6 +636,76 @@ cargo duplicates --threshold 80 --min-lines 5 src/
 - 禁止把 `saga_journal_5.jsonl` 等运行时日志入库根目录（已被 `.gitignore` 拦截）
 - 禁止把 `cov_output.txt`、`llvm-cov-report.txt` 等工具输出丢根目录
 
+### 铁律 29 详解：测试闭环完整性强制
+
+**触发背景（2026-06-29 诊断）**：项目设计了完整的四阶段测试 skill（coverage → test-quality-hardening → mutation-testing-runner → fuzz-harness-builder），但实际执行中，测试 agent 普遍只走完阶段 1（覆盖率补充）就标记完成。9642 个测试中 57% 是 coverage 类 happy-path 测试，proptest 不变量测试占比仅 17%，fuzz 完全缺失。100% 覆盖率 ≠ 安全，happy-path 全绿 ≠ 无 bug——断裂点在于没有铁律强制 agent 走完后续阶段。
+
+**原则**：覆盖率达标只是起点，不是终点。
+
+**四阶段闭环**（顺序执行，不可跳过）：
+
+| 阶段 | skill（`.trae/skills/`） | 职责 | 强制模块 |
+|------|--------------------------|------|---------|
+| 1 广度补充 | coverage-driven / 手动 | 补 0%/<100% 模块覆盖率 | 全部 |
+| 2 深度加固 | test-quality-hardening | proptest 不变量 ≥3 + 边界 + 错误路径 + KAT | 全部 |
+| 3 变异验证 | mutation-testing-runner | cargo-mutants 改源码，验证测试真能抓 bug | protocol/*（运算符密集代码） |
+| 4 模糊测试 | fuzz-harness-builder | cargo-fuzz 随机输入找 crash/panic | protocol/* 解析器 |
+
+**模块路由规则**：
+
+| 模块路径 | 必走阶段 | 理由 |
+|---------|---------|------|
+| `crypto/*` | 1 + 2（含 KAT + proptest ≥3） | 密码学 bug 代价最高；**豁免阶段 3**（cargo-mutants 对 Fp2/U256 自定义类型方法调用无效，49/49 unviable；proptest 群律不变量提供等价或更强的验证） |
+| `protocol/*`（解析器/校验器） | 1 + 2 + 3 + 4 | 外部输入入口，攻击面 |
+| `storage/*`（核心数据结构） | 1 + 2（+ 3 可选） | 数据完整性 |
+| `config/*`、`ffi/*` | 1（阶段 2 可选） | 逻辑简单 |
+
+**crypto 豁免阶段 3 的依据**（2026-06-29 实测）：cargo-mutants 27.1.0 对 `src/crypto/sm9/g2.rs` 产生 49 个变异，全部 unviable（编译失败）。原因是密码学代码大量使用 `Fp2::mul_mod()`/`U256::add_mod()` 等方法调用，cargo-mutants 默认变异器只替换算术运算符（`+`→`-`）和常量，对方法调用无能为力。proptest 群律不变量（结合律/交换律/逆元律/闭包性）从数学层面提供了比变异测试更强的验证。
+
+**触发机制**：测试 agent 完成阶段 1（覆盖率达标）后，**不是结束**，而是依次调用对应阶段的项目级 skill。调用方式：读取 `.trae/skills/<skill-name>/SKILL.md` 并按其流程执行。
+
+**完成标记规则**（test-willing.md）：
+- 标记 `✅ 已完成` 前，必须附上走过的阶段（如"阶段 1-2 完成"）
+- 只完成阶段 1 的，标记 `覆盖率达标，待加固`，**禁止标记 ✅ 已完成**
+- `protocol/*` 阶段 3 mutation score < 90% 的，禁止标记完成
+- 阶段 4 发现 crash 未修复的 protocol 模块，禁止标记完成
+
+**各阶段核心动作速查**：
+
+| 阶段 | 必做项 | 验证标准 |
+|------|--------|---------|
+| 2 步骤 A | grep `let _` / `let _x`，消灭构造即覆盖 | 无"构造即覆盖"测试 |
+| 2 步骤 B | 补边界：0/MAX/空/超界/溢出 | 每个 pub fn 边界覆盖 |
+| 2 步骤 C | 补 proptest ≥3：roundtrip + 代数律 + never-panic | proptest! 块 ≥3 |
+| 2 步骤 F | crypto 数学函数 KAT ≥2 组国标向量 | 对照 GB/T 标准附录 |
+| 3 | cargo-mutants 变异，missed=0 | mutation score ≥90% |
+| 4 | cargo-fuzz smoke run 60s，无 crash | crash 固化为回归测试 |
+
+**CI 自动化**（`.github/workflows/ci.yml`，长期目标）：
+```yaml
+- name: Check test closure completeness (铁律 29)
+  run: |
+    # 扫描 test-willing.md，标记为"✅ 已完成"的 crypto/protocol 模块
+    # 必须包含"阶段 2"或"阶段 1-3"等字样
+    # 否则视为未走完闭环，阻断 PR
+    grep '✅ 已完成' tests/test-willing.md | while read line; do
+      echo "$line" | grep -qE '阶段 [2-4]' || {
+        module=$(echo "$line" | awk '{print $2}')
+        # 仅对 crypto/protocol 强制
+        echo "$module" | grep -qE 'crypto/|protocol/' && {
+          echo "::error::铁律 29 违规: $module 只完成阶段1，未走完测试闭环"
+          exit 1
+        }
+      }
+    done
+```
+
+**关键禁止**：
+- 禁止只做覆盖率测试就标记 crypto/protocol 模块为"已完成"
+- 禁止跳过 proptest 不变量测试（阶段 2 步骤 C）
+- 禁止用 happy-path 测试替代变异验证（阶段 3）
+- 禁止把"覆盖率 100%"等同于"测试完成"
+
 
 ## 测试命令
 - 编译检查：`cargo check --lib`
@@ -667,6 +737,6 @@ cargo duplicates --threshold 80 --min-lines 5 src/
 
 > **本规则自 Plan 1（配置系统与错误处理）实施之日起强制执行。所有 CI 阻断、代码 Review 均以此为准。**
 >
-> 铁律 2/3/15/16/17/18/19/20/21/22/25/28 已同步到 CI 自动化检查脚本，人眼 review 仅作补充，不作唯一保障。
+> 铁律 2/3/15/16/17/18/19/20/21/22/25/28/29 已同步到 CI 自动化检查脚本或项目级 skill，人眼 review 仅作补充，不作唯一保障。
 >
 > 铁律 21（注释密度，含原铁律 4）和 22（代码重复度）可通过 `cargo public-api` + `jscpd` 自动检测，Plan 7 CI 脚本必须包含这两项检查。

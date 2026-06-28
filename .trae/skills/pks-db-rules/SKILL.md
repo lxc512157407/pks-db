@@ -1,6 +1,6 @@
 ---
 name: "pks-db-rules"
-description: "PKS-DB 项目开发规则和铁律。在编写、修改、审查 PKS-DB 代码时必须调用此技能。"
+description: "PKS-DB 项目开发规则和铁律。在编写、修改、审查 PKS-DB 代码，或执行测试任务（生成测试、补测试、写测试代码、覆盖率补充、覆盖率驱动测试）时必须调用此技能。包含测试四阶段闭环（铁律 29）：覆盖率→深度加固→变异验证→模糊测试。任何覆盖率测试完成后必须进入阶段 2 加固。"
 ---
 
 # PKS-DB 项目开发规则
@@ -365,6 +365,32 @@ pks-db/
 2. 环境变量存在则覆盖 TOML 值（类型转换 + 错误处理）
 3. 环境变量值非法时返回 `PksError::ConfigError`，不静默回退
 
+### 铁律二十九：测试闭环完整性强制
+
+**原则**：覆盖率达标（阶段 1）只是起点，不是终点。100% 覆盖率 ≠ 安全，happy-path 全绿 ≠ 无 bug。所有测试必须走完四阶段闭环。
+
+**四阶段闭环**（顺序执行，不可跳过）：
+
+| 阶段 | skill | 职责 | 强制模块 |
+|------|-------|------|---------|
+| 1 广度补充 | coverage-driven / 手动 | 补 0%/<100% 模块覆盖率 | 全部 |
+| 2 深度加固 | test-quality-hardening | proptest 不变量 ≥3 + 边界 + 错误路径 + KAT | 全部 |
+| 3 变异验证 | mutation-testing-runner | cargo-mutants 故意改源码，验证测试能抓 bug | protocol/*（运算符密集代码） |
+| 4 模糊测试 | fuzz-harness-builder | cargo-fuzz 随机输入找 crash/panic | protocol/* 解析器 |
+
+**模块路由规则**：
+- `crypto/*` → 必走阶段 2（含 KAT + proptest 不变量 ≥3）。**豁免阶段 3**（cargo-mutants 对 Fp2/U256 自定义类型方法调用无效，49/49 unviable；proptest 群律不变量提供等价或更强的验证）
+- `protocol/*`（解析器/校验器）→ 必走阶段 2 + 3 + 4
+- `storage/*`（核心数据结构）→ 必走阶段 2（+ 阶段 3 可选）
+- `config/*`、`ffi/*` → 阶段 2 可选
+
+**触发机制**：测试 agent 完成阶段 1 后，必须依次调用对应阶段的项目级 skill（见 `.trae/skills/`）。
+
+**完成标记规则**：
+- test-willing.md 标记 `✅ 已完成` 前，必须附上走过的阶段（如"阶段 1-2 完成"）
+- 只完成阶段 1 的，标记 `覆盖率达标，待加固`，**禁止标记 ✅ 已完成**
+- `protocol/*` 阶段 3 mutation score < 90% 的，禁止标记完成
+
 ---
 
 ## 事务模式
@@ -523,12 +549,32 @@ docs/
 
 ---
 
-## 测试规范
+## 测试闭环流程（铁律 29 强制）
 
-### 单元测试
+> **覆盖率达标只是起点。** 完整测试闭环 = 广度补充 + 深度加固 + 变异验证 + 模糊测试。
+> 各阶段 skill 定义见 `.trae/skills/` 目录。
+
+### 阶段 1：覆盖率补充（广度）
 - 每个模块必须有对应的测试
-- 测试覆盖率目标：>80%
+- 覆盖率目标：>80%（达标后进入阶段 2，不是结束）
 - 运行测试：`cargo test --lib <module_name>`
+
+### 阶段 2：深度加固（test-quality-hardening skill，强制）
+覆盖率达标后，调用 `.trae/skills/test-quality-hardening` skill 执行 7 步加固：
+- 步骤 A：消灭"构造即覆盖"（grep `let _`）
+- 步骤 B：补关键边界盲区（0/MAX/空/超界）
+- 步骤 C：补 proptest 不变量 **≥3**（roundtrip / 代数律 / never-panic）
+- 步骤 F：crypto 模块补 KAT（每个数学函数 ≥2 组国标向量）
+
+### 阶段 3：变异验证（mutation-testing-runner skill，crypto/protocol 强制）
+加固完成后，对 crypto/* 和 protocol/* 调用 `.trae/skills/mutation-testing-runner`：
+- cargo-mutants 故意改源码 → 测试能否抓
+- mutation score ≥90% 才算合格
+
+### 阶段 4：模糊测试（fuzz-harness-builder skill，protocol/解析器强制）
+对 protocol/* 解析器调用 `.trae/skills/fuzz-harness-builder`：
+- cargo-fuzz 随机输入 → 找 panic/crash
+- 发现的 crash 固化为回归测试
 
 ### 性能测试
 - 使用 criterion 进行基准测试

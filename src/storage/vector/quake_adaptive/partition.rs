@@ -110,10 +110,16 @@ impl QuakePartitionManager {
         actions
     }
 
-    /// 获取最热的分区（查询最多）
+    /// 获取最热的分区（大分区中查询最多）
+    ///
+    /// 与 `coldest_partition` 对称：只考虑 `vector_count >= merge_size_threshold` 的分区，
+    /// 即"足够大、值得维护高质量索引"的分区。当所有分区都是小分区时返回 None，
+    /// 使 `select_partition_aware` 的冷分区降级分支可达。
     pub fn hottest_partition(&self) -> Option<usize> {
         self.partition_stats
             .iter()
+            // 过滤掉小分区：只有大分区（达到 merge 阈值）才可能是"热分区"候选
+            .filter(|(_, s)| s.vector_count >= self.merge_size_threshold)
             .max_by_key(|(_, s)| s.query_count)
             .map(|(id, _)| *id)
     }

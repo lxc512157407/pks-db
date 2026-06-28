@@ -14,7 +14,8 @@
 //! 依赖配对的正常路径测试部分 `#[ignore]`）
 
 pub mod g2;
-mod g2_helpers;
+#[doc(hidden)]
+pub mod g2_helpers;
 pub mod hash;
 mod key;
 mod pairing;
@@ -46,6 +47,9 @@ pub use pairing::{g2_frobenius_p, g2_frobenius_p2_neg};
 pub use pairing::{g1_generator, scalar_mul_p1_public, scalar_mul_p1_secret_window};
 /// SM9 点加法
 pub use pairing::ec_add;
+/// Jacobian 射影坐标类型（测试可见，铁律17 方案2）
+#[doc(hidden)]
+pub use pairing::jacobian::{G1Jacobian, G2Jacobian};
 /// SM9 椭圆曲线标量乘法
 pub use pairing::scalar_mul_ec;
 /// SM9 标量乘法（使用默认曲线参数）

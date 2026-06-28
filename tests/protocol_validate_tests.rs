@@ -262,10 +262,11 @@ fn validate_filter_array_nesting_exceeds_max_returns_error() {
 
 #[test]
 fn validate_filter_mixed_object_array_nesting_ok_at_boundary() {
-    // Object/Array 交替嵌套，深度恰好 4
+    // Object/Array 交替嵌套，深度恰好 4（leaf 在 current=4 处，4 > 4 为 false）
+    // root(0):Object → a(1):Array → elem(2):Object → b(3):Array → "ok"(4)
     let mut req = valid_select();
     req.filters
-        .insert("mix".into(), json!({"a": [{"b": [{"c": "ok"}]}]}));
+        .insert("mix".into(), json!({"a": [{"b": ["ok"]}]}));
     assert!(validate_request_default(&req).is_ok());
 }
 

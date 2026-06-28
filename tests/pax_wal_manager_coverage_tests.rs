@@ -638,3 +638,104 @@ fn wal_append_batch_then_replay() {
     assert_eq!(count, expect_count);
     assert_eq!(keys, vec![1, 2, 3, 4]);
 }
+
+// ─── 补充：错误传播与边界 ──────────────────────────────────────
+
+/// wal_replay apply_fn 返回 Err 时应传播错误（B86 修复验证）
+#[test]
+fn wal_replay_propagates_apply_fn_error() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let m = PaxWalManager::new_with_wal(tmp.path()).expect("new_with_wal");
+
+    m.wal_append("err_table", 1, insert_op()).expect("append");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+
+    let result = m.wal_replay(|_table, _key, _op| {
+        Err(std::io::Error::new(std::io::ErrorKind::Other, "simulated apply failure"))
+    });
+    assert!(result.is_err(), "apply_fn 错误应传播，不应静默吞没");
+}
+
+/// wal_append_batch 空列表返回 last_lsn=0
+#[test]
+fn wal_append_batch_empty_returns_zero() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let m = PaxWalManager::new_with_wal(tmp.path()).expect("new_with_wal");
+
+    let lsn = m.wal_append_batch(vec![]).expect("empty batch");
+    assert_eq!(lsn, 0, "空 batch last_lsn 应为初始值 0");
+}
+
+/// wal_append_batch 有订阅者时每条记录触发通知
+#[test]
+fn wal_append_batch_with_subscribers_notifies_all() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut m = PaxWalManager::new_with_wal(tmp.path()).expect("new_with_wal");
+    let sub = Arc::new(TestSubscriber::new());
+    m.subscribe(sub.clone());
+
+    m.wal_append_batch(vec![
+        ("batch_sub".to_string(), 1, insert_op()),
+        ("batch_sub".to_string(), 2, PaxWalOp::Delete),
+    ])
+    .expect("batch with subscribers");
+
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(
+        sub.count() >= 2,
+        "batch 中每条记录应触发通知，got {}",
+        sub.count()
+    );
+}
+
+// ─── 订阅者 panic 隔离（catch_unwind 路径 L40-42）─────────────
+
+/// panic 订阅者：on_change 总是 panic
+struct PanickingSubscriber;
+impl ChangeSubscriber for PanickingSubscriber {
+    fn on_change(&self, _notification: &ChangeNotification) {
+        panic!("simulated subscriber panic");
+    }
+}
+
+/// 单个 panic 订阅者不影响 WAL 写入与进程稳定性
+/// 覆盖 notify_subscribers_async 内 catch_unwind .is_err() → tracing::error! 分支
+#[test]
+fn panicking_subscriber_does_not_break_wal_append() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut m = PaxWalManager::new_with_wal(tmp.path()).expect("new_with_wal");
+    m.subscribe(Arc::new(PanickingSubscriber));
+
+    // panic 被捕获，wal_append 正常返回非零 LSN
+    let lsn = m
+        .wal_append("panic_table", 1, insert_op())
+        .expect("wal_append with panicking subscriber");
+    assert!(lsn > 0, "panic 订阅者不应阻断 WAL 写入");
+
+    // 等待后台线程执行 catch_unwind
+    std::thread::sleep(std::time::Duration::from_millis(50));
+
+    // 进程仍存活，后续写入正常
+    let lsn2 = m
+        .wal_append("panic_table", 2, PaxWalOp::Delete)
+        .expect("second append");
+    assert!(lsn2 > lsn, "后续 LSN 应继续递增");
+}
+
+/// panic 订阅者 + 正常订阅者共存：正常订阅者仍收到通知
+#[test]
+fn panicking_and_normal_subscriber_coexist() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut m = PaxWalManager::new_with_wal(tmp.path()).expect("new_with_wal");
+    let good = Arc::new(TestSubscriber::new());
+    m.subscribe(Arc::new(PanickingSubscriber));
+    m.subscribe(good.clone());
+
+    m.wal_append("mix", 5, insert_op()).expect("append");
+
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(
+        good.count() >= 1,
+        "正常订阅者应收到通知，即使有 panic 订阅者"
+    );
+}

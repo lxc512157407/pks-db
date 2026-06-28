@@ -6,22 +6,30 @@ use std::env;
 use std::path::PathBuf;
 
 fn main() {
+    // shader 清单提前定义，供 rerun-if-changed 声明与编译循环复用
+    let shaders = [
+        "distance_l2.comp",
+        "distance_cosine.comp",
+        "topk.comp",
+        "scan_filter.comp",
+        "batch_insert.comp",
+        "sm2_scalar_mul.comp",
+        "sm9_scalar_mul.comp",
+        "sm3_hash.comp",
+    ];
+
+    // 修复：cargo rerun-if-changed=shaders/ 只监听目录 entry 变化（增删文件），
+    //       不监听目录内文件内容修改。必须逐文件声明，否则改 .comp 不触发重编译。
+    println!("cargo:rerun-if-changed=build.rs");
+    for shader_name in &shaders {
+        println!("cargo:rerun-if-changed=shaders/{}", shader_name);
+    }
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_GPU");
+
     if env::var("CARGO_FEATURE_GPU").is_ok() {
         let manifest_dir = env::var("CARGO_MANIFEST_DIR").unwrap();
         let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
         let shaders_dir = PathBuf::from(&manifest_dir).join("shaders");
-
-        // 编译所有 compute shader
-        let shaders = [
-            "distance_l2.comp",
-            "distance_cosine.comp",
-            "topk.comp",
-            "scan_filter.comp",
-            "batch_insert.comp",
-            "sm2_scalar_mul.comp",
-            "sm9_scalar_mul.comp",
-            "sm3_hash.comp",
-        ];
 
         for shader_name in &shaders {
             let glsl_path = shaders_dir.join(shader_name);
@@ -37,9 +45,6 @@ fn main() {
             }
         }
     }
-
-    println!("cargo:rerun-if-changed=shaders/");
-    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_GPU");
 }
 
 fn compile_glsl_to_spirv(glsl_path: &std::path::Path, spv_path: &std::path::Path) {

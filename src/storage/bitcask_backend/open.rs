@@ -151,7 +151,9 @@ impl BitcaskBackend {
     ///
     /// 调用方拿到 Arc 后可直接 `.get(table)` 或通过 deref 传给接受 `&DashMap` 的函数。
     /// 临时 Arc 的生命周期由调用点的语句/块作用域保证。
-    pub(crate) fn entity_graph_arc(
+    /// 铁律 17 §4：#[doc(hidden)] pub 暴露给集成测试
+    #[doc(hidden)]
+    pub fn entity_graph_arc(
         &self,
     ) -> Arc<dashmap::DashMap<String, crate::entity::EntityDef>> {
         self.entity_graph.read().clone()
@@ -163,19 +165,23 @@ impl BitcaskBackend {
     /// 序列化可用紧凑的 V2 bitmap 格式。
     /// 未注册的表（非关系型/Document 模式）字段名从数据推断，
     /// 必须用自描述格式（FORMAT_BINCODE）确保 rollback/重启后可恢复。
-    pub(crate) fn is_schema_registered(&self, table: &str) -> bool {
+    #[doc(hidden)]
+    pub fn is_schema_registered(&self, table: &str) -> bool {
         self.entity_graph_arc()
             .get(table)
             .is_some_and(|e| !e.fields.is_empty())
     }
 
     /// schema-aware 安全序列化：检查表 schema 注册状态后选择格式
-    pub(crate) fn serialize_row_for_table(&self, row: &Row, table: &str) -> Vec<u8> {
+    #[doc(hidden)]
+    pub fn serialize_row_for_table(&self, row: &Row, table: &str) -> Vec<u8> {
         let schema_available = self.is_schema_registered(table);
         crate::storage::bitcask_backend::serialize::serialize_row_safe(row, schema_available)
     }
 
-    pub(crate) fn ensure_namespace(&self, table: &str) -> PksResult<()> {
+    /// 铁律 17 §4：#[doc(hidden)] pub 暴露给集成测试
+    #[doc(hidden)]
+    pub fn ensure_namespace(&self, table: &str) -> PksResult<()> {
         if self.engine.namespace_id(table).is_err() {
             let indexed: Vec<String> = self
                 .entity_graph_arc()

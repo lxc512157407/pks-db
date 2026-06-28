@@ -386,3 +386,33 @@ fn clear_then_save_recreates_schemas() {
         "schemas 应重建"
     );
 }
+
+// ============================================================================
+// 补充覆盖：load_entity_graph file_path 分支（L78-85）
+// ============================================================================
+
+/// load 对文件路径 persist_dir 取父目录加载（覆盖 L78-85 is_file + parent Some 分支）。
+#[test]
+fn load_entity_graph_file_path_uses_parent_dir() {
+    // Arrange — 先在父目录下 save 一份
+    let tmp = tempfile::tempdir().expect("创建临时目录失败");
+    let dir = tmp.path().to_path_buf();
+    let save_graph = make_entity_graph("file_path_table");
+    save_entity_graph(&Some(dir.clone()), &save_graph).expect("保存失败");
+
+    // 构造一个文件路径 persist_dir（非目录）
+    let file_path = dir.join("config.toml");
+    std::fs::write(&file_path, "").expect("写入文件失败");
+
+    // Act — file_path 是文件 → load 取 parent（即 dir）
+    let load_graph: Arc<DashMap<String, EntityDef>> = Arc::new(DashMap::new());
+    let rel = make_relation_graph();
+    let result = load_entity_graph(&Some(file_path), &load_graph, &rel);
+
+    // Assert — 应从父目录的 schemas/entity_graph.json 加载
+    assert!(result.is_ok(), "文件路径应取父目录加载: {:?}", result);
+    assert!(
+        load_graph.contains_key("file_path_table"),
+        "应从父目录恢复 'file_path_table' entity"
+    );
+}

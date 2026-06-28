@@ -89,10 +89,13 @@ impl BitcaskBackend {
                 },
             )
         } else {
+            // 行不存在时按 schema 构造空行：field_names 与 values 必须等长，
+            // 否则后续 Row::set 按索引写入 values 会越界 panic。
+            let values = field_names.iter().map(|_| CompactValue::Null).collect();
             Row {
                 key,
                 field_names: field_names.clone(),
-                values: SmallVec::new(),
+                values,
             }
         };
 

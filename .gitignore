@@ -60,3 +60,10 @@ saga_journal.jsonl
 /test_out.txt
 /cov_*.json
 /ensemble-test-*.txt
+
+# cargo-mutants 产物（铁律 28，不应入库）
+mutants.out/
+mutants.out.old/
+
+# 临时工作目录（铁律 28）
+/.tmp/
