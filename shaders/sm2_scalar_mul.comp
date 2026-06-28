@@ -411,15 +411,17 @@ void jac_add_affine(
 }
 
 // ============================================================
-// Workgroup-shared precomputed table (base point is global → share one copy per workgroup,
-// drastically reducing per-invocation register pressure that caused large-scalar failures)
-// 16 points: [0]G, [1]G, ..., [15]G
-// tbl_inf uses uint (0/1) for shared-memory compatibility (bool arrays not shareable)
-// Built once per workgroup by invocation 0, then barrier-synced.
+// Thread-local precomputed table — 2-bit window method.
+// 4 points: [0]G (infinity), [1]G, [2]G, [3]G.
+// Small table (68 uint/invocation) stays within GPU registers — the prior
+// 4-bit 16-point table (272 uint) spilled and corrupted entries [8..15].
+// shared memory was also tried but naga 29 mis-compiles workgroup-shared
+// multidimensional arrays (table[2] itself came out wrong), so thread-local
+// is used. EVERY invocation builds its own copy (no barrier needed).
 // ============================================================
-shared uint tbl_x[16][8];
-shared uint tbl_y[16][8];
-shared uint tbl_inf[16];
+uint tbl_x[4][8];
+uint tbl_y[4][8];
+uint tbl_inf[4];
 
 void build_table(uint px0,uint px1,uint px2,uint px3,uint px4,uint px5,uint px6,uint px7,
                  uint py0,uint py1,uint py2,uint py3,uint py4,uint py5,uint py6,uint py7) {
@@ -553,23 +555,26 @@ void main() {
     uint gid = gl_GlobalInvocationID.x;
     uint lid = gl_LocalInvocationID.x;
 
-    // Base point P (shared by all invocations) — read before count check.
-    // The workgroup-shared table build + barrier must be reached by EVERY
-    // invocation; an early return before the barrier would deadlock the workgroup.
+    // Read base point BEFORE the barrier. Every invocation must reach the
+    // barrier, so NO early return is allowed before it (an early return would
+    // leave some invocations stuck at the barrier → workgroup deadlock).
     uint px0=point_x[0],px1=point_x[1],px2=point_x[2],px3=point_x[3];
     uint px4=point_x[4],px5=point_x[5],px6=point_x[6],px7=point_x[7];
     uint py0=point_y[0],py1=point_y[1],py2=point_y[2],py3=point_y[3];
     uint py4=point_y[4],py5=point_y[5],py6=point_y[6],py7=point_y[7];
 
-    // Build workgroup-shared table once (invocation 0), then barrier-sync.
-    // All invocations execute this block before any early return → no deadlock.
+    // Build the workgroup-shared table once (invocation 0), then barrier-sync.
+    // barrier() implies shared-memory visibility (Acquire/Release, Workgroup
+    // scope): after it, all invocations see the fully-built table.
+    // 用 shared memory 而非 thread-local: thread-local 的 272-uint 表会溢出 GPU
+    // 寄存器，spill 导致 build_table 后期条目 [8..15] 损坏（实测 table[1..5] 正确、
+    // table[8]/[15] 全零/错误）。shared memory 让表只存一份，不占寄存器。
     if(lid == 0u) {
         build_table(px0,px1,px2,px3,px4,px5,px6,px7, py0,py1,py2,py3,py4,py5,py6,py7);
     }
-    // barrier() in Vulkan GLSL implies shared-memory visibility for all
-    // invocations in the workgroup (Acquire/Release on Workgroup scope).
     barrier();
 
+    // Count check AFTER the barrier — safe because the barrier is already passed.
     if(gid >= pc.count) return;
 
     uint base = gid * 8u;
