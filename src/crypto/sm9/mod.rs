@@ -23,6 +23,22 @@ mod session;
 mod sign;
 mod wrap;
 
+/// SM9 多后端架构（Plan 21 §S21.9）
+/// - serial: 纯 Rust 标量实现（兜底）
+/// - avx2: x86_64 AVX2 + BMI2 + ADX 优化
+/// - cmov: 常量时间条件选择（asm! 黑盒）
+///
+/// ⚠️ **整个 backend 模块已禁用（2026-06-29，铁律 10 死代码清理）**：
+/// `avx2.rs` 使用了错误的 `_mulx_u64`/`_addcarry_u64` API 签名（参数数量不匹配）、
+/// 访问了 `Fp2Mont` 的私有字段、`serial.rs` 引用了私有 module `types`——
+/// 整个 backend 从未真正编译通过。且全代码库无任何位置引用
+/// `sm9::backend::*`（所有 SM9 运算走 `montgomery` 模块的 CIOS 实现）。
+/// 默认禁用避免阻塞 crate 编译；保留源文件待后续真实修复 AVX2 backend。
+#[doc(hidden)]
+// #[cfg(feature = "sm9-backend")]
+// pub mod backend;
+mod backend_disabled {}
+
 /// SM9 G2 点类型
 pub use g2::EcPoint2;
 /// SM9 G2 点运算

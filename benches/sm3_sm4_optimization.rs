@@ -10,7 +10,7 @@
 // 不同 SM4 实现测试：
 // cargo bench --bench sm3_sm4_optimization --features manual-bench --  # bitsliced（默认）
 // cargo bench --bench sm3_sm4_optimization --features "manual-bench,sm4-table-sbox" --  # 查表 S-box
-// cargo bench --bench sm3_sm4_optimization --features "manual-bench,sm4-aesni" --  # AES-NI
+// cargo bench --bench sm3_sm4_optimization --features "manual-bench,sm4-table-sbox,sm4-avx2" --  # AVX2 gather
 
 use criterion::{black_box, criterion_group, criterion_main, Criterion, BenchmarkId};
 use pks_db::crypto::sm3::Sm3Hash;
@@ -43,7 +43,7 @@ fn sm3_batch_hash(c: &mut Criterion) {
         b"message1",
         b"message2_with_longer_content",
         b"msg3",
-        b"第四个测试消息",
+        b"fourth_test_message",
         b"fifth test message here",
     ];
 
@@ -168,7 +168,6 @@ fn sm4_throughput(c: &mut Criterion) {
 // 对比基准测试（不同实现方式）
 // ============================================================================
 
-#[cfg(feature = "sm4-table-sbox")]
 fn sm4_implementation_comparison(c: &mut Criterion) {
     let key = [0x42u8; 16];
     let block = [0x55u8; 16];
@@ -184,27 +183,50 @@ fn sm4_implementation_comparison(c: &mut Criterion) {
     group.finish();
 }
 
-#[cfg(feature = "sm4-aesni")]
-fn sm4_aesni_comparison(c: &mut Criterion) {
+// SM4 AES-NI 对比基准已移除（2026-06-29）：原 sbox_aesni.rs 是不可编译的死代码，
+// 对应 feature sm4-aesni 已删除。后续优化路线见 docs/research/sm_perf_comparison.md。
+
+// ============================================================================
+// SM4-GCM CTR 吞吐量基准（CTR 并行化优化验证）
+// ============================================================================
+
+/// GCM CTR 路径吞吐量：直接调用 encrypt_ctr，隔离 AVX2 8 块批量优化效果。
+///
+/// AVX2+table-sbox 启用时，≥128 字节数据自动走 encrypt_8blocks_avx2 并行路径。
+fn sm4_gcm_ctr_throughput(c: &mut Criterion) {
     let key = [0x42u8; 16];
-    let block = [0x55u8; 16];
+    let cipher = Sm4Cipher::new(&key);
+    let iv = [0u8; 16];
+    let mut group = c.benchmark_group("SM4-GCM CTR 吞吐量");
 
-    let mut group = c.benchmark_group("SM4 AES-NI 对比");
-
-    // AES-NI 版本
-    if cfg!(target_arch = "x86_64") {
-        group.bench_function("AES-NI", |b| {
-            let cipher = Sm4Cipher::new(&key);
-            b.iter(|| cipher.encrypt_block(black_box(&block)))
+    for size in [128, 512, 1024, 4096].iter() {
+        let plaintext = vec![0u8; *size];
+        group.throughput(criterion::Throughput::Bytes(*size as u64));
+        group.bench_with_input(BenchmarkId::from_parameter(size), size, |b, _| {
+            b.iter(|| cipher.encrypt_ctr(black_box(&iv), black_box(&plaintext)))
         });
     }
 
     group.finish();
 }
 
-// ============================================================================
-// 基准测试组
-// ============================================================================
+/// 完整 GCM 加密吞吐量（含 nonce 生成 + GHASH + tag），反映端到端性能。
+fn sm4_gcm_encrypt_throughput(c: &mut Criterion) {
+    let key = [0x42u8; 16];
+    let cipher = Sm4Cipher::new(&key);
+    let aad = b"associated_data";
+    let mut group = c.benchmark_group("SM4-GCM 端到端加密吞吐量");
+
+    for size in [128, 512, 1024, 4096].iter() {
+        let plaintext = vec![0u8; *size];
+        group.throughput(criterion::Throughput::Bytes(*size as u64));
+        group.bench_with_input(BenchmarkId::from_parameter(size), size, |b, _| {
+            b.iter(|| cipher.encrypt_with_random_nonce(black_box(&plaintext), black_box(aad)))
+        });
+    }
+
+    group.finish();
+}
 
 criterion_group!(
     sm3_benches,
@@ -230,24 +252,21 @@ criterion_group!(
     sm4_throughput
 );
 
-#[cfg(feature = "sm4-table-sbox")]
 criterion_group!(
     sm4_comparison_benches,
     sm4_implementation_comparison
 );
 
-#[cfg(feature = "sm4-aesni")]
 criterion_group!(
-    sm4_aesni_benches,
-    sm4_aesni_comparison
+    gcm_benches,
+    sm4_gcm_ctr_throughput,
+    sm4_gcm_encrypt_throughput
 );
 
 criterion_main!(
     sm3_benches,
     sm4_benches,
     throughput_benches,
-    #[cfg(feature = "sm4-table-sbox")]
     sm4_comparison_benches,
-    #[cfg(feature = "sm4-aesni")]
-    sm4_aesni_benches
+    gcm_benches
 );

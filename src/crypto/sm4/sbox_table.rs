@@ -66,13 +66,14 @@ mod tests {
     /// 验证 S-box 与标准值一致
     #[test]
     fn test_sbox_standard_values() {
-        // GB/T 32907-2016 标准测试向量
+        // GB/T 32907-2016 标准测试向量（按 16×16 表格逐行对照）
         assert_eq!(SM4_SBOX[0x00], 0xd6);
         assert_eq!(SM4_SBOX[0x01], 0x90);
         assert_eq!(SM4_SBOX[0x02], 0xe9);
+        assert_eq!(SM4_SBOX[0x7f], 0x9e); // row 7 末尾
+        assert_eq!(SM4_SBOX[0x73], 0x57); // 0x57 实际位于 0x73
+        assert_eq!(SM4_SBOX[0x80], 0xea); // row 8 首位
         assert_eq!(SM4_SBOX[0xff], 0x48);
-        assert_eq!(SM4_SBOX[0x7f], 0x57);
-        assert_eq!(SM4_SBOX[0x80], 0x9f);
     }
 
     /// 验证 S-box 是双射（每个值唯一出现）

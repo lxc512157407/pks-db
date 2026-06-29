@@ -1,61 +1,39 @@
 //! SM3 性能优化：T_j 常量预计算表
 //!
-//! 将 SM3 的 T_j 常量预计算为查找表，避免每次压缩循环都进行条件分支判断。
-//! 此优化可带来约 1% 的性能提升（Plan 21）。
+//! 将 SM3 压缩循环每轮的 rotl(T_j, j%32) 编译期预计算为查找表，
+//! 消除每轮的条件分支 + 旋转运算 → 一次数组查表。
+//! 该优化在 Plan 21 §5.3 + R9 中预估收益 ~1-2%。
 
-/// SM3 T_j 常量预计算表
+// ══════════════════════════════════════════════════════════════════
+// ROTL_T_J 预计算表（Plan 21 §5.3 + R9 合并优化）
+// ══════════════════════════════════════════════════════════════════
+//
+// SM3 压缩函数每轮需要计算：
+//   rotl(t_j, j % 32)
+//
+// 其中 t_j 只有两个值（0x79cc4519 或 0x7a879d8a），而 j ∈ [0, 64)。
+// 因此 rotl(t_j, j%32) 只有 64 种可能值，可以编译期全部预计算。
+//
+// 收益：消除每轮的 j%32 + rotate_left 两次运算 → 一次数组查表。
+// 正确性由 tests/sm3_kat_tests.rs 的国标向量间接覆盖。
+
+/// ROTL(T_j, j%32) 预计算表（64 项）
 ///
-/// T_j = 79cc4519 (0≤j≤15), 7a879d8a (16≤j≤63)
-pub const T_J_TABLE: [u32; 64] = [
-    0x79cc4519, 0x79cc4519, 0x79cc4519, 0x79cc4519, 0x79cc4519, 0x79cc4519, 0x79cc4519, 0x79cc4519,  // 0-7
-    0x79cc4519, 0x79cc4519, 0x79cc4519, 0x79cc4519, 0x79cc4519, 0x79cc4519, 0x79cc4519, 0x79cc4519,  // 8-15
-    0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a,  // 16-23
-    0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a,  // 24-31
-    0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a,  // 32-39
-    0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a,  // 40-47
-    0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a,  // 48-55
-    0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a, 0x7a879d8a,  // 56-63
-];
+/// 直接给出 SM3 压缩循环每轮需要的"已旋转 T_j"常量。
+/// `ROTATED_T_J[j] == t_j(j).rotate_left((j as u32) & 31)`。
+pub const ROTATED_T_J: [u32; 64] = build_rotated_t_j();
 
-/// 优化的 T_j 查找函数（直接查表）
-#[inline(always)]
-pub(crate) const fn t_j_optimized(j: usize) -> u32 {
-    // 安全性：j 在 0..63 范围内由调用方保证（压缩循环中）
-    T_J_TABLE[j]
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 测试优化版 T_j 与原始实现一致
-    #[test]
-    fn test_t_j_optimization() {
-        use crate::crypto::sm3::core::t_j;
-
-        for j in 0..64 {
-            assert_eq!(
-                t_j_optimized(j),
-                t_j(j),
-                "T_j[{}] 不一致：optimized={}, original={}",
-                j,
-                t_j_optimized(j),
-                t_j(j)
-            );
-        }
+/// 编译期构造 ROTATED_T_J 表。
+///
+/// 用 `while` 循环以便在 `const fn` 中可用（for 循环在 stable const fn 中受限）。
+const fn build_rotated_t_j() -> [u32; 64] {
+    let mut table = [0u32; 64];
+    let mut j: usize = 0;
+    while j < 64 {
+        let t = if j < 16 { 0x79cc4519u32 } else { 0x7a879d8au32 };
+        // 等价于 rotate_left((j as u32) % 32)；用 & 31 等价且更快。
+        table[j] = t.rotate_left((j as u32) & 31);
+        j += 1;
     }
-
-    /// 测试常量表数值正确性
-    #[test]
-    fn test_t_j_table_values() {
-        // 前 16 个应该是 0x79cc4519
-        for j in 0..16 {
-            assert_eq!(T_J_TABLE[j], 0x79cc4519, "T_j[{}] 应该是 0x79cc4519", j);
-        }
-
-        // 后 48 个应该是 0x7a879d8a
-        for j in 16..64 {
-            assert_eq!(T_J_TABLE[j], 0x7a879d8a, "T_j[{}] 应该是 0x7a879d8a", j);
-        }
-    }
+    table
 }

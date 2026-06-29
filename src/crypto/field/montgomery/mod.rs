@@ -10,8 +10,6 @@ mod cios;
 mod types;
 mod wide;
 
-#[cfg(feature = "manual-bench")]
-pub use cios::montgomery_mul_cios_asm_experiment;
 pub use cios::{
     from_montgomery, montgomery_mul_cios, montgomery_mul_cios_asm_experiment,
     montgomery_mul_cios_blocked_experiment, montgomery_sqr_cios, to_montgomery,

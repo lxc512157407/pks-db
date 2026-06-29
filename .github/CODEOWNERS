@@ -1,0 +1,112 @@
+# PKS-DB 代码所有者配置
+# 参考文档：https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+# 语法：<路径模式> <GitHub 用户名或团队>
+
+# 全局默认所有者（修改根目录文件时自动请求 review）
+* @lxc.com/core-team
+
+# 核心架构与配置
+/Cargo.toml @lxc.com/architecture-team
+/Cargo.lock @lxc.com/architecture-team
+/deny.toml @lxc.com/security-team
+/clippy.toml @lxc.com/architecture-team
+/rust-toolchain.toml @lxc.com/architecture-team
+
+# CI/CD 与 GitHub 配置
+/.github/ @lxc.com/devops-team
+/.github/workflows/ @lxc.com/devops-team
+/justfile @lxc.com/devops-team
+
+# 构建脚本与工具链
+/build.rs @lxc.com/architecture-team
+/scripts/ @lxc.com/devops-team
+
+# 密码学模块（安全敏感，必须双人 review）
+/src/crypto/ @lxc.com/crypto-team @lxc.com/security-team
+/src/crypto/sm2/ @lxc.com/crypto-team
+/src/crypto/sm3/ @lxc.com/crypto-team
+/src/crypto/sm4/ @lxc.com/crypto-team
+/src/crypto/sm9/ @lxc.com/crypto-team
+/src/crypto/big_int/ @lxc.com/crypto-team
+/src/crypto/field/ @lxc.com/crypto-team
+
+# 存储引擎（核心数据结构，影响持久性）
+/src/storage/bitcask/ @lxc.com/storage-team
+/src/storage/region/ @lxc.com/storage-team
+/src/storage/wal/ @lxc.com/storage-team
+/src/storage/pax_backend/ @lxc.com/storage-team
+
+# 向量检索引擎
+/src/storage/vector/ @lxc.com/vector-team
+/src/storage/diskann/ @lxc.com/vector-team
+
+# 全文检索
+/src/storage/bm25/ @lxc.com/search-team
+
+# GPU 加速模块（复杂并发代码）
+/src/storage/gpu/ @lxc.com/gpu-team
+
+# 协议层（对外 API 稳定性）
+/src/protocol/ @lxc.com/protocol-team
+
+# 插件系统
+/src/plugin/ @lxc.com/plugin-team
+/plugins/ @lxc.com/plugin-team
+
+# 配置系统（影响所有用户）
+/src/config/ @lxc.com/architecture-team
+
+# 执行器（查询执行逻辑）
+/src/executor/ @lxc.com/executor-team
+
+# MCP 服务（对外接口）
+/src/mcp/ @lxc.com/mcp-team
+
+# 错误处理与公共工具
+/src/error.rs @lxc.com/architecture-team
+/src/lock_util.rs @lxc.com/architecture-team
+/src/metrics.rs @lxc.com/observability-team
+
+# 测试框架与集成测试
+/tests/ @lxc.com/test-team
+/tests/crypto/ @lxc.com/crypto-team @lxc.com/test-team
+/tests/storage/ @lxc.com/storage-team @lxc.com/test-team
+
+# Benchmark（性能回归检测）
+/benches/ @lxc.com/performance-team
+
+# 文档
+/README.md @lxc.com/docs-team
+/docs/ @lxc.com/docs-team
+/mkdocs.yml @lxc.com/docs-team
+/CHANGELOG.md @lxc.com/docs-team
+
+# 安全与贡献指南
+/CONTRIBUTING.md @lxc.com/community-team
+/docs/CODE_OF_CONDUCT.md @lxc.com/community-team
+/docs/SECURITY.md @lxc.com/security-team @lxc.com/community-team
+
+# SDK 与绑定
+/sdk/ @lxc.com/sdk-team
+/sdk/python/ @lxc.com/python-team
+
+# 示例代码
+/examples/ @lxc.com/docs-team
+
+# Fuzz 测试
+/fuzz/ @lxc.com/security-team @lxc.com/test-team
+
+# 着色器代码
+/shaders/ @lxc.com/gpu-team
+
+# 物料清单
+/sbom/ @lxc.com/security-team
+
+# 问题与修复记录
+/issues/ @lxc.com/community-team
+
+# 计划文档
+/plans/ @lxc.com/architecture-team
+
+# 报告
+/reports/ @lxc.com/quality-team

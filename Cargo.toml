@@ -10,6 +10,12 @@ keywords = ["database", "dsqp", "ai-agent", "embedded"]
 categories = ["database", "database-implementations"]
 autobenches = false
 
+# docs.rs 文档生成配置：启用所有 feature，生成完整文档
+[package.metadata.docs.rs]
+features = ["full"]
+rustdoc-args = ["--cfg", "docsrs"]
+all-features = true
+
 [lib]
 name = "pks_db"
 crate-type = ["rlib", "cdylib"]
@@ -137,6 +143,9 @@ reqwest = { version = "0.12", features = ["json", "blocking"], optional = true }
 # SM2 PEM/PKCS#8 纯 Rust 序列化（Plan 15 S15.2，可选）
 der = { version = "0.7", optional = true }
 pem = { version = "3", optional = true }
+
+# CPU 特性检测（RustCrypto 维护），用于 SM9 Fp2 AVX2 优化（Plan 21 §S21.9）
+cpufeatures = "0.2.12"
 
 # ⚠️ S14.7 信创插件暂不在此声明（避免循环依赖：pks-db ↔ pks-plugin-sec-xinchuang）
 # 待 Plan 18 抽出 pks-plugin-core crate 后，改为：

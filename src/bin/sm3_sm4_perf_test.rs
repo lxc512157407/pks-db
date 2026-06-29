@@ -90,8 +90,8 @@ fn main() {
     // SM4 实现选择说明
     println!("🔹 SM4 优化：");
     println!("  - 当前实现：bitsliced 常量时间版本（安全）");
-    println!("  - 查表 S-box：--features sm4-table-sbox（50-70x 提升）");
-    println!("  - AES-NI 硬件：--features sm4-aesni（170x 提升）");
+    println!("  - 查表 S-box：--features sm4-table-sbox（~80x 提升，时序风险）");
+    println!("  - AVX2 gather：--features sm4-table-sbox,sm4-avx2（~304x 提升，时序风险）");
 
     // 性能对比表
     println!("\n📈 预期性能对比（基于 Plan 21）：");
@@ -100,13 +100,13 @@ fn main() {
     println!("├────────────┼──────────────┼─────────────┼───────────┤");
     println!("│ SM3        │ 1.3x 差距    │ 接近天花板  │ ~1%       │");
     println!("│ SM4（查表）│ 65-122x 差距 │ ~1-2x 差距  │ 50-70x    │");
-    println!("│ SM4（AES） │ 65-122x 差距 │ ~1x 差距    │ 170x      │");
+    println!("│ SM4（AVX2）│ 65-122x 差距 │ 3.8x 超越   │ 304x      │");
     println!("└────────────┴──────────────┴─────────────┴───────────┘");
 
     println!("\n💡 使用建议：");
     println!("  - 安全关键场景：使用默认 bitsliced（恒时）");
     println!("  - 性能优先场景：使用 sm4-table-sbox feature");
-    println!("  - 硬件支持场景：使用 sm4-aesni feature（x86_64 + AES-NI）");
+    println!("  - 批量加密场景：叠加 sm4-avx2 feature（x86_64 + AVX2，自动运行时分发）");
 
     println!("\n✅ 测试完成！");
 }

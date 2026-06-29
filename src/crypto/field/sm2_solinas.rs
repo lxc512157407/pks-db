@@ -159,7 +159,7 @@ pub fn sm2_fast_reduce(c: &U512) -> U256 {
 /// 实验动机（plan21 Solinas 深度优化）：modmul=20ns，mul_wide≈5ns、reduce≈15ns。
 /// LTO=true 下编译器虽可内联，但 U512 结构体的隐式指针返回约定可能阻碍寄存器分配。
 #[inline(always)]
-pub fn sm2_modmul_fused(a: &U256, b: &U256) -> U256 {
+pub(crate) fn sm2_modmul_fused_impl(a: &U256, b: &U256) -> U256 {
     // ── Phase 1: schoolbook 256×256 → [u64; 8]（内联，无 U512 封装）──
     let aw = a.words;
     let bw = b.words;

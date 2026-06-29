@@ -381,6 +381,54 @@ fn bench_sm3_batch(iters: u32, f: &mut std::fs::File) {
         let _ = f.flush();
         eprintln!("  SM3-哈希(批量 {:>6}): {:.1} MB/s", label, mbps);
     }
+
+    // ── AVX2 multi-buffer 对比（Phase B 优化验证）──
+    // 相同长度消息（64B = 1 块），对比标量逐个哈希 vs batch_hash（AVX2 自动分发）
+    eprintln!("\n  --- SM3 AVX2 multi-buffer 对比（Phase B）---");
+    let _ = writeln!(f, "\n--- SM3 AVX2 multi-buffer 对比（Phase B）---");
+    for &batch_size in &[8usize, 64, 256] {
+        let msgs: Vec<Vec<u8>> = (0..batch_size)
+            .map(|i| vec![0xAAu8 ^ i as u8; 64])
+            .collect();
+        let refs: Vec<&[u8]> = msgs.iter().map(|m| m.as_slice()).collect();
+        let rounds = (iters as usize * 100 / batch_size).max(10);
+
+        // 标量逐个哈希
+        let t0 = Instant::now();
+        for _ in 0..rounds {
+            for m in &msgs {
+                let _ = Sm3Hash::hash(m);
+            }
+        }
+        let scalar_elapsed = t0.elapsed();
+
+        // batch_hash（AVX2 自动分发，≥8 条走 multi-buffer）
+        let t0 = Instant::now();
+        for _ in 0..rounds {
+            let _ = Sm3Hash::batch_hash(&refs);
+        }
+        let batch_elapsed = t0.elapsed();
+
+        let scalar_per = scalar_elapsed.as_secs_f64() / (rounds * batch_size) as f64;
+        let batch_per = batch_elapsed.as_secs_f64() / (rounds * batch_size) as f64;
+        let speedup = scalar_per / batch_per;
+
+        let _ = writeln!(
+            f,
+            "SM3-AVX2对比(batch={}): scalar={:.1}ns/op batch={:.1}ns/op speedup={:.2}x",
+            batch_size,
+            scalar_per * 1e9,
+            batch_per * 1e9,
+            speedup,
+        );
+        eprintln!(
+            "  SM3-AVX2对比(batch={}): scalar={:.1}ns/op batch={:.1}ns/op speedup={:.2}x",
+            batch_size,
+            scalar_per * 1e9,
+            batch_per * 1e9,
+            speedup,
+        );
+    }
 }
 
 // ══════════════════════════════════════════════════════════════════

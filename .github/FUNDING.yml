@@ -1,0 +1,16 @@
+# PKS-DB 项目赞助配置
+# 配置后将在 GitHub 仓库主页显示赞助按钮
+# 参考文档：https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/displaying-a-sponsor-button-in-your-repository
+
+# 目前不接受外部赞助
+github: []
+patreon: # 留空
+open_collective: # 留空
+ko_fi: # 留空
+tidelift: # 留空
+custom: []
+
+# 未来计划接受赞助的方式（待启用）：
+# - 微信公众号打赏
+# - 支付宝公益捐赠
+# - 企业赞助合作

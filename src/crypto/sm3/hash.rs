@@ -62,11 +62,12 @@ impl Sm3Hash {
             }
         }
 
-        // 直接处理完整块
+        // 直接处理完整块（零拷贝：try_into 得到 &[u8;64] 引用，无需 copy_from_slice）
         while offset + 64 <= data.len() {
-            let mut block = [0u8; 64];
-            block.copy_from_slice(&data[offset..offset + 64]);
-            compress(&mut self.state, &block);
+            let block: &[u8; 64] = data[offset..offset + 64].try_into().unwrap_or_else(|_| {
+                unreachable!("while 条件已保证切片长度 == 64")
+            });
+            compress(&mut self.state, block);
             self.total_len += 64;
             offset += 64;
         }
@@ -111,8 +112,99 @@ impl Sm3Hash {
     }
 
     /// CPU 批量哈希
+    ///
+    /// 自动检测 AVX2 支持：
+    /// - x86_64 + AVX2 + batch ≥ 8：走 8 块并行 multi-buffer（2-4x 加速）
+    /// - 其他：标量逐个哈希
     pub fn batch_hash(messages: &[&[u8]]) -> Vec<[u8; 32]> {
+        #[cfg(target_arch = "x86_64")]
+        {
+            if messages.len() >= 8 && super::avx2::avx2_supported() {
+                return Self::batch_hash_avx2(messages);
+            }
+        }
         messages.iter().map(|m| Self::hash(m)).collect()
+    }
+
+    /// AVX2 8 块并行批量哈希（仅 x86_64 + AVX2）。
+    ///
+    /// 策略：按"填充后块数"分组，相同块数的消息一起 multi-buffer 压缩。
+    /// 不足 8 个的尾部回退标量。
+    #[cfg(target_arch = "x86_64")]
+    fn batch_hash_avx2(messages: &[&[u8]]) -> Vec<[u8; 32]> {
+        let n = messages.len();
+        let mut results = vec![[0u8; 32]; n];
+
+        // 填充所有消息，计算块数
+        let padded: Vec<Vec<u8>> = messages.iter().map(|m| Self::pad_message(m)).collect();
+        let block_counts: Vec<usize> = padded.iter().map(|p| p.len() / 64).collect();
+
+        // 按块数排序的索引（稳定排序保持原顺序）
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by_key(|&i| block_counts[i]);
+
+        // 逐组处理（相同块数的消息一组）
+        let mut idx = 0;
+        while idx < n {
+            let bc = block_counts[order[idx]];
+            // 找到块数相同的连续区间 [idx, group_end)
+            let group_end = order[idx..]
+                .iter()
+                .position(|&i| block_counts[i] != bc)
+                .map(|p| idx + p)
+                .unwrap_or(n);
+
+            // 每 8 个消息一批
+            for batch_start in (idx..group_end).step_by(8) {
+                let batch_end = (batch_start + 8).min(group_end);
+
+                if batch_end - batch_start < 8 {
+                    // 尾部不足 8 个：标量回退
+                    for &i in &order[batch_start..batch_end] {
+                        results[i] = Self::hash(messages[i]);
+                    }
+                } else {
+                    // 8 块并行
+                    let msg_indices = &order[batch_start..batch_end];
+                    Self::avx2_process_8(&padded, msg_indices, bc, &mut results);
+                }
+            }
+            idx = group_end;
+        }
+        results
+    }
+
+    /// 处理一批 8 个相同块数的消息（AVX2 multi-buffer）。
+    #[cfg(target_arch = "x86_64")]
+    fn avx2_process_8(
+        padded: &[Vec<u8>],
+        msg_indices: &[usize],
+        num_blocks: usize,
+        results: &mut [[u8; 32]],
+    ) {
+        // 初始化 8 个状态为 IV
+        let mut states = [super::core::IV; 8];
+
+        // 逐块并行压缩
+        for block_idx in 0..num_blocks {
+            let mut blocks: [&[u8; 64]; 8] = [&[0u8; 64]; 8];
+            for (lane, &msg_idx) in msg_indices.iter().enumerate() {
+                let p = &padded[msg_idx];
+                let off = block_idx * 64;
+                // 安全性：padded 已填充到 64 倍数，off+64 不越界
+                blocks[lane] = p[off..off + 64].try_into().unwrap();
+            }
+            // SAFETY: batch_hash 已确认 AVX2 支持
+            unsafe { super::avx2::compress_8_blocks(&mut states, &blocks) };
+        }
+
+        // 转换状态为哈希输出（大端序）
+        for (lane, &msg_idx) in msg_indices.iter().enumerate() {
+            for i in 0..8 {
+                let bytes = states[lane][i].to_be_bytes();
+                results[msg_idx][i * 4..(i + 1) * 4].copy_from_slice(&bytes);
+            }
+        }
     }
 
     /// 自适应批量哈希（A78: GPU 加速路由）

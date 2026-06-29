@@ -7,6 +7,7 @@
 //!
 //! 实现成熟度: [Full]
 
+mod avx2;
 mod core;
 mod hash;
 mod hash_helpers;

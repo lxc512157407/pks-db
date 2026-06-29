@@ -13,8 +13,42 @@ mod fp4;
 mod fp6;
 pub mod montgomery;
 mod sm2_solinas;
+#[cfg(target_arch = "x86_64")]
+mod sm2_solinas_bmi2;
+
 #[allow(unused)]
-pub use sm2_solinas::{sm2_fast_reduce, sm2_modmul_fused};
+pub use sm2_solinas::sm2_fast_reduce;
+
+/// SM2 模乘（256×256→512 宽乘 + Solinas 约简，运行时 BMI2/ADX 分发）。
+///
+/// x86_64 且 CPU 支持 BMI2+ADX 时走加速后端（LLVM 生成 MULX/ADCX/ADOX 双进位链），
+/// 否则回退标量版（MUL/ADC，兼容所有平台）。正确性与标量版等价。
+///
+/// 参考 [rust_asm_crypto_research.md §2](file:///f:/datachain/pks-db/docs/research/rust_asm_crypto_research.md) 模式 M1。
+#[inline(always)]
+pub fn sm2_modmul_fused(
+    a: &super::big_int::U256,
+    b: &super::big_int::U256,
+) -> super::big_int::U256 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if std::is_x86_feature_detected!("bmi2") && std::is_x86_feature_detected!("adx") {
+            return unsafe { sm2_solinas_bmi2::sm2_modmul_fused_bmi2(a, b) };
+        }
+    }
+    sm2_solinas::sm2_modmul_fused_impl(a, b)
+}
+
+/// 标量版 SM2 模乘（无 BMI2/ADX），仅用于性能对比微基准。
+///
+/// #[doc(hidden)]：不对外暴露为正式 API，仅供 benchmark/example 直接调用对比。
+#[doc(hidden)]
+pub fn sm2_modmul_scalar_bench(
+    a: &super::big_int::U256,
+    b: &super::big_int::U256,
+) -> super::big_int::U256 {
+    sm2_solinas::sm2_modmul_fused_impl(a, b)
+}
 
 /// 素数域元素
 pub use fp::Fp;

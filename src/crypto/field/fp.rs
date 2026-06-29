@@ -98,7 +98,8 @@ impl Fp {
     pub fn mul(&self, other: &Self) -> Self {
         let v = if self.p == SM2_P {
             // plan21 Solinas 深度优化：融合 mul+reduce，消除 U512 栈中间体
-            super::sm2_solinas::sm2_modmul_fused(&self.v, &other.v)
+            // T17：走 field/mod.rs 运行时分发入口，BMI2+ADX 可用时自动加速
+            super::sm2_modmul_fused(&self.v, &other.v)
         } else if self.p == SM9_P {
             montgomery_mul_roundtrip(&self.v, &other.v, &self.p)
         } else {
@@ -114,7 +115,8 @@ impl Fp {
     pub fn sqr(&self) -> Self {
         let v = if self.p == SM2_P {
             // plan21 Solinas 深度优化：融合 mul+reduce（sqr = self×self）
-            super::sm2_solinas::sm2_modmul_fused(&self.v, &self.v)
+            // T17：走 field/mod.rs 运行时分发入口，BMI2+ADX 可用时自动加速
+            super::sm2_modmul_fused(&self.v, &self.v)
         } else if self.p == SM9_P {
             montgomery_sqr_roundtrip(&self.v, &self.p)
         } else {

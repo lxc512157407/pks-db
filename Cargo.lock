@@ -1633,6 +1633,7 @@ dependencies = [
  "arc-swap",
  "ash",
  "chrono",
+ "cpufeatures",
  "crc32fast",
  "criterion",
  "crossbeam-channel",

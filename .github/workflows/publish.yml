@@ -1,0 +1,491 @@
+name: Publish Release
+
+# 发布触发条件
+on:
+  # 手动触发（在 GitHub Actions 页面点击 Run workflow）
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号（如：0.6.1）'
+        required: true
+        type: string
+      dry_run:
+        description: '试运行（不实际发布）'
+        required: false
+        default: true
+        type: boolean
+
+  # 创建 Git Tag 时自动触发（v* 格式如 v0.6.1）
+  push:
+    tags:
+      - 'v*'
+
+# 权限配置
+permissions:
+  contents: write  # 上传 Release 资产需要
+  packages: write  # 发布到 GitHub Packages 需要
+
+# 环境变量
+env:
+  RUST_VERSION: 'stable'
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # ============================================
+  # Job 1: 预检查和版本验证
+  # ============================================
+  pre-check:
+    name: 预检查
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.get_version.outputs.version }}
+      is_prerelease: ${{ steps.check_prerelease.outputs.is_prerelease }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # 获取完整历史用于验证
+
+      - name: 获取版本号
+        id: get_version
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            # 从 tag 中提取版本号（去掉 v 前缀）
+            VERSION=${GITHUB_REF#refs/tags/v}
+          else
+            VERSION=${{ inputs.version }}
+          fi
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "发布版本: $VERSION"
+
+      - name: 验证版本号格式
+        run: |
+          VERSION=${{ steps.get_version.outputs.version }}
+          if ! [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$ ]]; then
+            echo "错误: 版本号格式无效: $VERSION"
+            echo "应该是: x.y.z 或 x.y.z-alpha/beta/rc.1"
+            exit 1
+          fi
+
+      - name: 检查是否为预发布版本
+        id: check_prerelease
+        run: |
+          VERSION=${{ steps.get_version.outputs.version }}
+          if [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+-.+$ ]]; then
+            echo "is_prerelease=true" >> $GITHUB_OUTPUT
+            echo "检测到预发布版本: $VERSION"
+          else
+            echo "is_prerelease=false" >> $GITHUB_OUTPUT
+            echo "正式发布版本: $VERSION"
+          fi
+
+      - name: 验证 Cargo.toml 版本匹配
+        run: |
+          VERSION=${{ steps.get_version.outputs.version }}
+          CARGO_VERSION=$(grep '^version =' Cargo.toml | head -1 | cut -d'"' -f2)
+          if [ "$VERSION" != "$CARGO_VERSION" ]; then
+            echo "错误: Cargo.toml 中的版本 ($CARGO_VERSION) 与发布版本 ($VERSION) 不匹配"
+            exit 1
+          fi
+          echo "版本验证通过: $VERSION"
+
+  # ============================================
+  # Job 2: 跨平台构建二进制文件
+  # ============================================
+  build:
+    name: 构建 - ${{ matrix.target }}
+    needs: pre-check
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux x86_64 (glibc)
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            use-cross: false
+
+          # Linux x86_64 (musl - 静态链接)
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            use-cross: true
+
+          # Linux ARM64 (aarch64)
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-latest
+            use-cross: true
+
+          # Windows x86_64
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            use-cross: false
+
+          # macOS x86_64 (Intel)
+          - target: x86_64-apple-darwin
+            os: macos-latest
+            use-cross: false
+
+          # macOS ARM64 (Apple Silicon)
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            use-cross: false
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: 安装 Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: ${{ matrix.target }}
+
+      - name: 安装 cross（如需）
+        if: matrix.use-cross
+        run: |
+          cargo install cross --git https://github.com/cross-rs/cross
+        shell: bash
+
+      - name: 缓存 Cargo 依赖
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-release-${{ matrix.target }}-${{ hashFiles('**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-release-${{ matrix.target }}-
+
+      - name: 构建二进制（cargo）
+        if: ${{ !matrix.use-cross }}
+        run: cargo build --release --target ${{ matrix.target }} --all-features
+        env:
+          # macOS ARM64 需要这个环境变量
+          SDKROOT: ${{ matrix.os == 'macos-latest' && '/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk' || '' }}
+
+      - name: 构建二进制（cross）
+        if: matrix.use-cross
+        run: cross build --release --target ${{ matrix.target }} --all-features
+
+      - name: 准备制品 - Windows
+        if: runner.os == 'Windows'
+        run: |
+          cd target/${{ matrix.target }}/release
+          7z a pks-db-${{ needs.pre-check.outputs.version }}-${{ matrix.target }}.zip pks-db.exe
+        shell: bash
+
+      - name: 准备制品 - Unix
+        if: runner.os != 'Windows'
+        run: |
+          cd target/${{ matrix.target }}/release
+          tar czf pks-db-${{ needs.pre-check.outputs.version }}-${{ matrix.target }}.tar.gz pks-db
+        shell: bash
+
+      - name: 上传构建制品
+        uses: actions/upload-artifact@v4
+        with:
+          name: pks-db-${{ needs.pre-check.outputs.version }}-${{ matrix.target }}
+          path: |
+            target/${{ matrix.target }}/release/pks-db-*.zip
+            target/${{ matrix.target }}/release/pks-db-*.tar.gz
+          retention-days: 30
+
+  # ============================================
+  # Job 3: 构建 Python SDK wheel
+  # ============================================
+  build-python:
+    name: 构建 Python SDK
+    needs: pre-check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: 设置 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: 安装构建工具
+        run: |
+          python -m pip install --upgrade pip build setuptools wheel
+
+      - name: 构建 wheel
+        run: |
+          cd sdk/python
+          python -m build --wheel --outdir dist/
+
+      - name: 上传 Python 制品
+        uses: actions/upload-artifact@v4
+        with:
+          name: pks-db-python-${{ needs.pre-check.outputs.version }}
+          path: sdk/python/dist/*.whl
+          retention-days: 30
+
+  # ============================================
+  # Job 4: 运行完整测试（发布前验证）
+  # ============================================
+  full-test:
+    name: 完整测试验证
+    needs: pre-check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: 安装 Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: rustfmt, clippy
+
+      - name: 缓存 Cargo 依赖
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-test-release-${{ hashFiles('**/Cargo.toml') }}
+
+      - name: 格式化检查
+        run: cargo fmt --check
+
+      - name: Clippy 检查
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+      - name: 运行全量测试
+        run: cargo test --all-targets --all-features
+
+      - name: 安全漏洞扫描
+        run: |
+          cargo install cargo-audit --no-cache
+          cargo audit
+
+      - name: 许可证检查
+        run: |
+          cargo install cargo-deny --no-cache
+          cargo deny check
+
+  # ============================================
+  # Job 5: 创建 GitHub Release 并上传资产
+  # ============================================
+  github-release:
+    name: 创建 GitHub Release
+    needs: [pre-check, build, build-python, full-test]
+    runs-on: ubuntu-latest
+    if: ${{ !inputs.dry_run || github.event_name == 'push' }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # 获取完整历史生成 changelog
+
+      - name: 下载所有构建制品
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts/
+          merge-multiple: true  # 合并到一个目录
+
+      - name: 列出下载的制品
+        run: ls -la artifacts/
+
+      - name: 生成变更日志
+        id: changelog
+        run: |
+          VERSION=${{ needs.pre-check.outputs.version }}
+          PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
+
+          if [ -n "$PREV_TAG" ]; then
+            echo "## 变更范围: $PREV_TAG → v$VERSION"
+            echo ""
+            echo "### 提交统计"
+            git log --oneline $PREV_TAG..HEAD | wc -l | awk '{print "- 共 " $1 " 个提交"}'
+            git shortlog -sn $PREV_TAG..HEAD | head -10
+            echo ""
+            echo "### 主要变更"
+            # 基于 Conventional Commits 分类
+            git log --format=%s $PREV_TAG..HEAD | grep -E '^feat:' | sed 's/^feat:/- ✨ /' || true
+            git log --format=%s $PREV_TAG..HEAD | grep -E '^fix:' | sed 's/^fix:/- 🐛 /' || true
+            git log --format=%s $PREV_TAG..HEAD | grep -E '^perf:' | sed 's/^perf:/- ⚡ /' || true
+            git log --format=%s $PREV_TAG..HEAD | grep -E '^security:' | sed 's/^security:/- 🔒 /' || true
+          else
+            echo "## 首次发布 v$VERSION"
+            echo ""
+            echo "PKS-DB 是专为 AI Agent 设计的原生嵌入式数据库。"
+          fi > CHANGELOG_GEN.md
+
+          echo "content<<EOF" >> $GITHUB_OUTPUT
+          cat CHANGELOG_GEN.md >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+
+      - name: 创建 GitHub Release
+        uses: softprops/action-gh-release@v1
+        with:
+          tag_name: v${{ needs.pre-check.outputs.version }}
+          name: PKS-DB v${{ needs.pre-check.outputs.version }}
+          body: |
+            # PKS-DB v${{ needs.pre-check.outputs.version }}
+
+            ${{ steps.changelog.outputs.content }}
+
+            ---
+
+            ## 📦 下载说明
+
+            | 平台 | 文件 | 说明 |
+            |--------|------|------|
+            | Linux x86_64 (glibc) | `pks-db-${{ needs.pre-check.outputs.version }}-x86_64-unknown-linux-gnu.tar.gz` | 大多数 Linux 发行版 |
+            | Linux x86_64 (musl) | `pks-db-${{ needs.pre-check.outputs.version }}-x86_64-unknown-linux-musl.tar.gz` | Alpine 等 |
+            | Linux ARM64 | `pks-db-${{ needs.pre-check.outputs.version }}-aarch64-unknown-linux-gnu.tar.gz` | ARM 服务器、树莓派 |
+            | Windows x86_64 | `pks-db-${{ needs.pre-check.outputs.version }}-x86_64-pc-windows-msvc.zip` | Windows 10/11 |
+            | macOS Intel | `pks-db-${{ needs.pre-check.outputs.version }}-x86_64-apple-darwin.tar.gz` | Intel Mac |
+            | macOS Apple Silicon | `pks-db-${{ needs.pre-check.outputs.version }}-aarch64-apple-darwin.tar.gz` | M1/M2/M3 Mac |
+
+            ---
+
+            ## 🚀 快速安装
+
+            ### Rust
+            ```toml
+            pks-db = "${{ needs.pre-check.outputs.version }}"
+            ```
+
+            ### 或直接安装
+            ```bash
+            cargo install pks-db
+            ```
+
+            ### Python
+            ```bash
+            pip install pks-db --find-links https://...
+            ```
+
+            ---
+
+            ## 📚 文档
+
+            - [官方文档](https://pointend.dev/pks-db)
+            - [API Reference](https://docs.rs/pks-db/${{ needs.pre-check.outputs.version }})
+            - [变更日志](CHANGELOG.md)
+
+          files: artifacts/*
+          draft: false
+          prerelease: ${{ needs.pre-check.outputs.is_prerelease }}
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # ============================================
+  # Job 6: 发布到 crates.io
+  # ============================================
+  publish-crates-io:
+    name: 发布到 crates.io
+    needs: [pre-check, github-release]
+    runs-on: ubuntu-latest
+    if: ${{ !inputs.dry_run || github.event_name == 'push' }}
+    environment:
+      name: crates-io
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: 安装 Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: 登录 crates.io
+        run: cargo login ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
+      - name: 发布到 crates.io
+        run: cargo publish --all-features --no-verify
+
+      - name: 验证发布
+        run: |
+          sleep 30  # 等待 crates.io 索引更新
+          cargo search pks-db | head -5
+
+  # ============================================
+  # Job 7: 发布到 GitHub Packages (crates 格式)
+  # ============================================
+  publish-github-packages:
+    name: 发布到 GitHub Packages
+    needs: [pre-check, github-release]
+    runs-on: ubuntu-latest
+    if: ${{ !inputs.dry_run || github.event_name == 'push' }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: 安装 Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: 配置 GitHub Packages 注册表
+        run: |
+          mkdir -p ~/.cargo
+          cat >> ~/.cargo/config.toml << EOF
+          [registries.github]
+          index = "sparse+https://npm.pkg.github.com/"
+          EOF
+
+      - name: 发布到 GitHub Packages
+        run: cargo publish --registry github --all-features --no-verify
+        env:
+          CARGO_REGISTRIES_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # ============================================
+  # Job 8: 构建并发布文档
+  # ============================================
+  publish-docs:
+    name: 发布文档
+    needs: [pre-check, github-release]
+    runs-on: ubuntu-latest
+    if: ${{ !inputs.dry_run || github.event_name == 'push' }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: 安装 Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: 构建 rustdoc
+        run: cargo doc --all-features --no-deps
+
+      - name: 添加自定义索引页
+        run: |
+          echo '<meta http-equiv="refresh" content="0; url=pks_db/index.html">' > target/doc/index.html
+
+      - name: 发布到 GitHub Pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: target/doc
+          destination_dir: docs/${{ needs.pre-check.outputs.version }}
+          keep_files: true
+
+  # ============================================
+  # Job 9: 发布后通知（可选）
+  # ============================================
+  notify:
+    name: 发布通知
+    needs: [pre-check, github-release, publish-crates-io]
+    runs-on: ubuntu-latest
+    if: ${{ always() && !inputs.dry_run }}
+    steps:
+      - name: 总结发布结果
+        run: |
+          echo "## 🎉 PKS-DB v${{ needs.pre-check.outputs.version }} 发布完成！"
+          echo ""
+          echo "GitHub Release: https://github.com/${{ github.repository }}/releases/tag/v${{ needs.pre-check.outputs.version }}"
+          echo "crates.io: https://crates.io/crates/pks-db/${{ needs.pre-check.outputs.version }}"
+          echo "Docs.rs: https://docs.rs/pks-db/${{ needs.pre-check.outputs.version }}"

@@ -9,15 +9,14 @@
 //! | 默认 | bitsliced 常量时间 | 1.6 MB/s | ✅ 抗缓存时序攻击 | 金融/支付/高安全场景 |
 //! | `sm4-table-sbox` | T-table（S-box+L 合并查表） | ~183 MB/s | ⚠️ 有时序风险 | 内部服务/非敏感数据 |
 //! | `sm4-table-sbox` + `sm4-avx2` | AVX2 gather 8 块并行 | ~487 MB/s | ⚠️ 有时序风险 | x86_64 批量加密 |
-//! | `sm4-aesni` | AES-NI 硬件加速 | ~270 MB/s | ✅ 硬件恒时 | x86_64 高性能场景 |
 //!
 //! ## 性能对比（实测，rustc -O -C target-cpu=native，3 次热运行中位数）
 //!
-//! | 指标 | bitsliced（默认） | 查表 S-box | T-table | AVX2 gather | AES-NI |
-//! |------|------------------|-----------|---------|-------------|--------|
-//! | 单块耗时 | 9,300 ns | 124 ns | ~87 ns | ~33 ns | ~60 ns |
-//! | 吞吐量 | 1.6 MB/s | 128.8 MB/s | ~183 MB/s | ~487 MB/s | ~270 MB/s |
-//! | 提升倍数 | 1.0x | 80.5x | ~114x | ~304x | ~170x |
+//! | 指标 | bitsliced（默认） | 查表 S-box | T-table | AVX2 gather |
+//! |------|------------------|-----------|---------|-------------|
+//! | 单块耗时 | 9,300 ns | 124 ns | ~87 ns | ~33 ns |
+//! | 吞吐量 | 1.6 MB/s | 128.8 MB/s | ~183 MB/s | ~487 MB/s |
+//! | 提升倍数 | 1.0x | 80.5x | ~114x | ~304x |
 //!
 //! ## T-table 优化原理
 //!
@@ -41,9 +40,6 @@ pub mod ttable;
 
 #[cfg(all(feature = "sm4-avx2", feature = "sm4-table-sbox", target_arch = "x86_64"))]
 pub mod avx2;
-
-#[cfg(feature = "sm4-aesni")]
-pub mod sbox_aesni;
 
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
@@ -70,19 +66,11 @@ fn rotl32(x: u32, n: u32) -> u32 {
 #[inline(always)]
 #[cfg(not(feature = "sm4-table-sbox"))]
 fn tau(a: u32) -> u32 {
-    #[cfg(all(feature = "sm4-aesni", target_arch = "x86_64"))]
-    {
-        sbox_aesni::tau_aesni(a)
-    }
-
-    #[cfg(not(all(feature = "sm4-aesni", target_arch = "x86_64")))]
-    {
-        let b0 = sbox_bitsliced::sbox_ct((a >> 24) as u8) as u32;
-        let b1 = sbox_bitsliced::sbox_ct(((a >> 16) & 0xFF) as u8) as u32;
-        let b2 = sbox_bitsliced::sbox_ct(((a >> 8) & 0xFF) as u8) as u32;
-        let b3 = sbox_bitsliced::sbox_ct((a & 0xFF) as u8) as u32;
-        (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
-    }
+    let b0 = sbox_bitsliced::sbox_ct((a >> 24) as u8) as u32;
+    let b1 = sbox_bitsliced::sbox_ct(((a >> 16) & 0xFF) as u8) as u32;
+    let b2 = sbox_bitsliced::sbox_ct(((a >> 8) & 0xFF) as u8) as u32;
+    let b3 = sbox_bitsliced::sbox_ct((a & 0xFF) as u8) as u32;
+    (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
 }
 
 /// 线性变换 L（加密用）
