@@ -3,9 +3,7 @@
 //! pkcs8.rs 和 spki.rs 共享的底层 DER TLV 构造/解析辅助。
 
 /// SM2 OID: 1.2.156.10197.1.301，DER 编码字节
-pub(super) const SM2_OID_DER: &[u8] = &[
-    0x06, 0x08, 0x2a, 0x81, 0x1c, 0xcf, 0x55, 0x01, 0x82, 0x2d,
-];
+pub(super) const SM2_OID_DER: &[u8] = &[0x06, 0x08, 0x2a, 0x81, 0x1c, 0xcf, 0x55, 0x01, 0x82, 0x2d];
 
 // ---------------------------------------------------------------------------
 // DER 构造
@@ -63,11 +61,7 @@ pub(super) fn der_sequence_content(der: &[u8]) -> Option<&[u8]> {
 }
 
 /// 从 pos 开始提取指定 tag 的 DER TLV 值内容
-pub(super) fn der_field_content(
-    der: &[u8],
-    pos: usize,
-    expected_tag: u8,
-) -> Option<&[u8]> {
+pub(super) fn der_field_content(der: &[u8], pos: usize, expected_tag: u8) -> Option<&[u8]> {
     der_field_content_bounded(&der[pos..], 0, expected_tag)
 }
 
@@ -105,11 +99,7 @@ pub(super) fn decode_der_length(data: &[u8]) -> Option<(usize, usize)> {
 // ---------------------------------------------------------------------------
 
 /// 从 slice 开头提取指定 tag 的值内容
-fn der_field_content_bounded(
-    data: &[u8],
-    pos: usize,
-    expected_tag: u8,
-) -> Option<&[u8]> {
+fn der_field_content_bounded(data: &[u8], pos: usize, expected_tag: u8) -> Option<&[u8]> {
     if data.is_empty() || pos >= data.len() || data[pos] != expected_tag {
         return None;
     }

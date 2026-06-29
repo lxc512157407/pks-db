@@ -35,11 +35,7 @@ pub fn fast_scan_row(bytes: &[u8], shared_fn: &Arc<Vec<String>>) -> Option<Row> 
 /// V2 格式快速 scan 解码（data 不含格式标识和 key）
 #[inline]
 #[doc(hidden)]
-pub fn fast_scan_values_v2(
-    key: i64,
-    data: &[u8],
-    shared_fn: &Arc<Vec<String>>,
-) -> Option<Row> {
+pub fn fast_scan_values_v2(key: i64, data: &[u8], shared_fn: &Arc<Vec<String>>) -> Option<Row> {
     if data.len() < 8 {
         return None;
     }

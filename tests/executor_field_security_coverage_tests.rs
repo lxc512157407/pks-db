@@ -1,4 +1,4 @@
-//! src/executor/field_security.rs coverage supplement.
+﻿//! src/executor/field_security.rs coverage supplement.
 //!
 //! The existing executor_field_security_tests.rs covers only `mask_value` (6
 //! tests). This file targets the UNCOVERED `FieldSecurity` struct:
@@ -339,7 +339,7 @@ fn mask_value_non_string_types_passthrough() {
     // Null
     assert_eq!(mask_value(&Value::Null), Value::Null);
     // Number (float)
-    assert_eq!(mask_value(&json!(3.14)), json!(3.14));
+    assert_eq!(mask_value(&json!(1.5)), json!(1.5));
     // Array (complex type)
     assert_eq!(mask_value(&json!([1, 2, 3])), json!([1, 2, 3]));
     // Object

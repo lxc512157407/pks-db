@@ -15,9 +15,7 @@
 //!
 //! 对标铁律 16（测试分离）+ 铁律 17（AAA 模式 + 精确断言）。
 
-use pks_db::storage::vector::{
-    AttrFilter, AttrValue, DistanceMetric, Ivf2Config, Ivf2Index,
-};
+use pks_db::storage::vector::{AttrFilter, AttrValue, DistanceMetric, Ivf2Config, Ivf2Index};
 use std::collections::HashMap;
 
 /// 测试 Ivf2Config::default() 默认配置正确性。
@@ -27,7 +25,11 @@ fn ivf2_config_default_values_correct() {
     assert_eq!(config.dim, 128, "默认维度应为 128");
     assert_eq!(config.nlist, 256, "默认聚类数应为 256");
     assert_eq!(config.nprobe, 8, "默认 nprobe 应为 8");
-    assert_eq!(config.metric, DistanceMetric::Cosine, "默认距离度量应为 Cosine");
+    assert_eq!(
+        config.metric,
+        DistanceMetric::Cosine,
+        "默认距离度量应为 Cosine"
+    );
 }
 
 /// 测试自定义配置赋值。
@@ -95,7 +97,12 @@ fn attr_value_clone_bool() {
 /// 测试 Ivf2Index::new 空索引初始状态。
 #[test]
 fn ivf2_index_new_empty_state() {
-    let config = Ivf2Config { dim: 4, nlist: 16, nprobe: 2, metric: DistanceMetric::Cosine };
+    let config = Ivf2Config {
+        dim: 4,
+        nlist: 16,
+        nprobe: 2,
+        metric: DistanceMetric::Cosine,
+    };
     let index = Ivf2Index::new(config);
     assert!(!index.is_ready(), "空索引不应就绪");
     assert_eq!(index.cluster_count(), 0, "空索引聚类数应为 0");
@@ -109,7 +116,12 @@ fn ivf2_index_new_empty_state() {
 /// 测试向量维度不匹配时被跳过并产生 warn（通过 insert 次数验证）。
 #[test]
 fn ivf2_insert_dim_mismatch_skipped() {
-    let config = Ivf2Config { dim: 4, nlist: 16, nprobe: 2, metric: DistanceMetric::Cosine };
+    let config = Ivf2Config {
+        dim: 4,
+        nlist: 16,
+        nprobe: 2,
+        metric: DistanceMetric::Cosine,
+    };
     let mut index = Ivf2Index::new(config);
 
     // 维度不匹配：5 维 vs 4 维
@@ -125,7 +137,12 @@ fn ivf2_insert_dim_mismatch_skipped() {
 /// 测试第一个向量插入：创建第一个聚类。
 #[test]
 fn ivf2_insert_first_vector_creates_first_cluster() {
-    let config = Ivf2Config { dim: 4, nlist: 16, nprobe: 2, metric: DistanceMetric::Cosine };
+    let config = Ivf2Config {
+        dim: 4,
+        nlist: 16,
+        nprobe: 2,
+        metric: DistanceMetric::Cosine,
+    };
     let mut index = Ivf2Index::new(config);
 
     let vector = vec![1.0, 0.0, 0.0, 0.0];
@@ -142,7 +159,12 @@ fn ivf2_insert_first_vector_creates_first_cluster() {
 /// 测试多个向量插入同一聚类（无分裂）。
 #[test]
 fn ivf2_insert_multiple_vectors_same_cluster() {
-    let config = Ivf2Config { dim: 4, nlist: 16, nprobe: 2, metric: DistanceMetric::Cosine };
+    let config = Ivf2Config {
+        dim: 4,
+        nlist: 16,
+        nprobe: 2,
+        metric: DistanceMetric::Cosine,
+    };
     let mut index = Ivf2Index::new(config);
 
     // 前 50 个向量都很接近，应在同一聚类
@@ -161,13 +183,18 @@ fn ivf2_insert_multiple_vectors_same_cluster() {
 /// 测试向量聚类分裂逻辑：足够多向量触发新聚类创建。
 #[test]
 fn ivf2_insert_triggers_cluster_split() {
-    let config = Ivf2Config { dim: 2, nlist: 10, nprobe: 2, metric: DistanceMetric::Cosine };
+    let config = Ivf2Config {
+        dim: 2,
+        nlist: 10,
+        nprobe: 2,
+        metric: DistanceMetric::Cosine,
+    };
     let mut index = Ivf2Index::new(config);
 
     // avg_per_cluster = nlist = 10，split_threshold = min(raw, avg*2).max(64)
     // 当有 64+ 个向量且 centroid.len < nlist 时触发分裂
     for i in 0..200 {
-        let f = (i % 2) as f32 * 0.5;  // 两个不同方向的向量
+        let f = (i % 2) as f32 * 0.5; // 两个不同方向的向量
         let vector = vec![1.0 + f * 0.1, 0.0 + f * 0.1];
         let attrs = HashMap::new();
         index.insert(i as u64, vector, attrs);
@@ -182,7 +209,12 @@ fn ivf2_insert_triggers_cluster_split() {
 /// 测试空索引搜索：无向量时返回空结果。
 #[test]
 fn ivf2_search_empty_index_returns_empty() {
-    let config = Ivf2Config { dim: 4, nlist: 16, nprobe: 2, metric: DistanceMetric::Cosine };
+    let config = Ivf2Config {
+        dim: 4,
+        nlist: 16,
+        nprobe: 2,
+        metric: DistanceMetric::Cosine,
+    };
     let index = Ivf2Index::new(config);
 
     let query = vec![1.0, 2.0, 3.0, 4.0];
@@ -193,7 +225,12 @@ fn ivf2_search_empty_index_returns_empty() {
 /// 测试单个向量搜索：只有一个聚类，返回该向量。
 #[test]
 fn ivf2_search_single_vector_returns_it() {
-    let config = Ivf2Config { dim: 4, nlist: 16, nprobe: 2, metric: DistanceMetric::Cosine };
+    let config = Ivf2Config {
+        dim: 4,
+        nlist: 16,
+        nprobe: 2,
+        metric: DistanceMetric::Cosine,
+    };
     let mut index = Ivf2Index::new(config);
 
     let vector = vec![1.0, 0.0, 0.0, 0.0];
@@ -203,13 +240,22 @@ fn ivf2_search_single_vector_returns_it() {
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].0, 1);
     // 与自身的距离应为 0
-    assert!(results[0].1.abs() < 1e-6, "距离应接近 0，实际 {}", results[0].1);
+    assert!(
+        results[0].1.abs() < 1e-6,
+        "距离应接近 0，实际 {}",
+        results[0].1
+    );
 }
 
 /// 测试无过滤条件的搜索：覆盖 IVF 无属性过滤分支（else 分支）。
 #[test]
 fn ivf2_search_without_filters_covers_ivf_branch() {
-    let config = Ivf2Config { dim: 2, nlist: 4, nprobe: 2, metric: DistanceMetric::L2 };
+    let config = Ivf2Config {
+        dim: 2,
+        nlist: 4,
+        nprobe: 2,
+        metric: DistanceMetric::L2,
+    };
     let mut index = Ivf2Index::new(config);
 
     index.insert(1, vec![0.0, 0.0], HashMap::new());
@@ -226,7 +272,12 @@ fn ivf2_search_without_filters_covers_ivf_branch() {
 /// 测试 AttrFilter::Eq 属性过滤：只返回匹配属性的向量。
 #[test]
 fn ivf2_search_with_eq_filter_returns_matched() {
-    let config = Ivf2Config { dim: 2, nlist: 4, nprobe: 4, metric: DistanceMetric::L2 };
+    let config = Ivf2Config {
+        dim: 2,
+        nlist: 4,
+        nprobe: 4,
+        metric: DistanceMetric::L2,
+    };
     let mut index = Ivf2Index::new(config);
 
     // 插入带属性 "color" 的向量
@@ -254,7 +305,12 @@ fn ivf2_search_with_eq_filter_returns_matched() {
 /// 测试 AttrFilter::In 多值过滤：返回集合中任一匹配的向量。
 #[test]
 fn ivf2_search_with_in_filter_returns_union() {
-    let config = Ivf2Config { dim: 2, nlist: 4, nprobe: 4, metric: DistanceMetric::L2 };
+    let config = Ivf2Config {
+        dim: 2,
+        nlist: 4,
+        nprobe: 4,
+        metric: DistanceMetric::L2,
+    };
     let mut index = Ivf2Index::new(config);
 
     let mut a1 = HashMap::new();
@@ -270,10 +326,7 @@ fn ivf2_search_with_in_filter_returns_union() {
     index.insert(3, vec![2.0, 2.0], a3);
 
     // 查 cat IN [10, 30]
-    let filter = AttrFilter::In(
-        "cat".into(),
-        vec![AttrValue::Int(10), AttrValue::Int(30)],
-    );
+    let filter = AttrFilter::In("cat".into(), vec![AttrValue::Int(10), AttrValue::Int(30)]);
     let results = index.search(&[0.0, 0.0], 10, &[filter]);
     assert_eq!(results.len(), 2, "应返回 cat=10 和 cat=30");
     let ids: std::collections::HashSet<u64> = results.iter().map(|(id, _)| *id).collect();
@@ -285,7 +338,12 @@ fn ivf2_search_with_in_filter_returns_union() {
 /// 测试 AttrFilter::Range 范围过滤：返回 Int 属性落在区间内的向量。
 #[test]
 fn ivf2_search_with_range_filter_returns_in_range() {
-    let config = Ivf2Config { dim: 2, nlist: 4, nprobe: 4, metric: DistanceMetric::L2 };
+    let config = Ivf2Config {
+        dim: 2,
+        nlist: 4,
+        nprobe: 4,
+        metric: DistanceMetric::L2,
+    };
     let mut index = Ivf2Index::new(config);
 
     let mut a1 = HashMap::new();
@@ -312,7 +370,12 @@ fn ivf2_search_with_range_filter_returns_in_range() {
 /// 测试多过滤条件交集：同时满足两个 AttrFilter 才返回。
 #[test]
 fn ivf2_search_multiple_filters_intersection() {
-    let config = Ivf2Config { dim: 2, nlist: 4, nprobe: 4, metric: DistanceMetric::L2 };
+    let config = Ivf2Config {
+        dim: 2,
+        nlist: 4,
+        nprobe: 4,
+        metric: DistanceMetric::L2,
+    };
     let mut index = Ivf2Index::new(config);
 
     let mut a1 = HashMap::new();
@@ -343,7 +406,12 @@ fn ivf2_search_multiple_filters_intersection() {
 /// 测试不匹配属性的过滤返回空结果。
 #[test]
 fn ivf2_search_eq_filter_no_match_returns_empty() {
-    let config = Ivf2Config { dim: 2, nlist: 4, nprobe: 4, metric: DistanceMetric::L2 };
+    let config = Ivf2Config {
+        dim: 2,
+        nlist: 4,
+        nprobe: 4,
+        metric: DistanceMetric::L2,
+    };
     let mut index = Ivf2Index::new(config);
 
     let mut attrs = HashMap::new();
@@ -358,7 +426,12 @@ fn ivf2_search_eq_filter_no_match_returns_empty() {
 /// 测试 k 截断：结果数量不超过 k。
 #[test]
 fn ivf2_search_truncates_to_k() {
-    let config = Ivf2Config { dim: 2, nlist: 4, nprobe: 4, metric: DistanceMetric::L2 };
+    let config = Ivf2Config {
+        dim: 2,
+        nlist: 4,
+        nprobe: 4,
+        metric: DistanceMetric::L2,
+    };
     let mut index = Ivf2Index::new(config);
 
     // 插入 5 个向量
@@ -375,7 +448,12 @@ fn ivf2_search_truncates_to_k() {
 /// 测试 Range 过滤不命中（Int 属性不在区间）。
 #[test]
 fn ivf2_search_range_filter_out_of_range_returns_empty() {
-    let config = Ivf2Config { dim: 2, nlist: 4, nprobe: 4, metric: DistanceMetric::L2 };
+    let config = Ivf2Config {
+        dim: 2,
+        nlist: 4,
+        nprobe: 4,
+        metric: DistanceMetric::L2,
+    };
     let mut index = Ivf2Index::new(config);
 
     let mut attrs = HashMap::new();
@@ -391,7 +469,12 @@ fn ivf2_search_range_filter_out_of_range_returns_empty() {
 /// 测试 In 过滤无匹配（属性值不在集合内）。
 #[test]
 fn ivf2_search_in_filter_no_match_returns_empty() {
-    let config = Ivf2Config { dim: 2, nlist: 4, nprobe: 4, metric: DistanceMetric::L2 };
+    let config = Ivf2Config {
+        dim: 2,
+        nlist: 4,
+        nprobe: 4,
+        metric: DistanceMetric::L2,
+    };
     let mut index = Ivf2Index::new(config);
 
     let mut attrs = HashMap::new();
@@ -400,7 +483,10 @@ fn ivf2_search_in_filter_no_match_returns_empty() {
 
     let filter = AttrFilter::In(
         "color".into(),
-        vec![AttrValue::Str("green".into()), AttrValue::Str("blue".into())],
+        vec![
+            AttrValue::Str("green".into()),
+            AttrValue::Str("blue".into()),
+        ],
     );
     let results = index.search(&[0.0, 0.0], 10, &[filter]);
     assert!(results.is_empty());
@@ -409,7 +495,12 @@ fn ivf2_search_in_filter_no_match_returns_empty() {
 /// 测试不同属性名不存在的过滤（倒排索引中无该 key）。
 #[test]
 fn ivf2_search_eq_filter_unknown_attr_returns_empty() {
-    let config = Ivf2Config { dim: 2, nlist: 4, nprobe: 4, metric: DistanceMetric::L2 };
+    let config = Ivf2Config {
+        dim: 2,
+        nlist: 4,
+        nprobe: 4,
+        metric: DistanceMetric::L2,
+    };
     let mut index = Ivf2Index::new(config);
 
     let mut attrs = HashMap::new();
@@ -425,7 +516,12 @@ fn ivf2_search_eq_filter_unknown_attr_returns_empty() {
 /// 测试 Range 过滤跳过非 Int 类型属性。
 #[test]
 fn ivf2_search_range_filter_skips_non_int_attrs() {
-    let config = Ivf2Config { dim: 2, nlist: 4, nprobe: 4, metric: DistanceMetric::L2 };
+    let config = Ivf2Config {
+        dim: 2,
+        nlist: 4,
+        nprobe: 4,
+        metric: DistanceMetric::L2,
+    };
     let mut index = Ivf2Index::new(config);
 
     // "score" 的值是 Str 类型，Range 过滤应跳过
@@ -441,7 +537,12 @@ fn ivf2_search_range_filter_skips_non_int_attrs() {
 /// 测试 InnerProduct 度量的搜索（覆盖 DistanceMetric 分支）。
 #[test]
 fn ivf2_search_inner_product_metric() {
-    let config = Ivf2Config { dim: 2, nlist: 4, nprobe: 4, metric: DistanceMetric::InnerProduct };
+    let config = Ivf2Config {
+        dim: 2,
+        nlist: 4,
+        nprobe: 4,
+        metric: DistanceMetric::InnerProduct,
+    };
     let mut index = Ivf2Index::new(config);
 
     index.insert(1, vec![1.0, 1.0], HashMap::new());
@@ -456,7 +557,12 @@ fn ivf2_search_inner_product_metric() {
 /// 测试 stats 在多属性场景下的 attr_count 正确性。
 #[test]
 fn ivf2_stats_multiple_attrs_count_correct() {
-    let config = Ivf2Config { dim: 2, nlist: 4, nprobe: 2, metric: DistanceMetric::L2 };
+    let config = Ivf2Config {
+        dim: 2,
+        nlist: 4,
+        nprobe: 2,
+        metric: DistanceMetric::L2,
+    };
     let mut index = Ivf2Index::new(config);
 
     let mut a1 = HashMap::new();
@@ -478,7 +584,12 @@ fn ivf2_stats_multiple_attrs_count_correct() {
 /// 测试 Bool 类型属性的过滤。
 #[test]
 fn ivf2_search_eq_filter_bool_attr() {
-    let config = Ivf2Config { dim: 2, nlist: 4, nprobe: 4, metric: DistanceMetric::L2 };
+    let config = Ivf2Config {
+        dim: 2,
+        nlist: 4,
+        nprobe: 4,
+        metric: DistanceMetric::L2,
+    };
     let mut index = Ivf2Index::new(config);
 
     let mut a1 = HashMap::new();
@@ -498,7 +609,12 @@ fn ivf2_search_eq_filter_bool_attr() {
 /// 测试重复 id 插入：覆盖旧向量（vector_offsets 被覆盖，但旧数据留在 vector_data）。
 #[test]
 fn ivf2_insert_duplicate_id_overwrites() {
-    let config = Ivf2Config { dim: 2, nlist: 4, nprobe: 2, metric: DistanceMetric::L2 };
+    let config = Ivf2Config {
+        dim: 2,
+        nlist: 4,
+        nprobe: 2,
+        metric: DistanceMetric::L2,
+    };
     let mut index = Ivf2Index::new(config);
 
     index.insert(1, vec![1.0, 1.0], HashMap::new());
@@ -511,7 +627,12 @@ fn ivf2_insert_duplicate_id_overwrites() {
 /// 测试 nprobe=1 时只搜索最近的 1 个聚类。
 #[test]
 fn ivf2_search_nprobe_1_only_nearest_cluster() {
-    let config = Ivf2Config { dim: 2, nlist: 4, nprobe: 1, metric: DistanceMetric::L2 };
+    let config = Ivf2Config {
+        dim: 2,
+        nlist: 4,
+        nprobe: 1,
+        metric: DistanceMetric::L2,
+    };
     let mut index = Ivf2Index::new(config);
 
     // 触发分裂创建多聚类
@@ -547,7 +668,12 @@ fn attr_filter_clone_and_debug() {
     let f2 = f1.clone();
     let _ = format!("{:?}", f1);
     // Clone 后语义等价（通过搜索结果间接验证）
-    let config = Ivf2Config { dim: 2, nlist: 4, nprobe: 4, metric: DistanceMetric::L2 };
+    let config = Ivf2Config {
+        dim: 2,
+        nlist: 4,
+        nprobe: 4,
+        metric: DistanceMetric::L2,
+    };
     let mut index = Ivf2Index::new(config);
     let mut attrs = HashMap::new();
     attrs.insert("k".into(), AttrValue::Int(1));
@@ -561,7 +687,12 @@ fn attr_filter_clone_and_debug() {
 /// 测试 Ivf2Stats Debug 与 Clone。
 #[test]
 fn ivf2_stats_clone_and_debug() {
-    let config = Ivf2Config { dim: 2, nlist: 4, nprobe: 2, metric: DistanceMetric::L2 };
+    let config = Ivf2Config {
+        dim: 2,
+        nlist: 4,
+        nprobe: 2,
+        metric: DistanceMetric::L2,
+    };
     let mut index = Ivf2Index::new(config);
     index.insert(1, vec![0.0, 0.0], HashMap::new());
 

@@ -7,9 +7,9 @@
 //! 修复：先 compact_values_to_map 转 HashMap，再 `wal_append(Update(values.clone()))`。
 
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
+use pks_db::storage::StorageBackend;
 use pks_db::storage::pax_backend::PaxBackend;
 use pks_db::storage::pks_backend::CompactValue;
-use pks_db::storage::StorageBackend;
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -18,11 +18,32 @@ fn make_test_entity() -> EntityDef {
     EntityDef {
         table_name: "users".into(),
         fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, ..Default::default() },
-            FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "age".into(), field_type: FieldType::I64, ..Default::default() },
-            FieldDef { name: "salary".into(), field_type: FieldType::F64, ..Default::default() },
-            FieldDef { name: "status".into(), field_type: FieldType::String, ..Default::default() },
+            FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "name".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "age".into(),
+                field_type: FieldType::I64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "salary".into(),
+                field_type: FieldType::F64,
+                ..Default::default()
+            },
+            FieldDef {
+                name: "status".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
         ],
         relations: HashMap::new(),
         mode: Default::default(),
@@ -66,7 +87,11 @@ fn update_binary_wal_replay_restores_update() {
 
         // 插入初始行
         backend
-            .insert_binary("users", 1, &row_values(1, "old_name", 20, 1000.0, "inactive"))
+            .insert_binary(
+                "users",
+                1,
+                &row_values(1, "old_name", 20, 1000.0, "inactive"),
+            )
             .expect("插入失败");
 
         // 更新行（触发 update_binary → WAL 记录）

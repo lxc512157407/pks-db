@@ -176,10 +176,7 @@ fn vector_search_after_insert_returns_self() {
         resp.data[0]["_id"]
     );
     // _score 应为数字
-    assert!(
-        resp.data[0]["_score"].as_f64().is_some(),
-        "_score 应为 f64"
-    );
+    assert!(resp.data[0]["_score"].as_f64().is_some(), "_score 应为 f64");
 }
 
 // ============================================================
@@ -256,10 +253,7 @@ fn vector_search_score_threshold_filters_results() {
 
     let resp = exec.execute_vector_search(&req).expect("搜索应成功");
     // 远向量被过滤，仅近向量留下
-    assert!(
-        resp.data.len() <= 2,
-        "score_threshold 不应导致错误"
-    );
+    assert!(resp.data.len() <= 2, "score_threshold 不应导致错误");
 }
 
 // ============================================================
@@ -280,7 +274,9 @@ fn vector_search_custom_vector_field_uses_namespaced_key() {
     };
 
     // 自定义字段下无数据 → total=0（覆盖 vector_store_key Some(f) 分支 + stores.get None 路径）
-    let resp = exec.execute_vector_search(&req).expect("自定义字段搜索应成功");
+    let resp = exec
+        .execute_vector_search(&req)
+        .expect("自定义字段搜索应成功");
     assert_eq!(resp.total, Some(0));
     assert!(resp.data.is_empty());
 }
@@ -307,7 +303,9 @@ fn vector_search_via_metric_inner_product_logs_mips_available() {
     };
 
     // 应正常返回（覆盖 L139-143 MIPS 可用 tracing 路径）
-    let resp = exec.execute_vector_search(&req).expect("MIPS 路径搜索应成功");
+    let resp = exec
+        .execute_vector_search(&req)
+        .expect("MIPS 路径搜索应成功");
     assert_eq!(resp.status, "success");
 }
 
@@ -334,7 +332,9 @@ fn vector_search_with_filters_executes_filter_path() {
     };
 
     // 带 filter 搜索应不 panic（覆盖 L96 filter_count + L163 execute_search_dispatch filters）
-    let resp = exec.execute_vector_search(&req).expect("带 filter 搜索应成功");
+    let resp = exec
+        .execute_vector_search(&req)
+        .expect("带 filter 搜索应成功");
     assert_eq!(resp.status, "success");
 }
 
@@ -361,7 +361,9 @@ fn vector_search_pagination_offset_beyond_data_clears_results() {
         ..Default::default()
     };
 
-    let resp = exec.execute_vector_search(&req).expect("offset 超出搜索应成功");
+    let resp = exec
+        .execute_vector_search(&req)
+        .expect("offset 超出搜索应成功");
     assert!(resp.data.is_empty(), "offset 超出结果集应返回空 data");
     // total 仍是分页前的总数（3 条搜索结果，非 0）
     assert_eq!(resp.total.unwrap(), 3);
@@ -386,9 +388,14 @@ fn vector_search_vector_field_default_vector_equivalent_to_none() {
     };
 
     // "$vector" 应走 None 等价路径，在 s13 表中找到数据
-    let resp = exec.execute_vector_search(&req).expect("$vector 字段搜索应成功");
+    let resp = exec
+        .execute_vector_search(&req)
+        .expect("$vector 字段搜索应成功");
     assert_eq!(resp.status, "success");
-    assert!(resp.total.unwrap() >= 1, "$vector 应等价于默认字段，找到已插入数据");
+    assert!(
+        resp.total.unwrap() >= 1,
+        "$vector 应等价于默认字段，找到已插入数据"
+    );
 }
 
 // ============================================================
@@ -413,6 +420,8 @@ fn vector_search_via_algorithm_explicit_routing() {
     };
 
     // 显式 algorithm 路由应正常执行（覆盖 L135 user_algo Some 分支闭包）
-    let resp = exec.execute_vector_search(&req).expect("algorithm 路由搜索应成功");
+    let resp = exec
+        .execute_vector_search(&req)
+        .expect("algorithm 路由搜索应成功");
     assert_eq!(resp.status, "success");
 }

@@ -114,13 +114,8 @@ fn find_range_low_equals_high_returns_empty() {
 #[test]
 fn find_range_partial_range_preserves_order() {
     // Arrange
-    let idx = SortedFieldIndex::from_entries(vec![
-        (1.0, 10),
-        (2.0, 20),
-        (3.0, 30),
-        (4.0, 40),
-        (5.0, 50),
-    ]);
+    let idx =
+        SortedFieldIndex::from_entries(vec![(1.0, 10), (2.0, 20), (3.0, 30), (4.0, 40), (5.0, 50)]);
 
     // Act — [2, 5)
     let result = idx.find_range(2.0, 5.0);
@@ -215,13 +210,8 @@ fn find_exact_no_match_returns_empty() {
 #[test]
 fn find_exact_duplicate_values_returns_all() {
     // Arrange — 三个 5.0
-    let mut idx = SortedFieldIndex::from_entries(vec![
-        (1.0, 10),
-        (5.0, 50),
-        (5.0, 51),
-        (5.0, 52),
-        (9.0, 90),
-    ]);
+    let mut idx =
+        SortedFieldIndex::from_entries(vec![(1.0, 10), (5.0, 50), (5.0, 51), (5.0, 52), (9.0, 90)]);
 
     // Act
     let result = idx.find_exact(5.0);

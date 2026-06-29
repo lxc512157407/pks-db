@@ -33,10 +33,11 @@ impl KnowledgeGraph {
                 }
                 let derived = self.apply_rule(rule);
                 for triple in derived {
-                    if !self.triples.contains(&triple) && !self.derived.contains(&triple) {
-                        if to_add.insert(triple) {
-                            changed = true;
-                        }
+                    if !self.triples.contains(&triple)
+                        && !self.derived.contains(&triple)
+                        && to_add.insert(triple)
+                    {
+                        changed = true;
                     }
                 }
             }

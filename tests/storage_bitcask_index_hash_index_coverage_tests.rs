@@ -111,7 +111,10 @@ fn replace_new_key_returns_inserted() {
     let result = idx.replace(b"key1", 100, verifier_none);
 
     // Assert
-    assert!(matches!(result, ReplaceResult::Inserted), "新 key 应返回 Inserted");
+    assert!(
+        matches!(result, ReplaceResult::Inserted),
+        "新 key 应返回 Inserted"
+    );
     assert_eq!(idx.get(b"key1"), Some(100), "get 应返回写入的 offset");
 }
 
@@ -128,7 +131,8 @@ fn replace_existing_key_with_matching_verifier_returns_replaced() {
     // Assert
     assert!(
         matches!(result, ReplaceResult::Replaced(100)),
-        "应返回 Replaced(100)，实际 {:?}", result
+        "应返回 Replaced(100)，实际 {:?}",
+        result
     );
     assert_eq!(idx.get(b"key1"), Some(200), "get 应返回新 offset");
 }
@@ -383,7 +387,10 @@ fn replace_with_h2_collision_migrates_to_overflow() {
     // Assert — verifier 返回不同 key → migrate_to_overflow → Inserted
     // （因为 key1 实际是新 key，旧的不同 key 被迁移到 overflow）
     assert!(
-        matches!(result, ReplaceResult::Inserted | ReplaceResult::Replaced(10)),
+        matches!(
+            result,
+            ReplaceResult::Inserted | ReplaceResult::Replaced(10)
+        ),
         "h2 碰撞应触发 overflow 迁移或替换，实际 {:?}",
         result
     );
@@ -404,11 +411,7 @@ fn replace_in_overflow_returns_replaced() {
     // Act — 再次 replace a（此时 a 在 overflow 中）
     let result = idx.replace(b"a", 3, |off| {
         // overflow 中的 key 是 "a"，offset 是 2
-        if off == 2 {
-            Some(b"a".to_vec())
-        } else {
-            None
-        }
+        if off == 2 { Some(b"a".to_vec()) } else { None }
     });
 
     // Assert — overflow 中找到相同 key → Replaced

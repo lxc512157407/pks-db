@@ -23,15 +23,32 @@ fn make_executor_with_users() -> DsqpExecutor {
     let storage: Arc<dyn StorageBackend> =
         Arc::new(BitcaskBackend::open_memory().expect("创建后端失败"));
     let graph: Arc<DashMap<String, EntityDef>> = Arc::new(DashMap::new());
-    graph.insert("users".into(), EntityDef {
-        table_name: "users".into(),
-        fields: vec![
-            FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, nullable: false, ..Default::default() },
-            FieldDef { name: "name".into(), field_type: FieldType::String, ..Default::default() },
-            FieldDef { name: "score".into(), field_type: FieldType::I64, ..Default::default() },
-        ],
-        ..Default::default()
-    });
+    graph.insert(
+        "users".into(),
+        EntityDef {
+            table_name: "users".into(),
+            fields: vec![
+                FieldDef {
+                    name: "id".into(),
+                    field_type: FieldType::I64,
+                    primary_key: true,
+                    nullable: false,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "name".into(),
+                    field_type: FieldType::String,
+                    ..Default::default()
+                },
+                FieldDef {
+                    name: "score".into(),
+                    field_type: FieldType::I64,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+    );
     DsqpExecutor::new(storage).with_entity_graph(graph)
 }
 
@@ -44,7 +61,8 @@ fn create_table(exec: &DsqpExecutor, table: &str) {
             {"name": "score", "type": "i64"}
         ]}),
         ..Default::default()
-    }).expect("创建列存表");
+    })
+    .expect("创建列存表");
 }
 
 // ============================================================
@@ -54,9 +72,15 @@ fn create_table(exec: &DsqpExecutor, table: &str) {
 #[test]
 fn columnar_create_missing_columns_returns_error() {
     let exec = make_executor_with_users();
-    let req = DsqpRequest { table: "c1".into(), data: json!({}), ..Default::default() };
+    let req = DsqpRequest {
+        table: "c1".into(),
+        data: json!({}),
+        ..Default::default()
+    };
 
-    let err = exec.execute_columnar_create(&req).expect_err("缺 columns 应失败");
+    let err = exec
+        .execute_columnar_create(&req)
+        .expect_err("缺 columns 应失败");
     assert!(format!("{}", err).contains("columns"));
 }
 
@@ -87,7 +111,9 @@ fn columnar_create_type_defaults_to_string() {
         ..Default::default()
     };
 
-    let resp = exec.execute_columnar_create(&req).expect("缺 type 应默认 string");
+    let resp = exec
+        .execute_columnar_create(&req)
+        .expect("缺 type 应默认 string");
     assert_eq!(resp.data[0]["columns"], json!(1));
 }
 
@@ -98,9 +124,14 @@ fn columnar_create_type_defaults_to_string() {
 #[test]
 fn columnar_scan_missing_column_returns_error() {
     let exec = make_executor_with_users();
-    let req = DsqpRequest { table: "c4".into(), ..Default::default() };
+    let req = DsqpRequest {
+        table: "c4".into(),
+        ..Default::default()
+    };
 
-    let err = exec.execute_columnar_scan(&req).expect_err("缺 column 应失败");
+    let err = exec
+        .execute_columnar_scan(&req)
+        .expect_err("缺 column 应失败");
     assert!(format!("{}", err).contains("column"));
 }
 
@@ -146,7 +177,9 @@ fn columnar_aggregate_missing_column_returns_error() {
         ..Default::default()
     };
 
-    let err = exec.execute_columnar_aggregate(&req).expect_err("缺 column 应失败");
+    let err = exec
+        .execute_columnar_aggregate(&req)
+        .expect_err("缺 column 应失败");
     assert!(format!("{}", err).contains("column"));
 }
 
@@ -159,7 +192,9 @@ fn columnar_aggregate_missing_agg_type_returns_error() {
         ..Default::default()
     };
 
-    let err = exec.execute_columnar_aggregate(&req).expect_err("缺 agg_type 应失败");
+    let err = exec
+        .execute_columnar_aggregate(&req)
+        .expect_err("缺 agg_type 应失败");
     assert!(format!("{}", err).contains("agg_type"));
 }
 

@@ -3,8 +3,8 @@
 //! 测试 McpServer::call_dsqp 的 DSQP v1.5 智能路由入口。
 //! 覆盖：v2 操作路由、legacy 兼容、鉴权、调试日志、字段翻译。
 
-use pks_db::mcp::McpServer;
 use pks_db::PksDb;
+use pks_db::mcp::McpServer;
 use serde_json::json;
 
 fn make_server() -> McpServer {
@@ -60,7 +60,11 @@ fn mcp_call_dsqp_query_without_table() {
     let srv = make_server();
     let result = srv.call_dsqp(&json!({"operation": "query"}));
     // query 会在空表上执行，返回结果而非错误
-    assert!(result.is_ok(), "query 无 table 不应报错: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "query 无 table 不应报错: {:?}",
+        result.err()
+    );
 }
 
 /// query 带 filters 过滤
@@ -73,7 +77,8 @@ fn mcp_call_dsqp_query_with_filters() {
         "operation": "insert",
         "table": "test_query",
         "data": {"_data": [{"id": 1, "name": "alice"}, {"id": 2, "name": "bob"}]}
-    })).ok(); // 忽略失败（表不存在）
+    }))
+    .ok(); // 忽略失败（表不存在）
 
     let result = srv.call_dsqp(&json!({
         "operation": "query",
@@ -92,7 +97,8 @@ fn mcp_call_dsqp_query_with_select() {
         "operation": "insert",
         "table": "test_proj",
         "data": {"_data": [{"id": 1, "name": "alice"}]}
-    })).ok();
+    }))
+    .ok();
 
     let result = srv.call_dsqp(&json!({
         "operation": "query",
@@ -127,7 +133,11 @@ fn mcp_call_dsqp_query_with_limit_offset() {
         "limit": 5,
         "offset": 0
     }));
-    assert!(result.is_ok(), "query 带 limit/offset 应成功: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "query 带 limit/offset 应成功: {:?}",
+        result.err()
+    );
 }
 
 /// query 带 order_by
@@ -140,7 +150,11 @@ fn mcp_call_dsqp_query_with_order_by() {
         "table": "test_ord",
         "order_by": [{"field": "id", "dir": "desc"}]
     }));
-    assert!(result.is_ok(), "query 带 order_by 应成功: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "query 带 order_by 应成功: {:?}",
+        result.err()
+    );
 }
 
 /// query 带 aggregate
@@ -153,7 +167,11 @@ fn mcp_call_dsqp_query_with_aggregate() {
         "table": "test_agg",
         "aggregate": {"type": "count"}
     }));
-    assert!(result.is_ok(), "query 带 aggregate 应成功: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "query 带 aggregate 应成功: {:?}",
+        result.err()
+    );
 }
 
 /// query 带 vector（向量搜索）
@@ -197,7 +215,11 @@ fn mcp_call_dsqp_query_with_v15_fields() {
         "confirm": "yes",
         "scope": "global"
     }));
-    assert!(result.is_ok(), "query 带 v1.5 字段应成功: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "query 带 v1.5 字段应成功: {:?}",
+        result.err()
+    );
 }
 
 /// query 带 score_threshold
@@ -210,7 +232,11 @@ fn mcp_call_dsqp_query_with_score_threshold() {
         "table": "test_st",
         "score_threshold": 0.5
     }));
-    assert!(result.is_ok(), "query 带 score_threshold 应成功: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "query 带 score_threshold 应成功: {:?}",
+        result.err()
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -375,7 +401,11 @@ fn mcp_call_dsqp_legacy_vector_search() {
         "operation": "vector_search",
         "vector": [0.1, 0.2, 0.3, 0.4]
     }));
-    assert!(result.is_ok(), "legacy vector_search 应成功: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "legacy vector_search 应成功: {:?}",
+        result.err()
+    );
 }
 
 /// legacy create_table 操作
@@ -388,7 +418,11 @@ fn mcp_call_dsqp_legacy_create_table() {
         "table": "test_legacy_table",
         "fields": [{"name": "id", "type": "i64", "primary_key": true}]
     }));
-    assert!(result.is_ok(), "legacy create_table 应成功: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "legacy create_table 应成功: {:?}",
+        result.err()
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -406,7 +440,11 @@ fn mcp_call_dsqp_vector_with_nan_is_filtered() {
         "vector": [0.1, "NaN", 0.3]
     }));
     // NaN 不是数字，as_f64 返回 None，被 filter_map 过滤
-    assert!(result.is_ok(), "vector 含 NaN 不应 panic: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "vector 含 NaN 不应 panic: {:?}",
+        result.err()
+    );
 }
 
 /// vector 含 Inf 应被过滤
@@ -419,7 +457,11 @@ fn mcp_call_dsqp_vector_with_infinity_is_filtered() {
         "table": "test_inf",
         "vector": [0.1, "Infinity", 0.3]
     }));
-    assert!(result.is_ok(), "vector 含 Inf 不应 panic: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "vector 含 Inf 不应 panic: {:?}",
+        result.err()
+    );
 }
 
 /// score_threshold 含 NaN 不设置
@@ -432,7 +474,11 @@ fn mcp_call_dsqp_score_threshold_nan_is_ignored() {
         "table": "test_nan_st",
         "score_threshold": "NaN"
     }));
-    assert!(result.is_ok(), "score_threshold 含 NaN 不应 panic: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "score_threshold 含 NaN 不应 panic: {:?}",
+        result.err()
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -463,7 +509,11 @@ fn mcp_call_dsqp_page_size_capped_at_1000() {
         "page": 1,
         "page_size": 99999
     }));
-    assert!(result.is_ok(), "page_size 超大值不应 panic: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "page_size 超大值不应 panic: {:?}",
+        result.err()
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -496,5 +546,9 @@ fn mcp_call_dsqp_transact_pipeline() {
         "table": "test_pipe",
         "steps": [{"name": "step1", "operation": "select", "table": "test_pipe"}]
     }));
-    assert!(result.is_ok(), "transact pipeline 应成功: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "transact pipeline 应成功: {:?}",
+        result.err()
+    );
 }

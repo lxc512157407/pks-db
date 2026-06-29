@@ -156,7 +156,12 @@ fn global_memory_usage_exact_formula() {
     let mut idx = GlobalSecondaryIndex::new();
     idx.build_from_records(vec![
         ("f1".to_string(), "v1".to_string(), None, make_ptr(0, 1)),
-        ("f2".to_string(), "v2".to_string(), Some(1.0), make_ptr(0, 2)),
+        (
+            "f2".to_string(),
+            "v2".to_string(),
+            Some(1.0),
+            make_ptr(0, 2),
+        ),
     ]);
 
     // total_entries = 2 (equality) + 1 (range) = 3
@@ -184,6 +189,9 @@ fn global_remove_region_preserves_table_init_state() {
     idx.remove_region(0);
 
     // Assert — 表初始化状态不受影响
-    assert!(idx.is_table_initialized("t1"), "索引数据删除不应影响表初始化状态");
+    assert!(
+        idx.is_table_initialized("t1"),
+        "索引数据删除不应影响表初始化状态"
+    );
     assert_eq!(idx.total_entries(), 0);
 }

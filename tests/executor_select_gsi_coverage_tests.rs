@@ -69,16 +69,19 @@ fn gsi_insert_triggers_update_select_by_name_finds_row() {
         table: "gsi1".into(),
         data: json!([{"name": "Alice", "age": 30}]),
         ..Default::default()
-    }).expect("插入");
+    })
+    .expect("插入");
 
     let mut filters = HashMap::new();
     filters.insert("name".into(), json!("Alice"));
-    let resp = exec.execute_select(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "gsi1".into(),
-        filters,
-        ..Default::default()
-    }).expect("Select 应成功");
+    let resp = exec
+        .execute_select(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "gsi1".into(),
+            filters,
+            ..Default::default()
+        })
+        .expect("Select 应成功");
 
     assert_eq!(resp.total, Some(1));
     assert_eq!(resp.data[0]["name"], "Alice");
@@ -94,14 +97,17 @@ fn gsi_multiple_inserts_all_tracked() {
             table: "gsi2".into(),
             data: json!([{"name": format!("user{}", i), "age": 20 + i}]),
             ..Default::default()
-        }).expect("插入");
+        })
+        .expect("插入");
     }
 
-    let resp = exec.execute_select(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "gsi2".into(),
-        ..Default::default()
-    }).expect("Select");
+    let resp = exec
+        .execute_select(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "gsi2".into(),
+            ..Default::default()
+        })
+        .expect("Select");
 
     assert_eq!(resp.total, Some(3));
 }
@@ -114,12 +120,14 @@ fn gsi_multiple_inserts_all_tracked() {
 #[test]
 fn gsi_upsert_update_does_not_panic() {
     let exec = make_executor_with_table("gsi3");
-    let ins = exec.execute_insert(&DsqpRequest {
-        operation: DsqpOperation::Insert,
-        table: "gsi3".into(),
-        data: json!([{"name": "Old", "age": 25}]),
-        ..Default::default()
-    }).expect("插入");
+    let ins = exec
+        .execute_insert(&DsqpRequest {
+            operation: DsqpOperation::Insert,
+            table: "gsi3".into(),
+            data: json!([{"name": "Old", "age": 25}]),
+            ..Default::default()
+        })
+        .expect("插入");
     let pk = ins.data[0]["id"].as_i64().unwrap();
 
     let mut filters = HashMap::new();
@@ -130,14 +138,17 @@ fn gsi_upsert_update_does_not_panic() {
         filters,
         data: json!({"name": "Updated"}),
         ..Default::default()
-    }).expect("Upsert 应成功");
+    })
+    .expect("Upsert 应成功");
 
     // 验证更新后的值
-    let resp = exec.execute_select(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "gsi3".into(),
-        ..Default::default()
-    }).expect("Select");
+    let resp = exec
+        .execute_select(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "gsi3".into(),
+            ..Default::default()
+        })
+        .expect("Select");
 
     assert_eq!(resp.data[0]["name"], "Updated");
 }
@@ -151,11 +162,13 @@ fn gsi_upsert_update_does_not_panic() {
 fn gsi_ensure_cold_start_on_empty_table_does_not_panic() {
     let exec = make_executor_with_table("gsi4");
 
-    let resp = exec.execute_select(&DsqpRequest {
-        operation: DsqpOperation::Select,
-        table: "gsi4".into(),
-        ..Default::default()
-    }).expect("空表 Select 应成功");
+    let resp = exec
+        .execute_select(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "gsi4".into(),
+            ..Default::default()
+        })
+        .expect("空表 Select 应成功");
 
     assert_eq!(resp.total, Some(0));
 }

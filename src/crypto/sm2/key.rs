@@ -7,12 +7,12 @@
 //!
 //! 实现成熟度: [Full]
 
-use super::sign::Sm2Signature;
 use super::super::big_int::U256;
 use super::super::ec::{EcPoint, Sm2Curve};
 use super::super::field::Fp;
 use super::super::rng;
 use super::super::sm3::Sm3Hash;
+use super::sign::Sm2Signature;
 use crate::error::{PksError, PksResult};
 use std::sync::OnceLock;
 use zeroize::ZeroizeOnDrop;
@@ -131,9 +131,7 @@ impl Sm2KeyPair {
         let pk = EcPoint::new(x_fp, y_fp);
         // 验证点在曲线上
         if !curve.is_on_curve(&pk) {
-            return Err(PksError::ValidationError(
-                "SM2 公钥点不在椭圆曲线上".into(),
-            ));
+            return Err(PksError::ValidationError("SM2 公钥点不在椭圆曲线上".into()));
         }
         Ok(Self {
             private_key: U256::ZERO,
@@ -209,7 +207,6 @@ impl Sm2KeyPair {
 
     /// 生成公钥 P 的 8-bit comb 表 X 坐标（SoA 格式）
     fn generate_p_table_xs(&self) -> [[u64; 4]; 256] {
-        let p = self.public_key.x.p;
         let mut xs = [[0u64; 4]; 256];
         let mut acc = crate::crypto::ec_jacobian::JacobianPoint::from_affine(&self.public_key);
         // table[0] = O（无穷远点）
@@ -228,7 +225,6 @@ impl Sm2KeyPair {
 
     /// 生成公钥 P 的 8-bit comb 表 Y 坐标（SoA 格式）
     fn generate_p_table_ys(&self) -> [[u64; 4]; 256] {
-        let p = self.public_key.x.p;
         let mut ys = [[0u64; 4]; 256];
         let mut acc = crate::crypto::ec_jacobian::JacobianPoint::from_affine(&self.public_key);
         // table[0] = O（无穷远点，y=0）
@@ -351,7 +347,7 @@ impl Sm2KeyPair {
         if super::gpu_verify::should_use_gpu(n) {
             return super::gpu_verify::batch_verify_same_pubkey_gpu(
                 &self.public_key,
-                &za,
+                za,
                 messages,
                 sigs,
             );

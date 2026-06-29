@@ -132,26 +132,11 @@ fn backup_response_contains_stats_fields() {
 
     // Assert — 关键统计字段必须存在
     assert_eq!(resp.status, "success");
-    assert!(
-        !resp.data[0]["path"].is_null(),
-        "path 字段必须存在"
-    );
-    assert!(
-        !resp.data[0]["tables"].is_null(),
-        "tables 字段必须存在"
-    );
-    assert!(
-        !resp.data[0]["entities"].is_null(),
-        "entities 字段必须存在"
-    );
-    assert!(
-        !resp.data[0]["kv_rows"].is_null(),
-        "kv_rows 字段必须存在"
-    );
-    assert!(
-        !resp.data[0]["vectors"].is_null(),
-        "vectors 字段必须存在"
-    );
+    assert!(!resp.data[0]["path"].is_null(), "path 字段必须存在");
+    assert!(!resp.data[0]["tables"].is_null(), "tables 字段必须存在");
+    assert!(!resp.data[0]["entities"].is_null(), "entities 字段必须存在");
+    assert!(!resp.data[0]["kv_rows"].is_null(), "kv_rows 字段必须存在");
+    assert!(!resp.data[0]["vectors"].is_null(), "vectors 字段必须存在");
 }
 
 /// 空数据库（无表）的 backup 也应成功，write_kv_section 应处理空表列表。
@@ -188,11 +173,7 @@ fn backup_creates_valid_pksb_magic_header() {
     // Assert — 文件前 4 字节必须是 "PKSB"
     let content = std::fs::read(&backup_path).expect("读取备份文件失败");
     assert!(content.len() >= 4, "备份文件至少 4 字节");
-    assert_eq!(
-        &content[0..4],
-        b"PKSB",
-        "备份文件魔数应为 PKSB"
-    );
+    assert_eq!(&content[0..4], b"PKSB", "备份文件魔数应为 PKSB");
 }
 
 // =========================================================================
@@ -237,10 +218,7 @@ fn restore_rejects_without_confirm() {
 
     // Assert — 返回 error 响应（非 Err），提示需要 confirm
     assert_eq!(resp.status, "error");
-    assert!(
-        resp.error.is_some(),
-        "应有 error 描述"
-    );
+    assert!(resp.error.is_some(), "应有 error 描述");
 }
 
 /// Restore 不存在的文件应返回 IO 错误（经 io_err 转换）。

@@ -30,7 +30,9 @@ fn i64_key(n: i64) -> [u8; 8] {
 /// 构造已含一个命名空间 `ns` 的引擎。
 fn engine_with_ns() -> PksEngine {
     let engine = PksEngine::open_memory().expect("open_memory 失败");
-    engine.create_namespace("ns").expect("create_namespace 失败");
+    engine
+        .create_namespace("ns")
+        .expect("create_namespace 失败");
     engine
 }
 
@@ -191,7 +193,9 @@ fn for_each_value_at_ptrs_bogus_offset_does_not_panic() {
 fn for_each_value_at_ptrs_offset_zero_is_silently_skipped() {
     // Arrange — open_memory 模式下，offset 0 是 namespace 声明记录
     let engine = engine_with_ns();
-    let _ = engine.insert("ns", &i64_key(1), b"real-value").expect("insert");
+    let _ = engine
+        .insert("ns", &i64_key(1), b"real-value")
+        .expect("insert");
     let mut called = 0usize;
 
     // Act — offset=0 是命名空间记录，其 key 是命名空间名而非 live_key
@@ -208,9 +212,7 @@ fn for_each_value_at_ptrs_offset_zero_is_silently_skipped() {
 fn for_each_value_at_ptrs_empty_value_delivers_empty_slice() {
     // Arrange
     let engine = engine_with_ns();
-    let offset = engine
-        .insert("ns", &i64_key(1), b"")
-        .expect("insert 失败");
+    let offset = engine.insert("ns", &i64_key(1), b"").expect("insert 失败");
     flush_and_prime(&engine, "ns", &i64_key(1));
     let mut got: Vec<Vec<u8>> = Vec::new();
 
@@ -278,7 +280,9 @@ fn for_each_value_direct_with_direct_index() {
     let engine = engine_with_ns();
     engine.insert("ns", &i64_key(1), b"one").expect("insert 1");
     engine.insert("ns", &i64_key(2), b"two").expect("insert 2");
-    engine.insert("ns", &i64_key(3), b"three").expect("insert 3");
+    engine
+        .insert("ns", &i64_key(3), b"three")
+        .expect("insert 3");
     engine
         .enable_direct_index("ns", 1024)
         .expect("enable_direct_index 失败");
@@ -301,10 +305,14 @@ fn for_each_value_direct_with_direct_index() {
 fn for_each_value_direct_picks_up_inserts_after_enable() {
     // Arrange
     let engine = engine_with_ns();
-    engine.insert("ns", &i64_key(1), b"first").expect("insert 1");
+    engine
+        .insert("ns", &i64_key(1), b"first")
+        .expect("insert 1");
     engine.enable_direct_index("ns", 1024).expect("enable");
     // 启用后再插入 → refresh_direct_index 在 insert 路径同步刷新
-    engine.insert("ns", &i64_key(2), b"second").expect("insert 2");
+    engine
+        .insert("ns", &i64_key(2), b"second")
+        .expect("insert 2");
     let mut got: Vec<Vec<u8>> = Vec::new();
 
     // Act
@@ -355,7 +363,9 @@ fn for_each_value_direct_filters_deleted_keys() {
     // Arrange — 插入 2 条，删除其中 1 条
     let engine = engine_with_ns();
     engine.insert("ns", &i64_key(1), b"keep").expect("insert 1");
-    let _off_removed = engine.insert("ns", &i64_key(2), b"remove").expect("insert 2");
+    let _off_removed = engine
+        .insert("ns", &i64_key(2), b"remove")
+        .expect("insert 2");
     let removed = engine.remove("ns", &i64_key(2)).expect("remove 失败");
     assert!(removed, "remove 应回 true");
     engine.enable_direct_index("ns", 1024).expect("enable");
@@ -383,7 +393,9 @@ fn for_each_value_at_ptrs_filters_other_namespace_offsets() {
     let engine = PksEngine::open_memory().expect("open");
     engine.create_namespace("ns_a").expect("create a");
     engine.create_namespace("ns_b").expect("create b");
-    let off_a = engine.insert("ns_a", &i64_key(1), b"in-a").expect("insert a");
+    let off_a = engine
+        .insert("ns_a", &i64_key(1), b"in-a")
+        .expect("insert a");
     let _ = engine.flush();
     let _ = engine.get("ns_a", &i64_key(1)); // prime mmap for ns_a
     let mut got_b: Vec<Vec<u8>> = Vec::new();

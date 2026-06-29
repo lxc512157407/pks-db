@@ -20,8 +20,8 @@
 use pks_db::protocol::{ChangeEvent, ChangeEventType};
 use pks_db::storage::observer::ObserverSystem;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 // ====================================================================
 // 辅助

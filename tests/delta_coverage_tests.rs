@@ -6,7 +6,7 @@
 //! 的全部分支（通过 encode 间接触发）。
 
 use pks_db::storage::pax_incremental::delta::{
-    decode_delta_payload, encode_delta_payload, BitPatch,
+    BitPatch, decode_delta_payload, encode_delta_payload,
 };
 
 /// 拼接一个 RLE 编码帧（magic + tag + original_len + run_count + runs）
@@ -155,8 +155,8 @@ fn decode_mixed_runs() {
     let frame = build_rle_frame(
         9,
         &[
-            (0, 2, &[1u8, 2]),   // Literal(2)
-            (1, 4, &[8u8]),      // Repeat(4)
+            (0, 2, &[1u8, 2]),    // Literal(2)
+            (1, 4, &[8u8]),       // Repeat(4)
             (0, 3, &[5u8, 6, 7]), // Literal(3)
         ],
     );

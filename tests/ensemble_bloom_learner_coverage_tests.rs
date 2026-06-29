@@ -138,7 +138,10 @@ fn learn_task_capacity_full_all_high_importance_triggers_lru_replace() {
     }
     let (total_before, active_before, _) = learner.stats();
     assert_eq!(total_before, 100);
-    assert_eq!(active_before, 100, "所有 unit 高重要性 → active 应等于 total");
+    assert_eq!(
+        active_before, 100,
+        "所有 unit 高重要性 → active 应等于 total"
+    );
 
     // 第 101 个 task → LRU 替换（task_000 是最早学习的，最久未访问）
     learner.learn_task("new_lru_victim", &[9.0, 9.0], 1.0);
@@ -229,10 +232,7 @@ fn stats_active_count_filters_by_plasticity_threshold() {
     learner.learn_task("u", &[1.0], 1.0);
     let (total, active, _) = learner.stats();
     assert_eq!(total, 1);
-    assert_eq!(
-        active, 1,
-        "NEW unit importance=0.5 ≥ 0.3，应计入 active"
-    );
+    assert_eq!(active, 1, "NEW unit importance=0.5 ≥ 0.3，应计入 active");
 
     // 再学习 2 次（共 3 次）→ importance=ln(3)≈1.099 ≥ 0.3 → 仍 active
     learner.learn_task("u", &[1.0], 1.0);

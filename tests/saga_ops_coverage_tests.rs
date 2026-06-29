@@ -13,10 +13,10 @@
 
 use std::collections::HashMap;
 
+use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest};
 use pks_db::storage::saga::SagaStep;
-use pks_db::PksDb;
 use serde_json::{Value, json};
 
 // ============================================================================
@@ -232,7 +232,9 @@ fn saga_failure_triggers_user_compensation() {
         ],
         HashMap::from([("s1".to_string(), comp1), ("s2".to_string(), comp2)]),
     );
-    let resp = db.execute(&req).expect("saga 失败应返回 Ok(error response)");
+    let resp = db
+        .execute(&req)
+        .expect("saga 失败应返回 Ok(error response)");
     assert_eq!(resp.status, "error", "status 应为 error");
     let row = &resp.data[0];
     assert_eq!(row.get("saga_status"), Some(&json!("compensated")));
@@ -251,7 +253,9 @@ fn saga_failure_no_compensation_skips() {
         vec![insert_step("s1", 1, "Alice", 30), failing_step("s2")],
         HashMap::new(),
     );
-    let resp = db.execute(&req).expect("saga 失败应返回 Ok(error response)");
+    let resp = db
+        .execute(&req)
+        .expect("saga 失败应返回 Ok(error response)");
     assert_eq!(resp.status, "error");
     let row = &resp.data[0];
     assert_eq!(row.get("saga_status"), Some(&json!("compensated")));

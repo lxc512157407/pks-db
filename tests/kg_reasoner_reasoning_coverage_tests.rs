@@ -63,14 +63,16 @@ fn forward_reason_dedup_count_when_two_rules_derive_same_triple() {
     });
     assert_eq!(admires.len(), 1, "实际应只新增 1 个 admires 三元组");
     assert_eq!(
-        kg.stats().num_derived, 1,
+        kg.stats().num_derived,
+        1,
         "stats.num_derived 应等于实际新增数"
     );
 
     // 核心：返回值应等于实际新增数。
     // bug 下此断言失败（returned_count=2），暴露多计数缺陷。
     assert_eq!(
-        returned_count, admires.len() as usize,
+        returned_count,
+        admires.len() as usize,
         "forward_reason 返回值应等于实际新增三元组数；bug 下返回值高估"
     );
 }
@@ -226,7 +228,10 @@ fn transitive_closure_max_depth_zero_returns_empty() {
     let mut kg = KnowledgeGraph::new();
     kg.add_triple(Triple::new("A", "rel", "B"));
     let closure = kg.transitive_closure("A", "rel", 0);
-    assert!(closure.is_empty(), "max_depth=0 应返回空（start 被 remove）");
+    assert!(
+        closure.is_empty(),
+        "max_depth=0 应返回空（start 被 remove）"
+    );
 }
 
 /// 环路安全：visited 去重防止无限循环（L189 insert 返回 false 不入队）。
@@ -382,10 +387,7 @@ fn forward_reason_multi_premise_join_derives_transitive() {
     kg.add_triple(Triple::new("Bob", "parent", "Carol"));
     kg.add_rule(rule_multi_premise(
         "grandparent",
-        vec![
-            ("?x", "parent", "?y"),
-            ("?y", "parent", "?z"),
-        ],
+        vec![("?x", "parent", "?y"), ("?y", "parent", "?z")],
         ("?x", "grandparent", "?z"),
     ));
 
@@ -413,10 +415,7 @@ fn forward_reason_multi_premise_second_no_match_returns_empty() {
     // 第二个前提 (?y,spouse,?z) 无匹配 — Bob 没有 spouse
     kg.add_rule(rule_multi_premise(
         "spouse_chain",
-        vec![
-            ("?x", "parent", "?y"),
-            ("?y", "spouse", "?z"),
-        ],
+        vec![("?x", "parent", "?y"), ("?y", "spouse", "?z")],
         ("?x", "inlaw", "?z"),
     ));
 
@@ -438,10 +437,7 @@ fn forward_reason_multi_premise_multiple_bindings() {
     kg.add_triple(Triple::new("Dave", "parent", "Eve"));
     kg.add_rule(rule_multi_premise(
         "grandparent",
-        vec![
-            ("?x", "parent", "?y"),
-            ("?y", "parent", "?z"),
-        ],
+        vec![("?x", "parent", "?y"), ("?y", "parent", "?z")],
         ("?x", "grandparent", "?z"),
     ));
 
@@ -474,10 +470,7 @@ fn backward_chain_derives_matching_triples() {
     kg.add_triple(Triple::new("Bob", "parent", "Carol"));
     kg.add_rule(rule_multi_premise(
         "grandparent",
-        vec![
-            ("?x", "parent", "?y"),
-            ("?y", "parent", "?z"),
-        ],
+        vec![("?x", "parent", "?y"), ("?y", "parent", "?z")],
         ("?x", "grandparent", "?z"),
     ));
 
@@ -490,7 +483,10 @@ fn backward_chain_derives_matching_triples() {
     let results = kg.backward_chain(&target, 3);
 
     // Assert — 推导出 (Alice, grandparent, Carol)
-    let gp: Vec<&Triple> = results.iter().filter(|t| t.predicate == "grandparent").collect();
+    let gp: Vec<&Triple> = results
+        .iter()
+        .filter(|t| t.predicate == "grandparent")
+        .collect();
     assert!(!gp.is_empty(), "backward_chain 应推导出 grandparent 三元组");
     assert_eq!(gp[0].subject, "Alice");
     assert_eq!(gp[0].object, "Carol");

@@ -6,9 +6,7 @@
 //! 注意：测试需直接读写 `transql.engine` 字段以验证实例级隔离，
 //! 该字段通过 `#[doc(hidden)] pub` 暴露（铁律 17 方案 2）。
 
-use pks_db::executor::learning::{
-    TableLearningState, TransqlEngineState, WorkloadTunerState,
-};
+use pks_db::executor::learning::{TableLearningState, TransqlEngineState, WorkloadTunerState};
 use pks_db::storage::vector::QueryFeatures;
 
 /// 验证 TableLearningState::new() 后 TransQL 引擎可写且 classify_query 可调用
@@ -88,10 +86,7 @@ fn transql_engine_state_default_engine_accessible() {
         engine.index_needs_rebuild = true;
     }
     let engine = state.engine.read().expect("default 引擎二次读锁失败");
-    assert!(
-        engine.index_needs_rebuild,
-        "写锁修改应持久化到读锁观察"
-    );
+    assert!(engine.index_needs_rebuild, "写锁修改应持久化到读锁观察");
 }
 
 /// `WorkloadTunerState::default()` 应构造可用 tuner 实例。

@@ -7,12 +7,10 @@ use pks_db::crypto::ec::{EcPoint, Sm2Curve};
 use pks_db::crypto::field::Fp;
 
 const P: [u32; 8] = [
-    0xFFFFFFFF, 0xFFFFFFFF, 0x00000000, 0xFFFFFFFF,
-    0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFE,
+    0xFFFFFFFF, 0xFFFFFFFF, 0x00000000, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFE,
 ];
 const A: [u32; 8] = [
-    0xFFFFFFFC, 0xFFFFFFFF, 0x00000000, 0xFFFFFFFF,
-    0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFE,
+    0xFFFFFFFC, 0xFFFFFFFF, 0x00000000, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFE,
 ];
 
 fn mul32(a: u32, b: u32) -> (u32, u32) {
@@ -26,7 +24,11 @@ fn mul32(a: u32, b: u32) -> (u32, u32) {
     let p3 = a_hi.wrapping_mul(b_hi);
     let mid = p1.wrapping_add(p0 >> 16);
     let mid2 = mid.wrapping_add(p2);
-    let p3 = if mid2 < mid { p3.wrapping_add(0x10000) } else { p3 };
+    let p3 = if mid2 < mid {
+        p3.wrapping_add(0x10000)
+    } else {
+        p3
+    };
     let lo = (mid2 << 16) | (p0 & 0xFFFF);
     let hi = p3.wrapping_add(mid2 >> 16);
     (hi, lo)
@@ -193,8 +195,13 @@ fn gpu_jac_double(x: &U256a, y: &U256a, z: &U256a) -> (U256a, U256a, U256a, bool
 
 // GPU shader 的 jac_add_affine（madd-2007-bl）
 fn gpu_jac_add_affine(
-    x1: &U256a, y1: &U256a, z1: &U256a, inf1: bool,
-    x2: &U256a, y2: &U256a, inf2: bool,
+    x1: &U256a,
+    y1: &U256a,
+    z1: &U256a,
+    inf1: bool,
+    x2: &U256a,
+    y2: &U256a,
+    inf2: bool,
 ) -> (U256a, U256a, U256a, bool) {
     if inf1 {
         return (*x2, *y2, [1, 0, 0, 0, 0, 0, 0, 0], inf2);
@@ -330,8 +337,13 @@ fn gpu_scalar_mul(k: &U256a, px: &U256a, py: &U256a) -> (U256a, U256a, bool) {
         let nib = get_nibble(k, i as u32);
         if nib != 0 {
             let (nx, ny, nz, ninf) = gpu_jac_add_affine(
-                &rx, &ry, &rz, inf,
-                &tbl_x[nib as usize], &tbl_y[nib as usize], tbl_inf[nib as usize],
+                &rx,
+                &ry,
+                &rz,
+                inf,
+                &tbl_x[nib as usize],
+                &tbl_y[nib as usize],
+                tbl_inf[nib as usize],
             );
             rx = nx;
             ry = ny;

@@ -29,12 +29,17 @@ fn h(hex: &str) -> U256 {
 /// 十六进制字符串 → 字节（大端）。
 fn hex_to_bytes(s: &str) -> Vec<u8> {
     let s = s.strip_prefix("0x").unwrap_or(s);
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+        .collect()
 }
 
 /// U256 值 1（用于断言）。
 fn one() -> U256 {
-    U256 { words: [1, 0, 0, 0] }
+    U256 {
+        words: [1, 0, 0, 0],
+    }
 }
 
 /// SM2 曲线的素数 p（奇素数，国标参数）。
@@ -133,7 +138,9 @@ fn safegcd_modinv_p_minus_one_squared_is_one() {
 fn safegcd_modinv_two_inverse() {
     // Arrange
     let p = sm2_p();
-    let two = U256 { words: [2, 0, 0, 0] };
+    let two = U256 {
+        words: [2, 0, 0, 0],
+    };
 
     // Act
     let inv = safegcd_modinv(&two, &p).expect("2 与奇素数互素");
@@ -151,7 +158,9 @@ fn safegcd_modinv_two_inverse() {
 fn safegcd_modinv_zero_returns_none() {
     // Arrange
     let p = sm2_p();
-    let zero = U256 { words: [0, 0, 0, 0] };
+    let zero = U256 {
+        words: [0, 0, 0, 0],
+    };
 
     // Act
     let result = safegcd_modinv(&zero, &p);
@@ -178,7 +187,9 @@ fn safegcd_modinv_a_equals_p_returns_none() {
 fn safegcd_modinv_even_modulus_returns_none() {
     // Arrange — 偶数「模数」（非法输入）
     let even = h("0000000000000000000000000000000000000000000000000000000000000010"); // 16
-    let a = U256 { words: [3, 0, 0, 0] };
+    let a = U256 {
+        words: [3, 0, 0, 0],
+    };
 
     // Act
     let result = safegcd_modinv(&a, &even);
@@ -197,7 +208,9 @@ fn safegcd_modinv_non_coprime_returns_none() {
     let p = small_prime();
     let p_val = p.words[0]; // p 在低 64 位
     let (a_val, overflowed) = p_val.overflowing_mul(2);
-    let a = U256 { words: [a_val, overflowed as u64, 0, 0] };
+    let a = U256 {
+        words: [a_val, overflowed as u64, 0, 0],
+    };
 
     // Act
     let result = safegcd_modinv(&a, &p);

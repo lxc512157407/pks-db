@@ -7,8 +7,8 @@
 
 use std::collections::HashMap;
 
-use pks_db::ffi;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
+use pks_db::ffi;
 
 // ---------------------------------------------------------------------------
 // 辅助函数
@@ -343,7 +343,10 @@ fn end_to_end_create_insert_select() {
     let result_bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
     let result_json: serde_json::Value =
         serde_json::from_slice(result_bytes).expect("结果应是合法 JSON");
-    assert_eq!(result_json["status"], "success", "select 应返回 status=success");
+    assert_eq!(
+        result_json["status"], "success",
+        "select 应返回 status=success"
+    );
 
     unsafe { ffi::pks_db_close(handle) };
 }

@@ -193,13 +193,14 @@ fn roundtrip_bool_false_preserves_value() {
 }
 
 /// 混合类型列 roundtrip：5 种变体交替排列，验证 pos 正确推进与类型保留。
+#[allow(clippy::cognitive_complexity)]
 #[test]
 fn roundtrip_mixed_types_column_preserves_order_and_values() {
     let original = vec![
         ColumnValue::Int64(42),
         ColumnValue::Null,
         ColumnValue::String("x".to_string()),
-        ColumnValue::Float64(3.14),
+        ColumnValue::Float64(1.5),
         ColumnValue::Bool(true),
         ColumnValue::Bool(false),
         ColumnValue::Int64(-7),
@@ -212,7 +213,7 @@ fn roundtrip_mixed_types_column_preserves_order_and_values() {
     assert!(matches!(result[0], ColumnValue::Int64(42)));
     assert!(matches!(result[1], ColumnValue::Null));
     assert!(matches!(&result[2], ColumnValue::String(s) if s == "x"));
-    assert!(matches!(result[3], ColumnValue::Float64(v) if (v - 3.14).abs() < 1e-12));
+    assert!(matches!(result[3], ColumnValue::Float64(v) if (v - 1.5).abs() < 1e-12));
     assert!(matches!(result[4], ColumnValue::Bool(true)));
     assert!(matches!(result[5], ColumnValue::Bool(false)));
     assert!(matches!(result[6], ColumnValue::Int64(-7)));
@@ -464,14 +465,13 @@ proptest! {
                     original.len(), result.len());
                 // 逐元素类型断言
                 for (i, (o, r)) in original.iter().zip(result.iter()).enumerate() {
-                    let kind_ok = match (o, r) {
-                        (ColumnValue::Int64(_), ColumnValue::Int64(_)) => true,
-                        (ColumnValue::Float64(_), ColumnValue::Float64(_)) => true,
-                        (ColumnValue::String(_), ColumnValue::String(_)) => true,
-                        (ColumnValue::Bool(_), ColumnValue::Bool(_)) => true,
-                        (ColumnValue::Null, ColumnValue::Null) => true,
-                        _ => false,
-                    };
+                    let kind_ok = matches!((o, r),
+                        (ColumnValue::Int64(_), ColumnValue::Int64(_))
+                        | (ColumnValue::Float64(_), ColumnValue::Float64(_))
+                        | (ColumnValue::String(_), ColumnValue::String(_))
+                        | (ColumnValue::Bool(_), ColumnValue::Bool(_))
+                        | (ColumnValue::Null, ColumnValue::Null)
+                    );
                     prop_assert!(kind_ok, "位置 {} 类型不匹配: 输入 {:?}, 输出 {:?}", i, o, r);
                 }
             }

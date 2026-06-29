@@ -9,7 +9,7 @@
 
 use pks_db::crypto::ec::Sm9Curve;
 use pks_db::crypto::sm9::{
-    ec2_add, ec2_double, ec2_is_on_curve, g1_generator, g2_generator, G1Jacobian, G2Jacobian,
+    G1Jacobian, G2Jacobian, ec2_add, ec2_double, ec2_is_on_curve, g1_generator, g2_generator,
 };
 
 fn curve() -> Sm9Curve {
@@ -185,10 +185,7 @@ fn g2_jacobian_from_affine_to_affine_roundtrip() {
     assert!(!jac.is_infinity(), "生成元非无穷远点");
 
     let aff = jac.to_affine();
-    assert!(
-        aff.x == g2.x && aff.y == g2.y,
-        "G2 往返后坐标应一致"
-    );
+    assert!(aff.x == g2.x && aff.y == g2.y, "G2 往返后坐标应一致");
 }
 
 /// from_affine(infinity) → is_infinity == true
@@ -451,9 +448,18 @@ fn g2_jacobian_double_with_line_coefficients_nonzero() {
     let (_, line) = jac.double_with_line();
 
     // 切线方程 ℓ: a·yP + b + c·xP，生成元非平凡时三槽均非零
-    assert!(!line.a.is_zero(), "double_with_line a 槽（2Y₁Z₁³·u）不应为零");
-    assert!(!line.b.is_zero(), "double_with_line b 槽（3X₁³-2Y₁²）不应为零");
-    assert!(!line.c.is_zero(), "double_with_line c 槽（-3X₁²Z₁²）不应为零");
+    assert!(
+        !line.a.is_zero(),
+        "double_with_line a 槽（2Y₁Z₁³·u）不应为零"
+    );
+    assert!(
+        !line.b.is_zero(),
+        "double_with_line b 槽（3X₁³-2Y₁²）不应为零"
+    );
+    assert!(
+        !line.c.is_zero(),
+        "double_with_line c 槽（-3X₁²Z₁²）不应为零"
+    );
 }
 
 /// add_with_line 的线函数三槽位均应为非零值（验证 LineEval 被正确计算）
@@ -469,6 +475,9 @@ fn g2_jacobian_add_with_line_coefficients_nonzero() {
 
     // 割线方程 ℓ: a·yP + b + c·xP，两点不重合时三槽均非零
     assert!(!line.a.is_zero(), "add_with_line a 槽（H·Z₁·u）不应为零");
-    assert!(!line.b.is_zero(), "add_with_line b 槽（X₁Y₂Z₁-X₂Y₁）不应为零");
+    assert!(
+        !line.b.is_zero(),
+        "add_with_line b 槽（X₁Y₂Z₁-X₂Y₁）不应为零"
+    );
     assert!(!line.c.is_zero(), "add_with_line c 槽（-R）不应为零");
 }

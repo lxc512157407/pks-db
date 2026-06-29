@@ -1,4 +1,4 @@
-//! binary_codec decoding 集成测试
+﻿//! binary_codec decoding 集成测试
 //!
 //! 覆盖 `decode_value_from_bytes`、`skip_value` 的全部代码路径。
 //! 遵循铁律 17：AAA + 精确断言 + 行为描述命名。
@@ -153,7 +153,7 @@ fn decode_f64_negative_zero_roundtrips() {
 
 #[test]
 fn decode_f64_positive_roundtrips() {
-    for &v in &[1.0, 3.14, f64::MAX, f64::MIN_POSITIVE, 1e308] {
+    for &v in &[1.0, 1.5, f64::MAX, f64::MIN_POSITIVE, 1e308] {
         let bytes = encode_val(&CompactValue::F64(v));
         let (val, _) = decode_value_from_bytes(&bytes).unwrap();
         assert_eq!(val, CompactValue::F64(v), "roundtrip failed for {}", v);
@@ -162,7 +162,7 @@ fn decode_f64_positive_roundtrips() {
 
 #[test]
 fn decode_f64_negative_roundtrips() {
-    for &v in &[-1.0, -3.14, f64::MIN, -f64::MIN_POSITIVE, -1e308] {
+    for &v in &[-1.0, -1.5, f64::MIN, -f64::MIN_POSITIVE, -1e308] {
         let bytes = encode_val(&CompactValue::F64(v));
         let (val, _) = decode_value_from_bytes(&bytes).unwrap();
         assert_eq!(val, CompactValue::F64(v), "roundtrip failed for {}", v);
@@ -394,7 +394,7 @@ fn skip_u64_returns_nine() {
 
 #[test]
 fn skip_f64_returns_nine() {
-    let bytes = encode_val(&CompactValue::F64(3.14));
+    let bytes = encode_val(&CompactValue::F64(1.5));
     assert_eq!(skip_value(&bytes), Some(9));
 }
 

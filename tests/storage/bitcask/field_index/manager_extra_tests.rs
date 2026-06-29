@@ -1,4 +1,4 @@
-/// FieldIndexManager 扩展测试 + normalize_field_value 边界测试
+﻿/// FieldIndexManager 扩展测试 + normalize_field_value 边界测试
 ///
 /// 覆盖多字段索引、反向索引移除、has_field_index / indexed_fields /
 /// get_field_index / clear 验证、normalize 大数/边界值、空索引字段配置等
@@ -99,7 +99,7 @@ fn test_normalize_edge_cases() {
     assert_eq!(normalize_field_value(&json!(0)), "0");
     assert_eq!(normalize_field_value(&json!(-42)), "-42");
     assert_eq!(normalize_field_value(&json!(0.0)), "0");
-    assert_eq!(normalize_field_value(&json!(-3.14)).starts_with("-3.14"), true);
+    assert_eq!(normalize_field_value(&json!(-1.5)).starts_with("-1.5"), true);
     assert_eq!(normalize_field_value(&json!("")), "");
     let arr = normalize_field_value(&json!([1, 2, 3]));
     assert!(arr.starts_with("["));

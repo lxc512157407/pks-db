@@ -5,8 +5,8 @@
 //! 注意：query 在不存在的表上会返回 executor 错误（"表不存在"），
 //! 但 build_request_v2 阶段已成功。测试通过检查错误消息区分构建错误与执行错误。
 
-use pks_db::mcp::McpServer;
 use pks_db::PksDb;
+use pks_db::mcp::McpServer;
 use serde_json::json;
 
 fn make_server() -> McpServer {
@@ -52,21 +52,24 @@ fn v2_query_with_top_k_over_limit() {
 #[test]
 fn v2_query_with_query_text() {
     let srv = make_server();
-    let result = srv.call_dsqp(&json!({"operation": "query", "table": "t1", "query_text": "hello"}));
+    let result =
+        srv.call_dsqp(&json!({"operation": "query", "table": "t1", "query_text": "hello"}));
     assert_build_ok(&result, "query_text");
 }
 
 #[test]
 fn v2_query_with_vector_field() {
     let srv = make_server();
-    let result = srv.call_dsqp(&json!({"operation": "query", "table": "t1", "vector": [1.0, 2.0, 3.0]}));
+    let result =
+        srv.call_dsqp(&json!({"operation": "query", "table": "t1", "vector": [1.0, 2.0, 3.0]}));
     assert_build_ok(&result, "vector");
 }
 
 #[test]
 fn v2_query_with_score_threshold() {
     let srv = make_server();
-    let result = srv.call_dsqp(&json!({"operation": "query", "table": "t1", "score_threshold": 0.85}));
+    let result =
+        srv.call_dsqp(&json!({"operation": "query", "table": "t1", "score_threshold": 0.85}));
     assert_build_ok(&result, "score_threshold");
 }
 
@@ -98,7 +101,8 @@ fn v2_query_with_since() {
 #[test]
 fn v2_query_with_page_and_page_size() {
     let srv = make_server();
-    let result = srv.call_dsqp(&json!({"operation": "query", "table": "t1", "page": 2, "page_size": 50}));
+    let result =
+        srv.call_dsqp(&json!({"operation": "query", "table": "t1", "page": 2, "page_size": 50}));
     assert_build_ok(&result, "page/page_size");
 }
 
@@ -112,7 +116,8 @@ fn v2_query_with_page_size_over_limit() {
 #[test]
 fn v2_query_with_limit_offset() {
     let srv = make_server();
-    let result = srv.call_dsqp(&json!({"operation": "query", "table": "t1", "limit": 10, "offset": 5}));
+    let result =
+        srv.call_dsqp(&json!({"operation": "query", "table": "t1", "limit": 10, "offset": 5}));
     assert_build_ok(&result, "limit/offset");
 }
 
@@ -137,14 +142,18 @@ fn v2_query_order_by_dir_desc() {
 #[test]
 fn v2_query_order_by_dir_asc() {
     let srv = make_server();
-    let result = srv.call_dsqp(&json!({"operation": "query", "table": "t1", "order_by": [{"field": "age", "dir": "asc"}]}));
+    let result = srv.call_dsqp(
+        &json!({"operation": "query", "table": "t1", "order_by": [{"field": "age", "dir": "asc"}]}),
+    );
     assert_build_ok(&result, "dir:asc");
 }
 
 #[test]
 fn v2_query_order_by_legacy_desc_bool() {
     let srv = make_server();
-    let result = srv.call_dsqp(&json!({"operation": "query", "table": "t1", "order_by": [{"field": "age", "desc": true}]}));
+    let result = srv.call_dsqp(
+        &json!({"operation": "query", "table": "t1", "order_by": [{"field": "age", "desc": true}]}),
+    );
     assert_build_ok(&result, "desc:true 旧格式");
 }
 
@@ -158,14 +167,17 @@ fn v2_query_order_by_multiple_fields() {
 #[test]
 fn v2_query_order_by_empty_field_skipped() {
     let srv = make_server();
-    let result = srv.call_dsqp(&json!({"operation": "query", "table": "t1", "order_by": [{"field": "", "dir": "asc"}]}));
+    let result = srv.call_dsqp(
+        &json!({"operation": "query", "table": "t1", "order_by": [{"field": "", "dir": "asc"}]}),
+    );
     assert_build_ok(&result, "空字段名跳过");
 }
 
 #[test]
 fn v2_query_order_by_non_object_skipped() {
     let srv = make_server();
-    let result = srv.call_dsqp(&json!({"operation": "query", "table": "t1", "order_by": ["not_object", 42]}));
+    let result = srv
+        .call_dsqp(&json!({"operation": "query", "table": "t1", "order_by": ["not_object", 42]}));
     assert_build_ok(&result, "非 object 元素跳过");
 }
 
@@ -190,7 +202,8 @@ fn v2_query_aggregate_with_group_by() {
 #[test]
 fn v2_query_aggregate_default_type_is_count() {
     let srv = make_server();
-    let result = srv.call_dsqp(&json!({"operation": "query", "table": "t1", "aggregate": {"field": "amount"}}));
+    let result = srv
+        .call_dsqp(&json!({"operation": "query", "table": "t1", "aggregate": {"field": "amount"}}));
     assert_build_ok(&result, "缺省 type");
 }
 
@@ -215,14 +228,16 @@ fn v2_query_with_explain() {
 #[test]
 fn v2_query_with_trace_id() {
     let srv = make_server();
-    let result = srv.call_dsqp(&json!({"operation": "query", "table": "t1", "trace_id": "req-12345"}));
+    let result =
+        srv.call_dsqp(&json!({"operation": "query", "table": "t1", "trace_id": "req-12345"}));
     assert_build_ok(&result, "trace_id");
 }
 
 #[test]
 fn v2_query_with_idempotency_key() {
     let srv = make_server();
-    let result = srv.call_dsqp(&json!({"operation": "query", "table": "t1", "idempotency_key": "idem-key-1"}));
+    let result = srv
+        .call_dsqp(&json!({"operation": "query", "table": "t1", "idempotency_key": "idem-key-1"}));
     assert_build_ok(&result, "idempotency_key");
 }
 
@@ -247,7 +262,8 @@ fn v2_query_with_scope() {
 #[test]
 fn v2_watch_with_action_field() {
     let srv = make_server();
-    let result = srv.call_dsqp(&json!({"operation": "watch", "table": "t1", "action": "subscribe"}));
+    let result =
+        srv.call_dsqp(&json!({"operation": "watch", "table": "t1", "action": "subscribe"}));
     assert_build_ok(&result, "watch subscribe");
 }
 
@@ -265,10 +281,15 @@ fn v2_watch_with_stop_action() {
 #[test]
 fn v2_allowed_ops_whitelist_rejects() {
     // 安全：白名单外操作应被拒绝（不依赖 executor）
-    unsafe { std::env::set_var("PKS_MCP_ALLOWED_OPS", "query,select"); }
+    unsafe {
+        std::env::set_var("PKS_MCP_ALLOWED_OPS", "query,select");
+    }
     let srv = make_server();
-    let result = srv.call_dsqp(&json!({"operation": "insert", "table": "t1", "data": {"_data": []}}));
-    unsafe { std::env::remove_var("PKS_MCP_ALLOWED_OPS"); }
+    let result =
+        srv.call_dsqp(&json!({"operation": "insert", "table": "t1", "data": {"_data": []}}));
+    unsafe {
+        std::env::remove_var("PKS_MCP_ALLOWED_OPS");
+    }
     assert!(result.is_err(), "白名单外 insert 应被拒绝");
     assert!(
         result.unwrap_err().contains("不在 MCP 允许列表中"),
@@ -278,10 +299,14 @@ fn v2_allowed_ops_whitelist_rejects() {
 
 #[test]
 fn v2_allowed_ops_empty_string_allows_all() {
-    unsafe { std::env::set_var("PKS_MCP_ALLOWED_OPS", ""); }
+    unsafe {
+        std::env::set_var("PKS_MCP_ALLOWED_OPS", "");
+    }
     let srv = make_server();
     let result = srv.call_dsqp(&json!({"operation": "query", "table": "t1"}));
-    unsafe { std::env::remove_var("PKS_MCP_ALLOWED_OPS"); }
+    unsafe {
+        std::env::remove_var("PKS_MCP_ALLOWED_OPS");
+    }
     assert_build_ok(&result, "空字符串白名单放行");
 }
 
@@ -291,22 +316,31 @@ fn v2_allowed_ops_empty_string_allows_all() {
 
 #[test]
 fn v2_debug_log_path_no_panic() {
-    unsafe { std::env::set_var("PKS_MCP_DEBUG", "1"); }
+    unsafe {
+        std::env::set_var("PKS_MCP_DEBUG", "1");
+    }
     let srv = make_server();
     let result = srv.call_dsqp(&json!({
         "operation": "query", "table": "debug_table",
         "filters": {"age": 30}, "select": ["debug_table.name"], "data": {"key": "value"}
     }));
-    unsafe { std::env::remove_var("PKS_MCP_DEBUG"); }
+    unsafe {
+        std::env::remove_var("PKS_MCP_DEBUG");
+    }
     assert_build_ok(&result, "调试日志路径");
 }
 
 #[test]
 fn v2_debug_log_with_pagination() {
-    unsafe { std::env::set_var("PKS_MCP_DEBUG", "1"); }
+    unsafe {
+        std::env::set_var("PKS_MCP_DEBUG", "1");
+    }
     let srv = make_server();
-    let result = srv.call_dsqp(&json!({"operation": "query", "table": "t1", "page": 3, "page_size": 25}));
-    unsafe { std::env::remove_var("PKS_MCP_DEBUG"); }
+    let result =
+        srv.call_dsqp(&json!({"operation": "query", "table": "t1", "page": 3, "page_size": 25}));
+    unsafe {
+        std::env::remove_var("PKS_MCP_DEBUG");
+    }
     assert_build_ok(&result, "pagination 调试日志");
 }
 
@@ -317,56 +351,67 @@ fn v2_debug_log_with_pagination() {
 #[test]
 fn v2_select_dot_syntax_parsed() {
     let srv = make_server();
-    let result = srv.call_dsqp(&json!({"operation": "query", "table": "t1", "select": ["t1.name", "t1.age", "t2.email"]}));
+    let result = srv.call_dsqp(
+        &json!({"operation": "query", "table": "t1", "select": ["t1.name", "t1.age", "t2.email"]}),
+    );
     assert_build_ok(&result, "select 点号语法");
 }
 
 #[test]
 fn v2_select_bare_field_grouped() {
     let srv = make_server();
-    let result = srv.call_dsqp(&json!({"operation": "query", "table": "t1", "select": ["name", "age"]}));
+    let result =
+        srv.call_dsqp(&json!({"operation": "query", "table": "t1", "select": ["name", "age"]}));
     assert_build_ok(&result, "select 裸字段");
 }
 
 #[test]
 fn v2_filters_gt_translated() {
     let srv = make_server();
-    let result = srv.call_dsqp(&json!({"operation": "query", "table": "t1", "filters": {"age": {">": 18}}}));
+    let result =
+        srv.call_dsqp(&json!({"operation": "query", "table": "t1", "filters": {"age": {">": 18}}}));
     assert_build_ok(&result, "filters >");
 }
 
 #[test]
 fn v2_filters_gte_translated() {
     let srv = make_server();
-    let result = srv.call_dsqp(&json!({"operation": "query", "table": "t1", "filters": {"age": {">=": 18}}}));
+    let result = srv
+        .call_dsqp(&json!({"operation": "query", "table": "t1", "filters": {"age": {">=": 18}}}));
     assert_build_ok(&result, "filters >=");
 }
 
 #[test]
 fn v2_filters_lt_translated() {
     let srv = make_server();
-    let result = srv.call_dsqp(&json!({"operation": "query", "table": "t1", "filters": {"age": {"<": 65}}}));
+    let result =
+        srv.call_dsqp(&json!({"operation": "query", "table": "t1", "filters": {"age": {"<": 65}}}));
     assert_build_ok(&result, "filters <");
 }
 
 #[test]
 fn v2_filters_lte_translated() {
     let srv = make_server();
-    let result = srv.call_dsqp(&json!({"operation": "query", "table": "t1", "filters": {"age": {"<=": 65}}}));
+    let result = srv
+        .call_dsqp(&json!({"operation": "query", "table": "t1", "filters": {"age": {"<=": 65}}}));
     assert_build_ok(&result, "filters <=");
 }
 
 #[test]
 fn v2_filters_eq_translated() {
     let srv = make_server();
-    let result = srv.call_dsqp(&json!({"operation": "query", "table": "t1", "filters": {"name": {"=": "alice"}}}));
+    let result = srv.call_dsqp(
+        &json!({"operation": "query", "table": "t1", "filters": {"name": {"=": "alice"}}}),
+    );
     assert_build_ok(&result, "filters =");
 }
 
 #[test]
 fn v2_filters_neq_translated() {
     let srv = make_server();
-    let result = srv.call_dsqp(&json!({"operation": "query", "table": "t1", "filters": {"status": {"!=": "deleted"}}}));
+    let result = srv.call_dsqp(
+        &json!({"operation": "query", "table": "t1", "filters": {"status": {"!=": "deleted"}}}),
+    );
     assert_build_ok(&result, "filters !=");
 }
 

@@ -20,9 +20,42 @@ use std::collections::HashMap;
 fn make_entity() -> EntityDef {
     let mut e = EntityDef::default();
     e.fields = vec![
-        FieldDef { name: "id".into(), field_type: FieldType::I64, primary_key: true, nullable: false, sensitive: false, hidden: false, default: None, indexed: false, zone_map: false, embed: false },
-        FieldDef { name: "name".into(), field_type: FieldType::String, primary_key: false, nullable: true, sensitive: false, hidden: false, default: None, indexed: false, zone_map: false, embed: false },
-        FieldDef { name: "score".into(), field_type: FieldType::F64, primary_key: false, nullable: true, sensitive: false, hidden: false, default: None, indexed: false, zone_map: false, embed: false },
+        FieldDef {
+            name: "id".into(),
+            field_type: FieldType::I64,
+            primary_key: true,
+            nullable: false,
+            sensitive: false,
+            hidden: false,
+            default: None,
+            indexed: false,
+            zone_map: false,
+            embed: false,
+        },
+        FieldDef {
+            name: "name".into(),
+            field_type: FieldType::String,
+            primary_key: false,
+            nullable: true,
+            sensitive: false,
+            hidden: false,
+            default: None,
+            indexed: false,
+            zone_map: false,
+            embed: false,
+        },
+        FieldDef {
+            name: "score".into(),
+            field_type: FieldType::F64,
+            primary_key: false,
+            nullable: true,
+            sensitive: false,
+            hidden: false,
+            default: None,
+            indexed: false,
+            zone_map: false,
+            embed: false,
+        },
     ];
     e
 }
@@ -163,7 +196,11 @@ fn get_prefers_buffer_compact_over_buffer() {
 
     let row = table.get(1).expect("应取到行");
     assert_eq!(row.key, 1);
-    assert_eq!(cv_to_str(&row.values[1]), "from_compact", "应返回 buffer_compact 的值");
+    assert_eq!(
+        cv_to_str(&row.values[1]),
+        "from_compact",
+        "应返回 buffer_compact 的值"
+    );
 }
 
 /// 测试 get：仅 buffer 有时返回 buffer 的值。
@@ -188,8 +225,22 @@ fn get_compact_rev_iter_takes_latest() {
     let entity = make_entity();
     let mut table = PaxTable::new(&entity);
 
-    table.insert_compact_row(1, &[CompactValue::I64(1), CompactValue::I64(100), CompactValue::F64(1.0)]);
-    table.insert_compact_row(1, &[CompactValue::I64(1), CompactValue::I64(200), CompactValue::F64(2.0)]);
+    table.insert_compact_row(
+        1,
+        &[
+            CompactValue::I64(1),
+            CompactValue::I64(100),
+            CompactValue::F64(1.0),
+        ],
+    );
+    table.insert_compact_row(
+        1,
+        &[
+            CompactValue::I64(1),
+            CompactValue::I64(200),
+            CompactValue::F64(2.0),
+        ],
+    );
 
     let row = table.get(1).expect("应取到行");
     match row.values[1] {
@@ -311,7 +362,14 @@ fn update_row_flushes_compact_buffer_first() {
     let entity = make_entity();
     let mut table = PaxTable::new(&entity);
 
-    table.insert_compact_row(1, &[CompactValue::I64(1), CompactValue::I64(100), CompactValue::F64(50.0)]);
+    table.insert_compact_row(
+        1,
+        &[
+            CompactValue::I64(1),
+            CompactValue::I64(100),
+            CompactValue::F64(50.0),
+        ],
+    );
     let mut updates = HashMap::new();
     updates.insert("score".into(), json!(99.0));
     let ok = table.update_row(1, &updates);
@@ -391,7 +449,14 @@ fn delete_row_flushes_compact_buffer_first() {
     let entity = make_entity();
     let mut table = PaxTable::new(&entity);
 
-    table.insert_compact_row(1, &[CompactValue::I64(1), CompactValue::I64(100), CompactValue::F64(50.0)]);
+    table.insert_compact_row(
+        1,
+        &[
+            CompactValue::I64(1),
+            CompactValue::I64(100),
+            CompactValue::F64(50.0),
+        ],
+    );
     assert!(table.delete_row(1), "flush 后应能删除");
 }
 
@@ -446,11 +511,14 @@ fn flush_buffer_compact_rotates_and_indexes() {
     let mut table = PaxTable::new(&entity);
 
     for i in 1..=3u64 {
-        table.insert_compact_row(i as i64, &[
-            CompactValue::I64(i as i64),
-            CompactValue::String("x".into()),
-            CompactValue::F64(i as f64),
-        ]);
+        table.insert_compact_row(
+            i as i64,
+            &[
+                CompactValue::I64(i as i64),
+                CompactValue::String("x".into()),
+                CompactValue::F64(i as f64),
+            ],
+        );
     }
     table.flush_buffer_compact();
 
@@ -496,7 +564,14 @@ fn mixed_paths_get_correct() {
     v2.insert("score".into(), json!(20.0));
     table.insert_row(2, v2);
 
-    table.insert_compact_row(3, &[CompactValue::I64(3), CompactValue::String("compact".into()), CompactValue::F64(30.0)]);
+    table.insert_compact_row(
+        3,
+        &[
+            CompactValue::I64(3),
+            CompactValue::String("compact".into()),
+            CompactValue::F64(30.0),
+        ],
+    );
 
     assert!(table.get(1).is_some(), "block 中应取到");
     assert!(table.get(2).is_some(), "buffer 中应取到");

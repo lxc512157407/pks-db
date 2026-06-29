@@ -1,4 +1,4 @@
-/// GpuContext 初始化实现
+/// GpuContext 初始化实现 - 修复：2026-06-29 强制重新编译着色器
 #[cfg(feature = "gpu")]
 use ash::vk;
 

@@ -167,7 +167,11 @@ fn filter_rejects_when_distance_exceeds_threshold() {
     match &results[0] {
         StreamResult::Filtered { id, dist } => {
             assert_eq!(*id, 2);
-            assert!((*dist - 1.0).abs() < 1e-5, "正交向量距离应≈1.0，实际 {}", dist);
+            assert!(
+                (*dist - 1.0).abs() < 1e-5,
+                "正交向量距离应≈1.0，实际 {}",
+                dist
+            );
         }
         other => panic!("期望 Filtered，实际 {:?}", other),
     }
@@ -350,13 +354,8 @@ fn dedup_delete_allows_reinsert_without_duplication() {
     // 再插入与原 id=1 相同的向量 → seen 中已无 id=1，不应判重
     let results = engine.process(insert(2, &[1.0, 0.0, 0.0]));
     match &results[0] {
-        StreamResult::DedupResult {
-            is_duplicate, ..
-        } => {
-            assert!(
-                !*is_duplicate,
-                "删除后 seen 为空，不应判重"
-            );
+        StreamResult::DedupResult { is_duplicate, .. } => {
+            assert!(!*is_duplicate, "删除后 seen 为空，不应判重");
         }
         other => panic!("期望 DedupResult，实际 {:?}", other),
     }
@@ -443,10 +442,7 @@ fn join_finds_multiple_matches() {
     let mut engine = VectorStreamEngine::new(config(2));
     engine.add_operator(StreamOperator::Join {
         threshold: 0.5,
-        other_stream: vec![
-            (10u64, vec![1.0, 0.0]),
-            (20u64, vec![0.9, 0.4]),
-        ],
+        other_stream: vec![(10u64, vec![1.0, 0.0]), (20u64, vec![0.9, 0.4])],
         matches: Vec::new(),
     });
 
@@ -469,10 +465,7 @@ fn query_on_topk_returns_sorted_results() {
     let mut engine = VectorStreamEngine::new(config(2));
     engine.add_operator(StreamOperator::TopK {
         k: 5,
-        buffer: vec![
-            (1, vec![1.0, 0.0], 0.0),
-            (2, vec![0.0, 1.0], 1.0),
-        ],
+        buffer: vec![(1, vec![1.0, 0.0], 0.0), (2, vec![0.0, 1.0], 1.0)],
     });
 
     let results = engine.process(StreamEvent::Query {

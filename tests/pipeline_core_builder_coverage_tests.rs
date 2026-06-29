@@ -102,13 +102,9 @@ fn pipeline_builder_with_wal_sets_store() {
     let wal_verify = wal.clone();
     let core = BitcaskCore::open_memory().expect("open_memory");
 
-    let pipeline = PipelineBuilder::new()
-        .with_wal(wal)
-        .build(Box::new(core));
+    let pipeline = PipelineBuilder::new().with_wal(wal).build(Box::new(core));
 
-    pipeline
-        .put_raw(b"k1", b"hello")
-        .expect("put with wal");
+    pipeline.put_raw(b"k1", b"hello").expect("put with wal");
 
     let entries = wal_verify.entries();
     assert_eq!(entries.len(), 1);
@@ -142,9 +138,7 @@ fn pipeline_builder_with_crypto_passthrough() {
         .with_crypto(Box::new(PassthroughEncryptor))
         .build(Box::new(core));
 
-    pipeline
-        .put_raw(b"cryptokey", b"secret")
-        .expect("put");
+    pipeline.put_raw(b"cryptokey", b"secret").expect("put");
     let got = pipeline.get_raw(b"cryptokey").expect("get");
     assert_eq!(got, Some(b"secret".to_vec()));
 }
@@ -157,9 +151,7 @@ fn pipeline_builder_with_compression_noop() {
         .with_compression(Box::new(NoopCompressor))
         .build(Box::new(core));
 
-    pipeline
-        .put_raw(b"compkey", b"data")
-        .expect("put");
+    pipeline.put_raw(b"compkey", b"data").expect("put");
     let got = pipeline.get_raw(b"compkey").expect("get");
     assert_eq!(got, Some(b"data".to_vec()));
 }
@@ -191,10 +183,7 @@ fn dyn_pipeline_build_returns_fresh_builder() {
     pipeline
         .put_raw(b"dpb", b"test")
         .expect("put should succeed");
-    assert_eq!(
-        pipeline.get_raw(b"dpb").unwrap(),
-        Some(b"test".to_vec())
-    );
+    assert_eq!(pipeline.get_raw(b"dpb").unwrap(), Some(b"test".to_vec()));
 }
 
 // ─── PipelineBuilder::build() — 无层 ──────────────────────────
@@ -205,9 +194,7 @@ fn build_no_layers_direct_core() {
     let core = BitcaskCore::open_memory().expect("open_memory");
     let pipeline = PipelineBuilder::new().build(Box::new(core));
 
-    pipeline
-        .put_raw(b"direct", b"value")
-        .expect("put");
+    pipeline.put_raw(b"direct", b"value").expect("put");
     let got = pipeline.get_raw(b"direct").expect("get");
     assert_eq!(got, Some(b"value".to_vec()));
     assert_eq!(pipeline.engine_name(), "dyn_pipeline");
@@ -222,9 +209,7 @@ fn build_with_wal_logs_put_and_delete() {
     let wal_v = wal.clone();
     let core = BitcaskCore::open_memory().expect("open_memory");
 
-    let pipeline = PipelineBuilder::new()
-        .with_wal(wal)
-        .build(Box::new(core));
+    let pipeline = PipelineBuilder::new().with_wal(wal).build(Box::new(core));
 
     pipeline.put_raw(b"w1", b"a").expect("put");
     pipeline.put_raw(b"w2", b"b").expect("put2");
@@ -248,9 +233,7 @@ fn build_with_wal_sequence_monotonic() {
     let wal_v = wal.clone();
     let core = BitcaskCore::open_memory().expect("open_memory");
 
-    let pipeline = PipelineBuilder::new()
-        .with_wal(wal)
-        .build(Box::new(core));
+    let pipeline = PipelineBuilder::new().with_wal(wal).build(Box::new(core));
 
     pipeline.put_raw(b"s1", b"x").expect("put1");
     pipeline.put_raw(b"s2", b"y").expect("put2");
@@ -265,9 +248,7 @@ fn build_with_wal_persists_to_core() {
     let wal = Arc::new(InMemoryWal::new());
     let core = BitcaskCore::open_memory().expect("open_memory");
 
-    let pipeline = PipelineBuilder::new()
-        .with_wal(wal)
-        .build(Box::new(core));
+    let pipeline = PipelineBuilder::new().with_wal(wal).build(Box::new(core));
 
     pipeline.put_raw(b"persist", b"keep").expect("put");
     let got = pipeline.get_raw(b"persist").expect("get");
@@ -295,9 +276,7 @@ fn build_with_wal_exists_raw() {
     let wal = Arc::new(InMemoryWal::new());
     let core = BitcaskCore::open_memory().expect("open_memory");
 
-    let pipeline = PipelineBuilder::new()
-        .with_wal(wal)
-        .build(Box::new(core));
+    let pipeline = PipelineBuilder::new().with_wal(wal).build(Box::new(core));
 
     assert!(!pipeline.exists_raw(b"no-key").unwrap());
     pipeline.put_raw(b"ek", b"v").expect("put");
@@ -347,18 +326,13 @@ fn build_with_rle_compresses_repeating_data() {
 
     // 高度重复的数据
     let repeating = vec![0x42u8; 1000];
-    no_comp
-        .put_raw(b"raw", &repeating)
-        .expect("put no comp");
-    with_rle
-        .put_raw(b"rle", &repeating)
-        .expect("put rle");
+    no_comp.put_raw(b"raw", &repeating).expect("put no comp");
+    with_rle.put_raw(b"rle", &repeating).expect("put rle");
 
     let _raw = no_comp.get_raw(b"raw").unwrap().unwrap();
     let compressed = with_rle.get_raw(b"rle").unwrap().unwrap();
 
-    assert_eq!(compressed, repeating,
-        "RLE 解压后应与原始数据一致");
+    assert_eq!(compressed, repeating, "RLE 解压后应与原始数据一致");
     // 不直接断言压缩后大小（RLE compressor 只在成功压缩时用 RLE，
     // 否则加 0xFF 标记回退），但验证往返正确
 }
@@ -601,10 +575,7 @@ fn dyn_pipeline_put_raw_overwrite() {
 
     pipeline.put_raw(b"ow", b"old").expect("put1");
     pipeline.put_raw(b"ow", b"new").expect("put2");
-    assert_eq!(
-        pipeline.get_raw(b"ow").unwrap(),
-        Some(b"new".to_vec())
-    );
+    assert_eq!(pipeline.get_raw(b"ow").unwrap(), Some(b"new".to_vec()));
 }
 
 /// 直接构造 NoopCompressor 和 PassthroughEncryptor 并验证 trait

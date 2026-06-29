@@ -1,4 +1,4 @@
-/// FieldIndexManager 基础 CRUD 测试 + normalize_field_value 测试
+﻿/// FieldIndexManager 基础 CRUD 测试 + normalize_field_value 测试
 ///
 /// 覆盖 insert_record / remove_record / remove_by_ptr / rebuild_from_records /
 /// has_field_index / indexed_fields / get_field_index / clear /
@@ -74,8 +74,8 @@ fn test_normalize_field_value() {
     assert_eq!(normalize_field_value(&json!(42)), "42");
     assert_eq!(normalize_field_value(&json!(true)), "true");
     assert_eq!(normalize_field_value(&json!(null)), "null");
-    let norm = normalize_field_value(&json!(3.14));
-    assert!(norm.starts_with("3.14"));
+    let norm = normalize_field_value(&json!(1.5));
+    assert!(norm.starts_with("1.5"));
 }
 
 #[test]
@@ -151,7 +151,7 @@ fn test_manager_insert_non_object_json() {
 fn test_normalize_field_value_edge_cases() {
     assert_eq!(normalize_field_value(&json!(0.0)), "0");
     assert_eq!(normalize_field_value(&json!(-42)), "-42");
-    assert_eq!(normalize_field_value(&json!(-3.14)), normalize_field_value(&json!(-3.14)));
+    assert_eq!(normalize_field_value(&json!(-1.5)), normalize_field_value(&json!(-1.5)));
     assert_eq!(normalize_field_value(&json!("")), "");
     let nested = normalize_field_value(&json!({"a": 1}));
     assert!(nested.contains("a"));

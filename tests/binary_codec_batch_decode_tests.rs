@@ -156,7 +156,7 @@ fn batch_f64_empty_bytes_returns_empty() {
 /// 解码单个正值 f64
 #[test]
 fn batch_f64_positive_roundtrips() {
-    for &v in &[0.0, 1.0, 3.141592653589793, 1e-100, 1e100] {
+    for &v in &[0.0, 1.0, 2.718281828459045, 1e-100, 1e100] {
         let original = vec![v];
         let bytes = encode_f64_batch(&original);
         let mut results = Vec::new();
@@ -168,7 +168,7 @@ fn batch_f64_positive_roundtrips() {
 /// 解码单个负值 f64
 #[test]
 fn batch_f64_negative_roundtrips() {
-    for &v in &[-0.0, -1.0, -3.141592653589793, -1e-100, -1e100] {
+    for &v in &[-0.0, -1.0, -2.718281828459045, -1e-100, -1e100] {
         let original = vec![v];
         let bytes = encode_f64_batch(&original);
         let mut results = Vec::new();

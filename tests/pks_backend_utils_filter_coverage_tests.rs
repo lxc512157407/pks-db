@@ -107,7 +107,10 @@ fn comparison_on_non_number_returns_false() {
 #[test]
 fn in_matches_member() {
     let v = CompactValue::I64(2);
-    assert!(eval_filter_op(&v, &FilterOp::In(vec![json!(1), json!(2), json!(3)])));
+    assert!(eval_filter_op(
+        &v,
+        &FilterOp::In(vec![json!(1), json!(2), json!(3)])
+    ));
 }
 
 /// In 在值不属于集合时返回 false。
@@ -121,7 +124,10 @@ fn in_rejects_non_member() {
 #[test]
 fn nin_rejects_member() {
     let v = CompactValue::I64(2);
-    assert!(!eval_filter_op(&v, &FilterOp::Nin(vec![json!(1), json!(2)])));
+    assert!(!eval_filter_op(
+        &v,
+        &FilterOp::Nin(vec![json!(1), json!(2)])
+    ));
 }
 
 /// Nin 在值不属于集合时返回 true。
@@ -151,7 +157,10 @@ fn like_rejects_non_match() {
 #[test]
 fn not_like_rejects_match() {
     let v = CompactValue::from("hello world");
-    assert!(!eval_filter_op(&v, &FilterOp::NotLike("hello%".to_string())));
+    assert!(!eval_filter_op(
+        &v,
+        &FilterOp::NotLike("hello%".to_string())
+    ));
 }
 
 /// NotLike 在不匹配时返回 true。
@@ -179,27 +188,42 @@ fn is_null_true_on_null() {
 /// IsNull(true) 对非 Null 返回 false。
 #[test]
 fn is_null_true_on_non_null() {
-    assert!(!eval_filter_op(&CompactValue::I64(1), &FilterOp::IsNull(true)));
+    assert!(!eval_filter_op(
+        &CompactValue::I64(1),
+        &FilterOp::IsNull(true)
+    ));
 }
 
 /// IsNull(false) 对非 Null 返回 true。
 #[test]
 fn is_null_false_on_non_null() {
-    assert!(eval_filter_op(&CompactValue::I64(1), &FilterOp::IsNull(false)));
+    assert!(eval_filter_op(
+        &CompactValue::I64(1),
+        &FilterOp::IsNull(false)
+    ));
 }
 
 /// Exists(true) 始终返回 true。
 #[test]
 fn exists_true_always_true() {
-    assert!(eval_filter_op(&CompactValue::I64(1), &FilterOp::Exists(true)));
+    assert!(eval_filter_op(
+        &CompactValue::I64(1),
+        &FilterOp::Exists(true)
+    ));
     assert!(eval_filter_op(&CompactValue::Null, &FilterOp::Exists(true)));
 }
 
 /// Exists(false) 仅对 Null 返回 true。
 #[test]
 fn exists_false_on_null() {
-    assert!(eval_filter_op(&CompactValue::Null, &FilterOp::Exists(false)));
-    assert!(!eval_filter_op(&CompactValue::I64(1), &FilterOp::Exists(false)));
+    assert!(eval_filter_op(
+        &CompactValue::Null,
+        &FilterOp::Exists(false)
+    ));
+    assert!(!eval_filter_op(
+        &CompactValue::I64(1),
+        &FilterOp::Exists(false)
+    ));
 }
 
 // --- Regex ---
@@ -233,15 +257,27 @@ fn regex_invalid_pattern_returns_false() {
 fn between_is_inclusive() {
     let v = CompactValue::I64(5);
     assert!(eval_filter_op(&v, &FilterOp::Between(1.0, 10.0)));
-    assert!(eval_filter_op(&CompactValue::I64(1), &FilterOp::Between(1.0, 10.0)));
-    assert!(eval_filter_op(&CompactValue::I64(10), &FilterOp::Between(1.0, 10.0)));
+    assert!(eval_filter_op(
+        &CompactValue::I64(1),
+        &FilterOp::Between(1.0, 10.0)
+    ));
+    assert!(eval_filter_op(
+        &CompactValue::I64(10),
+        &FilterOp::Between(1.0, 10.0)
+    ));
 }
 
 /// Between 在区间外返回 false。
 #[test]
 fn between_rejects_outside() {
-    assert!(!eval_filter_op(&CompactValue::I64(0), &FilterOp::Between(1.0, 10.0)));
-    assert!(!eval_filter_op(&CompactValue::I64(11), &FilterOp::Between(1.0, 10.0)));
+    assert!(!eval_filter_op(
+        &CompactValue::I64(0),
+        &FilterOp::Between(1.0, 10.0)
+    ));
+    assert!(!eval_filter_op(
+        &CompactValue::I64(11),
+        &FilterOp::Between(1.0, 10.0)
+    ));
 }
 
 // --- Contains ---
@@ -267,10 +303,22 @@ fn contains_on_non_string_returns_false() {
 #[test]
 fn logical_ops_return_false_in_eval_filter_op() {
     let v = CompactValue::I64(1);
-    assert!(!eval_filter_op(&v, &FilterOp::Nor(vec![vec![("x".to_string(), FilterOp::Eq(json!(1)))]])));
-    assert!(!eval_filter_op(&v, &FilterOp::Not(vec![("x".to_string(), FilterOp::Eq(json!(1)))])));
-    assert!(!eval_filter_op(&v, &FilterOp::Or(vec![vec![("x".to_string(), FilterOp::Eq(json!(1)))]])));
-    assert!(!eval_filter_op(&v, &FilterOp::And(vec![vec![("x".to_string(), FilterOp::Eq(json!(1)))]])));
+    assert!(!eval_filter_op(
+        &v,
+        &FilterOp::Nor(vec![vec![("x".to_string(), FilterOp::Eq(json!(1)))]])
+    ));
+    assert!(!eval_filter_op(
+        &v,
+        &FilterOp::Not(vec![("x".to_string(), FilterOp::Eq(json!(1)))])
+    ));
+    assert!(!eval_filter_op(
+        &v,
+        &FilterOp::Or(vec![vec![("x".to_string(), FilterOp::Eq(json!(1)))]])
+    ));
+    assert!(!eval_filter_op(
+        &v,
+        &FilterOp::And(vec![vec![("x".to_string(), FilterOp::Eq(json!(1)))]])
+    ));
 }
 
 // --- Type ---
@@ -278,26 +326,41 @@ fn logical_ops_return_false_in_eval_filter_op() {
 /// Type("string") 对字符串返回 true。
 #[test]
 fn type_string_matches() {
-    assert!(eval_filter_op(&CompactValue::from("hi"), &FilterOp::Type("string".to_string())));
+    assert!(eval_filter_op(
+        &CompactValue::from("hi"),
+        &FilterOp::Type("string".to_string())
+    ));
 }
 
 /// Type("number") 对数值返回 true。
 #[test]
 fn type_number_matches() {
-    assert!(eval_filter_op(&CompactValue::I64(1), &FilterOp::Type("number".to_string())));
-    assert!(eval_filter_op(&CompactValue::F64(1.5), &FilterOp::Type("number".to_string())));
+    assert!(eval_filter_op(
+        &CompactValue::I64(1),
+        &FilterOp::Type("number".to_string())
+    ));
+    assert!(eval_filter_op(
+        &CompactValue::F64(1.5),
+        &FilterOp::Type("number".to_string())
+    ));
 }
 
 /// Type("bool") 对布尔值返回 true。
 #[test]
 fn type_bool_matches() {
-    assert!(eval_filter_op(&CompactValue::Bool(true), &FilterOp::Type("bool".to_string())));
+    assert!(eval_filter_op(
+        &CompactValue::Bool(true),
+        &FilterOp::Type("bool".to_string())
+    ));
 }
 
 /// Type("null") 对 Null 返回 true。
 #[test]
 fn type_null_matches() {
-    assert!(eval_filter_op(&CompactValue::Null, &FilterOp::Type("null".to_string())));
+    assert!(eval_filter_op(
+        &CompactValue::Null,
+        &FilterOp::Type("null".to_string())
+    ));
 }
 
 /// Type("array") 始终返回 false（当前不支持数组类型检测）。
@@ -310,7 +373,10 @@ fn type_array_always_false() {
 /// Type 对未知类型名返回 false。
 #[test]
 fn type_unknown_returns_false() {
-    assert!(!eval_filter_op(&CompactValue::I64(1), &FilterOp::Type("unknown".to_string())));
+    assert!(!eval_filter_op(
+        &CompactValue::I64(1),
+        &FilterOp::Type("unknown".to_string())
+    ));
 }
 
 // --- All / Size ---
@@ -326,13 +392,19 @@ fn all_array_contains_all() {
 #[test]
 fn all_array_missing_element() {
     let v = CompactValue::Json(json!([1, 2]));
-    assert!(!eval_filter_op(&v, &FilterOp::All(vec![json!(1), json!(9)])));
+    assert!(!eval_filter_op(
+        &v,
+        &FilterOp::All(vec![json!(1), json!(9)])
+    ));
 }
 
 /// All 对非数组返回 false。
 #[test]
 fn all_non_array_returns_false() {
-    assert!(!eval_filter_op(&CompactValue::I64(1), &FilterOp::All(vec![json!(1)])));
+    assert!(!eval_filter_op(
+        &CompactValue::I64(1),
+        &FilterOp::All(vec![json!(1)])
+    ));
 }
 
 /// Size 在数组长度匹配时返回 true。
@@ -386,7 +458,10 @@ fn wildcard_multiple_percent() {
 fn wildcard_no_wildcard_exact_match() {
     let v = CompactValue::from("hello");
     assert!(eval_filter_op(&v, &FilterOp::Like("hello".to_string())));
-    assert!(!eval_filter_op(&CompactValue::from("helloo"), &FilterOp::Like("hello".to_string())));
+    assert!(!eval_filter_op(
+        &CompactValue::from("helloo"),
+        &FilterOp::Like("hello".to_string())
+    ));
 }
 
 /// 尾部 % 匹配空后缀（"abc%" 匹配 "abc"）。
@@ -441,9 +516,21 @@ fn single_eq_filter() {
 #[test]
 fn multiple_filters_and_semantics() {
     let rows = vec![
-        make_row(1, &["a", "b"], &[CompactValue::I64(1), CompactValue::from("x")]),
-        make_row(2, &["a", "b"], &[CompactValue::I64(2), CompactValue::from("x")]),
-        make_row(3, &["a", "b"], &[CompactValue::I64(1), CompactValue::from("y")]),
+        make_row(
+            1,
+            &["a", "b"],
+            &[CompactValue::I64(1), CompactValue::from("x")],
+        ),
+        make_row(
+            2,
+            &["a", "b"],
+            &[CompactValue::I64(2), CompactValue::from("x")],
+        ),
+        make_row(
+            3,
+            &["a", "b"],
+            &[CompactValue::I64(1), CompactValue::from("y")],
+        ),
     ];
     let mut filters = HashMap::new();
     filters.insert("a".to_string(), json!(1));
@@ -456,9 +543,7 @@ fn multiple_filters_and_semantics() {
 /// 字段不存在时，IsNull(true) 匹配该行。
 #[test]
 fn field_not_exists_is_null_true_matches() {
-    let rows = vec![
-        make_row(1, &["a"], &[CompactValue::I64(1)]),
-    ];
+    let rows = vec![make_row(1, &["a"], &[CompactValue::I64(1)])];
     let mut filters = HashMap::new();
     // b 字段不存在于行中 → IsNull(true) 应匹配
     filters.insert("b".to_string(), json!({"$is_null": true}));
@@ -469,9 +554,7 @@ fn field_not_exists_is_null_true_matches() {
 /// 字段不存在时，非 IsNull(true) 操作符不匹配。
 #[test]
 fn field_not_exists_other_op_rejects() {
-    let rows = vec![
-        make_row(1, &["a"], &[CompactValue::I64(1)]),
-    ];
+    let rows = vec![make_row(1, &["a"], &[CompactValue::I64(1)])];
     let mut filters = HashMap::new();
     filters.insert("b".to_string(), json!({"$eq": 1}));
     let result = filter_rows(rows, &filters);
@@ -487,10 +570,13 @@ fn or_combination() {
         make_row(3, &["age"], &[CompactValue::I64(60)]),
     ];
     let mut filters = HashMap::new();
-    filters.insert("$or".to_string(), json!([
-        {"age": {"$lt": 25}},
-        {"age": {"$gt": 50}}
-    ]));
+    filters.insert(
+        "$or".to_string(),
+        json!([
+            {"age": {"$lt": 25}},
+            {"age": {"$gt": 50}}
+        ]),
+    );
     let result = filter_rows(rows, &filters);
     assert_eq!(result.len(), 2);
 }
@@ -499,16 +585,31 @@ fn or_combination() {
 #[test]
 fn and_combination() {
     let rows = vec![
-        make_row(1, &["a", "b"], &[CompactValue::I64(5), CompactValue::from("x")]),
-        make_row(2, &["a", "b"], &[CompactValue::I64(5), CompactValue::from("y")]),
-        make_row(3, &["a", "b"], &[CompactValue::I64(10), CompactValue::from("x")]),
+        make_row(
+            1,
+            &["a", "b"],
+            &[CompactValue::I64(5), CompactValue::from("x")],
+        ),
+        make_row(
+            2,
+            &["a", "b"],
+            &[CompactValue::I64(5), CompactValue::from("y")],
+        ),
+        make_row(
+            3,
+            &["a", "b"],
+            &[CompactValue::I64(10), CompactValue::from("x")],
+        ),
     ];
     let mut filters = HashMap::new();
     // 注意：parse_filter 不支持 $eq 算子键，直接用值表示等值匹配
-    filters.insert("$and".to_string(), json!([
-        {"a": {"$gte": 5}},
-        {"b": "x"}
-    ]));
+    filters.insert(
+        "$and".to_string(),
+        json!([
+            {"a": {"$gte": 5}},
+            {"b": "x"}
+        ]),
+    );
     let result = filter_rows(rows, &filters);
     // row 1 (a=5,b=x) ✓ 和 row 3 (a=10,b=x) ✓ 都满足
     assert_eq!(result.len(), 2);
@@ -522,9 +623,12 @@ fn nor_combination() {
         make_row(2, &["age"], &[CompactValue::I64(40)]),
     ];
     let mut filters = HashMap::new();
-    filters.insert("$nor".to_string(), json!([
-        {"age": {"$gt": 30}}
-    ]));
+    filters.insert(
+        "$nor".to_string(),
+        json!([
+            {"age": {"$gt": 30}}
+        ]),
+    );
     let result = filter_rows(rows, &filters);
     // 只有 age=20 不满足 age>30 → 通过
     assert_eq!(result.len(), 1);

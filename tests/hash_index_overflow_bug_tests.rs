@@ -29,11 +29,7 @@ fn for_each_entry_includes_overflow_after_fix() {
     // 确认 overflow 有条目
     let total = index.len();
     assert_eq!(total, 2, "overflow 应有 2 个条目");
-    assert_eq!(
-        index.iter_entries().len(),
-        2,
-        "iter_entries 应含 overflow"
-    );
+    assert_eq!(index.iter_entries().len(), 2, "iter_entries 应含 overflow");
 
     // for_each_entry 应与 len/iter_entries 一致
     let mut count = 0;

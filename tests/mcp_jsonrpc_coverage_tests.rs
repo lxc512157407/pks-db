@@ -1,4 +1,4 @@
-//! src/mcp/server/jsonrpc.rs 覆盖率驱动测试
+﻿//! src/mcp/server/jsonrpc.rs 覆盖率驱动测试
 //!
 //! 对标源文件：src/mcp/server/jsonrpc.rs（78 行）。
 //! 覆盖 3 个结构体（JsonRpcRequest/JsonRpcResponse/JsonRpcError）+ 3 个 pub fn（success/error/error_with_data）。
@@ -325,8 +325,8 @@ fn error_standard_parse_error_code() {
 /// id 为浮点数应被接受（JSON-RPC id 可为任意类型）
 #[test]
 fn success_preserves_float_id() {
-    let resp = success(Some(json!(3.14)), json!(null));
-    assert_eq!(resp.id, Some(json!(3.14)));
+    let resp = success(Some(json!(1.5)), json!(null));
+    assert_eq!(resp.id, Some(json!(1.5)));
 }
 
 // ============================================================================

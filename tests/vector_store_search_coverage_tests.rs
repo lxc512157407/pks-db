@@ -57,7 +57,8 @@ fn search_returns_top_k_nearest_sorted_by_distance() {
     );
     // 最近邻应为 id=1（cosine 距离≈0）
     assert_eq!(
-        results[0].id, 1,
+        results[0].id,
+        1,
         "最近的向量应为 id=1（与 query 同向），实际 {:?}",
         results.iter().map(|r| r.id).collect::<Vec<_>>()
     );
@@ -96,11 +97,7 @@ fn search_k_exceeding_count_returns_all_available() {
     let results = store.search(&[0.0, 0.0], 10);
 
     // Assert — 应返回全部 2 条（不超过实际存储量）
-    assert_eq!(
-        results.len(),
-        2,
-        "k 超过存储量时应返回全部可用向量"
-    );
+    assert_eq!(results.len(), 2, "k 超过存储量时应返回全部可用向量");
 }
 
 /// search() 在启用 Bloom Filter 后不得因假阴性丢弃结果（H40 契约）。
@@ -141,10 +138,7 @@ fn search_with_watermark_returns_results_without_panic() {
     let results = store.search(&[1.0, 0.0, 0.0, 0.0], 2);
 
     // Assert — 水印校验不应阻塞搜索
-    assert!(
-        !results.is_empty(),
-        "启用水印后搜索仍应返回结果"
-    );
+    assert!(!results.is_empty(), "启用水印后搜索仍应返回结果");
 }
 
 /// search() 对同一查询重复调用应返回一致结果（语义缓存幂等性）。
@@ -207,8 +201,7 @@ fn compute_search_params_returns_valid_tuple_with_cache_limit_floor() {
     let mut store = VectorStore::new(8);
 
     // Act
-    let (ef_search, batch_factor, nprobe, cache_limit) =
-        store.compute_search_params(&[1.0; 8], 5);
+    let (ef_search, batch_factor, nprobe, cache_limit) = store.compute_search_params(&[1.0; 8], 5);
 
     // Assert — cache_limit 有 64 下限
     assert!(
@@ -238,10 +231,7 @@ fn compute_search_params_with_gptuner_runs_recommend_without_panic() {
         store.compute_search_params(&[0.5, 0.5, 0.0, 0.0], 3);
 
     // Assert — 不 panic 即证明 gptuner 分支正常；返回值结构合法
-    assert!(
-        cache_limit >= 64,
-        "gptuner 启用后 cache_limit 仍应 ≥ 64"
-    );
+    assert!(cache_limit >= 64, "gptuner 启用后 cache_limit 仍应 ≥ 64");
     assert!(
         matches!(batch_factor, 2 | 3 | 5),
         "batch_factor 仍应为 2/3/5"
@@ -307,10 +297,7 @@ fn execute_search_pdx_path_returns_pdx_results() {
     let results = store.execute_search(&[0.95, 0.05, 0.0, 0.0], 2, None, 2, None);
 
     // Assert — PDX 路径应返回非空结果
-    assert!(
-        !results.is_empty(),
-        "PDX 路径应返回非空结果"
-    );
+    assert!(!results.is_empty(), "PDX 路径应返回非空结果");
     // PDX 距离最近的应在 id=10/20 之中
     let ids: Vec<u64> = results.iter().map(|(id, _)| *id).collect();
     assert!(
@@ -339,10 +326,7 @@ fn execute_search_quant_codes_path_returns_reranked_results() {
         results.len()
     );
     // 不应 panic 且应有候选
-    assert!(
-        !results.is_empty(),
-        "有量化码时 ADC 路径应返回候选结果"
-    );
+    assert!(!results.is_empty(), "有量化码时 ADC 路径应返回候选结果");
 }
 
 /// execute_search() 在 nprobe=Some 时应设置 router 运行时 nprobe（覆盖 L138-142）。
@@ -356,10 +340,7 @@ fn execute_search_nprobe_override_does_not_panic() {
     let results = store.execute_search(&[1.0, 0.0, 0.0, 0.0], 1, None, 2, Some(3));
 
     // Assert — nprobe override 不应 panic，正常返回结果
-    assert!(
-        !results.is_empty(),
-        "nprobe override 后应正常返回结果"
-    );
+    assert!(!results.is_empty(), "nprobe override 后应正常返回结果");
 }
 
 /// execute_search() 在 nprobe=Some(0) 时应跳过 override（覆盖 L138-139 np>0 守卫）。
@@ -458,12 +439,7 @@ fn post_search_feedback_with_gptuner_sends_query_observation() {
     store.enable_gptuner();
 
     // Act — L246 gptuner=Some → L247 gp.feedback 分支
-    store.post_search_feedback(
-        &[1.0, 0.0, 0.0, 0.0],
-        3,
-        &[(1, 0.1), (2, 0.2)],
-        150,
-    );
+    store.post_search_feedback(&[1.0, 0.0, 0.0, 0.0], 3, &[(1, 0.1), (2, 0.2)], 150);
 
     // Assert — 不 panic；gptuner feedback 已累积（后续 search 正常）
     store.insert(1, vec![1.0, 0.0, 0.0, 0.0], None);
@@ -486,5 +462,9 @@ fn post_search_feedback_fills_recent_features_without_panic() {
     // Assert — VecDeque 容量管理正常：插入向量后 search 仍正常返回
     store.insert(1, vec![0.0, 0.0], None);
     let r = store.search(&[0.0, 0.0], 1);
-    assert_eq!(r.len(), 1, "40 次 feedback 后 VecDeque 管理正常，search 仍可用");
+    assert_eq!(
+        r.len(),
+        1,
+        "40 次 feedback 后 VecDeque 管理正常，search 仍可用"
+    );
 }

@@ -42,11 +42,7 @@ pub(crate) fn ct_select_fp(mask: u64, a: &Fp, b: &Fp) -> Fp {
 
 /// 常量时间 Jacobian 点条件选择：mask=全1 返回 b，mask=0 返回 a。
 #[inline(always)]
-pub(crate) fn ct_select_jacobian(
-    mask: u64,
-    a: &JacobianPoint,
-    b: &JacobianPoint,
-) -> JacobianPoint {
+pub(crate) fn ct_select_jacobian(mask: u64, a: &JacobianPoint, b: &JacobianPoint) -> JacobianPoint {
     JacobianPoint {
         x: ct_select_fp(mask, &a.x, &b.x),
         y: ct_select_fp(mask, &a.y, &b.y),
@@ -99,10 +95,7 @@ pub(crate) fn ct_eq_usize(a: usize, b: usize) -> u64 {
 /// 这样后续 `add()` 能通过 `z_is_zero_mask` 常量时间处理，无分支泄露。
 ///
 /// 适用于 G 的预计算表（公开常量）+ 秘密 nibble 标量场景。
-pub(crate) fn ct_select_table_to_jacobian(
-    idx: usize,
-    table: &[EcPoint; 16],
-) -> JacobianPoint {
+pub(crate) fn ct_select_table_to_jacobian(idx: usize, table: &[EcPoint; 16]) -> JacobianPoint {
     // p 取自 table[1]（非零项）。初始为 Jacobian identity（Z=0）。
     let p = table[1].x.p;
     let mut rx = Fp::zero(p);
@@ -110,13 +103,13 @@ pub(crate) fn ct_select_table_to_jacobian(
     let mut rz = Fp::zero(p);
     let one = Fp::one(p);
 
-    for i in 0..16 {
+    for (i, item) in table.iter().enumerate().take(16) {
         let mask = ct_eq_usize(i, idx);
-        rx = ct_select_fp(mask, &rx, &table[i].x);
-        ry = ct_select_fp(mask, &ry, &table[i].y);
+        rx = ct_select_fp(mask, &rx, &item.x);
+        ry = ct_select_fp(mask, &ry, &item.y);
         // Z：table[i] 非 infinity → Z=1；infinity（i=0）→ Z=0
         // table[i].infinity 是公开常量属性（仅 table[0]=true），不泄露秘密
-        let z_src = if table[i].infinity { Fp::zero(p) } else { one };
+        let z_src = if item.infinity { Fp::zero(p) } else { one };
         rz = ct_select_fp(mask, &rz, &z_src);
     }
 
@@ -157,8 +150,7 @@ pub fn scalar_mul_jacobian_ct(k: &U256, p: &EcPoint, modulus: U256) -> EcPoint {
         ct_swap_jacobian(bit, &mut r0, &mut r1);
     }
 
-    r0.to_affine()
-        .unwrap_or_else(|| EcPoint::infinity(modulus))
+    r0.to_affine().unwrap_or_else(|| EcPoint::infinity(modulus))
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -315,7 +307,11 @@ pub fn scalar_mul_fixed_8bit_pub(
                 v: U256 { words: soa_y[idx] },
                 p: modulus,
             };
-            let term = JacobianPoint::from_affine(&EcPoint { x: px, y: py, infinity: false });
+            let term = JacobianPoint::from_affine(&EcPoint {
+                x: px,
+                y: py,
+                infinity: false,
+            });
             result = result.add(&term);
         }
         // idx == 0: 加 identity，等价于无操作
@@ -325,7 +321,6 @@ pub fn scalar_mul_fixed_8bit_pub(
         .to_affine()
         .unwrap_or_else(|| EcPoint::infinity(modulus))
 }
-
 
 // ═══════════════════════════════════════════════════════════════
 // 线性 ct_select 对比版（plan21 §6½ R7 诊断：二分树 vs 线性）
@@ -344,9 +339,7 @@ pub fn scalar_mul_fixed_8bit_pub(
 /// 枚举 256 项累加 XOR，仅 idx 项的 mask 为全1。
 /// 用 [[u64; 4]; 256] SoA（16KB，装 L1），ct_select 在 word 级做。
 #[allow(dead_code)]
-pub(crate) fn ct_select_table_8bit_to_jacobian_linear(
-    idx: usize,
-) -> JacobianPoint {
+pub(crate) fn ct_select_table_8bit_to_jacobian_linear(idx: usize) -> JacobianPoint {
     let (soa_x, soa_y) = g_table_8bit_soa();
     let p = Sm2Curve::params().p;
 

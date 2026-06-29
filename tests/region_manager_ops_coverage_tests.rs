@@ -126,8 +126,8 @@ fn swap_file_in_file_mode_triggers_cleanup_old_regions() {
     for i in 0..10u32 {
         let key = format!("k{:04}", i);
         let val = format!("v{:04}", i);
-        let payload = encode_insert_payload(1, key.as_bytes(), val.as_bytes(), 0, false)
-            .expect("编码失败");
+        let payload =
+            encode_insert_payload(1, key.as_bytes(), val.as_bytes(), 0, false).expect("编码失败");
         regions.append(&payload).expect("append 失败");
     }
     regions.sync().expect("sync 失败");

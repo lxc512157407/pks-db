@@ -8,7 +8,6 @@
 
 use super::ec::{EcPoint, Sm2Curve};
 use super::ec_jacobian::JacobianPoint;
-use super::field::Fp;
 use std::sync::LazyLock;
 
 /// 固定基 G 的 8-bit 窗口预计算表：table[i] = i*G（i=0..256，仿射坐标）。

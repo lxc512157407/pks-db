@@ -4,8 +4,7 @@
 //! available_parallelism / adaptive_threshold 的全部分支。
 
 use pks_db::storage::pax_parallel::{
-    adaptive_threshold, available_parallelism, parallel_scan_blocks,
-    parallel_scan_filtered_blocks,
+    adaptive_threshold, available_parallelism, parallel_scan_blocks, parallel_scan_filtered_blocks,
 };
 use pks_db::storage::pks_backend::Row;
 use std::sync::Arc;
@@ -52,10 +51,7 @@ fn parallel_scan_blocks_parallel_above_threshold() {
 #[test]
 fn parallel_scan_blocks_multiple_rows_per_block() {
     let result = parallel_scan_blocks(5, |i| {
-        vec![
-            make_row(i as i64 * 2, 0),
-            make_row(i as i64 * 2 + 1, 0),
-        ]
+        vec![make_row(i as i64 * 2, 0), make_row(i as i64 * 2 + 1, 0)]
     });
     assert_eq!(result.len(), 10, "5 块每块 2 行应有 10 行");
 }

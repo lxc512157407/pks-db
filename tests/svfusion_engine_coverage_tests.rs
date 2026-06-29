@@ -145,7 +145,10 @@ fn svfusion_search_updates_stats() {
     let stats = engine.stats();
     assert_eq!(stats.total_queries, 1);
     assert!(stats.avg_latency_us >= 0.0);
-    assert!(stats.cpu_distance_count > 0, "CPU 路径应累加 cpu_distance_count");
+    assert!(
+        stats.cpu_distance_count > 0,
+        "CPU 路径应累加 cpu_distance_count"
+    );
 }
 
 /// 连续两次 search 后 avg_latency_us 使用指数移动平均
@@ -180,7 +183,10 @@ fn svfusion_search_gpu_path() {
     let results = engine.search(&[0.5, 0.0, 0.0, 0.0], 5, 20);
     assert!(!results.is_empty());
     let stats = engine.stats();
-    assert!(stats.gpu_distance_count > 0, "GPU 路径应累加 gpu_distance_count");
+    assert!(
+        stats.gpu_distance_count > 0,
+        "GPU 路径应累加 gpu_distance_count"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -198,7 +204,10 @@ fn svfusion_search_disk_path() {
     let results = engine.search(&[0.1, 0.0, 0.0, 0.0], 5, 70);
     assert!(!results.is_empty());
     let stats = engine.stats();
-    assert!(stats.disk_prefetch_count > 0, "Disk 路径应累加 disk_prefetch_count");
+    assert!(
+        stats.disk_prefetch_count > 0,
+        "Disk 路径应累加 disk_prefetch_count"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════

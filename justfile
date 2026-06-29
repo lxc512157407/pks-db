@@ -46,6 +46,10 @@ check-test-ratio:
 check-comment-density:
     bash scripts/check-comment-density.sh
 
+# 根目录整洁度检查（铁律 28：禁止杂散文件在根目录）
+check-root:
+    bash scripts/check-root-cleanliness.sh
+
 # --- dudect 时序泄露检测（Plan 14 S14.5）---
 
 # dudect 环境检查

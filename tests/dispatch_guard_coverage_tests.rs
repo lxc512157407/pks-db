@@ -108,7 +108,11 @@ fn check_sandbox_rejects_unregistered_agent() {
     let result = executor.check_sandbox(&req);
     let err = result.expect_err("未注册 agent 应被拒绝");
     let msg = err.to_string();
-    assert!(msg.contains("沙箱拒绝"), "错误消息应含'沙箱拒绝'，实际: {}", msg);
+    assert!(
+        msg.contains("沙箱拒绝"),
+        "错误消息应含'沙箱拒绝'，实际: {}",
+        msg
+    );
 }
 
 /// 操作不在白名单应被拒绝。
@@ -120,7 +124,10 @@ fn check_sandbox_rejects_unauthorized_operation() {
     let req = make_req_with_agent(DsqpOperation::Insert, "any_table", "op-agent");
     let result = executor.check_sandbox(&req);
     let err = result.expect_err("操作不在白名单应被拒绝");
-    assert!(err.to_string().contains("未在白名单"), "错误消息应含'未在白名单'");
+    assert!(
+        err.to_string().contains("未在白名单"),
+        "错误消息应含'未在白名单'"
+    );
 }
 
 /// 表不在白名单应被拒绝。
@@ -281,10 +288,7 @@ fn crypto_pre_check_select_skips_crypto() {
         .crypto_pre_check(&req)
         .expect("Select crypto_pre_check 应成功");
     let after = last_integrity_hash();
-    assert_eq!(
-        before, after,
-        "Select 不应修改 last_integrity_hash"
-    );
+    assert_eq!(before, after, "Select 不应修改 last_integrity_hash");
 }
 
 // ============================================================
@@ -326,10 +330,7 @@ fn last_integrity_hash_reflects_latest_sm3_write() {
         guard.hash_data(b"table_b"),
         "Update table_b 后哈希应为 SM3('table_b')"
     );
-    assert_ne!(
-        hash_after_a, hash_after_b,
-        "不同 table 的 SM3 哈希应不同"
-    );
+    assert_ne!(hash_after_a, hash_after_b, "不同 table 的 SM3 哈希应不同");
 }
 
 // ============================================================

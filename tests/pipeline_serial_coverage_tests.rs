@@ -16,10 +16,10 @@
 
 use std::collections::HashMap;
 
+use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::pipeline::PipelineStep;
-use pks_db::PksDb;
 use serde_json::{Value, json};
 
 // ============================================================================
@@ -135,7 +135,10 @@ fn pipeline_all_steps_succeed_with_failfast() {
     // Arrange
     let db = make_db();
     let req = pipeline_req(
-        vec![insert_step("s1", 1, "alice", 30), insert_step("s2", 2, "bob", 25)],
+        vec![
+            insert_step("s1", 1, "alice", 30),
+            insert_step("s2", 2, "bob", 25),
+        ],
         Some("FailFast"),
     );
 
@@ -157,7 +160,10 @@ fn pipeline_all_steps_succeed_with_failfast() {
 fn pipeline_all_steps_succeed_with_continue() {
     let db = make_db();
     let req = pipeline_req(
-        vec![insert_step("s1", 1, "alice", 30), insert_step("s2", 2, "bob", 25)],
+        vec![
+            insert_step("s1", 1, "alice", 30),
+            insert_step("s2", 2, "bob", 25),
+        ],
         Some("Continue"),
     );
 
@@ -172,7 +178,10 @@ fn pipeline_all_steps_succeed_with_continue() {
 fn pipeline_all_steps_succeed_with_abort() {
     let db = make_db();
     let req = pipeline_req(
-        vec![insert_step("s1", 1, "alice", 30), insert_step("s2", 2, "bob", 25)],
+        vec![
+            insert_step("s1", 1, "alice", 30),
+            insert_step("s2", 2, "bob", 25),
+        ],
         Some("Abort"),
     );
 
@@ -238,7 +247,10 @@ fn pipeline_when_condition_skips_step() {
             "data":{"id":2,"name":"bob","age":25},
             "when":{"step":"s1","field":"success","operator":"equals","value":false}}"#,
     );
-    let req = pipeline_req(vec![insert_step("s1", 1, "alice", 30), s2], Some("Continue"));
+    let req = pipeline_req(
+        vec![insert_step("s1", 1, "alice", 30), s2],
+        Some("Continue"),
+    );
 
     // Act
     let resp = db_execute(&make_db(), &req);
@@ -270,7 +282,10 @@ fn pipeline_when_condition_executes_step() {
             "data":{"id":2,"name":"bob","age":25},
             "when":{"step":"s1","field":"success","operator":"equals","value":true}}"#,
     );
-    let req = pipeline_req(vec![insert_step("s1", 1, "alice", 30), s2], Some("FailFast"));
+    let req = pipeline_req(
+        vec![insert_step("s1", 1, "alice", 30), s2],
+        Some("FailFast"),
+    );
 
     // Act
     let resp = db_execute(&make_db(), &req);
@@ -292,7 +307,10 @@ fn pipeline_context_dependency_chains_steps() {
             "data":{"id":2,"name":"bob","age":25},
             "when":{"step":"s1","field":"rows_affected","operator":"greaterThan","value":0}}"#,
     );
-    let req = pipeline_req(vec![insert_step("s1", 1, "alice", 30), s2], Some("FailFast"));
+    let req = pipeline_req(
+        vec![insert_step("s1", 1, "alice", 30), s2],
+        Some("FailFast"),
+    );
 
     // Act
     let resp = db_execute(&make_db(), &req);
@@ -337,10 +355,7 @@ fn pipeline_retry_exhausts_max_attempts() {
         Some(3),
         "retry=3 应尝试 3 次"
     );
-    assert_eq!(
-        bad.get("success").and_then(|v| v.as_bool()),
-        Some(false)
-    );
+    assert_eq!(bad.get("success").and_then(|v| v.as_bool()), Some(false));
 }
 
 /// 无 retry → 默认尝试 1 次。
@@ -404,9 +419,7 @@ fn pipeline_failfast_failure_returns_error() {
     let resp = db_execute(&make_db(), &req);
 
     assert_eq!(resp.status, "error");
-    let failed = resp.data[0]
-        .get("failed_step")
-        .and_then(|v| v.as_str());
+    let failed = resp.data[0].get("failed_step").and_then(|v| v.as_str());
     assert_eq!(failed, Some("s2"), "应报告失败步骤 s2");
 }
 
@@ -461,10 +474,7 @@ fn pipeline_abort_rolls_back_insert() {
             ..Default::default()
         })
         .expect("select 失败");
-    assert!(
-        select_resp.data.is_empty(),
-        "Abort 回滚后 id=1 应被删除"
-    );
+    assert!(select_resp.data.is_empty(), "Abort 回滚后 id=1 应被删除");
 }
 
 /// Abort 多步逆序回滚：3 步成功 → step4 失败 → 逆序回滚 3 步。
@@ -514,14 +524,8 @@ fn pipeline_continue_partial_success_with_warning() {
 
     // Assert — partial_success + warning
     assert_eq!(resp.status, "partial_success");
-    assert!(
-        !resp.warnings.is_empty(),
-        "Continue 策略失败应生成 warning"
-    );
-    let warning_code = resp
-        .warnings
-        .first()
-        .and_then(|w| Some(w.code.as_str()));
+    assert!(!resp.warnings.is_empty(), "Continue 策略失败应生成 warning");
+    let warning_code = resp.warnings.first().and_then(|w| Some(w.code.as_str()));
     assert_eq!(
         warning_code,
         Some("PIPELINE_STEP_FAILED"),

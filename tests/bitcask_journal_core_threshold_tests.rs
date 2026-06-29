@@ -80,10 +80,7 @@ fn append_onflush_continues_accumulating_after_threshold_flush() {
         pos_before_sync, pos_after_first_flush,
         "未达阈值前 write_pos 不应变"
     );
-    assert!(
-        pos_after_sync > pos_before_sync,
-        "sync 应把后续缓冲落盘"
-    );
+    assert!(pos_after_sync > pos_before_sync, "sync 应把后续缓冲落盘");
 }
 
 // ====================================================================
@@ -157,19 +154,14 @@ fn drop_flushes_unsynchronized_buffer_to_disk() {
         // 不调用 sync，直接 drop
         drop(j);
         // 读取 drop 后的文件大小
-        std::fs::metadata(&path)
-            .expect("文件应存在")
-            .len()
+        std::fs::metadata(&path).expect("文件应存在").len()
     };
 
     // Act — 重新打开验证 write_pos 与文件大小一致
     let j2 = Journal::open(&path, SyncPolicy::OnFlush).expect("reopen 失败");
 
     // Assert — Drop 已 flush，数据持久化
-    assert!(
-        expected_size > 0,
-        "Drop 应 flush 缓冲，文件大小应 > 0"
-    );
+    assert!(expected_size > 0, "Drop 应 flush 缓冲，文件大小应 > 0");
     assert_eq!(
         j2.write_pos(),
         expected_size,
@@ -223,10 +215,7 @@ fn swap_file_nonexistent_replacement_returns_error() {
     let result = j.swap_file(&missing);
 
     // Assert — 替换文件不存在应报错
-    assert!(
-        result.is_err(),
-        "替换文件不存在时 swap_file 应返回 Err"
-    );
+    assert!(result.is_err(), "替换文件不存在时 swap_file 应返回 Err");
 }
 
 // ====================================================================
@@ -349,7 +338,9 @@ fn append_batch_large_roundtrip_preserves_file_size() {
     // Arrange
     let tmp = tempdir().expect("创建临时目录失败");
     let path = tmp.path().join("batch_rt.jlog");
-    let payloads_data: Vec<Vec<u8>> = (0..500).map(|i| (i as u32).to_le_bytes().to_vec()).collect();
+    let payloads_data: Vec<Vec<u8>> = (0..500)
+        .map(|i| (i as u32).to_le_bytes().to_vec())
+        .collect();
     let payloads: Vec<&[u8]> = payloads_data.iter().map(|v| v.as_slice()).collect();
 
     // Act

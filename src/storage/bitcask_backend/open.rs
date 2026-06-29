@@ -153,9 +153,7 @@ impl BitcaskBackend {
     /// 临时 Arc 的生命周期由调用点的语句/块作用域保证。
     /// 铁律 17 §4：#[doc(hidden)] pub 暴露给集成测试
     #[doc(hidden)]
-    pub fn entity_graph_arc(
-        &self,
-    ) -> Arc<dashmap::DashMap<String, crate::entity::EntityDef>> {
+    pub fn entity_graph_arc(&self) -> Arc<dashmap::DashMap<String, crate::entity::EntityDef>> {
         self.entity_graph.read().clone()
     }
 

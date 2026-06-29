@@ -41,7 +41,9 @@ fn insert_overwrite_replaces_old_value() {
     let engine = PksEngine::open_memory().expect("open_memory 失败");
     engine.create_namespace("ns").expect("创建命名空间失败");
 
-    engine.insert("ns", b"k", b"old").expect("第一次 insert 失败");
+    engine
+        .insert("ns", b"k", b"old")
+        .expect("第一次 insert 失败");
     engine.insert("ns", b"k", b"new").expect("覆盖 insert 失败");
 
     assert_eq!(
@@ -145,7 +147,12 @@ fn insert_many_all_new_increments_count() {
     engine.create_namespace("ns").expect("创建命名空间失败");
 
     let pairs: Vec<(Vec<u8>, Vec<u8>)> = (0..10)
-        .map(|i| (format!("k{}", i).into_bytes(), format!("v{}", i).into_bytes()))
+        .map(|i| {
+            (
+                format!("k{}", i).into_bytes(),
+                format!("v{}", i).into_bytes(),
+            )
+        })
         .collect();
 
     let offsets = engine.insert_many("ns", &pairs).expect("insert_many 失败");
@@ -165,7 +172,12 @@ fn insert_many_raw_basic_returns_new_count() {
     engine.create_namespace("ns").expect("创建命名空间失败");
 
     let pairs: Vec<(Vec<u8>, Vec<u8>)> = (0..5)
-        .map(|i| (format!("k{}", i).into_bytes(), format!("v{}", i).into_bytes()))
+        .map(|i| {
+            (
+                format!("k{}", i).into_bytes(),
+                format!("v{}", i).into_bytes(),
+            )
+        })
         .collect();
 
     let count = engine
@@ -182,9 +194,7 @@ fn insert_many_raw_empty_returns_zero() {
     let engine = PksEngine::open_memory().expect("open_memory 失败");
     engine.create_namespace("ns").expect("创建命名空间失败");
 
-    let count = engine
-        .insert_many_raw("ns", &[])
-        .expect("空输入不应报错");
+    let count = engine.insert_many_raw("ns", &[]).expect("空输入不应报错");
 
     assert_eq!(count, 0, "空输入应返回 0");
 }
@@ -255,16 +265,17 @@ fn build_secondary_indexes_after_raw_import() {
 
     // raw 导入（不维护 live_keys 和字段索引）
     let pairs: Vec<(Vec<u8>, Vec<u8>)> = (0..10)
-        .map(|i| (format!("k{}", i).into_bytes(), format!("v{}", i).into_bytes()))
+        .map(|i| {
+            (
+                format!("k{}", i).into_bytes(),
+                format!("v{}", i).into_bytes(),
+            )
+        })
         .collect();
-    engine
-        .insert_many_raw("ns", &pairs)
-        .expect("raw 导入失败");
+    engine.insert_many_raw("ns", &pairs).expect("raw 导入失败");
 
     // 重建索引
-    let rebuilt = engine
-        .build_secondary_indexes("ns")
-        .expect("重建索引失败");
+    let rebuilt = engine.build_secondary_indexes("ns").expect("重建索引失败");
 
     assert_eq!(rebuilt, 10, "应重建 10 条记录的索引");
 }
@@ -327,9 +338,7 @@ fn build_secondary_indexes_restores_get_after_raw() {
         .expect("raw 导入失败");
 
     // 重建索引
-    engine
-        .build_secondary_indexes("ns")
-        .expect("重建索引失败");
+    engine.build_secondary_indexes("ns").expect("重建索引失败");
 
     // get 应能读到
     assert_eq!(
@@ -369,7 +378,12 @@ fn insert_many_updates_record_count() {
     engine.create_namespace("ns").expect("创建命名空间失败");
 
     let pairs: Vec<(Vec<u8>, Vec<u8>)> = (0..20)
-        .map(|i| (format!("k{}", i).into_bytes(), format!("v{}", i).into_bytes()))
+        .map(|i| {
+            (
+                format!("k{}", i).into_bytes(),
+                format!("v{}", i).into_bytes(),
+            )
+        })
         .collect();
 
     engine.insert_many("ns", &pairs).expect("insert_many 失败");
@@ -405,8 +419,12 @@ fn insert_isolates_between_namespaces() {
     engine.create_namespace("ns1").expect("创建 ns1 失败");
     engine.create_namespace("ns2").expect("创建 ns2 失败");
 
-    engine.insert("ns1", b"key", b"val_ns1").expect("ns1 insert 失败");
-    engine.insert("ns2", b"key", b"val_ns2").expect("ns2 insert 失败");
+    engine
+        .insert("ns1", b"key", b"val_ns1")
+        .expect("ns1 insert 失败");
+    engine
+        .insert("ns2", b"key", b"val_ns2")
+        .expect("ns2 insert 失败");
 
     assert_eq!(
         engine.get("ns1", b"key").expect("get ns1 失败"),

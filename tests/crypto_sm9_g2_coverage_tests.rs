@@ -9,13 +9,13 @@
 //! - g2_generator（标准参数 + on-curve 验证 + OnceLock 缓存确定性）
 //! - ec2_is_on_curve（infinity/合法点/非法点）
 
-use pks_db::crypto::sm9::{
-    EcPoint2, ec2_add, ec2_double, ec2_is_on_curve, ec2_scalar_mul, g2_generator,
-    twist_b_prime, twist_xi,
-};
+use pks_db::crypto::big_int::U256;
 use pks_db::crypto::ec::Sm9Curve;
 use pks_db::crypto::field::{Fp, Fp2};
-use pks_db::crypto::big_int::U256;
+use pks_db::crypto::sm9::{
+    EcPoint2, ec2_add, ec2_double, ec2_is_on_curve, ec2_scalar_mul, g2_generator, twist_b_prime,
+    twist_xi,
+};
 
 /// 获取 SM9 曲线参数（curve 字段为 pub(crate)，集成测试通过 Sm9Curve::params() 获取）
 fn curve() -> Sm9Curve {
@@ -268,7 +268,10 @@ fn ec2_scalar_mul_two_equals_double() {
     let mul2 = ec2_scalar_mul(&U256::new(2, 0, 0, 0), &g, &curve);
     let doubled = ec2_double(&g, &curve);
 
-    assert_eq!(mul2.to_uncompressed_bytes(), doubled.to_uncompressed_bytes());
+    assert_eq!(
+        mul2.to_uncompressed_bytes(),
+        doubled.to_uncompressed_bytes()
+    );
 }
 
 /// ec2_scalar_mul(3, P) == ec2_add(P, 2P)。
@@ -281,7 +284,10 @@ fn ec2_scalar_mul_three_equals_add_2p() {
     let g2 = ec2_double(&g, &curve);
     let add_g_2g = ec2_add(&g, &g2, &curve);
 
-    assert_eq!(mul3.to_uncompressed_bytes(), add_g_2g.to_uncompressed_bytes());
+    assert_eq!(
+        mul3.to_uncompressed_bytes(),
+        add_g_2g.to_uncompressed_bytes()
+    );
 }
 
 /// ec2_scalar_mul 结果始终在曲线上。

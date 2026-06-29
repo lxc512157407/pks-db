@@ -195,7 +195,10 @@ fn insert_with_low_dim_config() {
 /// 低维配置下维度校验
 #[test]
 fn insert_low_dim_wrong_dimension_rejected() {
-    let cfg = CrackIvfConfig { dim: 4, ..Default::default() };
+    let cfg = CrackIvfConfig {
+        dim: 4,
+        ..Default::default()
+    };
     let mut idx = CrackIvfIndex::new(cfg);
     idx.insert(1, vec![1.0, 2.0, 3.0]); // dim=3 != 4
     assert!(idx.is_empty());

@@ -1,4 +1,4 @@
-//! storage/zone_map.rs 覆盖率驱动测试
+﻿//! storage/zone_map.rs 覆盖率驱动测试
 //!
 //! 对标源文件：src/storage/zone_map.rs（67 行）。
 //! ZoneMap 提供列级 min/max 统计，用于 PAX 列存扫描剪枝。
@@ -213,10 +213,10 @@ fn debug_short_string_not_truncated() {
 /// Debug 输出对非 String 类型正常格式化。
 #[test]
 fn debug_non_string_types() {
-    let map = zm(ColumnValue::Int64(42), ColumnValue::Float64(3.14));
+    let map = zm(ColumnValue::Int64(42), ColumnValue::Float64(1.5));
     let debug_str = format!("{:?}", map);
     assert!(debug_str.contains("42"));
-    assert!(debug_str.contains("3.14"));
+    assert!(debug_str.contains("1.5"));
 }
 
 // ====================================================================

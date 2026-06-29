@@ -80,43 +80,94 @@ fn partial_eq_different_variants_not_equal() {
 /// FromStr 基础 CRUD 正向解析。
 #[test]
 fn from_str_parses_basic_crud() {
-    assert_eq!(DsqpOperation::from_str("select").unwrap(), DsqpOperation::Select);
-    assert_eq!(DsqpOperation::from_str("insert").unwrap(), DsqpOperation::Insert);
-    assert_eq!(DsqpOperation::from_str("delete").unwrap(), DsqpOperation::Delete);
+    assert_eq!(
+        DsqpOperation::from_str("select").unwrap(),
+        DsqpOperation::Select
+    );
+    assert_eq!(
+        DsqpOperation::from_str("insert").unwrap(),
+        DsqpOperation::Insert
+    );
+    assert_eq!(
+        DsqpOperation::from_str("delete").unwrap(),
+        DsqpOperation::Delete
+    );
 }
 
 /// FromStr 搜索操作正向解析。
 #[test]
 fn from_str_parses_search_operations() {
-    assert_eq!(DsqpOperation::from_str("vectorsearch").unwrap(), DsqpOperation::VectorSearch);
-    assert_eq!(DsqpOperation::from_str("textsearch").unwrap(), DsqpOperation::TextSearch);
-    assert_eq!(DsqpOperation::from_str("hybridsearch").unwrap(), DsqpOperation::HybridSearch);
+    assert_eq!(
+        DsqpOperation::from_str("vectorsearch").unwrap(),
+        DsqpOperation::VectorSearch
+    );
+    assert_eq!(
+        DsqpOperation::from_str("textsearch").unwrap(),
+        DsqpOperation::TextSearch
+    );
+    assert_eq!(
+        DsqpOperation::from_str("hybridsearch").unwrap(),
+        DsqpOperation::HybridSearch
+    );
 }
 
 /// FromStr Agent Memory 操作。
 #[test]
 fn from_str_parses_agent_memory_operations() {
-    assert_eq!(DsqpOperation::from_str("observe").unwrap(), DsqpOperation::Observe);
-    assert_eq!(DsqpOperation::from_str("remember").unwrap(), DsqpOperation::Remember);
-    assert_eq!(DsqpOperation::from_str("recall").unwrap(), DsqpOperation::Recall);
-    assert_eq!(DsqpOperation::from_str("forget").unwrap(), DsqpOperation::Forget);
+    assert_eq!(
+        DsqpOperation::from_str("observe").unwrap(),
+        DsqpOperation::Observe
+    );
+    assert_eq!(
+        DsqpOperation::from_str("remember").unwrap(),
+        DsqpOperation::Remember
+    );
+    assert_eq!(
+        DsqpOperation::from_str("recall").unwrap(),
+        DsqpOperation::Recall
+    );
+    assert_eq!(
+        DsqpOperation::from_str("forget").unwrap(),
+        DsqpOperation::Forget
+    );
 }
 
 /// FromStr 事务操作。
 #[test]
 fn from_str_parses_transaction_operations() {
-    assert_eq!(DsqpOperation::from_str("begin").unwrap(), DsqpOperation::Begin);
-    assert_eq!(DsqpOperation::from_str("commit").unwrap(), DsqpOperation::Commit);
-    assert_eq!(DsqpOperation::from_str("rollback").unwrap(), DsqpOperation::Rollback);
-    assert_eq!(DsqpOperation::from_str("saga").unwrap(), DsqpOperation::Saga);
+    assert_eq!(
+        DsqpOperation::from_str("begin").unwrap(),
+        DsqpOperation::Begin
+    );
+    assert_eq!(
+        DsqpOperation::from_str("commit").unwrap(),
+        DsqpOperation::Commit
+    );
+    assert_eq!(
+        DsqpOperation::from_str("rollback").unwrap(),
+        DsqpOperation::Rollback
+    );
+    assert_eq!(
+        DsqpOperation::from_str("saga").unwrap(),
+        DsqpOperation::Saga
+    );
 }
 
 /// FromStr 去重/图/ALT-Index 操作。
 #[test]
 fn from_str_parses_dedup_graph_alt() {
-    assert_eq!(DsqpOperation::from_str("dedup_check").unwrap(), DsqpOperation::DedupCheck);
-    assert_eq!(DsqpOperation::from_str("graph_add_edge").unwrap(), DsqpOperation::GraphAddEdge);
-    assert_eq!(DsqpOperation::from_str("alt_index_build").unwrap(), DsqpOperation::AltIndexBuild);
+    assert_eq!(
+        DsqpOperation::from_str("dedup_check").unwrap(),
+        DsqpOperation::DedupCheck
+    );
+    assert_eq!(
+        DsqpOperation::from_str("graph_add_edge").unwrap(),
+        DsqpOperation::GraphAddEdge
+    );
+    assert_eq!(
+        DsqpOperation::from_str("alt_index_build").unwrap(),
+        DsqpOperation::AltIndexBuild
+    );
 }
 
 // =============================================================================
@@ -126,9 +177,18 @@ fn from_str_parses_dedup_graph_alt() {
 /// snake_case 别名兼容：vector_search → VectorSearch。
 #[test]
 fn from_str_aliases_vector_search() {
-    assert_eq!(DsqpOperation::from_str("vector_search").unwrap(), DsqpOperation::VectorSearch);
-    assert_eq!(DsqpOperation::from_str("text_search").unwrap(), DsqpOperation::TextSearch);
-    assert_eq!(DsqpOperation::from_str("hybrid_search").unwrap(), DsqpOperation::HybridSearch);
+    assert_eq!(
+        DsqpOperation::from_str("vector_search").unwrap(),
+        DsqpOperation::VectorSearch
+    );
+    assert_eq!(
+        DsqpOperation::from_str("text_search").unwrap(),
+        DsqpOperation::TextSearch
+    );
+    assert_eq!(
+        DsqpOperation::from_str("hybrid_search").unwrap(),
+        DsqpOperation::HybridSearch
+    );
 }
 
 // =============================================================================
@@ -138,10 +198,22 @@ fn from_str_aliases_vector_search() {
 /// FromStr 使用 to_lowercase，大小写均合法。
 #[test]
 fn from_str_case_insensitive() {
-    assert_eq!(DsqpOperation::from_str("SELECT").unwrap(), DsqpOperation::Select);
-    assert_eq!(DsqpOperation::from_str("Select").unwrap(), DsqpOperation::Select);
-    assert_eq!(DsqpOperation::from_str("DROP_TABLE").unwrap(), DsqpOperation::DropTable);
-    assert_eq!(DsqpOperation::from_str("Begin").unwrap(), DsqpOperation::Begin);
+    assert_eq!(
+        DsqpOperation::from_str("SELECT").unwrap(),
+        DsqpOperation::Select
+    );
+    assert_eq!(
+        DsqpOperation::from_str("Select").unwrap(),
+        DsqpOperation::Select
+    );
+    assert_eq!(
+        DsqpOperation::from_str("DROP_TABLE").unwrap(),
+        DsqpOperation::DropTable
+    );
+    assert_eq!(
+        DsqpOperation::from_str("Begin").unwrap(),
+        DsqpOperation::Begin
+    );
 }
 
 // =============================================================================

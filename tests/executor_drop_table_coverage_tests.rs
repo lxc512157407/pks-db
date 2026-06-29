@@ -11,9 +11,9 @@
 //!
 //! 对标铁律 16（测试分离）+ 铁律 17（AAA + 通过 public API 间接测试）。
 
+use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest};
-use pks_db::PksDb;
 
 /// 创建内存 PksDb 并注册 users 表。
 fn make_db() -> PksDb {

@@ -5,14 +5,12 @@
 //! 输出: sm_crypto_bench_result.txt
 //! 两部分: [单次延迟] 逐次计时取中位数; [批量吞吐] N 次总时间算 ops/sec 或 MB/s
 
+use pks_db::crypto::ec::{EcPoint, Sm9Curve};
+use pks_db::crypto::field::Fp;
 use pks_db::crypto::sm2::{Sm2KeyPair, Sm2Signature, sm2_decrypt, sm2_encrypt};
 use pks_db::crypto::sm3::Sm3Hash;
 use pks_db::crypto::sm4::Sm4Cipher;
-use pks_db::crypto::sm9::{
-    Sm9MasterKey, Sm9Session, Sm9Signature, sm9_pairing, sm9_unwrap,
-};
-use pks_db::crypto::ec::{EcPoint, Sm9Curve};
-use pks_db::crypto::field::Fp;
+use pks_db::crypto::sm9::{Sm9MasterKey, Sm9Session, Sm9Signature, sm9_pairing, sm9_unwrap};
 use std::io::Write;
 use std::time::Instant;
 
@@ -34,7 +32,11 @@ fn main() {
 
     p!("=== PKS-DB 国密算法全链路基准（SM2/SM3/SM4/SM9）===");
     p!("BENCH_BUILD_TAG: {}", BENCH_BUILD_TAG);
-    p!("arch: {} | os: {}", std::env::consts::ARCH, std::env::consts::OS);
+    p!(
+        "arch: {} | os: {}",
+        std::env::consts::ARCH,
+        std::env::consts::OS
+    );
     p!("iters: {}", iters);
     p!("");
 
@@ -103,7 +105,7 @@ fn write_single_stats(out: &mut std::fs::File, name: &str, durs: &[std::time::Du
     let n = vals.len();
     let sum: f64 = vals.iter().sum();
     let avg = sum / n as f64;
-    let med = if n % 2 == 0 {
+    let med = if n.is_multiple_of(2) {
         (vals[n / 2 - 1] + vals[n / 2]) / 2.0
     } else {
         vals[n / 2]
@@ -111,7 +113,8 @@ fn write_single_stats(out: &mut std::fs::File, name: &str, durs: &[std::time::Du
     let min = vals[0];
     let max = vals[n - 1];
 
-    let _ = writeln!(out,
+    let _ = writeln!(
+        out,
         "{}: med={:.3}ms avg={:.3}ms min={:.3}ms max={:.3}ms",
         name, med, avg, min, max
     );
@@ -137,12 +140,23 @@ where
     let ops_per_sec = ops_per_batch as f64 / elapsed.as_secs_f64();
     let per_op_us = elapsed.as_secs_f64() * 1_000_000.0 / ops_per_batch as f64;
 
-    let _ = writeln!(out,
+    let _ = writeln!(
+        out,
         "{}: ops={} total={:.3}ms ops/sec={:.1} per_op={:.1}us",
-        name, ops_per_batch, elapsed.as_secs_f64() * 1000.0, ops_per_sec, per_op_us
+        name,
+        ops_per_batch,
+        elapsed.as_secs_f64() * 1000.0,
+        ops_per_sec,
+        per_op_us
     );
     let _ = out.flush();
-    eprintln!("  {}: {:.1} ops/sec ({} ops in {:.3}ms)", name, ops_per_sec, ops_per_batch, elapsed.as_secs_f64() * 1000.0);
+    eprintln!(
+        "  {}: {:.1} ops/sec ({} ops in {:.3}ms)",
+        name,
+        ops_per_sec,
+        ops_per_batch,
+        elapsed.as_secs_f64() * 1000.0
+    );
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -176,9 +190,7 @@ fn bench_sm2_single(iters: u32, f: &mut std::fs::File) {
     });
 
     let ct = sm2_encrypt(&kp.public_key, msg_short).expect("encrypt");
-    bench_single("SM2-解密", iters, f, || {
-        sm2_decrypt(&kp, &ct).ok()
-    });
+    bench_single("SM2-解密", iters, f, || sm2_decrypt(&kp, &ct).ok());
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -215,7 +227,9 @@ fn bench_sm4_single(iters: u32, f: &mut std::fs::File) {
 
     bench_single("SM4-块加密", iters, f, || cipher.encrypt_block(&plain));
     let ct_block = cipher.encrypt_block(&plain);
-    bench_single("SM4-块解密", iters, f, || cipher.decrypt_block(&ct_block));
+    bench_single("SM4-块解密", iters, f, || {
+        cipher.decrypt_block(&ct_block)
+    });
 
     // CBC per-op
     let iv = [0x02u8; 16];
@@ -248,7 +262,9 @@ fn bench_sm4_single(iters: u32, f: &mut std::fs::File) {
 fn bench_sm9_single(iters: u32, f: &mut std::fs::File) {
     let sm9_iters = (iters / 10).max(5);
 
-    bench_single("SM9-主密钥生成", sm9_iters, f, || Sm9MasterKey::generate().ok());
+    bench_single("SM9-主密钥生成", sm9_iters, f, || {
+        Sm9MasterKey::generate().ok()
+    });
 
     let master = Sm9MasterKey::generate().expect("master");
     let uid = b"bench@sm9.test";
@@ -260,7 +276,9 @@ fn bench_sm9_single(iters: u32, f: &mut std::fs::File) {
 
     let ukey = master.generate_user_key(uid).expect("user key");
 
-    bench_single("SM9-签名", sm9_iters, f, || Sm9Signature::sign(&ukey, msg).ok());
+    bench_single("SM9-签名", sm9_iters, f, || {
+        Sm9Signature::sign(&ukey, msg).ok()
+    });
 
     let sig = Sm9Signature::sign(&ukey, msg).expect("sign");
 
@@ -274,9 +292,7 @@ fn bench_sm9_single(iters: u32, f: &mut std::fs::File) {
     });
 
     let klen: usize = 32;
-    bench_single("SM9-wrap", sm9_iters, f, || {
-        master.wrap_key(uid, klen).ok()
-    });
+    bench_single("SM9-wrap", sm9_iters, f, || master.wrap_key(uid, klen).ok());
 
     let (_, enc) = master.wrap_key(uid, klen).expect("wrap");
     bench_single("SM9-unwrap", sm9_iters, f, || {
@@ -353,9 +369,14 @@ fn bench_sm3_batch(iters: u32, f: &mut std::fs::File) {
         let mbps = total_mb / elapsed.as_secs_f64();
         let per_op_us = elapsed.as_secs_f64() * 1_000_000.0 / ops as f64;
 
-        let _ = writeln!(f,
+        let _ = writeln!(
+            f,
             "SM3-哈希(批量 {:>6}): ops={} total={:.3}ms throughput={:.1} MB/s  per_op={:.1}us",
-            label, ops, elapsed.as_secs_f64() * 1000.0, mbps, per_op_us
+            label,
+            ops,
+            elapsed.as_secs_f64() * 1000.0,
+            mbps,
+            per_op_us
         );
         let _ = f.flush();
         eprintln!("  SM3-哈希(批量 {:>6}): {:.1} MB/s", label, mbps);
@@ -383,7 +404,7 @@ fn bench_sm4_batch(iters: u32, f: &mut std::fs::File) {
 
     // CBC throughput at various sizes
     let iv = [0x02u8; 16];
-    let _ = writeln!(f, "");
+    let _ = writeln!(f);
     let _ = f.flush();
 
     // SM4 bitsliced ~1.7 MB/s, use minimal ops for large sizes
@@ -408,16 +429,21 @@ fn bench_sm4_batch(iters: u32, f: &mut std::fs::File) {
         let mbps = total_mb / elapsed.as_secs_f64();
         let per_op_us = elapsed.as_secs_f64() * 1_000_000.0 / ops as f64;
 
-        let _ = writeln!(f,
+        let _ = writeln!(
+            f,
             "SM4-CBC加密(批量 {:>6}): ops={} total={:.3}ms throughput={:.1} MB/s  per_op={:.1}us",
-            label, ops, elapsed.as_secs_f64() * 1000.0, mbps, per_op_us
+            label,
+            ops,
+            elapsed.as_secs_f64() * 1000.0,
+            mbps,
+            per_op_us
         );
         let _ = f.flush();
         eprintln!("  SM4-CBC加密(批量 {:>6}): {:.1} MB/s", label, mbps);
     }
 
     // GCM batch — reduced because SM4 bitsliced is slow
-    let _ = writeln!(f, "");
+    let _ = writeln!(f);
     let _ = f.flush();
     let aad = b"sm4-gcm";
     let data_256 = vec![0xAAu8; 256];

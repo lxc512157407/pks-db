@@ -241,9 +241,9 @@ fn densify_preserves_non_empty_bins() {
     s.densify();
 
     // Assert — 非空 bin 值不变
-    for i in 0..s.bins.len() {
-        if before[i] != u64::MAX {
-            assert_eq!(s.bins[i], before[i], "非空 bin {} 被篡改", i);
+    for (i, (b, a)) in before.iter().zip(s.bins.iter()).enumerate() {
+        if *b != u64::MAX {
+            assert_eq!(*a, *b, "非空 bin {} 被篡改", i);
         }
     }
 }

@@ -98,10 +98,7 @@ fn watch_push_with_numeric_subscription_id_drains_queue() {
     insert_row(&db, "push-event-1");
 
     // Act — push 模式拉取，subscription_id 用数字形式
-    let req = subscribe_req(
-        Some("push"),
-        json!({ "subscription_id": sub_id }),
-    );
+    let req = subscribe_req(Some("push"), json!({ "subscription_id": sub_id }));
     let resp = db.execute(&req).expect("watch push 失败");
 
     // Assert — push 路由返回 watch_push operation，元数据含 subscription_id
@@ -125,10 +122,7 @@ fn watch_push_with_string_subscription_id_drains_queue() {
     let sub_id_str = sub_id.to_string();
 
     // Act — push 模式拉取，subscription_id 用字符串形式（命中 as_str+parse 分支）
-    let req = subscribe_req(
-        Some("push"),
-        json!({ "subscription_id": sub_id_str }),
-    );
+    let req = subscribe_req(Some("push"), json!({ "subscription_id": sub_id_str }));
     let resp = db.execute(&req).expect("watch push 失败");
 
     // Assert — 字符串解析后元数据中的 subscription_id 应为解析后的 u64
@@ -217,10 +211,7 @@ fn watch_stop_with_string_subscription_id_cancels() {
     let sub_id_str = sub_id.to_string();
 
     // Act
-    let req = subscribe_req(
-        Some("stop"),
-        json!({ "subscription_id": sub_id_str }),
-    );
+    let req = subscribe_req(Some("stop"), json!({ "subscription_id": sub_id_str }));
     let resp = db.execute(&req).expect("watch stop 失败");
 
     // Assert — 字符串解析后 subscription_id 字段应为解析后的 u64
@@ -278,7 +269,10 @@ fn subscribe_pull_with_custom_pagination_limits_results() {
     let req = DsqpRequest {
         operation: DsqpOperation::Subscribe,
         table: "events".into(),
-        pagination: Some(Pagination { limit: 2, offset: 0 }),
+        pagination: Some(Pagination {
+            limit: 2,
+            offset: 0,
+        }),
         ..Default::default()
     };
     let resp = db.execute(&req).expect("subscribe pull 失败");
@@ -312,10 +306,7 @@ fn subscribe_pull_returns_insert_event_type() {
         .data
         .iter()
         .any(|r| r.get("event_type").and_then(|v| v.as_str()) == Some("insert"));
-    assert!(
-        has_insert,
-        "pull 结果应包含 event_type=insert 的事件"
-    );
+    assert!(has_insert, "pull 结果应包含 event_type=insert 的事件");
 }
 
 /// Update 操作触发的事件应在 pull 中映射为 "update"。
@@ -346,10 +337,7 @@ fn subscribe_pull_returns_update_event_type() {
         .data
         .iter()
         .any(|r| r.get("event_type").and_then(|v| v.as_str()) == Some("update"));
-    assert!(
-        has_update,
-        "pull 结果应包含 event_type=update 的事件"
-    );
+    assert!(has_update, "pull 结果应包含 event_type=update 的事件");
 }
 
 /// Delete 操作触发的事件应在 pull 中映射为 "delete"。
@@ -379,10 +367,7 @@ fn subscribe_pull_returns_delete_event_type() {
         .data
         .iter()
         .any(|r| r.get("event_type").and_then(|v| v.as_str()) == Some("delete"));
-    assert!(
-        has_delete,
-        "pull 结果应包含 event_type=delete 的事件"
-    );
+    assert!(has_delete, "pull 结果应包含 event_type=delete 的事件");
 }
 
 /// push 模式也应能 drain 到 Insert 事件（format!("{:?}") 形式）。
@@ -398,19 +383,15 @@ fn watch_push_drains_insert_event_with_debug_format() {
     let resp = db.execute(&req).expect("watch push 失败");
 
     // Assert — push 路径 event_type 用 format!("{:?}") 输出（Insert 而非 "insert"）
-    let has_insert_debug = resp
-        .data
-        .iter()
-        .any(|r| r
-            .get("event_type")
+    let has_insert_debug = resp.data.iter().any(|r| {
+        r.get("event_type")
             .and_then(|v| v.as_str())
-            .is_some_and(|s| s.contains("Insert")));
+            .is_some_and(|s| s.contains("Insert"))
+    });
     // data 第 0 行是 meta，事件从第 1 行起（如果有事件）；先检查所有行
     // 由于 handle_watch_push 实际上 data 字段是 meta HashMap，events 不直接展开到 data
     // 这里仅校验 meta 中 events_pushed >= 1
-    let pushed = resp.data[0]["events_pushed"]
-        .as_u64()
-        .unwrap_or(0);
+    let pushed = resp.data[0]["events_pushed"].as_u64().unwrap_or(0);
     assert!(
         pushed >= 1,
         "push 队列应至少有 1 条 insert 事件，实际 events_pushed={}",

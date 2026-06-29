@@ -5,8 +5,8 @@
 
 use pks_db::executor::DsqpExecutor;
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
-use pks_db::storage::{bitcask_backend::BitcaskBackend, StorageBackend};
-use serde_json::{json, Value};
+use pks_db::storage::{StorageBackend, bitcask_backend::BitcaskBackend};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -96,11 +96,12 @@ fn delete_pure_compound_filters_triggers_safety_reject() {
         .execute_delete(&req)
         .expect("安全拒绝应返回 Ok 而非 Err");
     assert_eq!(resp.status, "error");
-    assert!(resp
-        .error
-        .as_deref()
-        .unwrap()
-        .contains("no matching conditions"));
+    assert!(
+        resp.error
+            .as_deref()
+            .unwrap()
+            .contains("no matching conditions")
+    );
 }
 
 /// filters 全部 $ 前缀 → extract 为空 → 安全拒绝

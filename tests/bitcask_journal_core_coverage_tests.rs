@@ -298,9 +298,7 @@ fn swap_file_replaces_underlying_file_atomically() {
         let mut f = std::fs::File::create(&repl_path).expect("create repl");
         f.write_all(b"new replacement content").expect("write repl");
     }
-    let repl_len = std::fs::metadata(&repl_path)
-        .expect("meta")
-        .len();
+    let repl_len = std::fs::metadata(&repl_path).expect("meta").len();
 
     // Act — 原子替换
     j.swap_file(&repl_path).expect("swap_file 应成功");

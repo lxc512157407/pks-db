@@ -76,11 +76,7 @@ fn error_new_different_codes() {
 #[test]
 fn error_with_detail_sets_detail_field() {
     let detail = json!({"field": "name", "reason": "type mismatch"});
-    let err = DsqpError::with_detail(
-        DsqpErrorCode::InvalidType,
-        "类型错误",
-        detail.clone(),
-    );
+    let err = DsqpError::with_detail(DsqpErrorCode::InvalidType, "类型错误", detail.clone());
     assert_eq!(err.detail, Some(detail));
     assert!(err.suggestion.is_none());
 }
@@ -88,11 +84,7 @@ fn error_with_detail_sets_detail_field() {
 /// with_detail 的 message 参数应保留。
 #[test]
 fn error_with_detail_preserves_message() {
-    let err = DsqpError::with_detail(
-        DsqpErrorCode::InvalidFilter,
-        "过滤条件语法错误",
-        json!({}),
-    );
+    let err = DsqpError::with_detail(DsqpErrorCode::InvalidFilter, "过滤条件语法错误", json!({}));
     assert_eq!(err.message, "过滤条件语法错误");
 }
 
@@ -107,11 +99,7 @@ fn error_with_suggestion_sets_suggestion_field() {
         message: "修正: 添加缺少的 table 字段".to_string(),
         corrected_query: Some(json!({"op": "insert", "table": "users"})),
     };
-    let err = DsqpError::with_suggestion(
-        DsqpErrorCode::MissingRequired,
-        "缺少必填字段",
-        sug,
-    );
+    let err = DsqpError::with_suggestion(DsqpErrorCode::MissingRequired, "缺少必填字段", sug);
     assert_eq!(err.code, DsqpErrorCode::MissingRequired);
     assert!(err.suggestion.is_some());
     assert!(err.detail.is_none());
@@ -138,8 +126,7 @@ fn retryable_delegates_to_code() {
 fn retryable_service_unavailable_retryable_true() {
     let err = DsqpError::new(DsqpErrorCode::ServiceUnavailable, "busy");
     let e2 = DsqpError::new(DsqpErrorCode::Timeout, "timeout");
-    assert!(err.retryable() || e2.retryable(),
-        "至少一个应可重试");
+    assert!(err.retryable() || e2.retryable(), "至少一个应可重试");
 }
 
 // =============================================================================
@@ -151,7 +138,11 @@ fn retryable_service_unavailable_retryable_true() {
 fn display_format_is_code_colon_message() {
     let err = DsqpError::new(DsqpErrorCode::DuplicateKey, "键重复");
     let s = format!("{}", err);
-    assert!(s.contains("DUPLICATE_KEY"), "Display 应含错误码字符串, 实际: {}", s);
+    assert!(
+        s.contains("DUPLICATE_KEY"),
+        "Display 应含错误码字符串, 实际: {}",
+        s
+    );
     assert!(s.contains("键重复"), "Display 应含 message, 实际: {}", s);
     assert!(s.contains(": "), "Display 应包含冒号分隔, 实际: {}", s);
 }
@@ -177,11 +168,7 @@ fn clone_suggestion_independence() {
         message: "fix".to_string(),
         corrected_query: None,
     };
-    let original = DsqpError::with_suggestion(
-        DsqpErrorCode::InvalidRequest,
-        "bad",
-        sug,
-    );
+    let original = DsqpError::with_suggestion(DsqpErrorCode::InvalidRequest, "bad", sug);
     let mut cloned = original.clone();
     cloned.suggestion = None;
     assert!(original.suggestion.is_some());

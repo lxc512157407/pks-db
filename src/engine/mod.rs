@@ -96,10 +96,26 @@ impl PksDb {
         // P4.R1: 恢复 entity_graph + storage 注册 + AUTO_ID（reopen 后表可查、id 不覆盖）
         entity_persist::load_entity_graph(&db.persist_dir, &db.entity_graph, &db.relation_graph)?;
         let mut mx = 0u64;
-        for e in db.entity_graph.iter().map(|e| e.value().clone()).collect::<Vec<_>>() {
+        for e in db
+            .entity_graph
+            .iter()
+            .map(|e| e.value().clone())
+            .collect::<Vec<_>>()
+        {
             let _ = db.storage.create_table(&e);
-            if let Ok(r) = db.execute(&DsqpRequest { operation: crate::protocol::DsqpOperation::Select, table: e.table_name, ..Default::default() }) {
-                mx = mx.max(r.data.iter().filter_map(|v| v.get("id").and_then(|x| x.as_i64())).map(|i| i as u64).max().unwrap_or(0));
+            if let Ok(r) = db.execute(&DsqpRequest {
+                operation: crate::protocol::DsqpOperation::Select,
+                table: e.table_name,
+                ..Default::default()
+            }) {
+                mx = mx.max(
+                    r.data
+                        .iter()
+                        .filter_map(|v| v.get("id").and_then(|x| x.as_i64()))
+                        .map(|i| i as u64)
+                        .max()
+                        .unwrap_or(0),
+                );
             }
         }
         crate::executor::recover_auto_id(mx);

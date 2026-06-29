@@ -9,11 +9,11 @@
 //! 这些测试验证的是**数学不变量**，不是"代码执行过了"。
 //! 任何 ec2_add / ec2_double / ec2_scalar_mul 的实现错误都会被这里抓到。
 
+use pks_db::crypto::big_int::U256;
+use pks_db::crypto::ec::Sm9Curve;
 use pks_db::crypto::sm9::{
     EcPoint2, ec2_add, ec2_double, ec2_is_on_curve, ec2_scalar_mul, g2_generator,
 };
-use pks_db::crypto::ec::Sm9Curve;
-use pks_db::crypto::big_int::U256;
 use proptest::prelude::*;
 
 /// 获取 SM9 标准曲线参数（Sm9Curve::params 是 pub 的，返回固定标准参数）
@@ -38,10 +38,7 @@ fn scalar_mul_huge_scalar_does_not_panic() {
     let result = ec2_scalar_mul(&huge, &g, &curve);
 
     // 结果必须在曲线上（无论 k 多大）
-    assert!(
-        ec2_is_on_curve(&result, &curve),
-        "大数倍乘结果仍应在曲线上"
-    );
+    assert!(ec2_is_on_curve(&result, &curve), "大数倍乘结果仍应在曲线上");
 }
 
 /// scalar_mul(k=0, 任意点) = infinity（边界已覆盖，这里补 k=0 + infinity 组合）
@@ -258,7 +255,11 @@ fn kat_g2_generator_serialization_length_is_129_bytes() {
     let bytes = p2.to_uncompressed_bytes();
 
     // GB/T 32918.5-2017 约束：G2 点未压缩格式 129 字节
-    assert_eq!(bytes.len(), 129, "SM9 G2 点应为 129 字节（0x04 + Fp2.x + Fp2.y）");
+    assert_eq!(
+        bytes.len(),
+        129,
+        "SM9 G2 点应为 129 字节（0x04 + Fp2.x + Fp2.y）"
+    );
     assert_eq!(bytes[0], 0x04, "未压缩点前缀应为 0x04");
 }
 
@@ -322,8 +323,5 @@ fn kat_g2_generator_is_deterministic_across_calls() {
         bytes_first, bytes_second,
         "g2_generator 必须确定性（OnceLock 缓存一致性）"
     );
-    assert_eq!(
-        bytes_second, bytes_third,
-        "g2_generator 三次调用结果应一致"
-    );
+    assert_eq!(bytes_second, bytes_third, "g2_generator 三次调用结果应一致");
 }

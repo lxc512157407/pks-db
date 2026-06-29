@@ -162,7 +162,11 @@ fn multiple_keys_insert_len_and_collect_offsets() {
 
     for (i, k) in keys.iter().enumerate() {
         let r = idx.replace(k, i as u64, |_| None);
-        assert!(matches!(r, ReplaceResult::Inserted), "key {} 应 Inserted", i);
+        assert!(
+            matches!(r, ReplaceResult::Inserted),
+            "key {} 应 Inserted",
+            i
+        );
     }
 
     assert_eq!(idx.len(), 10);

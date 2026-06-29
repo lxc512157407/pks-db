@@ -18,9 +18,9 @@
 //! - CamalTune/CamalStatus 调优路由
 //! - Metrics 操作（record_metrics skip=true 路径）
 
+use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
-use pks_db::PksDb;
 use serde_json::json;
 
 /// 创建内存 PksDb 并注册 users 表。

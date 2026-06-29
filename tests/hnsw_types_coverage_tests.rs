@@ -191,10 +191,7 @@ fn get_neighbors_layer_compressed_path_via_compress_then_search() {
     let compressed_count = idx.compress_all_neighbors();
 
     // Assert — 至少有部分节点被压缩（compressed_neighbor_cache 非空）
-    assert!(
-        compressed_count > 0,
-        "应至少压缩 1 个节点的邻居列表"
-    );
+    assert!(compressed_count > 0, "应至少压缩 1 个节点的邻居列表");
 
     // 压缩后 search 会走 get_neighbors_layer 的压缩路径（L146-157）
     // search 方法间接调用 get_neighbors_layer 解压邻居

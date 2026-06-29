@@ -205,11 +205,7 @@ fn recovery_scan_returns_all_frames() {
     );
     // 验证 payload 内容
     for (i, (payload, _offset)) in results.iter().enumerate() {
-        assert_eq!(
-            payload, &payloads[i],
-            "第 {} 条 payload 内容应匹配",
-            i
-        );
+        assert_eq!(payload, &payloads[i], "第 {} 条 payload 内容应匹配", i);
     }
 }
 

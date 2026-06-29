@@ -1,4 +1,4 @@
-//! bitcask_backend/serialize/row_codec.rs 专项覆盖测试
+﻿//! bitcask_backend/serialize/row_codec.rs 专项覆盖测试
 //!
 //! 铁律 17 §4：通过 `#[doc(hidden)] pub` 暴露的私有函数直接测试（与 fast_scan 同模式）。
 //! 覆盖所有 6 个 pub 函数 + 私有辅助函数 serialize_row_inner / deserialize_row_with_schema
@@ -79,7 +79,10 @@ fn serialize_row_safe_unavailable_forces_self_describing() {
 
     let bytes = serialize_row_safe(&row, false);
 
-    assert_eq!(bytes[0], FORMAT_BINCODE, "schema_available=false 应强制自描述");
+    assert_eq!(
+        bytes[0], FORMAT_BINCODE,
+        "schema_available=false 应强制自描述"
+    );
 }
 
 /// schema_available=true + 空 field_names 仍走自描述
@@ -214,10 +217,7 @@ fn deserialize_row_json_sorts_field_names_alphabetically() {
 
     assert_eq!(row.key, 42);
     // field_names 必须按字母序：apple < mango < zebra < key（key 排在字母序中而非首）
-    assert_eq!(
-        &*row.field_names,
-        &["apple", "key", "mango", "zebra"]
-    );
+    assert_eq!(&*row.field_names, &["apple", "key", "mango", "zebra"]);
 }
 
 /// 多种值类型（Null/Bool/I64/F64/String）正确转换
@@ -317,8 +317,7 @@ fn deserialize_row_shared_self_describing_with_matching_shared_fn() {
     );
     let bytes = serialize_row_safe(&original, false);
 
-    let decoded =
-        deserialize_row_shared(&bytes, &shared).expect("shared_fn 匹配时应成功");
+    let decoded = deserialize_row_shared(&bytes, &shared).expect("shared_fn 匹配时应成功");
 
     assert_eq!(decoded.key, 7);
     // shared_fn 复用：Arc 指针相等
@@ -340,8 +339,7 @@ fn deserialize_row_shared_self_describing_with_mismatched_shared_fn() {
     );
     let bytes = serialize_row_safe(&original, false);
 
-    let decoded =
-        deserialize_row_shared(&bytes, &shared).expect("shared_fn 不匹配时也应成功");
+    let decoded = deserialize_row_shared(&bytes, &shared).expect("shared_fn 不匹配时也应成功");
 
     assert_eq!(decoded.key, 9);
     // 应使用内嵌字段名，而非 shared_fn
@@ -360,8 +358,7 @@ fn deserialize_row_shared_v2_with_shared_fn() {
     );
     let bytes = serialize_row(&original, "t");
 
-    let decoded =
-        deserialize_row_shared(&bytes, &shared).expect("V2 + shared_fn 应解码成功");
+    let decoded = deserialize_row_shared(&bytes, &shared).expect("V2 + shared_fn 应解码成功");
 
     assert_eq!(decoded.key, 33);
     assert!(Arc::ptr_eq(&decoded.field_names, &shared));
@@ -396,7 +393,7 @@ fn round_trip_self_describing_preserves_all_field_types() {
         &[
             CompactValue::I64(-50),
             CompactValue::U64(u64::MAX),
-            CompactValue::F64(3.14159),
+            CompactValue::F64(2.71828),
             CompactValue::Bool(false),
             CompactValue::Null,
             // SmallStr 用短串触发
@@ -416,7 +413,7 @@ fn round_trip_self_describing_preserves_all_field_types() {
     assert!(matches!(decoded.values[0], CompactValue::I64(-50)));
     assert!(matches!(decoded.values[1], CompactValue::U64(u64::MAX)));
     match decoded.values[2] {
-        CompactValue::F64(v) => assert!((v - 3.14159).abs() < f64::EPSILON),
+        CompactValue::F64(v) => assert!((v - 2.71828).abs() < f64::EPSILON),
         ref other => panic!("f 应为 F64, 实际: {:?}", other),
     }
     assert!(matches!(decoded.values[3], CompactValue::Bool(false)));
@@ -438,11 +435,7 @@ fn deserialize_row_v2_bytes_triggers_v2_branch_in_with_schema() {
     // 构造合法 V2 字节：FORMAT_V2 + key(8) + bitmap(8) + 0 payload = 17B
     // 注意 deserialize_row_with_schema 要求 bytes.len() > 17（严格大于），
     // 故额外补 1B payload 占位以满足阈值
-    let original = make_row(
-        77,
-        &["x"],
-        &[CompactValue::I64(77)],
-    );
+    let original = make_row(77, &["x"], &[CompactValue::I64(77)]);
     let bytes = serialize_row(&original, "t");
 
     // 通过 deserialize_row（shared_fn 为空）调用 → 命中 V2 分支

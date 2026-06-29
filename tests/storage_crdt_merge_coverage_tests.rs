@@ -19,7 +19,7 @@
 use pks_db::storage::crdt::OrSet;
 use pks_db::storage::crdt_merge::merge_data;
 use proptest::prelude::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 // ====================================================================
 // merge_data：非 Object 分支

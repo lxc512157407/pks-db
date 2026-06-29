@@ -44,9 +44,18 @@ fn hybrid_search_params_custom_clone_debug() {
 #[test]
 fn hybrid_search_result_construction_eq_debug() {
     // Arrange
-    let r1 = HybridSearchResult { id: 42, score: 0.95 };
-    let r2 = HybridSearchResult { id: 42, score: 0.95 };
-    let r3 = HybridSearchResult { id: 42, score: 0.90 };
+    let r1 = HybridSearchResult {
+        id: 42,
+        score: 0.95,
+    };
+    let r2 = HybridSearchResult {
+        id: 42,
+        score: 0.95,
+    };
+    let r3 = HybridSearchResult {
+        id: 42,
+        score: 0.90,
+    };
 
     // Act
     let debug = format!("{:?}", r1);
@@ -172,8 +181,16 @@ fn fuse_rrf_top_k_truncation() {
 fn fuse_rrf_custom_rrf_k_changes_score() {
     // Arrange — 同一输入，不同 rrf_k
     let sparse = vec![(1u64, 10.0f32)];
-    let params_k60 = HybridSearchParams { rrf_k: 60, top_k: 10, oversample: 3 };
-    let params_k1 = HybridSearchParams { rrf_k: 1, top_k: 10, oversample: 3 };
+    let params_k60 = HybridSearchParams {
+        rrf_k: 60,
+        top_k: 10,
+        oversample: 3,
+    };
+    let params_k1 = HybridSearchParams {
+        rrf_k: 1,
+        top_k: 10,
+        oversample: 3,
+    };
 
     // Act
     let r60 = fuse_rrf(&sparse, &[], &params_k60);

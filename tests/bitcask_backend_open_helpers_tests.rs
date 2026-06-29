@@ -146,14 +146,19 @@ fn serialize_row_for_table_with_schema_produces_compact_output() {
     let backend = backend_with_table("schema_tbl", false);
     let row = make_row(
         1,
-        &[CompactValue::I64(1), CompactValue::SmallStr(SmallStr::new("ok").unwrap())],
+        &[
+            CompactValue::I64(1),
+            CompactValue::SmallStr(SmallStr::new("ok").unwrap()),
+        ],
     );
 
     let bytes = backend.serialize_row_for_table(&row, "schema_tbl");
 
     assert!(!bytes.is_empty(), "有 schema 序列化输出应非空");
     // 紧凑格式不含字段名（由 schema 消除），应比自描述格式短
-    let no_schema_bytes = BitcaskBackend::open_memory().unwrap().serialize_row_for_table(&row, "x");
+    let no_schema_bytes = BitcaskBackend::open_memory()
+        .unwrap()
+        .serialize_row_for_table(&row, "x");
     assert!(
         bytes.len() < no_schema_bytes.len(),
         "紧凑格式（{}字节）应短于自描述格式（{}字节）",
@@ -168,7 +173,10 @@ fn serialize_row_for_table_without_schema_produces_self_describing_output() {
     let backend = BitcaskBackend::open_memory().expect("open_memory 失败");
     let row = make_row(
         2,
-        &[CompactValue::I64(2), CompactValue::SmallStr(SmallStr::new("no").unwrap())],
+        &[
+            CompactValue::I64(2),
+            CompactValue::SmallStr(SmallStr::new("no").unwrap()),
+        ],
     );
 
     let bytes = backend.serialize_row_for_table(&row, "unknown");
@@ -176,10 +184,7 @@ fn serialize_row_for_table_without_schema_produces_self_describing_output() {
     assert!(!bytes.is_empty(), "无 schema 序列化输出应非空");
     // 自描述格式包含字段名 "id" 和 "status"，输出中应含这些字节
     let contains_id = bytes.windows(2).any(|w| w == b"id");
-    assert!(
-        contains_id,
-        "自描述格式应包含字段名 'id' 的字节"
-    );
+    assert!(contains_id, "自描述格式应包含字段名 'id' 的字节");
 }
 
 /// 有 schema 与无 schema 输出不同。
@@ -189,7 +194,10 @@ fn serialize_row_for_table_schema_awareness_diverges() {
     let no_schema = BitcaskBackend::open_memory().expect("open_memory 失败");
     let row = make_row(
         9,
-        &[CompactValue::I64(9), CompactValue::SmallStr(SmallStr::new("x").unwrap())],
+        &[
+            CompactValue::I64(9),
+            CompactValue::SmallStr(SmallStr::new("x").unwrap()),
+        ],
     );
 
     let a = with_schema.serialize_row_for_table(&row, "s");
@@ -276,10 +284,15 @@ fn disk_backend_full_flow_schema_namespace_serialize() {
     graph.insert("e2e".to_string(), make_entity("e2e", true));
     let backend = backend.with_entity_graph(graph);
 
-    backend.ensure_namespace("e2e").expect("ensure_namespace 失败");
+    backend
+        .ensure_namespace("e2e")
+        .expect("ensure_namespace 失败");
     let row = make_row(
         42,
-        &[CompactValue::I64(42), CompactValue::SmallStr(SmallStr::new("e2e").unwrap())],
+        &[
+            CompactValue::I64(42),
+            CompactValue::SmallStr(SmallStr::new("e2e").unwrap()),
+        ],
     );
     let bytes = backend.serialize_row_for_table(&row, "e2e");
 

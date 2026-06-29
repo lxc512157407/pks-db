@@ -29,7 +29,10 @@ fn all_variants_construct_and_as_str() {
     let cases = [
         (DsqpErrorCode::TableNotFound, "TABLE_NOT_FOUND"),
         (DsqpErrorCode::FieldNotFound, "FIELD_NOT_FOUND"),
-        (DsqpErrorCode::OperationNotSupported, "OPERATION_NOT_SUPPORTED"),
+        (
+            DsqpErrorCode::OperationNotSupported,
+            "OPERATION_NOT_SUPPORTED",
+        ),
         (DsqpErrorCode::InvalidFilter, "INVALID_FILTER"),
         (DsqpErrorCode::InvalidType, "INVALID_TYPE"),
         (DsqpErrorCode::MissingRequired, "MISSING_REQUIRED"),
@@ -57,12 +60,7 @@ fn all_variants_construct_and_as_str() {
         (DsqpErrorCode::InternalError, "INTERNAL_ERROR"),
     ];
     for (variant, expected) in cases {
-        assert_eq!(
-            variant.as_str(),
-            expected,
-            "as_str() 不匹配: {:?}",
-            variant
-        );
+        assert_eq!(variant.as_str(), expected, "as_str() 不匹配: {:?}", variant);
     }
 }
 
@@ -180,11 +178,7 @@ fn serialize_deserialize_roundtrip_unknown_preserves_value() {
     let json = serde_json::to_string(&code).expect("序列化失败");
     assert_eq!(json, r#""CUSTOM_2026""#);
     let back: DsqpErrorCode = serde_json::from_str(&json).expect("反序列化失败");
-    assert_eq!(
-        back.as_str(),
-        "CUSTOM_2026",
-        "Unknown 往返应保留原值"
-    );
+    assert_eq!(back.as_str(), "CUSTOM_2026", "Unknown 往返应保留原值");
 }
 
 // =============================================================================
@@ -194,21 +188,24 @@ fn serialize_deserialize_roundtrip_unknown_preserves_value() {
 /// snake_case 兼容反序列化。
 #[test]
 fn deserialize_from_snake_case() {
-    let code: DsqpErrorCode = serde_json::from_str(r#""table_not_found""#).expect("snake_case 应兼容");
+    let code: DsqpErrorCode =
+        serde_json::from_str(r#""table_not_found""#).expect("snake_case 应兼容");
     assert_eq!(code, DsqpErrorCode::TableNotFound);
 }
 
 /// PascalCase 兼容反序列化。
 #[test]
 fn deserialize_from_pascal_case() {
-    let code: DsqpErrorCode = serde_json::from_str(r#""UniqueViolation""#).expect("PascalCase alias 应兼容");
+    let code: DsqpErrorCode =
+        serde_json::from_str(r#""UniqueViolation""#).expect("PascalCase alias 应兼容");
     assert_eq!(code, DsqpErrorCode::DuplicateKey); // PascalCase alias is "UniqueViolation"
 }
 
 /// 未知旧字符串反序列化 → Unknown 变体。
 #[test]
 fn deserialize_unknown_string_to_unknown_variant() {
-    let code: DsqpErrorCode = serde_json::from_str(r#""totally_new_error""#).expect("未知码应反序列化");
+    let code: DsqpErrorCode =
+        serde_json::from_str(r#""totally_new_error""#).expect("未知码应反序列化");
     match code {
         DsqpErrorCode::Unknown(s) => assert_eq!(s, "totally_new_error"),
         other => panic!("应反序列化为 Unknown, 实际: {:?}", other),

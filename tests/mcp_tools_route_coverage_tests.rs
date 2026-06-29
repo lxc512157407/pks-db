@@ -15,7 +15,7 @@
 //! 对标铁律 16（测试分离）+ 铁律 17（AAA + 精确断言）。
 //! 使用 serde_json::json! 构造参数，断言精确 DsqpOperation 变体。
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use pks_db::mcp::server::tools_route::{
     route_actuate, route_delete, route_graph, route_insert, route_memory, route_operation,
@@ -44,10 +44,15 @@ fn route_operation_unknown_returns_error() {
     // Assert
     assert!(result.is_err());
     let msg = result.unwrap_err();
-    assert!(msg.contains("unknown operation"), "应提示 unknown operation，实际: {msg}");
+    assert!(
+        msg.contains("unknown operation"),
+        "应提示 unknown operation，实际: {msg}"
+    );
     assert!(msg.contains("not_a_real_op"), "错误应回显未知 op 名");
     // 错误消息应列出合法操作（用户友好）
-    for legal in ["insert", "query", "update", "delete", "transact", "memory", "watch", "graph", "actuate"] {
+    for legal in [
+        "insert", "query", "update", "delete", "transact", "memory", "watch", "graph", "actuate",
+    ] {
         assert!(msg.contains(legal), "错误应列出合法操作 {legal}");
     }
 }
@@ -69,7 +74,8 @@ fn route_operation_dispatches_nine_known_ops() {
     ];
 
     for (op, expected) in cases {
-        let result = route_operation(op, &empty()).unwrap_or_else(|e| panic!("op={op} 路由失败: {e}"));
+        let result =
+            route_operation(op, &empty()).unwrap_or_else(|e| panic!("op={op} 路由失败: {e}"));
         assert_eq!(result, expected, "op={op} 默认路由应返回 {expected:?}");
     }
 }
@@ -203,7 +209,10 @@ fn route_query_columnar_filter() {
 #[test]
 fn route_query_columnar_aggregate() {
     let args = json!({"columnar": true, "agg_type": "avg"});
-    assert_eq!(route_query(&args).unwrap(), DsqpOperation::ColumnarAggregate);
+    assert_eq!(
+        route_query(&args).unwrap(),
+        DsqpOperation::ColumnarAggregate
+    );
 }
 
 /// columnar=true 无 filter/agg → ColumnarScan。
@@ -314,7 +323,11 @@ fn route_transact_unknown_mode_returns_error() {
 fn route_memory_remember_aliases() {
     for action in ["remember", "store"] {
         let args = json!({"action": action});
-        assert_eq!(route_memory(&args).unwrap(), DsqpOperation::Remember, "action={action}");
+        assert_eq!(
+            route_memory(&args).unwrap(),
+            DsqpOperation::Remember,
+            "action={action}"
+        );
     }
 }
 
@@ -323,7 +336,11 @@ fn route_memory_remember_aliases() {
 fn route_memory_recall_aliases() {
     for action in ["recall", "search"] {
         let args = json!({"action": action});
-        assert_eq!(route_memory(&args).unwrap(), DsqpOperation::Recall, "action={action}");
+        assert_eq!(
+            route_memory(&args).unwrap(),
+            DsqpOperation::Recall,
+            "action={action}"
+        );
     }
 }
 
@@ -332,7 +349,11 @@ fn route_memory_recall_aliases() {
 fn route_memory_forget_aliases() {
     for action in ["forget", "delete"] {
         let args = json!({"action": action});
-        assert_eq!(route_memory(&args).unwrap(), DsqpOperation::Forget, "action={action}");
+        assert_eq!(
+            route_memory(&args).unwrap(),
+            DsqpOperation::Forget,
+            "action={action}"
+        );
     }
 }
 
@@ -365,7 +386,11 @@ fn route_memory_unknown_falls_back_to_remember() {
 fn route_watch_observe_aliases() {
     for action in ["observe", "start", "push"] {
         let args = json!({"action": action});
-        assert_eq!(route_watch(&args).unwrap(), DsqpOperation::Observe, "action={action}");
+        assert_eq!(
+            route_watch(&args).unwrap(),
+            DsqpOperation::Observe,
+            "action={action}"
+        );
     }
 }
 
@@ -374,7 +399,11 @@ fn route_watch_observe_aliases() {
 fn route_watch_subscribe_aliases() {
     for action in ["subscribe", "poll"] {
         let args = json!({"action": action});
-        assert_eq!(route_watch(&args).unwrap(), DsqpOperation::Subscribe, "action={action}");
+        assert_eq!(
+            route_watch(&args).unwrap(),
+            DsqpOperation::Subscribe,
+            "action={action}"
+        );
     }
 }
 
@@ -427,7 +456,10 @@ fn route_graph_kg_path_via_action() {
 #[test]
 fn route_graph_kg_transitive_closure() {
     let args = json!({"subject": "s", "max_depth": 3});
-    assert_eq!(route_graph(&args).unwrap(), DsqpOperation::KgTransitiveClosure);
+    assert_eq!(
+        route_graph(&args).unwrap(),
+        DsqpOperation::KgTransitiveClosure
+    );
 }
 
 /// action=kg_stats → KgStats。
@@ -442,7 +474,11 @@ fn route_graph_kg_stats() {
 fn route_graph_kg_forward_reason_aliases() {
     for action in ["kg_reason", "kg_forward_reason"] {
         let args = json!({"action": action});
-        assert_eq!(route_graph(&args).unwrap(), DsqpOperation::KgForwardReason, "action={action}");
+        assert_eq!(
+            route_graph(&args).unwrap(),
+            DsqpOperation::KgForwardReason,
+            "action={action}"
+        );
     }
 }
 
@@ -499,14 +535,20 @@ fn route_graph_columnar_filter_via_action() {
 #[test]
 fn route_graph_columnar_aggregate_via_column() {
     let args = json!({"column": "c", "agg_type": "avg"});
-    assert_eq!(route_graph(&args).unwrap(), DsqpOperation::ColumnarAggregate);
+    assert_eq!(
+        route_graph(&args).unwrap(),
+        DsqpOperation::ColumnarAggregate
+    );
 }
 
 /// action=columnar_aggregate → ColumnarAggregate。
 #[test]
 fn route_graph_columnar_aggregate_via_action() {
     let args = json!({"action": "columnar_aggregate"});
-    assert_eq!(route_graph(&args).unwrap(), DsqpOperation::ColumnarAggregate);
+    assert_eq!(
+        route_graph(&args).unwrap(),
+        DsqpOperation::ColumnarAggregate
+    );
 }
 
 /// column 存在无 filter/agg → ColumnarScan。
@@ -528,7 +570,11 @@ fn route_graph_columnar_scan_via_action() {
 fn route_graph_rag_search_aliases() {
     for action in ["graph_rag_search", "rag_search"] {
         let args = json!({"action": action});
-        assert_eq!(route_graph(&args).unwrap(), DsqpOperation::GraphRagSearch, "action={action}");
+        assert_eq!(
+            route_graph(&args).unwrap(),
+            DsqpOperation::GraphRagSearch,
+            "action={action}"
+        );
     }
 }
 
@@ -537,7 +583,11 @@ fn route_graph_rag_search_aliases() {
 fn route_graph_rag_communities_aliases() {
     for action in ["graph_rag_communities", "rag_communities"] {
         let args = json!({"action": action});
-        assert_eq!(route_graph(&args).unwrap(), DsqpOperation::GraphRagCommunities, "action={action}");
+        assert_eq!(
+            route_graph(&args).unwrap(),
+            DsqpOperation::GraphRagCommunities,
+            "action={action}"
+        );
     }
 }
 
@@ -546,14 +596,21 @@ fn route_graph_rag_communities_aliases() {
 fn route_graph_rag_batch_search_aliases() {
     for action in ["graph_rag_batch_search", "rag_batch"] {
         let args = json!({"action": action});
-        assert_eq!(route_graph(&args).unwrap(), DsqpOperation::GraphRagBatchSearch, "action={action}");
+        assert_eq!(
+            route_graph(&args).unwrap(),
+            DsqpOperation::GraphRagBatchSearch,
+            "action={action}"
+        );
     }
 }
 
 /// 空参数 fallback 到 GraphQueryEdge。
 #[test]
 fn route_graph_default_fallback_is_graph_query_edge() {
-    assert_eq!(route_graph(&empty()).unwrap(), DsqpOperation::GraphQueryEdge);
+    assert_eq!(
+        route_graph(&empty()).unwrap(),
+        DsqpOperation::GraphQueryEdge
+    );
 }
 
 /// 未知 action 无其他特征 fallback 到 GraphQueryEdge。
@@ -587,7 +644,11 @@ fn route_actuate_default_is_actuate() {
 fn route_actuate_alt_index_build_aliases() {
     for action in ["alt_index", "build_index"] {
         let args = json!({"action": action});
-        assert_eq!(route_actuate(&args).unwrap(), DsqpOperation::AltIndexBuild, "action={action}");
+        assert_eq!(
+            route_actuate(&args).unwrap(),
+            DsqpOperation::AltIndexBuild,
+            "action={action}"
+        );
     }
 }
 
@@ -596,7 +657,11 @@ fn route_actuate_alt_index_build_aliases() {
 fn route_actuate_alt_index_lookup_aliases() {
     for action in ["alt_lookup", "alt_index_lookup"] {
         let args = json!({"action": action});
-        assert_eq!(route_actuate(&args).unwrap(), DsqpOperation::AltIndexLookup, "action={action}");
+        assert_eq!(
+            route_actuate(&args).unwrap(),
+            DsqpOperation::AltIndexLookup,
+            "action={action}"
+        );
     }
 }
 
@@ -605,7 +670,11 @@ fn route_actuate_alt_index_lookup_aliases() {
 fn route_actuate_alt_index_stats_aliases() {
     for action in ["alt_stats", "alt_index_stats"] {
         let args = json!({"action": action});
-        assert_eq!(route_actuate(&args).unwrap(), DsqpOperation::AltIndexStats, "action={action}");
+        assert_eq!(
+            route_actuate(&args).unwrap(),
+            DsqpOperation::AltIndexStats,
+            "action={action}"
+        );
     }
 }
 
@@ -614,7 +683,11 @@ fn route_actuate_alt_index_stats_aliases() {
 fn route_actuate_camal_tune_aliases() {
     for action in ["camal_tune", "tune"] {
         let args = json!({"action": action});
-        assert_eq!(route_actuate(&args).unwrap(), DsqpOperation::CamalTune, "action={action}");
+        assert_eq!(
+            route_actuate(&args).unwrap(),
+            DsqpOperation::CamalTune,
+            "action={action}"
+        );
     }
 }
 
@@ -630,7 +703,11 @@ fn route_actuate_camal_status() {
 fn route_actuate_vector_compact_aliases() {
     for action in ["compact", "vector_compact"] {
         let args = json!({"action": action});
-        assert_eq!(route_actuate(&args).unwrap(), DsqpOperation::VectorCompact, "action={action}");
+        assert_eq!(
+            route_actuate(&args).unwrap(),
+            DsqpOperation::VectorCompact,
+            "action={action}"
+        );
     }
 }
 
@@ -639,7 +716,11 @@ fn route_actuate_vector_compact_aliases() {
 fn route_actuate_vector_merge_aliases() {
     for action in ["merge", "vector_merge"] {
         let args = json!({"action": action});
-        assert_eq!(route_actuate(&args).unwrap(), DsqpOperation::VectorMerge, "action={action}");
+        assert_eq!(
+            route_actuate(&args).unwrap(),
+            DsqpOperation::VectorMerge,
+            "action={action}"
+        );
     }
 }
 
@@ -677,7 +758,11 @@ fn route_actuate_auto_embed_aliases() {
 fn route_actuate_graph_rag_insert_aliases() {
     for action in ["graph_rag_insert", "rag_insert"] {
         let args = json!({"action": action});
-        assert_eq!(route_actuate(&args).unwrap(), DsqpOperation::GraphRagInsert, "action={action}");
+        assert_eq!(
+            route_actuate(&args).unwrap(),
+            DsqpOperation::GraphRagInsert,
+            "action={action}"
+        );
     }
 }
 
@@ -699,14 +784,20 @@ fn route_actuate_dedup_vector() {
 #[test]
 fn route_actuate_batch_vector_search() {
     let args = json!({"action": "batch_vector_search"});
-    assert_eq!(route_actuate(&args).unwrap(), DsqpOperation::BatchVectorSearch);
+    assert_eq!(
+        route_actuate(&args).unwrap(),
+        DsqpOperation::BatchVectorSearch
+    );
 }
 
 /// vector_range_search → VectorRangeSearch。
 #[test]
 fn route_actuate_vector_range_search() {
     let args = json!({"action": "vector_range_search"});
-    assert_eq!(route_actuate(&args).unwrap(), DsqpOperation::VectorRangeSearch);
+    assert_eq!(
+        route_actuate(&args).unwrap(),
+        DsqpOperation::VectorRangeSearch
+    );
 }
 
 /// columnar_create → ColumnarCreate。

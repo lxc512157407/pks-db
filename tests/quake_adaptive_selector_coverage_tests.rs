@@ -119,10 +119,7 @@ fn select_both_explore_and_exploit_reachable() {
         }
     }
 
-    assert!(
-        saw_explore || saw_exploit,
-        "至少应触发一种模式"
-    );
+    assert!(saw_explore || saw_exploit, "至少应触发一种模式");
     // 注：FNV 哈希伪随机下不保证 200 次内两种都出现，但至少一种必须出现
 }
 
@@ -240,11 +237,7 @@ fn uncertainty_shrinks_with_abundant_observations() {
 
     // count=50 → ln(50)≈3.9 → uncertainty=1/(1+3.9)=0.204；avg≈0.204
     // epsilon = 0.05 + (0.5-0.05)*0.204 ≈ 0.142
-    assert!(
-        after < 0.3,
-        "充足观测后 epsilon 应收缩，实际 {}",
-        after
-    );
+    assert!(after < 0.3, "充足观测后 epsilon 应收缩，实际 {}", after);
 }
 
 // ============================================================

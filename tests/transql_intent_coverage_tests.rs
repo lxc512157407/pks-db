@@ -5,8 +5,8 @@
 //! 铁律 17 §4 方案 2：通过 `#[doc(hidden)] pub` 暴露 pub(crate) 类型。
 
 use pks_db::storage::vector::transql::intent::{
-    FeatureVector, InferenceModel, IntentWeights, QueryFeatures, QueryIntent, RerankLearner,
-    RerankFeatures, SearchIntentParams, TransqlConfig, TransqlStats,
+    FeatureVector, InferenceModel, IntentWeights, QueryFeatures, QueryIntent, RerankFeatures,
+    RerankLearner, SearchIntentParams, TransqlConfig, TransqlStats,
 };
 use std::collections::HashMap;
 
@@ -84,7 +84,11 @@ fn transql_config_default_values() {
 #[test]
 fn transql_config_default_all_models_enabled() {
     let cfg = TransqlConfig::default();
-    let debugs: Vec<String> = cfg.enabled_models.iter().map(|m| format!("{:?}", m)).collect();
+    let debugs: Vec<String> = cfg
+        .enabled_models
+        .iter()
+        .map(|m| format!("{:?}", m))
+        .collect();
     assert!(debugs.iter().any(|d| d == "QueryClassifier"));
     assert!(debugs.iter().any(|d| d == "ResultReranker"));
     assert!(debugs.iter().any(|d| d == "SimilarityJudge"));
@@ -193,7 +197,10 @@ fn feature_vector_filter_count_normalization() {
         dimensions: 0,
     };
     let fv = FeatureVector::from_query(&qf);
-    assert!((fv.0[1] - 1.0).abs() < 1e-6, "filter_count=10 应归一化为 1.0");
+    assert!(
+        (fv.0[1] - 1.0).abs() < 1e-6,
+        "filter_count=10 应归一化为 1.0"
+    );
 }
 
 /// filter_count=20 超过上界，应被 clamp 到 1.0
@@ -207,7 +214,10 @@ fn feature_vector_filter_count_clamped() {
         dimensions: 0,
     };
     let fv = FeatureVector::from_query(&qf);
-    assert!((fv.0[1] - 1.0).abs() < 1e-6, "filter_count=20 应被 clamp 到 1.0");
+    assert!(
+        (fv.0[1] - 1.0).abs() < 1e-6,
+        "filter_count=20 应被 clamp 到 1.0"
+    );
 }
 
 /// query_norm=10.0 → 归一化 1.0；query_norm=5.0 → 0.5
@@ -242,7 +252,10 @@ fn feature_vector_query_norm_clamped() {
         dimensions: 0,
     };
     let fv = FeatureVector::from_query(&qf);
-    assert!((fv.0[2] - 1.0).abs() < 1e-6, "query_norm=15 应被 clamp 到 1.0");
+    assert!(
+        (fv.0[2] - 1.0).abs() < 1e-6,
+        "query_norm=15 应被 clamp 到 1.0"
+    );
 }
 
 /// dataset_size=1_000_000 → 归一化 1.0
@@ -290,14 +303,20 @@ fn feature_vector_dimensions_normalization() {
         dimensions: 2048,
     };
     let fv = FeatureVector::from_query(&qf);
-    assert!((fv.0[4] - 1.0).abs() < 1e-6, "dimensions=2048 应归一化为 1.0");
+    assert!(
+        (fv.0[4] - 1.0).abs() < 1e-6,
+        "dimensions=2048 应归一化为 1.0"
+    );
 
     let qf2 = QueryFeatures {
         dimensions: 1024,
         ..qf
     };
     let fv2 = FeatureVector::from_query(&qf2);
-    assert!((fv2.0[4] - 0.5).abs() < 1e-6, "dimensions=1024 应归一化为 0.5");
+    assert!(
+        (fv2.0[4] - 0.5).abs() < 1e-6,
+        "dimensions=1024 应归一化为 0.5"
+    );
 }
 
 /// dimensions=4096 超过上界，应被 clamp 到 1.0
@@ -311,7 +330,10 @@ fn feature_vector_dimensions_clamped() {
         dimensions: 4096,
     };
     let fv = FeatureVector::from_query(&qf);
-    assert!((fv.0[4] - 1.0).abs() < 1e-6, "dimensions=4096 应被 clamp 到 1.0");
+    assert!(
+        (fv.0[4] - 1.0).abs() < 1e-6,
+        "dimensions=4096 应被 clamp 到 1.0"
+    );
 }
 
 /// 全部特征取中值，归一化结果正确
@@ -338,7 +360,11 @@ fn feature_vector_dot_product_correct() {
     let fv = FeatureVector([1.0, 2.0, 3.0, 4.0, 5.0]);
     let weights = [1.0, 1.0, 1.0, 1.0, 1.0];
     let result = fv.dot(&weights);
-    assert!((result - 15.0).abs() < 1e-5, "1+2+3+4+5=15，实际 {}", result);
+    assert!(
+        (result - 15.0).abs() < 1e-5,
+        "1+2+3+4+5=15，实际 {}",
+        result
+    );
 }
 
 /// 点积为零向量时结果为零
@@ -387,7 +413,11 @@ fn intent_weights_predict_sums_to_one() {
     let fv = FeatureVector::from_query(&qf);
     let probs = iw.predict(&fv);
     let sum: f32 = probs.iter().sum();
-    assert!((sum - 1.0).abs() < 1e-5, "softmax 输出概率和应为 1，实际 {}", sum);
+    assert!(
+        (sum - 1.0).abs() < 1e-5,
+        "softmax 输出概率和应为 1，实际 {}",
+        sum
+    );
 }
 
 /// IntentWeights::predict 每个概率在 [0, 1] 范围内
@@ -619,10 +649,7 @@ fn rerank_learner_update_noop_when_clicked_better() {
     };
     learner.update_from_feedback(&clicked, &skipped);
     assert_eq!(learner.sample_count, 1);
-    assert_eq!(
-        learner.weights, before,
-        "clicked 分数更高时权重不应变化"
-    );
+    assert_eq!(learner.weights, before, "clicked 分数更高时权重不应变化");
 }
 
 /// 多次 update_from_feedback 后 sample_count 累加

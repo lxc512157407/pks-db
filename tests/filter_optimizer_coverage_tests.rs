@@ -7,8 +7,8 @@ use pks_db::storage::aeris_filter::AerisFilter;
 use pks_db::storage::bloom::FieldBloomFilters;
 use pks_db::storage::columnar_store::ColumnValue;
 use pks_db::storage::filter_optimizer::{
-    estimate_selectivity, order_by_selectivity, select_strategy, FilterCondition, FilterGroup,
-    FilterOptimizer, FilterStats, FilterStrategy, TableFilterContext,
+    FilterCondition, FilterGroup, FilterOptimizer, FilterStats, FilterStrategy, TableFilterContext,
+    estimate_selectivity, order_by_selectivity, select_strategy,
 };
 use pks_db::storage::zone_map::ZoneMap;
 
@@ -204,9 +204,36 @@ fn filter_zone_map_missing_field_passes() {
 fn filter_zone_map_contains_condition_passes() {
     let mut opt = FilterOptimizer::new();
     let mut ctx = make_ctx(3);
-    ctx.set_block_zone_map(0, "name", ZoneMap { min: ColumnValue::Null, max: ColumnValue::Null, null_count: 0, distinct_count: 0 });
-    ctx.set_block_zone_map(1, "name", ZoneMap { min: ColumnValue::Null, max: ColumnValue::Null, null_count: 0, distinct_count: 0 });
-    ctx.set_block_zone_map(2, "name", ZoneMap { min: ColumnValue::Null, max: ColumnValue::Null, null_count: 0, distinct_count: 0 });
+    ctx.set_block_zone_map(
+        0,
+        "name",
+        ZoneMap {
+            min: ColumnValue::Null,
+            max: ColumnValue::Null,
+            null_count: 0,
+            distinct_count: 0,
+        },
+    );
+    ctx.set_block_zone_map(
+        1,
+        "name",
+        ZoneMap {
+            min: ColumnValue::Null,
+            max: ColumnValue::Null,
+            null_count: 0,
+            distinct_count: 0,
+        },
+    );
+    ctx.set_block_zone_map(
+        2,
+        "name",
+        ZoneMap {
+            min: ColumnValue::Null,
+            max: ColumnValue::Null,
+            null_count: 0,
+            distinct_count: 0,
+        },
+    );
     let cond = FilterGroup::new().and(FilterCondition::Contains {
         field: "name".into(),
         pattern: "li".into(),
@@ -345,8 +372,8 @@ fn filter_eq_and_gt_combination() {
     bloom1.insert("name", "bob", 100);
     ctx.set_block_bloom(0, bloom0);
     ctx.set_block_bloom(1, bloom1);
-    let cond = FilterGroup::eq("name", ColumnValue::String("alice".into()))
-        .and(FilterCondition::Gt {
+    let cond =
+        FilterGroup::eq("name", ColumnValue::String("alice".into())).and(FilterCondition::Gt {
             field: "age".into(),
             value: ColumnValue::Int64(5),
         });

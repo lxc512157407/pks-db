@@ -305,7 +305,7 @@ fn wal_reader_truncated_table_string() {
     buf.extend_from_slice(&1u64.to_le_bytes()); // lsn
     buf.push(1); // op=Insert
     buf.extend_from_slice(&5u16.to_le_bytes()); // table_len=5 但后面没有 5 字节
-                                                // 到此截断
+    // 到此截断
     let reader = WalReader::from_bytes(buf);
     let entries: Vec<io::Result<WalEntry>> = reader.collect();
     assert!(entries[0].is_err(), "截断 table 应报错");

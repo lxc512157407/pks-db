@@ -64,7 +64,8 @@ fn insert_user(exec: &DsqpExecutor, name: &str, age: i64) {
         table: "users".into(),
         data: json!([{"name": name, "age": age}]),
         ..Default::default()
-    }).expect("插入用户");
+    })
+    .expect("插入用户");
 }
 
 // ============================================================
@@ -80,10 +81,13 @@ fn compound_or_two_names_returns_union() {
     insert_user(&exec, "Carol", 35);
 
     let mut filters = HashMap::new();
-    filters.insert("$or".into(), json!([
-        {"name": "Alice"},
-        {"name": "Bob"}
-    ]));
+    filters.insert(
+        "$or".into(),
+        json!([
+            {"name": "Alice"},
+            {"name": "Bob"}
+        ]),
+    );
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "users".into(),
@@ -110,10 +114,13 @@ fn compound_and_name_and_age_returns_intersection() {
     insert_user(&exec, "Bob", 30);
 
     let mut filters = HashMap::new();
-    filters.insert("$and".into(), json!([
-        {"name": "Alice"},
-        {"age": 30}
-    ]));
+    filters.insert(
+        "$and".into(),
+        json!([
+            {"name": "Alice"},
+            {"age": 30}
+        ]),
+    );
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "users".into(),
@@ -173,10 +180,13 @@ fn compound_nor_excludes_all_matching() {
     insert_user(&exec, "Carol", 35);
 
     let mut filters = HashMap::new();
-    filters.insert("$nor".into(), json!([
-        {"name": "Alice"},
-        {"name": "Bob"}
-    ]));
+    filters.insert(
+        "$nor".into(),
+        json!([
+            {"name": "Alice"},
+            {"name": "Bob"}
+        ]),
+    );
     let req = DsqpRequest {
         operation: DsqpOperation::Select,
         table: "users".into(),

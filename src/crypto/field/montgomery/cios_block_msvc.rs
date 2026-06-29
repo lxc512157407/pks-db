@@ -35,7 +35,8 @@ pub(super) unsafe fn add_mul_vvw_4_at_msvc_asm_unchecked(
     // 最终 carry 通过 r8 写出。
     let carry: u64;
 
-    std::arch::asm!(
+    unsafe {
+        std::arch::asm!(
         // rdx 作为 MULX 隐式源操作数，装入单 limb y。
         "mov rdx, {y}",
         // r8 = 运行 carry（全 u64），初始 0。
@@ -109,6 +110,7 @@ pub(super) unsafe fn add_mul_vvw_4_at_msvc_asm_unchecked(
     );
 
     carry
+    }
 }
 
 #[inline(always)]
@@ -135,11 +137,11 @@ pub(super) unsafe fn montgomery_mul_cios_msvc_blocked_unchecked(
 
     for i in 0..4 {
         // 乘法阶段：t[i..] += a * b[i]
-        let c1 = add_mul_vvw_4_at_msvc_asm_unchecked(&mut t, i, &a.words, b.words[i]);
+        let c1 = unsafe { add_mul_vvw_4_at_msvc_asm_unchecked(&mut t, i, &a.words, b.words[i]) };
         // m = t[i] · n0' mod 2^64（消低 limb 的 Montgomery 因子）
         let m = t[i].wrapping_mul(n0_inv);
         // 约简阶段：t[i..] += p * m
-        let c2 = add_mul_vvw_4_at_msvc_asm_unchecked(&mut t, i, &p.words, m);
+        let c2 = unsafe { add_mul_vvw_4_at_msvc_asm_unchecked(&mut t, i, &p.words, m) };
         // round 末尾：t[i+4] = c1 + c2 + carry
         let (sum, c) = add64_with_carry(c1, c2, carry);
         t[i + 4] = sum;

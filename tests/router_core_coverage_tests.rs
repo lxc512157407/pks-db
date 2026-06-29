@@ -311,10 +311,7 @@ fn auto_pq_threshold_enables_pq_on_hnsw() {
         ..small_router_config(16)
     };
     let mut router = VectorEngineRouter::new(cfg);
-    assert!(
-        !router.hnsw_index().is_pq_enabled(),
-        "初始状态 PQ 不应启用"
-    );
+    assert!(!router.hnsw_index().is_pq_enabled(), "初始状态 PQ 不应启用");
 
     // Act — 插入 260 个（total=256 时触发 enable_pq，此时 all_vecs >= 256 真正训练码本）
     for i in 0..260u64 {
@@ -393,7 +390,10 @@ fn fasthnsw_threshold_triggers_and_applies_optimization() {
     assert_eq!(router.len(), 5001);
     assert!(router.get(0).is_some(), "首条数据在索引替换后应保留");
     assert!(router.get(4999).is_some(), "末条数据在索引替换后应保留");
-    assert!(router.get(5000).is_some(), "优化期间的 delta 插入应被重放到新索引");
+    assert!(
+        router.get(5000).is_some(),
+        "优化期间的 delta 插入应被重放到新索引"
+    );
 }
 
 /// 优化进行中连续插入：delta_log 累积或 Empty 分支保留 receiver，数据不丢
@@ -468,7 +468,10 @@ fn revisiting_pg_threshold_triggers_revisiting_optimization() {
 
     // Assert — 数据完整（RevisitingPG 优化后不应丢数据）
     assert_eq!(router.len(), 20001);
-    assert!(router.get(0).is_some(), "首条数据在 RevisitingPG 优化后应保留");
+    assert!(
+        router.get(0).is_some(),
+        "首条数据在 RevisitingPG 优化后应保留"
+    );
     assert!(router.get(19999).is_some(), "末条数据应保留");
     assert!(router.get(20000).is_some(), "优化期间 delta 插入应被重放");
 }
@@ -495,7 +498,10 @@ fn train_ivf_pq_with_none_ivf_pq_is_safe() {
 
     // Assert — active_engine 仍被设置，但训练未完成（ivf_pq 不存在）
     assert_eq!(router.active_engine(), EngineType::IvfPq);
-    assert!(router.ivf_pq_index().is_none(), "indivisible 配置 ivf_pq 始终为 None");
+    assert!(
+        router.ivf_pq_index().is_none(),
+        "indivisible 配置 ivf_pq 始终为 None"
+    );
 }
 
 /// insert 在 HNSW get 返回 None 时返回 false。

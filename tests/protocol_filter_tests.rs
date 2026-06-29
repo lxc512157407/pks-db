@@ -37,7 +37,7 @@ fn parse_filter_scalar_string_yields_eq() {
 fn parse_filter_scalar_bool_yields_eq() {
     let op = parse_filter("active", &json!(true));
     match op {
-        FilterOp::Eq(ref v) => assert_eq!(v.as_bool().unwrap(), true),
+        FilterOp::Eq(ref v) => assert!(v.as_bool().unwrap()),
         _ => panic!("期望 Eq"),
     }
 }

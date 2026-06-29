@@ -5,10 +5,10 @@
 //!
 //! 铁律 17：AAA 模式 + 精确断言
 
+use pks_db::PksDb;
 use pks_db::mcp::McpServer;
 use pks_db::mcp::server::{JsonRpcRequest, JsonRpcResponse};
-use pks_db::PksDb;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// 构造 McpServer 实例（内存模式）
 fn make_server() -> McpServer {
@@ -40,7 +40,11 @@ fn make_notification(method: &str, params: Value) -> JsonRpcRequest {
 
 /// 断言响应为成功且有 result 字段
 fn assert_success(resp: &JsonRpcResponse) -> &Value {
-    assert!(resp.error.is_none(), "期望成功，实际 error: {:?}", resp.error);
+    assert!(
+        resp.error.is_none(),
+        "期望成功，实际 error: {:?}",
+        resp.error
+    );
     resp.result.as_ref().expect("result 不应为 None")
 }
 
@@ -105,7 +109,10 @@ fn mcp_tools_list_returns_tools_array() {
 
     let result = assert_success(&resp);
     assert!(result["tools"].is_array(), "tools 应为数组");
-    assert!(!result["tools"].as_array().unwrap().is_empty(), "tools 不应为空");
+    assert!(
+        !result["tools"].as_array().unwrap().is_empty(),
+        "tools 不应为空"
+    );
 }
 
 /// tools/list 每个 tool 包含 name/description/inputSchema
@@ -161,10 +168,14 @@ fn mcp_tools_call_missing_name_returns_error() {
 #[test]
 fn mcp_tools_call_unknown_tool_returns_error() {
     let srv = make_server();
-    let req = make_req(1, "tools/call", json!({
-        "name": "nonexistent_tool",
-        "arguments": {}
-    }));
+    let req = make_req(
+        1,
+        "tools/call",
+        json!({
+            "name": "nonexistent_tool",
+            "arguments": {}
+        }),
+    );
 
     let resp = srv.handle_tools_call(req);
 
@@ -176,27 +187,38 @@ fn mcp_tools_call_unknown_tool_returns_error() {
 #[test]
 fn mcp_tools_call_list_tables_succeeds() {
     let srv = make_server();
-    let req = make_req(1, "tools/call", json!({
-        "name": "list_tables",
-        "arguments": {}
-    }));
+    let req = make_req(
+        1,
+        "tools/call",
+        json!({
+            "name": "list_tables",
+            "arguments": {}
+        }),
+    );
 
     let resp = srv.handle_tools_call(req);
 
     let result = assert_success(&resp);
     // 2025-11-25 格式：content 数组
     assert!(result["content"].is_array(), "应返回 content 数组");
-    assert!(!result["isError"].as_bool().unwrap_or(true), "isError 应为 false");
+    assert!(
+        !result["isError"].as_bool().unwrap_or(true),
+        "isError 应为 false"
+    );
 }
 
 /// tools/call get_stats 成功返回
 #[test]
 fn mcp_tools_call_get_stats_succeeds() {
     let srv = make_server();
-    let req = make_req(1, "tools/call", json!({
-        "name": "get_stats",
-        "arguments": {}
-    }));
+    let req = make_req(
+        1,
+        "tools/call",
+        json!({
+            "name": "get_stats",
+            "arguments": {}
+        }),
+    );
 
     let resp = srv.handle_tools_call(req);
 
@@ -208,25 +230,36 @@ fn mcp_tools_call_get_stats_succeeds() {
 #[test]
 fn mcp_tools_call_dsqp_execute_missing_operation_returns_is_error() {
     let srv = make_server();
-    let req = make_req(1, "tools/call", json!({
-        "name": "dsqp_execute",
-        "arguments": {}
-    }));
+    let req = make_req(
+        1,
+        "tools/call",
+        json!({
+            "name": "dsqp_execute",
+            "arguments": {}
+        }),
+    );
 
     let resp = srv.handle_tools_call(req);
 
     let result = assert_success(&resp);
-    assert!(result["isError"].as_bool().unwrap_or(false), "dsqp_execute 缺 operation 应 isError: true");
+    assert!(
+        result["isError"].as_bool().unwrap_or(false),
+        "dsqp_execute 缺 operation 应 isError: true"
+    );
 }
 
 /// tools/call dsqp_execute 未知 operation 返回 isError
 #[test]
 fn mcp_tools_call_dsqp_execute_unknown_operation_returns_is_error() {
     let srv = make_server();
-    let req = make_req(1, "tools/call", json!({
-        "name": "dsqp_execute",
-        "arguments": {"operation": "invalid_op"}
-    }));
+    let req = make_req(
+        1,
+        "tools/call",
+        json!({
+            "name": "dsqp_execute",
+            "arguments": {"operation": "invalid_op"}
+        }),
+    );
 
     let resp = srv.handle_tools_call(req);
 
@@ -238,25 +271,36 @@ fn mcp_tools_call_dsqp_execute_unknown_operation_returns_is_error() {
 #[test]
 fn mcp_tools_call_create_table_missing_args_returns_is_error() {
     let srv = make_server();
-    let req = make_req(1, "tools/call", json!({
-        "name": "create_table",
-        "arguments": {}
-    }));
+    let req = make_req(
+        1,
+        "tools/call",
+        json!({
+            "name": "create_table",
+            "arguments": {}
+        }),
+    );
 
     let resp = srv.handle_tools_call(req);
 
     let result = assert_success(&resp);
-    assert!(result["isError"].as_bool().unwrap_or(false), "create_table 缺少 table_name 应返回 isError");
+    assert!(
+        result["isError"].as_bool().unwrap_or(false),
+        "create_table 缺少 table_name 应返回 isError"
+    );
 }
 
 /// tools/call admin 缺少 action 返回 isError
 #[test]
 fn mcp_tools_call_admin_missing_action_returns_is_error() {
     let srv = make_server();
-    let req = make_req(1, "tools/call", json!({
-        "name": "admin",
-        "arguments": {}
-    }));
+    let req = make_req(
+        1,
+        "tools/call",
+        json!({
+            "name": "admin",
+            "arguments": {}
+        }),
+    );
 
     let resp = srv.handle_tools_call(req);
 
@@ -268,10 +312,14 @@ fn mcp_tools_call_admin_missing_action_returns_is_error() {
 #[test]
 fn mcp_tools_call_admin_unknown_action_returns_is_error() {
     let srv = make_server();
-    let req = make_req(1, "tools/call", json!({
-        "name": "admin",
-        "arguments": {"action": "invalid_action"}
-    }));
+    let req = make_req(
+        1,
+        "tools/call",
+        json!({
+            "name": "admin",
+            "arguments": {"action": "invalid_action"}
+        }),
+    );
 
     let resp = srv.handle_tools_call(req);
 
@@ -285,28 +333,42 @@ fn mcp_tools_call_create_table_then_list_tables() {
     let srv = make_server();
 
     // 先创建表
-    let create_req = make_req(1, "tools/call", json!({
-        "name": "create_table",
-        "arguments": {
-            "table_name": "test_mcp_table",
-            "fields": [
-                {"name": "id", "field_type": "i64", "primary_key": true}
-            ]
-        }
-    }));
+    let create_req = make_req(
+        1,
+        "tools/call",
+        json!({
+            "name": "create_table",
+            "arguments": {
+                "table_name": "test_mcp_table",
+                "fields": [
+                    {"name": "id", "field_type": "i64", "primary_key": true}
+                ]
+            }
+        }),
+    );
     let create_resp = srv.handle_tools_call(create_req);
     let create_result = assert_success(&create_resp);
-    assert!(!create_result["isError"].as_bool().unwrap_or(true), "create_table 应成功");
+    assert!(
+        !create_result["isError"].as_bool().unwrap_or(true),
+        "create_table 应成功"
+    );
 
     // 然后列出表
-    let list_req = make_req(2, "tools/call", json!({
-        "name": "list_tables",
-        "arguments": {}
-    }));
+    let list_req = make_req(
+        2,
+        "tools/call",
+        json!({
+            "name": "list_tables",
+            "arguments": {}
+        }),
+    );
     let list_resp = srv.handle_tools_call(list_req);
     let list_result = assert_success(&list_resp);
     let text = list_result["content"][0]["text"].as_str().unwrap();
-    assert!(text.contains("test_mcp_table"), "list_tables 应包含刚创建的表");
+    assert!(
+        text.contains("test_mcp_table"),
+        "list_tables 应包含刚创建的表"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -323,7 +385,10 @@ fn mcp_resources_list_returns_resources() {
 
     let result = assert_success(&resp);
     assert!(result["resources"].is_array(), "resources 应为数组");
-    assert!(!result["resources"].as_array().unwrap().is_empty(), "resources 不应为空");
+    assert!(
+        !result["resources"].as_array().unwrap().is_empty(),
+        "resources 不应为空"
+    );
 }
 
 /// resources/list 每个 resource 包含 uri/name/mimeType
@@ -356,8 +421,10 @@ fn mcp_resources_read_info_succeeds() {
     let result = assert_success(&resp);
     assert!(result["contents"].is_array());
     let text = result["contents"][0]["text"].as_str().unwrap();
-    assert!(text.contains("storage_engines") || text.contains("features") || text.contains("dsqp"),
-        "info 应包含基本信息，实际: {text}");
+    assert!(
+        text.contains("storage_engines") || text.contains("features") || text.contains("dsqp"),
+        "info 应包含基本信息，实际: {text}"
+    );
 }
 
 /// resources/read pks://schema 返回 schema 信息
@@ -421,7 +488,10 @@ fn mcp_prompts_list_returns_prompts() {
 
     let result = assert_success(&resp);
     assert!(result["prompts"].is_array(), "prompts 应为数组");
-    assert!(!result["prompts"].as_array().unwrap().is_empty(), "prompts 不应为空");
+    assert!(
+        !result["prompts"].as_array().unwrap().is_empty(),
+        "prompts 不应为空"
+    );
 }
 
 /// prompts/list 每个 prompt 包含 name/description
@@ -447,10 +517,14 @@ fn mcp_prompts_list_each_has_name_and_description() {
 #[test]
 fn mcp_prompts_get_search_similar_succeeds() {
     let srv = make_server();
-    let req = make_req(1, "prompts/get", json!({
-        "name": "search_similar",
-        "arguments": {"query": "test"}
-    }));
+    let req = make_req(
+        1,
+        "prompts/get",
+        json!({
+            "name": "search_similar",
+            "arguments": {"query": "test"}
+        }),
+    );
 
     let resp = srv.handle_prompts_get(req);
 
@@ -463,10 +537,14 @@ fn mcp_prompts_get_search_similar_succeeds() {
 #[test]
 fn mcp_prompts_get_insert_and_remember_succeeds() {
     let srv = make_server();
-    let req = make_req(1, "prompts/get", json!({
-        "name": "insert_and_remember",
-        "arguments": {"data": "hello"}
-    }));
+    let req = make_req(
+        1,
+        "prompts/get",
+        json!({
+            "name": "insert_and_remember",
+            "arguments": {"data": "hello"}
+        }),
+    );
 
     let resp = srv.handle_prompts_get(req);
 
@@ -478,9 +556,13 @@ fn mcp_prompts_get_insert_and_remember_succeeds() {
 #[test]
 fn mcp_prompts_get_unknown_prompt_returns_error() {
     let srv = make_server();
-    let req = make_req(1, "prompts/get", json!({
-        "name": "unknown_prompt"
-    }));
+    let req = make_req(
+        1,
+        "prompts/get",
+        json!({
+            "name": "unknown_prompt"
+        }),
+    );
 
     let resp = srv.handle_prompts_get(req);
 

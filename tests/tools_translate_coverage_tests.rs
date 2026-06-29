@@ -206,12 +206,7 @@ fn parse_select_empty_field_part_skipped() {
 /// 测试 parse_select：多表点号语法分组正确。
 #[test]
 fn parse_select_multiple_tables_grouped() {
-    let select = vec![
-        json!("a.x"),
-        json!("b.y"),
-        json!("a.z"),
-        json!("b.w"),
-    ];
+    let select = vec![json!("a.x"), json!("b.y"), json!("a.z"), json!("b.w")];
     let fields = parse_select(&select, "main");
     assert_eq!(fields["a"], vec!["x", "z"]);
     assert_eq!(fields["b"], vec!["y", "w"]);
@@ -226,7 +221,10 @@ fn parse_select_multiple_tables_grouped() {
 #[test]
 fn parse_agg_func_all_known_variants() {
     assert_eq!(parse_agg_func("count"), AggregateFunction::Count);
-    assert_eq!(parse_agg_func("count_distinct"), AggregateFunction::CountDistinct);
+    assert_eq!(
+        parse_agg_func("count_distinct"),
+        AggregateFunction::CountDistinct
+    );
     assert_eq!(parse_agg_func("sum"), AggregateFunction::Sum);
     assert_eq!(parse_agg_func("avg"), AggregateFunction::Avg);
     assert_eq!(parse_agg_func("average"), AggregateFunction::Avg);
@@ -259,127 +257,319 @@ fn parse_agg_func_unknown_falls_back_to_count() {
 /// 测试 parse_legacy_operation：基础 CRUD 操作。
 #[test]
 fn parse_legacy_operation_crud() {
-    assert_eq!(parse_legacy_operation("select").unwrap(), DsqpOperation::Select);
-    assert_eq!(parse_legacy_operation("insert").unwrap(), DsqpOperation::Insert);
-    assert_eq!(parse_legacy_operation("upsert").unwrap(), DsqpOperation::Upsert);
-    assert_eq!(parse_legacy_operation("update").unwrap(), DsqpOperation::Update);
-    assert_eq!(parse_legacy_operation("delete").unwrap(), DsqpOperation::Delete);
-    assert_eq!(parse_legacy_operation("aggregate").unwrap(), DsqpOperation::Aggregate);
+    assert_eq!(
+        parse_legacy_operation("select").unwrap(),
+        DsqpOperation::Select
+    );
+    assert_eq!(
+        parse_legacy_operation("insert").unwrap(),
+        DsqpOperation::Insert
+    );
+    assert_eq!(
+        parse_legacy_operation("upsert").unwrap(),
+        DsqpOperation::Upsert
+    );
+    assert_eq!(
+        parse_legacy_operation("update").unwrap(),
+        DsqpOperation::Update
+    );
+    assert_eq!(
+        parse_legacy_operation("delete").unwrap(),
+        DsqpOperation::Delete
+    );
+    assert_eq!(
+        parse_legacy_operation("aggregate").unwrap(),
+        DsqpOperation::Aggregate
+    );
 }
 
 /// 测试 parse_legacy_operation：大小写不敏感。
 #[test]
 fn parse_legacy_operation_case_insensitive() {
-    assert_eq!(parse_legacy_operation("SELECT").unwrap(), DsqpOperation::Select);
-    assert_eq!(parse_legacy_operation("Insert").unwrap(), DsqpOperation::Insert);
-    assert_eq!(parse_legacy_operation("DELETE").unwrap(), DsqpOperation::Delete);
+    assert_eq!(
+        parse_legacy_operation("SELECT").unwrap(),
+        DsqpOperation::Select
+    );
+    assert_eq!(
+        parse_legacy_operation("Insert").unwrap(),
+        DsqpOperation::Insert
+    );
+    assert_eq!(
+        parse_legacy_operation("DELETE").unwrap(),
+        DsqpOperation::Delete
+    );
 }
 
 /// 测试 parse_legacy_operation：搜索类操作（含下划线和无下划线两种形式）。
 #[test]
 fn parse_legacy_operation_search_ops() {
-    assert_eq!(parse_legacy_operation("vector_search").unwrap(), DsqpOperation::VectorSearch);
-    assert_eq!(parse_legacy_operation("vectorsearch").unwrap(), DsqpOperation::VectorSearch);
-    assert_eq!(parse_legacy_operation("text_search").unwrap(), DsqpOperation::TextSearch);
-    assert_eq!(parse_legacy_operation("textsearch").unwrap(), DsqpOperation::TextSearch);
-    assert_eq!(parse_legacy_operation("hybrid_search").unwrap(), DsqpOperation::HybridSearch);
-    assert_eq!(parse_legacy_operation("hybridsearch").unwrap(), DsqpOperation::HybridSearch);
+    assert_eq!(
+        parse_legacy_operation("vector_search").unwrap(),
+        DsqpOperation::VectorSearch
+    );
+    assert_eq!(
+        parse_legacy_operation("vectorsearch").unwrap(),
+        DsqpOperation::VectorSearch
+    );
+    assert_eq!(
+        parse_legacy_operation("text_search").unwrap(),
+        DsqpOperation::TextSearch
+    );
+    assert_eq!(
+        parse_legacy_operation("textsearch").unwrap(),
+        DsqpOperation::TextSearch
+    );
+    assert_eq!(
+        parse_legacy_operation("hybrid_search").unwrap(),
+        DsqpOperation::HybridSearch
+    );
+    assert_eq!(
+        parse_legacy_operation("hybridsearch").unwrap(),
+        DsqpOperation::HybridSearch
+    );
 }
 
 /// 测试 parse_legacy_operation：记忆/事务/管道操作。
 #[test]
 fn parse_legacy_operation_memory_txn_pipeline() {
-    assert_eq!(parse_legacy_operation("observe").unwrap(), DsqpOperation::Observe);
-    assert_eq!(parse_legacy_operation("actuate").unwrap(), DsqpOperation::Actuate);
-    assert_eq!(parse_legacy_operation("subscribe").unwrap(), DsqpOperation::Subscribe);
-    assert_eq!(parse_legacy_operation("remember").unwrap(), DsqpOperation::Remember);
-    assert_eq!(parse_legacy_operation("recall").unwrap(), DsqpOperation::Recall);
-    assert_eq!(parse_legacy_operation("forget").unwrap(), DsqpOperation::Forget);
+    assert_eq!(
+        parse_legacy_operation("observe").unwrap(),
+        DsqpOperation::Observe
+    );
+    assert_eq!(
+        parse_legacy_operation("actuate").unwrap(),
+        DsqpOperation::Actuate
+    );
+    assert_eq!(
+        parse_legacy_operation("subscribe").unwrap(),
+        DsqpOperation::Subscribe
+    );
+    assert_eq!(
+        parse_legacy_operation("remember").unwrap(),
+        DsqpOperation::Remember
+    );
+    assert_eq!(
+        parse_legacy_operation("recall").unwrap(),
+        DsqpOperation::Recall
+    );
+    assert_eq!(
+        parse_legacy_operation("forget").unwrap(),
+        DsqpOperation::Forget
+    );
     assert_eq!(parse_legacy_operation("saga").unwrap(), DsqpOperation::Saga);
-    assert_eq!(parse_legacy_operation("pipeline").unwrap(), DsqpOperation::Pipeline);
+    assert_eq!(
+        parse_legacy_operation("pipeline").unwrap(),
+        DsqpOperation::Pipeline
+    );
     assert_eq!(parse_legacy_operation("call").unwrap(), DsqpOperation::Call);
 }
 
 /// 测试 parse_legacy_operation：事务控制。
 #[test]
 fn parse_legacy_operation_transaction_control() {
-    assert_eq!(parse_legacy_operation("begin").unwrap(), DsqpOperation::Begin);
-    assert_eq!(parse_legacy_operation("commit").unwrap(), DsqpOperation::Commit);
-    assert_eq!(parse_legacy_operation("rollback").unwrap(), DsqpOperation::Rollback);
+    assert_eq!(
+        parse_legacy_operation("begin").unwrap(),
+        DsqpOperation::Begin
+    );
+    assert_eq!(
+        parse_legacy_operation("commit").unwrap(),
+        DsqpOperation::Commit
+    );
+    assert_eq!(
+        parse_legacy_operation("rollback").unwrap(),
+        DsqpOperation::Rollback
+    );
 }
 
 /// 测试 parse_legacy_operation：去重操作。
 #[test]
 fn parse_legacy_operation_dedup() {
-    assert_eq!(parse_legacy_operation("dedup_check").unwrap(), DsqpOperation::DedupCheck);
-    assert_eq!(parse_legacy_operation("dedup_find").unwrap(), DsqpOperation::DedupFind);
+    assert_eq!(
+        parse_legacy_operation("dedup_check").unwrap(),
+        DsqpOperation::DedupCheck
+    );
+    assert_eq!(
+        parse_legacy_operation("dedup_find").unwrap(),
+        DsqpOperation::DedupFind
+    );
 }
 
 /// 测试 parse_legacy_operation：图操作。
 #[test]
 fn parse_legacy_operation_graph() {
-    assert_eq!(parse_legacy_operation("graph_add_edge").unwrap(), DsqpOperation::GraphAddEdge);
-    assert_eq!(parse_legacy_operation("graph_query_edge").unwrap(), DsqpOperation::GraphQueryEdge);
-    assert_eq!(parse_legacy_operation("graph_query_degree").unwrap(), DsqpOperation::GraphQueryDegree);
-    assert_eq!(parse_legacy_operation("graph_top_nodes").unwrap(), DsqpOperation::GraphTopNodes);
+    assert_eq!(
+        parse_legacy_operation("graph_add_edge").unwrap(),
+        DsqpOperation::GraphAddEdge
+    );
+    assert_eq!(
+        parse_legacy_operation("graph_query_edge").unwrap(),
+        DsqpOperation::GraphQueryEdge
+    );
+    assert_eq!(
+        parse_legacy_operation("graph_query_degree").unwrap(),
+        DsqpOperation::GraphQueryDegree
+    );
+    assert_eq!(
+        parse_legacy_operation("graph_top_nodes").unwrap(),
+        DsqpOperation::GraphTopNodes
+    );
 }
 
 /// 测试 parse_legacy_operation：ALT-Index + CAMAL。
 #[test]
 fn parse_legacy_operation_alt_camal() {
-    assert_eq!(parse_legacy_operation("alt_index_build").unwrap(), DsqpOperation::AltIndexBuild);
-    assert_eq!(parse_legacy_operation("alt_index_lookup").unwrap(), DsqpOperation::AltIndexLookup);
-    assert_eq!(parse_legacy_operation("alt_index_stats").unwrap(), DsqpOperation::AltIndexStats);
-    assert_eq!(parse_legacy_operation("camal_tune").unwrap(), DsqpOperation::CamalTune);
-    assert_eq!(parse_legacy_operation("camal_status").unwrap(), DsqpOperation::CamalStatus);
+    assert_eq!(
+        parse_legacy_operation("alt_index_build").unwrap(),
+        DsqpOperation::AltIndexBuild
+    );
+    assert_eq!(
+        parse_legacy_operation("alt_index_lookup").unwrap(),
+        DsqpOperation::AltIndexLookup
+    );
+    assert_eq!(
+        parse_legacy_operation("alt_index_stats").unwrap(),
+        DsqpOperation::AltIndexStats
+    );
+    assert_eq!(
+        parse_legacy_operation("camal_tune").unwrap(),
+        DsqpOperation::CamalTune
+    );
+    assert_eq!(
+        parse_legacy_operation("camal_status").unwrap(),
+        DsqpOperation::CamalStatus
+    );
 }
 
 /// 测试 parse_legacy_operation：知识图谱推理。
 #[test]
 fn parse_legacy_operation_kg() {
-    assert_eq!(parse_legacy_operation("kg_add_triple").unwrap(), DsqpOperation::KgAddTriple);
-    assert_eq!(parse_legacy_operation("kg_query").unwrap(), DsqpOperation::KgQuery);
-    assert_eq!(parse_legacy_operation("kg_path_query").unwrap(), DsqpOperation::KgPathQuery);
-    assert_eq!(parse_legacy_operation("kg_transitive_closure").unwrap(), DsqpOperation::KgTransitiveClosure);
-    assert_eq!(parse_legacy_operation("kg_forward_reason").unwrap(), DsqpOperation::KgForwardReason);
-    assert_eq!(parse_legacy_operation("kg_stats").unwrap(), DsqpOperation::KgStats);
+    assert_eq!(
+        parse_legacy_operation("kg_add_triple").unwrap(),
+        DsqpOperation::KgAddTriple
+    );
+    assert_eq!(
+        parse_legacy_operation("kg_query").unwrap(),
+        DsqpOperation::KgQuery
+    );
+    assert_eq!(
+        parse_legacy_operation("kg_path_query").unwrap(),
+        DsqpOperation::KgPathQuery
+    );
+    assert_eq!(
+        parse_legacy_operation("kg_transitive_closure").unwrap(),
+        DsqpOperation::KgTransitiveClosure
+    );
+    assert_eq!(
+        parse_legacy_operation("kg_forward_reason").unwrap(),
+        DsqpOperation::KgForwardReason
+    );
+    assert_eq!(
+        parse_legacy_operation("kg_stats").unwrap(),
+        DsqpOperation::KgStats
+    );
 }
 
 /// 测试 parse_legacy_operation：列式存储。
 #[test]
 fn parse_legacy_operation_columnar() {
-    assert_eq!(parse_legacy_operation("columnar_create").unwrap(), DsqpOperation::ColumnarCreate);
-    assert_eq!(parse_legacy_operation("columnar_insert").unwrap(), DsqpOperation::ColumnarInsert);
-    assert_eq!(parse_legacy_operation("columnar_scan").unwrap(), DsqpOperation::ColumnarScan);
-    assert_eq!(parse_legacy_operation("columnar_aggregate").unwrap(), DsqpOperation::ColumnarAggregate);
-    assert_eq!(parse_legacy_operation("columnar_filter").unwrap(), DsqpOperation::ColumnarFilter);
+    assert_eq!(
+        parse_legacy_operation("columnar_create").unwrap(),
+        DsqpOperation::ColumnarCreate
+    );
+    assert_eq!(
+        parse_legacy_operation("columnar_insert").unwrap(),
+        DsqpOperation::ColumnarInsert
+    );
+    assert_eq!(
+        parse_legacy_operation("columnar_scan").unwrap(),
+        DsqpOperation::ColumnarScan
+    );
+    assert_eq!(
+        parse_legacy_operation("columnar_aggregate").unwrap(),
+        DsqpOperation::ColumnarAggregate
+    );
+    assert_eq!(
+        parse_legacy_operation("columnar_filter").unwrap(),
+        DsqpOperation::ColumnarFilter
+    );
 }
 
 /// 测试 parse_legacy_operation：自动嵌入 + GraphRAG。
 #[test]
 fn parse_legacy_operation_embed_graphrag() {
-    assert_eq!(parse_legacy_operation("auto_embed_config").unwrap(), DsqpOperation::AutoEmbedConfig);
-    assert_eq!(parse_legacy_operation("auto_embed_status").unwrap(), DsqpOperation::AutoEmbedStatus);
-    assert_eq!(parse_legacy_operation("graph_rag_insert").unwrap(), DsqpOperation::GraphRagInsert);
-    assert_eq!(parse_legacy_operation("graph_rag_search").unwrap(), DsqpOperation::GraphRagSearch);
-    assert_eq!(parse_legacy_operation("graph_rag_communities").unwrap(), DsqpOperation::GraphRagCommunities);
-    assert_eq!(parse_legacy_operation("graph_rag_batch_search").unwrap(), DsqpOperation::GraphRagBatchSearch);
-    assert_eq!(parse_legacy_operation("diskann_search").unwrap(), DsqpOperation::DiskAnnSearch);
+    assert_eq!(
+        parse_legacy_operation("auto_embed_config").unwrap(),
+        DsqpOperation::AutoEmbedConfig
+    );
+    assert_eq!(
+        parse_legacy_operation("auto_embed_status").unwrap(),
+        DsqpOperation::AutoEmbedStatus
+    );
+    assert_eq!(
+        parse_legacy_operation("graph_rag_insert").unwrap(),
+        DsqpOperation::GraphRagInsert
+    );
+    assert_eq!(
+        parse_legacy_operation("graph_rag_search").unwrap(),
+        DsqpOperation::GraphRagSearch
+    );
+    assert_eq!(
+        parse_legacy_operation("graph_rag_communities").unwrap(),
+        DsqpOperation::GraphRagCommunities
+    );
+    assert_eq!(
+        parse_legacy_operation("graph_rag_batch_search").unwrap(),
+        DsqpOperation::GraphRagBatchSearch
+    );
+    assert_eq!(
+        parse_legacy_operation("diskann_search").unwrap(),
+        DsqpOperation::DiskAnnSearch
+    );
 }
 
 /// 测试 parse_legacy_operation：备份/恢复/视图/向量操作。
 #[test]
 fn parse_legacy_operation_backup_vector_view() {
-    assert_eq!(parse_legacy_operation("backup").unwrap(), DsqpOperation::Backup);
-    assert_eq!(parse_legacy_operation("restore").unwrap(), DsqpOperation::Restore);
-    assert_eq!(parse_legacy_operation("vector_compact").unwrap(), DsqpOperation::VectorCompact);
-    assert_eq!(parse_legacy_operation("vector_range_search").unwrap(), DsqpOperation::VectorRangeSearch);
-    assert_eq!(parse_legacy_operation("dedup_vector").unwrap(), DsqpOperation::DedupVector);
-    assert_eq!(parse_legacy_operation("batch_vector_search").unwrap(), DsqpOperation::BatchVectorSearch);
-    assert_eq!(parse_legacy_operation("vector_merge").unwrap(), DsqpOperation::VectorMerge);
-    assert_eq!(parse_legacy_operation("create_view").unwrap(), DsqpOperation::CreateView);
-    assert_eq!(parse_legacy_operation("drop_view").unwrap(), DsqpOperation::DropView);
-    assert_eq!(parse_legacy_operation("query_view").unwrap(), DsqpOperation::QueryView);
+    assert_eq!(
+        parse_legacy_operation("backup").unwrap(),
+        DsqpOperation::Backup
+    );
+    assert_eq!(
+        parse_legacy_operation("restore").unwrap(),
+        DsqpOperation::Restore
+    );
+    assert_eq!(
+        parse_legacy_operation("vector_compact").unwrap(),
+        DsqpOperation::VectorCompact
+    );
+    assert_eq!(
+        parse_legacy_operation("vector_range_search").unwrap(),
+        DsqpOperation::VectorRangeSearch
+    );
+    assert_eq!(
+        parse_legacy_operation("dedup_vector").unwrap(),
+        DsqpOperation::DedupVector
+    );
+    assert_eq!(
+        parse_legacy_operation("batch_vector_search").unwrap(),
+        DsqpOperation::BatchVectorSearch
+    );
+    assert_eq!(
+        parse_legacy_operation("vector_merge").unwrap(),
+        DsqpOperation::VectorMerge
+    );
+    assert_eq!(
+        parse_legacy_operation("create_view").unwrap(),
+        DsqpOperation::CreateView
+    );
+    assert_eq!(
+        parse_legacy_operation("drop_view").unwrap(),
+        DsqpOperation::DropView
+    );
+    assert_eq!(
+        parse_legacy_operation("query_view").unwrap(),
+        DsqpOperation::QueryView
+    );
 }
 
 /// 测试 parse_legacy_operation：未知操作返回错误。

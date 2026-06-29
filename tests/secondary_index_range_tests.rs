@@ -30,7 +30,7 @@ fn ordered_float_nan_equals_nan_reflexive() {
 #[test]
 fn ordered_float_nan_not_equal_normal() {
     let nan = OrderedFloat(f64::NAN);
-    let normal = OrderedFloat(3.14);
+    let normal = OrderedFloat(1.5);
 
     assert_ne!(nan, normal, "NaN != 正常值");
     assert_ne!(normal, nan, "正常值 != NaN（对称性）");

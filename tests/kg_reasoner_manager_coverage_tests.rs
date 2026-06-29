@@ -94,7 +94,11 @@ fn get_mut_allows_modification() {
     if let Some(g) = mgr.get_mut("g") {
         g.add_triple(t("s", "p", "o"));
     }
-    assert_eq!(mgr.get("g").unwrap().all_triples().len(), 1, "get_mut 修改应生效");
+    assert_eq!(
+        mgr.get("g").unwrap().all_triples().len(),
+        1,
+        "get_mut 修改应生效"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -171,7 +175,11 @@ fn import_triples_appends_to_existing() {
     let mut mgr = KgManager::new();
     mgr.import_triples("g", &[t("a", "b", "c")]);
     mgr.import_triples("g", &[t("d", "e", "f"), t("g", "h", "i")]);
-    assert_eq!(mgr.get("g").unwrap().all_triples().len(), 3, "追加后应有 3 个三元组");
+    assert_eq!(
+        mgr.get("g").unwrap().all_triples().len(),
+        3,
+        "追加后应有 3 个三元组"
+    );
 }
 
 /// 导入空三元组切片不报错

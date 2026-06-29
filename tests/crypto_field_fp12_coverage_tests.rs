@@ -40,8 +40,18 @@ fn fp6(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> Fp6 {
 }
 
 fn fp12(
-    a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64,
-    b0: u64, b1: u64, b2: u64, b3: u64, b4: u64, b5: u64,
+    a0: u64,
+    a1: u64,
+    a2: u64,
+    a3: u64,
+    a4: u64,
+    a5: u64,
+    b0: u64,
+    b1: u64,
+    b2: u64,
+    b3: u64,
+    b4: u64,
+    b5: u64,
 ) -> Fp12 {
     Fp12 {
         a: fp6(a0, a1, a2, a3, a4, a5),
@@ -252,8 +262,8 @@ fn fp12_inv_product_is_one() {
 #[test]
 fn fp12_inv_nontrivial_product_is_one() {
     let x = fp12(
-        0x1234, 0x5678, 0x9ABC, 0xDEF0, 0x1357, 0x2468,
-        0x369C, 0x48B0, 0x5A1E, 0x6C32, 0x7E46, 0x805A,
+        0x1234, 0x5678, 0x9ABC, 0xDEF0, 0x1357, 0x2468, 0x369C, 0x48B0, 0x5A1E, 0x6C32, 0x7E46,
+        0x805A,
     );
 
     let x_inv = x.inv();
@@ -523,10 +533,7 @@ fn fp12_frobenius_p2_equals_frobenius_twice() {
 fn fp12_frobenius_p3_equals_frobenius_thrice() {
     let x = nontrivial();
 
-    assert_eq!(
-        x.frobenius_p3(),
-        x.frobenius().frobenius().frobenius()
-    );
+    assert_eq!(x.frobenius_p3(), x.frobenius().frobenius().frobenius());
 }
 
 // ====================================================================

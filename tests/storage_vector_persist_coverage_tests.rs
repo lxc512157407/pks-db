@@ -1,9 +1,9 @@
-//! 向量持久化覆盖率测试 — save_store / load_store PKSV 格式往返
+﻿//! 向量持久化覆盖率测试 — save_store / load_store PKSV 格式往返
 //!
 //! 测试 VectorStore 的 PKSV 二进制持久化全分支覆盖。
 
 use pks_db::storage::vector::{
-    load_store, save_store, DistanceMetric, HnswConfig, RouterConfig, VectorStore,
+    DistanceMetric, HnswConfig, RouterConfig, VectorStore, load_store, save_store,
 };
 use std::io::Write;
 
@@ -40,7 +40,7 @@ fn save_load_single_vector_dim1() {
         metric: DistanceMetric::Cosine,
         ..HnswConfig::default()
     });
-    store.insert(42, vec![3.14], None);
+    store.insert(42, vec![1.5], None);
 
     save_store(&store, &path).expect("保存失败");
 
@@ -50,7 +50,7 @@ fn save_load_single_vector_dim1() {
     let snap = loaded.snapshot();
     assert_eq!(snap.len(), 1);
     assert_eq!(snap[0].0, 42);
-    assert!((snap[0].1[0] - 3.14).abs() < 1e-6);
+    assert!((snap[0].1[0] - 1.5).abs() < 1e-6);
 }
 
 /// 多个多维度向量往返
@@ -352,7 +352,8 @@ fn load_store_truncated_vector_data() {
     file.write_all(&2u32.to_le_bytes()).expect("version");
     file.write_all(&1u32.to_le_bytes()).expect("dim=1");
     file.write_all(&1u32.to_le_bytes()).expect("metric=L2");
-    file.write_all(&5u32.to_le_bytes()).expect("count=5（声称 5 条，实际写 0 条）");
+    file.write_all(&5u32.to_le_bytes())
+        .expect("count=5（声称 5 条，实际写 0 条）");
     drop(file);
 
     let result = load_store(&path);

@@ -165,7 +165,11 @@ fn learn_ema_selectivity_updates() {
 
     learner.learn("t", "f", QueryType::PointLookup, 0.1);
     let s2 = learner.get_features()[0].selectivity;
-    assert!((s2 - 0.356).abs() < 0.001, "二次 EMA 应为 0.356，实际 {}", s2);
+    assert!(
+        (s2 - 0.356).abs() < 0.001,
+        "二次 EMA 应为 0.356，实际 {}",
+        s2
+    );
 }
 
 #[test]
@@ -399,16 +403,21 @@ fn choose_route_cold_full_scan_with_filter() {
 #[test]
 fn choose_route_cold_vector_search() {
     let router = AdaptiveRouter::new();
-    let route =
-        router.choose_route("docs", "emb", &QueryType::VectorSearch, false, false, false);
+    let route = router.choose_route("docs", "emb", &QueryType::VectorSearch, false, false, false);
     assert_eq!(route, QueryRoute::VectorSearch);
 }
 
 #[test]
 fn choose_route_cold_text_search() {
     let router = AdaptiveRouter::new();
-    let route =
-        router.choose_route("articles", "content", &QueryType::TextSearch, false, false, false);
+    let route = router.choose_route(
+        "articles",
+        "content",
+        &QueryType::TextSearch,
+        false,
+        false,
+        false,
+    );
     assert_eq!(route, QueryRoute::TextSearch);
 }
 
@@ -429,8 +438,7 @@ fn choose_route_hot_vector_without_text() {
     for _ in 0..5 {
         router.record_query("docs", "emb", QueryType::VectorSearch, 0.01);
     }
-    let route =
-        router.choose_route("docs", "emb", &QueryType::VectorSearch, false, false, false);
+    let route = router.choose_route("docs", "emb", &QueryType::VectorSearch, false, false, false);
     assert_eq!(route, QueryRoute::VectorSearch);
 }
 

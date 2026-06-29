@@ -12,9 +12,9 @@
 
 use serde_json::json;
 
+use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
-use pks_db::PksDb;
 
 /// 创建内存 PksDb 并注册 kg 表（KgAddTriple 需要表在 entity_graph 中存在）。
 fn make_db() -> PksDb {

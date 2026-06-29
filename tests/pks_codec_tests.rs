@@ -1,4 +1,4 @@
-//! pks_codec 覆盖率驱动集成测试
+﻿//! pks_codec 覆盖率驱动集成测试
 //!
 //! 覆盖目标：`src/storage/binary_codec/pks_codec.rs`
 //!   - `serialize<T: Serialize>(value) -> PksResult<Vec<u8>>`
@@ -45,7 +45,7 @@ fn roundtrip_u64_preserves_value() -> Result<(), Box<dyn Error>> {
 /// f64 往返恒等（含小数与负数）
 #[test]
 fn roundtrip_f64_preserves_value() -> Result<(), Box<dyn Error>> {
-    let original: f64 = -3.141592653589793;
+    let original: f64 = -2.718281828459045;
 
     let bytes = serialize(&original)?;
     let restored: f64 = deserialize(&bytes)?;

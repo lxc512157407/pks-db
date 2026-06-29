@@ -47,16 +47,32 @@ fn metrics_snapshot_default_is_all_zero() {
 /// PartialEq 应生效。
 #[test]
 fn metrics_snapshot_partial_eq() {
-    let a = MetricsSnapshot { query_count: 1, error_count: 0, total_latency_us: 100 };
-    let b = MetricsSnapshot { query_count: 1, error_count: 0, total_latency_us: 100 };
+    let a = MetricsSnapshot {
+        query_count: 1,
+        error_count: 0,
+        total_latency_us: 100,
+    };
+    let b = MetricsSnapshot {
+        query_count: 1,
+        error_count: 0,
+        total_latency_us: 100,
+    };
     assert_eq!(a, b);
 }
 
 /// 不同值不相等。
 #[test]
 fn metrics_snapshot_partial_eq_different() {
-    let a = MetricsSnapshot { query_count: 1, error_count: 0, total_latency_us: 0 };
-    let b = MetricsSnapshot { query_count: 2, error_count: 0, total_latency_us: 0 };
+    let a = MetricsSnapshot {
+        query_count: 1,
+        error_count: 0,
+        total_latency_us: 0,
+    };
+    let b = MetricsSnapshot {
+        query_count: 2,
+        error_count: 0,
+        total_latency_us: 0,
+    };
     assert_ne!(a, b);
 }
 

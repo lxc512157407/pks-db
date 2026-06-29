@@ -61,7 +61,11 @@ fn h1_different_ids_each_trigger_miss() {
     let h1a = session.h1(b"UserA").expect("h1 A");
     let h1b = session.h1(b"UserB").expect("h1 B");
 
-    assert_ne!(h1a.to_bytes_be(), h1b.to_bytes_be(), "不同 ID 应产生不同 h1");
+    assert_ne!(
+        h1a.to_bytes_be(),
+        h1b.to_bytes_be(),
+        "不同 ID 应产生不同 h1"
+    );
     let stats = session.stats();
     assert_eq!(stats.id_misses, 2);
     assert_eq!(stats.id_hits, 0);
@@ -317,7 +321,8 @@ fn cache_truncates_to_cap_after_33_unique_ids() {
     // ID_0（已被淘汰）→ miss
     session.h1(&[b'U', 0u8]).expect("h1 re-miss");
     assert_eq!(
-        session.stats().id_misses, 34,
+        session.stats().id_misses,
+        34,
         "ID_0 被淘汰后重新插入应为 miss"
     );
 }

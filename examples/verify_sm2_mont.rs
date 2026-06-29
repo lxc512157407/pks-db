@@ -22,20 +22,17 @@ fn main() {
         0xFFFFFFFEFFFFFFFF,
     );
 
-    println!("p_from_bytes == p_hardcoded: {}", p_from_bytes == p_hardcoded);
+    println!(
+        "p_from_bytes == p_hardcoded: {}",
+        p_from_bytes == p_hardcoded
+    );
     println!(
         "p_from_bytes.words = [0x{:016X}, 0x{:016X}, 0x{:016X}, 0x{:016X}]",
-        p_from_bytes.words[0],
-        p_from_bytes.words[1],
-        p_from_bytes.words[2],
-        p_from_bytes.words[3]
+        p_from_bytes.words[0], p_from_bytes.words[1], p_from_bytes.words[2], p_from_bytes.words[3]
     );
     println!(
         "p_hardcoded.words  = [0x{:016X}, 0x{:016X}, 0x{:016X}, 0x{:016X}]",
-        p_hardcoded.words[0],
-        p_hardcoded.words[1],
-        p_hardcoded.words[2],
-        p_hardcoded.words[3]
+        p_hardcoded.words[0], p_hardcoded.words[1], p_hardcoded.words[2], p_hardcoded.words[3]
     );
 
     // 大规模差分测试：10000 组随机输入
@@ -80,11 +77,17 @@ fn main() {
                 );
                 println!(
                     "           mont=0x{:016X}{:016X}{:016X}{:016X}",
-                    mont_result.words[3], mont_result.words[2], mont_result.words[1], mont_result.words[0]
+                    mont_result.words[3],
+                    mont_result.words[2],
+                    mont_result.words[1],
+                    mont_result.words[0]
                 );
                 println!(
                     "           ref =0x{:016X}{:016X}{:016X}{:016X}",
-                    ref_result.words[3], ref_result.words[2], ref_result.words[1], ref_result.words[0]
+                    ref_result.words[3],
+                    ref_result.words[2],
+                    ref_result.words[1],
+                    ref_result.words[0]
                 );
             }
         }

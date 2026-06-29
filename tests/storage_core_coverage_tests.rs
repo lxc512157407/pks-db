@@ -212,8 +212,14 @@ fn exists_consistent_with_get() {
     core.put_raw(b"a", b"1").unwrap();
 
     // Act + Assert
-    assert_eq!(core.exists_raw(b"a").unwrap(), core.get_raw(b"a").unwrap().is_some());
-    assert_eq!(core.exists_raw(b"b").unwrap(), core.get_raw(b"b").unwrap().is_some());
+    assert_eq!(
+        core.exists_raw(b"a").unwrap(),
+        core.get_raw(b"a").unwrap().is_some()
+    );
+    assert_eq!(
+        core.exists_raw(b"b").unwrap(),
+        core.get_raw(b"b").unwrap().is_some()
+    );
 }
 
 // ====================================================================
@@ -333,7 +339,10 @@ fn scan_range_raw_default_returns_not_implemented() {
     assert!(result.is_err());
     match result.unwrap_err() {
         PksError::NotImplemented(msg) => {
-            assert!(msg.contains("scan_range_raw"), "错误应提及 scan_range_raw，实际: {msg}");
+            assert!(
+                msg.contains("scan_range_raw"),
+                "错误应提及 scan_range_raw，实际: {msg}"
+            );
         }
         other => panic!("应为 NotImplemented，实际 {:?}", other),
     }
@@ -468,7 +477,10 @@ fn empty_key_roundtrip() {
     core.put_raw(b"", b"empty-key-value").unwrap();
 
     // Assert
-    assert_eq!(core.get_raw(b"").unwrap(), Some(b"empty-key-value".to_vec()));
+    assert_eq!(
+        core.get_raw(b"").unwrap(),
+        Some(b"empty-key-value".to_vec())
+    );
     assert!(core.exists_raw(b"").unwrap());
 }
 

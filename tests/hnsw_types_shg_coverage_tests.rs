@@ -116,8 +116,5 @@ fn get_neighbors_layer_returns_none_when_layer_out_of_range() {
     let results = idx.search_shg(&[1.0, 0.0, 0.0, 0.0], 2);
 
     // Assert — 不 panic，返回有效结果（覆盖越界降级分支）
-    assert!(
-        !results.is_empty(),
-        "低层索引 search_shg 应返回非空结果"
-    );
+    assert!(!results.is_empty(), "低层索引 search_shg 应返回非空结果");
 }

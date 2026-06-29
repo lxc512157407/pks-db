@@ -10,7 +10,7 @@
 
 use pks_db::protocol::FilterOp;
 use pks_db::storage::pks_backend::{CompactValue, Row};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 

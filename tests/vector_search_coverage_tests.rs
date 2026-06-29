@@ -24,7 +24,9 @@ fn insert_vector(executor: &DsqpExecutor, table: &str, name: &str, vector: Vec<f
         data: json!([{"name": name, "$vector": vector.iter().map(|f| json!(f)).collect::<Vec<_>>()}]),
         ..Default::default()
     };
-    executor.execute_insert(&req).expect("插入含 $vector 应成功");
+    executor
+        .execute_insert(&req)
+        .expect("插入含 $vector 应成功");
 }
 
 // ============================================================
@@ -46,11 +48,7 @@ fn range_search_missing_vector_returns_validation_error() {
         .expect_err("缺 vector 必须报错");
 
     let msg = format!("{}", err);
-    assert!(
-        msg.contains("vector"),
-        "错误应提及 vector，实际：{}",
-        msg
-    );
+    assert!(msg.contains("vector"), "错误应提及 vector，实际：{}", msg);
 }
 
 /// 缺 score_threshold 应返回 ValidationError。
@@ -145,11 +143,7 @@ fn dedup_missing_vector_returns_validation_error() {
         .expect_err("缺 vector 必须报错");
 
     let msg = format!("{}", err);
-    assert!(
-        msg.contains("vector"),
-        "错误应提及 vector，实际：{}",
-        msg
-    );
+    assert!(msg.contains("vector"), "错误应提及 vector，实际：{}", msg);
 }
 
 // ============================================================
@@ -192,23 +186,19 @@ fn dedup_identical_vector_finds_duplicate_with_default_threshold() {
         ..Default::default()
     };
 
-    let resp = executor
-        .execute_vector_dedup(&req)
-        .expect("dedup 应成功");
+    let resp = executor.execute_vector_dedup(&req).expect("dedup 应成功");
 
     assert_eq!(resp.status, "success");
     assert_eq!(
-        resp.data[0]["is_duplicate"], json!(true),
+        resp.data[0]["is_duplicate"],
+        json!(true),
         "完全相同向量应被检测为重复"
     );
     assert!(
         resp.data[0].get("duplicate_id").is_some(),
         "应返回 duplicate_id"
     );
-    assert!(
-        resp.data[0].get("distance").is_some(),
-        "应返回 distance"
-    );
+    assert!(resp.data[0].get("distance").is_some(), "应返回 distance");
 }
 
 // ============================================================
@@ -228,12 +218,11 @@ fn dedup_different_vector_with_small_threshold_returns_not_duplicate() {
         ..Default::default()
     };
 
-    let resp = executor
-        .execute_vector_dedup(&req)
-        .expect("dedup 应成功");
+    let resp = executor.execute_vector_dedup(&req).expect("dedup 应成功");
 
     assert_eq!(
-        resp.data[0]["is_duplicate"], json!(false),
+        resp.data[0]["is_duplicate"],
+        json!(false),
         "正交向量 + 小阈值不应重复"
     );
     assert_eq!(resp.total, Some(0));
@@ -256,12 +245,11 @@ fn dedup_near_vector_with_large_threshold_finds_duplicate() {
         ..Default::default()
     };
 
-    let resp = executor
-        .execute_vector_dedup(&req)
-        .expect("dedup 应成功");
+    let resp = executor.execute_vector_dedup(&req).expect("dedup 应成功");
 
     assert_eq!(
-        resp.data[0]["is_duplicate"], json!(true),
+        resp.data[0]["is_duplicate"],
+        json!(true),
         "近似向量 + 大阈值应检测为重复"
     );
 }

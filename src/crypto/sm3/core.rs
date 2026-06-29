@@ -13,9 +13,11 @@ pub(crate) const IV: [u32; 8] = [
 ];
 
 /// T 常量：T_j = 79cc4519 (0≤j≤15), 7a879d8a (16≤j≤63)
+///
+/// 优化版本：直接查表，避免条件分支（Plan 21 R9）
 #[inline(always)]
 pub(crate) const fn t_j(j: usize) -> u32 {
-    if j < 16 { 0x79cc4519 } else { 0x7a879d8a }
+    crate::crypto::sm3::optimization::t_j_optimized(j)
 }
 
 // ────────────────────── 工具函数 ──────────────────────

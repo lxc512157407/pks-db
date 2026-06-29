@@ -55,7 +55,8 @@ fn insert_doc(exec: &DsqpExecutor, table: &str, text: &str) {
         table: table.to_string(),
         data: json!([{"$text": text}]),
         ..Default::default()
-    }).expect("插入文本");
+    })
+    .expect("插入文本");
 }
 
 // ============================================================
@@ -72,7 +73,9 @@ fn text_search_missing_query_text_returns_error() {
         ..Default::default()
     };
 
-    let err = exec.execute_text_search(&req).expect_err("缺 query_text 应失败");
+    let err = exec
+        .execute_text_search(&req)
+        .expect_err("缺 query_text 应失败");
     assert!(format!("{}", err).contains("query_text"));
 }
 
@@ -176,7 +179,9 @@ fn hybrid_search_missing_query_text_returns_error() {
         ..Default::default()
     };
 
-    let err = exec.execute_hybrid_search(&req).expect_err("缺 query_text 应失败");
+    let err = exec
+        .execute_hybrid_search(&req)
+        .expect_err("缺 query_text 应失败");
     assert!(format!("{}", err).contains("query_text"));
 }
 
@@ -191,7 +196,9 @@ fn hybrid_search_missing_vector_returns_error() {
         ..Default::default()
     };
 
-    let err = exec.execute_hybrid_search(&req).expect_err("缺 vector 应失败");
+    let err = exec
+        .execute_hybrid_search(&req)
+        .expect_err("缺 vector 应失败");
     assert!(format!("{}", err).contains("vector"));
 }
 

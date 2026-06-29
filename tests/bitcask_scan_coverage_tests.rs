@@ -289,9 +289,15 @@ fn iter_isolates_between_namespaces() {
     let engine = PksEngine::open_memory().expect("open_memory 失败");
     engine.create_namespace("ns_a").expect("创建 ns_a 失败");
     engine.create_namespace("ns_b").expect("创建 ns_b 失败");
-    engine.insert("ns_a", b"shared", b"from_a").expect("insert a 失败");
-    engine.insert("ns_b", b"shared", b"from_b").expect("insert b 失败");
-    engine.insert("ns_a", b"only_a", b"a2").expect("insert a2 失败");
+    engine
+        .insert("ns_a", b"shared", b"from_a")
+        .expect("insert a 失败");
+    engine
+        .insert("ns_b", b"shared", b"from_b")
+        .expect("insert b 失败");
+    engine
+        .insert("ns_a", b"only_a", b"a2")
+        .expect("insert a2 失败");
 
     // Act
     let result_a = engine.iter("ns_a").expect("iter ns_a 失败");

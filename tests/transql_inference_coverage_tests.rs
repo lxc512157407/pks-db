@@ -71,17 +71,17 @@ fn engine_new_has_zero_inference_count() {
     // Assert
     assert_eq!(stats.inference_count, 0, "新引擎推理计数应为 0");
     assert_eq!(stats.rerank_samples, 0, "新引擎重排序样本数应为 0");
-    assert!(
-        stats.classifier_stats.is_empty(),
-        "新引擎分类器统计应为空"
-    );
+    assert!(stats.classifier_stats.is_empty(), "新引擎分类器统计应为空");
 }
 
 /// 验证 index_needs_rebuild 初始为 false
 #[test]
 fn index_needs_rebuild_initially_false() {
     let engine = TransqlEngine::new(TransqlConfig::default());
-    assert!(!engine.index_needs_rebuild, "index_needs_rebuild 初始应为 false");
+    assert!(
+        !engine.index_needs_rebuild,
+        "index_needs_rebuild 初始应为 false"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -102,7 +102,11 @@ fn classify_query_returns_valid_intent() {
         intent,
         QueryIntent::Exact | QueryIntent::Fuzzy | QueryIntent::Exploratory
     );
-    assert!(valid, "classify_query 必须返回合法意图，实际为 {:?}", intent);
+    assert!(
+        valid,
+        "classify_query 必须返回合法意图，实际为 {:?}",
+        intent
+    );
 }
 
 /// 验证 classify_query 后 classifier_stats 中对应意图计数 +1
@@ -116,11 +120,7 @@ fn classify_query_updates_classifier_stats() {
 
     // Assert
     let stats = engine.stats();
-    let count = stats
-        .classifier_stats
-        .get(&intent)
-        .copied()
-        .unwrap_or(0);
+    let count = stats.classifier_stats.get(&intent).copied().unwrap_or(0);
     assert_eq!(count, 1, "分类后 {:?} 的计数应为 1", intent);
 }
 
@@ -135,7 +135,11 @@ fn classify_query_increments_inference_count() {
     engine.classify_query(&make_features());
 
     // Assert
-    assert_eq!(engine.stats().inference_count, 2, "两次 classify 后推理计数应为 2");
+    assert_eq!(
+        engine.stats().inference_count,
+        2,
+        "两次 classify 后推理计数应为 2"
+    );
 }
 
 /// 验证连续多次 classify_query 产生合理的统计分布
@@ -171,7 +175,8 @@ fn classify_query_triggers_drift_check_at_100() {
 
     // Assert — 推理计数 100（classify 每次递增 1），未 panic
     assert_eq!(
-        engine.stats().inference_count, 100,
+        engine.stats().inference_count,
+        100,
         "100 次 classify 后推理计数应为 100"
     );
 }
@@ -335,22 +340,10 @@ fn intent_to_params_returns_valid_search_params() {
     let params = engine.intent_to_params(QueryIntent::Fuzzy);
 
     // Assert
-    assert!(
-        params.ef_multiplier > 0.0,
-        "ef_multiplier 应为正值"
-    );
-    assert!(
-        params.nprobe_multiplier > 0.0,
-        "nprobe_multiplier 应为正值"
-    );
-    assert!(
-        params.rerank_enabled,
-        "Fuzzy 意图应启用重排序"
-    );
-    assert!(
-        !params.description.is_empty(),
-        "description 不应为空"
-    );
+    assert!(params.ef_multiplier > 0.0, "ef_multiplier 应为正值");
+    assert!(params.nprobe_multiplier > 0.0, "nprobe_multiplier 应为正值");
+    assert!(params.rerank_enabled, "Fuzzy 意图应启用重排序");
+    assert!(!params.description.is_empty(), "description 不应为空");
 }
 
 /// 验证 Exact 意图禁用重排序
@@ -363,10 +356,7 @@ fn intent_to_params_exact_disables_rerank() {
     let params = engine.intent_to_params(QueryIntent::Exact);
 
     // Assert
-    assert!(
-        !params.rerank_enabled,
-        "Exact 意图应禁用重排序"
-    );
+    assert!(!params.rerank_enabled, "Exact 意图应禁用重排序");
 }
 
 /// 验证 Exploratory 意图启用重排序
@@ -408,16 +398,7 @@ fn feedback_params_high_reward() {
     let mut engine = TransqlEngine::new(TransqlConfig::default());
     let _ = engine.intent_to_params(QueryIntent::Exact);
 
-    engine.feedback_params(
-        QueryIntent::Exact,
-        1.0,
-        64,
-        1,
-        100,
-        false,
-        0,
-        100,
-    );
+    engine.feedback_params(QueryIntent::Exact, 1.0, 64, 1, 100, false, 0, 100);
 
     // 不 panic 即通过
 }
@@ -598,11 +579,8 @@ fn ensemble_vote_sorts_by_votes_descending() {
     // Arrange
     let mut engine = TransqlEngine::new(TransqlConfig::default());
     // id 1 出现 3 次（3 票），id 2 出现 1 次（1 票）
-    let engine_results: Vec<Vec<(u64, f32)>> = vec![
-        vec![(1, 0.1), (2, 0.5)],
-        vec![(1, 0.2)],
-        vec![(1, 0.3)],
-    ];
+    let engine_results: Vec<Vec<(u64, f32)>> =
+        vec![vec![(1, 0.1), (2, 0.5)], vec![(1, 0.2)], vec![(1, 0.3)]];
 
     // Act
     let ranked = engine.ensemble_vote(&engine_results);
@@ -620,10 +598,7 @@ fn ensemble_vote_tie_breaks_by_avg_distance_ascending() {
     // Arrange
     let mut engine = TransqlEngine::new(TransqlConfig::default());
     // id 1 和 id 2 都是 1 票，但 id 1 距离更小
-    let engine_results: Vec<Vec<(u64, f32)>> = vec![
-        vec![(1, 0.1)],
-        vec![(2, 0.9)],
-    ];
+    let engine_results: Vec<Vec<(u64, f32)>> = vec![vec![(1, 0.1)], vec![(2, 0.9)]];
 
     // Act
     let ranked = engine.ensemble_vote(&engine_results);
@@ -652,17 +627,14 @@ fn stats_reflects_multiple_operations() {
     let mut engine = TransqlEngine::new(TransqlConfig::default());
 
     // Act — 混合多种推理操作
-    engine.classify_query(&make_features());     // +1
+    engine.classify_query(&make_features()); // +1
     engine.rerank(&[(1, 0.1)], &HashMap::new()); // +1
-    engine.judge_similarity(&[1.0], &[1.0]);     // +1
-    engine.ensemble_vote(&[vec![(1, 0.1)]]);     // +1
+    engine.judge_similarity(&[1.0], &[1.0]); // +1
+    engine.ensemble_vote(&[vec![(1, 0.1)]]); // +1
 
     // Assert
     let stats = engine.stats();
-    assert_eq!(
-        stats.inference_count, 4,
-        "4 次推理操作后计数应为 4"
-    );
+    assert_eq!(stats.inference_count, 4, "4 次推理操作后计数应为 4");
     // classify 产生 1 次分类统计
     let total_classifier: usize = stats.classifier_stats.values().sum();
     assert_eq!(total_classifier, 1, "仅 1 次 classify 应产生 1 条统计");
@@ -676,8 +648,7 @@ fn stats_returns_initial_rerank_weights() {
 
     let stats = engine.stats();
     assert_eq!(
-        stats.current_rerank_weights,
-        config.rerank_weights,
+        stats.current_rerank_weights, config.rerank_weights,
         "初始权重应与配置一致"
     );
 }

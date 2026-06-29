@@ -99,12 +99,8 @@ fn failure_merges_compensation_results() {
 #[test]
 fn failure_no_compensation() {
     let steps = vec![ok_step("s1", 1), fail_step("s2", "err")];
-    let result = SagaExecutor::failure_with_compensation(
-        steps,
-        "s2".to_string(),
-        "err".to_string(),
-        vec![],
-    );
+    let result =
+        SagaExecutor::failure_with_compensation(steps, "s2".to_string(), "err".to_string(), vec![]);
 
     assert!(!result.compensated);
     assert_eq!(result.total_steps, 2);
@@ -158,11 +154,9 @@ fn journal_cached_handle_appends() {
     let path = tmp.path().join("journal_cache.jrl");
 
     // 第一次写入（打开并缓存句柄）
-    SagaExecutor::write_journal_entry(&path, &make_entry("s1", "a", 0, true))
-        .expect("写入失败");
+    SagaExecutor::write_journal_entry(&path, &make_entry("s1", "a", 0, true)).expect("写入失败");
     // 第二次写入（应使用缓存句柄追加）
-    SagaExecutor::write_journal_entry(&path, &make_entry("s1", "b", 1, true))
-        .expect("写入失败");
+    SagaExecutor::write_journal_entry(&path, &make_entry("s1", "b", 1, true)).expect("写入失败");
 
     let recovered = SagaExecutor::recover_incomplete(&path).expect("读取失败");
     assert_eq!(recovered.len(), 2);
@@ -201,8 +195,7 @@ fn recover_without_complete_marker_keeps_all() {
     let tmp = tempfile::tempdir().expect("创建临时目录失败");
     let path = tmp.path().join("journal_nocomplete.jrl");
 
-    SagaExecutor::write_journal_entry(&path, &make_entry("s1", "a", 0, true))
-        .expect("写入失败");
+    SagaExecutor::write_journal_entry(&path, &make_entry("s1", "a", 0, true)).expect("写入失败");
 
     let recovered = SagaExecutor::recover_incomplete(&path).expect("读取失败");
     assert_eq!(recovered.len(), 1);
@@ -270,8 +263,7 @@ fn recover_stops_on_truncated_tail() {
     let path = tmp.path().join("truncated.jrl");
 
     // 先写一条合法记录
-    SagaExecutor::write_journal_entry(&path, &make_entry("s1", "a", 0, true))
-        .expect("写入失败");
+    SagaExecutor::write_journal_entry(&path, &make_entry("s1", "a", 0, true)).expect("写入失败");
     // 追加 2 字节垃圾（不足 4 字节长度前缀）→ UnexpectedEof → break
     let mut f = std::fs::OpenOptions::new()
         .append(true)
@@ -356,15 +348,12 @@ fn mark_complete_entry_has_special_marker() {
     // 直接读原始文件验证二进制格式：[len][postcard data]
     let bytes = std::fs::read(&path).expect("读取失败");
     assert!(bytes.len() > 4, "文件应包含长度前缀+数据");
-    let len = u32::from_le_bytes([
-        bytes[0], bytes[1], bytes[2], bytes[3],
-    ]) as usize;
+    let len = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
     assert_eq!(bytes.len(), 4 + len, "文件长度应等于 4+记录长度");
 
     // 反序列化验证特殊字段
     let entry: SagaJournalEntry =
-        pks_db::storage::binary_codec::pks_codec::deserialize(&bytes[4..])
-            .expect("反序列化失败");
+        pks_db::storage::binary_codec::pks_codec::deserialize(&bytes[4..]).expect("反序列化失败");
     assert_eq!(entry.step_name, "__completed__");
     assert_eq!(entry.step_index, usize::MAX);
     assert!(entry.success);

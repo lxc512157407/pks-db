@@ -1,6 +1,7 @@
 //! Build script: GLSL → SPIR-V 编译（gpu feature 启用时）
 //!
 //! 使用 naga（纯 Rust）编译 compute shader，无需 Vulkan SDK 或 C++ 编译器。
+//! 修复：2026-06-29 - 确保着色器修改后重新编译
 
 use std::env;
 use std::path::PathBuf;

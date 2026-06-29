@@ -5,12 +5,12 @@
 //! 包括正常路径、加密/非加密 tag 分支、空输入边界、超长错误路径，
 //! 并通过 decode_record round-trip 验证编码正确性。
 
+use pks_db::storage::bitcask::format::Record;
 use pks_db::storage::bitcask::format::{
     MAGIC, TAG_ENCRYPTED_BIT, TAG_INSERT, TAG_NAMESPACE, TAG_REMOVE, TAG_VLOG_INSERT,
     decode_record, encode_frame, encode_insert_payload, encode_namespace_payload,
     encode_remove_payload, encode_vlog_insert_payload,
 };
-use pks_db::storage::bitcask::format::Record;
 
 // ── encode_frame ─────────────────────────────────────────────────────────
 
@@ -72,7 +72,11 @@ fn encode_frame_empty_payload() {
     assert_eq!(payload_len, 0, "空 payload 的 payload_len 应为 0");
     // CRC32 仍然写入（非零，因为 MAGIC 和 len 字段参与哈希）
     let crc = u32::from_le_bytes(buf[8..12].try_into().unwrap());
-    assert_eq!(crc, crc32fast::hash(&buf[0..8]), "CRC 应覆盖 MAGIC+payload_len");
+    assert_eq!(
+        crc,
+        crc32fast::hash(&buf[0..8]),
+        "CRC 应覆盖 MAGIC+payload_len"
+    );
 }
 
 // ── encode_insert_payload ────────────────────────────────────────────────
@@ -92,14 +96,22 @@ fn encode_insert_payload_plain_layout() {
     assert_eq!(&payload[5..7], b"k1", "key 应匹配");
     assert_eq!(&payload[7..11], &2u32.to_le_bytes(), "value_len 应为 2");
     assert_eq!(&payload[11..13], b"v1", "value 应匹配");
-    assert_eq!(&payload[13..21], &0xDEAD_BEEFu64.to_le_bytes(), "expires_at 应匹配");
+    assert_eq!(
+        &payload[13..21],
+        &0xDEAD_BEEFu64.to_le_bytes(),
+        "expires_at 应匹配"
+    );
 }
 
 /// 验证加密 Insert payload 的 tag 高位被置 1
 #[test]
 fn encode_insert_payload_encrypted_sets_tag_bit() {
     let payload = encode_insert_payload(1, b"k", b"v", 0, true).expect("加密 Insert 编码失败");
-    assert_eq!(payload[0], TAG_INSERT | TAG_ENCRYPTED_BIT, "tag 应为 TAG_INSERT|TAG_ENCRYPTED_BIT");
+    assert_eq!(
+        payload[0],
+        TAG_INSERT | TAG_ENCRYPTED_BIT,
+        "tag 应为 TAG_INSERT|TAG_ENCRYPTED_BIT"
+    );
     assert_ne!(payload[0] & TAG_ENCRYPTED_BIT, 0, "加密位应被置 1");
 }
 
@@ -109,10 +121,16 @@ fn encode_insert_payload_roundtrip_via_decode() {
     let key = b"roundtrip-key";
     let value = b"roundtrip-value";
     let expires_at: u64 = 1_700_000_000;
-    let payload = encode_insert_payload(42, key, value, expires_at, false)
-        .expect("round-trip 编码失败");
+    let payload =
+        encode_insert_payload(42, key, value, expires_at, false).expect("round-trip 编码失败");
     match decode_record(&payload).expect("解码失败") {
-        Record::Insert { ns_id, key: k, value: v, expires_at: exp, encrypted } => {
+        Record::Insert {
+            ns_id,
+            key: k,
+            value: v,
+            expires_at: exp,
+            encrypted,
+        } => {
             assert_eq!(ns_id, 42, "ns_id 应还原");
             assert_eq!(k, key, "key 应还原");
             assert_eq!(v, value, "value 应还原");
@@ -126,7 +144,8 @@ fn encode_insert_payload_roundtrip_via_decode() {
 /// 验证加密 Insert round-trip 时 encrypted 标志被还原
 #[test]
 fn encode_insert_payload_encrypted_roundtrip() {
-    let payload = encode_insert_payload(7, b"ek", b"ev", 99, true).expect("加密 round-trip 编码失败");
+    let payload =
+        encode_insert_payload(7, b"ek", b"ev", 99, true).expect("加密 round-trip 编码失败");
     match decode_record(&payload).expect("解码失败") {
         Record::Insert { encrypted, .. } => assert!(encrypted, "encrypted 应为 true"),
         other => panic!("期望 Insert 记录，实际: {:?}", other),
@@ -137,7 +156,11 @@ fn encode_insert_payload_encrypted_roundtrip() {
 #[test]
 fn encode_insert_payload_zero_length_key_value() {
     let payload = encode_insert_payload(0, b"", b"", 0, false).expect("空 key/value 编码失败");
-    assert_eq!(payload.len(), 1 + 2 + 2 + 0 + 4 + 0 + 8, "空 key/value 应省略 body");
+    assert_eq!(
+        payload.len(),
+        1 + 2 + 2 + 0 + 4 + 0 + 8,
+        "空 key/value 应省略 body"
+    );
     let rec = decode_record(&payload).expect("解码失败");
     match rec {
         Record::Insert { key, value, .. } => {
@@ -156,7 +179,11 @@ fn encode_insert_payload_key_too_long() {
     assert!(result.is_err(), "超长 key 应返回错误");
     let err = result.unwrap_err();
     let msg = format!("{}", err);
-    assert!(msg.contains("key too long"), "错误消息应包含 'key too long'，实际: {}", msg);
+    assert!(
+        msg.contains("key too long"),
+        "错误消息应包含 'key too long'，实际: {}",
+        msg
+    );
 }
 
 // ── encode_remove_payload ────────────────────────────────────────────────
@@ -204,7 +231,11 @@ fn encode_remove_payload_key_too_long() {
     let result = encode_remove_payload(1, &too_long_key);
     assert!(result.is_err(), "超长 key 应返回错误");
     let msg = format!("{}", result.unwrap_err());
-    assert!(msg.contains("key too long"), "错误消息应包含 'key too long'，实际: {}", msg);
+    assert!(
+        msg.contains("key too long"),
+        "错误消息应包含 'key too long'，实际: {}",
+        msg
+    );
 }
 
 // ── encode_vlog_insert_payload ───────────────────────────────────────────
@@ -221,10 +252,26 @@ fn encode_vlog_insert_payload_layout() {
     assert_eq!(&payload[1..3], &0x1234u16.to_le_bytes(), "ns_id 应匹配");
     assert_eq!(&payload[3..5], &2u16.to_le_bytes(), "key_len 应为 2");
     assert_eq!(&payload[5..7], b"vk", "key 应匹配");
-    assert_eq!(&payload[7..9], &0xABu16.to_le_bytes(), "vlog_segment 应匹配");
-    assert_eq!(&payload[9..13], &0xCD_EFu32.to_le_bytes(), "vlog_offset 应匹配");
-    assert_eq!(&payload[13..17], &0x11_22_33u32.to_le_bytes(), "vlog_value_len 应匹配");
-    assert_eq!(&payload[17..25], &0xDEADu64.to_le_bytes(), "expires_at 应匹配");
+    assert_eq!(
+        &payload[7..9],
+        &0xABu16.to_le_bytes(),
+        "vlog_segment 应匹配"
+    );
+    assert_eq!(
+        &payload[9..13],
+        &0xCD_EFu32.to_le_bytes(),
+        "vlog_offset 应匹配"
+    );
+    assert_eq!(
+        &payload[13..17],
+        &0x11_22_33u32.to_le_bytes(),
+        "vlog_value_len 应匹配"
+    );
+    assert_eq!(
+        &payload[17..25],
+        &0xDEADu64.to_le_bytes(),
+        "expires_at 应匹配"
+    );
 }
 
 /// 验证 VLogInsert round-trip
@@ -233,7 +280,14 @@ fn encode_vlog_insert_payload_roundtrip_via_decode() {
     let payload = encode_vlog_insert_payload(3, b"bigval", 1, 0x1000, 0x2000, 1_800)
         .expect("VLogInsert round-trip 编码失败");
     match decode_record(&payload).expect("解码失败") {
-        Record::VLogInsert { ns_id, key, vlog_segment, vlog_offset, vlog_value_len, expires_at } => {
+        Record::VLogInsert {
+            ns_id,
+            key,
+            vlog_segment,
+            vlog_offset,
+            vlog_value_len,
+            expires_at,
+        } => {
             assert_eq!(ns_id, 3, "ns_id 应还原");
             assert_eq!(key, b"bigval", "key 应还原");
             assert_eq!(vlog_segment, 1, "vlog_segment 应还原");
@@ -248,8 +302,13 @@ fn encode_vlog_insert_payload_roundtrip_via_decode() {
 /// 验证 VLogInsert 空 key 边界
 #[test]
 fn encode_vlog_insert_payload_empty_key() {
-    let payload = encode_vlog_insert_payload(0, b"", 0, 0, 0, 0).expect("空 key VLogInsert 编码失败");
-    assert_eq!(payload.len(), 1 + 2 + 2 + 0 + 2 + 4 + 4 + 8, "空 key VLogInsert 长度应省略 key body");
+    let payload =
+        encode_vlog_insert_payload(0, b"", 0, 0, 0, 0).expect("空 key VLogInsert 编码失败");
+    assert_eq!(
+        payload.len(),
+        1 + 2 + 2 + 0 + 2 + 4 + 4 + 8,
+        "空 key VLogInsert 长度应省略 key body"
+    );
 }
 
 /// 验证 VLogInsert key 超长错误路径
@@ -259,7 +318,11 @@ fn encode_vlog_insert_payload_key_too_long() {
     let result = encode_vlog_insert_payload(1, &too_long_key, 0, 0, 0, 0);
     assert!(result.is_err(), "超长 key 应返回错误");
     let msg = format!("{}", result.unwrap_err());
-    assert!(msg.contains("key too long"), "错误消息应包含 'key too long'，实际: {}", msg);
+    assert!(
+        msg.contains("key too long"),
+        "错误消息应包含 'key too long'，实际: {}",
+        msg
+    );
 }
 
 // ── encode_namespace_payload ─────────────────────────────────────────────
@@ -270,7 +333,11 @@ fn encode_namespace_payload_empty_fields() {
     let payload = encode_namespace_payload(0x10, b"users", &[]).expect("Namespace 空字段编码失败");
     // [tag:1][ns_id:2][name_len:2][name:5][meta_len:2]
     // 当 indexed_fields 为空时，index_meta = Vec::new()（0 字节），meta_len=0
-    assert_eq!(payload.len(), 1 + 2 + 2 + 5 + 2, "Namespace 空字段 payload 长度应为 12");
+    assert_eq!(
+        payload.len(),
+        1 + 2 + 2 + 5 + 2,
+        "Namespace 空字段 payload 长度应为 12"
+    );
     assert_eq!(payload[0], TAG_NAMESPACE, "tag 应为 TAG_NAMESPACE");
     assert_eq!(&payload[1..3], &0x10u16.to_le_bytes(), "ns_id 应匹配");
     assert_eq!(&payload[3..5], &5u16.to_le_bytes(), "name_len 应为 5");
@@ -282,15 +349,20 @@ fn encode_namespace_payload_empty_fields() {
 #[test]
 fn encode_namespace_payload_with_fields() {
     let fields = vec!["id".to_string(), "name".to_string()];
-    let payload = encode_namespace_payload(1, b"docs", &fields).expect("Namespace 非空字段编码失败");
+    let payload =
+        encode_namespace_payload(1, b"docs", &fields).expect("Namespace 非空字段编码失败");
     assert_eq!(payload[0], TAG_NAMESPACE, "tag 应为 TAG_NAMESPACE");
-    let meta_len = u16::from_le_bytes(payload[1 + 2 + 2 + 4..1 + 2 + 2 + 4 + 2].try_into().unwrap());
+    let meta_len = u16::from_le_bytes(
+        payload[1 + 2 + 2 + 4..1 + 2 + 2 + 4 + 2]
+            .try_into()
+            .unwrap(),
+    );
     assert!(meta_len > 0, "meta_len 应大于 0（有字段）");
     // 验证 meta 是合法 JSON
     let meta_start = 1 + 2 + 2 + 4 + 2;
     let meta_end = meta_start + meta_len as usize;
-    let parsed: Vec<String> = serde_json::from_slice(&payload[meta_start..meta_end])
-        .expect("index_meta 应为合法 JSON");
+    let parsed: Vec<String> =
+        serde_json::from_slice(&payload[meta_start..meta_end]).expect("index_meta 应为合法 JSON");
     assert_eq!(parsed, fields, "解析出的 indexed_fields 应匹配");
 }
 
@@ -298,9 +370,14 @@ fn encode_namespace_payload_with_fields() {
 #[test]
 fn encode_namespace_payload_roundtrip_via_decode() {
     let fields = vec!["email".to_string(), "age".to_string()];
-    let payload = encode_namespace_payload(42, b"people", &fields).expect("Namespace round-trip 编码失败");
+    let payload =
+        encode_namespace_payload(42, b"people", &fields).expect("Namespace round-trip 编码失败");
     match decode_record(&payload).expect("解码失败") {
-        Record::Namespace { ns_id, name, indexed_fields } => {
+        Record::Namespace {
+            ns_id,
+            name,
+            indexed_fields,
+        } => {
             assert_eq!(ns_id, 42, "ns_id 应还原");
             assert_eq!(name, b"people", "name 应还原");
             assert_eq!(indexed_fields, fields, "indexed_fields 应还原");
@@ -312,9 +389,14 @@ fn encode_namespace_payload_roundtrip_via_decode() {
 /// 验证 Namespace round-trip（空 indexed_fields）
 #[test]
 fn encode_namespace_payload_roundtrip_empty_fields() {
-    let payload = encode_namespace_payload(5, b"empty", &[]).expect("Namespace 空 round-trip 编码失败");
+    let payload =
+        encode_namespace_payload(5, b"empty", &[]).expect("Namespace 空 round-trip 编码失败");
     match decode_record(&payload).expect("解码失败") {
-        Record::Namespace { ns_id, name, indexed_fields } => {
+        Record::Namespace {
+            ns_id,
+            name,
+            indexed_fields,
+        } => {
             assert_eq!(ns_id, 5, "ns_id 应还原");
             assert_eq!(name, b"empty", "name 应还原");
             assert!(indexed_fields.is_empty(), "indexed_fields 应为空");
@@ -330,7 +412,11 @@ fn encode_namespace_payload_name_too_long() {
     let result = encode_namespace_payload(1, &too_long_name, &[]);
     assert!(result.is_err(), "超长 name 应返回错误");
     let msg = format!("{}", result.unwrap_err());
-    assert!(msg.contains("namespace name too long"), "错误消息应包含 'namespace name too long'，实际: {}", msg);
+    assert!(
+        msg.contains("namespace name too long"),
+        "错误消息应包含 'namespace name too long'，实际: {}",
+        msg
+    );
 }
 
 // ── 跨函数综合场景 ───────────────────────────────────────────────────────
@@ -364,11 +450,21 @@ fn encode_frame_wraps_insert_payload_end_to_end() {
     let payload_start = 4 + 4;
     let payload_end = frame.len() - 4; // 跳过 CRC
     let extracted_payload = &frame[payload_start..payload_end];
-    assert_eq!(extracted_payload, payload.as_slice(), "帧内 payload 应与原始一致");
+    assert_eq!(
+        extracted_payload,
+        payload.as_slice(),
+        "帧内 payload 应与原始一致"
+    );
 
     // 解码 payload 应得到原始 Insert 记录
     match decode_record(extracted_payload).expect("帧内 payload 解码失败") {
-        Record::Insert { ns_id, key, value, expires_at, .. } => {
+        Record::Insert {
+            ns_id,
+            key,
+            value,
+            expires_at,
+            ..
+        } => {
             assert_eq!(ns_id, 100);
             assert_eq!(key, b"frame-key");
             assert_eq!(value, b"frame-value");

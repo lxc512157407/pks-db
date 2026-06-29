@@ -1,4 +1,4 @@
-//! pax_wal/types.rs 覆盖率测试
+﻿//! pax_wal/types.rs 覆盖率测试
 //!
 //! 覆盖 PaxWalEntry encode/decode roundtrip + PaxWalOp 变体 + ChangeNotification + ChangeSubscriber
 
@@ -35,7 +35,7 @@ fn pax_wal_insert_mixed_value_types_roundtrip() {
     fields.insert("name".into(), json!("Alice"));
     fields.insert("age".into(), json!(30));
     fields.insert("active".into(), json!(true));
-    fields.insert("score".into(), json!(3.14));
+    fields.insert("score".into(), json!(1.5));
     fields.insert("extra".into(), json!(null));
 
     let entry = PaxWalEntry {
@@ -51,7 +51,7 @@ fn pax_wal_insert_mixed_value_types_roundtrip() {
             assert_eq!(f.get("name").unwrap(), &json!("Alice"));
             assert_eq!(f.get("age").unwrap(), &json!(30));
             assert_eq!(f.get("active").unwrap(), &json!(true));
-            assert_eq!(f.get("score").unwrap(), &json!(3.14));
+            assert_eq!(f.get("score").unwrap(), &json!(1.5));
             assert_eq!(f.get("extra").unwrap(), &json!(null));
         }
         _ => panic!("应为 Insert"),
@@ -339,7 +339,7 @@ fn pax_wal_decode_truncated_tlen() {
 fn pax_wal_decode_table_len_exceeds_data() {
     let mut data = vec![0x10, 0x00]; // tlen=16
     data.extend_from_slice(&1i64.to_le_bytes()); // 假 key
-                                                 // table 内容不足 16 字节
+    // table 内容不足 16 字节
     let result = PaxWalEntry::decode(&data);
     assert!(result.is_err());
 }
@@ -360,7 +360,7 @@ fn pax_wal_decode_missing_op_tag() {
     // tlen=0 + key(8) = 10 字节，但无 op tag
     let mut data = vec![0x00, 0x00]; // tlen=0
     data.extend_from_slice(&0i64.to_le_bytes()); // key=0
-                                                 // 没有 op tag
+    // 没有 op tag
     let result = PaxWalEntry::decode(&data);
     assert!(result.is_err());
 }
@@ -408,7 +408,7 @@ fn pax_wal_decode_insert_truncated_value_tag() {
     data.extend_from_slice(&1u16.to_le_bytes()); // num_fields=1
     data.extend_from_slice(&1u16.to_le_bytes()); // name_len=1
     data.push(b'x'); // name="x"
-                     // 值 tag 缺失
+    // 值 tag 缺失
     let result = PaxWalEntry::decode(&data);
     assert!(result.is_err());
 }

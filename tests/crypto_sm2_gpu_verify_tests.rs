@@ -131,7 +131,10 @@ fn gpu_verify_r_zero_returns_false() {
     // Arrange
     let (kp, _, good_sigs) = make_valid_batch(2);
     let za = kp.za_default().expect("ZA 应成功").clone();
-    let invalid = Sm2Signature { r: U256::ZERO, s: U256::ONE };
+    let invalid = Sm2Signature {
+        r: U256::ZERO,
+        s: U256::ONE,
+    };
     let msgs: Vec<&[u8]> = vec![b"m1", b"m2", b"bad"];
     let sigs = vec![good_sigs[0].clone(), good_sigs[1].clone(), invalid];
 
@@ -149,7 +152,10 @@ fn gpu_verify_s_zero_returns_false() {
     // Arrange
     let (kp, _, good_sigs) = make_valid_batch(1);
     let za = kp.za_default().expect("ZA 应成功").clone();
-    let invalid = Sm2Signature { r: U256::ONE, s: U256::ZERO };
+    let invalid = Sm2Signature {
+        r: U256::ONE,
+        s: U256::ZERO,
+    };
     let msgs: Vec<&[u8]> = vec![b"m1", b"bad"];
     let sigs = vec![good_sigs[0].clone(), invalid];
 
@@ -168,7 +174,10 @@ fn gpu_verify_r_ge_n_returns_false() {
     let (kp, _, good_sigs) = make_valid_batch(1);
     let za = kp.za_default().expect("ZA 应成功").clone();
     let curve = Sm2Curve::params();
-    let invalid = Sm2Signature { r: curve.n, s: U256::ONE }; // r == n 不满足 r < n
+    let invalid = Sm2Signature {
+        r: curve.n,
+        s: U256::ONE,
+    }; // r == n 不满足 r < n
     let msgs: Vec<&[u8]> = vec![b"m1", b"bad"];
     let sigs = vec![good_sigs[0].clone(), invalid];
 
@@ -223,10 +232,7 @@ fn gpu_verify_matches_cpu_path() {
     let cpu_results = kp.batch_verify_same_pubkey(&msgs, &sigs);
 
     // Assert — 逐位一致
-    assert_eq!(
-        gpu_results, cpu_results,
-        "GPU 路径与 CPU 路径结果必须一致"
-    );
+    assert_eq!(gpu_results, cpu_results, "GPU 路径与 CPU 路径结果必须一致");
     // 确认不是"两者都错"：前 3 个 true，最后 1 个 false
     assert_eq!(gpu_results, vec![true, true, true, false]);
 }
@@ -237,7 +243,10 @@ fn gpu_verify_matches_cpu_path_with_r_zero() {
     // Arrange
     let (kp, _, good_sigs) = make_valid_batch(2);
     let za = kp.za_default().expect("ZA 应成功").clone();
-    let invalid = Sm2Signature { r: U256::ZERO, s: U256::ONE };
+    let invalid = Sm2Signature {
+        r: U256::ZERO,
+        s: U256::ONE,
+    };
     let msgs: Vec<&[u8]> = vec![b"m1", b"m2", b"bad"];
     let sigs = vec![good_sigs[0].clone(), good_sigs[1].clone(), invalid];
 

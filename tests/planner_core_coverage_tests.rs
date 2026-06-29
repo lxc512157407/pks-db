@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use dashmap::DashMap;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use pks_db::cache::PlanCache;
 use pks_db::entity::entity_def::EntityDef;
@@ -239,8 +239,7 @@ fn extract_tables_from_data_array_with_sql_string() {
 fn extract_tables_from_query_text_from_and_join() {
     let planner = make_planner();
     let mut req = make_req(DsqpOperation::Select, "users");
-    req.query_text =
-        Some("SELECT * FROM orders JOIN items ON orders.id = items.oid".into());
+    req.query_text = Some("SELECT * FROM orders JOIN items ON orders.id = items.oid".into());
     let plan = planner.plan(&req, None);
     assert!(plan.involved_tables.contains(&"orders".to_string()));
     assert!(plan.involved_tables.contains(&"items".to_string()));
@@ -453,10 +452,7 @@ fn indexed_fields_found_when_entity_has_indexed_field_in_filter() {
     let req = make_req_filters(
         DsqpOperation::Select,
         "users",
-        HashMap::from([(
-            "users".into(),
-            json!({"email": "a@b.com", "name": "Alice"}),
-        )]),
+        HashMap::from([("users".into(), json!({"email": "a@b.com", "name": "Alice"}))]),
     );
     let plan = planner.plan(&req, None);
     assert!(
@@ -540,10 +536,7 @@ fn zone_conditions_ignores_unknown_operator() {
     let req = make_req_filters(
         DsqpOperation::Select,
         "users",
-        HashMap::from([(
-            "users".into(),
-            json!({"age": {"$ne": 18}}),
-        )]),
+        HashMap::from([("users".into(), json!({"age": {"$ne": 18}}))]),
     );
     let plan = planner.plan(&req, Some(&region_mgr));
     // $ne 不在 $gt/$gte/$lt/$lte 中 → 无 zone condition → 返回全部 region
@@ -558,10 +551,7 @@ fn zone_conditions_ignores_non_numeric_values() {
     let req = make_req_filters(
         DsqpOperation::Select,
         "users",
-        HashMap::from([(
-            "users".into(),
-            json!({"name": {"$gt": "Alice"}}),
-        )]),
+        HashMap::from([("users".into(), json!({"name": {"$gt": "Alice"}}))]),
     );
     let plan = planner.plan(&req, Some(&region_mgr));
     // 字符串值 as_f64 → None → 无 zone condition

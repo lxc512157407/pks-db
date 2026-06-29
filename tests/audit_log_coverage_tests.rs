@@ -22,7 +22,7 @@
 //!   7. 全局 audit_log_count 反映写入
 
 use pks_db::protocol::audit_log::{
-    audit, audit_log_count, query_audit_log, AuditEntry, AuditLogBuffer,
+    AuditEntry, AuditLogBuffer, audit, audit_log_count, query_audit_log,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -189,18 +189,40 @@ fn audit_log_buffer_len_after_push() {
 #[test]
 fn audit_and_query_roundtrip() {
     let before = audit_log_count();
-    audit("agent-x", "delete", "test_tbl", &HashMap::new(), "success", 1, None, None);
+    audit(
+        "agent-x",
+        "delete",
+        "test_tbl",
+        &HashMap::new(),
+        "success",
+        1,
+        None,
+        None,
+    );
     let after = audit_log_count();
     assert!(after > before, "audit 后计数应增加");
     let entries = query_audit_log(100, Some("test_tbl"));
     assert!(!entries.is_empty());
-    assert!(entries.iter().any(|e| e.operation == "delete" && e.table == "test_tbl"));
+    assert!(
+        entries
+            .iter()
+            .any(|e| e.operation == "delete" && e.table == "test_tbl")
+    );
 }
 
 /// query_audit_log 无 table_filter 返回所有表。
 #[test]
 fn query_audit_log_without_table_filter() {
-    audit("a", "select", "multi_tbl", &HashMap::new(), "success", 0, None, None);
+    audit(
+        "a",
+        "select",
+        "multi_tbl",
+        &HashMap::new(),
+        "success",
+        0,
+        None,
+        None,
+    );
     let entries = query_audit_log(100, None);
     assert!(!entries.is_empty());
 }
@@ -210,6 +232,8 @@ fn query_audit_log_without_table_filter() {
 fn audit_log_count_consistent_with_query() {
     let count = audit_log_count();
     let entries = query_audit_log(100, None);
-    assert!(entries.len() as u64 <= count as u64 + 1,
-        "query 最多返回 count 条（可能因并行被截断）");
+    assert!(
+        entries.len() as u64 <= count as u64 + 1,
+        "query 最多返回 count 条（可能因并行被截断）"
+    );
 }

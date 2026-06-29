@@ -137,7 +137,8 @@ fn scan_all_field_names_correct() {
         .map(String::from)
         .collect();
     assert_eq!(
-        rows[0].field_names.as_ref(), &expected,
+        rows[0].field_names.as_ref(),
+        &expected,
         "field_names 应与 entity 定义一致"
     );
 }
@@ -168,7 +169,11 @@ fn scan_projected_single_field() {
 
     let rows = table.scan_projected(&["name".into()]);
     assert_eq!(rows.len(), 2, "应返回 2 行");
-    assert_eq!(rows[0].field_names.as_ref(), &vec!["name".to_string()], "投影后 field_names 应仅含 name");
+    assert_eq!(
+        rows[0].field_names.as_ref(),
+        &vec!["name".to_string()],
+        "投影后 field_names 应仅含 name"
+    );
 }
 
 /// 多列投影 — 返回指定列子集。
@@ -180,7 +185,11 @@ fn scan_projected_multi_fields() {
 
     let rows = table.scan_projected(&["name".into(), "age".into()]);
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].field_names.as_ref(), &vec!["name".to_string(), "age".to_string()], "投影字段顺序一致");
+    assert_eq!(
+        rows[0].field_names.as_ref(),
+        &vec!["name".to_string(), "age".to_string()],
+        "投影字段顺序一致"
+    );
 }
 
 /// 不存在的字段投影 — 被过滤掉，结果行值可能为 Null。

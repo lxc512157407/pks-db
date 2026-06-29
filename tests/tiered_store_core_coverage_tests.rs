@@ -154,7 +154,10 @@ fn hot_over_budget_detects_overflow() {
     let mut store = TieredStore::new(small_budget_config());
     assert!(!store.hot_over_budget(), "空 store 不超预算");
     store.register_hot(1, 150); // 150 > 100 budget
-    assert!(store.hot_over_budget(), "注册 150 字节超过 100 预算应返回 true");
+    assert!(
+        store.hot_over_budget(),
+        "注册 150 字节超过 100 预算应返回 true"
+    );
 }
 
 /// 验证 warm_over_budget 在默认配置下不超
@@ -297,7 +300,11 @@ fn demote_block_moves_to_warm() {
     store.register_hot(1, 100);
     let columns = vec![make_column_block(&[1, 2, 3])];
     store.demote_block(1, vec![1, 2, 3], vec![false, false, false], 3, &columns);
-    assert_eq!(store.tier_of(1), Tier::Warm, "demote_block 后块应在 Warm 层");
+    assert_eq!(
+        store.tier_of(1),
+        Tier::Warm,
+        "demote_block 后块应在 Warm 层"
+    );
     let s = store.stats();
     assert_eq!(s.hot_blocks, 0, "Hot 层应空");
     assert_eq!(s.warm_blocks, 1, "Warm 层应有 1 块");
@@ -324,7 +331,10 @@ fn evict_one_moves_warm_to_cold() {
 #[test]
 fn evict_one_on_empty_warm_returns_none() {
     let mut store = TieredStore::with_default();
-    assert!(store.evict_one().is_none(), "warm 空 时 evict_one 应返回 None");
+    assert!(
+        store.evict_one().is_none(),
+        "warm 空 时 evict_one 应返回 None"
+    );
     assert!(store.evict_one().is_none(), "再次调用仍应返回 None");
 }
 
@@ -366,7 +376,10 @@ fn promote_block_returns_data_and_tier() {
 #[test]
 fn promote_block_nonexistent_returns_none() {
     let mut store = TieredStore::with_default();
-    assert!(store.promote_block(999).is_none(), "晋升不存在的块应返回 None");
+    assert!(
+        store.promote_block(999).is_none(),
+        "晋升不存在的块应返回 None"
+    );
 }
 
 // ── stats 测试 ──────────────────────────────────────────────────────────
@@ -377,7 +390,10 @@ fn stats_summary_formats_correctly() {
     let mut store = TieredStore::with_default();
     store.register_hot(1, 1024 * 1024); // 1MB
     let summary = store.stats_summary();
-    assert!(summary.contains("TieredStore"), "summary 应包含 'TieredStore'");
+    assert!(
+        summary.contains("TieredStore"),
+        "summary 应包含 'TieredStore'"
+    );
     assert!(summary.contains("Hot"), "summary 应包含 'Hot'");
     assert!(summary.contains("1 blocks"), "summary 应显示 1 个 hot 块");
 }
@@ -443,7 +459,19 @@ fn warm_lru_order_after_multiple_demotes() {
     store.demote_block(3, vec![0], vec![false], 1, &cols);
 
     // warm LRU 顺序：head=1→2→3=tail（按降级顺序）
-    assert_eq!(store.evict_one().map(|w| w.block_idx), Some(1), "warm head 应为块 1");
-    assert_eq!(store.evict_one().map(|w: WarmBlock| w.block_idx), Some(2), "接着淘汰块 2");
-    assert_eq!(store.evict_one().map(|w: WarmBlock| w.block_idx), Some(3), "最后淘汰块 3");
+    assert_eq!(
+        store.evict_one().map(|w| w.block_idx),
+        Some(1),
+        "warm head 应为块 1"
+    );
+    assert_eq!(
+        store.evict_one().map(|w: WarmBlock| w.block_idx),
+        Some(2),
+        "接着淘汰块 2"
+    );
+    assert_eq!(
+        store.evict_one().map(|w: WarmBlock| w.block_idx),
+        Some(3),
+        "最后淘汰块 3"
+    );
 }

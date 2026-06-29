@@ -6,9 +6,7 @@
 //! - extract（共现窗口 + 模式匹配 + 去重）
 //! - extract_batch（多文档）
 
-use pks_db::storage::graph_rag::{
-    EntityExtractor, ExtractedTriple, ExtractorConfig,
-};
+use pks_db::storage::graph_rag::{EntityExtractor, ExtractedTriple, ExtractorConfig};
 
 // ═══════════════════════════════════════════════════════════════
 // ExtractorConfig
@@ -89,7 +87,10 @@ fn extract_two_words_cooccurrence() {
     let first = &co_occurs[0];
     assert_eq!(first.subject, "alice");
     assert_eq!(first.object, "bob");
-    assert!((first.confidence - 1.0).abs() < f64::EPSILON, "距离 1 → 置信度 1.0");
+    assert!(
+        (first.confidence - 1.0).abs() < f64::EPSILON,
+        "距离 1 → 置信度 1.0"
+    );
 }
 
 /// 窗口外不生成共现
@@ -157,10 +158,7 @@ fn extract_cooccurrence_skips_identical_tokens() {
 fn extract_pattern_is_a_b() {
     let e = EntityExtractor::with_default();
     let triples = e.extract("docker is container", None);
-    let pattern: Vec<_> = triples
-        .iter()
-        .filter(|t| t.predicate == "is")
-        .collect();
+    let pattern: Vec<_> = triples.iter().filter(|t| t.predicate == "is").collect();
     assert!(!pattern.is_empty(), "应匹配 'is' 模式");
     assert_eq!(pattern[0].subject, "docker");
     assert_eq!(pattern[0].object, "container");
@@ -172,7 +170,10 @@ fn extract_pattern_is_a_b() {
 fn extract_pattern_contains() {
     let e = EntityExtractor::with_default();
     let triples = e.extract("box contains treasure", None);
-    let pattern: Vec<_> = triples.iter().filter(|t| t.predicate == "contains").collect();
+    let pattern: Vec<_> = triples
+        .iter()
+        .filter(|t| t.predicate == "contains")
+        .collect();
     assert!(!pattern.is_empty());
     assert_eq!(pattern[0].subject, "box");
     assert_eq!(pattern[0].object, "treasure");
@@ -274,8 +275,14 @@ fn extract_batch_multiple_docs() {
     let triples = e.extract_batch(&docs);
     assert!(!triples.is_empty());
     // 验证 doc_id 分配
-    let doc1: Vec<_> = triples.iter().filter(|t| t.source_doc_id == Some(1)).collect();
-    let doc2: Vec<_> = triples.iter().filter(|t| t.source_doc_id == Some(2)).collect();
+    let doc1: Vec<_> = triples
+        .iter()
+        .filter(|t| t.source_doc_id == Some(1))
+        .collect();
+    let doc2: Vec<_> = triples
+        .iter()
+        .filter(|t| t.source_doc_id == Some(2))
+        .collect();
     assert!(!doc1.is_empty());
     assert!(!doc2.is_empty());
 }

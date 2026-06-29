@@ -53,14 +53,15 @@ fn dsqp_warning_fields_none_is_valid() {
 fn ambiguous_field_generates_correct_code_and_table_dot_field() {
     let w = DsqpWarning::ambiguous_field("name", &["users", "orders"]);
     assert_eq!(w.code, "AMBIGUOUS_FIELD");
-    assert!(w.message.contains("name"), "消息应包含字段名, 实际: {}", w.message);
+    assert!(
+        w.message.contains("name"),
+        "消息应包含字段名, 实际: {}",
+        w.message
+    );
     assert!(w.message.contains("多个表"), "消息应提示多表歧义");
     assert_eq!(
         w.fields,
-        Some(vec![
-            "users.name".to_string(),
-            "orders.name".to_string()
-        ])
+        Some(vec!["users.name".to_string(), "orders.name".to_string()])
     );
 }
 
@@ -88,7 +89,11 @@ fn ambiguous_field_empty_tables_yields_empty_fields_vec() {
 fn result_truncated_generates_correct_code_and_message() {
     let w = DsqpWarning::result_truncated(500);
     assert_eq!(w.code, "RESULT_TRUNCATED");
-    assert!(w.message.contains("500"), "消息应包含 limit 值, 实际: {}", w.message);
+    assert!(
+        w.message.contains("500"),
+        "消息应包含 limit 值, 实际: {}",
+        w.message
+    );
     assert!(w.message.contains("截断"), "消息应提示截断");
     assert_eq!(w.fields, None, "result_truncated 不应设置 fields");
 }
@@ -157,5 +162,8 @@ fn debug_contains_code_and_message() {
 fn debug_fields_none_output() {
     let w = DsqpWarning::result_truncated(10);
     let s = format!("{:?}", w);
-    assert!(s.contains("None") || s.contains("fields"), "Debug 应处理 None fields");
+    assert!(
+        s.contains("None") || s.contains("fields"),
+        "Debug 应处理 None fields"
+    );
 }

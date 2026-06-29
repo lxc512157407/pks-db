@@ -160,8 +160,7 @@ fn fast_scan_values_v2_all_nulls() {
     let fn_names = make_field_names();
     let bitmap = 0u64;
 
-    let row = fast_scan_values_v2(77, &bitmap.to_le_bytes(), &fn_names)
-        .expect("应成功解码");
+    let row = fast_scan_values_v2(77, &bitmap.to_le_bytes(), &fn_names).expect("应成功解码");
 
     assert_eq!(row.key, 77);
     assert_eq!(row.values.len(), 4);
@@ -181,8 +180,7 @@ fn fast_scan_values_v2_partial_fields() {
     let city_val = CompactValue::from("SF");
     data.extend(encode_v2_value(&city_val));
 
-    let row = fast_scan_values_v2(123, &data, &fn_names)
-        .expect("应成功解码");
+    let row = fast_scan_values_v2(123, &data, &fn_names).expect("应成功解码");
 
     assert_eq!(row.key, 123);
     assert_eq!(row.values.len(), 4);
@@ -202,12 +200,13 @@ fn fast_scan_values_v2_projected_data_too_short_returns_none() {
     let projected_fn = Arc::new(vec!["name".to_string()]);
     let field_indices = &[1];
 
-    assert!(fast_scan_values_v2_projected(
-        1, &[], &full_fn, field_indices, &projected_fn
-    ).is_none());
-    assert!(fast_scan_values_v2_projected(
-        1, &[1, 2, 3], &full_fn, field_indices, &projected_fn
-    ).is_none());
+    assert!(
+        fast_scan_values_v2_projected(1, &[], &full_fn, field_indices, &projected_fn).is_none()
+    );
+    assert!(
+        fast_scan_values_v2_projected(1, &[1, 2, 3], &full_fn, field_indices, &projected_fn)
+            .is_none()
+    );
 }
 
 #[test]
@@ -227,9 +226,8 @@ fn fast_scan_values_v2_projected_select_single_field() {
     // city (skip: not in projection)
     data.extend(encode_v2_value(&CompactValue::from("NYC")));
 
-    let row = fast_scan_values_v2_projected(
-        42, &data, &full_fn, field_indices, &projected_fn
-    ).expect("应成功解码");
+    let row = fast_scan_values_v2_projected(42, &data, &full_fn, field_indices, &projected_fn)
+        .expect("应成功解码");
 
     assert_eq!(row.key, 42);
     assert_eq!(row.values.len(), 1);
@@ -255,9 +253,8 @@ fn fast_scan_values_v2_projected_select_multiple_fields() {
     // city
     data.extend(encode_v2_value(&CompactValue::from("LA")));
 
-    let row = fast_scan_values_v2_projected(
-        100, &data, &full_fn, field_indices, &projected_fn
-    ).expect("应成功解码");
+    let row = fast_scan_values_v2_projected(100, &data, &full_fn, field_indices, &projected_fn)
+        .expect("应成功解码");
 
     assert_eq!(row.key, 100);
     assert_eq!(row.values.len(), 2);
@@ -280,9 +277,8 @@ fn fast_scan_values_v2_projected_field_outside_64bit_range() {
     // f1
     data.extend(encode_v2_value(&CompactValue::from(20i64)));
 
-    let row = fast_scan_values_v2_projected(
-        1, &data, &full_fn, field_indices, &projected_fn
-    ).expect("应成功解码");
+    let row = fast_scan_values_v2_projected(1, &data, &full_fn, field_indices, &projected_fn)
+        .expect("应成功解码");
 
     // 仅 f0 被包含，f1 索引 65 超出 64 位范围不处理
     assert_eq!(row.key, 1);
@@ -300,9 +296,7 @@ fn deserialize_row_projected_opt_empty_bytes_returns_none() {
     let projected_fn = Arc::new(vec!["name".to_string()]);
     let field_indices = &[1];
 
-    assert!(deserialize_row_projected_opt(
-        &[], &full_fn, field_indices, &projected_fn
-    ).is_none());
+    assert!(deserialize_row_projected_opt(&[], &full_fn, field_indices, &projected_fn).is_none());
 }
 
 #[test]
@@ -311,9 +305,9 @@ fn deserialize_row_projected_opt_unknown_format_returns_none() {
     let projected_fn = Arc::new(vec!["name".to_string()]);
     let field_indices = &[1];
 
-    assert!(deserialize_row_projected_opt(
-        &[0xFF], &full_fn, field_indices, &projected_fn
-    ).is_none());
+    assert!(
+        deserialize_row_projected_opt(&[0xFF], &full_fn, field_indices, &projected_fn).is_none()
+    );
 }
 
 #[test]
@@ -325,9 +319,9 @@ fn deserialize_row_projected_opt_v2_format_too_short_returns_none() {
     // FORMAT_V2 + key(8B) = 9B，但需要 > 9B 才能有 bitmap
     let mut bytes = vec![FORMAT_V2];
     bytes.extend_from_slice(&42i64.to_le_bytes());
-    assert!(deserialize_row_projected_opt(
-        &bytes, &full_fn, field_indices, &projected_fn
-    ).is_none());
+    assert!(
+        deserialize_row_projected_opt(&bytes, &full_fn, field_indices, &projected_fn).is_none()
+    );
 }
 
 #[test]
@@ -350,9 +344,8 @@ fn deserialize_row_projected_opt_v2_success() {
     // city
     bytes.extend(encode_v2_value(&CompactValue::from("SF")));
 
-    let row = deserialize_row_projected_opt(
-        &bytes, &full_fn, field_indices, &projected_fn
-    ).expect("应成功解码");
+    let row = deserialize_row_projected_opt(&bytes, &full_fn, field_indices, &projected_fn)
+        .expect("应成功解码");
 
     assert_eq!(row.key, key);
     assert_eq!(row.values.len(), 1);
@@ -368,9 +361,9 @@ fn deserialize_row_projected_opt_bincode_format_too_short_returns_none() {
     // FORMAT_BINCODE + key(8B) = 9B，但需要 > 13B
     let mut bytes = vec![FORMAT_BINCODE];
     bytes.extend_from_slice(&42i64.to_le_bytes());
-    assert!(deserialize_row_projected_opt(
-        &bytes, &full_fn, field_indices, &projected_fn
-    ).is_none());
+    assert!(
+        deserialize_row_projected_opt(&bytes, &full_fn, field_indices, &projected_fn).is_none()
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -392,8 +385,7 @@ fn fast_scan_values_v2_64th_field_index_boundary() {
     // 该字段的值
     data.extend(encode_v2_value(&CompactValue::from(999i64)));
 
-    let row = fast_scan_values_v2(1, &data, &fn_names)
-        .expect("应成功解码");
+    let row = fast_scan_values_v2(1, &data, &fn_names).expect("应成功解码");
 
     assert_eq!(row.key, 1);
     assert_eq!(row.values.len(), 64);
@@ -403,7 +395,10 @@ fn fast_scan_values_v2_64th_field_index_boundary() {
 
     // 其余字段应为 Null
     for i in 0..63 {
-        assert!(matches!(row.values[i], CompactValue::Null),
-            "字段 {} 应为 Null", i);
+        assert!(
+            matches!(row.values[i], CompactValue::Null),
+            "字段 {} 应为 Null",
+            i
+        );
     }
 }

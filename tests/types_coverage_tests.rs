@@ -30,7 +30,10 @@ use std::collections::HashMap;
 /// limit 和 offset 字段可构造与读取。
 #[test]
 fn pagination_constructs_with_limit_and_offset() {
-    let p = Pagination { limit: 100, offset: 20 };
+    let p = Pagination {
+        limit: 100,
+        offset: 20,
+    };
     assert_eq!(p.limit, 100);
     assert_eq!(p.offset, 20);
 }
@@ -38,14 +41,20 @@ fn pagination_constructs_with_limit_and_offset() {
 /// offset=0 是合法默认值。
 #[test]
 fn pagination_offset_zero() {
-    let p = Pagination { limit: 1, offset: 0 };
+    let p = Pagination {
+        limit: 1,
+        offset: 0,
+    };
     assert_eq!(p.offset, 0);
 }
 
 /// Clone 后修改不影响原始。
 #[test]
 fn pagination_clone_independence() {
-    let original = Pagination { limit: 50, offset: 0 };
+    let original = Pagination {
+        limit: 50,
+        offset: 0,
+    };
     let mut cloned = original.clone();
     cloned.limit = 999;
     assert_eq!(original.limit, 50);
@@ -80,7 +89,10 @@ fn sort_direction_clone_preserves_value() {
 /// field 和 direction 可构造与读取。
 #[test]
 fn order_by_constructs_with_field_and_direction() {
-    let o = OrderBy { field: "name".to_string(), direction: SortDirection::Desc };
+    let o = OrderBy {
+        field: "name".to_string(),
+        direction: SortDirection::Desc,
+    };
     assert_eq!(o.field, "name");
     assert_eq!(o.direction, SortDirection::Desc);
 }
@@ -88,7 +100,10 @@ fn order_by_constructs_with_field_and_direction() {
 /// 默认 direction 为 Asc。
 #[test]
 fn order_by_default_direction_is_asc() {
-    let o = OrderBy { field: "x".to_string(), direction: SortDirection::Asc };
+    let o = OrderBy {
+        field: "x".to_string(),
+        direction: SortDirection::Asc,
+    };
     assert_eq!(o.direction, SortDirection::Asc);
 }
 
@@ -121,10 +136,19 @@ fn update_operation_set_carries_value() {
 /// Add/Sub/Mul/Div 携带 f64。
 #[test]
 fn update_operation_arithmetic_variants_carry_f64() {
-    assert!(matches!(UpdateOperation::Add(2.0), UpdateOperation::Add(n) if (n - 2.0).abs() < f64::EPSILON));
-    assert!(matches!(UpdateOperation::Sub(1.0), UpdateOperation::Sub(n) if (n - 1.0).abs() < f64::EPSILON));
-    assert!(matches!(UpdateOperation::Mul(3.0), UpdateOperation::Mul(n) if (n - 3.0).abs() < f64::EPSILON));
-    assert_eq!(matches!(UpdateOperation::Div(4.0), UpdateOperation::Div(_)), true);
+    assert!(
+        matches!(UpdateOperation::Add(2.0), UpdateOperation::Add(n) if (n - 2.0).abs() < f64::EPSILON)
+    );
+    assert!(
+        matches!(UpdateOperation::Sub(1.0), UpdateOperation::Sub(n) if (n - 1.0).abs() < f64::EPSILON)
+    );
+    assert!(
+        matches!(UpdateOperation::Mul(3.0), UpdateOperation::Mul(n) if (n - 3.0).abs() < f64::EPSILON)
+    );
+    assert_eq!(
+        matches!(UpdateOperation::Div(4.0), UpdateOperation::Div(_)),
+        true
+    );
 }
 
 // =============================================================================
@@ -135,7 +159,10 @@ fn update_operation_arithmetic_variants_carry_f64() {
 #[test]
 fn aggregate_function_variants_and_equality() {
     assert_eq!(AggregateFunction::Count, AggregateFunction::Count);
-    assert_eq!(AggregateFunction::CountDistinct, AggregateFunction::CountDistinct);
+    assert_eq!(
+        AggregateFunction::CountDistinct,
+        AggregateFunction::CountDistinct
+    );
     assert_eq!(AggregateFunction::Sum, AggregateFunction::Sum);
     assert_eq!(AggregateFunction::Avg, AggregateFunction::Avg);
     assert_eq!(AggregateFunction::Max, AggregateFunction::Max);

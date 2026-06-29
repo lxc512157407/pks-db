@@ -60,7 +60,10 @@ fn batch_distance_small_batch_uses_cpu_path() {
     let result = router.batch_distance_with_threshold(&query, &data, 2);
     assert_eq!(result.len(), 2, "应有 2 个距离值");
     assert!(result[0].abs() < 1e-6, "第一个距离应为 0");
-    assert!((result[1] - 2.0_f32.sqrt()).abs() < 1e-6, "第二个距离应为 sqrt(2)");
+    assert!(
+        (result[1] - 2.0_f32.sqrt()).abs() < 1e-6,
+        "第二个距离应为 sqrt(2)"
+    );
 }
 
 /// 大数据量（超过 GPU 阈值但无 GPU）应回退 CPU 路径。
@@ -70,10 +73,12 @@ fn batch_distance_large_batch_falls_back_to_cpu() {
     let dim = 4_usize;
     let count = 10_000;
     let query = vec![1.0; dim];
-    let data: Vec<f32> = (0..count).flat_map(|i| {
-        let base = i as f32;
-        vec![base, base + 1.0, base + 2.0, base + 3.0]
-    }).collect();
+    let data: Vec<f32> = (0..count)
+        .flat_map(|i| {
+            let base = i as f32;
+            vec![base, base + 1.0, base + 2.0, base + 3.0]
+        })
+        .collect();
     let result = router.batch_distance_with_threshold(&query, &data, dim);
     assert_eq!(result.len(), count);
     assert!(result.iter().all(|v| v.is_finite()));
@@ -143,7 +148,10 @@ fn scan_filter_string_in_includes_targets() {
     let col = ColumnFilterInput {
         column: "name".into(),
         values: vec![0.0; 4],
-        op: FilterOp::In(vec![FilterValue::Str("a".into()), FilterValue::Str("c".into())]),
+        op: FilterOp::In(vec![
+            FilterValue::Str("a".into()),
+            FilterValue::Str("c".into()),
+        ]),
         str_values: Some(vec!["a".into(), "b".into(), "c".into(), "d".into()]),
     };
     let result = router.scan_filter_with_threshold(&[col], 4);
@@ -194,7 +202,12 @@ fn scan_filter_multi_column_and_semantics() {
         column: "name".into(),
         values: vec![0.0; 4],
         op: FilterOp::Ne(FilterValue::Str("bob".into())),
-        str_values: Some(vec!["alice".into(), "bob".into(), "alice".into(), "bob".into()]),
+        str_values: Some(vec![
+            "alice".into(),
+            "bob".into(),
+            "alice".into(),
+            "bob".into(),
+        ]),
     };
     let result = router.scan_filter_with_threshold(&[col1, col2], 4);
     assert_eq!(result.count, 1);
@@ -206,32 +219,65 @@ fn scan_filter_multi_column_and_semantics() {
 fn scan_filter_numeric_all_operators() {
     let router = GpuExecutorRouter::new();
     let mk = |op: FilterOp, values: Vec<f64>| ColumnFilterInput {
-        column: "v".into(), values, op, str_values: None,
+        column: "v".into(),
+        values,
+        op,
+        str_values: None,
     };
     // Eq
     let col = mk(FilterOp::Eq(FilterValue::Int(2)), vec![1.0, 2.0, 3.0]);
-    assert_eq!(router.scan_filter_with_threshold(&[col], 3).row_indices, vec![1]);
+    assert_eq!(
+        router.scan_filter_with_threshold(&[col], 3).row_indices,
+        vec![1]
+    );
     // Ne
     let col = mk(FilterOp::Ne(FilterValue::Int(2)), vec![1.0, 2.0, 3.0]);
-    assert_eq!(router.scan_filter_with_threshold(&[col], 3).row_indices, vec![0, 2]);
+    assert_eq!(
+        router.scan_filter_with_threshold(&[col], 3).row_indices,
+        vec![0, 2]
+    );
     // Gt
     let col = mk(FilterOp::Gt(FilterValue::Float(2.0)), vec![1.0, 2.0, 3.0]);
-    assert_eq!(router.scan_filter_with_threshold(&[col], 3).row_indices, vec![2]);
+    assert_eq!(
+        router.scan_filter_with_threshold(&[col], 3).row_indices,
+        vec![2]
+    );
     // Ge
     let col = mk(FilterOp::Ge(FilterValue::Float(2.0)), vec![1.0, 2.0, 3.0]);
-    assert_eq!(router.scan_filter_with_threshold(&[col], 3).row_indices, vec![1, 2]);
+    assert_eq!(
+        router.scan_filter_with_threshold(&[col], 3).row_indices,
+        vec![1, 2]
+    );
     // Lt
     let col = mk(FilterOp::Lt(FilterValue::Float(2.0)), vec![1.0, 2.0, 3.0]);
-    assert_eq!(router.scan_filter_with_threshold(&[col], 3).row_indices, vec![0]);
+    assert_eq!(
+        router.scan_filter_with_threshold(&[col], 3).row_indices,
+        vec![0]
+    );
     // Le
     let col = mk(FilterOp::Le(FilterValue::Float(2.0)), vec![1.0, 2.0, 3.0]);
-    assert_eq!(router.scan_filter_with_threshold(&[col], 3).row_indices, vec![0, 1]);
+    assert_eq!(
+        router.scan_filter_with_threshold(&[col], 3).row_indices,
+        vec![0, 1]
+    );
     // Range
-    let col = mk(FilterOp::Range(FilterValue::Float(2.0), FilterValue::Float(3.0)), vec![1.0, 2.0, 3.0, 4.0]);
-    assert_eq!(router.scan_filter_with_threshold(&[col], 4).row_indices, vec![1, 2]);
+    let col = mk(
+        FilterOp::Range(FilterValue::Float(2.0), FilterValue::Float(3.0)),
+        vec![1.0, 2.0, 3.0, 4.0],
+    );
+    assert_eq!(
+        router.scan_filter_with_threshold(&[col], 4).row_indices,
+        vec![1, 2]
+    );
     // In
-    let col = mk(FilterOp::In(vec![FilterValue::Int(2), FilterValue::Int(4)]), vec![1.0, 2.0, 3.0, 4.0]);
-    assert_eq!(router.scan_filter_with_threshold(&[col], 4).row_indices, vec![1, 3]);
+    let col = mk(
+        FilterOp::In(vec![FilterValue::Int(2), FilterValue::Int(4)]),
+        vec![1.0, 2.0, 3.0, 4.0],
+    );
+    assert_eq!(
+        router.scan_filter_with_threshold(&[col], 4).row_indices,
+        vec![1, 3]
+    );
 }
 
 /// 数值列长度不匹配应跳过该列。
@@ -329,8 +375,16 @@ fn batch_insert_multiple_rows_and_columns() {
 #[test]
 fn cpu_executor_bm25_empty_returns_empty() {
     let exec = CpuExecutor;
-    let input = Bm25BatchInput { tf: vec![], doc_len: vec![] };
-    let params = Bm25BatchParams { k1: 1.5, b: 0.75, avgdl: 100.0, idf: 1.0 };
+    let input = Bm25BatchInput {
+        tf: vec![],
+        doc_len: vec![],
+    };
+    let params = Bm25BatchParams {
+        k1: 1.5,
+        b: 0.75,
+        avgdl: 100.0,
+        idf: 1.0,
+    };
     let result = exec.batch_bm25_score(&input, &params);
     assert!(result.is_empty());
 }

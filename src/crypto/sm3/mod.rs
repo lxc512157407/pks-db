@@ -10,6 +10,7 @@
 mod core;
 mod hash;
 mod hash_helpers;
+mod optimization;
 
 /// SM3 哈希计算实例
 pub use hash::Sm3Hash;

@@ -1,4 +1,4 @@
-//! columnar_store::types 模块 AAA 精确断言测试（铁律 16/17）
+﻿//! columnar_store::types 模块 AAA 精确断言测试（铁律 16/17）
 //!
 //! 覆盖：
 //! - ColumnValue 5 个转换方法（as_i64/as_f64/as_str/as_bool/is_null）全分支
@@ -38,7 +38,7 @@ fn as_i64_returns_none_for_non_int64_variants() {
 #[test]
 fn as_f64_returns_some_for_float64() {
     // Arrange + Act + Assert
-    assert_eq!(ColumnValue::Float64(3.14).as_f64(), Some(3.14));
+    assert_eq!(ColumnValue::Float64(1.5).as_f64(), Some(1.5));
 }
 
 #[test]

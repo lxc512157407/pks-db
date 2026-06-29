@@ -37,11 +37,7 @@ fn make_backend_with_table(table: &str) -> BitcaskBackend {
 fn insert_items(backend: &BitcaskBackend, table: &str, keys: &[i64]) {
     for &key in keys {
         backend
-            .insert(
-                table,
-                key,
-                HashMap::from([("value".into(), json!(key))]),
-            )
+            .insert(table, key, HashMap::from([("value".into(), json!(key))]))
             .expect("insert 失败");
     }
 }
@@ -105,9 +101,7 @@ fn count_nonexistent_table_returns_error() {
 fn list_tables_returns_single_created_table() {
     let backend = make_backend_with_table("only_one");
 
-    let tables = backend
-        .list_tables()
-        .expect("list_tables 失败");
+    let tables = backend.list_tables().expect("list_tables 失败");
 
     assert_eq!(tables, vec!["only_one"], "仅创建 1 张表应只返回该表名");
 }
@@ -125,9 +119,7 @@ fn list_tables_returns_all_created_tables() {
             .expect("create_table 失败");
     }
 
-    let mut tables = backend
-        .list_tables()
-        .expect("list_tables 失败");
+    let mut tables = backend.list_tables().expect("list_tables 失败");
     tables.sort();
 
     assert_eq!(
@@ -142,9 +134,7 @@ fn list_tables_returns_all_created_tables() {
 fn list_tables_returns_empty_for_fresh_backend() {
     let backend = BitcaskBackend::open_memory().expect("open_memory 失败");
 
-    let tables = backend
-        .list_tables()
-        .expect("list_tables 失败");
+    let tables = backend.list_tables().expect("list_tables 失败");
 
     assert!(
         tables.is_empty(),
@@ -200,11 +190,7 @@ fn scan_range_empty_interval_returns_nothing() {
 
     let rows = backend.scan_range("items", 2, 2).expect("scan_range 失败");
 
-    assert!(
-        rows.is_empty(),
-        "半开区间 [2,2) 应为空，实际: {:?}",
-        rows
-    );
+    assert!(rows.is_empty(), "半开区间 [2,2) 应为空，实际: {:?}", rows);
 }
 
 /// scan_range 起点大于终点时返回空（数学上无效区间）
@@ -275,7 +261,9 @@ fn scan_range_single_match_preserves_value() {
     let backend = make_backend_with_table("items");
     insert_items(&backend, "items", &[10, 20, 30]);
 
-    let rows = backend.scan_range("items", 20, 21).expect("scan_range 失败");
+    let rows = backend
+        .scan_range("items", 20, 21)
+        .expect("scan_range 失败");
 
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].key, 20);

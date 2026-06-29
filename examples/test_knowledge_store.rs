@@ -20,7 +20,7 @@
 //! ```
 
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::{PksError, DsqpOperation, DsqpRequest, PksDb, PksResult};
+use pks_db::{DsqpOperation, DsqpRequest, PksDb, PksError, PksResult};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -119,34 +119,98 @@ fn all_entities() -> Vec<EntityDef> {
         entity_def(
             T_SOURCE_FILES,
             &[
-                Spec { name: "file_path", ftype: FieldType::String, indexed: true },
-                Spec { name: "language", ftype: FieldType::String, indexed: true },
-                Spec { name: "last_commit_hash", ftype: FieldType::String, indexed: false },
+                Spec {
+                    name: "file_path",
+                    ftype: FieldType::String,
+                    indexed: true,
+                },
+                Spec {
+                    name: "language",
+                    ftype: FieldType::String,
+                    indexed: true,
+                },
+                Spec {
+                    name: "last_commit_hash",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
             ],
         ),
         // 2. functions —— 对齐 Function 实体
         entity_def(
             T_FUNCTIONS,
             &[
-                Spec { name: "source_file_id", ftype: FieldType::I64, indexed: true },
-                Spec { name: "function_name", ftype: FieldType::String, indexed: true },
-                Spec { name: "signature", ftype: FieldType::String, indexed: false },
-                Spec { name: "start_line", ftype: FieldType::I64, indexed: false },
-                Spec { name: "end_line", ftype: FieldType::I64, indexed: false },
-                Spec { name: "complexity", ftype: FieldType::I64, indexed: true },
-                Spec { name: "last_analysis_at", ftype: FieldType::String, indexed: false },
+                Spec {
+                    name: "source_file_id",
+                    ftype: FieldType::I64,
+                    indexed: true,
+                },
+                Spec {
+                    name: "function_name",
+                    ftype: FieldType::String,
+                    indexed: true,
+                },
+                Spec {
+                    name: "signature",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "start_line",
+                    ftype: FieldType::I64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "end_line",
+                    ftype: FieldType::I64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "complexity",
+                    ftype: FieldType::I64,
+                    indexed: true,
+                },
+                Spec {
+                    name: "last_analysis_at",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
             ],
         ),
         // 3. coverage_missing —— 对齐 CoverageMissing 实体
         entity_def(
             T_COVERAGE_MISSING,
             &[
-                Spec { name: "function_id", ftype: FieldType::I64, indexed: true },
-                Spec { name: "missing_type", ftype: FieldType::String, indexed: true },
-                Spec { name: "condition_loc", ftype: FieldType::String, indexed: false },
-                Spec { name: "required_test_points", ftype: FieldType::String, indexed: false },
-                Spec { name: "priority", ftype: FieldType::I64, indexed: true },
-                Spec { name: "status", ftype: FieldType::String, indexed: true },
+                Spec {
+                    name: "function_id",
+                    ftype: FieldType::I64,
+                    indexed: true,
+                },
+                Spec {
+                    name: "missing_type",
+                    ftype: FieldType::String,
+                    indexed: true,
+                },
+                Spec {
+                    name: "condition_loc",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "required_test_points",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "priority",
+                    ftype: FieldType::I64,
+                    indexed: true,
+                },
+                Spec {
+                    name: "status",
+                    ftype: FieldType::String,
+                    indexed: true,
+                },
             ],
         ),
         // 4. generated_test_points —— 对齐 GeneratedTestPoint 实体（完整 30 字段）
@@ -154,222 +218,754 @@ fn all_entities() -> Vec<EntityDef> {
             T_TEST_POINTS,
             &[
                 // 基础字段（已实现 12 个）
-                Spec { name: "coverage_missing_id", ftype: FieldType::I64, indexed: true },
-                Spec { name: "test_code", ftype: FieldType::String, indexed: false },
-                Spec { name: "test_file_path", ftype: FieldType::String, indexed: false },
-                Spec { name: "generator_version", ftype: FieldType::String, indexed: false },
-                Spec { name: "quality_label", ftype: FieldType::String, indexed: true },
-                Spec { name: "quality_score", ftype: FieldType::F64, indexed: false },
-                Spec { name: "is_active", ftype: FieldType::Bool, indexed: false },
-                Spec { name: "executed", ftype: FieldType::Bool, indexed: false },
-                Spec { name: "passed", ftype: FieldType::Bool, indexed: false },
-                Spec { name: "effectiveness_score", ftype: FieldType::F64, indexed: false },
-                Spec { name: "model_name", ftype: FieldType::String, indexed: false },
-                Spec { name: "embedding", ftype: FieldType::String, indexed: false },
+                Spec {
+                    name: "coverage_missing_id",
+                    ftype: FieldType::I64,
+                    indexed: true,
+                },
+                Spec {
+                    name: "test_code",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "test_file_path",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "generator_version",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "quality_label",
+                    ftype: FieldType::String,
+                    indexed: true,
+                },
+                Spec {
+                    name: "quality_score",
+                    ftype: FieldType::F64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "is_active",
+                    ftype: FieldType::Bool,
+                    indexed: false,
+                },
+                Spec {
+                    name: "executed",
+                    ftype: FieldType::Bool,
+                    indexed: false,
+                },
+                Spec {
+                    name: "passed",
+                    ftype: FieldType::Bool,
+                    indexed: false,
+                },
+                Spec {
+                    name: "effectiveness_score",
+                    ftype: FieldType::F64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "model_name",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "embedding",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
                 // 组 A：生成溯源与提示词链路（影响可重现性）
-                Spec { name: "prompt_template_id", ftype: FieldType::I64, indexed: true },
-                Spec { name: "run_id", ftype: FieldType::String, indexed: false },
-                Spec { name: "example_ids", ftype: FieldType::String, indexed: false },
-                Spec { name: "database_snapshot_id", ftype: FieldType::String, indexed: false },
+                Spec {
+                    name: "prompt_template_id",
+                    ftype: FieldType::I64,
+                    indexed: true,
+                },
+                Spec {
+                    name: "run_id",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "example_ids",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "database_snapshot_id",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
                 // 组 B：质量深度信息（影响质量分析）
-                Spec { name: "review_comment", ftype: FieldType::String, indexed: false },
-                Spec { name: "failure_reason", ftype: FieldType::String, indexed: false },
-                Spec { name: "is_code_truncated", ftype: FieldType::Bool, indexed: false },
-                Spec { name: "garbage_assertions_count", ftype: FieldType::I64, indexed: false },
+                Spec {
+                    name: "review_comment",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "failure_reason",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "is_code_truncated",
+                    ftype: FieldType::Bool,
+                    indexed: false,
+                },
+                Spec {
+                    name: "garbage_assertions_count",
+                    ftype: FieldType::I64,
+                    indexed: false,
+                },
                 // 组 C：执行反馈与效用闭环（effectiveness 算法硬依赖）
-                Spec { name: "coverage_delta", ftype: FieldType::F64, indexed: false },
-                Spec { name: "execution_time_ms", ftype: FieldType::F64, indexed: false },
-                Spec { name: "times_used_as_example", ftype: FieldType::I64, indexed: false },
+                Spec {
+                    name: "coverage_delta",
+                    ftype: FieldType::F64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "execution_time_ms",
+                    ftype: FieldType::F64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "times_used_as_example",
+                    ftype: FieldType::I64,
+                    indexed: false,
+                },
                 // 组 D：模型超参数可重现（LLM 实验复现）
-                Spec { name: "test_code_truncated", ftype: FieldType::String, indexed: false },
-                Spec { name: "random_seed", ftype: FieldType::I64, indexed: false },
-                Spec { name: "generation_temperature", ftype: FieldType::F64, indexed: false },
-                Spec { name: "top_p", ftype: FieldType::F64, indexed: false },
-                Spec { name: "model_version", ftype: FieldType::String, indexed: false },
+                Spec {
+                    name: "test_code_truncated",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "random_seed",
+                    ftype: FieldType::I64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "generation_temperature",
+                    ftype: FieldType::F64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "top_p",
+                    ftype: FieldType::F64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "model_version",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
                 // 组 E：版本与快照溯源
-                Spec { name: "embedding_model_version", ftype: FieldType::String, indexed: false },
-                Spec { name: "rule_version", ftype: FieldType::String, indexed: false },
-                Spec { name: "retention_days", ftype: FieldType::I64, indexed: false },
+                Spec {
+                    name: "embedding_model_version",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "rule_version",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "retention_days",
+                    ftype: FieldType::I64,
+                    indexed: false,
+                },
             ],
         ),
         // 5. test_execution_runs —— 对齐 TestExecutionRun 实体
         entity_def(
             T_EXECUTION_RUNS,
             &[
-                Spec { name: "run_uuid", ftype: FieldType::String, indexed: true },
-                Spec { name: "test_point_id", ftype: FieldType::I64, indexed: true },
-                Spec { name: "status", ftype: FieldType::String, indexed: true },
-                Spec { name: "error_message", ftype: FieldType::String, indexed: false },
-                Spec { name: "timestamp", ftype: FieldType::String, indexed: false },
+                Spec {
+                    name: "run_uuid",
+                    ftype: FieldType::String,
+                    indexed: true,
+                },
+                Spec {
+                    name: "test_point_id",
+                    ftype: FieldType::I64,
+                    indexed: true,
+                },
+                Spec {
+                    name: "status",
+                    ftype: FieldType::String,
+                    indexed: true,
+                },
+                Spec {
+                    name: "error_message",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "timestamp",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
             ],
         ),
         // 6. ai_training_samples —— 对齐 AITrainingSample 实体
         entity_def(
             T_TRAINING_SAMPLES,
             &[
-                Spec { name: "test_point_id", ftype: FieldType::I64, indexed: true },
-                Spec { name: "input_prompt", ftype: FieldType::String, indexed: false },
-                Spec { name: "output_code", ftype: FieldType::String, indexed: false },
-                Spec { name: "label", ftype: FieldType::String, indexed: true },
-                Spec { name: "weight", ftype: FieldType::F64, indexed: false },
+                Spec {
+                    name: "test_point_id",
+                    ftype: FieldType::I64,
+                    indexed: true,
+                },
+                Spec {
+                    name: "input_prompt",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "output_code",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "label",
+                    ftype: FieldType::String,
+                    indexed: true,
+                },
+                Spec {
+                    name: "weight",
+                    ftype: FieldType::F64,
+                    indexed: false,
+                },
             ],
         ),
         // 7. test_quality_violations —— 对齐 TestQualityViolation 实体
         entity_def(
             T_VIOLATIONS,
             &[
-                Spec { name: "violation_type", ftype: FieldType::String, indexed: false },
-                Spec { name: "test_file_path", ftype: FieldType::String, indexed: false },
-                Spec { name: "test_function_name", ftype: FieldType::String, indexed: false },
-                Spec { name: "code_snippet", ftype: FieldType::String, indexed: false },
-                Spec { name: "reason", ftype: FieldType::String, indexed: false },
-                Spec { name: "severity", ftype: FieldType::I64, indexed: false },
-                Spec { name: "gate_name", ftype: FieldType::String, indexed: true },
-                Spec { name: "test_point_id", ftype: FieldType::I64, indexed: false },
-                Spec { name: "auto_fix_suggestion", ftype: FieldType::String, indexed: false },
-                Spec { name: "is_fixed", ftype: FieldType::Bool, indexed: false },
+                Spec {
+                    name: "violation_type",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "test_file_path",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "test_function_name",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "code_snippet",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "reason",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "severity",
+                    ftype: FieldType::I64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "gate_name",
+                    ftype: FieldType::String,
+                    indexed: true,
+                },
+                Spec {
+                    name: "test_point_id",
+                    ftype: FieldType::I64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "auto_fix_suggestion",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "is_fixed",
+                    ftype: FieldType::Bool,
+                    indexed: false,
+                },
             ],
         ),
         // 8. prompt_templates —— 对齐 PromptTemplate 实体（提示词版本化）
         entity_def(
             T_PROMPT_TEMPLATES,
             &[
-                Spec { name: "template_name", ftype: FieldType::String, indexed: true },
-                Spec { name: "template_version", ftype: FieldType::String, indexed: false },
-                Spec { name: "system_prompt", ftype: FieldType::String, indexed: false },
-                Spec { name: "user_prompt_template", ftype: FieldType::String, indexed: false },
-                Spec { name: "model_settings", ftype: FieldType::String, indexed: false },
-                Spec { name: "description", ftype: FieldType::String, indexed: false },
-                Spec { name: "author", ftype: FieldType::String, indexed: false },
-                Spec { name: "is_active", ftype: FieldType::Bool, indexed: false },
-                Spec { name: "is_baseline", ftype: FieldType::Bool, indexed: false },
-                Spec { name: "avg_quality_score", ftype: FieldType::F64, indexed: false },
-                Spec { name: "total_runs", ftype: FieldType::I64, indexed: false },
+                Spec {
+                    name: "template_name",
+                    ftype: FieldType::String,
+                    indexed: true,
+                },
+                Spec {
+                    name: "template_version",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "system_prompt",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "user_prompt_template",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "model_settings",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "description",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "author",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "is_active",
+                    ftype: FieldType::Bool,
+                    indexed: false,
+                },
+                Spec {
+                    name: "is_baseline",
+                    ftype: FieldType::Bool,
+                    indexed: false,
+                },
+                Spec {
+                    name: "avg_quality_score",
+                    ftype: FieldType::F64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "total_runs",
+                    ftype: FieldType::I64,
+                    indexed: false,
+                },
             ],
         ),
         // 9. prompt_usage_log —— 对齐 PromptUsageLog 实体（每次生成的参数+结果日志）
         entity_def(
             T_PROMPT_USAGE_LOG,
             &[
-                Spec { name: "template_id", ftype: FieldType::I64, indexed: true },
-                Spec { name: "run_id", ftype: FieldType::String, indexed: true },
-                Spec { name: "actual_prompt", ftype: FieldType::String, indexed: false },
-                Spec { name: "example_test_ids", ftype: FieldType::String, indexed: false },
-                Spec { name: "random_seed", ftype: FieldType::I64, indexed: false },
-                Spec { name: "model_name", ftype: FieldType::String, indexed: false },
-                Spec { name: "model_version", ftype: FieldType::String, indexed: false },
-                Spec { name: "generation_temperature", ftype: FieldType::F64, indexed: false },
-                Spec { name: "top_p", ftype: FieldType::F64, indexed: false },
-                Spec { name: "result_quality_score", ftype: FieldType::F64, indexed: false },
-                Spec { name: "result_garbage_rate", ftype: FieldType::F64, indexed: false },
-                Spec { name: "result_coverage_delta", ftype: FieldType::F64, indexed: false },
+                Spec {
+                    name: "template_id",
+                    ftype: FieldType::I64,
+                    indexed: true,
+                },
+                Spec {
+                    name: "run_id",
+                    ftype: FieldType::String,
+                    indexed: true,
+                },
+                Spec {
+                    name: "actual_prompt",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "example_test_ids",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "random_seed",
+                    ftype: FieldType::I64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "model_name",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "model_version",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "generation_temperature",
+                    ftype: FieldType::F64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "top_p",
+                    ftype: FieldType::F64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "result_quality_score",
+                    ftype: FieldType::F64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "result_garbage_rate",
+                    ftype: FieldType::F64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "result_coverage_delta",
+                    ftype: FieldType::F64,
+                    indexed: false,
+                },
             ],
         ),
         // 10. generation_metadata —— 对齐 GenerationMetadata 实体（生成批次统计）
         entity_def(
             T_GENERATION_METADATA,
             &[
-                Spec { name: "run_id", ftype: FieldType::String, indexed: true },
-                Spec { name: "module", ftype: FieldType::String, indexed: true },
-                Spec { name: "temperature", ftype: FieldType::F64, indexed: false },
-                Spec { name: "top_p", ftype: FieldType::F64, indexed: false },
-                Spec { name: "quality_score", ftype: FieldType::F64, indexed: false },
-                Spec { name: "bug_found", ftype: FieldType::I64, indexed: false },
-                Spec { name: "test_count", ftype: FieldType::I64, indexed: false },
-                Spec { name: "spam_count", ftype: FieldType::I64, indexed: false },
-                Spec { name: "coverage_delta", ftype: FieldType::F64, indexed: false },
+                Spec {
+                    name: "run_id",
+                    ftype: FieldType::String,
+                    indexed: true,
+                },
+                Spec {
+                    name: "module",
+                    ftype: FieldType::String,
+                    indexed: true,
+                },
+                Spec {
+                    name: "temperature",
+                    ftype: FieldType::F64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "top_p",
+                    ftype: FieldType::F64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "quality_score",
+                    ftype: FieldType::F64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "bug_found",
+                    ftype: FieldType::I64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "test_count",
+                    ftype: FieldType::I64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "spam_count",
+                    ftype: FieldType::I64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "coverage_delta",
+                    ftype: FieldType::F64,
+                    indexed: false,
+                },
             ],
         ),
         // 11. violation_patterns —— 对齐 ViolationPattern 实体（门禁违规自学习）
         entity_def(
             T_VIOLATION_PATTERNS,
             &[
-                Spec { name: "pattern_type", ftype: FieldType::String, indexed: true },
-                Spec { name: "pattern_regex", ftype: FieldType::String, indexed: false },
-                Spec { name: "description", ftype: FieldType::String, indexed: false },
-                Spec { name: "gate_name", ftype: FieldType::String, indexed: true },
-                Spec { name: "severity", ftype: FieldType::I64, indexed: false },
-                Spec { name: "is_enabled", ftype: FieldType::Bool, indexed: false },
-                Spec { name: "usage_count", ftype: FieldType::I64, indexed: false },
-                Spec { name: "false_positive_count", ftype: FieldType::I64, indexed: false },
+                Spec {
+                    name: "pattern_type",
+                    ftype: FieldType::String,
+                    indexed: true,
+                },
+                Spec {
+                    name: "pattern_regex",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "description",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "gate_name",
+                    ftype: FieldType::String,
+                    indexed: true,
+                },
+                Spec {
+                    name: "severity",
+                    ftype: FieldType::I64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "is_enabled",
+                    ftype: FieldType::Bool,
+                    indexed: false,
+                },
+                Spec {
+                    name: "usage_count",
+                    ftype: FieldType::I64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "false_positive_count",
+                    ftype: FieldType::I64,
+                    indexed: false,
+                },
             ],
         ),
         // 12. rule_assets —— 对齐 RuleAsset 实体（可版本化规则）
         entity_def(
             T_RULE_ASSETS,
             &[
-                Spec { name: "rule_type", ftype: FieldType::String, indexed: true },
-                Spec { name: "rule_name", ftype: FieldType::String, indexed: true },
-                Spec { name: "rule_definition", ftype: FieldType::String, indexed: false },
-                Spec { name: "version", ftype: FieldType::String, indexed: false },
-                Spec { name: "description", ftype: FieldType::String, indexed: false },
-                Spec { name: "is_active", ftype: FieldType::Bool, indexed: false },
-                Spec { name: "priority", ftype: FieldType::I64, indexed: false },
-                Spec { name: "false_positive_rate", ftype: FieldType::F64, indexed: false },
-                Spec { name: "hit_count", ftype: FieldType::I64, indexed: false },
+                Spec {
+                    name: "rule_type",
+                    ftype: FieldType::String,
+                    indexed: true,
+                },
+                Spec {
+                    name: "rule_name",
+                    ftype: FieldType::String,
+                    indexed: true,
+                },
+                Spec {
+                    name: "rule_definition",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "version",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "description",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "is_active",
+                    ftype: FieldType::Bool,
+                    indexed: false,
+                },
+                Spec {
+                    name: "priority",
+                    ftype: FieldType::I64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "false_positive_rate",
+                    ftype: FieldType::F64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "hit_count",
+                    ftype: FieldType::I64,
+                    indexed: false,
+                },
             ],
         ),
         // 13. system_adjustment_records —— 对齐 SystemAdjustmentRecord 实体（元演化调整日志）
         entity_def(
             T_SYSTEM_ADJUSTMENTS,
             &[
-                Spec { name: "adjustment_type", ftype: FieldType::String, indexed: true },
-                Spec { name: "target_table", ftype: FieldType::String, indexed: false },
-                Spec { name: "target_id", ftype: FieldType::I64, indexed: false },
-                Spec { name: "action", ftype: FieldType::String, indexed: false },
-                Spec { name: "reason", ftype: FieldType::String, indexed: false },
-                Spec { name: "before_state", ftype: FieldType::String, indexed: false },
-                Spec { name: "after_state", ftype: FieldType::String, indexed: false },
-                Spec { name: "effectiveness_score", ftype: FieldType::F64, indexed: false },
+                Spec {
+                    name: "adjustment_type",
+                    ftype: FieldType::String,
+                    indexed: true,
+                },
+                Spec {
+                    name: "target_table",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "target_id",
+                    ftype: FieldType::I64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "action",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "reason",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "before_state",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "after_state",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "effectiveness_score",
+                    ftype: FieldType::F64,
+                    indexed: false,
+                },
             ],
         ),
         // 14. attack_vectors —— 对齐 AttackVector 实体（威胁情报驱动测试）
         entity_def(
             T_ATTACK_VECTORS,
             &[
-                Spec { name: "attack_uid", ftype: FieldType::String, indexed: true },
-                Spec { name: "category", ftype: FieldType::String, indexed: true },
-                Spec { name: "title", ftype: FieldType::String, indexed: false },
-                Spec { name: "description", ftype: FieldType::String, indexed: false },
-                Spec { name: "payload", ftype: FieldType::String, indexed: false },
-                Spec { name: "affected_components", ftype: FieldType::String, indexed: false },
-                Spec { name: "source_url", ftype: FieldType::String, indexed: false },
-                Spec { name: "cvss_score", ftype: FieldType::F64, indexed: false },
-                Spec { name: "test_written", ftype: FieldType::Bool, indexed: false },
-                Spec { name: "test_result", ftype: FieldType::String, indexed: false },
-                Spec { name: "bugs_found", ftype: FieldType::I64, indexed: false },
-                Spec { name: "cwe_id", ftype: FieldType::String, indexed: false },
+                Spec {
+                    name: "attack_uid",
+                    ftype: FieldType::String,
+                    indexed: true,
+                },
+                Spec {
+                    name: "category",
+                    ftype: FieldType::String,
+                    indexed: true,
+                },
+                Spec {
+                    name: "title",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "description",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "payload",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "affected_components",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "source_url",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "cvss_score",
+                    ftype: FieldType::F64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "test_written",
+                    ftype: FieldType::Bool,
+                    indexed: false,
+                },
+                Spec {
+                    name: "test_result",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "bugs_found",
+                    ftype: FieldType::I64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "cwe_id",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
             ],
         ),
         // 15. users —— Demo 实体（保证母系统读任意表不报"表不存在"）
         entity_def(
             T_USERS,
             &[
-                Spec { name: "username", ftype: FieldType::String, indexed: true },
-                Spec { name: "email", ftype: FieldType::String, indexed: false },
-                Spec { name: "level", ftype: FieldType::String, indexed: false },
-                Spec { name: "phone", ftype: FieldType::String, indexed: false },
+                Spec {
+                    name: "username",
+                    ftype: FieldType::String,
+                    indexed: true,
+                },
+                Spec {
+                    name: "email",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "level",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "phone",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
             ],
         ),
         // 16. students —— Demo 实体
         entity_def(
             T_STUDENTS,
             &[
-                Spec { name: "name", ftype: FieldType::String, indexed: false },
-                Spec { name: "age", ftype: FieldType::I64, indexed: false },
-                Spec { name: "grade", ftype: FieldType::String, indexed: false },
-                Spec { name: "email", ftype: FieldType::String, indexed: false },
-                Spec { name: "enrolled", ftype: FieldType::Bool, indexed: false },
+                Spec {
+                    name: "name",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "age",
+                    ftype: FieldType::I64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "grade",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "email",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "enrolled",
+                    ftype: FieldType::Bool,
+                    indexed: false,
+                },
             ],
         ),
         // 17. orders —— Demo 实体
         entity_def(
             T_ORDERS,
             &[
-                Spec { name: "user_id", ftype: FieldType::I64, indexed: true },
-                Spec { name: "product_name", ftype: FieldType::String, indexed: false },
-                Spec { name: "amount", ftype: FieldType::F64, indexed: false },
-                Spec { name: "status", ftype: FieldType::String, indexed: false },
+                Spec {
+                    name: "user_id",
+                    ftype: FieldType::I64,
+                    indexed: true,
+                },
+                Spec {
+                    name: "product_name",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
+                Spec {
+                    name: "amount",
+                    ftype: FieldType::F64,
+                    indexed: false,
+                },
+                Spec {
+                    name: "status",
+                    ftype: FieldType::String,
+                    indexed: false,
+                },
             ],
         ),
     ]
@@ -386,9 +982,8 @@ impl TkDb {
         let dir = std::env::var("PKS_TEST_KNOWLEDGE_DIR").unwrap_or_else(|_| DEFAULT_DIR.into());
         let dir_path = PathBuf::from(&dir);
         if !dir_path.exists() {
-            std::fs::create_dir_all(&dir_path).map_err(|e| {
-                pks_db::PksError::Internal(format!("创建目录失败: {e}"))
-            })?;
+            std::fs::create_dir_all(&dir_path)
+                .map_err(|e| pks_db::PksError::Internal(format!("创建目录失败: {e}")))?;
         }
         // Bitcask 引擎期望文件路径（region 0 = path 本身），不是目录路径。
         // 传目录会触发 Windows os error 5（拒绝访问）：无法以文件方式打开目录。
@@ -420,7 +1015,12 @@ impl TkDb {
         Ok(id)
     }
 
-    fn query_eq(&self, table: &str, field: &str, value: Value) -> PksResult<Vec<HashMap<String, Value>>> {
+    fn query_eq(
+        &self,
+        table: &str,
+        field: &str,
+        value: Value,
+    ) -> PksResult<Vec<HashMap<String, Value>>> {
         let resp = self.0.execute(&DsqpRequest {
             operation: DsqpOperation::Select,
             table: table.into(),
@@ -490,8 +1090,7 @@ fn cmd_init() -> PksResult<()> {
 fn cmd_add_source_file(args: &[String]) -> PksResult<()> {
     let file_path = arg_str(args, "--file-path")?;
     let language = arg_str(args, "--language").unwrap_or_else(|_| "rust".into());
-    let last_commit_hash =
-        arg_str(args, "--last-commit-hash").unwrap_or_else(|_| "unknown".into());
+    let last_commit_hash = arg_str(args, "--last-commit-hash").unwrap_or_else(|_| "unknown".into());
 
     let db = TkDb::open()?;
     db.init_schema()?;
@@ -644,7 +1243,11 @@ fn print_rows(label: &str, rows: &[HashMap<String, Value>]) {
     }
     println!("[{label}] 共 {} 条:", rows.len());
     for (i, row) in rows.iter().enumerate() {
-        println!("  #{}: {}", i + 1, serde_json::to_string_pretty(row).unwrap_or_default());
+        println!(
+            "  #{}: {}",
+            i + 1,
+            serde_json::to_string_pretty(row).unwrap_or_default()
+        );
     }
 }
 

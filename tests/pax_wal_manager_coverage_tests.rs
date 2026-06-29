@@ -32,7 +32,10 @@ impl TestSubscriber {
 
 impl ChangeSubscriber for TestSubscriber {
     fn on_change(&self, notification: &ChangeNotification) {
-        self.notifications.lock().unwrap().push(notification.clone());
+        self.notifications
+            .lock()
+            .unwrap()
+            .push(notification.clone());
     }
 }
 
@@ -110,7 +113,11 @@ fn wal_append_insert_returns_lsn() {
     let lsn = m
         .wal_append("t1", 1, insert_op())
         .expect("wal_append insert");
-    assert!(lsn > 0, "WAL append should return non-zero LSN, got {}", lsn);
+    assert!(
+        lsn > 0,
+        "WAL append should return non-zero LSN, got {}",
+        lsn
+    );
 }
 
 /// wal_append Update 返回非零 LSN
@@ -144,9 +151,7 @@ fn wal_append_lsn_monotonic() {
     let m = PaxWalManager::new_with_wal(tmp.path()).expect("new_with_wal");
 
     let l1 = m.wal_append("t", 1, insert_op()).expect("append 1");
-    let l2 = m
-        .wal_append("t", 2, PaxWalOp::Delete)
-        .expect("append 2");
+    let l2 = m.wal_append("t", 2, PaxWalOp::Delete).expect("append 2");
     let l3 = m.wal_append("t", 3, update_op("x")).expect("append 3");
 
     assert!(l1 < l2);
@@ -188,9 +193,7 @@ fn wal_append_batch_returns_last_lsn() {
         ("t".to_string(), 2, update_op("a")),
         ("t".to_string(), 3, PaxWalOp::Delete),
     ];
-    let lsn = m
-        .wal_append_batch(entries)
-        .expect("wal_append_batch");
+    let lsn = m.wal_append_batch(entries).expect("wal_append_batch");
     assert!(lsn > 0);
 }
 
@@ -247,8 +250,7 @@ fn subscribe_receives_notification_on_append() {
     let sub = Arc::new(TestSubscriber::new());
     m.subscribe(sub.clone());
 
-    m.wal_append("events", 42, insert_op())
-        .expect("append");
+    m.wal_append("events", 42, insert_op()).expect("append");
 
     // 通知是异步的，短暂等待
     std::thread::sleep(std::time::Duration::from_millis(50));
@@ -311,8 +313,7 @@ fn in_memory_no_wal_no_notification() {
     let sub = Arc::new(TestSubscriber::new());
     m.subscribe(sub.clone());
 
-    m.wal_append("t", 1, insert_op())
-        .expect("append in_memory");
+    m.wal_append("t", 1, insert_op()).expect("append in_memory");
 
     std::thread::sleep(std::time::Duration::from_millis(50));
 
@@ -364,8 +365,7 @@ fn wal_replay_distinguishes_ops() {
     m.wal_append("ops", 10, insert_op()).expect("insert");
     m.wal_append("ops", 20, update_op("updated"))
         .expect("update");
-    m.wal_append("ops", 30, PaxWalOp::Delete)
-        .expect("delete");
+    m.wal_append("ops", 30, PaxWalOp::Delete).expect("delete");
 
     // 等待后台线程异步落盘
     std::thread::sleep(std::time::Duration::from_millis(200));
@@ -427,7 +427,8 @@ fn checkpoint_followed_by_append() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let m = PaxWalManager::new_with_wal(tmp.path()).expect("new_with_wal");
 
-    m.wal_append("chk2", 1, insert_op()).expect("pre-checkpoint");
+    m.wal_append("chk2", 1, insert_op())
+        .expect("pre-checkpoint");
     m.checkpoint().expect("checkpoint");
     let lsn = m
         .wal_append("chk2", 2, insert_op())
@@ -651,7 +652,10 @@ fn wal_replay_propagates_apply_fn_error() {
     std::thread::sleep(std::time::Duration::from_millis(200));
 
     let result = m.wal_replay(|_table, _key, _op| {
-        Err(std::io::Error::new(std::io::ErrorKind::Other, "simulated apply failure"))
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Other,
+            "simulated apply failure",
+        ))
     });
     assert!(result.is_err(), "apply_fn 错误应传播，不应静默吞没");
 }

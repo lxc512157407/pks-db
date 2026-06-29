@@ -8,7 +8,7 @@
 #[cfg(feature = "sm2-pki")]
 mod sm2_pki {
     use pks_db::crypto::sm2::{
-        export_pkcs8_pem, export_spki_pem, import_pkcs8_pem, import_spki_pem, Sm2KeyPair,
+        Sm2KeyPair, export_pkcs8_pem, export_spki_pem, import_pkcs8_pem, import_spki_pem,
     };
 
     // -----------------------------------------------------------------------
@@ -21,8 +21,14 @@ mod sm2_pki {
         let kp = Sm2KeyPair::generate().expect("生成密钥对失败");
 
         let pem = export_pkcs8_pem(&kp).expect("导出 PKCS#8 PEM 失败");
-        assert!(pem.contains("-----BEGIN PRIVATE KEY-----"), "PEM 应包含开始标签");
-        assert!(pem.contains("-----END PRIVATE KEY-----"), "PEM 应包含结束标签");
+        assert!(
+            pem.contains("-----BEGIN PRIVATE KEY-----"),
+            "PEM 应包含开始标签"
+        );
+        assert!(
+            pem.contains("-----END PRIVATE KEY-----"),
+            "PEM 应包含结束标签"
+        );
 
         let imported = import_pkcs8_pem(&pem).expect("导入 PKCS#8 PEM 失败");
 
@@ -70,8 +76,14 @@ mod sm2_pki {
         let kp = Sm2KeyPair::generate().expect("生成密钥对失败");
 
         let pem = export_spki_pem(&kp).expect("导出 SPKI PEM 失败");
-        assert!(pem.contains("-----BEGIN PUBLIC KEY-----"), "PEM 应包含开始标签");
-        assert!(pem.contains("-----END PUBLIC KEY-----"), "PEM 应包含结束标签");
+        assert!(
+            pem.contains("-----BEGIN PUBLIC KEY-----"),
+            "PEM 应包含开始标签"
+        );
+        assert!(
+            pem.contains("-----END PUBLIC KEY-----"),
+            "PEM 应包含结束标签"
+        );
 
         let imported = import_spki_pem(&pem).expect("导入 SPKI PEM 失败");
 

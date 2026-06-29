@@ -9,8 +9,8 @@
 //! - stats
 
 use pks_db::storage::vector::{
-    DistanceMetric, StreamEvent, StreamOperator, StreamResult,
-    VectorStreamConfig, VectorStreamEngine,
+    DistanceMetric, StreamEvent, StreamOperator, StreamResult, VectorStreamConfig,
+    VectorStreamEngine,
 };
 use std::collections::HashMap;
 
@@ -123,9 +123,18 @@ fn topk_truncates_to_k_nearest() {
     });
 
     // Act — insert 3 个；id=2 [0,1] 距离参考最远，应被淘汰
-    engine.process(StreamEvent::Insert { id: 1, vector: vec![1.0, 0.0] });
-    engine.process(StreamEvent::Insert { id: 2, vector: vec![0.0, 1.0] });
-    let results = engine.process(StreamEvent::Insert { id: 3, vector: vec![0.9, 0.1] });
+    engine.process(StreamEvent::Insert {
+        id: 1,
+        vector: vec![1.0, 0.0],
+    });
+    engine.process(StreamEvent::Insert {
+        id: 2,
+        vector: vec![0.0, 1.0],
+    });
+    let results = engine.process(StreamEvent::Insert {
+        id: 3,
+        vector: vec![0.9, 0.1],
+    });
 
     // Assert — buffer 只保留 2 个最近邻
     match &results[0] {
@@ -149,11 +158,20 @@ fn topk_query_returns_nearest() {
         k: 5,
         buffer: Vec::new(),
     });
-    engine.process(StreamEvent::Insert { id: 1, vector: vec![1.0, 0.0] });
-    engine.process(StreamEvent::Insert { id: 2, vector: vec![0.0, 1.0] });
+    engine.process(StreamEvent::Insert {
+        id: 1,
+        vector: vec![1.0, 0.0],
+    });
+    engine.process(StreamEvent::Insert {
+        id: 2,
+        vector: vec![0.0, 1.0],
+    });
 
     // Act — 查询 [1,0] 的 k=1 最近邻
-    let results = engine.process(StreamEvent::Query { vector: vec![1.0, 0.0], k: 1 });
+    let results = engine.process(StreamEvent::Query {
+        vector: vec![1.0, 0.0],
+        k: 1,
+    });
 
     // Assert
     match &results[0] {
@@ -187,7 +205,11 @@ fn dedup_first_vector_not_duplicate() {
 
     // Assert
     match &results[0] {
-        StreamResult::DedupResult { id, is_duplicate, nearest_id } => {
+        StreamResult::DedupResult {
+            id,
+            is_duplicate,
+            nearest_id,
+        } => {
             assert_eq!(*id, 1);
             assert!(!is_duplicate, "首次 insert 不应是重复");
             assert!(nearest_id.is_none(), "seen 为空时无最近邻");
@@ -205,7 +227,10 @@ fn dedup_duplicate_detected_and_not_inserted() {
         threshold: 0.1,
         seen: HashMap::new(),
     });
-    engine.process(StreamEvent::Insert { id: 1, vector: vec![1.0, 0.0] });
+    engine.process(StreamEvent::Insert {
+        id: 1,
+        vector: vec![1.0, 0.0],
+    });
 
     // Act — insert 相同向量 id=2
     let results = engine.process(StreamEvent::Insert {
@@ -215,7 +240,11 @@ fn dedup_duplicate_detected_and_not_inserted() {
 
     // Assert
     match &results[0] {
-        StreamResult::DedupResult { id, is_duplicate, nearest_id } => {
+        StreamResult::DedupResult {
+            id,
+            is_duplicate,
+            nearest_id,
+        } => {
             assert_eq!(*id, 2);
             assert!(is_duplicate, "相同向量应标记为重复");
             assert_eq!(*nearest_id, Some(1), "最近邻应为 id=1");
@@ -233,7 +262,10 @@ fn dedup_delete_removes_from_seen() {
         threshold: 0.1,
         seen: HashMap::new(),
     });
-    engine.process(StreamEvent::Insert { id: 1, vector: vec![1.0, 0.0] });
+    engine.process(StreamEvent::Insert {
+        id: 1,
+        vector: vec![1.0, 0.0],
+    });
 
     // Act — 删除 id=1
     let results = engine.process(StreamEvent::Delete { id: 1 });
@@ -242,7 +274,10 @@ fn dedup_delete_removes_from_seen() {
     assert!(matches!(results[0], StreamResult::Noop));
 
     // 再 insert 相同向量应不再判重（seen 中已无 id=1）
-    let results2 = engine.process(StreamEvent::Insert { id: 2, vector: vec![1.0, 0.0] });
+    let results2 = engine.process(StreamEvent::Insert {
+        id: 2,
+        vector: vec![1.0, 0.0],
+    });
     match &results2[0] {
         StreamResult::DedupResult { is_duplicate, .. } => {
             assert!(!is_duplicate, "Delete 后再 insert 不应判重");
@@ -260,11 +295,20 @@ fn dedup_query_returns_nearest() {
         threshold: 0.9,
         seen: HashMap::new(),
     });
-    engine.process(StreamEvent::Insert { id: 1, vector: vec![1.0, 0.0] });
-    engine.process(StreamEvent::Insert { id: 3, vector: vec![0.0, 1.0] });
+    engine.process(StreamEvent::Insert {
+        id: 1,
+        vector: vec![1.0, 0.0],
+    });
+    engine.process(StreamEvent::Insert {
+        id: 3,
+        vector: vec![0.0, 1.0],
+    });
 
     // Act
-    let results = engine.process(StreamEvent::Query { vector: vec![1.0, 0.0], k: 2 });
+    let results = engine.process(StreamEvent::Query {
+        vector: vec![1.0, 0.0],
+        k: 2,
+    });
 
     // Assert
     match &results[0] {
@@ -384,10 +428,16 @@ fn query_on_filter_returns_noop() {
     });
 
     // Act
-    let results = engine.process(StreamEvent::Query { vector: vec![1.0, 0.0], k: 1 });
+    let results = engine.process(StreamEvent::Query {
+        vector: vec![1.0, 0.0],
+        k: 1,
+    });
 
     // Assert — Filter 不支持 query，走 _ => Noop
-    assert!(matches!(results[0], StreamResult::Noop), "Filter query 应返回 Noop");
+    assert!(
+        matches!(results[0], StreamResult::Noop),
+        "Filter query 应返回 Noop"
+    );
 }
 
 // ====================================================================
@@ -423,10 +473,16 @@ fn multiple_operators_each_produce_result() {
         threshold: 0.5,
         reference: vec![1.0, 0.0],
     });
-    engine.add_operator(StreamOperator::TopK { k: 3, buffer: Vec::new() });
+    engine.add_operator(StreamOperator::TopK {
+        k: 3,
+        buffer: Vec::new(),
+    });
 
     // Act
-    let results = engine.process(StreamEvent::Insert { id: 1, vector: vec![1.0, 0.0] });
+    let results = engine.process(StreamEvent::Insert {
+        id: 1,
+        vector: vec![1.0, 0.0],
+    });
 
     // Assert — 2 个算子应产生 2 个结果
     assert_eq!(results.len(), 2, "2 个算子应各产生 1 个结果");

@@ -152,11 +152,7 @@ fn replace_batch_triggers_grow_retry() {
 fn replace_batch_then_get_consistency() {
     let index = Index::new();
 
-    let items: Vec<(&[u8], u64)> = vec![
-        pair(b"k1", 100),
-        pair(b"k2", 200),
-        pair(b"k3", 300),
-    ];
+    let items: Vec<(&[u8], u64)> = vec![pair(b"k1", 100), pair(b"k2", 200), pair(b"k3", 300)];
     index.replace_batch(&items, verify_none);
 
     assert_eq!(index.get(b"k1"), Some(100));
@@ -181,7 +177,9 @@ fn replace_batch_overwrite_then_get_returns_new() {
     let r2 = index.replace_batch(&items2, verify_none);
 
     // 应返回 Replaced
-    let has_replaced = r2.iter().any(|(_, res)| matches!(res, ReplaceResult::Replaced(_)));
+    let has_replaced = r2
+        .iter()
+        .any(|(_, res)| matches!(res, ReplaceResult::Replaced(_)));
     assert!(has_replaced, "应有至少一个 Replaced 结果");
 
     assert_eq!(index.get(b"ow"), Some(10));

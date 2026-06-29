@@ -15,9 +15,11 @@
 
 use std::collections::HashMap;
 
-use pks_db::entity::{EntityDef, FieldDef, FieldType};
-use pks_db::protocol::{AggregateField, AggregateFunction, AggregateSpec, DsqpOperation, DsqpRequest};
 use pks_db::PksDb;
+use pks_db::entity::{EntityDef, FieldDef, FieldType};
+use pks_db::protocol::{
+    AggregateField, AggregateFunction, AggregateSpec, DsqpOperation, DsqpRequest,
+};
 use serde_json::{Value, json};
 
 // ============================================================================
@@ -78,7 +80,11 @@ fn make_db_with_data() -> PksDb {
 }
 
 /// 构造聚合请求
-fn agg_req(aggregates: Vec<AggregateField>, group_by: Vec<&str>, having: HashMap<String, Value>) -> DsqpRequest {
+fn agg_req(
+    aggregates: Vec<AggregateField>,
+    group_by: Vec<&str>,
+    having: HashMap<String, Value>,
+) -> DsqpRequest {
     DsqpRequest {
         operation: DsqpOperation::Aggregate,
         table: "users".to_string(),
@@ -201,7 +207,10 @@ fn sum_returns_total_sum() {
         .expect("aggregate 失败");
     // 30 + 25 + 35 + 25 = 115
     let sum = resp.data[0].get("total_age").and_then(|v| v.as_f64());
-    assert!((sum.unwrap_or(0.0) - 115.0).abs() < 0.01, "SUM(age) 应为 115");
+    assert!(
+        (sum.unwrap_or(0.0) - 115.0).abs() < 0.01,
+        "SUM(age) 应为 115"
+    );
 }
 
 /// AVG(field) 返回所有行该字段的平均值。
@@ -221,7 +230,10 @@ fn avg_returns_mean_value() {
         .expect("aggregate 失败");
     // 115 / 4 = 28.75
     let avg = resp.data[0].get("avg_age").and_then(|v| v.as_f64());
-    assert!((avg.unwrap_or(0.0) - 28.75).abs() < 0.01, "AVG(age) 应为 28.75");
+    assert!(
+        (avg.unwrap_or(0.0) - 28.75).abs() < 0.01,
+        "AVG(age) 应为 28.75"
+    );
 }
 
 /// MIN(field) 返回最小值。
@@ -417,8 +429,14 @@ fn group_by_city_with_min_and_max() {
     // Assert — 每组 MIN ≤ MAX
     assert_eq!(resp.data.len(), 2);
     for row in &resp.data {
-        let min = row.get("min_age").and_then(|v| v.as_f64()).unwrap_or(f64::NAN);
-        let max = row.get("max_age").and_then(|v| v.as_f64()).unwrap_or(f64::NAN);
+        let min = row
+            .get("min_age")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(f64::NAN);
+        let max = row
+            .get("max_age")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(f64::NAN);
         assert!(min <= max, "MIN({min}) 应 ≤ MAX({max})");
     }
 }
@@ -554,10 +572,7 @@ fn having_scalar_equality_match() {
 
     // 只有 city="NYC" 的组保留
     assert_eq!(resp.data.len(), 1, "HAVING city='NYC' 只保留 NYC 组");
-    assert_eq!(
-        resp.data[0].get("city"),
-        Some(&json!("NYC"))
-    );
+    assert_eq!(resp.data[0].get("city"), Some(&json!("NYC")));
 }
 
 /// HAVING 字段不存在时返回 false（L152-154 None 分支）。
@@ -579,11 +594,7 @@ fn having_nonexistent_field_filters_out() {
         .expect("aggregate 失败");
 
     // 字段不存在 → matches_having_field 返回 false → 所有组被过滤
-    assert_eq!(
-        resp.data.len(),
-        0,
-        "HAVING 引用不存在字段应过滤掉所有组"
-    );
+    assert_eq!(resp.data.len(), 0, "HAVING 引用不存在字段应过滤掉所有组");
 }
 
 /// HAVING != 运算符排除特定值。
@@ -715,11 +726,7 @@ fn having_unknown_operator_passes_conservatively() {
         .expect("aggregate 失败");
 
     // 未知运算符 ~= → op_passes L177 _ => true → 不阻断
-    assert_eq!(
-        resp.data.len(),
-        2,
-        "未知运算符应保守通过，保留所有组"
-    );
+    assert_eq!(resp.data.len(), 2, "未知运算符应保守通过，保留所有组");
 }
 
 // ============================================================================

@@ -31,10 +31,7 @@ fn group_commit_new_creates_wal_and_parent_dir() {
     let wal = GroupCommitWal::new(WalConfig::new(&wal_path)).expect("创建 WAL 失败");
 
     // Assert — 父目录被创建
-    assert!(
-        wal_path.parent().unwrap().exists(),
-        "父目录应被自动创建"
-    );
+    assert!(wal_path.parent().unwrap().exists(), "父目录应被自动创建");
     // lsn 初始为 1（AtomicU64::new(1)）
     assert_eq!(wal.current_lsn(), 1, "初始 LSN 应为 1");
 }
@@ -44,11 +41,12 @@ fn group_commit_new_creates_wal_and_parent_dir() {
 fn group_commit_write_returns_lsn_and_increments() {
     // Arrange
     let tmp = tempfile::tempdir().expect("创建临时目录失败");
-    let wal = GroupCommitWal::new(WalConfig::new(tmp.path().join("w.wal")))
-        .expect("创建 WAL 失败");
+    let wal = GroupCommitWal::new(WalConfig::new(tmp.path().join("w.wal"))).expect("创建 WAL 失败");
 
     // Act — 第一次写入
-    let lsn1 = wal.write(make_entry(WalOpType::Insert, 1, vec![1])).expect("写入失败");
+    let lsn1 = wal
+        .write(make_entry(WalOpType::Insert, 1, vec![1]))
+        .expect("写入失败");
 
     // Assert — 返回 LSN=1（fetch_add 旧值），current_lsn 递增到 2
     assert_eq!(lsn1, 1, "第一次 write 应返回 LSN 1");
@@ -60,15 +58,21 @@ fn group_commit_write_returns_lsn_and_increments() {
 fn group_commit_write_lsn_monotonic_increase() {
     // Arrange
     let tmp = tempfile::tempdir().expect("创建临时目录失败");
-    let wal = GroupCommitWal::new(WalConfig::new(tmp.path().join("seq.wal")))
-        .expect("创建 WAL 失败");
+    let wal =
+        GroupCommitWal::new(WalConfig::new(tmp.path().join("seq.wal"))).expect("创建 WAL 失败");
 
     // Act + Assert — 连续写入 LSN 严格递增
     for i in 0..5 {
         let lsn = wal
             .write(make_entry(WalOpType::Insert, i, vec![i as u8]))
             .expect("写入失败");
-        assert_eq!(lsn, (i + 1) as u64, "第 {} 次写入应返回 LSN {}", i + 1, i + 1);
+        assert_eq!(
+            lsn,
+            (i + 1) as u64,
+            "第 {} 次写入应返回 LSN {}",
+            i + 1,
+            i + 1
+        );
     }
     assert_eq!(wal.current_lsn(), 6, "5 次写入后 current_lsn 应为 6");
 }
@@ -78,8 +82,8 @@ fn group_commit_write_lsn_monotonic_increase() {
 fn group_commit_write_async_returns_lsn_immediately() {
     // Arrange
     let tmp = tempfile::tempdir().expect("创建临时目录失败");
-    let wal = GroupCommitWal::new(WalConfig::new(tmp.path().join("async.wal")))
-        .expect("创建 WAL 失败");
+    let wal =
+        GroupCommitWal::new(WalConfig::new(tmp.path().join("async.wal"))).expect("创建 WAL 失败");
 
     // Act
     let lsn = wal
@@ -96,13 +100,19 @@ fn group_commit_write_async_returns_lsn_immediately() {
 fn group_commit_write_async_lsn_increments() {
     // Arrange
     let tmp = tempfile::tempdir().expect("创建临时目录失败");
-    let wal = GroupCommitWal::new(WalConfig::new(tmp.path().join("async2.wal")))
-        .expect("创建 WAL 失败");
+    let wal =
+        GroupCommitWal::new(WalConfig::new(tmp.path().join("async2.wal"))).expect("创建 WAL 失败");
 
     // Act + Assert
-    let lsn1 = wal.write_async(make_entry(WalOpType::Insert, 1, vec![])).expect("失败");
-    let lsn2 = wal.write_async(make_entry(WalOpType::Insert, 2, vec![])).expect("失败");
-    let lsn3 = wal.write_async(make_entry(WalOpType::Insert, 3, vec![])).expect("失败");
+    let lsn1 = wal
+        .write_async(make_entry(WalOpType::Insert, 1, vec![]))
+        .expect("失败");
+    let lsn2 = wal
+        .write_async(make_entry(WalOpType::Insert, 2, vec![]))
+        .expect("失败");
+    let lsn3 = wal
+        .write_async(make_entry(WalOpType::Insert, 3, vec![]))
+        .expect("失败");
 
     assert_eq!(lsn1, 1);
     assert_eq!(lsn2, 2);
@@ -115,13 +125,19 @@ fn group_commit_write_async_lsn_increments() {
 fn group_commit_mixed_write_and_write_async_lsn_consistent() {
     // Arrange
     let tmp = tempfile::tempdir().expect("创建临时目录失败");
-    let wal = GroupCommitWal::new(WalConfig::new(tmp.path().join("mixed.wal")))
-        .expect("创建 WAL 失败");
+    let wal =
+        GroupCommitWal::new(WalConfig::new(tmp.path().join("mixed.wal"))).expect("创建 WAL 失败");
 
     // Act — 交替同步/异步
-    let sync1 = wal.write(make_entry(WalOpType::Insert, 1, vec![1])).expect("失败");
-    let async1 = wal.write_async(make_entry(WalOpType::Insert, 2, vec![2])).expect("失败");
-    let sync2 = wal.write(make_entry(WalOpType::Insert, 3, vec![3])).expect("失败");
+    let sync1 = wal
+        .write(make_entry(WalOpType::Insert, 1, vec![1]))
+        .expect("失败");
+    let async1 = wal
+        .write_async(make_entry(WalOpType::Insert, 2, vec![2]))
+        .expect("失败");
+    let sync2 = wal
+        .write(make_entry(WalOpType::Insert, 3, vec![3]))
+        .expect("失败");
 
     // Assert — LSN 严格连续
     assert_eq!(sync1, 1);
@@ -135,8 +151,8 @@ fn group_commit_mixed_write_and_write_async_lsn_consistent() {
 fn group_commit_write_all_op_types() {
     // Arrange
     let tmp = tempfile::tempdir().expect("创建临时目录失败");
-    let wal = GroupCommitWal::new(WalConfig::new(tmp.path().join("ops.wal")))
-        .expect("创建 WAL 失败");
+    let wal =
+        GroupCommitWal::new(WalConfig::new(tmp.path().join("ops.wal"))).expect("创建 WAL 失败");
 
     // Act + Assert — 5 种操作类型
     let ops = [
@@ -147,7 +163,9 @@ fn group_commit_write_all_op_types() {
         WalOpType::Checkpoint,
     ];
     for (i, op) in ops.iter().enumerate() {
-        let lsn = wal.write(make_entry(*op, i as i64, vec![])).expect("写入失败");
+        let lsn = wal
+            .write(make_entry(*op, i as i64, vec![]))
+            .expect("写入失败");
         assert_eq!(lsn, (i + 1) as u64, "操作 {:?} 应返回 LSN {}", op, i + 1);
     }
     assert_eq!(wal.current_lsn(), 6);
@@ -162,7 +180,9 @@ fn group_commit_high_throughput_config_works() {
         .expect("创建 WAL 失败");
 
     // Act
-    let lsn = wal.write(make_entry(WalOpType::Insert, 1, vec![1])).expect("写入失败");
+    let lsn = wal
+        .write(make_entry(WalOpType::Insert, 1, vec![1]))
+        .expect("写入失败");
 
     // Assert
     assert_eq!(lsn, 1);
@@ -178,7 +198,9 @@ fn group_commit_embedded_emmc_config_works() {
         .expect("创建 WAL 失败");
 
     // Act
-    let lsn = wal.write(make_entry(WalOpType::Insert, 1, vec![1])).expect("写入失败");
+    let lsn = wal
+        .write(make_entry(WalOpType::Insert, 1, vec![1]))
+        .expect("写入失败");
 
     // Assert
     assert_eq!(lsn, 1);
@@ -202,11 +224,7 @@ fn group_commit_drop_persists_file_without_panic() {
     // 注：文件可能在后台线程异步创建，Drop 的 join 确保线程退出
     // 给一点时间让 OS 刷新文件系统元数据
     std::thread::sleep(Duration::from_millis(50));
-    assert!(
-        wal_path.exists(),
-        "Drop 后 WAL 文件应存在: {:?}",
-        wal_path
-    );
+    assert!(wal_path.exists(), "Drop 后 WAL 文件应存在: {:?}", wal_path);
 }
 
 /// 大数据量写入（触发攒批 fsync）。
@@ -214,8 +232,8 @@ fn group_commit_drop_persists_file_without_panic() {
 fn group_commit_write_large_batch_triggers_fsync() {
     // Arrange
     let tmp = tempfile::tempdir().expect("创建临时目录失败");
-    let wal = GroupCommitWal::new(WalConfig::new(tmp.path().join("batch.wal")))
-        .expect("创建 WAL 失败");
+    let wal =
+        GroupCommitWal::new(WalConfig::new(tmp.path().join("batch.wal"))).expect("创建 WAL 失败");
     let large_data = vec![0xAB; 1024]; // 1KB 每条
 
     // Act — 写入 100 条（超过 max_batch_size=64，触发多次 fsync）
@@ -236,11 +254,13 @@ fn group_commit_write_large_batch_triggers_fsync() {
 fn group_commit_write_empty_data_succeeds() {
     // Arrange
     let tmp = tempfile::tempdir().expect("创建临时目录失败");
-    let wal = GroupCommitWal::new(WalConfig::new(tmp.path().join("empty.wal")))
-        .expect("创建 WAL 失败");
+    let wal =
+        GroupCommitWal::new(WalConfig::new(tmp.path().join("empty.wal"))).expect("创建 WAL 失败");
 
     // Act
-    let lsn = wal.write(make_entry(WalOpType::Insert, 0, vec![])).expect("写入失败");
+    let lsn = wal
+        .write(make_entry(WalOpType::Insert, 0, vec![]))
+        .expect("写入失败");
 
     // Assert
     assert_eq!(lsn, 1);
@@ -258,7 +278,9 @@ fn group_commit_custom_config_short_wait() {
 
     // Act
     let wal = GroupCommitWal::new(config).expect("创建 WAL 失败");
-    let lsn = wal.write(make_entry(WalOpType::Insert, 1, vec![1])).expect("写入失败");
+    let lsn = wal
+        .write(make_entry(WalOpType::Insert, 1, vec![1]))
+        .expect("写入失败");
 
     // Assert
     assert_eq!(lsn, 1);

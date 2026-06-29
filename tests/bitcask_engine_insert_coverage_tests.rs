@@ -48,14 +48,8 @@ fn insert_many_raw_inserts_new_keys() {
     // Assert — 返回新增 2；count 经 record_count 累加为 2
     assert_eq!(inserted, 2);
     assert_eq!(engine.count("raw").expect("count"), 2);
-    assert_eq!(
-        engine.get("raw", b"k1").expect("get"),
-        Some(b"v1".to_vec())
-    );
-    assert_eq!(
-        engine.get("raw", b"k2").expect("get"),
-        Some(b"v2".to_vec())
-    );
+    assert_eq!(engine.get("raw", b"k1").expect("get"), Some(b"v1".to_vec()));
+    assert_eq!(engine.get("raw", b"k2").expect("get"), Some(b"v2".to_vec()));
 }
 
 /// 覆盖既有 key 不应被计为新增（replace 返回 Replaced 不累加 count）
@@ -81,10 +75,7 @@ fn insert_many_raw_overwrite_does_not_inflate_count() {
     assert_eq!(inserted, 1);
     assert_eq!(engine.count("ow").expect("count"), 2);
     // 覆盖后读到新值（证明 replace 路径写入成功）
-    assert_eq!(
-        engine.get("ow", b"k1").expect("get"),
-        Some(b"new".to_vec())
-    );
+    assert_eq!(engine.get("ow", b"k1").expect("get"), Some(b"new".to_vec()));
 }
 
 #[test]
@@ -109,7 +100,9 @@ fn insert_many_raw_unknown_namespace_errors() {
 fn build_secondary_indexes_rebuilds_live_keys() {
     // Arrange
     let engine = PksEngine::open_memory().expect("open_memory");
-    engine.create_namespace("rebuild").expect("create_namespace");
+    engine
+        .create_namespace("rebuild")
+        .expect("create_namespace");
     let pairs: Vec<(Vec<u8>, Vec<u8>)> = (0..5)
         .map(|i| (format!("k{i}").into_bytes(), format!("v{i}").into_bytes()))
         .collect();
@@ -179,9 +172,7 @@ fn direct_index_refreshed_on_single_insert() {
     let key: [u8; 8] = 42i64.to_le_bytes();
 
     // Act — 写入并读回
-    engine
-        .insert("di", &key, b"first")
-        .expect("insert first");
+    engine.insert("di", &key, b"first").expect("insert first");
     let first = engine.get("di", &key).expect("get first");
 
     // Assert — DirectIndex 命中，读到刚写入的值（而非旧 offset 指向的过期数据）
@@ -222,7 +213,12 @@ fn direct_index_refreshed_on_insert_many() {
     engine.create_namespace("dim").expect("create_namespace");
     engine.enable_direct_index("dim", 1024).expect("enable");
     let pairs: Vec<(Vec<u8>, Vec<u8>)> = (0..4)
-        .map(|i| (i64::from(i).to_le_bytes().to_vec(), format!("v{i}").into_bytes()))
+        .map(|i| {
+            (
+                i64::from(i).to_le_bytes().to_vec(),
+                format!("v{i}").into_bytes(),
+            )
+        })
         .collect();
 
     // Act

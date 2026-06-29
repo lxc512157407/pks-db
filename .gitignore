@@ -67,3 +67,6 @@ mutants.out.old/
 
 # 临时工作目录（铁律 28）
 /.tmp/
+
+# mkdocs 构建产物（铁律 28，不应入库，CI 部署时构建）
+/site/

@@ -35,12 +35,15 @@ impl Journal {
     /// 从 mmap 读取指定范围的字节
     pub fn read_at(&self, offset: u64, len: usize) -> std::io::Result<Vec<u8>> {
         // 防止 offset + len 溢出：checked_add 失败时直接返回越界错误
-        let needed = offset
-            .checked_add(len as u64)
-            .ok_or_else(|| std::io::Error::new(
+        let needed = offset.checked_add(len as u64).ok_or_else(|| {
+            std::io::Error::new(
                 std::io::ErrorKind::UnexpectedEof,
-                format!("mmap read out of bounds: offset {} + len {} overflows u64", offset, len),
-            ))?;
+                format!(
+                    "mmap read out of bounds: offset {} + len {} overflows u64",
+                    offset, len
+                ),
+            )
+        })?;
         self.ensure_mmap(needed)?;
         let state = self.mmap_state.load();
         let start = offset as usize;

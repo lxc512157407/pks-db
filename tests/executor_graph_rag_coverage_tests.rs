@@ -420,11 +420,7 @@ fn graph_rag_insert_writes_triples_to_existing_kg_graph() {
     // Assert — 抽取成功即证明走完 L54-62 写入循环
     assert_eq!(resp.status, "success");
     let entity_count = resp.data[0]["entity_count"].as_u64().unwrap_or(0);
-    assert!(
-        entity_count > 0,
-        "应抽取到实体，实际: {}",
-        entity_count
-    );
+    assert!(entity_count > 0, "应抽取到实体，实际: {}", entity_count);
 }
 
 // ============================================================

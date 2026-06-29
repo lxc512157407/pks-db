@@ -1,4 +1,4 @@
-//! executor/select_gsi.rs coverage tests
+﻿//! executor/select_gsi.rs coverage tests
 //!
 //! 覆盖 GSI（全局二级索引）的所有分支：
 //! - gsi_update：insert 触发 GSI 写入 + 多字段索引 + id/_id 跳过
@@ -142,7 +142,7 @@ fn gsi_update_with_mixed_types_does_not_panic() {
             "num_field": 42,
             "bool_field": true,
             "null_field": null,
-            "float_field": 3.14
+            "float_field": 1.5
         }]),
     );
 

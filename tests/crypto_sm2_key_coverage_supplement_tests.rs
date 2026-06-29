@@ -98,10 +98,7 @@ fn from_public_key_bytes_rejects_point_not_on_curve() {
     let result = Sm2KeyPair::from_public_key_bytes(&bad);
 
     // Assert
-    assert!(
-        result.is_err(),
-        "篡改 y 坐标后的点不在曲线上，应被拒绝"
-    );
+    assert!(result.is_err(), "篡改 y 坐标后的点不在曲线上，应被拒绝");
 }
 
 // ===========================================================================
@@ -131,11 +128,15 @@ fn za_default_matches_compute_za_with_default_id() {
 
     // Act
     let cached = kp.za_default().expect("缓存版本应成功");
-    let manual = pks_db::crypto::sm2::compute_za(&kp.public_key, DEFAULT_ID)
-        .expect("compute_za 应成功");
+    let manual =
+        pks_db::crypto::sm2::compute_za(&kp.public_key, DEFAULT_ID).expect("compute_za 应成功");
 
     // Assert
-    assert_eq!(cached.as_slice(), manual.as_slice(), "缓存 ZA 应等于标准 ID 的 compute_za");
+    assert_eq!(
+        cached.as_slice(),
+        manual.as_slice(),
+        "缓存 ZA 应等于标准 ID 的 compute_za"
+    );
 }
 
 // ===========================================================================
@@ -334,10 +335,7 @@ fn batch_sign_produces_individually_valid_signatures() {
     // Assert — 数量一致，每个签名可独立验证
     assert_eq!(sigs.len(), msgs.len(), "签名数量应等于消息数量");
     for (i, sig) in sigs.iter().enumerate() {
-        assert!(
-            kp.verify(msgs[i], sig),
-            "第 {i} 个批量签名应独立验签通过"
-        );
+        assert!(kp.verify(msgs[i], sig), "第 {i} 个批量签名应独立验签通过");
     }
 }
 

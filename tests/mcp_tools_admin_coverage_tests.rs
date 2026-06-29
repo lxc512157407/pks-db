@@ -3,8 +3,8 @@
 //! 测试 McpServer 的管理工具方法：
 //! call_create_table, call_list_tables, call_get_stats, call_admin
 
-use pks_db::mcp::McpServer;
 use pks_db::PksDb;
+use pks_db::mcp::McpServer;
 use serde_json::json;
 
 fn make_server() -> McpServer {
@@ -77,7 +77,11 @@ fn mcp_admin_create_table_i64_aliases() {
             "table_name": format!("test_{alias}"),
             "fields": [{"name": "id", "field_type": alias, "primary_key": true}]
         }));
-        assert!(result.is_ok(), "field_type={alias} 应成功: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "field_type={alias} 应成功: {:?}",
+            result.err()
+        );
     }
 }
 
@@ -91,7 +95,11 @@ fn mcp_admin_create_table_f64_aliases() {
             "table_name": format!("test_{alias}"),
             "fields": [{"name": "score", "field_type": alias}]
         }));
-        assert!(result.is_ok(), "field_type={alias} 应成功: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "field_type={alias} 应成功: {:?}",
+            result.err()
+        );
     }
 }
 
@@ -105,7 +113,11 @@ fn mcp_admin_create_table_string_aliases() {
             "table_name": format!("test_{alias}"),
             "fields": [{"name": "name", "field_type": alias}]
         }));
-        assert!(result.is_ok(), "field_type={alias} 应成功: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "field_type={alias} 应成功: {:?}",
+            result.err()
+        );
     }
 }
 
@@ -124,7 +136,11 @@ fn mcp_admin_create_table_bool_aliases() {
         "table_name": "test_boolean",
         "fields": [{"name": "active", "field_type": "boolean"}]
     }));
-    assert!(result.is_ok(), "field_type=boolean 应成功: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "field_type=boolean 应成功: {:?}",
+        result.err()
+    );
 }
 
 /// create_table 支持 bytes 别名 (binary)
@@ -137,7 +153,11 @@ fn mcp_admin_create_table_bytes_aliases() {
             "table_name": format!("test_{alias}"),
             "fields": [{"name": "raw", "field_type": alias}]
         }));
-        assert!(result.is_ok(), "field_type={alias} 应成功: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "field_type={alias} 应成功: {:?}",
+            result.err()
+        );
     }
 }
 
@@ -222,12 +242,16 @@ fn mcp_admin_list_tables_after_create() {
     srv.call_create_table(&json!({
         "table_name": "visible_table",
         "fields": [{"name": "id", "field_type": "i64", "primary_key": true}]
-    })).expect("创建表失败");
+    }))
+    .expect("创建表失败");
 
     let result = srv.call_list_tables();
     assert!(result.is_ok(), "list_tables 应成功");
     let text = result.unwrap();
-    assert!(text.contains("visible_table"), "list_tables 应包含刚创建的表");
+    assert!(
+        text.contains("visible_table"),
+        "list_tables 应包含刚创建的表"
+    );
 }
 
 /// list_tables 多次调用一致
@@ -238,7 +262,8 @@ fn mcp_admin_list_tables_idempotent() {
     srv.call_create_table(&json!({
         "table_name": "idem_table",
         "fields": [{"name": "id", "field_type": "i64", "primary_key": true}]
-    })).expect("创建表失败");
+    }))
+    .expect("创建表失败");
 
     let a = srv.call_list_tables().unwrap();
     let b = srv.call_list_tables().unwrap();
@@ -266,22 +291,22 @@ fn mcp_admin_get_stats_empty_database() {
 fn mcp_admin_get_stats_after_create() {
     let srv = make_server();
 
-    let before = serde_json::from_str::<serde_json::Value>(
-        &srv.call_get_stats().unwrap()
-    ).unwrap();
+    let before = serde_json::from_str::<serde_json::Value>(&srv.call_get_stats().unwrap()).unwrap();
     let before_count = before["table_count"].as_u64().unwrap();
 
     srv.call_create_table(&json!({
         "table_name": "stats_table",
         "fields": [{"name": "id", "field_type": "i64", "primary_key": true}]
-    })).expect("创建表失败");
+    }))
+    .expect("创建表失败");
 
-    let after = serde_json::from_str::<serde_json::Value>(
-        &srv.call_get_stats().unwrap()
-    ).unwrap();
+    let after = serde_json::from_str::<serde_json::Value>(&srv.call_get_stats().unwrap()).unwrap();
     let after_count = after["table_count"].as_u64().unwrap();
 
-    assert!(after_count > before_count, "创建表后 table_count 应增长 (before={before_count}, after={after_count})");
+    assert!(
+        after_count > before_count,
+        "创建表后 table_count 应增长 (before={before_count}, after={after_count})"
+    );
 }
 
 /// get_stats 多次调用一致
@@ -322,7 +347,8 @@ fn mcp_admin_backup() {
     srv.call_create_table(&json!({
         "table_name": "backup_table",
         "fields": [{"name": "id", "field_type": "i64", "primary_key": true}]
-    })).expect("创建表失败");
+    }))
+    .expect("创建表失败");
 
     let result = srv.call_admin(&json!({"action": "backup"}));
     // backup 在内存模式下可能返回 Err（需要路径），但不 panic

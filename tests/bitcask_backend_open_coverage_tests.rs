@@ -9,7 +9,6 @@ use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pks_backend::{CompactValue, StorageBackend};
 use std::sync::Arc;
 
-
 // ─── open_memory ───
 
 /// open_memory 成功创建后端，初始 noop_skip_count 为 0
@@ -231,11 +230,7 @@ fn create_table_with_i64_primary_key_triggers_direct_index() {
 fn insert_without_schema_uses_self_describing_format() {
     let backend = BitcaskBackend::open_memory().expect("open_memory 应成功");
     backend
-        .insert_binary(
-            "schemaless",
-            1,
-            &[CompactValue::String("data".to_string())],
-        )
+        .insert_binary("schemaless", 1, &[CompactValue::String("data".to_string())])
         .expect("未注册 schema 的 insert 应成功");
 }
 
@@ -297,10 +292,7 @@ fn inject_entity_graph_via_storage_backend_trait() {
         ..Default::default()
     };
     backend.create_table(&entity).expect("create_table 应成功");
-    assert!(
-        graph.contains_key("injected"),
-        "注入的 graph 应包含表定义"
-    );
+    assert!(graph.contains_key("injected"), "注入的 graph 应包含表定义");
 }
 
 /// load_secure_provider 经 open_memory 间接覆盖（无环境变量时返回 None）
@@ -308,11 +300,15 @@ fn inject_entity_graph_via_storage_backend_trait() {
 fn open_memory_without_crypto_env_has_no_secure_provider() {
     let old = std::env::var("PKSDB_CRYPTO_PROVIDER").ok();
     // Rust 2024 edition: env::remove_var/set_var 要求 unsafe
-    unsafe { std::env::remove_var("PKSDB_CRYPTO_PROVIDER"); }
+    unsafe {
+        std::env::remove_var("PKSDB_CRYPTO_PROVIDER");
+    }
     let backend = BitcaskBackend::open_memory().expect("open_memory 应成功");
     assert_eq!(backend.noop_skip_count(), 0);
     if let Some(v) = old {
-        unsafe { std::env::set_var("PKSDB_CRYPTO_PROVIDER", v); }
+        unsafe {
+            std::env::set_var("PKSDB_CRYPTO_PROVIDER", v);
+        }
     }
 }
 
@@ -357,9 +353,7 @@ fn noop_skip_count_increments_on_identical_update_binary() {
     backend.create_table(&entity).expect("create_table");
 
     let values = [CompactValue::I64(999)];
-    backend
-        .insert_binary("noop_t", 5, &values)
-        .expect("insert");
+    backend.insert_binary("noop_t", 5, &values).expect("insert");
     assert_eq!(backend.noop_skip_count(), 0, "初始应为 0");
 
     // 用完全相同的 values 调用 update_binary

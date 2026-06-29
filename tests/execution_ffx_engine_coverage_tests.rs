@@ -11,7 +11,7 @@ use pks_db::execution::ffx_engine::{batch_evaluate, batch_evaluate_hashmap};
 use pks_db::execution::{Bitmap, Predicate};
 use pks_db::storage::columnar_store::ColumnValue;
 use pks_db::storage::pks_backend::Row;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 // ---------------------------------------------------------------------------
 // 测试辅助：构造 Row（绕过 smallvec 直接依赖）
@@ -119,7 +119,11 @@ fn bitmap_new_zero_len_is_empty() {
     assert_eq!(bm.len(), 0);
     assert!(bm.is_empty());
     assert_eq!(bm.count(), 0);
-    assert_eq!(bm.count_ones(), 0, "空 words 的 count_ones 应走 None 分支返回 0");
+    assert_eq!(
+        bm.count_ones(),
+        0,
+        "空 words 的 count_ones 应走 None 分支返回 0"
+    );
 }
 
 // ===========================================================================
@@ -577,8 +581,7 @@ fn batch_evaluate_hashmap_partial_match() {
 #[test]
 fn batch_evaluate_hashmap_object_filter_skipped() {
     // Arrange
-    let rows: Vec<HashMap<String, Value>> =
-        vec![HashMap::from([("age".to_string(), json!(30))])];
+    let rows: Vec<HashMap<String, Value>> = vec![HashMap::from([("age".to_string(), json!(30))])];
     let mut filters = HashMap::new();
     filters.insert("age".to_string(), json!({"$gt": 20}));
 
@@ -616,8 +619,14 @@ fn batch_evaluate_hashmap_missing_field_returns_false() {
 fn batch_evaluate_compares_various_compact_value_types() {
     // Arrange
     let rows = vec![
-        make_row(1, vec![("n", json!(42)), ("s", json!("hi")), ("b", json!(true))]),
-        make_row(2, vec![("n", json!(42)), ("s", json!("bye")), ("b", json!(false))]),
+        make_row(
+            1,
+            vec![("n", json!(42)), ("s", json!("hi")), ("b", json!(true))],
+        ),
+        make_row(
+            2,
+            vec![("n", json!(42)), ("s", json!("bye")), ("b", json!(false))],
+        ),
     ];
     let mut filters = HashMap::new();
     filters.insert("n".to_string(), json!(42));

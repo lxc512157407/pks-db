@@ -60,22 +60,12 @@ mod sm4_gcm_tests {
             let (ct, tag) = pks_db::crypto::sm4::gcm::sm4_gcm_encrypt(&key, &iv, &aad, &pt)
                 .unwrap_or_else(|| panic!("{}: 加密返回 None", v.id));
 
-            assert_eq!(
-                ct, expected_ct,
-                "{}: 密文不匹配",
-                v.id,
-            );
-            assert_eq!(
-                tag, expected_tag,
-                "{}: 认证标签不匹配",
-                v.id,
-            );
+            assert_eq!(ct, expected_ct, "{}: 密文不匹配", v.id,);
+            assert_eq!(tag, expected_tag, "{}: 认证标签不匹配", v.id,);
 
             // 解密往返
-            let decrypted = pks_db::crypto::sm4::gcm::sm4_gcm_decrypt(
-                &key, &iv, &aad, &ct, &tag,
-            )
-            .unwrap_or_else(|| panic!("{}: 解密返回 None", v.id));
+            let decrypted = pks_db::crypto::sm4::gcm::sm4_gcm_decrypt(&key, &iv, &aad, &ct, &tag)
+                .unwrap_or_else(|| panic!("{}: 解密返回 None", v.id));
             assert_eq!(decrypted, pt, "{}: 解密往返不一致", v.id);
         }
     }

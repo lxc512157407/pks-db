@@ -1,4 +1,4 @@
-//! columnar_store::block 模块 AAA 精确断言测试（铁律 16/17）
+﻿//! columnar_store::block 模块 AAA 精确断言测试（铁律 16/17）
 //!
 //! 覆盖 ColumnBlock 全部公开方法：
 //! - is_full：空/部分满/恰好满/超过 BLOCK_SIZE
@@ -87,14 +87,14 @@ fn zone_map_all_int64_correct_min_max() {
 #[test]
 fn zone_map_all_float64_correct_min_max() {
     let mut block = block_from(vec![
-        ColumnValue::Float64(3.14),
+        ColumnValue::Float64(1.5),
         ColumnValue::Float64(-1.5),
         ColumnValue::Float64(2.0),
     ]);
     block.compute_zone_map();
     let zm = block.zone_map.as_ref().expect("应有 zone_map");
     assert_eq!(zm.min, ColumnValue::Float64(-1.5));
-    assert_eq!(zm.max, ColumnValue::Float64(3.14));
+    assert_eq!(zm.max, ColumnValue::Float64(1.5));
     assert_eq!(zm.null_count, 0);
     assert_eq!(zm.distinct_count, 3);
 }

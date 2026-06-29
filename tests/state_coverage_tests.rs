@@ -228,8 +228,7 @@ fn batch_transaction_short_circuits_on_error() {
 /// with_relation_graph 注入共享关系图实例。
 #[test]
 fn with_relation_graph_injects_shared_instance() {
-    let storage: Arc<dyn StorageBackend> =
-        Arc::new(BitcaskBackend::open_memory().expect("后端"));
+    let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("后端"));
     let rg = Arc::new(pks_db::entity::RelationGraph::new());
 
     let exec = DsqpExecutor::new(storage).with_relation_graph(rg);
@@ -259,8 +258,7 @@ fn instance_id_isolates_cache_namespace() {
 /// get_entity 返回已注册的 EntityDef。
 #[test]
 fn get_entity_returns_registered_def() {
-    let storage: Arc<dyn StorageBackend> =
-        Arc::new(BitcaskBackend::open_memory().expect("后端"));
+    let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("后端"));
     let graph: Arc<DashMap<String, EntityDef>> = Arc::new(DashMap::new());
     graph.insert(
         "users".into(),
@@ -290,8 +288,7 @@ fn get_entity_returns_none_for_unregistered() {
 /// 链式构造器组合应正确工作。
 #[test]
 fn chained_constructors_compose_correctly() {
-    let storage: Arc<dyn StorageBackend> =
-        Arc::new(BitcaskBackend::open_memory().expect("后端"));
+    let storage: Arc<dyn StorageBackend> = Arc::new(BitcaskBackend::open_memory().expect("后端"));
     let graph: Arc<DashMap<String, EntityDef>> = Arc::new(DashMap::new());
     graph.insert(
         "chained".into(),

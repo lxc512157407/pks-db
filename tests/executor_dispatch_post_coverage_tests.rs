@@ -19,10 +19,10 @@
 //!   via PKSDB_SECURE_PAX / PKSDB_SECURE_RECORD env vars + a Provider impl; in
 //!   default tests CryptoGuard is disabled so LAST_INTEGRITY_HASH stays [0;32].
 
+use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::audit_log::{audit_log_count, query_audit_log};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
-use pks_db::PksDb;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -83,8 +83,7 @@ fn make_db_with_table(table: &str) -> PksDb {
         ],
         ..Default::default()
     };
-    db.create_table(entity)
-        .expect("failed to create table");
+    db.create_table(entity).expect("failed to create table");
     db
 }
 
@@ -240,17 +239,11 @@ fn insert_with_distinct_idempotency_keys_generate_distinct_rows() {
         ..Default::default()
     };
 
-    let id_a = db
-        .execute(&req_a)
-        .expect("insert a")
-        .data[0]
+    let id_a = db.execute(&req_a).expect("insert a").data[0]
         .get("id")
         .and_then(|v| v.as_i64())
         .expect("id a");
-    let id_b = db
-        .execute(&req_b)
-        .expect("insert b")
-        .data[0]
+    let id_b = db.execute(&req_b).expect("insert b").data[0]
         .get("id")
         .and_then(|v| v.as_i64())
         .expect("id b");
@@ -269,22 +262,15 @@ fn insert_invalidates_prior_select_cache() {
     let db = make_db_with_users();
 
     // First select on empty table — gets cached.
-    let empty = db
-        .execute(&select_req("users"))
-        .expect("first select");
-    assert!(
-        empty.data.is_empty(),
-        "table should be empty initially"
-    );
+    let empty = db.execute(&select_req("users")).expect("first select");
+    assert!(empty.data.is_empty(), "table should be empty initially");
 
     // Insert a row — must invalidate the cached empty result.
     db.execute(&insert_req("users", json!({"name": "alice"})))
         .expect("insert");
 
     // Second select must observe the new row (cache was invalidated).
-    let after = db
-        .execute(&select_req("users"))
-        .expect("second select");
+    let after = db.execute(&select_req("users")).expect("second select");
     assert_eq!(
         after.data.len(),
         1,
@@ -362,15 +348,10 @@ fn delete_records_audit_log_entry() {
     let id = ins.data[0].get("id").and_then(|v| v.as_i64()).expect("id");
 
     let before = query_audit_log(1000, Some(table)).len();
-    db.execute(&delete_by_id_req(table, id))
-        .expect("delete");
+    db.execute(&delete_by_id_req(table, id)).expect("delete");
     let after = query_audit_log(1000, Some(table)).len();
 
-    assert_eq!(
-        after,
-        before + 1,
-        "delete must add exactly one audit entry"
-    );
+    assert_eq!(after, before + 1, "delete must add exactly one audit entry");
 }
 
 /// Select does NOT write an audit entry (only write/side-effect ops do).
@@ -383,10 +364,7 @@ fn select_does_not_record_audit_log_entry() {
     db.execute(&select_req(table)).expect("select");
     let after = query_audit_log(1000, Some(table)).len();
 
-    assert_eq!(
-        after, before,
-        "select must not produce any audit entry"
-    );
+    assert_eq!(after, before, "select must not produce any audit entry");
 }
 
 /// audit_log_count increases globally after a write op (cross-table smoke).
@@ -625,10 +603,9 @@ fn select_with_trace_id_returns_enriched_response_from_cache_path() {
         "select cache path must return the enriched (trace_id-set) response"
     );
     assert!(
-        resp.data.iter().any(|r| r
-            .get("name")
-            .and_then(|v| v.as_str())
-            == Some("z")),
+        resp.data
+            .iter()
+            .any(|r| r.get("name").and_then(|v| v.as_str()) == Some("z")),
         "select must include the inserted row"
     );
 }

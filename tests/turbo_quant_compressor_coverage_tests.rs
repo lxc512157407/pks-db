@@ -131,7 +131,12 @@ fn compress_sorted_by_importance_desc() {
     c.train(&make_patches(20));
     let compressed = c.compress(&make_patches(10));
     for w in compressed.windows(2) {
-        assert!(w[0].1 >= w[1].1, "应按 importance 降序: {} >= {}", w[0].1, w[1].1);
+        assert!(
+            w[0].1 >= w[1].1,
+            "应按 importance 降序: {} >= {}",
+            w[0].1,
+            w[1].1
+        );
     }
 }
 

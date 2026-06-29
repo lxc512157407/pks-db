@@ -7,9 +7,7 @@
 //!
 //! 对标铁律 16（测试分离）+ 铁律 17（AAA + 精确断言）。
 
-use pks_db::storage::bm25::{
-    auto_select_mode, reciprocal_rank_fusion, HybridMode, RrfParams,
-};
+use pks_db::storage::bm25::{HybridMode, RrfParams, auto_select_mode, reciprocal_rank_fusion};
 
 // ====================================================================
 // RrfParams::default
@@ -146,7 +144,11 @@ fn auto_select_keywords_vector_high_selectivity_returns_fusion() {
 #[test]
 fn auto_select_keywords_vector_boundary_selectivity_returns_fusion() {
     let mode = auto_select_mode(0.3, true, true);
-    assert_eq!(mode, HybridMode::Fusion, "selectivity=0.3 应走 Fusion（else 分支）");
+    assert_eq!(
+        mode,
+        HybridMode::Fusion,
+        "selectivity=0.3 应走 Fusion（else 分支）"
+    );
 }
 
 /// keywords only (no vector) → PreFilter。

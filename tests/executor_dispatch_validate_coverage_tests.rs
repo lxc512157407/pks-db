@@ -14,12 +14,12 @@
 //! req.dry_run = Some(true) / req.explain = Some(true), which routes through
 //! check_dangerous_confirm -> execute_dry_run / execute_explain.
 
+use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{
     AggregateField, AggregateFunction, AggregateSpec, DsqpOperation, DsqpRequest, OrderBy,
     Pagination, SortDirection,
 };
-use pks_db::PksDb;
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -638,11 +638,7 @@ fn explain_zone_map_field_lists_zone_map_index() {
     let has_zm = indexes
         .iter()
         .any(|i| i["type"] == "zone_map" && i["field"] == "age");
-    assert!(
-        has_zm,
-        "zone_map on age should appear, got: {:?}",
-        indexes
-    );
+    assert!(has_zm, "zone_map on age should appear, got: {:?}", indexes);
 }
 
 /// Explain with no filters -> scan_strategy is full_scan.
@@ -765,10 +761,7 @@ fn explain_without_sort_or_pagination_has_neither_key() {
         .execute(&explain_req(DsqpOperation::Select, "users"))
         .expect("explain");
     let plan = resp.explain.as_ref().expect("plan");
-    assert!(
-        plan.get("sort").is_none(),
-        "no sort key without order_by"
-    );
+    assert!(plan.get("sort").is_none(), "no sort key without order_by");
     assert!(
         plan.get("pagination").is_none(),
         "no pagination key without pagination"

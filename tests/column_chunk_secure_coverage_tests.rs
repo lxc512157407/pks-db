@@ -185,7 +185,8 @@ fn seal_and_open_if_enabled_full_roundtrip() {
     assert!(is_column_chunk_secure(&sealed), "应产生 secure 格式");
 
     // open_column_chunk_if_secure 应走解封路径
-    let (opened, end) = open_column_chunk_if_secure(&sealed).expect("解封失败")
+    let (opened, end) = open_column_chunk_if_secure(&sealed)
+        .expect("解封失败")
         .expect("应返回 Some((bytes, end))");
     assert_eq!(opened, raw, "解封后应还原原始字节");
     assert_eq!(end, sealed.len(), "end 应等于完整长度");

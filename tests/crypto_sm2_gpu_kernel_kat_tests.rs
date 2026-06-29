@@ -46,12 +46,26 @@ fn assert_batch_matches_cpu(
         let gpu_y = from_arr(&result_y[i * 8..i * 8 + 8]);
         let gpu_inf = result_inf[i];
 
-        if gpu_inf != 0u32 { errs.push(format!("i={}: inf={}", i, gpu_inf)); }
+        if gpu_inf != 0u32 {
+            errs.push(format!("i={}: inf={}", i, gpu_inf));
+        }
         if ref_p.x.v != gpu_x {
-            errs.push(format!("i={} s={}\n  cpu_x={}\n  gpu_x={}", i, s.to_hex(), ref_p.x.v.to_hex(), gpu_x.to_hex()));
+            errs.push(format!(
+                "i={} s={}\n  cpu_x={}\n  gpu_x={}",
+                i,
+                s.to_hex(),
+                ref_p.x.v.to_hex(),
+                gpu_x.to_hex()
+            ));
         }
         if ref_p.y.v != gpu_y {
-            errs.push(format!("i={} s={}\n  cpu_y={}\n  gpu_y={}", i, s.to_hex(), ref_p.y.v.to_hex(), gpu_y.to_hex()));
+            errs.push(format!(
+                "i={} s={}\n  cpu_y={}\n  gpu_y={}",
+                i,
+                s.to_hex(),
+                ref_p.y.v.to_hex(),
+                gpu_y.to_hex()
+            ));
         }
     }
     assert!(errs.is_empty(), "不匹配项:\n{}", errs.join("\n"));
@@ -64,23 +78,34 @@ fn gpu_kernel_smul_g_matches_cpu() {
     let curve = Sm2Curve::params();
     let g_point = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
     let scalars = vec![
-        from_be_u32(15),           // s=0xF: table[15], 0 次 double — 隔离 table
-        from_be_u32(0xFF),         // s=255: 8 double, 2 add — table[15]x2
-        from_be_u32(0xFFFF),       // s=65535: 16 double, 4 add
-        from_be_u32(0xFFFFFFFF),   // s=~4亿: 32 double, 8 add
-        U256::from_bytes_be(&{ let mut b=[0u8;32]; b[16..32].copy_from_slice(&[0xFF;16]); b }).expect(""),
+        from_be_u32(15),         // s=0xF: table[15], 0 次 double — 隔离 table
+        from_be_u32(0xFF),       // s=255: 8 double, 2 add — table[15]x2
+        from_be_u32(0xFFFF),     // s=65535: 16 double, 4 add
+        from_be_u32(0xFFFFFFFF), // s=~4亿: 32 double, 8 add
+        U256::from_bytes_be(&{
+            let mut b = [0u8; 32];
+            b[16..32].copy_from_slice(&[0xFF; 16]);
+            b
+        })
+        .expect(""),
         // s=2^128-1: 64 double, 16 add — 隔离 128-bit 阈值
         {
             // s=2^128: 128 double, 1 add — 纯 doubling 压力测试
-            let mut b=[0u8;32]; b[15]=1; U256::from_bytes_be(&b).expect("")
+            let mut b = [0u8; 32];
+            b[15] = 1;
+            U256::from_bytes_be(&b).expect("")
         },
         {
             // s=2^192: 192 double, 1 add
-            let mut b=[0u8;32]; b[23]=1; U256::from_bytes_be(&b).expect("")
+            let mut b = [0u8; 32];
+            b[23] = 1;
+            U256::from_bytes_be(&b).expect("")
         },
         {
             // s=2^252: 252 double, 1 add（nibble[63]=8→table[8]）
-            let mut b=[0u8;32]; b[0]=0x80; U256::from_bytes_be(&b).expect("")
+            let mut b = [0u8; 32];
+            b[0] = 0x80;
+            U256::from_bytes_be(&b).expect("")
         },
         U256::ONE,
         from_be_u32(2),

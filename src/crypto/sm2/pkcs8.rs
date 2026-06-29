@@ -15,8 +15,8 @@
 //! 与 gmssl / openssl 兼容。
 
 use super::der_util::{
-    der_context_constructed, der_field_content, der_sequence_content, der_tag_length,
-    encode_bit_string, skip_der_field, SM2_OID_DER,
+    SM2_OID_DER, der_context_constructed, der_field_content, der_sequence_content, der_tag_length,
+    encode_bit_string, skip_der_field,
 };
 use crate::crypto::sm2::key::Sm2KeyPair;
 use crate::error::{PksError, PksResult};
@@ -120,20 +120,23 @@ fn decode_private_key_info(der: &[u8]) -> PksResult<Vec<u8>> {
         .ok_or_else(|| PksError::ValidationError("PKCS#8: AlgorithmIdentifier 解析失败".into()))?;
 
     // privateKey OCTET STRING → ECPrivateKey DER 字节
-    let octet_content = der_field_content(pki_inner, pos, 0x04)
-        .ok_or_else(|| PksError::ValidationError("PKCS#8: privateKey OCTET STRING 解析失败".into()))?;
+    let octet_content = der_field_content(pki_inner, pos, 0x04).ok_or_else(|| {
+        PksError::ValidationError("PKCS#8: privateKey OCTET STRING 解析失败".into())
+    })?;
 
     // 解析 ECPrivateKey: SEQUENCE { INTEGER(1), OCTET STRING(32), ... }
-    let ec_inner = der_sequence_content(octet_content)
-        .ok_or_else(|| PksError::ValidationError("PKCS#8: ECPrivateKey SEQUENCE 解析失败".into()))?;
+    let ec_inner = der_sequence_content(octet_content).ok_or_else(|| {
+        PksError::ValidationError("PKCS#8: ECPrivateKey SEQUENCE 解析失败".into())
+    })?;
 
     // 跳过 version INTEGER
     let pos = skip_der_field(ec_inner, 0)
         .ok_or_else(|| PksError::ValidationError("ECPrivateKey: version 解析失败".into()))?;
 
     // 提取 privateKey OCTET STRING
-    let priv_raw = der_field_content(ec_inner, pos, 0x04)
-        .ok_or_else(|| PksError::ValidationError("ECPrivateKey: privateKey OCTET STRING 解析失败".into()))?;
+    let priv_raw = der_field_content(ec_inner, pos, 0x04).ok_or_else(|| {
+        PksError::ValidationError("ECPrivateKey: privateKey OCTET STRING 解析失败".into())
+    })?;
 
     if priv_raw.len() != 32 {
         return Err(PksError::ValidationError(format!(

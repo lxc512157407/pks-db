@@ -11,8 +11,8 @@ use pks_db::crypto::big_int::U256;
 use pks_db::crypto::ec::{EcPoint, Sm9Curve};
 use pks_db::crypto::field::{Fp, Fp12};
 use pks_db::crypto::sm9::{
-    bench_verify_pairing_mont, ec2_scalar_mul, g1_generator, g2_generator,
-    scalar_mul_ec, sm9_pairing, sm9_pairing_g1,
+    bench_verify_pairing_mont, ec2_scalar_mul, g1_generator, g2_generator, scalar_mul_ec,
+    sm9_pairing, sm9_pairing_g1,
 };
 
 // ═══════════════════════════════════════════════════════════════
@@ -111,7 +111,10 @@ fn bench_pairing_mont_different_ppub_different_result() {
     let r1 = bench_verify_pairing_mont(&g1, &g2, &g1, &g2, &c);
     let r2 = bench_verify_pairing_mont(&g1, &g2, &g1, &ppub2, &c);
 
-    assert!(r1 != r2, "不同 ppub 应产生不同配对结果（触发不同 cached_miller_lines）");
+    assert!(
+        r1 != r2,
+        "不同 ppub 应产生不同配对结果（触发不同 cached_miller_lines）"
+    );
 }
 
 /// bench_verify_pairing_mont 不同 q_id 产生不同结果。

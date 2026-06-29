@@ -27,13 +27,13 @@
 
 use pks_db::protocol::{ChangeEvent, ChangeEventType};
 use pks_db::storage::materialized_view::{
-    create_view, drop_view, list_views, query_view, AggFn, ViewDefinition, ViewQueryResult,
-    ViewType,
+    AggFn, ViewDefinition, ViewQueryResult, ViewType, create_view, drop_view, list_views,
+    query_view,
 };
 use pks_db::storage::observer::ObserverSystem;
-use serde_json::{json, Value};
-use std::sync::atomic::{AtomicU64, Ordering};
+use serde_json::{Value, json};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// 全局唯一视图名生成器——避免并发测试间命名冲突（VIEWS 为全局 static）
 static NAME_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -163,7 +163,11 @@ fn mv_projection_insert_appends_projected_fields_only() {
     observers.dispatch_event(make_event(
         ChangeEventType::Insert,
         "users",
-        vec![("id", json!(1)), ("name", json!("alice")), ("extra", json!(42))],
+        vec![
+            ("id", json!(1)),
+            ("name", json!("alice")),
+            ("extra", json!(42)),
+        ],
     ));
 
     // Assert
@@ -172,10 +176,7 @@ fn mv_projection_insert_appends_projected_fields_only() {
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].get("id"), Some(&json!(1)));
             assert_eq!(rows[0].get("name"), Some(&json!("alice")));
-            assert!(
-                rows[0].get("extra").is_none(),
-                "投影应只保留指定字段"
-            );
+            assert!(rows[0].get("extra").is_none(), "投影应只保留指定字段");
         }
         other => panic!("期望 Rows，得到 {:?}", other),
     }
@@ -367,7 +368,11 @@ fn mv_filter_insert_matching_appends_full_row() {
     observers.dispatch_event(make_event(
         ChangeEventType::Insert,
         "orders",
-        vec![("id", json!(1)), ("status", json!("active")), ("amount", json!(100))],
+        vec![
+            ("id", json!(1)),
+            ("status", json!("active")),
+            ("amount", json!(100)),
+        ],
     ));
 
     match query_view(&name) {
@@ -421,12 +426,20 @@ fn mv_filter_update_still_matching_replaces_row() {
     observers.dispatch_event(make_event(
         ChangeEventType::Insert,
         "orders",
-        vec![("id", json!(1)), ("status", json!("active")), ("amount", json!(100))],
+        vec![
+            ("id", json!(1)),
+            ("status", json!("active")),
+            ("amount", json!(100)),
+        ],
     ));
     observers.dispatch_event(make_event(
         ChangeEventType::Update,
         "orders",
-        vec![("id", json!(1)), ("status", json!("active")), ("amount", json!(200))],
+        vec![
+            ("id", json!(1)),
+            ("status", json!("active")),
+            ("amount", json!(200)),
+        ],
     ));
 
     match query_view(&name) {
@@ -454,7 +467,11 @@ fn mv_filter_update_now_matching_inserts_row() {
     observers.dispatch_event(make_event(
         ChangeEventType::Update,
         "orders",
-        vec![("id", json!(1)), ("status", json!("active")), ("amount", json!(50))],
+        vec![
+            ("id", json!(1)),
+            ("status", json!("active")),
+            ("amount", json!(50)),
+        ],
     ));
 
     match query_view(&name) {
@@ -820,10 +837,7 @@ fn mv_drop_existing_view_returns_true_and_removes() {
     let removed = drop_view(&observers, &name);
 
     assert!(removed, "删除存在的视图应返回 true");
-    assert!(
-        query_view(&name).is_none(),
-        "删除后查询应为 None"
-    );
+    assert!(query_view(&name).is_none(), "删除后查询应为 None");
 }
 
 /// drop_view 不存在的视图返回 false
@@ -858,10 +872,7 @@ fn mv_list_views_excludes_dropped_view() {
 
     let views = list_views();
     let found = views.iter().any(|v| v.name == name);
-    assert!(
-        !found,
-        "drop 后 list_views 不应再包含该视图"
-    );
+    assert!(!found, "drop 后 list_views 不应再包含该视图");
 }
 
 // ===========================================================================
@@ -884,10 +895,7 @@ fn mv_dispatch_to_wrong_table_does_not_update_view() {
 
     match query_view(&name) {
         Some(ViewQueryResult::Rows(rows)) => {
-            assert!(
-                rows.is_empty(),
-                "非源表事件不应更新视图"
-            );
+            assert!(rows.is_empty(), "非源表事件不应更新视图");
         }
         other => panic!("期望空 Rows，得到 {:?}", other),
     }
@@ -914,11 +922,7 @@ fn mv_projection_multiple_inserts_same_id_appends_multiple_rows() {
 
     match query_view(&name) {
         Some(ViewQueryResult::Rows(rows)) => {
-            assert_eq!(
-                rows.len(),
-                2,
-                "投影 Insert 无去重，同 id 应追加两行"
-            );
+            assert_eq!(rows.len(), 2, "投影 Insert 无去重，同 id 应追加两行");
         }
         other => panic!("期望 Rows，得到 {:?}", other),
     }

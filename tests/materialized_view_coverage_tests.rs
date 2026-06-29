@@ -4,8 +4,8 @@
 //! create_view/query_view/drop_view/list_views 全 4 公开函数
 
 use pks_db::storage::materialized_view::{
-    create_view, drop_view, list_views, query_view, AggFn, ViewDefinition, ViewQueryResult,
-    ViewType,
+    AggFn, ViewDefinition, ViewQueryResult, ViewType, create_view, drop_view, list_views,
+    query_view,
 };
 use pks_db::storage::observer::ObserverSystem;
 use std::collections::HashMap;
@@ -20,9 +20,7 @@ fn aggfn_serde_roundtrip() {
         let json = serde_json::to_string(v).expect("序列化失败");
         let back: AggFn = serde_json::from_str(&json).expect("反序列化失败");
         match (v, &back) {
-            (AggFn::Count, AggFn::Count)
-            | (AggFn::Sum, AggFn::Sum)
-            | (AggFn::Avg, AggFn::Avg) => {}
+            (AggFn::Count, AggFn::Count) | (AggFn::Sum, AggFn::Sum) | (AggFn::Avg, AggFn::Avg) => {}
             _ => panic!("{:?} 往返不匹配", v),
         }
     }
@@ -64,7 +62,10 @@ fn view_type_filter_serde_roundtrip() {
     let back: ViewType = serde_json::from_str(&json).expect("反序列化失败");
     match &back {
         ViewType::Filter { condition } => {
-            assert_eq!(condition.get("status").unwrap(), &serde_json::json!("active"));
+            assert_eq!(
+                condition.get("status").unwrap(),
+                &serde_json::json!("active")
+            );
         }
         _ => panic!("应为 Filter，实为 {:?}", back),
     }

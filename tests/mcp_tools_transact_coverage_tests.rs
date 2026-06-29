@@ -4,8 +4,8 @@
 //! 与 build_request_legacy（旧版格式请求构建）。
 //! 由于这两个方法是 pub(super)，通过公共入口 call_dsqp 间接测试。
 
-use pks_db::mcp::McpServer;
 use pks_db::PksDb;
+use pks_db::mcp::McpServer;
 use serde_json::json;
 
 /// 构造内存模式 McpServer
@@ -28,7 +28,9 @@ fn transact_saga_missing_steps_returns_error() {
     }));
     assert!(result.is_err(), "saga 缺少 steps 应返回 Err");
     assert!(
-        result.unwrap_err().contains("transact(saga) requires 'steps' array"),
+        result
+            .unwrap_err()
+            .contains("transact(saga) requires 'steps' array"),
         "应包含 saga steps 缺失错误"
     );
 }
@@ -226,7 +228,9 @@ fn transact_pipeline_missing_steps_returns_error() {
     }));
     assert!(result.is_err(), "pipeline 缺少 steps 应返回 Err");
     assert!(
-        result.unwrap_err().contains("transact(pipeline) requires 'steps' array"),
+        result
+            .unwrap_err()
+            .contains("transact(pipeline) requires 'steps' array"),
         "应包含 pipeline steps 缺失错误"
     );
 }
@@ -471,11 +475,7 @@ fn legacy_top_k_over_limit_clamped() {
     }));
     // 截断不报错——构建阶段通过
     if let Err(e) = &result {
-        assert!(
-            !e.contains("top_k"),
-            "top_k 截断不应报错: {}",
-            e
-        );
+        assert!(!e.contains("top_k"), "top_k 截断不应报错: {}", e);
     }
 }
 
@@ -564,11 +564,7 @@ fn legacy_limit_over_threshold_clamped() {
         "limit": 5000
     }));
     if let Err(e) = &result {
-        assert!(
-            !e.contains("limit"),
-            "limit 截断不应报错: {}",
-            e
-        );
+        assert!(!e.contains("limit"), "limit 截断不应报错: {}", e);
     }
 }
 

@@ -1,4 +1,4 @@
-//! PAX 列级压缩覆盖率集成测试
+﻿//! PAX 列级压缩覆盖率集成测试
 //!
 //! 被测模块：`src/storage/pax_compress/compress.rs` +
 //! `src/storage/pax_compress/types.rs`。
@@ -20,8 +20,8 @@
 
 use pks_db::storage::columnar_store::{ColumnBlock, ColumnValue};
 use pks_db::storage::pax_compress::{
-    compress_column, compress_columns, decompress_column, decompress_column_with_config,
-    CompressConfig, CompressStats, CompressedColumn, MAX_DECOMPRESS_SIZE,
+    CompressConfig, CompressStats, CompressedColumn, MAX_DECOMPRESS_SIZE, compress_column,
+    compress_columns, decompress_column, decompress_column_with_config,
 };
 
 /// 构造只填 data 字段的 ColumnBlock
@@ -171,7 +171,7 @@ fn compress_decompress_roundtrip_preserves_data() {
     let original: Vec<ColumnValue> = vec![
         ColumnValue::Int64(1),
         ColumnValue::Int64(2),
-        ColumnValue::Float64(3.14),
+        ColumnValue::Float64(1.5),
         ColumnValue::String("hello".into()),
         ColumnValue::Bool(true),
         ColumnValue::Null,

@@ -30,11 +30,7 @@ fn dsqp_error_new_accepts_string() {
 #[test]
 fn dsqp_error_with_detail_sets_detail() {
     let detail = json!({"field": "age", "expected": "i32"});
-    let err = DsqpError::with_detail(
-        DsqpErrorCode::InvalidType,
-        "type mismatch",
-        detail.clone(),
-    );
+    let err = DsqpError::with_detail(DsqpErrorCode::InvalidType, "type mismatch", detail.clone());
     assert_eq!(err.code, DsqpErrorCode::InvalidType);
     assert_eq!(err.detail, Some(detail));
     assert!(err.suggestion.is_none(), "with_detail 不应设置 suggestion");
@@ -67,11 +63,7 @@ fn dsqp_error_with_suggestion_no_corrected_query() {
         message: "Check your syntax".into(),
         corrected_query: None,
     };
-    let err = DsqpError::with_suggestion(
-        DsqpErrorCode::InvalidRequest,
-        "bad request",
-        suggestion,
-    );
+    let err = DsqpError::with_suggestion(DsqpErrorCode::InvalidRequest, "bad request", suggestion);
     let s = err.suggestion.as_ref().unwrap();
     assert!(s.corrected_query.is_none());
 }

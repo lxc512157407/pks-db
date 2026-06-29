@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
@@ -49,7 +49,9 @@ fn make_entity(table: &str) -> EntityDef {
 }
 
 fn ensure_table(backend: &BitcaskBackend, table: &str) {
-    backend.create_table(&make_entity(table)).expect("create_table");
+    backend
+        .create_table(&make_entity(table))
+        .expect("create_table");
 }
 
 fn row_map(id: i64, v: i64) -> HashMap<String, Value> {
@@ -69,7 +71,10 @@ fn insert_row_impl_single_row_round_trip() {
 
     backend.insert("users", 1, row_map(1, 100)).expect("insert");
 
-    let got = backend.get("users", 1).expect("get").expect("row should exist");
+    let got = backend
+        .get("users", 1)
+        .expect("get")
+        .expect("row should exist");
     assert_eq!(got.key, 1);
 }
 
@@ -95,7 +100,9 @@ fn insert_row_impl_overwrite_same_key() {
     ensure_table(&backend, "t");
 
     backend.insert("t", 1, row_map(1, 100)).expect("v1");
-    backend.insert("t", 1, row_map(1, 200)).expect("v2 overwrite");
+    backend
+        .insert("t", 1, row_map(1, 200))
+        .expect("v2 overwrite");
 
     let r = backend.get("t", 1).expect("get").expect("exist");
     assert_eq!(r.key, 1);
@@ -138,9 +145,8 @@ fn insert_many_rows_impl_batch_under_1024() {
     let backend = make_backend();
     ensure_table(&backend, "t");
 
-    let rows: Vec<(i64, HashMap<String, Value>)> = (0..10)
-        .map(|i| (i, row_map(i, i * 2)))
-        .collect();
+    let rows: Vec<(i64, HashMap<String, Value>)> =
+        (0..10).map(|i| (i, row_map(i, i * 2))).collect();
 
     backend.insert_many("t", &rows).expect("insert_many");
 
@@ -159,7 +165,9 @@ fn insert_many_rows_impl_single_row() {
     let backend = make_backend();
     ensure_table(&backend, "t");
 
-    backend.insert_many("t", &[(1, row_map(1, 2))]).expect("single");
+    backend
+        .insert_many("t", &[(1, row_map(1, 2))])
+        .expect("single");
     assert!(backend.get("t", 1).expect("get").is_some());
 }
 
@@ -170,7 +178,9 @@ fn insert_many_rows_impl_empty_returns_ok() {
     ensure_table(&backend, "t");
 
     let empty: Vec<(i64, HashMap<String, Value>)> = vec![];
-    backend.insert_many("t", &empty).expect("empty should succeed");
+    backend
+        .insert_many("t", &empty)
+        .expect("empty should succeed");
 }
 
 /// insert_many 跨多表
@@ -195,9 +205,7 @@ fn insert_many_rows_impl_parallel_path_over_1024() {
     let backend = make_backend();
     ensure_table(&backend, "bulk");
 
-    let rows: Vec<(i64, HashMap<String, Value>)> = (0..1500)
-        .map(|i| (i, row_map(i, i)))
-        .collect();
+    let rows: Vec<(i64, HashMap<String, Value>)> = (0..1500).map(|i| (i, row_map(i, i))).collect();
 
     backend.insert_many("bulk", &rows).expect("parallel");
 
@@ -246,8 +254,7 @@ fn insert_many_binary_impl_multiple_rows() {
     let rows: Vec<(i64, Vec<CompactValue>)> = (0..5)
         .map(|i| (i, vec![CompactValue::I64(i), CompactValue::I64(i * 100)]))
         .collect();
-    let refs: Vec<(i64, &[CompactValue])> =
-        rows.iter().map(|(k, v)| (*k, v.as_slice())).collect();
+    let refs: Vec<(i64, &[CompactValue])> = rows.iter().map(|(k, v)| (*k, v.as_slice())).collect();
 
     backend.insert_many_binary("tb", &refs).expect("multi");
 
@@ -265,7 +272,9 @@ fn insert_binary_triggers_insert_row_impl() {
     ensure_table(&backend, "tb");
 
     let values: Vec<CompactValue> = vec![CompactValue::I64(5), CompactValue::I64(99)];
-    backend.insert_binary("tb", 5, &values).expect("insert_binary");
+    backend
+        .insert_binary("tb", 5, &values)
+        .expect("insert_binary");
 
     let r = backend.get("tb", 5).expect("get").expect("exist");
     assert_eq!(r.key, 5);
@@ -286,7 +295,9 @@ fn insert_via_arc_backend() {
 #[test]
 fn insert_many_binary_via_arc() {
     let backend: Arc<BitcaskBackend> = Arc::new(make_backend());
-    backend.create_table(&make_entity("arc_tb")).expect("create");
+    backend
+        .create_table(&make_entity("arc_tb"))
+        .expect("create");
     let values: Vec<CompactValue> = vec![CompactValue::I64(1), CompactValue::I64(2)];
     backend
         .insert_many_binary("arc_tb", &[(1, &values[..])])
@@ -299,7 +310,9 @@ fn insert_many_binary_via_arc() {
 fn insert_negative_key() {
     let backend = make_backend();
     ensure_table(&backend, "t");
-    backend.insert("t", -1, row_map(-1, -100)).expect("insert negative");
+    backend
+        .insert("t", -1, row_map(-1, -100))
+        .expect("insert negative");
     let r = backend.get("t", -1).expect("get").expect("exist");
     assert_eq!(r.key, -1);
 }
@@ -309,7 +322,9 @@ fn insert_negative_key() {
 fn insert_max_key() {
     let backend = make_backend();
     ensure_table(&backend, "t");
-    backend.insert("t", i64::MAX, row_map(i64::MAX, 1)).expect("insert max");
+    backend
+        .insert("t", i64::MAX, row_map(i64::MAX, 1))
+        .expect("insert max");
     assert!(backend.get("t", i64::MAX).expect("get").is_some());
 }
 
@@ -326,7 +341,11 @@ fn mixed_insert_and_insert_many_monotonic() {
     backend.insert("mix", 4, row_map(4, 4)).expect("single 4");
 
     for i in 1..=4 {
-        assert!(backend.get("mix", i).expect("get").is_some(), "key {} should exist", i);
+        assert!(
+            backend.get("mix", i).expect("get").is_some(),
+            "key {} should exist",
+            i
+        );
     }
 }
 
@@ -337,16 +356,14 @@ fn insert_many_boundary_around_1024() {
     ensure_table(&backend, "bnd");
 
     // 恰好 1024（串行）
-    let rows_1024: Vec<(i64, HashMap<String, Value>)> = (0..1024)
-        .map(|i| (i, row_map(i, i)))
-        .collect();
+    let rows_1024: Vec<(i64, HashMap<String, Value>)> =
+        (0..1024).map(|i| (i, row_map(i, i))).collect();
     backend.insert_many("bnd", &rows_1024).expect("1024");
     assert!(backend.get("bnd", 1023).expect("get").is_some());
 
     // 1025（并行）
-    let rows_1025: Vec<(i64, HashMap<String, Value>)> = (2000..3025)
-        .map(|i| (i, row_map(i, i)))
-        .collect();
+    let rows_1025: Vec<(i64, HashMap<String, Value>)> =
+        (2000..3025).map(|i| (i, row_map(i, i))).collect();
     backend.insert_many("bnd", &rows_1025).expect("1025");
     assert!(backend.get("bnd", 3024).expect("get").is_some());
 }

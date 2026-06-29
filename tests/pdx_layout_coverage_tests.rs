@@ -1,12 +1,12 @@
-//! PDX layout 专项覆盖测试（铁律 16/17）
+﻿//! PDX layout 专项覆盖测试（铁律 16/17）
 //!
 //! 覆盖 src/storage/vector/pdx_layout/layout.rs 全部 public API：
 //! - PdxBlock: new / from_vectors（空/一致/不一致）/ get / try_get（越界）/ dimension_slice / try_dimension_slice（越界）
 //! - PdxStore: new / insert_batch（空/非空）/ len / is_empty
 //! - Welford 方差更新间接覆盖
 
-use pks_db::storage::vector::pdx_layout::layout::{PdxBlock, PdxDistanceResult};
 use pks_db::storage::vector::pdx_layout::PdxStore;
+use pks_db::storage::vector::pdx_layout::layout::{PdxBlock, PdxDistanceResult};
 
 // ═══════════════════════════════════════════════════════════════
 // PdxBlock::new
@@ -48,7 +48,10 @@ fn from_vectors_empty_returns_zero_block() {
 #[test]
 fn from_vectors_consistent_dims_transposes_correctly() {
     // 2 个 3 维向量: (1,[10,20,30]), (2,[40,50,60])
-    let vectors = vec![(1u64, vec![10.0, 20.0, 30.0]), (2u64, vec![40.0, 50.0, 60.0])];
+    let vectors = vec![
+        (1u64, vec![10.0, 20.0, 30.0]),
+        (2u64, vec![40.0, 50.0, 60.0]),
+    ];
     let block = PdxBlock::from_vectors(&vectors);
     assert_eq!(block.num_vectors, 2);
     assert_eq!(block.dimensions, 3);
@@ -228,7 +231,10 @@ fn welford_updates_dimension_order_by_variance() {
 /// PdxDistanceResult 可构造
 #[test]
 fn pdx_distance_result_constructable() {
-    let r = PdxDistanceResult { id: 42, distance: 3.14 };
+    let r = PdxDistanceResult {
+        id: 42,
+        distance: 1.5,
+    };
     assert_eq!(r.id, 42);
-    assert!((r.distance - 3.14).abs() < f32::EPSILON);
+    assert!((r.distance - 1.5).abs() < f32::EPSILON);
 }

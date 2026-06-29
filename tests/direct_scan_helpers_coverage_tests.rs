@@ -47,7 +47,9 @@ fn flush_and_prime(engine: &PksEngine, ns: &str, key: &[u8]) {
 /// 构造已含命名空间 `ns` 的引擎
 fn engine_with_ns() -> PksEngine {
     let engine = PksEngine::open_memory().expect("open_memory 失败");
-    engine.create_namespace("ns").expect("create_namespace 失败");
+    engine
+        .create_namespace("ns")
+        .expect("create_namespace 失败");
     engine
 }
 
@@ -439,7 +441,9 @@ fn scan_direct_foreach_mixed_inline_and_vlog_all_delivered() {
     let engine = engine_with_ns();
     // 内联小值
     let small = make_structured_value(1, FORMAT_V2, b"inline");
-    engine.insert("ns", &i64_key(1), &small).expect("insert small");
+    engine
+        .insert("ns", &i64_key(1), &small)
+        .expect("insert small");
     // VLog 分离大值
     let big_payload = vec![0x5Au8; 5000];
     let big = make_structured_value(2, FORMAT_V2, &big_payload);

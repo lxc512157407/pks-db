@@ -154,7 +154,11 @@ fn advise_access_pattern_empty_mmap_returns_early() {
     let journal = Journal::open(&path, SyncPolicy::OnFlush).expect("打开 journal 失败");
 
     // 未写入任何数据，mmap len == 0
-    for mode in [ScanMode::PointLookup, ScanMode::FullScan, ScanMode::RangeScan] {
+    for mode in [
+        ScanMode::PointLookup,
+        ScanMode::FullScan,
+        ScanMode::RangeScan,
+    ] {
         let r = journal.advise_access_pattern(mode);
         assert!(r.is_ok(), "空 mmap 的 advise_access_pattern 应返回 Ok");
     }
@@ -185,7 +189,11 @@ fn advise_access_pattern_non_empty_mmap_noop_on_windows() {
 
     // 三种 ScanMode 都应成功：跳过 L276-278 的空 mmap 早返回，
     // 进入 L290-293 的 no-op 块（Windows），最终 L295 返回 Ok
-    for mode in [ScanMode::PointLookup, ScanMode::FullScan, ScanMode::RangeScan] {
+    for mode in [
+        ScanMode::PointLookup,
+        ScanMode::FullScan,
+        ScanMode::RangeScan,
+    ] {
         let r = journal.advise_access_pattern(mode);
         assert!(
             r.is_ok(),

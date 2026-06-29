@@ -13,9 +13,7 @@
 //!
 //! 对标铁律 16（测试分离）+ 铁律 17（AAA 模式 + 精确断言）。
 
-use pks_db::storage::kg_reasoner::{
-    InferenceRule, KnowledgeGraph, Triple, TriplePattern,
-};
+use pks_db::storage::kg_reasoner::{InferenceRule, KnowledgeGraph, Triple, TriplePattern};
 use std::collections::HashSet;
 
 // ═══════════════════════════════════════════════════════════════
@@ -31,7 +29,11 @@ fn add_rule_single_updates_stats() {
     let rule = InferenceRule::new(
         "test_rule",
         vec![],
-        TriplePattern { subject: None, predicate: None, object: None },
+        TriplePattern {
+            subject: None,
+            predicate: None,
+            object: None,
+        },
         1.0,
     );
     kg.add_rule(rule);
@@ -48,11 +50,21 @@ fn add_rule_multiple_accumulates() {
         let rule = InferenceRule::new(
             &format!("rule_{}", i),
             vec![],
-            TriplePattern { subject: None, predicate: None, object: None },
+            TriplePattern {
+                subject: None,
+                predicate: None,
+                object: None,
+            },
             1.0,
         );
         kg.add_rule(rule);
-        assert_eq!(kg.stats().num_rules, i + 1, "第 {} 次添加后应为 {} 条", i, i + 1);
+        assert_eq!(
+            kg.stats().num_rules,
+            i + 1,
+            "第 {} 次添加后应为 {} 条",
+            i,
+            i + 1
+        );
     }
 }
 

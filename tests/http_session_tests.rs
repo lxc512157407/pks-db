@@ -71,10 +71,7 @@ fn http_session_count_reflects_active_sessions() {
 
     mgr.remove(&id);
     let after_remove = mgr.count();
-    assert!(
-        after_remove <= after_create,
-        "删除后 count 不应大于删除前"
-    );
+    assert!(after_remove <= after_create, "删除后 count 不应大于删除前");
 }
 
 /// count 多次调用一致
@@ -125,7 +122,10 @@ fn http_session_multiple_managers_share_backend() {
 
     let id = mgr_a.create();
 
-    assert!(mgr_b.has(&id), "mgr_b 应能查询到 mgr_a 创建的 session（共享后端）");
+    assert!(
+        mgr_b.has(&id),
+        "mgr_b 应能查询到 mgr_a 创建的 session（共享后端）"
+    );
 
     mgr_b.remove(&id);
     assert!(!mgr_a.has(&id), "mgr_b 删除后 mgr_a 也应不可查");
@@ -154,7 +154,12 @@ fn http_session_id_format_has_prefix_and_length() {
 fn http_session_id_has_four_hex_segments() {
     let id = generate_session_id();
     let parts: Vec<&str> = id.split('-').collect();
-    assert_eq!(parts.len(), 5, "ID 应有 5 段（mcp + 4×hex），实际段数: {}", parts.len());
+    assert_eq!(
+        parts.len(),
+        5,
+        "ID 应有 5 段（mcp + 4×hex），实际段数: {}",
+        parts.len()
+    );
     assert_eq!(parts[0], "mcp");
     for (i, part) in parts.iter().enumerate().skip(1) {
         assert_eq!(

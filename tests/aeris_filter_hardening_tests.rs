@@ -60,10 +60,7 @@ fn multi_segment_cross_segment_query_no_false_negatives() {
     result.sort();
 
     // Assert: 所有 4 个块都应被返回（暴力匹配确认全部有交集）
-    assert_eq!(
-        result, vec![0, 1, 2, 3],
-        "跨段全范围查询不应遗漏任何块"
-    );
+    assert_eq!(result, vec![0, 1, 2, 3], "跨段全范围查询不应遗漏任何块");
 }
 
 /// 多段过滤器在段间隙查询应返回空（间隙内无块）。
@@ -78,11 +75,7 @@ fn multi_segment_query_in_gap_returns_empty() {
     let result = f.query_range(50, 150);
 
     // Assert: 间隙内没有块，结果应为空
-    assert!(
-        result.is_empty(),
-        "段间隙内查询应返回空，实际 {:?}",
-        result
-    );
+    assert!(result.is_empty(), "段间隙内查询应返回空，实际 {:?}", result);
 }
 
 // =========================================================================
@@ -119,9 +112,7 @@ fn degenerate_three_equal_midpoint_blocks() {
     let result = f.query_point(50);
 
     // Assert: 暴力匹配——所有包含 50 的块都应被返回
-    let brute: Vec<usize> = (0..3)
-        .filter(|&i| mins[i] <= 50 && 50 <= maxs[i])
-        .collect();
+    let brute: Vec<usize> = (0..3).filter(|&i| mins[i] <= 50 && 50 <= maxs[i]).collect();
     for idx in &brute {
         assert!(
             result.contains(idx),

@@ -46,6 +46,16 @@ remote-embed = ["dep:reqwest"]
 sec-xinchuang = []
 # SM2 PEM/PKCS#8 纯 Rust 序列化（Plan 15 S15.2）— 待完成：der/pem 依赖待添加
 sm2-pki = ["dep:der", "dep:pem"]
+# Plan 21 SM4 优化：查表 S-box feature（高性能，存在缓存时序侧信道风险）
+# 仅适用于性能优先场景，安全关键场景仍使用默认的 bitsliced 常量时间实现
+sm4-table-sbox = []
+# Plan 21 SM4 优化：AVX2 gather 8 块并行（需同时启用 sm4-table-sbox 提供 T-table 常量）
+# 仅 x86_64 + AVX2，运行时通过 is_x86_feature_detected!("avx2") 自动分发
+# 实测 ~487 MB/s（vs 标量 T-table ~183 MB/s），2.9x 加速
+sm4-avx2 = ["sm4-table-sbox"]
+# Plan 21 SM4 优化：AES-NI 硬件加速（需要 x86_64 + AES-NI 支持）
+# 利用 Intel 仿射等价专利，通过 AESENCLAST 指令加速 SM4 S-box，约 170x 提升
+sm4-aesni = []
 # metrics feature 已移除（2026-06-26）：prometheus crate 为死依赖，metrics feature 启用即编译失败
 # （group_commit_batch.rs 调了不存在的 metrics::counter!）。obs-prometheus 插件零依赖手拼文本，不走此 crate。
 full = ["http-server", "remote-embed", "sec-xinchuang"]
@@ -64,7 +74,7 @@ toml = "0.8"
 postcard = { version = "1.1", default-features = false, features = ["alloc"] }
 # emdb 已移除，自研 Bitcask 引擎已完全替代
 moka = { version = "0.12", features = ["sync"] }
-dashmap = "6"
+dashmap = "7.0.0-rc2"
 parking_lot = "0.12"
 once_cell = "1"
 sha2 = "0.10"
@@ -184,6 +194,11 @@ required-features = ["manual-bench"]
 
 [[bench]]
 name = "pks_db_10w_benchmark"
+harness = false
+required-features = ["manual-bench"]
+
+[[bench]]
+name = "sm3_sm4_optimization"
 harness = false
 required-features = ["manual-bench"]
 

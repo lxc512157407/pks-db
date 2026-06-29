@@ -9,11 +9,11 @@
 //! 现有 mcp_handlers_coverage_tests.rs 只测试空数据库和带完整参数的 prompts，
 //! 未覆盖 entity-with-fields 路径和参数缺失回退分支。
 
+use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::mcp::McpServer;
 use pks_db::mcp::server::JsonRpcRequest;
-use pks_db::PksDb;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// 构造 McpServer 实例
 fn make_server() -> McpServer {
@@ -77,7 +77,8 @@ fn make_users_entity() -> EntityDef {
 #[test]
 fn schema_with_entity_returns_full_field_details() {
     let db = PksDb::open_memory().expect("open_memory 失败");
-    db.create_table(make_users_entity()).expect("create_table 失败");
+    db.create_table(make_users_entity())
+        .expect("create_table 失败");
     let srv = McpServer::new(db);
 
     let req = make_req(1, "resources/read", json!({"uri": "pks://schema"}));
@@ -85,7 +86,9 @@ fn schema_with_entity_returns_full_field_details() {
 
     assert!(resp.error.is_none(), "期望成功，实际: {:?}", resp.error);
     let result = resp.result.expect("result 不应为 None");
-    let text = result["contents"][0]["text"].as_str().expect("text 应为字符串");
+    let text = result["contents"][0]["text"]
+        .as_str()
+        .expect("text 应为字符串");
     let parsed: Value = serde_json::from_str(text).expect("text 应为合法 JSON");
 
     let tables = parsed["tables"].as_array().expect("tables 应为数组");
@@ -125,7 +128,9 @@ fn schema_with_no_tables_returns_empty_array() {
     let resp = srv.handle_resources_read(req);
 
     let result = resp.result.expect("result 不应为 None");
-    let text = result["contents"][0]["text"].as_str().expect("text 应为字符串");
+    let text = result["contents"][0]["text"]
+        .as_str()
+        .expect("text 应为字符串");
     let parsed: Value = serde_json::from_str(text).expect("text 应为合法 JSON");
     let tables = parsed["tables"].as_array().expect("tables 应为数组");
     assert!(tables.is_empty(), "空数据库应返回空 tables 数组");
@@ -149,7 +154,9 @@ fn prompt_search_similar_missing_table_falls_back_to_default() {
 
     assert!(resp.error.is_none(), "期望成功");
     let result = resp.result.expect("result 不应为 None");
-    let text = result["messages"][0]["content"]["text"].as_str().expect("text 应为字符串");
+    let text = result["messages"][0]["content"]["text"]
+        .as_str()
+        .expect("text 应为字符串");
     assert!(
         text.contains("表 default"),
         "缺 table 时应使用 default，实际: {}",
@@ -171,7 +178,9 @@ fn prompt_search_similar_missing_query_falls_back_to_empty() {
 
     assert!(resp.error.is_none());
     let result = resp.result.expect("result 不应为 None");
-    let text = result["messages"][0]["content"]["text"].as_str().expect("text 应为字符串");
+    let text = result["messages"][0]["content"]["text"]
+        .as_str()
+        .expect("text 应为字符串");
     assert!(
         text.contains("表 docs"),
         "table 参数应被使用，实际: {}",
@@ -197,7 +206,9 @@ fn prompt_search_similar_no_arguments_uses_all_defaults() {
     let result = resp.result.expect("result 不应为 None");
     let messages = result["messages"].as_array().expect("messages 应为数组");
     assert_eq!(messages.len(), 1, "应只有 1 条消息");
-    let text = messages[0]["content"]["text"].as_str().expect("text 应为字符串");
+    let text = messages[0]["content"]["text"]
+        .as_str()
+        .expect("text 应为字符串");
     assert!(text.contains("表 default"));
 }
 
@@ -219,7 +230,9 @@ fn prompt_insert_and_remember_missing_table_falls_back_to_default() {
 
     assert!(resp.error.is_none());
     let result = resp.result.expect("result 不应为 None");
-    let text = result["messages"][0]["content"]["text"].as_str().expect("text 应为字符串");
+    let text = result["messages"][0]["content"]["text"]
+        .as_str()
+        .expect("text 应为字符串");
     assert!(
         text.contains("表 default"),
         "缺 table 时应使用 default，实际: {}",
@@ -239,6 +252,8 @@ fn prompt_insert_and_remember_no_arguments_uses_default() {
     let result = resp.result.expect("result 不应为 None");
     let messages = result["messages"].as_array().expect("messages 应为数组");
     assert_eq!(messages.len(), 1);
-    let text = messages[0]["content"]["text"].as_str().expect("text 应为字符串");
+    let text = messages[0]["content"]["text"]
+        .as_str()
+        .expect("text 应为字符串");
     assert!(text.contains("表 default"));
 }

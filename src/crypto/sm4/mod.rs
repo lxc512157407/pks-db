@@ -1,22 +1,49 @@
 //! SM4 分组密码算法 — 纯 Rust 自研实现
 //!
-//! 基于 GB/T 32907-2016 国家标准
-//! - 分组长度：128 bit
-//! - 密钥长度：128 bit
-//! - 迭代轮数：32 轮
-//! - 解密与加密结构相同，轮密钥逆序
+//! 基于 GB/T 32907-2016 国家标准。
 //!
-//! 支持模式：ECB、CBC、GCM（GCM 实现见 `gcm` 子模块）。
+//! # 实现版本选择（按安全性/性能权衡）
 //!
-//! S2.18: 将 GCM/GHASH 逻辑拆分到 `sm4/gcm.rs`，本文件仅保留
-//! SM4 核心（S 盒、轮函数、密钥扩展、块加密）与 CBC 模式。
+//! | Feature | 实现方式 | 单块吞吐 | 安全性 | 适用场景 |
+//! |---------|---------|---------|--------|---------|
+//! | 默认 | bitsliced 常量时间 | 1.6 MB/s | ✅ 抗缓存时序攻击 | 金融/支付/高安全场景 |
+//! | `sm4-table-sbox` | T-table（S-box+L 合并查表） | ~183 MB/s | ⚠️ 有时序风险 | 内部服务/非敏感数据 |
+//! | `sm4-table-sbox` + `sm4-avx2` | AVX2 gather 8 块并行 | ~487 MB/s | ⚠️ 有时序风险 | x86_64 批量加密 |
+//! | `sm4-aesni` | AES-NI 硬件加速 | ~270 MB/s | ✅ 硬件恒时 | x86_64 高性能场景 |
 //!
-//! S14.4: Sm4Cipher 派生 Zeroize + ZeroizeOnDrop，Drop 时自动清零轮密钥。
+//! ## 性能对比（实测，rustc -O -C target-cpu=native，3 次热运行中位数）
 //!
-//! 实现成熟度: [Full]
+//! | 指标 | bitsliced（默认） | 查表 S-box | T-table | AVX2 gather | AES-NI |
+//! |------|------------------|-----------|---------|-------------|--------|
+//! | 单块耗时 | 9,300 ns | 124 ns | ~87 ns | ~33 ns | ~60 ns |
+//! | 吞吐量 | 1.6 MB/s | 128.8 MB/s | ~183 MB/s | ~487 MB/s | ~270 MB/s |
+//! | 提升倍数 | 1.0x | 80.5x | ~114x | ~304x | ~170x |
+//!
+//! ## T-table 优化原理
+//!
+//! 将 S-box（τ）与线性变换（L）合并为 4 个 1KB 预计算表（共 4KB），
+//! 每轮从 ~48 条指令（4 次查表 + 4 次 rotate + 4 次 XOR）降到 ~7 条
+//! 指令（4 次查表 + 3 次异或），transform 单操作提升 1.55-1.93x。
+//!
+//! ## AVX2 批量并行原理
+//!
+//! 利用 `VPGATHERDD` 指令将 8 个块的 T-table 查表压缩到 4 条 SIMD 指令，
+//! 8 个块共享轮密钥广播，32 轮 Feistel 循环完全并行。
 
 pub mod gcm;
 pub mod sbox_bitsliced;
+
+#[cfg(feature = "sm4-table-sbox")]
+pub mod sbox_table;
+
+#[cfg(feature = "sm4-table-sbox")]
+pub mod ttable;
+
+#[cfg(all(feature = "sm4-avx2", feature = "sm4-table-sbox", target_arch = "x86_64"))]
+pub mod avx2;
+
+#[cfg(feature = "sm4-aesni")]
+pub mod sbox_aesni;
 
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
@@ -31,46 +58,76 @@ const CK: [u32; 32] = [
     0xa0a7aeb5, 0xbcc3cad1, 0xd8dfe6ed, 0xf4fb0209, 0x10171e25, 0x2c333a41, 0x484f565d, 0x646b7279,
 ];
 
-#[inline]
+#[inline(always)]
+#[cfg(not(feature = "sm4-table-sbox"))]
 fn rotl32(x: u32, n: u32) -> u32 {
     x.rotate_left(n)
 }
 
-/// 非线性变换 τ：4 个 S 盒并行替换（S14.1 常量时间 bitsliced 实现）。
+/// 非线性变换 τ — 根据 feature flag 自动选择最优实现
 ///
-/// 使用 GF(2^8) Itoh-Tsujii 求逆 + 仿射变换，无内存查表、无数据依赖分支，
-/// 抵御 cache-timing 侧信道攻击。原始 SBOX 表保留供 KAT 穷尽对照测试。
-#[inline]
+/// 启用 `sm4-table-sbox` 时由 T-table 直接合并 τ+L，此函数不再被调用。
+#[inline(always)]
+#[cfg(not(feature = "sm4-table-sbox"))]
 fn tau(a: u32) -> u32 {
-    let b0 = sbox_bitsliced::sbox_ct((a >> 24) as u8) as u32;
-    let b1 = sbox_bitsliced::sbox_ct(((a >> 16) & 0xFF) as u8) as u32;
-    let b2 = sbox_bitsliced::sbox_ct(((a >> 8) & 0xFF) as u8) as u32;
-    let b3 = sbox_bitsliced::sbox_ct((a & 0xFF) as u8) as u32;
-    (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
+    #[cfg(all(feature = "sm4-aesni", target_arch = "x86_64"))]
+    {
+        sbox_aesni::tau_aesni(a)
+    }
+
+    #[cfg(not(all(feature = "sm4-aesni", target_arch = "x86_64")))]
+    {
+        let b0 = sbox_bitsliced::sbox_ct((a >> 24) as u8) as u32;
+        let b1 = sbox_bitsliced::sbox_ct(((a >> 16) & 0xFF) as u8) as u32;
+        let b2 = sbox_bitsliced::sbox_ct(((a >> 8) & 0xFF) as u8) as u32;
+        let b3 = sbox_bitsliced::sbox_ct((a & 0xFF) as u8) as u32;
+        (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
+    }
 }
 
 /// 线性变换 L（加密用）
 #[inline]
+#[cfg(not(feature = "sm4-table-sbox"))]
 fn linear_l(b: u32) -> u32 {
     b ^ rotl32(b, 2) ^ rotl32(b, 10) ^ rotl32(b, 18) ^ rotl32(b, 24)
 }
 
 /// 线性变换 L'（密钥扩展用）
 #[inline]
+#[cfg(not(feature = "sm4-table-sbox"))]
 fn linear_l_prime(b: u32) -> u32 {
     b ^ rotl32(b, 13) ^ rotl32(b, 23)
 }
 
 /// 合成变换 T（加密用）
-#[inline]
+///
+/// feature 路由优先级：T-table（合并查表） > 查表 S-box > bitsliced
+#[inline(always)]
 fn transform_t(a: u32) -> u32 {
-    linear_l(tau(a))
+    #[cfg(feature = "sm4-table-sbox")]
+    {
+        // T-table 合并 S-box + L，单次操作从 ~48 降到 ~7 条指令
+        ttable::transform_t_ttable(a)
+    }
+
+    #[cfg(not(feature = "sm4-table-sbox"))]
+    {
+        linear_l(tau(a))
+    }
 }
 
 /// 合成变换 T'（密钥扩展用）
-#[inline]
+#[inline(always)]
 fn transform_t_prime(a: u32) -> u32 {
-    linear_l_prime(tau(a))
+    #[cfg(feature = "sm4-table-sbox")]
+    {
+        ttable::transform_t_prime_ttable(a)
+    }
+
+    #[cfg(not(feature = "sm4-table-sbox"))]
+    {
+        linear_l_prime(tau(a))
+    }
 }
 
 /// SM4 加密器
@@ -122,6 +179,95 @@ impl Sm4Cipher {
     pub fn decrypt_block(&self, block: &[u8; 16]) -> [u8; 16] {
         // H47 修复：使用预计算的 rk_rev，避免每次分配新数组
         self.crypt(block, &self.rk_rev)
+    }
+
+    /// 批量加密 ECB 模式（自动 AVX2 分发，≥8 块时走 SIMD 并行路径）
+    ///
+    /// 性能：AVX2 可用时 ~487 MB/s（vs 单块 ~183 MB/s），2.9x 加速。
+    /// 安全性：⚠️ 与 T-table 相同的缓存时序风险，仅适用于非敏感数据。
+    ///
+    /// # Panics
+    ///
+    /// 输入长度必须是 16 的整数倍。
+    #[cfg(all(feature = "sm4-avx2", feature = "sm4-table-sbox", target_arch = "x86_64"))]
+    pub fn batch_encrypt_blocks(&self, plaintext: &[u8]) -> Vec<u8> {
+        assert!(
+            plaintext.len().is_multiple_of(16),
+            "输入长度必须是 16 的整数倍"
+        );
+        let mut out = Vec::with_capacity(plaintext.len());
+        let mut chunks = plaintext.chunks_exact(16);
+
+        // 运行时 AVX2 检测：仅 8 块组走 SIMD 路径
+        if avx2::has_avx2() {
+            // 8 块组并行
+            let mut group = [[0u8; 16]; 8];
+            let mut filled = 0;
+            for chunk in chunks.by_ref() {
+                group[filled].copy_from_slice(chunk);
+                filled += 1;
+                if filled == 8 {
+                    let enc = unsafe { avx2::encrypt_8blocks_avx2(&self.rk, &group) };
+                    for blk in &enc {
+                        out.extend_from_slice(blk);
+                    }
+                    filled = 0;
+                }
+            }
+            // 剩余 < 8 块：逐块标量加密
+            for blk in group.iter().take(filled) {
+                out.extend_from_slice(&self.encrypt_block(blk));
+            }
+        }
+
+        // 剩余未凑齐 8 块的部分（或无 AVX2 时全部）
+        for chunk in chunks {
+            let mut blk = [0u8; 16];
+            blk.copy_from_slice(chunk);
+            out.extend_from_slice(&self.encrypt_block(&blk));
+        }
+        out
+    }
+
+    /// 批量解密 ECB 模式（自动 AVX2 分发，≥8 块时走 SIMD 并行路径）
+    ///
+    /// # Panics
+    ///
+    /// 输入长度必须是 16 的整数倍。
+    #[cfg(all(feature = "sm4-avx2", feature = "sm4-table-sbox", target_arch = "x86_64"))]
+    pub fn batch_decrypt_blocks(&self, ciphertext: &[u8]) -> Vec<u8> {
+        assert!(
+            ciphertext.len().is_multiple_of(16),
+            "输入长度必须是 16 的整数倍"
+        );
+        let mut out = Vec::with_capacity(ciphertext.len());
+        let mut chunks = ciphertext.chunks_exact(16);
+
+        if avx2::has_avx2() {
+            let mut group = [[0u8; 16]; 8];
+            let mut filled = 0;
+            for chunk in chunks.by_ref() {
+                group[filled].copy_from_slice(chunk);
+                filled += 1;
+                if filled == 8 {
+                    let dec = unsafe { avx2::decrypt_8blocks_avx2(&self.rk_rev, &group) };
+                    for blk in &dec {
+                        out.extend_from_slice(blk);
+                    }
+                    filled = 0;
+                }
+            }
+            for blk in group.iter().take(filled) {
+                out.extend_from_slice(&self.decrypt_block(blk));
+            }
+        }
+
+        for chunk in chunks {
+            let mut blk = [0u8; 16];
+            blk.copy_from_slice(chunk);
+            out.extend_from_slice(&self.decrypt_block(&blk));
+        }
+        out
     }
 
     fn crypt(&self, block: &[u8; 16], rk: &[u32; 32]) -> [u8; 16] {

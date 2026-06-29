@@ -637,7 +637,7 @@ fn encode_json_f64_produces_tag_04() {
     let mut buf = Vec::new();
 
     // Act - 编码浮点数
-    encode_value_to_bytes(&CompactValue::Json(serde_json::json!(3.14)), &mut buf);
+    encode_value_to_bytes(&CompactValue::Json(serde_json::json!(1.5)), &mut buf);
 
     // Assert
     assert_eq!(buf[0], 0x04, "Json f64 应编码为 tag 0x04");

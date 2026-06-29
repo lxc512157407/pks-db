@@ -58,9 +58,7 @@ fn select_explore_path_picks_highest_uncertainty() {
     for _ in 0..30 {
         let (c, _) = sel.select();
         assert!(
-            c == IndexCandidate::Hnsw
-                || c == IndexCandidate::IvfPq
-                || c == IndexCandidate::Flat
+            c == IndexCandidate::Hnsw || c == IndexCandidate::IvfPq || c == IndexCandidate::Flat
         );
     }
 }
@@ -101,9 +99,7 @@ fn select_exploit_no_observations_falls_back_to_hnsw() {
         let (c, _) = sel.select();
         // 无数据时所有路径都返回合法候选
         assert!(
-            c == IndexCandidate::Hnsw
-                || c == IndexCandidate::IvfPq
-                || c == IndexCandidate::Flat
+            c == IndexCandidate::Hnsw || c == IndexCandidate::IvfPq || c == IndexCandidate::Flat
         );
     }
 }
@@ -245,7 +241,10 @@ fn select_partition_aware_degrades_to_flat_when_cold_and_no_hot() {
             break;
         }
     }
-    assert!(saw_degrade, "修复后：只有冷分区无热分区时，Hnsw 应降级为 Flat");
+    assert!(
+        saw_degrade,
+        "修复后：只有冷分区无热分区时，Hnsw 应降级为 Flat"
+    );
 }
 
 #[test]

@@ -91,9 +91,7 @@ fn get_eight_byte_key_without_direct_index_falls_back() {
     let engine = PksEngine::open_memory().expect("open_memory 失败");
     engine.create_namespace("ns").expect("创建命名空间失败");
     let key: [u8; 8] = 42i64.to_le_bytes();
-    engine
-        .insert("ns", &key, b"answer")
-        .expect("insert 失败");
+    engine.insert("ns", &key, b"answer").expect("insert 失败");
 
     // Act
     let v = engine.get("ns", &key).expect("get 失败");
@@ -107,9 +105,7 @@ fn get_eight_byte_key_without_direct_index_falls_back() {
 fn get_eight_byte_key_hits_direct_index() {
     // Arrange
     let engine = PksEngine::open_memory().expect("open_memory 失败");
-    engine
-        .create_namespace("ns")
-        .expect("创建命名空间失败");
+    engine.create_namespace("ns").expect("创建命名空间失败");
     // 启用 DirectIndex（容量 1024 个 i64 key）
     engine
         .enable_direct_index("ns", 1024)
@@ -131,9 +127,7 @@ fn get_eight_byte_key_hits_direct_index() {
 fn get_eight_byte_key_missing_with_direct_index_returns_none() {
     // Arrange
     let engine = PksEngine::open_memory().expect("open_memory 失败");
-    engine
-        .create_namespace("ns")
-        .expect("创建命名空间失败");
+    engine.create_namespace("ns").expect("创建命名空间失败");
     engine
         .enable_direct_index("ns", 1024)
         .expect("enable_direct_index 失败");
@@ -157,8 +151,12 @@ fn get_isolates_between_namespaces() {
     let engine = PksEngine::open_memory().expect("open_memory 失败");
     engine.create_namespace("ns_a").expect("创建 ns_a 失败");
     engine.create_namespace("ns_b").expect("创建 ns_b 失败");
-    engine.insert("ns_a", b"shared", b"from_a").expect("insert a 失败");
-    engine.insert("ns_b", b"shared", b"from_b").expect("insert b 失败");
+    engine
+        .insert("ns_a", b"shared", b"from_a")
+        .expect("insert a 失败");
+    engine
+        .insert("ns_b", b"shared", b"from_b")
+        .expect("insert b 失败");
 
     // Act
     let va = engine.get("ns_a", b"shared").expect("get a 失败");
@@ -193,7 +191,9 @@ fn get_empty_string_key_works() {
     // Arrange
     let engine = PksEngine::open_memory().expect("open_memory 失败");
     engine.create_namespace("ns").expect("创建命名空间失败");
-    engine.insert("ns", b"", b"empty_key_value").expect("insert 失败");
+    engine
+        .insert("ns", b"", b"empty_key_value")
+        .expect("insert 失败");
 
     // Act
     let v = engine.get("ns", b"").expect("get 失败");
@@ -284,8 +284,12 @@ fn get_many_partial_hits_skips_missing() {
     // Arrange
     let engine = PksEngine::open_memory().expect("open_memory 失败");
     engine.create_namespace("ns").expect("创建命名空间失败");
-    engine.insert("ns", b"present1", b"v1").expect("insert 失败");
-    engine.insert("ns", b"present2", b"v2").expect("insert 失败");
+    engine
+        .insert("ns", b"present1", b"v1")
+        .expect("insert 失败");
+    engine
+        .insert("ns", b"present2", b"v2")
+        .expect("insert 失败");
 
     // Act — 含一个不存在的 key
     let result = engine

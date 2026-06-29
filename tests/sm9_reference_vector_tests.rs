@@ -91,8 +91,7 @@ fn gmsm_hash_h2_message_and_gt_matches_reference_scalar() {
 #[test]
 fn mgf1_sm3_round1_matches_standard_vector() {
     let z = [b"Alice".as_slice(), &[0x01u8]].concat();
-    let expected_round1 =
-        "58f4f65afd95beb21170e7e5952f5de283fd26e5646df7a50a90fda3de6bc586";
+    let expected_round1 = "58f4f65afd95beb21170e7e5952f5de283fd26e5646df7a50a90fda3de6bc586";
 
     use pks_db::crypto::Sm3Hash;
     let mut h = Sm3Hash::new();
@@ -112,8 +111,7 @@ fn mgf1_sm3_round1_matches_standard_vector() {
 #[test]
 fn mgf1_sm3_round2_matches_standard_vector() {
     let z = [b"Alice".as_slice(), &[0x01u8]].concat();
-    let expected_round2 =
-        "6f06301ec10b5b4a4b220eda28a47274504ede1152f27d0198d5bc0a9e32ae42";
+    let expected_round2 = "6f06301ec10b5b4a4b220eda28a47274504ede1152f27d0198d5bc0a9e32ae42";
 
     use pks_db::crypto::Sm3Hash;
     let mut h = Sm3Hash::new();
@@ -167,8 +165,7 @@ fn mgf1_sm3_ha40_matches_standard_vector() {
 fn mgf1_sm3_final_scalar_matches_standard_vector() {
     let n = curve().n;
     let z = [b"Alice".as_slice(), &[0x01u8]].concat();
-    let expected =
-        "2acc468c3926b0bdb2767e99ff26e084de9ced8dbc7d5fbf418027b667862fab";
+    let expected = "2acc468c3926b0bdb2767e99ff26e084de9ced8dbc7d5fbf418027b667862fab";
 
     let h1 = hash_to_scalar(&z, &n).expect("MGF1-SM3 hash_to_scalar");
 
@@ -178,7 +175,10 @@ fn mgf1_sm3_final_scalar_matches_standard_vector() {
         "MGF1-SM3 final scalar must match gmsm reference"
     );
     // 输出范围 [1, n-1] 检查
-    assert!(!h1.is_zero(), "H1 output must not be zero (GB/T 38635.1-2020 §5.4.2.1)");
+    assert!(
+        !h1.is_zero(),
+        "H1 output must not be zero (GB/T 38635.1-2020 §5.4.2.1)"
+    );
 }
 
 /// MGF1-SM3 确定性：相同输入 → 相同输出（幂等性）

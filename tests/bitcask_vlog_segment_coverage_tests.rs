@@ -142,7 +142,10 @@ fn advise_access_pattern_point_lookup() {
     let mgr = VLogManager::open_memory().expect("open_memory 失败");
     mgr.append(b"some data").expect("append 失败");
     let result = mgr.advise_access_pattern(ScanMode::PointLookup);
-    assert!(result.is_ok(), "PointLookup advise 应成功（非 Linux 平台为空操作）");
+    assert!(
+        result.is_ok(),
+        "PointLookup advise 应成功（非 Linux 平台为空操作）"
+    );
 }
 
 /// 验证 FullScan 模式（覆盖 ScanMode::FullScan 分支）

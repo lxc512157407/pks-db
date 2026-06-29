@@ -1,4 +1,4 @@
-//! pks_backend/serialize.rs 专项覆盖测试（第十九轮）
+﻿//! pks_backend/serialize.rs 专项覆盖测试（第十九轮）
 //!
 //! 目标：覆盖 deserialize_row_json（新旧格式 + 不匹配 + 无效 JSON）、
 //! row_to_json_bytes（round-trip + 多类型 + 空值）、
@@ -7,8 +7,10 @@
 use std::sync::Arc;
 
 use pks_db::storage::binary_codec::encode_value_to_bytes;
+use pks_db::storage::pks_backend::serialize::{
+    deserialize_row_from_bytes, deserialize_row_json, row_to_json_bytes,
+};
 use pks_db::storage::pks_backend::{CompactValue, Row};
-use pks_db::storage::pks_backend::serialize::{deserialize_row_from_bytes, deserialize_row_json, row_to_json_bytes};
 use serde_json::Value;
 
 // ── deserialize_row_json ────────────────────────────────────────────────
@@ -36,11 +38,14 @@ fn deserialize_row_json_new_format() {
 /// 验证旧格式 JSON 反序列化（values 为 Object）
 #[test]
 fn deserialize_row_json_old_format() {
-    let json = br#"{"key":7,"values":{"active":true,"score":3.14}}"#;
+    let json = br#"{"key":7,"values":{"active":true,"score":1.5}}"#;
     let row = deserialize_row_json(json).expect("旧格式应解析成功");
     assert_eq!(row.key, 7);
     // 旧格式按字段名字母序排序："active" < "score"
-    assert_eq!(&*row.field_names, &["active".to_string(), "score".to_string()]);
+    assert_eq!(
+        &*row.field_names,
+        &["active".to_string(), "score".to_string()]
+    );
     assert_eq!(row.values.len(), 2);
 }
 
@@ -53,7 +58,11 @@ fn deserialize_row_json_old_format_sorts_fields() {
     // 应按字母序：alpha < mango < zebra
     assert_eq!(
         &*row.field_names,
-        &["alpha".to_string(), "mango".to_string(), "zebra".to_string()],
+        &[
+            "alpha".to_string(),
+            "mango".to_string(),
+            "zebra".to_string()
+        ],
         "旧格式字段应按字母序排序"
     );
 }
@@ -62,21 +71,33 @@ fn deserialize_row_json_old_format_sorts_fields() {
 #[test]
 fn deserialize_row_json_mismatched_field_names_with_object() {
     let json = br#"{"key":1,"field_names":["a"],"values":{"a":1}}"#;
-    assert!(deserialize_row_json(json).is_none(), "field_names+Object 不匹配应返回 None");
+    assert!(
+        deserialize_row_json(json).is_none(),
+        "field_names+Object 不匹配应返回 None"
+    );
 }
 
 /// 验证 field_names=None + values=Array 的不匹配格式返回 None
 #[test]
 fn deserialize_row_json_mismatched_none_with_array() {
     let json = br#"{"key":1,"values":[1,2,3]}"#;
-    assert!(deserialize_row_json(json).is_none(), "None+Array 不匹配应返回 None");
+    assert!(
+        deserialize_row_json(json).is_none(),
+        "None+Array 不匹配应返回 None"
+    );
 }
 
 /// 验证无效 JSON 返回 None
 #[test]
 fn deserialize_row_json_invalid_json() {
-    assert!(deserialize_row_json(b"not json at all").is_none(), "无效 JSON 应返回 None");
-    assert!(deserialize_row_json(b"{}").is_none(), "缺少 key 字段应返回 None");
+    assert!(
+        deserialize_row_json(b"not json at all").is_none(),
+        "无效 JSON 应返回 None"
+    );
+    assert!(
+        deserialize_row_json(b"{}").is_none(),
+        "缺少 key 字段应返回 None"
+    );
     assert!(deserialize_row_json(b"").is_none(), "空输入应返回 None");
 }
 
@@ -177,7 +198,10 @@ fn row_to_json_bytes_produces_new_format() {
     };
     let bytes = row_to_json_bytes(&row);
     let json_str = std::str::from_utf8(&bytes).expect("JSON 应为合法 UTF-8");
-    assert!(json_str.contains("\"field_names\""), "新格式应包含 field_names");
+    assert!(
+        json_str.contains("\"field_names\""),
+        "新格式应包含 field_names"
+    );
     assert!(json_str.contains("\"values\""), "新格式应包含 values 数组");
     assert!(json_str.contains("\"key\":1"), "应包含 key 字段");
 }
@@ -235,7 +259,10 @@ fn deserialize_row_from_bytes_empty_field_names() {
     encode_value_to_bytes(&cv, &mut buf);
 
     let row = deserialize_row_from_bytes(3, &buf);
-    assert!(row.field_names.is_empty(), "二进制反序列化的 field_names 应始终为空");
+    assert!(
+        row.field_names.is_empty(),
+        "二进制反序列化的 field_names 应始终为空"
+    );
 }
 
 /// 验证 deserialize_row_from_bytes 空数据产生空 values

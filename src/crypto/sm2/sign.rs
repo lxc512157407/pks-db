@@ -311,9 +311,9 @@ impl Sm2Signature {
         // (x1, y1) = sG + tP
         // sG: L1 全局 G 表加速
         // tP: L6 keypair P 表加速
-        let sG = crate::crypto::ec_ct::scalar_mul_fixed_g_8bit_ct_linear(&sig.s);
-        let tP = crate::crypto::ec_ct::scalar_mul_fixed_8bit_pub(p_xs, p_ys, &t);
-        let point = curve.add(&sG, &tP);
+        let s_g = crate::crypto::ec_ct::scalar_mul_fixed_g_8bit_ct_linear(&sig.s);
+        let t_p = crate::crypto::ec_ct::scalar_mul_fixed_8bit_pub(p_xs, p_ys, &t);
+        let point = curve.add(&s_g, &t_p);
 
         if point.is_infinity() {
             return false;

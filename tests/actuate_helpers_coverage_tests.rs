@@ -322,8 +322,5 @@ fn webhook_http_invalid_port_number_rejected() {
     let result = db.execute(&req);
 
     // Assert — parse_http_url 返回 None，execute_webhook 返回 ValidationError
-    assert!(
-        result.is_err(),
-        "无效端口号应被 parse_http_url 拒绝"
-    );
+    assert!(result.is_err(), "无效端口号应被 parse_http_url 拒绝");
 }

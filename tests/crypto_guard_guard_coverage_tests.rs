@@ -155,10 +155,7 @@ fn crypto_guard_sign_verify_roundtrip_succeeds() {
     let guard = CryptoGuard::from_seed(b"sm2-roundtrip").expect("构造失败");
     let data = b"message to sign";
     let sig = guard.sign(data).expect("SM2 签名失败");
-    assert!(
-        guard.verify(data, &sig),
-        "合法签名应验签成功"
-    );
+    assert!(guard.verify(data, &sig), "合法签名应验签成功");
 }
 
 /// verify 对篡改数据应返回 false。
@@ -166,10 +163,7 @@ fn crypto_guard_sign_verify_roundtrip_succeeds() {
 fn crypto_guard_verify_tampered_data_returns_false() {
     let guard = CryptoGuard::from_seed(b"sm2-tamper").expect("构造失败");
     let sig = guard.sign(b"original").expect("签名失败");
-    assert!(
-        !guard.verify(b"tampered", &sig),
-        "篡改数据后验签应失败"
-    );
+    assert!(!guard.verify(b"tampered", &sig), "篡改数据后验签应失败");
 }
 
 /// batch_sign 应返回与输入数量匹配的签名（CPU fallback 路径）。
@@ -238,18 +232,13 @@ fn crypto_guard_wrap_unwrap_key_roundtrip() {
     let guard = CryptoGuard::from_seed(b"wrap-test").expect("构造失败");
     let user_id = b"user-123";
     let key_length = 32;
-    let (wrapped_key, encapsulation) = guard
-        .wrap_key(user_id, key_length)
-        .expect("wrap_key 失败");
+    let (wrapped_key, encapsulation) = guard.wrap_key(user_id, key_length).expect("wrap_key 失败");
     assert_eq!(wrapped_key.len(), key_length, "封装密钥长度应匹配");
 
     let unwrapped = guard
         .unwrap_key(user_id, &encapsulation, key_length)
         .expect("unwrap_key 失败");
-    assert_eq!(
-        wrapped_key, unwrapped,
-        "wrap/unwrap 往返应解出相同密钥"
-    );
+    assert_eq!(wrapped_key, unwrapped, "wrap/unwrap 往返应解出相同密钥");
 }
 
 /// wrap_key_versioned 应返回带版本头的封装，version 与 current_key_version 一致。
@@ -280,10 +269,7 @@ fn crypto_guard_unwrap_key_unknown_version_returns_error() {
     fake_enc.extend_from_slice(&999u32.to_be_bytes());
     fake_enc.extend_from_slice(&[0u8; 65]);
     let result = guard.unwrap_key(b"user", &fake_enc, 32);
-    assert!(
-        result.is_err(),
-        "未知 key_version 应返回错误"
-    );
+    assert!(result.is_err(), "未知 key_version 应返回错误");
 }
 
 /// rotate_key 应更新 key_version 并保留旧版本可解封。
@@ -291,9 +277,7 @@ fn crypto_guard_unwrap_key_unknown_version_returns_error() {
 fn crypto_guard_rotate_key_updates_version_and_preserves_old() {
     let mut guard = CryptoGuard::from_seed(b"rotate-test").expect("构造失败");
     let old_version = guard.current_key_version();
-    let (old_key, old_enc) = guard
-        .wrap_key(b"user", 32)
-        .expect("rotate 前 wrap 失败");
+    let (old_key, old_enc) = guard.wrap_key(b"user", 32).expect("rotate 前 wrap 失败");
 
     // 轮换密钥
     let new_key = [0x42u8; 32];
@@ -390,11 +374,7 @@ fn crypto_guard_public_keys_accessible() {
     let guard = CryptoGuard::from_seed(b"pubkey-test").expect("构造失败");
     let sm2_pk = guard.sm2_public_key();
     // SM2 公钥 x 坐标不应全零
-    assert_ne!(
-        sm2_pk.x.v.to_bytes_be(),
-        [0u8; 32],
-        "SM2 公钥不应全零"
-    );
+    assert_ne!(sm2_pk.x.v.to_bytes_be(), [0u8; 32], "SM2 公钥不应全零");
     let _sm9_pk = guard.sm9_public_key(); // 仅验证可访问
 }
 

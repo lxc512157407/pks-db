@@ -10,8 +10,8 @@
 //! - **relevance_score**：content 空 / query 空 / query 纯空白 / 部分匹配 / 全匹配 / 无匹配 / 大小写无关
 
 use pks_db::storage::agent_memory::{
-    calculate_importance, create_memory, relevance_score, MemoryEntry, MemoryType, RecallResult,
-    RememberResult,
+    MemoryEntry, MemoryType, RecallResult, RememberResult, calculate_importance, create_memory,
+    relevance_score,
 };
 use proptest::prelude::*;
 use serde_json::json;

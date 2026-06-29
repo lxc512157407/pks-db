@@ -1,10 +1,9 @@
-
 //! basic_scan.rs 覆盖率测试 — BitcaskBackend 基础扫描
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
@@ -64,9 +63,7 @@ fn setup_backend_with_data(table: &str) -> Arc<BitcaskBackend> {
         ]
         .into_iter()
         .collect();
-        backend
-            .insert(table, id, data)
-            .expect("插入应成功");
+        backend.insert(table, id, data).expect("插入应成功");
     }
     backend
 }
@@ -76,7 +73,9 @@ fn setup_backend_with_data(table: &str) -> Arc<BitcaskBackend> {
 #[test]
 fn scan_impl_empty_table_returns_empty() {
     let backend = Arc::new(make_backend());
-    backend.create_table(&make_entity("empty_table")).expect("建表失败");
+    backend
+        .create_table(&make_entity("empty_table"))
+        .expect("建表失败");
     let result = backend.scan("empty_table").expect("scan 失败");
     assert!(result.is_empty());
 }
@@ -142,7 +141,9 @@ fn scan_projected_returns_only_requested_fields() {
 #[test]
 fn scan_projected_zero_capacity_returns_empty() {
     let backend = Arc::new(make_backend());
-    backend.create_table(&make_entity("empty_proj")).expect("建表失败");
+    backend
+        .create_table(&make_entity("empty_proj"))
+        .expect("建表失败");
     let result = backend
         .scan_projected("empty_proj", &["name".to_string()])
         .expect("scan_projected 失败");
@@ -187,7 +188,9 @@ fn scan_projected_single_field() {
 #[test]
 fn scan_raw_empty_table_returns_empty() {
     let backend = Arc::new(make_backend());
-    backend.create_table(&make_entity("empty_raw")).expect("建表失败");
+    backend
+        .create_table(&make_entity("empty_raw"))
+        .expect("建表失败");
     let result = backend.scan_raw("empty_raw").expect("scan_raw 失败");
     assert!(result.is_empty());
 }
@@ -300,5 +303,8 @@ fn scan_raw_slow_path_keys_match_scan_keys() {
         .into_iter()
         .map(|r| r.key)
         .collect();
-    assert_eq!(raw_keys, scan_keys, "慢路径下 scan_raw 与 scan 的 key 必须一致");
+    assert_eq!(
+        raw_keys, scan_keys,
+        "慢路径下 scan_raw 与 scan 的 key 必须一致"
+    );
 }

@@ -113,7 +113,9 @@ fn batch_transaction_clone_operations_independence() {
         timeout_ms: None,
     };
     let mut cloned = original.clone();
-    cloned.operations.push(min_request(DsqpOperation::Delete, "t2"));
+    cloned
+        .operations
+        .push(min_request(DsqpOperation::Delete, "t2"));
     assert_eq!(original.operations.len(), 1);
     assert_eq!(cloned.operations.len(), 2);
 }

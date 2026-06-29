@@ -8,7 +8,7 @@
 //! - clear_all（重置 + 清理旧文件）
 //! - Drop 清理临时文件
 
-use pks_db::storage::bitcask::vlog::{ScanMode, VLogManager, SEPARATION_THRESHOLD};
+use pks_db::storage::bitcask::vlog::{SEPARATION_THRESHOLD, ScanMode, VLogManager};
 use tempfile::tempdir;
 
 // ---------------------------------------------------------------------------
@@ -126,18 +126,12 @@ fn should_separate_boundary_behavior() {
 
     // Arrange — 阈值是 SEPARATION_THRESHOLD
     // Assert
-    assert!(
-        !mgr.should_separate(0),
-        "0 字节不应分离"
-    );
+    assert!(!mgr.should_separate(0), "0 字节不应分离");
     assert!(
         !mgr.should_separate(SEPARATION_THRESHOLD - 1),
         "阈值-1 不应分离"
     );
-    assert!(
-        mgr.should_separate(SEPARATION_THRESHOLD),
-        "等于阈值应分离"
-    );
+    assert!(mgr.should_separate(SEPARATION_THRESHOLD), "等于阈值应分离");
     assert!(
         mgr.should_separate(SEPARATION_THRESHOLD + 1),
         "大于阈值应分离"
@@ -230,7 +224,9 @@ fn append_triggers_segment_rotation_both_readable() {
     // 构造一个大 value 接近 max_segment_bytes（256MB）不可行，
     // 但可以通过连续 append 多个中等 value 累积，或直接验证轮转后的正确性。
     // 这里简化：append 第一个 value，然后 append 第二个，确保都读到。
-    let vref1 = mgr.append(b"first value in segment 0").expect("append1 失败");
+    let vref1 = mgr
+        .append(b"first value in segment 0")
+        .expect("append1 失败");
     let vref2 = mgr.append(b"second value").expect("append2 失败");
 
     // Act

@@ -53,11 +53,7 @@ fn merge_dimension_mismatch_is_noop() {
 
     a.merge(&b);
 
-    assert_eq!(
-        a.len(),
-        len_before,
-        "维度不匹配时 self 大小不应改变"
-    );
+    assert_eq!(a.len(), len_before, "维度不匹配时 self 大小不应改变");
     // b 的向量不应进入 a
     assert!(a.get(10).is_none(), "维度不匹配的 other 向量不应被合并");
 }

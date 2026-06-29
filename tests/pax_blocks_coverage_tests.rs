@@ -101,7 +101,10 @@ fn rotate_from_rows_populates_keys_and_columns() {
     assert!(block.columns[0].zone_map.is_some(), "id 列应有 zone_map");
     // name 列（String）
     assert_eq!(block.columns[1].data.len(), 2);
-    assert_eq!(block.columns[1].data[0], ColumnValue::String("alice".into()));
+    assert_eq!(
+        block.columns[1].data[0],
+        ColumnValue::String("alice".into())
+    );
     assert_eq!(block.columns[1].data[1], ColumnValue::String("bob".into()));
     assert!(block.columns[1].zone_map.is_some(), "name 列应有 zone_map");
     // bloom 应被构建（至少 1 个 String 列）
@@ -151,8 +154,22 @@ fn rotate_from_rows_empty_rows_yields_zero_row_block() {
 #[test]
 fn rotate_from_rows_handles_mixed_types_without_bloom_insert() {
     let rows = vec![
-        row(1, &[("flag", json!(true)), ("score", json!(9.5)), ("name", json!("n1"))]),
-        row(2, &[("flag", json!(false)), ("score", json!(8.0)), ("name", json!("n2"))]),
+        row(
+            1,
+            &[
+                ("flag", json!(true)),
+                ("score", json!(9.5)),
+                ("name", json!("n1")),
+            ],
+        ),
+        row(
+            2,
+            &[
+                ("flag", json!(false)),
+                ("score", json!(8.0)),
+                ("name", json!("n2")),
+            ],
+        ),
     ];
     let names = fields(&["flag", "score", "name"]);
 
@@ -247,9 +264,10 @@ fn scan_rows_empty_block_returns_empty() {
 /// scan_rows_projected 只返回指定的列子集，保持 col_indices 顺序。
 #[test]
 fn scan_rows_projected_returns_selected_columns_in_order() {
-    let rows = vec![
-        row(1, &[("a", json!(1)), ("b", json!("x")), ("c", json!(true))]),
-    ];
+    let rows = vec![row(
+        1,
+        &[("a", json!(1)), ("b", json!("x")), ("c", json!(true))],
+    )];
     let names = fields(&["a", "b", "c"]);
     let block = PaxBlock::rotate_from_rows(&rows, &names);
 
@@ -260,17 +278,18 @@ fn scan_rows_projected_returns_selected_columns_in_order() {
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].key, 1);
     assert_eq!(out[0].values.len(), 2);
-    assert_eq!(out[0].values[0], CompactValue::Bool(true), "第一投影列应为 c");
+    assert_eq!(
+        out[0].values[0],
+        CompactValue::Bool(true),
+        "第一投影列应为 c"
+    );
     assert_eq!(out[0].values[1], CompactValue::I64(1), "第二投影列应为 a");
 }
 
 /// scan_rows_projected 应跳过 deleted 行。
 #[test]
 fn scan_rows_projected_skips_deleted_rows() {
-    let rows = vec![
-        row(10, &[("a", json!(1))]),
-        row(20, &[("a", json!(2))]),
-    ];
+    let rows = vec![row(10, &[("a", json!(1))]), row(20, &[("a", json!(2))])];
     let names = fields(&["a"]);
     let mut block = PaxBlock::rotate_from_rows(&rows, &names);
     block.deleted[0] = true;
@@ -348,23 +367,32 @@ fn get_row_offset_out_of_range_returns_none() {
     let block = PaxBlock::rotate_from_rows(&rows, &names);
 
     assert!(block.get_row(0, &names).is_some());
-    assert!(block.get_row(1, &names).is_none(), "offset == row_count 应为 None");
-    assert!(block.get_row(usize::MAX, &names).is_none(), "极大 offset 应为 None");
+    assert!(
+        block.get_row(1, &names).is_none(),
+        "offset == row_count 应为 None"
+    );
+    assert!(
+        block.get_row(usize::MAX, &names).is_none(),
+        "极大 offset 应为 None"
+    );
 }
 
 /// get_row 在 deleted[offset] = true 时应返回 None。
 #[test]
 fn get_row_deleted_offset_returns_none() {
-    let rows = vec![
-        row(1, &[("a", json!(1))]),
-        row(2, &[("a", json!(2))]),
-    ];
+    let rows = vec![row(1, &[("a", json!(1))]), row(2, &[("a", json!(2))])];
     let names = fields(&["a"]);
     let mut block = PaxBlock::rotate_from_rows(&rows, &names);
     block.deleted[0] = true;
 
-    assert!(block.get_row(0, &names).is_none(), "已删除 offset 应返回 None");
-    assert!(block.get_row(1, &names).is_some(), "未删除 offset 应返回 Some");
+    assert!(
+        block.get_row(0, &names).is_none(),
+        "已删除 offset 应返回 None"
+    );
+    assert!(
+        block.get_row(1, &names).is_some(),
+        "未删除 offset 应返回 Some"
+    );
 }
 
 /// get_row 在 field_names 多于实际列时，多余列返回 CompactValue::Null。

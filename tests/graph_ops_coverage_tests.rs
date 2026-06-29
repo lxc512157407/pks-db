@@ -184,10 +184,7 @@ fn add_edge_overflow_weight_returns_validation_error() {
 #[test]
 fn add_edge_weight_scaled_exceeds_u64_max_returns_validation_error() {
     let executor = make_executor();
-    let req = add_edge_req(
-        "g7b",
-        json!({"from": "a", "to": "b", "weight": 1e18_f64}),
-    );
+    let req = add_edge_req("g7b", json!({"from": "a", "to": "b", "weight": 1e18_f64}));
 
     let err = executor
         .execute_graph_add_edge(&req)

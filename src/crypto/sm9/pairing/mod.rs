@@ -71,13 +71,13 @@ pub fn bench_verify_pairing_mont(
 // re-export 瀛愭ā鍧楀叕鍏?API锛堜繚鎸佸閮ㄨ皟鐢ㄤ笉鍙橈級
 // 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?
 
-pub use g1_scalar::{ec_add, scalar_mul_ec, scalar_mul_ec_public};
 /// 鏈€缁堝箓鎸囨暟 Montgomery 鍩熺増鏈紙娴嬭瘯鍙锛岄搧寰?7 鏂规2锛?
 #[doc(hidden)]
 pub use final_exp_mont::{final_exponentiation_from_mont, final_exponentiation_mont};
 /// G2 Frobenius 鏄犲皠锛堟祴璇曞彲瑙侊紝閾佸緥17 鏂规2锛?
 #[doc(hidden)]
 pub use frobenius::{g2_frobenius_p, g2_frobenius_p2_neg};
+pub use g1_scalar::{ec_add, scalar_mul_ec, scalar_mul_ec_public};
 /// G1 鍥哄畾鍩烘爣閲忎箻涓庣敓鎴愬厓锛堟祴璇曞彲瑙侊紝閾佸緥17 鏂规2锛?
 #[doc(hidden)]
 pub use g1_scalar::{g1_generator, scalar_mul_p1_public, scalar_mul_p1_secret_window};

@@ -35,7 +35,16 @@ const SM2_P_MINUS_1: U256 = U256::new(
 /// 用 mod_reduce 验证 sm2_fast_reduce（商 < 2^256 时可靠）
 fn assert_fast_reduce_matches_mod_reduce(lo: u64, hi_words: [u64; 4]) {
     let c = U512 {
-        words: [lo, 0, 0, 0, hi_words[0], hi_words[1], hi_words[2], hi_words[3]],
+        words: [
+            lo,
+            0,
+            0,
+            0,
+            hi_words[0],
+            hi_words[1],
+            hi_words[2],
+            hi_words[3],
+        ],
     };
     let expected = c.mod_reduce(&SM2_P);
     let actual = sm2_fast_reduce(&c);
@@ -157,8 +166,18 @@ fn fused_mul_small_values() {
 /// 交换律：a × b = b × a（验证 Phase 1 schoolbook 对称性）
 #[test]
 fn fused_mul_commutative() {
-    let a = U256::new(0x1111111111111111, 0x2222222222222222, 0x3333333333333333, 0x4444444444444444);
-    let b = U256::new(0x5555555555555555, 0x6666666666666666, 0x7777777777777777, 0x8888888888888888);
+    let a = U256::new(
+        0x1111111111111111,
+        0x2222222222222222,
+        0x3333333333333333,
+        0x4444444444444444,
+    );
+    let b = U256::new(
+        0x5555555555555555,
+        0x6666666666666666,
+        0x7777777777777777,
+        0x8888888888888888,
+    );
     assert_eq!(
         sm2_modmul_fused(&a, &b),
         sm2_modmul_fused(&b, &a),
@@ -174,7 +193,10 @@ fn fused_cross_validate_small() {
     let cases = [
         (U256::new(2, 0, 0, 0), U256::new(3, 0, 0, 0)),
         (U256::new(0xFFFF, 0, 0, 0), U256::new(0xFFFF, 0, 0, 0)),
-        (U256::new(0xDEADBEEF, 0, 0, 0), U256::new(0xCAFEBABE, 0, 0, 0)),
+        (
+            U256::new(0xDEADBEEF, 0, 0, 0),
+            U256::new(0xCAFEBABE, 0, 0, 0),
+        ),
     ];
     for (a, b) in cases {
         let fused = sm2_modmul_fused(&a, &b);
@@ -250,21 +272,61 @@ fn fused_cross_validate_batch() {
     // 构造覆盖各 32-bit 块非零的输入，确保系数矩阵每行都被执行
     let cases = [
         (
-            U256::new(0x0000000100000002, 0x0000000300000004, 0x0000000500000006, 0x0000000700000008),
-            U256::new(0x000000090000000A, 0x0000000B0000000C, 0x0000000D0000000E, 0x0000000F00000010),
+            U256::new(
+                0x0000000100000002,
+                0x0000000300000004,
+                0x0000000500000006,
+                0x0000000700000008,
+            ),
+            U256::new(
+                0x000000090000000A,
+                0x0000000B0000000C,
+                0x0000000D0000000E,
+                0x0000000F00000010,
+            ),
         ),
         (
-            U256::new(0xFFFFFFFF00000001, 0xFFFFFFFF00000001, 0xFFFFFFFF00000001, 0xFFFFFFFF00000001),
-            U256::new(0x00000001FFFFFFFF, 0x00000001FFFFFFFF, 0x00000001FFFFFFFF, 0x00000001FFFFFFFF),
+            U256::new(
+                0xFFFFFFFF00000001,
+                0xFFFFFFFF00000001,
+                0xFFFFFFFF00000001,
+                0xFFFFFFFF00000001,
+            ),
+            U256::new(
+                0x00000001FFFFFFFF,
+                0x00000001FFFFFFFF,
+                0x00000001FFFFFFFF,
+                0x00000001FFFFFFFF,
+            ),
         ),
         (
-            U256::new(0xAAAAAAAA55555555, 0xAAAAAAAA55555555, 0xAAAAAAAA55555555, 0xAAAAAAAA55555555),
-            U256::new(0x55555555AAAAAAAA, 0x55555555AAAAAAAA, 0x55555555AAAAAAAA, 0x55555555AAAAAAAA),
+            U256::new(
+                0xAAAAAAAA55555555,
+                0xAAAAAAAA55555555,
+                0xAAAAAAAA55555555,
+                0xAAAAAAAA55555555,
+            ),
+            U256::new(
+                0x55555555AAAAAAAA,
+                0x55555555AAAAAAAA,
+                0x55555555AAAAAAAA,
+                0x55555555AAAAAAAA,
+            ),
         ),
         // 接近 p 的值（触发条件减 p）
         (
-            U256::new(0xFFFFFFFFFFFFFFFE, 0xFFFFFFFF00000000, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFEFFFFFFFF),
-            U256::new(0xFFFFFFFFFFFFFFFD, 0xFFFFFFFF00000000, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFEFFFFFFFF),
+            U256::new(
+                0xFFFFFFFFFFFFFFFE,
+                0xFFFFFFFF00000000,
+                0xFFFFFFFFFFFFFFFF,
+                0xFFFFFFFEFFFFFFFF,
+            ),
+            U256::new(
+                0xFFFFFFFFFFFFFFFD,
+                0xFFFFFFFF00000000,
+                0xFFFFFFFFFFFFFFFF,
+                0xFFFFFFFEFFFFFFFF,
+            ),
         ),
     ];
     for (a, b) in cases {
@@ -281,7 +343,12 @@ fn fused_cross_validate_batch() {
 /// 自乘一致性：a × a 融合版 vs fast_reduce(a.mul_wide(a))
 #[test]
 fn fused_mul_self_square() {
-    let a = U256::new(0x123456789ABCDEF0, 0xFEDCBA9876543210, 0x1111111111111111, 0x2222222222222222);
+    let a = U256::new(
+        0x123456789ABCDEF0,
+        0xFEDCBA9876543210,
+        0x1111111111111111,
+        0x2222222222222222,
+    );
     assert_eq!(
         sm2_modmul_fused(&a, &a),
         fused_reference(&a, &a),

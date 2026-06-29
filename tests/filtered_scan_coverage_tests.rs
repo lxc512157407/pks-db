@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use dashmap::DashMap;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::executor::DsqpExecutor;
@@ -81,9 +81,7 @@ fn setup_backend_with_data(table: &str) -> Arc<BitcaskBackend> {
         ]
         .into_iter()
         .collect();
-        backend
-            .insert(table, id, data)
-            .expect("插入应成功");
+        backend.insert(table, id, data).expect("插入应成功");
     }
     backend
 }
@@ -241,9 +239,7 @@ fn scan_filtered_nonexistent_field_returns_empty() {
     let backend = setup_backend_with_data(table);
     let mut filters = HashMap::new();
     filters.insert("nonexistent_col".to_string(), json!("any"));
-    let rows = backend
-        .scan_filtered(table, &filters)
-        .expect("扫描应成功");
+    let rows = backend.scan_filtered(table, &filters).expect("扫描应成功");
     assert!(rows.is_empty(), "不存在的字段过滤应返回空");
 }
 
@@ -323,10 +319,7 @@ fn select_req(table: &str) -> DsqpRequest {
 fn executor_select_with_multiple_filters() {
     let table = "users_exec_multi";
     let exec = make_executor_with_data(table);
-    let req = select_with_filters(
-        table,
-        vec![("age", json!(25)), ("active", json!(true))],
-    );
+    let req = select_with_filters(table, vec![("age", json!(25)), ("active", json!(true))]);
     let resp = exec.execute_select(&req).expect("executor select 应成功");
     assert_eq!(resp.data.len(), 2, "age=25 AND active=true 应匹配 2 行");
 }

@@ -262,10 +262,7 @@ fn hire_lookup_readonly_fallback_on_high_error() {
 
     // Assert — 误差过大走二分，used_learned=false
     assert!(!used_learned, "误差超过 threshold 应降级到二分");
-    assert!(
-        pos < keys.len(),
-        "二分结果应在 keys 范围内"
-    );
+    assert!(pos < keys.len(), "二分结果应在 keys 范围内");
 }
 
 // ============================================================

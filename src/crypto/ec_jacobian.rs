@@ -14,7 +14,7 @@ use std::sync::LazyLock;
 
 use super::big_int::U256;
 use super::ec::{EcPoint, Sm2Curve};
-use super::ec_ct::{ct_select_table_to_jacobian, ct_select_jacobian, z_is_zero_mask};
+use super::ec_ct::{ct_select_jacobian, ct_select_table_to_jacobian, z_is_zero_mask};
 use super::field::Fp;
 
 /// Jacobian 射影坐标点 (X:Y:Z)，对应仿射点 (X/Z², Y/Z³)。
@@ -228,7 +228,11 @@ impl JacobianPoint {
         let y3 = r.mul(&v.sub(&x3)).sub(&s1j).sub(&s1j);
         // Z3 = ((Z1+Z2)² - Z1Z1 - Z2Z2) * H   ——  等价于 2*Z1*Z2*H
         let z3 = self.z.add(&other.z).sqr().sub(&z1z1).sub(&z2z2).mul(&h);
-        let formula = Self { x: x3, y: y3, z: z3 };
+        let formula = Self {
+            x: x3,
+            y: y3,
+            z: z3,
+        };
 
         // 常量时间选择：纠正 Z=0（无穷远点）情况，无分支
         // 优先级：self=O → other；否则 other=O → self；否则 formula

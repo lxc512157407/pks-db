@@ -157,9 +157,7 @@ fn remove_ptr_removes_entries() {
 #[test]
 fn remove_ptr_nonexistent_no_panic() {
     let mut idx = GlobalSecondaryIndex::new();
-    idx.build_from_records(vec![
-        ("f".into(), "v".into(), Some(1.0), ptr(42)),
-    ]);
+    idx.build_from_records(vec![("f".into(), "v".into(), Some(1.0), ptr(42))]);
     idx.remove_ptr(ptr(999)); // no-op
     assert_eq!(idx.total_entries(), 2); // 1 eq + 1 range still there
 }
@@ -210,9 +208,7 @@ fn memory_usage_empty_returns_zero() {
 #[test]
 fn memory_usage_proportional_to_entries() {
     let mut idx = GlobalSecondaryIndex::new();
-    idx.build_from_records(vec![
-        ("f".into(), "v".into(), Some(1.0), ptr(1)),
-    ]);
+    idx.build_from_records(vec![("f".into(), "v".into(), Some(1.0), ptr(1))]);
     let entries = idx.total_entries();
     let mem = idx.memory_usage();
     // memory_usage = total_entries * (8 + 32)

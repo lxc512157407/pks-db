@@ -16,8 +16,8 @@
 //! 对外输出为 PEM（`-----BEGIN PUBLIC KEY-----`）。
 
 use super::der_util::{
-    decode_der_length, der_sequence_content, der_tag_length, encode_bit_string, skip_der_field,
-    SM2_OID_DER,
+    SM2_OID_DER, decode_der_length, der_sequence_content, der_tag_length, encode_bit_string,
+    skip_der_field,
 };
 use crate::crypto::sm2::key::Sm2KeyPair;
 use crate::error::{PksError, PksResult};
@@ -87,19 +87,25 @@ fn decode_spki_der(der: &[u8]) -> PksResult<Sm2KeyPair> {
 
     // 提取 BIT STRING：跳过 tag(0x03) + length + unused_bits(0x00)
     if pos + 3 >= spki_inner.len() || spki_inner[pos] != 0x03 {
-        return Err(PksError::ValidationError("SPKI: BIT STRING 标签缺失".into()));
+        return Err(PksError::ValidationError(
+            "SPKI: BIT STRING 标签缺失".into(),
+        ));
     }
     let (bitstring_len, len_bytes) = decode_der_length(&spki_inner[pos + 1..])
         .ok_or_else(|| PksError::ValidationError("SPKI: BIT STRING 长度解析失败".into()))?;
     // BIT STRING: unused_bits(1) + data
     if bitstring_len < 1 {
-        return Err(PksError::ValidationError("SPKI: BIT STRING 数据为空".into()));
+        return Err(PksError::ValidationError(
+            "SPKI: BIT STRING 数据为空".into(),
+        ));
     }
     let data_start = pos + 1 + len_bytes + 1; // 跳过 tag + length + unused_bits
     let data_len = bitstring_len - 1; // 去掉 unused bits 字节
     let data_end = data_start + data_len;
     if data_end > spki_inner.len() {
-        return Err(PksError::ValidationError("SPKI: BIT STRING 数据越界".into()));
+        return Err(PksError::ValidationError(
+            "SPKI: BIT STRING 数据越界".into(),
+        ));
     }
     let pub_data = &spki_inner[data_start..data_end];
 

@@ -1,8 +1,8 @@
-//! diskann/index.rs 覆盖率测试
+﻿//! diskann/index.rs 覆盖率测试
 //!
 //! 覆盖 DiskAnnIndex 全部公开 API + VamanaConfig + select_index_type + VectorIndexType
 
-use pks_db::storage::diskann::{select_index_type, DiskAnnIndex, VamanaConfig, VectorIndexType};
+use pks_db::storage::diskann::{DiskAnnIndex, VamanaConfig, VectorIndexType, select_index_type};
 use pks_db::storage::vector::DistanceMetric;
 
 // ═══════════════════════════════════════════════════════════════════
@@ -326,7 +326,7 @@ fn diskann_high_dimension() {
 fn diskann_dim1() {
     let cfg = VamanaConfig::new(1, 4, 2, 1.0, DistanceMetric::L2);
     let mut idx = DiskAnnIndex::new_in_memory(cfg);
-    idx.build(&[(1, vec![3.14])]);
+    idx.build(&[(1, vec![1.5])]);
     assert_eq!(idx.len(), 1);
 }
 

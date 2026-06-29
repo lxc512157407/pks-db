@@ -15,9 +15,9 @@
 use serde_json::json;
 use std::collections::HashMap;
 
+use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest, SortDirection};
-use pks_db::PksDb;
 
 /// 创建内存 PksDb 并注册 users 表（含 id/name/age 字段）。
 fn make_db() -> PksDb {

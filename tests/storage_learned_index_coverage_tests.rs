@@ -1,4 +1,4 @@
-//! LIPP 学习索引覆盖率测试 — LippIndex 全方法分支覆盖
+﻿//! LIPP 学习索引覆盖率测试 — LippIndex 全方法分支覆盖
 //!
 //! 测试基于 SIGMOD 2021 论文的 LIPP（Learning Index with Precise Positioning）
 //! 索引：PLA 预测 + 零误差精确映射，消除 last-mile 搜索。
@@ -146,8 +146,8 @@ fn train_on_empty_data() {
 #[test]
 fn single_element_training() {
     let mut idx = LippIndex::new(8);
-    idx.train(&[3.14], &[42]);
-    let (pos, need) = idx.lookup(3.14);
+    idx.train(&[1.5], &[42]);
+    let (pos, need) = idx.lookup(1.5);
     assert!(!need);
     assert_eq!(pos, 42);
 }

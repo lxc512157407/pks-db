@@ -37,7 +37,10 @@ fn config_default_values_match_expected() {
     let cfg = GPTunerConfig::default();
     assert!(cfg.enable_rl_finetune, "默认应启用 RL 微调");
     assert_eq!(cfg.rl_warmup_steps, 5, "M55 修复：warmup 步数应为 5");
-    assert!((cfg.prior_weight - 0.7).abs() < f32::EPSILON, "经验模型权重默认 0.7");
+    assert!(
+        (cfg.prior_weight - 0.7).abs() < f32::EPSILON,
+        "经验模型权重默认 0.7"
+    );
 }
 
 /// 新建 tuner 的 stats 应反映完全空的初始状态
@@ -48,7 +51,10 @@ fn new_tuner_has_empty_initial_stats() {
     assert_eq!(s.recommendation_count, 0, "初始无推荐记录");
     assert!(!s.initialized, "初始未初始化 RL");
     assert!(s.best_params.is_empty(), "初始无最优参数");
-    assert!((s.last_confidence - 0.0).abs() < f32::EPSILON, "初始置信度为 0");
+    assert!(
+        (s.last_confidence - 0.0).abs() < f32::EPSILON,
+        "初始置信度为 0"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -105,7 +111,11 @@ fn recommend_huge_dataset_base_params() {
 fn recommend_high_dim_increases_m_by_half() {
     let mut t = GPTuner::new(GPTunerConfig::default());
     let r = t.recommend(&dp(10_000, 200, 100.0, 0.9, 0.5, 1024));
-    assert_eq!(r.params.get(&TunableParam::M), Some(&12), "dim=200 应使 M=8*1.5=12");
+    assert_eq!(
+        r.params.get(&TunableParam::M),
+        Some(&12),
+        "dim=200 应使 M=8*1.5=12"
+    );
 }
 
 /// 低过滤选择率（<0.1）使 nprobe 翻倍：base nprobe=4 → ceil(4*2.0)=8
@@ -113,7 +123,11 @@ fn recommend_high_dim_increases_m_by_half() {
 fn recommend_low_filter_selectivity_doubles_nprobe() {
     let mut t = GPTuner::new(GPTunerConfig::default());
     let r = t.recommend(&dp(10_000, 64, 100.0, 0.9, 0.05, 1024));
-    assert_eq!(r.params.get(&TunableParam::Nprobe), Some(&8), "sel=0.05 应使 nprobe=4*2=8");
+    assert_eq!(
+        r.params.get(&TunableParam::Nprobe),
+        Some(&8),
+        "sel=0.05 应使 nprobe=4*2=8"
+    );
 }
 
 /// 低内存（<512MB）使 M 减半：base M=8 → ceil(8*0.5)=4
@@ -121,7 +135,11 @@ fn recommend_low_filter_selectivity_doubles_nprobe() {
 fn recommend_low_memory_halves_m() {
     let mut t = GPTuner::new(GPTunerConfig::default());
     let r = t.recommend(&dp(10_000, 64, 100.0, 0.9, 0.5, 256));
-    assert_eq!(r.params.get(&TunableParam::M), Some(&4), "mem=256 应使 M=8*0.5=4");
+    assert_eq!(
+        r.params.get(&TunableParam::M),
+        Some(&4),
+        "mem=256 应使 M=8*0.5=4"
+    );
 }
 
 /// 高目标召回率（>0.95）使 ef 增大 50%：base ef=50 → ceil(50*1.5)=75
@@ -129,7 +147,11 @@ fn recommend_low_memory_halves_m() {
 fn recommend_high_target_recall_increases_ef() {
     let mut t = GPTuner::new(GPTunerConfig::default());
     let r = t.recommend(&dp(10_000, 64, 100.0, 0.97, 0.5, 1024));
-    assert_eq!(r.params.get(&TunableParam::EfSearch), Some(&75), "recall=0.97 应使 ef=50*1.5=75");
+    assert_eq!(
+        r.params.get(&TunableParam::EfSearch),
+        Some(&75),
+        "recall=0.97 应使 ef=50*1.5=75"
+    );
 }
 
 /// 所有修正因子同时触发：大数据 + 高维 + 低选择率 + 低内存 + 高召回
@@ -138,9 +160,21 @@ fn recommend_all_factors_combined() {
     let mut t = GPTuner::new(GPTunerConfig::default());
     // base (400, 32, 32), dim=1.5, filter=2.0, memory=0.5, recall=1.5
     let r = t.recommend(&dp(5_000_000, 256, 100.0, 0.97, 0.05, 256));
-    assert_eq!(r.params.get(&TunableParam::EfSearch), Some(&600), "ef=400*1.5=600");
-    assert_eq!(r.params.get(&TunableParam::M), Some(&24), "M=ceil(32*1.5*0.5)=24");
-    assert_eq!(r.params.get(&TunableParam::Nprobe), Some(&64), "nprobe=ceil(32*2)=64");
+    assert_eq!(
+        r.params.get(&TunableParam::EfSearch),
+        Some(&600),
+        "ef=400*1.5=600"
+    );
+    assert_eq!(
+        r.params.get(&TunableParam::M),
+        Some(&24),
+        "M=ceil(32*1.5*0.5)=24"
+    );
+    assert_eq!(
+        r.params.get(&TunableParam::Nprobe),
+        Some(&64),
+        "nprobe=ceil(32*2)=64"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -159,7 +193,10 @@ fn recommend_initializes_rl_on_first_call() {
 /// enable_rl_finetune=false 时永不初始化 RL
 #[test]
 fn recommend_skips_rl_when_disabled() {
-    let cfg = GPTunerConfig { enable_rl_finetune: false, ..Default::default() };
+    let cfg = GPTunerConfig {
+        enable_rl_finetune: false,
+        ..Default::default()
+    };
     let mut t = GPTuner::new(cfg);
     t.recommend(&dp(1000, 64, 100.0, 0.9, 0.5, 1024));
     assert!(!t.stats().initialized, "禁用 RL 时不应初始化");
@@ -233,7 +270,10 @@ fn recommend_expected_latency_decreases_with_ef() {
 /// 无 RL（禁用）时 feedback 恒返回 None
 #[test]
 fn feedback_returns_none_without_rl() {
-    let cfg = GPTunerConfig { enable_rl_finetune: false, ..Default::default() };
+    let cfg = GPTunerConfig {
+        enable_rl_finetune: false,
+        ..Default::default()
+    };
     let mut t = GPTuner::new(cfg);
     t.recommend(&dp(1000, 64, 100.0, 0.9, 0.5, 1024));
     let result = t.feedback(QueryObservation {
@@ -273,10 +313,7 @@ fn feedback_returns_some_on_recall_drop() {
     assert!(result.is_some(), "recall 下降应触发微调");
     let new_rec = result.unwrap();
     assert!(new_rec.rationale.contains("recall"), "理由应含 recall");
-    assert!(
-        new_rec.confidence < 1.0,
-        "微调后置信度应打折（*0.9）"
-    );
+    assert!(new_rec.confidence < 1.0, "微调后置信度应打折（*0.9）");
 }
 
 /// 延迟超过预期的 1.5 倍时触发 RL 微调，返回 Some 且 rationale 含 "延迟"
@@ -324,13 +361,22 @@ fn get_best_params_empty_without_any_recommend() {
 /// 禁用 RL 时 get_best_params 返回最近一次推荐的原始参数
 #[test]
 fn get_best_params_returns_last_rec_params_without_rl() {
-    let cfg = GPTunerConfig { enable_rl_finetune: false, ..Default::default() };
+    let cfg = GPTunerConfig {
+        enable_rl_finetune: false,
+        ..Default::default()
+    };
     let mut t = GPTuner::new(cfg);
     let r = t.recommend(&dp(50_000, 64, 100.0, 0.9, 0.5, 1024));
     let best = t.get_best_params();
-    assert_eq!(best.get(&TunableParam::EfSearch), r.params.get(&TunableParam::EfSearch));
+    assert_eq!(
+        best.get(&TunableParam::EfSearch),
+        r.params.get(&TunableParam::EfSearch)
+    );
     assert_eq!(best.get(&TunableParam::M), r.params.get(&TunableParam::M));
-    assert_eq!(best.get(&TunableParam::Nprobe), r.params.get(&TunableParam::Nprobe));
+    assert_eq!(
+        best.get(&TunableParam::Nprobe),
+        r.params.get(&TunableParam::Nprobe)
+    );
 }
 
 /// 有 RL 时 get_best_params 返回经验模型与 RL 的加权混合（prior_weight 默认 0.7）。
@@ -454,7 +500,8 @@ fn history_caps_at_max_entries() {
         t.stats().recommendation_count
     );
     assert_eq!(
-        t.stats().recommendation_count, 1000,
+        t.stats().recommendation_count,
+        1000,
         "应恰好为 1000（1002 次 - 2 次淘汰）"
     );
 }

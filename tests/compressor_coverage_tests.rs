@@ -170,10 +170,7 @@ fn get_range_returns_contiguous_ascending_subset() {
     // Assert — 长度 = end-start = 3，且连续升序
     assert_eq!(range.len(), 3);
     assert_eq!(range, vec![10, 20, 30]);
-    assert!(
-        range.windows(2).all(|w| w[0] < w[1]),
-        "应连续升序"
-    );
+    assert!(range.windows(2).all(|w| w[0] < w[1]), "应连续升序");
 }
 
 /// get_range start>=end 应返回空。
@@ -200,10 +197,7 @@ fn get_range_clamps_end_to_len() {
 
     // Assert — 截断后长度 = len - start = 2，且不越界
     assert_eq!(range.len(), 2, "应截断到 len-start 个元素");
-    assert!(
-        range.windows(2).all(|w| w[0] < w[1]),
-        "应连续升序"
-    );
+    assert!(range.windows(2).all(|w| w[0] < w[1]), "应连续升序");
 }
 
 // ============================================================
@@ -296,10 +290,7 @@ fn compress_with_max_u64_delta_uses_64_bits() {
     let list = CompressedIdList::compress(&ids);
 
     // Assert
-    assert_eq!(
-        list.bits_per_id, 64,
-        "u64::MAX 差分应触发 bits_per_id=64"
-    );
+    assert_eq!(list.bits_per_id, 64, "u64::MAX 差分应触发 bits_per_id=64");
     // 往返：排序后 [0, u64::MAX]
     assert_eq!(list.decompress(), vec![0, u64::MAX]);
     // get 精确

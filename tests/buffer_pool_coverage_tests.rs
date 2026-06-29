@@ -11,9 +11,7 @@
 //! - 多分级混合操作
 //! - release 到满池的丢弃路径（max_per_class=1）
 
-use pks_db::storage::gpu::buffer_pool::{
-    BufferPoolCore, BufferSizeClass, PooledBuffer,
-};
+use pks_db::storage::gpu::buffer_pool::{BufferPoolCore, BufferSizeClass, PooledBuffer};
 
 // =============================================================================
 // BufferSizeClass::capacity() — 全分级验证
@@ -56,21 +54,18 @@ fn classify_boundary_values() {
     assert_eq!(BufferSizeClass::classify(65536), BufferSizeClass::Small);
     // Medium 边界
     assert_eq!(BufferSizeClass::classify(65537), BufferSizeClass::Medium);
-    assert_eq!(BufferSizeClass::classify(1_048_576), BufferSizeClass::Medium);
-    // Large 边界
     assert_eq!(
-        BufferSizeClass::classify(1_048_577),
-        BufferSizeClass::Large
+        BufferSizeClass::classify(1_048_576),
+        BufferSizeClass::Medium
     );
+    // Large 边界
+    assert_eq!(BufferSizeClass::classify(1_048_577), BufferSizeClass::Large);
     assert_eq!(
         BufferSizeClass::classify(16_777_216),
         BufferSizeClass::Large
     );
     // Huge 边界
-    assert_eq!(
-        BufferSizeClass::classify(16_777_217),
-        BufferSizeClass::Huge
-    );
+    assert_eq!(BufferSizeClass::classify(16_777_217), BufferSizeClass::Huge);
 }
 
 // =============================================================================
@@ -190,9 +185,7 @@ fn free_pool_reflects_released_buffers() {
         Some(1)
     );
     assert_eq!(
-        pool.free_pool
-            .get(&BufferSizeClass::Small)
-            .map(|v| v.len()),
+        pool.free_pool.get(&BufferSizeClass::Small).map(|v| v.len()),
         Some(1)
     );
     assert_eq!(
@@ -253,10 +246,10 @@ fn mixed_classes_acquire_release_independent() {
 
     // 分配各分级 buffer
     let buffers: Vec<PooledBuffer> = vec![
-        pool.acquire(100),     // Tiny
-        pool.acquire(50000),   // Small
-        pool.acquire(500000),  // Medium
-        pool.acquire(5000000), // Large
+        pool.acquire(100),      // Tiny
+        pool.acquire(50000),    // Small
+        pool.acquire(500000),   // Medium
+        pool.acquire(5000000),  // Large
         pool.acquire(50000000), // Huge
     ];
 
@@ -346,16 +339,14 @@ fn clear_empties_free_pool_forcing_alloc_on_next_acquire() {
 
     // 清空空闲池
     pool.clear();
-    assert!(
-        pool.free_pool.is_empty(),
-        "clear 后 free_pool 应为空"
-    );
+    assert!(pool.free_pool.is_empty(), "clear 后 free_pool 应为空");
 
     // 再次 acquire 应是新分配（alloc_count → 2），而非复用
     let _new_buf = pool.acquire(1024);
     assert_eq!(pool.stats().alloc_count, 2);
     assert_eq!(
-        pool.stats().reuse_count, 0,
+        pool.stats().reuse_count,
+        0,
         "clear 后无空闲可复用，reuse_count 应保持 0"
     );
 }

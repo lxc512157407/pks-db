@@ -178,7 +178,10 @@ fn posting_values_returns_all_keys() {
     vals.sort();
 
     // Assert
-    assert_eq!(vals, vec!["LA".to_string(), "NYC".to_string(), "SF".to_string()]);
+    assert_eq!(
+        vals,
+        vec!["LA".to_string(), "NYC".to_string(), "SF".to_string()]
+    );
 }
 
 /// 空索引 values 返回空 Vec。

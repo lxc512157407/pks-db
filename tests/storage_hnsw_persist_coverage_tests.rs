@@ -1,4 +1,4 @@
-//! HNSW 持久化覆盖率测试 — save_vectors / load_vectors / rebuild_hnsw_from_vectors
+﻿//! HNSW 持久化覆盖率测试 — save_vectors / load_vectors / rebuild_hnsw_from_vectors
 //!
 //! 测试 VEC0 二进制格式的序列化/反序列化完整分支覆盖。
 
@@ -30,14 +30,14 @@ fn save_load_empty_vectors() {
 fn save_load_single_vector_dim1() {
     let tmp = tempfile::tempdir().expect("创建临时目录失败");
     let path = tmp.path().join("single.vec0");
-    let vectors = vec![(42u64, vec![3.14f32])];
+    let vectors = vec![(42u64, vec![1.5f32])];
 
     save_vectors(&vectors, 1, DistanceMetric::Cosine, &path).expect("保存失败");
     let (loaded, dim, metric) = load_vectors(&path).expect("加载失败");
 
     assert_eq!(loaded.len(), 1);
     assert_eq!(loaded[0].0, 42);
-    assert!((loaded[0].1[0] - 3.14f32).abs() < 1e-6);
+    assert!((loaded[0].1[0] - 1.5f32).abs() < 1e-6);
     assert_eq!(dim, 1);
     assert_eq!(metric, DistanceMetric::Cosine);
 }

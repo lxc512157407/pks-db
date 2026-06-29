@@ -8,8 +8,8 @@
 //! - **Helpers**：extract_shingles/build_dedup_check_response/build_dedup_find_response
 
 use pks_db::storage::text_dedup::{
-    build_dedup_check_response, build_dedup_find_response, extract_shingles, OphConfig, OphSketch,
-    TextDedupIndex,
+    OphConfig, OphSketch, TextDedupIndex, build_dedup_check_response, build_dedup_find_response,
+    extract_shingles,
 };
 use proptest::prelude::*;
 

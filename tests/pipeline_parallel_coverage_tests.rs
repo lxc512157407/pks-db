@@ -18,10 +18,10 @@
 
 use std::collections::HashMap;
 
+use pks_db::PksDb;
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpErrorCode, DsqpOperation, DsqpRequest};
 use pks_db::storage::pipeline::PipelineStep;
-use pks_db::PksDb;
 use serde_json::{Value, json};
 
 // ============================================================================
@@ -192,7 +192,9 @@ fn parallel_failure_failfast_returns_error() {
     );
 
     // Act
-    let resp = db.execute(&req).expect("FailFast 失败应返回 Ok(error response)");
+    let resp = db
+        .execute(&req)
+        .expect("FailFast 失败应返回 Ok(error response)");
 
     // Assert
     assert_eq!(resp.status, "error", "FailFast 有失败应为 error");
@@ -214,12 +216,13 @@ fn parallel_failure_continue_partial_success() {
     );
 
     // Act
-    let resp = db.execute(&req).expect("Continue 应返回 Ok(partial_success)");
+    let resp = db
+        .execute(&req)
+        .expect("Continue 应返回 Ok(partial_success)");
 
     // Assert
     assert_eq!(
-        resp.status,
-        "partial_success",
+        resp.status, "partial_success",
         "Continue 容忍失败应为 partial_success"
     );
     // s1 成功步骤的数据应落盘
@@ -244,7 +247,9 @@ fn parallel_step_with_when_returns_invalid_request() {
     let req = parallel_req(parallel_map(vec![s1]), None);
 
     // Act
-    let resp = db.execute(&req).expect("when 拒绝应返回 Ok(error response)");
+    let resp = db
+        .execute(&req)
+        .expect("when 拒绝应返回 Ok(error response)");
 
     // Assert
     assert_eq!(resp.status, "error");
@@ -360,7 +365,9 @@ fn parallel_default_policy_is_failfast() {
     );
 
     // Act
-    let resp = db.execute(&req).expect("默认 FailFast 应返回 error response");
+    let resp = db
+        .execute(&req)
+        .expect("默认 FailFast 应返回 error response");
 
     // Assert — 默认策略为 FailFast，有失败即为 error
     assert_eq!(

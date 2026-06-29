@@ -229,11 +229,7 @@ impl RerankLearner {
     ///
     /// clicked: 用户点击的结果特征
     /// skipped: 用户跳过的结果特征
-    pub fn update_from_feedback(
-        &mut self,
-        clicked: &RerankFeatures,
-        skipped: &RerankFeatures,
-    ) {
+    pub fn update_from_feedback(&mut self, clicked: &RerankFeatures, skipped: &RerankFeatures) {
         self.sample_count += 1;
 
         let clicked_score = self.score(clicked);

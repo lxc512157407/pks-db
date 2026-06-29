@@ -278,7 +278,11 @@ fn ec_double_indirect_two_scalar() {
 
     // 验证 2P 在曲线上：y² = x³ + b (mod p)
     let lhs = r.y.v.sqr_mod(&c.p);
-    let rhs = r.x.v.sqr_mod(&c.p).mul_mod(&r.x.v, &c.p).add_mod(&c.b, &c.p);
+    let rhs =
+        r.x.v
+            .sqr_mod(&c.p)
+            .mul_mod(&r.x.v, &c.p)
+            .add_mod(&c.b, &c.p);
     assert_eq!(lhs, rhs, "2*P 应满足曲线方程 y² = x³ + b");
 }
 
@@ -293,7 +297,11 @@ fn ec_double_indirect_four_scalar_on_curve() {
 
     // 4P 在曲线上
     let lhs = r.y.v.sqr_mod(&c.p);
-    let rhs = r.x.v.sqr_mod(&c.p).mul_mod(&r.x.v, &c.p).add_mod(&c.b, &c.p);
+    let rhs =
+        r.x.v
+            .sqr_mod(&c.p)
+            .mul_mod(&r.x.v, &c.p)
+            .add_mod(&c.b, &c.p);
     assert_eq!(lhs, rhs, "4*P 应满足曲线方程");
 }
 

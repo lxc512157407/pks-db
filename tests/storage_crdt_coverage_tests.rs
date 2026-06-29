@@ -650,7 +650,10 @@ fn orset_merge_b88_fix_clears_local_tombstones_first() {
     a.merge(&b);
     assert!(a.contains("foo"), "tag-2 未被墓碑影响，应导致元素存在");
     let tags = a.elements.get("foo").expect("foo 应存在");
-    assert!(!tags.contains(&"tag-1".to_string()), "墓碑 tag-1 不应在元素中");
+    assert!(
+        !tags.contains(&"tag-1".to_string()),
+        "墓碑 tag-1 不应在元素中"
+    );
     assert!(tags.contains(&"tag-2".to_string()), "tag-2 应在元素中");
 }
 

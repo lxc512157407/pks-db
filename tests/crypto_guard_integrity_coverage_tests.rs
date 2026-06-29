@@ -2,7 +2,7 @@
 //!
 //! 覆盖 IntegrityRecord 全部方法 + sm9_kdf
 
-use pks_db::storage::crypto_guard::{sm9_kdf, IntegrityRecord, SM2_SIG_SIZE, SM3_HASH_SIZE};
+use pks_db::storage::crypto_guard::{IntegrityRecord, SM2_SIG_SIZE, SM3_HASH_SIZE, sm9_kdf};
 
 // ═══════════════════════════════════════════════════════════════════
 // IntegrityRecord::new + 字段
@@ -140,7 +140,7 @@ fn integrity_from_bytes_exactly_hash_size() {
 fn integrity_from_bytes_has_sig_flag_but_truncated() {
     let mut data = vec![0x00; SM3_HASH_SIZE];
     data.push(1); // has_sig = true，但后面没有签名数据
-                  // 总长度 = SM3_HASH_SIZE + 1，不足 SM3_HASH_SIZE + 1 + SM2_SIG_SIZE
+    // 总长度 = SM3_HASH_SIZE + 1，不足 SM3_HASH_SIZE + 1 + SM2_SIG_SIZE
     assert!(IntegrityRecord::from_bytes(&data).is_none());
 }
 

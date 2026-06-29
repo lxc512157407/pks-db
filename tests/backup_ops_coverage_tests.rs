@@ -169,10 +169,7 @@ fn backup_overwrites_existing_file() {
     // Assert — 新文件以 PKSB 开头，旧内容已被替换
     assert_eq!(resp.status, "success");
     let content = std::fs::read(&path).expect("读取覆盖后文件失败");
-    assert!(
-        content.len() > 32,
-        "覆盖后文件应大于旧文件 + checksum"
-    );
+    assert!(content.len() > 32, "覆盖后文件应大于旧文件 + checksum");
     assert_eq!(&content[0..4], b"PKSB", "新文件应以 PKSB 开头");
 }
 
@@ -248,12 +245,6 @@ fn restore_reports_kv_rows_count() {
         .expect("restore 失败");
 
     // Assert — 2 表各 1 行数据，kv_rows 应 ≥ 2
-    let kv = resp.data[0]["kv_rows"]
-        .as_u64()
-        .expect("kv_rows 应为数值");
-    assert!(
-        kv >= 2,
-        "应恢复至少 2 行 KV（2 表 × 1 行），实际: {}",
-        kv
-    );
+    let kv = resp.data[0]["kv_rows"].as_u64().expect("kv_rows 应为数值");
+    assert!(kv >= 2, "应恢复至少 2 行 KV（2 表 × 1 行），实际: {}", kv);
 }

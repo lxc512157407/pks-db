@@ -11,7 +11,7 @@
 //! 被 #[cfg(target_arch = "aarch64")] 门控，在 x86_64 平台不编译，
 //! 因此覆盖率只统计 distance_neon 统一入口的可达分支。
 
-use pks_db::storage::vector::{distance_neon, DistanceMetric};
+use pks_db::storage::vector::{DistanceMetric, distance_neon};
 
 // ====================================================================
 // Cosine 分支
@@ -73,7 +73,10 @@ fn distance_neon_l2_345_triangle_is_five() {
     let d = distance_neon(&a, &b, DistanceMetric::L2);
 
     // Assert
-    assert!((d - 5.0).abs() < 1e-6, "3-4-5 三角形 L2 距离应为 5.0，实际 {d}");
+    assert!(
+        (d - 5.0).abs() < 1e-6,
+        "3-4-5 三角形 L2 距离应为 5.0，实际 {d}"
+    );
 }
 
 /// 相同向量的 L2 距离为 0。

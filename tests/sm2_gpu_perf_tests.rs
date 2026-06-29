@@ -3,11 +3,11 @@
 //! 对比 GPU batch（Vulkan compute, workgroup-shared table）与 CPU 逐个
 //! scalar_mul 的吞吐，验证 GPU 路径在修复 register-pressure bug 后的性能。
 
-use std::time::Instant;
 use pks_db::crypto::big_int::U256;
 use pks_db::crypto::ec::{EcPoint, Sm2Curve};
 use pks_db::crypto::field::Fp;
 use pks_db::storage::gpu::batch_sm2_scalar_mul;
+use std::time::Instant;
 
 /// U256 -> [u32; 8]（little-endian，GPU shader 兼容）
 fn to_arr(v: &U256) -> [u32; 8] {
@@ -35,12 +35,18 @@ fn sm2_gpu_batch_vs_cpu_perf() {
     let gy = to_arr(&curve.gy);
 
     println!("\n=== SM2 batch scalar-mul: GPU vs CPU ===");
-    println!("{:>8} {:>12} {:>14} {:>12} {:>14} {:>10}", "batch", "GPU μs", "GPU μs/op", "CPU μs", "CPU μs/op", "speedup");
+    println!(
+        "{:>8} {:>12} {:>14} {:>12} {:>14} {:>10}",
+        "batch", "GPU μs", "GPU μs/op", "CPU μs", "CPU μs/op", "speedup"
+    );
 
     for &n in &[14usize, 32, 63, 64] {
         // 构造 n 个标量（GPU flat 布局）
         let scalars_u: Vec<U256> = (0..n).map(scalar_for).collect();
-        let flat: Vec<u32> = scalars_u.iter().flat_map(|s| to_arr(s).into_iter()).collect();
+        let flat: Vec<u32> = scalars_u
+            .iter()
+            .flat_map(|s| to_arr(s).into_iter())
+            .collect();
 
         // 诊断：先去掉 warmup，确认单次调用 batch=64 是否正确
         // let _ = batch_sm2_scalar_mul(&flat, &gx, &gy);
@@ -64,14 +70,33 @@ fn sm2_gpu_batch_vs_cpu_perf() {
         let ok = ref0.x.v == gpu0_x && ref0.y.v == gpu0_y && gpu.result_inf[0] == 0;
         if !ok {
             println!("  [DEBUG] scalar[0] = {:?}", to_arr(&scalars_u[0]));
-            println!("  [DEBUG] CPU  x={:?} y={:?} inf={}", to_arr(&ref0.x.v), to_arr(&ref0.y.v), ref0.is_infinity());
-            println!("  [DEBUG] GPU  x={:?} y={:?} inf={}", to_arr(&gpu0_x), to_arr(&gpu0_y), gpu.result_inf[0]);
+            println!(
+                "  [DEBUG] CPU  x={:?} y={:?} inf={}",
+                to_arr(&ref0.x.v),
+                to_arr(&ref0.y.v),
+                ref0.is_infinity()
+            );
+            println!(
+                "  [DEBUG] GPU  x={:?} y={:?} inf={}",
+                to_arr(&gpu0_x),
+                to_arr(&gpu0_y),
+                gpu.result_inf[0]
+            );
         }
 
-        let speedup = if gpu_us > 0.0 { cpu_us / gpu_us } else { f64::INFINITY };
+        let speedup = if gpu_us > 0.0 {
+            cpu_us / gpu_us
+        } else {
+            f64::INFINITY
+        };
         println!(
             "{:>8} {:>12.1} {:>14.3} {:>12.1} {:>14.3} {:>9.2}x  {}",
-            n, gpu_us, gpu_us / n as f64, cpu_us, cpu_us / n as f64, speedup,
+            n,
+            gpu_us,
+            gpu_us / n as f64,
+            cpu_us,
+            cpu_us / n as f64,
+            speedup,
             if ok { "✓" } else { "✗ mismatch" }
         );
         // assert!(ok, "batch={} GPU 结果与 CPU 不一致，GPU 路径仍有 bug", n);
