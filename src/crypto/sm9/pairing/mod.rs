@@ -71,10 +71,10 @@ pub fn bench_verify_pairing_mont(
 // re-export 瀛愭ā鍧楀叕鍏?API锛堜繚鎸佸閮ㄨ皟鐢ㄤ笉鍙橈級
 // 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?
 
-/// 鏈€缁堝箓鎸囨暟 Montgomery 鍩熺増鏈紙娴嬭瘯鍙锛岄搧寰?7 鏂规2锛?
+/// 最终幂指数 Montgomery 域版本（测试可见，铁律17 方案2）
 #[doc(hidden)]
-pub use final_exp_mont::{final_exponentiation_from_mont, final_exponentiation_mont, gt_pow_mont};
-/// G2 Frobenius 鏄犲皠锛堟祴璇曞彲瑙侊紝閾佸緥17 鏂规2锛?
+pub use final_exp_mont::final_exponentiation_from_mont;
+/// G2 Frobenius 映射（测试可见，铁律17 方案2）
 #[doc(hidden)]
 pub use frobenius::{g2_frobenius_p, g2_frobenius_p2_neg};
 pub use g1_scalar::{ec_add, scalar_mul_ec, scalar_mul_ec_public};

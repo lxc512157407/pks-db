@@ -11,6 +11,7 @@ use super::super::ec::{EcPoint, Sm9Curve};
 use super::super::field::Fp12;
 use super::g2::{EcPoint2, ec2_add, ec2_scalar_mul_p2_public};
 use super::key::{Sm9UserKey, fp12_to_bytes, hash_to_scalar};
+use super::wrap::gt_fixed_pow_secret;
 use crate::error::{PksError, PksResult};
 
 /// SM9 签名
@@ -161,13 +162,13 @@ impl Sm9Signature {
                 continue;
             }
 
-            // w = g^r（GT 中的元素）
+            // 3. w = g^r（GT 中的元素）
             //
-            // S14.5 优化：g ∈ GT（cyclotomic subgroup），用 Montgomery 域
-            // cyclotomic_pow（2-bit 窗口 + cyclotomic_sqr）替代朴素 Fp12::pow。
-            // 相比 plain-domain naive square-and-multiply 约 1.5-2x 加速，
-            // 消除每步 Montgomery roundtrip + 平方成本减半。
-            let w = super::pairing::gt_pow_mont(&g_gt, &r);
+            // S14.6 优化：g 是 master 生命周期固定的，走 4-bit 固定基窗口表；
+            // r 是秘密随机数，走 mask 扫描选择（恒时不泄露下标）。
+            // 相比 naive Fp12::pow：~4x 加速（256→64 次 mul）
+            // 相比 2-bit Montgomery cyclotomic：~2x 加速
+            let w = gt_fixed_pow_secret(&g_gt, &r);
 
             // 3. h = H2(M || w) — GB/T 38635 标准：H2 不含 ID
             let w_bytes = fp12_to_bytes(&w);

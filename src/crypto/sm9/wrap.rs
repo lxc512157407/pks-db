@@ -193,7 +193,7 @@ fn select_gt_window_value(
 /// Montgomery 域，只在入口/出口各转换一次。缓存的是公开/确定性底数 g 的窗口表，
 /// 不缓存随机 r 或最终 g^r。r 是秘密随机数，因此选择窗口值时扫描完整 16 项，
 /// 避免直接 `table[digit]`。当前仍不是完整恒时证明，只是避免最明显的秘密下标访问。
-fn gt_fixed_pow_secret(g: &Fp12, exp: &U256) -> Fp12 {
+pub(crate) fn gt_fixed_pow_secret(g: &Fp12, exp: &U256) -> Fp12 {
     let table = gt_fixed_pow_table(g);
     let p = g.a.a.a.p;
     let mut result = Fp12Mont::one(p);
