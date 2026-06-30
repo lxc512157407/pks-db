@@ -41,6 +41,9 @@ pub mod ttable;
 #[cfg(all(feature = "sm4-avx2", feature = "sm4-table-sbox", target_arch = "x86_64"))]
 pub mod avx2;
 
+#[cfg(all(feature = "sm4-avx2-ct", target_arch = "x86_64"))]
+pub mod sbox_avx2_ct;
+
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// 系统参数 FK
@@ -239,6 +242,91 @@ impl Sm4Cipher {
                 filled += 1;
                 if filled == 8 {
                     let dec = unsafe { avx2::decrypt_8blocks_avx2(&self.rk_rev, &group) };
+                    for blk in &dec {
+                        out.extend_from_slice(blk);
+                    }
+                    filled = 0;
+                }
+            }
+            for blk in group.iter().take(filled) {
+                out.extend_from_slice(&self.decrypt_block(blk));
+            }
+        }
+
+        for chunk in chunks {
+            let mut blk = [0u8; 16];
+            blk.copy_from_slice(chunk);
+            out.extend_from_slice(&self.decrypt_block(&blk));
+        }
+        out
+    }
+
+    /// 批量加密 ECB 模式（恒时安全 AVX2 路径，≥8 块时走 SIMD 并行）。
+    ///
+    /// 使用 packed bitsliced S-box（Itoh-Tsujii 字节并行），纯 SIMD 位运算，
+    /// ✅ 抗 cache-timing 攻击。适用于高安全场景的批量加密。
+    ///
+    /// # Panics
+    ///
+    /// 输入长度必须是 16 的整数倍。
+    #[cfg(all(feature = "sm4-avx2-ct", target_arch = "x86_64"))]
+    pub fn batch_encrypt_blocks_ct(&self, plaintext: &[u8]) -> Vec<u8> {
+        assert!(
+            plaintext.len().is_multiple_of(16),
+            "输入长度必须是 16 的整数倍"
+        );
+        let mut out = Vec::with_capacity(plaintext.len());
+        let mut chunks = plaintext.chunks_exact(16);
+
+        if sbox_avx2_ct::has_avx2() {
+            let mut group = [[0u8; 16]; 8];
+            let mut filled = 0;
+            for chunk in chunks.by_ref() {
+                group[filled].copy_from_slice(chunk);
+                filled += 1;
+                if filled == 8 {
+                    let enc = unsafe { sbox_avx2_ct::encrypt_8blocks_ct(&self.rk, &group) };
+                    for blk in &enc {
+                        out.extend_from_slice(blk);
+                    }
+                    filled = 0;
+                }
+            }
+            for blk in group.iter().take(filled) {
+                out.extend_from_slice(&self.encrypt_block(blk));
+            }
+        }
+
+        for chunk in chunks {
+            let mut blk = [0u8; 16];
+            blk.copy_from_slice(chunk);
+            out.extend_from_slice(&self.encrypt_block(&blk));
+        }
+        out
+    }
+
+    /// 批量解密 ECB 模式（恒时安全 AVX2 路径，≥8 块时走 SIMD 并行）。
+    ///
+    /// # Panics
+    ///
+    /// 输入长度必须是 16 的整数倍。
+    #[cfg(all(feature = "sm4-avx2-ct", target_arch = "x86_64"))]
+    pub fn batch_decrypt_blocks_ct(&self, ciphertext: &[u8]) -> Vec<u8> {
+        assert!(
+            ciphertext.len().is_multiple_of(16),
+            "输入长度必须是 16 的整数倍"
+        );
+        let mut out = Vec::with_capacity(ciphertext.len());
+        let mut chunks = ciphertext.chunks_exact(16);
+
+        if sbox_avx2_ct::has_avx2() {
+            let mut group = [[0u8; 16]; 8];
+            let mut filled = 0;
+            for chunk in chunks.by_ref() {
+                group[filled].copy_from_slice(chunk);
+                filled += 1;
+                if filled == 8 {
+                    let dec = unsafe { sbox_avx2_ct::decrypt_8blocks_ct(&self.rk_rev, &group) };
                     for blk in &dec {
                         out.extend_from_slice(blk);
                     }

@@ -17,13 +17,13 @@
 //! 参考：gmcrypto-core sbox_bitsliced.rs（MIT/Apache-2.0），算法参数为 SM4 标准公开常数。
 
 /// SM4 GF(2^8) 不可约多项式低 8 位（x⁸+x⁷+x⁶+x⁵+x⁴+x²+1，x⁸ 为隐式归约位）。
-const GF_POLY: u8 = 0xF5;
+pub(crate) const GF_POLY: u8 = 0xF5;
 
 /// 循环矩阵 A 的第一行。第 i 行是此行循环右移 i 位。
-const A_FIRST_ROW: u8 = 0xD3;
+pub(crate) const A_FIRST_ROW: u8 = 0xD3;
 
 /// 仿射常数 B。
-const AFFINE_B: u8 = 0xD3;
+pub(crate) const AFFINE_B: u8 = 0xD3;
 
 /// GF(2^8) 乘法（Russian peasant / shift-and-XOR）。
 ///

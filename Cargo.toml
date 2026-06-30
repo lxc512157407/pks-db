@@ -59,6 +59,9 @@ sm4-table-sbox = []
 # 仅 x86_64 + AVX2，运行时通过 is_x86_feature_detected!("avx2") 自动分发
 # 实测 ~487 MB/s（vs 标量 T-table ~183 MB/s），2.9x 加速
 sm4-avx2 = ["sm4-table-sbox"]
+# Plan 21 SM4 优化：恒时安全 AVX2 packed bitsliced（Itoh-Tsujii 字节并行）
+# 纯 SIMD 位运算，无查表，抗 cache-timing 攻击。仅 x86_64 + AVX2。
+sm4-avx2-ct = []
 # Plan 21 SM4 优化：AES-NI 硬件加速（需要 x86_64 + AES-NI 支持）
 # 利用 Intel 仿射等价专利，通过 AESENCLAST 指令加速 SM4 S-box，约 170x 提升
 sm4-aesni = []

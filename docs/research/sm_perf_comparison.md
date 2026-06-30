@@ -214,9 +214,39 @@ Montgomery 域值
 **技术路线**：纯 Rust `std::arch::x86_64` intrinsics（非手写汇编），运行时
 `is_x86_feature_detected!("avx2")` 自动 CPU 分发，无 AVX2 的 CPU 自动回退标量路径。
 
-> **SM4 优化已到软件天花板**：T-table + AVX2 gather 是查表路线的极限。
-> 要进一步提升只有 AES-NI 仿射等价（卡在 SM4↔AES 仿射映射数学推导）或
-> bitslice AVX2 论文方案（497 门简化，工作量大但可达恒时安全 + 2.6 GB/s）。
+> **查表路线已到软件天花板**：T-table + AVX2 gather 是查表路线的极限。
+
+---
+
+### 4.0b v6 重大更新（2026-06-30 恒时安全 AVX2 packed bitsliced）
+
+🔒 **首次实现「恒时安全 + AVX2 并行」双重目标！纯位运算，零查表！**
+
+将标量 bitsliced 的 Itoh-Tsujii GF(2⁸) 逆元算法（与默认版完全相同的代数路径）
+字节并行化到 AVX2 256-bit 寄存器，8 个明文块用同一组纯 XOR/AND/shift SIMD
+指令并行完成全部 S-box 运算，**无任何内存查表**。
+
+| 实现方式 | 吞吐量 | vs 标量 bitsliced | 安全性 |
+|---------|-------|-------------------|--------|
+| bitsliced（默认） | 1.7 MB/s | 1.0x 基准 | ✅ 恒时安全 |
+| **AVX2 packed bitsliced（`sm4-avx2-ct` v6）** | **11.4 MB/s** | **6.7x** 🚀 | ✅ **恒时安全** |
+| T-table (`sm4-table-sbox`) | ~183 MB/s | 108x | ⚠️ 时序风险 |
+| AVX2 gather (`sm4-avx2`) | ~487 MB/s | 286x | ⚠️ 时序风险 |
+
+**实测数据**（10000 块，release 模式，median of 3 runs）：
+- 标量 bitsliced：8964 ns/block（1.7 MB/s）
+- AVX2 packed bitsliced：1334 ns/block（11.4 MB/s，**6.7x 加速**）
+
+**核心原理**：
+- S(x) = A·INV(A·x⊕B)⊕B 门序列全部用 AVX2 位运算实现
+- GF(2⁸) 乘法 = `PSHUFB` 字节乘法表 + XOR 归约（恒时）
+- GF(2⁸) 逆元 = 7 次平方 + 6 次乘法（Itoh-Tsujii 标准算法）
+- 8 块并行 → 一个 YMM 寄存器的 32 字节同时运算
+- 运行时 `is_x86_feature_detected!("avx2")` 自动分发，无 AVX2 回退标量
+
+> **性能差距分析**：v6 恒时路径（11.4 MB/s）仍远低于 v5 gather 路径（487 MB/s），
+> 原因是 bitsliced 路径的 S-box 需要数十条 SIMD 指令（gate 级运算）模拟一次查表。
+> 未来如需恒时 + GB/s，需实现 Schwabe-Stoffelen 497 门最优电路或 AES-NI 真实等价映射。
 
 ---
 
@@ -242,9 +272,10 @@ Montgomery 域值
 
 | Feature | 实现方式 | 性能 | 安全性 | 适用场景 |
 |---------|---------|------|--------|---------|
-| **默认** | bitsliced 纯代数运算 | 1.6 MB/s | ✅ **抗缓存时序攻击（恒时）** | 金融/支付/HSM/外部API |
+| **默认** | bitsliced 纯代数运算 | 1.7 MB/s | ✅ **抗缓存时序攻击（恒时）** | 金融/支付/HSM/外部API |
+| `sm4-avx2-ct` | AVX2 packed bitsliced 8 块并行 | **11.4 MB/s** | ✅ **恒时安全** | x86_64 恒时批量加密 |
 | `sm4-table-sbox` | T-table（S-box+L 合并 4KB 查表） | ~183 MB/s | ⚠️ **有时序风险** | 内部服务/非敏感数据 |
-| `sm4-table-sbox` + `sm4-avx2` | AVX2 gather 8 块并行 | **~487 MB/s** | ⚠️ **有时序风险** | x86_64 批量加密 |
+| `sm4-table-sbox` + `sm4-avx2` | AVX2 gather 8 块并行 | **~487 MB/s** | ⚠️ **有时序风险** | x86_64 批量加密（非敏感） |
 
 > ⚠️ **历史教训（2026-06-29，铁律 10+12 假修复红线）**：曾存在 `sm4-aesni` feature
 > 配套的 `src/crypto/sm4/sbox_aesni.rs`，宣称 "~270 MB/s 硬件恒时"，但实际是
@@ -391,14 +422,15 @@ PKS-DB SM9 已对齐 gmsm 的多数核心优化（见对照表）：
 | 固定基 G 预计算 | 每次从头算 | 4-bit 窗口表 | 标量乘 2x | 中 |
 | 专用平方公式 | mul(a,a) | sqr 专用 | ~1.5x | 中 |
 
-### 7.2 SM4 优化（已完成 T-table + AVX2 + CTR 并行，~304x）
+### 7.2 SM4 优化（已完成 T-table + AVX2 gather + CTR 并行 + 恒时 bitsliced）
 
 | 优化项 | 当前 | 优化后 | 收益 | 状态 |
 |--------|------|--------|------|------|
 | T-table 预计算 | 纯 bitslice 1.6 MB/s | L(S[x]) 合并查表 | ~114x → ~183 MB/s | ✅ 已完成 |
 | AVX2 gather 8 块并行 | 标量 T-table | VPGATHERDD SIMD | ~304x → ~487 MB/s | ✅ 已完成（3.8x 超越 gmsm） |
 | GCM CTR 模式并行化 | 标量逐块 CTR ~203 MiB/s | AVX2 8 块批量 CTR | ~1.75x → ~356 MiB/s | ✅ 已完成 |
-| bitslice + AVX2 论文方案 | 标量 bitsliced | Schwabe-Stoffelen 497 门电路 | 恒时 + ~2.6 GB/s | 🔄 待实现 |
+| 恒时安全 AVX2 packed bitsliced | 标量 bitsliced 1.7 MB/s | Itoh-Tsujii 字节并行 + AVX2 | 恒时 6.7x → 11.4 MB/s | ✅ 已完成（v6） |
+| bitslice + AVX2 论文方案 | — | Schwabe-Stoffelen 497 门最优电路 | 恒时 + ~2.6 GB/s | 🔄 待实现 |
 | AES-NI 仿射等价 | — | AESENCLAST + M_iso | 恒时 + ~1 GB/s | ⚠️ 卡在 M_iso 推导 |
 
 > **GCM CTR 并行化实测**（2026-06-29，criterion benchmark，release LTO）：
@@ -451,7 +483,7 @@ cargo run --release --bin sm_crypto_benchmark 100
 
 1. **SM2 验签已达标**（v2: 3.9x，v1: 194x）：优化幅度 **50x**，已进入 GmSSL/OpenSSL 同档（纯 Rust 无汇编）。剩余 3.9x 差距来自 x86-64 汇编大数乘（MULX/ADCX/ADOX fused）+ SIMD 并行——plan20 §4.6 已封死此路径（MSVC 无内联汇编）。
 2. **SM2 签名仍落后**（v2: 174x，v1: 567x）：优化幅度 3.3x（主要来自 2-CIOS 全域提速），但秘密标量仍走仿射常量时间路径（[ec_rcb.rs](file:///f:/datachain/pks-db/src/crypto/ec_rcb.rs)）。需 R2（Solinas 快速约简，Fp mul 3-5x）+ R4（Jacobian 常量时间版，消除 90% 中间 inv）才能根本性修复，预期可缩小到 ~10-15x。
-3. **SM4 AVX2 已 3.8x 超越 gmsm 软件路径**，T-table + AVX2 gather 路线达到 ~487 MB/s。剩余通往恒时安全 + GB/s 的路径有两条：**bitslice + AVX2 论文方案**（Schwabe-Stoffelen 497 门电路，恒时 + ~2.6 GB/s 目标，工作量大但确定可行）和 **AES-NI 真实等价映射**（需推导 SM4↔AES 复合域同构矩阵 M_iso，原 `sbox_aesni.rs` 因占位常量已被作为死代码清理，见 §4.3 历史教训）。
+3. **SM4 双路径全覆盖**：AVX2 gather 路线（487 MB/s，3.8x 超越 gmsm）用于非敏感数据批量加密；v6 新增恒时安全 packed bitsliced 路线（11.4 MB/s，6.7x 超越标量 bitsliced，✅ 抗 cache-timing）用于金融/HSM/外部 API。剩余通往恒时 + GB/s 的路径有两条：**bitslice + AVX2 论文方案**（Schwabe-Stoffelen 497 门最优电路，恒时 + ~2.6 GB/s 目标，工作量大但确定可行）和 **AES-NI 真实等价映射**（需推导 SM4↔AES 复合域同构矩阵 M_iso，原 `sbox_aesni.rs` 因占位常量已被作为死代码清理，见 §4.3 历史教训）。
 4. **SM3 v3 优化已落地**（单消息 1.20x / 批量 1.10x）：Phase A 标量优化（ROTATED_T_J 预计算 + 即时 W' + 零拷贝 update）让 1MB 延迟 -8%（2.479→2.273ms），Phase B AVX2 multi-buffer 8 块并行让 64B 批量场景 2.25x 加速（290→129ns/op，折算 495.7 MB/s）。详见 §3.0。剩余差距来自 gmsm 汇编级循环展开 + ARM64 SM3-NI 硬件指令，已接近纯软件 x86_64 天花板。
 5. **SM9 差距中等（2.9-5.5x）**，核心优化已对齐 gmsm，2-CIOS 让 SM9 也小幅受益（签名 7.5x→5.5x，验签 3.2x→2.9x），剩余差距在专用平方汇编层。
 
