@@ -264,6 +264,85 @@ impl Fp12Mont {
         result
     }
 
+    /// GT cyclotomic subgroup 幂运算（2-bit 窗口法）。
+    ///
+    /// **前置条件**：`self` 必须落在 GT/cyclotomic subgroup（即 final_exp easy
+    /// part 输出或另一 GT 元素）。此条件下平方可用 `cyclotomic_sqr()` 替代普通
+    /// `sqr()`，约省一半 Fp6 乘法。对任意 Fp12 元素调用本函数会得到**错误结果**。
+    ///
+    /// 算法：从高位到低位扫描，2-bit 窗口预计算 f¹、f²、f³，每 2 bit 做 2 次
+    /// cyclotomic_sqr + 至多 1 次 mul，相比朴素 square-and-multiply 约 1.5-2x 加速。
+    pub fn cyclotomic_pow(&self, exp: &U256) -> Self {
+        // 全零指数 → 单位元
+        if exp.is_zero() {
+            return Self::one(self.p);
+        }
+
+        // 定位最高有效位
+        let mut highest: i32 = 255;
+        while highest >= 0 {
+            let w = highest as usize / 64;
+            let b = highest as usize % 64;
+            if (exp.words[w] >> b) & 1 == 1 {
+                break;
+            }
+            highest -= 1;
+        }
+        if highest < 0 {
+            return Self::one(self.p);
+        }
+
+        // 辅助：取 exp 第 i 位（i 从 0 开始）
+        let bit_at = |i: i32| -> u8 {
+            let w = i as usize / 64;
+            let b = i as usize % 64;
+            ((exp.words[w] >> b) & 1) as u8
+        };
+
+        // 预计算 f²、f³（f¹ = self）
+        let f2 = self.cyclotomic_sqr();
+        let f3 = f2.mul(self);
+
+        // 初始化 result：取最高 2 bit 组成的窗口
+        let mut result = if highest == 0 {
+            *self
+        } else {
+            // window = bit[highest] bit[highest-1]，但最高位必为 1
+            let window = (1 << 1) | bit_at(highest - 1);
+            match window {
+                0b10 => *self,
+                0b11 => f3,
+                _ => unreachable!("最高位为 1，窗口只能是 10 或 11"),
+            }
+        };
+
+        // 主循环：从 highest-2（或 highest-1）向下，每次处理 2 bit
+        let mut bit = if highest % 2 == 0 { highest - 2 } else { highest - 1 };
+        while bit >= 1 {
+            result = result.cyclotomic_sqr();
+            result = result.cyclotomic_sqr();
+            let window = (bit_at(bit) << 1) | bit_at(bit - 1);
+            match window {
+                0 => {}
+                1 => result = result.mul(self),
+                2 => result = result.mul(&f2),
+                3 => result = result.mul(&f3),
+                _ => unreachable!(),
+            }
+            bit -= 2;
+        }
+
+        // 处理剩余最低位（bit 0）
+        if bit == 0 {
+            result = result.cyclotomic_sqr();
+            if bit_at(0) == 1 {
+                result = result.mul(self);
+            }
+        }
+
+        result
+    }
+
     /// u128 指数幂运算：self^exp，用于最终幂指数的 SM9 特定分解常量
     pub fn pow_u128(&self, exp: u128) -> Self {
         let mut result = Self::one(self.p);

@@ -310,3 +310,27 @@ pub fn final_exponentiation_from_mont(f_mont: &Fp12Mont) -> Fp12 {
     let f_hard = final_exp_hard_mont(&f_easy, fc);
     fp12_from_mont(&f_hard)
 }
+
+/// GT cyclotomic 幂运算（Montgomery 域 + cyclotomic_sqr 加速）。
+///
+/// 用于 SM9 签名路径的 `g^r`：g = e(P1, Ppub) ∈ GT（cyclotomic subgroup），
+/// 普通 `Fp12::pow` 走 plain-domain naive square-and-multiply，是签名的主要瓶颈。
+/// 本函数把 g 转入 Montgomery 域，用 `Fp12Mont::cyclotomic_pow`（2-bit 窗口 +
+/// cyclotomic_sqr）计算 g^r，再转回 plain domain。
+///
+/// **前置条件**：`g` 必须是 GT 元素（已过 final exponentiation 的配对结果）。
+/// 对非 cyclotomic 元素调用会得到错误结果。
+///
+/// 性能：相比 plain `Fp12::pow`，省去每步 Montgomery roundtrip + 用
+/// cyclotomic_sqr（约 0.5x 普通 sqr 成本），预期 g^r 整体 ~1.5-2x 加速。
+pub fn gt_pow_mont(g: &Fp12, exp: &U256) -> Fp12 {
+    let p = g.a.a.a.p;
+    debug_assert_eq!(p, SM9_P, "gt_pow_mont 仅支持 SM9 素数 p");
+
+    // 入口：plain Fp12 → Montgomery 域（一次性）
+    let g_mont = fp12_to_mont(g);
+    // GT 幂：cyclotomic subgroup 内用 2-bit 窗口 + cyclotomic_sqr
+    let result_mont = g_mont.cyclotomic_pow(exp);
+    // 出口：Montgomery 域 → plain Fp12（一次性）
+    fp12_from_mont(&result_mont)
+}

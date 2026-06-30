@@ -3,16 +3,19 @@
 //! 对比标量 bitsliced（默认）vs 恒时 AVX2 packed bitsliced 的吞吐量。
 //! 运行：cargo run --release --features sm4-avx2-ct --bin sm4_avx2_ct_bench
 
-#![cfg(all(feature = "sm4-avx2-ct", target_arch = "x86_64"))]
-
-use pks_db::crypto::sm4::Sm4Cipher;
+#[cfg(all(feature = "sm4-avx2-ct", target_arch = "x86_64"))]
 use std::time::Instant;
 
+#[cfg(all(feature = "sm4-avx2-ct", target_arch = "x86_64"))]
+use pks_db::crypto::sm4::Sm4Cipher;
+
+#[cfg(all(feature = "sm4-avx2-ct", target_arch = "x86_64"))]
 const KEY: [u8; 16] = [
     0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF, 0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54, 0x32, 0x10,
 ];
 
 /// 对比单块标量 vs AVX2 batch（10000 块），3 次热运行取中位数。
+#[cfg(all(feature = "sm4-avx2-ct", target_arch = "x86_64"))]
 fn main() {
     let cipher = Sm4Cipher::new(&KEY);
     let num_blocks = 10_000;
@@ -75,4 +78,11 @@ fn main() {
     println!("  gather T-table AVX2: ~487 MB/s (⚠️ 时序风险)");
     println!("  标量 T-table: ~183 MB/s (⚠️ 时序风险)");
     println!("  Go gmsm: ~128 MB/s (⚠️ 时序风险)");
+}
+
+#[cfg(not(all(feature = "sm4-avx2-ct", target_arch = "x86_64")))]
+fn main() {
+    eprintln!("此 benchmark 需要 --features sm4-avx2-ct 且 x86_64 架构");
+    eprintln!("运行: cargo run --release --features sm4-avx2-ct --bin sm4_avx2_ct_bench");
+    std::process::exit(1);
 }

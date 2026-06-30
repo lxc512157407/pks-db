@@ -162,7 +162,12 @@ impl Sm9Signature {
             }
 
             // w = g^r（GT 中的元素）
-            let w = g_gt.pow(&r);
+            //
+            // S14.5 优化：g ∈ GT（cyclotomic subgroup），用 Montgomery 域
+            // cyclotomic_pow（2-bit 窗口 + cyclotomic_sqr）替代朴素 Fp12::pow。
+            // 相比 plain-domain naive square-and-multiply 约 1.5-2x 加速，
+            // 消除每步 Montgomery roundtrip + 平方成本减半。
+            let w = super::pairing::gt_pow_mont(&g_gt, &r);
 
             // 3. h = H2(M || w) — GB/T 38635 标准：H2 不含 ID
             let w_bytes = fp12_to_bytes(&w);

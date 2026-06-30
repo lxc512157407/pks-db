@@ -73,7 +73,7 @@ pub fn bench_verify_pairing_mont(
 
 /// 鏈€缁堝箓鎸囨暟 Montgomery 鍩熺増鏈紙娴嬭瘯鍙锛岄搧寰?7 鏂规2锛?
 #[doc(hidden)]
-pub use final_exp_mont::{final_exponentiation_from_mont, final_exponentiation_mont};
+pub use final_exp_mont::{final_exponentiation_from_mont, final_exponentiation_mont, gt_pow_mont};
 /// G2 Frobenius 鏄犲皠锛堟祴璇曞彲瑙侊紝閾佸緥17 鏂规2锛?
 #[doc(hidden)]
 pub use frobenius::{g2_frobenius_p, g2_frobenius_p2_neg};
