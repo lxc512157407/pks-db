@@ -1,0 +1,8 @@
+﻿cargo :     Checking pks-db v0.6.0 (F:\datachain\pks-db)
+所在位置 行:1 字符: 60
++ ... $env:Path"; cargo check --test protocol_boundary_exception_tests 2>&1 ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (    Checking pk...tachain\pks-db) 
+   :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 

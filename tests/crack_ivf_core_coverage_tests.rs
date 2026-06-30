@@ -26,13 +26,13 @@ fn config_default_values() {
 fn config_custom() {
     let cfg = CrackIvfConfig {
         dim: 4,
-        metric: DistanceMetric::Euclidean,
+        metric: DistanceMetric::L2,
         max_partitions: 16,
         split_threshold: 10,
         nprobe: 2,
     };
     assert_eq!(cfg.dim, 4);
-    assert!(matches!(cfg.metric, DistanceMetric::Euclidean));
+    assert!(matches!(cfg.metric, DistanceMetric::L2));
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -181,7 +181,7 @@ fn queries_after_insert() {
 fn insert_with_low_dim_config() {
     let cfg = CrackIvfConfig {
         dim: 4,
-        metric: DistanceMetric::Euclidean,
+        metric: DistanceMetric::L2,
         ..Default::default()
     };
     let mut idx = CrackIvfIndex::new(cfg);
@@ -206,10 +206,10 @@ fn insert_low_dim_wrong_dimension_rejected() {
 
 /// L2 距离度量下的插入
 #[test]
-fn insert_with_euclidean_metric() {
+fn insert_with_l2_metric() {
     let cfg = CrackIvfConfig {
         dim: 4,
-        metric: DistanceMetric::Euclidean,
+        metric: DistanceMetric::L2,
         ..Default::default()
     };
     let mut idx = CrackIvfIndex::new(cfg);

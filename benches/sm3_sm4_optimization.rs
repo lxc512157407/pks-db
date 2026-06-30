@@ -43,7 +43,7 @@ fn sm3_batch_hash(c: &mut Criterion) {
         b"message1",
         b"message2_with_longer_content",
         b"msg3",
-        b"fourth_test_message",
+        b"第四个测试消息",
         b"fifth test message here",
     ];
 

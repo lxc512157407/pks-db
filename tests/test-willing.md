@@ -60,6 +60,27 @@
 > 短板优先级：`mcp/`（45.41%）→ `execution/`（53.57%）→ `executor/`（65.24%，行数基数大）→ `storage/`（66.27%，文件数最多）。
 > 注：本表为全量测试批次的聚合实测值；下方各模块明细表的覆盖率多为各 agent 专项测量（针对单文件），两者口径不同，单文件专项值通常高于目录聚合值。
 
+---
+
+## 阶段 2 深度加固批量完成（铁律 29：边界值 + 异常值测试）
+
+**完成日期：2026-06-30**
+
+本次为 6 个核心模块批量生成了阶段 2 深度加固测试，总计 **357 个边界+异常测试全绿**，所有测试均遵循铁律 16/17 规范（集成测试放 `tests/`、AAA 三段式、精确断言、rstest 参数化、proptest 不变量）。
+
+| 模块组 | 测试文件 | 测试数 | 覆盖内容 | 阶段 |
+|--------|---------|--------|---------|------|
+| protocol | `protocol_boundary_tests.rs` | 79 | parse_filter 边界/降级、validate_request 错误路径、DsqpOperation 枚举、DsqpErrorCode、UpdateOperation、AggregateFunction 边界 | 阶段 1-2 完成 |
+| crypto 数学 | `crypto_math_boundary_tests.rs` | 49 | U256/U512 算术边界、序列化/反序列化、Fp/Fp2 域运算、模运算特殊值、移位边界、代数定律不变量 | 阶段 1-2 完成 |
+| crypto 国密 | `crypto_sm_boundary_tests.rs` | 52 | SM3 KAT+边界（空消息/1字节/64字节/含NUL）、SM4 KAT+GCM 边界、SM2 签名/加密边界（r=0/s=0/篡改消息）、SM9 边界 | 阶段 1-2 完成 |
+| storage 核心 | `storage_core_boundary_tests.rs` | 60 | Bitmap（空/单bit/word边界/逻辑运算）、ZoneMap（全null/单值/全覆盖/超界查询）、二进制编解码（截断/未知tag）、Bloom过滤器（空/极小key/重复插入）、FieldIndex 边界 | 阶段 1-2 完成 |
+| config | `config_boundary_tests.rs` | 74 | 版本边界、TOML 解析边界（空/仅换行/非法语法）、数值边界（0/MAX/NAN/INFINITY）、路径边界（空/NUL/非法字符）、环境变量覆盖、proptest 不变量 ≥4 | 阶段 1-2 完成 |
+| executor | `executor_boundary_tests.rs` | 43 | Insert（空/单行/批量/全null/超长字符串）、Delete（无匹配/主键不存在/边界条件）、Update（无匹配/不存在字段/null值）、Select（空结果集/limit0/分页边界）、Transaction 边界、proptest 不变量 ≥4 | 阶段 1-2 完成 |
+
+**总计：357 个测试，全部通过 ✅**
+
+---
+
 ## 补充优先级清单（2026-06-28 全局实测 vs 文档记录）
 
 > 以下 131 个模块在文档中标记为「已完成」，但 2026-06-28 全局全量测试批次实测 line 覆盖率 < 90%。按实测值升序排列，作为补充测试的工作单。

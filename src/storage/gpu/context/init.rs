@@ -7,6 +7,9 @@ use super::super::types::GpuContext;
 #[cfg(feature = "gpu")]
 use super::pipeline::{PipelineRes, create_full_pipeline, storage_binding};
 
+#[cfg(feature = "gpu")]
+use super::super::types::EcBufferPool;
+
 /// 基础 Vulkan 资源元组
 #[cfg(feature = "gpu")]
 type BaseResources = (
@@ -84,6 +87,7 @@ impl GpuContext {
             topk_pipeline: topk.pipeline,
             topk_desc_pool: topk.desc_pool,
             buffer_mem: parking_lot::RwLock::new(std::collections::HashMap::new()),
+            ec_pool: parking_lot::Mutex::new(EcBufferPool::default()),
         })
     }
 
