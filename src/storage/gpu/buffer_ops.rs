@@ -165,31 +165,47 @@ impl GpuContext {
     }
 
     /// 上传 u32 数据到 GPU buffer
+    ///
+    /// 若 buffer 已绑定 memory（池化复用场景），直接 map 写入，避免重复分配。
+    /// 首次上传时分配 HOST_VISIBLE|HOST_COHERENT 内存并绑定。
     pub(crate) fn upload_buffer_u32(&self, buf: vk::Buffer, data: &[u32]) -> Result<(), String> {
-        let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
-        let mem_type = self
-            .find_memory_type(
-                mem_reqs.memory_type_bits,
-                vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
-            )
-            .ok_or("No suitable memory type")?;
-        let alloc_info = vk::MemoryAllocateInfo::default()
-            .allocation_size(mem_reqs.size)
-            .memory_type_index(mem_type);
-        let memory = unsafe { self.device.allocate_memory(&alloc_info, None) }
-            .map_err(|e| format!("Failed to allocate memory: {}", e))?;
+        let raw = buf.as_raw();
+        let data_bytes = (data.len() * std::mem::size_of::<u32>()) as u64;
+        // 池化复用：buffer 已绑定 memory 时直接 map 写入，零分配开销
+        let existing = self.buffer_mem.read().get(&raw).copied();
+        let memory = if let Some(m) = existing {
+            m
+        } else {
+            // 首次：分配并绑定 HOST_VISIBLE|HOST_COHERENT 内存
+            let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
+            let mem_type = self
+                .find_memory_type(
+                    mem_reqs.memory_type_bits,
+                    vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+                )
+                .ok_or("No suitable memory type")?;
+            let alloc_info = vk::MemoryAllocateInfo::default()
+                .allocation_size(mem_reqs.size)
+                .memory_type_index(mem_type);
+            let memory = unsafe { self.device.allocate_memory(&alloc_info, None) }
+                .map_err(|e| format!("Failed to allocate memory: {}", e))?;
+            unsafe {
+                self.device
+                    .bind_buffer_memory(buf, memory, 0)
+                    .map_err(|e| format!("Failed to bind memory: {}", e))?;
+            }
+            self.buffer_mem.write().insert(raw, memory);
+            memory
+        };
+        // map + copy（已绑定内存复用，零分配）
         unsafe {
-            self.device
-                .bind_buffer_memory(buf, memory, 0)
-                .map_err(|e| format!("Failed to bind memory: {}", e))?;
             let ptr = self
                 .device
-                .map_memory(memory, 0, mem_reqs.size, vk::MemoryMapFlags::empty())
+                .map_memory(memory, 0, data_bytes, vk::MemoryMapFlags::empty())
                 .map_err(|e| format!("Failed to map memory: {}", e))?;
             std::ptr::copy_nonoverlapping(data.as_ptr(), ptr as *mut u32, data.len());
             self.device.unmap_memory(memory);
         }
-        self.buffer_mem.write().insert(buf.as_raw(), memory);
         Ok(())
     }
 

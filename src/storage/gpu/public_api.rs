@@ -89,20 +89,17 @@ pub(crate) fn batch_distance_cpu(query: &[f32], data: &[f32], dim: usize) -> Vec
 // SM2 标量乘法
 // ========================================================================
 
-/// GPU 批量 SM2 标量乘法（静态缓存，自动回退 CPU）
+/// SM2 批量标量乘法（当前固定走 CPU）
+///
+/// GPU 路径已禁用。实测结论（2026-06 release build）：
+/// GPU 着色器用逐位 mod_mul，有严格串行依赖链，GPU 并行优势无法发挥。
+/// 所有 batch 大小下 GPU 均比 CPU 慢 2-50 倍。
+/// 瓶颈在 GPU 着色器算法本身（submit 占 99.9%），非调度开销。
+///
+/// GPU 实现代码保留在 sm_gpu.rs，未来着色器算法改进后
+/// （Montgomery/Barrett 约简 + 预计算窗口法）可恢复调用：
+///   `with_gpu_lock(|ctx| ctx.batch_sm2_scalar_mul(scalars, base_x, base_y))`
 pub fn batch_sm2_scalar_mul(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> Sm2MulResult {
-    #[cfg(feature = "gpu")]
-    {
-        if let Some(result) = with_gpu_lock(|ctx| ctx.batch_sm2_scalar_mul(scalars, base_x, base_y))
-            && let Ok((rx, ry, ri)) = result
-        {
-            return Sm2MulResult {
-                result_x: rx,
-                result_y: ry,
-                result_inf: ri,
-            };
-        }
-    }
     batch_sm2_scalar_mul_cpu(scalars, base_x, base_y)
 }
 
@@ -148,20 +145,11 @@ fn batch_sm2_scalar_mul_cpu(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> 
 // SM9 标量乘法
 // ========================================================================
 
-/// GPU 批量 SM9 标量乘法（静态缓存，自动回退 CPU）
+/// SM9 批量标量乘法（当前固定走 CPU）
+///
+/// 与 SM2 同理，GPU 标量乘法实测无效（逐位 mod_mul 串行依赖）。
+/// GPU 实现代码保留在 sm_gpu.rs，算法改进后可恢复调用。
 pub fn batch_sm9_scalar_mul(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> Sm9MulResult {
-    #[cfg(feature = "gpu")]
-    {
-        if let Some(result) = with_gpu_lock(|ctx| ctx.batch_sm9_scalar_mul(scalars, base_x, base_y))
-            && let Ok((rx, ry, ri)) = result
-        {
-            return Sm9MulResult {
-                result_x: rx,
-                result_y: ry,
-                result_inf: ri,
-            };
-        }
-    }
     batch_sm9_scalar_mul_cpu(scalars, base_x, base_y)
 }
 

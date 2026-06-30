@@ -19,7 +19,9 @@ fn to_arr(v: &U256) -> [u32; 8] {
 fn make_scalars(n: usize) -> Vec<U256> {
     (0..n)
         .map(|i| {
-            let seed = (i as u64).wrapping_mul(0x9E3779B97F4A7C15).wrapping_add(0x12345678);
+            let seed = (i as u64)
+                .wrapping_mul(0x9E3779B97F4A7C15)
+                .wrapping_add(0x12345678);
             let mut b = [0u8; 32];
             b[0..8].copy_from_slice(&(seed >> 32).to_be_bytes());
             b[8..16].copy_from_slice(&seed.to_be_bytes());
@@ -58,7 +60,10 @@ fn sm2_gpu_large_batch_perf() {
     // 小 batch 范围（避免 Windows TDR 2 秒超时）
     for &n in &[64usize, 128, 256, 512] {
         let scalars_u = make_scalars(n);
-        let flat: Vec<u32> = scalars_u.iter().flat_map(|s| to_arr(s).into_iter()).collect();
+        let flat: Vec<u32> = scalars_u
+            .iter()
+            .flat_map(|s| to_arr(s).into_iter())
+            .collect();
 
         let t0 = Instant::now();
         let gpu = batch_sm2_scalar_mul(&flat, &gx, &gy);
@@ -89,7 +94,12 @@ fn sm2_gpu_large_batch_perf() {
         let speedup = cpu_ms / gpu_ms;
         let line = format!(
             "{:>6} {:>10.1} {:>12.1} {:>10.1} {:>12.1} {:>7.2}x  {}",
-            n, gpu_ms, gpu_ms * 1e3 / n as f64, cpu_ms, cpu_ms * 1e3 / n as f64, speedup,
+            n,
+            gpu_ms,
+            gpu_ms * 1e3 / n as f64,
+            cpu_ms,
+            cpu_ms * 1e3 / n as f64,
+            speedup,
             if ok { "OK" } else { "MISMATCH" }
         );
         let _ = writeln!(out, "{}", line);
@@ -97,6 +107,9 @@ fn sm2_gpu_large_batch_perf() {
         println!("{}", line);
     }
 
-    let _ = writeln!(out, "\n注: Windows TDR 限制 GPU 单次执行约 2 秒，batch>512 会触发驱动重置");
+    let _ = writeln!(
+        out,
+        "\n注: Windows TDR 限制 GPU 单次执行约 2 秒，batch>512 会触发驱动重置"
+    );
     out.flush().unwrap();
 }

@@ -19,7 +19,7 @@
 //! 参考：[rust_asm_crypto_research.md](file:///f:/datachain/pks-db/docs/research/rust_asm_crypto_research.md) §2.3。
 
 use crate::crypto::big_int::U256;
-use super::sm2_solinas::sm2_modmul_fused_impl;
+use super::sm2_solinas::{sm2_modmul_fused_impl, sm2_modsqr_fused_impl};
 
 /// BMI2/ADX 加速版 SM2 模乘（256×256 + Solinas 约简）。
 ///
@@ -33,4 +33,17 @@ use super::sm2_solinas::sm2_modmul_fused_impl;
 #[inline]
 pub(crate) unsafe fn sm2_modmul_fused_bmi2(a: &U256, b: &U256) -> U256 {
     sm2_modmul_fused_impl(a, b)
+}
+
+/// BMI2/ADX 加速版 SM2 专用平方（10 次乘法 + Solinas 约简）。
+///
+/// 与 `sm2_modmul_fused_bmi2` 同理：`#[inline(always)]` 内联后，
+/// `target_feature(enable = "bmi2,adx")` 约束让 LLVM 选用 MULX/ADCX/ADOX。
+///
+/// # Safety
+/// 调用者需确保 CPU 支持 BMI2 + ADX（由 `sm2_modsqr_fused` 运行时分发保证）。
+#[target_feature(enable = "bmi2,adx")]
+#[inline]
+pub(crate) unsafe fn sm2_modsqr_fused_bmi2(a: &U256) -> U256 {
+    sm2_modsqr_fused_impl(a)
 }

@@ -151,36 +151,24 @@ pub fn sm2_fast_reduce(c: &U512) -> U256 {
     U256::new(words[0], words[1], words[2], words[3])
 }
 
-/// SM2 融合模乘：256×256→512 宽乘 + Solinas 约简，单函数内联。
-///
-/// 将 mul_wide 和 sm2_fast_reduce 合并到一个函数体，消除 U512（64 字节）
-/// 跨函数边界的栈传递。编译器可将宽乘结果 [u64; 8] 保持在线寄存器中。
-///
-/// 实验动机（plan21 Solinas 深度优化）：modmul=20ns，mul_wide≈5ns、reduce≈15ns。
-/// LTO=true 下编译器虽可内联，但 U512 结构体的隐式指针返回约定可能阻碍寄存器分配。
-#[inline(always)]
-pub(crate) fn sm2_modmul_fused_impl(a: &U256, b: &U256) -> U256 {
-    // ── Phase 1: schoolbook 256×256 → [u64; 8]（内联，无 U512 封装）──
-    let aw = a.words;
-    let bw = b.words;
-    let mut wide = [0u64; 8];
-    for i in 0..4 {
-        let mut carry: u128 = 0;
-        for j in 0..4 {
-            let prod = (aw[i] as u128) * (bw[j] as u128) + (wide[i + j] as u128) + carry;
-            wide[i + j] = prod as u64;
-            carry = prod >> 64;
-        }
-        wide[i + 4] = carry as u64;
-    }
+// ═══════════════════════════════════════════════════════════════
+// 融合模乘 / 专用平方（Phase 1 宽乘 + Phase 2 Solinas 约简）
+// ═══════════════════════════════════════════════════════════════
 
-    // ── Phase 2: Solinas 约简（从 [u64; 8] 直接折叠，无 U512 中间体）──
+/// Solinas 约简：[u64; 8] 宽乘积 → 256-bit mod SM2_P（Phase 2 公共逻辑）。
+///
+/// 被 `sm2_modmul_fused_impl`（通用模乘）和 `sm2_modsqr_fused_impl`（专用平方）
+/// 共享。铁律 22：提取公共约简逻辑消除重复。
+#[inline(always)]
+fn solinas_reduce_wide(wide: [u64; 8]) -> U256 {
+    // 拆分为 16 个 32-bit 块（小端序）
     let mut limbs = [0u64; 16];
     for i in 0..8 {
         limbs[2 * i] = wide[i] & 0xFFFFFFFF;
         limbs[2 * i + 1] = wide[i] >> 32;
     }
 
+    // 一次矩阵折叠（与 sm2_fast_reduce 相同的系数矩阵）
     let mut r = [0i64; 9];
     r[0] = limbs[0] as i64
         + limbs[8] as i64
@@ -199,8 +187,7 @@ pub(crate) fn sm2_modmul_fused_impl(a: &U256, b: &U256) -> U256 {
         + limbs[13] as i64
         + 2 * limbs[14] as i64
         + 2 * limbs[15] as i64;
-    r[2] =
-        limbs[2] as i64 - limbs[8] as i64 - limbs[9] as i64 - limbs[13] as i64 - limbs[14] as i64;
+    r[2] = limbs[2] as i64 - limbs[8] as i64 - limbs[9] as i64 - limbs[13] as i64 - limbs[14] as i64;
     r[3] = limbs[3] as i64
         + limbs[8] as i64
         + limbs[11] as i64
@@ -214,11 +201,7 @@ pub(crate) fn sm2_modmul_fused_impl(a: &U256, b: &U256) -> U256 {
         + limbs[13] as i64
         + 2 * limbs[14] as i64
         + limbs[15] as i64;
-    r[5] = limbs[5] as i64
-        + limbs[10] as i64
-        + limbs[13] as i64
-        + limbs[14] as i64
-        + 2 * limbs[15] as i64;
+    r[5] = limbs[5] as i64 + limbs[10] as i64 + limbs[13] as i64 + limbs[14] as i64 + 2 * limbs[15] as i64;
     r[6] = limbs[6] as i64 + limbs[11] as i64 + limbs[14] as i64 + limbs[15] as i64;
     r[7] = limbs[7] as i64
         + limbs[8] as i64
@@ -241,6 +224,7 @@ pub(crate) fn sm2_modmul_fused_impl(a: &U256, b: &U256) -> U256 {
         r[6] as u64 | ((r[7] as u64) << 32),
     );
 
+    // 常量时间条件减 p（2+1 轮折叠后 result < 2p，最多 1 次）
     let mut words = result.words;
     {
         let mut diff = [0u64; 4];
@@ -258,4 +242,83 @@ pub(crate) fn sm2_modmul_fused_impl(a: &U256, b: &U256) -> U256 {
     }
 
     U256::new(words[0], words[1], words[2], words[3])
+}
+
+/// SM2 融合模乘：256×256→512 宽乘 + Solinas 约简，单函数内联。
+///
+/// 将 mul_wide 和 sm2_fast_reduce 合并到一个函数体，消除 U512（64 字节）
+/// 跨函数边界的栈传递。编译器可将宽乘结果 [u64; 8] 保持在线寄存器中。
+#[inline(always)]
+pub(crate) fn sm2_modmul_fused_impl(a: &U256, b: &U256) -> U256 {
+    // ── Phase 1: schoolbook 256×256 → [u64; 8]（内联，无 U512 封装）──
+    // 16 次 64-bit 乘法（4×4 全矩阵）
+    let aw = a.words;
+    let bw = b.words;
+    let mut wide = [0u64; 8];
+    for i in 0..4 {
+        let mut carry: u128 = 0;
+        for j in 0..4 {
+            let prod = (aw[i] as u128) * (bw[j] as u128) + (wide[i + j] as u128) + carry;
+            wide[i + j] = prod as u64;
+            carry = prod >> 64;
+        }
+        wide[i + 4] = carry as u64;
+    }
+
+    // ── Phase 2: Solinas 约简 ──
+    solinas_reduce_wide(wide)
+}
+
+/// SM2 专用平方模乘：a² mod p（10 次乘法，vs 模乘的 16 次）。
+///
+/// 利用平方对称性 a[i]·a[j] = a[j]·a[i]：
+/// - 对角线项 a[i]²：4 次（直接加 1 次）
+/// - 交叉项 a[i]·a[j] (i<j)：6 次（加 2 次实现 ×2）
+/// 总计 10 次 64-bit 乘法，比通用模乘省 37.5%。
+///
+/// 进位安全性：每次 (prod + wide[pos] + carry) 的总和 < 2^128-1，
+/// 与 mul 的 schoolbook 循环相同的数学界限，不会 u128 溢出。
+#[inline(always)]
+pub(crate) fn sm2_modsqr_fused_impl(a: &U256) -> U256 {
+    let aw = a.words;
+    let mut wide = [0u64; 8];
+
+    // ── Phase 1: 专用平方（上三角 schoolbook）──
+    // 外循环 i=0..3，内循环 j=i..3
+    // i==j（对角线）：加 1 次 a[i]²
+    // i<j（交叉项）：加 2 次 a[i]*a[j]，利用 a[i]*a[j]=a[j]*a[i] 对称性
+    for i in 0..4 {
+        let mut carry: u128 = 0;
+
+        // 对角线 j=i：a[i]² 加到 wide[2i]
+        let prod = (aw[i] as u128) * (aw[i] as u128);
+        let sum = (wide[2 * i] as u128) + prod + carry;
+        wide[2 * i] = sum as u64;
+        carry = sum >> 64;
+
+        // 上三角 j>i：a[i]*a[j] 加两次（×2）到 wide[i+j]
+        for j in (i + 1)..4 {
+            let prod = (aw[i] as u128) * (aw[j] as u128);
+            // 第一次
+            let sum = (wide[i + j] as u128) + prod + carry;
+            wide[i + j] = sum as u64;
+            carry = sum >> 64;
+            // 第二次（实现 ×2）
+            let sum = (wide[i + j] as u128) + prod + carry;
+            wide[i + j] = sum as u64;
+            carry = sum >> 64;
+        }
+
+        // 剩余进位传播到高位（最多 1-2 位，carry < 2^64）
+        let mut pos = i + 4;
+        while carry != 0 && pos < 8 {
+            let sum = (wide[pos] as u128) + carry;
+            wide[pos] = sum as u64;
+            carry = sum >> 64;
+            pos += 1;
+        }
+    }
+
+    // ── Phase 2: Solinas 约简（与模乘共享）──
+    solinas_reduce_wide(wide)
 }

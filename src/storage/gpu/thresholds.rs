@@ -23,14 +23,17 @@ pub static GPU_SCAN_THRESHOLD: std::sync::atomic::AtomicUsize =
 /// GPU 批量插入阈值（行数）
 pub static GPU_INSERT_THRESHOLD: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(10000);
-/// GPU SM2 批量验签阈值（签名数）：少于该数 CPU 更快（内核启动开销 > 计算收益）
+/// GPU SM2 批量验签阈值（签名数）。
+/// 注意：SM2/SM9 GPU 标量乘法经实测无效（逐位 mod_mul 串行依赖），
+/// public_api 已固定走 CPU，此阈值仅保留供 RL 调优器记录，
+/// 当前不会触发 GPU 路径。
 pub static GPU_SM2_VERIFY_THRESHOLD: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(64);
 /// GPU SM3 批量哈希阈值（消息数）：哈希轻量，需要更大批量摊薄 PCIe 传输
 pub static GPU_SM3_HASH_THRESHOLD: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(256);
-/// GPU SM9 批量验签阈值（签名数）：Tate 配对极重，少量即可受益于 GPU
-// STATIC_OK: 原子GPU阈值，运行时可调
+/// GPU SM9 批量验签阈值（签名数）。
+/// 注意：同 SM2，GPU 路径已禁用，此阈值仅保留兼容。
 pub static GPU_SM9_VERIFY_THRESHOLD: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(32);
 

@@ -36,6 +36,7 @@ impl GpuContext {
     /// 释放所有 GPU 资源（按依赖反序销毁）
     pub(crate) fn destroy_gpu_resources(&mut self) {
         unsafe {
+            self.destroy_ec_pool();
             self.destroy_cos_resources();
             self.destroy_topk_resources();
             self.destroy_sm3_resources();
@@ -44,6 +45,18 @@ impl GpuContext {
             self.destroy_base_resources();
             self.device.destroy_device(None);
             self.instance.destroy_instance(None);
+        }
+    }
+
+    /// 释放 EC buffer 池中持久化的 buffer（SM2/SM9 共享）
+    fn destroy_ec_pool(&mut self) {
+        if let Some(bufs) = self.ec_pool.get_mut().bufs.take() {
+            self.destroy_buffer(bufs.scalar_buf);
+            self.destroy_buffer(bufs.px_buf);
+            self.destroy_buffer(bufs.py_buf);
+            self.destroy_buffer(bufs.rx_buf);
+            self.destroy_buffer(bufs.ry_buf);
+            self.destroy_buffer(bufs.inf_buf);
         }
     }
 

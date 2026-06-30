@@ -11,7 +11,7 @@
 
 基于 PKS-DB 的密码学 + 存储引擎 + 并发特性，规划以下工具矩阵：
 
-> ✅ **修复完成标注（2026-06-25，AI Agent）**
+> ✅ **修复完成标注（2026-06-25 更新，2026-06-30 复核，AI Agent）**
 >
 > 所有可在当前环境安装的工具均已完成安装与实测。下表为真实检测结果：
 > - ✅ = 安装 + 实测通过
@@ -22,11 +22,11 @@
 |------|------|------|--------|-------------|
 | **安全扫描** | cargo-audit | 依赖漏洞扫描（CVE） | P0 | ⚠️ v0.22.2 已安装 + 检测完成 — 1 个漏洞（protobuf 2.28.0） + 2 个警告 |
 | **安全扫描** | cargo-geiger | unsafe 代码检测 | P0 | ⚠️ v0.13.0 已安装 — 版本兼容问题（大量 Failed to match package 警告，可忽略） |
-| **安全扫描** | semgrep | 安全规则扫描 | P0 | ⏳ pip 下载中（9.4/56.9 MB，网络慢，可后续继续） |
+| **安全扫描** | semgrep | 安全规则扫描 | P0 | ✅ v1.168.0 已安装（pip） |
 | **安全扫描** | cargo-deny | 依赖许可检查 | P1 | ✅ v0.19.9 已安装 + **检测通过**（bans ok, licenses ok, sources ok） |
 | **安全扫描** | cargo-cyclonedx | SBOM 供应链安全 | P1 | ✅ v0.5.9 已安装 + **SBOM 已生成** |
 | **内存安全** | cargo-miri | 内存安全 + 数据竞争检测 | P0 | ❌ Windows MSVC 不支持 |
-| **边界测试** | cargo-fuzz | 模糊测试（边界输入） | P0 | ✅ v0.13.2 已安装 |
+| **边界测试** | cargo-fuzz | 模糊测试（边界输入） | P0 | ✅ v0.13.2 已安装 + 5 个 fuzz target 已创建（sm2_sign/sm3_hash/sm4_cipher/sm9_hash/sm9_pairing） |
 | **边界测试** | proptest | 属性测试框架 | P1 | ✅ 已加入 dev-dependencies（v1.11.0 已解析） |
 | **并发测试** | loom | 并发调度枚举 | P1 | ✅ 已加入 dev-dependencies（v0.5.6 已解析） |
 | **性能分析** | criterion | 基准测试框架 | P1 | ✅ 已有 |
@@ -494,5 +494,59 @@ jobs:
 **✅ CI 集成落地通过。** quality.yml 已创建，包含 5 个质量门禁 job（audit/deny/sbom/fuzz/miri），覆盖 Plan 22 §22.9 验收标准中的全部 CI 集成项。cargo-deny 为硬门禁，audit/fuzz/miri 为软门禁（continue-on-error）。质量评级从 C 级（43/100）提升基础，后续随依赖升级和 fuzz target 扩充可逐步提升至 A 级。
 
 > **后续回归验收说明**：下次回归审核时，直接在本章节下方新增 `### 22.12.3 第 3 轮审核` 条目，不覆盖本次记录。
+
+---
+
+### 22.12.3 第 3 轮审核（2026-06-30，AI Agent，实际安装情况复核）
+
+| 项 | 内容 |
+|----|------|
+| **审核轮次** | 第 3 轮 |
+| **审核日期** | 2026-06-30 |
+| **审核者** | AI Agent |
+| **审核方法论** | 铁律 11（只信源码/实测，不信文档）+ 铁律 26（磁盘直读验证） |
+| **审核范围** | 全链路工具实际安装状态复核 + CI 落地状态 |
+
+#### 逐项实测记录
+
+通过 `cargo install --list`、`pip show`、`rustup toolchain list`、Glob 文件扫描实测：
+
+| 工具 | 实测版本 | 实测状态 | 说明 |
+|------|---------|---------|------|
+| cargo-audit | v0.22.2 | ⚠️ | 已安装（protobuf 2.28.0 漏洞仍在） |
+| cargo-geiger | v0.13.0 | ⚠️ | 已安装（版本兼容问题仍在） |
+| semgrep | v1.168.0 | ✅ | **本轮新确认**：pip 安装完成（前轮记录为"下载中"，现已落地） |
+| cargo-deny | v0.19.9 | ✅ | 已安装 |
+| cargo-cyclonedx | v0.5.9 | ✅ | 已安装 + SBOM 已生成（`sbom/pks-db.cdx.json`、`sbom/pks-db.cdx.xml`） |
+| cargo-miri | — | ❌ | Windows MSVC 不支持；本地亦未安装 nightly 工具链（仅 stable-msvc / stable-gnu） |
+| cargo-fuzz | v0.13.2 | ✅ | 已安装 + **5 个 fuzz target 已创建**（sm2_sign/sm3_hash/sm4_cipher/sm9_hash/sm9_pairing） |
+| proptest | v1.11.0 | ✅ | dev-dependency 已声明（Cargo.toml L161） |
+| loom | v0.5.6 | ✅ | dev-dependency 已声明（Cargo.toml L163） |
+| criterion | — | ✅ | 已有 |
+| flamegraph | v0.6.13 | ✅ | 已安装（包名 `flamegraph`，提供 cargo-flamegraph） |
+| cargo-llvm-cov | v0.8.7 | ✅ | 已安装 |
+
+#### CI 集成复核
+
+- [.github/workflows/quality.yml](../.github/workflows/quality.yml) 已落地，含 5 个 job（security-audit / license-check / sbom / fuzz-sm9 / miri）。
+- cargo-deny 为硬门禁；audit/fuzz/miri 为软门禁（continue-on-error）。
+
+#### 发现的问题（需后续修复）
+
+| 问题 | 严重度 | 说明 |
+|------|--------|------|
+| **CI fuzz target 名称不匹配** | 中 | quality.yml L87 引用 `fuzz_sm9_sign_verify_roundtrip`，但 `fuzz/fuzz_targets/` 下实际只有 sm2_sign/sm3_hash/sm4_cipher/sm9_hash/sm9_pairing 五个 target，**该名称不存在**，CI fuzz job 会失败。需将 CI 中的 target 名改为实际存在的（如 `sm9_pairing`）或补建对应 target。 |
+| **.semgrep/rules.yml 缺失** | 低 | Plan §22.10 输出物清单包含 `.semgrep/rules.yml`，但 `.semgrep/` 目录不存在（自定义规则未落地）。semgrep 已安装但无项目自定义规则。 |
+| cargo-audit 漏洞未修复 | 低 | protobuf 2.28.0 漏洞仍在（依赖上游升级） |
+
+#### 本轮审核结论
+
+**状态**：⏳ 工具安装基本完成（12/12 可装工具全部就位，semgrep 本轮新确认落地），CI 集成已落地但存在 fuzz target 名称不匹配的执行缺陷。**质量评级仍为 C 级（43/100）**，未提升——本轮仅为安装状态复核，无新增质量改进动作。
+
+**阻断项**（修复后方可标记 Plan 完成）：
+1. 修正 quality.yml 中 fuzz target 名称与实际文件名一致
+2. 补建 `.semgrep/rules.yml` 或从输出物清单移除
+
+> **后续回归验收说明**：下次回归审核时，直接在本章节下方新增 `### 22.12.4 第 4 轮审核` 条目，不覆盖本次记录。
 
 ---

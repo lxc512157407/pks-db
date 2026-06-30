@@ -108,15 +108,14 @@ impl Fp {
         Self { v, p: self.p }
     }
 
-    /// 平方（SM2 走 Solinas，SM9 走 Montgomery 2-CIOS，其他走 sqr_mod）
+    /// 平方（SM2 走专用 sqr_wide，SM9 走 Montgomery 2-CIOS，其他走 sqr_mod）
     ///
-    /// plan21 §6½ R2 C2：SM2 路径用专用 sqr_wide（10 次 64-bit 乘法，省 37.5%）
-    /// 替代 mul_wide(&self.v)（16 次），利用平方对称性 a[i]*a[j] = a[j]*a[i]。
+    /// SM2 专用平方：利用对称性 a[i]*a[j]=a[j]*a[i]，Phase 1 宽乘从 16 次降为
+    /// 10 次 64-bit 乘法（省 37.5%），Phase 2 Solinas 约简与 mul 共享。
     pub fn sqr(&self) -> Self {
         let v = if self.p == SM2_P {
-            // plan21 Solinas 深度优化：融合 mul+reduce（sqr = self×self）
-            // T17：走 field/mod.rs 运行时分发入口，BMI2+ADX 可用时自动加速
-            super::sm2_modmul_fused(&self.v, &self.v)
+            // 专用平方路径（10 次乘法），BMI2/ADX 运行时分发
+            super::sm2_modsqr_fused(&self.v)
         } else if self.p == SM9_P {
             montgomery_sqr_roundtrip(&self.v, &self.p)
         } else {

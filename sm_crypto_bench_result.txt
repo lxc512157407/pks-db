@@ -4,80 +4,80 @@ arch: x86_64 | os: windows
 iters: 100
 
 --- SM2 单次延迟 ---
-SM2-密钥生成: med=0.584ms avg=0.585ms min=0.556ms max=0.631ms
-SM2-签名(32B): med=0.055ms avg=0.055ms min=0.054ms max=0.062ms
-SM2-签名(256B): med=0.056ms avg=0.057ms min=0.055ms max=0.069ms
-SM2-验签: med=0.090ms avg=0.091ms min=0.090ms max=0.104ms
-SM2-加密(32B): med=1.174ms avg=1.173ms min=1.106ms max=1.279ms
-SM2-解密: med=0.566ms avg=0.566ms min=0.557ms max=0.623ms
+SM2-密钥生成: med=0.961ms avg=1.051ms min=0.805ms max=1.575ms
+SM2-签名(32B): med=0.115ms avg=0.111ms min=0.089ms max=0.180ms
+SM2-签名(256B): med=0.119ms avg=0.127ms min=0.095ms max=0.221ms
+SM2-验签: med=0.233ms avg=0.300ms min=0.185ms max=2.686ms
+SM2-加密(32B): med=2.924ms avg=3.032ms min=1.976ms max=5.049ms
+SM2-解密: med=1.096ms avg=1.226ms min=0.948ms max=1.702ms
 
 --- SM3 单次延迟 ---
-SM3-哈希(16B): med=0.000ms avg=0.000ms min=0.000ms max=0.000ms
-SM3-哈希(1KB): med=0.002ms avg=0.002ms min=0.002ms max=0.002ms
-SM3-哈希(1MB): med=2.273ms avg=2.274ms min=2.266ms max=2.281ms
+SM3-哈希(16B): med=0.000ms avg=0.000ms min=0.000ms max=0.002ms
+SM3-哈希(1KB): med=0.004ms avg=0.004ms min=0.004ms max=0.023ms
+SM3-哈希(1MB): med=3.484ms avg=3.502ms min=3.389ms max=3.664ms
 
 --- SM4 单次延迟 ---
-SM4-块加密: med=0.008ms avg=0.008ms min=0.008ms max=0.019ms
-SM4-块解密: med=0.008ms avg=0.008ms min=0.008ms max=0.015ms
-SM4-CBC加密(1KB): med=0.530ms avg=0.534ms min=0.521ms max=0.611ms
-SM4-CBC解密(1KB): med=0.532ms avg=0.532ms min=0.520ms max=0.586ms
-SM4-GCM加密(256B): med=0.164ms avg=0.166ms min=0.163ms max=0.178ms
-SM4-GCM解密(256B): med=0.162ms avg=0.164ms min=0.161ms max=0.186ms
+SM4-块加密: med=0.013ms avg=0.013ms min=0.013ms max=0.013ms
+SM4-块解密: med=0.013ms avg=0.013ms min=0.013ms max=0.017ms
+SM4-CBC加密(1KB): med=0.798ms avg=0.818ms min=0.770ms max=0.931ms
+SM4-CBC解密(1KB): med=0.829ms avg=0.852ms min=0.770ms max=1.156ms
+SM4-GCM加密(256B): med=0.282ms avg=0.276ms min=0.247ms max=0.356ms
+SM4-GCM解密(256B): med=0.270ms avg=0.271ms min=0.239ms max=0.453ms
 
 --- SM9 单次延迟 ---
-SM9-主密钥生成: med=2.766ms avg=2.766ms min=2.744ms max=2.794ms
-SM9-用户密钥派生: med=1.359ms avg=1.361ms min=1.349ms max=1.385ms
-SM9-签名: med=2.031ms avg=2.124ms min=2.019ms max=2.649ms
-SM9-验签: med=1.801ms avg=1.807ms min=1.790ms max=1.830ms
-SM9-验签(Session): med=1.426ms avg=1.426ms min=1.417ms max=1.435ms
-SM9-wrap: med=0.198ms avg=0.230ms min=0.188ms max=0.500ms
-SM9-unwrap: med=1.248ms avg=1.253ms min=1.237ms max=1.277ms
-SM9-R-ate配对: med=1.748ms avg=1.747ms min=1.739ms max=1.754ms
+SM9-主密钥生成: med=3.287ms avg=3.574ms min=3.106ms max=5.309ms
+SM9-用户密钥派生: med=1.976ms avg=1.972ms min=1.894ms max=2.070ms
+SM9-签名: med=1.625ms avg=1.699ms min=1.318ms max=2.360ms
+SM9-验签: med=1.908ms avg=1.903ms min=1.867ms max=1.947ms
+SM9-验签(Session): med=1.679ms avg=1.908ms min=1.615ms max=3.382ms
+SM9-wrap: med=0.360ms avg=0.384ms min=0.170ms max=0.788ms
+SM9-unwrap: med=1.441ms avg=1.557ms min=1.405ms max=2.154ms
+SM9-R-ate配对: med=1.917ms avg=1.937ms min=1.815ms max=2.173ms
 
 --- SM2 批量吞吐 ---
-SM2-密钥生成(批量): ops=1000 total=586.610ms ops/sec=1704.7 per_op=586.6us
-SM2-签名(批量): ops=1000 total=55.625ms ops/sec=17977.6 per_op=55.6us
-SM2-验签(批量): ops=1000 total=92.291ms ops/sec=10835.3 per_op=92.3us
-SM2-加密(批量): ops=1000 total=1168.414ms ops/sec=855.9 per_op=1168.4us
-SM2-解密(批量): ops=1000 total=580.036ms ops/sec=1724.0 per_op=580.0us
+SM2-密钥生成(批量): ops=1000 total=940.402ms ops/sec=1063.4 per_op=940.4us
+SM2-签名(批量): ops=1000 total=86.834ms ops/sec=11516.3 per_op=86.8us
+SM2-验签(批量): ops=1000 total=140.036ms ops/sec=7141.0 per_op=140.0us
+SM2-加密(批量): ops=1000 total=2151.763ms ops/sec=464.7 per_op=2151.8us
+SM2-解密(批量): ops=1000 total=1337.118ms ops/sec=747.9 per_op=1337.1us
 
 --- SM3 批量吞吐 ---
-SM3-哈希(批量    16B): ops=10000 total=1.529ms throughput=99.8 MB/s  per_op=0.2us
-SM3-哈希(批量    64B): ops=10000 total=2.858ms throughput=213.5 MB/s  per_op=0.3us
-SM3-哈希(批量   256B): ops=10000 total=7.125ms throughput=342.6 MB/s  per_op=0.7us
-SM3-哈希(批量    1KB): ops=5000 total=11.909ms throughput=410.0 MB/s  per_op=2.4us
-SM3-哈希(批量   16KB): ops=1000 total=36.520ms throughput=427.9 MB/s  per_op=36.5us
-SM3-哈希(批量   64KB): ops=200 total=28.511ms throughput=438.4 MB/s  per_op=142.6us
-SM3-哈希(批量  256KB): ops=100 total=56.826ms throughput=439.9 MB/s  per_op=568.3us
-SM3-哈希(批量    1MB): ops=20 total=45.596ms throughput=438.6 MB/s  per_op=2279.8us
+SM3-哈希(批量    16B): ops=10000 total=3.261ms throughput=46.8 MB/s  per_op=0.3us
+SM3-哈希(批量    64B): ops=10000 total=4.285ms throughput=142.4 MB/s  per_op=0.4us
+SM3-哈希(批量   256B): ops=10000 total=23.197ms throughput=105.2 MB/s  per_op=2.3us
+SM3-哈希(批量    1KB): ops=5000 total=18.381ms throughput=265.7 MB/s  per_op=3.7us
+SM3-哈希(批量   16KB): ops=1000 total=65.992ms throughput=236.8 MB/s  per_op=66.0us
+SM3-哈希(批量   64KB): ops=200 total=54.999ms throughput=227.3 MB/s  per_op=275.0us
+SM3-哈希(批量  256KB): ops=100 total=98.862ms throughput=252.9 MB/s  per_op=988.6us
+SM3-哈希(批量    1MB): ops=20 total=73.065ms throughput=273.7 MB/s  per_op=3653.3us
 
 --- SM3 AVX2 multi-buffer 对比（Phase B）---
-SM3-AVX2对比(batch=8): scalar=290.4ns/op batch=137.3ns/op speedup=2.12x
-SM3-AVX2对比(batch=64): scalar=290.8ns/op batch=129.1ns/op speedup=2.25x
-SM3-AVX2对比(batch=256): scalar=293.4ns/op batch=133.8ns/op speedup=2.19x
+SM3-AVX2对比(batch=8): scalar=472.3ns/op batch=227.1ns/op speedup=2.08x
+SM3-AVX2对比(batch=64): scalar=460.1ns/op batch=188.2ns/op speedup=2.45x
+SM3-AVX2对比(batch=256): scalar=456.7ns/op batch=186.5ns/op speedup=2.45x
 
 --- SM4 批量吞吐 ---
-SM4-块加密(批量): ops=100000 total=828.360ms ops/sec=120720.5 per_op=8.3us
-SM4-块解密(批量): ops=100000 total=2140.115ms ops/sec=46726.5 per_op=21.4us
+SM4-块加密(批量): ops=100000 total=1329.644ms ops/sec=75208.1 per_op=13.3us
+SM4-块解密(批量): ops=100000 total=3836.210ms ops/sec=26067.4 per_op=38.4us
 
-SM4-CBC加密(批量    64B): ops=1000 total=73.085ms throughput=0.8 MB/s  per_op=73.1us
-SM4-CBC加密(批量   256B): ops=500 total=113.060ms throughput=1.1 MB/s  per_op=226.1us
-SM4-CBC加密(批量    1KB): ops=300 total=219.701ms throughput=1.3 MB/s  per_op=732.3us
-SM4-CBC加密(批量   16KB): ops=3 total=34.674ms throughput=1.4 MB/s  per_op=11558.2us
-SM4-CBC加密(批量   64KB): ops=1 total=44.117ms throughput=1.4 MB/s  per_op=44117.1us
-SM4-CBC加密(批量  256KB): ops=1 total=179.075ms throughput=1.4 MB/s  per_op=179074.8us
-SM4-CBC加密(批量    1MB): ops=1 total=734.553ms throughput=1.4 MB/s  per_op=734552.9us
+SM4-CBC加密(批量    64B): ops=1000 total=102.359ms throughput=0.6 MB/s  per_op=102.4us
+SM4-CBC加密(批量   256B): ops=500 total=165.994ms throughput=0.7 MB/s  per_op=332.0us
+SM4-CBC加密(批量    1KB): ops=300 total=371.222ms throughput=0.8 MB/s  per_op=1237.4us
+SM4-CBC加密(批量   16KB): ops=3 total=68.050ms throughput=0.7 MB/s  per_op=22683.3us
+SM4-CBC加密(批量   64KB): ops=1 total=80.887ms throughput=0.8 MB/s  per_op=80886.8us
+SM4-CBC加密(批量  256KB): ops=1 total=288.707ms throughput=0.9 MB/s  per_op=288707.0us
+SM4-CBC加密(批量    1MB): ops=1 total=1289.410ms throughput=0.8 MB/s  per_op=1289410.1us
 
-SM4-GCM加密(批量 256B): ops=100 total=20.487ms ops/sec=4881.0 per_op=204.9us
-SM4-GCM解密(批量 256B): ops=100 total=21.683ms ops/sec=4612.0 per_op=216.8us
+SM4-GCM加密(批量 256B): ops=100 total=38.270ms ops/sec=2613.0 per_op=382.7us
+SM4-GCM解密(批量 256B): ops=100 total=37.913ms ops/sec=2637.6 per_op=379.1us
 
 --- SM9 批量吞吐 ---
-SM9-主密钥生成(批量): ops=20 total=90.055ms ops/sec=222.1 per_op=4502.7us
-SM9-用户密钥派生(批量): ops=20 total=40.005ms ops/sec=499.9 per_op=2000.3us
-SM9-签名(批量): ops=20 total=60.892ms ops/sec=328.4 per_op=3044.6us
-SM9-验签(批量): ops=20 total=51.747ms ops/sec=386.5 per_op=2587.3us
-SM9-wrap(批量): ops=20 total=8.552ms ops/sec=2338.6 per_op=427.6us
-SM9-unwrap(批量): ops=20 total=37.542ms ops/sec=532.7 per_op=1877.1us
-SM9-R-ate配对(批量): ops=20 total=52.618ms ops/sec=380.1 per_op=2630.9us
+SM9-主密钥生成(批量): ops=20 total=93.840ms ops/sec=213.1 per_op=4692.0us
+SM9-用户密钥派生(批量): ops=20 total=56.107ms ops/sec=356.5 per_op=2805.3us
+SM9-签名(批量): ops=20 total=45.887ms ops/sec=435.8 per_op=2294.4us
+SM9-验签(批量): ops=20 total=97.396ms ops/sec=205.3 per_op=4869.8us
+SM9-wrap(批量): ops=20 total=19.170ms ops/sec=1043.3 per_op=958.5us
+SM9-unwrap(批量): ops=20 total=89.028ms ops/sec=224.6 per_op=4451.4us
+SM9-R-ate配对(批量): ops=20 total=98.855ms ops/sec=202.3 per_op=4942.7us
 
 Done.

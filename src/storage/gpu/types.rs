@@ -173,4 +173,51 @@ pub struct GpuContext {
     // buffer → memory 映射（parking_lot::RwLock 保证线程安全，不会中毒）
     pub(crate) buffer_mem:
         parking_lot::RwLock<std::collections::HashMap<u64, ash::vk::DeviceMemory>>,
+    // EC 标量乘法 buffer 池（SM2/SM9 共享，同步执行 submit_and_wait 无并发冲突）
+    // 消除每次调用 create/destroy 6 个 buffer 的固定开销
+    pub(crate) ec_pool: parking_lot::Mutex<EcBufferPool>,
+}
+
+// ========================================================================
+// EC 标量乘法 buffer 池（性能优化：消除每次 dispatch 的 buffer 创建开销）
+// ========================================================================
+
+/// EC 标量乘法所需的 6 个 GPU buffer 集合
+#[cfg(feature = "gpu")]
+#[derive(Clone, Copy)]
+pub(crate) struct EcBuffers {
+    pub(crate) scalar_buf: ash::vk::Buffer,
+    pub(crate) px_buf: ash::vk::Buffer,
+    pub(crate) py_buf: ash::vk::Buffer,
+    pub(crate) rx_buf: ash::vk::Buffer,
+    pub(crate) ry_buf: ash::vk::Buffer,
+    pub(crate) inf_buf: ash::vk::Buffer,
+}
+
+/// EC buffer 池：持久化复用，按需扩容
+///
+/// px_buf/py_buf 固定 32 字节（256-bit 点坐标），永不扩容。
+/// scalar_buf / rx_buf / ry_buf / inf_buf 按 batch 大小扩容，只增不减。
+#[cfg(feature = "gpu")]
+pub(crate) struct EcBufferPool {
+    /// 当前池化的 buffer 集合（首次调用或扩容后建立）
+    pub(crate) bufs: Option<EcBuffers>,
+    /// scalar_buf 当前容量（字节）
+    pub(crate) scalar_cap: u64,
+    /// rx_buf / ry_buf 当前容量（字节，两者等长）
+    pub(crate) result_cap: u64,
+    /// inf_buf 当前容量（字节）
+    pub(crate) inf_cap: u64,
+}
+
+#[cfg(feature = "gpu")]
+impl Default for EcBufferPool {
+    fn default() -> Self {
+        Self {
+            bufs: None,
+            scalar_cap: 0,
+            result_cap: 0,
+            inf_cap: 0,
+        }
+    }
 }

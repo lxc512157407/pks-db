@@ -2,7 +2,8 @@
 ///
 /// 使用 Vulkan Compute Shader 实现椭圆曲线标量乘法
 /// SM2 和 SM9 共享相同的 6-binding 接口，仅 shader 不同
-use super::types::GpuContext;
+/// 性能优化：EC buffer 池化复用，消除每次 dispatch 的 create/destroy 开销
+use super::types::{EcBuffers, GpuContext};
 
 #[cfg(feature = "gpu")]
 use ash::vk;
@@ -11,37 +12,54 @@ use ash::vk;
 #[cfg(feature = "gpu")]
 type EcMulResult = (Vec<u32>, Vec<u32>, Vec<u32>);
 
-/// EC 标量乘法的 buffer 集合
-#[cfg(feature = "gpu")]
-struct EcBuffers {
-    scalar_buf: vk::Buffer,
-    px_buf: vk::Buffer,
-    py_buf: vk::Buffer,
-    rx_buf: vk::Buffer,
-    ry_buf: vk::Buffer,
-    inf_buf: vk::Buffer,
-}
-
 #[cfg(feature = "gpu")]
 impl GpuContext {
-    /// 创建 EC 标量乘法所需的 GPU buffer
-    fn create_ec_buffers(
+    /// 从池中获取 EC buffer，容量不足时按需扩容重建
+    ///
+    /// px_buf/py_buf 固定 32 字节，scalar/result/inf 按 batch 大小只增不减。
+    /// 首次调用创建 6 个 buffer 并绑定输出内存；后续调用零开销复用。
+    fn acquire_ec_buffers(
         &self,
         scalar_bytes: u64,
-        point_bytes: u64,
         result_bytes: u64,
         inf_bytes: u64,
-    ) -> Result<EcBuffers, String> {
+    ) -> Result<(), String> {
+        let mut pool = self.ec_pool.lock();
+        let need_rebuild = pool.bufs.is_none()
+            || pool.scalar_cap < scalar_bytes
+            || pool.result_cap < result_bytes
+            || pool.inf_cap < inf_bytes;
+        if !need_rebuild {
+            return Ok(());
+        }
+        // 容量不足或首次：销毁旧 buffer 后重建
+        if let Some(old) = pool.bufs.take() {
+            self.destroy_buffer(old.scalar_buf);
+            self.destroy_buffer(old.px_buf);
+            self.destroy_buffer(old.py_buf);
+            self.destroy_buffer(old.rx_buf);
+            self.destroy_buffer(old.ry_buf);
+            self.destroy_buffer(old.inf_buf);
+        }
         let storage = vk::BufferUsageFlags::STORAGE_BUFFER;
         let transfer = vk::BufferUsageFlags::TRANSFER_SRC;
-        Ok(EcBuffers {
+        let bufs = EcBuffers {
             scalar_buf: self.create_buffer(scalar_bytes, storage)?,
-            px_buf: self.create_buffer(point_bytes, storage)?,
-            py_buf: self.create_buffer(point_bytes, storage)?,
+            px_buf: self.create_buffer(32, storage)?,
+            py_buf: self.create_buffer(32, storage)?,
             rx_buf: self.create_buffer(result_bytes, storage | transfer)?,
             ry_buf: self.create_buffer(result_bytes, storage | transfer)?,
             inf_buf: self.create_buffer(inf_bytes, storage | transfer)?,
-        })
+        };
+        // 输出 buffer 绑定内存（GPU 写入目标，必须在使用前 bind；只需首次绑定）
+        self.bind_buffer_memory_default(bufs.rx_buf)?;
+        self.bind_buffer_memory_default(bufs.ry_buf)?;
+        self.bind_buffer_memory_default(bufs.inf_buf)?;
+        pool.scalar_cap = scalar_bytes;
+        pool.result_cap = result_bytes;
+        pool.inf_cap = inf_bytes;
+        pool.bufs = Some(bufs);
+        Ok(())
     }
 
     /// 上传 EC 输入数据并分配描述符集
@@ -113,16 +131,6 @@ impl GpuContext {
         Ok(ds[0])
     }
 
-    /// 释放 EC buffer
-    fn destroy_ec_buffers(&self, bufs: &EcBuffers) {
-        self.destroy_buffer(bufs.scalar_buf);
-        self.destroy_buffer(bufs.px_buf);
-        self.destroy_buffer(bufs.py_buf);
-        self.destroy_buffer(bufs.rx_buf);
-        self.destroy_buffer(bufs.ry_buf);
-        self.destroy_buffer(bufs.inf_buf);
-    }
-
     /// GPU 批量 SM2 标量乘法（持久化 SM2 pipeline）
     pub fn batch_sm2_scalar_mul(
         &self,
@@ -160,6 +168,9 @@ impl GpuContext {
     }
 
     /// GPU9: 批量 EC 标量乘法公共实现（消除 batch_sm2/batch_sm9 重复）
+    ///
+    /// buffer 池化优化：首次调用创建 buffer，后续零开销复用（仅扩容时重建）。
+    /// SM2/SM9 共享同一池（同步 submit_and_wait 保证无并发冲突）。
     #[allow(clippy::too_many_arguments)]
     fn batch_ec_mul_generic(
         &self,
@@ -176,21 +187,26 @@ impl GpuContext {
             return Ok((vec![], vec![], vec![]));
         }
         let scalar_bytes = (scalars.len() * 4) as u64;
-        let point_bytes = 32u64;
         let result_bytes = (count * 8 * 4) as u64;
         let inf_bytes = (count * 4) as u64;
         self.wait_fence()?;
-        let bufs = self.create_ec_buffers(scalar_bytes, point_bytes, result_bytes, inf_bytes)?;
-        // 为输出 buffer 绑定内存（GPU 写入前必须 bind）
-        self.bind_buffer_memory_default(bufs.rx_buf)?;
-        self.bind_buffer_memory_default(bufs.ry_buf)?;
-        self.bind_buffer_memory_default(bufs.inf_buf)?;
+        // 从池获取 buffer（首次创建/扩容，后续零开销复用）
+        self.acquire_ec_buffers(scalar_bytes, result_bytes, inf_bytes)?;
+        // 拷出 buffer handle（Copy），立即释放池锁避免持锁期间 GPU 阻塞
+        let bufs = self
+            .ec_pool
+            .lock()
+            .bufs
+            .as_ref()
+            .copied()
+            .expect("acquire_ec_buffers 已保证 Some");
+        // 上传输入 + 描述符（upload 复用已绑定内存，零分配）
         let ds = self.setup_ec_descriptors(
             &bufs,
             desc_pool,
             ds_layout,
             scalar_bytes,
-            point_bytes,
+            32,
             result_bytes,
             inf_bytes,
             scalars,
@@ -206,10 +222,10 @@ impl GpuContext {
             wg,
         )?;
         self.submit_and_wait()?;
+        // 下载结果（bufs 是 Copy 的 handle，无需重新锁池）
         let result_x = self.download_buffer_u32(bufs.rx_buf, count * 8)?;
         let result_y = self.download_buffer_u32(bufs.ry_buf, count * 8)?;
         let result_inf = self.download_buffer_u32(bufs.inf_buf, count)?;
-        self.destroy_ec_buffers(&bufs);
         Ok((result_x, result_y, result_inf))
     }
 }
