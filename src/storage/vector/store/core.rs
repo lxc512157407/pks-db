@@ -205,10 +205,13 @@ impl VectorStore {
 
     /// 编码并存储元数据（仅当 meta 存在且可成功编码为二进制）
     fn store_metadata_if_present(&mut self, id: VectorId, meta: Option<String>) {
-        if let Some(m) = meta
-            && let Some(binary) = meta_codec::encode_meta_from_json(&m)
-        {
-            self.metadata.insert(id, binary);
+        match meta.and_then(|m| meta_codec::encode_meta_from_json(&m)) {
+            Some(binary) => {
+                self.metadata.insert(id, binary);
+            }
+            None => {
+                self.metadata.remove(&id);
+            }
         }
     }
 

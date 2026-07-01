@@ -74,6 +74,15 @@ impl SelfDesigningIndex {
 
     /// 自动选择并训练最优索引
     pub fn auto_train(&mut self, keys: &[f64], positions: &[u64]) {
+        let (keys, positions) = Self::normalized_pairs(keys, positions);
+        let keys = keys.as_slice();
+        let positions = positions.as_slice();
+
+        self.pla_index = None;
+        self.lipp_index = None;
+        self.linear_model = None;
+        self.binary_data = None;
+
         if keys.len() < 10 {
             self.selected = IndexType::BinarySearch;
             // 样本不足时退化为二分查找，仍需持久化数据以支持 lookup
@@ -193,6 +202,17 @@ impl SelfDesigningIndex {
                 })
             }
         }
+    }
+
+    fn normalized_pairs(keys: &[f64], positions: &[u64]) -> (Vec<f64>, Vec<u64>) {
+        let mut pairs: Vec<(f64, u64)> = keys
+            .iter()
+            .copied()
+            .zip(positions.iter().copied())
+            .filter(|(key, _)| key.is_finite())
+            .collect();
+        pairs.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        pairs.into_iter().unzip()
     }
 
     fn eval_pla_error(pla: &PiecewiseLinearIndex, keys: &[f64], positions: &[u64]) -> f64 {

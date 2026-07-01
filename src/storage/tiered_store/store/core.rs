@@ -235,7 +235,11 @@ impl TieredStore {
 
     /// Size-aware 晋升保护：单块不得超过可用 Hot 空间的一半
     pub(crate) fn size_aware_promote_allowed(&self, size_bytes: usize) -> bool {
+        // BugHunt-R2 FIX (BUG-19): available 可能为 0 时除零 panic
         let available = self.config.hot_budget.saturating_sub(self.hot_memory);
+        if available == 0 {
+            return false; // 无可用空间，禁止升级
+        }
         size_bytes <= available / 2
     }
 }

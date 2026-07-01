@@ -1,4 +1,4 @@
-﻿//! 列存存储引擎 — 类型定义
+//! 列存存储引擎 — 类型定义
 //!
 //! 包含列值类型、列类型枚举、压缩编码类型、聚合类型等基础定义。
 
@@ -100,6 +100,10 @@ pub enum Aggregation {
 // ========================================================================
 
 /// 比较两个 ColumnValue
+///
+/// 同类型值按自然序比较；跨类型值按类型 rank 排序（Null < Bool < Int64 < Float64 < String）。
+/// BugHunt-R2 FIX (BUG-7): 原实现跨类型返回 Equal，导致 Min/Max 聚合在混合类型列中
+/// 无法正确识别最值（所有跨类型对都被视为相等）。
 pub fn compare_values(a: &ColumnValue, b: &ColumnValue) -> std::cmp::Ordering {
     match (a, b) {
         (ColumnValue::Int64(x), ColumnValue::Int64(y)) => x.cmp(y),
@@ -108,7 +112,18 @@ pub fn compare_values(a: &ColumnValue, b: &ColumnValue) -> std::cmp::Ordering {
         }
         (ColumnValue::String(x), ColumnValue::String(y)) => x.cmp(y),
         (ColumnValue::Bool(x), ColumnValue::Bool(y)) => x.cmp(y),
-        _ => std::cmp::Ordering::Equal,
+        _ => type_rank(a).cmp(&type_rank(b)),
+    }
+}
+
+/// 类型排序权重：Null < Bool < Int64 < Float64 < String
+fn type_rank(v: &ColumnValue) -> u8 {
+    match v {
+        ColumnValue::Null => 0,
+        ColumnValue::Bool(_) => 1,
+        ColumnValue::Int64(_) => 2,
+        ColumnValue::Float64(_) => 3,
+        ColumnValue::String(_) => 4,
     }
 }
 

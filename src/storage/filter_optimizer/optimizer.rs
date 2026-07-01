@@ -156,7 +156,11 @@ impl FilterOptimizer {
         conditions: &FilterGroup,
         ctx: &TableFilterContext,
     ) -> bool {
-        let meta = &ctx.block_metas[block_idx];
+        // BugHunt-R2 FIX (BUG-18): block_idx 可能超出 block_metas 范围
+        let meta = match ctx.block_metas.get(block_idx) {
+            Some(m) => m,
+            None => return false, // 索引越界，安全降级
+        };
 
         for cond in &conditions.conditions {
             let field = cond.field();
@@ -218,7 +222,11 @@ impl FilterOptimizer {
         conditions: &FilterGroup,
         ctx: &TableFilterContext,
     ) -> bool {
-        let meta = &ctx.block_metas[block_idx];
+        // BugHunt-R2 FIX (BUG-18): block_idx 可能超出 block_metas 范围
+        let meta = match ctx.block_metas.get(block_idx) {
+            Some(m) => m,
+            None => return true, // 索引越界，安全降级放行
+        };
         let bloom = match &meta.bloom {
             Some(b) => b,
             None => return true, // 无 Bloom → 放行

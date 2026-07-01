@@ -174,7 +174,14 @@ fn parse_numeric_op(op: &Value, ctor: fn(f64) -> FilterOp, op_name: &str) -> Fil
 
 /// 解析 $between：需要恰好 2 个数字元素，否则降级为 Eq(Null)。
 fn parse_between_op(arr: &[Value]) -> FilterOp {
-    // B25: $between 需要恰好 2 个元素
+    // B25: $between 需要恰好 2 个元素，不能静默忽略多余参数。
+    if arr.len() != 2 {
+        tracing::error!(
+            "$between 需要恰好两个数字参数，实际: {:?}，降级为 Eq(Null)（永不匹配）",
+            arr
+        );
+        return FilterOp::Eq(Value::Null);
+    }
     let lo = arr.first().and_then(|v| v.as_f64());
     let hi = arr.get(1).and_then(|v| v.as_f64());
     match (lo, hi) {

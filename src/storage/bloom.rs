@@ -54,10 +54,20 @@ impl BloomFilter {
     /// 从已知参数直接构建（恢复持久化数据）
     ///
     /// #36 FIX: 校验 num_bits > 0 防止后续 insert/might_contain 除零 panic
+    /// BugHunt-R2 FIX: 校验 bits.len() * 64 >= num_bits，防止容量不足的 bits 数组
+    /// 导致 insert 静默跳过越界 word、might_contain 返回 false（假阴性），
+    /// 违反 Bloom Filter 零假阴性不变量。
     pub fn from_raw(bits: Vec<u64>, num_bits: u32, num_hashes: u8, count: u32) -> Self {
         // #36 FIX: num_bits == 0 时 bit_index 的 `% self.num_bits` 会除零 panic
         if num_bits == 0 {
             // 回退到安全默认值而非保留非法状态
+            return BloomFilter::new(1, 0.01);
+        }
+        // BugHunt-R2 FIX: bits 数组容量不足时，部分哈希位落在越界 word 上，
+        // insert 静默跳过（word >= bits.len()），导致 might_contain 返回 false（假阴性）
+        let required_words = num_bits.div_ceil(64) as usize;
+        if bits.len() < required_words {
+            // 回退到安全默认值
             return BloomFilter::new(1, 0.01);
         }
         BloomFilter {
@@ -79,7 +89,9 @@ impl BloomFilter {
                 self.bits[word] |= 1u64 << bit;
             }
         }
-        self.count += 1;
+        // BUG-12: count += 1 在 debug overflow_checks 下溢出 panic。
+        // 改为 saturating_add 防止溢出。
+        self.count = self.count.saturating_add(1);
     }
 
     /// 检查元素是否**可能存在**

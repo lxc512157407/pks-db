@@ -78,7 +78,9 @@ pub fn calculate_sample_size(precision: f64, confidence: f64, population: usize)
 
 /// 均匀随机采样
 pub fn uniform_sample(data: &[serde_json::Value], sample_size: usize) -> Vec<serde_json::Value> {
-    if data.len() <= sample_size {
+    // BugHunt-R2 FIX (BUG-12): sample_size=0 时 data.len() > 0 会跳过 <= 检查，
+    // 进入 uniform_sample_with_seed 后 step = data.len() / 0 除零 panic。
+    if sample_size == 0 || data.len() <= sample_size {
         return data.to_vec();
     }
 
@@ -91,7 +93,8 @@ pub fn uniform_sample_with_seed(
     sample_size: usize,
     mut seed: u64,
 ) -> Vec<serde_json::Value> {
-    if data.len() <= sample_size {
+    // BugHunt-R2 FIX (BUG-12): 同上，sample_size=0 除零保护
+    if sample_size == 0 || data.len() <= sample_size {
         return data.to_vec();
     }
 

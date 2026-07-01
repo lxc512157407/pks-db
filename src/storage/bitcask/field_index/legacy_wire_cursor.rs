@@ -60,12 +60,15 @@ impl<'a> LegacyWireCursor<'a> {
     }
 
     pub(super) fn read_string(&mut self) -> Option<String> {
-        let len = self.read_u64()? as usize;
-        if self.pos + len > self.data.len() {
+        let len = self.read_u64()?;
+        // BugHunt-R2 FIX (BUG-13): len 来自不可信二进制流，as usize 可为极大值。
+        // pos + len 可能溢出导致边界检查失效。使用 checked_add 防止溢出。
+        let new_pos = self.pos.checked_add(len as usize)?;
+        if new_pos > self.data.len() {
             return None;
         }
-        let s = std::str::from_utf8(&self.data[self.pos..self.pos + len]).ok()?;
-        self.pos += len;
+        let s = std::str::from_utf8(&self.data[self.pos..new_pos]).ok()?;
+        self.pos = new_pos;
         Some(s.to_string())
     }
 
@@ -94,8 +97,14 @@ impl<'a> LegacyWireCursor<'a> {
                 let Some(len) = self.read_u64() else {
                     return false;
                 };
-                self.pos += len as usize;
-                self.pos <= self.data.len()
+                // BugHunt-R2 FIX (BUG-13): 同 read_string，防止 pos += len 溢出
+                let new_pos = self.pos.checked_add(len as usize);
+                let new_pos = match new_pos {
+                    Some(np) if np <= self.data.len() => np,
+                    _ => return false,
+                };
+                self.pos = new_pos;
+                true
             }
             6 => {
                 // Array
@@ -118,10 +127,13 @@ impl<'a> LegacyWireCursor<'a> {
                     let Some(klen) = self.read_u64() else {
                         return false;
                     };
-                    self.pos += klen as usize;
-                    if self.pos > self.data.len() {
-                        return false;
-                    }
+                    // BugHunt-R2 FIX (BUG-13): pos += klen 可能溢出
+                    let new_pos = self.pos.checked_add(klen as usize);
+                    let new_pos = match new_pos {
+                        Some(np) if np <= self.data.len() => np,
+                        _ => return false,
+                    };
+                    self.pos = new_pos;
                     if !self.skip_bincode_value() {
                         return false;
                     }
@@ -219,10 +231,13 @@ impl<'a> LegacyWireCursor<'a> {
                     let Some(klen) = self.read_u64() else {
                         return false;
                     };
-                    self.pos += klen as usize;
-                    if self.pos > self.data.len() {
-                        return false;
-                    }
+                    // BugHunt-R2 FIX (BUG-13): pos += klen 可能溢出
+                    let new_pos = self.pos.checked_add(klen as usize);
+                    let new_pos = match new_pos {
+                        Some(np) if np <= self.data.len() => np,
+                        _ => return false,
+                    };
+                    self.pos = new_pos;
                     if !self.skip_bincode_value() {
                         return false;
                     }

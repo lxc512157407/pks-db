@@ -15,7 +15,7 @@ pub struct DsqpRequest {
     #[serde(default)]
     pub fields: HashMap<String, Vec<String>>,
     /// 操作数据：对象=单条操作，数组=批量操作
-    #[serde(default)]
+    #[serde(default = "default_data")]
     pub data: Value,
     #[serde(default)]
     pub via: HashMap<String, String>,
@@ -169,6 +169,10 @@ pub struct RequestBudget {
     /// 最大执行时间（毫秒）。
     #[serde(default)]
     pub max_ms: Option<u64>,
+}
+
+fn default_data() -> Value {
+    Value::Object(serde_json::Map::new())
 }
 
 impl Default for DsqpRequest {

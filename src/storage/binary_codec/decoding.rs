@@ -146,7 +146,14 @@ pub fn skip_value(bytes: &[u8]) -> Option<usize> {
                 None
             } else {
                 let len = u32::from_le_bytes(bytes[1..5].try_into().ok()?) as usize;
-                Some(5 + len)
+                // BugHunt-R2 FIX (BUG-6): 声明长度超出实际数据时返回 Some(5+len)，
+                // 导致 skip_array_values/skip_object_values 中 pos += sz 后
+                // &bytes[pos..] 越界 panic
+                if 5 + len > bytes.len() {
+                    None
+                } else {
+                    Some(5 + len)
+                }
             }
         }
         0x06 => skip_array_values(bytes),

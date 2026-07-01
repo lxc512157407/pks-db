@@ -71,30 +71,70 @@ impl FilterCondition {
     /// H63 修复：Gt/Gte/Lt/Lte 之前只调 as_i64()，浮点值会返回 None 导致条件失效。
     /// 现在先尝试 i64，失败再尝试 as_f64() 截断（ZoneMap 只需近似范围用于剪枝）。
     pub fn numeric_range(&self) -> Option<(i64, i64)> {
-        match self {
-            FilterCondition::Gt { value, .. } => value
-                .as_i64()
-                .map(|v| (v + 1, i64::MAX))
-                .or_else(|| value.as_f64().map(|f| ((f as i64) + 1, i64::MAX))),
-            FilterCondition::Gte { value, .. } => value
-                .as_i64()
-                .map(|v| (v, i64::MAX))
-                .or_else(|| value.as_f64().map(|f| (f as i64, i64::MAX))),
-            FilterCondition::Lt { value, .. } => value
-                .as_i64()
-                .map(|v| (i64::MIN, v - 1))
-                .or_else(|| value.as_f64().map(|f| (i64::MIN, (f as i64) - 1))),
-            FilterCondition::Lte { value, .. } => value
-                .as_i64()
-                .map(|v| (i64::MIN, v))
-                .or_else(|| value.as_f64().map(|f| (i64::MIN, f as i64))),
-            FilterCondition::Between { low, high, .. } => {
-                let lo = low.as_i64().or_else(|| low.as_f64().map(|f| f as i64))?;
-                let hi = high.as_i64().or_else(|| high.as_f64().map(|f| f as i64))?;
-                Some((lo, hi))
+        fn lower_exclusive(value: &ColumnValue) -> Option<i64> {
+            if let Some(v) = value.as_i64() {
+                return v.checked_add(1);
             }
-            _ => None,
+            value.as_f64().and_then(|f| {
+                if !f.is_finite() {
+                    return None;
+                }
+                let bound = f.floor() + 1.0;
+                (bound >= i64::MIN as f64 && bound <= i64::MAX as f64).then_some(bound as i64)
+            })
         }
+
+        fn lower_inclusive(value: &ColumnValue) -> Option<i64> {
+            if let Some(v) = value.as_i64() {
+                return Some(v);
+            }
+            value.as_f64().and_then(|f| {
+                if !f.is_finite() {
+                    return None;
+                }
+                let bound = f.ceil();
+                (bound >= i64::MIN as f64 && bound <= i64::MAX as f64).then_some(bound as i64)
+            })
+        }
+
+        fn upper_exclusive(value: &ColumnValue) -> Option<i64> {
+            if let Some(v) = value.as_i64() {
+                return v.checked_sub(1);
+            }
+            value.as_f64().and_then(|f| {
+                if !f.is_finite() {
+                    return None;
+                }
+                let bound = f.ceil() - 1.0;
+                (bound >= i64::MIN as f64 && bound <= i64::MAX as f64).then_some(bound as i64)
+            })
+        }
+
+        fn upper_inclusive(value: &ColumnValue) -> Option<i64> {
+            if let Some(v) = value.as_i64() {
+                return Some(v);
+            }
+            value.as_f64().and_then(|f| {
+                if !f.is_finite() {
+                    return None;
+                }
+                let bound = f.floor();
+                (bound >= i64::MIN as f64 && bound <= i64::MAX as f64).then_some(bound as i64)
+            })
+        }
+
+        let range = match self {
+            FilterCondition::Gt { value, .. } => (lower_exclusive(value)?, i64::MAX),
+            FilterCondition::Gte { value, .. } => (lower_inclusive(value)?, i64::MAX),
+            FilterCondition::Lt { value, .. } => (i64::MIN, upper_exclusive(value)?),
+            FilterCondition::Lte { value, .. } => (i64::MIN, upper_inclusive(value)?),
+            FilterCondition::Between { low, high, .. } => {
+                (lower_inclusive(low)?, upper_inclusive(high)?)
+            }
+            _ => return None,
+        };
+
+        (range.0 <= range.1).then_some(range)
     }
 
     /// 提取等值（用于 Bloom Filter）

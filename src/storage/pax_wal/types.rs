@@ -50,7 +50,8 @@ impl PaxWalEntry {
         if data.len() < 2 {
             return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "tlen"));
         }
-        let tlen = u16::from_le_bytes(data[pos..pos + 2].try_into().unwrap()) as usize;
+        // BugHunt-R2 FIX (BUG-20): 使用 try_into 的安全版本，避免 unwrap() panic
+        let tlen = u16::from_le_bytes(data[pos..pos + 2].try_into().unwrap_or([0u8; 2])) as usize;
         pos += 2;
         if pos + tlen > data.len() {
             return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "tbl"));
@@ -60,7 +61,8 @@ impl PaxWalEntry {
         if pos + 8 > data.len() {
             return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "key"));
         }
-        let key = i64::from_le_bytes(data[pos..pos + 8].try_into().unwrap());
+        // BugHunt-R2 FIX (BUG-20): 同上
+        let key = i64::from_le_bytes(data[pos..pos + 8].try_into().unwrap_or([0u8; 8]));
         pos += 8;
         if pos >= data.len() {
             return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "op"));

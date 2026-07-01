@@ -38,7 +38,14 @@ pub fn compare_encoded(a: &[u8], b: &[u8]) -> Option<Ordering> {
 
     match tag_a {
         0x00 => Some(Ordering::Equal),
-        0x01 => a[1].cmp(&b[1]).into(),
+        0x01 => {
+            // BugHunt-R2 FIX (BUG-4): Bool tag 仅含 tag 字节时 a[1]/b[1] 越界 panic
+            if a.len() < 2 || b.len() < 2 {
+                None
+            } else {
+                Some(a[1].cmp(&b[1]))
+            }
+        }
         0x02..=0x04 => {
             if a.len() < 9 || b.len() < 9 {
                 None
@@ -53,9 +60,15 @@ pub fn compare_encoded(a: &[u8], b: &[u8]) -> Option<Ordering> {
         0x05 => {
             let len_a = u32::from_le_bytes(a[1..5].try_into().ok()?) as usize;
             let len_b = u32::from_le_bytes(b[1..5].try_into().ok()?) as usize;
-            let data_a = &a[5..5 + len_a];
-            let data_b = &b[5..5 + len_b];
-            Some(data_a.cmp(data_b))
+            // BugHunt-R2 FIX (BUG-5): 声明长度超出实际数据时
+            // a[5..5+len_a] 越界 panic，应返回 None
+            if 5 + len_a > a.len() || 5 + len_b > b.len() {
+                None
+            } else {
+                let data_a = &a[5..5 + len_a];
+                let data_b = &b[5..5 + len_b];
+                Some(data_a.cmp(data_b))
+            }
         }
         _ => None,
     }

@@ -94,11 +94,11 @@ pub fn decode_rows_binary(buf: &[u8]) -> Vec<HashMap<String, Value>> {
     }
     let row_count = u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize;
     let mut pos = 4;
-    let mut rows = Vec::with_capacity(row_count);
+    let mut rows = Vec::new();
 
     for _ in 0..row_count {
         if pos + 2 > buf.len() {
-            break;
+            return Vec::new();
         }
         let field_count = u16::from_le_bytes([buf[pos], buf[pos + 1]]) as usize;
         pos += 2;
@@ -107,24 +107,24 @@ pub fn decode_rows_binary(buf: &[u8]) -> Vec<HashMap<String, Value>> {
         for _ in 0..field_count {
             // key_len: u8
             if pos + 1 > buf.len() {
-                break;
+                return Vec::new();
             }
             let key_len = buf[pos] as usize;
             pos += 1;
             if pos + key_len > buf.len() {
-                break;
+                return Vec::new();
             }
             let key = String::from_utf8_lossy(&buf[pos..pos + key_len]).to_string();
             pos += key_len;
 
             // val_len: u16
             if pos + 2 > buf.len() {
-                break;
+                return Vec::new();
             }
             let val_len = u16::from_le_bytes([buf[pos], buf[pos + 1]]) as usize;
             pos += 2;
             if pos + val_len > buf.len() {
-                break;
+                return Vec::new();
             }
             let val_str = String::from_utf8_lossy(&buf[pos..pos + val_len]);
             pos += val_len;
@@ -249,6 +249,9 @@ impl ApproxCache {
     /// eviction_score = hits * 0.7 + recency_score * 0.3
     /// 高分（热门+最近访问）的条目被保留，低分的被淘汰
     pub fn put_binary(&mut self, key: String, data: Vec<u8>, total: u64, feature_vec: Vec<f32>) {
+        if self.max_entries == 0 {
+            return;
+        }
         if self.entries.len() >= self.max_entries
             && let Some(evict_key) = self
                 .entries

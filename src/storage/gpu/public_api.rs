@@ -65,8 +65,12 @@ pub fn batch_distance(query: &[f32], data: &[f32], dim: usize) -> Vec<f32> {
 
 /// CPU 回退：标量 L2 距离计算
 pub(crate) fn batch_distance_cpu(query: &[f32], data: &[f32], dim: usize) -> Vec<f32> {
-    // 边界检查：dim=0 时返回空向量
+    // BugHunt-R2 FIX (BUG-15): dim=0 或 data 未对齐时返回空向量
     if dim == 0 || data.is_empty() {
+        return vec![];
+    }
+    // BUG-15: data.len() 必须是 dim 的倍数，否则切片越界
+    if data.len() % dim != 0 {
         return vec![];
     }
     let count = data.len() / dim;
@@ -105,6 +109,14 @@ pub fn batch_sm2_scalar_mul(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> 
 
 /// CPU 回退：SM2 逐个标量乘法
 fn batch_sm2_scalar_mul_cpu(scalars: &[u32], base_x: &[u32], base_y: &[u32]) -> Sm2MulResult {
+    // BugHunt-R2 FIX (BUG-16): SM2 私钥为 256 位 = 8 u32，未对齐时返回零
+    if scalars.len() % 8 != 0 {
+        return Sm2MulResult {
+            result_x: vec![],
+            result_y: vec![],
+            result_inf: vec![],
+        };
+    }
     let count = scalars.len() / 8;
     let mut result_x = vec![0u32; count * 8];
     let mut result_y = vec![0u32; count * 8];
@@ -210,6 +222,10 @@ pub fn batch_sm3_hash(messages: &[u32]) -> Vec<u32> {
 
 /// CPU 回退：逐个 SM3 哈希计算
 fn batch_sm3_hash_cpu(messages: &[u32]) -> Vec<u32> {
+    // BugHunt-R2 FIX (BUG-17): SM3 512 位块 = 16 u32，未对齐时返回零
+    if messages.len() % 16 != 0 {
+        return vec![];
+    }
     let count = messages.len() / 16;
     let mut result = vec![0u32; count * 8];
     for i in 0..count {

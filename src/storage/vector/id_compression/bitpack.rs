@@ -31,6 +31,7 @@ pub fn bitpack(values: &[u64], bits_per_value: u8) -> Vec<u64> {
     if bits_per_value == 0 || values.is_empty() {
         return Vec::new();
     }
+    let bits_per_value = bits_per_value.min(64);
 
     let total_bits = values.len() * bits_per_value as usize;
     let num_words = total_bits.div_ceil(64);
@@ -86,6 +87,7 @@ pub fn bitunpack(packed: &[u64], bits_per_value: u8, count: usize) -> Vec<u64> {
     if bits_per_value == 0 || count == 0 {
         return vec![0; count];
     }
+    let bits_per_value = bits_per_value.min(64);
 
     let mask = safe_mask(bits_per_value);
     let mut result = Vec::with_capacity(count);
@@ -114,6 +116,7 @@ pub(crate) fn bitunpack_one(packed: &[u64], bits_per_value: u8, index: usize) ->
     if bits_per_value == 0 || packed.is_empty() {
         return 0;
     }
+    let bits_per_value = bits_per_value.min(64);
 
     let mask = safe_mask(bits_per_value);
     let bit_offset = index * bits_per_value as usize;
@@ -141,6 +144,7 @@ pub(crate) fn bitunpack_range(
     if bits_per_value == 0 {
         return vec![0; end - start];
     }
+    let bits_per_value = bits_per_value.min(64);
     (start..end)
         .map(|i| bitunpack_one(packed, bits_per_value, i))
         .collect()

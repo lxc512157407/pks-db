@@ -43,7 +43,8 @@ impl VectorClock {
     /// 递增本副本的计数器
     pub fn increment(&mut self, replica_id: &str) -> u64 {
         let counter = self.clocks.entry(replica_id.to_string()).or_insert(0);
-        *counter += 1;
+        // 边界保护：counter 达 u64::MAX 时饱和而非 panic（debug 溢出会 abort 进程）。
+        *counter = counter.saturating_add(1);
         *counter
     }
 
@@ -112,13 +113,15 @@ impl GCounter {
     /// 递增本副本的计数
     pub fn increment(&mut self, replica_id: &str) -> u64 {
         let count = self.counts.entry(replica_id.to_string()).or_insert(0);
-        *count += 1;
+        // 边界保护：count 达 u64::MAX 时饱和而非 panic。
+        *count = count.saturating_add(1);
         *count
     }
 
     /// 获取总值
     pub fn value(&self) -> u64 {
-        self.counts.values().sum()
+        // 边界保护：多副本求和可能溢出，饱和到 u64::MAX 而非 panic。
+        self.counts.values().copied().fold(0u64, |acc, v| acc.saturating_add(v))
     }
 
     /// 合并另一个 G-Counter（取各副本的最大值）
@@ -202,11 +205,15 @@ impl OrSet {
     pub fn add(&mut self, element: &str, tag: &str) {
         // 先移除墓碑
         self.remove_tombstone(tag);
-        // 添加新 tag
-        self.elements
+        // 添加新 tag（去重：同一 tag 对同一元素重复 add 应幂等，
+        // 否则 remove 会把重复 tag 全部入墓碑，导致 tombstone_count 虚高）
+        let entry = self
+            .elements
             .entry(element.to_string())
-            .or_default()
-            .push(tag.to_string());
+            .or_default();
+        if !entry.contains(&tag.to_string()) {
+            entry.push(tag.to_string());
+        }
     }
 
     /// 移除元素（将所有 tag 加入墓碑）

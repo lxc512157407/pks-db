@@ -167,29 +167,28 @@ fn value_compress_large_data_round_trip_no_size_increase() {
     }
 }
 
-/// 已知限制：首字节为 COMPRESS_MAGIC(0xFF) 的未压缩数据无法往返。
-/// compress 对 < threshold 的数据原样返回（不加转义），
-/// 但 decompress 看到 0xFF 首字节会误判为压缩数据并尝试 LZ4 解压，失败返回 None。
-/// 源码注释（value_compress.rs 行 77）已记录此限制。
+/// 首字节为 COMPRESS_MAGIC(0xFF) 的数据必须能正确往返。
+///
+/// 历史：曾被认为是「已知限制」——compress 透传首字节 0xFF 的数据，
+/// decompress 误判为压缩数据并返回 None。但 `decompress(compress(x)) == Some(x)`
+/// 是核心不变量，违反即数据损坏，故源码已修复（value_compress.rs）：
+/// 原始数据以 0xFF 开头时强制走压缩路径，输出形如 [0xFF][lz4...]，消除歧义。
 #[test]
 fn value_compress_known_limitation_magic_byte_first_byte_passthrough() {
-    // Arrange — 单字节 0xFF（< threshold，原样返回）
+    // Arrange — 单字节 0xFF（< threshold）
     let data = [COMPRESS_MAGIC];
 
     // Act
     let result = compress(&data);
 
-    // Assert — compress 原样返回
-    assert_eq!(result, data);
-    // 已知限制：首字节恰好等于 COMPRESS_MAGIC(0xFF)，
-    // is_compressed 仅检查首字节 == magic，因此对未压缩的原样数据返回 true（误判）。
-    assert!(is_compressed(&result));
+    // Assert — 修复后：首字节 0xFF 的数据被强制压缩，输出以 magic 开头
+    assert!(is_compressed(&result), "首字节 0xFF 的数据应被强制压缩以消除歧义");
 
-    // 已知限制：decompress 看到 0xFF 首字节误判为压缩数据，返回 None
+    // 不变量：往返必须成功还原原始数据
     assert_eq!(
         decompress(&result),
-        None,
-        "已知限制：首字节 0xFF 被 decompress 误判为压缩数据"
+        Some(data.to_vec()),
+        "修复后：首字节 0xFF 的数据往返必须成功"
     );
 }
 
@@ -327,40 +326,47 @@ proptest! {
     fn prop_compress_decompress_round_trip(
         data in proptest::collection::vec(0u8..=255, 0..1024),
     ) {
-        // 排除首字节为 COMPRESS_MAGIC(0xFF) 的数据：源码已知限制，
-        // compress 对 < threshold 的数据原样返回，decompress 会误判 0xFF 首字节。
-        // 用 prop_assume!（而非 prop_filter）以确保回归重放时同样跳过。
-        prop_assume!(data.is_empty() || data[0] != COMPRESS_MAGIC);
+        // 修复后：核心不变量 decompress(compress(x)) == Some(x) 对【所有】输入成立，
+        // 不再需要排除首字节为 0xFF 的数据。
         let compressed = compress(&data);
         let decompressed = decompress(&compressed)
             .expect("compress 的输出必须能被 decompress 还原");
         prop_assert_eq!(decompressed, data);
     }
 
-    /// 不变量：compress 结果不大于原始数据（+1 magic byte 开销在 ratio 判断时已排除）。
-    /// 即 compress 要么返回原始数据，要么返回更小的压缩数据。
+    /// 不变量：compress 结果不大于原始数据。
+    ///
+    /// 例外：原始数据首字节恰为 COMPRESS_MAGIC(0xFF) 时，为保证往返可逆必须强制压缩，
+    /// 输出 [0xFF][lz4...] 可能略大于原始数据（仅影响首字节为 0xFF 的小数据，属正确性权衡）。
+    /// 正确性（无数据损坏）优先于「绝不增量」。
     #[test]
     fn prop_compress_never_increases_size(
         data in proptest::collection::vec(0u8..=255, 0..1024),
     ) {
         let result = compress(&data);
-        prop_assert!(
-            result.len() <= data.len(),
-            "compress 结果 ({}) 不应大于原始数据 ({})",
-            result.len(),
-            data.len()
-        );
+        let starts_with_magic = !data.is_empty() && data[0] == COMPRESS_MAGIC;
+        if starts_with_magic {
+            // 魔字节首字节：仅断言往返可逆（可能增量）
+            let decompressed = decompress(&result)
+                .expect("魔字节首字节数据往返必须成功");
+            prop_assert_eq!(decompressed, data);
+        } else {
+            prop_assert!(
+                result.len() <= data.len(),
+                "compress 结果 ({}) 不应大于原始数据 ({})",
+                result.len(),
+                data.len()
+            );
+        }
     }
 
     /// 不变量：is_compressed(compress(data)) 为 true 时，解压必成功且还原原始数据。
     ///
-    /// 排除首字节为 COMPRESS_MAGIC(0xFF) 的数据：同上源码已知限制。
+    /// 修复后：不再排除首字节为 0xFF 的数据。
     #[test]
     fn prop_is_compressed_implies_successful_decompress(
         data in proptest::collection::vec(0u8..=255, 128..512),
     ) {
-        // 同上：用 prop_assume! 替代 prop_filter，确保回归重放时一致跳过。
-        prop_assume!(data.is_empty() || data[0] != COMPRESS_MAGIC);
         let result = compress(&data);
         if is_compressed(&result) {
             let decompressed = decompress(&result)

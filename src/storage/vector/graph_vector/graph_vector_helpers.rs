@@ -15,27 +15,28 @@ pub(super) fn graph_traversal_bfs(
     label_filter: &Option<String>,
 ) -> HashMap<VectorId, (f32, Vec<VectorId>)> {
     let mut candidates: HashMap<VectorId, (f32, Vec<VectorId>)> = HashMap::new();
+    if !nodes.contains_key(&start) {
+        return candidates;
+    }
     let mut visited = HashMap::new();
     let mut queue = VecDeque::from([(start, 0usize, vec![start])]);
 
     while let Some((node_id, depth, path)) = queue.pop_front() {
-        if depth > max_depth || visited.contains_key(&node_id) {
+        if depth > max_depth || visited.contains_key(&node_id) || !nodes.contains_key(&node_id) {
             continue;
         }
         visited.insert(node_id, depth);
 
-        if let Some(label) = label_filter
-            && let Some(node) = nodes.get(&node_id)
-            && node.label != *label
-        {
-            continue;
+        let label_matches = label_filter
+            .as_ref()
+            .is_none_or(|label| nodes.get(&node_id).is_some_and(|node| node.label == *label));
+        if label_matches {
+            candidates.insert(node_id, (depth as f32, path.clone()));
         }
-
-        candidates.insert(node_id, (depth as f32, path.clone()));
 
         if let Some(neighbors) = adjacency.get(&node_id) {
             for &(target, _, _) in neighbors {
-                if !visited.contains_key(&target) {
+                if nodes.contains_key(&target) && !visited.contains_key(&target) {
                     let mut new_path = path.clone();
                     new_path.push(target);
                     queue.push_back((target, depth + 1, new_path));
@@ -47,6 +48,11 @@ pub(super) fn graph_traversal_bfs(
 }
 
 /// 为单个节点计算混合分数（向量 + 图距离融合）
+pub(super) fn finite_distance(a: &[f32], b: &[f32], metric: DistanceMetric) -> f32 {
+    let d = distance(a, b, metric);
+    if d.is_finite() { d } else { f32::MAX }
+}
+
 pub(super) fn score_hybrid_node(
     node: &GraphVectorNode,
     query_vector: &[f32],
@@ -55,7 +61,7 @@ pub(super) fn score_hybrid_node(
     max_depth: usize,
     metric: DistanceMetric,
 ) -> HybridResult {
-    let vec_dist = distance(query_vector, &node.embedding, metric);
+    let vec_dist = finite_distance(query_vector, &node.embedding, metric);
     let (graph_dist, path) = candidates
         .get(&node.id)
         .cloned()
@@ -119,7 +125,7 @@ pub(super) fn parallel_vector_score(
 
     let mut scored: Vec<(VectorId, f32)> = nodes
         .par_iter()
-        .map(|(&id, node)| (id, distance(query, &node.embedding, metric)))
+        .map(|(&id, node)| (id, finite_distance(query, &node.embedding, metric)))
         .collect();
     let pivot = k.min(scored.len().saturating_sub(1));
     scored.select_nth_unstable_by(pivot, |a, b| {
@@ -144,6 +150,26 @@ pub(super) fn binary_search_join(
     threshold: f32,
     metric: DistanceMetric,
 ) -> Vec<(VectorId, VectorId, f32)> {
+    if !threshold.is_finite() {
+        return Vec::new();
+    }
+    if threshold < 0.0 && metric != DistanceMetric::InnerProduct {
+        return Vec::new();
+    }
+    let mut matches = Vec::new();
+    if metric != DistanceMetric::L2 {
+        for na in nodes_a {
+            for nb in nodes_b {
+                let dist = finite_distance(&na.embedding, &nb.embedding, metric);
+                if dist <= threshold {
+                    matches.push((na.id, nb.id, dist));
+                }
+            }
+        }
+        matches.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
+        return matches;
+    }
+
     let mut b_with_norms: Vec<(&GraphVectorNode, f32)> = nodes_b
         .iter()
         .map(|nb| (*nb, compute_l2_norm(&nb.embedding)))
@@ -151,9 +177,11 @@ pub(super) fn binary_search_join(
     b_with_norms.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
     let b_norms: Vec<f32> = b_with_norms.iter().map(|(_, n)| *n).collect();
 
-    let mut matches = Vec::new();
     for na in nodes_a {
         let norm_a = compute_l2_norm(&na.embedding);
+        if !norm_a.is_finite() {
+            continue;
+        }
         let lo = norm_a - threshold;
         let hi = norm_a + threshold;
 
@@ -162,7 +190,7 @@ pub(super) fn binary_search_join(
             if b_norms[start + idx] > hi {
                 break;
             }
-            let dist = distance(&na.embedding, &nb.embedding, metric);
+            let dist = finite_distance(&na.embedding, &nb.embedding, metric);
             if dist <= threshold {
                 matches.push((na.id, nb.id, dist));
             }

@@ -159,9 +159,13 @@ impl AerisFilter {
             let b = start as f64 - k * ks;
             (k, b)
         };
+        // BugHunt-02: key_start/key_end 应取段内所有块的实际 min/max，
+        // 而非假设块按升序排列（block_mins[start] 和 block_maxs[end]）。
+        let key_start = self.block_mins[start..=end].iter().copied().min().unwrap_or(i64::MAX);
+        let key_end = self.block_maxs[start..=end].iter().copied().max().unwrap_or(i64::MIN);
         self.segments.push(Segment {
-            key_start: self.block_mins[start],
-            key_end: self.block_maxs[end],
+            key_start,
+            key_end,
             block_start: start,
             block_end: end,
             k,
@@ -170,7 +174,13 @@ impl AerisFilter {
     }
 
     /// 范围查询：返回可能包含 [low, high] 的块索引
+    ///
+    /// BugHunt-02 修复：反转范围 (low > high) 返回空结果。
     pub fn query_range(&self, low: i64, high: i64) -> Vec<usize> {
+        // BugHunt-02: 反转范围语义上是空区间，应返回空
+        if low > high {
+            return Vec::new();
+        }
         if self.segments.is_empty() {
             return (0..self.num_blocks).collect();
         }
@@ -191,7 +201,9 @@ impl AerisFilter {
             let scan_start = (pred_low.max(0) as usize)
                 .saturating_sub(self.max_error)
                 .max(seg.block_start);
-            let scan_end = ((pred_high.max(0) + 1) as usize + self.max_error)
+            // BugHunt-R2 FIX: 使用 saturating_add(1) 防止 pred_high == i64::MAX 时
+            // (pred_high.max(0) + 1) 算术溢出 panic
+            let scan_end = ((pred_high.max(0).saturating_add(1)) as usize + self.max_error)
                 .min(seg.block_end + 1)
                 .min(self.num_blocks);
 

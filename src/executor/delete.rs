@@ -30,8 +30,28 @@ impl DsqpExecutor {
         // 1. 提取过滤条件
         let filters = self.extract_table_filters(&req.filters, &req.table);
 
-        // 2. 安全检查：防止误删全表
-        if !req.filters.is_empty() && filters.is_empty() {
+        // 2. 安全检查：防止误删全表（EXEC-001 修复）
+        // 空过滤条件拒绝删除全表——不带 filters 的 Delete 会清空整张表，
+        // 无确认无回滚，属于高危操作。需要清空全表请使用专用 API。
+        if req.filters.is_empty() {
+            return Ok(DsqpResponse {
+                status: "error".into(),
+                data: vec![],
+                total: Some(0),
+                operation: "delete".into(),
+                table: req.table.clone(),
+                error: Some(
+                    "delete without filters is not allowed: \
+                     provide filters to target specific rows"
+                        .into(),
+                ),
+                error_code: None,
+                ..Default::default()
+            });
+        }
+
+        // 提供了 filters 但解析不出条件，同样拒绝删除（防止误删全表）
+        if filters.is_empty() {
             return Ok(DsqpResponse {
                 status: "error".into(),
                 data: vec![],

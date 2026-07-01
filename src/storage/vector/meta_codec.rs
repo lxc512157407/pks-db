@@ -11,10 +11,7 @@ pub fn encode_meta_from_json(json_str: &str) -> Option<Vec<u8>> {
     let mut buf = Vec::new();
     let mut skipped = 0usize;
     for (key, val) in &obj {
-        let value_str = match val {
-            serde_json::Value::String(s) => s.clone(),
-            other => other.to_string(),
-        };
+        let value_str = val.to_string();
         let key_bytes = key.as_bytes();
         let val_bytes = value_str.as_bytes();
         if key_bytes.len() > 255 || val_bytes.len() > 65535 {
@@ -123,21 +120,7 @@ pub fn meta_get_value<'a>(data: &'a [u8], target_key: &[u8]) -> Option<&'a [u8]>
     None
 }
 
-/// 字符串 → JSON Value（自动推断类型）
+/// 字符串 → JSON Value（优先按 JSON 字面量解析，失败则作为普通字符串）
 fn parse_json_value(s: &str) -> serde_json::Value {
-    if s == "true" {
-        return serde_json::Value::Bool(true);
-    }
-    if s == "false" {
-        return serde_json::Value::Bool(false);
-    }
-    if let Ok(n) = s.parse::<i64>() {
-        return serde_json::Value::Number(n.into());
-    }
-    if let Ok(n) = s.parse::<f64>()
-        && let Some(num) = serde_json::Number::from_f64(n)
-    {
-        return serde_json::Value::Number(num);
-    }
-    serde_json::Value::String(s.to_string())
+    serde_json::from_str(s).unwrap_or_else(|_| serde_json::Value::String(s.to_string()))
 }

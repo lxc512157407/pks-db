@@ -152,8 +152,17 @@ pub fn audit(
         ip: ip.map(|s| s.to_string()),
     };
 
-    if let Ok(mut buf) = AUDIT_LOG.write() {
-        buf.push(entry);
+    // PROTO-001 修复：锁失败不再静默丢弃审计条目（fail-open 但必须记录）
+    match AUDIT_LOG.write() {
+        Ok(mut buf) => buf.push(entry),
+        Err(_) => {
+            tracing::warn!(
+                agent = %entry.agent_id,
+                op = %entry.operation,
+                table = %entry.table,
+                "审计日志写入锁中毒，审计条目已丢弃"
+            );
+        }
     }
 }
 

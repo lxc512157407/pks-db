@@ -187,7 +187,9 @@ impl ColumnBlock {
             }
         }
         if int_count > 0 {
-            let range = (int_max - int_max.min(int_min)) as u64;
+            // BugHunt-R2 FIX (BUG-11): int_max - int_min 在 int_max=i64::MAX,
+            // int_min=i64::MIN 时算术溢出 panic。改用 u64 wrapping_sub 计算无符号差值。
+            let range = (int_max as u64).wrapping_sub(int_min as u64);
             let bit_width = if range == 0 {
                 1
             } else {
@@ -212,7 +214,8 @@ impl ColumnBlock {
 
     /// 向量化扫描：批量获取指定行范围
     pub fn scan_range(&self, start: usize, end: usize) -> Vec<(usize, &ColumnValue)> {
-        if start >= self.data.len() {
+        // BugHunt-R2 FIX (BUG-10): end < start 时 data[start..end] 越界 panic
+        if start >= self.data.len() || end < start {
             return Vec::new();
         }
         self.data[start..end.min(self.data.len())]

@@ -543,13 +543,15 @@ fn query_range_low_greater_than_high() {
     // Arrange
     let f = AerisFilter::build(vec![0], vec![100]);
 
-    // Act: low > high（虽然不常规，但不应 panic）
+    // Act: low > high（反转范围）
     let result = f.query_range(100, 0);
 
-    // Assert: 不 panic，结果为空或合理
-    // 由于 low=100 > high=0，所有块 min <= high=0 或 max >= low=100
-    // 块 0: max=100 >= low=100 ✓, min=0 <= high=0 ✓ → 包含
-    assert!(result.contains(&0));
+    // Assert: BugHunt-02 修复后，反转范围 (low > high) 语义上是空区间，
+    // 应返回空结果而非匹配块。原断言 result.contains(&0) 已过时。
+    assert!(
+        result.is_empty(),
+        "反转范围 [100, 0] 应返回空结果（low > high 是空区间）"
+    );
 }
 
 // =========================================================================

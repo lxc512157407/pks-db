@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use super::distance::{DistanceMetric, distance};
 use super::hnsw::VectorId;
 use graph_vector_helpers::{
-    binary_search_join, collect_lsh_candidates, graph_traversal_bfs, parallel_vector_score,
-    score_hybrid_node,
+    binary_search_join, collect_lsh_candidates, finite_distance, graph_traversal_bfs,
+    parallel_vector_score, score_hybrid_node,
 };
 
 /// 图节点类型
@@ -210,7 +210,7 @@ impl GraphVectorIndex {
             let mut scored: Vec<(VectorId, f32)> = self
                 .nodes
                 .iter()
-                .map(|(&id, node)| (id, distance(query, &node.embedding, self.metric)))
+                .map(|(&id, node)| (id, finite_distance(query, &node.embedding, self.metric)))
                 .collect();
             scored.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
             scored.truncate(k);
@@ -238,7 +238,7 @@ impl GraphVectorIndex {
             .filter_map(|&id| {
                 self.nodes
                     .get(&id)
-                    .map(|node| (id, distance(query, &node.embedding, self.metric)))
+                    .map(|node| (id, finite_distance(query, &node.embedding, self.metric)))
             })
             .collect();
 

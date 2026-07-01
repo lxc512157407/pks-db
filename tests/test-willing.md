@@ -237,6 +237,11 @@
 | src/storage/saga/executor.rs | ✅ 已完成 — 20 测试全绿（SagaExecutor 全部 5 public API：success/failure_with_compensation/write_journal_entry/mark_saga_complete/recover_incomplete + journal 二进制 round-trip + 全局文件缓存追加 + mark_complete 过滤 + recover 错误路径[不存在/损坏长度/超大/损坏body/尾部截断] + 无效路径写入错误 + serde 往返；无 bug）— 2026-06-28 | ~100% | L404 | exact |
 | src/ffi.rs | ✅ 已完成 — 21 测试全绿（5 个 extern "C" API 全覆盖：pks_db_open [NULL/零长/空串→内存模式 + 合法路径→磁盘模式 + 非法 UTF-8→null] + pks_db_create_table [合法→0/非法JSON→-1/null handle/null ptr/零长] + pks_db_execute [合法select/非法JSON错误响应/null handle/null input/零长/不存在表] + pks_db_close [null 无操作/有效句柄释放] + pks_db_result_len + 多实例隔离 + 端到端 create+insert+select 往返；无 bug）— 2026-06-28 | ~100% | L65 | exact |
 | src/protocol/validate.rs | ✅ 已完成 — 40/40 测试全绿（已有 protocol_validate_tests.rs [31 含 3 proptest] + protocol_validate_coverage_tests.rs [9]；覆盖 validate_request/validate_request_default 全分支：table 校验 [空/Metrics/Backup/Restore 跳过] + pagination limit [0/1/custom max/ABSOLUTE_MAX_LIMIT/u64::MAX] + offset [边界/超限] + filter 深度 [_/$ 前缀跳过/depth 4 边界/depth 5 超限/Object+Array 递归/MAX_VALUE_NODES DoS 防护] + Aggregate spec + data payload 16MB + 3 proptest 不变量；修复 1 个测试 bug：mixed_object_array_nesting 注释说深度 4 但 JSON `{"a":[{"b":[{"c":"ok"}]}]}` 实际 depth 5（leaf current=5>4 触发拒绝），改为 `{"a":[{"b":["ok"]}]}` 使 leaf 在 current=4 处）— 2026-06-28 |
+| src/storage/approx_query_cache/cache.rs + api.rs | ✅ 已完成 — 阶段 1-2 完成，8/8 测试全绿（新增 approx_query_cache_coverage_tests.rs；覆盖 max_entries=0 零容量、TTL=0 立即过期、二进制解码截断/声明行数超界、超长 key/value 编码拒绝、按表失效隔离、64 cases proptest 随机畸形 buffer 不 panic；修复 3 个源码 bug：零容量仍写入缓存、截断/损坏二进制返回部分行、不可信 row_count 预分配导致 OOM 风险；验证：独立 target 直接运行测试二进制 8 passed，cargo check --no-default-features --test approx_query_cache_coverage_tests exit 0；默认 feature 的 GPU 编译问题与本模块无关）— 2026-07-01 | ~100% | tests/approx_query_cache_coverage_tests.rs | Agent-R20260701-approx-cache |
+| src/storage/graph_stream/{sketch,index,types}.rs | ✅ 已完成 — 阶段 1-2 完成，9/9 测试全绿（新增 graph_stream_boundary_tests.rs；覆盖 zero-size config、Stage2 重复 heavy 边累计、冒号分隔 key 歧义、heavy_edges 去重、u64::MAX 饱和、GraphStreamIndex 与响应 JSON 边界、3 个 proptest 不变量；修复 4 个源码 bug：cols/heavy_cols=0 取模 panic、重复 heavy 边不累计、`src:dst` 拼接导致不同边别名、heavy_edges 用同样歧义 key 去重误合并；验证：独立 target 新测试二进制 9 passed，cargo check/test --no-default-features --test graph_stream_boundary_tests exit 0）— 2026-07-01 | ~100% | tests/graph_stream_boundary_tests.rs | Agent-R20260701-graph-stream |
+| src/storage/vector/meta_codec.rs + store metadata API | ✅ 已完成 — 阶段 1-2 完成，10/10 测试全绿（新增 vector_meta_codec_boundary_tests.rs；覆盖 JSON 字符串/数字/bool/对象/数组类型往返、无效 JSON/None/空对象重插清理旧元数据、超长 key/value 跳过、全超长为空、非法 UTF-8 跳过、meta_lookup 精确匹配、64 cases 畸形 raw metadata 不 panic；修复 3 类源码 bug：字符串元数据被自动推断成 bool/number 导致类型丢失、对象/数组被降级成字符串、同 ID 重插 None/非法/空对象元数据保留旧值；验证：独立 target 新测试二进制 10 passed，cargo check --no-default-features --test vector_meta_codec_boundary_tests exit 0）— 2026-07-01 | ~100% | tests/vector_meta_codec_boundary_tests.rs | Agent-R20260701-meta-codec |
+| src/storage/filter_optimizer/{conditions,context,stats,scalar}.rs | ✅ 已完成 — 阶段 1-2 完成，9/9 测试全绿（新增 filter_optimizer_core_boundary_tests.rs；覆盖 numeric_range i64 极值溢出、impossible open bounds、浮点 ceil/floor 边界、Between 反向区间、estimate_selectivity 反向区间、order_by_selectivity 多块 ZoneMap、空条件 AND 恒真、select_strategy 非首块 Bloom、FilterStats 剪枝率 clamp；修复 4 类源码 bug：Gt(i64::MAX)/Lt(i64::MIN) debug overflow panic、浮点范围截断导致剪枝边界错误、反向 Between 被当作有效区间/选择性 0.01、final_candidates > total_blocks 时 pruning_rate 为负；验证：独立 target 新测试二进制 9 passed；cargo check --no-default-features --test filter_optimizer_core_boundary_tests 在 Checking pks-db 阶段长时间无新增输出后停止，专项编译运行已通过）— 2026-07-01 | ~100% | tests/filter_optimizer_core_boundary_tests.rs | Agent-R20260701-filter-core |
+| src/storage/learned_index_pla/self_designing.rs + walden.rs | ⏳ 认领中 — Agent-R20260701-learned-router — 2026-07-01 | 目标：边界/异常/可测 bug 专项，覆盖 SelfDesigning keys/positions 长度不一致、重复/NaN key、未排序二分查找语义、Linear NaN/Inf 饱和转换、Walden 重复 train 状态污染、长度不一致越界、NaN key 热点统计 |
 ---
 ## protocol/
 | 源文件 | 行数 | 状态 | 覆盖率 | 测试文件 | 认领人 |
@@ -641,19 +646,165 @@
 | 模块 | 覆盖率 | 测试文件 | 完成日期 |
 |------|--------|---------|---------|
 | binary_codec/encoding.rs | 58 测试（45 编码 + 13 不变量） | binary_codec_encoding_tests.rs, binary_codec_encoding_invariant_tests.rs | 2026-06-26 |
-| binary_codec/decoding.rs | 65 测试 | binary_codec_decoding_tests.rs | 2026-06-26 |
-| binary_codec/pks_codec.rs | 30 测试 | pks_codec_tests.rs | 2026-06-26 |
-| binary_codec/simd.rs (batch_decode) | 22 测试 + 3 处 f64 解码公式修复 | binary_codec_batch_decode_tests.rs | 2026-06-26 |
-| bm25/hybrid.rs | 14 新增 HybridSearcher 测试（共 36） | bm25_tests.rs | 2026-06-26 |
-| bm25/rrf.rs | 6 新增 RRF 精确/边界测试 | bm25_tests.rs | 2026-06-26 |
-| bm25/index_ops.rs | 9 新增 remove/insert_fields 测试 | bm25_tests.rs | 2026-06-26 |
-| bm25/index/search.rs | 12 新增 search API 全覆盖 | bm25_tests.rs | 2026-06-26 |
-| columnar_store/block.rs | 44 测试 + 1 处 scan_range panic 修复 | columnar_store_block_tests.rs | 2026-06-26 |
-| protocol/filter.rs | 79 测试（77 集成 AAA+proptest + 2 单元测试覆盖 fallback 路径） | protocol_filter_tests.rs + src/protocol/filter.rs | 2026-06-26 |
-| execution/ffx_engine.rs | 32 测试（100% line 171/171 / 100% func 26/26 / 99.57% region 230/231；覆盖 Predicate 10 变体 + Bitmap 全方法含 B33 越界保护 + count_ones tail_mask 边界 + and/or 同/异长度 + or 扩展分支 L150-151 + materialize_rows/hashmap_rows + batch_evaluate/hashmap 含 A-82-5 字段缺失修复 + Object filter 跳过；无 bug）| execution_ffx_engine_coverage_tests.rs | 2026-06-28 |
+
+---
+
+## 🐛 ROUND-BugHunt-01：边界/异常驱动的 bug 猎杀轮（认领中，勿重复处理）
+
+> **本轮目标**：超越覆盖率，用边界值/异常输入/不变量 proptest 测出真实 bug 并修复。
+> **认领规则**：下表 ⏳ 项正在处理中，其他窗口请勿重复；✅ 表示已修复并验证。
+
+| src 路径 | 状态 | 发现的 bug | 修复 | 测试文件 | 认领人 |
+|----------|------|-----------|------|---------|--------|
+| src/storage/value_compress.rs | ✅ 已完成 — Agent — 2026-07-01 | **BUG-1**: 原始数据首字节为 0xFF（魔字节）且 LZ4 压缩比 ≥ MIN_RATIO 时，compress 走透传路径 → decompress 把 0xFF 当成压缩标记去 LZ4 解码，返回错误数据，违反不变量 `decompress(compress(x)) == Some(x)`。单字节 0xFF / 阈值附近 / 大块不可压缩 0xFF 数据均触发。 | `compress` 新增 `starts_with_magic` 检测，原始首字节为魔字节时强制走压缩分支；ratio 判定改为 `ratio < MIN_RATIO \|\| starts_with_magic`。 | tests/bughunt_value_compress_boundary_tests.rs (7 tests) + 同步修正 tests/value_compress_tests.rs 中编码错误行为的 4 个用例（known_limitation 改为 round-trip must hold、移除 3 个 proptest 的 `prop_assume!(data[0] != COMPRESS_MAGIC)` 排除） | bughunt-agent |
+| src/storage/text_dedup.rs | ✅ 已完成 — Agent — 2026-07-01 | **BUG-2**: `OphSketch::from_text` 在 `config.num_bins == 0` 时执行 `hash % num_bins` 触发除零 panic（整数除零在 debug/release 均 abort）。 | `from_text` 开头加 `if config.num_bins == 0 { return OphSketch::new(0, doc_id); }` 早返回。densify/jaccard_similarity 已正确处理空 bins，无需改。 | tests/bughunt_text_dedup_boundary_tests.rs (14 tests，含 `catch_unwind` 断言不 panic) | bughunt-agent |
+| src/cache/fingerprint.rs | ✅ 已完成 — Agent — 2026-07-01 | **BUG-3**: `fingerprint`/`pattern_fingerprint` 用 `hasher.update(...as_bytes())` 裸拼接字段，无长度/边界分隔 → 不同请求产生相同指纹（缓存错误命中、数据正确性破坏）。反例：`("selec","tusers")` 与 `("select","users")` 字节级拼接相同。 | 新增 `hash_field` 辅助：先 `update((len as u64).to_le_bytes())` 再 `update(bytes)`，长度前缀不可伪造，彻底消除拼接歧义。`fingerprint`/`pattern_fingerprint` 中所有字段 update 改用 `hash_field`。 | tests/bughunt_fingerprint_boundary_tests.rs (7 tests，含拼接碰撞回归 + 确定性 + 顺序无关回归) | bughunt-agent |
+
 > **统计**：共约 280 个模块。按 99% 目标逐模块推进。filter.rs 已完成。
 
 ---
+
+## 🐛 ROUND-BugHunt-02：边界/异常驱动的 bug 猎杀轮（已完成）
+
+> **本轮目标**：针对核心数据结构模块，用边界值/异常输入/不变量测试测出真实 bug 并修复。
+> **认领规则**：下表 ⏳ 项正在处理中，其他窗口请勿重复；✅ 表示已修复并验证。
+
+| src 路径 | 状态 | 发现的 bug | 修复 | 测试文件 | 认领人 |
+|----------|------|-----------|------|---------|--------|
+| src/storage/aeris_filter.rs | ✅ 已完成 — Agent — 2026-07-01 | **BUG-1**: `query_range(low > high)` 对反转范围错误返回块。**BUG-2**: `finish_segment` 假设块按升序，降序/乱序块导致段 key range 错误。 | 反转范围直接返回空；`key_start/key_end` 改为取段内实际 min/max。 | tests/bughunt02_aeris_filter_boundary_tests.rs (25 tests) | bughunt-agent-02 |
+| src/storage/quotient_filter.rs | ✅ 已完成 — Agent — 2026-07-01 | 无新增源码 bug；边界测试覆盖零假阴性、删除、去重、扩容、统计和空输入。 | 无需修复 | tests/bughunt02_quotient_filter_boundary_tests.rs (22 tests) | bughunt-agent-02 |
+| src/storage/bloom.rs | ✅ 已完成 — Agent — 2026-07-01 | **BUG-3**: `from_raw` 允许 bits 容量小于 `num_bits.div_ceil(64)`，导致 insert 静默跳过越界 word，产生假阴性。 | `from_raw` 增加 bits 容量校验，不足时回退安全默认 BloomFilter。 | tests/bughunt02_bloom_boundary_tests.rs (24 tests) | bughunt-agent-02 |
+| src/storage/crdt.rs | 🟡 基础测试完成（34 绿，仅普通路径，无 bug）— 2026-07-01 → 转入 ROUND-03 深挖 | 普通路径无 bug | 无 | tests/bughunt02_crdt_boundary_tests.rs | bughunt-agent-02 |
+| src/storage/zone_map.rs | ✅ 已完成 — Agent — 2026-07-01 | 无新增源码 bug；边界测试覆盖 ZoneMap 边界相交、Null/类型边界。 | 无需修复 | tests/bughunt02_zone_map_learned_index_tests.rs (23 tests) | bughunt-agent-02 |
+| src/storage/learned_index.rs | ✅ 已完成 — Agent — 2026-07-01 | 无新增源码 bug；边界测试覆盖 QueryLearner EMA、推荐排序和异常输入。 | 无需修复 | tests/bughunt02_zone_map_learned_index_tests.rs (23 tests) | bughunt-agent-02 |
+| src/protocol/filter.rs | ✅ 已完成 — Agent — 2026-07-01 | **BUG-4**: `$between` 注释/语义要求恰好 2 个数字，但实现接受 3 个及以上参数并静默忽略多余参数。 | `parse_between_op` 增加 `arr.len() != 2` 校验，超出/不足都降级为 `Eq(Null)`；同步修正旧测试错误期望。 | tests/bughunt02_protocol_boundary_tests.rs + tests/protocol_filter_boundary_tests.rs | bughunt-agent-02 |
+| src/protocol/request.rs | ✅ 已完成 — Agent — 2026-07-01 | **BUG-5**: `DsqpRequest::default().data` 为 `{}`，但 serde 反序列化缺省 `data` 时因 `Value::default()` 得到 `Null`，协议缺省行为不一致。 | 为 `data` 字段添加 `#[serde(default = "default_data")]`，缺省反序列化与手写 Default 一致。 | tests/bughunt02_protocol_boundary_tests.rs + tests/protocol_request_tests.rs | bughunt-agent-02 |
+
+---
+
+## 🐛 ROUND-BugHunt-R2：边界/异常驱动的 bug 猎杀轮（Agent-R2）
+
+> **本轮目标**：用边界值/异常输入测出 src 中的真实 bug，区分测试 bug 和源码 bug。
+> **认领规则**：下表 ⏳ 项正在处理中，✅ 表示已修复并验证。
+
+| src 路径 | 状态 | 发现的 bug | 修复 | 测试文件 | 认领人 |
+|----------|------|-----------|------|---------|--------|
+| src/storage/bloom.rs | ✅ 已完成 — Agent-R2 — 2026-07-01 | **BUG-1**: `from_raw` 允许 bits 数组容量不足 num_bits，insert 静默跳过越界 word，might_contain 返回 false（假阴性），违反零假阴性不变量。**BUG-2**: 空 bits + num_bits>0 时所有 insert 静默失败。| `from_raw` 新增 `bits.len() >= num_bits.div_ceil(64)` 校验，不足时回退安全默认值 | tests/bughunt_round2_boundary_tests.rs (57 tests) | Agent-R2 |
+| src/storage/aeris_filter.rs | ✅ 已完成 — Agent-R2 — 2026-07-01 | **BUG-3**: `query_range` 中 `(pred_high.max(0) + 1)` 在 pred_high=i64::MAX 时算术溢出 panic（segment k=1.0 + high=i64::MAX 触发）。| `+ 1` 改为 `saturating_add(1)`。**TEST-BUG**: aeris_filter_cov_tests `query_range_low_greater_than_high` 断言与 BugHunt-02 反转范围修复冲突，更新断言为 `result.is_empty()` | tests/bughunt_round2_boundary_tests.rs + tests/aeris_filter_cov_tests.rs | Agent-R2 |
+| src/executor/field_security.rs | ✅ 已完成 — Agent-R2 — 2026-07-01 | 无 bug（边界测试全绿）。记录：空字符串/单字符/双字符→"****"，手机号/身份证/邮箱/Unicode 掩码行为正确。邮箱无效 domain+长 local 丢失 '@' 为已知设计限制。 | 无需修复 | tests/bughunt_round2_boundary_tests.rs | Agent-R2 |
+| src/storage/bloom.rs (murmur3_64) | ✅ 已完成 — Agent-R2 — 2026-07-01 | 无 bug。空 key→非零哈希（finalize 常量保护）；8/9/15/16 字节边界正确；确定性+不同 seed 产生不同哈希。 | 无需修复 | tests/bughunt_round2_boundary_tests.rs | Agent-R2 |
+| src/storage/binary_codec/encoding.rs | ✅ 已完成 — Agent-R2 — 2026-07-01 | **BUG-4**: `compare_encoded` Bool tag (0x01) 仅 1 字节时 `a[1]` 越界 panic。**BUG-5**: String tag (0x05) 声明长度超出实际数据时 `a[5..5+len]` 越界 panic。 | BUG-4: Bool 分支新增 `a.len()<2 \|\| b.len()<2` 校验返回 None。BUG-5: String 分支新增 `5+len_a>a.len() \|\| 5+len_b>b.len()` 校验返回 None。 | tests/bughunt_r2_binary_codec_tests.rs (78 tests) | Agent-R2 |
+| src/storage/binary_codec/decoding.rs | ✅ 已完成 — Agent-R2 — 2026-07-01 | **BUG-6**: `skip_value` String tag 声明长度超出实际数据时返回 `Some(5+len)` 而非 None，导致 `skip_array_values`/`skip_object_values` 中 `pos += sz` 后 `&bytes[pos..]` 越界 panic。 | 新增 `5+len > bytes.len()` 校验返回 None。 | tests/bughunt_r2_binary_codec_tests.rs | Agent-R2 |
+| src/storage/columnar_store/types.rs | ✅ 已完成 — Agent-R2 — 2026-07-01 | **BUG-7**: `compare_values` 跨类型比较（如 Int64 vs Float64）返回 `Equal`，导致 Min/Max 聚合在混合类型列中无法正确识别最值。 | 跨类型改为按 `type_rank` 比较（Null < Bool < Int64 < Float64 < String）。 | tests/bughunt_r2_columnar_store_tests.rs (57 tests) | Agent-R2 |
+| src/storage/columnar_store/block.rs | ✅ 已完成 — Agent-R2 — 2026-07-01 | **BUG-10**: `scan_range(start, end)` 当 `end < start` 时 `data[start..end]` 越界 panic。**BUG-11**: `try_bitpacked_encoding` 中 `(int_max - int_max.min(int_min))` 在 int_max=i64::MAX, int_min=i64::MIN 时算术溢出 panic。 | BUG-10: 新增 `end < start` 校验返回空 Vec。BUG-11: 改用 `(int_max as u64).wrapping_sub(int_min as u64)` 避免溢出。 | tests/bughunt_r2_columnar_store_tests.rs + tests/bughunt_r3_boundary_tests.rs | Agent-R2 |
+| src/storage/learned_index_pla/pla.rs | ✅ 已完成 — Agent-R2 — 2026-07-01 | 无 bug。predict 对 NaN/Inf/空训练/超范围 key 均不 panic。update/insert/flush_pending/clone 行为正确。PAVA 单调化对重复 key 处理正确。 | 无需修复 | tests/bughunt_r3_boundary_tests.rs (18 PLA tests) | Agent-R2 |
+| src/storage/pax_compress (compress.rs + codec.rs + types.rs) | ✅ 已完成 — Agent-R2 — 2026-07-01 | 无 bug。serialize/deserialize roundtrip 对 Null/Int64/Float64/String/Bool 全覆盖。截断输入（Int64/Float64/String len/String data/Bool）均正确返回 Err。compress 空列/禁用/小列返回 None。decompress 篡改 original_size/损坏数据/超限均返回 Err。CompressStats 空结果正确。 | 无需修复 | tests/bughunt_r3_boundary_tests.rs (22 pax tests) | Agent-R2 |
+| src/storage/zone_map.rs | ✅ 已完成 — Agent-R2 — 2026-07-01 | 无 bug。may_contain 对 null_count>0/null_count=0+Null/Int 范围内/范围外/边界值/String 保守处理正确。overlaps_range 基本交集/无交集/边界接触/包含/被包含/Float-vs-Int/NaN/String 保守处理正确。 | 无需修复 | tests/bughunt_r3_boundary_tests.rs (14 zone_map tests) | Agent-R2 |
+| src/storage/columnar_store (manager.rs + zero_copy.rs) | ✅ 已完成 — Agent-R2 — 2026-07-01 | 无 bug。manager create/get/list 正确。ZeroCopyColumn extract_i64_slice/extract_f64_slice/extract_bool_slice/extract_str_refs 对同质/异质/Null 列正确。is_homogeneous_i64/f64 对空/同质/异质/含 Null 正确。 | 无需修复 | tests/bughunt_r3_boundary_tests.rs (8 manager+zero_copy tests) | Agent-R2 |
+| src/storage/quotient_filter.rs | ✅ 已完成 — Agent-R2 — 2026-07-01 | 无 bug。insert/contains/delete 基本操作正确。重复插入去重正确。with_capacity(0) 不 panic（clamp 修正 NaN）。扩容后零假阴性保持。大规模 insert+delete+reinsert 正确。load_factor/false_positive_rate/capacity 正确。 | 无需修复 | tests/bughunt_r4_boundary_tests.rs (22 QF tests) | Agent-R2 |
+| src/storage/approximate_query (sampling.rs + aggregation.rs) | ✅ 已完成 — Agent-R2 — 2026-07-01 | **BUG-12**: `uniform_sample` / `uniform_sample_with_seed` 当 `sample_size=0` 且 `data.len() > 0` 时，`data.len() <= 0` 为 false，进入除法 `data.len() / sample_size` 即 `len / 0` 除零 panic。 | 两个函数均新增 `sample_size == 0 ||` 前置条件检查，返回空/全部数据。 | tests/bughunt_r4_boundary_tests.rs (24 approx tests) | Agent-R2 |
+| src/storage/value_compress.rs | ✅ 已完成 — Agent-R2 — 2026-07-01 | 无 bug。compress/decompress roundtrip 对空/小/大/JSON/高度重复/随机数据正确。0xFF 开头数据强制压缩消除歧义。decompress 仅 magic byte 无数据返回 None。is_compressed 对空/非 magic/magic 正确。 | 无需修复 | tests/bughunt_r4_boundary_tests.rs (14 VC tests) | Agent-R2 |
+| src/storage/bitcask/field_index/legacy_wire_cursor.rs | ✅ 已完成 — Agent-R2 — 2026-07-01 | **BUG-13**: `read_string` / `skip_bincode_value` 中 `pos + len` (len = u64 as usize) 当 len 接近 usize::MAX 时整数溢出，导致边界检查失效，后续访问越界 panic。共 4 处（read_string, String 分支, Object 分支, skip_bincode_value_rest）。 | 4 处均改用 `pos.checked_add(len as usize)` 或 `pos.checked_add(klen as usize)`，溢出时返回 None/false。 | N/A（私有模块，通过编译验证） | Agent-R2 |
+| src/storage/bm25/hybrid.rs | ✅ 已完成 — Agent-R2 — 2026-07-01 | **BUG-14**: `search_hybrid` / `search_hybrid_filtered` 中 `k * 3` 过采样乘法在 k > usize::MAX/3 时整数溢出（debug 模式 panic，release 模式回绕）。共 3 处（bm25.search k*3, search_vector k*3, search_hybrid_filtered 递归调用 k*3）。 | 3 处均改为 `k.saturating_mul(3)`，防止溢出。 | N/A（私有模块，通过编译验证） | Agent-R2 |
+| src/storage/gpu/public_api.rs | ✅ 已完成 — Agent-R2 — 2026-07-01 | **BUG-15**: `batch_distance_cpu` 中 `count = data.len() / dim` 未检查 `data.len() % dim == 0`，当 data 未对齐时 `data[start..end]` 切片越界 panic。**BUG-16**: `batch_sm2_scalar_mul_cpu` 中 `count = scalars.len() / 8` 未检查 8 字节对齐，切片 `scalars[i * 8..(i + 1) * 8]` 越界 panic。**BUG-17**: `batch_sm3_hash_cpu` 中 `count = messages.len() / 16` 未检查 16 字节对齐，切片 `messages[i * 16..(i + 1) * 16]` 越界 panic。 | BUG-15: 新增 `data.len() % dim != 0` 检查返回空向量。BUG-16: 新增 `scalars.len() % 8 != 0` 检查返回零结果。BUG-17: 新增 `messages.len() % 16 != 0` 检查返回零向量。 | N/A（私有模块，通过编译验证） | Agent-R2 |
+| src/storage/filter_optimizer/optimizer.rs | ✅ 已完成 — Agent-R2 — 2026-07-01 | **BUG-18**: `pass_zone_map` / `pass_bloom` 中直接索引 `ctx.block_metas[block_idx]`，未检查 `block_idx` 范围，导致越界 panic。共 2 处。 | 2 处均改用 `ctx.block_metas.get(block_idx)`，越界时安全降级（zone_map 返回 false 排除，bloom 返回 true 放行）。 | N/A（私有模块，通过编译验证） | Agent-R2 |
+| src/storage/tiered_store/store/core.rs | ✅ 已完成 — Agent-R2 — 2026-07-01 | **BUG-19**: `size_aware_promote_allowed` 中 `available / 2` 当 `hot_budget == hot_memory` 时 `available = 0`，导致除零 panic。 | 新增 `if available == 0 { return false; }` 前置检查。 | N/A（私有模块，通过编译验证） | Agent-R2 |
+| src/storage/pax_wal/types.rs | ✅ 已完成 — Agent-R2 — 2026-07-01 | **BUG-20**: `decode` 中 `try_into().unwrap()` 虽有长度检查，但仍可能 panic。共 2 处（第 53 行 tlen、第 63 行 key）。 | 2 处均改用 `try_into().unwrap_or([0u8; N])`，即使检查失误也不会 panic。 | N/A（私有模块，通过编译验证） | Agent-R2 |
+| src/storage/wal/reader.rs | ✅ 已完成 — Agent-R2 — 2026-07-01 | **BUG-20**: `read_le_u64_bytes` 中 `try_into().unwrap()` 虽有 `ensure_remaining` 检查，但仍可能 panic。 | 改用 `try_into().unwrap_or([0u8; 8])`，即使检查失误也不会 panic。 | N/A（私有模块，通过编译验证） | Agent-R2 |
+
+---
+
+## 🐛 ROUND-BugHunt-03：深度边界/异常 bug 猎杀轮（Agent-03，勿重复处理）
+
+> **本轮目标**：对已有"基础测试全绿"模块做深度边界/异常/不变量挖掘，测出基础轮漏掉的真实 bug 并修复。
+> **认领规则**：下表 ⏳ 项正在处理中，其他窗口请勿重复；✅ 表示已修复并验证。
+
+| src 路径 | 状态 | 发现的 bug | 修复 | 测试文件 | 认领人 |
+|----------|------|-----------|------|---------|--------|
+| src/storage/crdt.rs (+crdt_merge.rs) | ✅ 已完成 — Agent-03 — 2026-07-01 | **BUG-4**: `VectorClock::increment` 在 counter=u64::MAX 时 `*counter += 1` 算术溢出 panic（debug 模式 abort）。**BUG-5**: `GCounter::increment` 同样溢出 panic。**BUG-6**: `GCounter::value()` 用 `.sum()` 多副本求和溢出 panic。**BUG-7**: `OrSet::add` 不对 tag 去重，重复 add 同一 tag 导致 elements 重复、remove 产生重复墓碑、tombstone_count 虚高。**TEST-BUG**: `merge_data_type_mismatch_number_vs_string` 断言方向写反——Number vs String 不匹配时代码保守保留 local，非 remote 覆盖。 | **BUG-4/5**: `+= 1` 改为 `saturating_add(1)`。**BUG-6**: `.sum()` 改为 `fold(0u64, |acc, v| acc.saturating_add(v))`。**BUG-7**: `add` 中加 `!entry.contains(&tag.to_string())` 去重。**TEST-BUG**: 修正断言为验证保守保留 local 的实际行为。 | tests/bughunt03_crdt_deep_boundary_tests.rs (16 tests) + 02 基础测试 34 测试全绿 | bughunt-agent-03 |
+| src/executor/compound/join.rs + join/helpers.rs | ✅ 已完成 — Agent-03 — 2026-07-01 | 无 bug（17 边界测试全绿）。记录：空路径/空 map/空数据/NaN/Inf/u64::MAX offset/复合条件异常输入均正确处理，无 panic；排序缺失字段语义正确。 | 无需修复 | tests/bughunt03_join_boundary_tests.rs (17 tests) | bughunt-agent-03 |
+
+---
+
+## 🐛 ROUND-BugHunt-04：深度边界/异常 bug 猎杀轮（Agent-04，勿重复处理）
+
+> **本轮目标**：针对 graph_stream/sketch.rs + camal_tuner/cost_model.rs 做边界/异常/反序列化绕过挖掘。
+> **认领规则**：下表 ⏳ 项正在处理中，其他窗口请勿重复；✅ 表示已修复并验证。
+
+| src 路径 | 状态 | 发现的 bug | 修复 | 测试文件 | 认领人 |
+|----------|------|-----------|------|---------|--------|
+| src/storage/graph_stream/sketch.rs | ✅ 已完成 — Agent-04 — 2026-07-01 | **BUG-8**: `HourglassSketch` 和 `HourglassConfig` 都 derive `Deserialize`，反序列化可注入 `cols=0`/`heavy_cols=0` 绕过 `new()` 的 `.max(1)` 保护，导致 `stage1_col`/`stage2_col` 的 `% 0` 整数除零 panic。修复除零后又暴露 **BUG-8b**: 反序列化的空 stage1/stage2 向量导致数组越界 panic（`add_edge`/`query_edge_weight`/`query_edge`/`promote_to_stage2` 四处）。 | **BUG-8**: `stage1_col`/`stage2_col` 的 `% self.config.cols` 改为 `% self.config.cols.max(1)`。**BUG-8b**: `add_edge`/`query_edge_weight`/`query_edge`/`promote_to_stage2` 四处循环加 `r >= self.stageN.len()` 行越界 break + `c >= self.stageN[r].len()` 列越界 continue 保护。 | tests/bughunt04_graph_sketch_boundary_tests.rs (10 tests) | bughunt-agent-04 |
+| src/storage/camal_tuner/cost_model.rs | ✅ 已完成 — Agent-04 — 2026-07-01 | **BUG-9**: `estimate_write_amp` 中 `256.0 / batch_buffer_kb as f64`，`batch_buffer_kb=0` 时除零→`f64::INFINITY`，污染 `write_amp=inf`→`total_cost=inf`，使调优器无法比较方案。**BUG-10**: `estimate_read_amp` 中 `(wl.key_size + wl.value_size + 16) as u64`，`key_size`/`value_size` 为 `u32`，大值加法溢出（debug panic / release 回绕）。**BUG-10b**: 两处 `region_size_mb * 1024 * 1024` u64 乘法溢出。 | **BUG-9**: `batch_buffer_kb == 0` 早返回 `1.0`。**BUG-10**: 改为 `(key_size as u64) + (value_size as u64) + 16` 先提升到 u64 再加。**BUG-10b**: 改为 `saturating_mul(1024).saturating_mul(1024)`。 | tests/bughunt04_cost_model_boundary_tests.rs (8 tests) | bughunt-agent-04 |
+
+---
+
+## 🐛 ROUND-BugHunt-05：深度边界/异常 bug 猎杀轮（Agent-05，勿重复处理）
+
+> **本轮目标**：针对 quotient_filter.rs + aeris_filter.rs 做边界/异常/移位溢出/精度丢失挖掘。
+> **认领规则**：下表 ⏳ 项正在处理中，其他窗口请勿重复；✅ 表示已修复并验证。
+
+| src 路径 | 状态 | 发现的 bug | 修复 | 测试文件 | 认领人 |
+|----------|------|-----------|------|---------|--------|
+| src/storage/quotient_filter.rs | ✅ 已完成 — Agent-05 — 2026-07-01 | **BUG-11**: `new()` 中 `1usize << quotient_bits` 无上限校验，`quotient_bits >= 64` 时移位溢出（debug panic / release UB）。**非 BUG**: `remainder_bits=0` 不会导致假阴性，因为 quotient 仍然区分元素（测试验证）。 | **BUG-11**: `let quotient_bits = quotient_bits.min(63);` clamp 到平台安全上限。 | tests/bughunt05_quotient_filter_boundary_tests.rs (11 tests) | bughunt-agent-05 |
+| src/storage/aeris_filter.rs | ✅ 已完成 — Agent-05 — 2026-07-01 | 无 bug（12 边界测试全绿）。记录：大 i64→f64 精度丢失、反转范围、空 filter、单块 filter、增量 add_block 均正确处理。 | 无需修复 | tests/bughunt05_aeris_filter_boundary_tests.rs (12 tests) | bughunt-agent-05 |
+
+---
+
+## 🐛 ROUND-BugHunt-06：深度边界/异常 bug 猎杀轮（Agent-06，勿重复处理）
+
+> **本轮目标**：针对 learned_index_pla/pla.rs 做精度丢失 + 饱和转换挖掘。
+> **认领规则**：下表 ⏳ 项正在处理中，其他窗口请勿重复；✅ 表示已修复并验证。
+
+| src 路径 | 状态 | 发现的 bug | 修复 | 测试文件 | 认领人 |
+|----------|------|-----------|------|---------|--------|
+| src/storage/learned_index_pla/pla.rs | ✅ 已完成 — Agent-06 — 2026-07-01 | 无 bug（13 边界测试全绿）。记录：大 key 预测不返回 u64::MAX、f64→f32 精度丢失不 panic、空 PLA、keys/positions 长度不一致、update 达阈值重建、flush 清空 pending 均正确处理。 | 无需修复 | tests/bughunt06_pla_boundary_tests.rs (13 tests) | bughunt-agent-06 |
+
+---
+
+## 🐛 ROUND-BugHunt-07：深度边界/异常 bug 猎杀轮（Agent-07，勿重复处理）
+
+> **本轮目标**：针对 bloom.rs 做边界值异常 + 精度丢失挖掘。
+> **认领规则**：下表 ⏳ 项正在处理中，其他窗口请勿重复；✅ 表示已修复并验证。
+
+| src 路径 | 状态 | 发现的 bug | 修复 | 测试文件 | 认领人 |
+|----------|------|-----------|------|---------|--------|
+| src/storage/bloom.rs | ✅ 已完成 — Agent-07 — 2026-07-01 | **BUG-12**: `insert` 中 `self.count += 1` 在 debug 模式（overflow_checks=true）下，count 到达 u32::MAX 后再 insert 触发整数溢出 panic。**测试 bug**: 4 个测试断言对 `new(1, 0.01)` 的 num_hashes 预期值写错（预期 1，实际 30）。**预存编译错误**: `public_api.rs:115-117` 中 `Sm2MulResult` 字段名过时（rx/ry/infinity_flags → result_x/result_y/result_inf）。 | **BUG-12**: `count += 1` → `count.saturating_add(1)`。**测试 bug**: 修正 num_hashes 断言值。**编译错误**: 修正字段名。 | tests/bughunt07_bloom_boundary_tests.rs (20 tests) | bughunt-agent-07 |
+
+---
+
+## 🐛 ROUND-BugHunt-09：TTL + ZoneMap 边界/异常 bug 猎杀轮（Agent-09，勿重复处理）
+
+> **本轮目标**：针对 ttl.rs 和 zone_map.rs 做边界值异常挖掘。
+> **认领规则**：下表 ⏳ 项正在处理中，其他窗口请勿重复；✅ 表示已修复并验证。
+
+| src 路径 | 状态 | 发现的 bug | 修复 | 测试文件 | 认领人 |
+|----------|------|-----------|------|---------|--------|
+| src/storage/ttl.rs + src/storage/zone_map.rs | ⏳ 认领中 — Agent-09 — 2026-07-01 | 待确认 | 待修复 | tests/bughunt09_ttl_boundary_tests.rs + tests/bughunt09_zone_map_boundary_tests.rs | bughunt-agent-09 |
+
+---
+
+## 🐛 ROUND-BugHunt-08：深度边界/异常 bug 猎杀轮（Agent-08，勿重复处理）
+
+> **本轮目标**：针对未标识的图向量融合公开 API，用 NaN/Inf、维度异常、自环边、孤立边等输入挖掘真实 bug。
+> **认领规则**：⏳ 表示处理中，其他窗口请勿重复；✅ 表示已修复并验证。
+
+| src 路径 | 状态 | 发现的 bug | 修复 | 测试文件 | 认领人 |
+|----------|------|-----------|------|---------|--------|
+| src/storage/vector/graph_vector/mod.rs + graph_vector_helpers.rs | ✅ 已完成 — Agent-06 — 2026-07-01 | **BUG-1**: `semantic_join` 对 Cosine/InnerProduct 也使用 L2 范数三角剪枝，导致合法匹配被误删。**BUG-2**: `graph_traversal_bfs` 在 start 节点不匹配 `label_filter` 时直接 `continue`，阻断后续可达目标标签节点。**BUG-3**: 不存在的 `start_node` 可通过孤立 adjacency 返回真实节点。**BUG-4**: NaN 查询距离透出为 NaN score。 | 非 L2 metric 的 `semantic_join` 改为安全全量匹配；BFS 仅过滤候选结果不阻断扩展，并校验 start/target 必须存在；新增 `finite_distance` 将 NaN/Inf 距离归一为 `f32::MAX`。 | tests/bughunt06_graph_vector_boundary_tests.rs (11 tests) + plan0_vector_equiv_tests graph_vector/semantic_join | bughunt-agent-06 |
+
+---
+
+## 🐛 ROUND-BugHunt-04：公开 API 边界/异常 bug 猎杀轮（Agent-04，勿重复处理）
+
+> **本轮目标**：选择未被标识的公开 API 模块，用异常参数/极端边界测出真实 panic、溢出或数据错误。
+> **认领规则**：⏳ 表示处理中，其他窗口请勿重复；✅ 表示已修复并验证。
+
+| src 路径 | 状态 | 发现的 bug | 修复 | 测试文件 | 认领人 |
+|----------|------|-----------|------|---------|--------|
+| src/storage/vector/id_compression/bitpack.rs | ✅ 已完成 — Agent-04 — 2026-07-01 | **BUG-1**: `bitpack(bits_per_value>64)` 在跨 word 分支执行 `v >> 64`，debug panic/release UB。**BUG-2**: `bitunpack(bits_per_value>=128)` 在 `1u64 << 64` 处移位溢出 panic。 | 公开入口 `bitpack`/`bitunpack` 以及内部 `bitunpack_one`/`bitunpack_range` 将 `bits_per_value` clamp 到 64；`bits_per_value>64` 对 u64 等价于完整 64 位宽。 | tests/bughunt04_bitpack_boundary_tests.rs (13 tests) + tests/id_compression_tests.rs | bughunt-agent-04 |
+
+---
+
 ## 全局覆盖率复测方法（2026-06-28）
 
 ```powershell

@@ -23,6 +23,13 @@ pub struct HourglassSketch {
 impl HourglassSketch {
     /// 创建新的 HourglassSketch
     pub fn new(config: HourglassConfig) -> Self {
+        let config = HourglassConfig {
+            rows: config.rows.max(1),
+            cols: config.cols.max(1),
+            heavy_rows: config.heavy_rows.max(1),
+            heavy_cols: config.heavy_cols.max(1),
+            heavy_threshold: config.heavy_threshold,
+        };
         let stage1 = vec![vec![0u64; config.cols]; config.rows];
         let stage2 = vec![vec![None; config.heavy_cols]; config.heavy_rows];
         HourglassSketch {
@@ -52,7 +59,7 @@ impl HourglassSketch {
             hash ^= byte as u64;
             hash = hash.wrapping_mul(0x0100_0000_01b3);
         }
-        (hash % self.config.cols as u64) as usize
+        (hash % self.config.cols.max(1) as u64) as usize
     }
 
     /// 为 Stage 2 的第 r 行计算列索引
@@ -68,29 +75,36 @@ impl HourglassSketch {
             hash ^= byte as u64;
             hash = hash.wrapping_mul(0x0100_0000_01b3);
         }
-        (hash % self.config.heavy_cols as u64) as usize
+        (hash % self.config.heavy_cols.max(1) as u64) as usize
     }
 
     /// 构造边 key
     fn edge_key(src: &str, dst: &str) -> String {
-        format!("{}:{}", src, dst)
+        format!("{}:{}:{}", src.len(), src, dst)
     }
 
     /// 插入边 (src, dst, weight)
     pub fn add_edge(&mut self, src: &str, dst: &str, weight: u64) {
         let key = Self::edge_key(src, dst);
-        self.edge_count += 1;
+        self.edge_count = self.edge_count.saturating_add(1);
+
+        let current = self.query_edge_weight(src, dst);
+        let new_weight = current.saturating_add(weight);
 
         // Stage 1: 更新所有行的计数器
         for r in 0..self.config.rows {
+            if r >= self.stage1.len() {
+                break;
+            }
             let c = self.stage1_col(r, &key);
-            self.stage1[r][c] = self.stage1[r][c].saturating_add(weight);
+            if c < self.stage1[r].len() {
+                self.stage1[r][c] = self.stage1[r][c].saturating_add(weight);
+            }
         }
 
         // 检查是否达到重量级阈值
-        let est = self.query_edge_weight(src, dst);
-        if est >= self.config.heavy_threshold {
-            self.promote_to_stage2(&key, src, dst, est);
+        if new_weight >= self.config.heavy_threshold {
+            self.promote_to_stage2(&key, src, dst, new_weight);
         }
 
         // 更新度数汇总
@@ -117,7 +131,13 @@ impl HourglassSketch {
         };
 
         for r in 0..self.config.heavy_rows {
+            if r >= self.stage2.len() {
+                break;
+            }
             let c = self.stage2_col(r, key);
+            if c >= self.stage2[r].len() {
+                continue;
+            }
             match &self.stage2[r][c] {
                 None => {
                     self.stage2[r][c] = Some(entry.clone());
@@ -142,8 +162,12 @@ impl HourglassSketch {
 
         // 先查 Stage 2（精确）
         for r in 0..self.config.heavy_rows {
+            if r >= self.stage2.len() {
+                break;
+            }
             let c = self.stage2_col(r, &key);
-            if let Some(entry) = &self.stage2[r][c]
+            if c < self.stage2[r].len()
+                && let Some(entry) = &self.stage2[r][c]
                 && entry.src == src
                 && entry.dst == dst
             {
@@ -154,8 +178,13 @@ impl HourglassSketch {
         // Stage 1: 取最小值（CM Sketch 标准查询）
         let mut min_weight = u64::MAX;
         for r in 0..self.config.rows {
+            if r >= self.stage1.len() {
+                break;
+            }
             let c = self.stage1_col(r, &key);
-            min_weight = min_weight.min(self.stage1[r][c]);
+            if c < self.stage1[r].len() {
+                min_weight = min_weight.min(self.stage1[r][c]);
+            }
         }
 
         if min_weight == u64::MAX {
@@ -171,8 +200,12 @@ impl HourglassSketch {
 
         // 检查 Stage 2
         for r in 0..self.config.heavy_rows {
+            if r >= self.stage2.len() {
+                break;
+            }
             let c = self.stage2_col(r, &key);
-            if let Some(entry) = &self.stage2[r][c]
+            if c < self.stage2[r].len()
+                && let Some(entry) = &self.stage2[r][c]
                 && entry.src == src
                 && entry.dst == dst
             {
@@ -218,7 +251,7 @@ impl HourglassSketch {
         let mut result = Vec::new();
         for row in &self.stage2 {
             for entry in row.iter().flatten() {
-                let key = format!("{}:{}", entry.src, entry.dst);
+                let key = Self::edge_key(&entry.src, &entry.dst);
                 if seen.insert(key) {
                     result.push(entry);
                 }

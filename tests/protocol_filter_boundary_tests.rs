@@ -282,22 +282,19 @@ fn between_with_one_number_falls_back_to_eq_null() {
     }
 }
 
-/// $between 3 个数字 → 前两个为数字正常解析（不拒绝多余元素）
+/// $between 3 个数字 → 降级为 Eq(Null)，不能静默忽略多余元素
 #[test]
-fn between_with_three_numbers_parses_successfully() {
+fn between_with_three_numbers_falls_back_to_eq_null() {
     // Arrange
     let filter = json!({"$between": [10, 20, 30]});
 
-    // Act: parse_between_op 只检查前两个元素，忽略多余的元素
+    // Act
     let result = parse_filter("price", &filter);
 
     // Assert
     match result {
-        FilterOp::Between(lo, hi) => {
-            assert!((lo - 10.0).abs() < f64::EPSILON);
-            assert!((hi - 20.0).abs() < f64::EPSILON);
-        }
-        other => panic!("期望 Between(10, 20)，实际 {:?}", other),
+        FilterOp::Eq(Value::Null) => (),
+        other => panic!("$between 3 个元素应降级为 Eq(Null)，实际 {:?}", other),
     }
 }
 

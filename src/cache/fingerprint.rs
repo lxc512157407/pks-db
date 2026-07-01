@@ -17,6 +17,16 @@ pub fn hex_encode(bytes: &[u8]) -> String {
     s
 }
 
+/// 长度前缀哈希：先写入字段字节长度（小端 u64），再写入字段内容。
+///
+/// 消除拼接歧义：避免 `("selec","tusers")` 与 `("select","users")` 拼出相同字节流
+/// `selectusers` 导致指纹碰撞（进而造成缓存错误命中 / 数据正确性问题）。
+/// 长度前缀无法被任何内容字节伪造，是抗拼接碰撞的标准做法。
+fn hash_field(hasher: &mut Sha256, bytes: &[u8]) {
+    hasher.update((bytes.len() as u64).to_le_bytes());
+    hasher.update(bytes);
+}
+
 /// 计算请求指纹（包含具体值）
 pub fn fingerprint(
     operation: &str,
@@ -25,22 +35,25 @@ pub fn fingerprint(
     fields: &HashMap<String, Vec<String>>,
 ) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(operation.as_bytes());
-    hasher.update(table.as_bytes());
+    hash_field(&mut hasher, operation.as_bytes());
+    hash_field(&mut hasher, table.as_bytes());
     let mut pairs: Vec<_> = filters.iter().collect();
     pairs.sort_by_key(|(k, _)| *k);
     for (k, v) in pairs {
-        hasher.update(k.as_bytes());
-        hasher.update(serde_json::to_string(v).unwrap_or_default().as_bytes());
+        hash_field(&mut hasher, k.as_bytes());
+        hash_field(
+            &mut hasher,
+            serde_json::to_string(v).unwrap_or_default().as_bytes(),
+        );
     }
     let mut field_pairs: Vec<_> = fields.iter().collect();
     field_pairs.sort_by_key(|(k, _)| *k);
     for (table_name, field_list) in field_pairs {
-        hasher.update(table_name.as_bytes());
+        hash_field(&mut hasher, table_name.as_bytes());
         let mut sorted = field_list.clone();
         sorted.sort();
         for f in &sorted {
-            hasher.update(f.as_bytes());
+            hash_field(&mut hasher, f.as_bytes());
         }
     }
     hex_encode(hasher.finalize().as_ref())
@@ -55,22 +68,22 @@ pub fn pattern_fingerprint(
     fields: &HashMap<String, Vec<String>>,
 ) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(operation.as_bytes());
-    hasher.update(table.as_bytes());
+    hash_field(&mut hasher, operation.as_bytes());
+    hash_field(&mut hasher, table.as_bytes());
     let mut pairs: Vec<_> = filters.iter().collect();
     pairs.sort_by_key(|(k, _)| *k);
     for (k, v) in pairs {
-        hasher.update(k.as_bytes());
+        hash_field(&mut hasher, k.as_bytes());
         strip_values_to_hash(&mut hasher, v);
     }
     let mut field_pairs: Vec<_> = fields.iter().collect();
     field_pairs.sort_by_key(|(k, _)| *k);
     for (table_name, field_list) in field_pairs {
-        hasher.update(table_name.as_bytes());
+        hash_field(&mut hasher, table_name.as_bytes());
         let mut sorted = field_list.clone();
         sorted.sort();
         for f in &sorted {
-            hasher.update(f.as_bytes());
+            hash_field(&mut hasher, f.as_bytes());
         }
     }
     hex_encode(hasher.finalize().as_ref())

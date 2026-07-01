@@ -27,6 +27,13 @@ const DEFAULT_THRESHOLD: usize = 128;
 const MIN_RATIO: f64 = 0.85;
 
 /// Compress a value. Returns compressed bytes or original if compression isn't beneficial.
+///
+/// 不变量保证：对任意输入 `x`，`decompress(compress(x)) == Some(x)`。
+///
+/// 为此必须消除魔字节歧义：若原始数据恰好以 `COMPRESS_MAGIC`(0xFF) 开头，
+/// 直接透传会被 `decompress` 误判为压缩数据并尝试 LZ4 解压（失败返回 None），
+/// 造成往返数据损坏。故此类数据即使压缩比不划算也强制走压缩路径，使输出
+/// 形如 `[0xFF][lz4...]`，`decompress` 可无歧义还原。
 pub fn compress(value: &[u8]) -> Vec<u8> {
     let threshold =
         if global_config().profile == crate::storage::storage_strategy::StorageProfile::Embedded {
@@ -35,7 +42,10 @@ pub fn compress(value: &[u8]) -> Vec<u8> {
             DEFAULT_THRESHOLD
         };
 
-    if value.len() < threshold {
+    // 原始数据以魔字节开头时，透传会与压缩格式混淆 → 必须压缩以消除歧义。
+    let starts_with_magic = !value.is_empty() && value[0] == COMPRESS_MAGIC;
+
+    if value.len() < threshold && !starts_with_magic {
         return value.to_vec();
     }
 
@@ -44,9 +54,9 @@ pub fn compress(value: &[u8]) -> Vec<u8> {
         return value.to_vec();
     }
 
-    let ratio = compressed.len() as f64 / value.len() as f64;
-    if ratio < MIN_RATIO {
-        // Worth it — prepend magic byte
+    let ratio = compressed.len() as f64 / value.len().max(1) as f64;
+    if ratio < MIN_RATIO || starts_with_magic {
+        // Worth it (or required to disambiguate magic byte) — prepend magic byte
         let mut result = Vec::with_capacity(1 + compressed.len());
         result.push(COMPRESS_MAGIC);
         result.extend_from_slice(&compressed);

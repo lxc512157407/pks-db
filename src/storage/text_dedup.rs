@@ -65,6 +65,11 @@ impl OphSketch {
 
     /// 从文本生成 sketch
     pub fn from_text(text: &str, config: &OphConfig, doc_id: u64) -> Self {
+        // 退化配置保护：num_bins=0 时无 bin 可分配，`hash % 0` 会除零 panic。
+        // 返回空 sketch（jaccard_similarity/densify 均已正确处理空 bins）。
+        if config.num_bins == 0 {
+            return OphSketch::new(0, doc_id);
+        }
         let shingles = extract_shingles(text, config.shingle_size);
         let mut sketch = OphSketch::new(config.num_bins, doc_id);
 

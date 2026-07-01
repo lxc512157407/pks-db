@@ -42,24 +42,40 @@ fn debug_column_value(value: &ColumnValue) -> String {
 
 impl ZoneMap {
     /// 检查是否可能包含指定值
+    /// BUG-13: NaN 比较全部返回 false，导致假阴性。修复：检测到 NaN 保守返回 true。
     pub fn may_contain(&self, value: &ColumnValue) -> bool {
         if self.null_count > 0 && value.is_null() {
             return true;
         }
-        // 简化比较：仅支持数值类型
-        if let (Some(v), Some(min)) = (value.as_f64(), self.min.as_f64())
-            && let Some(max) = self.max.as_f64()
-        {
+        // BUG-13: 检测 NaN，保守返回 true
+        if let (Some(v), Some(min), Some(max)) = (
+            value.as_f64(),
+            self.min.as_f64(),
+            self.max.as_f64(),
+        ) {
+            // 如果任何值是 NaN，保守返回 true（假阴性是严重错误）
+            if v.is_nan() || min.is_nan() || max.is_nan() {
+                return true;
+            }
             return v >= min && v <= max;
         }
         true // 保守估计
     }
 
     /// 检查是否与范围有交集
+    /// BUG-13: NaN 边界导致假阴性。修复：检测到 NaN 保守返回 true。
     pub fn overlaps_range(&self, low: &ColumnValue, high: &ColumnValue) -> bool {
-        if let (Some(lo), Some(hi)) = (low.as_f64(), high.as_f64())
-            && let (Some(min), Some(max)) = (self.min.as_f64(), self.max.as_f64())
-        {
+        // BUG-13: 检测 NaN，保守返回 true
+        if let (Some(lo), Some(hi), Some(min), Some(max)) = (
+            low.as_f64(),
+            high.as_f64(),
+            self.min.as_f64(),
+            self.max.as_f64(),
+        ) {
+            // 如果任何值是 NaN，保守返回 true（假阴性是严重错误）
+            if lo.is_nan() || hi.is_nan() || min.is_nan() || max.is_nan() {
+                return true;
+            }
             return min <= hi && max >= lo;
         }
         true

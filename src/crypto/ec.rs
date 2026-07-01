@@ -195,11 +195,16 @@ impl Sm2Curve {
         EcPoint::new(x3, y3)
     }
 
-    /// Scalar multiplication: kP (Montgomery ladder + RCB complete formula, constant-time)
+    /// 标量乘法 kP（仿射 double-and-add，非常量时间）。
     ///
-    /// S14.2 upgrade: Uses Renes-Costello-Batina complete addition formulas (eprint 2015/1060),
-    /// eliminating the 4 data-dependent branches in `ec_add_affine` (P=O / P=-Q / P==Q / general add).
-    /// Single code path is naturally constant-time, resists timing side-channel attacks.
+    /// **安全警告**：当前实现使用数据依赖分支（bit=1 才点加），
+    /// 点加次数编码标量的汉明重量，存在时序侧信道泄漏风险。
+    /// **秘密标量（私钥 d、签名 nonce k）禁用此函数**，
+    /// 须改用 `scalar_mul_ct`（Montgomery ladder，常量时间）。
+    ///
+    /// S14.2 备注：RCB complete formula 在复验中产生不在曲线上的点，
+    /// 当前生产路径回退到已验证的仿射 double-and-add 公式。
+    /// CRYPTO-004 修复：原文档虚假声称 "constant-time"，已在 2026-07-01 修正。
     pub fn scalar_mul(&self, k: &U256, p: &EcPoint) -> EcPoint {
         crate::crypto::ec_rcb::scalar_mul_rcb(k, p, self.p, self.b)
     }

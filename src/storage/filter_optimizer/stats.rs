@@ -41,7 +41,7 @@ impl FilterStats {
         if self.total_blocks == 0 {
             return 0.0;
         }
-        1.0 - self.final_candidates as f64 / self.total_blocks as f64
+        (1.0 - self.final_candidates as f64 / self.total_blocks as f64).clamp(0.0, 1.0)
     }
 
     /// Aeris 剪枝贡献
@@ -131,6 +131,9 @@ pub fn estimate_selectivity(cond: &FilterCondition, zone_map: Option<&ZoneMap>) 
         }
         FilterCondition::Between { low, high, .. } => {
             if let (Some(zm), Some(lo), Some(hi)) = (zone_map, low.as_f64(), high.as_f64()) {
+                if lo > hi {
+                    return 0.0;
+                }
                 let (min, max) = (
                     zm.min.as_f64().unwrap_or(0.0),
                     zm.max.as_f64().unwrap_or(1.0),

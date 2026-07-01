@@ -71,10 +71,13 @@ impl HybridSearcher {
         query_vector: &[f32],
         k: usize,
     ) -> Vec<HybridResult> {
-        // 1. BM25 搜索（过采样 3x 以补偿融合损失）
-        let sparse = self.bm25.search(query_text, k * 3);
-        // 2. HNSW 搜索（过采样 3x）
-        let dense = self.search_vector(query_vector, k * 3);
+        // BugHunt-R2 FIX (BUG-14): k * 3 在 k > usize::MAX/3 时溢出，改为 saturating_mul。
+        // 过采样 3x 以补偿融合损失
+        let oversample = k.saturating_mul(3);
+        // 1. BM25 搜索
+        let sparse = self.bm25.search(query_text, oversample);
+        // 2. HNSW 搜索
+        let dense = self.search_vector(query_vector, oversample);
         // 3. RRF 融合
         let fused = reciprocal_rank_fusion(&sparse, &dense, &self.rrf_params);
 
@@ -120,7 +123,9 @@ impl HybridSearcher {
     where
         F: Fn(u64) -> bool,
     {
-        let results = self.search_hybrid(query_text, query_vector, k * 3);
+        // BugHunt-R2 FIX (BUG-14): k * 3 溢出保护
+        let oversample = k.saturating_mul(3);
+        let results = self.search_hybrid(query_text, query_vector, oversample);
         results
             .into_iter()
             .filter(|r| filter(r.id))

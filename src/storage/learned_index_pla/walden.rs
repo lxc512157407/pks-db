@@ -45,8 +45,14 @@ impl WaldenIndex {
 
     /// 训练 WALDEN 索引
     pub fn train(&mut self, keys: &[f64], positions: &[u64]) {
+        self.exact_map.clear();
+        self.access_count.clear();
+        self.weighted_keys.clear();
+        self.total_lookups = 0;
+        self.reordered = false;
+
         self.pla.train(keys, positions);
-        for i in 0..keys.len() {
+        for i in 0..keys.len().min(positions.len()) {
             let (pred, err) = self.pla.predict(keys[i]);
             if err == 0 && pred == positions[i] {
                 self.exact_map
