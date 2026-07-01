@@ -253,7 +253,7 @@ fn delete_no_matching_rows_returns_zero_total() {
 
 /// 无过滤条件删除（潜在全表删除）
 #[test]
-fn delete_with_empty_filters_allowed() {
+fn delete_with_empty_filters_no_op_safety() {
     let exec = make_executor_with_table("delete_boundary_2");
     insert_test_data(&exec, "delete_boundary_2", 5);
 
@@ -264,9 +264,10 @@ fn delete_with_empty_filters_allowed() {
         ..Default::default()
     };
 
-    let resp = exec.execute_delete(&req).expect("全表删除应成功");
+    // Empty filters = safety no-op (prevents accidental full-table delete)
+    let resp = exec.execute_delete(&req).expect("empty filter delete should not error");
 
-    assert_eq!(resp.total, Some(5));
+    assert_eq!(resp.total, Some(0), "empty filters should delete 0 rows (safety)");
 }
 
 /// 删除不存在的主键

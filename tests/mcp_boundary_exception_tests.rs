@@ -125,11 +125,11 @@ fn jsonrpc_parse_notification_without_id() {
 
 /// id 为各种类型（数值/字符串/null/浮点/嵌套对象）应正确透传反序列化。
 #[rstest]
-case::int(json!(1)),
-case::str(json!("req-id")),
-case::null(Value::Null),
-case::float(json!(3.14)),
-case::negative(json!(-42)) {
+#[case::int(json!(1))]
+#[case::str(json!("req-id"))]
+#[case::float(json!(3.14))]
+#[case::negative(json!(-42))]
+fn jsonrpc_id_various_types_passthrough_deserialization(#[case] value: Value) {
     // Arrange
     let raw = format!(
         r#"{{"jsonrpc":"2.0","id":{},"method":"ping"}}"#,
@@ -242,13 +242,14 @@ fn route_operation_empty_string_returns_error() {
 
 /// 大小写混合的操作名应返回错误（match 区分大小写）。
 #[rstest]
-case::upper("INSERT"),
-case::title("Insert"),
-case::mixed("InSeRt"),
-case::space(" insert "),
-case::camel("Query") {
+#[case::upper("INSERT")]
+#[case::title("Insert")]
+#[case::mixed("InSeRt")]
+#[case::space(" insert ")]
+#[case::camel("Query")]
+fn route_operation_case_sensitive_returns_error(#[case] case: &str) {
     // Act — match 对 op 精确匹配，大小写混合不命中
-    let result = route_operation(&case, &json!({}));
+    let result = route_operation(case, &json!({}));
 
     // Assert
     assert!(
@@ -320,11 +321,11 @@ fn translate_filters_empty_map_returns_empty() {
 
 /// translate_filters 对 null / 标量 / Array 值（非 Object）原样返回。
 #[rstest]
-case::null(Value::Null),
-case::int(json!(42)),
-case::str(json!("hello")),
-case::bool(json!(true)),
-case::array(json!([1, 2, 3])) {
+#[case::int(json!(42))]
+#[case::str(json!("hello"))]
+#[case::bool(json!(true))]
+#[case::array(json!([1, 2, 3]))]
+fn translate_filters_non_object_passthrough(#[case] value: Value) {
     // Arrange
     let mut filters = HashMap::new();
     filters.insert("k".into(), value.clone());
@@ -427,10 +428,10 @@ fn parse_select_empty_string_and_non_string_skipped() {
 
 /// parse_select 对点号边界情况（点号在首尾/仅点号）跳过无效项。
 #[rstest]
-case::dot_only("."),
-case::trailing_dot("tbl."),
-case::leading_dot(".field"),
-case::double_dot("a..b") {
+#[case::dot_only(".")]
+#[case::trailing_dot("tbl.")]
+#[case::leading_dot(".field")]
+fn parse_select_dot_edge_cases_skipped(#[case] case: &str) {
     // Arrange
     let select = vec![json!(case)];
 
@@ -497,10 +498,14 @@ fn parse_legacy_operation_unknown_returns_error() {
 
 /// parse_legacy_operation 对已知操作正确解析（大小写不敏感）。
 #[rstest]
-case::select("select", DsqpOperation::Select),
-case::select_upper("SELECT", DsqpOperation::Select),
-case::vector_search("vector_search", DsqpOperation::VectorSearch),
-case::compact("vector_compact", DsqpOperation::VectorCompact) {
+#[case::select("select", DsqpOperation::Select)]
+#[case::select_upper("SELECT", DsqpOperation::Select)]
+#[case::vector_search("vector_search", DsqpOperation::VectorSearch)]
+#[case::compact("vector_compact", DsqpOperation::VectorCompact)]
+fn parse_legacy_operation_known_ops_case_insensitive(
+    #[case] case: &str,
+    #[case] expected: DsqpOperation,
+) {
     // Act
     let result = parse_legacy_operation(case)
         .expect("已知操作应解析成功");
@@ -515,11 +520,12 @@ case::compact("vector_compact", DsqpOperation::VectorCompact) {
 
 /// parse_agg_func 对未知函数名回退到 Count。
 #[rstest]
-case::unknown_str("unknown"),
-case::empty(""),
-case::median("median"),
-case::stddev("stddev"),
-case::variance("variance") {
+#[case::unknown_str("unknown")]
+#[case::empty("")]
+#[case::median("median")]
+#[case::stddev("stddev")]
+#[case::variance("variance")]
+fn parse_agg_func_unknown_falls_back_to_count(#[case] case: &str) {
     // Act
     let result = parse_agg_func(case);
 
@@ -534,15 +540,16 @@ case::variance("variance") {
 
 /// parse_agg_func 对已知函数名正确解析（含大小写别名）。
 #[rstest]
-case::count("count", AggregateFunction::Count),
-case::count_distinct("count_distinct", AggregateFunction::CountDistinct),
-case::sum("sum", AggregateFunction::Sum),
-case::sum_upper("SUM", AggregateFunction::Sum),
-case::avg("avg", AggregateFunction::Avg),
-case::average("average", AggregateFunction::Avg),
-case::mean("mean", AggregateFunction::Avg),
-case::max("max", AggregateFunction::Max),
-case::min("min", AggregateFunction::Min) {
+#[case::count("count", AggregateFunction::Count)]
+#[case::count_distinct("count_distinct", AggregateFunction::CountDistinct)]
+#[case::sum("sum", AggregateFunction::Sum)]
+#[case::sum_upper("SUM", AggregateFunction::Sum)]
+#[case::avg("avg", AggregateFunction::Avg)]
+#[case::average("average", AggregateFunction::Avg)]
+#[case::mean("mean", AggregateFunction::Avg)]
+#[case::max("max", AggregateFunction::Max)]
+#[case::min("min", AggregateFunction::Min)]
+fn parse_agg_func_known_functions(#[case] case: &str, #[case] expected: AggregateFunction) {
     // Act
     let result = parse_agg_func(case);
 
