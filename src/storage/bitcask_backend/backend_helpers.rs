@@ -34,7 +34,7 @@ impl BitcaskBackend {
         Ok(txn)
     }
 
-    /// 提交事务：状态校验后 flush 引擎，并清理 snapshot 释放内存。
+    /// 提交事务：状态校验后 flush 引擎，并从事务表移除已结束事务。
     pub(crate) fn commit_impl(&self, txn_id: &str) -> PksResult<()> {
         let mut txns = self
             .transactions
@@ -42,7 +42,7 @@ impl BitcaskBackend {
             .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?;
 
         let txn = txns
-            .get_mut(txn_id)
+            .get(txn_id)
             .ok_or_else(|| PksError::TransactionError(format!("事务 {} 不存在", txn_id)))?;
 
         if txn.status != TransactionStatus::Active {
@@ -55,34 +55,36 @@ impl BitcaskBackend {
         self.engine
             .flush()
             .map_err(|e| PksError::StorageError(e.to_string()))?;
-        txn.status = TransactionStatus::Committed;
-        // H97 修复：commit 后清理 snapshot，避免 snapshot 内存泄漏
-        txn.snapshot.clear();
+        txns.remove(txn_id);
         Ok(())
     }
 
-    /// 回滚事务：遍历快照恢复旧值或删除 insert 类记录，并清理受影响表的 ZoneMap。
+    /// 回滚事务：遍历快照恢复旧值或删除 insert 类记录，并移除已结束事务。
     pub(crate) fn rollback_impl(&self, txn_id: &str) -> PksResult<()> {
-        let mut txns = self
-            .transactions
-            .write()
-            .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?;
+        let snapshot = {
+            let txns = self
+                .transactions
+                .read()
+                .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?;
 
-        let txn = txns
-            .get_mut(txn_id)
-            .ok_or_else(|| PksError::TransactionError(format!("事务 {} 不存在", txn_id)))?;
+            let txn = txns
+                .get(txn_id)
+                .ok_or_else(|| PksError::TransactionError(format!("事务 {} 不存在", txn_id)))?;
 
-        if txn.status != TransactionStatus::Active {
-            return Err(PksError::TransactionError(format!(
-                "事务 {} 状态无效",
-                txn_id
-            )));
-        }
+            if txn.status != TransactionStatus::Active {
+                return Err(PksError::TransactionError(format!(
+                    "事务 {} 状态无效",
+                    txn_id
+                )));
+            }
+
+            txn.snapshot.clone()
+        };
 
         // A63: 收集受影响的表，用于后续清理索引副作用
         let mut affected_tables: HashSet<String> = HashSet::new();
 
-        for (key, bytes) in &txn.snapshot {
+        for (key, bytes) in &snapshot {
             let parts: Vec<&str> = key.split('\x00').collect();
             if parts.len() >= 2 {
                 // A76: insert 快照格式 "insert:{table}\x00{key}" → rollback 时删除该行
@@ -120,9 +122,10 @@ impl BitcaskBackend {
             }
         }
 
-        txn.status = TransactionStatus::RolledBack;
-        // H97 修复：rollback 后清理 snapshot，避免 snapshot 内存泄漏
-        txn.snapshot.clear();
+        self.transactions
+            .write()
+            .map_err(|_| PksError::DatabaseError("事务锁获取失败".into()))?
+            .remove(txn_id);
         Ok(())
     }
 }

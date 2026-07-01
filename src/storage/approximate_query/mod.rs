@@ -15,5 +15,7 @@ mod sampling;
 
 pub use aggregation::{ApproxResult, approx_avg, approx_count, approx_count_distinct, approx_sum};
 pub use sampling::{
-    ApproxParams, SamplingStrategy, calculate_sample_size, uniform_sample, uniform_sample_with_seed,
+    ApproxParams, SamplingStrategy, calculate_sample_size, reservoir_sample,
+    reservoir_sample_with_seed, sample_with_strategy, stratified_sample,
+    stratified_sample_with_seed, uniform_sample, uniform_sample_with_seed,
 };

@@ -220,7 +220,18 @@ impl StorageBackend for BitcaskBackend {
     }
 
     fn set_region_size_mb(&self, mb: u64) -> PksResult<()> {
-        self.engine.set_max_region_bytes(mb * 1024 * 1024);
+        // STORAGE-016 修复：mb * 1024 * 1024 在 mb 较大时溢出 u64。
+        // 用 checked_mul 防止静默回绕。
+        let bytes = mb
+            .checked_mul(1024)
+            .and_then(|v| v.checked_mul(1024))
+            .ok_or_else(|| {
+                crate::error::PksError::ValidationError(format!(
+                    "region_size_mb {} * 1024 * 1024 overflows u64",
+                    mb
+                ))
+            })?;
+        self.engine.set_max_region_bytes(bytes);
         Ok(())
     }
 

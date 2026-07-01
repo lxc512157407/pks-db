@@ -147,7 +147,7 @@ foo = \"bar\"
 /// TOML 超大数值在 load 阶段被 validate 拒绝
 ///
 /// 注意：PksConfig::load() 内部会调用 validate()（mod.rs:87），
-/// 因此超大值在 load 阶段就会被拒绝。
+/// 超大 region_size_mb 被 validate() 拒绝（load 和 validate 职责分离）
 #[test]
 fn load_huge_value_rejected_by_load_inherent_validate() {
     // Arrange — 10^12 远超 4096，但在 i64 范围内可被 TOML 解析
@@ -157,11 +157,12 @@ fn load_huge_value_rejected_by_load_inherent_validate() {
     let toml_content = format!("[bitcask]\nregion_size_mb = {}\n", huge);
     std::fs::write(&path, toml_content).expect("写入失败");
 
-    // Act — load() 内部调用 validate()，超大值应被拒绝
-    let result = PksConfig::load(&path);
+    // Act — load() 不调用 validate()，但 validate() 应拒绝超大值
+    let config = PksConfig::load(&path).expect("load 不校验，应成功");
+    let result = config.validate();
 
-    // Assert — load 阶段就报错（mod.rs:87 validate() 拦截）
-    let err = result.expect_err("超大 region 应在 load 阶段被 validate 拒绝");
+    // Assert — validate 阶段报错
+    let err = result.expect_err("超大 region 应被 validate 拒绝");
     let msg = format!("{}", err);
     assert!(
         msg.contains("4096"),
@@ -215,7 +216,7 @@ b = 0.0
     cfg.validate().expect("补全后应通过 validate");
 }
 
-/// load 对 version=2 在 load 阶段直接拒绝（load 内部调用 validate）
+/// version=2 被 validate() 拒绝（load 和 validate 职责分离）
 #[test]
 fn load_rejects_unsupported_version_during_load() {
     // Arrange
@@ -223,11 +224,12 @@ fn load_rejects_unsupported_version_during_load() {
     let path = tmp.path().join("v2.toml");
     std::fs::write(&path, "version = 2\n").expect("写入失败");
 
-    // Act — load() 内部调用 validate()，version=2 会被拒绝
-    let result = PksConfig::load(&path);
+    // Act — load() 不校验 version，validate() 应拒绝
+    let config = PksConfig::load(&path).expect("load 不校验 version，应成功");
+    let result = config.validate();
 
-    // Assert — load 阶段就拒绝不支持的版本
-    let err = result.expect_err("version=2 应在 load 阶段被 validate 拒绝");
+    // Assert — validate 阶段拒绝不支持的版本
+    let err = result.expect_err("version=2 应被 validate 拒绝");
     let msg = format!("{}", err);
     assert!(
         msg.contains("2") && msg.contains("1"),

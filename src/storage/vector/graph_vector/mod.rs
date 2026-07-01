@@ -6,7 +6,7 @@ mod graph_vector_helpers;
 
 use std::collections::HashMap;
 
-use super::distance::{DistanceMetric, distance};
+use super::distance::DistanceMetric;
 use super::hnsw::VectorId;
 use graph_vector_helpers::{
     binary_search_join, collect_lsh_candidates, finite_distance, graph_traversal_bfs,

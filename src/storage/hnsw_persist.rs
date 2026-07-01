@@ -30,18 +30,49 @@ use std::path::Path;
 
 /// 向量加载结果：(向量列表, 维度, 距离度量)
 type VectorLoadResult = (Vec<(u64, Vec<f32>)>, usize, DistanceMetric);
+/// HNSW 加载结果：(向量列表, 完整配置)
+type HnswLoadResult = (Vec<(u64, Vec<f32>)>, HnswConfig);
 
-/// 将 HNSW 索引保存到文件（向量数据 + 配置，加载时重建图）
+const VEC_FORMAT_VERSION_BASIC: u32 = 1;
+const VEC_FORMAT_VERSION_CONFIG: u32 = 2;
+
+fn metric_to_u32(metric: DistanceMetric) -> u32 {
+    match metric {
+        DistanceMetric::Cosine => 0,
+        DistanceMetric::L2 => 1,
+        DistanceMetric::InnerProduct => 2,
+    }
+}
+
+fn metric_from_u32(value: u32) -> io::Result<DistanceMetric> {
+    match value {
+        0 => Ok(DistanceMetric::Cosine),
+        1 => Ok(DistanceMetric::L2),
+        2 => Ok(DistanceMetric::InnerProduct),
+        _ => Err(io::Error::new(io::ErrorKind::InvalidData, "Unknown metric")),
+    }
+}
+
+fn usize_to_u32(name: &str, value: usize) -> io::Result<u32> {
+    u32::try_from(value).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{name} value {value} exceeds u32::MAX"),
+        )
+    })
+}
+
+/// 将 HNSW 索引保存到文件（向量数据 + 完整配置，加载时重建图）
 pub fn save_hnsw(index: &HnswIndex, path: &Path) -> io::Result<()> {
     let cfg = index.config();
     let vectors = index.snapshot();
-    save_vectors(&vectors, cfg.dim, cfg.metric, path)
+    save_vectors_with_config(&vectors, cfg, path)
 }
 
-/// 从文件加载 HNSW 索引（读取向量数据后重建图）
+/// 从文件加载 HNSW 索引（读取向量数据和完整配置后重建图）
 pub fn load_hnsw(path: &Path) -> io::Result<HnswIndex> {
-    let (vectors, dim, metric) = load_vectors(path)?;
-    Ok(rebuild_hnsw_from_vectors(&vectors, dim, metric))
+    let (vectors, config) = load_vectors_with_config(path)?;
+    Ok(rebuild_hnsw_from_vectors_with_config(&vectors, config))
 }
 
 // ── 备用方案：基于向量数据的 HNSW 重建 ──
@@ -65,26 +96,53 @@ pub fn save_vectors(
     let mut w = BufWriter::new(file);
 
     w.write_all(b"VEC0")?;
-    w.write_all(&1u32.to_le_bytes())?;
-    w.write_all(&(dim as u32).to_le_bytes())?;
-    w.write_all(
-        &(match metric {
-            DistanceMetric::Cosine => 0u32,
-            DistanceMetric::L2 => 1u32,
-            DistanceMetric::InnerProduct => 2u32,
-        })
-        .to_le_bytes(),
-    )?;
-    w.write_all(&(vectors.len() as u32).to_le_bytes())?;
+    w.write_all(&VEC_FORMAT_VERSION_BASIC.to_le_bytes())?;
+    w.write_all(&usize_to_u32("dim", dim)?.to_le_bytes())?;
+    w.write_all(&metric_to_u32(metric).to_le_bytes())?;
+    w.write_all(&usize_to_u32("vector count", vectors.len())?.to_le_bytes())?;
+    write_vector_rows(&mut w, vectors)?;
+    w.flush()?;
+    Ok(())
+}
 
+/// 保存向量数据列表和完整 HNSW 配置。
+pub fn save_vectors_with_config(
+    vectors: &[(u64, Vec<f32>)],
+    config: &HnswConfig,
+    path: &Path,
+) -> io::Result<()> {
+    let file = std::fs::File::create(path)?;
+    let mut w = BufWriter::new(file);
+
+    w.write_all(b"VEC0")?;
+    w.write_all(&VEC_FORMAT_VERSION_CONFIG.to_le_bytes())?;
+    write_hnsw_config(&mut w, config)?;
+    w.write_all(&usize_to_u32("vector count", vectors.len())?.to_le_bytes())?;
+    write_vector_rows(&mut w, vectors)?;
+    w.flush()?;
+    Ok(())
+}
+
+fn write_hnsw_config(w: &mut impl Write, config: &HnswConfig) -> io::Result<()> {
+    w.write_all(&usize_to_u32("dim", config.dim)?.to_le_bytes())?;
+    w.write_all(&metric_to_u32(config.metric).to_le_bytes())?;
+    w.write_all(&usize_to_u32("m", config.m)?.to_le_bytes())?;
+    w.write_all(&usize_to_u32("m0", config.m0)?.to_le_bytes())?;
+    w.write_all(&usize_to_u32("ef_construction", config.ef_construction)?.to_le_bytes())?;
+    w.write_all(&usize_to_u32("ef_search", config.ef_search)?.to_le_bytes())?;
+    w.write_all(&config.level_mult.to_le_bytes())?;
+    w.write_all(&usize_to_u32("pq_m", config.pq_m)?.to_le_bytes())?;
+    w.write_all(&usize_to_u32("search_patience", config.search_patience)?.to_le_bytes())?;
+    Ok(())
+}
+
+fn write_vector_rows(w: &mut impl Write, vectors: &[(u64, Vec<f32>)]) -> io::Result<()> {
     for (id, vec) in vectors {
         w.write_all(&id.to_le_bytes())?;
         for &v in vec {
             w.write_all(&v.to_le_bytes())?;
         }
     }
-
-    w.flush()?;
     Ok(())
 }
 
@@ -104,22 +162,133 @@ pub fn load_vectors(path: &Path) -> io::Result<VectorLoadResult> {
 
     let mut buf4 = [0u8; 4];
     r.read_exact(&mut buf4)?;
-    let _version = u32::from_le_bytes(buf4);
+    let version = u32::from_le_bytes(buf4);
 
-    r.read_exact(&mut buf4)?;
-    let dim = u32::from_le_bytes(buf4) as usize;
-
-    r.read_exact(&mut buf4)?;
-    let metric = match u32::from_le_bytes(buf4) {
-        0 => DistanceMetric::Cosine,
-        1 => DistanceMetric::L2,
-        2 => DistanceMetric::InnerProduct,
-        _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "Unknown metric")),
+    let (dim, metric, count) = match version {
+        VEC_FORMAT_VERSION_BASIC => read_basic_header(&mut r, &mut buf4)?,
+        VEC_FORMAT_VERSION_CONFIG => {
+            let config = read_hnsw_config(&mut r, &mut buf4)?;
+            r.read_exact(&mut buf4)?;
+            let count = u32::from_le_bytes(buf4) as usize;
+            return read_vector_rows(&mut r, config.dim, count)
+                .map(|vectors| (vectors, config.dim, config.metric));
+        }
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Unknown VEC0 version",
+            ));
+        }
     };
 
-    r.read_exact(&mut buf4)?;
-    let count = u32::from_le_bytes(buf4) as usize;
+    read_vector_rows(&mut r, dim, count).map(|vectors| (vectors, dim, metric))
+}
 
+/// 加载向量数据列表和完整 HNSW 配置，兼容 v1 文件。
+pub fn load_vectors_with_config(path: &Path) -> io::Result<HnswLoadResult> {
+    let file = std::fs::File::open(path)?;
+    let mut r = BufReader::new(file);
+
+    let mut magic = [0u8; 4];
+    r.read_exact(&mut magic)?;
+    if &magic != b"VEC0" {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Invalid VEC0 magic",
+        ));
+    }
+
+    let mut buf4 = [0u8; 4];
+    r.read_exact(&mut buf4)?;
+    let version = u32::from_le_bytes(buf4);
+
+    match version {
+        VEC_FORMAT_VERSION_BASIC => {
+            let (dim, metric, count) = read_basic_header(&mut r, &mut buf4)?;
+            let vectors = read_vector_rows(&mut r, dim, count)?;
+            let config = HnswConfig {
+                dim,
+                metric,
+                ..HnswConfig::default()
+            };
+            Ok((vectors, config))
+        }
+        VEC_FORMAT_VERSION_CONFIG => {
+            let config = read_hnsw_config(&mut r, &mut buf4)?;
+            r.read_exact(&mut buf4)?;
+            let count = u32::from_le_bytes(buf4) as usize;
+            let vectors = read_vector_rows(&mut r, config.dim, count)?;
+            Ok((vectors, config))
+        }
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Unknown VEC0 version",
+        )),
+    }
+}
+
+fn read_basic_header(
+    r: &mut impl Read,
+    buf4: &mut [u8; 4],
+) -> io::Result<(usize, DistanceMetric, usize)> {
+    r.read_exact(buf4)?;
+    let dim = u32::from_le_bytes(*buf4) as usize;
+
+    r.read_exact(buf4)?;
+    let metric = metric_from_u32(u32::from_le_bytes(*buf4))?;
+
+    r.read_exact(buf4)?;
+    let count = u32::from_le_bytes(*buf4) as usize;
+    Ok((dim, metric, count))
+}
+
+fn read_hnsw_config(r: &mut impl Read, buf4: &mut [u8; 4]) -> io::Result<HnswConfig> {
+    r.read_exact(buf4)?;
+    let dim = u32::from_le_bytes(*buf4) as usize;
+
+    r.read_exact(buf4)?;
+    let metric = metric_from_u32(u32::from_le_bytes(*buf4))?;
+
+    r.read_exact(buf4)?;
+    let m = u32::from_le_bytes(*buf4) as usize;
+
+    r.read_exact(buf4)?;
+    let m0 = u32::from_le_bytes(*buf4) as usize;
+
+    r.read_exact(buf4)?;
+    let ef_construction = u32::from_le_bytes(*buf4) as usize;
+
+    r.read_exact(buf4)?;
+    let ef_search = u32::from_le_bytes(*buf4) as usize;
+
+    let mut buf8 = [0u8; 8];
+    r.read_exact(&mut buf8)?;
+    let level_mult = f64::from_le_bytes(buf8);
+
+    r.read_exact(buf4)?;
+    let pq_m = u32::from_le_bytes(*buf4) as usize;
+
+    r.read_exact(buf4)?;
+    let search_patience = u32::from_le_bytes(*buf4) as usize;
+
+    Ok(HnswConfig {
+        m,
+        m0,
+        ef_construction,
+        ef_search,
+        level_mult,
+        metric,
+        dim,
+        pq_m,
+        search_patience,
+    })
+}
+
+fn read_vector_rows(
+    r: &mut impl Read,
+    dim: usize,
+    count: usize,
+) -> io::Result<Vec<(u64, Vec<f32>)>> {
     let mut vectors = Vec::with_capacity(count);
     let mut buf8 = [0u8; 8];
     for _ in 0..count {
@@ -134,7 +303,7 @@ pub fn load_vectors(path: &Path) -> io::Result<VectorLoadResult> {
         vectors.push((id, vec));
     }
 
-    Ok((vectors, dim, metric))
+    Ok(vectors)
 }
 
 /// 从保存的向量数据重建 HNSW 索引
@@ -148,6 +317,14 @@ pub fn rebuild_hnsw_from_vectors(
         metric,
         ..HnswConfig::default()
     };
+    rebuild_hnsw_from_vectors_with_config(vectors, config)
+}
+
+/// 从保存的向量数据和完整配置重建 HNSW 索引。
+pub fn rebuild_hnsw_from_vectors_with_config(
+    vectors: &[(u64, Vec<f32>)],
+    config: HnswConfig,
+) -> HnswIndex {
     let mut index = HnswIndex::new(config);
     for (id, vec) in vectors {
         index.insert(*id, vec.clone());

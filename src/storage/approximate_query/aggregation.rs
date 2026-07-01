@@ -131,7 +131,11 @@ pub fn approx_count(data: &[serde_json::Value], params: &ApproxParams) -> Approx
     // 执行均匀采样（与 approx_sum/approx_avg 一致，复用 sampling 基础设施）。
     // 对 COUNT 来说样本元素值不参与点估计（均匀采样下点估计即 total），
     // 但采样行为本身限定了结果的置信区间。
-    let _sample = uniform_sample(data, sample_size);
+    //
+    // 注意：COUNT 的点估计恒为 total（均匀采样下每个元素等概率入样，总数已知），
+    // 方差公式 total*(1-p)/p 仅依赖采样率 p = sample_size/total，
+    // 无需实际抽取样本数据，故此处不再调用 uniform_sample（原先分配了
+    // sample_size 个 Value 的 Vec 却从未使用，属纯内存浪费）。
     let sampling_rate = sample_size as f64 / total as f64;
 
     // 均匀采样下计数的估计方差 ≈ total * (1 - p) / p

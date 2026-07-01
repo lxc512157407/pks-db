@@ -5,8 +5,10 @@
 //! - rebuild_hnsw_from_vectors 重建后检索自身为最近邻
 //! - 50 条向量的 save → load → rebuild → search 端到端路径
 
-use pks_db::storage::hnsw_persist::{load_vectors, rebuild_hnsw_from_vectors, save_vectors};
-use pks_db::storage::vector::DistanceMetric;
+use pks_db::storage::hnsw_persist::{
+    load_hnsw, load_vectors, rebuild_hnsw_from_vectors, save_hnsw, save_vectors,
+};
+use pks_db::storage::vector::{DistanceMetric, HnswConfig, HnswIndex};
 use tempfile::TempDir;
 
 /// save/load 向量往返：维度、度量、数量与首条向量均应一致
@@ -80,4 +82,40 @@ fn hnsw_persist_save_load_rebuild_roundtrip_50_vectors() {
         "closest dist should be near 0, got {}",
         results[0].1
     );
+}
+
+/// save_hnsw/load_hnsw 应保留完整 HnswConfig，而不是只恢复 dim/metric。
+#[test]
+fn hnsw_persist_save_load_hnsw_preserves_full_config() {
+    let dir = TempDir::new().expect("创建临时目录失败");
+    let path = dir.path().join("full_config.hnsw");
+    let config = HnswConfig {
+        m: 7,
+        m0: 11,
+        ef_construction: 31,
+        ef_search: 17,
+        level_mult: 0.42,
+        metric: DistanceMetric::L2,
+        dim: 3,
+        pq_m: 2,
+        search_patience: 9,
+    };
+    let mut index = HnswIndex::new(config.clone());
+    index.insert(10, vec![1.0, 0.0, 0.0]);
+    index.insert(20, vec![0.0, 1.0, 0.0]);
+
+    save_hnsw(&index, &path).expect("保存 HNSW 失败");
+    let loaded = load_hnsw(&path).expect("加载 HNSW 失败");
+    let loaded_config = loaded.config();
+
+    assert_eq!(loaded_config.m, config.m);
+    assert_eq!(loaded_config.m0, config.m0);
+    assert_eq!(loaded_config.ef_construction, config.ef_construction);
+    assert_eq!(loaded_config.ef_search, config.ef_search);
+    assert_eq!(loaded_config.level_mult, config.level_mult);
+    assert_eq!(loaded_config.metric, config.metric);
+    assert_eq!(loaded_config.dim, config.dim);
+    assert_eq!(loaded_config.pq_m, config.pq_m);
+    assert_eq!(loaded_config.search_patience, config.search_patience);
+    assert_eq!(loaded.len(), 2);
 }

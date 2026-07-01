@@ -38,17 +38,8 @@ pub(crate) fn verify_with_precomputed_p(
     }
     let curve = Sm9Curve::params();
 
-    // 2. t = g^h，其中 g=e(P1,Ppub) 可由 master/session 缓存提供。
-    //
-    // 踩坑记录 / 性能瓶颈：这里的 `g^h` 走 `Fp12::pow`（field/fp12.rs），是 naive 的
-    // 256-bit square-and-multiply，且用 *通用* Fp12 mul/sqr（未走 cyclotomic 优化），
-    // 单次约 256 次 Fp12-sqr + 128 次 Fp12-mul ≈ 3ms —— 是验签非配对部分的主要开销，
-    // 比 `e(S,P)` 配对本身（~2.6ms）还重。
-    //
-    // 捷径 A（multi-miller，见 [`verify_with_multi_miller`]）正是为了干掉这个 `g^h`：
-    // 用双线性性把 `g^h = e(P1,Ppub)^h` 改写为 `e([h]P1,Ppub)`，与 `e(S,P)` 合并进
-    // 一次 multi-miller + 一次 final exp。本函数保留作为对照/回退路径。
-    let t = g_precomp.pow(&sig.h);
+    // 2. t = g^h，其中 h 是签名里的公开挑战值，可走 Montgomery cyclotomic GT 幂。
+    let t = super::pairing::gt_pow_mont(g_precomp, &sig.h);
 
     // 5. u = e(S, P) — S ∈ G1, P ∈ G2。
     // 踩坑记录：这里仍然做完整 pairing + final exponentiation；g.md 中提到的

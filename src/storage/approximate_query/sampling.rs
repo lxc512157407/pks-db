@@ -5,6 +5,7 @@
 //! 实现成熟度: [Partial]
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -110,6 +111,178 @@ pub fn uniform_sample_with_seed(
         }
     }
     result
+}
+
+// =====================================================================
+// 水塘采样（Reservoir Sampling）— Algorithm R (Vitter 1985)
+// 单次遍历 O(n) 从未知大小数据流中等概率抽取 k 个样本，
+// 每个元素入样概率均为 k/n。适用于流式 / 大数据集。
+// =====================================================================
+
+/// 水塘采样，使用时间戳种子（不可复现）
+pub fn reservoir_sample(data: &[serde_json::Value], sample_size: usize) -> Vec<serde_json::Value> {
+    reservoir_sample_with_seed(data, sample_size, fresh_sample_seed())
+}
+
+/// 水塘采样，指定种子（可复现，供测试使用）
+#[doc(hidden)]
+pub fn reservoir_sample_with_seed(
+    data: &[serde_json::Value],
+    sample_size: usize,
+    mut seed: u64,
+) -> Vec<serde_json::Value> {
+    let total = data.len();
+    // k=0 或空数据 → 返回空（与 uniform 的"不采样"语义不同，
+    // reservoir 的 k=0 表示明确要求零个样本）
+    if sample_size == 0 || total == 0 {
+        return Vec::new();
+    }
+    // 数据量 <= 水塘大小 → 全部入样
+    if total <= sample_size {
+        return data.to_vec();
+    }
+
+    // Algorithm R：前 k 个直接填入水塘，第 i>k 个以 k/i 概率随机替换
+    let mut reservoir: Vec<serde_json::Value> = data[..sample_size].to_vec();
+    for i in sample_size..total {
+        seed = splitmix64(seed);
+        // j ∈ [0, i]（含 i），i 从 sample_size 开始，对应 0-based 元素索引
+        let j = (seed % (i as u64 + 1)) as usize;
+        if j < sample_size {
+            reservoir[j] = data[i].clone();
+        }
+    }
+    reservoir
+}
+
+// =====================================================================
+// 分层采样（Stratified Sampling）
+// 按 field 字段值将数据分层，各层按比例均匀采样（最大余数法分配配额）。
+// 适用于数据有明显分组特征、需保证各组均有代表的场景。
+// =====================================================================
+
+/// 分层采样，使用时间戳种子（不可复现）
+pub fn stratified_sample(
+    data: &[serde_json::Value],
+    sample_size: usize,
+    field: &str,
+) -> Vec<serde_json::Value> {
+    stratified_sample_with_seed(data, sample_size, field, fresh_sample_seed())
+}
+
+/// 最大余数法分配各层配额
+/// 先按精确比例 floor 取整，再将剩余配额按小数部分从大到小补足。
+fn allocate_strata_quotas(
+    strata: &BTreeMap<String, Vec<usize>>,
+    sample_size: usize,
+    total: usize,
+) -> Vec<(String, usize)> {
+    let mut quotas: Vec<(String, usize)> = Vec::with_capacity(strata.len());
+    let mut remainders: Vec<(usize, f64)> = Vec::with_capacity(strata.len());
+    let mut allocated = 0usize;
+
+    for (i, (key, indices)) in strata.iter().enumerate() {
+        let exact = sample_size as f64 * indices.len() as f64 / total as f64;
+        let floor = exact.floor() as usize;
+        // 配额不得超过该层实际大小
+        let clamped = floor.min(indices.len());
+        quotas.push((key.clone(), clamped));
+        allocated += clamped;
+        remainders.push((i, exact - floor));
+    }
+
+    // 剩余配额按小数部分从大到小逐一补足
+    let mut leftover = sample_size.saturating_sub(allocated);
+    remainders.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    for &(i, _) in &remainders {
+        if leftover == 0 {
+            break;
+        }
+        let stratum_size = strata[&quotas[i].0].len();
+        if quotas[i].1 < stratum_size {
+            quotas[i].1 += 1;
+            leftover -= 1;
+        }
+    }
+    quotas
+}
+
+/// 分层采样，指定种子（可复现，供测试使用）
+#[doc(hidden)]
+pub fn stratified_sample_with_seed(
+    data: &[serde_json::Value],
+    sample_size: usize,
+    field: &str,
+    mut seed: u64,
+) -> Vec<serde_json::Value> {
+    let total = data.len();
+    if sample_size == 0 || total == 0 {
+        return Vec::new();
+    }
+    if total <= sample_size {
+        return data.to_vec();
+    }
+
+    // 按字段值分层（BTreeMap 保证遍历顺序确定，同种子可复现）
+    let mut strata: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (idx, item) in data.iter().enumerate() {
+        let key = item
+            .get(field)
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "__missing__".into());
+        strata.entry(key).or_default().push(idx);
+    }
+    // 单层时分层无意义，回退均匀采样
+    if strata.len() <= 1 {
+        return uniform_sample_with_seed(data, sample_size, seed);
+    }
+
+    // 最大余数法分配各层配额
+    let quotas = allocate_strata_quotas(&strata, sample_size, total);
+
+    // 各层内部 systematic 采样
+    let mut result = Vec::with_capacity(sample_size);
+    for (key, quota) in &quotas {
+        let indices = &strata[key];
+        if *quota == 0 || indices.is_empty() {
+            continue;
+        }
+        let q = (*quota).min(indices.len());
+        let step = (indices.len() / q).max(1);
+        for j in 0..q {
+            seed = splitmix64(seed);
+            let offset = (seed as usize) % step;
+            let local_idx = (j * step + offset).min(indices.len() - 1);
+            result.push(data[indices[local_idx]].clone());
+        }
+    }
+    result
+}
+
+// =====================================================================
+// 策略调度器 — 根据 SamplingStrategy 枚举自动路由到对应采样算法
+// =====================================================================
+
+/// 按指定策略执行采样
+///
+/// - `Uniform` → 均匀采样
+/// - `Reservoir` → 水塘采样
+/// - `Stratified` → 分层采样（需提供 `stratify_field`，否则回退均匀）
+pub fn sample_with_strategy(
+    data: &[serde_json::Value],
+    sample_size: usize,
+    strategy: &SamplingStrategy,
+    stratify_field: Option<&str>,
+) -> Vec<serde_json::Value> {
+    match strategy {
+        SamplingStrategy::Uniform => uniform_sample(data, sample_size),
+        SamplingStrategy::Reservoir => reservoir_sample(data, sample_size),
+        SamplingStrategy::Stratified => match stratify_field {
+            Some(field) => stratified_sample(data, sample_size, field),
+            // 无分层字段时回退均匀采样（安全降级）
+            None => uniform_sample(data, sample_size),
+        },
+    }
 }
 
 fn fresh_sample_seed() -> u64 {

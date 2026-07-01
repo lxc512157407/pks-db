@@ -73,7 +73,7 @@ pub fn bench_verify_pairing_mont(
 
 /// 最终幂指数 Montgomery 域版本（测试可见，铁律17 方案2）
 #[doc(hidden)]
-pub use final_exp_mont::final_exponentiation_from_mont;
+pub use final_exp_mont::{final_exponentiation_from_mont, gt_pow_mont};
 /// G2 Frobenius 映射（测试可见，铁律17 方案2）
 #[doc(hidden)]
 pub use frobenius::{g2_frobenius_p, g2_frobenius_p2_neg};
