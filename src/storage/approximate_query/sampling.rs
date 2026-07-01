@@ -188,7 +188,7 @@ fn allocate_strata_quotas(
         let clamped = floor.min(indices.len());
         quotas.push((key.clone(), clamped));
         allocated += clamped;
-        remainders.push((i, exact - floor));
+        remainders.push((i, exact - clamped as f64));
     }
 
     // 剩余配额按小数部分从大到小逐一补足
