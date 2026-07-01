@@ -111,13 +111,14 @@ fn fingerprint_concrete_differs_but_pattern_stable_across_values() {
     fa.insert("age".to_string(), json!({"$gt": 18}));
     let mut fb = HashMap::new();
     fb.insert("age".to_string(), json!({"$gt": 81}));
-    let empty = HashMap::new();
+    let empty_filters: HashMap<String, serde_json::Value> = HashMap::new();
+    let empty_fields: HashMap<String, Vec<String>> = HashMap::new();
 
     // Act
-    let concrete_a = fingerprint("select", "users", &fa, &empty);
-    let concrete_b = fingerprint("select", "users", &fb, &empty);
-    let pattern_a = pattern_fingerprint("select", "users", &fa, &empty);
-    let pattern_b = pattern_fingerprint("select", "users", &fb, &empty);
+    let concrete_a = fingerprint("select", "users", &fa, &empty_fields);
+    let concrete_b = fingerprint("select", "users", &fb, &empty_fields);
+    let pattern_a = pattern_fingerprint("select", "users", &fa, &empty_fields);
+    let pattern_b = pattern_fingerprint("select", "users", &fb, &empty_fields);
 
     // Assert — 值精确指纹因值不同而不同；模式指纹因结构相同而相同
     assert_ne!(
@@ -138,11 +139,12 @@ fn fingerprint_concrete_differs_but_pattern_stable_across_values() {
 #[case("DELETE")]
 fn fingerprint_changes_with_operation(#[case] op: &str) {
     // Arrange — 基准 operation 为 "select"
-    let empty = HashMap::new();
-    let baseline = fingerprint("select", "t", &empty, &empty);
+    let empty_filters: HashMap<String, serde_json::Value> = HashMap::new();
+    let empty_fields: HashMap<String, Vec<String>> = HashMap::new();
+    let baseline = fingerprint("select", "t", &empty_filters, &empty_fields);
 
     // Act
-    let fp = fingerprint(op, "t", &empty, &empty);
+    let fp = fingerprint(op, "t", &empty_filters, &empty_fields);
 
     // Assert — 与基准不同的 operation 应产生不同指纹
     if op != "select" {
@@ -156,11 +158,12 @@ fn fingerprint_changes_with_operation(#[case] op: &str) {
 #[test]
 fn fingerprint_changes_with_table() {
     // Arrange
-    let empty = HashMap::new();
-    let fp_a = fingerprint("select", "users", &empty, &empty);
+    let empty_filters: HashMap<String, serde_json::Value> = HashMap::new();
+    let empty_fields: HashMap<String, Vec<String>> = HashMap::new();
+    let fp_a = fingerprint("select", "users", &empty_filters, &empty_fields);
 
     // Act
-    let fp_b = fingerprint("select", "orders", &empty, &empty);
+    let fp_b = fingerprint("select", "orders", &empty_filters, &empty_fields);
 
     // Assert
     assert_ne!(fp_a, fp_b, "不同 table 应产生不同 fingerprint");
@@ -174,11 +177,12 @@ fn fingerprint_fields_change_alters_hash_and_order_independent() {
     fa.insert("users".to_string(), vec!["name".to_string(), "age".to_string()]);
     let mut fb = HashMap::new();
     fb.insert("users".to_string(), vec!["age".to_string(), "name".to_string()]);
-    let empty = HashMap::new();
+    let empty_filters: HashMap<String, serde_json::Value> = HashMap::new();
+    let empty_fields: HashMap<String, Vec<String>> = HashMap::new();
 
     // Act
-    let fp_ordered = fingerprint("select", "t", &empty, &fa);
-    let fp_reversed = fingerprint("select", "t", &empty, &fb);
+    let fp_ordered = fingerprint("select", "t", &empty_filters, &fa);
+    let fp_reversed = fingerprint("select", "t", &empty_filters, &fb);
 
     // Assert — 字段内部排序，顺序无关 → 相同指纹
     assert_eq!(
@@ -189,7 +193,7 @@ fn fingerprint_fields_change_alters_hash_and_order_independent() {
     // 不同字段集应产生不同指纹
     let mut fc = HashMap::new();
     fc.insert("users".to_string(), vec!["name".to_string()]);
-    let fp_diff = fingerprint("select", "t", &empty, &fc);
+    let fp_diff = fingerprint("select", "t", &empty_filters, &fc);
     assert_ne!(fp_ordered, fp_diff, "不同字段集应产生不同 fingerprint");
 }
 
@@ -228,7 +232,8 @@ proptest! {
         // Arrange — 两种切法：切点 mid 与 mid-1，产生相同拼接 body 但长度前缀不同
         let mid = body.len() / 2;
         let mid = mid.max(2).min(body.len() - 1);
-        let empty = HashMap::new();
+        let empty_filters: HashMap<String, serde_json::Value> = HashMap::new();
+    let empty_fields: HashMap<String, Vec<String>> = HashMap::new();
 
         let op_a = &body[..mid];
         let table_a = &body[mid..];
@@ -236,8 +241,8 @@ proptest! {
         let table_b = &body[mid - 1..];
 
         // Act
-        let fa = fingerprint(op_a, table_a, &empty, &empty);
-        let fb = fingerprint(op_b, table_b, &empty, &empty);
+        let fa = fingerprint(op_a, table_a, &empty_filters, &empty_fields);
+        let fb = fingerprint(op_b, table_b, &empty_filters, &empty_fields);
 
         // Assert — 长度前缀保证不同切法 → 不同指纹
         prop_assert_ne!(
