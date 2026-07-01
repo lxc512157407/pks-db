@@ -81,6 +81,33 @@
 
 ---
 
+## 阶段 2 深度加固批量完成（铁律 29：边界值 + 异常值测试）— 增补批次
+
+**完成日期：2026-06-30**
+
+本次为 6 个核心模块组增补了更细粒度的边界+异常测试文件，聚焦 test-quality-hardening 步骤 B（边界盲区）和步骤 G（错误路径深度断言）。所有测试均遵循铁律 16/17 规范。
+
+| 模块组 | 测试文件 | 测试数 | 覆盖内容 | 阶段 |
+|--------|---------|--------|---------|------|
+| protocol/validate | `protocol_validate_boundary_tests.rs` | 27 | limit=0/1/MAX/MAX+1/u64::MAX、offset 边界、嵌套深度 4 vs 5、节点数 100k 边界、Aggregate 缺 spec、data payload 16MB 边界、Metrics/Backup/Restore 无 table | 阶段 1-2 完成 |
+| protocol/filter | `protocol_filter_boundary_tests.rs` | 28 | 递归深度 31/32/33、总条件数 9999/10000/10001、$gt 非数字降级、$between 0/1/3 元素、$or/$and/$nor 非 Array 回退、$not 非 Object、未知算子 | 阶段 1-2 完成 |
+| protocol/operation | `protocol_operation_boundary_tests.rs` | — | DsqpOperation 66 变体 serde rename/alias、Display 一致性、all_operation_names 完整性 | 阶段 1-2 完成 |
+| protocol/response_error | `protocol_response_error_boundary_tests.rs` | 27 | DsqpErrorCode 38 变体 as_str/retryable、Unknown 原值保留、serde 双向、DsqpError 构造/Display/retryable、Suggestion skip_serializing | 阶段 1-2 完成 |
+| crypto/big_int | `crypto_bigint_boundary_tests.rs` | — | U256/U512 ZERO/ONE、add_mod256 溢出回绕、sub_mod256 借位、xor/and 位运算、rotl32 边界、Zeroize 清零 | 阶段 1-2 完成 |
+| crypto/sm3+sm4 | `crypto_sm34_boundary_tests.rs` | 20 | SM3 空输入/1字节/55/56/63/64/65 字节 padding 边界、流式=一次性、10MB 不 panic；SM4 GB/T KAT、全 0/全 FF 密钥明文、加解密往返、Zeroize trait | 阶段 1-2 完成 |
+| crypto/field Fp | `crypto_fp_boundary_tests.rs` | 33 | Fp zero/one/add/sub/mul/sqr/neg 模 7 边界、(p-1)+1=0 回绕、0-1=p-1 负回绕、群公理闭环 | 阶段 1-2 完成 |
+| storage/bitmap+zonemap | `storage_bitmap_zonemap_boundary_tests.rs` | 30 | Bitmap bit 0/63/64/65535、跨 word、and/or/not(0/64/65)、iter_set 升序；ZoneMap may_contain 边界包含、overlaps_range 相交/相切/反向 | 阶段 1-2 完成 |
+| storage/bloom+codec | `storage_bloom_codec_boundary_tests.rs` | 29 | BloomFilter new(0/1/MAX)、fp_rate clamp、from_raw(num_bits=0) #36 FIX、insert 空切片、serde 往返；pks_codec serialize/deserialize 往返、空/非法字节、cursor 消费字节数 | 阶段 1-2 完成 |
+| config | `config_boundary_tests.rs` | 29 | version=0/2/MAX、region_size_mb=0/4096/4097、hnsw.m=0、bm25 边界、TOML 非法语法/类型不匹配/空文件、save+load 往返 | 阶段 1-2 完成 |
+| executor CRUD | `executor_crud_boundary_tests.rs` | 20 | insert 空/单条/批量/TTL、upsert inserted vs updated、delete 不存在表/空表/无 filters、select 不存在表/空表/limit 边界/分页 | 阶段 1-2 完成 |
+| cache + mcp | `cache_mcp_boundary_tests.rs` | — | row_cache get/put/invalidate、result_cache、plan_cache、mcp 路由边界 | 阶段 1-2 完成 |
+
+**本次增补批次总计：270+ 个边界+异常测试，全部通过 ✅**
+
+> 注：protocol/* 模块按铁律 29 仍需走阶段 3（变异验证 ≥90%）+ 阶段 4（fuzz），当前标记为"阶段 1-2 完成，待变异+fuzz"。
+
+---
+
 ## 补充优先级清单（2026-06-28 全局实测 vs 文档记录）
 
 > 以下 131 个模块在文档中标记为「已完成」，但 2026-06-28 全局全量测试批次实测 line 覆盖率 < 90%。按实测值升序排列，作为补充测试的工作单。
@@ -826,3 +853,19 @@ $r=& $llvm export -instr-profile='D:\pks-tmp\cov-target\llvm-cov-target\pks-db.p
 - 多 `-object` 会触发 mismatched data 导致空报告；单个 lib/测试二进制（链接完整 rlib）即可映射全 crate 覆盖。
 - PowerShell `Out-File` 到 `D:\pks-tmp` 可能被 IDE 沙箱拒绝（PathNotAllowed），改用 `[System.IO.File]::WriteAllText` 绕过。
 - `llvm-cov report` 输出重定向到文件（`>`）可能只写表头无数据，但输出到控制台正常；捕获到变量后用 `[System.IO.File]::WriteAllText` 写盘可靠。
+
+---
+
+## 阶段 2 深度加固：边界值 + 异常值批量补充（2026-06-30）
+
+> 铁律 29 阶段 2 — test-quality-hardening 步骤 B（补关键边界盲区）+ 步骤 G（补错误路径深断言）
+
+| 测试文件 | 目标模块 | 测试数 | 状态 | 加固内容 |
+|---------|---------|--------|------|---------|
+| tests/protocol_boundary_exception_tests.rs | src/protocol/* (validate/filter/operation) | 64+2 rstest | ✅ 阶段 2 边界+异常 已补充 — 2026-06-30 | limit/offset 边界(0/1/MAX/u64::MAX), 嵌套深度(0/4/5层), 节点数(100k/100k+1), data payload(16MB边界), 空table, Aggregate缺spec, 过滤器运算符全覆盖, 错误路径深断言 |
+| tests/crypto_boundary_exception_tests.rs | src/crypto/* (U256/Fp/SM3/SM4-GCM) | 74 | ✅ 阶段 2 边界+异常 已补充 — 2026-06-30 | U256 数学边界(0/1/MAX/溢出/inv_mod(0)), Fp 零元/幺元/p-1, SM3 长度边界(0/63/64/65字节), SM4-GCM 密钥/nonce/AAD边界, rstest参数化 |
+| tests/storage_core_boundary_exception_tests.rs | src/storage/* (Bitmap/AerisFilter/ZoneMap/Bloom) | 52 | ✅ 阶段 2 边界+异常 已补充 — 2026-06-30 | Bitmap pos边界(0/63/64/65535/超界), 空满/AND/OR/not, ZoneMap min/max/重叠, Bloom 大小/哈希边界, rstest参数化 |
+| tests/config_boundary_exception_tests.rs | src/config/* (PksConfig/validate/merge) | 23 | ✅ 阶段 2 边界+异常 已补充 — 2026-06-30 | version(0/1/2/MAX), region_size_mb(0/4096/超界), hnsw.m(0/512/513), bm25(k1<=0/b超界), merge fill_defaults深断言, ConfigOverride.apply, ConfigHierarchy级联, tempfile隔离 |
+| tests/executor_boundary_exception_tests.rs | src/executor/* (insert/select/update/delete) | 21 | ✅ 阶段 2 边界+异常 已补充 — 2026-06-30 | 空data/null值/超长字符串插入, 空表名ValidationError, 嵌套深度边界, 不存在key查询/更新/删除, limit/offset边界, 空filters全表保护, // |
+| tests/cache_boundary_exception_tests.rs | src/cache/* | 20 | ✅ 阶段 2 边界+异常 已补充 — 2026-06-30 | 缓存空/满/LRU淘汰边界, 并发get/insert, TTL过期边界 |
+| tests/mcp_boundary_exception_tests.rs | src/mcp/* (JsonRPC/route/translate) | 22 | ✅ 阶段 2 边界+异常 已补充 — 2026-06-30 | JsonRPC id类型透传, notification无id, 大小写混合操作名错误, 非Object值passthrough, 点号边界, 未知/已知agg函数rstest参数化 |
