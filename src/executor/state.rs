@@ -107,6 +107,8 @@ pub struct DsqpExecutor {
     /// 避免多实例/多测试共享同一个 saga_journal.jsonl 导致日志损坏。
     #[doc(hidden)]
     pub saga_journal_dir: Option<std::path::PathBuf>,
+    /// Instance-level approximate query cache (S-3: replaces global static APPROX_CACHE)
+    pub(crate) approx_cache: crate::storage::approx_query_cache::ApproxQueryCache,
 }
 
 impl DsqpExecutor {
@@ -145,6 +147,7 @@ impl DsqpExecutor {
             adaptive_router: RwLock::new(AdaptiveRouter::new()),
             change_bus: ChangeBus::new(),
             saga_journal_dir: None,
+            approx_cache: crate::storage::approx_query_cache::ApproxQueryCache::new(),
         }
     }
 

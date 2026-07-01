@@ -73,6 +73,10 @@ impl RangeIndex {
 
     /// 范围查询: field ∈ [low, high]
     pub fn lookup_range(&self, field: &str, low: f64, high: f64) -> Vec<RecordPtr> {
+        // Guard: low > high is an invalid range, return empty instead of panicking
+        if low > high {
+            return vec![];
+        }
         let Some(btree) = self.index.get(field) else {
             return vec![];
         };

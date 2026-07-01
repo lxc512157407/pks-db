@@ -102,7 +102,7 @@ impl DsqpExecutor {
             }
             // 近似查询缓存：命中时直接解码返回，跳过执行
             if let Some((binary, total)) =
-                approx_query_cache::cache_get(&req.table, &req.filters, &all_fields)
+                self.approx_cache.get(&req.table, &req.filters, &all_fields)
             {
                 let rows = approx_query_cache::decode_rows_binary(&binary);
                 tracing::debug!(table = %req.table, rows = rows.len(), "近似查询缓存命中");

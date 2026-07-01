@@ -36,9 +36,10 @@ impl SagaExecutor {
     /// 创建 SagaResult（全部成功）
     pub fn success(step_results: Vec<SagaStepResult>) -> super::types::SagaResult {
         let total = step_results.len();
+        let completed = step_results.iter().filter(|r| r.success).count();
         super::types::SagaResult {
             total_steps: total,
-            completed_steps: total,
+            completed_steps: completed,
             failed_step: None,
             error: None,
             compensated: false,
