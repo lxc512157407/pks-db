@@ -9,6 +9,10 @@
 use dashmap::DashMap;
 use pks_db::entity::*;
 use pks_db::PksError;
+// rstest: parameterized tests (#[rstest] / #[case] attributes)
+use rstest::rstest;
+// proptest: property-based invariants (proptest! macro, prop::strategy, any)
+use proptest::prelude::*;
 use std::collections::HashMap;
 
 // ===========================================================================
@@ -417,24 +421,24 @@ fn relation_def_empty_strings_serde_roundtrip() {
     assert!(back.key.is_empty());
 }
 
-/// AccessLevel 全部变体经 serde_json 往返应一致（rename_all 小写）。
-#[test]
-fn access_level_serde_roundtrip_all_variants() {
-    let cases = [
-        (AccessLevel::Auto, "\"auto\""),
-        (AccessLevel::Explicit, "\"explicit\""),
-        (AccessLevel::Private, "\"private\""),
-    ];
+/// AccessLevel 各变体经 serde_json 往返应一致（rename_all 小写）。
+///
+/// rstest 参数化：3 个变体独立成例（铁律 22）。
+#[rstest]
+#[case(AccessLevel::Auto, "\"auto\"")]
+#[case(AccessLevel::Explicit, "\"explicit\"")]
+#[case(AccessLevel::Private, "\"private\"")]
+fn access_level_serde_roundtrip_each_variant(
+    #[case] variant: AccessLevel,
+    #[case] expected_json: &str,
+) {
+    let json = serde_json::to_string(&variant).expect("序列化失败");
 
-    for (variant, exp) in cases {
-        let json = serde_json::to_string(&variant).expect("序列化失败");
+    assert_eq!(json, expected_json);
 
-        assert_eq!(json, exp);
+    let back: AccessLevel = serde_json::from_str(&json).expect("反序列化失败");
 
-        let back: AccessLevel = serde_json::from_str(&json).expect("反序列化失败");
-
-        assert_eq!(back, variant);
-    }
+    assert_eq!(back, variant);
 }
 
 /// NamespaceMode 默认值应为 Region，且 Legacy 可显式构造。
@@ -565,7 +569,13 @@ fn graph_find_join_path_same_source_target_returns_empty() {
 
     let path = find_join_path(&rg, "x", "x", None);
 
-    assert_eq!(path, Some(vec![]), "同表 JOIN 应返回空路径");
+    // JoinHop does not derive PartialEq, so compare via is_some + is_empty
+    // instead of assert_eq!(path, Some(vec![])).
+    assert!(path.is_some(), "same-table JOIN must return Some (zero-hop)");
+    assert!(
+        path.as_ref().expect("path is Some").is_empty(),
+        "same-table JOIN must return an empty path"
+    );
 }
 
 /// 空图中两不同表应返回 None（不可达）。
@@ -597,7 +607,13 @@ fn graph_self_loop_registration_no_panic() {
 
     let path = find_join_path(&rg, "recursive", "recursive", None);
 
-    assert_eq!(path, Some(vec![]), "自环节点的同表查询应返回空路径");
+    // JoinHop does not derive PartialEq, so compare via is_some + is_empty
+    // instead of assert_eq!(path, Some(vec![])).
+    assert!(path.is_some(), "self-loop same-table query must return Some");
+    assert!(
+        path.as_ref().expect("path is Some").is_empty(),
+        "self-loop same-table query must return an empty path"
+    );
 }
 
 /// 循环关系（A→B, B→A）的路径搜索应正常终止，不无限循环。
@@ -794,4 +810,74 @@ fn relation_edge_and_join_hop_clone_independent() {
 
     assert_eq!(edge2.target_table, edge.target_table);
     assert_eq!(hop2.table, hop.table);
+}
+
+// ===========================================================================
+// proptest 不变量（铁律 29 阶段 2 步骤 C，≥3 个属性测试）
+// ===========================================================================
+
+proptest! {
+    /// 不变量 1（Roundtrip）：任意合法表名的 EntityDef 经 postcard 序列化→反序列化后，
+    /// table_name 必须逐字符保持不变（schema 自存储一致性）。
+    #[test]
+    fn prop_schema_roundtrip_preserves_table_name(name in "[a-z_]{1,20}") {
+        let def = EntityDef {
+            table_name: name.clone(),
+            ..Default::default()
+        };
+
+        let bytes = serialize_entity(&def).expect("合法 EntityDef 序列化必成功");
+        let back = deserialize_entity(&bytes).expect("合法字节反序列化必成功");
+
+        prop_assert_eq!(back.table_name, name);
+        prop_assert!(back.fields.is_empty(), "零字段实体往返后应仍为零字段");
+        prop_assert_eq!(back.mode, NamespaceMode::Region, "默认 mode 应为 Region");
+    }
+
+    /// 不变量 2（Roundtrip）：任意 FieldType 变体经 serde_json 序列化→反序列化后，
+    /// 变体必须保持一致（serde rename_all=lowercase 编码稳定性）。
+    #[test]
+    fn prop_field_type_serde_roundtrip(
+        variant in proptest::sample::select(vec![
+            FieldType::I64,
+            FieldType::F64,
+            FieldType::String,
+            FieldType::Bool,
+            FieldType::Bytes,
+            FieldType::Json,
+        ])
+    ) {
+        let json = serde_json::to_string(&variant).expect("序列化失败");
+        let back: FieldType = serde_json::from_str(&json).expect("反序列化失败");
+
+        prop_assert_eq!(back, variant, "FieldType 往返必须保持变体一致");
+    }
+
+    /// 不变量 3（Identity/代数律）：对任意 source 表名，无论图中是否存在该节点，
+    /// find_join_path(source, source) 必须返回 Some(空路径)。
+    /// 这是 BFS 的恒等律：同表 JOIN 零跳。
+    #[test]
+    fn prop_find_join_path_self_target_returns_empty_path(source in "[a-z_]{1,10}") {
+        let rg = RelationGraph::new();
+
+        let path = find_join_path(&rg, &source, &source, None);
+
+        prop_assert!(path.is_some(), "source==target 必须返回 Some（零跳恒等）");
+        prop_assert!(
+            path.as_ref().unwrap().is_empty(),
+            "source==target 必须返回空路径（零跳）"
+        );
+    }
+
+    /// 不变量 4（Never-panic）：deserialize_entity 对任意字节输入绝不 panic，
+    /// 只返回 Ok 或 Err（解析器健壮性，铁律 29 阶段 4 模糊测试前置）。
+    #[test]
+    fn prop_deserialize_entity_never_panics(
+        bytes in prop::collection::vec(any::<u8>(), 0..64)
+    ) {
+        let result = std::panic::catch_unwind(|| deserialize_entity(&bytes));
+
+        prop_assert!(result.is_ok(), "deserialize_entity 绝不应 panic");
+        // 返回 Ok 或 Err 均合法，关键是不 panic
+    }
 }
