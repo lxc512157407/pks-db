@@ -99,30 +99,15 @@ fn prepare_filter_handles_newline_and_tab_in_values() {
 /// to_filters_map 对所有 FilterOp 变体输出正确的 JSON 值。
 /// 参数化覆盖 Eq / Gt / Lt / Range / In 五个分支（铁律 22：>3 处参数化）。
 #[rstest]
-case::eq(
-    FilterOp::Eq(json!(42)),
-    json!(42),
-    "Eq 应原样输出标量值"
-)
-case::gt(
-    FilterOp::Gt(json!(10)),
-    json!({"$gte": 10}),
-    "Gt 应输出 $gte 包装"
-)
-case::lt(
-    FilterOp::Lt(json!(100)),
-    json!({"$lte": 100}),
-    "Lt 应输出 $lte 包装"
-)
-case::range(
-    FilterOp::Range(json!(1), json!(10)),
-    json!({"$gte": 1, "$lte": 10}),
-    "Range 应输出 $gte+$lte 复合"
-)
-case::in_list(
-    FilterOp::In(vec![json!("a"), json!("b")]),
-    json!(["a", "b"]),
-    "In 应输出 Array"
+#[case::eq(FilterOp::Eq(json!(42)), json!(42), "Eq 应原样输出标量值")]
+#[case::gt(FilterOp::Gt(json!(10)), json!({"$gte": 10}), "Gt 应输出 $gte 包装")]
+#[case::lt(FilterOp::Lt(json!(100)), json!({"$lte": 100}), "Lt 应输出 $lte 包装")]
+#[case::range(FilterOp::Range(json!(1), json!(10)), json!({"$gte": 1, "$lte": 10}), "Range 应输出 $gte+$lte 复合")]
+#[case::in_list(FilterOp::In(vec![json!("a"), json!("b")]), json!(["a", "b"]), "In 应输出 Array")]
+fn to_filters_map_outputs_correct_json_for_all_variants(
+    #[case] case: FilterOp,
+    #[case] expected: Value,
+    #[case] msg: &str,
 ) {
     // Arrange
     let plan = FilterPlan {
@@ -134,11 +119,7 @@ case::in_list(
     let map = plan.to_filters_map();
 
     // Assert
-    assert_eq!(
-        map.get("field"),
-        Some(&expected),
-        "{msg}"
-    );
+    assert_eq!(map.get("field"), Some(&expected), "{msg}");
 }
 
 // ============================================================================
@@ -147,11 +128,12 @@ case::in_list(
 
 /// fingerprint 对 null / 空 Object / 空 Array / 标量值均不 panic 且返回 64 位 hex。
 #[rstest]
-case::null(json!(Value::Null)),
-case::empty_object(json!({})),
-case::empty_array(json!([])),
-case::scalar_string(json!("hello")),
-case::empty_string(json!("")) {
+#[case::null(json!(Value::Null))]
+#[case::empty_object(json!({}))]
+#[case::empty_array(json!([]))]
+#[case::scalar_string(json!("hello"))]
+#[case::empty_string(json!(""))]
+fn fingerprint_handles_special_values_without_panic(#[case] value: Value) {
     // Arrange
     let mut filters = HashMap::new();
     filters.insert("k".into(), value);
@@ -170,11 +152,12 @@ case::empty_string(json!("")) {
 /// pattern_fingerprint 对相同类型不同值产生相同模式指纹（整数/浮点/负数/0/极大数）。
 /// 这覆盖 strip_values_to_hash 对 Number 的 $num 分支。
 #[rstest]
-case::int_pos(42),
-case::int_neg(-99),
-case::zero(0),
-case::float_pi(3.14),
-case::max_u64(i64::MAX as f64) {
+#[case::int_pos(42.0)]
+#[case::int_neg(-99.0)]
+#[case::zero(0.0)]
+#[case::float_pi(3.14)]
+#[case::max_u64(i64::MAX as f64)]
+fn pattern_fingerprint_number_variants_share_pattern(#[case] value: f64) {
     // Arrange
     let mut f1 = HashMap::new();
     f1.insert("n".into(), json!(value));

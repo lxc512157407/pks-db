@@ -10,18 +10,26 @@
 //! 所有签名/加密操作都会产生错误结果。
 
 use pks_db::crypto::big_int::U256;
-use pks_db::crypto::sm9::{hash, hash_to_scalar, h1, h2, HashMode};
+use pks_db::crypto::sm9::hash::{hash, hash_to_scalar, h1, h2, HashMode};
 use proptest::prelude::*;
 
 /// 获取 SM9 群阶 n（GB/T 38635.1-2020 定义）
 fn curve_order() -> U256 {
-    // SM9 群阶 n = 0xB640000000000000399C8C046E7DDC1D6586C16AE91F8D021E90E40DF4230F7D
+    // SM9 群阶 n = 0xB640000002A3A6F1D603AB4FF58EC74449F2934B18EA8BEEE56EE19CD69ECF25
     U256::from_bytes_be(&[
-        0xB6, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x39, 0x9C, 0x8C, 0x04, 0x6E, 0x7D, 0xDC, 0x1D,
-        0x65, 0x86, 0xC1, 0x6A, 0xE9, 0x1F, 0x8D, 0x02,
-        0x1E, 0x90, 0xE4, 0x0D, 0xF4, 0x23, 0x0F, 0x7D,
+        0xB6, 0x40, 0x00, 0x00, 0x02, 0xA3, 0xA6, 0xF1,
+        0xD6, 0x03, 0xAB, 0x4F, 0xF5, 0x8E, 0xC7, 0x44,
+        0x49, 0xF2, 0x93, 0x4B, 0x18, 0xEA, 0x8B, 0xEE,
+        0xE5, 0x6E, 0xE1, 0x9C, 0xD6, 0x9E, 0xCF, 0x25,
     ]).expect("SM9 群阶 n 构造失败")
+}
+
+fn ge_one(value: &U256) -> bool {
+    !value.lt(&U256::ONE)
+}
+
+fn in_scalar_range(value: &U256, n: &U256) -> bool {
+    ge_one(value) && value.lt(n)
 }
 
 // ====================================================================
@@ -43,8 +51,7 @@ fn hash_to_scalar_empty_input_in_valid_range() {
     let result = hash_to_scalar(&[], &n).expect("空输入不应失败");
 
     // 标准约束：h ∈ [1, n-1]
-    assert!(result >= U256::ONE, "hash_to_scalar 结果应 >= 1");
-    assert!(result < n, "hash_to_scalar 结果应 < n");
+    assert!(in_scalar_range(&result, &n), "hash_to_scalar 结果应位于 [1, n-1]");
 }
 
 /// 边界 3：超长输入（1MB）不 panic，且仍返回有效范围值
@@ -55,8 +62,7 @@ fn hash_to_scalar_huge_input_no_panic() {
 
     let result = hash_to_scalar(&huge_input, &n).expect("1MB 输入不应失败");
 
-    assert!(result >= U256::ONE, "大输入结果应 >= 1");
-    assert!(result < n, "大输入结果应 < n");
+    assert!(in_scalar_range(&result, &n), "大输入结果应位于 [1, n-1]");
 }
 
 /// 边界 4：h1 对极端输入（全 0 / 全 0xFF）的范围检查
@@ -65,12 +71,10 @@ fn h1_extreme_inputs_in_valid_range() {
     let n = curve_order();
 
     let all_zero = h1(&[0x00; 1024], &n).expect("全 0 输入不应失败");
-    assert!(all_zero >= U256::ONE, "全 0 输入 h1 结果应 >= 1");
-    assert!(all_zero < n, "全 0 输入 h1 结果应 < n");
+    assert!(in_scalar_range(&all_zero, &n), "全 0 输入 h1 结果应位于 [1, n-1]");
 
     let all_ff = h1(&[0xFF; 1024], &n).expect("全 0xFF 输入不应失败");
-    assert!(all_ff >= U256::ONE, "全 0xFF 输入 h1 结果应 >= 1");
-    assert!(all_ff < n, "全 0xFF 输入 h1 结果应 < n");
+    assert!(in_scalar_range(&all_ff, &n), "全 0xFF 输入 h1 结果应位于 [1, n-1]");
 }
 
 /// 边界 5：h2 对极端输入的范围检查
@@ -79,12 +83,10 @@ fn h2_extreme_inputs_in_valid_range() {
     let n = curve_order();
 
     let all_zero = h2(&[0x00; 1024], &n).expect("全 0 输入不应失败");
-    assert!(all_zero >= U256::ONE, "全 0 输入 h2 结果应 >= 1");
-    assert!(all_zero < n, "全 0 输入 h2 结果应 < n");
+    assert!(in_scalar_range(&all_zero, &n), "全 0 输入 h2 结果应位于 [1, n-1]");
 
     let all_ff = h2(&[0xFF; 1024], &n).expect("全 0xFF 输入不应失败");
-    assert!(all_ff >= U256::ONE, "全 0xFF 输入 h2 结果应 >= 1");
-    assert!(all_ff < n, "全 0xFF 输入 h2 结果应 < n");
+    assert!(in_scalar_range(&all_ff, &n), "全 0xFF 输入 h2 结果应位于 [1, n-1]");
 }
 
 // ====================================================================
@@ -131,8 +133,7 @@ proptest! {
         let n = curve_order();
         let result = hash_to_scalar(&input, &n).expect("hash_to_scalar 不应失败");
 
-        prop_assert!(result >= U256::ONE, "结果应 >= 1: {:?}", result);
-        prop_assert!(result < n, "结果应 < n: {:?}", result);
+        prop_assert!(in_scalar_range(&result, &n), "结果应位于 [1, n-1]: {:?}", result);
     }
 
     /// 不变量 4：输入敏感性 — 翻转任意 1 位，输出应不同
@@ -215,17 +216,16 @@ fn kat_h1_alice_standard_vector() {
     let result = h1(input, &n).expect("H1 不应失败");
 
     // 验证范围约束
-    assert!(result >= U256::ONE, "H1(Alice || 0x01) 结果应 >= 1");
-    assert!(result < n, "H1(Alice || 0x01) 结果应 < n");
+    assert!(in_scalar_range(&result, &n), "H1(Alice || 0x01) 结果应位于 [1, n-1]");
 
     // 与参考实现的精确值比对（来自 emmansun/gmsm 测试向量）
     // gmsm TestHashH1: H1("Alice" || 0x01) =
-    // 0x2ACC468C3926B0BDB2767E99FF26E084DE9CEDDBC7D5FBF418027B667862FAB
+    // 0x2ACC468C3926B0BDB2767E99FF26E084DE9CED8DBC7D5FBF418027B667862FAB
     let expected_bytes = [
         0x2A, 0xCC, 0x46, 0x8C, 0x39, 0x26, 0xB0, 0xBD,
         0xB2, 0x76, 0x7E, 0x99, 0xFF, 0x26, 0xE0, 0x84,
-        0xDE, 0x9C, 0xED, 0xDB, 0xC7, 0xD5, 0xFB, 0xF4,
-        0x18, 0x02, 0x7B, 0x66, 0x78, 0x62, 0xFA, 0xAB,
+        0xDE, 0x9C, 0xED, 0x8D, 0xBC, 0x7D, 0x5F, 0xBF,
+        0x41, 0x80, 0x27, 0xB6, 0x67, 0x86, 0x2F, 0xAB,
     ];
     let expected = U256::from_bytes_be(&expected_bytes).expect("期望 KAT 值构造失败");
 
@@ -256,8 +256,7 @@ fn kat_h2_standard_challenge_vector() {
     // 配对正确性由 sm9_pairing_correctness_tests.rs 验证
     let expected = U256::from_bytes_be(&expected_h2).expect("期望 H2 值构造失败");
 
-    assert!(expected >= U256::ONE, "标准 H2 结果应 >= 1");
-    assert!(expected < n, "标准 H2 结果应 < n");
+    assert!(in_scalar_range(&expected, &n), "标准 H2 结果应位于 [1, n-1]");
 }
 
 /// KAT 3：国标公式验证 — h = (Ha mod (n-1)) + 1
@@ -285,7 +284,7 @@ fn kat_hash_to_scalar_follows_standard_formula() {
         let h_mod = h.sub_mod256(&U256::ONE); // h - 1
 
         // (h - 1) mod (n-1) 应在 [0, n-2] 范围
-        assert!(h_mod < n_minus_1, "(h-1) 应 < n-1，h = {:?}", h);
+        assert!(h_mod.lt(&n_minus_1), "(h-1) 应 < n-1，h = {:?}", h);
     }
 }
 

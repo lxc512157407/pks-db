@@ -4,6 +4,7 @@
 //! register 冲突/幂等/非法名 / unregister / 生命周期计数
 
 use pks_db::plugin::{Plugin, PluginCategory, PluginRegistry};
+use pks_db::plugin::registry::RegistryError;
 use std::sync::Arc;
 
 /// 测试用插件实现
@@ -112,9 +113,9 @@ fn register_empty_name_returns_error() {
     assert!(result.is_err(), "空名称应返回错误");
 }
 
-/// 不满足铁律 25 格式的名称注册成功但有警告（注册不阻断）
+/// 不满足铁律 25 格式的名称注册应返回 InvalidName，且不污染注册表。
 #[test]
-fn register_invalid_format_name_still_registers() {
+fn register_invalid_format_name_returns_invalid_name() {
     let reg = PluginRegistry::new();
     struct BadNamePlugin;
     impl Plugin for BadNamePlugin {
@@ -128,9 +129,16 @@ fn register_invalid_format_name_still_registers() {
             PluginCategory::Index
         }
     }
-    // 注：当前代码中 is_valid_plugin_name 检查仅 warn，不阻断注册
+
     let result = reg.register(Arc::new(BadNamePlugin));
-    assert!(result.is_ok(), "格式不合规应仅警告、不阻断注册");
+
+    match result {
+        Err(RegistryError::InvalidName(name)) => {
+            assert_eq!(name, "bad-name", "错误应回显非法插件名");
+        }
+        other => panic!("期望 InvalidName 错误，实际: {other:?}"),
+    }
+    assert_eq!(reg.count(), 0, "非法插件名不应写入 registry");
 }
 
 // ═══════════════════════════════════════════════════════════════════

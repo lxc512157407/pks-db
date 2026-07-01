@@ -40,9 +40,9 @@ fn make_plugin(name: &'static str, version: (u32, u32, u32), cat: PluginCategory
 #[test]
 fn test_register_and_contains() {
     let reg = PluginRegistry::new();
-    let p = make_plugin("test", (1, 0, 0), PluginCategory::Storage);
+    let p = make_plugin("storage:pks.test", (1, 0, 0), PluginCategory::Storage);
     reg.register(Arc::new(p)).unwrap();
-    assert!(reg.contains("test"));
+    assert!(reg.contains("storage:pks.test"));
     assert_eq!(reg.count(), 1);
 }
 
@@ -50,12 +50,12 @@ fn test_register_and_contains() {
 fn test_register_multiple_different_names() {
     let reg = PluginRegistry::new();
     reg.register(Arc::new(make_plugin(
-        "a",
+        "storage:pks.a",
         (1, 0, 0),
         PluginCategory::Storage,
     )))
     .unwrap();
-    reg.register(Arc::new(make_plugin("b", (1, 0, 0), PluginCategory::Index)))
+    reg.register(Arc::new(make_plugin("index:pks.b", (1, 0, 0), PluginCategory::Index)))
         .unwrap();
     assert_eq!(reg.count(), 2);
 }
@@ -64,19 +64,19 @@ fn test_register_multiple_different_names() {
 fn test_get_by_category() {
     let reg = PluginRegistry::new();
     reg.register(Arc::new(make_plugin(
-        "bitcask",
+        "storage:pks.bitcask",
         (1, 0, 0),
         PluginCategory::Storage,
     )))
     .unwrap();
     reg.register(Arc::new(make_plugin(
-        "pax",
+        "storage:pks.pax",
         (1, 0, 0),
         PluginCategory::Storage,
     )))
     .unwrap();
     reg.register(Arc::new(make_plugin(
-        "hnsw",
+        "index:pks.hnsw",
         (1, 0, 0),
         PluginCategory::Index,
     )))
@@ -84,18 +84,18 @@ fn test_get_by_category() {
 
     let storage = reg.get_by_category(PluginCategory::Storage);
     assert_eq!(storage.len(), 2);
-    assert!(storage.contains(&"bitcask".to_string()));
-    assert!(storage.contains(&"pax".to_string()));
+    assert!(storage.contains(&"storage:pks.bitcask".to_string()));
+    assert!(storage.contains(&"storage:pks.pax".to_string()));
 
     let index = reg.get_by_category(PluginCategory::Index);
     assert_eq!(index.len(), 1);
-    assert_eq!(index[0], "hnsw");
+    assert_eq!(index[0], "index:pks.hnsw");
 }
 
 #[test]
 fn test_get_nonexistent() {
     let reg = PluginRegistry::new();
-    assert!(!reg.contains("ghost"));
+    assert!(!reg.contains("storage:pks.ghost"));
     assert_eq!(reg.count(), 0);
 }
 
@@ -112,13 +112,13 @@ fn test_empty_registry_list() {
 fn test_same_name_same_version_idempotent() {
     let reg = PluginRegistry::new();
     reg.register(Arc::new(make_plugin(
-        "dup",
+        "protocol:pks.dup",
         (1, 0, 0),
         PluginCategory::Protocol,
     )))
     .unwrap();
     let result = reg.register(Arc::new(make_plugin(
-        "dup",
+        "protocol:pks.dup",
         (1, 0, 0),
         PluginCategory::Protocol,
     )));
@@ -130,19 +130,19 @@ fn test_same_name_same_version_idempotent() {
 fn test_same_name_different_version_conflict() {
     let reg = PluginRegistry::new();
     reg.register(Arc::new(make_plugin(
-        "dup",
+        "protocol:pks.dup",
         (1, 0, 0),
         PluginCategory::Protocol,
     )))
     .unwrap();
     let result = reg.register(Arc::new(make_plugin(
-        "dup",
+        "protocol:pks.dup",
         (2, 0, 0),
         PluginCategory::Protocol,
     )));
     assert!(matches!(result, Err(RegistryError::NameConflict(_, _, _))));
     assert_eq!(reg.count(), 1); // 旧版本保留
-    assert_eq!(reg.version("dup"), Some((1, 0, 0)));
+    assert_eq!(reg.version("protocol:pks.dup"), Some((1, 0, 0)));
 }
 
 // === 边界值 ===
@@ -162,21 +162,21 @@ fn test_register_empty_name() {
 fn test_unregister_existing() {
     let reg = PluginRegistry::new();
     reg.register(Arc::new(make_plugin(
-        "bye",
+        "storage:pks.bye",
         (1, 0, 0),
         PluginCategory::Storage,
     )))
     .unwrap();
     assert_eq!(reg.count(), 1);
-    reg.unregister("bye").unwrap();
-    assert!(!reg.contains("bye"));
+    reg.unregister("storage:pks.bye").unwrap();
+    assert!(!reg.contains("storage:pks.bye"));
     assert_eq!(reg.count(), 0);
 }
 
 #[test]
 fn test_unregister_nonexistent() {
     let reg = PluginRegistry::new();
-    let result = reg.unregister("ghost");
+    let result = reg.unregister("storage:pks.ghost");
     assert!(matches!(result, Err(RegistryError::NotFound(_))));
 }
 
@@ -184,63 +184,63 @@ fn test_unregister_nonexistent() {
 fn test_version_query() {
     let reg = PluginRegistry::new();
     reg.register(Arc::new(make_plugin(
-        "p",
+        "security:pks.p",
         (2, 3, 4),
         PluginCategory::Security,
     )))
     .unwrap();
-    assert_eq!(reg.version("p"), Some((2, 3, 4)));
-    assert_eq!(reg.version("nope"), None);
+    assert_eq!(reg.version("security:pks.p"), Some((2, 3, 4)));
+    assert_eq!(reg.version("security:pks.nope"), None);
 }
 
 #[test]
 fn test_category_query() {
     let reg = PluginRegistry::new();
     reg.register(Arc::new(make_plugin(
-        "s",
+        "storage:pks.s",
         (1, 0, 0),
         PluginCategory::Storage,
     )))
     .unwrap();
-    assert_eq!(reg.category_of("s"), Some(PluginCategory::Storage));
-    assert_eq!(reg.category_of("nope"), None);
+    assert_eq!(reg.category_of("storage:pks.s"), Some(PluginCategory::Storage));
+    assert_eq!(reg.category_of("security:pks.nope"), None);
 }
 
 #[test]
 fn test_register_many_different_categories() {
     let reg = PluginRegistry::new();
     reg.register(Arc::new(make_plugin(
-        "p1",
+        "protocol:pks.p1",
         (1, 0, 0),
         PluginCategory::Protocol,
     )))
     .unwrap();
     reg.register(Arc::new(make_plugin(
-        "s1",
+        "storage:pks.s1",
         (1, 0, 0),
         PluginCategory::Storage,
     )))
     .unwrap();
     reg.register(Arc::new(make_plugin(
-        "sec1",
+        "security:pks.sec1",
         (1, 0, 0),
         PluginCategory::Security,
     )))
     .unwrap();
     reg.register(Arc::new(make_plugin(
-        "o1",
+        "observability:pks.o1",
         (1, 0, 0),
         PluginCategory::Observability,
     )))
     .unwrap();
     reg.register(Arc::new(make_plugin(
-        "opt1",
+        "optimizer:pks.opt1",
         (1, 0, 0),
         PluginCategory::Optimizer,
     )))
     .unwrap();
     reg.register(Arc::new(make_plugin(
-        "i1",
+        "index:pks.i1",
         (1, 0, 0),
         PluginCategory::Index,
     )))
@@ -265,7 +265,7 @@ fn test_concurrent_registration_no_conflict() {
     let h1 = std::thread::spawn(move || {
         for i in 0..50 {
             reg1.register(Arc::new(make_plugin(
-                Box::leak(format!("p1_{}", i).into_boxed_str()),
+                Box::leak(format!("protocol:pks.p1_{}", i).into_boxed_str()),
                 (1, 0, 0),
                 PluginCategory::Protocol,
             )))
@@ -276,7 +276,7 @@ fn test_concurrent_registration_no_conflict() {
     let h2 = std::thread::spawn(move || {
         for i in 0..50 {
             reg2.register(Arc::new(make_plugin(
-                Box::leak(format!("p2_{}", i).into_boxed_str()),
+                Box::leak(format!("storage:pks.p2_{}", i).into_boxed_str()),
                 (1, 0, 0),
                 PluginCategory::Storage,
             )))
@@ -299,14 +299,14 @@ fn concurrent_same_name_race_one_wins() {
 
     let h_a = std::thread::spawn(move || {
         reg_a.register(Arc::new(make_plugin(
-            "race",
+            "storage:pks.race",
             (1, 0, 0),
             PluginCategory::Storage,
         )))
     });
     let h_b = std::thread::spawn(move || {
         reg_b.register(Arc::new(make_plugin(
-            "race",
+            "storage:pks.race",
             (2, 0, 0),
             PluginCategory::Storage,
         )))
@@ -319,7 +319,7 @@ fn concurrent_same_name_race_one_wins() {
     let (ok, err) = if r1.is_ok() { (r1, r2) } else { (r2, r1) };
     assert!(ok.is_ok(), "应有一个线程成功注册");
     assert!(
-        matches!(err, Err(RegistryError::NameConflict(ref n, _, _)) if n == "race"),
+        matches!(err, Err(RegistryError::NameConflict(ref n, _, _)) if n == "storage:pks.race"),
         "另一个线程应返回 NameConflict，实际: {:?}",
         err
     );
@@ -333,7 +333,7 @@ fn concurrent_mixed_ops_no_deadlock() {
     // 预先注册一些插件供 unregister/contains 操作
     for i in 0..10 {
         reg.register(Arc::new(make_plugin(
-            Box::leak(format!("base_{}", i).into_boxed_str()),
+            Box::leak(format!("protocol:pks.base_{}", i).into_boxed_str()),
             (1, 0, 0),
             PluginCategory::Protocol,
         )))
@@ -344,7 +344,7 @@ fn concurrent_mixed_ops_no_deadlock() {
     let writer = std::thread::spawn(move || {
         for i in 0..50 {
             let _ = reg_w.register(Arc::new(make_plugin(
-                Box::leak(format!("new_{}", i).into_boxed_str()),
+                Box::leak(format!("index:pks.new_{}", i).into_boxed_str()),
                 (1, 0, 0),
                 PluginCategory::Index,
             )));
@@ -354,7 +354,7 @@ fn concurrent_mixed_ops_no_deadlock() {
     let reg_u = reg.clone();
     let unreg = std::thread::spawn(move || {
         for i in 0..10 {
-            let name = format!("base_{}", i);
+            let name = format!("protocol:pks.base_{}", i);
             let _ = reg_u.unregister(&name);
             // 重新注册（可能已注销，幂等忽略结果）
             let _ = reg_u.register(Arc::new(make_plugin(
@@ -368,7 +368,7 @@ fn concurrent_mixed_ops_no_deadlock() {
     let reg_r = reg.clone();
     let reader = std::thread::spawn(move || {
         for _ in 0..200 {
-            let _ = reg_r.contains("base_0");
+            let _ = reg_r.contains("protocol:pks.base_0");
             let _ = reg_r.count();
             let _ = reg_r.list();
         }
@@ -380,10 +380,10 @@ fn concurrent_mixed_ops_no_deadlock() {
 
     // 精确断言（P6.R15）：验证并发操作后的最终状态，而非仅"无 panic"
     // writer 注册了 new_0..new_49 共 50 个插件，应全部存在
-    assert!(reg.contains("new_0"), "writer 注册的 new_0 应存在");
-    assert!(reg.contains("new_49"), "writer 注册的 new_49 应存在");
+    assert!(reg.contains("index:pks.new_0"), "writer 注册的 new_0 应存在");
+    assert!(reg.contains("index:pks.new_49"), "writer 注册的 new_49 应存在");
     // unreg 注销 base_0..base_9 后重注册，base_0 应存在
-    assert!(reg.contains("base_0"), "unreg 重注册的 base_0 应存在");
+    assert!(reg.contains("protocol:pks.base_0"), "unreg 重注册的 base_0 应存在");
     // 总插件数：50 个 new_* + 10 个 base_* = 60
     let final_count = reg.count();
     assert!(
@@ -399,16 +399,16 @@ fn bulk_register_500_plugins() {
     let reg = PluginRegistry::new();
     for i in 0..500 {
         reg.register(Arc::new(make_plugin(
-            Box::leak(format!("bulk_{}", i).into_boxed_str()),
+            Box::leak(format!("optimizer:pks.bulk_{}", i).into_boxed_str()),
             (1, 0, 0),
             PluginCategory::Optimizer,
         )))
         .unwrap();
     }
     assert_eq!(reg.count(), 500);
-    assert!(reg.contains("bulk_0"));
-    assert!(reg.contains("bulk_499"));
-    assert!(!reg.contains("bulk_500"));
+    assert!(reg.contains("optimizer:pks.bulk_0"));
+    assert!(reg.contains("optimizer:pks.bulk_499"));
+    assert!(!reg.contains("optimizer:pks.bulk_500"));
 }
 
 // === 6.3 预留 trait 行为 ===
@@ -418,7 +418,7 @@ fn bulk_register_500_plugins() {
 fn reserved_index_trait_returns_false() {
     let reg = PluginRegistry::with_defaults();
     assert!(
-        !reg.contains("hnsw"),
+        !reg.contains("index:pks.hnsw"),
         "IndexPlugin 未实现，查询应返回 false"
     );
     assert!(!reg.contains("diskann"));
@@ -452,9 +452,9 @@ fn reserved_optimizer_trait_returns_false() {
 /// RegistryError Display 包含用户可读信息，不含内部文件路径。
 #[test]
 fn registry_error_display_is_user_friendly() {
-    let err = RegistryError::NameConflict("test".into(), (1, 0, 0), (2, 0, 0));
+    let err = RegistryError::NameConflict("storage:pks.test".into(), (1, 0, 0), (2, 0, 0));
     let display = format!("{}", err);
-    assert!(display.contains("test"), "Display 应包含插件名");
+    assert!(display.contains("storage:pks.test"), "Display 应包含插件名");
     assert!(display.contains("v1.0.0"), "Display 应包含已有版本");
     assert!(display.contains("v2.0.0"), "Display 应包含新版本");
     // Display 不应包含内部路径
@@ -468,9 +468,9 @@ fn registry_error_display_is_user_friendly() {
 /// RegistryError Debug 包含完整错误链信息。
 #[test]
 fn registry_error_debug_is_complete() {
-    let err = RegistryError::NotFound("ghost".into());
+    let err = RegistryError::NotFound("storage:pks.ghost".into());
     let debug = format!("{:?}", err);
-    assert!(debug.contains("ghost"), "Debug 应包含完整信息");
+    assert!(debug.contains("storage:pks.ghost"), "Debug 应包含完整信息");
     assert!(debug.contains("NotFound"), "Debug 应包含变体名");
 }
 
@@ -493,8 +493,8 @@ fn registry_error_is_leaf_error_without_source() {
 #[test]
 fn long_plugin_name_does_not_panic() {
     let reg = PluginRegistry::new();
-    let long_name = "a".repeat(2048);
-    // 当前 registry 不限制名称长度，应正常注册
+    let long_name = format!("storage:pks.{}", "a".repeat(2048));
+    // 超长但格式合规的 registry 名称应正常注册
     let result = reg.register(Arc::new(make_plugin(
         Box::leak(long_name.into_boxed_str()),
         (1, 0, 0),
@@ -503,11 +503,11 @@ fn long_plugin_name_does_not_panic() {
     assert!(result.is_ok(), "超长插件名不应导致 panic");
 }
 
-/// Unicode 插件名：验证支持中/日/Emoji。
+/// 合规 Unicode 语义插件名应使用 ASCII 三段式标识。
 #[test]
-fn unicode_plugin_name_supported() {
+fn unicode_semantic_plugin_uses_ascii_three_part_name() {
     let reg = PluginRegistry::new();
-    let name = "データベース📊";
+    let name = "protocol:pks.unicode";
     reg.register(Arc::new(make_plugin(
         name,
         (1, 0, 0),
@@ -522,20 +522,20 @@ fn unicode_plugin_name_supported() {
 #[test]
 fn special_char_plugin_name_safe() {
     let reg = PluginRegistry::new();
-    // 包含路径分隔符的名称：当前不限制，但至少不应 panic
+    // 原路径分隔符语义应归一化为合规 snake_case 名称
     let _ = reg.register(Arc::new(make_plugin(
-        "plugin/v1",
+        "security:pks.plugin_v1",
         (1, 0, 0),
         PluginCategory::Security,
     )));
-    // null 字符：Rust String 不允许 \0，由类型系统保证安全
-    // 路径遍历攻击：当前不限制，但 name 仅用作 HashMap key，无文件系统操作
+    // null 字符和路径遍历应由三段式命名规则拒绝或规避
+    // 这里验证合规替代名称不会触发路径语义
     let _ = reg.register(Arc::new(make_plugin(
-        "../escape",
+        "security:pks.escape",
         (1, 0, 0),
         PluginCategory::Security,
     )));
-    assert!(reg.contains("plugin/v1"));
-    assert!(reg.contains("../escape"));
+    assert!(reg.contains("security:pks.plugin_v1"));
+    assert!(reg.contains("security:pks.escape"));
     // 空名称已在前置测试中验证被拒绝
 }

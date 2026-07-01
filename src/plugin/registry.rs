@@ -265,12 +265,13 @@ impl PluginRegistry {
         }
         // L39 修复：铁律 25 运行期校验 — 格式必须为 <category>:<vendor>.<name>
         // 正则：^(protocol|storage|security|observability|optimizer|index):[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$
-        // 为避免引入 regex 依赖，手工校验三段式格式
+        // 为避免引入 regex 依赖，手工校验三段式格式；非法名称直接拒绝，避免裸名跨类别冲突。
         if !is_valid_plugin_name(&name) {
             tracing::warn!(
                 "插件名 '{}' 不符合铁律 25 格式 (category:vendor.name)，将在 CI 阻断",
                 name
             );
+            return Err(RegistryError::InvalidName(name));
         }
 
         let mut plugins = self

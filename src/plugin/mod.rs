@@ -20,6 +20,7 @@ pub mod security;
 pub mod storage;
 
 pub use index::IndexPlugin;
+pub use observability::ObservabilityPlugin;
 pub use protocol::DsqpProtocolPlugin;
 pub use registry::{Plugin, PluginCategory, PluginRegistry};
 pub use security::SmCryptoPlugin;
