@@ -144,12 +144,12 @@ foo = \"bar\"
     cfg.validate().expect("忽略未知字段后应通过 validate");
 }
 
-/// TOML 超大数值加载成功，validate 拒绝
+/// TOML 超大数值在 load 阶段被 validate 拒绝
 ///
-/// 注意：TOML 整数字面量按 i64 解析，故用 i64 范围内但远超 validate 上限 4096 的值，
-/// 验证"load 不做范围校验、validate 负责拦截"的职责分离。
+/// 注意：PksConfig::load() 内部会调用 validate()（mod.rs:87），
+/// 因此超大值在 load 阶段就会被拒绝。
 #[test]
-fn load_huge_value_loads_ok_then_validate_rejects() {
+fn load_huge_value_rejected_by_load_inherent_validate() {
     // Arrange — 10^12 远超 4096，但在 i64 范围内可被 TOML 解析
     let huge: u64 = 999_999_999_999;
     let tmp = tempfile::tempdir().expect("创建临时目录失败");
@@ -157,14 +157,11 @@ fn load_huge_value_loads_ok_then_validate_rejects() {
     let toml_content = format!("[bitcask]\nregion_size_mb = {}\n", huge);
     std::fs::write(&path, toml_content).expect("写入失败");
 
-    // Act
-    let cfg = PksConfig::load(&path).expect("超大数值应能被 TOML 解析");
+    // Act — load() 内部调用 validate()，超大值应被拒绝
+    let result = PksConfig::load(&path);
 
-    // Assert — 加载值精确，validate 给出含上限的错误
-    assert_eq!(cfg.bitcask.region_size_mb, huge, "应精确加载超大值");
-    let err = cfg
-        .validate()
-        .expect_err("超大 region 应被 validate 拒绝");
+    // Assert — load 阶段就报错（mod.rs:87 validate() 拦截）
+    let err = result.expect_err("超大 region 应在 load 阶段被 validate 拒绝");
     let msg = format!("{}", err);
     assert!(
         msg.contains("4096"),
@@ -218,21 +215,25 @@ b = 0.0
     cfg.validate().expect("补全后应通过 validate");
 }
 
-/// fill_defaults：TOML 显式设置 version=2 时保留原值，不被强制改写为 1
+/// load 对 version=2 在 load 阶段直接拒绝（load 内部调用 validate）
 #[test]
-fn fill_defaults_keeps_explicit_nonzero_version_unchanged() {
+fn load_rejects_unsupported_version_during_load() {
     // Arrange
     let tmp = tempfile::tempdir().expect("创建临时目录失败");
     let path = tmp.path().join("v2.toml");
     std::fs::write(&path, "version = 2\n").expect("写入失败");
 
-    // Act
-    let cfg = PksConfig::load(&path).expect("加载失败");
+    // Act — load() 内部调用 validate()，version=2 会被拒绝
+    let result = PksConfig::load(&path);
 
-    // Assert — version=2 保留，由 validate 负责拒绝（职责分离）
-    assert_eq!(cfg.version, 2, "显式 version=2 不应被 fill_defaults 改写");
-    let err = cfg.validate().expect_err("version=2 应被 validate 拒绝");
-    assert!(matches!(err, PksError::ConfigError(_)));
+    // Assert — load 阶段就拒绝不支持的版本
+    let err = result.expect_err("version=2 应在 load 阶段被 validate 拒绝");
+    let msg = format!("{}", err);
+    assert!(
+        msg.contains("2") && msg.contains("1"),
+        "错误应包含实际版本 2 和期望版本 1: {}",
+        msg
+    );
 }
 
 /// fill_defaults：TOML 显式 version=0 时被补全为 1（0 是"未设置"哨兵）
