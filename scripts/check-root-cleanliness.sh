@@ -61,12 +61,14 @@ while IFS= read -r -d '' fpath; do
     fi
 done < <(find . -maxdepth 1 -type f -not -name '.*' -print0)
 
-# 单独检查隐藏文件（仅允许 .gitignore）
+# 单独检查隐藏文件（仅允许 .gitignore 和工具配置文件）
+# .unimplemented-ignore 是 check-unimplemented.sh 的白名单配置（同 .gitignore 惯例）
 while IFS= read -r -d '' fpath; do
     fname="$(basename "$fpath")"
-    if [ "$fname" != ".gitignore" ]; then
-        illegal_files+=("$fname")
-    fi
+    case "$fname" in
+        .gitignore|.unimplemented-ignore) ;;  # 允许
+        *) illegal_files+=("$fname") ;;
+    esac
 done < <(find . -maxdepth 1 -type f -name '.*' -print0)
 
 if [ "${#illegal_files[@]}" -gt 0 ]; then

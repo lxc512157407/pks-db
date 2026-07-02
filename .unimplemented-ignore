@@ -23,7 +23,7 @@ src/storage/bitcask/engine/insert.rs:L173          # unreachable! 同上
 src/executor/call.rs:L120                          # unreachable! match 穷尽分支
 src/executor/pipeline/pipeline_parallel.rs:L134    # unreachable! 管线并行不变量
 
-# ── TODO / FIXME 注释标记（22 处）──
+# ── TODO / FIXME 注释标记（21 处）──
 # 语义：S-3 instance-ize 是已立项的全局重构（见 docs/roadmap.md），逐模块消减中
 src/cache/result_cache.rs:L18                      # S-3 instance-ize
 src/cache/result_cache.rs:L23                      # S-3 instance-ize
@@ -33,13 +33,12 @@ src/storage/camal_tuner/mod.rs:L29                 # S-3 instance-ize
 src/storage/camal_tuner/mod.rs:L35                 # S-3 instance-ize
 src/protocol/audit_log.rs:L35                      # S-3 instance-ize
 src/storage/vector/store/search.rs:L211            # TODO 引擎层返回 visited_count
-src/executor/mod.rs:L61                            # TODO(H1/ENT1/CA1) 全局静态重构
 src/executor/dispatch_guard.rs:L11                 # S-3 instance-ize
 src/executor/dispatch_guard.rs:L23                 # S-3 instance-ize
 src/executor/dispatch_guard.rs:L33                 # S-3 instance-ize
 src/storage/ttl.rs:L28                             # S-3 instance-ize
 src/storage/vector/engine_router/router_core.rs:L187  # TODO remove 追踪优化
-src/storage/materialized_view.rs:L85               # S-3 instance-ize
+src/storage/materialized_view.rs:L86               # S-3 instance-ize（行号 L85→L86 拉取后偏移）
 src/storage/bitcask/region/helpers.rs:L92          # TODO V2 zone map 构建
 src/crypto/sm9/g2.rs:L328                          # TODO(A-57) G2 余因子 h2
 src/engine/config.rs:L78                           # TODO（S1.24 未消费配置清单）doc comment

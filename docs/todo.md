@@ -12,8 +12,8 @@
 |------|------|---------|
 | `unreachable!` 宏（数学不变量） | 9 | Error（合法防御，保留） |
 | `unimplemented!` 宏 | 0 | ~~已清零~~ |
-| `TODO` / `FIXME` 注释标记 | 22 | Error（待实现功能） |
-| **当前存量** | **31** | |
+| `TODO` / `FIXME` 注释标记 | 21 | Error（待实现功能） |
+| **当前存量** | **30** | |
 
 ### 已修复记录
 
@@ -22,6 +22,8 @@
 | 2026-07-02 | [backend_impl.rs](file:///f:/datachain/pks-db/src/storage/bitcask_backend/backend_impl.rs#L13) | `unimplemented!` → `PksError::InvalidOperation`（避免运行时 panic） |
 | 2026-07-02 | [wide_msvc.rs](file:///f:/datachain/pks-db/src/crypto/field/montgomery/wide_msvc.rs#L52) | 删除弃用死代码 `mul_wide_mulx_adx_comba_msvc_unchecked` |
 | 2026-07-02 | .unimplemented-ignore | 清理 2 条冗余白名单（bitcask/engine/mod.rs:L280 已修复、sm2_solinas_bench.rs:L2 被 carve-out 豁免） |
+| 2026-07-02 | [executor/mod.rs:L61](file:///f:/datachain/pks-db/src/executor/mod.rs#L61) | `TODO(H1/ENT1/CA1)` → 设计决策注释（重构计划已完成） |
+| 2026-07-02 | .unimplemented-ignore | 修正 materialized_view.rs 行号偏移 L85→L86（拉取后），删除 executor/mod.rs:L61 条目 |
 
 ---
 
@@ -70,11 +72,10 @@
 | [plan_cache.rs](file:///f:/datachain/pks-db/src/cache/plan_cache.rs#L28) | L28 |
 | [filter_plan.rs](file:///f:/datachain/pks-db/src/cache/filter_plan.rs#L62) | L62 |
 
-### 2.2 功能补全 TODO（6 处）
+### 2.2 功能补全 TODO（5 处）
 
 | 文件 | 行 | 内容 | 关联 |
 |------|----|------|------|
-| [executor/mod.rs](file:///f:/datachain/pks-db/src/executor/mod.rs#L61) | L61 | 全局静态变量重构计划 | H1/ENT1/CA1 |
 | [sm9/g2.rs](file:///f:/datachain/pks-db/src/crypto/sm9/g2.rs#L328) | L328 | 应当乘以 G2 余因子 h2 | A-57 |
 | [store/search.rs](file:///f:/datachain/pks-db/src/storage/vector/store/search.rs#L211) | L211 | 引擎层返回 visited_count 信号 | 优化 |
 | [router_core.rs](file:///f:/datachain/pks-db/src/storage/vector/engine_router/router_core.rs#L187) | L187 | remove 追踪优化（替换后可能"复活"） | 优化 |
@@ -90,6 +91,7 @@
 | ~~P0~~ | ~~删除已修复的 2 条冗余白名单~~ | ~~2~~ | ✅ 已完成 |
 | ~~P2~~ | ~~unimplemented! 弃用代码清理（backend_impl / wide_msvc）~~ | ~~2~~ | ✅ 已完成 |
 | P1 | S-3 instance-ize 全局静态重构完成 | 16 | 待推进（架构级重构） |
-| P3 | 功能补全 TODO 逐条实现 | 6 | 待评估 |
+| ~~P3~~ | ~~executor/mod.rs:L61 TODO → 设计决策注释~~ | ~~1~~ | ✅ 已完成 |
+| P3 | 功能补全 TODO 逐条实现 | 5 | 待评估 |
 | P4 | unreachable! 不变量保留（合法防御，不消减） | 0 | 永久保留 |
-| **合计** | | **22 可消减 / 9 保留** | |
+| **合计** | | **21 可消减 / 9 保留** | |
