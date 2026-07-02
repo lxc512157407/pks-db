@@ -96,9 +96,20 @@ impl DsqpExecutor {
 
     /// B14: 读取 KG 三元组段并恢复
     pub(super) fn read_kg_section<R: Read>(&self, r: &mut R) -> PksResult<u64> {
+        // EXEC-003 修复：KG 段长度上限校验
+        const MAX_NAME_LEN: usize = 256;
+        const MAX_JSON_LEN: usize = 256 * 1024 * 1024; // 256 MB
+        const MAX_GRAPHS: usize = 100_000;
+
         let mut buf4 = [0u8; 4];
         r.read_exact(&mut buf4).map_err(Self::io_err)?;
         let num_graphs = u32::from_le_bytes(buf4) as usize;
+        if num_graphs > MAX_GRAPHS {
+            return Err(PksError::CapacityExceeded(format!(
+                "图谱数 {} 超过上限 {}（EXEC-003 防护）",
+                num_graphs, MAX_GRAPHS
+            )));
+        }
         let mut total = 0u64;
 
         let mut kg = self
@@ -109,6 +120,12 @@ impl DsqpExecutor {
         for _ in 0..num_graphs {
             r.read_exact(&mut buf4).map_err(Self::io_err)?;
             let name_len = u32::from_le_bytes(buf4) as usize;
+            if name_len > MAX_NAME_LEN {
+                return Err(PksError::CapacityExceeded(format!(
+                    "图谱名长度 {} 超过上限 {}（EXEC-003 防护）",
+                    name_len, MAX_NAME_LEN
+                )));
+            }
             let mut name_buf = vec![0u8; name_len];
             r.read_exact(&mut name_buf).map_err(Self::io_err)?;
             let graph_name = String::from_utf8(name_buf)
@@ -116,6 +133,12 @@ impl DsqpExecutor {
 
             r.read_exact(&mut buf4).map_err(Self::io_err)?;
             let json_len = u32::from_le_bytes(buf4) as usize;
+            if json_len > MAX_JSON_LEN {
+                return Err(PksError::CapacityExceeded(format!(
+                    "KG JSON 长度 {} 超过上限 {}（EXEC-003 防护）",
+                    json_len, MAX_JSON_LEN
+                )));
+            }
             let mut json_buf = vec![0u8; json_len];
             r.read_exact(&mut json_buf).map_err(Self::io_err)?;
 

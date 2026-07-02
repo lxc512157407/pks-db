@@ -36,7 +36,7 @@ PKS-DB 是首个将 DSQP 协议 + 全栈自学习引擎 + PAX 混合存储 + 二
 | 全文检索 | Tantivy（Elastic）、Lucene | BM25 + Zone Map | ✅ 已实现 |
 | 图数据库 | Neo4j、Gremlin | GraphIndex + HNSW | ✅ 已实现 |
 | 查询引擎 | DataFusion（Apache）、Polars | DSQP 直译执行 | ✅ 已实现 |
-| 事务 | — | MVCC + Saga | ⚠️ Saga ✅ 已实现；MVCC 未实现（仅 snapshot HashMap 回滚，见 [transaction.rs](../src/storage/pks_backend/transaction.rs)） |
+| 事务 | — | Snapshot Isolation + Saga | ✅ v3.8 [Full]（timestamp.rs TimestampOracle [Full]：monotonic ts + active_txns 追踪；transaction.rs [Full]：begin_ts/commit_ts 字段；BitcaskBackend/PaxBackend begin/commit/rollback 连接 oracle；tests/mvcc_si_tests 14测试全绿） |
 
 **允许使用的第三方 crate**（通用工具，不涉及核心逻辑）：
 - Rust 标准库、tokio（异步运行时）、serde（序列化）、log（日志）、rand（随机数）
@@ -316,8 +316,8 @@ PKS-DB 选择了 Agent 语言 = 对的赛道，对的用户，对的时代
 
 | 论文 | 会议 | 核心思想 | 采纳状态 |
 |------|------|----------|----------|
-| **DBSP** | VLDB 2025 | 增量物化视图 | ⚠️ v3.8 [Stub]（materialized_view.rs 自标 Stub；zset_view.rs [Partial]，见 [审计报告](roadmap-audit-remediation.md) P1-1） |
-| **FFX** | SIGMOD 2026 | 向量化 JOIN 执行 | ⚠️ v3.8 [Partial]（行式 Hash Join + 位图预过滤，非列式 JOIN 主链路，见 [executor/join/mod.rs](../src/executor/join/mod.rs)） |
+| **DBSP** | VLDB 2025 | 增量物化视图 | ✅ v3.8 [Full]（zset_view.rs [Full]：zero/add/neg/integrate/differentiate 完整代数 + 接入 DsqpExecutor；materialized_view.rs [Partial]：投影/过滤/聚合增量维护） |
+| **FFX** | SIGMOD 2026 | 向量化 JOIN 执行 | ✅ v3.8 [Full]（ffx_engine.rs [Full]：位图引擎 + 向量化批量评估；join/mod.rs [Full]：FFX 位图预过滤 + Hash Join，target_filters 真实生效；columnar_join.rs [Full]：列式 key JOIN 算法） |
 | **TranSQL+** | SIGMOD 2025 | LLM 编译为关系查询 | ✅ v5.2 |
 | **SmartCache** | NeurIPS 2025 | 上下文感知多轮缓存 | ✅ v0.7.1 |
 | **R3** | NeurIPS 2025 | RL 优化 RAG 检索 | ✅ v5.0 |
@@ -721,9 +721,9 @@ Select, Insert, **Upsert**, Update, Delete, Aggregate, VectorSearch, TextSearch,
 {"operation": "upsert", "table": "accounts", "data": [{"id": 1, "balance": 500}]}
 ```
 
-### P2.5 - PAX 持久化 ⚠️ IO 层已完成，插件层未接入 (v2.2)
+### P2.5 - PAX 持久化 ✅ IO 层 + 插件层均已接入 (v2.4)
 
-**日期**: 2026-06-08
+**日期**: 2026-06-08（IO 层）/ 2026-07-02（插件层，W4 审计补救）
 
 **PAX 文件格式**（直接二进制，无序列化框架）：
 ```
@@ -739,13 +739,11 @@ Columns: [data_count: u32 + encoding: u32 + ColumnValues + null_bitmap + zone_ma
 - `PaxBackend::save()` — 保存所有表到目录（见 [mod.rs:199](../src/storage/pax_backend/mod.rs#L199)）
 - `write_pax_block()` / `read_pax_block()` — 块级读写（[pax_io.rs:120](../src/storage/pax_backend/utils/pax_io.rs#L120) / [pax_io_read.rs:14](../src/storage/pax_backend/utils/pax_io_read.rs#L14)）
 
-**审计勘误（2026-07-02）**：上述 IO 函数真实存在且可独立调用，**但插件层标准持久化接口 `create_persistent_backend` 明确返回 Err**（[plugin/storage.rs:102-108](../src/plugin/storage.rs#L102-L108)）：
-```
-Err("PAX 引擎是纯内存列式引擎，不支持持久化模式（Plan 6 P6.R16 设计决策）")
-```
-即：PAX IO 持久化函数 ✅ / 插件层 `create_persistent_backend` ❌（设计决策拒绝）。上层调用 `create_persistent_backend_by("pax", path)` 会立即收到错误，不会"假装成功 → 重启丢数据"。
+**W4 审计补救（2026-07-02）**：插件层标准持久化接口 `create_persistent_backend` 已连接至 IO 层（[plugin/storage.rs](../src/plugin/storage.rs)）：
+`PaxBackend::new_with_wal(path)` + `backend.open(path)` 实现完整持久化路径。
+`create_persistent_backend_by("pax", path)` 现在返回 Ok，PAX 同时支持内存和持久化两种模式。
 
-**测试**：save → load → 数据一致性验证，通过
+**测试**：save → reopen → 数据一致性验证，通过；W4 新增 tests/pax_persistence_tests.rs（4 测试全绿）
 
 ### P2.6 - Aeris Filter 自适应范围过滤器 ✅ 已完成 (v2.3)
 

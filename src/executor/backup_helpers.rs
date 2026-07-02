@@ -98,9 +98,21 @@ impl DsqpExecutor {
 
     /// 从主备份文件读取单个表段，返回表名、维度、向量与元数据
     pub(super) fn read_table_section<R: Read>(r: &mut R) -> PksResult<TableSection> {
+        // EXEC-003 修复：恢复时长度上限校验，防止恶意/损坏备份导致 OOM
+        const MAX_NAME_LEN: usize = 256;
+        const MAX_DIM: usize = 65536;
+        const MAX_VECTORS: usize = 10_000_000;
+        const MAX_META_LEN: usize = 64 * 1024 * 1024; // 64 MB
+
         let mut buf4 = [0u8; 4];
         r.read_exact(&mut buf4).map_err(Self::io_err)?;
         let name_len = u32::from_le_bytes(buf4) as usize;
+        if name_len > MAX_NAME_LEN {
+            return Err(PksError::CapacityExceeded(format!(
+                "表名长度 {} 超过上限 {}（EXEC-003 防护）",
+                name_len, MAX_NAME_LEN
+            )));
+        }
         let mut name_buf = vec![0u8; name_len];
         r.read_exact(&mut name_buf).map_err(Self::io_err)?;
         let table_name = String::from_utf8(name_buf)
@@ -108,8 +120,20 @@ impl DsqpExecutor {
 
         r.read_exact(&mut buf4).map_err(Self::io_err)?;
         let dim = u32::from_le_bytes(buf4) as usize;
+        if dim == 0 || dim > MAX_DIM {
+            return Err(PksError::CapacityExceeded(format!(
+                "维度 {} 不合法，须在 1-{} 范围内（EXEC-003 防护）",
+                dim, MAX_DIM
+            )));
+        }
         r.read_exact(&mut buf4).map_err(Self::io_err)?;
         let num_vectors = u32::from_le_bytes(buf4) as usize;
+        if num_vectors > MAX_VECTORS {
+            return Err(PksError::CapacityExceeded(format!(
+                "向量数 {} 超过上限 {}（EXEC-003 防护）",
+                num_vectors, MAX_VECTORS
+            )));
+        }
 
         let mut vectors = Vec::with_capacity(num_vectors);
         let mut metas = Vec::with_capacity(num_vectors);
@@ -126,6 +150,12 @@ impl DsqpExecutor {
             }
             r.read_exact(&mut buf4).map_err(Self::io_err)?;
             let meta_len = u32::from_le_bytes(buf4) as usize;
+            if meta_len > MAX_META_LEN {
+                return Err(PksError::CapacityExceeded(format!(
+                    "元数据长度 {} 超过上限 {}（EXEC-003 防护）",
+                    meta_len, MAX_META_LEN
+                )));
+            }
             let meta = if meta_len > 0 {
                 let mut meta_buf = vec![0u8; meta_len];
                 r.read_exact(&mut meta_buf).map_err(Self::io_err)?;

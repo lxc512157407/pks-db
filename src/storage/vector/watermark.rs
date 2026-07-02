@@ -121,7 +121,8 @@ impl VectorWatermark {
 
     /// 记录查询频率（在每次搜索时调用）
     pub fn record_query(&mut self, node_id: NodeId) {
-        *self.query_frequency.entry(node_id).or_insert(0) += 1;
+        let count = self.query_frequency.entry(node_id).or_insert(0);
+        *count = count.saturating_add(1);
     }
 
     /// 识别透明节点（低查询频率、底层邻居 >= 3）
@@ -170,7 +171,9 @@ impl VectorWatermark {
             .iter()
             .flat_map(|&b| (0..8).map(move |i| (b >> i) & 1))
             .collect();
-        let max_bits = transparent.len() * self.config.bits_per_neighbor_list;
+        let max_bits = transparent
+            .len()
+            .saturating_mul(self.config.bits_per_neighbor_list);
         let embed_bits = bits.len().min(max_bits).min(self.config.capacity);
 
         let mut bit_idx = 0;

@@ -34,7 +34,7 @@ impl HnswIndex {
             .map(|n| n.vector.as_slice())
             .collect();
 
-        if all_vecs.len() < 256 {
+        if all_vecs.len() < 256 || all_vecs.iter().any(|v| v.len() < dim) {
             return;
         }
 
@@ -57,7 +57,7 @@ impl HnswIndex {
     pub(crate) fn encode_pq(&self, vector: &[f32]) -> Option<Vec<u8>> {
         let codebooks = self.pq_codebooks.as_ref()?;
         let pq_m = self.config.pq_m;
-        if pq_m == 0 {
+        if pq_m == 0 || vector.len() < self.config.dim || codebooks.len() < pq_m {
             return None;
         }
         let sub_dim = self.config.dim / pq_m;
@@ -94,7 +94,8 @@ impl HnswIndex {
     pub(crate) fn pq_distance(&self, query: &[f32], code: &[u8]) -> Option<f32> {
         let codebooks = self.pq_codebooks.as_ref()?;
         let pq_m = self.config.pq_m;
-        if pq_m == 0 {
+        if pq_m == 0 || query.len() < self.config.dim || code.len() < pq_m || codebooks.len() < pq_m
+        {
             return None;
         }
         let sub_dim = self.config.dim / pq_m;
@@ -144,6 +145,9 @@ impl HnswIndex {
         codebooks: &[Vec<Vec<f32>>],
         pq_m: usize,
     ) -> Vec<Vec<f32>> {
+        if pq_m == 0 || query.len() < self.config.dim || codebooks.len() < pq_m {
+            return Vec::new();
+        }
         let sub_dim = self.config.dim / pq_m;
         (0..pq_m)
             .map(|sub| {
@@ -224,6 +228,9 @@ impl HnswIndex {
 
         // PQ 距离函数：从查找表快速计算（B14: 防御损坏的 PQ 码越界）
         let pq_dist = |code: &[u8]| -> f32 {
+            if code.len() < pq_m {
+                return f32::MAX;
+            }
             code.iter()
                 .take(pq_m)
                 .enumerate()
@@ -323,6 +330,9 @@ impl HnswIndex {
 
         // 预计算 query 的 PQ 查找表
         let query_tables = self.build_pq_query_tables(query, codebooks, pq_m);
+        if query_tables.len() < pq_m {
+            return vec![];
+        }
 
         // 从顶层贪心下降到第 0 层入口点
         let mut curr_ep = ep;

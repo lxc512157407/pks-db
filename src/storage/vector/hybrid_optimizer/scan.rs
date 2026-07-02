@@ -33,6 +33,10 @@ impl SharedPartitionScan {
         query_partitions: &[Vec<usize>],
         k: usize,
     ) -> Vec<Vec<SharedScanResult>> {
+        // BugHunt-11 FIX: 空 queries 时 queries[0].len() panic
+        if queries.is_empty() {
+            return Vec::new();
+        }
         let dim = queries[0].len();
         let num_queries = queries.len();
         let mut all_results: Vec<Vec<SharedScanResult>> = vec![Vec::new(); num_queries];
@@ -99,7 +103,12 @@ impl SharedPartitionScan {
         let _num_vecs = ids.len();
         for (vec_idx, &vec_id) in ids.iter().enumerate() {
             let vec_start = vec_idx * dim;
-            let vec_data = &vectors[vec_start..vec_start + dim];
+            let vec_end = vec_start + dim;
+            // BugHunt-11 FIX: vectors 数据不足时 slice OOB panic
+            if vec_end > vectors.len() {
+                break;
+            }
+            let vec_data = &vectors[vec_start..vec_end];
 
             for &q_idx in q_indices {
                 let query = &queries[q_idx];

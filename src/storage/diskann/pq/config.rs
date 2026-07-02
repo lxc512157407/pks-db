@@ -29,6 +29,9 @@ impl PqConfig {
     }
 
     pub fn sub_dim(&self) -> usize {
+        if self.num_subspaces == 0 {
+            return 0;
+        }
         self.dim / self.num_subspaces
     }
 
@@ -37,6 +40,9 @@ impl PqConfig {
     }
 
     pub fn compression_ratio(&self) -> f64 {
+        if self.num_subspaces == 0 {
+            return 0.0;
+        }
         (self.dim * 4) as f64 / self.num_subspaces as f64
     }
 }

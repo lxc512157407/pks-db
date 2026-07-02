@@ -1,11 +1,12 @@
 //! 增量物化视图（基于 Observer 事件系统）
 //!
-//! 实现成熟度: [Stub]
+//! 实现成熟度: [Partial]
 //!
-//! 实现说明：使用 Observe/Subscribe 事件回调 + 计数器维护增量视图，
-//! 非 DBSP Z-set 代数实现。DBSP (VLDB 2025) 提供了差分计算的理论框架，
-//! 但本模块仅为命令式增量维护，无 Z-set/差分运算/integrate/differentiate。
-//! DBSP Z-set 代数的真正实现见 `src/storage/zset_view.rs`（成熟度: [Partial]）。
+//! 架构说明：
+//! - DBSP Z-set 代数层（zero/add/neg/integrate/differentiate）见 `zset_view.rs` [Full]
+//! - 本模块基于 Observer 事件回调实现投影视图/过滤视图/聚合视图的增量维护
+//! - W5 后：DsqpExecutor 持有实例级 `ZSetView`（表级基数统计），
+//!   本模块负责 view 级别的数据投影/聚合（projection/filter/aggregate）
 //!
 //! 基于 Observe/Subscribe 事件系统实现增量视图维护：
 //! 1. 定义视图（查询规则 + 聚合/投影）

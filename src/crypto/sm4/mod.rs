@@ -46,7 +46,9 @@ pub mod sbox_avx2_ct;
 
 mod padding;
 
-use padding::{pkcs7_pad, pkcs7_unpad};
+// BugHunt-18: 暴露 padding 供 tests/ 集成测试验证边界行为
+#[doc(hidden)]
+pub use padding::{pkcs7_pad, pkcs7_unpad};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// 系统参数 FK

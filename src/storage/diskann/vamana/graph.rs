@@ -207,7 +207,7 @@ impl VamanaGraph {
     /// Search using PQ code approximate distance
     pub fn search(&self, query: &[f32], k: usize) -> Vec<(u64, f32)> {
         let n = self.nodes.len();
-        if n == 0 {
+        if n == 0 || k == 0 {
             return vec![];
         }
         // B13: 防御 entry_point 越界

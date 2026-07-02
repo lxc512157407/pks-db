@@ -54,6 +54,7 @@ pub struct EnsembleLearnedBloomFilter {
 impl EnsembleLearnedBloomFilter {
     /// 创建新的集成布隆过滤器
     pub fn new(feature_dim: usize, num_oracles: usize, backup_bits_count: usize) -> Self {
+        let backup_bits_count = backup_bits_count.max(1);
         let backup_size = backup_bits_count.div_ceil(64);
         Self {
             oracles: (0..num_oracles)
@@ -108,7 +109,13 @@ impl EnsembleLearnedBloomFilter {
         let lr = 0.01;
         for oracle in &mut self.oracles {
             for pos in &self.positive_set {
+                if !pos.iter().all(|v| v.is_finite()) {
+                    continue;
+                }
                 let pred = oracle.predict(pos);
+                if !pred.is_finite() {
+                    continue;
+                }
                 let error = 1.0 - pred;
                 let dim = oracle.weights.len().min(pos.len());
                 for (w, &p) in oracle.weights.iter_mut().zip(pos).take(dim) {
@@ -118,7 +125,13 @@ impl EnsembleLearnedBloomFilter {
             }
 
             for neg in negatives {
+                if !neg.iter().all(|v| v.is_finite()) {
+                    continue;
+                }
                 let pred = oracle.predict(neg);
+                if !pred.is_finite() {
+                    continue;
+                }
                 let error = 0.0 - pred;
                 let dim = oracle.weights.len().min(neg.len());
                 for (w, &n) in oracle.weights.iter_mut().zip(neg).take(dim) {

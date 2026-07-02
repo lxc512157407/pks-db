@@ -52,6 +52,26 @@ impl super::McpServer {
             }
         }
 
+        // 必需字段验证（安全关键）：防止误操作导致数据丢失
+        match op_str {
+            "insert" => {
+                if args.get("data").is_none() {
+                    return Err("Missing required 'data' field for insert operation".to_string());
+                }
+            }
+            "update" => {
+                if args.get("filters").is_none() {
+                    return Err("Missing required 'filters' field for update operation. Without filters, all rows would be updated, which is unsafe".to_string());
+                }
+            }
+            "delete" => {
+                if args.get("filters").is_none() {
+                    return Err("Missing required 'filters' field for delete operation. Without filters, all rows would be deleted, which is catastrophic".to_string());
+                }
+            }
+            _ => {}
+        }
+
         let is_v2 = matches!(
             op_str,
             "insert"

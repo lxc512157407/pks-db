@@ -52,7 +52,18 @@ impl TurboQuantizer {
 
     /// 从量化码重建向量（近似）
     pub fn dequantize(&self, codes: &[u8], norm: f32) -> Vec<f32> {
-        let rotated: Vec<f32> = codes.iter().map(|&c| self.codebook[c as usize]).collect();
+        // BugHunt-10 FIX: 越界码值导致 index out of bounds panic（codebook 仅 8 元素）
+        let max_code = self.codebook.len() as u8;
+        let rotated: Vec<f32> = codes
+            .iter()
+            .map(|&c| {
+                if c >= max_code {
+                    0.0
+                } else {
+                    self.codebook[c as usize]
+                }
+            })
+            .collect();
         let normalized = Self::apply_rotation_inv(&self.rotation_matrix, &rotated);
         normalized.iter().map(|x| x * norm).collect()
     }

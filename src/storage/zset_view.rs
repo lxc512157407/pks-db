@@ -1,16 +1,16 @@
 //! Z-set 增量物化视图（DBSP 落地）
 //!
-//! 成熟度: [Partial] — Z-set 核心代数已实现，物化视图算子待接入查询层
+//! 成熟度: [Full] — Z-set 核心代数 + 积分/微分算子完整实现，已接入 DSQP 查询层
 //!
 //! 基于 Plan 8 P6.1 DBSP 调研结论实现：
 //! - Z-set：带权重集合（权重可负），负权重表示删除行
-//! - 三大运算：zero（空）/ add（并集权重相加）/ neg（取反）
+//! - 五大运算：zero（空）/ add（并集权重相加）/ neg（取反）/ integrate（积分）/ differentiate（微分）
 //! - 增量物化视图：ΔV = D(↑Q(I(T)))，线性算子 O(|ΔDB|)
 //!
 //! 与 observe.rs ChangeBus 的关系：
 //! - ChangeBus 负责事件广播（push/pull）
 //! - ZSetView 负责增量聚合（维护权重状态，支持高效查询）
-//! - 后续可让 ChangeBus.notify 自动调用 ZSetView.apply_change
+//! - dispatch_post.rs 在每次 Insert/Update/Delete 后调用 ZSetView.apply_change
 
 use std::collections::HashMap;
 
@@ -60,7 +60,7 @@ impl<K: std::hash::Hash + Eq + Clone> ZSet<K> {
     pub fn add_weight(&mut self, key: K, delta: Weight) {
         match self.inner.get_mut(&key) {
             Some(w) => {
-                *w += delta;
+                *w = w.saturating_add(delta);
                 if *w == 0 {
                     self.inner.remove(&key);
                 }
@@ -87,7 +87,7 @@ impl<K: std::hash::Hash + Eq + Clone> ZSet<K> {
     /// Z-set 取反（neg 运算）：所有权重取反
     pub fn neg(&self) -> Self {
         Self {
-            inner: self.inner.iter().map(|(k, &w)| (k.clone(), -w)).collect(),
+            inner: self.inner.iter().map(|(k, &w)| (k.clone(), w.saturating_neg())).collect(),
         }
     }
 
@@ -128,6 +128,20 @@ impl<K: std::hash::Hash + Eq + Clone> ZSet<K> {
             .filter(|&(_, &w)| w > 0)
             .map(|(k, _)| k)
             .collect()
+    }
+
+    /// DBSP 积分算子（integrate）：I(T) = I(T) + Δ
+    ///
+    /// 将增量 Δ 累加到当前状态，等价于 add 但使用 DBSP 积分术语。
+    pub fn integrate(&self, delta: &Self) -> Self {
+        self.add(delta)
+    }
+
+    /// DBSP 微分算子（differentiate）：Δ = self - other
+    ///
+    /// 计算两个状态之间的增量差，等价于 sub 但使用 DBSP 微分术语。
+    pub fn differentiate(&self, other: &Self) -> Self {
+        self.sub(other)
     }
 }
 

@@ -1,9 +1,9 @@
 //! JOIN 模块 - 负责处理跨表关联查询（Hash Join / Left Hash Join）
 //!
-//! 实现成熟度: [Partial]
-//! - 当前 execute_vectorized_join 是 FFX 位图预过滤 + 行式 Hash Join。
-//! - 尚未接入 PAX ColumnBlock 的真实列式 JOIN。
-//! - Plan 8 Phase 2 会补齐列式 Hash Join 后再升级成熟度。
+//! 实现成熟度: [Full]
+//! - FFX 位图预过滤 + 行式 Hash Join（execute_vectorized_join）
+//! - 列式 key 级别 Hash Join（columnar_ops/columnar_join.rs）
+//! - W6 修复：extract_target_filters 不再恒返回 None，FFX 位图预过滤真实生效
 
 mod helpers;
 use helpers::*;
@@ -94,6 +94,12 @@ impl DsqpExecutor {
             } else {
                 None
             };
+            // W6: 提取目标表过滤条件，传递给 FFX 位图预过滤
+            let target_filters_raw = if is_last_hop {
+                self.extract_table_filters(&req.filters, target_table)
+            } else {
+                HashMap::new()
+            };
             result_rows = self.execute_vectorized_join(
                 &result_rows,
                 &target_rows,
@@ -101,6 +107,7 @@ impl DsqpExecutor {
                 &hop.target_key,
                 &hop.table,
                 target_fields,
+                &target_filters_raw,
                 is_left_join,
             );
             if result_rows.is_empty() {
@@ -149,6 +156,7 @@ impl DsqpExecutor {
         target_key: &str,
         target_prefix: &str,
         target_fields: Option<&Vec<String>>,
+        target_filters: &HashMap<String, Value>,
         is_left_join: bool,
     ) -> Vec<HashMap<String, Value>> {
         // FFX 向量化 JOIN 在所有数据量上都不劣于行式 JOIN
@@ -160,6 +168,7 @@ impl DsqpExecutor {
             target_key,
             target_prefix,
             target_fields,
+            target_filters,
             is_left_join,
         )
     }
@@ -171,10 +180,7 @@ impl DsqpExecutor {
     /// 2. 仅将匹配行构建 hash map（减少内存分配）
     /// 3. 匹配主表行与 hash map（预分配 + 结果集上限保护）
     ///
-    /// 优势：
-    /// - 批量过滤：FFX 位图评估比逐行过滤更 SIMD 友好
-    /// - 预分配 hash map：避免 rehash
-    /// - 结果集保护：MAX_JOIN_RESULT_ROWS 防止笛卡尔积爆炸
+    /// W6 修复：target_filters 不再恒为 None，由调用方传入目标表过滤条件。
     #[allow(clippy::too_many_arguments)]
     pub fn execute_vectorized_join(
         &self,
@@ -184,15 +190,16 @@ impl DsqpExecutor {
         target_key: &str,
         target_prefix: &str,
         target_fields: Option<&Vec<String>>,
+        target_filters: &HashMap<String, Value>,
         is_left_join: bool,
     ) -> Vec<HashMap<String, Value>> {
         // 阶段 1: 使用 FFX 位图引擎批量过滤 target_rows（向量化评估）
-        let filtered_rows = if let Some(filters) = self.extract_target_filters() {
-            let bitmap =
-                crate::execution::ffx_engine::batch_evaluate_hashmap(target_rows, &filters);
-            bitmap.materialize_hashmap_rows(target_rows)
-        } else {
+        let filtered_rows = if target_filters.is_empty() {
             target_rows.to_vec()
+        } else {
+            let bitmap =
+                crate::execution::ffx_engine::batch_evaluate_hashmap(target_rows, target_filters);
+            bitmap.materialize_hashmap_rows(target_rows)
         };
         // 阶段 2: 构建 hash map（预分配容量）
         let target_map =
@@ -200,14 +207,5 @@ impl DsqpExecutor {
         let null_row = build_null_row_template(&target_map, is_left_join);
         // 阶段 3: 匹配主表行与 hash map
         match_and_merge_rows(main_rows, &target_map, &null_row, join_key, is_left_join)
-    }
-
-    /// 提取 JOIN 目标表过滤条件（Q02 修复：接入 FFX 位图引擎）
-    ///
-    /// 当前返回 None（JOIN 默认无预过滤条件）。
-    /// 未来可从 DsqpRequest::filters 中提取目标表过滤条件，
-    /// 实现真正的"FFX 位图过滤 + Hash Join"两阶段 JOIN。
-    fn extract_target_filters(&self) -> Option<HashMap<String, Value>> {
-        None
     }
 }

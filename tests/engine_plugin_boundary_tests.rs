@@ -307,9 +307,9 @@ fn engine_open_with_config_temp_directory_path_has_no_tables() {
     assert!(db.get_table_handle("missing").is_none(), "新配置库不存在 missing 表句柄");
 }
 
-/// PAX 持久化模式必须显式拒绝，避免假成功后重启丢数据。
+/// PAX 持久化模式在 W4 审计补救后已支持，返回 Ok。
 #[test]
-fn plugin_pax_persistent_backend_returns_explicit_error() {
+fn plugin_pax_persistent_backend_succeeds() {
     // Arrange
     let tmp = tempdir().expect("创建临时目录失败");
     let registry = PluginRegistry::with_defaults();
@@ -317,14 +317,12 @@ fn plugin_pax_persistent_backend_returns_explicit_error() {
     // Act
     let result = registry.create_persistent_backend_by("pax", tmp.path());
 
-    // Assert
-    match result {
-        Err(PksError::PluginError(msg)) => {
-            assert!(msg.contains("PAX"), "错误消息应点名 PAX，实际: {msg}");
-            assert!(msg.contains("持久化"), "错误消息应说明不支持持久化，实际: {msg}");
-        }
-        other => panic!("PAX 持久化应明确返回 PluginError，实际类型非预期: {}", other.is_ok()),
-    }
+    // Assert — W4 后 PAX 支持持久化
+    assert!(
+        result.is_ok(),
+        "PAX 持久化应成功（W4 审计补救），实际返回 Err: {:?}",
+        result.err()
+    );
 }
 
 /// 未知存储引擎类型查询应返回 DatabaseError 且保留原始引擎名。

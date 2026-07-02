@@ -187,6 +187,7 @@ impl PksDb {
     /// 仅清理 schema 定义，不清理表数据（数据由 storage 层独立管理）。
     pub fn clear_all_schemas(&self) {
         // 清空内存注册表（entity_graph + relation_graph）
+        // 清空内存注册表（entity_graph + relation_graph）
         crate::entity::clear_entities(&self.entity_graph, &self.relation_graph);
         self.executor.clear_plan_cache();
         // 清空持久化的 schema 目录

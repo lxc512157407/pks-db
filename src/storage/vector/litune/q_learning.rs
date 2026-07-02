@@ -110,7 +110,14 @@ impl LiTuneOptimizer {
     /// 其中 latency_score = 1.0 - min(latency / target_latency, 1.0)
     fn compute_reward(&self, obs: &QueryObservation) -> f32 {
         let recall_score = obs.recall;
-        let latency_score = 1.0 - (obs.latency_us / self.config.target_latency_us).min(1.0);
+        // BugHunt-12 FIX: target_latency_us=0 时 latency/0.0=NaN，
+        // 导致 reward 为 NaN，污染 Q-table 全部后续训练。
+        // 修正：target_latency=0 时 latency_score 直接取 1.0（latency 已是最优）。
+        let latency_score = if self.config.target_latency_us > 0.0 {
+            1.0 - (obs.latency_us / self.config.target_latency_us).min(1.0)
+        } else {
+            1.0
+        };
         self.config.recall_weight * recall_score + self.config.latency_weight * latency_score
     }
 

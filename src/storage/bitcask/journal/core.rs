@@ -298,9 +298,12 @@ impl Journal {
 
 impl Drop for Journal {
     fn drop(&mut self) {
-        // drop 时先 flush 缓冲区
+        // STORAGE-001 修复：drop 时先 flush 缓冲区再 sync_data 确保数据落盘
         if let Ok(mut writer) = self.writer.lock() {
             let _ = writer.flush_batch();
+            // flush_batch 只刷到 OS page cache，Drop 必须额外调用 sync_data
+            // 确保进程异常终止时数据不丢失
+            let _ = writer.file.sync_data();
         }
         // 仅内存模式删除临时文件
         if self.delete_on_drop {

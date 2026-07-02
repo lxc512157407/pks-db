@@ -57,6 +57,11 @@ impl IvfPqIndex {
 
 /// 验证 k-means 配置参数（抽出自包含函数，降低复杂度）
 pub(crate) fn kmeans_validate_config(dim: usize, m: usize, data_len: usize, nlist: usize) -> bool {
+    // BugHunt-10 FIX: nlist=0 导致 kmeans_assign_clusters 中 clusters[0] panic
+    if nlist == 0 {
+        tracing::warn!(nlist, "IVF-PQ train: nlist=0，跳过训练");
+        return false;
+    }
     if !dim.is_multiple_of(m) {
         tracing::warn!(
             dim,

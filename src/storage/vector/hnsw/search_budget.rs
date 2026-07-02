@@ -43,6 +43,9 @@ impl SearchBudget {
     pub fn auto(ef: usize, index: &HnswIndex) -> Self {
         let m = index.config.m.max(1);
         let node_count = index.nodes.len();
+        if node_count == 0 {
+            return Self::new(0);
+        }
         // 预算：ef * M * 4，但不超过节点总数的 20%
         let by_ef = ef.saturating_mul(m).saturating_mul(4);
         let by_nodes = node_count / 5;
@@ -53,8 +56,22 @@ impl SearchBudget {
     /// 扣除预算，返回是否还能继续搜索
     #[inline(always)]
     pub fn consume(&self, cost: usize) -> bool {
-        let prev = self.remaining.fetch_sub(cost, Ordering::Relaxed);
-        prev > cost
+        if cost == 0 {
+            return !self.exhausted();
+        }
+        let mut current = self.remaining.load(Ordering::Relaxed);
+        loop {
+            let next = current.saturating_sub(cost);
+            match self.remaining.compare_exchange_weak(
+                current,
+                next,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return next > 0,
+                Err(actual) => current = actual,
+            }
+        }
     }
 
     /// 剩余预算

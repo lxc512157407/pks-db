@@ -26,6 +26,11 @@ pub enum DistanceMetric {
 
 /// 计算两个向量之间的距离（SIMD 优化）
 pub fn distance(a: &[f32], b: &[f32], metric: DistanceMetric) -> f32 {
+    // BugHunt-13 FIX: 长度不匹配时 AVX2 用 a.len() 读 b 会 OOB，
+    // 标量路径 zip() 截断。统一截断到 min_len 保证一致性。
+    let n = a.len().min(b.len());
+    let a = &a[..n];
+    let b = &b[..n];
     match metric {
         DistanceMetric::Cosine => distance_simd::distance_cosine_simd(a, b),
         DistanceMetric::L2 => distance_simd::distance_l2_simd(a, b),
@@ -36,7 +41,9 @@ pub fn distance(a: &[f32], b: &[f32], metric: DistanceMetric) -> f32 {
 /// 归一化向量到单位长度
 pub fn normalize(vec: &mut [f32]) {
     let norm: f32 = vec.iter().map(|x| x * x).sum::<f32>().sqrt();
-    if norm > 0.0 {
+    // BugHunt-13 FIX: norm=Inf 时 x/Inf=0, Inf/Inf=NaN → 污染向量。
+    // 仅当 norm 为有限正数时才归一化。
+    if norm > 0.0 && norm.is_finite() {
         for v in vec.iter_mut() {
             *v /= norm;
         }

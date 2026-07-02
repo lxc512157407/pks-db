@@ -91,6 +91,11 @@ impl AltIndex {
 
     /// 范围查询
     pub fn range_query(&mut self, start: i64, end: i64) -> Vec<(i64, usize)> {
+        // 验证参数：start 不能大于 end
+        if start > end {
+            return vec![];
+        }
+
         if self.data.dirty {
             self.build();
         }

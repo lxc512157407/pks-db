@@ -243,23 +243,51 @@ impl DsqpExecutor {
     }
     // B62: execute_drop_table moved to drop_table.rs (tie-lv 3, 56 lines)
     // Removed 122-line inline impl to eliminate duplication (tie-lv 22)
-    /// 查询物化视图（O(1) 直接返回缓存结果）
+    /// 查询物化视图（O(1) 直接返回缓存结果，DBSP Z-set 增强）
+    ///
+    /// W5: 接入 ZSetView 增量查询。当视图在 materialized_view 中不存在时，
+    /// 回退到 ZSetView 提供表级基数统计（O(1)）。同时为所有查询附加
+    /// zset_cardinality 字段。
     pub fn execute_query_view(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         use crate::storage::materialized_view;
         let data = req.data_map();
         let view_name = data.get("view_name").and_then(|v| v.as_str()).unwrap_or("");
+
+        // W5: ZSetView 增量统计（表级基数，O(1)）
+        let zset_cardinality = self
+            .zset_view
+            .read()
+            .map(|zv| zv.cardinality(&req.table))
+            .unwrap_or(0);
+
         match materialized_view::query_view(view_name) {
-            Some(result) => Ok(build_view_query_response(result, &req.table)),
-            None => Ok(DsqpResponse {
-                status: "error".into(),
-                data: vec![],
-                total: Some(0),
-                operation: "query_view".into(),
-                table: req.table.clone(),
-                error: Some(format!("view '{}' not found", view_name)),
-                error_code: Some(DsqpErrorCode::TableNotFound),
-                ..Default::default()
-            }),
+            Some(result) => {
+                let mut resp = build_view_query_response(result, &req.table);
+                // 附加 ZSetView 增量统计
+                if !resp.data.is_empty() {
+                    if let Some(map) = resp.data.get_mut(0) {
+                        map.insert("zset_cardinality".into(), json!(zset_cardinality));
+                    }
+                }
+                Ok(resp)
+            }
+            None => {
+                // 视图未注册时，回退到 ZSetView 统计（表级基数）
+                let mut result = HashMap::new();
+                result.insert("table".into(), json!(req.table));
+                result.insert("zset_cardinality".into(), json!(zset_cardinality));
+                result.insert("source".into(), json!("zset_view"));
+                Ok(DsqpResponse {
+                    status: "success".into(),
+                    data: vec![result],
+                    total: Some(1),
+                    operation: "query_view".into(),
+                    table: req.table.clone(),
+                    error: None,
+                    error_code: None,
+                    ..Default::default()
+                })
+            }
         }
     }
 }

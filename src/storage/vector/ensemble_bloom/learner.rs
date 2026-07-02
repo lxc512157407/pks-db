@@ -59,6 +59,9 @@ impl LetheContinualLearner {
     /// 学习新任务（带知识保护）
     pub fn learn_task(&mut self, task_id: &str, features: &[f32], target: f32) {
         self.time_step += 1;
+        if !target.is_finite() || !features.iter().all(|v| v.is_finite()) {
+            return;
+        }
 
         if let Some(unit) = self
             .knowledge_units
@@ -127,6 +130,9 @@ impl LetheContinualLearner {
 
     /// 使用已有知识预测
     pub fn predict(&mut self, task_id: &str, features: &[f32]) -> Option<f32> {
+        if !features.iter().all(|v| v.is_finite()) {
+            return None;
+        }
         let unit = self
             .knowledge_units
             .iter_mut()

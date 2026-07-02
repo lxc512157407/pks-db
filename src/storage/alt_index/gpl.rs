@@ -25,13 +25,16 @@ pub struct LinearSegment {
 impl LinearSegment {
     /// 预测键对应的位置
     pub fn predict(&self, key: i64) -> usize {
-        let pos = self.slope * (key - self.start_key) as f64 + self.intercept;
+        // 使用 i128 防止溢出：key - self.start_key 在 i64::MIN - 正数时会溢出
+        let delta = (key as i128 - self.start_key as i128) as f64;
+        let pos = self.slope * delta + self.intercept;
         pos.max(0.0) as usize
     }
 
     /// 构建经过 (start_key, start_pos) 和 (end_key, end_pos) 的线性段
     pub fn from_two_points(start_key: i64, start_pos: usize, end_key: i64, end_pos: usize) -> Self {
-        let key_range = (end_key - start_key) as f64;
+        // 使用 i128 防止溢出：end_key - start_key 在 i64::MAX - i64::MIN 时会溢出
+        let key_range = (end_key as i128 - start_key as i128) as f64;
         let slope = if key_range > 0.0 {
             (end_pos as f64 - start_pos as f64) / key_range
         } else {

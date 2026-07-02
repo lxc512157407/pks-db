@@ -80,13 +80,31 @@ impl GroupCommitWal {
                 std::mem::replace(writer, BufWriter::with_capacity(64 * 1024, new_file));
             drop(old_writer);
             *file_size = 0;
+        } else {
+            // STORAGE-004 修复：新文件 open 失败时记录错误，避免写入进入"黑洞"文件
+            tracing::error!(
+                path = ?wal_path,
+                "WAL rotation: new file creation failed after rename, \
+                 subsequent writes will fail until manually resolved"
+            );
         }
     }
 
     /// 写单条 WAL 记录到 writer
     pub(super) fn write_record(writer: &mut BufWriter<File>, entry: &WalEntry) -> bool {
         let table_bytes = entry.table.as_bytes();
-        let record_len: u32 = (8 + 1 + 2 + table_bytes.len() + 8 + 4 + entry.data.len() + 4) as u32;
+        // STORAGE-003 修复：检查总长度不超过 u32::MAX，防止整数截断导致 WAL 损坏
+        let total_len = 8usize + 1 + 2 + table_bytes.len() + 8 + 4 + entry.data.len() + 4;
+        if total_len > u32::MAX as usize {
+            tracing::error!(
+                table = %entry.table,
+                data_len = entry.data.len(),
+                "WAL record length {} exceeds u32::MAX, refusing to write (STORAGE-003)",
+                total_len
+            );
+            return false;
+        }
+        let record_len: u32 = total_len as u32;
 
         let mut write_all = || -> std::io::Result<()> {
             writer.write_all(&record_len.to_le_bytes())?;

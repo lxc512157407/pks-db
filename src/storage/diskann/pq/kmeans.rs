@@ -3,14 +3,23 @@
 //! 实现成熟度: [Partial]
 
 /// Simple K-Means clustering for PQ subspaces
-pub(crate) fn kmeans(data: &[&[f32]], dim: usize, k: usize, max_iters: usize) -> Vec<Vec<f32>> {
-    if data.is_empty() {
+/// K-Means 聚类算法，用于 PQ 子空间量化。
+///
+/// 暴露为 pub 以供 tests/ 集成测试直接验证边界行为。
+#[doc(hidden)]
+pub fn kmeans(data: &[&[f32]], dim: usize, k: usize, max_iters: usize) -> Vec<Vec<f32>> {
+    // BugHunt-18 FIX (BUG-18-1 / BUG-18-1b)：
+    // 1) k=0 时 update_step 中 counts[0] 越界 panic，需与空数据一并提前返回；
+    // 2) 原 `let k = k.min(n)` 遮蔽了入参 k，导致下方 `while centroids.len() < k`
+    //    补齐循环成为死代码（k>n 时永远只返回 n 个质心，无法补齐到 k）。
+    //    修复：初始化用 k_init=min(k,n)，补齐循环用原始入参 k。
+    if data.is_empty() || k == 0 {
         return vec![vec![0.0; dim]; k];
     }
 
     let n = data.len();
-    let k = k.min(n);
-    let mut centroids = init_centroids(data, n, k);
+    let k_init = k.min(n);
+    let mut centroids = init_centroids(data, n, k_init);
     let mut assignments = vec![0usize; n];
 
     for _ in 0..max_iters {

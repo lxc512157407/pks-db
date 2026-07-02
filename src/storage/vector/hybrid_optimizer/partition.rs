@@ -20,8 +20,11 @@ impl BalancedPartition {
     ) -> Vec<(u64, usize)> {
         let target = if max_per_partition > 0 {
             max_per_partition
-        } else {
+        } else if num_partitions > 0 {
             assignments.len().div_ceil(num_partitions)
+        } else {
+            // BugHunt-11 FIX: num_partitions=0 且 max_per_partition=0 时 div_ceil 除零 panic
+            return Vec::new();
         };
 
         let mut partition_counts = vec![0usize; num_partitions];

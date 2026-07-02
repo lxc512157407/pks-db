@@ -8,7 +8,12 @@ use super::kmeans::kmeans;
 impl PqCodec {
     /// Train PQ codebooks via K-Means
     pub fn train(&mut self, vectors: &[Vec<f32>]) {
-        if vectors.is_empty() {
+        if vectors.is_empty()
+            || self.config.num_subspaces == 0
+            || self.config.sub_dim() == 0
+            || vectors.iter().any(|v| v.len() < self.config.dim)
+        {
+            self.trained = false;
             return;
         }
         let num_subspaces = self.config.num_subspaces;
@@ -32,7 +37,9 @@ impl PqCodec {
     /// - L2 (metric_code=0/1)：选择 L2 距离最小的质心
     /// - Inner Product (metric_code=2)：选择点积最大的质心（与 asymmetric_distance_ip 对齐）
     pub fn encode(&self, vector: &[f32]) -> Vec<u8> {
-        assert!(self.trained, "PQ codec must be trained before encoding");
+        if !self.trained || self.config.num_subspaces == 0 || vector.len() < self.config.dim {
+            return Vec::new();
+        }
         let num_subspaces = self.config.num_subspaces;
         let sub_dim = self.config.sub_dim();
         let is_inner_product = self.config.metric_code == 2;
@@ -86,7 +93,9 @@ impl PqCodec {
     /// 使损坏向量不参与近邻排序。原实现静默跳过 → total_dist=0.0（最相似），
     /// 导致损坏数据被错误地排在最前。
     pub fn asymmetric_distance(&self, query: &[f32], code: &[u8]) -> f32 {
-        assert!(self.trained);
+        if !self.trained || self.config.num_subspaces == 0 || query.len() < self.config.dim {
+            return f32::MAX;
+        }
         // B100: 先检测非法码，任一码值越界即返回最大距离
         for (s, &code_byte) in code.iter().enumerate().take(self.config.num_subspaces) {
             if (code_byte as usize) >= self.codebooks[s].len() {
@@ -140,7 +149,9 @@ impl PqCodec {
 
     /// Precompute distance lookup table for fast batch search
     pub fn distance_table(&self, query: &[f32]) -> Vec<Vec<f32>> {
-        assert!(self.trained);
+        if !self.trained || self.config.num_subspaces == 0 || query.len() < self.config.dim {
+            return Vec::new();
+        }
         let num_subspaces = self.config.num_subspaces;
         let sub_dim = self.config.sub_dim();
         let mut table = Vec::with_capacity(num_subspaces);

@@ -329,10 +329,13 @@ impl StorageBackend for PaxBackend {
     }
 
     fn begin(&self, txn_id: &str) -> PksResult<Transaction> {
+        let begin_ts = self.timestamp_oracle.begin();
         let txn = Transaction {
             txn_id: txn_id.to_string(),
             status: crate::storage::pks_backend::TransactionStatus::Active,
             snapshot: HashMap::new(),
+            begin_ts,
+            commit_ts: None,
         };
         self.transactions
             .write()
@@ -341,6 +344,10 @@ impl StorageBackend for PaxBackend {
     }
 
     fn commit(&self, txn_id: &str) -> PksResult<()> {
+        // W7: 分配 commit_ts 并从活跃集合移除
+        if let Some(txn) = self.transactions.write().get(txn_id) {
+            self.timestamp_oracle.commit(txn.begin_ts);
+        }
         self.transactions.write().remove(txn_id);
         Ok(())
     }

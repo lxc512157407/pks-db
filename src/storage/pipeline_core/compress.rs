@@ -91,6 +91,11 @@ impl Compressor for RleCompressor {
             0xFF => Ok(input[1..].to_vec()),
             0x00 => {
                 let compressed = &input[1..];
+                if compressed.len() % 2 != 0 {
+                    return Err(crate::error::PksError::StorageError(
+                        "RLE 压缩数据长度非法".into(),
+                    ));
+                }
                 let mut output = Vec::with_capacity(compressed.len() * 2);
                 let mut i = 0;
                 while i < compressed.len() {

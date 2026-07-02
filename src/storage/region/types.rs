@@ -121,7 +121,7 @@ impl RegionMeta {
             state: RegionState::Active,
             record_count: 0,
             capacity,
-            stripe_size,
+            stripe_size: stripe_size.max(1),
             stripe_stats: Vec::new(),
             dead_count: 0,
             avg_value_size: 0,
@@ -150,15 +150,15 @@ impl RegionMeta {
 
     /// 记录一次写入。返回是否应触发封印。
     pub fn record_write(&mut self, value_size: u64) -> bool {
-        self.record_count += 1;
-        self.total_bytes += value_size;
-        self.avg_value_size = self.total_bytes / self.record_count as u64;
+        self.record_count = self.record_count.saturating_add(1);
+        self.total_bytes = self.total_bytes.saturating_add(value_size);
+        self.avg_value_size = self.total_bytes / self.record_count.max(1) as u64;
         self.should_seal()
     }
 
     /// 记录一个死亡条目（键在更新的 Region 中被覆盖）。
     pub fn record_dead(&mut self) {
-        self.dead_count += 1;
+        self.dead_count = self.dead_count.saturating_add(1);
     }
 
     /// 获取给定记录索引对应的 Stripe ID。

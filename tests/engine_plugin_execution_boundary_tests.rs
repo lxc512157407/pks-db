@@ -506,9 +506,9 @@ fn create_memory_backend_by_unknown_engine_returns_database_error() {
     }
 }
 
-/// create_persistent_backend_by 对 PAX 引擎返回 PluginError（不支持持久化）。
+/// create_persistent_backend_by 对 PAX 引擎返回 Ok（W4 审计补救后支持持久化）。
 #[test]
-fn create_persistent_backend_by_pax_returns_plugin_error() {
+fn create_persistent_backend_by_pax_succeeds() {
     // Arrange
     let registry = PluginRegistry::with_defaults();
     let tmp = tempfile::tempdir().expect("创建临时目录失败");
@@ -516,16 +516,11 @@ fn create_persistent_backend_by_pax_returns_plugin_error() {
     // Act
     let result = registry.create_persistent_backend_by("pax", tmp.path());
 
-    // Assert — PAX 明确拒绝持久化（Arc<dyn StorageBackend> 未 impl Debug）
-    let err = result.err().expect("PAX 不应支持持久化");
+    // Assert — PAX 持久化后端创建成功（W4 已连接 IO 层）
     assert!(
-        matches!(err, PksError::PluginError(_)),
-        "应返回 PluginError，实际 {err:?}"
-    );
-    let msg = err.to_string();
-    assert!(
-        msg.contains("PAX"),
-        "错误消息应含 PAX，实际：{msg}"
+        result.is_ok(),
+        "PAX 应支持持久化模式（W4 审计补救），实际返回 Err: {:?}",
+        result.err()
     );
 }
 

@@ -68,8 +68,15 @@ impl QueryWorkloadPredictor {
         let mut pred_high = 0.0f32;
         let mut weight_sum = 0.0f32;
 
-        for (i, q) in self.recent_queries.iter().enumerate().rev() {
-            let w = alpha * (1.0 - alpha).powi(i as i32);
+        // BugHunt-12 FIX: EWMA 权重反转 — 最新数据（末尾）应获得最大权重。
+        // 原代码对第 i 条（从 0 开始）赋 w=alpha*(1-alpha)^i，
+        // 导致最旧数据权重最大、最新数据权重最小。
+        // 修正：第 i 条数据的"距最新距离"= len-1-i，
+        // 所以权重 = alpha * (1-alpha)^(len-1-i)。
+        let n = self.recent_queries.len();
+        for (i, q) in self.recent_queries.iter().enumerate() {
+            let dist_from_newest = (n - 1 - i) as i32;
+            let w = alpha * (1.0 - alpha).powi(dist_from_newest);
             pred_low += q.low * w;
             pred_high += q.high * w;
             weight_sum += w;

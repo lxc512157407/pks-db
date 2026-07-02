@@ -36,6 +36,8 @@ pub struct BitcaskBackend {
     pub(crate) gc_sealed_threshold: Arc<AtomicUsize>,
     pub(crate) secure_provider: Option<SharedCryptoProvider>,
     _gc_worker: Option<GcWorker>,
+    /// W7: 简化 MVCC 时间戳预言机（事务 begin/commit/rollback 时调用）
+    pub(crate) timestamp_oracle: crate::storage::pks_backend::TimestampOracle,
     /// Plan 3 S3.2：update_binary 新旧值相同跳过 insert 的累计次数（测试观测用）
     pub(crate) noop_skip_count: AtomicU64,
     /// P4.R1：实例级 entity 注册表（替代全局 ENTITY_GRAPH，消除跨实例污染）
@@ -77,6 +79,7 @@ impl BitcaskBackend {
             gc_sealed_threshold: gc_threshold,
             secure_provider: load_secure_provider(),
             _gc_worker: gc_worker,
+            timestamp_oracle: crate::storage::pks_backend::TimestampOracle::new(),
             noop_skip_count: AtomicU64::new(0),
             entity_graph: parking_lot::RwLock::new(Arc::new(dashmap::DashMap::new())),
         })
@@ -120,6 +123,7 @@ impl BitcaskBackend {
             gc_sealed_threshold: gc_threshold,
             secure_provider: load_secure_provider(),
             _gc_worker: gc_worker,
+            timestamp_oracle: crate::storage::pks_backend::TimestampOracle::new(),
             noop_skip_count: AtomicU64::new(0),
             entity_graph: parking_lot::RwLock::new(Arc::new(dashmap::DashMap::new())),
         })

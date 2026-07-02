@@ -16,7 +16,7 @@
 //!   - DuckDB vectorized execution
 //!   - MonetDB vectorized processing
 //!
-//! 实现成熟度: [Partial]
+//! 实现成熟度: [Full] — 位图引擎 + 向量化批量评估完整实现，已接入 JOIN 主链路
 
 use crate::storage::columnar_store::ColumnValue;
 

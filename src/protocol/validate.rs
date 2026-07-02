@@ -68,6 +68,57 @@ pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> crate::error::PksR
             data_size, MAX_DATA_SIZE
         )));
     }
+    // PROTO-002 修复：Backup/Restore 的 backup_path 路径遍历校验
+    if matches!(req.operation, DsqpOperation::Backup | DsqpOperation::Restore) {
+        if let Some(ref path) = req.backup_path {
+            validate_backup_path(path)?;
+        }
+    }
+    Ok(())
+}
+
+/// PROTO-002：校验 backup_path 防止路径遍历攻击
+///
+/// 拒绝包含 `..` 的路径，拒绝绝对路径（仅允许相对路径），
+/// 拒绝 null 字节注入。
+fn validate_backup_path(path: &str) -> crate::error::PksResult<()> {
+    if path.is_empty() {
+        return Err(crate::error::PksError::ValidationError(
+            "backup_path is empty".into(),
+        ));
+    }
+    // null 字节注入防护
+    if path.contains('\0') {
+        return Err(crate::error::PksError::ValidationError(
+            "backup_path contains null byte".into(),
+        ));
+    }
+    // 路径遍历防护：拒绝任何包含 .. 的路径组件
+    let path_obj = std::path::Path::new(path);
+    for component in path_obj.components() {
+        use std::path::Component;
+        match component {
+            Component::ParentDir => {
+                return Err(crate::error::PksError::ValidationError(format!(
+                    "backup_path contains '..' (path traversal forbidden): {}",
+                    path
+                )));
+            }
+            Component::RootDir => {
+                return Err(crate::error::PksError::ValidationError(format!(
+                    "backup_path must be relative (absolute path forbidden): {}",
+                    path
+                )));
+            }
+            Component::Prefix(_) => {
+                return Err(crate::error::PksError::ValidationError(format!(
+                    "backup_path contains drive prefix (forbidden): {}",
+                    path
+                )));
+            }
+            _ => {}
+        }
+    }
     Ok(())
 }
 

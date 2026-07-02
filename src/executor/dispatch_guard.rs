@@ -148,11 +148,15 @@ impl DsqpExecutor {
                     }
                 }
                 Err(_) => {
-                    tracing::warn!(
+                    // EXEC-002 修复：签名不可用时 fail-closed（拒绝），不再静默放行
+                    tracing::error!(
                         table = %req.table,
                         op = %req.operation,
-                        "A57: SM9 签名不可用（G2/Fp2 点模型未实现），跳过"
+                        "A57: SM9 签名不可用（G2/Fp2 点模型未实现），拒绝请求（fail-closed）"
                     );
+                    return Err(crate::error::PksError::PermissionDenied(
+                        "SM9 签名服务不可用，请求被拒绝（fail-closed）".into(),
+                    ));
                 }
             }
         }

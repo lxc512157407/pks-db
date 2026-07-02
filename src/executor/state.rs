@@ -1,15 +1,17 @@
-/// 鎵ц鍣ㄧ姸鎬佺鐞嗘ā鍧?
+/// 执行器状态管理模块
 ///
-/// 鑱岃矗锛?
-/// 1. DsqpExecutor 缁撴瀯浣撳畾涔夛紙瀛楁澹版槑锛?
-/// 2. 鏋勯€犲嚱鏁?new()
-/// 3. 瀹炰緥瀛楁璁块棶鍣ㄦ柟娉?
+/// 职责：
+/// 1. DsqpExecutor 结构体定义（字段声明）
+/// 2. 构造函数 new()
+/// 3. 实例字段访问器方法
 use crate::entity::{EntityDef, RelationGraph};
 use crate::error::PksResult;
 use crate::protocol::{DsqpBatchTransaction, DsqpRequest, DsqpResponse};
 use crate::storage::ChangeBus;
 use crate::storage::alt_index::AltIndexManager;
+use crate::storage::approx_query_cache::ApproxQueryCache;
 use crate::storage::bm25::TextPostingIndex;
+use crate::storage::zset_view::ZSetView;
 use crate::storage::camal_tuner::CamalTuner;
 use crate::storage::columnar_store::ColumnarManager;
 use crate::storage::graph_stream::GraphStreamIndex;
@@ -25,20 +27,20 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
-/// 鎵ц鍣ㄥ疄渚?ID 鐢熸垚鍣紙Plan 4锛氭瘡涓?DsqpExecutor 瀹炰緥鑾峰緱鍞竴 ID锛岄殧绂诲叏灞€缂撳瓨鍛藉悕绌洪棿锛?
+/// 执行器实例 ID 生成器（Plan 4：每个 DsqpExecutor 实例获得唯一 ID，隔离全局缓存命名空间）
 // STATIC_OK: 原子实例ID计数器，线程安全递增
 static EXECUTOR_INSTANCE_ID: AtomicU64 = AtomicU64::new(1);
 
-/// DSQP 鎵ц鍣?- 鏅鸿兘閫傞厤鍣?
+/// DSQP 执行器 - 智能适配器
 ///
-/// 璁捐鐩爣锛氬皢鍏ㄥ眬闈欐€佸彉閲忚縼绉讳负瀹炰緥瀛楁锛屾敮鎸佸瀹炰緥鍜屾祴璇曢殧绂?
+/// 设计目标：将全局静态变量转化为实例字段，支持多实例和测试隔离
 pub struct DsqpExecutor {
-    /// 瀛樺偍鍚庣鎺ュ彛锛堟敮鎸佸寮曟搸锛欱itcask / PAX锛?
+    /// 存储后端接口（支持多引擎：Bitcask / PAX）
     pub(crate) storage: Arc<dyn StorageBackend>,
-    /// 瀹炰綋娉ㄥ唽琛紙瀹炰緥绾ч殧绂伙紝Plan 4 P4.R1锛氭浛浠ｅ叏灞€ ENTITY_GRAPH锛?
+    /// 实体注册表（实例级隔离，Plan 4 P4.R1：替代全局 ENTITY_GRAPH）
     ///
-    /// 鐢?PksDb 鎸佹湁鍏变韩 `Arc<DashMap>`锛屾墍鏈夎鐢熸墽琛屽櫒锛坅sync/backup/restore锛?
-    /// 閫氳繃 `with_entity_graph` 娉ㄥ叆鍚屼竴浠藉紩鐢紝纭繚瀹炰緥鍐呬竴鑷淬€佽法瀹炰緥闅旂銆?
+    /// 由 PksDb 持有共享 `Arc<DashMap>`，所有衍生执行器（async/backup/restore）
+    /// 通过 `with_entity_graph` 注入同一份引用，确保实例内一致、跨实例隔离。
     pub(crate) entity_graph: Arc<DashMap<String, EntityDef>>,
     /// 关系图实例（实例级隔离，Plan 4 P4.R1：替代全局 RELATION_GRAPH）
     ///
@@ -46,44 +48,44 @@ pub struct DsqpExecutor {
     /// with_relation_graph 注入同一份引用，确保 JOIN 路径查询实例内一致。
     #[doc(hidden)]
     pub relation_graph: Arc<RelationGraph>,
-    /// 瀹炰緥绾х紦瀛樺懡鍚嶇┖闂?ID锛岄殧绂诲叏灞€鏌ヨ缂撳瓨涓殑鍚屽悕琛ㄦ煡锛圥lan 4 澶氬疄渚嬪畨鍏級
+    /// 实例级缓存命名空间 ID，隔离全局查询缓存中的同名表查询（Plan 4 多实例安全）
     #[doc(hidden)]
     pub instance_id: u64,
-    /// 鍗曟鏌ヨ鏈€澶ц繑鍥炴潯鏁帮紙闃叉鍐呭瓨婧㈠嚭锛?
+    /// 单次查询最大返回条数（防止内存溢出）
     #[doc(hidden)]
     pub max_limit: u64,
-    /// 鍚戦噺瀛樺偍瀹炰緥鏄犲皠 (table_name 鈫?VectorStore)
+    /// 向量存储实例映射 (table_name -> VectorStore)
     pub(crate) vector_stores: RwLock<HashMap<String, Arc<PLMutex<VectorStore>>>>,
-    /// 鏂囨湰绱㈠紩瀹炰緥鏄犲皠 (table_name 鈫?TextPostingIndex)
+    /// 文本索引实例映射 (table_name -> TextPostingIndex)
     pub(crate) text_indexes: RwLock<HashMap<String, TextPostingIndex>>,
-    /// 鏂囨湰鍘婚噸绱㈠紩瀹炰緥鏄犲皠 (table_name 鈫?TextDedupIndex)
+    /// 文本去重索引实例映射 (table_name -> TextDedupIndex)
     pub(crate) dedup_indexes: RwLock<HashMap<String, TextDedupIndex>>,
-    /// 鍥炬祦绱㈠紩瀹炰緥鏄犲皠 (table_name 鈫?GraphStreamIndex)
+    /// 图流索引实例映射 (table_name -> GraphStreamIndex)
     pub(crate) graph_indexes: RwLock<HashMap<String, GraphStreamIndex>>,
-    /// 澶囬€夌储寮曠鐞嗗櫒
+    /// 备选索引管理器
     pub(crate) alt_indexes: RwLock<AltIndexManager>,
-    /// CAMAL 璋冧紭鍣ㄥ疄渚嬫槧灏?(table_name 鈫?CamalTuner)
+    /// CAMAL 调优器实例映射 (table_name -> CamalTuner)
     pub(crate) camal_tuners: RwLock<HashMap<String, CamalTuner>>,
-    /// 骞傜瓑缂撳瓨 (idempotency_key 鈫?(response, timestamp))
+    /// 幂等缓存 (idempotency_key -> (response, timestamp))
     pub(crate) idempotency_cache: RwLock<HashMap<String, (DsqpResponse, std::time::Instant)>>,
-    /// 绱㈠紩閲嶅缓璇诲啓閿?
+    /// 索引重建读写锁
     pub(crate) index_rebuild_lock: RwLock<()>,
-    /// 鐭ヨ瘑鍥捐氨绠＄悊鍣?
+    /// 知识图谱管理器
     pub(crate) kg_graphs: RwLock<KgManager>,
-    /// GraphRAG 寮曟搸瀹炰緥鏄犲皠 (table_name 鈫?GraphRagEngine)
+    /// GraphRAG 引擎实例映射 (table_name -> GraphRagEngine)
     pub(crate) graph_rag_engines:
         RwLock<HashMap<String, crate::storage::graph_rag::GraphRagEngine>>,
-    /// 鍒楀瓨绠＄悊鍣?
+    /// 列存管理器
     pub(crate) columnar_tables: RwLock<ColumnarManager>,
-    /// 鑷姩宓屽叆绠＄悊鍣?
+    /// 自动嵌入管理器
     pub(crate) embed_manager: RwLock<crate::storage::auto_embed::AutoEmbedManager>,
-    /// 宓屽叆閰嶇疆
+    /// 嵌入配置
     pub(crate) embed_config: RwLock<crate::storage::auto_embed::EmbedConfig>,
-    /// 浜嬪姟寮€濮嬫椂闂存槧灏?(txn_id 鈫?Instant)
+    /// 事务开始时间映射 (txn_id -> Instant)
     pub(crate) txn_start_times: RwLock<HashMap<String, std::time::Instant>>,
     /// DiskANN indices mapped by table name — S-3: instance-ized from global static
     pub(crate) diskann_indices: RwLock<HashMap<String, crate::storage::diskann::DiskAnnIndex>>,
-    /// 瀹炰緥绾х浆涔犵姸鎬侊紙Plan 4 Phase 3锛欶ransQL寮曟搸 + WorkloadTuner锛?
+    /// 实例级学习状态（Plan 4 Phase 3：TransQL 引擎 + WorkloadTuner）
     pub(crate) learning_state: super::learning::TableLearningState,
     /// 基础监控计数器（Plan 10 M1/M2：实例级查询数 + 延迟累计）
     ///
@@ -100,6 +102,10 @@ pub struct DsqpExecutor {
     pub(crate) adaptive_router: RwLock<AdaptiveRouter>,
     /// M13: 实例级变更广播总线，替代全局 CHANGE_BUS。
     pub(crate) change_bus: Arc<ChangeBus>,
+    /// 实例级近似查询缓存（替代全局静态 approx_cache）
+    pub(crate) approx_cache: ApproxQueryCache,
+    /// W5: 实例级 DBSP Z-set 增量物化视图（替代全局 VIEWS static）
+    pub(crate) zset_view: RwLock<ZSetView>,
     /// Saga 事务日志目录（实例级隔离）
     ///
     /// None 时回退到 current_dir（兼容旧行为）。
@@ -107,12 +113,10 @@ pub struct DsqpExecutor {
     /// 避免多实例/多测试共享同一个 saga_journal.jsonl 导致日志损坏。
     #[doc(hidden)]
     pub saga_journal_dir: Option<std::path::PathBuf>,
-    /// Instance-level approximate query cache (S-3: replaces global static APPROX_CACHE)
-    pub(crate) approx_cache: crate::storage::approx_query_cache::ApproxQueryCache,
 }
 
 impl DsqpExecutor {
-    /// 鍒涘缓鏂扮殑鎵ц鍣ㄥ疄渚?
+    /// 创建新的执行器实例
     pub fn new(storage: Arc<dyn StorageBackend>) -> Self {
         Self {
             storage,
@@ -146,16 +150,17 @@ impl DsqpExecutor {
             observers: Arc::new(crate::storage::observer::ObserverSystem::new()),
             adaptive_router: RwLock::new(AdaptiveRouter::new()),
             change_bus: ChangeBus::new(),
+            approx_cache: ApproxQueryCache::new(),
+            zset_view: RwLock::new(ZSetView::new()),
             saga_journal_dir: None,
-            approx_cache: crate::storage::approx_query_cache::ApproxQueryCache::new(),
         }
     }
 
-    /// 娉ㄥ叆鍏变韩瀹炰綋娉ㄥ唽琛紙鏋勯€犲櫒妯″紡锛孭lan 4 P4.R1 瀹炰緥闅旂锛?
+    /// 注入共享实体注册表（构造器模式，Plan 4 P4.R1 实例隔离）
     ///
-    /// PksDb 鎸佹湁鍞竴鐨?`entity_graph`锛屾墍鏈夐€氳繃 `new()` 琛嶇敓鐨勬墽琛屽櫒
-    /// 锛坆ackup / restore / async 璺緞锛夊繀椤昏皟鐢ㄦ鏂规硶缁戝畾鍚屼竴浠藉紩鐢紝
-    /// 鍚﹀垯璇ユ墽琛屽櫒灏嗕娇鐢ㄨ嚜甯︾殑绌烘敞鍐岃〃锛屽鑷?`verify_entity_table` 鍏ㄩ儴澶辫触銆?
+    /// PksDb 持有唯一的 `entity_graph`，所有通过 `new()` 衍生的执行器
+    /// （backup / restore / async 路径）必须调用此方法绑定同一份引用，
+    /// 否则该执行器将使用自带的空注册表，导致 `verify_entity_table` 全部失败。
     pub fn with_entity_graph(mut self, entity_graph: Arc<DashMap<String, EntityDef>>) -> Self {
         self.entity_graph = entity_graph;
         self
@@ -179,9 +184,9 @@ impl DsqpExecutor {
         self
     }
 
-    /// 鐢熸垚瀹炰緥绾ц〃缂撳瓨閿紝闅旂鍏ㄥ眬鏌ヨ缂撳瓨涓殑鍚屽悕琛紙Plan 4 澶氬疄渚嬪畨鍏級
+    /// 生成实例级表缓存键，隔离全局查询缓存中的同名表（Plan 4 多实例安全）
     ///
-    /// 鏍煎紡锛歚{instance_id}::{table}`锛岀‘淇濅笉鍚?DsqpExecutor 瀹炰緥鐨勫悓鍚嶈〃缂撳瓨浜掍笉姹℃煋銆?
+    /// 格式：`{instance_id}::{table}`，确保不同 DsqpExecutor 实例的同名表缓存互不污染。
     pub(crate) fn cache_table_key(&self, table: &str) -> String {
         format!("{}::{}", self.instance_id, table)
     }
@@ -194,7 +199,7 @@ impl DsqpExecutor {
         self.entity_graph.get(table)
     }
 
-    /// 鎵归噺鎵ц澶氫釜璇锋眰
+    /// 批量执行多个请求
     pub fn execute_batch(&self, requests: &[DsqpRequest]) -> Vec<DsqpResponse> {
         requests
             .iter()
@@ -213,7 +218,7 @@ impl DsqpExecutor {
             .collect()
     }
 
-    /// 鎵归噺浜嬪姟鎵ц锛堝師瀛愭€т繚璇侊級
+    /// 批量事务执行（EXEC-004 注意：当前实现无回滚，非真正原子性）
     pub fn execute_batch_transaction(
         &self,
         batch: &DsqpBatchTransaction,
@@ -229,89 +234,89 @@ impl DsqpExecutor {
         Ok(responses)
     }
 
-    /// 鑾峰彇鍚戦噺瀛樺偍瀹炰緥鏄犲皠鐨勫紩鐢?
+    /// 获取向量存储实例映射的引用
     #[allow(dead_code)]
     pub(crate) fn vector_stores(&self) -> &RwLock<HashMap<String, Arc<PLMutex<VectorStore>>>> {
         &self.vector_stores
     }
 
-    /// 鑾峰彇鏂囨湰绱㈠紩瀹炰緥鏄犲皠鐨勫紩鐢?
+    /// 获取文本索引实例映射的引用
     pub(crate) fn text_indexes(&self) -> &RwLock<HashMap<String, TextPostingIndex>> {
         &self.text_indexes
     }
 
-    /// 鑾峰彇鏂囨湰鍘婚噸绱㈠紩瀹炰緥鏄犲皠鐨勫紩鐢?
+    /// 获取文本去重索引实例映射的引用
     pub(crate) fn dedup_indexes(&self) -> &RwLock<HashMap<String, TextDedupIndex>> {
         &self.dedup_indexes
     }
 
-    /// 鑾峰彇鍥炬祦绱㈠紩瀹炰緥鏄犲皠鐨勫紩鐢?
+    /// 获取图流索引实例映射的引用
     pub(crate) fn graph_indexes(&self) -> &RwLock<HashMap<String, GraphStreamIndex>> {
         &self.graph_indexes
     }
 
-    /// 鑾峰彇澶囬€夌储寮曠鐞嗗櫒鐨勫紩鐢?
+    /// 获取备选索引管理器的引用
     pub(crate) fn alt_indexes(&self) -> &RwLock<AltIndexManager> {
         &self.alt_indexes
     }
 
-    /// 鑾峰彇 CAMAL 璋冧紭鍣ㄥ疄渚嬫槧灏勭殑寮曠敤
+    /// 获取 CAMAL 调优器实例映射的引用
     pub(crate) fn camal_tuners(&self) -> &RwLock<HashMap<String, CamalTuner>> {
         &self.camal_tuners
     }
 
-    /// 鑾峰彇骞傜瓑缂撳瓨鐨勫紩鐢?
+    /// 获取幂等缓存的引用
     pub(crate) fn idempotency_cache(
         &self,
     ) -> &RwLock<HashMap<String, (DsqpResponse, std::time::Instant)>> {
         &self.idempotency_cache
     }
 
-    /// 鑾峰彇绱㈠紩閲嶅缓璇诲啓閿佺殑寮曠敤
+    /// 获取索引重建读写锁的引用
     pub(crate) fn index_rebuild_lock(&self) -> &RwLock<()> {
         &self.index_rebuild_lock
     }
 
-    /// 鑾峰彇鐭ヨ瘑鍥捐氨绠＄悊鍣ㄧ殑寮曠敤
+    /// 获取知识图谱管理器的引用
     pub(crate) fn kg_graphs(&self) -> &RwLock<KgManager> {
         &self.kg_graphs
     }
 
-    /// 鑾峰彇 GraphRAG 寮曟搸瀹炰緥鏄犲皠鐨勫紩鐢?
+    /// 获取 GraphRAG 引擎实例映射的引用
     pub(crate) fn graph_rag_engines(
         &self,
     ) -> &RwLock<HashMap<String, crate::storage::graph_rag::GraphRagEngine>> {
         &self.graph_rag_engines
     }
 
-    /// 鑾峰彇鍒楀瓨绠＄悊鍣ㄧ殑寮曠敤
+    /// 获取列存管理器的引用
     pub(crate) fn columnar_tables(&self) -> &RwLock<ColumnarManager> {
         &self.columnar_tables
     }
 
-    /// 鑾峰彇鑷姩宓屽叆绠＄悊鍣ㄧ殑寮曠敤
+    /// 获取自动嵌入管理器的引用
     pub(crate) fn embed_manager(&self) -> &RwLock<crate::storage::auto_embed::AutoEmbedManager> {
         &self.embed_manager
     }
 
-    /// 鑾峰彇宓屽叆閰嶇疆鐨勫紩鐢?
+    /// 获取嵌入配置的引用
     pub(crate) fn embed_config(&self) -> &RwLock<crate::storage::auto_embed::EmbedConfig> {
         &self.embed_config
     }
 
-    /// 鑾峰彇浜嬪姟寮€濮嬫椂闂存槧灏勭殑寮曠敤
+    /// 获取事务开始时间映射的引用
     /// 铁律 17 §4：#[doc(hidden)] pub 暴露给集成测试（TTL 超时路径测试需注入旧时间戳）
     #[doc(hidden)]
     pub fn txn_start_times(&self) -> &RwLock<HashMap<String, std::time::Instant>> {
         &self.txn_start_times
     }
 
-    /// 鑾峰彇 TransQL 寮曟搸鐨?RwLock 寮曠敤
+    /// 获取 TransQL 引擎的 RwLock 引用
     pub(crate) fn transql_engine(&self) -> &RwLock<crate::storage::vector::transql::TransqlEngine> {
         &self.learning_state.transql.engine
     }
 
-    /// 鑾峰彇 WorkloadTuner 鐨勫紩鐢?
+    /// 获取 WorkloadTuner 的引用
     pub(crate) fn workload_tuner(
         &self,
     ) -> &crate::storage::vector::self_learning::workload::WorkloadTuner {

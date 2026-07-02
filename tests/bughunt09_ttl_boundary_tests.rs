@@ -77,16 +77,16 @@ fn bughunt09_short_ttl_expires() {
 
     assert!(ttl::is_alive("test_table_short", 1), "1 秒 TTL 初始应存活");
 
-    // 等待 1.2 秒
-    thread::sleep(Duration::from_millis(1200));
+    // 等待 2 秒（Windows thread::sleep 精度约 15ms，给 1 秒余量避免 flaky）
+    thread::sleep(Duration::from_millis(2000));
 
     assert!(
         ttl::is_expired("test_table_short", 1),
-        "1.2 秒后 1 秒 TTL 应过期"
+        "2 秒后 1 秒 TTL 应过期"
     );
     assert!(
         !ttl::is_alive("test_table_short", 1),
-        "1.2 秒后 1 秒 TTL 不应存活"
+        "2 秒后 1 秒 TTL 不应存活"
     );
 }
 

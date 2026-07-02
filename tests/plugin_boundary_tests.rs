@@ -907,19 +907,21 @@ fn create_persistent_backend_by_unknown_engine_returns_error() {
     assert!(result.is_err(), "未知引擎类型应返回 Err");
 }
 
-/// create_persistent_backend_by("pax", ...) 应返回 Err（PAX 不支持持久化）。
+/// create_persistent_backend_by("pax", ...) 应返回 Ok（W4 已连接持久化 IO 层）。
 #[test]
-fn create_persistent_backend_by_pax_returns_error() {
+fn create_persistent_backend_by_pax_succeeds() {
     // Arrange
     let registry = PluginRegistry::with_defaults();
+    let tmp = tempfile::tempdir().expect("创建临时目录失败");
 
     // Act
-    let result = registry.create_persistent_backend_by("pax", Path::new("/tmp/pax_nope"));
+    let result = registry.create_persistent_backend_by("pax", tmp.path());
 
     // Assert
     assert!(
-        result.is_err(),
-        "PAX 引擎不应支持持久化模式"
+        result.is_ok(),
+        "PAX 引擎应支持持久化模式（W4 审计补救后），实际返回 Err: {:?}",
+        result.err()
     );
 }
 

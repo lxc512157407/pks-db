@@ -16,7 +16,8 @@ use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 
 /// 数据库句柄类型（C 侧视为不透明指针）
-pub type PksDbHandle = *mut PksDb;
+/// 使用 usize 而非 *mut PksDb 以满足 Send 约束（FFI 线程安全）
+pub type PksDbHandle = usize;
 
 // 全局结果缓冲区（C ABI 返回数据用）
 //
@@ -30,6 +31,14 @@ pub type PksDbHandle = *mut PksDb;
 //   - 这是 FFI 的常见契约，对 C ABI 兼容性影响最小
 // S-3: C ABI 必须的共享缓冲区，多实例场景下共享（遗留兼容）
 static RESULT_BUFFER: Lazy<Mutex<Vec<u8>>> = Lazy::new(|| Mutex::new(Vec::new()));
+
+// 全局句柄存储：将句柄 ID 映射到实际的数据库实例
+static HANDLE_STORAGE: Lazy<Mutex<std::collections::HashMap<PksDbHandle, Box<PksDb>>>> =
+    Lazy::new(|| Mutex::new(std::collections::HashMap::new()));
+
+// 生成唯一句柄 ID (使用原子操作避免 Mutex)
+static NEXT_HANDLE_ID: Lazy<std::sync::atomic::AtomicUsize> =
+    Lazy::new(|| std::sync::atomic::AtomicUsize::new(1));
 
 /// 打开数据库，返回句柄
 ///
@@ -48,7 +57,7 @@ pub unsafe extern "C" fn pks_db_open(path_ptr: *const u8, path_len: usize) -> Pk
         let path_bytes = unsafe { std::slice::from_raw_parts(path_ptr, path_len) };
         let path_str = match std::str::from_utf8(path_bytes) {
             Ok(s) => s,
-            Err(_) => return std::ptr::null_mut(),
+            Err(_) => return 0, // 返回 0 表示无效句柄
         };
         if path_str.is_empty() {
             PksDb::open_memory()
@@ -57,8 +66,13 @@ pub unsafe extern "C" fn pks_db_open(path_ptr: *const u8, path_len: usize) -> Pk
         }
     };
     match result {
-        Ok(db) => Box::into_raw(Box::new(db)),
-        Err(_) => std::ptr::null_mut(),
+        Ok(db) => {
+            // BugHunt-17 修复：生成唯一句柄 ID 并存储映射
+            let handle_id = NEXT_HANDLE_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            HANDLE_STORAGE.lock().insert(handle_id, Box::new(db));
+            handle_id
+        }
+        Err(_) => 0, // 返回 0 表示无效句柄
     }
 }
 
@@ -82,12 +96,21 @@ pub unsafe extern "C" fn pks_db_execute(
     input_ptr: *const u8,
     input_len: usize,
 ) -> *const u8 {
-    if handle.is_null() || input_ptr.is_null() || input_len == 0 {
+    if handle == 0 || input_ptr.is_null() || input_len == 0 {
         return std::ptr::null();
     }
-    let db = unsafe { &*handle };
+
+    // BugHunt-17 修复：从句柄 ID 获取实际数据库引用并在锁作用域内完成所有操作
     let input = unsafe { std::slice::from_raw_parts(input_ptr, input_len) };
-    let response = execute_on_db(db, input);
+
+    let response = {
+        let storage = HANDLE_STORAGE.lock();
+        match storage.get(&handle) {
+            Some(db_box) => execute_on_db(db_box.as_ref(), input),
+            None => return std::ptr::null(), // 句柄无效
+        }
+    };
+
     store_result(response)
 }
 
@@ -102,16 +125,26 @@ pub unsafe extern "C" fn pks_db_create_table(
     json_ptr: *const u8,
     json_len: usize,
 ) -> i32 {
-    if handle.is_null() || json_ptr.is_null() || json_len == 0 {
+    if handle == 0 || json_ptr.is_null() || json_len == 0 {
         return -1;
     }
-    let db = unsafe { &*handle };
+
+    // BugHunt-17 修复：从句柄 ID 获取实际数据库引用并在锁作用域内完成所有操作
     let json_bytes = unsafe { std::slice::from_raw_parts(json_ptr, json_len) };
     let entity = match serde_json::from_slice::<EntityDef>(json_bytes) {
         Ok(e) => e,
         Err(_) => return -1,
     };
-    match db.create_table(entity) {
+
+    let result = {
+        let storage = HANDLE_STORAGE.lock();
+        match storage.get(&handle) {
+            Some(db_box) => db_box.create_table(entity),
+            None => return -1, // 句柄无效
+        }
+    };
+
+    match result {
         Ok(_) => 0,
         Err(_) => -1,
     }
@@ -119,17 +152,29 @@ pub unsafe extern "C" fn pks_db_create_table(
 
 /// 关闭数据库句柄（释放资源）
 ///
-/// 调用后 handle 不再有效，禁止再次使用
+/// 调用后 handle 不再有效，禁止再次使用。
 ///
 /// # Safety
-/// `handle` 必须是 `pks_db_open` 返回且尚未关闭的指针
+/// `handle` 必须是 `pks_db_open` 返回且尚未关闭的指针。
+///
+/// **BugHunt-17 修复**：现在可以防止 double-free：
+/// - 首次调用会正常释放资源并从活跃句柄集合中移除
+/// - 后续调用会被安全忽略，不会导致 double-free
+/// - 调用者仍应在 close 后将 handle 置为 null 以获取最佳错误检测
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pks_db_close(handle: PksDbHandle) {
-    if !handle.is_null() {
-        unsafe {
-            drop(Box::from_raw(handle));
-        }
+    if handle == 0 {
+        return; // 0 表示无效句柄，无需处理
     }
+
+    // BugHunt-17 修复：从存储中移除并释放资源
+    let db_box = {
+        let mut storage = HANDLE_STORAGE.lock();
+        storage.remove(&handle)
+    };
+
+    // db_box 会在离开作用域时自动 drop，无需手动释放
+    // 这防止了 double-free，因为第二次调用时 handle 已经不在存储中
 }
 
 /// 获取上次执行结果的字节长度

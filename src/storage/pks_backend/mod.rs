@@ -16,11 +16,13 @@
 
 pub mod compact_value_impl;
 pub mod serialize;
+pub mod timestamp;
 pub mod transaction;
 pub mod types;
 pub mod utils;
 
 // Re-export types
+pub use timestamp::TimestampOracle;
 pub use transaction::{Transaction, TransactionStatus};
 pub use types::{CompactValue, Row, SmallStr};
 

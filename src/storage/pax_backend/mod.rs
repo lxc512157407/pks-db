@@ -59,6 +59,8 @@ pub struct PaxBackend {
     /// 将同一份 Arc 注入到此处，使 storage 层与 PksDb 共享 schema 注册表。
     pub(crate) entity_graph:
         parking_lot::RwLock<Arc<dashmap::DashMap<String, crate::entity::EntityDef>>>,
+    /// W7: 简化 MVCC 时间戳预言机
+    pub(crate) timestamp_oracle: crate::storage::pks_backend::TimestampOracle,
 }
 
 impl PaxBackend {
@@ -73,6 +75,7 @@ impl PaxBackend {
             incremental: IncrementalCheckpoint::new(),
             incremental_stats: parking_lot::Mutex::new(IncrementalStats::default()),
             entity_graph: parking_lot::RwLock::new(Arc::new(dashmap::DashMap::new())),
+            timestamp_oracle: crate::storage::pks_backend::TimestampOracle::new(),
         }
     }
 
@@ -89,6 +92,7 @@ impl PaxBackend {
             incremental: IncrementalCheckpoint::new(),
             incremental_stats: parking_lot::Mutex::new(IncrementalStats::default()),
             entity_graph: parking_lot::RwLock::new(Arc::new(dashmap::DashMap::new())),
+            timestamp_oracle: crate::storage::pks_backend::TimestampOracle::new(),
         })
     }
 

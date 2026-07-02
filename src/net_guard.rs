@@ -15,12 +15,37 @@ use crate::error::{PksError, PksResult};
 /// - host 不能是私有段（`10.x` / `172.16-31.x` / `192.168.x`）
 /// - host 不能是 link-local（`169.254.x`，含云元数据 `169.254.169.254`）
 /// - host 不能以 `.internal` / `.local` / `.localhost` 结尾
-pub(crate) fn validate_safe_url(url: &str) -> PksResult<()> {
-    // 1. scheme 校验
+pub fn validate_safe_url(url: &str) -> PksResult<()> {
+    // 0. 基础验证：拒绝空 URL 和纯空白
+    let trimmed_url = url.trim();
+    if trimmed_url.is_empty() {
+        return Err(PksError::ValidationError("URL 为空".into()));
+    }
+
+    // 0.5. 检查原始URL是否有前导或尾部空白（防止 trim 后绕过）
+    if url != trimmed_url {
+        return Err(PksError::ValidationError("URL 包含前导或尾部空白字符".into()));
+    }
+
+    let url = trimmed_url;
+
+    // 0.6. 检查URL编码绕过（简单的百分号编码检测）
+    if url.contains('%') {
+        return Err(PksError::ValidationError(format!(
+            "URL 包含编码字符（可能的编码绕过）: {}",
+            url
+        )));
+    }
+
+    // 1. scheme 校验（支持大小写混合）
     let rest = if let Some(r) = url.strip_prefix("https://") {
         r
     } else if let Some(r) = url.strip_prefix("http://") {
         r
+    } else if let Some(_) = url.strip_prefix("HTTPS://") {
+        url.strip_prefix("HTTPS://").unwrap()
+    } else if let Some(_) = url.strip_prefix("HTTP://") {
+        url.strip_prefix("HTTP://").unwrap()
     } else {
         return Err(PksError::ValidationError(format!(
             "URL 必须以 http:// 或 https:// 开头: {}",
@@ -34,16 +59,149 @@ pub(crate) fn validate_safe_url(url: &str) -> PksResult<()> {
         return Err(PksError::ValidationError(format!("URL host 为空: {}", url)));
     }
 
-    // 3. 去掉 IPv6 方括号
+    // 3. 检查并拒绝 IPv4 十进制/十六进制/八进制表示法
+    if is_numeric_ip_representation(&host) {
+        return Err(PksError::ValidationError(format!(
+            "URL 使用数值 IP 表示法（绕过防护）: {}",
+            url
+        )));
+    }
+
+    // 4. 去掉 IPv6 方括号
     let host = host.trim_start_matches('[').trim_end_matches(']');
 
-    if is_unsafe_host(host) {
+    // 4.1. 检查 IPv6 zone ID（%符号）
+    if host.contains('%') {
+        return Err(PksError::ValidationError(format!(
+            "URL 使用 IPv6 zone ID（绕过防护）: {}",
+            url
+        )));
+    }
+
+    // 4.5. 检查 IPv4 映射的 IPv6 地址（如 ::127.0.0.1, ::192.168.1.1）
+    if is_ipv4_mapped_unsafe(&host) {
+        return Err(PksError::ValidationError(format!(
+            "URL 指向受限内网/回环地址（IPv4 映射 IPv6）: {}",
+            url
+        )));
+    }
+
+    // 5. 规范化 IPv6 地址（压缩形式可能隐藏 localhost）
+    let normalized_host = normalize_ipv6(&host);
+
+    if is_unsafe_host(&normalized_host) {
         return Err(PksError::ValidationError(format!(
             "URL 指向受限内网/回环地址: {}",
             url
         )));
     }
     Ok(())
+}
+
+/// 检查是否为数值 IP 表示法（十进制、十六进制、八进制）
+/// 这些表示法可以用来绕过点分十进制检查
+fn is_numeric_ip_representation(host: &str) -> bool {
+    // 纯数字（十进制 IP）
+    if host.chars().all(|c| c.is_ascii_digit()) {
+        return true;
+    }
+
+    // 十六进制 (0x...)
+    if host.starts_with("0x") || host.starts_with("0X") {
+        return true;
+    }
+
+    // 八进制 (0...) - 需要更严格的检查
+    if host.starts_with('0') && host.len() > 1 {
+        let rest = &host[1..];
+        // 如果其余部分全是数字，可能是八进制
+        if rest.chars().all(|c| c.is_ascii_digit()) {
+            return true;
+        }
+    }
+
+    // 混合格式检查 (如 0x7F.0.0.1)
+    if host.contains('.') {
+        // 分割成部分
+        let parts: Vec<&str> = host.split('.').collect();
+        // 如果不是4部分，肯定不是正常的IP格式
+        if parts.len() == 4 {
+            // 检查是否有任何部分包含十六进制或八进制表示
+            for part in parts {
+                if part.starts_with("0x") || part.starts_with("0X") {
+                    return true;
+                }
+                // 检查是否为八进制（0开头且长度>1）
+                if part.starts_with('0') && part.len() > 1 && part.chars().skip(1).all(|c| c.is_ascii_digit()) {
+                    return true;
+                }
+            }
+        }
+    }
+
+    false
+}
+
+/// 规范化 IPv6 地址（展开压缩形式）
+/// 例如：[::0:1] -> [0:0:0:0:0:0:0:1]
+fn normalize_ipv6(host: &str) -> String {
+    // 如果不是 IPv6（不包含冒号），直接返回
+    if !host.contains(':') {
+        return host.to_string();
+    }
+
+    // 计算冒号数量
+    let colon_count = host.matches(':').count();
+
+    // 如果没有 :: 压缩，直接返回
+    if !host.contains("::") {
+        return host.to_string();
+    }
+
+    // IPv6 应该有 8 段，用 7 个冒号分隔
+    // :: 表示缺失的段，需要补充
+    let parts: Vec<&str> = host.split("::").collect();
+    if parts.len() != 2 {
+        // 如果 :: 出现多次或格式异常，保守处理
+        return host.to_string();
+    }
+
+    let left_parts: Vec<&str> = parts[0].split(':').filter(|s| !s.is_empty()).collect();
+    let right_parts: Vec<&str> = parts[1].split(':').filter(|s| !s.is_empty()).collect();
+
+    let missing_segments = 8 - (left_parts.len() + right_parts.len());
+
+    // 构建完整的 IPv6 地址
+    let mut result = String::new();
+
+    // 添加左边部分
+    for (i, part) in left_parts.iter().enumerate() {
+        if i > 0 {
+            result.push(':');
+        }
+        result.push_str(part);
+    }
+
+    // 添加缺失的 0 段
+    for i in 0..missing_segments {
+        if !result.is_empty() || i > 0 {
+            result.push(':');
+        }
+        result.push_str("0");
+    }
+
+    // 添加右边部分
+    for (i, part) in right_parts.iter().enumerate() {
+        result.push(':');
+        result.push_str(part);
+    }
+
+    // 如果结果是空字符串，返回原始
+    if result.is_empty() {
+        host.to_string()
+    } else {
+        result
+    }
 }
 
 /// 从 scheme 之后的字符串提取 host。
@@ -77,8 +235,13 @@ fn extract_host(after_scheme: &str) -> &str {
 fn is_unsafe_host(host: &str) -> bool {
     let h = host.to_ascii_lowercase();
 
-    // 回环 / 未指定
-    if matches!(h.as_str(), "localhost" | "127.0.0.1" | "::1" | "0.0.0.0") {
+    // 回环 / 未指定（增强 IPv6 检查）
+    if is_localhost_ipv6(&h) || matches!(h.as_str(), "localhost" | "127.0.0.1" | "0.0.0.0") {
+        return true;
+    }
+
+    // 检查 IPv4 缩写形式（如 127.1, 127.0.1 等）
+    if is_ipv4_shorthand_localhost(&h) {
         return true;
     }
 
@@ -90,6 +253,132 @@ fn is_unsafe_host(host: &str) -> bool {
     // 内网域名后缀
     if h.ends_with(".internal") || h.ends_with(".local") || h.ends_with(".localhost") {
         return true;
+    }
+
+    false
+}
+
+/// 检查是否为 localhost 的 IPv6 变体
+/// 包括各种压缩形式：::1, ::0:1, 0:0::0:0:0:0:0:1 等
+fn is_localhost_ipv6(host: &str) -> bool {
+    // 标准 ::1
+    if host == "::1" {
+        return true;
+    }
+
+    // 检查 IPv4 映射的 IPv6 地址 (::ffff:127.0.0.1, ::127.0.0.1 等)
+    if is_ipv4_mapped_unsafe(host) {
+        return true;
+    }
+
+    // 去掉前导零并重新检查
+    let stripped_host = host.split(':').map(|part| {
+        if part.is_empty() {
+            String::new()
+        } else {
+            // 尝试解析为数字以去掉前导零
+            part.parse::<u128>().ok().map(|n| n.to_string()).unwrap_or(part.to_string())
+        }
+    }).collect::<Vec<_>>().join(":");
+
+    if stripped_host == "::1" || stripped_host == "0::1" {
+        return true;
+    }
+
+    // 规范化后检查
+    let normalized = normalize_ipv6(host);
+
+    // 再次去掉规范化结果的前导零
+    let normalized_stripped = normalized.split(':').map(|part| {
+        if part.is_empty() {
+            String::new()
+        } else {
+            part.parse::<u128>().ok().map(|n| n.to_string()).unwrap_or(part.to_string())
+        }
+    }).collect::<Vec<_>>().join(":");
+
+    // 检查标准化的 localhost 格式
+    let localhost_patterns = vec![
+        "0:0:0:0:0:0:0:1",    // 完整形式
+        "::1",                 // 压缩形式
+        "0:0:0:0:0:0:0:0:1",  // 额外段
+    ];
+
+    for pattern in localhost_patterns {
+        if normalized_stripped == pattern || normalized == pattern {
+            return true;
+        }
+    }
+
+    // 检查是否主要是 0 且以 1 结尾
+    if normalized.ends_with(":1") || normalized.ends_with(":0:1") {
+        // 统计非零段
+        let parts: Vec<&str> = normalized.split(':').collect();
+        let non_zero_count = parts.iter().filter(|p| **p != "0").count();
+
+        // 如果只有最后一段是 1，其他都是 0，那就是 localhost
+        if non_zero_count == 1 && parts.last().map(|p| *p == "1").unwrap_or(false) {
+            return true;
+        }
+    }
+
+    false
+}
+
+/// 检查是否为 IPv4 映射的 IPv6 不安全地址
+/// 例如：::ffff:127.0.0.1（localhost）, ::ffff:192.168.1.1（私有地址）
+fn is_ipv4_mapped_unsafe(host: &str) -> bool {
+    // 检查各种 IPv4 映射不安全地址格式
+    // 首先检查是否包含任何 IPv4 地址模式
+    if !host.contains('.') {
+        return false;
+    }
+
+    // 提取可能的 IPv4 地址部分
+    let ipv4_part = if host.contains("::ffff:") || host.contains("::FFFF:") {
+        // ::ffff:192.168.1.1 格式
+        host.split("::ffff:").last().or_else(|| host.split("::FFFF:").last())
+    } else if host.starts_with("::") && !host.contains("::ffff:") && !host.contains("::FFFF:") {
+        // ::192.168.1.1 格式
+        host.strip_prefix("::")
+    } else {
+        // 检查 0:0:0:0:0:ffff:192.168.1.1 格式
+        let parts: Vec<&str> = host.split(':').collect();
+        if parts.len() >= 2 {
+            parts.last().copied()
+        } else {
+            None
+        }
+    };
+
+    if let Some(ipv4) = ipv4_part {
+        // 检查提取的 IPv4 是否为不安全地址
+        if let Some(true) = check_ipv4(ipv4) {
+            return true;
+        }
+        // 特别检查 localhost 相关的地址
+        if ipv4.starts_with("127.") || ipv4 == "127.0.0.1" {
+            return true;
+        }
+    }
+
+    false
+}
+
+/// 检查是否为 IPv4 缩写形式的 localhost
+/// 例如：127.1, 127.0.1, 127.1.1 等
+/// 这些缩写形式在某些系统中会被解析为 127.0.0.1
+fn is_ipv4_shorthand_localhost(host: &str) -> bool {
+    let parts: Vec<&str> = host.split('.').collect();
+
+    // 检查是否是 127.x 的缩写形式（少于4段）
+    if parts.len() < 4 && parts.len() > 0 {
+        // 检查第一段是否是 127
+        if let Some(first) = parts.first() {
+            if first.parse::<u8>().ok() == Some(127) {
+                return true;
+            }
+        }
     }
 
     false
@@ -175,3 +464,72 @@ mod tests {
         assert!(validate_safe_url("http://[2001:4860:4860::8888]/").is_ok());
     }
 }
+
+	// ─── BugHunt-17 深度 SSRF 边界测试 ───
+
+	#[test]
+	#[allow(clippy::cognitive_complexity)]
+	fn bughunt17_ipv6_compression_bypass() {
+		let ipv6_tricks = vec![
+			"http://[::0:1]", "http://[0::1]", "http://[::127.0.0.1]",
+			"http://[::ffff:127.0.0.1]", "http://[0:0::0:0:0:0:1]", "http://[0000::0001]",
+		];
+		for url in ipv6_tricks {
+			if validate_safe_url(url).is_ok() {
+				panic!("SSRF 绕过: IPv6 压缩被接受: {}", url);
+			}
+		}
+	}
+
+	#[test]
+	#[allow(clippy::cognitive_complexity)]
+	fn bughunt17_ipv4_decimal_notation() {
+		let decimal_tricks = vec![
+			"http://2130706433", "http://3232235521", "http://2886729728",
+			"http://0x7F000001", "http://017700000001", "http://0x7F.0.0.1",
+		];
+		for url in decimal_tricks {
+			if validate_safe_url(url).is_ok() {
+				panic!("SSRF 绕过: IPv4 十进制被接受: {}", url);
+			}
+		}
+	}
+
+	#[test]
+	#[allow(clippy::cognitive_complexity)]
+	fn bughunt17_protocol_bypass() {
+		let protocol_tricks = vec![
+			"ftp://127.0.0.1", "file:///etc/passwd", "file://localhost/etc/passwd",
+			"gopher://127.0.0.1", "dict://127.0.0.1",
+		];
+		for url in protocol_tricks {
+			if validate_safe_url(url).is_ok() {
+				panic!("SSRF 绕过: 协议被接受: {}", url);
+			}
+		}
+	}
+
+	#[test]
+	#[allow(clippy::cognitive_complexity)]
+	fn bughunt17_mixed_case_protocol() {
+		let mixed_protocol = vec![
+			"HTTP://127.0.0.1", "HtTp://127.0.0.1", "hTtP://127.0.0.1",
+			"HTTPS://127.0.0.1", "HtTpS://127.0.0.1",
+		];
+		for url in mixed_protocol {
+			if validate_safe_url(url).is_ok() {
+				panic!("SSRF 绕过: 大小写混合被接受: {}", url);
+			}
+		}
+	}
+
+	#[test]
+	#[allow(clippy::cognitive_complexity)]
+	fn bughunt17_empty_and_invalid_urls() {
+		let invalid_urls = vec![
+			"", " ", "  ", "http://", "http:// ", "http:///", "http://:8080",
+		];
+		for url in invalid_urls {
+			assert!(validate_safe_url(url).is_err(), "无效 URL 应被拒绝: '{}'", url);
+		}
+	}

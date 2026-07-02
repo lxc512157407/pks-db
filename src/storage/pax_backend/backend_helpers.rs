@@ -207,6 +207,8 @@ impl PaxBackend {
     pub(super) fn do_rollback(&self, txn_id: &str) -> PksResult<()> {
         let txn = self.transactions.write().remove(txn_id);
         if let Some(txn) = txn {
+            // W7: 从活跃事务集合移除
+            self.timestamp_oracle.rollback(txn.begin_ts);
             for (snapshot_key, bytes) in txn.snapshot {
                 let Some((table, key_str)) = snapshot_key.split_once(':') else {
                     continue;

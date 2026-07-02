@@ -14,3 +14,6 @@ mod config;
 mod kmeans;
 
 pub use config::{PqCodec, PqConfig};
+// BugHunt-18: 暴露 kmeans 供 tests/ 集成测试验证边界行为
+#[doc(hidden)]
+pub use kmeans::kmeans;

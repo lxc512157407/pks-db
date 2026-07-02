@@ -170,11 +170,14 @@ impl CompressedIdList {
             prefix += bitunpack_one(&self.packed, self.bits_per_id, i);
         }
 
+        // BugHunt-10 FIX: push AFTER advance, not before (off-by-one)
+        // 修复前：push(current) then current += delta → 结果偏移一位
+        // 修复后：current += delta then push(current) → 结果正确
         let mut result = Vec::with_capacity(end - start);
         let mut current = prefix;
         for delta in deltas {
-            result.push(current);
             current += delta;
+            result.push(current);
         }
         result
     }

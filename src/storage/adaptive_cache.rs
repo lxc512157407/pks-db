@@ -107,15 +107,16 @@ impl QueryTracker {
         });
 
         if cache_hit {
-            pattern.hit_count += 1;
+            pattern.hit_count = pattern.hit_count.saturating_add(1);
         } else {
-            pattern.miss_count += 1;
+            pattern.miss_count = pattern.miss_count.saturating_add(1);
         }
 
-        // 更新平均响应大小
+        // 更新平均响应大小（使用 u128 中间类型避免 avg * (total-1) 在 u64 范围溢出）
         let total = pattern.hit_count + pattern.miss_count;
-        pattern.avg_response_size =
-            (pattern.avg_response_size * (total - 1) + response_size) / total;
+        let sum_u128 =
+            (pattern.avg_response_size as u128) * ((total - 1) as u128) + response_size as u128;
+        pattern.avg_response_size = (sum_u128 / total as u128).min(u64::MAX as u128) as u64;
 
         // 计算热度：hit_ratio * access_frequency
         let total_queries = QUERY_COUNTER.fetch_add(1, Ordering::SeqCst) as f32 + 1.0;

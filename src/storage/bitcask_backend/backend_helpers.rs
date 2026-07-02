@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 impl BitcaskBackend {
-    /// 开启事务：在 transactions 表中登记新事务，重复 txn_id 视为错误。
+    /// 开启事务：在 transactions 表中登记新事务，分配时间戳，重复 txn_id 视为错误。
     pub(crate) fn begin_impl(&self, txn_id: &str) -> PksResult<Transaction> {
         let mut txns = self
             .transactions
@@ -24,17 +24,22 @@ impl BitcaskBackend {
             )));
         }
 
+        // W7: 分配 begin_ts（Snapshot Isolation 时间戳）
+        let begin_ts = self.timestamp_oracle.begin();
+
         let txn = Transaction {
             txn_id: txn_id.to_string(),
             status: TransactionStatus::Active,
             snapshot: HashMap::new(),
+            begin_ts,
+            commit_ts: None,
         };
 
         txns.insert(txn_id.to_string(), txn.clone());
         Ok(txn)
     }
 
-    /// 提交事务：状态校验后 flush 引擎，并从事务表移除已结束事务。
+    /// 提交事务：状态校验后 flush 引擎，分配 commit_ts，并从事务表移除已结束事务。
     pub(crate) fn commit_impl(&self, txn_id: &str) -> PksResult<()> {
         let mut txns = self
             .transactions
@@ -52,16 +57,22 @@ impl BitcaskBackend {
             )));
         }
 
+        let begin_ts = txn.begin_ts;
+
         self.engine
             .flush()
             .map_err(|e| PksError::StorageError(e.to_string()))?;
+
+        // W7: 分配 commit_ts 并从活跃集合移除
+        self.timestamp_oracle.commit(begin_ts);
+
         txns.remove(txn_id);
         Ok(())
     }
 
     /// 回滚事务：遍历快照恢复旧值或删除 insert 类记录，并移除已结束事务。
     pub(crate) fn rollback_impl(&self, txn_id: &str) -> PksResult<()> {
-        let snapshot = {
+        let (snapshot, begin_ts) = {
             let txns = self
                 .transactions
                 .read()
@@ -78,7 +89,7 @@ impl BitcaskBackend {
                 )));
             }
 
-            txn.snapshot.clone()
+            (txn.snapshot.clone(), txn.begin_ts)
         };
 
         // A63: 收集受影响的表，用于后续清理索引副作用
@@ -121,6 +132,9 @@ impl BitcaskBackend {
                 }
             }
         }
+
+        // W7: 从活跃事务集合移除
+        self.timestamp_oracle.rollback(begin_ts);
 
         self.transactions
             .write()

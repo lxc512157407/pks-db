@@ -86,9 +86,16 @@ impl CompressedInvertedList {
         let ids: Vec<u64> = entries.iter().map(|(id, _)| *id).collect();
         let code_len = entries.first().map(|(_, c)| c.len()).unwrap_or(0);
 
+        // BugHunt-10 FIX: 不一致的码长导致 pq_codes 错位
+        // 截断或填充每条目码至 code_len，确保数据对齐
         let mut pq_codes = Vec::with_capacity(entries.len() * code_len);
         for (_, code) in entries {
-            pq_codes.extend_from_slice(code);
+            let take = code.len().min(code_len);
+            pq_codes.extend_from_slice(&code[..take]);
+            // 短码用 0 填充至 code_len
+            for _ in take..code_len {
+                pq_codes.push(0);
+            }
         }
 
         Self {

@@ -281,6 +281,11 @@ impl DsqpExecutor {
                 let key = id.to_string();
                 self.change_bus
                     .notify(&req.table, key.as_bytes(), change_op);
+
+                // W5: DBSP Z-set 增量更新 — 每次 Insert/Update/Delete 后维护 Z-set 状态
+                if let Ok(mut zv) = self.zset_view.write() {
+                    zv.apply_change(&req.table, key.as_bytes(), change_op);
+                }
             }
         }
     }
