@@ -373,7 +373,7 @@ fn post_search_feedback_with_results_updates_internal_state() {
     let results: Vec<(u64, f32)> = vec![(1, 0.0), (2, 0.5)];
 
     // Act — 不 panic 即证明 query_region_qf.insert + self_learning.feedback_query 正常
-    store.post_search_feedback(&query, 2, &results, 100);
+    store.post_search_feedback(&query, 2, &results, 100, None);
 
     // Assert — 内部状态已更新（通过再次 search 不崩溃间接验证）
     let search_results = store.search(&query, 2);
@@ -391,7 +391,7 @@ fn post_search_feedback_k_zero_uses_recall_fallback_one() {
     let results: Vec<(u64, f32)> = vec![(1, 0.0)];
 
     // Act — k=0 时 L209 k>0 为 false → estimated_recall=1.0（L212）
-    store.post_search_feedback(&query, 0, &results, 50);
+    store.post_search_feedback(&query, 0, &results, 50, None);
 
     // Assert — 不 panic；后续搜索正常（间接验证 feedback 已记录）
     let r = store.search(&query, 1);
@@ -408,10 +408,10 @@ fn post_search_feedback_partial_results_lower_recall_estimate() {
     store.insert(2, vec![0.0, 1.0, 0.0], None);
 
     // Act — results.len()=1 < k=5 → estimated_recall = 1/5 = 0.2
-    store.post_search_feedback(&[1.0, 0.0, 0.0], 5, &[(1, 0.0)], 80);
+    store.post_search_feedback(&[1.0, 0.0, 0.0], 5, &[(1, 0.0)], 80, None);
 
     // Assert — 不 panic；连续多次 feedback 累积状态正常
-    store.post_search_feedback(&[0.0, 1.0, 0.0], 5, &[(2, 0.1)], 90);
+    store.post_search_feedback(&[0.0, 1.0, 0.0], 5, &[(2, 0.1)], 90, None);
     let r = store.search(&[1.0, 0.0, 0.0], 1);
     assert!(!r.is_empty(), "多次 feedback 后搜索正常");
 }
@@ -423,7 +423,7 @@ fn post_search_feedback_empty_results_skips_qf_insert() {
     let mut store = VectorStore::new(4);
 
     // Act — results 为空 → L189 result_count>0 为 false，跳过 L200-202 qf.insert
-    store.post_search_feedback(&[1.0, 0.0, 0.0, 0.0], 3, &[], 30);
+    store.post_search_feedback(&[1.0, 0.0, 0.0, 0.0], 3, &[], 30, None);
 
     // Assert — 不 panic；后续搜索正常
     store.insert(1, vec![1.0, 0.0, 0.0, 0.0], None);
@@ -439,7 +439,7 @@ fn post_search_feedback_with_gptuner_sends_query_observation() {
     store.enable_gptuner();
 
     // Act — L246 gptuner=Some → L247 gp.feedback 分支
-    store.post_search_feedback(&[1.0, 0.0, 0.0, 0.0], 3, &[(1, 0.1), (2, 0.2)], 150);
+    store.post_search_feedback(&[1.0, 0.0, 0.0, 0.0], 3, &[(1, 0.1), (2, 0.2)], 150, None);
 
     // Assert — 不 panic；gptuner feedback 已累积（后续 search 正常）
     store.insert(1, vec![1.0, 0.0, 0.0, 0.0], None);
@@ -456,7 +456,7 @@ fn post_search_feedback_fills_recent_features_without_panic() {
     // Act — 连续 40 次 feedback，触发 L241 len>=32 pop_front 循环
     for i in 0..40u32 {
         let q = vec![(i % 10) as f32, (i % 7) as f32];
-        store.post_search_feedback(&q, 2, &[(i as u64, 0.1)], 50);
+        store.post_search_feedback(&q, 2, &[(i as u64, 0.1)], 50, None);
     }
 
     // Assert — VecDeque 容量管理正常：插入向量后 search 仍正常返回

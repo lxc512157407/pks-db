@@ -32,7 +32,6 @@ src/storage/gc_worker/worker.rs:L10                # S-3 instance-ize
 src/storage/camal_tuner/mod.rs:L29                 # S-3 instance-ize
 src/storage/camal_tuner/mod.rs:L35                 # S-3 instance-ize
 src/protocol/audit_log.rs:L35                      # S-3 instance-ize
-src/storage/vector/store/search.rs:L211            # TODO 引擎层返回 visited_count
 src/executor/dispatch_guard.rs:L11                 # S-3 instance-ize
 src/executor/dispatch_guard.rs:L23                 # S-3 instance-ize
 src/executor/dispatch_guard.rs:L33                 # S-3 instance-ize

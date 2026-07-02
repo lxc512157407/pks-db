@@ -38,7 +38,7 @@ impl VectorStore {
         let search_start = std::time::Instant::now();
         let raw_results = self.execute_search(query, k, ef_search, batch_factor, nprobe);
         let latency_us = search_start.elapsed().as_micros() as u64;
-        self.post_search_feedback(query, k, &raw_results, latency_us);
+        self.post_search_feedback(query, k, &raw_results, latency_us, ef_search);
 
         // A34: 向量水印完整性校验 — 启用水印后验证数据集版权
         if self.watermark.is_some() {
@@ -187,6 +187,7 @@ impl VectorStore {
         k: usize,
         results: &[(u64, f32)],
         latency_us: u64,
+        ef_search: Option<usize>,
     ) {
         let result_count = results.len();
         if result_count > 0 {
@@ -204,16 +205,30 @@ impl VectorStore {
                 .insert(&query_features_fingerprint(&features));
         }
         // A-50/A-53 修复：估算 recall 下界，替代原先硬编码的 1.0。
-        // 由于 HNSW/IVF 引擎未暴露 visited_count/ef_search 实际探索信号，
-        // 用 `min(result_count, k) / k` 作为 recall 的下界估计：
-        // - 结果不足 k 个 → 召回不完整，recall < 1.0
-        // - 结果 >= k 个 → 下界为 1.0（真实 recall 可能更低但此处无法测量）
-        // TODO: 引擎层若能返回 visited_count 等信号，可替换为更精确的估算
-        let estimated_recall = if k > 0 {
+        // 估算策略（双信号融合）：
+        // 1. result_count 信号：结果不足 k 个 → 召回不完整，recall < 1.0
+        // 2. ef_search 信号：ef_search 是 HNSW 搜索预算（探索的候选节点数上界），
+        //    k/ef_search 比例反映搜索预算充裕度——ef 远大于 k 时召回更可靠。
+        // 双信号融合公式：
+        //   recall ≈ completeness × confidence
+        //   completeness = min(result_count, k) / k   （结果完整性）
+        //   confidence = 1 - exp(-(ef/k - 1))          （预算充裕度，ef=k 时 confidence≈0）
+        //   最终 recall = completeness × (0.5 + 0.5 × confidence)
+        //                ↑ 保底 50% 置信（避免 ef=k 时 recall 归零）
+        // 当 ef_search 不可用（None）时回退到纯 completeness 估算。
+        let completeness = if k > 0 {
             (result_count.min(k) as f32) / (k as f32)
         } else {
             1.0
         };
+        let confidence = match ef_search {
+            Some(ef) if ef > 0 && k > 0 => {
+                let ratio = ef as f32 / k as f32;
+                1.0 - (-((ratio - 1.0).max(0.0))).exp()
+            }
+            _ => 1.0, // 无 ef 信号时 confidence 默认 1.0（回退到原行为）
+        };
+        let estimated_recall = completeness * (0.5 + 0.5 * confidence);
         let actual_strategy = match self.engine_type() {
             crate::storage::vector::engine_router::EngineType::Hnsw => "hnsw",
             crate::storage::vector::engine_router::EngineType::IvfPq => "ivf_pq_search",

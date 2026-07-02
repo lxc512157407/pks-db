@@ -214,7 +214,7 @@ impl VectorStore {
         let search_start = std::time::Instant::now();
         let raw_results = self.execute_search(query, k, ef_search, batch_factor, nprobe);
         let latency_us = search_start.elapsed().as_micros() as u64;
-        self.post_search_feedback(query, k, &raw_results, latency_us);
+        self.post_search_feedback(query, k, &raw_results, latency_us, ef_search);
         let raw: Vec<SearchResult> = raw_results
             .into_iter()
             .map(|(id, score)| SearchResult { id, score })
