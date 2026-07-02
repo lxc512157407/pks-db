@@ -106,6 +106,56 @@ fn classify_lai_query_type(filters: &HashMap<String, Value>) -> QueryType {
     }
 }
 
+/// 从行数据或请求过滤器中提取 id（用于变更事件推送）。
+///
+/// **提取顺序**：
+/// 1. `row.id` / `row._id`（Insert/Update 标准路径，支持 i64/u64/字符串数字）
+/// 2. `row.id.$eq`（过滤器形式 `{"id": {"$eq": 42}}`）
+/// 3. **Delete fallback**：`req.filters.id`（Delete response 通常不含行 id，必须从 filters 取）
+fn extract_change_id(req: &DsqpRequest, row: &HashMap<String, Value>) -> Option<i64> {
+    // 尝试 "id" / "_id" 字段
+    for key in &["id", "_id"] {
+        if let Some(val) = row.get(*key) {
+            if let Some(n) = val.as_i64() {
+                return Some(n);
+            }
+            if let Some(n) = val.as_u64() {
+                return Some(n as i64);
+            }
+            if let Some(s) = val.as_str() {
+                if let Ok(n) = s.parse::<i64>() {
+                    return Some(n);
+                }
+            }
+        }
+    }
+    // 过滤器形式：{"id": {"$eq": 42}} 或 {"id": 42}
+    if let Some(val) = row.get("id") {
+        if let Some(obj) = val.as_object() {
+            if let Some(eq) = obj.get("$eq") {
+                if let Some(n) = eq.as_i64() {
+                    return Some(n);
+                }
+            }
+        }
+    }
+    // Delete fallback：Delete 操作的 response.data 通常为空，从 req.filters 提取 id。
+    // 这是修复 W5 zset 删除不更新基数 bug 的关键路径。
+    if matches!(req.operation, DsqpOperation::Delete) {
+        for key in &["id", "_id"] {
+            if let Some(val) = req.filters.get(*key) {
+                if let Some(n) = val.as_i64() {
+                    return Some(n);
+                }
+                if let Some(n) = val.as_u64() {
+                    return Some(n as i64);
+                }
+            }
+        }
+    }
+    None
+}
+
 impl DsqpExecutor {
     /// 后置处理：缓存刷新、审计日志、事件推送、结果缓存
     pub(crate) fn finalize_response(
@@ -172,6 +222,8 @@ impl DsqpExecutor {
                 | DsqpOperation::Update
                 | DsqpOperation::Delete
                 | DsqpOperation::Upsert
+                | DsqpOperation::BulkInsert
+                | DsqpOperation::BulkUpsert
         ) {
             cache::invalidate_table(&self.cache_table_key(&req.table));
         }
@@ -182,6 +234,8 @@ impl DsqpExecutor {
                 | DsqpOperation::Update
                 | DsqpOperation::Delete
                 | DsqpOperation::Upsert
+                | DsqpOperation::BulkInsert
+                | DsqpOperation::BulkUpsert
                 | DsqpOperation::Actuate
                 | DsqpOperation::Saga
                 | DsqpOperation::Pipeline
@@ -209,7 +263,7 @@ impl DsqpExecutor {
 
     /// 丰富响应元数据：trace_id, has_more, integrity_hash
     fn enrich_response_metadata(&self, req: &DsqpRequest, response: &mut DsqpResponse) {
-        let hash = super::dispatch_guard::last_integrity_hash();
+        let hash = self.last_integrity_hash();
         if hash != [0u8; 32] {
             const HEX_CHARS: &[u8; 16] = b"0123456789abcdef";
             let mut hex_str = String::with_capacity(64);
@@ -246,24 +300,37 @@ impl DsqpExecutor {
     fn dispatch_change_events(&self, req: &DsqpRequest, response: &DsqpResponse) {
         if !matches!(
             req.operation,
-            DsqpOperation::Insert | DsqpOperation::Update | DsqpOperation::Delete
+            DsqpOperation::Insert
+                | DsqpOperation::Update
+                | DsqpOperation::Delete
+                | DsqpOperation::BulkInsert
+                | DsqpOperation::BulkUpsert
         ) {
             return;
         }
 
         let event_type = match req.operation {
-            DsqpOperation::Insert => ChangeEventType::Insert,
+            DsqpOperation::Insert | DsqpOperation::BulkInsert => ChangeEventType::Insert,
             DsqpOperation::Update => ChangeEventType::Update,
             DsqpOperation::Delete => ChangeEventType::Delete,
+            // W8：BulkUpsert 按 Insert 事件类型分发（upsert 语义：存在则更新，不存在则插入）
+            DsqpOperation::Upsert | DsqpOperation::BulkUpsert => ChangeEventType::Insert,
             _ => return,
         };
 
-        for row in &response.data {
-            if let Some(id) = row
-                .get("id")
-                .or_else(|| row.get("_id"))
-                .and_then(|v| v.as_i64())
-            {
+        // Delete 操作的 response.data 通常为空（response 只含删除计数，不含行 id），
+        // 用 req.filters 作为 fallback row，使 extract_change_id 能从 filters.id 提取。
+        let effective_rows: Vec<&HashMap<String, Value>> = if response.data.is_empty()
+            && matches!(req.operation, DsqpOperation::Delete)
+        {
+            vec![&req.filters]
+        } else {
+            response.data.iter().collect()
+        };
+        let mut dispatched = false;
+        for row in effective_rows {
+            if let Some(id) = extract_change_id(req, row) {
+                dispatched = true;
                 let event = ChangeEvent {
                     event_type: event_type.clone(),
                     table: req.table.clone(),
@@ -288,5 +355,7 @@ impl DsqpExecutor {
                 }
             }
         }
+        // 批量 Delete 无 id 场景：dispatched=false 表示无法精确定位行，跳过事件分发
+        let _ = dispatched;
     }
 }

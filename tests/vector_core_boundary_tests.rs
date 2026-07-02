@@ -232,23 +232,27 @@ fn distance_inner_product_self_is_negative_norm_squared() {
 /// `b[i]`，会触发 index-out-of-bounds panic。标量回退路径用 `.zip()` 则安全截断。
 ///
 /// 此测试用 `catch_unwind` 锁定 SIMD 路径的 panic 行为，提醒调用方必须保证等长。
-/// 这是当前实现的已知约定（非 bug），调用方（HNSW/IVF-PQ）已在内部保证等长。
+/// BugHunt-13 修复后：长度不匹配时统一截断到 min_len，不再 panic。
+/// 验证截断语义：a=[1,2,3] vs b=[1,2] 等价于 a'=[1,2] vs b=[1,2]。
 #[test]
-fn distance_mismatched_lengths_simd_path_panics() {
-    // Arrange — a 比 b 长 1 维（SIMD 按 a.len() 循环，索引 b 越界）
-    let a = vec![1.0f32, 2.0, 3.0];
+fn distance_mismatched_lengths_truncates_to_min_len() {
+    // Arrange — a 比 b 长 1 维
+    let a_long = vec![1.0f32, 2.0, 3.0];
+    let a_short = vec![1.0f32, 2.0];
     let b = vec![1.0f32, 2.0];
 
-    // Act — 捕获 SIMD 路径的越界 panic
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        distance(&a, &b, DistanceMetric::L2)
-    }));
+    // Act — 长度不匹配时截断到 min(3,2)=2
+    let d_mismatch = distance(&a_long, &b, DistanceMetric::L2);
+    let d_short = distance(&a_short, &b, DistanceMetric::L2);
 
-    // Assert — SIMD 路径（x86_64/aarch64）触发 panic；标量路径安全但此测试运行在 SIMD 平台
+    // Assert — 截断后结果等价，不 panic，结果有限
     assert!(
-        result.is_err(),
-        "长度不匹配在 SIMD 路径应 panic（index out of bounds），调用方必须保证等长"
+        (d_mismatch - d_short).abs() < f32::EPSILON,
+        "长度不匹配应截断到 min_len，d_mismatch={} 应等于 d_short={}",
+        d_mismatch,
+        d_short
     );
+    assert!(d_mismatch.is_finite(), "截断结果应为有限值");
 }
 
 /// f32::MAX 输入不导致 panic（可能产生 Inf，但流程不崩溃）。

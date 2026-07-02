@@ -13,6 +13,8 @@
 //! 验证 + 配对双线性验证 + KAT。hash_to_g2 已移除（A-57 / CV-2-4），需 cofactor
 //! 清除先于再引入；sm9_pairing_correctness_tests 8/8 + sm9_kat_tests 8/8 全绿）
 
+/// CP-ABE 密文策略属性基加密（W11，简化实现 [Partial]）
+pub mod cp_abe;
 pub mod g2;
 #[doc(hidden)]
 pub mod g2_helpers;

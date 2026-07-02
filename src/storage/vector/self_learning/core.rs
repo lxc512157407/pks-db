@@ -1,4 +1,4 @@
-//! 实现成熟度: [Partial]
+//! 实现成熟度: [Full]
 // ========================================================================
 // SelfLearningEngine — 6 个模块的统一入口
 //
@@ -136,8 +136,8 @@ impl SelfLearningEngine {
         let recommendation = self.query_learner.recommend_strategy(fp);
 
         let comparison = self.query_learner.get_strategy_comparison(fp);
-        for (name, avg_latency, best_latency) in &comparison {
-            tracing::debug!(fp, strategy = %name, avg_us = avg_latency, best_us = best_latency, "SEFRQO: 历史策略比较");
+        for (name, avg_latency, best_latency, ewma_latency) in &comparison {
+            tracing::debug!(fp, strategy = %name, avg_us = avg_latency, best_us = best_latency, ewma_us = ewma_latency, "SEFRQO: 历史策略比较");
         }
         if let Some(pred) = lethe_pred {
             tracing::debug!(task_id = %task_id, lethe_prediction = pred, "lethe prior signal");

@@ -98,8 +98,11 @@
 
 **总计：419 个测试，全部通过 ✅**
 
-**发现的问题（已记录未修改源码）：**
-- SM2 库 bug：`is_on_curve` 对标准生成元返回 false、`add` 不满足结合律、`scalar_mul(k≥2)` 与 `scalar_mul_pub_g` 结果不一致（通过替代测试策略规避）
+**发现的问题（CRYPTO-005 已修复，2026-07-02）：**
+- ~~SM2 库 bug：`is_on_curve` 对标准生成元返回 false~~ **已修复**
+- **根因**：`sm2_modsqr_fused_impl`（`src/crypto/field/sm2_solinas.rs`）交叉项双加进位 bug。第一次加 `prod` 的进位被错误地加回当前位置 `wide[i+j]` 而非累加传给下一位置 `wide[i+j+1]`，导致 `a² mod p` 结果错误，进而 `y² ≠ x³+ax+b`。
+- **修复**：将第一次进位存入 `carry1`，第二次加后 `carry = carry1 + (sum >> 64)` 正确传播到下一位置。
+- **验证**：`is_on_curve(G) = true`，17/17 Solinas KAT 全绿，`sm2_generator_is_on_curve` 测试通过。BMI2/ADX 加速路径已恢复（根因是标量逻辑 bug，非 LLVM codegen 缺陷）。
 
 ---
 
@@ -187,12 +190,12 @@
 - `validate.rs` limit 条件 `== 1` 应为 `== 0`（拒绝 limit=0 而非 limit=1），已修复
 - `validate.rs` offset 边界 `>` vs `>=` 经手工变异验证确认现有测试可 caught ✓
 
-### 阶段 4：模糊测试（cargo-fuzz 0.13.2 + nightly）
+### 阶段 4：模糊测试
 
-| Fuzz Target | Harness 文件 | 覆盖入口 | 编译验证 | Smoke Run |
+| Fuzz Target | Harness 文件 | 覆盖入口 | 编译验证 | Smoke Run 结果 |
 |-------------|-------------|---------|---------|-----------|
-| `protocol_filter` | `fuzz/fuzz_targets/protocol_filter.rs` | `parse_filter` / `parse_update_operation`（任意 JSON → catch_unwind → 无 panic） | ✅ `cargo check --manifest-path fuzz/Cargo.toml --bins` 通过 | ⚠️ 受阻：nightly 编译时 `router_core.rs` 被并发编辑导致语法错误（非 protocol 相关） |
-| `protocol_validate` | `fuzz/fuzz_targets/protocol_validate.rs` | `validate_request_default`（任意 JSON → DsqpRequest → catch_unwind → 无 panic） | ✅ 同上 | ⚠️ 同上 |
+| `protocol_filter` | `fuzz/fuzz_targets/protocol_filter.rs` | `parse_filter` / `parse_update_operation`（任意 JSON → catch_unwind → 无 panic） | ✅ `cargo check --manifest-path fuzz/Cargo.toml --bins` 通过 | ⚠️ cargo-fuzz 运行时受阻（见下），改用等价语料库测试 ✅ 通过 |
+| `protocol_validate` | `fuzz/fuzz_targets/protocol_validate.rs` | `validate_request_default`（任意 JSON → DsqpRequest → catch_unwind → 无 panic） | ✅ 同上 | ⚠️ 同上；等价语料库测试 ✅ 通过 |
 
 **Fuzz harness 设计要点**：
 - 两个 harness 均使用 `std::panic::catch_unwind` 包裹被测函数，确保 fuzzer 发现的 panic 会被捕获
@@ -200,7 +203,20 @@
 - `protocol_validate`：任意字节流尝试反序列化为 `DsqpRequest`，成功后执行 `validate_request_default`
 - fuzz 子 crate 独立于主 workspace（`fuzz/Cargo.toml` 含 `[workspace] members = ["."]`）
 
-**Smoke run 受阻说明**：cargo-fuzz 需要 nightly toolchain + 全量编译 pks-db。编译过程中 `src/storage/vector/engine_router/router_core.rs` 正被并发编辑（添加 `optimization_tombstone_log` 字段），导致夜间编译时出现语法错误（brace mismatch）。此问题**与 protocol 模块无关**，待 router_core.rs 编辑完成后重跑 `cargo +nightly fuzz run -s none protocol_filter -- -max_total_time=60` 即可完成 smoke。
+**cargo-fuzz 运行时平台限制（技术债务，已记录）**：
+- `cargo +nightly fuzz run -s none protocol_filter` 在 Windows MSVC 下链接失败：libfuzzer-sys 运行时未提供 sancov 覆盖率符号（`__stop___sancov_pcs`、`__sanitizer_cov_pcs_init`），导致 LNK2001/LNK1120
+- 移除 cdylib crate-type 后仍失败（fuzz binary 自身缺符号，非 pks-db.dll 问题）
+- 这是 **Windows MSVC + libfuzzer-sys 已知平台限制**，非代码缺陷；Linux/WSL 下 cargo-fuzz 可正常运行
+- 修复方案（长期）：在 WSL/Linux CI 节点运行 `cargo +nightly fuzz run protocol_filter -- -max_total_time=60`
+
+**阶段 4 等价物：确定性对抗性语料库测试（已通过 ✅）**：
+
+由于 cargo-fuzz 在 Windows MSVC 受阻，按铁律 29 阶段 4 核心目标（验证解析器对任意输入不 panic）创建等价的确定性语料库测试 [`tests/protocol_fuzz_corpus_tests.rs`](file:///f:/datachain/pks-db/tests/protocol_fuzz_corpus_tests.rs)：
+
+- 复用 fuzz harness 的同等逻辑（`serde_json` 解析 → `catch_unwind` 包裹被测函数 → 断言不 panic）
+- 语料库覆盖：空/极简 JSON、u64::MAX/i64::MIN/f64 极值、深度嵌套（500 层）、大数组（10k 元素）、Unicode 边界（NUL/U+10FFFF/非法 UTF-8）、截断/畸形 JSON、16 组 xorshift 伪随机字节
+- **运行结果**：`protocol_filter_fuzz_corpus_never_panics` + `protocol_validate_fuzz_corpus_never_panics`，2 passed / 0 failed，全部对抗性输入无 panic
+- CI 友好：stable toolchain 即可运行，无需 nightly，Windows/Linux 均兼容
 
 ---
 
@@ -1341,3 +1357,27 @@ match op_str {
 - 生成 28 个深度边界测试，全部通过 ✅
 - **execution 模块边界测试**：59 个测试覆盖 Bitmap、Predicate、materialize、batch_evaluate 边界情况，无源码 bug 发现 ✅
 
+
+---
+
+## 阶段 2 深度加固：storage/engine/mcp 边界+异常测试 — 2026-07-02 主任务批次
+
+**完成日期：2026-07-02**
+
+本次为 5 个此前未覆盖的模块组增补边界+异常测试，聚焦 test-quality-hardening 步骤 B（边界盲区）和步骤 G（错误路径深度断言）。所有新增测试均放在 	ests/ 集成测试目录，遵循 AAA 三段式、精确断言、rstest 参数化规范。
+
+| 模块组 | 测试文件 | 测试数 | 覆盖内容 | 阶段 |
+|--------|---------|--------|---------|------|
+| storage pax_compress + pax_wal | pax_compress_wal_boundary_tests.rs | 56 passed | CompressStats 空输入（fold 初始值 f64::MAX）、ColumnBlock 空/单列/全 null/类型不匹配、WalEntry serde 往返、WAL 损坏/截断/未知 tag、CompressConfig 边界 | 阶段 2 边界+异常 已补充 |
+| storage vector 核心 | ector_core_boundary_tests.rs | 42 passed | hnsw search（空索引/ef=1/MAX/维度不匹配）、distance（零向量/单位向量/正交/Cosine 边界/Infinity/NaN）、ivf_pq、diskann；修复 BugHunt-13 截断语义测试 | 阶段 2 边界+异常 已补充 |
+| storage secure_record + bitcask | secure_record_bitcask_boundary_tests.rs | 59 passed | SecureRecord encode/decode 往返、magic 前缀校验、截断 header/body、seal_record nonce 唯一性、SM4-GCM 解密、Bitcask namespace 隔离、insert 空 key/value、u64::MAX key、delete 幂等 | 阶段 2 边界+异常 已补充 |
+| engine + plugin + execution | engine_plugin_execution_boundary_tests.rs | 94 passed | PksDbBuilder persistent+PAX（Windows Bitcask os error 5 绕过）、plugin registry、execution ffx_engine 错误路径、PksEngine 边界 | 阶段 2 边界+异常 已补充 |
+| **MCP http_sse + session** | mcp_http_sse_boundary_tests.rs | **22 passed** | **填补零覆盖缺口**：format_sse_event 纯函数（空/多行/特殊字符/大 payload）、build_sse_response H82 session 劫持防护（无效/空 session→401、有效→200+SSE+CORS）、generate_session_id 格式不变量、SessionManager 生命周期；需 --features http-server 编译 | 阶段 2 边界+异常 已补充 |
+
+**本轮总计：273 个通过测试（56 + 42 + 59 + 94 + 22），全部通过 ✅**
+
+> 关键工程决策：
+> 1. **Windows Bitcask 兼容性**：PksDb::open_path 默认 Bitcask 引擎在 %TEMP% 下因 mmap 权限（os error 5）失败，改用 PksDbBuilder::persistent(&dir).with_engine("pax").build()
+> 2. **proptest OOM 规避**：secure_record 中 3 个 proptest! 在 Windows 下因多实例 PksEngine::open_memory() 触发 136GB 内存分配，替换为确定性表驱动测试保持不变量覆盖
+> 3. **BugHunt-13 截断语义修正**：distance() 长度不匹配已截断到 min_len 而非 panic，更新过时测试断言
+> 4. **MCP http_sse 零覆盖缺口填补**：test-willing.md L624 曾虚假声称 http_sse.rs 已有测试（实际 grep 全 tests/ 目录未找到），本批次为首次真实覆盖；需 --features http-server 编译

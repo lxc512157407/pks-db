@@ -87,6 +87,7 @@ fn test_remote_provider_caching() {
         model: "test-model".to_string(),
         dimension: 32,
         timeout_ms: 5000,
+        cache_capacity: 10_000,
     };
     let p = RemoteProvider::new(config);
     let v1 = p.embed("hello");

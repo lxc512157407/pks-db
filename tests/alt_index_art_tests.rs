@@ -114,7 +114,8 @@ fn art_depth_eight_non_leaf_insert_is_safe_noop() {
     assert_eq!(inner.lookup(1, 0), Some(1));
 }
 
-/// clone 后修改副本应通过 Arc::make_mut 保持原树不受影响。
+/// clone 后修改副本应通过深拷贝保持原树不受影响。
+/// （Box 语义：clone 产生独立副本，修改 clone 不影响原树）
 #[test]
 fn art_clone_then_mutate_clone_preserves_original_tree() {
     // Arrange

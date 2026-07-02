@@ -96,6 +96,7 @@ impl EmbedConfig {
                         model: String::new(),
                         dimension: self.dimension,
                         timeout_ms: 5000,
+                        cache_capacity: 10_000,
                     };
                     let mut mgr = AutoEmbedManager::new();
                     mgr.set_provider(Box::new(super::provider::RemoteProvider::new(rc)));

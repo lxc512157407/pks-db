@@ -246,8 +246,11 @@ impl ApproxCache {
     }
 
     /// A41: 写入缓存 — 淘汰策略使用 LFU+LRU 组合分数
-    /// eviction_score = hits * 0.7 + recency_score * 0.3
-    /// 高分（热门+最近访问）的条目被保留，低分的被淘汰
+    /// 审查 #5 修复：对数 LFU + 指数 LRU 衰减，两分量归一到可比量级。
+    /// 原始公式 recency * 100.0 * 0.3 导致 recency 对低 hits 条目过度主导，
+    /// 使 0-hit 新条目（score≈30）覆盖 40-hit 旧条目（score≈28）被误淘汰。
+    /// 修正后：lfu=ln(1+hits) 阻尼高频，recency=exp(-Δt/60s) 指数衰减，
+    /// 两分量均在 0~7 量级，权重 0.7/0.3 保持 LFU 优先。
     pub fn put_binary(&mut self, key: String, data: Vec<u8>, total: u64, feature_vec: Vec<f32>) {
         if self.max_entries == 0 {
             return;
@@ -257,12 +260,15 @@ impl ApproxCache {
                 .entries
                 .iter()
                 .min_by(|a, b| {
-                    // A41: 组合分数 = 人气(70%) + 新鲜度(30%)
-                    // 新鲜度：转换为 0~1 分数（越久越低）
-                    let recency_a = 1.0 / (1.0 + a.1.last_access.elapsed().as_secs_f32());
-                    let recency_b = 1.0 / (1.0 + b.1.last_access.elapsed().as_secs_f32());
-                    let score_a = a.1.hits as f32 * 0.7 + recency_a * 100.0 * 0.3;
-                    let score_b = b.1.hits as f32 * 0.7 + recency_b * 100.0 * 0.3;
+                    // LFU 分量：对数阻尼，1次→0.69, 10次→2.4, 100次→4.6
+                    let lfu_a = (a.1.hits as f32 + 1.0).ln();
+                    let lfu_b = (b.1.hits as f32 + 1.0).ln();
+                    // LRU 分量：指数衰减，60s 时间常数（半衰期≈42s）
+                    let recency_a = (-a.1.last_access.elapsed().as_secs_f32() / 60.0).exp();
+                    let recency_b = (-b.1.last_access.elapsed().as_secs_f32() / 60.0).exp();
+                    // 组合：LFU 0.7 + LRU 0.3，recency 乘 3.0 归一到与 lfu 可比的量级
+                    let score_a = lfu_a * 0.7 + recency_a * 3.0 * 0.3;
+                    let score_b = lfu_b * 0.7 + recency_b * 3.0 * 0.3;
                     score_a
                         .partial_cmp(&score_b)
                         .unwrap_or(std::cmp::Ordering::Equal)

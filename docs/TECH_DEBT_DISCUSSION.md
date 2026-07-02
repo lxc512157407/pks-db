@@ -232,6 +232,15 @@
 - **建议**：可选清理（去 once_cell、关闭非必要 default feature 如 gpu），不做强制要求
 - **状态**：📋 待讨论（可选优化）
 
+### #FUZZ-1 — cargo-fuzz 在 Windows MSVC 下因 sancov 符号链接失败无法运行
+
+- **位置**：[fuzz/Cargo.toml](../../fuzz/Cargo.toml)、[fuzz/fuzz_targets/protocol_filter.rs](../../fuzz/fuzz_targets/protocol_filter.rs)
+- **问题**：`cargo +nightly fuzz run -s none protocol_filter` 在 Windows MSVC 下链接失败。libfuzzer-sys 运行时未提供 sancov 覆盖率符号（`__stop___sancov_pcs`、`__sanitizer_cov_pcs_init`），导致 LNK2001/LNK1120（17 个未解析外部命令）。移除 `cdylib` crate-type 后仍失败（fuzz binary 自身缺符号）。
+- **当前影响**：铁律 29 阶段 4 的标准 cargo-fuzz smoke run 无法在本机 Windows MSVC 环境执行。这是 **Windows MSVC + libfuzzer-sys 已知平台限制**，非 PKS-DB 代码缺陷；Linux/WSL 下 cargo-fuzz 可正常运行。
+- **缓解措施（已实施）**：fuzz harness 逻辑已固化为确定性对抗性语料库测试 [`tests/protocol_fuzz_corpus_tests.rs`](../../tests/protocol_fuzz_corpus_tests.rs)，覆盖深度嵌套/数值边界/非法 UTF-8/随机字节等对抗性输入，stable toolchain + Windows CI 可运行，2 passed / 0 failed。
+- **建议方案**：长期在 WSL/Linux CI 节点运行 `cargo +nightly fuzz run protocol_filter -- -max_total_time=60`（fuzz harness 已就绪、已通过 check 编译验证，仅需 Linux 链接环境）。
+- **状态**：📋 待排期（CI Linux 节点）
+
 ---
 
 ## 七、讨论记录模板

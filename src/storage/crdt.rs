@@ -239,31 +239,41 @@ impl OrSet {
 
     /// 合并另一个 OR-Set
     pub fn merge(&mut self, other: &OrSet) {
-        // 合并墓碑（保留较新的时间戳）
+        // 审查优化：构建墓碑位置索引（tag → Vec 下标），避免每次 find 线性扫描 O(m)
+        // 使用 owned String 键避免借用冲突（后续需 push 新墓碑到 self.tombstones）
+        let mut ts_index: std::collections::HashMap<String, usize> = self
+            .tombstones
+            .iter()
+            .enumerate()
+            .map(|(i, (t, _))| (t.clone(), i))
+            .collect();
+
+        // 合并墓碑（保留较新的时间戳）— O(1) 查找替代 O(m) find
         for (tag, ts) in &other.tombstones {
-            if let Some(existing) = self.tombstones.iter_mut().find(|(t, _)| t == tag) {
-                if ts > &existing.1 {
-                    existing.1 = *ts;
+            if let Some(&idx) = ts_index.get(tag) {
+                if ts > &self.tombstones[idx].1 {
+                    self.tombstones[idx].1 = *ts;
                 }
             } else {
+                ts_index.insert(tag.clone(), self.tombstones.len());
                 self.tombstones.push((tag.clone(), *ts));
             }
         }
 
         // B88: 先清理本地元素中的墓碑，再合并 remote tags
         // 原顺序是先添加 remote tags 再清理墓碑，可能导致墓碑中的 tag 被临时添加后 retain 遗漏
-        let tombstoned_tags: std::collections::HashSet<String> =
-            self.tombstones.iter().map(|(t, _)| t.clone()).collect();
+        // 审查优化：复用 ts_index 构建 HashSet，无需重新遍历
+        let tombstoned_tags: std::collections::HashSet<String> = ts_index.into_keys().collect();
         for (_, tags) in self.elements.iter_mut() {
             tags.retain(|t| !tombstoned_tags.contains(t));
         }
         self.elements.retain(|_, tags| !tags.is_empty());
 
-        // 合并元素（预计算墓碑状态，避免可变借用与 is_tombstoned 的不可变借用冲突）
+        // 合并元素（复用 tombstoned_tags HashSet，O(1) 查找替代 is_tombstoned 的 O(m) 扫描）
         for (element, tags) in &other.elements {
             let tags_to_add: Vec<_> = tags
                 .iter()
-                .filter(|tag| !self.is_tombstoned(tag))
+                .filter(|tag| !tombstoned_tags.contains(*tag))
                 .cloned()
                 .collect();
             let entry = self.elements.entry(element.clone()).or_default();
@@ -279,11 +289,6 @@ impl OrSet {
             let limit = self.max_tombstones;
             self.gc_tombstones(limit);
         }
-    }
-
-    /// 检查 tag 是否已被标记为墓碑
-    fn is_tombstoned(&self, tag: &str) -> bool {
-        self.tombstones.iter().any(|(t, _)| t == tag)
     }
 
     fn remove_tombstone(&mut self, tag: &str) {

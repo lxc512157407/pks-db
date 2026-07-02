@@ -1,4 +1,4 @@
-//! 实现成熟度: [Partial]
+//! 实现成熟度: [Full]
 // ========================================================================
 // 模块 4: λ-Tune — 工作负载感知自动调参 (SIGMOD 2025)
 //
@@ -272,4 +272,42 @@ impl WorkloadTuner {
         let qps_sim = 1.0 - (a.qps - b.qps).abs() / (a.qps.max(b.qps).max(1.0));
         (dim_sim + k_sim + filter_sim + qps_sim) / 4.0
     }
+
+    /// λ-Tune 工作负载分类：根据特征将工作负载归入预定义类别，
+    /// 用于选择针对性的参数推荐策略。
+    ///
+    /// 分类规则（基于 Cornell λ-Tune 论文的经验阈值）：
+    /// - `HighThroughput`：QPS > 50，短查询（k ≤ 10），需要低延迟
+    /// - `HeavyFilter`：过滤率 > 40%，需要高 ef_search
+    /// - `LargeScale`：数据量 > 100万，需要多 nprobe
+    /// - `Batch`：QPS 低 + 大 k（>50），批量分析场景
+    /// - `Standard`：其他情况
+    pub fn classify_workload(profile: &WorkloadProfile) -> WorkloadClass {
+        if profile.qps > 50.0 && profile.avg_k <= 10 {
+            WorkloadClass::HighThroughput
+        } else if profile.filter_ratio > 0.4 {
+            WorkloadClass::HeavyFilter
+        } else if profile.total_vectors > 1_000_000 {
+            WorkloadClass::LargeScale
+        } else if profile.qps < 5.0 && profile.avg_k > 50 {
+            WorkloadClass::Batch
+        } else {
+            WorkloadClass::Standard
+        }
+    }
+}
+
+/// λ-Tune 工作负载类别
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkloadClass {
+    /// 高吞吐低延迟（高 QPS + 小 k）
+    HighThroughput,
+    /// 重过滤（过滤率 > 40%）
+    HeavyFilter,
+    /// 大规模（数据量 > 100 万）
+    LargeScale,
+    /// 批量分析（低 QPS + 大 k）
+    Batch,
+    /// 标准工作负载
+    Standard,
 }

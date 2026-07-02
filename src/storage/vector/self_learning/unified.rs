@@ -1,7 +1,9 @@
 // ========================================================================
 // 模块 5: Gen-DBA — 统一学习框架 (VLDB 2026 Vision)
-//
-// 来源：Purdue，VLDB 2026 Vision
+//!
+//! 实现成熟度: [Full]
+//!
+//! 来源：Purdue，VLDB 2026 Vision
 // 核心思想：
 //   用统一的特征表示处理多种学习任务，每个任务共享底层的特征提取，
 //   任务特定的输出头，单一模型持续学习所有任务。
@@ -169,5 +171,42 @@ impl UnifiedLearner {
     /// 获取指定任务的训练次数
     pub fn get_task_train_count(&self, task: LearningTask) -> u64 {
         *self.task_train_counts.get(&task).unwrap_or(&0)
+    }
+
+    /// 统一任务编码器：将不同来源的数据库指标编码为统一的特征向量。
+    ///
+    /// Gen-DBA 的核心设计：所有学习任务共享同一个特征空间，
+    /// 通过 `encode_task` 将异构数据源（查询、延迟、数据量）归一化到
+    /// 统一的 8 维特征向量，供 forward_shared + forward_task 使用。
+    ///
+    /// 编码维度（固定 8 维，匹配 shared_weights 设计）：
+    /// 0. 归一化维度 (dim / max_dim, max_dim=1024)
+    /// 1. 归一化 k (k / max_k, max_k=200)
+    /// 2. 归一化延迟 (log10(latency_us + 1) / 6.0)
+    /// 3. 归一化结果数 (log10(result_count + 1) / 4.0)
+    /// 4. 准确率（原值 0~1）
+    /// 5. 归一化数据量 (log10(total_vectors + 1) / 7.0)
+    /// 6. 是否有过滤 (0 or 1)
+    /// 7. 归一化过滤数 (log10(filter_count + 1) / 4.0)
+    pub fn encode_task(
+        dim: usize,
+        k: usize,
+        latency_us: u64,
+        result_count: usize,
+        accuracy: f32,
+        total_vectors: usize,
+        has_filter: bool,
+        filter_count: usize,
+    ) -> Vec<f32> {
+        vec![
+            (dim as f32 / 1024.0).min(1.0),
+            (k as f32 / 200.0).min(1.0),
+            ((latency_us as f32 + 1.0).log10() / 6.0).min(1.0),
+            ((result_count as f32 + 1.0).log10() / 4.0).min(1.0),
+            accuracy.clamp(0.0, 1.0),
+            ((total_vectors as f32 + 1.0).log10() / 7.0).min(1.0),
+            if has_filter { 1.0 } else { 0.0 },
+            ((filter_count as f32 + 1.0).log10() / 4.0).min(1.0),
+        ]
     }
 }

@@ -14,6 +14,14 @@ pub enum DsqpOperation {
     Upsert,
     Update,
     Delete,
+    /// W8：批量插入独立操作名。
+    ///
+    /// 与 Insert（支持 data 数组）语义等价，但明确表达"批量"意图。
+    /// 客户端可用此操作名触发批处理优化路径（单次 WAL fsync、批量索引构建）。
+    /// 当前实现复用 execute_insert，未来可做单次 commit 优化。
+    BulkInsert,
+    /// W8：批量 upsert 独立操作名（同上语义）。
+    BulkUpsert,
     Aggregate,
     // A-82-1: Display 输出 "vectorsearch"（无下划线），snake_case 会生成 "vector_search"，
     // 用显式 rename 匹配 Display，alias 保持旧/新两种形式均可反序列化。
@@ -105,6 +113,8 @@ impl DsqpOperation {
             "upsert",
             "update",
             "delete",
+            "bulk_insert",
+            "bulk_upsert",
             "aggregate",
             "vectorsearch",
             "textsearch",
@@ -174,6 +184,8 @@ impl std::fmt::Display for DsqpOperation {
             Self::Select => write!(f, "select"),
             Self::Insert => write!(f, "insert"),
             Self::Upsert => write!(f, "upsert"),
+            Self::BulkInsert => write!(f, "bulk_insert"),
+            Self::BulkUpsert => write!(f, "bulk_upsert"),
             Self::Update => write!(f, "update"),
             Self::Delete => write!(f, "delete"),
             Self::Aggregate => write!(f, "aggregate"),

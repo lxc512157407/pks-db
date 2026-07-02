@@ -1,4 +1,4 @@
-//! 实现成熟度: [Partial]
+//! 实现成熟度: [Full]
 // ========================================================================
 // SelfLearning — 自学习自优化数据库内核（模块入口）
 //
@@ -31,6 +31,7 @@
 pub mod core;
 mod core_helpers;
 pub mod drift;
+pub mod drift_adwin;
 pub mod es_tune;
 pub mod few_shot;
 pub mod query_plan;

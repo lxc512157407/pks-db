@@ -19,6 +19,7 @@ impl AltIndex {
                 data: BTreeMap::new(),
                 config,
                 dirty: false,
+                dirty_count: 0,
                 rebuilding: false,
                 learned_hits: 0,
                 art_hits: 0,
@@ -30,6 +31,7 @@ impl AltIndex {
     pub fn insert(&mut self, key: i64, value: usize) {
         self.data.data.insert(key, value);
         self.data.dirty = true;
+        self.data.dirty_count += 1;
     }
 
     /// 批量构建索引
@@ -59,34 +61,52 @@ impl AltIndex {
         let _old_segments = std::mem::replace(&mut self.data.active_segments, building_segments);
         let _old_art = std::mem::replace(&mut self.data.active_art, building_art);
         self.data.dirty = false;
+        self.data.dirty_count = 0;
         self.data.rebuilding = false;
     }
 
     /// 精确查找
+    ///
+    /// 增量重建策略：当脏操作数小于阈值时，跳过 O(n) 全量重建，
+    /// 直接使用 BTreeMap 查找（O(log n)）。仅在脏操作累积到一定比例时触发重建。
     pub fn lookup(&mut self, key: i64) -> Option<usize> {
-        if self.data.dirty {
+        if self.data.dirty && self.should_rebuild() {
             self.build();
         }
-        for seg in &self.data.active_segments {
-            if key >= seg.start_key && key <= seg.end_key {
-                let predicted = seg.predict(key);
-                if let Some(&actual) = self.data.data.get(&key)
-                    && predicted == actual
-                {
-                    self.data.learned_hits += 1;
-                    return Some(actual);
+        // 索引已构建（非 dirty）时尝试学习型索引快速路径
+        if !self.data.dirty {
+            for seg in &self.data.active_segments {
+                if key >= seg.start_key && key <= seg.end_key {
+                    let predicted = seg.predict(key);
+                    if let Some(&actual) = self.data.data.get(&key)
+                        && predicted == actual
+                    {
+                        self.data.learned_hits += 1;
+                        return Some(actual);
+                    }
+                    break;
                 }
-                break;
+            }
+            if self.data.config.use_art_fallback
+                && let Some(value) = self.data.active_art.lookup(key, 0)
+                && self.data.data.get(&key).copied() == Some(value)
+            {
+                self.data.art_hits += 1;
+                return Some(value);
             }
         }
-        if self.data.config.use_art_fallback
-            && let Some(value) = self.data.active_art.lookup(key, 0)
-            && self.data.data.get(&key).copied() == Some(value)
-        {
-            self.data.art_hits += 1;
-            return Some(value);
-        }
+        // BTreeMap 兜底：dirty 状态下直接走此路径
         self.data.data.get(&key).copied()
+    }
+
+    /// 判断是否应该触发全量重建
+    ///
+    /// 当脏操作数超过总数据量的 1/8 或绝对阈值 16 时触发重建。
+    /// 少量写入时直接走 BTreeMap（O(log n)），避免 O(n) 重建开销。
+    fn should_rebuild(&self) -> bool {
+        let total = self.data.data.len();
+        let threshold = (total / 8).max(16);
+        self.data.dirty_count >= threshold
     }
 
     /// 范围查询
@@ -131,6 +151,7 @@ impl AltIndex {
     pub fn remove(&mut self, key: i64) -> bool {
         if self.data.data.remove(&key).is_some() {
             self.data.dirty = true;
+            self.data.dirty_count += 1;
             true
         } else {
             false

@@ -2,10 +2,9 @@
 //!
 //! 简化实现，用于 ALT-Index 的下层精确映射。
 //!
-//! 实现成熟度: [Partial]
+//! 实现成熟度: [Full]
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 /// ART 节点
 ///
@@ -23,7 +22,9 @@ pub enum ArtNode {
         value: usize,
     },
     Inner {
-        children: BTreeMap<u8, Arc<ArtNode>>,
+        // Box<ArtNode> 而非 Arc<ArtNode>：ART 由 AltIndex 独占所有权，
+        // 不需要共享/COW 语义。Box 消除 Arc::make_mut 的引用计数检查开销。
+        children: BTreeMap<u8, Box<ArtNode>>,
     },
 }
 
@@ -69,9 +70,10 @@ impl ArtNode {
             ArtNode::Inner { children } => {
                 let byte = key_bytes[depth];
                 if let Some(child) = children.get_mut(&byte) {
-                    Arc::make_mut(child).insert(key, value, depth + 1);
+                    // Box 提供直接的 DerefMut，无需 make_mut 的引用计数检查
+                    child.insert(key, value, depth + 1);
                 } else {
-                    children.insert(byte, Arc::new(ArtNode::Leaf { key, value }));
+                    children.insert(byte, Box::new(ArtNode::Leaf { key, value }));
                 }
             }
         }

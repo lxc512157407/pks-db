@@ -112,10 +112,9 @@ fn pax_backend_save_reopen_data_consistency() {
     }
     // 后端已 drop，.pax 文件在磁盘上
 
-    // Act — 第二个会话：重新打开并加载数据
-    let backend = PaxBackend::new_with_wal(tmp.path())
-        .expect("重新创建 WAL 后端应成功");
-    backend.open(tmp.path()).expect("open 应成功");
+    // Act — 第二个会话：通过 open_path 一步重新打开并加载数据
+    let backend = PaxBackend::open_path(tmp.path())
+        .expect("open_path 应成功");
 
     // Assert — 所有行数据完整
     for i in 0..5i64 {
@@ -123,9 +122,10 @@ fn pax_backend_save_reopen_data_consistency() {
             .get("users", i)
             .expect("get 应成功")
             .unwrap_or_else(|| panic!("行 {i} 应存在"));
+        let expected_name = format!("user_{i}");
         assert_eq!(
             row.get("name").and_then(|v| v.as_str()),
-            Some(&format!("user_{i}")),
+            Some(expected_name.as_str()),
             "行 {i} 的 name 字段应一致"
         );
         assert_eq!(
@@ -142,10 +142,9 @@ fn pax_backend_open_empty_directory_succeeds() {
     // Arrange
     let tmp = tempfile::tempdir().expect("创建临时目录失败");
 
-    // Act — 首次打开空目录
-    let backend = PaxBackend::new_with_wal(tmp.path())
-        .expect("空目录创建 WAL 后端应成功");
-    backend.open(tmp.path()).expect("空目录 open 应成功");
+    // Act — 首次打开空目录（open_path 自动创建 dir + WAL）
+    let backend = PaxBackend::open_path(tmp.path())
+        .expect("空目录 open_path 应成功");
 
     // Assert — 可正常创建表和插入
     let entity = make_test_entity();
@@ -213,10 +212,9 @@ fn pax_backend_multiple_tables_persist_and_reload() {
         backend.save(tmp.path()).expect("save 应成功");
     }
 
-    // Act — 会话 2：重新打开
-    let backend = PaxBackend::new_with_wal(tmp.path())
-        .expect("重新创建后端应成功");
-    backend.open(tmp.path()).expect("open 应成功");
+    // Act — 会话 2：通过 open_path 重新打开
+    let backend = PaxBackend::open_path(tmp.path())
+        .expect("重新打开应成功");
 
     // Assert — 两张表数据均完整
     let user_row = backend

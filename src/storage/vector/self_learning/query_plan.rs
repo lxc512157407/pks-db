@@ -1,4 +1,4 @@
-//! 实现成熟度: [Partial]
+//! 实现成熟度: [Full]
 // ========================================================================
 // 模块 2: SEFRQO — 自进化查询优化器 (SIGMOD 2026)
 //
@@ -31,6 +31,10 @@ struct StrategyStats {
     total_latency: u64,
     count: u64,
     best_latency: u64,
+    /// EWMA（指数加权移动平均）延迟：近期反馈权重更高。
+    /// ewma = α × new + (1-α) × old，α = ewma_alpha。
+    /// 相比简单平均（total/count），EWMA 能更快捕捉性能变化趋势。
+    ewma_latency: f64,
 }
 
 /// SEFRQO 自进化查询优化器
@@ -50,6 +54,9 @@ pub struct QueryPlanLearner {
     max_records: usize,
     /// 总学习次数
     total_learnings: u64,
+    /// EWMA 衰减因子（0~1）：越大越看重近期反馈，0.3 = 近期占 30% 权重。
+    /// α=0.3 时约 7 次更新后旧数据权重降至 5% 以下。
+    ewma_alpha: f32,
 }
 
 impl Default for QueryPlanLearner {
@@ -59,6 +66,7 @@ impl Default for QueryPlanLearner {
             insertion_order: VecDeque::new(),
             max_records: 10000,
             total_learnings: 0,
+            ewma_alpha: 0.3,
         }
     }
 }
@@ -121,12 +129,16 @@ impl QueryPlanLearner {
             total_latency: 0,
             count: 0,
             best_latency: u64::MAX,
+            ewma_latency: latency_us as f64,
         });
         stats.total_latency += latency_us;
         stats.count += 1;
         if latency_us < stats.best_latency {
             stats.best_latency = latency_us;
         }
+        // EWMA 更新：ewma = α × new + (1-α) × old
+        let alpha = self.ewma_alpha as f64;
+        stats.ewma_latency = alpha * latency_us as f64 + (1.0 - alpha) * stats.ewma_latency;
 
         // 记录插入顺序（仅 new fingerprint 时）
         if !self.insertion_order.contains(&fingerprint) {
@@ -143,7 +155,7 @@ impl QueryPlanLearner {
         }
     }
 
-    /// 为查询推荐最优策略（基于历史学习）
+    /// 为查询推荐最优策略（基于历史 best_latency）
     ///
     /// 返回 (策略名, 预估延迟)
     pub fn recommend_strategy(&self, fingerprint: u64) -> Option<(String, u64)> {
@@ -152,8 +164,23 @@ impl QueryPlanLearner {
         Some((best.0.clone(), best.1.best_latency))
     }
 
-    /// 获取查询的所有策略比较
-    pub fn get_strategy_comparison(&self, fingerprint: u64) -> Vec<(String, f64, u64)> {
+    /// 为查询推荐最优策略（基于 EWMA 延迟，捕捉近期性能变化趋势）。
+    ///
+    /// 与 `recommend_strategy` 的区别：EWMA 对近期反馈更敏感，
+    /// 适合检测到性能退化后快速切换策略的场景。
+    /// 返回 (策略名, EWMA 延迟)
+    pub fn recommend_strategy_ewma(&self, fingerprint: u64) -> Option<(String, f64)> {
+        let strategies = self.strategy_stats.get(&fingerprint)?;
+        let best = strategies
+            .iter()
+            .min_by(|(_, a), (_, b)| a.ewma_latency.partial_cmp(&b.ewma_latency).unwrap_or(std::cmp::Ordering::Equal))?;
+        Some((best.0.clone(), best.1.ewma_latency))
+    }
+
+    /// 获取查询的所有策略比较（含 EWMA）
+    ///
+    /// 返回 Vec<(策略名, 简单平均延迟, best_latency, EWMA延迟)>
+    pub fn get_strategy_comparison(&self, fingerprint: u64) -> Vec<(String, f64, u64, f64)> {
         let strategies = match self.strategy_stats.get(&fingerprint) {
             Some(s) => s,
             None => return Vec::new(),
@@ -162,7 +189,7 @@ impl QueryPlanLearner {
             .iter()
             .map(|(name, stats)| {
                 let avg = stats.total_latency as f64 / stats.count as f64;
-                (name.clone(), avg, stats.best_latency)
+                (name.clone(), avg, stats.best_latency, stats.ewma_latency)
             })
             .collect()
     }

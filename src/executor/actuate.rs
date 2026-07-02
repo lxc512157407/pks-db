@@ -11,7 +11,6 @@
 //! - 真实副作用：写入存储 / 发送网络请求，禁止返回 "simulated"
 
 use super::actuate_helpers::now_secs;
-use super::dispatch_guard::SANDBOX;
 use super::{AUTO_ID, DsqpExecutor};
 use crate::error::{PksError, PksResult};
 use crate::protocol::{DsqpRequest, DsqpResponse};
@@ -217,7 +216,7 @@ impl DsqpExecutor {
             )));
         }
 
-        let mut sandbox = match SANDBOX.lock() {
+        let mut sandbox = match self.sandbox.lock() {
             Ok(sandbox) => sandbox,
             Err(poisoned) => {
                 tracing::error!("SANDBOX 锁中毒，恢复并继续 actuate_script 权限检查");

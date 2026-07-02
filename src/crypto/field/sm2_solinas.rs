@@ -297,16 +297,19 @@ pub(crate) fn sm2_modsqr_fused_impl(a: &U256) -> U256 {
         carry = sum >> 64;
 
         // 上三角 j>i：a[i]*a[j] 加两次（×2）到 wide[i+j]
+        // 进位修正（CRYPTO-005）：第一次加的进位 carry1 是 position i+j 的溢出，
+        // 必须传播到 i+j+1，不能加回 i+j。第二次加只引入 prod，
+        // 两次的进位累加后传给下一位置。
         for j in (i + 1)..4 {
             let prod = (aw[i] as u128) * (aw[j] as u128);
-            // 第一次
+            // 第一次加 prod（含来自前一位置的进位）
             let sum = (wide[i + j] as u128) + prod + carry;
             wide[i + j] = sum as u64;
-            carry = sum >> 64;
-            // 第二次（实现 ×2）
-            let sum = (wide[i + j] as u128) + prod + carry;
+            let carry1 = sum >> 64;
+            // 第二次加 prod（实现 ×2），两次进位累加传给下一位置
+            let sum = (wide[i + j] as u128) + prod;
             wide[i + j] = sum as u64;
-            carry = sum >> 64;
+            carry = carry1 + (sum >> 64);
         }
 
         // 剩余进位传播到高位（最多 1-2 位，carry < 2^64）

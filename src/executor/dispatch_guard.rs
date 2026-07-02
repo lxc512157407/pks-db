@@ -3,43 +3,23 @@
 /// 职责：
 /// 1. 多租户安全沙箱（A50）
 /// 2. 国密 SM3 完整性哈希 + SM9 签名验证（A57/A58）
+///
+/// S-3 instance-ize: SANDBOX/CRYPTO_GUARD/LAST_INTEGRITY_HASH 已从全局 static
+/// 迁移为 DsqpExecutor 实例字段（sandbox/crypto_guard/last_integrity_hash），
+/// 支持多实例隔离和测试隔离。
 use super::DsqpExecutor;
 use crate::error::PksResult;
 use crate::protocol::{DsqpOperation, DsqpRequest};
 
-// A50: 多租户安全沙箱注册表
-// S-3 TODO: instance-ize — global static 破坏多实例隔离
-//
-// 铁律 17 §4 方案 2：暴露为 `#[doc(hidden)] pub` 以支持集成测试 register/unregister，
-// 因 check_sandbox 的拒绝/允许分支需向全局 SANDBOX 注入策略才能触发。
-#[doc(hidden)]
-pub static SANDBOX: once_cell::sync::Lazy<
-    std::sync::Mutex<crate::storage::sandbox::SandboxRegistry>,
-> = once_cell::sync::Lazy::new(|| {
-    std::sync::Mutex::new(crate::storage::sandbox::SandboxRegistry::new())
-});
-
-// A58: 国密加密守卫
-// S-3 TODO: instance-ize — global static 破坏多实例隔离
-static CRYPTO_GUARD: once_cell::sync::Lazy<
-    std::sync::Mutex<Option<crate::storage::crypto_guard::CryptoGuard>>,
-> = once_cell::sync::Lazy::new(|| {
-    let guard = crate::storage::crypto_guard::CryptoGuard::from_env()
-        .expect("B2: CryptoGuard 配置非法，禁止静默降级为未启用状态");
-    std::sync::Mutex::new(guard)
-});
-
-// A58: 最近一次 SM3 完整性哈希
-// S-3 TODO: instance-ize — global static 破坏多实例隔离
-static LAST_INTEGRITY_HASH: once_cell::sync::Lazy<std::sync::RwLock<[u8; 32]>> =
-    once_cell::sync::Lazy::new(|| std::sync::RwLock::new([0u8; 32]));
-
-/// A58: 获取最近一次 CryptoGuard SM3 完整性哈希
-pub fn last_integrity_hash() -> [u8; 32] {
-    LAST_INTEGRITY_HASH.read().map(|g| *g).unwrap_or([0u8; 32])
-}
-
 impl DsqpExecutor {
+    /// A58: 获取最近一次 CryptoGuard SM3 完整性哈希
+    pub fn last_integrity_hash(&self) -> [u8; 32] {
+        self.last_integrity_hash
+            .read()
+            .map(|g| *g)
+            .unwrap_or([0u8; 32])
+    }
+
     /// A50: 沙箱权限检查
     ///
     /// 铁律 17 §4 方案 2：暴露为 `#[doc(hidden)] pub` 以支持集成测试精确隔离，
@@ -47,7 +27,7 @@ impl DsqpExecutor {
     /// 四道前置流程，public API 覆盖不足。
     #[doc(hidden)]
     pub fn check_sandbox(&self, req: &DsqpRequest) -> PksResult<()> {
-        let mut sandbox = match SANDBOX.lock() {
+        let mut sandbox = match self.sandbox.lock() {
             Ok(s) => s,
             Err(poisoned) => {
                 tracing::error!("SANDBOX 锁中毒，恢复并继续沙箱权限检查");
@@ -98,7 +78,7 @@ impl DsqpExecutor {
 
     /// SM3 数据完整性哈希
     fn sm3_integrity_hash(&self, req: &DsqpRequest) {
-        let guard = match CRYPTO_GUARD.lock() {
+        let guard = match self.crypto_guard.lock() {
             Ok(guard) => guard,
             Err(poisoned) => {
                 tracing::error!("CRYPTO_GUARD 锁中毒，恢复并继续 SM3 完整性检查");
@@ -107,7 +87,7 @@ impl DsqpExecutor {
         };
         if let Some(ref crypto) = *guard {
             let hash = crypto.hash_data(req.table.as_bytes());
-            *crate::lock_util::write_or_recover(&LAST_INTEGRITY_HASH) = hash;
+            *crate::lock_util::write_or_recover(&self.last_integrity_hash) = hash;
             tracing::debug!(
                 table = %req.table,
                 op = %req.operation,
@@ -118,7 +98,7 @@ impl DsqpExecutor {
 
     /// SM9 签名验证
     fn sm9_signature_verify(&self, req: &DsqpRequest) -> PksResult<()> {
-        let guard = match CRYPTO_GUARD.lock() {
+        let guard = match self.crypto_guard.lock() {
             Ok(guard) => guard,
             Err(poisoned) => {
                 tracing::error!("CRYPTO_GUARD 锁中毒，恢复并继续 SM9 签名验证");

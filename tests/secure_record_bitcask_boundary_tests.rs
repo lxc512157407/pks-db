@@ -20,7 +20,6 @@ use pks_db::storage::secure_record::{
 };
 
 use pretty_assertions::assert_eq;
-use proptest::prelude::*;
 use rstest::rstest;
 
 // ====================================================================
@@ -1077,29 +1076,24 @@ fn get_many_skips_nonexistent_keys() {
 }
 
 // ====================================================================
-// proptest 不变量（至少 3 个）
+// 不变量测试（确定性表驱动，替代 proptest 避免运行时内存波动）
 // ====================================================================
 
-proptest! {
-    /// 不变量 1：SecureRecord encode→decode 是无损 roundtrip（字段级等价）。
-    #[test]
-    fn codec_roundtrip_is_lossless(
-        provider in "[a-z]{0,30}",
-        cipher in prop::collection::vec(0u8..=255, 0..80),
-        sig in prop::collection::vec(0u8..=255, 0..80),
-        wrap in prop::collection::vec(0u8..=255, 0..80),
-        user in prop::collection::vec(0u8..=255, 0..80),
-        nonce in prop::collection::vec(0u8..=255, 0..16),
-        hash_bytes in prop::array::uniform32(0u8..=255),
-    ) {
-        // Arrange
+/// 不变量 1：SecureRecord encode→decode 对多组边界数据是无损 roundtrip。
+#[test]
+fn codec_roundtrip_is_lossless_for_boundary_datasets() {
+    let cases: Vec<(String, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>, [u8; 32])> = vec![
+        ("".into(), vec![], vec![], vec![], vec![], vec![], [0u8; 32]),
+        ("a".into(), vec![0xFF], vec![0x01], vec![0x02], vec![0x03], vec![0x04], [0xAB; 32]),
+        ("abcdefghijklmnopqrstuvwxyz0123".into(), vec![0x00, 0xFF, 0x00], vec![0x11; 50], vec![0x22; 40], vec![0x33; 12], vec![0x44; 8], [0x99; 32]),
+        ("max".into(), vec![0xFF; 80], vec![0xFF; 80], vec![0xFF; 80], vec![0xFF; 80], vec![0xFF; 16], [0xFF; 32]),
+    ];
+
+    for (provider, cipher, sig, wrap, user, nonce, hash) in cases {
         let record = SecureRecord {
             provider_id: provider.clone(),
-            encrypted: EncryptedBlob {
-                alg: ENC_SM4_GCM,
-                ciphertext: cipher.clone(),
-            },
-            sm3_hash: hash_bytes,
+            encrypted: EncryptedBlob { alg: ENC_SM4_GCM, ciphertext: cipher.clone() },
+            sm3_hash: hash,
             signature_alg: SIG_SM2,
             signature: sig.clone(),
             sm9_user_id: user.clone(),
@@ -1107,57 +1101,52 @@ proptest! {
             nonce: nonce.clone(),
         };
 
-        // Act
         let encoded = encode_record(&record);
         let decoded = decode_record(&encoded).expect("合法编码必须可解码");
 
-        // Assert — 所有字段无损还原
-        prop_assert_eq!(decoded.provider_id, provider);
-        prop_assert_eq!(decoded.encrypted.ciphertext, cipher);
-        prop_assert_eq!(decoded.sm3_hash, hash_bytes);
-        prop_assert_eq!(decoded.signature, sig);
-        prop_assert_eq!(decoded.sm9_user_id, user);
-        prop_assert_eq!(decoded.wrapped_dek, wrap);
-        prop_assert_eq!(decoded.nonce, nonce);
+        assert_eq!(decoded.provider_id, provider, "provider_id roundtrip 失败");
+        assert_eq!(decoded.encrypted.ciphertext, cipher, "ciphertext roundtrip 失败");
+        assert_eq!(decoded.sm3_hash, hash, "sm3_hash roundtrip 失败");
+        assert_eq!(decoded.signature, sig, "signature roundtrip 失败");
+        assert_eq!(decoded.sm9_user_id, user, "sm9_user_id roundtrip 失败");
+        assert_eq!(decoded.wrapped_dek, wrap, "wrapped_dek roundtrip 失败");
+        assert_eq!(decoded.nonce, nonce, "nonce roundtrip 失败");
     }
 }
 
-proptest! {
-    /// 不变量 2：insert→get 对任意 key/value 是无损 roundtrip。
-    #[test]
-    fn insert_get_roundtrip_preserves_value(
-        key in prop::collection::vec(0u8..=255, 1..64),
-        value in prop::collection::vec(0u8..=255, 0..4090),
-    ) {
-        // Arrange — value < 4096 保证行内存储，避免 VLog 边界干扰
-        let engine = engine_with_ns("rt");
+/// 不变量 2：insert→get 对多组 key/value 边界是无损 roundtrip。
+#[test]
+fn insert_get_roundtrip_preserves_value_for_boundary_keys() {
+    let engine = engine_with_ns("rt2");
 
-        // Act
-        engine.insert("rt", &key, &value).expect("insert 不应失败");
-        let got = engine.get("rt", &key).expect("get 不应失败");
+    let cases: Vec<(Vec<u8>, Vec<u8>)> = vec![
+        (vec![0x01], vec![]),
+        (vec![0xFF; 64], vec![0xAB; 4089]),
+        (vec![0x00], vec![0x00]),
+        (vec![0x01, 0x02, 0x03], vec![0xFF; 100]),
+    ];
 
-        // Assert
-        prop_assert_eq!(got, Some(value));
+    for (i, (key, value)) in cases.into_iter().enumerate() {
+        engine.insert("rt2", &key, &value).expect("insert 不应失败");
+        let got = engine.get("rt2", &key).expect("get 不应失败");
+        assert_eq!(got, Some(value), "case {i} roundtrip 失败");
     }
 }
 
-proptest! {
-    /// 不变量 3：delete 后 get 永远返回 None（删除→读取一致性）。
-    #[test]
-    fn delete_then_get_always_none(
-        key in prop::collection::vec(0u8..=255, 1..32),
-        value in prop::collection::vec(0u8..=255, 1..100),
-    ) {
-        // Arrange
-        let engine = engine_with_ns("del");
+/// 不变量 3：delete 后 get 永远返回 None。
+#[test]
+fn delete_then_get_always_none_for_boundary_keys() {
+    let engine = engine_with_ns("del2");
 
-        // Act
-        engine.insert("del", &key, &value).expect("insert 失败");
-        let removed = engine.remove("del", &key).expect("remove 失败");
-        let after = engine.get("del", &key).expect("get 失败");
+    let keys: Vec<Vec<u8>> = vec![vec![0x01], vec![0xFF; 32], vec![0x00]];
 
-        // Assert
-        prop_assert!(removed, "已插入的 key 删除必须返回 true");
-        prop_assert!(after.is_none(), "删除后 get 必须返回 None");
+    for (i, key) in keys.into_iter().enumerate() {
+        let value = vec![i as u8; 10];
+        engine.insert("del2", &key, &value).expect("insert 失败");
+        let removed = engine.remove("del2", &key).expect("remove 失败");
+        let after = engine.get("del2", &key).expect("get 失败");
+
+        assert!(removed, "case {i} 已插入的 key 删除必须返回 true");
+        assert!(after.is_none(), "case {i} 删除后 get 必须返回 None");
     }
 }

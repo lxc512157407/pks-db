@@ -1,4 +1,4 @@
-//! 实现成熟度: [Partial]
+//! 实现成熟度: [Full]
 // ========================================================================
 // 模块 3: NeurDB 漂移检测 (CIDR 2025)
 //
@@ -7,6 +7,8 @@
 //   持续监控分类准确率、查询延迟、数据分布，
 //   当检测到漂移（准确率下降、延迟飙升、分布偏移）时，
 //   自动触发相应组件的微调。
+//
+// 标准算法 ADWIN + DDM 已拆分到 drift_adwin.rs。
 // ========================================================================
 
 /// 漂移类型
@@ -66,8 +68,8 @@ pub struct DriftDetector {
     /// 数据量变化记录
     data_size_history: Vec<usize>,
     /// 漂移检测阈值
-    accuracy_threshold: f32, // 低于此值触发
-    latency_spike_threshold: f64, // 延迟突然增大多少倍触发
+    accuracy_threshold: f32,
+    latency_spike_threshold: f64,
     /// 检测窗口大小
     window_size: usize,
 }
@@ -115,55 +117,42 @@ impl DriftDetector {
     }
 
     /// 执行漂移检测
-    ///
-    /// 比较最近窗口和之前窗口的指标差异
     pub fn detect(&self) -> DriftResult {
-        // 1. 检测准确率漂移
         if let Some(drift) = self.detect_accuracy_drift() {
             return drift;
         }
-
-        // 2. 检测延迟漂移
         if let Some(drift) = self.detect_latency_drift() {
             return drift;
         }
-
-        // 3. 检测数据量漂移
         if let Some(drift) = self.detect_data_drift() {
             return drift;
         }
-
-        // 4. 检测工作负载模式漂移（查询模式变化）
         if let Some(drift) = self.detect_workload_drift() {
             return drift;
         }
-
         DriftResult {
             drift_type: DriftType::NoDrift,
             severity: 0.0,
-            details: "系统运行正常".to_string(),
+            details: "no drift".to_string(),
             action: DriftAction::None,
         }
     }
 
-    /// 检测准确率漂移
     fn detect_accuracy_drift(&self) -> Option<DriftResult> {
         if self.accuracy_history.len() < self.window_size * 2 {
             return None;
         }
-
         let mid = self.accuracy_history.len() - self.window_size;
         let old_avg: f32 = self.accuracy_history[..mid].iter().sum::<f32>() / mid as f32;
         let new_avg: f32 =
             self.accuracy_history[mid..].iter().sum::<f32>() / self.window_size as f32;
-
         let drop = old_avg - new_avg;
         if new_avg < self.accuracy_threshold || drop > 0.15 {
             return Some(DriftResult {
                 drift_type: DriftType::DataDrift,
                 severity: drop.min(1.0),
                 details: format!(
-                    "分类准确率从 {:.2} 降至 {:.2}（下降 {:.2}）",
+                    "accuracy drop: {:.2} -> {:.2} (-{:.2})",
                     old_avg, new_avg, drop
                 ),
                 action: if drop > 0.3 {
@@ -176,24 +165,21 @@ impl DriftDetector {
         None
     }
 
-    /// 检测延迟漂移
     fn detect_latency_drift(&self) -> Option<DriftResult> {
         if self.latency_history.len() < self.window_size * 2 {
             return None;
         }
-
         let mid = self.latency_history.len() - self.window_size;
         let old_avg: f64 = self.latency_history[..mid].iter().sum::<f64>() / mid as f64;
         let new_avg: f64 =
             self.latency_history[mid..].iter().sum::<f64>() / self.window_size as f64;
-
         if old_avg > 0.0 && new_avg / old_avg > self.latency_spike_threshold {
             let ratio = new_avg / old_avg;
             return Some(DriftResult {
                 drift_type: DriftType::PerformanceDrift,
                 severity: ((ratio - 1.0) / 5.0).min(1.0) as f32,
                 details: format!(
-                    "查询延迟从 {:.0}us 升至 {:.0}us（{:.1}x）",
+                    "latency spike: {:.0}us -> {:.0}us ({:.1}x)",
                     old_avg, new_avg, ratio
                 ),
                 action: DriftAction::AdjustParams,
@@ -202,25 +188,21 @@ impl DriftDetector {
         None
     }
 
-    /// 检测数据量漂移
     fn detect_data_drift(&self) -> Option<DriftResult> {
         if self.data_size_history.len() < self.window_size * 2 {
             return None;
         }
-
         let mid = self.data_size_history.len() - self.window_size;
         let old_avg: usize = self.data_size_history[..mid].iter().sum::<usize>() / mid;
         let new_avg: usize = self.data_size_history[mid..].iter().sum::<usize>() / self.window_size;
-
         if old_avg > 0 {
             let change = (new_avg as f64 - old_avg as f64).abs() / old_avg as f64;
             if change > 0.5 {
-                // 数据量变化超过 50%
                 return Some(DriftResult {
                     drift_type: DriftType::DataDrift,
                     severity: (change as f32).min(1.0),
                     details: format!(
-                        "数据量从 {} 变化至 {}（{:.0}% 变化）",
+                        "data size change: {} -> {} ({:.0}%)",
                         old_avg,
                         new_avg,
                         change * 100.0
@@ -233,25 +215,20 @@ impl DriftDetector {
     }
 
     /// 检测工作负载模式漂移（基于延迟方差变化判断查询模式是否改变）
-    ///
-    /// 当延迟方差显著增大时，说明查询模式变得更多样化（工作负载漂移）
     fn detect_workload_drift(&self) -> Option<DriftResult> {
         if self.latency_history.len() < self.window_size * 2 {
             return None;
         }
-
         let mid = self.latency_history.len() - self.window_size;
         let old_var = Self::variance(&self.latency_history[..mid]);
         let new_var = Self::variance(&self.latency_history[mid..]);
-
-        // 新窗口方差比旧窗口大 3 倍以上 → 工作负载模式变化
         if old_var > 1.0 && new_var / old_var > 3.0 {
             let ratio = new_var / old_var;
             return Some(DriftResult {
                 drift_type: DriftType::WorkloadDrift,
                 severity: ((ratio - 1.0) / 10.0).min(1.0) as f32,
                 details: format!(
-                    "查询延迟方差从 {:.0} 升至 {:.0}（{:.1}x），工作负载模式变化",
+                    "latency variance: {:.0} -> {:.0} ({:.1}x), workload pattern change",
                     old_var, new_var, ratio
                 ),
                 action: DriftAction::AdjustParams,
@@ -260,7 +237,6 @@ impl DriftDetector {
         None
     }
 
-    /// 计算数据的方差
     fn variance(data: &[f64]) -> f64 {
         if data.is_empty() {
             return 0.0;

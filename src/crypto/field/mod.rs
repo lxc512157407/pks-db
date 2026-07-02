@@ -50,10 +50,13 @@ pub fn sm2_modmul_scalar_bench(
     sm2_solinas::sm2_modmul_fused_impl(a, b)
 }
 
-/// SM2 专用平方（a² mod p，运行时 BMI2/ADX 分发）。
+/// SM2 专用平方（a² mod p）。
 ///
 /// 利用平方对称性，Phase 1 宽乘从 16 次降为 10 次 64-bit 乘法（省 37.5%）。
 /// Phase 2 Solinas 约简与 `sm2_modmul_fused` 完全共享。
+///
+/// x86_64 且 CPU 支持 BMI2+ADX 时走加速后端（MULX/ADCX/ADOX 双进位链），
+/// 否则回退标量版。正确性与标量版等价。
 #[inline(always)]
 pub fn sm2_modsqr_fused(a: &super::big_int::U256) -> super::big_int::U256 {
     #[cfg(target_arch = "x86_64")]

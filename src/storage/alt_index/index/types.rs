@@ -44,6 +44,9 @@ pub(crate) struct AltIndexData {
     pub(crate) config: AltIndexConfig,
     /// 是否需要重建索引
     pub(crate) dirty: bool,
+    /// 自上次 build() 以来的脏操作数（insert/remove）
+    /// 用于增量重建阈值判断，避免少量写入触发 O(n) 全量重建
+    pub(crate) dirty_count: usize,
     /// 是否正在重建新索引
     pub(crate) rebuilding: bool,
     /// 统计：学习型索引命中次数

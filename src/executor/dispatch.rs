@@ -212,6 +212,9 @@ impl DsqpExecutor {
             DsqpOperation::Update => self.execute_update(req)?,
             DsqpOperation::Delete => self.execute_delete(req)?,
             DsqpOperation::Upsert => self.execute_upsert(req)?,
+            // W8：批量操作复用单条路径（execute_insert 已支持 data 数组批量写入）
+            DsqpOperation::BulkInsert => self.execute_insert(req)?,
+            DsqpOperation::BulkUpsert => self.execute_upsert(req)?,
             DsqpOperation::Aggregate => self.execute_aggregate(req)?,
 
             // 事务管理

@@ -1,7 +1,9 @@
 // ========================================================================
 // 模块 6: Self-Healing MAML 少样本适应 (arXiv 2026)
-//
-// 来源：arXiv 2026
+//!
+//! 实现成熟度: [Full]
+//!
+//! 来源：arXiv 2026
 // 核心思想：
 //   在多个历史工作负载上进行元训练，学习一组好的初始化参数，
 //   遇到全新工作负载时，只需 5 次迭代就能收敛，
@@ -152,5 +154,37 @@ impl FewShotAdapter {
     /// 返回统计信息：(元训练轮数, 已适应工作负载数)
     pub fn stats(&self) -> (u64, u64) {
         (self.meta_train_steps, self.adapted_count)
+    }
+
+    /// 快速适应并返回每步的损失曲线，用于验证 MAML 的 5 次迭代收敛性。
+    ///
+    /// 论文核心结论：元训练后的初始化参数应让新任务在 5 步内收敛，
+    /// 即损失在前几步快速下降并趋于稳定。
+    ///
+    /// 返回 Vec<f32>：每次内循环迭代后的平均 MSE 损失。
+    pub fn fast_adapt_with_loss(&mut self, samples: &[(Vec<f32>, f32)]) -> Vec<f32> {
+        self.adapted_count += 1;
+        let mut params = self.meta_params.clone();
+        let mut losses = Vec::with_capacity(5);
+
+        for _ in 0..5 {
+            let mut total_grad = vec![0.0; params.len()];
+            let mut total_loss = 0.0;
+            for (features, target) in samples {
+                let pred = self.forward(&params, features);
+                let error = pred - *target;
+                total_loss += error * error;
+                for (g, &f) in total_grad.iter_mut().zip(features.iter()) {
+                    *g += error * f;
+                }
+            }
+            let n = samples.len().max(1) as f32;
+            losses.push(total_loss / n);
+            for (p, g) in params.iter_mut().zip(total_grad.iter()) {
+                *p -= self.inner_lr * g / n;
+            }
+        }
+
+        losses
     }
 }

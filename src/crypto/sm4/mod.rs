@@ -30,6 +30,7 @@
 //! 8 个块共享轮密钥广播，32 轮 Feistel 循环完全并行。
 
 pub mod gcm;
+pub mod xts;
 pub mod sbox_bitsliced;
 
 #[cfg(feature = "sm4-table-sbox")]

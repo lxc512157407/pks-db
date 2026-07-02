@@ -183,3 +183,57 @@ pub fn query_audit_log(limit: usize, table_filter: Option<&str>) -> Vec<AuditEnt
 pub fn audit_log_count() -> usize {
     AUDIT_LOG.read().map(|buf| buf.len()).unwrap_or(0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn entry(table: &str) -> AuditEntry {
+        AuditEntry { timestamp: "t".into(), agent_id: "a".into(), operation: "op".into(),
+            table: table.into(), filters: Value::Null, result: "ok".into(),
+            rows_affected: 1, trace_id: None, ip: None }
+    }
+
+    /// push 后 len 正确递增，is_empty 翻转
+    #[test]
+    fn push_increments_len_and_flips_empty() {
+        let mut buf = AuditLogBuffer::new();
+        assert!(buf.is_empty());
+        buf.push(entry("t1"));
+        assert_eq!(buf.len(), 1);
+        assert!(!buf.is_empty());
+    }
+
+    /// 环形缓冲：超过 capacity 后 len 不增长，旧条目被覆盖
+    #[test]
+    fn ring_buffer_overwrites_oldest_when_full() {
+        let mut buf = AuditLogBuffer { entries: Vec::new(), capacity: 3, head: 0, len: 0 };
+        for i in 0..5 { buf.push(entry(&format!("t{i}"))); }
+        assert_eq!(buf.len(), 3);
+        let r = buf.recent(10);
+        assert_eq!(r[0].table, "t4");
+        assert_eq!(r[2].table, "t2");
+    }
+
+    /// recent 返回最新优先的倒序
+    #[test]
+    fn recent_returns_newest_first() {
+        let mut buf = AuditLogBuffer::new();
+        buf.push(entry("a"));
+        buf.push(entry("b"));
+        let r = buf.recent(10);
+        assert_eq!(r[0].table, "b");
+        assert_eq!(r[1].table, "a");
+    }
+
+    /// filter_by_table 精确匹配表名并截断
+    #[test]
+    fn filter_by_table_matches_and_truncates() {
+        let mut buf = AuditLogBuffer::new();
+        buf.push(entry("users"));
+        buf.push(entry("orders"));
+        buf.push(entry("users"));
+        assert_eq!(buf.filter_by_table("users", 10).len(), 2);
+        assert_eq!(buf.filter_by_table("users", 1).len(), 1);
+        assert_eq!(buf.filter_by_table("missing", 10).len(), 0);
+    }
+}

@@ -153,6 +153,12 @@ impl DsqpExecutor {
             approx_cache: ApproxQueryCache::new(),
             zset_view: RwLock::new(ZSetView::new()),
             saga_journal_dir: None,
+            sandbox: std::sync::Mutex::new(crate::storage::sandbox::SandboxRegistry::new()),
+            crypto_guard: std::sync::Mutex::new(
+                crate::storage::crypto_guard::CryptoGuard::from_env()
+                    .expect("B2: CryptoGuard 配置非法，禁止静默降级为未启用状态"),
+            ),
+            last_integrity_hash: std::sync::RwLock::new([0u8; 32]),
         }
     }
 

@@ -1198,9 +1198,12 @@ fn global_index_memory_usage_formula_matches() {
 /// 不变量 1：WAL 写入的 batch 能通过 WalReader 完整读回，顺序与内容一致。
 /// 注：限制为 16 case（默认 256），因每 case 创建 GroupCommitWal 后台线程实例，
 /// 在 Windows 上大量线程/文件句柄创建销毁易致资源耗尽。
-#[test]
-fn proptest_wal_write_read_roundtrip_preserves_order_and_content() {
-    proptest!(|(payloads in proptest::collection::vec(proptest::collection::vec(any::<u8>(), 0..256), 1..20))| {
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 16, ..ProptestConfig::default() })]
+    #[test]
+    fn wal_write_read_roundtrip_preserves_order_and_content(
+        payloads in proptest::collection::vec(proptest::collection::vec(any::<u8>(), 0..256), 1..20)
+    ) {
         // Arrange
         let tmp = tempfile::tempdir().expect("临时目录失败");
         let path = tmp.path().join("wal_prop");
@@ -1222,13 +1225,15 @@ fn proptest_wal_write_read_roundtrip_preserves_order_and_content() {
             prop_assert_eq!(entry.data.as_slice(), payloads[i].as_slice(), "第 {} 条 payload 应匹配", i);
             prop_assert_eq!(entry.key, i as i64, "key 顺序应保留");
         }
-    }; ProptestConfig { cases: 16, ..ProptestConfig::default() });
+    }
 }
 
 /// 不变量 2：PAX 写入的行能通过 scan 完整读回（行数与字段值匹配）
-#[test]
-fn proptest_pax_insert_scan_roundtrip_preserves_rows() {
-    proptest!(|(keys in proptest::collection::vec(-1000i64..1000, 1..50))| {
+proptest! {
+    #[test]
+    fn pax_insert_scan_roundtrip_preserves_rows(
+        keys in proptest::collection::vec(-1000i64..1000, 1..50)
+    ) {
         // Arrange
         let backend = PaxBackend::new();
         backend.create_table(&make_test_entity("prop")).expect("建表失败");
@@ -1250,13 +1255,15 @@ fn proptest_pax_insert_scan_roundtrip_preserves_rows() {
             let expected_name = format!("user_{k}");
             prop_assert_eq!(row.get("name").unwrap().as_str(), Some(expected_name.as_str()));
         }
-    });
+    }
 }
 
 /// 不变量 3：secondary_index 插入后查询必然命中（等值 + 范围）
-#[test]
-fn proptest_secondary_index_insert_then_lookup_always_hits() {
-    proptest!(|(entries in proptest::collection::vec((0u16..10, 0u64..1000, -500.0f64..500.0), 1..50))| {
+proptest! {
+    #[test]
+    fn secondary_index_insert_then_lookup_always_hits(
+        entries in proptest::collection::vec((0u16..10, 0u64..1000, -500.0f64..500.0), 1..50)
+    ) {
         // Arrange
         let mut idx = RangeIndex::new();
         let mut equality = EqualityIndex::new();
@@ -1287,13 +1294,13 @@ fn proptest_secondary_index_insert_then_lookup_always_hits() {
 
         // 全局不变量：total_entries 至少等于插入数（可能有重复 key 累积）
         prop_assert!(idx.total_entries() >= inserted.len() / 2);
-    });
+    }
 }
 
 /// 不变量 4（附加）：OrderedFloat 自反性 — 相同 f64 插入后单点查询必命中
-#[test]
-fn proptest_ordered_float_reflexive_single_point_lookup() {
-    proptest!(|(val in -10000.0f64..10000.0)| {
+proptest! {
+    #[test]
+    fn ordered_float_reflexive_single_point_lookup(val in -10000.0f64..10000.0) {
         // Arrange
         let mut idx = RangeIndex::new();
         let ptr = make_ptr(0, 42);
@@ -1309,5 +1316,5 @@ fn proptest_ordered_float_reflexive_single_point_lookup() {
             val,
             val
         );
-    });
+    }
 }

@@ -8,8 +8,6 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[cfg(feature = "remote-embed")]
-const MAX_EMBED_CACHE_ENTRIES: usize = 10_000;
 static DUMMY_PROVIDER_SALT_COUNTER: AtomicU64 = AtomicU64::new(0);
 #[cfg(feature = "remote-embed")]
 use std::time::Duration;
@@ -170,13 +168,21 @@ impl EmbeddingProvider for DummyProvider {
 struct EmbedCache {
     entries: HashMap<u64, Vec<f32>>,
     order: VecDeque<u64>,
+    capacity: usize,
 }
+
+const DEFAULT_CACHE_CAPACITY: usize = 10_000;
 
 impl EmbedCache {
     fn new() -> Self {
+        Self::with_capacity(DEFAULT_CACHE_CAPACITY)
+    }
+
+    fn with_capacity(capacity: usize) -> Self {
         Self {
             entries: HashMap::new(),
             order: VecDeque::new(),
+            capacity: capacity.max(1),
         }
     }
 
@@ -191,7 +197,7 @@ impl EmbedCache {
     fn insert(&mut self, hash: u64, vec: Vec<f32>) {
         if self.entries.contains_key(&hash) {
             self.order.retain(|&key| key != hash);
-        } else if self.entries.len() >= MAX_EMBED_CACHE_ENTRIES {
+        } else if self.entries.len() >= self.capacity {
             if let Some(oldest) = self.order.pop_front() {
                 self.entries.remove(&oldest);
             }
@@ -214,6 +220,8 @@ pub struct RemoteProviderConfig {
     pub dimension: usize,
     /// 请求超时（毫秒）
     pub timeout_ms: u64,
+    /// LRU 缓存容量（减少重复 API 调用），默认 10_000
+    pub cache_capacity: usize,
 }
 
 /// 远程 API 嵌入 Provider
@@ -235,12 +243,13 @@ pub struct RemoteProvider {
 
 impl RemoteProvider {
     pub fn new(config: RemoteProviderConfig) -> Self {
-        // 先取出 timeout_ms，避免 config move 进结构体后再使用（E0382）
+        // 先取出 timeout_ms 和 cache_capacity，避免 config move 进结构体后再使用（E0382）
         #[cfg(feature = "remote-embed")]
         let timeout_ms = config.timeout_ms;
+        let cache_capacity = config.cache_capacity;
         RemoteProvider {
             config,
-            cache: Mutex::new(EmbedCache::new()),
+            cache: Mutex::new(EmbedCache::with_capacity(cache_capacity)),
             #[cfg(feature = "remote-embed")]
             client: reqwest::blocking::Client::builder()
                 .timeout(Duration::from_millis(timeout_ms))

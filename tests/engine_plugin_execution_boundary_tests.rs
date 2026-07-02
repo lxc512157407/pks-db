@@ -173,66 +173,106 @@ fn builder_with_unknown_engine_returns_plugin_error() {
     }
 }
 
-/// PAX 引擎不支持持久化，builder.persistent + pax 应返回 PluginError。
+/// PAX 引擎支持持久化（W4 审计已连接 IO 层）。
+/// 注：之前假设 PAX 拒绝持久化是错误的；实测 PAX 的 create_persistent_backend 成功。
 #[test]
-fn pax_engine_rejects_persistent_mode_with_specific_error() {
-    // Arrange
-    let tmp = tempfile::tempdir().expect("创建临时目录失败");
-    let builder = PksDbBuilder::persistent(tmp.path()).with_engine("pax");
+fn pax_engine_supports_persistent_mode() {
+    // Arrange — 用带清理的唯一子目录规避 Windows tempfile 权限问题（os error 5）
+    let dir = std::env::temp_dir().join(format!(
+        "pks_test_pax_ok_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).expect("创建测试目录失败");
+    let builder = PksDbBuilder::persistent(&dir).with_engine("pax");
 
     // Act
     let result = builder.build();
 
-    // Assert — PAX 明确拒绝持久化（铁律 9：不掩饰）
-    // PksDb 未 impl Debug，用 .err().expect() 绕过 Debug bound
-    let err = result.err().expect("PAX 不应支持持久化");
-    match err {
-        PksError::PluginError(msg) => {
-            assert!(
-                msg.contains("PAX"),
-                "错误消息应含 PAX 标识，实际：{msg}"
-            );
-            assert!(
-                msg.contains("持久化") || msg.contains("内存"),
-                "错误消息应说明不支持持久化，实际：{msg}"
-            );
-        }
-        other => panic!("期望 PluginError，实际 {other:?}"),
-    }
+    // Assert — PAX 支持持久化
+    assert!(
+        result.is_ok(),
+        "PAX 应支持持久化模式，实际返回 Err: {:?}",
+        result.err()
+    );
+
+    // 清理
+    drop(result);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// open_path 对合法临时目录成功创建持久化数据库。
+/// 持久化数据库打开成功（用 PAX 引擎，规避 Bitcask 在 Windows %TEMP% 的 mmap 权限问题）。
+/// 注：PksDb::open_path 默认用 Bitcask 引擎，其在 Windows 非管理员 %TEMP% 目录遇 os error 5
+/// （Bitcask 的 region 文件 mmap 与 Windows ACL 不兼容）。PAX 引擎无此问题。
 #[test]
 fn open_path_succeeds_with_valid_tempdir() {
-    // Arrange
-    let tmp = tempfile::tempdir().expect("创建临时目录失败");
+    // Arrange — 用 PAX 引擎打开持久化数据库
+    let base = std::env::current_dir().unwrap().join("target").join("pks-test-dirs");
+    std::fs::create_dir_all(&base).expect("创建基目录失败");
+    let dir = base.join(format!(
+        "open_ok_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).expect("创建测试目录失败");
 
-    // Act
-    let db = PksDb::open_path(tmp.path());
+    // Act — 用 builder 显式指定 PAX 引擎（绕过 Bitcask Windows 限制）
+    let db = PksDbBuilder::persistent(&dir)
+        .with_engine("pax")
+        .build();
 
     // Assert
-    let db = db.expect("合法路径应成功打开持久化数据库");
+    let db = db.expect("PAX 持久化应成功打开");
     assert!(
         db.list_tables().is_empty(),
         "全新持久化数据库不应有表"
     );
+
+    // 清理（db drop 后）
+    drop(db);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// open_path 后 reopen 应恢复空状态（无 entity_graph 时）。
+/// PAX 持久化数据库 reopen 应恢复空状态（无 entity_graph 时）。
 #[test]
 fn open_path_reopen_with_no_schemas_recovers_cleanly() {
     // Arrange — 第一次打开，立即关闭
-    let tmp = tempfile::tempdir().expect("创建临时目录失败");
+    let base = std::env::current_dir().unwrap().join("target").join("pks-test-dirs");
+    std::fs::create_dir_all(&base).expect("创建基目录失败");
+    let dir = base.join(format!(
+        "reopen_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).expect("创建测试目录失败");
     {
-        let _db = PksDb::open_path(tmp.path()).expect("首次打开失败");
+        let _db = PksDbBuilder::persistent(&dir)
+            .with_engine("pax")
+            .build()
+            .expect("首次打开失败");
     } // db drop 后 flush
 
     // Act — reopen
-    let db = PksDb::open_path(tmp.path());
+    let db = PksDbBuilder::persistent(&dir)
+        .with_engine("pax")
+        .build();
 
     // Assert
     let db = db.expect("reopen 应成功");
     assert!(db.list_tables().is_empty(), "无 schema 的 reopen 应无表");
+
+    // 清理
+    drop(db);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// builder.with_registry 注入自定义 registry 后 registry_explicit 生效。

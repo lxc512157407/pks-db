@@ -24,7 +24,7 @@ PKS-DB 是首个将 DSQP 协议 + 全栈自学习引擎 + PAX 混合存储 + 二
 | **国密强制** | 必须支持 SM2/SM3/SM4/SM9，通过商用密码产品认证（密评） | ✅ 自研国密全栈 |
 | **全栈适配** | 从 CPU 到 OS 到 DB 全线自主可控（鲲鹏/飞腾/麒麟/统信） | ✅ 纯 Rust，跨平台 |
 | **供应链安全** | 关键技术不受制于人，建立自主性评估机制 | ✅ 无外国核心依赖 |
-| **等保 2.0** | 等保三级以上 + 关基安全保护 | ⚠️ SM4-XTS + SM9-CP-ABE 均未实现（grep 零命中，见 [审计报告](roadmap-audit-remediation.md) P0-4） |
+| **等保 2.0** | 等保三级以上 + 关基安全保护 | ✅ SM4-XTS 磁盘加密（W9, [xts.rs](../src/crypto/sm4/xts.rs)）+ SM9-CP-ABE 属性基加密（W11, [cp_abe/mod.rs](../src/crypto/sm9/cp_abe/mod.rs)，[Partial] 简化实现：AND 门） |
 
 ### 为什么核心组件必须自己实现
 
@@ -288,6 +288,8 @@ PKS-DB 选择了 Agent 语言 = 对的赛道，对的用户，对的时代
 | **Self-Healing MAML** | arXiv 2026 | 少样本适应 | ✅ v0.7.0 |
 | **Lethe** | KDD 2026 | 防灾难性遗忘 | ✅ v0.8.0 |
 | **UTune** | arXiv 2026 (复旦+MSRA) | 不确定性索引调优 | ✅ v0.7.1 |
+
+> **实现说明**：上表"采纳状态"指**采纳论文核心思想**，源码标注为 `[Partial]`（简化实现），非完整论文算法复现。例如 ESTune 用线性外推替代贝叶斯传播、NeurDB 漂移检测用阈值比较替代分布距离度量。详见 `src/storage/vector/self_learning/` 各子模块注释。
 
 ### 全文检索与混合搜索（6 篇）
 
@@ -703,17 +705,17 @@ Query 文本 → tokenize() → AC 自动机最长匹配
 **DSQP 操作总数（v0.7.3 时）**：17 个
 Select, Insert, **Upsert**, Update, Delete, Aggregate, VectorSearch, TextSearch, HybridSearch, Observe, Actuate, Subscribe, Saga, Pipeline, Call, Begin, Commit, Rollback
 
-> **注**：截至 2026-07-02，`DsqpOperation` 枚举实际变体数 = 63（见 [operation.rs:11](../src/protocol/operation.rs#L11)）。
+> **注**：截至 2026-07-02，`DsqpOperation` 枚举实际变体数 = 65（见 [operation.rs:11](../src/protocol/operation.rs#L11)），含 W8 新增的 BulkInsert/BulkUpsert。
 
-### P2.4 - Bulk Insert/Upsert 批量操作 ⚠️ 部分完成 (v0.7.4)
+### P2.4 - Bulk Insert/Upsert 批量操作 ✅ 已完成 (v0.7.4, W8 补齐独立操作名 2026-07-02)
 
-**日期**: 2026-06-07
+**日期**: 2026-06-07（批量路径）/ 2026-07-02（W8 独立 operation 名）
 
-**实现**（`executor.rs`）：
-- `execute_bulk_insert()` — 单请求批量插入多行（自动索引向量 + BM25）
-- `execute_bulk_upsert()` — 基于 id/_id 判断存在性，存在则更新，不存在则插入
+**实现**（`executor/insert.rs`）：
+- `execute_insert()` — 单请求批量插入多行（支持 data 数组，自动索引向量 + BM25）
+- `execute_upsert()` — 基于 id/_id 判断存在性，存在则更新，不存在则插入
 
-**审计勘误（2026-07-02）**：上述能力实际通过 `Insert`/`Upsert` 操作的 `data` 数组字段实现，**未新增独立的 `BulkInsert`/`BulkUpsert` DSQP 操作枚举**（见 [operation.rs:11](../src/protocol/operation.rs#L11)，grep 零命中）。下方"操作总数 19 个"为当时 roadmap 计数，实际枚举无 bulk_insert/bulk_upsert 变体。
+**审计补救（W8, 2026-07-02）**：已新增独立的 `BulkInsert` / `BulkUpsert` DSQP 操作枚举变体（见 [operation.rs:18-25](../src/protocol/operation.rs#L18-L25)），dispatch 路由接入（[dispatch.rs:216-217](../src/executor/dispatch.rs#L216-L217)），ChangeEvent 分发覆盖（[dispatch_post.rs:300-301](../src/executor/dispatch_post.rs#L300-L301)）。当前复用 execute_insert/execute_upsert 批量路径，未来可做单次 WAL fsync 优化。新增 tests/bulk_operation_boundary_tests.rs（8 测试全绿）。
 
 **DSQP 请求示例**：
 ```json
@@ -740,10 +742,10 @@ Columns: [data_count: u32 + encoding: u32 + ColumnValues + null_bitmap + zone_ma
 - `write_pax_block()` / `read_pax_block()` — 块级读写（[pax_io.rs:120](../src/storage/pax_backend/utils/pax_io.rs#L120) / [pax_io_read.rs:14](../src/storage/pax_backend/utils/pax_io_read.rs#L14)）
 
 **W4 审计补救（2026-07-02）**：插件层标准持久化接口 `create_persistent_backend` 已连接至 IO 层（[plugin/storage.rs](../src/plugin/storage.rs)）：
-`PaxBackend::new_with_wal(path)` + `backend.open(path)` 实现完整持久化路径。
+`PaxBackend::open_path(path)` 一步完成 WAL 初始化 + schema 加载 + 列存数据重建。
 `create_persistent_backend_by("pax", path)` 现在返回 Ok，PAX 同时支持内存和持久化两种模式。
 
-**测试**：save → reopen → 数据一致性验证，通过；W4 新增 tests/pax_persistence_tests.rs（4 测试全绿）
+**测试**：save → open_path → 数据 roundtrip 一致性验证，通过；tests/pax_persistence_tests.rs（4 测试全绿：插件层 create_persistent、单表 roundtrip、空目录首次启动、多表持久化）
 
 ### P2.6 - Aeris Filter 自适应范围过滤器 ✅ 已完成 (v2.3)
 

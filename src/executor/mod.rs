@@ -54,9 +54,9 @@ mod vector_search;
 // 从 state.rs 导出 DsqpExecutor
 pub use state::DsqpExecutor;
 
-// 铁律 17 §4 方案 2：测试辅助导出（dispatch_guard 的全局 SANDBOX 与 last_integrity_hash）
-#[doc(hidden)]
-pub use dispatch_guard::{SANDBOX, last_integrity_hash};
+// S-3 instance-ize: SANDBOX/CRYPTO_GUARD/LAST_INTEGRITY_HASH 已迁移为
+// DsqpExecutor 实例字段（sandbox/crypto_guard/last_integrity_hash）。
+// 测试通过 executor.sandbox / executor.last_integrity_hash() 直接访问。
 
 // 全局静态变量设计决策（H1/ENT1/CA1 重构已完成，Plan 4 Phase 2）
 //
