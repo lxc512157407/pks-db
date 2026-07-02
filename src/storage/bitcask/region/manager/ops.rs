@@ -145,7 +145,9 @@ impl RegionManager {
         match format::decode_record(payload) {
             Ok(format::Record::Insert { key, value, .. }) => {
                 meta.key_zone.update(key);
-                if let Some(row) = parse_value_to_json(value)
+                // append 路径无 schema（Namespace 记录在 region 封存时才统一扫描），
+                // V2 格式在此阶段返回 None，由封存时 build_sorted_indexes 补全。
+                if let Some(row) = parse_value_to_json(value, None)
                     && let Some(obj) = row.as_object()
                 {
                     for (field, val) in obj {

@@ -37,9 +37,7 @@ src/executor/dispatch_guard.rs:L11                 # S-3 instance-ize
 src/executor/dispatch_guard.rs:L23                 # S-3 instance-ize
 src/executor/dispatch_guard.rs:L33                 # S-3 instance-ize
 src/storage/ttl.rs:L28                             # S-3 instance-ize
-src/storage/vector/engine_router/router_core.rs:L187  # TODO remove 追踪优化
 src/storage/materialized_view.rs:L86               # S-3 instance-ize（行号 L85→L86 拉取后偏移）
-src/storage/bitcask/region/helpers.rs:L92          # TODO V2 zone map 构建
 src/crypto/sm9/g2.rs:L328                          # TODO(A-57) G2 余因子 h2
 src/cache/row_cache.rs:L20                         # S-3 instance-ize
 src/mcp/http_session.rs:L11                        # S-3 instance-ize

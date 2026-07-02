@@ -4,6 +4,7 @@ use super::types::OFFSET_MASK;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// 将 (region_id, offset) 打包为单个 u64
 #[inline]
@@ -66,13 +67,21 @@ pub fn discover_region_ids(base_path: &Path) -> std::io::Result<Vec<u16>> {
 ///
 /// value 布局：`[format_byte][可能 8 字节 key][payload]`
 /// - `FORMAT_BINCODE` (0x01)：跳过格式字节和 key（共 9 字节），用自描述解码后转为 JSON
-/// - `FORMAT_V2` (0x02)：需要表 schema（字段名列表）才能解码，此处无法获取，返回 None
+/// - `FORMAT_V2` (0x02)：依赖外部 schema（字段名列表），通过 `shared_fn` 传入后用
+///   `fast_scan_values_v2` 解码；若 `shared_fn` 为 None 则无法解码，返回 None
 /// - 其他：回退 JSON 解析（适用于遗留 JSON 格式或原始数据）
 ///
 /// 修复 A-20/A-21/A-47 冰山问题：原 `build_sorted_indexes` / `update_region_meta`
 /// 仅尝试 JSON 解析，导致 BINCODE 格式（生产数据主要格式）的 ZoneMap / SortedIndex
 /// 条目永远为空，查询优化器依赖 ZoneMap 做区域裁剪完全失效。
-pub(crate) fn parse_value_to_json(value: &[u8]) -> Option<serde_json::Value> {
+///
+/// A-47 延伸：V2 格式此前直接返回 None（无 schema 无法解码）。
+/// `build_sorted_indexes` 在封存时已从 Namespace 记录中收集 schema 并传入，
+/// 使 V2 格式数据也能参与 ZoneMap / SortedIndex 构建。
+pub(crate) fn parse_value_to_json(
+    value: &[u8],
+    shared_fn: Option<&Arc<Vec<String>>>,
+) -> Option<serde_json::Value> {
     use crate::storage::bitcask::format::{FORMAT_BINCODE, FORMAT_V2};
     if value.len() > 9 && value[0] == FORMAT_BINCODE {
         // 自描述格式：跳过格式字节和 key，使用内嵌字段名解码（参考 A91 修复）
@@ -82,19 +91,31 @@ pub(crate) fn parse_value_to_json(value: &[u8]) -> Option<serde_json::Value> {
             &value[9..],
             &empty_fn,
         )?;
-        let mut map = serde_json::Map::new();
-        for (field, val) in row.iter() {
-            map.insert(field.to_string(), val.to_json_value());
-        }
-        Some(serde_json::Value::Object(map))
+        row_to_json(&row)
     } else if value.len() > 9 && value[0] == FORMAT_V2 {
-        // V2 格式需要表 schema（字段名列表）才能解码，此处无法获取
-        // TODO: 恢复时若能获取表名映射，可补充 V2 zone map 构建
-        None
+        // V2 格式：需要外部 schema（字段名列表）才能解码。
+        // build_sorted_indexes 从 Namespace 记录中收集 schema 后传入。
+        let shared = shared_fn?;
+        let key = i64::from_le_bytes(value[1..9].try_into().ok()?);
+        let row = crate::storage::bitcask_backend::serialize::fast_scan::fast_scan_values_v2(
+            key,
+            &value[9..],
+            shared,
+        )?;
+        row_to_json(&row)
     } else {
         // 回退：尝试 JSON 解析（适用于遗留 JSON 格式或原始数据）
         serde_json::from_slice::<serde_json::Value>(value).ok()
     }
+}
+
+/// 将 Row 转为 serde_json::Value（铁律 22 公共函数，提取重复逻辑）
+fn row_to_json(row: &crate::storage::pks_backend::Row) -> Option<serde_json::Value> {
+    let mut map = serde_json::Map::new();
+    for (field, val) in row.iter() {
+        map.insert(field.to_string(), val.to_json_value());
+    }
+    Some(serde_json::Value::Object(map))
 }
 
 /// 封印时构建排序索引和字段 Zone Map
@@ -111,23 +132,37 @@ pub fn build_sorted_indexes(
 
     let mut field_values: HashMap<String, Vec<(f64, u64)>> = HashMap::new();
     let mut field_zone = FieldZoneMap::default();
+    // A-47 延伸：收集 Namespace 记录中的 schema（字段名列表），
+    // 用于解码 V2 格式的 Insert 记录。
+    // Namespace 记录在 Insert 之前写入，遍历时先到先收录。
+    let mut ns_schemas: HashMap<u16, Arc<Vec<String>>> = HashMap::new();
 
     if let Ok(records) = journal.recovery_scan() {
         for (payload, offset) in records {
             let record_ptr = pack_record_ptr(region_id, offset);
-            if let Ok(Record::Insert { value, .. }) = format::decode_record(&payload)
-                && let Some(row) = parse_value_to_json(value)
-                && let Some(obj) = row.as_object()
-            {
-                for (field, val) in obj {
-                    field_zone.update_from_value(field, val);
-                    if let Some(n) = val.as_f64() {
-                        field_values
-                            .entry(field.clone())
-                            .or_default()
-                            .push((n, record_ptr));
+            match format::decode_record(&payload) {
+                // 收集 namespace schema（V2 解码依赖）
+                Ok(Record::Namespace { ns_id, indexed_fields, .. }) => {
+                    ns_schemas.insert(ns_id, Arc::new(indexed_fields));
+                }
+                Ok(Record::Insert { ns_id, value, .. }) => {
+                    let schema = ns_schemas.get(&ns_id);
+                    if let Some(row) = parse_value_to_json(value, schema)
+                        && let Some(obj) = row.as_object()
+                    {
+                        for (field, val) in obj {
+                            field_zone.update_from_value(field, val);
+                            if let Some(n) = val.as_f64() {
+                                field_values
+                                    .entry(field.clone())
+                                    .or_default()
+                                    .push((n, record_ptr));
+                            }
+                        }
                     }
                 }
+                Ok(_) => {}
+                Err(_) => {}
             }
         }
     }

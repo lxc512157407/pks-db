@@ -84,7 +84,7 @@ impl RegionManager {
                     // A91/A-20/A-21/A-47: 统一调用公共函数处理格式字节（铁律 22）
                     // 原三处各自实现格式判断，仅此处（build_meta_from_journal）正确，
                     // helpers.rs / ops.rs 仅尝试 JSON 解析导致 BINCODE 失效，现统一收敛。
-                    if let Some(row) = parse_value_to_json(value)
+                    if let Some(row) = parse_value_to_json(value, None)
                         && let Some(obj) = row.as_object()
                     {
                         for (field, val) in obj {

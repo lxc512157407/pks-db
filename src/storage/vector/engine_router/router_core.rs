@@ -44,6 +44,10 @@ pub struct VectorEngineRouter {
     /// `try_apply_pending_optimization` 替换索引前重放，避免静默丢数据。
     /// 注：本字段只从 `&mut self` 路径访问，无需同步原语。
     pub(crate) optimization_delta_log: Vec<(VectorId, Vec<f32>)>,
+    /// A-49/A-61 延伸：优化期间累积的前台删除 tombstone 集。
+    /// 与 `optimization_delta_log` 对称：insert delta 重放插入，
+    /// tombstone 重放删除——防止快照（旧版本）中被删的向量"复活"。
+    pub(crate) optimization_tombstone_log: Vec<VectorId>,
 }
 
 impl VectorEngineRouter {
@@ -90,6 +94,7 @@ impl VectorEngineRouter {
             ),
             pending_optimization: Mutex::new(None),
             optimization_delta_log: Vec::new(),
+            optimization_tombstone_log: Vec::new(),
         }
     }
 
@@ -184,14 +189,20 @@ impl VectorEngineRouter {
             Ok(mut new_hnsw) => {
                 // A-49/A-61 修复：重放优化期间累积的前台插入到新索引，
                 // 防止用后台快照（旧版本）覆盖前台索引丢失插入数据。
-                // TODO: 当前仅追踪 insert；优化期间的 remove 在替换后可能"复活"
-                // 已删除向量（snapshot 早于 remove）。完整修复需引入 tombstone 集，
-                // 但 A-49/A-61 审计范围仅为插入丢失，先解决致命数据丢失。
                 let delta = std::mem::take(&mut self.optimization_delta_log);
                 if !delta.is_empty() {
                     tracing::debug!(replayed = delta.len(), "重放优化期间的前台插入到新索引");
                     for (id, vector) in delta {
                         new_hnsw.insert(id, vector);
+                    }
+                }
+                // A-49/A-61 延伸：重放优化期间累积的前台删除（tombstone），
+                // 防止快照中被删的向量在替换后"复活"。
+                let tombstones = std::mem::take(&mut self.optimization_tombstone_log);
+                if !tombstones.is_empty() {
+                    tracing::debug!(replayed = tombstones.len(), "重放优化期间的前台删除到新索引");
+                    for id in tombstones {
+                        new_hnsw.remove(id);
                     }
                 }
                 // 后台优化完成，原子替换前台索引
@@ -205,8 +216,9 @@ impl VectorEngineRouter {
             Err(mpsc::TryRecvError::Disconnected) => {
                 // 后台线程异常退出，记录告警并丢弃
                 *guard = None;
-                // 后台已无产出，之前累积的 delta 已落入前台 self.hnsw，无需重放
+                // 后台已无产出，之前累积的 delta/tombstone 已落入前台 self.hnsw，无需重放
                 self.optimization_delta_log.clear();
+                self.optimization_tombstone_log.clear();
                 tracing::warn!("后台图优化线程异常退出，丢弃本轮优化");
             }
         }
@@ -214,7 +226,15 @@ impl VectorEngineRouter {
 
     /// 删除向量
     pub fn remove(&mut self, id: VectorId) -> bool {
+        // ER2: 先尝试应用上一轮后台优化的结果（非阻塞）
+        self.try_apply_pending_optimization();
+
         let hnsw_ok = self.hnsw.remove(id);
+        // A-49/A-61 延伸：若后台优化进行中，记录 tombstone，
+        // 替换索引后重放删除，防止快照中的已删向量"复活"。
+        if self.pending_optimization.lock().is_some() {
+            self.optimization_tombstone_log.push(id);
+        }
         if self.ivf_pq_trained
             && let Some(ref mut ivf) = self.ivf_pq
         {
