@@ -75,8 +75,8 @@ impl PksDb {
 
     /// 将配置应用到存储后端
     ///
-    /// TODO（S1.24 未消费配置清单）：
-    /// 以下配置段已定义但尚未在运行时消费，需在对应 Plan 接入：
+    /// S1.24 未消费配置清单（待对应 Plan 接入）：
+    /// 以下配置段已定义但尚未在运行时消费：
     /// - `config.hnsw`（HnswConfig）→ 待 HNSW 模块重构（Plan 5/后续）
     /// - `config.bm25`（Bm25Config）→ 待 BM25 模块重构
     /// - `config.semantic_cache`（SemanticCacheConfig）→ 待语义缓存重构
