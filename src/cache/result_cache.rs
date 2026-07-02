@@ -89,27 +89,35 @@ pub fn put(
 pub fn clear() {
     QUERY_CACHE.invalidate_all();
     QUERY_CACHE.run_pending_tasks();
-    TABLE_FP_MAPPING.write().unwrap().clear();
+    if let Ok(mut mapping) = TABLE_FP_MAPPING.write() {
+        mapping.clear();
+    }
 }
 
 /// 使指定表的所有查询缓存失效
 pub fn invalidate_table(table: &str) {
     let fps = {
-        let mapping = TABLE_FP_MAPPING.read().unwrap();
-        mapping.get(table).cloned().unwrap_or_default()
+        match TABLE_FP_MAPPING.read() {
+            Ok(mapping) => mapping.get(table).cloned().unwrap_or_default(),
+            Err(_) => Vec::new(),
+        }
     };
     for fp in fps {
         QUERY_CACHE.invalidate(&fp);
     }
-    TABLE_FP_MAPPING.write().unwrap().remove(table);
+    QUERY_CACHE.run_pending_tasks();
+    if let Ok(mut mapping) = TABLE_FP_MAPPING.write() {
+        mapping.remove(table);
+    }
 }
 
 /// 记录表与指纹的映射关系
 pub fn record_table_fp(table: &str, fp: &str) {
-    let mut mapping = TABLE_FP_MAPPING.write().unwrap();
-    let fps = mapping.entry(table.to_string()).or_default();
-    if !fps.iter().any(|existing| existing == fp) {
-        fps.push(fp.to_string());
+    if let Ok(mut mapping) = TABLE_FP_MAPPING.write() {
+        let fps = mapping.entry(table.to_string()).or_default();
+        if !fps.iter().any(|existing| existing == fp) {
+            fps.push(fp.to_string());
+        }
     }
 }
 

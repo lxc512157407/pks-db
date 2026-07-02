@@ -39,7 +39,12 @@ pub(crate) unsafe fn decode_batch_i64_simd(bytes: &[u8], results: &mut Vec<i64>)
 
         // 处理剩余不足 4 个的元素
         while i < n {
-            let encoded = u64::from_le_bytes(bytes[i * 8..(i + 1) * 8].try_into().unwrap());
+            let start = i * 8;
+            let end = start + 8;
+            let chunk = &bytes[start..end];
+            let mut buf = [0u8; 8];
+            buf.copy_from_slice(chunk);
+            let encoded = u64::from_le_bytes(buf);
             results.push((encoded ^ 0x8000000000000000) as i64);
             i += 1;
         }
@@ -96,7 +101,12 @@ pub(crate) unsafe fn decode_batch_f64_simd(bytes: &[u8], results: &mut Vec<f64>)
 
         // 处理剩余不足 4 个的元素
         while i < n {
-            let signed_bits = u64::from_le_bytes(bytes[i * 8..(i + 1) * 8].try_into().unwrap());
+            let start = i * 8;
+            let end = start + 8;
+            let chunk = &bytes[start..end];
+            let mut buf = [0u8; 8];
+            buf.copy_from_slice(chunk);
+            let signed_bits = u64::from_le_bytes(buf);
             // 逆编码：MSB=1 则只翻转符号位（原正数），MSB=0 则翻转所有位（原负数）
             let bits = signed_bits ^ (((signed_bits >> 63).wrapping_sub(1)) | 0x8000000000000000);
             results.push(f64::from_bits(bits));

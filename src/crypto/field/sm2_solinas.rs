@@ -114,8 +114,8 @@ pub fn sm2_fast_reduce(c: &U512) -> U256 {
         + 2 * a[14] as i64
         + 3 * a[15] as i64;
 
-    // 进位传播 + 折叠（2 轮 carry_and_fold + 1 轮 carry_only，常量时间）
-    // 实验：原 3+1 轮，试减为 2+1 轮（plan21 Solinas 优化实验）
+    // 进位传播 + 折叠（3 轮 carry_and_fold + 1 轮 carry_only，常量时间）
+    carry_and_fold(&mut r);
     carry_and_fold(&mut r);
     carry_and_fold(&mut r);
     carry_only(&mut r);
@@ -128,11 +128,10 @@ pub fn sm2_fast_reduce(c: &U512) -> U256 {
         r[6] as u64 | ((r[7] as u64) << 32),
     );
 
-    // 常量时间条件减 p（2+1 轮折叠后 result < 2p，最多 1 次）
-    // 实验：原 2 次（result < 3p），试减为 1 次（plan21 Solinas 优化实验）
+    // 常量时间条件减 p（3+1 轮折叠后 result < 3p，最多 2 次）
     // borrow=0 → result >= p → 提交 diff；borrow=1 → 保留原值
     let mut words = result.words;
-    for _ in 0..1 {
+    for _ in 0..2 {
         let mut diff = [0u64; 4];
         let mut borrow = 0u64;
         for i in 0..4 {
@@ -215,6 +214,7 @@ fn solinas_reduce_wide(wide: [u64; 8]) -> U256 {
 
     carry_and_fold(&mut r);
     carry_and_fold(&mut r);
+    carry_and_fold(&mut r);
     carry_only(&mut r);
 
     let result = U256::new(
@@ -224,9 +224,9 @@ fn solinas_reduce_wide(wide: [u64; 8]) -> U256 {
         r[6] as u64 | ((r[7] as u64) << 32),
     );
 
-    // 常量时间条件减 p（2+1 轮折叠后 result < 2p，最多 1 次）
+    // 常量时间条件减 p（3+1 轮折叠后 result < 3p，最多 2 次）
     let mut words = result.words;
-    {
+    for _ in 0..2 {
         let mut diff = [0u64; 4];
         let mut borrow = 0u64;
         for i in 0..4 {

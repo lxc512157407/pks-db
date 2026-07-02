@@ -44,6 +44,9 @@ pub mod avx2;
 #[cfg(all(feature = "sm4-avx2-ct", target_arch = "x86_64"))]
 pub mod sbox_avx2_ct;
 
+mod padding;
+
+use padding::{pkcs7_pad, pkcs7_unpad};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// 系统参数 FK
@@ -429,52 +432,5 @@ impl Sm4Cipher {
     pub fn gpu_batch_decrypt(blocks: &[[u8; 16]], key: &[u8; 16]) -> Vec<[u8; 16]> {
         let cipher = Self::new(key);
         blocks.iter().map(|b| cipher.decrypt_block(b)).collect()
-    }
-}
-
-/// PKCS7 填充
-fn pkcs7_pad(data: &[u8], block_size: usize) -> Vec<u8> {
-    let pad_len = block_size - (data.len() % block_size);
-    let mut padded = Vec::with_capacity(data.len() + pad_len);
-    padded.extend_from_slice(data);
-    padded.resize(data.len() + pad_len, pad_len as u8);
-    padded
-}
-
-/// PKCS7 去填充
-fn pkcs7_unpad(data: &mut Vec<u8>) -> Option<Vec<u8>> {
-    if data.is_empty() {
-        return None;
-    }
-    let pad_len = *data.last()? as usize;
-    if pad_len == 0 || pad_len > 16 || pad_len > data.len() {
-        return None;
-    }
-    if data[data.len() - pad_len..]
-        .iter()
-        .any(|&b| b != pad_len as u8)
-    {
-        return None;
-    }
-    data.truncate(data.len() - pad_len);
-    // M61 修复：truncate 后直接移动数据，避免 clone
-    Some(std::mem::take(data))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use zeroize::Zeroize;
-
-    /// 验证 Sm4Cipher 轮密钥在 zeroize 后被清零（S14.4）
-    #[test]
-    fn sm4_cipher_round_key_zeroized() {
-        let mut cipher = Sm4Cipher::new(&[0x42; 16]);
-        assert!(cipher.rk.iter().any(|&w| w != 0), "rk 初始应为非零");
-        assert!(cipher.rk_rev.iter().any(|&w| w != 0), "rk_rev 初始应为非零");
-        cipher.rk.zeroize();
-        cipher.rk_rev.zeroize();
-        assert!(cipher.rk.iter().all(|&w| w == 0), "rk 清零后应为零");
-        assert!(cipher.rk_rev.iter().all(|&w| w == 0), "rk_rev 清零后应为零");
     }
 }

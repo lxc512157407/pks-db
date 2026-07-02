@@ -131,16 +131,18 @@ fn bench_vectorized_join(
 fn run_approx_cache(f: &mut std::fs::File) -> super::BenchResult {
     super::print_section(f, "5. 近似查询缓存 (AI Query Approx, SIGMOD 2026)");
     println!("[5/7] 近似查询缓存...");
-    approx_query_cache::cache_configure(300, 500);
+    // S-3: 使用实例级 ApproxQueryCache（替代全局 static）
+    let approx_cache = approx_query_cache::ApproxQueryCache::new();
+    approx_cache.configure(300, 500);
 
     let scan_data = build_scan_data();
     let r_no_cache = bench_scan_without_cache(&scan_data);
-    let r_cached = bench_cache_hit(&scan_data);
+    let r_cached = bench_cache_hit(&scan_data, &approx_cache);
 
     super::print_result(f, &r_no_cache);
     super::print_result(f, &r_cached);
     super::print_speedup(f, &r_no_cache, &r_cached);
-    let (entries, hits) = approx_query_cache::cache_stats();
+    let (entries, hits) = approx_cache.stats();
     writeln!(f, "  Cache stats: {} entries, {} total hits", entries, hits).unwrap();
     r_cached
 }
@@ -170,7 +172,10 @@ fn bench_scan_without_cache(scan_data: &[HashMap<String, Value>]) -> super::Benc
     })
 }
 
-fn bench_cache_hit(scan_data: &[HashMap<String, Value>]) -> super::BenchResult {
+fn bench_cache_hit(
+    scan_data: &[HashMap<String, Value>],
+    approx_cache: &approx_query_cache::ApproxQueryCache,
+) -> super::BenchResult {
     let mut cache_filters: HashMap<String, Value> = HashMap::new();
     cache_filters.insert("status".into(), json!("active"));
     let cache_data: Vec<HashMap<String, Value>> = scan_data
@@ -179,7 +184,7 @@ fn bench_cache_hit(scan_data: &[HashMap<String, Value>]) -> super::BenchResult {
         .cloned()
         .collect();
     let bench_observers = Arc::new(ObserverSystem::new());
-    approx_query_cache::cache_put(
+    approx_cache.put(
         &bench_observers,
         "cache_bench_table",
         &cache_filters,
@@ -189,8 +194,7 @@ fn bench_cache_hit(scan_data: &[HashMap<String, Value>]) -> super::BenchResult {
     );
 
     super::run_bench("Cache hit (binary memcpy)", 5000, 100, || {
-        let _ =
-            approx_query_cache::cache_get("cache_bench_table", &cache_filters, &["name".into()]);
+        let _ = approx_cache.get("cache_bench_table", &cache_filters, &["name".into()]);
     })
 }
 

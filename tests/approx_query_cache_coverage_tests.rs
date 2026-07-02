@@ -1,11 +1,7 @@
-use pks_db::storage::approx_query_cache::{
-    cache_clear, cache_configure, cache_get, cache_put, cache_stats, decode_rows_binary,
-    invalidate_table,
-};
+use pks_db::storage::approx_query_cache::{ApproxQueryCache, decode_rows_binary};
 use pks_db::storage::observer::ObserverSystem;
 use proptest::prelude::*;
 use serde_json::{json, Value};
-use serial_test::serial;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -24,16 +20,18 @@ fn rows(count: usize) -> Vec<HashMap<String, Value>> {
     (0..count).map(|i| row(i as i64, &format!("n{i}"))).collect()
 }
 
+/// S-3 修复后每个测试持有独立 ApproxQueryCache 实例，不再需要 #[serial]
+/// 或 cache_clear() 清理全局状态。
+
 #[test]
-#[serial]
 fn max_entries_zero_does_not_store_entries() {
-    cache_clear();
-    cache_configure(60, 0);
+    let cache = ApproxQueryCache::new();
+    cache.configure(60, 0);
     let observers = Arc::new(ObserverSystem::new());
     let query_filters = filters(&[("age", json!(18))]);
     let fields = vec!["id".to_string(), "name".to_string()];
 
-    cache_put(
+    cache.put(
         &observers,
         "approx_zero_capacity",
         &query_filters,
@@ -42,23 +40,19 @@ fn max_entries_zero_does_not_store_entries() {
         10,
     );
 
-    assert_eq!(cache_stats(), (0, 0));
-    assert!(cache_get("approx_zero_capacity", &query_filters, &fields).is_none());
-
-    cache_configure(60, 1000);
-    cache_clear();
+    assert_eq!(cache.stats(), (0, 0));
+    assert!(cache.get("approx_zero_capacity", &query_filters, &fields).is_none());
 }
 
 #[test]
-#[serial]
 fn ttl_zero_entries_are_immediately_unavailable_and_removed_on_exact_lookup() {
-    cache_clear();
-    cache_configure(0, 10);
+    let cache = ApproxQueryCache::new();
+    cache.configure(0, 10);
     let observers = Arc::new(ObserverSystem::new());
     let query_filters = filters(&[("status", json!("active"))]);
     let fields = vec!["id".to_string()];
 
-    cache_put(
+    cache.put(
         &observers,
         "approx_ttl_zero",
         &query_filters,
@@ -67,19 +61,15 @@ fn ttl_zero_entries_are_immediately_unavailable_and_removed_on_exact_lookup() {
         10,
     );
 
-    assert_eq!(cache_stats().0, 1);
-    assert!(cache_get("approx_ttl_zero", &query_filters, &fields).is_none());
-    assert_eq!(cache_stats(), (0, 0));
-
-    cache_configure(60, 1000);
-    cache_clear();
+    assert_eq!(cache.stats().0, 1);
+    assert!(cache.get("approx_ttl_zero", &query_filters, &fields).is_none());
+    assert_eq!(cache.stats(), (0, 0));
 }
 
 #[test]
-#[serial]
 fn cache_put_skips_rows_with_key_longer_than_binary_format_limit() {
-    cache_clear();
-    cache_configure(60, 10);
+    let cache = ApproxQueryCache::new();
+    cache.configure(60, 10);
     let observers = Arc::new(ObserverSystem::new());
     let query_filters = filters(&[("kind", json!("long_key"))]);
     let fields = vec!["id".to_string()];
@@ -87,7 +77,7 @@ fn cache_put_skips_rows_with_key_longer_than_binary_format_limit() {
     oversized.insert("k".repeat(256), json!(1));
     let data = vec![oversized; 10];
 
-    cache_put(
+    cache.put(
         &observers,
         "approx_long_key",
         &query_filters,
@@ -96,17 +86,14 @@ fn cache_put_skips_rows_with_key_longer_than_binary_format_limit() {
         10,
     );
 
-    assert_eq!(cache_stats(), (0, 0));
-    assert!(cache_get("approx_long_key", &query_filters, &fields).is_none());
-
-    cache_clear();
+    assert_eq!(cache.stats(), (0, 0));
+    assert!(cache.get("approx_long_key", &query_filters, &fields).is_none());
 }
 
 #[test]
-#[serial]
 fn cache_put_skips_rows_with_value_longer_than_binary_format_limit() {
-    cache_clear();
-    cache_configure(60, 10);
+    let cache = ApproxQueryCache::new();
+    cache.configure(60, 10);
     let observers = Arc::new(ObserverSystem::new());
     let query_filters = filters(&[("kind", json!("long_value"))]);
     let fields = vec!["payload".to_string()];
@@ -114,7 +101,7 @@ fn cache_put_skips_rows_with_value_longer_than_binary_format_limit() {
     oversized.insert("payload".to_string(), json!("x".repeat(65_536)));
     let data = vec![oversized; 10];
 
-    cache_put(
+    cache.put(
         &observers,
         "approx_long_value",
         &query_filters,
@@ -123,10 +110,8 @@ fn cache_put_skips_rows_with_value_longer_than_binary_format_limit() {
         10,
     );
 
-    assert_eq!(cache_stats(), (0, 0));
-    assert!(cache_get("approx_long_value", &query_filters, &fields).is_none());
-
-    cache_clear();
+    assert_eq!(cache.stats(), (0, 0));
+    assert!(cache.get("approx_long_value", &query_filters, &fields).is_none());
 }
 
 #[test]
@@ -160,15 +145,14 @@ fn decode_rows_binary_rejects_declared_row_count_larger_than_available_rows() {
 }
 
 #[test]
-#[serial]
 fn invalidate_table_removes_exact_and_semantic_hits_for_that_table_only() {
-    cache_clear();
-    cache_configure(60, 10);
+    let cache = ApproxQueryCache::new();
+    cache.configure(60, 10);
     let observers = Arc::new(ObserverSystem::new());
     let query_filters = filters(&[("score", json!({ "$gt": 10 }))]);
     let fields = vec!["id".to_string()];
 
-    cache_put(
+    cache.put(
         &observers,
         "approx_invalidate_a",
         &query_filters,
@@ -176,7 +160,7 @@ fn invalidate_table_removes_exact_and_semantic_hits_for_that_table_only() {
         rows(10),
         10,
     );
-    cache_put(
+    cache.put(
         &observers,
         "approx_invalidate_b",
         &query_filters,
@@ -185,12 +169,10 @@ fn invalidate_table_removes_exact_and_semantic_hits_for_that_table_only() {
         10,
     );
 
-    invalidate_table("approx_invalidate_a");
+    cache.invalidate_table("approx_invalidate_a");
 
-    assert!(cache_get("approx_invalidate_a", &query_filters, &fields).is_none());
-    assert!(cache_get("approx_invalidate_b", &query_filters, &fields).is_some());
-
-    cache_clear();
+    assert!(cache.get("approx_invalidate_a", &query_filters, &fields).is_none());
+    assert!(cache.get("approx_invalidate_b", &query_filters, &fields).is_some());
 }
 
 proptest! {

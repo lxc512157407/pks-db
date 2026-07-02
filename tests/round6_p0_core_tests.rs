@@ -30,7 +30,7 @@ fn setup_test_db() -> (PksDb, parking_lot::MutexGuard<'static, ()>) {
     let guard = TEST_LOCK.lock();
     // Plan 4 P4.R1：实例隔离，open_memory 自带空 entity_graph
     pks_db::cache::clear(); // 清空全局查询缓存，避免跨测试数据泄漏
-    pks_db::storage::approx_query_cache::invalidate_table("users"); // 清空近似查询缓存
+    // S-3: approx_cache 已实例化，open_memory 自带空缓存，无需手动清空
 
     let db = PksDb::open_memory().expect("open_memory failed");
     let entity = EntityDef {
@@ -2035,8 +2035,7 @@ fn test_integration_multi_table_isolation() {
     let guard = TEST_LOCK.lock();
     // Plan 4 P4.R1：实例隔离，open_memory 自带空 entity_graph
     pks_db::cache::clear();
-    pks_db::storage::approx_query_cache::invalidate_table("users");
-    pks_db::storage::approx_query_cache::invalidate_table("items");
+    // S-3: approx_cache 已实例化，open_memory 自带空缓存，无需手动清空
     let db = PksDb::open_memory().expect("open_memory failed");
 
     // 仅注册 users 表（无 embed 字段，避免 vector auto-embed overflow）

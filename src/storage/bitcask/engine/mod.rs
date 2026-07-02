@@ -238,7 +238,6 @@ impl PksEngine {
     pub fn compact(&self) -> EngineResult<()> {
         self.regions.sync()?;
 
-        let nss = self.namespaces.read();
         let all_records = self.regions.recovery_scan()?;
         let mut latest: HashMap<(u16, Vec<u8>), Vec<u8>> = HashMap::new();
 
@@ -275,17 +274,56 @@ impl PksEngine {
             }
         }
 
-        drop(nss);
-
-        // TODO(A-44): 当前 compact 仅追加去重后的记录，未清除旧 region 数据。
-        // 压缩后文件包含旧记录（全部）+ 新记录（去重后），导致文件膨胀。
-        // 需要 region 回收机制（rotate + truncate 或 tombstone GC）来真正回收旧空间。
-        tracing::warn!("compact(A-44): 仅追加去重记录，未回收旧 region 空间，文件可能膨胀");
+        // A-44 修复：空间回收 — 清空旧 region 数据 + 索引，再重新写入
+        self.reset_storage_for_compact()?;
 
         for ((ns_id, key), value) in latest {
             if let Some(ns) = self.namespaces.read().get(&ns_id) {
                 self.insert(&ns.name, &key, &value)?;
             }
+        }
+
+        tracing::info!("compact(A-44): 空间回收完成");
+        Ok(())
+    }
+
+    /// A-44: compact 空间回收辅助 — 清空旧 region 数据 + 所有 namespace 索引。
+    ///
+    /// 磁盘模式：创建空临时文件，通过 swap_file 原子替换，物理回收旧 region 空间。
+    ///           swap 后需重写 namespace 注册记录，否则 reopen 时 recover_runtime_state 找不到。
+    /// 内存模式：仅清空索引（内存数据随进程消失，无需物理回收）。
+    fn reset_storage_for_compact(&self) -> EngineResult<()> {
+        use std::sync::atomic::Ordering;
+
+        // 收集 namespace 信息（swap 后需重写到新 region）
+        let ns_infos: Vec<(u16, String, Vec<String>)> = self
+            .namespaces
+            .read()
+            .values()
+            .map(|ns| (ns.id, ns.name.clone(), ns.indexed_fields.clone()))
+            .collect();
+
+        if !self.regions.memory {
+            let tmp = tempfile::tempdir().map_err(EngineError::Io)?;
+            let empty_path = tmp.path().join("compact_empty.journal");
+            std::fs::write(&empty_path, b"")?;
+            self.regions.swap_file(&empty_path)?;
+
+            // 重写 namespace 注册记录到新 region（reopen 依赖）
+            for (ns_id, name, fields) in &ns_infos {
+                let payload = format::encode_namespace_payload(*ns_id, name.as_bytes(), fields)?;
+                self.regions.append(&payload)?;
+            }
+        }
+
+        // 清空所有 namespace 的索引：旧 record_ptr 全部失效
+        for ns in self.namespaces.read().values() {
+            ns.index.clear();
+            ns.live_keys.write().clear();
+            ns.record_count.store(0, Ordering::Release);
+            *ns.field_indexes.write() =
+                crate::storage::bitcask::field_index::FieldIndexManager::new(&ns.indexed_fields);
+            *ns.direct_index.write() = None;
         }
 
         Ok(())

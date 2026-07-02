@@ -74,16 +74,18 @@ impl ColumnarTable {
     pub fn insert_row(&mut self, row: HashMap<String, ColumnValue>) {
         for col_def in &self.schema.columns {
             let value = row.get(&col_def.name).cloned().unwrap_or(ColumnValue::Null);
-            let blocks = self.columns.get_mut(&col_def.name).unwrap();
+            let Some(blocks) = self.columns.get_mut(&col_def.name) else {
+                continue;
+            };
 
-            // 如果最后一个块满了，创建新块
             if blocks.last().map(|b| b.is_full()).unwrap_or(true) {
                 blocks.push(ColumnBlock::new());
             }
 
-            blocks.last_mut().unwrap().push(value);
+            if let Some(last) = blocks.last_mut() {
+                last.push(value);
+            }
 
-            // COL2 修复：如果当前块刚满，自动计算 Zone Map + 选择最优编码
             if blocks.last().map(|b| b.is_full()).unwrap_or(false)
                 && let Some(block) = blocks.last_mut()
             {

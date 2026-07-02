@@ -16,7 +16,7 @@
 //! - search_dabs: 标准 DABS 搜索
 //! - search_dabs_filtered: DABS + 结构化过滤
 
-use super::super::distance::{DistNode, DistNodeMin, DistanceMetric};
+use super::super::distance::{DistNode, DistNodeMin};
 use super::types::{HnswIndex, NodeId, VectorId};
 use crate::storage::vector::hnsw_ops::BitSet;
 use std::collections::BinaryHeap;
@@ -127,56 +127,6 @@ impl HnswIndex {
         self.collect_dabs_results(&result, k)
     }
 
-    /// 初始化 DABS 搜索的堆和访问标记
-    fn dabs_init_heaps(
-        entry: NodeId,
-        entry_vec: &[f32],
-        query: &[f32],
-        metric: DistanceMetric,
-        node_count: usize,
-    ) -> (BitSet, BinaryHeap<DistNodeMin>, BinaryHeap<DistNode>) {
-        use super::super::distance::distance;
-        use crate::storage::vector::hnsw_ops::BitSet;
-        use std::collections::BinaryHeap;
-
-        let mut visited = BitSet::with_capacity(node_count.max(64));
-        let entry_dist = distance(query, entry_vec, metric);
-
-        let mut candidates = BinaryHeap::<DistNodeMin>::new();
-        let mut result = BinaryHeap::<DistNode>::new();
-
-        visited.set(entry);
-        candidates.push(DistNodeMin {
-            dist: entry_dist,
-            node_id: entry,
-        });
-        result.push(DistNode {
-            dist: entry_dist,
-            node_id: entry,
-        });
-
-        (visited, candidates, result)
-    }
-
-    /// DABS 终止条件 1：候选距离显著大于结果最远距离
-    fn should_terminate_by_distance(
-        result_len: usize,
-        adaptive_ef: usize,
-        cand_dist: f32,
-        furthest_dist: f32,
-    ) -> bool {
-        if result_len >= adaptive_ef {
-            let ratio = if furthest_dist > 0.0 {
-                cand_dist / furthest_dist
-            } else {
-                1.0
-            };
-            ratio > 1.5
-        } else {
-            false
-        }
-    }
-
     /// 处理邻居节点：计算距离并更新候选堆和结果堆
     fn dabs_process_neighbors(
         &self,
@@ -211,34 +161,6 @@ impl HnswIndex {
             }
         }
         improved
-    }
-
-    /// DABS 自适应调整 ef 参数
-    fn dabs_adjust_ef(
-        improved: bool,
-        current_ef: usize,
-        initial_ef: usize,
-        min_ef: usize,
-        expansions_since_improvement: u32,
-        max_stale: u32,
-        k: usize,
-    ) -> (usize, u32) {
-        if improved {
-            let new_ef = if current_ef < initial_ef {
-                (current_ef + k).min(initial_ef)
-            } else {
-                current_ef
-            };
-            (new_ef, 0)
-        } else {
-            let new_expansions = expansions_since_improvement + 1;
-            let new_ef = if new_expansions >= max_stale && current_ef > min_ef {
-                (current_ef * 3 / 4).max(min_ef)
-            } else {
-                current_ef
-            };
-            (new_ef, new_expansions)
-        }
     }
 
     /// B97: DABS 过滤搜索：距离自适应 + 搜索时内联过滤

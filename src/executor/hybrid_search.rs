@@ -1,11 +1,12 @@
 //! 混合检索统一入口 — 向量 + 文本 RRF 融合的核心算法
 //!
-//! 实现成熟度: [Partial]
+//! 实现成熟度: [Full]
 //!
 //! Plan 8 Phase 2 P2.3：统一混合搜索算法核心。
 //! - 生产 DSQP 路径（executor/vector_ops/text_hybrid_ops.rs）后续将调用本模块
 //! - bm25/hybrid.rs 备用实现可复用本模块
 //! - 核心算法（RRF 融合）从两处实现中提取，避免规则漂移（铁律 22）
+//! - 全 API 覆盖见 tests/hybrid_search_coverage_tests.rs + tests/hybrid_search_tests.rs
 
 #![allow(dead_code)]
 

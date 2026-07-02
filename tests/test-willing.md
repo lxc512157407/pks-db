@@ -108,6 +108,42 @@
 
 ---
 
+## 阶段 2 深度加固批量完成（铁律 29：子模块边界值 + 异常值测试）— 2026-07-01 增补批次
+
+**完成日期：2026-07-01**
+
+本次为 6 个模块组继续增补更细粒度的子模块边界+异常测试，聚焦 test-quality-hardening 步骤 B（边界盲区）和步骤 G（错误路径深度断言）。所有新增测试均放在 `tests/` 集成测试目录，遵循 AAA 三段式、精确断言、rstest 参数化、proptest 不变量与错误路径深断言规范。
+
+| 模块组 | 测试文件 | 测试数 | 覆盖内容 | 阶段 |
+|--------|---------|--------|---------|------|
+| protocol 子模块 | `protocol_submodules_boundary_tests.rs` | 43 | audit_log/audit_log_helpers/event/operation_helpers/response_batch/response_builders/response_warning：空串、u64::MAX、未知 event_type、operation 别名/非法字符串、batch timeout 极值、warning serde 边界；含 proptest + rstest 参数化 | 阶段 2 边界+异常 已补充；protocol 待阶段 3-4 |
+| crypto 辅助模块 | `crypto_auxiliary_boundary_tests.rs` | 69 | constant_time/safegcd/hedged_nonce/kdf/retry/rng/u256_helpers/u512_div：常量时间原语、模逆 KAT、hedged nonce 隔离、KDF 非整数块、retry 耗尽、rng 熵边界、U256/U512 辅助函数；含 7 proptest + 1 组 KAT | 阶段 1-2 完成（crypto 豁免阶段 3） |
+| storage 子模块 | `storage_submodules_boundary_tests.rs` | 47 passed / 2 ignored | wal/group_commit、saga/context/executor、tokenizer/adaptive、pax_incremental/delta、secondary_index/range/equality：空 batch、损坏 WAL、Saga 上下文、delta 损坏 never-panic、索引空/重复/超界；含 3 proptest + 2 rstest；2 个 ignored 已标注 source bug | 阶段 1-2 完成 |
+| config 子模块 | `config_submodules_boundary_tests.rs` | 52 | override/override_types/merge/subconfigs/hierarchy/env_override：7 类 override、三级配置回退、二进制持久化、损坏文件错误、环境变量 NaN/Infinity/u64::MAX/非法 whitelist；含 2 proptest + rstest 参数化 | 阶段 2 边界+异常 已补充 |
+| executor 子模块 | `executor_submodules_boundary_tests.rs` | 49 | dispatch_validate/pipeline/saga/compound/transaction/utils：dry_run/explain/confirm、pipeline fail-fast/continue、compound join 空表/缺关系、txn_id null/负数/u64::MAX、utils 嵌套过滤；含 2 proptest + 4 rstest | 阶段 2 边界+异常 已补充 |
+| misc 子模块 | `misc_submodules_boundary_tests.rs` | 56 | cache/entity/ffi/metrics/mcp/approx_query：空 key、Null JSON、重复注册、无效 UTF-8、u64::MAX metrics、JSON-RPC 非 object params、approx query 极值 seed/precision；含 3 proptest + 5 rstest | 阶段 2 边界+异常 已补充 |
+
+**本轮增补总计：316 个通过测试 + 2 个已标注 source bug 的 ignored 测试；6 个测试文件已通过最终 `cargo test --test ...` 批量验证 ✅**
+
+> 注：protocol/* 模块按铁律 29 仍需继续阶段 3（变异验证 ≥90%）+ 阶段 4（fuzz）；当前仅标记为阶段 1-2 完成。
+
+## 阶段 2/3 下一轮增补（ART + Result Cache + SortedIndex + protocol 定向 mutation）— 2026-07-01
+
+**完成日期：2026-07-01**
+
+本轮先执行去重扫描：protocol 普通边界测试已有高覆盖，避免重复生成；选择 ART、Result Cache、SortedFieldIndex 三个低重复高价值目标补边界/异常/不变量测试，同时对 protocol operation_helpers 执行定向 cargo-mutants。
+
+| 模块组 | 测试文件/命令 | 测试数/变异数 | 覆盖内容 | 阶段 |
+|--------|---------------|---------------|----------|------|
+| ART 自适应基数树 | `alt_index_art_tests.rs` | 8 passed | same-key overwrite、i64::MIN/MAX/负数/0、depth>=8 no-op/update、clone + Arc::make_mut 独立性、proptest 最后写入值不变量 | 阶段 2 边界+异常+不变量 已补充 |
+| Result Cache 语义边界 | `cache_result_cache_semantics_tests.rs` | 3 passed | zero TTL 当前语义、table_key 与 response.table 失效归属、空 fingerprint 写入/命中/失效；并修复 invalidate 后未 run_pending_tasks 的不稳定失效问题 | 阶段 2 边界+异常 已补充 |
+| SortedFieldIndex 浮点边界 | `storage_sorted_index_float_boundary_tests.rs` | 4 passed | ±Infinity 半开区间、NaN 查询安全返回空、1e-10 严格容差边界、from_entries 不排序语义；并修复 find_exact(+Infinity) 不命中问题 | 阶段 2 边界+异常 已补充 |
+| protocol operation_helpers | `cargo mutants --file src/protocol/operation_helpers.rs -F "diskann|disk_ann|Ok\\(Default"` | 2 mutants：0 missed / 2 unviable | 定向验证 DiskANN alias 与 from_str 默认返回变异；报告：`D:\pks-tmp\mutants-operation-helpers-run2\mutants.out` | 阶段 3 定向 mutation 已执行；protocol 全量 mutation/fuzz 仍待后续 |
+
+**本轮新增/补强合计：15 个通过测试；发现并修复 3 个真实问题（ART depth>=8 debug panic、SortedFieldIndex +Infinity 精确查找、Result Cache invalidate pending task）。`cargo check --lib` 已通过 ✅**
+
+---
+
 ## 补充优先级清单（2026-06-28 全局实测 vs 文档记录）
 
 > 以下 131 个模块在文档中标记为「已完成」，但 2026-06-28 全局全量测试批次实测 line 覆盖率 < 90%。按实测值升序排列，作为补充测试的工作单。

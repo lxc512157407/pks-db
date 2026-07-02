@@ -24,7 +24,7 @@ PKS-DB 是首个将 DSQP 协议 + 全栈自学习引擎 + PAX 混合存储 + 二
 | **国密强制** | 必须支持 SM2/SM3/SM4/SM9，通过商用密码产品认证（密评） | ✅ 自研国密全栈 |
 | **全栈适配** | 从 CPU 到 OS 到 DB 全线自主可控（鲲鹏/飞腾/麒麟/统信） | ✅ 纯 Rust，跨平台 |
 | **供应链安全** | 关键技术不受制于人，建立自主性评估机制 | ✅ 无外国核心依赖 |
-| **等保 2.0** | 等保三级以上 + 关基安全保护 | ✅ SM4-XTS + SM9-CP-ABE |
+| **等保 2.0** | 等保三级以上 + 关基安全保护 | ⚠️ SM4-XTS + SM9-CP-ABE 均未实现（grep 零命中，见 [审计报告](roadmap-audit-remediation.md) P0-4） |
 
 ### 为什么核心组件必须自己实现
 
@@ -36,7 +36,7 @@ PKS-DB 是首个将 DSQP 协议 + 全栈自学习引擎 + PAX 混合存储 + 二
 | 全文检索 | Tantivy（Elastic）、Lucene | BM25 + Zone Map | ✅ 已实现 |
 | 图数据库 | Neo4j、Gremlin | GraphIndex + HNSW | ✅ 已实现 |
 | 查询引擎 | DataFusion（Apache）、Polars | DSQP 直译执行 | ✅ 已实现 |
-| 事务 | — | MVCC + Saga | ✅ 已实现 |
+| 事务 | — | MVCC + Saga | ⚠️ Saga ✅ 已实现；MVCC 未实现（仅 snapshot HashMap 回滚，见 [transaction.rs](../src/storage/pks_backend/transaction.rs)） |
 
 **允许使用的第三方 crate**（通用工具，不涉及核心逻辑）：
 - Rust 标准库、tokio（异步运行时）、serde（序列化）、log（日志）、rand（随机数）
@@ -122,8 +122,8 @@ Phase 1: 基础合规（当前）
 
 Phase 2: 密评认证（优化后）
   ⬜ 修复时序侧信道（SM2/SM9 常量时间比较）
-  ⬜ 私钥内存清零（Drop trait）
-  ⬜ GCM AAD 支持
+  ✅ 私钥内存清零（Drop trait，sm2 ZeroizeOnDrop + sm9 impl Drop 已实现）
+  ✅ GCM AAD 支持（SM4-GCM 强制 AAD 已实现）
   ⬜ 提交商用密码产品认证申请
 
 Phase 3: 等保认证（架构治理后）
@@ -244,7 +244,7 @@ PKS-DB 选择了 Agent 语言 = 对的赛道，对的用户，对的时代
 | **Quake** | SIGMOD 2026 | 按查询负载自动 split/merge 分区 | ✅ v0.7.1 |
 | **PDX** | SIGMOD 2025 (CWI) | 维度垂直存储，比 SIMD 快 40% | ✅ v0.6.2 |
 | **MicroNN** | SIGMOD 2025 (Apple) | 嵌入式混合搜索优化器 | ✅ v0.6.2 |
-| **SVFusion** | VLDB 2026 | CPU-GPU-Disk 协同实时搜索，20.9x 吞吐 | ✅ v5.2 |
+| **SVFusion** | VLDB 2026 | CPU-GPU-Disk 协同实时搜索，20.9x 吞吐 | ⚠️ v5.2 [Stub]（CPU 模拟实现，GPU/Disk 为占位代码，见 [svfusion/engine.rs:10-13](../src/storage/vector/svfusion/engine.rs#L10-L13)） |
 | **DiskANN** | — | 磁盘向量索引（Vamana 图 + PQ） | ✅ v3.7 |
 | **Turbocharging** | VLDB 2025 (首尔大学) | SSD 批量预取 + 空间感知，11.1x 吞吐 | ✅ v3.7 |
 | **AlayaLaser** | SIGMOD 2026 | SSD 向量索引布局优化 | ✅ v4.0 |
@@ -316,8 +316,8 @@ PKS-DB 选择了 Agent 语言 = 对的赛道，对的用户，对的时代
 
 | 论文 | 会议 | 核心思想 | 采纳状态 |
 |------|------|----------|----------|
-| **DBSP** | VLDB 2025 | 增量物化视图 | ✅ v3.8（已非远期，DSQP CreateView/QueryView） |
-| **FFX** | SIGMOD 2026 | 向量化 JOIN 执行 | ✅ v3.8（已非远期，主链路 execute_join_inner） |
+| **DBSP** | VLDB 2025 | 增量物化视图 | ⚠️ v3.8 [Stub]（materialized_view.rs 自标 Stub；zset_view.rs [Partial]，见 [审计报告](roadmap-audit-remediation.md) P1-1） |
+| **FFX** | SIGMOD 2026 | 向量化 JOIN 执行 | ⚠️ v3.8 [Partial]（行式 Hash Join + 位图预过滤，非列式 JOIN 主链路，见 [executor/join/mod.rs](../src/executor/join/mod.rs)） |
 | **TranSQL+** | SIGMOD 2025 | LLM 编译为关系查询 | ✅ v5.2 |
 | **SmartCache** | NeurIPS 2025 | 上下文感知多轮缓存 | ✅ v0.7.1 |
 | **R3** | NeurIPS 2025 | RL 优化 RAG 检索 | ✅ v5.0 |
@@ -331,7 +331,7 @@ PKS-DB 选择了 Agent 语言 = 对的赛道，对的用户，对的时代
 |------|------|----------|----------|
 | **Bitcask** | Riak 2010 | append-only log + hash index | ✅ v0.3 |
 | **WiscKey** | FAST 2016 | KV 分离 | ✅ v0.3.2 |
-| **ARIES** | SIGMOD 1992 | WAL 标准协议 | ✅ v3.0 |
+| **ARIES** | SIGMOD 1992 | WAL 标准协议 | ⚠️ v3.0 [Partial]（简化 Group Commit WAL + 5 op，无事务表/脏页表/CLR/三阶段恢复，见 [wal/types.rs:24-30](../src/storage/wal/types.rs#L24-L30)） |
 | **Saga** | Garcia-Molina 1987 | 跨表事务补偿 | ✅ v0.7.1 |
 | **CRDT** | ICLP 2026 | 无冲突复制数据类型 | ✅ v1.0 |
 | **Aeris Filter** | SIGMOD 2026 (清华) | 自适应范围过滤器 | ✅ v2.3 |
@@ -700,10 +700,12 @@ Query 文本 → tokenize() → AC 自动机最长匹配
 - 返回 `upsert_action: "inserted" | "updated"` 标识实际操作
 - 支持原子操作符（$set/$inc/$sub/$mul/$div）
 
-**DSQP 操作总数**：17 个
+**DSQP 操作总数（v0.7.3 时）**：17 个
 Select, Insert, **Upsert**, Update, Delete, Aggregate, VectorSearch, TextSearch, HybridSearch, Observe, Actuate, Subscribe, Saga, Pipeline, Call, Begin, Commit, Rollback
 
-### P2.4 - Bulk Insert/Upsert 批量操作 ✅ 已完成 (v0.7.4)
+> **注**：截至 2026-07-02，`DsqpOperation` 枚举实际变体数 = 63（见 [operation.rs:11](../src/protocol/operation.rs#L11)）。
+
+### P2.4 - Bulk Insert/Upsert 批量操作 ⚠️ 部分完成 (v0.7.4)
 
 **日期**: 2026-06-07
 
@@ -711,15 +713,15 @@ Select, Insert, **Upsert**, Update, Delete, Aggregate, VectorSearch, TextSearch,
 - `execute_bulk_insert()` — 单请求批量插入多行（自动索引向量 + BM25）
 - `execute_bulk_upsert()` — 基于 id/_id 判断存在性，存在则更新，不存在则插入
 
+**审计勘误（2026-07-02）**：上述能力实际通过 `Insert`/`Upsert` 操作的 `data` 数组字段实现，**未新增独立的 `BulkInsert`/`BulkUpsert` DSQP 操作枚举**（见 [operation.rs:11](../src/protocol/operation.rs#L11)，grep 零命中）。下方"操作总数 19 个"为当时 roadmap 计数，实际枚举无 bulk_insert/bulk_upsert 变体。
+
 **DSQP 请求示例**：
 ```json
-{"operation": "bulk_insert", "table": "messages", "rows": [{"content": "hello"}, {"content": "world"}]}
-{"operation": "bulk_upsert", "table": "accounts", "rows": [{"id": 1, "balance": 500}]}
+{"operation": "insert", "table": "messages", "data": [{"content": "hello"}, {"content": "world"}]}
+{"operation": "upsert", "table": "accounts", "data": [{"id": 1, "balance": 500}]}
 ```
 
-**DSQP 操作总数**：19 个
-
-### P2.5 - PAX 持久化 ✅ 已完成 (v2.2)
+### P2.5 - PAX 持久化 ⚠️ IO 层已完成，插件层未接入 (v2.2)
 
 **日期**: 2026-06-08
 
@@ -731,13 +733,17 @@ Blocks: [row_count: u32 + keys: i64×N + deleted: u8×N + columns] × num_blocks
 Columns: [data_count: u32 + encoding: u32 + ColumnValues + null_bitmap + zone_map] × num_columns
 ```
 
-**实现**：
-- `flush_to_file()` — PaxTable → .pax 文件，BufWriter 直接二进制写
-- `load_from_file()` — .pax 文件 → PaxTable，重建 key_index + Aeris Filter
-- `PaxBackend::save()` — 保存所有表到目录
-- `write_pax_block()` / `read_pax_block()` — 块级读写
-- `write_column_block()` / `read_column_block()` — 列级读写
-- `write_cv()` / `read_cv()` — ColumnValue 直接二进制
+**实现**（IO 层，真实存在）：
+- `flush_table_to_file()` — PaxTable → .pax 文件，BufWriter 直接二进制写（见 [pax_io.rs:52](../src/storage/pax_backend/utils/pax_io.rs#L52)）
+- `load_table_from_file()` — .pax 文件 → PaxTable（见 [pax_io_table.rs:14](../src/storage/pax_backend/utils/pax_io_table.rs#L14)）
+- `PaxBackend::save()` — 保存所有表到目录（见 [mod.rs:199](../src/storage/pax_backend/mod.rs#L199)）
+- `write_pax_block()` / `read_pax_block()` — 块级读写（[pax_io.rs:120](../src/storage/pax_backend/utils/pax_io.rs#L120) / [pax_io_read.rs:14](../src/storage/pax_backend/utils/pax_io_read.rs#L14)）
+
+**审计勘误（2026-07-02）**：上述 IO 函数真实存在且可独立调用，**但插件层标准持久化接口 `create_persistent_backend` 明确返回 Err**（[plugin/storage.rs:102-108](../src/plugin/storage.rs#L102-L108)）：
+```
+Err("PAX 引擎是纯内存列式引擎，不支持持久化模式（Plan 6 P6.R16 设计决策）")
+```
+即：PAX IO 持久化函数 ✅ / 插件层 `create_persistent_backend` ❌（设计决策拒绝）。上层调用 `create_persistent_backend_by("pax", path)` 会立即收到错误，不会"假装成功 → 重启丢数据"。
 
 **测试**：save → load → 数据一致性验证，通过
 

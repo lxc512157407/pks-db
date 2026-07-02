@@ -76,7 +76,7 @@ impl FromStr for DsqpOperation {
             "graph_rag_communities" => Self::GraphRagCommunities,
             "graph_rag_batch_search" => Self::GraphRagBatchSearch,
             // DiskANN
-            "diskann_search" => Self::DiskAnnSearch,
+            "diskann_search" | "disk_ann_search" => Self::DiskAnnSearch,
             // 备份/恢复
             "backup" => Self::Backup,
             "restore" => Self::Restore,

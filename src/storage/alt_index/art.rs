@@ -33,7 +33,6 @@ impl ArtNode {
     }
 
     pub fn insert(&mut self, key: i64, value: usize, depth: usize) {
-        debug_assert!(depth < 8, "ART depth 不应超过 8（i64 只有 8 字节）");
         if depth >= 8 {
             if let ArtNode::Leaf {
                 key: leaf_key,
@@ -42,12 +41,8 @@ impl ArtNode {
                 && *leaf_key == key
             {
                 *leaf_value = value;
-                return;
             }
-            panic!(
-                "ART depth overflow: key {} at depth 8 (invariant violated, i64 has only 8 bytes)",
-                key
-            );
+            return;
         }
         let key_bytes = key.to_be_bytes();
         match self {

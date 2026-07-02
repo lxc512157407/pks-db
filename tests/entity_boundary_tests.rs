@@ -324,28 +324,24 @@ fn field_type_equality_distinguishes_variants() {
     assert_ne!(FieldType::Bool, FieldType::Json);
 }
 
-/// FieldType 全部变体经 serde_json 往返应保持一致（含 rename_all 小写标签）。
-#[test]
-fn field_type_serde_roundtrip_all_variants() {
-    let variants = [
-        FieldType::I64,
-        FieldType::F64,
-        FieldType::String,
-        FieldType::Bool,
-        FieldType::Bytes,
-        FieldType::Json,
-    ];
-    let expected_json = ["\"i64\"", "\"f64\"", "\"string\"", "\"bool\"", "\"bytes\"", "\"json\""];
+/// FieldType 各变体经 serde_json 往返应保持一致（含 rename_all 小写标签）。
+///
+/// rstest 参数化：6 个变体独立成例，失败时精确定位到具体变体（铁律 22）。
+#[rstest]
+#[case(FieldType::I64, "\"i64\"")]
+#[case(FieldType::F64, "\"f64\"")]
+#[case(FieldType::String, "\"string\"")]
+#[case(FieldType::Bool, "\"bool\"")]
+#[case(FieldType::Bytes, "\"bytes\"")]
+#[case(FieldType::Json, "\"json\"")]
+fn field_type_serde_roundtrip_each_variant(#[case] variant: FieldType, #[case] expected_json: &str) {
+    let json = serde_json::to_string(&variant).expect("序列化失败");
 
-    for (v, exp) in variants.iter().zip(expected_json.iter()) {
-        let json = serde_json::to_string(v).expect("序列化失败");
+    assert_eq!(json, expected_json, "rename_all=lowercase 标签不匹配");
 
-        assert_eq!(json, *exp, "rename_all=lowercase 标签不匹配");
+    let back: FieldType = serde_json::from_str(&json).expect("反序列化失败");
 
-        let back: FieldType = serde_json::from_str(&json).expect("反序列化失败");
-
-        assert_eq!(back, *v);
-    }
+    assert_eq!(back, variant, "往返后变体应保持一致");
 }
 
 /// 空字符串字段名应可正常 serde 往返。

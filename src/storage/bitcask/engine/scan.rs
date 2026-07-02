@@ -189,6 +189,23 @@ impl super::PksEngine {
         Ok(result)
     }
 
+    /// 审查 #2: 更新 ZoneMap 过滤路径的每行耗时（EMA 平滑）。
+    ///
+    /// 原先 zonemap_avg_us_per_row 恒为初始值 1.0，导致阈值公式
+    /// zonemap_avg / inverted_avg 的分子永不变，策略学习单向失效。
+    /// 此方法独立采样 ZoneMap 过滤耗时，使阈值真实反映双路径成本对比。
+    fn update_zonemap_cost(&self, elapsed_us: f32, rows_scanned: usize) {
+        if rows_scanned == 0 {
+            return;
+        }
+        let us_per_row = elapsed_us / rows_scanned as f32;
+        if let Ok(mut stats) = self.zone_map_stats.lock() {
+            let alpha = 0.1;
+            stats.zonemap_avg_us_per_row =
+                stats.zonemap_avg_us_per_row * (1.0 - alpha) + us_per_row * alpha;
+        }
+    }
+
     /// B61: 在线学习更新 ZoneMap 策略阈值（EMA 平滑）。
     ///
     /// 仅在本次查询有结果时更新，避免空结果拉偏统计量。
@@ -286,9 +303,17 @@ impl super::PksEngine {
         // 且执行流必然继续走下方倒排路径），已移除以避免误导。
         // ZoneMap 候选在下方的倒排路径中作为 ptr 过滤器使用。
 
-        // B61: ZoneMap 过滤指针
+        // B61: ZoneMap 过滤指针 — 独立计时以更新 zonemap_avg_us_per_row
+        // 审查 #2 修复：原先 ZoneMap 过滤耗时被吞进 load_ptrs_to_kv 的 elapsed_us，
+        // 导致 zonemap_avg_us_per_row 永远为初始值 1.0，阈值公式分子恒定，策略学习失效。
+        let zm_start = Instant::now();
         let filtered_ptrs =
             Self::filter_ptrs_by_zonemap(matched_ptrs, &zone_candidates, match_ratio, threshold);
+        let zm_elapsed_us = zm_start.elapsed().as_micros() as f32;
+        // 只在有 ZoneMap 候选（实际发生了过滤）时才采样，用过滤前行数分摊耗时
+        if zone_candidates.is_some() {
+            self.update_zonemap_cost(zm_elapsed_us, filtered_ptrs.len());
+        }
 
         // B61: 加载 kv 对 + 在线学习更新阈值
         let start = Instant::now();

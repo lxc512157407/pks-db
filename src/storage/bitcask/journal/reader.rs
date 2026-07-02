@@ -18,7 +18,10 @@ impl Journal {
         }
 
         // 需要刷新 mmap：先 flush 缓冲，再重新 mmap
-        let mut writer = self.writer.lock().unwrap();
+        let mut writer = self
+            .writer
+            .lock()
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::Other, "journal writer lock poisoned"))?;
         writer.flush_batch()?;
         let file_len = writer.file.metadata()?.len();
 

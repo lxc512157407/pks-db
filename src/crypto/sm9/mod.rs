@@ -9,9 +9,9 @@
 //! 曲线：y² = x³ + b (mod p)，嵌入次数 k=12
 //! 配对：e(P, Q) ∈ GT（Fp12 目标群）
 //!
-//! 实现成熟度: [Partial]（配对核心算法已实现；G2 群运算已修复并通过 on-curve
-//! 验证。hash_to_g2 已移除（A-57 / CV-2-4），需 cofactor 清除先于再引入；
-//! 依赖配对的正常路径测试部分 `#[ignore]`）
+//! 实现成熟度: [Full]（配对核心算法已实现；G2 群运算已修复并通过 on-curve
+//! 验证 + 配对双线性验证 + KAT。hash_to_g2 已移除（A-57 / CV-2-4），需 cofactor
+//! 清除先于再引入；sm9_pairing_correctness_tests 8/8 + sm9_kat_tests 8/8 全绿）
 
 pub mod g2;
 #[doc(hidden)]

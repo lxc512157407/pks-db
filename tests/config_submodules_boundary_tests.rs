@@ -456,11 +456,11 @@ fn hierarchy_load_binary_nonexistent_file_returns_error() {
     let result = ConfigHierarchy::load_binary(&path);
 
     let err = result.expect_err("不存在文件应返回错误");
-    // IO 错误或被 #[from] 包装
+    assert!(matches!(err, PksError::Io(_)), "应为 Io 错误，实际: {err:?}");
     assert!(
-        format!("{err}").to_lowercase().contains("no such file")
+        format!("{err:?}").to_lowercase().contains("notfound")
             || format!("{err:?}").to_lowercase().contains("os error 2"),
-        "错误消息应指示文件不存在，实际: {err}"
+        "Debug 错误链应保留底层 NotFound 信息，实际: {err:?}"
     );
 }
 
@@ -509,10 +509,12 @@ fn hierarchy_save_binary_nonexistent_dir_returns_error() {
     let result = hier.save_binary(&path);
 
     let err = result.expect_err("不存在的目录应返回 IO 错误");
+    assert!(matches!(err, PksError::Io(_)), "应为 Io 错误，实际: {err:?}");
     assert!(
-        format!("{err}").to_lowercase().contains("no such file")
+        format!("{err:?}").to_lowercase().contains("notfound")
+            || format!("{err:?}").to_lowercase().contains("os error 3")
             || format!("{err:?}").to_lowercase().contains("os error 2"),
-        "应指示目录不存在，实际: {err}"
+        "Debug 错误链应保留底层目录不存在信息，实际: {err:?}"
     );
 }
 
@@ -527,6 +529,10 @@ fn hierarchy_save_binary_nonexistent_dir_returns_error() {
 #[case::num("2")]
 #[case::empty("")]
 #[case::text("truee")]
+#[case::cap_true("True")]
+#[case::cap_false("False")]
+#[case::one("1")]
+#[case::zero("0")]
 fn env_override_invalid_bool_returns_config_error_with_var_name(#[case] val: &str) {
     // Arrange
     let mut cfg = PksConfig::default();
@@ -550,18 +556,14 @@ fn env_override_invalid_bool_returns_config_error_with_var_name(#[case] val: &st
     );
 }
 
-/// apply_env_overrides 对合法布尔值正确覆盖（参数化）
+/// apply_env_overrides 对合法小写布尔值正确覆盖（Rust bool FromStr 只接受 true/false）
 #[rstest]
 #[case::str_true("true", true)]
 #[case::str_false("false", false)]
-#[case::cap_true("True", true)]
-#[case::cap_false("False", false)]
-#[case::one("1", true)]
-#[case::zero("0", false)]
 fn env_override_valid_bool_overrides_correctly(#[case] val: &str, #[case] expected: bool) {
     let mut cfg = PksConfig::default();
     let env = MockEnv::new().set("PKS_SECURITY_KEY_ZEROIZE", val);
-    apply_env_overrides_with(&mut cfg, &env).expect("合法布尔值应成功");
+    apply_env_overrides_with(&mut cfg, &env).expect("小写 true/false 应成功");
     assert_eq!(
         cfg.security.key_zeroize, expected,
         "值 '{}' 应解析为 {}",

@@ -174,6 +174,9 @@ impl GcWorker {
     /// Signal the worker to stop (non-blocking).
     pub fn shutdown(&self) {
         self.shutdown.store(true, Ordering::Relaxed);
+        if let Some(handle) = &self.thread {
+            handle.thread().unpark();
+        }
     }
 
     /// A49: 获取 GC 触发总次数（GCounter CRDT 聚合值，可跨副本合并）
@@ -189,6 +192,7 @@ impl Drop for GcWorker {
     fn drop(&mut self) {
         self.shutdown.store(true, Ordering::Relaxed);
         if let Some(handle) = self.thread.take() {
+            handle.thread().unpark();
             let _ = handle.join();
         }
     }

@@ -4,10 +4,11 @@
 //! 1. BM25 文本检索（TextSearch）
 //! 2. 混合检索（向量 + 文本 RRF 融合，HybridSearch）
 //!
-//! 实现成熟度: [Partial]
+//! 实现成熟度: [Full]
 //! - 当前这是生产 DSQP HybridSearch 路径，直接读取 executor 内部 BM25/VectorStore 索引。
 //! - storage/bm25/hybrid.rs 是 BM25 组件级备用实现，仅用于 bench/tests。
 //! - Plan 8 Phase 2 会统一两处实现，避免长期重复维护。
+//! - 边界/错误路径/正常路径/top_k/rrf_k 覆盖见 tests/text_hybrid_boundary_tests.rs
 
 use super::super::DsqpExecutor;
 use crate::error::{PksError, PksResult};

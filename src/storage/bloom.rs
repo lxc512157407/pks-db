@@ -182,8 +182,12 @@ pub fn murmur3_64(key: &[u8], seed: u64) -> u64 {
 
     // 处理完整 16 字节块
     while i + 16 <= key.len() {
-        let k1 = u64::from_le_bytes(key[i..i + 8].try_into().unwrap());
-        let k2 = u64::from_le_bytes(key[i + 8..i + 16].try_into().unwrap());
+        let mut k1_buf = [0u8; 8];
+        k1_buf.copy_from_slice(&key[i..i + 8]);
+        let k1 = u64::from_le_bytes(k1_buf);
+        let mut k2_buf = [0u8; 8];
+        k2_buf.copy_from_slice(&key[i + 8..i + 16]);
+        let k2 = u64::from_le_bytes(k2_buf);
         h ^= (k1.wrapping_mul(c1).rotate_left(31)).wrapping_mul(c2);
         h = h.rotate_left(27).wrapping_mul(5).wrapping_add(0x52dce729);
         h ^= (k2.wrapping_mul(c2).rotate_left(33)).wrapping_mul(c1);

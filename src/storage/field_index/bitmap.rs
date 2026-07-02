@@ -57,7 +57,7 @@ impl Bitmap {
 
     /// 按位与（交集）
     pub fn and(&self, other: &Bitmap) -> Bitmap {
-        let len = self.bits.len().min(other.bits.len());
+        let len = self.bits.len().max(other.bits.len());
         let bits: Vec<u64> = (0..len)
             .map(|i| self.bits.get(i).unwrap_or(&0) & other.bits.get(i).unwrap_or(&0))
             .collect();

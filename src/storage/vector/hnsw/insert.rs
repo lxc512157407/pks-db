@@ -67,9 +67,11 @@ impl HnswIndex {
     /// 在 level+1..=max_level 各层贪心下降，定位插入起始入口点
     fn descend_entry_for_insert(&self, nid: NodeId, ep: NodeId, level: usize) -> NodeId {
         let mut curr_ep = ep;
+        let Some(node) = self.nodes[nid as usize].as_ref() else {
+            return curr_ep;
+        };
+        let v = &node.vector;
         for l in ((level + 1)..=self.max_level).rev() {
-            // 借用已存储 node 的 vector 做距离比较，避免 clone
-            let v = &self.nodes[nid as usize].as_ref().unwrap().vector;
             if let Some(nearest) = self.greedy_closest(v, curr_ep, l) {
                 curr_ep = nearest;
             }
@@ -79,9 +81,15 @@ impl HnswIndex {
 
     /// 从 min(level, max_level) 到第 0 层逐层建立邻居连接（搜索候选 + 启发式选邻 + 双向链接）
     fn connect_node_at_layers(&mut self, nid: NodeId, mut curr_ep: NodeId, level: usize) {
+        if self.nodes[nid as usize].is_none() {
+            return;
+        }
         for l in (0..=level.min(self.max_level)).rev() {
             let (candidates, max_conn) = {
-                let v = &self.nodes[nid as usize].as_ref().unwrap().vector;
+                let Some(node) = self.nodes[nid as usize].as_ref() else {
+                    continue;
+                };
+                let v = &node.vector;
                 let c = self.search_layer(v, curr_ep, self.config.ef_construction, l);
                 // 第 0 层使用更宽的 m0，上层使用 m
                 let m = if l == 0 {

@@ -72,6 +72,31 @@ jobs:
         shell: bash
         run: bash scripts/check-root-cleanliness.sh
 
+      # 铁律 22：代码重复检测（jscpd，>3 处相似代码必须提取公共函数）
+      # 仅 Linux 跑一次，避免矩阵多平台重复下载 jscpd
+      - name: Check code duplication (铁律 22)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: bash scripts/check-duplication.sh
+
+      # 铁律 29：测试闭环完整性检查
+      # 扫描 test-willing.md，crypto/protocol 模块禁止只走阶段 1 就标记 ✅ 已完成
+      # 过渡期 WARN_ONLY=1：历史标注不规范，先 Warning 不阻断；待补齐"阶段 X 完成"标注后改为 Error
+      - name: Check test closure completeness (铁律 29)
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          PKS_TEST_CLOSURE_WARN_ONLY: "1"
+        run: bash scripts/check-test-closure.sh
+
+      # 功能缺失检测（吸取 rust-lint + rust-guardian 设计思想）
+      # 检测 todo!/unimplemented!/unreachable! 宏 + TODO/FIXME 注释标记
+      # 白名单：scripts/.unimplemented-ignore（.gitignore glob 语法），存量逐条消减，只减不增
+      - name: Check unimplemented code (功能缺失检测)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: bash scripts/check-unimplemented.sh
+
       # Plan 7：代码质量反模式检测（硬编码/路径重复/持久化不对称/探针污染）
       # 仅 Windows runner 执行（PowerShell 脚本）
       - name: Code quality anti-pattern check

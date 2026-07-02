@@ -1,0 +1,53 @@
+# 功能缺失检测白名单（.gitignore glob 语法，吸取 rust-guardian / ripgrep 生态惯例）
+#
+# 语法（与 .gitignore / .guardianignore 同构）：
+#   path/to/file.rs          整文件豁免
+#   path/to/file.rs:L18      单行豁免（精确行号）
+#   **/bench/**              目录 glob 豁免
+#   # 开头为注释
+#
+# 维护原则（吸取 rust-lint dogfood gate）：
+#   - 每条必须标注豁免理由（行尾 # 注释）
+#   - 新增 todo!/TODO 默认阻断 PR；存量逐条消减，消减后删除对应白名单行
+#   - 白名单只减不增（铁律 9：禁止掩饰，存量必须真实修复）
+
+# ── unimplemented!() / unreachable!() 宏（11 处）──
+# 语义：unreachable! 用于数学上不可达的分支（密码学窗口/状态机不变量），属合法防御
+src/storage/bitcask_backend/backend_impl.rs:L13    # unimplemented! open() 已迁移到 open_path/open_memory
+src/crypto/sm9/pairing/final_exp_mont.rs:L216      # unreachable! 2-bit 窗口数学不变量
+src/crypto/sm9/pairing/final_exp_mont.rs:L230      # unreachable! 同上
+src/crypto/field/montgomery/types/fp12.rs:L315     # unreachable! 窗口只能是 10/11
+src/crypto/field/montgomery/types/fp12.rs:L330     # unreachable! 同上
+src/crypto/sm3/hash.rs:L68                         # unreachable! while 条件保证切片长度 64
+src/crypto/field/montgomery/wide_msvc.rs:L52       # unimplemented! Comba 双 chain 弃用版
+src/storage/bitcask/engine/insert.rs:L99           # unreachable! NeedGrow 内部处理不变量
+src/storage/bitcask/engine/insert.rs:L173          # unreachable! 同上
+src/executor/call.rs:L120                          # unreachable! match 穷尽分支
+src/executor/pipeline/pipeline_parallel.rs:L134    # unreachable! 管线并行不变量
+
+# ── TODO / FIXME 注释标记（23 处）──
+# 语义：S-3 instance-ize 是已立项的全局重构（见 docs/roadmap.md），逐模块消减中
+src/cache/result_cache.rs:L18                      # S-3 instance-ize
+src/cache/result_cache.rs:L23                      # S-3 instance-ize
+src/cache/result_cache.rs:L34                      # S-3 instance-ize
+src/storage/gc_worker/worker.rs:L10                # S-3 instance-ize
+src/storage/camal_tuner/mod.rs:L29                 # S-3 instance-ize
+src/storage/camal_tuner/mod.rs:L35                 # S-3 instance-ize
+src/storage/bitcask/engine/mod.rs:L280             # 已修复（白名单待清理）
+src/protocol/audit_log.rs:L35                      # S-3 instance-ize
+src/bin/sm2_solinas_bench.rs:L2                    # TODO fix imports（benchmark bin，已被 bin/ carve-out 豁免，白名单待清理）
+src/storage/vector/store/search.rs:L211            # TODO 引擎层返回 visited_count
+src/executor/mod.rs:L61                            # TODO(H1/ENT1/CA1) 全局静态重构
+src/executor/dispatch_guard.rs:L11                 # S-3 instance-ize
+src/executor/dispatch_guard.rs:L23                 # S-3 instance-ize
+src/executor/dispatch_guard.rs:L33                 # S-3 instance-ize
+src/storage/ttl.rs:L28                             # S-3 instance-ize
+src/storage/vector/engine_router/router_core.rs:L187  # TODO remove 追踪优化
+src/storage/materialized_view.rs:L85               # S-3 instance-ize
+src/storage/bitcask/region/helpers.rs:L92          # TODO V2 zone map 构建
+src/crypto/sm9/g2.rs:L328                          # TODO(A-57) G2 余因子 h2
+src/engine/config.rs:L78                           # TODO（S1.24 未消费配置清单）doc comment
+src/cache/row_cache.rs:L20                         # S-3 instance-ize
+src/mcp/http_session.rs:L11                        # S-3 instance-ize
+src/cache/plan_cache.rs:L28                        # S-3 instance-ize
+src/cache/filter_plan.rs:L62                       # S-3 instance-ize

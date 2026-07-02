@@ -48,7 +48,9 @@ impl IndexLru {
         };
         self.nodes.insert(block_idx, node);
         if let Some(tail) = self.tail {
-            self.nodes.get_mut(&tail).unwrap().next = Some(block_idx);
+            if let Some(tail_node) = self.nodes.get_mut(&tail) {
+                tail_node.next = Some(block_idx);
+            }
         }
         self.tail = Some(block_idx);
         if self.head.is_none() {
@@ -92,14 +94,18 @@ impl IndexLru {
         let node = self.nodes[&block_idx].clone();
         // 更新前驱节点的 next
         if let Some(prev) = node.prev {
-            self.nodes.get_mut(&prev).unwrap().next = node.next;
+            if let Some(prev_node) = self.nodes.get_mut(&prev) {
+                prev_node.next = node.next;
+            }
         } else {
             // 是头部
             self.head = node.next;
         }
         // 更新后继节点的 prev
         if let Some(next) = node.next {
-            self.nodes.get_mut(&next).unwrap().prev = node.prev;
+            if let Some(next_node) = self.nodes.get_mut(&next) {
+                next_node.prev = node.prev;
+            }
         } else {
             // 是尾部
             self.tail = node.prev;

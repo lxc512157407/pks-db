@@ -18,10 +18,12 @@ pub mod protocol;
 pub mod registry;
 pub mod security;
 pub mod storage;
+pub mod types;
 
 pub use index::IndexPlugin;
 pub use observability::ObservabilityPlugin;
 pub use protocol::DsqpProtocolPlugin;
-pub use registry::{Plugin, PluginCategory, PluginRegistry};
+pub use registry::{Plugin, PluginRegistry};
 pub use security::SmCryptoPlugin;
 pub use storage::{BitcaskEnginePlugin, PaxEnginePlugin, StorageEnginePlugin};
+pub use types::{PluginCategory, RegistryError, is_valid_plugin_name};

@@ -49,7 +49,6 @@ use crate::entity::EntityDef;
 use crate::error::PksResult;
 use crate::protocol::{ChangeEvent, ChangeEventType, DsqpOperation, DsqpRequest, DsqpResponse};
 use crate::storage::ChangeOp;
-use crate::storage::approx_query_cache;
 use crate::storage::learned_index::QueryType;
 use dashmap::DashMap;
 use serde_json::Value;
@@ -148,9 +147,13 @@ impl DsqpExecutor {
                 Some(Duration::from_secs(60)),
                 &cache_table,
             );
-            approx_query_cache::cache_put(
+            // S-3: 使用实例级 approx_cache，并用 req.table（非 cache_table）
+            // 因为缓存已是实例隔离，无需 instance_id 前缀；这也修复了原先
+            // cache_get 用 req.table 但 cache_put 用 cache_table 导致键不匹配、
+            // 缓存永远不命中的 bug。
+            self.approx_cache.put(
                 &self.observers,
-                &cache_table,
+                &req.table,
                 &req.filters,
                 &all_fields,
                 response.data.clone(),
