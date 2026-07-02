@@ -113,6 +113,14 @@ pub struct DsqpExecutor {
     /// 避免多实例/多测试共享同一个 saga_journal.jsonl 导致日志损坏。
     #[doc(hidden)]
     pub saga_journal_dir: Option<std::path::PathBuf>,
+    /// A50: 实例级沙箱注册表（替代全局 SANDBOX static）
+    #[doc(hidden)]
+    pub sandbox: std::sync::Mutex<crate::storage::sandbox::SandboxRegistry>,
+    /// A57/A58: 实例级国密加密守卫（替代全局 CRYPTO_GUARD static）
+    /// from_env() 返回 Option<CryptoGuard>，None 表示未启用加密
+    pub(crate) crypto_guard: std::sync::Mutex<Option<crate::storage::crypto_guard::CryptoGuard>>,
+    /// A58: 最近一次 SM3 完整性哈希（实例级隔离）
+    pub(crate) last_integrity_hash: std::sync::RwLock<[u8; 32]>,
 }
 
 impl DsqpExecutor {

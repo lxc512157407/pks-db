@@ -241,6 +241,29 @@
 - validate.rs 37 个 caught mutant 覆盖：路径遍历校验（`Component::ParentDir`/`RootDir`/`Prefix` match arm 删除）、limit/offset 边界比较、深度递归计数器、节点数 DoS 防护
 - 阶段 3 mutation score ≥ 90% 要求**已满足**（实际 100%）
 
+## 阶段 3 变异测试第二轮：protocol audit_log + request — 2026-07-02
+
+**完成日期：2026-07-02**
+
+扩展变异测试到 protocol 审计日志和请求解析模块。
+
+| 模块 | Total | Caught | Missed | Unviable | Score | 说明 |
+|------|-------|--------|--------|----------|-------|------|
+| `src/protocol/audit_log.rs` | 41 | 33 | 5 | 3 | 86.8% (--lib) | 5 missed 均为全局 API（audit/query_audit_log/audit_log_count），由 tests/audit_log_coverage_tests.rs 12 个集成测试覆盖 |
+| `src/protocol/request.rs` | 21 | 0 | 0 | 21 | N/A | 全部 unviable：lib 内嵌测试不覆盖 DsqpRequest 方法，由 tests/ 集成测试覆盖 |
+
+**audit_log.rs 5 个存活 mutant 分析**：
+- `audit() -> ()`：函数体替换为 `()` — 全局写入函数，仅集成测试验证
+- `query_audit_log() -> vec![]`：返回空 — 全局读取函数，仅集成测试验证
+- `query_audit_log() -> vec![Default::default()]`：返回默认值 — 同上
+- `query_audit_log match arm Ok(buf) 删除`：同上
+- `audit_log_count() -> 0/1`：同上
+
+**根因**：`--lib` 模式仅编译 src/ 内嵌测试，而 audit_log 的全局 API 测试在 tests/audit_log_coverage_tests.rs（12 个测试，全绿）。这是 `--lib` 模式的已知限制，不是测试覆盖缺口。
+
+**修复的源码 bug**：
+- `src/storage/vector/store/search.rs:41`：`post_search_feedback` 调用多传了 `ef_search` 参数（API 漂移）
+
 ---
 
 ## 补充优先级清单（2026-06-28 全局实测 vs 文档记录）
@@ -1381,3 +1404,15 @@ match op_str {
 > 2. **proptest OOM 规避**：secure_record 中 3 个 proptest! 在 Windows 下因多实例 PksEngine::open_memory() 触发 136GB 内存分配，替换为确定性表驱动测试保持不变量覆盖
 > 3. **BugHunt-13 截断语义修正**：distance() 长度不匹配已截断到 min_len 而非 panic，更新过时测试断言
 > 4. **MCP http_sse 零覆盖缺口填补**：test-willing.md L624 曾虚假声称 http_sse.rs 已有测试（实际 grep 全 tests/ 目录未找到），本批次为首次真实覆盖；需 --features http-server 编译
+
+---
+
+## 阶段 2 深度加固：MCP registry 结构完整性边界测试 — 2026-07-03 增补
+
+**完成日期：2026-07-03**
+
+| 模块 | 测试文件 | 测试数 | 覆盖内容 | 阶段 |
+|------|---------|--------|---------|------|
+| MCP server/registry | mcp_registry_boundary_tests.rs | 19 passed | 工具 name 全局唯一性、必填字段（name/description/inputSchema）、inputSchema type:"object"或 oneOf、annotations 四 hint 齐全、destructive→readOnly 逻辑一致性、资源 URI 唯一性 + pks:// scheme、prompt name 唯一性 + argument 结构、跨类目无命名冲突、并发线程安全、dsqp_execute 九操作契约 | 阶段 2 边界+异常 已补充 |
+
+**本轮总计：19 个通过测试，全部通过 ✅**

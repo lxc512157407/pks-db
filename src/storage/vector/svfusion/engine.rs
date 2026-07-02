@@ -7,10 +7,12 @@ use std::collections::HashMap;
 
 /// SVFusion 多设备距离计算策略引擎
 ///
-/// 实现说明：当前为 CPU 模拟实现，GPU/Disk 分支为占位代码。
-/// 三条路径（GPU/CPU/Disk）均在 CPU 上执行，差异仅在批大小和计算公式。
-/// 默认配置 gpu_available=false, ssd_available=false，恒选 CPU 路径。
-/// 待接入真实 Vulkan Compute Shader 和磁盘 I/O 后才能实现真正的协同搜索。
+/// 实现说明（W12 更新）：
+/// - **GPU 路径**：已接入真实 Vulkan Compute Shader（`storage::gpu::public_api::batch_distance`），
+///   在 `gpu_available=true` 且 `feature="gpu"` 编译时走真实 GPU dispatch；无 GPU 时自动回退 CPU。
+/// - **CPU 路径**：标量 SIMD 友好循环，`distance()` 函数。
+/// - **Disk 路径**：仍为占位（小批量逐元素计算），待接入异步 I/O（IOCP/io_uring）。
+/// 成熟度维持 [Partial]：GPU 真实化已完成，Disk 异步 I/O 未完成。
 pub struct SVFusionEngine {
     pub(crate) data: SVFusionData,
 }
