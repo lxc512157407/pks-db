@@ -393,7 +393,7 @@ fn compress_columns_batch_preserves_order_and_mixed_results() {
 // pax_compress CompressStats 边界
 // ===========================================================================
 
-/// CompressStats::from_results 对空输入：best_ratio=f64::MAX，avg_ratio=1.0。
+/// CompressStats::from_results 对空输入：best_ratio=f64::MAX（fold 初始值），avg_ratio=1.0。
 #[test]
 fn compress_stats_from_empty_results_has_default_ratios() {
     let stats = CompressStats::from_results(&[]);
@@ -402,7 +402,8 @@ fn compress_stats_from_empty_results_has_default_ratios() {
     assert_eq!(stats.compressed_columns, 0);
     assert_eq!(stats.original_bytes, 0);
     assert_eq!(stats.compressed_bytes, 0);
-    assert!(stats.best_ratio.is_infinite(), "空输入 best_ratio 应为 f64::MAX");
+    // 空 iter fold 返回初始值 f64::MAX（有限值，非 INFINITY）
+    assert_eq!(stats.best_ratio, f64::MAX, "空输入 best_ratio 应为 fold 初始值 f64::MAX");
     assert!((stats.avg_ratio - 1.0).abs() < f64::EPSILON, "空输入 avg_ratio 应为 1.0");
 }
 

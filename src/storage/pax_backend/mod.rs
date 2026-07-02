@@ -236,6 +236,80 @@ impl PaxBackend {
         Ok(())
     }
 
+    /// 从磁盘目录加载所有表与 schema（与 [`save`](Self::save) 对称）。
+    ///
+    /// **持久化约定**：
+    /// - `<dir>/schemas/*.json`：EntityDef schema（save 写入）
+    /// - `<dir>/<table>.pax`：列式数据块（save 写入）
+    /// - `<dir>/<table>.delta`：增量块（save 后清空，故此处一般无 delta）
+    ///
+    /// 若目录不存在或为空，返回空引擎（首次启动场景，非错误）。
+    /// 加载后的 backend 会打开同目录的 WAL，后续写入自动记录。
+    pub fn open_path(dir: impl AsRef<Path>) -> PksResult<Self> {
+        let dir = dir.as_ref();
+        // 创建带 WAL 的引擎；若目录不存在则先创建
+        std::fs::create_dir_all(dir).map_err(|e| {
+            PksError::StorageError(format!("创建目录失败 {}: {}", dir.display(), e))
+        })?;
+        let mut backend = Self::new_with_wal(dir)
+            .map_err(|e| PksError::StorageError(format!("打开 WAL 失败: {}", e)))?;
+
+        // 加载 schema（schemas/*.json）— save 时写入，此处对称读取
+        let schemas_dir = dir.join("schemas");
+        let eg = dashmap::DashMap::new();
+        let mut table_names: Vec<String> = Vec::new();
+        if schemas_dir.exists() {
+            for entry in std::fs::read_dir(&schemas_dir)? {
+                let entry = entry?;
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) == Some("json") {
+                    let json = std::fs::read_to_string(&path)?;
+                    let entity: crate::entity::EntityDef = serde_json::from_str(&json)
+                        .map_err(|e| {
+                            PksError::StorageError(format!(
+                                "反序列化 schema {} 失败: {}",
+                                path.display(),
+                                e
+                            ))
+                        })?;
+                    let name = entity.table_name.clone();
+                    table_names.push(name.clone());
+                    eg.insert(name, entity);
+                }
+            }
+        }
+        // 注入 entity_graph（与 with_entity_graph 相同路径）
+        *backend.entity_graph.get_mut() = Arc::new(eg);
+
+        // 加载每个表的列存数据（<name>.pax）
+        // 先收集 (name, entity) 对，避免在写 tables 时持有 entity_graph 读锁
+        let eg_arc = backend.entity_graph.read().clone();
+        let mut tables = backend.tables.write();
+        for name in &table_names {
+            let pax_path = dir.join(format!("{}.pax", name));
+            if !pax_path.exists() {
+                // schema 存在但数据文件不存在（空表 / 全部在 WAL 中）：跳过，WAL replay 时补
+                continue;
+            }
+            let entity = match eg_arc.get(name) {
+                Some(e) => e.clone(),
+                None => continue, // schema 被并发删除，跳过
+            };
+            let table = utils::load_table_from_file(&pax_path, &entity)
+                .map_err(|e| {
+                    PksError::StorageError(format!(
+                        "加载 PAX 文件 {} 失败: {}",
+                        pax_path.display(),
+                        e
+                    ))
+                })?;
+            tables.insert(name.clone(), table);
+        }
+        drop(tables);
+
+        Ok(backend)
+    }
+
     /// GPU 加速扫描过滤（阈值 5000 行）
     fn gpu_scan_filtered(
         &self,

@@ -41,17 +41,6 @@ unsafe fn mul_wide_bmi2_adx_msvc_unchecked(a: &[u64; 4], b: &[u64; 4]) -> [u64; 
     }
 }
 
-/// 手写 Comba 4×4 宽乘（已弃用）。
-///
-/// 原实现 hi/lo 互换 + carry chain 逻辑错误，测试失败。
-/// 正确实现双 carry chain Comba 需要精细的寄存器管理，
-/// 当前用单 chain MULX 版 + intrinsic 版替代。
-#[cfg(all(target_arch = "x86_64", target_env = "msvc"))]
-#[allow(dead_code)]
-unsafe fn mul_wide_mulx_adx_comba_msvc_unchecked(_a: &[u64; 4], _b: &[u64; 4]) -> [u64; 8] {
-    unimplemented!("Comba 双 chain 版已弃用，hi/lo 互换 bug + carry 逻辑错误")
-}
-
 /// MSVC/Windows 下的 MULX 加速宽乘（单 carry chain）。
 ///
 /// 修复历史：原实现 `mulx rax, r9` 把 hi(rax) 当 lo 用，

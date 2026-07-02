@@ -58,7 +58,7 @@ pub use state::DsqpExecutor;
 #[doc(hidden)]
 pub use dispatch_guard::{SANDBOX, last_integrity_hash};
 
-// TODO(H1/ENT1/CA1): 全局静态变量重构计划
+// 全局静态变量设计决策（H1/ENT1/CA1 重构已完成，Plan 4 Phase 2）
 //
 // 【保留为进程全局】
 //   AUTO_ID, TXN_ID_COUNTER — 原子计数器，多实例共享无竞争，适合保持 static。

@@ -1129,3 +1129,100 @@ fn pagination_missing_offset_defaults_zero() {
     assert_eq!(result.limit, 10);
     assert_eq!(result.offset, 0, "缺省 offset 应默认为 0");
 }
+
+// ============================================================================
+// 变异测试补救：以下测试精确捕获 validate.rs 中存活变异
+// （变异测试 M3/M4/M5/M6 的补救，将变异得分从 50% 提升到 100%）
+// ============================================================================
+
+/// offset 恰好等于 ABSOLUTE_MAX_LIMIT 应通过（捕获变异 M3: `>` → `>=`）。
+/// 原代码 `offset > ABSOLUTE_MAX_LIMIT` 放行此值；变异 `>=` 会误拒。
+#[test]
+fn validate_offset_exactly_at_absolute_max_passes() {
+    // Arrange
+    let mut req = DsqpRequest::default();
+    req.operation = DsqpOperation::Select;
+    req.table = "users".into();
+    req.pagination = Some(Pagination {
+        limit: 1,
+        offset: ABSOLUTE_MAX_LIMIT,
+    });
+
+    // Act
+    let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
+
+    // Assert — offset=ABSOLUTE_MAX_LIMIT 应通过（`>` 不含等号边界）
+    assert!(
+        result.is_ok(),
+        "offset={} 应通过校验（> 不含等号），实际: {:?}",
+        ABSOLUTE_MAX_LIMIT,
+        result
+    );
+}
+
+/// `_` 前缀键的深嵌套 value 应跳过深度校验（捕获变异 M4: `'_'' → `'-'`）。
+/// 原代码跳过 `_` 前缀键；变异为 `-` 前缀后 `_` 键会被校验，5层嵌套触发拒绝。
+#[test]
+fn validate_underscore_prefixed_key_bypasses_depth_check() {
+    // Arrange — 5 层嵌套（超过 max=4），但 `_` 前缀键应跳过
+    let mut req = DsqpRequest::default();
+    req.operation = DsqpOperation::Select;
+    req.table = "users".into();
+    req.filters
+        .insert("_internal".into(), json!({"a":{"b":{"c":{"d":{"e":1}}}}}));
+
+    // Act
+    let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
+
+    // Assert — `_` 前缀键跳过深度校验，5 层嵌套不应被拒
+    assert!(
+        result.is_ok(),
+        "`_` 前缀键应跳过深度校验，实际: {:?}",
+        result
+    );
+}
+
+/// 嵌套深度恰好等于 max=4 应通过（捕获变异 M5: `>` → `>=`）。
+/// 原代码 `current > max` 放行 current=4；变异 `>=` 会误拒。
+#[test]
+fn validate_value_depth_exactly_four_levels_passes() {
+    // Arrange — 4 层对象嵌套：{"a":{"b":{"c":{"d":1}}}}
+    // validate_depth 递归：root=0 → a=1 → b=2 → c=3 → d=4，current=4 不 > 4
+    let mut req = DsqpRequest::default();
+    req.operation = DsqpOperation::Select;
+    req.table = "users".into();
+    req.filters
+        .insert("data".into(), json!({"a":{"b":{"c":{"d":1}}}}));
+
+    // Act
+    let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
+
+    // Assert — 深度 4 不超过 max=4，应通过
+    assert!(
+        result.is_ok(),
+        "嵌套深度恰好 4 层应通过（current > max 不含等号），实际: {:?}",
+        result
+    );
+}
+
+/// 节点数恰好 100_000 应通过（捕获变异 M6: `>` → `>=`）。
+/// 原代码 `node_count > MAX_VALUE_NODES` 放行 100_000；变异 `>=` 会误拒。
+#[test]
+fn validate_value_exactly_100k_nodes_passes() {
+    // Arrange — 构造恰好 100_000 节点的 JSON：1 个数组 + 99_999 元素 = 100_000
+    let arr: Vec<serde_json::Value> = (0..99_999).map(|i| json!(i)).collect();
+    let mut req = DsqpRequest::default();
+    req.operation = DsqpOperation::Select;
+    req.table = "users".into();
+    req.filters.insert("data".into(), serde_json::Value::Array(arr));
+
+    // Act
+    let result = validate_request(&req, ABSOLUTE_MAX_LIMIT);
+
+    // Assert — 100_000 节点不超过 MAX_VALUE_NODES，应通过
+    assert!(
+        result.is_ok(),
+        "节点数恰好 100_000 应通过（> 不含等号边界），实际: {:?}",
+        result
+    );
+}

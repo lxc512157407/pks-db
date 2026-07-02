@@ -94,17 +94,18 @@ impl StorageEnginePlugin for PaxEnginePlugin {
         Ok(Arc::new(crate::storage::pax_backend::PaxBackend::new()))
     }
 
-    /// PAX 是纯内存列式 OLAP 引擎，设计上每次扫描后即弃数据，无持久化必要。
+    /// PAX 持久化后端（P6.R16 方案 B：真实实现）。
     ///
-    /// 明确拒绝而非静默返回内存后端（铁律 9：真正修复，禁止掩饰）。
-    /// 上层若调用 `create_persistent_backend_by("pax", path)` 会立即收到 Err，
-    /// 不会出现"假装成功 → 重启丢数据"的隐患。
+    /// 调用 `PaxBackend::open_path(path)` 加载已有 `.pax` 文件 + schema，
+    /// 后续写入通过 WAL 记录，`save()` 落盘。
+    ///
+    /// 若 path 不存在或为空目录，返回空引擎（首次启动场景）。
     fn create_persistent_backend(
         &self,
-        _path: &std::path::Path,
+        path: &std::path::Path,
     ) -> crate::error::PksResult<Arc<dyn StorageBackend>> {
-        Err(crate::error::PksError::PluginError(
-            "PAX 引擎是纯内存列式引擎，不支持持久化模式（Plan 6 P6.R16 设计决策）".into(),
+        Ok(Arc::new(
+            crate::storage::pax_backend::PaxBackend::open_path(path)?,
         ))
     }
 

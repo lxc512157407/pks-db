@@ -131,7 +131,19 @@ fn decode_object_value(bytes: &[u8]) -> Option<(CompactValue, usize)> {
 /// 跳过一个编码值，返回消耗的字节数
 ///
 /// 不实际解码值内容，只计算字节长度，用于快速定位。
+/// 跳过二进制编码中的值，返回跳过的字节数
+///
+/// 深度限制：超过 MAX_RECURSION_DEPTH 时返回 None，防止恶意超深嵌套导致栈溢出（审查 #6 修复）。
+const MAX_RECURSION_DEPTH: u32 = 128;
+
 pub fn skip_value(bytes: &[u8]) -> Option<usize> {
+    skip_value_depth(bytes, 0)
+}
+
+fn skip_value_depth(bytes: &[u8], depth: u32) -> Option<usize> {
+    if depth >= MAX_RECURSION_DEPTH {
+        return None;
+    }
     if bytes.is_empty() {
         return None;
     }
@@ -156,28 +168,28 @@ pub fn skip_value(bytes: &[u8]) -> Option<usize> {
                 }
             }
         }
-        0x06 => skip_array_values(bytes),
-        0x07 => skip_object_values(bytes),
+        0x06 => skip_array_values_depth(bytes, depth + 1),
+        0x07 => skip_object_values_depth(bytes, depth + 1),
         _ => None,
     }
 }
 
 /// 跳过数组中的所有元素
-fn skip_array_values(bytes: &[u8]) -> Option<usize> {
+fn skip_array_values_depth(bytes: &[u8], depth: u32) -> Option<usize> {
     if bytes.len() < 5 {
         return None;
     }
     let count = u32::from_le_bytes(bytes[1..5].try_into().ok()?) as usize;
     let mut pos = 5;
     for _ in 0..count {
-        let sz = skip_value(&bytes[pos..])?;
+        let sz = skip_value_depth(&bytes[pos..], depth)?;
         pos += sz;
     }
     Some(pos)
 }
 
 /// 跳过对象中的所有键值对
-fn skip_object_values(bytes: &[u8]) -> Option<usize> {
+fn skip_object_values_depth(bytes: &[u8], depth: u32) -> Option<usize> {
     if bytes.len() < 5 {
         return None;
     }
@@ -191,7 +203,7 @@ fn skip_object_values(bytes: &[u8]) -> Option<usize> {
         pos += 1; // 跳过 0x05 tag
         let key_len = u32::from_le_bytes(bytes[pos..pos + 4].try_into().ok()?) as usize;
         pos += 4 + key_len;
-        let sz = skip_value(&bytes[pos..])?;
+        let sz = skip_value_depth(&bytes[pos..], depth)?;
         pos += sz;
     }
     Some(pos)

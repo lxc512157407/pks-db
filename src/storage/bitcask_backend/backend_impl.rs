@@ -10,7 +10,10 @@ use std::sync::Arc;
 
 impl StorageBackend for BitcaskBackend {
     fn open(&self, _path: &Path) -> PksResult<()> {
-        unimplemented!("使用 BitcaskBackend::open_path() 或 open_memory()")
+        // BitcaskBackend 不走 trait open() 路径，应使用 open_path() 或 open_memory()
+        Err(PksError::InvalidOperation(
+            "BitcaskBackend::open() 不可用，请使用 BitcaskBackend::open_path() 或 open_memory()".into(),
+        ))
     }
 
     fn create_table(&self, entity: &EntityDef) -> PksResult<()> {

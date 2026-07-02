@@ -423,6 +423,36 @@ fn fill_random_small_alignment_buffers_succeed(#[case] size: usize) {
     assert_eq!(buf.len(), size);
 }
 
+/// fill_random 空 buf 应成功且不写入任何字节
+#[test]
+fn fill_random_empty_buffer_succeeds_no_write() {
+    // Arrange
+    let mut buf: Vec<u8> = Vec::new();
+
+    // Act
+    let result = fill_random(&mut buf);
+
+    // Assert — 零长度缓冲区：BCryptGenRandom(0) 应返回 STATUS_SUCCESS
+    assert!(result.is_ok(), "空 buf 应成功（零长度调用合法）");
+    assert!(buf.is_empty(), "空 buf 不应写入任何字节");
+}
+
+/// fill_random 1024 字节大缓冲区应成功填满且非全零
+#[test]
+fn fill_random_large_1024_byte_buffer_succeeds() {
+    // Arrange
+    let mut buf = vec![0u8; 1024];
+
+    // Act
+    fill_random(&mut buf).expect("CSPRNG 应可用");
+
+    // Assert — 1024 字节全零概率 2^-8192，可安全断言至少一位非零
+    assert!(
+        buf.iter().any(|&b| b != 0),
+        "1024 字节随机缓冲区不应全零（熵质量）"
+    );
+}
+
 // CSPRNG 不变量 proptest：长度恒等 + 大缓冲区非全零
 proptest! {
     /// 任意 len，random_bytes 返回长度恒等于 len
@@ -580,6 +610,24 @@ fn safegcd_modinv_coprime_inputs_have_inverse(#[case] a: U256) {
         inv.mul_mod(&a, &p),
         u256_one(),
         "inv * a mod p 应为 1"
+    );
+}
+
+/// safegcd a=p-1 的逆元满足 (p-1)² ≡ 1 (mod p)（p-1 是自逆元）
+#[test]
+fn safegcd_modinv_p_minus_one_is_self_inverse() {
+    // Arrange — p-1 = sm2_p - 1
+    let p = sm2_p();
+    let p_minus_one = p.sub_mod256(&u256_one());
+
+    // Act
+    let inv = safegcd_modinv(&p_minus_one, &p).expect("p-1 与 p 互素，应有逆元");
+
+    // Assert — (p-1) * inv ≡ 1 (mod p)
+    assert_eq!(
+        inv.mul_mod(&p_minus_one, &p),
+        u256_one(),
+        "(p-1) * inv(p-1) mod p 应为 1"
     );
 }
 

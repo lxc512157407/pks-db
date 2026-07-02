@@ -131,33 +131,28 @@ fn pax_plugin_creates_real_memory_backend() {
     );
 }
 
-/// 验证 PaxEnginePlugin.create_persistent_backend 明确拒绝（Plan 6 P6.R16）。
+/// 验证 PaxEnginePlugin.create_persistent_backend 真实实现持久化（P6.R16 方案 B）。
 ///
-/// PAX 是纯内存列式引擎，设计上不支持持久化。
-/// 此前 create_persistent_backend 静默返回内存后端（trait 契约撒谎），
-/// R16 修复后应明确返回 Err，防止"假装成功 → 重启丢数据"。
+/// P6.R16 原方案是"二选一"：要么真实实现落盘，要么 Err 明确拒绝。
+/// W4（2026-07-02）选择了方案 B：真实实现，调用 PaxBackend::open_path。
+/// 此前测试断言"必须返回 Err"，现已更新为断言"返回 Ok 且为有效 backend"。
 #[test]
-fn pax_plugin_rejects_persistent_backend() {
-    use std::path::Path;
+fn pax_plugin_persistent_backend_succeeds() {
+    use tempfile::tempdir;
+
+    // Arrange — 空目录（首次启动场景）
+    let tmp = tempdir().expect("创建临时目录失败");
 
     let plugin = PaxEnginePlugin;
-    let result = plugin.create_persistent_backend(Path::new("/tmp/pks_pax_should_fail"));
 
-    // 精确断言：必须是 Err（不是 Ok 假装成功）
-    assert!(
-        result.is_err(),
-        "PaxEnginePlugin::create_persistent_backend 必须返回 Err（PAX 不支持持久化，P6.R16）；实际返回 Ok = trait 契约撒谎未被修复"
-    );
+    // Act — 调用 create_persistent_backend
+    let result = plugin.create_persistent_backend(tmp.path());
 
-    // 验证错误信息包含关键提示词（便于上层诊断）
-    let err_msg = match result {
-        Err(e) => format!("{}", e),
-        Ok(_) => unreachable!("上面已断言 is_err"),
-    };
+    // Assert — 应返回 Ok（非 Err），且为有效 PaxBackend
     assert!(
-        err_msg.contains("PAX") || err_msg.contains("pax") || err_msg.contains("持久化"),
-        "PAX 持久化拒绝错误消息应明确说明是 PAX/持久化原因，实际: {}",
-        err_msg
+        result.is_ok(),
+        "PaxEnginePlugin::create_persistent_backend 应返回 Ok（W4 方案 B：真实实现）；实际 Err = {:?}",
+        result.err()
     );
 }
 

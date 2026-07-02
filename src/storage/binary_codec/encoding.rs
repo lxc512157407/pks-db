@@ -133,7 +133,7 @@ pub fn encode_value_to_bytes(value: &CompactValue, buf: &mut Vec<u8>) {
             buf.extend_from_slice(&(s.len() as u32).to_le_bytes());
             buf.extend_from_slice(s.as_bytes());
         }
-        CompactValue::Json(j) => encode_json_value(j, buf),
+        CompactValue::Json(j) => encode_json_value(j, buf, 0),
     }
 }
 
@@ -142,7 +142,16 @@ pub fn encode_value_to_bytes(value: &CompactValue, buf: &mut Vec<u8>) {
 /// 递归编码 JSON 值，支持所有 JSON 类型。
 /// Array：tag(0x06) + count(4B) + 逐元素编码
 /// Object：tag(0x07) + count(4B) + 逐键值对编码
-pub(crate) fn encode_json_value(value: &Value, buf: &mut Vec<u8>) {
+///
+/// 深度限制：超过 MAX_RECURSION_DEPTH 时降级为 Null，防止恶意超深嵌套 JSON 导致栈溢出。
+const MAX_RECURSION_DEPTH: u32 = 128;
+
+pub(crate) fn encode_json_value(value: &Value, buf: &mut Vec<u8>, depth: u32) {
+    // 超深嵌套降级为 Null，防止栈溢出（审查 #6 修复）
+    if depth >= MAX_RECURSION_DEPTH {
+        buf.push(0x00);
+        return;
+    }
     match value {
         Value::Null => buf.push(0x00),
         Value::Bool(b) => {
@@ -173,7 +182,7 @@ pub(crate) fn encode_json_value(value: &Value, buf: &mut Vec<u8>) {
             buf.push(0x06);
             buf.extend_from_slice(&(arr.len() as u32).to_le_bytes());
             for item in arr {
-                encode_json_value(item, buf);
+                encode_json_value(item, buf, depth + 1);
             }
         }
         Value::Object(obj) => {
@@ -183,7 +192,7 @@ pub(crate) fn encode_json_value(value: &Value, buf: &mut Vec<u8>) {
                 buf.push(0x05);
                 buf.extend_from_slice(&(k.len() as u32).to_le_bytes());
                 buf.extend_from_slice(k.as_bytes());
-                encode_json_value(v, buf);
+                encode_json_value(v, buf, depth + 1);
             }
         }
     }
