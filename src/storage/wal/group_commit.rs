@@ -4,7 +4,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use super::reader::crc32;
 use super::types::{WalConfig, WalEntry, WalOpType, WalWriteRequest};
 
 /// B38: WAL 同步写入超时（30s）—— 防止后台 fsync hang 导致调用方永久阻塞
@@ -78,7 +77,7 @@ impl GroupCommitWal {
     pub fn write(&self, mut entry: WalEntry) -> io::Result<u64> {
         let lsn = self.lsn.fetch_add(1, Ordering::SeqCst);
         entry.lsn = lsn;
-        entry.checksum = crc32(&entry.data);
+        entry.checksum = entry.compute_checksum();
 
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         let req = WalWriteRequest {
@@ -108,7 +107,7 @@ impl GroupCommitWal {
     pub fn write_async(&self, mut entry: WalEntry) -> io::Result<u64> {
         let lsn = self.lsn.fetch_add(1, Ordering::SeqCst);
         entry.lsn = lsn;
-        entry.checksum = crc32(&entry.data);
+        entry.checksum = entry.compute_checksum();
 
         let req = WalWriteRequest {
             entry,
@@ -133,14 +132,7 @@ impl Drop for GroupCommitWal {
         self.shutdown.store(true, Ordering::SeqCst);
         // 唤醒后台线程（发送 Checkpoint 打断 recv_timeout）
         let _ = self.tx.send(WalWriteRequest {
-            entry: WalEntry {
-                lsn: 0,
-                op_type: WalOpType::Checkpoint,
-                table: String::new(),
-                key: 0,
-                data: Vec::new(),
-                checksum: 0,
-            },
+            entry: WalEntry::new(0, 0, 0, WalOpType::Checkpoint, String::new(), 0, Vec::new()),
             done_tx: None,
         });
         // WAL5 修复：关闭发送通道，使 drain_remaining 中的 recv() 能正确排空后退出。

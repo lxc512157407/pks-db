@@ -95,21 +95,55 @@ impl WalReader {
 
     fn read_entry(&mut self, end: usize) -> io::Result<WalEntry> {
         let lsn = self.read_u64(end)?;
+        // ARIES: 读取新增的事务字段
+        let txn_id = self.read_u64(end)?;
+        let prev_lsn = self.read_u64(end)?;
         let op = self.read_op(end)?;
         let table = self.read_table_string(end)?;
         let key = self.read_i64(end)?;
         let entry_data = self.read_data(end)?;
         let checksum = self.read_u32(end)?;
-        self.validate_checksum(&entry_data, checksum)?;
+        // 使用与 writer 相同的 checksum 计算方式（覆盖所有字段）
+        self.validate_checksum_full(lsn, txn_id, prev_lsn, op, &table, key, &entry_data, checksum)?;
         self.pos = end;
         Ok(WalEntry {
             lsn,
+            txn_id,
+            prev_lsn,
             op_type: op,
             table,
             key,
             data: entry_data,
             checksum,
         })
+    }
+
+    /// 验证校验和（ARIES: 使用 crc32fast 覆盖所有字段，与 writer 一致）
+    fn validate_checksum_full(
+        &self,
+        lsn: u64,
+        txn_id: u64,
+        prev_lsn: u64,
+        op_type: WalOpType,
+        table: &str,
+        key: i64,
+        data: &[u8],
+        checksum: u32,
+    ) -> io::Result<()> {
+        let mut hasher = crc32fast::Hasher::new();
+        hasher.update(&lsn.to_le_bytes());
+        hasher.update(&txn_id.to_le_bytes());
+        hasher.update(&prev_lsn.to_le_bytes());
+        hasher.update(&[op_type as u8]);
+        hasher.update(table.as_bytes());
+        hasher.update(&key.to_le_bytes());
+        hasher.update(data);
+        let computed = hasher.finalize();
+        if computed == checksum {
+            Ok(())
+        } else {
+            Err(Self::invalid_data("WAL checksum mismatch"))
+        }
     }
 
     fn read_op(&mut self, end: usize) -> io::Result<WalOpType> {
@@ -174,11 +208,4 @@ impl WalReader {
         Ok(data)
     }
 
-    fn validate_checksum(&self, entry_data: &[u8], checksum: u32) -> io::Result<()> {
-        if crc32(entry_data) == checksum {
-            Ok(())
-        } else {
-            Err(Self::invalid_data("WAL checksum mismatch"))
-        }
-    }
 }

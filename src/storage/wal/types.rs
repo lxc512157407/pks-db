@@ -6,6 +6,10 @@ use std::time::Duration;
 pub struct WalEntry {
     /// LSN (Log Sequence Number)
     pub lsn: u64,
+    /// 事务 ID（0 表示系统操作，非事务性）
+    pub txn_id: u64,
+    /// 前一条同事务记录的 LSN（用于 Undo 链）
+    pub prev_lsn: u64,
     /// 操作类型
     pub op_type: WalOpType,
     /// 表名
@@ -18,27 +22,98 @@ pub struct WalEntry {
     pub checksum: u32,
 }
 
-/// WAL 操作类型
-#[derive(Debug, Clone, Copy, PartialEq)]
+impl WalEntry {
+    /// 创建新的 WAL 条目（自动计算 checksum）
+    pub fn new(
+        lsn: u64,
+        txn_id: u64,
+        prev_lsn: u64,
+        op_type: WalOpType,
+        table: String,
+        key: i64,
+        data: Vec<u8>,
+    ) -> Self {
+        let mut entry = Self {
+            lsn,
+            txn_id,
+            prev_lsn,
+            op_type,
+            table,
+            key,
+            data,
+            checksum: 0,
+        };
+        entry.checksum = entry.compute_checksum();
+        entry
+    }
+
+    /// 计算 CRC32 校验和（覆盖除 checksum 字段外的所有字段）
+    pub fn compute_checksum(&self) -> u32 {
+        let mut hasher = crc32fast::Hasher::new();
+        hasher.update(&self.lsn.to_le_bytes());
+        hasher.update(&self.txn_id.to_le_bytes());
+        hasher.update(&self.prev_lsn.to_le_bytes());
+        hasher.update(&[self.op_type as u8]);
+        hasher.update(self.table.as_bytes());
+        hasher.update(&self.key.to_le_bytes());
+        hasher.update(&self.data);
+        hasher.finalize()
+    }
+
+    /// 验证校验和
+    pub fn verify_checksum(&self) -> bool {
+        self.checksum == self.compute_checksum()
+    }
+}
+
+/// WAL 操作类型（ARIES 完整版）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum WalOpType {
+    /// 事务开始
+    Begin = 0,
+    /// 插入操作
     Insert = 1,
+    /// 更新操作
     Update = 2,
+    /// 删除操作
     Delete = 3,
+    /// 事务提交
     Commit = 4,
+    /// 检查点
     Checkpoint = 5,
+    /// 补偿日志记录（CLR，用于 Undo）
+    CLR = 6,
+    /// 事务中止（显式回滚完成标记）
+    Abort = 7,
 }
 
 impl WalOpType {
     pub(crate) fn from_u8(v: u8) -> Option<Self> {
         match v {
+            0 => Some(Self::Begin),
             1 => Some(Self::Insert),
             2 => Some(Self::Update),
             3 => Some(Self::Delete),
             4 => Some(Self::Commit),
             5 => Some(Self::Checkpoint),
+            6 => Some(Self::CLR),
+            7 => Some(Self::Abort),
             _ => None,
         }
+    }
+
+    /// 是否是事务性操作（需要 txn_id）
+    pub fn is_transactional(&self) -> bool {
+        matches!(
+            self,
+            Self::Begin | Self::Insert | Self::Update | Self::Delete | Self::CLR | Self::Abort
+        )
+    }
+
+    /// 是否是更新型操作（修改数据）
+    pub fn is_update(&self) -> bool {
+        matches!(self, Self::Insert | Self::Update | Self::Delete | Self::CLR)
     }
 }
 

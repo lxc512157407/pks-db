@@ -22,9 +22,13 @@ pub mod group_commit;
 pub mod group_commit_batch;
 pub mod group_commit_io;
 pub mod reader;
+pub mod recovery;
 pub mod types;
+pub mod wal_manager;
 
 // 重新导出公共 API
 pub use group_commit::GroupCommitWal;
 pub use reader::WalReader;
+pub use recovery::AriesRecovery;
 pub use types::{WalConfig, WalEntry, WalOpType};
+pub use wal_manager::WalTxnManager;

@@ -91,10 +91,14 @@ impl GroupCommitWal {
     }
 
     /// 写单条 WAL 记录到 writer
+    ///
+    /// 记录格式（ARIES 增强）：
+    ///   frame_len(4) + lsn(8) + txn_id(8) + prev_lsn(8) + op_type(1)
+    ///   + table_len(2) + table + key(8) + data_len(4) + data + crc(4)
     pub(super) fn write_record(writer: &mut BufWriter<File>, entry: &WalEntry) -> bool {
         let table_bytes = entry.table.as_bytes();
-        // STORAGE-003 修复：检查总长度不超过 u32::MAX，防止整数截断导致 WAL 损坏
-        let total_len = 8usize + 1 + 2 + table_bytes.len() + 8 + 4 + entry.data.len() + 4;
+        // ARIES: 新增 txn_id(8) + prev_lsn(8) = 16 字节
+        let total_len = 8usize + 8 + 8 + 1 + 2 + table_bytes.len() + 8 + 4 + entry.data.len() + 4;
         if total_len > u32::MAX as usize {
             tracing::error!(
                 table = %entry.table,
@@ -109,6 +113,8 @@ impl GroupCommitWal {
         let mut write_all = || -> std::io::Result<()> {
             writer.write_all(&record_len.to_le_bytes())?;
             writer.write_all(&entry.lsn.to_le_bytes())?;
+            writer.write_all(&entry.txn_id.to_le_bytes())?;      // ARIES
+            writer.write_all(&entry.prev_lsn.to_le_bytes())?;     // ARIES
             writer.write_all(&[entry.op_type as u8])?;
             writer.write_all(&(table_bytes.len() as u16).to_le_bytes())?;
             writer.write_all(table_bytes)?;

@@ -88,14 +88,9 @@ impl PaxWalManager {
                 PaxWalOp::Update(_) => WalOpType::Update,
                 PaxWalOp::Delete => WalOpType::Delete,
             };
-            let lsn = wal.write_async(WalEntry {
-                lsn: 0,
-                op_type: wal_op,
-                table: table.to_string(),
-                key,
-                data,
-                checksum: 0,
-            })?;
+            let lsn = wal.write_async(WalEntry::new(
+                0, 0, 0, wal_op, table.to_string(), key, data,
+            ))?;
             if !self.subscribers.is_empty() {
                 let n = ChangeNotification {
                     table: table.to_string(),
@@ -122,14 +117,9 @@ impl PaxWalManager {
                     PaxWalOp::Update(_) => WalOpType::Update,
                     PaxWalOp::Delete => WalOpType::Delete,
                 };
-                last_lsn = wal.write_async(WalEntry {
-                    lsn: 0,
-                    op_type: wal_op,
-                    table: entry.table.clone(),
-                    key: entry.key,
-                    data,
-                    checksum: 0,
-                })?;
+                last_lsn = wal.write_async(WalEntry::new(
+                    0, 0, 0, wal_op, entry.table.clone(), entry.key, data,
+                ))?;
                 if !self.subscribers.is_empty() {
                     let n = ChangeNotification {
                         table: entry.table,
@@ -210,14 +200,9 @@ impl PaxWalManager {
     /// 保证文件句柄同步切换。write 返回后 pax.wal 已是空文件，后续写入安全。
     pub fn checkpoint(&self) -> io::Result<()> {
         if let Some(ref wal) = self.wal {
-            let lsn = wal.write(WalEntry {
-                lsn: 0,
-                op_type: WalOpType::Checkpoint,
-                table: String::new(),
-                key: 0,
-                data: Vec::new(),
-                checksum: 0,
-            })?;
+            let lsn = wal.write(WalEntry::new(
+                0, 0, 0, WalOpType::Checkpoint, String::new(), 0, Vec::new(),
+            ))?;
             self.last_checkpoint_lsn.store(lsn, Ordering::Relaxed);
             // 不再在主线程 rename：由 GroupCommitWal 后台线程在 flush_batch 内
             // 通过 maybe_rotate_file 完成文件轮转与句柄切换。
