@@ -1416,3 +1416,18 @@ match op_str {
 | MCP server/registry | mcp_registry_boundary_tests.rs | 19 passed | 工具 name 全局唯一性、必填字段（name/description/inputSchema）、inputSchema type:"object"或 oneOf、annotations 四 hint 齐全、destructive→readOnly 逻辑一致性、资源 URI 唯一性 + pks:// scheme、prompt name 唯一性 + argument 结构、跨类目无命名冲突、并发线程安全、dsqp_execute 九操作契约 | 阶段 2 边界+异常 已补充 |
 
 **本轮总计：19 个通过测试，全部通过 ✅**
+
+---
+
+## 阶段 2 深度加固：MCP handlers_helpers 深度边界测试 — 2026-07-03 增补
+
+**完成日期：2026-07-03**
+
+| 模块 | 测试文件 | 测试数 | 覆盖内容 | 阶段 |
+|------|---------|--------|---------|------|
+| MCP server/handlers_helpers | mcp_handlers_helpers_boundary_tests.rs | 17 passed | resource_info MCP2 派生逻辑（version=CARGO_PKG_VERSION、dsqp_version=1.5、operations 与 DsqpOperation 一致性、count 匹配数组长度、三引擎 storage_engines、features 含 BM25/HNSW）、resource_schema（空数据库/单表完整字段/多表独立 schema）、prompt_search_similar（缺 table/query 回退默认、特殊字符 query 不破坏 JSON、空参数）、prompt_insert_and_remember（缺 table 回退、显式 table、非字符串 table 回退）、幂等性不变量 | 阶段 2 边界+异常 已补充 |
+
+**本轮总计：17 个通过测试，全部通过 ✅**
+
+> 修复了现有 mcp_handlers_coverage_tests.rs L413-428 的 || 模糊断言（铁律 17 禁止），
+> 新增精确断言验证 MCP2 派生逻辑（operations 从 DsqpOperation::all_operation_names() 派生）。

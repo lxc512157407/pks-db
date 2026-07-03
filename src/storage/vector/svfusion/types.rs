@@ -38,80 +38,14 @@ impl Default for SVFusionConfig {
     }
 }
 
-/// 运行时检测 GPU 是否可用（P1.6）
+/// 运行时检测 GPU 是否可用（W12 升级：委托 gpu::thresholds，消除重复检测）
 ///
-/// 检测策略：
-/// 1. 尝试 Vulkan 实例创建（最可靠）
-/// 2. 失败则查 Windows 注册表（fallback）
-/// 3. 都失败返回 false（CPU-only 模式）
+/// 复用 `storage::gpu::thresholds::is_gpu_available()` 的统一检测：
+/// - `feature="gpu"` 时尝试 Vulkan 实例 + 枚举 COMPUTE 队列
+/// - 否则恒 false
+/// 原 SVFusion 自带的 try_vulkan/try_windows_registry 已移除（铁律 22 代码重复）
 pub fn detect_gpu() -> bool {
-    // 策略 1：尝试 Vulkan
-    #[cfg(feature = "gpu")]
-    {
-        if try_vulkan() {
-            return true;
-        }
-    }
-    // 策略 2：Windows 注册表 fallback
-    #[cfg(target_os = "windows")]
-    {
-        if try_windows_registry() {
-            return true;
-        }
-    }
-    // 策略 3：无 GPU
-    false
-}
-
-/// 尝试创建 Vulkan 实例并枚举计算设备
-#[cfg(feature = "gpu")]
-fn try_vulkan() -> bool {
-    let entry = match unsafe { ash::Entry::load() } {
-        Ok(e) => e,
-        Err(_) => return false,
-    };
-    let app_info = ash::vk::ApplicationInfo::default().api_version(ash::vk::API_VERSION_1_0);
-    let create_info = ash::vk::InstanceCreateInfo::default().application_info(&app_info);
-    let instance = match unsafe { entry.create_instance(&create_info, None) } {
-        Ok(i) => i,
-        Err(_) => return false,
-    };
-    let devices = match unsafe { instance.enumerate_physical_devices() } {
-        Ok(d) => d,
-        Err(_) => {
-            unsafe { instance.destroy_instance(None) };
-            return false;
-        }
-    };
-    let has_compute = devices.iter().any(|&pd| {
-        let props = unsafe { instance.get_physical_device_queue_family_properties(pd) };
-        props
-            .iter()
-            .any(|q| q.queue_flags.contains(ash::vk::QueueFlags::COMPUTE))
-    });
-    unsafe { instance.destroy_instance(None) };
-    has_compute
-}
-
-/// Windows 注册表检测 GPU（fallback）
-#[cfg(target_os = "windows")]
-fn try_windows_registry() -> bool {
-    // 查询 DISPLAY 设备（基本 GPU 存在性检测）
-    use std::process::Command;
-    let output = Command::new("wmic")
-        .args(["path", "win32_VideoController", "get", "name"])
-        .output();
-    match output {
-        Ok(o) => {
-            let stdout = String::from_utf8_lossy(&o.stdout);
-            // 排除空行和 "Name" 标题行
-            stdout.lines().any(|line| {
-                let t = line.trim();
-                !t.is_empty() && t != "Name"
-            })
-        }
-        Err(_) => false,
-    }
+    crate::storage::gpu::thresholds::is_gpu_available()
 }
 
 /// SVFusion 统计

@@ -77,29 +77,45 @@ impl SVFusionEngine {
         }
     }
 
-    /// GPU 路径：预取所有向量到连续内存，批量计算点积
+    /// GPU 路径：打包候选向量为平坦布局，委托真实 Vulkan Compute Shader 计算
+    ///
+    /// W12 升级：调用 `storage::gpu::public_api::batch_distance`，
+    /// 该函数在 `feature="gpu"` 且 GPU 可用时走真实 Vulkan dispatch（distance_l2.comp SPIR-V），
+    /// 否则自动回退到 CPU 标量循环。GPU 路径用 dot+norm 公式（避免分支），与 CPU 路径
+    /// 的 distance() 在数值上等价（L2 距离）。
     fn batch_distance_gpu(
         &mut self,
         query: &[f32],
         candidates: &[VectorId],
     ) -> Vec<(VectorId, f32)> {
         self.data.stats.gpu_distance_count += candidates.len();
-        let batch = self.data.config.gpu_batch_size.max(64);
-        let mut results = Vec::with_capacity(candidates.len());
-        // A27: GPU 路径 — 预计算查询向量的 L2 范数平方，减少重复计算
-        let q_norm_sq: f32 = query.iter().map(|x| x * x).sum();
-        for chunk in candidates.chunks(batch) {
-            for &id in chunk {
-                if let Some(v) = self.data.vectors.get(&id) {
-                    // GPU 风格：一次性计算点积 → L2 距离（避免分支）
-                    let dot: f32 = query.iter().zip(v.iter()).map(|(a, b)| a * b).sum();
-                    let v_norm_sq: f32 = v.iter().map(|x| x * x).sum();
-                    let dist = (q_norm_sq + v_norm_sq - 2.0 * dot).max(0.0).sqrt();
-                    results.push((id, dist));
+        let dim = query.len();
+
+        // 打包候选向量为平坦 f32 布局（GPU buffer 要求连续内存）
+        let mut flat_data = Vec::with_capacity(candidates.len() * dim);
+        let mut valid_ids = Vec::with_capacity(candidates.len());
+        for &id in candidates {
+            if let Some(v) = self.data.vectors.get(&id) {
+                // 维度不匹配时跳过（防御性，正常不会发生）
+                if v.len() == dim {
+                    flat_data.extend_from_slice(v);
+                    valid_ids.push(id);
                 }
             }
         }
-        results
+
+        if valid_ids.is_empty() {
+            return Vec::new();
+        }
+
+        // 委托真实 GPU 距离计算（内部自动 GPU/CPU 切换）
+        let distances = crate::storage::gpu::batch_distance(query, &flat_data, dim);
+
+        // 组装 (id, distance) 结果
+        valid_ids
+            .into_iter()
+            .zip(distances.into_iter())
+            .collect()
     }
 
     /// CPU 路径：中等批量，逐元素迭代（模拟 CPU 缓存行友好访问）

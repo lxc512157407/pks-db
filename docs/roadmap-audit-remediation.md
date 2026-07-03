@@ -500,3 +500,9 @@
 | W11 | P0-4 SM9-CP-ABE | ✅ 已完成 | 2026-07-02 | 新增 docs/sm9_cp_abe_research.md（完整推导，含配对消去数学验证 §4.3）；新增 src/crypto/sm9/cp_abe/mod.rs（BSW 构造简化版：setup/keygen/encrypt/decrypt 四元组，AND 门，KEM 模式，[Partial] 成熟度）；属性哈希用 [H1(attr)]·P2 确定性方案绕开 hash_to_g2 的 A-57 cofactor 缺陷；sm9/mod.rs 注册 pub mod cp_abe；新增 tests/sm9_cp_abe_tests.rs（8 测试全绿：roundtrip/AND门满足/属性不足失败/跨用户隔离/不同master隔离/空策略拒绝/多次加密随机性/5属性大集）；编译通过 cargo check |
 | W12 | P0-5 SVFusion GPU-Disk | ⬜ 未开始 | — | — |
 | W13 | P0-2 ARIES 恢复 | ⬜ 未开始 | — | — |
+
+### 审计项补完（非 W 系列）
+
+| 审计项 | 内容 | 状态 | 完成日期 | 备注 |
+|--------|------|------|----------|------|
+| #4 | ALT-Index 性能 | ✅ 已完成 | 2026-07-03 | ART: `Arc<ArtNode>`→`Box<ArtNode>` 消除 `make_mut` COW 深拷贝（独占所有权无需 Arc）；AltIndex: `dirty_count` 增量重建阈值（dirty < total/8 或 <16 时直接走 BTreeMap O(log n)，跳过 O(n) 全量重建）；art.rs [Partial]→[Full]；32 测试全绿（art 8 + boundary 15 + gpl 8 + manager 1）|
