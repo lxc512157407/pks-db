@@ -8,15 +8,14 @@
 use std::collections::HashMap;
 
 /// 混合搜索执行策略
-#[allow(clippy::enum_variant_names)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum HybridStrategy {
     /// 先过滤再搜索（高选择性）
-    PreFilter,
+    Pre,
     /// 先搜索再过滤（低选择性）
-    PostFilter,
+    Post,
     /// 搜索中实时剪枝（中等选择性：FAVOR 策略）
-    MidFilter,
+    Mid,
 }
 
 /// 过滤选择性统计
@@ -77,26 +76,26 @@ impl HybridSearchOptimizer {
             stats.selectivity
         } else {
             self.strategy_counts[2] += 1;
-            return HybridStrategy::MidFilter;
+            return HybridStrategy::Mid;
         };
 
         if total_vectors < 1000 {
             self.strategy_counts[1] += 1;
-            return HybridStrategy::PostFilter;
+            return HybridStrategy::Post;
         }
 
         let strategy = if selectivity >= self.pre_filter_threshold {
-            HybridStrategy::PreFilter
+            HybridStrategy::Pre
         } else if selectivity <= self.post_filter_threshold {
-            HybridStrategy::PostFilter
+            HybridStrategy::Post
         } else {
-            HybridStrategy::MidFilter
+            HybridStrategy::Mid
         };
 
         match strategy {
-            HybridStrategy::PreFilter => self.strategy_counts[0] += 1,
-            HybridStrategy::PostFilter => self.strategy_counts[1] += 1,
-            HybridStrategy::MidFilter => self.strategy_counts[2] += 1,
+            HybridStrategy::Pre => self.strategy_counts[0] += 1,
+            HybridStrategy::Post => self.strategy_counts[1] += 1,
+            HybridStrategy::Mid => self.strategy_counts[2] += 1,
         }
 
         strategy

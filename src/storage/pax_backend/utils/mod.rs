@@ -10,7 +10,7 @@ mod zone_map;
 
 // 类型转换
 pub use type_convert::{
-    column_value_to_compact, column_value_to_json, compact_to_column_value, compact_values_to_row,
+    column_value_to_compact, compact_to_column_value, compact_values_to_row,
     json_to_column_value, values_to_row,
 };
 
@@ -27,12 +27,10 @@ pub use filter::{
 pub(crate) use pax_io::{flush_table_to_file, write_pax_block};
 
 // PAX 持久化 - 块级读取
-pub use pax_io_read::{read_pax_block, read_pax_block_from_slice};
+pub use pax_io_read::{read_pax_block_from_slice};
 
 // PAX 持久化 - 列级读取
-pub use pax_io_column::{
-    read_column_block, read_column_block_from_slice, read_cv, read_cv_from_slice,
-};
+pub use pax_io_column::{read_column_block_from_slice, read_cv_from_slice};
 
 // PAX 持久化 - 表级加载
 pub use pax_io_table::load_table_from_file;

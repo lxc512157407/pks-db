@@ -26,6 +26,16 @@ fn setup_tmp() -> tempfile::TempDir {
         .expect("创建临时目录失败")
 }
 
+/// PROTO-002：backup_path 校验只允许相对路径（禁止驱动器前缀 / 绝对路径 / `..`）。
+/// 把 TempDir 中的目标文件路径转成「相对进程 CWD」的相对路径，让校验通过。
+fn rel_path(tmp: &tempfile::TempDir, file: &str) -> String {
+    let abs = tmp.path().join(file);
+    let cwd = std::env::current_dir().expect("获取 CWD 失败");
+    abs.strip_prefix(&cwd)
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(|_| file.to_string())
+}
+
 fn setup_db_with_tables() -> PksDb {
     let db = PksDb::open_memory().expect("打开内存数据库失败");
     for name in ["events", "users"] {
@@ -86,12 +96,12 @@ fn confirmed_restore(path: &str) -> DsqpRequest {
 fn backup_response_contains_v3_stats_fields() {
     // Arrange
     let tmp = setup_tmp();
-    let path = tmp.path().join("v3.pksb");
+    let path = rel_path(&tmp, "v3.pksb");
     let db = setup_db_with_tables();
 
     // Act
     let resp = db
-        .execute(&confirmed_backup(path.to_str().unwrap()))
+        .execute(&confirmed_backup(&path))
         .expect("backup 失败");
 
     // Assert — v3 字段必须存在
@@ -121,15 +131,15 @@ fn backup_response_contains_v3_stats_fields() {
 fn restore_response_contains_v3_recovery_fields() {
     // Arrange — 先 backup
     let tmp = setup_tmp();
-    let path = tmp.path().join("restore-v3.pksb");
+    let path = rel_path(&tmp, "restore-v3.pksb");
     let src = setup_db_with_tables();
-    src.execute(&confirmed_backup(path.to_str().unwrap()))
+    src.execute(&confirmed_backup(&path))
         .expect("backup 失败");
 
     // Act — 新实例 restore
     let dst = PksDb::open_memory().expect("打开目标库失败");
     let resp = dst
-        .execute(&confirmed_restore(path.to_str().unwrap()))
+        .execute(&confirmed_restore(&path))
         .expect("restore 失败");
 
     // Assert — v3 恢复字段必须存在
@@ -157,13 +167,13 @@ fn restore_response_contains_v3_recovery_fields() {
 fn backup_overwrites_existing_file() {
     // Arrange — 预写一个旧文件
     let tmp = setup_tmp();
-    let path = tmp.path().join("overwrite.pksb");
+    let path = rel_path(&tmp, "overwrite.pksb");
     std::fs::write(&path, b"OLD CONTENT").expect("预写旧文件失败");
     let db = setup_db_with_tables();
 
     // Act — backup 应覆盖旧文件
     let resp = db
-        .execute(&confirmed_backup(path.to_str().unwrap()))
+        .execute(&confirmed_backup(&path))
         .expect("backup 失败");
 
     // Assert — 新文件以 PKSB 开头，旧内容已被替换
@@ -178,16 +188,16 @@ fn backup_overwrites_existing_file() {
 fn backup_is_idempotent_across_runs() {
     // Arrange
     let tmp = setup_tmp();
-    let path1 = tmp.path().join("idem-1.pksb");
-    let path2 = tmp.path().join("idem-2.pksb");
+    let path1 = rel_path(&tmp, "idem-1.pksb");
+    let path2 = rel_path(&tmp, "idem-2.pksb");
     let db = setup_db_with_tables();
 
     // Act — 连续两次 backup
     let resp1 = db
-        .execute(&confirmed_backup(path1.to_str().unwrap()))
+        .execute(&confirmed_backup(&path1))
         .expect("第一次 backup 失败");
     let resp2 = db
-        .execute(&confirmed_backup(path2.to_str().unwrap()))
+        .execute(&confirmed_backup(&path2))
         .expect("第二次 backup 失败");
 
     // Assert — 关键统计字段一致（表数/向量数/KV 行数/entities）
@@ -206,16 +216,16 @@ fn backup_is_idempotent_across_runs() {
 fn restore_preserves_table_count() {
     // Arrange
     let tmp = setup_tmp();
-    let path = tmp.path().join("tables.pksb");
+    let path = rel_path(&tmp, "tables.pksb");
     let src = setup_db_with_tables();
     let src_tables = src.list_tables().len();
-    src.execute(&confirmed_backup(path.to_str().unwrap()))
+    src.execute(&confirmed_backup(&path))
         .expect("backup 失败");
 
     // Act
     let dst = PksDb::open_memory().expect("打开目标库失败");
     let resp = dst
-        .execute(&confirmed_restore(path.to_str().unwrap()))
+        .execute(&confirmed_restore(&path))
         .expect("restore 失败");
 
     // Assert — 恢复后表数量应与原始一致
@@ -233,15 +243,15 @@ fn restore_preserves_table_count() {
 fn restore_reports_kv_rows_count() {
     // Arrange
     let tmp = setup_tmp();
-    let path = tmp.path().join("kvcount.pksb");
+    let path = rel_path(&tmp, "kvcount.pksb");
     let src = setup_db_with_tables();
-    src.execute(&confirmed_backup(path.to_str().unwrap()))
+    src.execute(&confirmed_backup(&path))
         .expect("backup 失败");
 
     // Act
     let dst = PksDb::open_memory().expect("打开目标库失败");
     let resp = dst
-        .execute(&confirmed_restore(path.to_str().unwrap()))
+        .execute(&confirmed_restore(&path))
         .expect("restore 失败");
 
     // Assert — 2 表各 1 行数据，kv_rows 应 ≥ 2

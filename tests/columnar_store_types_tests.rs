@@ -174,19 +174,29 @@ fn compare_values_bool_orders_false_before_true() {
 
 #[test]
 fn compare_values_cross_type_returns_equal() {
-    // Assert — 不同类型组合应保守降级为 Equal
+    // Assert — 跨类型比较按类型 rank 排序（Null < Bool < Int64 < Float64 < String）。
+    // BugHunt-R2 FIX (BUG-7)：原跨类型返回 Equal 导致 Min/Max 聚合在混合类型列中
+    // 无法识别最值，改为按 type_rank 定序。
     assert_eq!(
         compare_values(&ColumnValue::Int64(1), &ColumnValue::Float64(2.0)),
-        Ordering::Equal,
-        "Int64 vs Float64 应降级 Equal"
+        Ordering::Less,
+        "Int64(rank 2) vs Float64(rank 3) 应为 Less"
     );
     assert_eq!(
         compare_values(&ColumnValue::String("x".into()), &ColumnValue::Bool(true)),
-        Ordering::Equal
+        Ordering::Greater,
+        "String(rank 4) vs Bool(rank 1) 应为 Greater"
     );
     assert_eq!(
         compare_values(&ColumnValue::Null, &ColumnValue::Int64(0)),
-        Ordering::Equal
+        Ordering::Less,
+        "Null(rank 0) vs Int64(rank 2) 应为 Less"
+    );
+    // 同 rank 跨变体仍按类型 rank 相等（同类型走自然序，此处不涉及）
+    assert_eq!(
+        compare_values(&ColumnValue::Float64(1.0), &ColumnValue::Int64(99)),
+        Ordering::Greater,
+        "Float64(rank 3) vs Int64(rank 2) 应为 Greater"
     );
 }
 

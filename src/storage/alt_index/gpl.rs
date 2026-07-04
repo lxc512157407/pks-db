@@ -98,14 +98,22 @@ pub fn gpl_segment(data: &[(i64, usize)], max_error: usize) -> Vec<LinearSegment
     segments
 }
 
-/// 最小二乘拟合
+/// 最小二乘拟合（含 end，供 gpl_segment 的 best_end 语义使用）
 fn fit_least_squares(data: &[(i64, usize)], start: usize, end: usize) -> (f64, f64) {
-    let n = (end - start + 1) as f64;
+    fit_slice(&data[start..=end])
+}
+
+/// 对切片做最小二乘拟合（公共逻辑）
+///
+/// n 直接取 slice.len()，天然吸收调用方的开闭区间差异，
+/// 消除此前 fit_least_squares / fit_range 的逐字复制。
+fn fit_slice(data: &[(i64, usize)]) -> (f64, f64) {
+    let n = data.len() as f64;
     let mut sum_x = 0.0_f64;
     let mut sum_y = 0.0_f64;
     let mut sum_xx = 0.0_f64;
     let mut sum_xy = 0.0_f64;
-    for &(x_val, y_val) in &data[start..=end] {
+    for &(x_val, y_val) in data {
         let x = x_val as f64;
         let y = y_val as f64;
         sum_x += x;
@@ -162,25 +170,5 @@ fn emit_segment(
 
 /// 对指定范围做最小二乘拟合（不含 end）
 fn fit_range(data: &[(i64, usize)], start: usize, end: usize) -> (f64, f64) {
-    let n = (end - start) as f64;
-    let mut sum_x = 0.0_f64;
-    let mut sum_y = 0.0_f64;
-    let mut sum_xx = 0.0_f64;
-    let mut sum_xy = 0.0_f64;
-    for &(x_val, y_val) in &data[start..end] {
-        let x = x_val as f64;
-        let y = y_val as f64;
-        sum_x += x;
-        sum_y += y;
-        sum_xx += x * x;
-        sum_xy += x * y;
-    }
-    let denom = n * sum_xx - sum_x * sum_x;
-    if denom.abs() > 1e-10 {
-        let s = (n * sum_xy - sum_x * sum_y) / denom;
-        let ic = (sum_y - s * sum_x) / n;
-        (s, ic)
-    } else {
-        (0.0, sum_y / n)
-    }
+    fit_slice(&data[start..end])
 }

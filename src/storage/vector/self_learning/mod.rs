@@ -41,5 +41,6 @@ mod workload_helpers;
 
 // ---- 重导出所有公开类型，确保外部代码无需改动 ----
 
+pub use core::QueryOutcome;
 pub use core::SelfLearningEngine;
 pub use drift::DriftAction;

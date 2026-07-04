@@ -34,10 +34,15 @@ fn make_req(table: &str, filters: HashMap<String, Value>) -> DsqpRequest {
 // ═══════════════════════════════════════════════════════════════════
 
 /// 空表删除返回 count=0
+///
+/// 注意（EXEC-001 安全修复后）：空 filters 会被拒绝（防误删全表），
+/// 必须提供具体过滤条件。这里用一条不匹配任何记录的过滤来验证空表/无匹配 → count=0。
 #[test]
 fn delete_empty_table_returns_zero_count() {
     let executor = make_executor();
-    let req = make_req("t", HashMap::new());
+    let mut filters = HashMap::new();
+    filters.insert("x".to_string(), json!(1));
+    let req = make_req("t", filters);
     let resp = executor.execute_delete(&req).expect("空表删除不应失败");
     assert_eq!(resp.status, "success");
     assert_eq!(resp.total, Some(0));
@@ -48,7 +53,8 @@ fn delete_empty_table_returns_zero_count() {
 // 空 filters = 删除全表
 // ═══════════════════════════════════════════════════════════════════
 
-/// 空 filters 扫描全表并删除所有记录
+/// 共享字段值删除所有匹配记录（EXEC-001 后：空 filters 被拒绝，
+/// 改用匹配所有行的具体过滤条件来覆盖"批量删除多行"的意图）
 #[test]
 fn delete_empty_filters_removes_all_records() {
     let storage: Arc<dyn StorageBackend> =
@@ -61,8 +67,11 @@ fn delete_empty_filters_removes_all_records() {
     storage.insert("t", 3, data).expect("insert 3");
     assert_eq!(storage.count("t").expect("count"), 3);
 
-    let req = make_req("t", HashMap::new());
-    let resp = executor.execute_delete(&req).expect("全表删除不应失败");
+    // 三行 x 均为 1 → 过滤 x=1 命中全部，等价于"清空全表"的批量语义
+    let mut filters = HashMap::new();
+    filters.insert("x".to_string(), json!(1));
+    let req = make_req("t", filters);
+    let resp = executor.execute_delete(&req).expect("批量删除不应失败");
     assert_eq!(resp.status, "success");
     assert_eq!(resp.total, Some(3));
     assert_eq!(resp.data.len(), 3);
@@ -174,6 +183,8 @@ fn delete_filtered_no_match_returns_zero() {
 // ═══════════════════════════════════════════════════════════════════
 
 /// 删除响应包含正确的 operation 和 table
+///
+/// EXEC-001 后：必须提供非空 filters 才能执行删除。
 #[test]
 fn delete_response_has_correct_metadata() {
     let storage: Arc<dyn StorageBackend> =
@@ -184,7 +195,9 @@ fn delete_response_has_correct_metadata() {
         .insert("users", 42, to_map(json!({"name": "test"})))
         .unwrap();
 
-    let req = make_req("users", HashMap::new());
+    let mut filters = HashMap::new();
+    filters.insert("name".to_string(), json!("test"));
+    let req = make_req("users", filters);
     let resp = executor.execute_delete(&req).expect("删除不应失败");
     assert_eq!(resp.operation, "delete");
     assert_eq!(resp.table, "users");
@@ -193,6 +206,8 @@ fn delete_response_has_correct_metadata() {
 }
 
 /// 被删记录的 data 包含 id 字段
+///
+/// EXEC-001 后：必须提供非空 filters。两行共享 v 值，过滤 v∈{1,2} 命中两行。
 #[test]
 fn delete_response_data_contains_ids() {
     let storage: Arc<dyn StorageBackend> =
@@ -200,9 +215,11 @@ fn delete_response_data_contains_ids() {
     let executor = DsqpExecutor::new(Arc::clone(&storage));
 
     storage.insert("t", 100, to_map(json!({"v": 1}))).unwrap();
-    storage.insert("t", 200, to_map(json!({"v": 2}))).unwrap();
+    storage.insert("t", 200, to_map(json!({"v": 1}))).unwrap();
 
-    let req = make_req("t", HashMap::new());
+    let mut filters = HashMap::new();
+    filters.insert("v".to_string(), json!(1));
+    let req = make_req("t", filters);
     let resp = executor.execute_delete(&req).expect("删除不应失败");
     assert_eq!(resp.total, Some(2));
 

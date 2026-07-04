@@ -148,7 +148,7 @@ fn optimizer_choose_strategy_nan_selectivity() {
     // NaN 比较：>= 0.7 和 <= 0.3 都为 false → MidFilter
     assert_eq!(
         strategy,
-        HybridStrategy::MidFilter,
+        HybridStrategy::Mid,
         "【边界】NaN selectivity 应 fallback 到 MidFilter"
     );
 }
@@ -159,7 +159,7 @@ fn optimizer_choose_strategy_high_selectivity_prefilter() {
     let strategy = opt.choose_strategy(1, Some(0.9), 10000);
     assert_eq!(
         strategy,
-        HybridStrategy::PreFilter,
+        HybridStrategy::Pre,
         "【功能】高 selectivity (0.9) 应选择 PreFilter"
     );
 }
@@ -170,7 +170,7 @@ fn optimizer_choose_strategy_low_selectivity_postfilter() {
     let strategy = opt.choose_strategy(1, Some(0.1), 10000);
     assert_eq!(
         strategy,
-        HybridStrategy::PostFilter,
+        HybridStrategy::Post,
         "【功能】低 selectivity (0.1) 应选择 PostFilter"
     );
 }
@@ -181,7 +181,7 @@ fn optimizer_choose_strategy_small_dataset_always_postfilter() {
     let strategy = opt.choose_strategy(1, Some(0.9), 500); // < 1000
     assert_eq!(
         strategy,
-        HybridStrategy::PostFilter,
+        HybridStrategy::Post,
         "【边界】小数据集 (<1000) 应总是 PostFilter"
     );
 }
@@ -192,7 +192,7 @@ fn optimizer_choose_strategy_no_selectivity_midfilter() {
     let strategy = opt.choose_strategy(999, None, 10000);
     assert_eq!(
         strategy,
-        HybridStrategy::MidFilter,
+        HybridStrategy::Mid,
         "【功能】无 selectivity 信息时应返回 MidFilter"
     );
 }
@@ -204,7 +204,7 @@ fn optimizer_record_and_cache_selectivity() {
     let strategy = opt.choose_strategy(123, None, 10000);
     assert_eq!(
         strategy,
-        HybridStrategy::PostFilter,
+        HybridStrategy::Post,
         "【功能】低通过率应选择 PostFilter"
     );
 }
@@ -215,7 +215,7 @@ fn optimizer_record_zero_candidates_no_panic() {
     opt.record_filter_result(1, 0, 0);
     // 不应 panic，也不应写入缓存
     let strategy = opt.choose_strategy(1, None, 10000);
-    assert_eq!(strategy, HybridStrategy::MidFilter);
+    assert_eq!(strategy, HybridStrategy::Mid);
 }
 
 #[test]

@@ -155,21 +155,20 @@ fn get_out_of_bounds_returns_zero() {
 
 /// get_range 子集应返回连续升序段。
 ///
-/// NOTE: 观察到 get_range(start, end) 实际返回索引区间 [start-1, end-1) 的值
-/// （源码 prefix 累加 `0..start` 缺少 delta[start]，导致整体左移一位）。
-/// 此处断言实际行为以锁定契约；该 off-by-one 待源码侧确认。
+/// BugHunt-10 FIX：源码已修复 off-by-one（push 在 advance 之后），
+/// get_range(start, end) 现返回正确的索引区间 [start, end) 的值。
 #[test]
 fn get_range_returns_contiguous_ascending_subset() {
     // Arrange
     let ids = vec![10u64, 20, 30, 40, 50, 60];
     let list = CompressedIdList::compress(&ids);
 
-    // Act — start=1, end=4，实际返回索引 [0,3) 即 [10,20,30]
+    // Act — start=1, end=4 → 索引 [1,4) 即 [20,30,40]
     let range = list.get_range(1, 4);
 
     // Assert — 长度 = end-start = 3，且连续升序
     assert_eq!(range.len(), 3);
-    assert_eq!(range, vec![10, 20, 30]);
+    assert_eq!(range, vec![20, 30, 40]);
     assert!(range.windows(2).all(|w| w[0] < w[1]), "应连续升序");
 }
 
@@ -192,7 +191,7 @@ fn get_range_clamps_end_to_len() {
     let ids = vec![10u64, 20, 30];
     let list = CompressedIdList::compress(&ids);
 
-    // Act — end=100 超出 len=3，应截断；start=1 → 实际返回 [start-1, len) 长度 2
+    // Act — end=100 超出 len=3，应截断；start=1 → 返回索引 [1, len) 长度 2
     let range = list.get_range(1, 100);
 
     // Assert — 截断后长度 = len - start = 2，且不越界

@@ -74,65 +74,96 @@ impl PaxWalManager {
         self.wal.is_some()
     }
 
-    /// 追加 WAL 条目
-    pub fn wal_append(&self, table: &str, key: i64, op: PaxWalOp) -> io::Result<u64> {
-        if let Some(ref wal) = self.wal {
-            let entry = PaxWalEntry {
-                table: table.to_string(),
-                key,
-                op,
-            };
-            let data = entry.encode();
-            let wal_op = match &entry.op {
-                PaxWalOp::Insert(_) => WalOpType::Insert,
-                PaxWalOp::Update(_) => WalOpType::Update,
-                PaxWalOp::Delete => WalOpType::Delete,
-            };
-            let lsn = wal.write_async(WalEntry::new(
-                0, 0, 0, wal_op, table.to_string(), key, data,
-            ))?;
-            if !self.subscribers.is_empty() {
-                let n = ChangeNotification {
-                    table: table.to_string(),
-                    key,
-                    op: entry.op,
-                    lsn,
-                };
-                self.notify_subscribers_async(n);
-            }
-            return Ok(lsn);
+    /// PaxWalOp → WalOpType 映射
+    fn map_pax_op_to_wal(op: &PaxWalOp) -> WalOpType {
+        match op {
+            PaxWalOp::Insert(_) => WalOpType::Insert,
+            PaxWalOp::Update(_) => WalOpType::Update,
+            PaxWalOp::Delete => WalOpType::Delete,
         }
-        Ok(0)
     }
 
-    /// 批量追加 WAL 条目
-    pub fn wal_append_batch(&self, entries: Vec<(String, i64, PaxWalOp)>) -> io::Result<u64> {
-        if let Some(ref wal) = self.wal {
-            let mut last_lsn = 0u64;
-            for (table, key, op) in entries {
-                let entry = PaxWalEntry { table, key, op };
-                let data = entry.encode();
-                let wal_op = match &entry.op {
-                    PaxWalOp::Insert(_) => WalOpType::Insert,
-                    PaxWalOp::Update(_) => WalOpType::Update,
-                    PaxWalOp::Delete => WalOpType::Delete,
-                };
-                last_lsn = wal.write_async(WalEntry::new(
-                    0, 0, 0, wal_op, entry.table.clone(), entry.key, data,
-                ))?;
-                if !self.subscribers.is_empty() {
-                    let n = ChangeNotification {
-                        table: entry.table,
-                        key: entry.key,
-                        op: entry.op,
-                        lsn: last_lsn,
-                    };
-                    self.notify_subscribers_async(n);
-                }
-            }
-            return Ok(last_lsn);
+    /// 追加单条 PAX WAL 条目的完整逻辑（编码 + 写入 + 通知）
+    fn append_single_entry(
+        &self,
+        table: &str,
+        key: i64,
+        op: PaxWalOp,
+    ) -> io::Result<u64> {
+        let Some(ref wal) = self.wal else {
+            return Ok(0);
+        };
+        let entry = PaxWalEntry {
+            table: table.to_string(),
+            key,
+            op,
+        };
+        let data = entry.encode();
+        let wal_op = Self::map_pax_op_to_wal(&entry.op);
+        let lsn = wal.write_async(WalEntry::new(
+            0, 0, 0, wal_op, table.to_string(), key, data,
+        ))?;
+        if !self.subscribers.is_empty() {
+            let n = ChangeNotification {
+                table: table.to_string(),
+                key,
+                op: entry.op,
+                lsn,
+            };
+            self.notify_subscribers_async(n);
         }
-        Ok(0)
+        Ok(lsn)
+    }
+
+    /// 追加 WAL 条目
+    pub fn wal_append(&self, table: &str, key: i64, op: PaxWalOp) -> io::Result<u64> {
+        self.append_single_entry(table, key, op)
+    }
+
+    /// 批量追加 WAL 条目（真正批量：1 次 LSN 分配 + 1 次 channel 交互）
+    ///
+    /// 相较循环调用 `wal_append`，N 条记录的 channel send 与原子 LSN 分配
+    /// 次数均从 N 降为 1，显著降低调用方开销。
+    pub fn wal_append_batch(&self, entries: Vec<(String, i64, PaxWalOp)>) -> io::Result<u64> {
+        let Some(ref wal) = self.wal else {
+            return Ok(0);
+        };
+        if entries.is_empty() {
+            return Ok(0);
+        }
+
+        // 1. 准备阶段：编码 + 映射，构造 WalEntry 批与通知素材
+        let mut wal_entries = Vec::with_capacity(entries.len());
+        let mut notify_items: Vec<(String, i64, PaxWalOp)> = Vec::with_capacity(entries.len());
+        for (table, key, op) in entries {
+            let entry = PaxWalEntry {
+                table: table.clone(),
+                key,
+                op: op.clone(),
+            };
+            let data = entry.encode();
+            let wal_op = Self::map_pax_op_to_wal(&op);
+            wal_entries.push(WalEntry::new(0, 0, 0, wal_op, table, key, data));
+            notify_items.push((entry.table, entry.key, entry.op));
+        }
+
+        // 2. 一次批量写入（内部 1 次 fetch_add(N) + 1 次 channel send）
+        let lsns = wal.write_batch_async(wal_entries)?;
+        let last_lsn = lsns.last().copied().unwrap_or(0);
+
+        // 3. 回填 lsn 并通知订阅者
+        if !self.subscribers.is_empty() {
+            for ((table, key, op), lsn) in notify_items.into_iter().zip(lsns.iter()) {
+                self.notify_subscribers_async(ChangeNotification {
+                    table,
+                    key,
+                    op,
+                    lsn: *lsn,
+                });
+            }
+        }
+
+        Ok(last_lsn)
     }
 
     /// 回放 WAL

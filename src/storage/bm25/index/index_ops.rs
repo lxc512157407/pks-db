@@ -31,7 +31,6 @@ impl TextPostingIndex {
             doc_id,
             DocStats {
                 len: doc_len,
-                doc_id,
             },
         );
         self.data.total_docs += 1;
@@ -89,7 +88,6 @@ impl TextPostingIndex {
             doc_id,
             DocStats {
                 len: doc_len,
-                doc_id,
             },
         );
         for (term, tf) in &all_tokens {

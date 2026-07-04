@@ -26,8 +26,8 @@ fn test_gpu_mod_mul_simple() {
     ]).unwrap();
 
     // 测试用例 1: a=2, b=3
-    let a = U256::from(2u64);
-    let b = U256::from(3u64);
+    let a = U256::new(2, 0, 0, 0);
+    let b = U256::new(3, 0, 0, 0);
 
     // CPU 计算
     let cpu_result = a.mul_mod(&b, &p);
@@ -68,11 +68,16 @@ fn test_gpu_scalar_mul_k2() {
     // GPU 计算
     let mut scalars = vec![0u32; 8];
     let _ = k.to_u32_slice(&mut scalars);
-    let result = batch_sm2_scalar_mul(&scalars, &curve.gx, &curve.gy);
+    // batch_sm2_scalar_mul 接收 &[u32]（GPU shader 格式），需将基点 U256 转换
+    let mut base_x = [0u32; 8];
+    let mut base_y = [0u32; 8];
+    let _ = curve.gx.to_u32_slice(&mut base_x);
+    let _ = curve.gy.to_u32_slice(&mut base_y);
+    let result = batch_sm2_scalar_mul(&scalars, &base_x, &base_y);
 
     // 转成 U256 比较
-    let gpu_x = U256::from_u32_slice(&result.result_x);
-    let gpu_y = U256::from_u32_slice(&result.result_y);
+    let gpu_x = U256::from_u32_slice(&result.result_x).expect("GPU result_x 长度合法");
+    let gpu_y = U256::from_u32_slice(&result.result_y).expect("GPU result_y 长度合法");
 
     println!("GPU k=2 X: {}", gpu_x.to_hex());
     println!("GPU k=2 Y: {}", gpu_y.to_hex());
@@ -117,11 +122,16 @@ fn test_gpu_scalar_mul_k3() {
     // GPU 计算
     let mut scalars = vec![0u32; 8];
     let _ = k.to_u32_slice(&mut scalars);
-    let result = batch_sm2_scalar_mul(&scalars, &curve.gx, &curve.gy);
+    // batch_sm2_scalar_mul 接收 &[u32]（GPU shader 格式），需将基点 U256 转换
+    let mut base_x = [0u32; 8];
+    let mut base_y = [0u32; 8];
+    let _ = curve.gx.to_u32_slice(&mut base_x);
+    let _ = curve.gy.to_u32_slice(&mut base_y);
+    let result = batch_sm2_scalar_mul(&scalars, &base_x, &base_y);
 
     // 转成 U256 比较
-    let gpu_x = U256::from_u32_slice(&result.result_x);
-    let gpu_y = U256::from_u32_slice(&result.result_y);
+    let gpu_x = U256::from_u32_slice(&result.result_x).expect("GPU result_x 长度合法");
+    let gpu_y = U256::from_u32_slice(&result.result_y).expect("GPU result_y 长度合法");
 
     println!("GPU k=3 X: {}", gpu_x.to_hex());
     println!("GPU k=3 Y: {}", gpu_y.to_hex());
@@ -166,11 +176,16 @@ fn test_gpu_scalar_mul_k4() {
     // GPU 计算
     let mut scalars = vec![0u32; 8];
     let _ = k.to_u32_slice(&mut scalars);
-    let result = batch_sm2_scalar_mul(&scalars, &curve.gx, &curve.gy);
+    // batch_sm2_scalar_mul 接收 &[u32]（GPU shader 格式），需将基点 U256 转换
+    let mut base_x = [0u32; 8];
+    let mut base_y = [0u32; 8];
+    let _ = curve.gx.to_u32_slice(&mut base_x);
+    let _ = curve.gy.to_u32_slice(&mut base_y);
+    let result = batch_sm2_scalar_mul(&scalars, &base_x, &base_y);
 
     // 转成 U256 比较
-    let gpu_x = U256::from_u32_slice(&result.result_x);
-    let gpu_y = U256::from_u32_slice(&result.result_y);
+    let gpu_x = U256::from_u32_slice(&result.result_x).expect("GPU result_x 长度合法");
+    let gpu_y = U256::from_u32_slice(&result.result_y).expect("GPU result_y 长度合法");
 
     println!("GPU k=4 X: {}", gpu_x.to_hex());
     println!("GPU k=4 Y: {}", gpu_y.to_hex());

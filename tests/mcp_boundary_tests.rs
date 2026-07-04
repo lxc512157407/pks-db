@@ -68,20 +68,17 @@ mod jsonrpc_parsing_tests {
         let raw = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#;
         let req: JsonRpcRequest = serde_json::from_str(raw).unwrap();
 
-        assert_eq!(req.jsonrpc, "2.0");
         assert_eq!(req.id.as_ref().unwrap().as_i64().unwrap(), 1);
         assert_eq!(req.method, "initialize");
         assert!(req.params.is_some());
     }
 
-    /// 测试：缺失 jsonrpc 字段（测试代码问题 - jsonrpc 字段实际不是必需的）
+    /// 测试：缺失 jsonrpc 字段时仍可解析（jsonrpc 字段已移除，serde 默认忽略未知/缺失字段）
     #[test]
     fn test_parse_missing_jsonrpc_field() {
         let raw = r#"{"id":1,"method":"initialize"}"#;
         let result = serde_json::from_str::<JsonRpcRequest>(raw);
-        // jsonrpc 字段标注了 allow(dead_code)，所以缺失时会解析失败
-        // 这是正常的 JSON 反序列化行为，不是 bug
-        assert!(result.is_err());
+        assert!(result.is_ok(), "jsonrpc 字段非必填，缺失应成功解析");
     }
 
     /// 测试：空请求体
@@ -690,10 +687,18 @@ mod numeric_boundary_tests {
 mod authorization_tests {
     use super::*;
 
+    /// 序列化所有操作 `PKS_MCP_ALLOWED_OPS` 环境变量的测试。
+    /// Rust 测试默认并行执行，而环境变量是进程级共享状态——
+    /// 不加锁时 `test_empty_whitelist_allows_all`（设置空白名单=全开放）
+    /// 会与 `test_authorization_via_env_whitelist`（断言 update 被拦截）竞态，
+    /// 导致后者间歇性失败。此 mutex 保证同一时刻只有一个鉴权测试在操作 env。
+    static AUTH_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// 测试：通过环境变量白名单鉴权
-    /// 注意：此测试可能受其他测试的环境变量状态影响，建议单独运行
     #[test]
     fn test_authorization_via_env_whitelist() {
+        // 持有锁全程，杜绝与其他鉴权测试的 env 竞态
+        let _guard = AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // 先清理环境变量状态（防止其他测试污染）
         unsafe { std::env::remove_var("PKS_MCP_ALLOWED_OPS"); }
         unsafe { std::env::set_var("PKS_MCP_ALLOWED_OPS", "query,select"); }
@@ -737,6 +742,7 @@ mod authorization_tests {
     /// 测试：鉴权绕过 - 大小写变体
     #[test]
     fn test_authorization_bypass_case_variation() {
+        let _guard = AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // 先清理环境变量状态
         unsafe { std::env::remove_var("PKS_MCP_ALLOWED_OPS"); }
         unsafe { std::env::set_var("PKS_MCP_ALLOWED_OPS", "query"); }
@@ -765,6 +771,7 @@ mod authorization_tests {
     /// 测试：鉴权绕过 - Unicode 变体
     #[test]
     fn test_authorization_bypass_unicode_variation() {
+        let _guard = AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // 先清理环境变量状态
         unsafe { std::env::remove_var("PKS_MCP_ALLOWED_OPS"); }
         unsafe { std::env::set_var("PKS_MCP_ALLOWED_OPS", "query"); }
@@ -798,6 +805,7 @@ mod authorization_tests {
     /// 测试：鉴权绕过 - 空格注入
     #[test]
     fn test_authorization_bypass_whitespace_injection() {
+        let _guard = AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // 先清理环境变量状态
         unsafe { std::env::remove_var("PKS_MCP_ALLOWED_OPS"); }
         unsafe { std::env::set_var("PKS_MCP_ALLOWED_OPS", "query"); }
@@ -832,6 +840,7 @@ mod authorization_tests {
     /// 测试：空白名单 = 全开放（向后兼容）
     #[test]
     fn test_empty_whitelist_allows_all() {
+        let _guard = AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // 先清理环境变量状态
         unsafe { std::env::remove_var("PKS_MCP_ALLOWED_OPS"); }
         unsafe { std::env::set_var("PKS_MCP_ALLOWED_OPS", ""); }

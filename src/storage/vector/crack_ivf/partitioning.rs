@@ -68,12 +68,10 @@ impl CrackIvfIndex {
         self.partitions[pid] = CrackPartition {
             centroid: centroid_a,
             members: group_a,
-            splittable: false,
         };
         self.partitions.push(CrackPartition {
             centroid: centroid_b,
             members: group_b,
-            splittable: false,
         });
     }
 
@@ -105,7 +103,6 @@ impl CrackIvfIndex {
             .map(|c| CrackPartition {
                 centroid: c.clone(),
                 members: Vec::new(),
-                splittable: false,
             })
             .collect();
 

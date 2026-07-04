@@ -82,7 +82,7 @@ impl HnswIndex {
 
         // 根据评分映射到 ef
         let ada_ef = if query_score < 0.3 {
-            (k * 2).max(base_ef / 4)
+            (k.saturating_mul(2)).max(base_ef / 4)
         } else if query_score < 0.7 {
             base_ef
         } else {

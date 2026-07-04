@@ -1,49 +1,7 @@
 //! PAX 持久化：PaxBlock 读取与反序列化
 
-use super::pax_io_column::read_column_block;
 use crate::storage::pax_backend::pax_blocks::PaxBlock;
-use std::fs::File;
-use std::io::{self, Read as IoRead};
-
-// ========================================================================
-// 读取（反序列化）— 基于 File
-// ========================================================================
-
-/// 从文件读一个 PaxBlock
-#[allow(dead_code)]
-pub fn read_pax_block(r: &mut File, num_columns: usize) -> io::Result<PaxBlock> {
-    let mut buf4 = [0u8; 4];
-    r.read_exact(&mut buf4)?;
-    let row_count = u32::from_le_bytes(buf4) as usize;
-
-    let mut keys = Vec::with_capacity(row_count);
-    let mut buf8 = [0u8; 8];
-    for _ in 0..row_count {
-        r.read_exact(&mut buf8)?;
-        keys.push(i64::from_le_bytes(buf8));
-    }
-
-    let mut deleted = vec![false; row_count];
-    let mut buf1 = [0u8; 1];
-    for d in &mut deleted {
-        r.read_exact(&mut buf1)?;
-        *d = buf1[0] != 0;
-    }
-
-    let mut columns = Vec::with_capacity(num_columns);
-    for _ in 0..num_columns {
-        columns.push(read_column_block(r)?);
-    }
-
-    Ok(PaxBlock {
-        keys,
-        columns,
-        deleted,
-        row_count,
-        bloom: None,
-        evicted: false,
-    })
-}
+use std::io::{self};
 
 // ========================================================================
 // 读取（反序列化）— 基于字节切片

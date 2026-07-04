@@ -187,12 +187,14 @@ impl DsqpExecutor {
         transql.feedback_params(
             intent,
             recall,
-            query.len(),
-            k,
-            store.len(),
-            !req.filters.is_empty(),
-            req.filters.len(),
-            latency_us,
+            crate::storage::vector::transql::inference::QueryFeedback {
+                dim: query.len(),
+                k,
+                total_vectors: store.len(),
+                has_filter: !req.filters.is_empty(),
+                filter_count: req.filters.len(),
+                latency_us,
+            },
         );
 
         // F2: VCache 阈值反馈 — recall > 0.8 表示结果质量好，降低阈值（更宽松）

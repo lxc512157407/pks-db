@@ -1,6 +1,6 @@
 /// 覆盖率驱动测试：src/protocol/operation.rs
 ///
-/// 覆盖 DsqpOperation 的 63 个变体的 Display + all_operation_names + serde 序列化/反序列化：
+/// 覆盖 DsqpOperation 的 66 个变体的 Display + all_operation_names + serde 序列化/反序列化：
 /// - all_operation_names 数量 == 变体数量
 /// - 每个变体 Display 输出 == all_operation_names 对应条目
 /// - serde rename 特殊处理（VectorSearch/TextSearch/HybridSearch/DiskAnnSearch 无下划线）
@@ -15,8 +15,8 @@ use pks_db::protocol::DsqpOperation;
 #[test]
 fn all_operation_names_count_matches_variants() {
     let names = DsqpOperation::all_operation_names();
-    // 枚举有 63 个变体
-    assert_eq!(names.len(), 63, "all_operation_names 应返回 63 个名称");
+    // 枚举有 66 个变体（W8 BulkInsert/BulkUpsert + v3.5 AutoEmbed 执行路径）
+    assert_eq!(names.len(), 66, "all_operation_names 应返回 66 个名称");
 }
 
 #[test]
@@ -373,6 +373,8 @@ fn all_variants_list() -> Vec<DsqpOperation> {
         Upsert,
         Update,
         Delete,
+        BulkInsert,
+        BulkUpsert,
         Aggregate,
         VectorSearch,
         TextSearch,
@@ -413,6 +415,7 @@ fn all_variants_list() -> Vec<DsqpOperation> {
         ColumnarFilter,
         AutoEmbedConfig,
         AutoEmbedStatus,
+        AutoEmbed,
         GraphRagInsert,
         GraphRagSearch,
         GraphRagCommunities,
@@ -445,7 +448,7 @@ proptest! {
     /// 且还原后再序列化的结果与原始名称一致。
     #[test]
     fn prop_all_operation_names_serde_roundtrip(
-        idx in 0usize..63,
+        idx in 0usize..66,
     ) {
         let names = DsqpOperation::all_operation_names();
         prop_assume!(idx < names.len());
@@ -459,7 +462,7 @@ proptest! {
     /// 不变量：Display 输出与 serde 序列化结果恒一致（对所有变体）。
     #[test]
     fn prop_display_equals_serde(
-        idx in 0usize..63,
+        idx in 0usize..66,
     ) {
         let all = all_variants_list();
         prop_assume!(idx < all.len());

@@ -114,18 +114,19 @@ impl AuditLogBuffer {
     }
 }
 
+/// audit 调用输入（除 agent_id 与内部计算的 timestamp 外的字段）
+pub struct AuditInput<'a> {
+    pub operation: &'a str,
+    pub table: &'a str,
+    pub filters: &'a HashMap<String, Value>,
+    pub result: &'a str,
+    pub rows_affected: u64,
+    pub trace_id: Option<&'a str>,
+    pub ip: Option<&'a str>,
+}
+
 /// 记录审计日志（公共接口）
-#[allow(clippy::too_many_arguments)]
-pub fn audit(
-    agent_id: &str,
-    operation: &str,
-    table: &str,
-    filters: &HashMap<String, Value>,
-    result: &str,
-    rows_affected: u64,
-    trace_id: Option<&str>,
-    ip: Option<&str>,
-) {
+pub fn audit(agent_id: &str, input: AuditInput) {
     let entry = AuditEntry {
         // PR5 修复：使用 RFC 3339 / ISO 8601 格式时间戳（UTC）
         // 格式：YYYY-MM-DDTHH:MM:SS.mmmZ
@@ -143,13 +144,13 @@ pub fn audit(
             )
         },
         agent_id: agent_id.to_string(),
-        operation: operation.to_string(),
-        table: table.to_string(),
-        filters: serde_json::to_value(filters).unwrap_or(Value::Null),
-        result: result.to_string(),
-        rows_affected,
-        trace_id: trace_id.map(|s| s.to_string()),
-        ip: ip.map(|s| s.to_string()),
+        operation: input.operation.to_string(),
+        table: input.table.to_string(),
+        filters: serde_json::to_value(input.filters).unwrap_or(Value::Null),
+        result: input.result.to_string(),
+        rows_affected: input.rows_affected,
+        trace_id: input.trace_id.map(|s| s.to_string()),
+        ip: input.ip.map(|s| s.to_string()),
     };
 
     // PROTO-001 修复：锁失败不再静默丢弃审计条目（fail-open 但必须记录）
@@ -221,7 +222,18 @@ mod tests {
         let before = audit_log_count();
         let mut m = HashMap::new();
         m.insert("k".into(), Value::Null);
-        audit("agent1", "insert", "roundtrip_tbl", &m, "success", 1, Some("t1"), None);
+        audit(
+            "agent1",
+            AuditInput {
+                operation: "insert",
+                table: "roundtrip_tbl",
+                filters: &m,
+                result: "success",
+                rows_affected: 1,
+                trace_id: Some("t1"),
+                ip: None,
+            },
+        );
         assert!(audit_log_count() > before, "count must increase after audit()");
         let entries = query_audit_log(100, Some("roundtrip_tbl"));
         assert!(entries.iter().any(|x| x.agent_id == "agent1"), "query must find inserted audit");

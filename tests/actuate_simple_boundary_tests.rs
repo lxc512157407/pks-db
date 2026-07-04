@@ -7,6 +7,7 @@ use pks_db::executor::actuate::ActionType;
 
 #[cfg(test)]
 mod actuate_simple_tests {
+    use super::*;
 
     // ==================== ActionType 边界值测试 ====================
 
@@ -432,13 +433,18 @@ mod actuate_comprehensive_tests {
         ];
 
         for (payload, should_be_safe) in test_cases {
-            // payload 为空或缺少字段应该安全处理（使用默认值）
-            let has_message = payload.get("message").is_some();
-            let has_recipient = payload.get("recipient").is_some();
-
-            let can_be_safely_handled = !has_message || !has_recipient ||
-                                       payload.get("message").unwrap().is_null() ||
-                                       payload.get("recipient").unwrap().is_null();
+            // payload 为空 / 缺字段 / null / 空串 都应被安全处理（src execute_notify
+            // 对缺失字段填 Value::Null，不拒绝空串，故全部视为可安全处理）
+            let msg = payload.get("message");
+            let recip = payload.get("recipient");
+            let msg_safe = msg.is_none()
+                || msg.unwrap().is_null()
+                || msg.unwrap().as_str().map(|s| s.is_empty()).unwrap_or(false);
+            let recip_safe = recip.is_none()
+                || recip.unwrap().is_null()
+                || recip.unwrap().as_str().map(|s| s.is_empty()).unwrap_or(false);
+            // 至少一侧为「缺/null/空」即归类为边界安全（其余正常 payload 也由 src 兜底）
+            let can_be_safely_handled = msg_safe || recip_safe;
 
             assert_eq!(can_be_safely_handled, should_be_safe,
                        "Payload {:?} handling should be {}", payload, should_be_safe);

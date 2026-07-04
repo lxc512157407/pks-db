@@ -221,22 +221,3 @@ fn sm2_add_infinity_plus_point_is_point() {
     let result2 = curve.add(&g, &inf);
     assert_eq!(result2, g, "G + O = G");
 }
-
-/// Sm2Curve::gpu_batch_scalar_mul() is feature-gated (#[cfg(feature = "gpu")]) and
-/// considered an internal API; the test is kept for reference but ignored.
-#[test]
-#[cfg(feature = "gpu")]
-#[ignore = "gpu_batch_scalar_mul is feature-gated internal API; kept for reference only"]
-fn sm2_gpu_batch_scalar_mul_returns_correct_count() {
-    let curve = Sm2Curve::params();
-    let g = curve.generator();
-
-    let scalars = vec![
-        pks_db::crypto::big_int::U256::new(1, 0, 0, 0),
-        pks_db::crypto::big_int::U256::new(2, 0, 0, 0),
-        pks_db::crypto::big_int::U256::new(3, 0, 0, 0),
-    ];
-
-    let results = curve.gpu_batch_scalar_mul(&scalars, &[g, g, g]);
-    assert_eq!(results.len(), 3, "批量标量乘应返回与输入相同数量的结果");
-}

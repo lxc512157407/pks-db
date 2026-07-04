@@ -175,6 +175,9 @@ test-log = "0.2.21"
 expect-test = "1.5.1"
 googletest = "0.14.3"
 wiremock = "0.6.5"
+# 集成测试用：mcp_http_deep_boundary_tests 需要（WIP 迁移期补充）
+futures = "0.3"
+rand = "0.8"
 
 [build-dependencies]
 # GLSL → SPIR-V 编译（纯 Rust，gpu feature 启用时使用）

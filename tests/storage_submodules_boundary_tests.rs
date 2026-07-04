@@ -335,14 +335,15 @@ fn group_commit_wal_write_persists_readable_by_wal_reader() {
 
     // Act
     let lsn = wal
-        .write(WalEntry {
-            lsn: 0,
-            op_type: WalOpType::Insert,
-            table: "accounts".into(),
-            key: 42,
-            data: b"payload-xyz".to_vec(),
-            checksum: 0,
-        })
+        .write(WalEntry::new(
+            0,
+            0,
+            0,
+            WalOpType::Insert,
+            "accounts".into(),
+            42,
+            b"payload-xyz".to_vec(),
+        ))
         .expect("同步写入失败");
     drop(wal); // 触发 Drop 排空通道并关闭
 
@@ -367,14 +368,15 @@ fn group_commit_wal_multiple_writes_preserve_order_on_disk() {
     let mut lsns = Vec::new();
     for key in [1_i64, 2, 3] {
         let lsn = wal
-            .write(WalEntry {
-                lsn: 0,
-                op_type: WalOpType::Insert,
-                table: "t".into(),
+            .write(WalEntry::new(
+                0,
+                0,
+                0,
+                WalOpType::Insert,
+                "t".into(),
                 key,
-                data: vec![key as u8],
-                checksum: 0,
-            })
+                vec![key as u8],
+            ))
             .expect("写入失败");
         lsns.push(lsn);
     }
@@ -401,14 +403,15 @@ fn group_commit_wal_write_async_returns_lsn_without_blocking() {
     let wal = GroupCommitWal::new(WalConfig::new(&path)).expect("WAL 创建失败");
 
     // Act
-    let result = wal.write_async(WalEntry {
-        lsn: 0,
-        op_type: WalOpType::Insert,
-        table: "t".into(),
-        key: 7,
-        data: vec![1, 2, 3],
-        checksum: 0,
-    });
+    let result = wal.write_async(WalEntry::new(
+        0,
+        0,
+        0,
+        WalOpType::Insert,
+        "t".into(),
+        7,
+        vec![1, 2, 3],
+    ));
 
     // Assert
     assert!(result.is_ok(), "write_async 应返回 Ok");
@@ -429,14 +432,15 @@ fn group_commit_wal_current_lsn_advances_after_write() {
 
     // Act
     let _ = wal
-        .write(WalEntry {
-            lsn: 0,
-            op_type: WalOpType::Insert,
-            table: "t".into(),
-            key: 1,
-            data: vec![],
-            checksum: 0,
-        })
+        .write(WalEntry::new(
+            0,
+            0,
+            0,
+            WalOpType::Insert,
+            "t".into(),
+            1,
+            vec![],
+        ))
         .expect("写入失败");
     let after = wal.current_lsn();
 
@@ -454,14 +458,15 @@ fn group_commit_wal_empty_data_roundtrips_through_disk() {
 
     // Act
     let _ = wal
-        .write(WalEntry {
-            lsn: 0,
-            op_type: WalOpType::Delete,
-            table: "t".into(),
-            key: -1,
-            data: vec![],
-            checksum: 0,
-        })
+        .write(WalEntry::new(
+            0,
+            0,
+            0,
+            WalOpType::Delete,
+            "t".into(),
+            -1,
+            vec![],
+        ))
         .expect("写入失败");
     drop(wal);
 

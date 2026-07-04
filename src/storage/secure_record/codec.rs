@@ -77,12 +77,14 @@ fn decode_v1(data: &[u8]) -> Option<SecureRecord> {
     split_record(
         data,
         V1_HEADER_LEN,
-        provider_len,
-        cipher_len,
-        sig_len,
-        0,
-        0,
-        0,
+        RecordLayout {
+            provider_len,
+            cipher_len,
+            sig_len,
+            wrap_len: 0,
+            user_len: 0,
+            nonce_len: 0,
+        },
     )
     .map(|mut r| {
         r.sm3_hash = hash;
@@ -107,12 +109,14 @@ fn decode_v2(data: &[u8]) -> Option<SecureRecord> {
     split_record(
         data,
         V2_HEADER_LEN,
-        provider_len,
-        cipher_len,
-        sig_len,
-        wrap_len,
-        user_len,
-        nonce_len,
+        RecordLayout {
+            provider_len,
+            cipher_len,
+            sig_len,
+            wrap_len,
+            user_len,
+            nonce_len,
+        },
     )
     .map(|mut r| {
         r.sm3_hash = hash;
@@ -131,17 +135,26 @@ fn read_v1_lengths(data: &[u8]) -> Option<(usize, usize, [u8; 32], usize)> {
     Some((provider_len, cipher_len, hash, sig_len))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn split_record(
-    data: &[u8],
-    start: usize,
+/// 各段长度布局（provider/cipher/sig/wrap/user/nonce）
+#[derive(Copy, Clone)]
+struct RecordLayout {
     provider_len: usize,
     cipher_len: usize,
     sig_len: usize,
     wrap_len: usize,
     user_len: usize,
-    nonce_len: usize, // H100: nonce 长度
-) -> Option<SecureRecord> {
+    nonce_len: usize,
+}
+
+fn split_record(data: &[u8], start: usize, layout: RecordLayout) -> Option<SecureRecord> {
+    let RecordLayout {
+        provider_len,
+        cipher_len,
+        sig_len,
+        wrap_len,
+        user_len,
+        nonce_len,
+    } = layout;
     let cipher_start = start.checked_add(provider_len)?;
     let sig_start = cipher_start.checked_add(cipher_len)?;
     let wrap_start = sig_start.checked_add(sig_len)?;

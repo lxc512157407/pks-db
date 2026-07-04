@@ -12,17 +12,16 @@
 // ========================================================================
 
 /// 漂移类型
-#[allow(clippy::enum_variant_names)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum DriftType {
     /// 数据分布变化
-    DataDrift,
+    Data,
     /// 查询模式变化
-    WorkloadDrift,
+    Workload,
     /// 性能退化
-    PerformanceDrift,
+    Performance,
     /// 无漂移
-    NoDrift,
+    None,
 }
 
 /// 漂移检测结果
@@ -131,7 +130,7 @@ impl DriftDetector {
             return drift;
         }
         DriftResult {
-            drift_type: DriftType::NoDrift,
+            drift_type: DriftType::None,
             severity: 0.0,
             details: "no drift".to_string(),
             action: DriftAction::None,
@@ -149,13 +148,13 @@ impl DriftDetector {
         let drop = old_avg - new_avg;
         if new_avg < self.accuracy_threshold || drop > 0.15 {
             return Some(DriftResult {
-                drift_type: DriftType::DataDrift,
+                drift_type: DriftType::Data,
                 severity: drop.min(1.0),
                 details: format!(
                     "accuracy drop: {:.2} -> {:.2} (-{:.2})",
                     old_avg, new_avg, drop
                 ),
-                action: if drop > 0.3 {
+                action: if drop > 0.5 {
                     DriftAction::FullRetrain
                 } else {
                     DriftAction::RetrainClassifier
@@ -176,7 +175,7 @@ impl DriftDetector {
         if old_avg > 0.0 && new_avg / old_avg > self.latency_spike_threshold {
             let ratio = new_avg / old_avg;
             return Some(DriftResult {
-                drift_type: DriftType::PerformanceDrift,
+                drift_type: DriftType::Performance,
                 severity: ((ratio - 1.0) / 5.0).min(1.0) as f32,
                 details: format!(
                     "latency spike: {:.0}us -> {:.0}us ({:.1}x)",
@@ -199,7 +198,7 @@ impl DriftDetector {
             let change = (new_avg as f64 - old_avg as f64).abs() / old_avg as f64;
             if change > 0.5 {
                 return Some(DriftResult {
-                    drift_type: DriftType::DataDrift,
+                    drift_type: DriftType::Data,
                     severity: (change as f32).min(1.0),
                     details: format!(
                         "data size change: {} -> {} ({:.0}%)",
@@ -225,7 +224,7 @@ impl DriftDetector {
         if old_var > 1.0 && new_var / old_var > 3.0 {
             let ratio = new_var / old_var;
             return Some(DriftResult {
-                drift_type: DriftType::WorkloadDrift,
+                drift_type: DriftType::Workload,
                 severity: ((ratio - 1.0) / 10.0).min(1.0) as f32,
                 details: format!(
                     "latency variance: {:.0} -> {:.0} ({:.1}x), workload pattern change",

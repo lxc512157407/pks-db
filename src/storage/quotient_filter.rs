@@ -58,8 +58,9 @@ impl QuotientFilter {
     /// BUG-11: quotient_bits 无上限校验，`1usize << quotient_bits` 在 quotient_bits >= 64 时
     /// 触发移位溢出（debug panic / release UB）。修复：clamp 到平台安全上限（63）。
     pub fn new(quotient_bits: u32, remainder_bits: u32) -> Self {
-        // BUG-11: clamp quotient_bits 到安全范围，防止移位溢出
-        let quotient_bits = quotient_bits.min(63);
+        // BUG-11: clamp quotient_bits 防止移位溢出；上限 24（2^24=16M 槽位已是实际可用上限，
+        // 与 with_capacity 的 .clamp(4,24) 一致），避免极端输入（如 64）触发 2^63 OOM。
+        let quotient_bits = quotient_bits.min(24);
         let num_slots = 1usize << quotient_bits;
         let mut slots = Vec::with_capacity(num_slots);
         for _ in 0..num_slots {

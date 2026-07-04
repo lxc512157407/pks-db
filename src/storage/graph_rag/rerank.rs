@@ -39,6 +39,24 @@ impl Default for RerankConfig {
     }
 }
 
+/// 图谱重排序上下文：聚合 calc_doc_boost 所需的图谱与社区相关入参。
+///
+/// 由 graph_rerank 在入口处一次性构建，避免逐文档传递散参。
+pub(crate) struct RerankContext<'a> {
+    /// 知识图谱（用于连接度与路径验证）
+    pub kg: &'a KnowledgeGraph,
+    /// 实体 → 社区 ID 映射
+    pub entity_community: &'a HashMap<&'a str, usize>,
+    /// 查询实体所属社区集合
+    pub query_communities: &'a HashSet<usize>,
+    /// 查询实体列表
+    pub query_entities: &'a [String],
+    /// 文档 → 实体列表映射
+    pub doc_entity_map: &'a HashMap<u64, Vec<String>>,
+    /// 重排序配置
+    pub config: &'a RerankConfig,
+}
+
 /// 图感知重排序
 pub fn graph_rerank(
     results: &[(u64, f64)],
@@ -54,18 +72,19 @@ pub fn graph_rerank(
         .filter_map(|e| entity_community.get(e.as_str()).copied())
         .collect();
 
+    let ctx = RerankContext {
+        kg,
+        entity_community: &entity_community,
+        query_communities: &query_communities,
+        query_entities,
+        doc_entity_map,
+        config,
+    };
+
     let mut reranked: Vec<(u64, f64)> = results
         .iter()
         .map(|&(id, score)| {
-            let boost = calc_doc_boost(
-                id,
-                kg,
-                &entity_community,
-                &query_communities,
-                query_entities,
-                doc_entity_map,
-                config,
-            );
+            let boost = calc_doc_boost(id, &ctx);
             (id, score + boost)
         })
         .collect();
@@ -75,16 +94,13 @@ pub fn graph_rerank(
 }
 
 /// 计算单个文档的 boost 分数
-#[allow(clippy::too_many_arguments)]
-fn calc_doc_boost(
-    doc_id: u64,
-    kg: &KnowledgeGraph,
-    entity_community: &HashMap<&str, usize>,
-    query_communities: &HashSet<usize>,
-    query_entities: &[String],
-    doc_entity_map: &HashMap<u64, Vec<String>>,
-    config: &RerankConfig,
-) -> f64 {
+fn calc_doc_boost(doc_id: u64, ctx: &RerankContext<'_>) -> f64 {
+    let kg = ctx.kg;
+    let entity_community = ctx.entity_community;
+    let query_communities = ctx.query_communities;
+    let query_entities = ctx.query_entities;
+    let doc_entity_map = ctx.doc_entity_map;
+    let config = ctx.config;
     let doc_entities = match doc_entity_map.get(&doc_id) {
         Some(e) => e,
         None => return 0.0,

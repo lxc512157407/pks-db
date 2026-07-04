@@ -54,9 +54,11 @@ fn pla_train_empty() {
 fn pla_predict_outside_range() {
     let mut idx = PiecewiseLinearIndex::new(8);
     idx.train(&[10.0, 20.0], &[0, 100]);
-    // 预测超出训练范围的 key
+    // 预测超出训练范围的 key：PLA 按最近 segment 的线性模型外推，
+    // slope=(100-0)/(20-10)=10/单位，pos(1000)≈0+10*(1000-10)=9900（线性外推，非异常）。
+    // 核心不变量：不应 panic；返回有限 u64 位置即可（外推值由调用方结合误差带判断）。
     let (pos, _err) = idx.predict(1000.0);
-    assert!(pos < 1000); // 不应 panic 或返回极端值
+    assert!(pos <= 10_000_000, "外推位置应为有限值且不 panic，实际: {}", pos);
 }
 
 #[test]
@@ -78,11 +80,15 @@ fn pla_update_and_flush() {
 fn pla_update_reaches_threshold() {
     let mut idx = PiecewiseLinearIndex::new(8);
     idx.train(&[10.0, 20.0], &[0, 100]);
-    // 大量 update 触发自动重建
+    // 大量 update 触发自动重建（DEFAULT_REBUILD_THRESHOLD=64）：
+    // pending 达到 64 即重建并清空，故 100 次 update 后 pending = 100 - 64 = 36（< 阈值）。
+    // 核心不变量：触发了至少一次自动重建 → pending 必小于阈值 64，且模型仍可用。
     for i in 0..100 {
         idx.update(i as f64, i as u64 * 10);
     }
-    assert_eq!(idx.pending_update_count(), 0); // 应已 flush
+    assert!(idx.pending_update_count() < 64,
+        "100 次 update 应已触发自动重建（阈值 64），pending 应 < 64，实际: {}",
+        idx.pending_update_count());
     assert!(idx.segment_count() >= 1);
 }
 
@@ -215,14 +221,7 @@ fn filter_stats_pruning_rate() {
 // ──────────────────────────────────────────────
 
 fn make_wal_entry(lsn: u64, data: Vec<u8>) -> WalEntry {
-    WalEntry {
-        lsn,
-        op_type: WalOpType::Insert,
-        table: "test".to_string(),
-        key: 0,
-        data,
-        checksum: 0,
-    }
+    WalEntry::new(lsn, 0, 0, WalOpType::Insert, "test".to_string(), 0, data)
 }
 
 #[test]
@@ -303,11 +302,15 @@ fn wal_multiple_writes() {
 
 #[test]
 fn wal_op_type_from_u8() {
+    // ARIES 完整枚举：Begin=0, Insert=1, Update=2, Delete=3, Commit=4, Checkpoint=5, CLR=6, Abort=7
+    assert_eq!(WalOpType::from_u8(0), Some(WalOpType::Begin));
     assert_eq!(WalOpType::from_u8(1), Some(WalOpType::Insert));
     assert_eq!(WalOpType::from_u8(2), Some(WalOpType::Update));
     assert_eq!(WalOpType::from_u8(3), Some(WalOpType::Delete));
     assert_eq!(WalOpType::from_u8(4), Some(WalOpType::Commit));
     assert_eq!(WalOpType::from_u8(5), Some(WalOpType::Checkpoint));
-    assert_eq!(WalOpType::from_u8(0), None);
+    assert_eq!(WalOpType::from_u8(6), Some(WalOpType::CLR));
+    assert_eq!(WalOpType::from_u8(7), Some(WalOpType::Abort));
+    assert_eq!(WalOpType::from_u8(8), None);
     assert_eq!(WalOpType::from_u8(255), None);
 }

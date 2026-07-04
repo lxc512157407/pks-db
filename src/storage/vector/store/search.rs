@@ -233,17 +233,18 @@ impl VectorStore {
             crate::storage::vector::engine_router::EngineType::Hnsw => "hnsw",
             crate::storage::vector::engine_router::EngineType::IvfPq => "ivf_pq_search",
         };
-        self.self_learning.feedback_query(
-            query.len(),
-            k,
-            false,
-            0,
-            actual_strategy,
-            latency_us,
-            result_count,
-            estimated_recall,
-            self.len(),
-        );
+        self.self_learning
+            .feedback_query(crate::storage::vector::self_learning::QueryOutcome {
+                dim: query.len(),
+                k,
+                has_filter: false,
+                filter_count: 0,
+                strategy: actual_strategy,
+                latency_us,
+                result_count,
+                accuracy: estimated_recall,
+                total_vectors: self.len(),
+            });
         self.record_search(false);
         let dim = query.len();
         // M42 修复（2026-06-18）：第二处特征向量 qf_feat 也使用 k（top_k）作为

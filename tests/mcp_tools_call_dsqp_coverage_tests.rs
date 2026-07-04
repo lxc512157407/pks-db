@@ -12,6 +12,24 @@ fn make_server() -> McpServer {
     McpServer::new(db)
 }
 
+/// 通过 MCP create_table 工具注册一张表，满足 verify_entity_table。
+/// 当前架构要求表先显式注册（schema-first），insert 不会自动建表。
+fn create_table(srv: &McpServer, table: &str) {
+    srv.call_create_table(&json!({
+        "table_name": table,
+        "fields": [
+            {"name": "id", "field_type": "i64", "primary_key": true},
+            {"name": "name", "field_type": "string"},
+            {"name": "value", "field_type": "string"},
+            {"name": "src", "field_type": "string"},
+            {"name": "dst", "field_type": "string"},
+            {"name": "$vector", "field_type": "f64"},
+            {"name": "$text", "field_type": "string"}
+        ]
+    }))
+    .expect("create_table 应成功");
+}
+
 // ═══════════════════════════════════════════════════════════════════════
 //  错误路径
 // ═══════════════════════════════════════════════════════════════════════
@@ -54,15 +72,17 @@ fn mcp_call_dsqp_non_string_operation_returns_error() {
 //  v2 操作路由 — query
 // ═══════════════════════════════════════════════════════════════════════
 
-/// query 缺少 table 时默认空表名，不报错
+/// query 在已注册但无数据的空表上执行，返回空结果而非错误
 #[test]
 fn mcp_call_dsqp_query_without_table() {
     let srv = make_server();
-    let result = srv.call_dsqp(&json!({"operation": "query"}));
-    // query 会在空表上执行，返回结果而非错误
+    // 当前架构要求 table 非空且已注册（validate_request 拒绝空 table）
+    create_table(&srv, "test_empty");
+    let result = srv.call_dsqp(&json!({"operation": "query", "table": "test_empty"}));
+    // query 在空表上执行，返回空结果而非错误
     assert!(
         result.is_ok(),
-        "query 无 table 不应报错: {:?}",
+        "query 空表不应报错: {:?}",
         result.err()
     );
 }
@@ -71,14 +91,15 @@ fn mcp_call_dsqp_query_without_table() {
 #[test]
 fn mcp_call_dsqp_query_with_filters() {
     let srv = make_server();
+    create_table(&srv, "test_query");
 
-    // 先创建表并插入数据
+    // 先插入数据
     srv.call_dsqp(&json!({
         "operation": "insert",
         "table": "test_query",
         "data": {"_data": [{"id": 1, "name": "alice"}, {"id": 2, "name": "bob"}]}
     }))
-    .ok(); // 忽略失败（表不存在）
+    .expect("insert 应成功");
 
     let result = srv.call_dsqp(&json!({
         "operation": "query",
@@ -92,13 +113,14 @@ fn mcp_call_dsqp_query_with_filters() {
 #[test]
 fn mcp_call_dsqp_query_with_select() {
     let srv = make_server();
+    create_table(&srv, "test_proj");
 
     srv.call_dsqp(&json!({
         "operation": "insert",
         "table": "test_proj",
         "data": {"_data": [{"id": 1, "name": "alice"}]}
     }))
-    .ok();
+    .expect("insert 应成功");
 
     let result = srv.call_dsqp(&json!({
         "operation": "query",
@@ -112,6 +134,7 @@ fn mcp_call_dsqp_query_with_select() {
 #[test]
 fn mcp_call_dsqp_query_with_pagination() {
     let srv = make_server();
+    create_table(&srv, "test_page");
 
     let result = srv.call_dsqp(&json!({
         "operation": "query",
@@ -126,6 +149,7 @@ fn mcp_call_dsqp_query_with_pagination() {
 #[test]
 fn mcp_call_dsqp_query_with_limit_offset() {
     let srv = make_server();
+    create_table(&srv, "test_lo");
 
     let result = srv.call_dsqp(&json!({
         "operation": "query",
@@ -144,6 +168,7 @@ fn mcp_call_dsqp_query_with_limit_offset() {
 #[test]
 fn mcp_call_dsqp_query_with_order_by() {
     let srv = make_server();
+    create_table(&srv, "test_ord");
 
     let result = srv.call_dsqp(&json!({
         "operation": "query",
@@ -161,6 +186,7 @@ fn mcp_call_dsqp_query_with_order_by() {
 #[test]
 fn mcp_call_dsqp_query_with_aggregate() {
     let srv = make_server();
+    create_table(&srv, "test_agg");
 
     let result = srv.call_dsqp(&json!({
         "operation": "query",
@@ -178,6 +204,7 @@ fn mcp_call_dsqp_query_with_aggregate() {
 #[test]
 fn mcp_call_dsqp_query_with_vector() {
     let srv = make_server();
+    create_table(&srv, "test_vec");
 
     let result = srv.call_dsqp(&json!({
         "operation": "query",
@@ -191,6 +218,7 @@ fn mcp_call_dsqp_query_with_vector() {
 #[test]
 fn mcp_call_dsqp_query_with_top_k() {
     let srv = make_server();
+    create_table(&srv, "test_topk");
 
     let result = srv.call_dsqp(&json!({
         "operation": "query",
@@ -204,6 +232,7 @@ fn mcp_call_dsqp_query_with_top_k() {
 #[test]
 fn mcp_call_dsqp_query_with_v15_fields() {
     let srv = make_server();
+    create_table(&srv, "test_v15");
 
     let result = srv.call_dsqp(&json!({
         "operation": "query",
@@ -226,6 +255,7 @@ fn mcp_call_dsqp_query_with_v15_fields() {
 #[test]
 fn mcp_call_dsqp_query_with_score_threshold() {
     let srv = make_server();
+    create_table(&srv, "test_st");
 
     let result = srv.call_dsqp(&json!({
         "operation": "query",
@@ -247,8 +277,9 @@ fn mcp_call_dsqp_query_with_score_threshold() {
 #[test]
 fn mcp_call_dsqp_insert_succeeds() {
     let srv = make_server();
+    create_table(&srv, "test_insert");
 
-    // insert 会自动创建表（schema-less 模式）
+    // 当前架构：表需先注册（schema-first），insert 不再自动建表
     let result = srv.call_dsqp(&json!({
         "operation": "insert",
         "table": "test_insert",
@@ -261,6 +292,7 @@ fn mcp_call_dsqp_insert_succeeds() {
 #[test]
 fn mcp_call_dsqp_insert_with_upsert() {
     let srv = make_server();
+    create_table(&srv, "test_upsert");
 
     let result = srv.call_dsqp(&json!({
         "operation": "insert",
@@ -279,6 +311,7 @@ fn mcp_call_dsqp_insert_with_upsert() {
 #[test]
 fn mcp_call_dsqp_update_succeeds() {
     let srv = make_server();
+    create_table(&srv, "test_update");
 
     let result = srv.call_dsqp(&json!({
         "operation": "update",
@@ -297,6 +330,7 @@ fn mcp_call_dsqp_update_succeeds() {
 #[test]
 fn mcp_call_dsqp_delete_succeeds() {
     let srv = make_server();
+    create_table(&srv, "test_delete");
 
     let result = srv.call_dsqp(&json!({
         "operation": "delete",
@@ -310,16 +344,16 @@ fn mcp_call_dsqp_delete_succeeds() {
 //  v2 操作路由 — 其余操作
 // ═══════════════════════════════════════════════════════════════════════
 
-/// transact (memory 模式) 操作
+/// transact (begin 模式) 操作
 #[test]
 fn mcp_call_dsqp_transact_succeeds() {
     let srv = make_server();
 
+    // route_transact 读取 "mode" 字段（非 "type"）；begin 模式豁免表校验、无需 steps
     let result = srv.call_dsqp(&json!({
         "operation": "transact",
-        "type": "memory",
-        "table": "test_tx",
-        "data": {"_data": [{"id": 1}]}
+        "mode": "begin",
+        "table": "test_tx"
     }));
     assert!(result.is_ok(), "transact 应成功: {:?}", result.err());
 }
@@ -328,11 +362,13 @@ fn mcp_call_dsqp_transact_succeeds() {
 #[test]
 fn mcp_call_dsqp_memory_succeeds() {
     let srv = make_server();
+    create_table(&srv, "test_mem");
 
+    // route_memory 默认路由到 Remember；execute_remember 要求 data.content 非空
     let result = srv.call_dsqp(&json!({
         "operation": "memory",
         "table": "test_mem",
-        "data": {"_data": [{"id": 1}]}
+        "data": {"content": "hello memory", "importance": 0.8}
     }));
     assert!(result.is_ok(), "memory 应成功: {:?}", result.err());
 }
@@ -341,11 +377,31 @@ fn mcp_call_dsqp_memory_succeeds() {
 #[test]
 fn mcp_call_dsqp_watch_stop_succeeds() {
     let srv = make_server();
+    create_table(&srv, "test_watch");
+
+    // handle_watch_stop 需要订阅 id：先 observe 拿到 subscription_id，再 stop 它
+    let observe = srv
+        .call_dsqp(&json!({
+            "operation": "watch",
+            "table": "test_watch",
+            "action": "observe"
+        }))
+        .expect("watch observe 应成功");
+    let observe_json: serde_json::Value =
+        serde_json::from_str(&observe).expect("observe 响应应为合法 JSON");
+    let sub_id = observe_json
+        .get("data")
+        .and_then(|d| d.as_array())
+        .and_then(|arr| arr.first())
+        .and_then(|row| row.get("subscription_id"))
+        .and_then(|v| v.as_u64())
+        .expect("observe 应返回 subscription_id");
 
     let result = srv.call_dsqp(&json!({
         "operation": "watch",
         "table": "test_watch",
-        "action": "stop"
+        "action": "stop",
+        "filters": {"subscription_id": sub_id}
     }));
     assert!(result.is_ok(), "watch stop 应成功: {:?}", result.err());
 }
@@ -354,6 +410,7 @@ fn mcp_call_dsqp_watch_stop_succeeds() {
 #[test]
 fn mcp_call_dsqp_graph_succeeds() {
     let srv = make_server();
+    create_table(&srv, "test_graph");
 
     let result = srv.call_dsqp(&json!({
         "operation": "graph",
@@ -367,11 +424,14 @@ fn mcp_call_dsqp_graph_succeeds() {
 #[test]
 fn mcp_call_dsqp_actuate_succeeds() {
     let srv = make_server();
+    create_table(&srv, "test_actuate");
 
+    // actuate 是危险操作，需 confirm；execute_actuate 要求 data 含 target 字段
     let result = srv.call_dsqp(&json!({
         "operation": "actuate",
         "table": "test_actuate",
-        "data": {"action": "refresh"}
+        "data": {"action_type": "trigger", "target": "test_target"},
+        "confirm": "yes"
     }));
     assert!(result.is_ok(), "actuate 应成功: {:?}", result.err());
 }
@@ -384,6 +444,7 @@ fn mcp_call_dsqp_actuate_succeeds() {
 #[test]
 fn mcp_call_dsqp_legacy_select() {
     let srv = make_server();
+    create_table(&srv, "test_legacy");
 
     let result = srv.call_dsqp(&json!({
         "operation": "select",
@@ -396,9 +457,11 @@ fn mcp_call_dsqp_legacy_select() {
 #[test]
 fn mcp_call_dsqp_legacy_vector_search() {
     let srv = make_server();
+    create_table(&srv, "test_legacy_vec");
 
     let result = srv.call_dsqp(&json!({
         "operation": "vector_search",
+        "table": "test_legacy_vec",
         "vector": [0.1, 0.2, 0.3, 0.4]
     }));
     assert!(
@@ -408,19 +471,19 @@ fn mcp_call_dsqp_legacy_vector_search() {
     );
 }
 
-/// legacy create_table 操作
+/// create_table 操作通过专用 MCP 工具 call_create_table 完成
+///（call_dsqp 仅路由 9 个 v2 操作 + legacy 底层操作，create_table 不在其中）
 #[test]
 fn mcp_call_dsqp_legacy_create_table() {
     let srv = make_server();
 
-    let result = srv.call_dsqp(&json!({
-        "operation": "create_table",
-        "table": "test_legacy_table",
-        "fields": [{"name": "id", "type": "i64", "primary_key": true}]
+    let result = srv.call_create_table(&json!({
+        "table_name": "test_legacy_table",
+        "fields": [{"name": "id", "field_type": "i64", "primary_key": true}]
     }));
     assert!(
         result.is_ok(),
-        "legacy create_table 应成功: {:?}",
+        "create_table 应成功: {:?}",
         result.err()
     );
 }
@@ -433,6 +496,7 @@ fn mcp_call_dsqp_legacy_create_table() {
 #[test]
 fn mcp_call_dsqp_vector_with_nan_is_filtered() {
     let srv = make_server();
+    create_table(&srv, "test_nan");
 
     let result = srv.call_dsqp(&json!({
         "operation": "query",
@@ -451,6 +515,7 @@ fn mcp_call_dsqp_vector_with_nan_is_filtered() {
 #[test]
 fn mcp_call_dsqp_vector_with_infinity_is_filtered() {
     let srv = make_server();
+    create_table(&srv, "test_inf");
 
     let result = srv.call_dsqp(&json!({
         "operation": "query",
@@ -468,6 +533,7 @@ fn mcp_call_dsqp_vector_with_infinity_is_filtered() {
 #[test]
 fn mcp_call_dsqp_score_threshold_nan_is_ignored() {
     let srv = make_server();
+    create_table(&srv, "test_nan_st");
 
     let result = srv.call_dsqp(&json!({
         "operation": "query",
@@ -489,6 +555,7 @@ fn mcp_call_dsqp_score_threshold_nan_is_ignored() {
 #[test]
 fn mcp_call_dsqp_top_k_capped_at_10000() {
     let srv = make_server();
+    create_table(&srv, "test_topk_cap");
 
     let result = srv.call_dsqp(&json!({
         "operation": "query",
@@ -502,6 +569,7 @@ fn mcp_call_dsqp_top_k_capped_at_10000() {
 #[test]
 fn mcp_call_dsqp_page_size_capped_at_1000() {
     let srv = make_server();
+    create_table(&srv, "test_ps_cap");
 
     let result = srv.call_dsqp(&json!({
         "operation": "query",
@@ -524,14 +592,15 @@ fn mcp_call_dsqp_page_size_capped_at_1000() {
 #[test]
 fn mcp_call_dsqp_transact_saga() {
     let srv = make_server();
+    create_table(&srv, "test_saga");
 
+    // route_transact 读取 "mode" 字段（非 "type"）
     let result = srv.call_dsqp(&json!({
         "operation": "transact",
-        "type": "saga",
+        "mode": "saga",
         "table": "test_saga",
         "steps": [{"name": "step1", "operation": "select", "table": "test_saga"}]
     }));
-    // saga 可能因表不存在而成功（select 空表）
     assert!(result.is_ok(), "transact saga 应成功: {:?}", result.err());
 }
 
@@ -539,10 +608,11 @@ fn mcp_call_dsqp_transact_saga() {
 #[test]
 fn mcp_call_dsqp_transact_pipeline() {
     let srv = make_server();
+    create_table(&srv, "test_pipe");
 
     let result = srv.call_dsqp(&json!({
         "operation": "transact",
-        "type": "pipeline",
+        "mode": "pipeline",
         "table": "test_pipe",
         "steps": [{"name": "step1", "operation": "select", "table": "test_pipe"}]
     }));

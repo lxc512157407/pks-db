@@ -47,6 +47,28 @@ fn critical_value_95(sample_size: usize) -> f64 {
     }
 }
 
+/// 解析采样大小：max_sample_size 优先，否则按精度/置信度计算
+fn resolve_sample_size(total: usize, params: &ApproxParams) -> usize {
+    if params.max_sample_size > 0 {
+        params.max_sample_size.min(total)
+    } else {
+        calculate_sample_size(params.precision, params.confidence, total)
+    }
+}
+
+/// 构造全零结果（数据为空或采样无有效值时的短路返回）
+fn zero_result(confidence: f64, total_size: usize) -> ApproxResult {
+    ApproxResult {
+        estimate: 0.0,
+        lower_bound: 0.0,
+        upper_bound: 0.0,
+        confidence,
+        sample_size: 0,
+        total_size,
+        sampling_rate: 0.0,
+    }
+}
+
 struct HyperLogLog {
     registers: Vec<u8>,
 }
@@ -92,22 +114,10 @@ fn hash_json_value(value: &serde_json::Value) -> u64 {
 /// 近似 COUNT
 pub fn approx_count(data: &[serde_json::Value], params: &ApproxParams) -> ApproxResult {
     let total = data.len();
-    let sample_size = if params.max_sample_size > 0 {
-        params.max_sample_size.min(total)
-    } else {
-        calculate_sample_size(params.precision, params.confidence, total)
-    };
+    let sample_size = resolve_sample_size(total, params);
 
     if total == 0 {
-        return ApproxResult {
-            estimate: 0.0,
-            lower_bound: 0.0,
-            upper_bound: 0.0,
-            confidence: params.confidence,
-            sample_size: 0,
-            total_size: 0,
-            sampling_rate: 0.0,
-        };
+        return zero_result(params.confidence, 0);
     }
 
     // A-73 修复：原先直接返回精确 total（虚报 sample_size=total, sampling_rate=1.0,
@@ -169,15 +179,7 @@ pub fn approx_count_distinct(
     let total = data.len();
 
     if total == 0 {
-        return ApproxResult {
-            estimate: 0.0,
-            lower_bound: 0.0,
-            upper_bound: 0.0,
-            confidence: params.confidence,
-            sample_size: 0,
-            total_size: 0,
-            sampling_rate: 0.0,
-        };
+        return zero_result(params.confidence, 0);
     }
 
     let mut hll = HyperLogLog::new();
@@ -190,15 +192,7 @@ pub fn approx_count_distinct(
     }
 
     if count == 0 {
-        return ApproxResult {
-            estimate: 0.0,
-            lower_bound: 0.0,
-            upper_bound: 0.0,
-            confidence: params.confidence,
-            sample_size: 0,
-            total_size: total,
-            sampling_rate: 0.0,
-        };
+        return zero_result(params.confidence, total);
     }
 
     let estimate = hll.estimate();
@@ -226,22 +220,10 @@ pub fn approx_count_distinct(
 /// 近似 SUM
 pub fn approx_sum(data: &[serde_json::Value], field: &str, params: &ApproxParams) -> ApproxResult {
     let total = data.len();
-    let sample_size = if params.max_sample_size > 0 {
-        params.max_sample_size.min(total)
-    } else {
-        calculate_sample_size(params.precision, params.confidence, total)
-    };
+    let sample_size = resolve_sample_size(total, params);
 
     if total == 0 || sample_size == 0 {
-        return ApproxResult {
-            estimate: 0.0,
-            lower_bound: 0.0,
-            upper_bound: 0.0,
-            confidence: params.confidence,
-            sample_size: 0,
-            total_size: total,
-            sampling_rate: 0.0,
-        };
+        return zero_result(params.confidence, total);
     }
 
     let sample = uniform_sample(data, sample_size);
@@ -257,15 +239,7 @@ pub fn approx_sum(data: &[serde_json::Value], field: &str, params: &ApproxParams
     }
 
     if count == 0 {
-        return ApproxResult {
-            estimate: 0.0,
-            lower_bound: 0.0,
-            upper_bound: 0.0,
-            confidence: params.confidence,
-            sample_size: 0,
-            total_size: total,
-            sampling_rate: 0.0,
-        };
+        return zero_result(params.confidence, total);
     }
 
     let avg = sample_sum / count as f64;
@@ -298,22 +272,10 @@ pub fn approx_sum(data: &[serde_json::Value], field: &str, params: &ApproxParams
 /// 近似 AVG
 pub fn approx_avg(data: &[serde_json::Value], field: &str, params: &ApproxParams) -> ApproxResult {
     let total = data.len();
-    let sample_size = if params.max_sample_size > 0 {
-        params.max_sample_size.min(total)
-    } else {
-        calculate_sample_size(params.precision, params.confidence, total)
-    };
+    let sample_size = resolve_sample_size(total, params);
 
     if total == 0 || sample_size == 0 {
-        return ApproxResult {
-            estimate: 0.0,
-            lower_bound: 0.0,
-            upper_bound: 0.0,
-            confidence: params.confidence,
-            sample_size: 0,
-            total_size: total,
-            sampling_rate: 0.0,
-        };
+        return zero_result(params.confidence, total);
     }
 
     let sample = uniform_sample(data, sample_size);
@@ -331,15 +293,7 @@ pub fn approx_avg(data: &[serde_json::Value], field: &str, params: &ApproxParams
     }
 
     if count == 0 {
-        return ApproxResult {
-            estimate: 0.0,
-            lower_bound: 0.0,
-            upper_bound: 0.0,
-            confidence: params.confidence,
-            sample_size: 0,
-            total_size: total,
-            sampling_rate: 0.0,
-        };
+        return zero_result(params.confidence, total);
     }
 
     let avg = sum / count as f64;

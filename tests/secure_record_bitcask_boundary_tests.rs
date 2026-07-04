@@ -511,22 +511,26 @@ fn seal_record_ciphertext_decrypts_via_sm4_gcm() {
     assert_eq!(recovered, plaintext.to_vec());
 }
 
-/// open_record 对 seal 后的数据因 SM2 验签预存问题返回明确错误（错误路径固化）。
+/// open_record 对 seal 后的数据完整通过 SM2 验签 + SM4-GCM 解密，还原原始明文。
+///
+/// 历史：此测试曾固化「SM2 verify roundtrip 预存问题导致验签失败」的错误路径。
+/// 自 SM2 sign/verify roundtrip 修复后（见 internal_provider_sm2_sign_verify_round_trip），
+/// 加密可逆性 + 签名验证不变量已恢复，故测试改为断言成功 roundtrip。
 #[test]
 fn open_record_reports_sm2_verify_failure_on_sealed_data() {
     // Arrange
     let provider = fresh_provider();
-    let sealed = seal_record(&*provider, b"data").expect("seal_record 失败");
+    let plaintext = b"data";
+    let sealed = seal_record(&*provider, plaintext).expect("seal_record 失败");
 
-    // Act
+    // Act — 完整 open 路径：decode → verify_provider → SM4-GCM 解密 → SM3 重算 → SM2 验签
     let result = open_record(Some(&*provider), &sealed);
 
-    // Assert — SM2 验签失败应返回 StorageError 且消息含 "SM2"
-    let err = result.expect_err("当前 CryptoGuard SM2 verify roundtrip 存在预存问题，应报错");
-    let msg = format!("{}", err);
-    assert!(
-        msg.contains("SM2") || msg.contains("sm2"),
-        "错误消息应提及 SM2 验签，实际：{msg}"
+    // Assert — 验签通过且明文无损还原（加密可逆性 + 签名一致性不变量）
+    let recovered = result.expect("SM2 verify roundtrip 修复后，open_record 应成功");
+    assert_eq!(
+        recovered, plaintext.to_vec(),
+        "seal → open roundtrip 应无损还原明文"
     );
 }
 

@@ -56,18 +56,6 @@ pub fn column_value_to_compact(cv: &ColumnValue) -> CompactValue {
     }
 }
 
-/// ColumnValue → serde_json::Value
-#[allow(dead_code)]
-pub fn column_value_to_json(cv: &ColumnValue) -> Value {
-    match cv {
-        ColumnValue::Null => Value::Null,
-        ColumnValue::Bool(b) => Value::Bool(*b),
-        ColumnValue::Int64(i) => serde_json::json!(i),
-        ColumnValue::Float64(f) => serde_json::json!(f),
-        ColumnValue::String(s) => Value::String(s.clone()),
-    }
-}
-
 /// HashMap<String, Value> → Row
 pub fn values_to_row(key: i64, values: &HashMap<String, Value>, field_names: &[String]) -> Row {
     let mut row_values = smallvec::smallvec![];

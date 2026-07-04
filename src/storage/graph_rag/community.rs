@@ -69,12 +69,14 @@ pub fn detect_communities(kg: &KnowledgeGraph) -> Vec<Community> {
 
     build_result(
         &entities,
-        &adjacency,
-        &entity_idx,
-        &community_of,
-        &communities,
-        total_edges,
-        n,
+        &CommunityGraph {
+            adjacency: &adjacency,
+            entity_idx: &entity_idx,
+            community_of: &community_of,
+            communities: &communities,
+            total_edges,
+            n,
+        },
     )
 }
 
@@ -188,17 +190,27 @@ fn find_best_community(neighbors: &[usize], community_of: &[usize], current_comm
     best_comm
 }
 
-/// 构建最终社区结果
-#[allow(clippy::too_many_arguments)]
-fn build_result(
-    entities: &[String],
-    adjacency: &HashMap<String, HashSet<String>>,
-    entity_idx: &HashMap<String, usize>,
-    community_of: &[usize],
-    communities: &[Vec<usize>],
+/// 社区结果构建所需的结构数据
+#[derive(Copy, Clone)]
+struct CommunityGraph<'a> {
+    adjacency: &'a HashMap<String, HashSet<String>>,
+    entity_idx: &'a HashMap<String, usize>,
+    community_of: &'a [usize],
+    communities: &'a [Vec<usize>],
     total_edges: f64,
     n: usize,
-) -> Vec<Community> {
+}
+
+/// 构建最终社区结果
+fn build_result(entities: &[String], graph: &CommunityGraph) -> Vec<Community> {
+    let CommunityGraph {
+        adjacency,
+        entity_idx,
+        community_of,
+        communities,
+        total_edges,
+        n,
+    } = *graph;
     let mut result = Vec::new();
     let mut comm_id = 0;
 

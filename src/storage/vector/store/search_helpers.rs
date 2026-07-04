@@ -53,17 +53,18 @@ impl VectorStore {
             } else {
                 result_count as f32 / k.max(1) as f32
             };
-            self.self_learning.feedback_query(
-                queries[i].len(),
-                k,
-                false,
-                0,
-                "batch_search",
-                per_query_latency,
-                result_count,
-                accuracy,
-                total_vectors,
-            );
+            self.self_learning
+                .feedback_query(crate::storage::vector::self_learning::QueryOutcome {
+                    dim: queries[i].len(),
+                    k,
+                    has_filter: false,
+                    filter_count: 0,
+                    strategy: "batch_search",
+                    latency_us: per_query_latency,
+                    result_count,
+                    accuracy,
+                    total_vectors,
+                });
             final_results.push(
                 raw.into_iter()
                     .map(|(id, score)| SearchResult { id, score })

@@ -27,8 +27,6 @@ impl PksEngine {
             namespaces,
             namespace_names: RwLock::new(HashMap::new()),
             next_ns_id: AtomicU64::new(1),
-            sync_policy,
-            path: Some(path.to_path_buf()),
             // A62: ZoneMap 自适应阈值初始化（0.3f32 的位模式）
             zone_map_threshold: std::sync::atomic::AtomicU32::new(0.3f32.to_bits()),
             zone_map_stats: std::sync::Mutex::new(ZoneMapStrategyStats::default()),
@@ -94,16 +92,9 @@ impl PksEngine {
 
     /// 恢复 Insert 记录：重建索引、live_keys、record_count、字段索引。
     fn apply_insert_recovery(&self, ns_id: u16, key: &[u8], value: &[u8], offset: u64) {
-        use crate::storage::bitcask::index::ReplaceResult;
-        let Some(ns) = self.namespaces.read().get(&ns_id).cloned() else {
-            return;
-        };
-        let result = ns.index.replace(key, offset, |_| None);
-        ns.live_keys.write().insert(key.to_vec());
-        if matches!(result, ReplaceResult::Inserted) {
-            ns.record_count.fetch_add(1, Ordering::AcqRel);
+        if let Some(ns) = self.apply_index_recovery(ns_id, key, offset) {
+            ns.field_indexes.write().insert_record(value, offset);
         }
-        ns.field_indexes.write().insert_record(value, offset);
     }
 
     /// 恢复 VLogInsert 记录：索引同 Insert，值从 vlog 读取后再建字段索引。
@@ -116,23 +107,34 @@ impl PksEngine {
         vlog_offset: u32,
         vlog_value_len: u32,
     ) {
+        if let Some(ns) = self.apply_index_recovery(ns_id, key, offset) {
+            let vref = crate::storage::bitcask::vlog::VLogRef {
+                segment_id: vlog_segment,
+                offset: vlog_offset,
+                value_len: vlog_value_len,
+            };
+            if let Ok(vlog_value) = self.vlog.read(&vref) {
+                ns.field_indexes.write().insert_record(&vlog_value, offset);
+            }
+        }
+    }
+
+    /// 恢复路径公共前置：定位 namespace + 重建 hash 索引、live_keys、record_count。
+    /// 返回 ns 引用供调用方继续填充 field_indexes。
+    fn apply_index_recovery(
+        &self,
+        ns_id: u16,
+        key: &[u8],
+        offset: u64,
+    ) -> Option<Arc<NamespaceRuntime>> {
         use crate::storage::bitcask::index::ReplaceResult;
-        let Some(ns) = self.namespaces.read().get(&ns_id).cloned() else {
-            return;
-        };
+        let ns = self.namespaces.read().get(&ns_id).cloned()?;
         let result = ns.index.replace(key, offset, |_| None);
         ns.live_keys.write().insert(key.to_vec());
         if matches!(result, ReplaceResult::Inserted) {
             ns.record_count.fetch_add(1, Ordering::AcqRel);
         }
-        let vref = crate::storage::bitcask::vlog::VLogRef {
-            segment_id: vlog_segment,
-            offset: vlog_offset,
-            value_len: vlog_value_len,
-        };
-        if let Ok(vlog_value) = self.vlog.read(&vref) {
-            ns.field_indexes.write().insert_record(&vlog_value, offset);
-        }
+        Some(ns)
     }
 
     /// 恢复 Remove 记录：从索引/live_keys 移除并递减计数。
@@ -157,8 +159,6 @@ impl PksEngine {
             namespaces,
             namespace_names: RwLock::new(HashMap::new()),
             next_ns_id: AtomicU64::new(1),
-            sync_policy: SyncPolicy::OnFlush,
-            path: None,
             // A62: ZoneMap 自适应阈值初始化（0.3f32 的位模式）
             zone_map_threshold: std::sync::atomic::AtomicU32::new(0.3f32.to_bits()),
             zone_map_stats: std::sync::Mutex::new(ZoneMapStrategyStats::default()),

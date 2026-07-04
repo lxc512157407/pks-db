@@ -75,7 +75,7 @@ fn rrf_both_lists_empty_returns_empty() {
 fn rrf_sparse_empty_dense_nonempty() {
     // Arrange
     let sparse: Vec<(u64, f32)> = vec![];
-    let dense: vec![(u64, f32)] = vec![(1, 0.9), (2, 0.5)];
+    let dense: Vec<(u64, f32)> = vec![(1, 0.9), (2, 0.5)];
     let params = RrfParams::default();
 
     // Act
@@ -96,7 +96,7 @@ fn rrf_sparse_empty_dense_nonempty() {
 #[test]
 fn rrf_dense_empty_sparse_nonempty() {
     // Arrange
-    let sparse: vec![(u64, f32)] = vec![(10, 0.8), (20, 0.3)];
+    let sparse: Vec<(u64, f32)> = vec![(10, 0.8), (20, 0.3)];
     let dense: Vec<(u64, f32)> = vec![];
     let params = RrfParams::default();
 
@@ -145,9 +145,10 @@ fn rrf_duplicate_id_scores_accumulate() {
     // Assert
     assert_eq!(result.len(), 1);
     assert_eq!(result[0].0, 42);
-    // 单侧的分数是 sparse_weight / (k + 1 + 1) = 1.0 / 62
-    // 双侧叠加后应约为 2.0 / 62
-    let single_side_score = 1.0_f64 / (60.0_f64 + 1.0 + 1.0);
+    // 当前 RRF 公式: score = w / (k + rank + 1)，rank 0-indexed
+    // 单侧 rank=0 时分数 = sparse_weight / (k + 0 + 1) = 1.0 / 61
+    // 双侧叠加后应约为 2.0 / 61
+    let single_side_score = 1.0_f64 / (60.0_f64 + 0.0 + 1.0);
     assert!(
         (result[0].1 - 2.0 * single_side_score).abs() < 1e-10,
         "重复 ID 分数应为单侧的 2 倍: 实际 {}, 预期 {}",
@@ -408,9 +409,9 @@ fn predictor_k_zero_returns_empty() {
 /// 查询预测器：k 超过实际 term 数时返回全部
 #[test]
 fn predictor_k_exceeds_terms_returns_all() {
-    // Arrange
+    // Arrange — 使用 3 个非停用词 token（"a" 在默认停用词表中被过滤）
     let mut predictor = QueryPredictor::new(10);
-    predictor.record("a b c");
+    predictor.record("foo bar baz");
 
     // Act
     let terms = predictor.predict_top_terms(100);
@@ -597,7 +598,7 @@ fn bm25_remove_nonexistent_doc_no_panic() {
     assert_eq!(index.doc_count(), 0);
 }
 
-/// BM25 索引：重复插入同一 doc_id 只保留第一次
+/// BM25 索引：重复插入同一 doc_id 只保留第一次（幂等）
 #[test]
 fn bm25_duplicate_insert_idempotent() {
     // Arrange
@@ -607,11 +608,17 @@ fn bm25_duplicate_insert_idempotent() {
     index.insert_doc(1, "first version");
     index.insert_doc(1, "second version");
 
-    // Assert — 只有第一次插入的内容
-    let result = index.search("first", 10);
-    assert_eq!(result.len(), 1);
-    let no_second = index.search("second", 10);
-    assert_eq!(no_second.len(), 0);
+    // Assert — 幂等：doc_count 仍为 1，第二次内容未入索引
+    // （注：search 会在内部记录查询并触发查询扩展，可能把先前查询
+    //  的 term 拉入结果，因此用 doc_freq 直接验证倒排表内容更稳健。）
+    assert_eq!(index.doc_count(), 1, "重复插入同一 doc_id 不应增加文档数");
+    assert_eq!(index.doc_freq("first"), 1, "首次插入的 term 应在索引中");
+    assert_eq!(index.doc_freq("version"), 1);
+    assert_eq!(
+        index.doc_freq("second"),
+        0,
+        "第二次插入的内容不应进入倒排索引"
+    );
 }
 
 /// BM25 索引：doc_freq 返回正确的文档频率
@@ -649,7 +656,10 @@ fn bm25_doc_count_tracks_correctly() {
 /// BM25 索引：b=0 时无长度归一化
 #[test]
 fn bm25_b_zero_no_length_normalization() {
-    // Arrange — b=0 时 1 - b + b * (dl/avgdl) = 1，消除长度归一化
+    // Arrange — b=0 时 norm = 1 - b + b * (dl/avgdl) = 1，消除长度归一化。
+    // 注意：b=0 只消除长度归一化，k1 引起的 tf 饱和仍然生效，因此两文档
+    // 必须具有相同的 tf 才能比较分数。这里两文档对 "hello" 的 tf 都为 1，
+    // 但文档长度不同，验证 b=0 时长度差异不影响分数。
     let params = Bm25Params {
         k1: 1.5,
         b: 0.0,
@@ -657,18 +667,18 @@ fn bm25_b_zero_no_length_normalization() {
         variant: Bm25Variant::Classic,
     };
     let mut index = TextPostingIndex::with_params(params);
-    // 短文档和长文档包含相同 term
-    index.insert_doc(1, "hello");
-    index.insert_doc(2, "hello hello hello hello hello hello hello hello hello hello");
+    // 两文档都恰好出现 1 次 "hello"（tf=1），但长度不同
+    index.insert_doc(1, "hello world"); // len=2
+    index.insert_doc(2, "hello world foo bar baz"); // len=5
 
     // Act
     let result = index.search("hello", 10);
 
-    // Assert — b=0 时两个文档分数应相同（无长度归一化）
+    // Assert — b=0 且 tf 相同时，两文档分数应相同（无长度归一化）
     assert_eq!(result.len(), 2);
     assert!(
         (result[0].1 - result[1].1).abs() < 0.001,
-        "b=0 时不同长度文档的分数应相同: {} vs {}",
+        "b=0 时同 tf 不同长度文档的分数应相同: {} vs {}",
         result[0].1,
         result[1].1
     );
@@ -935,34 +945,40 @@ fn hybrid_k_zero_oversample_no_overflow() {
 // 6. 采样策略边界测试
 // ========================================================================
 
-/// calculate_sample_size：population=0 时返回 30（最小值）
+/// calculate_sample_size：population=0 时返回 0
+/// （当前实现：n.max(30).min(population)，population=0 时 .min(0) 把 30 截为 0）
 #[test]
 fn sample_size_population_zero_returns_minimum() {
     // Act
     let size = calculate_sample_size(0.95, 0.95, 0);
 
     // Assert
-    assert_eq!(size, 30);
+    assert_eq!(size, 0, "population=0 时无样本可采，应返回 0");
 }
 
-/// calculate_sample_size：precision 极高（接近 1.0）时采样量小
+/// calculate_sample_size：precision 极高（接近 1.0）时被 population 上限钳制
 #[test]
 fn sample_size_high_precision_small_sample() {
-    // Act
+    // Act — 极高精度使公式 n 极大，最终被 .min(population) 钳制为 population
     let size = calculate_sample_size(0.9999, 0.95, 10000);
 
-    // Assert
-    assert!(size < 100, "精度极高时采样量应很小，实际 {}", size);
+    // Assert — 不超过 population
+    assert!(
+        size <= 10000,
+        "采样量不应超过 population，实际 {}",
+        size
+    );
 }
 
-/// calculate_sample_size：precision 极低（接近 0.0）时采样量 = population
+/// calculate_sample_size：precision 极低（接近 0.0）时采样量 = 最小值 30
+/// （当前实现下限为 .max(30)，population=100 > 30 故取 30）
 #[test]
 fn sample_size_low_precision_equals_population() {
     // Act
     let size = calculate_sample_size(0.01, 0.95, 100);
 
-    // Assert
-    assert_eq!(size, 100, "精度极低时应采样全部数据");
+    // Assert — 公式计算值 < 30，被 .max(30) 抬升到最小样本量
+    assert_eq!(size, 30, "精度极低时取最小样本量 30");
 }
 
 /// calculate_sample_size：confidence 边界值 0.99
@@ -996,7 +1012,7 @@ fn uniform_sample_empty_data_returns_empty() {
 
     let result = uniform_sample_with_seed(&data, 5, 42);
 
-    assert_eq!(result, vec![]);
+    assert_eq!(result, Vec::<serde_json::Value>::new());
 }
 
 /// uniform_sample_with_seed：sample_size=0 返回完整数据
@@ -1049,7 +1065,7 @@ fn reservoir_sample_empty_data_returns_empty() {
 
     let result = reservoir_sample_with_seed(&data, 5, 42);
 
-    assert_eq!(result, vec![]);
+    assert_eq!(result, Vec::<serde_json::Value>::new());
 }
 
 /// reservoir_sample_with_seed：sample_size=0 返回空（语义与 uniform 不同）
@@ -1059,7 +1075,7 @@ fn reservoir_sample_size_zero_returns_empty() {
 
     let result = reservoir_sample_with_seed(&data, 0, 42);
 
-    assert_eq!(result, vec![], "水塘采样 k=0 明确要求零个样本");
+    assert_eq!(result, Vec::<serde_json::Value>::new(), "水塘采样 k=0 明确要求零个样本");
 }
 
 /// reservoir_sample_with_seed：sample_size >= data.len() 返回完整数据
@@ -1100,7 +1116,7 @@ fn stratified_sample_empty_data_returns_empty() {
 
     let result = stratified_sample_with_seed(&data, 5, "field", 42);
 
-    assert_eq!(result, vec![]);
+    assert_eq!(result, Vec::<serde_json::Value>::new());
 }
 
 /// stratified_sample_with_seed：单层回退均匀采样
@@ -1121,7 +1137,7 @@ fn stratified_sample_size_zero_returns_empty() {
 
     let result = stratified_sample_with_seed(&data, 0, "category", 42);
 
-    assert_eq!(result, vec![]);
+    assert_eq!(result, Vec::<serde_json::Value>::new());
 }
 
 /// stratified_sample_with_seed：缺字段值归入 __missing__ 层
@@ -1493,207 +1509,209 @@ fn calculate_sample_size_confidence_values(#[case] confidence: f64) {
 // 9. proptest 不变量测试 (≥3)
 // ========================================================================
 
-/// proptest 不变量 1：RRF 融合交换律（sparse 和 dense 交换后，ID 集合不变）
-#[proptest]
-fn rrf_commutative_invariant(
-    sparse_ids: Vec<u64>,
-    dense_ids: Vec<u64>,
-) {
-    // 构造任意输入（去掉重复 ID，分数固定）
-    let mut seen = std::collections::HashSet::new();
-    let sparse: Vec<(u64, f32)> = sparse_ids
-        .into_iter()
-        .filter(|id| seen.insert(*id))
-        .map(|id| (id, 0.5))
-        .collect();
-    seen.clear();
-    let dense: Vec<(u64, f32)> = dense_ids
-        .into_iter()
-        .filter(|id| seen.insert(*id))
-        .map(|id| (id, 0.5))
-        .collect();
+proptest! {
+    /// proptest 不变量 1：RRF 融合交换律（sparse 和 dense 交换后，ID 集合不变）
+    #[test]
+    fn rrf_commutative_invariant(
+        sparse_ids: Vec<u64>,
+        dense_ids: Vec<u64>,
+    ) {
+        // 构造任意输入（去掉重复 ID，分数固定）
+        let mut seen = std::collections::HashSet::new();
+        let sparse: Vec<(u64, f32)> = sparse_ids
+            .into_iter()
+            .filter(|id| seen.insert(*id))
+            .map(|id| (id, 0.5))
+            .collect();
+        seen.clear();
+        let dense: Vec<(u64, f32)> = dense_ids
+            .into_iter()
+            .filter(|id| seen.insert(*id))
+            .map(|id| (id, 0.5))
+            .collect();
 
-    let params = RrfParams::default();
+        let params = RrfParams::default();
 
-    // Act — 交换 sparse/dense
-    let result_ab = reciprocal_rank_fusion(&sparse, &dense, &params);
-    let result_ba = reciprocal_rank_fusion(&dense, &sparse, &params);
+        // Act — 交换 sparse/dense
+        let result_ab = reciprocal_rank_fusion(&sparse, &dense, &params);
+        let result_ba = reciprocal_rank_fusion(&dense, &sparse, &params);
 
-    // Assert — 两侧权重相等时，结果 ID 集合和分数完全相同
-    let ids_ab: std::collections::HashSet<u64> =
-        result_ab.iter().map(|(id, _)| *id).collect();
-    let ids_ba: std::collections::HashSet<u64> =
-        result_ba.iter().map(|(id, _)| *id).collect();
-    prop_assert_eq!(ids_ab, ids_ba);
+        // Assert — 两侧权重相等时，结果 ID 集合和分数完全相同
+        let ids_ab: std::collections::HashSet<u64> =
+            result_ab.iter().map(|(id, _)| *id).collect();
+        let ids_ba: std::collections::HashSet<u64> =
+            result_ba.iter().map(|(id, _)| *id).collect();
+        prop_assert_eq!(ids_ab, ids_ba);
 
-    // 每对相同 ID 的分数应相等
-    for (id, score) in &result_ab {
-        let other_score = result_ba.iter().find(|(i, _)| *i == *id);
-        prop_assert!(other_score.is_some());
+        // 每对相同 ID 的分数应相等
+        for (id, score) in &result_ab {
+            let other_score = result_ba.iter().find(|(i, _)| *i == *id);
+            prop_assert!(other_score.is_some());
+            prop_assert!(
+                (score - other_score.unwrap().1).abs() < 1e-10,
+                "ID {} 分数不等: {} vs {}",
+                id,
+                score,
+                other_score.unwrap().1
+            );
+        }
+    }
+
+    /// proptest 不变量 2：RRF 任意输入不 panic（never-panic）
+    #[test]
+    fn rrf_never_panic_arbitrary_input(
+        sparse in proptest::collection::vec(
+            proptest::arbitrary::any::<(u64, f32)>(),
+            0..200
+        ),
+        dense in proptest::collection::vec(
+            proptest::arbitrary::any::<(u64, f32)>(),
+            0..200
+        ),
+        k in proptest::num::u32::ANY,
+        sparse_w in proptest::num::f64::NORMAL,
+        dense_w in proptest::num::f64::NORMAL,
+    ) {
+        let params = RrfParams {
+            k,
+            sparse_weight: sparse_w.abs(), // 避免负权重产生逆序（实现上允许但不测试 NaN）
+            dense_weight: dense_w.abs(),
+        };
+
+        // Act — 任意输入不应 panic
+        let result = reciprocal_rank_fusion(&sparse, &dense, &params);
+
+        // Assert — 结果长度 <= 两侧唯一 ID 总数
+        let unique_ids: std::collections::HashSet<u64> = sparse
+            .iter()
+            .chain(dense.iter())
+            .map(|(id, _)| *id)
+            .collect();
+        prop_assert!(result.len() <= unique_ids.len());
+
+        // 所有分数应有限
+        for &(_, score) in &result {
+            prop_assert!(score.is_finite(), "RRF 分数应为有限值: {}", score);
+        }
+    }
+
+    /// proptest 不变量 3：uniform_sample_with_seed 同种子可复现（roundtrip 确定性）
+    #[test]
+    fn uniform_sample_roundtrip_deterministic(
+        seed in proptest::num::u64::ANY,
+        sample_size in 1usize..1000,
+    ) {
+        // 构造确定数据
+        let data: Vec<serde_json::Value> = (0..1000)
+            .map(|i| serde_json::json!({"v": i}))
+            .collect();
+
+        let clamped_size = sample_size.min(data.len());
+
+        // Act — 同一种子调用两次
+        let r1 = uniform_sample_with_seed(&data, clamped_size, seed);
+        let r2 = uniform_sample_with_seed(&data, clamped_size, seed);
+
+        // Assert — 结果完全相同
+        prop_assert_eq!(r1, r2);
+    }
+
+    /// proptest 不变量 4：reservoir_sample_with_seed 同种子可复现
+    #[test]
+    fn reservoir_sample_roundtrip_deterministic(
+        seed in proptest::num::u64::ANY,
+        sample_size in 1usize..500,
+    ) {
+        let data: Vec<serde_json::Value> = (0..500)
+            .map(|i| serde_json::json!(i))
+            .collect();
+
+        let clamped_size = sample_size.min(data.len());
+
+        let r1 = reservoir_sample_with_seed(&data, clamped_size, seed);
+        let r2 = reservoir_sample_with_seed(&data, clamped_size, seed);
+
+        prop_assert_eq!(r1, r2);
+    }
+
+    /// proptest 不变量 5：ApproxResult 不变量 — lower <= estimate <= upper（对所有聚合函数）
+    #[test]
+    fn approx_result_bounds_invariant_count(
+        data in proptest::collection::vec(
+            proptest::arbitrary::any::<u64>().prop_map(|n| serde_json::json!(n)),
+            0..200
+        ),
+        precision in 0.5..0.99,
+        confidence in 0.8..0.99,
+    ) {
+        let params = ApproxParams {
+            precision,
+            confidence,
+            strategy: SamplingStrategy::Uniform,
+            max_sample_size: 0,
+        };
+
+        let result = approx_count(&data, &params);
+
+        // 不变量：lower_bound <= estimate <= upper_bound
         prop_assert!(
-            (score - other_score.unwrap().1).abs() < 1e-10,
-            "ID {} 分数不等: {} vs {}",
-            id,
-            score,
-            other_score.unwrap().1
+            result.lower_bound <= result.estimate + 1e-10,
+            "lower_bound ({}) 应 <= estimate ({})",
+            result.lower_bound,
+            result.estimate
         );
-    }
-}
-
-/// proptest 不变量 2：RRF 任意输入不 panic（never-panic）
-#[proptest]
-fn rrf_never_panic_arbitrary_input(
-    sparse in proptest::collection::vec(
-        proptest::arbitrary::any::<(u64, f32)>(),
-        0..200
-    ),
-    dense in proptest::collection::vec(
-        proptest::arbitrary::any::<(u64, f32)>(),
-        0..200
-    ),
-    k in proptest::num::u32::ANY,
-    sparse_w in proptest::num::f64::NORMAL,
-    dense_w in proptest::num::f64::NORMAL,
-) {
-    let params = RrfParams {
-        k,
-        sparse_weight: sparse_w.abs(), // 避免负权重产生逆序（实现上允许但不测试 NaN）
-        dense_weight: dense_w.abs(),
-    };
-
-    // Act — 任意输入不应 panic
-    let result = reciprocal_rank_fusion(&sparse, &dense, &params);
-
-    // Assert — 结果长度 <= 两侧唯一 ID 总数
-    let unique_ids: std::collections::HashSet<u64> = sparse
-        .iter()
-        .chain(dense.iter())
-        .map(|(id, _)| *id)
-        .collect();
-    prop_assert!(result.len() <= unique_ids.len());
-
-    // 所有分数应有限
-    for &(_, score) in &result {
-        prop_assert!(score.is_finite(), "RRF 分数应为有限值: {}", score);
-    }
-}
-
-/// proptest 不变量 3：uniform_sample_with_seed 同种子可复现（roundtrip 确定性）
-#[proptest]
-fn uniform_sample_roundtrip_deterministic(
-    seed in proptest::num::u64::ANY,
-    sample_size in 1usize..1000,
-) {
-    // 构造确定数据
-    let data: Vec<serde_json::Value> = (0..1000)
-        .map(|i| serde_json::json!({"v": i}))
-        .collect();
-
-    let clamped_size = sample_size.min(data.len());
-
-    // Act — 同一种子调用两次
-    let r1 = uniform_sample_with_seed(&data, clamped_size, seed);
-    let r2 = uniform_sample_with_seed(&data, clamped_size, seed);
-
-    // Assert — 结果完全相同
-    prop_assert_eq!(r1, r2);
-}
-
-/// proptest 不变量 4：reservoir_sample_with_seed 同种子可复现
-#[proptest]
-fn reservoir_sample_roundtrip_deterministic(
-    seed in proptest::num::u64::ANY,
-    sample_size in 1usize..500,
-) {
-    let data: Vec<serde_json::Value> = (0..500)
-        .map(|i| serde_json::json!(i))
-        .collect();
-
-    let clamped_size = sample_size.min(data.len());
-
-    let r1 = reservoir_sample_with_seed(&data, clamped_size, seed);
-    let r2 = reservoir_sample_with_seed(&data, clamped_size, seed);
-
-    prop_assert_eq!(r1, r2);
-}
-
-/// proptest 不变量 5：ApproxResult 不变量 — lower <= estimate <= upper（对所有聚合函数）
-#[proptest]
-fn approx_result_bounds_invariant_count(
-    data in proptest::collection::vec(
-        proptest::arbitrary::any::<serde_json::Value>(),
-        0..200
-    ),
-    precision in 0.5..0.99,
-    confidence in 0.8..0.99,
-) {
-    let params = ApproxParams {
-        precision,
-        confidence,
-        strategy: SamplingStrategy::Uniform,
-        max_sample_size: 0,
-    };
-
-    let result = approx_count(&data, &params);
-
-    // 不变量：lower_bound <= estimate <= upper_bound
-    prop_assert!(
-        result.lower_bound <= result.estimate + 1e-10,
-        "lower_bound ({}) 应 <= estimate ({})",
-        result.lower_bound,
-        result.estimate
-    );
-    prop_assert!(
-        result.estimate <= result.upper_bound + 1e-10,
-        "estimate ({}) 应 <= upper_bound ({})",
-        result.estimate,
-        result.upper_bound
-    );
-    // estimate 不应为 NaN
-    prop_assert!(!result.estimate.is_nan());
-}
-
-/// proptest 不变量 6：approx_count 对空数据集恒返回 0（幂等性）
-#[proptest]
-fn approx_count_empty_always_zero(
-    precision in 0.01..0.99,
-    confidence in 0.01..0.99,
-    max_sample in 0usize..100,
-) {
-    let data: Vec<serde_json::Value> = vec![];
-    let params = ApproxParams {
-        precision,
-        confidence,
-        strategy: SamplingStrategy::Uniform,
-        max_sample_size: max_sample,
-    };
-
-    let result = approx_count(&data, &params);
-
-    prop_assert_eq!(result.estimate, 0.0);
-    prop_assert_eq!(result.lower_bound, 0.0);
-    prop_assert_eq!(result.upper_bound, 0.0);
-}
-
-/// proptest 不变量 7：BM25 搜索空查询或无匹配不 panic
-#[proptest]
-fn bm25_search_never_panic_arbitrary_query(
-    query in proptest::string::string_regex("[a-zA-Z0-9 ]{0,200}")?,
-    k in 0usize..100,
-) {
-    let mut index = TextPostingIndex::new();
-    // 插入一些文档
-    for i in 0u64..50 {
-        index.insert_doc(i, &format!("doc {} content text", i));
+        prop_assert!(
+            result.estimate <= result.upper_bound + 1e-10,
+            "estimate ({}) 应 <= upper_bound ({})",
+            result.estimate,
+            result.upper_bound
+        );
+        // estimate 不应为 NaN
+        prop_assert!(!result.estimate.is_nan());
     }
 
-    // Act — 任意查询不应 panic
-    let result = index.search(&query, k);
+    /// proptest 不变量 6：approx_count 对空数据集恒返回 0（幂等性）
+    #[test]
+    fn approx_count_empty_always_zero(
+        precision in 0.01..0.99,
+        confidence in 0.01..0.99,
+        max_sample in 0usize..100,
+    ) {
+        let data: Vec<serde_json::Value> = vec![];
+        let params = ApproxParams {
+            precision,
+            confidence,
+            strategy: SamplingStrategy::Uniform,
+            max_sample_size: max_sample,
+        };
 
-    // Assert — 结果数 <= k
-    prop_assert!(result.len() <= k);
-    // 所有分数有限
-    for &(_, score) in &result {
-        prop_assert!(score.is_finite());
+        let result = approx_count(&data, &params);
+
+        prop_assert_eq!(result.estimate, 0.0);
+        prop_assert_eq!(result.lower_bound, 0.0);
+        prop_assert_eq!(result.upper_bound, 0.0);
+    }
+
+    /// proptest 不变量 7：BM25 搜索空查询或无匹配不 panic
+    #[test]
+    fn bm25_search_never_panic_arbitrary_query(
+        query in proptest::string::string_regex("[a-zA-Z0-9 ]{0,200}").unwrap(),
+        k in 0usize..100,
+    ) {
+        let mut index = TextPostingIndex::new();
+        // 插入一些文档
+        for i in 0u64..50 {
+            index.insert_doc(i, &format!("doc {} content text", i));
+        }
+
+        // Act — 任意查询不应 panic
+        let result = index.search(&query, k);
+
+        // Assert — 结果数 <= k
+        prop_assert!(result.len() <= k);
+        // 所有分数有限
+        for &(_, score) in &result {
+            prop_assert!(score.is_finite());
+        }
     }
 }

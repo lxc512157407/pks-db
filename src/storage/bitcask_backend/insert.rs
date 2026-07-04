@@ -106,12 +106,14 @@ impl BitcaskBackend {
                 for (i, &off) in offsets.iter().enumerate() {
                     di.set(rows[i].0, off);
                 }
-                // A76: 批量路径也需为活跃事务保存插入记录快照（rollback 时删除该行）
-                // A63: 传递 txn_id 而非 None，确保事务中的批量插入也能回滚
-                for (key, _row) in rows {
-                    self.save_insert_to_snapshot(table, *key, txn_id)?;
-                }
             }
+        }
+        // A76/A63 修复：保存插入快照必须在 direct-index 块外，确保无 direct index 的表
+        // 也能被事务 rollback 删除（与逐条 insert_row_with_txn_impl 行为一致）。
+        // 此前快照保存被错误地嵌套在 direct-index 检查内，导致无 direct index 的表
+        // （plain schema-less 表）插入不入快照 → rollback 无法回滚这些行。
+        for (key, _row) in rows {
+            self.save_insert_to_snapshot(table, *key, txn_id)?;
         }
         {
             let mut cache = self.record_cache.write();

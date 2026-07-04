@@ -94,7 +94,7 @@ fn test_temp_root() -> PathBuf {
 
 fn open_memory_handle() -> ffi::PksDbHandle {
     let handle = unsafe { ffi::pks_db_open(std::ptr::null(), 0) };
-    assert!(!handle.is_null(), "内存模式 FFI 句柄不应为 null");
+    assert!(handle != 0, "内存模式 FFI 句柄不应为 null");
     handle
 }
 
@@ -506,7 +506,7 @@ fn ffi_open_valid_path_under_pks_tmp_returns_non_null_handle() {
     let handle = unsafe { ffi::pks_db_open(path.as_ptr(), path.len()) };
 
     // Assert
-    assert!(!handle.is_null(), "合法持久化路径应返回非 null 句柄");
+    assert!(handle != 0, "合法持久化路径应返回非 null 句柄");
     unsafe { ffi::pks_db_close(handle) };
 }
 

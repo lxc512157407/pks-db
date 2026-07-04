@@ -66,7 +66,7 @@ impl VectorStore {
         );
 
         let results = match strategy {
-            super::super::hybrid_optimizer::HybridStrategy::PreFilter => {
+            super::super::hybrid_optimizer::HybridStrategy::Pre => {
                 // pre-filter：先过滤出通过的 ID，再搜索
                 let allowed_ids: std::collections::HashSet<u64> = self
                     .metadata
@@ -82,7 +82,7 @@ impl VectorStore {
                     self.router.search_filtered(query, k, id_filter)
                 }
             }
-            super::super::hybrid_optimizer::HybridStrategy::PostFilter => {
+            super::super::hybrid_optimizer::HybridStrategy::Post => {
                 // post-filter：先搜索再过滤（expansion 控制过扫描倍数）
                 let overscan = if expansion > 0 { expansion } else { 3 };
                 let raw_results = self.router.search(query, k * overscan);
@@ -95,7 +95,7 @@ impl VectorStore {
                     .take(k)
                     .collect()
             }
-            super::super::hybrid_optimizer::HybridStrategy::MidFilter => {
+            super::super::hybrid_optimizer::HybridStrategy::Mid => {
                 // FAVOR 路径：搜索中实时剪枝
                 let id_filter = |id: u64| -> bool {
                     let meta_bytes = self.metadata.get(&id).map(|b| b.as_slice()).unwrap_or(&[]);

@@ -52,17 +52,18 @@ impl VectorStore {
             0.0
         };
         let k = result_count.max(1);
-        self.self_learning.feedback_query(
-            query.len(),
-            k,
-            false,
-            0,
-            "search_radius",
-            latency_us,
-            result_count,
-            accuracy,
-            self.len(),
-        );
+        self.self_learning
+            .feedback_query(crate::storage::vector::self_learning::QueryOutcome {
+                dim: query.len(),
+                k,
+                has_filter: false,
+                filter_count: 0,
+                strategy: "search_radius",
+                latency_us,
+                result_count,
+                accuracy,
+                total_vectors: self.len(),
+            });
 
         results
     }

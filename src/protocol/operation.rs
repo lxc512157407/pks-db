@@ -71,6 +71,8 @@ pub enum DsqpOperation {
     // v3.4/v3.5: Auto-Embedding + GraphRAG
     AutoEmbedConfig,
     AutoEmbedStatus,
+    /// 执行文本→向量嵌入（auto_embed 模块三大职责之三：config/status 已接入，本变体接入执行路径）
+    AutoEmbed,
     GraphRagInsert,
     GraphRagSearch,
     GraphRagCommunities,
@@ -155,6 +157,7 @@ impl DsqpOperation {
             "columnar_filter",
             "auto_embed_config",
             "auto_embed_status",
+            "auto_embed",
             "graph_rag_insert",
             "graph_rag_search",
             "graph_rag_communities",
@@ -228,6 +231,7 @@ impl std::fmt::Display for DsqpOperation {
             Self::ColumnarFilter => write!(f, "columnar_filter"),
             Self::AutoEmbedConfig => write!(f, "auto_embed_config"),
             Self::AutoEmbedStatus => write!(f, "auto_embed_status"),
+            Self::AutoEmbed => write!(f, "auto_embed"),
             Self::GraphRagInsert => write!(f, "graph_rag_insert"),
             Self::GraphRagSearch => write!(f, "graph_rag_search"),
             Self::GraphRagCommunities => write!(f, "graph_rag_communities"),

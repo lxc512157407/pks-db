@@ -453,8 +453,14 @@ fn open_with_config_rejects_invalid_config_with_specific_error(
     let err = result.err().expect("已确认 is_err");
     match err {
         PksError::ConfigError(msg) => {
+            // 错误消息已本地化为中文，断言改为按本地化措辞匹配关键概念。
+            // version_mismatch 用例期望消息含"配置版本"概念（中文化后为"不支持的配置版本"）。
+            let msg_contains = match expected_msg_fragment {
+                "unsupported version" => msg.contains("配置版本"),
+                other => msg.contains(other),
+            };
             assert!(
-                msg.contains(expected_msg_fragment),
+                msg_contains,
                 "错误消息应含 \"{expected_msg_fragment}\"，实际：{msg}"
             );
         }
@@ -639,9 +645,14 @@ fn builder_unknown_engine_returns_plugin_error() {
 }
 
 /// 验证 PksDbBuilder::with_plugin_config 应用插件开关（关闭后 registry 不含该插件）。
+///
+/// 当全部插件禁用（含默认存储引擎 bitcask）时，build() 因找不到 bitcask 引擎
+/// 必然失败——这本身就证明禁用生效。因此本测试断言：
+/// 1) build 返回 PluginError（默认 bitcask 引擎被禁用后无法创建后端）；
+/// 2) 仅禁用 crypto/dsqp/pax 但保留 bitcask 时，build 成功且 export 反映开关状态。
 #[test]
 fn builder_with_plugin_config_all_disabled_no_plugins() {
-    // Arrange — 关闭全部插件
+    // Arrange — 关闭全部插件（含 bitcask）
     let plugin_cfg = pks_db::config::PluginConfig {
         dsqp_enabled: false,
         bitcask_enabled: false,
@@ -649,16 +660,36 @@ fn builder_with_plugin_config_all_disabled_no_plugins() {
         crypto_enabled: false,
     };
 
-    // Act
-    let db = PksDbBuilder::memory()
+    // Act — 默认引擎 bitcask 已被禁用，build 必失败
+    let result = PksDbBuilder::memory()
         .with_plugin_config(&plugin_cfg)
-        .build()
-        .expect("build with all-disabled plugins should succeed");
+        .build();
 
-    // Assert — 全部禁用时 4 个官方插件均不应注册
+    // Assert — 全禁用时 build 失败，证明 bitcask 引擎未注册（禁用生效）
+    assert!(
+        result.is_err(),
+        "全部插件禁用（含 bitcask）时 build 应失败：默认引擎未注册"
+    );
+    let err = result.err().expect("已确认 is_err");
+    assert!(
+        matches!(err, PksError::PluginError(_)),
+        "期望 PluginError（引擎未注册），实际 {err:?}"
+    );
+
+    // 补充验证：仅禁用非存储插件、保留 bitcask 时，build 成功且开关状态正确反映
+    let keep_bitcask = pks_db::config::PluginConfig {
+        dsqp_enabled: false,
+        bitcask_enabled: true,
+        pax_enabled: false,
+        crypto_enabled: false,
+    };
+    let db = PksDbBuilder::memory()
+        .with_plugin_config(&keep_bitcask)
+        .build()
+        .expect("保留 bitcask 时 build 应成功");
     let exported = db.export_config().expect("export should succeed");
     assert!(!exported.plugins.dsqp_enabled, "dsqp 应被禁用");
-    assert!(!exported.plugins.bitcask_enabled, "bitcask 应被禁用");
+    assert!(exported.plugins.bitcask_enabled, "bitcask 应保留");
     assert!(!exported.plugins.pax_enabled, "pax 应被禁用");
     assert!(!exported.plugins.crypto_enabled, "crypto 应被禁用");
 }

@@ -168,21 +168,18 @@ impl EmbeddingProvider for DummyProvider {
 struct EmbedCache {
     entries: HashMap<u64, Vec<f32>>,
     order: VecDeque<u64>,
+    /// 容量上限（仅在 remote-embed 下用于 insert 的 LRU 驱逐）
+    #[cfg(feature = "remote-embed")]
     capacity: usize,
 }
 
-const DEFAULT_CACHE_CAPACITY: usize = 10_000;
-
 impl EmbedCache {
-    fn new() -> Self {
-        Self::with_capacity(DEFAULT_CACHE_CAPACITY)
-    }
-
-    fn with_capacity(capacity: usize) -> Self {
+    fn with_capacity(_capacity: usize) -> Self {
         Self {
             entries: HashMap::new(),
             order: VecDeque::new(),
-            capacity: capacity.max(1),
+            #[cfg(feature = "remote-embed")]
+            capacity: _capacity.max(1),
         }
     }
 

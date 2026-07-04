@@ -860,20 +860,29 @@ fn non_storage_plugin_as_storage_engine_returns_none() {
     );
 }
 
-/// PAX 引擎是纯内存列式引擎，create_persistent_backend 应返回 Err。
+/// PAX 引擎在 P6.R16 后具备真实持久化后端（WAL + `.pax` 文件），
+/// create_persistent_backend 对不存在/空目录路径应返回 Ok（空引擎，首次启动场景）。
 #[test]
 fn pax_persistent_backend_returns_error() {
-    // Arrange
+    // Arrange — 使用临时目录，模拟首次启动（路径不存在或为空）
     let plugin = PaxEnginePlugin;
-    let path = Path::new("/tmp/pks_test_pax_should_fail");
+    let tmp = tempfile::tempdir().expect("创建临时目录失败");
+    let path = tmp.path().join("nonexistent.pax");
 
     // Act
-    let result = StorageEnginePlugin::create_persistent_backend(&plugin, path);
+    let result = StorageEnginePlugin::create_persistent_backend(&plugin, &path);
 
-    // Assert — PAX 设计上不支持持久化，必须明确报错而非静默降级
+    // Assert — P6.R16 方案 B：真实持久化后端，空路径应成功返回（空引擎）
     assert!(
-        result.is_err(),
-        "PAX 持久化后端应返回 Err，禁止静默返回内存后端"
+        result.is_ok(),
+        "PAX 持久化后端对空路径应返回 Ok（首次启动空引擎），得到: {:?}",
+        result.err()
+    );
+    let backend = result.unwrap();
+    // 首次启动空引擎：list_tables 应为空
+    assert!(
+        backend.list_tables().unwrap_or_default().is_empty(),
+        "首次启动空 PAX 后端不应有表"
     );
 }
 

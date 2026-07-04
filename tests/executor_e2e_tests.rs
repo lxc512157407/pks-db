@@ -280,12 +280,18 @@ fn delete_all_records_empties_table() {
     insert_user(&handle, "Alice", 30, "a@b.c");
     insert_user(&handle, "Bob", 25, "b@b.c");
 
-    let req = DsqpRequest {
-        operation: DsqpOperation::Delete,
-        table: handle.first_table().to_string(),
-        ..Default::default()
-    };
-    let _resp = handle.db.execute(&req).expect("delete all failed");
+    // EXEC-001 安全修复后：空 filters 的 Delete 会被拒绝（防误删全表）。
+    // 为覆盖"清空整张表"的意图，逐行按 name 过滤删除。
+    for name in ["Alice", "Bob"] {
+        let req = DsqpRequest {
+            operation: DsqpOperation::Delete,
+            table: handle.first_table().to_string(),
+            filters: HashMap::from([("name".into(), json!(name))]),
+            ..Default::default()
+        };
+        let resp = handle.db.execute(&req).expect("delete failed");
+        assert_eq!(resp.status, "success", "按 name 删除应成功");
+    }
 
     let rows = select_all(&handle);
     assert_eq!(rows.len(), 0, "全删后应空表");

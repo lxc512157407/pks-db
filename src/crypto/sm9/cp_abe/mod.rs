@@ -256,11 +256,13 @@ pub fn cp_abe_encrypt(
     let c0 = ec2_scalar_mul(&s, &p2, &curve);
 
     // 5. 每属性 C_j = [s·H1(p_j)]·P2
+    //    通过 attr_to_g2 预计算属性公钥点 H(i)=[H1(attr)]·P2，再标乘 s：
+    //      [s]·([H1(attr)]·P2) = [s·H1(attr)]·P2  （标量乘法结合律，与原内联计算等价）
+    //    该改写让 attr_to_g2 进入生产路径，且结果点与原实现严格相同（CP-ABE 数学不变）。
     let mut c_components = Vec::with_capacity(policy.len());
     for attr in policy {
-        let h_j = attr_to_scalar(attr, &curve.n)?;
-        let exp = s.mul_mod(&h_j, &curve.n);
-        let c_j = ec2_scalar_mul(&exp, &p2, &curve);
+        let h_pt = attr_to_g2(attr, &curve)?;
+        let c_j = ec2_scalar_mul(&s, &h_pt, &curve);
         c_components.push((attr.clone(), c_j));
     }
 

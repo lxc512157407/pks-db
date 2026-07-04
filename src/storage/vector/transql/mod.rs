@@ -1,5 +1,6 @@
 //! 实现成熟度: [Partial]
-mod inference;
+// pub(crate): search_ops.rs 等同 crate 内模块需访问 QueryFeedback
+pub(crate) mod inference;
 /// TranSQL+ 推理引擎的无副作用纯函数辅助集合（相似度、打分、投票、参数构造）。
 mod inference_helpers;
 /// TranSQL+ — 数据库内推理引擎 (SIGMOD 2025 + Google Proxy Model SIGMOD 2026)
@@ -34,7 +35,7 @@ pub mod intent;
 mod rl_tuning;
 
 // 重新导出所有公开类型，确保外部代码不受影响
-pub use inference::TransqlEngine;
+pub use inference::{QueryFeedback, TransqlEngine};
 pub use intent::{
     QueryFeatures, QueryIntent, RerankFeatures, SearchIntentParams, TransqlConfig, TransqlStats,
 };

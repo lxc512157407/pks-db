@@ -449,13 +449,16 @@ fn test_jacobian_add_affine_extreme_coordinates() {
     // BUG-9 验证: 极端坐标值不应导致溢出或 panic
     let (p, _) = curve_params();
 
-    // 构造接近模数的值
-    let max_fp = Fp::new(U256::new(
-        0xFFFFFFFEFFFFFFFF,
-        0xFFFFFFFFFFFFFFFF,
-        0xFFFFFFFFFFFFFFFF,
-        0xFFFFFFFFFFFFFFFF,
-    ), p);
+    // 构造「模数减一」p-1：这是 Fp 中最大的合法（已约简）元素。
+    //
+    // 历史：原测试用字面量 U256(0xFFFFFFFEFFFFFFFF, …全 1…) 构造「接近模数的值」，
+    // 但该值在 word[2]=0xFFFFFFFFFFFFFFFF 处超过 SM2 素数
+    //   p = 0xFFFFFFFE…FFFFFFFF | 0xFFFFFFFF00000000 | …
+    // （p 的 word[2]=0xFFFFFFFF00000000），属**未约简**输入 (>p)。
+    // Fp::new 不做模约简；sm2_modsqr_fused 的 Solinas 进位数学假设输入 < p，
+    // 在 debug_assertions(overflow_checks) 下未约简输入触发 u128 加法溢出 panic。
+    // 正确的极端值是 p-1（最大合法域元素），保留测试意图：极端坐标不 panic。
+    let max_fp = Fp::new(p.sub_mod256(&U256::ONE), p);
 
     let extreme_point = EcPoint {
         x: max_fp,

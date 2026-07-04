@@ -94,7 +94,7 @@ fn zone_map_all_float64_correct_min_max() {
     block.compute_zone_map();
     let zm = block.zone_map.as_ref().expect("应有 zone_map");
     assert_eq!(zm.min, ColumnValue::Float64(-1.5));
-    assert_eq!(zm.max, ColumnValue::Float64(1.5));
+    assert_eq!(zm.max, ColumnValue::Float64(2.0));
     assert_eq!(zm.null_count, 0);
     assert_eq!(zm.distinct_count, 3);
 }

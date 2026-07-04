@@ -233,10 +233,10 @@ fn c_abi_handles_are_isolated() {
 
     // 通过 handle API 创建两个实例
     let handle_a: PksDbHandle = unsafe { pks_db::ffi::pks_db_open(std::ptr::null(), 0) };
-    assert!(!handle_a.is_null(), "handle A 不应为 null");
+    assert!(handle_a != 0, "handle A 不应为 null");
 
     let handle_b: PksDbHandle = unsafe { pks_db::ffi::pks_db_open(std::ptr::null(), 0) };
-    assert!(!handle_b.is_null(), "handle B 不应为 null");
+    assert!(handle_b != 0, "handle B 不应为 null");
     assert_ne!(handle_a, handle_b, "两个 handle 应不同");
 
     // 清理

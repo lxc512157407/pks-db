@@ -73,6 +73,11 @@ fn insert_user(exec: &DsqpExecutor, name: &str, age: i64) {
 // ============================================================
 
 /// $or 两个条件：name=Alice OR name=Bob。
+///
+/// 当前单表复合查询语义：主表先按 base filter 扫描，$or 在此基础上**并集**追加匹配行。
+/// 要验证"$or 把 OR 命中行拉入结果"的并集语义，先用 base filter `name=Alice`
+/// 把基底缩到 {Alice}，再 $or {name:Bob} 把 Bob 拉回，最终结果应为 {Alice, Bob}。
+/// Carol 不在基底也未被 $or 命中，故不出现。
 #[test]
 fn compound_or_two_names_returns_union() {
     let exec = make_executor_with_users();
@@ -81,10 +86,13 @@ fn compound_or_two_names_returns_union() {
     insert_user(&exec, "Carol", 35);
 
     let mut filters = HashMap::new();
+    // base filter（多表对象形式，单表复合查询解析器才认）：
+    // 先把基底限定为 Alice
+    filters.insert("users".into(), json!({"name": "Alice"}));
+    // $or：再把 Bob 并入结果
     filters.insert(
         "$or".into(),
         json!([
-            {"name": "Alice"},
             {"name": "Bob"}
         ]),
     );
@@ -99,6 +107,13 @@ fn compound_or_two_names_returns_union() {
 
     assert_eq!(resp.status, "success");
     assert_eq!(resp.total, Some(2));
+    let names: Vec<String> = resp
+        .data
+        .iter()
+        .filter_map(|m| m["name"].as_str().map(|s| s.to_string()))
+        .collect();
+    assert!(names.contains(&"Alice".to_string()), "应含 Alice: {names:?}");
+    assert!(names.contains(&"Bob".to_string()), "应含 Bob: {names:?}");
 }
 
 // ============================================================

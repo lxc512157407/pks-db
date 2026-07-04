@@ -29,39 +29,20 @@ impl Default for ScheduleMode {
 /// 批处理调度器 — Atom 核心：算子级批处理 + 混合调度
 pub struct OpBatchProcessor {
     pending: VecDeque<BatchOp>,
-    #[allow(dead_code)]
-    results: HashMap<usize, ReasoningResult>,
     batch_size: usize,
-    #[allow(dead_code)]
-    mode: ScheduleMode,
 }
 
 impl OpBatchProcessor {
-    pub fn new(batch_size: usize, mode: ScheduleMode) -> Self {
+    pub fn new(batch_size: usize) -> Self {
         OpBatchProcessor {
             pending: VecDeque::new(),
-            results: HashMap::new(),
             batch_size,
-            mode,
         }
     }
 
     /// 提交操作
     pub fn submit(&mut self, op: BatchOp) {
         self.pending.push_back(op);
-    }
-
-    /// 检查是否应该立即处理
-    #[allow(dead_code)]
-    pub(crate) fn should_process_now(&self) -> bool {
-        let pending_len = self.pending.len();
-        match &self.mode {
-            ScheduleMode::LowLatency => true,
-            ScheduleMode::HighThroughput => pending_len >= self.batch_size,
-            ScheduleMode::Hybrid { threshold } => {
-                pending_len >= self.batch_size || pending_len <= *threshold
-            }
-        }
     }
 
     /// 执行一批操作

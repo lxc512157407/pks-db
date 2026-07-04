@@ -5,7 +5,6 @@
 use super::super::super::big_int::U256;
 use super::super::super::ec::{EcPoint, Sm9Curve};
 use super::super::super::field::{Fp, Fp2, Fp6, Fp12};
-use super::super::g2::EcPoint2;
 
 /// 点倍乘（SM9 曲线 a=0）
 pub(crate) fn ec_double(p: &EcPoint, curve: &Sm9Curve) -> EcPoint {
@@ -140,48 +139,3 @@ pub fn add_and_line(v: &EcPoint, p: &EcPoint, q: &EcPoint, curve: &Sm9Curve) -> 
 //       本块 dead code 已删除（铁律 10：死代码调查）。
 //
 // 算法资料（ψ 嵌入、稀疏线函数系数分解）可从 git 历史找回，作为教学参考。
-
-// ═══════════════════════════════════════════════════════════════
-// GPU 批量运算
-// ═══════════════════════════════════════════════════════════════
-
-/// GPU 批量 SM9 配对
-///
-/// 并行执行 Miller Loop + Final Exponentiation，批量计算多组点的配对值。
-#[cfg(feature = "gpu")]
-#[allow(dead_code)]
-pub fn gpu_batch_pairing(
-    points_p: &[EcPoint],
-    points_q: &[EcPoint],
-    curve: &Sm9Curve,
-) -> Vec<Fp12> {
-    use super::final_exp_mont::final_exponentiation_mont;
-    use super::miller_loop::miller_loop;
-
-    points_p
-        .iter()
-        .zip(points_q.iter())
-        .map(|(p, q)| {
-            let f = miller_loop(p, q, &curve.n, curve);
-            final_exponentiation_mont(&f)
-        })
-        .collect()
-}
-
-/// GPU 批量签名验证
-#[cfg(feature = "gpu")]
-#[allow(dead_code)]
-pub fn gpu_batch_verify(
-    master_public: &EcPoint2,
-    ids: &[&[u8]],
-    messages: &[&[u8]],
-    signatures: &[super::super::sign::Sm9Signature],
-) -> Vec<bool> {
-    ids.iter()
-        .zip(messages.iter())
-        .zip(signatures.iter())
-        .map(|((id, msg), sig)| {
-            super::super::sign::Sm9Signature::verify(master_public, id, msg, sig)
-        })
-        .collect()
-}

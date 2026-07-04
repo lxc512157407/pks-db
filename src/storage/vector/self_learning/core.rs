@@ -7,11 +7,25 @@
 // ========================================================================
 
 use super::drift::{DriftDetector, DriftResult};
+use super::drift_adwin::{AdwinDetector, DdmDetector, DdmLevel};
 use super::es_tune::{ESTuneManager, EarlyStopDecision};
 use super::few_shot::FewShotAdapter;
 use super::query_plan::QueryPlanLearner;
 use super::unified::{LearningTask, TaskInput, UnifiedLearner};
 use super::workload::{TuningRecommendation, WorkloadProfile, WorkloadTuner};
+
+/// 一次查询执行的反馈指标（feedback_query 的入参聚合）
+pub struct QueryOutcome<'a> {
+    pub dim: usize,
+    pub k: usize,
+    pub has_filter: bool,
+    pub filter_count: usize,
+    pub strategy: &'a str,
+    pub latency_us: u64,
+    pub result_count: usize,
+    pub accuracy: f32,
+    pub total_vectors: usize,
+}
 
 /// 自学习引擎（统一管理 6 个模块）
 pub struct SelfLearningEngine {
@@ -22,6 +36,10 @@ pub struct SelfLearningEngine {
     pub unified_learner: UnifiedLearner,
     pub few_shot: FewShotAdapter,
     pub lethe: super::super::ensemble_bloom::LetheContinualLearner,
+    /// ADWIN 自适应窗口漂移检测器（与 drift_detector 共同投票，铁律 13 真实接入）
+    pub adwin: AdwinDetector,
+    /// DDM 错误率漂移检测器（与 drift_detector 共同投票）
+    pub ddm: DdmDetector,
     cached_few_shot_pred: f32,
     feedback_counter: u64,
 }
@@ -36,6 +54,8 @@ impl Default for SelfLearningEngine {
             unified_learner: UnifiedLearner::new(),
             few_shot: FewShotAdapter::new(),
             lethe: super::super::ensemble_bloom::LetheContinualLearner::new(),
+            adwin: AdwinDetector::new(),
+            ddm: DdmDetector::new(),
             cached_few_shot_pred: 0.0,
             feedback_counter: 0,
         }
@@ -53,19 +73,18 @@ impl SelfLearningEngine {
     /// 查询执行后的统一反馈入口
     ///
     /// 一次性将执行结果反馈给所有 6 个学习模块
-    #[allow(clippy::too_many_arguments)]
-    pub fn feedback_query(
-        &mut self,
-        dim: usize,
-        k: usize,
-        has_filter: bool,
-        filter_count: usize,
-        strategy: &str,
-        latency_us: u64,
-        result_count: usize,
-        accuracy: f32,
-        total_vectors: usize,
-    ) {
+    pub fn feedback_query(&mut self, outcome: QueryOutcome) {
+        let QueryOutcome {
+            dim,
+            k,
+            has_filter,
+            filter_count,
+            strategy,
+            latency_us,
+            result_count,
+            accuracy,
+            total_vectors,
+        } = outcome;
         // H23/SL2: 每 16 次查询才执行一次完整 7 模块推理
         self.feedback_counter += 1;
         const FEEDBACK_SAMPLE_INTERVAL: u64 = 16;
@@ -95,7 +114,9 @@ impl SelfLearningEngine {
         ];
         self.feedback_drift(accuracy, latency_us, total_vectors);
         self.feedback_workload(dim, k, has_filter, filter_count, total_vectors, latency_us);
-        self.feedback_unified(&features, accuracy);
+        self.feedback_unified(
+            dim, k, latency_us, result_count, accuracy, total_vectors, has_filter, filter_count,
+        );
         self.feedback_lethe(dim, k, &features, accuracy);
         self.feedback_estune(dim, k, has_filter, filter_count, accuracy);
         let fs_pred = self.feedback_few_shot(&features, accuracy);
@@ -143,7 +164,25 @@ impl SelfLearningEngine {
             tracing::debug!(task_id = %task_id, lethe_prediction = pred, "lethe prior signal");
         }
 
-        recommendation
+        // EWMA 投票：捕捉近期性能变化趋势。best_latency 只看历史最优（可能已过时），
+        // EWMA 对近期反馈更敏感。当二者推荐不同策略时，说明原最优策略近期正在退化，
+        // 此时优先采用 EWMA 推荐的策略（加法式融合，不删除 best_latency 路径）。
+        let ewma_rec = self.query_learner.recommend_strategy_ewma(fp);
+        let final_rec = match (&recommendation, &ewma_rec) {
+            (Some((best_name, _best_us)), Some((ewma_name, ewma_lat))) if best_name != ewma_name => {
+                tracing::info!(
+                    fp,
+                    best_latency_pick = %best_name,
+                    ewma_pick = %ewma_name,
+                    ewma_latency_us = ewma_lat,
+                    "SEFRQO: best_latency 与 EWMA 分歧，采用 EWMA（近期趋势）"
+                );
+                Some((ewma_name.clone(), *ewma_lat as u64))
+            }
+            _ => recommendation,
+        };
+
+        final_rec
     }
 
     /// 为工作负载推荐参数
@@ -192,9 +231,43 @@ impl SelfLearningEngine {
 
 impl SelfLearningEngine {
     fn feedback_drift(&mut self, accuracy: f32, latency_us: u64, total_vectors: usize) {
+        // 既有的自定义窗口漂移检测器（保留，工作正常）
         self.drift_detector.record_accuracy(accuracy);
         self.drift_detector.record_latency(latency_us);
         self.drift_detector.record_data_size(total_vectors);
+
+        // ADWIN（Bifet & Gavaldà 2007）：把准确率作为 [0,1] 观测流喂入；
+        // 检测到分布突变时，向既有 DriftDetector 注入一次低准确率样本以放大
+        // 信号（让 check_drift() 的下游动作被触发），并记录审计日志。
+        let adwin_drift = self.adwin.add(accuracy as f64);
+        if adwin_drift {
+            self.drift_detector.record_accuracy(0.3);
+            tracing::warn!(
+                adwin_drift_count = self.adwin.drift_count(),
+                adwin_window_mean = self.adwin.window_mean(),
+                "ADWIN 检测到准确率分布突变（已与 DriftDetector 融合投票）"
+            );
+        }
+
+        // DDM（Gama et al. 2004）：以 accuracy < 0.5 视作一次分类错误。
+        // Warning 级别仅记录趋势；Drift 级别同样向 DriftDetector 注入低准确率样本。
+        let is_error = accuracy < 0.5;
+        match self.ddm.add(is_error) {
+            DdmLevel::Drift => {
+                self.drift_detector.record_accuracy(0.3);
+                tracing::warn!(
+                    ddm_level = %"Drift",
+                    "DDM 检测到错误率漂移（已与 DriftDetector 融合投票）"
+                );
+            }
+            DdmLevel::Warning => {
+                tracing::debug!(
+                    ddm_level = %"Warning",
+                    "DDM 警告：错误率可能即将漂移"
+                );
+            }
+            DdmLevel::Stable => {}
+        }
     }
 
     fn feedback_workload(
@@ -222,10 +295,32 @@ impl SelfLearningEngine {
             .record_result(profile, TuningRecommendation::default(), latency_us);
     }
 
-    fn feedback_unified(&mut self, features: &[f32], accuracy: f32) {
+    fn feedback_unified(
+        &mut self,
+        dim: usize,
+        k: usize,
+        latency_us: u64,
+        result_count: usize,
+        accuracy: f32,
+        total_vectors: usize,
+        has_filter: bool,
+        filter_count: usize,
+    ) {
+        // Gen-DBA 统一编码器：将异构数据库指标归一化为 8 维特征向量，
+        // 供 shared_weights + task_weights 使用。取代之前手写的字面量特征。
+        let encoded = UnifiedLearner::encode_task(
+            dim,
+            k,
+            latency_us,
+            result_count,
+            accuracy,
+            total_vectors,
+            has_filter,
+            filter_count,
+        );
         let task_input = TaskInput {
             task: LearningTask::QueryClassification,
-            features: features.to_vec(),
+            features: encoded,
         };
         self.unified_learner.learn(&task_input, accuracy);
 

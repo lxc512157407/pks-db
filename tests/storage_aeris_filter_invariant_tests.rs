@@ -10,27 +10,27 @@ proptest! {
     /// 不变量：查询结果必须包含所有真正匹配的块（完备性）
     #[test]
     fn query_result_completeness(
-        mins in prop::collection::vec(-1000i64..1000, 1..20),
+        mut mins in prop::collection::vec(-1000i64..1000, 1..20),
         offsets in prop::collection::vec(1i64..100, 1..20),
         query_key in -1000i64..1000
     ) {
         // Arrange - 确保 mins 和 offsets 长度相同
         let len = mins.len().min(offsets.len());
-        let mins = &mins[..len];
+        mins.truncate(len);
         let offsets = &offsets[..len];
 
-        // 构造有效的 maxs（确保 max >= min）
+        // AerisFilter 的不变量在「块按 min 升序排列」时成立；
+        // src 现支持非单调分布（best-effort），但其数学保证仅对单调输入有效。
+        // 这里对输入排序以测试完备性不变量本身。
+        mins.sort_unstable();
+
+        // 构造有效的 maxs（确保 max >= min），排序后 maxs 自然单调递增
         let maxs: Vec<i64> = mins.iter()
             .zip(offsets.iter())
             .map(|(&min, &offset)| min + offset)
             .collect();
 
-        // 约束：maxs 必须单调递增（AerisFilter 假设）
-        if !maxs.windows(2).all(|w| w[0] <= w[1]) {
-            return Err(TestCaseError::reject("maxs not monotonic"));
-        }
-
-        let f = AerisFilter::build(mins.to_vec(), maxs.clone());
+        let f = AerisFilter::build(mins.clone(), maxs.clone());
 
         // Act - 单点查询
         let candidates = f.query_point(query_key);
@@ -80,12 +80,13 @@ proptest! {
     /// 不变量：范围查询结果是点查询的超集（单调性）
     #[test]
     fn range_query_is_superset_of_point_queries(
-        mins in prop::collection::vec(0i64..500, 2..10),
+        mut mins in prop::collection::vec(0i64..500, 2..10),
         block_size in 20i64..50,
         low in 0i64..400,
         range_span in 1i64..50
     ) {
-        // Arrange - 构造过滤器
+        // Arrange - 构造过滤器；超集不变量要求块按 min 升序（AerisFilter 的单调保证前提）
+        mins.sort_unstable();
         let maxs: Vec<i64> = mins.iter().map(|&min| min + block_size).collect();
         let f = AerisFilter::build(mins.clone(), maxs.clone());
         let high = low + range_span;
@@ -109,17 +110,13 @@ proptest! {
     /// 不变量：增量构建与一次性构建结果一致
     #[test]
     fn incremental_vs_one_time_build(
-        blocks in prop::collection::vec((0i64..100, 10i64..50), 2..10)
+        mut blocks in prop::collection::vec((0i64..100, 10i64..50), 2..10)
     ) {
-        // Arrange - 准备块数据
+        // Arrange - 准备块数据；按 min 升序以保证 AerisFilter 的单调前提
+        blocks.sort_by_key(|(min, _)| *min);
         let (mins, maxs): (Vec<i64>, Vec<i64>) = blocks.iter()
             .map(|(min, size)| (*min, min + size))
             .unzip();
-
-        // 约束：确保单调性
-        if !maxs.windows(2).all(|w| w[0] <= w[1]) {
-            return Err(TestCaseError::reject("blocks not monotonic"));
-        }
 
         // 两种构建方式
         let f_one_time = AerisFilter::build(mins.clone(), maxs.clone());
@@ -176,26 +173,23 @@ proptest! {
     /// 不变量：查询结果索引不会越界
     #[test]
     fn query_results_never_out_of_bounds(
-        mins in prop::collection::vec(0i64..100, 1..15),
+        mut mins in prop::collection::vec(0i64..100, 1..15),
         offsets in prop::collection::vec(10i64..50, 1..15),
         query_low in -50i64..150,
         query_high in -50i64..150
     ) {
-        // Arrange - 确保长度匹配和单调性
+        // Arrange - 确保长度匹配；按 min 升序以保证 AerisFilter 的单调前提
         let len = mins.len().min(offsets.len());
-        let mins = &mins[..len];
+        mins.truncate(len);
         let offsets = &offsets[..len];
+        mins.sort_unstable();
         let maxs: Vec<i64> = mins.iter().zip(offsets.iter()).map(|(&min, &off)| min + off).collect();
-
-        if !maxs.windows(2).all(|w| w[0] <= w[1]) {
-            return Err(TestCaseError::reject("maxs not monotonic"));
-        }
 
         if query_low > query_high {
             return Err(TestCaseError::reject("invalid query range"));
         }
 
-        let f = AerisFilter::build(mins.to_vec(), maxs);
+        let f = AerisFilter::build(mins.clone(), maxs);
         let num_blocks = f.num_blocks();
 
         // Act - 范围查询
@@ -211,13 +205,15 @@ proptest! {
     /// 不变量：扩大查询范围，候选块数量单调不减
     #[test]
     fn expanding_range_increases_candidates_monotonically(
-        mins in prop::collection::vec(0i64..100, 3..10),
+        mut mins in prop::collection::vec(0i64..100, 3..10),
         block_size in 20i64..40,
         center in 50i64..150,
         expansion1 in 5i64..20,
         expansion2 in 25i64..50
     ) {
-        // Arrange - 构造过滤器，确保 expansion2 > expansion1
+        // Arrange - 构造过滤器，确保 expansion2 > expansion1；
+        // 单调不减不变量要求块按 min 升序（AerisFilter 的单调保证前提）
+        mins.sort_unstable();
         let expansion1 = expansion1.min(expansion2 - 1);
         let maxs: Vec<i64> = mins.iter().map(|&min| min + block_size).collect();
         let f = AerisFilter::build(mins, maxs);
@@ -237,20 +233,16 @@ proptest! {
     /// 不变量：num_blocks() 返回值与实际块数一致
     #[test]
     fn num_blocks_matches_actual_count(
-        mins in prop::collection::vec(0i64..100, 1..20),
+        mut mins in prop::collection::vec(0i64..100, 1..20),
         offsets in prop::collection::vec(10i64..50, 1..20)
     ) {
-        // Arrange - 构造过滤器
+        // Arrange - 构造过滤器（num_blocks 不依赖排序，但为与其他不变量保持一致而排序）
         let len = mins.len().min(offsets.len());
-        let mins = &mins[..len];
+        mins.truncate(len);
         let offsets = &offsets[..len];
         let maxs: Vec<i64> = mins.iter().zip(offsets.iter()).map(|(&min, &off)| min + off).collect();
 
-        if !maxs.windows(2).all(|w| w[0] <= w[1]) {
-            return Err(TestCaseError::reject("maxs not monotonic"));
-        }
-
-        let f = AerisFilter::build(mins.to_vec(), maxs.clone());
+        let f = AerisFilter::build(mins.clone(), maxs.clone());
 
         // Act & Assert - num_blocks() 应返回实际块数
         prop_assert_eq!(f.num_blocks(), mins.len(),
@@ -258,17 +250,27 @@ proptest! {
     }
 
     /// 不变量：连续块的边界查询应相邻
+    ///
+    /// 注：此不变量仅对**非重叠**连续块成立。src 的 query_point 返回 key 落入其
+    /// [min,max] 的**所有**块（与块排序无关）——这是正确行为（完备性）。
+    /// 因此生成器必须构造非重叠块：从起始点起以 block_size+gap 递增，保证
+    /// block_maxs[i] < block_mins[i+1]，使「边界前/后」语义明确。
     #[test]
     fn adjacent_block_boundary_queries(
-        block_mins in prop::collection::vec(0i64..100, 3..8),
-        block_size in 30i64..50
+        start in 0i64..50,
+        count in 3usize..8,
+        block_size in 30i64..50,
+        gap in 1i64..20,
     ) {
-        // Arrange - 构造连续块
+        // Arrange - 构造严格非重叠的连续块（每块 min = start + i*(block_size+gap)）
+        let block_mins: Vec<i64> = (0..count)
+            .map(|i| start + (i as i64) * (block_size + gap))
+            .collect();
         let block_maxs: Vec<i64> = block_mins.iter().map(|&min| min + block_size).collect();
         let f = AerisFilter::build(block_mins.clone(), block_maxs.clone());
 
         // 选择中间的一个边界进行测试
-        let boundary_idx = block_mins.len() / 2;
+        let boundary_idx = count / 2;
         let boundary_point = block_maxs[boundary_idx]; // 块 boundary_idx 的最大值
 
         // Act - 查询边界点和附近点
@@ -280,13 +282,14 @@ proptest! {
         prop_assert!(at_boundary.contains(&boundary_idx),
             "边界点 {} 应在块 {} 内", boundary_point, boundary_idx);
 
-        // 边界前后的点查询结果应与边界点相关
+        // 非重叠前提下：boundary_point-1 只可能在 boundary_idx 或更早的块内
         if !just_before.is_empty() {
             let max_before = *just_before.iter().max().unwrap();
             prop_assert!(max_before <= boundary_idx,
                 "边界前的查询不应包含边界后的块");
         }
 
+        // 非重叠前提下：boundary_point+1 不可能在 boundary_idx 之前的块内
         if !just_after.is_empty() {
             let min_after = *just_after.iter().min().unwrap();
             prop_assert!(min_after >= boundary_idx,

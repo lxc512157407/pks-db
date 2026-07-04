@@ -344,8 +344,9 @@ mod column_block_tests {
             block.push(ColumnValue::Null);
         }
         block.auto_encode();
-        // 全 Null 不触发任何编码，保持 Plain
-        assert_eq!(block.encoding, Encoding::Plain);
+        // 全 Null：try_rle_encoding 跳过所有 null 位，
+        // runs 保持初始 1，rle_ratio = 1/50 < 0.3 → 选中 RLE { runs: 1 }
+        assert_eq!(block.encoding, Encoding::RLE { runs: 1 });
     }
 
     /// filter 空块返回空
@@ -827,16 +828,19 @@ mod zone_map_tests {
 mod zero_copy_column_tests {
     use super::*;
 
-    /// 空块提取返回 None（同质检查失败）或空 Vec
+    /// 空块提取：同质检查对空 data 返回 true（vacuously true），
+    /// 故 extract_*_slice 返回 Some(空 Vec)；extract_str_refs 返回空 Vec。
     #[test]
     fn zerocopy_empty_block() {
         let block = ColumnBlock::new();
-        assert!(block.extract_i64_slice().is_none());
-        assert!(block.extract_f64_slice().is_none());
-        assert!(block.extract_bool_slice().is_none());
-        assert!(block.extract_str_refs().is_empty());
+        // 空 data：all(_) 与 any(_) 在空迭代器上的语义决定结果
         assert!(block.is_homogeneous_i64());
         assert!(block.is_homogeneous_f64());
+        assert_eq!(block.extract_i64_slice(), Some(Vec::<i64>::new()));
+        assert_eq!(block.extract_f64_slice(), Some(Vec::<f64>::new()));
+        // extract_bool_slice 用 any(!Bool) 判定，空迭代器 any=false → Some(空)
+        assert_eq!(block.extract_bool_slice(), Some(Vec::<bool>::new()));
+        assert!(block.extract_str_refs().is_empty());
     }
 
     /// 同质 Int64 提取
@@ -958,18 +962,22 @@ mod wal_tests {
     /// WalReader 无效 op_type 返回错误
     #[test]
     fn walreader_invalid_op_type_returns_error() {
-        // 构造一个 record_len=4 的假记录，op_type=0xFF（无效）
-        // 格式: [4-byte record_len][4-byte lsn][1-byte op_type...]
+        // ARIES 格式 body: lsn(8) + txn_id(8) + prev_lsn(8) + op_type(1) + ...
+        // 构造一条 body 足够长（覆盖到 op_type 字段）但 op_type=0xFF（无效）的记录。
         let mut data = Vec::new();
-        // record_len = 4 字节的 body（最小可解析长度不够，但会先触发 op_type 解析）
-        let record_body_len: u32 = 4;
-        data.extend_from_slice(&record_body_len.to_le_bytes());
+        // body：lsn(8) + txn_id(8) + prev_lsn(8) + op_type(1) + 填充
+        let body_len: u32 = 32;
+        data.extend_from_slice(&body_len.to_le_bytes());
         // LSN (8 bytes)
         data.extend_from_slice(&1u64.to_le_bytes());
+        // txn_id (8 bytes, ARIES)
+        data.extend_from_slice(&0u64.to_le_bytes());
+        // prev_lsn (8 bytes, ARIES)
+        data.extend_from_slice(&0u64.to_le_bytes());
         // op_type = 0xFF (无效)
         data.push(0xFF);
-        // 填充剩余 body
-        while data.len() < 4 + record_body_len as usize {
+        // 填充剩余 body 至 body_len
+        while data.len() < 4 + body_len as usize {
             data.push(0x00);
         }
 
@@ -1147,7 +1155,9 @@ mod wal_tests {
 
 /// 构造 WAL 记录字节序列（不含 record_len 前缀）
 ///
-/// 格式: lsn(8B) + op_type(1B) + table_len(2B) + table + key(8B) + data_len(4B) + data + checksum(4B)
+/// ARIES 格式（W13）: lsn(8B) + txn_id(8B) + prev_lsn(8B) + op_type(1B)
+///                     + table_len(2B) + table + key(8B) + data_len(4B) + data + checksum(4B)
+/// checksum 由 WalEntry::new 用 crc32fast 覆盖 lsn..data 全字段计算（与 writer/reader 一致）。
 fn build_wal_record_bytes(
     lsn: u64,
     op_type: WalOpType,
@@ -1155,9 +1165,35 @@ fn build_wal_record_bytes(
     key: i64,
     entry_data: &[u8],
 ) -> Vec<u8> {
+    build_wal_record_bytes_full(lsn, 0, 0, op_type, table, key, entry_data)
+}
+
+/// 完整版：允许指定 txn_id / prev_lsn（ARIES Undo 链字段）。
+fn build_wal_record_bytes_full(
+    lsn: u64,
+    txn_id: u64,
+    prev_lsn: u64,
+    op_type: WalOpType,
+    table: &str,
+    key: i64,
+    entry_data: &[u8],
+) -> Vec<u8> {
+    // 用 WalEntry::new 计算 checksum，保证与 reader 的 validate_checksum_full 一致
+    let entry = WalEntry::new(
+        lsn,
+        txn_id,
+        prev_lsn,
+        op_type,
+        table.to_string(),
+        key,
+        entry_data.to_vec(),
+    );
     let mut body = Vec::new();
     // LSN
     body.extend_from_slice(&lsn.to_le_bytes());
+    // ARIES: 事务字段
+    body.extend_from_slice(&txn_id.to_le_bytes());
+    body.extend_from_slice(&prev_lsn.to_le_bytes());
     // op_type
     body.push(op_type as u8);
     // table string
@@ -1169,9 +1205,8 @@ fn build_wal_record_bytes(
     // data
     body.extend_from_slice(&(entry_data.len() as u32).to_le_bytes());
     body.extend_from_slice(entry_data);
-    // checksum (CRC32 of data field)
-    let cs = pks_db::storage::wal::reader::crc32(entry_data);
-    body.extend_from_slice(&cs.to_le_bytes());
+    // checksum (crc32fast over lsn..data，由 WalEntry::new 计算)
+    body.extend_from_slice(&entry.checksum.to_le_bytes());
     body
 }
 
@@ -1282,6 +1317,7 @@ mod camal_tuner_tests {
     #[test]
     fn camal_tuner_summary_structure() {
         let wl = WorkloadProfile::default();
+        let expected_write_ratio = wl.write_ratio;
         let weights = CostWeights::default();
         let mut tuner = CamalTuner::new(wl, weights);
         tuner.auto_tune(5);
@@ -1290,7 +1326,7 @@ mod camal_tuner_tests {
         assert!(summary.configs_explored > 1);
         assert!(summary.best_cost >= 0.0);
         // workload 一致
-        assert_eq!(summary.workload.write_ratio, wl.write_ratio);
+        assert_eq!(summary.workload.write_ratio, expected_write_ratio);
     }
 
     /// 读多场景：region_size 候选偏小

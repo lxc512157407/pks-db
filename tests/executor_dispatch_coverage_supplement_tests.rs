@@ -58,11 +58,12 @@ fn backup_with_confirm_true_passes_check() {
     let db = make_db();
 
     // Act — 用合法 confirm 值 "true" + 合法 backup_path
+    // PROTO-002：backup_path 必须为相对路径（拒绝绝对路径/驱动器前缀）
     let resp = db
         .execute(&DsqpRequest {
             operation: DsqpOperation::Backup,
             confirm: Some("true".into()),
-            backup_path: Some("F:/datachain/pks-db/target-amh/tmp/dispatch-true-bk.pksb".into()),
+            backup_path: Some("target-amh/tmp/dispatch-true-bk.pksb".into()),
             ..Default::default()
         })
         .expect("confirm=true 应越过确认关卡执行");
@@ -87,7 +88,7 @@ fn backup_with_confirm_keyword_passes_check() {
         .execute(&DsqpRequest {
             operation: DsqpOperation::Backup,
             confirm: Some("confirm".into()),
-            backup_path: Some("F:/datachain/pks-db/target-amh/tmp/dispatch-kw-bk.pksb".into()),
+            backup_path: Some("target-amh/tmp/dispatch-kw-bk.pksb".into()),
             ..Default::default()
         })
         .expect("confirm=confirm 应越过确认关卡");
@@ -112,7 +113,7 @@ fn backup_with_confirm_one_passes_check() {
         .execute(&DsqpRequest {
             operation: DsqpOperation::Backup,
             confirm: Some("1".into()),
-            backup_path: Some("F:/datachain/pks-db/target-amh/tmp/dispatch-one-bk.pksb".into()),
+            backup_path: Some("target-amh/tmp/dispatch-one-bk.pksb".into()),
             ..Default::default()
         })
         .expect("confirm=1 应越过确认关卡");

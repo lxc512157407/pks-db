@@ -154,7 +154,16 @@ fn vectorized_join_inner_basic() {
 
     let filters = HashMap::new();
     let result = executor.execute_vectorized_join(
-        &main, &target, "id", "id", "dept", None, &filters, false,
+        &main,
+        &target,
+        &pks_db::executor::JoinSpec {
+            join_key: "id",
+            target_key: "id",
+            target_prefix: "dept",
+            target_fields: None,
+            target_filters: &filters,
+            is_left_join: false,
+        },
     );
 
     assert_eq!(result.len(), 2);
@@ -170,7 +179,16 @@ fn vectorized_join_left_with_nulls() {
 
     let filters = HashMap::new();
     let result = executor.execute_vectorized_join(
-        &main, &target, "id", "id", "dept", None, &filters, true,
+        &main,
+        &target,
+        &pks_db::executor::JoinSpec {
+            join_key: "id",
+            target_key: "id",
+            target_prefix: "dept",
+            target_fields: None,
+            target_filters: &filters,
+            is_left_join: true,
+        },
     );
 
     assert_eq!(result.len(), 3);
@@ -191,7 +209,16 @@ fn vectorized_join_with_target_filters() {
     filters.insert("active".to_string(), json!(true));
 
     let result = executor.execute_vectorized_join(
-        &main, &target, "id", "id", "dept", None, &filters, false,
+        &main,
+        &target,
+        &pks_db::executor::JoinSpec {
+            join_key: "id",
+            target_key: "id",
+            target_prefix: "dept",
+            target_fields: None,
+            target_filters: &filters,
+            is_left_join: false,
+        },
     );
 
     assert_eq!(result.len(), 1);

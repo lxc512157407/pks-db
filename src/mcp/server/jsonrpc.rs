@@ -6,8 +6,6 @@ use serde_json::Value;
 /// JSON-RPC 2.0 请求
 #[derive(Debug, Deserialize)]
 pub struct JsonRpcRequest {
-    #[allow(dead_code)]
-    pub jsonrpc: String,
     pub id: Option<Value>,
     pub method: String,
     pub params: Option<Value>,

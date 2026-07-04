@@ -193,7 +193,10 @@ fn executor_delete_updates_zset_cardinality() {
         ..Default::default()
     }).expect("创建表应成功");
 
-    // 插入 2 条
+    // 插入 2 条。注意：执行器会以 AUTO_ID 生成代理主键并覆写 "id" 字段
+    // （见 src/executor/insert.rs），因此删除时必须用插入响应里返回的真实 id，
+    // 否则 filter "id"=<原值> 匹配不到任何行，ZSet 不会被更新。
+    let mut inserted_ids: Vec<i64> = Vec::new();
     for i in 0..2 {
         let req = DsqpRequest {
             operation: DsqpOperation::Insert,
@@ -201,12 +204,17 @@ fn executor_delete_updates_zset_cardinality() {
             data: json!({"id": i, "val": format!("v{i}")}),
             ..Default::default()
         };
-        db.execute(&req).expect("插入应成功");
+        let resp = db.execute(&req).expect("插入应成功");
+        let id = resp.data[0]
+            .get("id")
+            .and_then(|v| v.as_i64())
+            .expect("插入响应应包含自动生成的 id");
+        inserted_ids.push(id);
     }
 
-    // 删除 1 条
+    // 删除 1 条（用插入响应返回的真实代理主键）
     let mut del_filters = std::collections::HashMap::new();
-    del_filters.insert("id".to_string(), json!(0));
+    del_filters.insert("id".to_string(), json!(inserted_ids[0]));
     let del_req = DsqpRequest {
         operation: DsqpOperation::Delete,
         table: "del_test".into(),

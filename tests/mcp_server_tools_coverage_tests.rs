@@ -8,6 +8,7 @@
 use pks_db::PksDb;
 use pks_db::mcp::McpServer;
 use serde_json::json;
+use serial_test::serial;
 
 fn make_server() -> McpServer {
     let db = PksDb::open_memory().expect("open_memory 失败");
@@ -279,6 +280,7 @@ fn v2_watch_with_stop_action() {
 // ═══════════════════════════════════════════════════════════════════════
 
 #[test]
+#[serial]
 fn v2_allowed_ops_whitelist_rejects() {
     // 安全：白名单外操作应被拒绝（不依赖 executor）
     unsafe {
@@ -298,6 +300,7 @@ fn v2_allowed_ops_whitelist_rejects() {
 }
 
 #[test]
+#[serial]
 fn v2_allowed_ops_empty_string_allows_all() {
     unsafe {
         std::env::set_var("PKS_MCP_ALLOWED_OPS", "");

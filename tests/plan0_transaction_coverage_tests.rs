@@ -33,15 +33,28 @@ struct RecordSpec {
 }
 
 /// 按 WAL 物理格式编码一条完整记录（含正确 CRC32 checksum）。
-/// 布局：record_len(4) + lsn(8) + op(1) + table_len(2) + table(N)
-///       + key(8) + data_len(4) + data(N) + checksum(4)
+/// ARIES 布局：record_len(4) + lsn(8) + txn_id(8) + prev_lsn(8) + op(1)
+///   + table_len(2) + table(N) + key(8) + data_len(4) + data(N) + checksum(4)
 fn encode_record(spec: &RecordSpec) -> Vec<u8> {
     let table_bytes = spec.table.as_bytes();
-    let record_len: u32 = 8 + 1 + 2 + table_bytes.len() as u32 + 8 + 4 + spec.data.len() as u32 + 4;
-    let checksum = crc32(&spec.data);
+    let record_len: u32 =
+        8 + 8 + 8 + 1 + 2 + table_bytes.len() as u32 + 8 + 4 + spec.data.len() as u32 + 4;
+    // 全字段 checksum（lsn=1, txn_id=prev_lsn=0；CRC-32/ISO-HDLC 单次拼接 == crc32fast 流式）
+    let mut cksum_input = Vec::new();
+    cksum_input.extend_from_slice(&1u64.to_le_bytes()); // lsn=1
+    cksum_input.extend_from_slice(&0u64.to_le_bytes()); // txn_id
+    cksum_input.extend_from_slice(&0u64.to_le_bytes()); // prev_lsn
+    cksum_input.push(spec.op_byte);
+    cksum_input.extend_from_slice(table_bytes);
+    cksum_input.extend_from_slice(&spec.key.to_le_bytes());
+    cksum_input.extend_from_slice(&spec.data);
+    let checksum = crc32(&cksum_input);
+
     let mut buf = Vec::with_capacity(4 + record_len as usize);
     buf.extend_from_slice(&record_len.to_le_bytes());
     buf.extend_from_slice(&1u64.to_le_bytes()); // 固定 lsn=1（解码测试不依赖具体值）
+    buf.extend_from_slice(&0u64.to_le_bytes()); // txn_id
+    buf.extend_from_slice(&0u64.to_le_bytes()); // prev_lsn
     buf.push(spec.op_byte);
     buf.extend_from_slice(&(table_bytes.len() as u16).to_le_bytes());
     buf.extend_from_slice(table_bytes);
@@ -87,14 +100,7 @@ fn wal_replay_round_trip_preserves_all_op_types() {
     ];
     let mut expected: Vec<(WalOpType, u64, i64, Vec<u8>)> = Vec::new();
     for (op, key, data) in &cases {
-        let entry = WalEntry {
-            lsn: 0,
-            op_type: *op,
-            table: "replay_tbl".to_string(),
-            key: *key,
-            data: data.clone(),
-            checksum: 0,
-        };
+        let entry = WalEntry::new(0, 0, 0, *op, "replay_tbl".to_string(), *key, data.clone());
         // write 内部会覆盖 lsn/checksum，返回真实分配的 lsn
         let lsn = wal.write(entry).expect("WAL 写入失败");
         expected.push((*op, lsn, *key, data.clone()));
@@ -124,11 +130,12 @@ fn wal_replay_round_trip_preserves_all_op_types() {
 // 注：plan0_txn_coverage_tests.rs 已覆盖 op=99；此处补测边界值 0/6/255。
 // ============================================================================
 
-/// 用非法 op type（0=低于下界、6=刚超上界、255=u8 上界）构造记录，
+/// 用非法 op type（8=刚超 ARIES 上界 7、255=u8 上界）构造记录，
 /// WalReader 应返回 InvalidData 错误而非 panic 或静默跳过。
+/// 注：W13 后合法范围为 0..=7（Begin/Insert/Update/Delete/Commit/Checkpoint/CLR/Abort）。
 #[test]
 fn wal_invalid_op_type_boundaries_return_invalid_data() {
-    for &bad_op in &[0u8, 6u8, 255u8] {
+    for &bad_op in &[8u8, 255u8] {
         // Arrange — 构造 op_byte 非法的完整记录（checksum 仍正确）
         let buf = encode_record(&RecordSpec {
             op_byte: bad_op,
@@ -171,8 +178,9 @@ fn wal_checksum_tamper_detected_on_read() {
         key: 7,
         data: b"hello".to_vec(),
     });
-    // data 起始偏移 = record_len(4) + lsn(8) + op(1) + table_len(2) + "t1"(2) + key(8) + data_len(4)
-    let data_start = 4 + 8 + 1 + 2 + "t1".len() + 8 + 4;
+    // ARIES: data 起始偏移 = record_len(4) + lsn(8) + txn_id(8) + prev_lsn(8)
+    //   + op(1) + table_len(2) + "t1"(2) + key(8) + data_len(4)
+    let data_start = 4 + 8 + 8 + 8 + 1 + 2 + "t1".len() + 8 + 4;
     buf[data_start] ^= 0xFF; // 篡改首个 data 字节，record_len 与字段长度均不变
 
     // Act

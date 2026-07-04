@@ -7,6 +7,15 @@ use super::hash_index::{Index, ReplaceResult};
 use super::shard::ShardInner;
 use super::slot::*;
 
+/// 一次插入/探测的 (key, hash, h2v, offset) 四元组
+#[derive(Copy, Clone)]
+struct HashProbe<'a> {
+    key: &'a [u8],
+    hash: u64,
+    h2v: u8,
+    offset: u64,
+}
+
 impl Index {
     /// 插入或替换 key → offset 映射
     ///
@@ -130,14 +139,12 @@ impl Index {
                     first_tomb.get_or_insert(idx);
                 }
                 STATE_OCCUPIED if snap.hash == hash => {
+                    let probe = HashProbe { key, hash, h2v, offset };
                     if let Some(r) = Self::handle_occupied_match(
                         slot,
                         snap,
                         inner,
-                        key,
-                        hash,
-                        h2v,
-                        offset,
+                        &probe,
                         key_verifier,
                     ) {
                         return r;
@@ -160,20 +167,17 @@ impl Index {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn handle_occupied_match<F>(
         slot: &Slot,
         snap: SlotSnapshot,
         inner: &ShardInner,
-        key: &[u8],
-        hash: u64,
-        h2v: u8,
-        offset: u64,
+        probe: &HashProbe,
         key_verifier: &F,
     ) -> Option<ReplaceResult>
     where
         F: Fn(u64) -> Option<Vec<u8>>,
     {
+        let HashProbe { key, hash, h2v, offset } = *probe;
         if snap.h2 != h2v {
             return Some(Self::migrate_to_overflow(
                 slot,

@@ -16,6 +16,17 @@ use crate::storage::pks_backend::Row;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
+/// JOIN 规约（join_key/target_key/target_prefix/target_fields/target_filters/is_left_join）
+#[derive(Copy, Clone)]
+pub struct JoinSpec<'a> {
+    pub join_key: &'a str,
+    pub target_key: &'a str,
+    pub target_prefix: &'a str,
+    pub target_fields: Option<&'a Vec<String>>,
+    pub target_filters: &'a HashMap<String, Value>,
+    pub is_left_join: bool,
+}
+
 impl DsqpExecutor {
     /// 执行 JOIN 查询（默认 INNER JOIN，join_type="left" 时 LEFT JOIN）
     pub fn execute_select_joined(
@@ -103,12 +114,14 @@ impl DsqpExecutor {
             result_rows = self.execute_vectorized_join(
                 &result_rows,
                 &target_rows,
-                &join_key_field,
-                &hop.target_key,
-                &hop.table,
-                target_fields,
-                &target_filters_raw,
-                is_left_join,
+                &JoinSpec {
+                    join_key: &join_key_field,
+                    target_key: &hop.target_key,
+                    target_prefix: &hop.table,
+                    target_fields,
+                    target_filters: &target_filters_raw,
+                    is_left_join,
+                },
             );
             if result_rows.is_empty() {
                 break;
@@ -147,30 +160,15 @@ impl DsqpExecutor {
     ///
     /// - > 1000 行主表：FFX 向量化 JOIN（预分配 + 批量列提取）
     /// - <= 1000 行：行式 Hash JOIN（小数据集开销更低）
-    #[allow(clippy::too_many_arguments)]
     pub fn execute_smart_join(
         &self,
         main_rows: &[HashMap<String, Value>],
         target_rows: &[HashMap<String, Value>],
-        join_key: &str,
-        target_key: &str,
-        target_prefix: &str,
-        target_fields: Option<&Vec<String>>,
-        target_filters: &HashMap<String, Value>,
-        is_left_join: bool,
+        spec: &JoinSpec,
     ) -> Vec<HashMap<String, Value>> {
         // FFX 向量化 JOIN 在所有数据量上都不劣于行式 JOIN
         // （预分配 + extend 比 insert 更快），所以始终使用
-        self.execute_vectorized_join(
-            main_rows,
-            target_rows,
-            join_key,
-            target_key,
-            target_prefix,
-            target_fields,
-            target_filters,
-            is_left_join,
-        )
+        self.execute_vectorized_join(main_rows, target_rows, spec)
     }
 
     /// 向量化 JOIN（FFX 位图过滤 + Hash Join）
@@ -181,18 +179,20 @@ impl DsqpExecutor {
     /// 3. 匹配主表行与 hash map（预分配 + 结果集上限保护）
     ///
     /// W6 修复：target_filters 不再恒为 None，由调用方传入目标表过滤条件。
-    #[allow(clippy::too_many_arguments)]
     pub fn execute_vectorized_join(
         &self,
         main_rows: &[HashMap<String, Value>],
         target_rows: &[HashMap<String, Value>],
-        join_key: &str,
-        target_key: &str,
-        target_prefix: &str,
-        target_fields: Option<&Vec<String>>,
-        target_filters: &HashMap<String, Value>,
-        is_left_join: bool,
+        spec: &JoinSpec,
     ) -> Vec<HashMap<String, Value>> {
+        let JoinSpec {
+            join_key,
+            target_key,
+            target_prefix,
+            target_fields,
+            target_filters,
+            is_left_join,
+        } = *spec;
         // 阶段 1: 使用 FFX 位图引擎批量过滤 target_rows（向量化评估）
         let filtered_rows = if target_filters.is_empty() {
             target_rows.to_vec()

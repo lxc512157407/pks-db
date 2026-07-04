@@ -58,7 +58,7 @@ fn test_drift_detector() {
     }
 
     let result = dd.detect();
-    assert_eq!(result.drift_type, DriftType::DataDrift);
+    assert_eq!(result.drift_type, DriftType::Data);
     assert_ne!(result.action, DriftAction::None);
 }
 
@@ -248,7 +248,17 @@ fn w10_engine_recommend_after_feedback() {
 
     // 模拟 20 次查询反馈（dim=128, k=10, has_filter, filter_count=5）
     for _ in 0..20 {
-        engine.feedback_query(128, 10, true, 5, "post_filter", 2000, 10, 0.95, 10000);
+        engine.feedback_query(super::QueryOutcome {
+            dim: 128,
+            k: 10,
+            has_filter: true,
+            filter_count: 5,
+            strategy: "post_filter",
+            latency_us: 2000,
+            result_count: 10,
+            accuracy: 0.95,
+            total_vectors: 10000,
+        });
     }
 
     // 推荐策略应返回 Some（已积累了足够的查询历史）

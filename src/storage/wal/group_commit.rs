@@ -14,9 +14,6 @@ const WAL_SYNC_TIMEOUT: Duration = Duration::from_secs(30);
 /// 架构：
 ///   caller → channel → [后台线程：攒批 → 批量写入 → fsync → 通知]
 pub struct GroupCommitWal {
-    /// 配置
-    #[allow(dead_code)]
-    config: WalConfig,
     /// 当前 LSN
     lsn: Arc<AtomicU64>,
     /// 发送通道
@@ -41,31 +38,24 @@ impl GroupCommitWal {
         let lsn = Arc::new(AtomicU64::new(1));
 
         let wal_path = config.path.clone();
-        let max_batch = config.max_batch_size;
-        let max_wait = config.max_batch_wait;
-        let max_size = config.max_file_size;
-        // OPT-2: eMMC 自适应刷盘字节阈值
-        let flush_bytes_threshold = config.flush_bytes_threshold;
+        // 铁律 3/9：阈值聚合为 BatchPolicy，消除 too_many_arguments
+        let policy = super::group_commit_batch::BatchPolicy {
+            max_batch: config.max_batch_size,
+            max_wait: config.max_batch_wait,
+            max_size: config.max_file_size,
+            // OPT-2: eMMC 自适应刷盘字节阈值
+            flush_bytes_threshold: config.flush_bytes_threshold,
+        };
         let shutdown_clone = shutdown.clone();
         let lsn_clone = lsn.clone();
 
         let handle = thread::Builder::new()
             .name("pks-wal-group-commit".to_string())
             .spawn(move || {
-                Self::group_commit_loop(
-                    &wal_path,
-                    rx,
-                    shutdown_clone,
-                    lsn_clone,
-                    max_batch,
-                    max_wait,
-                    max_size,
-                    flush_bytes_threshold,
-                );
+                Self::group_commit_loop(&wal_path, rx, shutdown_clone, lsn_clone, policy);
             })?;
 
         Ok(Self {
-            config,
             lsn,
             tx,
             handle: Some(handle),
@@ -81,7 +71,7 @@ impl GroupCommitWal {
 
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         let req = WalWriteRequest {
-            entry,
+            entries: vec![entry],
             done_tx: Some(done_tx),
         };
 
@@ -110,7 +100,7 @@ impl GroupCommitWal {
         entry.checksum = entry.compute_checksum();
 
         let req = WalWriteRequest {
-            entry,
+            entries: vec![entry],
             done_tx: None,
         };
 
@@ -119,6 +109,38 @@ impl GroupCommitWal {
             .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "WAL channel closed"))?;
 
         Ok(lsn)
+    }
+
+    /// 批量异步写入 WAL（真正批量：1 次 LSN 分配 + 1 次 channel 交互）
+    ///
+    /// 相较循环调用 `write_async`，N 条记录的：
+    /// - 原子 LSN 分配次数：N → 1
+    /// - channel send 次数：N → 1
+    /// 返回每条 entry 对应的 LSN（按入参顺序连续递增）。
+    pub fn write_batch_async(&self, mut entries: Vec<WalEntry>) -> io::Result<Vec<u64>> {
+        if entries.is_empty() {
+            return Ok(Vec::new());
+        }
+        // 1 次原子操作分配连续 LSN 区间 [start, start + n)
+        let n = entries.len() as u64;
+        let start = self.lsn.fetch_add(n, Ordering::SeqCst);
+        let mut next_lsn = start;
+        let mut lsns = Vec::with_capacity(entries.len());
+        for entry in &mut entries {
+            entry.lsn = next_lsn;
+            entry.checksum = entry.compute_checksum();
+            lsns.push(next_lsn);
+            next_lsn += 1;
+        }
+        // 1 次 channel send 携带全部 entries
+        let req = WalWriteRequest {
+            entries,
+            done_tx: None,
+        };
+        self.tx
+            .send(req)
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "WAL channel closed"))?;
+        Ok(lsns)
     }
 
     /// 获取当前 LSN
@@ -132,7 +154,7 @@ impl Drop for GroupCommitWal {
         self.shutdown.store(true, Ordering::SeqCst);
         // 唤醒后台线程（发送 Checkpoint 打断 recv_timeout）
         let _ = self.tx.send(WalWriteRequest {
-            entry: WalEntry::new(0, 0, 0, WalOpType::Checkpoint, String::new(), 0, Vec::new()),
+            entries: vec![WalEntry::new(0, 0, 0, WalOpType::Checkpoint, String::new(), 0, Vec::new())],
             done_tx: None,
         });
         // WAL5 修复：关闭发送通道，使 drain_remaining 中的 recv() 能正确排空后退出。

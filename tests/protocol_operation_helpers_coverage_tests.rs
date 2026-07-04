@@ -1,7 +1,7 @@
 /// 覆盖率驱动测试：src/protocol/operation_helpers.rs
 ///
 /// 测试 DsqpOperation 的 FromStr 实现（字符串反向映射）：
-/// - 63 个变体全部可正向解析
+/// - 66 个变体全部可正向解析
 /// - snake_case 别名（vector_search → VectorSearch 等）
 /// - 大小写不敏感（to_lowercase）
 /// - 无效输入返回 Err
@@ -17,11 +17,11 @@ use std::str::FromStr;
 #[test]
 fn from_str_parses_all_variant_names() {
     let names = DsqpOperation::all_operation_names();
-    // 确保 names 非空且数量正确（63 个变体）
+    // 确保 names 非空且数量正确（66 个变体：W8 BulkInsert/BulkUpsert + v3.5 AutoEmbed）
     assert_eq!(
         names.len(),
-        63,
-        "all_operation_names 应返回 63 个名称，若数字变化需更新测试"
+        66,
+        "all_operation_names 应返回 66 个名称，若数字变化需更新测试"
     );
 
     let mut parsed = 0usize;
@@ -50,7 +50,7 @@ fn from_str_parses_all_variant_names() {
         "FromStr 未能解析以下名称: {:?}",
         failures
     );
-    assert_eq!(parsed, 63, "应成功解析全部 63 个变体，实际解析 {parsed}");
+    assert_eq!(parsed, 66, "应成功解析全部 66 个变体，实际解析 {parsed}");
 }
 
 // =========================================================================

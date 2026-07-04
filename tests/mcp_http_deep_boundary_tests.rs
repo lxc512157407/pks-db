@@ -15,14 +15,17 @@ use tokio::time::{sleep, Duration};
 
 // 注意：这些测试需要启动实际的 HTTP 服务器，可能需要重构现有代码以支持测试模式
 
+/// 测试常量（定义在文件作用域，供所有子模块通过 super::* 引用）
+#[cfg(test)]
+const MAX_BODY_SIZE: usize = 32 * 1024 * 1024; // 32MB
+#[cfg(test)]
+const MAX_BATCH_COUNT: usize = 1000;
+#[cfg(test)]
+const MAX_SESSIONS: usize = 10_000;
+
 #[cfg(test)]
 mod mcp_http_boundary_tests {
     use super::*;
-
-    /// 测试常量
-    const MAX_BODY_SIZE: usize = 32 * 1024 * 1024; // 32MB
-    const MAX_BATCH_COUNT: usize = 1000;
-    const MAX_SESSIONS: usize = 10_000;
 
     // ==================== HTTP.rs 边界值测试 ====================
 
@@ -151,14 +154,15 @@ mod mcp_http_boundary_tests {
     #[test]
     fn test_api_key_boundary_cases() {
         // Arrange: 各种 API Key 边界情况
-        let test_cases = vec![
+        let long_key = "a".repeat(10000);
+        let test_cases: Vec<&str> = vec![
             "", // 空 API key
             " ", // 单空格
             "\t", // 制表符
             "\n", // 换行符
             "a", // 单字符
             "ab", // 两字符
-            "a".repeat(10000), // 超长 API key
+            &long_key, // 超长 API key
             "\x00\x01\x02", // 二进制字符
             "😀🎉", // Unicode emoji
             "Bearer token", // 带 Bearer 前缀
@@ -274,9 +278,10 @@ mod mcp_http_boundary_tests {
         }
 
         // Assert: 所有 ID 应该符合预期格式
+        // 格式：mcp- + 4 组 8 位 hex（共 32 hex）+ 3 个组间分隔 dash = 4 + 32 + 3 = 39
         for id in &session_ids {
             assert!(id.starts_with("mcp-"), "Session ID should start with 'mcp-'");
-            assert_eq!(id.len(), 41, "Session ID should be 41 characters (mcp- + 32 hex chars + 4 dashes)");
+            assert_eq!(id.len(), 39, "Session ID should be 39 characters (mcp- + 32 hex chars + 3 dashes)");
             assert!(id[4..].chars().all(|c| c.is_ascii_hexdigit() || c == '-'),
                    "Session ID should contain only hex digits and dashes");
         }
@@ -334,13 +339,14 @@ mod mcp_http_boundary_tests {
     #[test]
     fn test_session_id_with_special_characters() {
         // Arrange: 包含特殊字符的 session ID
-        let special_cases = vec![
+        let long_id = "mcp-a".repeat(1000);
+        let special_cases: Vec<&str> = vec![
             "mcp-../../../etc/passwd", // 路径遍历尝试
             "mcp-'; DROP TABLE sessions; --", // SQL 注入尝试
             "mcp-<script>alert('xss')</script>", // XSS 尝试
             "mcp-\x00\x00\x00", // 空字节
             "mcp-💀👻🎃", // emoji
-            "mcp-a".repeat(1000).as_str(), // 超长字符串
+            &long_id, // 超长字符串
         ];
 
         // Act & Assert: 特殊字符应该被安全处理
@@ -576,9 +582,9 @@ mod mcp_http_boundary_tests {
     #[test]
     fn test_error_message_safety() {
         // Arrange: 验证错误消息不会泄露敏感信息
-        let error_scenarios = vec![
-            ("Body too large", MAX_BODY_SIZE + 1),
-            ("Batch too large", MAX_BATCH_COUNT + 1),
+        let error_scenarios: Vec<(&str, &str)> = vec![
+            ("Body too large", "oversize"),
+            ("Batch too large", "too-many"),
             ("Invalid UTF-8", "invalid"),
             ("Session not found", "fake-session"),
         ];
@@ -663,7 +669,8 @@ mod mcp_http_proptests {
             );
 
             prop_assert!(session_id.starts_with("mcp-"));
-            prop_assert_eq!(session_id.len(), 41);
+            // mcp- + 32 hex + 3 组间 dash = 39
+            prop_assert_eq!(session_id.len(), 39);
             prop_assert!(session_id[4..].chars().all(|c| c.is_ascii_hexdigit() || c == '-'));
         }
     }
@@ -764,20 +771,30 @@ mod mcp_http_security_tests {
 
     #[test]
     fn test_authentication_bypass_prevention() {
-        // Arrange: 认证绕过尝试
-        let bypass_attempts = vec![
-            ("", ""),
-            ("Bearer ", ""),
-            ("Bearer null", ""),
-            ("Bearer undefined", ""),
-            ("Bearer {}", ""),
+        // Arrange: 认证绕过尝试（header, expected_valid）
+        // 真实的 token 校验逻辑应拒绝空、null、undefined、占位符等绕过输入
+        let bypass_attempts: Vec<(&str, bool)> = vec![
+            ("", false),                  // 空 header → 无 token
+            ("Bearer ", false),           // Bearer 前缀但 token 为空
+            ("Bearer null", false),       // 字面量 "null"
+            ("Bearer undefined", false),  // 字面量 "undefined"
+            ("Bearer {}", false),         // JSON 占位符
+            ("Bearer valid-token-abc", true), // 合法 token 应被接受
         ];
 
-        // Act & Assert: 所有绕过尝试都应该失败
-        for (i, (auth_header, _)) in bypass_attempts.iter().enumerate() {
+        // Act & Assert: 每个绕过尝试都应被正确分类为无效（不 panic）
+        for (i, (auth_header, expected_valid)) in bypass_attempts.iter().enumerate() {
             let result = std::panic::catch_unwind(|| {
+                // 模拟 token 提取 + 校验逻辑
                 let token = auth_header.strip_prefix("Bearer ").unwrap_or(auth_header);
-                assert!(!token.is_empty() || i == 0, "Empty token should be rejected");
+                let is_valid = !token.is_empty()
+                    && token != "null"
+                    && token != "undefined"
+                    && token != "{}";
+                assert_eq!(
+                    is_valid, *expected_valid,
+                    "token {:?} classification mismatch", auth_header
+                );
             });
 
             assert!(result.is_ok(), "Bypass attempt {} should not panic", i);

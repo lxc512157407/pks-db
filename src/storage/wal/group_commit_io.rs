@@ -23,24 +23,25 @@ impl GroupCommitWal {
         let mut size_delta = 0u64;
 
         for req in batch.iter() {
-            let entry = &req.entry;
-            if Self::is_checkpoint_signal(entry) {
-                if let Some(ref tx) = req.done_tx {
-                    has_checkpoint = true;
-                    done_senders.push((tx.clone(), entry.lsn));
+            for entry in &req.entries {
+                if Self::is_checkpoint_signal(entry) {
+                    if let Some(ref tx) = req.done_tx {
+                        has_checkpoint = true;
+                        done_senders.push((tx.clone(), entry.lsn));
+                    }
+                    continue;
                 }
-                continue;
-            }
 
-            let write_ok = Self::write_record(writer, entry);
-            let tb = entry.table.as_bytes();
-            size_delta += 4 + 8 + 1 + 2 + tb.len() as u64 + 8 + 4 + entry.data.len() as u64 + 4;
+                let write_ok = Self::write_record(writer, entry);
+                let tb = entry.table.as_bytes();
+                size_delta += 4 + 8 + 1 + 2 + tb.len() as u64 + 8 + 4 + entry.data.len() as u64 + 4;
 
-            if let Some(ref tx) = req.done_tx {
-                if write_ok {
-                    done_senders.push((tx.clone(), entry.lsn));
-                } else {
-                    let _ = tx.send(Err("WAL write failed".to_string()));
+                if let Some(ref tx) = req.done_tx {
+                    if write_ok {
+                        done_senders.push((tx.clone(), entry.lsn));
+                    } else {
+                        let _ = tx.send(Err("WAL write failed".to_string()));
+                    }
                 }
             }
         }

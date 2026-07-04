@@ -119,17 +119,14 @@ fn parse_between_two_numbers() {
     }
 }
 
-/// $between 超过 2 个元素时只取前两个（arr.first / arr.get(1) 语义）。
+/// $between 超过 2 个元素时降级为 Eq(Null)。
+///
+/// B25 修复后：`$between` 需要恰好两个数字参数，多余元素不再被静默忽略，
+/// 而是降级为永不匹配的 Eq(Null)，避免静默错误。
 #[test]
 fn parse_between_takes_first_two_elements() {
     let op = parse_filter("age", &json!({"$between": [18, 65, 99]}));
-    match op {
-        FilterOp::Between(lo, hi) => {
-            assert_eq!(lo, 18.0);
-            assert_eq!(hi, 65.0);
-        }
-        other => panic!("期望 Between(18,65)，实际 {:?}", other),
-    }
+    assert_eq_null(&op);
 }
 
 /// $between 仅 1 个元素 → hi=None → 降级 Eq(Null)。

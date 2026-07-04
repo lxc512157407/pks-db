@@ -24,6 +24,16 @@ fn setup_tmp() -> tempfile::TempDir {
         .expect("创建临时目录失败")
 }
 
+/// PROTO-002：backup_path 校验只允许相对路径（禁止驱动器前缀 / 绝对路径 / `..`）。
+/// 把 TempDir 中的目标文件路径转成「相对进程 CWD」的相对路径，让校验通过。
+fn rel_path(tmp: &tempfile::TempDir, file: &str) -> String {
+    let abs = tmp.path().join(file);
+    let cwd = std::env::current_dir().expect("获取 CWD 失败");
+    abs.strip_prefix(&cwd)
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(|_| file.to_string())
+}
+
 fn confirmed_backup(path: &str) -> DsqpRequest {
     DsqpRequest {
         operation: DsqpOperation::Backup,
@@ -86,7 +96,7 @@ fn db_with_text_table() -> PksDb {
 fn kg_triple_backup_restore_roundtrip() {
     // Arrange — 添加 KG 三元组
     let tmp = setup_tmp();
-    let path = tmp.path().join("kg.pksb");
+    let path = rel_path(&tmp, "kg.pksb");
     let db = PksDb::open_memory().expect("打开数据库失败");
     // KG 操作需要表存在（verify_entity_table）
     let entity = EntityDef {
@@ -115,7 +125,7 @@ fn kg_triple_backup_restore_roundtrip() {
 
     // Act — backup
     let backup_resp = db
-        .execute(&confirmed_backup(path.to_str().unwrap()))
+        .execute(&confirmed_backup(&path))
         .expect("backup 失败");
 
     // Assert — backup 响应 kg_triples 应 ≥ 2
@@ -131,7 +141,7 @@ fn kg_triple_backup_restore_roundtrip() {
     // Act — restore 到新实例
     let dst = PksDb::open_memory().expect("打开目标库失败");
     let restore_resp = dst
-        .execute(&confirmed_restore(path.to_str().unwrap()))
+        .execute(&confirmed_restore(&path))
         .expect("restore 失败");
 
     // Assert — restore 恢复的 kg_triples 也应 ≥ 2
@@ -155,7 +165,7 @@ fn kg_triple_backup_restore_roundtrip() {
 fn graph_edge_backup_restore_roundtrip() {
     // Arrange — 添加图流边
     let tmp = setup_tmp();
-    let path = tmp.path().join("graph.pksb");
+    let path = rel_path(&tmp, "graph.pksb");
     let db = PksDb::open_memory().expect("打开数据库失败");
     let entity = EntityDef {
         table_name: "graph_tbl".to_string(),
@@ -181,7 +191,7 @@ fn graph_edge_backup_restore_roundtrip() {
 
     // Act — backup
     let backup_resp = db
-        .execute(&confirmed_backup(path.to_str().unwrap()))
+        .execute(&confirmed_backup(&path))
         .expect("backup 失败");
 
     // Assert — graph_edges 应 ≥ 3（注意：heavy_edges 可能过滤部分边，至少应 > 0）
@@ -197,7 +207,7 @@ fn graph_edge_backup_restore_roundtrip() {
     // Act — restore 到新实例
     let dst = PksDb::open_memory().expect("打开目标库失败");
     let restore_resp = dst
-        .execute(&confirmed_restore(path.to_str().unwrap()))
+        .execute(&confirmed_restore(&path))
         .expect("restore 失败");
 
     // Assert — restore 恢复的 graph_edges 也应 > 0
@@ -221,12 +231,12 @@ fn graph_edge_backup_restore_roundtrip() {
 fn text_index_backup_restore_roundtrip() {
     // Arrange — 创建带文本数据的表（insert 自动建立 TextIndex）
     let tmp = setup_tmp();
-    let path = tmp.path().join("text.pksb");
+    let path = rel_path(&tmp, "text.pksb");
     let db = db_with_text_table();
 
     // Act — backup
     let backup_resp = db
-        .execute(&confirmed_backup(path.to_str().unwrap()))
+        .execute(&confirmed_backup(&path))
         .expect("backup 失败");
 
     // Assert — text_tables 应 ≥ 1（docs 表有文本索引）
@@ -242,7 +252,7 @@ fn text_index_backup_restore_roundtrip() {
     // Act — restore 到新实例（rebuild_text_indexes 从 KV 行重建）
     let dst = PksDb::open_memory().expect("打开目标库失败");
     let restore_resp = dst
-        .execute(&confirmed_restore(path.to_str().unwrap()))
+        .execute(&confirmed_restore(&path))
         .expect("restore 失败");
 
     // Assert — text_tables_rebuilt 应 ≥ 1

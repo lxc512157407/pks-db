@@ -194,14 +194,13 @@ pub(crate) fn pdx_process_single_dimension(
             continue;
         };
 
-        #[allow(clippy::needless_range_loop)]
-        for v_idx in 0..block.num_vectors {
+        for (v_idx, &d) in dim_slice.iter().enumerate() {
             let global_idx = offset + v_idx;
             if pruned[global_idx] {
                 continue;
             }
 
-            let diff = dim_slice[v_idx] - q_d;
+            let diff = d - q_d;
             candidates[global_idx].1 += diff * diff;
         }
         offset += block.num_vectors;

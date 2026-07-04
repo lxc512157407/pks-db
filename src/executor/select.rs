@@ -29,8 +29,7 @@ impl DsqpExecutor {
         self.plan_cache.clear();
     }
 
-    /// 执行查询操作 - 智能路由入口
-    #[allow(clippy::cognitive_complexity)]
+    /// 执行查询操作 - 智能路由入口（薄路由由：短路检测 → 解析过滤 → 取行 → 后处理）。
     pub fn execute_select(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         // 1. 复合查询检测（$or/$and/$not）
         if self.has_compound_filters(&req.filters) {
@@ -45,7 +44,22 @@ impl DsqpExecutor {
         if let Some(resp) = self.try_pk_short_circuit(req)? {
             return Ok(resp);
         }
-        // A39: 使用查询计划器生成执行计划（索引选择 / region 裁剪 / JOIN 路径）
+        // 4. A39 查询计划（索引选择 / region 裁剪 / JOIN 路径）
+        let plan = self.build_query_plan(req);
+        // 5. 解析过滤条件（OPT-7 预编译缓存）
+        let filters = self.resolve_filters(req);
+        if !filters.is_empty() {
+            self.ensure_global_secondary_index(&req.table)?;
+        }
+        // 6. GSI 点查短路 + 扫描调度
+        let gsi_hit = self.probe_gsi(req, &filters);
+        let (rows, need_projection) = self.fetch_rows(req, &plan, &filters, gsi_hit)?;
+        // 7. 后处理（排序/投影/distinct/分页）
+        Ok(self.post_process_select(rows, req, need_projection))
+    }
+
+    /// A39: 构造查询计划器并生成执行计划
+    fn build_query_plan(&self, req: &DsqpRequest) -> crate::storage::planner::QueryPlan {
         let planner = QueryPlanner::new(
             std::sync::Arc::clone(&self.plan_cache),
             std::sync::Arc::clone(&self.entity_graph),
@@ -58,113 +72,122 @@ impl DsqpExecutor {
             candidate_regions = ?plan.candidate_regions,
             "查询计划已生成 (A39)"
         );
-        // 4. OPT-7: 优先从预编译缓存获取过滤条件，命中则跳过解析
-        let filters = if let Some(ref fid) = req.filter_id {
-            match get_filter_plan(fid) {
-                Some(fp) => {
-                    tracing::debug!(filter_id = %fid, "OPT-7: filter plan 命中缓存");
-                    fp.to_filters_map()
-                }
-                None => {
-                    // 缓存未命中，回退到正常解析并编译缓存
-                    let f = self.extract_table_filters(&req.filters, &req.table);
-                    if !f.is_empty() {
-                        let new_fid = prepare_filter(&f);
-                        tracing::debug!(filter_id = %new_fid, "OPT-7: 缓存未命中，已编译");
-                    }
-                    f
-                }
+        plan
+    }
+
+    /// OPT-7: 优先从预编译缓存获取过滤条件，命中则跳过解析；否则解析并编译缓存。
+    fn resolve_filters(&self, req: &DsqpRequest) -> HashMap<String, Value> {
+        if let Some(ref fid) = req.filter_id {
+            if let Some(fp) = get_filter_plan(fid) {
+                tracing::debug!(filter_id = %fid, "OPT-7: filter plan 命中缓存");
+                return fp.to_filters_map();
             }
-        } else {
-            // 无 filter_id，正常解析并预编译缓存供后续复用
+            // 缓存未命中，回退到正常解析并编译缓存
             let f = self.extract_table_filters(&req.filters, &req.table);
             if !f.is_empty() {
-                let fid = prepare_filter(&f);
-                tracing::debug!(filter_id = %fid, "OPT-7: 过滤条件已编译缓存");
+                let new_fid = prepare_filter(&f);
+                tracing::debug!(filter_id = %new_fid, "OPT-7: 缓存未命中，已编译");
             }
-            f
-        };
-        // 智能扫描：无过滤 + 有投影 → scan_projected 下推
-        if !filters.is_empty() {
-            self.ensure_global_secondary_index(&req.table)?;
+            return f;
         }
-        // A59: GSI point query short-circuit
-        let gsi_hit_rows: Option<Vec<Row>> = if !filters.is_empty() {
-            let gsi = self.gsi.lock();
-            let mut hit_rows = Vec::new();
-            for (field, value) in &filters {
-                if let Some(val_str) = value.as_str() {
-                    let keys = gsi.equality.lookup(field, val_str);
-                    if !keys.is_empty() {
-                        tracing::debug!(hits = keys.len(), field = %field, "A59: GSI hit, point lookup");
-                        for &key in keys {
-                            if let Ok(Some(arc_row)) = self.storage.get(&req.table, key as i64) {
-                                hit_rows.push((*arc_row).clone());
-                            }
-                        }
-                    }
+        // 无 filter_id，正常解析并预编译缓存供后续复用
+        let f = self.extract_table_filters(&req.filters, &req.table);
+        if !f.is_empty() {
+            let fid = prepare_filter(&f);
+            tracing::debug!(filter_id = %fid, "OPT-7: 过滤条件已编译缓存");
+        }
+        f
+    }
+
+    /// A59: GSI 点查短路。命中时直接返回目标行集合，未命中返回 None。
+    fn probe_gsi(&self, req: &DsqpRequest, filters: &HashMap<String, Value>) -> Option<Vec<Row>> {
+        if filters.is_empty() {
+            return None;
+        }
+        let gsi = self.gsi.lock();
+        let mut hit_rows = Vec::new();
+        for (field, value) in filters {
+            let Some(val_str) = value.as_str() else {
+                continue;
+            };
+            let keys = gsi.equality.lookup(field, val_str);
+            if keys.is_empty() {
+                continue;
+            }
+            tracing::debug!(hits = keys.len(), field = %field, "A59: GSI hit, point lookup");
+            for &key in keys {
+                if let Ok(Some(arc_row)) = self.storage.get(&req.table, key as i64) {
+                    hit_rows.push((*arc_row).clone());
                 }
             }
-            if hit_rows.is_empty() {
-                None
-            } else {
-                Some(hit_rows)
-            }
-        } else {
+        }
+        if hit_rows.is_empty() {
             None
-        };
-        let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
-        let (rows, need_projection) = if let Some(gsi_rows) = gsi_hit_rows {
-            // A59: GSI hit, use point query results directly
-            (gsi_rows, true)
         } else {
-            match (filters.is_empty(), field_list) {
-                (true, Some(fields)) => {
-                    // P1 optimization: projection pushdown
-                    let rows = self.storage.scan_projected(&req.table, fields)?;
-                    (rows, false)
-                }
-                (false, _) if plan.fast_path => {
-                    // A39: fast path - skip FilterOptimizer/FFX overhead
-                    tracing::debug!("A39: fast_path active, skipping FilterOptimizer/FFX init");
-                    (self.storage.scan_filtered(&req.table, &filters)?, true)
-                }
-                _ => (self.execute_filtered_scan(req)?, true),
+            Some(hit_rows)
+        }
+    }
+
+    /// 扫描调度：GSI 命中 → 直接用；否则按 (无过滤+投影下推 / fast_path / 默认) 选路径。
+    fn fetch_rows(
+        &self,
+        req: &DsqpRequest,
+        plan: &crate::storage::planner::QueryPlan,
+        filters: &HashMap<String, Value>,
+        gsi_hit: Option<Vec<Row>>,
+    ) -> PksResult<(Vec<Row>, bool)> {
+        if let Some(gsi_rows) = gsi_hit {
+            // A59: GSI hit, use point query results directly
+            return Ok((gsi_rows, true));
+        }
+        let field_list = req.fields.get(&req.table).filter(|f| !f.is_empty());
+        match (filters.is_empty(), field_list) {
+            (true, Some(fields)) => {
+                // P1 optimization: projection pushdown
+                let rows = self.storage.scan_projected(&req.table, fields)?;
+                Ok((rows, false))
             }
+            (false, _) if plan.fast_path => {
+                // A39: fast path - skip FilterOptimizer/FFX overhead
+                tracing::debug!("A39: fast_path active, skipping FilterOptimizer/FFX init");
+                Ok((self.storage.scan_filtered(&req.table, filters)?, true))
+            }
+            _ => Ok((self.execute_filtered_scan(req)?, true)),
+        }
+    }
+
+    /// 后处理：排序 → 投影/安全过滤 → distinct 去重 → 分页 → 构建响应。
+    fn post_process_select(
+        &self,
+        rows: Vec<Row>,
+        req: &DsqpRequest,
+        need_projection: bool,
+    ) -> DsqpResponse {
+        // 1. 排序
+        let sorted_rows = match self.apply_sorting(rows, req) {
+            Ok(r) => r,
+            Err(_) => return DsqpResponse::from_error("select", &req.table, &crate::error::PksError::Internal("排序失败".into())),
         };
-        // 5. 排序
-        let sorted_rows = self.apply_sorting(rows, req)?;
-        // 6. 投影（A69: 提前到分页前，以便 distinct 在分页前去重）
+        // 2. 投影（A69: 提前到分页前，以便 distinct 在分页前去重）
         let security = FieldSecurity::from_table(&req.table, &req.sensitive, &self.entity_graph);
         let mut data = if need_projection {
             self.apply_projection(sorted_rows, req, &security)
         } else {
             self.apply_security_filter(sorted_rows, &security)
         };
-        // 7. distinct 去重（A69: 在分页前执行，避免分页截断后去重导致行数不足）
+        // 3. distinct 去重（分页前执行，避免截断后行数不足）
         if req.distinct {
-            let mut seen = std::collections::HashSet::new();
-            data.retain(|row| {
-                let mut pairs: Vec<_> = row.iter().collect();
-                pairs.sort_by_key(|(k, _)| k.as_str());
-                let key: String = pairs
-                    .iter()
-                    .map(|(k, v)| format!("{}={}", k, v))
-                    .collect::<Vec<_>>()
-                    .join(",");
-                seen.insert(key)
-            });
+            Self::dedup_128bit(&mut data);
         }
-        // 8. 记录总匹配行数（distinct 后、分页前）
+        // 4. 记录总匹配行数（distinct 后、分页前）
         let total = data.len() as u64;
-        // 9. 分页（A69: 对投影+去重后的数据分页）
+        // 5. 分页
         let (offset, limit) = match &req.pagination {
             Some(p) => (p.offset as usize, p.limit as usize),
             None => (0, self.max_limit as usize),
         };
         let data: Vec<HashMap<String, Value>> = data.into_iter().skip(offset).take(limit).collect();
-        // 10. 构建响应
-        Ok(DsqpResponse {
+        DsqpResponse {
             status: "success".into(),
             total: Some(total),
             data,
@@ -173,7 +196,42 @@ impl DsqpExecutor {
             error: None,
             error_code: None,
             ..Default::default()
-        })
+        }
+    }
+
+    /// K13: 128-bit 哈希去重（两组独立 u64 → 碰撞概率 ≈ 2^-128），消除每行
+    /// format! + Vec<String> + join 的 String 分配。哈希内容与旧 "k=v,..." 字符串键
+    /// 完全一致（按 key 排序、'=' 与 ',' 分隔），保留完全相同的去重语义；HashSet
+    /// 只存 16 字节而非变长 String。
+    fn dedup_128bit(data: &mut Vec<HashMap<String, Value>>) {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        let mut seen: std::collections::HashSet<(u64, u64)> = std::collections::HashSet::new();
+        data.retain(|row| {
+            let mut pairs: Vec<_> = row.iter().collect();
+            pairs.sort_by_key(|(k, _)| k.as_str());
+            // 两组独立哈希流（前缀 0u8 / 1u8 区分）→ 128-bit 去重键
+            let mut h1 = DefaultHasher::new();
+            let mut h2 = DefaultHasher::new();
+            0u8.hash(&mut h1);
+            1u8.hash(&mut h2);
+            pairs.len().hash(&mut h1);
+            pairs.len().hash(&mut h2);
+            for (i, (k, v)) in pairs.iter().enumerate() {
+                if i > 0 {
+                    ",".hash(&mut h1);
+                    ",".hash(&mut h2);
+                }
+                k.as_str().hash(&mut h1);
+                k.as_str().hash(&mut h2);
+                "=".hash(&mut h1);
+                "=".hash(&mut h2);
+                let vs = v.to_string();
+                vs.hash(&mut h1);
+                vs.hash(&mut h2);
+            }
+            seen.insert((h1.finish(), h2.finish()))
+        });
     }
 
     /// 尝试主键点查短路

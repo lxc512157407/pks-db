@@ -12,6 +12,7 @@
 //! 2. Redo：从 min_rec_lsn 重放所有操作
 //! 3. Undo：对未提交事务逆序执行 CLR
 
+use super::checkpoint::decode_checkpoint;
 use super::types::{WalEntry, WalOpType};
 use std::collections::{HashMap, HashSet};
 
@@ -100,9 +101,25 @@ impl AriesRecovery {
     }
 
     /// Phase 1: Analysis — 扫描 WAL 重建事务表和脏页表
+    ///
+    /// ARIES 语义：Analysis 从**最后一个检查点**开始。检查点内嵌的事务表/脏页表
+    /// 快照作为初始状态，随后前向扫描其后日志做增量更新。检查点之前的 Begin/Commit
+    /// 等记录不再重放（其效果已体现在快照中）。
     fn analysis(&mut self, entries: &[WalEntry]) {
-        for entry in entries {
-            // 更新事务表
+        // 定位最后一个检查点并种子化初始状态
+        let start_idx = match entries
+            .iter()
+            .rposition(|e| e.op_type == WalOpType::Checkpoint)
+        {
+            Some(i) => {
+                self.process_checkpoint(&entries[i]);
+                i + 1
+            }
+            None => 0,
+        };
+
+        for entry in &entries[start_idx..] {
+            // 更新事务表（Begin/Insert/Update/Delete/CLR/Abort/Commit）
             if entry.op_type.is_transactional() || entry.op_type == WalOpType::Commit {
                 self.update_txn_table(entry);
             }
@@ -111,16 +128,11 @@ impl AriesRecovery {
             if entry.op_type.is_update() {
                 self.update_dirty_page_table(entry);
             }
-
-            // 处理检查点
-            if entry.op_type == WalOpType::Checkpoint {
-                self.last_checkpoint_lsn = entry.lsn;
-                // 检查点可以清除已提交事务的脏页
-                self.process_checkpoint(entry);
-            }
         }
 
-        // 计算最小 Redo LSN
+        // 计算最小 Redo LSN = 最早未刷盘脏页的 recovery_lsn
+        // （含检查点内嵌脏页，其 recovery_lsn 可能 < 检查点 LSN，故 Redo 仍需回扫
+        //   检查点之前的日志条目——这正是 Fuzzy Checkpoint 不暂停写入的代价）
         self.min_redo_lsn = self
             .dirty_page_table
             .values()
@@ -128,7 +140,7 @@ impl AriesRecovery {
             .min()
             .unwrap_or(u64::MAX);
 
-        // 如果没有脏页，从最后一个检查点开始
+        // 无脏页时从最后一个检查点开始 Redo
         if self.min_redo_lsn == u64::MAX {
             self.min_redo_lsn = self.last_checkpoint_lsn;
         }
@@ -203,10 +215,41 @@ impl AriesRecovery {
             });
     }
 
-    /// 处理检查点（简化版：不清除脏页表，只记录 LSN）
-    fn process_checkpoint(&mut self, _entry: &WalEntry) {
-        // 完整实现应解析检查点中的活跃事务列表和脏页列表
-        // 简化版只记录检查点 LSN
+    /// 处理 Fuzzy Checkpoint：解析内嵌事务表/脏页表快照，种子化 Analysis 初始状态
+    ///
+    /// 载荷损坏（旧式空检查点或截断）时回退为仅记录 LSN，不影响后续前向扫描。
+    fn process_checkpoint(&mut self, entry: &WalEntry) {
+        self.last_checkpoint_lsn = entry.lsn;
+        let Some((active_txns, dirty_pages)) = decode_checkpoint(&entry.data) else {
+            tracing::warn!(
+                lsn = entry.lsn,
+                "checkpoint payload unreadable; ignoring embedded tables"
+            );
+            return;
+        };
+        // 种子化事务表（检查点时刻仍活跃的事务）
+        for t in active_txns {
+            self.txn_table.insert(
+                t.txn_id,
+                TxnTableEntry {
+                    txn_id: t.txn_id,
+                    status: TxnStatus::Active,
+                    last_lsn: t.last_lsn,
+                    undo_next_lsn: t.last_lsn,
+                },
+            );
+        }
+        // 种子化脏页表（检查点时刻未刷盘的脏页）
+        for p in dirty_pages {
+            self.dirty_page_table.insert(
+                (p.table.clone(), p.key),
+                DirtyPageEntry {
+                    table: p.table.clone(),
+                    key: p.key,
+                    recovery_lsn: p.recovery_lsn,
+                },
+            );
+        }
     }
 
     /// Phase 2: Redo — 从 min_redo_lsn 重放所有操作
@@ -329,144 +372,5 @@ impl AriesRecovery {
 impl Default for AriesRecovery {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn make_entry(
-        lsn: u64,
-        txn_id: u64,
-        prev_lsn: u64,
-        op_type: WalOpType,
-        table: &str,
-        key: i64,
-        data: Vec<u8>,
-    ) -> WalEntry {
-        WalEntry::new(lsn, txn_id, prev_lsn, op_type, table.to_string(), key, data)
-    }
-
-    #[test]
-    fn test_aries_basic_recovery() {
-        // 模拟一个简单场景：
-        // T1: Begin → Insert → Commit
-        // T2: Begin → Insert（未提交，需要回滚）
-        //
-        // ARIES: Redo 重放所有脏页操作（含未提交）
-        let entries = vec![
-            make_entry(1, 1, 0, WalOpType::Begin, "", 0, vec![]),
-            make_entry(2, 1, 1, WalOpType::Insert, "users", 1, vec![1, 2, 3]),
-            make_entry(3, 2, 0, WalOpType::Begin, "", 0, vec![]),
-            make_entry(4, 2, 3, WalOpType::Insert, "users", 2, vec![4, 5, 6]),
-            make_entry(5, 1, 2, WalOpType::Commit, "", 0, vec![]),
-        ];
-
-        let mut recovery = AriesRecovery::new();
-        let (redo, undo) = recovery.recover(&entries);
-
-        // ARIES: Redo 重放所有脏页操作（T1 Insert + T2 Insert = 2）
-        assert_eq!(redo.len(), 2);
-        assert!(redo.iter().any(|e| e.lsn == 2 && e.txn_id == 1));
-        assert!(redo.iter().any(|e| e.lsn == 4 && e.txn_id == 2));
-
-        // T2 未提交，其 Insert 应该被 Undo
-        assert_eq!(undo.len(), 1);
-        assert_eq!(undo[0].lsn, 4);
-        assert_eq!(undo[0].txn_id, 2);
-    }
-
-    #[test]
-    fn test_aries_clr_generation() {
-        let recovery = AriesRecovery::new();
-        let clr = recovery.create_clr(
-            10,    // lsn
-            2,     // txn_id
-            4,     // undone_lsn
-            "users".to_string(),
-            2,     // key
-            vec![4, 5, 6], // undo_data
-        );
-
-        assert_eq!(clr.op_type, WalOpType::CLR);
-        assert_eq!(clr.txn_id, 2);
-        assert_eq!(clr.prev_lsn, 4); // 指向被撤销的操作
-        // data 中包含 undone_lsn + undo_data
-        assert_eq!(clr.data.len(), 8 + 3);
-    }
-
-    #[test]
-    fn test_aries_multiple_transactions() {
-        // 场景：
-        // T1: Begin → Insert → Commit
-        // T2: Begin → Insert → Update（未提交）
-        // T3: Begin → Delete → Commit
-        //
-        // ARIES: Redo 重放所有脏页操作（含未提交）
-        let entries = vec![
-            make_entry(1, 1, 0, WalOpType::Begin, "", 0, vec![]),
-            make_entry(2, 1, 1, WalOpType::Insert, "t", 1, vec![10]),
-            make_entry(3, 2, 0, WalOpType::Begin, "", 0, vec![]),
-            make_entry(4, 2, 3, WalOpType::Insert, "t", 2, vec![20]),
-            make_entry(5, 3, 0, WalOpType::Begin, "", 0, vec![]),
-            make_entry(6, 3, 5, WalOpType::Delete, "t", 3, vec![]),
-            make_entry(7, 1, 2, WalOpType::Commit, "", 0, vec![]),
-            make_entry(8, 2, 4, WalOpType::Update, "t", 2, vec![30]),
-            make_entry(9, 3, 6, WalOpType::Commit, "", 0, vec![]),
-        ];
-
-        let mut recovery = AriesRecovery::new();
-        let (redo, undo) = recovery.recover(&entries);
-
-        // ARIES: Redo 重放所有脏页操作
-        // T1: Insert(2), T2: Insert(4) + Update(8), T3: Delete(6) = 4
-        assert_eq!(redo.len(), 4);
-        assert!(redo.iter().any(|e| e.lsn == 2));  // T1 Insert
-        assert!(redo.iter().any(|e| e.lsn == 4));  // T2 Insert
-        assert!(redo.iter().any(|e| e.lsn == 6));  // T3 Delete
-        assert!(redo.iter().any(|e| e.lsn == 8));  // T2 Update
-
-        // T2 未提交，其 Insert(4) 和 Update(8) 应该被 Undo
-        assert_eq!(undo.len(), 2);
-        assert_eq!(undo[0].lsn, 8); // 最新的先回滚
-        assert_eq!(undo[1].lsn, 4);
-    }
-
-    #[test]
-    fn test_aries_no_active_transactions() {
-        // 所有事务都已提交
-        let entries = vec![
-            make_entry(1, 1, 0, WalOpType::Begin, "", 0, vec![]),
-            make_entry(2, 1, 1, WalOpType::Insert, "t", 1, vec![10]),
-            make_entry(3, 1, 2, WalOpType::Commit, "", 0, vec![]),
-        ];
-
-        let mut recovery = AriesRecovery::new();
-        let (redo, undo) = recovery.recover(&entries);
-
-        assert_eq!(redo.len(), 1);
-        assert_eq!(undo.len(), 0); // 无需回滚
-    }
-
-    #[test]
-    fn test_wal_entry_checksum() {
-        let entry = WalEntry::new(
-            1,
-            100,
-            0,
-            WalOpType::Insert,
-            "users".to_string(),
-            42,
-            vec![1, 2, 3],
-        );
-
-        // 验证校验和正确
-        assert!(entry.verify_checksum());
-
-        // 篡改数据后校验和应失败
-        let mut tampered = entry.clone();
-        tampered.data[0] = 99;
-        assert!(!tampered.verify_checksum());
     }
 }

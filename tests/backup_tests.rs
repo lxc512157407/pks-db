@@ -17,6 +17,26 @@ use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use serde_json::json;
 
+/// 在仓库 CWD 之下创建临时目录，并返回 (TempDir, 相对路径)。
+///
+/// PROTO-002：backup_path 校验只允许相对路径（禁止驱动器前缀 / 绝对路径 / `..`），
+/// 因此临时目录必须位于进程 CWD 之下，才能算出合法的相对路径交给 executor。
+fn tmp_rel(file: &str) -> (tempfile::TempDir, String) {
+    let cwd = std::env::current_dir().expect("获取 CWD 失败");
+    let base = cwd.join("target-amh/tmp");
+    std::fs::create_dir_all(&base).expect("创建临时基目录失败");
+    let tmp = tempfile::Builder::new()
+        .tempdir_in(&base)
+        .expect("创建临时目录失败");
+    let rel = tmp
+        .path()
+        .join(file)
+        .strip_prefix(&cwd)
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .expect("临时目录应在 CWD 之下");
+    (tmp, rel)
+}
+
 /// 构造带两个字段的 EntityDef（name + price）
 fn make_product_entity() -> EntityDef {
     EntityDef {
@@ -83,9 +103,7 @@ fn restore_req(path: &str) -> DsqpRequest {
 /// 这是 backup/restore 最重要的测试：验证数据真正恢复，而非仅操作返回 ok。
 #[test]
 fn restore_preserves_kv_data() {
-    let tmp = tempfile::tempdir().expect("创建临时目录失败");
-    let backup_path = tmp.path().join("roundtrip.pksb");
-    let path_str = backup_path.to_string_lossy().to_string();
+    let (_tmp, path_str) = tmp_rel("roundtrip.pksb");
 
     // Arrange：源数据库建表 + 插入 2 条数据
     let src = PksDb::open_memory().expect("打开源数据库失败");
@@ -127,8 +145,7 @@ fn restore_preserves_kv_data() {
 /// backup 响应应包含准确的 entities/kv_rows 统计
 #[test]
 fn backup_response_reports_accurate_counts() {
-    let tmp = tempfile::tempdir().expect("创建临时目录失败");
-    let path_str = tmp.path().join("counts.pksb").to_string_lossy().to_string();
+    let (_tmp, path_str) = tmp_rel("counts.pksb");
 
     let db = PksDb::open_memory().expect("打开数据库失败");
     db.create_table(make_product_entity()).expect("建表失败");
@@ -165,9 +182,7 @@ fn backup_response_reports_accurate_counts() {
 /// 备份文件应以 PKSB magic + version 3 开头
 #[test]
 fn backup_file_has_pksb_magic_and_version() {
-    let tmp = tempfile::tempdir().expect("创建临时目录失败");
-    let backup_path = tmp.path().join("magic.pksb");
-    let path_str = backup_path.to_string_lossy().to_string();
+    let (_tmp, path_str) = tmp_rel("magic.pksb");
 
     let db = PksDb::open_memory().expect("打开数据库失败");
     db.create_table(make_product_entity()).expect("建表失败");
@@ -176,7 +191,8 @@ fn backup_file_has_pksb_magic_and_version() {
 
     // 读取文件前 12 字节（magic[4] + version[4] + num_tables[4]）
     // 注意：文件末尾有 32 字节 SM3 校验和，但头部不受影响
-    let content = std::fs::read(&backup_path).expect("读取备份文件失败");
+    // 用相对路径读（与 executor 同一 CWD）
+    let content = std::fs::read(&path_str).expect("读取备份文件失败");
     assert!(
         content.len() >= 12,
         "备份文件至少 12 字节，实际 {}",
@@ -197,8 +213,7 @@ fn backup_file_has_pksb_magic_and_version() {
 /// 恢复后 Select 的数据应包含所有插入的值（不只是行数对）
 #[test]
 fn restore_preserves_all_inserted_values() {
-    let tmp = tempfile::tempdir().expect("创建临时目录失败");
-    let path_str = tmp.path().join("values.pksb").to_string_lossy().to_string();
+    let (_tmp, path_str) = tmp_rel("values.pksb");
 
     // Arrange：插入 3 条不同数据
     let src = PksDb::open_memory().expect("打开源数据库失败");

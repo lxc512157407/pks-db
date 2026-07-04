@@ -6,16 +6,16 @@ use super::*;
 fn test_hybrid_optimizer_strategy() {
     let mut opt = HybridSearchOptimizer::new();
     let s = opt.choose_strategy(123, Some(0.8), 10000);
-    assert_eq!(s, HybridStrategy::PreFilter);
+    assert_eq!(s, HybridStrategy::Pre);
 
     let s = opt.choose_strategy(456, Some(0.1), 10000);
-    assert_eq!(s, HybridStrategy::PostFilter);
+    assert_eq!(s, HybridStrategy::Post);
 
     let s = opt.choose_strategy(789, Some(0.5), 10000);
-    assert_eq!(s, HybridStrategy::MidFilter);
+    assert_eq!(s, HybridStrategy::Mid);
 
     let s = opt.choose_strategy(123, Some(0.9), 500);
-    assert_eq!(s, HybridStrategy::PostFilter);
+    assert_eq!(s, HybridStrategy::Post);
 }
 
 #[test]

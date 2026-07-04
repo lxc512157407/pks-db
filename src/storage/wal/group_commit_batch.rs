@@ -10,20 +10,40 @@ use std::time::{Duration, Instant};
 use super::group_commit::GroupCommitWal;
 use super::types::WalWriteRequest;
 
+/// Group Commit 攒批策略（铁律 3/9：真 struct 聚合，非 #[allow] 压制）
+///
+/// 将原 `group_commit_loop` 的 4 个阈值参数聚合为一个内聚的批量策略对象。
+/// 字段语义：
+/// - `max_batch`: 单批最大记录数（攒批上限）
+/// - `max_wait`:  攒批最长等待时长（达到即提前 flush）
+/// - `max_size`:  单个 WAL 文件最大字节数（轮转阈值）
+/// - `flush_bytes_threshold`: OPT-2 eMMC 自适应刷盘字节阈值
+///   （>0 时，攒批字节数达到该值提前 flush，对齐擦除块边界避免 RMW）
+#[derive(Clone, Copy, Debug)]
+pub struct BatchPolicy {
+    /// 单批最大记录数
+    pub max_batch: usize,
+    /// 攒批最长等待时长
+    pub max_wait: Duration,
+    /// 单个 WAL 文件最大字节数（轮转阈值）
+    pub max_size: u64,
+    /// OPT-2: eMMC 自适应刷盘字节阈值（0 表示禁用字节触发）
+    pub flush_bytes_threshold: usize,
+}
+
 impl GroupCommitWal {
     /// Group Commit 后台循环
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn group_commit_loop(
         wal_path: &Path,
         rx: crossbeam_channel::Receiver<WalWriteRequest>,
         shutdown: Arc<AtomicBool>,
         _lsn: Arc<AtomicU64>,
-        max_batch: usize,
-        max_wait: Duration,
-        max_size: u64,
-        // OPT-2: eMMC 自适应刷盘字节阈值
-        flush_bytes_threshold: usize,
+        policy: BatchPolicy,
     ) {
+        let max_batch = policy.max_batch;
+        let max_wait = policy.max_wait;
+        let max_size = policy.max_size;
+        let flush_bytes_threshold = policy.flush_bytes_threshold;
         let mut writer = match Self::open_wal_writer(wal_path) {
             Some(w) => w,
             None => return,
@@ -105,8 +125,8 @@ impl GroupCommitWal {
     fn estimate_batch_bytes(batch: &[WalWriteRequest]) -> usize {
         batch
             .iter()
-            .map(|req| {
-                let entry = &req.entry;
+            .flat_map(|req| req.entries.iter())
+            .map(|entry| {
                 let tb = entry.table.as_bytes();
                 4 + 8 + 8 + 8 + 1 + 2 + tb.len() + 8 + 4 + entry.data.len() + 4
             })

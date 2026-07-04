@@ -9,7 +9,7 @@
 //! - 全局 audit() / query_audit_log() / audit_log_count()
 
 use pks_db::protocol::audit_log::{
-    AuditEntry, AuditLogBuffer, audit, audit_log_count, query_audit_log,
+    AuditEntry, AuditInput, AuditLogBuffer, audit, audit_log_count, query_audit_log,
 };
 use proptest::prelude::*;
 use serde_json::{Value, json};
@@ -232,13 +232,15 @@ fn audit_increments_global_count() {
     filters.insert("status".to_string(), json!("active"));
     audit(
         "coverage-test-agent",
-        "insert",
-        "coverage_table",
-        &filters,
-        "success",
-        42,
-        Some("trace-xyz"),
-        Some("10.0.0.1"),
+        AuditInput {
+            operation: "insert",
+            table: "coverage_table",
+            filters: &filters,
+            result: "success",
+            rows_affected: 42,
+            trace_id: Some("trace-xyz"),
+            ip: Some("10.0.0.1"),
+        },
     );
 
     // Assert — count 增加
@@ -259,13 +261,15 @@ fn query_audit_log_without_filter_returns_recent() {
     filters.insert("marker".to_string(), json!("query-no-filter"));
     audit(
         "query-test-agent",
-        "update",
-        "query_table",
-        &filters,
-        "success",
-        1,
-        None,
-        None,
+        AuditInput {
+            operation: "update",
+            table: "query_table",
+            filters: &filters,
+            result: "success",
+            rows_affected: 1,
+            trace_id: None,
+            ip: None,
+        },
     );
 
     // Act
@@ -287,13 +291,15 @@ fn query_audit_log_with_table_filter_returns_matching() {
     let filters = HashMap::new();
     audit(
         "filter-test-agent",
-        "delete",
-        "unique_filter_table_2026",
-        &filters,
-        "success",
-        3,
-        Some("trace-filter"),
-        None,
+        AuditInput {
+            operation: "delete",
+            table: "unique_filter_table_2026",
+            filters: &filters,
+            result: "success",
+            rows_affected: 3,
+            trace_id: Some("trace-filter"),
+            ip: None,
+        },
     );
 
     // Act
@@ -322,13 +328,15 @@ fn audit_generates_iso8601_timestamp() {
     // Act
     audit(
         "ts-test-agent",
-        "insert",
-        "ts_table",
-        &filters,
-        "success",
-        0,
-        None,
-        None,
+        AuditInput {
+            operation: "insert",
+            table: "ts_table",
+            filters: &filters,
+            result: "success",
+            rows_affected: 0,
+            trace_id: None,
+            ip: None,
+        },
     );
 
     // Assert — 查询最新条目，验证 timestamp 格式
@@ -352,13 +360,15 @@ fn audit_empty_filters_serializes_as_empty_object() {
     // Act
     audit(
         "empty-filter-agent",
-        "insert",
-        "empty_filter_table",
-        &filters,
-        "success",
-        0,
-        None,
-        None,
+        AuditInput {
+            operation: "insert",
+            table: "empty_filter_table",
+            filters: &filters,
+            result: "success",
+            rows_affected: 0,
+            trace_id: None,
+            ip: None,
+        },
     );
 
     // Assert
@@ -389,13 +399,15 @@ fn audit_non_empty_filters_serialized_correctly() {
     // Act
     audit(
         "multi-filter-agent",
-        "update",
-        "multi_filter_table",
-        &filters,
-        "error",
-        0,
-        None,
-        None,
+        AuditInput {
+            operation: "update",
+            table: "multi_filter_table",
+            filters: &filters,
+            result: "error",
+            rows_affected: 0,
+            trace_id: None,
+            ip: None,
+        },
     );
 
     // Assert
@@ -419,13 +431,15 @@ fn audit_without_trace_and_ip_sets_none() {
     // Act
     audit(
         "none-fields-agent",
-        "insert",
-        "none_fields_table",
-        &filters,
-        "success",
-        1,
-        None,
-        None,
+        AuditInput {
+            operation: "insert",
+            table: "none_fields_table",
+            filters: &filters,
+            result: "success",
+            rows_affected: 1,
+            trace_id: None,
+            ip: None,
+        },
     );
 
     // Assert

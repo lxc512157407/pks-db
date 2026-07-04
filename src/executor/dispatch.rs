@@ -243,6 +243,7 @@ impl DsqpExecutor {
             // Auto-Embed
             DsqpOperation::AutoEmbedConfig => self.execute_auto_embed_config(req)?,
             DsqpOperation::AutoEmbedStatus => self.execute_auto_embed_status(req)?,
+            DsqpOperation::AutoEmbed => self.execute_auto_embed(req)?,
 
             // GraphRAG
             DsqpOperation::GraphRagInsert => self.execute_graph_rag_insert(req)?,

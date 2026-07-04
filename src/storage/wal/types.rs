@@ -89,7 +89,8 @@ pub enum WalOpType {
 }
 
 impl WalOpType {
-    pub(crate) fn from_u8(v: u8) -> Option<Self> {
+    /// u8 → WalOpType 反序列化（与 `as u8` 互为逆运算，供外部测试做往返覆盖）
+    pub fn from_u8(v: u8) -> Option<Self> {
         match v {
             0 => Some(Self::Begin),
             1 => Some(Self::Insert),
@@ -118,9 +119,12 @@ impl WalOpType {
 }
 
 /// WAL 写入请求（内部通道消息）
+///
+/// 一次请求可携带多条 entry：单条写入路径放入 `vec![entry]`，
+/// 批量写入路径直接放入整批，实现「1 次 channel 交互 + 1 次批量 LSN 分配」。
 pub(crate) struct WalWriteRequest {
-    pub entry: WalEntry,
-    /// 写入完成通知
+    pub entries: Vec<WalEntry>,
+    /// 写入完成通知（仅单条同步写入路径使用；批量异步路径为 None）
     pub done_tx: Option<std::sync::mpsc::Sender<Result<u64, String>>>,
 }
 

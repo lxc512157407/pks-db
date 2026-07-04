@@ -171,7 +171,7 @@ fn test_aggregate_count() {
         },
         agg_type: AggType::Count,
     };
-    let processor = OpBatchProcessor::new(10, ScheduleMode::default());
+    let processor = OpBatchProcessor::new(10);
     let start = std::time::Instant::now();
     let result = OpBatchProcessor::execute_op(&mut kg, &op, start);
     assert_eq!(result.aggregate_value, Some(serde_json::json!(5)));
@@ -188,7 +188,7 @@ fn test_aggregate_collect() {
         },
         agg_type: AggType::Collect { field: "object".into() },
     };
-    let processor = OpBatchProcessor::new(10, ScheduleMode::default());
+    let processor = OpBatchProcessor::new(10);
     let start = std::time::Instant::now();
     let result = OpBatchProcessor::execute_op(&mut kg, &op, start);
     let binding = result.aggregate_value.unwrap();
@@ -199,7 +199,7 @@ fn test_aggregate_collect() {
 #[test]
 fn test_batch_processor() {
     let mut kg = setup_family_graph();
-    let mut processor = OpBatchProcessor::new(4, ScheduleMode::default());
+    let mut processor = OpBatchProcessor::new(4);
 
     processor.submit(BatchOp {
         op: ReasoningOp::Match(TriplePattern {
@@ -235,22 +235,6 @@ fn test_batch_processor() {
     let mut ids: Vec<usize> = results.iter().map(|(id, _)| *id).collect();
     ids.sort();
     assert_eq!(ids, vec![1, 2, 3]);
-}
-
-#[test]
-fn test_schedule_modes() {
-    let proc_ll = OpBatchProcessor::new(10, ScheduleMode::LowLatency);
-    assert!(proc_ll.should_process_now());
-
-    let mut proc_ht = OpBatchProcessor::new(10, ScheduleMode::HighThroughput);
-    assert!(!proc_ht.should_process_now());
-    for _ in 0..10 {
-        proc_ht.submit(BatchOp { op: ReasoningOp::Match(TriplePattern { subject: None, predicate: None, object: None }), id: 0 });
-    }
-    assert!(proc_ht.should_process_now());
-
-    let proc_hybrid = OpBatchProcessor::new(10, ScheduleMode::Hybrid { threshold: 3 });
-    assert!(proc_hybrid.should_process_now());
 }
 
 #[test]

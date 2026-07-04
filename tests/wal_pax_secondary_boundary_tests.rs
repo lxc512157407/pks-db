@@ -15,7 +15,6 @@ use pks_db::storage::pks_backend::StorageBackend;
 use pks_db::storage::secondary_index::{
     EqualityIndex, GlobalSecondaryIndex, RangeIndex, RecordPtr,
 };
-use pks_db::storage::wal::reader::crc32;
 use pks_db::storage::wal::{GroupCommitWal, WalConfig, WalEntry, WalOpType, WalReader};
 
 use proptest::prelude::*;
@@ -32,25 +31,24 @@ fn make_ptr(region_id: u16, offset: u64) -> RecordPtr {
     ((region_id as u64) << 48) | (offset & 0x0000_FFFF_FFFF_FFFF)
 }
 
-/// 构造一个 WalEntry（checksum 由 GroupCommitWal::write 覆盖）
+/// 构造一个 WalEntry（checksum 由 WalEntry::new 自动计算，覆盖全字段）
 fn make_wal_entry(lsn: u64, op: WalOpType, table: &str, key: i64, data: Vec<u8>) -> WalEntry {
-    WalEntry {
-        lsn,
-        op_type: op,
-        table: table.to_string(),
-        key,
-        data,
-        checksum: 0,
-    }
+    WalEntry::new(lsn, 0, 0, op, table.to_string(), key, data)
 }
 
-/// 手工编码一条 WAL 记录字节流（与 write_record 格式一致）
+/// 手工编码一条 WAL 记录字节流（与 write_record ARIES 格式一致）
+///
+/// 格式：frame_len(4) + lsn(8) + txn_id(8) + prev_lsn(8) + op(1)
+///       + table_len(2) + table + key(8) + data_len(4) + data + crc(4)
 fn encode_wal_record(entry: &WalEntry) -> Vec<u8> {
     let table_bytes = entry.table.as_bytes();
-    let record_len: u32 = (8 + 1 + 2 + table_bytes.len() + 8 + 4 + entry.data.len() + 4) as u32;
+    let record_len: u32 =
+        (8 + 8 + 8 + 1 + 2 + table_bytes.len() + 8 + 4 + entry.data.len() + 4) as u32;
     let mut buf = Vec::new();
     buf.extend_from_slice(&record_len.to_le_bytes());
     buf.extend_from_slice(&entry.lsn.to_le_bytes());
+    buf.extend_from_slice(&entry.txn_id.to_le_bytes());
+    buf.extend_from_slice(&entry.prev_lsn.to_le_bytes());
     buf.push(entry.op_type as u8);
     buf.extend_from_slice(&(table_bytes.len() as u16).to_le_bytes());
     buf.extend_from_slice(table_bytes);
@@ -330,8 +328,7 @@ fn wal_reader_multiple_frames_in_sequence() {
     // Arrange — 拼接 3 条合法记录
     let mut buf = Vec::new();
     for i in 0..3u64 {
-        let mut e = make_wal_entry(i, WalOpType::Insert, "t", i as i64, vec![i as u8]);
-        e.checksum = crc32(&e.data);
+        let e = make_wal_entry(i, WalOpType::Insert, "t", i as i64, vec![i as u8]);
         buf.extend_from_slice(&encode_wal_record(&e));
     }
 
@@ -394,8 +391,7 @@ fn wal_reader_truncated_record_body_first_event_is_unexpected_eof() {
 #[test]
 fn wal_reader_checksum_mismatch_returns_invalid_data() {
     // Arrange — 构造合法记录后篡改 checksum
-    let mut e = make_wal_entry(1, WalOpType::Insert, "t", 1, b"data".to_vec());
-    e.checksum = crc32(&e.data);
+    let e = make_wal_entry(1, WalOpType::Insert, "t", 1, b"data".to_vec());
     let mut buf = encode_wal_record(&e);
     // 篡改最后 4 字节（checksum）
     let len = buf.len();
@@ -421,18 +417,19 @@ fn wal_reader_checksum_mismatch_returns_invalid_data() {
 /// 无效的 op_type 字节返回 InvalidData
 #[test]
 fn wal_reader_invalid_op_type_returns_invalid_data() {
-    // Arrange — 手工构造：lsn 后跟非法 op_type=99
-    let data: Vec<u8> = vec![];
-    let checksum = crc32(&data);
-    let record_len: u32 = (8 + 1 + 2 + 0 + 8 + 4 + 0 + 4) as u32;
+    // Arrange — 手工构造（ARIES 新格式）：lsn + txn_id + prev_lsn 后跟非法 op_type=99
+    // op_type 校验在 checksum 校验之前触发，故 checksum 字段值任意
+    let record_len: u32 = (8 + 8 + 8 + 1 + 2 + 0 + 8 + 4 + 0 + 4) as u32;
     let mut buf = Vec::new();
     buf.extend_from_slice(&record_len.to_le_bytes());
     buf.extend_from_slice(&1u64.to_le_bytes()); // lsn
+    buf.extend_from_slice(&0u64.to_le_bytes()); // txn_id
+    buf.extend_from_slice(&0u64.to_le_bytes()); // prev_lsn
     buf.push(99u8); // 非法 op_type
     buf.extend_from_slice(&0u16.to_le_bytes()); // table_len
     buf.extend_from_slice(&0i64.to_le_bytes()); // key
     buf.extend_from_slice(&0u32.to_le_bytes()); // data_len
-    buf.extend_from_slice(&checksum.to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes()); // checksum（任意值，op 校验先触发）
 
     // Act
     let reader = WalReader::from_bytes(buf);
@@ -451,20 +448,21 @@ fn wal_reader_invalid_op_type_returns_invalid_data() {
 /// table 字符串非 UTF-8 返回 InvalidData
 #[test]
 fn wal_reader_invalid_utf8_table_returns_invalid_data() {
-    // Arrange — table 字段含非法 UTF-8 序列 0xFF 0xFE
+    // Arrange — table 字段含非法 UTF-8 序列 0xFF 0xFE（ARIES 新格式）
+    // UTF-8 校验在 checksum 校验之前触发，故 checksum 字段值任意
     let bad_table: Vec<u8> = vec![0xFF, 0xFE];
-    let data: Vec<u8> = vec![];
-    let checksum = crc32(&data);
-    let record_len: u32 = (8 + 1 + 2 + bad_table.len() + 8 + 4 + 0 + 4) as u32;
+    let record_len: u32 = (8 + 8 + 8 + 1 + 2 + bad_table.len() + 8 + 4 + 0 + 4) as u32;
     let mut buf = Vec::new();
     buf.extend_from_slice(&record_len.to_le_bytes());
     buf.extend_from_slice(&1u64.to_le_bytes()); // lsn
-    buf.push(WalOpType::Insert as u8);
+    buf.extend_from_slice(&0u64.to_le_bytes()); // txn_id
+    buf.extend_from_slice(&0u64.to_le_bytes()); // prev_lsn
+    buf.push(WalOpType::Insert as u8); // op
     buf.extend_from_slice(&(bad_table.len() as u16).to_le_bytes());
     buf.extend_from_slice(&bad_table);
     buf.extend_from_slice(&0i64.to_le_bytes()); // key
     buf.extend_from_slice(&0u32.to_le_bytes()); // data_len
-    buf.extend_from_slice(&checksum.to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes()); // checksum（任意值，UTF-8 校验先触发）
 
     // Act
     let reader = WalReader::from_bytes(buf);

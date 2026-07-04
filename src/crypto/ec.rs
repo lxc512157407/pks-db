@@ -276,25 +276,6 @@ impl Sm2Curve {
         crate::crypto::ec_jacobian::scalar_mul_shamir(s, t, p)
     }
 
-    /// 常量时间选择：mask==0 选 a，mask==全1 选 b
-    ///
-    /// **安全关键**：SM2 签名/验签中的标量乘法应使用此函数替代条件分支，
-    /// 防止时序侧信道攻击。当前标量乘法实现尚未接入此函数，
-    /// 待后续安全加固时集成（参见 roadmap 安全加固项）。
-    #[allow(dead_code)] // 功能未接入：SM2 标量乘法恒时化待集成
-    fn select(a: &EcPoint, b: &EcPoint, mask: u64) -> EcPoint {
-        let mut result = *a;
-        for w in 0..4 {
-            let diff = (a.x.v.words[w] ^ b.x.v.words[w]) & mask;
-            result.x.v.words[w] ^= diff;
-            let diff = (a.y.v.words[w] ^ b.y.v.words[w]) & mask;
-            result.y.v.words[w] ^= diff;
-        }
-        let diff_inf = (a.infinity as u64 ^ b.infinity as u64) & mask;
-        result.infinity = (result.infinity as u64 ^ diff_inf) != 0;
-        result
-    }
-
     /// 验证点是否在曲线上
     pub fn is_on_curve(&self, p: &EcPoint) -> bool {
         if p.is_infinity() {
@@ -318,19 +299,7 @@ impl Sm2Curve {
         EcPoint::new(p.x, p.y.neg())
     }
 
-    /// GPU 批量标量乘法（stub）
-    #[cfg(feature = "gpu")]
-    pub fn gpu_batch_scalar_mul(&self, scalars: &[U256], points: &[EcPoint]) -> Vec<EcPoint> {
-        // GPU 加速：每个标量乘法独立，可并行
-        // 目前回退到 CPU
-        scalars
-            .iter()
-            .zip(points.iter())
-            .map(|(k, p)| self.scalar_mul(k, p))
-            .collect()
-    }
 }
-
 /// SM9 曲线参数（GM/T 0044-2025）
 #[derive(Debug)]
 pub struct Sm9Curve {

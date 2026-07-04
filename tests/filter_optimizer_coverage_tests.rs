@@ -546,13 +546,16 @@ fn numeric_range_gt_i64() {
 }
 
 /// Gte f64 范围
+///
+/// H63 修复后：Gte 对浮点值取 ceil 作为下界——满足 `x >= 3.7` 的最小整数是 4，
+/// 因此 ZoneMap 下界为 4（旧实现按 as_i64 截断为 3 是错误的，3 不满足 >= 3.7）。
 #[test]
 fn numeric_range_gte_f64() {
     let c = FilterCondition::Gte {
         field: "x".into(),
         value: ColumnValue::Float64(3.7),
     };
-    assert_eq!(c.numeric_range(), Some((3, i64::MAX)));
+    assert_eq!(c.numeric_range(), Some((4, i64::MAX)));
 }
 
 /// Lt i64 范围

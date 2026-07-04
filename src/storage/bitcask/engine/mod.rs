@@ -12,7 +12,6 @@
 /// 架构：Append-only Log + 内存哈希索引 + mmap 零拷贝读
 use parking_lot::RwLock;
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
@@ -69,7 +68,6 @@ mod scan;
 mod value_reader;
 
 use super::format;
-use super::journal::SyncPolicy;
 use super::region::RegionManager;
 use super::vlog::VLogManager;
 use crate::storage::secure_record::provider_utils::clear_encrypted_tag;
@@ -80,10 +78,6 @@ pub struct PksEngine {
     pub(crate) namespaces: Arc<RwLock<HashMap<u16, Arc<NamespaceRuntime>>>>,
     pub(crate) namespace_names: RwLock<HashMap<String, u16>>,
     pub(crate) next_ns_id: AtomicU64,
-    #[allow(dead_code)]
-    sync_policy: SyncPolicy,
-    #[allow(dead_code)]
-    path: Option<PathBuf>,
     /// A62: ZoneMap 自适应阈值学习器
     ///
     /// 当前最佳 ZoneMap 扫描阈值（匹配率超过该值时用 ZoneMap 纯扫描）

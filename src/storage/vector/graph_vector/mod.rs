@@ -168,7 +168,13 @@ impl GraphVectorIndex {
 
         // 步骤 2: 确定搜索范围 + 计算融合分数
         let search_nodes: Vec<VectorId> = if candidates.is_empty() {
-            self.nodes.keys().copied().collect()
+            if query.start_node.is_none() {
+                // 纯向量模式（未指定 start_node）：扫描全部节点
+                self.nodes.keys().copied().collect()
+            } else {
+                // 指定了 start_node 但无可达候选：返回空，避免泄漏不可达数据
+                Vec::new()
+            }
         } else {
             candidates.keys().copied().collect()
         };

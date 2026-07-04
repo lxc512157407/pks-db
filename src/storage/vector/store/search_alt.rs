@@ -16,17 +16,18 @@ impl VectorStore {
         let raw = self.router.search_leann(query, k);
         let latency_us = start.elapsed().as_micros() as u64;
 
-        self.self_learning.feedback_query(
-            query.len(),
-            k,
-            false,
-            0,
-            "search_leann",
-            latency_us,
-            raw.len(),
-            1.0,
-            self.len(),
-        );
+        self.self_learning
+            .feedback_query(crate::storage::vector::self_learning::QueryOutcome {
+                dim: query.len(),
+                k,
+                has_filter: false,
+                filter_count: 0,
+                strategy: "search_leann",
+                latency_us,
+                result_count: raw.len(),
+                accuracy: 1.0,
+                total_vectors: self.len(),
+            });
         raw.into_iter()
             .map(|(id, score)| SearchResult { id, score })
             .collect()
@@ -41,17 +42,18 @@ impl VectorStore {
         let raw = self.router.search_shg(query, k);
         let latency_us = start.elapsed().as_micros() as u64;
 
-        self.self_learning.feedback_query(
-            query.len(),
-            k,
-            false,
-            0,
-            "search_shg",
-            latency_us,
-            raw.len(),
-            1.0,
-            self.len(),
-        );
+        self.self_learning
+            .feedback_query(crate::storage::vector::self_learning::QueryOutcome {
+                dim: query.len(),
+                k,
+                has_filter: false,
+                filter_count: 0,
+                strategy: "search_shg",
+                latency_us,
+                result_count: raw.len(),
+                accuracy: 1.0,
+                total_vectors: self.len(),
+            });
         raw.into_iter()
             .map(|(id, score)| SearchResult { id, score })
             .collect()
@@ -67,17 +69,18 @@ impl VectorStore {
         let raw = self.router.search_crack_ivf(query, k);
         let latency_us = start.elapsed().as_micros() as u64;
 
-        self.self_learning.feedback_query(
-            query.len(),
-            k,
-            false,
-            0,
-            "search_crack_ivf",
-            latency_us,
-            raw.len(),
-            1.0,
-            self.len(),
-        );
+        self.self_learning
+            .feedback_query(crate::storage::vector::self_learning::QueryOutcome {
+                dim: query.len(),
+                k,
+                has_filter: false,
+                filter_count: 0,
+                strategy: "search_crack_ivf",
+                latency_us,
+                result_count: raw.len(),
+                accuracy: 1.0,
+                total_vectors: self.len(),
+            });
         raw.into_iter()
             .map(|(id, score)| SearchResult { id, score })
             .collect()

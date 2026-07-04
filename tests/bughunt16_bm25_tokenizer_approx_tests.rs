@@ -272,7 +272,12 @@ fn uniform_sample_zero_size() {
         serde_json::json!({"x": 1}),
         serde_json::json!({"x": 2}),
     ];
-    assert!(uniform_sample(&data, 0).is_empty());
+    // BugHunt-R2 FIX (BUG-12): uniform_sample 中 sample_size=0 会触发除零 panic，
+    // 修复后语义改为「sample_size=0 = 不采样」→ 返回全部数据（而非空）。
+    // 此处验证修复后不再 panic 且返回全部数据。
+    let sampled = uniform_sample(&data, 0);
+    assert_eq!(sampled.len(), data.len(),
+        "sample_size=0 语义为「不采样」，应返回全部数据（BUG-12 修复）");
 }
 
 #[test]
@@ -326,10 +331,23 @@ fn approx_sum_empty() {
 #[test]
 fn approx_sum_with_values() {
     let params = ApproxParams::default();
-    let data: Vec<serde_json::Value> = (0..100)
-        .map(|i| serde_json::json!({"val": i as f64}))
+    // 使用打散（非单调）数据：均匀采样是系统性步长采样（step = n/sample），
+    // 单调数据会令样本偏向低/高值导致估计失真。打散后任意步长子集都具代表性，
+    // 从而稳健地验证「SUM 估计应接近真值」这一核心不变量。
+    let mut pairs: Vec<(usize, f64)> = (0..100).map(|i| (i, i as f64)).collect();
+    // 固定 seed 的简单打散（不依赖测试随机性，避免 flaky）
+    let mut seed: u64 = 0x9E3779B97F4A7C15;
+    for i in (1..pairs.len()).rev() {
+        seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17;
+        let j = (seed as usize) % (i + 1);
+        pairs.swap(i, j);
+    }
+    let data: Vec<serde_json::Value> = pairs
+        .iter()
+        .map(|(_, v)| serde_json::json!({"val": *v}))
         .collect();
     let result = approx_sum(&data, "val", &params);
+    // 真值 SUM(0..99) = 4950；打散后系统性采样估计应落在合理区间。
     assert!(result.estimate > 4000.0 && result.estimate < 6000.0,
         "SUM 0..99=4950, 估计应接近: {}", result.estimate);
 }
@@ -344,10 +362,20 @@ fn approx_avg_empty() {
 #[test]
 fn approx_avg_with_values() {
     let params = ApproxParams::default();
-    let data: Vec<serde_json::Value> = (0..100)
-        .map(|i| serde_json::json!({"val": i as f64}))
+    // 同 approx_sum_with_values：打散数据以避免系统性步长采样的单调偏差。
+    let mut pairs: Vec<(usize, f64)> = (0..100).map(|i| (i, i as f64)).collect();
+    let mut seed: u64 = 0xD1B54A32D192ED03;
+    for i in (1..pairs.len()).rev() {
+        seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17;
+        let j = (seed as usize) % (i + 1);
+        pairs.swap(i, j);
+    }
+    let data: Vec<serde_json::Value> = pairs
+        .iter()
+        .map(|(_, v)| serde_json::json!({"val": *v}))
         .collect();
     let result = approx_avg(&data, "val", &params);
+    // 真值 AVG(0..99) = 49.5；打散后系统性采样估计应落在合理区间。
     assert!(result.estimate > 40.0 && result.estimate < 60.0,
         "AVG 0..99=49.5, 估计应接近: {}", result.estimate);
 }

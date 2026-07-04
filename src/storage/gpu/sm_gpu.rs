@@ -12,6 +12,19 @@ use ash::vk;
 #[cfg(feature = "gpu")]
 type EcMulResult = (Vec<u32>, Vec<u32>, Vec<u32>);
 
+/// EC 输入数据（4 字节数 + 3 切片），与 EcBuffers 句柄组配对
+#[cfg(feature = "gpu")]
+#[derive(Copy, Clone)]
+struct EcDescriptorInputs<'a> {
+    scalar_bytes: u64,
+    point_bytes: u64,
+    result_bytes: u64,
+    inf_bytes: u64,
+    scalars: &'a [u32],
+    base_x: &'a [u32],
+    base_y: &'a [u32],
+}
+
 #[cfg(feature = "gpu")]
 impl GpuContext {
     /// 从池中获取 EC buffer，容量不足时按需扩容重建
@@ -63,20 +76,22 @@ impl GpuContext {
     }
 
     /// 上传 EC 输入数据并分配描述符集
-    #[allow(clippy::too_many_arguments)]
     fn setup_ec_descriptors(
         &self,
         bufs: &EcBuffers,
         desc_pool: vk::DescriptorPool,
         ds_layout: &vk::DescriptorSetLayout,
-        scalar_bytes: u64,
-        point_bytes: u64,
-        result_bytes: u64,
-        inf_bytes: u64,
-        scalars: &[u32],
-        base_x: &[u32],
-        base_y: &[u32],
+        inputs: &EcDescriptorInputs,
     ) -> Result<vk::DescriptorSet, String> {
+        let EcDescriptorInputs {
+            scalar_bytes,
+            point_bytes,
+            result_bytes,
+            inf_bytes,
+            scalars,
+            base_x,
+            base_y,
+        } = *inputs;
         self.upload_buffer_u32(bufs.scalar_buf, scalars)?;
         self.upload_buffer_u32(bufs.px_buf, base_x)?;
         self.upload_buffer_u32(bufs.py_buf, base_y)?;
@@ -205,13 +220,15 @@ impl GpuContext {
             &bufs,
             desc_pool,
             ds_layout,
-            scalar_bytes,
-            32,
-            result_bytes,
-            inf_bytes,
-            scalars,
-            base_x,
-            base_y,
+            &EcDescriptorInputs {
+                scalar_bytes,
+                point_bytes: 32,
+                result_bytes,
+                inf_bytes,
+                scalars,
+                base_x,
+                base_y,
+            },
         )?;
         let wg = (count as u32).div_ceil(64);
         self.record_dispatch(

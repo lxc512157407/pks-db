@@ -68,10 +68,12 @@ impl DsqpExecutor {
             return self.execute_compound_query_with_join(
                 req,
                 &table_filters,
-                compound_or,
-                compound_and,
-                compound_not,
-                compound_nor,
+                &join::CompoundFilters {
+                    or: compound_or,
+                    and: compound_and,
+                    not: compound_not,
+                    nor: compound_nor,
+                },
                 &join_tables,
             );
         }

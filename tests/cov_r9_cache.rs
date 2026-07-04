@@ -101,12 +101,6 @@ fn test_cache_stats() {
     let _ = stats.total_hits;
 }
 
-#[test]
-fn test_row_cache_stats() {
-    let stats = cache::row_cache_stats();
-    let _ = stats.entries;
-    let _ = stats.total_hits;
-}
 
 #[test]
 fn test_cache_clear_smoke() {

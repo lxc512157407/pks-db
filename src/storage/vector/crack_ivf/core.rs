@@ -45,9 +45,6 @@ pub(super) struct CrackPartition {
     pub centroid: Vec<f32>,
     /// 分区内的向量 ID
     pub members: Vec<VectorId>,
-    /// 是否已达到分裂阈值
-    #[allow(dead_code)]
-    pub splittable: bool,
 }
 
 /// CrackIVF 索引
@@ -91,7 +88,6 @@ impl CrackIvfIndex {
             self.partitions.push(CrackPartition {
                 centroid: vec![0.0; self.config.dim],
                 members: vec![id],
-                splittable: false,
             });
             self.initialized = true;
         } else {

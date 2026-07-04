@@ -77,7 +77,7 @@ mod basic {
         assert_eq!(cfg.semantic_cache.max_entries, 1000);
         assert_eq!(cfg.semantic_cache.default_ttl_secs, 300);
         assert!((cfg.learning.litune_learning_rate - 0.1).abs() < f32::EPSILON);
-        assert_eq!(cfg.security.tls_min_version, "1.2");
+        assert_eq!(cfg.security.tls_min_version, "1.3");
         assert!(cfg.plugins.dsqp_enabled);
     }
 
@@ -1130,7 +1130,7 @@ mod subconfigs {
         assert!((Bm25Config::default().k1 - 1.5).abs() < f32::EPSILON);
         assert_eq!(SemanticCacheConfig::default().max_entries, 1000);
         assert!((LearningConfig::default().litune_learning_rate - 0.1).abs() < f32::EPSILON);
-        assert_eq!(SecurityConfig::default().tls_min_version, "1.2");
+        assert_eq!(SecurityConfig::default().tls_min_version, "1.3");
         assert!(PluginConfig::default().dsqp_enabled);
     }
 
@@ -1359,7 +1359,7 @@ mod subconfigs {
     #[test]
     fn security_config_default_matches_all_hardcoded_values() {
         let cfg = SecurityConfig::default();
-        assert_eq!(cfg.tls_min_version, "1.2", "tls_min_version 默认应为 1.2");
+        assert_eq!(cfg.tls_min_version, "1.3", "tls_min_version 默认应为 1.3");
         assert!(
             cfg.actuate_whitelist.is_empty(),
             "actuate_whitelist 默认应为空字符串"

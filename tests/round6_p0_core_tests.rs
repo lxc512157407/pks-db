@@ -375,11 +375,11 @@ fn test_dispatch_dry_run_invalid_field() {
 #[test]
 fn test_dispatch_backup_restore_requires_confirm() {
     let (_db, _guard) = setup_test_db();
-    // Backup
+    // Backup — backup_path 必须为相对路径（validate_backup_path 拒绝绝对路径/`..`/盘符前缀）
     let req = DsqpRequest {
         operation: DsqpOperation::Backup,
         table: "users".into(),
-        backup_path: Some("/tmp/test_backup".into()),
+        backup_path: Some("test_backup".into()),
         ..Default::default()
     };
     let resp = _db.execute(&req).unwrap();

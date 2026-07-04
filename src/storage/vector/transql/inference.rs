@@ -24,6 +24,26 @@ use super::intent::{
 };
 use super::rl_tuning::RLTuningAgent;
 
+/// 搜索反馈特征聚合（feedback_params 的 6 个反馈参数打包）
+///
+/// 提取自 `feedback_params` 的 `dim/k/total_vectors/has_filter/filter_count/latency_us`
+/// 参数簇，使调用点自解释（无需数位置）。
+#[derive(Debug, Clone, Copy)]
+pub struct QueryFeedback {
+    /// 查询向量维度
+    pub dim: usize,
+    /// top-k
+    pub k: usize,
+    /// 数据集总向量数
+    pub total_vectors: usize,
+    /// 是否带过滤条件
+    pub has_filter: bool,
+    /// 过滤条件数量
+    pub filter_count: usize,
+    /// 本次搜索真实耗时（微秒）
+    pub latency_us: u64,
+}
+
 /// TranSQL+ 数据库内推理引擎 (v2 — 在线学习增强)
 pub struct TransqlEngine {
     config: TransqlConfig,
@@ -174,17 +194,18 @@ impl TransqlEngine {
         // SelfLearning: 反馈查询结果给自学习引擎（A8: 使用调用方传入的真实测量延迟）
         let result_count = features.top_k;
         let accuracy = if result_count > 0 { 0.9 } else { 0.0 };
-        self.self_learning.feedback_query(
-            features.dimensions,
-            features.top_k,
-            features.filter_count > 0,
-            features.filter_count,
-            &format!("{:?}", actual_intent),
-            latency_us,
-            result_count,
-            accuracy,
-            features.dataset_size,
-        );
+        self.self_learning
+            .feedback_query(crate::storage::vector::self_learning::QueryOutcome {
+                dim: features.dimensions,
+                k: features.top_k,
+                has_filter: features.filter_count > 0,
+                filter_count: features.filter_count,
+                strategy: &format!("{:?}", actual_intent),
+                latency_us,
+                result_count,
+                accuracy,
+                total_vectors: features.dataset_size,
+            });
     }
 
     /// 反馈：告诉重排序器用户点击了什么（用于在线学习）
@@ -208,35 +229,30 @@ impl TransqlEngine {
     /// 反馈搜索参数效果（用于 RL Agent 学习）
     ///
     /// reward: 0.0~1.0，综合 recall 和延迟。
-    /// latency_us: 本次搜索真实耗时（微秒），用于 SelfLearning 模型训练。
+    /// `feedback.latency_us`: 本次搜索真实耗时（微秒），用于 SelfLearning 模型训练。
     ///             VT1 修复：之前用 1000/reward 近似延迟，会污染自学习引擎。
-    #[allow(clippy::too_many_arguments)]
     pub fn feedback_params(
         &mut self,
         intent: QueryIntent,
         reward: f32,
-        dim: usize,
-        k: usize,
-        total_vectors: usize,
-        has_filter: bool,
-        filter_count: usize,
-        latency_us: u64,
+        feedback: QueryFeedback,
     ) {
         self.rl_agent.feedback(intent, self.last_arm_idx, reward);
 
         // A17: SelfLearning 反馈使用调用方传入的真实参数
-        let result_count = (k as f32 * reward).ceil() as usize;
-        self.self_learning.feedback_query(
-            dim,
-            k,
-            has_filter,
-            filter_count,
-            &format!("{:?}", intent),
-            latency_us,
-            result_count,
-            reward, // 真实 recall 值
-            total_vectors,
-        );
+        let result_count = (feedback.k as f32 * reward).ceil() as usize;
+        self.self_learning
+            .feedback_query(crate::storage::vector::self_learning::QueryOutcome {
+                dim: feedback.dim,
+                k: feedback.k,
+                has_filter: feedback.has_filter,
+                filter_count: feedback.filter_count,
+                strategy: &format!("{:?}", intent),
+                latency_us: feedback.latency_us,
+                result_count,
+                accuracy: reward, // 真实 recall 值
+                total_vectors: feedback.total_vectors,
+            });
     }
 
     /// 推理 2: 搜索结果重排序（在线学习版）

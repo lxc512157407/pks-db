@@ -28,9 +28,6 @@ pub struct HybridSearcher {
     vector: VectorStore,
     /// RRF 参数
     rrf_params: RrfParams,
-    /// 查询负载预测窗口大小
-    #[allow(dead_code)]
-    prediction_window: usize,
 }
 
 impl HybridSearcher {
@@ -40,7 +37,6 @@ impl HybridSearcher {
             bm25: TextPostingIndex::new(),
             vector: VectorStore::new(vector_dim),
             rrf_params: RrfParams::default(),
-            prediction_window: 10,
         }
     }
 

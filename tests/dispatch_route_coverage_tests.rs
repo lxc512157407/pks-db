@@ -223,6 +223,22 @@ fn auto_embed_status_route_executes() {
     let _ = db.execute(&req(DsqpOperation::AutoEmbedStatus, "users"));
 }
 
+/// AutoEmbed（执行文本→向量嵌入）路由 — 端到端：dispatch → execute_auto_embed → 向量。
+/// 此前 execute_auto_embed 已实现但未接入 dispatch（12.md Q32 漏判项），本测试验证接入。
+#[test]
+fn auto_embed_route_executes_and_returns_vector() {
+    let db = make_db();
+    let mut r = req(DsqpOperation::AutoEmbed, "users");
+    r.data = json!({"text": "hello route"});
+    let resp = db.execute(&r).expect("auto_embed 路由应成功");
+    assert_eq!(resp.status, "success");
+    assert_eq!(resp.operation, "auto_embed");
+    let vec = resp.data[0]["vector"]
+        .as_array()
+        .expect("路由后应返回嵌入向量");
+    assert!(!vec.is_empty(), "向量不应为空");
+}
+
 // ═══════════════════════════════════════════════════════════════
 // 视图路由（verify_entity_table 豁免）
 // ═══════════════════════════════════════════════════════════════

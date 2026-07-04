@@ -379,12 +379,14 @@ fn feedback_params_updates_rl_agent() {
     engine.feedback_params(
         QueryIntent::Fuzzy,
         0.8,
-        128,   // dim
-        10,    // k
-        10000, // total_vectors
-        false, // has_filter
-        0,     // filter_count
-        500,   // latency_us
+        pks_db::storage::vector::transql::QueryFeedback {
+            dim: 128,
+            k: 10,
+            total_vectors: 10000,
+            has_filter: false,
+            filter_count: 0,
+            latency_us: 500,
+        },
     );
 
     // Assert — 再次 intent_to_params 不 panic 且返回有效参数
@@ -398,7 +400,18 @@ fn feedback_params_high_reward() {
     let mut engine = TransqlEngine::new(TransqlConfig::default());
     let _ = engine.intent_to_params(QueryIntent::Exact);
 
-    engine.feedback_params(QueryIntent::Exact, 1.0, 64, 1, 100, false, 0, 100);
+    engine.feedback_params(
+        QueryIntent::Exact,
+        1.0,
+        pks_db::storage::vector::transql::QueryFeedback {
+            dim: 64,
+            k: 1,
+            total_vectors: 100,
+            has_filter: false,
+            filter_count: 0,
+            latency_us: 100,
+        },
+    );
 
     // 不 panic 即通过
 }

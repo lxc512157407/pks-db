@@ -19,7 +19,6 @@ fn make_server() -> McpServer {
 /// 构造带 id 的 JSON-RPC 请求
 fn make_req(id: u64, method: &str, params: Value) -> JsonRpcRequest {
     JsonRpcRequest {
-        jsonrpc: "2.0".into(),
         id: Some(json!(id)),
         method: method.to_string(),
         params: Some(params),
@@ -31,7 +30,6 @@ fn make_req(id: u64, method: &str, params: Value) -> JsonRpcRequest {
 #[allow(dead_code)]
 fn make_notification(method: &str, params: Value) -> JsonRpcRequest {
     JsonRpcRequest {
-        jsonrpc: "2.0".into(),
         id: None,
         method: method.to_string(),
         params: Some(params),
@@ -140,7 +138,6 @@ fn mcp_tools_list_each_tool_has_required_fields() {
 fn mcp_tools_call_missing_params_returns_error() {
     let srv = make_server();
     let req = JsonRpcRequest {
-        jsonrpc: "2.0".into(),
         id: Some(json!(1)),
         method: "tools/call".into(),
         params: None,

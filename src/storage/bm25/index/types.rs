@@ -15,8 +15,6 @@ pub(crate) struct Posting {
 pub(crate) struct DocStats {
     /// token 数量
     pub(crate) len: u32,
-    #[allow(dead_code)]
-    pub(crate) doc_id: u64,
 }
 
 /// BM25 变体

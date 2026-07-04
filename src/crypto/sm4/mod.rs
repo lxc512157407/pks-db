@@ -422,18 +422,4 @@ impl Sm4Cipher {
 
         pkcs7_unpad(&mut result)
     }
-
-    /// GPU 批量加密（stub，回退到 CPU）
-    #[cfg(feature = "gpu")]
-    pub fn gpu_batch_encrypt(blocks: &[[u8; 16]], key: &[u8; 16]) -> Vec<[u8; 16]> {
-        let cipher = Self::new(key);
-        blocks.iter().map(|b| cipher.encrypt_block(b)).collect()
-    }
-
-    /// GPU 批量解密（stub，回退到 CPU）
-    #[cfg(feature = "gpu")]
-    pub fn gpu_batch_decrypt(blocks: &[[u8; 16]], key: &[u8; 16]) -> Vec<[u8; 16]> {
-        let cipher = Self::new(key);
-        blocks.iter().map(|b| cipher.decrypt_block(b)).collect()
-    }
 }

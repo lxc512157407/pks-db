@@ -14,13 +14,28 @@ use std::io;
 
 use pks_db::storage::wal::{WalOpType, WalReader};
 
-/// CRC32 与内置实现一致（reader::crc32 是 pub fn，通过 WalEntry checksum 间接使用）。
 /// 手工编码一条完整 WAL 记录（不含外层 record_len 帧），返回 record_len 之后的 payload。
-fn encode_record_payload(lsn: u64, op: WalOpType, table: &str, key: i64, data: &[u8]) -> Vec<u8> {
+///
+/// 当前 WAL 帧格式（ARIES）：
+///   lsn(8) + txn_id(8) + prev_lsn(8) + op(1) + table_len(2) + table(N)
+///   + key(8) + data_len(4) + data(M) + checksum(4)
+/// checksum 用 `crc32fast` 流式哈希覆盖除 checksum 字段外的所有字段，与 src 中
+/// `WalEntry::compute_checksum` 完全一致（reader/ writer 共用同一算法）。
+fn encode_record_payload(
+    lsn: u64,
+    txn_id: u64,
+    prev_lsn: u64,
+    op: WalOpType,
+    table: &str,
+    key: i64,
+    data: &[u8],
+) -> Vec<u8> {
     let table_bytes = table.as_bytes();
-    let checksum = wal_crc32(data);
+    let checksum = wal_crc32(lsn, txn_id, prev_lsn, op, table_bytes, key, data);
     let mut buf = Vec::new();
     buf.extend_from_slice(&lsn.to_le_bytes());
+    buf.extend_from_slice(&txn_id.to_le_bytes()); // ARIES
+    buf.extend_from_slice(&prev_lsn.to_le_bytes()); // ARIES
     buf.push(op as u8);
     buf.extend_from_slice(&(table_bytes.len() as u16).to_le_bytes());
     buf.extend_from_slice(table_bytes);
@@ -39,25 +54,32 @@ fn frame_record(payload: &[u8]) -> Vec<u8> {
     buf
 }
 
-/// 独立计算 CRC32（与 reader::crc32 同算法，用于构造正确校验和）。
-fn wal_crc32(data: &[u8]) -> u32 {
-    let mut crc: u32 = 0xFFFFFFFF;
-    for &byte in data {
-        crc ^= byte as u32;
-        for _ in 0..8 {
-            if crc & 1 != 0 {
-                crc = (crc >> 1) ^ 0xEDB88320;
-            } else {
-                crc >>= 1;
-            }
-        }
-    }
-    !crc
+/// 独立计算 checksum（与 src `WalEntry::compute_checksum` / reader `validate_checksum_full`
+/// 同算法：crc32fast 流式，覆盖 lsn+txn_id+prev_lsn+op+table+key+data）。
+fn wal_crc32(
+    lsn: u64,
+    txn_id: u64,
+    prev_lsn: u64,
+    op: WalOpType,
+    table: &[u8],
+    key: i64,
+    data: &[u8],
+) -> u32 {
+    let mut hasher = crc32fast::Hasher::new();
+    hasher.update(&lsn.to_le_bytes());
+    hasher.update(&txn_id.to_le_bytes());
+    hasher.update(&prev_lsn.to_le_bytes());
+    hasher.update(&[op as u8]);
+    hasher.update(table);
+    hasher.update(&key.to_le_bytes());
+    hasher.update(data);
+    hasher.finalize()
 }
 
 /// 构造一条完整 WAL 记录帧（record_len + payload）。
+/// 默认 txn_id=0 / prev_lsn=0（系统操作），与既有测试的语义一致。
 fn make_frame(lsn: u64, op: WalOpType, table: &str, key: i64, data: &[u8]) -> Vec<u8> {
-    frame_record(&encode_record_payload(lsn, op, table, key, data))
+    frame_record(&encode_record_payload(lsn, 0, 0, op, table, key, data))
 }
 
 /// WalReader 迭代单条记录 roundtrip：lsn/op/table/key/data 全字段精确。
@@ -138,17 +160,19 @@ fn reader_record_len_exceeds_data_returns_unexpected_eof() {
     assert_eq!(e.kind(), io::ErrorKind::UnexpectedEof);
 }
 
-/// 无效 op type（0 不在 1-5 范围）：InvalidData 错误。
+/// 无效 op type（0 不在合法范围）：InvalidData 错误。
 #[test]
 fn reader_invalid_op_type_returns_invalid_data() {
-    // Arrange — op=0 非法
+    // Arrange — op=0 非法（checksum 不参与 op 解析，写 0 即可）
     let mut payload = Vec::new();
     payload.extend_from_slice(&1u64.to_le_bytes()); // lsn
+    payload.extend_from_slice(&0u64.to_le_bytes()); // txn_id (ARIES)
+    payload.extend_from_slice(&0u64.to_le_bytes()); // prev_lsn (ARIES)
     payload.push(0); // 非法 op
     payload.extend_from_slice(&0u16.to_le_bytes()); // table_len=0
     payload.extend_from_slice(&0i64.to_le_bytes()); // key
     payload.extend_from_slice(&0u32.to_le_bytes()); // data_len=0
-    payload.extend_from_slice(&wal_crc32(&[]).to_le_bytes()); // checksum
+    payload.extend_from_slice(&0u32.to_le_bytes()); // checksum（任意）
     let data = frame_record(&payload);
     let mut reader = WalReader::from_bytes(data);
 
@@ -165,14 +189,16 @@ fn reader_invalid_op_type_returns_invalid_data() {
 fn reader_invalid_utf8_table_returns_invalid_data() {
     // Arrange — table 含非法 UTF-8 序列 0xFF 0xFE
     let mut payload = Vec::new();
-    payload.extend_from_slice(&1u64.to_le_bytes());
+    payload.extend_from_slice(&1u64.to_le_bytes()); // lsn
+    payload.extend_from_slice(&0u64.to_le_bytes()); // txn_id (ARIES)
+    payload.extend_from_slice(&0u64.to_le_bytes()); // prev_lsn (ARIES)
     payload.push(WalOpType::Insert as u8);
     payload.extend_from_slice(&2u16.to_le_bytes()); // table_len=2
     payload.push(0xFF); // 非法 UTF-8
     payload.push(0xFE);
     payload.extend_from_slice(&0i64.to_le_bytes());
     payload.extend_from_slice(&0u32.to_le_bytes());
-    payload.extend_from_slice(&wal_crc32(&[]).to_le_bytes());
+    payload.extend_from_slice(&0u32.to_le_bytes()); // checksum（任意，UTF-8 检查在 checksum 之前）
     let data = frame_record(&payload);
     let mut reader = WalReader::from_bytes(data);
 
@@ -188,7 +214,7 @@ fn reader_invalid_utf8_table_returns_invalid_data() {
 #[test]
 fn reader_checksum_mismatch_returns_invalid_data() {
     // Arrange — 构造正确 payload 但篡改 checksum
-    let mut payload = encode_record_payload(1, WalOpType::Insert, "t", 1, &[10, 20]);
+    let mut payload = encode_record_payload(1, 0, 0, WalOpType::Insert, "t", 1, &[10, 20]);
     // 最后 4 字节是 checksum，篡改为 0
     let len = payload.len();
     payload[len - 4..len].copy_from_slice(&0xDEAD_BEEFu32.to_le_bytes());
@@ -349,7 +375,7 @@ fn reader_large_data_roundtrip_exact() {
 #[test]
 fn reader_error_advances_pos_to_end() {
     // Arrange — 第一条损坏（checksum 错），第二条正常
-    let mut bad_payload = encode_record_payload(1, WalOpType::Insert, "t", 1, &[1]);
+    let mut bad_payload = encode_record_payload(1, 0, 0, WalOpType::Insert, "t", 1, &[1]);
     let plen = bad_payload.len();
     bad_payload[plen - 4..plen].copy_from_slice(&0u32.to_le_bytes()); // 篡改 checksum
     let mut data = frame_record(&bad_payload);
@@ -377,6 +403,8 @@ fn reader_roundtrip_with_group_commit_wal() {
             .expect("创建 WAL 失败");
     wal.write(pks_db::storage::wal::WalEntry {
         lsn: 0,
+        txn_id: 0,
+        prev_lsn: 0,
         op_type: WalOpType::Insert,
         table: "e2e".to_string(),
         key: 55,

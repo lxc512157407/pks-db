@@ -69,6 +69,9 @@ impl FewShotAdapter {
     ///
     /// `tasks` — 多个工作负载的 (特征, 目标) 数据
     pub fn meta_train(&mut self, tasks: &[Vec<(Vec<f32>, f32)>]) {
+        if tasks.is_empty() {
+            return;
+        }
         self.meta_train_steps += 1;
 
         for task_data in tasks {
@@ -144,11 +147,17 @@ impl FewShotAdapter {
     /// 前向传播（点积）
     fn forward(&self, params: &[f32], features: &[f32]) -> f32 {
         let dim = params.len().min(features.len());
-        params[..dim]
+        let sum: f32 = params[..dim]
             .iter()
             .zip(features[..dim].iter())
             .map(|(p, f)| p * f)
-            .sum()
+            .sum();
+        // f32 溢出（如大输入相乘得 inf、inf+-inf 得 NaN）兜底为 0，保证预测有限
+        if sum.is_finite() {
+            sum
+        } else {
+            0.0
+        }
     }
 
     /// 返回统计信息：(元训练轮数, 已适应工作负载数)

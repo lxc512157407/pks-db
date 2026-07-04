@@ -63,6 +63,8 @@ fn transaction_construction() {
         txn_id: "txn-001".into(),
         status: TransactionStatus::Active,
         snapshot: HashMap::new(),
+        begin_ts: 0,
+        commit_ts: None,
     };
     assert_eq!(txn.txn_id, "txn-001");
     assert_eq!(txn.status, TransactionStatus::Active);
@@ -78,6 +80,8 @@ fn transaction_clone_preserves_fields() {
         txn_id: "txn-002".into(),
         status: TransactionStatus::Committed,
         snapshot: snap.clone(),
+        begin_ts: 0,
+        commit_ts: None,
     };
     let cloned = original.clone();
     assert_eq!(cloned.txn_id, original.txn_id);
@@ -92,6 +96,8 @@ fn transaction_debug_contains_fields() {
         txn_id: "dbg-1".into(),
         status: TransactionStatus::RolledBack,
         snapshot: HashMap::new(),
+        begin_ts: 0,
+        commit_ts: None,
     };
     let debug_str = format!("{:?}", txn);
     assert!(debug_str.contains("dbg-1"));
@@ -105,6 +111,8 @@ fn transaction_with_snapshot_state_transition() {
         txn_id: "txn-003".into(),
         status: TransactionStatus::Active,
         snapshot: HashMap::new(),
+        begin_ts: 0,
+        commit_ts: None,
     };
     txn.snapshot.insert("t1".into(), b"data".to_vec());
     txn.status = TransactionStatus::Committed;

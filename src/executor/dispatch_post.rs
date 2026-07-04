@@ -246,17 +246,19 @@ impl DsqpExecutor {
         ) {
             crate::protocol::audit_log::audit(
                 "mcp-agent",
-                &req.operation.to_string(),
-                &req.table,
-                &req.filters,
-                if response.error.is_some() {
-                    "error"
-                } else {
-                    "success"
+                crate::protocol::audit_log::AuditInput {
+                    operation: &req.operation.to_string(),
+                    table: &req.table,
+                    filters: &req.filters,
+                    result: if response.error.is_some() {
+                        "error"
+                    } else {
+                        "success"
+                    },
+                    rows_affected: response.data.len() as u64,
+                    trace_id: req.trace_id.as_deref(),
+                    ip: None,
                 },
-                response.data.len() as u64,
-                req.trace_id.as_deref(),
-                None,
             );
         }
     }

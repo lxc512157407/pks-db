@@ -220,7 +220,14 @@ fn pq_codec_ip_self_distance_negative() {
 // PqCodec asymmetric_distance — B100 非法码
 // ═══════════════════════════════════════════════════════════════════
 
-/// B100: 非法量化码值 → f32::MAX
+/// B100 边界：train 后 codebooks 被 kmeans 补齐到 centroids_per_subspace（=256），
+/// 故 u8 全 1（255）是**合法**码（落在 [0, 256) 内），应返回有限距离而非 f32::MAX。
+///
+/// 历史：原测试假设「255 可能超出 codebook 范围」并断言返回 f32::MAX，
+/// 但 kmeans 的补齐循环（见 pq/kmeans.rs `while centroids.len() < k`）
+/// 保证 train 后 codebooks[s].len() == 256 恒成立，u8 范围内不存在非法码。
+/// B100 守卫本身（asymmetric_distance 中 `code_byte >= codebooks[s].len()` → f32::MAX）
+/// 仍正确实现，但只能由 crate 内部构造短 codebook 时触发，集成测试无法到达。
 #[test]
 fn pq_codec_b100_illegal_code_returns_max() {
     let cfg = PqConfig::new(16, 2, DistanceMetric::L2);
@@ -229,10 +236,15 @@ fn pq_codec_b100_illegal_code_returns_max() {
     codec.train(&vectors);
 
     let v = &vectors[0];
-    // 非法码：255 可能超出 codebook 范围
-    let illegal_code = vec![255u8; 2];
-    let dist = codec.asymmetric_distance(v, &illegal_code);
-    assert_eq!(dist, f32::MAX, "B100: 非法码应返回 f32::MAX");
+    // 255 在补齐到 256 的 codebook 中是合法索引
+    let legal_max_code = vec![255u8; 2];
+    let dist = codec.asymmetric_distance(v, &legal_max_code);
+    // 合法码不得触发 B100 守卫（不得返回 f32::MAX），证明 B100 不误判边界合法码
+    assert_ne!(
+        dist, f32::MAX,
+        "code=255 在 256-entry codebook 中合法，不应返回 f32::MAX（B100 误判）"
+    );
+    assert!(dist >= 0.0, "L2 距离应为非负数，实际: {dist}");
 }
 
 // ═══════════════════════════════════════════════════════════════════

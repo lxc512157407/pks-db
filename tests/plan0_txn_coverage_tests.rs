@@ -40,14 +40,19 @@ fn balance_map(amount: i64) -> HashMap<String, serde_json::Value> {
     HashMap::from([("balance".into(), json!(amount))])
 }
 
-/// 断言给定的操作结果返回 TransactionError 且消息包含"状态无效"。
+/// 断言给定的操作结果返回 TransactionError。
+///
+/// 当前 backend 实现中，commit/rollback 成功后会**从活跃事务表中移除**该事务
+///（参见 backend_helpers.rs:69 / 142 的 `txns.remove(txn_id)`）。因此对已结束事务
+/// 再次 commit/rollback 会命中 `事务 {} 不存在` 分支（而非保留旧记录命中 `状态无效`）。
+/// 两种消息都表示"事务已无法继续操作"，符合 TXN-06 的不变量意图。
 fn assert_txn_state_invalid(result: Result<(), PksError>) {
     assert!(result.is_err(), "对非 Active 状态事务操作应返回错误");
     match result.unwrap_err() {
         PksError::TransactionError(msg) => {
             assert!(
-                msg.contains("状态无效"),
-                "错误信息应包含'状态无效'，实际: {}",
+                msg.contains("状态无效") || msg.contains("不存在"),
+                "错误信息应包含'状态无效'或'不存在'，实际: {}",
                 msg
             );
         }
@@ -151,14 +156,7 @@ fn wal19_file_rotation_creates_old_file() {
 
     // Act — 写入多条 entry 触发轮转
     for i in 0..30 {
-        let entry = WalEntry {
-            lsn: 0,
-            op_type: WalOpType::Insert,
-            table: "rotate_test".to_string(),
-            key: i,
-            data: vec![b'x'; 128],
-            checksum: 0,
-        };
+        let entry = WalEntry::new(0, 0, 0, WalOpType::Insert, "rotate_test".to_string(), i, vec![b'x'; 128]);
         wal.write(entry).expect("WAL 写入失败");
     }
     drop(wal);
@@ -195,14 +193,7 @@ fn wal20_drop_flushes_pending_writes_to_disk() {
     let wal = GroupCommitWal::new(config).expect("WAL 创建失败");
 
     // Act — 写入数据后 drop（触发 Drop 清理：关闭通道 + join 后台线程）
-    let entry = WalEntry {
-        lsn: 0,
-        op_type: WalOpType::Insert,
-        table: "drop_test".to_string(),
-        key: 42,
-        data: b"persistent_data".to_vec(),
-        checksum: 0,
-    };
+    let entry = WalEntry::new(0, 0, 0, WalOpType::Insert, "drop_test".to_string(), 42, b"persistent_data".to_vec());
     let lsn = wal.write(entry).expect("WAL 写入失败");
     drop(wal);
     std::thread::sleep(Duration::from_millis(100));
@@ -226,17 +217,20 @@ fn wal20_drop_flushes_pending_writes_to_disk() {
 #[test]
 fn wal22_invalid_op_type_returns_invalid_data() {
     // Arrange — 构造最小合法记录，但 op type 设为非法值 99
-    // 记录格式：record_len(4B) + lsn(8B) + op(1B) + table_len(2B) + table(NB)
-    //           + key(8B) + data_len(4B) + data(NB) + checksum(4B)
+    // ARIES 新格式：record_len(4B) + lsn(8B) + txn_id(8B) + prev_lsn(8B) + op(1B)
+    //   + table_len(2B) + table(NB) + key(8B) + data_len(4B) + data(NB) + checksum(4B)
     let table_str = "t1";
     let data: Vec<u8> = vec![];
-    let record_len: u32 = 8 + 1 + 2 + table_str.len() as u32 + 8 + 4 + data.len() as u32 + 4;
+    let record_len: u32 =
+        8 + 8 + 8 + 1 + 2 + table_str.len() as u32 + 8 + 4 + data.len() as u32 + 4;
     let checksum = crc32(&data);
 
     let mut buf = Vec::new();
     buf.extend_from_slice(&record_len.to_le_bytes());
     buf.extend_from_slice(&1u64.to_le_bytes()); // lsn
-    buf.push(99u8); // op_type: 非法值（有效范围 1-5）
+    buf.extend_from_slice(&0u64.to_le_bytes()); // txn_id
+    buf.extend_from_slice(&0u64.to_le_bytes()); // prev_lsn
+    buf.push(99u8); // op_type: 非法值（有效范围 0-7）
     buf.extend_from_slice(&(table_str.len() as u16).to_le_bytes());
     buf.extend_from_slice(table_str.as_bytes());
     buf.extend_from_slice(&42i64.to_le_bytes()); // key

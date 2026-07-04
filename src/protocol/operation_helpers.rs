@@ -22,6 +22,8 @@ impl FromStr for DsqpOperation {
             "upsert" => Self::Upsert,
             "update" => Self::Update,
             "delete" => Self::Delete,
+            "bulk_insert" => Self::BulkInsert,
+            "bulk_upsert" => Self::BulkUpsert,
             "aggregate" => Self::Aggregate,
             // 向量/文本/混合搜索（含 snake_case 别名）
             "vectorsearch" | "vector_search" => Self::VectorSearch,
@@ -71,6 +73,7 @@ impl FromStr for DsqpOperation {
             // Auto-Embed + GraphRAG
             "auto_embed_config" => Self::AutoEmbedConfig,
             "auto_embed_status" => Self::AutoEmbedStatus,
+            "auto_embed" => Self::AutoEmbed,
             "graph_rag_insert" => Self::GraphRagInsert,
             "graph_rag_search" => Self::GraphRagSearch,
             "graph_rag_communities" => Self::GraphRagCommunities,

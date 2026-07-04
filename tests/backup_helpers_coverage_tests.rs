@@ -27,6 +27,20 @@ fn setup_tmp() -> tempfile::TempDir {
         .expect("创建临时目录失败")
 }
 
+/// PROTO-002：backup_path 校验只允许相对路径（禁止驱动器前缀 / 绝对路径 / `..`）。
+/// 本辅助函数把 TempDir 中的目标文件路径转成「相对进程 CWD」的相对路径，
+/// 让校验通过的同时仍由 TempDir 负责清理。
+fn rel_path(tmp: &tempfile::TempDir, file: &str) -> String {
+    let abs = tmp.path().join(file);
+    let cwd = std::env::current_dir().expect("获取 CWD 失败");
+    abs.strip_prefix(&cwd)
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(|_| {
+            // 极端情况：TempDir 不在 CWD 之下（不应发生）——退回到相对文件名。
+            file.to_string()
+        })
+}
+
 /// 创建带 KV 数据的内存数据库（events 表 + 2 行数据）。
 fn setup_db_with_data() -> PksDb {
     let db = PksDb::open_memory().expect("打开内存数据库失败");
@@ -90,19 +104,18 @@ fn confirmed_restore(path: &str) -> DsqpRequest {
 fn backup_then_restore_roundtrip_recovers_kv_rows() {
     // Arrange — 原库写入数据后备份
     let tmp = setup_tmp();
-    let backup_path = tmp.path().join("roundtrip.pksb");
-    let backup_path_str = backup_path.to_str().expect("路径转换失败");
+    let backup_path_str = rel_path(&tmp, "roundtrip.pksb");
 
     let src_db = setup_db_with_data();
     let backup_resp = src_db
-        .execute(&confirmed_backup(backup_path_str))
+        .execute(&confirmed_backup(&backup_path_str))
         .expect("backup 失败");
     assert_eq!(backup_resp.status, "success", "backup 应成功");
 
     // Act — 新实例恢复
     let dst_db = PksDb::open_memory().expect("打开目标数据库失败");
     let restore_resp = dst_db
-        .execute(&confirmed_restore(backup_path_str))
+        .execute(&confirmed_restore(&backup_path_str))
         .expect("restore 失败");
 
     // Assert — restore 应成功且恢复行数 ≥ 2
@@ -122,12 +135,12 @@ fn backup_then_restore_roundtrip_recovers_kv_rows() {
 fn backup_response_contains_stats_fields() {
     // Arrange
     let tmp = setup_tmp();
-    let backup_path = tmp.path().join("stats.pksb");
+    let backup_path = rel_path(&tmp, "stats.pksb");
     let db = setup_db_with_data();
 
     // Act
     let resp = db
-        .execute(&confirmed_backup(backup_path.to_str().unwrap()))
+        .execute(&confirmed_backup(&backup_path))
         .expect("backup 失败");
 
     // Assert — 关键统计字段必须存在
@@ -144,12 +157,12 @@ fn backup_response_contains_stats_fields() {
 fn backup_empty_database_succeeds() {
     // Arrange
     let tmp = setup_tmp();
-    let backup_path = tmp.path().join("empty.pksb");
+    let backup_path = rel_path(&tmp, "empty.pksb");
     let db = PksDb::open_memory().expect("打开空数据库失败");
 
     // Act
     let resp = db
-        .execute(&confirmed_backup(backup_path.to_str().unwrap()))
+        .execute(&confirmed_backup(&backup_path))
         .expect("backup 失败");
 
     // Assert — 空数据库应能成功备份
@@ -163,14 +176,14 @@ fn backup_empty_database_succeeds() {
 fn backup_creates_valid_pksb_magic_header() {
     // Arrange
     let tmp = setup_tmp();
-    let backup_path = tmp.path().join("magic.pksb");
+    let backup_path = rel_path(&tmp, "magic.pksb");
     let db = setup_db_with_data();
 
     // Act
-    db.execute(&confirmed_backup(backup_path.to_str().unwrap()))
+    db.execute(&confirmed_backup(&backup_path))
         .expect("backup 失败");
 
-    // Assert — 文件前 4 字节必须是 "PKSB"
+    // Assert — 文件前 4 字节必须是 "PKSB"（用相对路径读，与 executor 同一 CWD）
     let content = std::fs::read(&backup_path).expect("读取备份文件失败");
     assert!(content.len() >= 4, "备份文件至少 4 字节");
     assert_eq!(&content[0..4], b"PKSB", "备份文件魔数应为 PKSB");
@@ -203,15 +216,15 @@ fn backup_without_path_returns_error() {
 fn restore_rejects_without_confirm() {
     // Arrange
     let tmp = setup_tmp();
-    let backup_path = tmp.path().join("reject.pksb");
+    let backup_path = rel_path(&tmp, "reject.pksb");
     let db = setup_db_with_data();
-    db.execute(&confirmed_backup(backup_path.to_str().unwrap()))
+    db.execute(&confirmed_backup(&backup_path))
         .expect("backup 失败");
 
     // Act — restore 不传 confirm
     let req = DsqpRequest {
         operation: DsqpOperation::Restore,
-        backup_path: Some(backup_path.to_str().unwrap().to_string()),
+        backup_path: Some(backup_path),
         ..Default::default()
     };
     let resp = db.execute(&req).expect("不应 Err");
@@ -226,11 +239,11 @@ fn restore_rejects_without_confirm() {
 fn restore_nonexistent_file_returns_error() {
     // Arrange
     let tmp = setup_tmp();
-    let bogus = tmp.path().join("does-not-exist.pksb");
+    let bogus = rel_path(&tmp, "does-not-exist.pksb");
     let db = PksDb::open_memory().expect("打开数据库失败");
 
     // Act
-    let result = db.execute(&confirmed_restore(bogus.to_str().unwrap()));
+    let result = db.execute(&confirmed_restore(&bogus));
 
     // Assert — IO 错误经 io_err 转为 PksError
     assert!(result.is_err(), "不存在的文件应返回 Err");
@@ -241,12 +254,12 @@ fn restore_nonexistent_file_returns_error() {
 fn restore_too_small_file_returns_error() {
     // Arrange — 写一个 10 字节的文件
     let tmp = setup_tmp();
-    let tiny = tmp.path().join("tiny.pksb");
+    let tiny = rel_path(&tmp, "tiny.pksb");
     std::fs::write(&tiny, &[0u8; 10]).expect("写入测试文件失败");
     let db = PksDb::open_memory().expect("打开数据库失败");
 
     // Act
-    let result = db.execute(&confirmed_restore(tiny.to_str().unwrap()));
+    let result = db.execute(&confirmed_restore(&tiny));
 
     // Assert
     assert!(result.is_err(), "过小文件应返回 Err");
@@ -263,9 +276,9 @@ fn restore_too_small_file_returns_error() {
 fn restore_checksum_mismatch_returns_error() {
     // Arrange — 先生成合法备份，再修改内容（不动末尾 32 字节 checksum）
     let tmp = setup_tmp();
-    let backup_path = tmp.path().join("tampered.pksb");
+    let backup_path = rel_path(&tmp, "tampered.pksb");
     let db = setup_db_with_data();
-    db.execute(&confirmed_backup(backup_path.to_str().unwrap()))
+    db.execute(&confirmed_backup(&backup_path))
         .expect("backup 失败");
 
     let mut content = std::fs::read(&backup_path).expect("读取备份文件失败");
@@ -276,7 +289,7 @@ fn restore_checksum_mismatch_returns_error() {
     std::fs::write(&backup_path, &content).expect("写回篡改文件失败");
 
     // Act
-    let result = db.execute(&confirmed_restore(backup_path.to_str().unwrap()));
+    let result = db.execute(&confirmed_restore(&backup_path));
 
     // Assert
     assert!(result.is_err(), "篡改内容应导致校验和不匹配");
@@ -293,7 +306,7 @@ fn restore_checksum_mismatch_returns_error() {
 fn restore_invalid_magic_returns_error() {
     // Arrange — 构造 content（非 PKSB）+ 正确的 SM3 checksum
     let tmp = setup_tmp();
-    let bogus = tmp.path().join("badmagic.pksb");
+    let bogus = rel_path(&tmp, "badmagic.pksb");
     // content：8 字节非 PKSB 数据（足够通过 len>=32 检查需要 content + 32 checksum）
     let content = vec![0xAAu8; 64];
     let checksum = pks_db::crypto::sm3::Sm3Hash::hash(&content);
@@ -304,7 +317,7 @@ fn restore_invalid_magic_returns_error() {
     let db = PksDb::open_memory().expect("打开数据库失败");
 
     // Act
-    let result = db.execute(&confirmed_restore(bogus.to_str().unwrap()));
+    let result = db.execute(&confirmed_restore(&bogus));
 
     // Assert — checksum 匹配后进入 magic 检查，应返回"无效格式"
     assert!(result.is_err(), "非 PKSB magic 应返回 Err");

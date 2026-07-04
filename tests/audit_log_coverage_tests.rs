@@ -191,13 +191,15 @@ fn audit_and_query_roundtrip() {
     let before = audit_log_count();
     audit(
         "agent-x",
-        "delete",
-        "test_tbl",
-        &HashMap::new(),
-        "success",
-        1,
-        None,
-        None,
+        pks_db::protocol::audit_log::AuditInput {
+            operation: "delete",
+            table: "test_tbl",
+            filters: &HashMap::new(),
+            result: "success",
+            rows_affected: 1,
+            trace_id: None,
+            ip: None,
+        },
     );
     let after = audit_log_count();
     assert!(after > before, "audit 后计数应增加");
@@ -215,13 +217,15 @@ fn audit_and_query_roundtrip() {
 fn query_audit_log_without_table_filter() {
     audit(
         "a",
-        "select",
-        "multi_tbl",
-        &HashMap::new(),
-        "success",
-        0,
-        None,
-        None,
+        pks_db::protocol::audit_log::AuditInput {
+            operation: "select",
+            table: "multi_tbl",
+            filters: &HashMap::new(),
+            result: "success",
+            rows_affected: 0,
+            trace_id: None,
+            ip: None,
+        },
     );
     let entries = query_audit_log(100, None);
     assert!(!entries.is_empty());

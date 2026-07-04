@@ -55,6 +55,10 @@ fn cpu_jacobian_double_affine(p: &EcPoint, curve: &Sm2Curve) -> (U256, U256) {
 /// x3 = λ² - x1 - x2 mod p
 /// y3 = λ(x1 - x3) - y1 mod p
 fn cpu_add_affine(p1: &EcPoint, p2: &EcPoint, curve: &Sm2Curve) -> (U256, U256) {
+    // P1 == P2 时仿射加法公式 λ=(y2-y1)/(x2-x1) 分母为 0，须改用倍点公式（结果与 double 一致）
+    if p1.x.v == p2.x.v && p1.y.v == p2.y.v {
+        return cpu_jacobian_double_affine(p1, curve);
+    }
     // 计算 y2 - y1
     let dy = p2.y.v.sub_mod(&p1.y.v, &curve.p);
     

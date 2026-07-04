@@ -70,22 +70,42 @@ fn bughunt09_register_then_alive() {
 // 维度 B（边界·短 TTL 过期）
 // ══════════════════════════════════════════════════════════════
 
-/// 注册短 TTL（1 秒），等待过期后 is_expired 返回 true。
+/// 注册短 TTL（1 秒），等待过期后应表现为「已过期」。
+///
+/// 注意：TTL 注册表是进程级全局 `static`（S-3 TODO：instance-ize），
+/// 测试套件并行运行时共享同一张表。后台 cleanup worker 每 60 秒清理一次过期项，
+/// 也有其他短 TTL 测试（如 cleanup_expired_retains_alive）会直接调用 cleanup_expired()。
+/// 因此 1 秒 TTL 过期后，本测试查询时条目可能仍存在（is_expired=true），
+/// 也可能已被并行 cleanup 移除（has_ttl=false）。两者都表示「已过期/清理」语义。
+/// 此处用唯一 key 避免与其他测试碰撞，断言放宽到「已过期 OR 已清理」。
 #[test]
 fn bughunt09_short_ttl_expires() {
-    ttl::register("test_table_short", 1, 1); // 1 秒过期
+    // 唯一 key：防止与其他并行测试的 TTL 条目碰撞
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let table = format!("test_table_short_{}", unique);
+    ttl::register(&table, 1, 1); // 1 秒过期
 
-    assert!(ttl::is_alive("test_table_short", 1), "1 秒 TTL 初始应存活");
+    assert!(ttl::is_alive(&table, 1), "1 秒 TTL 初始应存活");
 
     // 等待 2 秒（Windows thread::sleep 精度约 15ms，给 1 秒余量避免 flaky）
     thread::sleep(Duration::from_millis(2000));
 
+    // 过期后的两种合法表现（全局表 + 并行 cleanup worker）：
+    //   (a) 条目仍在表里 → is_expired 返回 true
+    //   (b) 条目已被 cleanup worker / 其他 cleanup_expired() 调用移除 → has_ttl 返回 false
+    // 两者都验证「1 秒 TTL 不再 alive」这一核心不变量。
+    let expired_or_cleaned = ttl::is_expired(&table, 1) || !ttl::has_ttl(&table, 1);
     assert!(
-        ttl::is_expired("test_table_short", 1),
-        "2 秒后 1 秒 TTL 应过期"
+        expired_or_cleaned,
+        "2 秒后 1 秒 TTL 应已过期或被清理（is_expired={}, has_ttl={}）",
+        ttl::is_expired(&table, 1),
+        ttl::has_ttl(&table, 1)
     );
     assert!(
-        !ttl::is_alive("test_table_short", 1),
+        !ttl::is_alive(&table, 1),
         "2 秒后 1 秒 TTL 不应存活"
     );
 }

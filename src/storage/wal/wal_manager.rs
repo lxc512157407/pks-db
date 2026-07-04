@@ -7,6 +7,7 @@
 //! - 自动维护 prev_lsn 链
 //! - 与 AriesRecovery 配合实现崩溃恢复
 
+use super::checkpoint::{encode_checkpoint, CheckpointDirtyPage, CheckpointTxn};
 use super::types::{WalEntry, WalOpType};
 use super::group_commit::GroupCommitWal;
 use std::io;
@@ -72,13 +73,45 @@ impl WalTxnManager {
         key: i64,
         data: Vec<u8>,
     ) -> io::Result<u64> {
+        Self::ensure_active(ctx)?;
+        self.write_txn_entry(ctx, op_type, table, key, data, false)
+    }
+
+    /// 提交事务
+    pub fn commit_transaction(&self, ctx: &mut TransactionContext) -> io::Result<u64> {
+        Self::ensure_active(ctx)?;
+        self.write_txn_entry(ctx, WalOpType::Commit, String::new(), 0, Vec::new(), true)
+    }
+
+    /// 中止事务（写入 Abort 记录）
+    pub fn abort_transaction(&self, ctx: &mut TransactionContext) -> io::Result<u64> {
+        Self::ensure_active(ctx)?;
+        self.write_txn_entry(ctx, WalOpType::Abort, String::new(), 0, Vec::new(), true)
+    }
+
+    /// 前置检查：事务必须仍处于活跃状态
+    fn ensure_active(ctx: &TransactionContext) -> io::Result<()> {
         if !ctx.active {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "Transaction already committed or aborted",
             ));
         }
+        Ok(())
+    }
 
+    /// 统一的事务日志写入：构造 WalEntry + write + 更新 ctx
+    ///
+    /// `finalize = true` 表示结束事务（Commit/Abort），将 ctx.active 置 false。
+    fn write_txn_entry(
+        &self,
+        ctx: &mut TransactionContext,
+        op_type: WalOpType,
+        table: String,
+        key: i64,
+        data: Vec<u8>,
+        finalize: bool,
+    ) -> io::Result<u64> {
         let entry = WalEntry::new(
             0,              // lsn: 由 WAL 分配
             ctx.txn_id,     // txn_id
@@ -91,59 +124,9 @@ impl WalTxnManager {
 
         let lsn = self.wal.write(entry)?;
         ctx.last_lsn = lsn;
-
-        Ok(lsn)
-    }
-
-    /// 提交事务
-    pub fn commit_transaction(&self, ctx: &mut TransactionContext) -> io::Result<u64> {
-        if !ctx.active {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Transaction already committed or aborted",
-            ));
+        if finalize {
+            ctx.active = false;
         }
-
-        let entry = WalEntry::new(
-            0,
-            ctx.txn_id,
-            ctx.last_lsn,
-            WalOpType::Commit,
-            String::new(),
-            0,
-            Vec::new(),
-        );
-
-        let lsn = self.wal.write(entry)?;
-        ctx.last_lsn = lsn;
-        ctx.active = false;
-
-        Ok(lsn)
-    }
-
-    /// 中止事务（写入 Abort 记录）
-    pub fn abort_transaction(&self, ctx: &mut TransactionContext) -> io::Result<u64> {
-        if !ctx.active {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Transaction already committed or aborted",
-            ));
-        }
-
-        let entry = WalEntry::new(
-            0,
-            ctx.txn_id,
-            ctx.last_lsn,
-            WalOpType::Abort,
-            String::new(),
-            0,
-            Vec::new(),
-        );
-
-        let lsn = self.wal.write(entry)?;
-        ctx.last_lsn = lsn;
-        ctx.active = false;
-
         Ok(lsn)
     }
 
@@ -178,7 +161,7 @@ impl WalTxnManager {
         Ok(lsn)
     }
 
-    /// 写入检查点
+    /// 写入空检查点（仅触发 WAL 轮转信号，不含恢复快照）
     pub fn checkpoint(&self) -> io::Result<u64> {
         let entry = WalEntry::new(
             0, 0, 0,
@@ -186,6 +169,28 @@ impl WalTxnManager {
             String::new(),
             0,
             Vec::new(),
+        );
+        self.wal.write(entry)
+    }
+
+    /// 写入 Fuzzy Checkpoint（内嵌活跃事务列表 + 脏页列表）
+    ///
+    /// ARIES Fuzzy Checkpoint：写入检查点时**不暂停并发写入**。调用方提供
+    /// 检查点时刻的活跃事务快照（txn_id + last_lsn）与脏页快照
+    ///（table + key + recovery_lsn）。崩溃后 Analysis 阶段从该检查点开始，
+    /// 直接载入快照，避免全日志扫描。
+    pub fn checkpoint_fuzzy(
+        &self,
+        active_txns: &[CheckpointTxn],
+        dirty_pages: &[CheckpointDirtyPage],
+    ) -> io::Result<u64> {
+        let data = encode_checkpoint(active_txns, dirty_pages);
+        let entry = WalEntry::new(
+            0, 0, 0,
+            WalOpType::Checkpoint,
+            String::new(),
+            0,
+            data,
         );
         self.wal.write(entry)
     }

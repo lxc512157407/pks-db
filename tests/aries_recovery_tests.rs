@@ -7,7 +7,10 @@
 //! 4. 混合事务场景
 //! 5. WAL 读写一致性
 
-use pks_db::storage::wal::{AriesRecovery, WalEntry, WalOpType, WalReader, WalConfig, GroupCommitWal, WalTxnManager};
+use pks_db::storage::wal::{
+    encode_checkpoint, decode_checkpoint, AriesRecovery, CheckpointDirtyPage, CheckpointTxn,
+    GroupCommitWal, WalConfig, WalEntry, WalOpType, WalReader, WalTxnManager,
+};
 use tempfile::TempDir;
 
 /// 辅助函数：创建 WalEntry
@@ -490,4 +493,126 @@ fn test_wal_txn_manager_prev_lsn_chain() {
     assert_eq!(entries[1].prev_lsn, entries[0].lsn); // Insert: prev = Begin
     assert_eq!(entries[2].prev_lsn, entries[1].lsn); // Update: prev = Insert
     assert_eq!(entries[3].prev_lsn, entries[2].lsn); // Delete: prev = Update
+}
+
+// ============================================================================
+// Fuzzy Checkpoint（W13 子任务 2）
+// ============================================================================
+
+/// Fuzzy Checkpoint 内嵌脏页快照应让 Redo 回扫检查点之前的日志。
+///
+/// 场景：
+///   T1 Begin(1) → Insert(2) [脏页 (t,1)] → Checkpoint(3)
+///     [内嵌 T1 active(last_lsn=2) + 脏页 (t,1) recovery_lsn=2]
+///   → Insert(4) [脏页 (t,2)] → Commit(5)
+///
+/// Analysis 从 Checkpoint(3) 开始：种子化事务表/脏页表，再前向扫描 Insert(4)、Commit(5)。
+/// min_redo_lsn = min(2, 4) = 2 → Redo 回扫到检查点之前的 Insert(2)。
+#[test]
+fn test_fuzzy_checkpoint_seeds_dirty_page_for_redo() {
+    let cp_data = encode_checkpoint(
+        &[CheckpointTxn {
+            txn_id: 1,
+            last_lsn: 2,
+        }],
+        &[CheckpointDirtyPage {
+            table: "t".to_string(),
+            key: 1,
+            recovery_lsn: 2,
+        }],
+    );
+    let entries = vec![
+        entry(1, 1, 0, WalOpType::Begin, "", 0, vec![]),
+        entry(2, 1, 1, WalOpType::Insert, "t", 1, vec![10]),
+        entry(3, 0, 0, WalOpType::Checkpoint, "", 0, cp_data),
+        entry(4, 1, 2, WalOpType::Insert, "t", 2, vec![20]),
+        entry(5, 1, 4, WalOpType::Commit, "", 0, vec![]),
+    ];
+
+    let mut recovery = AriesRecovery::new();
+    let (redo, undo) = recovery.recover(&entries);
+
+    // Redo 回扫检查点之前的 Insert(2)（脏页 recovery_lsn=2）+ 检查点后的 Insert(4)
+    assert_eq!(redo.len(), 2);
+    assert!(redo.iter().any(|e| e.lsn == 2));
+    assert!(redo.iter().any(|e| e.lsn == 4));
+    // T1 已提交 → 无 Undo
+    assert_eq!(undo.len(), 0);
+    // Analysis 从检查点种子化事务表（T1 即便 Begin 在检查点之前也被识别）
+    assert_eq!(recovery.txn_table().len(), 1);
+}
+
+/// Fuzzy Checkpoint 内嵌的活跃事务（检查点后未提交）应被 Undo 回滚。
+///
+/// 场景：
+///   T2 Begin(1) → Insert(2) → Checkpoint(3)
+///     [内嵌 T2 active(last_lsn=2) + 脏页 (t,5) recovery_lsn=2]
+///   （崩溃，T2 未提交）
+#[test]
+fn test_fuzzy_checkpoint_active_txn_is_rolled_back() {
+    let cp_data = encode_checkpoint(
+        &[CheckpointTxn {
+            txn_id: 2,
+            last_lsn: 2,
+        }],
+        &[CheckpointDirtyPage {
+            table: "t".to_string(),
+            key: 5,
+            recovery_lsn: 2,
+        }],
+    );
+    let entries = vec![
+        entry(1, 2, 0, WalOpType::Begin, "", 0, vec![]),
+        entry(2, 2, 1, WalOpType::Insert, "t", 5, vec![99]),
+        entry(3, 0, 0, WalOpType::Checkpoint, "", 0, cp_data),
+    ];
+
+    let mut recovery = AriesRecovery::new();
+    let (redo, undo) = recovery.recover(&entries);
+
+    // 脏页 (t,5) recovery_lsn=2（仅来自检查点快照）→ Redo Insert(2)
+    assert_eq!(redo.len(), 1);
+    assert_eq!(redo[0].lsn, 2);
+    // T2 检查点时活跃、之后未提交 → Insert(2) 被 Undo
+    assert_eq!(undo.len(), 1);
+    assert_eq!(undo[0].lsn, 2);
+}
+
+/// WalTxnManager.checkpoint_fuzzy 写入的检查点能通过 WalReader 读回并解码，
+/// payload 与写入一致（端到端 roundtrip）。
+#[test]
+fn test_wal_txn_manager_checkpoint_fuzzy_roundtrip() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("fuzzy.wal");
+    let config = WalConfig::new(&path);
+    let wal = GroupCommitWal::new(config).unwrap();
+    let manager = WalTxnManager::new(wal);
+
+    let active = vec![CheckpointTxn {
+        txn_id: 7,
+        last_lsn: 100,
+    }];
+    let dirty = vec![
+        CheckpointDirtyPage {
+            table: "users".to_string(),
+            key: 1,
+            recovery_lsn: 50,
+        },
+        CheckpointDirtyPage {
+            table: "orders".to_string(),
+            key: -3,
+            recovery_lsn: 80,
+        },
+    ];
+    manager.checkpoint_fuzzy(&active, &dirty).unwrap();
+    drop(manager);
+
+    let reader = WalReader::open(&path).unwrap();
+    let entries: Vec<_> = reader.collect::<Result<Vec<_>, _>>().unwrap();
+    assert_eq!(entries.len(), 1);
+    let cp = &entries[0];
+    assert_eq!(cp.op_type, WalOpType::Checkpoint);
+    let (act, dpg) = decode_checkpoint(&cp.data).expect("payload 应可解码");
+    assert_eq!(act, active);
+    assert_eq!(dpg, dirty);
 }

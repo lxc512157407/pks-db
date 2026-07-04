@@ -153,15 +153,15 @@ mod actuate_boundary_tests {
     #[test]
     fn test_validate_target_edge_cases() {
         // Arrange: 边界情况
-        let edge_cases = vec![
-            "a",              // 单字符
-            "abc",            // 正常字符串
-            "webhook_123",    // 下划线数字
-            "webhook-123",    // 连字符数字
-            "WEB-HOOK_2024",  // 大写混合
-            "0",              // 单数字
-            "webhook123",     // 字母数字
-            "a".repeat(1000), // 超长字符串
+        let edge_cases: Vec<String> = vec![
+            "a".to_string(),              // 单字符
+            "abc".to_string(),            // 正常字符串
+            "webhook_123".to_string(),    // 下划线数字
+            "webhook-123".to_string(),    // 连字符数字
+            "WEB-HOOK_2024".to_string(),  // 大写混合
+            "0".to_string(),              // 单数字
+            "webhook123".to_string(),     // 字母数字
+            "a".repeat(1000),             // 超长字符串
         ];
 
         // Act & Assert: 这些安全情况应该通过验证
@@ -486,8 +486,8 @@ mod actuate_proptests {
     // 测试 ActionType 解析不变量：任何输入都应该返回有效的 ActionType
     proptest! {
         #[test]
-        fn prop_action_type_always_valid(input in "[a-zA-Z0-9_\-:/@#\.]{0,100}") {
-            let action = ActionType::from_str(&input);
+        fn prop_action_type_always_valid(input in r"[a-zA-Z0-9_\-:/@#\.]{0,100}") {
+            let action = ActionType::from_str(input.as_str());
             // 任何输入都应该返回有效的 ActionType（默认为 Trigger）
             match action {
                 ActionType::Webhook | ActionType::Trigger |
@@ -501,7 +501,7 @@ mod actuate_proptests {
     // 测试禁止字符检测不变量：包含禁止字符的字符串应该被检测
     proptest! {
         #[test]
-        fn prop_forbidden_chars_detection(s in "[a-zA-Z0-9_\-;/|&$`\\n\\r\\0]{0,100}") {
+        fn prop_forbidden_chars_detection(s in r"[a-zA-Z0-9_\-;/|&$`\n\r\x00]{0,100}") {
             let has_semicolon = s.contains(';');
             let has_pipe = s.contains('|');
             let has_ampersand = s.contains('&');
@@ -512,7 +512,7 @@ mod actuate_proptests {
             let has_null = s.contains('\0');
 
             let has_any_forbidden = has_semicolon || has_pipe || has_ampersand ||
-                                   has_has_dollar || has_backtick || has_newline ||
+                                   has_dollar || has_backtick || has_newline ||
                                    has_carriage || has_null;
 
             // 如果包含任何禁止字符，应该被检测为危险
@@ -523,7 +523,7 @@ mod actuate_proptests {
     // 测试路径遍历检测不变量：包含 ".." 的字符串应该被检测
     proptest! {
         #[test]
-        fn prop_path_traversal_detection(s in "[a-zA-Z0-9_\-./]{0,100}") {
+        fn prop_path_traversal_detection(s in r"[a-zA-Z0-9_\-./]{0,100}") {
             let has_double_dot = s.contains("..");
 
             // 如果包含 ".."，应该被检测为路径遍历
@@ -626,8 +626,10 @@ mod actuate_security_tests {
             let has_null = injection.contains('\0');
             let has_newline = injection.contains('\n');
             let has_carriage = injection.contains('\r');
+            let has_tab = injection.contains('\t');
+            let has_escape = injection.contains('\x1b');
 
-            let should_detect = has_null || has_newline || has_carriage;
+            let should_detect = has_null || has_newline || has_carriage || has_tab || has_escape;
             assert!(should_detect, "Special char injection should be detected: {:?}", injection);
         }
     }

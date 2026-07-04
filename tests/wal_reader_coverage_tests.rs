@@ -54,13 +54,28 @@ fn crc32_long_data_does_not_panic() {
 
 /// 构造单条 WAL 条目的二进制表示
 ///
-/// 格式（record_len 之后）：
-///   lsn: u64 LE (8) | op: u8 (1) | table_len: u16 LE (2) | table: UTF-8
-///   | key: i64 LE (8) | data_len: u32 LE (4) | entry_data | checksum: u32 LE (4)
+/// 格式（ARIES，record_len 之后）：
+///   lsn: u64 LE (8) | txn_id: u64 LE (8) | prev_lsn: u64 LE (8) | op: u8 (1)
+///   | table_len: u16 LE (2) | table: UTF-8 | key: i64 LE (8)
+///   | data_len: u32 LE (4) | entry_data | checksum: u32 LE (4)
+///
+/// checksum 覆盖除 record_len 与 checksum 自身外的所有字段（与 writer/reader 一致）。
+/// CRC-32/ISO-HDLC 单次拼接与 crc32fast 流式结果等价，故可复用本地 crc32。
 fn encode_wal_entry(lsn: u64, op: u8, table: &str, key: i64, entry_data: &[u8]) -> Vec<u8> {
     let table_bytes = table.as_bytes();
-    let record_len: u32 = (8 + 1 + 2 + table_bytes.len() + 8 + 4 + entry_data.len() + 4) as u32;
-    let checksum = crc32(entry_data);
+    let record_len: u32 =
+        (8 + 8 + 8 + 1 + 2 + table_bytes.len() + 8 + 4 + entry_data.len() + 4) as u32;
+
+    // 全字段 checksum（txn_id=0, prev_lsn=0，与本测试构造的条目一致）
+    let mut cksum_input = Vec::new();
+    cksum_input.extend_from_slice(&lsn.to_le_bytes());
+    cksum_input.extend_from_slice(&0u64.to_le_bytes()); // txn_id
+    cksum_input.extend_from_slice(&0u64.to_le_bytes()); // prev_lsn
+    cksum_input.push(op);
+    cksum_input.extend_from_slice(table_bytes);
+    cksum_input.extend_from_slice(&key.to_le_bytes());
+    cksum_input.extend_from_slice(entry_data);
+    let checksum = crc32(&cksum_input);
 
     let mut buf = Vec::with_capacity(4 + record_len as usize);
 
@@ -69,6 +84,12 @@ fn encode_wal_entry(lsn: u64, op: u8, table: &str, key: i64, entry_data: &[u8]) 
 
     // lsn (8 bytes LE)
     buf.extend_from_slice(&lsn.to_le_bytes());
+
+    // txn_id (8 bytes LE) — ARIES
+    buf.extend_from_slice(&0u64.to_le_bytes());
+
+    // prev_lsn (8 bytes LE) — ARIES
+    buf.extend_from_slice(&0u64.to_le_bytes());
 
     // op type (1 byte)
     buf.push(op);
@@ -190,8 +211,16 @@ fn wal_reader_entry_with_binary_data() {
     let entries: Vec<io::Result<WalEntry>> = WalReader::from_bytes(data).collect();
     let e = entries[0].as_ref().expect("应成功解析");
     assert_eq!(e.data, payload);
-    // checksum 应正确
-    assert_eq!(e.checksum, crc32(&payload));
+    // checksum 覆盖全字段（与 reader/writer 一致；txn_id=prev_lsn=0）
+    let mut cksum_input = Vec::new();
+    cksum_input.extend_from_slice(&7u64.to_le_bytes()); // lsn
+    cksum_input.extend_from_slice(&0u64.to_le_bytes()); // txn_id
+    cksum_input.extend_from_slice(&0u64.to_le_bytes()); // prev_lsn
+    cksum_input.push(WalOpType::Insert as u8);
+    cksum_input.extend_from_slice(b"bin"); // table
+    cksum_input.extend_from_slice(&0i64.to_le_bytes()); // key
+    cksum_input.extend_from_slice(&payload);
+    assert_eq!(e.checksum, crc32(&cksum_input));
 }
 
 /// 空表名
@@ -261,12 +290,12 @@ fn wal_reader_invalid_op_type() {
     assert!(entries[0].is_err(), "非法 op type 应报错");
 }
 
-/// op type = 0（也是非法）
+/// op type = 8（超出 ARIES 合法范围 0..=7，非法；op=0 现为 Begin 已合法）
 #[test]
-fn wal_reader_op_type_zero_is_invalid() {
-    let data = encode_wal_entry(1, 0, "t", 0, &[]);
+fn wal_reader_op_type_above_max_is_invalid() {
+    let data = encode_wal_entry(1, 8, "t", 0, &[]);
     let entries: Vec<io::Result<WalEntry>> = WalReader::from_bytes(data).collect();
-    assert!(entries[0].is_err(), "op=0 应报错");
+    assert!(entries[0].is_err(), "op=8 应报错");
 }
 
 /// checksum 不匹配
@@ -288,10 +317,10 @@ fn wal_reader_tampered_data_causes_checksum_failure() {
     let payload = b"original";
     let mut data = entry_bytes(1, WalOpType::Insert, "t", 0, payload);
     // 篡改 data 内容（不更新 checksum）
-    // data 在 [8+1+2+1+8+4..] 之后，找到 payload 位置
-    // 固定偏移：4(header) + 8(lsn) + 1(op) + 2(table_len) + 1(table) + 8(key) + 4(data_len) = 28
-    // payload 在偏移 28
-    data[28] ^= 0xFF;
+    // ARIES 新格式固定偏移：4(header) + 8(lsn) + 8(txn_id) + 8(prev_lsn)
+    //   + 1(op) + 2(table_len) + 1(table "t") + 8(key) + 4(data_len) = 44
+    // payload 在偏移 44
+    data[44] ^= 0xFF;
     let entries: Vec<io::Result<WalEntry>> = WalReader::from_bytes(data).collect();
     assert!(entries[0].is_err(), "篡改 data 应导致 checksum 失败");
 }
@@ -299,12 +328,15 @@ fn wal_reader_tampered_data_causes_checksum_failure() {
 /// table 字符串在 record_len 内被截断
 #[test]
 fn wal_reader_truncated_table_string() {
-    // 构造：record_len 声明的长度把 table 字符串截断
+    // 构造：record_len 声明的长度把 table 字符串截断（ARIES 新格式）
     let mut buf = Vec::new();
-    buf.extend_from_slice(&23u32.to_le_bytes()); // record_len=23: 8+1+2+8+4+0(data) = 23，不含 table 内容
+    // record_len=27 = lsn(8)+txn_id(8)+prev_lsn(8)+op(1)+table_len(2)，不含 table 内容
+    buf.extend_from_slice(&27u32.to_le_bytes());
     buf.extend_from_slice(&1u64.to_le_bytes()); // lsn
+    buf.extend_from_slice(&0u64.to_le_bytes()); // txn_id
+    buf.extend_from_slice(&0u64.to_le_bytes()); // prev_lsn
     buf.push(1); // op=Insert
-    buf.extend_from_slice(&5u16.to_le_bytes()); // table_len=5 但后面没有 5 字节
+    buf.extend_from_slice(&5u16.to_le_bytes()); // table_len=5 但 record_len 内无 5 字节空间
     // 到此截断
     let reader = WalReader::from_bytes(buf);
     let entries: Vec<io::Result<WalEntry>> = reader.collect();

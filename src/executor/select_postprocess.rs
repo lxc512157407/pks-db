@@ -5,7 +5,6 @@ use super::DsqpExecutor;
 use super::field_security::FieldSecurity;
 use crate::error::PksResult;
 use crate::protocol::{DsqpRequest, SortDirection};
-use crate::storage::columnar_store::ColumnValue;
 use crate::storage::pks_backend::{CompactValue, Row};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -37,16 +36,6 @@ impl DsqpExecutor {
             });
         }
         Ok(rows)
-    }
-
-    /// 按 offset/limit 分页截取
-    #[allow(dead_code)]
-    pub(super) fn apply_pagination(&self, rows: Vec<Row>, req: &DsqpRequest) -> Vec<Row> {
-        let (offset, limit) = match &req.pagination {
-            Some(p) => (p.offset as usize, p.limit as usize),
-            None => (0, self.max_limit as usize),
-        };
-        rows.into_iter().skip(offset).take(limit).collect()
     }
 
     /// Projection: keep only requested fields, apply hidden/sensitive policy
@@ -153,20 +142,5 @@ pub(super) fn compact_value_opt_cmp(
     }
 }
 
-/// A40: 将 serde_json::Value 转换为 ColumnValue（供 FilterOptimizer 条件构建使用）
-#[allow(dead_code)]
-pub(super) fn json_to_column_value(v: &Value) -> Option<ColumnValue> {
-    match v {
-        Value::Null => Some(ColumnValue::Null),
-        Value::Bool(b) => Some(ColumnValue::Bool(*b)),
-        Value::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                Some(ColumnValue::Int64(i))
-            } else {
-                n.as_f64().map(ColumnValue::Float64)
-            }
-        }
-        Value::String(s) => Some(ColumnValue::String(s.clone())),
-        _ => None,
-    }
-}
+// 注：serde_json::Value → ColumnValue 的转换已统一到
+// pax_backend/utils/type_convert.rs::json_to_column_value，本文件不再保留重复实现。

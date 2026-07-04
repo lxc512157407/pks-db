@@ -17,14 +17,6 @@ pub(crate) const NUM_SHARDS: usize = 64;
 /// 每个分片初始槽位数
 pub(crate) const INITIAL_CAPACITY: usize = 1024;
 
-/// 负载因子分子: (occupied + tombstones) / capacity > 3/4 时扩容
-#[allow(dead_code)]
-const LOAD_FACTOR_NUM: usize = 3;
-
-/// 负载因子分母
-#[allow(dead_code)]
-const LOAD_FACTOR_DEN: usize = 4;
-
 /// 分片：RwLock 保护内部数据
 pub(crate) struct Shard {
     /// RwLock：读锁用于正常读写，写锁仅用于扩容
@@ -64,9 +56,8 @@ impl ShardInner {
     }
 
     /// 线性探测迭代器
-    pub(crate) fn probe(&self, hash: u64) -> ProbeIter<'_> {
+    pub(crate) fn probe(&self, hash: u64) -> ProbeIter {
         ProbeIter {
-            slots: &self.slots,
             mask: self.mask(),
             start: hash as usize & self.mask(),
             i: 0,
@@ -85,16 +76,14 @@ impl ShardInner {
 }
 
 /// 线性探测迭代器
-pub(crate) struct ProbeIter<'a> {
-    #[allow(dead_code)]
-    slots: &'a [Slot],
+pub(crate) struct ProbeIter {
     mask: usize,
     start: usize,
     i: usize,
     capacity: usize,
 }
 
-impl<'a> Iterator for ProbeIter<'a> {
+impl Iterator for ProbeIter {
     type Item = usize;
 
     fn next(&mut self) -> Option<usize> {

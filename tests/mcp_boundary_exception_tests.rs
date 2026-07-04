@@ -79,9 +79,9 @@ fn jsonrpc_parse_array_top_level_fails() {
     assert!(result.is_err(), "顶层为数组应反序列化失败");
 }
 
-/// 缺失 jsonrpc 字段应返回反序列化错误（jsonrpc: String 是必填字段）。
+/// 缺失 jsonrpc 字段应可成功解析（jsonrpc 字段已从 JsonRpcRequest 移除，serde 默认忽略未知/缺失字段）。
 #[test]
-fn jsonrpc_parse_missing_jsonrpc_field_fails() {
+fn jsonrpc_parse_missing_jsonrpc_field_succeeds() {
     // Arrange — 有 method + id 但无 jsonrpc
     let raw = r#"{"id": 1, "method": "initialize"}"#;
 
@@ -90,8 +90,8 @@ fn jsonrpc_parse_missing_jsonrpc_field_fails() {
 
     // Assert
     assert!(
-        result.is_err(),
-        "缺失 jsonrpc 字段应失败（String 非必填不可）"
+        result.is_ok(),
+        "缺失 jsonrpc 字段应成功解析（字段已移除）"
     );
 }
 

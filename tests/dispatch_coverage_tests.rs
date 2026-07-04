@@ -221,7 +221,8 @@ fn backup_with_confirm_passes_check() {
 
     // 用合法 confirm 值 "yes" + 合法 backup_path（顶层字段，非 data），
     // 让 execute_backup 成功执行，证明 confirm 检查已通过。
-    let backup_path = "F:/datachain/pks-db/target-amh/tmp/dispatch-confirm-bk.pksb";
+    // PROTO-002：backup_path 必须为相对路径（拒绝绝对路径/驱动器前缀/..）
+    let backup_path = "target-amh/tmp/dispatch-confirm-bk.pksb";
     let resp = db
         .execute(&DsqpRequest {
             operation: DsqpOperation::Backup,

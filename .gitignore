@@ -70,3 +70,6 @@ mutants.out.old/
 
 # mkdocs 构建产物（铁律 28，不应入库，CI 部署时构建）
 /site/
+
+# jscpd / 存储克隆分析产物（生成的报告，不应入库）
+/report/

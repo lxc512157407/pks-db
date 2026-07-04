@@ -11,6 +11,7 @@ use pks_db::cache::{
     FilterOp, FilterPlan, clear_filter_plan_cache, get_filter_plan, prepare_filter,
 };
 use serde_json::json;
+use serial_test::serial;
 use std::collections::HashMap;
 
 // =========================================================================
@@ -29,6 +30,7 @@ fn single_filter(field: &str, value: serde_json::Value) -> HashMap<String, serde
 // =========================================================================
 
 #[test]
+#[serial]
 fn compile_range_gte_and_lte() {
     let filters = single_filter("price", json!({"$gte": 100, "$lte": 200}));
     let fid = prepare_filter(&filters);
@@ -47,6 +49,7 @@ fn compile_range_gte_and_lte() {
 }
 
 #[test]
+#[serial]
 fn compile_gte_only() {
     let filters = single_filter("age", json!({"$gte": 18}));
     let fid = prepare_filter(&filters);
@@ -60,6 +63,7 @@ fn compile_gte_only() {
 }
 
 #[test]
+#[serial]
 fn compile_lte_only() {
     let filters = single_filter("score", json!({"$lte": 95}));
     let fid = prepare_filter(&filters);
@@ -73,6 +77,7 @@ fn compile_lte_only() {
 }
 
 #[test]
+#[serial]
 fn compile_in_list() {
     let filters = single_filter("status", json!({"$in": ["active", "pending", "review"]}));
     let fid = prepare_filter(&filters);
@@ -91,6 +96,7 @@ fn compile_in_list() {
 }
 
 #[test]
+#[serial]
 fn compile_object_without_operators_falls_back_to_eq() {
     // Object 但没有 $gte/$lte/$in → 默认 Eq（整个 Object 作为等值）
     let filters = single_filter("meta", json!({"key": "value"}));
@@ -105,6 +111,7 @@ fn compile_object_without_operators_falls_back_to_eq() {
 }
 
 #[test]
+#[serial]
 fn compile_scalar_value_eq() {
     let filters = single_filter("name", json!("alice"));
     let fid = prepare_filter(&filters);
@@ -118,6 +125,7 @@ fn compile_scalar_value_eq() {
 }
 
 #[test]
+#[serial]
 fn compile_integer_value_eq() {
     let filters = single_filter("count", json!(42));
     let fid = prepare_filter(&filters);
@@ -131,6 +139,7 @@ fn compile_integer_value_eq() {
 }
 
 #[test]
+#[serial]
 fn compile_null_value_eq() {
     let filters = single_filter("deleted", json!(null));
     let fid = prepare_filter(&filters);
@@ -144,6 +153,7 @@ fn compile_null_value_eq() {
 }
 
 #[test]
+#[serial]
 fn compile_array_without_in_operator_falls_back_to_eq() {
     // Array 不是 Object，直接 Eq
     let filters = single_filter("tags", json!(["a", "b"]));
@@ -162,6 +172,7 @@ fn compile_array_without_in_operator_falls_back_to_eq() {
 // =========================================================================
 
 #[test]
+#[serial]
 fn to_filters_map_eq() {
     let plan = FilterPlan {
         filters: vec![("name".into(), FilterOp::Eq(json!("alice")))],
@@ -172,6 +183,7 @@ fn to_filters_map_eq() {
 }
 
 #[test]
+#[serial]
 fn to_filters_map_range() {
     let plan = FilterPlan {
         filters: vec![("price".into(), FilterOp::Range(json!(100), json!(200)))],
@@ -184,6 +196,7 @@ fn to_filters_map_range() {
 }
 
 #[test]
+#[serial]
 fn to_filters_map_gt() {
     let plan = FilterPlan {
         filters: vec![("age".into(), FilterOp::Gt(json!(18)))],
@@ -196,6 +209,7 @@ fn to_filters_map_gt() {
 }
 
 #[test]
+#[serial]
 fn to_filters_map_lt() {
     let plan = FilterPlan {
         filters: vec![("score".into(), FilterOp::Lt(json!(95)))],
@@ -208,6 +222,7 @@ fn to_filters_map_lt() {
 }
 
 #[test]
+#[serial]
 fn to_filters_map_in() {
     let plan = FilterPlan {
         filters: vec![("status".into(), FilterOp::In(vec![json!("a"), json!("b")]))],
@@ -221,6 +236,7 @@ fn to_filters_map_in() {
 }
 
 #[test]
+#[serial]
 fn to_filters_map_multiple_filters() {
     let plan = FilterPlan {
         filters: vec![
@@ -238,6 +254,7 @@ fn to_filters_map_multiple_filters() {
 }
 
 #[test]
+#[serial]
 fn to_filters_map_empty_plan() {
     let plan = FilterPlan {
         filters: vec![],
@@ -252,6 +269,7 @@ fn to_filters_map_empty_plan() {
 // =========================================================================
 
 #[test]
+#[serial]
 fn prepare_filter_same_input_returns_same_id() {
     let f1 = single_filter("name", json!("alice"));
     let f2 = single_filter("name", json!("alice"));
@@ -261,6 +279,7 @@ fn prepare_filter_same_input_returns_same_id() {
 }
 
 #[test]
+#[serial]
 fn prepare_filter_different_input_returns_different_id() {
     let f1 = single_filter("name", json!("alice"));
     let f2 = single_filter("name", json!("bob"));
@@ -270,6 +289,7 @@ fn prepare_filter_different_input_returns_different_id() {
 }
 
 #[test]
+#[serial]
 fn prepare_filter_key_order_independent() {
     // 键插入顺序不同但内容相同 → 相同指纹（因 compute_filter_fingerprint 排序）
     let mut f1 = HashMap::new();
@@ -286,6 +306,7 @@ fn prepare_filter_key_order_independent() {
 }
 
 #[test]
+#[serial]
 fn prepare_filter_id_has_prefix() {
     let filters = single_filter("x", json!(1));
     let fid = prepare_filter(&filters);
@@ -296,6 +317,7 @@ fn prepare_filter_id_has_prefix() {
 }
 
 #[test]
+#[serial]
 fn prepare_filter_multi_key_fingerprint_format() {
     let mut filters = HashMap::new();
     filters.insert("alpha".into(), json!(1));
@@ -308,6 +330,7 @@ fn prepare_filter_multi_key_fingerprint_format() {
 }
 
 #[test]
+#[serial]
 fn prepare_filter_cached_then_get_returns_plan() {
     let filters = single_filter("cached_field", json!("cached_value"));
     let fid = prepare_filter(&filters);
@@ -324,12 +347,14 @@ fn prepare_filter_cached_then_get_returns_plan() {
 // =========================================================================
 
 #[test]
+#[serial]
 fn get_filter_plan_miss_returns_none() {
     let result = get_filter_plan("filter:nonexistent_key_12345");
     assert!(result.is_none(), "未缓存的 filter_id 应返回 None");
 }
 
 #[test]
+#[serial]
 fn get_filter_plan_empty_string_returns_none() {
     let result = get_filter_plan("");
     assert!(result.is_none(), "空字符串 filter_id 应返回 None");
@@ -340,6 +365,7 @@ fn get_filter_plan_empty_string_returns_none() {
 // =========================================================================
 
 #[test]
+#[serial]
 fn clear_cache_then_get_returns_none() {
     let filters = single_filter("clear_test", json!(42));
     let fid = prepare_filter(&filters);
@@ -350,6 +376,7 @@ fn clear_cache_then_get_returns_none() {
 }
 
 #[test]
+#[serial]
 fn clear_cache_is_idempotent() {
     clear_filter_plan_cache();
     clear_filter_plan_cache(); // 不应 panic
@@ -360,6 +387,7 @@ fn clear_cache_is_idempotent() {
 // =========================================================================
 
 #[test]
+#[serial]
 fn plan_fingerprint_matches_returned_id() {
     let filters = single_filter("fp_test", json!(99));
     let fid = prepare_filter(&filters);
@@ -379,6 +407,7 @@ use proptest::prelude::*;
 proptest! {
     /// 不变量：相同 HashMap 内容（不同插入顺序）总产生相同 filter_id。
     #[test]
+    #[serial]
     fn prop_fingerprint_order_independent(
         v1 in any::<i64>(),
         v2 in any::<i64>(),
@@ -398,6 +427,7 @@ proptest! {
 
     /// 不变量：prepare_filter 后 get_filter_plan 必返回 Some。
     #[test]
+    #[serial]
     fn prop_prepare_then_get_always_some(
         val in any::<i64>(),
     ) {
@@ -408,6 +438,7 @@ proptest! {
 
     /// 不变量：to_filters_map 对 Eq 的往返——值原样保留。
     #[test]
+    #[serial]
     fn prop_to_filters_map_eq_preserves_value(
         val in any::<i64>(),
     ) {
@@ -421,6 +452,7 @@ proptest! {
 
     /// 不变量：不同值产生不同指纹（极大概率）。
     #[test]
+    #[serial]
     fn prop_different_values_different_ids(
         v1 in 0u32..10000,
         v2 in 10001u32..20000,

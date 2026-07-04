@@ -141,13 +141,15 @@ impl PksDb {
         entity_persist::save_entity_graph(&self.persist_dir, &self.entity_graph)?;
         crate::protocol::audit_log::audit(
             "system",
-            "create_table",
-            &entity.table_name,
-            &std::collections::HashMap::new(),
-            "success",
-            0,
-            None,
-            None,
+            crate::protocol::audit_log::AuditInput {
+                operation: "create_table",
+                table: &entity.table_name,
+                filters: &std::collections::HashMap::new(),
+                result: "success",
+                rows_affected: 0,
+                trace_id: None,
+                ip: None,
+            },
         );
         Ok(())
     }
@@ -161,18 +163,21 @@ impl PksDb {
         self.storage.drop_table(table)?;
         // 删除内存中的 entity 和 relation
         crate::entity::remove_entity(&self.entity_graph, &self.relation_graph, table);
+        self.remove_table_handle(table);
         self.executor.clear_plan_cache();
         // 删除持久化的 schema 文件
         entity_persist::delete_entity_schema(&self.persist_dir, table);
         crate::protocol::audit_log::audit(
             "system",
-            "drop_table",
-            table,
-            &std::collections::HashMap::new(),
-            "success",
-            0,
-            None,
-            None,
+            crate::protocol::audit_log::AuditInput {
+                operation: "drop_table",
+                table,
+                filters: &std::collections::HashMap::new(),
+                result: "success",
+                rows_affected: 0,
+                trace_id: None,
+                ip: None,
+            },
         );
         Ok(())
     }
@@ -194,13 +199,15 @@ impl PksDb {
         entity_persist::clear_entity_schemas(&self.persist_dir);
         crate::protocol::audit_log::audit(
             "system",
-            "clear_all_schemas",
-            "*",
-            &std::collections::HashMap::new(),
-            "success",
-            0,
-            None,
-            None,
+            crate::protocol::audit_log::AuditInput {
+                operation: "clear_all_schemas",
+                table: "*",
+                filters: &std::collections::HashMap::new(),
+                result: "success",
+                rows_affected: 0,
+                trace_id: None,
+                ip: None,
+            },
         );
     }
 

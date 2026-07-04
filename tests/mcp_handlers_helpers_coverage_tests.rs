@@ -24,7 +24,6 @@ fn make_server() -> McpServer {
 /// 构造 JSON-RPC 请求
 fn make_req(id: u64, method: &str, params: Value) -> JsonRpcRequest {
     JsonRpcRequest {
-        jsonrpc: "2.0".into(),
         id: Some(json!(id)),
         method: method.to_string(),
         params: Some(params),

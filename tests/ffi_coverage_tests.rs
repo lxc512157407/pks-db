@@ -51,7 +51,7 @@ fn select_request_json(table: &str) -> Vec<u8> {
 #[test]
 fn open_memory_with_null_ptr() {
     let handle = unsafe { ffi::pks_db_open(std::ptr::null(), 0) };
-    assert!(!handle.is_null(), "内存模式应返回非 null 句柄");
+    assert!(handle != 0, "内存模式应返回非 null 句柄");
     unsafe { ffi::pks_db_close(handle) };
 }
 
@@ -60,7 +60,7 @@ fn open_memory_with_null_ptr() {
 fn open_memory_with_zero_len() {
     let dummy = b"ignored";
     let handle = unsafe { ffi::pks_db_open(dummy.as_ptr(), 0) };
-    assert!(!handle.is_null());
+    assert!(handle != 0);
     unsafe { ffi::pks_db_close(handle) };
 }
 
@@ -73,7 +73,7 @@ fn open_disk_with_valid_path() {
     let path = db_path.to_str().expect("路径转 str 失败");
     let path_bytes = path.as_bytes();
     let handle = unsafe { ffi::pks_db_open(path_bytes.as_ptr(), path_bytes.len()) };
-    assert!(!handle.is_null(), "磁盘模式应返回非 null 句柄");
+    assert!(handle != 0, "磁盘模式应返回非 null 句柄");
     unsafe { ffi::pks_db_close(handle) };
 }
 
@@ -82,7 +82,7 @@ fn open_disk_with_valid_path() {
 fn open_memory_with_empty_string() {
     let empty = b"";
     let handle = unsafe { ffi::pks_db_open(empty.as_ptr(), empty.len()) };
-    assert!(!handle.is_null());
+    assert!(handle != 0);
     unsafe { ffi::pks_db_close(handle) };
 }
 
@@ -92,7 +92,7 @@ fn open_invalid_utf8_returns_null() {
     // 0xFF 是非法 UTF-8 起始字节
     let bad = [0xFFu8, 0xFE, 0xFD];
     let handle = unsafe { ffi::pks_db_open(bad.as_ptr(), bad.len()) };
-    assert!(handle.is_null(), "非法 UTF-8 应返回 null");
+    assert!(handle == 0, "非法 UTF-8 应返回 null");
 }
 
 // ========================================================================
@@ -103,7 +103,7 @@ fn open_invalid_utf8_returns_null() {
 #[test]
 fn create_table_valid_entity_returns_zero() {
     let handle = unsafe { ffi::pks_db_open(std::ptr::null(), 0) };
-    assert!(!handle.is_null());
+    assert!(handle != 0);
 
     let json = entity_json();
     let rc = unsafe { ffi::pks_db_create_table(handle, json.as_ptr(), json.len()) };
@@ -116,7 +116,7 @@ fn create_table_valid_entity_returns_zero() {
 #[test]
 fn create_table_invalid_json_returns_minus_one() {
     let handle = unsafe { ffi::pks_db_open(std::ptr::null(), 0) };
-    assert!(!handle.is_null());
+    assert!(handle != 0);
 
     let bad = b"not json at all";
     let rc = unsafe { ffi::pks_db_create_table(handle, bad.as_ptr(), bad.len()) };
@@ -129,7 +129,7 @@ fn create_table_invalid_json_returns_minus_one() {
 #[test]
 fn create_table_null_handle_returns_minus_one() {
     let json = entity_json();
-    let rc = unsafe { ffi::pks_db_create_table(std::ptr::null_mut(), json.as_ptr(), json.len()) };
+    let rc = unsafe { ffi::pks_db_create_table(0, json.as_ptr(), json.len()) };
     assert_eq!(rc, -1);
 }
 
@@ -137,7 +137,7 @@ fn create_table_null_handle_returns_minus_one() {
 #[test]
 fn create_table_null_json_ptr_returns_minus_one() {
     let handle = unsafe { ffi::pks_db_open(std::ptr::null(), 0) };
-    assert!(!handle.is_null());
+    assert!(handle != 0);
 
     let rc = unsafe { ffi::pks_db_create_table(handle, std::ptr::null(), 10) };
     assert_eq!(rc, -1);
@@ -149,7 +149,7 @@ fn create_table_null_json_ptr_returns_minus_one() {
 #[test]
 fn create_table_zero_len_returns_minus_one() {
     let handle = unsafe { ffi::pks_db_open(std::ptr::null(), 0) };
-    assert!(!handle.is_null());
+    assert!(handle != 0);
 
     let dummy = b"x";
     let rc = unsafe { ffi::pks_db_create_table(handle, dummy.as_ptr(), 0) };
@@ -166,7 +166,7 @@ fn create_table_zero_len_returns_minus_one() {
 #[test]
 fn execute_valid_select_returns_result() {
     let handle = unsafe { ffi::pks_db_open(std::ptr::null(), 0) };
-    assert!(!handle.is_null());
+    assert!(handle != 0);
 
     // 先建表
     let entity = entity_json();
@@ -187,7 +187,7 @@ fn execute_valid_select_returns_result() {
 #[test]
 fn execute_invalid_json_returns_error_response() {
     let handle = unsafe { ffi::pks_db_open(std::ptr::null(), 0) };
-    assert!(!handle.is_null());
+    assert!(handle != 0);
 
     let bad = b"garbage";
     let ptr = unsafe { ffi::pks_db_execute(handle, bad.as_ptr(), bad.len()) };
@@ -203,7 +203,7 @@ fn execute_invalid_json_returns_error_response() {
 #[test]
 fn execute_null_handle_returns_null() {
     let req = select_request_json("t");
-    let ptr = unsafe { ffi::pks_db_execute(std::ptr::null_mut(), req.as_ptr(), req.len()) };
+    let ptr = unsafe { ffi::pks_db_execute(0, req.as_ptr(), req.len()) };
     assert!(ptr.is_null());
 }
 
@@ -211,7 +211,7 @@ fn execute_null_handle_returns_null() {
 #[test]
 fn execute_null_input_returns_null() {
     let handle = unsafe { ffi::pks_db_open(std::ptr::null(), 0) };
-    assert!(!handle.is_null());
+    assert!(handle != 0);
 
     let ptr = unsafe { ffi::pks_db_execute(handle, std::ptr::null(), 10) };
     assert!(ptr.is_null());
@@ -223,7 +223,7 @@ fn execute_null_input_returns_null() {
 #[test]
 fn execute_zero_len_returns_null() {
     let handle = unsafe { ffi::pks_db_open(std::ptr::null(), 0) };
-    assert!(!handle.is_null());
+    assert!(handle != 0);
 
     let dummy = b"x";
     let ptr = unsafe { ffi::pks_db_execute(handle, dummy.as_ptr(), 0) };
@@ -236,7 +236,7 @@ fn execute_zero_len_returns_null() {
 #[test]
 fn execute_select_nonexistent_table_returns_error() {
     let handle = unsafe { ffi::pks_db_open(std::ptr::null(), 0) };
-    assert!(!handle.is_null());
+    assert!(handle != 0);
 
     let req = select_request_json("nonexistent_tbl");
     let ptr = unsafe { ffi::pks_db_execute(handle, req.as_ptr(), req.len()) };
@@ -255,14 +255,14 @@ fn execute_select_nonexistent_table_returns_error() {
 /// pks_db_close(null) 是无操作（不 panic）。
 #[test]
 fn close_null_is_noop() {
-    unsafe { ffi::pks_db_close(std::ptr::null_mut()) };
+    unsafe { ffi::pks_db_close(0) };
 }
 
 /// pks_db_close(有效句柄) 正常释放（不 panic）。
 #[test]
 fn close_valid_handle_succeeds() {
     let handle = unsafe { ffi::pks_db_open(std::ptr::null(), 0) };
-    assert!(!handle.is_null());
+    assert!(handle != 0);
     unsafe { ffi::pks_db_close(handle) };
     // 不能再次 close（double free），测试到此为止
 }
@@ -287,8 +287,8 @@ fn result_len_returns_some_value() {
 fn multiple_handles_are_isolated() {
     let h1 = unsafe { ffi::pks_db_open(std::ptr::null(), 0) };
     let h2 = unsafe { ffi::pks_db_open(std::ptr::null(), 0) };
-    assert!(!h1.is_null());
-    assert!(!h2.is_null());
+    assert!(h1 != 0);
+    assert!(h2 != 0);
     assert_ne!(h1, h2, "两个句柄应是不同指针");
 
     // 在 h1 建表
@@ -313,7 +313,7 @@ fn multiple_handles_are_isolated() {
 #[test]
 fn end_to_end_create_insert_select() {
     let handle = unsafe { ffi::pks_db_open(std::ptr::null(), 0) };
-    assert!(!handle.is_null());
+    assert!(handle != 0);
 
     // 1. 建表
     let entity = entity_json();

@@ -1,7 +1,6 @@
 //! cache 与 mcp 模块边界值测试（阶段 2 深度加固补充）
 //!
 //! 对标源文件：
-//! - src/cache/row_cache.rs     — 全局行缓存（get/put/invalidate/clear/stats）
 //! - src/cache/result_cache.rs  — 全局查询结果缓存（get/put/invalidate_table）
 //! - src/cache/plan_cache.rs    — 查询计划缓存（PlanCache 实例 + 全局 get/put）
 //! - src/mcp/server/jsonrpc.rs  — JSON-RPC 2.0 响应构造
@@ -13,7 +12,6 @@
 
 use pks_db::cache::plan_cache::{CachedQueryPlan, PlanCache};
 use pks_db::cache::result_cache;
-use pks_db::cache::row_cache;
 use pks_db::mcp::server::jsonrpc::{self, JsonRpcResponse};
 use pks_db::mcp::server::tools_route::route_operation;
 use pks_db::protocol::{DsqpError, DsqpErrorCode, DsqpOperation, DsqpResponse, DsqpSuggestion};
@@ -58,161 +56,6 @@ fn make_plan(tag: &str) -> CachedQueryPlan {
         is_pk_equality: false,
         pk_value: None,
     }
-}
-
-// ============================================================================
-// row_cache.rs 边界
-// ============================================================================
-
-/// get_row 对从未写入的 key 返回 None。
-#[test]
-fn row_cache_get_missing_key_returns_none() {
-    let _g = GLOBAL_GUARD.lock();
-    row_cache::clear_row_cache();
-
-    // Arrange — 唯一表名，确保无历史数据
-    let table = unique("rc_miss");
-
-    // Act
-    let got = row_cache::get_row(&table, 1);
-
-    // Assert
-    assert!(got.is_none(), "未 put 的 key 应返回 None");
-
-    row_cache::clear_row_cache();
-}
-
-/// put_row 后 get_row 返回 Some，且行数据（key/字段/值）完整保留。
-#[test]
-fn row_cache_put_then_get_returns_some_with_correct_data() {
-    let _g = GLOBAL_GUARD.lock();
-    row_cache::clear_row_cache();
-
-    // Arrange
-    let table = unique("rc_put");
-    let row = make_row(42, 777);
-
-    // Act
-    let arc = row_cache::put_row(&table, 42, row);
-    let got = row_cache::get_row(&table, 42);
-
-    // Assert — put 返回的 Arc 与 get 取回的 Arc 内容一致
-    assert_eq!(arc.key, 42, "put 返回的 Arc 应携带原 key");
-    let got = got.expect("put 后 get 应返回 Some");
-    assert_eq!(got.key, 42, "取回的行 key 应一致");
-    assert_eq!(*got.field_names, vec!["v".to_string()], "字段名应保留");
-    assert_eq!(got.values[0], CompactValue::I64(777), "列值应保留");
-
-    row_cache::clear_row_cache();
-}
-
-/// invalidate_row 后该 key 的 get_row 返回 None，但同表其他 key 不受影响。
-#[test]
-fn row_cache_invalidate_row_then_get_returns_none() {
-    let _g = GLOBAL_GUARD.lock();
-    row_cache::clear_row_cache();
-
-    // Arrange — 同表两个 key
-    let table = unique("rc_inv_row");
-    row_cache::put_row(&table, 1, make_row(1, 10));
-    row_cache::put_row(&table, 2, make_row(2, 20));
-
-    // Act — 仅失效 key=1
-    row_cache::invalidate_row(&table, 1);
-
-    // Assert
-    assert!(
-        row_cache::get_row(&table, 1).is_none(),
-        "被 invalidate 的 key 应返回 None"
-    );
-    assert!(
-        row_cache::get_row(&table, 2).is_some(),
-        "未 invalidate 的 key 不应受影响"
-    );
-
-    row_cache::clear_row_cache();
-}
-
-/// invalidate_table_rows 的失效作用域仅限目标表，且对边界表名（空串/特殊字符）
-/// 不 panic。注意：moka invalidate_entries_if 为异步失效，需 run_pending_tasks
-/// 才同步可观测（仅 clear_row_cache 公开调用它）；"清除全部行"的端到端契约
-/// 由 row_cache_clear_evicts_all_entries 覆盖，此处验证确定性可观测的部分：
-/// 不 panic + 不影响其他表。
-#[test]
-fn row_cache_invalidate_table_rows_is_scoped_and_robust() {
-    let _g = GLOBAL_GUARD.lock();
-    row_cache::clear_row_cache();
-
-    // Arrange — 表 B 有数据；表 A 无数据
-    let table_a = unique("rc_tbl_a");
-    let table_b = unique("rc_tbl_b");
-    row_cache::put_row(&table_b, 1, make_row(1, 9));
-
-    // Act — 对表 A 及边界表名调用 invalidate_table_rows，不 panic
-    row_cache::invalidate_table_rows(&table_a);
-    row_cache::invalidate_table_rows("");
-    row_cache::invalidate_table_rows("表/含.特 殊:字符");
-
-    // Assert — 其他表的行不受失效作用域影响
-    assert!(
-        row_cache::get_row(&table_b, 1).is_some(),
-        "对其他表调用 invalidate_table_rows 不应影响表 B 的行"
-    );
-
-    row_cache::clear_row_cache();
-}
-
-/// clear_row_cache 清空全部行缓存，之后所有 key 返回 None，entries 归零。
-#[test]
-fn row_cache_clear_evicts_all_entries() {
-    let _g = GLOBAL_GUARD.lock();
-    row_cache::clear_row_cache();
-
-    // Arrange — 写入若干行
-    let table = unique("rc_clr");
-    row_cache::put_row(&table, 1, make_row(1, 1));
-    row_cache::put_row(&table, 2, make_row(2, 2));
-    assert!(row_cache::get_row(&table, 1).is_some(), "前置：应命中");
-
-    // Act
-    row_cache::clear_row_cache();
-
-    // Assert
-    assert!(row_cache::get_row(&table, 1).is_none(), "clear 后应失效");
-    assert!(row_cache::get_row(&table, 2).is_none(), "clear 后应失效");
-    assert_eq!(
-        row_cache::row_cache_stats().entries,
-        0,
-        "clear 后 entries 应为 0"
-    );
-}
-
-/// row_cache_stats 的 total_hits 在命中后同步递增（自有原子计数器，非 moka 计数）。
-/// entries 字段由 moka entry_count 提供（最终一致），其清零契约由
-/// row_cache_clear_evicts_all_entries 确定性地覆盖；此处聚焦 total_hits 边界。
-#[test]
-fn row_cache_stats_total_hits_increments_on_hit() {
-    let _g = GLOBAL_GUARD.lock();
-    row_cache::clear_row_cache();
-
-    // Arrange — 记录命中基线（total_hits 为进程级累积，无法重置，故用 delta）
-    let table = unique("rc_hits");
-    row_cache::put_row(&table, 1, make_row(1, 1));
-    let hits_before = row_cache::row_cache_stats().total_hits;
-
-    // Act — 触发一次命中（get_row 命中时同步递增 ROW_HIT_COUNT）
-    let _ = row_cache::get_row(&table, 1);
-    let stats = row_cache::row_cache_stats();
-
-    // Assert — total_hits 至少递增 1
-    assert!(
-        stats.total_hits > hits_before,
-        "命中后 total_hits 应递增（{} -> {}）",
-        hits_before,
-        stats.total_hits
-    );
-
-    row_cache::clear_row_cache();
 }
 
 // ============================================================================

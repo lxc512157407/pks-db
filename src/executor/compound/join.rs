@@ -9,19 +9,30 @@ use crate::protocol::{DsqpRequest, DsqpResponse, SortDirection};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+/// 复合查询四条件（$or/$and/$not/$nor）
+#[derive(Copy, Clone)]
+pub(super) struct CompoundFilters<'a> {
+    pub(super) or: Option<&'a Value>,
+    pub(super) and: Option<&'a Value>,
+    pub(super) not: Option<&'a Value>,
+    pub(super) nor: Option<&'a Value>,
+}
+
 impl DsqpExecutor {
     /// 带 JOIN 的复合查询：先执行 JOIN，再在 JOIN 结果上应用复合过滤
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn execute_compound_query_with_join(
         &self,
         req: &DsqpRequest,
         table_filters: &HashMap<String, HashMap<String, Value>>,
-        compound_or: Option<&Value>,
-        compound_and: Option<&Value>,
-        compound_not: Option<&Value>,
-        compound_nor: Option<&Value>,
+        compound: &CompoundFilters,
         join_tables: &[String],
     ) -> PksResult<DsqpResponse> {
+        let CompoundFilters {
+            or: compound_or,
+            and: compound_and,
+            not: compound_not,
+            nor: compound_nor,
+        } = *compound;
         // 构建不含复合条件的临时 JOIN 请求并执行一次基础 JOIN
         let join_req = Self::build_compound_join_request(req, table_filters);
         let mut response = self.execute_select_joined(&join_req, join_tables)?;

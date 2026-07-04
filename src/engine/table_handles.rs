@@ -28,4 +28,9 @@ impl PksDb {
         );
         self.table_handles.insert(table_name, Arc::new(handle));
     }
+
+    /// 移除表级组合句柄（drop_table 时调用，避免泄漏指向已删表的 stale handle）。
+    pub(crate) fn remove_table_handle(&self, table: &str) {
+        self.table_handles.remove(table);
+    }
 }

@@ -7,7 +7,8 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 // 引入子模块（拆分的功能模块）
-mod actuate;
+// actuate: 暂需 pub 以供 tests/ 边界测试访问 ActionType（WIP 重构过渡期）
+pub mod actuate;
 mod actuate_helpers;
 mod admin;
 mod agent_memory;
@@ -35,6 +36,8 @@ mod graph_rag;
 pub mod hybrid_search;
 mod insert;
 mod join;
+/// JOIN 规约（execute_vectorized_join/execute_smart_join 的入参聚合，需对外可见以供调用方构造）
+pub use join::JoinSpec;
 mod kg_ops;
 mod kg_reasoning;
 /// 表级学习状态管理 — 集成测试通过 pks_db::executor::learning 访问

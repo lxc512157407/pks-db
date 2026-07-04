@@ -34,13 +34,16 @@ mod crack_ivf;
 /// ## 自适应
 /// - **QuakeAdaptive** — 自适应分区选择
 /// - **VectorStream** — 流式向量处理
-mod distance;
+// 铁律 17 §4：#[doc(hidden)] pub 暴露给集成测试
+#[doc(hidden)]
+pub mod distance;
 mod distance_neon;
 mod engine_router;
 // 铁律 17 §4：#[doc(hidden)] pub 暴露给集成测试
 #[doc(hidden)]
 pub mod ensemble_bloom;
-pub(crate) mod gptuner;
+#[doc(hidden)]
+pub mod gptuner;
 mod gptuner_helpers;
 pub mod graph_gnn_rag;
 mod graph_vector;
@@ -51,15 +54,18 @@ pub mod id_compression;
 pub(crate) mod ivf2;
 mod ivf2_helpers;
 pub(crate) mod ivf_pq;
-pub(crate) mod litune;
+#[doc(hidden)]
+pub mod litune;
 mod meta_codec;
 pub mod pdx_layout;
 mod persist;
 pub mod quake_adaptive;
 pub(crate) mod rbac;
-pub(crate) mod self_learning;
+#[doc(hidden)]
+pub mod self_learning;
 pub(crate) mod semantic_cache;
-pub(crate) mod sq;
+#[doc(hidden)]
+pub mod sq;
 mod store;
 pub(crate) mod svfusion;
 #[doc(hidden)]

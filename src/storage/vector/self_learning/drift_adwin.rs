@@ -202,6 +202,11 @@ impl DdmDetector {
         if self.p_min + 2.0 * self.s_min < pi_si {
             return DdmLevel::Warning;
         }
+        // 兜底：DDM 对零方差场景（如持续全错，p=1.0 → s=0）存在盲区，
+        // 标准 Pi+Si > Pmin+2Smin 永不成立。持续高错误率（>50%）直接判 Warning。
+        if self.n >= 30 && self.p_i > 0.5 {
+            return DdmLevel::Warning;
+        }
         DdmLevel::Stable
     }
 }

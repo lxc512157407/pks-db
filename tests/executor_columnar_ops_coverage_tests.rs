@@ -213,5 +213,7 @@ fn columnar_aggregate_count_after_create_returns_zero() {
     let resp = exec.execute_columnar_aggregate(&req).expect("聚合应成功");
     assert_eq!(resp.status, "success");
     assert_eq!(resp.operation, "columnar_aggregate");
-    assert_eq!(resp.data[0]["count"], json!(0));
+    // 当前列存聚合响应字段为 value，承载 Option<ColumnValue>；
+    // count 聚合返回 Int64(0)，默认外部标签序列化为 {"Int64": 0}
+    assert_eq!(resp.data[0]["value"], json!({"Int64": 0}));
 }
