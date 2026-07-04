@@ -38,7 +38,34 @@ impl DsqpExecutor {
             if Self::is_step_skipped(step, &context, &mut step_results) {
                 continue;
             }
-            let step_req = Self::build_step_request(step)?;
+            // 构建步骤请求，如果失败则记录错误并根据策略决定是否继续
+            let step_req = match Self::build_step_request(step) {
+                Ok(req) => req,
+                Err(error) => {
+                    Self::record_step_failure(
+                        step,
+                        1,
+                        &error.to_string(),
+                        &mut step_results,
+                        &mut context,
+                    );
+                    if policy == ErrorPolicy::FailFast {
+                        return self.failfast_on_step_error(req, step, step_results, error.to_string());
+                    }
+                    if policy == ErrorPolicy::Abort {
+                        return self.abort_on_step_error(
+                            req,
+                            step,
+                            step_results,
+                            error.to_string(),
+                            &completed_steps,
+                            &step_responses,
+                        );
+                    }
+                    // Continue 策略：跳过失败步骤继续执行
+                    continue;
+                }
+            };
             let max_attempts = Self::resolve_max_attempts(step);
             let (attempts, outcome) = self.execute_step_with_retry(&step_req, max_attempts);
             match outcome {

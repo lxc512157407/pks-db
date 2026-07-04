@@ -18,8 +18,16 @@ impl StorageBackend for BitcaskBackend {
 
     fn create_table(&self, entity: &EntityDef) -> PksResult<()> {
         self.ensure_namespace(&entity.table_name)?;
-        // 注册到 entity_graph（storage 层也需要维护 entity 注册表）
+        // Bug修复：重复 create_table 应报错，而非静默覆盖 schema。
+        // 修复前用 eg.insert 直接覆盖，会导致旧数据与新 schema 不一致（数据损坏风险）。
         let eg = self.entity_graph.read();
+        if eg.contains_key(&entity.table_name) {
+            return Err(crate::error::PksError::ValidationError(format!(
+                "表 {} 已存在，create_table 拒绝覆盖（如需重建请先 drop_table）",
+                entity.table_name
+            )));
+        }
+        // 注册到 entity_graph（storage 层也需要维护 entity 注册表）
         eg.insert(entity.table_name.clone(), entity.clone());
         Ok(())
     }

@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use pks_db::storage::approximate_query::{
     approx_avg, approx_count, approx_count_distinct, approx_sum, calculate_sample_size,
     reservoir_sample_with_seed, sample_with_strategy, stratified_sample_with_seed,
-    uniform_sample_with_seed, ApproxParams, ApproxResult, SamplingStrategy,
+    uniform_sample_with_seed, ApproxParams, SamplingStrategy,
 };
 use pks_db::storage::bm25::{
     auto_select_mode, reciprocal_rank_fusion, Bm25Params, Bm25Variant, HybridMode,
@@ -267,8 +267,8 @@ fn rrf_results_sorted_by_score_descending() {
 #[test]
 fn rrf_many_duplicates_produce_unique_ids() {
     // Arrange
-    let sparse: Vec<(u64, f32)> = (0..100).map(|i| (42, 0.1)).collect();
-    let dense: Vec<(u64, f32)> = (0..100).map(|i| (42, 0.1)).collect();
+    let sparse: Vec<(u64, f32)> = (0..100).map(|_i| (42, 0.1)).collect();
+    let dense: Vec<(u64, f32)> = (0..100).map(|_i| (42, 0.1)).collect();
     let params = RrfParams::default();
 
     // Act
@@ -887,7 +887,7 @@ fn bm25_remove_last_doc_resets_avg_len() {
 #[test]
 fn hybrid_empty_search_returns_empty() {
     // Arrange
-    let mut searcher = HybridSearcher::new(3);
+    let searcher = HybridSearcher::new(3);
 
     // Act
     let result = searcher.search_bm25("hello", 10);

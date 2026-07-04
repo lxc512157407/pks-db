@@ -168,7 +168,7 @@ pub unsafe extern "C" fn pks_db_close(handle: PksDbHandle) {
     }
 
     // BugHunt-17 修复：从存储中移除并释放资源
-    let db_box = {
+    let _db_box = {
         let mut storage = HANDLE_STORAGE.lock();
         storage.remove(&handle)
     };

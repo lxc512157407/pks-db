@@ -58,8 +58,11 @@ pub fn compare_encoded(a: &[u8], b: &[u8]) -> Option<Ordering> {
             }
         }
         0x05 => {
-            let len_a = u32::from_le_bytes(a[1..5].try_into().ok()?) as usize;
-            let len_b = u32::from_le_bytes(b[1..5].try_into().ok()?) as usize;
+            // BugHunt-R3 FIX: a.len() < 5 时 a[1..5] 切片越界 panic
+            // （BugHunt-R2 只修了 Bool/Numeric，String tag 漏修同款缺陷）
+            // 用 get(1..5)? 安全取长度前缀，越界返回 None 而非 panic
+            let len_a = u32::from_le_bytes(a.get(1..5)?.try_into().ok()?) as usize;
+            let len_b = u32::from_le_bytes(b.get(1..5)?.try_into().ok()?) as usize;
             // BugHunt-R2 FIX (BUG-5): 声明长度超出实际数据时
             // a[5..5+len_a] 越界 panic，应返回 None
             if 5 + len_a > a.len() || 5 + len_b > b.len() {
@@ -169,7 +172,10 @@ pub(crate) fn encode_json_value(value: &Value, buf: &mut Vec<u8>, depth: u32) {
             } else if let Some(f) = n.as_f64() {
                 buf.push(0x04);
                 let bits = f.to_bits();
-                let signed_bits = bits ^ ((bits >> 63) * 0xFFFFFFFFFFFFFFFF);
+                // BugHunt-R3 FIX: 缺少 | (1<<63) 导致正数未翻转符号位，
+                // 负数与正数最高位都为 0，total order 破坏（负数排在正数后）。
+                // 必须与 CompactValue::F64 分支（L122）公式一致。
+                let signed_bits = bits ^ (((bits >> 63) * 0xFFFFFFFFFFFFFFFF) | (1u64 << 63));
                 buf.extend_from_slice(&signed_bits.to_le_bytes());
             }
         }

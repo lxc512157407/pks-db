@@ -14,7 +14,17 @@ use super::conditions::{FilterCondition, FilterGroup};
 /// 检查 ColumnValue 是否满足 FilterCondition
 pub fn evaluate_condition(value: &ColumnValue, cond: &FilterCondition) -> bool {
     match cond {
-        FilterCondition::Eq { value: target, .. } => value == target,
+        FilterCondition::Eq { value: target, .. } => {
+            // BugHunt-R3 FIX: 数值类型跨 Int64/Float64 宽松比较。
+            // 原 `value == target`（ColumnValue PartialEq 严格变体比较）会导致
+            // Int64(5) != Float64(5.0)，而 Gte/Lte 走 as_f64 返回 true，
+            // 造成 "x = 5 漏行但 x >= 5 命中" 的语义不一致。
+            // 非数值类型（String/Bool/Null）保留严格变体相等。
+            match (value.as_f64(), target.as_f64()) {
+                (Some(v), Some(t)) => v == t,
+                _ => value == target,
+            }
+        }
         FilterCondition::Gt { value: target, .. } => match (value.as_f64(), target.as_f64()) {
             (Some(v), Some(t)) => v > t,
             _ => false,

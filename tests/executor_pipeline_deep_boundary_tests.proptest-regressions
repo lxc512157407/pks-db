@@ -1,0 +1,14 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc fd86fe44b325d997c73aa0e47374ffb0dfa924f771d8df2891759cb1dbebc1f7 # shrinks to retry_val = 0
+cc dfc21c4687ee525d6e8b50c7f94d6996bb3023b9b01cda21668a2b28c7a09f72 # shrinks to success_count = 1, fail_position = 0
+cc abe33e3048a7b9ab575123d49085d673ee1c4a55f129fd7a100b88d0f6ef97ba # shrinks to success_count = 1, fail_position = 2
+cc efeb4c3f491cb3319db9333c0bd5fb062ef0166fcb86e564fad2dd853e239762 # shrinks to num_steps = 7
+cc f7bc4a1d2987f2288518d9d842a1d3f402a34a5b63916ee6077ea6f2c719eecf # shrinks to seed = 74
+cc 0736856d3ee873ff8ba14b138676f05c2fe3cf01f2c5daa3a10e495d5e830004 # shrinks to seed = 88
+cc aa29f2a814a8c5b46c4f0e2d393a9a0589ca2016fe4e08bddd96adea4ae55f54 # shrinks to num_steps = 7
+cc d7571ba73a6c84a40df0bd593bf92fa2d7926931a37aa6423848bded4197768f # shrinks to seed = 4

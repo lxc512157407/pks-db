@@ -11,7 +11,6 @@
 
 use pks_db::storage::crdt::{GCounter, LwwRegister, OrSet, VectorClock};
 use serde_json::json;
-use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 // ══════════════════════════════════════════════════════════════
@@ -184,8 +183,8 @@ fn bughunt03_vectorclock_explicit_zero_equivalent_to_absent() {
 
     // a 和 b 语义上应等价（r2:0 == 无 r2），互不 happens_before
     // 且不应是 concurrent（语义等价）
-    let a_before_b = a.happens_before(&b);
-    let b_before_a = b.happens_before(&a);
+    let _a_before_b = a.happens_before(&b);
+    let _b_before_a = b.happens_before(&a);
 
     // 至少一个方向应成立（语义等价应判定为非并发）
     // 注：当前实现会判定为并发（is_concurrent=true），这是语义不一致

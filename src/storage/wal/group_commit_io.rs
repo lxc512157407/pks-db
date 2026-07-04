@@ -34,7 +34,9 @@ impl GroupCommitWal {
 
                 let write_ok = Self::write_record(writer, entry);
                 let tb = entry.table.as_bytes();
-                size_delta += 4 + 8 + 1 + 2 + tb.len() as u64 + 8 + 4 + entry.data.len() as u64 + 4;
+                // BUG-FIX: 补上 ARIES 新增的 txn_id(8) + prev_lsn(8) = 16 字节，
+                // 与 write_record 实际写入布局对齐（之前漏算导致 file_size 偏小、轮转延迟）。
+                size_delta += 4 + 8 + 8 + 8 + 1 + 2 + tb.len() as u64 + 8 + 4 + entry.data.len() as u64 + 4;
 
                 if let Some(ref tx) = req.done_tx {
                     if write_ok {
@@ -98,6 +100,15 @@ impl GroupCommitWal {
     ///   + table_len(2) + table + key(8) + data_len(4) + data + crc(4)
     pub(super) fn write_record(writer: &mut BufWriter<File>, entry: &WalEntry) -> bool {
         let table_bytes = entry.table.as_bytes();
+        // BUG-FIX: table_len 字段为 u16，超长表名会静默截断导致 WAL 帧错位损坏。
+        if table_bytes.len() > u16::MAX as usize {
+            tracing::error!(
+                table = %entry.table,
+                table_len = table_bytes.len(),
+                "WAL table name exceeds u16::MAX, refusing to write (STORAGE-003)"
+            );
+            return false;
+        }
         // ARIES: 新增 txn_id(8) + prev_lsn(8) = 16 字节
         let total_len = 8usize + 8 + 8 + 1 + 2 + table_bytes.len() + 8 + 4 + entry.data.len() + 4;
         if total_len > u32::MAX as usize {

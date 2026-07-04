@@ -34,7 +34,7 @@ pub fn build_sse_response(
             .body(Full::new(Bytes::from(
                 r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32000,"message":"Invalid or missing session ID"}}"#,
             )))
-            .unwrap());
+            .expect("Invalid UNAUTHORIZED response: should never fail with static content"));
     }
     let sse_body = if is_batch {
         build_batch_sse(body_str, server)
@@ -53,7 +53,7 @@ pub fn build_sse_response(
             "Content-Type, Accept, Mcp-Session-Id",
         )
         .body(Full::new(Bytes::from(sse_body)))
-        .unwrap())
+        .expect("Invalid SSE response: should never fail with valid headers"))
 }
 
 /// 构建单条请求的 SSE 响应体

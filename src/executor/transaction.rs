@@ -72,10 +72,10 @@ impl DsqpExecutor {
     /// - 提交状态
     pub fn execute_commit(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         // 1. 获取事务 ID
+        // Bug修复：使用 req.transaction_id() 统一入口（支持 via 和 data 两种来源）。
+        // 修复前只查 data，忽略 via，导致通过 via 传 transaction_id 的调用方被误拒。
         let txn_id = req
-            .data
-            .get("transaction_id")
-            .and_then(|v| v.as_str())
+            .transaction_id()
             .ok_or_else(|| PksError::ValidationError("transaction_id 不能为空".into()))?;
 
         // L8 修复：TTL 检查 — 僵尸事务拒绝 commit，避免长时间持有快照
@@ -120,10 +120,9 @@ impl DsqpExecutor {
     /// - 回滚状态
     pub fn execute_rollback(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
         // 1. 获取事务 ID
+        // Bug修复：使用 req.transaction_id() 统一入口（支持 via 和 data 两种来源）。
         let txn_id = req
-            .data
-            .get("transaction_id")
-            .and_then(|v| v.as_str())
+            .transaction_id()
             .ok_or_else(|| PksError::ValidationError("transaction_id 不能为空".into()))?;
 
         // L8 修复：TTL 检查 — 僵尸事务拒绝 rollback（回滚旧快照可能覆盖新写入）

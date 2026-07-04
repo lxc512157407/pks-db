@@ -239,7 +239,7 @@ mod bitmap_bitwise_operations_tests {
         let mut bitmap1 = Bitmap::new(10);
         let bitmap2 = Bitmap::new(0);
 
-        let original_count = bitmap1.count();
+        let _original_count = bitmap1.count();
         bitmap1.and(&bitmap2);
 
         // 空 bitmap AND 后应该全为 0

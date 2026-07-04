@@ -99,7 +99,7 @@ fn rrf_fusion_disjoint_sets_kept_all() {
 fn rrf_fusion_weight_affects_score_proportionally() {
     // Arrange
     let sparse = vec![(1u64, 0.9f32)];
-    let dense: Vec<(u64, f32)> = vec![];
+    let _dense: Vec<(u64, f32)> = vec![];
     let params_default = RrfParams::default();
     let params_double = RrfParams {
         k: 60,

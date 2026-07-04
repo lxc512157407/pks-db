@@ -77,7 +77,7 @@ fn ensure_mmap_offset_beyond_range_refreshes_mmap() {
 fn read_at_returns_bytes_within_bounds() {
     let (journal, payloads, _path) = make_journal_with_n_records(1);
     // 追加后需要先 ensure_mmap 确保数据可见
-    let payload = &payloads[0];
+    let _payload = &payloads[0];
     // 读取前几个字节（跳过 16 字节帧头）
     let result = journal.read_at(16, 4);
     assert!(result.is_ok(), "读取合法范围应成功");
@@ -100,7 +100,7 @@ fn read_at_beyond_eof_returns_error() {
 /// load_mmap 返回 Arc<MmapState>，len > 0 表示有数据
 #[test]
 fn load_mmap_returns_arc_with_data() {
-    let (journal, payloads, _path) = make_journal_with_n_records(2);
+    let (journal, _payloads, _path) = make_journal_with_n_records(2);
     let state = journal.load_mmap();
     assert!(
         state.len > 0,

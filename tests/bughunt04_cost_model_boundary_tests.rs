@@ -3,7 +3,7 @@
 //! 目标：测出 cost_model.rs 中的除零→inf 污染 + u32 加法溢出 bug。
 //! 核心不变量：cost model 对合理输入应返回有限 (finite) 的成本估计，不应 panic。
 
-use pks_db::storage::camal_tuner::cost_model::{CostEstimate, CostModel};
+use pks_db::storage::camal_tuner::cost_model::CostModel;
 use pks_db::storage::camal_tuner::params::{CostWeights, WorkloadProfile};
 
 // 获取 BitcaskConfig 的辅助函数

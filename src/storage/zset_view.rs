@@ -57,10 +57,13 @@ impl<K: std::hash::Hash + Eq + Clone> ZSet<K> {
     }
 
     /// 增加指定键的权重（权重归零时自动移除键，保持规范形式）
+    ///
+    /// 使用 wrapping_add 而非 saturating_add，确保 a + (-a) = 0 对所有权重成立。
+    /// saturating_add(i64::MIN, i64::MAX) = -1 ≠ 0，破坏 Z-set 数学性质。
     pub fn add_weight(&mut self, key: K, delta: Weight) {
         match self.inner.get_mut(&key) {
             Some(w) => {
-                *w = w.saturating_add(delta);
+                *w = w.wrapping_add(delta);
                 if *w == 0 {
                     self.inner.remove(&key);
                 }
@@ -85,9 +88,12 @@ impl<K: std::hash::Hash + Eq + Clone> ZSet<K> {
     }
 
     /// Z-set 取反（neg 运算）：所有权重取反
+    ///
+    /// 使用 wrapping_neg 而非 saturating_neg，确保 a + (-a) = 0 对所有权重成立。
+    /// saturating_neg(i64::MIN) = i64::MAX，导致 MIN + MAX = -1 ≠ 0。
     pub fn neg(&self) -> Self {
         Self {
-            inner: self.inner.iter().map(|(k, &w)| (k.clone(), w.saturating_neg())).collect(),
+            inner: self.inner.iter().map(|(k, &w)| (k.clone(), w.wrapping_neg())).collect(),
         }
     }
 

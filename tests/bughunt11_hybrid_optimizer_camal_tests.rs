@@ -8,7 +8,7 @@
 
 use pks_db::storage::camal_tuner::{CamalTuner, CostWeights, WorkloadProfile};
 use pks_db::storage::vector::hybrid_optimizer::partition::BalancedPartition;
-use pks_db::storage::vector::hybrid_optimizer::scan::{SharedPartitionScan, SharedScanResult};
+use pks_db::storage::vector::hybrid_optimizer::scan::SharedPartitionScan;
 use pks_db::storage::vector::hybrid_optimizer::{HybridSearchOptimizer, HybridStrategy};
 
 // ──────────────────────────────────────────────
@@ -241,7 +241,7 @@ fn camal_new_and_default_workload() {
 #[test]
 fn camal_tune_round_returns_suggestions() {
     let mut tuner = CamalTuner::new(WorkloadProfile::default(), CostWeights::default());
-    let suggestions = tuner.tune_round();
+    let _suggestions = tuner.tune_round();
     assert_eq!(tuner.round(), 1, "调优后轮次应为 1");
     // 至少应有一些候选（可能全不如初始，suggestions 可能为空）
     // 验证 history 增长

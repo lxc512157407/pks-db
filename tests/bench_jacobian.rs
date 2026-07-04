@@ -174,7 +174,7 @@ fn bench_shamir_vs_separate() {
 #[test]
 #[ignore]
 fn bench_fp_reduce_methods() {
-    use pks_db::crypto::big_int::U512;
+    
     use pks_db::crypto::field::montgomery;
     use pks_db::crypto::field::sm2_fast_reduce;
     use std::hint::black_box;
@@ -663,10 +663,10 @@ fn bench_kg_4bit_vs_8bit() {
 #[ignore]
 fn bench_sm2_modmul_micro() {
     use pks_db::crypto::ec::Sm2Curve;
-    use pks_db::crypto::field::Fp;
+    
 
     let curve = Sm2Curve::params();
-    let p = curve.p;
+    let _p = curve.p;
     let g = curve.generator();
     let a = g.x; // 曲线上的合法点坐标
     let b = g.y;

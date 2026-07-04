@@ -207,7 +207,16 @@ impl RelationGraph {
         }
         // BFS 循环展开
         while let Some(path) = queue.pop_front() {
-            let last_table = &path.last().unwrap().table;
+            // Safe: paths enqueued by enqueue_paths() are guaranteed non-empty
+            let last_table = &path.last().expect("enqueued paths are non-empty").table;
+            // Bug修复：via 消歧 fallback。
+            // 当 via 指定的 key 不匹配但路径已到达 target 时，classify_path 会把该路径
+            // 放入 preferred 队列而非立即返回。此处补上 fallback：若出队的路径已到达 target，
+            // 直接返回。保证 via 只是优先级提示，不会因为 key 不存在而丢弃可达路径。
+            // via 完全匹配的路径仍在 expand_neighbors 中立即返回（更高优先级），此处仅兜底。
+            if last_table == target {
+                return Some(path);
+            }
             if let Some(edges) = adj.get(last_table) {
                 let via_key = via
                     .and_then(|v| v.get(last_table.as_str()))

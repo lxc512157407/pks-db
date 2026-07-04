@@ -8,7 +8,7 @@
 //! - src/storage/vector/quake_adaptive/selector.rs（UTuneIndexSelector）
 
 use pks_db::storage::vector::litune::{
-    DotKnobSelector, LiTuneConfig, LiTuneOptimizer, LiTuneStats, QueryObservation, TunableParam,
+    DotKnobSelector, LiTuneConfig, LiTuneOptimizer, QueryObservation, TunableParam,
 };
 use pks_db::storage::vector::quake_adaptive::partition::{
     PartitionAction, QuakePartitionManager,
@@ -64,7 +64,7 @@ fn predictor_predict_single_query() {
 fn predictor_check_prediction_hit() {
     let mut p = QueryWorkloadPredictor::new();
     p.record_query(QueryRange { low: 0.0, high: 10.0 });
-    let pred = p.predict().expect("应有预测");
+    let _pred = p.predict().expect("应有预测");
     // 实际查询与预测重叠 → 命中
     p.check_prediction(QueryRange { low: 5.0, high: 15.0 });
     assert!(p.accuracy() > 0.0, "应命中");
@@ -499,7 +499,7 @@ fn utune_partition_aware_select() {
 #[test]
 fn utune_uncertainty_decreases_with_data() {
     let mut sel = UTuneIndexSelector::new();
-    let initial = sel.uncertainty();
+    let _initial = sel.uncertainty();
     // 记录大量观测
     for _ in 0..50 {
         sel.record_result(IndexCandidate::Hnsw, 10, 0.9);

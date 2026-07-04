@@ -9,8 +9,7 @@
 //! - compute_confidence 间接覆盖（数据量 / 维度 / 历史 / RL 4 加法分支 + cap）
 
 use pks_db::storage::vector::{
-    DatasetProfile, GPTuner, GPTunerConfig, GPTunerStats, QueryObservation, TunableParam,
-    TuningRecommendation,
+    DatasetProfile, GPTuner, GPTunerConfig, QueryObservation, TunableParam,
 };
 
 /// 简洁 DatasetProfile 构造器（growth_rate/has_ssd 不影响 recommend 逻辑，固定填充）

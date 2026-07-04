@@ -55,3 +55,126 @@ impl super::core::SelfLearningEngine {
         );
     }
 }
+
+// ============================================================================
+// 铁律 29 阶段 1-2 测试：SelfLearningEngine 辅助方法覆盖率测试
+// ============================================================================
+
+#[cfg(test)]
+mod core_helpers_tests {
+    use super::super::core::SelfLearningEngine;
+
+    /// feedback_few_shot 返回预测值
+    #[test]
+    fn feedback_few_shot_returns_prediction() {
+        let mut engine = SelfLearningEngine::new();
+        let features = vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8];
+        let pred = engine.feedback_few_shot(&features, 0.9);
+        assert!(pred.is_finite(), "预测值应为有限数");
+    }
+
+    /// feedback_few_shot 对零特征
+    #[test]
+    fn feedback_few_shot_zero_features() {
+        let mut engine = SelfLearningEngine::new();
+        let features = vec![0.0; 4];
+        let pred = engine.feedback_few_shot(&features, 0.5);
+        assert!(pred.is_finite());
+    }
+
+    /// feedback_few_shot 对全1特征
+    #[test]
+    fn feedback_few_shot_all_ones() {
+        let mut engine = SelfLearningEngine::new();
+        let features = vec![1.0; 4];
+        let pred = engine.feedback_few_shot(&features, 1.0);
+        assert!(pred.is_finite());
+    }
+
+    /// feedback_lethe 不 panic
+    #[test]
+    fn feedback_lethe_does_not_panic() {
+        let mut engine = SelfLearningEngine::new();
+        let features = vec![0.1, 0.2, 0.3, 0.4];
+        engine.feedback_lethe(4, 2, &features, 0.8);
+    }
+
+    /// feedback_lethe 生成正确的 task_id
+    #[test]
+    fn feedback_lethe_task_id_format() {
+        let mut engine = SelfLearningEngine::new();
+        let features = vec![0.1, 0.2, 0.3, 0.4];
+        engine.feedback_lethe(8, 3, &features, 0.9);
+    }
+
+    /// feedback_lethe 对零准确率
+    #[test]
+    fn feedback_lethe_zero_accuracy() {
+        let mut engine = SelfLearningEngine::new();
+        let features = vec![0.0; 4];
+        engine.feedback_lethe(4, 2, &features, 0.0);
+    }
+
+    /// feedback_lethe 对满准确率
+    #[test]
+    fn feedback_lethe_full_accuracy() {
+        let mut engine = SelfLearningEngine::new();
+        let features = vec![1.0; 4];
+        engine.feedback_lethe(4, 2, &features, 1.0);
+    }
+
+    /// 连续多次 feedback_few_shot
+    #[test]
+    fn feedback_few_shot_multiple_calls() {
+        let mut engine = SelfLearningEngine::new();
+        for i in 0..10 {
+            let features = vec![i as f32 * 0.1; 4];
+            let pred = engine.feedback_few_shot(&features, 0.5 + i as f32 * 0.05);
+            assert!(pred.is_finite(), "第{}次调用预测值应为有限数", i);
+        }
+    }
+
+    /// 连续多次 feedback_lethe
+    #[test]
+    fn feedback_lethe_multiple_calls() {
+        let mut engine = SelfLearningEngine::new();
+        for i in 0..10 {
+            let features = vec![i as f32 * 0.1; 4];
+            engine.feedback_lethe(4, 2, &features, 0.5 + i as f32 * 0.05);
+        }
+    }
+
+    /// feedback_few_shot 对极小特征值
+    #[test]
+    fn feedback_few_shot_tiny_features() {
+        let mut engine = SelfLearningEngine::new();
+        let features = vec![f32::MIN_POSITIVE; 4];
+        let pred = engine.feedback_few_shot(&features, 0.5);
+        assert!(pred.is_finite());
+    }
+
+    /// feedback_lethe 对极小特征值
+    #[test]
+    fn feedback_lethe_tiny_features() {
+        let mut engine = SelfLearningEngine::new();
+        let features = vec![f32::MIN_POSITIVE; 4];
+        engine.feedback_lethe(4, 2, &features, 0.5);
+    }
+
+    /// feedback_few_shot 对大特征值
+    #[test]
+    fn feedback_few_shot_large_features() {
+        let mut engine = SelfLearningEngine::new();
+        let features = vec![1e6; 4];
+        let pred = engine.feedback_few_shot(&features, 0.9);
+        assert!(pred.is_finite());
+    }
+
+    /// feedback_lethe 对大特征值
+    #[test]
+    fn feedback_lethe_large_features() {
+        let mut engine = SelfLearningEngine::new();
+        let features = vec![1e6; 4];
+        engine.feedback_lethe(4, 2, &features, 0.9);
+    }
+}

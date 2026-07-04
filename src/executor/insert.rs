@@ -27,11 +27,23 @@ impl DsqpExecutor {
             return Ok(DsqpResponse::ok("insert", &req.table, vec![], Some(0)));
         }
 
+        // BUG 修复：主键去重。若用户在 data 中提供了主键值，用它作为存储 key，
+        // 这样存储层的主键索引会自然去重（相同主键覆盖）。否则用 AUTO_ID 自增。
+        // 原先无条件用 AUTO_ID，导致逻辑层 "id" 字段可重复（数据不一致）。
+        let pk_field_name = self
+            .get_entity(&req.table)
+            .and_then(|e| e.primary_key().map(|f| f.name.clone()));
+
         // 批量生成 key 和构建 values
         let mut results = Vec::with_capacity(rows.len());
         let mut batch = Vec::with_capacity(rows.len());
         for row_data in &rows {
-            let key = AUTO_ID.fetch_add(1, Ordering::SeqCst) as i64;
+            // 优先使用用户提供的主键值；未提供时回退 AUTO_ID
+            let key = pk_field_name
+                .as_ref()
+                .and_then(|pk| row_data.get(pk))
+                .and_then(|v| v.as_i64())
+                .unwrap_or_else(|| AUTO_ID.fetch_add(1, Ordering::SeqCst) as i64);
             let mut values = HashMap::new();
             values.insert("id".into(), json!(key));
             for (field, val) in row_data {

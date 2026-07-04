@@ -153,7 +153,9 @@ impl Drop for GroupCommitWal {
     fn drop(&mut self) {
         self.shutdown.store(true, Ordering::SeqCst);
         // 唤醒后台线程（发送 Checkpoint 打断 recv_timeout）
-        let _ = self.tx.send(WalWriteRequest {
+        // BUG-FIX: 用 try_send 替代 send，避免 bounded channel 满（10000 积压）
+        // 且后台 fsync 线程 hang 时 Drop 永久阻塞、进程无法退出。
+        let _ = self.tx.try_send(WalWriteRequest {
             entries: vec![WalEntry::new(0, 0, 0, WalOpType::Checkpoint, String::new(), 0, Vec::new())],
             done_tx: None,
         });

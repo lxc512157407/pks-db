@@ -102,8 +102,14 @@ impl GustAnnScheduler {
 
     /// 调度查询到最空闲的 SSD 分区
     /// A26: 被 VectorEngineRouter::batch_search 调用，用于负载均衡统计和分区选择
+    ///
+    /// BUG-FIX: partition_loads 为空时（num_partitions=0）索引越界 panic。
     pub fn schedule(&mut self) -> usize {
         self.total_schedules += 1;
+
+        if self.partition_loads.is_empty() {
+            return 0;
+        }
 
         let min_load = *self.partition_loads.iter().min().unwrap_or(&0);
         let partition = self
@@ -122,7 +128,12 @@ impl GustAnnScheduler {
     }
 
     /// 获取负载均衡统计
+    ///
+    /// BUG-FIX: num_partitions=0 时除零产生 NaN/Inf。
     pub fn load_balance_stats(&self) -> (f32, u64) {
+        if self.num_partitions == 0 {
+            return (0.0, self.total_schedules);
+        }
         let avg = self.partition_loads.iter().sum::<u64>() as f32 / self.num_partitions as f32;
         let _max_deviation = self
             .partition_loads

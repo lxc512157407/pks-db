@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use pks_db::entity::{EntityDef, FieldDef, FieldType};
 use pks_db::executor::DsqpExecutor;
-use pks_db::protocol::{DsqpOperation, DsqpRequest, DsqpResponse};
+use pks_db::protocol::{DsqpOperation, DsqpRequest};
 use pks_db::storage::bitcask_backend::BitcaskBackend;
 use pks_db::storage::pks_backend::StorageBackend;
 

@@ -251,20 +251,62 @@ fn match_object_operator(
 }
 
 /// 把简单算子键+值映射为 FilterOp（无递归、无类型校验降级的那批）。
+///
+/// 安全降级策略（与 parse_numeric_op / parse_between_op 一致）：
+/// 当算子值类型不匹配时（如 `{"$like": null}`、`{"$regex": 42}`、`{"$is_null": "x"}`），
+/// 降级为 `Eq(Null)` —— 只匹配字段值为 null 的行，避免静默地匹配全部行。
+/// 旧实现用 `unwrap_or("")`/`unwrap_or(true)`/`unwrap_or_default()` 会让错误的输入
+/// 静默变成 `Like("")`/`Regex("")`/`Nin([])`（匹配所有行）或 `IsNull(true)`，
+/// 造成数据泄露 / 意外的全表扫描。
 fn build_simple_op(op_key: &str, op: &Value) -> FilterOp {
+    // 类型不匹配时的安全降级：等值匹配 Null（永不命中非 null 值）
+    let mismatch = || FilterOp::Eq(Value::Null);
     match op_key {
-        "$in" => FilterOp::In(op.as_array().cloned().unwrap_or_default()),
-        "$nin" => FilterOp::Nin(op.as_array().cloned().unwrap_or_default()),
+        "$in" => match op.as_array() {
+            Some(arr) => FilterOp::In(arr.clone()),
+            None => mismatch(),
+        },
+        "$nin" => match op.as_array() {
+            Some(arr) => FilterOp::Nin(arr.clone()),
+            None => mismatch(),
+        },
         "$ne" => FilterOp::Ne(op.clone()),
-        "$like" => FilterOp::Like(op.as_str().unwrap_or("").to_string()),
-        "$not_like" => FilterOp::NotLike(op.as_str().unwrap_or("").to_string()),
-        "$is_null" => FilterOp::IsNull(op.as_bool().unwrap_or(true)),
-        "$exists" => FilterOp::Exists(op.as_bool().unwrap_or(true)),
-        "$regex" => FilterOp::Regex(op.as_str().unwrap_or("").to_string()),
-        "$contains" => FilterOp::Contains(op.as_str().unwrap_or("").to_string()),
-        "$type" => FilterOp::Type(op.as_str().unwrap_or("string").to_string()),
-        "$all" => FilterOp::All(op.as_array().cloned().unwrap_or_default()),
-        "$size" => FilterOp::Size(op.as_u64().unwrap_or(0) as usize),
+        "$like" => match op.as_str() {
+            Some(s) => FilterOp::Like(s.to_string()),
+            None => mismatch(),
+        },
+        "$not_like" => match op.as_str() {
+            Some(s) => FilterOp::NotLike(s.to_string()),
+            None => mismatch(),
+        },
+        "$is_null" => match op.as_bool() {
+            Some(b) => FilterOp::IsNull(b),
+            None => mismatch(),
+        },
+        "$exists" => match op.as_bool() {
+            Some(b) => FilterOp::Exists(b),
+            None => mismatch(),
+        },
+        "$regex" => match op.as_str() {
+            Some(s) => FilterOp::Regex(s.to_string()),
+            None => mismatch(),
+        },
+        "$contains" => match op.as_str() {
+            Some(s) => FilterOp::Contains(s.to_string()),
+            None => mismatch(),
+        },
+        "$type" => match op.as_str() {
+            Some(s) => FilterOp::Type(s.to_string()),
+            None => mismatch(),
+        },
+        "$all" => match op.as_array() {
+            Some(arr) => FilterOp::All(arr.clone()),
+            None => mismatch(),
+        },
+        "$size" => match op.as_u64() {
+            Some(n) => FilterOp::Size(n as usize),
+            None => mismatch(),
+        },
         _ => FilterOp::Eq(op.clone()),
     }
 }
@@ -317,8 +359,18 @@ fn build_update_op(key: &str, v: &Value) -> Option<UpdateOperation> {
         "$sub" => UpdateOperation::Sub(v.as_f64()?),
         "$mul" => UpdateOperation::Mul(v.as_f64()?),
         "$div" => UpdateOperation::Div(v.as_f64()?),
-        "$inc" => UpdateOperation::Inc,
-        "$dec" => UpdateOperation::Dec,
+        // Bug修复：$inc/$dec 现在尊重参数值（MongoDB 语义）。
+        // - 带数值参数：{"$inc": 5} → Add(5) 增加5；{"$dec": 3} → Sub(3) 减少3
+        // - 无参数/null：{"$inc": null} → Inc 增加1（向后兼容旧语义）
+        // 修复前 {"$inc": 5} 也只 +1（参数被静默丢弃），违反用户直觉。
+        "$inc" => match v.as_f64() {
+            Some(n) => UpdateOperation::Add(n),
+            None => UpdateOperation::Inc,
+        },
+        "$dec" => match v.as_f64() {
+            Some(n) => UpdateOperation::Sub(n),
+            None => UpdateOperation::Dec,
+        },
         _ => return None,
     })
 }

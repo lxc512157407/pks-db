@@ -154,7 +154,7 @@ fn g1_jacobian_add_affine_two_distinct_points() {
 
     // 2*G1 via Jacobian
     let g1_doubled = g1_jac.double();
-    let g1_doubled_aff = g1_doubled.to_affine();
+    let _g1_doubled_aff = g1_doubled.to_affine();
 
     // (2*G1) + G1 = 3*G1 via Jacobian add_affine
     let g1_tripled_jac = g1_doubled.add_affine(&g1);
@@ -280,7 +280,7 @@ fn g2_jacobian_add_affine_distinct_points() {
     let jac = G2Jacobian::from_affine(&g2);
 
     let doubled = jac.double();
-    let doubled_aff = doubled.to_affine();
+    let _doubled_aff = doubled.to_affine();
 
     let tripled_jac = doubled.add_affine(&g2);
     let tripled_aff = tripled_jac.to_affine();
@@ -326,7 +326,7 @@ fn g2_jacobian_add_with_line_point_matches_add_affine() {
 
     // 先 double 得到 2Q
     let doubled = jac.double();
-    let doubled_aff = doubled.to_affine();
+    let _doubled_aff = doubled.to_affine();
 
     // add_with_line(2Q_aff)
     let (added_wl_point, _line) = doubled.add_with_line(&g2);

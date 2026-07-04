@@ -66,24 +66,38 @@ impl QueryPlanner {
             fingerprint: fingerprint.clone(),
         };
 
-        // Cache the plan
+        // Cache the plan — 缓存键必须纳入 query_text：extract_tables 会解析
+        // query_text 中的 SQL 提取涉及的表，两个 operation/table/filters/fields
+        // 相同但 query_text 不同的请求会算出不同的 involved_tables / join_hops，
+        // 若共享缓存键，cached_plan 会返回错误计划。
+        let cache_key = Self::cache_key(req, &fingerprint);
         if let Ok(plan_json) = serde_json::to_value(&plan) {
-            self.plan_cache.insert_plan(fingerprint, plan_json);
+            self.plan_cache.insert_plan(cache_key, plan_json);
         }
         plan
     }
 
     /// Try to get a cached plan for this request.
     pub fn cached_plan(&self, req: &DsqpRequest) -> Option<QueryPlan> {
-        let fp = cache::fingerprint(
+        let fingerprint = cache::fingerprint(
             &format!("{:?}", req.operation),
             &req.table,
             &req.filters,
             &req.fields,
         );
+        let cache_key = Self::cache_key(req, &fingerprint);
         self.plan_cache
-            .get_plan(&fp)
+            .get_plan(&cache_key)
             .and_then(|v| serde_json::from_value(v).ok())
+    }
+
+    /// 构造缓存键：在结构指纹基础上追加 query_text，避免不同 SQL 共享缓存。
+    /// query_text 为空时退化为纯结构指纹（与旧行为兼容）。
+    fn cache_key(req: &DsqpRequest, fingerprint: &str) -> String {
+        match req.query_text.as_deref() {
+            Some(qt) if !qt.is_empty() => format!("{}|qt:{}", fingerprint, qt),
+            _ => fingerprint.to_string(),
+        }
     }
 
     /// Clear all cached plans. Must be called after schema/table changes to avoid stale plans.
@@ -145,18 +159,41 @@ impl QueryPlanner {
     }
 
     fn extract_tables_from_sql(&self, sql: &str, tables: &mut Vec<String>) {
-        let tokens: Vec<&str> = sql
-            .split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ',' | ';'))
-            .filter(|token| !token.is_empty())
-            .collect();
-        for window in tokens.windows(2) {
-            let keyword = window[0].to_ascii_lowercase();
-            if keyword == "from" || keyword == "join" {
+        // 规范化：把逗号/括号/分号前后加空格，使逗号成为独立 token，
+        // 以支持 `FROM a, b, c` 多表语法（旧实现把逗号当分隔符切掉，
+        // 导致逗号后的表全部漏提取，进而漏掉 JOIN 路径推导）。
+        let normalized = sql
+            .replace(',', " , ")
+            .replace('(', " ( ")
+            .replace(')', " ) ")
+            .replace(';', " ; ");
+        let tokens: Vec<&str> = normalized.split_whitespace().collect();
+
+        let mut expect_table = false;
+        let mut last_was_table = false;
+        for tok in tokens {
+            let lower = tok.to_ascii_lowercase();
+            if lower == "from" || lower == "join" {
+                expect_table = true;
+                last_was_table = false;
+            } else if tok == "," {
+                // 逗号延续多表列表：前一个 token 是表名 → 下一个期待表名
+                if last_was_table {
+                    expect_table = true;
+                }
+                last_was_table = false;
+            } else if expect_table {
                 let table =
-                    window[1].trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '.');
+                    tok.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '.');
                 if !table.is_empty() && !Self::is_sql_keyword(table) {
                     tables.push(table.to_string());
+                    last_was_table = true;
+                } else {
+                    last_was_table = false;
                 }
+                expect_table = false;
+            } else {
+                last_was_table = false;
             }
         }
     }

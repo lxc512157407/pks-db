@@ -163,7 +163,7 @@ fn bitcask_transactional_write_commit_visibility() {
     let backend = make_table("vis_test");
 
     // 开启事务并写入数据
-    let txn = backend.begin("write_txn").expect("begin 应成功");
+    let _txn = backend.begin("write_txn").expect("begin 应成功");
     let data: HashMap<String, serde_json::Value> =
         vec![("name".to_string(), json!("alice"))].into_iter().collect();
     backend
@@ -193,7 +193,7 @@ fn bitcask_transactional_rollback_restores_state() {
         .expect("初始写入应成功");
 
     // 开启事务，修改数据
-    let txn = backend.begin("modify_txn").expect("begin 应成功");
+    let _txn = backend.begin("modify_txn").expect("begin 应成功");
 
     let updated: HashMap<String, serde_json::Value> =
         vec![("name".to_string(), json!("modified"))].into_iter().collect();

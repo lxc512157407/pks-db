@@ -114,11 +114,11 @@ impl HourglassSketch {
     /// 更新度数汇总
     fn update_degree_summary(&mut self, src: &str, dst: &str, weight: u64) {
         let src_degree = self.degree_summary.entry(src.to_string()).or_default();
-        src_degree.out_degree += 1;
+        src_degree.out_degree = src_degree.out_degree.saturating_add(1);
         src_degree.total_weight = src_degree.total_weight.saturating_add(weight);
 
         let dst_degree = self.degree_summary.entry(dst.to_string()).or_default();
-        dst_degree.in_degree += 1;
+        dst_degree.in_degree = dst_degree.in_degree.saturating_add(1);
         dst_degree.total_weight = dst_degree.total_weight.saturating_add(weight);
     }
 

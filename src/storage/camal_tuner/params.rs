@@ -76,3 +76,167 @@ impl Default for CostWeights {
         }
     }
 }
+
+// ============================================================================
+// 铁律 29 阶段 1-2 测试：CAMAL 参数覆盖率测试
+// ============================================================================
+
+#[cfg(test)]
+mod params_tests {
+    use super::*;
+
+    #[test]
+    fn workload_profile_default_values() {
+        let wp = WorkloadProfile::default();
+        assert!((wp.write_ratio - 0.5).abs() < f64::EPSILON);
+        assert!((wp.read_ratio - 0.4).abs() < f64::EPSILON);
+        assert!((wp.range_ratio - 0.1).abs() < f64::EPSILON);
+        assert_eq!(wp.data_size, 1024 * 1024 * 1024);
+        assert_eq!(wp.key_size, 16);
+        assert_eq!(wp.value_size, 256);
+        assert!((wp.update_frequency - 0.2).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn workload_profile_serde_roundtrip() {
+        let wp = WorkloadProfile {
+            write_ratio: 0.7,
+            read_ratio: 0.2,
+            range_ratio: 0.1,
+            data_size: 500 * 1024 * 1024,
+            key_size: 32,
+            value_size: 512,
+            update_frequency: 0.3,
+        };
+        let json = serde_json::to_string(&wp).unwrap();
+        let deserialized: WorkloadProfile = serde_json::from_str(&json).unwrap();
+        assert!((deserialized.write_ratio - 0.7).abs() < f64::EPSILON);
+        assert!((deserialized.read_ratio - 0.2).abs() < f64::EPSILON);
+        assert_eq!(deserialized.data_size, 500 * 1024 * 1024);
+    }
+
+    #[test]
+    fn cost_weights_default_values() {
+        let cw = CostWeights::default();
+        assert!((cw.write_weight - 1.0).abs() < f64::EPSILON);
+        assert!((cw.read_weight - 1.0).abs() < f64::EPSILON);
+        assert!((cw.space_weight - 0.3).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn cost_weights_serde_roundtrip() {
+        let cw = CostWeights {
+            write_weight: 2.0,
+            read_weight: 0.5,
+            space_weight: 1.5,
+        };
+        let json = serde_json::to_string(&cw).unwrap();
+        let deserialized: CostWeights = serde_json::from_str(&json).unwrap();
+        assert!((deserialized.write_weight - 2.0).abs() < f64::EPSILON);
+        assert!((deserialized.read_weight - 0.5).abs() < f64::EPSILON);
+        assert!((deserialized.space_weight - 1.5).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn workload_profile_clone() {
+        let wp = WorkloadProfile::default();
+        let cloned = wp.clone();
+        assert!((cloned.write_ratio - wp.write_ratio).abs() < f64::EPSILON);
+        assert_eq!(cloned.data_size, wp.data_size);
+    }
+
+    #[test]
+    fn cost_weights_clone() {
+        let cw = CostWeights::default();
+        let cloned = cw.clone();
+        assert!((cloned.write_weight - cw.write_weight).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn workload_profile_debug() {
+        let wp = WorkloadProfile::default();
+        let debug = format!("{:?}", wp);
+        assert!(debug.contains("WorkloadProfile"));
+        assert!(debug.contains("write_ratio"));
+    }
+
+    #[test]
+    fn cost_weights_debug() {
+        let cw = CostWeights::default();
+        let debug = format!("{:?}", cw);
+        assert!(debug.contains("CostWeights"));
+    }
+
+    // ==================== 深度bug猎杀 ====================
+
+    /// bug猎杀：write_ratio + read_ratio + range_ratio 不一定和为1
+    /// 但 default 应该和为1
+    #[test]
+    fn workload_profile_default_ratios_sum_to_one() {
+        let wp = WorkloadProfile::default();
+        let sum = wp.write_ratio + wp.read_ratio + wp.range_ratio;
+        assert!((sum - 1.0).abs() < f64::EPSILON,
+            "默认比率之和应为1.0，实际: {}", sum);
+    }
+
+    /// bug猎杀：WorkloadProfile 的边界值
+    #[test]
+    fn workload_profile_zero_values() {
+        let wp = WorkloadProfile {
+            write_ratio: 0.0,
+            read_ratio: 0.0,
+            range_ratio: 0.0,
+            data_size: 0,
+            key_size: 0,
+            value_size: 0,
+            update_frequency: 0.0,
+        };
+        let json = serde_json::to_string(&wp).unwrap();
+        let deserialized: WorkloadProfile = serde_json::from_str(&json).unwrap();
+        assert_eq!(deserialized.data_size, 0);
+    }
+
+    /// bug猎杀：CostWeights 的零权重
+    #[test]
+    fn cost_weights_zero_weights() {
+        let cw = CostWeights {
+            write_weight: 0.0,
+            read_weight: 0.0,
+            space_weight: 0.0,
+        };
+        let json = serde_json::to_string(&cw).unwrap();
+        let deserialized: CostWeights = serde_json::from_str(&json).unwrap();
+        assert!((deserialized.write_weight).abs() < f64::EPSILON);
+    }
+
+    /// bug猎杀：CostWeights 的负权重（可能有特殊含义）
+    #[test]
+    fn cost_weights_negative_weights() {
+        let cw = CostWeights {
+            write_weight: -1.0,
+            read_weight: -2.0,
+            space_weight: -3.0,
+        };
+        let json = serde_json::to_string(&cw).unwrap();
+        let deserialized: CostWeights = serde_json::from_str(&json).unwrap();
+        assert!((deserialized.write_weight + 1.0).abs() < f64::EPSILON);
+    }
+
+    /// bug猎杀：WorkloadProfile 的极大值
+    #[test]
+    fn workload_profile_large_values() {
+        let wp = WorkloadProfile {
+            write_ratio: 1.0,
+            read_ratio: 1.0,
+            range_ratio: 1.0,
+            data_size: u64::MAX,
+            key_size: u32::MAX,
+            value_size: u32::MAX,
+            update_frequency: 1.0,
+        };
+        let json = serde_json::to_string(&wp).unwrap();
+        let deserialized: WorkloadProfile = serde_json::from_str(&json).unwrap();
+        assert_eq!(deserialized.data_size, u64::MAX);
+        assert_eq!(deserialized.key_size, u32::MAX);
+    }
+}

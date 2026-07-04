@@ -16,9 +16,7 @@
 //! 铁律 16：集成测试放 tests/；铁律 17：AAA 三段式 + 精确断言 + 行为命名。
 
 use dashmap::DashMap;
-use pks_db::config::{
-    Bm25Config, HnswConfig, PksConfig, SemanticCacheConfig, PKS_CONFIG_VERSION,
-};
+use pks_db::config::PksConfig;
 use pks_db::entity::{
     deserialize_entity, find_join_path, find_join_paths, register_entity, serialize_entity,
     AccessLevel, EntityDef, FieldDef, FieldType, NamespaceMode, RelationDef, RelationGraph,
@@ -29,7 +27,7 @@ use pks_db::mcp::McpServer;
 use pks_db::PksDb;
 use proptest::prelude::*;
 use rstest::rstest;
-use serde_json::{json, Value};
+use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -1023,7 +1021,7 @@ proptest! {
         // Assert — 不 panic
         prop_assert!(result.is_ok(), "含环图上查询不应 panic");
         // 不论结果 Some/None，都应在有限步返回（测试本身能走到这里即证明终止）
-        prop_assert!(true, "查询在有限步终止");
+        // 这个测试验证了查询的终止性
     }
 }
 

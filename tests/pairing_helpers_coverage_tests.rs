@@ -19,7 +19,7 @@
 
 use pks_db::crypto::big_int::U256;
 use pks_db::crypto::ec::{EcPoint, Sm9Curve};
-use pks_db::crypto::field::{Fp, Fp12};
+use pks_db::crypto::field::Fp12;
 use pks_db::crypto::sm9::{
     ec_add, g1_generator, scalar_mul_ec, scalar_mul_p1_public, sm9_pairing_available,
     sm9_pairing_g1,

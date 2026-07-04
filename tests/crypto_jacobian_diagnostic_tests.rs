@@ -2,8 +2,8 @@
 //!
 //! 目标：确定测试失败是测试代码问题还是源码bug
 
-use pks_db::crypto::ec_jacobian::{scalar_mul_fixed_g, scalar_mul_jacobian, JacobianPoint};
-use pks_db::crypto::ec::{EcPoint, Sm2Curve};
+use pks_db::crypto::ec_jacobian::{scalar_mul_jacobian, JacobianPoint};
+use pks_db::crypto::ec::Sm2Curve;
 use pks_db::crypto::big_int::U256;
 
 #[test]

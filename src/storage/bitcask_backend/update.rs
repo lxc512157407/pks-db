@@ -154,6 +154,17 @@ impl BitcaskBackend {
         txn_id: Option<&str>,
     ) -> PksResult<()> {
         self.ensure_namespace(table)?;
+
+        // Bug修复（I1 分片锁版）：per-key 锁保证 Read-Modify-Write 原子性。
+        // 没有这把锁，并发 $inc 会丢失更新（get→modify→insert 之间被其他线程覆盖）。
+        // 锁键用 "table\0key" 格式，避免 table 名含分隔符导致碰撞；
+        // 通过 hash_key 映射到固定 2^16 分片之一（固定内存，不随 key 基数增长）。
+        // parking_lot::Mutex::lock 直接返回 guard（不中毒，无 Result），消除 S8 风险。
+        let lock_key = format!("{}\0{}", table, key);
+        let shard = (crate::storage::bitcask::index::hash_key(lock_key.as_bytes()) as usize)
+            % super::open::KEY_LOCK_SHARDS;
+        let _guard = self.key_locks[shard].lock();
+
         let key_bytes = key.to_le_bytes();
 
         if let Some(old_bytes) = self

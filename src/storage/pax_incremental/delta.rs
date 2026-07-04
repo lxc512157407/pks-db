@@ -83,7 +83,14 @@ pub fn encode_delta_payload(raw: &[u8]) -> Vec<u8> {
     let runs = coalesce_run_length(raw);
     let run_length_size = encoded_run_length_size(&runs);
     if run_length_size >= raw.len() {
-        return raw.to_vec();
+        // 修复 silent data corruption：raw 若恰好以 DELTA_PAYLOAD_MAGIC 开头，
+        // decode_delta_payload 会误把它当成 delta 载荷解析（仅凭 starts_with 判定），
+        // 把用户数据破坏性地"解码"成别的内容且不报错。
+        // 此时即使 RLE 编码更大，也必须强制走 delta 格式以保证 decode 正确。
+        if !raw.starts_with(DELTA_PAYLOAD_MAGIC) {
+            return raw.to_vec();
+        }
+        // raw 以 MAGIC 开头：fall through 到 delta 编码
     }
 
     let mut out = Vec::with_capacity(run_length_size);
@@ -177,6 +184,14 @@ pub fn decode_delta_payload(stored: &[u8]) -> io::Result<Vec<u8>> {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "delta payload length mismatch",
+        ));
+    }
+    // 完整性校验：输入字节必须被完整消费。旧实现只校验输出长度，
+    // 任何"合法 runs + 尾部垃圾"都会被静默接受，构成完整性漏洞。
+    if pos != stored.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "delta payload has trailing bytes (input not fully consumed)",
         ));
     }
     Ok(out)
