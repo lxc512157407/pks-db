@@ -47,12 +47,20 @@ pub struct BitcaskBackend {
     /// 将同一份 Arc 注入到此处，使 storage 层与 PksDb 共享 schema 注册表。
     pub(crate) entity_graph:
         parking_lot::RwLock<Arc<dashmap::DashMap<String, crate::entity::EntityDef>>>,
-    /// Bug修复：per-key 原子操作锁表。
+    /// Bug修复（I1）：per-key 原子操作分片锁表。
     /// update_atomic_with_txn_impl 的 Read-Modify-Write 必须对同一 (table, key) 串行化，
     /// 否则并发 $inc 等原子操作会丢失更新（实测 10 线程并发丢失 83% 更新）。
-    /// 锁粒度为单个 key，不影响不同 key 的并发吞吐。
-    pub(crate) key_locks: dashmap::DashMap<String, Arc<std::sync::Mutex<()>>>,
+    ///
+    /// Code review I1 修复：原先用 DashMap<String, Arc<Mutex>> 会随 key 基数无限增长（内存泄漏）。
+    /// 改为固定大小分片（KEY_LOCK_SHARDS=65536），通过 hash_key 选分片：
+    /// - 固定内存（~2.6MB），不随 key 增长
+    /// - 不同 key 命中不同分片的概率高，保留并发吞吐
+    /// - parking_lot::Mutex 不中毒（避免单 key panic 永久不可用，解决 review S8）
+    pub(crate) key_locks: Vec<Arc<parking_lot::Mutex<()>>>,
 }
+
+/// per-key 原子操作锁的分片数（2^16，固定内存，哈希分布均匀）。
+pub(crate) const KEY_LOCK_SHARDS: usize = 1 << 16;
 
 impl BitcaskBackend {
     pub fn open_memory() -> PksResult<Self> {
@@ -87,7 +95,7 @@ impl BitcaskBackend {
             timestamp_oracle: crate::storage::pks_backend::TimestampOracle::new(),
             noop_skip_count: AtomicU64::new(0),
             entity_graph: parking_lot::RwLock::new(Arc::new(dashmap::DashMap::new())),
-            key_locks: dashmap::DashMap::new(),
+            key_locks: (0..KEY_LOCK_SHARDS).map(|_| Arc::new(parking_lot::Mutex::new(()))).collect(),
         })
     }
 
@@ -132,7 +140,7 @@ impl BitcaskBackend {
             timestamp_oracle: crate::storage::pks_backend::TimestampOracle::new(),
             noop_skip_count: AtomicU64::new(0),
             entity_graph: parking_lot::RwLock::new(Arc::new(dashmap::DashMap::new())),
-            key_locks: dashmap::DashMap::new(),
+            key_locks: (0..KEY_LOCK_SHARDS).map(|_| Arc::new(parking_lot::Mutex::new(()))).collect(),
         })
     }
 

@@ -64,8 +64,9 @@ where
 
 /// 将 f64 安全转为 i64：超出范围返回 None（调用方 fallback 到 F64）。
 fn float_to_i64_saturating(f: f64) -> Option<i64> {
-    // i64 范围 ≈ [-9.2e18, 9.2e18]，f64 在此范围内能精确表示所有整数
-    if f > (i64::MAX as f64) || f < (i64::MIN as f64) {
+    // Code review I2 修复：i64::MAX as f64 因 f64 精度舍入为 2^63（>i64::MAX），
+    // 边界值必须用 >= 才能正确拒绝，否则 i64::MAX+1 会静默饱和为 i64::MAX（自增失败）。
+    if f >= (i64::MAX as f64) || f < (i64::MIN as f64) {
         None
     } else {
         Some(f as i64)
@@ -74,7 +75,8 @@ fn float_to_i64_saturating(f: f64) -> Option<i64> {
 
 /// 将 f64 安全转为 u64：超出范围返回 None。
 fn float_to_u64_saturating(f: f64) -> Option<u64> {
-    if f > (u64::MAX as f64) || f < 0.0 {
+    // 同 I2：u64::MAX as f64 舍入为 2^64，需 >= 才能正确拒绝边界值。
+    if f >= (u64::MAX as f64) || f < 0.0 {
         None
     } else {
         Some(f as u64)
