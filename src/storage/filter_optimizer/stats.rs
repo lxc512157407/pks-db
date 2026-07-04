@@ -163,10 +163,13 @@ pub fn order_by_selectivity(
         .iter()
         .enumerate()
         .map(|(i, cond)| {
+            // H62 一致性修复：不能只用 block_metas.first()——第一个块可能没建该字段
+            // 的 ZoneMap（例如刚 rotate 的空块），但后续块有。遍历找到第一个含该字段
+            // ZoneMap 的块，否则排序退化为默认启发式导致剪枝次序次优。
             let zm = ctx
                 .block_metas
-                .first()
-                .and_then(|m| m.zone_maps.get(cond.field()));
+                .iter()
+                .find_map(|m| m.zone_maps.get(cond.field()));
             (i, estimate_selectivity(cond, zm))
         })
         .collect();

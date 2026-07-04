@@ -45,7 +45,11 @@ pub fn fast_scan_values_v2(key: i64, data: &[u8], shared_fn: &Arc<Vec<String>>) 
     let mut values = SmallVec::with_capacity(num_fields);
 
     for i in 0..num_fields {
-        if (bitmap >> i) & 1 == 1 {
+        // V2 bitmap 是 u64，最多 64 位。i >= 64 时无法表达，字段按 Null 处理。
+        // 这同时防御畸形/恶意数据：旧实现对 i>=64 执行 (bitmap >> i) 会
+        // debug panic / release 读错 bit，构成 DoS 与数据损坏风险。
+        let present = i < 64 && (bitmap >> i) & 1 == 1;
+        if present {
             let (val, consumed) = decode_value_from_bytes(&data[pos..])?;
             pos += consumed;
             values.push(val);

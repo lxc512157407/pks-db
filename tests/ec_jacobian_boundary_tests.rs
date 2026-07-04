@@ -211,7 +211,7 @@ fn scalar_mul_fixed_g_ct_matches_non_ct(#[case] k: u64) {
 #[case(16u64, 255u64)]
 fn scalar_mul_shamir_matches_reference(#[case] s: u64, #[case] t: u64) {
     let c = curve();
-    let g = c.generator();
+    let _g = c.generator();
     // P = 13 * G（一个公开点）
     let p = c.scalar_mul_pub_g(&scalar(13));
 

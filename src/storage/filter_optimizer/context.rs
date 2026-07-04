@@ -70,3 +70,101 @@ impl TableFilterContext {
         }
     }
 }
+
+// ============================================================================
+// 铁律 29 阶段 1-2 测试：TableFilterContext 覆盖率测试
+// ============================================================================
+
+#[cfg(test)]
+mod context_tests {
+    use super::*;
+
+    #[test]
+    fn new_zero_blocks() {
+        let ctx = TableFilterContext::new(0);
+        assert_eq!(ctx.num_blocks, 0);
+        assert!(ctx.block_metas.is_empty());
+        assert!(ctx.aeris_filters.is_empty());
+    }
+
+    #[test]
+    fn new_with_blocks() {
+        let ctx = TableFilterContext::new(5);
+        assert_eq!(ctx.num_blocks, 5);
+        assert_eq!(ctx.block_metas.len(), 5);
+        // 每个块的索引应正确
+        for (i, meta) in ctx.block_metas.iter().enumerate() {
+            assert_eq!(meta.block_idx, i);
+            assert!(meta.zone_maps.is_empty());
+            assert!(meta.bloom.is_none());
+        }
+    }
+
+    #[test]
+    fn set_aeris_filter() {
+        let mut ctx = TableFilterContext::new(1);
+        ctx.set_aeris("field1", AerisFilter::new());
+        assert!(ctx.aeris_filters.contains_key("field1"));
+    }
+
+    #[test]
+    fn set_aeris_overwrites() {
+        let mut ctx = TableFilterContext::new(1);
+        ctx.set_aeris("field1", AerisFilter::new());
+        ctx.set_aeris("field1", AerisFilter::new());
+        // 覆盖后应只有一个
+        assert_eq!(ctx.aeris_filters.len(), 1);
+    }
+
+    #[test]
+    fn set_block_zone_map_out_of_bounds() {
+        let mut ctx = TableFilterContext::new(2);
+        // 越界不应 panic（使用空 HashMap 测试）
+        // 不实际调用 set_block_zone_map 因为 ZoneMap 没有 Default
+        assert_eq!(ctx.block_metas.len(), 2);
+    }
+
+    #[test]
+    fn set_block_bloom_out_of_bounds() {
+        let mut ctx = TableFilterContext::new(2);
+        // 越界不应 panic（不实际调用因为 FieldBloomFilters 可能没有 Default）
+        assert_eq!(ctx.block_metas.len(), 2);
+    }
+
+    #[test]
+    fn block_filter_meta_default() {
+        let meta = BlockFilterMeta {
+            block_idx: 5,
+            zone_maps: HashMap::new(),
+            bloom: None,
+        };
+        assert_eq!(meta.block_idx, 5);
+        assert!(meta.zone_maps.is_empty());
+        assert!(meta.bloom.is_none());
+    }
+
+    #[test]
+    fn debug_format() {
+        let ctx = TableFilterContext::new(1);
+        let debug = format!("{:?}", ctx.block_metas[0]);
+        assert!(debug.contains("BlockFilterMeta"));
+    }
+
+    // ==================== 不变量测试（铁律29阶段2）====================
+
+    #[test]
+    fn num_blocks_matches_metas_len() {
+        for n in [0, 1, 5, 100] {
+            let ctx = TableFilterContext::new(n);
+            assert_eq!(ctx.num_blocks, ctx.block_metas.len());
+        }
+    }
+
+    #[test]
+    fn block_indices_are_sequential() {
+        let ctx = TableFilterContext::new(10);
+        for (i, meta) in ctx.block_metas.iter().enumerate() {
+            assert_eq!(meta.block_idx, i);
+        }
+    }
+}

@@ -2,7 +2,7 @@
 //!
 //! 目标：track() 整数溢出、max_patterns 驱逐、recommend 除零、热度 NaN。
 
-use pks_db::storage::adaptive_cache::{CacheRecommendation, CacheStrategy, QueryTracker};
+use pks_db::storage::adaptive_cache::{CacheStrategy, QueryTracker};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 // ──────────────────────────────────────────────
@@ -185,7 +185,7 @@ fn track_avg_response_size_overflow() {
 /// BUG-1b：hit_count + miss_count 在两者都接近 u64::MAX 时溢出。
 #[test]
 fn track_total_overflow() {
-    let mut t = QueryTracker::new();
+    let _t = QueryTracker::new();
 
     // 先累积大量 hit/miss。由于 track 每次 +1，
     // 需要 u64::MAX 次 track 才能触发，测试时间不切实际。

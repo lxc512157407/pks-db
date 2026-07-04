@@ -13,17 +13,17 @@
 use std::collections::HashMap;
 
 use pks_db::storage::camal_tuner::{
-    BitcaskParams, CamalTuner, CostEstimate, CostModel, CostWeights, TuningSuggestion,
+    BitcaskParams, CamalTuner, CostModel, CostWeights,
     WorkloadProfile,
 };
 use pks_db::storage::columnar_store::block::ColumnBlock;
 use pks_db::storage::columnar_store::zero_copy::ZeroCopyColumn;
 use pks_db::storage::columnar_store::{
-    Aggregation, BlockStats, ColumnDef, ColumnType, ColumnValue, ColumnarManager, ColumnarSchema,
+    Aggregation, ColumnDef, ColumnType, ColumnValue, ColumnarManager, ColumnarSchema,
     ColumnarTable, Encoding, ZoneMap, BLOCK_SIZE,
 };
 use pks_db::storage::wal::reader::WalReader;
-use pks_db::storage::wal::{WalConfig, WalEntry, WalOpType};
+use pks_db::storage::wal::{WalEntry, WalOpType};
 
 // ========================================================================
 // 辅助函数
@@ -330,7 +330,7 @@ mod column_block_tests {
             block.push(ColumnValue::Int64(i % 8));
         }
         block.auto_encode();
-        assert!(matches!(block.encoding, Encoding::BitPacked { bit_width }));
+        assert!(matches!(block.encoding, Encoding::BitPacked { bit_width: _ }));
         if let Encoding::BitPacked { bit_width } = block.encoding {
             assert!(bit_width < 56, "bit_width={bit_width} 应 < 56");
         }
@@ -1535,7 +1535,7 @@ mod proptest_invariants {
             });
 
             // 对结果索引再过滤：结果应为空集或与 first_pass 相同
-            let row_set: std::collections::HashSet<usize> = first_pass.iter().copied().collect();
+            let _row_set: std::collections::HashSet<usize> = first_pass.iter().copied().collect();
             let mut row_vals: Vec<_> = first_pass
                 .iter()
                 .filter_map(|&idx| {

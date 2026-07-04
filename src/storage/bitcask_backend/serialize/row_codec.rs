@@ -46,7 +46,12 @@ pub fn serialize_row_safe(row: &Row, schema_available: bool) -> Vec<u8> {
 
 fn serialize_row_inner(row: &Row, schema_available: bool) -> Vec<u8> {
     let schema_fn = row.field_names.as_slice();
-    if schema_fn.is_empty() || !schema_available {
+    // V2 bitmap 格式用 u64 标记非 null 字段，最多支持 64 个字段。
+    // 超过 64 个字段时必须用自描述格式，否则：
+    //   - 序列化：i>=64 的字段都映射到 bit 63（多个字段值合并/丢失）
+    //   - 反序列化：`(bitmap >> i) & 1` 在 i>=64 时 debug panic、release 读错 bit，
+    //     导致数据损坏（字段错位）或进程崩溃。
+    if schema_fn.is_empty() || !schema_available || schema_fn.len() > 64 {
         // 自描述格式：[FORMAT_BINCODE][key 8B][payload]
         let payload = encode_self_describing_payload(row);
         let mut data = Vec::with_capacity(9 + payload.len());
@@ -165,7 +170,13 @@ pub fn serialize_row_v2(row: &Row, field_names: &[String]) -> Vec<u8> {
             break;
         }
         if !val.is_null() {
-            bitmap |= 1u64 << i;
+            // Bug fix: 防止移位溢出 — bitmap 只有 64 位，超过 64 个字段时使用最高位
+            if i < 64 {
+                bitmap |= 1u64 << i;
+            } else {
+                // 超过 64 个字段时，使用最高位标记（降级处理）
+                bitmap |= 1u64 << 63;
+            }
             crate::storage::binary_codec::encode_value_to_bytes(val, &mut values_buf);
         }
     }

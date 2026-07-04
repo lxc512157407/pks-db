@@ -58,7 +58,38 @@ impl DsqpExecutor {
         let data_map = req.data_map();
         let txn_id = req.transaction_id();
 
+        // Bug修复：获取主键字段名，用于检测 update 是否试图修改主键。
+        // update 修改主键会导致索引（bitcask key）与字段（id 值）不一致：
+        // 旧 key 仍指向行，但行的 id 字段已变，造成同一行被两个 id 访问。
+        let pk_name = self
+            .get_entity(&req.table)
+            .and_then(|e| e.primary_key().map(|f| f.name.clone()));
+
         for row in rows {
+            // Bug修复：禁止 update 把主键改成不同的值。
+            // 允许 update 成相同值（幂等）。修改主键应走 delete+insert。
+            if let Some(ref pk) = pk_name
+                && let Some(new_val) = data_map.get(pk)
+            {
+                // 仅检查直接值（非操作符形式，操作符改主键的场景极少见，后续单独处理）
+                if let Some(new_pk) = new_val.as_i64()
+                    && new_pk != row.key
+                {
+                    return Ok(DsqpResponse {
+                        status: "error".into(),
+                        data: vec![],
+                        total: Some(0),
+                        operation: "update".into(),
+                        table: req.table.clone(),
+                        error: Some(format!(
+                            "不允许 update 修改主键 {} ({}→{})，请使用 delete+insert",
+                            pk, row.key, new_pk
+                        )),
+                        error_code: None,
+                        ..Default::default()
+                    });
+                }
+            }
             self.gsi_remove(row.key);
             // 检查是否包含原子操作符（如 $inc, $set）
             let has_operators = data_map

@@ -154,6 +154,20 @@ impl BitcaskBackend {
         txn_id: Option<&str>,
     ) -> PksResult<()> {
         self.ensure_namespace(table)?;
+
+        // Bug修复：per-key 锁保证 Read-Modify-Write 原子性。
+        // 没有这把锁，并发 $inc 会丢失更新（get→modify→insert 之间被其他线程覆盖）。
+        // 锁键用 "table\0key" 格式，避免 table 名含分隔符导致碰撞。
+        let lock_key = format!("{}\0{}", table, key);
+        let mutex = self
+            .key_locks
+            .entry(lock_key)
+            .or_insert_with(|| Arc::new(std::sync::Mutex::new(())))
+            .clone();
+        let _guard = mutex.lock().map_err(|e| {
+            PksError::StorageError(format!("获取 per-key 原子锁失败: {}", e))
+        })?;
+
         let key_bytes = key.to_le_bytes();
 
         if let Some(old_bytes) = self

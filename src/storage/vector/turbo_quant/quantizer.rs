@@ -39,7 +39,9 @@ impl TurboQuantizer {
     /// 量化一个向量，返回 (量化码, 范数)
     pub fn quantize(&self, vector: &[f32]) -> (Vec<u8>, f32) {
         let norm: f32 = vector.iter().map(|x| x * x).sum::<f32>().sqrt();
-        if norm < 1e-10 {
+        // BUG-FIX: NaN/Inf 范数绕过 `< 1e-10` 检查（NaN < x 恒为 false），
+        // 导致返回 NaN 范数污染下游 dequantize/asymmetric_distance。
+        if !norm.is_finite() || norm < 1e-10 {
             return (vec![0; self.dim], 0.0);
         }
 

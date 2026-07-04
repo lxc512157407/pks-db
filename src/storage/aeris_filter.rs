@@ -198,12 +198,18 @@ impl AerisFilter {
             let pred_low = (seg.k * low as f64 + seg.b) as i64;
             let pred_high = (seg.k * high as f64 + seg.b) as i64;
 
-            let scan_start = (pred_low.max(0) as usize)
+            // BUG-FIX: 降序块（k<0）时 pred_low > pred_high，导致 scan_start > scan_end
+            // 循环不执行，所有应命中的块全部漏报（假阴性）。取 min/max 保证扫描窗口
+            // 始终覆盖 [pred_min - err, pred_max + err]。
+            let pred_min = pred_low.min(pred_high);
+            let pred_max = pred_low.max(pred_high);
+
+            let scan_start = (pred_min.max(0) as usize)
                 .saturating_sub(self.max_error)
                 .max(seg.block_start);
-            // BugHunt-R2 FIX: 使用 saturating_add(1) 防止 pred_high == i64::MAX 时
-            // (pred_high.max(0) + 1) 算术溢出 panic
-            let scan_end = ((pred_high.max(0).saturating_add(1)) as usize + self.max_error)
+            // BugHunt-R2 FIX: 使用 saturating_add(1) 防止 pred_max == i64::MAX 时
+            // (pred_max.max(0) + 1) 算术溢出 panic
+            let scan_end = ((pred_max.max(0).saturating_add(1)) as usize + self.max_error)
                 .min(seg.block_end + 1)
                 .min(self.num_blocks);
 

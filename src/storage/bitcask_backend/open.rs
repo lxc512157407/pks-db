@@ -47,6 +47,11 @@ pub struct BitcaskBackend {
     /// 将同一份 Arc 注入到此处，使 storage 层与 PksDb 共享 schema 注册表。
     pub(crate) entity_graph:
         parking_lot::RwLock<Arc<dashmap::DashMap<String, crate::entity::EntityDef>>>,
+    /// Bug修复：per-key 原子操作锁表。
+    /// update_atomic_with_txn_impl 的 Read-Modify-Write 必须对同一 (table, key) 串行化，
+    /// 否则并发 $inc 等原子操作会丢失更新（实测 10 线程并发丢失 83% 更新）。
+    /// 锁粒度为单个 key，不影响不同 key 的并发吞吐。
+    pub(crate) key_locks: dashmap::DashMap<String, Arc<std::sync::Mutex<()>>>,
 }
 
 impl BitcaskBackend {
@@ -82,6 +87,7 @@ impl BitcaskBackend {
             timestamp_oracle: crate::storage::pks_backend::TimestampOracle::new(),
             noop_skip_count: AtomicU64::new(0),
             entity_graph: parking_lot::RwLock::new(Arc::new(dashmap::DashMap::new())),
+            key_locks: dashmap::DashMap::new(),
         })
     }
 
@@ -126,6 +132,7 @@ impl BitcaskBackend {
             timestamp_oracle: crate::storage::pks_backend::TimestampOracle::new(),
             noop_skip_count: AtomicU64::new(0),
             entity_graph: parking_lot::RwLock::new(Arc::new(dashmap::DashMap::new())),
+            key_locks: dashmap::DashMap::new(),
         })
     }
 

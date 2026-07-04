@@ -34,9 +34,12 @@ pub fn validate_request(req: &DsqpRequest, max_limit: u64) -> crate::error::PksR
     // VAL1：绝对上限兜底 — 即使调用方传入 u64::MAX，也按 ABSOLUTE_MAX_LIMIT 截断
     let effective_limit = max_limit.min(ABSOLUTE_MAX_LIMIT);
     if let Some(pag) = &req.pagination {
-        if pag.limit == 0 || pag.limit > effective_limit {
+        // Bug修复：limit=0 是合法查询（SQL 标准 LIMIT 0 返回空结果集），不应报错。
+        // 修复前 limit==0 与超限一起被拒绝，违反用户直觉。
+        // 仅校验上限；limit=0 由下游 select 自然返回空。
+        if pag.limit > effective_limit {
             return Err(crate::error::PksError::CapacityExceeded(format!(
-                "limit must be 1-{} (absolute max enforced)",
+                "limit must be 0-{} (absolute max enforced)",
                 effective_limit
             )));
         }

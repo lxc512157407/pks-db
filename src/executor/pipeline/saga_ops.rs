@@ -33,14 +33,14 @@ impl DsqpExecutor {
     /// M11: 补全所有 DsqpOperation 分支（含 v1.3~v4.1 新增操作）。
     /// PR1 修复：改为委托 DsqpOperation::from_str，消除两处重复维护的 match 表。
     /// 新增操作只需在 operation.rs 的 FromStr 中添加一行，此处自动同步。
-    pub(crate) fn parse_operation(op: &str) -> PksResult<DsqpOperation> {
+    pub fn parse_operation(op: &str) -> PksResult<DsqpOperation> {
         use std::str::FromStr;
         DsqpOperation::from_str(op).map_err(PksError::ValidationError)
     }
 
     /// 返回操作的逆向操作（用于 Abort 回滚）
     /// insert → delete, update → revert(用原 data 恢复), delete → insert(用 data 恢复)
-    pub(crate) fn reverse_operation(op: &str) -> DsqpOperation {
+    pub fn reverse_operation(op: &str) -> DsqpOperation {
         match op.to_lowercase().as_str() {
             "insert" => DsqpOperation::Delete,
             "delete" => DsqpOperation::Insert,

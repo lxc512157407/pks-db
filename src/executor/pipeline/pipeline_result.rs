@@ -54,6 +54,108 @@ mod tests {
         assert!(message.contains("step_results unavailable"));
         assert!(message.contains("forced pipeline serialization failure"));
     }
+
+    // ==================== 深度bug猎杀：serialize_pipeline_step_results ====================
+
+    /// bug猎杀：serialize_pipeline_step_results 对正常数据
+    #[test]
+    fn serialize_pipeline_step_results_normal_data() {
+        let results = vec![
+            serde_json::json!({"name": "step1", "success": true}),
+            serde_json::json!({"name": "step2", "success": false}),
+        ];
+        let value = serialize_pipeline_step_results(&results);
+        assert!(value.is_array());
+        assert_eq!(value.as_array().unwrap().len(), 2);
+    }
+
+    /// bug猎杀：serialize_pipeline_step_results 对空数组
+    #[test]
+    fn serialize_pipeline_step_results_empty_array() {
+        let results: Vec<serde_json::Value> = vec![];
+        let value = serialize_pipeline_step_results(&results);
+        assert!(value.is_array());
+        assert!(value.as_array().unwrap().is_empty());
+    }
+
+    /// bug猎杀：serialize_pipeline_step_results 对嵌套结构
+    #[test]
+    fn serialize_pipeline_step_results_nested() {
+        let results = serde_json::json!({
+            "steps": [
+                {"name": "step1", "output": [1, 2, 3]},
+                {"name": "step2", "output": {"key": "value"}}
+            ]
+        });
+        let value = serialize_pipeline_step_results(&results);
+        assert!(value.is_object());
+        assert!(value.get("steps").is_some());
+    }
+
+    /// bug猎杀：serialize_pipeline_step_results 对大数值
+    #[test]
+    fn serialize_pipeline_step_results_large_numbers() {
+        let results = serde_json::json!({
+            "count": u64::MAX,
+            "offset": i64::MIN,
+            "ratio": f64::MAX
+        });
+        let value = serialize_pipeline_step_results(&results);
+        assert!(value.is_object());
+    }
+
+    /// bug猎杀：serialize_pipeline_step_results 对特殊字符串
+    #[test]
+    fn serialize_pipeline_step_results_special_strings() {
+        let results = serde_json::json!({
+            "name": "test\nwith\nnewlines",
+            "path": "C:\\Users\\test",
+            "unicode": "中文测试🎉"
+        });
+        let value = serialize_pipeline_step_results(&results);
+        assert!(value.is_object());
+    }
+
+    /// bug猎杀：serialize_pipeline_step_results 对布尔值和null
+    #[test]
+    fn serialize_pipeline_step_results_bool_and_null() {
+        let results = serde_json::json!({
+            "flag": true,
+            "empty": null,
+            "zero": 0,
+            "false": false
+        });
+        let value = serialize_pipeline_step_results(&results);
+        assert!(value.get("flag").unwrap().as_bool().unwrap());
+        assert!(value.get("empty").unwrap().is_null());
+        assert_eq!(value.get("zero").unwrap().as_i64().unwrap(), 0);
+        assert!(!value.get("false").unwrap().as_bool().unwrap());
+    }
+
+    /// bug猎杀：PipelineStatus 枚举的 serde 序列化
+    #[test]
+    fn pipeline_status_serde_roundtrip() {
+        use crate::storage::pipeline::PipelineStatus;
+        let statuses = vec![
+            PipelineStatus::Completed,
+            PipelineStatus::Failed,
+            PipelineStatus::PartiallyCompleted,
+        ];
+        for status in statuses {
+            let json = serde_json::to_string(&status).unwrap();
+            let deserialized: PipelineStatus = serde_json::from_str(&json).unwrap();
+            assert_eq!(deserialized, status);
+        }
+    }
+
+    /// bug猎杀：PipelineStatus 枚举的 serde 字符串值
+    #[test]
+    fn pipeline_status_serde_string_values() {
+        use crate::storage::pipeline::PipelineStatus;
+        assert_eq!(serde_json::to_string(&PipelineStatus::Completed).unwrap(), "\"completed\"");
+        assert_eq!(serde_json::to_string(&PipelineStatus::Failed).unwrap(), "\"failed\"");
+        assert_eq!(serde_json::to_string(&PipelineStatus::PartiallyCompleted).unwrap(), "\"partially_completed\"");
+    }
 }
 
 impl DsqpExecutor {

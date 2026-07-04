@@ -154,7 +154,7 @@ fn test_port_boundaries() {
     ];
 
     for (url, should_parse) in &port_cases {
-        let result = validate_safe_url(url);
+        let _result = validate_safe_url(url);
         if *should_parse {
             // 应该能解析端口，可能接受或拒绝 URL
         } else {
@@ -296,7 +296,7 @@ fn test_path_injection_bypass() {
     ];
 
     for url in path_tricks {
-        let result = validate_safe_url(url);
+        let _result = validate_safe_url(url);
         // userinfo 注入应该被正确处理
         // 真正的主机应该被检查，而不是 userinfo 中的地址
     }
@@ -314,7 +314,7 @@ fn test_subdomain_bypass() {
     ];
 
     for url in subdomain_tricks {
-        let result = validate_safe_url(url);
+        let _result = validate_safe_url(url);
         // 如果子域名包含内网关键词但实际是外网域名
         // 应该被接受（因为不真的是内网）
         // 这可能导致误报，但安全性优先

@@ -34,15 +34,17 @@ pub fn hash_key(key: &[u8]) -> u64 {
     // 每 16 字节一组，两路并行混合
     let mut i = 0;
     while i + 16 <= len {
-        let a = u64::from_le_bytes(key[i..i + 8].try_into().unwrap());
-        let b = u64::from_le_bytes(key[i + 8..i + 16].try_into().unwrap());
+        // Safe: boundary check i + 16 <= len ensures 8-byte slices are valid
+        let a = u64::from_le_bytes(key[i..i + 8].try_into().expect("slice length verified"));
+        let b = u64::from_le_bytes(key[i + 8..i + 16].try_into().expect("slice length verified"));
         hash ^= a.wrapping_mul(PRIME_1).rotate_left(32) ^ b.wrapping_mul(PRIME_2);
         i += 16;
     }
 
     // 处理尾部 8 字节
     if i + 8 <= len {
-        let a = u64::from_le_bytes(key[i..i + 8].try_into().unwrap());
+        // Safe: boundary check i + 8 <= len ensures 8-byte slice is valid
+        let a = u64::from_le_bytes(key[i..i + 8].try_into().expect("slice length verified"));
         hash ^= a.wrapping_mul(PRIME_1);
         i += 8;
     }

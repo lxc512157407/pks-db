@@ -12,12 +12,16 @@
 
 mod adaptive;
 mod aho_corasick;
-mod char_util;
+pub mod char_util;  // 公开以支持集成测试（铁律 17 §4）
 mod cooccurrence;
 
 use std::sync::LazyLock;
 
 pub use adaptive::AdaptiveTokenizer;
+
+// 铁律 17 §4：为集成测试暴露内部函数（#[doc(hidden)] pub）
+#[doc(hidden)]
+pub use char_util::{is_cjk as _char_util_is_cjk, is_latin_or_digit as _char_util_is_latin_or_digit, is_separator as _char_util_is_separator};
 
 /// 全局自适应分词器，LazyLock 持久化跨调用
 ///

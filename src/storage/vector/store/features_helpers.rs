@@ -77,3 +77,156 @@ impl VectorStore {
         }
     }
 }
+
+// ============================================================================
+// 铁律 29 阶段 1-2 测试：VectorStore 特性开关覆盖率测试
+// ============================================================================
+
+#[cfg(test)]
+mod features_helpers_tests {
+    use super::super::core::VectorStore;
+
+    /// enable_pdx 不 panic
+    #[test]
+    fn enable_pdx_does_not_panic() {
+        let mut store = VectorStore::new(128);
+        store.enable_pdx();
+    }
+
+    /// enable_bloom_filter 不 panic
+    #[test]
+    fn enable_bloom_filter_does_not_panic() {
+        let mut store = VectorStore::new(128);
+        store.enable_bloom_filter();
+    }
+
+    /// enable_rbac 不 panic
+    #[test]
+    fn enable_rbac_does_not_panic() {
+        let mut store = VectorStore::new(128);
+        store.enable_rbac();
+    }
+
+    /// enable_gptuner 不 panic
+    #[test]
+    fn enable_gptuner_does_not_panic() {
+        let mut store = VectorStore::new(128);
+        store.enable_gptuner();
+    }
+
+    /// enable_graph_vector 不 panic
+    #[test]
+    fn enable_graph_vector_does_not_panic() {
+        let mut store = VectorStore::new(128);
+        store.enable_graph_vector();
+    }
+
+    /// enable_ivf2 不 panic
+    #[test]
+    fn enable_ivf2_does_not_panic() {
+        let mut store = VectorStore::new(128);
+        store.enable_ivf2();
+    }
+
+    /// enable_svfusion 不 panic
+    #[test]
+    fn enable_svfusion_does_not_panic() {
+        let mut store = VectorStore::new(128);
+        store.enable_svfusion();
+    }
+
+    /// enable_watermark 不 panic
+    #[test]
+    fn enable_watermark_does_not_panic() {
+        let mut store = VectorStore::new(128);
+        store.enable_watermark();
+    }
+
+    /// 多次启用同一特性应幂等
+    #[test]
+    fn enable_pdx_idempotent() {
+        let mut store = VectorStore::new(128);
+        store.enable_pdx();
+        store.enable_pdx(); // 第二次应不重复创建
+    }
+
+    /// 多次启用 bloom_filter 应幂等
+    #[test]
+    fn enable_bloom_filter_idempotent() {
+        let mut store = VectorStore::new(128);
+        store.enable_bloom_filter();
+        store.enable_bloom_filter();
+    }
+
+    /// 多次启用 rbac 应幂等
+    #[test]
+    fn enable_rbac_idempotent() {
+        let mut store = VectorStore::new(128);
+        store.enable_rbac();
+        store.enable_rbac();
+    }
+
+    /// 多次启用 gptuner 应幂等
+    #[test]
+    fn enable_gptuner_idempotent() {
+        let mut store = VectorStore::new(128);
+        store.enable_gptuner();
+        store.enable_gptuner();
+    }
+
+    /// 多次启用 graph_vector 应幂等
+    #[test]
+    fn enable_graph_vector_idempotent() {
+        let mut store = VectorStore::new(128);
+        store.enable_graph_vector();
+        store.enable_graph_vector();
+    }
+
+    /// 多次启用 ivf2 应幂等
+    #[test]
+    fn enable_ivf2_idempotent() {
+        let mut store = VectorStore::new(128);
+        store.enable_ivf2();
+        store.enable_ivf2();
+    }
+
+    /// 多次启用 svfusion 应幂等
+    #[test]
+    fn enable_svfusion_idempotent() {
+        let mut store = VectorStore::new(128);
+        store.enable_svfusion();
+        store.enable_svfusion();
+    }
+
+    /// 多次启用 watermark 应幂等
+    #[test]
+    fn enable_watermark_idempotent() {
+        let mut store = VectorStore::new(128);
+        store.enable_watermark();
+        store.enable_watermark();
+    }
+
+    /// 组合启用多个特性
+    #[test]
+    fn enable_multiple_features() {
+        let mut store = VectorStore::new(128);
+        store.enable_pdx();
+        store.enable_bloom_filter();
+        store.enable_rbac();
+        store.enable_gptuner();
+        store.enable_graph_vector();
+        store.enable_ivf2();
+        store.enable_svfusion();
+        store.enable_watermark();
+    }
+
+    /// 不同维度的 VectorStore
+    #[test]
+    fn enable_features_different_dimensions() {
+        for dim in [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 768, 1024] {
+            let mut store = VectorStore::new(dim);
+            store.enable_pdx();
+            store.enable_bloom_filter();
+        }
+    }
+}

@@ -173,7 +173,7 @@ fn bitmap_all_zeros_popcount() {
     let mut bm = Bitmap::new();
     // 分配 words 但不设置任何位
     bm.set(127);
-    let mut not_bm = bm.not(128); // 这会翻转所有位
+    let not_bm = bm.not(128); // 这会翻转所有位
 
     // Act
     let count = not_bm.count();
@@ -686,7 +686,7 @@ fn bloom_insert_duplicate_idempotent() {
 
     // Act: 重复插入
     bf.insert(key);
-    let count1 = bf.count();
+    let _count1 = bf.count();
     bf.insert(key);
     let count2 = bf.count();
 

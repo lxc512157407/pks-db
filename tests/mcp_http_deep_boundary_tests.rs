@@ -9,9 +9,6 @@
 //!
 //! 铁律 16/17：集成测试放 tests/，AAA 三段式，精确断言，rstest 参数化
 
-use pks_db::engine::PksDb;
-use std::sync::Arc;
-use tokio::time::{sleep, Duration};
 
 // 注意：这些测试需要启动实际的 HTTP 服务器，可能需要重构现有代码以支持测试模式
 
@@ -705,7 +702,7 @@ mod mcp_http_proptests {
 
 #[cfg(test)]
 mod mcp_http_performance_tests {
-    use super::*;
+    
 
     #[test]
     fn test_large_batch_processing_performance() {

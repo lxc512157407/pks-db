@@ -171,7 +171,7 @@ fn test_jacobian_inv_failure_detection() {
 #[test]
 fn test_jacobian_add_same_point() {
     // BUG-4: P + P 应等于 2P（通过 double）
-    let (p, g) = curve_params();
+    let (_p, g) = curve_params();
     let jacobian = JacobianPoint::from_affine(&g);
 
     // Act: 使用 add_affine 添加相同点
@@ -375,7 +375,7 @@ fn test_scalar_mul_fixed_g_ct_all_ones() {
 #[test]
 fn test_scalar_mul_shamir_both_zero() {
     // BUG-8 验证: 0*G + 0*P = O
-    let (_, g) = curve_params();
+    let (_, _g) = curve_params();
     let zero = U256::new(0, 0, 0, 0);
     let p = make_valid_affine_point(100, 200);
 
@@ -435,7 +435,7 @@ fn test_scalar_mul_shamir_distributivity() {
     let sg = scalar_mul_fixed_g(&s);
     let tp = scalar_mul_jacobian(&t, &p, p.x.p);
     let sg_j = JacobianPoint::from_affine(&sg);
-    let tp_j = JacobianPoint::from_affine(&tp);
+    let _tp_j = JacobianPoint::from_affine(&tp);
     let result_separate = sg_j.add_affine(&tp).to_affine().unwrap();
 
     // Assert: 应相等
@@ -648,7 +648,7 @@ fn test_jacobian_performance_large_scalar() {
 #[test]
 fn test_shamir_performance() {
     // 性能验证: 双基标量乘应比分开计算快
-    let (_, g) = curve_params();
+    let (_, _g) = curve_params();
     let s = U256::new(0x1234567890ABCDEF, 0xFEDCBA0987654321, 0x5555555555555555, 0xAAAAAAAAAAAAAAAA);
     let t = U256::new(0xABCDEF1234567890, 0x0987654321FEDCBA, 0xAAAAAAAAAAAAAAAA, 0x5555555555555555);
     let p = make_valid_affine_point(100, 200);

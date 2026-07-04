@@ -122,9 +122,30 @@ impl DsqpExecutor {
             }
         }
         if hit_rows.is_empty() {
+            return None;
+        }
+        // BUG 修复：GSI 命中后必须用全部 filter 做后过滤（AND 语义）。
+        // 原先 GSI 用 OR 语义收集任意 filter 命中的行后直接返回，
+        // 导致 WHERE age=25 AND name='user_0' 只因 name 命中 GSI 就返回
+        // user_0（age=20），违反 AND 语义。
+        let filtered: Vec<Row> = hit_rows
+            .into_iter()
+            .filter(|row| {
+                filters.iter().all(|(field, expected)| {
+                    // 与 batch_evaluate 一致：简单等值匹配；Object/复杂 filter 跳过（视为匹配）
+                    if expected.is_object() {
+                        return true;
+                    }
+                    row.get(field.as_str())
+                        .map(|v| v.to_json_value() == *expected)
+                        .unwrap_or(false)
+                })
+            })
+            .collect();
+        if filtered.is_empty() {
             None
         } else {
-            Some(hit_rows)
+            Some(filtered)
         }
     }
 

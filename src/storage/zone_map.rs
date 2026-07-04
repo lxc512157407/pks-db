@@ -43,6 +43,7 @@ fn debug_column_value(value: &ColumnValue) -> String {
 impl ZoneMap {
     /// 检查是否可能包含指定值
     /// BUG-13: NaN 比较全部返回 false，导致假阴性。修复：检测到 NaN 保守返回 true。
+    /// BUG-FIX: 浮点边界比较使用 epsilon 容差，避免 0.1+0.2 ≠ 0.3 导致假阴性。
     pub fn may_contain(&self, value: &ColumnValue) -> bool {
         if self.null_count > 0 && value.is_null() {
             return true;
@@ -57,13 +58,16 @@ impl ZoneMap {
             if v.is_nan() || min.is_nan() || max.is_nan() {
                 return true;
             }
-            return v >= min && v <= max;
+            // 使用 epsilon 容差避免浮点精度问题（如 0.1+0.2 ≠ 0.3）
+            let eps = f64::EPSILON * 100.0;
+            return v >= min - eps && v <= max + eps;
         }
         true // 保守估计
     }
 
     /// 检查是否与范围有交集
     /// BUG-13: NaN 边界导致假阴性。修复：检测到 NaN 保守返回 true。
+    /// BUG-FIX: 浮点边界比较使用 epsilon 容差。
     pub fn overlaps_range(&self, low: &ColumnValue, high: &ColumnValue) -> bool {
         // BUG-13: 检测 NaN，保守返回 true
         if let (Some(lo), Some(hi), Some(min), Some(max)) = (
@@ -76,7 +80,9 @@ impl ZoneMap {
             if lo.is_nan() || hi.is_nan() || min.is_nan() || max.is_nan() {
                 return true;
             }
-            return min <= hi && max >= lo;
+            // 使用 epsilon 容差避免浮点精度问题
+            let eps = f64::EPSILON * 100.0;
+            return min - eps <= hi + eps && max + eps >= lo - eps;
         }
         true
     }

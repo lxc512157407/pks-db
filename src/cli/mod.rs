@@ -103,10 +103,16 @@ pub fn cmd_exec(args: &[String]) -> Result<(), CliError> {
         .get(3)
         .ok_or_else(|| CliError::Usage("exec 需要参数 <dsqp.json>".into()))?;
 
-    let json_str = std::fs::read_to_string(json_file).map_err(|e| {
+    let json_file_path = Path::new(json_file);
+    let json_filename = json_file_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("<query file>");
+
+    let json_str = std::fs::read_to_string(json_file_path).map_err(|e| {
         CliError::Exec(format!(
-            "无法读取文件 '{}': {}",
-            json_file,
+            "无法读取查询文件 '{}': {}",
+            json_filename,
             friendly_io_err(&e)
         ))
     })?;
@@ -133,6 +139,17 @@ pub fn cmd_stats(args: &[String]) -> Result<(), CliError> {
         .get(2)
         .ok_or_else(|| CliError::Usage("stats 需要参数 <path>".into()))?;
     let db_path = Path::new(path);
+
+    // Bug #2 修复：stats命令不应该自动创建数据库
+    // 如果数据库文件不存在，应该返回错误而非自动创建
+    if !db_path.exists() {
+        return Err(CliError::Exec(format!(
+            "数据库不存在: {}",
+            db_path.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("<invalid filename>")
+        )));
+    }
 
     let db =
         PksDb::open_path(db_path).map_err(|e| CliError::Exec(format!("打开数据库失败: {}", e)))?;

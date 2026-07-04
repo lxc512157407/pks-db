@@ -1341,7 +1341,7 @@ fn self_learning_engine_lethe_stats_valid() {
     let engine = SelfLearningEngine::new();
 
     // Act
-    let (tasks, predictions, avg_conf) = engine.lethe_stats();
+    let (tasks, _predictions, avg_conf) = engine.lethe_stats();
 
     // Assert
     assert!(tasks <= 1, "初始状态应只有 0 或 1 个任务");
@@ -1549,7 +1549,7 @@ fn field_security_apply_on_nested_object_masks_strings() {
     let security = FieldSecurity::from_table("users", &[], &entity_graph);
 
     // Act — 对非敏感字段应用策略
-    let value = json!({"name": "张三", "age": 25});
+    let _value = json!({"name": "张三", "age": 25});
 
     // Assert — 非敏感字段原样返回（apply 不递归嵌套对象）
     let result = security.apply("name", &json!("张三"));

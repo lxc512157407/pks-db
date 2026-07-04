@@ -84,7 +84,7 @@ fn write_or_recover_recovers_from_poison() {
 
 #[test]
 fn lock_err_produces_internal_error() {
-    use std::sync::PoisonError;
+    
 
     let m = std::sync::Arc::new(Mutex::new(0i32));
     let m2 = m.clone();

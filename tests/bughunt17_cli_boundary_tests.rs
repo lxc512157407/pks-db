@@ -11,9 +11,7 @@
 //!
 //! 期望：这些测试应该能测出真正的源码 bug，而不是只测试正常路径
 
-use pks_db::PksDb;
 use pks_db::cli::{CliError, run};
-use pks_db::entity::{EntityDef, FieldDef, FieldType};
 
 /// 构造 args（模拟命令行参数，args[0] 为程序名）
 fn args(program: &str, rest: &[&str]) -> Vec<String> {
@@ -540,7 +538,7 @@ fn test_init_read_only_directory() {
 
 #[test]
 fn test_error_messages_do_not_leak_paths() {
-    let tmp = tempfile::tempdir().expect("创建临时目录失败");
+    let _tmp = tempfile::tempdir().expect("创建临时目录失败");
     let sensitive_path = r"C:\Users\Administrator\secret\sensitive.db";
 
     let result = run(&args("pks-cli", &["init", sensitive_path]));

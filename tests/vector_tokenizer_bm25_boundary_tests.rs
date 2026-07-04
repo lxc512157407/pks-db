@@ -10,11 +10,11 @@
 //! - approximate_query sampling 的空总体、采样率边界、样本数超限
 
 use pks_db::storage::approximate_query::{
-    approx_avg, approx_count, approx_count_distinct, approx_sum, ApproxParams, SamplingStrategy,
+    approx_avg, approx_count, approx_count_distinct, approx_sum, ApproxParams,
     calculate_sample_size, uniform_sample,
 };
 use pks_db::storage::bm25::{
-    auto_select_mode, reciprocal_rank_fusion, Bm25Params, Bm25Variant, HybridMode, RrfParams,
+    auto_select_mode, reciprocal_rank_fusion, Bm25Params, HybridMode, RrfParams,
     TextPostingIndex,
 };
 use pks_db::storage::tokenizer::{tokenize, AdaptiveTokenizer};

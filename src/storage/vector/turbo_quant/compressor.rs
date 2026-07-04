@@ -34,16 +34,21 @@ impl MultiVectorCompressor {
     }
 
     /// 训练码本（简化 K-Means）
+    ///
+    /// 使用最小公共维度，跳过维度不足的 patch，避免 index out of bounds panic。
     pub fn train(&mut self, patches: &[Vec<f32>]) {
         if patches.is_empty() {
             return;
         }
-        let dim = patches[0].len();
+        let dim = patches.iter().map(|p| p.len()).min().unwrap_or(0);
+        if dim == 0 {
+            return;
+        }
 
         self.centroids = (0..self.n_centroids)
             .map(|i| {
                 let idx = (i * patches.len() / self.n_centroids).min(patches.len() - 1);
-                patches[idx].clone()
+                patches[idx][..dim].to_vec()
             })
             .collect();
 
@@ -51,10 +56,10 @@ impl MultiVectorCompressor {
             let mut new_centroids = vec![vec![0.0f32; dim]; self.n_centroids];
             let mut counts = vec![0usize; self.n_centroids];
 
-            for patch in patches {
+            for patch in patches.iter().filter(|p| p.len() >= dim) {
                 let nearest = self.find_nearest_centroid(patch);
-                for (j, &v) in patch.iter().enumerate() {
-                    new_centroids[nearest][j] += v;
+                for j in 0..dim {
+                    new_centroids[nearest][j] += patch[j];
                 }
                 counts[nearest] += 1;
             }

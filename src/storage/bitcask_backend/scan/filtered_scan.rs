@@ -57,7 +57,9 @@ impl BitcaskBackend {
 
         let shared_fn = get_field_names(table, &self.entity_graph_arc());
         let capacity = self.engine.count(table).unwrap_or(0) as usize;
-        let mut rows: Vec<Row> = Vec::with_capacity(capacity);
+        // Bug修复：并发下 record_count 虚高可能触发 capacity overflow，限制预分配上限。
+        let safe_capacity = capacity.min(1_048_576);
+        let mut rows: Vec<Row> = Vec::with_capacity(safe_capacity);
 
         self.engine
             .for_each_value_direct(table, |value_bytes| {

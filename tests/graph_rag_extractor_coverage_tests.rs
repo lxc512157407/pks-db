@@ -111,7 +111,7 @@ fn extract_cooccurrence_respects_window_size() {
     // alpha-gamma 不应有(距离 2 >= window 2)
     let has_alpha_gamma = co_occurs
         .iter()
-        .any(|t| (t.subject == "alpha" && t.object == "gamma"));
+        .any(|t| t.subject == "alpha" && t.object == "gamma");
     assert!(!has_alpha_gamma, "窗口外不应共现");
 }
 

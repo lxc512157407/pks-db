@@ -37,18 +37,14 @@ pub fn validate_safe_url(url: &str) -> PksResult<()> {
         )));
     }
 
-    // 1. scheme 校验（支持大小写混合）
+    // 1. scheme 校验（仅支持小写 http:// 和 https://）
     let rest = if let Some(r) = url.strip_prefix("https://") {
         r
     } else if let Some(r) = url.strip_prefix("http://") {
         r
-    } else if let Some(_) = url.strip_prefix("HTTPS://") {
-        url.strip_prefix("HTTPS://").unwrap()
-    } else if let Some(_) = url.strip_prefix("HTTP://") {
-        url.strip_prefix("HTTP://").unwrap()
     } else {
         return Err(PksError::ValidationError(format!(
-            "URL 必须以 http:// 或 https:// 开头: {}",
+            "URL 必须以 http:// 或 https:// 开头（仅小写）: {}",
             url
         )));
     };
@@ -151,7 +147,7 @@ fn normalize_ipv6(host: &str) -> String {
     }
 
     // 计算冒号数量
-    let colon_count = host.matches(':').count();
+    let _colon_count = host.matches(':').count();
 
     // 如果没有 :: 压缩，直接返回
     if !host.contains("::") {
@@ -169,7 +165,12 @@ fn normalize_ipv6(host: &str) -> String {
     let left_parts: Vec<&str> = parts[0].split(':').filter(|s| !s.is_empty()).collect();
     let right_parts: Vec<&str> = parts[1].split(':').filter(|s| !s.is_empty()).collect();
 
-    let missing_segments = 8 - (left_parts.len() + right_parts.len());
+    // Bug fix: 防止 usize 下溢 — 如果总段数超过 8，返回原始字符串
+    let total_segments = left_parts.len() + right_parts.len();
+    if total_segments > 8 {
+        return host.to_string();
+    }
+    let missing_segments = 8 - total_segments;
 
     // 构建完整的 IPv6 地址
     let mut result = String::new();
@@ -191,7 +192,7 @@ fn normalize_ipv6(host: &str) -> String {
     }
 
     // 添加右边部分
-    for (i, part) in right_parts.iter().enumerate() {
+    for (_i, part) in right_parts.iter().enumerate() {
         result.push(':');
         result.push_str(part);
     }
@@ -250,8 +251,8 @@ fn is_unsafe_host(host: &str) -> bool {
         return true;
     }
 
-    // 内网域名后缀
-    if h.ends_with(".internal") || h.ends_with(".local") || h.ends_with(".localhost") {
+    // 内网域名后缀（修复Bug #4: 添加.localdomain）
+    if h.ends_with(".internal") || h.ends_with(".local") || h.ends_with(".localhost") || h.ends_with(".localdomain") {
         return true;
     }
 

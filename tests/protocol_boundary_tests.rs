@@ -12,7 +12,7 @@ use pks_db::protocol::operation::DsqpOperation;
 use pks_db::protocol::request::DsqpRequest;
 use pks_db::protocol::response_error_code::DsqpErrorCode;
 use pks_db::protocol::types::{AggregateFunction, AggregateSpec, Pagination, UpdateOperation};
-use pks_db::protocol::validate::{validate_request, validate_request_default, ABSOLUTE_MAX_LIMIT};
+use pks_db::protocol::validate::{validate_request_default, ABSOLUTE_MAX_LIMIT};
 use rstest::rstest;
 use serde_json::Value;
 use std::collections::HashMap;

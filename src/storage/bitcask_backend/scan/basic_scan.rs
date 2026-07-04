@@ -9,6 +9,9 @@ use std::sync::Arc;
 #[allow(dead_code)]
 impl BitcaskBackend {
     pub(crate) fn scan_impl(&self, table: &str) -> PksResult<Vec<Row>> {
+        // 注意：drop_table 后底层 namespace 数据仍存在（由 GC 回收）。
+        // 表存在性校验由 executor 层（execute_select/execute_drop_table 维护的 entity_graph）负责，
+        // 此处不在 storage 层重复检查，避免与 storage 层 entity_graph 同步时序冲突引发回归。
         if let Some(table_cache) = self.record_cache.read().get(table)
             && !table_cache.is_empty()
         {
@@ -21,7 +24,11 @@ impl BitcaskBackend {
         if capacity == 0 {
             return Ok(Vec::new());
         }
-        let mut rows: Vec<Row> = Vec::with_capacity(capacity);
+        // Bug修复：并发场景下 record_count 可能虚高（并发 insert 同 key 多线程都走 Inserted 分支），
+        // 导致 with_capacity 收到超过 isize::MAX 的值而 panic（capacity overflow）。
+        // 此处预分配仅为性能优化，用真实值或保守上限的较小者，避免 panic。
+        let safe_capacity = capacity.min(1_048_576);
+        let mut rows: Vec<Row> = Vec::with_capacity(safe_capacity);
 
         // 正确性优先：顺序扫描 live value 视图，避免 direct index 残留旧 offset 导致漏读。
         self.engine
@@ -63,7 +70,9 @@ impl BitcaskBackend {
         if capacity == 0 {
             return Ok(Vec::new());
         }
-        let mut rows: Vec<Row> = Vec::with_capacity(capacity);
+        // Bug修复：同 scan_impl，并发下 record_count 虚高可能触发 capacity overflow。
+        let safe_capacity = capacity.min(1_048_576);
+        let mut rows: Vec<Row> = Vec::with_capacity(safe_capacity);
         let pf = &projected_fn;
         let fi = &field_indices;
         let sf = &shared_fn;

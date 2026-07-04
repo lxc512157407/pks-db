@@ -45,8 +45,18 @@ pub struct ConditionNode {
     /// lessThanOrEqual / contains / exists / isEmpty
     #[serde(skip_serializing_if = "Option::is_none")]
     pub operator: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "deserialize_some_value", skip_serializing_if = "Option::is_none")]
     pub value: Option<Value>,
+}
+
+/// Bug #3 修复：区分 JSON 中的 `null`（→ Some(Value::Null)）和缺失字段（→ None）
+/// serde 默认行为会将两者都反序列化为 None，导致 null 值无法用于比较
+fn deserialize_some_value<'de, D>(deserializer: D) -> Result<Option<Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::Deserialize;
+    Ok(Some(Option::<Value>::deserialize(deserializer)?.unwrap_or(Value::Null)))
 }
 
 impl WhenCondition {
@@ -172,6 +182,31 @@ impl WhenCondition {
 
     // ── 旧格式字符串解析（向后兼容）──
 
+    /// 查找运算符位置，确保其后不紧跟 '=' 字符（避免 === 被匹配为 ==）
+    /// Bug #2 修复：find("==") 会贪婪匹配 === 的前两个字符
+    fn find_op(rest: &str, op: &str) -> Option<usize> {
+        let bytes = rest.as_bytes();
+        let op_bytes = op.as_bytes();
+        let op_len = op_bytes.len();
+        let mut start = 0;
+        while start + op_len <= bytes.len() {
+            if let Some(idx) = rest[start..].find(op) {
+                let abs_idx = start + idx;
+                // 检查运算符后面是否紧跟 '='
+                let after = abs_idx + op_len;
+                if after < bytes.len() && bytes[after] == b'=' {
+                    // 跳过这个匹配，继续查找
+                    start = abs_idx + op_len;
+                    continue;
+                }
+                return Some(abs_idx);
+            } else {
+                break;
+            }
+        }
+        None
+    }
+
     /// H69 修复：添加边界检查，防止 condition[end + 1..] 越界 panic
     fn eval_legacy(condition: &str, ctx: &HashMap<String, Value>) -> bool {
         if condition.is_empty() {
@@ -189,10 +224,13 @@ impl WhenCondition {
                 ""
             };
             if let Some(val) = Self::resolve_legacy_var(var_path, ctx) {
-                if let Some(eq_idx) = rest.find("==") {
+                // 修复 Bug #2：避免 "===" 被贪婪匹配为 "=="
+                // 必须检查 == 后面不紧跟另一个 =（否则是 === 严格相等，不支持）
+                if let Some(eq_idx) = Self::find_op(rest, "==") {
                     return val == rest[eq_idx + 2..].trim();
                 }
-                if let Some(ne_idx) = rest.find("!=") {
+                // != 后面不能紧跟 =（避免 !== 被误匹配）
+                if let Some(ne_idx) = Self::find_op(rest, "!=") {
                     return val != rest[ne_idx + 2..].trim();
                 }
                 return !rest.is_empty() && val != "null" && val != "false" && val != "0";
@@ -224,7 +262,8 @@ impl WhenCondition {
                 item.get(sub).map_or("null".into(), val_str)
             })
         } else {
-            None
+            // 修复：支持普通字段访问（如 count, name, success 等）
+            data.get(field).map(val_str)
         }
     }
 }

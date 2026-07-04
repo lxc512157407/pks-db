@@ -19,10 +19,8 @@ use pks_db::cache::ttl_bridge::{has_ttl, is_expired, register_ttl};
 use pks_db::protocol::DsqpResponse;
 use rstest::rstest;
 use serde_json::{Value, json};
-use smallvec::smallvec;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
 
 // ============================================================================
 // 串行化锁：全局静态缓存（QUERY_CACHE / ROW_CACHE / EXPIRY_MAP 等）无法重置，

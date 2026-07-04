@@ -455,7 +455,7 @@ fn gpu_sim_scalar_mul_n_minus_1() {
         a
     };
 
-    let (gx_r, gy_r, inf_r) = gpu_scalar_mul(&s, &gx, &gy);
+    let (gx_r, gy_r, _inf_r) = gpu_scalar_mul(&s, &gx, &gy);
 
     let g_point = EcPoint::new(Fp::new(curve.gx, curve.p), Fp::new(curve.gy, curve.p));
     let s_u = U256::from_u32_slice(&s).unwrap();

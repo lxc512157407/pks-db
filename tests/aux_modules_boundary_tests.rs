@@ -28,7 +28,7 @@ use pks_db::lock_util::{lock_err, lock_or_recover, read_or_recover, write_or_rec
 use pks_db::metrics::{MetricsSnapshot, PksMetrics};
 use proptest::prelude::*;
 use rstest::rstest;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
@@ -111,7 +111,7 @@ fn fingerprint_concrete_differs_but_pattern_stable_across_values() {
     fa.insert("age".to_string(), json!({"$gt": 18}));
     let mut fb = HashMap::new();
     fb.insert("age".to_string(), json!({"$gt": 81}));
-    let empty_filters: HashMap<String, serde_json::Value> = HashMap::new();
+    let _empty_filters: HashMap<String, serde_json::Value> = HashMap::new();
     let empty_fields: HashMap<String, Vec<String>> = HashMap::new();
 
     // Act
@@ -178,7 +178,7 @@ fn fingerprint_fields_change_alters_hash_and_order_independent() {
     let mut fb = HashMap::new();
     fb.insert("users".to_string(), vec!["age".to_string(), "name".to_string()]);
     let empty_filters: HashMap<String, serde_json::Value> = HashMap::new();
-    let empty_fields: HashMap<String, Vec<String>> = HashMap::new();
+    let _empty_fields: HashMap<String, Vec<String>> = HashMap::new();
 
     // Act
     let fp_ordered = fingerprint("select", "t", &empty_filters, &fa);

@@ -13,7 +13,6 @@
 //! 设计原则（铁律 17）：AAA 三段式 + 精确断言 + 独立 fixture。
 
 use pks_db::storage::bitcask::journal::{Journal, SyncPolicy};
-use std::io::Write;
 use tempfile::tempdir;
 
 // ── 阈值常量（与 types.rs JournalWriter::new 对齐）─────────────────────
@@ -42,7 +41,7 @@ fn append_onflush_threshold_by_count_autoflushes_before_sync() {
     let (_tmp, j) = open_onflush("thr_count.jlog");
 
     // Act — 写入刚好达到阈值的记录数（第 BATCH_MAX_COUNT 条触发 flush）
-    for i in 0..BATCH_MAX_COUNT {
+    for _i in 0..BATCH_MAX_COUNT {
         j.append(b"x").expect("append 失败");
     }
     let write_pos_before_sync = j.write_pos();
