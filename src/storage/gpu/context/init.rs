@@ -87,6 +87,8 @@ impl GpuContext {
             topk_pipeline: topk.pipeline,
             topk_desc_pool: topk.desc_pool,
             buffer_mem: parking_lot::RwLock::new(std::collections::HashMap::new()),
+            buffer_size: parking_lot::RwLock::new(std::collections::HashMap::new()),
+            buffer_pool: crate::storage::gpu::buffer_pool::VulkanBufferPool::new(),
             ec_pool: parking_lot::Mutex::new(EcBufferPool::default()),
         })
     }

@@ -105,6 +105,25 @@ impl StorageBackend for BitcaskBackend {
         BitcaskBackend::insert_many_rows_impl(self, table, &binary_rows)
     }
 
+    /// K9：批量带事务归属写入，走真正的批量 journal 路径（替代 executor 逐条调用）
+    fn insert_many_with_txn(
+        &self,
+        table: &str,
+        rows: &[(i64, HashMap<String, Value>)],
+        txn_id: Option<&str>,
+    ) -> PksResult<()> {
+        self.ensure_namespace(table)?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let field_names = get_field_names(table, &self.entity_graph_arc());
+        let binary_rows: Vec<_> = rows
+            .iter()
+            .map(|(k, v)| (*k, hashmap_to_row(*k, v, &field_names)))
+            .collect();
+        BitcaskBackend::insert_many_rows_with_txn_impl(self, table, &binary_rows, txn_id)
+    }
+
     fn get_raw(&self, table: &str, key: i64) -> PksResult<Option<Arc<Vec<u8>>>> {
         BitcaskBackend::get_raw_impl(self, table, key)
     }

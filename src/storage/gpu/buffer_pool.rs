@@ -1,226 +1,168 @@
-//! GPU Buffer 池化
+//! GPU Buffer 池化（K5）
 //!
-//! 成熟度: [Partial] — BufferPoolCore 池化算法已实现，GPU Vulkan 集成待启用
+//! 按精确请求字节数复用 `(vk::Buffer + vk::DeviceMemory)`，消除 distance / topk /
+//! sm3 等高频 GPU 计算路径每次 `create_buffer`/`destroy_buffer` 的 Vulkan 分配开销。
 //!
-//! 设计分层：
-//! - `BufferPoolCore`：纯 Rust 池化算法，管理虚拟 buffer handle（不依赖 Vulkan）
-//! - GPU 集成层在启用 gpu feature 后接入 GpuContext（后续步骤）
+//! ## 为什么按"精确请求字节数"而非 size class 分桶
+//! Vulkan 对同一请求大小在同一设备上返回的 `mem_reqs.size` 确定；按精确 size key
+//! 复用可保证容量一致、安全。若按 size class（Tiny/Small/...）分桶，class 内不同
+//! 请求的实际容量不同，小请求入池后被大请求复用会**越界**。早期 `BufferPoolCore`
+//! 采用 class 分桶且不校验容量，对真实 Vulkan buffer 不安全，已移除。
 //!
-//! 参考 Vulkan Memory Allocator (VMA) 的池化设计。
+//! ## 设计分层
+//! - `VulkanBufferPool`：纯 bookkeeping（`acquire`/`release`/`drain_all` 只动 HashMap），
+//!   **不持有 device、不做任何 Vulkan 调用**——真分配/释放由 `GpuContext`（持有 device）
+//!   在 `create_buffer`/`destroy_buffer` 中编排。这样池本身可脱离 GPU 单测。
+//! - 自带 `parking_lot::Mutex`，`GpuContext` 只持有一个该类型字段。
 
+use parking_lot::Mutex;
 use std::collections::HashMap;
 
-/// Buffer 大小分级（2^n，GB 级别上限）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum BufferSizeClass {
-    /// 1 KB
-    Tiny,
-    /// 64 KB
-    Small,
-    /// 1 MB
-    Medium,
-    /// 16 MB
-    Large,
-    /// 256 MB（上限）
-    Huge,
+/// 每个请求大小的最大缓存条目数（防内存膨胀）
+pub const MAX_POOL_PER_SIZE: usize = 8;
+
+/// 池化的 GPU buffer 条目（vk::Buffer + 已 bind 的 HOST_VISIBLE memory）
+#[cfg(feature = "gpu")]
+#[derive(Clone, Copy)]
+pub(crate) struct PooledGpuBuffer {
+    pub(crate) buffer: ash::vk::Buffer,
+    pub(crate) memory: ash::vk::DeviceMemory,
 }
 
-impl BufferSizeClass {
-    /// 根据请求字节数确定大小分级
-    pub fn classify(bytes: usize) -> Self {
-        match bytes {
-            b if b <= 1024 => BufferSizeClass::Tiny,
-            b if b <= 65536 => BufferSizeClass::Small,
-            b if b <= 1_048_576 => BufferSizeClass::Medium,
-            b if b <= 16_777_216 => BufferSizeClass::Large,
-            _ => BufferSizeClass::Huge,
-        }
-    }
-
-    /// 获取分级对应的容量（上限）
-    pub fn capacity(&self) -> usize {
-        match self {
-            BufferSizeClass::Tiny => 1024,
-            BufferSizeClass::Small => 65536,
-            BufferSizeClass::Medium => 1_048_576,
-            BufferSizeClass::Large => 16_777_216,
-            BufferSizeClass::Huge => 268_435_456,
-        }
-    }
-}
-
-/// 虚拟 buffer handle（解耦 Vulkan，使池化算法可在无 GPU 下测试）
+/// GPU buffer 池：精确 size key、自带锁、纯 bookkeeping
 ///
-/// 真实 GPU 集成时，每个 PooledBuffer 对应一个 vk::Buffer + vk::DeviceMemory。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct PooledBuffer {
-    /// 池内唯一 ID
-    pub id: u64,
-    /// 大小分级
-    pub class: BufferSizeClass,
+/// 命中语义：
+/// - `try_acquire(size)`：从 size 对应的空闲链表 pop 一个；未命中返回 `None`。
+/// - `release(size, entry)`：归还；若该 size 空闲链表已达 `MAX_POOL_PER_SIZE`，
+///   返回 `false`，调用方应真销毁（free_memory + destroy_buffer）。
+/// - `drain_all()`：Drop 时排空全部条目，返回给调用方逐个真释放。
+#[cfg(feature = "gpu")]
+pub(crate) struct VulkanBufferPool {
+    inner: Mutex<HashMap<u64, Vec<PooledGpuBuffer>>>,
 }
 
-/// 池化统计
-#[derive(Debug, Clone, Default)]
-pub struct PoolStats {
-    /// 总分配次数（含池未命中时的新分配）
-    pub alloc_count: u64,
-    /// 池命中复用次数
-    pub reuse_count: u64,
-    /// 当前空闲 buffer 数（按分级）
-    pub free_per_class: HashMap<BufferSizeClass, usize>,
-}
-
-impl PoolStats {
-    /// 命中率 = reuse / (alloc + reuse)
-    pub fn hit_rate(&self) -> f64 {
-        let total = self.alloc_count + self.reuse_count;
-        if total == 0 {
-            0.0
-        } else {
-            self.reuse_count as f64 / total as f64
-        }
-    }
-}
-
-/// Buffer 池化算法核心（纯 Rust，不依赖 Vulkan）
-///
-/// 管理按大小分级的虚拟 buffer 池：
-/// - acquire(size)：优先从空闲池取（命中 reuse_count++），未命中则新分配（alloc_count++）
-/// - release(buffer)：归还到空闲池，供下次复用
-///
-/// 这是 VMA 式分级的简化版，真实 GPU 集成时把 PooledBuffer 映射到 vk::Buffer。
-pub struct BufferPoolCore {
-    /// 每级最大缓存数量（防止内存泄漏）
-    max_per_class: usize,
-    /// 空闲池：class → 可用 buffer 列表
-    // 仅集成测试可见：池容量边界测试需要直接观察 free_pool 的内部长度
-    #[doc(hidden)]
-    pub free_pool: HashMap<BufferSizeClass, Vec<PooledBuffer>>,
-    /// 下一个 buffer ID（单调递增）
-    next_id: u64,
-    /// 统计
-    stats: PoolStats,
-}
-
-impl BufferPoolCore {
-    /// 创建池（每级默认上限 8）
-    pub fn new() -> Self {
-        Self::with_capacity(8)
-    }
-
-    /// 创建池，指定每级最大缓存数量
-    pub fn with_capacity(max_per_class: usize) -> Self {
-        Self {
-            max_per_class: max_per_class.max(1),
-            free_pool: HashMap::new(),
-            next_id: 0,
-            stats: PoolStats::default(),
-        }
-    }
-
-    /// 获取一个 buffer（优先从池中复用，未命中则新分配）
-    ///
-    /// 返回的 buffer 处于"已借出"状态，调用方用完后必须 release 归还。
-    pub fn acquire(&mut self, size: usize) -> PooledBuffer {
-        let class = BufferSizeClass::classify(size);
-        let pool = self.free_pool.entry(class).or_default();
-        if let Some(buf) = pool.pop() {
-            self.stats.reuse_count += 1;
-            buf
-        } else {
-            self.stats.alloc_count += 1;
-            let id = self.next_id;
-            self.next_id += 1;
-            PooledBuffer { id, class }
-        }
-    }
-
-    /// 归还 buffer 到空闲池（超过 max_per_class 则丢弃）
-    pub fn release(&mut self, buf: PooledBuffer) {
-        let pool = self.free_pool.entry(buf.class).or_default();
-        if pool.len() < self.max_per_class {
-            pool.push(buf);
-        }
-        // 超过上限则丢弃（防内存膨胀）
-    }
-
-    /// 获取统计快照
-    pub fn stats(&self) -> &PoolStats {
-        &self.stats
-    }
-
-    /// 清空空闲池（释放所有缓存 buffer）
-    pub fn clear(&mut self) {
-        self.free_pool.clear();
-    }
-}
-
-impl Default for BufferPoolCore {
+#[cfg(feature = "gpu")]
+impl Default for VulkanBufferPool {
     fn default() -> Self {
-        Self::new()
+        Self {
+            inner: Mutex::new(HashMap::new()),
+        }
     }
 }
 
-// ============================================================================
-// GPU 集成层（Vulkan feature 启用时可用）
-// ============================================================================
-
 #[cfg(feature = "gpu")]
-use super::types::GpuContext;
+impl VulkanBufferPool {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
 
-/// GPU Buffer 池：按大小分级复用 Vulkan Buffer（GPU 集成层，待后续步骤接入真实 Vulkan 调用）
-///
-/// 成熟度：[Partial] — 算法层（BufferPoolCore）已实现，Vulkan 集成层待接入
-#[cfg(feature = "gpu")]
-pub struct GpuBufferPool {
-    /// GPU 上下文
-    #[allow(dead_code)]
-    ctx: std::sync::Arc<std::sync::Mutex<GpuContext>>,
-    /// 池化算法核心
-    core: BufferPoolCore,
-}
+    /// 尝试取一个匹配 size 的池化 buffer；命中返回 entry，未命中 None
+    pub(crate) fn try_acquire(&self, size_bytes: u64) -> Option<PooledGpuBuffer> {
+        self.inner
+            .lock()
+            .get_mut(&size_bytes)
+            .and_then(|list| list.pop())
+    }
 
-#[cfg(feature = "gpu")]
-impl GpuBufferPool {
-    /// 创建 buffer 池
-    pub fn new(ctx: std::sync::Arc<std::sync::Mutex<GpuContext>>) -> Self {
-        Self {
-            ctx,
-            core: BufferPoolCore::new(),
+    /// 归还 entry 到 size 对应的空闲链表；链表满则返回 false（调用方应真销毁）
+    pub(crate) fn release(&self, size_bytes: u64, entry: PooledGpuBuffer) -> bool {
+        let mut inner = self.inner.lock();
+        let list = inner.entry(size_bytes).or_default();
+        if list.len() < MAX_POOL_PER_SIZE {
+            list.push(entry);
+            true
+        } else {
+            false
         }
     }
 
-    /// 从池中获取一个 buffer handle（算法层复用）
-    pub fn acquire(&mut self, size: usize) -> Result<PooledBuffer, String> {
-        Ok(self.core.acquire(size))
-    }
-
-    /// 归还 buffer 到池中
-    pub fn release(&mut self, buf: PooledBuffer) {
-        self.core.release(buf);
-    }
-
-    /// 获取统计
-    pub fn stats(&self) -> &PoolStats {
-        self.core.stats()
+    /// Drop 时排空全部条目（调用方负责逐个 free_memory + destroy_buffer）
+    pub(crate) fn drain_all(&self) -> Vec<PooledGpuBuffer> {
+        let mut inner = self.inner.lock();
+        let mut out = Vec::new();
+        for list in inner.values_mut() {
+            out.extend(list.drain(..));
+        }
+        out
     }
 }
 
-// 非 GPU feature 下提供空实现占位
+// 非 gpu feature 占位（保持类型存在，方法空实现）
 #[cfg(not(feature = "gpu"))]
-pub struct GpuBufferPool;
+pub(crate) struct VulkanBufferPool;
 
 #[cfg(not(feature = "gpu"))]
-impl GpuBufferPool {
-    #[allow(dead_code)]
-    pub fn new() -> Self {
-        GpuBufferPool
+impl VulkanBufferPool {
+    pub(crate) fn new() -> Self {
+        VulkanBufferPool
     }
-    #[allow(dead_code)]
-    pub fn acquire(&mut self, _size: usize) -> Result<PooledBuffer, String> {
-        Err("GPU feature 未启用".into())
+}
+
+#[cfg(test)]
+mod tests {
+    //! 纯 bookkeeping 单测——用 from_raw 构造假 vk handle，无需真实 GPU。
+    use super::*;
+    #[cfg(feature = "gpu")]
+    use ash::vk::Handle;
+
+    #[cfg(feature = "gpu")]
+    fn fake_entry(n: u64) -> PooledGpuBuffer {
+        PooledGpuBuffer {
+            buffer: ash::vk::Buffer::from_raw(n),
+            memory: ash::vk::DeviceMemory::from_raw(n + 1000),
+        }
     }
-    #[allow(dead_code)]
-    pub fn release(&mut self, _buf: PooledBuffer) {}
+
+    #[cfg(feature = "gpu")]
+    #[test]
+    fn acquire_miss_returns_none() {
+        let pool = VulkanBufferPool::new();
+        assert!(pool.try_acquire(1024).is_none());
+    }
+
+    #[cfg(feature = "gpu")]
+    #[test]
+    fn release_then_acquire_reuses() {
+        let pool = VulkanBufferPool::new();
+        assert!(pool.release(1024, fake_entry(1)));
+        let got = pool.try_acquire(1024).expect("应命中");
+        assert_eq!(got.buffer.as_raw(), 1);
+    }
+
+    #[cfg(feature = "gpu")]
+    #[test]
+    fn sizes_are_independent() {
+        let pool = VulkanBufferPool::new();
+        assert!(pool.release(64, fake_entry(1)));
+        assert!(pool.release(128, fake_entry(2)));
+        // 取 64 不应命中 128 池
+        let got = pool.try_acquire(64).expect("64 命中");
+        assert_eq!(got.buffer.as_raw(), 1);
+        assert!(pool.try_acquire(128).is_some()); // 128 仍在
+        assert!(pool.try_acquire(64).is_none()); // 64 已被取走
+    }
+
+    #[cfg(feature = "gpu")]
+    #[test]
+    fn release_overflow_drops() {
+        let pool = VulkanBufferPool::new();
+        for i in 0..MAX_POOL_PER_SIZE {
+            assert!(pool.release(256, fake_entry(i as u64)));
+        }
+        // 超过上限应返回 false（调用方需真销毁）
+        assert!(!pool.release(256, fake_entry(99)));
+    }
+
+    #[cfg(feature = "gpu")]
+    #[test]
+    fn drain_all_empties_pool() {
+        let pool = VulkanBufferPool::new();
+        pool.release(64, fake_entry(1));
+        pool.release(128, fake_entry(2));
+        pool.release(64, fake_entry(3));
+        let drained = pool.drain_all();
+        assert_eq!(drained.len(), 3);
+        assert!(pool.try_acquire(64).is_none());
+        assert!(pool.try_acquire(128).is_none());
+    }
 }

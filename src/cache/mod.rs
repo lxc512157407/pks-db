@@ -6,7 +6,6 @@ pub mod filter_plan;
 pub mod fingerprint;
 pub mod plan_cache;
 pub mod result_cache;
-pub mod row_cache;
 pub mod ttl_bridge;
 
 /// 缓存统计信息
@@ -26,7 +25,4 @@ pub use filter_plan::{
 pub use fingerprint::{fingerprint, pattern_fingerprint};
 pub use plan_cache::{CachedQueryPlan, PlanCache, get_plan, put_plan};
 pub use result_cache::{clear, get, invalidate_table, put, record_table_fp, stats};
-pub use row_cache::{
-    clear_row_cache, get_row, invalidate_row, invalidate_table_rows, put_row, row_cache_stats,
-};
 pub use ttl_bridge::{has_ttl, is_expired, register_ttl};

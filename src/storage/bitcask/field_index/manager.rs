@@ -5,7 +5,7 @@
 /// 以及 clear / rebuild_from_records 等操作。
 use std::collections::{HashMap, HashSet};
 
-use super::legacy_wire_cursor::LegacyWireCursor;
+use crate::storage::binary_codec::{decode_value_from_bytes, skip_value};
 use super::normalize::normalize_field_value;
 use super::posting::FieldPostingIndex;
 
@@ -51,28 +51,48 @@ impl FieldIndexManager {
         }
     }
 
-    /// bincode 格式：流式扫描，跳过非索引字段
+    /// 自描述（FORMAT_BINCODE）格式：流式扫描，跳过非索引字段
+    ///
+    /// 磁盘格式与 `bitcask_backend::serialize::types::encode_self_describing_payload`
+    /// 及 `binary_codec` 的 CompactValue 编解码保持一致（铁律 9，统一格式）：
+    ///   `[FORMAT_BINCODE 1B][key 8B LE][num_fields 4B LE]([name_len 2B LE][name][CompactValue])*`
+    ///
+    /// 历史 bug（#DEP-4）：此前用 bincode v1 wire format 游标解码（vec_len/name_len
+    /// 取 u64、value 取 u32 variant tag），与真实写入格式完全不匹配，导致 schema 缺失
+    /// 场景的自描述行字段索引静默失效。现直接复用 binary_codec 的解码原语。
     fn insert_record_bincode(&mut self, value_json: &[u8], record_ptr: u64) {
         let data = &value_json[1..];
-        let mut cursor = LegacyWireCursor { data, pos: 0 };
         // 跳过 key (i64, 8 bytes)
-        if cursor.pos + 8 > data.len() {
+        if data.len() < 8 {
             return;
         }
-        cursor.pos += 8;
-        // 读取 values Vec 长度
-        let Some(vec_len) = cursor.read_u64() else {
+        let mut pos = 8usize;
+        // num_fields: u32 LE
+        let Some(num_fields) = read_u32_le(data, &mut pos) else {
             return;
         };
-        for _ in 0..vec_len {
-            let Some(field_name) = cursor.read_string() else {
+        for _ in 0..num_fields {
+            // name_len: u16 LE + name utf8 bytes
+            let Some(name_len) = read_u16_le(data, &mut pos) else {
                 return;
             };
-            let is_indexed = self.indexed_fields.contains(&field_name);
-            if is_indexed {
-                let Some(normalized) = cursor.read_bincode_value_as_string() else {
+            if pos + name_len > data.len() {
+                return;
+            }
+            let Ok(field_name) = std::str::from_utf8(&data[pos..pos + name_len]) else {
+                return;
+            };
+            let field_name = field_name.to_string();
+            pos += name_len;
+
+            if self.indexed_fields.contains(&field_name) {
+                let Some((cv, consumed)) = decode_value_from_bytes(&data[pos..]) else {
                     return;
                 };
+                pos += consumed;
+                // 与 JSON 路径一致：经 normalize_field_value 规范化，确保两种磁盘格式
+                // 对同一逻辑记录产生完全相同的索引项（索引内容不应依赖 wire format）。
+                let normalized = normalize_field_value(&cv.to_json_value());
                 let index = self.indexes.entry(field_name.clone()).or_default();
                 index.insert(&normalized, record_ptr);
                 self.reverse_index
@@ -80,9 +100,10 @@ impl FieldIndexManager {
                     .or_default()
                     .push((field_name, normalized));
             } else {
-                if !cursor.skip_bincode_value() {
+                let Some(consumed) = skip_value(&data[pos..]) else {
                     return;
-                }
+                };
+                pos += consumed;
             }
         }
     }
@@ -231,4 +252,26 @@ impl FieldIndexManager {
             self.insert_record(payload, *record_ptr);
         }
     }
+}
+
+/// 读取 u32 LE 并推进 pos，越界返回 None。
+#[inline]
+fn read_u32_le(data: &[u8], pos: &mut usize) -> Option<usize> {
+    if *pos + 4 > data.len() {
+        return None;
+    }
+    let v = u32::from_le_bytes(data[*pos..*pos + 4].try_into().unwrap());
+    *pos += 4;
+    Some(v as usize)
+}
+
+/// 读取 u16 LE 并推进 pos，越界返回 None。
+#[inline]
+fn read_u16_le(data: &[u8], pos: &mut usize) -> Option<usize> {
+    if *pos + 2 > data.len() {
+        return None;
+    }
+    let v = u16::from_le_bytes(data[*pos..*pos + 2].try_into().unwrap());
+    *pos += 2;
+    Some(v as usize)
 }

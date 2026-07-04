@@ -173,9 +173,28 @@ pub struct GpuContext {
     // buffer → memory 映射（parking_lot::RwLock 保证线程安全，不会中毒）
     pub(crate) buffer_mem:
         parking_lot::RwLock<std::collections::HashMap<u64, ash::vk::DeviceMemory>>,
+    // K5: buffer → 请求大小（字节）记录，与 buffer_mem 同步插入/移除，供 destroy_buffer 做池化 key
+    pub(crate) buffer_size: parking_lot::RwLock<std::collections::HashMap<u64, u64>>,
+    // K5: 通用 GPU buffer 池——按请求大小复用 (vk::Buffer + vk::DeviceMemory)，
+    // 消除 distance/topk/sm3 等高频路径每次 create/destroy 的 Vulkan 分配开销。
+    // 池类型定义在 buffer_pool.rs（自带锁、纯 bookkeeping、不做 Vulkan 调用）。
+    pub(crate) buffer_pool: super::buffer_pool::VulkanBufferPool,
     // EC 标量乘法 buffer 池（SM2/SM9 共享，同步执行 submit_and_wait 无并发冲突）
     // 消除每次调用 create/destroy 6 个 buffer 的固定开销
     pub(crate) ec_pool: parking_lot::Mutex<EcBufferPool>,
+}
+
+/// K5: 每个请求大小的最大缓存条目数（防内存膨胀）—— 已迁移至 buffer_pool.rs
+
+/// K5: 池化 buffer 的统一 usage flags（STORAGE + 双向 TRANSFER，覆盖所有调用点）
+// 注：ash 0.38 的 BufferUsageFlags 在 const 上下文不支持 .union()/`|`；降级为 fn 以便编译。
+// 当前无调用点（buffer_pool 特性未完成），待特性落地后再决定 const/fn 形态。
+#[cfg(feature = "gpu")]
+#[allow(dead_code)]
+pub(crate) fn pooled_buffer_usage() -> ash::vk::BufferUsageFlags {
+    ash::vk::BufferUsageFlags::STORAGE_BUFFER
+        | ash::vk::BufferUsageFlags::TRANSFER_SRC
+        | ash::vk::BufferUsageFlags::TRANSFER_DST
 }
 
 // ========================================================================

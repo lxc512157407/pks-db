@@ -68,6 +68,11 @@ impl GustAnnScheduler {
     ///
     /// 返回 (码字索引, 重要性分数) 列表，已按重要性排序并剪枝。
     /// Q19 修复：同时更新压缩统计，避免结果被丢弃。
+    ///
+    /// D2（2026-07-03）：当前无消费方（全代码库无 ColPali/多向量搜索路径），
+    /// 原调用点（features.rs enable_turbo_quant）的白跑已移除。本方法保留为
+    /// 未来实现 ColPali 搜索时的接入点。
+    #[allow(dead_code)]
     pub fn compress_multi_vector(&mut self, patches: &[Vec<f32>]) -> Vec<(usize, f32)> {
         let original = patches.len();
         let compressed = self.multi_vector_compressor.compress(patches);
@@ -84,11 +89,13 @@ impl GustAnnScheduler {
     }
 
     /// 获取压缩统计（Q19 修复：暴露压缩结果供外部查询）
+    #[allow(dead_code)]
     pub fn compression_stats(&self) -> &CompressionStats {
         &self.compression_stats
     }
 
     /// 训练多向量压缩器的码本
+    #[allow(dead_code)]
     pub fn train_multi_vector_compressor(&mut self, patches: &[Vec<f32>]) {
         self.multi_vector_compressor.train(patches);
     }

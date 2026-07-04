@@ -13,63 +13,31 @@
 //! - **clear / get_field_index / rebuild_from_records**
 
 use pks_db::storage::bitcask::field_index::FieldIndexManager;
+use pks_db::storage::bitcask_backend::serialize::row_codec::serialize_row_safe;
+use pks_db::storage::pks_backend::{CompactValue, Row};
 use serde_json::json;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 // ====================================================================
-// 辅助：构造 bincode v1 wire-format payload
+// 辅助：构造真实 FORMAT_BINCODE（自描述）格式 payload
 // ====================================================================
+//
+// 历史问题（#DEP-4）：本测试曾手工拼装 bincode v1 wire format
+// （vec_len / name_len 取 u64、value 取 u32 variant tag），与生产写入路径
+// `encode_self_describing_payload` 的真实格式（u32 num_fields + u16 name_len
+// + CompactValue）完全不一致——相当于在测试一个生产永不写入的格式。现直接
+// 复用生产序列化器 `serialize_row_safe(.., false)`（强制自描述），保证测真数据。
 
-/// 变体 tag（u32 LE）
-const V_NULL: u32 = 0;
-const V_BOOL: u32 = 1;
-const V_I64: u32 = 2;
-const V_U64: u32 = 3;
-const V_F64: u32 = 4;
-const V_STRING: u32 = 5;
-
-/// 构造一条 bincode 格式记录
-/// 格式：FORMAT_BINCODE | key(8B) | vec_len(8B) | [name_len(8B) | name | val_tag(4B) | val_data]
-fn bincode_record(key: i64, fields: &[(&str, Vec<u8>)]) -> Vec<u8> {
-    let mut buf = vec![0x01u8]; // FORMAT_BINCODE
-    buf.extend_from_slice(&key.to_le_bytes()); // key
-    buf.extend_from_slice(&(fields.len() as u64).to_le_bytes()); // vec_len
-    for (name, val) in fields {
-        buf.extend_from_slice(&(name.len() as u64).to_le_bytes()); // name_len
-        buf.extend_from_slice(name.as_bytes()); // name
-        buf.extend_from_slice(val); // pre-encoded value (tag + data)
-    }
-    buf
-}
-
-/// 编码 string 值（tag + len + data）
-fn enc_string(s: &str) -> Vec<u8> {
-    let mut buf = Vec::new();
-    buf.extend_from_slice(&V_STRING.to_le_bytes());
-    buf.extend_from_slice(&(s.len() as u64).to_le_bytes());
-    buf.extend_from_slice(s.as_bytes());
-    buf
-}
-
-/// 编码 i64 值（tag + 8B）
-fn enc_i64(v: i64) -> Vec<u8> {
-    let mut buf = Vec::new();
-    buf.extend_from_slice(&V_I64.to_le_bytes());
-    buf.extend_from_slice(&v.to_le_bytes());
-    buf
-}
-
-/// 编码 bool 值（tag + 1B）
-fn enc_bool(v: bool) -> Vec<u8> {
-    let mut buf = Vec::new();
-    buf.extend_from_slice(&V_BOOL.to_le_bytes());
-    buf.push(if v { 1 } else { 0 });
-    buf
-}
-
-/// 编码 null 值（tag only）
-fn enc_null() -> Vec<u8> {
-    V_NULL.to_le_bytes().to_vec()
+/// 构造一条 FORMAT_BINCODE 自描述格式记录（与生产写入路径一致）
+/// `serialize_row_safe(row, false)`：schema_available=false 强制自描述格式。
+fn bincode_record(key: i64, fields: &[(&str, CompactValue)]) -> Vec<u8> {
+    let row = Row {
+        key,
+        field_names: Arc::new(fields.iter().map(|(n, _)| n.to_string()).collect()),
+        values: fields.iter().map(|(_, v)| v.clone()).collect(),
+    };
+    serialize_row_safe(&row, false)
 }
 
 // ====================================================================
@@ -209,7 +177,7 @@ fn insert_json_null_value_normalized() {
 #[test]
 fn insert_bincode_string_value_indexed() {
     let mut mgr = FieldIndexManager::new(&["name".into()]);
-    let payload = bincode_record(42, &[("name", enc_string("alice"))]);
+    let payload = bincode_record(42, &[("name", CompactValue::String("alice".into()))]);
     mgr.insert_record(&payload, 200);
 
     let result = mgr.query_eq("name", &json!("alice"));
@@ -224,7 +192,7 @@ fn insert_bincode_string_value_indexed() {
 #[test]
 fn insert_bincode_i64_value_indexed() {
     let mut mgr = FieldIndexManager::new(&["count".into()]);
-    let payload = bincode_record(1, &[("count", enc_i64(99))]);
+    let payload = bincode_record(1, &[("count", CompactValue::I64(99))]);
     mgr.insert_record(&payload, 300);
 
     let result = mgr.query_eq("count", &json!(99));
@@ -235,7 +203,7 @@ fn insert_bincode_i64_value_indexed() {
 #[test]
 fn insert_bincode_bool_value_indexed() {
     let mut mgr = FieldIndexManager::new(&["flag".into()]);
-    let payload = bincode_record(1, &[("flag", enc_bool(true))]);
+    let payload = bincode_record(1, &[("flag", CompactValue::Bool(true))]);
     mgr.insert_record(&payload, 400);
 
     let result = mgr.query_eq("flag", &json!(true));
@@ -246,7 +214,7 @@ fn insert_bincode_bool_value_indexed() {
 #[test]
 fn insert_bincode_null_value_indexed() {
     let mut mgr = FieldIndexManager::new(&["opt".into()]);
-    let payload = bincode_record(1, &[("opt", enc_null())]);
+    let payload = bincode_record(1, &[("opt", CompactValue::Null)]);
     mgr.insert_record(&payload, 500);
 
     let result = mgr.query_eq("opt", &json!(null));
@@ -260,8 +228,8 @@ fn insert_bincode_skips_non_indexed_fields() {
     let payload = bincode_record(
         1,
         &[
-            ("name", enc_string("bob")),
-            ("email", enc_string("bob@x.com")),
+            ("name", CompactValue::String("bob".into())),
+            ("email", CompactValue::String("bob@x.com".into())),
         ],
     );
     mgr.insert_record(&payload, 600);
@@ -324,7 +292,7 @@ fn remove_record_no_indexed_fields_is_noop() {
 #[test]
 fn remove_bincode_record_removes_from_index() {
     let mut mgr = FieldIndexManager::new(&["name".into()]);
-    let payload = bincode_record(1, &[("name", enc_string("alice"))]);
+    let payload = bincode_record(1, &[("name", CompactValue::String("alice".into()))]);
     mgr.insert_record(&payload, 800);
     assert!(mgr.query_eq("name", &json!("alice")).contains(&800));
 

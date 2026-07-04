@@ -111,6 +111,22 @@ pub trait StorageBackend: Send + Sync {
         self.insert_many_binary(table, &ptr_rows)
     }
 
+    /// 批量带事务归属的 JSON 写入（K9：executor 批量 insert 入口）
+    ///
+    /// 默认实现退化为逐条 `insert_with_txn`；支持批量 journal 的后端（BitcaskBackend）
+    /// 覆盖之以走真正的批量写入路径（单次 journal append + 批量索引/缓存更新）。
+    fn insert_many_with_txn(
+        &self,
+        table: &str,
+        rows: &[(i64, std::collections::HashMap<String, serde_json::Value>)],
+        txn_id: Option<&str>,
+    ) -> crate::error::PksResult<()> {
+        for (key, values) in rows {
+            self.insert_with_txn(table, *key, values.clone(), txn_id)?;
+        }
+        Ok(())
+    }
+
     /// 全二进制读取（核心接口）
     fn get_raw(
         &self,

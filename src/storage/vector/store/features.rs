@@ -27,24 +27,11 @@ impl VectorStore {
             self.gust_scheduler =
                 super::super::turbo_quant::GustAnnScheduler::new(num_partitions, gpu_batch_size);
 
-            // HPC-ColPali: 训练多向量压缩器码本
-            let dim = self.dim();
-            let snapshot = self.router.snapshot();
-            let patches: Vec<Vec<f32>> = if snapshot.is_empty() {
-                (0..8).map(|i| vec![i as f32 * 0.1; dim]).collect()
-            } else {
-                snapshot.into_iter().map(|(_, v)| v).collect()
-            };
-            self.gust_scheduler.train_multi_vector_compressor(&patches);
-            // Q19 修复：压缩结果现在保存在调度器的 compression_stats 中，而非被丢弃
-            let _compressed = self.gust_scheduler.compress_multi_vector(&patches);
-            let stats = self.gust_scheduler.compression_stats();
-            tracing::info!(
-                original_patches = stats.original_patches,
-                compressed_patches = stats.compressed_patches,
-                ratio = %format!("{:.1}x", stats.ratio),
-                "HPC-ColPali 多向量压缩器已训练（压缩比保存于 compression_stats）"
-            );
+            // D2（2026-07-03）：HPC-ColPali 多向量压缩块已移除——
+            // train_multi_vector_compressor / compress_multi_vector 的结果在整代码库
+            // 无任何消费方（无 ColPali / 多向量搜索路径），既不参与搜索决策也不被读取，
+            // 此前每次 enable_turbo_quant 都白跑一次全量 K-means 压缩仅为打一行日志。
+            // 压缩器算法实现保留在 turbo_quant::compressor，待未来实现 ColPali 搜索时接入。
         }
     }
 

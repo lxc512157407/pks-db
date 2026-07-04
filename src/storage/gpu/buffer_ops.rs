@@ -8,21 +8,60 @@ use super::types::GpuContext;
 use ash::vk;
 #[cfg(feature = "gpu")]
 use ash::vk::Handle;
+#[cfg(feature = "gpu")]
+use super::buffer_pool::PooledGpuBuffer;
+#[cfg(feature = "gpu")]
+use super::types::pooled_buffer_usage;
 
 #[cfg(feature = "gpu")]
 impl GpuContext {
-    /// 创建 Vulkan Buffer
+    /// 创建 Vulkan Buffer（K5：池化 + 预 bind memory）
+    ///
+    /// - 优先从 `buffer_pool` 复用同尺寸的 (buffer + memory)（高频路径命中后零 Vulkan 分配）
+    /// - 未命中则新建 buffer（统一 `STORAGE|TRANSFER_SRC|TRANSFER_DST` usage——超集，
+    ///   对所有调用点合法）+ 分配 HOST_VISIBLE memory 并 bind（pre-bind）
+    ///
+    /// `_usage` 形参保留以兼容调用点，实际统一用 maximal usage（见 pooled_buffer_usage）。
     pub(crate) fn create_buffer(
         &self,
         size: u64,
-        usage: vk::BufferUsageFlags,
+        _usage: vk::BufferUsageFlags,
     ) -> Result<vk::Buffer, String> {
+        // K5: 池命中——复用已 bind 的 (buffer, memory)
+        if let Some(entry) = self.buffer_pool.try_acquire(size) {
+            let raw = entry.buffer.as_raw();
+            self.buffer_mem.write().insert(raw, entry.memory);
+            self.buffer_size.write().insert(raw, size);
+            return Ok(entry.buffer);
+        }
+        // 池未命中——新建 + 分配 + bind
         let buf_info = vk::BufferCreateInfo::default()
             .size(size)
-            .usage(usage)
+            .usage(pooled_buffer_usage())
             .sharing_mode(vk::SharingMode::EXCLUSIVE);
-        unsafe { self.device.create_buffer(&buf_info, None) }
-            .map_err(|e| format!("Failed to create buffer: {}", e))
+        let buf = unsafe { self.device.create_buffer(&buf_info, None) }
+            .map_err(|e| format!("Failed to create buffer: {}", e))?;
+        let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
+        let mem_type = self
+            .find_memory_type(
+                mem_reqs.memory_type_bits,
+                vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+            )
+            .ok_or("No suitable memory type")?;
+        let alloc_info = vk::MemoryAllocateInfo::default()
+            .allocation_size(mem_reqs.size)
+            .memory_type_index(mem_type);
+        let memory = unsafe { self.device.allocate_memory(&alloc_info, None) }
+            .map_err(|e| format!("Failed to allocate memory: {}", e))?;
+        unsafe {
+            self.device
+                .bind_buffer_memory(buf, memory, 0)
+                .map_err(|e| format!("Failed to bind memory: {}", e))?;
+        }
+        let raw = buf.as_raw();
+        self.buffer_mem.write().insert(raw, memory);
+        self.buffer_size.write().insert(raw, size);
+        Ok(buf)
     }
 
     /// 上传 f32 数据到 GPU buffer
@@ -110,13 +149,40 @@ impl GpuContext {
         }
     }
 
-    /// 释放 buffer 及其关联的 device memory
+    /// 释放 buffer（K5：优先归还 buffer_pool 复用，池满才真销毁）
+    ///
+    /// 仅当 buffer 同时有 memory 与 size 记录（即走 create_buffer 池化路径）才入池；
+    /// 否则真销毁（free_memory + destroy_buffer）。
     pub(crate) fn destroy_buffer(&self, buf: vk::Buffer) {
-        let mem = self.buffer_mem.write().remove(&buf.as_raw());
-        unsafe {
-            self.device.destroy_buffer(buf, None);
-            if let Some(m) = mem {
-                self.device.free_memory(m, None);
+        let raw = buf.as_raw();
+        let mem = self.buffer_mem.write().remove(&raw);
+        let size = self.buffer_size.write().remove(&raw);
+        match (mem, size) {
+            (Some(memory), Some(size)) => {
+                let entry = PooledGpuBuffer {
+                    buffer: buf,
+                    memory,
+                };
+                if !self.buffer_pool.release(size, entry) {
+                    // 池满：真销毁
+                    unsafe {
+                        self.device.destroy_buffer(buf, None);
+                        self.device.free_memory(memory, None);
+                    }
+                }
+            }
+            (Some(memory), None) => {
+                // 无 size 记录（未走 create_buffer 池化路径），真销毁
+                unsafe {
+                    self.device.destroy_buffer(buf, None);
+                    self.device.free_memory(memory, None);
+                }
+            }
+            (None, _) => {
+                // 无 memory 记录，仅销毁 buffer
+                unsafe {
+                    self.device.destroy_buffer(buf, None);
+                }
             }
         }
     }
@@ -124,7 +190,11 @@ impl GpuContext {
     /// 给 buffer 分配并 bind HOST_VISIBLE|HOST_COHERENT memory（默认属性）
     ///
     /// 用于 GPU 写入目标 buffer（如 dist_buf），必须在使用前完成 bind。
+    /// K5：create_buffer 已 pre-bind memory，此方法对已 bind 的 buffer 幂等（直接返回 Ok）。
     pub(crate) fn bind_buffer_memory_default(&self, buf: vk::Buffer) -> Result<(), String> {
+        if self.buffer_mem.read().contains_key(&buf.as_raw()) {
+            return Ok(()); // 已 bind（来自 create_buffer 池化路径）
+        }
         let mem_reqs = unsafe { self.device.get_buffer_memory_requirements(buf) };
         let mem_type = self
             .find_memory_type(

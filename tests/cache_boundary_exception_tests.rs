@@ -15,10 +15,8 @@ use pks_db::cache::fingerprint::{fingerprint, pattern_fingerprint};
 use pks_db::cache::filter_plan::{FilterOp, FilterPlan, get_filter_plan, prepare_filter};
 use pks_db::cache::plan_cache::{CachedQueryPlan, PlanCache};
 use pks_db::cache::result_cache;
-use pks_db::cache::row_cache;
 use pks_db::cache::ttl_bridge::{has_ttl, is_expired, register_ttl};
 use pks_db::protocol::DsqpResponse;
-use pks_db::storage::pks_backend::{CompactValue, Row};
 use rstest::rstest;
 use serde_json::{Value, json};
 use smallvec::smallvec;
@@ -39,15 +37,6 @@ static UNIQ: AtomicU64 = AtomicU64::new(0);
 fn unique(prefix: &str) -> String {
     let n = UNIQ.fetch_add(1, Ordering::SeqCst);
     format!("bnd_{}_{}_{:x}", prefix, std::process::id(), n)
-}
-
-/// 构造最小 Row fixture。
-fn make_row(key: i64, val: i64) -> Row {
-    Row {
-        key,
-        field_names: Arc::new(vec!["v".into()]),
-        values: smallvec![CompactValue::I64(val)],
-    }
 }
 
 // ============================================================================
@@ -446,87 +435,6 @@ fn result_cache_clear_evicts_all_entries() {
     assert!(
         result_cache::get(&fp).is_none(),
         "clear 后应返回 None"
-    );
-}
-
-// ============================================================================
-// row_cache.rs 边界
-// ============================================================================
-
-/// invalidate_row 对不存在的 row 是 no-op，不 panic。
-#[test]
-fn row_cache_invalidate_nonexistent_row_is_noop() {
-    let _g = GLOBAL_GUARD.lock();
-
-    // Arrange — 无 put 直接 invalidate
-    let table = unique("row_ghost");
-
-    // Act + Assert — 不 panic
-    row_cache::invalidate_row(&table, 42);
-    row_cache::invalidate_row(&table, i64::MAX);
-    row_cache::invalidate_row(&table, i64::MIN);
-    assert!(
-        row_cache::get_row(&table, 42).is_none(),
-        "未 put 的 row get 应返回 None"
-    );
-
-    row_cache::clear_row_cache();
-}
-
-/// get_row 对 i64 边界 key（MIN/MAX/0/-1）正确返回未命中或命中。
-#[test]
-fn row_cache_boundary_row_ids() {
-    let _g = GLOBAL_GUARD.lock();
-    row_cache::clear_row_cache();
-
-    // Arrange — 边界 key
-    let table = unique("row_bnd");
-    row_cache::put_row(&table, i64::MIN, make_row(i64::MIN, -1));
-    row_cache::put_row(&table, i64::MAX, make_row(i64::MAX, 1));
-    row_cache::put_row(&table, 0, make_row(0, 0));
-
-    // Act + Assert
-    let r_min = row_cache::get_row(&table, i64::MIN).expect("MIN 应命中");
-    assert_eq!(r_min.key, i64::MIN);
-
-    let r_max = row_cache::get_row(&table, i64::MAX).expect("MAX 应命中");
-    assert_eq!(r_max.key, i64::MAX);
-
-    let r_zero = row_cache::get_row(&table, 0).expect("0 应命中");
-    assert_eq!(r_zero.key, 0);
-
-    assert!(
-        row_cache::get_row(&table, -1).is_none(),
-        "-1 未 put 应返回 None"
-    );
-
-    row_cache::clear_row_cache();
-}
-
-/// invalidate_table_rows 后 clear_row_cache 端到端清空（幂等）。
-#[test]
-fn row_cache_clear_after_invalidate_is_idempotent() {
-    let _g = GLOBAL_GUARD.lock();
-    row_cache::clear_row_cache();
-
-    // Arrange
-    let table = unique("row_idem");
-    row_cache::put_row(&table, 1, make_row(1, 100));
-
-    // Act — invalidate + 多次 clear（幂等）
-    row_cache::invalidate_table_rows(&table);
-    row_cache::clear_row_cache();
-    row_cache::clear_row_cache();
-
-    // Assert — 不 panic，缓存为空
-    assert_eq!(
-        row_cache::row_cache_stats().entries,
-        0,
-        "多次 clear 后 entries 应为 0"
-    );
-    assert!(
-        row_cache::get_row(&table, 1).is_none(),
-        "clear 后 row 应失效"
     );
 }
 

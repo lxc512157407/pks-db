@@ -43,12 +43,11 @@ impl DsqpExecutor {
             results.push(values);
         }
 
-        // 写入时携带事务 ID，避免快照污染其他活跃事务
+        // K9：批量写入（单次 journal append + 批量索引/缓存更新），
+        // 替代此前逐条 insert_with_txn + values.clone() 的循环。
         let batch_refs: Vec<(i64, HashMap<String, Value>)> = batch;
-        for (key, values) in &batch_refs {
-            self.storage
-                .insert_with_txn(&req.table, *key, values.clone(), req.transaction_id())?;
-        }
+        self.storage
+            .insert_many_with_txn(&req.table, &batch_refs, req.transaction_id())?;
 
         // 批量写入后逐条处理索引和 TTL
         let _index_write_guard = self

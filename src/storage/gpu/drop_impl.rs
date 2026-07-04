@@ -43,8 +43,23 @@ impl GpuContext {
             self.destroy_sm9_resources();
             self.destroy_sm2_resources();
             self.destroy_base_resources();
+            self.destroy_buffer_pool();
             self.device.destroy_device(None);
             self.instance.destroy_instance(None);
+        }
+    }
+
+    /// K5: 排空 GPU buffer 池，真释放所有池化的 (buffer, memory)
+    ///
+    /// 在 device 销毁前调用（free_memory/destroy_buffer 需要 device 存活）。
+    /// destroy_ec_pool 等通过 destroy_buffer 归还的条目在此一并释放。
+    fn destroy_buffer_pool(&mut self) {
+        let drained = self.buffer_pool.drain_all();
+        unsafe {
+            for entry in drained {
+                self.device.destroy_buffer(entry.buffer, None);
+                self.device.free_memory(entry.memory, None);
+            }
         }
     }
 

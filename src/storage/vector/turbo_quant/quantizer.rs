@@ -54,6 +54,16 @@ impl TurboQuantizer {
     pub fn dequantize(&self, codes: &[u8], norm: f32) -> Vec<f32> {
         // BugHunt-10 FIX: 越界码值导致 index out of bounds panic（codebook 仅 8 元素）
         let max_code = self.codebook.len() as u8;
+        // #100: 检测到非法码值时记一次 warn（此前静默返回 0.0，损坏不可观测）。
+        // 签名返回 Vec<f32> 无法返回 Result，故保留 0.0 映射，仅让其可观测。
+        if let Some(&bad) = codes.iter().find(|&&c| c >= max_code) {
+            tracing::warn!(
+                bad_code = bad,
+                max_code,
+                codebook_len = self.codebook.len(),
+                "dequantize: 遇到非法量化码值（≥ codebook 长度），该码映射为 0.0"
+            );
+        }
         let rotated: Vec<f32> = codes
             .iter()
             .map(|&c| {
@@ -100,7 +110,17 @@ impl TurboQuantizer {
         let clamped = v.clamp(-1.0, 1.0);
         let normalized = (clamped + 1.0) / 2.0;
         let max_val = (1u32 << self.bits) - 1;
-        (normalized * max_val as f32).round() as u8
+        // #100: 生产端防御——确保产出的码值始终落在 codebook 范围 [0, max_val] 内
+        // （含 NaN 等 FP 边界；float→u8 在 Rust 中饱和转换，NaN→0），从源头杜绝
+        // dequantize / asymmetric_distance 的越界码。codebook.len() == max_val + 1。
+        let code = ((normalized * max_val as f32).round() as u8).min(max_val as u8);
+        debug_assert!(
+            (code as usize) < self.codebook.len(),
+            "quantize_scalar 产出越界码 {} (codebook len {})",
+            code,
+            self.codebook.len()
+        );
+        code
     }
 
     fn generate_rotation(dim: usize) -> Vec<Vec<f32>> {
