@@ -415,14 +415,17 @@ fn proptest_pax_wal_entry_encode_decode_roundtrip() {
             prop_assert_eq!(decoded.key, key);
             match decoded.op {
                 PaxWalOp::Insert(f) => {
-                    // codec 对 Array/Object 采用 serde_json 文本往返（to_string → parse），
-                    // 标量（i64/f64/bool/string/null）走定长二进制。因此期望值需经过与编码
-                    // 端一致的 JSON 文本规范化：直接走文本路径的值按规范化的 JSON Value 比较，
-                    // 标量保持精确。这里把 field_val 经同一 JSON 文本规范化后作为期望值。
-                    let expected = serde_json::from_str::<Value>(
-                        &serde_json::to_string(&field_val).expect("序列化期望值"),
-                    )
-                    .expect("反序列化期望值");
+                    // codec: Array/Object 走 serde_json 文本往返（to_string → parse）；
+                    // 标量（i64/f64/bool/string/null）走定长二进制（精确保持，不经文本）。
+                    // 故期望值：容器需经同一 JSON 文本规范化；标量直接用原值，
+                    // 避免 f64 经 serde_json 文本往返造成的精度损失（如 251634.2457…）。
+                    let expected = match &field_val {
+                        Value::Array(_) | Value::Object(_) => serde_json::from_str::<Value>(
+                            &serde_json::to_string(&field_val).expect("序列化期望值"),
+                        )
+                        .expect("反序列化期望值"),
+                        _ => field_val.clone(),
+                    };
                     prop_assert_eq!(f.get(&field_name).cloned(), Some(expected));
                 }
                 _ => prop_assert!(false, "应为 Insert 变体"),
