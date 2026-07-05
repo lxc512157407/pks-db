@@ -13,7 +13,7 @@ use super::tools_translate::parse_legacy_operation;
 
 impl super::McpServer {
     /// 填充 transact(saga/pipeline) 的步骤、补偿、错误策略
-    pub(super) fn apply_transact_fields(
+    pub fn apply_transact_fields(
         &self,
         req: &mut DsqpRequest,
         args: &Value,
@@ -175,7 +175,7 @@ impl super::McpServer {
     // ════════════════════════════════════════════════════════════════════
 
     /// 旧版格式：直接使用 operation 字段（如 "select", "vector_search"）
-    pub(super) fn build_request_legacy(&self, args: &Value) -> Result<DsqpRequest, String> {
+    pub fn build_request_legacy(&self, args: &Value) -> Result<DsqpRequest, String> {
         let op_str = args
             .get("operation")
             .and_then(|v| v.as_str())

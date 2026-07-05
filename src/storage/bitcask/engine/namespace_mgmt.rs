@@ -27,20 +27,20 @@ impl super::PksEngine {
     }
 
     pub fn create_namespace(&self, name: &str) -> EngineResult<()> {
-        {
-            let names = self.namespace_names.read();
-            if names.contains_key(name) {
-                return Err(EngineError::NamespaceExists(name.to_string()));
-            }
-        }
-
         let ns_id = self.allocate_namespace_id()?;
         let payload = format::encode_namespace_payload(ns_id, name.as_bytes(), &[])?;
         self.regions.append(&payload)?;
 
         let rt = Arc::new(NamespaceRuntime::new(ns_id, name.to_string()));
+
+        // 修复并发竞态：使用写锁保护整个检查-插入操作
+        let mut names = self.namespace_names.write();
+        if names.contains_key(name) {
+            return Err(EngineError::NamespaceExists(name.to_string()));
+        }
+
         self.namespaces.write().insert(ns_id, rt);
-        self.namespace_names.write().insert(name.to_string(), ns_id);
+        names.insert(name.to_string(), ns_id);
 
         Ok(())
     }

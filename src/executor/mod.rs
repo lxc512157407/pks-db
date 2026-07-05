@@ -34,6 +34,7 @@ mod graph_ops;
 mod graph_rag;
 /// 混合检索统一入口 — 集成测试通过 pks_db::executor::hybrid_search 访问
 pub mod hybrid_search;
+pub mod intent;
 mod insert;
 mod join;
 /// JOIN 规约（execute_vectorized_join/execute_smart_join 的入参聚合，需对外可见以供调用方构造）

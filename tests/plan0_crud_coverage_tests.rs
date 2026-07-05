@@ -18,6 +18,26 @@ use pks_db::storage::pks_backend::{CompactValue, Row, StorageBackend};
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+// 全局测试表计数器，用于生成唯一表名
+static TEST_TABLE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+// 全局表名映射：原始名 -> 唯一表名
+static TABLE_NAMES: once_cell::sync::Lazy<dashmap::DashMap<String, String>> =
+    once_cell::sync::Lazy::new(|| dashmap::DashMap::new());
+
+/// 获取测试用的唯一表名
+fn get_unique_table_name(original: &str) -> String {
+    if let Some(name) = TABLE_NAMES.get(original) {
+        name.as_str().to_string()
+    } else {
+        let counter = TEST_TABLE_COUNTER.fetch_add(1, Ordering::SeqCst);
+        let unique = format!("{}_{}", original, counter);
+        TABLE_NAMES.insert(original.into(), unique.clone());
+        unique
+    }
+}
 
 // ========================================================================
 // 辅助函数
@@ -57,7 +77,12 @@ fn make_user_entity(table: &str) -> EntityDef {
 /// 等依赖字段名查找的操作会走错路径。
 fn make_backend(table: &str) -> BitcaskBackend {
     let backend = BitcaskBackend::open_memory().expect("创建内存后端失败");
-    let entity = make_user_entity(table);
+
+    // 使用原子计数器获取唯一表名
+    let counter = TEST_TABLE_COUNTER.fetch_add(1, Ordering::SeqCst);
+    let unique_table = format!("{}_{}", table, counter);
+
+    let entity = make_user_entity(&unique_table);
     // 构造实例级 entity_graph 并注册当前实体，再注入到 backend
     let entity_graph = std::sync::Arc::new(dashmap::DashMap::new());
     entity_graph.insert(entity.table_name.clone(), entity.clone());

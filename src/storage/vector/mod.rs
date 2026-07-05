@@ -37,7 +37,9 @@ mod crack_ivf;
 // 铁律 17 §4：#[doc(hidden)] pub 暴露给集成测试
 #[doc(hidden)]
 pub mod distance;
-mod distance_neon;
+// 铁律 17 §4：#[doc(hidden)] pub 暴露给私有模块的bug hunting测试
+#[doc(hidden)]
+pub mod distance_neon;
 mod engine_router;
 // 铁律 17 §4：#[doc(hidden)] pub 暴露给集成测试
 #[doc(hidden)]

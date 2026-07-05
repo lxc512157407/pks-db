@@ -159,6 +159,11 @@ impl PksDb {
     /// P4.R1：删除 entity_graph 和 relation_graph 中的记录，
     /// 同时删除 schema 文件，reopen 后不会重现。
     pub fn drop_table(&self, table: &str) -> PksResult<()> {
+        // Bug 修复: 检查表是否存在，删除不存在的表应该返回错误
+        if !self.entity_graph.contains_key(table) {
+            return Err(crate::error::PksError::TableNotFound(table.to_string()));
+        }
+
         // 删除 storage 中的表
         self.storage.drop_table(table)?;
         // 删除内存中的 entity 和 relation
@@ -251,6 +256,11 @@ impl PksDb {
     /// 获取插件注册中心引用（Plan 6）
     pub fn registry(&self) -> Arc<PluginRegistry> {
         Arc::clone(&self.registry)
+    }
+
+    /// 获取实体注册表引用（供测试和 executor 共享）
+    pub fn entity_graph(&self) -> Arc<dashmap::DashMap<String, EntityDef>> {
+        Arc::clone(&self.entity_graph)
     }
 
     /// 手动刷盘（KV 刷盘 + 向量索引持久化）

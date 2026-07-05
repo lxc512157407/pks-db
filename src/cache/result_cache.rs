@@ -95,20 +95,25 @@ pub fn clear() {
 }
 
 /// 使指定表的所有查询缓存失效
+///
+/// BUG-CACHE-01 修复：消除 TOCTOU 竞态条件
+/// 原实现先获取读锁复制指纹列表，释放读锁后失效缓存，最后获取写锁删除映射。
+/// 在读锁释放和写锁获取之间，可能有新指纹被添加但不会被失效，导致缓存污染。
+///
+/// 修复方案：一次性获取写锁，原子性地获取并删除表映射，消除竞态窗口。
 pub fn invalidate_table(table: &str) {
-    let fps = {
-        match TABLE_FP_MAPPING.read() {
-            Ok(mapping) => mapping.get(table).cloned().unwrap_or_default(),
-            Err(_) => Vec::new(),
-        }
+    let fps = if let Ok(mut mapping) = TABLE_FP_MAPPING.write() {
+        // 在写锁内原子性地获取并删除表映射，消除竞态窗口
+        mapping.remove(table).unwrap_or_default()
+    } else {
+        Vec::new()
     };
-    for fp in fps {
-        QUERY_CACHE.invalidate(&fp);
+
+    // 释放写锁后再失效缓存（可选优化：减少写锁持有时间）
+    for fp in &fps {
+        QUERY_CACHE.invalidate(fp);
     }
     QUERY_CACHE.run_pending_tasks();
-    if let Ok(mut mapping) = TABLE_FP_MAPPING.write() {
-        mapping.remove(table);
-    }
 }
 
 /// 记录表与指纹的映射关系

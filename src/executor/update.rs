@@ -136,6 +136,21 @@ impl DsqpExecutor {
 
         // 6. 构建响应
         let total = updated.len() as u64;
+
+        // Bug修复：当没有记录被更新时返回错误
+        if updated.is_empty() {
+            return Ok(DsqpResponse {
+                status: "error".into(),
+                data: vec![],
+                total: Some(0),
+                operation: "update".into(),
+                table: req.table.clone(),
+                error: Some("No records matched the update criteria".into()),
+                error_code: Some(crate::protocol::DsqpErrorCode::NotFound),
+                ..Default::default()
+            });
+        }
+
         Ok(DsqpResponse {
             status: "success".into(),
             data: updated,
