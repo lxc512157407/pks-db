@@ -321,8 +321,19 @@ impl DsqpExecutor {
             responses.push(resp);
         }
 
-        // 全部成功 → 提交
-        self.storage.commit(&txn_id)?;
+        // 全部成功 → 提交。commit 本身也可能失败（存储 flush 错误），此时必须回滚 +
+        // 清理，否则会泄漏事务快照与 txn_start_times 记录，且数据停留在半提交状态。
+        if let Err(e) = self.storage.commit(&txn_id) {
+            tracing::error!(txn_id = %txn_id, error = %e, "F4: 批量事务 commit 失败，执行回滚");
+            if let Err(re) = self.storage.rollback(&txn_id) {
+                tracing::error!(
+                    txn_id = %txn_id, error = %re,
+                    "F4: commit 失败后回滚也失败，KV 数据可能不一致"
+                );
+            }
+            self.remove_batch_txn_start(&txn_id);
+            return Err(e);
+        }
         self.remove_batch_txn_start(&txn_id);
         Ok(responses)
     }

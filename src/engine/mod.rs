@@ -371,11 +371,13 @@ impl PksDb {
         let entity_graph = Arc::clone(&self.entity_graph);
         let relation_graph = Arc::clone(&self.relation_graph);
         let cache_manager = Arc::clone(&self.cache_manager);
+        let persist_dir = self.persist_dir.clone();
         tokio::task::spawn_blocking(move || {
             let executor = DsqpExecutor::new(storage)
                 .with_entity_graph(entity_graph)
                 .with_relation_graph(relation_graph)
-                .with_cache_manager(cache_manager);
+                .with_cache_manager(cache_manager)
+                .with_saga_journal_dir_opt(persist_dir);
             executor.execute(&request)
         })
         .await
@@ -396,6 +398,7 @@ impl PksDb {
         let entity_graph = Arc::clone(&self.entity_graph);
         let relation_graph = Arc::clone(&self.relation_graph);
         let cache_manager = Arc::clone(&self.cache_manager);
+        let persist_dir = self.persist_dir.clone();
         let mut join_set = JoinSet::new();
         let total = requests.len();
 
@@ -404,11 +407,13 @@ impl PksDb {
             let eg = Arc::clone(&entity_graph);
             let rg = Arc::clone(&relation_graph);
             let cm = Arc::clone(&cache_manager);
+            let pdir = persist_dir.clone();
             join_set.spawn_blocking(move || {
                 let executor = DsqpExecutor::new(storage)
                     .with_entity_graph(eg)
                     .with_relation_graph(rg)
-                    .with_cache_manager(cm);
+                    .with_cache_manager(cm)
+                    .with_saga_journal_dir_opt(pdir);
                 // F12: 用 catch_unwind 捕获执行体 panic，保证失败项仍携带原始 idx。
                 // 原实现若闭包 panic，JoinSet 返回 JoinError 会丢失 idx，
                 // collect_batch_results 只能用 expected（=总数）作索引 →
@@ -518,11 +523,13 @@ impl PksDb {
         let entity_graph = Arc::clone(&self.entity_graph);
         let relation_graph = Arc::clone(&self.relation_graph);
         let cache_manager = Arc::clone(&self.cache_manager);
+        let persist_dir = self.persist_dir.clone();
         tokio::task::spawn_blocking(move || {
             let executor = DsqpExecutor::new(storage)
                 .with_entity_graph(entity_graph)
                 .with_relation_graph(relation_graph)
-                .with_cache_manager(cache_manager);
+                .with_cache_manager(cache_manager)
+                .with_saga_journal_dir_opt(persist_dir);
             executor.execute_batch_transaction(&batch)
         })
         .await
